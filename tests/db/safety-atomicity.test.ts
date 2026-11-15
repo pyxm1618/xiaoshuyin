@@ -11,7 +11,7 @@ import {
   runSafetyPrecheck,
   type ApprovedPolicyIdentity,
 } from '../../packages/domain/src/safety/index.js';
-import { createVerifiedTestSafetyResolutionAuthoritySource } from '../setup/safety-resolver.js';
+
 import { createAdminPool } from '../setup/db.js';
 import { createSafetyFixture, type SafetyFixture } from '../setup/safety.js';
 
@@ -32,6 +32,7 @@ describe('T915 Safety atomicity', () => {
   let fixture: SafetyFixture;
   let admin: pg.Pool;
   let owner: { token: string; accountId: string; personId: string };
+  let familyId: string;
   const injected: Array<{ table: string; name: string }> = [];
 
   beforeAll(async () => {
@@ -40,7 +41,7 @@ describe('T915 Safety atomicity', () => {
     admin = createAdminPool();
     fixture = createSafetyFixture({ app, admin, prefix: PREFIX });
     owner = await fixture.login('owner');
-    await fixture.createFamily(owner, 'main');
+    familyId = await fixture.createFamily(owner, 'main');
   });
 
   afterEach(async () => {
@@ -154,17 +155,26 @@ describe('T915 Safety atomicity', () => {
     });
     expect(message.statusCode).toBe(201);
     const before = await snapshot(created.id);
+    await fixture.seedStaffAuthority({
+      accountId: owner.accountId,
+      personId: owner.personId,
+      familyId,
+      caseId: created.id,
+      grantedByPersonId: owner.personId,
+      assignedByPersonId: owner.personId,
+    });
 
     await injectOn('risk_events', 'INSERT', 'e');
     await expect(
       resolveRisk(fixture.pool, {
         accountId: owner.accountId,
         personId: owner.personId,
+        familyId,
         caseId: created.id,
         idempotencyKey: nextKey('resolve-fail'),
         expectedCaseVersion: held.version,
         reviewEvidenceRefs: [{ kind: 'MESSAGE', ref: message.json().id }],
-        authoritySource: createVerifiedTestSafetyResolutionAuthoritySource(),
+        approvedPolicyContext: IDENTITY,
       })
     ).rejects.toBeTruthy();
 

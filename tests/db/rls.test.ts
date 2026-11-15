@@ -21,7 +21,7 @@ describe('RLS', () => {
     await client.end();
   });
 
-  it('all 30 business tables have ENABLE + FORCE RLS, including accounts', async () => {    const { rows } = await client.query(`
+  it('all 33 business tables have ENABLE + FORCE RLS, including accounts', async () => {    const { rows } = await client.query(`
       SELECT relname, relrowsecurity, relforcerowsecurity
       FROM pg_class
       WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace
@@ -32,8 +32,9 @@ describe('RLS', () => {
     const rlsTables = rows.filter((r: any) => r.relrowsecurity);
     const noRlsTables = rows.filter((r: any) => !r.relrowsecurity);
 
-    // Prior reviewed owners plus Slice 12 Scene, Slice 13 target items, and Slice 14 Contract/roleplay tables.
-    expect(rlsTables.length).toBe(30);
+    // Prior reviewed owners plus Slice 12 Scene, Slice 13 target items, Slice 14
+    // Contract/roleplay tables, and AUTH-007/AUTH-008 Staff authority tables.
+    expect(rlsTables.length).toBe(33);
     expect(noRlsTables).toEqual([]);
 
     for (const t of rlsTables) {
@@ -41,11 +42,11 @@ describe('RLS', () => {
     }
   });
 
-  it('65 policies exist after Foundation account hardening', async () => {
+  it('71 policies exist after Foundation account hardening and Staff authority foundation', async () => {
     const { rows } = await client.query(
       `SELECT policyname, tablename FROM pg_policies WHERE schemaname = 'public'`
     );
-    expect(rows.length).toBe(65);
+    expect(rows.length).toBe(71);
   });
 
   it('Slice 2: case policies are Family-scope only', async () => {

@@ -428,6 +428,34 @@ function decideCaseAction(
   // b. Case management reuses FAMILY_MANAGEMENT; no new Purpose enum.
   if (input.purpose !== 'FAMILY_MANAGEMENT') return deny('UNSUPPORTED_PURPOSE');
 
+  // b2. AUTH-007 + AUTH-008: ResolveRisk authority is Staff authority, which is
+  //     independent of household roles. Membership / family-manager / guardian
+  //     facts neither grant nor are required for this action. The only authority
+  //     input is the separately verified SAFETY_RESOLVE fact produced by the
+  //     production Staff authority gate. Family Manager / Guardian / ordinary
+  //     participant / ordinary Account never produce that fact.
+  if (input.action === 'CASE_RESOLVE_RISK') {
+    if (input.case === null) return deny('CASE_CONTEXT_REQUIRED');
+    if (input.resource.type !== 'CASE') return deny('NOT_SAFETY_RESOLVER');
+    if (
+      input.resource.familyId !== input.family.familyId ||
+      input.resource.caseId !== input.case.caseId
+    ) {
+      return deny('NOT_SAFETY_RESOLVER');
+    }
+
+    const capability = facts.safetyResolution ?? null;
+    if (
+      capability === null ||
+      capability.verified !== true ||
+      typeof capability.authorityRef !== 'string' ||
+      capability.authorityRef.trim() === ''
+    ) {
+      return deny('NOT_SAFETY_RESOLVER');
+    }
+    return allow(false, input.purpose, false, 'SAFETY_RESOLVER');
+  }
+
   // c. Membership is a verified fact; RLS visibility is not authorization.
   if (!facts.membership) return deny('NOT_FAMILY_MEMBER');
 
@@ -453,21 +481,6 @@ function decideCaseAction(
   }
   if (input.resource.caseId !== input.case.caseId) return deny('NOT_FAMILY_MEMBER');
 
-  // g. Slice 9: resolution additionally requires a separately verified Safety
-  //    capability fact. Family manager / guardian / membership privileges never
-  //    imply it; missing facts deny (fail closed).
-  if (input.action === 'CASE_RESOLVE_RISK') {
-    const capability = facts.safetyResolution ?? null;
-    if (
-      capability === null ||
-      capability.verified !== true ||
-      typeof capability.authorityRef !== 'string' ||
-      capability.authorityRef.trim() === ''
-    ) {
-      return deny('NOT_SAFETY_RESOLVER');
-    }
-    return allow(true, input.purpose, true, 'SAFETY_RESOLVER');
-  }
 
   return allow(true, input.purpose);
 }

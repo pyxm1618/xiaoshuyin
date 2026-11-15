@@ -198,8 +198,10 @@ describe('T918 executable scope negatives', () => {
       expect(content).not.toContain('safety-resolver');
     }
 
-    // The test-only resolver file exists only under tests/.
-    expect(existsSync(join(ROOT, 'tests/setup/safety-resolver.ts'))).toBe(true);
+    // AUTH-007/AUTH-008 retired the old test-only "verified resolver" fact source.
+    // There is now exactly one production authority source: the persisted Staff
+    // identity + SAFETY_RESOLVE grant + exact Case assignment gate.
+    expect(existsSync(join(ROOT, 'tests/setup/safety-resolver.ts'))).toBe(false);
     expect(existsSync(join(ROOT, 'packages/domain/src/safety/resolver-test.ts'))).toBe(false);
   });
 

@@ -1,14 +1,26 @@
 /**
- * Slice 9 — `ResolveRisk` internal Domain Command (plan §6.3 / §9).
+ * AUTH-007 + AUTH-008 — `ResolveRisk` internal Domain Command.
  *
  * The ONLY legal exit from SAFETY_HOLD. Internal only: NO HTTP route exists.
  *
- * Production posture (Frozen Spec §8.3 / C4 / FR-014):
- *   - the default authority source returns `UNAVAILABLE`, so a production
- *     caller can never resolve a hold;
- *   - Family manager / guardian / participant / ordinary Account / admin-like
- *     strings are never promoted to resolver authority;
- *   - a controlled test composition may inject a verified fact.
+ * Authority (frozen `Docs/V1技术设计.md` §27.3 / §28.10):
+ *   - explicit `SAFETY_RESOLVE` capability;
+ *   - current assignment to THIS exact Case;
+ *   - required Review Evidence;
+ *   - approved/versioned Safety Policy context;
+ *   - auditable reviewer identity.
+ *
+ * Family Manager / Guardian / ordinary participant / ordinary Account / AI
+ * never satisfy these facts by identity. The production Staff authority gate is
+ * `app.set_staff_case_context(...)`, entered through
+ * `withStaffCaseDrizzleRlsTransaction(...)`, and its single output feeds the one
+ * `authorize()` decision. There is no second resolver authority system.
+ *
+ * The state transition remains exactly:
+ *
+ *   SAFETY_HOLD → ResolveRisk → WAITING
+ *
+ * Old Plan / Task / Reminder / schedule is never resumed or recreated here.
  */
 
 import pg from 'pg';
@@ -25,16 +37,17 @@ import {
   isSafetyError,
   lockFamilyForPrimaryDecision,
 
+  type ApprovedPolicyIdentity,
   type OpaqueEvidenceReference,
-  type SafetyResolutionAuthoritySource,
   type SafetyWriteTx,
 } from '@xiaoshuyin/domain';
 // S9-H01: package-internal primitive, deliberately not part of the
 // `@xiaoshuyin/domain` production root export surface.
 import { transitionCaseStatus } from '../../../../../packages/domain/src/safety/case-transition.js';
-import { withDrizzleRlsTransaction, type SafetyDrizzleTx } from '../db/drizzle-tx.js';
-import { withIdentityTransaction } from '../db/tx.js';
-import { requireCurrentFamily } from '../family-context.js';
+import {
+  withStaffCaseDrizzleRlsTransaction,
+  type SafetyDrizzleTx,
+} from '../db/drizzle-tx.js';
 import { requireFamilyAction } from '../authz.js';
 import { toHttpError } from '../plugins/error-handler.js';
 
@@ -52,15 +65,21 @@ const REVIEW_CARRIERS: Record<string, { table: string }> = {
 export interface ResolveRiskInput {
   accountId: string;
   personId: string;
+  /**
+   * The Family that contains the held Case. ResolveRisk is an internal Staff
+   * command: the Staff reviewer need not be a household member, so current-family
+   * inference from `family_members` is deliberately NOT used.
+   */
+  familyId: string;
   caseId: string;
   idempotencyKey: string;
   expectedCaseVersion: number;
   reviewEvidenceRefs: OpaqueEvidenceReference[];
   /**
-   * Composition seam. Production omits it and therefore fails closed; tests
-   * inject a verified capability from `tests/setup/safety-resolver.ts`.
+   * Approved/versioned Safety Policy / Rule identity. Revalidated exactly
+   * against the unresolved HOLD_ENTERED trace after the Case lock.
    */
-  authoritySource?: SafetyResolutionAuthoritySource;
+  approvedPolicyContext: ApprovedPolicyIdentity;
 }
 
 export interface ResolveRiskResponse {
@@ -71,6 +90,14 @@ export interface ResolveRiskResponse {
   fromVersion: number;
   version: number;
   riskEventId: string;
+}
+
+interface ActiveHoldTrace {
+  id: string;
+  policyRef: string;
+  policyVersion: string;
+  ruleRef: string;
+  ruleVersion: string;
 }
 
 function httpError(code: string, message?: string) {
@@ -88,12 +115,43 @@ function sortedRefs(refs: OpaqueEvidenceReference[]) {
     .sort((a, b) => `${a.kind}:${a.ref}`.localeCompare(`${b.kind}:${b.ref}`));
 }
 
+function assertPolicyContextShape(
+  context: ApprovedPolicyIdentity | null | undefined
+): asserts context is ApprovedPolicyIdentity {
+  if (typeof context !== 'object' || context === null) {
+    throw httpError('SAFETY_POLICY_CONTEXT_INVALID');
+  }
+  for (const value of [
+    context.policyRef,
+    context.policyVersion,
+    context.ruleRef,
+    context.ruleVersion,
+  ]) {
+    if (typeof value !== 'string' || value.trim() === '') {
+      throw httpError('SAFETY_POLICY_CONTEXT_INVALID');
+    }
+  }
+}
+
+function samePolicyContext(
+  trace: ActiveHoldTrace,
+  context: ApprovedPolicyIdentity
+): boolean {
+  return (
+    trace.policyRef === context.policyRef &&
+    trace.policyVersion === context.policyVersion &&
+    trace.ruleRef === context.ruleRef &&
+    trace.ruleVersion === context.ruleVersion
+  );
+}
+
 function buildRequestHash(input: {
   familyId: string;
   caseId: string;
   expectedCaseVersion: number;
   reviewEvidenceRefs: OpaqueEvidenceReference[];
   authorityRef: string;
+  approvedPolicyContext: ApprovedPolicyIdentity;
 }): string {
   return hashPayload({
     familyId: input.familyId,
@@ -101,6 +159,12 @@ function buildRequestHash(input: {
     expectedCaseVersion: input.expectedCaseVersion,
     reviewEvidenceRefs: sortedRefs(input.reviewEvidenceRefs),
     authorityRef: input.authorityRef,
+    approvedPolicyContext: {
+      policyRef: input.approvedPolicyContext.policyRef,
+      policyVersion: input.approvedPolicyContext.policyVersion,
+      ruleRef: input.approvedPolicyContext.ruleRef,
+      ruleVersion: input.approvedPolicyContext.ruleVersion,
+    },
   });
 }
 
@@ -151,13 +215,22 @@ async function assertEvidenceBelongsToCase(
   }
 }
 
-/** Exactly one unresolved HOLD_ENTERED trace must exist for the held period. */
+/**
+ * Exactly one unresolved HOLD_ENTERED trace must exist for the held period, and
+ * it must carry the complete approved policy/rule identity.
+ */
 async function findActiveHoldTrace(
   client: pg.PoolClient,
   input: { familyId: string; caseId: string }
-): Promise<string> {
-  const { rows } = await client.query<{ id: string }>(
-    `SELECT r.id
+): Promise<ActiveHoldTrace> {
+  const { rows } = await client.query<{
+    id: string;
+    policy_ref: string | null;
+    policy_version: string | null;
+    rule_ref: string | null;
+    rule_version: string | null;
+  }>(
+    `SELECT r.id, r.policy_ref, r.policy_version, r.rule_ref, r.rule_version
        FROM risk_events r
       WHERE r.family_id = $1
         AND r.case_id = $2
@@ -171,13 +244,66 @@ async function findActiveHoldTrace(
   // Trace inconsistency is an internal invariant failure, never a second
   // source of status truth.
   if (rows.length !== 1) throw httpError('INTERNAL_ERROR', 'Safety trace inconsistent');
-  return rows[0]!.id;
+  const row = rows[0]!;
+  if (
+    row.policy_ref === null ||
+    row.policy_version === null ||
+    row.rule_ref === null ||
+    row.rule_version === null
+  ) {
+    throw httpError('INTERNAL_ERROR', 'Safety trace policy identity missing');
+  }
+  return {
+    id: row.id,
+    policyRef: row.policy_ref,
+    policyVersion: row.policy_version,
+    ruleRef: row.rule_ref,
+    ruleVersion: row.rule_version,
+  };
+}
+
+/**
+ * The Staff authority gate raises PostgreSQL custom SQLSTATE codes. They are
+ * mapped to the same stable business denials as the existing authorization
+ * seam; no database detail leaks into the response.
+ */
+function rethrowStaffAuthorityGateError(error: unknown): never {
+  // Drizzle wraps driver errors in `DrizzleQueryError`. The authoritative
+  // PostgreSQL SQLSTATE (and its message) is on the inner cause chain.
+  let current: unknown = error;
+  let code: unknown;
+  let message: unknown;
+  for (let depth = 0; depth < 6 && current !== null && current !== undefined; depth += 1) {
+    const record = current as { code?: unknown; message?: unknown; cause?: unknown };
+    if (typeof record.code === 'string' && record.code.length === 5) {
+      code = record.code;
+      message = record.message;
+      break;
+    }
+    current = record.cause;
+  }
+
+  if (code === 'SRA01') {
+    throw httpError('SAFETY_RESOLUTION_AUTHORITY_DENIED');
+  }
+  if (
+    code === '42501' &&
+    typeof message === 'string' &&
+    message.includes('RLS_IDENTITY_CONTEXT_MISMATCH')
+  ) {
+    throw httpError('SAFETY_RESOLUTION_AUTHORITY_DENIED');
+  }
+  throw error;
 }
 
 export async function resolveRisk(
   pool: pg.Pool,
   input: ResolveRiskInput
 ): Promise<{ status: number; body: unknown }> {
+  const familyId = typeof input.familyId === 'string' ? input.familyId.toLowerCase() : '';
+  if (!UUID_PATTERN.test(familyId)) {
+    throw httpError('CASE_NOT_FOUND', 'Case not found');
+  }
   const caseId = input.caseId.toLowerCase();
   if (!UUID_PATTERN.test(caseId)) {
     throw httpError('CASE_NOT_FOUND', 'Case not found');
@@ -185,37 +311,35 @@ export async function resolveRisk(
   if (!Number.isInteger(input.expectedCaseVersion) || input.expectedCaseVersion < 1) {
     throw httpError('STALE_CASE_VERSION');
   }
+  assertPolicyContextShape(input.approvedPolicyContext);
   try {
     assertEvidenceShape(input.reviewEvidenceRefs);
   } catch {
     throw httpError('SAFETY_REVIEW_EVIDENCE_INVALID');
   }
 
-  const familyId = await withIdentityTransaction(
-    pool,
-    { accountId: input.accountId, purpose: 'FAMILY_MANAGEMENT' },
-    (tx) => requireCurrentFamily(tx, input.personId)
-  );
-
-  const authoritySource =
-    input.authoritySource ?? createProductionSafetyResolutionAuthoritySource();
-
   try {
-    return await withDrizzleRlsTransaction(
+    return await withStaffCaseDrizzleRlsTransaction(
       pool,
       {
         familyId,
         accountId: input.accountId,
         personId: input.personId,
+        caseId,
         purpose: 'FAMILY_MANAGEMENT',
+        approvedPolicyContext: input.approvedPolicyContext,
       },
       async (tx, client) => {
-        // Resolve the separate capability BEFORE any disclosure or mutation.
+        // The Staff gate has already verified identity + SAFETY_RESOLVE grant +
+        // exact Case assignment. The production source reads only that one
+        // transaction-local fact; it is not a second decision.
+        const authoritySource = createProductionSafetyResolutionAuthoritySource(client);
         const authority = await authoritySource.resolve({
           familyId,
           caseId,
           accountId: input.accountId,
           personId: input.personId,
+          approvedPolicyContext: input.approvedPolicyContext,
         });
         if (authority.status === 'UNAVAILABLE') {
           throw httpError('SAFETY_RESOLUTION_AUTHORITY_UNAVAILABLE');
@@ -224,6 +348,8 @@ export async function resolveRisk(
           throw httpError('SAFETY_RESOLUTION_AUTHORITY_DENIED');
         }
 
+        // The single authorization entry point. Household membership / manager /
+        // guardian facts are deliberately irrelevant for CASE_RESOLVE_RISK.
         await requireFamilyAction(client, {
           accountId: input.accountId,
           personId: input.personId,
@@ -241,6 +367,7 @@ export async function resolveRisk(
           expectedCaseVersion: input.expectedCaseVersion,
           reviewEvidenceRefs: input.reviewEvidenceRefs,
           authorityRef: authority.authorityRef,
+          approvedPolicyContext: input.approvedPolicyContext,
         });
         const keyBytes = caseIdempotencyKeyBytes(input.idempotencyKey);
 
@@ -272,15 +399,20 @@ export async function resolveRisk(
           throw httpError('STALE_CASE_VERSION');
         }
 
-        // Review evidence must exist under its own carrier contract.
+        // Review evidence must exist under its own carrier contract. There is
+        // exactly one evidence model; no second review-evidence store is added.
         await assertEvidenceBelongsToCase(client, {
           familyId,
           caseId,
           refs: input.reviewEvidenceRefs,
         });
 
-        // The trace is linkage evidence, never a second status source.
-        const holdTraceId = await findActiveHoldTrace(client, { familyId, caseId });
+        // The trace is linkage evidence and the binding source for the approved
+        // policy context. It is never a second status source.
+        const holdTrace = await findActiveHoldTrace(client, { familyId, caseId });
+        if (!samePolicyContext(holdTrace, input.approvedPolicyContext)) {
+          throw httpError('SAFETY_POLICY_CONTEXT_INVALID');
+        }
 
         const transitioned = await transitionCaseStatus(asSafetyWriteTx(tx), {
           caseId,
@@ -294,7 +426,7 @@ export async function resolveRisk(
           caseId,
           actorAccountId: input.accountId,
           decisionCaseVersion: locked.version,
-          resolutionOfRiskEventId: holdTraceId,
+          resolutionOfRiskEventId: holdTrace.id,
           evidenceRefs: input.reviewEvidenceRefs,
           resolutionAuthorityRef: authority.authorityRef,
         });
@@ -320,6 +452,20 @@ export async function resolveRisk(
           fromVersion: locked.version,
           toVersion: transitioned.version,
           resolutionAuthorityRef: authority.authorityRef,
+          resolutionPolicyContext: input.approvedPolicyContext,
+          ...(authority.staffIdentityId === undefined
+            ? {}
+            : {
+                staffAuthority: {
+                  staffIdentityId: authority.staffIdentityId,
+                  ...(authority.capabilityGrantId === undefined
+                    ? {}
+                    : { capabilityGrantId: authority.capabilityGrantId }),
+                  ...(authority.caseAssignmentId === undefined
+                    ? {}
+                    : { caseAssignmentId: authority.caseAssignmentId }),
+                },
+              }),
         });
 
         const body: ResolveRiskResponse = {
@@ -347,6 +493,7 @@ export async function resolveRisk(
     );
   } catch (error) {
     if (isSafetyError(error)) throw httpError(error.code);
-    throw error;
+
+    rethrowStaffAuthorityGateError(error);
   }
 }

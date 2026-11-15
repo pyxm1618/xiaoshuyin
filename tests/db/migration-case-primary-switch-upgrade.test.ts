@@ -465,6 +465,79 @@ const FOUNDATION_REM1_NEW_OBJECTS = [
   'policy:accounts_binding_lock',
 ].sort();
 
+/** AUTH-007 + AUTH-008 Staff resolver authority schema delta (migration 021). */
+const AUTH007_NEW_CONSTRAINTS = [
+  'persons_id_account_id_key',
+  'staff_capability_grants_capability_check',
+  'staff_capability_grants_capability_not_null',
+  'staff_capability_grants_capability_scope_not_null',
+  'staff_capability_grants_granted_at_not_null',
+  'staff_capability_grants_granted_by_person_id_fkey',
+  'staff_capability_grants_granted_by_person_id_not_null',
+  'staff_capability_grants_id_not_null',
+  'staff_capability_grants_pkey',
+  'staff_capability_grants_revocation_consistency',
+  'staff_capability_grants_revoked_by_person_id_fkey',
+  'staff_capability_grants_revoker_consistency',
+  'staff_capability_grants_scope_check',
+  'staff_capability_grants_staff_identity_id_fkey',
+  'staff_capability_grants_staff_identity_id_not_null',
+  'staff_capability_grants_status_check',
+  'staff_capability_grants_status_not_null',
+  'staff_capability_grants_valid_from_not_null',
+  'staff_capability_grants_validity_check',
+  'staff_case_assignments_assigned_at_not_null',
+  'staff_case_assignments_assigned_by_person_id_fkey',
+  'staff_case_assignments_assigned_by_person_id_not_null',
+  'staff_case_assignments_case_family_fk',
+  'staff_case_assignments_case_id_not_null',
+  'staff_case_assignments_family_id_fkey',
+  'staff_case_assignments_family_id_not_null',
+  'staff_case_assignments_id_not_null',
+  'staff_case_assignments_pkey',
+  'staff_case_assignments_revocation_consistency',
+  'staff_case_assignments_revoked_by_person_id_fkey',
+  'staff_case_assignments_revoker_consistency',
+  'staff_case_assignments_staff_identity_id_fkey',
+  'staff_case_assignments_staff_identity_id_not_null',
+  'staff_case_assignments_status_check',
+  'staff_case_assignments_status_not_null',
+  'staff_case_assignments_valid_from_not_null',
+  'staff_case_assignments_validity_check',
+  'staff_identities_account_id_fkey',
+  'staff_identities_account_id_not_null',
+  'staff_identities_account_key',
+  'staff_identities_created_at_not_null',
+  'staff_identities_id_not_null',
+  'staff_identities_identity_kind_check',
+  'staff_identities_identity_kind_not_null',
+  'staff_identities_person_account_fk',
+  'staff_identities_person_id_fkey',
+  'staff_identities_person_id_not_null',
+  'staff_identities_person_key',
+  'staff_identities_pkey',
+  'staff_identities_revocation_consistency',
+  'staff_identities_revoked_by_person_id_fkey',
+  'staff_identities_revoker_consistency',
+  'staff_identities_status_check',
+  'staff_identities_status_not_null',
+].sort();
+
+const AUTH007_NEW_OBJECTS = [
+  'table:staff_identities',
+  'table:staff_capability_grants',
+  'table:staff_case_assignments',
+  'policy:staff_identities_authority_read',
+  'policy:staff_identities_maintenance',
+  'policy:staff_capability_grants_authority_read',
+  'policy:staff_capability_grants_maintenance',
+  'policy:staff_case_assignments_authority_read',
+  'policy:staff_case_assignments_maintenance',
+  'trigger:staff_identities_history_guard',
+  'trigger:staff_capability_grants_history_guard',
+  'trigger:staff_case_assignments_history_guard',
+].sort();
+
 
 /** Constraints whose definitions 007 is authorized to rewrite. */
 const SLICE7_CONSTRAINT_CHANGES = [
@@ -643,7 +716,7 @@ describe('current-main 001–006 -> Slice 7 007 populated upgrade (S7-III-M03)',
     expect(output).toContain('APPLY 009_safety_hold_control_foundation.sql');
     expect(output).not.toContain('APPLY 001_initial_schema.sql');
     expect(output).not.toContain('APPLY 006_case_status_paused_removal.sql');
-    expect(output).toMatch(/Migration complete: 14 new, 7 previously applied\./);
+    expect(output).toMatch(/Migration complete: 15 new, 7 previously applied\./);
 
     // Rows preserved verbatim, table by table.
     expect(await rowSnapshot(seed)).toEqual(beforeRows);
@@ -743,6 +816,7 @@ describe('current-main 001–006 -> Slice 7 007 populated upgrade (S7-III-M03)',
         ...SLICE14_NEW_CONSTRAINTS,
         ...FOUNDATION_REM1_NEW_CONSTRAINTS,
         ...AUTH006_NEW_CONSTRAINTS,
+        ...AUTH007_NEW_CONSTRAINTS,
       ].sort()
     );
     const changedConstraints = beforeConstraintNames.filter(
@@ -778,6 +852,7 @@ describe('current-main 001–006 -> Slice 7 007 populated upgrade (S7-III-M03)',
       ...SLICE13_NEW_OBJECTS,
       ...SLICE14_NEW_OBJECTS,
       ...FOUNDATION_REM1_NEW_OBJECTS,
+      ...AUTH007_NEW_OBJECTS,
       'trigger:accounts_status_invalidates_sessions',
     ].sort());
 
@@ -806,7 +881,7 @@ describe('current-main 001–006 -> Slice 7 007 populated upgrade (S7-III-M03)',
     const beforeReplayObjects = await objectFingerprint(seed);
 
     const output = runMigrator(upgradeUrl);
-    expect(output).toMatch(/Migration complete: 0 new, 21 previously applied\./);
+    expect(output).toMatch(/Migration complete: 0 new, 22 previously applied\./);
     expect(output).not.toContain('APPLY 007_case_primary_switch.sql');
     expect(output).not.toContain('APPLY 009_safety_hold_control_foundation.sql');
 
@@ -833,6 +908,7 @@ describe('current-main 001–006 -> Slice 7 007 populated upgrade (S7-III-M03)',
       '018_foundation_database_integrity_1.sql',
       '019_auth_disabled_hard_disable.sql',
       '020_problem_formulation_review_state.sql',
+      '021_safety_resolver_staff_authority.sql',
     ]);
   }, 180_000);
 });

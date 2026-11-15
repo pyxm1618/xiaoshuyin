@@ -23,6 +23,7 @@ const EXPECTED: Record<string, number> = {
   SAFETY_PRECHECK_STALE: 409,
   SAFETY_PRECHECK_INVALID: 422,
   SAFETY_REVIEW_EVIDENCE_INVALID: 422,
+  SAFETY_POLICY_CONTEXT_INVALID: 422,
   SAFETY_RESOLUTION_AUTHORITY_DENIED: 403,
   SAFETY_RESOLUTION_AUTHORITY_UNAVAILABLE: 403,
   SAFETY_HOLD_REQUIRED: 409,
@@ -109,5 +110,39 @@ describe('T913 Safety error matrix (T913)', () => {
       'riskEventId',
       'toVersion',
     ]);
+  });
+
+  it('binds resolution audit metadata to the approved policy context and Staff authority', () => {
+    const metadata = buildSafetyAuditMetadata({
+      riskEventId: 'rid',
+      fromVersion: 1,
+      toVersion: 2,
+      resolutionAuthorityRef: 'staff_identity:sid;capability_grant:gid;case_assignment:aid',
+      resolutionPolicyContext: {
+        policyRef: 'policy.safety',
+        policyVersion: '3',
+        ruleRef: 'rule.safety',
+        ruleVersion: '7',
+      },
+      staffAuthority: {
+        staffIdentityId: 'sid',
+        capabilityGrantId: 'gid',
+        caseAssignmentId: 'aid',
+      },
+    });
+
+    expect(metadata).toEqual({
+      riskEventId: 'rid',
+      fromVersion: 1,
+      toVersion: 2,
+      resolutionAuthorityRef: 'staff_identity:sid;capability_grant:gid;case_assignment:aid',
+      policyRef: 'policy.safety',
+      policyVersion: '3',
+      ruleRef: 'rule.safety',
+      ruleVersion: '7',
+      staffIdentityId: 'sid',
+      capabilityGrantId: 'gid',
+      caseAssignmentId: 'aid',
+    });
   });
 });

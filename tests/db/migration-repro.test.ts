@@ -19,11 +19,11 @@ const MIGRATION_URL = process.env['MIGRATION_DATABASE_URL'] ?? process.env['DATA
 
 // Expected final object counts (Slice 1/2 + Case Core + Slice 3 Evidence + Slice 6 binding)
 const EXPECTED_ENUMS = 24; // + independent problem_formulation_review_state (AUTH-006)
-const EXPECTED_TABLES = 30; // + Slice 13 target items + Slice 14 Contract/roleplay tables
+const EXPECTED_TABLES = 33; // + AUTH-007/AUTH-008 Staff authority tables
 const EXPECTED_RLS_FUNCTIONS = 4; // app_family_id, app_person_id, app_account_id, app_current_purpose
 const EXPECTED_CONTEXT_FUNCTIONS = 4; // set_account_context, set_identity_context, set_family_context, create_family
-const EXPECTED_POLICIES = 65; // + Foundation accounts least-privilege policies
-const EXPECTED_TRIGGERS = 6; // prior triggers + Slice 13 target-item guards + Slice 14 Contract guard
+const EXPECTED_POLICIES = 71; // + Staff authority read/maintenance policies
+const EXPECTED_TRIGGERS = 9; // prior triggers + 3 Staff authority history guards
 
 const EXPECTED_ENUM_NAMES = [
   'account_status',
@@ -83,6 +83,9 @@ const EXPECTED_TABLE_NAMES = [
   'risk_events',
   'scene_artifacts',
   'scene_node_states',
+  'staff_capability_grants',
+  'staff_case_assignments',
+  'staff_identities',
 ].sort();
 
 describe('Migration Reproducibility (T011 RED)', () => {
@@ -113,7 +116,7 @@ describe('Migration Reproducibility (T011 RED)', () => {
     expect(enumNames.length).toBe(EXPECTED_ENUMS);
   });
 
-  it('should have all 30 tables', async () => {
+  it('should have all 33 tables', async () => {
     const { rows } = await client.query(`
       SELECT tablename FROM pg_tables
       WHERE schemaname = 'public'
@@ -149,7 +152,7 @@ describe('Migration Reproducibility (T011 RED)', () => {
     expect(rows.length).toBe(EXPECTED_CONTEXT_FUNCTIONS);
   });
 
-  it('should have 65 RLS policies', async () => {
+  it('should have 71 RLS policies', async () => {
     const { rows } = await client.query(`
       SELECT policyname, tablename FROM pg_policies
       WHERE schemaname = 'public'

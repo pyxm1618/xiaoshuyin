@@ -107,6 +107,13 @@ const SLICE5_TRIGGERS = [
   'binding_confirmations_no_update_delete', 'identity_binding_audit_no_update_delete',
 ];
 
+// AUTH-007 + AUTH-008 minimum Staff authority foundation. These platform
+// tables are FORCE-RLS and the runtime role has no direct table privilege; the
+// only runtime read path is the SECURITY DEFINER authority gate.
+const STAFF_AUTHORITY_TABLES = [
+  'staff_identities', 'staff_capability_grants', 'staff_case_assignments',
+].sort();
+
 const EXPECTED_TABLES = [
   'accounts', 'assertions', 'business_audit_events', 'case_events', 'cases',
   'compliance_feature_policies',
@@ -114,6 +121,7 @@ const EXPECTED_TABLES = [
   'guardian_consent_requests', 'idempotency_keys', 'observations',
   'person_compliance_profiles', 'person_profile_values', 'persons',
   'problem_formulations',
+  ...STAFF_AUTHORITY_TABLES,
 ].sort();
 
 const EXPECTED_ENUMS = [
@@ -130,6 +138,7 @@ const EXPECTED_UUIDV7_TABLES = [
   'consent_records', 'dialogue_messages', 'families', 'family_members',
   'guardian_consent_requests', 'idempotency_keys', 'observations',
   'person_profile_values', 'persons', 'problem_formulations',
+  ...STAFF_AUTHORITY_TABLES,
 ].sort();
 
 async function q(client, sql) {
@@ -191,6 +200,23 @@ async function collect(client) {
       SELECT rolname, rolbypassrls FROM pg_roles
        WHERE rolname IN ('xiaoshuyin_app','xiaoshuyin_migrator') ORDER BY rolname
     `),
+    staffPrivileges: await q(client, `
+      SELECT
+        has_table_privilege('xiaoshuyin_app', 'staff_identities', 'SELECT') AS identity_select,
+        has_table_privilege('xiaoshuyin_app', 'staff_identities', 'INSERT') AS identity_insert,
+        has_table_privilege('xiaoshuyin_app', 'staff_capability_grants', 'SELECT') AS grant_select,
+        has_table_privilege('xiaoshuyin_app', 'staff_case_assignments', 'SELECT') AS assignment_select,
+        has_function_privilege(
+          'xiaoshuyin_app',
+          'app.set_staff_case_context(uuid,uuid,uuid,uuid,text,text,text,text,text)',
+          'EXECUTE'
+        ) AS authority_gate_execute,
+        has_function_privilege(
+          'xiaoshuyin_app',
+          'app.safety_resolution_authority_ref()',
+          'EXECUTE'
+        ) AS authority_ref_execute
+    `),
     personsCols: await q(client, `
       SELECT column_name FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name = 'persons'
@@ -236,6 +262,25 @@ function verifyStructure(label, d) {
     (a) => a.length === 5 && a.every((s) => s.endsWith('=true/true')));
   check('accounts ENABLE + FORCE RLS', 'true/true',
     `${rlsMap['accounts']?.relrowsecurity}/${rlsMap['accounts']?.relforcerowsecurity}`);
+
+  const staffRlsFlags = STAFF_AUTHORITY_TABLES.map(
+    (t) => `${t}=${rlsMap[t]?.relrowsecurity}/${rlsMap[t]?.relforcerowsecurity}`
+  );
+  check('3 张 Staff authority 表 relrowsecurity/relforcerowsecurity', 'true/true × 3',
+    staffRlsFlags,
+    (a) => a.length === 3 && a.every((s) => s.endsWith('=true/true')));
+
+  const staffPrivileges = d.staffPrivileges[0] ?? {};
+  check('Staff authority: runtime 无表权限 + 仅函数门禁可执行',
+    JSON.stringify({
+      identity_select: false,
+      identity_insert: false,
+      grant_select: false,
+      assignment_select: false,
+      authority_gate_execute: true,
+      authority_ref_execute: true,
+    }),
+    JSON.stringify(staffPrivileges));
 
   const owners = [...new Set(EXPECTED_TABLES.map((t) => rlsMap[t]?.owner))];
   check('业务表 owner', 'xiaoshuyin_migrator', owners,
@@ -445,11 +490,12 @@ check('upgrade 仅 APPLY 004_evidence_core + 004_identity_binding + 005_case_par
       /APPLY 017_digital_use_phone_use_contract_runtime\.sql/.test(output) &&
       /APPLY 018_foundation_database_integrity_1\.sql/.test(output) &&
       /APPLY 019_auth_disabled_hard_disable\.sql/.test(output) &&
-      /APPLY 020_problem_formulation_review_state\.sql/.test(output));
+      /APPLY 020_problem_formulation_review_state\.sql/.test(output) &&
+      /APPLY 021_safety_resolver_staff_authority\.sql/.test(output));
     check(
-      'upgrade 结果为 18 new / 3 previously applied',
+      'upgrade 结果为 19 new / 3 previously applied',
       true,
-      /Migration complete: 18 new, 3 previously applied\./.test(output)
+      /Migration complete: 19 new, 3 previously applied\./.test(output)
     );
 
     client = new pg.Client({ connectionString: tmpUrl.toString() });
@@ -488,6 +534,8 @@ check('upgrade 仅 APPLY 004_evidence_core + 004_identity_binding + 005_case_par
       '019_auth_disabled_hard_disable.sql',
       // AUTH-006 Problem Formulation lifecycle / review-state reconciliation.
       '020_problem_formulation_review_state.sql',
+      // AUTH-007 + AUTH-008 minimum Staff resolver authority foundation.
+      '021_safety_resolver_staff_authority.sql',
     ], afterRecords.rows.map((r) => r.filename));
     check(
       '001–003 历史记录时间戳未被改写',

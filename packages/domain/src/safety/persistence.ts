@@ -80,6 +80,22 @@ export interface SafetyAuditEventInput {
   toVersion: number;
   /** Present only for a successful resolution. */
   resolutionAuthorityRef?: string;
+  /**
+   * AUTH-007 + AUTH-008: the approved/versioned Safety Policy context this
+   * resolution was bound to. Present only for a successful resolution.
+   */
+  resolutionPolicyContext?: ApprovedPolicyIdentity;
+  /**
+   * AUTH-008: structured Staff authority identity for the same resolution. The
+   * opaque `resolutionAuthorityRef` remains the canonical linkage string; these
+   * fields make grant / assignment reconstruction explicit in the existing
+   * business audit event rather than a second audit subsystem.
+   */
+  staffAuthority?: {
+    staffIdentityId: string;
+    capabilityGrantId?: string;
+    caseAssignmentId?: string;
+  } | null;
 }
 
 /** Exact `case_events.metadata` shape for the two Safety events. */
@@ -97,6 +113,7 @@ export function buildSafetyCaseEventMetadata(input: Omit<SafetyCaseEventInput, '
 export function buildSafetyAuditMetadata(
   input: Omit<SafetyAuditEventInput, 'familyId' | 'caseId' | 'actorAccountId' | 'eventType'>
 ) {
+  const staffAuthority = input.staffAuthority ?? undefined;
   return {
     riskEventId: input.riskEventId,
     fromVersion: input.fromVersion,
@@ -104,6 +121,25 @@ export function buildSafetyAuditMetadata(
     ...(input.resolutionAuthorityRef === undefined
       ? {}
       : { resolutionAuthorityRef: input.resolutionAuthorityRef }),
+    ...(input.resolutionPolicyContext === undefined
+      ? {}
+      : {
+          policyRef: input.resolutionPolicyContext.policyRef,
+          policyVersion: input.resolutionPolicyContext.policyVersion,
+          ruleRef: input.resolutionPolicyContext.ruleRef,
+          ruleVersion: input.resolutionPolicyContext.ruleVersion,
+        }),
+    ...(staffAuthority === undefined
+      ? {}
+      : {
+          staffIdentityId: staffAuthority.staffIdentityId,
+          ...(staffAuthority.capabilityGrantId === undefined
+            ? {}
+            : { capabilityGrantId: staffAuthority.capabilityGrantId }),
+          ...(staffAuthority.caseAssignmentId === undefined
+            ? {}
+            : { caseAssignmentId: staffAuthority.caseAssignmentId }),
+        }),
   };
 }
 

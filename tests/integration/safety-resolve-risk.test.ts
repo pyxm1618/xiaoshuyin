@@ -1,5 +1,10 @@
 /**
- * T910 — `ResolveRisk`: the unique legal exit, production fail-closed.
+ * T910 — `ResolveRisk`: the unique legal exit, through the single production
+ * Staff authority gate.
+ *
+ * AUTH-007 + AUTH-008: every successful call here requires the persisted Staff
+ * identity + SAFETY_RESOLVE grant + exact Case assignment facts. Family manager
+ * identity alone is no longer sufficient.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -11,13 +16,12 @@ import {
   runSafetyPrecheck,
   type ApprovedPolicyIdentity,
 } from '../../packages/domain/src/safety/index.js';
-import {
-  createVerifiedTestSafetyResolutionAuthoritySource,
-  createDeniedTestSafetyResolutionAuthoritySource,
-  TEST_SAFETY_AUTHORITY_REF,
-} from '../setup/safety-resolver.js';
 import { createAdminPool } from '../setup/db.js';
-import { createSafetyFixture, type SafetyFixture } from '../setup/safety.js';
+import {
+  createSafetyFixture,
+  type SafetyFixture,
+  type StaffAuthoritySeed,
+} from '../setup/safety.js';
 
 const PREFIX = 't910_';
 
@@ -53,11 +57,12 @@ describe('T910 ResolveRisk', () => {
     await fixture.app.close();
   });
 
-  async function createHeldCase(): Promise<{
+  async function createHeldCase(options: { seedStaff?: boolean } = {}): Promise<{
     caseId: string;
     heldVersion: number;
     phase: string;
     messageId: string;
+    staff: StaffAuthoritySeed | null;
   }> {
     const created = await fixture.createCase(owner);
     const before = await fixture.getCase(created.id);
@@ -95,44 +100,53 @@ describe('T910 ResolveRisk', () => {
     });
     expect(message.statusCode).toBe(201);
 
+    const staff =
+      options.seedStaff === false
+        ? null
+        : await fixture.seedStaffAuthority({
+            accountId: owner.accountId,
+            personId: owner.personId,
+            familyId,
+            caseId: created.id,
+            grantedByPersonId: owner.personId,
+            assignedByPersonId: owner.personId,
+          });
+
     return {
       caseId: created.id,
       heldVersion: held.version,
       phase: held.phase,
       messageId: message.json().id as string,
+      staff,
     };
   }
-
-  const verified = () => createVerifiedTestSafetyResolutionAuthoritySource();
 
   function resolve(
     caseId: string,
     expectedCaseVersion: number,
     reviewEvidenceRefs: Array<{ kind: string; ref: string }>,
-    options: {
-      key?: string;
-      authoritySource?: ReturnType<typeof createVerifiedTestSafetyResolutionAuthoritySource>;
-    } = {}
+    options: { key?: string } = {}
   ) {
     return resolveRisk(fixture.pool, {
       accountId: owner.accountId,
       personId: owner.personId,
+      familyId,
       caseId,
       idempotencyKey: options.key ?? nextKey('resolve'),
       expectedCaseVersion,
       reviewEvidenceRefs,
-      ...(options.authoritySource ? { authoritySource: options.authoritySource } : {}),
+      approvedPolicyContext: IDENTITY,
     });
   }
 
-  it('fails closed in production composition (no authority source)', async () => {
-    const held = await createHeldCase();
+  it('denies a Family Manager without Staff authority in production composition', async () => {
+    const held = await createHeldCase({ seedStaff: false });
     const riskBefore = await fixture.countRiskEvents(held.caseId);
     const eventsBefore = await fixture.countCaseEvents(held.caseId);
 
     await expect(
       resolve(held.caseId, held.heldVersion, [{ kind: 'MESSAGE', ref: held.messageId }])
-    ).rejects.toMatchObject({ code: 'SAFETY_RESOLUTION_AUTHORITY_UNAVAILABLE' });
+    ).rejects.toMatchObject({ code: 'SAFETY_RESOLUTION_AUTHORITY_DENIED' });
 
     const after = await fixture.getCase(held.caseId);
     expect(after.status).toBe('SAFETY_HOLD');
@@ -141,26 +155,22 @@ describe('T910 ResolveRisk', () => {
     expect(await fixture.countCaseEvents(held.caseId)).toBe(eventsBefore);
   });
 
-  it('denies an explicitly denied authority with zero writes', async () => {
+  it('denies a revoked SAFETY_RESOLVE grant with zero writes', async () => {
     const held = await createHeldCase();
+    await fixture.revokeStaffCapability(held.staff!.capabilityGrantId, owner.personId);
     await expect(
-      resolve(held.caseId, held.heldVersion, [{ kind: 'MESSAGE', ref: held.messageId }], {
-        authoritySource: createDeniedTestSafetyResolutionAuthoritySource(),
-      })
+      resolve(held.caseId, held.heldVersion, [{ kind: 'MESSAGE', ref: held.messageId }])
     ).rejects.toMatchObject({ code: 'SAFETY_RESOLUTION_AUTHORITY_DENIED' });
     expect((await fixture.getCase(held.caseId)).status).toBe('SAFETY_HOLD');
   });
 
-  it('resolves SAFETY_HOLD -> WAITING with a verified capability and valid evidence', async () => {
+  it('resolves SAFETY_HOLD -> WAITING with valid Staff authority and evidence', async () => {
     const held = await createHeldCase();
     const riskBefore = await fixture.countRiskEvents(held.caseId);
 
-    const result = await resolve(
-      held.caseId,
-      held.heldVersion,
-      [{ kind: 'MESSAGE', ref: held.messageId }],
-      { authoritySource: verified() }
-    );
+    const result = await resolve(held.caseId, held.heldVersion, [
+      { kind: 'MESSAGE', ref: held.messageId },
+    ]);
 
     expect(result.status).toBe(200);
     const body = result.body as Record<string, unknown>;
@@ -184,10 +194,21 @@ describe('T910 ResolveRisk', () => {
     );
     expect(resolution).toHaveLength(1);
     expect(resolution[0]).toMatchObject({
-      resolution_authority_ref: TEST_SAFETY_AUTHORITY_REF,
       decision_case_version: held.heldVersion,
       policy_ref: null,
     });
+    expect(resolution[0].resolution_authority_ref).toContain(
+      `staff_identity:${held.staff!.staffIdentityId}`
+    );
+    expect(resolution[0].resolution_authority_ref).toContain(
+      `capability_grant:${held.staff!.capabilityGrantId}`
+    );
+    expect(resolution[0].resolution_authority_ref).toContain(
+      `case_assignment:${held.staff!.caseAssignmentId}`
+    );
+    expect(resolution[0].resolution_authority_ref).toContain(
+      `policy:${IDENTITY.policyRef}@${IDENTITY.policyVersion}`
+    );
     expect(resolution[0].resolution_of_risk_event_id).toBeTruthy();
     expect(await fixture.countRiskEvents(held.caseId)).toBe(riskBefore + 1);
 
@@ -205,16 +226,26 @@ describe('T910 ResolveRisk', () => {
     });
 
     const { rows: audit } = await admin.query(
-      `SELECT metadata FROM business_audit_events
+      `SELECT metadata, actor_account_id FROM business_audit_events
         WHERE resource_id = $1 AND event_type = 'CASE_RISK_RESOLVED'`,
       [held.caseId]
     );
     expect(audit).toHaveLength(1);
+    expect(audit[0].actor_account_id).toBe(owner.accountId);
     expect(audit[0].metadata).toEqual({
       riskEventId: body.riskEventId,
       fromVersion: held.heldVersion,
       toVersion: held.heldVersion + 1,
-      resolutionAuthorityRef: TEST_SAFETY_AUTHORITY_REF,
+      resolutionAuthorityRef: expect.stringContaining(
+        `staff_identity:${held.staff!.staffIdentityId}`
+      ),
+      policyRef: IDENTITY.policyRef,
+      policyVersion: IDENTITY.policyVersion,
+      ruleRef: IDENTITY.ruleRef,
+      ruleVersion: IDENTITY.ruleVersion,
+      staffIdentityId: held.staff!.staffIdentityId,
+      capabilityGrantId: held.staff!.capabilityGrantId,
+      caseAssignmentId: held.staff!.caseAssignmentId,
     });
 
     // No auto-resume: nothing besides the Safety transition touched the Case.
@@ -241,7 +272,7 @@ describe('T910 ResolveRisk', () => {
 
     for (const refs of invalidSets) {
       await expect(
-        resolve(held.caseId, held.heldVersion, refs, { authoritySource: verified() })
+        resolve(held.caseId, held.heldVersion, refs)
       ).rejects.toMatchObject({ code: 'SAFETY_REVIEW_EVIDENCE_INVALID' });
     }
 
@@ -259,12 +290,9 @@ describe('T910 ResolveRisk', () => {
     expect(otherMessage.statusCode).toBe(201);
 
     await expect(
-      resolve(
-        held.caseId,
-        held.heldVersion,
-        [{ kind: 'MESSAGE', ref: otherMessage.json().id }],
-        { authoritySource: verified() }
-      )
+      resolve(held.caseId, held.heldVersion, [
+        { kind: 'MESSAGE', ref: otherMessage.json().id },
+      ])
     ).rejects.toMatchObject({ code: 'SAFETY_REVIEW_EVIDENCE_INVALID' });
 
     expect((await fixture.getCase(held.caseId)).status).toBe('SAFETY_HOLD');
@@ -273,16 +301,19 @@ describe('T910 ResolveRisk', () => {
   it('rejects a stale revision and a non-held Case', async () => {
     const held = await createHeldCase();
     await expect(
-      resolve(
-        held.caseId,
-        held.heldVersion - 1,
-        [{ kind: 'MESSAGE', ref: held.messageId }],
-        { authoritySource: verified() }
-      )
+      resolve(held.caseId, held.heldVersion - 1, [{ kind: 'MESSAGE', ref: held.messageId }])
     ).rejects.toMatchObject({ code: 'STALE_CASE_VERSION' });
 
     const open = await fixture.createCase(owner);
     const openRow = await fixture.getCase(open.id);
+    await fixture.seedStaffAuthority({
+      accountId: owner.accountId,
+      personId: owner.personId,
+      familyId,
+      caseId: open.id,
+      grantedByPersonId: owner.personId,
+      assignedByPersonId: owner.personId,
+    });
     const openMessage = await fixture.app.inject({
       method: 'POST',
       url: `/api/v1/cases/${open.id}/messages`,
@@ -294,11 +325,26 @@ describe('T910 ResolveRisk', () => {
     });
 
     await expect(
-      resolve(open.id, openRow.version, [{ kind: 'MESSAGE', ref: openMessage.json().id }], {
-        authoritySource: verified(),
-      })
+      resolve(open.id, openRow.version, [{ kind: 'MESSAGE', ref: openMessage.json().id }])
     ).rejects.toMatchObject({ code: 'SAFETY_HOLD_REQUIRED' });
     expect((await fixture.getCase(open.id)).status).toBe('OPEN');
+  });
+
+  it('rejects a stale or mismatched approved Safety Policy context', async () => {
+    const held = await createHeldCase();
+    await expect(
+      resolveRisk(fixture.pool, {
+        accountId: owner.accountId,
+        personId: owner.personId,
+        familyId,
+        caseId: held.caseId,
+        idempotencyKey: nextKey('policy'),
+        expectedCaseVersion: held.heldVersion,
+        reviewEvidenceRefs: [{ kind: 'MESSAGE', ref: held.messageId }],
+        approvedPolicyContext: { ...IDENTITY, policyVersion: '2' },
+      })
+    ).rejects.toMatchObject({ code: 'SAFETY_POLICY_CONTEXT_INVALID' });
+    expect((await fixture.getCase(held.caseId)).status).toBe('SAFETY_HOLD');
   });
 
   it('replays the same key and rejects a changed payload', async () => {
@@ -306,18 +352,12 @@ describe('T910 ResolveRisk', () => {
     const key = nextKey('replay');
     const refs = [{ kind: 'MESSAGE', ref: held.messageId }];
 
-    const first = await resolve(held.caseId, held.heldVersion, refs, {
-      key,
-      authoritySource: verified(),
-    });
+    const first = await resolve(held.caseId, held.heldVersion, refs, { key });
     const riskAfter = await fixture.countRiskEvents(held.caseId);
     const eventsAfter = await fixture.countCaseEvents(held.caseId);
     const auditAfter = await fixture.countAuditEvents(held.caseId);
 
-    const second = await resolve(held.caseId, held.heldVersion, refs, {
-      key,
-      authoritySource: verified(),
-    });
+    const second = await resolve(held.caseId, held.heldVersion, refs, { key });
     expect(second).toEqual(first);
     expect(await fixture.countRiskEvents(held.caseId)).toBe(riskAfter);
     expect(await fixture.countCaseEvents(held.caseId)).toBe(eventsAfter);
@@ -328,7 +368,6 @@ describe('T910 ResolveRisk', () => {
     await expect(
       resolve(other.caseId, other.heldVersion, [{ kind: 'MESSAGE', ref: other.messageId }], {
         key,
-        authoritySource: verified(),
       })
     ).rejects.toMatchObject({ code: 'IDEMPOTENCY_PAYLOAD_MISMATCH' });
   });

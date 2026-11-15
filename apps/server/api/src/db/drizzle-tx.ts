@@ -24,7 +24,7 @@
 import pg from 'pg';
 import { sql } from 'drizzle-orm';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
-import { safetySchema } from '@xiaoshuyin/domain';
+import { safetySchema, type ApprovedPolicyIdentity } from '@xiaoshuyin/domain';
 
 /** The typed Drizzle database bound to the Slice 9 schema projection. */
 export type SafetyDrizzleDb = NodePgDatabase<typeof safetySchema>;
@@ -142,6 +142,91 @@ export async function withDrizzleRlsTransaction<T>(
       await tx.execute(
         sql`SELECT app.set_family_context(${opts.familyId}, ${opts.personId}, ${opts.purpose})`
       );
+      return fn(tx, client);
+    }, transactionConfig);
+  } catch (error) {
+    broken = broken || isBrokenClientError(error);
+    throw error;
+  } finally {
+    try {
+      client.release(broken);
+    } finally {
+      client.removeListener('error', onClientError);
+    }
+  }
+}
+export interface StaffCaseDrizzleRlsTransactionOptions
+  extends DrizzleRlsTransactionOptions {
+  /** The exact Case the Staff assignment must authorize. */
+  caseId: string;
+  /**
+   * The approved/versioned Safety Policy context the resolution intends to bind.
+   * It is recorded in the authority reference; ResolveRisk revalidates the exact
+   * identity against the unresolved HOLD_ENTERED trace after locking.
+   */
+  approvedPolicyContext: ApprovedPolicyIdentity;
+}
+
+/**
+ * AUTH-007 + AUTH-008 — Staff Case RLS transaction.
+ *
+ * `app.set_staff_case_context(...)` is the SINGLE production entry that may
+ * establish a Family RLS context for a non-household Staff reviewer. It verifies,
+ * inside the same transaction:
+ *
+ *   - an ACTIVE human Staff identity bound to this exact Account + Person;
+ *   - an ACTIVE, time-valid SAFETY_RESOLVE grant with scope SAFETY;
+ *   - an ACTIVE, time-valid assignment to this exact (Family, Case).
+ *
+ * Only after all three facts hold does it set `app.family_id`, so the existing
+ * Family-scoped RLS policies continue to be the second independent line of
+ * defence. Ordinary household roles cannot call this path: they have no Staff
+ * identity / grant / assignment, and the runtime role has no direct table grant.
+ */
+export async function withStaffCaseDrizzleRlsTransaction<T>(
+  pool: pg.Pool,
+  opts: StaffCaseDrizzleRlsTransactionOptions,
+  fn: (tx: SafetyDrizzleTx, client: pg.PoolClient) => Promise<T>
+): Promise<T> {
+  const client = await pool.connect();
+  let broken = false;
+
+  const onClientError = (_err: Error) => {
+    broken = true;
+  };
+  client.on('error', onClientError);
+
+  const db = drizzle(client, { schema: safetySchema });
+
+  try {
+    const transactionConfig =
+      opts.isolationLevel === 'REPEATABLE READ'
+        ? ({ isolationLevel: 'repeatable read' } as const)
+        : undefined;
+
+    return await db.transaction(async (tx) => {
+      // Identity context must be proven consistent with the authenticated actor
+      // before the Staff gate is allowed to establish Family scope.
+      await tx.execute(
+        sql`SELECT app.set_identity_context(${opts.accountId}, ${opts.purpose})`
+      );
+      await assertIdentityContextMatches(tx, opts);
+
+      const policy = opts.approvedPolicyContext;
+      await tx.execute(
+        sql`SELECT app.set_staff_case_context(
+              ${opts.familyId},
+              ${opts.personId},
+              ${opts.accountId},
+              ${opts.caseId},
+              ${opts.purpose},
+              ${policy.policyRef},
+              ${policy.policyVersion},
+              ${policy.ruleRef},
+              ${policy.ruleVersion}
+            )`
+      );
+
       return fn(tx, client);
     }, transactionConfig);
   } catch (error) {

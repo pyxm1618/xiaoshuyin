@@ -12,7 +12,7 @@ import {
   type ApprovedPolicyIdentity,
   type SafetyPrecheckDecision,
 } from '../../packages/domain/src/safety/index.js';
-import { createVerifiedTestSafetyResolutionAuthoritySource } from '../setup/safety-resolver.js';
+
 import { createAdminPool } from '../setup/db.js';
 import { createSafetyFixture, type SafetyFixture } from '../setup/safety.js';
 
@@ -32,6 +32,7 @@ describe('T916 Safety concurrency', () => {
   let fixture: SafetyFixture;
   let admin: pg.Pool;
   let owner: { token: string; accountId: string; personId: string };
+  let familyId: string;
 
   beforeAll(async () => {
     const app = await buildApp();
@@ -39,7 +40,7 @@ describe('T916 Safety concurrency', () => {
     admin = createAdminPool();
     fixture = createSafetyFixture({ app, admin, prefix: PREFIX });
     owner = await fixture.login('owner');
-    await fixture.createFamily(owner, 'main');
+    familyId = await fixture.createFamily(owner, 'main');
   });
 
   afterAll(async () => {
@@ -138,16 +139,25 @@ describe('T916 Safety concurrency', () => {
     });
     expect(message.statusCode).toBe(201);
     const refs = [{ kind: 'MESSAGE', ref: message.json().id }];
+    await fixture.seedStaffAuthority({
+      accountId: owner.accountId,
+      personId: owner.personId,
+      familyId,
+      caseId: created.id,
+      grantedByPersonId: owner.personId,
+      assignedByPersonId: owner.personId,
+    });
 
     const resolve = (key: string) =>
       resolveRisk(fixture.pool, {
         accountId: owner.accountId,
         personId: owner.personId,
+        familyId,
         caseId: created.id,
         idempotencyKey: key,
         expectedCaseVersion: held.version,
         reviewEvidenceRefs: refs,
-        authoritySource: createVerifiedTestSafetyResolutionAuthoritySource(),
+        approvedPolicyContext: IDENTITY,
       });
 
     const results = await Promise.allSettled([
@@ -181,16 +191,25 @@ describe('T916 Safety concurrency', () => {
     });
     const refs = [{ kind: 'MESSAGE', ref: message.json().id }];
     const key = nextKey('res-same');
+    await fixture.seedStaffAuthority({
+      accountId: owner.accountId,
+      personId: owner.personId,
+      familyId,
+      caseId: created.id,
+      grantedByPersonId: owner.personId,
+      assignedByPersonId: owner.personId,
+    });
 
     const resolve = () =>
       resolveRisk(fixture.pool, {
         accountId: owner.accountId,
         personId: owner.personId,
+        familyId,
         caseId: created.id,
         idempotencyKey: key,
         expectedCaseVersion: held.version,
         reviewEvidenceRefs: refs,
-        authoritySource: createVerifiedTestSafetyResolutionAuthoritySource(),
+        approvedPolicyContext: IDENTITY,
       });
 
     const results = await Promise.allSettled([resolve(), resolve()]);
