@@ -1,0 +1,15 @@
+{
+  "featureCode": "C1_PROVISIONING_FIXTURE",
+  "featureContractRevision": "v1",
+  "policyVersion": 1,
+  "expectedPreviousVersion": null,
+  "anthropomorphicApplicability": "NOT_APPLICABLE",
+  "minorAccessRule": "BASELINE",
+  "aiDisclosureRule": "BASELINE",
+  "generatedContentLabelRule": "BASELINE",
+  "usageReminderRule": "BASELINE",
+  "decisionBasis": "Reviewed test-only judgment for an isolated CI feature.",
+  "reviewEvidenceRef": "fixture:phase5-c1:integration",
+  "effectiveFrom": "2026-01-01T00:00:00.000Z",
+  "publicationSourceRef": "git:scripts/compliance-policy-bundles/c1-fixture.json"
+}
