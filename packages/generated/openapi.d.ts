@@ -7266,6 +7266,17 @@ export interface operations {
                                 authorityRef: string;
                                 reason: string;
                             }[];
+                            disclosure?: {
+                                /** @constant */
+                                purpose: "DIGITAL_USE_SUPPLEMENTAL_ASSESSMENT";
+                                reference: string;
+                                version: string;
+                                hash: string;
+                            };
+                            navigation?: {
+                                nodeCode: string;
+                                label: string;
+                            };
                         };
                         targetCatalog: {
                             sceneCode: string;

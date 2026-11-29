@@ -11,6 +11,7 @@
  * Problem Formulation prerequisite fixture and drive A2004/A2006/A2009 via HTTP.
  */
 
+import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
@@ -118,6 +119,30 @@ describe('Finding #7: authorized routed reactivation of 01004', () => {
     await advance('01003', { state: 'KNOWN', selection: 'A' });
     await advance('A2002', { choice: 'FURTHER_ASSESSMENT' });
     expect(nodeOf(scene, '01004').branchReasonCodes).toContain('USER_ACCEPTS_FURTHER_ASSESSMENT');
+    const disclosureRead = await app.inject({
+      method: 'GET',
+      url: `/api/v1/cases/${caseId}/scene/nodes/01004`,
+      headers: auth(manager.token),
+    });
+    expect(disclosureRead.statusCode, disclosureRead.body).toBe(200);
+    expect(disclosureRead.json().node.status).toBe('AVAILABLE');
+    const disclosure = disclosureRead.json().content;
+    expect(disclosure).toMatchObject({
+      availability: 'AVAILABLE',
+      authorityKind: 'PRODUCT_FROZEN',
+      disclosure: {
+        purpose: 'DIGITAL_USE_SUPPLEMENTAL_ASSESSMENT',
+        reference: 'digital-use-01004-supplemental-assessment-disclosure',
+        version: 'v1',
+        hash: '45a4edce1d9b160265ac425facacd1ddbc0a33c7f2b35d76c5257d98301371d7',
+      },
+    });
+    expect(disclosure.body.split('\n\n')).toHaveLength(5);
+    expect(createHash('sha256').update(disclosure.body).digest('hex')).toBe(disclosure.disclosure.hash);
+    expect(await admin.query(
+      `SELECT id FROM consent_records WHERE case_id=$1 AND purpose='DIGITAL_USE_SUPPLEMENTAL_ASSESSMENT'`,
+      [caseId]
+    )).toMatchObject({ rowCount: 0 });
     await advance('01004', { decision: 'DECLINED', confirmationStatementHash: 'c'.repeat(64) });
     expect(scene.routeReasonCode).toBe('CONSENT_DECLINED');
     const route = await admin.query(
