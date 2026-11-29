@@ -17,6 +17,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from 'pg';
+import { repoMigrationFiles } from '../setup/migrations.js';
 
 const ADMIN_URL = process.env['TEST_ADMIN_DATABASE_URL']!;
 const MIGRATION_URL = process.env['MIGRATION_DATABASE_URL']!;
@@ -315,7 +316,7 @@ describe('S8-FINAL-01 current-main(009) → 008 → 010 upgrade', () => {
     expect(output).toContain('APPLY 008_problem_formulation_core.sql');
     expect(output).toContain('APPLY 010_problem_formulation_safety_vocabulary_reconcile.sql');
     expect(output).not.toContain('APPLY 009_safety_hold_control_foundation.sql');
-    expect(output).toMatch(/Migration complete: 34 new, 9 previously applied\./);
+    expect(output).toContain(`Migration complete: ${repoMigrationFiles.length - PRE_009_FILES.length} new, ${PRE_009_FILES.length} previously applied.`);
 
     const client = new Client({ connectionString: urlForDatabase(ADMIN_URL, database) });
     await client.connect();
