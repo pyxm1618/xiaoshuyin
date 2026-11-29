@@ -1,0 +1,25 @@
+# Tasks: Caregiver Action Plan and Goal Review
+
+**Input**: spec.md, plan.md and the four Authority documents
+**Gate**: Resolve applicable owner/public contract/queue blockers, obtain independent planning review and merge the separate finite ownership prerequisite before a product implementation can enter the protected branch.
+
+## Phase A — Prerequisites and failing contracts
+
+- [ ] T001 [REQ:FR-001;FR-006;Case E;V1-C37;V1T-§12.8] Pin the exact professionally approved parent-only definition and applicable owner's gate inputs. Document missing evidence as unavailable and add a production-default denial test. Prove the positive local fixture uses the same owner ports and real application gates. [VERIFY:bunx vitest run tests/integration/intervention-eligibility-snapshot.test.ts tests/integration/phase4-caregiver-action-plan.test.ts; production-fail-closed and exact-definition assertions]
+- [ ] T002 [REQ:FR-003;FR-006;V1-C15;V1T-§§24–25] Validate pg-boss/Drizzle transaction compatibility and the existing frozen worker baseline; decide pin and exact paths, and prepare the independent, finite ownership admission plus planning audit. No queue side effect may run in a separate transaction. [VERIFY:reviewed adapter compatibility evidence and clean planning/governance delta with actual path registry]
+- [ ] T003 [REQ:FR-001;FR-002;FR-003;FR-004;FR-005;V1T-§§28.3–28.4] Freeze strict API, error/source contracts and exact operation inventory with matching OpenAPI YAML; exercise ordinary Case → Goal initial state without administrative phase writes and observe RED for the not-yet-present Plan operations. [VERIFY:bunx vitest run tests/integration/phase4-caregiver-action-plan.test.ts; expected RED for the planned behavior]
+
+## Phase B — Minimal implementation in dependency order
+
+- [ ] T004 [REQ:FR-001;FR-002;FR-003;FR-006;V1-C06–C08/C15/C28/C37;V1T-§§6.7,7.3,25] Add reviewed migration 045 with version, owner, foreign key, RLS and guard constraints. Prove raw application-role writes cannot bypass confirmation, cross-scope linkage or authorized phase transitions. [VERIFY:bunx vitest run tests/db/phase4-caregiver-action-plan.test.ts; clean and 041–044 coexistence/upgrade; direct app-role writes rejected]
+- [ ] T005 [REQ:FR-001;FR-002;FR-006;Case E;U08/U09/U12;V1-C06/C37] Implement app-owned eligible option/selection and exact Plan proposal/read. Derive task owner from authenticated actor and applicable published contract. Block child obligations, stale definition, wrong actor, infeasible actions and invalid scope. [VERIFY:bunx vitest run tests/domain/phase4-caregiver-action-plan.test.ts tests/integration/phase4-caregiver-action-plan.test.ts; eligible proposed draft, gate denials, zero phone agreement mutations]
+- [ ] T006 [REQ:FR-003;FR-006;U09/U10;V1-C07/C15/C28;V1T-§25] Implement confirmed exact-version activation with tasks, audit, next follow-up and same Drizzle transaction queue insertion. Revalidate Case, Goal, Formulation, professional status and all current authority, and observe fixture-induced enqueue rollback. [VERIFY:bunx vitest run tests/db/phase4-caregiver-action-plan.test.ts tests/integration/phase4-caregiver-action-plan.test.ts; idempotent replay, stale/simultaneous confirm, rollback-with-no-remainder, current schedule/job]
+- [ ] T007 [REQ:FR-004;FR-005;FR-006;U13/U15;V1-C03/C09–C11/C32;V1-D29] Implement scoped tasks/feedback/follow-up reads and exact-version Review open/read/completion using the Common Core owner. Prove unchanged-basis CONTINUE, ADJUST_PLAN and REASSESS transition guards, preserve independently sourced concerns and fail closed for unavailable next-action authority. [VERIFY:bunx vitest run tests/domain/phase4-caregiver-action-plan.test.ts tests/integration/phase4-caregiver-action-plan.test.ts tests/integration/digital-use-review-runtime-authority-reconciled.test.ts; both known/unknown response and historical version evidence]
+
+## Phase C — Convergence and release evidence
+
+- [ ] T008 [REQ:FR-001–FR-007;V1-C27/C28/C30;V1-X03/X04] Re-read approved documents and compare every implemented endpoint, asset, state transition and test with spec/plan/tasks. Inspect the exact generated contract and actual local verification outputs. Obtain independent exact-head audit and required remote gates. Preserve separate V1 product acceptance and actual professional/legal evidence status. [VERIFY:bun run typecheck; bun run guard:static; bun run openapi:generate; bun run openapi:check; node scripts/verify-all.mjs; both governance validation scripts and six required GitHub checks on the implementation head]
+
+## Dependencies & Execution Order
+
+T001 and T002 precede implementation; T003 locks the first testable contract; T004 owns database invariants; T005–T007 execute in order; T008 gates delivery. T001 requires release evidence for production enablement; the honest denial and test-fixture paths can be tested without production artifacts. No approval is inferred from test fixtures. Checked-task evidence must bind the actual merged implementation PR, exact Head, changed files and current verification contracts.
