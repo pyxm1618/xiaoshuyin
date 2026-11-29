@@ -83,19 +83,28 @@ export async function resolveProfessionalReviewStaffAuthority(
   }
 }
 
-export async function hasCurrentProfessionalReviewAssignmentAtReview(
+export async function lockCurrentProfessionalReviewAssignmentAtReview(
   tx: Tx,
   input: { assignmentId: string; accountId: string; personId: string; reviewedAt: string }
-): Promise<boolean> {
-  const { rows } = await tx.query<{ valid: boolean }>(
-    `SELECT app.validate_professional_review_assignment($1, $2, $3) AS valid
-       FROM staff_assignments
+): Promise<Date | null> {
+  // Staff revocation and Account disable both use this account lock.
+  await tx.query(
+    "SELECT pg_advisory_xact_lock(hashtextextended('AUTH_ACCOUNT:' || ($1::uuid)::text, 0))",
+    [input.accountId]
+  );
+  const { rows } = await tx.query<{ checked_at: Date }>(
+    `WITH decision_clock AS MATERIALIZED (SELECT clock_timestamp() AS checked_at)
+     SELECT checked_at
+       FROM staff_assignments CROSS JOIN decision_clock
       WHERE id = $1
         AND granted_at <= $4
-        AND valid_from <= $4`,
+        AND valid_from <= $4
+        AND valid_from <= checked_at
+        AND (valid_until IS NULL OR valid_until > checked_at)
+        AND app.validate_professional_review_assignment($1, $2, $3)`,
     [input.assignmentId, input.accountId, input.personId, input.reviewedAt]
   );
-  return rows[0]?.valid === true;
+  return rows[0]?.checked_at ?? null;
 }
 
 async function insertSources(

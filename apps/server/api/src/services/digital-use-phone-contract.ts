@@ -21,7 +21,6 @@ import {
   getPhoneUseContractVersion,
   getSceneNodeState,
   getScenePackageBinding,
-  hasCurrentProfessionalReviewAssignmentAtReview,
   hashPayload,
   insertDigitalUseNodeCompletedAudit,
   insertDigitalUseNodeCompletedEvent,
@@ -34,6 +33,7 @@ import {
   lockFamilyForPrimaryDecision,
   lockActivePhoneUseContractChildParticipation,
   lockParticipationById,
+  lockCurrentProfessionalReviewAssignmentAtReview,
   lockSceneCase,
   nextPhoneUseContractVersion,
   recordAdultContractConfirmationCas,
@@ -60,7 +60,7 @@ import {
   routeDigitalUseTopology,
 } from '@xiaoshuyin/scenes/digital-use';
 import type { PhoneUseContractTermsType } from '@xiaoshuyin/contracts';
-import { withIdentityTransaction, withRlsTransaction } from '../db/tx.js';
+import { setProfessionalReleaseReviewerContext, withRlsTransaction } from '../db/tx.js';
 import {
   decideFamilyAction,
   isKnownAuthorizationDenial,
@@ -146,11 +146,10 @@ function staticProfessionalContentUnavailable(): never {
   );
 }
 
-async function requireStaticProfessionalContentAuthority(
-  pool: pg.Pool,
+async function resolveStaticProfessionalPublication(
   authority: PhoneUseStaticProfessionalContentAuthority | undefined,
   binding: StaticProfessionalAssetBinding
-): Promise<void> {
+): Promise<z.infer<typeof PublicationProof>> {
   if (typeof authority?.resolveCurrentPublication !== 'function') {
     staticProfessionalContentUnavailable();
   }
@@ -165,13 +164,9 @@ async function requireStaticProfessionalContentAuthority(
 
   const { data } = proof;
   const { reviewer } = data;
-  const now = Date.now();
   const reviewedAt = Date.parse(data.reviewedAt);
   const publishedAt = Date.parse(data.publishedAt);
   const qualificationStart = Date.parse(reviewer.qualificationValidFrom);
-  const qualificationEnd = reviewer.qualificationValidTo === null
-    ? null
-    : Date.parse(reviewer.qualificationValidTo);
   if (
     data.asset !== binding.asset ||
     data.scenePackageVersion !== binding.scenePackageVersion ||
@@ -181,22 +176,33 @@ async function requireStaticProfessionalContentAuthority(
     reviewer.qualificationScope.asset !== binding.asset ||
     reviewer.qualificationScope.scenePackageVersion !== binding.scenePackageVersion ||
     qualificationStart > reviewedAt ||
-    (qualificationEnd !== null && qualificationEnd <= now) ||
-    reviewedAt > publishedAt ||
-    publishedAt > now ||
-    Date.parse(data.effectiveFrom) > now ||
-    (data.effectiveTo !== null && Date.parse(data.effectiveTo) <= now)
+    reviewedAt > publishedAt
   ) {
     staticProfessionalContentUnavailable();
   }
+  return data;
+}
 
+async function assertCurrentStaticProfessionalPublication(
+  tx: pg.PoolClient,
+  proof: z.infer<typeof PublicationProof>
+): Promise<void> {
+  const { reviewer } = proof;
   const { accountId, personId, assignmentId } = reviewer;
-  const currentReviewer = await withIdentityTransaction(pool, {
-    accountId, purpose: 'SELF_IDENTITY',
-  }, (tx) => hasCurrentProfessionalReviewAssignmentAtReview(tx, {
-    assignmentId, accountId, personId, reviewedAt: data.reviewedAt,
-  }));
-  if (!currentReviewer) staticProfessionalContentUnavailable();
+  await setProfessionalReleaseReviewerContext(tx, accountId);
+  const checkedAt = await lockCurrentProfessionalReviewAssignmentAtReview(tx, {
+    assignmentId, accountId, personId, reviewedAt: proof.reviewedAt,
+  });
+  if (checkedAt === null) staticProfessionalContentUnavailable();
+  const now = checkedAt.getTime();
+  if (
+    Date.parse(proof.publishedAt) > now ||
+    Date.parse(proof.effectiveFrom) > now ||
+    (proof.effectiveTo !== null && Date.parse(proof.effectiveTo) <= now) ||
+    (reviewer.qualificationValidTo !== null && Date.parse(reviewer.qualificationValidTo) <= now)
+  ) {
+    staticProfessionalContentUnavailable();
+  }
 }
 function toStoredRefs(refs:readonly unknown[]):readonly StoredSceneRef[]{
   return refs as readonly StoredSceneRef[];
@@ -898,7 +904,11 @@ export async function revisePhoneUseContract(
 
 async function readProfessionalAssetGate(
   pool: pg.Pool,
-  input: { actor: DigitalUseActor; familyId: string; caseId: string; nodeCode: 'A4002' | 'A4011' }
+  input: { actor: DigitalUseActor; familyId: string; caseId: string; nodeCode: 'A4002' | 'A4011' },
+  release?: {
+    proof: z.infer<typeof PublicationProof>;
+    activeContract?: Pick<PhoneUseContractVersionRow, 'id' | 'source_template_version'>;
+  },
 ): Promise<PhoneUseContractVersionRow | null> {
   return withRlsTransaction(pool, {
     familyId: input.familyId,
@@ -906,9 +916,13 @@ async function readProfessionalAssetGate(
     personId: input.actor.personId,
     purpose: 'FAMILY_MANAGEMENT',
   }, async (tx) => {
+    if (release) {
+      if (!(await lockFamilyForPrimaryDecision(tx, input.familyId)) || !(await lockSceneCase(tx, input.caseId))) {
+        throw contractError('CASE_NOT_FOUND');
+      }
+    }
     await authorizeManager(tx, input, 'CASE_READ_ASSESSMENT_SCENE');
-    const caseRow = await getCaseById(tx, input.caseId);
-    if (!caseRow) throw contractError('CASE_NOT_FOUND');
+    if (!release && !(await getCaseById(tx, input.caseId))) throw contractError('CASE_NOT_FOUND');
     try {
       await assertOrdinaryProgressionAllowedRaw(tx, { caseId: input.caseId });
       await assertCurrentDigitalUseProblemFormulation(tx, input.caseId);
@@ -924,9 +938,16 @@ async function readProfessionalAssetGate(
     if (!node || (node.status !== 'AVAILABLE' && node.status !== 'IN_PROGRESS' && node.status !== 'COMPLETED')) {
       throw contractError('SCENE_NODE_UNREACHABLE');
     }
+    let active: PhoneUseContractVersionRow | null = null;
     if (input.nodeCode === 'A4011') {
-      const active = await getCurrentActivePhoneUseContract(tx, input.caseId, true);
+      active = await getCurrentActivePhoneUseContract(tx, input.caseId, true);
       if (!active) throw contractError('PHONE_USE_CONTRACT_NOT_FOUND');
+      if (release?.activeContract && (
+        active.id !== release.activeContract.id ||
+        active.source_template_version !== release.activeContract.source_template_version
+      )) {
+        throw contractError('PHONE_USE_CONTRACT_STALE_REVISION');
+      }
       if (!isPhoneUseContractAuthoritativeExecutionBasis(active)) throw contractError('PHONE_USE_CONTRACT_STALE_REVISION');
       resolvePhoneUseContractContent(active.source_template_version);
       await assertPhoneUseContractDependencies(tx,{
@@ -942,9 +963,9 @@ async function readProfessionalAssetGate(
         childPersonId: active.child_party_person_id,
         participationId: active.child_participation_id,
       });
-      return active;
     }
-    return null;
+    if (release) await assertCurrentStaticProfessionalPublication(tx, release.proof);
+    return active;
   });
 }
 
@@ -964,15 +985,14 @@ export async function getPhoneUseContractExamples(
 ) {
   await readProfessionalAssetGate(pool, { ...input, nodeCode: 'A4002' });
   const content = resolvePhoneUseContractContent(PHONE_USE_CONTRACT_CONTENT_VERSION);
-  await requireStaticProfessionalContentAuthority(pool, professionalContentAuthority, {
+  const proof = await resolveStaticProfessionalPublication(professionalContentAuthority, {
     asset: 'EXAMPLES',
     scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
     contentVersion: content.meta.contentVersion,
     sourceBlob: content.meta.sourceBlob,
     contentHash: hashPayload(content.examples),
   });
-  // Approval resolution is external. Recheck the Case before releasing content.
-  await readProfessionalAssetGate(pool, { ...input, nodeCode: 'A4002' });
+  await readProfessionalAssetGate(pool, { ...input, nodeCode: 'A4002' }, { proof });
   return { meta: content.meta, examples: content.examples };
 }
 
@@ -984,17 +1004,17 @@ export async function getPhoneUseContractFaq(
   const active = await readProfessionalAssetGate(pool, { ...input, nodeCode: 'A4011' });
   if (!active) throw contractError('PHONE_USE_CONTRACT_NOT_FOUND');
   const content = resolvePhoneUseContractContent(active.source_template_version);
-  await requireStaticProfessionalContentAuthority(pool, professionalContentAuthority, {
+  const proof = await resolveStaticProfessionalPublication(professionalContentAuthority, {
     asset: 'FAQ',
     scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
     contentVersion: content.meta.contentVersion,
     sourceBlob: content.meta.sourceBlob,
     contentHash: hashPayload(content.faq),
   });
-  const current = await readProfessionalAssetGate(pool, { ...input, nodeCode: 'A4011' });
-  if (current?.id !== active.id || current.source_template_version !== active.source_template_version) {
-    throw contractError('PHONE_USE_CONTRACT_STALE_REVISION');
-  }
+  const current = await readProfessionalAssetGate(
+    pool, { ...input, nodeCode: 'A4011' }, { proof, activeContract: active }
+  );
+  if (!current) throw contractError('PHONE_USE_CONTRACT_NOT_FOUND');
   return {
     meta: content.meta,
     contract: { id: current.id, version: current.version, status: 'ACTIVE' as const },
