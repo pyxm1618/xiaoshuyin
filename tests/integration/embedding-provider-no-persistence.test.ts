@@ -16,7 +16,7 @@ class OfflineTransport implements HttpTransport {
         request_id: 'no-persistence-provider',
         output: {
           embeddings: [{
-            index: 0,
+            text_index: 0,
             embedding: [0.1, 0.2, 0.3, 0.4],
             sparse_embedding: [{ index: 111290, value: 0.6 }],
           }],
