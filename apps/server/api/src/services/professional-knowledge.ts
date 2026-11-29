@@ -48,6 +48,7 @@ import {
   type CommandOutcome,
 } from '../idempotency.js';
 import {
+  assertIdentityContextMatches,
   withIdentityTransaction,
   withProfessionalKnowledgeAdminTransaction,
 } from '../db/tx.js';
@@ -107,6 +108,23 @@ function assertVersionContract(version: ProfessionalKnowledgeVersionSnapshot): v
 function commandResult<T>(outcome: CommandOutcome): T {
   if (outcome.action === 'MISMATCH') conflict('IDEMPOTENCY_PAYLOAD_MISMATCH');
   return outcome.body as T;
+}
+
+/**
+ * Bind the caller-supplied personId to the authoritative account-derived
+ * identity already established by the transaction. Rejects BEFORE any business
+ * write or idempotency result, so a mismatched identity leaves no partial
+ * business, revision, idempotency or audit state.
+ */
+async function assertActorIdentityBinding(
+  tx: pg.PoolClient,
+  input: { accountId: string; personId: string }
+): Promise<void> {
+  await assertIdentityContextMatches(tx, {
+    accountId: input.accountId,
+    personId: input.personId,
+    purpose: 'PROFESSIONAL_KNOWLEDGE_ADMIN',
+  });
 }
 
 export interface CandidatePayload {
@@ -198,6 +216,7 @@ export async function editKnowledgeCandidate(input: {
     input.pool,
     { accountId: input.accountId, purpose: 'PROFESSIONAL_KNOWLEDGE_ADMIN' },
     async (tx) => {
+      await assertActorIdentityBinding(tx, input);
       const requestHash = hashPayload({
         command: 'PROFESSIONAL_KNOWLEDGE_CANDIDATE_EDIT',
         actor: { personId: input.personId, assignmentId: input.assignmentId },
@@ -1027,6 +1046,7 @@ export async function retireKnowledgeVersion(input: {
     input.pool,
     { accountId: input.accountId, purpose: 'PROFESSIONAL_KNOWLEDGE_ADMIN' },
     async (tx) => {
+      await assertActorIdentityBinding(tx, input);
       const requestHash = hashPayload({
         command: 'PROFESSIONAL_KNOWLEDGE_RETIRE',
         actor: { personId: input.personId, assignmentId: input.assignmentId },
@@ -1088,6 +1108,7 @@ export async function propagateKnowledgeDependencyImpact(input: {
     input.pool,
     { accountId: input.accountId, purpose: 'PROFESSIONAL_KNOWLEDGE_ADMIN' },
     async (tx) => {
+      await assertActorIdentityBinding(tx, input);
       const requestHash = hashPayload({
         command: 'PROFESSIONAL_KNOWLEDGE_DEPENDENCY_PROPAGATE',
         actor: { personId: input.personId, assignmentId: input.assignmentId },

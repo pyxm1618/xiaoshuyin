@@ -14,6 +14,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Client } from 'pg';
+import { expectPublicRlsPolicyInventory } from '../setup/migrations.js';
 
 const MIGRATION_URL = process.env['MIGRATION_DATABASE_URL'] ?? process.env['DATABASE_URL']!;
 
@@ -22,7 +23,6 @@ const EXPECTED_ENUMS = 27; // + independent problem_formulation_review_state (AU
 const EXPECTED_TABLES = 38; // + Slice 16 InterventionDefinition + Slice 17 Professional Knowledge owner tables
 const EXPECTED_RLS_FUNCTIONS = 4; // app_family_id, app_person_id, app_account_id, app_current_purpose
 const EXPECTED_CONTEXT_FUNCTIONS = 5; // + set_staff_case_context
-const EXPECTED_POLICIES = 113;
 const EXPECTED_TRIGGERS = 14; // + runtime elevation, self-review, and authority-executor release guards
 
 const EXPECTED_ENUM_NAMES = [
@@ -191,14 +191,8 @@ describe('Migration Reproducibility (T011 RED)', () => {
     expect(rows.length).toBe(EXPECTED_CONTEXT_FUNCTIONS);
   });
 
-  it('should have 113 RLS policies', async () => {
-    const { rows } = await client.query(`
-      SELECT policyname, tablename FROM pg_policies
-      WHERE schemaname = 'public'
-      ORDER BY tablename, policyname
-    `);
-
-    expect(rows.length).toBe(EXPECTED_POLICIES);
+  it('should have the expected RLS policy inventory', async () => {
+    await expectPublicRlsPolicyInventory(client);
   });
 
   it('should have consent_records_guard trigger', async () => {
