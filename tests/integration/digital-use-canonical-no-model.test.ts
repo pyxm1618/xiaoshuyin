@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
+import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
 import { createAdminPool } from '../setup/db.js';
 import {
   auth,
@@ -20,7 +21,6 @@ import {
   runSafetyPrecheck,
   type ApprovedPolicyIdentity,
 } from '@xiaoshuyin/domain';
-import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
 import { enterSafetyHold } from '../../apps/server/api/src/safety/enter-safety-hold.js';
 
 interface Fixture {
@@ -749,7 +749,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     const binding = await startBinding(harness, {
       guardian: f.manager, familyId: f.familyId, targetPersonId: f.targetPersonId,
       invitationToken: inviteToken, participationId,
-    }, 'goal_private_child_action');
+    }, `goal_private_child_action_${crypto.randomUUID()}`);
     const confirmedBinding = await confirmerDecision(harness, f.manager.token, binding.attemptId, {
       personId: f.targetPersonId, decision: 'AFFIRM',
     });
