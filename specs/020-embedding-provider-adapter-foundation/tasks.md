@@ -2,7 +2,7 @@
 
 > Feature: `020-embedding-provider-adapter-foundation`
 >
-> Frozen Spec: `spec.md` Revision 4，commit `95c37f45fade2dde9c90d2f16ba0e8430beadb1e`，blob `76c10f4fc81907cb1dcb37f5d522ec7086efef5b`
+> Frozen Spec: `spec.md` Revision 5，commit `1e1589924e557a82ff37558d677645da7fc7e9fc`，blob `91875286fc99d17fcf756b216aec11b12fced59b`
 >
 > **Governance Mode: MODE A — NATIVE HTTP**（零 provider 依赖；`scripts/guard-static.mjs` 字节级不变；
 > 唯一治理 delta = `.specify/implementation-ownership.json` +1 条 PREFIX 规则）
@@ -11,14 +11,14 @@
 >
 > 本文件把开发拆成**小而可验证**的执行任务。Developer AI **不需要**重新做产品设计；
 > 若某任务要求超出本文件与 Frozen Spec 的范围，必须 STOP 并上报，不得自行扩展。
-
+> Revision 2 provider corrections / Revision 3 governance correction / Revision 4 response-envelope correction preserved；Revision 5 delta: outer native HTTP ordinal `index` → `text_index` only。IMPLEMENT GATE BLOCKED — independent bounded Audit 1 + Spec/Planning Admission required。历史任务勾选仅代表此前记录，不代表 Revision 5 验收；T006/T007/T009 仅重验本次 delta，不重做其他任务。
 ## Execution Rules
 
 1. 任务必须按 **G0 → G1 → G2 → I0 → I1 → … → I8** 的依赖顺序执行；不得跳跃。
 2. **Phase G（T001–T003）与 Phase I（T004–T012）属于不同的 PR**；治理 PR 不得包含任何生产实现。
 3. 每个任务开始前重读其 `Prerequisites`；任一前置不满足 → 记 `BLOCKED`，不进入实现。
 4. 每个实现任务采用 test-first：先提交会失败的测试，再实现至绿。
-5. 不得修改既有测试、既有 fixture、既有快照来让实现通过（AGENTS.md §2）。
+5. 不得修改既有测试、既有 fixture、既有快照来让实现通过（AGENTS.md §2）。 Revision 5 定向修正例外仅限既有 Slice 20 adapter tests 及机械必要的既有 validation tests，先 RED 后 GREEN，不得放宽或修改无关测试/fixture。
 6. 遇到 Plan 中的 STOP 边界（见 `plan.md` §10）→ 立即停止并上报，不得就地变通。
 7. 完成实现后任务状态只能是 `READY FOR AUDIT 2`；**不得**自称 merge 通过或 READY/可用。
 
@@ -77,13 +77,13 @@
 
 **Forbidden paths**：`apps/**`、`packages/**`、`db/**`、`Docs/**`、`specs/016-*`..`specs/019-*`、`.specify/**`、`scripts/**`。
 
-**Prerequisites**：Frozen Spec 已可读取（blob `76c10f4f`）。
+**Prerequisites**：Frozen Spec 已可读取（blob `91875286`）。
 
 **Implementation action**：
 
 1. `git fetch origin` 后记录 `origin/main` SHA；确认当前分支 base 与 Frozen Spec §3.1 记录的关系；
 2. 若 `origin/main` 前进：普通 merge（**禁止** rebase frozen history、禁止 force-push）；
-3. 核验 `git hash-object specs/020-*/spec.md` == `76c10f4fc81907cb1dcb37f5d522ec7086efef5b`；
+3. 核验 `git hash-object specs/020-*/spec.md` == `91875286fc99d17fcf756b216aec11b12fced59b`；
 4. 核验 `Docs/**` 与 `specs/016-*`..`specs/019-*` 未被本分支修改；
 5. 核验 main 上无 `apps/server/api/src/ai/`、无 `packages/ai|rag|memory`；
 6. 重新核验 open PR 列表，确认无第二个 Slice 20 实现；若 PR #111 状态变化，记录其是否已合并；
@@ -108,7 +108,7 @@ node scripts/guard-static.mjs
 
 - `origin/main` 与 `plan.md` §4.1 记录一致；
 - behind = 0（或已普通 merge 并重记）；
-- spec blob == `76c10f4f…`；
+- spec blob == `91875286…`；
 - diff 中无 `Docs/`、无 `specs/016-*`..`specs/019-*`；
 - 无竞争 Slice 20 实现；
 - `validate-change-governance` 与 `guard-static` 在当前 HEAD 上 PASS（或在治理 PR 合并前，记录其唯一预期失败点为未注册 seam —— 若出现其它失败 → STOP）。
@@ -284,7 +284,7 @@ git rev-parse HEAD:scripts/guard-static.mjs
 
 1. 记录 rebind 时的 main SHA（写入实现 PR 描述与证据）；
 2. 从该 main 建立实现分支；
-3. 确认 `specs/020-*/spec.md`（blob `76c10f4f`）、`plan.md`、`checklist.md`、`tasks.md` 已在该 main 上；
+3. 确认 `specs/020-*/spec.md`（blob `91875286`）、`plan.md`、`checklist.md`、`tasks.md` 已在该 main 上；
 4. 确认 `.specify/implementation-ownership.json` 已含 `apps/server/api/src/ai/embedding/` 规则；
 5. 确认 `scripts/guard-static.mjs` 与 `origin/main` blob **逐字节相等**（MODE A：无 allowance、无新增 fixture，self-test 数量 39）；
 6. 运行基线命令，记录「实现前全绿」状态。
@@ -404,11 +404,12 @@ app.ts / runtime-env.ts / plugins/config.ts
 3. `dashscope-protocol.ts`：
    - 请求体映射：`{ model, input: { texts }, parameters: { dimension, output_type, text_type, instruct? } }`；
      `output_type` 取自 `EMBEDDING_OUTPUT_TYPE_*_PARAM`（缺失 → `OUTPUT_TYPE_UNSUPPORTED`，**不猜**）；
-   - 成功解析（严格 `HTTP_OUTPUT_WRAPPED`）：仅从 `output.embeddings` 读取 `index` / `embedding` / `sparse_embedding`；`request_id` 与 `usage` 从顶层读取；
+    - 成功解析（严格 `HTTP_OUTPUT_WRAPPED`）：仅从 `output.embeddings` 读取 `text_index` / `embedding` / `sparse_embedding`；`request_id` 与 `usage` 从顶层读取；
+    - outer input ordinal = `text_index`；sparse inner vocabulary ordinal = `index`（`value/token` 不变）。`text_index` 必须为 number、integer、零基且在输入范围内，batch 内唯一并满足既有 cardinality / one-to-one mapping；缺失、非 number（含字符串）、非整数、越界、重复或仅外层 `index` → `TERMINAL / MALFORMED_PROVIDER_RESPONSE`，无 normalized output，不重试；禁止数组位置推断、outer `index` fallback、SDK alias 或双字段兼容。
    - envelope 分类：仅当存在 `output.embeddings` 且 top-level `embeddings` 不存在时接受；仅 top-level `embeddings` → `TERMINAL` / `MALFORMED_PROVIDER_RESPONSE`；
    - dual envelope（`output.embeddings` + top-level `embeddings`）→ `TERMINAL` / `AMBIGUOUS_PROVIDER_RESPONSE`；禁止 precedence / merge / fallback；
    - `data.embeddings` / `result.embeddings` / `payload.embeddings` / `response.embeddings` 或任意深层 → `TERMINAL` / `MALFORMED_PROVIDER_RESPONSE`；禁止 recursive/deep search；
-   - normalize 为 `NormalizedProviderResponse { provider_request_id, embeddings, usage, observed_response_envelope: 'HTTP_OUTPUT_WRAPPED' }`；raw envelope 不出 seam；
+   - normalize 为 `NormalizedProviderResponse { provider_request_id, embeddings, usage, observed_response_envelope: 'HTTP_OUTPUT_WRAPPED' }`；raw envelope 不出 seam； raw `text_index` 归一化为既有内部 `position`，public normalized `index` 不变，不暴露 `text_index`。
    - 错误解析：`{code,message,request_id}` → 内部错误码映射；**不**保留原始 body；
    - provider `model` 存在时校验一致，不一致 → `MODEL_ECHO_MISMATCH`；缺失 → `PROVIDER_MODEL_ECHO_NOT_AVAILABLE` 且**成功**。
 4. `index.ts` 工厂：`createEmbeddingProvider(config, deps?)`，`deps` 可注入 `HttpTransport` 与 telemetry sink（FR-007）；
@@ -431,7 +432,7 @@ node scripts/guard-static.mjs
 - `config.ts` 是 seam 内唯一 `process.env` 访问点；
 - `transport.ts` 是 seam 内唯一 `fetch` 调用点；
 - 无新依赖、无 header 记录、无 `.env*` 改动；
-- 严格只读 `output.embeddings`；flat / dual / unknown nesting 均稳定失败；
+- 严格只读 `output.embeddings`；flat / dual / unknown nesting 均稳定失败； raw outer ordinal 正负用例按 T009；保持 normalized Port 和 sparse inner index 不变。
 - guard PASS。
 
 ---
@@ -461,13 +462,13 @@ tests/ai/embedding-provider-contract.test.ts
 
 **Implementation action**：
 
-1. `contracts.ts` 实现 dense 校验（类型/有限/维度/卡片性/index 完整性）、sparse 校验（结构/index 非负整数/唯一/value 有限/上限/canonical sort/observed 记录）、dense-only 不产 sparse；
+1. `contracts.ts` 实现 dense 校验（类型/有限/维度/卡片性/既有 normalized ordinal 完整性（raw `text_index` 在 T006 parser 校验，错误码按 §6.13.1））、sparse 校验（结构/index 非负整数/唯一/value 有限/上限/canonical sort/observed 记录）、dense-only 不产 sparse；
    - **绝不**比较 `sparseIndex` 与 `denseDimension`；
    - `SPARSE_VOCABULARY_MAX` 仅在配置存在时作为上界；
 2. `errors.ts` 实现 provider 错误分类与稳定码映射（`plan.md` §6.6 表 + §6.13.1 envelope failure semantics，逐行对应）；
 3. `port.ts` 实现编排：deadline、attempt 循环、确定性退避、`Retry-After` 处理、caller abort、耗尽语义；
 4. 失败一律 `kind='FAILED'`，**不**返回向量或上次结果；
-5. 先写失败测试：每类错误至少一条注入用例；维度-1；NaN/Infinity；重复 index；`index=111290`（dim=1024）成功；N+1 元素；无序 → 升序；429 × 3；401 × 1；超时；abort；ambiguous / flat / unknown envelope 各自稳定错误码。
+5. 先写失败测试：每类错误至少一条注入用例；维度-1；NaN/Infinity；重复 index；`index=111290`（dim=1024）成功；N+1 元素；无序 → 升序；429 × 3；401 × 1；超时；abort；ambiguous / flat / unknown envelope 各自稳定错误码。 raw ordinal targeted RED/GREEN 见 T009（`MALFORMED_PROVIDER_RESPONSE`，不改变 sparse 错误码）。
 
 **Acceptance / Evidence Ownership**：Dense/Sparse/Error/Retry 的完整机械验收（AS-002..AS-017、AS-029..AS-032、AS-034 中与校验相关的部分）。
 
@@ -579,6 +580,7 @@ tests/fixtures/embedding/**            （新增；仅 Sanitized synthetic fixtu
 6. 全部 fixture 必须 sanitized（合成文本，无真实家庭数据、无专业内容原文、无 Gold label）；
 7. AS-021：新增 `tests/integration/embedding-provider-no-persistence.test.ts`，用只读 `pg` 快照记录调用前后 DB 表清单/行数，断言逐项相同；不得写任何表；DB 不可达时报告 `NOT VERIFIED`，不得用静态证明替代。
 8. Envelope 契约：wrapped success（仅 `output.embeddings`）→ 成功且 `observedResponseEnvelope==='HTTP_OUTPUT_WRAPPED'`；flat（仅 top-level `embeddings`）→ `MALFORMED_PROVIDER_RESPONSE`；ambiguous（dual）→ `AMBIGUOUS_PROVIDER_RESPONSE`；`data/result/payload/response.embeddings` → `MALFORMED_PROVIDER_RESPONSE`；normalized response 与 raw envelope 分离（raw 不出 seam、不从 `index.ts` 导出）。
+   Revision 5 deterministic RED/GREEN（`tests/ai/embedding-dashscope-adapter.test.ts`）：正例 `output.embeddings=[{text_index:0,...},{text_index:1,...}]`（含乱序）→ 成功、normalized `position` / public `index` 对应原输入顺序；sparse inner `{index,value,token}` 仍合法。分别注入 outer index-only、missing text_index、non-number（如字符串）、non-integer、duplicate、out-of-range → `TERMINAL / MALFORMED_PROVIDER_RESPONSE`、无 normalized output、不重试；无数组位置推断/alias/fallback。现有 cardinality、envelope、usage、sparse 和 Port 契约保持不变。最小 production correction 预计仅 `apps/server/api/src/ai/embedding/dashscope-protocol.ts`，以及上述 adapter test；仅机械必要时调整既有 Slice 20 validation tests。无需真实 Provider 调用即可执行；后续 T011 / Slice 21 既有 gate 不变。
 
 **Acceptance / Evidence Ownership**：离线契约证据集合；`CONTRACT_VERIFIED` 的唯一来源。
 
@@ -688,7 +690,7 @@ tests/evidence/embedding-provider-verification.json      （仅在成功 opt-in 
 **Implementation action**：
 
 1. 测试文件默认 `describe.skip`；仅当 `EMBEDDING_VERIFICATION_ENABLED==='true'` 且 `DASHSCOPE_API_KEY` 存在时 `describe`；
-2. 覆盖 EVC-01..EVC-10，每项一个 `it`，每项写 `evcDetails` 记录（sanitized）；artifact 必须记录 `observed_response_envelope`，成功 MODE A 必须为 `HTTP_OUTPUT_WRAPPED`；观测到其它 shape → 失败证据 + `PROVIDER_NOT_VERIFIED`，不得扩大 Frozen Spec；
+2. 覆盖 EVC-01..EVC-10，每项一个 `it`，每项写 `evcDetails` 记录（sanitized）；artifact 必须记录 `observed_response_envelope`，成功 MODE A 必须为 `HTTP_OUTPUT_WRAPPED`；观测到其它 shape 或非法 raw `text_index` → 失败证据 + `PROVIDER_NOT_VERIFIED`，不得扩大 Frozen Spec；
 3. EVC-07 使用**真实 payload 受控变形**：`derivation='REAL_PROVIDER_PAYLOAD_MUTATION'`；
 4. 至少 2 次真实调用（正常 dense+sparse、超时注入）；最多 4 次（含错误注入）；
 5. 生成 sanitized artifact（`plan.md` §8.3 schema）；任一 EVC 缺失 → `evidenceState='PROVIDER_NOT_VERIFIED'` + `missingEvc`；
@@ -773,7 +775,7 @@ git status --short
 **Done criteria**：
 
 - 全部命令 PASS（或如实记录 `BLOCKED` / `NOT VERIFIED`）；
-- spec blob == `76c10f4f…`；
+- spec blob == `91875286…`；
 - diff 与 Allowed paths 精确一致；
 - Checklist A–O + Q 全 PASS，P 为 PASS 或 NOT VERIFIED（如实）；
 - 状态为 `READY FOR AUDIT 2`，未自称 merge / READY；
