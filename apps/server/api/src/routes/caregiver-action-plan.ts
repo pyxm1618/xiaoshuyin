@@ -3,8 +3,6 @@ import type pg from 'pg';
 import { z } from 'zod';
 import { ErrorSchema, InternalError, UnauthenticatedError } from '@xiaoshuyin/contracts';
 import { CaregiverInterventionOptionsResponse } from '../../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
-import { withIdentityTransaction } from '../db/tx.js';
-import { requireCurrentFamily } from '../family-context.js';
 import { listCaregiverInterventionOptions } from '../services/caregiver-action-plan.js';
 
 export function registerCaregiverActionPlanRoutes(app: FastifyInstance, pool: pg.Pool): void {
@@ -31,14 +29,9 @@ export function registerCaregiverActionPlanRoutes(app: FastifyInstance, pool: pg
       throw Object.assign(new Error('UNAUTHENTICATED'), { code: 'UNAUTHENTICATED', statusCode: 401 });
     }
     const { accountId, personId } = actor;
-    const familyId = await withIdentityTransaction(
-      pool,
-      { accountId, purpose: 'FAMILY_MANAGEMENT' },
-      (tx) => requireCurrentFamily(tx, personId),
-    );
     const caseId = (request.params as { id: string }).id.toLowerCase();
     const result = await listCaregiverInterventionOptions(
-      pool, { actor: { accountId, personId }, familyId, caseId },
+      pool, { actor: { accountId, personId }, caseId },
     );
     return reply.header('Cache-Control', 'no-store').send(result);
   });

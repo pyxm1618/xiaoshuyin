@@ -191,7 +191,7 @@ export const productionInterventionOwnerAdapters:
     },
   });
 
-export async function evaluateCurrentInterventionEligibilityInTransaction(
+async function readCurrentInterventionEligibilityInTransaction(
   tx: pg.PoolClient,
   input: {
     actor: { accountId: string; personId: string };
@@ -205,7 +205,7 @@ export async function evaluateCurrentInterventionEligibilityInTransaction(
     unavailableProductionInterventionProfessionalAuthorityProvider,
   packageInclusionProvider: DigitalUseInterventionInclusionProvider =
     productionDigitalUseInterventionInclusionProvider
-): Promise<InterventionEligibilityResult> {
+): Promise<{ result: InterventionEligibilityResult; decisionTimestamp: number }> {
   // Authorization is first and uses the frozen CASE_READ + FAMILY_MANAGEMENT
   // composition. No protected professional/package/family details are read
   // before this succeeds.
@@ -527,6 +527,23 @@ export async function evaluateCurrentInterventionEligibilityInTransaction(
     ],
   });
 
+  return { result, decisionTimestamp };
+}
+
+type EligibilityInputs = Parameters<typeof readCurrentInterventionEligibilityInTransaction>;
+
+/** Catalog previews preserve all eligibility gates without recording a command decision. */
+export async function previewCurrentInterventionEligibilityInTransaction(
+  ...inputs: EligibilityInputs
+): Promise<InterventionEligibilityResult> {
+  return (await readCurrentInterventionEligibilityInTransaction(...inputs)).result;
+}
+
+export async function evaluateCurrentInterventionEligibilityInTransaction(
+  ...inputs: EligibilityInputs
+): Promise<InterventionEligibilityResult> {
+  const [tx, input] = inputs;
+  const { result, decisionTimestamp } = await readCurrentInterventionEligibilityInTransaction(...inputs);
   await insertInterventionDefinitionAudit(tx, {
     familyId: input.familyId,
     actorAccountId: input.actor.accountId,

@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import { sql } from 'drizzle-orm';
 import type { CaregiverInterventionOptions } from '../../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
 import {
   decideOrdinaryProgression,
@@ -12,8 +13,9 @@ import {
 import { PRODUCTION_DIGITAL_USE_INTERVENTION_INCLUSIONS } from '@xiaoshuyin/scenes/digital-use';
 import { getExactInterventionDefinition } from '../../../../../packages/domain/src/intervention-definition-repository.js';
 import { isKnownAuthorizationDenial, requireFamilyAction } from '../authz.js';
-import { withDrizzleRlsTransaction } from '../db/drizzle-tx.js';
-import { evaluateCurrentInterventionEligibilityInTransaction, productionInterventionOwnerAdapters } from './intervention-eligibility.js';
+import { withDrizzleIdentityTransaction } from '../db/drizzle-tx.js';
+import { requireCurrentFamily } from '../family-context.js';
+import { previewCurrentInterventionEligibilityInTransaction, productionInterventionOwnerAdapters } from './intervention-eligibility.js';
 
 function caseNotFound(): never {
   throw Object.assign(new Error('CASE_NOT_FOUND'), { code: 'CASE_NOT_FOUND', statusCode: 404 });
@@ -25,30 +27,39 @@ export async function listCaregiverInterventionOptions(
   pool: pg.Pool,
   input: {
     actor: { accountId: string; personId: string };
-    familyId: string;
     caseId: string;
   },
 ): Promise<CaregiverInterventionOptions> {
-  return withDrizzleRlsTransaction(
+  return withDrizzleIdentityTransaction<CaregiverInterventionOptions>(
     pool,
-    { ...input.actor, familyId: input.familyId, purpose: 'FAMILY_MANAGEMENT' },
-    async (_tx, client) => {
+    { ...input.actor, purpose: 'SELF_IDENTITY', isolationLevel: 'REPEATABLE READ' },
+    async (tx, client) => {
+      // The Account owner permits this self-only status lock under SELF_IDENTITY.
+      const actorAccount = await client.query<{ status: string }>(
+        'SELECT status FROM accounts WHERE id=$1 FOR SHARE',
+        [input.actor.accountId],
+      );
+      if (actorAccount.rows[0]?.status !== 'ACTIVE') {
+        throw Object.assign(new Error('UNAUTHENTICATED'), { code: 'UNAUTHENTICATED', statusCode: 401 });
+      }
+      const familyId = await requireCurrentFamily(client, input.actor.personId);
+      await tx.execute(sql`SELECT app.set_family_context(${familyId}, ${input.actor.personId}, 'FAMILY_MANAGEMENT')`);
+      if (!(await lockFamilyForPrimaryDecision(client, familyId))) caseNotFound();
       try {
         await requireFamilyAction(client, {
           ...input.actor,
-          familyId: input.familyId,
+          familyId,
           caseId: input.caseId,
           purpose: 'FAMILY_MANAGEMENT',
           action: 'CASE_READ',
-          resource: { type: 'CASE', familyId: input.familyId, caseId: input.caseId },
+          resource: { type: 'CASE', familyId, caseId: input.caseId },
         });
       } catch (error) {
         if (isKnownAuthorizationDenial(error)) caseNotFound();
         throw error;
       }
-      if (!(await lockFamilyForPrimaryDecision(client, input.familyId))) caseNotFound();
       const caseRow = await getCaseForUpdate(client, input.caseId);
-      if (caseRow === null || caseRow.family_id !== input.familyId) caseNotFound();
+      if (caseRow === null || caseRow.family_id !== familyId) caseNotFound();
 
       const base = { caseId: caseRow.id, caseVersion: caseRow.version };
       const unavailable = (
@@ -85,8 +96,8 @@ export async function listCaregiverInterventionOptions(
       let hasUnverifiedEligibility = false;
       for (const released of included) {
         const ref = { id: released.definitionId, version: released.definitionVersion, contentHash: released.contentHash };
-        const decision = await evaluateCurrentInterventionEligibilityInTransaction(
-          client, { ...input, definition: ref }, productionInterventionOwnerAdapters,
+        const decision = await previewCurrentInterventionEligibilityInTransaction(
+          client, { ...input, familyId, definition: ref }, productionInterventionOwnerAdapters,
         );
         if (!decision.allowed) {
           hasUnverifiedEligibility ||= decision.blockers.some((blocker) => blocker.state === 'UNKNOWN');
@@ -108,5 +119,10 @@ export async function listCaregiverInterventionOptions(
       if (hasUnverifiedEligibility) return unavailable('ELIGIBILITY_UNVERIFIED', goalRef);
       return { ...base, goal: goalRef, availability: 'NONE_ELIGIBLE', reasonCode: 'ELIGIBILITY_BLOCKED', options: [] };
     },
-  );
+  ).catch((error: unknown) => {
+    if (error instanceof Error && 'code' in error && error.code === '40001') {
+      throw Object.assign(new Error('STALE_CASE_VERSION'), { code: 'STALE_CASE_VERSION', statusCode: 409 });
+    }
+    throw error;
+  });
 }
