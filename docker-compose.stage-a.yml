@@ -13,7 +13,8 @@ services:
       - pgdata:/var/lib/postgresql
       - ./db/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      # Wait for the network listener used by the migration service.
+      test: ["CMD", "pg_isready", "-h", "postgres", "-p", "5432", "-U", "postgres", "-d", "xiaoshuyin"]
       interval: 10s
       timeout: 5s
       retries: 5

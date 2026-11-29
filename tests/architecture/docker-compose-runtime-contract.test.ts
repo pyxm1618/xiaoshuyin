@@ -219,6 +219,26 @@ describe('Finding #19 N-1 — Stage A Compose satisfies the runtime contract', (
     expect(job.get('MIGRATION_DATABASE_URL')).toContain('xiaoshuyin_migrator:');
   });
 
+  it('gates migration startup on the PostgreSQL network listener for its target database', () => {
+    const lines = readFileSync(COMPOSE_PATH, 'utf8').split(/\r?\n/);
+    const migrate = serviceBlockLines(lines, 'migrate');
+    const migrationUrl = new URL(interpolate(
+      parseServiceEnvironment(migrate, 'migrate').get('MIGRATION_DATABASE_URL') ?? '',
+      (name) => COMPOSE_FIXTURES[name]
+    ));
+    const postgres = serviceBlockLines(lines, migrationUrl.hostname);
+    const postgresEnv = parseServiceEnvironment(postgres, migrationUrl.hostname);
+    const probe = postgres.find((line) => line.trim().startsWith('test:'));
+    expect(migrationUrl.pathname).toBe(`/${postgresEnv.get('POSTGRES_DB')}`);
+    const command = probe?.trim().slice('test:'.length).trim() ?? 'null';
+    expect(JSON.parse(command)).toEqual([
+      'CMD', 'pg_isready', '-h', migrationUrl.hostname, '-p', migrationUrl.port,
+      '-U', postgresEnv.get('POSTGRES_USER'), '-d', migrationUrl.pathname.slice(1),
+    ]);
+    expect(migrate).toContain(`      ${migrationUrl.hostname}:`);
+    expect(migrate).toContain('        condition: service_healthy');
+  });
+
   it('supplies every variable required by loadRuntimeConfig()', () => {
     // Throws with a named variable if any required key is absent from Compose.
     expect(() => assertComposeSatisfiesRuntimeContract()).not.toThrow();
