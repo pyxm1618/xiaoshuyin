@@ -315,7 +315,8 @@
           "common-core-goal-confirmgoal-runtime",
           "phase5-c3-staff-assignment-control-plane",
           "phase5-d6-real-external-authority-content",
-          "phase5-production-readiness-e"
+          "phase5-production-readiness-e",
+          "fe002-upstream-integration-readiness"
         ]
       }
     },
@@ -333,7 +334,8 @@
           "foundation-remaining-remediation",
           "common-core-goal-confirmgoal-runtime",
           "phase5-c3-staff-assignment-control-plane",
-          "012-digital-use-assessment-runtime"
+          "012-digital-use-assessment-runtime",
+          "fe002-upstream-integration-readiness"
         ]
       }
     },
@@ -351,7 +353,8 @@
           "foundation-remaining-remediation",
           "common-core-goal-confirmgoal-runtime",
           "phase5-c3-staff-assignment-control-plane",
-          "012-digital-use-assessment-runtime"
+          "012-digital-use-assessment-runtime",
+          "fe002-upstream-integration-readiness"
         ]
       }
     },
@@ -369,7 +372,8 @@
           "foundation-remaining-remediation",
           "common-core-goal-confirmgoal-runtime",
           "phase5-c3-staff-assignment-control-plane",
-          "012-digital-use-assessment-runtime"
+          "012-digital-use-assessment-runtime",
+          "fe002-upstream-integration-readiness"
         ]
       }
     },
@@ -922,7 +926,8 @@
         "kind": "SHARED",
         "features": [
           "001-family-identity-core",
-          "001-consent-01004-narrow-post-merge-remediation"
+          "001-consent-01004-narrow-post-merge-remediation",
+          "fe002-upstream-integration-readiness"
         ]
       }
     },
@@ -1065,7 +1070,8 @@
           "001-family-identity-core",
           "004-case-participant-core",
           "008-problem-formulation-core",
-          "009-safety-hold-control-foundation"
+          "009-safety-hold-control-foundation",
+          "fe002-upstream-integration-readiness"
         ]
       }
     },
@@ -1076,9 +1082,10 @@
         "path": "apps/server/api/src/runtime-env.ts"
       },
       "ownership": {
-        "kind": "FEATURE",
+        "kind": "SHARED",
         "features": [
-          "phase5-production-readiness-e"
+          "phase5-production-readiness-e",
+          "fe002-upstream-integration-readiness"
         ]
       }
     },
@@ -1378,6 +1385,61 @@
         "kind": "FEATURE",
         "features": [
           "024-dense-only-retrieval-foundation"
+        ]
+      }
+    },
+    {
+      "id": "fe002-apps-server-api-src-auth-wechat-provider-ts",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/auth/wechat-provider.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "fe002-upstream-integration-readiness"
+        ]
+      }
+    },
+    {
+      "id": "fe002-apps-server-api-src-plugins-auth-ts",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/plugins/auth.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "fe002-upstream-integration-readiness"
+        ]
+      }
+    },
+    {
+      "id": "fe002-apps-server-api-src-routes-service-entry-ts",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/routes/service-entry.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "fe002-upstream-integration-readiness"
+        ]
+      }
+    },
+    {
+      "id": "fe002-packages-compliance-src-notices-ts",
+      "match": {
+        "kind": "EXACT",
+        "path": "packages/compliance/src/notices.ts"
+      },
+      "ownership": {
+        "kind": "SHARED",
+        "features": [
+          "001-consent-01004-narrow-post-merge-remediation",
+          "010-compliance-feature-policy-foundation",
+          "foundation-remaining-remediation",
+          "fe002-upstream-integration-readiness"
         ]
       }
     }
