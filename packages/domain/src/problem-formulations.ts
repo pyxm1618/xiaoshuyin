@@ -446,6 +446,42 @@ function lowerId(id: string): string {
   return id.toLowerCase();
 }
 
+/**
+ * FAMILY_MANAGEMENT can read the actor's own raw words. Participation,
+ * Family membership and guardian consent do not grant cross-member sharing.
+ * The current Evidence model has no grant for sharing another member's raw
+ * message, including through an Assertion or Observation linked to it.
+ */
+export async function listFormulationAccessibleEvidenceRefs(
+  tx: Tx,
+  caseId: string,
+  input: readonly EvidenceRef[]
+): Promise<EvidenceRef[]> {
+  const refs = canonicalEvidenceRefs(input);
+  if (refs.length === 0) return refs;
+  const { rows } = await tx.query<{ type: EvidenceRefType; id: string }>(
+    `WITH permitted_messages AS (
+       SELECT id FROM dialogue_messages
+        WHERE case_id = $1 AND source_person_id = app_person_id()
+                           AND actor_account_id = app_account_id()
+     )
+     SELECT 'DIALOGUE_MESSAGE' AS type, id FROM permitted_messages WHERE id = ANY($2::uuid[])
+     UNION ALL
+     SELECT 'ASSERTION' AS type, id FROM assertions
+      WHERE case_id = $1 AND id = ANY($3::uuid[])
+        AND (source_kind <> 'SELF_STATEMENT' OR source_person_id = app_person_id())
+        AND (source_message_id IS NULL OR source_message_id IN (SELECT id FROM permitted_messages))
+     UNION ALL
+     SELECT 'OBSERVATION' AS type, id FROM observations
+      WHERE case_id = $1 AND id = ANY($4::uuid[])
+        AND (source_kind <> 'SELF_STATEMENT' OR source_person_id = app_person_id())
+        AND (source_message_id IS NULL OR source_message_id IN (SELECT id FROM permitted_messages))`,
+    [caseId, ...(['DIALOGUE_MESSAGE', 'ASSERTION', 'OBSERVATION'] as const)
+      .map((type) => refs.filter((ref) => ref.type === type).map((ref) => ref.id))]
+  );
+  return canonicalEvidenceRefs(rows);
+}
+
 export async function resolveEvidenceRefs(
   tx: Tx,
   caseId: string,
@@ -649,6 +685,16 @@ export async function validateFormulationContent(
     throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID', 'sceneFit is blank');
   }
 
+  if (content.sceneFit === 'DIGITAL_USE' && (
+    content.primaryProblem.evidenceRefs.length === 0 ||
+    content.keyFactors.length === 0 ||
+    content.alternativeExplanations.length === 0 ||
+    content.reassessmentConditions.length === 0 ||
+    content.exitConditions.length === 0
+  )) {
+    throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID', 'Digital Use working explanation is incomplete');
+  }
+
   const topLevelKeys = new Set(content.evidenceRefs.map(canonicalEvidenceKey));
   const nestedRefs: EvidenceRef[] = [
     ...content.primaryProblem.evidenceRefs,
@@ -684,13 +730,15 @@ export async function validateFormulationContent(
     authoritative.members.map((member) => [canonicalEvidenceKey(member.ref), member])
   );
 
-  for (const ref of content.primaryProblem.evidenceRefs) {
-    assertPositiveSupport(memberByKey.get(canonicalEvidenceKey(ref)));
-  }
-  for (const factor of content.keyFactors) {
-    for (const ref of factor.evidenceRefs) {
-      assertPositiveSupport(memberByKey.get(canonicalEvidenceKey(ref)));
+  const explicitConflictKeys = new Set(content.conflicts.flatMap(
+    (conflict) => (conflict.evidenceRefs ?? []).map(canonicalEvidenceKey)
+  ));
+  for (const ref of nestedRefs) {
+    const key = canonicalEvidenceKey(ref);
+    if (explicitConflictKeys.has(key)) {
+      throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID', 'conflicting evidence cannot be positive support');
     }
+    assertPositiveSupport(memberByKey.get(key));
   }
 
   for (const unknown of content.unknowns) {
@@ -747,8 +795,9 @@ export async function validateFormulationContent(
   // conflict-bearing Evidence — including by dropping `conflicts` entirely
   // while top-level refs still contain both sides of one group.
   const coveredConflictGroups = new Set<string>();
+  const uncoveredReports = await conflictingDigitalUseReportSets(tx, caseId, authoritative);
   for (const conflict of content.conflicts) {
-    await validateConflictItem(tx, caseId, conflict, authoritative);
+    await validateConflictItem(tx, caseId, conflict, authoritative, uncoveredReports);
     if (conflict.conflictGroupId) {
       coveredConflictGroups.add(lowerId(conflict.conflictGroupId));
       continue;
@@ -761,6 +810,9 @@ export async function validateFormulationContent(
         coveredConflictGroups.add(lowerId(member.conflictGroupId));
       }
     }
+  }
+  if (uncoveredReports.size > 0) {
+    throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID', 'contradictory reports must be represented in conflicts');
   }
   for (const member of authoritative.members) {
     if (member.conflictGroupId === null) continue;
@@ -799,11 +851,85 @@ function assertPositiveSupport(member: ResolvedEvidenceMember | undefined): void
   }
 }
 
+/** The bounded Slice 12 fields whose conflicting reports can be kept as refs. */
+export function digitalUseComparableReport(code: string, value: unknown): number | string | boolean | undefined {
+  if (!value || typeof value !== 'object' || !('state' in value) || value.state !== 'KNOWN') {
+    return undefined;
+  }
+  switch (code) {
+    case 'a1001.impact.sleep':
+    case 'a1001.impact.study_or_necessary_affairs':
+    case 'a1001.impact.real_world_activity_displacement':
+      return 'impacted' in value && typeof value.impacted === 'boolean' ? value.impacted : undefined;
+    case 'a1001.duration.historical_band_auxiliary':
+      return 'band' in value && typeof value.band === 'string' && ['A', 'B', 'C', 'D'].includes(value.band)
+        ? value.band
+        : undefined;
+    case 'a1001.duration.learning_research_homework':
+    case 'a1001.duration.necessary_contact':
+    case 'a1001.duration.entertainment_gaming_video_social_non_learning':
+    case 'a1001.duration.total_auxiliary':
+      return 'minutesPerDay' in value && typeof value.minutesPerDay === 'number' &&
+        value.minutesPerDay >= 0 && value.minutesPerDay <= 1440
+        ? value.minutesPerDay
+        : undefined;
+    default:
+      return undefined;
+  }
+}
+
+async function conflictingDigitalUseReportSets(
+  tx: Tx,
+  caseId: string,
+  authoritative: AuthoritativeEvidenceSet
+): Promise<Map<string, Set<string>>> {
+  const ids = authoritative.members.flatMap((member) =>
+    member.assertionKind === 'STATEMENT' && member.conflictGroupId === null ? [member.ref.id] : []
+  );
+  const conflicts = new Map<string, Set<string>>();
+  if (ids.length < 2) return conflicts;
+
+  const { rows } = await tx.query<{
+    id: string;
+    subject_person_id: string;
+    content: string;
+  }>(
+    `SELECT id, subject_person_id, content FROM assertions
+       WHERE case_id = $1 AND id = ANY($2::uuid[]) AND subject_person_id IS NOT NULL
+         AND content LIKE 'DUA:v1:%'`,
+    [caseId, ids]
+  );
+  const reports = new Map<string, Map<string, number | string | boolean>>();
+  for (const row of rows) {
+    const match = /^DUA:v1:([^:]+):(.*)$/s.exec(row.content);
+    if (!match) continue;
+    const code = match[1]!;
+    let value;
+    try {
+      value = digitalUseComparableReport(code, JSON.parse(match[2]!));
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      continue;
+    }
+    if (value === undefined) continue;
+
+    const field = `${row.subject_person_id}:${code}`;
+    const byRef = reports.get(field) ?? new Map();
+    byRef.set(canonicalEvidenceKey({ type: 'ASSERTION', id: row.id }), value);
+    reports.set(field, byRef);
+  }
+  for (const [field, byRef] of reports) {
+    if (new Set(byRef.values()).size > 1) conflicts.set(field, new Set(byRef.keys()));
+  }
+  return conflicts;
+}
+
 async function validateConflictItem(
   tx: Tx,
   caseId: string,
   conflict: ConflictItem,
-  authoritative: AuthoritativeEvidenceSet
+  authoritative: AuthoritativeEvidenceSet,
+  uncoveredReports: Map<string, Set<string>>,
 ): Promise<void> {
   const explicit = canonicalEvidenceRefs(conflict.evidenceRefs ?? []);
   if (conflict.conflictGroupId) {
@@ -839,6 +965,12 @@ async function validateConflictItem(
       'PROBLEM_FORMULATION_EVIDENCE_INVALID',
       'explicit conflict requires at least two distinct refs'
     );
+  }
+  for (const [field, refs] of uncoveredReports) {
+    if (refs.size === explicit.length && explicit.every((ref) => refs.has(canonicalEvidenceKey(ref)))) {
+      uncoveredReports.delete(field);
+      return;
+    }
   }
   const groups = new Set<string>();
   for (const ref of explicit) {
@@ -1064,7 +1196,10 @@ export async function resolveTraceableStatement(
   caseId: string
 ): Promise<EvidenceRef | null> {
   const message = await tx.query(
-    `SELECT id FROM dialogue_messages WHERE case_id = $1 ORDER BY recorded_at DESC, id DESC LIMIT 1`,
+    `SELECT id FROM dialogue_messages
+     WHERE case_id = $1 AND source_person_id = app_person_id()
+                        AND actor_account_id = app_account_id()
+     ORDER BY recorded_at DESC, id DESC LIMIT 1`,
     [caseId]
   );
   if (message.rows[0]) {
@@ -1074,6 +1209,14 @@ export async function resolveTraceableStatement(
     `SELECT a.id FROM assertions a
      WHERE a.case_id = $1
        AND a.kind = 'STATEMENT'
+       AND a.confirmation_status <> 'DISPUTED'
+       AND a.conflict_group_id IS NULL
+       AND (a.source_person_id IS NULL OR a.source_person_id = app_person_id())
+       AND (a.source_message_id IS NULL OR EXISTS (
+         SELECT 1 FROM dialogue_messages source WHERE source.id = a.source_message_id
+           AND source.case_id = a.case_id AND source.source_person_id = app_person_id()
+           AND source.actor_account_id = app_account_id()
+       ))
        AND (a.valid_from IS NULL OR a.valid_from <= now())
        AND (a.valid_until IS NULL OR a.valid_until > now())
        AND NOT EXISTS (

@@ -5,8 +5,11 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import pg from 'pg';
+import { insertProblemFormulationVersion, recordStatement, resolveTraceableStatement } from '@xiaoshuyin/domain';
 import { buildApp } from '../../apps/server/api/src/app.js';
+import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
 import { createAdminPool } from '../setup/db.js';
+import { createMember } from '../setup/api.js';
 import {
   confirmProblemFormulation,
   correctProblemFormulation,
@@ -153,6 +156,140 @@ describe('problem formulation lifecycle (Slice 8)', () => {
     const messageId = await message(owner.token, created.id, label);
     return { owner, familyId, created, messageId };
   }
+
+  it('withholds a legacy snapshot based on another member’s private message', async () => {
+    const { owner, familyId, created, messageId } = await prepare('private-source');
+    const member = await login('private-source-member');
+    await admin.query('INSERT INTO family_members (family_id, person_id) VALUES ($1, $2)', [
+      familyId, member.personId,
+    ]);
+    const actor = { accountId: owner.accountId, personId: owner.personId };
+    const started = await startAssessment(pool, {
+      actor, familyId, caseId: created.id,
+      expectedCaseVersion: created.version, idempotencyKey: key('private-source-start'),
+    });
+    expect(started.status).toBe(200);
+    const privateText = 'Synthetic participation note';
+    const { rows: [message] } = await admin.query(
+      `INSERT INTO dialogue_messages (family_id, case_id, actor_account_id, source_person_id, content)
+       VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+      [familyId, created.id, member.accountId, member.personId, privateText]
+    );
+
+    const selected = await withRlsTransaction(
+      pool, { ...actor, familyId, purpose: 'FAMILY_MANAGEMENT' },
+      (tx) => resolveTraceableStatement(tx, created.id)
+    );
+    expect(selected).toEqual({ type: 'DIALOGUE_MESSAGE', id: messageId });
+
+    const denied = await presentProblemFormulation(pool, {
+      actor, familyId, caseId: created.id,
+      expectedCaseVersion: started.body.caseVersion, idempotencyKey: key('private-source-present'),
+      content: content(message.id),
+    });
+    expect(denied.status).toBe(422);
+
+    const oldContent = content(message.id);
+    oldContent.primaryProblem.text = privateText;
+    await insertProblemFormulationVersion(admin, {
+      familyId, caseId: created.id, version: 1,
+      content: oldContent, userResponse: null, supersedesVersion: null,
+    });
+    const current = await app.inject({
+      method: 'GET',
+      url: `/api/v1/cases/${created.id}/problem-formulations/current`,
+      headers: { authorization: `Bearer ${owner.token}` },
+    });
+    expect(current.statusCode).toBe(200);
+    expect(current.json().current).toBeNull();
+  });
+
+  it('preserves both sides of a structured duration conflict and requires independent support to confirm', async () => {
+    const { owner, familyId, created, messageId } = await prepare('structured-conflict');
+    const actor = { accountId: owner.accountId, personId: owner.personId };
+    const started = await startAssessment(pool, {
+      actor, familyId, caseId: created.id,
+      expectedCaseVersion: created.version, idempotencyKey: key('structured-conflict-start'),
+    });
+    expect(started.status).toBe(200);
+
+    const member = await createMember(app, owner.token, familyId, key('structured-reporter'), {
+      ageBand: 'MINOR_14_17',
+      ageBandSource: 'OTHER_MEMBER_RELAY',
+    });
+    expect(member.statusCode).toBe(201);
+    const childId = member.json().personId as string;
+    const reporter = await createMember(app, owner.token, familyId, key('second-structured-reporter'), {
+      ageBand: 'MINOR_14_17',
+      ageBandSource: 'OTHER_MEMBER_RELAY',
+    });
+    expect(reporter.statusCode).toBe(201);
+    const secondSourceId = reporter.json().personId as string;
+    const recordReport = async (report: string, sourcePersonId: string) => {
+      const assertion = await withRlsTransaction(
+        pool, { ...actor, familyId, purpose: 'FAMILY_MANAGEMENT' },
+        (tx) => recordStatement(
+          tx,
+          { actorAccountId: actor.accountId, actorPersonId: actor.personId, familyId,
+            caseId: created.id, purpose: 'FAMILY_MANAGEMENT' },
+          { subjectPersonId: childId, sourcePersonId, sourceKind: 'OTHER_MEMBER_RELAY',
+            occurredTimeState: 'UNKNOWN',
+            confirmationStatus: 'UNCONFIRMED', content: report }
+        )
+      );
+      return { type: 'ASSERTION' as const, id: assertion.id };
+    };
+    const long = await recordReport(
+      'DUA:v1:a1001.duration.total_auxiliary:{"state":"KNOWN","minutesPerDay":360,"certainty":"ESTIMATE"}',
+      owner.personId
+    );
+    const short = await recordReport(
+      'DUA:v1:a1001.duration.total_auxiliary:{"state":"KNOWN","minutesPerDay":120,"certainty":"ESTIMATE"}',
+      secondSourceId
+    );
+    const sleep = await recordReport(
+      'DUA:v1:a1001.impact.sleep:{"state":"KNOWN","impacted":true}', owner.personId
+    );
+    const refs = [short, long, sleep];
+    const baseContent = content(messageId);
+    const validContent = {
+      ...baseContent,
+      sceneFit: 'DIGITAL_USE',
+      primaryProblem: { text: '本次评估报告了睡眠受影响。', evidenceRefs: [sleep] },
+      keyFactors: [{ text: '睡眠受到影响。', evidenceRefs: [sleep] }],
+      evidenceRefs: [...baseContent.evidenceRefs, ...refs],
+      conflicts: [{ topic: '总时长仍需核对。', evidenceRefs: [short, long] }],
+      dependencyRefs: [
+        ...baseContent.dependencyRefs,
+        ...refs.map((evidence) => ({ type: 'EVIDENCE' as const, evidence })),
+      ],
+    };
+
+    const request = { actor, familyId, caseId: created.id, expectedCaseVersion: started.body.caseVersion };
+    const incomplete = await presentProblemFormulation(pool, {
+      ...request, idempotencyKey: key('incomplete-understanding'),
+      content: { ...validContent, alternativeExplanations: [] },
+    });
+    expect(incomplete.status).toBe(422);
+
+    const omitted = await presentProblemFormulation(pool, {
+      ...request, idempotencyKey: key('omitted-conflict'),
+      content: { ...validContent, conflicts: [] },
+    });
+    expect(omitted.status).toBe(422);
+
+    const presented = await presentProblemFormulation(pool, {
+      ...request, idempotencyKey: key('present-structured-conflict'), content: validContent,
+    });
+    expect(presented.status).toBe(200);
+    expect(presented.body.current?.conflicts[0]?.evidenceRefs).toEqual([short, long]);
+
+    const confirmed = await confirmProblemFormulation(pool, {
+      ...request, expectedCaseVersion: presented.body.caseVersion,
+      formulationVersion: 1, idempotencyKey: key('confirm-structured-conflict'), body: {},
+    });
+    expect(confirmed.status).toBe(200);
+  });
 
   it('StartAssessment → Present → Confirm advances the Case to GOALS', async () => {
     const { owner, familyId, created, messageId } = await prepare('happy');
