@@ -71,6 +71,7 @@ const POST_CONSENT_APPROVED_MIGRATIONS = [
   '038_phone_contract_child_participation_deferred_binding.sql',
   '039_final_bounded_remediation.sql',
   '040_consent_dependency_canonical_matching.sql',
+  '043_professional_knowledge_audit_and_self_review_boundary.sql',
 ] as const;
 
 function urlForDatabase(baseUrl: string, database: string): string {
@@ -229,7 +230,7 @@ describe('Consent 01004 supplemental migration upgrade', () => {
     for (const filename of POST_CONSENT_APPROVED_MIGRATIONS) {
       expect(output).toContain(`APPLY ${filename}`);
     }
-    expect(output).toMatch(/Migration complete: 31 new, 12 previously applied\./);
+    expect(output).toMatch(/Migration complete: 32 new, 12 previously applied\./);
     expect(output).toContain('Verified: app role has no DDL permissions.');
   });
 
@@ -325,7 +326,7 @@ describe('Consent 01004 supplemental migration upgrade', () => {
   it('records both new migrations and a second apply is a zero-new no-op', async () => {
     const before = await schemaFingerprint(migrator);
     const output = runMigrator(upgradeUrl);
-    expect(output).toMatch(/Migration complete: 0 new, 43 previously applied\./);
+    expect(output).toMatch(/Migration complete: 0 new, 44 previously applied\./);
     const after = await schemaFingerprint(migrator);
     expect(after).toEqual(before);
 
@@ -343,7 +344,7 @@ it('bootstraps the full schema from an empty database', async () => {
     let fresh: Client | null = null;
     try {
       const output = runMigrator(freshUrl);
-      expect(output).toMatch(/Migration complete: 43 new, 0 previously applied\./);
+      expect(output).toMatch(/Migration complete: 44 new, 0 previously applied\./);
 
       fresh = new Client({ connectionString: urlForDatabase(ADMIN_URL, freshDatabase) });
       await fresh.connect();

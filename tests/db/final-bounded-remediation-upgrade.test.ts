@@ -49,7 +49,7 @@ describe('Final bounded remediation 038 -> 039 upgrade', () => {
       const files = readdirSync(join(ROOT, 'db', 'migrations'))
         .filter((filename) => filename.endsWith('.sql'))
         .sort();
-      expect(files.at(-1)).toBe('040_consent_dependency_canonical_matching.sql');
+      expect(files.at(-1)).toBe('043_professional_knowledge_audit_and_self_review_boundary.sql');
       const before = files.filter((filename) => filename < TARGET);
       expect(before.at(-1)).toBe('038_phone_contract_child_participation_deferred_binding.sql');
       expect(before).toHaveLength(41);
