@@ -274,6 +274,7 @@ paths:
         回应消息；消息以 dialogue_message 记录，authorPersonId 等于本人。PENDING / DECLINED / EXPIRED /
         WITHDRAWN → 409 PARTICIPATION_STATE_CONFLICT；非本人 / 不存在 → 404 PARTICIPATION_NOT_FOUND；
         参与处理被 Compliance / Consent 门禁禁止 → 403 PARTICIPATION_PROCESSING_DISALLOWED。
+        必须在 Idempotency-Key 请求头或 body 的 idempotencyKey 字段中提供幂等键；两处均有时以请求头为准，两处均缺失返回 422。
         每次提交和重放均复核当前授权、状态、Consent 和 Compliance。通过后，同 actor + command_type + key
         且 payload 相同则返回原结果，payload 不同则返回 409。
         该端点只写参与对话消息，不授予 Case 读取、不产生 Evidence、不自动 accept。
@@ -282,6 +283,11 @@ paths:
       security: [{ bearerAuth: [] }]
       parameters:
         - $ref: "#/components/parameters/ParticipationIdPath"
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: body 未提供 idempotencyKey 时必填。
+          schema: { type: string, minLength: 8, maxLength: 128 }
       requestBody:
         required: true
         content:
@@ -496,8 +502,8 @@ components:
       additionalProperties: false
       required: [content]
       description: |
-        本人回应消息内容。idempotencyKey 可放在 body 或 Idempotency-Key header；
-        两者都缺失或非法时 422。内容不做业务判断，不授予任何额外权限。
+        本人回应消息内容。body 的 idempotencyKey 在未提供 Idempotency-Key 请求头时必填。
+        内容不做业务判断，不授予任何额外权限。
       properties:
         content:
           type: string
