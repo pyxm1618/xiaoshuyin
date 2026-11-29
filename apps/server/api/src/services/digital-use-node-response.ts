@@ -17,6 +17,7 @@ import {
   ensureSceneNodeAvailable,
   getCaseById,
   getLatestDigitalUseNodeCompletionRoute,
+  getLatestSceneArtifact,
   getSceneNodeState,
   listSceneNodeStates,
   getScenePackageBinding,
@@ -60,7 +61,7 @@ import {
 } from './digital-use-assessment.js';
 import {
   applyDigitalUseNodeSemantics,
-
+  TIMELINE_REQUIRED_REASON,
   shouldPrepareProblemFormulationHandoff,
 } from './digital-use-node-semantics.js';
 import { loadIntegratedTriageEvidence } from './digital-use-triage-evidence.js';
@@ -390,6 +391,56 @@ export function requireResolvedRoute(result: DigitalUseRoutingResult): ResolvedR
     throw nodeError('SCENE_ROUTE_UNRESOLVED', result.code);
   }
   throw nodeError('SCENE_ROUTE_BLOCKED', result.code);
+}
+
+const TIMELINE_REPAIRED_REASON = 'A2007_TIMELINE_REPAIRED';
+
+async function isLegacySummaryRefresh(
+  tx: pg.PoolClient,
+  current: SceneNodeStateRow,
+  actorPersonId: string
+): Promise<boolean> {
+  if (current.node_code !== 'A2010' || current.status !== 'COMPLETED') return false;
+  const previous = await getLatestSceneArtifact(tx, current.case_id, 'SOLUTION_SUMMARY');
+  return (
+    previous !== null &&
+    previous.source_node_code === 'A2010' &&
+    previous.owner_person_id === actorPersonId &&
+    !Object.hasOwn(previous.data, 'document') &&
+    current.output_refs.some((ref) => ref.type === 'SCENE_ARTIFACT' && ref.id === previous.id)
+  );
+}
+
+async function reopenHistoricalTimeline(
+  tx: pg.PoolClient,
+  summary: SceneNodeStateRow
+): Promise<void> {
+  const timeline = await getSceneNodeState(tx, summary.case_id, 'A2007', true);
+  if (!timeline) throw nodeError('SCENE_NODE_UNREACHABLE');
+  if (
+    (timeline.status === 'AVAILABLE' || timeline.status === 'IN_PROGRESS') &&
+    timeline.branch_reason_codes.includes(TIMELINE_REQUIRED_REASON)
+  ) return;
+  const sharedTimeline = summary.input_refs.find((ref) =>
+    ref.type === 'SCENE_ARTIFACT' &&
+    timeline.output_refs.some((output) => output.type === 'SCENE_ARTIFACT' && output.id === ref.id)
+  );
+  if (timeline.status !== 'COMPLETED' || sharedTimeline === undefined) {
+    throw nodeError('SCENE_NODE_UNREACHABLE');
+  }
+  // A2010 has just verified the exact A2007 artifact is unusable. The repair
+  // advances the existing projection while retaining its artifact and events.
+  const reopened = await casReevaluateSceneNodeState(tx, {
+    caseId: summary.case_id,
+    nodeCode: 'A2007',
+    scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
+    expectedRevision: timeline.revision,
+    status: 'IN_PROGRESS',
+    branchReasonCodes: [TIMELINE_REQUIRED_REASON],
+    inputRefs: timeline.input_refs,
+    outputRefs: [],
+  });
+  if (!reopened) throw nodeError('STALE_NODE_REVISION');
 }
 
 function nextInputRefs(
@@ -1204,7 +1255,9 @@ export async function completeDigitalUseNodeResponse(
           if (binding !== DIGITAL_USE_PACKAGE_VERSION) throw nodeError('STALE_SCENE_PACKAGE');
 
           let current = await getSceneNodeState(tx, input.caseId, node.nodeCode, true);
-          let recompleting = false;
+          const refreshingLegacySummary = current !== null &&
+            await isLegacySummaryRefresh(tx, current, input.actor.personId);
+          let recompleting = refreshingLegacySummary;
           let reevaluatingTriage = false;
           let a1001RecoveryCorrection = false;
           if (
@@ -1279,7 +1332,10 @@ export async function completeDigitalUseNodeResponse(
 
           if (semantic.progression === 'HOLD') {
             const reasonCode = semantic.holdReasonCode ?? 'INTEGRATED_TRIAGE_INSUFFICIENT';
-            const progressed = reevaluatingTriage
+            if (node.nodeCode === 'A2010' && reasonCode === TIMELINE_REQUIRED_REASON) {
+              await reopenHistoricalTimeline(tx, current);
+            }
+            const progressed = reevaluatingTriage || refreshingLegacySummary
               ? await casReevaluateSceneNodeState(tx, {
                   caseId: input.caseId,
                   nodeCode: node.nodeCode,
@@ -1487,7 +1543,7 @@ export async function completeDigitalUseNodeResponse(
             // that already COMPLETED (A2002/A2009 → 01004). The shared helper
             // inserts when absent and performs the controlled CAS reactivation
             // only when the exact `source → target` edge is authorized.
-            await materializeRoutedSceneNode(tx, {
+            const routed = await materializeRoutedSceneNode(tx, {
               familyId: input.familyId,
               caseId: input.caseId,
               scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
@@ -1497,6 +1553,23 @@ export async function completeDigitalUseNodeResponse(
               reasonCode: route.reasonCode,
               inputRefs: nextInputRefs(semantic),
             });
+            if (
+              node.nodeCode === 'A2007' &&
+              routed.node_code === 'A2010' &&
+              routed.status === 'IN_PROGRESS' &&
+              routed.branch_reason_codes.includes(TIMELINE_REQUIRED_REASON)
+            ) {
+              const updated = await casRecordSceneNodeProgress(tx, {
+                caseId: input.caseId,
+                nodeCode: routed.node_code,
+                scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
+                expectedRevision: routed.revision,
+                branchReasonCodes: [TIMELINE_REPAIRED_REASON, route.reasonCode],
+                inputRefs: nextInputRefs(semantic),
+                outputRefs: routed.output_refs,
+              });
+              if (!updated) throw nodeError('STALE_NODE_REVISION');
+            }
 
             if (route.nextNodeCode === 'A3000') {
               const familyEntry = next;
@@ -1526,8 +1599,9 @@ export async function completeDigitalUseNodeResponse(
                   inputRefs: nextInputRefs(semantic),
                 });
               } else if (
-                existingContract.status === 'SKIPPED' ||
-                existingContract.status === 'BLOCKED'
+                !refreshingLegacySummary &&
+                !current.branch_reason_codes.includes(TIMELINE_REPAIRED_REASON) &&
+                (existingContract.status === 'SKIPPED' || existingContract.status === 'BLOCKED')
               ) {
                 const reopened = await casReopenSceneNodeForRouteConvergence(tx, {
                   caseId: input.caseId,
