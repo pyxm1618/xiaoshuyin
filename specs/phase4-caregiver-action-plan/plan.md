@@ -10,7 +10,7 @@ FR-001–007 project Case E, U07–U10/U12–U13/U15, V1-C05–C11/C15/C28/C30/C
 
 ## Summary
 
-Start at the current main branch's genuine PLANNING boundary. Use the existing authorized, transactional Intervention eligibility evaluator, then add its formal selection owner, versioned parent-only Plan, and execution-to-review path under Common Core. Preserve Digital Use canonical routing and reviewed content ownership. Stage planning, governance, and implementation as separately reviewable changes.
+Start at the current main branch's genuine PLANNING boundary. Use the existing authorized, transactional Intervention eligibility evaluator, then add its formal selection owner, versioned parent-only Plan, and execution-to-review path under Common Core. Preserve Digital Use canonical routing and reviewed content ownership. Stage planning, governance, and implementation as separately reviewable changes. The first independently shippable batch is the Case-scoped, read-only Intervention options entry. It can consume the established confirmed Goal and eligibility owners before Plan storage, scheduling and mutation paths exist. It returns only current eligible options or a truthful availability state. It grants no selection or activation authority and does not meet Case E on its own.
 
 ## Technical Baseline
 
@@ -52,7 +52,7 @@ Freeze strict Zod and matching OpenAPI YAML before routes. Register only the app
 
 | Method and path | Operation intent |
 |---|---|
-| GET /api/v1/cases/:id/interventions | Current allowed options or explicit availability/eligibility reason |
+| GET /api/v1/cases/:id/interventions | First independent read-only delivery. Current exact Goal ref and released eligible options or an explicit availability/eligibility reason |
 | POST /api/v1/cases/:id/interventions/:code/select | Select exact reviewed Intervention; server resolves current authorities |
 | POST /api/v1/cases/:id/plans/propose | Propose a versioned ACTION_PLAN based on the selected instance and exact Goal |
 | GET /api/v1/plans/:id | Authorized exact version, rationale, owner, task/schedule/Goal summary and reuse validity |
