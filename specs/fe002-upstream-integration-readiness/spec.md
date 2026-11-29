@@ -2,7 +2,7 @@
 
 **Feature Directory**: `specs/fe002-upstream-integration-readiness`  
 **Created**: 2026-11-29  
-**Status**: Bounded implementation candidate; exact-head review and CI required before merge
+**Status**: Bounded backend implementation merged; T001–T006 complete with merged-PR provenance; T007 NOT VERIFIED and T008 BLOCKED
 **V1 Phase**: Phase 1 foundation completion, with Phase 5/6 platform verification dependencies
 
 ## Upstream Traceability
@@ -77,7 +77,9 @@ Automated adapter, route, consent boundary, runtime and contract tests pass; fro
 
 Planning/ownership PR #176 merged as `ecb1069a5b73dbaebed29bfe4e4512a40ddab2bf` after independent review of `c34a88b252d8153fa97d0c282fbc1f984bfc1790` and all six required checks. The implementation consumes that unchanged registry and the existing authorization/consent gates. Its recovery output proves current family, guardian, profile pointer/version and current consent facts before exposing current metadata. A REVOKED gate result alone is insufficient: the implementation also checks subject, guardian, notice and policy facts skipped by the gate's early revocation return. No business writes or profile values are introduced.
 
-Exact execution results and downstream contract instructions are recorded in `evidence.md` and `tests/evidence/fe002-verification.md`. Task completion still requires merged implementation provenance; local candidate tests alone do not close checkboxes.
+Implementation [PR #180](https://github.com/pyxm1618/xiaoshuyin/pull/180) merged on 2026-11-29 as `3609b66d1c91e9ad677d098c43f6d14fe715191a`, from reviewed Head `438d2ac02770a4858d852aac7f1225f865a06f28`. All six required checks passed on that Head; canonical full regression reported 412 files passed / 3 skipped and 3513 tests passed / 18 skipped, with `verify-all: PASS`. The initial full implementation audit and final four-file correction recheck together bind the final Head with no code blockers.
+
+Exact execution results and downstream contract instructions are recorded in `evidence.md` and `tests/evidence/fe002-verification.md`. The post-merge `.specify/task-evidence/fe002-upstream-integration-readiness.json` binds T001–T006 to this actual implementation PR, Head, merge, changed artifacts and successful PR-triggered workflows. T007/T008 remain unchecked; bounded backend completion does not establish full G01–G04 product readiness.
 
 ## Assumptions and Open Questions
 

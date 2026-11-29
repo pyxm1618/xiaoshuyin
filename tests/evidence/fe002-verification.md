@@ -16,7 +16,7 @@ Repository: `pyxm1618/xiaoshuyin`. Original main: `2c07764a30e0ed428ee8fd3d8c88a
 
 Node.js 26.13.0, Bun 1.4.4, existing frozen lockfile. PostgreSQL 18.6 and pgvector 0.8.7 binaries extracted from the repository's pinned image `pgvector/pgvector:0.8.7-pg18-trixie@sha256:5895949dfcdf308eb0cd31c950c93c14895c77f33fbedfecf1fa511ab1d4bcd2`, with image index, manifest and layer checksums verified. This is **local extracted-binary execution**, not Docker or GitHub CI. Some compatible host Debian 13 libraries are used. All 43 migrations applied; application and migrator roles have NOSUPERUSER/NOBYPASSRLS and the application has no public-schema CREATE privilege. No production credentials or live WeChat request are used.
 
-Tests below ran on the implementation working tree before its commit. Final exact-head PR checks and independent code audit must be observed separately before merge; this record does not predeclare their results.
+The local tests below ran on the implementation working tree before its commit. The original precommit record did not predeclare final exact-head PR checks or independent review. Their subsequently observed results and actual merge are recorded separately in the post-merge section below.
 
 ## T002 — WeChat adapter / composition
 
@@ -60,7 +60,7 @@ Preserved v1 hashes:
 - `bun run guard:static`: **PASS**, zero violations.
 - `bunx vitest run tests/domain tests/scenes/digital-use`: **100 files / 1015 tests passed**, exit 0.
 - `git diff --check`: exit 0.
-- Final implementation-head governance, full required GitHub CI and independent Audit2: pending until the reviewable candidate exists. Their eventual results belong to the exact remote head, not this precommit local claim.
+- At original precommit recording time, final implementation-head governance, full required GitHub CI and independent Audit2 were pending. Their subsequently observed results below belong to the exact remote Head, not this precommit local execution.
 
 ### CI-discovered contract inventory correction
 
@@ -75,3 +75,50 @@ The complete contract handoff is `specs/fe002-upstream-integration-readiness/evi
 T007 remains **NOT VERIFIED**: fresh wx.login/code2session with existing mini-program and device.
 
 T008 remains **BLOCKED**: actual approved opening/entry-authorization scope and current under-14/non-guardian profile visibility decisions. Empty or unavailable results must never be treated as permission or as evidence that no child exists.
+
+## Post-merge T001–T006 completion evidence
+
+Recorded after the actual implementation merge on 2026-11-29. The earlier local runs and initial failed CI remain historical evidence; they are not substituted for this final exact-head verification.
+
+| Provenance | Observed value |
+|---|---|
+| Implementation PR | [#180](https://github.com/pyxm1618/xiaoshuyin/pull/180), merged |
+| Final implementation Head | `438d2ac02770a4858d852aac7f1225f865a06f28` |
+| Final implementation tree | `bbee3359263d00b2156b1d0b6804c90c5dcc5ea7` |
+| Implementation merge | `3609b66d1c91e9ad677d098c43f6d14fe715191a` |
+| GitHub merged_at | `2026-11-29T05:27:44Z` (13:27:44 Asia/Shanghai) |
+| Implementation delta | 27 files, including 11 exact registered production paths; no Authority changes |
+| CI workflow | [46228269700](https://github.com/pyxm1618/xiaoshuyin/actions/runs/46228269700), `pull_request`, exact final Head, completed / success |
+| Spec Governance workflow | [46228269624](https://github.com/pyxm1618/xiaoshuyin/actions/runs/46228269624), `pull_request`, exact final Head, completed / success |
+
+Required checks **Contract, Static Checks, DB Migration, Unit Tests, Integration Tests, Spec Governance** all succeeded on the same final Head. [Integration job 141238261763](https://github.com/pyxm1618/xiaoshuyin/actions/runs/46228269700/job/141238261763) recorded:
+
+```text
+[G1 全量测试套件] Test Files  412 passed | 3 skipped (415)
+[G1 全量测试套件] Tests       3513 passed | 18 skipped (3531)
+[G1 全量测试套件] 结果: PASS
+[G1b Slice 17 Semantic Evidence Gate] 结果: PASS
+[G2 静态守卫] 结果: PASS
+[G3 typecheck（base 工程）] 结果: PASS
+[G4 typecheck（api 工程）] 结果: PASS
+[G5 OpenAPI 生成] 结果: PASS
+[G6 OpenAPI 漂移检查] 结果: PASS
+[G7 DB 结构证据] 结果: PASS
+[G8 FR/SC 覆盖审计] 结果: PASS
+[G9 Slice 19 pgvector targeted tests] 结果: PASS
+[G10 static guard self-test] 结果: PASS
+[G11 real pgvector readiness probe] 结果: PASS
+Full regression command: PASS
+verify-all: PASS
+```
+
+The 18 skipped tests retain their existing environment/opt-in conditions; this record does not claim that skipped tests or live provider/device checks executed. The required DB Migration job separately passed its disposable-database gates. Existing unrelated externally blocked acceptance is not promoted to completion by this run.
+
+Independent verification:
+
+- Plan/Audit1 reviewed planning Head `c34a88b252d8153fa97d0c282fbc1f984bfc1790`: PASS for the bounded scope, before implementation. Archive: `specs/fe002-upstream-integration-readiness/audit1.md`.
+- Initial full Audit2 reviewed implementation Head `2ab8555413146b4cc3989bd37ae0fc30fde1e81b`: PASS, no code blockers, with **11 files / 131 independently rerun tests** and type/static/governance/frozen-generated checks. Its then-pending CI subsequently found the finite-inventory omission described above. Archive: `specs/fe002-upstream-integration-readiness/audit2.md`.
+- Final bounded Audit2 recheck independently confirmed Head `438d2ac02770a4858d852aac7f1225f865a06f28`, parent and tree, reviewed all four correction files, proved production/frozen/generated/Authority/governance bytes unchanged, and reran **1 file / 7 tests**, exact-diff governance and diff checks: PASS, no code blockers. Archive: `specs/fe002-upstream-integration-readiness/audit2-final-recheck.md`.
+- The final recheck's remaining condition was successful required CI on that same Head. Both successful PR workflows above fulfilled it before the normal protected merge. No code changed after the final recheck.
+
+The schemaVersion 3 `FEATURE_IMPLEMENTATION` manifest `.specify/task-evidence/fe002-upstream-integration-readiness.json` binds T001–T006 to this real merged PR, exact Head and merge, its actual changed artifacts, concrete verification paths and the current REQ/VERIFY contracts. It references the successful implementation PR workflows, not a push workflow or a future closeout result. T007/T008 remain unchecked; real WeChat acceptance, full G02/G04, frontend implementation, deployment and whole-product readiness are not claimed.
