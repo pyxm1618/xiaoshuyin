@@ -17,6 +17,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Client } from 'pg';
+import { repoMigrationFiles } from '../setup/migrations.js';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -135,7 +136,7 @@ expect(output).toContain('APPLY 005_case_participant_core.sql');
     expect(output).toContain('APPLY 028_professional_knowledge_authority_boundary_remediation.sql');
     expect(output).toContain('APPLY 029_staff_assignment_control_plane.sql');
     expect(output).toContain('APPLY 039_final_bounded_remediation.sql');
-    expect(output).toMatch(/Migration complete: 40 new, 3 previously applied\./);
+    expect(output).toContain(`Migration complete: ${repoMigrationFiles.length - PRE_EVIDENCE_MIGRATIONS.length} new, ${PRE_EVIDENCE_MIGRATIONS.length} previously applied.`);
 
     // Data survival.
     expect(await counts(seedAdmin)).toEqual(beforeCounts);
@@ -193,7 +194,9 @@ expect(output).toContain('APPLY 005_case_participant_core.sql');
     const { rows: migrationRows } = await migrator.query(
       'SELECT filename FROM schema_migrations ORDER BY filename'
     );
-    expect(migrationRows.map((r: any) => r.filename)).toEqual([
+    const filenames = migrationRows.map((r: { filename: string }) => r.filename);
+    expect(filenames).toEqual(repoMigrationFiles);
+    expect(filenames.filter((filename) => filename <= '040_consent_dependency_canonical_matching.sql')).toEqual([
       '001_initial_schema.sql',
       '002_case_core.sql',
       '003_case_idempotency_key_bytes.sql',
@@ -346,7 +349,7 @@ expect(output).toContain('APPLY 005_case_participant_core.sql');
   it('second application is a 0-new no-op with an unchanged object set', async () => {
     const before = await fingerprint(migrator);
     const output = runMigrator(upgradeUrl);
-    expect(output).toMatch(/Migration complete: 0 new, 43 previously applied\./);
+    expect(output).toContain(`Migration complete: 0 new, ${repoMigrationFiles.length} previously applied.`);
     expect(output).not.toContain('APPLY 004_evidence_core.sql');
     expect(output).not.toContain('APPLY 004_identity_binding_runtime.sql');
     expect(output).not.toContain('APPLY 005_case_participant_core.sql');
