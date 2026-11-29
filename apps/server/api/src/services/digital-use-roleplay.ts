@@ -189,9 +189,9 @@ async function assertRoleplayReplayRelease(
   if (sessionId !== undefined) {
     await requireRoleplaySessionScope(tx, { ...input, sessionId });
   }
-  // A currently applicable reminder also governs release of past simulation responses.
-  const compliance = await evaluateRoleplayCompliance(tx, input.actor.personId, sessionId !== undefined);
-  if (compliance.applicability === 'REQUIRED') requireRoleplayComplianceAllow(compliance);
+  requireRoleplayComplianceAllow(
+    await evaluateRoleplayCompliance(tx, input.actor.personId, sessionId !== undefined)
+  );
 }
 function requireProfessionalContentAuthority(
   requestedVersion:string,

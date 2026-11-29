@@ -2850,7 +2850,7 @@ describe('T1218 Digital Use runtime hardening', () => {
     }
   });
 
-  it('A4003 idempotency cannot replay a stale turn after Model / Prompt authority rotation', async () => {
+  it('A4003 idempotency only releases a saved turn under current Compliance and Model / Prompt authority', async () => {
     let currentModelRef='test-model:idempotency-v1';
     let currentPromptVersionRef='test-prompt:idempotency-v1';
     const authorityApp=await buildApp({
@@ -2923,6 +2923,68 @@ describe('T1218 Digital Use runtime hardening', () => {
         modelRef:'test-model:idempotency-v1',
         promptVersionRef:'test-prompt:idempotency-v1',
       });
+
+      const { rows: [currentPolicy] } = await admin.query<{ id: string; effective_from: string }>(
+        `SELECT id, effective_from::text FROM compliance_feature_policies
+          WHERE feature_code = 'DIGITAL_USE_ROLEPLAY_A4003'
+            AND feature_contract_revision = 'v1' AND policy_version = 1`
+      );
+      if (!currentPolicy) throw new Error('A4003 replay fixture policy was not published');
+      const { id: policyId, effective_from: effectiveFrom } = currentPolicy;
+      const policy = await admin.connect();
+      async function setReplayPolicy(
+        applicability: 'REQUIRED' | 'UNKNOWN' | 'NOT_APPLICABLE',
+        startsAt: string,
+      ) {
+        await policy.query('BEGIN');
+        try {
+          await policy.query("SET LOCAL session_replication_role = 'replica'");
+          await policy.query(
+            `UPDATE compliance_feature_policies
+                SET anthropomorphic_applicability = $1,
+                    ai_disclosure_rule = $2, usage_reminder_rule = $2,
+                    effective_from = $3
+              WHERE id = $4`,
+            [applicability, applicability === 'REQUIRED' ? 'REQUIRED' : 'BASELINE',
+              startsAt, policyId]
+          );
+          await policy.query('COMMIT');
+        } catch (error) {
+          await policy.query('ROLLBACK');
+          throw error;
+        }
+      }
+      try {
+        await setReplayPolicy('REQUIRED', effectiveFrom);
+        const required = await turnRequest();
+        expect(required.statusCode).toBe(409);
+        expect(required.json()).toMatchObject({
+          code: 'COMPLIANCE_BLOCKED', message: 'COMPLIANCE_CAPABILITY_UNAVAILABLE',
+        });
+
+        await setReplayPolicy('UNKNOWN', effectiveFrom);
+        const unknown = await turnRequest();
+        expect(unknown.statusCode).toBe(409);
+        expect(unknown.json()).toMatchObject({
+          code: 'COMPLIANCE_BLOCKED', message: 'COMPLIANCE_APPLICABILITY_UNKNOWN',
+        });
+
+        await setReplayPolicy('NOT_APPLICABLE', new Date(Date.now() + 86_400_000).toISOString());
+        const missing = await turnRequest();
+        expect(missing.statusCode).toBe(409);
+        expect(missing.json()).toMatchObject({
+          code: 'COMPLIANCE_BLOCKED', message: 'COMPLIANCE_POLICY_MISSING',
+        });
+      } finally {
+        try {
+          await setReplayPolicy('NOT_APPLICABLE', effectiveFrom);
+        } finally {
+          policy.release();
+        }
+      }
+      const recoveredReplay = await turnRequest();
+      expect(recoveredReplay.statusCode).toBe(201);
+      expect(recoveredReplay.json()).toEqual(v1.json());
 
       currentModelRef='test-model:idempotency-v2';
       currentPromptVersionRef='test-prompt:idempotency-v2';
