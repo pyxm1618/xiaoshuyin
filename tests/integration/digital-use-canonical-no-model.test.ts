@@ -1038,7 +1038,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
 
   });
 
-  it('omits a released definition retired by its owner during the caregiver catalog read', async () => {
+  it.each(['read committed', 'repeatable read'])('keeps the catalog current with %s session default', async (sessionIsolation) => {
     const f = await fixture('goal-catalog-retirement');
     const scene = await finishA2010ForGoal(f);
     const formulation = await currentGoalFormulation(f);
@@ -1078,12 +1078,20 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     const { previewCurrentInterventionEligibilityInTransaction: preview } = await vi.importActual<
       typeof import('../../apps/server/api/src/services/intervention-eligibility.js')
     >('../../apps/server/api/src/services/intervention-eligibility.js');
+    const catalogDbUrl = new URL(process.env['DATABASE_URL']!);
+    catalogDbUrl.searchParams.set('options', '-c default_transaction_isolation=' + sessionIsolation.replace(' ', '\\ '));
+    const catalogApp = await buildApp({ env: { ...process.env, DATABASE_URL: catalogDbUrl.toString() } });
+
     let retireBeforeFinalRead = false;
+    let complianceReads = 0;
     catalogFixture.releases.push({ ...exactDefinition, scenePackageVersion: 'v1' });
     catalogFixture.evaluate = (tx, input, adapters) =>
       preview(tx, input, {
         ...adapters,
         async evaluateCompliance() {
+          complianceReads++;
+          const { rows } = await tx.query('SHOW default_transaction_isolation');
+          expect(rows[0]?.default_transaction_isolation).toBe(sessionIsolation);
           // Runs after the owner loaded the initial definition and before it locks
           // the lifecycle chain for its final exact-definition read.
           if (retireBeforeFinalRead) {
@@ -1103,16 +1111,25 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         },
       });
     try {
-      const beforeRetire = await app.inject({
+      const beforeRetire = await catalogApp.inject({
         method: 'GET',
         url: '/api/v1/cases/' + f.caseId + '/interventions',
         headers: auth(f.manager.token),
       });
       expect(beforeRetire.statusCode, beforeRetire.body).toBe(200);
+      if (sessionIsolation !== 'read committed') {
+        expect(beforeRetire.json()).toMatchObject({
+          availability: 'UNAVAILABLE',
+          reasonCode: 'ELIGIBILITY_UNVERIFIED',
+          options: [],
+        });
+        expect(complianceReads).toBe(0);
+        return;
+      }
       expect(beforeRetire.json()).toMatchObject({ availability: 'AVAILABLE', options: [exactDefinition] });
 
       retireBeforeFinalRead = true;
-      const concurrent = await app.inject({
+      const concurrent = await catalogApp.inject({
         method: 'GET',
         url: '/api/v1/cases/' + f.caseId + '/interventions',
         headers: auth(f.manager.token),
@@ -1122,6 +1139,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     } finally {
       catalogFixture.evaluate = undefined;
       catalogFixture.releases.length = 0;
+      await catalogApp.close();
     }
   });
 

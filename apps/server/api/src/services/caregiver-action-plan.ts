@@ -94,6 +94,13 @@ export async function listCaregiverInterventionOptions(
       );
       if (included.length === 0) return unavailable('NO_RELEASED_INTERVENTION', goalRef);
 
+      // The release owner's post-lock read must see earlier retirements.
+      // A transaction-wide snapshot cannot certify current catalog availability.
+      const isolation = await client.query<{ transaction_isolation: string }>('SHOW transaction_isolation');
+      if (isolation.rows[0]?.transaction_isolation !== 'read committed') {
+        return unavailable('ELIGIBILITY_UNVERIFIED', goalRef);
+      }
+
       const options: Extract<CaregiverInterventionOptions, { availability: 'AVAILABLE' }>['options'] = [];
       let hasUnverifiedEligibility = false;
       for (const released of included) {
