@@ -189,9 +189,12 @@ async function assertRoleplayReplayRelease(
   if (sessionId !== undefined) {
     await requireRoleplaySessionScope(tx, { ...input, sessionId });
   }
-  requireRoleplayComplianceAllow(
-    await evaluateRoleplayCompliance(tx, input.actor.personId, sessionId !== undefined)
-  );
+  const compliance = await evaluateRoleplayCompliance(tx, input.actor.personId, sessionId !== undefined);
+  // Session command replays may release stored simulation text. Creation
+  // receipts only contain session metadata or a recoverable hold reason.
+  if (sessionId !== undefined || compliance.applicability === 'REQUIRED') {
+    requireRoleplayComplianceAllow(compliance);
+  }
 }
 function requireProfessionalContentAuthority(
   requestedVersion:string,
