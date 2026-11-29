@@ -3,7 +3,6 @@ import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
-import { withDrizzleRlsTransaction } from '../../apps/server/api/src/db/drizzle-tx.js';
 import { withIdentityTransaction } from '../../apps/server/api/src/db/tx.js';
 import {
   createInterventionDefinitionCandidate,
@@ -35,6 +34,8 @@ import {
   professionalProof,
   professionalProvider,
 } from '../support/intervention.js';
+
+import { withDrizzleRlsTransaction } from '../../apps/server/api/src/db/drizzle-tx.js';
 
 interface Fixture {
   manager: LoginResult;
