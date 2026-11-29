@@ -16,6 +16,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Client } from 'pg';
+import { repoMigrationFiles } from '../setup/migrations.js';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -262,7 +263,7 @@ describe('006 case_status PAUSED removal', () => {
       const output = runMigrator(upgradeUrl);
       expect(output).toContain('APPLY 006_case_status_paused_removal.sql');
       expect(output).toContain('APPLY 007_case_primary_switch.sql');
-      expect(output).toMatch(/Migration complete: 37 new, 6 previously applied\./);
+      expect(output).toContain(`Migration complete: ${repoMigrationFiles.length - PRE_REMEDIATION_MIGRATIONS.length} new, ${PRE_REMEDIATION_MIGRATIONS.length} previously applied.`);
 
       expect(await enumLabels(seed)).toEqual(FIVE_LABELS);
 
@@ -330,7 +331,7 @@ describe('006 case_status PAUSED removal', () => {
       const beforeIndexes = await casesIndexes(seed);
 
       const output = runMigrator(upgradeUrl);
-      expect(output).toMatch(/Migration complete: 0 new, 43 previously applied\./);
+      expect(output).toContain(`Migration complete: 0 new, ${repoMigrationFiles.length} previously applied.`);
       expect(output).not.toContain('APPLY 006_case_status_paused_removal.sql');
       expect(output).not.toContain('APPLY 007_case_primary_switch.sql');
       expect(output).not.toContain('APPLY 009_safety_hold_control_foundation.sql');
