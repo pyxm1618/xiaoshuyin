@@ -2718,7 +2718,7 @@ describe('T1218 Digital Use runtime hardening', () => {
     await authorityApp.ready();
 
     try {
-      const f = await fixture('s14-roleplay-post-generation-authority-rotation', authorityApp);
+      const f = await fixture('s14-roleplay-authority-rotation', authorityApp);
       await forceSceneNode(f, 'A4003');
 
       const created = await authorityApp.inject({
