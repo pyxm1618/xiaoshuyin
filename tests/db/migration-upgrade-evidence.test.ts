@@ -17,7 +17,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Client } from 'pg';
-import { repoMigrationFiles } from '../setup/migrations.js';
+import { expectPublicRlsPolicyInventory, repoMigrationFiles } from '../setup/migrations.js';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -290,10 +290,7 @@ expect(output).toContain('APPLY 005_case_participant_core.sql');
       expect(row.relforcerowsecurity, row.relname).toBe(true);
     }
 
-    const { rows: policyRows } = await migrator.query(
-      `SELECT count(*)::int AS count FROM pg_policies WHERE schemaname = 'public'`
-    );
-    expect(policyRows[0].count).toBe(113);
+    await expectPublicRlsPolicyInventory(migrator);
 
     // Runtime grants: SELECT/INSERT on all three, column UPDATE only, no DELETE.
     const { rows: grants } = await migrator.query(
