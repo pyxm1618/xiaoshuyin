@@ -15,7 +15,7 @@ DECLARE
   v_ref jsonb;
   v_action text;
 BEGIN
-  IF jsonb_typeof(p_responsibilities) IS DISTINCT FROM 'array' THEN
+  IF p_case_id IS NULL OR jsonb_typeof(p_responsibilities) IS DISTINCT FROM 'array' THEN
     RETURN false;
   END IF;
   IF jsonb_array_length(p_responsibilities) = 0 THEN

@@ -846,11 +846,28 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     const saved = await saveWith(action.id);
     expect(saved.statusCode, saved.body).toBe(201);
     const { goalId, goalVersion, caseVersion } = saved.json();
+    const readGoal = () => admin.query(
+      `SELECT c.phase, g.confirmation_state, g.parent_actions, g.participant_responsibilities
+         FROM goals g JOIN cases c ON c.id=g.case_id
+        WHERE g.goal_id=$1 AND g.version=$2`,
+      [goalId, goalVersion]
+    );
+    const savedContract = {
+      parent_actions: contract.parentActions,
+      participant_responsibilities: responsibilityFor(action.id),
+    };
+    expect((await readGoal()).rows).toEqual([{
+      phase: 'GOALS', confirmation_state: 'UNCONFIRMED', ...savedContract,
+    }]);
+
     const confirmed = await confirmGoalFor(
       f, caseVersion, goalId, goalVersion, `goal-confirm-self-action-${goalId}`
     );
     expect(confirmed.statusCode, confirmed.body).toBe(200);
     expect(confirmed.json().phase).toBe('PLANNING');
+    expect((await readGoal()).rows).toEqual([{
+      phase: 'PLANNING', confirmation_state: 'CONFIRMED', ...savedContract,
+    }]);
   });
 
   it('continues the canonical flow through SAVE and atomic ConfirmGoal to PLANNING', async () => {
