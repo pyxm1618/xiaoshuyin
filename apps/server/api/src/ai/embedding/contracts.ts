@@ -130,9 +130,9 @@ export function validateProviderEmbeddings(input: {
   const items: EmbeddingItemResult[] = [];
 
   for (const rawItem of input.embeddings) {
-    if (typeof rawItem.position !== 'number' || !Number.isInteger(rawItem.position)) return terminal('RESPONSE_MALFORMED');
+    if (typeof rawItem.position !== 'number' || !Number.isInteger(rawItem.position)) return terminal('MALFORMED_PROVIDER_RESPONSE');
     if (rawItem.position < 0 || rawItem.position >= input.request.items.length || seen.has(rawItem.position)) {
-      return terminal('RESPONSE_MALFORMED');
+      return terminal('MALFORMED_PROVIDER_RESPONSE');
     }
     seen.add(rawItem.position);
     const dense = denseVector(rawItem.denseVector, input.request.denseDimension);
@@ -161,7 +161,7 @@ export function validateProviderEmbeddings(input: {
     }));
   }
 
-  if (seen.size !== input.request.items.length) return terminal('RESPONSE_MALFORMED');
+  if (seen.size !== input.request.items.length) return terminal('MALFORMED_PROVIDER_RESPONSE');
   items.sort((a, b) => a.index - b.index);
   return Object.freeze({ items: Object.freeze(items) });
 }
