@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
+import type { PhoneUseStaticProfessionalContentAuthority } from '../../apps/server/api/src/services/digital-use-phone-contract.js';
 import type { RoleplayAdapter } from '../../apps/server/api/src/services/digital-use-roleplay-adapter.js';
 import { createAdminPool } from '../setup/db.js';
 import {
@@ -2210,6 +2211,151 @@ describe('T1218 Digital Use runtime hardening', () => {
     });
   });
 
+  it('rejects a versioned approval flag without verified professional authority for A4002 examples', async () => {
+    const contentApp = await buildApp({
+      phoneUseContract: {
+        staticProfessionalContent: {
+          status: 'APPROVED_PUBLISHED',
+          version: 'phone-use-contract-v1',
+          authorityRef: 'fictional-professional-approval',
+        } as unknown as PhoneUseStaticProfessionalContentAuthority,
+      },
+    });
+    await contentApp.ready();
+    try {
+      const f = await fixture('s14-examples-unverified-approval', contentApp);
+      await forceSceneNode(f, 'A4002');
+      const response = await contentApp.inject({
+        method: 'GET',
+        url: `/api/v1/cases/${f.caseId}/digital-use/contract/examples`,
+        headers: auth(f.manager.token),
+      });
+      expect(response.statusCode, response.body).toBe(409);
+      expect(response.json()).toMatchObject({ code: 'PHONE_USE_CONTRACT_CONTENT_STALE' });
+    } finally {
+      await contentApp.close();
+    }
+  });
+
+  it('binds A4002 example publication to exact loaded content and a current real reviewer assignment', async () => {
+    const reviewer = await loginWithLabel(app, 's14-static-content-reviewer');
+    const assignment = await admin.query<{ id: string }>(
+      `INSERT INTO staff_assignments (account_id,person_id,capability,scope_type,granted_by_account_id)
+       VALUES ($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1) RETURNING id`,
+      [reviewer.accountId, reviewer.personId]
+    );
+    let substitute = (proof: Record<string, unknown>) => proof;
+    const provider: PhoneUseStaticProfessionalContentAuthority = {
+      async resolveCurrentPublication(binding) {
+        return substitute({
+          ...binding,
+          packageId: 'fixture-approved-phone-use-examples',
+          approvalProofRef: 'fixture-proof:phone-use-examples',
+          reviewer: {
+            accountId: reviewer.accountId,
+            personId: reviewer.personId,
+            assignmentId: assignment.rows[0]!.id,
+            qualificationRef: 'fixture-qualification:phone-use-content',
+            qualificationStatus: 'VALID',
+          },
+          reviewStatus: 'APPROVED',
+          publicationStatus: 'PUBLISHED',
+          lifecycleStatus: 'CURRENT',
+          reviewedAt: '2025-01-01T00:00:00.000Z',
+          publishedAt: '2025-01-02T00:00:00.000Z',
+          effectiveFrom: '2025-01-02T00:00:00.000Z',
+          effectiveTo: null,
+        });
+      },
+    };
+    const contentApp = await buildApp({ phoneUseContract: { staticProfessionalContent: provider } });
+    await contentApp.ready();
+    try {
+      const f = await fixture('s14-examples-current-reviewer', contentApp);
+      await forceSceneNode(f, 'A4002');
+      const readExamples = () => contentApp.inject({
+        method: 'GET',
+        url: `/api/v1/cases/${f.caseId}/digital-use/contract/examples`,
+        headers: auth(f.manager.token),
+      });
+      const approved = await readExamples();
+      expect(approved.statusCode, approved.body).toBe(200);
+      expect(approved.json().examples).toHaveLength(4);
+
+      for (const wrongBinding of [
+        { asset: 'FAQ' },
+        { contentVersion: 'another-content-version' },
+        { contentHash: '0'.repeat(64) },
+        { effectiveTo: '2025-02-01T00:00:00.000Z' },
+      ]) {
+        substitute = (proof) => ({ ...proof, ...wrongBinding });
+        expect((await readExamples()).json().code).toBe('PHONE_USE_CONTRACT_CONTENT_STALE');
+      }
+
+      substitute = (proof) => proof;
+      await admin.query(
+        'UPDATE staff_assignments SET revoked_at=clock_timestamp(),revoked_by_account_id=$2 WHERE id=$1',
+        [assignment.rows[0]!.id, reviewer.accountId]
+      );
+      expect((await readExamples()).json().code).toBe('PHONE_USE_CONTRACT_CONTENT_STALE');
+    } finally {
+      await contentApp.close();
+    }
+  });
+
+  it('blocks A4003 when the current policy requires unsupported continuous usage reminders', async () => {
+    const f = await fixture('s14-roleplay-required-usage-reminders');
+    await forceSceneNode(f, 'A4003');
+    const policy = await admin.connect();
+    async function setApplicability(required: boolean) {
+      await policy.query('BEGIN');
+      await policy.query("SET LOCAL session_replication_role = 'replica'");
+      await policy.query(
+        `UPDATE compliance_feature_policies
+            SET anthropomorphic_applicability=$1,
+                ai_disclosure_rule=$2, usage_reminder_rule=$2
+          WHERE feature_code='DIGITAL_USE_ROLEPLAY_A4003'
+            AND feature_contract_revision='v1' AND policy_version=1`,
+        [required ? 'REQUIRED' : 'NOT_APPLICABLE', required ? 'REQUIRED' : 'BASELINE']
+      );
+      await policy.query('COMMIT');
+    }
+    const create = (key: string) => app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${f.caseId}/digital-use/roleplays`,
+      headers: { ...auth(f.manager.token), 'idempotency-key': key },
+      payload: {
+        expectedCaseVersion: f.caseVersion,
+        professionalContentVersion: 'requested-professional-roleplay-v1',
+      },
+    });
+    try {
+      const replayKey = 's14-roleplay-not-applicable-before-policy-change';
+      const notApplicable = await create(replayKey);
+      expect(notApplicable.json()).toMatchObject({
+        kind: 'HOLD', reasonCode: 'PROFESSIONAL_CONTENT_UNAVAILABLE',
+      });
+
+      await setApplicability(true);
+      for (const key of ['s14-required-usage-reminders', replayKey]) {
+        const response = await create(key);
+        expect(response.statusCode, response.body).toBe(409);
+        expect(response.json()).toMatchObject({ code: 'COMPLIANCE_BLOCKED' });
+      }
+      const state = await admin.query(
+        `SELECT
+           (SELECT status::text FROM scene_node_states WHERE case_id=$1 AND node_code='A4003') AS a4003,
+           (SELECT count(*)::int FROM scene_node_states WHERE case_id=$1 AND node_code='A4004') AS a4004,
+           (SELECT count(*)::int FROM roleplay_sessions WHERE case_id=$1) AS sessions`,
+        [f.caseId]
+      );
+      expect(state.rows[0]).toEqual({ a4003: 'IN_PROGRESS', a4004: 0, sessions: 0 });
+    } finally {
+      await setApplicability(false);
+      policy.release();
+    }
+  });
+
   it('A4003 fails closed as recoverable HOLD when Professional Content authority is unassigned', async () => {
     const f = await fixture('s14-roleplay-professional-unassigned');
     await forceSceneNode(f, 'A4003');
@@ -2880,6 +3026,24 @@ describe('T1218 Digital Use runtime hardening', () => {
       });
 
       authorityAvailable = true;
+      const extraRound = await authorityApp.inject({
+        method: 'POST',
+        url: `/api/v1/cases/${f.caseId}/digital-use/roleplays/${created.json().id}/turns`,
+        headers: commandHeaders(f.manager.token, 's14-roleplay-recovery-second-round'),
+        payload: {
+          expectedCaseVersion: f.caseVersion,
+          expectedSessionRevision: created.json().revision,
+          simulatedChildInput: 'Continue the recovered practice.',
+        },
+      });
+      expect(extraRound.statusCode, extraRound.body).toBe(201);
+      const rating = await authorityApp.inject({
+        method: 'POST',
+        url: `/api/v1/cases/${f.caseId}/digital-use/roleplays/${created.json().id}/rate`,
+        headers: commandHeaders(f.manager.token, 's14-roleplay-recovery-rating'),
+        payload: { expectedCaseVersion: f.caseVersion, turnId: turn.json().id, rating: 4 },
+      });
+      expect(rating.statusCode, rating.body).toBe(200);
       const selected = await authorityApp.inject({
         method: 'POST',
         url: `/api/v1/cases/${f.caseId}/digital-use/roleplays/${created.json().id}/select`,
@@ -3037,6 +3201,14 @@ describe('T1218 Digital Use runtime hardening', () => {
         promptVersionRef: 'test-prompt:v2',
       });
 
+      const rating = await authorityApp.inject({
+        method: 'POST',
+        url: `/api/v1/cases/${f.caseId}/digital-use/roleplays/${created.json().id}/rate`,
+        headers: commandHeaders(f.manager.token, 's14-roleplay-rotation-rating'),
+        payload: { expectedCaseVersion: f.caseVersion, turnId: turnV2.json().id, rating: 4 },
+      });
+      expect(rating.statusCode, rating.body).toBe(200);
+
       const currentSelect = await authorityApp.inject({
         method: 'POST',
         url: `/api/v1/cases/${f.caseId}/digital-use/roleplays/${created.json().id}/select`,
@@ -3175,6 +3347,14 @@ describe('T1218 Digital Use runtime hardening', () => {
       });
       expect(rated.statusCode, rated.body).toBe(200);
       expect(rated.json().userRating).toBe(5);
+
+      const secondRating = await roleplayApp.inject({
+        method: 'POST',
+        url: `/api/v1/cases/${f.caseId}/digital-use/roleplays/${created.json().id}/rate`,
+        headers: commandHeaders(f.manager.token, 's14-roleplay-rate-second'),
+        payload: { expectedCaseVersion: f.caseVersion, turnId: turn2.json().id, rating: 3 },
+      });
+      expect(secondRating.statusCode, secondRating.body).toBe(200);
 
       const beforeAssertions = await admin.query(
         `SELECT count(*)::int AS n FROM assertions WHERE case_id=$1`,
@@ -4260,13 +4440,37 @@ describe('T1218 Digital Use runtime hardening', () => {
       version:2,status:'DRAFT',supersedes_id:active1.rows[0].id,parent_confirmation:null,child_confirmation:null,
     });
 
+    const pendingTerms = Object.fromEntries(Object.keys(terms).map((field) => [field, { state: 'PENDING' }]));
+    const emptyPatch=await app.inject({
+      method:'PATCH',url:`/api/v1/cases/${f.caseId}/digital-use/contract/drafts/2`,
+      headers:commandHeaders(f.manager.token,'s14-rev-patch-empty'),
+      payload:{expectedCaseVersion:f.caseVersion,expectedDraftRevision:1,dependencyRefs:[],terms:pendingTerms},
+    });
+    expect(emptyPatch.statusCode,emptyPatch.body).toBe(200);
+    expect(emptyPatch.json()).toMatchObject({version:2,draftRevision:2,status:'DRAFT'});
+    const emptyConfirmations = await Promise.all([f.manager, child].map((actor, index) => app.inject({
+      method: 'POST', url: `/api/v1/cases/${f.caseId}/digital-use/contract/2/confirm`,
+      headers: commandHeaders(actor.token, `s14-rev-empty-confirm-${index}`),
+      payload: { expectedCaseVersion: f.caseVersion, expectedDraftRevision: 2 },
+    })));
+    expect(emptyConfirmations.map((response) => response.statusCode)).toEqual([422, 422]);
+    const afterEmptyConfirm = await admin.query(
+      `SELECT version,status,parent_confirmation IS NOT NULL AS parent_ok,child_confirmation IS NOT NULL AS child_ok
+         FROM digital_use_contract_versions WHERE case_id=$1 ORDER BY version`,
+      [f.caseId]
+    );
+    expect(afterEmptyConfirm.rows).toEqual([
+      {version:1,status:'ACTIVE',parent_ok:true,child_ok:true},
+      {version:2,status:'DRAFT',parent_ok:false,child_ok:false},
+    ]);
+
     const patch=await app.inject({
       method:'PATCH',url:`/api/v1/cases/${f.caseId}/digital-use/contract/drafts/2`,
       headers:commandHeaders(f.manager.token,'s14-rev-patch'),
-      payload:{expectedCaseVersion:f.caseVersion,expectedDraftRevision:1,dependencyRefs:[],terms:{...terms,phoneUseRules:v('updated rule')}},
+      payload:{expectedCaseVersion:f.caseVersion,expectedDraftRevision:2,dependencyRefs:[],terms:{...terms,phoneUseRules:v('updated rule')}},
     });
     expect(patch.statusCode,patch.body).toBe(200);
-    expect(patch.json()).toMatchObject({version:2,draftRevision:2,status:'DRAFT'});
+    expect(patch.json()).toMatchObject({version:2,draftRevision:3,status:'DRAFT'});
     const stale=await app.inject({
       method:'PATCH',url:`/api/v1/cases/${f.caseId}/digital-use/contract/drafts/2`,
       headers:commandHeaders(f.manager.token,'s14-rev-stale'),
@@ -4275,7 +4479,7 @@ describe('T1218 Digital Use runtime hardening', () => {
     expect(stale.statusCode,stale.body).toBe(409);
     expect(stale.json().code).toBe('PHONE_USE_CONTRACT_STALE_REVISION');
 
-    const confirmAdult=await app.inject({method:'POST',url:`/api/v1/cases/${f.caseId}/digital-use/contract/2/confirm`,headers:commandHeaders(f.manager.token,'s14-rev-confirm-adult'),payload:{expectedCaseVersion:f.caseVersion,expectedDraftRevision:2}});
+    const confirmAdult=await app.inject({method:'POST',url:`/api/v1/cases/${f.caseId}/digital-use/contract/2/confirm`,headers:commandHeaders(f.manager.token,'s14-rev-confirm-adult'),payload:{expectedCaseVersion:f.caseVersion,expectedDraftRevision:3}});
     expect(confirmAdult.statusCode,confirmAdult.body).toBe(200);
     expect(confirmAdult.json().status).toBe('PENDING_CONFIRMATION');
     const stillOld=await admin.query(`SELECT version,status FROM digital_use_contract_versions WHERE case_id=$1 AND status='ACTIVE'`,[f.caseId]);
@@ -4291,7 +4495,7 @@ describe('T1218 Digital Use runtime hardening', () => {
       const failedChild=await app.inject({
         method:'POST',url:`/api/v1/cases/${f.caseId}/digital-use/contract/2/confirm`,
         headers:commandHeaders(child.token,childV2Key),
-        payload:{expectedCaseVersion:f.caseVersion,expectedDraftRevision:2},
+        payload:{expectedCaseVersion:f.caseVersion,expectedDraftRevision:3},
       });
       expect(failedChild.statusCode).toBe(500);
     }finally{await cleanupSupersedeFault();}
@@ -4307,7 +4511,7 @@ describe('T1218 Digital Use runtime hardening', () => {
     const confirmChild=await app.inject({
       method:'POST',url:`/api/v1/cases/${f.caseId}/digital-use/contract/2/confirm`,
       headers:commandHeaders(child.token,childV2Key),
-      payload:{expectedCaseVersion:f.caseVersion,expectedDraftRevision:2},
+      payload:{expectedCaseVersion:f.caseVersion,expectedDraftRevision:3},
     });
     expect(confirmChild.statusCode,confirmChild.body).toBe(200);
     expect(confirmChild.json().status).toBe('ACTIVE');
@@ -4359,7 +4563,7 @@ describe('T1218 Digital Use runtime hardening', () => {
       headers:commandHeaders(f.manager.token,'s14-rev-new-problem-v3'),
       payload:{
         expectedCaseVersion:f.caseVersion,
-        expectedActiveDraftRevision:2,
+        expectedActiveDraftRevision:3,
         updateTrigger:'NEW_PROBLEM',
         updateReason:'A new family phone-use issue emerged',
       },

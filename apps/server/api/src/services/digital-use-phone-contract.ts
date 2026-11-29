@@ -7,6 +7,7 @@
  * remain their existing owners.
  */
 import type pg from 'pg';
+import { z } from 'zod';
 import {
   assertOrdinaryProgressionAllowedRaw,
   casCompleteSceneNodeState,
@@ -58,7 +59,7 @@ import {
   routeDigitalUseTopology,
 } from '@xiaoshuyin/scenes/digital-use';
 import type { PhoneUseContractTermsType } from '@xiaoshuyin/contracts';
-import { withRlsTransaction } from '../db/tx.js';
+import { withIdentityTransaction, withRlsTransaction } from '../db/tx.js';
 import {
   decideFamilyAction,
   isKnownAuthorizationDenial,
@@ -91,26 +92,96 @@ function rethrowKnownPhoneContractBusinessError(error:unknown):never{
  throw error;
 }
 
-export interface PhoneUseStaticProfessionalContentAuthority {
-  readonly status: 'APPROVED_PUBLISHED';
-  readonly version: string;
-  readonly authorityRef: string;
+interface StaticProfessionalAssetBinding {
+  readonly asset: 'EXAMPLES' | 'FAQ';
+  readonly scenePackageVersion: string;
+  readonly contentVersion: string;
+  readonly sourceBlob: string;
+  readonly contentHash: string;
 }
 
-function requireStaticProfessionalContentAuthority(
-  authority: PhoneUseStaticProfessionalContentAuthority | undefined
-): PhoneUseStaticProfessionalContentAuthority {
-  if (
-    !authority
-    || authority.status !== 'APPROVED_PUBLISHED'
-    || authority.version !== PHONE_USE_CONTRACT_CONTENT_VERSION
-  ) {
-    throw contractError(
-      'PHONE_USE_CONTRACT_CONTENT_STALE',
-      'Professional Content authority unavailable'
-    );
+/** Server-owned port to the external reviewer authority. Unassigned by default. */
+export interface PhoneUseStaticProfessionalContentAuthority {
+  resolveCurrentPublication(binding: StaticProfessionalAssetBinding): Promise<unknown>;
+}
+
+const PublicationProof = z.strictObject({
+  asset: z.enum(['EXAMPLES', 'FAQ']),
+  scenePackageVersion: z.string().min(1),
+  contentVersion: z.string().min(1),
+  sourceBlob: z.string().min(1),
+  contentHash: z.string().min(1),
+  packageId: z.string().trim().min(1),
+  approvalProofRef: z.string().trim().min(1),
+  reviewer: z.strictObject({
+    accountId: z.string().uuid(),
+    personId: z.string().uuid(),
+    assignmentId: z.string().uuid(),
+    qualificationRef: z.string().trim().min(1),
+    qualificationStatus: z.literal('VALID'),
+  }),
+  reviewStatus: z.literal('APPROVED'),
+  publicationStatus: z.literal('PUBLISHED'),
+  lifecycleStatus: z.literal('CURRENT'),
+  reviewedAt: z.iso.datetime({ offset: true }),
+  publishedAt: z.iso.datetime({ offset: true }),
+  effectiveFrom: z.iso.datetime({ offset: true }),
+  effectiveTo: z.iso.datetime({ offset: true }).nullable(),
+});
+
+function staticProfessionalContentUnavailable(): never {
+  throw contractError(
+    'PHONE_USE_CONTRACT_CONTENT_STALE',
+    'Professional Content authority unavailable'
+  );
+}
+
+async function requireStaticProfessionalContentAuthority(
+  pool: pg.Pool,
+  authority: PhoneUseStaticProfessionalContentAuthority | undefined,
+  binding: StaticProfessionalAssetBinding
+): Promise<void> {
+  if (typeof authority?.resolveCurrentPublication !== 'function') {
+    staticProfessionalContentUnavailable();
   }
-  return authority;
+  let resolved: unknown;
+  try {
+    resolved = await authority.resolveCurrentPublication(Object.freeze(binding));
+  } catch {
+    staticProfessionalContentUnavailable();
+  }
+  const proof = PublicationProof.safeParse(resolved);
+  if (!proof.success) staticProfessionalContentUnavailable();
+
+  const { data } = proof;
+  const now = Date.now();
+  const reviewedAt = Date.parse(data.reviewedAt);
+  const publishedAt = Date.parse(data.publishedAt);
+  if (
+    data.asset !== binding.asset ||
+    data.scenePackageVersion !== binding.scenePackageVersion ||
+    data.contentVersion !== binding.contentVersion ||
+    data.sourceBlob !== binding.sourceBlob ||
+    data.contentHash !== binding.contentHash ||
+    reviewedAt > publishedAt ||
+    publishedAt > now ||
+    Date.parse(data.effectiveFrom) > now ||
+    (data.effectiveTo !== null && Date.parse(data.effectiveTo) <= now)
+  ) {
+    staticProfessionalContentUnavailable();
+  }
+
+  const { accountId, personId, assignmentId } = data.reviewer;
+  const currentReviewer = await withIdentityTransaction(pool, {
+    accountId, purpose: 'SELF_IDENTITY',
+  }, async (tx) => {
+    const { rows } = await tx.query<{ valid: boolean }>(
+      'SELECT app.validate_professional_review_assignment($1,$2,$3) AS valid',
+      [assignmentId, accountId, personId]
+    );
+    return rows[0]?.valid === true;
+  });
+  if (!currentReviewer) staticProfessionalContentUnavailable();
 }
 function toStoredRefs(refs:readonly unknown[]):readonly StoredSceneRef[]{
   return refs as readonly StoredSceneRef[];
@@ -525,6 +596,17 @@ export async function updatePhoneUseContractDraft(
  });
 }
 
+function assertConfirmableContractTerms(row:PhoneUseContractVersionRow,expectedDraftRevision:number):void {
+ if(row.draft_revision!==expectedDraftRevision) throw contractError('PHONE_USE_CONTRACT_STALE_REVISION');
+ if(row.status!=='DRAFT'&&row.status!=='PENDING_CONFIRMATION') return;
+ const actionTerms=[
+   row.phone_use_rules,row.parent_support_measures,row.supervision_measures,row.incentives,row.breach_responsibilities,
+ ];
+ if(!actionTerms.some((term)=>term.state==='VALUE'&&typeof term.value==='string'&&term.value.trim().length>0)){
+   throw contractError('PHONE_USE_CONTRACT_INVALID_PAYLOAD','Agree on at least one concrete action before confirming the Contract');
+ }
+}
+
 async function activateConfirmedContract(
  tx:pg.PoolClient,
  input:{actor:DigitalUseActor;familyId:string;caseId:string;row:PhoneUseContractVersionRow}
@@ -619,6 +701,7 @@ async function managerConfirm(
   const outcome=await runIdempotentCommandInTransaction(tx,{
    accountId:input.actor.accountId,personId:input.actor.personId,purpose:'FAMILY_MANAGEMENT',commandType:'PHONE_USE_CONTRACT_CONFIRM',idempotencyKey:input.idempotencyKey,requestHash,
   },async()=>{
+   assertConfirmableContractTerms(row,input.expectedDraftRevision);
    let confirmed=await recordAdultContractConfirmationCas(tx,{
     caseId:input.caseId,version:input.version,expectedDraftRevision:input.expectedDraftRevision,
     confirmation:confirmation({kind:'ADULT',actor:input.actor,draftRevision:input.expectedDraftRevision,authorizationAction:'CASE_RESPOND_ASSESSMENT_SCENE'}),
@@ -679,6 +762,7 @@ async function childConfirm(
   const outcome=await runIdempotentCommandInTransaction(tx,{
    accountId:input.actor.accountId,personId:input.actor.personId,purpose:'PHONE_USE_CONTRACT',commandType:'PHONE_USE_CONTRACT_CONFIRM',idempotencyKey:input.idempotencyKey,requestHash,
   },async()=>{
+   assertConfirmableContractTerms(row,input.expectedDraftRevision);
    let confirmed=await recordChildContractConfirmationCas(tx,{
     caseId:input.caseId,version:input.version,expectedDraftRevision:input.expectedDraftRevision,
     participationId:participation.id,
@@ -855,11 +939,14 @@ export async function getPhoneUseContractExamples(
   professionalContentAuthority?: PhoneUseStaticProfessionalContentAuthority
 ) {
   await readProfessionalAssetGate(pool, { ...input, nodeCode: 'A4002' });
-  const professionalAuthority = requireStaticProfessionalContentAuthority(
-    professionalContentAuthority
-  );
   const content = resolvePhoneUseContractContent(PHONE_USE_CONTRACT_CONTENT_VERSION);
-  void professionalAuthority;
+  await requireStaticProfessionalContentAuthority(pool, professionalContentAuthority, {
+    asset: 'EXAMPLES',
+    scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
+    contentVersion: content.meta.contentVersion,
+    sourceBlob: content.meta.sourceBlob,
+    contentHash: hashPayload(content.examples),
+  });
   return { meta: content.meta, examples: content.examples };
 }
 
@@ -870,8 +957,14 @@ export async function getPhoneUseContractFaq(
 ) {
   const active = await readProfessionalAssetGate(pool, { ...input, nodeCode: 'A4011' });
   if (!active) throw contractError('PHONE_USE_CONTRACT_NOT_FOUND');
-  requireStaticProfessionalContentAuthority(professionalContentAuthority);
   const content = resolvePhoneUseContractContent(active.source_template_version);
+  await requireStaticProfessionalContentAuthority(pool, professionalContentAuthority, {
+    asset: 'FAQ',
+    scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
+    contentVersion: content.meta.contentVersion,
+    sourceBlob: content.meta.sourceBlob,
+    contentHash: hashPayload(content.faq),
+  });
   return {
     meta: content.meta,
     contract: { id: active.id, version: active.version, status: 'ACTIVE' as const },

@@ -19,6 +19,7 @@ import {
 import {
   acceptInvite,
   createCase,
+  declineParticipation,
   invite,
 } from '../setup/participation.js';
 import {
@@ -672,10 +673,11 @@ describe('Digital Use vertical convergence', () => {
   }
 
 
-  async function bindAndAcceptCanonicalParticipant(
+  async function bindAndRespondCanonicalParticipant(
     f: Fixture,
     label: string,
-    personId = f.targetPersonId
+    personId = f.targetPersonId,
+    decision: 'ACCEPT' | 'DECLINE' = 'ACCEPT'
   ): Promise<{ personId: string; participationId: string; token: string }> {
     const created = await invite(
       app,
@@ -714,17 +716,14 @@ describe('Digital Use vertical convergence', () => {
     expect(session.json().binding).toBe('COMMITTED');
     const token = session.json().sessionToken as string;
 
-    const accepted = await acceptInvite(
-      app,
-      token,
-      target.invitationToken,
-      `phase3-${label}-accept-${crypto.randomUUID()}`
-    );
-    expect(accepted.statusCode, accepted.body).toBe(200);
-    expect(accepted.json()).toMatchObject({
+    const response = decision === 'ACCEPT'
+      ? await acceptInvite(app, token, target.invitationToken, `phase3-${label}-accept`)
+      : await declineParticipation(app, token, target.participationId, `phase3-${label}-decline`);
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json()).toMatchObject({
       id: target.participationId,
       personId,
-      state: 'ACTIVE',
+      state: decision === 'ACCEPT' ? 'ACTIVE' : 'DECLINED',
     });
     return { personId, participationId: target.participationId, token };
   }
@@ -1690,6 +1689,24 @@ describe('Digital Use vertical convergence', () => {
       promptVersionRef: 'test-prompt:vertical-v1',
     });
 
+    const rating = await app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${f.caseId}/digital-use/roleplays/${session.id}/rate`,
+      headers: commandHeaders(f.manager.token, 'du-vertical-roleplay-rate'),
+      payload: { expectedCaseVersion: beforeRetry.caseVersion, turnId: turn.json().id, rating: 4 },
+    });
+    expect(rating.statusCode, rating.body).toBe(200);
+    const secondTurn = await app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${f.caseId}/digital-use/roleplays/${session.id}/turns`,
+      headers: commandHeaders(f.manager.token, 'du-vertical-roleplay-second-turn'),
+      payload: {
+        expectedCaseVersion: beforeRetry.caseVersion,
+        expectedSessionRevision: session.revision,
+        simulatedChildInput: 'What if we choose the rule together?',
+      },
+    });
+    expect(secondTurn.statusCode, secondTurn.body).toBe(201);
     const beforeSelect = await getScene(f);
     const a4003 = beforeSelect.nodes.find(
       (node: any) => node.nodeCode === 'A4003'
@@ -1862,6 +1879,31 @@ describe('Digital Use vertical convergence', () => {
     expect(casePhase.rows[0]?.phase).toBe('GOALS');
   });
 
+  it('preserves a child’s recorded participation refusal while the parent continues Family Alliance', async () => {
+    professionalReviewProvider.restore('FAMILY_ALLIANCE_REVIEW');
+    const f = await fixture('phase3-declined-alliance');
+    await advanceToParallelLanes(f);
+    await respondNode(f, 'A4001', {
+      contentVersion: 'phone-use-contract-v1',
+      answers: [true, false, false, false, false],
+    });
+    const refusal = await bindAndRespondCanonicalParticipant(f, 'declined-alliance', f.targetPersonId, 'DECLINE');
+
+    const continued = await completeCanonicalSleepRuntime(f);
+    const review = await submitCanonicalA5001(f, continued);
+    expect(review.statusCode, review.body).toBe(200);
+    expect(review.json().nodes.find((node: any) => node.nodeCode === 'A5001'))
+      .toMatchObject({ status: 'COMPLETED' });
+    const state = await admin.query(
+      `SELECT state::text,declined_at IS NOT NULL AS declined,
+              (SELECT count(*)::int FROM digital_use_contract_versions WHERE case_id=$2) AS contracts
+         FROM case_participants WHERE id=$1`,
+      [refusal.participationId, f.caseId]
+    );
+    expect(state.rows).toEqual([{ state: 'DECLINED', declined: true, contracts: 0 }]);
+    expect(review.json().nodes.some((node: any) => node.nodeCode === 'A4011')).toBe(false);
+  });
+
   it('preserves the canonical roleplay and formal Contract path through A5002 without admin SQL business-state fabrication', async () => {
     professionalReviewProvider.restore('PHONE_USE_CONTRACT_REVIEW');
     adapterAvailable = true;
@@ -1912,28 +1954,61 @@ describe('Digital Use vertical convergence', () => {
     const a4003 = beforeSelect.nodes.find(
       (node: any) => node.nodeCode === 'A4003'
     );
-    const selected = await app.inject({
+    const select = (turnId: string, idempotencyKey: string) => app.inject({
       method: 'POST',
       url: `/api/v1/cases/${f.caseId}/digital-use/roleplays/${created.json().id}/select`,
-      headers: commandHeaders(
-        f.manager.token,
-        `phase3-roleplay-select-${crypto.randomUUID()}`
-      ),
+      headers: { ...auth(f.manager.token), 'idempotency-key': idempotencyKey },
       payload: {
         expectedCaseVersion: beforeSelect.caseVersion,
         expectedSessionRevision: created.json().revision,
-        turnId: turn.json().id,
+        turnId,
         expectedNodeRevision: a4003.revision,
       },
     });
+    const rate = (turnId: string) => app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${f.caseId}/digital-use/roleplays/${created.json().id}/rate`,
+      headers: commandHeaders(f.manager.token, `phase3-roleplay-rate-${turnId}`),
+      payload: { expectedCaseVersion: beforeSelect.caseVersion, turnId, rating: 4 },
+    });
+    const premature = await select(turn.json().id, 'phase3-roleplay-selection');
+    expect(premature.statusCode, premature.body).toBe(422);
+    expect((await rate(turn.json().id)).statusCode).toBe(200);
+    const ratedButSingleRound = await select(turn.json().id, 'phase3-roleplay-selection');
+    expect(ratedButSingleRound.statusCode, ratedButSingleRound.body).toBe(422);
+
+    const secondTurn = await app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${f.caseId}/digital-use/roleplays/${created.json().id}/turns`,
+      headers: commandHeaders(f.manager.token, 'phase3-roleplay-second-turn'),
+      payload: {
+        expectedCaseVersion: beforeSelect.caseVersion,
+        expectedSessionRevision: created.json().revision,
+        simulatedChildInput: 'What if I need the phone to call a friend?',
+      },
+    });
+    expect(secondTurn.statusCode, secondTurn.body).toBe(201);
+    expect(secondTurn.json().roundNumber).toBe(2);
+    const unratedSelection = await select(secondTurn.json().id, 'phase3-roleplay-unrated');
+    expect(unratedSelection.statusCode, unratedSelection.body).toBe(422);
+    expect(await getScene(f)).toEqual(beforeSelect);
+
+    const selected = await select(turn.json().id, 'phase3-roleplay-selection');
     expect(selected.statusCode, selected.body).toBe(200);
-    expect(selected.json().selectedTurn.provenance).toBe('SIMULATION');
+    expect(selected.json().selectedTurn).toMatchObject({
+      id: turn.json().id,
+      userRating: 4,
+      provenance: 'SIMULATION',
+    });
+    const replay = await select(turn.json().id, 'phase3-roleplay-selection');
+    expect(replay.statusCode, replay.body).toBe(200);
+    expect(replay.json()).toEqual(selected.json());
 
     scene = await respondNode(f, 'A4004', { tool: 'DURATION' });
     expect(scene.nodes.find((node: any) => node.nodeCode === 'A4005')?.status)
       .toBe('AVAILABLE');
 
-    const participant = await bindAndAcceptCanonicalParticipant(
+    const participant = await bindAndRespondCanonicalParticipant(
       f,
       'a5002-contract-party'
     );
@@ -1952,7 +2027,7 @@ describe('Digital Use vertical convergence', () => {
       ageBand: 'MINOR_14_17', ageBandSource: 'OTHER_MEMBER_RELAY',
     });
     expect(sibling.statusCode, sibling.body).toBe(201);
-    const otherParticipant = await bindAndAcceptCanonicalParticipant(f, 'contract-sibling', sibling.json().personId);
+    const otherParticipant = await bindAndRespondCanonicalParticipant(f, 'contract-sibling', sibling.json().personId);
     const contractEffects = async () => (await admin.query(
       `SELECT
         (SELECT count(*) FROM digital_use_contract_versions WHERE case_id=$1) AS contracts,
@@ -1979,6 +2054,7 @@ describe('Digital Use vertical convergence', () => {
     expect(rejectedDraft.json().code).toBe('PHONE_USE_CONTRACT_INVALID_PAYLOAD');
     expect(await contractEffects()).toEqual(beforeRejectedDraft);
     expect(await getScene(f)).toEqual(beforeDraft);
+    const pending = Object.fromEntries(Object.keys(terms).map((field) => [field, { state: 'PENDING' }]));
     const draft = await app.inject({
       method: 'POST',
       url: `/api/v1/cases/${f.caseId}/digital-use/contract/drafts`,
@@ -1993,7 +2069,7 @@ describe('Digital Use vertical convergence', () => {
         childParticipationId: participant.participationId,
         sourceTemplateVersion: 'phone-use-contract-v1',
         dependencyRefs: [],
-        terms,
+        terms: pending,
       },
     });
     expect(draft.statusCode, draft.body).toBe(201);
@@ -2002,6 +2078,41 @@ describe('Digital Use vertical convergence', () => {
       draftRevision: 1,
       status: 'DRAFT',
     });
+
+    const emptyConfirmations = await Promise.all([f.manager, participant].map((actor, index) => app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${f.caseId}/digital-use/contract/1/confirm`,
+      headers: commandHeaders(actor.token, `phase3-contract-empty-${index}`),
+      payload: { expectedCaseVersion: beforeDraft.caseVersion, expectedDraftRevision: 1 },
+    })));
+    expect(emptyConfirmations.map((result) => result.statusCode)).toEqual([422, 422]);
+    const stillDraft = await app.inject({
+      method: 'GET',
+      url: `/api/v1/cases/${f.caseId}/digital-use/contract/current`,
+      headers: auth(f.manager.token),
+    });
+    expect(stillDraft.json()).toMatchObject({
+      status: 'DRAFT', parentConfirmation: null, childConfirmation: null, activatedAt: null,
+    });
+    expect((await getScene(f)).nodes.some((node: any) => node.nodeCode === 'A4011')).toBe(false);
+
+    const concreteDraft = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/cases/${f.caseId}/digital-use/contract/drafts/1`,
+      headers: commandHeaders(f.manager.token, 'phase3-contract-concrete-draft'),
+      payload: {
+        expectedCaseVersion: beforeDraft.caseVersion,
+        expectedDraftRevision: 1,
+        dependencyRefs: [],
+        terms: {
+          ...pending,
+          phoneUseRules: terms.phoneUseRules,
+          incentives: { state: 'NOT_APPLICABLE', reason: 'We agreed on no rewards.' },
+        },
+      },
+    });
+    expect(concreteDraft.statusCode, concreteDraft.body).toBe(200);
+    expect(concreteDraft.json()).toMatchObject({ status: 'DRAFT', draftRevision: 2 });
 
     const beforeAdultConfirm = await getScene(f);
     const adultConfirm = await app.inject({
@@ -2013,7 +2124,7 @@ describe('Digital Use vertical convergence', () => {
       ),
       payload: {
         expectedCaseVersion: beforeAdultConfirm.caseVersion,
-        expectedDraftRevision: 1,
+        expectedDraftRevision: 2,
       },
     });
     expect(adultConfirm.statusCode, adultConfirm.body).toBe(200);
@@ -2029,13 +2140,13 @@ describe('Digital Use vertical convergence', () => {
       ),
       payload: {
         expectedCaseVersion: beforeChildConfirm.caseVersion,
-        expectedDraftRevision: 1,
+        expectedDraftRevision: 2,
       },
     });
     expect(childConfirm.statusCode, childConfirm.body).toBe(200);
     expect(childConfirm.json()).toMatchObject({
       version: 1,
-      draftRevision: 1,
+      draftRevision: 2,
       status: 'ACTIVE',
       childParticipationId: participant.participationId,
     });
@@ -2087,7 +2198,7 @@ describe('Digital Use vertical convergence', () => {
       subject: {
         contractId: childConfirm.json().id,
         contractVersion: 1,
-        contractRevision: 1,
+        contractRevision: 2,
         contractStatus: 'ACTIVE',
       },
     });
