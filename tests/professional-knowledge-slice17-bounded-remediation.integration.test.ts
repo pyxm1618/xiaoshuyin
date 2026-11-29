@@ -1,0 +1,508 @@
+/**
+ * Slice 17 — Bounded post-merge remediation regression suite.
+ *
+ * Defect 1: the permissive audit policy must not let a legitimate reviewer forge
+ *           formal REVIEW_RECORDED / RELEASED events or a third-party actor.
+ * Defect 2: retire / edit / dependency-propagate must reject a caller-supplied
+ *           personId that is not the authoritative account-bound person.
+ * Defect 3: the self-review trigger must read the real business table even when
+ *           the runtime session holds a same-named temporary table.
+ */
+import pg from 'pg';
+import { afterAll, describe, expect, it } from 'vitest';
+import { createAdminPool } from './setup/db.js';
+import {
+  assertIdentityContextMatches,
+  withProfessionalKnowledgeAdminTransaction,
+} from '../apps/server/api/src/db/tx.js';
+import {
+  editKnowledgeCandidate,
+  propagateKnowledgeDependencyImpact,
+  retireKnowledgeVersion,
+} from '../apps/server/api/src/services/professional-knowledge.js';
+import {
+  hashProfessionalKnowledgeContent,
+  hashProfessionalKnowledgeSourceSet,
+  type ProfessionalKnowledgeScopeMetadata,
+} from '../packages/domain/src/index.js';
+
+const admin = createAdminPool();
+const app = new pg.Pool({ connectionString: process.env['DATABASE_URL'], max: 5 });
+
+afterAll(async () => {
+  await app.end();
+  await admin.end();
+});
+
+type Actor = { accountId: string; personId: string; assignmentId: string };
+
+async function seedActor(label: string): Promise<Actor> {
+  const tag = crypto.randomUUID();
+  const account = await admin.query<{ id: string }>(
+    'INSERT INTO accounts (wechat_openid) VALUES ($1) RETURNING id',
+    [`s17-brem-${label}-${tag}`]
+  );
+  const accountId = account.rows[0]!.id;
+  const person = await admin.query<{ id: string }>(
+    `INSERT INTO persons (account_id, created_by_account_id) VALUES ($1,$1) RETURNING id`,
+    [accountId]
+  );
+  const personId = person.rows[0]!.id;
+  const assignment = await admin.query<{ id: string }>(
+    `INSERT INTO staff_assignments
+       (account_id, person_id, capability, scope_type, granted_by_account_id, valid_from)
+     VALUES ($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1,clock_timestamp() - interval '1 minute')
+     RETURNING id`,
+    [accountId, personId]
+  );
+  return { accountId, personId, assignmentId: assignment.rows[0]!.id };
+}
+
+type SeededVersion = {
+  knowledgeId: string;
+  versionId: string;
+  revision: number;
+  content: Record<string, unknown>;
+  contentHash: string;
+  sourceSetHash: string;
+  scope: ProfessionalKnowledgeScopeMetadata;
+};
+
+async function seedVersion(
+  creator: Actor,
+  state: {
+    lifecycle?: 'CANDIDATE' | 'PUBLISHED';
+    review?: 'PENDING' | 'CURRENT';
+    validity?: 'UNKNOWN' | 'VALID';
+  } = {}
+): Promise<SeededVersion> {
+  const tag = crypto.randomUUID();
+  const content = { body: `s17-brem-${tag}` };
+  const sources = [{
+    sourceRef: `s17-brem-source:${tag}`,
+    sourceVersion: '1',
+    sourceHash: 'a'.repeat(64),
+    locator: null,
+    metadata: {},
+  }];
+  const contentHash = hashProfessionalKnowledgeContent(content);
+  const sourceSetHash = hashProfessionalKnowledgeSourceSet(sources);
+  const scope: ProfessionalKnowledgeScopeMetadata = {
+    product: 'V1',
+    sceneCode: 'DIGITAL_USE',
+    scenePackageVersion: `s17-brem-scene-${tag}`,
+    stages: ['ASSESSMENT'],
+    ageBands: ['MINOR_14_17'],
+    applicability: ['sleep-impact'],
+    exclusions: [],
+    riskLevels: ['LOW'],
+    locale: 'zh-CN',
+    interventionDefinitionRef: null,
+  };
+  const item = await admin.query<{ id: string }>(
+    `INSERT INTO professional_knowledge_items
+       (knowledge_key, created_by_account_id, created_by_person_id)
+     VALUES ($1,$2,$3) RETURNING id`,
+    [`s17-brem-${tag}`, creator.accountId, creator.personId]
+  );
+  const knowledgeId = item.rows[0]!.id;
+  const version = await admin.query<{ id: string; revision: number }>(
+    `INSERT INTO professional_knowledge_versions
+       (knowledge_id, semantic_version, lifecycle_status, review_state, validity_state,
+        content, content_hash, source_set_hash, scope_metadata, locale,
+        created_by_account_id, created_by_person_id)
+     VALUES ($1,'1.0.0',$2,$3,$4,$5::jsonb,$6,$7,$8::jsonb,'zh-CN',$9,$10)
+     RETURNING id, revision`,
+    [
+      knowledgeId,
+      state.lifecycle ?? 'CANDIDATE',
+      state.review ?? 'PENDING',
+      state.validity ?? 'UNKNOWN',
+      JSON.stringify(content),
+      contentHash,
+      sourceSetHash,
+      JSON.stringify(scope),
+      creator.accountId,
+      creator.personId,
+    ]
+  );
+  return {
+    knowledgeId,
+    versionId: version.rows[0]!.id,
+    revision: version.rows[0]!.revision,
+    content,
+    contentHash,
+    sourceSetHash,
+    scope,
+  };
+}
+
+async function versionSnapshot(versionId: string) {
+  const { rows } = await admin.query(
+    `SELECT lifecycle_status, review_state, validity_state, revision, content_hash
+       FROM professional_knowledge_versions WHERE id = $1`,
+    [versionId]
+  );
+  return rows[0];
+}
+
+async function auditCount(versionId: string): Promise<number> {
+  const { rows } = await admin.query<{ c: number }>(
+    `SELECT count(*)::int AS c FROM business_audit_events
+      WHERE family_id IS NULL AND resource_type='PROFESSIONAL_KNOWLEDGE' AND resource_id=$1`,
+    [versionId]
+  );
+  return rows[0]!.c;
+}
+
+async function idempotencyCount(accountId: string, key: string): Promise<number> {
+  const { rows } = await admin.query<{ c: number }>(
+    `SELECT count(*)::int AS c FROM idempotency_keys
+      WHERE actor_account_id=$1 AND idempotency_key=$2`,
+    [accountId, key]
+  );
+  return rows[0]!.c;
+}
+
+// ── Defect 1 — Audit event forgery ─────────────────────────────────────────
+
+describe('Slice 17 bounded remediation — Defect 1 audit forging', () => {
+  async function adminContext(reviewer: Actor) {
+    return withProfessionalKnowledgeAdminTransaction(
+      app,
+      { accountId: reviewer.accountId, assignmentId: reviewer.assignmentId },
+      async (tx) => tx
+    );
+  }
+
+  it('rejects a forged formal RELEASED event carrying a third-party actor', async () => {
+    const reviewer = await seedActor('d1-release-forge');
+    const creator = await seedActor('d1-release-creator');
+    const thirdParty = await seedActor('d1-release-third');
+    const knowledge = await seedVersion(creator);
+
+    await expect(
+      withProfessionalKnowledgeAdminTransaction(
+        app,
+        { accountId: reviewer.accountId, assignmentId: reviewer.assignmentId },
+        async (tx) => {
+          await tx.query(
+            `INSERT INTO business_audit_events
+               (family_id, actor_account_id, event_type, resource_type, resource_id, metadata)
+             VALUES (NULL,$1,'PROFESSIONAL_KNOWLEDGE_RELEASED','PROFESSIONAL_KNOWLEDGE',$2,'{}'::jsonb)`,
+            [thirdParty.accountId, knowledge.versionId]
+          );
+        }
+      )
+    ).rejects.toThrow();
+
+    expect(await auditCount(knowledge.versionId)).toBe(0);
+  });
+
+  it('rejects a forged formal RELEASED event even when the actor matches the session', async () => {
+    const reviewer = await seedActor('d1-release-selfactor');
+    const creator = await seedActor('d1-release-selfcreator');
+    const knowledge = await seedVersion(creator);
+
+    await expect(
+      withProfessionalKnowledgeAdminTransaction(
+        app,
+        { accountId: reviewer.accountId, assignmentId: reviewer.assignmentId },
+        async (tx) => {
+          await tx.query(
+            `INSERT INTO business_audit_events
+               (family_id, actor_account_id, event_type, resource_type, resource_id, metadata)
+             VALUES (NULL,$1,'PROFESSIONAL_KNOWLEDGE_RELEASED','PROFESSIONAL_KNOWLEDGE',$2,'{}'::jsonb)`,
+            [reviewer.accountId, knowledge.versionId]
+          );
+        }
+      )
+    ).rejects.toThrow();
+
+    expect(await auditCount(knowledge.versionId)).toBe(0);
+  });
+
+  it('rejects a forged formal REVIEW_RECORDED event', async () => {
+    const reviewer = await seedActor('d1-review-forge');
+    const creator = await seedActor('d1-review-creator');
+    const knowledge = await seedVersion(creator);
+
+    await expect(
+      withProfessionalKnowledgeAdminTransaction(
+        app,
+        { accountId: reviewer.accountId, assignmentId: reviewer.assignmentId },
+        async (tx) => {
+          await tx.query(
+            `INSERT INTO business_audit_events
+               (family_id, actor_account_id, event_type, resource_type, resource_id, metadata)
+             VALUES (NULL,$1,'PROFESSIONAL_KNOWLEDGE_REVIEW_RECORDED','PROFESSIONAL_KNOWLEDGE',$2,'{}'::jsonb)`,
+            [reviewer.accountId, knowledge.versionId]
+          );
+        }
+      )
+    ).rejects.toThrow();
+
+    expect(await auditCount(knowledge.versionId)).toBe(0);
+  });
+
+  it('still accepts every legitimate runtime success event with the exact actor', async () => {
+    const reviewer = await seedActor('d1-legit');
+    const creator = await seedActor('d1-legit-creator');
+    const knowledge = await seedVersion(creator);
+
+    await withProfessionalKnowledgeAdminTransaction(
+      app,
+      { accountId: reviewer.accountId, assignmentId: reviewer.assignmentId },
+      async (tx) => {
+        for (const eventType of [
+          'PROFESSIONAL_KNOWLEDGE_CANDIDATE_CREATED',
+          'PROFESSIONAL_KNOWLEDGE_CANDIDATE_EDITED',
+          'PROFESSIONAL_KNOWLEDGE_SUPERSEDED',
+          'PROFESSIONAL_KNOWLEDGE_RETIRED',
+          'PROFESSIONAL_KNOWLEDGE_VALIDITY_CHANGED',
+        ]) {
+          await tx.query(
+            `INSERT INTO business_audit_events
+               (family_id, actor_account_id, event_type, resource_type, resource_id, metadata)
+             VALUES (NULL,$1,$2,'PROFESSIONAL_KNOWLEDGE',$3,'{}'::jsonb)`,
+            [reviewer.accountId, eventType, knowledge.versionId]
+          );
+        }
+      }
+    );
+
+    expect(await auditCount(knowledge.versionId)).toBe(5);
+  });
+});
+
+// ── Defect 2 — Actor identity binding ──────────────────────────────────────
+
+describe('Slice 17 bounded remediation — Defect 2 identity binding', () => {
+  it('retireKnowledgeVersion rejects a mismatched personId with no side effects', async () => {
+    const reviewer = await seedActor('d2-retire');
+    const creator = await seedActor('d2-retire-creator');
+    const unrelated = await seedActor('d2-retire-unrelated');
+    const knowledge = await seedVersion(creator);
+    const key = `d2-retire-${crypto.randomUUID()}`;
+
+    await expect(
+      retireKnowledgeVersion({
+        pool: app,
+        accountId: reviewer.accountId,
+        personId: unrelated.personId,
+        assignmentId: reviewer.assignmentId,
+        idempotencyKey: key,
+        versionId: knowledge.versionId,
+        expectedRevision: knowledge.revision,
+      })
+    ).rejects.toMatchObject({ code: '42501' });
+
+    expect(await versionSnapshot(knowledge.versionId)).toMatchObject({
+      lifecycle_status: 'CANDIDATE',
+      revision: knowledge.revision,
+    });
+    expect(await auditCount(knowledge.versionId)).toBe(0);
+    expect(await idempotencyCount(reviewer.accountId, key)).toBe(0);
+  });
+
+  it('editKnowledgeCandidate rejects a mismatched personId with no side effects', async () => {
+    const reviewer = await seedActor('d2-edit');
+    const creator = await seedActor('d2-edit-creator');
+    const unrelated = await seedActor('d2-edit-unrelated');
+    const knowledge = await seedVersion(creator);
+    const key = `d2-edit-${crypto.randomUUID()}`;
+    const nextContent = { body: 'edited' };
+
+    await expect(
+      editKnowledgeCandidate({
+        pool: app,
+        accountId: reviewer.accountId,
+        personId: unrelated.personId,
+        assignmentId: reviewer.assignmentId,
+        idempotencyKey: key,
+        versionId: knowledge.versionId,
+        expectedRevision: knowledge.revision,
+        content: nextContent,
+        contentHash: hashProfessionalKnowledgeContent(nextContent),
+        sourceSetHash: knowledge.sourceSetHash,
+        sources: [{
+          sourceRef: `s17-brem-source:${crypto.randomUUID()}`,
+          sourceVersion: '1',
+          sourceHash: 'a'.repeat(64),
+          locator: null,
+          metadata: {},
+        }],
+        scope: knowledge.scope,
+      })
+    ).rejects.toMatchObject({ code: '42501' });
+
+    expect(await versionSnapshot(knowledge.versionId)).toMatchObject({
+      revision: knowledge.revision,
+      content_hash: knowledge.contentHash,
+    });
+    expect(await auditCount(knowledge.versionId)).toBe(0);
+    expect(await idempotencyCount(reviewer.accountId, key)).toBe(0);
+  });
+
+  it('propagateKnowledgeDependencyImpact rejects a mismatched personId with no side effects', async () => {
+    const reviewer = await seedActor('d2-prop');
+    const creator = await seedActor('d2-prop-creator');
+    const unrelated = await seedActor('d2-prop-unrelated');
+    const knowledge = await seedVersion(creator, {
+      lifecycle: 'CANDIDATE',
+      review: 'CURRENT',
+      validity: 'VALID',
+    });
+    const key = `d2-prop-${crypto.randomUUID()}`;
+
+    await expect(
+      propagateKnowledgeDependencyImpact({
+        pool: app,
+        accountId: reviewer.accountId,
+        personId: unrelated.personId,
+        assignmentId: reviewer.assignmentId,
+        idempotencyKey: key,
+        versionId: knowledge.versionId,
+        expectedRevision: knowledge.revision,
+        impact: 'SOURCE_WITHDRAWAL',
+        exactDependent: true,
+      })
+    ).rejects.toMatchObject({ code: '42501' });
+
+    expect(await versionSnapshot(knowledge.versionId)).toMatchObject({
+      review_state: 'CURRENT',
+      validity_state: 'VALID',
+      revision: knowledge.revision,
+    });
+    expect(await auditCount(knowledge.versionId)).toBe(0);
+    expect(await idempotencyCount(reviewer.accountId, key)).toBe(0);
+  });
+
+  it('accepts the authoritative account-bound person and preserves idempotent replay', async () => {
+    const reviewer = await seedActor('d2-ok');
+    const creator = await seedActor('d2-ok-creator');
+    const knowledge = await seedVersion(creator);
+    const key = `d2-ok-${crypto.randomUUID()}`;
+
+    await expect(
+      retireKnowledgeVersion({
+        pool: app,
+        accountId: reviewer.accountId,
+        personId: reviewer.personId,
+        assignmentId: reviewer.assignmentId,
+        idempotencyKey: key,
+        versionId: knowledge.versionId,
+        expectedRevision: knowledge.revision,
+      })
+    ).resolves.toMatchObject({ lifecycleStatus: 'RETIRED' });
+
+    // Exact replay returns the settled outcome without a second mutation.
+    await expect(
+      retireKnowledgeVersion({
+        pool: app,
+        accountId: reviewer.accountId,
+        personId: reviewer.personId,
+        assignmentId: reviewer.assignmentId,
+        idempotencyKey: key,
+        versionId: knowledge.versionId,
+        expectedRevision: knowledge.revision,
+      })
+    ).resolves.toMatchObject({ lifecycleStatus: 'RETIRED' });
+
+    expect(await auditCount(knowledge.versionId)).toBe(1);
+  });
+
+  it('assertIdentityContextMatches rejects a personId that differs from the account identity', async () => {
+    const reviewer = await seedActor('d2-helper');
+    const unrelated = await seedActor('d2-helper-unrelated');
+    await expect(
+      withProfessionalKnowledgeAdminTransaction(
+        app,
+        { accountId: reviewer.accountId, assignmentId: reviewer.assignmentId },
+        async (tx) =>
+          assertIdentityContextMatches(tx, {
+            accountId: reviewer.accountId,
+            personId: unrelated.personId,
+            purpose: 'PROFESSIONAL_KNOWLEDGE_ADMIN',
+          })
+      )
+    ).rejects.toMatchObject({ code: '42501' });
+  });
+});
+
+// ── Defect 3 — Self-review trigger search path ─────────────────────────────
+
+describe('Slice 17 bounded remediation — Defect 3 self-review trigger', () => {
+  async function reviewPrimitive(
+    pool: pg.Pool,
+    reviewer: Actor,
+    versionId: string,
+    expectedRevision: number
+  ): Promise<void> {
+    await pool.query('BEGIN');
+    try {
+      await pool.query('SELECT app.set_identity_context($1,$2)', [
+        reviewer.accountId,
+        'PROFESSIONAL_KNOWLEDGE_ADMIN',
+      ]);
+      await pool.query('SELECT app.set_professional_review_context($1)', [
+        reviewer.assignmentId,
+      ]);
+      await pool.query(
+        `SELECT app.commit_professional_knowledge_review($1,$2,$3,$4,'REVIEWED',NULL,clock_timestamp(),'CURRENT','VALID')`,
+        [versionId, expectedRevision, `reviewer:${reviewer.personId}`, `qual:${reviewer.personId}`]
+      );
+      await pool.query('COMMIT');
+    } catch (error) {
+      await pool.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    }
+  }
+
+  it('ignores a same-named temporary table in the reviewer session', async () => {
+    const reviewer = await seedActor('d3-temp');
+    const creator = await seedActor('d3-temp-creator');
+    const knowledge = await seedVersion(creator);
+
+    const single = new pg.Pool({ connectionString: process.env['DATABASE_URL'], max: 1 });
+    try {
+      const holder = await single.connect();
+      // A deliberately incompatible shadow table: unqualified resolution would
+      // raise "column does not exist" from the self-review trigger.
+      await holder.query(
+        'CREATE TEMP TABLE professional_knowledge_versions (shadow_only integer)'
+      );
+      holder.release();
+
+      await expect(
+        reviewPrimitive(single, reviewer, knowledge.versionId, knowledge.revision)
+      ).resolves.toBeUndefined();
+
+      const evidence = await admin.query<{ c: number }>(
+        'SELECT count(*)::int AS c FROM professional_knowledge_review_evidence WHERE knowledge_version_id=$1',
+        [knowledge.versionId]
+      );
+      expect(evidence.rows[0]!.c).toBe(1);
+      expect(await versionSnapshot(knowledge.versionId)).toMatchObject({
+        review_state: 'CURRENT',
+        validity_state: 'VALID',
+      });
+    } finally {
+      await single.end();
+    }
+  });
+
+  it('still forbids creator self-review after hardening', async () => {
+    const creator = await seedActor('d3-self');
+    const knowledge = await seedVersion(creator);
+
+    await expect(
+      reviewPrimitive(app, creator, knowledge.versionId, knowledge.revision)
+    ).rejects.toMatchObject({ message: 'PROFESSIONAL_KNOWLEDGE_SELF_REVIEW_FORBIDDEN' });
+
+    expect(await versionSnapshot(knowledge.versionId)).toMatchObject({
+      review_state: 'PENDING',
+      validity_state: 'UNKNOWN',
+    });
+  });
+});
