@@ -1,0 +1,115 @@
+# Feature Specification: Slice 25 — Candidate B 词法混合检索基础
+
+**Feature Directory**: `specs/025-lexical-hybrid-retrieval-foundation`  
+**Created**: 2026-11-29  
+**Status**: FROZEN SPEC — Specify / Clarify；待独立审阅  
+**V1 Phase**: Phase 3 — 专业知识与 AI  
+**GitHub 基线**: [main `cb77a57b5cba035db5706621d10f1ab8da88d766`](https://github.com/pyxm1618/xiaoshuyin/commit/cb77a57b5cba035db5706621d10f1ab8da88d766)
+
+> 本规格投影 Phase 3 的 Candidate B。交付边界是可独立复算的内部技术检索链。当前授权限于规格；技术验证、专业批准、正式评测与生产启用各有独立证据。
+
+## Upstream Traceability
+
+| Upstream ID / Section | Source | 本切片落实的约束 |
+|---|---|---|
+| §25 | [总产品需求](https://github.com/pyxm1618/xiaoshuyin/blob/cb77a57b5cba035db5706621d10f1ab8da88d766/Docs/%E6%80%BB%E4%BA%A7%E5%93%81%E9%9C%80%E6%B1%82.md#L1045-L1053) | 保留专业材料的来源、适用/排除、风险和版本；技术试验不产生专业批准。 |
+| §11.1、§11.4–11.5 | [总体技术架构](https://github.com/pyxm1618/xiaoshuyin/blob/cb77a57b5cba035db5706621d10f1ab8da88d766/Docs/%E6%80%BB%E4%BD%93%E6%8A%80%E6%9C%AF%E6%9E%B6%E6%9E%84.md#L461-L505) · [候选及模型边界](https://github.com/pyxm1618/xiaoshuyin/blob/cb77a57b5cba035db5706621d10f1ab8da88d766/Docs/%E6%80%BB%E4%BD%93%E6%8A%80%E6%9C%AF%E6%9E%B6%E6%9E%84.md#L535-L562) | B 是 dense + pg_jieba + 专业词典 → RRF → qwen3-rerank；C 保留作对照，同一 Gold Dataset 决定生产方案。 |
+| V1-C20/C21、C25、C37、C39/C41、V1-X01 | [V1 产品需求](https://github.com/pyxm1618/xiaoshuyin/blob/cb77a57b5cba035db5706621d10f1ab8da88d766/Docs/V1%E4%BA%A7%E5%93%81%E9%9C%80%E6%B1%82.md#L6006-L6027) · [V1-X01](https://github.com/pyxm1618/xiaoshuyin/blob/cb77a57b5cba035db5706621d10f1ab8da88d766/Docs/V1%E4%BA%A7%E5%93%81%E9%9C%80%E6%B1%82.md#L6034-L6038) | 按真实授权用途检索，仅消费当前适用且已发布的专业内容。遵守同意、合规、安全、未成年人及 Intervention 约束。 |
+| V1-C03、C24、C27/C28、V1-X11/X14 | [V1 产品需求](https://github.com/pyxm1618/xiaoshuyin/blob/cb77a57b5cba035db5706621d10f1ab8da88d766/Docs/V1%E4%BA%A7%E5%93%81%E9%9C%80%E6%B1%82.md#L5985-L5990) · [C24–C28](https://github.com/pyxm1618/xiaoshuyin/blob/cb77a57b5cba035db5706621d10f1ab8da88d766/Docs/V1%E4%BA%A7%E5%93%81%E9%9C%80%E6%B1%82.md#L6010-L6014) · [X11–X14](https://github.com/pyxm1618/xiaoshuyin/blob/cb77a57b5cba035db5706621d10f1ab8da88d766/Docs/V1%E4%BA%A7%E5%93%81%E9%9C%80%E6%B1%82.md#L6048-L6051) | 区分已证实为空、未知、冲突和实际失败；技术排名无业务权力；成本与真实能力须有证据。 |
+| 专业审核、专业 Gold 标签 | [V1 产品需求](https://github.com/pyxm1618/xiaoshuyin/blob/cb77a57b5cba035db5706621d10f1ab8da88d766/Docs/V1%E4%BA%A7%E5%93%81%E9%9C%80%E6%B1%82.md#L5345-L5363) · [总体技术架构 §19A.2](https://github.com/pyxm1618/xiaoshuyin/blob/cb77a57b5cba035db5706621d10f1ab8da88d766/Docs/%E6%80%BB%E4%BD%93%E6%8A%80%E6%9C%AF%E6%9E%B6%E6%9E%84.md#L1158-L1191) | 正式专业内容与 Gold 标签绑定真实获准的人员、资质、对象和版本。 |
+| §4.2、§9/§9.1、§13、§32、§38 Phase 3、§40 | [V1 技术设计 · 环境](https://github.com/pyxm1618/xiaoshuyin/blob/cb77a57b5cba035db5706621d10f1ab8da88d766/Docs/V1%E6%8A%80%E6%9C%AF%E8%AE%BE%E8%AE%A1.md#L355-L371) · [授权及 RLS](https://github.com/pyxm1618/xiaoshuyin/blob/cb77a57b5cba035db5706621d10f1ab8da88d766/Docs/V1%E6%8A%80%E6%9C%AF%E8%AE%BE%E8%AE%A1.md#L1319-L1407) · [RAG](https://github.com/pyxm1618/xiaoshuyin/blob/cb77a57b5cba035db5706621d10f1ab8da88d766/Docs/V1%E6%8A%80%E6%9C%AF%E8%AE%BE%E8%AE%A1.md#L2376-L2525) · [Eval](https://github.com/pyxm1618/xiaoshuyin/blob/cb77a57b5cba035db5706621d10f1ab8da88d766/Docs/V1%E6%8A%80%E6%9C%AF%E8%AE%BE%E8%AE%A1.md#L4221-L4229) · [Phase 3](https://github.com/pyxm1618/xiaoshuyin/blob/cb77a57b5cba035db5706621d10f1ab8da88d766/Docs/V1%E6%8A%80%E6%9C%AF%E8%AE%BE%E8%AE%A1.md#L4756-L4777) · [上线门槛](https://github.com/pyxm1618/xiaoshuyin/blob/cb77a57b5cba035db5706621d10f1ab8da88d766/Docs/V1%E6%8A%80%E6%9C%AF%E8%AE%BE%E8%AE%A1.md#L4992-L5004) | PG18 真库验证；两支先筛后排，RRF 后重排；正式评测与固定版本留给上线流程。 |
+
+发现无法追溯的产品或架构决策时，标记 `NEEDS UPSTREAM DECISION` 并停止受影响步骤。 [AGENTS.md](https://github.com/pyxm1618/xiaoshuyin/blob/cb77a57b5cba035db5706621d10f1ab8da88d766/AGENTS.md#L36-L80)
+
+## Scope
+
+### In Scope
+
+- 使用同一已验证的准入全集、Query 和稳定 chunk 身份，分别形成重排前的 dense 与词法有界排名。Dense 路径遵照合入的 024 预排名接缝及 020 公共端口；词法路径使用 pg_jieba 和有可追溯使用许可的词典。
+- 在同一轮尝试内通过 RRF 合并排名，经 023 公共 reranker 重排后返回有界候选和可复核来源。用受控的非个人语料验证候选身份、顺序、拒绝条件和证据链。
+
+### Out of Scope
+
+- A、C 实现和 018 正式 Gold Dataset 的创建、专业标签、评测与发布；正式专业词典审批、生产路由与模型选定、上线、API/FE、Context Builder、AI Task Runtime、Family Memory、业务写入、专业审核或 Intervention 权威。
+- 独立搜索服务、`pg_textsearch`（DEFERRED）、新供应商协议、额外检索方案及 V2–V5 能力。
+
+### Non-Goals
+
+- 复制知识或资格逻辑、重建 chunk/向量存储、将 C 已重排的 Top Context 当作 dense 输入、强制抽象公共模块、并行接手 024 或其他现有后端。
+- 固定生产词典、调参或设定专业相关性阈值。运行时无安装扩展、提权或执行迁移的权限；确需新环境或持久化路径时，先独立完成归属和变更治理。
+
+## User Scenarios & Testing
+
+### User Story 1 — 技术评测获得可追溯的 Candidate B 结果（P1）
+
+后续评测可以对同一受控语料独立复算 B 的两支排名、融合和重排，辨认每个结果对应的准入 chunk、版本和来源。**Upstream IDs**：V1-C21、C27、V1-X01、V1 技术设计 §13.2/§13.4。**Independent Test**：预声明非个人语料、查询、词典和预期候选身份，以隔离 PG18 和独立 RRF 计算验证。详细证据见下表。
+
+## Acceptance Scenarios
+
+| ID | Given / When / Then | Upstream |
+|---|---|---|
+| AS-01 | 同一准入全集内有两支重叠项、dense 专有项和不在 dense 窗口内的词法命中项，另有未准入的高匹配项；两支分别先筛后排。词法可以召回准入且位于 dense 窗口之外的项；高匹配的未准入项不得影响打分、占用窗口或进入重排。 | V1-C20/C21、C25、C37、V1-X01；§13.4 |
+| AS-02 | 两支均完成；稳定 ID 的同一 chunk 合为一项，排名贡献可独立复算。融合在前，随后一次逻辑重排提交有界且唯一的 ID 集；校验回包与提交身份一一对应、名次连续且分数有限，再按有效重排顺序输出可追溯的有界子集。 | V1-C24、C28；§13.2/§13.4 |
+| AS-03 | 准入非空、dense 完整、词法成功执行且零命中时，可按预声明的规则用实际 dense 名次融合，保留词法已执行的证据。资格和覆盖已证实且准入全集为空时，两支结果为空并零重排；该结果仅证明此轮为空。 | V1-C03/C27；§13.4 |
+| AS-04 | 双支数据不齐、资格或版本无法确定、非空全集的 dense 为空/未运行/缺兼容向量、词典缺失、数据库或供应商报错时，返回可区分的非成功结果。不得将失败支记为无命中而继续输出。 | V1-C03/C27；§4.2/§13.4/§36 |
+| AS-05 | 候选身份、名次或来源被丢失、伪造、冲突或跨请求重放，或重排回包对提交集合缺项/多项时，拒绝该轮结果。授权、Consent、Safety、专业批准、Scene、版本或语料变更使原结果失效时，阻止下一次外发或丢弃已在途的结果。 | V1-C20–C22、C25、C27/C28、V1-X01；§9/§13.4 |
+| AS-06 | 按预先冻结的语料、词典、查询、技术预期和证据条件，实际执行两支、融合和重排；证据可证明同一隔离 PG18 环境同时具备 pgvector 和 pg_jieba，实际调用和计算同属一次尝试。环境或真实调用缺失时，保留其实际未验证状态。 | V1-C27、V1-X11；§4.2/§13.2/§32 |
+
+## Edge, Failure, and Unknown States
+
+- 空全集须由当前授权范围、资格及覆盖证据正向确认。准入非空时，仅在词法已执行并证实零命中、dense 完整时适用单支空规则；缺失、失败、未执行、版本不明、密集路径覆盖不足均单独报告。先区分当前权限已拒绝、所需前提未知、输入冲突或执行实际失败，再决定是否继续。受保护身份不被枚举。
+- 截断属于预先声明的正常排名窗口。窗口以外的合法项可由另一支命中；窗口内缺项、越界、重复、名次与身份不一致或无法认证同一轮来源的数据应失败关闭。已派发的请求无法撤回，旧结果须丢弃且不得继续外发。
+- 默认仅用显式允许的非个人技术样本。生产专业内容、真实家庭或未成年人数据、正式专业标签以及外发许可分别受既有权威约束；Spec 和隔离 fixture 不提供批准。 [外部数据约束](https://github.com/pyxm1618/xiaoshuyin/blob/cb77a57b5cba035db5706621d10f1ab8da88d766/Docs/V1%E6%8A%80%E6%9C%AF%E8%AE%BE%E8%AE%A1.md#L4431-L4453)
+
+## Requirements
+
+- **FR-001** [UPSTREAM: V1-C20, V1-C21, V1-C25, V1-C37, V1-X01; V1技术设计 §9, §9.1, §13.4] 两支基于同一轮的同一已验证准入全集、同一 Query、同一稳定 chunk 与精确版本身份。复用 017/016、024 和现有授权/RLS、Consent、Compliance、Safety。每支均在评分、排名及截断前执行资格约束。
+- **FR-002** [UPSTREAM: V1技术设计 §4.2, §13.2, §13.4] Dense 和 lexical 各产出有界的重排前有序候选列表。词法从完整准入全集召回；在准入非空且 024 的向量完备与正窗口前提成立时，dense 必须有候选。词法的查询执行、词典版本/许可和所需配置必须可验证。
+- **FR-003** [UPSTREAM: V1-C28; V1技术设计 §13.2, §13.4] RRF 只用两支实际名次，跨支相同且一致的 ID 合一。缺席的一支无名次贡献。结果须能从两支名单与冻结参数独立复算；融合完成后仅提交一次逻辑重排给 023 公共端口，适配器既有重试契约保持有效。
+- **FR-004** [UPSTREAM: V1-C03, V1-C27, V1-C28; V1技术设计 §13.4, §36] 双空及词法单支空须满足 AS-03。覆盖、身份、版本、配置或当前资格未知时阻断；实际执行出错报告失败；伪造/丢失/重放、非法名次、同 ID 不同源或重排身份集合不相符时拒绝整轮结果，无部分成功或路由 fallback。
+- **FR-005** [UPSTREAM: V1-C20–C22, V1-C25, V1-C39, V1-C41, V1-X01; V1技术设计 §9, §13.4, §32.13] 绑定当前权限、内容版本、语料、词典、配置及尝试身份。读取排名、外发与结果交付各自验证当前有效的同轮证据；漂移使受影响的排名失效。只向获准端口提交许可范围内的候选数据，输出仅含有界候选、来源/版本和必要技术证据。
+- **FR-006** [UPSTREAM: V1-C27, V1-X11; V1技术设计 §4.2, §13.2, §32, §40] Stage A 通过须使用一次可追溯的实库与真实供应商实验，在同一隔离 PG18 环境中验证扩展共存、词典加载和实际两支查询，使用 020 的文档及查询向量和 023 重排的同轮真实调用，并由独立技术预期复算。离线、数据库、embedding、reranker 与集成证据分别记录；无法核实的成本保持 `UNKNOWN`。
+- **FR-007** [UPSTREAM: V1-C24, V1-C34, V1-C37, V1-X01, V1-X14; 总体技术架构 §11.1, §19A.2; AGENTS.md §§3–7] 保持 018 正式评测、生产词典、专业审批与技术链的边界。后续实现须有已准入计划、实际合入并经独立审核的最小依赖、明确开发授权，并依现有归属规则确定生产路径。
+
+## Key Entities
+
+- **准入快照**：当前已授权请求、精确版本/内容来源、完整准入集合、稳定 chunk 身份及当前资格证据。依赖既有权威解析。
+- **候选排名记录**：尝试、支路、稳定 chunk ID、来源/版本、窗口和名次。重排结果与该轮提交的候选集合一一对应。
+- **技术证据**：受控配置与语料/词典来源、PG/扩展环境、规范化调用标识及计算过程。不引入新业务实体。
+
+## Success Criteria
+
+- **SC-001**：在受控样本中，实际两支的资格、输入、窗口、候选和名次可逐项核对，独立计算得到相同 RRF 候选顺序，合法结果有精确来源和版本。（AS-01、AS-02）
+- **SC-002**：空结果、错误状态、漂移和证据不一致分别通过自动化测试证实；重复、外来、未准入或已失效候选不产生任何输出或未授权外发。（AS-03–AS-05）
+- **SC-003**：正向 Stage A 技术结论可回溯到同一环境及一次连贯的实际数据库和供应商调用；缺证据时标明对应未验证项，正式 Gold/生产状态另记。（AS-06）
+
+## Acceptance Evidence
+
+| Acceptance item | Verification type | Required evidence |
+|---|---|---|
+| AS-01 · FR-001/002 · SC-001 | Vitest + PG18 integration | 预声明完整准入集合、错场景/阶段/年龄/版本/权限等负例、跨窗 lexical-only 命中。逐支证实准入约束先于打分和截断，拒绝项未影响距离/词法名次。 |
+| AS-02 · FR-003/005 · SC-001 | Vitest + 独立复算 | 同一 Query + chunk/版本身份、两个完整有界列表、重叠/单支项、平局及 RRF 独立复算、一次重排的归一化请求和响应集合、输出来源/版本。 |
+| AS-03–AS-05 · FR-004/005 · SC-002 | Vitest + DB integration | 词法确认零命中、确认空全集、缺配置/向量、失败与未知独立；注入丢项/伪造/重放/冲突、RLS、撤回及并发版本变更。检查意外重排、外发及结果释放均为零。 |
+| AS-06 · FR-006/007 · SC-003 | PG18 实库 + 受控真实调用 + 后续独立审阅 | 固定 subject、语料/词典来源与许可、fixture/配置摘要、PG18 与两扩展版本/加载及清理证明、020/023 调用和同轮排名溯源。分别记录 `PASS`、`FAIL`、`BLOCKED`、`NOT_VERIFIED` 或 `NOT_EVALUATED` 及原因；离线 stub 或历史证据不能替代本轮实证。 |
+
+## Assumptions and Open Questions
+
+### Remote dependency snapshot
+
+| 依赖 | 基线证据与影响 |
+|---|---|
+| 024 dense/资格 | 规划和有限归属已合入 [#170](https://github.com/pyxm1618/xiaoshuyin/pull/170)、[#171](https://github.com/pyxm1618/xiaoshuyin/pull/171)；[main 上 T2401–T2409](https://github.com/pyxm1618/xiaoshuyin/blob/cb77a57b5cba035db5706621d10f1ab8da88d766/specs/024-dense-only-retrieval-foundation/tasks.md#L3-L69) 全未勾选，未见已合入实现或可核实的预排名接口。规划修订 [#183](https://github.com/pyxm1618/xiaoshuyin/pull/183) 和 scratch CI 前置 [#182](https://github.com/pyxm1618/xiaoshuyin/pull/182) 仍 OPEN。#183 当前 head 为 [`c9477f8…`](https://github.com/pyxm1618/xiaoshuyin/commit/c9477f85a653d68aca18798009f150186b6bfe40)，只改 Plan/Tasks，含 T2403 精确 Scene-bound 版本查找范围。当前 024 Plan 的密集排名和最终重排结果是规划信息，未来以实际合入接口和证据为准。 |
+| 019/022 词法 | 019 的 [PG18 + pgvector 基础](https://github.com/pyxm1618/xiaoshuyin/pull/110) 与 022 的 [#149](https://github.com/pyxm1618/xiaoshuyin/pull/149) 分属不同试验证据。#149 已合入，正文记录两次隔离 Stage A 词法 PASS（试验 subject [`aa57d7f…`](https://github.com/pyxm1618/xiaoshuyin/commit/aa57d7f01952a4481d597937519ee9aa4fee56a2)），未在可见 PR 证明中确认最终独立 Audit 2；正文仍为 Pending。须按所需范围核实审计与环境。022 的[测试词典和词法试验](https://github.com/pyxm1618/xiaoshuyin/blob/cb77a57b5cba035db5706621d10f1ab8da88d766/specs/022-pg-jieba-lexical-readiness-spike/spec.md#L65-L91)仅用于测试；常规 019 镜像是否具备词法扩展、同库共存及目标部署阶段能力均需各自实证。 |
+| 020/023 供应商 | 020 原生 `text_index` 修复 [#175](https://github.com/pyxm1618/xiaoshuyin/pull/175) 仍 OPEN，正文明确未调用真实 DashScope。确认合入的 020 公共契约满足受控定位与身份要求后才使用；以兼容性和真实验证为门槛。023 [#172](https://github.com/pyxm1618/xiaoshuyin/pull/172) 已合入，正文记录独立 Audit 2 PASS，证据范围为适配器；B 的实际调用另验。 |
+| 021/018 专有边界 | [#168](https://github.com/pyxm1618/xiaoshuyin/pull/168) 仍 OPEN，Candidate A 的真实 sparse payload 验证因凭证受阻，A 与 B 的独立词法技术验证无依赖关系。[018 T1801](https://github.com/pyxm1618/xiaoshuyin/blob/575495386d52f58a690155f103107ae0afa9bd6d/specs/018-professional-retrieval-gold-dataset/tasks.md#L13-L86) 记录语料及评审者前置受阻。当前 [Digital Use v1 知识绑定](https://github.com/pyxm1618/xiaoshuyin/blob/cb77a57b5cba035db5706621d10f1ab8da88d766/packages/scenes/digital-use/professional-knowledge-binding.ts#L14-L20)仍为空。 |
+
+### Clarify
+
+1. **可并行工作**：本 Spec 与 Plan AI 2 不依赖 024 实现的部分可与 024 并行。Plan AI 2 可预先设计双支与空列表证据、权限测试和受控语料来源；不得冻结未观察到的接口或路径。
+2. **实现启动**：依赖 024 的开发须证明所需最小的 024 精确版本/chunk 身份、已授权全集与重排前 dense 接缝已审计合入，并可在同一轮证据下组合。无需等待 024 与该接缝无关的任务全部关闭。若只能调用 C 最终 Top Context、需要另造准入规则或无法取得同一快照，暂停对应工作。任何实现还须完成后续规划、独立审阅及仓库规定的归属与治理。
+3. **技术方案留给 Plan AI 2**：在实物契约允许的范围内预先冻结词法查询和可复算排序、两支窗口、RRF 常数、排序/平局规则、融合与输出上限、词法空时的可比试验证据、同轮绑定与独立验证方法。参数仅用于技术候选验证，不推导既有 024 参数、生产权重、相关性或临床阈值。
+4. **停止条件**：发现真实 Authority 歧义、遗漏的生产归属、前置能力缺失、权限/版本/证据不可验证、冲突改动或需跨越冻结范围时，记录具体状态和阻塞环节。需要改变产品或架构权威时先由 Owner 解决；不以改 Docs、registry、现有切片或绕过扩展管理来推进本规格。
+
+### Freeze and Handoff
+
+已冻结本规格的 Candidate B 范围与可观察行为。实际接缝、共存环境和权限是前置证据。Plan AI 2 的依据为本规格的 Git blob、可复核基线和最新远端差异。本阶段仅交付 `spec.md`，独立审阅尚未完成，尚未执行本切片技术验证，开发未获授权。
