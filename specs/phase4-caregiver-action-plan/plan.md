@@ -63,7 +63,7 @@ Freeze strict Zod and matching OpenAPI YAML before routes. Register only the app
 | POST /api/v1/cases/:id/reviews | Strict OPEN or COMPLETE intent for this versioned CASE_OVERALL flow |
 | GET /api/v1/cases/:id/followups | Read actual tracking mode and next review schedule |
 
-Detailed DTOs, case/version preconditions and failure codes must be frozen in the paired contract before implementing API dependencies. The command always returns the authoritative Case/Plan versions. Current scoped APIs retain their existing shapes.
+The [OpenAPI candidate](contracts/caregiver-action-plan.openapi.yaml) and its [authority/source notes](contracts/caregiver-action-plan.md) specify the proposed DTOs for the nine remaining operations. Detailed DTOs, Case and version preconditions and failure codes require independent review and freezing before implementing API dependencies. The command always returns the authoritative Case/Plan versions. Current scoped APIs retain their existing shapes.
 
 ### AI / RAG / Eval Impact
 
