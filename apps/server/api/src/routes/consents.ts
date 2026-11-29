@@ -8,7 +8,7 @@
  */
 
 import type { FastifyInstance } from 'fastify';
-import { RevokeConsentRequest } from '@xiaoshuyin/contracts';
+import { RevokeConsentRequest, type ConsentAdministrationRecoveryType } from '@xiaoshuyin/contracts';
 import { withIdentityTransaction, setFamilyContext } from '../db/tx.js';
 import { readIdempotencyKey, runIdempotentCommand, sendCommandOutcome } from '../idempotency.js';
 import { toHttpError } from '../plugins/error-handler.js';
@@ -17,12 +17,20 @@ import {
   buildConsentEvidence,
   getRevocationTextHash,
   requireConsentRuntimeDependencies,
+  assertMinorProcessingAllowed,
+  CURRENT_GUARDIAN_CONSENT_POLICY_VERSION,
+  GUARDIAN_CONSENT_PURPOSE,
+  getCurrentNoticeHash,
+  getCurrentNoticeVersion,
+  getConsentRecordForGate,
+  type ConsentRecordRow,
   type ConsentRuntimeDependencies,
 } from '@xiaoshuyin/compliance';
 import {
   hashPayload,
   insertAuditEvent,
   markProblemFormulationsForConsentReview,
+  isFamilyMember,
 } from '@xiaoshuyin/domain';
 import { resolveCurrentFamily, requireCurrentFamily } from '../family-context.js';
 import { requireFamilyAction, requireSelfAction } from '../authz.js';
@@ -35,6 +43,95 @@ import {
   getComplianceProfile,
 } from '@xiaoshuyin/compliance';
 import type pg from 'pg';
+
+function emptyConsentRecovery(): ConsentAdministrationRecoveryType {
+  return {
+    scope: 'GUARDIAN_CONSENT_ADMINISTRATION',
+    completeness: 'NOT_A_FAMILY_ROSTER',
+    subjects: [],
+  };
+}
+
+/** Existing consent administration only: this is never a child-profile read. */
+async function readConsentRecovery(
+  tx: pg.PoolClient,
+  familyId: string,
+  accountId: string,
+  guardianPersonId: string,
+  items: ConsentRecordRow[],
+): Promise<ConsentAdministrationRecoveryType> {
+  const recovery = emptyConsentRecovery();
+  const subjectIds = [...new Set(items
+    .filter((item) => item.purpose === GUARDIAN_CONSENT_PURPOSE
+      && item.guardian_person_id === guardianPersonId && item.bound_person_id !== null)
+    .map((item) => item.bound_person_id!))].sort();
+
+  for (const personId of subjectIds) {
+    if (!await isFamilyMember(tx, familyId, personId)) continue;
+    const profile = await getComplianceProfile(tx, personId);
+    // Historical consent and family-manager status cannot establish current
+    // guardianship. Missing facts keep the response explicitly incomplete.
+    if (profile?.age_band !== 'UNDER_14' || profile.guardian_person_id !== guardianPersonId) continue;
+
+    const unavailable: ConsentAdministrationRecoveryType['subjects'][number] = {
+      personId, consentId: null, consentVersion: null, status: 'UNAVAILABLE',
+    };
+    const current = profile.guardian_consent_record_id
+      ? await getConsentRecordForGate(tx, profile.guardian_consent_record_id)
+      : null;
+    const familyRecord = items.find((item) => item.id === profile.guardian_consent_record_id);
+    // The gate's repository projection omits family/account. Bind those facts
+    // to this already authorized family read before interpreting any status.
+    const belongsToActor = familyRecord?.family_id === familyId
+      && familyRecord.guardian_account_id === accountId;
+    if (!current || !belongsToActor) {
+      recovery.subjects.push(unavailable);
+      continue;
+    }
+
+    const gate = assertMinorProcessingAllowed(personId, 'GUARDIAN_CONSENT_ADMINISTRATION', {
+      getProfile: () => ({
+        ageBand: profile.age_band,
+        minorMode: profile.minor_mode,
+        guardianPersonId: profile.guardian_person_id,
+        guardianConsentRecordId: profile.guardian_consent_record_id,
+        guardianConsentVersion: profile.guardian_consent_version,
+        verifiedSource: profile.verified_source,
+      }),
+      getConsentRecord: () => ({
+        id: current.id, version: current.version, decision: current.decision,
+        boundPersonId: current.bound_person_id, guardianPersonId: current.guardian_person_id,
+        purpose: current.purpose, noticeHash: current.notice_hash,
+        noticeVersion: current.notice_version, policyVersion: current.policy_version,
+        isChainHead: current.is_chain_head, evidenceValid: current.evidence_valid,
+      }),
+      getCurrentNoticeHash,
+      getCurrentNoticeVersion,
+      getCurrentPolicyVersion: () => CURRENT_GUARDIAN_CONSENT_POLICY_VERSION,
+    });
+    // The existing gate short-circuits REVOKED before subject/guardian/notice/
+    // policy checks. Prove those remaining facts; never turn a block reason
+    // alone into an authenticated current revocation or simulate a grant.
+    const verifiedRevocation = gate.decision === 'BLOCK'
+      && gate.reason === 'GUARDIAN_CONSENT_REVOKED'
+      && current.decision === 'REVOKED'
+      && current.bound_person_id === personId
+      && current.guardian_person_id === guardianPersonId
+      && current.notice_hash === getCurrentNoticeHash()
+      && current.notice_version === getCurrentNoticeVersion()
+      && current.notice_version === 'v1'
+      && current.policy_version === CURRENT_GUARDIAN_CONSENT_POLICY_VERSION;
+    if (gate.decision === 'ALLOW' || verifiedRevocation) {
+      recovery.subjects.push({
+        personId, consentId: current.id, consentVersion: current.version,
+        status: verifiedRevocation ? 'REVOKED' : 'CURRENT_VALID',
+      });
+    } else {
+      recovery.subjects.push(unavailable);
+    }
+  }
+  return recovery;
+}
 
 export function registerConsentRoutes(
   app: FastifyInstance,
@@ -241,13 +338,15 @@ export function registerConsentRoutes(
         await setFamilyContext(tx, current.family.id, personId, 'FAMILY_MANAGEMENT');
 
         const items = await getConsentsByFamily(tx, current.family.id);
-        return { ...current, items };
+        const consentAdministrationRecovery = await readConsentRecovery(
+          tx, current.family.id, accountId, personId, items,
+        );
+        return { ...current, items, consentAdministrationRecovery };
       }
     );
 
     if (resolution.status === 'NONE') {
-      // Frozen OpenAPI contract: collection endpoint → { "items": [...] }
-      return reply.status(200).send({ items: [] });
+      return reply.status(200).send({ items: [], consentAdministrationRecovery: emptyConsentRecovery() });
     }
     if (resolution.status === 'AMBIGUOUS') {
       const err = toHttpError('CURRENT_FAMILY_AMBIGUOUS');
@@ -256,6 +355,7 @@ export function registerConsentRoutes(
 
     return reply.status(200).send({
       items: resolution.items.map(consentRecordDto),
+      consentAdministrationRecovery: resolution.consentAdministrationRecovery,
     });
   });
 

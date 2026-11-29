@@ -11,6 +11,7 @@
 import { MIN_EVIDENCE_PEPPER_LENGTH } from '@xiaoshuyin/contracts';
 import {
   FakeWechatProvider,
+  RealWechatProvider,
   type WechatAuthProvider,
 } from './auth/wechat-provider.js';
 
@@ -83,8 +84,8 @@ export function loadRuntimeConfig(env: NodeJS.ProcessEnv = process.env): Runtime
   const databaseUrl = requiredNonBlank(env, 'DATABASE_URL');
   const sessionSecret = required(env, 'SESSION_SECRET', MIN_SECRET_LENGTH);
   const evidencePepper = required(env, 'EVIDENCE_HASH_PEPPER', MIN_EVIDENCE_PEPPER_LENGTH);
-  const wechatAppId = required(env, 'WECHAT_APP_ID');
-  const wechatAppSecret = required(env, 'WECHAT_APP_SECRET');
+  const wechatAppId = requiredNonBlank(env, 'WECHAT_APP_ID');
+  const wechatAppSecret = requiredNonBlank(env, 'WECHAT_APP_SECRET');
   const identityBindingSecret = required(env, 'IDENTITY_BINDING_SECRET', 32);
   const contextTtl = requiredPositiveInt(env, 'IDENTITY_BINDING_CONTEXT_TTL_SECONDS');
   const attemptTtl = requiredPositiveInt(env, 'IDENTITY_BINDING_ATTEMPT_TTL_SECONDS');
@@ -127,16 +128,16 @@ function requiredCoercedPositiveInt(env: NodeJS.ProcessEnv, key: string): number
 }
 
 /**
- * Resolve the WeChat provider. Production has no verified `code2session`
- * integration in this slice, so it fails closed instead of silently using the
- * fake provider. Only test / development may select the fake.
+ * Resolve the server-side provider. Only test / development select the fake;
+ * production exchanges codes with WeChat and fails closed on upstream errors.
+ * This composition does not establish real-platform verification (§40).
  */
 export function createWechatProvider(config: RuntimeConfig): WechatAuthProvider {
   if (config.mode === 'test' || config.mode === 'development') {
     return new FakeWechatProvider();
   }
-  fail(
-    'WECHAT_PROVIDER_NOT_VERIFIED',
-    'real code2session is NOT VERIFIED in this slice; the fake provider is not allowed in production'
-  );
+  return new RealWechatProvider({
+    appId: config.wechatAppId,
+    appSecret: config.wechatAppSecret,
+  });
 }
