@@ -31,6 +31,7 @@ import {
   insertProblemFormulationVersion,
   isDependencySubset,
   listFormulationAccessibleEvidenceRefs,
+  isProblemFormulationAuthoritativeExecutionBasis,
   lockCaseForProblemFormulation,
   lockCurrentProblemFormulation,
   markCurrentFormulationSuperseded,
@@ -38,10 +39,12 @@ import {
   nextFormulationVersion,
   ProblemFormulationError,
   resolveActiveCaseParticipantPersonIds,
+  resolveConflictGroup,
   resolveEvidenceRefs,
   resolveTraceableStatement,
   toProblemFormulationDto,
   transitionProblemFormulationStatus,
+  validateFormulationConflicts,
   validateFormulationContent,
   revalidateStoredEvidenceDependencies,
   reassessmentBasisFingerprint,
@@ -287,7 +290,7 @@ async function revalidateStoredDependencies(
         'stored Consent dependency is no longer valid'
       );
     }
-    if (consent.decision !== 'GRANTED') {
+    if (consent.decision !== 'GRANTED' || !consent.is_chain_head) {
       throw pfError(
         'PROBLEM_FORMULATION_DEPENDENCY_INVALID',
         'stored Consent dependency is not GRANTED'
@@ -305,7 +308,7 @@ async function revalidateStoredDependencies(
 function formulationSourceRefs(content: ProblemFormulationContent): EvidenceRef[] {
   return canonicalEvidenceRefs([
     ...content.evidenceRefs,
-    ...content.primaryProblem.evidenceRefs,
+    ...(content.primaryProblem.evidenceRefs ?? []),
     ...content.keyFactors.flatMap((factor) => factor.evidenceRefs),
     ...content.unknowns.flatMap((unknown) => unknown.evidenceRefs),
     ...content.conflicts.flatMap((conflict) => conflict.evidenceRefs ?? []),
@@ -313,14 +316,23 @@ function formulationSourceRefs(content: ProblemFormulationContent): EvidenceRef[
   ]);
 }
 
-async function canUseFormulationSources(
+async function accessibleFormulationSources(
   tx: pg.PoolClient,
   caseId: string,
   content: ProblemFormulationContent,
-  additionalRefs: readonly EvidenceRef[] = []
-): Promise<boolean> {
-  const refs = canonicalEvidenceRefs([...formulationSourceRefs(content), ...additionalRefs]);
-  return (await listFormulationAccessibleEvidenceRefs(tx, caseId, refs)).length === refs.length;
+  additionalRefs: readonly EvidenceRef[] = [],
+  confirmedSourceOwner?: string
+): Promise<EvidenceRef[] | null> {
+  const groupRefs: EvidenceRef[] = [];
+  for (const conflict of content.conflicts) {
+    if (!conflict.conflictGroupId) continue;
+    const group = await resolveConflictGroup(tx, caseId, conflict.conflictGroupId);
+    if (group.refs.length < 2) return null;
+    groupRefs.push(...group.refs);
+  }
+  const refs = canonicalEvidenceRefs([...formulationSourceRefs(content), ...groupRefs, ...additionalRefs]);
+  const accessible = await listFormulationAccessibleEvidenceRefs(tx, caseId, refs, confirmedSourceOwner);
+  return accessible.length === refs.length ? refs : null;
 }
 
 async function assertFormulationSourcesAccessible(
@@ -329,7 +341,7 @@ async function assertFormulationSourcesAccessible(
   content: ProblemFormulationContent,
   additionalRefs: readonly EvidenceRef[] = []
 ): Promise<void> {
-  if (!await canUseFormulationSources(tx, caseId, content, additionalRefs)) {
+  if (!await accessibleFormulationSources(tx, caseId, content, additionalRefs)) {
     throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID', 'formulation source is unavailable for this purpose');
   }
 }
@@ -340,11 +352,48 @@ async function validateAccessibleFormulationContent(
   content: ProblemFormulationContent
 ): Promise<AuthoritativeEvidenceSet> {
   await assertFormulationSourcesAccessible(tx, caseId, content);
-  const authoritative = await validateFormulationContent(tx, caseId, content);
-  const explicitKeys = new Set(formulationSourceRefs(content).map(canonicalEvidenceKey));
-  const additional = authoritative.refs.filter((ref) => !explicitKeys.has(canonicalEvidenceKey(ref)));
-  if (additional.length > 0) await assertFormulationSourcesAccessible(tx, caseId, content, additional);
-  return authoritative;
+  return validateFormulationContent(tx, caseId, content);
+}
+
+async function hasCurrentFormulationConsent(
+  tx: pg.PoolClient,
+  dependencyRefs: readonly DependencyRef[]
+): Promise<boolean> {
+  for (const dep of dependencyRefs) {
+    if (dep.type !== 'CONSENT') continue;
+    const consent = await getConsentRecordForGate(tx, dep.id);
+    if (consent?.decision !== 'GRANTED' || !consent.is_chain_head ||
+        (dep.version !== undefined && Number(consent.version) !== dep.version)) return false;
+  }
+  return true;
+}
+
+/** Checks source authority and currentness without exposing formulation content. */
+export async function isUsableProblemFormulationExecutionBasis(
+  tx: pg.PoolClient,
+  row: ProblemFormulationRow,
+  scope: 'FAMILY_MANAGEMENT' | 'AUTHORIZED_CONTRACT_CONFIRMATION' = 'FAMILY_MANAGEMENT'
+): Promise<boolean> {
+  if (!isProblemFormulationAuthoritativeExecutionBasis(row)) return false;
+  const sourceOwner = scope === 'AUTHORIZED_CONTRACT_CONFIRMATION' ? row.confirmed_by_person_id : null;
+  if (scope === 'AUTHORIZED_CONTRACT_CONFIRMATION' && !sourceOwner) return false;
+
+  const content = contentOf(row);
+  const refs = await accessibleFormulationSources(tx, row.case_id, content, [], sourceOwner ?? undefined);
+  if (!refs?.length || !await hasCurrentFormulationConsent(tx, content.dependencyRefs)) return false;
+  const resolution = await resolveEvidenceRefs(tx, row.case_id, refs);
+  const members = [...resolution.members.values()];
+  if (resolution.missing.length > 0 || members.some((member) => !member.usable)) return false;
+
+  try {
+    await validateFormulationConflicts(tx, row.case_id, content, { refs, members }, sourceOwner ?? undefined);
+  } catch (error) {
+    if (!(error instanceof ProblemFormulationError) || error.code !== 'PROBLEM_FORMULATION_EVIDENCE_INVALID') {
+      throw error;
+    }
+    return false;
+  }
+  return true;
 }
 
 async function projectFormulationEnvelope(
@@ -352,7 +401,10 @@ async function projectFormulationEnvelope(
   caseId: string,
   result: Envelope
 ): Promise<Envelope> {
-  if (result.current && !await canUseFormulationSources(tx, caseId, result.current)) {
+  if (result.current && (
+    !await accessibleFormulationSources(tx, caseId, result.current) ||
+    !await hasCurrentFormulationConsent(tx, result.current.dependencyRefs)
+  )) {
     // Free text can carry private material anywhere in the snapshot.
     return { caseVersion: result.caseVersion, current: null };
   }

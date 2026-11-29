@@ -227,16 +227,19 @@ export async function buildDigitalUseProblemFormulationCandidate(
   const allowed = new Set((await listFormulationAccessibleEvidenceRefs(
     tx, input.caseId, assessmentRows.map(assertionRef)
   )).map(canonicalEvidenceKey));
-  const currentAssessment = assessmentRows.filter((row) => allowed.has(canonicalEvidenceKey(assertionRef(row))));
+  // Do not interpret or publish a field with an inaccessible source. Treat
+  // the whole field as unavailable before considering its visible reports.
+  const fieldOf = (row: AssessmentRows[number]) => row.content.split(':', 4)[2];
+  const excludedFields = new Set(assessmentRows
+    .filter((row) => !allowed.has(canonicalEvidenceKey(assertionRef(row))))
+    .map(fieldOf));
+  const currentAssessment = assessmentRows.filter((row) => !excludedFields.has(fieldOf(row)));
   const analysis = analyzeCurrentEvidence(currentAssessment);
   if (!analysis.ok) return analysis;
 
-  const excluded = assessmentRows.filter((row) => !allowed.has(canonicalEvidenceKey(assertionRef(row))));
-  if (excluded.some((row) => row.content.startsWith('DUA:v1:01002.') ||
-      row.content.startsWith('DUA:v1:01003.')) ||
-      (analysis.keyFactors.length === 0 && excluded.some(
-        (row) => row.content.startsWith('DUA:v1:a1001.impact.')
-      ))) {
+  if (excludedFields.has('01002.emotion') || excludedFields.has('01003.family_relationship') ||
+      excludedFields.has('triage.other_needs') ||
+      (analysis.keyFactors.length === 0 && [...impactLabels.keys()].some((code) => excludedFields.has(code)))) {
     return { ok: false, reasonCode: 'PROBLEM_FORMULATION_EVIDENCE_UNRESOLVED' };
   }
 

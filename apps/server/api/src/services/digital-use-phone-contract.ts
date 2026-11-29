@@ -755,7 +755,6 @@ async function childConfirm(
   if(!row) throw contractError('PHONE_USE_CONTRACT_NOT_FOUND');
   if(row.review_state==='NEEDS_REVIEW') throw contractError('PHONE_USE_CONTRACT_STALE_REVISION','Contract requires review due to modified upstream dependency');
   await assertOrdinaryProgressionAllowedRaw(tx,{caseId:input.caseId});
-  await assertCurrentDigitalUseProblemFormulation(tx,input.caseId);
   await assertBoundAssessmentCompliance(tx, input);
   const participation=await resolvePhoneUseContractChildParticipationForConfirmation(tx,{
    familyId:input.familyId,caseId:input.caseId,
@@ -766,6 +765,7 @@ async function childConfirm(
    familyId:input.familyId,caseId:input.caseId,
    contract:{...row,child_participation_id:participation.id},participation,
   });
+  await assertCurrentDigitalUseProblemFormulation(tx,input.caseId,'AUTHORIZED_CONTRACT_CONFIRMATION');
   const requestHash=hashPayload({caseId:input.caseId,version:input.version,expectedCaseVersion:input.expectedCaseVersion,expectedDraftRevision:input.expectedDraftRevision,party:'CHILD'});
   const outcome=await runIdempotentCommandInTransaction(tx,{
    accountId:input.actor.accountId,personId:input.actor.personId,purpose:'PHONE_USE_CONTRACT',commandType:'PHONE_USE_CONTRACT_CONFIRM',idempotencyKey:input.idempotencyKey,requestHash,

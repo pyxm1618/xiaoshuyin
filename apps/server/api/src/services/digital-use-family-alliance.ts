@@ -29,7 +29,6 @@ import {
   insertDigitalUseNodeCompletedAudit,
   insertDigitalUseNodeCompletedEvent,
   listCurrentDigitalUseTargetItems,
-  isProblemFormulationAuthoritativeExecutionBasis,
   lockCurrentProblemFormulation,
   lockFamilyForPrimaryDecision,
   lockSceneCase,
@@ -64,6 +63,7 @@ import {
   assertDigitalUseCaseLifecycle,
   assertRecordedDigitalUseSolutionStage,
 } from './digital-use-case-lifecycle.js';
+import { isUsableProblemFormulationExecutionBasis } from './problem-formulations.js';
 
 const FAMILY_ALLIANCE_FEATURE = createServerFeatureDescriptor({
   featureCode: 'DIGITAL_USE_FAMILY_ALLIANCE_RUNTIME',
@@ -292,7 +292,7 @@ async function materializeLegalA3000Entry(
   }
 
   const formulation = await lockCurrentProblemFormulation(tx, input.caseId);
-  if (!formulation || !isProblemFormulationAuthoritativeExecutionBasis(formulation)) {
+  if (!formulation || !await isUsableProblemFormulationExecutionBasis(tx, formulation)) {
     throw familyHttpError('PROBLEM_FORMULATION_REQUIRED');
   }
 
@@ -559,7 +559,7 @@ export async function executeFamilyAllianceNodeInTransaction(
     }
 
     const formulation = await lockCurrentProblemFormulation(tx, input.caseId);
-    if (!formulation || !isProblemFormulationAuthoritativeExecutionBasis(formulation)) {
+    if (!formulation || !await isUsableProblemFormulationExecutionBasis(tx, formulation)) {
       throw familyHttpError('PROBLEM_FORMULATION_REQUIRED');
     }
 
@@ -724,7 +724,7 @@ export async function executeFamilyAllianceNodeInTransaction(
       !finalFormulation ||
       finalFormulation.id !== formulation.id ||
       finalFormulation.version !== formulation.version ||
-      !isProblemFormulationAuthoritativeExecutionBasis(finalFormulation)
+      !await isUsableProblemFormulationExecutionBasis(tx, finalFormulation)
     ) {
       throw familyHttpError('PROBLEM_FORMULATION_REQUIRED');
     }

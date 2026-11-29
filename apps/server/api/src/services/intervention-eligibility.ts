@@ -10,7 +10,6 @@ import {
   getCaseForUpdate,
   lockParticipationById,
   getSceneNodeState,
-  isProblemFormulationAuthoritativeExecutionBasis,
   lockCurrentProblemFormulation,
   type InterventionDefinitionExactRef,
   type InterventionEligibilityResult,
@@ -36,6 +35,7 @@ import {
   unavailableProductionInterventionProfessionalAuthorityProvider,
   type InterventionProfessionalAuthorityProvider,
 } from './intervention-professional-authority.js';
+import { isUsableProblemFormulationExecutionBasis } from './problem-formulations.js';
 
 const UUID_REF =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -239,7 +239,7 @@ export async function evaluateCurrentInterventionEligibilityInTransaction(
   const formulation = await lockCurrentProblemFormulation(tx, input.caseId);
   const authoritativeFormulation =
     formulation !== null &&
-    isProblemFormulationAuthoritativeExecutionBasis(formulation)
+    await isUsableProblemFormulationExecutionBasis(tx, formulation)
       ? formulation
       : null;
 

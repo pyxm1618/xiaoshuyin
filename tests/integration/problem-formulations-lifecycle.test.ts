@@ -5,9 +5,16 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import pg from 'pg';
-import { insertProblemFormulationVersion, recordStatement, resolveTraceableStatement } from '@xiaoshuyin/domain';
+import {
+  insertDigitalUseAssessmentTarget,
+  insertProblemFormulationVersion,
+  listFormulationAccessibleEvidenceRefs,
+  recordStatement,
+  resolveTraceableStatement,
+} from '@xiaoshuyin/domain';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
+import { assertCurrentDigitalUseProblemFormulation } from '../../apps/server/api/src/services/digital-use-case-lifecycle.js';
 import { createAdminPool } from '../setup/db.js';
 import { createMember } from '../setup/api.js';
 import {
@@ -204,6 +211,168 @@ describe('problem formulation lifecycle (Slice 8)', () => {
     expect(current.json().current).toBeNull();
   });
 
+  it('withholds unaudited relays and the complete contents of groups with private members', async () => {
+    const { owner, familyId, created } = await prepare('private-structured');
+    const actor = { accountId: owner.accountId, personId: owner.personId };
+    const member = await login('private-structured-member');
+    await admin.query('INSERT INTO family_members (family_id, person_id) VALUES ($1, $2)', [
+      familyId, member.personId,
+    ]);
+    const groupId = crypto.randomUUID();
+    const { rows: [privateRelay] } = await admin.query(
+      `INSERT INTO assertions
+         (family_id, case_id, subject_person_id, source_person_id, source_kind,
+          occurred_time_state, confirmation_status, kind, content, conflict_group_id)
+       VALUES ($1, $2, $3, $4, 'OTHER_MEMBER_RELAY', 'UNKNOWN', 'UNCONFIRMED', 'STATEMENT',
+         'Synthetic relay without usable provenance', $5) RETURNING id`,
+      [familyId, created.id, owner.personId, member.personId, groupId]
+    );
+    const { rows: [ownerReport] } = await admin.query(
+      `INSERT INTO assertions
+         (family_id, case_id, subject_person_id, source_person_id, source_kind,
+          occurred_time_state, confirmation_status, kind, content, conflict_group_id)
+       VALUES ($1, $2, $3, $3, 'SELF_STATEMENT', 'UNKNOWN', 'UNCONFIRMED', 'STATEMENT',
+         'Synthetic report from the manager', $4) RETURNING id`,
+      [familyId, created.id, owner.personId, groupId]
+    );
+    await expect(withRlsTransaction(pool, { ...actor, familyId, purpose: 'FAMILY_MANAGEMENT' },
+      (tx) => listFormulationAccessibleEvidenceRefs(tx, created.id, [
+        { type: 'ASSERTION', id: privateRelay.id }, { type: 'ASSERTION', id: ownerReport.id },
+      ])
+    )).resolves.toEqual([]);
+    const legacyContent = {
+      ...content((await admin.query('SELECT id FROM dialogue_messages WHERE case_id=$1', [created.id])).rows[0].id),
+      conflicts: [{ topic: 'Synthetic old group-only reference', conflictGroupId: groupId }],
+    };
+    const legacy = await insertProblemFormulationVersion(admin, {
+      familyId, caseId: created.id, version: 1,
+      content: legacyContent, userResponse: null, supersedesVersion: null,
+    });
+    await admin.query(
+      `UPDATE problem_formulations
+         SET status='CONFIRMED', confirmed_by_person_id=$2, confirmed_at=now(),
+             user_response=jsonb_build_object('kind','CONFIRM','actorPersonId',$2::uuid,'respondedAt',now())
+       WHERE id=$1`, [legacy.id, owner.personId]
+    );
+    const projected = await app.inject({
+      method: 'GET',
+      url: `/api/v1/cases/${created.id}/problem-formulations/current`,
+      headers: { authorization: `Bearer ${owner.token}` },
+    });
+    expect(projected.statusCode).toBe(200);
+    expect(projected.json().current).toBeNull();
+    await expect(withRlsTransaction(pool, { ...actor, familyId, purpose: 'FAMILY_MANAGEMENT' },
+      (tx) => assertCurrentDigitalUseProblemFormulation(tx, created.id)
+    )).rejects.toMatchObject({ code: 'PROBLEM_FORMULATION_REQUIRED' });
+  });
+
+  it('rechecks group membership when replaying an already presented formulation', async () => {
+    const { owner, familyId, created, messageId } = await prepare('private-group-replay');
+    const actor = { accountId: owner.accountId, personId: owner.personId };
+    const request = { actor, familyId, caseId: created.id };
+    const started = await startAssessment(pool, {
+      ...request, expectedCaseVersion: created.version, idempotencyKey: key('private-group-replay-start'),
+    });
+    expect(started.status).toBe(200);
+    const groupId = crypto.randomUUID();
+    const recordSide = async (source: string, statement: string) => {
+      const { rows: [side] } = await admin.query(
+        `INSERT INTO assertions (family_id, case_id, subject_person_id, source_person_id, source_kind,
+            occurred_time_state, confirmation_status, kind, content, conflict_group_id)
+         VALUES ($1, $2, $3, $3, 'SELF_STATEMENT', 'UNKNOWN', 'UNCONFIRMED', 'STATEMENT', $4, $5)
+         RETURNING id`, [familyId, created.id, source, statement, groupId]
+      );
+      return { type: 'ASSERTION' as const, id: side.id as string };
+    };
+    const early = await recordSide(owner.personId, 'Synthetic first report');
+    const late = await recordSide(owner.personId, 'Synthetic second report');
+    const snapshot = content(messageId);
+    const present = {
+      ...request, expectedCaseVersion: started.body.caseVersion, idempotencyKey: key('private-group-replay-present'),
+      content: {
+        ...snapshot,
+        conflicts: [{ topic: 'Synthetic timeline reports differ', conflictGroupId: groupId }],
+        dependencyRefs: [...snapshot.dependencyRefs,
+          ...[early, late].map((evidence) => ({ type: 'EVIDENCE' as const, evidence }))],
+      },
+    };
+    const presented = await presentProblemFormulation(pool, present);
+    expect(presented.status).toBe(200);
+    expect(presented.body.current?.conflicts[0]?.conflictGroupId).toEqual(groupId);
+
+    const member = await login('private-group-replay-member');
+    await admin.query('INSERT INTO family_members (family_id, person_id) VALUES ($1, $2)', [familyId, member.personId]);
+    await recordSide(member.personId, 'Synthetic private third report');
+    const replayed = await presentProblemFormulation(pool, present);
+    expect(replayed.status).toBe(200);
+    expect(replayed.body).toEqual({ caseVersion: presented.body.caseVersion, current: null });
+  });
+
+  it('checks the current bound assessment when presenting or correcting a working explanation', async () => {
+    const { owner, familyId, created, messageId } = await prepare('decisive-conflict');
+    const actor = { accountId: owner.accountId, personId: owner.personId };
+    const request = { actor, familyId, caseId: created.id };
+    const started = await startAssessment(pool, {
+      ...request, expectedCaseVersion: created.version, idempotencyKey: key('decisive-conflict-start'),
+    });
+    expect(started.status).toBe(200);
+    await withRlsTransaction(pool, { ...actor, familyId, purpose: 'FAMILY_MANAGEMENT' },
+      (tx) => insertDigitalUseAssessmentTarget(tx, created.id, familyId, owner.personId, owner.personId)
+    );
+    const report = async (code: string, impacted: boolean) => {
+      const assertion = await withRlsTransaction(pool, { ...actor, familyId, purpose: 'FAMILY_MANAGEMENT' },
+        (tx) => recordStatement(tx, {
+          ...request, actorAccountId: actor.accountId, actorPersonId: actor.personId, purpose: 'FAMILY_MANAGEMENT',
+        }, {
+          subjectPersonId: owner.personId, sourcePersonId: owner.personId, sourceKind: 'SELF_STATEMENT',
+          occurredTimeState: 'UNKNOWN', confirmationStatus: 'UNCONFIRMED',
+          content: `DUA:v1:a1001.impact.${code}:${JSON.stringify({ state: 'KNOWN', impacted })}`,
+        })
+      );
+      return { type: 'ASSERTION' as const, id: assertion.id };
+    };
+    const yes = await report('sleep', true);
+    const no = await report('sleep', false);
+    const independent = await report('study_or_necessary_affairs', true);
+    const base = content(messageId);
+    const workingExplanation = {
+      ...base,
+      sceneFit: 'DIGITAL_USE',
+      primaryProblem: { text: '学习受到影响。', evidenceRefs: [independent] },
+      keyFactors: [{ text: '学习受到影响。', evidenceRefs: [independent] }],
+      evidenceRefs: [...base.evidenceRefs, independent],
+      dependencyRefs: [...base.dependencyRefs, { type: 'EVIDENCE' as const, evidence: independent }],
+    };
+    for (const reports of [[], [yes]]) {
+      const omitted = await presentProblemFormulation(pool, {
+        ...request, expectedCaseVersion: started.body.caseVersion, idempotencyKey: key('omitted-impact'),
+        content: {
+          ...workingExplanation,
+          evidenceRefs: [...workingExplanation.evidenceRefs, ...reports],
+          dependencyRefs: [...workingExplanation.dependencyRefs,
+            ...reports.map((evidence) => ({ type: 'EVIDENCE' as const, evidence }))],
+        },
+      });
+      expect(omitted.status).toBe(422);
+    }
+    const complete = await presentProblemFormulation(pool, {
+      ...request, expectedCaseVersion: started.body.caseVersion, idempotencyKey: key('full-impact'),
+      content: {
+        ...workingExplanation,
+        evidenceRefs: [...workingExplanation.evidenceRefs, yes, no],
+        dependencyRefs: [...workingExplanation.dependencyRefs,
+          ...[yes, no].map((evidence) => ({ type: 'EVIDENCE' as const, evidence }))],
+        conflicts: [{ topic: '睡眠报告需核对。', evidenceRefs: [yes, no] }],
+      },
+    });
+    expect(complete.status).toBe(200);
+    const correction = await correctProblemFormulation(pool, {
+      ...request, expectedCaseVersion: complete.body.caseVersion, formulationVersion: 1,
+      idempotencyKey: key('omit-impact-in-correction'), changes: workingExplanation,
+    });
+    expect(correction.status).toBe(422);
+  });
+
   it('preserves both sides of a structured duration conflict and requires independent support to confirm', async () => {
     const { owner, familyId, created, messageId } = await prepare('structured-conflict');
     const actor = { accountId: owner.accountId, personId: owner.personId };
@@ -219,6 +388,9 @@ describe('problem formulation lifecycle (Slice 8)', () => {
     });
     expect(member.statusCode).toBe(201);
     const childId = member.json().personId as string;
+    await withRlsTransaction(pool, { ...actor, familyId, purpose: 'FAMILY_MANAGEMENT' },
+      (tx) => insertDigitalUseAssessmentTarget(tx, created.id, familyId, childId, owner.personId)
+    );
     const reporter = await createMember(app, owner.token, familyId, key('second-structured-reporter'), {
       ageBand: 'MINOR_14_17',
       ageBandSource: 'OTHER_MEMBER_RELAY',
@@ -278,11 +450,28 @@ describe('problem formulation lifecycle (Slice 8)', () => {
     });
     expect(omitted.status).toBe(422);
 
+    const omitDuration = {
+      ...validContent,
+      evidenceRefs: [...baseContent.evidenceRefs, sleep],
+      conflicts: [],
+      dependencyRefs: [...baseContent.dependencyRefs, { type: 'EVIDENCE' as const, evidence: sleep }],
+    };
+    const noDurationRefs = await presentProblemFormulation(pool, {
+      ...request, idempotencyKey: key('omitted-duration-sides'), content: omitDuration,
+    });
+    expect(noDurationRefs.status).toBe(422);
+
     const presented = await presentProblemFormulation(pool, {
       ...request, idempotencyKey: key('present-structured-conflict'), content: validContent,
     });
     expect(presented.status).toBe(200);
     expect(presented.body.current?.conflicts[0]?.evidenceRefs).toEqual([short, long]);
+
+    const droppedDuration = await correctProblemFormulation(pool, {
+      ...request, expectedCaseVersion: presented.body.caseVersion,
+      formulationVersion: 1, idempotencyKey: key('dropped-duration-sides'), changes: omitDuration,
+    });
+    expect(droppedDuration.status).toBe(422);
 
     const confirmed = await confirmProblemFormulation(pool, {
       ...request, expectedCaseVersion: presented.body.caseVersion,

@@ -257,6 +257,50 @@ describe('T1216 Digital Use Problem Formulation handoff', () => {
     expect(result.content.keyFactors[0]?.evidenceRefs).toEqual([{ type: 'ASSERTION', id: study.id }]);
   });
 
+  it('keeps an independent factor when a different dimension cannot be supported', async () => {
+    const sleep = row('00000000-0000-7000-8000-000000000041', 'a1001.impact.sleep', {
+      state: 'KNOWN', impacted: true,
+    });
+    const privateSleep = row('00000000-0000-7000-8000-000000000042', 'a1001.impact.sleep', {
+      state: 'KNOWN', impacted: false,
+    });
+    const study = row('00000000-0000-7000-8000-000000000043', 'a1001.impact.study_or_necessary_affairs', {
+      state: 'KNOWN', impacted: true,
+    });
+    const duration = row('00000000-0000-7000-8000-000000000044', 'a1001.duration.total_auxiliary', {
+      state: 'KNOWN', minutesPerDay: 360,
+    });
+    const privateDuration = row('00000000-0000-7000-8000-000000000045', 'a1001.duration.total_auxiliary', {
+      state: 'KNOWN', minutesPerDay: 120,
+    });
+    const input = {
+      actor: { accountId: '00000000-0000-7000-8000-000000000001', personId: actorPersonId },
+      familyId: '00000000-0000-7000-8000-000000000003',
+      caseId,
+    };
+    listFormulationAccessibleEvidenceRefs.mockImplementation(async (_tx, _case, refs) =>
+      refs.filter(({ id }: { id: string }) => id !== privateSleep.id && id !== privateDuration.id)
+    );
+
+    listCurrentSceneEvidenceStatements.mockResolvedValueOnce([sleep, privateSleep, study, duration, privateDuration]);
+    const result = await buildDigitalUseProblemFormulationCandidate({} as never, input);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.content.keyFactors).toHaveLength(1);
+    expect(result.content.keyFactors[0]?.evidenceRefs).toEqual([{ type: 'ASSERTION', id: study.id }]);
+    expect(result.content.primaryProblem.text).not.toContain('睡眠');
+    expect(result.content.conflicts).toEqual([]);
+    expect(result.content.evidenceRefs).toEqual([
+      { type: 'ASSERTION', id: study.id }, { type: 'DIALOGUE_MESSAGE', id: carrierId },
+    ]);
+
+    listCurrentSceneEvidenceStatements.mockResolvedValueOnce([sleep, privateSleep]);
+    await expect(buildDigitalUseProblemFormulationCandidate({} as never, input)).resolves.toEqual({
+      ok: false,
+      reasonCode: 'PROBLEM_FORMULATION_EVIDENCE_UNRESOLVED',
+    });
+  });
+
   it('preserves both reported durations when independently reported sleep impact supports continuing', async () => {
     const shortReport = row('00000000-0000-7000-8000-000000000021', 'a1001.duration.total_auxiliary', {
       state: 'KNOWN', minutesPerDay: 90,

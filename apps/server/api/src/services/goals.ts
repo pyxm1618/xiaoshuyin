@@ -20,7 +20,6 @@ import {
   hashPayload,
   insertGoalAudit,
   insertGoalVersion,
-  isProblemFormulationAuthoritativeExecutionBasis,
   lockActiveGoal,
   lockCaseForProblemFormulation,
   lockCurrentProblemFormulation,
@@ -56,6 +55,7 @@ import {
 } from '../idempotency.js';
 import { toHttpError } from '../plugins/error-handler.js';
 import { readDigitalUseSolutionStageBasis } from './digital-use-case-lifecycle.js';
+import { isUsableProblemFormulationExecutionBasis } from './problem-formulations.js';
 
 export interface GoalServiceActor {
   accountId: string;
@@ -279,7 +279,7 @@ async function lockGoalBasis(
   const formulation = await lockCurrentProblemFormulation(tx, input.caseId);
   if (
     !formulation ||
-    !isProblemFormulationAuthoritativeExecutionBasis(formulation)
+    !await isUsableProblemFormulationExecutionBasis(tx, formulation)
   ) {
     throw httpError(
       'CASE_PHASE_CONFLICT',

@@ -10,7 +10,6 @@ import type pg from 'pg';
 import {
   getLatestSceneArtifact,
   getSceneNodeState,
-  isProblemFormulationAuthoritativeExecutionBasis,
   lockCurrentProblemFormulation,
   type SceneArtifactRow,
   type SceneCaseRow,
@@ -22,6 +21,7 @@ import {
   type DigitalUseNodeManifestEntry,
 } from '@xiaoshuyin/scenes/digital-use';
 import { toHttpError } from '../plugins/error-handler.js';
+import { isUsableProblemFormulationExecutionBasis } from './problem-formulations.js';
 
 const CASE_PHASE_ORDER = [
   'INTAKE',
@@ -110,16 +110,15 @@ export function assertDigitalUseCaseLifecycle(
  */
 export async function assertCurrentDigitalUseProblemFormulation(
   tx: pg.PoolClient,
-  caseId: string
-) {
+  caseId: string,
+  scope: 'FAMILY_MANAGEMENT' | 'AUTHORIZED_CONTRACT_CONFIRMATION' = 'FAMILY_MANAGEMENT'
+): Promise<void> {
   const formulation = await lockCurrentProblemFormulation(tx, caseId);
-  if (
-    !formulation ||
-    !isProblemFormulationAuthoritativeExecutionBasis(formulation)
-  ) {
+  // An authorized child confirms the shared contract and consumes only the
+  // validity of the manager's formulation basis.
+  if (!formulation || !await isUsableProblemFormulationExecutionBasis(tx, formulation, scope)) {
     lifecycleError('PROBLEM_FORMULATION_REQUIRED');
   }
-  return formulation;
 }
 
 function referencesArtifact(refs: readonly StoredSceneRef[], id: string): boolean {
