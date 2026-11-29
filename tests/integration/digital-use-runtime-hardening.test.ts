@@ -2240,13 +2240,16 @@ describe('T1218 Digital Use runtime hardening', () => {
   it('binds A4002 example publication to exact loaded content and a current real reviewer assignment', async () => {
     const reviewer = await loginWithLabel(app, 's14-static-content-reviewer');
     const assignment = await admin.query<{ id: string }>(
-      `INSERT INTO staff_assignments (account_id,person_id,capability,scope_type,granted_by_account_id)
-       VALUES ($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1) RETURNING id`,
+      `INSERT INTO staff_assignments (
+         account_id,person_id,capability,scope_type,granted_by_account_id,granted_at,valid_from
+       ) VALUES ($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1,'2024-12-01','2024-12-01') RETURNING id`,
       [reviewer.accountId, reviewer.personId]
     );
     let substitute = (proof: Record<string, unknown>) => proof;
+    let beforeProof: (() => Promise<void>) | undefined;
     const provider: PhoneUseStaticProfessionalContentAuthority = {
       async resolveCurrentPublication(binding) {
+        await beforeProof?.();
         return substitute({
           ...binding,
           packageId: 'fixture-approved-phone-use-examples',
@@ -2278,6 +2281,20 @@ describe('T1218 Digital Use runtime hardening', () => {
         url: `/api/v1/cases/${f.caseId}/digital-use/contract/examples`,
         headers: auth(f.manager.token),
       });
+      const unscoped = await readExamples();
+      expect(unscoped.statusCode, unscoped.body).toBe(409);
+      expect(unscoped.json().code).toBe('PHONE_USE_CONTRACT_CONTENT_STALE');
+
+      const qualified = (proof: Record<string, unknown>) => ({
+        ...proof,
+        reviewer: {
+          ...proof.reviewer as object,
+          qualificationScope: { asset: 'EXAMPLES', scenePackageVersion: 'v1' },
+          qualificationValidFrom: '2024-11-01T00:00:00.000Z',
+          qualificationValidTo: null,
+        },
+      });
+      substitute = qualified;
       const approved = await readExamples();
       expect(approved.statusCode, approved.body).toBe(200);
       expect(approved.json().examples).toHaveLength(4);
@@ -2287,12 +2304,41 @@ describe('T1218 Digital Use runtime hardening', () => {
         { contentVersion: 'another-content-version' },
         { contentHash: '0'.repeat(64) },
         { effectiveTo: '2025-02-01T00:00:00.000Z' },
+        { reviewedAt: '2024-11-29T00:00:00.000Z' },
       ]) {
-        substitute = (proof) => ({ ...proof, ...wrongBinding });
+        substitute = (proof) => ({ ...qualified(proof), ...wrongBinding });
         expect((await readExamples()).json().code).toBe('PHONE_USE_CONTRACT_CONTENT_STALE');
       }
 
-      substitute = (proof) => proof;
+      for (const wrongQualification of [
+        { qualificationScope: undefined },
+        { qualificationScope: { asset: 'FAQ', scenePackageVersion: 'v1' } },
+        { qualificationScope: { asset: 'EXAMPLES', scenePackageVersion: 'historical' } },
+        { qualificationValidFrom: '2025-01-01T00:00:01.000Z' },
+        { qualificationValidTo: '2025-02-01T00:00:00.000Z' },
+      ]) {
+        substitute = (proof) => {
+          const valid = qualified(proof);
+          return { ...valid, reviewer: { ...valid.reviewer, ...wrongQualification } };
+        };
+        expect((await readExamples()).json().code).toBe('PHONE_USE_CONTRACT_CONTENT_STALE');
+      }
+
+      substitute = qualified;
+      const held = await fixture('s14-examples-safety-during-approval', contentApp);
+      await forceSceneNode(held, 'A4002');
+      beforeProof = async () => {
+        await admin.query("UPDATE cases SET status = 'SAFETY_HOLD' WHERE id = $1", [held.caseId]);
+      };
+      const deniedAfterHold = await contentApp.inject({
+        method: 'GET',
+        url: `/api/v1/cases/${held.caseId}/digital-use/contract/examples`,
+        headers: auth(held.manager.token),
+      });
+      expect(deniedAfterHold.statusCode).toBe(409);
+      expect(deniedAfterHold.json().code).toBe('SAFETY_HOLD_BLOCKED');
+
+      beforeProof = undefined;
       await admin.query(
         'UPDATE staff_assignments SET revoked_at=clock_timestamp(),revoked_by_account_id=$2 WHERE id=$1',
         [assignment.rows[0]!.id, reviewer.accountId]
@@ -2804,7 +2850,7 @@ describe('T1218 Digital Use runtime hardening', () => {
     }
   });
 
-  it('A4003 idempotency cannot replay a stale turn after Model / Prompt authority rotation', async () => {
+  it('A4003 idempotency only releases a saved turn under current Compliance and Model / Prompt authority', async () => {
     let currentModelRef='test-model:idempotency-v1';
     let currentPromptVersionRef='test-prompt:idempotency-v1';
     const authorityApp=await buildApp({
@@ -2877,6 +2923,68 @@ describe('T1218 Digital Use runtime hardening', () => {
         modelRef:'test-model:idempotency-v1',
         promptVersionRef:'test-prompt:idempotency-v1',
       });
+
+      const { rows: [currentPolicy] } = await admin.query<{ id: string; effective_from: string }>(
+        `SELECT id, effective_from::text FROM compliance_feature_policies
+          WHERE feature_code = 'DIGITAL_USE_ROLEPLAY_A4003'
+            AND feature_contract_revision = 'v1' AND policy_version = 1`
+      );
+      if (!currentPolicy) throw new Error('A4003 replay fixture policy was not published');
+      const { id: policyId, effective_from: effectiveFrom } = currentPolicy;
+      const policy = await admin.connect();
+      async function setReplayPolicy(
+        applicability: 'REQUIRED' | 'UNKNOWN' | 'NOT_APPLICABLE',
+        startsAt: string,
+      ) {
+        await policy.query('BEGIN');
+        try {
+          await policy.query("SET LOCAL session_replication_role = 'replica'");
+          await policy.query(
+            `UPDATE compliance_feature_policies
+                SET anthropomorphic_applicability = $1,
+                    ai_disclosure_rule = $2, usage_reminder_rule = $2,
+                    effective_from = $3
+              WHERE id = $4`,
+            [applicability, applicability === 'REQUIRED' ? 'REQUIRED' : 'BASELINE',
+              startsAt, policyId]
+          );
+          await policy.query('COMMIT');
+        } catch (error) {
+          await policy.query('ROLLBACK');
+          throw error;
+        }
+      }
+      try {
+        await setReplayPolicy('REQUIRED', effectiveFrom);
+        const required = await turnRequest();
+        expect(required.statusCode).toBe(409);
+        expect(required.json()).toMatchObject({
+          code: 'COMPLIANCE_BLOCKED', message: 'COMPLIANCE_CAPABILITY_UNAVAILABLE',
+        });
+
+        await setReplayPolicy('UNKNOWN', effectiveFrom);
+        const unknown = await turnRequest();
+        expect(unknown.statusCode).toBe(409);
+        expect(unknown.json()).toMatchObject({
+          code: 'COMPLIANCE_BLOCKED', message: 'COMPLIANCE_APPLICABILITY_UNKNOWN',
+        });
+
+        await setReplayPolicy('NOT_APPLICABLE', new Date(Date.now() + 86_400_000).toISOString());
+        const missing = await turnRequest();
+        expect(missing.statusCode).toBe(409);
+        expect(missing.json()).toMatchObject({
+          code: 'COMPLIANCE_BLOCKED', message: 'COMPLIANCE_POLICY_MISSING',
+        });
+      } finally {
+        try {
+          await setReplayPolicy('NOT_APPLICABLE', effectiveFrom);
+        } finally {
+          policy.release();
+        }
+      }
+      const recoveredReplay = await turnRequest();
+      expect(recoveredReplay.statusCode).toBe(201);
+      expect(recoveredReplay.json()).toEqual(v1.json());
 
       currentModelRef='test-model:idempotency-v2';
       currentPromptVersionRef='test-prompt:idempotency-v2';

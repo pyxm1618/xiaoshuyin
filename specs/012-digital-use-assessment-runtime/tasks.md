@@ -659,3 +659,8 @@ Production Code Mutation: 0
 Audit 1: FINAL PASS — PRESERVED
 Final Development-Start Gate: PASS
 Implement Gate: OPEN — READY FOR SLICE 12 DEVELOPMENT
+
+## Phone Use Contract release follow-up
+
+- [ ] T1221 Bind professional examples and FAQ release to current exact qualification, Staff assignment and Case authority. [REQ:V1-D42] [VERIFY:PostgreSQL-backed examples route rejects unscoped proof, mismatched scope, invalid review timing, revoked reviewer and Safety Hold that committed during approval resolution]
+- [ ] T1222 Apply the current Compliance decision to settled A4003 replay before returning the saved response. [REQ:V1-C43] [VERIFY:PostgreSQL-backed A4003 turn replay blocks required reminders, unknown applicability and missing policy while preserving its one stored execution]

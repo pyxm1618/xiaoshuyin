@@ -1311,3 +1311,11 @@ The Spec is authority-consistent for Slice 12. The remaining blocker is an upstr
 The original Plan AI 1 Selection / Specify / Clarify work is not reopened. This reconciliation stops before production implementation.
 
 Permitted next action is Slice 12 production development beginning from the frozen task sequence after T1201. This closeout does not itself implement production runtime, migrations, tests, A3000+ runtime, or downstream Slice capabilities.
+
+## Phone Use Contract release follow-up
+
+V1-D42 and V1 Technical Design §12.6 and §40 require current exact Professional Content approval for professional examples and FAQ guidance. A4002 examples and A4011 FAQ require proof bound to the specific asset, Scene and content version, source blob and content hash. The independently attested qualification must cover the asset and Scene package and be valid at review and release. The reviewer must have held the exact Staff assignment at review and must retain it at release. The asset remains unavailable when this proof cannot be established.
+
+The server must recheck the current Case gates before returning the examples or FAQ after resolving external approval. FAQ also requires the same active Contract version as the first authorized read. A4002's product-frozen template remains governed by its existing route and content rules.
+
+V1-C43 and V1 Technical Design §18.3 and §27B.3 require current Compliance evaluation before A4003 simulation responses are released, including settled command responses. Missing or unresolved applicability blocks release. The server retains the settled result without running the command again. When a policy requires a usage reminder, the feature remains blocked until reminder enforcement exists.

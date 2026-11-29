@@ -841,3 +841,9 @@ Production code mutation: 0.
 Scope Drift: 0.
 Final Development-Start Gate: PASS.
 Implement Gate: OPEN — READY FOR SLICE 12 DEVELOPMENT.
+
+## Phone Use Contract release follow-up
+
+Keep the existing route, authorization and RLS contracts. Validate the static publication via the external proof provider and exact Staff assignment read. Reuse the existing Case gate immediately before returning examples or FAQ and compare the current active Contract to the one used to resolve FAQ approval. Use the existing Compliance evaluator in the settled A4003 replay path before releasing its response. No database or public API contract changes are required for these checks.
+
+Use the PostgreSQL-backed route suite to demonstrate rejected unscoped proof, qualification timing and scope, Staff revocation, concurrent Safety Hold, and supported and blocked replay under the live Compliance decision. Verify the unchanged public contract and the implementation ownership gate.

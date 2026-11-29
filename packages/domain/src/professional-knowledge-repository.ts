@@ -83,6 +83,21 @@ export async function resolveProfessionalReviewStaffAuthority(
   }
 }
 
+export async function hasCurrentProfessionalReviewAssignmentAtReview(
+  tx: Tx,
+  input: { assignmentId: string; accountId: string; personId: string; reviewedAt: string }
+): Promise<boolean> {
+  const { rows } = await tx.query<{ valid: boolean }>(
+    `SELECT app.validate_professional_review_assignment($1, $2, $3) AS valid
+       FROM staff_assignments
+      WHERE id = $1
+        AND granted_at <= $4
+        AND valid_from <= $4`,
+    [input.assignmentId, input.accountId, input.personId, input.reviewedAt]
+  );
+  return rows[0]?.valid === true;
+}
+
 async function insertSources(
   tx: Tx,
   versionId: string,

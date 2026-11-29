@@ -48,6 +48,13 @@
       "implementationPaths": [
         "apps/server/api/src/services/intervention-eligibility.ts"
       ]
+    },
+    {
+      "feature": "017-professional-knowledge-foundation",
+      "specPath": "specs/017-professional-knowledge-foundation",
+      "implementationPaths": [
+        "packages/domain/src/professional-knowledge-repository.ts"
+      ]
     }
   ]
 }

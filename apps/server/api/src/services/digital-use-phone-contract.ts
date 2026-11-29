@@ -21,6 +21,7 @@ import {
   getPhoneUseContractVersion,
   getSceneNodeState,
   getScenePackageBinding,
+  hasCurrentProfessionalReviewAssignmentAtReview,
   hashPayload,
   insertDigitalUseNodeCompletedAudit,
   insertDigitalUseNodeCompletedEvent,
@@ -122,6 +123,12 @@ const PublicationProof = z.strictObject({
     assignmentId: z.string().uuid(),
     qualificationRef: z.string().trim().min(1),
     qualificationStatus: z.literal('VALID'),
+    qualificationScope: z.strictObject({
+      asset: z.enum(['EXAMPLES', 'FAQ']),
+      scenePackageVersion: z.string().min(1),
+    }),
+    qualificationValidFrom: z.iso.datetime({ offset: true }),
+    qualificationValidTo: z.iso.datetime({ offset: true }).nullable(),
   }),
   reviewStatus: z.literal('APPROVED'),
   publicationStatus: z.literal('PUBLISHED'),
@@ -157,15 +164,24 @@ async function requireStaticProfessionalContentAuthority(
   if (!proof.success) staticProfessionalContentUnavailable();
 
   const { data } = proof;
+  const { reviewer } = data;
   const now = Date.now();
   const reviewedAt = Date.parse(data.reviewedAt);
   const publishedAt = Date.parse(data.publishedAt);
+  const qualificationStart = Date.parse(reviewer.qualificationValidFrom);
+  const qualificationEnd = reviewer.qualificationValidTo === null
+    ? null
+    : Date.parse(reviewer.qualificationValidTo);
   if (
     data.asset !== binding.asset ||
     data.scenePackageVersion !== binding.scenePackageVersion ||
     data.contentVersion !== binding.contentVersion ||
     data.sourceBlob !== binding.sourceBlob ||
     data.contentHash !== binding.contentHash ||
+    reviewer.qualificationScope.asset !== binding.asset ||
+    reviewer.qualificationScope.scenePackageVersion !== binding.scenePackageVersion ||
+    qualificationStart > reviewedAt ||
+    (qualificationEnd !== null && qualificationEnd <= now) ||
     reviewedAt > publishedAt ||
     publishedAt > now ||
     Date.parse(data.effectiveFrom) > now ||
@@ -174,16 +190,12 @@ async function requireStaticProfessionalContentAuthority(
     staticProfessionalContentUnavailable();
   }
 
-  const { accountId, personId, assignmentId } = data.reviewer;
+  const { accountId, personId, assignmentId } = reviewer;
   const currentReviewer = await withIdentityTransaction(pool, {
     accountId, purpose: 'SELF_IDENTITY',
-  }, async (tx) => {
-    const { rows } = await tx.query<{ valid: boolean }>(
-      'SELECT app.validate_professional_review_assignment($1,$2,$3) AS valid',
-      [assignmentId, accountId, personId]
-    );
-    return rows[0]?.valid === true;
-  });
+  }, (tx) => hasCurrentProfessionalReviewAssignmentAtReview(tx, {
+    assignmentId, accountId, personId, reviewedAt: data.reviewedAt,
+  }));
   if (!currentReviewer) staticProfessionalContentUnavailable();
 }
 function toStoredRefs(refs:readonly unknown[]):readonly StoredSceneRef[]{
@@ -959,6 +971,8 @@ export async function getPhoneUseContractExamples(
     sourceBlob: content.meta.sourceBlob,
     contentHash: hashPayload(content.examples),
   });
+  // Approval resolution is external. Recheck the Case before releasing content.
+  await readProfessionalAssetGate(pool, { ...input, nodeCode: 'A4002' });
   return { meta: content.meta, examples: content.examples };
 }
 
@@ -977,9 +991,13 @@ export async function getPhoneUseContractFaq(
     sourceBlob: content.meta.sourceBlob,
     contentHash: hashPayload(content.faq),
   });
+  const current = await readProfessionalAssetGate(pool, { ...input, nodeCode: 'A4011' });
+  if (current?.id !== active.id || current.source_template_version !== active.source_template_version) {
+    throw contractError('PHONE_USE_CONTRACT_STALE_REVISION');
+  }
   return {
     meta: content.meta,
-    contract: { id: active.id, version: active.version, status: 'ACTIVE' as const },
+    contract: { id: current.id, version: current.version, status: 'ACTIVE' as const },
     ...content.faq,
   };
 }
