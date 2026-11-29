@@ -16547,10 +16547,6 @@
                         "disclosure": {
                           "type": "object",
                           "properties": {
-                            "purpose": {
-                              "type": "string",
-                              "const": "DIGITAL_USE_SUPPLEMENTAL_ASSESSMENT"
-                            },
                             "reference": {
                               "type": "string",
                               "minLength": 1
@@ -16565,7 +16561,6 @@
                             }
                           },
                           "required": [
-                            "purpose",
                             "reference",
                             "version",
                             "hash"

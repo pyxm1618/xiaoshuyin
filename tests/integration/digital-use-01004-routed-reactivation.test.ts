@@ -131,13 +131,13 @@ describe('Finding #7: authorized routed reactivation of 01004', () => {
       availability: 'AVAILABLE',
       authorityKind: 'PRODUCT_FROZEN',
       disclosure: {
-        purpose: 'DIGITAL_USE_SUPPLEMENTAL_ASSESSMENT',
         reference: 'digital-use-01004-supplemental-assessment-disclosure',
         version: 'v1',
         hash: '45a4edce1d9b160265ac425facacd1ddbc0a33c7f2b35d76c5257d98301371d7',
       },
     });
     expect(disclosure.body.split('\n\n')).toHaveLength(5);
+    expect(disclosure.body).toContain('补充测评结果仅用于提供辅助信息和产品内反馈');
     expect(createHash('sha256').update(disclosure.body).digest('hex')).toBe(disclosure.disclosure.hash);
     expect(await admin.query(
       `SELECT id FROM consent_records WHERE case_id=$1 AND purpose='DIGITAL_USE_SUPPLEMENTAL_ASSESSMENT'`,

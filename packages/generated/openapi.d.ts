@@ -7267,8 +7267,6 @@ export interface operations {
                                 reason: string;
                             }[];
                             disclosure?: {
-                                /** @constant */
-                                purpose: "DIGITAL_USE_SUPPLEMENTAL_ASSESSMENT";
                                 reference: string;
                                 version: string;
                                 hash: string;

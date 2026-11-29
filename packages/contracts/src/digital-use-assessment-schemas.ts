@@ -171,7 +171,6 @@ export const DigitalUseNodeContentResponse = z.strictObject({
   question: DigitalUseContentQuestion.nullable(),
   missing: z.array(DigitalUseMissingContentItem),
   disclosure: z.strictObject({
-    purpose: z.literal('DIGITAL_USE_SUPPLEMENTAL_ASSESSMENT'),
     reference: z.string().min(1),
     version: z.string().min(1),
     hash: z.string().regex(/^[0-9a-f]{64}$/),

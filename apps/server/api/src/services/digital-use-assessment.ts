@@ -909,7 +909,7 @@ async function buildDigitalUseNodeContent(
   caseRow: SceneCaseRow
 ): Promise<DigitalUseNodeContentResponseType> {
   if (node.node_code === '01004') {
-    const { body, ...disclosure } = CURRENT_SUPPLEMENTAL_ASSESSMENT_DISCLOSURE;
+    const { body, reference, version, hash } = CURRENT_SUPPLEMENTAL_ASSESSMENT_DISCLOSURE;
     return {
       nodeCode: node.node_code,
       availability: 'AVAILABLE',
@@ -918,12 +918,12 @@ async function buildDigitalUseNodeContent(
       provenance: {
         ...DIGITAL_USE_PRODUCT_AUTHORITY,
         sectionHeading: '### 01004 Supplemental Assessment Disclosure V1（产品冻结 Authority）',
-        contentVersion: disclosure.version,
+        contentVersion: version,
       },
       body,
       question: null,
       missing: [],
-      disclosure,
+      disclosure: { reference, version, hash },
     };
   }
   const definition = resolveDigitalUseNodeContent(node.node_code);
@@ -939,18 +939,21 @@ async function buildDigitalUseNodeContent(
     }
     const guidance = preparationGuidance(node);
     if (guidance !== null) body = [body, guidance].filter(Boolean).join('\n\n');
-    if (
-      node.node_code === 'A4010' &&
-      (node.status === 'AVAILABLE' || node.status === 'IN_PROGRESS') &&
-      caseRow.status === 'OPEN' && caseRow.is_primary
-    ) {
-      const destination = [...envelope.activeNodes, ...envelope.reachableNodes].find((entry) => {
-        const manifest: DigitalUseNodeManifestEntry = resolveDigitalUseRuntimeNode(entry.nodeCode);
-        return manifest.stream === 'FAMILY_ALLIANCE';
-      });
-      if (destination) {
-        navigation = { nodeCode: destination.nodeCode, label: '继续家庭使用手机联盟' };
-      }
+  }
+  const registryNode: DigitalUseNodeManifestEntry = resolveDigitalUseRuntimeNode(node.node_code);
+  const beforeSigning = registryNode.stream === 'PHONE_USE_CONTRACT' &&
+    node.node_code !== 'A4011' && node.node_code !== 'A4012';
+  if (beforeSigning && (node.status === 'AVAILABLE' || node.status === 'IN_PROGRESS') &&
+      caseRow.status === 'OPEN' && caseRow.is_primary) {
+    const destination = [...envelope.activeNodes, ...envelope.reachableNodes].find((entry) => {
+      const candidate: DigitalUseNodeManifestEntry = resolveDigitalUseRuntimeNode(entry.nodeCode);
+      return candidate.stream === 'FAMILY_ALLIANCE';
+    });
+    if (destination) {
+      navigation = {
+        nodeCode: destination.nodeCode,
+        label: node.node_code === 'A4010' ? '继续家庭使用手机联盟' : '暂不签约，继续家庭使用手机联盟',
+      };
     }
   }
   return {

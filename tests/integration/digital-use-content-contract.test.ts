@@ -679,6 +679,31 @@ describe('R07 Digital Use node content & mandatory target delivery', () => {
     expect((await getScene(f)).nodes).toEqual(before.nodes);
   });
 
+  it('lets a parent who reports a signing refusal continue from the first contract screen', async () => {
+    const f = await fixture('parent-before-contract', { seedNodes: ['A4001', 'A3000'] });
+    await setReadFixtureNode(f, 'A4001', 'AVAILABLE', ['PHONE_USE_CONTRACT_PARALLEL_STREAM_AVAILABLE']);
+    await setReadFixtureNode(f, 'A3000', 'AVAILABLE', ['FAMILY_ALLIANCE_PARALLEL_STREAM_AVAILABLE']);
+
+    const note = await app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${f.caseId}/messages`,
+      headers: commandHeaders(f.manager.token, 'r07-parent-reports-refusal'),
+      payload: { content: '孩子跟我说暂时不想签手机合约。我想先从家里共同能做的事开始。' },
+    });
+    expect(note.statusCode, note.body).toBe(201);
+    const { navigation } = await contentOf(f, 'A4001');
+    expect(navigation?.nodeCode).toBe('A3000');
+    expect(navigation.label).toContain('家庭使用手机联盟');
+    await completeA3000(f);
+    const stored = await admin.query(
+      `SELECT source_person_id,
+              (SELECT count(*)::int FROM digital_use_contract_versions WHERE case_id=$1) AS contracts
+       FROM dialogue_messages WHERE case_id=$1 AND id=$2`,
+      [f.caseId, note.json().id]
+    );
+    expect(stored.rows).toEqual([{ source_person_id: f.manager.personId, contracts: 0 }]);
+  });
+
   it('R07-AUTH-01 denies the enriched node read to a non-member', async () => {
     const f = await fixture('content-auth');
     const outsider = await loginWithLabel(app, 'r07-outsider');
