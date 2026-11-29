@@ -387,10 +387,18 @@ components:
     ReviewNextAction:
       type: string
       enum: [CONTINUE, ADJUST_PLAN, REASSESS, WAIT, PAUSE, MAINTENANCE, OUT_OF_SCOPE, REFERRAL, SAFETY_HOLD]
+    ReviewCompletionBasis:
+      description: Persisted rationale and sources of this exact Review version after authorized completion.
+      type: object
+      additionalProperties: false
+      required: [rationale, sourceRefs]
+      properties:
+        rationale: { $ref: '#/components/schemas/Text' }
+        sourceRefs: { $ref: '#/components/schemas/RefList' }
     ReviewView:
       type: object
       additionalProperties: false
-      required: [id, version, caseId, caseVersion, planVersionId, review_scope, goal, checkinRefs, executionState, benefits, adverseObservations, protectiveConditionObservations, uncertainty, nextAction, reviewerSource]
+      required: [id, version, caseId, caseVersion, planVersionId, review_scope, goal, checkinRefs, executionState, benefits, adverseObservations, protectiveConditionObservations, uncertainty, nextAction, completionBasis, reviewerSource]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         version: { $ref: '#/components/schemas/PositiveVersion' }
@@ -406,6 +414,9 @@ components:
         protectiveConditionObservations: { $ref: '#/components/schemas/RefList' }
         uncertainty: { $ref: '#/components/schemas/TextList' }
         nextAction: { anyOf: [{ $ref: '#/components/schemas/ReviewNextAction' }, { type: 'null' }] }
+        completionBasis:
+          description: Null before completion or when current read authority cannot disclose the completion basis.
+          anyOf: [{ $ref: '#/components/schemas/ReviewCompletionBasis' }, { type: 'null' }]
         reviewerSource: { $ref: '#/components/schemas/Id' }
     ReviewCollection:
       type: object
