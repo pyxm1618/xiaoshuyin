@@ -109,7 +109,7 @@ Tests: `tests/domain/wechat-provider.test.ts`, `tests/domain/notices.test.ts`, `
 | FR-001/002 | `bunx vitest run tests/domain/wechat-provider.test.ts tests/integration/runtime-env.test.ts tests/integration/production-readiness-e-startup.test.ts tests/integration/auth.test.ts tests/integration/identity-binding-bootstrap-route.test.ts tests/integration/identity-binding-error-envelope.test.ts` | Adapter failures redacted; session/binding invariants preserved |
 | FR-003/004/005 | `bunx vitest run tests/domain/notices.test.ts tests/integration/fe002-entry-and-recovery.test.ts` | Exact text/hash; anonymous public reads; unavailable remains unavailable |
 | FR-006/007/008 | Same FE002 integration plus existing consent-read/current-family/consent lifecycle tests on local app-role PostgreSQL | Current guardian-only bounded recovery; no writes/leaks/false empty |
-| Contracts | `bun run openapi:generate && bun run openapi:check` | Frozen/generated equivalence; generated changes committed |
+| Contracts | `bun run openapi:generate && bun run openapi:check`; `bunx vitest run tests/integration/openapi.test.ts` | Frozen/generated equivalence; generated changes committed; exact schema/operation/endpoint inventories include only the approved FE002 additions |
 | All | `bun run typecheck`, `bun run guard:static`, `.specify/scripts/validate-governance.mjs`, change-governance, required six CI checks | Actual outputs inspected |
 | FR-009 | Fresh wx.login + real existing mini-program and device report | NOT VERIFIED until actually executed |
 

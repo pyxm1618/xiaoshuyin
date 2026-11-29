@@ -62,6 +62,12 @@ Preserved v1 hashes:
 - `git diff --check`: exit 0.
 - Final implementation-head governance, full required GitHub CI and independent Audit2: pending until the reviewable candidate exists. Their eventual results belong to the exact remote head, not this precommit local claim.
 
+### CI-discovered contract inventory correction
+
+Initial implementation head `2ab8555413146b4cc3989bd37ae0fc30fde1e81b` received independent code Audit2 PASS with 131 fresh regression tests, but [its CI run](https://github.com/pyxm1618/xiaoshuyin/actions/runs/46227443628) correctly blocked merge. The canonical full suite reported **411 files passed / 1 failed / 3 skipped; 3510 tests passed / 3 failed / 18 skipped**. All three actual failures were `tests/integration/openapi.test.ts`: its finite schema, operation and endpoint inventories had not yet included the two new frozen response models and one new GET. The frozen/generated semantic checker itself passed. No production failure was inferred away, and the failed run is not a completion result.
+
+The same three failures were reproduced locally before correction (`bunx vitest run tests/integration/openapi.test.ts`: 3 failed / 4 passed). The correction adds only `ConsentAdministrationRecovery`, `ServiceEntryResponse` and `GET /api/v1/service-entry` / its exact path to the respective existing inventories; strict equality and unplanned-endpoint rejection remain unchanged. Local rerun: **1 file / 7 tests passed**, exit 0. Production code, generated artifacts, Authority and governance checkers are unchanged by this correction. Plan/T005 now explicitly require the inventory integration test. The amended remote Head must obtain a bounded independent recheck and fresh required CI before merge.
+
 ## T006 — handoff and external boundaries
 
 The complete contract handoff is `specs/fe002-upstream-integration-readiness/evidence.md`. It distinguishes G01 server implementation from live verification, G02 unavailable facts from opening/entry authorization, G03 exact historical delivery from new legal content, and G04 consent administration from a complete child roster/profile read. No frontend repository files or Authority documents were changed.

@@ -15,7 +15,7 @@
 
 ## Phase C — Convergence
 
-- [ ] T005 [REQ:Technical §28.1/§28.11,V1-X02] Converge frozen YAML, Zod, generator and generated artifacts; run required regression and independent exact-head implementation review. [VERIFY:bun run openapi:check; bun run typecheck; bun run guard:static; required six GitHub CI checks; independent exact-head audit; tests/evidence/fe002-verification.md]
+- [ ] T005 [REQ:Technical §28.1/§28.11,V1-X02] Converge frozen YAML, Zod, generator and generated artifacts; run required regression and independent exact-head implementation review. [VERIFY:bunx vitest run tests/integration/openapi.test.ts; bun run openapi:check; bun run typecheck; bun run guard:static; required six GitHub CI checks; independent exact-head audit; tests/evidence/fe002-verification.md]
 - [ ] T006 [REQ:U01,U02,U03,V1-X02,Technical §40] Produce evidence and frontend handoff distinguishing implementation, external authority and real-platform readiness. [VERIFY:Review evidence.md against actual command outputs, PR heads and unresolved dependency list; no unsupported completion claim; tests/evidence/fe002-verification.md]
 
 ## External / blocked acceptance
