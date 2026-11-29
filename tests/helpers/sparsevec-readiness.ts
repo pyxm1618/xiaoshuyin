@@ -1196,6 +1196,13 @@ const FORBIDDEN_PRIVACY_KEYS = new Set([
   'embedding',
 ]);
 const FORBIDDEN_STATUS_TOKENS = new Set(['READY', 'SELECTED', 'WINNER', 'PRODUCTION']);
+const EVIDENCE_FLAG_KEYS = [
+  'MAPPING_CONTRACT_VERIFIED',
+  'SPARSE_PAYLOAD_VERIFIED',
+  'PGVECTOR_SPARSEVEC_VERIFIED',
+  'FUSION_PROTOTYPE_VERIFIED',
+] as const satisfies readonly (keyof EvidenceFlags)[];
+const VERIFICATION_FLAGS = new Set<unknown>(['VERIFIED', 'FAIL', 'BLOCKED', 'UNKNOWN', 'NOT_EVALUATED']);
 
 function collectAllKeys(obj: unknown, out: Set<string>): void {
   if (!obj || typeof obj !== 'object') return;
@@ -1274,22 +1281,49 @@ export function validateSanitizedEvidence(
     }
   }
 
-  // Privacy scan against manifest excerpts (20 code-point windows)
+  // Scan every 20-code-point window and each full query in their JSON encoding.
   const serialized = JSON.stringify(ev);
   for (const doc of manifest.documents) {
     const cps = Array.from(doc.excerpt);
-    for (let i = 0; i <= cps.length - 20; i += 10) {
-      const sub = cps.slice(i, i + 20).join('');
-      if (serialized.includes(sub)) {
+    for (let i = 0; i <= cps.length - 20; i++) {
+      const fragment = JSON.stringify(cps.slice(i, i + 20).join('')).slice(1, -1);
+      if (serialized.includes(fragment)) {
         errors.push(`Evidence leaks 20-code-point excerpt substring from ${doc.doc_id}`);
         break;
       }
     }
   }
+  for (const query of manifest.queries) {
+    const queryText = JSON.stringify(query.query_text).slice(1, -1);
+    if (serialized.includes(queryText)) {
+      errors.push(`Evidence leaks raw query text from ${query.query_id}`);
+    }
+  }
 
   // Validate the single selected evidence delivery mode (Plan §14)
-  const flags = ev.flags as EvidenceFlags | undefined;
+  const rawFlags = ev.flags;
+  let flags: EvidenceFlags | undefined;
+  if (
+    isPlainObject(rawFlags) &&
+    Object.keys(rawFlags).length === EVIDENCE_FLAG_KEYS.length &&
+    EVIDENCE_FLAG_KEYS.every((key) => VERIFICATION_FLAGS.has(rawFlags[key]))
+  ) {
+    flags = rawFlags as EvidenceFlags;
+  } else {
+    errors.push('flags must contain exactly the four lower verification flags with valid states');
+  }
   const isPositiveSparse = flags?.SPARSE_PAYLOAD_VERIFIED === 'VERIFIED';
+  if (flags?.PGVECTOR_SPARSEVEC_VERIFIED === 'VERIFIED' && !isPositiveSparse) {
+    errors.push('Linked pgvector verification requires verified Provider payload evidence');
+  }
+  if (
+    flags?.FUSION_PROTOTYPE_VERIFIED === 'VERIFIED' &&
+    (!isPositiveSparse ||
+      flags.MAPPING_CONTRACT_VERIFIED !== 'VERIFIED' ||
+      flags.PGVECTOR_SPARSEVEC_VERIFIED !== 'VERIFIED')
+  ) {
+    errors.push('Fusion verification requires verified mapping, Provider payload and linked pgvector evidence');
+  }
   const evidenceMode = ev.evidence_mode;
   const modeBKeys = [
     'normalized_payload_evidence_ref',
@@ -1377,10 +1411,8 @@ export function validateSanitizedEvidence(
       cleanup_status: ev.cleanup_status,
       gateAndLineageValid: true,
     });
-    if (flags.SPARSE_PAYLOAD_VERIFIED === 'VERIFIED' && errors.length === 0) {
-      if (ev.SPARSEVEC_SPIKE_PASS_STAGE_A !== derived.SPARSEVEC_SPIKE_PASS_STAGE_A) {
-        errors.push('SPARSEVEC_SPIKE_PASS_STAGE_A does not match state machine');
-      }
+    if (ev.SPARSEVEC_SPIKE_PASS_STAGE_A !== derived.SPARSEVEC_SPIKE_PASS_STAGE_A) {
+      errors.push('SPARSEVEC_SPIKE_PASS_STAGE_A does not match state machine');
     }
     if (
       ev.candidate_a_readiness_state !== derived.candidate_a_readiness_state ||

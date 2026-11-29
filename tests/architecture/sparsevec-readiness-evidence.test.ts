@@ -494,6 +494,38 @@ function makeValidEvidenceSkeleton(overrides: Record<string, unknown> = {}) {
 }
 
 describe('Slice 21 T010 — Evidence State Machine, Schema, Vocabulary, and Privacy', () => {
+  it('rejects an aggregate PASS boolean on an otherwise blocked artifact', () => {
+    const evidence = makeValidEvidenceSkeleton({ SPARSEVEC_SPIKE_PASS_STAGE_A: true });
+    expect(validateSanitizedEvidence(evidence, manifestRaw).ok).toBe(false);
+  });
+
+  it('rejects missing or unknown lower flags even if aggregate states are blocked', () => {
+    const evidence = makeValidEvidenceSkeleton();
+    const { MAPPING_CONTRACT_VERIFIED: _, ...incompleteFlags } = evidence.flags;
+    for (const flags of [
+      incompleteFlags,
+      { ...evidence.flags, MAPPING_CONTRACT_VERIFIED: 'UNRECOGNIZED' },
+    ]) {
+      expect(validateSanitizedEvidence({ ...evidence, flags }, manifestRaw).ok).toBe(false);
+    }
+  });
+
+  it('rejects linked pgvector or fusion VERIFIED on an artifact blocked before Provider', () => {
+    const evidence = makeValidEvidenceSkeleton();
+    for (const key of ['PGVECTOR_SPARSEVEC_VERIFIED', 'FUSION_PROTOTYPE_VERIFIED'] as const) {
+      const flags = { ...evidence.flags, [key]: 'VERIFIED' };
+      expect(validateSanitizedEvidence({ ...evidence, flags }, manifestRaw).ok).toBe(false);
+    }
+  });
+
+  it('rejects an unaligned 20-code-point excerpt fragment and raw query text', () => {
+    const excerptFragment = Array.from(manifestRaw.documents[0].excerpt).slice(1, 21).join('');
+    for (const privateText of [excerptFragment, manifestRaw.queries[0].query_text]) {
+      const evidence = makeValidEvidenceSkeleton({ limitations: [privateText] });
+      expect(validateSanitizedEvidence(evidence, manifestRaw).ok).toBe(false);
+    }
+  });
+
   it('derives precedence FAIL > BLOCKED > UNKNOWN > NOT_EVALUATED > PASS and cleanup FAILED forces FAIL', () => {
     expect(
       deriveSpikeEvidenceStates({
