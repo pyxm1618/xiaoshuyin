@@ -2353,6 +2353,7 @@ describe('T1218 Digital Use runtime hardening', () => {
     ['examples', 'revocation'],
     ['examples', 'expiration'],
     ['examples', 'publication withdrawal'],
+    ['examples', 'publication timeout'],
     ['faq', 'revocation'],
     ['faq', 'expiration'],
     ['faq', 'publication withdrawal'],
@@ -2367,11 +2368,16 @@ describe('T1218 Digital Use runtime hardening', () => {
     let expiresAt: string | null = null;
     let makeProofExpire = false;
     let publicationWithdrawn = false;
+    let publicationStalled = false;
+    let finishStalledPublication = () => {};
     const contentApp = await buildApp({
       phoneUseContract: {
         staticProfessionalContent: {
           async resolveCurrentPublication(binding) {
             if (publicationWithdrawn) return null;
+            if (publicationStalled) {
+              await new Promise<void>((resolve) => { finishStalledPublication = resolve; });
+            }
             if (makeProofExpire) expiresAt ??= new Date(Date.now() + 800).toISOString();
             return {
               ...binding,
@@ -2447,6 +2453,8 @@ describe('T1218 Digital Use runtime hardening', () => {
             );
           } else if (invalidation === 'publication withdrawal') {
             publicationWithdrawn = true;
+          } else if (invalidation === 'publication timeout') {
+            publicationStalled = true;
           } else {
             await admin.query(
               'SELECT pg_sleep(greatest(extract(epoch FROM $1::timestamptz - clock_timestamp()), 0) + 0.03)',
@@ -2457,12 +2465,28 @@ describe('T1218 Digital Use runtime hardening', () => {
         return result;
       });
       try {
-        const denied = await readAsset();
+        const request = readAsset();
+        const denied = invalidation === 'publication timeout'
+          ? await Promise.race([
+            request,
+            new Promise<never>((_, reject) => {
+              AbortSignal.timeout(2_500).addEventListener('abort', () => {
+                reject(new Error('Publication refresh held the release transaction past the test deadline'));
+              }, { once: true });
+            }),
+          ])
+          : await request;
         expect(reads).toBe(2);
         expect(denied.statusCode).toBe(409);
         expect(denied.json().code).toBe('PHONE_USE_CONTRACT_CONTENT_STALE');
       } finally {
         gate.mockRestore();
+        publicationStalled = false;
+        finishStalledPublication();
+      }
+      if (invalidation === 'publication timeout') {
+        const recovered = await readAsset();
+        expect(recovered.statusCode, recovered.body).toBe(200);
       }
     } finally {
       await contentApp.close();

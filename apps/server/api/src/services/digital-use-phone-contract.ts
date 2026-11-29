@@ -106,8 +106,11 @@ interface StaticProfessionalAssetBinding {
 
 /** Server-owned port to the external reviewer authority. Unassigned by default. */
 export interface PhoneUseStaticProfessionalContentAuthority {
-  resolveCurrentPublication(binding: StaticProfessionalAssetBinding): Promise<unknown>;
+  resolveCurrentPublication(binding: StaticProfessionalAssetBinding, signal: AbortSignal): Promise<unknown>;
 }
+
+// The final lookup runs under Case and Staff locks.
+const PUBLICATION_LOOKUP_TIMEOUT_MS = 1_000;
 
 const PublicationProof = z.strictObject({
   asset: z.enum(['EXAMPLES', 'FAQ']),
@@ -153,11 +156,25 @@ async function resolveStaticProfessionalPublication(
   if (typeof authority?.resolveCurrentPublication !== 'function') {
     staticProfessionalContentUnavailable();
   }
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
   let resolved: unknown;
   try {
-    resolved = await authority.resolveCurrentPublication(Object.freeze(binding));
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error('PROFESSIONAL_PUBLICATION_LOOKUP_TIMEOUT'));
+        controller.abort();
+      }, PUBLICATION_LOOKUP_TIMEOUT_MS);
+      timer.unref();
+    });
+    resolved = await Promise.race([
+      authority.resolveCurrentPublication(Object.freeze(binding), controller.signal),
+      deadline,
+    ]);
   } catch {
     staticProfessionalContentUnavailable();
+  } finally {
+    clearTimeout(timer);
   }
   const proof = PublicationProof.safeParse(resolved);
   if (!proof.success) staticProfessionalContentUnavailable();
