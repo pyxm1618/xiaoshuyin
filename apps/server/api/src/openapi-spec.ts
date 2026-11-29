@@ -9,6 +9,7 @@
  */
 
 import { z } from 'zod';
+import { CaregiverInterventionOptionsResponse } from '../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
 import {
   staffGrantRequest, staffMeResponse, staffMutationResponse,
 } from './staff-authority/schemas.js';
@@ -80,6 +81,8 @@ import {
   InvitationNotAvailableError,
   ParticipationNotFoundError,
   ParticipationValidationError,
+  CreateParticipationResponseRequest,
+  ParticipationResponseDto,
   DigitalUseSceneResponse,
   DigitalUseNodeResponse,
   DigitalUseApiError,
@@ -242,6 +245,8 @@ export function buildOpenApiDocument() {
     ParticipationTargetIneligibleError: toJsonSchema(ParticipationTargetIneligibleError),
     InvitationNotAvailableError: toJsonSchema(InvitationNotAvailableError),
     ParticipationNotFoundError: toJsonSchema(ParticipationNotFoundError),
+    CreateParticipationResponseRequest: toJsonSchema(CreateParticipationResponseRequest),
+    ParticipationResponseDto: toJsonSchema(ParticipationResponseDto),
     PhoneUseContractDto: toJsonSchema(PhoneUseContractDto),
     SavePhoneUseContractDraftRequest: toJsonSchema(SavePhoneUseContractDraftRequest),
     UpdatePhoneUseContractDraftRequest: toJsonSchema(UpdatePhoneUseContractDraftRequest),
@@ -769,6 +774,31 @@ export function buildOpenApiDocument() {
           }),
           '422': jsonResponse('`VALIDATION_ERROR`', toJsonSchema(ParticipationValidationError)),
           '500': refResponse('`INTERNAL_ERROR`', 'InternalError'),
+        },
+      },
+    },
+    '/api/v1/participations/{id}/responses': {
+      post: {
+        tags: ['participation'],
+        operationId: 'createParticipationResponse',
+        security: [{ bearerAuth: [] }],
+        parameters: [paramRef('ParticipationIdPath')],
+        requestBody: refBody('CreateParticipationResponseRequest'),
+        responses: {
+          '201': refResponse(
+            'Child-authored participation response recorded',
+            'ParticipationResponseDto'
+          ),
+          '401': refResponse('`UNAUTHENTICATED`', 'UnauthenticatedError'),
+          '403': refResponse('`FORBIDDEN` / `PARTICIPATION_PROCESSING_DISALLOWED`', 'ErrorResponse'),
+          '404': refResponse('`PARTICIPATION_NOT_FOUND`', 'ParticipationNotFoundError'),
+          '409': jsonResponse('State conflict / idempotency mismatch', {
+            oneOf: [
+              ref('ParticipationStateConflictError'),
+              ref('ErrorResponse'),
+            ],
+          }),
+          '422': jsonResponse('`VALIDATION_ERROR`', toJsonSchema(ParticipationValidationError)),
         },
       },
     },
@@ -1409,6 +1439,22 @@ export function buildOpenApiDocument() {
             'Error'
           ),
           '422': refResponse('Strict Goal request validation failure', 'Error'),
+          '500': refResponse('`INTERNAL_ERROR`', 'InternalError'),
+        },
+      },
+    },
+    '/api/v1/cases/{id}/interventions': {
+      get: {
+        tags: ['case'],
+        operationId: 'listCaregiverInterventionOptions',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ $ref: '#/components/parameters/CaseId' }],
+        responses: {
+          '200': jsonResponse('Current Intervention option availability for planning', toJsonSchema(CaregiverInterventionOptionsResponse)),
+          '401': refResponse('`UNAUTHENTICATED`', 'UnauthenticatedError'),
+          '404': refResponse('Current Family or Case unavailable', 'Error'),
+          '409': refResponse('Current Family is ambiguous', 'Error'),
+          '422': refResponse('Strict request validation failure', 'Error'),
           '500': refResponse('`INTERNAL_ERROR`', 'InternalError'),
         },
       },

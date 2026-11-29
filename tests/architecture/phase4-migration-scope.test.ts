@@ -1,0 +1,47 @@
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const migration = 'db/migrations/045_phase4_caregiver_action_plan.sql';
+
+function probe(path: string, sql: string) {
+  const root = mkdtempSync(join(tmpdir(), 'xsy-phase4-guard-'));
+  try {
+    mkdirSync(join(root, 'scripts'));
+    const guard = join(root, 'scripts/guard-static.mjs');
+    copyFileSync(join(process.cwd(), 'scripts/guard-static.mjs'), guard);
+    const manifest = 'packages/scenes/digital-use/node-manifest.ts';
+    mkdirSync(dirname(join(root, manifest)), { recursive: true });
+    copyFileSync(join(process.cwd(), manifest), join(root, manifest));
+    const migrationPath = join(root, path);
+    mkdirSync(dirname(migrationPath), { recursive: true });
+    writeFileSync(migrationPath, sql);
+    const result = spawnSync(process.execPath, [guard], { encoding: 'utf8' });
+    if (result.error) throw result.error;
+    return { code: result.status, output: result.stdout + result.stderr };
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+describe('Phase 4 draft storage scope', () => {
+  it('admits only the two approved draft-storage declarations in the exact migration', () => {
+    const result = probe(migration,
+      'CREATE TABLE intervention_instances (id uuid);\nCREATE TABLE plan_versions (id uuid);');
+    expect(result.code, result.output).toBe(0);
+  });
+
+  it.each([
+    ['next migration', 'db/migrations/046_phase4_caregiver_action_plan.sql', 'CREATE TABLE plan_versions (id uuid);'],
+    ['same number', 'db/migrations/045_phase4_caregiver_action_plan_copy.sql', 'CREATE TABLE intervention_instances (id uuid);'],
+    ['extra future table', migration, 'CREATE TABLE tasks (id uuid);'],
+    ['different schema', migration, 'CREATE TABLE internal.plan_versions (id uuid);'],
+    ['lookalike name', migration, 'CREATE TABLE plan_versions_backup (id uuid);'],
+  ])('rejects the %s', (_label, path, declaration) => {
+    const result = probe(path, declaration);
+    expect(result.code, result.output).toBe(1);
+    expect(result.output).toContain('R6-scope-guard');
+  });
+});
