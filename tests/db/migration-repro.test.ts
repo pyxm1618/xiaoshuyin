@@ -15,6 +15,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Client } from 'pg';
 import { expectPublicRlsPolicyInventory } from '../setup/migrations.js';
+import { predecessorTableNames } from '../setup/phase4-migration-inventory.js';
 
 const MIGRATION_URL = process.env['MIGRATION_DATABASE_URL'] ?? process.env['DATABASE_URL']!;
 
@@ -125,7 +126,7 @@ describe('Migration Reproducibility (T011 RED)', () => {
     expect(enumNames.length).toBe(EXPECTED_ENUMS);
   });
 
-  it('should have all 39 tables', async () => {
+  it('preserves all 39 baseline tables and admits only the registered Phase 4 additions', async () => {
     const { rows } = await client.query(`
       SELECT tablename FROM pg_tables
       WHERE schemaname = 'public'
@@ -133,7 +134,7 @@ describe('Migration Reproducibility (T011 RED)', () => {
       ORDER BY tablename
     `);
 
-    const tableNames = rows.map((r: any) => r.tablename).sort();
+    const tableNames = await predecessorTableNames(client, rows.map(row => row.tablename).sort());
     expect(tableNames).toEqual(EXPECTED_TABLE_NAMES);
   });
 
@@ -153,9 +154,8 @@ describe('Migration Reproducibility (T011 RED)', () => {
       'professional_knowledge_review_evidence',
       'professional_knowledge_approval_evidence',
     ]);
-    const slice16Tables = rows
-      .map((row) => row.tablename)
-      .filter((table) => !additionalOwners.has(table));
+    const earlierTables = await predecessorTableNames(client, rows.map(row => row.tablename));
+    const slice16Tables = earlierTables.filter(table => !additionalOwners.has(table));
 
     expect(slice16Tables).toHaveLength(33);
     expect(slice16Tables).toContain('intervention_definitions');

@@ -2,12 +2,14 @@ import { readdirSync } from 'node:fs';
 import type { Client } from 'pg';
 import { expect } from 'vitest';
 
+type CatalogReader = Pick<Client, 'query'>;
+
 export const phase4DraftMigrationFile = '045_phase4_caregiver_action_plan.sql';
 export const phase4DraftTables = ['intervention_instances', 'plan_versions'] as const;
 export const migrationInventory = readdirSync(new URL('../../db/migrations/', import.meta.url))
   .filter(filename => filename.endsWith('.sql')).sort();
 
-export async function phase4DraftStorageApplied(client: Client): Promise<boolean> {
+export async function phase4DraftStorageApplied(client: CatalogReader): Promise<boolean> {
   const { rows: [migration] } = await client.query<{ applied: boolean }>(
     'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
     [phase4DraftMigrationFile],
@@ -15,7 +17,7 @@ export async function phase4DraftStorageApplied(client: Client): Promise<boolean
   return migration!.applied;
 }
 
-export async function expectPhase4DraftTableInventory(client: Client): Promise<void> {
+export async function expectPhase4DraftTableInventory(client: CatalogReader): Promise<void> {
   const applied = await phase4DraftStorageApplied(client);
   const { rows } = await client.query(
     `SELECT relname, relrowsecurity, relforcerowsecurity
@@ -30,7 +32,7 @@ export async function expectPhase4DraftTableInventory(client: Client): Promise<v
   })) : []);
 }
 
-export async function expectPhase4DraftPolicyInventory(client: Client): Promise<void> {
+export async function expectPhase4DraftPolicyInventory(client: CatalogReader): Promise<void> {
   const applied = await phase4DraftStorageApplied(client);
   const { rows } = await client.query(
     `SELECT tablename, policyname, permissive, roles::text[] AS roles, cmd, qual, with_check
@@ -51,4 +53,14 @@ export async function expectPhase4DraftPolicyInventory(client: Client): Promise<
     },
   ]);
   expect(rows).toEqual(applied ? expected : []);
+}
+
+// Earlier slices retain their original absence and exact-inventory assertions.
+export async function predecessorTableNames(
+  client: CatalogReader,
+  tableNames: readonly string[],
+): Promise<string[]> {
+  await expectPhase4DraftTableInventory(client);
+  const draftTables = new Set<string>(phase4DraftTables);
+  return tableNames.filter(tableName => !draftTables.has(tableName));
 }

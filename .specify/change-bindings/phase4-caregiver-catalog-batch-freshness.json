@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "changeId": "phase4-caregiver-catalog-batch-freshness",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "phase4-caregiver-action-plan",
+      "specPath": "specs/phase4-caregiver-action-plan",
+      "implementationPaths": ["apps/server/api/src/services/caregiver-action-plan.ts"]
+    }
+  ]
+}
