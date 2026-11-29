@@ -488,6 +488,58 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     expect(networkRouteTruthCalls).toBe(0);
   });
 
+  it('proves A200401 is marker-only across GET, POST, and A2003 recording', async () => {
+    const f = await fixture('a200401');
+    let scene = await triage(f, true, 'A', 'A');
+    expectCurrent(scene, 'A2003');
+
+    const getMarker = await app.inject({
+      method: 'GET',
+      url: `/api/v1/cases/${f.caseId}/scene/nodes/A200401`,
+      headers: auth(f.manager.token),
+    });
+    expect(getMarker.statusCode, getMarker.body).toBe(404);
+    expect(getMarker.json().code).toBe('SCENE_NODE_NOT_FOUND');
+
+    const postMarker = await app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${f.caseId}/scene/nodes/A200401/responses`,
+      headers: {
+        ...auth(f.manager.token),
+        'idempotency-key': `du-canonical-a200401-post-${crypto.randomUUID()}`,
+      },
+      payload: {
+        targetPersonId: f.targetPersonId,
+        expectedCaseVersion: scene.caseVersion,
+        expectedNodeRevision: scene.currentNode.revision,
+        response: { decision: 'WILLING' },
+      },
+    });
+    expect(postMarker.statusCode, postMarker.body).toBe(404);
+    expect(postMarker.json().code).toBe('SCENE_NODE_NOT_FOUND');
+
+    scene = await respond(f, scene, 'A2003', a2003Response(), 'a200401-record');
+    expectCurrent(scene, 'A2004');
+    const completedA2003 = scene.nodes.find((node: any) => node.nodeCode === 'A2003');
+    const marker = completedA2003.outputRefs.find(
+      (ref: any) => ref.type === 'RECORD_MARKER' && ref.markerCode === 'A200401'
+    );
+    expect(marker).toMatchObject({
+      type: 'RECORD_MARKER',
+      markerCode: 'A200401',
+    });
+    expect(marker.evidenceRefs).toHaveLength(5);
+
+    const persistedNode = await admin.query(
+      `SELECT count(*)::int AS n
+         FROM scene_node_states
+        WHERE case_id=$1 AND node_code='A200401'`,
+      [f.caseId]
+    );
+    expect(persistedNode.rows[0].n).toBe(0);
+    expect(networkRouteTruthCalls).toBe(0);
+  });
+
   it.each([
     ['A2008', 'AGREE', 'FAMILY_ALLIANCE_AGREED', 'A2007'],
     ['A2008', 'DISAGREE', 'FAMILY_ALLIANCE_DECLINED', null],
@@ -557,58 +609,6 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       expectCurrent(scene, next);
       expect(scene.currentNode.status).toBe('AVAILABLE');
     }
-  });
-
-  it('proves A200401 is marker-only across GET, POST, and A2003 recording', async () => {
-    const f = await fixture('a200401');
-    let scene = await triage(f, true, 'A', 'A');
-    expectCurrent(scene, 'A2003');
-
-    const getMarker = await app.inject({
-      method: 'GET',
-      url: `/api/v1/cases/${f.caseId}/scene/nodes/A200401`,
-      headers: auth(f.manager.token),
-    });
-    expect(getMarker.statusCode, getMarker.body).toBe(404);
-    expect(getMarker.json().code).toBe('SCENE_NODE_NOT_FOUND');
-
-    const postMarker = await app.inject({
-      method: 'POST',
-      url: `/api/v1/cases/${f.caseId}/scene/nodes/A200401/responses`,
-      headers: {
-        ...auth(f.manager.token),
-        'idempotency-key': `du-canonical-a200401-post-${crypto.randomUUID()}`,
-      },
-      payload: {
-        targetPersonId: f.targetPersonId,
-        expectedCaseVersion: scene.caseVersion,
-        expectedNodeRevision: scene.currentNode.revision,
-        response: { decision: 'WILLING' },
-      },
-    });
-    expect(postMarker.statusCode, postMarker.body).toBe(404);
-    expect(postMarker.json().code).toBe('SCENE_NODE_NOT_FOUND');
-
-    scene = await respond(f, scene, 'A2003', a2003Response(), 'a200401-record');
-    expectCurrent(scene, 'A2004');
-    const completedA2003 = scene.nodes.find((node: any) => node.nodeCode === 'A2003');
-    const marker = completedA2003.outputRefs.find(
-      (ref: any) => ref.type === 'RECORD_MARKER' && ref.markerCode === 'A200401'
-    );
-    expect(marker).toMatchObject({
-      type: 'RECORD_MARKER',
-      markerCode: 'A200401',
-    });
-    expect(marker.evidenceRefs).toHaveLength(5);
-
-    const persistedNode = await admin.query(
-      `SELECT count(*)::int AS n
-         FROM scene_node_states
-        WHERE case_id=$1 AND node_code='A200401'`,
-      [f.caseId]
-    );
-    expect(persistedNode.rows[0].n).toBe(0);
-    expect(networkRouteTruthCalls).toBe(0);
   });
 
   async function finishA2010ForGoal(f: Fixture) {
