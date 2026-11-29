@@ -1,11 +1,11 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import type { RoleplayAdapter } from '../../apps/server/api/src/services/digital-use-roleplay-adapter.js';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
-import { recordStatement } from '@xiaoshuyin/domain';
+import { getRoleplaySession, recordStatement } from '@xiaoshuyin/domain';
 import { resolveFamilyAllianceContent } from '@xiaoshuyin/scenes/digital-use';
 import { createAdminPool } from '../setup/db.js';
 import {
@@ -33,6 +33,11 @@ import {
   TestProfessionalReviewContentProvider,
   normalizedReviewResponse,
 } from '../support/digital-use-review-professional-content.js';
+
+vi.mock('@xiaoshuyin/domain', async (importOriginal) => {
+  const domain = await importOriginal<typeof import('@xiaoshuyin/domain')>();
+  return { ...domain, getRoleplaySession: vi.fn(domain.getRoleplaySession) };
+});
 
 interface Fixture {
   manager: LoginResult;
@@ -2118,6 +2123,137 @@ describe('Digital Use vertical convergence', () => {
     );
     expect(state.rows).toEqual([{ state: 'DECLINED', declined: true, contracts: 0 }]);
     expect(review.json().nodes.some((node: any) => node.nodeCode === 'A4011')).toBe(false);
+  });
+
+  it('rechecks the same manager’s current adult eligibility before releasing saved A4003 turns', async () => {
+    const f = await fixture('a4003-replay-age-correction');
+    await advanceToParallelLanes(f);
+    await respondNode(f, 'A4001', {
+      contentVersion: 'phone-use-contract-v1',
+      answers: [true, false, false, false, false],
+    });
+    const scene = await respondNode(f, 'A4002', {
+      contentVersion: 'phone-use-contract-v1',
+      action: 'ACKNOWLEDGE_TEMPLATE',
+    });
+    const roleplayUrl = `/api/v1/cases/${f.caseId}/digital-use/roleplays`;
+    const priorAdapterAvailability = adapterAvailable;
+    adapterAvailable = true;
+    try {
+      const create = await app.inject({
+        method: 'POST',
+        url: roleplayUrl,
+        headers: commandHeaders(f.manager.token, 'a4003-replay-eligibility-create'),
+        payload: {
+          expectedCaseVersion: scene.caseVersion,
+          professionalContentVersion: 'test-professional-roleplay-v1',
+        },
+      });
+      expect(create.statusCode, create.body).toBe(201);
+      const session = create.json();
+      const request = (operation: string, key: string, payload: Record<string, unknown>) => ({
+        method: 'POST' as const,
+        url: `${roleplayUrl}/${session.id}/${operation}`,
+        headers: commandHeaders(f.manager.token, key),
+        payload: { expectedCaseVersion: scene.caseVersion, ...payload },
+      });
+
+      const firstInput = 'I want to keep the phone after our agreed stopping time.';
+      const turnRequest = request('turns', 'a4003-replay-eligibility-turn', {
+        expectedSessionRevision: session.revision, simulatedChildInput: firstInput,
+      });
+      const turn = await app.inject(turnRequest);
+      expect(turn.statusCode, turn.body).toBe(201);
+      const savedResponse = turn.json();
+      expect(savedResponse.simulatedParentOutput).toContain(firstInput);
+
+      const rateRequest = request('rate', 'a4003-replay-eligibility-rate', {
+        turnId: savedResponse.id, rating: 4,
+      });
+      const rating = await app.inject(rateRequest);
+      expect(rating.statusCode, rating.body).toBe(200);
+      expect(rating.json().simulatedParentOutput).toBe(savedResponse.simulatedParentOutput);
+
+      const second = await app.inject(request('turns', 'a4003-replay-eligibility-second-turn', {
+        expectedSessionRevision: session.revision, simulatedChildInput: 'How can we change the rule together?',
+      }));
+      expect(second.statusCode, second.body).toBe(201);
+      const beforeSelect = await getScene(f);
+      const selectRequest = request('select', 'a4003-replay-eligibility-select', {
+        turnId: savedResponse.id,
+        expectedSessionRevision: session.revision,
+        expectedNodeRevision: beforeSelect.nodes.find((node: any) => node.nodeCode === 'A4003').revision,
+      });
+      const selection = await app.inject(selectRequest);
+      expect(selection.statusCode, selection.body).toBe(200);
+      expect(selection.json().selectedTurn.simulatedParentOutput).toBe(savedResponse.simulatedParentOutput);
+      const replayRequests = [turnRequest, rateRequest, selectRequest];
+      const expectedResults = [turn, rating, selection].map((response) => ({
+        status: response.statusCode, body: response.json(),
+      }));
+      const replay = async () => {
+        const results = [];
+        for (const replayRequest of replayRequests) {
+          const response = await app.inject(replayRequest);
+          results.push({ status: response.statusCode, body: response.json() });
+        }
+        return results;
+      };
+      expect(await replay()).toEqual(expectedResults);
+
+      const correctAge = async (ageBand: 'ADULT' | 'MINOR_14_17' | 'UNKNOWN') => {
+        const corrected = await admin.query(
+          `UPDATE person_compliance_profiles
+              SET age_band=$2::age_band, minor_mode=($2::age_band='MINOR_14_17'), updated_at=now()
+            WHERE person_id=$1 AND verified_source='SELF_STATEMENT'`,
+          [f.manager.personId, ageBand]
+        );
+        expect(corrected.rowCount).toBe(1);
+      };
+      const deniedResults = [];
+      for (const [ageBand, code] of [
+        ['MINOR_14_17', 'FORBIDDEN'],
+        ['UNKNOWN', 'AGE_BAND_UNKNOWN'],
+      ] as const) {
+        await correctAge(ageBand);
+        deniedResults.push({ ageBand, code, outcomes: await replay() });
+      }
+      await correctAge('ADULT');
+      expect(await replay()).toEqual(expectedResults);
+
+      for (const { ageBand, code, outcomes } of deniedResults) {
+        expect(outcomes.map(({ status, body }) => ({ status, code: body.code })), ageBand)
+          .toEqual(Array.from({ length: 3 }, () => ({ status: 403, code })));
+        expect(JSON.stringify(outcomes)).not.toContain(firstInput);
+      }
+
+      // Keep the original Case URL and keys. A repository snapshot belonging
+      // to a different Case or session cannot establish this request's scope.
+      const sessionLookup = vi.mocked(getRoleplaySession);
+      const readSession = sessionLookup.getMockImplementation()!;
+      try {
+        for (const unexpectedScope of [
+          { case_id: crypto.randomUUID() },
+          { id: crypto.randomUUID() },
+        ]) {
+          sessionLookup.mockImplementation(async (...args) => {
+            const stored = await readSession(...args);
+            return stored === null ? null : { ...stored, ...unexpectedScope };
+          });
+          const mismatched = await replay();
+          expect(mismatched.map(({ status, body }) => ({ status, code: body.code })))
+            .toEqual(Array.from({ length: 3 }, () => ({
+              status: 404, code: 'PHONE_USE_CONTRACT_NOT_FOUND',
+            })));
+          expect(JSON.stringify(mismatched)).not.toContain(firstInput);
+        }
+      } finally {
+        sessionLookup.mockImplementation(readSession);
+      }
+      expect(await replay()).toEqual(expectedResults);
+    } finally {
+      adapterAvailable = priorAdapterAvailability;
+    }
   });
 
   it('preserves the canonical roleplay and formal Contract path through A5002 without admin SQL business-state fabrication', async () => {

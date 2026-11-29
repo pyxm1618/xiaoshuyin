@@ -135,8 +135,22 @@ function requireRoleplayComplianceAllow(result:ComplianceEvaluationResult){
   }
   return result;
 }
-async function evaluateRoleplayCompliance(tx:pg.PoolClient,personId:string){
-  await getComplianceProfileForUpdate(tx,personId);
+async function evaluateRoleplayCompliance(
+  tx: pg.PoolClient,
+  personId: string,
+  releasesSavedSimulation = false
+) {
+  const profile = await getComplianceProfileForUpdate(tx, personId);
+  if (releasesSavedSimulation) {
+    // The adult-only audience applies to saved simulation text independently
+    // of whether today's policy requires an anthropomorphic usage reminder.
+    if (profile === null || profile.age_band === 'UNKNOWN') {
+      throw roleplayError('AGE_BAND_UNKNOWN');
+    }
+    if (profile.age_band !== 'ADULT') {
+      throw roleplayError('FORBIDDEN', 'A4003_ADULT_ONLY');
+    }
+  }
   await lockComplianceFeatureEvaluationBasis(tx,ROLEPLAY_FEATURE);
   return evaluateComplianceAtTransactionTime(drizzle(tx),tx,{
     descriptor:ROLEPLAY_FEATURE,actorPersonId:personId,targetPersonId:personId,supportedObligations:SUPPORTED_ROLEPLAY_OBLIGATIONS,
@@ -145,10 +159,39 @@ async function evaluateRoleplayCompliance(tx:pg.PoolClient,personId:string){
 async function assertRoleplayCompliance(tx:pg.PoolClient,personId:string){
   return requireRoleplayComplianceAllow(await evaluateRoleplayCompliance(tx,personId));
 }
-async function assertRoleplayReplayUsageReminder(tx:pg.PoolClient,personId:string){
+type RoleplaySessionScope = Pick<RoleplayCommandContext, 'actor' | 'familyId' | 'caseId'> & {
+  readonly sessionId: string;
+};
+
+async function requireRoleplaySessionScope(
+  tx: pg.PoolClient,
+  input: RoleplaySessionScope,
+  lock = false
+) {
+  const session = await getRoleplaySession(tx, input.sessionId, lock);
+  if (
+    session === null ||
+    session.id !== input.sessionId ||
+    session.case_id !== input.caseId ||
+    session.family_id !== input.familyId ||
+    session.actor_person_id !== input.actor.personId
+  ) {
+    throw roleplayError('PHONE_USE_CONTRACT_NOT_FOUND');
+  }
+  return session;
+}
+
+async function assertRoleplayReplayRelease(
+  tx: pg.PoolClient,
+  input: RoleplayCommandContext & { readonly sessionId?: string }
+) {
+  const { sessionId } = input;
+  if (sessionId !== undefined) {
+    await requireRoleplaySessionScope(tx, { ...input, sessionId });
+  }
   // A currently applicable reminder also governs release of past simulation responses.
-  const compliance=await evaluateRoleplayCompliance(tx,personId);
-  if(compliance.applicability==='REQUIRED') requireRoleplayComplianceAllow(compliance);
+  const compliance = await evaluateRoleplayCompliance(tx, input.actor.personId, sessionId !== undefined);
+  if (compliance.applicability === 'REQUIRED') requireRoleplayComplianceAllow(compliance);
 }
 function requireProfessionalContentAuthority(
   requestedVersion:string,
@@ -358,7 +401,7 @@ export async function createPhoneUseRoleplay(
      return {status:201,body:roleplaySessionDto(row)};
    });
    if(outcome.action==='MISMATCH') throw roleplayError('IDEMPOTENCY_PAYLOAD_MISMATCH');
-   if(outcome.action==='REPLAY') await assertRoleplayReplayUsageReminder(tx,input.actor.personId);
+   if(outcome.action==='REPLAY') await assertRoleplayReplayRelease(tx, input);
    return outcome.body;
  });
 }
@@ -390,8 +433,7 @@ export async function addPhoneUseRoleplayTurn(
    },async()=>{
      await assertRoleplayCompliance(tx,input.actor.personId);
      const {scene}=await resolveRoleplayExecution(tx,input,caseRow);
-     const session=await getRoleplaySession(tx,input.sessionId,true);
-     if(!session||session.case_id!==input.caseId||session.actor_person_id!==input.actor.personId) throw roleplayError('PHONE_USE_CONTRACT_NOT_FOUND');
+     const session = await requireRoleplaySessionScope(tx, input, true);
      assertRoleplaySessionCurrent(session,professionalContentAuthority);
      if(session.status!=='OPEN'||session.revision!==input.expectedSessionRevision) throw roleplayError('PHONE_USE_CONTRACT_STALE_REVISION');
      const modelPromptAuthority=await resolveCurrentRoleplayModelPromptAuthority(
@@ -462,7 +504,7 @@ export async function addPhoneUseRoleplayTurn(
      return {status:201,body:roleplayTurnDto(turn)};
    });
    if(outcome.action==='MISMATCH') throw roleplayError('IDEMPOTENCY_PAYLOAD_MISMATCH');
-   if(outcome.action==='REPLAY') await assertRoleplayReplayUsageReminder(tx,input.actor.personId);
+   if(outcome.action==='REPLAY') await assertRoleplayReplayRelease(tx, input);
    return outcome.body;
  });
 }
@@ -484,15 +526,14 @@ export async function ratePhoneUseRoleplay(
    },async()=>{
      await assertRoleplayCompliance(tx,input.actor.personId);
      await resolveRoleplayExecution(tx,input,caseRow);
-     const session=await getRoleplaySession(tx,input.sessionId,true);
-     if(!session||session.case_id!==input.caseId||session.actor_person_id!==input.actor.personId) throw roleplayError('PHONE_USE_CONTRACT_NOT_FOUND');
+     const session = await requireRoleplaySessionScope(tx, input, true);
      assertRoleplaySessionCurrent(session,professionalContentAuthority);
      const turn=await rateRoleplayTurnCas(tx,{sessionId:session.id,turnId:input.turnId,rating:input.rating});
      if(!turn) throw roleplayError('PHONE_USE_CONTRACT_NOT_FOUND');
      return {status:200,body:roleplayTurnDto(turn)};
    });
    if(outcome.action==='MISMATCH') throw roleplayError('IDEMPOTENCY_PAYLOAD_MISMATCH');
-   if(outcome.action==='REPLAY') await assertRoleplayReplayUsageReminder(tx,input.actor.personId);
+   if(outcome.action==='REPLAY') await assertRoleplayReplayRelease(tx, input);
    return outcome.body;
  });
 }
@@ -534,8 +575,7 @@ export async function selectPhoneUseRoleplay(
      const {scene}=await resolveRoleplayExecution(tx,input,caseRow,true);
      if(scene.revision!==input.expectedNodeRevision) throw roleplayError('STALE_NODE_REVISION');
      const correction=scene.status==='COMPLETED';
-     const session=await getRoleplaySession(tx,input.sessionId,true);
-     if(!session||session.case_id!==input.caseId||session.actor_person_id!==input.actor.personId) throw roleplayError('PHONE_USE_CONTRACT_NOT_FOUND');
+     const session = await requireRoleplaySessionScope(tx, input, true);
      assertRoleplaySessionCurrent(session,professionalContentAuthority);
      const modelPromptAuthority=await resolveCurrentRoleplayModelPromptAuthority(
        modelPromptAuthorityProvider
@@ -638,7 +678,7 @@ export async function selectPhoneUseRoleplay(
      return {status:200,body:{session:roleplaySessionDto(selected),selectedTurn:roleplayTurnDto(turn)}};
    });
    if(outcome.action==='MISMATCH') throw roleplayError('IDEMPOTENCY_PAYLOAD_MISMATCH');
-   if(outcome.action==='REPLAY') await assertRoleplayReplayUsageReminder(tx,input.actor.personId);
+   if(outcome.action==='REPLAY') await assertRoleplayReplayRelease(tx, input);
    return outcome.body;
  });
 }
