@@ -2,9 +2,10 @@
 
 > Feature: `020-embedding-provider-adapter-foundation`
 >
-> Authority: `specs/020-embedding-provider-adapter-foundation/spec.md`（Frozen **Revision 4**，commit `95c37f45fade2dde9c90d2f16ba0e8430beadb1e`，blob `76c10f4fc81907cb1dcb37f5d522ec7086efef5b`）
+> Authority: `specs/020-embedding-provider-adapter-foundation/spec.md`（Frozen **Revision 5**，commit `1e1589924e557a82ff37558d677645da7fc7e9fc`，blob `91875286fc99d17fcf756b216aec11b12fced59b`）
 >
 > **Governance Mode: MODE A — NATIVE HTTP**（native HTTP + `globalThis.fetch`；零 provider 依赖；
+> Revision 2 provider corrections / Revision 3 governance correction / Revision 4 response-envelope correction preserved；Revision 5 delta: outer native HTTP ordinal `index` → `text_index` only。独立 bounded Audit 1 + Admission 前 IMPLEMENT GATE BLOCKED。
 > `scripts/guard-static.mjs` 与 base 字节级一致；无 allowance、无 provider import fixture）
 >
 > Plan: `specs/020-embedding-provider-adapter-foundation/plan.md`
@@ -32,7 +33,7 @@ Legend
 
 | ID | 检查项 | PASS 判据 | FAIL 判据 |
 | --- | --- | --- | --- |
-| CHK-A01 | Frozen Spec blob 未变 | `git hash-object specs/020-*/spec.md` == `76c10f4fc81907cb1dcb37f5d522ec7086efef5b`（Revision 4） | 任何字节差异 |
+| CHK-A01 | Frozen Spec blob 未变 | `git hash-object specs/020-*/spec.md` == `91875286fc99d17fcf756b216aec11b12fced59b`（Revision 5） | 任何字节差异 |
 | CHK-A02 | Authority Docs 未变 | `git diff --name-only <base>...HEAD` 不含 `Docs/` | 含任一 `Docs/` 文件 |
 | CHK-A03 | Slice 16–19 Authority 未变 | diff 不含 `specs/016-*`..`specs/019-*` | 含任一 |
 | CHK-A04 | Spec 语义未被改写 | diff 不含 `specs/020-*/spec.md` | 含 `spec.md` |
@@ -97,10 +98,10 @@ Legend
 | CHK-D07 | 批量顺序与长度 | N 输入 → N 输出，`items[k].index === k` | 顺序/长度不符 |
 | CHK-D08 | all-or-nothing | 第 k 条失败 → `kind==='FAILED'` 且无 `result` | 返回部分结果 |
 | CHK-D09 | 可注入 fake provider | 无真实凭据时全部契约测试 PASS | 需要真实凭据 |
-| CHK-D10 | 调用方不可见 provider 字段 | `index.ts` 导出类型不含 `sparse_embedding` / `embeddings` / `usage.total_tokens` 等 provider 字段名 | 存在 |
+| CHK-D10 | 调用方不可见 provider 字段 | `index.ts` 导出类型不含 `text_index` / `sparse_embedding` / `embeddings` / `usage.total_tokens` 等 provider 字段名 | 存在 |
 | CHK-D11 | 输入校验覆盖 | 空数组 / 空白项 / 超 `MAX_INPUT_CHARS` / 超 `MAX_BATCH_SIZE` 各自稳定码且出网 0 | 静默截断或补默认值 |
 | CHK-D12 | 输入零泄漏 | telemetry / 错误 / 日志抓取不含输入原文 | 存在原文 |
-| CHK-D13 | Envelope valid：`output.embeddings` 接受 | 原生 HTTP 成功响应仅含 `output.embeddings`（无 top-level `embeddings`）→ 成功，`observedResponseEnvelope==='HTTP_OUTPUT_WRAPPED'` | 拒绝合法 `output.embeddings`，或 envelope 标记缺失/错误 |
+| CHK-D13 | Envelope valid：`output.embeddings` 接受 | 原生 HTTP 成功响应仅含 `output.embeddings`（无 top-level `embeddings`，raw `text_index=0,1` 合法且一一对应）→ 成功，`observedResponseEnvelope==='HTTP_OUTPUT_WRAPPED'` | 拒绝合法 `output.embeddings`，或 envelope 标记缺失/错误 |
 | CHK-D14 | Envelope invalid flat：仅 top-level `embeddings` 拒绝 | 仅 top-level `embeddings` → `TERMINAL` / `MALFORMED_PROVIDER_RESPONSE`；不当作 native HTTP success | 接受 SDK-flat shape 为成功 |
 | CHK-D15 | Envelope ambiguous：dual 拒绝 | `output.embeddings` + top-level `embeddings` 同时存在 → `TERMINAL` / `AMBIGUOUS_PROVIDER_RESPONSE`；无 precedence / merge / fallback | 选择其一、合并或静默回退 |
 | CHK-D16 | Envelope unknown nesting 拒绝 | `data.embeddings` / `result.embeddings` / `payload.embeddings` / `response.embeddings` 或任意深层 → `TERMINAL` / `MALFORMED_PROVIDER_RESPONSE`；无 recursive/deep search | 任一被当作合法 envelope |
@@ -116,7 +117,7 @@ Legend
 | CHK-E03 | 维度严格相等 | `length !== denseDimension` → `DIMENSION_MISMATCH` | 截断/补零/降维 |
 | CHK-E04 | 空向量拒绝 | dimension>0 时 length 0 → `DIMENSION_MISMATCH` | 接受 |
 | CHK-E05 | 卡片性 | `embeddings.length !== items.length` → `DENSE_CARDINALITY_MISMATCH` | 接受 |
-| CHK-E06 | index 完整性 | index 集合恰为 `0..n-1` 且唯一 | 缺失/重复/越界被接受 |
+| CHK-E06 | raw outer ordinal 完整性 | `text_index` 必须为 number、integer、零基且在输入范围内，batch 内唯一并满足既有 cardinality / one-to-one mapping；合法 `text_index=0,1`（含乱序）→ 既有 normalized `position` / public `index`，Port 不见 `text_index`；缺失、非 number（含字符串）、非整数、越界、重复或仅外层 `index` → `TERMINAL / MALFORMED_PROVIDER_RESPONSE`，无 normalized output，不重试；无数组位置推断、outer index fallback 或 SDK alias；sparse inner `{index,value,token}` 保持原义 | 接受任一非法 ordinal、alias/fallback、Port 泄露 raw 字段或改变 sparse 语义 |
 | CHK-E07 | 无持久化 | 无 INSERT/UPDATE/CREATE；diff 无 `db/**` | 存在任一 |
 | CHK-E08 | 无跨请求缓存 | 相同输入两次调用 → transport 调用 2 次 | 缓存命中 |
 | CHK-E09 | 维度非产品常量 | 无「某模型真实维度」常量；dimension 只来自配置 | 存在常量 |
@@ -151,7 +152,7 @@ Legend
 | CHK-G05 | 限流 → RETRYABLE | 429 → `RATE_LIMITED` 且受预算 | 无限重试 |
 | CHK-G06 | 超时 → RETRYABLE→TERMINAL | per-attempt `TIMEOUT` 可重试；耗尽 → `RETRY_EXHAUSTED` | 返回上次结果 |
 | CHK-G07 | 5xx/网络 → RETRYABLE | `PROVIDER_UNAVAILABLE` | TERMINAL 且不重试 |
-| CHK-G08 | malformed → TERMINAL | `RESPONSE_MALFORMED` | 接受 |
+| CHK-G08 | malformed → TERMINAL | 既有其它条目层 `RESPONSE_MALFORMED`；raw outer ordinal 违规 → `MALFORMED_PROVIDER_RESPONSE`（CHK-E06） | 接受或错误分类 |
 | CHK-G09 | unsupported output_type → UNSUPPORTED | `OUTPUT_TYPE_UNSUPPORTED` | 降级为 dense |
 | CHK-G10 | 维度/sparse/model echo 错误 → TERMINAL | 各自稳定码 | 重试 |
 | CHK-G11 | aborted → TERMINAL | `ABORTED`，不重试 | 重试或返回结果 |
@@ -242,7 +243,7 @@ Legend
 | CHK-M05 | 测试 DB 边界 | contract/adapter/architecture 测试不连 DB；仅 AS-021 integration 测试使用只读 `pg` 快照，不写表 | 生产 seam 连 DB，或非 AS-021 测试连 DB，或快照测试写表 |
 | CHK-M06 | 测试不访问网络 | 无真实 HTTP；全部注入 transport | 存在网络访问 |
 | CHK-M07 | 测试不依赖真实 secret | 只用 `test-*` 占位符 | 依赖真实凭据 |
-| CHK-M08 | 未改既有测试/fixture | diff 不含既有测试与既有 fixture 的修改 | 存在修改 |
+| CHK-M08 | 未改无关既有测试/fixture | Revision 5 仅允许既有 Slice 20 adapter tests 及机械必要的 validation tests 定向修正（RED/GREEN）；不得修改其它既有测试/fixture 来放宽断言 | 无关改动或削弱测试 |
 | CHK-M09 | 失败注入类测试存在 | 每类错误至少一条注入用例 | 缺失 |
 | CHK-M10 | Test-first 纪律 | 每个 I 任务的提交序列含「先失败的测试」 | 无法证明 |
 | CHK-M11 | AS-021 前后快照 | V14 通过；调用前后表清单/行数逐项相同 | 缺失或不同 |
@@ -336,12 +337,12 @@ Legend
 | **合计** | **197** | | | | |
 
 ```text
-COVERAGE DECLARATION（Revision 4）
-  FR  69 / 69（含 FR-068 strict HTTP_OUTPUT_WRAPPED、FR-069 ambiguous/malformed fail closed）
-  AS  39 / 39（含 AS-035 MODE A evidence、AS-036 MODE B NOT TRIGGERED、AS-037..AS-039 envelope）
-  NS  42 / 42（含 NS-039 MODE A 无预置放宽、NS-040 禁止引入 SDK、NS-041 禁止 recursive parser、NS-042 禁止 ambiguous precedence）
-  C20 23 / 23（含 C20-22 strict envelope normalization、C20-23 envelope fail closed）
-  EVC 10 / 10（EVC-03 含 observed_response_envelope=HTTP_OUTPUT_WRAPPED）
+COVERAGE DECLARATION（Revision 5）
+  FR  69 / 69（含 FR-068 strict HTTP_OUTPUT_WRAPPED / raw text_index only、FR-069 ambiguous/malformed fail closed）
+  AS  39 / 39（含 AS-035 MODE A evidence、AS-036 MODE B NOT TRIGGERED、AS-037..AS-039 envelope；AS-037 raw ordinal cases）
+  NS  42 / 42（含 NS-039 MODE A 无预置放宽、NS-040 禁止引入 SDK、NS-041 禁止 recursive parser、NS-042 禁止 ambiguous precedence / outer index alias/fallback）
+  C20 23 / 23（含 C20-22 strict envelope normalization / text_index only、C20-23 envelope fail closed）
+  EVC 10 / 10（EVC-03 含 observed_response_envelope=HTTP_OUTPUT_WRAPPED + 合法 text_index）
 GOVERNANCE MODE: MODE A — NATIVE HTTP
 ```
 
