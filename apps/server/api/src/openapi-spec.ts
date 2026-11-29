@@ -9,6 +9,7 @@
  */
 
 import { z } from 'zod';
+import { CaregiverInterventionOptionsResponse } from '../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
 import {
   staffGrantRequest, staffMeResponse, staffMutationResponse,
 } from './staff-authority/schemas.js';
@@ -1438,6 +1439,22 @@ export function buildOpenApiDocument() {
             'Error'
           ),
           '422': refResponse('Strict Goal request validation failure', 'Error'),
+          '500': refResponse('`INTERNAL_ERROR`', 'InternalError'),
+        },
+      },
+    },
+    '/api/v1/cases/{id}/interventions': {
+      get: {
+        tags: ['case'],
+        operationId: 'listCaregiverInterventionOptions',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ $ref: '#/components/parameters/CaseId' }],
+        responses: {
+          '200': jsonResponse('Current Intervention option availability for planning', toJsonSchema(CaregiverInterventionOptionsResponse)),
+          '401': refResponse('`UNAUTHENTICATED`', 'UnauthenticatedError'),
+          '404': refResponse('Current Family or Case unavailable', 'Error'),
+          '409': refResponse('Current Family is ambiguous', 'Error'),
+          '422': refResponse('Strict request validation failure', 'Error'),
           '500': refResponse('`INTERNAL_ERROR`', 'InternalError'),
         },
       },

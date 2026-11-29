@@ -193,6 +193,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
     expect(operations.sort()).toEqual([
       'GET /api/v1/cases',
       'GET /api/v1/cases/{id}',
+      'GET /api/v1/cases/{id}/interventions',
       'GET /api/v1/compliance/notices',
       'GET /api/v1/compliance/profile',
       'GET /api/v1/consents',
@@ -324,6 +325,8 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       '/api/v1/cases/{id}/messages',
       // Common Core Goal runtime — single SAVE / CONFIRM surface.
       '/api/v1/cases/{id}/goals',
+      // Phase 4 bounded Intervention option read.
+      '/api/v1/cases/{id}/interventions',
       // Slice 4 — exactly six participation surfaces.
       '/api/v1/cases/{id}/participation-invites',
       '/api/v1/participation-invites/{token}',

@@ -120,6 +120,20 @@
       }
     },
     {
+      "id": "intervention-eligibility-preview-and-decision",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/services/intervention-eligibility.ts"
+      },
+      "ownership": {
+        "kind": "SHARED",
+        "features": [
+          "016-psychological-behavioral-intervention-contract-authority-reconciliation",
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
       "id": "identity-binding-api",
       "match": {
         "kind": "PREFIX",
@@ -316,7 +330,8 @@
           "phase5-c3-staff-assignment-control-plane",
           "phase5-d6-real-external-authority-content",
           "phase5-production-readiness-e",
-          "fe002-upstream-integration-readiness"
+          "fe002-upstream-integration-readiness",
+          "phase4-caregiver-action-plan"
         ]
       }
     },
@@ -335,7 +350,8 @@
           "common-core-goal-confirmgoal-runtime",
           "phase5-c3-staff-assignment-control-plane",
           "012-digital-use-assessment-runtime",
-          "fe002-upstream-integration-readiness"
+          "fe002-upstream-integration-readiness",
+          "phase4-caregiver-action-plan"
         ]
       }
     },
@@ -354,7 +370,8 @@
           "common-core-goal-confirmgoal-runtime",
           "phase5-c3-staff-assignment-control-plane",
           "012-digital-use-assessment-runtime",
-          "fe002-upstream-integration-readiness"
+          "fe002-upstream-integration-readiness",
+          "phase4-caregiver-action-plan"
         ]
       }
     },
@@ -373,7 +390,73 @@
           "common-core-goal-confirmgoal-runtime",
           "phase5-c3-staff-assignment-control-plane",
           "012-digital-use-assessment-runtime",
-          "fe002-upstream-integration-readiness"
+          "fe002-upstream-integration-readiness",
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-intervention-route",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/routes/caregiver-action-plan.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-intervention-service",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/services/caregiver-action-plan.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-intervention-contract",
+      "match": {
+        "kind": "EXACT",
+        "path": "packages/contracts/src/caregiver-action-plan-schemas.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-action-plan-domain",
+      "match": {
+        "kind": "EXACT",
+        "path": "packages/domain/src/caregiver-action-plan.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-action-plan-migration-045",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/045_phase4_caregiver_action_plan.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
         ]
       }
     },
