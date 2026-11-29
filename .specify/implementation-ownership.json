@@ -120,6 +120,20 @@
       }
     },
     {
+      "id": "intervention-eligibility-preview-and-decision",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/services/intervention-eligibility.ts"
+      },
+      "ownership": {
+        "kind": "SHARED",
+        "features": [
+          "016-psychological-behavioral-intervention-contract-authority-reconciliation",
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
       "id": "identity-binding-api",
       "match": {
         "kind": "PREFIX",
