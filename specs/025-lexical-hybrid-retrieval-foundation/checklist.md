@@ -30,14 +30,14 @@
 
 ## Verification
 
-- [x] CHK013 下表覆盖每个 FR、AS 与 SC。集成写路径未冻结，T2504 将实际路径绑定为后续准入前置。
+- [x] CHK013 下表覆盖每个 FR、AS 与 SC。任务历史 [REQ]/[VERIFY] 固定到第一份含冻结 Spec 与任务的规划 PR，实际集成接口、生产路径与运行方式由 T2504 后的定向复审补齐。
 - [x] CHK014 独立机制任务可在不削弱上游守卫、夹具和验收期望的前提下完成。
-- [x] CHK015 同 PG18 环境、扩展和词典、独立 oracle、真实 020/023 和完整链的证据分别确定。等待条件在 T2504/T2506 明示。
+- [x] CHK015 G1 的默认 PG 真实用例显式 skip。正向仅由 S25_LEXICAL_PG_VERIFY=1 独立触发。PG18 两扩展、词典差异、runtime 角色及独立 oracle 的证据分开列明，业务 FORCE RLS 留在 T2505。真实外部与完整链结论留在 T2506。
 
 ## Review Decision
 
 - [x] CHK016 就独立机制而言没有未解决 Authority 决策。024 实物与合法调用权未获证，需 T2504 与受影响的重新冻结。
-- [x] CHK017 第一组路径独立，两个机制任务各有证明。任何集成工作仍由定向复审和准入把关。
+- [x] CHK017 第一组路径独立，机制验证可以先在同一未合入的实现 PR 进行。最终实现和 schemaVersion 4 关闭须按计划用真实 merged PR、GOVERNANCE 登记树和有效证据完成。
 
 ## Cross-artifact coverage
 
@@ -56,4 +56,5 @@
 | 确切规格与追溯 | 冻结 blob 4f8c8d3631403f4138d5d5e62e5b1e5fd24cac35。对应 7/7 FR、6/6 AS、3/3 SC。 |
 | 独立机制准入 | 候选路径已核对无重叠且拟新增。未有独立 Audit 1、规划合入、生产归属预授权或 Developer 准入。 |
 | 集成定向冻结 | BLOCKED，待 024 审计合入的兼容接缝、使用权和真实路径证据。 |
+| 任务关闭计划 | 固定七条具体机器证据。PLANNING 初始四文件、GOVERNANCE 全部实际归属和 IMPLEMENTATION 单一完整 PR。通过提前合入的独立 provenance registry 记录之后，另开证据 PR。 |
 | Stage A 和释放 | NOT_EVALUATED，本轮只有规划。正式 Gold 和生产由各自 owner 控制。 |
