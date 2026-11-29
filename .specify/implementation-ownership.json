@@ -771,6 +771,19 @@
       }
     },
     {
+      "id": "family-alliance-target-item-persistence",
+      "match": {
+        "kind": "EXACT",
+        "path": "packages/domain/src/family-alliance-repository.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "013-digital-use-family-alliance-runtime"
+        ]
+      }
+    },
+    {
       "id": "digital-use-scene-runtime-repository",
       "match": {
         "kind": "EXACT",
@@ -790,6 +803,19 @@
       "match": {
         "kind": "EXACT",
         "path": "apps/server/api/src/services/digital-use-assessment.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "012-digital-use-assessment-runtime"
+        ]
+      }
+    },
+    {
+      "id": "digital-use-formulation-handoff-service",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/services/digital-use-problem-formulation.ts"
       },
       "ownership": {
         "kind": "FEATURE",
