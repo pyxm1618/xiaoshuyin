@@ -10,7 +10,7 @@
 >
 > Role boundary: Plan AI 1 — Selection / Specify / Clarify only
 >
-> Status: SLICE 20 SPEC — REVISION 5 FREEZE CANDIDATE (FROZEN only after remote read-back)
+> Status: SLICE 20 SPEC — FROZEN — REVISION 5 (REMOTE READ-BACK VERIFIED; effective only after final positive read-back)
 >
 > 历史状态：Revision 1（commit `c9b681ec` / spec blob `c4bea6c2`）已 `SUPERSEDED`，原因见第 27 节 Revision History。Revision 2（commit `c469c273` / spec blob `67711ee5`）**仅因 Revision 3 的窄治理修正**（Rule 8 allowance 由无条件改为实现条件性）而被 `SUPERSEDED`；其 provider-contract corrections remain valid。Revision 3（commit `d2159ea7beedaa4a37c0e50ed67235dab8dde21a` / spec blob `078982f0819954a5479086da86036ccd81d22b2c`）**SUPERSEDED ONLY BY PROVIDER RESPONSE ENVELOPE CORRECTION**；其治理修正与此前其它冻结语义继续有效。 Revision 4（main 上的 spec blob `76c10f4fc81907cb1dcb37f5d522ec7086efef5b`）**SUPERSEDED ONLY BY NATIVE HTTP OUTER ORDINAL FIELD CORRECTION**；Revision 4 的 response-envelope correction 继续有效。
 >
@@ -1402,12 +1402,12 @@ Development Authorization: NOT GRANTED
 ## 25. Final Frozen Decision
 
 ```text
-SLICE 20 PLAN AI 1: FREEZE CANDIDATE — FINAL PASS CONDITIONAL ON REMOTE READ-BACK
+SLICE 20 PLAN AI 1: FINAL PASS
 REVISION: 5 (targeted native HTTP outer ordinal field correction)
 SELECTED RESPONSIBILITY: Embedding Provider Port / Alibaba DashScope Dense+Sparse Adapter Foundation
 SELECTION MODE: route-neutral (A/B/C winner NOT selected)
-SPEC: REVISION 5 FREEZE CANDIDATE
-READY FOR PLAN AI 2 TARGETED RECONCILIATION: NO — PENDING REMOTE READ-BACK
+SPEC: FROZEN — REVISION 5
+READY FOR PLAN AI 2 TARGETED RECONCILIATION: YES
 PLANNING DEPENDENCY GATE: PASS
 RUNTIME DEPENDENCY GATE: PASS
 IMPLEMENT GATE: BLOCKED
@@ -1421,8 +1421,8 @@ DEVELOPMENT AUTHORIZATION: NOT GRANTED
 3. 本 Spec 不写生产代码、migration、测试实现、CI；
 4. 本 Spec 不修改四份 Authority Docs，不修改 Slices 016–019；
 5. 本 Spec 不选 A/B/C 胜者，不注册生产 route，不锁定生产模型；
-6. 本 Spec 当前能力证据状态为 `PROVIDER_NOT_VERIFIED`（尚无实现、尚无真实 provider 证据）；该状态不得被表述成 READY；
-7. Revision 5 仅在本次 remote re-freeze 的 read-back 成功后成为 `FROZEN — REVISION 5` 并允许 Plan AI 2 targeted reconciliation。
+6. 本 Spec 当前能力证据状态为 `PROVIDER_NOT_VERIFIED`（本轮不执行实现；Owner 提供的既有只读 ordinal 观测不构成完整 provider verification evidence）；该状态不得被表述成 READY；
+7. 上述 Revision 5 `FROZEN — REVISION 5` 与 `READY FOR PLAN AI 2 TARGETED RECONCILIATION: YES` 仅在本次 final remote read-back 成功后生效。
 8. 任何后续变更必须重新经过 Selection Gate 与 Authority 校验，不得以本 Spec 为名扩大 Scope。
 9. Revision 1（commit `c9b681ec` / spec blob `c4bea6c2`）已 `SUPERSEDED`，原因是经官方 Provider contract 证实的三类语义冲突；其历史记录保留在第 26、27 节，但不再具备 Authority。
 10. Revision 2（commit `c469c273` / spec blob `67711ee5`）的 provider-contract corrections 继续有效；Revision 3（commit `d2159ea7beedaa4a37c0e50ed67235dab8dde21a` / blob `078982f0819954a5479086da86036ccd81d22b2c`）的 governance correction 继续有效，但其 response-envelope 假设被 Revision 4 定向取代，状态为 **SUPERSEDED ONLY BY PROVIDER RESPONSE ENVELOPE CORRECTION**。
@@ -1517,20 +1517,23 @@ DEVELOPMENT AUTHORIZATION: NOT GRANTED
 | Remote read-back status | VERIFIED（exact commit / blob / compare 由本轮 closeout 从 GitHub Remote 重新读取并报告） |
 | Semantic delta | 仅 native HTTP provider response envelope contract：strict `output.embeddings` / `HTTP_OUTPUT_WRAPPED`；flat SDK-like、ambiguous、unknown fail closed；real provider evidence 记录 `observed_response_envelope` |
 
-#### Revision 5（freeze candidate；remote read-back pending）
+#### Revision 5（FROZEN，Remote Re-Freeze Record；final read-back required）
  
 | 字段 | 值 |
 | --- | --- |
 | Revision | 5（targeted native HTTP outer ordinal field correction） |
-| Status | FREEZE CANDIDATE — pending remote read-back |
+| Status | **FROZEN — REVISION 5**（candidate remote read-back VERIFIED；final record effective only after final positive read-back） |
 | Previous Revision 4 | **SUPERSEDED ONLY BY NATIVE HTTP OUTER ORDINAL FIELD CORRECTION**；response-envelope correction remains valid |
 | Branch | `specfix/020-r5-text-index-contract` |
 | Base main | `3344b17cdb46e1c36b0b134e6286d31473e2ba4e` |
 | Previous spec.md blob on main | `76c10f4fc81907cb1dcb37f5d522ec7086efef5b` |
-| Freeze candidate HEAD / spec.md blob | pending actual remote read-back |
+| Freeze candidate HEAD | `53e7fcfa25a10357a3595a1af61e9e580fa3be99` |
+| Freeze candidate spec.md blob | `f63b241ed7dcf3468156455ed2df4ec10ee4326e` |
+| Freeze record commit SHA | 本记录提交（branch head；exact SHA 由 Plan AI 1 closeout remote read-back 报告） |
+| Frozen spec.md blob SHA | branch head 的 spec.md（exact SHA 由 final remote read-back 报告） |
 | Changed files | `specs/020-embedding-provider-adapter-foundation/spec.md`（仅此一个） |
-| Ahead / Behind main | pending actual remote compare |
-| Remote read-back status | PENDING |
+| Ahead / Behind main | freeze candidate: ahead 1 / behind 0（远端 compare 已核验）；final record 由 closeout remote compare 报告 |
+| Remote read-back status | VERIFIED（candidate commit `53e7fcfa25a10357a3595a1af61e9e580fa3be99` / blob `f63b241ed7dcf3468156455ed2df4ec10ee4326e`；远端正文与提交内容完全一致，compare 仅一个 spec.md）；final record 必须由 closeout 再次正向读回核验 |
 | Semantic delta | `output.embeddings[].index` → `output.embeddings[].text_index` only |
 
 ---
@@ -1543,7 +1546,7 @@ DEVELOPMENT AUTHORIZATION: NOT GRANTED
 | 2 | branch `spec/020-embedding-provider-adapter-foundation`，Revision 2 freeze candidate commit `b69e7726f98f9c4868238e9ea77d832e056e7475`（blob `e83af6baaf835d5855fd231a5f815c4e3f22b074`）；final frozen HEAD `c469c27333cd80cc6f22d091683a74df5ecfcdc0`（blob `67711ee5a67b34c927f8f26058fab8cf430c4a71`） | **SUPERSEDED ONLY BY NARROW GOVERNANCE CORRECTION** | 依据第 2.3 节 Provider Contract Baseline 的官方合同事实定向修正；其 provider-contract corrections remain valid，未被推翻 |
 | 3 | branch `spec/020-embedding-provider-adapter-foundation`，final frozen HEAD `d2159ea7beedaa4a37c0e50ed67235dab8dde21a`，spec.md blob `078982f0819954a5479086da86036ccd81d22b2c` | **SUPERSEDED ONLY BY PROVIDER RESPONSE ENVELOPE CORRECTION** | Revision 3 governance correction（Rule 8 allowance implementation-conditional）继续有效；仅 response-envelope 假设被 Revision 4 定向取代 |
 | 4 | branch `spec/020-embedding-provider-adapter-foundation`，historical frozen HEAD / blob 由 Revision 4 remote read-back closeout 报告 | **SUPERSEDED ONLY BY NATIVE HTTP OUTER ORDINAL FIELD CORRECTION** | 单一语义修正：native HTTP response envelope contract → strict `HTTP_OUTPUT_WRAPPED` normalization；flat SDK-like/ambiguous/unknown fail closed；`observed_response_envelope` evidence |；response-envelope correction remains valid
-| 5 | branch `specfix/020-r5-text-index-contract`，exact frozen HEAD / blob 由本轮 remote read-back closeout 报告 | **FREEZE CANDIDATE — PENDING REMOTE READ-BACK** | 单一语义修正：native HTTP outer ordinal `index` → `text_index`；Revision 2–4 其它冻结语义不变 |
+| 5 | branch `specfix/020-r5-text-index-contract`，exact frozen HEAD / blob 由本轮 remote read-back closeout 报告 | **FROZEN — REVISION 5（final remote read-back 后生效）** | 单一语义修正：native HTTP outer ordinal `index` → `text_index`；Revision 2–4 其它冻结语义不变 |
 
 Revision 2 的变更范围（只做定向修正，不扩大 Scope；以下 provider-contract corrections 在 Revision 3 中保持有效、未被重写）：
 
