@@ -566,6 +566,19 @@
       }
     },
     {
+      "id": "professional-knowledge-migration-043",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/043_professional_knowledge_audit_and_self_review_boundary.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "017-professional-knowledge-foundation"
+        ]
+      }
+    },
+    {
       "id": "professional-knowledge-domain",
       "match": {
         "kind": "EXACT",
