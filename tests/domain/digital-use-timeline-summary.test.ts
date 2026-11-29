@@ -22,6 +22,10 @@ const actor = {
 };
 const familyId = '00000000-0000-7000-8000-000000000003';
 const caseId = '00000000-0000-7000-8000-000000000004';
+const timelineRef = {
+  type: 'SCENE_ARTIFACT' as const,
+  id: '00000000-0000-7000-8000-000000000030',
+};
 const evidenceRef = {
   type: 'ASSERTION' as const,
   id: '00000000-0000-7000-8000-000000000010',
@@ -35,7 +39,7 @@ function ctx(nodeCode: string, response: Record<string, unknown>) {
     caseId,
     nodeCode,
     response,
-    currentInputRefs: [evidenceRef],
+    currentInputRefs: nodeCode === 'A2010' ? [timelineRef] : [evidenceRef],
   };
 }
 
@@ -83,6 +87,7 @@ describe('T1214 A2007 timeline artifact', () => {
 
   it('uses append-only supersession for a legal later artifact revision', async () => {
     getLatestSceneArtifact.mockResolvedValueOnce({
+      owner_person_id: actor.personId,
       id: '00000000-0000-7000-8000-000000000019',
       revision: 2,
     });
@@ -112,8 +117,9 @@ describe('T1215 A2010 solution summary boundary', () => {
       async (_tx: unknown, _caseId: string, type: string) => {
         if (type === 'TIMELINE') {
           return {
-            id: '00000000-0000-7000-8000-000000000030',
+            id: timelineRef.id,
             revision: 1,
+            source_node_code: 'A2007',
             data: {
               timeline: { chosenDate: '2026-12-01' },
               followUpBasis: {
