@@ -2349,6 +2349,120 @@ describe('T1218 Digital Use runtime hardening', () => {
     }
   });
 
+  it.each([
+    ['examples', 'revocation'],
+    ['examples', 'expiration'],
+    ['faq', 'revocation'],
+    ['faq', 'expiration'],
+  ] as const)('D42 %s waits for final Case authority and rejects reviewer %s during that check', async (asset, invalidation) => {
+    const reviewer = await loginWithLabel(app, `d42-${asset}-${invalidation}`);
+    const { rows: [assignment] } = await admin.query<{ id: string }>(
+      `INSERT INTO staff_assignments (
+         account_id,person_id,capability,scope_type,granted_by_account_id,granted_at,valid_from
+       ) VALUES ($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1,'2024-12-01','2024-12-01') RETURNING id`,
+      [reviewer.accountId, reviewer.personId]
+    );
+    let expiresAt: string | null = null;
+    let makeProofExpire = false;
+    const contentApp = await buildApp({
+      phoneUseContract: {
+        staticProfessionalContent: {
+          async resolveCurrentPublication(binding) {
+            expiresAt = makeProofExpire ? new Date(Date.now() + 800).toISOString() : null;
+            return {
+              ...binding,
+              packageId: 'fixture-approved-phone-use-content',
+              approvalProofRef: 'fixture-proof:phone-use-content',
+              reviewer: {
+                accountId: reviewer.accountId,
+                personId: reviewer.personId,
+                assignmentId: assignment!.id,
+                qualificationRef: 'fixture-qualification:phone-use-content',
+                qualificationStatus: 'VALID',
+                qualificationScope: { asset: binding.asset, scenePackageVersion: binding.scenePackageVersion },
+                qualificationValidFrom: '2024-12-01T00:00:00.000Z',
+                qualificationValidTo: asset === 'faq' ? expiresAt : null,
+              },
+              reviewStatus: 'APPROVED',
+              publicationStatus: 'PUBLISHED',
+              lifecycleStatus: 'CURRENT',
+              reviewedAt: '2025-01-01T00:00:00.000Z',
+              publishedAt: '2025-01-02T00:00:00.000Z',
+              effectiveFrom: '2025-01-02T00:00:00.000Z',
+              effectiveTo: asset === 'examples' ? expiresAt : null,
+            };
+          },
+        },
+      },
+    });
+    await contentApp.ready();
+    try {
+      const label = `d42-${asset}-${invalidation}`;
+      let f: Fixture;
+      if (asset === 'examples') {
+        f = await fixture(label, contentApp);
+        await forceSceneNode(f, 'A4002');
+      } else {
+        const prepared = await preparePhoneContractCase(label);
+        f = prepared.f;
+        const source = await insertTimelineArtifact(f, 1);
+        const draft = await app.inject({
+          method: 'POST',
+          url: `/api/v1/cases/${f.caseId}/digital-use/contract/drafts`,
+          headers: commandHeaders(f.manager.token, `${label}-draft`),
+          payload: prepared.draftPayload([{ type: 'SCENE_ARTIFACT', id: source.id }]),
+        });
+        expect(draft.statusCode, draft.body).toBe(201);
+        for (const participant of [f.manager, prepared.child]) {
+          const confirmed = await app.inject({
+            method: 'POST',
+            url: `/api/v1/cases/${f.caseId}/digital-use/contract/1/confirm`,
+            headers: commandHeaders(participant.token, `${label}-confirm-${participant.personId}`),
+            payload: { expectedCaseVersion: f.caseVersion, expectedDraftRevision: 1 },
+          });
+          expect(confirmed.statusCode, confirmed.body).toBe(200);
+        }
+      }
+      const readAsset = () => contentApp.inject({
+        method: 'GET',
+        url: `/api/v1/cases/${f.caseId}/digital-use/contract/${asset}`,
+        headers: auth(f.manager.token),
+      });
+      expect((await readAsset()).statusCode).toBe(200);
+
+      const authorize = familyAuthorization.requireFamilyAction;
+      let reads = 0;
+      makeProofExpire = invalidation === 'expiration';
+      const gate = vi.spyOn(familyAuthorization, 'requireFamilyAction').mockImplementation(async (tx, input) => {
+        const result = await authorize(tx, input);
+        if (input.caseId === f.caseId && input.action === 'CASE_READ_ASSESSMENT_SCENE' && ++reads === 2) {
+          if (invalidation === 'revocation') {
+            await admin.query(
+              'UPDATE staff_assignments SET revoked_at=clock_timestamp(),revoked_by_account_id=$2 WHERE id=$1',
+              [assignment!.id, reviewer.accountId]
+            );
+          } else {
+            await admin.query(
+              'SELECT pg_sleep(greatest(extract(epoch FROM $1::timestamptz - clock_timestamp()), 0) + 0.03)',
+              [expiresAt]
+            );
+          }
+        }
+        return result;
+      });
+      try {
+        const denied = await readAsset();
+        expect(reads).toBe(2);
+        expect(denied.statusCode).toBe(409);
+        expect(denied.json().code).toBe('PHONE_USE_CONTRACT_CONTENT_STALE');
+      } finally {
+        gate.mockRestore();
+      }
+    } finally {
+      await contentApp.close();
+    }
+  });
+
   it('blocks A4003 when the current policy requires unsupported continuous usage reminders', async () => {
     const f = await fixture('s14-roleplay-required-usage-reminders');
     await forceSceneNode(f, 'A4003');
