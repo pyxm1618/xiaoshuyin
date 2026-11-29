@@ -24,6 +24,7 @@ import {
   buildTimelineArtifactData,
   evaluateIntegratedTriage,
   hasMeaningfulDigitalUseTimeline,
+  TIMELINE_REQUIRED_REASON,
 } from '@xiaoshuyin/scenes/digital-use';
 import type {
   DigitalUseConditionState,
@@ -243,7 +244,6 @@ const TimelineScalar = z.union([
   z.boolean(),
 ]);
 
-export const TIMELINE_REQUIRED_REASON = 'A2007_TIMELINE_REQUIRED';
 
 const A2007Response = z.strictObject({
   timeline: z.record(z.string().min(1).max(64), TimelineScalar),

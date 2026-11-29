@@ -33,6 +33,8 @@ import {
 } from '@xiaoshuyin/domain';
 import {
   DIGITAL_USE_PACKAGE_VERSION,
+  TIMELINE_REQUIRED_REASON,
+  TIMELINE_REPAIRED_REASON,
   DIGITAL_USE_SCENE_CODE,
   evaluateIntegratedTriage,
   resolveDigitalUseRuntimeNode,
@@ -61,7 +63,6 @@ import {
 } from './digital-use-assessment.js';
 import {
   applyDigitalUseNodeSemantics,
-  TIMELINE_REQUIRED_REASON,
   shouldPrepareProblemFormulationHandoff,
 } from './digital-use-node-semantics.js';
 import { loadIntegratedTriageEvidence } from './digital-use-triage-evidence.js';
@@ -72,6 +73,7 @@ import {
 import {
   assertCurrentDigitalUseProblemFormulation,
   assertDigitalUseCaseLifecycle,
+  canRefreshLegacySummary,
   assertRecordedDigitalUseSolutionStage,
 } from './digital-use-case-lifecycle.js';
 import {
@@ -394,8 +396,6 @@ export function requireResolvedRoute(result: DigitalUseRoutingResult): ResolvedR
   throw nodeError('SCENE_ROUTE_BLOCKED', result.code);
 }
 
-const TIMELINE_REPAIRED_REASON = 'A2007_TIMELINE_REPAIRED';
-
 async function isLegacySummaryRefresh(
   tx: pg.PoolClient,
   current: SceneNodeStateRow,
@@ -403,13 +403,7 @@ async function isLegacySummaryRefresh(
 ): Promise<boolean> {
   if (current.node_code !== 'A2010' || current.status !== 'COMPLETED') return false;
   const previous = await getLatestSceneArtifact(tx, current.case_id, 'SOLUTION_SUMMARY');
-  return (
-    previous !== null &&
-    previous.source_node_code === 'A2010' &&
-    previous.owner_person_id === actorPersonId &&
-    !Object.hasOwn(previous.data, 'document') &&
-    current.output_refs.some((ref) => ref.type === 'SCENE_ARTIFACT' && ref.id === previous.id)
-  );
+  return canRefreshLegacySummary(current, previous, actorPersonId);
 }
 
 async function reopenHistoricalTimeline(

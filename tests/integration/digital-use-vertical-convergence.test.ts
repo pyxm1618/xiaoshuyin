@@ -884,6 +884,8 @@ describe('Digital Use vertical convergence', () => {
     await admin.query("UPDATE scene_artifacts SET data=data-'document' WHERE id=$1", [summary.id]);
 
     const scene = await getScene(f);
+    expect(scene.downstream.available).toBe(true);
+    expect(scene.reachableNodes.map((node: any) => node.nodeCode)).not.toContain('A2010');
     expect(scene.artifacts.find((artifact: any) => artifact.id === summary.id)).toEqual(summary);
     const node = await app.inject({
       method: 'GET',
@@ -974,11 +976,29 @@ describe('Digital Use vertical convergence', () => {
     expect(replay.statusCode, replay.body).toBe(200);
     expect(replay.json()).toEqual(accepted.json());
 
-    await respondNode(f, 'A2010', { action: 'GENERATE_SUMMARY' });
+    await admin.query('UPDATE scene_artifacts SET owner_person_id=$1 WHERE id=$2', [f.targetPersonId, summary.id]);
+    const otherAuthor = await getScene(f);
+    expect(otherAuthor.downstream).toMatchObject({ available: false, routeIntent: null });
+    expect(otherAuthor.reachableNodes.map((node: any) => node.nodeCode)).not.toContain('A2010');
+    await admin.query('UPDATE scene_artifacts SET owner_person_id=$1 WHERE id=$2', [f.manager.personId, summary.id]);
+
+    const readCorrection = async (expected: 'A2007' | 'A2010') => {
+      const scene = await getScene(f);
+      expect(scene.downstream).toMatchObject({ available: false, routeIntent: expected });
+      expect(scene.currentNode.nodeCode).toBe(expected);
+      expect(scene.reachableNodes.map((node: any) => node.nodeCode)).toContain(expected);
+      for (const nodes of [scene.activeNodes, scene.reachableNodes]) {
+        expect(nodes.map((node: any) => node.nodeCode)).not.toContain('A3000');
+        expect(nodes.map((node: any) => node.nodeCode)).not.toContain('A4001');
+      }
+      return scene.downstream.routeIntent;
+    };
+    await respondNode(f, await readCorrection('A2010'), { action: 'GENERATE_SUMMARY' });
     await heldLanes();
-    await respondNode(f, 'A2007', { timeline: { reviewDate: '2026-12-03' } });
+    await respondNode(f, await readCorrection('A2007'), { timeline: { reviewDate: '2026-12-03' } });
     await heldLanes();
-    const repaired = await respondNode(f, 'A2010', { action: 'GENERATE_SUMMARY' });
+    const repaired = await respondNode(f, await readCorrection('A2010'), { action: 'GENERATE_SUMMARY' });
+    expect(repaired.downstream.available).toBe(true);
     expect(repaired.artifacts.find((artifact: any) => artifact.id === summary.id).data)
       .not.toHaveProperty('document');
 

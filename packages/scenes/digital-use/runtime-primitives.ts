@@ -121,6 +121,9 @@ function timelineTiming(input: unknown): { label: string; time: string }[] | nul
   return timing;
 }
 
+export const TIMELINE_REQUIRED_REASON = 'A2007_TIMELINE_REQUIRED';
+export const TIMELINE_REPAIRED_REASON = 'A2007_TIMELINE_REPAIRED';
+
 export function hasMeaningfulDigitalUseTimeline(input: unknown): boolean {
   return timelineTiming(input) !== null;
 }
