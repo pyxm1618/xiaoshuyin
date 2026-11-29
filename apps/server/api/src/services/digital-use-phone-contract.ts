@@ -185,14 +185,21 @@ async function resolveStaticProfessionalPublication(
 
 async function assertCurrentStaticProfessionalPublication(
   tx: pg.PoolClient,
-  proof: z.infer<typeof PublicationProof>
+  proof: z.infer<typeof PublicationProof>,
+  refreshPublication: () => Promise<z.infer<typeof PublicationProof>>,
 ): Promise<void> {
   const { reviewer } = proof;
   const { accountId, personId, assignmentId } = reviewer;
+  const assignment = { assignmentId, accountId, personId, reviewedAt: proof.reviewedAt };
   await setProfessionalReleaseReviewerContext(tx, accountId);
-  const checkedAt = await lockCurrentProfessionalReviewAssignmentAtReview(tx, {
-    assignmentId, accountId, personId, reviewedAt: proof.reviewedAt,
-  });
+  if (await lockCurrentProfessionalReviewAssignmentAtReview(tx, assignment) === null) {
+    staticProfessionalContentUnavailable();
+  }
+  // The external authority can change while we wait for the local release locks.
+  const current = await refreshPublication();
+  if (hashPayload(current) !== hashPayload(proof)) staticProfessionalContentUnavailable();
+  // The reviewer or proof can also expire while the provider is resolving.
+  const checkedAt = await lockCurrentProfessionalReviewAssignmentAtReview(tx, assignment);
   if (checkedAt === null) staticProfessionalContentUnavailable();
   const now = checkedAt.getTime();
   if (
@@ -907,6 +914,7 @@ async function readProfessionalAssetGate(
   input: { actor: DigitalUseActor; familyId: string; caseId: string; nodeCode: 'A4002' | 'A4011' },
   release?: {
     proof: z.infer<typeof PublicationProof>;
+    refreshPublication: () => Promise<z.infer<typeof PublicationProof>>;
     activeContract?: Pick<PhoneUseContractVersionRow, 'id' | 'source_template_version'>;
   },
 ): Promise<PhoneUseContractVersionRow | null> {
@@ -964,7 +972,9 @@ async function readProfessionalAssetGate(
         participationId: active.child_participation_id,
       });
     }
-    if (release) await assertCurrentStaticProfessionalPublication(tx, release.proof);
+    if (release) {
+      await assertCurrentStaticProfessionalPublication(tx, release.proof, release.refreshPublication);
+    }
     return active;
   });
 }
@@ -985,14 +995,16 @@ export async function getPhoneUseContractExamples(
 ) {
   await readProfessionalAssetGate(pool, { ...input, nodeCode: 'A4002' });
   const content = resolvePhoneUseContractContent(PHONE_USE_CONTRACT_CONTENT_VERSION);
-  const proof = await resolveStaticProfessionalPublication(professionalContentAuthority, {
+  const binding: StaticProfessionalAssetBinding = {
     asset: 'EXAMPLES',
     scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
     contentVersion: content.meta.contentVersion,
     sourceBlob: content.meta.sourceBlob,
     contentHash: hashPayload(content.examples),
-  });
-  await readProfessionalAssetGate(pool, { ...input, nodeCode: 'A4002' }, { proof });
+  };
+  const refreshPublication = () => resolveStaticProfessionalPublication(professionalContentAuthority, binding);
+  const proof = await refreshPublication();
+  await readProfessionalAssetGate(pool, { ...input, nodeCode: 'A4002' }, { proof, refreshPublication });
   return { meta: content.meta, examples: content.examples };
 }
 
@@ -1004,15 +1016,17 @@ export async function getPhoneUseContractFaq(
   const active = await readProfessionalAssetGate(pool, { ...input, nodeCode: 'A4011' });
   if (!active) throw contractError('PHONE_USE_CONTRACT_NOT_FOUND');
   const content = resolvePhoneUseContractContent(active.source_template_version);
-  const proof = await resolveStaticProfessionalPublication(professionalContentAuthority, {
+  const binding: StaticProfessionalAssetBinding = {
     asset: 'FAQ',
     scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
     contentVersion: content.meta.contentVersion,
     sourceBlob: content.meta.sourceBlob,
     contentHash: hashPayload(content.faq),
-  });
+  };
+  const refreshPublication = () => resolveStaticProfessionalPublication(professionalContentAuthority, binding);
+  const proof = await refreshPublication();
   const current = await readProfessionalAssetGate(
-    pool, { ...input, nodeCode: 'A4011' }, { proof, activeContract: active }
+    pool, { ...input, nodeCode: 'A4011' }, { proof, refreshPublication, activeContract: active }
   );
   if (!current) throw contractError('PHONE_USE_CONTRACT_NOT_FOUND');
   return {

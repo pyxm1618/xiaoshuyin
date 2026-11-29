@@ -2352,9 +2352,11 @@ describe('T1218 Digital Use runtime hardening', () => {
   it.each([
     ['examples', 'revocation'],
     ['examples', 'expiration'],
+    ['examples', 'publication withdrawal'],
     ['faq', 'revocation'],
     ['faq', 'expiration'],
-  ] as const)('D42 %s waits for final Case authority and rejects reviewer %s during that check', async (asset, invalidation) => {
+    ['faq', 'publication withdrawal'],
+  ] as const)('D42 %s rejects %s during the final Case authority check', async (asset, invalidation) => {
     const reviewer = await loginWithLabel(app, `d42-${asset}-${invalidation}`);
     const { rows: [assignment] } = await admin.query<{ id: string }>(
       `INSERT INTO staff_assignments (
@@ -2364,11 +2366,13 @@ describe('T1218 Digital Use runtime hardening', () => {
     );
     let expiresAt: string | null = null;
     let makeProofExpire = false;
+    let publicationWithdrawn = false;
     const contentApp = await buildApp({
       phoneUseContract: {
         staticProfessionalContent: {
           async resolveCurrentPublication(binding) {
-            expiresAt = makeProofExpire ? new Date(Date.now() + 800).toISOString() : null;
+            if (publicationWithdrawn) return null;
+            if (makeProofExpire) expiresAt ??= new Date(Date.now() + 800).toISOString();
             return {
               ...binding,
               packageId: 'fixture-approved-phone-use-content',
@@ -2441,6 +2445,8 @@ describe('T1218 Digital Use runtime hardening', () => {
               'UPDATE staff_assignments SET revoked_at=clock_timestamp(),revoked_by_account_id=$2 WHERE id=$1',
               [assignment!.id, reviewer.accountId]
             );
+          } else if (invalidation === 'publication withdrawal') {
+            publicationWithdrawn = true;
           } else {
             await admin.query(
               'SELECT pg_sleep(greatest(extract(epoch FROM $1::timestamptz - clock_timestamp()), 0) + 0.03)',
