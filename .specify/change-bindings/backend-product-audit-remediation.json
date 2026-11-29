@@ -53,6 +53,7 @@
       "feature": "017-professional-knowledge-foundation",
       "specPath": "specs/017-professional-knowledge-foundation",
       "implementationPaths": [
+        "apps/server/api/src/db/tx.ts",
         "packages/domain/src/professional-knowledge-repository.ts"
       ]
     }
