@@ -48,7 +48,10 @@ describe('Consent Read Integration (T060)', () => {
       headers: auth(token),
     });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ items: [] });
+    // FE002 adds an explicitly incomplete consent-administration projection.
+    expect(res.json()).toEqual({ items: [], consentAdministrationRecovery: {
+      scope: 'GUARDIAN_CONSENT_ADMINISTRATION', completeness: 'NOT_A_FAMILY_ROSTER', subjects: [],
+    } });
   });
 
   it('T060: GET /consents with family returns { items: [...] }', async () => {
