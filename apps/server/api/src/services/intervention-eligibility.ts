@@ -249,14 +249,18 @@ export async function evaluateCurrentInterventionEligibilityInTransaction(
   const requiredEvidence = new Set(
     definition?.semantic.supporting_evidence_requirements ?? []
   );
+  const formulationContent = authoritativeFormulation === null
+    ? null
+    : contentOf(authoritativeFormulation);
   const evidenceSet =
-    authoritativeFormulation === null || requiredEvidence.size === 0
+    formulationContent === null || requiredEvidence.size === 0
       ? { refs: [], members: [] }
-      : await deriveAuthoritativeEvidenceSet(
-          tx,
-          input.caseId,
-          contentOf(authoritativeFormulation)
-        );
+      : await deriveAuthoritativeEvidenceSet(tx, input.caseId, formulationContent);
+  const explicitConflictRefs = new Set(
+    formulationContent?.conflicts.flatMap(({ evidenceRefs }) =>
+      (evidenceRefs ?? []).map(canonicalEvidenceKey)
+    )
+  );
   const evidence: Record<
     string,
     {
@@ -275,7 +279,7 @@ export async function evaluateCurrentInterventionEligibilityInTransaction(
     if (!requiredEvidence.has(ref)) continue;
     evidence[ref] = {
       state:
-        member.conflictGroupId !== null
+        member.conflictGroupId !== null || explicitConflictRefs.has(ref)
           ? 'CONFLICTING'
           : member.unknownState === null
             ? member.usable
