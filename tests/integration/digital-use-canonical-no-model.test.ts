@@ -1194,6 +1194,33 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     expect(secondEndpoint.statusCode).toBe(404);
   });
 
+  it('keeps a Goal unconfirmed when its completed legacy timeline has no time', async () => {
+    const family = await fixture('goal-invalid-historical-timeline');
+    const scene = await finishA2010ForGoal(family);
+    const formulation = await currentGoalFormulation(family);
+    const saved = await saveGoalFor(family, scene.caseVersion, formulation, crypto.randomUUID());
+    expect(saved.statusCode, saved.body).toBe(201);
+    const goal = saved.json();
+    // Represent an existing v1 row produced by the old A2007 contract.
+    const old = await admin.query(
+      `UPDATE scene_artifacts SET data = jsonb_set(data, '{timeline}', $2::jsonb)
+       WHERE case_id=$1 AND artifact_type='TIMELINE' RETURNING id`,
+      [family.caseId, JSON.stringify({ undecided: false })]
+    );
+    expect(old.rowCount).toBe(1);
+    const confirmed = await confirmGoalFor(
+      family, goal.caseVersion, goal.goalId, goal.goalVersion, crypto.randomUUID()
+    );
+    expect(confirmed.statusCode, confirmed.body).toBe(409);
+    expect(confirmed.json().code).toBe('CASE_PHASE_CONFLICT');
+    const stored = await admin.query(
+      `SELECT c.phase, g.confirmation_state FROM cases c JOIN goals g ON g.case_id=c.id
+       WHERE c.id=$1 AND g.goal_id=$2`,
+      [family.caseId, goal.goalId]
+    );
+    expect(stored.rows).toEqual([{ phase: 'GOALS', confirmation_state: 'UNCONFIRMED' }]);
+  });
+
   it('rejects ConfirmGoal while A2010 is incomplete and leaves the Case in GOALS', async () => {
     const f = await fixture('goal-a2010-incomplete');
     let scene = await triage(f, true, 'A', 'A');

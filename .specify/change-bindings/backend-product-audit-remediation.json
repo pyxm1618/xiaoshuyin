@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "changeId": "backend-product-audit-remediation",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "common-core-goal-confirmgoal-runtime",
+      "specPath": "specs/common-core-goal-confirmgoal-runtime",
+      "implementationPaths": [
+        "apps/server/api/src/services/goals.ts"
+      ]
+    },
+    {
+      "feature": "008-problem-formulation-core",
+      "specPath": "specs/008-problem-formulation-core",
+      "implementationPaths": [
+        "apps/server/api/src/services/problem-formulations.ts",
+        "packages/domain/src/problem-formulations.ts"
+      ]
+    },
+    {
+      "feature": "013-digital-use-family-alliance-runtime",
+      "specPath": "specs/013-digital-use-family-alliance-runtime",
+      "implementationPaths": [
+        "packages/domain/src/family-alliance-repository.ts"
+      ]
+    },
+    {
+      "feature": "012-digital-use-assessment-runtime",
+      "specPath": "specs/012-digital-use-assessment-runtime",
+      "implementationPaths": [
+        "apps/server/api/src/services/digital-use-node-response.ts",
+        "apps/server/api/src/services/digital-use-node-semantics.ts",
+        "apps/server/api/src/services/digital-use-phone-contract.ts",
+        "apps/server/api/src/services/digital-use-problem-formulation.ts",
+        "apps/server/api/src/services/digital-use-roleplay.ts",
+        "packages/domain/src/phone-use-contract-repository.ts",
+        "packages/domain/src/scene-runtime-repository.ts",
+        "packages/scenes/digital-use/runtime-primitives.ts"
+      ]
+    }
+  ]
+}
