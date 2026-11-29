@@ -16,7 +16,8 @@
 > 勾选规则：
 > - PASS 必须附**新鲜执行证据**（命令 + 真实输出 + 时间）。
 > - 无法执行 → 记 `BLOCKED` / `NOT VERIFIED`，**不得**记 PASS。
-> - 不允许为了让实现通过而修改本 Checklist、`spec.md`、既有测试或既有 fixture。
+> - 默认禁止修改既有测试、snapshot 或 fixture 来掩盖错误实现（AGENTS.md §2）。Revision 5 唯一窄例外：仅为 Frozen Spec 定向 supersede 的 native HTTP raw outer ordinal `index` → `text_index`，允许 test-first 修改既有 `tests/ai/embedding-dashscope-adapter.test.ts` 及仅机械必要的既有 Slice 20 validation tests（含测试内部机械必要的合成 fixture 修正）。禁止无关既有测试/fixture、其它 Slice 测试、snapshot broad rewrite、assertion weakening、删除 negative cases 或为错误 production behavior 放宽测试。 不得为错误实现修改 Checklist 或 Frozen Spec。
+> - Revision 5 applicability：A–O + Q 所有当前适用、可执行检查必须以 exact-head 新鲜证据 PASS；P 保持原有真实 Provider 验证语义（PASS 或如实 NOT VERIFIED）。历史一次性建立条件（初始无竞争实现、初始 ownership 注册、初始 governance bootstrap）以原 admitted/merged lineage 的真实历史证据 + 当前 canonical implementation/ownership 仍唯一且未扩大 + 无 competing replacement 证明；不得重新制造旧状态、跳过责任或以 N/A 冒充 PASS。当前 delta、scope、Port、sparse、envelope、adapter RED/GREEN、完整回归、secret、唯一 seam、既有 ownership 不变、零新治理改动、零 SDK、unknown path fail-closed、guard-static 不变均必须实时核验。
 
 ```text
 Legend
@@ -38,7 +39,7 @@ Legend
 | CHK-A03 | Slice 16–19 Authority 未变 | diff 不含 `specs/016-*`..`specs/019-*` | 含任一 |
 | CHK-A04 | Spec 语义未被改写 | diff 不含 `specs/020-*/spec.md` | 含 `spec.md` |
 | CHK-A05 | 上游 identifier 可回溯 | `plan.md` §1.1/§1.2 列出 `V1-C34`、`V1-X14`、§4.2/§13.2/§13.3/§20、§11.2/§11.3 | 缺失任一 |
-| CHK-A06 | 无竞争 Slice 20 实现 | main 上无 `apps/server/api/src/ai/`；`packages/` 无 `ai|rag|memory` | 存在任一 |
+| CHK-A06 | 无竞争 Slice 20 实现 | HISTORICAL INITIAL-DEVELOPMENT CONDITION：原始实现前无竞争 embedding implementation；Revision 5：已 admitted/merged 的 canonical Slice 20 implementation 必须存在，ownership 唯一且未扩大；无第二实现、duplicate DashScope seam、冲突 ownership、alternate Revision 5 provider path；`packages/ai`、`packages/rag`、`packages/memory` 仍禁止 | canonical 缺失/非已准入 lineage，或出现第二实现、duplicate seam、冲突 ownership、alternate path 或禁止目录；canonical 已存在本身绝非 FAIL |
 | CHK-A07 | 未发现 Authority 冲突 | 无法从 `Docs/**` 推出与本 Slice 相反的语义 | 存在实质冲突却继续实现 |
 | CHK-A08 | V1 Phase 识别正确 | 记录为 Phase 3，顺序与 §4.2 一致 | 发明并行 roadmap |
 
@@ -46,7 +47,7 @@ Legend
 
 | ID | 检查项 | PASS 判据 | FAIL 判据 |
 | --- | --- | --- | --- |
-| CHK-B01 | 只新增 seam 目录 | 生产代码仅在 `apps/server/api/src/ai/embedding/` | 任一生产文件在 seam 外 |
+| CHK-B01 | 生产 seam 唯一 | 历史新增唯一 seam；Revision 5 生产 delta 仅限现有 `apps/server/api/src/ai/embedding/` 的最小合同修正，不创建第二 seam | 任一生产文件在 seam 外或超出 Revision 5 delta |
 | CHK-B02 | 未创建 `packages/ai|rag|memory` | 目录不存在；`guard-static` R6 PASS | 存在 |
 | CHK-B03 | 未新增用户可见能力 | 无 route / 页面 / 推送 / 移动端改动 | 存在任一 |
 | CHK-B04 | 无 DB 依赖 | seam 无 `pg` / `drizzle` / `db/` import；无 SQL | 存在任一 |
@@ -57,21 +58,21 @@ Legend
 
 | ID | 检查项 | PASS 判据 | FAIL 判据 |
 | --- | --- | --- | --- |
-| CHK-C01 | 治理 PR 独立于实现 PR | 治理 PR diff 无 `apps/**`、`packages/**`、`db/**`、`tests/**`、change-binding | 任一同车 |
-| CHK-C02 | 治理 PR 先于实现 PR 合并 | 实现 PR base 已含 registry 规则 | 实现 PR 与 registry 同车 |
-| CHK-C03 | specs 已先进入 main | `specs/020-*/spec.md` 在实现 PR base 存在 | 缺失 |
-| CHK-C04 | ownership 只新增 1 条规则 | `rules[]` 增量 == 1 | 增量 > 1 |
+| CHK-C01 | 治理 PR 独立于实现 PR | 历史原治理 PR diff 无 `apps/**`、`packages/**`、`db/**`、`tests/**`、change-binding；当前 R5-B document-only admission 与 R5-C 分离，无新治理 PR | 历史同车或当前 admission 含非文档/新治理改动 |
+| CHK-C02 | 治理先于实现 | 历史已合并治理 lineage；当前实现 base 已含唯一既有 registry 规则，R5-B 已合并 | 缺少历史治理 lineage 或当前 admission/ownership，或实现与 registry 同车 |
+| CHK-C03 | specs 已先进入 main | 当前实现 base 中存在已 admitted 的 Revision 5 Frozen Spec blob 及三份 reconciled planning artifacts | 缺失或 blob/准入不匹配 |
+| CHK-C04 | ownership 唯一 canonical rule | 历史 `rules[]` 增量 == 1 的合并证据；当前恰好一条既有 Slice 20 canonical rule，Revision 5 registry delta == 0 | 历史证据缺失、canonical rule 缺失/重复、新增/重建/扩大 |
 | CHK-C05 | ownership path 精确 | `match.path === 'apps/server/api/src/ai/embedding/'` | 其余值 |
 | CHK-C06 | ownership kind 为 PREFIX 且带尾 `/` | `kind==='PREFIX'` 且以 `/` 结尾 | EXACT（偏离冻结决定）或未带尾 `/` |
 | CHK-C07 | ownership 为 FEATURE 且仅 1 个 feature | `ownership.kind==='FEATURE'`，`features.length===1`，值为 feature 目录名 | 其它 |
 | CHK-C08 | 无宽泛授权 | 不存在 path 为 `apps/server/api/src/ai/`、`apps/server/api/src/providers/`、`apps/server/api/src/embeddings/` 或含通配符的规则 | 存在任一 |
-| CHK-C09 | 未放宽其它 Feature 的 ownership | diff 仅新增 1 条，无修改/删除既有规则 | 有修改/删除 |
+| CHK-C09 | 未放宽 ownership | 历史仅新增一条；当前 Revision 5 registry blob 与 base 一致，无新增/修改/删除既有规则 | 无历史证据或当前 registry 有任何改动 |
 | CHK-C10 | Rule 8 全局条目完好 | `FORBIDDEN_SAFETY_IMPORTS` 仍含 `dashscope`、`@alicloud`、`openai`、`anthropic`、`guardrails`、`ollama`、`langchain` 等 | 删除任一 |
 | CHK-C11 | 治理模式声明为 MODE A | `plan.md` 明示 `GOVERNANCE MODE: MODE A — NATIVE HTTP`；且实现确实为 native HTTP + `globalThis.fetch`、无 provider SDK import | 声明 MODE B，或声明与实际依赖不符 |
 | CHK-C12 | guard blob 字节级等于 base（V15） | `git rev-parse <base>:scripts/guard-static.mjs` == `git rev-parse HEAD:scripts/guard-static.mjs` | 任一字节差异 |
 | CHK-C13 | 不存在 allowance 定义 | `scripts/guard-static.mjs` 中无 `R8_PATH_SCOPED_ALLOWANCES`、无 `isR8PathAllowed`（MODE A） | 出现任一 |
 | CHK-C14 | 不存在 provider import fixture | `--self-test` 输出 `PASS (39 synthetic fixtures validated)`；源码无 `slice20 …` fixture | 数量变化或存在新增 fixture |
-| CHK-C15 | G1b diff 恰好 1 个文件 | `git diff --name-only <main>...HEAD` == `.specify/implementation-ownership.json` | 多出任何文件（尤其 `scripts/**`） |
+| CHK-C15 | 历史 G1b diff 恰好 1 个文件 | 原已合并 G1b diff == `.specify/implementation-ownership.json`；当前 R5-B 只含四份文档，R5-C 无 registry/guard/新治理改动 | 历史 diff 不符或当前出现新治理 delta |
 | CHK-C16 | 依赖边界：无 provider SDK | `package.json` / lockfile / seam import 扫描 `dashscope`、`@alicloud`、provider SDK 命中 = 0（V16） | 命中 > 0 |
 | CHK-C17 | provider egress 只在 seam | architecture test：seam 外无 `fetch(` 出网构造；seam 内仅 `transport.ts` | 存在 seam 外 direct provider integration |
 | CHK-C18 | consumer 只经 Port | seam 外不得 import `ai/embedding/transport`、`ai/embedding/dashscope-protocol`；只能 import `index.ts` 导出面 | 存在 provider 专有模块外部引用 |
@@ -80,7 +81,7 @@ Legend
 | CHK-C21 | AS-036：MODE B NOT TRIGGERED | import 扫描命中 0 → allow set 与 fixtures 均不存在；无"为进入 MODE B"而加的 SDK | 出现 MODE B 形态但无真实 import 依据 |
 | CHK-C22 | AS-035：MODE A governance evidence 完整 | C12 + C15 + C16 + C17 + C18 + C19 + C20 全部 PASS（六项缺一即 FAIL） | 任一缺失 |
 | CHK-C23 | Rule 19 未被修改 | diff 不含 `scripts/guard-static.mjs`（因此必然不含 `checkPgvectorReadinessScope` 改动） | 有改动 |
-| CHK-C24 | 治理 PR 自身通过校验 | `guard-static`、`--self-test`（39）、`validate-governance`、`run-change-governance-tests`、`validate-change-governance --base origin/main` 全部 PASS | 任一 FAIL |
+| CHK-C24 | 治理证据及当前校验通过 | 历史 G1b 的真实校验通过证据；当前 R5-B admission 与 R5-C 各适用的 `guard-static`、`--self-test`（39）、`validate-governance`、`run-change-governance-tests`、`validate-change-governance --base <exact base>` 通过 | 缺失历史证据或任一当前适用校验 FAIL |
 | CHK-C25 | NS-039（MODE A 禁止预置放宽） | guard blob 相等 + 无新 fixture + diff 无 `scripts/**` + 无 allow set（C12/C13/C14/C15） | 任一违反 |
 | CHK-C26 | NS-040（禁止为满足 Spec 引入 SDK） | `package.json` / lockfile 无新增 provider 依赖；依赖图无 `dashscope` / `@alicloud` import（C16） | 存在任一 |
 | CHK-C27 | C20-21：治理模式由实际依赖决定 | native HTTP + 无 forbidden provider import → MODE A；ownership 无条件存在；无 allowance/fixture；若真实出现 provider import，必须先改 Spec 进入 MODE B | 声明与依赖不符，或未改 Spec 就切换 MODE B |
@@ -243,7 +244,7 @@ Legend
 | CHK-M05 | 测试 DB 边界 | contract/adapter/architecture 测试不连 DB；仅 AS-021 integration 测试使用只读 `pg` 快照，不写表 | 生产 seam 连 DB，或非 AS-021 测试连 DB，或快照测试写表 |
 | CHK-M06 | 测试不访问网络 | 无真实 HTTP；全部注入 transport | 存在网络访问 |
 | CHK-M07 | 测试不依赖真实 secret | 只用 `test-*` 占位符 | 依赖真实凭据 |
-| CHK-M08 | 未改无关既有测试/fixture | Revision 5 仅允许既有 Slice 20 adapter tests 及机械必要的 validation tests 定向修正（RED/GREEN）；不得修改其它既有测试/fixture 来放宽断言 | 无关改动或削弱测试 |
+| CHK-M08 | Revision 5 既有测试窄例外 | 默认禁止修改既有测试、snapshot 或 fixture 来掩盖错误实现（AGENTS.md §2）。Revision 5 唯一窄例外：仅为 Frozen Spec 定向 supersede 的 native HTTP raw outer ordinal `index` → `text_index`，允许 test-first 修改既有 `tests/ai/embedding-dashscope-adapter.test.ts` 及仅机械必要的既有 Slice 20 validation tests（含测试内部机械必要的合成 fixture 修正）。禁止无关既有测试/fixture、其它 Slice 测试、snapshot broad rewrite、assertion weakening、删除 negative cases 或为错误 production behavior 放宽测试。 RED 证明旧 outer index 无效，GREEN 证明 text_index 与未受影响历史契约均通过；diff 仅授权测试 | 任一越权、删除负例、断言削弱或 RED/GREEN 缺失 |
 | CHK-M09 | 失败注入类测试存在 | 每类错误至少一条注入用例 | 缺失 |
 | CHK-M10 | Test-first 纪律 | 每个 I 任务的提交序列含「先失败的测试」 | 无法证明 |
 | CHK-M11 | AS-021 前后快照 | V14 通过；调用前后表清单/行数逐项相同 | 缺失或不同 |
@@ -302,7 +303,7 @@ Legend
 
 | ID | 检查项 | PASS 判据 | FAIL 判据 |
 | --- | --- | --- | --- |
-| CHK-Q01 | 治理前置已完成 | G1a 与 G1b 已合并，G2 独立审计已完成 | 任一未完成 |
+| CHK-Q01 | 治理前置与 Revision 5 admission 完成 | 历史 G1a/G1b 已合并、G2 独立审计已完成；当前 R5-A 独立定向 Audit 1 recheck PASS 且 R5-B 四份文档已准入 main，canonical ownership unchanged；不重做 G1b | 历史 lineage 证据缺失、当前 recheck/admission 未完成、ownership 改变 |
 | CHK-Q02 | 实现分支已 rebind | I0 记录 rebind 后的 main SHA，behind = 0 | 未 rebind 或 behind > 0 |
 | CHK-Q03 | 实现 PR 自建 change-binding | `.specify/change-bindings/020-*.json`，`classification=FEATURE_IMPLEMENTATION`，`implementationPaths` 精确等于生产 diff | 缺失/不符 |
 | CHK-Q04 | 未复用其它 binding | 无 019/其它 Slice 的 binding 复用 | 复用 |
@@ -348,7 +349,7 @@ GOVERNANCE MODE: MODE A — NATIVE HTTP
 
 ```text
 FINAL GATE RULE
-  Slice 20 只有在 A–O + Q 全部 PASS（P 允许为 NOT VERIFIED 且如实标注）时，
+  Revision 5 只有在 A–O + Q 按上述 applicability rule 全 PASS（P 允许为 NOT VERIFIED 且如实标注）时，
   才可声明 READY FOR AUDIT 2。
   任何 FAIL 存在 → 不得声明完成；任何 BLOCKED → 必须报告 BLOCKED，不得改写为 PASS。
 ```

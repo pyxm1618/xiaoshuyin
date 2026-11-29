@@ -31,6 +31,8 @@ GOVERNANCE MODE: MODE A — NATIVE HTTP
 PRODUCT IMPLEMENTATION: NOT AUTHORIZED — AUDIT 1 + SPEC/PLANNING ADMISSION REQUIRED
 ```
 Revision 2 provider corrections preserved；Revision 3 governance correction preserved；Revision 4 response-envelope correction preserved。Revision 5 唯一 delta：native HTTP outer ordinal `output.embeddings[].index` → `output.embeddings[].text_index`。本轮只做 targeted planning；后续最小生产修正预计仅涉及既有 Slice 20 ownership 内的 `apps/server/api/src/ai/embedding/dashscope-protocol.ts`、`tests/ai/embedding-dashscope-adapter.test.ts`，以及机械必要的既有 Slice 20 validation tests。不得借此重做历史实现或扩大 ownership、DB、retrieval、RAG、Slice 21、route 或 model selection。已有 Workspace observation 完成 wire contract discovery；无需再次调用 Provider 才能开始开发，deterministic tests 不依赖真实调用，既有后续 Provider verification gate 不变。
+
+本轮仅 M-01/M-02。旧全量初始实现步骤及一次性治理建立流程仅为历史记录，不是 Revision 5 当前执行授权。当前执行链以 §5.6 R5-A–R5-E 为准。
 ---
 
 ## 1. Upstream Traceability
@@ -97,10 +99,10 @@ Revision 2 provider corrections preserved；Revision 3 governance correction pre
 | 不得实现 V2–V5 能力 | NS-013/NS-021/NS-022/NS-023 由静态守卫与 architecture test 机械拒绝 |
 | 不得用自主 agent 替代确定性规则 | Adapter 无 agent、无规划、无 prompt |
 | 不得 bypass Authorization/Consent/Safety/Compliance/RLS/version gate | FR-044/FR-045 + architecture test（无 DB client、无 authorize/session role 调用） |
-| 不得改测试/快照/fixture 让错误实现通过 | Tasks 明确禁止修改既有测试与既有 fixture；只允许新增 Slice 20 自己的测试 |
+| 不得改测试/快照/fixture 让错误实现通过 | 默认禁止修改既有测试、snapshot 或 fixture 来掩盖错误实现（AGENTS.md §2）。Revision 5 唯一窄例外：仅为 Frozen Spec 定向 supersede 的 native HTTP raw outer ordinal `index` → `text_index`，允许 test-first 修改既有 `tests/ai/embedding-dashscope-adapter.test.ts` 及仅机械必要的既有 Slice 20 validation tests（含测试内部机械必要的合成 fixture 修正）。禁止无关既有测试/fixture、其它 Slice 测试、snapshot broad rewrite、assertion weakening、删除 negative cases 或为错误 production behavior 放宽测试。 |
 | 不得把 UNKNOWN/DECLINED/CONFLICT/failure 当成功 | 第 6.6 节错误模型；`PROVIDER_NOT_VERIFIED` 不得表述为 READY |
 | 不得无新鲜证据声明 PASS/READY | 第 7 节验证矩阵 + 第 8 节证据；`READY` 只在三条件同时满足时可推导 |
-| 不得因 AI 声称就合并 | 本 Plan 不授权 merge；G2 与 Slice 20 merge 均为独立决定 |
+| 不得因 AI 声称就合并 | 本 Plan 不授权 merge；历史 G2 与当前 R5-E 均是独立决定 |
 
 ### 2.3 V1 技术设计 Phase 识别
 
@@ -116,8 +118,8 @@ Revision 2 provider corrections preserved；Revision 3 governance correction pre
 | 规则 | 本 Plan 的处理 |
 | --- | --- |
 | Authority 变更必须走 authority-inputs + authority-impacts + 下游收敛 | 本 Plan 不触发任何 Authority 变更（`Docs/**` diff = 0） |
-| 生产路径所有权只能由仓库受控 registry 授予 | 第 5.2 节：Slice 20 只注册**一条** FEATURE PREFIX 规则；MODE A 下 ownership 注册**无条件必需**（C20-21） |
-| registry 变更不得与 product 实现同车 | 第 5.6 节：治理 PR（仅 registry）与实现 PR 严格分离 |
+| 生产路径所有权只能由仓库受控 registry 授予 | §5.2 历史注册恰好一条 FEATURE PREFIX；Revision 5 必须复用既有 canonical ownership，禁止新增、重建或扩大（C20-21） |
+| registry 变更不得与 product 实现同车 | §5.6 历史治理 PR 与实现 PR 严格分离；Revision 5 不重新注册、不变更 registry；R5-B 为独立 document authority admission |
 | Rule 8 是否可改由实际依赖决定 | 第 5.3 节：MODE A 下 guard **字节级不变**；Rule 8 allowance 仅 MODE B（真实 provider SDK import）才存在，当前**不成立** |
 | 完成任务的证据必须绑定真实合并实现 PR 与 `[VERIFY:...]` 契约 | `tasks.md` 每任务提供 `[REQ:...]` / `[VERIFY:...]` 契约 |
 
@@ -193,7 +195,7 @@ STOP 条件: 若实现需要修改 Docs/**、spec.md、Slice 16–19 或改动 V
 
 | 门禁类型 | 承载者 | 覆盖 NS |
 | --- | --- | --- |
-| `.specify/implementation-ownership.json`（G1b 唯一 delta） | 唯一 seam 注册 + unknown path fail closed | NS-031, NS-032, NS-039 |
+| `.specify/implementation-ownership.json`（历史 G1b 唯一 delta；Revision 5 只读核验） | canonical 唯一 seam 已注册且 unchanged + unknown path fail closed | NS-031, NS-032, NS-039 |
 | `scripts/guard-static.mjs` 现有规则（MODE A 下**字节不变**） | R6 / R8 / R10 / R11 / R17 / R19 | NS-001..NS-007, NS-014..NS-019, NS-023, NS-027, NS-029, NS-030 |
 | `tests/architecture/embedding-provider-boundary.test.ts`（新增） | 结构/依赖/命名/导出面 + provider egress 只在 seam + consumer 只经 Port + endpoint policy + 依赖边界 | NS-005, NS-006, NS-008..NS-013, NS-020..NS-026, NS-033..NS-042 |
 | diff 断言（实现 PR 的机械检查） | `git diff --name-only` | NS-001..NS-004, NS-016..NS-019 |
@@ -215,7 +217,7 @@ FORBIDDEN PATHS（生产代码绝不触碰）：
   apps/miniprogram/**
   apps/operations/**
   packages/notifications/**
-  .specify/implementation-ownership.json   ← 只在 G1b 治理 PR 修改（唯一 delta）
+  .specify/implementation-ownership.json   ← 历史 G1b 唯一 delta；Revision 5 不修改
   scripts/guard-static.mjs                 ← MODE A：任何 PR 都不得修改（字节级不变；见 AS-035 / NS-039）
   .specify/change-bindings/**              ← 只在实现 PR 创建自己的 binding
   package.json / bun.lock                  ← 零新依赖，绝不修改
@@ -268,7 +270,7 @@ Revision 5 remote truth：main `3344b17cdb46e1c36b0b134e6286d31473e2ba4e`；Froz
 | canonical 回归入口 | `scripts/verify-all.mjs`（含 `guard:static`、`typecheck`、`guard-static --self-test`、`validate-governance`、`run-governance-tests`） | 只读 |
 | 现有 evidence 目录 | `tests/evidence/`（`SKIP_DIRS` 含 `tests/evidence`） | `guard-static.mjs:22` |
 
-### 4.2 PR #111 对 Slice 20 规划的影响（关键）
+### 4.2 PR #111 对 Slice 20 原始规划的影响（历史记录；非 Revision 5 当前 prerequisite）
 
 PR #111 `fix(s19): scope pgvector static guard and align Stage A compose image` 的 guard 变更把 **Rule 19 的
 `forbiddenTokens` 与 `EmbeddingAdapter` / `RerankerAdapter` 检测收窄到 Slice 19 自己的实现面**
@@ -321,10 +323,10 @@ GOVERNANCE MODE:                MODE A — NATIVE HTTP
 
 ---
 
-## 5. Phase G — Governance Prerequisite
+## 5. Phase G — Governance Prerequisite（历史初始治理建立 + Revision 5 适用性）
 
-> 本节冻结**唯一**生产实现 seam，以及使该 seam 被 ownership 授权所需的最小治理改动。
-> 本节**不创建任何文件**；只冻结 G1b 必须提交的精确 delta（MODE A：**恰好一行** registry 规则）。
+> 本节保留原 Slice 20 唯一生产实现 seam 及历史最小治理建立设计。当前 Revision 5 复用已注册 canonical ownership；不新增治理改动。
+> §5.0–5.5 的初始注册动作及 §5.6 历史流程、§5.7–5.8 历史治理 PR 条件均是 HISTORICAL INITIAL-DEVELOPMENT CONDITION；现行 seam/ownership 精确性、MODE A、guard 与 fail-closed 安全约束仍须证明。当前流程见 §5.6 R5-A–R5-E。
 
 ### 5.0 GOVERNANCE MODE 声明（冻结）
 
@@ -344,7 +346,7 @@ GOVERNANCE MODE: MODE A — NATIVE HTTP
 
 由此冻结三条不可协商结论：
 
-1. **ownership 注册无条件必需**（MODE A 也需要；否则 seam 是 unknown production path，validator fail closed）。
+1. **初始 ownership 注册无条件必需（历史建立条件）**；Revision 5 必须证明既有唯一 canonical rule 仍有效，不重复注册；未知 production path 仍 fail closed。
 2. **`scripts/guard-static.mjs` 在 MODE A 下必须与 base 字节级一致**；不新增 allowance、不新增 fixture、不删除/不放宽任何规则。
 3. **不得为了进入 MODE B 而人为引入 SDK**（NS-040）；MODE B 只有「真实实现依赖命中 forbidden token」时才成立，当前**不成立**。
 
@@ -383,7 +385,7 @@ apps/server/api/src/ai/embedding/
 | `packages/domain/src/embedding-*.ts` | 会让 domain 依赖外部 provider；且 R11/architecture 方向错误 |
 | `db/**` / `scripts/**` | 与 Slice 19 资产重叠，且 provider 适配不属于 DB/工具层 |
 
-### 5.2 Ownership matcher 设计（G1b 唯一 delta）
+### 5.2 Ownership matcher 设计（历史 G1b 唯一 delta；Revision 5 canonical rule 只读核验）
 
 > MODE A 下 G1b 的**唯一**改动就是下面这一条 registry 规则；`scripts/guard-static.mjs` 不在此列。
 
@@ -555,12 +557,14 @@ MODE A 下 `scripts/guard-static.mjs` 字节级不变，因此：
   index.ts               Port-only 导出面
 ```
 
-### 5.6 Phase G 依赖链（G1a → G1b → G2；MODE A）
+### 5.6 Phase G 依赖链与 Revision 5 当前执行链
 
-关键机械事实（本轮核验）：`validate-change-governance.mjs` 的 `validateFeatureExists()` 要求
+**HISTORICAL INITIAL IMPLEMENTATION GOVERNANCE FLOW — 以下 G1a → G1b → G2 仅为原始一次性建立流程，不是 Revision 5 executable prerequisite。**
+
+原始规划的关键机械事实：`validate-change-governance.mjs` 的 `validateFeatureExists()` 要求
 `.specify/implementation-ownership.json` 中引用的 feature 在**被校验的 HEAD 工作树**中存在
-`specs/<feature>/spec.md`。而 `git ls-tree origin/main -- specs/020-*` 为空——Frozen Spec **未合并 main**。
-因此 **G1a 仍然必需**。
+`specs/<feature>/spec.md`。原始开发前 `git ls-tree origin/main -- specs/020-*` 为空（历史条件，非当前 main）。
+因此当时 G1a 必需；Revision 5 的 admission 见后文 R5-B。
 
 说明：validator 允许 `specs/` 与 registry 同车（`specs/` 是 fixed-exempt）；本 Plan 仍选择 G1a 独立，
 用于隔离 spec admission 与 registry governance。G1a 是**打包选择**，不是 validator 唯一允许的形态。
@@ -568,10 +572,10 @@ MODE A 下 `scripts/guard-static.mjs` 字节级不变，因此：
 ```text
 G1a  SPEC / PLANNING ADMISSION PR（文档 PR，无生产代码，无治理改动）
      内容：specs/020-embedding-provider-adapter-foundation/
-             spec.md（Frozen Revision 5，blob 91875286，逐字节不变）
+             spec.md（当时冻结的 Spec，逐字节不变）
              plan.md / checklist.md / tasks.md
      分类：specs/ 属 FIXED_EXEMPT → 不触发 change-binding
-     PASS 条件：validate-governance PASS；spec.md blob == 91875286；不含任何 .specify/** 或 scripts/** 改动
+     PASS 条件：validate-governance PASS；spec.md blob 与当时冻结 Authority 一致；不含任何 .specify/** 或 scripts/** 改动
      额外：G1a 不携带任何其它 artifact
 
        ↓（必须先合并到 main）
@@ -616,7 +620,26 @@ G2  INDEPENDENT GOVERNANCE AUDIT + MERGE（独立审计 + 独立合并决定）
 - Frozen Spec §19.2 流程约束要求治理 prerequisite 必须独立于 product implementation PR；
 - 若同车，则「治理先于实现被独立审计」这一控制完全失效。
 
-### 5.7 治理 PR 的 forbidden content（机械清单）
+**Revision 5 current flow — post-merge targeted provider-contract correction（非 initial implementation）**
+
+```text
+R5-A  Frozen Revision 5 Spec + Targeted Planning Reconciliation + Independent Targeted Audit 1 Recheck
+  ↓
+R5-B  REVISION 5 DOCUMENT AUTHORITY ADMISSION：spec.md + plan.md + checklist.md + tasks.md 进入 main（document-only）
+  ↓
+R5-C  Targeted Developer correction inside existing Slice 20 ownership
+  ↓
+R5-D  Independent Audit 2
+  ↓
+R5-E  Independent merge decision
+  ↓
+return to Slice 21 and re-freeze S before T007
+NEW OWNERSHIP REGISTRATION: NO
+```
+
+R5-A / R5-B 仅允许文档，不得修改 `.specify/**`；R5-C 不得新增、重建或扩大 ownership，不得修改 registry、guard 或其它治理规则。Frozen Spec §19.2 的开发 PR 自有 change-binding 证据责任不被本整改豁免（不是 ownership bootstrap，也不是本轮或 R5-B 的写入授权）；若与后续具体执行授权冲突，必须 STOP 提交独立裁决，不得自行放宽。R5-B 仅在独立定向 Audit 1 recheck PASS 后执行；在 R5-B admission 完成之前 IMPLEMENT GATE BLOCKED。既有 canonical Slice 20 实现必须存在，且不得存在第二实现、duplicate DashScope seam、冲突 ownership 或 alternate provider path。
+
+### 5.7 历史初始治理 PR 的 forbidden content（机械清单；Revision 5 不重开 G1b）
 
 ```text
 G1b（MODE A）绝不包含：
@@ -633,7 +656,7 @@ G1b（MODE A）绝不包含：
   任何 provider import fixture / allowance 定义 / SDK 依赖
 ```
 
-### 5.8 治理 PR 的验收命令（原样执行，检查真实输出）
+### 5.8 历史初始治理 PR 的验收命令（历史证据；Revision 5 不重做 bootstrap）
 
 ```bash
 node scripts/guard-static.mjs
@@ -657,7 +680,7 @@ git diff --name-only origin/main...HEAD
 （若 G1a 与 G1b 分属两个 PR，则 G1a 的 diff 恰好是 `specs/020-embedding-provider-adapter-foundation/{spec.md,plan.md,checklist.md,tasks.md}` 四个文件；G1a、G1b 各自的 diff 都不含 `scripts/**`。）
 
 ---
-## 6. Phase I — Product Implementation
+## 6. Phase I — Product Implementation（原始全量设计保留；Revision 5 仅执行顶部限定 delta）
 
 > 本节只冻结**结构、契约、状态机与决策**，不写实现。所有类型声明都是**契约示意**（interface / type），
 > 不是可直接落地的实现代码；Developer AI 按 `tasks.md` 的 8 字段任务落地。
@@ -1246,7 +1269,7 @@ end note
 | HTTP 客户端 | Node 26 全局 `fetch`（`globalThis.fetch`） | 已存在、零依赖、可被 `HttpTransport` 包裹以便确定性测试 |
 | 新增 npm 依赖 | **0** | `package.json` / `bun.lock` 不修改 |
 | `@alicloud` 包 | **不使用** | MODE A 下不存在任何 Rule 8 allowance；本 Plan 不引入（NS-040） |
-| 治理模式推论 | **MODE A — NATIVE HTTP** | 无命中 Rule 8 forbidden token 的 provider import → 不需要 guard 改动，只注册 ownership（C20-21） |
+| 治理模式推论 | **MODE A — NATIVE HTTP** | 无命中 Rule 8 forbidden token 的 provider import → 不需要 guard 改动；历史 ownership 已注册，Revision 5 复用（C20-21） |
 | provider 端点 | 常量 path + 配置 host | Spec §2.3：`POST https://{host}/api/v1/services/embeddings/text-embedding/text-embedding` |
 | 请求体 | `{ model, input: { texts }, parameters: { dimension, output_type, text_type, instruct? } }` | Spec §2.3 |
 | 成功响应解析字段（严格 `HTTP_OUTPUT_WRAPPED`） | `request_id`、`output.embeddings[].text_index`、`output.embeddings[].embedding`、`output.embeddings[].sparse_embedding[]`、`usage.total_tokens`、`usage.prompt_tokens?`；top-level `embeddings` 不是 native HTTP success | Spec §2.3 / FR-068 / FR-069 |
@@ -1272,7 +1295,7 @@ Frozen Spec 授权 Plan AI 2 在「Provider contract 复核后」确定映射；
 
 **MODE A 的依赖后果（与 §5.0 一致）**：本节的 native HTTP + `globalThis.fetch` + 零 provider 依赖，
 直接决定治理形态是 MODE A——`scripts/guard-static.mjs` 字节不变、无 allowance、无 provider import fixture，
-唯一治理 delta 是 ownership registry。若实现被迫引入 provider SDK，必须先改 Spec（NS-040），不得就地切换 MODE B。
+历史唯一治理 delta 是 ownership registry；Revision 5 无新治理 delta。若实现被迫引入 provider SDK，必须先改 Spec（NS-040），不得就地切换 MODE B。
 
 ### 6.13.1 Native HTTP success envelope normalization（Revision 4 envelope preserved / Revision 5 outer ordinal）
 
@@ -1591,8 +1614,8 @@ git grep -nE "dashscope|@alicloud" -- apps/server/api/src/ai/embedding package.j
 | AS-032 | I3 | V1：`7149,111290,3759,1130` → `1130,3759,7149,111290` |
 | AS-033 | I2+I4 | V2：native HTTP `HTTP_OUTPUT_WRAPPED` 响应（`request_id` + `output.embeddings` + `usage`）缺少 provider `model` echo → 成功 + `PROVIDER_MODEL_ECHO_NOT_AVAILABLE`，且 `observedResponseEnvelope==='HTTP_OUTPUT_WRAPPED'`；top-level `embeddings`（flat SDK-like）不是 native HTTP success（→ AS-038 `MALFORMED_PROVIDER_RESPONSE`） |
 | AS-034 | I4 | V1：aggregate-only → per-item `NOT_PROVIDED` |
-| AS-035 | G1b + I6（MODE A governance evidence） | ① ownership 注册存在且指向唯一 seam（§5.2 / CHK-C04..C09）；② `scripts/guard-static.mjs` 与 base blob 逐字节相同（**V15**）；③ architecture/static 证明 provider egress 只在 seam（V3 / T010）；④ consumer 只经 Port（V3 / T010）；⑤ endpoint policy 测试通过（V3 / T010）；⑥ unknown production path 仍 fail closed（`validate-change-governance` + registry 无更宽 matcher）；⑦ 依赖边界 V16 = 0 |
-| AS-036 | G1b 模式判定（MODE B 条件触发） | 当前 MODE A：`dashscope` / `@alicloud` import 扫描命中 0 → **MODE B NOT TRIGGERED**，因此 allow set 与 fixtures **均不存在**（V16 + V7 数量 39 不变 + V15）。若未来出现命中，则由 import 扫描结果驱动 MODE B，并额外要求 positive/negative + cross-path/unknown-path 拒绝 |
+| AS-035 | 历史 G1b 证据 + 当前 I6（MODE A governance evidence） | ① ownership 注册存在且指向唯一 seam（§5.2 / CHK-C04..C09）；② `scripts/guard-static.mjs` 与 base blob 逐字节相同（**V15**）；③ architecture/static 证明 provider egress 只在 seam（V3 / T010）；④ consumer 只经 Port（V3 / T010）；⑤ endpoint policy 测试通过（V3 / T010）；⑥ unknown production path 仍 fail closed（`validate-change-governance` + registry 无更宽 matcher）；⑦ 依赖边界 V16 = 0 |
+| AS-036 | 历史 G1b 证据 + 当前依赖模式判定（MODE B 条件触发） | 当前 MODE A：`dashscope` / `@alicloud` import 扫描命中 0 → **MODE B NOT TRIGGERED**，因此 allow set 与 fixtures **均不存在**（V16 + V7 数量 39 不变 + V15）。若未来出现命中，则由 import 扫描结果驱动 MODE B，并额外要求 positive/negative + cross-path/unknown-path 拒绝 |
 | AS-037 | I2+I3（HTTP_OUTPUT_WRAPPED 正常归一化） | V2：wrapped fixture 使用 `text_index=0,1`（含乱序）→ 成功、`observedResponseEnvelope==='HTTP_OUTPUT_WRAPPED'`；normalized internal `position` / public `index` 与原输入一一对应；缺失/非 number/非整数/越界/重复/仅 outer `index` → `TERMINAL / MALFORMED_PROVIDER_RESPONSE`，无输出；sparse inner `{index,value,token}` 合法且原义不变 |
 | AS-038 | I2+I3（SDK flat shape 不得冒充 native HTTP success） | V2：仅 top-level `embeddings` → `TERMINAL` / `MALFORMED_PROVIDER_RESPONSE`；无 fallback；`observedResponseEnvelope` 不得被标为 `HTTP_OUTPUT_WRAPPED` |
 | AS-039 | I2+I3+I5（Ambiguous / unknown envelope fail closed） | V2：`output.embeddings` + top-level 同时存在 → `AMBIGUOUS_PROVIDER_RESPONSE`；`data`/`result`/`payload`/`response.embeddings` 与任意深层 → `MALFORMED_PROVIDER_RESPONSE`；静态断言无 recursive finder / precedence / merge / fallback |
@@ -1683,7 +1706,7 @@ git grep -nE "dashscope|@alicloud" -- apps/server/api/src/ai/embedding package.j
 | C20-07 不依赖 Slice 17 runtime | §3.4 | architecture test 无 `professional_knowledge_*` |
 | C20-08 不依赖 Slice 18 runtime | §3.4 | architecture test 无 Gold Dataset/label/runner |
 | C20-09 不依赖 Slice 19 runtime | §3.4 | architecture test 无 pgvector/DB；V13 |
-| C20-10 治理前置独立 | §5.6, §5.7 | G1a/G1b/G2 独立；V10；diff 不含实现 |
+| C20-10 治理前置独立 | §5.6, §5.7 | 历史 G1a/G1b/G2 独立；Revision 5 R5-B document-only admission 独立先于 R5-C；V10；无新 registry delta |
 | C20-11 实现位置不预设 | §5.1, §5.2 | 唯一 seam + 精确 ownership matcher |
 | C20-12 Secret 边界 | §6.8 | V1 脱敏断言；V16 不读 secret |
 | C20-13 重试语义 | §6.7 | V1：仅 RETRYABLE 重试，受次数/预算约束 |
@@ -2082,12 +2105,12 @@ READY FOR PRODUCT IMPLEMENTATION: NO — governance prerequisite must merge firs
 1. 不创建任何生产代码、测试实现、migration、脚本、CI 改动；
 2. 不修改 `spec.md`（Frozen Revision 5 blob `91875286` 必须逐字节不变）；
 3. 不修改四份 Authority Docs、`specs/016–019`；
-4. 不修改 `.specify/implementation-ownership.json`（属 G1b）；**MODE A 下也不修改 `scripts/guard-static.mjs`（字节级冻结要求，任何 PR 都不得改）**；
+4. 不修改 `.specify/**`（历史 G1b 已建立 canonical ownership；本轮不重复注册）；**MODE A 下也不修改 `scripts/guard-static.mjs`**（字节级冻结要求）；
 5. 不注册生产 route、不选择 A/B/C、不锁生产 model；
 6. 不产生任何 `PROVIDER_VERIFIED` 证据；
 7. 不引入 provider SDK，不为进入 MODE B 而改依赖（NS-040）。
 
-**下一步**：独立 bounded Audit 1 — Revision 5 Planning Reconciliation → Spec/Planning Admission；既有治理 gate 继续适用。
+**下一步**：新的独立 Targeted Bounded Audit 1 Recheck（M-01/M-02）→ R5-B Revision 5 Document Authority Admission。历史治理建立不重做，现行治理约束继续适用。
 在独立 Audit 1 和 Admission 完成前不得进入 targeted implementation；本轮不创建 PR、不合并。
 
 ---
