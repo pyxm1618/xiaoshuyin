@@ -6,6 +6,12 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Client, Pool } from 'pg';
 
+import {
+  expectPhase4DraftPolicyInventory,
+  expectPhase4DraftTableInventory,
+  phase4DraftTables,
+} from '../setup/phase4-migration-inventory.js';
+
 const MIGRATION_URL = process.env['MIGRATION_DATABASE_URL'] ?? process.env['DATABASE_URL']!;
 const APP_URL = process.env['DATABASE_URL']!;
 
@@ -21,7 +27,7 @@ describe('RLS', () => {
     await client.end();
   });
 
-  it('all 39 business tables have ENABLE + FORCE RLS, including accounts', async () => {
+  it('all business tables have ENABLE + FORCE RLS, including accounts', async () => {
     const { rows } = await client.query(`
       SELECT relname, relrowsecurity, relforcerowsecurity
       FROM pg_class
@@ -34,7 +40,8 @@ describe('RLS', () => {
     const noRlsTables = rows.filter((r: any) => !r.relrowsecurity);
 
     // Prior reviewed owners plus Slice 16 InterventionDefinition and Slice 17 Professional Knowledge tables.
-    expect(rlsTables.length).toBe(39);
+    await expectPhase4DraftTableInventory(client);
+    expect(rlsTables.filter(row => !(phase4DraftTables as readonly string[]).includes(row.relname))).toHaveLength(39);
     expect(rlsTables.some((row) => row.relname === 'digital_use_assessment_context')).toBe(true);
     expect(noRlsTables).toEqual([]);
 
@@ -60,6 +67,7 @@ describe('RLS', () => {
       'professional_knowledge_sources',
       'professional_knowledge_review_evidence',
       'professional_knowledge_approval_evidence',
+      ...phase4DraftTables,
     ]);
     expect(rows.filter((row) => !additionalOwners.has(row.relname)).length).toBe(33);
     expect(rows.some((row) => row.relname === 'intervention_definitions')).toBe(true);
@@ -69,7 +77,8 @@ describe('RLS', () => {
     const { rows } = await client.query(
       `SELECT policyname, tablename FROM pg_policies WHERE schemaname = 'public'`
     );
-    expect(rows.length).toBe(113);
+    await expectPhase4DraftPolicyInventory(client);
+    expect(rows.filter(row => !(phase4DraftTables as readonly string[]).includes(row.tablename))).toHaveLength(113);
     expect(rows).toContainEqual({
       tablename: 'digital_use_assessment_context',
       policyname: 'digital_use_assessment_context_family_scope',

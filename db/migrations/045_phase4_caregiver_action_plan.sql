@@ -168,7 +168,7 @@ CREATE FUNCTION app.caregiver_draft_reader(p_family_id uuid, p_owner_person_id u
 RETURNS boolean
 LANGUAGE sql STABLE
 SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path = pg_catalog, public, pg_temp
 AS $function$
   SELECT p_family_id = app_family_id()
      AND p_owner_person_id = app_person_id()
