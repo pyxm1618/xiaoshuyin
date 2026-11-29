@@ -237,6 +237,26 @@ describe('Slice 17 bounded remediation — Defect 1 audit forging', () => {
     expect(await auditCount(knowledge.versionId)).toBe(0);
   });
 
+  it('reserves formal success event names across every runtime audit insert policy', async () => {
+    const { rows } = await admin.query(
+      `SELECT permissive, roles::text[] AS roles, cmd, with_check
+         FROM pg_policies
+        WHERE schemaname = 'public'
+          AND tablename = 'business_audit_events'
+          AND policyname = 'audit_professional_knowledge_formal_source'`
+    );
+
+    expect(rows).toEqual([{
+      permissive: 'RESTRICTIVE',
+      roles: ['xiaoshuyin_app'],
+      cmd: 'INSERT',
+      with_check: expect.stringMatching(
+        /event_type <> ALL .*'PROFESSIONAL_KNOWLEDGE_REVIEW_RECORDED'.*'PROFESSIONAL_KNOWLEDGE_RELEASED'/
+      ),
+    }]);
+    expect(rows[0].with_check).not.toMatch(/family_id|resource_type/);
+  });
+
   it('still accepts every legitimate runtime success event with the exact actor', async () => {
     const reviewer = await seedActor('d1-legit');
     const creator = await seedActor('d1-legit-creator');

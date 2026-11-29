@@ -12,7 +12,8 @@
 --   service actually writes. Formal review/release success audit is written by
 --   the SECURITY DEFINER primitives under their own `xiaoshuyin_migrator`
 --   policy and is unaffected; the narrow `..._authority_denial_insert` receipt
---   policy is also unaffected.
+--   policy is also unaffected. A restrictive INSERT policy reserves the two
+--   formal event names even when a different permissive policy admits the row.
 --
 -- Defect 3 — Self-review trigger search path:
 --   app.guard_professional_knowledge_self_review() resolved the unqualified
@@ -35,6 +36,17 @@ ALTER POLICY audit_professional_knowledge_insert
       'PROFESSIONAL_KNOWLEDGE_SUPERSEDED',
       'PROFESSIONAL_KNOWLEDGE_RETIRED',
       'PROFESSIONAL_KNOWLEDGE_VALIDITY_CHANGED'
+    )
+  );
+
+CREATE POLICY audit_professional_knowledge_formal_source
+  ON public.business_audit_events
+  AS RESTRICTIVE
+  FOR INSERT TO xiaoshuyin_app
+  WITH CHECK (
+    event_type NOT IN (
+      'PROFESSIONAL_KNOWLEDGE_REVIEW_RECORDED',
+      'PROFESSIONAL_KNOWLEDGE_RELEASED'
     )
   );
 
