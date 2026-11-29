@@ -296,6 +296,16 @@ describe('Finding #32 Child-authored Participation Responses API', () => {
     expect(continued.statusCode).toBe(201);
     expect(continued.json().authorPersonId).toBe(adult.personId);
 
+    const adultWithdrawn = await withdrawParticipation(h.app, adult.token, adultPart.participationId);
+    expect(adultWithdrawn.statusCode).toBe(200);
+    expect(adultWithdrawn.json().state).toBe('WITHDRAWN');
+    const adultAfterWithdrawal = await submit(adult.token, adultPart.participationId, adultFeedback,
+      `same-case-adult-after-withdraw-${crypto.randomUUID()}`);
+    expect(adultAfterWithdrawal.statusCode).toBe(409);
+    expect(adultAfterWithdrawal.json()).toMatchObject({
+      code: 'PARTICIPATION_STATE_CONFLICT', currentState: 'WITHDRAWN',
+    });
+
     const sources = await h.admin.query(
       `SELECT source_person_id, count(*)::int AS messages FROM dialogue_messages
         WHERE case_id = $1 GROUP BY source_person_id`, [f.caseId]
