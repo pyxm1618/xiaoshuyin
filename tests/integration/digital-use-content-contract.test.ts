@@ -575,7 +575,7 @@ describe('R07 Digital Use node content & mandatory target delivery', () => {
     );
   }
 
-  it('shows advice for uncertain preparation choices and supported timeline fields', async () => {
+  it('shows preparation advice and a caregiver-readable timeline prompt', async () => {
     const f = await fixture('family-guidance', { seedNodes: ['A2004', 'A2005', 'A2007'] });
     await setReadFixtureNode(f, 'A2004', 'IN_PROGRESS', ['A2004_DISCUSS_WITH_CHILD']);
     await setReadFixtureNode(f, 'A2005', 'IN_PROGRESS', ['A2005_LEARN_DURING_PRACTICE']);
@@ -589,8 +589,11 @@ describe('R07 Digital Use node content & mandatory target delivery', () => {
     expect(solution.body).toContain('过程中再了解');
     const timeline = await contentOf(f, 'A2007');
     expect(timeline.availability).toBe('AVAILABLE');
-    expect(timeline.body).toContain('allianceCommunicationDays');
-    expect(timeline.body).toContain('reviewDate');
+    expect(timeline.body).toContain('与家庭成员沟通');
+    expect(timeline.body).toContain('6 天');
+    expect(timeline.body).toContain('回顾进展');
+    expect(timeline.body).toContain('合约准备需要几天');
+    expect(timeline.body).not.toMatch(/allianceCommunicationDays|reviewDate|contractPreparationDays/);
     expect(timeline.body).toContain('尚未安排提醒');
   });
 

@@ -153,7 +153,7 @@ const FAMILY_PREPARATION_CONTENT: Readonly<
   },
   A2007: {
     sectionHeading: '## 时间线',
-    body: '请填入一个计划日期，或至少一项任务预计需要的天数。建立家庭使用手机联盟与制订手机使用合约可以同时准备。\n\n例如，给“与家庭成员沟通”填写 6 天（allianceCommunicationDays），或为“回顾进展”填写日期（reviewDate，格式 YYYY-MM-DD）。如需填写合约准备时间，可以用 contractPreparationDays 记录预计天数。这些时间供你回顾计划，系统尚未安排提醒。',
+    body: '请填入一个计划日期，或至少一项任务预计需要的天数。建立家庭使用手机联盟与制订手机使用合约可以同时准备。\n\n例如，预计与家庭成员沟通需要 6 天，或者选一个日期回顾进展。你也可以记录合约准备需要几天。这些时间供你回顾计划，系统尚未安排提醒。',
   },
   A2008: {
     sectionHeading: '## 原始需求正文镜像',
