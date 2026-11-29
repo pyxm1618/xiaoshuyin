@@ -1038,8 +1038,8 @@ describe('Slice 12 canonical no-model production orchestration', () => {
 
   });
 
-  it.each(['read committed', 'repeatable read'])('keeps the catalog current with %s session default', async (sessionIsolation) => {
-    const f = await fixture('goal-catalog-retirement');
+  async function prepareCatalogCase(label: string) {
+    const f = await fixture(label);
     const scene = await finishA2010ForGoal(f);
     const formulation = await currentGoalFormulation(f);
     const saved = await saveGoalFor(f, scene.caseVersion, formulation, 'goal-catalog-save-' + crypto.randomUUID());
@@ -1047,13 +1047,19 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     const { caseVersion, goalId, goalVersion } = saved.json();
     const confirmed = await confirmGoalFor(f, caseVersion, goalId, goalVersion, 'goal-catalog-confirm-' + crypto.randomUUID());
     expect(confirmed.statusCode, confirmed.body).toBe(200);
+    return f;
+  }
 
+  async function createCatalogReviewer() {
     const reviewer = await loginWithLabel(app, 'goal-catalog-reviewer-' + crypto.randomUUID());
     await admin.query(
       "INSERT INTO staff_assignments (account_id,person_id,capability,scope_type,granted_by_account_id) VALUES ($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1)",
       [reviewer.accountId, reviewer.personId],
     );
-    const actor = { accountId: reviewer.accountId, personId: reviewer.personId };
+    return { accountId: reviewer.accountId, personId: reviewer.personId };
+  }
+
+  async function createCatalogDefinition(actor: { accountId: string; personId: string }) {
     const definition = await createInterventionDefinitionCandidate(appPool, {
       actor,
       sceneId: 'DIGITAL_USE',
@@ -1074,6 +1080,13 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       definitionVersion: definition.version,
       contentHash: definition.contentHash,
     };
+    return { definition, exactDefinition };
+  }
+
+  it.each(['read committed', 'repeatable read'])('keeps the catalog current with %s session default', async (sessionIsolation) => {
+    const f = await prepareCatalogCase('goal-catalog-retirement');
+    const actor = await createCatalogReviewer();
+    const { definition, exactDefinition } = await createCatalogDefinition(actor);
     const authority = professionalProvider(professionalProof(exactDefinition));
     const { previewCurrentInterventionEligibilityInTransaction: preview } = await vi.importActual<
       typeof import('../../apps/server/api/src/services/intervention-eligibility.js')
@@ -1140,6 +1153,49 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       catalogFixture.evaluate = undefined;
       catalogFixture.releases.length = 0;
       await catalogApp.close();
+    }
+  });
+
+  it('withholds a multi-candidate catalog when its release source can certify only one item at a time', async () => {
+    const f = await prepareCatalogCase('goal-catalog-batch-freshness');
+    const actor = await createCatalogReviewer();
+    const first = await createCatalogDefinition(actor);
+    const second = await createCatalogDefinition(actor);
+    const releases = [first.exactDefinition, second.exactDefinition];
+    const { previewCurrentInterventionEligibilityInTransaction: preview } = await vi.importActual<
+      typeof import('../../apps/server/api/src/services/intervention-eligibility.js')
+    >('../../apps/server/api/src/services/intervention-eligibility.js');
+    let evaluated = 0;
+    catalogFixture.releases.push(...releases.map(release => ({ ...release, scenePackageVersion: 'v1' })));
+    catalogFixture.evaluate = (tx, input, adapters) => {
+      // Only this item has a valid approval in this synthetic owner revision.
+      // On the next preview the owner replaces it, so there is no revision
+      // that certifies the aggregate of both successful per-item decisions.
+      const approvedRelease = releases[evaluated++]!;
+      return preview(tx, input, {
+        ...adapters,
+        async evaluateCompliance() { return 'PASS'; },
+      }, professionalProvider(professionalProof(approvedRelease)), {
+        async resolve(inclusion) { return { status: 'INCLUDED', inclusion }; },
+      });
+    };
+
+    try {
+      const response = await app.inject({
+        method: 'GET',
+        url: '/api/v1/cases/' + f.caseId + '/interventions',
+        headers: auth(f.manager.token),
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toMatchObject({
+        availability: 'UNAVAILABLE',
+        reasonCode: 'ELIGIBILITY_UNVERIFIED',
+        options: [],
+      });
+      expect(evaluated).toBe(0);
+    } finally {
+      catalogFixture.evaluate = undefined;
+      catalogFixture.releases.length = 0;
     }
   });
 

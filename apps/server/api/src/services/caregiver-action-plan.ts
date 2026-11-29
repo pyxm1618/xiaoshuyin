@@ -89,10 +89,12 @@ export async function listCaregiverInterventionOptions(
       const goalRef = { id: goal.goal_id, version: goal.version };
       const scene = await getSceneNodeState(client, input.caseId, 'A1001', true);
       if (scene === null) return unavailable('SCENE_PACKAGE_UNAVAILABLE', goalRef);
-      const included = PRODUCTION_DIGITAL_USE_INTERVENTION_INCLUSIONS.filter(
+      const [released, additionalRelease] = PRODUCTION_DIGITAL_USE_INTERVENTION_INCLUSIONS.filter(
         (definition) => definition.scenePackageVersion === scene.scene_package_version,
       );
-      if (included.length === 0) return unavailable('NO_RELEASED_INTERVENTION', goalRef);
+      if (!released) return unavailable('NO_RELEASED_INTERVENTION', goalRef);
+      // Per-item approval cannot establish that multiple releases are current together.
+      if (additionalRelease) return unavailable('ELIGIBILITY_UNVERIFIED', goalRef);
 
       // The release owner's post-lock read must see earlier retirements.
       // A transaction-wide snapshot cannot certify current catalog availability.
@@ -101,32 +103,32 @@ export async function listCaregiverInterventionOptions(
         return unavailable('ELIGIBILITY_UNVERIFIED', goalRef);
       }
 
-      const options: Extract<CaregiverInterventionOptions, { availability: 'AVAILABLE' }>['options'] = [];
-      let hasUnverifiedEligibility = false;
-      for (const released of included) {
-        const ref = { id: released.definitionId, version: released.definitionVersion, contentHash: released.contentHash };
-        const decision = await previewCurrentInterventionEligibilityInTransaction(
-          client, { ...input, familyId, definition: ref }, productionInterventionOwnerAdapters,
-        );
-        if (!decision.allowed) {
-          hasUnverifiedEligibility ||= decision.blockers.some((blocker) => blocker.state === 'UNKNOWN');
-          continue;
+      const ref = { id: released.definitionId, version: released.definitionVersion, contentHash: released.contentHash };
+      const decision = await previewCurrentInterventionEligibilityInTransaction(
+        client, { ...input, familyId, definition: ref }, productionInterventionOwnerAdapters,
+      );
+      if (!decision.allowed) {
+        if (decision.blockers.some(blocker => blocker.state === 'UNKNOWN')) {
+          return unavailable('ELIGIBILITY_UNVERIFIED', goalRef);
         }
-        const definition = await getExactInterventionDefinition(client, ref);
-        if (definition === null) throw new Error('ELIGIBLE_INTERVENTION_DEFINITION_MISSING');
-        options.push({
+        return { ...base, goal: goalRef, availability: 'NONE_ELIGIBLE', reasonCode: 'ELIGIBILITY_BLOCKED', options: [] };
+      }
+
+      const definition = await getExactInterventionDefinition(client, ref);
+      if (definition === null) throw new Error('ELIGIBLE_INTERVENTION_DEFINITION_MISSING');
+      return {
+        ...base,
+        goal: goalRef,
+        availability: 'AVAILABLE',
+        reasonCode: null,
+        options: [{
           definitionId: definition.id,
           definitionVersion: definition.version,
           contentHash: definition.contentHash,
           interventionCode: definition.interventionCode,
           rationale: definition.semantic.rationale,
-        });
-      }
-      if (options.length > 0) {
-        return { ...base, goal: goalRef, availability: 'AVAILABLE', reasonCode: null, options };
-      }
-      if (hasUnverifiedEligibility) return unavailable('ELIGIBILITY_UNVERIFIED', goalRef);
-      return { ...base, goal: goalRef, availability: 'NONE_ELIGIBLE', reasonCode: 'ELIGIBILITY_BLOCKED', options: [] };
+        }],
+      };
     },
   ).catch((error: unknown) => {
     if (error instanceof Error && 'code' in error && error.code === '40001') {
