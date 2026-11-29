@@ -2136,7 +2136,7 @@ describe('Digital Use vertical convergence', () => {
       contentVersion: 'phone-use-contract-v1',
       action: 'ACKNOWLEDGE_TEMPLATE',
     });
-    const roleplayUrl = `/api/v1/cases/${f.caseId}/digital-use/roleplays`;
+    const roleplayUrl = `/api/v1/cases/${f.caseId.toUpperCase()}/digital-use/roleplays`;
     const priorAdapterAvailability = adapterAvailable;
     adapterAvailable = true;
     try {
@@ -2153,7 +2153,7 @@ describe('Digital Use vertical convergence', () => {
       const session = create.json();
       const request = (operation: string, key: string, payload: Record<string, unknown>) => ({
         method: 'POST' as const,
-        url: `${roleplayUrl}/${session.id}/${operation}`,
+        url: `${roleplayUrl}/${session.id.toUpperCase()}/${operation}`,
         headers: commandHeaders(f.manager.token, key),
         payload: { expectedCaseVersion: scene.caseVersion, ...payload },
       });
@@ -2200,6 +2200,20 @@ describe('Digital Use vertical convergence', () => {
         return results;
       };
       expect(await replay()).toEqual(expectedResults);
+
+      const withLowercaseCase = await app.inject({
+        ...turnRequest,
+        url: turnRequest.url.replace(f.caseId.toUpperCase(), f.caseId),
+      });
+      expect(withLowercaseCase.statusCode, withLowercaseCase.body).toBe(201);
+      expect(withLowercaseCase.json()).toEqual(savedResponse);
+
+      const withLowercaseSession = await app.inject({
+        ...turnRequest,
+        url: turnRequest.url.replace(session.id.toUpperCase(), session.id),
+      });
+      expect(withLowercaseSession.statusCode, withLowercaseSession.body).toBe(409);
+      expect(withLowercaseSession.json()).toMatchObject({ code: 'IDEMPOTENCY_PAYLOAD_MISMATCH' });
 
       const correctAge = async (ageBand: 'ADULT' | 'MINOR_14_17' | 'UNKNOWN') => {
         const corrected = await admin.query(

@@ -171,7 +171,7 @@ async function requireRoleplaySessionScope(
   const session = await getRoleplaySession(tx, input.sessionId, lock);
   if (
     session === null ||
-    session.id !== input.sessionId ||
+    session.id !== input.sessionId.toLowerCase() ||
     session.case_id !== input.caseId ||
     session.family_id !== input.familyId ||
     session.actor_person_id !== input.actor.personId
