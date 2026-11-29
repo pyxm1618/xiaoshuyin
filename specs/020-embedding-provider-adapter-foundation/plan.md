@@ -8,29 +8,29 @@
 >
 > Role boundary: Plan AI 2 — Implementation Plan / Checklist / Tasks / Audit 1 only
 >
-> Status: `FINAL PASS — REVISION 4 RECONCILED（AUDIT 1 RE-RUN PASS）`
+> Status: `REVISION 5 TARGETED RECONCILED — PENDING INDEPENDENT BOUNDED AUDIT 1 + ADMISSION`
 >
 > Frozen Spec Authority: `specs/020-embedding-provider-adapter-foundation/spec.md`
-> Revision 4，commit `95c37f45fade2dde9c90d2f16ba0e8430beadb1e`，blob `76c10f4fc81907cb1dcb37f5d522ec7086efef5b`
+> Revision 5，commit `1e1589924e557a82ff37558d677645da7fc7e9fc`，blob `91875286fc99d17fcf756b216aec11b12fced59b`
 >
 > **GOVERNANCE MODE: MODE A — NATIVE HTTP**（依据 §6.13：native HTTP + `globalThis.fetch` + 零 provider 依赖；
 > 因此 `scripts/guard-static.mjs` 在 MODE A 下**必须与 base 字节级一致**，见 §5.3、§7.1 V15、NS-039）
 >
 > Forbidden in this artifact: production code / implementation tests / migration / CI change / guard change / Adapter implementation / provider call / model selection / route registration / Audit 2 / merge
 
-本 Plan 的唯一职责，是把 **Frozen Spec Revision 4** 投影为一份**可直接交给 Developer AI 执行**的实现设计：
+本 Plan 的唯一职责，是把 **Frozen Spec Revision 5** 投影为一份**可直接交给 Developer AI 执行**的实现设计：
 回答「到底要改哪些最小路径、按什么顺序、如何机械验证、哪些绝对不许做」。
 
 本 Plan **不新增、不修改、不解释、不扩展**任何产品语义。所有 `SHALL` 断言仍以 `spec.md` 为唯一 Authority；
 本 Plan 只回答 Spec 第 21 节委托给 Plan AI 2 的实现层决策，并在第 9 节逐项给出决定与依据。
 
 ```text
-SLICE 20 PLAN AI 2 STATUS: FINAL PASS（Revision 4 targeted reconciliation + Audit 1 re-run）
-SPEC: FROZEN — REVISION 4（commit 95c37f45 / blob 76c10f4f）
+SLICE 20 PLAN AI 2 STATUS: REVISION 5 TARGETED RECONCILED — INDEPENDENT BOUNDED AUDIT 1 PENDING
+SPEC: FROZEN — REVISION 5（commit 1e1589924e557a82ff37558d677645da7fc7e9fc / blob 91875286fc99d17fcf756b216aec11b12fced59b）
 GOVERNANCE MODE: MODE A — NATIVE HTTP
-PRODUCT IMPLEMENTATION: NOT AUTHORIZED（G1a + G1b + G2 未完成）
+PRODUCT IMPLEMENTATION: NOT AUTHORIZED — AUDIT 1 + SPEC/PLANNING ADMISSION REQUIRED
 ```
-
+Revision 2 provider corrections preserved；Revision 3 governance correction preserved；Revision 4 response-envelope correction preserved。Revision 5 唯一 delta：native HTTP outer ordinal `output.embeddings[].index` → `output.embeddings[].text_index`。本轮只做 targeted planning；后续最小生产修正预计仅涉及既有 Slice 20 ownership 内的 `apps/server/api/src/ai/embedding/dashscope-protocol.ts`、`tests/ai/embedding-dashscope-adapter.test.ts`，以及机械必要的既有 Slice 20 validation tests。不得借此重做历史实现或扩大 ownership、DB、retrieval、RAG、Slice 21、route 或 model selection。已有 Workspace observation 完成 wire contract discovery；无需再次调用 Provider 才能开始开发，deterministic tests 不依赖真实调用，既有后续 Provider verification gate 不变。
 ---
 
 ## 1. Upstream Traceability
@@ -227,7 +227,9 @@ FORBIDDEN PATHS（生产代码绝不触碰）：
 
 ## 4. Remote Truth（Plan AI 2 复核结果）
 
-### 4.1 核验表
+### 4.1 核验表（Revision 4 历史记录；不作为 Revision 5 当前基线）
+
+Revision 5 remote truth：main `3344b17cdb46e1c36b0b134e6286d31473e2ba4e`；Frozen branch `specfix/020-r5-text-index-contract`，exact head `1e1589924e557a82ff37558d677645da7fc7e9fc`，spec blob `91875286fc99d17fcf756b216aec11b12fced59b`，ahead/behind main = 2/0；Planning branch `planfix/020-r5-text-index-reconciliation` 从该 exact head 创建，最终 SHA / diff 以 remote read-back 为准。以下保留 Revision 4 历史核验，非本轮重新执行。
 
 | 项 | 值 | 核验方式 |
 | --- | --- | --- |
@@ -304,7 +306,7 @@ PLAN DECISION R4-1:
 **Revision 4 影响**：仅修订 native HTTP success response envelope（`output.embeddings`）及其下游 parser/test/verification；
 Revision 3 的治理模式决定（MODE A）、seam、route-neutral、sparse/dense 契约、证据模型等**全部保持有效**。
 
-### 4.3 Duplicate / drift 结论
+### 4.3 Duplicate / drift 结论（Revision 4 历史记录；Revision 5 见 §4.1）
 
 ```text
 Competing Slice 20 spec:        NONE
@@ -566,10 +568,10 @@ MODE A 下 `scripts/guard-static.mjs` 字节级不变，因此：
 ```text
 G1a  SPEC / PLANNING ADMISSION PR（文档 PR，无生产代码，无治理改动）
      内容：specs/020-embedding-provider-adapter-foundation/
-             spec.md（Frozen Revision 4，blob 76c10f4f，逐字节不变）
+             spec.md（Frozen Revision 5，blob 91875286，逐字节不变）
              plan.md / checklist.md / tasks.md
      分类：specs/ 属 FIXED_EXEMPT → 不触发 change-binding
-     PASS 条件：validate-governance PASS；spec.md blob == 76c10f4f；不含任何 .specify/** 或 scripts/** 改动
+     PASS 条件：validate-governance PASS；spec.md blob == 91875286；不含任何 .specify/** 或 scripts/** 改动
      额外：G1a 不携带任何其它 artifact
 
        ↓（必须先合并到 main）
@@ -865,8 +867,8 @@ const outcome = await port.embed({
 | 维度 | `dense.length === request.denseDimension` | `DIMENSION_MISMATCH`（TERMINAL）— 禁止截断 / 补零 / 二次降维 |
 | 空向量 | `denseDimension > 0` 且 `dense.length === 0` | `DIMENSION_MISMATCH`（TERMINAL） |
 | 卡片性 | `embeddings.length === items.length` | `DENSE_CARDINALITY_MISMATCH`（TERMINAL） |
-| 索引完整性 | provider `index` 集合恰好等于 `0..items.length-1`，且唯一 | `RESPONSE_MALFORMED`（TERMINAL） |
-| 顺序 | Adapter 依据 provider `index` 重排为输入顺序 | 输出 `items[k].index === k` 恒成立 |
+| 索引完整性 | raw `text_index` 为 number、integer、集合恰好等于 `0..items.length-1` 且唯一；既有 cardinality 不变 | raw ordinal 缺失/非法/重复/仅外层 `index` → `MALFORMED_PROVIDER_RESPONSE`（TERMINAL）；归一化后的既有校验保持原义 |
+| 顺序 | Adapter 依据 raw `text_index` 校验并归一化为既有内部 `position`，重排为输入顺序；不得按数组位置推断或 fallback | 输出 `items[k].index === k` 恒成立，Port 不暴露 `text_index` |
 | 持久化 | 无 INSERT/UPDATE/CREATE；无 DB client | architecture test + diff 断言 |
 | 缓存 | 无跨请求缓存；相同输入两次调用 → 两次出网 | 契约测试计数断言 |
 
@@ -947,6 +949,7 @@ interface EmbeddingFailure {
 | dense/sparse/model echo 校验失败 | TERMINAL | 对应 code | 否 |
 | 同时存在 `output.embeddings` 与 top-level `embeddings` | TERMINAL | `AMBIGUOUS_PROVIDER_RESPONSE` | 否 |
 | 未命中唯一冻结 HTTP envelope（含仅 top-level `embeddings`、缺 `output.embeddings` 数组、仅 `data/result/payload/response.embeddings`；root 非对象或缺 `request_id`） | TERMINAL | `MALFORMED_PROVIDER_RESPONSE` | 否 |
+| 命中冻结 envelope 后 raw `text_index` 缺失、非 number、非整数、越界、重复或仅外层 `index` | TERMINAL | `MALFORMED_PROVIDER_RESPONSE` | 否 |
 | HTTP 429 | RETRYABLE | `RATE_LIMITED` | 是（受预算，尊重 Retry-After） |
 | HTTP 5xx / 网络错误 | RETRYABLE | `PROVIDER_UNAVAILABLE` | 是（受预算） |
 | 单次 attempt 超时 | RETRYABLE | `TIMEOUT` | 是（受预算） |
@@ -954,10 +957,11 @@ interface EmbeddingFailure {
 | 重试次数耗尽 | TERMINAL | `RETRY_EXHAUSTED` | 否（`finalCause='RETRY_EXHAUSTED'`） |
 | 总预算耗尽 | TERMINAL | `DEADLINE_EXCEEDED` | 否 |
 
-**Response 错误码层级（与 Spec §14.2 及已合并实现 `errors.ts` / `dashscope-protocol.ts` / `contracts.ts` / `port.ts` 一致）**
+**Response 错误码层级（Revision 5 以 Frozen Spec §2.3 / FR-068 / §14.2 为准；既有其它条目层错误码不变）**
 
 - envelope 层：dual envelope → `AMBIGUOUS_PROVIDER_RESPONSE`；未命中 `HTTP_OUTPUT_WRAPPED`（含 flat SDK-like）→ `MALFORMED_PROVIDER_RESPONSE`（§6.13.1）；
-- envelope 命中后的条目层结构违规（dense 非数组、provider `index` 非整数/越界/重复/不完整、`usage` 不可归一化）→ `RESPONSE_MALFORMED`（§6.4；实现现行保留的条目层错误码，不替代上述两个 envelope 层错误码）。
+- raw ordinal 层：缺失、非 number（含字符串）、非整数、越界、重复或仅外层 `index` → `TERMINAL / MALFORMED_PROVIDER_RESPONSE`，无 normalized output，不重试（§6.13.1）；不得通过数组位置推断或 SDK alias/fallback。
+- 其它既有条目层结构违规（dense 非数组、`usage` 不可归一化等）→ `RESPONSE_MALFORMED`（§6.4）；不改既有 normalized 校验与 usage 合同。
 
 **失败语义不变量**
 
@@ -1245,7 +1249,7 @@ end note
 | 治理模式推论 | **MODE A — NATIVE HTTP** | 无命中 Rule 8 forbidden token 的 provider import → 不需要 guard 改动，只注册 ownership（C20-21） |
 | provider 端点 | 常量 path + 配置 host | Spec §2.3：`POST https://{host}/api/v1/services/embeddings/text-embedding/text-embedding` |
 | 请求体 | `{ model, input: { texts }, parameters: { dimension, output_type, text_type, instruct? } }` | Spec §2.3 |
-| 成功响应解析字段（严格 `HTTP_OUTPUT_WRAPPED`） | `request_id`、`output.embeddings[].index`、`output.embeddings[].embedding`、`output.embeddings[].sparse_embedding[]`、`usage.total_tokens`、`usage.prompt_tokens?`；top-level `embeddings` 不是 native HTTP success | Spec §2.3 / FR-068 / FR-069 |
+| 成功响应解析字段（严格 `HTTP_OUTPUT_WRAPPED`） | `request_id`、`output.embeddings[].text_index`、`output.embeddings[].embedding`、`output.embeddings[].sparse_embedding[]`、`usage.total_tokens`、`usage.prompt_tokens?`；top-level `embeddings` 不是 native HTTP success | Spec §2.3 / FR-068 / FR-069 |
 | 错误响应解析字段 | `code`、`message`、`request_id` | Spec §2.3 |
 | provider `output_type` 字面量 | 官方合同复核结果为 `dense` / `dense&sparse`；仍由 `EMBEDDING_OUTPUT_TYPE_*_PARAM` 配置提供 | Spec §2.3 禁止把内部逻辑名当 provider 事实；官方复核给出候选字面量，配置化保留 provider drift 时的 fail-closed 面 |
 | provider model 回显 | 不要求；若返回 `model` 则必须一致 | Spec §2.3 冻结事实 7 + FR-026 |
@@ -1270,7 +1274,7 @@ Frozen Spec 授权 Plan AI 2 在「Provider contract 复核后」确定映射；
 直接决定治理形态是 MODE A——`scripts/guard-static.mjs` 字节不变、无 allowance、无 provider import fixture，
 唯一治理 delta 是 ownership registry。若实现被迫引入 provider SDK，必须先改 Spec（NS-040），不得就地切换 MODE B。
 
-### 6.13.1 Native HTTP success envelope normalization（Revision 4）
+### 6.13.1 Native HTTP success envelope normalization（Revision 4 envelope preserved / Revision 5 outer ordinal）
 
 **唯一接受的 success envelope：`HTTP_OUTPUT_WRAPPED`。**
 
@@ -1282,7 +1286,8 @@ Parser 必须按以下固定顺序机械执行，不得改变顺序或增加 per
 4. `output.embeddings` 必须存在且为数组（缺失或类型错误 → `MALFORMED_PROVIDER_RESPONSE`）；
 5. 若 top-level `embeddings` 同时存在 → `AMBIGUOUS_PROVIDER_RESPONSE`（TERMINAL；禁止 precedence / merge / fallback）；
 6. 只读 `output.embeddings`；不得对 `data` / `result` / `payload` / `response` 或任意深层做 recursive/deep search；
-7. normalize 为 `NormalizedProviderResponse { provider_request_id, embeddings, usage, observed_response_envelope: 'HTTP_OUTPUT_WRAPPED' }`，并在 seam 内记录 `observedResponseEnvelope`；
+   raw item outer ordinal 只读 `text_index`；`text_index` 必须为 number、integer、零基且在输入范围内，batch 内唯一并满足既有 cardinality / one-to-one mapping。缺失、非 number（含字符串）、非整数、越界、重复或仅外层 `index` → `TERMINAL / MALFORMED_PROVIDER_RESPONSE`，无 normalized output，不重试。不得用外层 `index`、数组位置或 SDK alias/fallback；不得接受双字段作为兼容契约。Sparse inner `sparse_embedding[].index` 仍为 vocabulary position，`value/token`、sorting、uniqueness、limits、namespace 均不变。
+7. normalize 为 `NormalizedProviderResponse { provider_request_id, embeddings, usage, observed_response_envelope: 'HTTP_OUTPUT_WRAPPED' }`，并在 seam 内记录 `observedResponseEnvelope`； 在 seam 内将 raw `text_index` 映射为既有 normalized internal `position`；public normalized result 仍为既有 `index`，不改变 public type。
 8. 再进入 dense/sparse 校验（§6.4–6.5）；raw provider envelope 不得离开 seam，不得由 `index.ts` 导出。
 
 **Failure semantics（机械可判）**
@@ -1293,6 +1298,7 @@ Parser 必须按以下固定顺序机械执行，不得改变顺序或增加 per
 | `output.embeddings` 与 top-level `embeddings` 同时存在 | TERMINAL | `AMBIGUOUS_PROVIDER_RESPONSE` |
 | 仅 top-level `embeddings`（SDK-flat surface） | TERMINAL | `MALFORMED_PROVIDER_RESPONSE` |
 | 仅 `data.embeddings` / `result.embeddings` / `payload.embeddings` / `response.embeddings` 或任意未冻结嵌套 | TERMINAL | `MALFORMED_PROVIDER_RESPONSE` |
+| raw `text_index` 缺失、非 number、非整数、越界、重复或仅外层 `index` | TERMINAL | `MALFORMED_PROVIDER_RESPONSE` |
 
 以上 failure 均为确定性失败，不重试，不使用 generic parser / recursive finder / envelope precedence。
 真实 provider verification 必须记录 `observed_response_envelope`；若观测到其它 shape，记录失败证据并保持 `PROVIDER_NOT_VERIFIED`，任何 accepted-envelope 变化必须另走 change control（FR-069）。
@@ -1466,7 +1472,7 @@ git grep -nE "dashscope|@alicloud" -- apps/server/api/src/ai/embedding package.j
 | 文件 | 只测什么 | 禁止测什么 |
 | --- | --- | --- |
 | `tests/ai/embedding-provider-contract.test.ts` | Port 契约、输入校验、dense 校验、sparse 校验、all-or-nothing、错误归一化、重试/超时/取消、telemetry 白名单、cost record、证据三态推导（全部用注入 fake transport） | 不访问网络；不连 DB；不读真实 secret |
-| `tests/ai/embedding-dashscope-adapter.test.ts` | provider 协议映射：请求体形状、成功响应解析、错误响应解析、provider 错误码→内部错误码、model echo 缺失/不一致、无序 sparse、聚合 usage | 不访问网络；不硬编码真实 endpoint |
+| `tests/ai/embedding-dashscope-adapter.test.ts` | provider 协议映射：请求体形状、成功响应解析（Revision 5 raw `text_index` 正负 fixture、既有 ordinal normalization）、错误响应解析、provider 错误码→内部错误码、model echo 缺失/不一致、无序 sparse、聚合 usage | 不访问网络；不硬编码真实 endpoint |
 | `tests/architecture/embedding-provider-boundary.test.ts` | seam 目录的静态结构：命名/token 禁令、禁止 import、无 DB、无 route、无 fixture 引用、导出面；**provider HTTP egress 只发生在 seam 内（且仅 `transport.ts` 构造出网请求）**；**seam 外不得 import `transport` / `dashscope-protocol`，consumer 只经 `index.ts` Port 面**；**approved endpoint policy**（只接受批准 host 后缀与固定 path，无 override 通道）；**其它路径无 direct provider integration**；**依赖边界**（无 `dashscope` / `@alicloud` / provider SDK） | 不做运行时行为断言；不要求任何 `scripts/guard-static.mjs` import allowance 测试（MODE A 下 guard 不参与） |
 | `tests/ai/embedding-provider-verification.test.ts` | 真实 provider EVC-01..EVC-10（显式 opt-in） | 不在无凭据时"跳过即通过"地写 provider evidence |
 | `tests/integration/embedding-provider-no-persistence.test.ts` | AS-021：调用前后 DB 表清单/行数快照逐项相同；只读快照，不写业务表 | 不测 adapter 内部行为；不修改任何表；不访问 provider |
@@ -1479,7 +1485,7 @@ git grep -nE "dashscope|@alicloud" -- apps/server/api/src/ai/embedding package.j
 | FR-002 | 6.3 | 契约测试：请求类型无 endpoint/secret 字段；铸造型断言 + `Object.keys` 白名单 |
 | FR-003 | 6.3 | 契约测试：逐字段缺失 → `INVALID_REQUEST`/`BLOCKED`，fake transport 调用计数 = 0 |
 | FR-004 | 6.3 | 契约测试：字段存在性与枚举断言（`PROVIDER_MODEL_ECHO_*`） |
-| FR-005 | 6.3 | 契约测试：N 条输入 → N 条输出，`items[k].index === k` |
+| FR-005 | 6.3, 6.4, 6.13.1 | 契约测试：合法 raw `text_index=0,1`（含乱序）→ N 条输入对应 N 条输出，`items[k].index === k`；非法 raw ordinal 按 FR-068 fail closed |
 | FR-006 | 6.3 | 契约测试：第 k 条失败 → `kind='FAILED'`，无 `result`（AS-017） |
 | FR-007 | 6.2, 6.13 | 契约测试在无 `DASHSCOPE_API_KEY` 环境下全绿（AS-001） |
 | FR-008 | 6.3 | T-ARCH + 契约测试：`index.ts` 类型名不含 `sparse_embedding`/`embeddings`/`usage.total_tokens` 等 provider 字段 |
@@ -1542,7 +1548,7 @@ git grep -nE "dashscope|@alicloud" -- apps/server/api/src/ai/embedding package.j
 | FR-065 | 6.5 | 契约测试：无序输入 → 升序输出；证据无 ordering guarantee 声明（AS-032） |
 | FR-066 | 6.11, 6.13 | 契约测试：三段 provenance 字段独立；echo 缺失成功 / 冲突失败（AS-033） |
 | FR-067 | 6.10 | 契约测试：仅 aggregate 下 `perItemUsage`/`perItemExactCost` 断言；`ESTIMATED` 不与 exact 共存（AS-034） |
-| FR-068 | 6.13.1 | T-ADAPTER/契约测试：仅 `output.embeddings` 成功；flat SDK-like / `data`/`result`/`payload`/`response.embeddings` / 任意深层均 `MALFORMED_PROVIDER_RESPONSE`；无 recursive parser（AS-037/AS-038/AS-039） |
+| FR-068 | 6.13.1 | T-ADAPTER/契约测试：仅 `output.embeddings` 成功；flat SDK-like / `data`/`result`/`payload`/`response.embeddings` / 任意深层均 `MALFORMED_PROVIDER_RESPONSE`；合法 `text_index` 唯一映射；缺失/非 number/非整数/越界/重复/仅 outer `index` 均 `TERMINAL / MALFORMED_PROVIDER_RESPONSE`；无数组位置推断、SDK alias/fallback、recursive parser（AS-037/AS-038/AS-039） |
 | FR-069 | 6.13.1 | 契约测试：dual envelope → `AMBIGUOUS_PROVIDER_RESPONSE`；flat → `MALFORMED_PROVIDER_RESPONSE`；无 precedence/merge/fallback；I7 artifact 记录 `observed_response_envelope=HTTP_OUTPUT_WRAPPED`（AS-039） |
 
 **FR 覆盖结论：69 / 69 COMPLETE。**
@@ -1587,7 +1593,7 @@ git grep -nE "dashscope|@alicloud" -- apps/server/api/src/ai/embedding package.j
 | AS-034 | I4 | V1：aggregate-only → per-item `NOT_PROVIDED` |
 | AS-035 | G1b + I6（MODE A governance evidence） | ① ownership 注册存在且指向唯一 seam（§5.2 / CHK-C04..C09）；② `scripts/guard-static.mjs` 与 base blob 逐字节相同（**V15**）；③ architecture/static 证明 provider egress 只在 seam（V3 / T010）；④ consumer 只经 Port（V3 / T010）；⑤ endpoint policy 测试通过（V3 / T010）；⑥ unknown production path 仍 fail closed（`validate-change-governance` + registry 无更宽 matcher）；⑦ 依赖边界 V16 = 0 |
 | AS-036 | G1b 模式判定（MODE B 条件触发） | 当前 MODE A：`dashscope` / `@alicloud` import 扫描命中 0 → **MODE B NOT TRIGGERED**，因此 allow set 与 fixtures **均不存在**（V16 + V7 数量 39 不变 + V15）。若未来出现命中，则由 import 扫描结果驱动 MODE B，并额外要求 positive/negative + cross-path/unknown-path 拒绝 |
-| AS-037 | I2+I3（HTTP_OUTPUT_WRAPPED 正常归一化） | V2：仅含 `output.embeddings` 的 wrapped fixture → 成功；`observedResponseEnvelope==='HTTP_OUTPUT_WRAPPED'`；normalized `embeddings` 与 `output.embeddings` 逐项相等；consumer 只见 normalized |
+| AS-037 | I2+I3（HTTP_OUTPUT_WRAPPED 正常归一化） | V2：wrapped fixture 使用 `text_index=0,1`（含乱序）→ 成功、`observedResponseEnvelope==='HTTP_OUTPUT_WRAPPED'`；normalized internal `position` / public `index` 与原输入一一对应；缺失/非 number/非整数/越界/重复/仅 outer `index` → `TERMINAL / MALFORMED_PROVIDER_RESPONSE`，无输出；sparse inner `{index,value,token}` 合法且原义不变 |
 | AS-038 | I2+I3（SDK flat shape 不得冒充 native HTTP success） | V2：仅 top-level `embeddings` → `TERMINAL` / `MALFORMED_PROVIDER_RESPONSE`；无 fallback；`observedResponseEnvelope` 不得被标为 `HTTP_OUTPUT_WRAPPED` |
 | AS-039 | I2+I3+I5（Ambiguous / unknown envelope fail closed） | V2：`output.embeddings` + top-level 同时存在 → `AMBIGUOUS_PROVIDER_RESPONSE`；`data`/`result`/`payload`/`response.embeddings` 与任意深层 → `MALFORMED_PROVIDER_RESPONSE`；静态断言无 recursive finder / precedence / merge / fallback |
 
@@ -1638,7 +1644,7 @@ git grep -nE "dashscope|@alicloud" -- apps/server/api/src/ai/embedding package.j
 | NS-039 | **MODE A**：V15（`scripts/guard-static.mjs` blob == base，逐字节）+ V7（fixture 数量 == 39，无 `slice20 …` 新增）+ diff 不含 `scripts/**`；无 allowance、无 provider import fixture、无预置 SDK 路径 |
 | NS-040 | V16：`package.json` / lockfile / seam import 扫描 `dashscope`、`@alicloud`、provider SDK 命中 = 0；MODE B 由真实 import 驱动，任何人不得为使旧治理假设成立而引入 SDK |
 | NS-041 | T-ARCH：静态断言不存在 generic / recursive embeddings finder、deep-search、任意 key 探测；未授权 envelope fixtures 全部 `MALFORMED_PROVIDER_RESPONSE` |
-| NS-042 | T-ARCH + 契约测试：dual envelope 不得 precedence/merge/fallback（`AMBIGUOUS_PROVIDER_RESPONSE`）；flat 不得作为 native HTTP success（`MALFORMED_PROVIDER_RESPONSE`）；accepted envelope 仅为 `HTTP_OUTPUT_WRAPPED` |
+| NS-042 | T-ARCH + 契约测试：dual envelope 不得 precedence/merge/fallback（`AMBIGUOUS_PROVIDER_RESPONSE`）；flat 不得作为 native HTTP success（`MALFORMED_PROVIDER_RESPONSE`）；accepted envelope 仅为 `HTTP_OUTPUT_WRAPPED`；raw `text_index` 必须合法，禁止 outer `index` / 数组位置 / SDK alias 或 fallback；缺失/非法/outer index-only fixture fail closed |
 
 **NS 覆盖结论：42 / 42 COMPLETE（含 NS-039 MODE A 无预置放宽、NS-040 禁止人为引入 SDK、NS-041 禁止 recursive parser、NS-042 禁止 ambiguous precedence）。**
 
@@ -1651,7 +1657,7 @@ git grep -nE "dashscope|@alicloud" -- apps/server/api/src/ai/embedding package.j
 | --- | --- | --- |
 | EVC-01 configured model identity / provider model echo | 真实调用成功；记录 `configured_model_id` 被接受；若响应含 `model` 则断言一致；否则记 `PROVIDER_MODEL_ECHO_NOT_AVAILABLE` | 形态可离线预演，但**不能**作为证据 |
 | EVC-02 output_type | 分别发出 `dense` 与 `dense+sparse` 真实调用，断言返回对应结构 | 同上 |
-| EVC-03 response envelope / dense output | 真实 native HTTP 必须命中 `HTTP_OUTPUT_WRAPPED`，artifact 记录 `observed_response_envelope=HTTP_OUTPUT_WRAPPED`，并从 `output.embeddings` 取得可解析的有限 dense 数值数组；其它 shape → 失败证据 + `PROVIDER_NOT_VERIFIED` | 同上 |
+| EVC-03 response envelope / dense output | 真实 native HTTP 必须命中 `HTTP_OUTPUT_WRAPPED`，artifact 记录 `observed_response_envelope=HTTP_OUTPUT_WRAPPED`，并从 `output.embeddings` 取得以合法 `text_index` 对应输入的可解析有限 dense 数值数组；其它 shape 或非法 raw ordinal → 失败证据 + `PROVIDER_NOT_VERIFIED` | 同上 |
 | EVC-04 dense dimension | 真实响应长度 == 声明 `EMBEDDING_DENSE_DIMENSION` | 同上 |
 | EVC-05 sparse payload shape | 真实 `sparse_embedding` 可解析为 `{index,value,token?}` | 同上 |
 | EVC-06 sparse indices/values | 真实观测非负整数性、同 payload 唯一性、value 有限性；记录 `observed_max_sparse_index`（不与 dense dimension 比较） | 同上 |
@@ -1689,7 +1695,7 @@ git grep -nE "dashscope|@alicloud" -- apps/server/api/src/ai/embedding package.j
 | C20-19 Usage 为 request-level | §6.10 | AS-018/AS-034；per-item `NOT_PROVIDED` |
 | C20-20 Adapter canonical ordering | §6.5 | AS-032；无序输入 → 升序输出，无 provider guarantee |
 | C20-21 Governance mode 由实际依赖决定 | §5.0, §5.3, §7.1 | AS-035/AS-036；V15 guard blob equality + V16 依赖扫描 |
-| C20-22 Native HTTP strict documented output envelope normalization | §6.13, §6.13.1 | AS-037/AS-038；`output.embeddings` 唯一 success；`NormalizedProviderResponse`；raw envelope 不出 seam |
+| C20-22 Native HTTP strict documented output envelope normalization | §6.13, §6.13.1 | AS-037/AS-038；`output.embeddings` 唯一 success；`NormalizedProviderResponse`；raw envelope 不出 seam；outer `text_index` only，normalized ordinal 不变，无 alias/fallback |
 | C20-23 Ambiguous / flat SDK-like / unknown envelope fail closed | §6.13.1 | AS-039；dual → `AMBIGUOUS_PROVIDER_RESPONSE`；flat / unknown nesting → `MALFORMED_PROVIDER_RESPONSE`；无 recursive parser / precedence / fallback |
 
 **C20 覆盖结论：23 / 23 COMPLETE。**
@@ -1772,7 +1778,7 @@ bunx vitest run tests/ai/embedding-provider-verification.test.ts
 }
 ```
 
-`observed_response_envelope` 为必填字段（Spec FR-057 / FR-069 / EVC-03）：成功的 MODE A provider evidence 必须为 `HTTP_OUTPUT_WRAPPED`；若真实观测到 flat SDK-like 或其它 shape，只能形成失败证据并保持 `PROVIDER_NOT_VERIFIED`。本字段是 schema 合同，不代表 T011 已执行或已存在 provider evidence。
+`observed_response_envelope` 为必填字段（Spec FR-057 / FR-069 / EVC-03）：成功的 MODE A provider evidence 必须为 `HTTP_OUTPUT_WRAPPED`；若真实观测到 flat SDK-like、其它 shape 或非法 raw `text_index`，只能形成失败证据并保持 `PROVIDER_NOT_VERIFIED`。本字段是 schema 合同，不代表 T011 已执行或已存在 provider evidence。
 
 **artifact 绝不允许包含**：API key、Authorization header、完整响应 body、输入原文、真实家庭数据、Gold label、
 provider 内部堆栈、完整 endpoint URL（只允许 `endpointConfigFingerprint`）。
@@ -1837,7 +1843,7 @@ provider 内部堆栈、完整 endpoint URL（只允许 `endpointConfigFingerpri
 
 ## 11. Audit 1 Findings（开发前计划审计 — Revision 4 全文重跑）
 
-> 本节是**对抗式自审记录**，不是总结。每个 finding 记录「发现 → 修正 → 残留风险」。
+> 本节是**对抗式自审记录**，不是总结。每个 finding 记录「发现 → 修正 → 残留风险」。 本节为 Revision 4 历史审计，不代表 Revision 5 已通过独立 Audit 1。
 >
 > **本轮（Revision 4 provider response-envelope targeted reconciliation）不是 diff 审计**：A–H 全部按当前 Revision 4 authority
 > 对整份 Plan/Checklist/Tasks 重新核验；覆盖 FR 69/69、AS 39/39、NS 42/42、C20 23/23、EVC 10/10。
@@ -2009,7 +2015,7 @@ CLARIFY (C20)              23/23  COVERED（§7.7）
 EVC                        10/10  COVERED
 ```
 
-无残留 Planning defect。
+Revision 4 历史结论：无残留 Planning defect（不适用于 Revision 5 独立审计）。
 
 ---
 
@@ -2038,7 +2044,7 @@ NOT superseded: GOVERNANCE MODE A、native HTTP、零 SDK、Rule 8 不修改、o
                 evidence state model、AS-021 no-persistence、provider verification opt-in
 ```
 
-**当前 Freeze（Revision 4）**
+**历史 Freeze（Revision 4；仅 outer ordinal planning 语义被 Revision 5 定向取代，原审计记录保留）**
 
 ```text
 SLICE 20 PLAN AI 2: FINAL PASS
@@ -2065,27 +2071,35 @@ READY FOR G1a PR #112 UPDATE: YES
 READY FOR PRODUCT IMPLEMENTATION: NO — governance prerequisite must merge first
 ```
 
+**当前 Revision 5 Planning Record（非 Audit 1 PASS）**
+
+- Frozen Spec Revision: 5；Frozen Spec Head: `1e1589924e557a82ff37558d677645da7fc7e9fc`；Frozen Spec Blob: `91875286fc99d17fcf756b216aec11b12fced59b`。
+- Revision 2 provider corrections / Revision 3 governance correction / Revision 4 response-envelope correction: preserved。
+- Revision 5 delta: outer native HTTP ordinal `index` → `text_index` only；§6.4、§6.6、§6.13.1、FR-005/FR-068/AS-037/NS-042/EVC-03/C20-22 与现有 tasks/checklist 已定向协调；既有覆盖编号不变。
+- IMPLEMENT GATE: BLOCKED — independent bounded Audit 1 + Spec/Planning Admission required；不得提前授权开发。现有真实 Provider verification gate 不变，无新增开发前调用要求。
 **本 Plan 不做的事**（冻结声明）：
 
 1. 不创建任何生产代码、测试实现、migration、脚本、CI 改动；
-2. 不修改 `spec.md`（Frozen Revision 4 blob `76c10f4f` 必须逐字节不变）；
+2. 不修改 `spec.md`（Frozen Revision 5 blob `91875286` 必须逐字节不变）；
 3. 不修改四份 Authority Docs、`specs/016–019`；
 4. 不修改 `.specify/implementation-ownership.json`（属 G1b）；**MODE A 下也不修改 `scripts/guard-static.mjs`（字节级冻结要求，任何 PR 都不得改）**；
 5. 不注册生产 route、不选择 A/B/C、不锁生产 model；
 6. 不产生任何 `PROVIDER_VERIFIED` 证据；
 7. 不引入 provider SDK，不为进入 MODE B 而改依赖（NS-040）。
 
-**下一步**：G1a Spec/Planning Admission PR → G1b Governance PR（仅 ownership）→ G2 独立治理审计 + 独立合并；
-在这些完成前不得进入 Phase I 实现。
+**下一步**：独立 bounded Audit 1 — Revision 5 Planning Reconciliation → Spec/Planning Admission；既有治理 gate 继续适用。
+在独立 Audit 1 和 Admission 完成前不得进入 targeted implementation；本轮不创建 PR、不合并。
 
 ---
 
 ## Appendix A — 交付给 Developer AI 的最小路径总表
 
+以下为原 Slice 20 全量 ownership/路径规划保留记录，不是 Revision 5 重做授权。Revision 5 最小 correction 仅见本文开头。
+
 ```text
 PHASE G（治理，独立审计后合并）— GOVERNANCE MODE: MODE A — NATIVE HTTP
   G1a  specs/020-embedding-provider-adapter-foundation/{spec.md, plan.md, checklist.md, tasks.md}
-       （spec.md = Frozen Revision 4 blob 76c10f4f，逐字节不变）
+       （spec.md = Frozen Revision 5 blob 91875286，逐字节不变）
   G1b  .specify/implementation-ownership.json  (+1 PREFIX rule)
        scripts/guard-static.mjs                ✗ NOT MODIFIED（byte-identical to base；V15）
   G2   独立治理审计 + 独立合并
