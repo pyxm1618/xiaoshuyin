@@ -148,7 +148,10 @@ jobs:
           POSTGRES_MIGRATOR_PASSWORD: ci_migrator_pw
           POSTGRES_APP_PASSWORD: ci_app_pw
       - name: Bootstrap pgvector
-        run: bash db/init/02-pgvector.sh
+        run: |
+          bash db/init/02-pgvector.sh
+          # Canonical verification creates scratch databases from template1.
+          POSTGRES_DB=template1 bash db/init/02-pgvector.sh
         env:
           PGHOST: localhost
           PGUSER: postgres
