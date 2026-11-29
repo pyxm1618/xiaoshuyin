@@ -315,7 +315,8 @@
           "common-core-goal-confirmgoal-runtime",
           "phase5-c3-staff-assignment-control-plane",
           "phase5-d6-real-external-authority-content",
-          "phase5-production-readiness-e"
+          "phase5-production-readiness-e",
+          "fe002-upstream-integration-readiness"
         ]
       }
     },
@@ -333,7 +334,8 @@
           "foundation-remaining-remediation",
           "common-core-goal-confirmgoal-runtime",
           "phase5-c3-staff-assignment-control-plane",
-          "012-digital-use-assessment-runtime"
+          "012-digital-use-assessment-runtime",
+          "fe002-upstream-integration-readiness"
         ]
       }
     },
@@ -351,7 +353,8 @@
           "foundation-remaining-remediation",
           "common-core-goal-confirmgoal-runtime",
           "phase5-c3-staff-assignment-control-plane",
-          "012-digital-use-assessment-runtime"
+          "012-digital-use-assessment-runtime",
+          "fe002-upstream-integration-readiness"
         ]
       }
     },
@@ -369,7 +372,8 @@
           "foundation-remaining-remediation",
           "common-core-goal-confirmgoal-runtime",
           "phase5-c3-staff-assignment-control-plane",
-          "012-digital-use-assessment-runtime"
+          "012-digital-use-assessment-runtime",
+          "fe002-upstream-integration-readiness"
         ]
       }
     },
@@ -417,6 +421,19 @@
       "match": {
         "kind": "EXACT",
         "path": "db/migrations/031_common_core_goal_confirm_goal_package_dependency.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "common-core-goal-confirmgoal-runtime"
+        ]
+      }
+    },
+    {
+      "id": "common-core-goal-responsibility-migration-044",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/044_goal_responsibility_evidence.sql"
       },
       "ownership": {
         "kind": "FEATURE",
@@ -506,9 +523,10 @@
         "path": "apps/server/api/src/services/professional-knowledge-consumption.ts"
       },
       "ownership": {
-        "kind": "FEATURE",
+        "kind": "SHARED",
         "features": [
-          "017-professional-knowledge-foundation"
+          "017-professional-knowledge-foundation",
+          "024-dense-only-retrieval-foundation"
         ]
       }
     },
@@ -556,6 +574,19 @@
       "match": {
         "kind": "EXACT",
         "path": "db/migrations/028_professional_knowledge_authority_boundary_remediation.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "017-professional-knowledge-foundation"
+        ]
+      }
+    },
+    {
+      "id": "professional-knowledge-migration-043",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/043_professional_knowledge_audit_and_self_review_boundary.sql"
       },
       "ownership": {
         "kind": "FEATURE",
@@ -740,6 +771,19 @@
       }
     },
     {
+      "id": "family-alliance-target-item-persistence",
+      "match": {
+        "kind": "EXACT",
+        "path": "packages/domain/src/family-alliance-repository.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "013-digital-use-family-alliance-runtime"
+        ]
+      }
+    },
+    {
       "id": "digital-use-scene-runtime-repository",
       "match": {
         "kind": "EXACT",
@@ -759,6 +803,19 @@
       "match": {
         "kind": "EXACT",
         "path": "apps/server/api/src/services/digital-use-assessment.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "012-digital-use-assessment-runtime"
+        ]
+      }
+    },
+    {
+      "id": "digital-use-formulation-handoff-service",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/services/digital-use-problem-formulation.ts"
       },
       "ownership": {
         "kind": "FEATURE",
@@ -895,7 +952,8 @@
         "kind": "SHARED",
         "features": [
           "001-family-identity-core",
-          "001-consent-01004-narrow-post-merge-remediation"
+          "001-consent-01004-narrow-post-merge-remediation",
+          "fe002-upstream-integration-readiness"
         ]
       }
     },
@@ -1038,7 +1096,8 @@
           "001-family-identity-core",
           "004-case-participant-core",
           "008-problem-formulation-core",
-          "009-safety-hold-control-foundation"
+          "009-safety-hold-control-foundation",
+          "fe002-upstream-integration-readiness"
         ]
       }
     },
@@ -1049,9 +1108,10 @@
         "path": "apps/server/api/src/runtime-env.ts"
       },
       "ownership": {
-        "kind": "FEATURE",
+        "kind": "SHARED",
         "features": [
-          "phase5-production-readiness-e"
+          "phase5-production-readiness-e",
+          "fe002-upstream-integration-readiness"
         ]
       }
     },
@@ -1202,7 +1262,8 @@
           "009-safety-hold-control-foundation",
           "010-compliance-feature-policy-foundation",
           "012-digital-use-assessment-runtime",
-          "016-psychological-behavioral-intervention-contract-authority-reconciliation"
+          "016-psychological-behavioral-intervention-contract-authority-reconciliation",
+          "024-dense-only-retrieval-foundation"
         ]
       }
     },
@@ -1311,6 +1372,100 @@
         "kind": "FEATURE",
         "features": [
           "023-reranker-provider-adapter-foundation"
+        ]
+      }
+    },
+    {
+      "id": "dense-retrieval-024",
+      "match": {
+        "kind": "PREFIX",
+        "path": "apps/server/api/src/ai/dense-retrieval/"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "024-dense-only-retrieval-foundation"
+        ]
+      }
+    },
+    {
+      "id": "dense-retrieval-schema-024",
+      "match": {
+        "kind": "EXACT",
+        "path": "packages/domain/src/dense-retrieval-schema.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "024-dense-only-retrieval-foundation"
+        ]
+      }
+    },
+    {
+      "id": "knowledge-embeddings-migration-042",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/042_knowledge_embeddings.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "024-dense-only-retrieval-foundation"
+        ]
+      }
+    },
+    {
+      "id": "fe002-apps-server-api-src-auth-wechat-provider-ts",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/auth/wechat-provider.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "fe002-upstream-integration-readiness"
+        ]
+      }
+    },
+    {
+      "id": "fe002-apps-server-api-src-plugins-auth-ts",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/plugins/auth.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "fe002-upstream-integration-readiness"
+        ]
+      }
+    },
+    {
+      "id": "fe002-apps-server-api-src-routes-service-entry-ts",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/routes/service-entry.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "fe002-upstream-integration-readiness"
+        ]
+      }
+    },
+    {
+      "id": "fe002-packages-compliance-src-notices-ts",
+      "match": {
+        "kind": "EXACT",
+        "path": "packages/compliance/src/notices.ts"
+      },
+      "ownership": {
+        "kind": "SHARED",
+        "features": [
+          "001-consent-01004-narrow-post-merge-remediation",
+          "010-compliance-feature-policy-foundation",
+          "foundation-remaining-remediation",
+          "fe002-upstream-integration-readiness"
         ]
       }
     }
