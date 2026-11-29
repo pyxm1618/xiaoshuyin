@@ -45,6 +45,7 @@ import {
   DIGITAL_USE_PACKAGE_VERSION,
   DIGITAL_USE_SCENE_CODE,
   authorizeRoutedReactivation,
+  buildSolutionSummaryArtifactData,
   evaluateIntegratedTriage,
   initialA1001Projection,
   resolveDigitalUseRuntimeNode,
@@ -63,6 +64,7 @@ import { toHttpError } from '../plugins/error-handler.js';
 import { startAssessmentInTransaction, type CommandResult } from './problem-formulations.js';
 import { familyAllianceTargetIdentity } from './family-alliance-semantics.js';
 import { loadIntegratedTriageEvidence } from './digital-use-triage-evidence.js';
+import { solutionSummaryUsesTimeline } from './digital-use-case-lifecycle.js';
 
 export interface DigitalUseActor {
   readonly accountId: string;
@@ -255,14 +257,32 @@ function nodeDto(row: SceneNodeStateRow) {
   };
 }
 
-function artifactDto(row: SceneArtifactRow) {
+function artifactDto(
+  row: SceneArtifactRow,
+  artifactsById: ReadonlyMap<string, SceneArtifactRow>
+) {
+  const timelineId = row.data.derivedFromTimelineArtifactId;
+  const timeline = row.artifact_type === 'SOLUTION_SUMMARY' &&
+    !Object.hasOwn(row.data, 'document') && typeof timelineId === 'string'
+    ? artifactsById.get(timelineId)
+    : undefined;
+  const data = timeline && solutionSummaryUsesTimeline(row, timeline, DIGITAL_USE_PACKAGE_VERSION)
+    ? {
+        ...row.data,
+        document: buildSolutionSummaryArtifactData({
+          timelineArtifactId: timeline.id,
+          timelineData: timeline.data,
+        }).document,
+      }
+    : row.data;
+
   return {
     id: row.id,
     type: row.artifact_type,
     schemaVersion: row.schema_version,
     sourceNodeCode: row.source_node_code,
     revision: row.revision,
-    data: row.data,
+    data,
     sourceRefs: row.source_refs,
     createdAt: new Date(row.created_at).toISOString(),
   };
@@ -366,6 +386,7 @@ export function buildSceneEnvelope(input: {
   const a3000 = input.nodes.find((node) => node.node_code === 'A3000');
   const a4001 = input.nodes.find((node) => node.node_code === 'A4001');
   const targetSelectionRevision = coherentCurrentSelectionRevision(targets);
+  const artifactsById = new Map(input.artifacts.map((artifact) => [artifact.id, artifact]));
 
   return {
     caseId: input.caseRow.id,
@@ -392,7 +413,7 @@ export function buildSceneEnvelope(input: {
       };
     }),
     nodes: projected,
-    artifacts: input.artifacts.map(artifactDto),
+    artifacts: input.artifacts.map((artifact) => artifactDto(artifact, artifactsById)),
     targetSelectionRevision,
     targets: targets.map(targetDto),
     routeReasonCode: latestReason,

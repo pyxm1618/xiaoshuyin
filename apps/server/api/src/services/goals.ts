@@ -14,7 +14,6 @@ import {
   canonicalEvidenceKey,
   caseVersionEtag,
   confirmGoalTransition,
-  getLatestSceneArtifact,
   getSceneNodeState,
   getScenePackageBinding,
   goalContractFromRow,
@@ -49,7 +48,6 @@ import {
   lockGuardianConsentChainHead,
   type AgeBand,
 } from '@xiaoshuyin/compliance';
-import { hasMeaningfulDigitalUseTimeline } from '@xiaoshuyin/scenes/digital-use';
 import { withRlsTransaction } from '../db/tx.js';
 import { isKnownAuthorizationDenial, requireFamilyAction } from '../authz.js';
 import {
@@ -57,6 +55,7 @@ import {
   type CommandOutcome,
 } from '../idempotency.js';
 import { toHttpError } from '../plugins/error-handler.js';
+import { readDigitalUseSolutionStageBasis } from './digital-use-case-lifecycle.js';
 
 export interface GoalServiceActor {
   accountId: string;
@@ -447,17 +446,8 @@ async function assertA2010Completed(
       'A2010 solution-stage prerequisite is incomplete'
     );
   }
-
-  const timeline = await getLatestSceneArtifact(tx, caseId, 'TIMELINE');
-  const summary = await getLatestSceneArtifact(tx, caseId, 'SOLUTION_SUMMARY');
-  if (
-    timeline?.source_node_code !== 'A2007' || timeline.scene_package_version !== binding ||
-    !hasMeaningfulDigitalUseTimeline(timeline.data.timeline) ||
-    summary?.source_node_code !== 'A2010' || summary.scene_package_version !== binding ||
-    summary.data.derivedFromTimelineArtifactId !== timeline.id ||
-    !a2010.input_refs.some(ref => ref.type === 'SCENE_ARTIFACT' && ref.id === timeline.id) ||
-    !a2010.output_refs.some(ref => ref.type === 'SCENE_ARTIFACT' && ref.id === summary.id)
-  ) {
+  const basis = await readDigitalUseSolutionStageBasis(tx, caseId, binding, a2010);
+  if (basis.status !== 'READY') {
     throw httpError('CASE_PHASE_CONFLICT', 'Review the Digital Use timeline and regenerate the solution summary before confirming this Goal');
   }
 }

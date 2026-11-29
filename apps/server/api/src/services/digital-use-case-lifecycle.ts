@@ -8,11 +8,20 @@
  */
 import type pg from 'pg';
 import {
+  getLatestSceneArtifact,
+  getSceneNodeState,
   isProblemFormulationAuthoritativeExecutionBasis,
   lockCurrentProblemFormulation,
+  type SceneArtifactRow,
   type SceneCaseRow,
+  type SceneNodeStateRow,
+  type StoredSceneRef,
 } from '@xiaoshuyin/domain';
-import type { DigitalUseNodeManifestEntry } from '@xiaoshuyin/scenes/digital-use';
+import {
+  hasMeaningfulDigitalUseTimeline,
+  type DigitalUseNodeManifestEntry,
+} from '@xiaoshuyin/scenes/digital-use';
+import { toHttpError } from '../plugins/error-handler.js';
 
 const CASE_PHASE_ORDER = [
   'INTAKE',
@@ -111,4 +120,87 @@ export async function assertCurrentDigitalUseProblemFormulation(
     lifecycleError('PROBLEM_FORMULATION_REQUIRED');
   }
   return formulation;
+}
+
+function referencesArtifact(refs: readonly StoredSceneRef[], id: string): boolean {
+  return refs.some((ref) => ref.type === 'SCENE_ARTIFACT' && ref.id === id);
+}
+
+export function solutionSummaryUsesTimeline(
+  summary: SceneArtifactRow,
+  timeline: SceneArtifactRow,
+  packageVersion: string
+): boolean {
+  return (
+    summary.artifact_type === 'SOLUTION_SUMMARY' &&
+    summary.source_node_code === 'A2010' &&
+    summary.scene_package_version === packageVersion &&
+    summary.schema_version === 'v1' &&
+    timeline.artifact_type === 'TIMELINE' &&
+    timeline.source_node_code === 'A2007' &&
+    timeline.scene_package_version === packageVersion &&
+    timeline.schema_version === 'v1' &&
+    timeline.family_id === summary.family_id &&
+    timeline.case_id === summary.case_id &&
+    summary.data.derivedFromTimelineArtifactId === timeline.id &&
+    referencesArtifact(summary.source_refs, timeline.id) &&
+    hasMeaningfulDigitalUseTimeline(timeline.data.timeline)
+  );
+}
+
+type SolutionStageBasis =
+  | { status: 'UNRECORDED' | 'INCOMPLETE' | 'INVALID' }
+  | { status: 'READY'; summary: SceneArtifactRow };
+
+/** The caller already holds the Case write lock shared by both streams and Goal. */
+export async function readDigitalUseSolutionStageBasis(
+  tx: pg.PoolClient,
+  caseId: string,
+  packageVersion: string,
+  completion: SceneNodeStateRow | null
+): Promise<SolutionStageBasis> {
+  const timeline = await getLatestSceneArtifact(tx, caseId, 'TIMELINE');
+  const summary = await getLatestSceneArtifact(tx, caseId, 'SOLUTION_SUMMARY');
+  // A generic scene-artifact dependency alone is not a solution-stage chain.
+  // Both generations of A2007 persisted the user input under the timeline key.
+  if (
+    (timeline === null || !Object.hasOwn(timeline.data, 'timeline')) &&
+    summary === null &&
+    !completion?.input_refs.some((ref) => ref.type === 'SCENE_ARTIFACT') &&
+    !completion?.output_refs.some((ref) => ref.type === 'SCENE_ARTIFACT') &&
+    !completion?.branch_reason_codes.includes('A2007_TIMELINE_REQUIRED')
+  ) {
+    return { status: 'UNRECORDED' };
+  }
+  if (completion?.status !== 'COMPLETED' || completion.scene_package_version !== packageVersion) {
+    return { status: 'INCOMPLETE' };
+  }
+  if (
+    !timeline ||
+    !summary ||
+    !solutionSummaryUsesTimeline(summary, timeline, packageVersion) ||
+    !referencesArtifact(completion.input_refs, timeline.id) ||
+    !referencesArtifact(completion.output_refs, summary.id)
+  ) {
+    return { status: 'INVALID' };
+  }
+  return { status: 'READY', summary };
+}
+
+export async function assertRecordedDigitalUseSolutionStage(
+  tx: pg.PoolClient,
+  caseId: string,
+  packageVersion: string
+): Promise<StoredSceneRef | undefined> {
+  const completion = await getSceneNodeState(tx, caseId, 'A2010', true);
+  const basis = await readDigitalUseSolutionStageBasis(tx, caseId, packageVersion, completion);
+  if (basis.status === 'UNRECORDED') return undefined;
+  if (basis.status !== 'READY') {
+    const error = toHttpError(
+      'CASE_PHASE_CONFLICT',
+      'Review the Digital Use timeline and regenerate the solution summary before continuing'
+    );
+    throw Object.assign(new Error(error.message), error);
+  }
+  return { type: 'SCENE_ARTIFACT', id: basis.summary.id };
 }

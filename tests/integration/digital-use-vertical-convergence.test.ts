@@ -876,6 +876,202 @@ describe('Digital Use vertical convergence', () => {
     });
   }
 
+  it('reads a legacy solution document from its exact timeline without writing it back', async () => {
+    const f = await fixture('legacy-solution-read');
+    const initial = await advanceToParallelLanes(f);
+    const summary = initial.artifacts.find((artifact: any) => artifact.type === 'SOLUTION_SUMMARY');
+    const timeline = initial.artifacts.find((artifact: any) => artifact.type === 'TIMELINE');
+    await admin.query("UPDATE scene_artifacts SET data=data-'document' WHERE id=$1", [summary.id]);
+
+    const scene = await getScene(f);
+    expect(scene.artifacts.find((artifact: any) => artifact.id === summary.id)).toEqual(summary);
+    const node = await app.inject({
+      method: 'GET',
+      url: `/api/v1/cases/${f.caseId}/scene/nodes/A2010`,
+      headers: auth(f.manager.token),
+    });
+    expect(node.statusCode, node.body).toBe(200);
+    expect(node.json().artifacts).toEqual([summary]);
+    const persisted = await admin.query('SELECT data,revision FROM scene_artifacts WHERE id=$1', [summary.id]);
+    expect(persisted.rows[0]).toMatchObject({
+      data: { derivedFromTimelineArtifactId: timeline.id },
+      revision: summary.revision,
+    });
+    expect(persisted.rows[0].data).not.toHaveProperty('document');
+
+    await withRlsTransaction(appPool, {
+      familyId: f.familyId,
+      accountId: f.manager.accountId,
+      personId: f.manager.personId,
+      purpose: 'FAMILY_MANAGEMENT',
+    }, (tx) => tx.query(
+      `INSERT INTO scene_artifacts
+         (family_id,case_id,scene_package_version,artifact_type,schema_version,source_node_code,
+          data,owner_person_id,visibility,source_refs,revision,supersedes_id)
+       SELECT family_id,case_id,scene_package_version,artifact_type,schema_version,source_node_code,
+              jsonb_set(data,'{timeline}','{"reviewDate":"2026-12-09"}'),
+              owner_person_id,visibility,source_refs,revision+1,id
+         FROM scene_artifacts WHERE id=$1`,
+      [timeline.id]
+    ));
+    const historical = await getScene(f);
+    expect(historical.artifacts.find((artifact: any) => artifact.id === summary.id)).toEqual(summary);
+
+    await admin.query("UPDATE scene_artifacts SET source_refs='[]'::jsonb WHERE id=$1", [summary.id]);
+    const unbound = await getScene(f);
+    expect(unbound.artifacts.find((artifact: any) => artifact.id === summary.id).data)
+      .not.toHaveProperty('document');
+  });
+
+  it('holds new work in both legacy lanes until the exact repaired solution is complete', async () => {
+    const f = await fixture('legacy-solution-progression');
+    const initial = await advanceToParallelLanes(f);
+    const timeline = initial.artifacts.find((artifact: any) => artifact.type === 'TIMELINE');
+    const summary = initial.artifacts.find((artifact: any) => artifact.type === 'SOLUTION_SUMMARY');
+    const laneActions = [
+      ['A3000', familySelfAssessment()],
+      ['A4001', { contentVersion: 'phone-use-contract-v1', answers: [true, false, false, false, false] }],
+    ] as const;
+    const laneRequests = laneActions.map(([nodeCode, response]) => ({
+      method: 'POST' as const,
+      url: `/api/v1/cases/${f.caseId}/scene/nodes/${nodeCode}/responses`,
+      headers: commandHeaders(f.manager.token, `legacy-lane-${nodeCode}-${crypto.randomUUID()}`),
+      payload: {
+        targetPersonId: f.targetPersonId,
+        expectedCaseVersion: initial.caseVersion,
+        expectedNodeRevision: initial.nodes.find((node: any) => node.nodeCode === nodeCode).revision,
+        expectedScenePackageVersion: initial.scenePackageVersion,
+        response,
+      },
+    }));
+    const quizReplay = {
+      ...laneRequests[1]!,
+      headers: commandHeaders(f.manager.token, `legacy-lane-replay-${crypto.randomUUID()}`),
+      payload: {
+        ...laneRequests[1]!.payload,
+        response: { contentVersion: 'phone-use-contract-v1', answers: [true, true, true, true, true] },
+      },
+    };
+    const accepted = await app.inject(quizReplay);
+    expect(accepted.statusCode, accepted.body).toBe(200);
+    laneRequests[1]!.payload.expectedNodeRevision =
+      accepted.json().nodes.find((node: any) => node.nodeCode === 'A4001').revision;
+
+    await admin.query("UPDATE scene_artifacts SET data=data-'document' WHERE id=$1", [summary.id]);
+    await admin.query(
+      "UPDATE scene_artifacts SET data=jsonb_set(data,'{timeline}','{\"undecided\":false}') WHERE id=$1",
+      [timeline.id]
+    );
+    const heldLanes = async () => {
+      for (const request of laneRequests) {
+        const held = await app.inject(request);
+        expect(held.statusCode, held.body).toBe(409);
+        expect(held.json().code).toBe('CASE_PHASE_CONFLICT');
+      }
+    };
+    await heldLanes();
+    const replay = await app.inject(quizReplay);
+    expect(replay.statusCode, replay.body).toBe(200);
+    expect(replay.json()).toEqual(accepted.json());
+
+    await respondNode(f, 'A2010', { action: 'GENERATE_SUMMARY' });
+    await heldLanes();
+    await respondNode(f, 'A2007', { timeline: { reviewDate: '2026-12-03' } });
+    await heldLanes();
+    const repaired = await respondNode(f, 'A2010', { action: 'GENERATE_SUMMARY' });
+    expect(repaired.artifacts.find((artifact: any) => artifact.id === summary.id).data)
+      .not.toHaveProperty('document');
+
+    for (const request of laneRequests) {
+      const resumed = await app.inject(request);
+      expect(resumed.statusCode, resumed.body).toBe(200);
+    }
+    const final = await getScene(f);
+    expect(final.activeNodes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ nodeCode: 'A3001' }),
+      expect.objectContaining({ nodeCode: 'A4002' }),
+    ]));
+    const newSummary = repaired.artifacts.find((artifact: any) =>
+      artifact.type === 'SOLUTION_SUMMARY' && artifact.revision === 2
+    );
+    for (const [nodeCode] of laneActions) {
+      expect(final.nodes.find((node: any) => node.nodeCode === nodeCode).inputRefs)
+        .toEqual([{ type: 'SCENE_ARTIFACT', id: newSummary.id }]);
+    }
+  });
+
+  it('rechecks the recorded solution for independent roleplay and contract commands', async () => {
+    const f = await fixture('legacy-solution-direct-commands');
+    const initial = await advanceToParallelLanes(f);
+    await respondNode(f, 'A4001', {
+      contentVersion: 'phone-use-contract-v1',
+      answers: [true, false, false, false, false],
+    });
+    await respondNode(f, 'A4002', {
+      contentVersion: 'phone-use-contract-v1',
+      action: 'ACKNOWLEDGE_TEMPLATE',
+    });
+    const timeline = initial.artifacts.find((artifact: any) => artifact.type === 'TIMELINE');
+    const summary = initial.artifacts.find((artifact: any) => artifact.type === 'SOLUTION_SUMMARY');
+    await admin.query("UPDATE scene_artifacts SET data=data-'document' WHERE id=$1", [summary.id]);
+    await admin.query(
+      `UPDATE scene_artifacts SET data=jsonb_set(data,'{timeline}','{"undecided":false}') WHERE id=$1`,
+      [timeline.id]
+    );
+
+    const roleplayRequest = {
+      method: 'POST' as const,
+      url: `/api/v1/cases/${f.caseId}/digital-use/roleplays`,
+      headers: commandHeaders(f.manager.token, `legacy-roleplay-${crypto.randomUUID()}`),
+      payload: {
+        expectedCaseVersion: initial.caseVersion,
+        professionalContentVersion: 'test-professional-roleplay-v1',
+      },
+    };
+    const draft = { state: 'PENDING' };
+    const draftRequest = {
+      method: 'POST' as const,
+      url: `/api/v1/cases/${f.caseId}/digital-use/contract/drafts`,
+      headers: commandHeaders(f.manager.token, `legacy-contract-draft-${crypto.randomUUID()}`),
+      payload: {
+        expectedCaseVersion: initial.caseVersion,
+        adultPartyPersonId: f.manager.personId,
+        childPartyPersonId: f.targetPersonId,
+        sourceTemplateVersion: 'phone-use-contract-v1',
+        dependencyRefs: [],
+        terms: {
+          purpose: draft, phoneUseRules: draft, executionPeriod: draft, parentSupportMeasures: draft,
+          supervisionMeasures: draft, incentives: draft, breachResponsibilities: draft,
+        },
+      },
+    };
+    for (const request of [roleplayRequest, draftRequest]) {
+      const held = await app.inject(request);
+      expect(held.statusCode, held.body).toBe(409);
+      expect(held.json().code).toBe('CASE_PHASE_CONFLICT');
+    }
+    const effects = await admin.query(
+      `SELECT (SELECT count(*)::int FROM roleplay_sessions WHERE case_id=$1) AS sessions,
+              (SELECT count(*)::int FROM digital_use_contract_versions WHERE case_id=$1) AS contracts`,
+      [f.caseId]
+    );
+    expect(effects.rows).toEqual([{ sessions: 0, contracts: 0 }]);
+
+    await respondNode(f, 'A2010', { action: 'GENERATE_SUMMARY' });
+    await respondNode(f, 'A2007', { timeline: { reviewDate: '2026-12-03' } });
+    await respondNode(f, 'A2010', { action: 'GENERATE_SUMMARY' });
+    adapterAvailable = true;
+    try {
+      const resumed = await app.inject(roleplayRequest);
+      expect(resumed.statusCode, resumed.body).toBe(201);
+    } finally {
+      adapterAvailable = false;
+    }
+    const draftPrerequisites = await app.inject(draftRequest);
+    expect(draftPrerequisites.statusCode, draftPrerequisites.body).toBe(409);
+    expect(draftPrerequisites.json().code).toBe('PHONE_USE_CONTRACT_ILLEGAL_ENTRY');
+  });
+
   it('Golden E2E reaches real authority boundary without business-state fabrication', async () => {
     const f = await fixture('golden-e2e', productionBoundaryApp);
     let scene = await advanceToParallelLanes(f, productionBoundaryApp);

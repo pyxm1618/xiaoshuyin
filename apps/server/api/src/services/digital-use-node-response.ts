@@ -72,6 +72,7 @@ import {
 import {
   assertCurrentDigitalUseProblemFormulation,
   assertDigitalUseCaseLifecycle,
+  assertRecordedDigitalUseSolutionStage,
 } from './digital-use-case-lifecycle.js';
 import {
   executeA5001ReviewInTransaction,
@@ -1254,6 +1255,9 @@ export async function completeDigitalUseNodeResponse(
           if (binding === null) throw nodeError('SCENE_NODE_UNREACHABLE');
           if (binding !== DIGITAL_USE_PACKAGE_VERSION) throw nodeError('STALE_SCENE_PACKAGE');
 
+          const solutionSummaryRef = node.stream === 'PHONE_USE_CONTRACT'
+            ? await assertRecordedDigitalUseSolutionStage(tx, input.caseId, binding)
+            : undefined;
           let current = await getSceneNodeState(tx, input.caseId, node.nodeCode, true);
           const refreshingLegacySummary = current !== null &&
             await isLegacySummaryRefresh(tx, current, input.actor.personId);
@@ -1327,7 +1331,14 @@ export async function completeDigitalUseNodeResponse(
             throw nodeError('SCENE_NODE_UNREACHABLE');
           }
 
-          const semantic = await applySemanticForCurrentNode(tx, input, node, current);
+          const semantic = await applySemanticForCurrentNode(
+            tx,
+            input,
+            node,
+            node.nodeCode === 'A4001' && solutionSummaryRef
+              ? { ...current, input_refs: [solutionSummaryRef] }
+              : current
+          );
           await assertSemanticRefs(tx, input, semantic);
 
           if (semantic.progression === 'HOLD') {

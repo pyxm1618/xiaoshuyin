@@ -77,7 +77,10 @@ import {
   type DigitalUseActor,
 } from './digital-use-assessment.js';
 import { assertNodeCasePreconditions, requireResolvedRoute } from './digital-use-node-response.js';
-import { assertCurrentDigitalUseProblemFormulation } from './digital-use-case-lifecycle.js';
+import {
+  assertCurrentDigitalUseProblemFormulation,
+  assertRecordedDigitalUseSolutionStage,
+} from './digital-use-case-lifecycle.js';
 
 function contractError(code:string,message?:string):Error & {statusCode:number;code:string}{
  const mapped=toHttpError(code,message);
@@ -499,6 +502,7 @@ export async function createPhoneUseContractDraft(
    commandType:'PHONE_USE_CONTRACT_DRAFT_SAVE',idempotencyKey:input.idempotencyKey,requestHash,
   },async()=>{
    await lockManagerContractCase(tx,input,'A4010');
+   await assertRecordedDigitalUseSolutionStage(tx, input.caseId, DIGITAL_USE_PACKAGE_VERSION);
    resolvePhoneUseContractContent(input.sourceTemplateVersion);
    const refs=await assertPhoneUseContractDependencies(tx,input);
    await assertPhoneUseContractChildMatchesAssessmentTarget(
@@ -560,6 +564,7 @@ export async function updatePhoneUseContractDraft(
    accountId:input.actor.accountId,personId:input.actor.personId,purpose:'FAMILY_MANAGEMENT',
    commandType:'PHONE_USE_CONTRACT_DRAFT_SAVE',idempotencyKey:input.idempotencyKey,requestHash,
   },async()=>{
+   await assertRecordedDigitalUseSolutionStage(tx, input.caseId, DIGITAL_USE_PACKAGE_VERSION);
    const isRecovering = current.review_state === 'NEEDS_REVIEW';
    if (isRecovering) {
      await tx.query(`SELECT set_config('app.contract_draft_review_recovery', 'on', true)`);
@@ -701,6 +706,9 @@ async function managerConfirm(
   const outcome=await runIdempotentCommandInTransaction(tx,{
    accountId:input.actor.accountId,personId:input.actor.personId,purpose:'FAMILY_MANAGEMENT',commandType:'PHONE_USE_CONTRACT_CONFIRM',idempotencyKey:input.idempotencyKey,requestHash,
   },async()=>{
+   if (row.status !== 'ACTIVE') {
+    await assertRecordedDigitalUseSolutionStage(tx, input.caseId, DIGITAL_USE_PACKAGE_VERSION);
+   }
    assertConfirmableContractTerms(row,input.expectedDraftRevision);
    let confirmed=await recordAdultContractConfirmationCas(tx,{
     caseId:input.caseId,version:input.version,expectedDraftRevision:input.expectedDraftRevision,
@@ -762,6 +770,9 @@ async function childConfirm(
   const outcome=await runIdempotentCommandInTransaction(tx,{
    accountId:input.actor.accountId,personId:input.actor.personId,purpose:'PHONE_USE_CONTRACT',commandType:'PHONE_USE_CONTRACT_CONFIRM',idempotencyKey:input.idempotencyKey,requestHash,
   },async()=>{
+   if (row.status !== 'ACTIVE') {
+    await assertRecordedDigitalUseSolutionStage(tx, input.caseId, DIGITAL_USE_PACKAGE_VERSION);
+   }
    assertConfirmableContractTerms(row,input.expectedDraftRevision);
    let confirmed=await recordChildContractConfirmationCas(tx,{
     caseId:input.caseId,version:input.version,expectedDraftRevision:input.expectedDraftRevision,
@@ -826,6 +837,7 @@ export async function revisePhoneUseContract(
    accountId:input.actor.accountId,personId:input.actor.personId,purpose:'FAMILY_MANAGEMENT',commandType:'PHONE_USE_CONTRACT_REVISE',idempotencyKey:input.idempotencyKey,requestHash,
   },async()=>{
    await lockManagerContractCase(tx,input,'A4012');
+   await assertRecordedDigitalUseSolutionStage(tx, input.caseId, DIGITAL_USE_PACKAGE_VERSION);
    const active=await getCurrentActivePhoneUseContract(tx,input.caseId,true);
    if(!active||active.adult_party_person_id!==input.actor.personId) throw contractError('PHONE_USE_CONTRACT_NOT_FOUND');
    if(active.version!==input.expectedActiveVersion) throw contractError('PHONE_USE_CONTRACT_STALE_REVISION');
@@ -994,6 +1006,7 @@ export async function reviewPhoneUseContract(
    commandType:'PHONE_USE_CONTRACT_REVISE',idempotencyKey:input.idempotencyKey,requestHash,
   },async()=>{
    await lockManagerContractCase(tx,input,'A4012');
+   await assertRecordedDigitalUseSolutionStage(tx, input.caseId, DIGITAL_USE_PACKAGE_VERSION);
    const row=await getPhoneUseContractVersion(tx,input.caseId,input.version,true);
    if(!row||row.adult_party_person_id!==input.actor.personId) throw contractError('PHONE_USE_CONTRACT_NOT_FOUND');
    if(row.status!=='ACTIVE'||row.review_state!=='NEEDS_REVIEW'

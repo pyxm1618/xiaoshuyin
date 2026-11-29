@@ -57,7 +57,10 @@ import {
   type RoleplayProfessionalContentAuthority,
 } from './digital-use-roleplay-adapter.js';
 import type { DigitalUseActor } from './digital-use-assessment.js';
-import { assertCurrentDigitalUseProblemFormulation } from './digital-use-case-lifecycle.js';
+import {
+  assertCurrentDigitalUseProblemFormulation,
+  assertRecordedDigitalUseSolutionStage,
+} from './digital-use-case-lifecycle.js';
 
 const ROLEPLAY_FEATURE=createServerFeatureDescriptor({
   featureCode:'DIGITAL_USE_ROLEPLAY_A4003',
@@ -110,6 +113,7 @@ async function resolveRoleplayExecution(
   if(binding!==DIGITAL_USE_PACKAGE_VERSION) {
     throw roleplayError(binding===null?'SCENE_NODE_UNREACHABLE':'STALE_SCENE_PACKAGE');
   }
+  await assertRecordedDigitalUseSolutionStage(tx, input.caseId, binding);
   const scene=await getSceneNodeState(tx,input.caseId,'A4003',true);
   if(!scene || scene.scene_package_version!==DIGITAL_USE_PACKAGE_VERSION) throw roleplayError('SCENE_NODE_UNREACHABLE');
   if(
