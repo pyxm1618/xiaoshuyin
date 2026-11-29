@@ -138,12 +138,12 @@ function requireRoleplayComplianceAllow(result:ComplianceEvaluationResult){
 async function evaluateRoleplayCompliance(
   tx: pg.PoolClient,
   personId: string,
-  releasesSavedSimulation = false
+  requiresAdultAudience: boolean
 ) {
   const profile = await getComplianceProfileForUpdate(tx, personId);
-  if (releasesSavedSimulation) {
-    // The adult-only audience applies to saved simulation text independently
-    // of whether today's policy requires an anthropomorphic usage reminder.
+  if (requiresAdultAudience) {
+    // The V1 audience is fixed for live training and stored simulation text.
+    // A feature policy may impose additional restrictions.
     if (profile === null || profile.age_band === 'UNKNOWN') {
       throw roleplayError('AGE_BAND_UNKNOWN');
     }
@@ -157,7 +157,7 @@ async function evaluateRoleplayCompliance(
   });
 }
 async function assertRoleplayCompliance(tx:pg.PoolClient,personId:string){
-  return requireRoleplayComplianceAllow(await evaluateRoleplayCompliance(tx,personId));
+  return requireRoleplayComplianceAllow(await evaluateRoleplayCompliance(tx,personId,true));
 }
 type RoleplaySessionScope = Pick<RoleplayCommandContext, 'actor' | 'familyId' | 'caseId'> & {
   readonly sessionId: string;

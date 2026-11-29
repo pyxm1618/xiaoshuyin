@@ -2643,6 +2643,61 @@ describe('T1218 Digital Use runtime hardening', () => {
     }
   });
 
+  it('rejects new A4003 creation for a corrected minor even under a baseline minor-access policy', async () => {
+    const f = await fixture('s14-roleplay-baseline-minor');
+    await forceSceneNode(f, 'A4003');
+    await admin.query(
+      `UPDATE person_compliance_profiles
+          SET age_band='MINOR_14_17', minor_mode=true, updated_at=now()
+        WHERE person_id=$1`,
+      [f.manager.personId],
+    );
+    const policy = await admin.connect();
+    async function setMinorRule(rule: 'BASELINE' | 'MINORS_BLOCKED') {
+      await policy.query('BEGIN');
+      try {
+        await policy.query("SET LOCAL session_replication_role = 'replica'");
+        await policy.query(
+          `UPDATE compliance_feature_policies SET minor_access_rule=$1
+            WHERE feature_code='DIGITAL_USE_ROLEPLAY_A4003'
+              AND feature_contract_revision='v1' AND policy_version=1`,
+          [rule],
+        );
+        await policy.query('COMMIT');
+      } catch (error) {
+        await policy.query('ROLLBACK');
+        throw error;
+      }
+    }
+    try {
+      await setMinorRule('BASELINE');
+      const result = await app.inject({
+        method: 'POST',
+        url: `/api/v1/cases/${f.caseId}/digital-use/roleplays`,
+        headers: commandHeaders(f.manager.token, 's14-roleplay-baseline-minor-deny'),
+        payload: {
+          expectedCaseVersion: f.caseVersion,
+          professionalContentVersion: 'phone-use-contract-v1',
+        },
+      });
+      expect(result.statusCode, result.body).toBe(403);
+      expect(result.json()).toMatchObject({ code: 'FORBIDDEN', message: 'A4003_ADULT_ONLY' });
+      const state = await admin.query(
+        `SELECT
+           (SELECT count(*)::int FROM roleplay_sessions WHERE case_id=$1) AS sessions,
+           (SELECT status::text FROM scene_node_states WHERE case_id=$1 AND node_code='A4003') AS node`,
+        [f.caseId],
+      );
+      expect(state.rows[0]).toEqual({ sessions: 0, node: 'AVAILABLE' });
+    } finally {
+      try {
+        await setMinorRule('MINORS_BLOCKED');
+      } finally {
+        policy.release();
+      }
+    }
+  });
+
   it('Slice 14 A4003 denies MINOR and UNKNOWN actors before adapter/session creation', async () => {
     for (const [label,ageBand,expectedCode] of [
       ['minor','MINOR_14_17','FORBIDDEN'],
