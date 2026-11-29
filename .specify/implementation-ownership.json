@@ -1415,6 +1415,32 @@
       }
     },
     {
+      "id": "lexical-hybrid-rrf-025",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/lexical-hybrid-retrieval/rrf.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "025-lexical-hybrid-retrieval-foundation"
+        ]
+      }
+    },
+    {
+      "id": "lexical-hybrid-lexical-rank-025",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/lexical-hybrid-retrieval/lexical-rank.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "025-lexical-hybrid-retrieval-foundation"
+        ]
+      }
+    },
+    {
       "id": "fe002-apps-server-api-src-auth-wechat-provider-ts",
       "match": {
         "kind": "EXACT",
