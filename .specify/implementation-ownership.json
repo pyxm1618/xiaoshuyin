@@ -426,6 +426,19 @@
       }
     },
     {
+      "id": "common-core-goal-responsibility-migration-044",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/044_goal_responsibility_evidence.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "common-core-goal-confirmgoal-runtime"
+        ]
+      }
+    },
+    {
       "id": "common-core-goal-domain",
       "match": {
         "kind": "PREFIX",
