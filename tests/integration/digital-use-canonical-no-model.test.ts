@@ -20,6 +20,36 @@ import {
 } from '@xiaoshuyin/domain';
 import { enterSafetyHold } from '../../apps/server/api/src/safety/enter-safety-hold.js';
 
+import {
+  createInterventionDefinitionCandidate,
+  retireInterventionDefinition,
+} from '../../apps/server/api/src/services/intervention-definitions.js';
+import {
+  TEST_ONLY_QUALIFICATION_PROVIDER,
+  interventionSemantic,
+  professionalProof,
+  professionalProvider,
+} from '../support/intervention.js';
+
+type EligibilityPreview = typeof import('../../apps/server/api/src/services/intervention-eligibility.js').previewCurrentInterventionEligibilityInTransaction;
+
+const catalogFixture = vi.hoisted(() => ({
+  releases: [] as { scenePackageVersion: string; definitionId: string; definitionVersion: number; contentHash: string }[],
+  evaluate: undefined as EligibilityPreview | undefined,
+}));
+
+vi.mock('@xiaoshuyin/scenes/digital-use', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@xiaoshuyin/scenes/digital-use')>(),
+  PRODUCTION_DIGITAL_USE_INTERVENTION_INCLUSIONS: catalogFixture.releases,
+}));
+
+vi.mock('../../apps/server/api/src/services/intervention-eligibility.js', async (importOriginal) => {
+  const owner = await importOriginal<typeof import('../../apps/server/api/src/services/intervention-eligibility.js')>();
+  const preview: EligibilityPreview = (...args) =>
+    (catalogFixture.evaluate ?? owner.previewCurrentInterventionEligibilityInTransaction)(...args);
+  return { ...owner, previewCurrentInterventionEligibilityInTransaction: preview };
+});
+
 interface Fixture {
   manager: LoginResult;
   familyId: string;
@@ -1006,6 +1036,93 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       options: [],
     });
 
+  });
+
+  it('omits a released definition retired by its owner during the caregiver catalog read', async () => {
+    const f = await fixture('goal-catalog-retirement');
+    const scene = await finishA2010ForGoal(f);
+    const formulation = await currentGoalFormulation(f);
+    const saved = await saveGoalFor(f, scene.caseVersion, formulation, 'goal-catalog-save-' + crypto.randomUUID());
+    expect(saved.statusCode, saved.body).toBe(201);
+    const { caseVersion, goalId, goalVersion } = saved.json();
+    const confirmed = await confirmGoalFor(f, caseVersion, goalId, goalVersion, 'goal-catalog-confirm-' + crypto.randomUUID());
+    expect(confirmed.statusCode, confirmed.body).toBe(200);
+
+    const reviewer = await loginWithLabel(app, 'goal-catalog-reviewer-' + crypto.randomUUID());
+    await admin.query(
+      "INSERT INTO staff_assignments (account_id,person_id,capability,scope_type,granted_by_account_id) VALUES ($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1)",
+      [reviewer.accountId, reviewer.personId],
+    );
+    const actor = { accountId: reviewer.accountId, personId: reviewer.personId };
+    const definition = await createInterventionDefinitionCandidate(appPool, {
+      actor,
+      sceneId: 'DIGITAL_USE',
+      interventionCode: 'TEST_CATALOG_' + crypto.randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase(),
+      semantic: interventionSemantic({
+        formulation_dependencies: [],
+        supporting_evidence_requirements: [],
+        applicable_conditions: [],
+        exclusion_or_contraindication_conditions: [],
+        age_and_development_scope: { min_age_years: null, max_age_years: null, development_stages: [] },
+        participation_and_consent_requirements: { required_participation_refs: [], required_consent_purposes: [] },
+      }),
+      approvalScope: 'DIGITAL_USE',
+      idempotencyKey: 'goal-catalog-create-' + crypto.randomUUID(),
+    }, TEST_ONLY_QUALIFICATION_PROVIDER);
+    const exactDefinition = {
+      definitionId: definition.id,
+      definitionVersion: definition.version,
+      contentHash: definition.contentHash,
+    };
+    const authority = professionalProvider(professionalProof(exactDefinition));
+    const { previewCurrentInterventionEligibilityInTransaction: preview } = await vi.importActual<
+      typeof import('../../apps/server/api/src/services/intervention-eligibility.js')
+    >('../../apps/server/api/src/services/intervention-eligibility.js');
+    let retireBeforeFinalRead = false;
+    catalogFixture.releases.push({ ...exactDefinition, scenePackageVersion: 'v1' });
+    catalogFixture.evaluate = (tx, input, adapters) =>
+      preview(tx, input, {
+        ...adapters,
+        async evaluateCompliance() {
+          // Runs after the owner loaded the initial definition and before it locks
+          // the lifecycle chain for its final exact-definition read.
+          if (retireBeforeFinalRead) {
+            const retired = await retireInterventionDefinition(appPool, {
+              actor,
+              definition: { id: definition.id, version: definition.version, contentHash: definition.contentHash, expectedRevision: definition.revision },
+              approvalScope: 'DIGITAL_USE',
+              idempotencyKey: 'goal-catalog-retire-' + crypto.randomUUID(),
+            }, TEST_ONLY_QUALIFICATION_PROVIDER);
+            expect(retired.state).toBe('RETIRED');
+          }
+          return 'PASS';
+        },
+      }, authority, {
+        async resolve(inclusion) {
+          return { status: 'INCLUDED', inclusion };
+        },
+      });
+    try {
+      const beforeRetire = await app.inject({
+        method: 'GET',
+        url: '/api/v1/cases/' + f.caseId + '/interventions',
+        headers: auth(f.manager.token),
+      });
+      expect(beforeRetire.statusCode, beforeRetire.body).toBe(200);
+      expect(beforeRetire.json()).toMatchObject({ availability: 'AVAILABLE', options: [exactDefinition] });
+
+      retireBeforeFinalRead = true;
+      const concurrent = await app.inject({
+        method: 'GET',
+        url: '/api/v1/cases/' + f.caseId + '/interventions',
+        headers: auth(f.manager.token),
+      });
+      expect(concurrent.statusCode, concurrent.body).toBe(200);
+      expect(concurrent.json()).toMatchObject({ availability: 'NONE_ELIGIBLE', options: [] });
+    } finally {
+      catalogFixture.evaluate = undefined;
+      catalogFixture.releases.length = 0;
+    }
   });
 
   it('rejects ConfirmGoal while A2010 is incomplete and leaves the Case in GOALS', async () => {

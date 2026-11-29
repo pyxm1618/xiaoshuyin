@@ -532,7 +532,10 @@ async function readCurrentInterventionEligibilityInTransaction(
 
 type EligibilityInputs = Parameters<typeof readCurrentInterventionEligibilityInTransaction>;
 
-/** Catalog previews preserve all eligibility gates without recording a command decision. */
+/**
+ * Catalog previews preserve the eligibility gates without recording a command decision.
+ * Call under READ COMMITTED so that the post-chain-lock read sees earlier retirements.
+ */
 export async function previewCurrentInterventionEligibilityInTransaction(
   ...inputs: EligibilityInputs
 ): Promise<InterventionEligibilityResult> {

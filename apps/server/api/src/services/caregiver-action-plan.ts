@@ -32,7 +32,9 @@ export async function listCaregiverInterventionOptions(
 ): Promise<CaregiverInterventionOptions> {
   return withDrizzleIdentityTransaction<CaregiverInterventionOptions>(
     pool,
-    { ...input.actor, purpose: 'SELF_IDENTITY', isolationLevel: 'REPEATABLE READ' },
+    // The row and lifecycle locks protect the decision under READ COMMITTED.
+    // The release owner must see retirements that committed before it acquired its chain lock.
+    { ...input.actor, purpose: 'SELF_IDENTITY' },
     async (tx, client) => {
       // The Account owner permits this self-only status lock under SELF_IDENTITY.
       const actorAccount = await client.query<{ status: string }>(
