@@ -878,6 +878,29 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       confirmedBy: f.manager.personId,
     });
 
+    const options = await app.inject({
+      method: 'GET',
+      url: '/api/v1/cases/' + f.caseId + '/interventions',
+      headers: auth(f.manager.token),
+    });
+    expect(options.statusCode, options.body).toBe(200);
+    expect(options.json()).toEqual({
+      caseId: f.caseId,
+      caseVersion: confirmed.json().caseVersion,
+      goal: { id: saveBody.goalId, version: saveBody.goalVersion },
+      availability: 'UNAVAILABLE',
+      reasonCode: 'NO_RELEASED_INTERVENTION',
+      options: [],
+    });
+
+    const outsider = await fixture('goal-intervention-outsider');
+    const foreignOptions = await app.inject({
+      method: 'GET',
+      url: '/api/v1/cases/' + f.caseId + '/interventions',
+      headers: auth(outsider.manager.token),
+    });
+    expect(foreignOptions.statusCode, foreignOptions.body).toBe(404);
+
     const replay = await confirmGoalFor(
       f,
       saveBody.caseVersion,
@@ -943,6 +966,46 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       payload: {},
     });
     expect(secondEndpoint.statusCode).toBe(404);
+    const trustedPolicyIdentity: ApprovedPolicyIdentity = {
+      policyRef: 'policy.goal-intervention-test',
+      policyVersion: '1',
+      ruleRef: 'rule.goal-intervention-test',
+      ruleVersion: '1',
+    };
+    const held = await enterSafetyHold(appPool, {
+      accountId: f.manager.accountId,
+      personId: f.manager.personId,
+      caseId: f.caseId,
+      idempotencyKey: 'goal-intervention-safety-' + crypto.randomUUID(),
+      expectedCaseVersion: confirmed.json().caseVersion,
+      decision: runSafetyPrecheck({
+        case: { caseId: f.caseId, status: 'OPEN', version: confirmed.json().caseVersion },
+        trustedPolicyIdentity,
+        approvedEvaluation: {
+          outcome: 'HOLD_REQUIRED',
+          ...trustedPolicyIdentity,
+          riskCategoryRef: 'GOAL_INTERVENTION_TEST',
+          evidenceRefs: [{ kind: 'EVIDENCE', ref: 'goal-intervention-test' }],
+        },
+      }),
+      trustedPolicyIdentity,
+    });
+    expect(held.status).toBe(200);
+    const heldOptions = await app.inject({
+      method: 'GET',
+      url: '/api/v1/cases/' + f.caseId + '/interventions',
+      headers: auth(f.manager.token),
+    });
+    expect(heldOptions.statusCode, heldOptions.body).toBe(200);
+    expect(heldOptions.json()).toEqual({
+      caseId: f.caseId,
+      caseVersion: (held.body as { version: number }).version,
+      goal: null,
+      availability: 'UNAVAILABLE',
+      reasonCode: 'SAFETY_HOLD_BLOCKED',
+      options: [],
+    });
+
   });
 
   it('rejects ConfirmGoal while A2010 is incomplete and leaves the Case in GOALS', async () => {
