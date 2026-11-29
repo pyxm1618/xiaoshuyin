@@ -594,9 +594,9 @@ describe('R07 Digital Use node content & mandatory target delivery', () => {
     expect(timeline.body).toContain('尚未安排提醒');
   });
 
-  it('personalizes motivation guidance only from the viewer’s current A200401 evidence', async () => {
-    const f = await fixture('motivation-own-marker', { seedNodes: ['A2006'] });
-    const evidenceRefs = await withRlsTransaction(
+  it.each(['A2006', 'A2008'] as const)('personalizes %s only from the viewer’s current A200401 evidence', async (nodeCode) => {
+    const f = await fixture(`own-marker-${nodeCode.toLowerCase()}`, { seedNodes: [nodeCode] });
+    const { staleId, ownId, relayId, disputedId } = await withRlsTransaction(
       appDb,
       {
         familyId: f.familyId,
@@ -638,18 +638,33 @@ describe('R07 Digital Use node content & mandatory target delivery', () => {
           subjectPersonId: f.targetPersonId,
           content: 'DUA:v1:a2003.difficulties:{"state":"KNOWN","text":"OTHER_SUBJECT_REASON"}',
         });
-        return [old.id, difficulty.id, childRelay.id].map((id) => ({ type: 'ASSERTION', id }));
+        const disputed = await recordStatement(tx, context, {
+          ...answer,
+          confirmationStatus: 'DISPUTED',
+          content: 'DUA:v1:a2003.reason:{"state":"KNOWN","text":"DISPUTED_REASON"}',
+        });
+        return { staleId: old.id, ownId: difficulty.id, relayId: childRelay.id, disputedId: disputed.id };
       }
     );
-    await setReadFixtureNode(f, 'A2006', 'AVAILABLE', ['COLLABORATIVE_DURATION_NO'], [
-      { type: 'RECORD_MARKER', markerCode: 'A200401', evidenceRefs },
+    const setMarkerRefs = (ids: string[]) => setReadFixtureNode(f, nodeCode, 'AVAILABLE', [], [
+      {
+        type: 'RECORD_MARKER',
+        markerCode: 'A200401',
+        evidenceRefs: ids.map((id) => ({ type: 'ASSERTION', id })),
+      },
     ]);
+    await setMarkerRefs([staleId, ownId, relayId]);
 
-    const content = await contentOf(f, 'A2006');
+    const content = await contentOf(f, nodeCode);
     expect(content.availability).toBe('AVAILABLE');
     expect(content.body).toContain('吃晚饭前孩子很难停下来');
-    expect(content.body).toContain('让孩子参与');
+    expect(content.body).toContain(nodeCode === 'A2006' ? '让孩子参与' : '谁能提供支持');
     expect(content.body).not.toMatch(/OLD_MARKER_REASON|CURRENT_BUT_NOT_MARKER|OTHER_SUBJECT_REASON/);
+
+    await setMarkerRefs([staleId, relayId, disputedId]);
+    const generic = await contentOf(f, nodeCode);
+    expect(generic.availability).toBe('AVAILABLE');
+    expect(generic.body).not.toMatch(/你之前提到|OLD_MARKER_REASON|CURRENT_BUT_NOT_MARKER|OTHER_SUBJECT_REASON|DISPUTED_REASON/);
   });
 
   it('directs an unsigned contract to an existing family-alliance task without changing either stream', async () => {

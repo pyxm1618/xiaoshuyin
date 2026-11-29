@@ -488,6 +488,77 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     expect(networkRouteTruthCalls).toBe(0);
   });
 
+  it.each([
+    ['A2008', 'AGREE', 'FAMILY_ALLIANCE_AGREED', 'A2007'],
+    ['A2008', 'DISAGREE', 'FAMILY_ALLIANCE_DECLINED', null],
+    ['A2009', 'AGREE', 'RELATIONSHIP_ASSESSMENT_AGREED', '01004'],
+    ['A2009', 'DISAGREE', 'RELATIONSHIP_ASSESSMENT_DECLINED', null],
+  ] as const)('reads %s guidance before routing %s', async (nodeCode, decision, reason, next) => {
+    const f = await fixture(`guidance-${nodeCode.toLowerCase()}-${decision.toLowerCase()}`);
+    let scene = await enterA2004(f);
+    const isAllianceExplanation = nodeCode === 'A2008';
+    scene = await respond(f, scene, 'A2004', {
+      decision: isAllianceExplanation ? 'YES' : 'NO',
+    }, 'guidance-a2004');
+    scene = await respond(f, scene, isAllianceExplanation ? 'A2005' : 'A2006', {
+      decision: 'UNWILLING',
+    }, 'guidance-predecessor');
+    expectCurrent(scene, nodeCode);
+    if (isAllianceExplanation) {
+      expect(scene.currentNode.inputRefs).toEqual(expect.arrayContaining([
+        expect.objectContaining({ type: 'RECORD_MARKER', markerCode: 'A200401' }),
+      ]));
+    }
+
+    const read = await app.inject({
+      method: 'GET',
+      url: `/api/v1/cases/${f.caseId}/scene/nodes/${nodeCode}`,
+      headers: auth(f.manager.token),
+    });
+    expect(read.statusCode, read.body).toBe(200);
+    expect(read.json().node.revision).toBe(scene.currentNode.revision);
+    const content = read.json().content;
+    expect(content).toMatchObject({
+      availability: 'AVAILABLE',
+      authorityKind: 'PRODUCT_FROZEN',
+      provenance: {
+        authorityDocument: 'Docs/V1产品需求.md',
+        sectionHeading: isAllianceExplanation ? '## 原始需求正文镜像' : '## 亲子关系潜在问题',
+      },
+      question: null,
+      missing: [],
+    });
+    if (isAllianceExplanation) {
+      expect(content.body).toContain('Transitions are difficult.');
+      expect(content.body).toContain('支持');
+      expect(content.body).toContain('愿意继续');
+    } else {
+      expect(content.body).toContain('可能');
+      expect(content.body).toContain('愿意');
+      expect(content.body).toContain('亲子关系评估');
+      expect(content.body).not.toContain('Transitions are difficult.');
+    }
+
+    scene = await respond(f, scene, nodeCode, { decision }, 'guidance-decision');
+    const route = await admin.query(
+      `SELECT metadata->>'nextNodeCode' AS next,
+              metadata->>'terminalCode' AS terminal,
+              metadata->>'routeReasonCode' AS reason
+         FROM case_events
+        WHERE case_id=$1 AND event_type='CASE_DIGITAL_USE_NODE_COMPLETED'
+          AND metadata->>'nodeCode'=$2`,
+      [f.caseId, nodeCode]
+    );
+    expect(route.rows).toEqual([{ next, terminal: next === null ? 'MAIN' : null, reason }]);
+    if (next === null) {
+      expect(scene.activeNodes).toHaveLength(0);
+      expect(scene.nodes.some((node: any) => ['A2007', '01004'].includes(node.nodeCode))).toBe(false);
+    } else {
+      expectCurrent(scene, next);
+      expect(scene.currentNode.status).toBe('AVAILABLE');
+    }
+  });
+
   it('proves A200401 is marker-only across GET, POST, and A2003 recording', async () => {
     const f = await fixture('a200401');
     let scene = await triage(f, true, 'A', 'A');

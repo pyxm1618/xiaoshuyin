@@ -855,7 +855,8 @@ async function readParentMotivationContext(
     row.family_id === node.family_id &&
     row.source_person_id === actor.personId &&
     row.subject_person_id === actor.personId &&
-    row.conflict_group_id === null
+    row.conflict_group_id === null &&
+    row.confirmation_status !== 'DISPUTED'
   );
   for (const prefix of ['DUA:v1:a2003.difficulties:', 'DUA:v1:a2003.reason:']) {
     const matches = statements.filter((row) => row.content.startsWith(prefix));
@@ -931,10 +932,13 @@ async function buildDigitalUseNodeContent(
   let body = definition.body;
   let navigation: DigitalUseNodeContentResponseType['navigation'];
   if (definition.availability === 'AVAILABLE') {
-    if (node.node_code === 'A2006') {
+    if (node.node_code === 'A2006' || node.node_code === 'A2008') {
       const context = await readParentMotivationContext(tx, node, actor);
       if (context !== null) {
-        body = `你之前提到：“${context}”。可以从这件事开始，问问孩子希望怎样安排，并一起商量一个能试行的办法。\n\n${body}`;
+        const suggestion = node.node_code === 'A2006'
+          ? '可以从这件事开始，问问孩子希望怎样安排，并一起商量一个能试行的办法。'
+          : '可以从这件事开始，和家人商量谁能提供支持、遇到困难时怎么调整。';
+        body = `你之前提到：“${context}”。${suggestion}\n\n${body}`;
       }
     }
     const guidance = preparationGuidance(node);
