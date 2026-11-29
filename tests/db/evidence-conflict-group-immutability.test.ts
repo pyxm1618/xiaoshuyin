@@ -129,6 +129,12 @@ describe('Evidence conflict-group DB immutability (R02)', () => {
     await admin.end();
   });
 
+  it('applies the dedicated migration for conflict-group immutability', async () => {
+    const filename = '041_evidence_conflict_group_immutability.sql';
+    const applied = await admin.query('SELECT filename FROM schema_migrations WHERE filename = $1', [filename]);
+    expect(applied.rows).toEqual([{ filename }]);
+  });
+
   it('assertions: NULL -> A is allowed and is the legal first grouping', async () => {
     const id = await insertAssertion('r02-first-assertion');
     const group = randomUUID();

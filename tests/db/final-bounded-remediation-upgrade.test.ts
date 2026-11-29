@@ -49,7 +49,6 @@ describe('Final bounded remediation 038 -> 039 upgrade', () => {
       const files = readdirSync(join(ROOT, 'db', 'migrations'))
         .filter((filename) => filename.endsWith('.sql'))
         .sort();
-      expect(files.at(-1)).toBe('040_consent_dependency_canonical_matching.sql');
       const before = files.filter((filename) => filename < TARGET);
       expect(before.at(-1)).toBe('038_phone_contract_child_participation_deferred_binding.sql');
       expect(before).toHaveLength(41);
@@ -117,10 +116,10 @@ describe('Final bounded remediation 038 -> 039 upgrade', () => {
       );
       expect(privilege.rows[0]).toEqual({ can_insert: false, can_update: false });
 
-      const ledger = await client.query<{ count: number }>(
-        'SELECT count(*)::int AS count FROM schema_migrations'
+      const ledger = await client.query<{ filename: string }>(
+        'SELECT filename FROM schema_migrations ORDER BY filename'
       );
-      expect(ledger.rows[0]!.count).toBe(42);
+      expect(ledger.rows.map(({ filename }) => filename)).toEqual([...before, TARGET]);
 
       // The new forward migration must also apply over the verified 039 state.
       const forward = '040_consent_dependency_canonical_matching.sql';
@@ -137,7 +136,10 @@ describe('Final bounded remediation 038 -> 039 upgrade', () => {
         `SELECT pg_get_functiondef('app.propagate_downstream_dependency_review(uuid,uuid,jsonb)'::regprocedure) AS definition`
       );
       expect(canonical.rows[0]!.definition).toContain('app.consent_dependency_matches');
-      expect((await client.query('SELECT count(*)::int AS count FROM schema_migrations')).rows[0].count).toBe(43);
+      const forwardLedger = await client.query<{ filename: string }>(
+        'SELECT filename FROM schema_migrations ORDER BY filename'
+      );
+      expect(forwardLedger.rows.map(({ filename }) => filename)).toEqual([...before, TARGET, forward]);
     } finally {
       await client.end();
     }
