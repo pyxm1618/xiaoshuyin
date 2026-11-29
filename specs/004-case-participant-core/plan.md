@@ -849,3 +849,7 @@ READY FOR TARGETED CHECKLIST RE-VALIDATION ROUND 2
 ## 同一 Case 的有限参与验证
 
 在 Phase 1 的参与业务边界内，使用迁移后的 PostgreSQL 和真实 Fastify 路由。通过 production invitation adapter 验证孩子绑定、接受、提交与退出，另一成年成员以已绑定家庭成员夹具开始并通过相同的参与 HTTP 路由操作。管理人自有 Case message 作为 Formulation 引用校验的正向对照。使用受 RLS 约束的正常 Formulation 引用校验验证他人反馈不可消费，使用独立数据库观察者核对作者、Consent 和结构化 Evidence。
+
+## 本人参与回复的正式 API 合同
+
+FR-036（技术设计 §28.8）在原六条参与合同上增加本人回复操作。复用现有 Fastify 路由和请求／响应类型，更新 Slice 4 的 YAML、共享 OpenAPI 注册与生成文件。全量操作测试同时核对参与回复与 FE002 服务入口。运行时状态测试覆盖授权通过、状态冲突与撤回后的重放。
