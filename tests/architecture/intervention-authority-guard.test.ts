@@ -1,3 +1,4 @@
+import { phase4DraftMigrationFile } from '../setup/phase4-migration-inventory.js';
 import { describe, expect, it } from 'vitest';
 import {
   existsSync,
@@ -740,12 +741,16 @@ function assertMigrationAuthorityPolicy(
     /CREATE\s+TABLE\s+(?:app\.)?professional_(?:reviewers?|qualifications?|approvals?)\b/i,
     /CREATE\s+TABLE\s+(?:app\.)?intervention_[a-z0-9_]*(?:approval|qualification|staff)[a-z0-9_]*\b/i,
     /CREATE\s+TABLE\s+(?:app\.)?intervention_package_registry\b/i,
-    /CREATE\s+TABLE\s+(?:app\.)?intervention_instances?\b/i,
+    /CREATE\s+TABLE\s+(?:app\.)?(?:intervention_instances?|plan_versions)\b/i,
     /INSERT\s+INTO\s+(?:public\.)?intervention_definitions\b/i,
   ];
   for (const [path, source] of Object.entries(migrations)) {
+    const architectureSource = path === 'db/migrations/' + phase4DraftMigrationFile
+      ? source.replace(/^CREATE TABLE intervention_instances \($/m, '')
+        .replace(/^CREATE TABLE plan_versions \($/m, '')
+      : source;
     for (const pattern of forbidden) {
-      if (pattern.test(source)) {
+      if (pattern.test(architectureSource)) {
         throw new Error('duplicate/out-of-scope authority in migration: ' + path + ' ' + pattern);
       }
     }
@@ -857,6 +862,19 @@ export const credentialSource = {
     expect(() =>
       assertNoSyntheticQualificationProvider(buildProductionGraph(overrides))
     ).toThrow(/synthetic VALID qualification provider/);
+  });
+
+  it('counterfactual: permits one canonical declaration per Phase 4 table only in migration 045', () => {
+    const phase4 = 'db/migrations/' + phase4DraftMigrationFile;
+    const definitions = 'CREATE TABLE intervention_instances (\n id uuid\n);\nCREATE TABLE plan_versions (\n id uuid\n);';
+    expect(() => assertMigrationAuthorityPolicy({ [phase4]: definitions })).not.toThrow();
+    expect(() => assertMigrationAuthorityPolicy({ [phase4]: definitions + '\n' + definitions }))
+      .toThrow(/duplicate\/out-of-scope authority/);
+    expect(() => assertMigrationAuthorityPolicy({ 'db/migrations/045_copied_draft.sql': definitions }))
+      .toThrow(/duplicate\/out-of-scope authority/);
+    expect(() => assertMigrationAuthorityPolicy({
+      [phase4]: definitions + '\nCREATE TABLE intervention_approval_registry (id uuid);',
+    })).toThrow(/duplicate\/out-of-scope authority/);
   });
 
   it('counterfactual: detects future approval and package registries in any next migration', () => {
