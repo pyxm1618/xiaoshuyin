@@ -328,6 +328,11 @@ export const Notice = z.strictObject({
   title: z.string(),
   purpose: GuardianConsentPurpose,
   effectiveAt: z.string().datetime(),
+  body: z.string().min(1),
+  acceptanceText: z.string().min(1),
+  acceptanceHash: z.string().regex(/^[0-9a-f]{64}$/),
+  revocationText: z.string().min(1),
+  revocationHash: z.string().regex(/^[0-9a-f]{64}$/),
 });
 export type NoticeType = z.infer<typeof Notice>;
 
@@ -336,8 +341,37 @@ export const NoticeCatalogResponse = z.strictObject({
 });
 export type NoticeCatalogResponseType = z.infer<typeof NoticeCatalogResponse>;
 
+/** The absence of approved release/entry scope is a blocking fact, not consent. */
+export const ServiceEntryResponse = z.strictObject({
+  contentVersion: z.string().min(1),
+  serviceScope: z.string().min(1),
+  aiDisclosure: z.string().min(1),
+  availability: z.strictObject({
+    status: z.literal('UNAVAILABLE'),
+    reason: z.literal('SERVICE_OPENING_NOT_VERIFIED'),
+  }),
+  necessaryAuthorization: z.strictObject({
+    status: z.literal('UNAVAILABLE'),
+    reason: z.literal('ENTRY_AUTHORIZATION_SCOPE_NOT_APPROVED'),
+  }),
+});
+export type ServiceEntryResponseType = z.infer<typeof ServiceEntryResponse>;
+
+export const ConsentAdministrationRecovery = z.strictObject({
+  scope: z.literal('GUARDIAN_CONSENT_ADMINISTRATION'),
+  completeness: z.literal('NOT_A_FAMILY_ROSTER'),
+  subjects: z.array(z.strictObject({
+    personId: z.string().uuid(),
+    consentId: z.string().uuid().nullable(),
+    consentVersion: z.number().int().min(1).nullable(),
+    status: z.enum(['CURRENT_VALID', 'REVOKED', 'UNAVAILABLE']),
+  })),
+});
+export type ConsentAdministrationRecoveryType = z.infer<typeof ConsentAdministrationRecovery>;
+
 export const ConsentListResponse = z.strictObject({
   items: z.array(ConsentRecord),
+  consentAdministrationRecovery: ConsentAdministrationRecovery,
 });
 export type ConsentListResponseType = z.infer<typeof ConsentListResponse>;
 

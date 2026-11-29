@@ -11,7 +11,7 @@
 - [x] New statuses and response fields converge through frozen/generated contracts.
 - [x] No schema, dependency, canonical flow, Authority Doc or frontend change.
 - [x] Real WeChat/Legal/opening evidence remain separately identified external dependencies.
-- [ ] Independent plan review findings resolved before coding.
+- [x] Independent plan review passed before coding; its production-startup test note is included in the implementation and regression evidence.
 
 ## Cross-artifact analysis
 

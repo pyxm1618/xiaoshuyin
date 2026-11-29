@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "changeId": "fe002-upstream-integration-readiness",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "fe002-upstream-integration-readiness",
+      "specPath": "specs/fe002-upstream-integration-readiness",
+      "implementationPaths": [
+        "apps/server/api/src/auth/wechat-provider.ts",
+        "apps/server/api/src/runtime-env.ts",
+        "apps/server/api/src/app.ts",
+        "apps/server/api/src/plugins/auth.ts",
+        "apps/server/api/src/routes/service-entry.ts",
+        "apps/server/api/src/routes/consents.ts",
+        "apps/server/api/src/openapi-spec.ts",
+        "packages/compliance/src/notices.ts",
+        "packages/contracts/src/schemas.ts",
+        "packages/generated/openapi.json",
+        "packages/generated/openapi.d.ts"
+      ]
+    }
+  ]
+}

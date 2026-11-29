@@ -79,7 +79,7 @@ Tests: `tests/domain/wechat-provider.test.ts`, `tests/domain/notices.test.ts`, `
 1. Write adapter failure/success tests and observe failure before implementation.
 2. Add `RealWechatProvider` in the existing provider file, with injectable fetch and timeout, fixed endpoint, bounded response, sanitized errors and only-openid output. Code rejection uses 40029/40163/40226 -> WECHAT_AUTH_FAILED; other upstream failures -> DEPENDENCY_UNAVAILABLE. Require nonempty openid/session_key and errcode absent or integer zero for success.
 3. Select real provider in production via `createWechatProvider`; `buildApp` uses it while preserving the existing explicit server DI seam. Remove the unavailable production stub.
-4. Update the runtime boundary test to intercept fetch rather than contact WeChat; prove no fake identity/session is produced on upstream failure. No live secret required for automated tests.
+4. Update both runtime-env and production-readiness-e-startup boundary tests to intercept fetch rather than contact WeChat; prove no fake identity/session is produced on upstream failure. No live secret required for automated tests. This resolves the independent Plan/Audit1 implementation note.
 
 ## Task 2: First-entry and exact notice delivery
 
@@ -106,7 +106,7 @@ Tests: `tests/domain/wechat-provider.test.ts`, `tests/domain/notices.test.ts`, `
 
 | Requirement | Evidence / command | Expected |
 |---|---|---|
-| FR-001/002 | `bunx vitest run tests/domain/wechat-provider.test.ts tests/integration/runtime-env.test.ts tests/integration/auth.test.ts tests/integration/identity-binding-http-boundary.test.ts` (use actual existing identity test name if different) | Adapter failures redacted; session/binding invariants preserved |
+| FR-001/002 | `bunx vitest run tests/domain/wechat-provider.test.ts tests/integration/runtime-env.test.ts tests/integration/production-readiness-e-startup.test.ts tests/integration/auth.test.ts tests/integration/identity-binding-bootstrap-route.test.ts tests/integration/identity-binding-error-envelope.test.ts` | Adapter failures redacted; session/binding invariants preserved |
 | FR-003/004/005 | `bunx vitest run tests/domain/notices.test.ts tests/integration/fe002-entry-and-recovery.test.ts` | Exact text/hash; anonymous public reads; unavailable remains unavailable |
 | FR-006/007/008 | Same FE002 integration plus existing consent-read/current-family/consent lifecycle tests on local app-role PostgreSQL | Current guardian-only bounded recovery; no writes/leaks/false empty |
 | Contracts | `bun run openapi:generate && bun run openapi:check` | Frozen/generated equivalence; generated changes committed |

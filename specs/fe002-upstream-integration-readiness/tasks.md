@@ -5,7 +5,7 @@
 
 ## Phase A — Planning and ownership
 
-- [ ] T001 [REQ:U01,U02,U03,Technical §9] Independently review spec/plan/checklist; register only the plan's exact production paths in a separate ownership prerequisite. [VERIFY:node .specify/scripts/validate-governance.mjs; node .specify/scripts/validate-change-governance.mjs --base origin/main --head HEAD; independent exact-head planning audit and prerequisite required CI]
+- [ ] T001 [REQ:U01,U02,U03,Technical §9] Independently review spec/plan/checklist; register only the plan's exact production paths in a separate ownership prerequisite. [VERIFY:node .specify/scripts/validate-governance.mjs; node .specify/scripts/validate-change-governance.mjs --base origin/main --head HEAD; independent exact-head planning audit and prerequisite required CI; tests/evidence/fe002-verification.md]
 
 ## Phase B — Implementation
 
@@ -15,8 +15,8 @@
 
 ## Phase C — Convergence
 
-- [ ] T005 [REQ:Technical §28.1/§28.11,V1-X02] Converge frozen YAML, Zod, generator and generated artifacts; run required regression and independent exact-head implementation review. [VERIFY:bun run openapi:check; bun run typecheck; bun run guard:static; required six GitHub CI checks; independent exact-head audit]
-- [ ] T006 [REQ:U01,U02,U03,V1-X02,Technical §40] Produce evidence and frontend handoff distinguishing implementation, external authority and real-platform readiness. [VERIFY:Review evidence.md against actual command outputs, PR heads and unresolved dependency list; no unsupported completion claim]
+- [ ] T005 [REQ:Technical §28.1/§28.11,V1-X02] Converge frozen YAML, Zod, generator and generated artifacts; run required regression and independent exact-head implementation review. [VERIFY:bun run openapi:check; bun run typecheck; bun run guard:static; required six GitHub CI checks; independent exact-head audit; tests/evidence/fe002-verification.md]
+- [ ] T006 [REQ:U01,U02,U03,V1-X02,Technical §40] Produce evidence and frontend handoff distinguishing implementation, external authority and real-platform readiness. [VERIFY:Review evidence.md against actual command outputs, PR heads and unresolved dependency list; no unsupported completion claim; tests/evidence/fe002-verification.md]
 
 ## External / blocked acceptance
 
