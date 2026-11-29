@@ -8,6 +8,7 @@ import { listCaregiverInterventionOptions } from '../services/caregiver-action-p
 export function registerCaregiverActionPlanRoutes(app: FastifyInstance, pool: pg.Pool): void {
   app.get('/api/v1/cases/:id/interventions', {
     onRequest: app.authenticate,
+    exposeHeadRoute: false,
     schema: {
       operationId: 'listCaregiverInterventionOptions',
       summary: 'Read current professionally eligible Intervention options for planning',
