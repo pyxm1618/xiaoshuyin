@@ -209,6 +209,16 @@ describe('Finding #19 N-1 — Stage A Compose satisfies the runtime contract', (
     expect(env.has('DATABASE_URL')).toBe(true);
   });
 
+  it('keeps the migration role in the separate migration process', () => {
+    const lines = readFileSync(COMPOSE_PATH, 'utf8').split(/\r?\n/);
+    const runtime = apiEnvironment();
+    expect(runtime.has('MIGRATION_DATABASE_URL')).toBe(false);
+    expect([...runtime.values()].join(' ')).not.toContain('POSTGRES_MIGRATOR_PASSWORD');
+    const job = parseServiceEnvironment(serviceBlockLines(lines, 'migrate'), 'migrate');
+    expect([...job.keys()]).toEqual(['MIGRATION_DATABASE_URL']);
+    expect(job.get('MIGRATION_DATABASE_URL')).toContain('xiaoshuyin_migrator:');
+  });
+
   it('supplies every variable required by loadRuntimeConfig()', () => {
     // Throws with a named variable if any required key is absent from Compose.
     expect(() => assertComposeSatisfiesRuntimeContract()).not.toThrow();
