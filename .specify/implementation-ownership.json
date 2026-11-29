@@ -435,6 +435,32 @@
       }
     },
     {
+      "id": "phase4-caregiver-action-plan-domain",
+      "match": {
+        "kind": "EXACT",
+        "path": "packages/domain/src/caregiver-action-plan.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-action-plan-migration-045",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/045_phase4_caregiver_action_plan.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
       "id": "common-core-goal-service",
       "match": {
         "kind": "EXACT",
