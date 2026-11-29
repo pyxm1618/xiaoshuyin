@@ -136,6 +136,11 @@ export function registerAuthPlugin(app: FastifyInstance, pool: pg.Pool, sessionS
   app.addHook('preHandler', async (req: FastifyRequest) => {
     const pathname = req.url.split('?')[0]!;
     if (PUBLIC_PATHS.has(pathname) || isPublicParticipationInviteLookup(req, pathname)) return;
+    // These reads expose only repository-versioned public disclosure content.
+    // Consent history/commands and every other method retain authentication.
+    if (req.method === 'GET' && (
+      pathname === '/api/v1/service-entry' || pathname === '/api/v1/compliance/notices'
+    )) return;
 
     // Candidate capability routes: X-Binding-Context replaces Bearer. A normal
     // session must never be accepted here, and a missing context is a 401.

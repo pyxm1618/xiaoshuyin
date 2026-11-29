@@ -4,6 +4,22 @@
  */
 
 export interface paths {
+    "/api/v1/service-entry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getServiceEntry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/wechat": {
         parameters: {
             query?: never;
@@ -1204,6 +1220,20 @@ export interface components {
             decidedAt: string;
             supersedesId?: string | null;
         };
+        ConsentAdministrationRecovery: {
+            /** @constant */
+            scope: "GUARDIAN_CONSENT_ADMINISTRATION";
+            /** @constant */
+            completeness: "NOT_A_FAMILY_ROSTER";
+            subjects: {
+                /** Format: uuid */
+                personId: string;
+                consentId: string | null;
+                consentVersion: number | null;
+                /** @enum {string} */
+                status: "CURRENT_VALID" | "REVOKED" | "UNAVAILABLE";
+            }[];
+        };
         ComplianceProfile: {
             /** Format: uuid */
             personId: string;
@@ -1225,6 +1255,28 @@ export interface components {
             purpose: "UNDER_14_GUARDIAN_CONSENT";
             /** Format: date-time */
             effectiveAt: string;
+            body: string;
+            acceptanceText: string;
+            acceptanceHash: string;
+            revocationText: string;
+            revocationHash: string;
+        };
+        ServiceEntryResponse: {
+            contentVersion: string;
+            serviceScope: string;
+            aiDisclosure: string;
+            availability: {
+                /** @constant */
+                status: "UNAVAILABLE";
+                /** @constant */
+                reason: "SERVICE_OPENING_NOT_VERIFIED";
+            };
+            necessaryAuthorization: {
+                /** @constant */
+                status: "UNAVAILABLE";
+                /** @constant */
+                reason: "ENTRY_AUTHORIZATION_SCOPE_NOT_APPROVED";
+            };
         };
         CreateCaseRequest: Record<string, never>;
         CaseResponse: {
@@ -2417,6 +2469,35 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    getServiceEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 服务范围、AI 声明与当前不可用状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceEntryResponse"];
+                };
+            };
+            /** @description `INTERNAL_ERROR` */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     loginWithWechat: {
         parameters: {
             query?: never;
@@ -2441,7 +2522,7 @@ export interface operations {
                     "application/json": components["schemas"]["LoginResponse"];
                 };
             };
-            /** @description `UNAUTHENTICATED` */
+            /** @description `UNAUTHENTICATED` / `WECHAT_AUTH_FAILED` */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2452,6 +2533,24 @@ export interface operations {
             };
             /** @description `VALIDATION_ERROR` */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `INTERNAL_ERROR` */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `DEPENDENCY_UNAVAILABLE` */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3065,6 +3164,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         items: components["schemas"]["ConsentRecord"][];
+                        consentAdministrationRecovery: components["schemas"]["ConsentAdministrationRecovery"];
                     };
                 };
             };
@@ -3088,6 +3188,15 @@ export interface operations {
             };
             /** @description `CURRENT_FAMILY_AMBIGUOUS` */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `INTERNAL_ERROR` */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3220,6 +3329,15 @@ export interface operations {
                     "application/json": {
                         notices: components["schemas"]["Notice"][];
                     };
+                };
+            };
+            /** @description `INTERNAL_ERROR` */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
         };

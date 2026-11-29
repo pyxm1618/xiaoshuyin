@@ -34,6 +34,36 @@
     }
   ],
   "paths": {
+    "/api/v1/service-entry": {
+      "get": {
+        "tags": [
+          "service"
+        ],
+        "operationId": "getServiceEntry",
+        "responses": {
+          "200": {
+            "description": "服务范围、AI 声明与当前不可用状态",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceEntryResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/wechat": {
       "post": {
         "tags": [
@@ -73,7 +103,7 @@
             }
           },
           "401": {
-            "description": "`UNAUTHENTICATED`",
+            "description": "`UNAUTHENTICATED` / `WECHAT_AUTH_FAILED`",
             "content": {
               "application/json": {
                 "schema": {
@@ -84,6 +114,26 @@
           },
           "422": {
             "description": "`VALIDATION_ERROR`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`DEPENDENCY_UNAVAILABLE`",
             "content": {
               "application/json": {
                 "schema": {
@@ -1225,7 +1275,8 @@
                 "schema": {
                   "type": "object",
                   "required": [
-                    "items"
+                    "items",
+                    "consentAdministrationRecovery"
                   ],
                   "properties": {
                     "items": {
@@ -1233,6 +1284,9 @@
                       "items": {
                         "$ref": "#/components/schemas/ConsentRecord"
                       }
+                    },
+                    "consentAdministrationRecovery": {
+                      "$ref": "#/components/schemas/ConsentAdministrationRecovery"
                     }
                   }
                 }
@@ -1261,6 +1315,16 @@
           },
           "409": {
             "description": "`CURRENT_FAMILY_AMBIGUOUS`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
             "content": {
               "application/json": {
                 "schema": {
@@ -1437,6 +1501,16 @@
                       }
                     }
                   }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -26137,6 +26211,77 @@
         ],
         "additionalProperties": false
       },
+      "ConsentAdministrationRecovery": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "const": "GUARDIAN_CONSENT_ADMINISTRATION"
+          },
+          "completeness": {
+            "type": "string",
+            "const": "NOT_A_FAMILY_ROSTER"
+          },
+          "subjects": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "personId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                "consentId": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "consentVersion": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "CURRENT_VALID",
+                    "REVOKED",
+                    "UNAVAILABLE"
+                  ]
+                }
+              },
+              "required": [
+                "personId",
+                "consentId",
+                "consentVersion",
+                "status"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "scope",
+          "completeness",
+          "subjects"
+        ],
+        "additionalProperties": false
+      },
       "ComplianceProfile": {
         "type": "object",
         "properties": {
@@ -26233,6 +26378,26 @@
             "type": "string",
             "format": "date-time",
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1
+          },
+          "acceptanceText": {
+            "type": "string",
+            "minLength": 1
+          },
+          "acceptanceHash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "revocationText": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revocationHash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
           }
         },
         "required": [
@@ -26240,7 +26405,73 @@
           "hash",
           "title",
           "purpose",
-          "effectiveAt"
+          "effectiveAt",
+          "body",
+          "acceptanceText",
+          "acceptanceHash",
+          "revocationText",
+          "revocationHash"
+        ],
+        "additionalProperties": false
+      },
+      "ServiceEntryResponse": {
+        "type": "object",
+        "properties": {
+          "contentVersion": {
+            "type": "string",
+            "minLength": 1
+          },
+          "serviceScope": {
+            "type": "string",
+            "minLength": 1
+          },
+          "aiDisclosure": {
+            "type": "string",
+            "minLength": 1
+          },
+          "availability": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "const": "UNAVAILABLE"
+              },
+              "reason": {
+                "type": "string",
+                "const": "SERVICE_OPENING_NOT_VERIFIED"
+              }
+            },
+            "required": [
+              "status",
+              "reason"
+            ],
+            "additionalProperties": false
+          },
+          "necessaryAuthorization": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "const": "UNAVAILABLE"
+              },
+              "reason": {
+                "type": "string",
+                "const": "ENTRY_AUTHORIZATION_SCOPE_NOT_APPROVED"
+              }
+            },
+            "required": [
+              "status",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "contentVersion",
+          "serviceScope",
+          "aiDisclosure",
+          "availability",
+          "necessaryAuthorization"
         ],
         "additionalProperties": false
       },

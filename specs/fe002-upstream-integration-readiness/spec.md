@@ -2,7 +2,7 @@
 
 **Feature Directory**: `specs/fe002-upstream-integration-readiness`  
 **Created**: 2026-11-29  
-**Status**: Planned; independent plan review required before implementation  
+**Status**: Bounded implementation candidate; exact-head review and CI required before merge
 **V1 Phase**: Phase 1 foundation completion, with Phase 5/6 platform verification dependencies
 
 ## Upstream Traceability
@@ -72,6 +72,12 @@ The implemented bounded projection is independently testable without opening def
 ## Acceptance Evidence
 
 Automated adapter, route, consent boundary, runtime and contract tests pass; frozen/generated contracts agree; static and governance gates pass; independent review binds the exact candidate head. Real-platform tests remain NOT VERIFIED unless actually performed. See `tasks.md` and the final `evidence.md`.
+
+### Implemented projection and prerequisite
+
+Planning/ownership PR #176 merged as `ecb1069a5b73dbaebed29bfe4e4512a40ddab2bf` after independent review of `c34a88b252d8153fa97d0c282fbc1f984bfc1790` and all six required checks. The implementation consumes that unchanged registry and the existing authorization/consent gates. Its recovery output proves current family, guardian, profile pointer/version and current consent facts before exposing current metadata. A REVOKED gate result alone is insufficient: the implementation also checks subject, guardian, notice and policy facts skipped by the gate's early revocation return. No business writes or profile values are introduced.
+
+Exact execution results and downstream contract instructions are recorded in `evidence.md` and `tests/evidence/fe002-verification.md`. Task completion still requires merged implementation provenance; local candidate tests alone do not close checkboxes.
 
 ## Assumptions and Open Questions
 
