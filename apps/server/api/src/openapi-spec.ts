@@ -32,8 +32,10 @@ import {
   ConsentRequestResponse,
   GrantConsentRequest,
   ConsentRecord,
+  ConsentAdministrationRecovery,
   ComplianceProfile,
   Notice,
+  ServiceEntryResponse,
   ErrorSchema,
   CreateCaseRequest,
   CaseResponse,
@@ -191,8 +193,10 @@ export function buildOpenApiDocument() {
     ConsentRequestResponse: toJsonSchema(ConsentRequestResponse),
     GrantConsentRequest: toJsonSchema(GrantConsentRequest),
     ConsentRecord: toJsonSchema(ConsentRecord),
+    ConsentAdministrationRecovery: toJsonSchema(ConsentAdministrationRecovery),
     ComplianceProfile: toJsonSchema(ComplianceProfile),
     Notice: toJsonSchema(Notice),
+    ServiceEntryResponse: toJsonSchema(ServiceEntryResponse),
     CreateCaseRequest: toJsonSchema(CreateCaseRequest),
     CaseResponse: toJsonSchema(CaseResponse),
     CaseListResponse: toJsonSchema(CaseListResponse),
@@ -292,6 +296,16 @@ export function buildOpenApiDocument() {
   };
 
   const paths: Record<string, unknown> = {
+    '/api/v1/service-entry': {
+      get: {
+        tags: ['service'],
+        operationId: 'getServiceEntry',
+        responses: {
+          '200': refResponse('服务范围、AI 声明与当前不可用状态', 'ServiceEntryResponse'),
+          '500': errorResponse('`INTERNAL_ERROR`'),
+        },
+      },
+    },
     '/api/v1/auth/wechat': {
       post: {
         tags: ['auth'],
@@ -301,8 +315,10 @@ export function buildOpenApiDocument() {
         ),
         responses: {
           '200': refResponse('登录成功', 'LoginResponse'),
-          '401': errorResponse('`UNAUTHENTICATED`'),
+          '401': errorResponse('`UNAUTHENTICATED` / `WECHAT_AUTH_FAILED`'),
           '422': errorResponse('`VALIDATION_ERROR`'),
+          '500': errorResponse('`INTERNAL_ERROR`'),
+          '503': errorResponse('`DEPENDENCY_UNAVAILABLE`'),
         },
       },
     },
@@ -447,12 +463,16 @@ export function buildOpenApiDocument() {
         responses: {
           '200': jsonResponse('同意记录', {
             type: 'object',
-            required: ['items'],
-            properties: { items: { type: 'array', items: ref('ConsentRecord') } },
+            required: ['items', 'consentAdministrationRecovery'],
+            properties: {
+              items: { type: 'array', items: ref('ConsentRecord') },
+              consentAdministrationRecovery: ref('ConsentAdministrationRecovery'),
+            },
           }),
           '401': errorResponse('`UNAUTHENTICATED`'),
           '403': errorResponse('`FORBIDDEN`'),
           '409': errorResponse('`CURRENT_FAMILY_AMBIGUOUS`'),
+          '500': errorResponse('`INTERNAL_ERROR`'),
         },
       },
     },
@@ -505,6 +525,7 @@ export function buildOpenApiDocument() {
             required: ['notices'],
             properties: { notices: { type: 'array', items: ref('Notice') } },
           }),
+          '500': errorResponse('`INTERNAL_ERROR`'),
         },
       },
     },
