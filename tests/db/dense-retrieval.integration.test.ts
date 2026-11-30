@@ -9,7 +9,7 @@ import { createAdminPool } from '../setup/db.js';
 import { createSafetyFixture } from '../setup/safety.js';
 import { createConsentRequest, createMember, grantConsent, revokeConsent } from '../setup/api.js';
 import { buildApp } from '../../apps/server/api/src/app.js';
-import { generateDenseKnowledgeProjection, rankDenseKnowledge } from '../../apps/server/api/src/ai/dense-retrieval/index.js';
+import { generateDenseKnowledgeProjection, rankDenseKnowledge, retrieveDenseContext } from '../../apps/server/api/src/ai/dense-retrieval/index.js';
 import { denseConfigFingerprint, deriveKnowledgeChunks } from '../../apps/server/api/src/ai/dense-retrieval/projection.js';
 import { createEmbeddingProvider, loadEmbeddingRuntimeConfig } from '../../apps/server/api/src/ai/embedding/index.js';
 import { withDenseRetrievalAdmission } from '../../apps/server/api/src/ai/dense-retrieval/admission.js';
@@ -793,6 +793,128 @@ describe('Slice 24 current Case admission', () => {
         await expect(rank()).rejects.toMatchObject({ code: 'STALE' });
         duringQuery = undefined;
         denyNearerVersion = false;
+
+        type ContextDeps = NonNullable<Parameters<typeof retrieveDenseContext>[0]['dependencies']>;
+        const rerankerOptions = { baseUrl: 'https://synthetic.cn-test.maas.aliyuncs.com/api/v1' };
+        let rerankPermission = true;
+        let rerankExpiry = expiry;
+        let outsideRerankPermission: (() => void) | undefined;
+        let duringRerank: (() => void | Promise<void>) | undefined;
+        let overrideResults: readonly { index: number; relevance_score: number | string }[] | undefined;
+        const rerankHttp = vi.fn<typeof globalThis.fetch>(async (url, init) => {
+          await generationPool.query('SELECT 1');
+          expect(String(url)).toBe(rerankerOptions.baseUrl + '/services/rerank/text-rerank/text-rerank');
+          const payload = JSON.parse(String(init?.body)) as {
+            model: string; input: { query: string; documents: string[] }; parameters: { instruct: string };
+          };
+          expect(payload).toMatchObject({
+            model: 'qwen3-rerank', input: { query: queryText },
+            parameters: { instruct: 'Rank candidates by relevance to the query.' },
+          });
+          const expectedByHash = new Map(secondChunks.map(chunk => [chunk.chunkHash, chunk.text]));
+          const windowById = new Map(window.cohort.map(row => [row.id, row.chunkHash]));
+          expect(payload.input.documents).toEqual(window.ranking.map(row => expectedByHash.get(windowById.get(row.id)!)));
+          await duringRerank?.();
+          const results = overrideResults ?? payload.input.documents.map((_, index) => ({
+            index: payload.input.documents.length - index - 1, relevance_score: 0.8,
+          }));
+          return new Response(JSON.stringify({
+            request_id: 'synthetic-rerank', usage: { total_tokens: 17 }, output: { results },
+          }), { status: 200 });
+        });
+        const contextDeps: ContextDeps = {
+          ...rankingDependencies,
+          reranker: rerankerOptions,
+          async readRerankPermission(_tx, request) {
+            outsideRerankPermission?.();
+            expect(request).toMatchObject({
+              purpose: 'NONPERSONAL_TECHNICAL_QUERY_AND_CHUNK_RERANK',
+              queryHash: createHash('sha256').update(queryText).digest('hex'),
+              candidates: window.ranking.map(({ id }) =>
+                expect.objectContaining({ id, versionId: second.versionId, sourceSetHash: second.ref.sourceSetHash })),
+            });
+            return rerankPermission ? {
+              status: 'ALLOWED', request, permissionRef: 'synthetic-rerank-approved',
+              sourceRightsRef: 'synthetic-source-rights', expiresAt: rerankExpiry,
+            } : { status: 'DENIED' };
+          },
+        };
+        const retrieve = () => retrieveDenseContext({
+          ...retrievalScope, pool: generationPool, query: queryText, dependencies: contextDeps,
+        });
+        // Restore the vector changed in the dense test; the independent window is again current.
+        await admin!.query('UPDATE knowledge_embeddings SET embedding=$2::vector WHERE id=$1', [oracle[0]!.id, '[1,0]']);
+        vi.stubGlobal('fetch', rerankHttp);
+        vi.stubEnv('DASHSCOPE_API_KEY', 'synthetic-offline-transport');
+        try {
+          refs = [];
+          const queryCalls = queryTransport.mock.calls.length;
+          await expect(retrieve()).resolves.toMatchObject({ status: 'EMPTY' });
+          expect(queryTransport).toHaveBeenCalledTimes(queryCalls);
+          refs = [first.ref, second.ref];
+          denyNearerVersion = true;
+          rerankPermission = false;
+          await expect(retrieve()).rejects.toMatchObject({ code: 'DENIED' });
+          rerankPermission = true;
+          rerankExpiry = new Date(0);
+          await expect(retrieve()).rejects.toMatchObject({ code: 'DENIED' });
+          rerankExpiry = expiry;
+          duringQuery = () => { refs = [first.ref]; };
+          await expect(retrieve()).rejects.toMatchObject({ code: 'STALE' });
+          duringQuery = undefined;
+          refs = [first.ref, second.ref];
+          const approvedBaseUrl = rerankerOptions.baseUrl;
+          duringQuery = () => { rerankerOptions.baseUrl = approvedBaseUrl.replace('synthetic', 'replacement'); };
+          await expect(retrieve()).rejects.toMatchObject({ code: 'STALE' });
+          rerankerOptions.baseUrl = approvedBaseUrl;
+          duringQuery = undefined;
+          outsideRerankPermission = () => { rerankerOptions.baseUrl = approvedBaseUrl.replace('synthetic', 'replacement'); };
+          await expect(retrieve()).rejects.toMatchObject({ code: 'STALE' });
+          rerankerOptions.baseUrl = approvedBaseUrl;
+          outsideRerankPermission = undefined;
+          expect(rerankHttp).not.toHaveBeenCalled();
+
+          const result = await retrieve();
+          expect(result.status).toBe('OK');
+          if (result.status !== 'OK') throw new Error('Missing reranked output');
+          expect(result.candidates.map(row => [row.id, row.rerankRank, row.rerankScore, row.denseDistance]))
+            .toEqual(window.ranking.slice(0, 5).map((row, index) => [row.id, index + 1, 0.8, row.distance]));
+          expect(result.candidates.every(row => row.versionId === second.versionId && !('candidateText' in row))).toBe(true);
+          expect(rerankHttp).toHaveBeenCalledTimes(1);
+
+          duringRerank = () => { rerankPermission = false; };
+          await expect(retrieve()).rejects.toMatchObject({ code: 'DENIED' });
+          rerankPermission = true;
+          duringRerank = () => { rerankerOptions.baseUrl = approvedBaseUrl.replace('synthetic', 'replacement'); };
+          await expect(retrieve()).rejects.toMatchObject({ code: 'STALE' });
+          rerankerOptions.baseUrl = approvedBaseUrl;
+          duringRerank = async () => {
+            // Change a row outside the dense window; full-corpus freshness still invalidates release.
+            const changed = await admin!.query('UPDATE knowledge_embeddings SET embedding=$2::vector WHERE id=$1',
+              [oracle[24]!.id, '[8,8]']);
+            expect(changed.rowCount).toBe(1);
+          };
+          await expect(retrieve()).rejects.toMatchObject({ code: 'STALE' });
+          duringRerank = undefined;
+
+          const validResults = window.ranking.map((_, index) => ({ index, relevance_score: 0.8 }));
+          for (const malformed of [
+            validResults.slice(1), [...validResults, { index: 20, relevance_score: 0.8 }],
+            [{ index: 1, relevance_score: 0.8 }, ...validResults.slice(1)],
+            [{ index: 22, relevance_score: 0.8 }, ...validResults.slice(1)],
+            [{ index: 0, relevance_score: 'invalid' }, ...validResults.slice(1)],
+          ]) {
+            overrideResults = malformed;
+            await expect(retrieve()).rejects.toMatchObject({ code: 'INVALID' });
+          }
+          expect(rerankHttp).toHaveBeenCalledTimes(9);
+        } finally {
+          vi.unstubAllGlobals();
+          vi.unstubAllEnvs();
+          denyNearerVersion = false;
+          duringQuery = undefined;
+          refs = [first.ref, second.ref];
+        }
 
         async function expiringAssignment(account: { accountId: string; personId: string }) {
           const { rows: [{ id }] } = await admin!.query<{ id: string }>(

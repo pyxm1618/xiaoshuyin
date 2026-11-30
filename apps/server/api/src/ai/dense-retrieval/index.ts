@@ -25,11 +25,15 @@ import {
   type EmbeddingRequest,
   type EmbeddingRuntimeConfig,
 } from '../embedding/index.js';
+import {
+  createReranker, RerankerTechnicalError, toSafeRerankerErrorMetadata,
+  type CreateRerankerOptions, type RerankRequest, type RerankResult,
+} from '../reranker/index.js';
 import { denseConfigFingerprint, deriveKnowledgeChunks, normalizeDenseDocumentResult } from './projection.js';
 import { withDenseRetrievalAdmission, type DenseRetrievalAdmissionInput } from './admission.js';
 import {
   normalizeSceneKnowledgeRefs, persistDenseProjection, rankDenseProjection, readDenseProjectionCorpus,
-  type DenseProjectionChunk,
+  type DenseCorpus, type DenseProjectionChunk,
 } from './repository.js';
 
 type DocumentTransport = NonNullable<Parameters<typeof createEmbeddingProvider>[1]>['transport'];
@@ -303,21 +307,22 @@ type RankingInput = Omit<DenseRetrievalAdmissionInput, 'dependencies'> & {
   readonly dependencies?: RankingDependencies;
 };
 
-async function assertQueryWindow(
+async function assertProcessingWindow(
   tx: pg.PoolClient,
   expiresAt: Date,
   admissionEnd: Date | null,
   budgetMs: number,
+  stage: 'QUERY' | 'RERANK',
 ) {
   const { rows: [clock] } = await tx.query<{ now: Date }>('SELECT clock_timestamp() AS now');
-  if (!clock) fail('BLOCKED', 'QUERY_AUTHORITY_CLOCK_UNAVAILABLE');
+  if (!clock) fail('BLOCKED', `${stage}_AUTHORITY_CLOCK_UNAVAILABLE`);
   if (clock.now.getTime() + budgetMs >= Math.min(expiresAt.getTime(), admissionEnd?.getTime() ?? Infinity)) {
-    fail('DENIED', 'QUERY_PERMISSION_WINDOW_EXPIRED');
+    fail('DENIED', `${stage}_PERMISSION_WINDOW_EXPIRED`);
   }
 }
 
-/** Exact dense-only ranking over one verified cohort. The query and its vector are transient. */
-export async function rankDenseKnowledge(input: RankingInput) {
+/** Bind a transient query vector to an authority and corpus snapshot for current decisions. */
+async function prepareDenseQuery(input: RankingInput) {
   const { dependencies, query, pool, familyId, caseId, targetPersonId } = input;
   const scope: DenseRetrievalAdmissionInput = {
     pool, familyId, caseId, targetPersonId, actor: { ...input.actor }, ...(dependencies ? { dependencies } : {}),
@@ -337,11 +342,11 @@ export async function rankDenseKnowledge(input: RankingInput) {
       requestTimeoutMs: config.requestTimeoutMs, retryBaseDelayMs: config.retryBaseDelayMs,
     };
     const permission = await readAllowedQueryPermission(tx, deps, permissionRequest);
-    await assertQueryWindow(tx, permission.expiresAt, admission.validUntil, config.totalBudgetMs);
+    await assertProcessingWindow(tx, permission.expiresAt, admission.validUntil, config.totalBudgetMs, 'QUERY');
     return { deps, env, config, fingerprint, corpus, corpusFingerprint, permission, permissionRequest, authorityFingerprint,
       transport: deps.embedding.transport };
   });
-  if (!initial) return { status: 'EMPTY' as const };
+  if (!initial) return null;
 
   const { deps, env, config, fingerprint, permissionRequest, transport } = initial;
   const port = createEmbeddingProvider({ env }, transport === undefined ? {} : { transport });
@@ -357,27 +362,46 @@ export async function rankDenseKnowledge(input: RankingInput) {
     });
   }
   const [vector] = normalizeDenseDocumentResult(request, outcome.result);
-  return withDenseRetrievalAdmission(scope, async (tx, admission, authorityFingerprint) => {
-    if (authorityFingerprint !== initial.authorityFingerprint ||
-        !isDeepStrictEqual(config, loadDenseConfig(deps.embedding.env, 'query')) ||
-        deps.embedding.transport !== transport) fail('STALE', 'DENSE_QUERY_AUTHORITY_CHANGED');
-    const corpus = await readDenseProjectionCorpus(tx, admission.versions, config, fingerprint);
-    if (!isDeepStrictEqual(corpus, initial.corpus)) fail('STALE', 'DENSE_CORPUS_CHANGED');
-    const permission = await readAllowedQueryPermission(tx, deps, permissionRequest);
-    if (!isDeepStrictEqual(permission, initial.permission)) fail('STALE', 'DENSE_QUERY_PERMISSION_CHANGED');
-    await assertQueryWindow(tx, permission.expiresAt, admission.validUntil, 0);
-    const ranking = await rankDenseProjection(tx, corpus, vector!, config, fingerprint);
-    await assertQueryWindow(tx, permission.expiresAt, admission.validUntil, 0);
-    return {
-      status: 'OK' as const, cohort: corpus.map(({ rowRevision: _rowRevision, ...chunk }) => chunk), ranking,
-      provenance: {
-        configFingerprint: fingerprint, corpusFingerprint: initial.corpusFingerprint,
-        requestId: request.requestId, role: 'query' as const,
-        configuredModel: outcome.result.configuredModel, providerModelEcho: outcome.result.providerModelEcho,
-        observedResponseEnvelope: outcome.result.observedResponseEnvelope,
-      },
-    };
-  });
+  const withCurrentCorpus = <T>(decide: (
+    tx: pg.PoolClient,
+    corpus: DenseCorpus,
+    versions: readonly ProfessionalKnowledgeVersionSnapshot[],
+    validUntil: Date | null,
+  ) => Promise<T>): Promise<T> => {
+    return withDenseRetrievalAdmission(scope, async (tx, admission, authorityFingerprint) => {
+      if (authorityFingerprint !== initial.authorityFingerprint ||
+          !isDeepStrictEqual(config, loadDenseConfig(deps.embedding.env, 'query')) ||
+          deps.embedding.transport !== transport) fail('STALE', 'DENSE_QUERY_AUTHORITY_CHANGED');
+      const corpus = await readDenseProjectionCorpus(tx, admission.versions, config, fingerprint);
+      if (!isDeepStrictEqual(corpus, initial.corpus)) fail('STALE', 'DENSE_CORPUS_CHANGED');
+      const permission = await readAllowedQueryPermission(tx, deps, permissionRequest);
+      if (!isDeepStrictEqual(permission, initial.permission)) fail('STALE', 'DENSE_QUERY_PERMISSION_CHANGED');
+      await assertProcessingWindow(tx, permission.expiresAt, admission.validUntil, 0, 'QUERY');
+      const result = await decide(tx, corpus, admission.versions, admission.validUntil);
+      await assertProcessingWindow(tx, permission.expiresAt, admission.validUntil, 0, 'QUERY');
+      return result;
+    });
+  };
+
+  return {
+    withCurrentCorpus, config,
+    rank: (tx: pg.PoolClient, corpus: DenseCorpus) => rankDenseProjection(tx, corpus, vector!, config, fingerprint),
+    provenance: {
+      configFingerprint: fingerprint, corpusFingerprint: initial.corpusFingerprint,
+      requestId: request.requestId, role: 'query' as const,
+      configuredModel: outcome.result.configuredModel, providerModelEcho: outcome.result.providerModelEcho,
+      observedResponseEnvelope: outcome.result.observedResponseEnvelope,
+    },
+  };
+}
+
+export async function rankDenseKnowledge(input: RankingInput) {
+  const prepared = await prepareDenseQuery(input);
+  if (!prepared) return { status: 'EMPTY' as const };
+  return prepared.withCurrentCorpus(async (tx, corpus) => ({
+    status: 'OK' as const, cohort: corpus.map(({ rowRevision: _rowRevision, ...chunk }) => chunk),
+    ranking: await prepared.rank(tx, corpus), provenance: prepared.provenance,
+  }));
 }
 
 async function readAllowedQueryPermission(
@@ -391,4 +415,168 @@ async function readAllowedQueryPermission(
       !permission.permissionRef.trim() || !(permission.expiresAt instanceof Date) ||
       !Number.isFinite(permission.expiresAt.getTime())) fail('DENIED', 'QUERY_PROCESSING_PERMISSION_INVALID');
   return structuredClone(permission);
+}
+
+const rerankInstruction = 'Rank candidates by relevance to the query.';
+// The merged 023 capability owns two 10 s attempts and at most one 1 s backoff.
+const rerankBudgetMs = 21_000;
+
+type RerankPermissionRequest = {
+  readonly purpose: 'NONPERSONAL_TECHNICAL_QUERY_AND_CHUNK_RERANK';
+  readonly queryHash: string;
+  readonly corpusFingerprint: string;
+  readonly rerankerConfigFingerprint: string;
+  readonly totalBudgetMs: number;
+  readonly candidates: readonly Pick<DenseCorpus[number],
+    'id' | 'versionId' | 'revision' | 'semanticVersion' | 'contentHash' | 'sourceSetHash' | 'pointerHash' | 'chunkHash'>[];
+};
+
+type RerankPermission =
+  | { readonly status: 'DENIED' | 'UNAVAILABLE' }
+  | {
+      readonly status: 'ALLOWED';
+      readonly request: RerankPermissionRequest;
+      readonly sourceRightsRef: string;
+      readonly permissionRef: string;
+      readonly expiresAt: Date;
+    };
+
+type RetrievalDependencies = RankingDependencies & {
+  readonly reranker: CreateRerankerOptions;
+  // A separate verified owner decision for this exact query and ordered technical chunk set.
+  readRerankPermission(tx: pg.PoolClient, request: RerankPermissionRequest): Promise<RerankPermission>;
+};
+
+type RetrievalInput = Omit<RankingInput, 'dependencies'> & { readonly dependencies?: RetrievalDependencies };
+
+async function readAllowedRerankPermission(
+  tx: pg.PoolClient,
+  deps: RetrievalDependencies,
+  request: RerankPermissionRequest,
+) {
+  const permission = await deps.readRerankPermission(tx, structuredClone(request));
+  if (permission.status === 'UNAVAILABLE') fail('BLOCKED', 'RERANK_PROCESSING_PERMISSION_UNAVAILABLE');
+  if (permission.status !== 'ALLOWED' || !isDeepStrictEqual(permission.request, request) ||
+      typeof permission.permissionRef !== 'string' || !permission.permissionRef.trim() ||
+      typeof permission.sourceRightsRef !== 'string' || !permission.sourceRightsRef.trim() ||
+      !(permission.expiresAt instanceof Date) || !Number.isFinite(permission.expiresAt.getTime())) {
+    fail('DENIED', 'RERANK_PROCESSING_PERMISSION_INVALID');
+  }
+  return structuredClone(permission);
+}
+
+export function validateDenseRerankResult(request: RerankRequest, result: RerankResult): void {
+  const positions = new Map(request.candidates.map(({ candidateId }, index) => [candidateId, index]));
+  const seen = new Set<string>();
+  if (result.results.length !== positions.size || positions.size !== request.candidates.length ||
+      result.provider !== 'ALIBABA_DASHSCOPE' || result.configuredModelId !== 'qwen3-rerank' ||
+      result.configuredModelRevision !== null || !result.providerRequestId) fail('INVALID', 'DENSE_RERANK_RESULT_INVALID');
+  for (const [index, row] of result.results.entries()) {
+    const previous = result.results[index - 1];
+    const position = positions.get(row.candidateId);
+    if (position === undefined || seen.has(row.candidateId) || row.rank !== index + 1 ||
+        !Number.isFinite(row.score) || row.score < 0 || row.score > 1 ||
+        (previous && (previous.score < row.score ||
+          (previous.score === row.score && positions.get(previous.candidateId)! >= position)))) {
+      fail('INVALID', 'DENSE_RERANK_RESULT_INVALID');
+    }
+    seen.add(row.candidateId);
+  }
+}
+
+function rerankFailure(error: unknown): never {
+  if (!(error instanceof RerankerTechnicalError)) throw error;
+  const providerFailure = toSafeRerankerErrorMetadata(error);
+  const code = error.code === 'CONFIGURATION' ? 'BLOCKED' :
+    ['PARTIAL_RESPONSE', 'MALFORMED_RESPONSE', 'IDENTITY_MAPPING_FAILURE', 'INVALID_INPUT'].includes(error.code)
+      ? 'INVALID' : 'FAILED';
+  throw Object.assign(new Error('DENSE_RERANK_FAILED'), { code, providerFailure });
+}
+
+/** Return bounded technical references only, after current authority verifies the whole attempt. */
+export async function retrieveDenseContext(input: RetrievalInput) {
+  const { query, dependencies: deps } = input;
+  const options = deps ? Object.freeze({ baseUrl: deps.reranker.baseUrl }) : null;
+  const prepared = await prepareDenseQuery(input);
+  if (!prepared) return { status: 'EMPTY' as const };
+  if (!deps || !options) fail('BLOCKED', 'RERANK_PROCESSING_AUTHORITY_UNAVAILABLE');
+  const assertCurrentConfig = () => {
+    if (deps.reranker.baseUrl !== options.baseUrl) fail('STALE', 'RERANK_CONFIG_CHANGED');
+  };
+  assertCurrentConfig();
+  let port: ReturnType<typeof createReranker>;
+  try {
+    port = createReranker(options);
+  } catch (error) {
+    rerankFailure(error);
+  }
+
+  const dispatch = await prepared.withCurrentCorpus(async (tx, corpus, versions, validUntil) => {
+    const ranking = await prepared.rank(tx, corpus);
+    const byId = new Map(corpus.map(chunk => [chunk.id, chunk]));
+    const versionChunks = new Map(versions.map(version => [version.id,
+      new Map(deriveKnowledgeChunks(version.content, prepared.config.maxInputChars).map(chunk => [chunk.pointer, chunk])),
+    ]));
+    const candidates = ranking.map(({ id, distance }) => {
+      const row = byId.get(id);
+      const content = row && versionChunks.get(row.versionId)?.get(row.pointer);
+      if (!row || !content || content.chunkHash !== row.chunkHash || content.pointerHash !== row.pointerHash) {
+        fail('INCOMPLETE_CORPUS', 'DENSE_RERANK_CHUNK_UNAVAILABLE');
+      }
+      const { rowRevision: _rowRevision, ...reference } = row;
+      return { reference, distance, text: content.text };
+    });
+    const request: RerankRequest = {
+      query, options: { instruct: rerankInstruction },
+      candidates: candidates.map(({ reference, text }) => ({ candidateId: reference.id, candidateText: text })),
+    };
+    const permissionRequest: RerankPermissionRequest = {
+      purpose: 'NONPERSONAL_TECHNICAL_QUERY_AND_CHUNK_RERANK',
+      queryHash: createHash('sha256').update(query).digest('hex'),
+      corpusFingerprint: prepared.provenance.corpusFingerprint,
+      rerankerConfigFingerprint: createHash('sha256').update(JSON.stringify([options, rerankInstruction, '023'])).digest('hex'),
+      totalBudgetMs: rerankBudgetMs,
+      candidates: candidates.map(({ reference }) => {
+        const { id, versionId, revision, semanticVersion, contentHash, sourceSetHash, pointerHash, chunkHash } = reference;
+        return { id, versionId, revision, semanticVersion, contentHash, sourceSetHash, pointerHash, chunkHash };
+      }),
+    };
+    assertCurrentConfig();
+    const permission = await readAllowedRerankPermission(tx, deps, permissionRequest);
+    await assertProcessingWindow(tx, permission.expiresAt, validUntil, rerankBudgetMs, 'RERANK');
+    return { request, permissionRequest, permission, candidates };
+  });
+
+  assertCurrentConfig();
+  let result: RerankResult;
+  try {
+    result = await port.rerank(dispatch.request);
+  } catch (error) {
+    rerankFailure(error);
+  }
+  return prepared.withCurrentCorpus(async (tx, _corpus, _versions, validUntil) => {
+    assertCurrentConfig();
+    const permission = await readAllowedRerankPermission(tx, deps, dispatch.permissionRequest);
+    assertCurrentConfig();
+    if (!isDeepStrictEqual(permission, dispatch.permission)) fail('STALE', 'RERANK_PROCESSING_PERMISSION_CHANGED');
+    validateDenseRerankResult(dispatch.request, result);
+    await assertProcessingWindow(tx, permission.expiresAt, validUntil, 0, 'RERANK');
+    const byId = new Map(dispatch.candidates.map(candidate => [candidate.reference.id, candidate]));
+    return {
+      status: 'OK' as const,
+      candidates: result.results.slice(0, 5).map(({ candidateId, score, rank }) => {
+        const { reference, distance } = byId.get(candidateId)!;
+        return { ...reference, denseDistance: distance, rerankScore: score, rerankRank: rank };
+      }),
+      provenance: {
+        embedding: prepared.provenance,
+        reranker: {
+          configFingerprint: dispatch.permissionRequest.rerankerConfigFingerprint,
+          provider: result.provider, configuredModelId: result.configuredModelId,
+          configuredModelRevision: result.configuredModelRevision,
+          providerRequestId: result.providerRequestId, usage: result.usage,
+        },
+      },
+    };
+  });
 }
