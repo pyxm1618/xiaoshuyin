@@ -1,0 +1,126 @@
+{
+  "schemaVersion": 3,
+  "featureId": "fe002-upstream-integration-readiness",
+  "provenanceKind": "FEATURE_IMPLEMENTATION",
+  "taskFile": "specs/fe002-upstream-integration-readiness/tasks.md",
+  "implementationPr": 180,
+  "implementationHeadSha": "438d2ac02770a4858d852aac7f1225f865a06f28",
+  "mergeCommitSha": "3609b66d1c91e9ad677d098c43f6d14fe715191a",
+  "taskIds": [
+    "T001",
+    "T002",
+    "T003",
+    "T004",
+    "T005",
+    "T006"
+  ],
+  "artifactPaths": [
+    ".specify/change-bindings/fe002-upstream-integration-readiness.json",
+    "apps/server/api/src/app.ts",
+    "apps/server/api/src/auth/wechat-provider.ts",
+    "apps/server/api/src/openapi-spec.ts",
+    "apps/server/api/src/plugins/auth.ts",
+    "apps/server/api/src/routes/consents.ts",
+    "apps/server/api/src/routes/service-entry.ts",
+    "apps/server/api/src/runtime-env.ts",
+    "packages/compliance/src/notices.ts",
+    "packages/contracts/src/schemas.ts",
+    "packages/generated/openapi.d.ts",
+    "packages/generated/openapi.json",
+    "specs/001-family-identity-core/contracts/identity-family-api.openapi.yaml",
+    "specs/fe002-upstream-integration-readiness/checklist.md",
+    "specs/fe002-upstream-integration-readiness/evidence.md",
+    "specs/fe002-upstream-integration-readiness/plan.md",
+    "specs/fe002-upstream-integration-readiness/spec.md",
+    "specs/fe002-upstream-integration-readiness/tasks.md",
+    "tests/domain/notices.test.ts",
+    "tests/domain/wechat-provider.test.ts",
+    "tests/evidence/fe002-verification.md",
+    "tests/integration/consent-read.test.ts",
+    "tests/integration/current-family-determinism.test.ts",
+    "tests/integration/fe002-entry-and-recovery.test.ts",
+    "tests/integration/openapi.test.ts",
+    "tests/integration/production-readiness-e-startup.test.ts",
+    "tests/integration/runtime-env.test.ts"
+  ],
+  "verificationPaths": [
+    "tests/domain/notices.test.ts",
+    "tests/domain/wechat-provider.test.ts",
+    "tests/evidence/fe002-verification.md",
+    "tests/integration/consent-read.test.ts",
+    "tests/integration/current-family-determinism.test.ts",
+    "tests/integration/fe002-entry-and-recovery.test.ts",
+    "tests/integration/openapi.test.ts",
+    "tests/integration/runtime-env.test.ts"
+  ],
+  "ciRuns": [
+    {
+      "name": "CI",
+      "runId": 46228269700,
+      "conclusion": "success",
+      "headSha": "438d2ac02770a4858d852aac7f1225f865a06f28"
+    },
+    {
+      "name": "Spec Governance",
+      "runId": 46228269624,
+      "conclusion": "success",
+      "headSha": "438d2ac02770a4858d852aac7f1225f865a06f28"
+    }
+  ],
+  "taskVerifications": [
+    {
+      "taskId": "T001",
+      "reqContract": "U01,U02,U03,Technical §9",
+      "verifyContract": "node .specify/scripts/validate-governance.mjs; node .specify/scripts/validate-change-governance.mjs --base origin/main --head HEAD; independent exact-head planning audit and prerequisite required CI; tests/evidence/fe002-verification.md",
+      "verificationPaths": [
+        "tests/evidence/fe002-verification.md"
+      ]
+    },
+    {
+      "taskId": "T002",
+      "reqContract": "U01,V1-X02,V1-C44",
+      "verifyContract": "bunx vitest run tests/domain/wechat-provider.test.ts tests/integration/runtime-env.test.ts tests/integration/auth.test.ts; red-green and regression evidence in evidence.md",
+      "verificationPaths": [
+        "tests/domain/wechat-provider.test.ts",
+        "tests/integration/runtime-env.test.ts"
+      ]
+    },
+    {
+      "taskId": "T003",
+      "reqContract": "U01,U02,V1-C38,V1-C39",
+      "verifyContract": "bunx vitest run tests/domain/notices.test.ts tests/integration/fe002-entry-and-recovery.test.ts; immutable notice/hash and public-route tests",
+      "verificationPaths": [
+        "tests/domain/notices.test.ts",
+        "tests/integration/fe002-entry-and-recovery.test.ts"
+      ]
+    },
+    {
+      "taskId": "T004",
+      "reqContract": "U02,U03,V1-C29,V1-C39",
+      "verifyContract": "bunx vitest run tests/integration/fe002-entry-and-recovery.test.ts tests/integration/consent-read.test.ts tests/integration/current-family-determinism.test.ts; no-write/currentness/isolation evidence",
+      "verificationPaths": [
+        "tests/integration/fe002-entry-and-recovery.test.ts",
+        "tests/integration/consent-read.test.ts",
+        "tests/integration/current-family-determinism.test.ts"
+      ]
+    },
+    {
+      "taskId": "T005",
+      "reqContract": "Technical §28.1/§28.11,V1-X02",
+      "verifyContract": "bunx vitest run tests/integration/openapi.test.ts; bun run openapi:check; bun run typecheck; bun run guard:static; required six GitHub CI checks; independent exact-head audit; tests/evidence/fe002-verification.md",
+      "verificationPaths": [
+        "tests/integration/openapi.test.ts",
+        "tests/evidence/fe002-verification.md"
+      ]
+    },
+    {
+      "taskId": "T006",
+      "reqContract": "U01,U02,U03,V1-X02,Technical §40",
+      "verifyContract": "Review evidence.md against actual command outputs, PR heads and unresolved dependency list; no unsupported completion claim; tests/evidence/fe002-verification.md",
+      "verificationPaths": [
+        "tests/evidence/fe002-verification.md"
+      ]
+    }
+  ],
+  "mergedAt": "2026-11-29T05:27:44Z"
+}

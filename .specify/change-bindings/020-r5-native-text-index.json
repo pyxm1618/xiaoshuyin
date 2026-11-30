@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 2,
+  "changeId": "020-r5-native-text-index",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "020-embedding-provider-adapter-foundation",
+      "specPath": "specs/020-embedding-provider-adapter-foundation",
+      "implementationPaths": [
+        "apps/server/api/src/ai/embedding/contracts.ts",
+        "apps/server/api/src/ai/embedding/dashscope-protocol.ts"
+      ]
+    }
+  ]
+}

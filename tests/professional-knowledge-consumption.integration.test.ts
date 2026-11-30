@@ -448,4 +448,24 @@ describe('family Professional Knowledge consumption full gate composition', () =
       })
     ).rejects.toMatchObject({ statusCode: 404, code: 'RESOURCE_NOT_FOUND' });
   });
+
+  // CE-3: RLS visibility is necessary but NOT sufficient. Under production
+  // defaults the approval dependency resolves UNAVAILABLE, so even a
+  // PUBLISHED/CURRENT/VALID row fails the formal consumption gate closed.
+  it('CE-3: production-default consumption fails closed for a published row', async () => {
+    await expect(
+      consumeProfessionalKnowledge({
+        pool: fixture.pool,
+        actor: { accountId: owner.accountId, personId: owner.personId },
+        familyId,
+        caseId,
+        targetPersonId: owner.personId,
+        versionId,
+      })
+    ).rejects.toMatchObject({
+      statusCode: 503,
+      code: 'DEPENDENCY_UNAVAILABLE',
+      dependency: 'APPROVED PROFESSIONAL REVIEWER — UNASSIGNED',
+    });
+  });
 });
