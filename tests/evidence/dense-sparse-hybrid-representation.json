@@ -1,0 +1,85 @@
+{
+  "task": "T2602",
+  "verification": "V01",
+  "status": "PASS",
+  "scope": "Independent synthetic paired representation and exact PostgreSQL ranking",
+  "planningMerge": "50805516e09343f630bf964d5e606a93f21df971",
+  "audit1Candidate": "d9239c55786c3bc4201269fc64886798aba87936",
+  "source": {
+    "testedCommit": "6f818899facec489a36f98ff527e6a4520343a41",
+    "testPath": "tests/db/dense-sparse-hybrid-representation.test.ts",
+    "testBlob": "faa966fce2dae01414b50c061b708908a67b0669"
+  },
+  "verificationRun": {
+    "dateUtc": "2026-11-30",
+    "command": "S26_PAIRED_PG_VERIFY=1 PGVECTOR_IMAGE_REF=\"$XIAOSHUYIN_S26_IMAGE\" DATABASE_URL=\"$XIAOSHUYIN_S26_ISOLATED_APP_DSN\" bunx vitest run tests/db/dense-sparse-hybrid-representation.test.ts",
+    "node": "26.13.0",
+    "bun": "1.4.4",
+    "vitest": "3.2.7",
+    "exitCode": 0,
+    "passedFiles": 1,
+    "passedTests": 5,
+    "failedTests": 0,
+    "skippedTests": 0,
+    "initialRed": {
+      "exitCode": 1,
+      "failedTests": 3,
+      "reason": "The first test-only run reached the isolated database but lacked the fixture encoder implementations."
+    }
+  },
+  "environment": {
+    "imageRef": "pgvector/pgvector:0.8.7-pg18-trixie@sha256:5895949dfcdf308eb0cd31c950c93c14895c77f33fbedfecf1fa511ab1d4bcd2",
+    "inspectedImageId": "sha256:5895949dfcdf308eb0cd31c950c93c14895c77f33fbedfecf1fa511ab1d4bcd2",
+    "serverVersion": "18.6 (Debian 18.6-1.pgdg13+2)",
+    "vectorExtension": "0.8.7",
+    "bootstrap": ["db/init/01-roles.sh", "db/init/02-pgvector.sh"],
+    "bootstrapMountMode": "read-only",
+    "businessMigrationsApplied": 0,
+    "publicTablesObserved": 0,
+    "runtimeRole": "xiaoshuyin_app",
+    "roleSuperuser": false,
+    "roleBypassesRls": false,
+    "roleMayCreateInPublic": false
+  },
+  "representation": {
+    "denseDimension": 1024,
+    "sparseDimension": 1000000000,
+    "sparseBoundaryIndexes": [0, 999999999],
+    "portRawEntryCap": 20000,
+    "exactScanEffectiveNonzeroCap": 16000,
+    "hnswProbeNonzeroCap": 1000,
+    "admittedCount": 7,
+    "higherScoringExcludedId": "OUTSIDE",
+    "windowCap": 3,
+    "denseAbsoluteTolerance": 0.000001,
+    "sparseRelativeToleranceWithUnitFloor": 0.000001,
+    "denseTopThree": [
+      {"id": "A", "score": 0.9922778767136677},
+      {"id": "B", "score": 0.7071067811865475},
+      {"id": "C", "score": 0.7071067811865475}
+    ],
+    "sparseTopThree": [
+      {"id": "D", "score": 3},
+      {"id": "E", "score": 3},
+      {"id": "F", "score": 3}
+    ],
+    "oracle": "Independent CPU scoring from PostgreSQL Float32 readback with byte-order tie-breaking",
+    "negativeCoverage": [
+      "Invalid dimension, coordinate, duplicate coordinate, zero vector, non-finite weight, and Float32 overflow or underflow",
+      "Separate raw entry, type and HNSW limits without truncation",
+      "Missing paired row, missing dense or sparse half, and duplicate requested identity",
+      "Stale attempt, wrong version, changed content or source-set, and incompatible representation configuration"
+    ]
+  },
+  "cleanup": {
+    "temporaryRelationsConfirmedRemoved": ["s26_index_probe", "s26_pair"],
+    "containerConfirmedRemoved": true,
+    "anonymousDataVolumeConfirmedRemoved": true
+  },
+  "otherVerification": {
+    "integratedAdmissionAndRanking": "NOT_EVALUATED",
+    "stageAEndToEnd": "NOT_EVALUATED",
+    "formalGold": "NOT_EVALUATED",
+    "production": "NOT_EVALUATED"
+  }
+}
