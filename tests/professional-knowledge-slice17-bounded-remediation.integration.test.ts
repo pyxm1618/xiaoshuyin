@@ -14,6 +14,7 @@ import { createAdminPool } from './setup/db.js';
 import {
   assertIdentityContextMatches,
   withProfessionalKnowledgeAdminTransaction,
+  withRlsTransaction,
 } from '../apps/server/api/src/db/tx.js';
 import {
   editKnowledgeCandidate,
@@ -256,6 +257,63 @@ describe('Slice 17 bounded remediation — Defect 1 audit forging', () => {
       ),
     }]);
     expect(rows[0].with_check).not.toMatch(/family_id|resource_type/);
+  });
+
+  it('applies professional audit scope and actor checks across runtime insert policies', async () => {
+    const { rows } = await admin.query(
+      `SELECT permissive, roles::text[] AS roles, cmd, with_check
+         FROM pg_policies
+        WHERE schemaname = 'public'
+          AND tablename = 'business_audit_events'
+          AND policyname = 'audit_professional_knowledge_scope_integrity'`
+    );
+
+    expect(rows).toEqual([{
+      permissive: 'RESTRICTIVE',
+      roles: ['xiaoshuyin_app'],
+      cmd: 'INSERT',
+      with_check: expect.stringMatching(/family_id IS NULL.*actor_account_id = app_account_id/),
+    }]);
+  });
+
+  it('keeps family audits writable and rejects professional resources in the family audit scope', async () => {
+    const actor = await seedActor('family-audit');
+    const { rows: [family] } = await admin.query<{ id: string }>(
+      'INSERT INTO families (created_by_person_id) VALUES ($1) RETURNING id',
+      [actor.personId]
+    );
+    await admin.query(
+      'INSERT INTO family_members (family_id, person_id) VALUES ($1, $2)',
+      [family!.id, actor.personId]
+    );
+    const context = {
+      familyId: family!.id,
+      accountId: actor.accountId,
+      personId: actor.personId,
+      purpose: 'PARTICIPATION',
+    };
+    const resourceId = crypto.randomUUID();
+    const writeAudit = (eventType: string, resourceType: string) =>
+      withRlsTransaction(app, context, (tx) => tx.query(
+        `INSERT INTO business_audit_events
+           (family_id, actor_account_id, event_type, resource_type, resource_id)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [context.familyId, context.accountId, eventType, resourceType, resourceId]
+      ));
+
+    await writeAudit('MEMBER_CREATED', 'PERSON');
+    await expect(writeAudit('PROFESSIONAL_KNOWLEDGE_CANDIDATE_CREATED', 'PROFESSIONAL_KNOWLEDGE'))
+      .rejects.toMatchObject({ code: '42501' });
+    await expect(writeAudit('MEMBER_CREATED', 'PROFESSIONAL_KNOWLEDGE'))
+      .rejects.toMatchObject({ code: '42501' });
+    await expect(writeAudit('PROFESSIONAL_KNOWLEDGE_CANDIDATE_CREATED', 'PERSON'))
+      .rejects.toMatchObject({ code: '42501' });
+
+    const { rows } = await admin.query(
+      'SELECT event_type FROM business_audit_events WHERE resource_id = $1',
+      [resourceId]
+    );
+    expect(rows).toEqual([{ event_type: 'MEMBER_CREATED' }]);
   });
 
   it('still accepts every legitimate runtime success event with the exact actor', async () => {
