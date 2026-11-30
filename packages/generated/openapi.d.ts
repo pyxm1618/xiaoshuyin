@@ -324,6 +324,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cases/{id}/messages/initial-statement-receipt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Recover a current initial problem statement receipt */
+        get: operations["getInitialProblemStatementReceipt"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cases/{id}": {
         parameters: {
             query?: never;
@@ -1328,6 +1345,21 @@ export interface components {
         };
         CreateCaseMessageRequest: {
             content: string;
+        } | {
+            content: string;
+            /** @constant */
+            mode: "INITIAL_PROBLEM_STATEMENT";
+            expectedCaseVersion: number;
+            /** @enum {string} */
+            source: "SELF_STATEMENT" | "RELAYED_BY_SUBMITTER";
+            submission: {
+                /** @constant */
+                kind: "W1_CREATED";
+                startIdempotencyKey: string;
+            } | {
+                /** @constant */
+                kind: "CASE_SCOPED";
+            };
         };
         CaseMessageResponse: {
             /** Format: uuid */
@@ -1336,6 +1368,21 @@ export interface components {
             caseId: string;
             /** Format: date-time */
             recordedAt: string;
+        };
+        InitialProblemStatementReceiptResponse: {
+            receipt: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                caseId: string;
+                /** Format: date-time */
+                recordedAt: string;
+            } | null;
+        };
+        InitialProblemStatementConflictError: {
+            /** @enum {string} */
+            code: "INITIAL_STATEMENT_RECHECK_REQUIRED" | "INITIAL_STATEMENT_ALREADY_RECORDED" | "INITIAL_STATEMENT_START_NOT_CREATED";
+            message: string;
         };
         SwitchPrimaryCaseRequest: {
             reason: string;
@@ -3754,13 +3801,83 @@ export interface operations {
                     "application/json": components["schemas"]["CurrentFamilyNotFoundError"] | components["schemas"]["CaseNotFoundError"];
                 };
             };
-            /** @description `CURRENT_FAMILY_AMBIGUOUS` / `IDEMPOTENCY_PAYLOAD_MISMATCH` */
+            /** @description `CURRENT_FAMILY_AMBIGUOUS` / `IDEMPOTENCY_PAYLOAD_MISMATCH` / initial statement conflicts */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CurrentFamilyAmbiguousError"] | components["schemas"]["IdempotencyPayloadMismatchError"];
+                    "application/json": components["schemas"]["CurrentFamilyAmbiguousError"] | components["schemas"]["IdempotencyPayloadMismatchError"] | components["schemas"]["InitialProblemStatementConflictError"];
+                };
+            };
+            /** @description `VALIDATION_ERROR` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationError"];
+                };
+            };
+            /** @description `INTERNAL_ERROR` */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternalError"];
+                };
+            };
+        };
+    };
+    getInitialProblemStatementReceipt: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 关键命令幂等键（§8.5）。同 key 不同 payload → 409。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKeyHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current receipt or unconfirmed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InitialProblemStatementReceiptResponse"];
+                };
+            };
+            /** @description `UNAUTHENTICATED` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnauthenticatedError"];
+                };
+            };
+            /** @description `CURRENT_FAMILY_NOT_FOUND` / `CASE_NOT_FOUND` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CurrentFamilyNotFoundError"] | components["schemas"]["CaseNotFoundError"];
+                };
+            };
+            /** @description `CURRENT_FAMILY_AMBIGUOUS` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CurrentFamilyAmbiguousError"];
                 };
             };
             /** @description `VALIDATION_ERROR` */

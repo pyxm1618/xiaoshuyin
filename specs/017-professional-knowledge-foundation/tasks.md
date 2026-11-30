@@ -39,6 +39,16 @@ Verify latest main is an ancestor of the exact PR head, behind=0, shared files r
 
 Direct runtime INSERT cannot create PUBLISHED/CURRENT/VALID, cannot preload Candidate as CURRENT/VALID, cannot start at non-initial revision, and the normal Candidate path remains usable.
 
+### Post-#194 trusted commit verification
+
+T1703, T1705 and T1706 (V1-D27–D29) verify the runtime ACL, missing and
+invalid trusted submission, exact command binding, key provisioning and
+rotation, normal review/release/consumption, transactional idempotency,
+concurrency, and fresh/upgrade/replay on PostgreSQL 18. Include qualification and
+approval expiry between validation and issuance and between issuance and the
+physical write. Confirm failed writes roll back and release records only the
+existing deduplicated business denial receipt.
+
 ## T1703 — Reviewer / Approval / Release Authority
 
 **Frozen Spec Authority:** exact external approval + Staff Authority + qualification separation.
@@ -78,3 +88,11 @@ Same-key replay is stable, mismatched replay conflicts, concurrent authority/lif
 ### Verification
 
 Prove complete-filename migration identity/order/checksum, clean + upgrade equivalence, exactly one current change-binding, registered implementation ownership, exact-head CI PASS, current-main composition PASS, no Phase 2 regression, and Head Drift NO.
+
+### Post-#194 audit integrity verification
+
+T1705 and T1706 require the runtime restrictive audit policy to preserve the
+family write path and the existing Professional Knowledge ordinary-event and
+denial-receipt contracts. Verify using the Slice 17 bounded remediation,
+release, and evidence audit integration suites, public RLS inventory, and
+migration fresh, upgrade and replay checks.
