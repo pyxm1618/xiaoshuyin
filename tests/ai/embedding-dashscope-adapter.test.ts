@@ -38,7 +38,7 @@ function ok(body: unknown): HttpTransportResponse { return { status: 200, body, 
 function wrapped(extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     request_id: 'provider-1',
-    output: { embeddings: [{ index: 0, embedding: [1, 2, 3, 4], sparse_embedding: [{ index: 111290, value: 0.5 }] }] },
+    output: { embeddings: [{ text_index: 0, embedding: [1, 2, 3, 4], sparse_embedding: [{ index: 111290, value: 0.5 }] }] },
     usage: { total_tokens: 5 },
     ...extra,
   };
@@ -188,6 +188,83 @@ describe('Slice 20 native HTTP protocol adapter', () => {
     const serialized = JSON.stringify(outcome.result);
     expect(serialized).not.toContain('sparse_embedding');
     expect(serialized).not.toContain('total_tokens');
+  });
+
+  it.each([[0, 1], [1, 0]])('maps native text_index in response order %s, %s', async (first, second) => {
+    const embeddings = [first, second].map((ordinal) => ({
+      text_index: ordinal,
+      embedding: [ordinal + 1, 2, 3, 4],
+      sparse_embedding: [{ index: 111290, value: 0.5, token: 'synthetic-token' }],
+    }));
+    const body = wrapped({ output: { embeddings } });
+    const parsed = parseProviderSuccess(body, 'model-a');
+    if ('errorClass' in parsed) throw new Error(parsed.errorCode);
+    expect(parsed.embeddings.map((item) => item.position)).toEqual([first, second]);
+
+    const transport = new CaptureTransport(ok(body));
+    const outcome = await createEmbeddingProvider({ env: env() }, { transport, costGuard: new EmbeddingCostGuard() })
+      .embed({ ...req, items: ['synthetic alpha', 'synthetic beta'] });
+    if (outcome.kind !== 'OK') throw new Error(outcome.failure.errorCode);
+    expect(outcome.result.observedResponseEnvelope).toBe('HTTP_OUTPUT_WRAPPED');
+    expect(outcome.result.items).toMatchObject([
+      { index: 0, dense: [1, 2, 3, 4], sparse: [{ index: 111290, value: 0.5 }] },
+      { index: 1, dense: [2, 2, 3, 4], sparse: [{ index: 111290, value: 0.5 }] },
+    ]);
+    expect(JSON.stringify(outcome.result)).not.toContain('text_index');
+  });
+
+  it.each([
+    ['outer index only', { index: 1 }],
+    ['missing text_index', {}],
+    ['non-number text_index', { text_index: '1' }],
+    ['non-integer text_index', { text_index: 0.5 }],
+    ['negative text_index', { text_index: -1 }],
+    ['out-of-range text_index', { text_index: 2 }],
+    ['duplicate text_index', { text_index: 0 }],
+  ] as const)('rejects %s without returning items or retrying', async (_name, ordinal) => {
+    const embeddings = [
+      { text_index: 0, embedding: [1, 2, 3, 4] },
+      { ...ordinal, embedding: [2, 2, 3, 4] },
+    ];
+    const transport = new CaptureTransport(ok(wrapped({ output: { embeddings } })));
+    const outcome = await createEmbeddingProvider({ env: env() }, { transport, costGuard: new EmbeddingCostGuard() })
+      .embed({ ...req, outputType: 'dense', items: ['synthetic alpha', 'synthetic beta'] });
+    expect(failureCode(outcome)).toBe('MALFORMED_PROVIDER_RESPONSE');
+    expect(outcome).toMatchObject({
+      failure: { errorClass: 'TERMINAL', attempts: 1, finalCause: 'NOT_RETRYABLE' },
+    });
+    expect(outcome).not.toHaveProperty('result');
+    expect(transport.calls).toHaveLength(1);
+  });
+
+  it.each([
+    ['missing text_index', 'dense first', {}, false],
+    ['missing text_index', 'ordinal first', {}, true],
+    ['duplicate text_index', 'dense first', { text_index: 0 }, false],
+    ['duplicate text_index', 'ordinal first', { text_index: 0 }, true],
+  ] as const)('prioritizes %s over a dense dimension mismatch (%s)', async (_name, _order, ordinal, reverse) => {
+    const embeddings = [
+      { text_index: 0, embedding: [1, 2, 3] },
+      { ...ordinal, embedding: [2, 2, 3, 4] },
+    ];
+    if (reverse) embeddings.reverse();
+
+    const transport = new CaptureTransport(ok(wrapped({ output: { embeddings } })));
+    const outcome = await createEmbeddingProvider({ env: env() }, { transport, costGuard: new EmbeddingCostGuard() })
+      .embed({ ...req, outputType: 'dense', items: ['synthetic alpha', 'synthetic beta'] });
+    expect(failureCode(outcome)).toBe('MALFORMED_PROVIDER_RESPONSE');
+    expect(outcome).toMatchObject({
+      failure: { errorClass: 'TERMINAL', attempts: 1, finalCause: 'NOT_RETRYABLE' },
+    });
+    expect(outcome).not.toHaveProperty('result');
+    expect(transport.calls).toHaveLength(1);
+  });
+
+  it('rejects an otherwise valid legacy index-only response', async () => {
+    const transport = new CaptureTransport(ok(wrapped({ output: { embeddings: [{ index: 0, embedding: [1, 2, 3, 4] }] } })));
+    const outcome = await createEmbeddingProvider({ env: env() }, { transport, costGuard: new EmbeddingCostGuard() })
+      .embed({ ...req, outputType: 'dense' });
+    expect(failureCode(outcome)).toBe('MALFORMED_PROVIDER_RESPONSE');
   });
 
   it.each([
