@@ -1465,12 +1465,13 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     return { accountId: reviewer.accountId, personId: reviewer.personId };
   }
 
-  async function createCatalogDefinition(actor: { accountId: string; personId: string }) {
+  async function createCatalogDefinition(actor: { accountId: string; personId: string }, fixedReviewDay = false) {
     const definition = await createInterventionDefinitionCandidate(appPool, {
       actor,
       sceneId: 'DIGITAL_USE',
       interventionCode: 'TEST_CATALOG_' + crypto.randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase(),
       semantic: interventionSemantic({
+        ...(fixedReviewDay ? { review_window_and_criteria: { min_days: 7, max_days: 7, criteria: ['Review actual effort'] } } : {}),
         formulation_dependencies: [],
         supporting_evidence_requirements: [],
         applicable_conditions: [],
@@ -1632,12 +1633,12 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     }
   });
 
-  it('selects and proposes a caregiver draft over HTTP and reopens the same immutable version', async () => {
+  it.each([false, true])('selects and proposes a caregiver draft over HTTP (fixed review day=%s)', async (fixedReviewDay) => {
     const signInCode = `draft-command-${crypto.randomUUID()}`;
     const f = await prepareCatalogCase('caregiver-draft-command',
       'My child refused to sign. I am willing to change my own response.', signInCode);
     const reviewer = await createCatalogReviewer();
-    const { definition, exactDefinition } = await createCatalogDefinition(reviewer);
+    const { definition, exactDefinition } = await createCatalogDefinition(reviewer, fixedReviewDay);
     const owner = await vi.importActual<
       typeof import('../../apps/server/api/src/services/intervention-eligibility.js')
     >('../../apps/server/api/src/services/intervention-eligibility.js');
@@ -1657,9 +1658,10 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       expect(options.statusCode, options.body).toBe(200);
       expect(options.json()).toMatchObject({ availability: 'AVAILABLE', options: [exactDefinition] });
       const { caseVersion, goal } = options.json();
+      const selectionHeaders = { ...commandHeaders(f.manager.token), 'if-match': `"case-v${caseVersion}"` };
       const selectIntervention = () => app.inject({
         method: 'POST', url: `/api/v1/cases/${f.caseId}/interventions/${definition.interventionCode}/select`,
-        headers: { ...commandHeaders(f.manager.token), 'if-match': `"case-v${caseVersion}"` },
+        headers: selectionHeaders,
         payload: { release: exactDefinition, goal },
       });
       const defaultSelect = await selectIntervention();
@@ -1670,15 +1672,16 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       expect(select.statusCode, select.body).toBe(201);
 
       const proposalVersion = select.json().caseVersion as number;
-      const reviewAt = new Date(Date.now() + 8 * 86400000).toISOString();
+      const reviewAt = new Date(Date.now() + (fixedReviewDay ? 7.5 : 8) * 86400000).toISOString();
       const proposalHeaders = { ...commandHeaders(f.manager.token), 'if-match': `"case-v${proposalVersion}"` };
-      const propose = (payloadReviewAt: string, headers = proposalHeaders, exactGoal = goal) => app.inject({
+      const propose = (payloadReviewAt: string, headers = proposalHeaders, exactGoal = goal, predecessorPlanVersionId?: string) => app.inject({
         method: 'POST', url: `/api/v1/cases/${f.caseId}/plans/propose`, headers,
         payload: {
           interventionInstanceId: select.json().interventionInstanceId,
           goal: exactGoal,
           caregiverExecution: { triggerOrCadence: 'Every evening', burden: 'One minute', barrierPlan: 'Use a written cue' },
           reviewAt: payloadReviewAt,
+          predecessorPlanVersionId,
         },
       });
       catalogFixture.evaluateCommand = undefined;
@@ -1699,7 +1702,37 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       expect((await propose(new Date(Date.now() + 9 * 86400000).toISOString())).statusCode).toBe(409);
 
       const newProposalHeaders = () => ({ ...proposalHeaders, 'idempotency-key': crypto.randomUUID() });
-      const staleGoal = await propose(reviewAt, newProposalHeaders(), { ...goal, version: goal.version + 1 });
+      if (fixedReviewDay) {
+        const outOfWindow = await propose(new Date(Date.now() + 8.1 * 86400000).toISOString(), newProposalHeaders(), goal, draft.json().id);
+        expect(outOfWindow.statusCode, outOfWindow.body).toBe(409);
+        expect(outOfWindow.json().code).toBe('PLAN_REVIEW_WINDOW_INVALID');
+      }
+
+      const other = await createCase(app, f.manager.token, 'draft-primary-other');
+      expect(other.statusCode, other.body).toBe(201);
+      const switchPrimary = (id: string, previousId: string, previousVersion: number) => app.inject({
+        method: 'POST', url: `/api/v1/cases/${id}/switch-primary`,
+        headers: commandHeaders(f.manager.token),
+        payload: { reason: 'Verify current draft authority', expectedPrimaryCaseId: previousId, expectedPrimaryVersion: previousVersion },
+      });
+      const otherId = other.json().id as string;
+      const away = await switchPrimary(otherId, f.caseId, proposalVersion);
+      expect(away.statusCode, away.body).toBe(200);
+      expect((await propose(reviewAt)).statusCode).toBe(409);
+      const restored = await switchPrimary(f.caseId, otherId, away.json().primary.version);
+      expect(restored.statusCode, restored.body).toBe(200);
+      const restoredVersion = restored.json().primary.version as number;
+      expect(restoredVersion).toBeGreaterThan(proposalVersion);
+      const restoredSelection = await selectIntervention();
+      expect(restoredSelection.statusCode, restoredSelection.body).toBe(201);
+      expect(restoredSelection.json()).toEqual(select.json());
+      const restoredReplay = await propose(reviewAt);
+      expect(restoredReplay.statusCode, restoredReplay.body).toBe(201);
+      expect(restoredReplay.json()).toEqual(draft.json());
+      expect(restoredReplay.headers.etag).toBe(draft.headers.etag);
+      const latestHeaders = () => ({ ...newProposalHeaders(), 'if-match': `"case-v${restoredVersion}"` });
+
+      const staleGoal = await propose(reviewAt, latestHeaders(), { ...goal, version: goal.version + 1 });
       expect(staleGoal.statusCode, staleGoal.body).toBe(409);
       expect(staleGoal.json()).toMatchObject({ code: 'GOAL_NOT_CURRENT' });
 
@@ -1711,7 +1744,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       expect(retired.state).toBe('RETIRED');
       const staleReplay = await propose(reviewAt);
       expect(staleReplay.statusCode, staleReplay.body).toBe(409);
-      const newAfterRetirement = await propose(reviewAt, newProposalHeaders());
+      const newAfterRetirement = await propose(reviewAt, latestHeaders());
       expect(newAfterRetirement.statusCode, newAfterRetirement.body).toBe(409);
       expect(newAfterRetirement.json()).toMatchObject({ code: 'ELIGIBILITY_BLOCKED' });
 
@@ -1725,7 +1758,10 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         method: 'GET', url: `/api/v1/plans/${draft.json().id}`, headers: auth(reopened.token),
       });
       expect(read.statusCode, read.body).toBe(200);
-      expect(read.json()).toEqual(draft.json());
+      expect(read.json()).toEqual({
+        ...draft.json(), caseVersion: restoredVersion,
+        intervention: { ...draft.json().intervention, caseVersion: restoredVersion },
+      });
 
       const { rows } = await admin.query(
         `SELECT phase,
