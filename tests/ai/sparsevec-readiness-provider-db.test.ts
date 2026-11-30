@@ -142,22 +142,8 @@ if (!shouldRun) {
         renameSync(pendingPath, outputPath);
       }
 
-      const writeNonpositiveEvidence = (reason: string, blocked: boolean) => {
-        const flags: EvidenceFlags = {
-          ...deriveLowerFlags({
-            mapping: phase === 'MAPPING_FIXTURES' ? 'FAIL' : mappingVerified ? 'PASS' : 'NOT_EVALUATED',
-            provider: blocked ? 'BLOCKED' : phase.startsWith('PROVIDER') ? 'FAIL' : 'NOT_RUN',
-            evidenceMode: phase === 'EVIDENCE_INTEGRITY' ? 'MISMATCH' : 'NOT_EVALUATED',
-            linkedPgvector: !blocked && (phase === 'DB_IDENTITY' || phase === 'DB_FIXTURES' || phase === 'LINKED_DB') ? 'FAIL' : 'NOT_EVALUATED',
-          }),
-          FUSION_PROTOTYPE_VERIFIED: phase === 'FUSION' ? 'FAIL' : 'NOT_EVALUATED',
-        };
-        const states = deriveSpikeEvidenceStates({
-          flags,
-          cleanup_status: cleanupStatus,
-          gateAndLineageValid: true,
-        });
-        const evidence = {
+      function runEvidenceIdentity() {
+        return {
           schema_version: 1,
           evidence_kind: 'S21_SPARSEVEC_READINESS_SPIKE',
           run_id: runId,
@@ -200,6 +186,26 @@ if (!shouldRun) {
           runtime_bypassrls: rolBypass,
           runtime_public_schema_create: canCreatePublic,
           extension_owner: extOwner,
+        };
+      }
+
+      const writeNonpositiveEvidence = (reason: string, blocked: boolean) => {
+        const flags: EvidenceFlags = {
+          ...deriveLowerFlags({
+            mapping: phase === 'MAPPING_FIXTURES' ? 'FAIL' : mappingVerified ? 'PASS' : 'NOT_EVALUATED',
+            provider: blocked ? 'BLOCKED' : phase.startsWith('PROVIDER') ? 'FAIL' : 'NOT_RUN',
+            evidenceMode: phase === 'EVIDENCE_INTEGRITY' ? 'MISMATCH' : 'NOT_EVALUATED',
+            linkedPgvector: !blocked && (phase === 'DB_IDENTITY' || phase === 'DB_FIXTURES' || phase === 'LINKED_DB') ? 'FAIL' : 'NOT_EVALUATED',
+          }),
+          FUSION_PROTOTYPE_VERIFIED: phase === 'FUSION' ? 'FAIL' : 'NOT_EVALUATED',
+        };
+        const states = deriveSpikeEvidenceStates({
+          flags,
+          cleanup_status: cleanupStatus,
+          gateAndLineageValid: true,
+        });
+        const evidence = {
+          ...runEvidenceIdentity(),
           provider_calls: completedProviderCalls,
           configured_sparse_cap: configuredSparseCap,
           sparse_vocabulary_bound: observedVocabularyBound,
@@ -703,45 +709,7 @@ if (!shouldRun) {
           });
 
           const evidence = {
-            schema_version: 1,
-            evidence_kind: 'S21_SPARSEVEC_READINESS_SPIKE',
-            run_id: runId,
-            checked_at: new Date().toISOString(),
-            evidence_ref: `tests/evidence/sparsevec-readiness-stage-a.json#subject=${subjectHeadS}#run=${runId}`,
-            implementation_subject_head: subjectHeadS,
-            implementation_subject_tree_clean: true,
-            manifest_commit: manifestCommit,
-            frozen_spec_head: FROZEN_SPEC_HEAD,
-            frozen_spec_blob: FROZEN_SPEC_BLOB,
-            planning_head: admittedPlanningHead,
-            slice19_provenance: { pgvector_readiness_ci_run: slice19CiRun, image_ref: PINNED_PGVECTOR_IMAGE_REF },
-            slice20_provenance: {
-              implementation_pr: 142,
-              implementation_head: '27a0ac5761b16ff7837a28936438f30aca1d68e0',
-              implementation_merge_commit: 'db07babd42976e5e13dbe08bc3e5f1a9b1c8cbaf',
-              original_audit2_result: 'FAIL',
-              original_audit2_evidence_ref: 'issuecomment-7189854137',
-              remediation_pr: 153,
-              remediation_head: 'ff89fc97a4dd13b441a7ae474420674f82050f2f',
-              final_audit2_closeout_ref: 'issuecomment-7206763327',
-              remediation_merge_commit: '5c2ff5a16d4f9116141f60e973b82b88aa5fbe35',
-              public_entry: 'apps/server/api/src/ai/embedding/index.ts',
-            },
-            stage: 'STAGE_A',
-            stage_b: 'NOT_EVALUATED',
-            stage_c: 'NOT_EVALUATED',
-            postgres_version: pgVersion,
-            postgres_version_num: pgVersionNum,
-            tencentdb_kernel_version: 'NOT_APPLICABLE_STAGE_A',
-            extension_name: 'vector',
-            extension_version: extVersion,
-            image_ref: PINNED_PGVECTOR_IMAGE_REF,
-            image_digest_source: 'operator_docker_inspect',
-            execution_role: execRole,
-            runtime_superuser: rolSuper,
-            runtime_bypassrls: rolBypass,
-            runtime_public_schema_create: canCreatePublic,
-            extension_owner: extOwner,
+            ...runEvidenceIdentity(),
             provider_calls: [
               {
                 role: 'document',
@@ -770,8 +738,8 @@ if (!shouldRun) {
                 usage_total_tokens: queryOutcome.result.usage.totalTokens,
               },
             ],
-            configured_sparse_cap: docConfig.maxSparseElements,
-            sparse_vocabulary_bound: docConfig.sparseVocabularyMax ?? 'NOT_PROVIDED',
+            configured_sparse_cap: configuredSparseCap,
+            sparse_vocabulary_bound: observedVocabularyBound,
             sparse_dimension: SPARSE_D,
             dense_dimension: 1024,
             dimension_policy: 'S21_SPIKE_ONLY_D_1E9',

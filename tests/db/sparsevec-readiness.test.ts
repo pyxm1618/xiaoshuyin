@@ -7,10 +7,12 @@ import {
   SPARSE_D,
   SPARSE_IP_REL_TOL,
   mapActualPortSparseToPgSparsevec,
+  modeALineage,
   parsePgSparsevecText,
   referenceDenseCosine,
   referenceSparseInnerProduct,
   resolveDbProbeMode,
+  sha256Utf8,
   type MappedSparseCoordinate,
 } from '../helpers/sparsevec-readiness.js';
 
@@ -230,6 +232,31 @@ if (modeInfo.mode === 'SKIP') {
         await assertNoS21Relations(client);
       });
       await withAppClient(assertNoS21Relations);
+    });
+
+    it('S21-A2-01 reproduces the exact DB readback hash for float32 midpoint rounding', async () => {
+      await withAppClient(async (client) => {
+        const item = {
+          sample_id: 'D01',
+          role: 'document' as const,
+          provider_request_id: 'fixture-request',
+          dense: [1],
+          sparse: [-45457792, -88978496, -3346343.25, 2714665.25].map((value, index) => ({ index, value })),
+        };
+        const mapped = mapActualPortSparseToPgSparsevec(item.sparse);
+        if (!mapped.ok) throw new Error(mapped.code);
+        const result = await client.query('SELECT $1::sparsevec(1000000000)::text AS serialized', [mapped.canonicalText]);
+        const serialized = result.rows[0].serialized as string;
+        const parsed = parsePgSparsevecText(serialized);
+        const independentlyDerived = modeALineage(item, {
+          sample_id: item.sample_id,
+          role: item.role,
+          dense: item.dense,
+          sparse_dimension: parsed.dimension,
+          sparse: parsed.entries,
+        });
+        expect(independentlyDerived.db_readback_sha256).toBe(sha256Utf8(serialized));
+      });
     });
 
     it('verifies cleanup on injected-failure path and consecutive reruns without collision', async () => {

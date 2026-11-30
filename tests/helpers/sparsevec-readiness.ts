@@ -1256,16 +1256,34 @@ function collectAllKeys(obj: unknown, out: Set<string>): void {
 }
 
 function pgFloat32Text(value: number): string {
+  // PG18 uses the shortest decimal strictly inside the float32 rounding interval
+  // and rounds a decimal tie toward the even coefficient.
+  const absolute = Math.abs(value);
+  const bits = new DataView(new ArrayBuffer(4));
+  bits.setFloat32(0, absolute);
+  const encoded = bits.getUint32(0);
+  bits.setUint32(0, encoded - 1);
+  const previous = bits.getFloat32(0);
+  bits.setUint32(0, encoded + 1);
+  const next = bits.getFloat32(0);
+  const lower = (previous + absolute) / 2;
+  const upper = Number.isFinite(next) ? (absolute + next) / 2 : absolute + (absolute - previous) / 2;
+  const exactDigits = absolute.toExponential(20).split('e')[0].replace('.', '');
   for (let precision = 1; precision <= 9; precision++) {
-    const rounded = Number(value.toPrecision(precision));
-    if (Math.fround(rounded) !== value) continue;
-    const scientific = rounded.toExponential();
+    const [significand, power] = absolute.toExponential(precision - 1).split('e');
+    let coefficient = Number(significand.replace('.', ''));
+    if (coefficient % 2 === 1 && /^50*$/.test(exactDigits.slice(precision))) coefficient--;
+    const decimalPower = Number(power) - precision + 1;
+    const rounded = Number(`${coefficient}e${decimalPower}`);
+    if (rounded <= lower || rounded >= upper) continue;
+    const signed = value < 0 ? -rounded : rounded;
+    const scientific = signed.toExponential();
     const exponent = Number(scientific.split('e')[1]);
     return exponent < -4 || exponent >= 6
       ? scientific.replace(/e([+-])([0-9])$/, 'e$10$2')
-      : String(rounded);
+      : String(signed);
   }
-  throw new Error('Expected finite float32 DB readback');
+  throw new Error('Expected finite nonzero float32 DB readback');
 }
 
 export function modeALineage(item: ModeAItem, row: ModeADbReadback) {
