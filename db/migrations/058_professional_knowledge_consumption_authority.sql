@@ -118,8 +118,23 @@ BEGIN
      AND evidence.reviewer_identity = p_reviewer_identity
      AND evidence.staff_assignment_ref = p_staff_assignment_id
      AND evidence.qualification_ref = p_qualification_ref
-     AND evidence.qualification_scope = p_qualification_scope
-     AND evidence.approval_scope = p_approval_scope
+     AND NOT EXISTS (
+       SELECT 1
+       FROM (VALUES
+         (evidence.qualification_scope, p_qualification_scope),
+         (evidence.approval_scope, p_approval_scope)
+       ) AS scope_pair(persisted, observed)
+       WHERE (
+         -- These two arrays are sets in the existing Professional Approval scope.
+         (persisted - ARRAY['stages', 'ageBands']) = (observed - ARRAY['stages', 'ageBands'])
+         AND jsonb_typeof(observed->'stages') = 'array'
+         AND jsonb_typeof(observed->'ageBands') = 'array'
+         AND (persisted->'stages') @> (observed->'stages')
+         AND (observed->'stages') @> (persisted->'stages')
+         AND (persisted->'ageBands') @> (observed->'ageBands')
+         AND (observed->'ageBands') @> (persisted->'ageBands')
+       ) IS NOT TRUE
+     )
      AND evidence.effective_from <= decision_time
      AND (evidence.effective_to IS NULL OR evidence.effective_to > decision_time);
 

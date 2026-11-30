@@ -1,7 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
 import { buildApp } from '../apps/server/api/src/app.js';
-import { consumeProfessionalKnowledge, type ProfessionalKnowledgeConsumptionDependencies } from '../apps/server/api/src/services/professional-knowledge-consumption.js';
+import {
+  consumeProfessionalKnowledge,
+  withVerifiedProfessionalKnowledgeConsumption,
+  type ProfessionalKnowledgeConsumptionDependencies,
+} from '../apps/server/api/src/services/professional-knowledge-consumption.js';
 import { createAdminPool } from './setup/db.js';
 import { createSafetyFixture, type SafetyFixture } from './setup/safety.js';
 import { createConsentRequest, createMember, grantConsent, revokeConsent } from './setup/api.js';
@@ -152,6 +156,7 @@ describe('family Professional Knowledge consumption full gate composition', () =
     reviewState?: 'PENDING' | 'CURRENT' | 'NEEDS_REVIEW';
     validityState?: 'UNKNOWN' | 'VALID' | 'INVALID';
     scenePackageVersion?: string;
+    multipleScopeValues?: boolean;
   } = {}) {
     const key = 'consume-' + crypto.randomUUID();
     const item = await admin.query<{ id: string }>(
@@ -174,8 +179,8 @@ describe('family Professional Knowledge consumption full gate composition', () =
       product: 'V1',
       sceneCode: 'DIGITAL_USE',
       scenePackageVersion: input.scenePackageVersion ?? 'v-test',
-      stages: ['ASSESSMENT'],
-      ageBands: ['MINOR_14_17'],
+      stages: input.multipleScopeValues ? ['ASSESSMENT', 'REVIEW'] : ['ASSESSMENT'],
+      ageBands: input.multipleScopeValues ? ['MINOR_14_17', 'ADULT'] : ['MINOR_14_17'],
       applicability: ['sleep-impact'],
       exclusions: ['acute-risk'],
       riskLevels: ['LOW'],
@@ -290,15 +295,15 @@ describe('family Professional Knowledge consumption full gate composition', () =
     });
   });
 
-  it('binds the current Case and consumed publication proof to live Reviewer authority', async () => {
-    const reviewer = await fixture.login('consumption-reviewer');
+  async function publishConsumptionControl() {
+    const reviewer = await fixture.login(`consumption-reviewer-${crypto.randomUUID()}`);
     const { rows: [assignment] } = await admin.query<{ id: string }>(
       `INSERT INTO staff_assignments (account_id, person_id, capability, scope_type, granted_by_account_id, valid_from)
        VALUES ($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1,clock_timestamp() - interval '1 minute')
        RETURNING id`,
       [reviewer.accountId, reviewer.personId],
     );
-    const candidate = await createKnowledge({ lifecycle: 'CANDIDATE' });
+    const candidate = await createKnowledge({ lifecycle: 'CANDIDATE', multipleScopeValues: true });
     const reviewerActor = { accountId: reviewer.accountId, assignmentId: assignment!.id };
     const version = await withProfessionalKnowledgeAdminTransaction(fixture.pool, reviewerActor,
       (tx) => getProfessionalKnowledgeVersion(tx, candidate.versionId));
@@ -370,6 +375,12 @@ describe('family Professional Knowledge consumption full gate composition', () =
     });
     expect(release.lifecycleStatus).toBe('PUBLISHED');
 
+    return { reviewer, assignment: assignment!, candidate, qualification, proof, release, scope, now };
+  }
+
+  it('binds the current Case and consumed publication proof to live Reviewer authority', async () => {
+    const { reviewer, assignment, candidate, qualification, proof, release, scope, now } =
+      await publishConsumptionControl();
     const familyContext = {
       accountId: owner.accountId, personId: owner.personId, familyId,
       purpose: 'PROFESSIONAL_KNOWLEDGE_CONSUMPTION',
@@ -395,6 +406,15 @@ describe('family Professional Knowledge consumption full gate composition', () =
       proof.qualificationRef, proof.qualificationScope, proof.scope, qualification.validFrom, qualification.validTo,
     ];
     await expect(bind(args)).resolves.toEqual({ valid: true, valid_until: new Date(qualification.validTo) });
+    const equivalentScope = {
+      ...scope,
+      stages: ['REVIEW', 'ASSESSMENT', 'ASSESSMENT'],
+      ageBands: ['ADULT', 'MINOR_14_17'],
+    };
+    const equivalentArgs = [...args];
+    equivalentArgs[10] = equivalentScope;
+    equivalentArgs[11] = equivalentScope;
+    await expect(bind(equivalentArgs)).resolves.toEqual({ valid: true, valid_until: new Date(qualification.validTo) });
     await withRlsTransaction(fixture.pool, familyContext, async (tx) => {
       const published = await getProfessionalKnowledgeVersion(tx, candidate.versionId);
       expect(published?.revision).toBe(release.revision);
@@ -448,6 +468,151 @@ describe('family Professional Knowledge consumption full gate composition', () =
       [assignment!.id, reviewer.accountId],
     );
     await expect(bind(args)).resolves.toEqual(denied);
+  });
+
+  it('rebinds the whole cohort after releasing the DB transaction for Approval and Qualification', async () => {
+    const first = await publishConsumptionControl();
+    const second = await publishConsumptionControl();
+    const controls = [first, second];
+    const shortProofEnd = new Date(Date.now() + 120_000).toISOString();
+    let firstProofEnd = shortProofEnd;
+    const proofEndFor = (control: typeof first) =>
+      control === first ? firstProofEnd : control.proof.effectiveTo!;
+    const pool = new pg.Pool({
+      connectionString: process.env['DATABASE_URL'],
+      max: 1,
+      connectionTimeoutMillis: 1_000,
+    });
+    let calls = 0;
+    let unavailable = false;
+    let qualificationStatus: 'RESOLVED' | 'INVALID' | 'UNAVAILABLE' = 'RESOLVED';
+    let dropCandidate = false;
+    let driftScene = false;
+    let onApproval: (() => Promise<void>) | undefined;
+    let onQualification: (() => Promise<void>) | undefined;
+    const input = {
+      pool,
+      actor: { accountId: owner.accountId, personId: owner.personId },
+      familyId,
+      caseId,
+      targetPersonId,
+      async loadCandidates() {
+        return {
+          targetPersonId,
+          sceneCode: first.scope.sceneCode,
+          scenePackageVersion: driftScene ? 'different-scene-package' : first.scope.scenePackageVersion,
+          versionIds: (dropCandidate && calls > 0 ? [first] : controls).map(({ candidate }) => candidate.versionId),
+        };
+      },
+      dependencies: {
+        ...deps(),
+        resolveSceneBinding(scenePackageVersion: string) {
+          return {
+            status: 'RESOLVED' as const, sceneCode: first.scope.sceneCode, scenePackageVersion,
+            refs: controls.map(({ proof }) => ({
+              knowledgeId: proof.knowledgeId, semanticVersion: proof.semanticVersion,
+              contentHash: proof.contentHash, sourceSetHash: proof.sourceSetHash,
+            })),
+          };
+        },
+        approvalProvider: {
+          async resolve(request: { knowledgeId: string }) {
+            await pool.query('SELECT 1');
+            calls += 1;
+            await onApproval?.();
+            if (unavailable) return { status: 'UNAVAILABLE' as const, reason: 'TEST_TRANSPORT' };
+            const control = controls.find(({ proof }) => proof.knowledgeId === request.knowledgeId)!;
+            return { status: 'RESOLVED' as const, proof: { ...control.proof, effectiveTo: proofEndFor(control) } };
+          },
+          async revalidate() { throw new Error('This fixture begins with an unresolved proof reference'); },
+        },
+        qualificationProvider: {
+          async resolve(request: { reviewerAccountId: string }) {
+            await pool.query('SELECT 1');
+            await onQualification?.();
+            if (qualificationStatus !== 'RESOLVED') {
+              return { status: qualificationStatus, reason: 'TEST_QUALIFICATION' };
+            }
+            const control = controls.find(({ reviewer }) => reviewer.accountId === request.reviewerAccountId)!;
+            return control.qualification;
+          },
+        },
+      },
+    };
+
+    try {
+      const consume = () => withVerifiedProfessionalKnowledgeConsumption(input, async (tx, admission) => {
+        const { rows: [row] } = await tx.query("SELECT current_setting('transaction_isolation') AS isolation");
+        expect(row.isolation).toBe('repeatable read');
+        return admission;
+      });
+      await expect(withVerifiedProfessionalKnowledgeConsumption(
+        { ...input, caseId: crypto.randomUUID() }, async () => null,
+      )).rejects.toMatchObject({ code: 'RESOURCE_NOT_FOUND' });
+      expect(calls).toBe(0);
+      const admitted = await consume();
+      expect(admitted.versions.map(({ id }) => id).sort())
+        .toEqual(controls.map(({ candidate }) => candidate.versionId).sort());
+      expect(admitted.validUntil).toEqual(new Date(shortProofEnd));
+      expect(calls).toBe(2);
+
+      unavailable = true;
+      await expect(consume()).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+      expect(calls).toBe(3);
+      unavailable = false;
+      qualificationStatus = 'UNAVAILABLE';
+      await expect(consume()).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+      qualificationStatus = 'INVALID';
+      await expect(consume()).rejects.toMatchObject({ code: 'RESOURCE_NOT_FOUND' });
+      qualificationStatus = 'RESOLVED';
+      calls = 0;
+      dropCandidate = true;
+      await expect(consume()).rejects.toMatchObject({ code: 'RESOURCE_NOT_FOUND' });
+      expect(calls).toBe(2);
+      dropCandidate = false;
+
+      onApproval = async () => {
+        onApproval = undefined;
+        driftScene = true;
+      };
+      await expect(consume()).rejects.toMatchObject({ code: 'RESOURCE_NOT_FOUND' });
+      driftScene = false;
+
+      onApproval = async () => {
+        onApproval = undefined;
+        await publishPolicy('NOT_APPLICABLE');
+      };
+      await expect(consume()).rejects.toMatchObject({ code: 'RESOURCE_NOT_FOUND' });
+
+      onApproval = async () => {
+        onApproval = undefined;
+        await fixture.setCaseStatus(caseId, 'SAFETY_HOLD');
+      };
+      await expect(consume()).rejects.toMatchObject({ code: 'SAFETY_HOLD_BLOCKED' });
+      await fixture.setCaseStatus(caseId, 'OPEN');
+
+      onApproval = async () => {
+        onApproval = undefined;
+        firstProofEnd = new Date(Date.now() + 75).toISOString();
+      };
+      onQualification = async () => {
+        onQualification = undefined;
+        await admin.query('SELECT pg_sleep(0.13)');
+      };
+      await expect(consume()).rejects.toMatchObject({ code: 'RESOURCE_NOT_FOUND' });
+      firstProofEnd = shortProofEnd;
+
+      onApproval = async () => {
+        onApproval = undefined;
+        await admin.query(
+          'UPDATE staff_assignments SET revoked_at=clock_timestamp(), revoked_by_account_id=$2 WHERE id=$1',
+          [second.assignment.id, second.reviewer.accountId],
+        );
+      };
+      await expect(consume()).rejects.toMatchObject({ code: 'RESOURCE_NOT_FOUND' });
+    } finally {
+      await pool.end();
+    }
   });
 
   it('collapses wrong Family Case and protected asset state into one non-enumerating denial', async () => {

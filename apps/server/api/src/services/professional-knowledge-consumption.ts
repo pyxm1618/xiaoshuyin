@@ -7,20 +7,29 @@
  * non-enumerating denial; infrastructure dependency failures remain distinct.
  */
 import type pg from 'pg';
+import { isDeepStrictEqual } from 'node:util';
 import {
+  assertComplianceObligationsSupported,
   createServerFeatureDescriptor,
-  evaluateComplianceAtTransactionTime,
+  evaluateCompliance,
+  loadComplianceEvaluationSnapshot,
   type ComplianceObligation,
 } from '@xiaoshuyin/compliance';
 import {
   evaluateProfessionalKnowledgeEligibility,
   getCaseById,
   getProfessionalKnowledgeVersion,
+  hashProfessionalKnowledgeApprovalBinding,
   isFamilyMember,
+  validateProfessionalApproval,
+  validateProfessionalKnowledgeVersionContract,
+  verifyProfessionalKnowledgeConsumption,
+  type ProfessionalApprovalProvider,
   type ProfessionalApprovalValidation,
   type ProfessionalKnowledgeAgeBand,
   type ProfessionalKnowledgeRiskLevel,
   type ProfessionalKnowledgeVersionSnapshot,
+  type ProfessionalQualificationProvider,
   type ScenePackageKnowledgeBindingResult,
 } from '@xiaoshuyin/domain';
 import {
@@ -33,6 +42,8 @@ import {
   requireFamilyAction,
 } from '../authz.js';
 import {
+  readProfessionalApprovalProvider,
+  readProfessionalQualificationProvider,
   resolveCurrentInterventionDefinition,
   type KnowledgeInterventionResolver,
 } from './professional-knowledge.js';
@@ -126,8 +137,8 @@ async function assertKnowledgeCompliance(
   tx: pg.PoolClient,
   actorPersonId: string,
   targetPersonId: string
-): Promise<void> {
-  const result = await evaluateComplianceAtTransactionTime(
+) {
+  const snapshot = await loadComplianceEvaluationSnapshot(
     drizzle(tx),
     tx,
     {
@@ -138,7 +149,13 @@ async function assertKnowledgeCompliance(
       supportedObligations: KNOWLEDGE_CONSUMPTION_OBLIGATIONS,
     }
   );
-  if (result.gate !== 'ALLOW') blocked('COMPLIANCE_BLOCKED');
+  const { evaluatedAt: _evaluatedAt, ...decision } = assertComplianceObligationsSupported(
+    evaluateCompliance(snapshot), KNOWLEDGE_CONSUMPTION_OBLIGATIONS,
+  );
+  if (decision.gate !== 'ALLOW') blocked('COMPLIANCE_BLOCKED');
+  return {
+    decision, actor: snapshot.actor, target: snapshot.person, notice: snapshot.currentNoticeHash,
+  };
 }
 
 function isExplicitFamilyMembershipDenial(error: unknown): boolean {
@@ -199,6 +216,262 @@ export function classifyFamilyMembershipDenial(
   return 'PROPAGATE';
 }
 
+type ConsumptionScope = {
+  pool: pg.Pool;
+  actor: { accountId: string; personId: string };
+  familyId: string;
+  caseId: string;
+  targetPersonId: string;
+};
+
+export async function assertProfessionalKnowledgeConsumptionInTransaction(
+  tx: pg.PoolClient,
+  input: Omit<ConsumptionScope, 'pool'>,
+) {
+  try {
+    await requireFamilyAction(tx, {
+      accountId: input.actor.accountId,
+      personId: input.actor.personId,
+      familyId: input.familyId,
+      caseId: input.caseId,
+      action: 'CASE_READ_PROFESSIONAL_KNOWLEDGE',
+      purpose: 'PROFESSIONAL_KNOWLEDGE_CONSUMPTION',
+      resource: {
+        type: 'CASE',
+        familyId: input.familyId,
+        caseId: input.caseId,
+      },
+    });
+  } catch (error) {
+    if (isKnownAuthorizationDenial(error)) protectedUnavailable();
+    throw error;
+  }
+
+  const caseRow = await getCaseById(tx, input.caseId);
+  if (!caseRow || caseRow.family_id !== input.familyId) protectedUnavailable();
+  if (caseRow.status !== 'OPEN' && caseRow.status !== 'SAFETY_HOLD') protectedUnavailable();
+
+  if (!await isFamilyMember(tx, input.familyId, input.targetPersonId)) {
+    protectedUnavailable();
+  }
+
+  const compliance = await assertKnowledgeCompliance(tx, input.actor.personId, input.targetPersonId);
+
+  if (caseRow.status === 'SAFETY_HOLD') blocked('SAFETY_HOLD_BLOCKED');
+  return { caseVersion: caseRow.version, casePhase: caseRow.phase, compliance };
+}
+
+async function readConsumptionEligibility(
+  tx: pg.PoolClient,
+  input: Omit<ConsumptionScope, 'pool'>,
+  version: ProfessionalKnowledgeVersionSnapshot,
+  dependencies: Omit<ProfessionalKnowledgeConsumptionDependencies, 'resolveApproval'>,
+) {
+  const facts = await dependencies.resolveEligibilityFacts(tx, {
+    familyId: input.familyId,
+    caseId: input.caseId,
+    actorPersonId: input.actor.personId,
+    targetPersonId: input.targetPersonId,
+    version,
+  });
+  const sceneBinding = dependencies.resolveSceneBinding(
+    version.scope.scenePackageVersion
+  );
+  const intervention = version.scope.interventionDefinitionRef
+    ? await (
+        dependencies.resolveIntervention ?? resolveCurrentInterventionDefinition
+      )(tx, version.scope.interventionDefinitionRef)
+    : { status: 'NOT_REQUIRED' as const };
+  return { ...facts, sceneBinding, intervention };
+}
+
+function assertKnowledgeEligibility(
+  version: ProfessionalKnowledgeVersionSnapshot,
+  approval: ProfessionalApprovalValidation,
+  observed: Awaited<ReturnType<typeof readConsumptionEligibility>>,
+  now?: Date,
+): void {
+  const eligibility = evaluateProfessionalKnowledgeEligibility({
+    version,
+    approval,
+    ...observed,
+    ...(now === undefined ? {} : { now }),
+  });
+  if (eligibility.status === 'UNAVAILABLE') {
+    dependencyUnavailable(eligibility.dependency);
+  }
+  if (eligibility.status !== 'ELIGIBLE') protectedUnavailable();
+}
+
+type VerifiedConsumptionDependencies = Omit<
+  ProfessionalKnowledgeConsumptionDependencies, 'resolveApproval'
+> & {
+  approvalProvider: ProfessionalApprovalProvider;
+  qualificationProvider: ProfessionalQualificationProvider;
+};
+
+type ConsumptionCandidate = {
+  version: ProfessionalKnowledgeVersionSnapshot;
+  eligibility: Awaited<ReturnType<typeof readConsumptionEligibility>>;
+};
+
+type LoadConsumptionCandidates = (tx: pg.PoolClient) => Promise<{
+  targetPersonId: string;
+  sceneCode: string;
+  scenePackageVersion: string;
+  versionIds: readonly string[];
+}>;
+
+async function readConsumptionCandidates(
+  tx: pg.PoolClient,
+  scope: Omit<ConsumptionScope, 'pool'>,
+  loadCandidates: LoadConsumptionCandidates,
+  dependencies: VerifiedConsumptionDependencies,
+) {
+  const gates = await assertProfessionalKnowledgeConsumptionInTransaction(tx, scope);
+  const { targetPersonId, sceneCode, scenePackageVersion, versionIds } = await loadCandidates(tx);
+  if (targetPersonId !== scope.targetPersonId || !sceneCode.trim() || !scenePackageVersion.trim() ||
+      new Set(versionIds).size !== versionIds.length) {
+    protectedUnavailable();
+  }
+
+  const candidates: ConsumptionCandidate[] = [];
+  for (const versionId of [...versionIds].sort()) {
+    const version = await getProfessionalKnowledgeVersion(tx, versionId);
+    if (!version || version.scope.sceneCode !== sceneCode ||
+        version.scope.scenePackageVersion !== scenePackageVersion ||
+        validateProfessionalKnowledgeVersionContract(version).length > 0) {
+      protectedUnavailable();
+    }
+    const eligibility = await readConsumptionEligibility(tx, scope, version, dependencies);
+    const { sceneBinding, intervention } = eligibility;
+    if (sceneBinding.status === 'UNAVAILABLE') dependencyUnavailable('SCENE_PACKAGE_BINDING');
+    if (intervention.status === 'UNAVAILABLE') dependencyUnavailable('INTERVENTION_DEFINITION');
+    if (sceneBinding.status !== 'RESOLVED' ||
+        sceneBinding.sceneCode !== version.scope.sceneCode ||
+        sceneBinding.scenePackageVersion !== version.scope.scenePackageVersion ||
+        !sceneBinding.refs.some((ref) => ref.knowledgeId === version.knowledgeId &&
+          ref.semanticVersion === version.semanticVersion && ref.contentHash === version.contentHash &&
+          ref.sourceSetHash === version.sourceSetHash)) {
+      protectedUnavailable();
+    }
+    candidates.push({ version, eligibility: structuredClone(eligibility) });
+  }
+  return { targetPersonId, sceneCode, scenePackageVersion, gates, candidates };
+}
+
+async function readConsumptionAuthority(
+  version: ProfessionalKnowledgeVersionSnapshot,
+  dependencies: VerifiedConsumptionDependencies,
+) {
+  const approval = structuredClone(await readProfessionalApprovalProvider(dependencies.approvalProvider, version, 'RESOLVE'));
+  if (approval.status === 'UNAVAILABLE') dependencyUnavailable(`APPROVAL:${approval.reason}`);
+  if (approval.status !== 'RESOLVED') protectedUnavailable();
+  const { proof } = approval;
+  if (proof.knowledgeId !== version.knowledgeId ||
+      proof.semanticVersion !== version.semanticVersion ||
+      proof.contentHash !== version.contentHash ||
+      proof.sourceSetHash !== version.sourceSetHash ||
+      proof.semanticBindingHash !== hashProfessionalKnowledgeApprovalBinding(version) ||
+      proof.approvalStatus !== 'APPROVED' || proof.publicationStatus !== 'EFFECTIVE') {
+    protectedUnavailable();
+  }
+  const qualification = await readProfessionalQualificationProvider(
+    dependencies.qualificationProvider, structuredClone(proof),
+  );
+  if (qualification.status === 'UNAVAILABLE') dependencyUnavailable('PROFESSIONAL_QUALIFICATION');
+  if (qualification.status !== 'RESOLVED') protectedUnavailable();
+  return { approval, qualification: structuredClone(qualification) };
+}
+
+/**
+ * Server-only owner seam for one admission or release decision. Discovery
+ * supplies the owner-bound target, Scene package and complete visible cohort
+ * from the checked local transaction. Both callbacks are local DB-only.
+ * Call again for each decision to get fresh external and local authority.
+ */
+export async function withVerifiedProfessionalKnowledgeConsumption<T>(
+  input: ConsumptionScope & {
+    loadCandidates: LoadConsumptionCandidates;
+    dependencies: VerifiedConsumptionDependencies;
+  },
+  decide: (
+    tx: pg.PoolClient,
+    admission: { versions: readonly ProfessionalKnowledgeVersionSnapshot[]; validUntil: Date | null },
+  ) => Promise<T>,
+): Promise<T> {
+  const { pool, familyId, caseId, targetPersonId, loadCandidates, dependencies } = input;
+  const actor = { ...input.actor };
+  const scope = { actor, familyId, caseId, targetPersonId };
+  const context = {
+    ...actor, familyId,
+    purpose: 'PROFESSIONAL_KNOWLEDGE_CONSUMPTION',
+    isolationLevel: 'REPEATABLE READ' as const,
+  };
+  const read = (tx: pg.PoolClient) => readConsumptionCandidates(tx, scope, loadCandidates, dependencies);
+
+  try {
+    const preflight = await withDrizzleRlsTransaction(pool, context, (_drizzle, tx) => read(tx));
+    const authorities: Awaited<ReturnType<typeof readConsumptionAuthority>>[] = [];
+    for (const { version } of preflight.candidates) {
+      authorities.push(await readConsumptionAuthority(version, dependencies));
+    }
+
+    return await withDrizzleRlsTransaction(pool, context, async (_drizzle, tx) => {
+      const current = await read(tx);
+      if (!isDeepStrictEqual(current, preflight)) protectedUnavailable();
+
+      const decisions = [];
+      for (const [index, { version }] of current.candidates.entries()) {
+        const authority = authorities[index]!;
+        const decision = await verifyProfessionalKnowledgeConsumption(tx, {
+          caseId, version, proof: authority.approval.proof, qualification: authority.qualification,
+        });
+        if (!decision.valid) protectedUnavailable();
+        decisions.push(decision);
+      }
+
+      const { rows: [clock] } = await tx.query<{ now: Date }>('SELECT clock_timestamp() AS now');
+      if (!clock || !Number.isFinite(clock.now.getTime())) {
+        throw new Error('Professional Knowledge consumption authority clock unavailable');
+      }
+      const complianceEnd = current.gates.compliance.decision.effectiveUntil;
+      let earliest = complianceEnd === null ? Infinity : Date.parse(complianceEnd);
+      for (const [index, { version, eligibility }] of current.candidates.entries()) {
+        const { approval, qualification } = authorities[index]!;
+        const { proof } = approval;
+        const validation = validateProfessionalApproval({
+          version,
+          provider: approval,
+          qualification,
+          staffAuthority: {
+            status: 'RESOLVED', assignmentRef: proof.staffAssignmentRef,
+            accountId: proof.reviewerAccountId, personId: proof.reviewerPersonId,
+            capability: 'PROFESSIONAL_REVIEW', scope: 'GLOBAL',
+          },
+          now: clock.now,
+        });
+        assertKnowledgeEligibility(version, validation, eligibility, clock.now);
+        const databaseEnd = decisions[index]!.validUntil;
+        earliest = Math.min(
+          earliest,
+          databaseEnd?.getTime() ?? Infinity,
+          proof.effectiveTo === null ? Infinity : Date.parse(proof.effectiveTo),
+          qualification.validTo === null ? Infinity : Date.parse(qualification.validTo),
+        );
+      }
+      if (Number.isNaN(earliest) || earliest <= clock.now.getTime()) protectedUnavailable();
+      return decide(tx, {
+        versions: current.candidates.map(({ version }) => version),
+        validUntil: earliest === Infinity ? null : new Date(earliest),
+      });
+    });
+  } catch (error) {
+    if (isExplicitFamilyMembershipDenial(error)) protectedUnavailable();
+    throw error;
+  }
+}
+
 export async function consumeProfessionalKnowledge(input: {
   pool: pg.Pool;
   actor: { accountId: string; personId: string };
@@ -224,37 +497,7 @@ export async function consumeProfessionalKnowledge(input: {
         isolationLevel: 'REPEATABLE READ',
       },
       async (_drizzleTx, tx) => {
-      try {
-        await requireFamilyAction(tx, {
-          accountId: input.actor.accountId,
-          personId: input.actor.personId,
-          familyId: input.familyId,
-          caseId: input.caseId,
-          action: 'CASE_READ_PROFESSIONAL_KNOWLEDGE',
-          purpose: 'PROFESSIONAL_KNOWLEDGE_CONSUMPTION',
-          resource: {
-            type: 'CASE',
-            familyId: input.familyId,
-            caseId: input.caseId,
-          },
-        });
-      } catch (error) {
-        if (isKnownAuthorizationDenial(error)) protectedUnavailable();
-        throw error;
-      }
-
-      const caseRow = await getCaseById(tx, input.caseId);
-      if (!caseRow || caseRow.family_id !== input.familyId) protectedUnavailable();
-      if (caseRow.status !== 'OPEN' && caseRow.status !== 'SAFETY_HOLD') protectedUnavailable();
-
-      if (!await isFamilyMember(tx, input.familyId, input.targetPersonId)) {
-        protectedUnavailable();
-      }
-
-      await assertKnowledgeCompliance(tx, input.actor.personId, input.targetPersonId);
-
-      if (caseRow.status === 'SAFETY_HOLD') blocked('SAFETY_HOLD_BLOCKED');
-
+      await assertProfessionalKnowledgeConsumptionInTransaction(tx, input);
       // RLS itself hides candidate/unpublished/non-current/invalid versions.
       const version = await getProfessionalKnowledgeVersion(tx, input.versionId);
       if (!version) protectedUnavailable();
@@ -265,33 +508,8 @@ export async function consumeProfessionalKnowledge(input: {
       }
       if (approval.status !== 'VALID') protectedUnavailable();
 
-      const facts = await dependencies.resolveEligibilityFacts(tx, {
-        familyId: input.familyId,
-        caseId: input.caseId,
-        actorPersonId: input.actor.personId,
-        targetPersonId: input.targetPersonId,
-        version,
-      });
-      const sceneBinding = dependencies.resolveSceneBinding(
-        version.scope.scenePackageVersion
-      );
-      const intervention = version.scope.interventionDefinitionRef
-        ? await (
-            dependencies.resolveIntervention ?? resolveCurrentInterventionDefinition
-          )(tx, version.scope.interventionDefinitionRef)
-        : { status: 'NOT_REQUIRED' as const };
-      const eligibility = evaluateProfessionalKnowledgeEligibility({
-        version,
-        approval,
-        sceneBinding,
-        ...facts,
-        intervention,
-      });
-      if (eligibility.status === 'UNAVAILABLE') {
-        dependencyUnavailable(eligibility.dependency);
-      }
-      if (eligibility.status !== 'ELIGIBLE') protectedUnavailable();
-
+      const observed = await readConsumptionEligibility(tx, input, version, dependencies);
+      assertKnowledgeEligibility(version, approval, observed);
       return {
         versionId: version.id,
         semanticVersion: version.semanticVersion,
