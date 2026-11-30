@@ -1,3 +1,5 @@
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { canonicalJson, hashPayload } from '../../packages/domain/src/idempotency.js';
@@ -56,5 +58,147 @@ describe('Caregiver trusted commit database boundary', () => {
   it('rejects missing proof without returning any credential details', async () => {
     await expect(client.query('SELECT app.commit_caregiver_draft($1,$2,$3)', [null, null, null]))
       .rejects.toMatchObject({ code: '42501', message: 'CAREGIVER_DRAFT_TRUSTED_COMMIT_REQUIRED' });
+  });
+
+  it('rejects expired, wrong-domain and cross-transaction credentials without creating draft records', async () => {
+    const adminUrl = process.env.TEST_ADMIN_DATABASE_URL!;
+    const admin = new pg.Client({ connectionString: adminUrl });
+    const keyId = 'caregiver-boundary-' + randomUUID();
+    const key = randomBytes(32);
+    const protocol = 'xiaoshuyin.phase4.caregiver-draft.commit.v1';
+
+    // Provision an independent credential only in this test database, using
+    // the same offline operation and secret isolation as the normal verifier.
+    execFileSync(process.execPath, ['db/operations/provision-caregiver-draft-commit-key.mjs', 'install'], {
+      env: {
+        ...process.env,
+        CAREGIVER_DRAFT_COMMIT_PROVISIONING_DATABASE_URL: adminUrl,
+        CAREGIVER_DRAFT_COMMIT_KEY_ID: keyId,
+        CAREGIVER_DRAFT_COMMIT_KEY: key.toString('hex'),
+      },
+      stdio: 'ignore',
+    });
+
+    await admin.connect();
+    try {
+      const { rows: [account] } = await admin.query(
+        "INSERT INTO accounts (wechat_openid) VALUES ('cg-credential-boundary-' || uuidv7()) RETURNING id,session_epoch",
+      );
+      const { rows: [person] } = await admin.query(
+        'INSERT INTO persons (account_id,created_by_account_id) VALUES ($1,$1) RETURNING id', [account.id],
+      );
+      const { rows: [family] } = await admin.query(
+        'INSERT INTO families (created_by_person_id) VALUES ($1) RETURNING id', [person.id],
+      );
+      await admin.query('INSERT INTO family_members (family_id,person_id) VALUES ($1,$2)', [family.id, person.id]);
+      await admin.query(
+        "INSERT INTO person_compliance_profiles (person_id,age_band,minor_mode,verified_source) VALUES ($1,'ADULT',false,'SELF_STATEMENT')",
+        [person.id],
+      );
+
+      // A legitimate caregiver has a primary Case but the local phase is
+      // deliberately earlier than PLANNING. A valid cryptographic control
+      // must reach that existing domain denial before any draft can be made.
+      const { rows: [kase] } = await admin.query(
+        `INSERT INTO cases (family_id,created_by_person_id,status,phase,is_primary,version)
+         VALUES ($1,$2,'OPEN','GOALS',true,1) RETURNING id,version`, [family.id, person.id],
+      );
+      const release = { id: randomUUID(), version: 1, contentHash: '1'.repeat(64) };
+      const goal = { id: randomUUID(), version: 1 };
+      const command = {
+        action: 'CASE_SELECT_INTERVENTION', code: 'fixture-caregiver-step',
+        body: { goal, release: { definitionId: release.id, definitionVersion: release.version, contentHash: release.contentHash } },
+      };
+      const scope = { familyId: family.id, caseId: kase.id, scenePackageVersion: 'v1' };
+      const request = { familyId: family.id, caseId: kase.id, expectedCaseVersion: kase.version, command };
+      const approvalProvenance = {
+        approvalProofRef: 'fixture:approval', artifactIdentity: 'fixture:artifact',
+        reviewerIdentityRef: 'fixture:reviewer', staffAssignmentRef: 'fixture:assignment',
+        staffAuthorityScopeRef: 'fixture:staff-scope', qualificationRef: 'fixture:qualification',
+        qualificationScopeRef: 'fixture:qualification-scope', sourceRefs: ['fixture:来源'],
+        approvalScope: 'fixture:approval-scope', reviewedAt: '2025-01-01T00:00:00Z',
+        effectiveFrom: '2025-01-01T00:00:00Z', effectiveTo: null,
+        publicationStatus: 'PUBLISHED', publishedAt: '2025-01-01T00:00:00Z',
+      };
+      const eligibilityResult = {
+        allowed: true, definitionId: release.id, definitionVersion: release.version,
+        definitionContentHash: release.contentHash, sceneId: 'DIGITAL_USE', scenePackageVersion: 'v1',
+        approvalProofRef: approvalProvenance.approvalProofRef, approvalArtifactIdentity: approvalProvenance.artifactIdentity,
+        approvalProvenance, approvalStatus: 'VALID', professionalAuthorityBlockers: [],
+        missingFormulationDependencies: [], missingEvidenceRequirements: [], ageScopeResult: 'MATCH',
+        applicableConditionResult: 'MATCH', exclusionHits: [], participationRequirements: [], consentResult: 'ALLOW',
+        complianceResult: 'ALLOW', combinationConflicts: [], safetyResult: 'ALLOW', reasonCodes: [], blockers: [],
+        evidenceRefs: [], caseRevision: kase.version, formulationVersion: 1, dependencyRevisionRefs: [],
+        definitionRef: { ...release, sceneId: 'DIGITAL_USE', interventionCode: command.code },
+      };
+      const verifier = 'SELECT app.commit_caregiver_draft($1,$2,$3)';
+      const invalid = { code: '42501', message: 'CAREGIVER_DRAFT_TRUSTED_COMMIT_INVALID' };
+
+      async function withinScope<T>(run: () => Promise<T>): Promise<T> {
+        await client.query('BEGIN');
+        try {
+          await client.query("SELECT app.set_identity_context($1,'FAMILY_MANAGEMENT')", [account.id]);
+          await client.query("SELECT app.set_family_context($1,$2,'FAMILY_MANAGEMENT')", [family.id, person.id]);
+          return await run();
+        } finally {
+          await client.query('ROLLBACK');
+        }
+      }
+
+      async function credential(
+        variant: 'current' | 'expired' | 'wrong-domain' = 'current',
+      ): Promise<[string, string, Buffer]> {
+        const { rows: [stamp] } = await client.query<{ transaction_id: string; now_at: Date; result_id: string }>(
+          'SELECT pg_current_xact_id()::text AS transaction_id, clock_timestamp() AS now_at, uuidv7() AS result_id',
+        );
+        const now = stamp!.now_at.getTime();
+        const payload = canonicalJson({
+          protocol, operation: command.action, transactionId: stamp!.transaction_id,
+          accountId: account.id, personId: person.id, sessionEpoch: account.session_epoch,
+          sessionExpiresAt: new Date(now + 60_000).toISOString(),
+          familyId: family.id, caseId: kase.id, purpose: 'FAMILY_MANAGEMENT',
+          requestCanonical: canonicalJson(request), requestHash: hashPayload(request),
+          idempotencyKeyHash: hashPayload('isolated-caregiver-boundary'),
+          issuedAt: new Date(now - (variant === 'expired' ? 2000 : 0)).toISOString(),
+          expiresAt: new Date(now + (variant === 'expired' ? -1000 : 20_000)).toISOString(),
+          releaseSetBasis: { scope, definitions: [release], eligibilityDigest: hashPayload(eligibilityResult) },
+          intent: {
+            ...scope, kind: 'SELECT_INTERVENTION', resultId: stamp!.result_id, caseVersion: kase.version,
+            goalId: goal.id, goalVersion: goal.version, formulationId: randomUUID(), formulationVersion: 1,
+            definitionId: release.id, definitionVersion: release.version, definitionHash: release.contentHash,
+            interventionCode: command.code, rationale: 'Isolated caregiver fixture', eligibilityResult, dependencyRefs: [],
+          },
+        });
+        const mac = createHmac('sha256', key)
+          .update(variant === 'wrong-domain' ? keyId + ':' + payload : protocol + ':' + keyId + ':' + payload)
+          .digest();
+        return [keyId, payload, mac];
+      }
+
+      await withinScope(async () => {
+        await expect(client.query(verifier, await credential('expired'))).rejects.toMatchObject(invalid);
+      });
+      await withinScope(async () => {
+        await expect(client.query(verifier, await credential('wrong-domain'))).rejects.toMatchObject(invalid);
+      });
+      const valid = await withinScope(async () => {
+        const proof = await credential();
+        await expect(client.query(verifier, proof))
+          .rejects.toMatchObject({ code: '23514', message: 'CAREGIVER_DRAFT_CASE_NOT_CURRENT' });
+        return proof;
+      });
+      await withinScope(async () => {
+        await expect(client.query(verifier, valid)).rejects.toMatchObject(invalid);
+      });
+      const { rows } = await admin.query(
+        `SELECT (SELECT count(*)::int FROM intervention_instances WHERE case_id=$1) AS selections,
+                (SELECT count(*)::int FROM plan_versions WHERE case_id=$1) AS plans,
+                (SELECT count(*)::int FROM plan_version_interventions WHERE case_id=$1) AS associations`,
+        [kase.id],
+      );
+      expect(rows).toEqual([{ selections: 0, plans: 0, associations: 0 }]);
+    } finally {
+      await admin.end();
+    }
   });
 });
