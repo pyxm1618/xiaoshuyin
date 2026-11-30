@@ -12,6 +12,12 @@ Review the proposed [OpenAPI contract](caregiver-action-plan.openapi.yaml) again
 - A successful completion persists the rationale and exact validated source references on its immutable Review version. The completion receipt and an authorized history read return the same `completionBasis` for that version. The history uses the stored rationale even after a newer review. Opening a Review returns a null basis. Recheck current read authority for the basis and its sources before returning either field. If the basis cannot be disclosed, return null without exposing it or altering the stored history.
 - A `USER_INITIATED_RETURN` schedule is an actual next review point. An active Plan requires a schedule. The queue and any requisite job effect use the same business transaction as activation. A schedule entry does not furnish authority for an outside-family channel or an outbound contact.
 
+### T005 command and read boundary
+
+- Propose explicit `CASE_SELECT_INTERVENTION` and `CASE_PROPOSE_PLAN` authorization actions in the existing Common Core owner. Each mutation requires current active Account and Person binding, current Family management authority, a primary open Case in PLANNING, and the applicable verified adult or guardian decision. Same-Family membership, a valid read, a prior receipt and an actor ID in a request cannot grant either mutation.
+- The version view projects the stored Plan task instructions, which have no execution Task ID or execution state. The tasks operation continues to return real Task records. Creation or reading of a draft does not materialize execution rows or imply a child signature, child cooperation or activation. The caregiver owns every step and the collaborator list is empty.
+- Keep the 045 app-role read perimeter. Runtime selection and proposal need a narrowly authorized writer and the existing transactional idempotency owner. A SQL writer must bind trusted current eligibility evidence to the exact Case, scope, Goal, Formulation, release and actor. An app-role JSON assertion of `allowed: true` is insufficient. Recheck current read rights to every returned source before projecting a Goal snapshot. The original Goal, Plan and source references remain intact when disclosure is unavailable.
+
 ## Error and recovery review
 
 | Class | Behavior to freeze |

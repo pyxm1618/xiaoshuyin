@@ -304,7 +304,7 @@ components:
         ownerPersonId: { $ref: '#/components/schemas/Id' }
         intervention: { $ref: '#/components/schemas/Selection' }
         goal: { $ref: '#/components/schemas/GoalView' }
-        tasks: { type: array, items: { $ref: '#/components/schemas/TaskView' } }
+        tasks: { type: array, items: { $ref: '#/components/schemas/PlanTaskSnapshot' } }
         followup: { anyOf: [{ $ref: '#/components/schemas/FollowupView' }, { type: 'null' }] }
         reviewConditions: { $ref: '#/components/schemas/TextList' }
         adjustConditions: { $ref: '#/components/schemas/TextList' }
@@ -318,6 +318,21 @@ components:
       properties:
         actorPersonId: { $ref: '#/components/schemas/Id' }
         confirmedAt: { $ref: '#/components/schemas/TimePoint' }
+    PlanTaskSnapshot:
+      description: The exact task instructions stored with a PlanVersion. Execution Task identity and state are available through the tasks operation after materialization.
+      type: object
+      additionalProperties: false
+      required: [ownerPersonId, action, triggerOrCadence, observationMethod, supportOrBarrierPlan, requiredCollaboratorPersonIds]
+      properties:
+        ownerPersonId: { $ref: '#/components/schemas/Id' }
+        action: { $ref: '#/components/schemas/Text' }
+        triggerOrCadence: { $ref: '#/components/schemas/Text' }
+        observationMethod: { $ref: '#/components/schemas/Text' }
+        supportOrBarrierPlan: { $ref: '#/components/schemas/Text' }
+        requiredCollaboratorPersonIds:
+          type: array
+          maxItems: 0
+          items: { $ref: '#/components/schemas/Id' }
     TaskView:
       type: object
       additionalProperties: false
