@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "changeId": "phase4-caregiver-uuid-idempotency",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "phase4-caregiver-action-plan",
+      "specPath": "specs/phase4-caregiver-action-plan",
+      "implementationPaths": ["packages/contracts/src/caregiver-action-plan-schemas.ts"]
+    }
+  ]
+}

@@ -60,17 +60,19 @@ const caregiverDraftTask = z.strictObject({
 const textList = z.array(z.string());
 const contentHash = z.string().regex(/^[a-f0-9]{64}$/);
 
-const exactRelease = z.strictObject({ definitionId: z.string().uuid(), definitionVersion: version, contentHash });
+const commandUuid = z.string().uuid().toLowerCase();
+const commandGoalRef = goalRef.extend({ id: commandUuid });
+const exactRelease = z.strictObject({ definitionId: commandUuid, definitionVersion: version, contentHash });
 
 export const CaregiverInterventionSelectionRequest = z.strictObject({
   release: exactRelease,
-  goal: goalRef,
+  goal: commandGoalRef,
 });
 
 export const CaregiverPlanProposalRequest = z.strictObject({
-  interventionInstanceId: z.string().uuid(),
-  goal: goalRef,
-  predecessorPlanVersionId: z.string().uuid().optional(),
+  interventionInstanceId: commandUuid,
+  goal: commandGoalRef,
+  predecessorPlanVersionId: commandUuid.optional(),
   caregiverExecution: z.strictObject({
     triggerOrCadence: z.string().min(1),
     burden: z.string().min(1),
