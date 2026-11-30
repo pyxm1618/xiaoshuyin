@@ -35,7 +35,7 @@ describe('RLS', () => {
     const noRlsTables = rows.filter((r: any) => !r.relrowsecurity);
 
     // Prior reviewed owners plus Slice 16 InterventionDefinition and Slice 17 Professional Knowledge tables.
-    expect(rlsTables.length).toBe(39);
+    expect(rlsTables.length).toBe(40);
     expect(rlsTables.some((row) => row.relname === 'digital_use_assessment_context')).toBe(true);
     expect(noRlsTables).toEqual([]);
 
@@ -55,6 +55,7 @@ describe('RLS', () => {
       ORDER BY relname
     `);
     const additionalOwners = new Set([
+      'knowledge_embeddings',
       'digital_use_assessment_context',
       'professional_knowledge_items',
       'professional_knowledge_versions',

@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 2,
+  "changeId": "024-dense-only-retrieval-foundation",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "024-dense-only-retrieval-foundation",
+      "specPath": "specs/024-dense-only-retrieval-foundation",
+      "implementationPaths": [
+        "apps/server/api/src/ai/dense-retrieval/projection.ts",
+        "db/migrations/042_knowledge_embeddings.sql",
+        "db/schema/index.ts",
+        "packages/domain/src/dense-retrieval-schema.ts"
+      ]
+    }
+  ]
+}

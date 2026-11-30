@@ -13,9 +13,14 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
     ['043_professional_knowledge_audit_and_self_review_boundary.sql', 'audit_professional_knowledge_formal_source'],
     ['050_professional_knowledge_audit_integrity.sql', 'audit_professional_knowledge_scope_integrity'],
   ] as const;
+  const projectionMigration = '042_knowledge_embeddings.sql';
+  const expectedProjectionPolicies = [
+    ['knowledge_embeddings_admin_insert', 'INSERT'],
+    ['knowledge_embeddings_current_read', 'SELECT'],
+  ] as const;
   const { rows: appliedMigrations } = await client.query<{ filename: string }>(
     `SELECT filename FROM schema_migrations WHERE filename = ANY($1::text[])`,
-    [expectedAuditPolicies.map(([filename]) => filename)]
+    [[...expectedAuditPolicies.map(([filename]) => filename), projectionMigration]]
   );
   const { rows: policies } = await client.query(
     `SELECT policyname, tablename, permissive, roles::text[] AS roles, cmd
@@ -23,7 +28,18 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
       WHERE schemaname = 'public'`
   );
 
-  expect(policies).toHaveLength(113 + appliedMigrations.length);
+  const projectionApplied = appliedMigrations.some(({ filename }) => filename === projectionMigration);
+  const auditMigrationsApplied = appliedMigrations.length - Number(projectionApplied);
+  expect(policies).toHaveLength(113 + auditMigrationsApplied + 2 * Number(projectionApplied));
+  for (const [policyname, cmd] of expectedProjectionPolicies) {
+    expect(policies.filter((policy) => policy.policyname === policyname)).toEqual(projectionApplied ? [{
+      policyname,
+      tablename: 'knowledge_embeddings',
+      permissive: 'PERMISSIVE',
+      roles: ['xiaoshuyin_app'],
+      cmd,
+    }] : []);
+  }
   for (const [filename, policyname] of expectedAuditPolicies) {
     const applied = appliedMigrations.some((migration) => migration.filename === filename);
     expect(policies.filter((policy) => policy.policyname === policyname)).toEqual(applied ? [{

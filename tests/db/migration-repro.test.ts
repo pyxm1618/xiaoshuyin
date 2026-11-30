@@ -80,6 +80,7 @@ const EXPECTED_TABLE_NAMES = [
   'goals',
   'idempotency_keys',
   'intervention_definitions',
+  'knowledge_embeddings',
   'identity_binding_audit_events',
   'observations',
   'person_compliance_profiles',
@@ -125,7 +126,7 @@ describe('Migration Reproducibility (T011 RED)', () => {
     expect(enumNames.length).toBe(EXPECTED_ENUMS);
   });
 
-  it('should have all 39 tables', async () => {
+  it('should have all 40 tables', async () => {
     const { rows } = await client.query(`
       SELECT tablename FROM pg_tables
       WHERE schemaname = 'public'
@@ -146,6 +147,7 @@ describe('Migration Reproducibility (T011 RED)', () => {
       ORDER BY tablename
     `);
     const additionalOwners = new Set([
+      'knowledge_embeddings',
       'digital_use_assessment_context',
       'professional_knowledge_items',
       'professional_knowledge_versions',
