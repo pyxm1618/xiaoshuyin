@@ -1419,6 +1419,19 @@
       }
     },
     {
+      "id": "common-core-goal-confirmation-review-state-migration-049",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/049_goal_confirmation_review_state.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "common-core-goal-confirmgoal-runtime"
+        ]
+      }
+    },
+    {
       "id": "digital-use-phone-contract-child-participation-deferred-binding-038",
       "match": {
         "kind": "EXACT",
