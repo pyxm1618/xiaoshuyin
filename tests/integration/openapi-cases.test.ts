@@ -61,7 +61,7 @@ function literalCodes(schema: any): string[] {
 }
 
 describe('Generated OpenAPI — Case operations (T078)', () => {
-  it('contains the real Case paths and exactly twenty-eight Case business operations including Intervention options', () => {
+  it('contains the real Case paths and exactly 30 Case business operations including the two caregiver draft commands', () => {
     const casePaths = Object.keys(spec.paths).filter(
       (p) => p === CASE_PATH_PREFIX || p.startsWith(`${CASE_PATH_PREFIX}/`)
     );
@@ -71,6 +71,8 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       '/api/v1/cases/{id}/messages',
       '/api/v1/cases/{id}/goals',
       '/api/v1/cases/{id}/interventions',
+      '/api/v1/cases/{id}/interventions/{code}/select',
+      '/api/v1/cases/{id}/plans/propose',
       '/api/v1/cases/{id}/assessments',
       '/api/v1/cases/{id}/scene',
       '/api/v1/cases/{id}/scene/nodes/{nodeCode}',
@@ -115,6 +117,8 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'POST /api/v1/cases',
       'POST /api/v1/cases/{id}/goals',
       'GET /api/v1/cases/{id}/interventions',
+      'POST /api/v1/cases/{id}/interventions/{code}/select',
+      'POST /api/v1/cases/{id}/plans/propose',
       'POST /api/v1/cases/{id}/messages',
       'POST /api/v1/cases/{id}/assessments',
       'GET /api/v1/cases/{id}/scene',
@@ -139,7 +143,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/rate',
       'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/select',
     ].sort());
-    expect(operations).toHaveLength(28);
+    expect(operations).toHaveLength(30);
   });
 
   it('每个 operation 声明 frozen operationId 与 bearerAuth', () => {
@@ -150,6 +154,8 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'post /api/v1/cases/{id}/messages': { op: 'createCaseMessage' },
       'post /api/v1/cases/{id}/goals': { op: 'mutateGoal' },
       'get /api/v1/cases/{id}/interventions': { op: 'listCaregiverInterventionOptions' },
+      'post /api/v1/cases/{id}/interventions/{code}/select': { op: 'selectCaregiverIntervention' },
+      'post /api/v1/cases/{id}/plans/propose': { op: 'proposeCaregiverActionPlan' },
       'post /api/v1/cases/{id}/assessments': { op: 'startDigitalUseAssessment', tag: 'digital-use-assessment' },
       'get /api/v1/cases/{id}/scene': { op: 'getDigitalUseScene', tag: 'digital-use-assessment' },
       'get /api/v1/cases/{id}/scene/nodes/{nodeCode}': { op: 'getDigitalUseSceneNode', tag: 'digital-use-assessment' },

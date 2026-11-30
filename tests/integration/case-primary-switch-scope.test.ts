@@ -48,7 +48,11 @@ const SLICE8_ADDED_OPERATION_IDS = [
 
 /** Common Core Goal runtime adds one reviewed Case business operation. */
 const GOAL_RUNTIME_ADDED_OPERATION_IDS = ['mutateGoal'] as const;
-const PHASE4_ENTRY_OPERATION_IDS = ['listCaregiverInterventionOptions'] as const;
+const PHASE4_ENTRY_OPERATION_IDS = [
+  'listCaregiverInterventionOptions',
+  'selectCaregiverIntervention',
+  'proposeCaregiverActionPlan',
+] as const;
 
 /** The four reviewed Slice 12 Case business operations. */
 const SLICE12_ADDED_OPERATION_IDS = [
@@ -85,6 +89,8 @@ const KNOWN_CASE_PATHS = [
   '/api/v1/cases/{id}/messages',
   '/api/v1/cases/{id}/goals',
   '/api/v1/cases/{id}/interventions',
+  '/api/v1/cases/{id}/interventions/{code}/select',
+  '/api/v1/cases/{id}/plans/propose',
   '/api/v1/cases/{id}/participation-invites',
   '/api/v1/cases/{id}/switch-primary',
   '/api/v1/cases/{id}/problem-formulations/current',
@@ -147,7 +153,7 @@ describe('case primary switch scope (T730)', () => {
     await admin.end();
   });
 
-  it('keeps the exact 28 approved Case business operations', () => {
+  it('keeps the exact 30 approved Case business operations', () => {
     // Path layer: every real Case path is present, and nothing unexpected was added.
     const paths = casePathKeys();
     expect(paths.sort()).toEqual([...KNOWN_CASE_PATHS].sort());
@@ -164,6 +170,8 @@ describe('case primary switch scope (T730)', () => {
         'POST /api/v1/cases',
         'POST /api/v1/cases/{id}/goals',
         'GET /api/v1/cases/{id}/interventions',
+        'POST /api/v1/cases/{id}/interventions/{code}/select',
+        'POST /api/v1/cases/{id}/plans/propose',
         'POST /api/v1/cases/{id}/messages',
         'POST /api/v1/cases/{id}/participation-invites',
         'POST /api/v1/cases/{id}/switch-primary',
@@ -211,7 +219,7 @@ describe('case primary switch scope (T730)', () => {
     }
     expect(BASE_CASE_OPERATION_IDS).toHaveLength(4);
 
-    // Final = 28, exact equality (contains/>= would hide an extra operation).
+    // Final = 30, exact equality (contains/>= would hide an extra operation).
     expect(businessOperationIds).toEqual(
       [
         ...BASE_CASE_OPERATION_IDS,
@@ -223,7 +231,7 @@ describe('case primary switch scope (T730)', () => {
         ...PHASE4_ENTRY_OPERATION_IDS,
       ].sort()
     );
-    expect(businessOperationIds).toHaveLength(28);
+    expect(businessOperationIds).toHaveLength(30);
 
     // Slice 7 delta = exactly 1.
     const slice7Delta = businessOperationIds.filter(
