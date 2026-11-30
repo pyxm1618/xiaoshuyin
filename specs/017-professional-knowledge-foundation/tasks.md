@@ -39,6 +39,16 @@ Verify latest main is an ancestor of the exact PR head, behind=0, shared files r
 
 Direct runtime INSERT cannot create PUBLISHED/CURRENT/VALID, cannot preload Candidate as CURRENT/VALID, cannot start at non-initial revision, and the normal Candidate path remains usable.
 
+### Post-#194 trusted commit verification
+
+T1703, T1705 and T1706 (V1-D27–D29) verify the runtime ACL, missing and
+invalid trusted submission, exact command binding, key provisioning and
+rotation, normal review/release/consumption, transactional idempotency,
+concurrency, and fresh/upgrade/replay on PostgreSQL 18. Include qualification and
+approval expiry between validation and issuance and between issuance and the
+physical write. Confirm failed writes roll back and release records only the
+existing deduplicated business denial receipt.
+
 ## T1703 — Reviewer / Approval / Release Authority
 
 **Frozen Spec Authority:** exact external approval + Staff Authority + qualification separation.
@@ -78,3 +88,36 @@ Same-key replay is stable, mismatched replay conflicts, concurrent authority/lif
 ### Verification
 
 Prove complete-filename migration identity/order/checksum, clean + upgrade equivalence, exactly one current change-binding, registered implementation ownership, exact-head CI PASS, current-main composition PASS, no Phase 2 regression, and Head Drift NO.
+
+### Post-#194 audit integrity verification
+
+T1705 and T1706 require the runtime restrictive audit policy to preserve the
+family write path and the existing Professional Knowledge ordinary-event and
+denial-receipt contracts. Verify using the Slice 17 bounded remediation,
+release, and evidence audit integration suites, public RLS inventory, and
+migration fresh, upgrade and replay checks.
+
+### T1703 / T1704 / T1706 bounded consumer authority verification
+
+[REQ:V1-C34] [VERIFY:TEST tests/professional-knowledge-consumption.integration.test.ts]
+
+- RED/GREEN on isolated PostgreSQL 18 as ordinary runtime. Use the original
+  family context throughout. Publish a synthetic control via the existing
+  trusted path and verify exact current approval, Staff and qualification in
+  one REPEATABLE READ snapshot. Reject wrong Case/Manager/target/purpose,
+  version/revision, proof/semantic binding and each mismatched Reviewer
+  identifier, and verify no arbitrary Staff listing or write/ADMIN capability.
+- Interleave committed revoke and account disable with a paused attempt.
+  A fresh transaction must reject both. Cover invalid and expired assignments
+  and approval, qualification, and version expiry while an owner call waits.
+  Cover response-to-snapshot drift and the whole-cohort expiry fence.
+  Verify Approval/Qualification INVALID vs transport UNAVAILABLE. Assert
+  unchanged session identity and no reuse of a previous authority result.
+- Verify A / D1, admin review/publication, audit isolation, identity binding,
+  self-review, consumption windows, exact replay and idempotency with the
+  existing targeted suites. Verify fresh/upgrade/replay and checksum ledger,
+  changed policy inventory and DB evidence, canonical verification,
+  typecheck/static guards, exact-head CI, current-main composition CI and
+  Spec Governance. Record the independent exact-head audit and stable links.
+  No T2403 or release claim until the upstream change lands and post-merge
+  verification passes.
