@@ -24,7 +24,6 @@ import {
   recordStatement,
   type ApprovedPolicyIdentity,
 } from '@xiaoshuyin/domain';
-import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
 import { enterSafetyHold } from '../../apps/server/api/src/safety/enter-safety-hold.js';
 
 import {
@@ -1888,7 +1887,25 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     const owner = await vi.importActual<
       typeof import('../../apps/server/api/src/services/intervention-eligibility.js')
     >('../../apps/server/api/src/services/intervention-eligibility.js');
-    const authority = professionalProvider(professionalProof(exactDefinition));
+    const proof = professionalProof(exactDefinition);
+    const authority = {
+      ...professionalProvider(proof),
+      async verifyCaregiverReleaseSet(
+        scope: Parameters<ReleaseSetVerifier>[0],
+        decisions: Parameters<ReleaseSetVerifier>[1],
+      ) {
+        const [decision] = decisions;
+        return scope.familyId === f.familyId && scope.caseId === f.caseId &&
+          scope.scenePackageVersion === 'v1' && decisions.length === 1 &&
+          decision?.definitionId === exactDefinition.definitionId &&
+          decision.definitionVersion === exactDefinition.definitionVersion &&
+          decision.definitionContentHash === exactDefinition.contentHash &&
+          decision.approvalProofRef === proof.approvalProofRef &&
+          decision.approvalArtifactIdentity === proof.artifactIdentity;
+      },
+    };
+    catalogFixture.verifyReleaseSet = (scope, decisions) =>
+      owner.verifyCaregiverCatalogReleaseSet(scope, decisions, authority);
     catalogFixture.releases.push({ ...exactDefinition, scenePackageVersion: 'v1' });
     const withFixtureAuthority = (evaluate: EligibilityPreview): EligibilityPreview => (tx, input, adapters) =>
       evaluate(tx, input, { ...adapters, async evaluateCompliance() { return 'PASS'; } }, authority, {
@@ -1926,6 +1943,19 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       expect(ambiguous.statusCode, ambiguous.body).toBe(409);
       expect(ambiguous.json()).toMatchObject({ code: 'ELIGIBILITY_UNVERIFIED' });
       catalogFixture.releases.pop();
+      vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY_ID', '');
+      vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY', '');
+      try {
+        const missingCredential = await selectIntervention();
+        expect(missingCredential.statusCode, missingCredential.body).toBe(500);
+        expect(missingCredential.json()).toEqual({ code: 'INTERNAL_ERROR', message: 'An internal error occurred' });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+      const writesWithoutCredential = await admin.query(
+        'SELECT 1 FROM intervention_instances WHERE case_id=$1', [f.caseId],
+      );
+      expect(writesWithoutCredential.rowCount).toBe(0);
       const select = await selectIntervention();
       expect(select.statusCode, select.body).toBe(201);
       const uppercaseSelectionReplay = await selectIntervention(true);
@@ -2099,6 +2129,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     } finally {
       catalogFixture.evaluate = undefined;
       catalogFixture.evaluateCommand = undefined;
+      catalogFixture.verifyReleaseSet = undefined;
       catalogFixture.releases.length = 0;
     }
   });
