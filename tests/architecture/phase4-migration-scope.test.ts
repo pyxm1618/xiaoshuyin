@@ -90,3 +90,22 @@ describe('Phase 4 PlanVersion intervention association scope', () => {
     expect(result.output).toContain('R6-scope-guard');
   });
 });
+
+describe('Phase 4 caregiver Checkin storage scope', () => {
+  const checkinMigration = 'db/migrations/054_phase4_caregiver_checkin.sql';
+
+  it('admits only the approved Checkin declaration in migration 054', () => {
+    const result = probe(checkinMigration, 'CREATE TABLE checkins (id uuid);');
+    expect(result.code, result.output).toBe(0);
+  });
+
+  it.each([
+    [checkinMigration, 'CREATE TABLE reviews (id uuid);'],
+    [checkinMigration, 'CREATE TABLE internal.checkins (id uuid);'],
+    ['db/migrations/054_phase4_caregiver_checkin_copy.sql', 'CREATE TABLE checkins (id uuid);'],
+  ])('rejects an unapproved declaration in %s', (path, declaration) => {
+    const result = probe(path, declaration);
+    expect(result.code, result.output).toBe(1);
+    expect(result.output).toContain('R6-scope-guard');
+  });
+});
