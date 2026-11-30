@@ -380,7 +380,7 @@ interface ProfessionalCommitAuthorization {
   assignmentId: string;
   idempotencyKeyHash: string;
   requestHash: string;
-  authorityTime: Date;
+  authorityClockOffsetMs: number;
   qualificationValidFrom: string;
   qualificationValidTo: string | null;
   sign: (payload: string) => { keyId: string; mac: Buffer };

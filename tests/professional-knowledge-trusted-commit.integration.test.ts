@@ -65,7 +65,7 @@ it('binds an authenticated submission to its actor, time, and physical transacti
       assignmentId: actor.assignmentId,
       idempotencyKeyHash: 'a'.repeat(64),
       requestHash: 'b'.repeat(64),
-      authorityTime: transaction.issued_at,
+      authorityClockOffsetMs: 0,
       qualificationValidFrom: '2025-01-01T00:00:00Z',
       qualificationValidTo: null,
       target: { versionId: targetId, revision: 1 },
@@ -91,6 +91,7 @@ it('binds an authenticated submission to its actor, time, and physical transacti
       signTestSubmission({
         ...payload,
         qualificationValidTo: transaction.issued_at,
+        target: version,
       }),
       [earlierSubmission[0], JSON.stringify({ ...payload, requestHash: 'c'.repeat(64) }), earlierSubmission[2]],
     ]) {
@@ -110,6 +111,48 @@ it('binds an authenticated submission to its actor, time, and physical transacti
   );
   expect(rows).toEqual([{ events: 0 }]);
 });
+
+it.each(['before issuance', 'after issuance'] as const)(
+  'rejects a qualification that expires %s before a review commits',
+  async (phase) => {
+    const reviewer = await createProfessionalCommitTestActor();
+    const version = await createProfessionalCommitTestVersion();
+    await expect(withProfessionalKnowledgeAdminTransaction(runtime, reviewer, async (tx) => {
+      const { rows: [clock] } = await tx.query<{ id: string; issued_at: Date }>(
+        'SELECT pg_current_xact_id()::text AS id, clock_timestamp() AS issued_at'
+      );
+      const issuedAt = clock!.issued_at;
+      const expiry = phase === 'before issuance' ? issuedAt : new Date(issuedAt.getTime() + 40);
+      const command = {
+        protocol: 'xiaoshuyin.professional-knowledge.commit.v1',
+        operation: 'PROFESSIONAL_KNOWLEDGE_REVIEW_RECORD',
+        transactionId: clock!.id, issuedAt, ...reviewer,
+        idempotencyKeyHash: 'a'.repeat(64), requestHash: 'b'.repeat(64),
+        authorityTime: new Date(issuedAt.getTime() - 1_000),
+        authorityClockOffsetMs: 0,
+        qualificationValidFrom: '2025-01-01T00:00:00Z',
+        qualificationValidTo: expiry,
+        target: version,
+        evidence: {
+          reviewerIdentity: 'test-reviewer', qualificationRef: 'test-qualification',
+          reviewOutcome: 'REVIEWED', reviewedAt: new Date(issuedAt.getTime() - 1_000),
+          nextReviewState: 'CURRENT', nextValidityState: 'VALID',
+        },
+      };
+      if (phase === 'after issuance') await tx.query('SELECT pg_sleep_until($1)', [expiry]);
+      await tx.query(commitSql, signTestSubmission(command));
+    })).rejects.toMatchObject({
+      code: '42501', message: 'PROFESSIONAL_KNOWLEDGE_COMMIT_QUALIFICATION_INVALID',
+    });
+    const { rows } = await admin.query(
+      `SELECT revision, review_state,
+         (SELECT count(*)::integer FROM business_audit_events WHERE resource_id = $1) AS audit_events,
+         (SELECT count(*)::integer FROM professional_knowledge_review_evidence WHERE knowledge_version_id = $1) AS evidence
+       FROM professional_knowledge_versions WHERE id = $1`, [version.versionId]
+    );
+    expect(rows).toEqual([{ revision: 1, review_state: 'PENDING', audit_events: 0, evidence: 0 }]);
+  }
+);
 
 it('preserves the candidate and audit ledger when the application secret is missing', async () => {
   const actor = await createProfessionalCommitTestActor();

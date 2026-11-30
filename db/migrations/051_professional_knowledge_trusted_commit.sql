@@ -32,6 +32,10 @@ DECLARE
   target jsonb;
   evidence jsonb;
   effective_time timestamptz;
+  authority_clock_offset interval;
+  qualification_expires_at timestamptz;
+  approval_expires_at timestamptz;
+  committed_revision integer;
   issued_at timestamptz;
   db_now timestamptz;
   target_version public.professional_knowledge_versions%ROWTYPE;
@@ -76,7 +80,7 @@ BEGIN
   evidence := command -> 'evidence';
   issued_at := (command ->> 'issuedAt')::timestamptz;
   db_now := clock_timestamp();
-  effective_time := (command ->> 'authorityTime')::timestamptz + (db_now - issued_at);
+  authority_clock_offset := (command ->> 'authorityClockOffsetMs')::bigint * interval '1 millisecond';
 
   IF command ->> 'protocol' IS DISTINCT FROM 'xiaoshuyin.professional-knowledge.commit.v1'
      OR (command ->> 'operation' IN (
@@ -89,8 +93,7 @@ BEGIN
      OR (command ->> 'requestHash' ~ '^[a-f0-9]{64}$') IS NOT TRUE
      OR (command ->> 'idempotencyKeyHash' ~ '^[a-f0-9]{64}$') IS NOT TRUE
      OR (issued_at <= db_now AND db_now < issued_at + interval '30 seconds') IS NOT TRUE
-     OR ((command ->> 'qualificationValidFrom')::timestamptz <= effective_time) IS NOT TRUE
-     OR (command ->> 'qualificationValidTo')::timestamptz <= effective_time THEN
+     OR authority_clock_offset IS NULL THEN
     RAISE EXCEPTION 'PROFESSIONAL_KNOWLEDGE_TRUSTED_COMMIT_INVALID' USING ERRCODE = '42501';
   END IF;
 
@@ -113,12 +116,25 @@ BEGIN
     RAISE EXCEPTION 'PROFESSIONAL_KNOWLEDGE_TRUSTED_COMMIT_INVALID' USING ERRCODE = '42501';
   END IF;
 
+  -- Read the wall clock after acquiring the version lock. Any verification
+  -- delay since the independent authority check counts against its window.
+  db_now := clock_timestamp();
+  IF db_now >= issued_at + interval '30 seconds' THEN
+    RAISE EXCEPTION 'PROFESSIONAL_KNOWLEDGE_TRUSTED_COMMIT_INVALID' USING ERRCODE = '42501';
+  END IF;
+  effective_time := db_now + authority_clock_offset;
+  qualification_expires_at := (command ->> 'qualificationValidTo')::timestamptz;
+  IF ((command ->> 'qualificationValidFrom')::timestamptz <= effective_time) IS NOT TRUE
+     OR qualification_expires_at <= effective_time THEN
+    RAISE EXCEPTION 'PROFESSIONAL_KNOWLEDGE_COMMIT_QUALIFICATION_INVALID' USING ERRCODE = '42501';
+  END IF;
+
   CASE command ->> 'operation'
     WHEN 'PROFESSIONAL_KNOWLEDGE_REVIEW_RECORD' THEN
       IF ((evidence ->> 'reviewedAt')::timestamptz <= effective_time) IS NOT TRUE THEN
         RAISE EXCEPTION 'PROFESSIONAL_KNOWLEDGE_TRUSTED_COMMIT_INVALID' USING ERRCODE = '42501';
       END IF;
-      RETURN app.commit_professional_knowledge_review(
+      committed_revision := app.commit_professional_knowledge_review(
         target_version.id, target_version.revision,
         evidence ->> 'reviewerIdentity', evidence ->> 'qualificationRef',
         evidence ->> 'reviewOutcome', evidence ->> 'reviewReasonCode',
@@ -128,20 +144,38 @@ BEGIN
     WHEN 'PROFESSIONAL_KNOWLEDGE_RELEASE' THEN
       IF evidence ->> 'semanticBindingHash' IS DISTINCT FROM target ->> 'semanticBindingHash'
          OR evidence -> 'professionalContentPackageRef' IS DISTINCT FROM
-              coalesce(target_version.scope_metadata -> 'professionalContentPackageRef', 'null'::jsonb)
-         OR ((evidence ->> 'reviewedAt')::timestamptz <= effective_time) IS NOT TRUE
-         OR ((evidence ->> 'effectiveFrom')::timestamptz <= effective_time) IS NOT TRUE
-         OR (evidence ->> 'effectiveTo')::timestamptz <= effective_time
-         OR (evidence ->> 'effectiveTo')::timestamptz <= (command ->> 'publicationEffectiveFrom')::timestamptz THEN
+              coalesce(target_version.scope_metadata -> 'professionalContentPackageRef', 'null'::jsonb) THEN
         RAISE EXCEPTION 'PROFESSIONAL_KNOWLEDGE_TRUSTED_COMMIT_INVALID' USING ERRCODE = '42501';
       END IF;
-      RETURN app.commit_professional_knowledge_release(
+      approval_expires_at := (evidence ->> 'effectiveTo')::timestamptz;
+      IF ((evidence ->> 'reviewedAt')::timestamptz <= effective_time) IS NOT TRUE
+         OR ((evidence ->> 'effectiveFrom')::timestamptz <= effective_time) IS NOT TRUE
+         OR approval_expires_at <= effective_time
+         OR approval_expires_at <= (command ->> 'publicationEffectiveFrom')::timestamptz THEN
+        RAISE EXCEPTION 'PROFESSIONAL_KNOWLEDGE_COMMIT_APPROVAL_INVALID' USING ERRCODE = '42501';
+      END IF;
+      committed_revision := app.commit_professional_knowledge_release(
         target_version.id, target_version.revision,
         (command ->> 'publicationEffectiveFrom')::timestamptz, evidence
       );
     ELSE
       RAISE EXCEPTION 'PROFESSIONAL_KNOWLEDGE_TRUSTED_COMMIT_INVALID' USING ERRCODE = '42501';
   END CASE;
+
+  -- The existing writer may wait on database constraints. An expired
+  -- decision here rolls back its evidence, state change and success audit.
+  db_now := clock_timestamp();
+  effective_time := db_now + authority_clock_offset;
+  IF qualification_expires_at <= effective_time THEN
+    RAISE EXCEPTION 'PROFESSIONAL_KNOWLEDGE_COMMIT_QUALIFICATION_INVALID' USING ERRCODE = '42501';
+  END IF;
+  IF approval_expires_at <= effective_time THEN
+    RAISE EXCEPTION 'PROFESSIONAL_KNOWLEDGE_COMMIT_APPROVAL_INVALID' USING ERRCODE = '42501';
+  END IF;
+  IF db_now >= issued_at + interval '30 seconds' THEN
+    RAISE EXCEPTION 'PROFESSIONAL_KNOWLEDGE_TRUSTED_COMMIT_INVALID' USING ERRCODE = '42501';
+  END IF;
+  RETURN committed_revision;
 END
 $function$;
 

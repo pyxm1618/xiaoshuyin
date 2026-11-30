@@ -1496,6 +1496,108 @@ describe('Slice 17 Audit 2 targeted remediation — real service semantics', () 
     }
   });
 
+  it.each([
+    { phase: 'before issuance', authority: 'qualification', reason: 'PROFESSIONAL_QUALIFICATION_INVALID' },
+    { phase: 'after issuance', authority: 'approval', reason: 'APPROVAL_INVALID' },
+    { phase: 'during the write', authority: 'approval', reason: 'APPROVAL_INVALID' },
+  ] as const)('records one durable denial when $authority expires $phase', async ({ phase, authority: expired, reason }) => {
+    const reviewer = await seedActor('commit-expiry-reviewer');
+    const actor = await seedActor('commit-expiry-actor');
+    const knowledge = await seedKnowledge(actor);
+    const proof = approvalProof(knowledge, reviewer, `expiry-${crypto.randomUUID()}`);
+    const now = new Date('2026-11-17T07:00:00Z');
+    const windowMs = 200;
+    const validTo = new Date(now.getTime() + windowMs).toISOString();
+    const qualification = qualificationProvider();
+    const pool = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
+
+    pool.on('connect', (client) => {
+      const execute = client.query.bind(client) as (
+        text: string, values?: unknown[]
+      ) => Promise<pg.QueryResult>;
+      let authorityCutoff: Date;
+      client.query = (async (text: string, values?: unknown[]) => {
+        if (text === 'SELECT clock_timestamp() AS authority_at') {
+          const result = await execute(text, values);
+          authorityCutoff = new Date(result.rows[0].authority_at.getTime() + windowMs);
+          return result;
+        }
+        if (text.includes('clock_timestamp()::text AS issued_at')) {
+          if (phase === 'before issuance') await execute('SELECT pg_sleep_until($1)', [authorityCutoff]);
+          const result = await execute(text, values);
+          if (phase !== 'before issuance') {
+            expect(new Date(result.rows[0].issued_at).getTime()).toBeLessThan(authorityCutoff.getTime());
+          }
+          return result;
+        }
+        if (text.includes('SELECT app.commit_professional_knowledge(')) {
+          if (phase === 'after issuance') await execute('SELECT pg_sleep_until($1)', [authorityCutoff]);
+          if (phase === 'during the write') {
+            const blocker = await admin.connect();
+            try {
+              await blocker.query('BEGIN');
+              await blocker.query('LOCK TABLE business_audit_events IN SHARE MODE');
+              const unlock = blocker.query('SELECT pg_sleep_until($1)', [authorityCutoff])
+                .then(() => blocker.query('ROLLBACK'));
+              const [commit] = await Promise.allSettled([execute(text, values), unlock]);
+              if (commit.status === 'rejected') throw commit.reason;
+              return commit.value;
+            } finally {
+              await blocker.query('ROLLBACK');
+              blocker.release();
+            }
+          }
+        }
+        return execute(text, values);
+      }) as typeof client.query;
+    });
+
+    const request = {
+      ...actor, pool, idempotencyKey: crypto.randomUUID(),
+      versionId: knowledge.versionId, expectedRevision: 1, approvalProofId: proof.proofId,
+      approvalProvider: approvalProvider(expired === 'approval' ? { ...proof, effectiveTo: validTo } : proof),
+      qualificationProvider: {
+        async resolve(input: Parameters<typeof qualification.resolve>[0]) {
+          const result = await qualification.resolve(input);
+          return expired === 'qualification' ? { ...result, validTo } : result;
+        },
+      },
+      sceneBindingResolver: sceneBinding(knowledge), now,
+    };
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await expect(releaseKnowledgeVersion(request)).rejects.toMatchObject({
+          code: '42501',
+          message: expired === 'qualification'
+            ? 'PROFESSIONAL_KNOWLEDGE_COMMIT_QUALIFICATION_INVALID'
+            : 'PROFESSIONAL_KNOWLEDGE_COMMIT_APPROVAL_INVALID',
+        });
+      }
+    } finally {
+      await pool.end();
+    }
+
+    const { rows } = await admin.query(
+      'SELECT event_type, metadata FROM business_audit_events WHERE resource_id = $1',
+      [knowledge.versionId]
+    );
+    expect(rows).toEqual([{
+      event_type: 'PROFESSIONAL_KNOWLEDGE_AUTHORITY_DENIED',
+      metadata: {
+        decisionCategory: 'INVALID', reasonCode: reason,
+        dependencyCategory: expired === 'qualification' ? 'PROFESSIONAL_QUALIFICATION' : 'APPROVAL',
+        denialFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
+      },
+    }]);
+    const { rows: versions } = await admin.query(
+      `SELECT lifecycle_status, revision,
+              (SELECT count(*)::integer FROM professional_knowledge_approval_evidence WHERE knowledge_version_id = $1) AS evidence
+         FROM professional_knowledge_versions WHERE id = $1`,
+      [knowledge.versionId]
+    );
+    expect(versions).toEqual([{ lifecycle_status: 'CANDIDATE', revision: 1, evidence: 0 }]);
+  });
+
   it('PHASE2 MEDIUM-001/006: approval/qualification/Staff INVALID and UNAVAILABLE remain distinct in durable receipts', async () => {
     const reviewer = await seedActor('phase2-denial-reviewer');
     const actor = await seedActor('phase2-denial-actor');

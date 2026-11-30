@@ -413,7 +413,7 @@ describe('Professional Knowledge adversarial reliability matrix', () => {
           assignmentId: independentReviewer.staffAssignmentId,
           idempotencyKeyHash: 'a'.repeat(64),
           requestHash: 'b'.repeat(64),
-          authorityTime: new Date(),
+          authorityClockOffsetMs: 0,
           qualificationValidFrom: '2025-01-01T00:00:00Z',
           qualificationValidTo: null,
           sign(payload) {

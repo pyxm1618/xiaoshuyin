@@ -44,7 +44,10 @@ Direct runtime INSERT cannot create PUBLISHED/CURRENT/VALID, cannot preload Cand
 T1703, T1705 and T1706 (V1-D27–D29) verify the runtime ACL, missing and
 invalid trusted submission, exact command binding, key provisioning and
 rotation, normal review/release/consumption, transactional idempotency,
-concurrency, and fresh/upgrade/replay on PostgreSQL 18.
+concurrency, and fresh/upgrade/replay on PostgreSQL 18. Include qualification and
+approval expiry between validation and issuance and between issuance and the
+physical write. Confirm failed writes roll back and release records only the
+existing deduplicated business denial receipt.
 
 ## T1703 — Reviewer / Approval / Release Authority
 
