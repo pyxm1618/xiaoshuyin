@@ -446,6 +446,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description Supply the idempotency key in the Idempotency-Key header or in the idempotencyKey body field. The header takes precedence when both are supplied. If neither is supplied, the operation returns 422. */
         post: operations["createParticipationResponse"];
         delete?: never;
         options?: never;
@@ -4349,7 +4350,10 @@ export interface operations {
     createParticipationResponse: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Required when the request body omits idempotencyKey. */
+                "Idempotency-Key"?: string;
+            };
             path: {
                 /** @description participation UUID（待验证参数；存在不代表有权访问）。 */
                 id: components["parameters"]["ParticipationIdPath"];
@@ -4362,7 +4366,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Authenticated participant response recorded */
+            /** @description Participant’s own response recorded */
             201: {
                 headers: {
                     [name: string]: unknown;
