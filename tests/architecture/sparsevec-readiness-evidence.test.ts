@@ -832,3 +832,69 @@ describe('Slice 21 T007/T010 — F-01/F-02 evidence delivery and mechanical stat
     expect(validateSanitizedEvidence(fakeBundle, manifestRaw).ok).toBe(false);
   });
 });
+
+describe('Slice 21 bounded Audit 2 evidence regression', () => {
+  function recordedEvidence() {
+    return JSON.parse(readFileSync(resolve(ROOT, 'tests/evidence/sparsevec-readiness-stage-a.json'), 'utf8'));
+  }
+
+  it.each([
+    ['dense DB readback', (ev: ReturnType<typeof recordedEvidence>) => { ev.repository_numeric_evidence.db_readback[0].dense[0] += 1; }],
+    ['item Provider Request ID', (ev: ReturnType<typeof recordedEvidence>) => { ev.repository_numeric_evidence.items[0].provider_request_id = 'different-request'; }],
+    ['DB readback sample ID', (ev: ReturnType<typeof recordedEvidence>) => { ev.repository_numeric_evidence.db_readback[0].sample_id = 'OTHER'; }],
+    ['outer dense hash', (ev: ReturnType<typeof recordedEvidence>) => { ev.items[0].dense_sha256 = 'a'.repeat(64); }],
+  ] as const)('S21-A2-01 rejects changed %s even with a correct payload hash', (_name, mutate) => {
+    const evidence = recordedEvidence();
+    mutate(evidence);
+    evidence.repository_numeric_evidence_sha256 = sha256Canonical(evidence.repository_numeric_evidence);
+    expect(validateSanitizedEvidence(evidence, manifestRaw).ok).toBe(false);
+  });
+
+  it.each(['sparse mismatch', 'hash mismatch with missing readback'] as const)(
+    'S21-A2-02 classifies %s as deterministic mismatch',
+    (variant) => {
+      const payload = recordedEvidence().repository_numeric_evidence;
+      let sha = sha256Canonical(payload);
+      if (variant === 'sparse mismatch') {
+        payload.db_readback[0].sparse[0].value += 1;
+        sha = sha256Canonical(payload);
+      } else {
+        payload.db_readback.pop();
+      }
+      expect(evaluateModeANumericEvidence(payload, sha, {
+        runId: payload.run_id,
+        subjectHead: payload.implementation_subject_head,
+        manifest: manifestRaw,
+      }).state).toBe('MISMATCH');
+    },
+  );
+
+  it('S21-A2-03 rejects an invalid core flag', () => {
+    const evidence = recordedEvidence();
+    evidence.flags.MAPPING_CONTRACT_VERIFIED = 'BOGUS';
+    expect(validateSanitizedEvidence(evidence, manifestRaw).ok).toBe(false);
+  });
+
+  it('S21-A2-03 rejects a strict-first result inconsistent with the rankings', () => {
+    const evidence = recordedEvidence();
+    evidence.queries[0].strict_first = false;
+    evidence.chinese_queries_passed = 2;
+    expect(validateSanitizedEvidence(evidence, manifestRaw).ok).toBe(false);
+  });
+
+  it.each([
+    ['unaligned excerpt window', Array.from(manifestRaw.documents[0].excerpt).slice(1, 21).join('')],
+    ['complete query', manifestRaw.queries[0].query_text],
+  ])('S21-A2-04 rejects a leaked %s', (_name, sourceText) => {
+    const evidence = recordedEvidence();
+    evidence.limitations = [sourceText];
+    expect(validateSanitizedEvidence(evidence, manifestRaw).ok).toBe(false);
+  });
+
+  it.each([-1, 0.5, Number.MAX_SAFE_INTEGER + 1])('S21-A2-06 rejects invalid index %s', (index) => {
+    expect(mapActualPortSparseToPgSparsevec([{ index, value: 1 }])).toMatchObject({
+      ok: false,
+      code: 'INDEX_OUT_OF_RANGE',
+    });
+  });
+});

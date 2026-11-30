@@ -228,6 +228,7 @@ if (modeInfo.mode === 'SKIP') {
         }
         await assertNoS21Relations(client);
       });
+      await withAppClient(assertNoS21Relations);
     });
 
     it('verifies cleanup on injected-failure path and consecutive reruns without collision', async () => {
@@ -256,6 +257,7 @@ if (modeInfo.mode === 'SKIP') {
         await client.query('COMMIT');
         await assertNoS21Relations(client);
       });
+      await withAppClient(assertNoS21Relations);
     });
 
     it('T006 boundary: D (1e9) valid boundary', async () => {
