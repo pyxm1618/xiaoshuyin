@@ -570,12 +570,13 @@ export function buildOpenApiDocument() {
         parameters: [paramRef('IdempotencyKeyHeader')],
         requestBody: refBody('CreateCaseRequest'),
         responses: {
+          '200': refResponse('普通开始承接获准读取的当前主案', 'CaseResponse'),
           '201': refResponse('Case 已创建（或幂等重放原结果）', 'CaseResponse'),
           '401': errorResponse('`UNAUTHENTICATED`'),
           '403': refResponse('`CASE_ACCESS_DENIED`', 'CaseAccessDeniedError'),
           '404': refResponse('`CURRENT_FAMILY_NOT_FOUND`', 'CurrentFamilyNotFoundError'),
           '409': errorResponse(
-            '`CURRENT_FAMILY_AMBIGUOUS`（current Family 无法唯一解析，真实可达） / `IDEMPOTENCY_PAYLOAD_MISMATCH`（共享幂等合同；当前 public HTTP command shape 下不可达）'
+            '`CURRENT_FAMILY_AMBIGUOUS` / `IDEMPOTENCY_PAYLOAD_MISMATCH` / `CASE_START_RECHECK_REQUIRED`（普通开始的历史主案已变更，请重新查询）'
           ),
           '422': errorResponse('`VALIDATION_ERROR`'),
           '500': errorResponse('`INTERNAL_ERROR`'),

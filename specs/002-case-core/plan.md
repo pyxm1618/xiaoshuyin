@@ -9,6 +9,21 @@
 
 ---
 
+## W1 普通开始实施增量（2026-11-30）
+
+原 Phase 1 历史计划见下文。本增量以 `9bb49205b1ab97dd49619ac1db5fd26edcbd18bf`
+为可信基线，沿用 V1 产品 §2.1 / U04 / U05、V1 技设 §5 / §28.3 / §28.11 及 Owner
+FE-003 #33 交接。W1 的请求、响应及重放语义由 FR-W1-01–04 与两份命令合同共同定义。
+旧 Phase 1 规划中「空体是唯一业务体」「CASE_CREATE 只有 201」只适用于旧模式。
+
+1. 在 Case 路由复用现有 RLS 预留事务、Family 行锁和主案锁，保留旧路径的语义。
+2. Case Core 002 的生产路径限于 Case 路由、共享 Zod/HTTP 定义及两份生成合同。
+   复用已导出的域函数，不新增迁移、读取接口或 Assessment 依赖。
+3. [W1 任务](w1-tasks.md) 记录 PostgreSQL 18 RED/GREEN、合同生成和验证项。
+   保留原 `tasks.md` 历史任务来源与验证引用。
+4. 共享生成合同以实现 PR 的实际 Main 基线重新生成。提交准确 Head 给独立 Audit 2，
+   Owner 保留合并权。评估线 #164/#179/#185 的共享服务另行串行。
+
 ## 0. Baseline 与 Slice 2 Implement Gate
 
 ### 0.1 Baseline（2026-11-07 Post-Slice1 现场只读事实）
