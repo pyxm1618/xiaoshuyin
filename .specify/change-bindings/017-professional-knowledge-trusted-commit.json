@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "changeId": "017-professional-knowledge-trusted-commit",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "017-professional-knowledge-foundation",
+      "specPath": "specs/017-professional-knowledge-foundation",
+      "implementationPaths": [
+        "apps/server/api/src/services/professional-knowledge.ts",
+        "db/migrations/051_professional_knowledge_trusted_commit.sql",
+        "db/operations/provision-professional-knowledge-commit-key.mjs",
+        "packages/domain/src/professional-knowledge-repository.ts"
+      ]
+    }
+  ]
+}

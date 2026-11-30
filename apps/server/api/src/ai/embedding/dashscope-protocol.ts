@@ -76,7 +76,7 @@ export function parseProviderSuccess(
         })
       : sparseRaw;
     return Object.freeze({
-      position: item?.['index'],
+      position: item?.['text_index'],
       denseVector: item?.['embedding'],
       sparsePresent,
       sparseVector,

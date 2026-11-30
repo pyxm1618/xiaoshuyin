@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "changeId": "fe003-w2-initial-statement",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "003-evidence-core",
+      "specPath": "specs/003-evidence-core",
+      "implementationPaths": [
+        "apps/server/api/src/openapi-spec.ts",
+        "apps/server/api/src/routes/messages.ts",
+        "db/migrations/055_initial_problem_statement_provenance.sql",
+        "packages/contracts/src/schemas.ts",
+        "packages/domain/src/internal/message-writer.ts",
+        "packages/domain/src/repository.ts",
+        "packages/generated/openapi.d.ts",
+        "packages/generated/openapi.json"
+      ]
+    }
+  ]
+}
