@@ -5,8 +5,10 @@
 **V1 Phase**: Phase 1 — Common Core 地基（`Docs/V1技术设计.md` §38）  
 **Slice**: SLICE 3 — Evidence Core（`dialogue_messages` / `assertions` / `observations`）  
 **Plan base**: `8253fff985a35f9cf11c2b78a14011ae246f9e11`  
-**阶段**: Plan only。Checklist / Tasks / Analyze / Implement 均未开始。
+**阶段**: 下方原 Phase 1 计划记录普通消息基线。W2 的现行实施差异见本文件附录。
 
+> 本文件原始计划中的单一路由、空外字段和快速重放规定适用于原普通消息命令。W2 的专用回执和锁内重验以附录为准。
+>
 > Q4（Message 只保存 raw message）与 Q5（FACT 保留领域类型但当前无正式可达写入/确认路径）已冻结，本 Plan 不重新解释。
 > Slice 1 current Head `8a88381c2b6480c3ee84d207709cbe39e54c934e` 仅作 planning-time dependency reality check；Slice 2 frozen Head `999295d04e90cc39ace3ef09b1d16b9d2752bfd6` 仅作 frozen design dependency。两者均不等于 Slice 3 已可 Implement。
 
@@ -651,3 +653,9 @@ packages/generated/
 不新增 Participant、Assessment、Problem Formulation、Scene、Goal、Plan、Task、Safety table、AI、RAG、Memory、embedding、notification、generic Evidence CRUD、FACT confirmation workflow、conflict-resolution engine、correction propagation、Digital Use 专属字段、第二套 idempotency/audit/event framework。
 
 **Plan 完成后停止；下一阶段只能进入 Checklist Review。**
+
+## W2 实施附录
+
+可信开发基线为 `4af9199b517301fccf387859c68fd02c9e65feef`。#242、#243 已合并，后端 Main 六项必需 CI 通过。原 Audit 1 限域 PASS 绑定冻结方案 SHA-256 `fec7631de61c789bcae80f327a9a15143bd7c86e694b74b5d56d17b8b4d87685`。
+
+003 使用已登记的消息路由、内部 writer、共享 repository、Zod、OpenAPI composition、两份生成产物和精确迁移 055。沿用 PostgreSQL、Fastify、Zod 及现有幂等和事务边界。具体 wire contract 见 messages API YAML，事务及恢复见 security-idempotency，持久化不变量见 data-model。保留原 tasks.md 精确历史，专项验收任务见 [W2 任务](w2-tasks.md)。

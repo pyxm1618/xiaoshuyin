@@ -1,0 +1,372 @@
+openapi: 3.1.0
+info:
+  title: Xiaoshuyin V1 Caregiver Plan draft history
+  version: 1.0.0
+paths:
+  "/api/v1/plans/{id}":
+    get:
+      tags:
+      - case
+      operationId: getCaregiverActionPlanVersion
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          pattern: "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+      responses:
+        '200':
+          description: Exact authorized caregiver Plan draft version
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  caseId:
+                    type: string
+                    format: uuid
+                    pattern: "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  caseVersion:
+                    type: integer
+                    minimum: 1
+                    maximum: 2147483647
+                  id:
+                    type: string
+                    format: uuid
+                    pattern: "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  version:
+                    type: integer
+                    minimum: 1
+                    maximum: 2147483647
+                  contentHash:
+                    type: string
+                    pattern: "^[a-f0-9]{64}$"
+                  predecessorPlanVersionId:
+                    anyOf:
+                    - type: string
+                      format: uuid
+                      pattern: "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    - type: 'null'
+                  planFormat:
+                    type: string
+                    const: ACTION_PLAN
+                  status:
+                    type: string
+                    const: DRAFT
+                  reviewState:
+                    type: string
+                    const: NEEDS_REVIEW
+                  ownerPersonId:
+                    type: string
+                    format: uuid
+                    pattern: "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  intervention:
+                    type: object
+                    properties:
+                      caseId:
+                        type: string
+                        format: uuid
+                        pattern: "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      caseVersion:
+                        type: integer
+                        minimum: 1
+                        maximum: 2147483647
+                      interventionInstanceId:
+                        type: string
+                        format: uuid
+                        pattern: "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      release:
+                        type: object
+                        properties:
+                          definitionId:
+                            type: string
+                            format: uuid
+                            pattern: "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          definitionVersion:
+                            type: integer
+                            minimum: 1
+                            maximum: 2147483647
+                          contentHash:
+                            type: string
+                            pattern: "^[a-f0-9]{64}$"
+                        required:
+                        - definitionId
+                        - definitionVersion
+                        - contentHash
+                        additionalProperties: false
+                      goal:
+                        type: object
+                        properties:
+                          id:
+                            type: string
+                            format: uuid
+                            pattern: "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          version:
+                            type: integer
+                            minimum: 1
+                            maximum: 2147483647
+                        required:
+                        - id
+                        - version
+                        additionalProperties: false
+                      rationale:
+                        type: string
+                      reviewState:
+                        type: string
+                        const: NEEDS_REVIEW
+                    required:
+                    - caseId
+                    - caseVersion
+                    - interventionInstanceId
+                    - release
+                    - goal
+                    - rationale
+                    - reviewState
+                    additionalProperties: false
+                  goal:
+                    type: object
+                    properties:
+                      goal:
+                        type: object
+                        properties:
+                          id:
+                            type: string
+                            format: uuid
+                            pattern: "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          version:
+                            type: integer
+                            minimum: 1
+                            maximum: 2147483647
+                        required:
+                        - id
+                        - version
+                        additionalProperties: false
+                      formulation:
+                        type: object
+                        properties:
+                          id:
+                            type: string
+                            format: uuid
+                            pattern: "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          version:
+                            type: integer
+                            minimum: 1
+                            maximum: 2147483647
+                        required:
+                        - id
+                        - version
+                        additionalProperties: false
+                      baselineRefs:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            type:
+                              type: string
+                              enum:
+                              - ASSERTION
+                              - OBSERVATION
+                              - DIALOGUE_MESSAGE
+                            id:
+                              type: string
+                              format: uuid
+                              pattern: "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          required:
+                          - type
+                          - id
+                          additionalProperties: false
+                      targetDescription:
+                        type: string
+                      observationMethod:
+                        type: string
+                      observationWindow:
+                        type: string
+                      protectiveConditions:
+                        type: array
+                        items:
+                          type: string
+                      reviewPoint:
+                        type: string
+                      reviewState:
+                        type: string
+                        enum:
+                        - CURRENT
+                        - NEEDS_REVIEW
+                    required:
+                    - goal
+                    - formulation
+                    - baselineRefs
+                    - targetDescription
+                    - observationMethod
+                    - observationWindow
+                    - protectiveConditions
+                    - reviewPoint
+                    - reviewState
+                    additionalProperties: false
+                  tasks:
+                    minItems: 1
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        ownerPersonId:
+                          type: string
+                          format: uuid
+                          pattern: "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        action:
+                          type: string
+                          minLength: 1
+                        triggerOrCadence:
+                          type: string
+                          minLength: 1
+                        observationMethod:
+                          type: string
+                          minLength: 1
+                        supportOrBarrierPlan:
+                          type: string
+                          minLength: 1
+                        requiredCollaboratorPersonIds:
+                          type: array
+                          prefixItems: []
+                          items: false
+                          maxItems: 0
+                      required:
+                      - ownerPersonId
+                      - action
+                      - triggerOrCadence
+                      - observationMethod
+                      - supportOrBarrierPlan
+                      - requiredCollaboratorPersonIds
+                      additionalProperties: false
+                  rationale:
+                    type: string
+                    minLength: 1
+                  reviewAt:
+                    type: string
+                    format: date-time
+                  followup:
+                    type: 'null'
+                  reviewConditions:
+                    type: array
+                    items:
+                      type: string
+                  adjustConditions:
+                    type: array
+                    items:
+                      type: string
+                  pauseConditions:
+                    type: array
+                    items:
+                      type: string
+                  safetyConditions:
+                    type: array
+                    items:
+                      type: string
+                  confirmation:
+                    type: 'null'
+                required:
+                - caseId
+                - caseVersion
+                - id
+                - version
+                - contentHash
+                - predecessorPlanVersionId
+                - planFormat
+                - status
+                - reviewState
+                - ownerPersonId
+                - intervention
+                - goal
+                - tasks
+                - rationale
+                - reviewAt
+                - followup
+                - reviewConditions
+                - adjustConditions
+                - pauseConditions
+                - safetyConditions
+                - confirmation
+                additionalProperties: false
+        '401':
+          description: "`UNAUTHENTICATED`"
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/UnauthenticatedError"
+        '404':
+          description: Current Family, Case or Plan version unavailable
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '409':
+          description: Current Family is ambiguous
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '422':
+          description: Strict request validation failure
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '500':
+          description: "`INTERNAL_ERROR`"
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/InternalError"
+components:
+  schemas:
+    Error:
+      type: object
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        details:
+          type: object
+          propertyNames:
+            type: string
+          additionalProperties: {}
+      required:
+      - code
+      - message
+      additionalProperties: false
+    UnauthenticatedError:
+      type: object
+      properties:
+        code:
+          type: string
+          enum:
+          - UNAUTHENTICATED
+        message:
+          type: string
+      required:
+      - code
+      - message
+      additionalProperties: false
+    InternalError:
+      type: object
+      properties:
+        code:
+          type: string
+          enum:
+          - INTERNAL_ERROR
+        message:
+          type: string
+      required:
+      - code
+      - message
+      additionalProperties: false
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque-session-token

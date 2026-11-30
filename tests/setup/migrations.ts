@@ -9,9 +9,13 @@ export const repoMigrationFiles = readdirSync(new URL('../../db/migrations/', im
   .sort();
 
 export async function expectPublicRlsPolicyInventory(client: Client): Promise<void> {
-  const { rows: [migration] } = await client.query<{ applied: boolean }>(
-    `SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied`,
-    ['043_professional_knowledge_audit_and_self_review_boundary.sql']
+  const expectedAuditPolicies = [
+    ['043_professional_knowledge_audit_and_self_review_boundary.sql', 'audit_professional_knowledge_formal_source'],
+    ['050_professional_knowledge_audit_integrity.sql', 'audit_professional_knowledge_scope_integrity'],
+  ] as const;
+  const { rows: appliedMigrations } = await client.query<{ filename: string }>(
+    `SELECT filename FROM schema_migrations WHERE filename = ANY($1::text[])`,
+    [expectedAuditPolicies.map(([filename]) => filename)]
   );
   const { rows: policies } = await client.query(
     `SELECT policyname, tablename, permissive, roles::text[] AS roles, cmd
@@ -19,13 +23,15 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
       WHERE schemaname = 'public'`
   );
 
-  expect(policies).toHaveLength(migration.applied ? 114 : 113);
-  expect(policies.filter((policy) => policy.policyname === 'audit_professional_knowledge_formal_source'))
-    .toEqual(migration.applied ? [{
-      policyname: 'audit_professional_knowledge_formal_source',
+  expect(policies).toHaveLength(113 + appliedMigrations.length);
+  for (const [filename, policyname] of expectedAuditPolicies) {
+    const applied = appliedMigrations.some((migration) => migration.filename === filename);
+    expect(policies.filter((policy) => policy.policyname === policyname)).toEqual(applied ? [{
+      policyname,
       tablename: 'business_audit_events',
       permissive: 'RESTRICTIVE',
       roles: ['xiaoshuyin_app'],
       cmd: 'INSERT',
     }] : []);
+  }
 }
