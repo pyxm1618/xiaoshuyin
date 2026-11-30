@@ -254,9 +254,10 @@ describe('Slice 24 current Case admission', () => {
     ) {
       if (!admin || !fixture) throw new Error('Admission fixture is unavailable');
       const key = 's24-admission-' + crypto.randomUUID();
-      const { rows: [{ id: knowledgeId }] } = await admin.query<{ id: string }>(
-        'INSERT INTO professional_knowledge_items (knowledge_key, created_by_account_id, created_by_person_id) VALUES ($1,$2,$3) RETURNING id',
-        [key, actor.accountId, actor.personId],
+      const knowledgeId = 'a' + crypto.randomUUID().slice(1);
+      await admin.query(
+        'INSERT INTO professional_knowledge_items (id, knowledge_key, created_by_account_id, created_by_person_id) VALUES ($1,$2,$3,$4)',
+        [knowledgeId, key, actor.accountId, actor.personId],
       );
       const body = { body: content };
       const source = { sourceRef: 'source:' + key, sourceVersion: '1', sourceHash: 'c'.repeat(64), locator: null, metadata: {} };
@@ -440,22 +441,38 @@ describe('Slice 24 current Case admission', () => {
         await afterApproval?.();
         return { status: 'RESOLVED' as const, proof: control.proof };
       });
+      const sceneBinding = vi.fn((packageVersion: string) => {
+        expect(packageVersion).toBe(scenePackageVersion);
+        return { status: 'RESOLVED' as const, sceneCode: 'DIGITAL_USE', scenePackageVersion: packageVersion, refs };
+      });
       const run = (override: Partial<typeof scope> = {}) => withDenseRetrievalAdmission({
         ...scope, ...override,
         dependencies: {
-          resolveSceneBinding(packageVersion) {
-            expect(packageVersion).toBe(scenePackageVersion);
-            return { status: 'RESOLVED', sceneCode: 'DIGITAL_USE', scenePackageVersion: packageVersion, refs };
-          },
+          resolveSceneBinding: sceneBinding,
           async resolveEligibilityFacts() { return facts; },
           approvalProvider: { resolve: approval, async revalidate() { throw new Error('Unexpected revalidation'); } },
           qualificationProvider: { async resolve() { return first.qualification; } },
         },
       }, callback);
 
-      await expect(run()).resolves.toEqual([first.versionId, second.versionId].sort());
+      const expectedCohort = [first.versionId, second.versionId].sort();
+      await expect(run()).resolves.toEqual(expectedCohort);
+
+      const uppercaseRef = { ...first.ref, knowledgeId: first.ref.knowledgeId.toUpperCase() };
+      expect(uppercaseRef.knowledgeId).not.toBe(first.ref.knowledgeId);
+      refs = [uppercaseRef, second.ref];
+      sceneBinding.mockClear();
+      await expect(run()).resolves.toEqual(expectedCohort);
+      expect(sceneBinding.mock.calls).toEqual([[scenePackageVersion], [scenePackageVersion]]);
+      refs = [uppercaseRef, first.ref, second.ref];
+      await expect(run()).resolves.toEqual(expectedCohort);
       callback.mockClear();
       approval.mockClear();
+      refs = [uppercaseRef, { ...first.ref, sourceSetHash: 'd'.repeat(64) }, second.ref];
+      await expect(run()).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+      expect(callback).not.toHaveBeenCalled();
+      expect(approval).not.toHaveBeenCalled();
+      refs = [first.ref, second.ref];
       for (const override of [{ actor: outsider }, { familyId: crypto.randomUUID() }, { caseId: crypto.randomUUID() },
         { targetPersonId: outsider.personId }, { targetPersonId: otherMemberId }]) {
         await expect(run(override)).rejects.toMatchObject({ statusCode: 404, code: 'RESOURCE_NOT_FOUND' });

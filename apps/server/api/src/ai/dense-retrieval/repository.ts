@@ -1,10 +1,9 @@
 import type { ScenePackageProfessionalKnowledgeRef } from '@xiaoshuyin/domain';
 import type { PoolClient } from 'pg';
 
-export async function listExactSceneKnowledgeVersionIds(
-  tx: Pick<PoolClient, 'query'>,
+export function normalizeSceneKnowledgeRefs(
   refs: readonly ScenePackageProfessionalKnowledgeRef[],
-): Promise<readonly string[]> {
+): readonly ScenePackageProfessionalKnowledgeRef[] {
   const unique = new Map<string, ScenePackageProfessionalKnowledgeRef>();
   for (const ref of refs) {
     const knowledgeId = ref.knowledgeId.toLowerCase();
@@ -28,7 +27,15 @@ export async function listExactSceneKnowledgeVersionIds(
       sourceSetHash: ref.sourceSetHash,
     });
   }
-  if (unique.size === 0) return [];
+  return [...unique.values()];
+}
+
+export async function listExactSceneKnowledgeVersionIds(
+  tx: Pick<PoolClient, 'query'>,
+  refs: readonly ScenePackageProfessionalKnowledgeRef[],
+): Promise<readonly string[]> {
+  const exactRefs = normalizeSceneKnowledgeRefs(refs);
+  if (exactRefs.length === 0) return [];
 
   const { rows } = await tx.query<{ id: string }>(
     `SELECT DISTINCT v.id
@@ -40,7 +47,7 @@ export async function listExactSceneKnowledgeVersionIds(
         AND v.content_hash = ref."contentHash"
         AND v.source_set_hash = ref."sourceSetHash"
       ORDER BY v.id`,
-    [JSON.stringify([...unique.values()])],
+    [JSON.stringify(exactRefs)],
   );
   return rows.map(({ id }) => id);
 }

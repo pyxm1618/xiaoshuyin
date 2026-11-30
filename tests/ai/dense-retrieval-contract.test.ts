@@ -48,14 +48,14 @@ describe('Slice 24 projection identity', () => {
 
 describe('Slice 24 exact Scene lookup', () => {
   const ref = {
-    knowledgeId: crypto.randomUUID(), semanticVersion: '1.0.0',
+    knowledgeId: 'a0000000-0000-4000-8000-000000000001', semanticVersion: '1.0.0',
     contentHash: 'a'.repeat(64), sourceSetHash: 'b'.repeat(64),
   };
 
   it('rejects contradictory exact refs for one identity before accessing storage', async () => {
     const tx = { query: vi.fn() };
     await expect(listExactSceneKnowledgeVersionIds(tx, [
-      ref, { ...ref, sourceSetHash: 'c'.repeat(64) },
+      ref, { ...ref, knowledgeId: ref.knowledgeId.toUpperCase(), sourceSetHash: 'c'.repeat(64) },
     ])).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
     expect(tx.query).not.toHaveBeenCalled();
   });

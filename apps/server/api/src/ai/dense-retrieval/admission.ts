@@ -5,7 +5,7 @@ import {
   unavailableProductionProfessionalApprovalProvider,
   unavailableProductionProfessionalQualificationProvider,
 } from '../../services/professional-knowledge.js';
-import { listExactSceneKnowledgeVersionIds } from './repository.js';
+import { listExactSceneKnowledgeVersionIds, normalizeSceneKnowledgeRefs } from './repository.js';
 
 type OwnerAdmissionInput = Parameters<typeof withVerifiedProfessionalKnowledgeConsumption>[0];
 type OwnerDecision = Parameters<typeof withVerifiedProfessionalKnowledgeConsumption>[1];
@@ -39,8 +39,16 @@ export function withDenseRetrievalAdmission<T>(
   decide: (...args: Parameters<OwnerDecision>) => Promise<T>,
 ): Promise<T> {
   const { pool, actor, familyId, caseId, targetPersonId, dependencies = productionDependencies } = input;
+  let checkedBinding: Extract<ReturnType<typeof dependencies.resolveSceneBinding>, { status: 'RESOLVED' }> | undefined;
   return withVerifiedProfessionalKnowledgeConsumption({
-    pool, actor, familyId, caseId, targetPersonId, dependencies,
+    pool, actor, familyId, caseId, targetPersonId,
+    dependencies: {
+      ...dependencies,
+      resolveSceneBinding(packageVersion) {
+        if (checkedBinding?.scenePackageVersion !== packageVersion) missingAuthority('SCENE_KNOWLEDGE_BINDING');
+        return checkedBinding;
+      },
+    },
     async loadCandidates(tx) {
       const boundTarget = await readDigitalUseAssessmentTarget(tx, caseId);
       if (!boundTarget) missingAuthority('ASSESSMENT_TARGET');
@@ -55,11 +63,15 @@ export function withDenseRetrievalAdmission<T>(
           binding.scenePackageVersion !== scenePackageVersion) {
         missingAuthority('SCENE_KNOWLEDGE_BINDING');
       }
+      // The owner calls discovery again in its fresh transaction. For this read,
+      // lookup and per-version eligibility must share exactly the same binding.
+      const refs = normalizeSceneKnowledgeRefs(binding.refs);
+      checkedBinding = { ...binding, refs };
       return {
         targetPersonId: boundTarget,
         sceneCode: binding.sceneCode,
         scenePackageVersion,
-        versionIds: await listExactSceneKnowledgeVersionIds(tx, binding.refs),
+        versionIds: await listExactSceneKnowledgeVersionIds(tx, refs),
       };
     },
   }, decide);
