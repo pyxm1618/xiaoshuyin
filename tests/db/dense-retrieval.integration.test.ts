@@ -90,7 +90,12 @@ describe('Slice 24 projection schema', () => {
       );
       const currentVersion = versions.find(({ semantic_version }) => semantic_version === '2.0.0')!.id;
       const expiredVersion = versions.find(({ semantic_version }) => semantic_version === '1.0.0')!.id;
-      const insert = (versionId: string, boundContentHash: string, boundSourceSetHash: string) =>
+      const insert = (
+        versionId: string,
+        boundContentHash: string,
+        boundSourceSetHash: string,
+        configFingerprint = 'c'.repeat(64),
+      ) =>
         withProfessionalKnowledgeAdminTransaction(writer, actor, (tx) => tx.query(
           `INSERT INTO knowledge_embeddings
              (knowledge_version_id, content_hash, source_set_hash, chunk_scheme, chunk_pointer,
@@ -100,7 +105,7 @@ describe('Slice 24 projection schema', () => {
                    '[0.125,-0.25]'::vector,'PROVIDER_MODEL_ECHO_NOT_AVAILABLE','HTTP_OUTPUT_WRAPPED')
            RETURNING id`,
           [versionId, boundContentHash, boundSourceSetHash, createHash('sha256').update('/body').digest('hex'),
-            createHash('sha256').update('technical fixture').digest('hex'), 'c'.repeat(64)],
+            createHash('sha256').update('technical fixture').digest('hex'), configFingerprint],
         ));
 
       const { rows: [{ id }] } = await insert(currentVersion, contentHash, sourceSetHash);
@@ -130,6 +135,29 @@ describe('Slice 24 projection schema', () => {
       expect(wrongPurpose.rows).toEqual([]);
       await expect(withRlsTransaction(reader, { ...familyContext, familyId: crypto.randomUUID() },
         (tx) => tx.query(read, [id]))).rejects.toMatchObject({ code: '42501' });
+      const { rows: [{ id: otherAccountId }] } = await admin.query(
+        'INSERT INTO accounts (wechat_openid) VALUES ($1) RETURNING id',
+        [`s24-projection-other-${crypto.randomUUID()}`],
+      );
+      await admin.query(
+        'INSERT INTO persons (account_id, created_by_account_id) VALUES ($1,$1)',
+        [otherAccountId],
+      );
+      await expect(withRlsTransaction(reader, { ...familyContext, accountId: otherAccountId },
+        (tx) => tx.query(read, [id]))).rejects.toMatchObject({
+          code: '42501', message: 'RLS_IDENTITY_CONTEXT_MISMATCH',
+        });
+
+      const revoked = await admin.query(
+        `UPDATE staff_assignments SET revoked_at = clock_timestamp(), revoked_by_account_id = $2
+         WHERE id = $1 AND account_id = $2 AND revoked_at IS NULL RETURNING id`,
+        [assignmentId, accountId],
+      );
+      expect(revoked.rows).toEqual([{ id: assignmentId }]);
+      await expect(withProfessionalKnowledgeAdminTransaction(reader, actor, (tx) => tx.query(read, [id])))
+        .rejects.toMatchObject({ code: '42501', message: 'PROFESSIONAL_REVIEW_ASSIGNMENT_REQUIRED' });
+      await expect(insert(currentVersion, contentHash, sourceSetHash, 'f'.repeat(64)))
+        .rejects.toMatchObject({ code: '42501', message: 'PROFESSIONAL_REVIEW_ASSIGNMENT_REQUIRED' });
     } finally {
       await Promise.all([writer.end(), reader.end(), admin.end()]);
     }
