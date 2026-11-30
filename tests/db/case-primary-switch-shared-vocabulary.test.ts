@@ -7,6 +7,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import pg from 'pg';
 import { createAdminPool } from '../setup/db.js';
+import { phase4DraftGatewayApplied } from '../setup/phase4-migration-inventory.js';
 
 const EXPECTED_AUDIT_EVENTS = [
   'FAMILY_CREATED',
@@ -179,7 +180,11 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
 
   it('idempotency_keys.command_type preserves the exact reviewed vocabulary through Phase 5 C3', async () => {
     const values = literalsOf(await definition('idempotency_keys_command_type_check'));
-    expect(new Set(values)).toEqual(new Set(EXPECTED_COMMANDS));
+    const gatewayApplied = await phase4DraftGatewayApplied(admin);
+    expect(new Set(values)).toEqual(new Set([
+      ...EXPECTED_COMMANDS,
+      ...(gatewayApplied ? ['CASE_SELECT_INTERVENTION', 'CASE_PROPOSE_PLAN'] : []),
+    ]));
   });
 
   it('case_events.event_type is the exact reviewed vocabulary through Slice 12', async () => {
