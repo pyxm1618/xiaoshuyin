@@ -634,6 +634,19 @@
       }
     },
     {
+      "id": "professional-knowledge-migration-058",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/058_professional_knowledge_consumption_authority.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "017-professional-knowledge-foundation"
+        ]
+      }
+    },
+    {
       "id": "professional-knowledge-commit-key-provisioning",
       "match": {
         "kind": "EXACT",
@@ -1739,6 +1752,58 @@
       "match": {
         "kind": "EXACT",
         "path": "db/migrations/056_phase4_caregiver_plan_boundary.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-draft-trusted-commit-migration-057",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/057_phase4_caregiver_draft_trusted_commit.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-draft-commit-key-provisioning",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/operations/provision-caregiver-draft-commit-key.mjs"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-followup-queue-migration-052",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/052_phase4_caregiver_followup_queue.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-checkin-migration-054",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/054_phase4_caregiver_checkin.sql"
       },
       "ownership": {
         "kind": "FEATURE",
