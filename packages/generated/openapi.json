@@ -24420,8 +24420,6 @@
                         },
                         "options": {
                           "type": "array",
-                          "prefixItems": [],
-                          "items": false,
                           "maxItems": 0
                         }
                       },
@@ -24478,8 +24476,6 @@
                         },
                         "options": {
                           "type": "array",
-                          "prefixItems": [],
-                          "items": false,
                           "maxItems": 0
                         }
                       },
