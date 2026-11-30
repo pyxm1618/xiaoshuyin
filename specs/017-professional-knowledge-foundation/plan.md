@@ -40,6 +40,16 @@ A forward-only DB migration enforces that the runtime application role can INSER
 
 The current spec, plan, tasks, checklist and exactly one change-binding manifest must describe the actual reconciled implementation. Repository implementation ownership remains a separate governance authority and must not be self-authorized in the same product PR.
 
+## Post-#194 trusted professional submission
+
+Phase 3, V1-D27–D29 and T1703/T1705/T1706. The existing Professional
+Qualification and Approval Provider checks run under the current version lock
+and shared idempotency command. The service signs the exact validated command
+after those checks. PostgreSQL verifies it inside the same transaction and
+invokes the existing private review or publication primitive. The old
+entry points lose runtime execution. Migration 051 adds a private key ring
+and PostgreSQL pgcrypto; the protected key is deployment configuration.
+
 ## Verification Plan
 
 Final verification must cover:
@@ -60,13 +70,3 @@ Final verification must cover:
 - final Head Drift read-back.
 
 Any current-main regression, new CRITICAL/HIGH finding, governance ownership failure, CI failure, or head drift keeps the Slice at NOT READY.
-
-## Post-#194 trusted professional submission
-
-Phase 3, V1-D27–D29 and T1703/T1705/T1706. The existing Professional
-Qualification and Approval Provider checks run under the current version lock
-and shared idempotency command. The service signs the exact validated command
-after those checks. PostgreSQL verifies it inside the same transaction and
-invokes the existing private review or publication primitive. The old
-entry points lose runtime execution. Migration 051 adds a private key ring
-and PostgreSQL pgcrypto; the protected key is deployment configuration.
