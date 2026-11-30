@@ -82,9 +82,9 @@ CREATE TRIGGER guard_plan_version_intervention_insert
   BEFORE INSERT ON plan_version_interventions FOR EACH ROW
   EXECUTE FUNCTION app.guard_plan_version_intervention_insert();
 
--- Allow only the Plan owner or a verified adult who has accepted participation
--- in this precise Case. The privileged writer supplies the agreed task content.
--- A child's membership or participation cannot establish a task obligation.
+-- Mirror the current CASE age disposition: adults and ages 14–17 can
+-- participate, while the v1 under-14 guardian grant is administration-only.
+-- Non-owners also need active participation and the exact sourced responsibility.
 CREATE FUNCTION app.require_plan_task_participant(
   plan_case uuid, plan_family uuid, plan_owner uuid, actor uuid
 ) RETURNS void
@@ -95,7 +95,8 @@ BEGIN
   PERFORM 1 FROM public.family_members member
     JOIN public.person_compliance_profiles profile ON profile.person_id = member.person_id
    WHERE member.person_id = actor AND member.family_id = plan_family
-     AND profile.age_band = 'ADULT' AND NOT profile.minor_mode
+     AND ((profile.age_band = 'ADULT' AND NOT profile.minor_mode)
+       OR (actor <> plan_owner AND profile.age_band = 'MINOR_14_17' AND profile.minor_mode))
    FOR SHARE OF member, profile;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'PLAN_TASK_PARTICIPANT_NOT_AUTHORIZED' USING ERRCODE = '23514';
@@ -109,6 +110,49 @@ BEGIN
     IF NOT FOUND THEN
       RAISE EXCEPTION 'PLAN_TASK_PARTICIPANT_NOT_AUTHORIZED' USING ERRCODE = '23514';
     END IF;
+  END IF;
+END
+$function$;
+
+-- Goal confirmation already binds the exact responsibility and its Evidence.
+-- Require the accepting Person's current, undisputed, source-confirmed own
+-- statement for this action. A relay or observation about the Person is
+-- insufficient to establish their undertaking.
+CREATE FUNCTION app.require_sourced_plan_task_responsibility(
+  plan_case uuid, plan_family uuid, plan_goal uuid, plan_goal_version integer,
+  plan_owner uuid, actor uuid, task_action text
+) RETURNS void
+LANGUAGE plpgsql SECURITY INVOKER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+BEGIN
+  IF actor = plan_owner THEN
+    RETURN;
+  END IF;
+  PERFORM 1 FROM public.goals goal
+    CROSS JOIN LATERAL jsonb_array_elements(goal.participant_responsibilities) AS responsibility(item)
+    CROSS JOIN LATERAL jsonb_array_elements(responsibility.item->'evidenceRefs') AS reference(item)
+    JOIN public.assertions evidence ON evidence.id=(reference.item->>'id')::uuid
+   WHERE goal.goal_id=plan_goal AND goal.version=plan_goal_version
+     AND goal.case_id=plan_case AND goal.family_id=plan_family
+     AND goal.confirmation_state='CONFIRMED' AND goal.lifecycle_status='ACTIVE'
+     AND goal.review_state='CURRENT'
+     AND responsibility.item->>'personId'=actor::text
+     AND responsibility.item->>'responsibility'=task_action
+     AND reference.item->>'type'='ASSERTION'
+     AND evidence.case_id=plan_case AND evidence.family_id=plan_family
+     AND evidence.source_person_id=actor AND evidence.subject_person_id=actor
+     AND evidence.source_kind='SELF_STATEMENT' AND evidence.kind='STATEMENT'
+     AND evidence.confirmation_status='SOURCE_CONFIRMED' AND evidence.conflict_group_id IS NULL
+     AND evidence.content=task_action
+     AND (evidence.valid_from IS NULL OR evidence.valid_from<=clock_timestamp())
+     AND (evidence.valid_until IS NULL OR evidence.valid_until>clock_timestamp())
+     AND NOT EXISTS (
+       SELECT 1 FROM public.assertions successor WHERE successor.supersedes_id=evidence.id
+     )
+   ORDER BY evidence.id LIMIT 1 FOR SHARE OF goal, evidence;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'PLAN_TASK_RESPONSIBILITY_NOT_AUTHORIZED' USING ERRCODE = '23514';
   END IF;
 END
 $function$;
@@ -198,6 +242,17 @@ BEGIN
     PERFORM app.require_plan_task_participant(NEW.case_id, NEW.family_id, NEW.owner_person_id, actor::uuid);
   END LOOP;
 
+  FOR snapshot_task IN SELECT value FROM jsonb_array_elements(NEW.tasks) LOOP
+    FOR actor IN
+      SELECT snapshot_task->>'ownerPersonId'
+      UNION ALL
+      SELECT value FROM jsonb_array_elements_text(snapshot_task->'requiredCollaboratorPersonIds')
+    LOOP
+      PERFORM app.require_sourced_plan_task_responsibility(NEW.case_id, NEW.family_id,
+        NEW.goal_id, NEW.goal_version, NEW.owner_person_id, actor::uuid, snapshot_task->>'action');
+    END LOOP;
+  END LOOP;
+
   NEW.content_hash := encode(sha256(convert_to((
     to_jsonb(NEW) - ARRAY['id','content_hash','created_at','status','review_state','predecessor_version',
                            'review_at','intervention_instance_id']
@@ -272,6 +327,7 @@ REVOKE ALL ON FUNCTION app.guard_plan_version_intervention_insert() FROM PUBLIC;
 REVOKE ALL ON FUNCTION app.guard_narrow_plan_snapshot() FROM PUBLIC;
 REVOKE ALL ON FUNCTION app.prepare_common_plan_snapshot() FROM PUBLIC;
 REVOKE ALL ON FUNCTION app.require_plan_task_participant(uuid, uuid, uuid, uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION app.require_sourced_plan_task_responsibility(uuid, uuid, uuid, integer, uuid, uuid, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION app.link_caregiver_draft_selection() FROM PUBLIC;
 REVOKE ALL ON plan_version_interventions FROM PUBLIC, xiaoshuyin_app;
 GRANT SELECT ON plan_version_interventions TO xiaoshuyin_app;
@@ -332,6 +388,8 @@ BEGIN
         ) AS actors ORDER BY actor
       LOOP
         PERFORM app.require_plan_task_participant(basis.case_id,basis.family_id,basis.owner_person_id,participant);
+        PERFORM app.require_sourced_plan_task_responsibility(basis.case_id,basis.family_id,basis.goal_id,
+          basis.goal_version,basis.owner_person_id,participant,NEW.action);
       END LOOP;
     END IF;
   ELSIF NEW.due_at IS DISTINCT FROM basis.review_at

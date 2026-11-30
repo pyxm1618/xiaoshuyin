@@ -1523,6 +1523,33 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       expect(staleGoal.statusCode, staleGoal.body).toBe(409);
       expect(staleGoal.json()).toMatchObject({ code: 'GOAL_NOT_CURRENT' });
 
+      if (f.caregiverMessageId) {
+        // Model a historical reference whose source scope has drifted. The
+        // Account, release, consent and original request headers stay fixed.
+        const moved = await admin.query(
+          'UPDATE dialogue_messages SET case_id=$2 WHERE id=$1 AND case_id=$3 AND family_id=$4',
+          [f.caregiverMessageId, otherId, f.caseId, f.familyId],
+        );
+        expect(moved.rowCount).toBe(1);
+        try {
+          const deniedSelect = await selectIntervention();
+          expect(deniedSelect.statusCode, deniedSelect.body).toBe(404);
+          expect(deniedSelect.json()).toMatchObject({ code: 'CASE_NOT_FOUND' });
+          const deniedDraft = await propose(reviewAt);
+          expect(deniedDraft.statusCode, deniedDraft.body).toBe(404);
+          expect(deniedDraft.json()).toMatchObject({ code: 'CASE_NOT_FOUND' });
+        } finally {
+          const restoredSource = await admin.query(
+            'UPDATE dialogue_messages SET case_id=$2 WHERE id=$1 AND case_id=$3 AND family_id=$4',
+            [f.caregiverMessageId, f.caseId, otherId, f.familyId],
+          );
+          expect(restoredSource.rowCount).toBe(1);
+        }
+        const allowed = await propose(reviewAt);
+        expect(allowed.statusCode, allowed.body).toBe(201);
+        expect(allowed.json()).toEqual(draft.json());
+      }
+
       if (guardianEvidence === 'OBSERVATION') {
         await admin.query('UPDATE person_compliance_profiles SET guardian_person_id=NULL WHERE person_id=$1',
           [f.targetPersonId]);
