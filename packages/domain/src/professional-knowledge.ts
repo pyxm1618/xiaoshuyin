@@ -420,6 +420,21 @@ function parseOptionalAuthorityEnd(
     : { valid: true, value: parsed };
 }
 
+function fitsPostgresAuthorityTimestamp(value: string): boolean {
+  // The shared ISO parser also accepts year zero and offsets PostgreSQL cannot represent.
+  return !value.startsWith('0000-') &&
+    (value.endsWith('Z') || Number(value.slice(-5, -3)) <= 15);
+}
+
+export function hasValidProfessionalQualificationTimestamps(
+  qualification: Extract<ProfessionalQualificationResult, { status: 'RESOLVED' }>
+): boolean {
+  return parseAuthorityTime(qualification.validFrom) !== null &&
+    fitsPostgresAuthorityTimestamp(qualification.validFrom) &&
+    parseOptionalAuthorityEnd(qualification.validTo).valid &&
+    (qualification.validTo === null || fitsPostgresAuthorityTimestamp(qualification.validTo));
+}
+
 function sameApprovalScope(
   a: ProfessionalApprovalScope,
   b: ProfessionalApprovalScope

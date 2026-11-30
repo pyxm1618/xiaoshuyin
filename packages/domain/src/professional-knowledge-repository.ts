@@ -6,7 +6,10 @@
  * and approval resolution. This module never manufactures those authorities.
  */
 import type { Tx } from './repository.js';
-import { hashProfessionalKnowledgeApprovalBinding } from './professional-knowledge.js';
+import {
+  hashProfessionalKnowledgeApprovalBinding,
+  hasValidProfessionalQualificationTimestamps,
+} from './professional-knowledge.js';
 import type {
   ProfessionalKnowledgeSourceSnapshot,
   ProfessionalKnowledgeVersionSnapshot,
@@ -106,7 +109,8 @@ export async function verifyProfessionalKnowledgeConsumption(
     qualification.qualificationRef !== proof.qualificationRef ||
     qualification.reviewerIdentity !== proof.reviewerIdentity ||
     qualification.reviewerAccountId !== proof.reviewerAccountId ||
-    qualification.reviewerPersonId !== proof.reviewerPersonId
+    qualification.reviewerPersonId !== proof.reviewerPersonId ||
+    !hasValidProfessionalQualificationTimestamps(qualification)
   ) {
     return { valid: false };
   }

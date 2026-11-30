@@ -106,6 +106,10 @@ const FINDING15_EXPECTED_DEFINERS: Record<
     searchPath: 'pg_catalog, app, pg_temp',
     appExecute: true,
   },
+  'app.verify_professional_knowledge_consumption': {
+    searchPath: 'pg_catalog, pg_temp',
+    appExecute: true,
+  },
   'app.commit_professional_knowledge': {
     searchPath: 'pg_catalog, pg_temp',
     appExecute: true,

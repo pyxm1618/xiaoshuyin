@@ -486,6 +486,7 @@ describe('family Professional Knowledge consumption full gate composition', () =
     let calls = 0;
     let unavailable = false;
     let qualificationStatus: 'RESOLVED' | 'INVALID' | 'UNAVAILABLE' = 'RESOLVED';
+    let qualificationWindow: Partial<{ validFrom: string; validTo: string | null }> = {};
     let secondStage = 'ASSESSMENT';
     let dropCandidate = false;
     let driftScene = false;
@@ -541,7 +542,7 @@ describe('family Professional Knowledge consumption full gate composition', () =
               return { status: qualificationStatus, reason: 'TEST_QUALIFICATION' };
             }
             const control = controls.find(({ reviewer }) => reviewer.accountId === request.reviewerAccountId)!;
-            return control.qualification;
+            return { ...control.qualification, ...qualificationWindow };
           },
         },
       },
@@ -562,6 +563,19 @@ describe('family Professional Knowledge consumption full gate composition', () =
         .toEqual(controls.map(({ candidate }) => candidate.versionId).sort());
       expect(admitted.validUntil).toEqual(new Date(shortProofEnd));
       expect(calls).toBe(2);
+
+      for (const [label, window] of [
+        ['malformed start', { validFrom: 'invalid-timestamp' }],
+        ['malformed end', { validTo: 'invalid-timestamp' }],
+        ['PostgreSQL-incompatible year', { validFrom: '0000-01-01T00:00:00Z' }],
+        ['PostgreSQL-incompatible offset', { validTo: '2099-01-01T00:00:00+16:00' }],
+      ] as const) {
+        qualificationWindow = window;
+        await expect.soft(consume(), label).rejects.toMatchObject({ statusCode: 404, code: 'RESOURCE_NOT_FOUND' });
+      }
+      qualificationWindow = { validTo: null };
+      await expect(consume()).resolves.toMatchObject({ validUntil: new Date(shortProofEnd) });
+      qualificationWindow = {};
 
       let callbackStarted = false;
       onApproval = async () => {
