@@ -596,6 +596,19 @@
       }
     },
     {
+      "id": "professional-knowledge-migration-050",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/050_professional_knowledge_audit_integrity.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "017-professional-knowledge-foundation"
+        ]
+      }
+    },
+    {
       "id": "professional-knowledge-domain",
       "match": {
         "kind": "EXACT",
