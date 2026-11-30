@@ -1907,10 +1907,11 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     catalogFixture.verifyReleaseSet = (scope, decisions) =>
       owner.verifyCaregiverCatalogReleaseSet(scope, decisions, authority);
     catalogFixture.releases.push({ ...exactDefinition, scenePackageVersion: 'v1' });
-    const withFixtureAuthority = (evaluate: EligibilityPreview): EligibilityPreview => (tx, input, adapters) =>
-      evaluate(tx, input, { ...adapters, async evaluateCompliance() { return 'PASS'; } }, authority, {
-        async resolve(inclusion) { return { status: 'INCLUDED', inclusion }; },
-      });
+    const withFixtureAuthority = (evaluate: EligibilityPreview, releaseAuthority = authority): EligibilityPreview =>
+      (tx, input, adapters) =>
+        evaluate(tx, input, { ...adapters, async evaluateCompliance() { return 'PASS'; } }, releaseAuthority, {
+          async resolve(inclusion) { return { status: 'INCLUDED', inclusion }; },
+        });
     catalogFixture.evaluate = withFixtureAuthority(owner.previewCurrentInterventionEligibilityInTransaction);
     const evaluateCommand = withFixtureAuthority(owner.evaluateCurrentInterventionEligibilityInTransaction);
 
@@ -1998,9 +1999,51 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         }
         expect(releaseChecks).toBe(2);
         expect(await observedWrites()).toEqual(beforeDenied);
+
+        const { rows: [deadline] } = await admin.query<{ expiry: Date }>(
+          "SELECT clock_timestamp() + interval '3 seconds' AS expiry",
+        );
+        const expiry = deadline!.expiry.toISOString();
+        const expiringAuthority = { ...authority, ...professionalProvider({ ...proof, effectiveTo: expiry }) };
+        const expiringPreview = withFixtureAuthority(owner.previewCurrentInterventionEligibilityInTransaction, expiringAuthority);
+        let provisionalSelectionSeen = false;
+        let expiringReleaseChecks = 0;
+        catalogFixture.evaluate = async (tx, input, adapters) => {
+          if (expiringReleaseChecks === 1) {
+            const provisional = await tx.query('SELECT id FROM intervention_instances WHERE case_id=$1', [f.caseId]);
+            provisionalSelectionSeen = provisional.rowCount === 1;
+          }
+          return expiringPreview(tx, input, adapters);
+        };
+        catalogFixture.evaluateCommand = withFixtureAuthority(owner.evaluateCurrentInterventionEligibilityInTransaction, expiringAuthority);
+        catalogFixture.verifyReleaseSet = async (scope, decisions) => {
+          if (++expiringReleaseChecks === 2) {
+            expect(decisions[0]?.approvalProvenance?.effectiveTo).toBe(expiry);
+            // Cross the actual release boundary during final revalidation,
+            // after the first check allowed the in-transaction write.
+            await admin.query(
+              "SELECT pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM ($1::timestamptz - clock_timestamp()))) + 0.02)",
+              [expiry],
+            );
+          }
+          return owner.verifyCaregiverCatalogReleaseSet(scope, decisions, expiringAuthority);
+        };
+        try {
+          const expiredWhileRevalidating = await selectIntervention();
+          expect(expiredWhileRevalidating.statusCode, expiredWhileRevalidating.body).toBe(409);
+          expect(expiredWhileRevalidating.json()).toMatchObject({ code: 'ELIGIBILITY_UNVERIFIED' });
+        } finally {
+          catalogFixture.evaluate = withFixtureAuthority(owner.previewCurrentInterventionEligibilityInTransaction);
+          catalogFixture.evaluateCommand = evaluateCommand;
+          catalogFixture.verifyReleaseSet = verifyRelease;
+        }
+        expect(expiringReleaseChecks).toBe(2);
+        expect(provisionalSelectionSeen).toBe(true);
+        expect(await observedWrites()).toEqual(beforeDenied);
       }
-      const select = await selectIntervention();
-      expect(select.statusCode, select.body).toBe(201);
+      const [select, doubleSelection] = await Promise.all([selectIntervention(), selectIntervention()]);
+      for (const result of [select, doubleSelection]) expect(result.statusCode, result.body).toBe(201);
+      expect(doubleSelection.json()).toEqual(select.json());
       const uppercaseSelectionReplay = await selectIntervention(true);
       expect(uppercaseSelectionReplay.statusCode, uppercaseSelectionReplay.body).toBe(201);
       expect(uppercaseSelectionReplay.json()).toEqual(select.json());
@@ -2023,8 +2066,23 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       expect(defaultProposal.statusCode, defaultProposal.body).toBe(409);
       expect(defaultProposal.json()).toMatchObject({ code: 'ELIGIBILITY_UNVERIFIED' });
       catalogFixture.evaluateCommand = evaluateCommand;
-      const draft = await propose(reviewAt);
-      expect(draft.statusCode, draft.body).toBe(201);
+      const [draft, doubleProposal] = await Promise.all([propose(reviewAt), propose(reviewAt)]);
+      for (const result of [draft, doubleProposal]) expect(result.statusCode, result.body).toBe(201);
+      expect(doubleProposal.json()).toEqual(draft.json());
+      const { rows: [uniqueWrites] } = await admin.query(
+        `SELECT
+           (SELECT array_agg(id) FROM intervention_instances WHERE case_id=$1) AS selected_ids,
+           (SELECT array_agg(id) FROM plan_versions WHERE case_id=$1) AS draft_ids,
+           (SELECT count(*)::int FROM idempotency_keys WHERE actor_account_id=$2
+             AND command_type='CASE_SELECT_INTERVENTION' AND idempotency_key=$3) AS selection_receipts,
+           (SELECT count(*)::int FROM idempotency_keys WHERE actor_account_id=$2
+             AND command_type='CASE_PROPOSE_PLAN' AND idempotency_key=$4) AS draft_receipts`,
+        [f.caseId, f.manager.accountId, selectionHeaders['idempotency-key'], proposalHeaders['idempotency-key']],
+      );
+      expect(uniqueWrites).toEqual({
+        selected_ids: [select.json().interventionInstanceId], draft_ids: [draft.json().id],
+        selection_receipts: 1, draft_receipts: 1,
+      });
       expect(draft.json()).toMatchObject({
         status: 'DRAFT', planFormat: 'ACTION_PLAN', ownerPersonId: f.manager.personId,
         reviewAt, rationale: expect.any(String), confirmation: null, followup: null,
