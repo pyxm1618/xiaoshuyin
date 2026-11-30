@@ -31,9 +31,20 @@ describe('Generated OpenAPI — Slice 4 participation surface', () => {
     expect(operation).toBeDefined();
     expect(operation.operationId).toBe('createParticipationResponse');
     expect(operation.security).toEqual([{ bearerAuth: [] }]);
-    expect((operation.parameters ?? []).map((p: any) => p.$ref)).toEqual([
-      '#/components/parameters/ParticipationIdPath',
+    expect(operation.parameters).toEqual([
+      { $ref: '#/components/parameters/ParticipationIdPath' },
+      expect.objectContaining({
+        name: 'Idempotency-Key',
+        in: 'header',
+        required: false,
+        schema: { type: 'string', minLength: 8, maxLength: 128 },
+      }),
     ]);
+    expect(operation.description).toMatch(/Idempotency-Key.*idempotencyKey.*header takes precedence.*422/);
+    expect(operation.responses['201'].description).toBe('Participant’s own response recorded');
+    expect(spec.components.schemas.CreateParticipationResponseRequest.required).toEqual(['content']);
+    expect(spec.components.schemas.CreateParticipationResponseRequest.properties.idempotencyKey)
+      .toMatchObject({ type: 'string', minLength: 8, maxLength: 128 });
     expect(operation.requestBody.content['application/json'].schema).toEqual({
       $ref: '#/components/schemas/CreateParticipationResponseRequest',
     });

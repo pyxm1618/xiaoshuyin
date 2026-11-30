@@ -274,6 +274,7 @@ paths:
         回应消息；消息以 dialogue_message 记录，authorPersonId 等于本人。PENDING / DECLINED / EXPIRED /
         WITHDRAWN → 409 PARTICIPATION_STATE_CONFLICT；非本人 / 不存在 → 404 PARTICIPATION_NOT_FOUND；
         参与处理被 Compliance / Consent 门禁禁止 → 403 PARTICIPATION_PROCESSING_DISALLOWED。
+        必须在 Idempotency-Key 请求头或 body 的 idempotencyKey 字段中提供幂等键。两处都有时以请求头为准，两处均缺失返回 422。
         幂等：同 actor + command_type + key 返回原结果；同 key 不同 payload → 409。
         该端点只写参与对话消息，不授予 Case 读取、不产生 Evidence、不自动 accept。
         本端点在 Slice 4 冻结时被明确 DEFERRED；其正式化由 final-bounded-remediation-20261127
@@ -281,6 +282,11 @@ paths:
       security: [{ bearerAuth: [] }]
       parameters:
         - $ref: "#/components/parameters/ParticipationIdPath"
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: body 未提供 idempotencyKey 时必填。
+          schema: { type: string, minLength: 8, maxLength: 128 }
       requestBody:
         required: true
         content:
