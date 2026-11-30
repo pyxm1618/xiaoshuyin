@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "changeId": "phase4-b1-storage-isolation",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "phase4-caregiver-action-plan",
+      "specPath": "specs/phase4-caregiver-action-plan",
+      "implementationPaths": [
+        "db/migrations/045_phase4_caregiver_action_plan.sql",
+        "db/migrations/047_phase4_caregiver_draft_writer_authority.sql",
+        "db/migrations/053_phase4_caregiver_plan_execution.sql",
+        "db/migrations/056_phase4_caregiver_plan_boundary.sql"
+      ]
+    }
+  ]
+}
