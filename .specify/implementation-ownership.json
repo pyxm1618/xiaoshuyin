@@ -739,6 +739,20 @@
       }
     },
     {
+      "id": "family-alliance-semantics-service",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/services/family-alliance-semantics.ts"
+      },
+      "ownership": {
+        "kind": "SHARED",
+        "features": [
+          "012-digital-use-assessment-runtime",
+          "013-digital-use-family-alliance-runtime"
+        ]
+      }
+    },
+    {
       "id": "digital-use-case-lifecycle-authority",
       "match": {
         "kind": "EXACT",
@@ -790,6 +804,19 @@
         "kind": "FEATURE",
         "features": [
           "012-digital-use-assessment-runtime"
+        ]
+      }
+    },
+    {
+      "id": "evidence-conflict-group-immutability-migration-041",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/041_evidence_conflict_group_immutability.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "003-evidence-core"
         ]
       }
     },
