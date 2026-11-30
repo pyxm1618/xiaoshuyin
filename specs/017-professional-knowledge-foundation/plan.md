@@ -60,3 +60,14 @@ Final verification must cover:
 - final Head Drift read-back.
 
 Any current-main regression, new CRITICAL/HIGH finding, governance ownership failure, CI failure, or head drift keeps the Slice at NOT READY.
+
+## Post-#194 audit integrity
+
+For V1-D27–D29 and T1705–T1706, add a forward-only runtime INSERT policy on
+`business_audit_events`. Professional Knowledge resource and event identifiers
+must agree, and all such runtime writes must use global scope and the verified
+actor. Existing permissive policies continue to define eligible ordinary
+events and the denial receipt. Migration 043 continues to reserve formal
+success events for the existing function owners. Verify policy composition,
+legitimate family and Professional Knowledge writes, denial receipts, and the
+migration ledger on fresh, upgrade and replay paths.
