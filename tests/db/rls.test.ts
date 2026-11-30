@@ -5,6 +5,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Client, Pool } from 'pg';
+import { expectPublicRlsPolicyInventory } from '../setup/migrations.js';
 
 const MIGRATION_URL = process.env['MIGRATION_DATABASE_URL'] ?? process.env['DATABASE_URL']!;
 const APP_URL = process.env['DATABASE_URL']!;
@@ -65,11 +66,12 @@ describe('RLS', () => {
     expect(rows.some((row) => row.relname === 'intervention_definitions')).toBe(true);
   });
 
-  it('113 policies exist after migration 030, including the R3 Family-scope policy', async () => {
+  it('has the expected policy inventory and the R3 Family-scope policy', async () => {
+    await expectPublicRlsPolicyInventory(client);
     const { rows } = await client.query(
-      `SELECT policyname, tablename FROM pg_policies WHERE schemaname = 'public'`
+      `SELECT policyname, tablename FROM pg_policies
+       WHERE schemaname = 'public' AND tablename = 'digital_use_assessment_context'`
     );
-    expect(rows.length).toBe(113);
     expect(rows).toContainEqual({
       tablename: 'digital_use_assessment_context',
       policyname: 'digital_use_assessment_context_family_scope',

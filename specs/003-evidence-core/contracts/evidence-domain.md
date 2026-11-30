@@ -205,3 +205,7 @@ new observation -> old observation
 - AI run
 
 Evidence 更正/失效对这些未来对象的传播属于后续 Slice。
+
+## W2 原始来源标注
+
+W2 在同一次已有 Message writer 调用中持久化首份陈述的来源和提交版本，实际提交者仍由当前身份决定。共同 writer 的普通消息与参与者路径无需提供 W2 元数据。首份标注用于 scoped 回执恢复和后续正式门禁收敛，保留 Message 与结构化 Assertion 的边界。写入仍与原 `MESSAGE_RECORDED` 审计同事务。
