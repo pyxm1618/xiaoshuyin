@@ -222,6 +222,7 @@ export function getCaregiverDraftVersion(
           observationMethod: goal.observation_method, observationWindow: goal.observation_window,
           protectiveConditions: goal.protective_conditions, reviewPoint: goal.review_point, reviewState: goal.review_state,
         },
+        rationale: plan.rationale, reviewAt: plan.review_at.toISOString(),
         tasks: plan.tasks, followup: null,
         reviewConditions: plan.review_conditions, adjustConditions: plan.adjust_conditions,
         pauseConditions: plan.pause_conditions, safetyConditions: plan.safety_conditions, confirmation: null,

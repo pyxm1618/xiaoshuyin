@@ -9,6 +9,7 @@ import {
   commandHeaders,
   createFamily,
   createMember,
+  login,
   loginWithLabel,
   revokeConsent,
   type LoginResult,
@@ -155,8 +156,8 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     fetchSpy.mockRestore();
   });
 
-  async function fixture(label: string): Promise<Fixture> {
-    const manager = await loginWithLabel(app, `du-canonical-${label}`);
+  async function fixture(label: string, signInCode?: string): Promise<Fixture> {
+    const manager = signInCode ? await login(app, signInCode) : await loginWithLabel(app, `du-canonical-${label}`);
     const family = await createFamily(app, manager.token, `du-canonical-${label}`);
     expect(family.statusCode, family.body).toBe(201);
     const familyId = family.json().id as string;
@@ -1421,8 +1422,8 @@ describe('Slice 12 canonical no-model production orchestration', () => {
 
   });
 
-  async function prepareCatalogCase(label: string, caregiverMessage?: string) {
-    const f = await fixture(label);
+  async function prepareCatalogCase(label: string, caregiverMessage?: string, signInCode?: string) {
+    const f = await fixture(label, signInCode);
     let caregiverMessageId: string | undefined;
     if (caregiverMessage !== undefined) {
       const message = await app.inject({
@@ -1621,8 +1622,9 @@ describe('Slice 12 canonical no-model production orchestration', () => {
   });
 
   it('reads only the exact caregiver draft after a recorded refusal and real Goal confirmation', async () => {
+    const signInCode = `draft-caregiver-${crypto.randomUUID()}`;
     const f = await prepareCatalogCase('caregiver-draft-history',
-      'My child refused to sign. I am willing to change my own response.');
+      'My child refused to sign. I am willing to change my own response.', signInCode);
     const { rows: [goal] } = await admin.query(
       "SELECT * FROM goals WHERE case_id=$1 AND confirmation_state='CONFIRMED'", [f.caseId],
     );
@@ -1640,6 +1642,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     // application-role selection and proposal writers are still unavailable.
     await migrator.query('BEGIN');
     let firstId: string;
+    let firstReviewAt: string;
     let firstHash: string;
     let secondId: string;
     try {
@@ -1661,9 +1664,9 @@ describe('Slice 12 canonical no-model production orchestration', () => {
           family_id,case_id,owner_person_id,goal_id,goal_version,problem_formulation_id,problem_formulation_version,
           intervention_instance_id,version,predecessor_plan_version_id,rationale,tasks,review_at,
           review_conditions,adjust_conditions,pause_conditions,safety_conditions,dependency_refs)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'Caregiver draft',$11,clock_timestamp()+interval '7 days',
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'Caregiver draft ' || $9::int::text,$11,clock_timestamp()+make_interval(days => $9::int + 7),
           '["Review actual effort"]','["Adjust when burdensome"]','["Pause on distress"]',
-          '["Use the Safety owner"]',$12) RETURNING id,content_hash`,
+          '["Use the Safety owner"]',$12) RETURNING id,content_hash,review_at`,
         [...bind,selection.id,version,predecessor,JSON.stringify([{ ...tasks[0], action: instruction }]),JSON.stringify(goal.dependency_refs)],
       );
       const { rows: [first] } = await insert(1, null, tasks[0]!.action);
@@ -1671,6 +1674,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       secondId = second.id;
       firstId = first.id;
       firstHash = first.content_hash;
+      firstReviewAt = first.review_at.toISOString();
       await migrator.query('COMMIT');
     } catch (error) {
       await migrator.query('ROLLBACK');
@@ -1686,10 +1690,21 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       goal: { goal: { id: goal.goal_id, version: goal.version } },
       ownerPersonId: f.manager.personId, status: 'DRAFT',
       reviewState: 'NEEDS_REVIEW', planFormat: 'ACTION_PLAN', tasks,
+      rationale: 'Caregiver draft 1', reviewAt: firstReviewAt,
       followup: null, confirmation: null,
     });
     expect(historical.headers['cache-control']).toBe('no-store');
-    const successor = await read(f.manager.token, secondId);
+    const logout = await app.inject({
+      method: 'POST', url: '/api/v1/auth/logout', headers: auth(f.manager.token),
+    });
+    expect(logout.statusCode).toBe(204);
+    expect((await read(f.manager.token)).statusCode).toBe(401);
+    const reopened = await login(app, signInCode);
+    expect(reopened.personId).toBe(f.manager.personId);
+    const reopenedDraft = await read(reopened.token);
+    expect(reopenedDraft.statusCode, reopenedDraft.body).toBe(200);
+    expect(reopenedDraft.json()).toEqual(historical.json());
+    const successor = await read(reopened.token, secondId);
     expect(successor.statusCode, successor.body).toBe(200);
     expect(successor.json()).toMatchObject({ version: 2, predecessorPlanVersionId: firstId });
     const outsider = await fixture('caregiver-draft-outsider');
@@ -1706,7 +1721,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       [f.caregiverMessageId, f.caseId, f.manager.accountId],
     );
     expect(removedSource.rowCount).toBe(1);
-    expect((await read(f.manager.token)).statusCode).toBe(404);
+    expect((await read(reopened.token)).statusCode).toBe(404);
   });
 
   it('rejects ConfirmGoal while A2010 is incomplete and leaves the Case in GOALS', async () => {

@@ -10186,6 +10186,9 @@ export interface operations {
                             /** @enum {string} */
                             reviewState: "CURRENT" | "NEEDS_REVIEW";
                         };
+                        rationale: string;
+                        /** Format: date-time */
+                        reviewAt: string;
                         tasks: {
                             /** Format: uuid */
                             ownerPersonId: string;
