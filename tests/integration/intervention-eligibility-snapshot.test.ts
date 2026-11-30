@@ -11,6 +11,7 @@ import {
 } from '../../apps/server/api/src/services/intervention-definitions.js';
 import {
   evaluateCurrentInterventionEligibility,
+  previewCurrentInterventionEligibilityInTransaction,
   productionInterventionOwnerAdapters,
   type InterventionEligibilityOwnerAdapters,
 } from '../../apps/server/api/src/services/intervention-eligibility.js';
@@ -40,6 +41,8 @@ import {
   professionalProof,
   professionalProvider,
 } from '../support/intervention.js';
+
+import { withDrizzleRlsTransaction } from '../../apps/server/api/src/db/drizzle-tx.js';
 
 interface Fixture {
   manager: LoginResult;
@@ -436,6 +439,35 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
         TEST_ONLY_QUALIFICATION_PROVIDER
       )
     ).rejects.toMatchObject({ code: 'INTERVENTION_STAFF_AUTHORITY_INVALID' });
+  });
+
+  it('allows 100 read previews of eligible released content without adding eligibility history', async () => {
+    const f = await fixture('catalog-preview-' + crypto.randomUUID(), { nonStaffFamilyActor: true });
+    const actor = { accountId: f.manager.accountId, personId: f.manager.personId };
+    const input = {
+      actor,
+      familyId: f.familyId,
+      caseId: f.caseId,
+      definition: { id: f.definitionId, version: f.version, contentHash: f.contentHash },
+    };
+    const authority = authorityFor(f);
+
+    for (let read = 0; read < 100; read++) {
+      const result = await withDrizzleRlsTransaction(
+        appDb,
+        { ...actor, familyId: f.familyId, purpose: 'FAMILY_MANAGEMENT' },
+        (_drizzle, tx) => previewCurrentInterventionEligibilityInTransaction(tx, input, passAdapters, authority, exactPackage),
+      );
+      expect(result.allowed).toBe(true);
+      expect(result.definitionId).toBe(f.definitionId);
+    }
+    const history = await admin.query(
+      `SELECT count(*)::int AS n FROM business_audit_events
+        WHERE family_id=$1 AND resource_id=$2
+          AND event_type IN ('INTERVENTION_ELIGIBILITY_EVALUATED','INTERVENTION_ELIGIBILITY_BLOCKED')`,
+      [f.familyId, f.definitionId],
+    );
+    expect(history.rows).toEqual([{ n: 0 }]);
   });
 
   it('reads one current snapshot and audits exact provenance without writing Case phase', async () => {
