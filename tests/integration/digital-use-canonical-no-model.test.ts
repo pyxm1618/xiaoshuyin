@@ -102,18 +102,26 @@ describe('Slice 12 canonical no-model production orchestration', () => {
          now() - interval '1 minute','migration:slice12-canonical-no-model'
        )`
     );
+    await migrator.query(
+      `SELECT app.publish_compliance_feature_policy(
+         'DIGITAL_USE_FAMILY_ALLIANCE_RUNTIME','v1',NULL,1,
+         'NOT_APPLICABLE','BASELINE','BASELINE','BASELINE','BASELINE',
+         'Canonical Goal correction fixture','evidence://slice12/goal-correction',
+         now() - interval '1 minute','migration:slice12-goal-correction'
+       )`
+    );
   });
 
   afterAll(async () => {
     await admin.query(
       `UPDATE compliance_feature_policies
           SET superseded_by_policy_id = NULL
-        WHERE feature_code='DIGITAL_USE_ASSESSMENT_RUNTIME'
+        WHERE feature_code IN ('DIGITAL_USE_ASSESSMENT_RUNTIME','DIGITAL_USE_FAMILY_ALLIANCE_RUNTIME')
           AND feature_contract_revision='v1'`
     ).catch(() => undefined);
     await admin.query(
       `DELETE FROM compliance_feature_policies
-        WHERE feature_code='DIGITAL_USE_ASSESSMENT_RUNTIME'
+        WHERE feature_code IN ('DIGITAL_USE_ASSESSMENT_RUNTIME','DIGITAL_USE_FAMILY_ALLIANCE_RUNTIME')
           AND feature_contract_revision='v1'`
     ).catch(() => undefined);
     await migrator.end().catch(() => undefined);
@@ -1902,6 +1910,110 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       [f.caseId]
     );
     expect(goal.rows[0].confirmation_state).toBe('UNCONFIRMED');
+  });
+
+  it('preserves a confirmed Goal when the same parent corrects supporting evidence', async () => {
+    const f = await fixture('goal-source-correction');
+    const prepared = await finishA2010ForGoal(f);
+    const formulation = await currentGoalFormulation(f);
+    const assessment = (answer: 'YES' | 'NO', caseVersion: number, nodeRevision: number) =>
+      app.inject({
+        method: 'POST',
+        url: `/api/v1/cases/${f.caseId}/scene/nodes/A3000/responses`,
+        headers: commandHeaders(f.manager.token, `goal-source-${answer}-${crypto.randomUUID()}`),
+        payload: {
+          targetPersonId: f.targetPersonId,
+          expectedCaseVersion: caseVersion,
+          expectedNodeRevision: nodeRevision,
+          expectedScenePackageVersion: 'v1',
+          response: {
+            kind: 'SELF_ASSESSMENT',
+            answers: {
+              emotionAttention: answer,
+              negotiatedAgreement: 'YES',
+              trustsAgreement: 'YES',
+              familyCoordination: 'YES',
+              parentEmotionFluctuation: 'YES',
+              keepsPromises: 'YES',
+            },
+          },
+        },
+      });
+
+    const availableNode = prepared.nodes.find((node: { nodeCode: string }) => node.nodeCode === 'A3000');
+    const originalResponse = await assessment('YES', prepared.caseVersion, availableNode?.revision ?? 0);
+    expect(originalResponse.statusCode, originalResponse.body).toBe(200);
+    const originalScene = originalResponse.json();
+    const originalNode = originalScene.nodes.find((node: { nodeCode: string }) => node.nodeCode === 'A3000');
+    expect(originalNode.status).toBe('COMPLETED');
+
+    const { rows: [original] } = await admin.query(
+      `SELECT id, content, source_person_id FROM assertions
+        WHERE case_id=$1 AND content LIKE 'DUFA:v1:a3000.emotionAttention:%'`,
+      [f.caseId]
+    );
+    expect(original).toMatchObject({ source_person_id: f.manager.personId });
+    const sourceRef = { type: 'ASSERTION', id: original.id };
+    const saved = await saveGoalFor(f, originalScene.caseVersion, formulation, 'goal-save-source-correction', {
+      baselineRefs: [sourceRef],
+      dependencyRefs: [...formulation.dependencyRefs, { type: 'EVIDENCE', evidence: sourceRef }],
+    });
+    expect(saved.statusCode, saved.body).toBe(201);
+    const { goalId, goalVersion, caseVersion } = saved.json();
+    const confirmed = await confirmGoalFor(f, caseVersion, goalId, goalVersion, 'goal-confirm-source-correction');
+    expect(confirmed.statusCode, confirmed.body).toBe(200);
+    expect(confirmed.json().phase).toBe('PLANNING');
+
+    const readGoal = async () => (await admin.query(
+      `SELECT review_state, to_jsonb(goals) - 'review_state' - 'updated_at' AS preserved
+        FROM goals WHERE case_id=$1 AND goal_id=$2 AND version=$3`,
+      [f.caseId, goalId, goalVersion]
+    )).rows[0];
+    const before = await readGoal();
+    expect(before).toMatchObject({
+      review_state: 'CURRENT',
+      preserved: {
+        lifecycle_status: 'ACTIVE',
+        confirmation_state: 'CONFIRMED',
+        confirmed_by_person_id: f.manager.personId,
+        confirmed_at: expect.any(String),
+      },
+    });
+
+    const correction = await assessment('NO', confirmed.json().caseVersion, originalNode.revision);
+    expect(correction.statusCode, correction.body).toBe(200);
+    const { rows: evidenceHistory } = await admin.query(
+      `SELECT id, content, source_person_id, supersedes_id
+        FROM assertions WHERE id=$1 OR supersedes_id=$1 ORDER BY supersedes_id NULLS FIRST`,
+      [original.id]
+    );
+    expect(evidenceHistory).toEqual([
+      { ...original, supersedes_id: null },
+      {
+        id: expect.any(String),
+        content: 'DUFA:v1:a3000.emotionAttention:{"state":"NO"}',
+        source_person_id: f.manager.personId,
+        supersedes_id: original.id,
+      },
+    ]);
+    expect(await readGoal()).toEqual({ ...before, review_state: 'NEEDS_REVIEW' });
+    const { rows: reviewAudit } = await admin.query(
+      `SELECT actor_account_id, metadata FROM business_audit_events
+        WHERE family_id=$1 AND resource_id=$2 AND event_type='GOAL_REVIEW_STATE_CHANGED'`,
+      [f.familyId, goalId]
+    );
+    expect(reviewAudit).toEqual([{
+      actor_account_id: f.manager.accountId,
+      metadata: expect.objectContaining({
+        goalId,
+        goalVersion,
+        fromReviewState: 'CURRENT',
+        toReviewState: 'NEEDS_REVIEW',
+        dependency: { type: 'EVIDENCE', evidence: sourceRef },
+      }),
+    }]);
+    const { rows: [caseAfter] } = await admin.query('SELECT phase FROM cases WHERE id=$1', [f.caseId]);
+    expect(caseAfter.phase).toBe('PLANNING');
   });
 
 });

@@ -137,3 +137,7 @@ Before runtime coding, re-read the actual latest migration sequence. Current pla
 Stop rather than guess if latest main changes the Goal Authority, phase command, gate ownership, migration sequence, implementation ownership, or current Problem Formulation/Case transaction pattern.
 
 Also stop if the current formal public error contract cannot express an Authority-required Goal/ConfirmGoal failure. Do not expand error-handler/contracts under this prerequisite; create a separate minimal governance/ownership prerequisite only when that need is proven.
+
+## Confirmed Goal source correction
+
+V1 Technical Design §29.6 allows dependency invalidation to change an affected confirmed Goal from `CURRENT` to `NEEDS_REVIEW` while retaining its exact confirmation and lifecycle. Migration 049 reconciles the persistence check with the existing controlled review-state transition. The existing confirmation command continues to require a current Goal and its exact current basis. Use the canonical A3000 reassessment route to prove that a parent can supersede their own supporting assertion while the original evidence and confirmation remain recorded.
