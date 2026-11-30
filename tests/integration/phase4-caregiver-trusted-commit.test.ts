@@ -60,7 +60,7 @@ describe('Caregiver trusted commit database boundary', () => {
       .rejects.toMatchObject({ code: '42501', message: 'CAREGIVER_DRAFT_TRUSTED_COMMIT_REQUIRED' });
   });
 
-  it('rejects expired, wrong-domain and cross-transaction credentials without creating draft records', async () => {
+  it('rejects expired, altered, cross-domain and cross-transaction proofs without creating draft records', async () => {
     const adminUrl = process.env.TEST_ADMIN_DATABASE_URL!;
     const admin = new pg.Client({ connectionString: adminUrl });
     const keyId = 'caregiver-boundary-' + randomUUID();
@@ -181,6 +181,76 @@ describe('Caregiver trusted commit database boundary', () => {
       await withinScope(async () => {
         await expect(client.query(verifier, await credential('wrong-domain'))).rejects.toMatchObject(invalid);
       });
+      const changedClaims = [
+        ['request scope', (proof: Record<string, any>) => { proof.caseId = randomUUID(); }],
+        ['release reference', (proof: Record<string, any>) => { proof.releaseSetBasis.definitions[0].contentHash = '2'.repeat(64); }],
+        ['decision provenance', (proof: Record<string, any>) => { proof.intent.eligibilityResult.approvalProvenance.sourceRefs = ['fixture:replacement']; }],
+        ['stored result', (proof: Record<string, any>) => { proof.intent.rationale = 'Different caregiver action'; }],
+      ] as const;
+      for (const [claim, change] of changedClaims) {
+        await withinScope(async () => {
+          const [id, payload, mac] = await credential();
+          const modified = JSON.parse(payload);
+          change(modified);
+          await expect(client.query(verifier, [id, canonicalJson(modified), mac]), claim)
+            .rejects.toMatchObject(invalid);
+        });
+      }
+
+      const professionalKeyId = 'professional-boundary-' + randomUUID();
+      const professionalKey = randomBytes(32);
+      execFileSync(process.execPath, ['db/operations/provision-professional-knowledge-commit-key.mjs', 'install'], {
+        env: {
+          ...process.env,
+          PROFESSIONAL_KNOWLEDGE_COMMIT_PROVISIONING_DATABASE_URL: adminUrl,
+          PROFESSIONAL_KNOWLEDGE_COMMIT_KEY_ID: professionalKeyId,
+          PROFESSIONAL_KNOWLEDGE_COMMIT_KEY: professionalKey.toString('hex'),
+        },
+        stdio: 'ignore',
+      });
+
+      await withinScope(async () => {
+        const [, payload] = await credential();
+        const mac = createHmac('sha256', professionalKey)
+          .update(protocol + ':' + professionalKeyId + ':' + payload).digest();
+        await expect(client.query(verifier, [professionalKeyId, payload, mac])).rejects.toMatchObject({
+          code: '42501', message: 'CAREGIVER_DRAFT_TRUSTED_COMMIT_REQUIRED',
+        });
+      });
+
+      const { rows: [assignment] } = await admin.query(
+        `INSERT INTO staff_assignments (account_id,person_id,capability,scope_type,granted_by_account_id,valid_from)
+         VALUES ($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1,clock_timestamp()-interval '1 minute') RETURNING id`,
+        [account.id, person.id],
+      );
+      const professionalVerifier = 'SELECT app.commit_professional_knowledge($1,$2,$3) AS revision';
+      await client.query('BEGIN');
+      try {
+        await client.query("SELECT app.set_identity_context($1,'PROFESSIONAL_KNOWLEDGE_ADMIN')", [account.id]);
+        await client.query('SELECT app.set_professional_review_context($1)', [assignment.id]);
+        const { rows: [stamp] } = await client.query(
+          'SELECT pg_current_xact_id()::text AS transaction_id, clock_timestamp() AS issued_at',
+        );
+        const payload = canonicalJson({
+          protocol: 'xiaoshuyin.professional-knowledge.commit.v1', operation: 'PROFESSIONAL_KNOWLEDGE_REVIEW_RECORD',
+          transactionId: stamp.transaction_id, issuedAt: new Date(stamp.issued_at).toISOString(),
+          accountId: account.id, personId: person.id, assignmentId: assignment.id,
+          requestHash: hashPayload('isolated-professional-request'),
+          idempotencyKeyHash: hashPayload('isolated-professional-idempotency'),
+          authorityClockOffsetMs: 0, target: { versionId: randomUUID(), revision: 1 },
+        });
+        const sign = (id: string, bytes: Buffer) =>
+          createHmac('sha256', bytes).update(id + ':' + payload).digest();
+        // A valid professional key reaches the ordinary missing-target outcome.
+        await expect(client.query(professionalVerifier, [professionalKeyId, payload, sign(professionalKeyId, professionalKey)]))
+          .resolves.toMatchObject({ rows: [{ revision: null }] });
+        await expect(client.query(professionalVerifier, [keyId, payload, sign(keyId, key)])).rejects.toMatchObject({
+          code: '42501', message: 'PROFESSIONAL_KNOWLEDGE_TRUSTED_COMMIT_REQUIRED',
+        });
+      } finally {
+        await client.query('ROLLBACK');
+      }
+
       const valid = await withinScope(async () => {
         const proof = await credential();
         await expect(client.query(verifier, proof))
@@ -193,10 +263,12 @@ describe('Caregiver trusted commit database boundary', () => {
       const { rows } = await admin.query(
         `SELECT (SELECT count(*)::int FROM intervention_instances WHERE case_id=$1) AS selections,
                 (SELECT count(*)::int FROM plan_versions WHERE case_id=$1) AS plans,
-                (SELECT count(*)::int FROM plan_version_interventions WHERE case_id=$1) AS associations`,
-        [kase.id],
+                (SELECT count(*)::int FROM plan_version_interventions WHERE case_id=$1) AS associations,
+                (SELECT count(*)::int FROM business_audit_events WHERE actor_account_id=$2) AS audits,
+                (SELECT count(*)::int FROM idempotency_keys WHERE actor_account_id=$2) AS receipts`,
+        [kase.id, account.id],
       );
-      expect(rows).toEqual([{ selections: 0, plans: 0, associations: 0 }]);
+      expect(rows).toEqual([{ selections: 0, plans: 0, associations: 0, audits: 0, receipts: 0 }]);
     } finally {
       await admin.end();
     }
