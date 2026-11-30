@@ -13,6 +13,7 @@ import type {
   ProfessionalKnowledgeScopeMetadata,
   StaffProfessionalReviewAuthorityResult,
   ProfessionalApprovalProof,
+  ProfessionalQualificationResult,
 } from './professional-knowledge.js';
 
 interface KnowledgeVersionDbRow {
@@ -82,6 +83,50 @@ export async function resolveProfessionalReviewStaffAuthority(
     // command will roll back and classify this as dependency unavailable.
     return { status: 'UNAVAILABLE', reason: 'STAFF_AUTHORITY_UNAVAILABLE' };
   }
+}
+
+export async function verifyProfessionalKnowledgeConsumption(
+  tx: Tx,
+  input: {
+    caseId: string;
+    version: ProfessionalKnowledgeVersionSnapshot;
+    proof: ProfessionalApprovalProof;
+    qualification: Extract<ProfessionalQualificationResult, { status: 'RESOLVED' }>;
+  },
+): Promise<{ valid: true; validUntil: Date | null } | { valid: false }> {
+  const { caseId, version, proof, qualification } = input;
+  if (
+    proof.approvalStatus !== 'APPROVED' ||
+    proof.publicationStatus !== 'EFFECTIVE' ||
+    proof.knowledgeId !== version.knowledgeId ||
+    proof.semanticVersion !== version.semanticVersion ||
+    proof.contentHash !== version.contentHash ||
+    proof.sourceSetHash !== version.sourceSetHash ||
+    proof.semanticBindingHash !== hashProfessionalKnowledgeApprovalBinding(version) ||
+    qualification.qualificationRef !== proof.qualificationRef ||
+    qualification.reviewerIdentity !== proof.reviewerIdentity ||
+    qualification.reviewerAccountId !== proof.reviewerAccountId ||
+    qualification.reviewerPersonId !== proof.reviewerPersonId
+  ) {
+    return { valid: false };
+  }
+  const { rows } = await tx.query<{ valid: boolean; valid_until: Date | null }>(
+    `SELECT valid, valid_until
+       FROM app.verify_professional_knowledge_consumption(
+         $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14
+       )`,
+    [
+      caseId, version.id, version.revision, proof.proofId, proof.semanticBindingHash,
+      proof.reviewerAccountId, proof.reviewerPersonId, proof.reviewerIdentity,
+      proof.staffAssignmentRef, qualification.qualificationRef, qualification.scope,
+      proof.scope, qualification.validFrom, qualification.validTo,
+    ],
+  );
+  const decision = rows[0];
+  if (!decision || rows.length !== 1) {
+    throw new Error('Professional Knowledge consumption authority returned an invalid result');
+  }
+  return decision.valid ? { valid: true, validUntil: decision.valid_until } : { valid: false };
 }
 
 async function insertSources(

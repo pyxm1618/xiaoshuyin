@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 2,
+  "changeId": "017-professional-knowledge-consumption-authority",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "017-professional-knowledge-foundation",
+      "specPath": "specs/017-professional-knowledge-foundation",
+      "implementationPaths": [
+        "db/migrations/058_professional_knowledge_consumption_authority.sql",
+        "packages/domain/src/professional-knowledge-repository.ts"
+      ]
+    }
+  ]
+}

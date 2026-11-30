@@ -6,6 +6,18 @@ import { createAdminPool } from './setup/db.js';
 import { createSafetyFixture, type SafetyFixture } from './setup/safety.js';
 import { createConsentRequest, createMember, grantConsent, revokeConsent } from './setup/api.js';
 import { authorize } from '../packages/authorization/src/authorize.js';
+import { withProfessionalKnowledgeAdminTransaction, withRlsTransaction } from '../apps/server/api/src/db/tx.js';
+import { releaseKnowledgeVersion } from '../apps/server/api/src/services/professional-knowledge.js';
+import {
+  getProfessionalKnowledgeVersion,
+  verifyProfessionalKnowledgeConsumption,
+} from '../packages/domain/src/professional-knowledge-repository.js';
+import {
+  hashProfessionalKnowledgeApprovalBinding,
+  hashProfessionalKnowledgeContent,
+  hashProfessionalKnowledgeSourceSet,
+  type ProfessionalApprovalProof,
+} from '../packages/domain/src/professional-knowledge.js';
 
 function decision(overrides: Record<string, unknown> = {}) {
   return authorize({
@@ -148,8 +160,16 @@ describe('family Professional Knowledge consumption full gate composition', () =
     );
     const lifecycle = input.lifecycle ?? 'PUBLISHED';
     const releasedAt = lifecycle === 'CANDIDATE' ? null : new Date('2026-11-01T00:00:00Z');
-    const ch = 'a'.repeat(64);
-    const sh = 'b'.repeat(64);
+    const content = { body: 'bounded professional knowledge' };
+    const source = {
+      sourceRef: 'source:' + key,
+      sourceVersion: '1',
+      sourceHash: 'c'.repeat(64),
+      locator: null,
+      metadata: {},
+    };
+    const ch = hashProfessionalKnowledgeContent(content);
+    const sh = hashProfessionalKnowledgeSourceSet([source]);
     const scope = {
       product: 'V1',
       sceneCode: 'DIGITAL_USE',
@@ -168,7 +188,7 @@ describe('family Professional Knowledge consumption full gate composition', () =
         lifecycle,
         input.reviewState ?? 'CURRENT',
         input.validityState ?? 'VALID',
-        JSON.stringify({ body: 'bounded professional knowledge' }),
+        JSON.stringify(content),
         ch,
         sh,
         JSON.stringify(scope),
@@ -179,7 +199,7 @@ describe('family Professional Knowledge consumption full gate composition', () =
     );
     await admin.query(
       'INSERT INTO professional_knowledge_sources (knowledge_version_id, knowledge_revision, ordinal, source_ref, source_version, source_hash, snapshot_metadata) VALUES ($1,1,1,$2,\'1\',$3,\'{}\'::jsonb)',
-      [version.rows[0]!.id, 'source:' + key, 'c'.repeat(64)]
+      [version.rows[0]!.id, source.sourceRef, source.sourceHash]
     );
     return {
       knowledgeId: item.rows[0]!.id,
@@ -268,6 +288,166 @@ describe('family Professional Knowledge consumption full gate composition', () =
       semanticVersion: '1.0.0',
       content: { body: 'bounded professional knowledge' },
     });
+  });
+
+  it('binds the current Case and consumed publication proof to live Reviewer authority', async () => {
+    const reviewer = await fixture.login('consumption-reviewer');
+    const { rows: [assignment] } = await admin.query<{ id: string }>(
+      `INSERT INTO staff_assignments (account_id, person_id, capability, scope_type, granted_by_account_id, valid_from)
+       VALUES ($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1,clock_timestamp() - interval '1 minute')
+       RETURNING id`,
+      [reviewer.accountId, reviewer.personId],
+    );
+    const candidate = await createKnowledge({ lifecycle: 'CANDIDATE' });
+    const reviewerActor = { accountId: reviewer.accountId, assignmentId: assignment!.id };
+    const version = await withProfessionalKnowledgeAdminTransaction(fixture.pool, reviewerActor,
+      (tx) => getProfessionalKnowledgeVersion(tx, candidate.versionId));
+    expect(version).not.toBeNull();
+
+    const scope = {
+      product: version!.scope.product, sceneCode: version!.scope.sceneCode,
+      scenePackageVersion: version!.scope.scenePackageVersion, stages: version!.scope.stages,
+      ageBands: version!.scope.ageBands, locale: version!.scope.locale,
+    };
+    const now = Date.now();
+    const qualification = {
+      status: 'RESOLVED' as const,
+      qualificationRef: 'synthetic-consumption-qualification',
+      reviewerIdentity: 'synthetic-consumption-reviewer',
+      reviewerAccountId: reviewer.accountId,
+      reviewerPersonId: reviewer.personId,
+      scope,
+      validFrom: new Date(now - 120_000).toISOString(),
+      validTo: new Date(now + 300_000).toISOString(),
+    };
+    const proof: ProfessionalApprovalProof = {
+      proofId: `consumption-proof-${crypto.randomUUID()}`,
+      knowledgeId: candidate.knowledgeId,
+      semanticVersion: version!.semanticVersion,
+      contentHash: candidate.contentHash,
+      sourceSetHash: candidate.sourceSetHash,
+      semanticBindingHash: hashProfessionalKnowledgeApprovalBinding(version!),
+      sourceRefs: version!.sources.map(({ sourceRef }) => sourceRef),
+      scope,
+      reviewerIdentity: qualification.reviewerIdentity,
+      reviewerAccountId: reviewer.accountId,
+      reviewerPersonId: reviewer.personId,
+      staffAssignmentRef: assignment!.id,
+      staffCapability: 'PROFESSIONAL_REVIEW',
+      qualificationRef: qualification.qualificationRef,
+      qualificationScope: qualification.scope,
+      approvalStatus: 'APPROVED',
+      publicationStatus: 'EFFECTIVE',
+      reviewedAt: new Date(now - 60_000).toISOString(),
+      effectiveFrom: new Date(now - 30_000).toISOString(),
+      effectiveTo: new Date(now + 600_000).toISOString(),
+    };
+    const release = await releaseKnowledgeVersion({
+      pool: fixture.pool,
+      accountId: reviewer.accountId,
+      personId: reviewer.personId,
+      assignmentId: assignment!.id,
+      idempotencyKey: `release-${proof.proofId}`,
+      versionId: candidate.versionId,
+      expectedRevision: version!.revision,
+      approvalProofId: proof.proofId,
+      approvalProvider: {
+        async resolve() { return { status: 'RESOLVED', proof }; },
+        async revalidate() { return { status: 'RESOLVED', proof }; },
+      },
+      qualificationProvider: { async resolve() { return qualification; } },
+      sceneBindingResolver(scenePackageVersion) {
+        return {
+          status: 'RESOLVED',
+          sceneCode: scope.sceneCode,
+          scenePackageVersion,
+          refs: [{
+            knowledgeId: candidate.knowledgeId, semanticVersion: proof.semanticVersion,
+            contentHash: proof.contentHash, sourceSetHash: proof.sourceSetHash,
+          }],
+        };
+      },
+    });
+    expect(release.lifecycleStatus).toBe('PUBLISHED');
+
+    const familyContext = {
+      accountId: owner.accountId, personId: owner.personId, familyId,
+      purpose: 'PROFESSIONAL_KNOWLEDGE_CONSUMPTION',
+      isolationLevel: 'REPEATABLE READ' as const,
+    };
+    const bind = (args: unknown[], context = familyContext) => withRlsTransaction(fixture.pool, context,
+      async (tx) => {
+        const readContext = async () => (await tx.query(
+          'SELECT current_user, app_account_id(), app_person_id(), app_family_id(), app_current_purpose()',
+        )).rows;
+        const before = await readContext();
+        expect(before[0].current_user).toBe('xiaoshuyin_app');
+        const { rows } = await tx.query(
+          'SELECT valid, valid_until FROM app.verify_professional_knowledge_consumption($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)',
+          args,
+        );
+        expect(await readContext()).toEqual(before);
+        return rows[0];
+      });
+    const args = [
+      caseId, candidate.versionId, release.revision, proof.proofId, proof.semanticBindingHash,
+      proof.reviewerAccountId, proof.reviewerPersonId, proof.reviewerIdentity, proof.staffAssignmentRef,
+      proof.qualificationRef, proof.qualificationScope, proof.scope, qualification.validFrom, qualification.validTo,
+    ];
+    await expect(bind(args)).resolves.toEqual({ valid: true, valid_until: new Date(qualification.validTo) });
+    await withRlsTransaction(fixture.pool, familyContext, async (tx) => {
+      const published = await getProfessionalKnowledgeVersion(tx, candidate.versionId);
+      expect(published?.revision).toBe(release.revision);
+      await expect(verifyProfessionalKnowledgeConsumption(tx, {
+        caseId, version: published!, proof, qualification,
+      })).resolves.toEqual({ valid: true, validUntil: new Date(qualification.validTo) });
+      const { rows } = await tx.query('SELECT id FROM staff_assignments WHERE id=$1', [assignment!.id]);
+      expect(rows).toEqual([]);
+      const evidence = await tx.query(
+        'SELECT id FROM professional_knowledge_approval_evidence WHERE approval_proof_ref=$1',
+        [proof.proofId],
+      );
+      expect(evidence.rows).toEqual([]);
+      const command = await tx.query(`
+        SELECT owner.rolname, owner.rolsuper, owner.rolbypassrls, command.prosecdef,
+               NOT EXISTS (
+                 SELECT 1 FROM aclexplode(COALESCE(command.proacl, acldefault('f', command.proowner)))
+                 WHERE grantee=0 AND privilege_type='EXECUTE'
+               ) AS private_execute
+        FROM pg_proc command
+        JOIN pg_namespace namespace ON namespace.oid=command.pronamespace
+        JOIN pg_roles owner ON owner.oid=command.proowner
+        WHERE namespace.nspname='app' AND command.proname='verify_professional_knowledge_consumption'
+      `);
+      expect(command.rows).toEqual([{
+        rolname: 'xiaoshuyin_migrator', rolsuper: false, rolbypassrls: false, prosecdef: true, private_execute: true,
+      }]);
+    });
+    const denied = { valid: false, valid_until: null };
+    for (const [index, value] of [
+      [0, crypto.randomUUID()], [1, crypto.randomUUID()], [2, release.revision + 1],
+      [3, 'wrong-proof'], [4, 'd'.repeat(64)], [5, crypto.randomUUID()], [6, crypto.randomUUID()],
+      [7, 'wrong-reviewer'], [8, crypto.randomUUID()], [9, 'wrong-qualification'],
+      [10, { ...scope, scenePackageVersion: 'wrong' }],
+      [11, { ...scope, scenePackageVersion: 'wrong' }],
+      [12, new Date(now + 60_000).toISOString()], [13, new Date(now - 1_000).toISOString()],
+    ] as const) {
+      const mismatch = [...args];
+      mismatch[index] = value;
+      await expect(bind(mismatch)).resolves.toEqual(denied);
+    }
+    await expect(bind(args, { ...familyContext, purpose: 'FAMILY_MANAGEMENT' })).resolves.toEqual(denied);
+    await admin.query('INSERT INTO family_members (family_id, person_id) VALUES ($1,$2)', [familyId, outsider.personId]);
+    await expect(bind(args, { ...familyContext, accountId: outsider.accountId, personId: outsider.personId }))
+      .resolves.toEqual(denied);
+    await admin.query(`UPDATE accounts SET status='DISABLED' WHERE id=$1`, [reviewer.accountId]);
+    await expect(bind(args)).resolves.toEqual(denied);
+    await admin.query(`UPDATE accounts SET status='ACTIVE' WHERE id=$1`, [reviewer.accountId]);
+    await admin.query(
+      'UPDATE staff_assignments SET revoked_at=clock_timestamp(), revoked_by_account_id=$2 WHERE id=$1',
+      [assignment!.id, reviewer.accountId],
+    );
+    await expect(bind(args)).resolves.toEqual(denied);
   });
 
   it('collapses wrong Family Case and protected asset state into one non-enumerating denial', async () => {
