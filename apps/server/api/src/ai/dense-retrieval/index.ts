@@ -491,7 +491,7 @@ export function validateDenseRerankResult(request: RerankRequest, result: Rerank
   const positions = new Map(request.candidates.map(({ candidateId }, index) => [candidateId, index]));
   const seen = new Set<string>();
   if (result.results.length !== positions.size || positions.size !== request.candidates.length ||
-      result.provider !== 'ALIBABA_DASHSCOPE' || result.configuredModelId !== 'qwen3-rerank' ||
+      result.configuredModelId !== 'qwen3-rerank' ||
       result.configuredModelRevision !== null || !result.providerRequestId) fail('INVALID', 'DENSE_RERANK_RESULT_INVALID');
   for (const [index, row] of result.results.entries()) {
     const previous = result.results[index - 1];
