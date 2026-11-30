@@ -13,9 +13,11 @@ import {
   revokeConsent,
   type LoginResult,
 } from '../setup/api.js';
-import { createCase } from '../setup/participation.js';
+import { acceptInvite, createCase, invite } from '../setup/participation.js';
+import { candidateSession, confirmerDecision, startBinding } from '../setup/identity-binding.js';
 import { getCurrentNoticeHash } from '@xiaoshuyin/compliance';
 import {
+  insertGoalVersion,
   runSafetyPrecheck,
   type ApprovedPolicyIdentity,
 } from '@xiaoshuyin/domain';
@@ -990,6 +992,138 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       headers: auth(f.manager.token),
     });
     expect(kase.json().phase).toBe('GOALS');
+  });
+
+  it('does not use an active child’s private participation response as shared Goal evidence', async () => {
+    const f = await fixture('goal-private-child-action');
+    const scene = await finishA2010ForGoal(f);
+    const formulation = await currentGoalFormulation(f);
+    const invitation = await invite(app, f.manager.token, f.caseId, f.targetPersonId);
+    expect(invitation.statusCode, invitation.body).toBe(201);
+    const { inviteToken, participationId } = invitation.json();
+    const harness = { app, admin };
+    const binding = await startBinding(harness, {
+      guardian: f.manager, familyId: f.familyId, targetPersonId: f.targetPersonId,
+      invitationToken: inviteToken, participationId,
+    }, `goal_private_child_action_${crypto.randomUUID()}`);
+    const confirmedBinding = await confirmerDecision(harness, f.manager.token, binding.attemptId, {
+      personId: f.targetPersonId, decision: 'AFFIRM',
+    });
+    expect(confirmedBinding.statusCode, confirmedBinding.body).toBe(200);
+    const candidate = await candidateSession(harness, binding.contextToken);
+    expect(candidate.statusCode, candidate.body).toBe(200);
+    const token = candidate.json().sessionToken;
+    const accepted = await acceptInvite(app, token, inviteToken);
+    expect(accepted.statusCode, accepted.body).toBe(200);
+
+    const responsibility = 'I will leave my phone outside my bedroom on school nights.';
+    const privateResponse = await app.inject({
+      method: 'POST',
+      url: `/api/v1/participations/${participationId}/responses`,
+      headers: commandHeaders(token, 'goal-private-action'),
+      payload: { content: responsibility },
+    });
+    expect(privateResponse.statusCode, privateResponse.body).toBe(201);
+    const { id } = privateResponse.json();
+    const rejected = await saveGoalFor(f, scene.caseVersion, formulation, 'goal-private-action-reuse', {
+      participantResponsibilities: [{
+        personId: f.targetPersonId, responsibility,
+        evidenceRefs: [{ type: 'DIALOGUE_MESSAGE', id }],
+      }],
+    });
+    expect(rejected.statusCode, rejected.body).toBe(422);
+    expect(rejected.body).not.toContain(responsibility);
+    expect((await admin.query('SELECT id FROM goals WHERE case_id=$1',[f.caseId])).rows).toEqual([]);
+  });
+
+  it('requires the Goal author to cite their own exact action when taking responsibility', async () => {
+    const f = await fixture('goal-self-responsibility');
+    const scene = await finishA2010ForGoal(f);
+    const formulation = await currentGoalFormulation(f);
+    const invitation = await invite(app, f.manager.token, f.caseId, f.manager.personId);
+    expect(invitation.statusCode, invitation.body).toBe(201);
+    const participation = await acceptInvite(app, f.manager.token, invitation.json().inviteToken);
+    expect(participation.statusCode, participation.body).toBe(200);
+
+    const responsibility = 'I will switch off my own phone during the family dinner each weekday.';
+    const submitSource = async (content: string) => {
+      const message = await app.inject({
+        method: 'POST',
+        url: `/api/v1/cases/${f.caseId}/messages`,
+        headers: commandHeaders(f.manager.token, 'goal-responsibility-source'),
+        payload: { content },
+      });
+      expect(message.statusCode, message.body).toBe(201);
+      return { type: 'DIALOGUE_MESSAGE', id: message.json().id };
+    };
+    const unrelated = await submitSource('We had breakfast at the usual time.');
+    const responsibilityFor = (id: string) => [{
+      personId: f.manager.personId,
+      responsibility,
+      evidenceRefs: [{ type: 'DIALOGUE_MESSAGE' as const, id }],
+    }];
+    const saveWith = (id: string) => saveGoalFor(
+      f, scene.caseVersion, formulation, `goal-responsibility-${id}`, {
+        participantResponsibilities: responsibilityFor(id),
+      }
+    );
+    const rejected = await saveWith(unrelated.id);
+    expect(rejected.statusCode, rejected.body).toBe(422);
+
+    const asManager = {
+      accountId: f.manager.accountId, personId: f.manager.personId,
+      familyId: f.familyId, purpose: 'FAMILY_MANAGEMENT',
+    };
+    // Seed an unconfirmed draft produced by the previous permissive version.
+    // The normal SAVE route above remains the authority for all new drafts.
+    const { operation: _operation, ...contract } = goalSavePayload(formulation);
+    const legacy = await withRlsTransaction(appPool, asManager, (tx) => insertGoalVersion(tx, {
+      goalId: null, familyId: f.familyId, caseId: f.caseId, version: 1, supersedesVersion: null,
+      savedByPersonId: f.manager.personId,
+      contract: { ...contract, participantResponsibilities: responsibilityFor(unrelated.id) },
+    }));
+    const legacyConfirm = await confirmGoalFor(
+      f, scene.caseVersion, legacy.goal_id, legacy.version, 'goal-legacy-action-confirm'
+    );
+    expect(legacyConfirm.statusCode, legacyConfirm.body).toBe(422);
+    await expect(withRlsTransaction(appPool, asManager, (tx) => tx.query(
+      'SELECT app.confirm_goal_transition($1,$2,$3,$4,$5)',
+      [f.caseId, scene.caseVersion, legacy.goal_id, legacy.version, f.manager.personId]
+    ))).rejects.toThrow('GOAL_CONFIRM_TRANSITION_PARTICIPANT_EVIDENCE_INVALID');
+    const oldState = await admin.query(
+      'SELECT c.phase,c.version,g.confirmation_state FROM cases c JOIN goals g ON g.case_id=c.id WHERE g.id=$1',
+      [legacy.id]
+    );
+    expect(oldState.rows).toEqual([{
+      phase: 'GOALS', version: scene.caseVersion, confirmation_state: 'UNCONFIRMED',
+    }]);
+
+    const action = await submitSource(responsibility);
+    const saved = await saveWith(action.id);
+    expect(saved.statusCode, saved.body).toBe(201);
+    const { goalId, goalVersion, caseVersion } = saved.json();
+    const readGoal = () => admin.query(
+      `SELECT c.phase, g.confirmation_state, g.parent_actions, g.participant_responsibilities
+         FROM goals g JOIN cases c ON c.id=g.case_id
+        WHERE g.goal_id=$1 AND g.version=$2`,
+      [goalId, goalVersion]
+    );
+    const savedContract = {
+      parent_actions: contract.parentActions,
+      participant_responsibilities: responsibilityFor(action.id),
+    };
+    expect((await readGoal()).rows).toEqual([{
+      phase: 'GOALS', confirmation_state: 'UNCONFIRMED', ...savedContract,
+    }]);
+
+    const confirmed = await confirmGoalFor(
+      f, caseVersion, goalId, goalVersion, `goal-confirm-self-action-${goalId}`
+    );
+    expect(confirmed.statusCode, confirmed.body).toBe(200);
+    expect(confirmed.json().phase).toBe('PLANNING');
+    expect((await readGoal()).rows).toEqual([{
+      phase: 'PLANNING', confirmation_state: 'CONFIRMED', ...savedContract,
+    }]);
   });
 
   it('continues the canonical flow through SAVE and atomic ConfirmGoal to PLANNING', async () => {
