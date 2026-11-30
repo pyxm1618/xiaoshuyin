@@ -257,12 +257,18 @@ function writeCommonSnapshot(
 describe('Phase 4 immutable draft persistence in PostgreSQL', () => {
   let first: Basis;
   let second: Basis;
+  let trustedCommitApplied: boolean;
 
   beforeAll(async () => {
     const registered = await admin.query(
       "SELECT to_regclass('public.plan_versions')::text AS plans, to_regclass('public.intervention_instances')::text AS instances",
     );
     expect(registered.rows).toEqual([{ plans: 'plan_versions', instances: 'intervention_instances' }]);
+    const { rows: [migration] } = await admin.query<{ applied: boolean }>(
+      'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename=$1) AS applied',
+      ['057_phase4_caregiver_draft_trusted_commit.sql'],
+    );
+    trustedCommitApplied = migration!.applied;
     first = await createBasis();
     second = await createBasis();
   });
@@ -272,8 +278,11 @@ describe('Phase 4 immutable draft persistence in PostgreSQL', () => {
   });
 
   it('grants only scoped table reads and tracks the draft gateway migration', async () => {
+    const gatewayApplied = await phase4DraftGatewayApplied(admin);
     const { rows: [boundary] } = await app.query(
       `SELECT to_regprocedure('app.write_caregiver_draft(jsonb)') IS NOT NULL AS gateway_present,
+              coalesce(has_function_privilege(current_user,
+                to_regprocedure('app.write_caregiver_draft(jsonb)'), 'EXECUTE'), false) AS gateway_execute,
               (SELECT array_agg(c.relname::text ORDER BY c.relname)
                  FROM pg_class c WHERE c.relnamespace='public'::regnamespace
                   AND c.relname IN ('intervention_instances','plan_versions','plan_version_interventions',
@@ -283,13 +292,38 @@ describe('Phase 4 immutable draft persistence in PostgreSQL', () => {
                   AND NOT has_any_column_privilege(current_user,c.oid,'INSERT,UPDATE')) AS fenced`,
     );
     expect(boundary).toEqual({
-      gateway_present: await phase4DraftGatewayApplied(admin),
+      gateway_present: gatewayApplied,
+      gateway_execute: gatewayApplied && !trustedCommitApplied,
       fenced: ['case_followup_schedules', 'intervention_instances', 'plan_version_interventions', 'plan_versions', 'tasks'],
     });
   });
 
-  it('uses the scoped app gateway for exact selection and proposal while retaining direct DML denial', async () => {
+  it('preserves the historical 048 writer behavior and closes its app-role entry at 057', async () => {
     const owner = await createBasis();
+    if (trustedCommitApplied) {
+      const readCounts = () => appScope(owner, owner.familyId, tx => tx.query(
+        `SELECT (SELECT count(*)::int FROM intervention_instances WHERE case_id=$1) AS selections,
+                (SELECT count(*)::int FROM plan_versions WHERE case_id=$1) AS plans,
+                (SELECT count(*)::int FROM plan_version_interventions WHERE case_id=$1) AS associations`,
+        [owner.caseId],
+      ));
+      const before = (await readCounts()).rows;
+      expect(before).toEqual([{ selections: 1, plans: 0, associations: 0 }]);
+      // The bare function must deny execution before examining any argument.
+      await expect(appScope(owner, owner.familyId, tx =>
+        tx.query('SELECT app.write_caregiver_draft(NULL::jsonb)')))
+        .rejects.toMatchObject({ code: '42501' });
+      await expect(appScope(owner, owner.familyId, tx => repeatSelection(tx, owner)))
+        .rejects.toMatchObject({ code: '42501' });
+      await expect(appScope(owner, owner.familyId, tx => draft(tx, owner)))
+        .rejects.toMatchObject({ code: '42501' });
+      expect((await readCounts()).rows).toEqual(before);
+      return;
+    }
+
+    // Only databases with the historical 048 grant run the existing scoped
+    // selection/proposal and rollback assertions against the old writer.
+
     const evaluation = {
       allowed: true, approvalStatus: 'VALID', approvalProofRef: 'fixture:approval',
       approvalArtifactIdentity: 'fixture:artifact', sceneId: 'DIGITAL_USE', scenePackageVersion: 'v1',
