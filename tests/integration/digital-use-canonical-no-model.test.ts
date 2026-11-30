@@ -1635,8 +1635,63 @@ describe('Slice 12 canonical no-model production orchestration', () => {
 
   it.each([false, true])('selects and proposes a caregiver draft over HTTP (fixed review day=%s)', async (fixedReviewDay) => {
     const signInCode = `draft-command-${crypto.randomUUID()}`;
-    const f = await prepareCatalogCase('caregiver-draft-command',
-      'My child refused to sign. I am willing to change my own response.', signInCode);
+    const f = await fixture('caregiver-draft-command', signInCode);
+    const refusal = await app.inject({
+      method: 'POST', url: `/api/v1/cases/${f.caseId}/messages`,
+      headers: commandHeaders(f.manager.token),
+      payload: { content: 'My child refused to sign. I am willing to change my own response.' },
+    });
+    expect(refusal.statusCode, refusal.body).toBe(201);
+    const prepared = await finishA2010ForGoal(f);
+    const formulation = await currentGoalFormulation(f);
+    const assessment = (answer: 'YES' | 'NO', caseVersion: number, nodeRevision: number, token = f.manager.token) =>
+      app.inject({
+        method: 'POST',
+        url: `/api/v1/cases/${f.caseId}/scene/nodes/A3000/responses`,
+        headers: commandHeaders(token, `goal-source-${answer}-${crypto.randomUUID()}`),
+        payload: {
+          targetPersonId: f.targetPersonId,
+          expectedCaseVersion: caseVersion,
+          expectedNodeRevision: nodeRevision,
+          expectedScenePackageVersion: 'v1',
+          response: {
+            kind: 'SELF_ASSESSMENT',
+            answers: {
+              emotionAttention: answer,
+              negotiatedAgreement: 'YES',
+              trustsAgreement: 'YES',
+              familyCoordination: 'YES',
+              parentEmotionFluctuation: 'YES',
+              keepsPromises: 'YES',
+            },
+          },
+        },
+      });
+
+    const availableNode = prepared.nodes.find((node: { nodeCode: string }) => node.nodeCode === 'A3000');
+    const originalResponse = await assessment('YES', prepared.caseVersion, availableNode?.revision ?? 0);
+    expect(originalResponse.statusCode, originalResponse.body).toBe(200);
+    const originalScene = originalResponse.json();
+    const originalNode = originalScene.nodes.find((node: { nodeCode: string }) => node.nodeCode === 'A3000');
+    expect(originalNode.status).toBe('COMPLETED');
+
+    const { rows: [original] } = await admin.query(
+      `SELECT id, content, source_person_id FROM assertions
+        WHERE case_id=$1 AND content LIKE 'DUFA:v1:a3000.emotionAttention:%'`,
+      [f.caseId]
+    );
+    expect(original).toMatchObject({ source_person_id: f.manager.personId });
+    const sourceRef = { type: 'ASSERTION', id: original.id };
+    const saved = await saveGoalFor(f, originalScene.caseVersion, formulation, 'goal-save-source-correction', {
+      baselineRefs: [sourceRef],
+      dependencyRefs: [...formulation.dependencyRefs, { type: 'EVIDENCE', evidence: sourceRef }],
+    });
+    expect(saved.statusCode, saved.body).toBe(201);
+    const { goalId, goalVersion, caseVersion } = saved.json();
+    const confirmed = await confirmGoalFor(f, caseVersion, goalId, goalVersion, 'goal-confirm-source-correction');
+    expect(confirmed.statusCode, confirmed.body).toBe(200);
+    expect(confirmed.json().phase).toBe('PLANNING');
+
     const reviewer = await createCatalogReviewer();
     const { definition, exactDefinition } = await createCatalogDefinition(reviewer, fixedReviewDay);
     const owner = await vi.importActual<
@@ -1762,6 +1817,24 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         ...draft.json(), caseVersion: restoredVersion,
         intervention: { ...draft.json().intervention, caseVersion: restoredVersion },
       });
+
+      const corrected = await assessment('NO', restoredVersion, originalNode.revision, reopened.token);
+      expect(corrected.statusCode, corrected.body).toBe(200);
+      const rejected = await propose(reviewAt, {
+        ...commandHeaders(reopened.token), 'if-match': `"case-v${corrected.json().caseVersion}"`,
+      });
+      expect(rejected.statusCode, rejected.body).toBe(409);
+      expect(rejected.json()).toMatchObject({ code: 'GOAL_NOT_CURRENT' });
+      const retained = await app.inject({
+        method: 'GET', url: `/api/v1/plans/${draft.json().id}`, headers: auth(reopened.token),
+      });
+      expect(retained.statusCode, retained.body).toBe(200);
+      expect(retained.json()).toEqual({
+        ...draft.json(), caseVersion: corrected.json().caseVersion,
+        intervention: { ...draft.json().intervention, caseVersion: corrected.json().caseVersion },
+        goal: { ...draft.json().goal, reviewState: 'NEEDS_REVIEW' },
+      });
+
 
       const { rows } = await admin.query(
         `SELECT phase,
