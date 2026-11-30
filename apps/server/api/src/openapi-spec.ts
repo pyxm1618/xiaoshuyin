@@ -59,6 +59,8 @@ import {
   BindingContextInvalidError,
   CreateCaseMessageRequest,
   CaseMessageResponse,
+  InitialProblemStatementReceiptResponse,
+  InitialProblemStatementConflictError,
   SwitchPrimaryCaseRequest,
   SwitchPrimaryCaseResponse,
   UnauthenticatedError,
@@ -206,6 +208,8 @@ export function buildOpenApiDocument() {
     CaseNotFoundError: toJsonSchema(CaseNotFoundErrorSchema),
     CreateCaseMessageRequest: toJsonSchema(CreateCaseMessageRequest),
     CaseMessageResponse: toJsonSchema(CaseMessageResponse),
+    InitialProblemStatementReceiptResponse: toJsonSchema(InitialProblemStatementReceiptResponse),
+    InitialProblemStatementConflictError: toJsonSchema(InitialProblemStatementConflictError),
     SwitchPrimaryCaseRequest: toJsonSchema(SwitchPrimaryCaseRequest),
     SwitchPrimaryCaseResponse: toJsonSchema(SwitchPrimaryCaseResponse),
     UnauthenticatedError: toJsonSchema(UnauthenticatedError),
@@ -647,14 +651,37 @@ export function buildOpenApiDocument() {
             oneOf: [ref('CurrentFamilyNotFoundError'), ref('CaseNotFoundError')],
           }),
           '409': jsonResponse(
-            '`CURRENT_FAMILY_AMBIGUOUS` / `IDEMPOTENCY_PAYLOAD_MISMATCH`',
+            '`CURRENT_FAMILY_AMBIGUOUS` / `IDEMPOTENCY_PAYLOAD_MISMATCH` / initial statement conflicts',
             {
               oneOf: [
                 ref('CurrentFamilyAmbiguousError'),
                 ref('IdempotencyPayloadMismatchError'),
+                ref('InitialProblemStatementConflictError'),
               ],
             }
           ),
+          '422': refResponse('`VALIDATION_ERROR`', 'ValidationError'),
+          '500': refResponse('`INTERNAL_ERROR`', 'InternalError'),
+        },
+      },
+    },
+    '/api/v1/cases/{id}/messages/initial-statement-receipt': {
+      get: {
+        tags: ['case'],
+        operationId: 'getInitialProblemStatementReceipt',
+        summary: 'Recover a current initial problem statement receipt',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+          paramRef('IdempotencyKeyHeader'),
+        ],
+        responses: {
+          '200': refResponse('Current receipt or unconfirmed', 'InitialProblemStatementReceiptResponse'),
+          '401': refResponse('`UNAUTHENTICATED`', 'UnauthenticatedError'),
+          '404': jsonResponse('`CURRENT_FAMILY_NOT_FOUND` / `CASE_NOT_FOUND`', {
+            oneOf: [ref('CurrentFamilyNotFoundError'), ref('CaseNotFoundError')],
+          }),
+          '409': refResponse('`CURRENT_FAMILY_AMBIGUOUS`', 'CurrentFamilyAmbiguousError'),
           '422': refResponse('`VALIDATION_ERROR`', 'ValidationError'),
           '500': refResponse('`INTERNAL_ERROR`', 'InternalError'),
         },
