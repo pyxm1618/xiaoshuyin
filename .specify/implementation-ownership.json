@@ -488,6 +488,19 @@
       }
     },
     {
+      "id": "phase4-caregiver-followup-queue-migration-052",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/052_phase4_caregiver_followup_queue.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
       "id": "common-core-goal-service",
       "match": {
         "kind": "EXACT",
