@@ -1278,7 +1278,10 @@ export interface components {
                 reason: "ENTRY_AUTHORIZATION_SCOPE_NOT_APPROVED";
             };
         };
-        CreateCaseRequest: Record<string, never>;
+        CreateCaseRequest: Record<string, never> | {
+            /** @constant */
+            mode: "START_PRIMARY";
+        };
         CaseResponse: {
             /** Format: uuid */
             id: string;
@@ -3558,6 +3561,15 @@ export interface operations {
             };
         };
         responses: {
+            /** @description 普通开始承接获准读取的当前主案 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseResponse"];
+                };
+            };
             /** @description Case 已创建（或幂等重放原结果） */
             201: {
                 headers: {
@@ -3594,7 +3606,7 @@ export interface operations {
                     "application/json": components["schemas"]["CurrentFamilyNotFoundError"];
                 };
             };
-            /** @description `CURRENT_FAMILY_AMBIGUOUS`（current Family 无法唯一解析，真实可达） / `IDEMPOTENCY_PAYLOAD_MISMATCH`（共享幂等合同；当前 public HTTP command shape 下不可达） */
+            /** @description `CURRENT_FAMILY_AMBIGUOUS` / `IDEMPOTENCY_PAYLOAD_MISMATCH` / `CASE_START_RECHECK_REQUIRED`（普通开始的历史主案已变更，请重新查询） */
             409: {
                 headers: {
                     [name: string]: unknown;

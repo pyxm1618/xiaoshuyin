@@ -393,7 +393,10 @@ export const CasePhase = z.enum([
 ]);
 export type CasePhaseType = z.infer<typeof CasePhase>;
 
-export const CreateCaseRequest = z.strictObject({});
+export const CreateCaseRequest = z.union([
+  z.strictObject({}),
+  z.strictObject({ mode: z.literal('START_PRIMARY') }),
+]);
 export type CreateCaseRequestType = z.infer<typeof CreateCaseRequest>;
 
 export const CaseResponse = z.strictObject({

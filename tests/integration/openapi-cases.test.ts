@@ -212,13 +212,21 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
     );
   });
 
-  it('CreateCaseRequest is a strict empty business object', () => {
-    const schema = resolveRef(
-      spec.paths['/api/v1/cases'].post.requestBody.content['application/json'].schema
-    );
-    expect(schema.additionalProperties).toBe(false);
-    expect(Object.keys(schema.properties ?? {})).toEqual([]);
-    expect(schema.required ?? []).toEqual([]);
+  it('CreateCaseRequest preserves the strict empty body and exposes only the strict ordinary-start mode', () => {
+    const operation = spec.paths['/api/v1/cases'].post;
+    const schema = resolveRef(operation.requestBody.content['application/json'].schema);
+    expect(schema.anyOf).toHaveLength(2);
+    const [legacy, ordinaryStart] = schema.anyOf;
+    expect(legacy.additionalProperties).toBe(false);
+    expect(Object.keys(legacy.properties ?? {})).toEqual([]);
+    expect(legacy.required ?? []).toEqual([]);
+    expect(ordinaryStart.additionalProperties).toBe(false);
+    expect(ordinaryStart.required).toEqual(['mode']);
+    expect(ordinaryStart.properties).toEqual({
+      mode: { type: 'string', const: 'START_PRIMARY' },
+    });
+    expect(schemaOf(operation, '200')).toEqual(schemaOf(operation, '201'));
+    expect(operation.responses['409'].description).toContain('CASE_START_RECHECK_REQUIRED');
   });
 
   it('CaseResponse exposes exactly the seven frozen fields', () => {
@@ -266,7 +274,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
 
   it('all pre-Slice-7 Case operations declare the real 409 status (MEDIUM-01)', () => {
     expect(Object.keys(spec.paths['/api/v1/cases'].post.responses).sort()).toEqual([
-      '201', '401', '403', '404', '409', '422', '500',
+      '200', '201', '401', '403', '404', '409', '422', '500',
     ]);
     expect(Object.keys(spec.paths['/api/v1/cases'].get.responses).sort()).toEqual([
       '200', '401', '403', '404', '409', '500',

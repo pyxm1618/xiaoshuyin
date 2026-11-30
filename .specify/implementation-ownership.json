@@ -329,6 +329,7 @@
       "ownership": {
         "kind": "SHARED",
         "features": [
+          "002-case-core",
           "004-case-participant-core",
           "008-problem-formulation-core",
           "foundation-remaining-remediation",
@@ -348,6 +349,7 @@
       "ownership": {
         "kind": "SHARED",
         "features": [
+          "002-case-core",
           "004-case-participant-core",
           "008-problem-formulation-core",
           "foundation-remaining-remediation",
@@ -367,6 +369,7 @@
       "ownership": {
         "kind": "SHARED",
         "features": [
+          "002-case-core",
           "004-case-participant-core",
           "008-problem-formulation-core",
           "foundation-remaining-remediation",
@@ -587,6 +590,45 @@
       "match": {
         "kind": "EXACT",
         "path": "db/migrations/043_professional_knowledge_audit_and_self_review_boundary.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "017-professional-knowledge-foundation"
+        ]
+      }
+    },
+    {
+      "id": "professional-knowledge-migration-050",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/050_professional_knowledge_audit_integrity.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "017-professional-knowledge-foundation"
+        ]
+      }
+    },
+    {
+      "id": "professional-knowledge-migration-051",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/051_professional_knowledge_trusted_commit.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "017-professional-knowledge-foundation"
+        ]
+      }
+    },
+    {
+      "id": "professional-knowledge-commit-key-provisioning",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/operations/provision-professional-knowledge-commit-key.mjs"
       },
       "ownership": {
         "kind": "FEATURE",
@@ -1093,6 +1135,7 @@
       "ownership": {
         "kind": "SHARED",
         "features": [
+          "002-case-core",
           "001-family-identity-core",
           "004-case-participant-core",
           "008-problem-formulation-core",
@@ -1492,6 +1535,33 @@
           "010-compliance-feature-policy-foundation",
           "foundation-remaining-remediation",
           "fe002-upstream-integration-readiness"
+        ]
+      }
+    },
+    {
+      "id": "case-message-route",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/routes/messages.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "003-evidence-core"
+        ]
+      }
+    },
+    {
+      "id": "shared-dialogue-message-writer",
+      "match": {
+        "kind": "EXACT",
+        "path": "packages/domain/src/internal/message-writer.ts"
+      },
+      "ownership": {
+        "kind": "SHARED",
+        "features": [
+          "003-evidence-core",
+          "004-case-participant-core"
         ]
       }
     }
