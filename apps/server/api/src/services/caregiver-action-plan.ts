@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import type pg from 'pg';
 import type { z } from 'zod';
 import { sql } from 'drizzle-orm';
@@ -6,6 +7,7 @@ import {
   type CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, type CaregiverPlanProposalRequest,
 } from '../../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
 import {
+  canonicalJson,
   decideOrdinaryProgression,
   getCaseForUpdate,
   getSceneNodeState,
@@ -270,6 +272,7 @@ async function projectCaregiverDraft(
 
 type CaregiverCommandInput = {
   actor: { accountId: string; personId: string };
+  session: { epoch: number; exp: number };
   caseId: string;
   expectedCaseVersion: number;
   idempotencyKey: string;
@@ -347,6 +350,83 @@ async function prepareCaregiverDraftIntent(
   };
 }
 
+type DraftScope = { familyId: string; caseId: string; accountId: string; personId: string };
+type DraftBasis = Awaited<ReturnType<typeof prepareCaregiverDraftIntent>>['intent'];
+type DraftIntent = DraftBasis & (
+  | { kind: 'SELECT_INTERVENTION' }
+  | {
+      kind: 'PROPOSE_PLAN'; interventionInstanceId: string; version: number;
+      predecessorPlanVersionId: string | null;
+      tasks: readonly {
+        ownerPersonId: string; requiredCollaboratorPersonIds: readonly string[]; action: string;
+        triggerOrCadence: string; observationMethod: string; supportOrBarrierPlan: string;
+      }[];
+      reviewAt: string; reviewConditions: readonly string[]; adjustConditions: readonly string[];
+      pauseConditions: readonly string[]; safetyConditions: readonly string[];
+    }
+);
+
+const DRAFT_COMMIT_PROTOCOL = 'xiaoshuyin.phase4.caregiver-draft.commit.v1';
+
+function invalidDraftCommit(reason: 'REQUIRED' | 'INVALID'): never {
+  throw Object.assign(new Error('CAREGIVER_DRAFT_TRUSTED_COMMIT_' + reason), { code: '42501' });
+}
+
+function signCaregiverDraftCommit(payload: string) {
+  const keyId = process.env['CAREGIVER_DRAFT_COMMIT_KEY_ID'];
+  const key = process.env['CAREGIVER_DRAFT_COMMIT_KEY'];
+  if (!keyId || !key) invalidDraftCommit('REQUIRED');
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(keyId) || !/^[a-f0-9]{64}$/.test(key) ||
+      Buffer.byteLength(payload, 'utf8') > 1_048_576) invalidDraftCommit('INVALID');
+  const mac = createHmac('sha256', Buffer.from(key, 'hex'))
+    .update(`${DRAFT_COMMIT_PROTOCOL}:${keyId}:${payload}`, 'utf8').digest();
+  return { keyId, mac };
+}
+
+async function verifyDraftRelease(scope: DraftScope, basis: DraftBasis) {
+  const { familyId, caseId } = scope;
+  const releaseScope = { familyId, caseId, scenePackageVersion: basis.scenePackageVersion };
+  const decision = basis.eligibilityResult;
+  if (!decision.approvalProvenance || !(await verifyCaregiverCatalogReleaseSet(releaseScope, [decision]))) {
+    draftConflict('ELIGIBILITY_UNVERIFIED');
+  }
+  return {
+    scope: releaseScope,
+    definitions: [{ id: basis.definitionId, version: basis.definitionVersion, contentHash: basis.definitionHash }],
+    eligibilityDigest: hashPayload(decision),
+  };
+}
+
+async function revalidateDraftBasis(client: pg.PoolClient, scope: DraftScope, expected: DraftBasis) {
+  const { intent } = await prepareCaregiverDraftIntent(
+    client, scope, expected.caseVersion, { id: expected.goalId, version: expected.goalVersion },
+    { definitionId: expected.definitionId, definitionVersion: expected.definitionVersion, contentHash: expected.definitionHash },
+    expected.interventionCode, false,
+  );
+  if (hashPayload(intent) !== hashPayload(expected)) draftConflict('ELIGIBILITY_UNVERIFIED');
+  return verifyDraftRelease(scope, intent);
+}
+
+function releaseDeadline(basis: DraftBasis): number {
+  const proof = basis.eligibilityResult.approvalProvenance;
+  if (!proof) draftConflict('ELIGIBILITY_UNVERIFIED');
+  return proof.effectiveTo === null ? Infinity : Date.parse(proof.effectiveTo);
+}
+
+function draftExpiry(basis: DraftBasis, sessionExpiresAt: Date, issuedAt: Date): Date {
+  const expiresAt = new Date(Math.min(issuedAt.getTime() + 30_000, sessionExpiresAt.getTime(), releaseDeadline(basis)));
+  if (!(expiresAt > issuedAt)) invalidDraftCommit('INVALID');
+  return expiresAt;
+}
+
+async function draftDeadlineIsCurrent(client: pg.PoolClient, deadline: Date): Promise<boolean> {
+  if (!Number.isFinite(deadline.getTime())) return false;
+  const { rows } = await client.query<{ valid: boolean }>(
+    'SELECT clock_timestamp() < $1::timestamptz AS valid', [deadline],
+  );
+  return rows[0]?.valid === true;
+}
+
 async function readDraftCommandReceipt(
   client: pg.PoolClient,
   scope: { familyId: string; caseId: string; accountId: string; personId: string },
@@ -379,10 +459,12 @@ async function executeCaregiverDraft(
   command: Command,
 ): Promise<z.infer<typeof CaregiverInterventionSelectionResponse> | CaregiverDraftVersion> {
   return withDrizzleIdentityTransaction(pool, { ...input.actor, purpose: 'SELF_IDENTITY' }, async (tx, client) => {
-    const account = await client.query<{ status: string }>(
-      'SELECT status FROM accounts WHERE id=$1 FOR SHARE', [input.actor.accountId],
+    const sessionExpiresAt = new Date(input.session.exp * 1000);
+    const account = await client.query<{ status: string; session_epoch: number }>(
+      'SELECT status, session_epoch FROM accounts WHERE id=$1 FOR SHARE', [input.actor.accountId],
     );
-    if (account.rows[0]?.status !== 'ACTIVE') {
+    if (account.rows[0]?.status !== 'ACTIVE' || account.rows[0].session_epoch !== input.session.epoch ||
+        !(await draftDeadlineIsCurrent(client, sessionExpiresAt))) {
       throw Object.assign(new Error('UNAUTHENTICATED'), { code: 'UNAUTHENTICATED', statusCode: 401 });
     }
     const familyId = await requireCurrentFamily(client, input.actor.personId);
@@ -401,10 +483,34 @@ async function executeCaregiverDraft(
     const kase = await getCaseForUpdate(client, input.caseId);
     if (kase === null || kase.family_id !== familyId) caseNotFound();
     const caseVersion = kase.version;
+    const request = { familyId, caseId: input.caseId, expectedCaseVersion: input.expectedCaseVersion, command };
+    const requestHash = hashPayload(request);
+    let committed: { basis: DraftBasis; expiresAt: Date } | undefined;
+    const submit = async (basis: DraftBasis, intent: DraftIntent) => {
+      const releaseSetBasis = await revalidateDraftBasis(client, scope, basis);
+      const { rows } = await client.query<{ transaction_id: string; issued_at: Date; result_id: string }>(
+        'SELECT pg_current_xact_id()::text AS transaction_id, clock_timestamp() AS issued_at, uuidv7() AS result_id',
+      );
+      const clock = rows[0];
+      if (!clock) invalidDraftCommit('INVALID');
+      const expiresAt = draftExpiry(basis, sessionExpiresAt, clock.issued_at);
+      const payload = canonicalJson({
+        protocol: DRAFT_COMMIT_PROTOCOL, operation: command.action, transactionId: clock.transaction_id,
+        ...scope, purpose: 'FAMILY_MANAGEMENT', sessionEpoch: input.session.epoch,
+        sessionExpiresAt: sessionExpiresAt.toISOString(), requestCanonical: canonicalJson(request),
+        requestHash, idempotencyKeyHash: hashPayload(input.idempotencyKey),
+        issuedAt: clock.issued_at.toISOString(), expiresAt: expiresAt.toISOString(),
+        releaseSetBasis, intent: { ...intent, resultId: clock.result_id },
+      });
+      const id = await writeCaregiverDraft(client, { ...signCaregiverDraftCommit(payload), payload });
+      if (id !== clock.result_id) invalidDraftCommit('INVALID');
+      committed = { basis, expiresAt };
+      return id;
+    };
     const outcome = await runIdempotentCommandInTransaction(client, {
       ...input.actor, purpose: 'FAMILY_MANAGEMENT', commandType: command.action,
       idempotencyKey: input.idempotencyKey,
-      requestHash: hashPayload({ familyId, caseId: input.caseId, expectedCaseVersion: input.expectedCaseVersion, command }),
+      requestHash,
     }, async () => {
       const progression = decideOrdinaryProgression(kase.status);
       if (!progression.allowed) draftConflict(progression.code);
@@ -415,7 +521,7 @@ async function executeCaregiverDraft(
         const { body, code } = command;
         const { intent } = await prepareCaregiverDraftIntent(client, scope, caseVersion, body.goal, body.release, code);
         const selection = { kind: 'SELECT_INTERVENTION' as const, ...intent };
-        id = await writeCaregiverDraft(client, selection);
+        id = await submit(intent, selection);
       } else {
         const { body } = command;
         const selection = await readCaregiverDraftSelection(client, scope, body.interventionInstanceId);
@@ -470,7 +576,7 @@ async function executeCaregiverDraft(
           adjustConditions: semantic.burden_and_barriers, pauseConditions: semantic.adverse_or_worsening_signals,
           safetyConditions: semantic.stop_reassess_safety_referral_conditions,
         };
-        id = await writeCaregiverDraft(client, proposal);
+        id = await submit(intent, proposal);
       }
       const receipt = await readDraftCommandReceipt(client, scope, command.action, id, caseVersion);
       return { status: 201, body: receipt };
@@ -480,10 +586,17 @@ async function executeCaregiverDraft(
     const receipt = command.action === 'CASE_SELECT_INTERVENTION'
       ? CaregiverInterventionSelectionResponse.parse(outcome.body)
       : CaregiverDraftVersionResponse.parse(outcome.body);
-    if (outcome.action === 'EXECUTED') return receipt;
+    const receiptId = 'id' in receipt ? receipt.id : receipt.interventionInstanceId;
+    if (outcome.action === 'EXECUTED') {
+      if (!committed) invalidDraftCommit('INVALID');
+      const current = await readDraftCommandReceipt(client, scope, command.action, receiptId, receipt.caseVersion);
+      if (hashPayload(current) !== hashPayload(receipt)) caseNotFound();
+      await revalidateDraftBasis(client, scope, committed.basis);
+      if (!(await draftDeadlineIsCurrent(client, committed.expiresAt))) invalidDraftCommit('INVALID');
+      return receipt;
+    }
 
     if (!kase.is_primary || kase.phase !== 'PLANNING' || kase.status !== 'OPEN') draftConflict('CASE_NOT_CURRENT');
-    const id = 'id' in receipt ? receipt.id : receipt.interventionInstanceId;
     const selectionId = 'id' in receipt ? receipt.intervention.interventionInstanceId : receipt.interventionInstanceId;
     const selection = await readCaregiverDraftSelection(client, scope, selectionId);
     if (selection === null) caseNotFound();
@@ -492,6 +605,10 @@ async function executeCaregiverDraft(
       definitionVersion: selection.intervention_definition_version,
       contentHash: selection.intervention_definition_hash,
     };
+    const current = await readDraftCommandReceipt(client, scope, command.action, receiptId, receipt.caseVersion);
+    // A receipt may carry an exact predecessor or source that can no longer be disclosed.
+    if (hashPayload(current) !== hashPayload(receipt)) caseNotFound();
+
     const goal = { id: selection.goal_id, version: selection.goal_version };
     const { intent } = await prepareCaregiverDraftIntent(
       client, scope, caseVersion, goal, release, selection.intervention_code, false,
@@ -502,10 +619,14 @@ async function executeCaregiverDraft(
       draftConflict('ELIGIBILITY_UNVERIFIED');
     }
 
-    const current = await readDraftCommandReceipt(client, scope, command.action, id, receipt.caseVersion);
-    // A receipt may carry an exact predecessor or source that can no longer be
-    // disclosed. Keep the original response private if its projection changed.
-    if (hashPayload(current) !== hashPayload(receipt)) caseNotFound();
+    await verifyDraftRelease(scope, intent);
+    if (!(await draftDeadlineIsCurrent(client, sessionExpiresAt))) {
+      throw Object.assign(new Error('UNAUTHENTICATED'), { code: 'UNAUTHENTICATED', statusCode: 401 });
+    }
+    const approvalDeadline = releaseDeadline(intent);
+    if (approvalDeadline !== Infinity && !(await draftDeadlineIsCurrent(client, new Date(approvalDeadline)))) {
+      draftConflict('ELIGIBILITY_UNVERIFIED');
+    }
     return receipt;
   }).catch((error: unknown) => {
     if (error instanceof Error && 'code' in error && error.code === '40001') draftConflict('STALE_CASE_VERSION');

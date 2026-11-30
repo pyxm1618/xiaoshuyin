@@ -1,7 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import type { PoolClient } from 'pg';
+import { describe, expect, it, vi } from 'vitest';
 import {
   checkCaregiverPlanConfirmation,
   decideCaregiverReviewCompletion,
+  writeCaregiverDraft,
   type CaregiverPlanConfirmationInput,
   type CaregiverReviewCompletionInput,
 } from '../../packages/domain/src/caregiver-action-plan.js';
@@ -157,5 +159,31 @@ describe('Phase 4 parent-only ACTION_PLAN domain guards', () => {
       action: 'REASSESS',
       case: { ...completion.case, status: 'SAFETY_HOLD' },
     })).toEqual({ allowed: false, code: 'SAFETY_HOLD_BLOCKED' });
+  });
+});
+
+describe('Phase 4 trusted caregiver command repository', () => {
+  const payload = '{"intent":{"rationale":"家长自己执行"},"protocol":"fixture"}';
+  const credential = { keyId: 'isolated-test', payload, mac: Buffer.alloc(32) };
+
+  it('passes the unchanged signed payload and MAC to the scoped verifier on the given client', async () => {
+    const id = '00000000-0000-7000-8000-000000000001';
+    const query = vi.fn().mockResolvedValue({ rows: [{ id }] });
+    const client = { query } as unknown as PoolClient;
+
+    await expect(writeCaregiverDraft(client, credential)).resolves.toBe(id);
+    expect(query).toHaveBeenCalledExactlyOnceWith(
+      'SELECT app.commit_caregiver_draft($1::text, $2::text, $3::bytea) AS id',
+      [credential.keyId, credential.payload, credential.mac],
+    );
+  });
+
+  it('propagates a verifier denial without calling another writer', async () => {
+    const denied = Object.assign(new Error('CAREGIVER_DRAFT_TRUSTED_COMMIT_INVALID'), { code: '42501' });
+    const query = vi.fn().mockRejectedValue(denied);
+    const client = { query } as unknown as PoolClient;
+
+    await expect(writeCaregiverDraft(client, credential)).rejects.toBe(denied);
+    expect(query).toHaveBeenCalledTimes(1);
   });
 });

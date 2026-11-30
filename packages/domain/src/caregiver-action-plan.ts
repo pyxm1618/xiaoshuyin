@@ -292,9 +292,13 @@ async function mayUseGuardianBaseline(
   }).decision === 'ALLOW';
 }
 
-export async function writeCaregiverDraft(tx: PoolClient, intent: { kind: 'SELECT_INTERVENTION' | 'PROPOSE_PLAN' }): Promise<string> {
+export async function writeCaregiverDraft(
+  tx: PoolClient,
+  commit: { keyId: string; payload: string; mac: Buffer },
+): Promise<string> {
   const { rows } = await tx.query<{ id: string }>(
-    'SELECT app.write_caregiver_draft($1::jsonb) AS id', [JSON.stringify(intent)],
+    'SELECT app.commit_caregiver_draft($1::text, $2::text, $3::bytea) AS id',
+    [commit.keyId, commit.payload, commit.mac],
   );
   const id = rows[0]?.id;
   if (!id) throw new Error('CAREGIVER_DRAFT_WRITE_WITHOUT_ID');

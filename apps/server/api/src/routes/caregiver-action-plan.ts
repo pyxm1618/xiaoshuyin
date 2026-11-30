@@ -3,6 +3,7 @@ import type pg from 'pg';
 import { z } from 'zod';
 import { ErrorSchema, InternalError, UnauthenticatedError } from '@xiaoshuyin/contracts';
 import { caseVersionEtag } from '@xiaoshuyin/domain';
+import { verifyToken } from '../auth/session-token.js';
 import { readIdempotencyKey } from '../idempotency.js';
 import { toHttpError } from '../plugins/error-handler.js';
 import {
@@ -16,9 +17,13 @@ const commandHeaders = z.object({
   'idempotency-key': z.string().min(8).max(128),
 });
 
-function readCommand(request: FastifyRequest, caseId: string) {
+function readCommand(request: FastifyRequest, caseId: string, sessionSecret: string) {
   const actor = request.actor;
-  if (!actor?.accountId || !actor.personId) {
+  const authorization = request.headers.authorization;
+  const session = authorization?.startsWith('Bearer ')
+    ? verifyToken(authorization.slice(7), sessionSecret, -1)
+    : null;
+  if (!actor?.accountId || !actor.personId || session?.accountId !== actor.accountId) {
     throw Object.assign(new Error('UNAUTHENTICATED'), { code: 'UNAUTHENTICATED', statusCode: 401 });
   }
   const raw = request.headers['if-match'] as string;
@@ -29,11 +34,12 @@ function readCommand(request: FastifyRequest, caseId: string) {
   }
   return {
     actor: { accountId: actor.accountId, personId: actor.personId },
+    session: { epoch: session.epoch, exp: session.exp },
     caseId: caseId.toLowerCase(), expectedCaseVersion, idempotencyKey: readIdempotencyKey(request),
   };
 }
 
-export function registerCaregiverActionPlanRoutes(app: FastifyInstance, pool: pg.Pool): void {
+export function registerCaregiverActionPlanRoutes(app: FastifyInstance, pool: pg.Pool, sessionSecret: string): void {
   app.get('/api/v1/cases/:id/interventions', {
     onRequest: app.authenticate,
     exposeHeadRoute: false,
@@ -79,7 +85,7 @@ export function registerCaregiverActionPlanRoutes(app: FastifyInstance, pool: pg
   }, async (request, reply) => {
     const { id, code } = request.params as { id: string; code: string };
     const body = request.body as z.infer<typeof CaregiverInterventionSelectionRequest>;
-    const selection = await selectCaregiverIntervention(pool, readCommand(request, id), code, body);
+    const selection = await selectCaregiverIntervention(pool, readCommand(request, id, sessionSecret), code, body);
     return reply.code(201).header('ETag', caseVersionEtag(selection.caseVersion))
       .header('Cache-Control', 'no-store').send(selection);
   });
@@ -98,7 +104,7 @@ export function registerCaregiverActionPlanRoutes(app: FastifyInstance, pool: pg
   }, async (request, reply) => {
     const { id } = request.params as { id: string };
     const body = request.body as z.infer<typeof CaregiverPlanProposalRequest>;
-    const draft = await proposeCaregiverActionPlan(pool, readCommand(request, id), body);
+    const draft = await proposeCaregiverActionPlan(pool, readCommand(request, id, sessionSecret), body);
     return reply.code(201).header('ETag', caseVersionEtag(draft.caseVersion))
       .header('Cache-Control', 'no-store').send(draft);
   });
