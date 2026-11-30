@@ -6,9 +6,9 @@
   "planningMerge": "50805516e09343f630bf964d5e606a93f21df971",
   "audit1Candidate": "d9239c55786c3bc4201269fc64886798aba87936",
   "source": {
-    "testedCommit": "6f818899facec489a36f98ff527e6a4520343a41",
+    "testedCommit": "dfb8185c5f7c9d307eb4f3af0aa8d9f99011cfd4",
     "testPath": "tests/db/dense-sparse-hybrid-representation.test.ts",
-    "testBlob": "faa966fce2dae01414b50c061b708908a67b0669"
+    "testBlob": "b0fa3ffb3af60349d989c129c3db7c4d06a2da7f"
   },
   "verificationRun": {
     "dateUtc": "2026-11-30",
@@ -25,6 +25,13 @@
       "exitCode": 1,
       "failedTests": 3,
       "reason": "The first test-only run reached the isolated database but lacked the fixture encoder implementations."
+    },
+    "mixedRoundRegressionRed": {
+      "priorRankingCommit": "cd23f89fc71ae74e5231bf1d0ebbe4151dfdb25e",
+      "exitCode": 1,
+      "passedTests": 4,
+      "failedTests": 1,
+      "observed": "The old query accepted the mixed request and included the matching stored HISTORICAL row in its dense top three."
     }
   },
   "environment": {
@@ -49,6 +56,8 @@
     "exactScanEffectiveNonzeroCap": 16000,
     "hnswProbeNonzeroCap": 1000,
     "admittedCount": 7,
+    "verifiedRoundFields": ["attempt", "queryDigest", "admittedSet", "config"],
+    "storedAlternateScopesRejected": ["HISTORICAL", "OTHER_QUERY", "OTHER_SET", "OTHER_REPRESENTATION"],
     "higherScoringExcludedId": "OUTSIDE",
     "windowCap": 3,
     "denseAbsoluteTolerance": 0.000001,
