@@ -2,6 +2,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
+import { verifyToken } from '../../apps/server/api/src/auth/session-token.js';
+import { selectCaregiverIntervention } from '../../apps/server/api/src/services/caregiver-action-plan.js';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
 import { createAdminPool } from '../setup/db.js';
 import {
@@ -2164,6 +2166,46 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         expect(deniedProposal.statusCode, deniedProposal.body).toBe(404);
         await admin.query('UPDATE person_compliance_profiles SET guardian_person_id=$2 WHERE person_id=$1',
           [f.targetPersonId, f.manager.personId]);
+      }
+
+      if (!fixedReviewDay) {
+        const accountEpoch = async () => (await admin.query<{ session_epoch: number }>(
+          'SELECT session_epoch FROM accounts WHERE id=$1', [f.manager.accountId],
+        )).rows[0]!.session_epoch;
+        const epochBeforeLogout = await accountEpoch();
+        const session = verifyToken(f.manager.token, process.env['SESSION_SECRET']!, epochBeforeLogout);
+        expect(session?.accountId).toBe(f.manager.accountId);
+        expect(session?.epoch).toBe(epochBeforeLogout);
+        const actor = { accountId: f.manager.accountId, personId: f.manager.personId };
+        const inFlightKey = crypto.randomUUID();
+        const records = async () => (await admin.query(
+          `SELECT
+             (SELECT count(*)::int FROM intervention_instances WHERE case_id=$1) AS selections,
+             (SELECT count(*)::int FROM plan_versions WHERE case_id=$1) AS drafts,
+             (SELECT count(*)::int FROM business_audit_events WHERE family_id=$2) AS audits,
+             (SELECT count(*)::int FROM idempotency_keys WHERE actor_account_id=$3
+               AND command_type='CASE_SELECT_INTERVENTION' AND idempotency_key=$4) AS receipts`,
+          [f.caseId, f.familyId, actor.accountId, inFlightKey],
+        )).rows[0];
+        const revokedSession = await app.inject({
+          method: 'POST', url: '/api/v1/auth/logout', headers: auth(f.manager.token),
+        });
+        expect(revokedSession.statusCode).toBe(204);
+        expect(await accountEpoch()).toBe(epochBeforeLogout + 1);
+        const beforeInFlight = await records();
+        // The route had already verified this session before logout. Enter
+        // at the existing service boundary to exercise its account lock.
+        await expect(selectCaregiverIntervention(appPool, {
+          actor, session: { epoch: session!.epoch, exp: session!.exp },
+          caseId: f.caseId, expectedCaseVersion: restoredVersion, idempotencyKey: inFlightKey,
+        }, definition.interventionCode, { release: exactDefinition, goal }))
+          .rejects.toMatchObject({ statusCode: 401, code: 'UNAUTHENTICATED' });
+        expect(await records()).toEqual(beforeInFlight);
+        const resumed = await login(app, signInCode);
+        expect({ accountId: resumed.accountId, personId: resumed.personId }).toEqual(actor);
+        f.manager = resumed;
+        Object.assign(selectionHeaders, auth(resumed.token));
+        Object.assign(proposalHeaders, auth(resumed.token));
       }
 
       const retired = await retireInterventionDefinition(appPool, {
