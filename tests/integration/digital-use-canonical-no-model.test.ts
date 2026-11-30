@@ -23,6 +23,43 @@ import {
 } from '@xiaoshuyin/domain';
 import { enterSafetyHold } from '../../apps/server/api/src/safety/enter-safety-hold.js';
 
+import {
+  createInterventionDefinitionCandidate,
+  retireInterventionDefinition,
+} from '../../apps/server/api/src/services/intervention-definitions.js';
+import {
+  TEST_ONLY_QUALIFICATION_PROVIDER,
+  interventionSemantic,
+  professionalProof,
+  professionalProvider,
+} from '../support/intervention.js';
+
+type EligibilityPreview = typeof import('../../apps/server/api/src/services/intervention-eligibility.js').previewCurrentInterventionEligibilityInTransaction;
+
+const catalogFixture = vi.hoisted(() => ({
+  releases: [] as { scenePackageVersion: string; definitionId: string; definitionVersion: number; contentHash: string }[],
+  evaluate: undefined as EligibilityPreview | undefined,
+}));
+
+vi.mock('@xiaoshuyin/scenes/digital-use', async (importOriginal) => {
+  const scene = await importOriginal<typeof import('@xiaoshuyin/scenes/digital-use')>();
+  return {
+    ...scene,
+    get PRODUCTION_DIGITAL_USE_INTERVENTION_INCLUSIONS() {
+      return catalogFixture.releases.length > 0
+        ? catalogFixture.releases
+        : scene.PRODUCTION_DIGITAL_USE_INTERVENTION_INCLUSIONS;
+    },
+  };
+});
+
+vi.mock('../../apps/server/api/src/services/intervention-eligibility.js', async (importOriginal) => {
+  const owner = await importOriginal<typeof import('../../apps/server/api/src/services/intervention-eligibility.js')>();
+  const preview: EligibilityPreview = (...args) =>
+    (catalogFixture.evaluate ?? owner.previewCurrentInterventionEligibilityInTransaction)(...args);
+  return { ...owner, previewCurrentInterventionEligibilityInTransaction: preview };
+});
+
 interface Fixture {
   manager: LoginResult;
   familyId: string;
@@ -1269,6 +1306,41 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       confirmedBy: f.manager.personId,
     });
 
+    const options = await app.inject({
+      method: 'GET',
+      url: '/api/v1/cases/' + f.caseId + '/interventions',
+      headers: auth(f.manager.token),
+    });
+    expect(options.statusCode, options.body).toBe(200);
+    expect(options.headers['cache-control']).toBe('no-store');
+    expect(options.json()).toEqual({
+      caseId: f.caseId,
+      caseVersion: confirmed.json().caseVersion,
+      goal: { id: saveBody.goalId, version: saveBody.goalVersion },
+      availability: 'UNAVAILABLE',
+      reasonCode: 'NO_RELEASED_INTERVENTION',
+      options: [],
+    });
+
+    const outsider = await fixture('goal-intervention-outsider');
+    const foreignOptions = await app.inject({
+      method: 'GET',
+      url: '/api/v1/cases/' + f.caseId + '/interventions',
+      headers: auth(outsider.manager.token),
+    });
+    expect(foreignOptions.statusCode, foreignOptions.body).toBe(404);
+    const unauthenticatedOptions = await app.inject({
+      method: 'GET',
+      url: '/api/v1/cases/' + f.caseId + '/interventions',
+    });
+    expect(unauthenticatedOptions.statusCode).toBe(401);
+    const unregisteredHead = await app.inject({
+      method: 'HEAD',
+      url: '/api/v1/cases/' + f.caseId + '/interventions',
+      headers: auth(f.manager.token),
+    });
+    expect(unregisteredHead.statusCode).toBe(404);
+
     const replay = await confirmGoalFor(
       f,
       saveBody.caseVersion,
@@ -1334,6 +1406,270 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       payload: {},
     });
     expect(secondEndpoint.statusCode).toBe(404);
+    const trustedPolicyIdentity: ApprovedPolicyIdentity = {
+      policyRef: 'policy.goal-intervention-test',
+      policyVersion: '1',
+      ruleRef: 'rule.goal-intervention-test',
+      ruleVersion: '1',
+    };
+    const held = await enterSafetyHold(appPool, {
+      accountId: f.manager.accountId,
+      personId: f.manager.personId,
+      caseId: f.caseId,
+      idempotencyKey: 'goal-intervention-safety-' + crypto.randomUUID(),
+      expectedCaseVersion: confirmed.json().caseVersion,
+      decision: runSafetyPrecheck({
+        case: { caseId: f.caseId, status: 'OPEN', version: confirmed.json().caseVersion },
+        trustedPolicyIdentity,
+        approvedEvaluation: {
+          outcome: 'HOLD_REQUIRED',
+          ...trustedPolicyIdentity,
+          riskCategoryRef: 'GOAL_INTERVENTION_TEST',
+          evidenceRefs: [{ kind: 'EVIDENCE', ref: 'goal-intervention-test' }],
+        },
+      }),
+      trustedPolicyIdentity,
+    });
+    expect(held.status).toBe(200);
+    const heldOptions = await app.inject({
+      method: 'GET',
+      url: '/api/v1/cases/' + f.caseId + '/interventions',
+      headers: auth(f.manager.token),
+    });
+    expect(heldOptions.statusCode, heldOptions.body).toBe(200);
+    expect(heldOptions.json()).toEqual({
+      caseId: f.caseId,
+      caseVersion: (held.body as { version: number }).version,
+      goal: null,
+      availability: 'UNAVAILABLE',
+      reasonCode: 'SAFETY_HOLD_BLOCKED',
+      options: [],
+    });
+
+  });
+
+  async function prepareCatalogCase(label: string) {
+    const f = await fixture(label);
+    const scene = await finishA2010ForGoal(f);
+    const formulation = await currentGoalFormulation(f);
+    const saved = await saveGoalFor(f, scene.caseVersion, formulation, 'goal-catalog-save-' + crypto.randomUUID());
+    expect(saved.statusCode, saved.body).toBe(201);
+    const { caseVersion, goalId, goalVersion } = saved.json();
+    const confirmed = await confirmGoalFor(f, caseVersion, goalId, goalVersion, 'goal-catalog-confirm-' + crypto.randomUUID());
+    expect(confirmed.statusCode, confirmed.body).toBe(200);
+    return f;
+  }
+
+  async function createCatalogReviewer() {
+    const reviewer = await loginWithLabel(app, 'goal-catalog-reviewer-' + crypto.randomUUID());
+    await admin.query(
+      "INSERT INTO staff_assignments (account_id,person_id,capability,scope_type,granted_by_account_id) VALUES ($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1)",
+      [reviewer.accountId, reviewer.personId],
+    );
+    return { accountId: reviewer.accountId, personId: reviewer.personId };
+  }
+
+  async function createCatalogDefinition(
+    actor: { accountId: string; personId: string },
+    requiredParticipation: readonly string[] = [],
+  ) {
+    const definition = await createInterventionDefinitionCandidate(appPool, {
+      actor,
+      sceneId: 'DIGITAL_USE',
+      interventionCode: 'TEST_CATALOG_' + crypto.randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase(),
+      semantic: interventionSemantic({
+        formulation_dependencies: [],
+        supporting_evidence_requirements: [],
+        applicable_conditions: [],
+        exclusion_or_contraindication_conditions: [],
+        age_and_development_scope: { min_age_years: null, max_age_years: null, development_stages: [] },
+        participation_and_consent_requirements: { required_participation_refs: [...requiredParticipation], required_consent_purposes: [] },
+      }),
+      approvalScope: 'DIGITAL_USE',
+      idempotencyKey: 'goal-catalog-create-' + crypto.randomUUID(),
+    }, TEST_ONLY_QUALIFICATION_PROVIDER);
+    const exactDefinition = {
+      definitionId: definition.id,
+      definitionVersion: definition.version,
+      contentHash: definition.contentHash,
+    };
+    return { definition, exactDefinition };
+  }
+
+  it.each(['read committed', 'repeatable read'])('keeps the catalog current with %s session default', async (sessionIsolation) => {
+    const f = await prepareCatalogCase('goal-catalog-retirement');
+    const actor = await createCatalogReviewer();
+    const { definition, exactDefinition } = await createCatalogDefinition(actor);
+    const authority = professionalProvider(professionalProof(exactDefinition));
+    const { previewCurrentInterventionEligibilityInTransaction: preview } = await vi.importActual<
+      typeof import('../../apps/server/api/src/services/intervention-eligibility.js')
+    >('../../apps/server/api/src/services/intervention-eligibility.js');
+    const catalogDbUrl = new URL(process.env['DATABASE_URL']!);
+    catalogDbUrl.searchParams.set('options', '-c default_transaction_isolation=' + sessionIsolation.replace(' ', '\\ '));
+    const catalogApp = await buildApp({ env: { ...process.env, DATABASE_URL: catalogDbUrl.toString() } });
+
+    let retireBeforeFinalRead = false;
+    let complianceReads = 0;
+    catalogFixture.releases.push({ ...exactDefinition, scenePackageVersion: 'v1' });
+    catalogFixture.evaluate = (tx, input, adapters) =>
+      preview(tx, input, {
+        ...adapters,
+        async evaluateCompliance() {
+          complianceReads++;
+          const { rows } = await tx.query('SHOW default_transaction_isolation');
+          expect(rows[0]?.default_transaction_isolation).toBe(sessionIsolation);
+          // Runs after the owner loaded the initial definition and before it locks
+          // the lifecycle chain for its final exact-definition read.
+          if (retireBeforeFinalRead) {
+            const retired = await retireInterventionDefinition(appPool, {
+              actor,
+              definition: { id: definition.id, version: definition.version, contentHash: definition.contentHash, expectedRevision: definition.revision },
+              approvalScope: 'DIGITAL_USE',
+              idempotencyKey: 'goal-catalog-retire-' + crypto.randomUUID(),
+            }, TEST_ONLY_QUALIFICATION_PROVIDER);
+            expect(retired.state).toBe('RETIRED');
+          }
+          return 'PASS';
+        },
+      }, authority, {
+        async resolve(inclusion) {
+          return { status: 'INCLUDED', inclusion };
+        },
+      });
+    try {
+      const beforeRetire = await catalogApp.inject({
+        method: 'GET',
+        url: '/api/v1/cases/' + f.caseId + '/interventions',
+        headers: auth(f.manager.token),
+      });
+      expect(beforeRetire.statusCode, beforeRetire.body).toBe(200);
+      if (sessionIsolation !== 'read committed') {
+        expect(beforeRetire.json()).toMatchObject({
+          availability: 'UNAVAILABLE',
+          reasonCode: 'ELIGIBILITY_UNVERIFIED',
+          options: [],
+        });
+        expect(complianceReads).toBe(0);
+        return;
+      }
+      expect(beforeRetire.json()).toMatchObject({ availability: 'AVAILABLE', options: [exactDefinition] });
+
+      retireBeforeFinalRead = true;
+      const concurrent = await catalogApp.inject({
+        method: 'GET',
+        url: '/api/v1/cases/' + f.caseId + '/interventions',
+        headers: auth(f.manager.token),
+      });
+      expect(concurrent.statusCode, concurrent.body).toBe(200);
+      expect(concurrent.json()).toMatchObject({ availability: 'NONE_ELIGIBLE', options: [] });
+    } finally {
+      catalogFixture.evaluate = undefined;
+      catalogFixture.releases.length = 0;
+      await catalogApp.close();
+    }
+  });
+
+  it('keeps an included release unavailable without a current professional proof', async () => {
+    const f = await prepareCatalogCase('goal-catalog-no-proof');
+    const actor = await createCatalogReviewer();
+    const { exactDefinition } = await createCatalogDefinition(actor);
+    catalogFixture.releases.push({ ...exactDefinition, scenePackageVersion: 'v1' });
+    try {
+      const response = await app.inject({
+        method: 'GET',
+        url: '/api/v1/cases/' + f.caseId + '/interventions',
+        headers: auth(f.manager.token),
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toMatchObject({
+        availability: 'UNAVAILABLE',
+        reasonCode: 'ELIGIBILITY_UNVERIFIED',
+        options: [],
+      });
+    } finally {
+      catalogFixture.releases.length = 0;
+    }
+  });
+
+  it('keeps a release that requires a participant out of the caregiver-only catalog', async () => {
+    const f = await prepareCatalogCase('goal-catalog-participation');
+    const actor = await createCatalogReviewer();
+    const participant = 'CASE_PARTICIPANT:' + crypto.randomUUID();
+    const { exactDefinition } = await createCatalogDefinition(actor, [participant]);
+    const { previewCurrentInterventionEligibilityInTransaction: preview } = await vi.importActual<
+      typeof import('../../apps/server/api/src/services/intervention-eligibility.js')
+    >('../../apps/server/api/src/services/intervention-eligibility.js');
+    catalogFixture.releases.push({ ...exactDefinition, scenePackageVersion: 'v1' });
+    catalogFixture.evaluate = async (tx, input, adapters) => {
+      const result = await preview(tx, input, {
+        ...adapters,
+        async evaluateCompliance() { return 'PASS'; },
+        async resolveParticipation() { return { [participant]: 'PASS' }; },
+      }, professionalProvider(professionalProof(exactDefinition)), {
+        async resolve(inclusion) { return { status: 'INCLUDED', inclusion }; },
+      });
+      expect(result.allowed).toBe(true);
+      return result;
+    };
+    try {
+      const response = await app.inject({
+        method: 'GET',
+        url: '/api/v1/cases/' + f.caseId + '/interventions',
+        headers: auth(f.manager.token),
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toMatchObject({
+        availability: 'NONE_ELIGIBLE',
+        reasonCode: 'ELIGIBILITY_BLOCKED',
+        options: [],
+      });
+    } finally {
+      catalogFixture.evaluate = undefined;
+      catalogFixture.releases.length = 0;
+    }
+  });
+
+  it('withholds a multi-candidate catalog when its release source can certify only one item at a time', async () => {
+    const f = await prepareCatalogCase('goal-catalog-batch-freshness');
+    const actor = await createCatalogReviewer();
+    const first = await createCatalogDefinition(actor);
+    const second = await createCatalogDefinition(actor);
+    const releases = [first.exactDefinition, second.exactDefinition];
+    const { previewCurrentInterventionEligibilityInTransaction: preview } = await vi.importActual<
+      typeof import('../../apps/server/api/src/services/intervention-eligibility.js')
+    >('../../apps/server/api/src/services/intervention-eligibility.js');
+    let evaluated = 0;
+    catalogFixture.releases.push(...releases.map(release => ({ ...release, scenePackageVersion: 'v1' })));
+    catalogFixture.evaluate = (tx, input, adapters) => {
+      // Only this item has a valid approval in this synthetic owner revision.
+      // On the next preview the owner replaces it, so there is no revision
+      // that certifies the aggregate of both successful per-item decisions.
+      const approvedRelease = releases[evaluated++]!;
+      return preview(tx, input, {
+        ...adapters,
+        async evaluateCompliance() { return 'PASS'; },
+      }, professionalProvider(professionalProof(approvedRelease)), {
+        async resolve(inclusion) { return { status: 'INCLUDED', inclusion }; },
+      });
+    };
+
+    try {
+      const response = await app.inject({
+        method: 'GET',
+        url: '/api/v1/cases/' + f.caseId + '/interventions',
+        headers: auth(f.manager.token),
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toMatchObject({
+        availability: 'UNAVAILABLE',
+        reasonCode: 'ELIGIBILITY_UNVERIFIED',
+        options: [],
+      });
+      expect(evaluated).toBe(0);
+    } finally {
+      catalogFixture.evaluate = undefined;
+      catalogFixture.releases.length = 0;
+    }
   });
 
   it('keeps a Goal unconfirmed when its completed legacy timeline has no time', async () => {

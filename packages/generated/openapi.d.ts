@@ -837,6 +837,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cases/{id}/interventions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listCaregiverInterventionOptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cases/{id}/problem-formulations/current": {
         parameters: {
             query?: never;
@@ -9954,6 +9970,121 @@ export interface operations {
                 };
             };
             /** @description Strict Goal request validation failure */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `INTERNAL_ERROR` */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternalError"];
+                };
+            };
+        };
+    };
+    listCaregiverInterventionOptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CaseId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current Intervention option availability for planning */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        caseId: string;
+                        caseVersion: number;
+                        goal: {
+                            /** Format: uuid */
+                            id: string;
+                            version: number;
+                        };
+                        /** @constant */
+                        availability: "AVAILABLE";
+                        reasonCode: null;
+                        options: {
+                            /** Format: uuid */
+                            definitionId: string;
+                            definitionVersion: number;
+                            contentHash: string;
+                            interventionCode: string;
+                            rationale: string;
+                        }[];
+                    } | {
+                        /** Format: uuid */
+                        caseId: string;
+                        caseVersion: number;
+                        goal: {
+                            /** Format: uuid */
+                            id: string;
+                            version: number;
+                        } | null;
+                        /** @constant */
+                        availability: "UNAVAILABLE";
+                        /** @enum {string} */
+                        reasonCode: "CASE_NOT_CURRENT" | "SAFETY_HOLD_BLOCKED" | "FORMULATION_NOT_CURRENT" | "GOAL_NOT_CURRENT" | "SCENE_PACKAGE_UNAVAILABLE" | "NO_RELEASED_INTERVENTION" | "ELIGIBILITY_UNVERIFIED";
+                        options: unknown[];
+                    } | {
+                        /** Format: uuid */
+                        caseId: string;
+                        caseVersion: number;
+                        goal: {
+                            /** Format: uuid */
+                            id: string;
+                            version: number;
+                        };
+                        /** @constant */
+                        availability: "NONE_ELIGIBLE";
+                        /** @constant */
+                        reasonCode: "ELIGIBILITY_BLOCKED";
+                        options: unknown[];
+                    };
+                };
+            };
+            /** @description `UNAUTHENTICATED` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnauthenticatedError"];
+                };
+            };
+            /** @description Current Family or Case unavailable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Current Family is ambiguous */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Strict request validation failure */
             422: {
                 headers: {
                     [name: string]: unknown;

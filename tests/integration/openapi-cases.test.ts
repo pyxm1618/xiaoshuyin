@@ -15,6 +15,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { CaregiverInterventionOptionsResponse } from '../../packages/contracts/src/caregiver-action-plan-schemas.js';
 
 const spec = JSON.parse(
   readFileSync(join(process.cwd(), 'packages/generated/openapi.json'), 'utf-8')
@@ -48,6 +49,49 @@ function schemaOf(operation: any, status: string): any {
   return resolveRef(operation.responses[status]?.content?.['application/json']?.schema);
 }
 
+describe('Caregiver intervention catalog options', () => {
+  const caseId = '45079d23-9719-4f44-a190-1edb935561a2';
+  const goal = { id: 'b65093ba-1b24-4e85-8cae-bdbf79e3828c', version: 1 };
+  const base = { caseId, caseVersion: 1, goal };
+  const option = {
+    definitionId: '7fb63bf2-d187-45f0-ab2a-3e749c414d98',
+    definitionVersion: 1,
+    contentHash: 'fixture-hash',
+    interventionCode: 'FIXTURE',
+    rationale: 'Fixture rationale',
+  };
+
+  it.each([
+    { availability: 'UNAVAILABLE', reasonCode: 'CASE_NOT_CURRENT' },
+    { availability: 'NONE_ELIGIBLE', reasonCode: 'ELIGIBILITY_BLOCKED' },
+  ])('requires empty runtime options for $availability', (status) => {
+    const response = { ...base, ...status };
+    expect(CaregiverInterventionOptionsResponse.safeParse({ ...response, options: [] }).success).toBe(true);
+    expect(CaregiverInterventionOptionsResponse.safeParse({ ...response, options: [option] }).success).toBe(false);
+  });
+
+  it('requires nonempty runtime options for AVAILABLE', () => {
+    const response = { ...base, availability: 'AVAILABLE', reasonCode: null };
+    expect(CaregiverInterventionOptionsResponse.safeParse({ ...response, options: [option] }).success).toBe(true);
+    expect(CaregiverInterventionOptionsResponse.safeParse({ ...response, options: [] }).success).toBe(false);
+  });
+
+  it('describes empty options using ordinary OpenAPI arrays with a zero upper bound', () => {
+    const response = schemaOf(spec.paths['/api/v1/cases/{id}/interventions'].get, '200');
+    const schemas = response.oneOf ?? response.anyOf;
+    const optionsByAvailability = Object.fromEntries(schemas.map((schema: any) => [
+      schema.properties.availability.const,
+      schema.properties.options,
+    ]));
+
+    expect(optionsByAvailability.AVAILABLE).toMatchObject({ type: 'array', minItems: 1 });
+    for (const availability of ['UNAVAILABLE', 'NONE_ELIGIBLE']) {
+      const options = optionsByAvailability[availability];
+      expect(options).toEqual({ type: 'array', maxItems: 0 });
+    }
+  });
+});
+
 function literalCodes(schema: any): string[] {
   const resolved = resolveRef(schema);
   if (!resolved) return [];
@@ -61,7 +105,7 @@ function literalCodes(schema: any): string[] {
 }
 
 describe('Generated OpenAPI — Case operations (T078)', () => {
-  it('contains the real Case paths and exactly twenty-eight Case business operations including Goal runtime and Phone Contract / Roleplay', () => {
+  it('contains the real Case paths and exactly twenty-nine Case business operations including Goal, W2 receipt and Intervention options', () => {
     const casePaths = Object.keys(spec.paths).filter(
       (p) => p === CASE_PATH_PREFIX || p.startsWith(`${CASE_PATH_PREFIX}/`)
     );
@@ -71,6 +115,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       '/api/v1/cases/{id}/messages',
       '/api/v1/cases/{id}/messages/initial-statement-receipt',
       '/api/v1/cases/{id}/goals',
+      '/api/v1/cases/{id}/interventions',
       '/api/v1/cases/{id}/assessments',
       '/api/v1/cases/{id}/scene',
       '/api/v1/cases/{id}/scene/nodes/{nodeCode}',
@@ -114,6 +159,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'GET /api/v1/cases/{id}',
       'POST /api/v1/cases',
       'POST /api/v1/cases/{id}/goals',
+      'GET /api/v1/cases/{id}/interventions',
       'POST /api/v1/cases/{id}/messages',
       'GET /api/v1/cases/{id}/messages/initial-statement-receipt',
       'POST /api/v1/cases/{id}/assessments',
@@ -139,7 +185,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/rate',
       'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/select',
     ].sort());
-    expect(operations).toHaveLength(28);
+    expect(operations).toHaveLength(29);
   });
 
   it('每个 operation 声明 frozen operationId 与 bearerAuth', () => {
@@ -150,6 +196,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'post /api/v1/cases/{id}/messages': { op: 'createCaseMessage' },
       'get /api/v1/cases/{id}/messages/initial-statement-receipt': { op: 'getInitialProblemStatementReceipt' },
       'post /api/v1/cases/{id}/goals': { op: 'mutateGoal' },
+      'get /api/v1/cases/{id}/interventions': { op: 'listCaregiverInterventionOptions' },
       'post /api/v1/cases/{id}/assessments': { op: 'startDigitalUseAssessment', tag: 'digital-use-assessment' },
       'get /api/v1/cases/{id}/scene': { op: 'getDigitalUseScene', tag: 'digital-use-assessment' },
       'get /api/v1/cases/{id}/scene/nodes/{nodeCode}': { op: 'getDigitalUseSceneNode', tag: 'digital-use-assessment' },
