@@ -9,6 +9,7 @@ import { Client, Pool } from 'pg';
 import {
   expectPhase4DraftPolicyInventory,
   expectPhase4DraftTableInventory,
+  expectPhase4GatewayDefinitionPolicy,
   phase4DraftTables,
 } from '../setup/phase4-migration-inventory.js';
 
@@ -73,12 +74,14 @@ describe('RLS', () => {
     expect(rows.some((row) => row.relname === 'intervention_definitions')).toBe(true);
   });
 
-  it('113 policies exist after migration 030, including the R3 Family-scope policy', async () => {
+  it('preserves the historical policy inventory, plus the exact gateway policy when applied', async () => {
     const { rows } = await client.query(
       `SELECT policyname, tablename FROM pg_policies WHERE schemaname = 'public'`
     );
     await expectPhase4DraftPolicyInventory(client);
-    expect(rows.filter(row => !(phase4DraftTables as readonly string[]).includes(row.tablename))).toHaveLength(113);
+    const gatewayApplied = await expectPhase4GatewayDefinitionPolicy(client);
+    expect(rows.filter(row => !(phase4DraftTables as readonly string[]).includes(row.tablename)))
+      .toHaveLength(gatewayApplied ? 114 : 113);
     expect(rows).toContainEqual({
       tablename: 'digital_use_assessment_context',
       policyname: 'digital_use_assessment_context_family_scope',
