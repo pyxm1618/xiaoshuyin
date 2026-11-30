@@ -1,9 +1,25 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { Client, Pool } from 'pg';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { withProfessionalKnowledgeAdminTransaction, withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
+import { listExactSceneKnowledgeVersionIds } from '../../apps/server/api/src/ai/dense-retrieval/repository.js';
 import { createAdminPool } from '../setup/db.js';
+import { createSafetyFixture } from '../setup/safety.js';
+import { createConsentRequest, createMember, grantConsent, revokeConsent } from '../setup/api.js';
+import { buildApp } from '../../apps/server/api/src/app.js';
+import { withDenseRetrievalAdmission } from '../../apps/server/api/src/ai/dense-retrieval/admission.js';
+import { releaseKnowledgeVersion } from '../../apps/server/api/src/services/professional-knowledge.js';
+import type { VerifiedKnowledgeEligibilityFacts } from '../../apps/server/api/src/services/professional-knowledge-consumption.js';
+import {
+  getProfessionalKnowledgeVersion,
+  hashProfessionalKnowledgeApprovalBinding,
+  hashProfessionalKnowledgeContent,
+  hashProfessionalKnowledgeSourceSet,
+  type ProfessionalApprovalProof,
+  type ScenePackageProfessionalKnowledgeRef,
+} from '@xiaoshuyin/domain';
 
 const runtimeUrl = process.env['DATABASE_URL'];
 
@@ -130,6 +146,16 @@ describe('Slice 24 projection schema', () => {
       const familyContext = { accountId, personId, familyId, purpose: 'PROFESSIONAL_KNOWLEDGE_CONSUMPTION' };
       const familyRead = await withRlsTransaction(reader, familyContext, (tx) => tx.query(read, [id]));
       expect(familyRead.rows).toEqual(visible.rows);
+      const ref = { knowledgeId, semanticVersion: '2.0.0', contentHash, sourceSetHash };
+      const lookup = (refs: typeof ref[], purpose = familyContext.purpose) =>
+        withRlsTransaction(reader, { ...familyContext, purpose },
+          (tx) => listExactSceneKnowledgeVersionIds(tx, refs));
+      await expect(lookup([ref, ref, { ...ref, knowledgeId: crypto.randomUUID() }]))
+        .resolves.toEqual([currentVersion]);
+      await expect(lookup([{ ...ref, contentHash: 'd'.repeat(64) }])).resolves.toEqual([]);
+      await expect(lookup([{ ...ref, sourceSetHash: 'e'.repeat(64) }])).resolves.toEqual([]);
+      await expect(lookup([{ ...ref, semanticVersion: '2.0.0\" OR TRUE' }])).resolves.toEqual([]);
+      await expect(lookup([ref], 'FAMILY_MANAGEMENT')).resolves.toEqual([]);
       const wrongPurpose = await withRlsTransaction(reader, { ...familyContext, purpose: 'FAMILY_MANAGEMENT' },
         (tx) => tx.query(read, [id]));
       expect(wrongPurpose.rows).toEqual([]);
@@ -198,4 +224,299 @@ describe('Slice 24 projection schema', () => {
       await admin.end();
     }
   });
+});
+
+describe('Slice 24 current Case admission', () => {
+  it('admits the exact visible cohort under 017 authority and rejects drift and missing facts', async () => {
+    const database = 'xsy_s24_admission_' + crypto.randomUUID().replaceAll('-', '');
+    const control = createAdminPool();
+    let created = false;
+    let app: Awaited<ReturnType<typeof buildApp>> | undefined;
+    let admin: Pool | undefined;
+    let migrator: Client | undefined;
+    let fixture: ReturnType<typeof createSafetyFixture> | undefined;
+    const featureCode = 'PROFESSIONAL_KNOWLEDGE_CONSUMPTION';
+    const scenePackageVersion = 's24-synthetic';
+
+    function databaseUrl(name: string): string {
+      const setting = process.env[name];
+      if (!setting) throw new Error(name + ' is required for the admission database');
+      const url = new URL(setting);
+      url.pathname = '/' + database;
+      return url.toString();
+    }
+
+    async function publishControl(
+      actor: { accountId: string; personId: string },
+      assignmentId: string,
+      content: string,
+      interventionDefinitionRef?: { definitionId: string; definitionVersion: number; contentHash: string },
+    ) {
+      if (!admin || !fixture) throw new Error('Admission fixture is unavailable');
+      const key = 's24-admission-' + crypto.randomUUID();
+      const { rows: [{ id: knowledgeId }] } = await admin.query<{ id: string }>(
+        'INSERT INTO professional_knowledge_items (knowledge_key, created_by_account_id, created_by_person_id) VALUES ($1,$2,$3) RETURNING id',
+        [key, actor.accountId, actor.personId],
+      );
+      const body = { body: content };
+      const source = { sourceRef: 'source:' + key, sourceVersion: '1', sourceHash: 'c'.repeat(64), locator: null, metadata: {} };
+      const ref = {
+        knowledgeId, semanticVersion: '1.0.0',
+        contentHash: hashProfessionalKnowledgeContent(body),
+        sourceSetHash: hashProfessionalKnowledgeSourceSet([source]),
+      };
+      const scope = {
+        product: 'V1', sceneCode: 'DIGITAL_USE', scenePackageVersion, stages: ['ASSESSMENT'],
+        ageBands: ['ADULT'], applicability: ['technical-match'], exclusions: ['technical-exclusion'],
+        riskLevels: ['LOW'], locale: 'zh-CN',
+        ...(interventionDefinitionRef ? { interventionDefinitionRef } : {}),
+      };
+      const { rows: [{ id: versionId }] } = await admin.query<{ id: string }>(
+        `INSERT INTO professional_knowledge_versions
+           (knowledge_id, semantic_version, lifecycle_status, review_state, validity_state, content, content_hash,
+            source_set_hash, scope_metadata, locale, created_by_account_id, created_by_person_id)
+          VALUES ($1,$2,'CANDIDATE','CURRENT','VALID',$3,$4,$5,$6,'zh-CN',$7,$8) RETURNING id`,
+        [knowledgeId, ref.semanticVersion, body, ref.contentHash, ref.sourceSetHash, scope, actor.accountId, actor.personId],
+      );
+      await admin.query(
+        `INSERT INTO professional_knowledge_sources
+           (knowledge_version_id,knowledge_revision,ordinal,source_ref,source_version,source_hash,snapshot_metadata)
+         VALUES ($1,1,1,$2,'1',$3,'{}')`,
+        [versionId, source.sourceRef, source.sourceHash],
+      );
+      const version = await withProfessionalKnowledgeAdminTransaction(
+        fixture.pool, { accountId: actor.accountId, assignmentId },
+        (tx) => getProfessionalKnowledgeVersion(tx, versionId),
+      );
+      expect(version).not.toBeNull();
+      const reviewedScope = {
+        product: version!.scope.product, sceneCode: version!.scope.sceneCode,
+        scenePackageVersion, stages: version!.scope.stages, ageBands: version!.scope.ageBands, locale: version!.scope.locale,
+      };
+      const now = Date.now();
+      const qualification = {
+        status: 'RESOLVED' as const, qualificationRef: 's24-test-only-qualification',
+        reviewerIdentity: 's24-test-only-reviewer', reviewerAccountId: actor.accountId, reviewerPersonId: actor.personId,
+        scope: reviewedScope, validFrom: new Date(now - 120_000).toISOString(), validTo: new Date(now + 300_000).toISOString(),
+      };
+      const proof: ProfessionalApprovalProof = {
+        ...ref, proofId: 's24-proof-' + crypto.randomUUID(), semanticBindingHash: hashProfessionalKnowledgeApprovalBinding(version!),
+        sourceRefs: [source.sourceRef], scope: reviewedScope,
+        reviewerIdentity: qualification.reviewerIdentity,
+        reviewerAccountId: actor.accountId, reviewerPersonId: actor.personId,
+        staffAssignmentRef: assignmentId, staffCapability: 'PROFESSIONAL_REVIEW',
+        qualificationRef: qualification.qualificationRef, qualificationScope: reviewedScope,
+        approvalStatus: 'APPROVED', publicationStatus: 'EFFECTIVE',
+        reviewedAt: new Date(now - 60_000).toISOString(), effectiveFrom: new Date(now - 30_000).toISOString(),
+        effectiveTo: new Date(now + 600_000).toISOString(),
+      };
+      const release = await releaseKnowledgeVersion({
+        pool: fixture.pool, accountId: actor.accountId, personId: actor.personId, assignmentId,
+        idempotencyKey: 'release-' + proof.proofId, versionId, expectedRevision: version!.revision, approvalProofId: proof.proofId,
+        approvalProvider: {
+          async resolve() { return { status: 'RESOLVED', proof }; },
+          async revalidate() { return { status: 'RESOLVED', proof }; },
+        },
+        qualificationProvider: { async resolve() { return qualification; } },
+        sceneBindingResolver(packageVersion) {
+          return { status: 'RESOLVED', sceneCode: 'DIGITAL_USE', scenePackageVersion: packageVersion, refs: [ref] };
+        },
+      });
+      expect(release.lifecycleStatus).toBe('PUBLISHED');
+      return { ref, versionId, proof, qualification };
+    }
+
+    try {
+      const appUrl = databaseUrl('DATABASE_URL');
+      const adminUrl = databaseUrl('TEST_ADMIN_DATABASE_URL');
+      const migratorUrl = databaseUrl('MIGRATION_DATABASE_URL');
+      await control.query(`CREATE DATABASE "${database}" OWNER xiaoshuyin_migrator`);
+      created = true;
+      execFileSync(process.execPath, ['scripts/db-migrate.mjs'], {
+        env: { ...process.env, MIGRATION_DATABASE_URL: migratorUrl }, timeout: 30_000,
+      });
+      execFileSync(process.execPath, ['db/operations/provision-professional-knowledge-commit-key.mjs', 'install'], {
+        env: { ...process.env, PROFESSIONAL_KNOWLEDGE_COMMIT_PROVISIONING_DATABASE_URL: adminUrl }, timeout: 30_000,
+      });
+      admin = new Pool({ connectionString: adminUrl });
+      migrator = new Client({ connectionString: migratorUrl });
+      app = await buildApp({ env: { ...process.env, DATABASE_URL: appUrl } });
+      await app.ready();
+      const priorUrl = process.env['DATABASE_URL'];
+      process.env['DATABASE_URL'] = appUrl;
+      try {
+        fixture = createSafetyFixture({ app, admin, prefix: 'S24ADM_' + crypto.randomUUID() });
+      } finally {
+        if (priorUrl === undefined) delete process.env['DATABASE_URL'];
+        else process.env['DATABASE_URL'] = priorUrl;
+      }
+      await migrator.connect();
+      const owner = await fixture.login('owner');
+      const outsider = await fixture.login('outsider');
+      const reviewer = await fixture.login('reviewer');
+      const familyId = await fixture.createFamily(owner, 'admission');
+      const { id: caseId } = await fixture.createCase(owner);
+      const publishCompliance = async (version: number, applicability: 'NOT_APPLICABLE' | 'UNKNOWN') => {
+        await migrator!.query(
+          `SELECT app.publish_compliance_feature_policy($1,'v1',$2,$3,$4,'BASELINE',
+            'BASELINE','BASELINE','BASELINE',$5,$6,clock_timestamp() - interval '1 millisecond','migration:slice24-test')`,
+          [featureCode, version === 1 ? null : version - 1, version, applicability,
+            applicability === 'UNKNOWN' ? null : 'TEST ONLY',
+            applicability === 'UNKNOWN' ? null : 'evidence://slice24/technical-admission'],
+        );
+      };
+      await publishCompliance(1, 'NOT_APPLICABLE');
+      const consentRequest = await createConsentRequest(app, owner.token, 's24-admission');
+      expect(consentRequest.statusCode).toBe(201);
+      const grant = await grantConsent(app, owner.token, 's24-admission', consentRequest.json().requestId);
+      expect(grant.statusCode).toBe(201);
+      const consentId = grant.json().id as string;
+      const member = await createMember(app, owner.token, familyId, 's24-admission-child', {
+        ageBand: 'UNDER_14', ageBandSource: 'GUARDIAN_RELAY', guardianConsentId: consentId,
+      });
+      expect(member.statusCode).toBe(201);
+      const under14PersonId = member.json().personId as string;
+      const otherMember = await createMember(app, owner.token, familyId, 's24-admission-teen', {
+        ageBand: 'MINOR_14_17', ageBandSource: 'OTHER_MEMBER_RELAY',
+      });
+      expect(otherMember.statusCode).toBe(201);
+      const otherMemberId = otherMember.json().personId as string;
+      const targetPersonId = owner.personId;
+
+      const callback = vi.fn<Parameters<typeof withDenseRetrievalAdmission<string[]>>[1]>(async (tx, admission) => {
+        const { rows: [setting] } = await tx.query('SHOW transaction_isolation');
+        expect(setting.transaction_isolation).toBe('repeatable read');
+        return admission.versions.map(({ id }) => id);
+      });
+      const scope = {
+        pool: fixture.pool, actor: { accountId: owner.accountId, personId: owner.personId }, familyId, caseId, targetPersonId,
+      };
+      await expect(withDenseRetrievalAdmission(scope, callback)).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+      await admin.query(
+        `INSERT INTO digital_use_assessment_context(case_id,family_id,target_person_id,created_by_person_id)
+         VALUES ($1,$2,$3,$4)`, [caseId, familyId, targetPersonId, owner.personId],
+      );
+      await expect(withDenseRetrievalAdmission(scope, callback)).rejects.toMatchObject({
+        code: 'DEPENDENCY_UNAVAILABLE', dependency: 'SCENE_KNOWLEDGE_BINDING',
+      });
+      await admin.query(
+        `INSERT INTO scene_node_states(family_id,case_id,scene_package_version,node_code,source_node_code,status)
+         VALUES ($1,$2,$3,'A1001','A1001','AVAILABLE')`,
+        [familyId, caseId, scenePackageVersion],
+      );
+      await expect(withDenseRetrievalAdmission(scope, callback)).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+
+      const { rows: [{ id: assignmentId }] } = await admin.query<{ id: string }>(
+        `INSERT INTO staff_assignments (account_id,person_id,capability,scope_type,granted_by_account_id,valid_from)
+         VALUES ($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1,clock_timestamp()-interval '1 minute') RETURNING id`,
+        [reviewer.accountId, reviewer.personId],
+      );
+      const definitionContentHash = 'e'.repeat(64);
+      const { rows: [{ id: definitionId }] } = await admin.query<{ id: string }>(
+        `INSERT INTO intervention_definitions (
+           scene_id,intervention_code,version,content_hash,definition_state,target_problem_or_mechanism,
+           formulation_dependencies,supporting_evidence_requirements,applicable_conditions,
+           exclusion_or_contraindication_conditions,age_and_development_scope,rationale,
+           intervention_steps,participation_and_consent_requirements,baseline_and_observation,
+           expected_observable_change,burden_and_barriers,adverse_or_worsening_signals,
+           review_window_and_criteria,stop_reassess_safety_referral_conditions,allowed_combinations,
+           conflicting_interventions,professional_source_refs,created_by_person_id
+         ) VALUES ('DIGITAL_USE','S24_TECHNICAL',1,$1,'CURRENT','Synthetic reference',
+           '[]','[]','[]','[]','{}','Technical fixture','[]','{}','{}','[]','[]','[]','{}',
+           '[]','[]','[]','[]',$2) RETURNING id`,
+        [definitionContentHash, reviewer.personId],
+      );
+      const first = await publishControl(reviewer, assignmentId, 'Synthetic control one',
+        { definitionId, definitionVersion: 1, contentHash: definitionContentHash });
+      const second = await publishControl(reviewer, assignmentId, 'Synthetic control two');
+      let refs: readonly ScenePackageProfessionalKnowledgeRef[] = [first.ref, second.ref];
+      let facts: VerifiedKnowledgeEligibilityFacts = {
+        stage: 'ASSESSMENT', ageBand: 'ADULT', locale: 'zh-CN',
+        applicabilityFacts: ['technical-match'], exclusionFacts: [], riskLevel: 'LOW',
+      };
+      let afterApproval: (() => void | Promise<void>) | undefined;
+      const approval = vi.fn(async ({ knowledgeId }: { knowledgeId: string }) => {
+        const control = knowledgeId === first.ref.knowledgeId ? first : second;
+        await afterApproval?.();
+        return { status: 'RESOLVED' as const, proof: control.proof };
+      });
+      const run = (override: Partial<typeof scope> = {}) => withDenseRetrievalAdmission({
+        ...scope, ...override,
+        dependencies: {
+          resolveSceneBinding(packageVersion) {
+            expect(packageVersion).toBe(scenePackageVersion);
+            return { status: 'RESOLVED', sceneCode: 'DIGITAL_USE', scenePackageVersion: packageVersion, refs };
+          },
+          async resolveEligibilityFacts() { return facts; },
+          approvalProvider: { resolve: approval, async revalidate() { throw new Error('Unexpected revalidation'); } },
+          qualificationProvider: { async resolve() { return first.qualification; } },
+        },
+      }, callback);
+
+      await expect(run()).resolves.toEqual([first.versionId, second.versionId].sort());
+      callback.mockClear();
+      approval.mockClear();
+      for (const override of [{ actor: outsider }, { familyId: crypto.randomUUID() }, { caseId: crypto.randomUUID() },
+        { targetPersonId: outsider.personId }, { targetPersonId: otherMemberId }]) {
+        await expect(run(override)).rejects.toMatchObject({ statusCode: 404, code: 'RESOURCE_NOT_FOUND' });
+      }
+      await fixture.setCaseStatus(caseId, 'SAFETY_HOLD');
+      await expect(run()).rejects.toMatchObject({ code: 'SAFETY_HOLD_BLOCKED' });
+      await fixture.setCaseStatus(caseId, 'OPEN');
+      const eligibleFacts = facts;
+      facts = { ...facts, locale: null };
+      await expect(run()).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+      expect(approval).not.toHaveBeenCalled();
+      expect(callback).not.toHaveBeenCalled();
+
+      for (const ineligible of [
+        { riskLevel: 'HIGH' }, { ageBand: 'MINOR_14_17' }, { stage: 'REVIEW' }, { locale: 'en-US' },
+        { applicabilityFacts: [] }, { exclusionFacts: ['technical-exclusion'] },
+      ] satisfies Partial<VerifiedKnowledgeEligibilityFacts>[]) {
+        facts = { ...eligibleFacts, ...ineligible };
+        await expect(run()).resolves.toEqual([]);
+      }
+      expect(approval).not.toHaveBeenCalled();
+      facts = eligibleFacts;
+      refs = [first.ref, { ...second.ref, sourceSetHash: 'd'.repeat(64) }];
+      await expect(run()).resolves.toEqual([first.versionId]);
+      refs = [first.ref, second.ref];
+      afterApproval = () => { refs = [first.ref]; };
+      callback.mockClear();
+      await expect(run()).rejects.toMatchObject({ statusCode: 404, code: 'RESOURCE_NOT_FOUND' });
+      expect(callback).not.toHaveBeenCalled();
+
+      refs = [first.ref, second.ref];
+      afterApproval = undefined;
+      await admin.query(
+        "UPDATE intervention_definitions SET definition_state='RETIRED', revision=revision+1, retired_at=clock_timestamp() WHERE id=$1",
+        [definitionId],
+      );
+      await expect(run()).resolves.toEqual([second.versionId]);
+      approval.mockClear();
+      callback.mockClear();
+      await publishCompliance(2, 'UNKNOWN');
+      await expect(run()).rejects.toMatchObject({ statusCode: 403, code: 'COMPLIANCE_BLOCKED' });
+      await publishCompliance(3, 'NOT_APPLICABLE');
+      // V1 guardian administration consent never authorizes ordinary Knowledge consumption.
+      await expect(run({ targetPersonId: under14PersonId }))
+        .rejects.toMatchObject({ statusCode: 403, code: 'COMPLIANCE_BLOCKED' });
+      const revoke = await revokeConsent(app, owner.token, 's24-admission', consentId);
+      expect(revoke.statusCode).toBe(200);
+      await expect(run({ targetPersonId: under14PersonId }))
+        .rejects.toMatchObject({ statusCode: 403, code: 'COMPLIANCE_BLOCKED' });
+      expect(approval).not.toHaveBeenCalled();
+      expect(callback).not.toHaveBeenCalled();
+    } finally {
+      try {
+        await Promise.all([migrator?.end(), fixture?.close(), admin?.end(), app?.close()]);
+      } finally {
+        try {
+          if (created) await control.query(`DROP DATABASE "${database}" WITH (FORCE)`);
+        } finally {
+          await control.end();
+        }
+      }
+    }
+  }, 90_000);
 });

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { listExactSceneKnowledgeVersionIds } from '../../apps/server/api/src/ai/dense-retrieval/repository.js';
 import { denseConfigFingerprint, deriveKnowledgeChunks, normalizeDenseVector } from '../../apps/server/api/src/ai/dense-retrieval/projection.js';
 
 describe('Slice 24 projection identity', () => {
@@ -42,5 +43,26 @@ describe('Slice 24 projection identity', () => {
     for (const vector of [[1], [1, Infinity], [1, 1e100], [1, NaN]]) {
       expect(() => normalizeDenseVector(vector, 2)).toThrow('INVALID_DENSE_VECTOR');
     }
+  });
+});
+
+describe('Slice 24 exact Scene lookup', () => {
+  const ref = {
+    knowledgeId: crypto.randomUUID(), semanticVersion: '1.0.0',
+    contentHash: 'a'.repeat(64), sourceSetHash: 'b'.repeat(64),
+  };
+
+  it('rejects contradictory exact refs for one identity before accessing storage', async () => {
+    const tx = { query: vi.fn() };
+    await expect(listExactSceneKnowledgeVersionIds(tx, [
+      ref, { ...ref, sourceSetHash: 'c'.repeat(64) },
+    ])).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+    expect(tx.query).not.toHaveBeenCalled();
+  });
+
+  it('keeps a confirmed empty Scene binding empty without accessing storage', async () => {
+    const tx = { query: vi.fn() };
+    await expect(listExactSceneKnowledgeVersionIds(tx, [])).resolves.toEqual([]);
+    expect(tx.query).not.toHaveBeenCalled();
   });
 });
