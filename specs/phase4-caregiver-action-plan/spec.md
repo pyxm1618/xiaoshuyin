@@ -52,7 +52,7 @@ Boundary regressions supplement, rather than replace, the existing acceptance sc
 - **FR-004** [UPSTREAM: U13/U15; V1-C03/C09/C10; Technical §§6.7, 7.3, 28.4] Persist actual execution and sources for the exact Plan and review against its Goal, baseline, Formulation, execution, observed change and protective conditions.
 - **FR-005** [UPSTREAM: U15; V1-C10/C11/C32; V1-D29; Technical §§6.7–6.8] Expose exact-scope history and authorized completion transitions. No direct Goal mutation from PLANNING/REVIEW or special Scene phase writer.
 - **FR-006** [UPSTREAM: V1-C01/C02/C07/C20/C27/C28/C32/C37; Technical §§7.3, 9, 12.8, 24–25] Enforce ownership, Case/Family isolation, lifecycle and dependency locks, idempotency, truthfulness and authority indirection.
-- **FR-007** [UPSTREAM: V1-C30; Technical §§7.3, 28.3–28.4; Overall Architecture §20] Keep Digital Use stream selection outside domain persistence and commands. Do not add a second Scene.
+- **FR-007** [UPSTREAM: V1-C30; Technical §§7.3, 28.3–28.4; Overall Architecture §20] Keep Digital Use stream selection and caregiver-path restrictions out of generic Common Core persistence invariants and generic commands; enforce them in the Scene/authorized caregiver command boundary. Do not add a second Scene.
 
 ## Key Entities
 

@@ -124,21 +124,21 @@ Initial exact ownership proposal. Test and frozen contract paths are listed inde
 | Shared authorization and idempotency | packages/authorization/src/authorize.ts; apps/server/api/src/authz.ts; packages/domain/src/idempotency.ts |
 | Shared API composition and evidence | apps/server/api/src/app.ts; apps/server/api/src/openapi-spec.ts; apps/server/api/src/plugins/error-handler.ts; packages/generated/openapi.json; packages/generated/openapi.d.ts; scripts/openapi-check.mjs |
 | Approved pg-boss integration, before implementation freeze | apps/server/api/package.json; apps/server/api/src/db/caregiver-followup-queue.ts; apps/server/worker/package.json; apps/server/worker/src/caregiver-followup.ts; bun.lock (build tooling in change binding); freeze minimal startup/package/database-role additions before admission |
-| Frozen API and tests | specs/phase4-caregiver-action-plan/contracts/caregiver-action-plan.openapi.yaml; tests/domain/phase4-caregiver-action-plan.test.ts; tests/db/phase4-caregiver-action-plan.test.ts; tests/integration/phase4-caregiver-action-plan.test.ts |
+| Frozen API and tests | specs/phase4-caregiver-action-plan/contracts/caregiver-action-plan.openapi.yaml; tests/domain/phase4-caregiver-action-plan.test.ts; tests/db/phase4-caregiver-draft-persistence.test.ts; tests/integration/digital-use-canonical-no-model.test.ts |
 
 ## Verification Plan
 
 | Requirement | Command / evidence | Expected result |
 |---|---|---|
 | FR-001/002/005 | bunx vitest run tests/domain/phase4-caregiver-action-plan.test.ts | Reviewed version and caregiver ownership, legal commands, factual uncertainty |
-| FR-003/004/005/006 | bunx vitest run tests/db/phase4-caregiver-action-plan.test.ts tests/integration/phase4-caregiver-action-plan.test.ts | Clean + upgrade RLS, real owner/transaction integrity, unauthorized and stale denial, rollback/race, genuine Goal and review |
+| FR-003/004/005/006 | bunx vitest run tests/db/phase4-caregiver-draft-persistence.test.ts tests/integration/digital-use-canonical-no-model.test.ts | Clean + upgrade RLS, real owner/transaction integrity, unauthorized and stale denial, rollback/race, genuine Goal and review |
 | FR-007 | bunx vitest run tests/integration/digital-use-canonical-no-model.test.ts tests/integration/digital-use-review-runtime-authority-reconciled.test.ts | Existing Goal transition and independent professional reviews |
 | All API changes | bun run openapi:generate; bun run openapi:check | Frozen API equivalent and exact generated outputs |
 | All code | bun run typecheck; bun run guard:static; node scripts/verify-all.mjs | Real outputs on isolated PostgreSQL; current exact-head required CI and independent review still required |
 
 ### Bounded implementation verification additions
 
-Run the real existing tests on the reconciled exact implementation subject, with RED before correction and GREEN after it; do not mark the tasks complete based on this plan. The originally named phase4 integration/DB targets in tasks are planned, not substitutes for the current actual suites.
+Run the real existing tests on the reconciled exact implementation subject, with RED before correction and GREEN after it; do not mark the tasks complete based on this plan. The task VERIFY contracts now name existing integration/DB suites on the inspected branches. Extend those suites with the required cases rather than create parallel suites merely to satisfy the original placeholder names.
 
 | Boundary | Existing test locations and minimum added cases |
 |---|---|
@@ -148,7 +148,7 @@ Run the real existing tests on the reconciled exact implementation subject, with
 | T006 after B1–B3 | Existing draft, 053 execution and 052 queue DB suites plus actual HTTP integration; feasibility including burden/protective constraints (Case G), confirmed version/hash, current release and authorization, simultaneous confirmation and revocation; force enqueue failure after business writes and verify zero Plan activation/task/audit/schedule/job/phase remainder. Verify actual adopted pg-boss package/lock and same transaction, schedule/job revision; no unauthorized contact. |
 | T007 after T006 | 054 storage suite plus same-caregiver authenticated feedback and history/review HTTP tests; real ACTIVE Plan/Task refs, UNKNOWN/declined/barriers/adverse evidence, source/subject preserved, exact old history, safety interruption during execution (Case I), no ordinary CONTINUE under Safety, allowed ADJUST/REASSESS or truthful owner unavailable. Independent A5001/A5002 regression. |
 
-Re-run all original verification contracts plus the listed existing suites on the exact composed implementation. No commands or CI were run by this planning candidate.
+Re-run the existing relevant suites and all updated task VERIFY contracts on the exact composed implementation; retain the original behavioral assertions. No commands or CI were run by this planning candidate.
 
 ## Rollback / Recovery
 
