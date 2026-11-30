@@ -589,9 +589,9 @@ function makeModeAPayload(
   const queries = manifestRaw.queries.map((query) => {
     const target = docs.find((doc) => doc.sample_id === query.expected_doc_id)!;
     return {
-    sample_id: query.query_id,
-    role: 'query' as const,
-    provider_request_id: 'req-query-1',
+      sample_id: query.query_id,
+      role: 'query' as const,
+      provider_request_id: 'req-query-1',
       dense: target.dense,
       sparse: target.sparse,
     };
@@ -691,7 +691,7 @@ function makeModeAEvidence(overrides: Record<string, unknown> = {}) {
     repository_numeric_evidence_sha256: sha,
     flags,
     ...states,
-    provider_calls: payload.provider_calls,
+    provider_calls: payload.provider_calls.map((call) => ({ ...payload.provider_config, ...call })),
     items: payload.items.flatMap((item) => {
       const readback = payload.db_readback.find((row) => row.sample_id === item.sample_id);
       return readback ? [modeALineage(item, readback)] : [];

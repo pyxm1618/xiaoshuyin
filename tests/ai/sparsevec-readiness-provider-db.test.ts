@@ -85,8 +85,9 @@ if (!shouldRun) {
       const runId = `s21-${new Date().toISOString().replace(/[:.]/g, '-')}`;
       const evidenceOutPath = process.env.SPARSEVEC_EVIDENCE_PATH;
       const DB_URL = process.env.DATABASE_URL;
-      const outputPath = evidenceOutPath && resolve(ROOT, evidenceOutPath);
-      if (outputPath && existsSync(outputPath) && outputPath !== resolve(ROOT, 'tests/evidence/sparsevec-readiness-stage-a.json')) {
+      if (!evidenceOutPath) throw new Error(`Current run ${runId} requires SPARSEVEC_EVIDENCE_PATH`);
+      const outputPath = resolve(ROOT, evidenceOutPath);
+      if (existsSync(outputPath) && outputPath !== resolve(ROOT, 'tests/evidence/sparsevec-readiness-stage-a.json')) {
         throw new Error(`Evidence output already exists for a different run; current run ${runId} did not write it`);
       }
       const client = new Client({ connectionString: DB_URL });
@@ -236,7 +237,6 @@ if (!shouldRun) {
 
         const check = validateSanitizedEvidence(evidence, manifestParsed);
         expect(check).toEqual({ ok: true });
-        if (!outputPath) throw new Error(`Current run ${runId} requires SPARSEVEC_EVIDENCE_PATH`);
         writeFileSync(outputPath, JSON.stringify(evidence, null, 2) + '\n', 'utf8');
         expect(gitOutput(['rev-parse', 'HEAD'])).toBe(subjectHeadS);
       };
@@ -807,8 +807,7 @@ if (!shouldRun) {
           const check = validateSanitizedEvidence(evidence, manifestParsed);
           expect(check).toEqual({ ok: true });
           phase = 'EVIDENCE_OUTPUT';
-          if (!outputPath) throw new Error(`Current run ${runId} requires SPARSEVEC_EVIDENCE_PATH`);
-          writeFileSync(outputPath, JSON.stringify(evidence, null, 2) + '\n', 'utf8');
+            writeFileSync(outputPath, JSON.stringify(evidence, null, 2) + '\n', 'utf8');
           expect(gitOutput(['rev-parse', 'HEAD'])).toBe(subjectHeadS);
           expect(states.candidate_a_readiness_state).not.toBe('FAIL');
         } finally {
@@ -837,12 +836,12 @@ if (!shouldRun) {
           }
         }
         try {
-          const upstreamUnavailable = providerFailure !== undefined && (
+          const upstreamUnavailable = (phase === 'DB_IDENTITY' && !connected) || (providerFailure !== undefined && (
             providerFailure.errorClass === 'BLOCKED' || providerFailure.errorClass === 'RETRYABLE' ||
             ['AUTH_TERMINAL', 'DEADLINE_EXCEEDED', 'RETRY_EXHAUSTED'].includes(providerFailure.errorCode)
-          );
+          ));
           const reason = providerFailure?.errorCode ??
-            (error instanceof Error && error.message.startsWith('INVALID_EXPERIMENT_CONFIG')
+            (upstreamUnavailable ? 'DB_CONNECTION_UNAVAILABLE' : error instanceof Error && error.message.startsWith('INVALID_EXPERIMENT_CONFIG')
               ? 'INVALID_EXPERIMENT_CONFIG' : 'DETERMINISTIC_FAILURE');
           writeNonpositiveEvidence(reason, upstreamUnavailable);
         } catch (outputError) {
