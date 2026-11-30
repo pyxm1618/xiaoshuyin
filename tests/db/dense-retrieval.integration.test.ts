@@ -509,13 +509,19 @@ describe('Slice 24 current Case admission', () => {
       expect(callback).not.toHaveBeenCalled();
     } finally {
       try {
-        await Promise.all([migrator?.end(), fixture?.close(), admin?.end(), app?.close()]);
-      } finally {
-        try {
-          if (created) await control.query(`DROP DATABASE "${database}" WITH (FORCE)`);
-        } finally {
-          await control.end();
+        const closures = await Promise.allSettled([migrator?.end(), fixture?.close(), admin?.end(), app?.close()]);
+        const errors = closures.flatMap(result => result.status === 'rejected' ? [result.reason] : []);
+        if (errors.length > 0) throw new AggregateError(errors, 'Admission fixture connections did not close');
+        if (created) {
+          // Pool.end can resolve while idle PostgreSQL sockets are still closing.
+          await vi.waitFor(async () => {
+            const sessions = await control.query('SELECT 1 FROM pg_stat_activity WHERE datname = $1', [database]);
+            expect(sessions.rowCount).toBe(0);
+          }, { timeout: 5_000, interval: 25 });
+          await control.query(`DROP DATABASE "${database}"`);
         }
+      } finally {
+        await control.end();
       }
     }
   }, 90_000);
