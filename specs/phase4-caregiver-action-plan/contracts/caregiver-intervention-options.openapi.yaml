@@ -126,8 +126,6 @@ paths:
                       - ELIGIBILITY_UNVERIFIED
                     options:
                       type: array
-                      prefixItems: []
-                      items: false
                       maxItems: 0
                   required:
                   - caseId
@@ -170,8 +168,6 @@ paths:
                       const: ELIGIBILITY_BLOCKED
                     options:
                       type: array
-                      prefixItems: []
-                      items: false
                       maxItems: 0
                   required:
                   - caseId

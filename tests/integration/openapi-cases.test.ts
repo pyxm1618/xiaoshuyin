@@ -15,6 +15,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { CaregiverInterventionOptionsResponse } from '../../packages/contracts/src/caregiver-action-plan-schemas.js';
 
 const spec = JSON.parse(
   readFileSync(join(process.cwd(), 'packages/generated/openapi.json'), 'utf-8')
@@ -47,6 +48,49 @@ function resolveParameter(node: any): any {
 function schemaOf(operation: any, status: string): any {
   return resolveRef(operation.responses[status]?.content?.['application/json']?.schema);
 }
+
+describe('Caregiver intervention catalog options', () => {
+  const caseId = '45079d23-9719-4f44-a190-1edb935561a2';
+  const goal = { id: 'b65093ba-1b24-4e85-8cae-bdbf79e3828c', version: 1 };
+  const base = { caseId, caseVersion: 1, goal };
+  const option = {
+    definitionId: '7fb63bf2-d187-45f0-ab2a-3e749c414d98',
+    definitionVersion: 1,
+    contentHash: 'fixture-hash',
+    interventionCode: 'FIXTURE',
+    rationale: 'Fixture rationale',
+  };
+
+  it.each([
+    { availability: 'UNAVAILABLE', reasonCode: 'CASE_NOT_CURRENT' },
+    { availability: 'NONE_ELIGIBLE', reasonCode: 'ELIGIBILITY_BLOCKED' },
+  ])('requires empty runtime options for $availability', (status) => {
+    const response = { ...base, ...status };
+    expect(CaregiverInterventionOptionsResponse.safeParse({ ...response, options: [] }).success).toBe(true);
+    expect(CaregiverInterventionOptionsResponse.safeParse({ ...response, options: [option] }).success).toBe(false);
+  });
+
+  it('requires nonempty runtime options for AVAILABLE', () => {
+    const response = { ...base, availability: 'AVAILABLE', reasonCode: null };
+    expect(CaregiverInterventionOptionsResponse.safeParse({ ...response, options: [option] }).success).toBe(true);
+    expect(CaregiverInterventionOptionsResponse.safeParse({ ...response, options: [] }).success).toBe(false);
+  });
+
+  it('describes empty options using ordinary OpenAPI arrays with a zero upper bound', () => {
+    const response = schemaOf(spec.paths['/api/v1/cases/{id}/interventions'].get, '200');
+    const schemas = response.oneOf ?? response.anyOf;
+    const optionsByAvailability = Object.fromEntries(schemas.map((schema: any) => [
+      schema.properties.availability.const,
+      schema.properties.options,
+    ]));
+
+    expect(optionsByAvailability.AVAILABLE).toMatchObject({ type: 'array', minItems: 1 });
+    for (const availability of ['UNAVAILABLE', 'NONE_ELIGIBLE']) {
+      const options = optionsByAvailability[availability];
+      expect(options).toEqual({ type: 'array', maxItems: 0 });
+    }
+  });
+});
 
 function literalCodes(schema: any): string[] {
   const resolved = resolveRef(schema);
