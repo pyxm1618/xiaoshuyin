@@ -38,6 +38,7 @@ import {
   getCaseById,
   lockFamilyForPrimaryDecision,
   existsCurrentPrimary,
+  getCurrentPrimaryForUpdate,
   reserveIdempotency,
   getReservedIdempotency,
   completeIdempotency,
@@ -122,11 +123,12 @@ export function registerCaseRoutes(app: FastifyInstance, pool: pg.Pool) {
       onRequest: app.authenticate,
       schema: {
         operationId: 'createCase',
-        summary: 'Create a Case container',
+        summary: 'Create a Case container or start the current primary Case',
         tags: CASE_TAG,
         security: BEARER_SECURITY,
         body: CreateCaseRequest,
         response: {
+          200: CaseResponse,
           201: CaseResponse,
           401: ErrorSchema,
           403: CaseAccessDeniedError,
@@ -168,37 +170,46 @@ export function registerCaseRoutes(app: FastifyInstance, pool: pg.Pool) {
 
       // Canonical command context: the verified Family id participates in the
       // hash but is never a client field.
-      const requestHash = hashPayload({ familyId, body: {} });
+      const requestHash = hashPayload({ familyId, body: parsed.data });
+      const startPrimary = 'mode' in parsed.data;
 
       try {
         const outcome = await withRlsTransaction(
           pool,
           { familyId, accountId, personId, purpose: 'FAMILY_MANAGEMENT' },
           async (tx) => {
-            try {
-              await requireFamilyAction(tx, {
-                accountId,
-                personId,
-                familyId,
-                action: 'CASE_CREATE',
-                purpose: 'FAMILY_MANAGEMENT',
-                resource: { type: 'FAMILY', familyId },
-              });
-            } catch (err) {
-              // Only an explicit business denial (denyToError) maps to the
-              // frozen 403. Unknown infrastructure failures — PostgreSQL
-              // 57014 / 42501, connection loss, unexpected error — MUST
-              // propagate so the global handler answers generic 500 and the
-              // redacted unexpected-error log runs.
-              if (!isKnownAuthorizationDenial(err)) throw err;
-              // Family resolved but actor is not the V1 management subject.
-              throw httpError('CASE_ACCESS_DENIED', 'Case access denied');
-            }
+            const authorizeCaseStart = async (caseId?: string) => {
+              try {
+                await requireFamilyAction(tx, {
+                  accountId,
+                  personId,
+                  familyId,
+                  purpose: 'FAMILY_MANAGEMENT',
+                  ...(caseId === undefined
+                    ? { action: 'CASE_CREATE', resource: { type: 'FAMILY', familyId } }
+                    : { action: 'CASE_READ', resource: { type: 'CASE', familyId, caseId }, caseId }),
+                });
+              } catch (err) {
+                // Only an explicit business denial maps to the frozen 403.
+                if (!isKnownAuthorizationDenial(err)) throw err;
+                throw httpError('CASE_ACCESS_DENIED', 'Case access denied');
+              }
+            };
+            await authorizeCaseStart();
 
-            // Idempotency: exact byte identity first, then the legacy raw-text
-            // row. REPLAY / MISMATCH never lock the Family row and never write
-            // business rows.
-            const decideExisting = (
+            const lockCurrentPrimary = async () => {
+              if (!(await lockFamilyForPrimaryDecision(tx, familyId))) {
+                throw httpError('INTERNAL_ERROR', 'Current Family lock unavailable');
+              }
+              await authorizeCaseStart();
+              const rows = await getCurrentPrimaryForUpdate(tx, familyId);
+              if (rows.length > 1) throw httpError('INTERNAL_ERROR', 'Multiple current primary Cases');
+              return rows[0] ?? null;
+            };
+
+            // Idempotency checks identity and mismatch before the Family lock.
+            // Ordinary start replays must recheck the recorded Case before disclosure.
+            const decideExisting = async (
               existing: Awaited<ReturnType<typeof getReservedIdempotency>>
             ) => {
               if (!existing) {
@@ -221,17 +232,26 @@ export function registerCaseRoutes(app: FastifyInstance, pool: pg.Pool) {
                 // transaction model; treat it as a real invariant failure.
                 throw httpError('INTERNAL_ERROR', 'Incomplete idempotency record');
               }
-              // The frozen CASE_CREATE persisted completion contract is
-              // `201 + CaseResponse` only. Any other stored status (0, 200,
-              // 409, 500, …) is corrupted state and must never be replayed.
-              if (replay.responseStatus !== 201) {
+              if (replay.responseStatus !== 201 && !(startPrimary && replay.responseStatus === 200)) {
                 throw httpError('INTERNAL_ERROR', 'Invalid idempotency completion status');
               }
               // Never trust a stored body blindly: a polluted 201 body must not
               // reach the client.
               const storedBody = CaseResponse.safeParse(replay.responseBody);
-              if (!storedBody.success) {
+              if (!storedBody.success || (startPrimary && !storedBody.data.primary)) {
                 throw httpError('INTERNAL_ERROR', 'Invalid idempotency completion body');
+              }
+              if (startPrimary) {
+                const current = await lockCurrentPrimary();
+                if (!current || current.id !== storedBody.data.id) {
+                  return { kind: 'RECHECK' as const };
+                }
+                await authorizeCaseStart(current.id);
+                return {
+                  kind: 'REPLAY' as const,
+                  status: replay.responseStatus,
+                  body: toCaseResponse(current),
+                };
               }
               return {
                 kind: 'REPLAY' as const,
@@ -266,14 +286,31 @@ export function registerCaseRoutes(app: FastifyInstance, pool: pg.Pool) {
               return decideExisting(concurrent);
             }
 
-            // Family serialization point for primary assignment.
-            await lockFamilyForPrimaryDecision(tx, familyId);
-            const hasPrimary = await existsCurrentPrimary(tx, familyId);
+            let isPrimary = true;
+            if (startPrimary) {
+              const current = await lockCurrentPrimary();
+              if (current) {
+                await authorizeCaseStart(current.id);
+                const body = toCaseResponse(current);
+                await completeIdempotency(tx, {
+                  actorAccountId: accountId,
+                  commandType: CASE_COMMAND,
+                  keyBytes,
+                  status: 200,
+                  body,
+                });
+                return { kind: 'EXISTING' as const, status: 200, body };
+              }
+            } else {
+              // Preserve the legacy primary/candidate decision after the Family lock.
+              await lockFamilyForPrimaryDecision(tx, familyId);
+              isPrimary = !(await existsCurrentPrimary(tx, familyId));
+            }
 
             const row = await insertCase(tx, {
               familyId,
               createdByPersonId: personId,
-              isPrimary: !hasPrimary,
+              isPrimary,
             });
 
             await insertCaseEvent(tx, {
@@ -310,6 +347,12 @@ export function registerCaseRoutes(app: FastifyInstance, pool: pg.Pool) {
           return reply.status(err.statusCode).send({
             code: err.code,
             message: err.message,
+          });
+        }
+        if (outcome.kind === 'RECHECK') {
+          return reply.status(409).send({
+            code: 'CASE_START_RECHECK_REQUIRED',
+            message: 'Recheck the current primary Case',
           });
         }
         return reply.status(outcome.status).send(outcome.body);
