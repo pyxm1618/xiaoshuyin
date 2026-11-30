@@ -134,11 +134,9 @@ export async function insertPerson(
 
 // ── Account (narrow access, R5) ─────────────────────────────
 
-export async function getAccountById(tx: Tx, accountId: string) {
-  const { rows } = await tx.query(
-    'SELECT id, created_at, last_login_at, status FROM accounts WHERE id = $1',
-    [accountId]
-  );
+export async function getAccountById(tx: Tx, accountId: string, lock?: 'FOR SHARE') {
+  const select = 'SELECT id, created_at, last_login_at, status, session_epoch FROM accounts WHERE id = $1';
+  const { rows } = await tx.query(lock === 'FOR SHARE' ? `${select} FOR SHARE` : select, [accountId]);
   return rows[0] ?? null;
 }
 
@@ -476,6 +474,11 @@ export interface DialogueMessageRow {
   recorded_at: Date;
 }
 
+export interface InitialStatementProvenance {
+  source: 'SELF_STATEMENT' | 'RELAYED_BY_SUBMITTER';
+  caseVersion: number;
+}
+
 /** Insert one raw Case message. `recorded_at` is server-owned by DEFAULT now(). */
 export async function insertDialogueMessage(
   tx: Tx,
@@ -485,16 +488,54 @@ export async function insertDialogueMessage(
     actorAccountId: string;
     sourcePersonId: string;
     content: string;
+    initialStatement?: InitialStatementProvenance;
   }
 ): Promise<DialogueMessageRow> {
-  const { rows } = await tx.query<DialogueMessageRow>(
-    `INSERT INTO dialogue_messages
-       (family_id, case_id, actor_account_id, source_person_id, content)
-     VALUES ($1, $2, $3, $4, $5)
-     RETURNING id, family_id, case_id, actor_account_id, source_person_id, content, recorded_at`,
-    [args.familyId, args.caseId, args.actorAccountId, args.sourcePersonId, args.content]
-  );
+  const fields = [args.familyId, args.caseId, args.actorAccountId, args.sourcePersonId, args.content];
+  const { rows } = args.initialStatement
+    ? await tx.query<DialogueMessageRow>(
+        `INSERT INTO dialogue_messages
+           (family_id, case_id, actor_account_id, source_person_id, content,
+            initial_statement_source, initial_statement_case_version)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         RETURNING id, family_id, case_id, actor_account_id, source_person_id, content, recorded_at`,
+        [...fields, args.initialStatement.source, args.initialStatement.caseVersion]
+      )
+    : await tx.query<DialogueMessageRow>(
+        `INSERT INTO dialogue_messages
+           (family_id, case_id, actor_account_id, source_person_id, content)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING id, family_id, case_id, actor_account_id, source_person_id, content, recorded_at`,
+        fields
+      );
   return rows[0]!;
+}
+
+/** Existing caller-scoped message metadata. Receipt reads never select raw dialogue. */
+export async function getDialogueMessageReceipt(
+  tx: Tx,
+  input: { id: string; familyId: string; caseId: string; accountId: string; personId: string }
+): Promise<{ recorded_at: Date; initial_statement_case_version: number | null } | null> {
+  const { rows } = await tx.query<{
+    recorded_at: Date;
+    initial_statement_case_version: number | null;
+  }>(
+    `SELECT recorded_at, initial_statement_case_version
+       FROM dialogue_messages
+      WHERE id = $1 AND family_id = $2 AND case_id = $3
+        AND actor_account_id = $4 AND source_person_id = $5`,
+    [input.id, input.familyId, input.caseId, input.accountId, input.personId]
+  );
+  return rows[0] ?? null;
+}
+
+export async function hasInitialProblemStatement(tx: Tx, familyId: string, caseId: string): Promise<boolean> {
+  const { rowCount } = await tx.query(
+    `SELECT 1 FROM dialogue_messages
+      WHERE family_id = $1 AND case_id = $2 AND initial_statement_source IS NOT NULL`,
+    [familyId, caseId]
+  );
+  return rowCount === 1;
 }
 
 export async function getDialogueMessageById(

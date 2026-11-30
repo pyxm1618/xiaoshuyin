@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "changeId": "fe003-w1-primary-start",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "002-case-core",
+      "specPath": "specs/002-case-core",
+      "implementationPaths": [
+        "apps/server/api/src/openapi-spec.ts",
+        "apps/server/api/src/routes/cases.ts",
+        "packages/contracts/src/schemas.ts",
+        "packages/generated/openapi.d.ts",
+        "packages/generated/openapi.json"
+      ]
+    }
+  ]
+}

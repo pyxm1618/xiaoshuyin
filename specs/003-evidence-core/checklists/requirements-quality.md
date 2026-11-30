@@ -225,3 +225,9 @@
 - **Decision**: **CHECKLIST PASS**
 
 > Checklist 阶段通过。下一阶段可以进入 Tasks，但本轮在此停止；不得进入 Tasks / Analyze / Implement。
+
+## W2 限域复审
+
+- [x] CHK-W2-01 U05、现有 003 能力与 W1 合并合同相互追溯；评估门禁独立。
+- [x] CHK-W2-02 真实表达者、转述分类、提交版本、W1 创建凭据与既有案重新提交明确。
+- [x] CHK-W2-03 持久化、只读恢复、授权失效和无匹配回执具备可验证结果。验证任务见 w2-tasks.md。

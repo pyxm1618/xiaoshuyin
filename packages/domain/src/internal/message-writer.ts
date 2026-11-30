@@ -12,7 +12,7 @@
  * becomes a public package capability.
  */
 
-import type { Tx } from '../repository.js';
+import type { InitialStatementProvenance, Tx } from '../repository.js';
 import {
   insertAuditEvent,
   insertDialogueMessage,
@@ -23,6 +23,8 @@ import {
   type EvidenceWriteContext,
   type EvidenceWriteResult,
 } from '../evidence.js';
+
+export { getDialogueMessageReceipt, hasInitialProblemStatement } from '../repository.js';
 
 function assertValidContent(content: unknown): void {
   if (
@@ -42,7 +44,8 @@ function assertValidContent(content: unknown): void {
 export async function recordDialogueMessage(
   tx: Tx,
   ctx: EvidenceWriteContext,
-  content: string
+  content: string,
+  initialStatement?: InitialStatementProvenance
 ): Promise<EvidenceWriteResult> {
   assertValidContent(content);
   if (!(await isFamilyMember(tx, ctx.familyId, ctx.actorPersonId))) {
@@ -55,6 +58,7 @@ export async function recordDialogueMessage(
     actorAccountId: ctx.actorAccountId,
     sourcePersonId: ctx.actorPersonId,
     content,
+    ...(initialStatement ? { initialStatement } : {}),
   });
 
   await insertAuditEvent(

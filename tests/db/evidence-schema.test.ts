@@ -17,6 +17,8 @@ const DIALOGUE_MESSAGE_COLUMNS = [
   'content',
   'family_id',
   'id',
+  'initial_statement_case_version',
+  'initial_statement_source',
   'recorded_at',
   'source_person_id',
 ];
@@ -160,7 +162,7 @@ describe('Evidence Core schema (T012)', () => {
     ]);
   });
 
-  it('dialogue_messages has exactly the frozen raw-message columns', async () => {
+  it('dialogue_messages has exactly the raw-message and initial-statement provenance columns', async () => {
     expect(await columnsOf(client, 'dialogue_messages')).toEqual(
       DIALOGUE_MESSAGE_COLUMNS
     );

@@ -1,5 +1,5 @@
 /**
- * T028 / T053 — generated OpenAPI must describe exactly one Slice 3 operation.
+ * T028 / T053 and W2 — generated OpenAPI must match the scoped operations.
  *
  * RED before the operation exists in the generated artifact.
  */
@@ -63,13 +63,32 @@ describe('Generated OpenAPI — Message operation (T028)', () => {
     expect(header.schema).toMatchObject({ type: 'string', minLength: 8, maxLength: 128 });
   });
 
-  it('request body accepts only content and rejects additional properties', () => {
-    const schema = resolveRef(
-      spec.paths[PATH].post.requestBody.content['application/json'].schema
-    );
+  it('keeps the strict legacy request and advertises the strict explicit W2 mode', () => {
+    const schema = resolveRef(spec.paths[PATH].post.requestBody.content['application/json'].schema);
+    const [legacy, initial] = schema.anyOf;
+    expect(legacy.additionalProperties).toBe(false);
+    expect(Object.keys(legacy.properties)).toEqual(['content']);
+    expect(legacy.required).toEqual(['content']);
+    expect(initial.additionalProperties).toBe(false);
+    expect(initial.required).toEqual(['content', 'mode', 'expectedCaseVersion', 'source', 'submission']);
+    expect(initial.properties.mode.const).toBe('INITIAL_PROBLEM_STATEMENT');
+    expect(initial.properties.submission.anyOf).toHaveLength(2);
+  });
+
+  it('provides exactly a read-only authenticated receipt projection and requires the original key', () => {
+    const path = spec.paths[`${PATH}/initial-statement-receipt`];
+    expect(Object.keys(path)).toEqual(['get']);
+    expect(path.get.operationId).toBe('getInitialProblemStatementReceipt');
+    expect(path.get.security).toEqual([{ bearerAuth: [] }]);
+    expect(path.get.requestBody).toBeUndefined();
+    expect(path.get.parameters.map(resolveParameter)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'Idempotency-Key', required: true, in: 'header' }),
+    ]));
+    const schema = schemaOf(path.get, '200');
     expect(schema.additionalProperties).toBe(false);
-    expect(Object.keys(schema.properties ?? {})).toEqual(['content']);
-    expect(schema.required).toEqual(['content']);
+    expect(schema.required).toEqual(['receipt']);
+    expect(schema.properties.receipt.anyOf).toContainEqual({ type: 'null' });
+    expect(Object.keys(schema.properties.receipt.anyOf[0].properties).sort()).toEqual(['caseId', 'id', 'recordedAt']);
   });
 
   it('response 201 exposes only id/caseId/recordedAt (never content)', () => {
@@ -83,13 +102,15 @@ describe('Generated OpenAPI — Message operation (T028)', () => {
     expect(JSON.stringify(schema)).not.toContain('content');
   });
 
-  it('mechanically fixes the five error codes and the 404 / 409 oneOf sets', () => {
+  it('mechanically fixes the error codes and the 404 / 409 oneOf sets', () => {
     const op = spec.paths[PATH].post;
     expect(literalCodes(schemaOf(op, '401'))).toEqual(['UNAUTHENTICATED']);
-    // COLD-003: the Message 409 set is exactly the frozen pair.
     expect(literalCodes(schemaOf(op, '409')).sort()).toEqual([
       'CURRENT_FAMILY_AMBIGUOUS',
       'IDEMPOTENCY_PAYLOAD_MISMATCH',
+      'INITIAL_STATEMENT_ALREADY_RECORDED',
+      'INITIAL_STATEMENT_RECHECK_REQUIRED',
+      'INITIAL_STATEMENT_START_NOT_CREATED',
     ]);
     expect(literalCodes(schemaOf(op, '422'))).toEqual(['VALIDATION_ERROR']);
     expect(literalCodes(schemaOf(op, '500'))).toEqual(['INTERNAL_ERROR']);
