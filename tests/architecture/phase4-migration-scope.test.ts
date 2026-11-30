@@ -45,3 +45,25 @@ describe('Phase 4 draft storage scope', () => {
     expect(result.output).toContain('R6-scope-guard');
   });
 });
+
+describe('Phase 4 Plan execution storage scope', () => {
+  const execution = 'db/migrations/053_phase4_caregiver_plan_execution.sql';
+
+  it('admits only the two reviewed execution tables in migration 053', () => {
+    const result = probe(execution,
+      'CREATE TABLE tasks (id uuid);\nCREATE TABLE case_followup_schedules (id uuid);');
+    expect(result.code, result.output).toBe(0);
+  });
+
+  it.each([
+    [execution, 'CREATE TABLE reviews (id uuid);'],
+    [execution, 'CREATE TABLE notifications (id uuid);'],
+    [execution, 'CREATE TABLE internal.tasks (id uuid);'],
+    ['db/migrations/053_phase4_caregiver_plan_execution_copy.sql', 'CREATE TABLE tasks (id uuid);'],
+    ['db/migrations/054_phase4_caregiver_plan_execution.sql', 'CREATE TABLE case_followup_schedules (id uuid);'],
+  ])('rejects %s declaring %s', (path, declaration) => {
+    const result = probe(path, declaration);
+    expect(result.code, result.output).toBe(1);
+    expect(result.output).toContain('R6-scope-guard');
+  });
+});
