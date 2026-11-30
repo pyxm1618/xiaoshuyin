@@ -37,7 +37,10 @@ import {
   validateAndPrepareMigrationSql,
 } from '../../scripts/db-migrate.mjs';
 
-import { phase4DraftStorageApplied } from '../setup/phase4-migration-inventory.js';
+import {
+  phase4DraftGatewayApplied,
+  phase4DraftStorageApplied,
+} from '../setup/phase4-migration-inventory.js';
 
 const ROOT = new URL('../..', import.meta.url).pathname;
 const MIGRATIONS_DIR = join(ROOT, 'db', 'migrations');
@@ -180,9 +183,16 @@ async function assertFinding15SecurityDefinerPosture(
   `, [unauthorizedRole]);
 
   const phase4Applied = await phase4DraftStorageApplied(client);
+  const gatewayApplied = await phase4DraftGatewayApplied(client);
   const expectedDefiners = { ...FINDING15_EXPECTED_DEFINERS };
   if (phase4Applied) {
     expectedDefiners['app.caregiver_draft_reader'] = {
+      searchPath: 'pg_catalog, public, pg_temp',
+      appExecute: true,
+    };
+  }
+  if (gatewayApplied) {
+    expectedDefiners['app.write_caregiver_draft'] = {
       searchPath: 'pg_catalog, public, pg_temp',
       appExecute: true,
     };
@@ -198,6 +208,9 @@ async function assertFinding15SecurityDefinerPosture(
     const expected = expectedDefiners[key]!;
     if (key === 'app.caregiver_draft_reader') {
       expect(row).toMatchObject({ signature: 'uuid, uuid', result_type: 'boolean', volatility: 's' });
+    }
+    if (key === 'app.write_caregiver_draft') {
+      expect(row).toMatchObject({ signature: 'jsonb', result_type: 'uuid', volatility: 'v' });
     }
     expect(row.owner_name, `${key} owner`).toBe(migratorRole);
     expect(finding15SearchPath(row), `${key} search_path`).toBe(expected.searchPath);

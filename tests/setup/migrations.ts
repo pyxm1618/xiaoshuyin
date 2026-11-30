@@ -5,6 +5,7 @@ import {
   expectPhase4DraftPolicyInventory,
   expectPhase4BoundaryInventory,
   expectPhase4ExecutionInventory,
+  expectPhase4GatewayDefinitionPolicy,
   phase4StorageTables,
 } from './phase4-migration-inventory.js';
 
@@ -32,9 +33,10 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   await expectPhase4DraftPolicyInventory(client);
   await expectPhase4ExecutionInventory(client);
   await expectPhase4BoundaryInventory(client);
+  const gatewayApplied = await expectPhase4GatewayDefinitionPolicy(client);
   const phase4Tables = new Set<string>(phase4StorageTables);
   expect(policies.filter(({ tablename }) => !phase4Tables.has(tablename)))
-    .toHaveLength(113 + appliedMigrations.length);
+    .toHaveLength(113 + appliedMigrations.length + Number(gatewayApplied));
   for (const [filename, policyname] of expectedAuditPolicies) {
     const applied = appliedMigrations.some((migration) => migration.filename === filename);
     expect(policies.filter((policy) => policy.policyname === policyname)).toEqual(applied ? [{

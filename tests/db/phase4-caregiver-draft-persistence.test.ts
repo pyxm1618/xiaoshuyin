@@ -1,7 +1,9 @@
+import { readExactCaregiverDraft } from '../../packages/domain/src/caregiver-action-plan.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
 import { getCurrentNoticeHash } from '@xiaoshuyin/compliance';
 import { createInterventionDefinitionCandidate } from '../../apps/server/api/src/services/intervention-definitions.js';
+import { phase4DraftGatewayApplied } from '../setup/phase4-migration-inventory.js';
 import { TEST_ONLY_QUALIFICATION_PROVIDER, interventionSemantic } from '../support/intervention.js';
 
 const admin = new pg.Pool({ connectionString: process.env['TEST_ADMIN_DATABASE_URL']! });
@@ -269,9 +271,9 @@ describe('Phase 4 immutable draft persistence in PostgreSQL', () => {
     await Promise.all([admin.end(), app.end(), migrator.end()]);
   });
 
-  it('has no application draft gateway and grants only scoped history reads', async () => {
+  it('grants only scoped table reads and tracks the draft gateway migration', async () => {
     const { rows: [boundary] } = await app.query(
-      `SELECT to_regprocedure('app.write_caregiver_draft(jsonb)')::text AS gateway,
+      `SELECT to_regprocedure('app.write_caregiver_draft(jsonb)') IS NOT NULL AS gateway_present,
               (SELECT array_agg(c.relname::text ORDER BY c.relname)
                  FROM pg_class c WHERE c.relnamespace='public'::regnamespace
                   AND c.relname IN ('intervention_instances','plan_versions','plan_version_interventions',
@@ -280,9 +282,79 @@ describe('Phase 4 immutable draft persistence in PostgreSQL', () => {
                   AND NOT has_table_privilege(current_user,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE')
                   AND NOT has_any_column_privilege(current_user,c.oid,'INSERT,UPDATE')) AS fenced`,
     );
-    expect(boundary).toEqual({ gateway: null, fenced: [
-      'case_followup_schedules', 'intervention_instances', 'plan_version_interventions', 'plan_versions', 'tasks',
-    ] });
+    expect(boundary).toEqual({
+      gateway_present: await phase4DraftGatewayApplied(admin),
+      fenced: ['case_followup_schedules', 'intervention_instances', 'plan_version_interventions', 'plan_versions', 'tasks'],
+    });
+  });
+
+  it('uses the scoped app gateway for exact selection and proposal while retaining direct DML denial', async () => {
+    const owner = await createBasis();
+    const evaluation = {
+      allowed: true, approvalStatus: 'VALID', approvalProofRef: 'fixture:approval',
+      approvalArtifactIdentity: 'fixture:artifact', sceneId: 'DIGITAL_USE', scenePackageVersion: 'v1',
+      definitionId: owner.definitionId, definitionVersion: owner.definitionVersion,
+      definitionContentHash: owner.definitionHash, caseRevision: owner.caseVersion, formulationVersion: 1,
+      approvalProvenance: {
+        approvalProofRef: 'fixture:approval', artifactIdentity: 'fixture:artifact',
+        publicationStatus: 'PUBLISHED', effectiveFrom: '2025-01-01T00:00:00Z', effectiveTo: null,
+      },
+    };
+    const intent = {
+      kind: 'SELECT_INTERVENTION', familyId: owner.familyId, caseId: owner.caseId,
+      caseVersion: owner.caseVersion, goalId: owner.goalId, goalVersion: 1,
+      formulationId: owner.formulationId, formulationVersion: 1,
+      definitionId: owner.definitionId, definitionHash: owner.definitionHash,
+      definitionVersion: owner.definitionVersion, interventionCode: owner.interventionCode,
+      scenePackageVersion: 'v1', eligibilityResult: evaluation,
+      dependencyRefs: JSON.parse(owner.dependencies), rationale: 'Approved fixture steps',
+    };
+    const write = (actor: Identity, familyId: string, command: object) =>
+      appScope(actor, familyId, tx => tx.query('SELECT app.write_caregiver_draft($1::jsonb) AS id', [command]));
+    const selected = (await write(owner, owner.familyId, intent)).rows[0].id;
+    const proposal = {
+      ...intent, kind: 'PROPOSE_PLAN', interventionInstanceId: selected,
+      version: 1, predecessorPlanVersionId: null, tasks: [task(owner.personId)],
+      reviewAt: '2026-12-03T08:00:00Z', reviewConditions: ['Observe'], adjustConditions: ['Simplify'],
+      pauseConditions: ['Pause if burdensome'], safetyConditions: ['Stop and route to Safety'],
+    };
+    const planId = (await write(owner, owner.familyId, proposal)).rows[0].id;
+    await expect(appScope(owner, owner.familyId, tx =>
+      tx.query('SELECT id, status, owner_person_id FROM plan_versions WHERE id=$1', [planId])))
+      .resolves.toMatchObject({ rows: [{ id: planId, status: 'DRAFT', owner_person_id: owner.personId }] });
+
+    await expect(write(second, second.familyId, intent)).rejects.toMatchObject({ code: '42501' });
+    const sameFamilyMember = await identity();
+    await admin.query('INSERT INTO family_members (family_id,person_id) VALUES ($1,$2)', [
+      owner.familyId, sameFamilyMember.personId,
+    ]);
+    await expect(write(sameFamilyMember, owner.familyId, intent)).rejects.toMatchObject({ code: '42501' });
+    await expect(write(owner, owner.familyId, { ...intent, caseVersion: owner.caseVersion - 1 }))
+      .rejects.toMatchObject({ code: '23514' });
+    await expect(write(owner, owner.familyId, { ...intent, eligibilityResult: { allowed: true } }))
+      .rejects.toMatchObject({ code: '23514' });
+    await expect(appScope(owner, owner.familyId, tx => repeatSelection(tx, owner)))
+      .rejects.toMatchObject({ code: '42501' });
+    await expect(appScope(owner, owner.familyId, tx => draft(tx, owner)))
+      .rejects.toMatchObject({ code: '42501' });
+    await expect(write(owner, owner.familyId, {
+      ...intent,
+      eligibilityResult: {
+        ...evaluation,
+        approvalProvenance: { ...evaluation.approvalProvenance, effectiveTo: '2025-01-02T00:00:00Z' },
+      },
+    })).rejects.toMatchObject({ code: '23514', message: 'CAREGIVER_DRAFT_ELIGIBILITY_INVALID' });
+
+    let rolledBackId: string | undefined;
+    await expect(appScope(owner, owner.familyId, async tx => {
+      const { rows } = await tx.query('SELECT app.write_caregiver_draft($1::jsonb) AS id', [intent]);
+      rolledBackId = rows[0].id;
+      throw new Error('fixture rolls back the caller transaction');
+    })).rejects.toThrow('fixture rolls back the caller transaction');
+    expect(rolledBackId).toBeDefined();
+    await expect(appScope(owner, owner.familyId, tx =>
+      tx.query('SELECT id FROM intervention_instances WHERE id=$1', [rolledBackId])))
+      .resolves.toMatchObject({ rowCount: 0 });
   });
 
   it('stores and reads exact consecutive versions without rewriting the first snapshot', async () => {
@@ -375,6 +447,9 @@ describe('Phase 4 immutable draft persistence in PostgreSQL', () => {
       const stored = await migrator.query(
         'SELECT intervention_instance_id FROM plan_versions WHERE id=$1', [planId]);
       expect(stored.rows).toEqual([{ intervention_instance_id: null }]);
+      await expect(appScope(basis, basis.familyId, tx => readExactCaregiverDraft(tx, {
+        id: planId, familyId: basis.familyId, ownerPersonId: basis.personId,
+      }))).resolves.toBeNull();
     },
   );
 

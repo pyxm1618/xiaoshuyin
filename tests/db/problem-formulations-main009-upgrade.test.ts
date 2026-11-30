@@ -18,6 +18,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from 'pg';
 import { repoMigrationFiles } from '../setup/migrations.js';
+import { phase4DraftGatewayApplied } from '../setup/phase4-migration-inventory.js';
 
 const ADMIN_URL = process.env['TEST_ADMIN_DATABASE_URL']!;
 const MIGRATION_URL = process.env['MIGRATION_DATABASE_URL']!;
@@ -596,6 +597,10 @@ async function assertUnionConstraints(
   if (includeC3) {
     commandSet.add('STAFF_AUTHORITY_GRANT');
     commandSet.add('STAFF_AUTHORITY_REVOKE');
+  }
+  if (await phase4DraftGatewayApplied(client)) {
+    commandSet.add('CASE_SELECT_INTERVENTION');
+    commandSet.add('CASE_PROPOSE_PLAN');
   }
   const commandLiterals = literalsOf(definitions.get('idempotency_keys_command_type_check')!);
   expect(new Set(commandLiterals)).toEqual(commandSet);
