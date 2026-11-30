@@ -634,6 +634,19 @@
       }
     },
     {
+      "id": "professional-knowledge-migration-058",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/058_professional_knowledge_consumption_authority.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "017-professional-knowledge-foundation"
+        ]
+      }
+    },
+    {
       "id": "professional-knowledge-commit-key-provisioning",
       "match": {
         "kind": "EXACT",
