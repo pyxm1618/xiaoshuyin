@@ -10,6 +10,7 @@ import { expectPublicRlsPolicyInventory } from '../setup/migrations.js';
 import {
   expectPhase4ExecutionInventory,
   expectPhase4DraftTableInventory,
+  expectPhase4BoundaryInventory,
   phase4StorageTables,
 } from '../setup/phase4-migration-inventory.js';
 
@@ -43,6 +44,7 @@ describe('RLS', () => {
     // Prior reviewed owners plus Slice 16 InterventionDefinition and Slice 17 Professional Knowledge tables.
     await expectPhase4DraftTableInventory(client);
     await expectPhase4ExecutionInventory(client);
+    await expectPhase4BoundaryInventory(client);
     expect(rlsTables.filter(row => !(phase4StorageTables as readonly string[]).includes(row.relname))).toHaveLength(39);
     expect(rlsTables.some((row) => row.relname === 'digital_use_assessment_context')).toBe(true);
     expect(noRlsTables).toEqual([]);

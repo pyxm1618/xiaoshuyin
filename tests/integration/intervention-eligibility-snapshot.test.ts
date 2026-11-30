@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
-import { withIdentityTransaction } from '../../apps/server/api/src/db/tx.js';
+import { withIdentityTransaction, withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
 import {
   createInterventionDefinitionCandidate,
   retireInterventionDefinition,
@@ -15,9 +15,16 @@ import {
   productionInterventionOwnerAdapters,
   type InterventionEligibilityOwnerAdapters,
 } from '../../apps/server/api/src/services/intervention-eligibility.js';
+import {
+  confirmProblemFormulation,
+  presentProblemFormulation,
+  startAssessment,
+} from '../../apps/server/api/src/services/problem-formulations.js';
 import type { DigitalUseInterventionInclusionProvider } from '../../packages/scenes/digital-use/index.js';
 import {
   casRecordSceneNodeProgress,
+  insertDigitalUseAssessmentTarget,
+  recordStatement,
   withdrawParticipation as withdrawParticipationOwner,
 } from '../../packages/domain/src/index.js';
 import { createAdminPool } from '../setup/db.js';
@@ -66,10 +73,84 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
     await app.close().catch(() => undefined);
   });
 
+  async function confirmAssessmentWithConflict(input: {
+    actor: LoginResult;
+    familyId: string;
+    caseId: string;
+    caseVersion: number;
+    messageId: string;
+  }) {
+    const { actor, familyId, caseId, caseVersion, messageId } = input;
+    const started = await startAssessment(appDb, {
+      actor, familyId, caseId, expectedCaseVersion: caseVersion,
+      idempotencyKey: 's16-conflict-start-' + crypto.randomUUID(),
+    });
+    expect(started.status).toBe(200);
+    const [sleepImpact, noSleepImpact, studyImpact] = await withRlsTransaction(
+      appDb, { ...actor, familyId, purpose: 'FAMILY_MANAGEMENT' },
+      async (tx) => {
+        await insertDigitalUseAssessmentTarget(tx, caseId, familyId, actor.personId, actor.personId);
+        const report = async (dimension: string, impacted: boolean) => {
+          const statement = await recordStatement(tx, {
+            familyId, caseId, actorAccountId: actor.accountId, actorPersonId: actor.personId,
+            purpose: 'FAMILY_MANAGEMENT',
+          }, {
+            subjectPersonId: actor.personId,
+            sourcePersonId: actor.personId,
+            sourceKind: 'SELF_STATEMENT',
+            confirmationStatus: 'UNCONFIRMED',
+            occurredTimeState: 'UNKNOWN',
+            content: `DUA:v1:a1001.impact.${dimension}:${JSON.stringify({ state: 'KNOWN', impacted })}`,
+          });
+          return { type: 'ASSERTION' as const, id: statement.id };
+        };
+        return [
+          await report('sleep', true), await report('sleep', false),
+          await report('study_or_necessary_affairs', true),
+        ] as const;
+      }
+    );
+    const refs = [{ type: 'DIALOGUE_MESSAGE' as const, id: messageId }, sleepImpact, noSleepImpact, studyImpact];
+    const presented = await presentProblemFormulation(appDb, {
+      actor, familyId, caseId, expectedCaseVersion: started.body.caseVersion,
+      idempotencyKey: 's16-conflict-present-' + crypto.randomUUID(),
+      content: {
+        sceneFit: 'DIGITAL_USE',
+        primaryProblem: { text: 'Study is affected.', evidenceRefs: [studyImpact] },
+        keyFactors: [{ text: 'Reported impact on study.', evidenceRefs: [studyImpact] }],
+        evidenceRefs: refs,
+        unknowns: [],
+        conflicts: [{ topic: 'Reports on sleep differ.', evidenceRefs: [sleepImpact, noSleepImpact] }],
+        alternativeExplanations: [{ text: 'Examine the competing demands on study time.' }],
+        reassessmentConditions: [{ text: 'Reassess if the reported study impact changes.' }],
+        exitConditions: [{ text: 'Exit when the difficulty has resolved.' }],
+        dependencyRefs: refs.map((evidence) => ({ type: 'EVIDENCE', evidence })),
+      },
+    });
+    expect(presented.status).toBe(200);
+    const confirmed = await confirmProblemFormulation(appDb, {
+      actor, familyId, caseId,
+      expectedCaseVersion: presented.body.caseVersion, formulationVersion: 1,
+      idempotencyKey: 's16-conflict-confirm-' + crypto.randomUUID(), body: {},
+    });
+    expect(confirmed.status).toBe(200);
+    expect(confirmed.body.current?.status).toBe('CONFIRMED');
+    expect(confirmed.body.current?.conflicts).toEqual([
+      { topic: 'Reports on sleep differ.', evidenceRefs: [sleepImpact, noSleepImpact] },
+    ]);
+    const actual = await admin.query(
+      'SELECT conflict_group_id FROM assertions WHERE id = ANY($1::uuid[])',
+      [[sleepImpact.id, noSleepImpact.id]]
+    );
+    expect(actual.rows).toEqual([{ conflict_group_id: null }, { conflict_group_id: null }]);
+    return { sleepImpact, noSleepImpact, studyImpact };
+  }
+
   async function fixture(
     label: string,
     options: {
       requiredAssertion?: boolean;
+      requiredAssessmentReport?: keyof Awaited<ReturnType<typeof confirmAssessmentWithConflict>>;
       nonStaffFamilyActor?: boolean;
       requiredParticipation?: boolean;
     } = {}
@@ -91,7 +172,14 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
     });
     expect(message.statusCode, message.body).toBe(201);
     const messageId = message.json().id as string;
+    const requiredAssessmentReport = options.requiredAssessmentReport;
     let evidenceAssertionId: string | null = null;
+    if (requiredAssessmentReport) {
+      const reports = await confirmAssessmentWithConflict({
+        actor: manager, familyId, caseId, caseVersion: kase.json().version, messageId,
+      });
+      evidenceAssertionId = reports[requiredAssessmentReport].id;
+    }
     const participationId =
       options.requiredParticipation === true ? crypto.randomUUID() : null;
 
@@ -114,43 +202,45 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
         );
         evidenceAssertionId = assertion.rows[0]!.id;
       }
-      await admin.query("UPDATE cases SET phase='GOALS' WHERE id=$1", [caseId]);
-      await admin.query(
-        "INSERT INTO problem_formulations " +
-          "(family_id,case_id,version,status,primary_problem,key_factors,evidence_refs," +
-          "unknowns,conflicts,scene_fit,alternative_explanations,reassessment_conditions," +
-          "exit_conditions,user_response,confirmed_by_person_id,confirmed_at,dependency_refs," +
-          "supersedes_version) VALUES " +
-          "($1,$2,1,'CONFIRMED',$3::jsonb,'[]'::jsonb,$4::jsonb,'[]'::jsonb," +
-          "'[]'::jsonb,'DIGITAL_USE','[]'::jsonb,'[]'::jsonb,'[]'::jsonb,$5::jsonb," +
-          "$6,now(),$7::jsonb,NULL)",
-        [
-          familyId,
-          caseId,
-          JSON.stringify({ text: 'Current Slice 16 formulation.' }),
-          JSON.stringify(
-            evidenceAssertionId === null
-              ? [{ type: 'DIALOGUE_MESSAGE', id: messageId }]
-              : [{ type: 'ASSERTION', id: evidenceAssertionId }]
-          ),
-          JSON.stringify({
-            kind: 'CONFIRM',
-            actorPersonId: manager.personId,
-            respondedAt: new Date().toISOString(),
-          }),
-          manager.personId,
-          JSON.stringify(
-            evidenceAssertionId === null
-              ? []
-              : [
-                  {
-                    type: 'EVIDENCE',
-                    evidence: { type: 'ASSERTION', id: evidenceAssertionId },
-                  },
-                ]
-          ),
-        ]
-      );
+      if (!requiredAssessmentReport) {
+        await admin.query("UPDATE cases SET phase='GOALS' WHERE id=$1", [caseId]);
+        await admin.query(
+          "INSERT INTO problem_formulations " +
+            "(family_id,case_id,version,status,primary_problem,key_factors,evidence_refs," +
+            "unknowns,conflicts,scene_fit,alternative_explanations,reassessment_conditions," +
+            "exit_conditions,user_response,confirmed_by_person_id,confirmed_at,dependency_refs," +
+            "supersedes_version) VALUES " +
+            "($1,$2,1,'CONFIRMED',$3::jsonb,'[]'::jsonb,$4::jsonb,'[]'::jsonb," +
+            "'[]'::jsonb,'DIGITAL_USE','[]'::jsonb,'[]'::jsonb,'[]'::jsonb,$5::jsonb," +
+            "$6,now(),$7::jsonb,NULL)",
+          [
+            familyId,
+            caseId,
+            JSON.stringify({ text: 'Current Slice 16 formulation.' }),
+            JSON.stringify(
+              evidenceAssertionId === null
+                ? [{ type: 'DIALOGUE_MESSAGE', id: messageId }]
+                : [{ type: 'ASSERTION', id: evidenceAssertionId }]
+            ),
+            JSON.stringify({
+              kind: 'CONFIRM',
+              actorPersonId: manager.personId,
+              respondedAt: new Date().toISOString(),
+            }),
+            manager.personId,
+            JSON.stringify(
+              evidenceAssertionId === null
+                ? []
+                : [
+                    {
+                      type: 'EVIDENCE',
+                      evidence: { type: 'ASSERTION', id: evidenceAssertionId },
+                    },
+                  ]
+            ),
+          ]
+        );
+      }
       await admin.query(
         "INSERT INTO scene_node_states " +
           "(family_id,case_id,scene_package_version,node_code,source_node_code,status," +
@@ -703,6 +793,32 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
     } finally {
       writer.release();
     }
+  });
+
+  it.each([
+    ['sleepImpact', false],
+    ['noSleepImpact', false],
+    ['studyImpact', true],
+  ] as const)('uses only undisputed evidence from a confirmed assessment for %s', async (ref, allowed) => {
+    const f = await fixture('report-conflict-' + crypto.randomUUID(), {
+      requiredAssessmentReport: ref,
+    });
+    const result = await evaluateCurrentInterventionEligibility(
+      appDb,
+      {
+        actor: { accountId: f.manager.accountId, personId: f.manager.personId },
+        familyId: f.familyId,
+        caseId: f.caseId,
+        definition: { id: f.definitionId, version: f.version, contentHash: f.contentHash },
+        consideredDefinitions: [],
+      },
+      passAdapters,
+      authorityFor(f),
+      exactPackage
+    );
+    expect(result.reasonCodes).not.toContain('FORMULATION_MISSING_OR_STALE');
+    expect(result.allowed).toBe(allowed);
+    if (!allowed) expect(result.reasonCodes).toContain('EVIDENCE_MISSING_OR_UNKNOWN');
   });
 
   it('FR-049 required Evidence supersession commit cannot cross a positive eligibility decision', async () => {

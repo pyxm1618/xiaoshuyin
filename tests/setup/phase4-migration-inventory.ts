@@ -1,4 +1,3 @@
-import { readdirSync } from 'node:fs';
 import type { Client } from 'pg';
 import { expect } from 'vitest';
 
@@ -11,8 +10,6 @@ export const phase4ExecutionTables = ['case_followup_schedules', 'tasks'] as con
 const phase4BoundaryMigrationFile = '056_phase4_caregiver_plan_boundary.sql';
 const phase4BoundaryTable = 'plan_version_interventions';
 export const phase4StorageTables = [...phase4DraftTables, ...phase4ExecutionTables, phase4BoundaryTable] as const;
-export const migrationInventory = readdirSync(new URL('../../db/migrations/', import.meta.url))
-  .filter(filename => filename.endsWith('.sql')).sort();
 
 export async function phase4DraftStorageApplied(client: CatalogReader): Promise<boolean> {
   const { rows: [migration] } = await client.query<{ applied: boolean }>(

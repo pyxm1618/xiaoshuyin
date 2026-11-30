@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
 import { getCurrentNoticeHash } from '@xiaoshuyin/compliance';
 import { createInterventionDefinitionCandidate } from '../../apps/server/api/src/services/intervention-definitions.js';
+import { phase4DraftGatewayApplied } from '../setup/phase4-migration-inventory.js';
 import { TEST_ONLY_QUALIFICATION_PROVIDER, interventionSemantic } from '../support/intervention.js';
 
 const admin = new pg.Pool({ connectionString: process.env['TEST_ADMIN_DATABASE_URL']! });
@@ -62,7 +63,7 @@ async function appScope<T>(
   }
 }
 
-async function createBasis(taskParticipant?: Identity, withResponsibility = true): Promise<Basis> {
+async function createBasis(): Promise<Basis> {
   const owner = await identity();
   const { rows: [family] } = await admin.query(
     'INSERT INTO families (created_by_person_id) VALUES ($1) RETURNING id', [owner.personId],
@@ -95,40 +96,15 @@ async function createBasis(taskParticipant?: Identity, withResponsibility = true
         $3,now(),$5) RETURNING id`,
     [family.id, caseRow.id, owner.personId, sources, dependencies],
   );
-  const responsibilities: object[] = [];
-  if (taskParticipant) {
-    await admin.query('INSERT INTO family_members (family_id,person_id) VALUES ($1,$2)',
-      [family.id, taskParticipant.personId]);
-    await admin.query(
-      `INSERT INTO person_compliance_profiles (person_id,age_band,minor_mode,verified_source)
-       VALUES ($1,'MINOR_14_17',true,'SELF_STATEMENT')`, [taskParticipant.personId]);
-    await admin.query(
-      `INSERT INTO case_participants (family_id,case_id,person_id,state,invite_token_hash,
-         invite_expires_at,created_by_person_id,accepted_at)
-       VALUES ($1,$2,$3,'ACTIVE',encode(sha256(uuidv7()::text::bytea),'hex'),now()+interval '1 day',$4,now())`,
-      [family.id, caseRow.id, taskParticipant.personId, owner.personId],
-    );
-    if (withResponsibility) {
-      const action = task(taskParticipant.personId).action;
-      const { rows: [source] } = await admin.query(
-        `INSERT INTO assertions (family_id,case_id,subject_person_id,source_kind,source_person_id,
-           occurred_time_state,confirmation_status,kind,content)
-         VALUES ($1,$2,$3,'SELF_STATEMENT',$3,'UNKNOWN','SOURCE_CONFIRMED','STATEMENT',$4) RETURNING id`,
-        [family.id, caseRow.id, taskParticipant.personId, action],
-      );
-      responsibilities.push({ personId: taskParticipant.personId, responsibility: action,
-        evidenceRefs: [{ type: 'ASSERTION', id: source.id }] });
-    }
-  }
   const { rows: [goal] } = await admin.query(
     `INSERT INTO goals
        (family_id,case_id,version,problem_formulation_id,problem_formulation_version,
         baseline_refs,target_description,observation_method,observation_window,
         protective_conditions,parent_actions,review_point,dependency_refs,saved_by_person_id,participant_responsibilities)
      VALUES ($1,$2,1,$3,1,$5,'Reduce evening disruption','Track bedtime','14 days',
-       '["Preserve study access"]','["Give one agreed warning"]','Review after 14 days',$6,$4,$7)
+       '["Preserve study access"]','["Give one agreed warning"]','Review after 14 days',$6,$4,'[]')
      RETURNING goal_id`,
-    [family.id, caseRow.id, formulation.id, owner.personId, sources, dependencies, JSON.stringify(responsibilities)],
+    [family.id, caseRow.id, formulation.id, owner.personId, sources, dependencies],
   );
   await admin.query(
     `INSERT INTO person_compliance_profiles (person_id,age_band,minor_mode,verified_source)
@@ -240,6 +216,44 @@ function repeatSelection(tx: pg.PoolClient, basis: Basis, changedHash: string | 
   );
 }
 
+type SnapshotTask = Omit<ReturnType<typeof task>, 'requiredCollaboratorPersonIds'> & {
+  requiredCollaboratorPersonIds: string[];
+};
+
+function writeCommonSnapshot(
+  basis: Basis,
+  planId: string,
+  format: 'ACTION_PLAN' | 'FAMILY_AGREEMENT',
+  snapshotTask: SnapshotTask,
+  instances: string[],
+  compare = false,
+) {
+  return appScope(basis, basis.familyId, async tx => {
+    if (compare) await tx.query('SAVEPOINT candidate_hash');
+    await tx.query(
+      `INSERT INTO plan_version_interventions
+         (plan_version_id,position,intervention_instance_id,case_id,family_id,
+          plan_owner_person_id,goal_id,goal_version,problem_formulation_id,problem_formulation_version)
+       SELECT $1,ordinality::int,instance,$3,$4,$5,$6,1,$7,1
+         FROM unnest($2::uuid[]) WITH ORDINALITY AS release(instance, ordinality)`,
+      [planId, instances, basis.caseId, basis.familyId, basis.personId, basis.goalId, basis.formulationId],
+    );
+    const snapshot = await tx.query(
+      `INSERT INTO plan_versions (id,case_id,family_id,owner_person_id,goal_id,goal_version,
+         problem_formulation_id,problem_formulation_version,version,plan_format,rationale,tasks,
+         review_at,review_conditions,adjust_conditions,pause_conditions,safety_conditions,dependency_refs)
+       VALUES ($1,$2,$3,$4,$5,1,$6,1,1,$7,'Common plan',$8,
+         '2026-12-03T08:00:00Z','["Review"]','["Adjust"]','["Pause"]','["Stop"]',$9)
+       RETURNING id,plan_format,intervention_instance_id,content_hash`,
+      [planId, basis.caseId, basis.familyId, basis.personId, basis.goalId, basis.formulationId,
+        format, JSON.stringify([snapshotTask]),
+        basis.dependencies],
+    );
+    if (compare) await tx.query('ROLLBACK TO SAVEPOINT candidate_hash');
+    return snapshot;
+  }, 'FAMILY_MANAGEMENT', migrator);
+}
+
 describe('Phase 4 immutable draft persistence in PostgreSQL', () => {
   let first: Basis;
   let second: Basis;
@@ -255,6 +269,23 @@ describe('Phase 4 immutable draft persistence in PostgreSQL', () => {
 
   afterAll(async () => {
     await Promise.all([admin.end(), app.end(), migrator.end()]);
+  });
+
+  it('grants only scoped table reads and tracks the draft gateway migration', async () => {
+    const { rows: [boundary] } = await app.query(
+      `SELECT to_regprocedure('app.write_caregiver_draft(jsonb)') IS NOT NULL AS gateway_present,
+              (SELECT array_agg(c.relname::text ORDER BY c.relname)
+                 FROM pg_class c WHERE c.relnamespace='public'::regnamespace
+                  AND c.relname IN ('intervention_instances','plan_versions','plan_version_interventions',
+                                    'tasks','case_followup_schedules')
+                  AND c.relrowsecurity AND c.relforcerowsecurity
+                  AND NOT has_table_privilege(current_user,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE')
+                  AND NOT has_any_column_privilege(current_user,c.oid,'INSERT,UPDATE')) AS fenced`,
+    );
+    expect(boundary).toEqual({
+      gateway_present: await phase4DraftGatewayApplied(admin),
+      fenced: ['case_followup_schedules', 'intervention_instances', 'plan_version_interventions', 'plan_versions', 'tasks'],
+    });
   });
 
   it('uses the scoped app gateway for exact selection and proposal while retaining direct DML denial', async () => {
@@ -374,109 +405,110 @@ describe('Phase 4 immutable draft persistence in PostgreSQL', () => {
     expect(hidden.rows).toEqual([]);
   });
 
-  it.each([
-    { format: 'ACTION_PLAN', authorized: true },
-    { format: 'FAMILY_AGREEMENT', authorized: true },
-    { format: 'ACTION_PLAN', authorized: false },
-  ])('stores common $format only with sourced minor responsibility (authorized=$authorized)', async ({ format, authorized }) => {
-    const participant = await identity();
-    const basis = await createBasis(participant, authorized);
-    const planId = crypto.randomUUID();
-    const secondInstance = await appScope(basis, basis.familyId, async tx =>
-      (await repeatSelection(tx, basis)).rows[0].id, 'FAMILY_MANAGEMENT', migrator);
-    const writeSnapshot = (collaborators: string[], instances: string[], preview = false) =>
-      appScope(basis, basis.familyId, async tx => {
-        if (preview) await tx.query('SAVEPOINT candidate_hash');
-        await tx.query(
-          `INSERT INTO plan_version_interventions
-             (plan_version_id,position,intervention_instance_id,case_id,family_id,
-              plan_owner_person_id,goal_id,goal_version,problem_formulation_id,problem_formulation_version)
-           SELECT $1,ordinality::int,instance,$3,$4,$5,$6,1,$7,1
-             FROM unnest($2::uuid[]) WITH ORDINALITY AS release(instance, ordinality)`,
-          [planId, instances, basis.caseId, basis.familyId, basis.personId, basis.goalId, basis.formulationId],
-        );
-        const snapshot = await tx.query(
-          `INSERT INTO plan_versions (id,case_id,family_id,owner_person_id,goal_id,goal_version,
-             problem_formulation_id,problem_formulation_version,version,plan_format,rationale,tasks,
-             review_at,review_conditions,adjust_conditions,pause_conditions,safety_conditions,dependency_refs)
-           VALUES ($1,$2,$3,$4,$5,1,$6,1,1,$7,'Common plan',$8,
-             '2026-12-03T08:00:00Z','["Review"]','["Adjust"]','["Pause"]','["Stop"]',$9)
-           RETURNING id,plan_format,intervention_instance_id,content_hash`,
-          [planId, basis.caseId, basis.familyId, basis.personId, basis.goalId, basis.formulationId,
-            format, JSON.stringify([{ ...task(participant.personId), requiredCollaboratorPersonIds: collaborators }]),
-            basis.dependencies],
-        );
-        if (preview) await tx.query('ROLLBACK TO SAVEPOINT candidate_hash');
-        return snapshot;
-      }, 'FAMILY_MANAGEMENT', migrator);
-    const instances = [basis.instanceId, secondInstance];
-    if (!authorized) {
-      await expect(writeSnapshot([basis.personId], instances)).rejects.toMatchObject({
-        code: '23514', message: 'PLAN_TASK_RESPONSIBILITY_NOT_AUTHORIZED',
+  it.each(['ACTION_PLAN', 'FAMILY_AGREEMENT'] as const)(
+    'stores common %s with two exact interventions and a caregiver task',
+    async (format) => {
+      const basis = await createBasis();
+      const planId = crypto.randomUUID();
+      const secondInstance = await appScope(basis, basis.familyId, async tx =>
+        (await repeatSelection(tx, basis)).rows[0].id, 'FAMILY_MANAGEMENT', migrator);
+      const instances = [basis.instanceId, secondInstance];
+      const caregiverTask = task(basis.personId);
+      const store = (snapshotTask: SnapshotTask, refs = instances, compare = false) =>
+        writeCommonSnapshot(basis, planId, format, snapshotTask, refs, compare);
+      const outsider = await createBasis();
+
+      await expect(store(caregiverTask, [])).rejects.toMatchObject({
+        code: '23514', message: 'PLAN_SNAPSHOT_INTERVENTIONS_NOT_EXACT',
       });
-      return;
-    }
-    const outsider = await createBasis();
-    await expect(writeSnapshot([basis.personId], [])).rejects.toMatchObject({
-      code: '23514', message: 'PLAN_SNAPSHOT_INTERVENTIONS_NOT_EXACT',
-    });
-    await expect(writeSnapshot([basis.personId], [basis.instanceId, basis.instanceId]))
-      .rejects.toMatchObject({ code: '23505' });
-    await expect(writeSnapshot([basis.personId], [basis.instanceId, outsider.instanceId]))
-      .rejects.toMatchObject({ code: '23503' });
-    await expect(writeSnapshot([outsider.personId], instances)).rejects.toMatchObject({
-      code: '23514', message: 'PLAN_TASK_PARTICIPANT_NOT_AUTHORIZED',
-    });
-    await expect(writeSnapshot([basis.personId, basis.personId], instances)).rejects.toMatchObject({
-      code: '23514', message: 'PLAN_SNAPSHOT_TASKS_INVALID',
-    });
-    if (format === 'FAMILY_AGREEMENT') {
-      const { rows: [grant] } = await admin.query(
-        `WITH request AS (
-           INSERT INTO guardian_consent_requests (family_id,guardian_person_id,subject_person_id,
-             declared_age_band,notice_version,notice_hash,status,expires_at,completed_at)
-           VALUES ($1,$2,$4,'UNDER_14','v1',$5,'GRANTED',now()+interval '1 hour',now()) RETURNING id
-         )
-         INSERT INTO consent_records (family_id,guardian_person_id,guardian_account_id,purpose,decision,
-           version,onboarding_request_id,bound_person_id,bound_at,notice_version,notice_hash,policy_version,evidence)
-         SELECT $1,$2,$3,'UNDER_14_GUARDIAN_CONSENT','GRANTED',1,id,$4,now(),'v1',$5,'v1',$6::jsonb
-           FROM request RETURNING id`,
-        [basis.familyId, basis.personId, basis.accountId, participant.personId, getCurrentNoticeHash(),
-          JSON.stringify({ channel: 'TEST', accepted_text_hash: 'b'.repeat(64), declared_age_band: 'UNDER_14',
-            client_ip_hash: 'c'.repeat(64), user_agent_hash: 'd'.repeat(64) })],
-      );
+      await expect(store(caregiverTask, [basis.instanceId, basis.instanceId]))
+        .rejects.toMatchObject({ code: '23505' });
+      await expect(store(caregiverTask, [basis.instanceId, outsider.instanceId]))
+        .rejects.toMatchObject({ code: '23503' });
+      await expect(store({ ...caregiverTask, requiredCollaboratorPersonIds: [outsider.personId] }))
+        .rejects.toMatchObject({ code: '23514', message: 'PLAN_TASK_PARTICIPANT_NOT_AUTHORIZED' });
+      await expect(store({
+        ...caregiverTask, requiredCollaboratorPersonIds: [outsider.personId, outsider.personId],
+      })).rejects.toMatchObject({ code: '23514', message: 'PLAN_SNAPSHOT_TASKS_INVALID' });
+
+      const reverse = await store(caregiverTask, [...instances].reverse(), true);
+      const changedTask = await store({ ...caregiverTask, action: 'Give one earlier transition prompt.' }, instances, true);
+      const result = await store(caregiverTask);
+      expect(result.rows[0].content_hash).not.toEqual(reverse.rows[0].content_hash);
+      expect(result.rows[0].content_hash).not.toEqual(changedTask.rows[0].content_hash);
+      expect(result.rows).toEqual([{ id: planId, plan_format: format,
+        intervention_instance_id: null, content_hash: expect.stringMatching(/^[0-9a-f]{64}$/) }]);
+      const links = await migrator.query(
+        'SELECT position,intervention_instance_id FROM plan_version_interventions WHERE plan_version_id=$1 ORDER BY position',
+        [planId]);
+      expect(links.rows).toEqual(instances.map((id, index) => ({
+        position: index + 1, intervention_instance_id: id,
+      })));
+      const stored = await migrator.query(
+        'SELECT intervention_instance_id FROM plan_versions WHERE id=$1', [planId]);
+      expect(stored.rows).toEqual([{ intervention_instance_id: null }]);
+      await expect(appScope(basis, basis.familyId, tx => readExactCaregiverDraft(tx, {
+        id: planId, familyId: basis.familyId, ownerPersonId: basis.personId,
+      }))).resolves.toBeNull();
+    },
+  );
+
+  it.each(['MINOR_14_17', 'UNDER_14'] as const)(
+    'rejects a task assigned to an active %s participant without task authority',
+    async (ageBand) => {
+      const basis = await createBasis();
+      const participant = await identity();
+      await admin.query('INSERT INTO family_members (family_id,person_id) VALUES ($1,$2)',
+        [basis.familyId, participant.personId]);
       await admin.query(
-        `UPDATE person_compliance_profiles SET age_band='UNDER_14',guardian_person_id=$2,
-          guardian_consent_record_id=$3,guardian_consent_version=1,verified_source='GUARDIAN_RELAY'
-          WHERE person_id=$1`, [participant.personId, basis.personId, grant.id]);
-      try {
-        // A real grant of administration scope cannot authorize a Case task.
-        await expect(writeSnapshot([basis.personId], instances)).rejects.toMatchObject({
-          code: '23514', message: 'PLAN_TASK_PARTICIPANT_NOT_AUTHORIZED',
-        });
-      } finally {
+        `INSERT INTO case_participants (family_id,case_id,person_id,state,invite_token_hash,
+           invite_expires_at,created_by_person_id,accepted_at)
+         VALUES ($1,$2,$3,'ACTIVE',encode(sha256(uuidv7()::text::bytea),'hex'),now()+interval '1 day',$4,now())`,
+        [basis.familyId, basis.caseId, participant.personId, basis.personId],
+      );
+      if (ageBand === 'UNDER_14') {
+        // The only grant in this fixture covers consent administration.
+        const { rows: [grant] } = await admin.query(
+          `WITH request AS (
+             INSERT INTO guardian_consent_requests (family_id,guardian_person_id,subject_person_id,
+               declared_age_band,notice_version,notice_hash,status,expires_at,completed_at)
+             VALUES ($1,$2,$4,'UNDER_14','v1',$5,'GRANTED',now()+interval '1 hour',now()) RETURNING id
+           )
+           INSERT INTO consent_records (family_id,guardian_person_id,guardian_account_id,purpose,decision,
+             version,onboarding_request_id,bound_person_id,bound_at,notice_version,notice_hash,policy_version,evidence)
+           SELECT $1,$2,$3,'UNDER_14_GUARDIAN_CONSENT','GRANTED',1,id,$4,now(),'v1',$5,'v1',$6::jsonb
+             FROM request RETURNING id`,
+          [basis.familyId, basis.personId, basis.accountId, participant.personId, getCurrentNoticeHash(),
+            JSON.stringify({ channel: 'TEST', accepted_text_hash: 'b'.repeat(64), declared_age_band: 'UNDER_14',
+              client_ip_hash: 'c'.repeat(64), user_agent_hash: 'd'.repeat(64) })],
+        );
         await admin.query(
-          `UPDATE person_compliance_profiles SET age_band='MINOR_14_17',guardian_person_id=NULL,
-            guardian_consent_record_id=NULL,guardian_consent_version=NULL,verified_source='SELF_STATEMENT'
-            WHERE person_id=$1`, [participant.personId]);
+          `INSERT INTO person_compliance_profiles
+             (person_id, age_band, minor_mode, guardian_person_id, guardian_consent_record_id,
+              guardian_consent_version, verified_source)
+           VALUES ($1,'UNDER_14',true,$2,$3,1,'GUARDIAN_RELAY')`, [participant.personId, basis.personId, grant.id]);
+      } else {
+        await admin.query(
+          `INSERT INTO person_compliance_profiles (person_id,age_band,minor_mode,verified_source)
+           VALUES ($1,'MINOR_14_17',true,'SELF_STATEMENT')`, [participant.personId]);
       }
-    }
-    const reverse = await writeSnapshot([basis.personId], [...instances].reverse(), true);
-    const withoutCollaborator = await writeSnapshot([], instances, true);
-    const result = await writeSnapshot([basis.personId], instances);
-    expect(result.rows[0].content_hash).not.toEqual(reverse.rows[0].content_hash);
-    expect(result.rows[0].content_hash).not.toEqual(withoutCollaborator.rows[0].content_hash);
-    expect(result.rows).toEqual([{ id: planId, plan_format: format,
-      intervention_instance_id: null, content_hash: expect.stringMatching(/^[0-9a-f]{64}$/) }]);
-    const links = await migrator.query(
-      'SELECT position,intervention_instance_id FROM plan_version_interventions WHERE plan_version_id=$1 ORDER BY position',
-      [planId]);
-    expect(links.rows.map(row => row.position)).toEqual([1, 2]);
-    expect(links.rows[0].intervention_instance_id).toBe(basis.instanceId);
-    await expect(appScope(basis, basis.familyId, tx => readExactCaregiverDraft(tx, {
-      id: planId, familyId: basis.familyId, ownerPersonId: basis.personId,
-    }))).resolves.toBeNull();
-  });
+
+      const planId = crypto.randomUUID();
+      await expect(writeCommonSnapshot(
+        basis, planId, 'ACTION_PLAN', task(participant.personId), [basis.instanceId],
+      )).rejects.toMatchObject({
+        code: '23514',
+        message: ageBand === 'UNDER_14'
+          ? 'PLAN_TASK_PARTICIPANT_NOT_AUTHORIZED'
+          : 'PLAN_TASK_RESPONSIBILITY_NOT_AUTHORIZED',
+      });
+      const persisted = await migrator.query(
+        'SELECT (SELECT count(*) FROM plan_versions WHERE id=$1) + (SELECT count(*) FROM plan_version_interventions WHERE plan_version_id=$1) AS count',
+        [planId],
+      );
+      expect(persisted.rows).toEqual([{ count: '0' }]);
+    },
+  );
 
   it('binds the exact Case, Goal, selection, and caregiver and denies activation through raw writes', async () => {
     await expect(persistDraft({ ...second, instanceId: first.instanceId })).rejects.toMatchObject({ code: '23503' });
