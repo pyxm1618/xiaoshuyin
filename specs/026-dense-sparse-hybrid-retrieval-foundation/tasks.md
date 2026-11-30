@@ -1,7 +1,7 @@
 # Tasks: Slice 26 — Candidate A 密集与稀疏混合检索基础
 
 **输入**：[Spec](./spec.md) blob `5fc1579fa2ead61602ee2608e463191cb6724b94`、[Plan](./plan.md)、[Checklist](./checklist.md)。
-**状态**：所有任务未执行。带新测试或证据路径的验证入口待对应组冻结，本草案不授予写入。许可组按 RED → 最小实现 → GREEN → 检查实际 diff 的顺序运行。记录 exact head、测试命令与实际输出。
+**状态**：所有任务未执行。独立组文件和运行入口见 Plan A，集成入口待定向冻结，本草案不授予写入。许可组按 RED → 最小实现 → GREEN → 检查实际 diff 的顺序运行。记录 exact head、测试命令与实际输出。
 
 ## 独立机制组
 
@@ -9,13 +9,13 @@
   - V06。核实当前 main 的 CI/治理、冻结规格/计划、独立 exact-head Audit 1、该组实际允许的写路径及开发授权。核对并行改动是否争用实际路径。开始写入后以已验证 main 跑 change governance 并检查实际 diff。缺哪项就暂停该组。
   - T2602/03 在自身准入后可各自推进，无需等待 024 实物、外部凭证、重排或正式 Gold。T2602 需要隔离真库，T2603 可纯离线。
 
-- [ ] T2602 [REQ:V1-C27, V1-C28; V1技术设计 §4.2/§13.2; FR-002, FR-004] 在隔离真库验证双表示边界 [VERIFY:tests/db/dense-sparse-hybrid-representation.test.ts]
-  - 前置 T2601 对本组正向结果。V01。用非个人合成项覆盖边界坐标、映射与 Float32 往返、乱序重复、负值/越界/非安全索引、空或全零、维度、型别与候选索引限制区别、非零下溢及溢出。先观察 RED，再跑真实 PG18 两类型与独立精确距离 oracle。确认普通 runtime 角色和临时资源清理。扩展缺失或真库跳过时不得报告真库成功。
-  - 候选验证入口 `bunx vitest run tests/db/dense-sparse-hybrid-representation.test.ts`。冻结时绑定本组数据库启动与真实执行证据，所有数据库状态局限于隔离环境。
+- [ ] T2602 [REQ:V1-C27, V1-C28; V1技术设计 §4.2/§13.2; FR-002, FR-004] 交付配对准入行集的真库双路精确排名 [VERIFY:tests/db/dense-sparse-hybrid-representation.test.ts tests/evidence/dense-sparse-hybrid-representation.json]
+  - 前置 T2601 对本组正向结果。V01。用非个人合成项覆盖边界坐标、映射与 Float32 往返、乱序重复、负值/越界/非安全索引、空或全零、维度、型别与候选索引限制区别、非零下溢及溢出。涵盖两路高分未准入项不得入窗、缺半表示和错配时整轮拒绝、两个 top-3 逐值独立复算及跨窗平局。先观察 RED，再按 Plan A 的镜像、既有 bootstrap 与普通 runtime 角色执行真实两类型排名。
+  - 严格执行 Plan A 的 `S26_PAIRED_PG_VERIFY=1` 命令，以全部目标用例实际执行、零 skip、版本/角色/镜像摘要和现场清理结束。仅写本行两个 VERIFY 路径，零生产迁移、模块或持久化。以 021 为底层证据，本组的临时关系不代真实业务排名与 Stage A。
 
 - [ ] T2603 [REQ:V1-C03, V1-C28; V1技术设计 §13.2/§13.4; FR-002, FR-003, FR-004] 实现无 I/O 的融合参考与独立 oracle [VERIFY:tests/ai/dense-sparse-hybrid-fusion.test.ts]
-  - 前置 T2601 对本组正向结果。V02。用 Plan 手算与小夹具覆盖两支排序和窗口、重叠/单支入窗、常数项和稳定平局，分别测试双支确证为空、缺失/冲突、非有限分数和重复。断言入重排集合唯一和上限，缺支与所谓零命中不可伪装成功。
-  - 候选验证入口 `bunx vitest run tests/ai/dense-sparse-hybrid-fusion.test.ts`。可重复的独立 oracle 不调用待测融合函数，无 DB/021 复跑、020/023 或 024 依赖。
+  - 前置 T2601 对本组正向结果。V02。以 Plan A 的最小纯函数输入和独立 oracle 覆盖两个例子（并集含 5 个及四项同分跨 cap）、两支排序、精确窗口数、重叠/单支入窗、跨查询/准入全集/表示/来源漂移、非法成员、非有限分数、重复。空全集只接纳双支成功且均空。
+  - 仅写 Plan A 的测试和测试 helper。运行 `bunx vitest run tests/ai/dense-sparse-hybrid-fusion.test.ts`，零 skip。oracle 自行复算预期，测试调用待测函数比较，不通过该函数生成预期。真实业务消费者证实需要生产模块时，在 T2605 定向审阅后才考虑 Plan A 候选 EXACT 单文件。
 
 ## 接缝与集成组
 
