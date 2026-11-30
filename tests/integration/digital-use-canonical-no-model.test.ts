@@ -1956,6 +1956,49 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         'SELECT 1 FROM intervention_instances WHERE case_id=$1', [f.caseId],
       );
       expect(writesWithoutCredential.rowCount).toBe(0);
+      if (!fixedReviewDay) {
+        const observedWrites = async () => (await admin.query(
+          `SELECT
+             (SELECT count(*)::int FROM intervention_instances WHERE case_id=$1) AS selections,
+             (SELECT count(*)::int FROM plan_versions WHERE case_id=$1) AS drafts,
+             (SELECT count(*)::int FROM business_audit_events WHERE family_id=$2) AS audits,
+             (SELECT count(*)::int FROM idempotency_keys WHERE actor_account_id=$3
+               AND command_type='CASE_SELECT_INTERVENTION' AND idempotency_key=$4) AS receipts`,
+          [f.caseId, f.familyId, f.manager.accountId, selectionHeaders['idempotency-key']],
+        )).rows[0];
+        const beforeDenied = await observedWrites();
+        const expiringKeyId = 'test-expiring-' + crypto.randomUUID();
+        const expiringKey = Buffer.from(crypto.getRandomValues(new Uint8Array(32)));
+        await admin.query(
+          "INSERT INTO app.caregiver_draft_commit_keys (key_id,secret,accept_until) " +
+          "VALUES ($1,$2,clock_timestamp() + interval '10 seconds')",
+          [expiringKeyId, expiringKey],
+        );
+        vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY_ID', expiringKeyId);
+        vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY', expiringKey.toString('hex'));
+        try {
+          const beyondKeyCutoff = await selectIntervention();
+          expect(beyondKeyCutoff.statusCode, beyondKeyCutoff.body).toBe(500);
+          expect(beyondKeyCutoff.json()).toMatchObject({ code: 'INTERNAL_ERROR' });
+        } finally {
+          vi.unstubAllEnvs();
+        }
+        expect(await observedWrites()).toEqual(beforeDenied);
+
+        const verifyRelease = catalogFixture.verifyReleaseSet!;
+        let releaseChecks = 0;
+        catalogFixture.verifyReleaseSet = (...args) =>
+          ++releaseChecks === 1 ? verifyRelease(...args) : Promise.resolve(false);
+        try {
+          const withdrawalDuringWrite = await selectIntervention();
+          expect(withdrawalDuringWrite.statusCode, withdrawalDuringWrite.body).toBe(409);
+          expect(withdrawalDuringWrite.json()).toMatchObject({ code: 'ELIGIBILITY_UNVERIFIED' });
+        } finally {
+          catalogFixture.verifyReleaseSet = verifyRelease;
+        }
+        expect(releaseChecks).toBe(2);
+        expect(await observedWrites()).toEqual(beforeDenied);
+      }
       const select = await selectIntervention();
       expect(select.statusCode, select.body).toBe(201);
       const uppercaseSelectionReplay = await selectIntervention(true);
@@ -2081,6 +2124,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         method: 'POST', url: '/api/v1/auth/logout', headers: auth(f.manager.token),
       });
       expect(logout.statusCode).toBe(204);
+      expect((await selectIntervention()).statusCode).toBe(401);
       const reopened = await login(app, signInCode);
       expect(reopened.personId).toBe(f.manager.personId);
       const read = await app.inject({
