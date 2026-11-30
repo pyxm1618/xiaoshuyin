@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   getProfessionalKnowledgeVersion,
   lockProfessionalKnowledgeVersion,
+  resolveProfessionalReviewStaffAuthority,
   validateProfessionalKnowledgeVersionContract,
   type ProfessionalApprovalProvider,
   type ProfessionalKnowledgeVersionSnapshot,
@@ -18,13 +19,16 @@ import {
   resolveCurrentInterventionDefinition,
   type KnowledgeSceneBindingResolver,
 } from '../../services/professional-knowledge.js';
-import type { EmbeddingProviderPort, EmbeddingRequest, EmbeddingRuntimeConfig } from '../embedding/index.js';
+import {
+  createEmbeddingProvider,
+  loadEmbeddingRuntimeConfig,
+  type EmbeddingRequest,
+  type EmbeddingRuntimeConfig,
+} from '../embedding/index.js';
 import { denseConfigFingerprint, deriveKnowledgeChunks, normalizeDenseDocumentResult } from './projection.js';
 import { normalizeSceneKnowledgeRefs, persistDenseProjection, type DenseProjectionChunk } from './repository.js';
 
-type DocumentConfig = Pick<EmbeddingRuntimeConfig,
-  'endpointUrl' | 'modelId' | 'modelVersionOrRevision' | 'denseDimension' | 'denseOutputParam' |
-  'textType' | 'maxBatchSize' | 'maxInputChars' | 'maxAttempts' | 'totalBudgetMs'>;
+type DocumentTransport = NonNullable<Parameters<typeof createEmbeddingProvider>[1]>['transport'];
 
 type ProcessingRequest = {
   readonly purpose: 'NONPERSONAL_TECHNICAL_DOCUMENT_EMBEDDING';
@@ -35,6 +39,8 @@ type ProcessingRequest = {
   readonly chunks: readonly { readonly pointer: string; readonly chunkHash: string }[];
   readonly maxAttempts: number;
   readonly totalBudgetMs: number;
+  readonly requestTimeoutMs: number;
+  readonly retryBaseDelayMs: number;
 };
 
 type ProcessingPermission =
@@ -48,7 +54,10 @@ type ProcessingPermission =
     };
 
 type GenerationDependencies = {
-  readonly embedding: { readonly config: DocumentConfig; readonly port: EmbeddingProviderPort };
+  readonly embedding: {
+    readonly env: Readonly<NodeJS.ProcessEnv>;
+    readonly transport?: DocumentTransport;
+  };
   readonly approvalProvider: ProfessionalApprovalProvider;
   readonly qualificationProvider: ProfessionalQualificationProvider;
   readonly resolveSceneBinding?: KnowledgeSceneBindingResolver;
@@ -63,14 +72,18 @@ type GenerationInput = {
   readonly dependencies?: GenerationDependencies;
 };
 
-function documentConfigSnapshot(config: DocumentConfig): DocumentConfig {
-  const { endpointUrl, modelId, modelVersionOrRevision, denseDimension, denseOutputParam, textType,
-    maxBatchSize, maxInputChars, maxAttempts, totalBudgetMs } = config;
-  return {
-    endpointUrl, modelId, modelVersionOrRevision, denseDimension, textType,
-    ...(denseOutputParam === undefined ? {} : { denseOutputParam }),
-    maxBatchSize, maxInputChars, maxAttempts, totalBudgetMs,
-  };
+function loadDocumentConfig(env: Readonly<NodeJS.ProcessEnv>): EmbeddingRuntimeConfig {
+  let config: EmbeddingRuntimeConfig;
+  try {
+    config = loadEmbeddingRuntimeConfig(env);
+  } catch {
+    fail('BLOCKED', 'DENSE_DOCUMENT_CONFIG_INVALID');
+  }
+  if (env['EMBEDDING_TEXT_TYPE']?.trim() !== 'document' || config.textType !== 'document' ||
+      config.modelId !== 'qwen3.7-text-embedding' || !config.denseOutputParam) {
+    fail('BLOCKED', 'DENSE_DOCUMENT_CONFIG_INVALID');
+  }
+  return config;
 }
 
 function fail(code: 'BLOCKED' | 'DENIED' | 'INVALID' | 'INCOMPLETE_CORPUS' | 'STALE', reason: string): never {
@@ -96,7 +109,7 @@ async function readAuthority(
 async function readDocumentSnapshot(
   tx: pg.PoolClient,
   versionId: string,
-  config: DocumentConfig,
+  config: EmbeddingRuntimeConfig,
   fingerprint: string,
   deps: GenerationDependencies,
   lock: boolean,
@@ -130,6 +143,7 @@ async function readDocumentSnapshot(
     configFingerprint: fingerprint,
     chunks: chunks.map(({ pointer, chunkHash }) => ({ pointer, chunkHash })),
     maxAttempts: config.maxAttempts, totalBudgetMs: config.totalBudgetMs,
+    requestTimeoutMs: config.requestTimeoutMs, retryBaseDelayMs: config.retryBaseDelayMs,
   };
   const permission = await deps.readProcessingPermission(tx, structuredClone(request));
   if (permission.status === 'UNAVAILABLE') fail('BLOCKED', 'DOCUMENT_PROCESSING_PERMISSION_UNAVAILABLE');
@@ -160,14 +174,11 @@ export async function generateDenseKnowledgeProjection(input: GenerationInput): 
   const { pool, versionId } = input;
   const deps = input.dependencies ?? fail('BLOCKED', 'DOCUMENT_PROCESSING_AUTHORITY_UNAVAILABLE');
   const actor = { accountId: input.actor.accountId, assignmentId: input.actor.assignmentId };
-  const { port } = deps.embedding;
-  const config = documentConfigSnapshot(deps.embedding.config);
-  if (config.textType !== 'document' || config.modelId !== 'qwen3.7-text-embedding' ||
-      !config.modelVersionOrRevision.trim() || !config.endpointUrl.trim() ||
-      ![config.denseDimension, config.maxBatchSize, config.maxInputChars, config.maxAttempts, config.totalBudgetMs]
-        .every(value => Number.isSafeInteger(value) && value > 0)) {
-    fail('BLOCKED', 'DENSE_DOCUMENT_CONFIG_INVALID');
-  }
+  const { transport } = deps.embedding;
+  // 020 reloads its own configuration when embedding. Both reads use the same immutable input.
+  const env = Object.freeze({ ...deps.embedding.env });
+  const config = loadDocumentConfig(env);
+  const port = createEmbeddingProvider({ env }, transport === undefined ? {} : { transport });
   const fingerprint = denseConfigFingerprint(config);
   const initial = await withProfessionalKnowledgeAdminTransaction(pool, actor, async tx => {
     const snapshot = await readDocumentSnapshot(tx, versionId, config, fingerprint, deps, false);
@@ -188,7 +199,7 @@ export async function generateDenseKnowledgeProjection(input: GenerationInput): 
   ) {
     const snapshot = await readDocumentSnapshot(tx, versionId, config, fingerprint, deps, lock);
     if (!isDeepStrictEqual(snapshot, initial) || !isDeepStrictEqual(authority, initialAuthority) ||
-        !isDeepStrictEqual(config, documentConfigSnapshot(deps.embedding.config)) || deps.embedding.port !== port) {
+        !isDeepStrictEqual(config, loadDocumentConfig(deps.embedding.env)) || deps.embedding.transport !== transport) {
       fail('STALE', 'DENSE_PROJECTION_AUTHORITY_CHANGED');
     }
     // Only immutable results from the completed owner calls enter this transaction.
@@ -239,6 +250,16 @@ export async function generateDenseKnowledgeProjection(input: GenerationInput): 
       configFingerprint: fingerprint, modelId: config.modelId,
       modelRevision: config.modelVersionOrRevision, dimension: config.denseDimension,
     }, projected);
+    const proof = authority.approval.proof;
+    // The owner command checks the executing actor and the bound proof reviewer
+    // against the DB clock after the last projection statement.
+    const staff = await resolveProfessionalReviewStaffAuthority(tx, {
+      assignmentRef: proof.staffAssignmentRef,
+      accountId: proof.reviewerAccountId,
+      personId: proof.reviewerPersonId,
+    });
+    if (staff.status === 'UNAVAILABLE') fail('BLOCKED', 'DOCUMENT_STAFF_AUTHORITY_UNAVAILABLE');
+    if (staff.status !== 'RESOLVED') fail('STALE', 'DENSE_PROJECTION_STAFF_AUTHORITY_EXPIRED');
     const { rows: [clock] } = await tx.query<{ now: Date }>('SELECT clock_timestamp() AS now');
     if (!clock || !(clock.now.getTime() < authorityExpiresAt)) {
       fail('STALE', 'DENSE_PROJECTION_AUTHORITY_EXPIRED');

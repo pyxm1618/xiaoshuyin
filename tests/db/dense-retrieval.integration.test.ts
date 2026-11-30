@@ -11,7 +11,7 @@ import { createConsentRequest, createMember, grantConsent, revokeConsent } from 
 import { buildApp } from '../../apps/server/api/src/app.js';
 import { generateDenseKnowledgeProjection } from '../../apps/server/api/src/ai/dense-retrieval/index.js';
 import { denseConfigFingerprint, deriveKnowledgeChunks } from '../../apps/server/api/src/ai/dense-retrieval/projection.js';
-import { deriveCapabilityEvidence, type EmbeddingOutcome, type EmbeddingRequest } from '../../apps/server/api/src/ai/embedding/index.js';
+import { createEmbeddingProvider, loadEmbeddingRuntimeConfig } from '../../apps/server/api/src/ai/embedding/index.js';
 import { withDenseRetrievalAdmission } from '../../apps/server/api/src/ai/dense-retrieval/admission.js';
 import { releaseKnowledgeVersion } from '../../apps/server/api/src/services/professional-knowledge.js';
 import type { VerifiedKnowledgeEligibilityFacts } from '../../apps/server/api/src/services/professional-knowledge-consumption.js';
@@ -466,58 +466,86 @@ describe('Slice 24 current Case admission', () => {
 
       const generationPool = new Pool({ connectionString: appUrl, max: 1, connectionTimeoutMillis: 1_000 });
       const concurrentPool = new Pool({ connectionString: appUrl, max: 1, connectionTimeoutMillis: 1_000 });
+      let expiringStaff: { id: string; projectionReads: number } | undefined;
+      generationPool.on('connect', client => {
+        client.query = new Proxy(client.query, {
+          apply(query, receiver, args) {
+            const result = Reflect.apply(query, receiver, args);
+            const expiry = expiringStaff;
+            if (!expiry || typeof args[0] !== 'string' ||
+                !args[0].includes('SELECT id,chunk_pointer,embedding_capability') ||
+                ++expiry.projectionReads !== 2) return result;
+            return Promise.resolve(result).then(async rows => {
+              await vi.waitFor(async () => {
+                const { rows: [state] } = await admin!.query<{ expired: boolean }>(
+                  'SELECT valid_until <= clock_timestamp() AS expired FROM staff_assignments WHERE id=$1',
+                  [expiry.id],
+                );
+                expect(state.expired).toBe(true);
+              }, { timeout: 6_000, interval: 25 });
+              return rows;
+            });
+          },
+        });
+      });
       try {
         const writer = { accountId: reviewer.accountId, assignmentId };
-        const config = {
-          endpointUrl: 'https://provider.example/embeddings', modelId: 'qwen3.7-text-embedding',
-          modelVersionOrRevision: 'fixture-revision', denseDimension: 2, denseOutputParam: 'dense',
-          textType: 'document' as const, maxBatchSize: 1, maxInputChars: 256, maxAttempts: 2, totalBudgetMs: 1_000,
+        const transportEnv = {
+          DASHSCOPE_API_KEY: 'local-transport-fixture-only',
+          DASHSCOPE_EMBEDDING_BASE_URL: 'https://s24-fixture.maas.aliyuncs.com',
+          EMBEDDING_MODEL_ID: 'qwen3.7-text-embedding',
+          EMBEDDING_MODEL_VERSION_OR_REVISION: 'fixture-revision',
+          EMBEDDING_DENSE_DIMENSION: '2',
+          EMBEDDING_OUTPUT_TYPE_DENSE_PARAM: 'dense',
+          EMBEDDING_TEXT_TYPE: 'document',
+          EMBEDDING_MAX_BATCH_SIZE: '1',
+          EMBEDDING_MAX_INPUT_CHARS: '256',
+          EMBEDDING_MAX_ATTEMPTS: '2',
+          EMBEDDING_TOTAL_BUDGET_MS: '1500',
+          EMBEDDING_RETRY_BASE_DELAY_MS: '50',
+          EMBEDDING_REQUEST_TIMEOUT_MS: '1000',
         };
+        const config = loadEmbeddingRuntimeConfig(transportEnv);
         const fingerprint = denseConfigFingerprint(config);
         const expiry = new Date(Date.now() + 180_000);
         let permission: 'ALLOWED' | 'DENIED' = 'DENIED';
-        let duringEmbed: ((request: EmbeddingRequest) => void) | undefined;
+        let duringEmbed: ((texts: readonly string[]) => void) | undefined;
         let incompleteSecondBatch = false;
         let failedSecondBatch = false;
         let verifiesModelEcho = false;
-        const embed = vi.fn(async (request: EmbeddingRequest): Promise<EmbeddingOutcome> => {
+        let retryOnce = false;
+        type LocalTransport = NonNullable<NonNullable<Parameters<typeof createEmbeddingProvider>[1]>['transport']>;
+        const embed = vi.fn<LocalTransport['request']>(async request => {
           // The sole pool connection must be available while the Port promise runs.
           await generationPool.query('SELECT 1');
-          duringEmbed?.(request);
-          const configuredModel = { modelId: request.configuredModelId, versionOrRevision: request.configuredModelVersionOrRevision };
-          const usage = { totalTokens: 'NOT_PROVIDED', promptTokens: 'NOT_PROVIDED', granularity: 'REQUEST_AGGREGATE' } as const;
-          const providerRequestId = 'NOT_PROVIDED' as const;
-          const capabilityEvidence = deriveCapabilityEvidence({
-            contractChecksAllPassed: true, configComplete: true, providerVerification: null,
+          expect(request.url).toBe(config.endpointUrl);
+          expect(request.timeoutMs).toBeGreaterThan(0);
+          expect(request.timeoutMs).toBeLessThanOrEqual(config.requestTimeoutMs);
+          expect(request.body).toMatchObject({
+            model: config.modelId,
+            parameters: { dimension: 2, output_type: 'dense', text_type: 'document' },
           });
-          if (failedSecondBatch && request.items[0] === first.body.note) {
-            return { kind: 'FAILED', failure: {
-              requestId: request.requestId, providerRequestId, attempts: 1, errorClass: 'TERMINAL',
-              errorCode: 'TIMEOUT', finalCause: 'DEADLINE_EXCEEDED', capabilityEvidence,
-            } };
+          const { input: { texts } } = request.body as { input: { texts: readonly string[] } };
+          duringEmbed?.(texts);
+          if (retryOnce) {
+            retryOnce = false;
+            return { status: 429, body: {}, retryAfter: null };
           }
-          return { kind: 'OK', result: {
-            requestId: request.requestId, providerRequestId, outputType: request.outputType, configuredModel,
-            providerModelEcho: verifiesModelEcho ? 'PROVIDER_MODEL_ECHO_VERIFIED' : 'PROVIDER_MODEL_ECHO_NOT_AVAILABLE',
-            observedResponseEnvelope: 'HTTP_OUTPUT_WRAPPED',
-            items: incompleteSecondBatch && request.items[0] === first.body.note ? [] : [{
-              index: 0, dense: [0.1, 0.2], sparse: null, sparseElementCount: 'NOT_APPLICABLE',
-              observedMaxSparseIndex: 'NOT_APPLICABLE',
-            }],
-            usage,
-            cost: {
-              logicalRequestId: request.requestId, providerRequestId, usage, configuredModel,
-              perItemUsage: 'NOT_PROVIDED', perItemExactCost: 'UNKNOWN', pricingProvenance: 'NOT_CONFIGURED',
-              totalCost: 'UNKNOWN', totalCostKind: 'UNKNOWN', currency: 'UNKNOWN', costGuard: 'OK',
+          if (failedSecondBatch && texts[0] === first.body.note) {
+            return { status: 400, body: {}, retryAfter: null };
+          }
+          return {
+            status: 200, retryAfter: null,
+            body: {
+              request_id: 'synthetic-' + crypto.randomUUID(),
+              ...(verifiesModelEcho ? { model: config.modelId } : {}),
+              usage: { total_tokens: 1 },
+              output: {
+                embeddings: incompleteSecondBatch && texts[0] === first.body.note
+                  ? [] : [{ text_index: 0, embedding: [0.1, 0.2] }],
+              },
             },
-            telemetry: {
-              event: 'embedding_provider_call', logicalRequestId: request.requestId, provider: 'ALIBABA_DASHSCOPE',
-              configuredModelId: configuredModel.modelId, configuredModelVersionOrRevision: configuredModel.versionOrRevision,
-              outputType: request.outputType, denseDimension: request.denseDimension, latencyMs: 0, attempts: 1,
-              providerRequestId, resultStatus: 'OK', sparseElementCount: 'NOT_APPLICABLE', endpointConfigFingerprint: 'fixture',
-            },
-            capabilityEvidence,
-          } };
+          };
         });
         const scope = { pool: generationPool, actor: writer, versionId: first.versionId };
         type GenerationDependencies = NonNullable<Parameters<typeof generateDenseKnowledgeProjection>[0]['dependencies']>;
@@ -528,7 +556,7 @@ describe('Slice 24 current Case admission', () => {
             return { status: 'RESOLVED' as const, proof: control.proof };
           };
           return {
-            embedding: { config, port: { embed } },
+            embedding: { env: transportEnv, transport: { request: embed } },
             resolveSceneBinding: sceneBinding,
             approvalProvider: { resolve: proof, revalidate: proof },
             qualificationProvider: { async resolve() {
@@ -540,7 +568,8 @@ describe('Slice 24 current Case admission', () => {
               expect(request).toEqual({
                 purpose: 'NONPERSONAL_TECHNICAL_DOCUMENT_EMBEDDING', versionId: control.versionId,
                 contentHash: control.ref.contentHash, sourceSetHash: control.ref.sourceSetHash,
-                configFingerprint: fingerprint, maxAttempts: 2, totalBudgetMs: 1_000,
+                configFingerprint: fingerprint, maxAttempts: 2, totalBudgetMs: 1_500,
+                requestTimeoutMs: 1_000, retryBaseDelayMs: 50,
                 chunks: expected.map(({ pointer, chunkHash }) => ({ pointer, chunkHash })),
               });
               return {
@@ -560,30 +589,47 @@ describe('Slice 24 current Case admission', () => {
 
         await expect(generate()).rejects.toMatchObject({ code: 'DENIED' });
         expect(embed).not.toHaveBeenCalled();
-        const incorrectRole = generationDependencies(first);
-        await expect(generateDenseKnowledgeProjection({
-          ...scope, dependencies: { ...incorrectRole, embedding: { config: { ...config, textType: 'query' }, port: { embed } } },
-        })).rejects.toMatchObject({ code: 'BLOCKED' });
+        const documentDeps = generationDependencies(first);
+        for (const incompatible of [
+          { EMBEDDING_TEXT_TYPE: 'query' },
+          { DASHSCOPE_EMBEDDING_BASE_URL: 'https://unapproved.example' },
+          { EMBEDDING_OUTPUT_TYPE_DENSE_PARAM: '' },
+        ]) {
+          await expect(generateDenseKnowledgeProjection({
+            ...scope, dependencies: {
+              ...documentDeps, embedding: { ...documentDeps.embedding, env: { ...transportEnv, ...incompatible } },
+            },
+          })).rejects.toMatchObject({ code: 'BLOCKED' });
+        }
         expect(embed).not.toHaveBeenCalled();
 
         permission = 'ALLOWED';
+        const wrongTransport = vi.fn(async () => ({ status: 400, body: {}, retryAfter: null }));
+        const independentPort = createEmbeddingProvider({
+          env: { ...transportEnv, EMBEDDING_TEXT_TYPE: 'query' },
+        }, { transport: { request: wrongTransport } });
+        const unbound = { config, port: independentPort } as unknown as GenerationDependencies['embedding'];
+        await expect(generateDenseKnowledgeProjection({
+          ...scope, dependencies: { ...generationDependencies(first), embedding: unbound },
+        })).rejects.toMatchObject({ code: 'BLOCKED' });
+        expect(wrongTransport).not.toHaveBeenCalled();
         duringEmbed = () => { permission = 'DENIED'; };
         await expect(generate()).rejects.toMatchObject({ code: 'DENIED' });
         expect(embed).toHaveBeenCalledTimes(1);
         expect(await projectionRows(first.versionId)).toEqual([]);
         permission = 'ALLOWED';
         embed.mockClear();
-        duringEmbed = request => {
-          if (request.items[0] === first.body.note) permission = 'DENIED';
+        duringEmbed = texts => {
+          if (texts[0] === first.body.note) permission = 'DENIED';
         };
         await expect(generate()).rejects.toMatchObject({ code: 'DENIED' });
         expect(embed).toHaveBeenCalledTimes(2);
         expect(await projectionRows(first.versionId)).toEqual([]);
         permission = 'ALLOWED';
-        duringEmbed = () => { config.modelVersionOrRevision = 'replacement-revision'; };
+        duringEmbed = () => { transportEnv.EMBEDDING_MODEL_VERSION_OR_REVISION = 'replacement-revision'; };
         await expect(generate()).rejects.toMatchObject({ code: 'STALE' });
         expect(await projectionRows(first.versionId)).toEqual([]);
-        config.modelVersionOrRevision = 'fixture-revision';
+        transportEnv.EMBEDDING_MODEL_VERSION_OR_REVISION = 'fixture-revision';
         duringEmbed = undefined;
         const deps = generationDependencies(first);
         await expect(generateDenseKnowledgeProjection({
@@ -596,12 +642,14 @@ describe('Slice 24 current Case admission', () => {
         })).rejects.toMatchObject({ code: 'BLOCKED' });
         expect(await projectionRows(first.versionId)).toEqual([]);
         incompleteSecondBatch = true;
-        await expect(generate()).rejects.toThrow('INVALID_DENSE_DOCUMENT_RESULT');
+        await expect(generate()).rejects.toMatchObject({
+          code: 'FAILED', providerFailure: { errorClass: 'TERMINAL', errorCode: 'DENSE_CARDINALITY_MISMATCH' },
+        });
         expect(await projectionRows(first.versionId)).toEqual([]);
         incompleteSecondBatch = false;
         failedSecondBatch = true;
         await expect(generate()).rejects.toMatchObject({
-          code: 'FAILED', providerFailure: { errorClass: 'TERMINAL', errorCode: 'TIMEOUT' },
+          code: 'FAILED', providerFailure: { errorClass: 'TERMINAL', errorCode: 'REQUEST_REJECTED' },
         });
         expect(await projectionRows(first.versionId)).toEqual([]);
         failedSecondBatch = false;
@@ -619,7 +667,11 @@ describe('Slice 24 current Case admission', () => {
         expect(new Set(stored.map(row => row.generation_request_ref)).size).toBe(2);
         expect(stored.every(row => row.provider_model_echo === 'PROVIDER_MODEL_ECHO_NOT_AVAILABLE')).toBe(true);
         verifiesModelEcho = true;
+        retryOnce = true;
+        embed.mockClear();
         await expect(generate()).resolves.toEqual(firstIds);
+        expect(embed).toHaveBeenCalledTimes(3);
+        expect(embed.mock.calls[0]![0].body).toEqual(embed.mock.calls[1]![0].body);
         expect(await projectionRows(first.versionId)).toEqual(stored);
         verifiesModelEcho = false;
 
@@ -632,6 +684,43 @@ describe('Slice 24 current Case admission', () => {
         const oldProjection = await projectionRows(second.versionId);
         await expect(generate(second)).rejects.toMatchObject({ code: 'CONFLICT' });
         expect(await projectionRows(second.versionId)).toEqual(oldProjection);
+
+        async function expiringAssignment(account: { accountId: string; personId: string }) {
+          const { rows: [{ id }] } = await admin!.query<{ id: string }>(
+            `INSERT INTO staff_assignments (account_id,person_id,capability,scope_type,granted_by_account_id,valid_from,valid_until)
+             VALUES ($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1,clock_timestamp()-interval '1 minute',
+               clock_timestamp()+interval '2500 milliseconds') RETURNING id`,
+            [account.accountId, account.personId],
+          );
+          return id;
+        }
+        const writerControl = await publishControl(reviewer, assignmentId, 'Synthetic writer expiry control');
+        const shortWriter = await fixture.login('short-writer');
+        const shortWriterAssignment = await expiringAssignment(shortWriter);
+        refs = [first.ref, second.ref, writerControl.ref];
+        expiringStaff = { id: shortWriterAssignment, projectionReads: 0 };
+        const writerOutcome = await generateDenseKnowledgeProjection({
+          ...scope, actor: { accountId: shortWriter.accountId, assignmentId: shortWriterAssignment },
+          versionId: writerControl.versionId, dependencies: generationDependencies(writerControl),
+        }).then(ids => ({ status: 'COMMITTED', ids }), error => ({ status: 'REJECTED', error }));
+        expect.soft(writerOutcome, 'writer Staff expiry after second row read')
+          .toMatchObject({ status: 'REJECTED', error: { code: 'STALE' } });
+        expect.soft(expiringStaff.projectionReads).toBe(2);
+        expect.soft(await projectionRows(writerControl.versionId)).toEqual([]);
+
+        const shortReviewer = await fixture.login('short-reviewer');
+        const shortReviewerAssignment = await expiringAssignment(shortReviewer);
+        const reviewerControl = await publishControl(shortReviewer, shortReviewerAssignment, 'Synthetic reviewer expiry control');
+        refs = [first.ref, second.ref, reviewerControl.ref];
+        expiringStaff = { id: shortReviewerAssignment, projectionReads: 0 };
+        const reviewerOutcome = await generate(reviewerControl)
+          .then(ids => ({ status: 'COMMITTED', ids }), error => ({ status: 'REJECTED', error }));
+        expect.soft(reviewerOutcome, 'proof reviewer Staff expiry after second row read')
+          .toMatchObject({ status: 'REJECTED', error: { code: 'STALE' } });
+        expect.soft(expiringStaff.projectionReads).toBe(2);
+        expect.soft(await projectionRows(reviewerControl.versionId)).toEqual([]);
+        expiringStaff = undefined;
+        refs = [first.ref, second.ref];
       } finally {
         await Promise.all([generationPool.end(), concurrentPool.end()]);
       }
