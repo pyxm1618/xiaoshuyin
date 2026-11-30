@@ -1172,6 +1172,61 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     }
   });
 
+  it.each([true, false])('lists independently approved alternatives when the second approval is known=%s', async (secondApproved) => {
+    const f = await prepareCatalogCase('goal-catalog-independent-alternatives');
+    const actor = await createCatalogReviewer();
+    const releases = [
+      (await createCatalogDefinition(actor)).exactDefinition,
+      (await createCatalogDefinition(actor)).exactDefinition,
+    ];
+    const proofs = new Map(releases.slice(0, secondApproved ? 2 : 1).map((release, index) => [
+      release.definitionId,
+      professionalProof({
+        ...release,
+        approvalProofRef: 'TEST_ALTERNATIVE_APPROVAL:' + index,
+        artifactIdentity: 'TEST_ALTERNATIVE_ARTIFACT:' + index,
+      }),
+    ]));
+    const { previewCurrentInterventionEligibilityInTransaction: preview } = await vi.importActual<
+      typeof import('../../apps/server/api/src/services/intervention-eligibility.js')
+    >('../../apps/server/api/src/services/intervention-eligibility.js');
+    catalogFixture.evaluate = (tx, input, adapters) =>
+      preview(tx, input, {
+        ...adapters,
+        async evaluateCompliance() { return 'PASS'; },
+      }, {
+        async resolve({ definitionId }) { return proofs.get(definitionId) ?? null; },
+        async revalidate({ definitionId }) { return proofs.get(definitionId) ?? null; },
+      }, {
+        async resolve(inclusion) { return { status: 'INCLUDED', inclusion }; },
+      });
+
+    try {
+      const fetchOptions = () => app.inject({
+        method: 'GET',
+        url: '/api/v1/cases/' + f.caseId + '/interventions',
+        headers: auth(f.manager.token),
+      });
+      const inclusions = releases.map(release => ({ ...release, scenePackageVersion: 'v1' }));
+      for (const inclusion of inclusions.filter(({ definitionId }) => proofs.has(definitionId))) {
+        catalogFixture.releases.splice(0, catalogFixture.releases.length, inclusion);
+        const standalone = await fetchOptions();
+        expect(standalone.statusCode, standalone.body).toBe(200);
+        expect(standalone.json()).toMatchObject({ availability: 'AVAILABLE', options: [{ definitionId: inclusion.definitionId }] });
+      }
+
+      catalogFixture.releases.splice(0, catalogFixture.releases.length, ...inclusions);
+      const response = await fetchOptions();
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toMatchObject({ availability: 'AVAILABLE', reasonCode: null });
+      expect(response.json().options.map((option: { definitionId: string }) => option.definitionId).sort())
+        .toEqual([...proofs.keys()].sort());
+    } finally {
+      catalogFixture.evaluate = undefined;
+      catalogFixture.releases.length = 0;
+    }
+  });
+
   it('withholds a multi-candidate catalog when its release source can certify only one item at a time', async () => {
     const f = await prepareCatalogCase('goal-catalog-batch-freshness');
     const actor = await createCatalogReviewer();
