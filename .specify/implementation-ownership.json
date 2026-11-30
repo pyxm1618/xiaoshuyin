@@ -609,6 +609,32 @@
       }
     },
     {
+      "id": "professional-knowledge-migration-051",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/051_professional_knowledge_trusted_commit.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "017-professional-knowledge-foundation"
+        ]
+      }
+    },
+    {
+      "id": "professional-knowledge-commit-key-provisioning",
+      "match": {
+        "kind": "EXACT",
+        "path": "scripts/provision-professional-knowledge-commit-key.mjs"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "017-professional-knowledge-foundation"
+        ]
+      }
+    },
+    {
       "id": "professional-knowledge-domain",
       "match": {
         "kind": "EXACT",
