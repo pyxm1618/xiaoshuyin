@@ -32,6 +32,7 @@ import {
   validateProfessionalApproval,
   validateProfessionalQualification,
   validateProfessionalKnowledgeVersionContract,
+  type ProfessionalApprovalProof,
   type ProfessionalApprovalProvider,
   type ProfessionalApprovalProviderResult,
   type ProfessionalApprovalValidation,
@@ -485,6 +486,45 @@ export async function recordKnowledgeReview(input: {
   );
 }
 
+export async function readProfessionalApprovalProvider(
+  provider: ProfessionalApprovalProvider,
+  version: ProfessionalKnowledgeVersionSnapshot,
+  mode: 'RESOLVE' | 'REVALIDATE',
+  proofId?: string,
+): Promise<ProfessionalApprovalProviderResult> {
+  const request = {
+    knowledgeId: version.knowledgeId,
+    semanticVersion: version.semanticVersion,
+    contentHash: version.contentHash,
+    sourceSetHash: version.sourceSetHash,
+    semanticBindingHash: hashProfessionalKnowledgeApprovalBinding(version),
+  };
+  try {
+    if (mode === 'RESOLVE') return await provider.resolve(request);
+    if (!proofId) return { status: 'INVALID', reason: 'PROOF_ID_REQUIRED' };
+    return await provider.revalidate({ ...request, proofId });
+  } catch {
+    return { status: 'UNAVAILABLE', reason: 'TRANSPORT' };
+  }
+}
+
+export async function readProfessionalQualificationProvider(
+  provider: ProfessionalQualificationProvider,
+  proof: ProfessionalApprovalProof,
+): Promise<ProfessionalQualificationResult> {
+  try {
+    return await provider.resolve({
+      qualificationRef: proof.qualificationRef,
+      reviewerIdentity: proof.reviewerIdentity,
+      reviewerAccountId: proof.reviewerAccountId,
+      reviewerPersonId: proof.reviewerPersonId,
+      scope: proof.qualificationScope,
+    });
+  } catch {
+    return { status: 'UNAVAILABLE', reason: 'PROFESSIONAL_QUALIFICATION_UNAVAILABLE' };
+  }
+}
+
 export async function resolveAndValidateKnowledgeApproval(input: {
   tx: pg.PoolClient;
   version: ProfessionalKnowledgeVersionSnapshot;
@@ -499,35 +539,12 @@ export async function resolveAndValidateKnowledgeApproval(input: {
       validatedAt: Date;
       authorityClockOffsetMs: number;
     })> {
-  const semanticBindingHash =
-    hashProfessionalKnowledgeApprovalBinding(input.version);
-  let providerResult: ProfessionalApprovalProviderResult;
-  try {
-    if (input.mode === 'RESOLVE') {
-      providerResult = await input.provider.resolve({
-        knowledgeId: input.version.knowledgeId,
-        semanticVersion: input.version.semanticVersion,
-        contentHash: input.version.contentHash,
-        sourceSetHash: input.version.sourceSetHash,
-        semanticBindingHash,
-      });
-    } else {
-      if (!input.proofId) {
-        return { status: 'INVALID', reason: 'APPROVAL_PROOF_ID_REQUIRED' };
-      }
-      providerResult = await input.provider.revalidate({
-        proofId: input.proofId,
-        knowledgeId: input.version.knowledgeId,
-        semanticVersion: input.version.semanticVersion,
-        contentHash: input.version.contentHash,
-        sourceSetHash: input.version.sourceSetHash,
-        semanticBindingHash,
-      });
-    }
-  } catch {
-    return { status: 'UNAVAILABLE', dependency: 'APPROVAL:TRANSPORT' };
+  if (input.mode === 'REVALIDATE' && !input.proofId) {
+    return { status: 'INVALID', reason: 'APPROVAL_PROOF_ID_REQUIRED' };
   }
-
+  const providerResult = await readProfessionalApprovalProvider(
+    input.provider, input.version, input.mode, input.proofId,
+  );
   if (providerResult.status === 'INVALID') {
     return { status: 'INVALID', reason: `APPROVAL:${providerResult.reason}` };
   }
@@ -556,22 +573,7 @@ export async function resolveAndValidateKnowledgeApproval(input: {
     return { status: 'UNAVAILABLE', dependency: 'STAFF_AUTHORITY' };
   }
 
-  let qualification: ProfessionalQualificationResult;
-  try {
-    qualification = await input.qualificationProvider.resolve({
-      qualificationRef: proof.qualificationRef,
-      reviewerIdentity: proof.reviewerIdentity,
-      reviewerAccountId: proof.reviewerAccountId,
-      reviewerPersonId: proof.reviewerPersonId,
-      scope: proof.qualificationScope,
-    });
-  } catch {
-    qualification = {
-      status: 'UNAVAILABLE',
-      reason: 'PROFESSIONAL_QUALIFICATION_UNAVAILABLE',
-    };
-  }
-
+  const qualification = await readProfessionalQualificationProvider(input.qualificationProvider, proof);
   const clock = await readProfessionalAuthorityClock(input.tx, input.now);
   const validation = validateProfessionalApproval({
     version: input.version,
