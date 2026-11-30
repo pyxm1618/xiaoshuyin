@@ -17,6 +17,7 @@ import {
 } from '@xiaoshuyin/compliance';
 import {
   evaluateProfessionalKnowledgeEligibility,
+  evaluateProfessionalKnowledgeLocalEligibility,
   getCaseById,
   getProfessionalKnowledgeVersion,
   hashProfessionalKnowledgeApprovalBinding,
@@ -266,6 +267,7 @@ async function readConsumptionEligibility(
   input: Omit<ConsumptionScope, 'pool'>,
   version: ProfessionalKnowledgeVersionSnapshot,
   dependencies: Omit<ProfessionalKnowledgeConsumptionDependencies, 'resolveApproval'>,
+  scenePackageVersion = version.scope.scenePackageVersion,
 ) {
   const facts = await dependencies.resolveEligibilityFacts(tx, {
     familyId: input.familyId,
@@ -275,7 +277,7 @@ async function readConsumptionEligibility(
     version,
   });
   const sceneBinding = dependencies.resolveSceneBinding(
-    version.scope.scenePackageVersion
+    scenePackageVersion
   );
   const intervention = version.scope.interventionDefinitionRef
     ? await (
@@ -338,26 +340,29 @@ async function readConsumptionCandidates(
   const candidates: ConsumptionCandidate[] = [];
   for (const versionId of [...versionIds].sort()) {
     const version = await getProfessionalKnowledgeVersion(tx, versionId);
-    if (!version || version.scope.sceneCode !== sceneCode ||
-        version.scope.scenePackageVersion !== scenePackageVersion ||
-        validateProfessionalKnowledgeVersionContract(version).length > 0) {
+    if (!version || validateProfessionalKnowledgeVersionContract(version).length > 0) {
       protectedUnavailable();
     }
-    const eligibility = await readConsumptionEligibility(tx, scope, version, dependencies);
-    const { sceneBinding, intervention } = eligibility;
-    if (sceneBinding.status === 'UNAVAILABLE') dependencyUnavailable('SCENE_PACKAGE_BINDING');
-    if (intervention.status === 'UNAVAILABLE') dependencyUnavailable('INTERVENTION_DEFINITION');
-    if (sceneBinding.status !== 'RESOLVED' ||
-        sceneBinding.sceneCode !== version.scope.sceneCode ||
-        sceneBinding.scenePackageVersion !== version.scope.scenePackageVersion ||
-        !sceneBinding.refs.some((ref) => ref.knowledgeId === version.knowledgeId &&
-          ref.semanticVersion === version.semanticVersion && ref.contentHash === version.contentHash &&
-          ref.sourceSetHash === version.sourceSetHash)) {
+    const eligibility = await readConsumptionEligibility(tx, scope, version, dependencies, scenePackageVersion);
+    const { sceneBinding } = eligibility;
+    if (sceneBinding.status === 'RESOLVED' &&
+        (sceneBinding.sceneCode !== sceneCode || sceneBinding.scenePackageVersion !== scenePackageVersion)) {
       protectedUnavailable();
     }
     candidates.push({ version, eligibility: structuredClone(eligibility) });
   }
   return { targetPersonId, sceneCode, scenePackageVersion, gates, candidates };
+}
+
+function selectLocallyEligibleCandidates(candidates: readonly ConsumptionCandidate[], now: Date) {
+  return candidates.filter(({ version, eligibility }) => {
+    const result = evaluateProfessionalKnowledgeLocalEligibility({ version, ...eligibility, now });
+    if (result.status === 'UNAVAILABLE') dependencyUnavailable(result.dependency);
+    if (result.status === 'INELIGIBLE' && result.reason === 'METADATA_UNKNOWN') {
+      dependencyUnavailable('PROFESSIONAL_KNOWLEDGE_ELIGIBILITY_FACTS');
+    }
+    return result.status === 'ELIGIBLE';
+  });
 }
 
 async function readConsumptionAuthority(
@@ -382,6 +387,14 @@ async function readConsumptionAuthority(
   if (qualification.status === 'UNAVAILABLE') dependencyUnavailable('PROFESSIONAL_QUALIFICATION');
   if (qualification.status !== 'RESOLVED') protectedUnavailable();
   return { approval, qualification: structuredClone(qualification) };
+}
+
+async function readConsumptionDecisionTime(tx: pg.PoolClient): Promise<Date> {
+  const { rows: [clock] } = await tx.query<{ now: Date }>('SELECT clock_timestamp() AS now');
+  if (!clock || !Number.isFinite(clock.now.getTime())) {
+    throw new Error('Professional Knowledge consumption authority clock unavailable');
+  }
+  return clock.now;
 }
 
 /**
@@ -411,9 +424,13 @@ export async function withVerifiedProfessionalKnowledgeConsumption<T>(
   const read = (tx: pg.PoolClient) => readConsumptionCandidates(tx, scope, loadCandidates, dependencies);
 
   try {
-    const preflight = await withDrizzleRlsTransaction(pool, context, (_drizzle, tx) => read(tx));
+    const { preflight, locallyEligible } = await withDrizzleRlsTransaction(pool, context, async (_drizzle, tx) => {
+      const preflight = await read(tx);
+      const now = await readConsumptionDecisionTime(tx);
+      return { preflight, locallyEligible: selectLocallyEligibleCandidates(preflight.candidates, now) };
+    });
     const authorities: Awaited<ReturnType<typeof readConsumptionAuthority>>[] = [];
-    for (const { version } of preflight.candidates) {
+    for (const { version } of locallyEligible) {
       authorities.push(await readConsumptionAuthority(version, dependencies));
     }
 
@@ -421,8 +438,10 @@ export async function withVerifiedProfessionalKnowledgeConsumption<T>(
       const current = await read(tx);
       if (!isDeepStrictEqual(current, preflight)) protectedUnavailable();
 
+      const requiredIds = new Set(locallyEligible.map(({ version }) => version.id));
+      const required = current.candidates.filter(({ version }) => requiredIds.has(version.id));
       const decisions = [];
-      for (const [index, { version }] of current.candidates.entries()) {
+      for (const [index, { version }] of required.entries()) {
         const authority = authorities[index]!;
         const decision = await verifyProfessionalKnowledgeConsumption(tx, {
           caseId, version, proof: authority.approval.proof, qualification: authority.qualification,
@@ -431,13 +450,12 @@ export async function withVerifiedProfessionalKnowledgeConsumption<T>(
         decisions.push(decision);
       }
 
-      const { rows: [clock] } = await tx.query<{ now: Date }>('SELECT clock_timestamp() AS now');
-      if (!clock || !Number.isFinite(clock.now.getTime())) {
-        throw new Error('Professional Knowledge consumption authority clock unavailable');
-      }
+      const decisionTime = await readConsumptionDecisionTime(tx);
+      const currentLocal = selectLocallyEligibleCandidates(current.candidates, decisionTime);
+      if (!isDeepStrictEqual(currentLocal, required)) protectedUnavailable();
       const complianceEnd = current.gates.compliance.decision.effectiveUntil;
       let earliest = complianceEnd === null ? Infinity : Date.parse(complianceEnd);
-      for (const [index, { version, eligibility }] of current.candidates.entries()) {
+      for (const [index, { version, eligibility }] of required.entries()) {
         const { approval, qualification } = authorities[index]!;
         const { proof } = approval;
         const validation = validateProfessionalApproval({
@@ -449,9 +467,9 @@ export async function withVerifiedProfessionalKnowledgeConsumption<T>(
             accountId: proof.reviewerAccountId, personId: proof.reviewerPersonId,
             capability: 'PROFESSIONAL_REVIEW', scope: 'GLOBAL',
           },
-          now: clock.now,
+          now: decisionTime,
         });
-        assertKnowledgeEligibility(version, validation, eligibility, clock.now);
+        assertKnowledgeEligibility(version, validation, eligibility, decisionTime);
         const databaseEnd = decisions[index]!.validUntil;
         earliest = Math.min(
           earliest,
@@ -460,11 +478,14 @@ export async function withVerifiedProfessionalKnowledgeConsumption<T>(
           qualification.validTo === null ? Infinity : Date.parse(qualification.validTo),
         );
       }
-      if (Number.isNaN(earliest) || earliest <= clock.now.getTime()) protectedUnavailable();
-      return decide(tx, {
-        versions: current.candidates.map(({ version }) => version),
+      if (Number.isNaN(earliest) || earliest <= decisionTime.getTime()) protectedUnavailable();
+      const result = await decide(tx, {
+        versions: required.map(({ version }) => version),
         validUntil: earliest === Infinity ? null : new Date(earliest),
       });
+      const releaseTime = await readConsumptionDecisionTime(tx);
+      if (earliest <= releaseTime.getTime()) protectedUnavailable();
+      return result;
     });
   } catch (error) {
     if (isExplicitFamilyMembershipDenial(error)) protectedUnavailable();

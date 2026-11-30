@@ -486,6 +486,7 @@ describe('family Professional Knowledge consumption full gate composition', () =
     let calls = 0;
     let unavailable = false;
     let qualificationStatus: 'RESOLVED' | 'INVALID' | 'UNAVAILABLE' = 'RESOLVED';
+    let secondStage = 'ASSESSMENT';
     let dropCandidate = false;
     let driftScene = false;
     let onApproval: (() => Promise<void>) | undefined;
@@ -506,6 +507,12 @@ describe('family Professional Knowledge consumption full gate composition', () =
       },
       dependencies: {
         ...deps(),
+        async resolveEligibilityFacts(tx: pg.PoolClient, request: Parameters<
+          ProfessionalKnowledgeConsumptionDependencies['resolveEligibilityFacts']
+        >[1]) {
+          const facts = await deps().resolveEligibilityFacts(tx, request);
+          return request.version.id === second.candidate.versionId ? { ...facts, stage: secondStage } : facts;
+        },
         resolveSceneBinding(scenePackageVersion: string) {
           return {
             status: 'RESOLVED' as const, sceneCode: first.scope.sceneCode, scenePackageVersion,
@@ -555,6 +562,38 @@ describe('family Professional Knowledge consumption full gate composition', () =
         .toEqual(controls.map(({ candidate }) => candidate.versionId).sort());
       expect(admitted.validUntil).toEqual(new Date(shortProofEnd));
       expect(calls).toBe(2);
+
+      let callbackStarted = false;
+      onApproval = async () => {
+        onApproval = undefined;
+        firstProofEnd = new Date(Date.now() + 500).toISOString();
+      };
+      await expect(withVerifiedProfessionalKnowledgeConsumption(input, async (tx) => {
+        callbackStarted = true;
+        await tx.query('SELECT pg_sleep(0.6)');
+        return 'result after authority expiry';
+      })).rejects.toMatchObject({ code: 'RESOURCE_NOT_FOUND' });
+      expect(callbackStarted).toBe(true);
+      firstProofEnd = shortProofEnd;
+
+      secondStage = 'PLAN';
+      calls = 0;
+      const matchingOnly = await consume();
+      expect(matchingOnly.versions.map(({ id }) => id)).toEqual([first.candidate.versionId]);
+      expect(matchingOnly.validUntil).toEqual(new Date(shortProofEnd));
+      expect(calls).toBe(1);
+      calls = 0;
+      dropCandidate = true;
+      await expect(consume()).rejects.toMatchObject({ code: 'RESOURCE_NOT_FOUND' });
+      expect(calls).toBe(1);
+      dropCandidate = false;
+
+      secondStage = 'UNKNOWN';
+      calls = 0;
+      await expect(consume()).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+      expect(calls).toBe(0);
+      secondStage = 'ASSESSMENT';
+      calls = 2;
 
       unavailable = true;
       await expect(consume()).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });

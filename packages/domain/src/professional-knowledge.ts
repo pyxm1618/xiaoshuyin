@@ -623,9 +623,8 @@ export type ProfessionalKnowledgeEligibility =
   | { readonly status: 'INELIGIBLE'; readonly reason: string }
   | { readonly status: 'UNAVAILABLE'; readonly dependency: string };
 
-export function evaluateProfessionalKnowledgeEligibility(input: {
+type ProfessionalKnowledgeLocalEligibilityInput = {
   readonly version: ProfessionalKnowledgeVersionSnapshot;
-  readonly approval: ProfessionalApprovalValidation;
   readonly sceneBinding: ScenePackageKnowledgeBindingResult;
   readonly stage: string | 'UNKNOWN' | null;
   readonly ageBand: ProfessionalKnowledgeAgeBand | 'UNKNOWN' | null;
@@ -635,8 +634,13 @@ export function evaluateProfessionalKnowledgeEligibility(input: {
   readonly riskLevel: ProfessionalKnowledgeRiskLevel | 'UNKNOWN' | null;
   readonly intervention: OptionalInterventionResolution;
   readonly now?: Date;
-}): ProfessionalKnowledgeEligibility {
-  const v = input.version;
+};
+
+function evaluateProfessionalKnowledgeVersionWindow(
+  version: ProfessionalKnowledgeVersionSnapshot,
+  now?: Date,
+): ProfessionalKnowledgeEligibility | null {
+  const v = version;
   if (v.lifecycleStatus !== 'PUBLISHED') {
     return { status: 'INELIGIBLE', reason: 'NOT_PUBLISHED' };
   }
@@ -648,7 +652,7 @@ export function evaluateProfessionalKnowledgeEligibility(input: {
   }
 
   // Version effective window enforcement (Finding #21)
-  const currentTime = (input.now ?? new Date()).getTime();
+  const currentTime = (now ?? new Date()).getTime();
   const fromTime = parseAuthorityTime(v.effectiveFrom);
   const end = parseOptionalAuthorityEnd(v.effectiveTo);
   if (!Number.isFinite(currentTime) || fromTime === null || !end.valid) {
@@ -660,14 +664,13 @@ export function evaluateProfessionalKnowledgeEligibility(input: {
   if (end.value !== null && currentTime >= end.value) {
     return { status: 'INELIGIBLE', reason: 'EFFECTIVE_WINDOW_EXPIRED' };
   }
+  return null;
+}
 
-  if (input.approval.status === 'UNAVAILABLE') {
-    return { status: 'UNAVAILABLE', dependency: input.approval.dependency };
-  }
-  if (input.approval.status !== 'VALID') {
-    return { status: 'INELIGIBLE', reason: 'APPROVAL_INVALID' };
-  }
-
+function evaluateProfessionalKnowledgeSceneAndFacts(
+  input: ProfessionalKnowledgeLocalEligibilityInput,
+): ProfessionalKnowledgeEligibility {
+  const v = input.version;
   if (input.sceneBinding.status === 'UNAVAILABLE') {
     return { status: 'UNAVAILABLE', dependency: 'SCENE_PACKAGE_BINDING' };
   }
@@ -746,6 +749,27 @@ export function evaluateProfessionalKnowledgeEligibility(input: {
   }
 
   return { status: 'ELIGIBLE' };
+}
+
+export function evaluateProfessionalKnowledgeLocalEligibility(
+  input: ProfessionalKnowledgeLocalEligibilityInput,
+): ProfessionalKnowledgeEligibility {
+  return evaluateProfessionalKnowledgeVersionWindow(input.version, input.now) ??
+    evaluateProfessionalKnowledgeSceneAndFacts(input);
+}
+
+export function evaluateProfessionalKnowledgeEligibility(
+  input: ProfessionalKnowledgeLocalEligibilityInput & { readonly approval: ProfessionalApprovalValidation },
+): ProfessionalKnowledgeEligibility {
+  const window = evaluateProfessionalKnowledgeVersionWindow(input.version, input.now);
+  if (window) return window;
+  if (input.approval.status === 'UNAVAILABLE') {
+    return { status: 'UNAVAILABLE', dependency: input.approval.dependency };
+  }
+  if (input.approval.status !== 'VALID') {
+    return { status: 'INELIGIBLE', reason: 'APPROVAL_INVALID' };
+  }
+  return evaluateProfessionalKnowledgeSceneAndFacts(input);
 }
 
 export type ProfessionalKnowledgeDependencyImpact =

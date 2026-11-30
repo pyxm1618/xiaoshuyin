@@ -10,7 +10,8 @@
         "apps/server/api/src/services/professional-knowledge-consumption.ts",
         "apps/server/api/src/services/professional-knowledge.ts",
         "db/migrations/058_professional_knowledge_consumption_authority.sql",
-        "packages/domain/src/professional-knowledge-repository.ts"
+        "packages/domain/src/professional-knowledge-repository.ts",
+        "packages/domain/src/professional-knowledge.ts"
       ]
     }
   ]
