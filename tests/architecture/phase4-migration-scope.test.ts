@@ -67,3 +67,26 @@ describe('Phase 4 Plan execution storage scope', () => {
     expect(result.output).toContain('R6-scope-guard');
   });
 });
+
+describe('Phase 4 PlanVersion intervention association scope', () => {
+  const boundaryMigration = 'db/migrations/056_phase4_caregiver_plan_boundary.sql';
+  const association = 'CREATE TABLE plan_version_interventions (id uuid);';
+
+  it('admits the exact association declaration in migration 056', () => {
+    const result = probe(boundaryMigration, association);
+    expect(result.code, result.output).toBe(0);
+  });
+
+  it.each([
+    ['db/migrations/056_phase4_caregiver_plan_boundary_copy.sql', association],
+    ['db/migrations/057_phase4_caregiver_plan_boundary.sql', association],
+    [boundaryMigration, 'CREATE TABLE internal.plan_version_interventions (id uuid);'],
+    [boundaryMigration, 'CREATE TABLE plan_version_interventions_backup (id uuid);'],
+    [boundaryMigration, association + '\nCREATE TABLE reviews (id uuid);'],
+    ['db/schema.ts', 'pgTable("plan_version_interventions", {});'],
+  ])('rejects %s declaring %s', (path, declaration) => {
+    const result = probe(path, declaration);
+    expect(result.code, result.output).toBe(1);
+    expect(result.output).toContain('R6-scope-guard');
+  });
+});

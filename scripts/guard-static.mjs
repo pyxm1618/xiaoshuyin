@@ -183,6 +183,7 @@ const FORBIDDEN_TABLE_PATTERNS = [
   'safety_states',
   'intervention_instances',
   'plan_versions',
+  'plan_version_interventions',
   'tasks',
   'checkins',
   'reviews',
@@ -383,6 +384,8 @@ for (const p of FORBIDDEN_PATHS) {
 const PHASE4_DRAFT_MIGRATION = 'db/migrations/045_phase4_caregiver_action_plan.sql';
 const PHASE4_DRAFT_TABLE = /^CREATE\s+TABLE\s+(?:intervention_instances|plan_versions)\s*\(/i;
 const PHASE4_EXECUTION_MIGRATION = 'db/migrations/053_phase4_caregiver_plan_execution.sql';
+const PHASE4_BOUNDARY_MIGRATION = 'db/migrations/056_phase4_caregiver_plan_boundary.sql';
+const PHASE4_BOUNDARY_TABLE = /^CREATE\s+TABLE\s+plan_version_interventions\s*\(/i;
 const PHASE4_EXECUTION_TABLE = /^CREATE\s+TABLE\s+(?:tasks|case_followup_schedules)\s*\(/i;
 
 scanDir(join(ROOT, 'db'), (file) => {
@@ -394,6 +397,7 @@ scanDir(join(ROOT, 'db'), (file) => {
     const offset = match.index ?? 0;
     if (relPath === PHASE4_DRAFT_MIGRATION && PHASE4_DRAFT_TABLE.test(normalized.slice(offset))) continue;
     if (relPath === PHASE4_EXECUTION_MIGRATION && PHASE4_EXECUTION_TABLE.test(normalized.slice(offset))) continue;
+    if (relPath === PHASE4_BOUNDARY_MIGRATION && PHASE4_BOUNDARY_TABLE.test(normalized.slice(offset))) continue;
     addViolation('R6-scope-guard', relPath, lineOf(normalized, offset),
       `Forbidden out-of-scope table definition: ${match[1]}`);
   }
