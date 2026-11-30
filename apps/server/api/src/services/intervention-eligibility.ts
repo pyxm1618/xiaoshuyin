@@ -191,7 +191,7 @@ export const productionInterventionOwnerAdapters:
     },
   });
 
-export async function evaluateCurrentInterventionEligibilityInTransaction(
+async function readCurrentInterventionEligibilityInTransaction(
   tx: pg.PoolClient,
   input: {
     actor: { accountId: string; personId: string };
@@ -205,7 +205,7 @@ export async function evaluateCurrentInterventionEligibilityInTransaction(
     unavailableProductionInterventionProfessionalAuthorityProvider,
   packageInclusionProvider: DigitalUseInterventionInclusionProvider =
     productionDigitalUseInterventionInclusionProvider
-): Promise<InterventionEligibilityResult> {
+): Promise<{ result: InterventionEligibilityResult; decisionTimestamp: number }> {
   // Authorization is first and uses the frozen CASE_READ + FAMILY_MANAGEMENT
   // composition. No protected professional/package/family details are read
   // before this succeeds.
@@ -527,6 +527,57 @@ export async function evaluateCurrentInterventionEligibilityInTransaction(
     ],
   });
 
+  return { result, decisionTimestamp };
+}
+
+type EligibilityInputs = Parameters<typeof readCurrentInterventionEligibilityInTransaction>;
+
+/**
+ * Catalog previews preserve the eligibility gates without recording a command decision.
+ * Call under READ COMMITTED so that the post-chain-lock read sees earlier retirements.
+ */
+export async function previewCurrentInterventionEligibilityInTransaction(
+  ...inputs: EligibilityInputs
+): Promise<InterventionEligibilityResult> {
+  return (await readCurrentInterventionEligibilityInTransaction(...inputs)).result;
+}
+
+/**
+ * A release owner may attest an exact set in one decision. Single-release
+ * resolve/revalidate calls cannot implement this contract by iteration.
+ */
+export type CaregiverCatalogReleaseSetVerifier = (
+  scope: Readonly<{ familyId: string; caseId: string; scenePackageVersion: string }>,
+  decisions: readonly InterventionEligibilityResult[],
+) => Promise<boolean>;
+
+type CatalogProfessionalAuthority = InterventionProfessionalAuthorityProvider & {
+  verifyCaregiverReleaseSet?: CaregiverCatalogReleaseSetVerifier;
+};
+
+export async function verifyCaregiverCatalogReleaseSet(
+  scope: Parameters<CaregiverCatalogReleaseSetVerifier>[0],
+  decisions: readonly InterventionEligibilityResult[],
+  professionalOwner: CatalogProfessionalAuthority = unavailableProductionInterventionProfessionalAuthorityProvider,
+): Promise<boolean> {
+  if (decisions.length === 0 || decisions.some((decision) =>
+    !decision.allowed || decision.scenePackageVersion !== scope.scenePackageVersion ||
+    !decision.approvalProofRef || !decision.approvalArtifactIdentity || !decision.approvalProvenance)) return false;
+  if (!professionalOwner.verifyCaregiverReleaseSet) return false;
+  if (!(await professionalOwner.verifyCaregiverReleaseSet(scope, decisions))) return false;
+  const now = Date.now();
+  return decisions.every(({ approvalProvenance }) => {
+    const proof = approvalProvenance!;
+    return Date.parse(proof.effectiveFrom) <= now &&
+      (proof.effectiveTo === null || Date.parse(proof.effectiveTo) > now);
+  });
+}
+
+export async function evaluateCurrentInterventionEligibilityInTransaction(
+  ...inputs: EligibilityInputs
+): Promise<InterventionEligibilityResult> {
+  const [tx, input] = inputs;
+  const { result, decisionTimestamp } = await readCurrentInterventionEligibilityInTransaction(...inputs);
   await insertInterventionDefinitionAudit(tx, {
     familyId: input.familyId,
     actorAccountId: input.actor.accountId,

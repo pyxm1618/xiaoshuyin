@@ -48,6 +48,11 @@ const SLICE8_ADDED_OPERATION_IDS = [
 
 /** Common Core Goal runtime adds one reviewed Case business operation. */
 const GOAL_RUNTIME_ADDED_OPERATION_IDS = ['mutateGoal'] as const;
+const PHASE4_ENTRY_OPERATION_IDS = [
+  'listCaregiverInterventionOptions',
+  'selectCaregiverIntervention',
+  'proposeCaregiverActionPlan',
+] as const;
 
 /** The four reviewed Slice 12 Case business operations. */
 const SLICE12_ADDED_OPERATION_IDS = [
@@ -77,12 +82,15 @@ const PHONE_CONTRACT_ADDED_OPERATION_IDS = [
 /** Real Case path operations that are not Case business operations. */
 const NON_BUSINESS_OPERATION_IDS = ['createParticipationInvite'] as const;
 
-/** Real Case paths on current main + Slice 7. */
+/** Exact reviewed Case paths, including the Phase 4 read. */
 const KNOWN_CASE_PATHS = [
   '/api/v1/cases',
   '/api/v1/cases/{id}',
   '/api/v1/cases/{id}/messages',
   '/api/v1/cases/{id}/goals',
+  '/api/v1/cases/{id}/interventions',
+  '/api/v1/cases/{id}/interventions/{code}/select',
+  '/api/v1/cases/{id}/plans/propose',
   '/api/v1/cases/{id}/participation-invites',
   '/api/v1/cases/{id}/switch-primary',
   '/api/v1/cases/{id}/problem-formulations/current',
@@ -145,7 +153,7 @@ describe('case primary switch scope (T730)', () => {
     await admin.end();
   });
 
-  it('keeps Base=4, Slice7=1, Slice8=4, Slice12=4 and Phone Contract=13 as an exact 27-operation set', () => {
+  it('keeps the exact 30 approved Case business operations', () => {
     // Path layer: every real Case path is present, and nothing unexpected was added.
     const paths = casePathKeys();
     expect(paths.sort()).toEqual([...KNOWN_CASE_PATHS].sort());
@@ -161,6 +169,9 @@ describe('case primary switch scope (T730)', () => {
         'GET /api/v1/cases/{id}',
         'POST /api/v1/cases',
         'POST /api/v1/cases/{id}/goals',
+        'GET /api/v1/cases/{id}/interventions',
+        'POST /api/v1/cases/{id}/interventions/{code}/select',
+        'POST /api/v1/cases/{id}/plans/propose',
         'POST /api/v1/cases/{id}/messages',
         'POST /api/v1/cases/{id}/participation-invites',
         'POST /api/v1/cases/{id}/switch-primary',
@@ -208,7 +219,7 @@ describe('case primary switch scope (T730)', () => {
     }
     expect(BASE_CASE_OPERATION_IDS).toHaveLength(4);
 
-    // Final = 27, exact equality (contains/>= would hide an extra operation).
+    // Final = 30, exact equality (contains/>= would hide an extra operation).
     expect(businessOperationIds).toEqual(
       [
         ...BASE_CASE_OPERATION_IDS,
@@ -217,9 +228,10 @@ describe('case primary switch scope (T730)', () => {
         ...SLICE12_ADDED_OPERATION_IDS,
         ...PHONE_CONTRACT_ADDED_OPERATION_IDS,
         ...GOAL_RUNTIME_ADDED_OPERATION_IDS,
+        ...PHASE4_ENTRY_OPERATION_IDS,
       ].sort()
     );
-    expect(businessOperationIds).toHaveLength(27);
+    expect(businessOperationIds).toHaveLength(30);
 
     // Slice 7 delta = exactly 1.
     const slice7Delta = businessOperationIds.filter(
@@ -228,7 +240,8 @@ describe('case primary switch scope (T730)', () => {
         !(SLICE8_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(SLICE12_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(PHONE_CONTRACT_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
-        !(GOAL_RUNTIME_ADDED_OPERATION_IDS as readonly string[]).includes(id)
+        !(GOAL_RUNTIME_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
+        !(PHASE4_ENTRY_OPERATION_IDS as readonly string[]).includes(id)
     );
     expect(slice7Delta).toEqual(['switchPrimaryCase']);
     expect(slice7Delta).toHaveLength(1);
@@ -239,7 +252,8 @@ describe('case primary switch scope (T730)', () => {
         !(SLICE7_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(SLICE12_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(PHONE_CONTRACT_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
-        !(GOAL_RUNTIME_ADDED_OPERATION_IDS as readonly string[]).includes(id)
+        !(GOAL_RUNTIME_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
+        !(PHASE4_ENTRY_OPERATION_IDS as readonly string[]).includes(id)
     );
     expect(slice8Delta.sort()).toEqual([...SLICE8_ADDED_OPERATION_IDS].sort());
     expect(slice8Delta).toHaveLength(4);
@@ -250,7 +264,8 @@ describe('case primary switch scope (T730)', () => {
         !(SLICE7_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(SLICE8_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(PHONE_CONTRACT_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
-        !(GOAL_RUNTIME_ADDED_OPERATION_IDS as readonly string[]).includes(id)
+        !(GOAL_RUNTIME_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
+        !(PHASE4_ENTRY_OPERATION_IDS as readonly string[]).includes(id)
     );
     expect(slice12Delta.sort()).toEqual([...SLICE12_ADDED_OPERATION_IDS].sort());
     expect(slice12Delta).toHaveLength(4);
@@ -277,7 +292,8 @@ describe('case primary switch scope (T730)', () => {
         !(SLICE8_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(SLICE12_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(PHONE_CONTRACT_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
-        !(GOAL_RUNTIME_ADDED_OPERATION_IDS as readonly string[]).includes(id)
+        !(GOAL_RUNTIME_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
+        !(PHASE4_ENTRY_OPERATION_IDS as readonly string[]).includes(id)
     );
     expect(unexpected).toEqual([]);
   });

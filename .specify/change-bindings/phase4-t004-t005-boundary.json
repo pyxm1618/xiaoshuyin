@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "changeId": "phase4-t004-t005-boundary",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "phase4-caregiver-action-plan",
+      "specPath": "specs/phase4-caregiver-action-plan",
+      "implementationPaths": [
+        "apps/server/api/src/app.ts",
+        "apps/server/api/src/authz.ts",
+        "apps/server/api/src/openapi-spec.ts",
+        "apps/server/api/src/routes/caregiver-action-plan.ts",
+        "apps/server/api/src/services/caregiver-action-plan.ts",
+        "apps/server/api/src/services/intervention-eligibility.ts",
+        "db/migrations/045_phase4_caregiver_action_plan.sql",
+        "db/migrations/047_phase4_caregiver_draft_writer_authority.sql",
+        "db/migrations/048_phase4_caregiver_draft_gateway.sql",
+        "db/migrations/053_phase4_caregiver_plan_execution.sql",
+        "db/migrations/056_phase4_caregiver_plan_boundary.sql",
+        "packages/authorization/src/authorize.ts",
+        "packages/contracts/src/caregiver-action-plan-schemas.ts",
+        "packages/domain/src/caregiver-action-plan.ts",
+        "packages/domain/src/idempotency.ts",
+        "packages/generated/openapi.d.ts",
+        "packages/generated/openapi.json"
+      ]
+    }
+  ]
+}

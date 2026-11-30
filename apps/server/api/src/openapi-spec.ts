@@ -10,6 +10,10 @@
 
 import { z } from 'zod';
 import {
+  CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse,
+  CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, CaregiverPlanProposalRequest,
+} from '../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
+import {
   staffGrantRequest, staffMeResponse, staffMutationResponse,
 } from './staff-authority/schemas.js';
 import {
@@ -1410,6 +1414,81 @@ export function buildOpenApiDocument() {
             'Error'
           ),
           '422': refResponse('Strict Goal request validation failure', 'Error'),
+          '500': refResponse('`INTERNAL_ERROR`', 'InternalError'),
+        },
+      },
+    },
+    '/api/v1/cases/{id}/interventions': {
+      get: {
+        tags: ['case'],
+        operationId: 'listCaregiverInterventionOptions',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ $ref: '#/components/parameters/CaseId' }],
+        responses: {
+          '200': jsonResponse('Current Intervention option availability for planning', toJsonSchema(CaregiverInterventionOptionsResponse)),
+          '401': refResponse('`UNAUTHENTICATED`', 'UnauthenticatedError'),
+          '404': refResponse('Current Family or Case unavailable', 'Error'),
+          '409': refResponse('Current Family is ambiguous', 'Error'),
+          '422': refResponse('Strict request validation failure', 'Error'),
+          '500': refResponse('`INTERNAL_ERROR`', 'InternalError'),
+        },
+      },
+    },
+    '/api/v1/cases/{id}/interventions/{code}/select': {
+      post: {
+        tags: ['case'],
+        operationId: 'selectCaregiverIntervention',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          paramRef('CaseId'), paramRef('IfMatchCaseVersionHeader'), paramRef('IdempotencyKeyHeader'),
+          { name: 'code', in: 'path', required: true, schema: toJsonSchema(z.string().min(1)) },
+        ],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: toJsonSchema(CaregiverInterventionSelectionRequest) } },
+        },
+        responses: {
+          '201': jsonResponse('Exact authorized Intervention selection', toJsonSchema(CaregiverInterventionSelectionResponse)),
+          '401': refResponse('Unauthenticated', 'UnauthenticatedError'),
+          '404': refResponse('Current Family or Case unavailable', 'Error'),
+          '409': refResponse('Case, Goal, release eligibility or idempotency conflict', 'Error'),
+          '422': refResponse('Strict request validation failure', 'Error'),
+          '500': refResponse('Internal error', 'InternalError'),
+        },
+      },
+    },
+    '/api/v1/cases/{id}/plans/propose': {
+      post: {
+        tags: ['case'],
+        operationId: 'proposeCaregiverActionPlan',
+        security: [{ bearerAuth: [] }],
+        parameters: [paramRef('CaseId'), paramRef('IfMatchCaseVersionHeader'), paramRef('IdempotencyKeyHeader')],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: toJsonSchema(CaregiverPlanProposalRequest) } },
+        },
+        responses: {
+          '201': jsonResponse('Exact immutable caregiver Plan draft', toJsonSchema(CaregiverDraftVersionResponse)),
+          '401': refResponse('Unauthenticated', 'UnauthenticatedError'),
+          '404': refResponse('Current Family, Case or selection unavailable', 'Error'),
+          '409': refResponse('State, authority, eligibility, version or idempotency conflict', 'Error'),
+          '422': refResponse('Strict request validation failure', 'Error'),
+          '500': refResponse('Internal error', 'InternalError'),
+        },
+      },
+    },
+    '/api/v1/plans/{id}': {
+      get: {
+        tags: ['case'],
+        operationId: 'getCaregiverActionPlanVersion',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: toJsonSchema(z.string().uuid()) }],
+        responses: {
+          '200': jsonResponse('Exact authorized caregiver Plan draft version', toJsonSchema(CaregiverDraftVersionResponse)),
+          '401': refResponse('`UNAUTHENTICATED`', 'UnauthenticatedError'),
+          '404': refResponse('Current Family, Case or Plan version unavailable', 'Error'),
+          '409': refResponse('Current Family is ambiguous', 'Error'),
+          '422': refResponse('Strict request validation failure', 'Error'),
           '500': refResponse('`INTERNAL_ERROR`', 'InternalError'),
         },
       },
