@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "changeId": "a4003-continuous-usage-accounting",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "a4003-continuous-usage",
+      "specPath": "specs/a4003-continuous-usage",
+      "implementationPaths": [
+        "packages/compliance/src/continuous-usage.ts"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 2,
+  "changeId": "phase4-caregiver-queue-runtime-pin",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "exemptionClass": "BUILD_TOOLING",
+  "paths": ["bun.lock"],
+  "featureBindings": [
+    {
+      "feature": "phase4-caregiver-action-plan",
+      "specPath": "specs/phase4-caregiver-action-plan",
+      "implementationPaths": ["apps/server/api/package.json"]
+    }
+  ]
+}

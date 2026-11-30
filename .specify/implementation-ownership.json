@@ -4,6 +4,45 @@
   "policy": "Unknown production paths fail closed. Registry changes are governance-sensitive and may not ride with product implementation.",
   "rules": [
     {
+      "id": "a4003-continuous-usage-accounting",
+      "match": {
+        "kind": "EXACT",
+        "path": "packages/compliance/src/continuous-usage.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "a4003-continuous-usage"
+        ]
+      }
+    },
+    {
+      "id": "a4003-verified-usage-storage",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/services/a4003-usage-storage.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "a4003-continuous-usage"
+        ]
+      }
+    },
+    {
+      "id": "a4003-verified-usage-migration-046",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/046_a4003_verified_usage_storage.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "a4003-continuous-usage"
+        ]
+      }
+    },
+    {
       "id": "compliance-package",
       "match": {
         "kind": "PREFIX",
@@ -625,6 +664,19 @@
       "match": {
         "kind": "EXACT",
         "path": "db/migrations/051_professional_knowledge_trusted_commit.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "017-professional-knowledge-foundation"
+        ]
+      }
+    },
+    {
+      "id": "professional-knowledge-migration-058",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/058_professional_knowledge_consumption_authority.sql"
       },
       "ownership": {
         "kind": "FEATURE",
@@ -1644,6 +1696,32 @@
       }
     },
     {
+      "id": "phase4-caregiver-queue-api-package",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/package.json"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-followup-queue-adapter",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/db/caregiver-followup-queue.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
       "id": "phase4-caregiver-intervention-route",
       "match": {
         "kind": "EXACT",
@@ -1739,6 +1817,58 @@
       "match": {
         "kind": "EXACT",
         "path": "db/migrations/056_phase4_caregiver_plan_boundary.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-draft-trusted-commit-migration-057",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/057_phase4_caregiver_draft_trusted_commit.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-draft-commit-key-provisioning",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/operations/provision-caregiver-draft-commit-key.mjs"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-followup-queue-migration-052",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/052_phase4_caregiver_followup_queue.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-checkin-migration-054",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/054_phase4_caregiver_checkin.sql"
       },
       "ownership": {
         "kind": "FEATURE",

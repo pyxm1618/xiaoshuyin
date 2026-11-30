@@ -202,6 +202,18 @@ export async function insertRoleplayTurn(tx:Tx,input:{familyId:string;caseId:str
 export async function getRoleplayTurn(tx:Tx,sessionId:string,turnId:string):Promise<RoleplayTurnRow|null>{
  const {rows}=await tx.query<RoleplayTurnRow>(`SELECT ${TURN_COLUMNS} FROM roleplay_turns WHERE id=$1 AND session_id=$2`,[turnId,sessionId]); return rows[0]??null;
 }
+export async function hasOtherRoleplayPracticeRound(
+ tx:Tx,input:{sessionId:string;roundNumber:number}
+):Promise<boolean>{
+ const {rows}=await tx.query<{exists:boolean}>(
+  `SELECT EXISTS(
+     SELECT 1 FROM roleplay_turns
+      WHERE session_id=$1 AND round_number<>$2 AND provenance='SIMULATION'
+        AND model_ref IS NOT NULL AND prompt_version_ref IS NOT NULL
+   )`,[input.sessionId,input.roundNumber]
+ );
+ return rows[0]?.exists===true;
+}
 export async function rateRoleplayTurnCas(tx:Tx,input:{sessionId:string;turnId:string;rating:number}):Promise<RoleplayTurnRow|null>{
  const {rows}=await tx.query<RoleplayTurnRow>(`UPDATE roleplay_turns SET user_rating=$3 WHERE id=$1 AND session_id=$2 RETURNING ${TURN_COLUMNS}`,[input.turnId,input.sessionId,input.rating]);
  return rows[0]??null;

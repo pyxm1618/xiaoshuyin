@@ -96,3 +96,28 @@ family write path and the existing Professional Knowledge ordinary-event and
 denial-receipt contracts. Verify using the Slice 17 bounded remediation,
 release, and evidence audit integration suites, public RLS inventory, and
 migration fresh, upgrade and replay checks.
+
+### T1703 / T1704 / T1706 bounded consumer authority verification
+
+[REQ:V1-C34] [VERIFY:TEST tests/professional-knowledge-consumption.integration.test.ts]
+
+- RED/GREEN on isolated PostgreSQL 18 as ordinary runtime. Use the original
+  family context throughout. Publish a synthetic control via the existing
+  trusted path and verify exact current approval, Staff and qualification in
+  one REPEATABLE READ snapshot. Reject wrong Case/Manager/target/purpose,
+  version/revision, proof/semantic binding and each mismatched Reviewer
+  identifier, and verify no arbitrary Staff listing or write/ADMIN capability.
+- Interleave committed revoke and account disable with a paused attempt.
+  A fresh transaction must reject both. Cover invalid and expired assignments
+  and approval, qualification, and version expiry while an owner call waits.
+  Cover response-to-snapshot drift and the whole-cohort expiry fence.
+  Verify Approval/Qualification INVALID vs transport UNAVAILABLE. Assert
+  unchanged session identity and no reuse of a previous authority result.
+- Verify A / D1, admin review/publication, audit isolation, identity binding,
+  self-review, consumption windows, exact replay and idempotency with the
+  existing targeted suites. Verify fresh/upgrade/replay and checksum ledger,
+  changed policy inventory and DB evidence, canonical verification,
+  typecheck/static guards, exact-head CI, current-main composition CI and
+  Spec Governance. Record the independent exact-head audit and stable links.
+  No T2403 or release claim until the upstream change lands and post-merge
+  verification passes.
