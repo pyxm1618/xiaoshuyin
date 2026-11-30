@@ -3,13 +3,14 @@ info:
   title: Xiaoshuyin Evidence Core Message Contract
   version: 0.1.0-plan
   description: >-
-    Plan-stage contract for Slice 003. The only new public route in this Slice is
-    POST /api/v1/cases/{id}/messages. Message write stores raw dialogue only and
-    creates zero Assertions automatically.
+    Slice 003 stores raw dialogue and explicitly submitted initial problem
+    statements. The W2 receipt GET recovers committed metadata in the current
+    authorized context. Neither operation automatically creates Assertions.
 paths:
   /api/v1/cases/{id}/messages:
     post:
       operationId: createCaseMessage
+      security: [{ bearerAuth: [] }]
       summary: Record one raw dialogue message for an authorized Case
       parameters:
         - name: id
@@ -42,7 +43,46 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '500':
           $ref: '#/components/responses/InternalError'
+  /api/v1/cases/{id}/messages/initial-statement-receipt:
+    get:
+      operationId: getInitialProblemStatementReceipt
+      security: [{ bearerAuth: [] }]
+      summary: Recover a current initial problem statement receipt
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      responses:
+        '200':
+          description: Current matching receipt, or null when not confirmed in this context.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InitialProblemStatementReceiptResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/CaseOrCurrentFamilyNotFound'
+        '409':
+          description: Current Family is ambiguous.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CurrentFamilyAmbiguousError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
   parameters:
     IdempotencyKeyHeader:
       name: Idempotency-Key
@@ -55,16 +95,75 @@ components:
         maxLength: 128
   schemas:
     CreateCaseMessageRequest:
+      anyOf:
+        - type: object
+          additionalProperties: false
+          required: [content]
+          properties:
+            content:
+              type: string
+              minLength: 1
+              maxLength: 8000
+        - type: object
+          additionalProperties: false
+          required: [content, mode, expectedCaseVersion, source, submission]
+          properties:
+            content:
+              type: string
+              minLength: 1
+              maxLength: 8000
+            mode:
+              type: string
+              const: INITIAL_PROBLEM_STATEMENT
+            expectedCaseVersion:
+              type: integer
+              minimum: 1
+              maximum: 2147483647
+            source:
+              type: string
+              enum: [SELF_STATEMENT, RELAYED_BY_SUBMITTER]
+            submission:
+              anyOf:
+                - type: object
+                  additionalProperties: false
+                  required: [kind, startIdempotencyKey]
+                  properties:
+                    kind:
+                      type: string
+                      const: W1_CREATED
+                    startIdempotencyKey:
+                      type: string
+                      minLength: 8
+                      maxLength: 128
+                - type: object
+                  additionalProperties: false
+                  required: [kind]
+                  properties:
+                    kind:
+                      type: string
+                      const: CASE_SCOPED
+    InitialProblemStatementReceiptResponse:
       type: object
       additionalProperties: false
-      required:
-        - content
+      required: [receipt]
       properties:
-        content:
+        receipt:
+          anyOf:
+            - $ref: '#/components/schemas/CaseMessageResponse'
+            - type: 'null'
+    InitialProblemStatementConflictError:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code:
           type: string
-          minLength: 1
-          maxLength: 8000
-          description: Exact raw message. Server validation also rejects whitespace-only values. `idempotencyKey` is not accepted in the body.
+          enum:
+            - INITIAL_STATEMENT_RECHECK_REQUIRED
+            - INITIAL_STATEMENT_ALREADY_RECORDED
+            - INITIAL_STATEMENT_START_NOT_CREATED
+        message:
+          type: string
     CaseMessageResponse:
       type: object
       additionalProperties: false
@@ -191,13 +290,15 @@ components:
       description: >-
         current Family cannot be uniquely resolved under Slice 1 Final semantics
         (CURRENT_FAMILY_AMBIGUOUS), or the same CASE_MESSAGE_CREATE idempotency key
-        was reused with a different canonical request (IDEMPOTENCY_PAYLOAD_MISMATCH).
+        was reused with a different canonical request (IDEMPOTENCY_PAYLOAD_MISMATCH),
+        or the current initial-statement Case state, existing statement or W1 creation evidence conflicts.
       content:
         application/json:
           schema:
             oneOf:
               - $ref: '#/components/schemas/CurrentFamilyAmbiguousError'
               - $ref: '#/components/schemas/IdempotencyPayloadMismatchError'
+              - $ref: '#/components/schemas/InitialProblemStatementConflictError'
 
     IdempotencyPayloadMismatch:
       description: Same CASE_MESSAGE_CREATE idempotency key reused with a different canonical request.

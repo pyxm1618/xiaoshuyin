@@ -1,0 +1,510 @@
+openapi: 3.1.0
+info:
+  title: Caregiver Action Plan and Goal Review contract candidate
+  version: '0.1.0'
+  description: Phase 4 downstream projection pending independent contract review and admission.
+x-contract-status: REVIEW_REQUIRED
+security:
+  - bearerAuth: []
+paths:
+  /api/v1/cases/{id}/interventions/{code}/select:
+    parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/InterventionCode' }]
+    post:
+      operationId: selectCaregiverIntervention
+      parameters: [{ $ref: '#/components/parameters/CaseVersion' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SelectInterventionRequest' }
+      responses:
+        '201':
+          description: A selection bound to the exact currently eligible release, Goal and Formulation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Selection' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/OutOfScope' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/v1/cases/{id}/plans/propose:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      operationId: proposeCaregiverActionPlan
+      parameters: [{ $ref: '#/components/parameters/CaseVersion' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProposePlanRequest' }
+      responses:
+        '201':
+          description: An exact version available for caregiver confirmation after proposal checks
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlanView' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/OutOfScope' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/v1/plans/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      operationId: getCaregiverActionPlanVersion
+      description: Read the exact PlanVersion identified by id, including authorized historical versions.
+      responses:
+        '200':
+          description: Authorized exact version with original Goal and predecessor linkage
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlanView' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/OutOfScope' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/v1/plans/{id}/confirm:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      operationId: confirmCaregiverActionPlan
+      parameters: [{ $ref: '#/components/parameters/CaseVersion' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConfirmPlanRequest' }
+      responses:
+        '200':
+          description: The exact version after caregiver confirmation and atomic activation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlanView' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/OutOfScope' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/v1/cases/{id}/tasks:
+    parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/PlanVersionId' }]
+    get:
+      operationId: listCaregiverPlanTasks
+      responses:
+        '200':
+          description: Authorized tasks for the exact version, including each task's reuse validity
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaskCollection' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/OutOfScope' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/v1/cases/{id}/checkins:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      operationId: recordCaregiverPlanCheckin
+      parameters: [{ $ref: '#/components/parameters/CaseVersion' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CheckinRequest' }
+      responses:
+        '201':
+          description: Actual caregiver feedback linked to the exact version and source
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CheckinReceipt' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/OutOfScope' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/v1/cases/{id}/reviews:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      operationId: listCaregiverPlanReviews
+      parameters: [{ $ref: '#/components/parameters/PlanVersionId' }]
+      responses:
+        '200':
+          description: Authorized CASE_OVERALL Review versions for the exact PlanVersion
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReviewCollection' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/OutOfScope' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    post:
+      operationId: mutateCaregiverPlanReview
+      parameters: [{ $ref: '#/components/parameters/CaseVersion' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf: [{ $ref: '#/components/schemas/OpenReviewRequest' }, { $ref: '#/components/schemas/CompleteReviewRequest' }]
+              discriminator: { propertyName: operation }
+      responses:
+        '200':
+          description: The authorized Review and exact version after the command
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReviewView' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/OutOfScope' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/v1/cases/{id}/followups:
+    parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/PlanVersionId' }]
+    get:
+      operationId: listCaregiverPlanFollowups
+      responses:
+        '200':
+          description: Actual follow-up records for the exact PlanVersion
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FollowupCollection' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/OutOfScope' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '500': { $ref: '#/components/responses/InternalError' }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer }
+  parameters:
+    Id: { in: path, name: id, required: true, schema: { $ref: '#/components/schemas/Id' } }
+    InterventionCode: { in: path, name: code, required: true, schema: { $ref: '#/components/schemas/Text' } }
+    CaseVersion:
+      in: header
+      name: If-Match
+      required: true
+      schema: { type: string, pattern: '^"case-v[1-9][0-9]*"$' }
+    IdempotencyKey:
+      in: header
+      name: Idempotency-Key
+      required: true
+      schema: { type: string, minLength: 8, maxLength: 128 }
+    PlanVersionId:
+      in: query
+      name: planVersionId
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+  schemas:
+    Id: { type: string, format: uuid }
+    Text: { type: string, minLength: 1 }
+    PositiveVersion: { type: integer, minimum: 1 }
+    TimePoint: { type: string, format: date-time }
+    TextList: { type: array, items: { $ref: '#/components/schemas/Text' } }
+    RefList: { type: array, uniqueItems: true, items: { $ref: '#/components/schemas/SourceRef' } }
+    ReuseValidity: { type: string, enum: [CURRENT, NEEDS_REVIEW] }
+    SourceRef:
+      description: Exact owner record identity. Every use must be validated for current purpose and case.
+      type: object
+      additionalProperties: false
+      required: [type, id]
+      properties:
+        type: { type: string, enum: [ASSERTION, OBSERVATION, DIALOGUE_MESSAGE, CHECKIN] }
+        id: { $ref: '#/components/schemas/Id' }
+    VersionRef:
+      type: object
+      additionalProperties: false
+      required: [id, version]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        version: { $ref: '#/components/schemas/PositiveVersion' }
+    ExactRelease:
+      type: object
+      additionalProperties: false
+      required: [definitionId, definitionVersion, contentHash]
+      properties:
+        definitionId: { $ref: '#/components/schemas/Id' }
+        definitionVersion: { $ref: '#/components/schemas/PositiveVersion' }
+        contentHash: { type: string, pattern: '^[a-f0-9]{64}$' }
+    SelectInterventionRequest:
+      type: object
+      additionalProperties: false
+      required: [release, goal]
+      properties:
+        release: { $ref: '#/components/schemas/ExactRelease' }
+        goal: { $ref: '#/components/schemas/VersionRef' }
+    Selection:
+      type: object
+      additionalProperties: false
+      required: [caseId, caseVersion, interventionInstanceId, release, goal, rationale, reviewState]
+      properties:
+        caseId: { $ref: '#/components/schemas/Id' }
+        caseVersion: { $ref: '#/components/schemas/PositiveVersion' }
+        interventionInstanceId: { $ref: '#/components/schemas/Id' }
+        release: { $ref: '#/components/schemas/ExactRelease' }
+        goal: { $ref: '#/components/schemas/VersionRef' }
+        rationale: { $ref: '#/components/schemas/Text' }
+        reviewState: { $ref: '#/components/schemas/ReuseValidity' }
+    ProposePlanRequest:
+      type: object
+      additionalProperties: false
+      required: [interventionInstanceId, goal, caregiverExecution, reviewAt]
+      properties:
+        interventionInstanceId: { $ref: '#/components/schemas/Id' }
+        goal: { $ref: '#/components/schemas/VersionRef' }
+        predecessorPlanVersionId: { $ref: '#/components/schemas/Id' }
+        caregiverExecution: { $ref: '#/components/schemas/CaregiverExecutionInput' }
+        reviewAt:
+          type: string
+          format: date-time
+          pattern: '(?:Z|[+-][0-9]{2}:[0-9]{2})$'
+    CaregiverExecutionInput:
+      description: The caregiver's own expectations and execution context for approved steps.
+      type: object
+      additionalProperties: false
+      required: [triggerOrCadence, burden, barrierPlan]
+      properties:
+        triggerOrCadence: { $ref: '#/components/schemas/Text' }
+        burden: { $ref: '#/components/schemas/Text' }
+        barrierPlan: { $ref: '#/components/schemas/Text' }
+    ConfirmPlanRequest:
+      type: object
+      additionalProperties: false
+      required: [version, contentHash, decision]
+      properties:
+        version: { $ref: '#/components/schemas/PositiveVersion' }
+        contentHash: { type: string, pattern: '^[a-f0-9]{64}$' }
+        decision: { const: CONFIRM }
+    GoalView:
+      description: The exact Goal version used by this Plan, limited to authorized review fields.
+      type: object
+      additionalProperties: false
+      required: [goal, formulation, baselineRefs, targetDescription, observationMethod, observationWindow, protectiveConditions, reviewPoint, reviewState]
+      properties:
+        goal: { $ref: '#/components/schemas/VersionRef' }
+        formulation: { $ref: '#/components/schemas/VersionRef' }
+        baselineRefs: { $ref: '#/components/schemas/RefList' }
+        targetDescription: { $ref: '#/components/schemas/Text' }
+        observationMethod: { $ref: '#/components/schemas/Text' }
+        observationWindow: { $ref: '#/components/schemas/Text' }
+        protectiveConditions: { $ref: '#/components/schemas/TextList' }
+        reviewPoint: { $ref: '#/components/schemas/Text' }
+        reviewState: { $ref: '#/components/schemas/ReuseValidity' }
+    PlanView:
+      type: object
+      additionalProperties: false
+      required: [id, version, contentHash, predecessorPlanVersionId, caseId, caseVersion, planFormat, status, reviewState, ownerPersonId, intervention, goal, tasks, followup, reviewConditions, adjustConditions, pauseConditions, safetyConditions, confirmation]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        version: { $ref: '#/components/schemas/PositiveVersion' }
+        contentHash: { type: string, pattern: '^[a-f0-9]{64}$' }
+        predecessorPlanVersionId: { anyOf: [{ $ref: '#/components/schemas/Id' }, { type: 'null' }] }
+        caseId: { $ref: '#/components/schemas/Id' }
+        caseVersion: { $ref: '#/components/schemas/PositiveVersion' }
+        planFormat: { const: ACTION_PLAN }
+        status: { type: string, enum: [DRAFT, PENDING_CONFIRMATION, ACTIVE, SUPERSEDED, PAUSED] }
+        reviewState: { $ref: '#/components/schemas/ReuseValidity' }
+        ownerPersonId: { $ref: '#/components/schemas/Id' }
+        intervention: { $ref: '#/components/schemas/Selection' }
+        goal: { $ref: '#/components/schemas/GoalView' }
+        tasks: { type: array, items: { $ref: '#/components/schemas/PlanTaskSnapshot' } }
+        followup: { anyOf: [{ $ref: '#/components/schemas/FollowupView' }, { type: 'null' }] }
+        reviewConditions: { $ref: '#/components/schemas/TextList' }
+        adjustConditions: { $ref: '#/components/schemas/TextList' }
+        pauseConditions: { $ref: '#/components/schemas/TextList' }
+        safetyConditions: { $ref: '#/components/schemas/TextList' }
+        confirmation: { anyOf: [{ $ref: '#/components/schemas/Confirmation' }, { type: 'null' }] }
+    Confirmation:
+      type: object
+      additionalProperties: false
+      required: [actorPersonId, confirmedAt]
+      properties:
+        actorPersonId: { $ref: '#/components/schemas/Id' }
+        confirmedAt: { $ref: '#/components/schemas/TimePoint' }
+    PlanTaskSnapshot:
+      description: The exact task instructions stored with a PlanVersion. Execution Task identity and state are available through the tasks operation after materialization.
+      type: object
+      additionalProperties: false
+      required: [ownerPersonId, action, triggerOrCadence, observationMethod, supportOrBarrierPlan, requiredCollaboratorPersonIds]
+      properties:
+        ownerPersonId: { $ref: '#/components/schemas/Id' }
+        action: { $ref: '#/components/schemas/Text' }
+        triggerOrCadence: { $ref: '#/components/schemas/Text' }
+        observationMethod: { $ref: '#/components/schemas/Text' }
+        supportOrBarrierPlan: { $ref: '#/components/schemas/Text' }
+        requiredCollaboratorPersonIds:
+          type: array
+          maxItems: 0
+          items: { $ref: '#/components/schemas/Id' }
+    TaskView:
+      type: object
+      additionalProperties: false
+      required: [id, ownerPersonId, action, triggerOrCadence, observationMethod, supportOrBarrierPlan, state, reviewState]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        ownerPersonId: { $ref: '#/components/schemas/Id' }
+        action: { $ref: '#/components/schemas/Text' }
+        triggerOrCadence: { $ref: '#/components/schemas/Text' }
+        observationMethod: { $ref: '#/components/schemas/Text' }
+        supportOrBarrierPlan: { $ref: '#/components/schemas/Text' }
+        state: { type: string, enum: [PENDING, IN_PROGRESS, PARTIAL, COMPLETED, NOT_EXECUTED, PAUSED, CANCELLED] }
+        reviewState: { $ref: '#/components/schemas/ReuseValidity' }
+        dueAt: { $ref: '#/components/schemas/TimePoint' }
+    TaskCollection:
+      type: object
+      additionalProperties: false
+      required: [planVersionId, items]
+      properties:
+        planVersionId: { $ref: '#/components/schemas/Id' }
+        items: { type: array, items: { $ref: '#/components/schemas/TaskView' } }
+    ReportedExecution:
+      type: string
+      enum: [UNKNOWN, IN_PROGRESS, PARTIAL, COMPLETED, NOT_EXECUTED]
+    CheckinRequest:
+      type: object
+      additionalProperties: false
+      required: [clientSubmissionId, planVersionId, executionState, barriers, observedChanges, newConcerns, sourceRefs]
+      properties:
+        clientSubmissionId: { $ref: '#/components/schemas/Id' }
+        planVersionId: { $ref: '#/components/schemas/Id' }
+        taskId: { $ref: '#/components/schemas/Id' }
+        executionState: { $ref: '#/components/schemas/ReportedExecution' }
+        barriers: { $ref: '#/components/schemas/TextList' }
+        observedChanges: { $ref: '#/components/schemas/TextList' }
+        newConcerns: { $ref: '#/components/schemas/TextList' }
+        sourceRefs: { $ref: '#/components/schemas/RefList' }
+    CheckinReceipt:
+      type: object
+      additionalProperties: false
+      required: [caseId, caseVersion, planVersionId, id, submittedByPersonId, submittedAt]
+      properties:
+        caseId: { $ref: '#/components/schemas/Id' }
+        caseVersion: { $ref: '#/components/schemas/PositiveVersion' }
+        planVersionId: { $ref: '#/components/schemas/Id' }
+        id: { $ref: '#/components/schemas/Id' }
+        submittedByPersonId: { $ref: '#/components/schemas/Id' }
+        submittedAt: { $ref: '#/components/schemas/TimePoint' }
+    OpenReviewRequest:
+      type: object
+      additionalProperties: false
+      required: [operation, planVersionId]
+      properties:
+        operation: { const: OPEN }
+        planVersionId: { $ref: '#/components/schemas/Id' }
+    CompleteReviewRequest:
+      type: object
+      additionalProperties: false
+      required: [operation, planVersionId, review, requestedNextAction, rationale, sourceRefs]
+      properties:
+        operation: { const: COMPLETE }
+        planVersionId: { $ref: '#/components/schemas/Id' }
+        review: { $ref: '#/components/schemas/VersionRef' }
+        requestedNextAction: { type: string, enum: [CONTINUE, ADJUST_PLAN, REASSESS] }
+        rationale: { $ref: '#/components/schemas/Text' }
+        sourceRefs: { $ref: '#/components/schemas/RefList' }
+    ReviewNextAction:
+      type: string
+      enum: [CONTINUE, ADJUST_PLAN, REASSESS, WAIT, PAUSE, MAINTENANCE, OUT_OF_SCOPE, REFERRAL, SAFETY_HOLD]
+    ReviewCompletionBasis:
+      description: Persisted rationale and sources of this exact Review version after authorized completion.
+      type: object
+      additionalProperties: false
+      required: [rationale, sourceRefs]
+      properties:
+        rationale: { $ref: '#/components/schemas/Text' }
+        sourceRefs: { $ref: '#/components/schemas/RefList' }
+    ReviewView:
+      type: object
+      additionalProperties: false
+      required: [id, version, caseId, caseVersion, planVersionId, review_scope, goal, checkinRefs, executionState, benefits, adverseObservations, protectiveConditionObservations, uncertainty, nextAction, completionBasis, reviewerSource]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        version: { $ref: '#/components/schemas/PositiveVersion' }
+        caseId: { $ref: '#/components/schemas/Id' }
+        caseVersion: { $ref: '#/components/schemas/PositiveVersion' }
+        planVersionId: { $ref: '#/components/schemas/Id' }
+        review_scope: { const: CASE_OVERALL }
+        goal: { $ref: '#/components/schemas/GoalView' }
+        checkinRefs: { $ref: '#/components/schemas/RefList' }
+        executionState: { $ref: '#/components/schemas/ReportedExecution' }
+        benefits: { $ref: '#/components/schemas/RefList' }
+        adverseObservations: { $ref: '#/components/schemas/RefList' }
+        protectiveConditionObservations: { $ref: '#/components/schemas/RefList' }
+        uncertainty: { $ref: '#/components/schemas/TextList' }
+        nextAction: { anyOf: [{ $ref: '#/components/schemas/ReviewNextAction' }, { type: 'null' }] }
+        completionBasis:
+          description: Null before completion or when current read authority cannot disclose the completion basis.
+          anyOf: [{ $ref: '#/components/schemas/ReviewCompletionBasis' }, { type: 'null' }]
+        reviewerSource: { $ref: '#/components/schemas/Id' }
+    ReviewCollection:
+      type: object
+      additionalProperties: false
+      required: [planVersionId, items]
+      properties:
+        planVersionId: { $ref: '#/components/schemas/Id' }
+        items: { type: array, items: { $ref: '#/components/schemas/ReviewView' } }
+    FollowupView:
+      type: object
+      additionalProperties: false
+      required: [id, planVersionId, revision, reviewAt, trackingMode]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        planVersionId: { $ref: '#/components/schemas/Id' }
+        revision: { $ref: '#/components/schemas/PositiveVersion' }
+        reviewAt: { $ref: '#/components/schemas/TimePoint' }
+        trackingMode: { const: USER_INITIATED_RETURN }
+    FollowupCollection:
+      type: object
+      additionalProperties: false
+      required: [planVersionId, items]
+      properties:
+        planVersionId: { $ref: '#/components/schemas/Id' }
+        items: { type: array, items: { $ref: '#/components/schemas/FollowupView' } }
+    Error:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        details: { type: object, additionalProperties: true }
+    UnauthenticatedError:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code: { const: UNAUTHENTICATED }
+        message: { type: string }
+    InternalError:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code: { const: INTERNAL_ERROR }
+        message: { type: string }
+  responses:
+    Unauthenticated:
+      description: Current authenticated identity is required.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/UnauthenticatedError' }
+    OutOfScope:
+      description: Resource absent or outside the currently authorized scope.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Conflict:
+      description: Version, phase, Safety, exact current eligibility or another required authority prevents the operation.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Invalid:
+      description: Structurally invalid request.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    InternalError:
+      description: Infrastructure failure before a successful response.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/InternalError' }

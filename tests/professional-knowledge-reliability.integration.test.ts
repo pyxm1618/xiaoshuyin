@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, describe, expect, it } from 'vitest';
 import { createAdminPool } from './setup/db.js';
@@ -405,10 +406,26 @@ describe('Professional Knowledge adversarial reliability matrix', () => {
       const reviewAttempt = appendProfessionalKnowledgeReviewEvidence(reviewer, {
         version: snapshot!,
         reviewerIdentity: 'reviewer:test',
-        reviewerAccountId: independentReviewer.accountId,
-        reviewerPersonId: independentReviewer.personId,
-        staffAssignmentRef: independentReviewer.staffAssignmentId,
         qualificationRef: 'qualification:test',
+        authorization: {
+          accountId: independentReviewer.accountId,
+          personId: independentReviewer.personId,
+          assignmentId: independentReviewer.staffAssignmentId,
+          idempotencyKeyHash: 'a'.repeat(64),
+          requestHash: 'b'.repeat(64),
+          authorityClockOffsetMs: 0,
+          qualificationValidFrom: '2025-01-01T00:00:00Z',
+          qualificationValidTo: null,
+          sign(payload) {
+            const keyId = process.env['PROFESSIONAL_KNOWLEDGE_COMMIT_KEY_ID']!;
+            return {
+              keyId,
+              mac: createHmac('sha256', Buffer.from(
+                process.env['PROFESSIONAL_KNOWLEDGE_COMMIT_KEY']!, 'hex'
+              )).update(`${keyId}:${payload}`).digest(),
+            };
+          },
+        },
         reviewOutcome: 'REVIEWED',
         reviewedAt: new Date('2026-11-17T00:00:00Z'),
         nextReviewState: 'CURRENT',
