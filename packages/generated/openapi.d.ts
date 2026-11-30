@@ -10039,8 +10039,7 @@ export interface operations {
                         availability: "UNAVAILABLE";
                         /** @enum {string} */
                         reasonCode: "CASE_NOT_CURRENT" | "SAFETY_HOLD_BLOCKED" | "FORMULATION_NOT_CURRENT" | "GOAL_NOT_CURRENT" | "SCENE_PACKAGE_UNAVAILABLE" | "NO_RELEASED_INTERVENTION" | "ELIGIBILITY_UNVERIFIED";
-                        options: [
-                        ];
+                        options: unknown[];
                     } | {
                         /** Format: uuid */
                         caseId: string;
@@ -10054,8 +10053,7 @@ export interface operations {
                         availability: "NONE_ELIGIBLE";
                         /** @constant */
                         reasonCode: "ELIGIBILITY_BLOCKED";
-                        options: [
-                        ];
+                        options: unknown[];
                     };
                 };
             };
