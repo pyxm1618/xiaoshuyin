@@ -209,3 +209,49 @@ describe('authorize() — Case actions (T029)', () => {
     expect(authorize(hostile)).toEqual({ decision: 'DENY', reason: 'AUTHORIZATION_ERROR' });
   });
 });
+describe.each(['CASE_SELECT_INTERVENTION', 'CASE_PROPOSE_PLAN'] as const)(
+  'caregiver draft command %s',
+  (action) => {
+    const request = {
+      action,
+      case: { caseId: 'case-1' },
+      resource: { type: 'CASE', familyId: 'fam-1', caseId: 'case-1' },
+      facts: { ...MANAGER_FACTS, actorAgeBand: 'ADULT' },
+    } satisfies Partial<AuthInput>;
+
+    it('allows the verified adult Family manager to attempt the exact Case command', () => {
+      expect(authorize(input(request))).toEqual(ALLOW_MANAGER);
+    });
+
+    it.each([null, 'UNKNOWN', 'MINOR_14_17', 'UNDER_14'] as const)(
+      'denies with an unverified or nonadult age band (%s)',
+      (actorAgeBand) => {
+        expect(authorize(input({
+          ...request,
+          facts: { ...request.facts, actorAgeBand, guardianPersonId: ACTOR.personId },
+        }))).toEqual({ decision: 'DENY', reason: 'AGE_BAND_UNKNOWN' });
+      },
+    );
+
+    it('denies an adult Family member who lacks management authority', () => {
+      expect(authorize(input({
+        ...request,
+        facts: { ...request.facts, familyCreatedByPersonId: OTHER },
+      }))).toEqual({ decision: 'DENY', reason: 'NOT_FAMILY_MANAGER' });
+    });
+
+    it('denies facts from a different or unspecified Family', () => {
+      for (const familyId of ['fam-other', null]) {
+        expect(authorize(input({ ...request, facts: { ...request.facts, familyId } })))
+          .toEqual({ decision: 'DENY', reason: 'NOT_FAMILY_MEMBER' });
+      }
+    });
+
+    it('denies a different Case or purpose', () => {
+      expect(authorize(input({ ...request, case: { caseId: 'case-other' } })))
+        .toEqual({ decision: 'DENY', reason: 'NOT_FAMILY_MEMBER' });
+      expect(authorize(input({ ...request, purpose: 'GUARDIAN_CONSENT' })))
+        .toEqual({ decision: 'DENY', reason: 'UNSUPPORTED_PURPOSE' });
+    });
+  },
+);
