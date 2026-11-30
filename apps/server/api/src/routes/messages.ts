@@ -58,6 +58,8 @@ import {
   withRlsTransaction,
 } from '../db/tx.js';
 import { requireCurrentFamily } from '../family-context.js';
+import { hasAuthenticatedSessionAuthority } from '../auth/account-authority.js';
+import { parseTokenPayload, type TokenPayload } from '../auth/session-token.js';
 import {
   lockIdempotentCommandInTransaction,
   readIdempotencyKey,
@@ -152,17 +154,47 @@ function acceptsInitialStatement(kase: { is_primary: boolean; status: string; ph
   return kase.is_primary && kase.status === 'OPEN' && kase.phase === 'INTAKE';
 }
 
-async function requireCurrentStatementAccount(tx: pg.PoolClient, ctx: CaseContext, lock: boolean) {
-  // Account status is visible only to the caller in the SELF_IDENTITY context.
+function authenticatedStatementSession(authorization: string | undefined, accountId: string): TokenPayload {
+  // onRequest authenticate already verified the signature of this exact header.
+  // Reading its claims here lets the transaction recheck that same session.
+  const parts = authorization?.startsWith('Bearer ') ? authorization.slice(7).split('.') : [];
+  const encoded = parts[0];
+  if (parts.length !== 2 || !encoded) throw toHttpError('UNAUTHENTICATED');
+
+  let raw: unknown;
+  try {
+    raw = JSON.parse(Buffer.from(encoded, 'base64url').toString());
+  } catch (error) {
+    if (error instanceof SyntaxError) throw toHttpError('UNAUTHENTICATED');
+    throw error;
+  }
+  const claims = parseTokenPayload(raw);
+  if (!claims || claims.accountId !== accountId) throw toHttpError('UNAUTHENTICATED');
+  return claims;
+}
+
+async function requireCurrentStatementAccount(
+  tx: pg.PoolClient,
+  ctx: CaseContext,
+  session: TokenPayload,
+  lock: boolean
+) {
+  // Account authority is visible only to the caller in the SELF_IDENTITY context.
   // The write rechecks it after Case locking and holds it stable until commit.
   await tx.query("SELECT app.set_identity_context($1, 'SELF_IDENTITY')", [ctx.accountId]);
   await assertIdentityContextMatches(tx, { ...ctx, purpose: 'SELF_IDENTITY' });
   const account = await getAccountById(tx, ctx.accountId, lock ? 'FOR SHARE' : undefined);
-  if (account?.status !== 'ACTIVE') throw toHttpError('UNAUTHENTICATED');
+  if (
+    !account ||
+    !hasAuthenticatedSessionAuthority({ status: account.status, sessionEpoch: account.session_epoch }, session.epoch) ||
+    Date.now() / 1000 > session.exp
+  ) {
+    throw toHttpError('UNAUTHENTICATED');
+  }
   await setFamilyContext(tx, ctx.familyId, ctx.personId, PURPOSE);
 }
 
-async function requireW1CreationReceipt(tx: pg.PoolClient, ctx: CaseContext, key: string) {
+async function hasW1CreationReceipt(tx: pg.PoolClient, ctx: CaseContext, key: string): Promise<boolean> {
   // W1 takes its receipt row before Family. Never acquire that row under a
   // Family lock, which would reverse the order during a concurrent retry.
   const reserved = await getReservedIdempotency(tx, {
@@ -173,15 +205,11 @@ async function requireW1CreationReceipt(tx: pg.PoolClient, ctx: CaseContext, key
   });
   const expectedHash = hashPayload({ familyId: ctx.familyId, body: { mode: 'START_PRIMARY' } });
   const created = CaseResponse.safeParse(reserved?.response_body);
-  if (
-    reserved?.response_status !== 201 ||
-    reserved.request_hash !== expectedHash ||
-    !created.success ||
-    !created.data.primary ||
-    created.data.id !== ctx.caseId
-  ) {
-    throw statementConflict('INITIAL_STATEMENT_START_NOT_CREATED');
-  }
+  return reserved?.response_status === 201 &&
+    reserved.request_hash === expectedHash &&
+    created.success &&
+    created.data.primary &&
+    created.data.id === ctx.caseId;
 }
 
 async function readCurrentStatementReceipt(
@@ -204,6 +232,7 @@ async function readCurrentStatementReceipt(
 async function recordInitialProblemStatement(
   pool: pg.Pool,
   ctx: CaseContext,
+  session: TokenPayload,
   idempotencyKey: string,
   request: InitialProblemStatementRequestType
 ) {
@@ -223,15 +252,14 @@ async function recordInitialProblemStatement(
   return withRlsTransaction(pool, { ...ctx, purpose: PURPOSE }, async (tx) => {
     await lockIdempotentCommandInTransaction(tx, config);
     await requireAuthorizedCase(tx, ctx);
-    if (request.submission.kind === 'W1_CREATED') {
-      await requireW1CreationReceipt(tx, ctx, request.submission.startIdempotencyKey);
-    }
+    const validSubmission = request.submission.kind === 'CASE_SCOPED' ||
+      await hasW1CreationReceipt(tx, ctx, request.submission.startIdempotencyKey);
 
     if (!(await lockFamilyForPrimaryDecision(tx, ctx.familyId))) throw caseNotFound();
     const primaries = await getCurrentPrimaryForUpdate(tx, ctx.familyId);
     if (primaries.length > 1) throw new Error('Multiple current primary Cases');
     const [primary] = primaries;
-    await requireCurrentStatementAccount(tx, ctx, true);
+    await requireCurrentStatementAccount(tx, ctx, session, true);
     if (await requireCurrentFamily(tx, ctx.personId) !== ctx.familyId) throw caseNotFound();
     await requireAuthorizedCase(tx, ctx);
     if (
@@ -244,6 +272,7 @@ async function recordInitialProblemStatement(
     }
 
     const outcome = await runLockedIdempotentCommandInTransaction(tx, config, async (commandTx) => {
+      if (!validSubmission) throw statementConflict('INITIAL_STATEMENT_START_NOT_CREATED');
       if (await hasInitialProblemStatement(commandTx, ctx.familyId, ctx.caseId)) {
         throw statementConflict('INITIAL_STATEMENT_ALREADY_RECORDED');
       }
@@ -265,6 +294,7 @@ async function recordInitialProblemStatement(
       };
     });
     if (outcome.action !== 'REPLAY') return outcome;
+    if (!validSubmission) throw statementConflict('INITIAL_STATEMENT_START_NOT_CREATED');
     const receipt = await readCurrentStatementReceipt(tx, ctx, primary.version, outcome.status, outcome.body);
     if (!receipt) throw new Error('Committed initial statement does not match its Case metadata');
     return { ...outcome, body: receipt };
@@ -326,7 +356,8 @@ export function registerMessageRoutes(app: FastifyInstance, pool: pg.Pool) {
       const ctx: CaseContext = { accountId, personId, familyId, caseId };
       try {
         if ('mode' in parsed.data) {
-          const outcome = await recordInitialProblemStatement(pool, ctx, idempotencyKey, parsed.data);
+          const session = authenticatedStatementSession(req.headers.authorization, accountId);
+          const outcome = await recordInitialProblemStatement(pool, ctx, session, idempotencyKey, parsed.data);
           return sendCommandOutcome(reply, outcome);
         }
         const requestHash = buildCaseMessageRequestHash({ familyId, caseId, content });
@@ -433,11 +464,12 @@ export function registerMessageRoutes(app: FastifyInstance, pool: pg.Pool) {
         (tx) => requireCurrentFamily(tx, personId)
       );
       const ctx = { accountId, personId, familyId, caseId };
+      const session = authenticatedStatementSession(req.headers.authorization, accountId);
       const receipt = await withRlsTransaction(
         pool,
         { ...ctx, purpose: PURPOSE, isolationLevel: 'REPEATABLE READ' },
         async (tx) => {
-          await requireCurrentStatementAccount(tx, ctx, false);
+          await requireCurrentStatementAccount(tx, ctx, session, false);
           if (await requireCurrentFamily(tx, personId) !== familyId) throw caseNotFound();
           const kase = await requireAuthorizedCase(tx, ctx);
           if (!acceptsInitialStatement(kase)) return null;

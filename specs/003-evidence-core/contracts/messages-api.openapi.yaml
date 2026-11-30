@@ -10,6 +10,7 @@ paths:
   /api/v1/cases/{id}/messages:
     post:
       operationId: createCaseMessage
+      security: [{ bearerAuth: [] }]
       summary: Record one raw dialogue message for an authorized Case
       parameters:
         - name: id
@@ -45,6 +46,7 @@ paths:
   /api/v1/cases/{id}/messages/initial-statement-receipt:
     get:
       operationId: getInitialProblemStatementReceipt
+      security: [{ bearerAuth: [] }]
       summary: Recover a current initial problem statement receipt
       parameters:
         - name: id
@@ -77,6 +79,10 @@ paths:
           $ref: '#/components/responses/InternalError'
 
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
   parameters:
     IdempotencyKeyHeader:
       name: Idempotency-Key

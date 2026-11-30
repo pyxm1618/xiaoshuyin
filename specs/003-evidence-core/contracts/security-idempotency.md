@@ -229,5 +229,5 @@ BLOCKED — SLICE 3 IMPLEMENTATION DEPENDENCY
 
 - 复用 `CASE_READ + FAMILY_MANAGEMENT + specific Case`、真实 Session 账户/Person 和当前 Family RLS。任何无权 Case 均采用现有统一 404。W2 限当前 `OPEN/INTAKE` 主案及提交预期版本。
 - `W1_CREATED` 的建案凭据在取得 Family/Case 锁前由既有 W1 命令记录验证。校验当前账户、Family 和普通开始请求 hash，要求有效 201 回执及同案 ID。W1 200、其他来源或失配走无标识的 409。可见目标 Case 的授权必须先于返回该业务错误。
-- POST 复用 `CASE_MESSAGE_CREATE` 键命名空间，保留普通消息请求 hash。W2 hash 涵盖当前身份上下文、Family、Case、用途、提交来源、版本和原文。W2 在请求事务中按既有 Message 幂等锁与 Family/Case 事务锁保护判断，等待后重新核实权限、主案和版本。成功重放不得绕过这些检查。写入原文、来源、业务审计和最小成功回执为同一事务。
-- GET 通过原 `Idempotency-Key` 取最小回执，使用授权、Case 与来源一致的只读快照。只准当前账户与当前主案版本匹配的 W2 回执。无匹配回执返回 `{receipt:null}`，不能指导无条件换键。存储记录异常按失败处理。响应和日志均不回显原文及幂等键。
+- POST 复用 `CASE_MESSAGE_CREATE` 键命名空间，保留普通消息请求 hash。W2 hash 涵盖当前身份上下文、Family、Case、用途、提交来源、版本和原文。W2 在请求事务中按既有 Message 幂等锁与 Family/Case 事务锁保护判断，等待后通过已认证 Bearer 会话的 epoch 和有效期、账户状态及 CASE_READ 重新核实当前权限，再确认主案和版本。会话轮换后只有新会话可继续同一个有效幂等意图。成功重放不得绕过这些检查。写入原文、来源、业务审计和最小成功回执为同一事务。
+- GET 通过原 `Idempotency-Key` 取最小回执，使用会话 epoch、账户状态、授权、Case 与来源一致的只读快照。只准当前账户与当前主案版本匹配的 W2 回执。无匹配回执返回 `{receipt:null}`，不能指导无条件换键。存储记录异常按失败处理。响应和日志均不回显原文及幂等键。

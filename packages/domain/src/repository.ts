@@ -135,7 +135,7 @@ export async function insertPerson(
 // ── Account (narrow access, R5) ─────────────────────────────
 
 export async function getAccountById(tx: Tx, accountId: string, lock?: 'FOR SHARE') {
-  const select = 'SELECT id, created_at, last_login_at, status FROM accounts WHERE id = $1';
+  const select = 'SELECT id, created_at, last_login_at, status, session_epoch FROM accounts WHERE id = $1';
   const { rows } = await tx.query(lock === 'FOR SHARE' ? `${select} FOR SHARE` : select, [accountId]);
   return rows[0] ?? null;
 }

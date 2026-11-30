@@ -93,6 +93,11 @@ describe('W2 initial problem statement and recovery on PostgreSQL', () => {
     expect(Object.keys(recovered.json().receipt).sort()).toEqual(['caseId', 'id', 'recordedAt']);
     const mismatch = await submit(actor.sessionToken, kase.id, key, { ...payload, content: 'Other' });
     expect(mismatch.json()).toMatchObject({ code: 'IDEMPOTENCY_PAYLOAD_MISMATCH' });
+    const changedStart = await submit(actor.sessionToken, kase.id, key, initial(kase.version, {
+      kind: 'W1_CREATED', startIdempotencyKey: randomUUID(),
+    }));
+    expect(changedStart.statusCode).toBe(409);
+    expect(changedStart.json()).toMatchObject({ code: 'IDEMPOTENCY_PAYLOAD_MISMATCH' });
     const { rows } = await admin.query(
       'SELECT actor_account_id, source_person_id, content, initial_statement_source, initial_statement_case_version FROM dialogue_messages WHERE id = $1',
       [results[0].json().id]
@@ -249,6 +254,40 @@ describe('W2 initial problem statement and recovery on PostgreSQL', () => {
     expect(pending.json().code).toBe('UNAUTHENTICATED');
     expect((await receipt(actor.sessionToken, kase.id, key)).statusCode).toBe(401);
     expect(await counts(familyId, actor.accountId)).toEqual({ messages: 0, audits: 0, outcomes: 0 });
+  });
+
+  it('rejects a pending statement after logout rotates the session during the Family wait', async () => {
+    const { actor, familyId, kase, code } = await manager();
+    const key = randomUUID();
+    const payload = initial(kase.version);
+    const pending = await duringFamilyLock(
+      familyId,
+      () => submit(actor.sessionToken, kase.id, key, payload),
+      async () => {
+        const logout = await device.inject({
+          method: 'POST', url: '/api/v1/auth/logout', headers: headers(actor.sessionToken),
+        });
+        expect(logout.statusCode).toBe(204);
+      }
+    );
+    expect(pending.statusCode).toBe(401);
+    expect(pending.json().code).toBe('UNAUTHENTICATED');
+    expect(await counts(familyId, actor.accountId)).toEqual({ messages: 0, audits: 0, outcomes: 0 });
+
+    const reauth = await device.inject({ method: 'POST', url: '/api/v1/auth/wechat', payload: { code } });
+    expect(reauth.statusCode).toBe(200);
+    const { sessionToken } = reauth.json<{ sessionToken: string }>();
+    const committed = await submit(sessionToken, kase.id, key, payload);
+    expect(committed.statusCode).toBe(201);
+
+    const renewed = await device.inject({ method: 'POST', url: '/api/v1/auth/wechat', payload: { code } });
+    expect(renewed.statusCode).toBe(200);
+    const freshToken = renewed.json<{ sessionToken: string }>().sessionToken;
+    const replayed = await submit(freshToken, kase.id, key, payload);
+    expect(replayed.statusCode).toBe(201);
+    expect(replayed.json()).toEqual(committed.json());
+    expect((await receipt(freshToken, kase.id, key)).json()).toEqual({ receipt: committed.json() });
+    expect(await counts(familyId, actor.accountId)).toEqual({ messages: 1, audits: 1, outcomes: 1 });
   });
 
   it('enforces the provenance pair, legal values and case uniqueness in PostgreSQL', async () => {
