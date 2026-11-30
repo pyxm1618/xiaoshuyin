@@ -711,7 +711,8 @@ function isFiniteDenseVector(value: unknown, dimension: number): value is readon
   return (
     Array.isArray(value) &&
     value.length === dimension &&
-    value.every((entry) => isFiniteNumber(entry))
+    value.every((entry) => isFiniteNumber(entry) && Number.isFinite(Math.fround(entry))) &&
+    value.some((entry) => Math.fround(entry) !== 0)
   );
 }
 
@@ -851,7 +852,8 @@ export function evaluateModeANumericEvidence(
         mismatch.push(`items ${id} provider_request_id does not match provider call`);
       }
       if (!isFiniteDenseVector(item.dense, MODE_A_DENSE_DIMENSION)) {
-        incomplete.push(`items ${id} dense must be ${MODE_A_DENSE_DIMENSION} finite numbers`);
+        (item.dense === undefined ? incomplete : mismatch)
+          .push(`items ${id} dense must be a nonzero vector of ${MODE_A_DENSE_DIMENSION} finite float32 values`);
       } else {
         itemDenseById.set(id, item.dense);
       }
@@ -897,10 +899,13 @@ export function evaluateModeANumericEvidence(
       if (!roleById.has(id) || row.role !== roleById.get(id)) {
         mismatch.push(`db_readback ${id} does not match a manifest sample role`);
       }
-      if (row.sparse_dimension !== SPARSE_D) mismatch.push(`db_readback ${id} sparse_dimension must be D`);
+      if (row.sparse_dimension !== SPARSE_D) {
+        (row.sparse_dimension === undefined ? incomplete : mismatch).push(`db_readback ${id} sparse_dimension must be D`);
+      }
       const expectedDense = itemDenseById.get(id);
       if (!isFiniteDenseVector(row.dense, MODE_A_DENSE_DIMENSION)) {
-        incomplete.push(`db_readback ${id} dense must be ${MODE_A_DENSE_DIMENSION} finite numbers`);
+        (row.dense === undefined ? incomplete : mismatch)
+          .push(`db_readback ${id} dense must be a nonzero vector of ${MODE_A_DENSE_DIMENSION} finite float32 values`);
       } else if (expectedDense && row.dense.some((value, i) => Math.fround(value) !== Math.fround(expectedDense[i]))) {
         mismatch.push(`db_readback ${id} does not equal item dense at float32 precision`);
       }
@@ -1004,7 +1009,6 @@ export function evaluateModeANumericEvidence(
   if (mismatch.length > 0) return { state: 'MISMATCH', errors: mismatch };
   if (incomplete.length > 0) return { state: 'INCOMPLETE', errors: incomplete };
   return { state: 'COMPLETE', canonicalSha256 };
-
 }
 
 export type MappingOutcome = 'PASS' | 'FAIL' | 'NOT_EVALUATED';

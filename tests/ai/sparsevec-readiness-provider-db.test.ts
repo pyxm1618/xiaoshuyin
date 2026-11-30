@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { Client } from 'pg';
@@ -100,7 +100,8 @@ if (!shouldRun) {
       let transactionOpen = false;
       let plannerBefore: string | undefined;
       let phase = 'DB_IDENTITY';
-      let providerBlocked = false;
+      let emittedReadiness: ReturnType<typeof deriveSpikeEvidenceStates>['candidate_a_readiness_state'] | undefined;
+      let cleanupFailure: string | undefined;
       let providerFailure: EmbeddingFailure | undefined;
       const completedProviderCalls: Record<string, unknown>[] = [];
       const lineageItems: Record<string, unknown>[] = [];
@@ -121,6 +122,25 @@ if (!shouldRun) {
         text_sha256: d.text_sha256,
         excerpt_code_points: Array.from(d.excerpt).length,
       }));
+
+      async function closeClient(): Promise<void> {
+        if (!connected) return;
+        try {
+          await client.end();
+        } catch {
+          cleanupStatus = 'FAILED';
+          cleanupFailure = 'SESSION_CLOSE_FAILED';
+        } finally {
+          connected = false;
+        }
+      }
+
+      function writeEvidence(evidence: Record<string, unknown>): void {
+        expect(gitOutput(['rev-parse', 'HEAD'])).toBe(subjectHeadS);
+        const pendingPath = `${outputPath}.${runId}.pending`;
+        writeFileSync(pendingPath, JSON.stringify(evidence, null, 2) + '\n', { encoding: 'utf8', flag: 'wx' });
+        renameSync(pendingPath, outputPath);
+      }
 
       const writeNonpositiveEvidence = (reason: string, blocked: boolean) => {
         const flags: EvidenceFlags = {
@@ -225,7 +245,7 @@ if (!shouldRun) {
           },
           negative_probes: [],
           cleanup_status: cleanupStatus,
-          limitations: [`${phase}:${reason}`],
+          limitations: [`${phase}:${reason}`, ...(cleanupFailure ? [`CLEANUP:${cleanupFailure}`] : [])],
           flags,
           ...states,
           readiness_scope: 'CANDIDATE_A_SPARSEVEC_SPIKE_STAGE_A_ONLY',
@@ -237,8 +257,8 @@ if (!shouldRun) {
 
         const check = validateSanitizedEvidence(evidence, manifestParsed);
         expect(check).toEqual({ ok: true });
-        writeFileSync(outputPath, JSON.stringify(evidence, null, 2) + '\n', 'utf8');
-        expect(gitOutput(['rev-parse', 'HEAD'])).toBe(subjectHeadS);
+        writeEvidence(evidence);
+        emittedReadiness = states.candidate_a_readiness_state;
       };
 
       function verifyDeterministicSuite(path: string): void {
@@ -325,12 +345,20 @@ if (!shouldRun) {
         }
 
         if (blockedReason || !docConfig || !queryConfig) {
-          providerBlocked = true;
           const relationCount = await client.query("SELECT count(*)::int AS cnt FROM pg_class WHERE relname LIKE 's21_%'");
           plannerRestoredObservation = (await client.query('SHOW enable_seqscan')).rows[0].enable_seqscan === plannerBefore;
-          if (relationCount.rows[0].cnt !== 0 || !plannerRestoredObservation) cleanupStatus = 'FAILED';
-          writeNonpositiveEvidence(blockedReason ?? 'BLOCKED:MISSING_PREREQUISITE', true);
-          expect(cleanupStatus).toBe('CLEAN');
+          if (relationCount.rows[0].cnt !== 0 || !plannerRestoredObservation) {
+            cleanupStatus = 'FAILED';
+            cleanupFailure = 'RELATIONS_OR_PLANNER_CHECK_FAILED';
+          }
+          await closeClient();
+          try {
+            writeNonpositiveEvidence(blockedReason ?? 'BLOCKED:MISSING_PREREQUISITE', true);
+          } catch (error) {
+            phase = 'EVIDENCE_OUTPUT';
+            throw error;
+          }
+          if (cleanupStatus === 'FAILED') throw new Error(`Current run ${runId} cleanup failed`);
           return;
         }
 
@@ -604,6 +632,8 @@ if (!shouldRun) {
           const plannerRestored = (await client.query('SHOW enable_seqscan')).rows[0].enable_seqscan === plannerBefore;
           plannerRestoredObservation = plannerRestored;
           cleanupStatus = cleanupCnt.rows[0].cnt === 0 && plannerRestored ? 'CLEAN' : 'FAILED';
+          if (cleanupStatus === 'FAILED') cleanupFailure = 'RELATIONS_OR_PLANNER_CHECK_FAILED';
+          await closeClient();
 
           const chinesePassed = fusionResults.filter((f) => f.strict_first).length;
 
@@ -794,7 +824,7 @@ if (!shouldRun) {
             fusion_reference: { formula_id: 'S21-MINMAX-0.5-0.5-V1', recompute_max_abs_diff: maxFusionDiff },
             negative_probes: [],
             cleanup_status: cleanupStatus,
-            limitations: [],
+            limitations: cleanupFailure ? [`CLEANUP:${cleanupFailure}`] : [],
             flags,
             ...states,
             readiness_scope: 'CANDIDATE_A_SPARSEVEC_SPIKE_STAGE_A_ONLY',
@@ -807,9 +837,8 @@ if (!shouldRun) {
           const check = validateSanitizedEvidence(evidence, manifestParsed);
           expect(check).toEqual({ ok: true });
           phase = 'EVIDENCE_OUTPUT';
-            writeFileSync(outputPath, JSON.stringify(evidence, null, 2) + '\n', 'utf8');
-          expect(gitOutput(['rev-parse', 'HEAD'])).toBe(subjectHeadS);
-          expect(states.candidate_a_readiness_state).not.toBe('FAIL');
+          writeEvidence(evidence);
+          emittedReadiness = states.candidate_a_readiness_state;
         } finally {
           if (transactionOpen) {
             try {
@@ -817,11 +846,13 @@ if (!shouldRun) {
               transactionOpen = false;
             } catch {
               cleanupStatus = 'FAILED';
+              cleanupFailure = 'ROLLBACK_FAILED';
             }
           }
         }
       } catch (error) {
-        if (phase === 'EVIDENCE_OUTPUT' || providerBlocked) {
+        if (emittedReadiness !== undefined) throw error;
+        if (phase === 'EVIDENCE_OUTPUT') {
           throw new Error(`Current run ${runId} evidence could not be confirmed at ${phase}`, { cause: error });
         }
         if (connected && cleanupStatus === 'CLEAN') {
@@ -830,13 +861,19 @@ if (!shouldRun) {
             const plannerRestored = plannerBefore === undefined ||
               (await client.query('SHOW enable_seqscan')).rows[0].enable_seqscan === plannerBefore;
             plannerRestoredObservation = plannerRestored;
-            if (relationCount.rows[0].cnt !== 0 || !plannerRestored) cleanupStatus = 'FAILED';
+            if (relationCount.rows[0].cnt !== 0 || !plannerRestored) {
+              cleanupStatus = 'FAILED';
+              cleanupFailure = 'RELATIONS_OR_PLANNER_CHECK_FAILED';
+            }
           } catch {
             cleanupStatus = 'FAILED';
+            cleanupFailure = 'CLEANUP_CHECK_FAILED';
           }
         }
+        const dbUnavailable = phase === 'DB_IDENTITY' && !connected;
+        await closeClient();
         try {
-          const upstreamUnavailable = (phase === 'DB_IDENTITY' && !connected) || (providerFailure !== undefined && (
+          const upstreamUnavailable = dbUnavailable || (providerFailure !== undefined && (
             providerFailure.errorClass === 'BLOCKED' || providerFailure.errorClass === 'RETRYABLE' ||
             ['AUTH_TERMINAL', 'DEADLINE_EXCEEDED', 'RETRY_EXHAUSTED'].includes(providerFailure.errorCode)
           ));
@@ -849,8 +886,9 @@ if (!shouldRun) {
         }
         throw error;
       } finally {
-        await client.end();
+        await closeClient();
       }
-    });
+      expect(emittedReadiness, `Current run ${runId} completed with a recorded deterministic failure`).not.toBe('FAIL');
+    }, 300_000);
   });
 }
