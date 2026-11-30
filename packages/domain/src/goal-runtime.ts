@@ -307,6 +307,25 @@ export async function lockGoalVersion(
   return rows[0] ?? null;
 }
 
+export async function assertGoalResponsibilityEvidence(
+  tx: PoolClient,
+  caseId: string,
+  responsibilities: readonly GoalParticipantResponsibility[]
+): Promise<void> {
+  if (responsibilities.length === 0) return;
+
+  const { rows } = await tx.query<{ supported: boolean }>(
+    'SELECT app.goal_responsibilities_supported($1,$2::jsonb) AS supported',
+    [caseId, JSON.stringify(responsibilities)]
+  );
+  if (rows[0]?.supported !== true) {
+    throw goalError(
+      'VALIDATION_ERROR',
+      'Participant responsibility requires the actor’s own current and action-specific evidence'
+    );
+  }
+}
+
 export async function insertGoalVersion(
   tx: PoolClient,
   input: {
