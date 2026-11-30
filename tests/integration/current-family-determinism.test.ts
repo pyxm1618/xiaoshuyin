@@ -264,6 +264,8 @@ describe('Current Family Determinism (G11)', () => {
       headers: auth(token),
     });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ items: [] });
+    expect(res.json()).toEqual({ items: [], consentAdministrationRecovery: {
+      scope: 'GUARDIAN_CONSENT_ADMINISTRATION', completeness: 'NOT_A_FAMILY_ROSTER', subjects: [],
+    } });
   });
 });
