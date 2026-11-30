@@ -734,6 +734,30 @@ export function evaluateModeANumericEvidence(
     return { state: 'INCOMPLETE', errors: ['repository_numeric_evidence missing or not an object'] };
   }
   const p = payload;
+  const mismatch: string[] = [];
+  const canonicalSha256 = sha256Canonical(payload);
+  if (storedSha256 === undefined || storedSha256 === null) {
+    incomplete.push('repository_numeric_evidence_sha256 missing');
+  } else if (storedSha256 !== canonicalSha256) {
+    mismatch.push('repository_numeric_evidence_sha256 does not match canonical payload bytes');
+  }
+  if (typeof p.run_id === 'string' && p.run_id && p.run_id !== context.runId) {
+    mismatch.push('repository_numeric_evidence.run_id must equal evidence run_id');
+  }
+  if (typeof p.implementation_subject_head === 'string' && p.implementation_subject_head &&
+      p.implementation_subject_head !== context.subjectHead) {
+    mismatch.push('repository_numeric_evidence.implementation_subject_head must equal S');
+  }
+
+  const expectedIdsByRole = {
+    document: context.manifest.documents.map((doc) => doc.doc_id),
+    query: context.manifest.queries.map((query) => query.query_id),
+  };
+  const roleById = new Map([
+    ...expectedIdsByRole.document.map((id) => [id, 'document'] as const),
+    ...expectedIdsByRole.query.map((id) => [id, 'query'] as const),
+  ]);
+  const providerRequestByRole = new Map<string, string>();
 
   if (p.schema_version !== 1) incomplete.push('schema_version must be 1');
   if (typeof p.run_id !== 'string' || p.run_id.length === 0) incomplete.push('run_id missing');
@@ -759,9 +783,10 @@ export function evaluateModeANumericEvidence(
   }
 
   const calls = p.provider_calls;
-  if (!Array.isArray(calls) || calls.length !== 2) {
+  if (!Array.isArray(calls) || calls.length < 2) {
     incomplete.push('provider_calls must contain exactly 2 entries');
-  } else {
+  }
+  if (Array.isArray(calls)) {
     const roles = new Set<string>();
     for (const call of calls) {
       if (!isPlainObject(call)) {
@@ -773,24 +798,26 @@ export function evaluateModeANumericEvidence(
         incomplete.push('provider_calls role invalid');
         continue;
       }
-      if (roles.has(role)) incomplete.push(`provider_calls duplicate role ${role}`);
+      if (roles.has(role)) mismatch.push(`provider_calls duplicate role ${role}`);
       roles.add(role);
-      if (call.text_type !== role) incomplete.push(`provider_calls ${role} text_type must equal role`);
+      if (call.text_type !== role) mismatch.push(`provider_calls ${role} text_type must equal role`);
       if (typeof call.request_id !== 'string' || call.request_id.length === 0) {
         incomplete.push(`provider_calls ${role} request_id missing`);
       }
       if (typeof call.provider_request_id !== 'string' || call.provider_request_id.length === 0) {
         incomplete.push(`provider_calls ${role} provider_request_id missing`);
+      } else {
+        providerRequestByRole.set(role, call.provider_request_id);
       }
       if (!Array.isArray(call.sample_ids) || call.sample_ids.length === 0) {
         incomplete.push(`provider_calls ${role} sample_ids missing`);
+      } else if (canonicalSerialize(call.sample_ids) !== canonicalSerialize(expectedIdsByRole[role])) {
+        mismatch.push(`provider_calls ${role} sample_ids do not match the manifest order`);
       }
     }
     if (!roles.has('document') || !roles.has('query')) incomplete.push('provider_calls must cover both roles');
   }
 
-  const expectedDocIds = context.manifest.documents.map((d) => d.doc_id);
-  const expectedQueryIds = context.manifest.queries.map((q) => q.query_id);
   const expectedPairs = new Set<string>();
   for (const q of context.manifest.queries) {
     for (const d of context.manifest.documents) expectedPairs.add(`${q.query_id}|${d.doc_id}`);
@@ -799,9 +826,10 @@ export function evaluateModeANumericEvidence(
   const items = p.items;
   const itemSparseByRole = new Map<string, MappedSparseCoordinate[]>();
   const itemDenseById = new Map<string, readonly number[]>();
-  if (!Array.isArray(items) || items.length !== expectedDocIds.length + expectedQueryIds.length) {
+  if (!Array.isArray(items) || items.length < roleById.size) {
     incomplete.push('items must contain 6 documents + 3 queries');
-  } else {
+  }
+  if (Array.isArray(items)) {
     const seen = new Set<string>();
     for (const item of items) {
       if (!isPlainObject(item)) {
@@ -814,12 +842,13 @@ export function evaluateModeANumericEvidence(
         incomplete.push('items entry missing sample_id or role');
         continue;
       }
-      if (seen.has(id)) incomplete.push(`items duplicate sample_id ${id}`);
+      if (seen.has(id)) mismatch.push(`items duplicate sample_id ${id}`);
       seen.add(id);
-      const expectedIds = role === 'document' ? expectedDocIds : expectedQueryIds;
-      if (!expectedIds.includes(id)) incomplete.push(`items unexpected ${role} sample_id ${id}`);
+      if (roleById.get(id) !== role) mismatch.push(`items unexpected ${role} sample_id ${id}`);
       if (typeof item.provider_request_id !== 'string' || item.provider_request_id.length === 0) {
         incomplete.push(`items ${id} provider_request_id missing`);
+      } else if (providerRequestByRole.has(role) && item.provider_request_id !== providerRequestByRole.get(role)) {
+        mismatch.push(`items ${id} provider_request_id does not match provider call`);
       }
       if (!isFiniteDenseVector(item.dense, MODE_A_DENSE_DIMENSION)) {
         incomplete.push(`items ${id} dense must be ${MODE_A_DENSE_DIMENSION} finite numbers`);
@@ -833,7 +862,7 @@ export function evaluateModeANumericEvidence(
       }
       const mapped = mapActualPortSparseToPgSparsevec(
         sparse.map((entry) =>
-          isPlainObject(entry) ? { index: Number(entry.index), value: Number(entry.value) } : { index: Number.NaN, value: Number.NaN },
+          isPlainObject(entry) && isFiniteNumber(entry.index) && isFiniteNumber(entry.value) ? { index: entry.index, value: entry.value } : { index: Number.NaN, value: Number.NaN },
         ),
       );
       if (!mapped.ok) {
@@ -842,15 +871,16 @@ export function evaluateModeANumericEvidence(
         itemSparseByRole.set(id, [...mapped.entries]);
       }
     }
-    for (const id of [...expectedDocIds, ...expectedQueryIds]) {
+    for (const id of roleById.keys()) {
       if (!seen.has(id)) incomplete.push(`items missing sample_id ${id}`);
     }
   }
 
   const readbacks = p.db_readback;
-  if (!Array.isArray(readbacks) || readbacks.length !== expectedDocIds.length + expectedQueryIds.length) {
+  if (!Array.isArray(readbacks) || readbacks.length < roleById.size) {
     incomplete.push('db_readback must contain 9 entries');
-  } else {
+  }
+  if (Array.isArray(readbacks)) {
     const seen = new Set<string>();
     for (const row of readbacks) {
       if (!isPlainObject(row)) {
@@ -862,11 +892,17 @@ export function evaluateModeANumericEvidence(
         incomplete.push('db_readback entry missing sample_id');
         continue;
       }
-      if (seen.has(id)) incomplete.push(`db_readback duplicate sample_id ${id}`);
+      if (seen.has(id)) mismatch.push(`db_readback duplicate sample_id ${id}`);
       seen.add(id);
-      if (row.sparse_dimension !== SPARSE_D) incomplete.push(`db_readback ${id} sparse_dimension must be D`);
+      if (!roleById.has(id) || row.role !== roleById.get(id)) {
+        mismatch.push(`db_readback ${id} does not match a manifest sample role`);
+      }
+      if (row.sparse_dimension !== SPARSE_D) mismatch.push(`db_readback ${id} sparse_dimension must be D`);
+      const expectedDense = itemDenseById.get(id);
       if (!isFiniteDenseVector(row.dense, MODE_A_DENSE_DIMENSION)) {
         incomplete.push(`db_readback ${id} dense must be ${MODE_A_DENSE_DIMENSION} finite numbers`);
+      } else if (expectedDense && row.dense.some((value, i) => Math.fround(value) !== Math.fround(expectedDense[i]))) {
+        mismatch.push(`db_readback ${id} does not equal item dense at float32 precision`);
       }
       const sparse = row.sparse;
       if (!Array.isArray(sparse) || sparse.length === 0) {
@@ -881,9 +917,8 @@ export function evaluateModeANumericEvidence(
           valid = false;
           break;
         }
-        const coord = Number(entry.coord);
-        const value = Number(entry.value);
-        if (!Number.isSafeInteger(coord) || coord < 1 || coord > SPARSE_D || coord <= prevCoord || !Number.isFinite(value)) {
+        const { coord, value } = entry;
+        if (!isFiniteNumber(coord) || !isFiniteNumber(value) || Math.fround(value) !== value || !Number.isSafeInteger(coord) || coord < 1 || coord > SPARSE_D || coord <= prevCoord || !Number.isFinite(value)) {
           valid = false;
           break;
         }
@@ -891,12 +926,12 @@ export function evaluateModeANumericEvidence(
         coords.push({ coord, value: Math.fround(value) });
       }
       if (!valid) {
-        incomplete.push(`db_readback ${id} sparse coordinates invalid`);
+        mismatch.push(`db_readback ${id} sparse coordinates invalid`);
         continue;
       }
       const expectedSparse = itemSparseByRole.get(id);
       if (expectedSparse && canonicalSerialize(coords) !== canonicalSerialize(expectedSparse)) {
-        incomplete.push(`db_readback ${id} does not equal mapped item sparse`);
+        mismatch.push(`db_readback ${id} does not equal mapped item sparse`);
       }
     }
   }
@@ -927,20 +962,8 @@ export function evaluateModeANumericEvidence(
     }
   }
 
+  if (mismatch.length > 0) return { state: 'MISMATCH', errors: mismatch };
   if (incomplete.length > 0) return { state: 'INCOMPLETE', errors: incomplete };
-
-  const mismatch: string[] = [];
-  if (p.run_id !== context.runId) mismatch.push('repository_numeric_evidence.run_id must equal evidence run_id');
-  if (p.implementation_subject_head !== context.subjectHead) {
-    mismatch.push('repository_numeric_evidence.implementation_subject_head must equal S');
-  }
-
-  const canonicalSha256 = sha256Canonical(payload);
-  if (typeof storedSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(storedSha256)) {
-    mismatch.push('repository_numeric_evidence_sha256 must be 64 lowercase hex chars');
-  } else if (storedSha256 !== canonicalSha256) {
-    mismatch.push('repository_numeric_evidence_sha256 does not match canonical payload bytes');
-  }
 
   const rows = results as readonly ModeAQueryDocumentResult[];
   const pairById = new Map<string, ModeAQueryDocumentResult>();
@@ -1050,13 +1073,22 @@ export interface DerivedSpikeStates {
     | 'CANDIDATE_A_SPARSEVEC_PREREQUISITE_NOT_EVALUATED';
 }
 
+const CORE_EVIDENCE_FLAGS = [
+  'MAPPING_CONTRACT_VERIFIED',
+  'SPARSE_PAYLOAD_VERIFIED',
+  'PGVECTOR_SPARSEVEC_VERIFIED',
+  'FUSION_PROTOTYPE_VERIFIED',
+] as const;
+const EVIDENCE_FLAG_VALUES = new Set<unknown>(['VERIFIED', 'FAIL', 'BLOCKED', 'UNKNOWN', 'NOT_EVALUATED']);
+
 export function deriveSpikeEvidenceStates(params: {
   readonly flags: EvidenceFlags;
   readonly cleanup_status: 'CLEAN' | 'FAILED';
   readonly gateAndLineageValid: boolean;
 }): DerivedSpikeStates {
-  const vals = Object.values(params.flags);
-  if (vals.includes('FAIL') || params.cleanup_status === 'FAILED' || !params.gateAndLineageValid) {
+  const vals = CORE_EVIDENCE_FLAGS.map((key) => params.flags[key]);
+  if (vals.some((flag) => !EVIDENCE_FLAG_VALUES.has(flag) || flag === 'FAIL') ||
+      params.cleanup_status !== 'CLEAN' || !params.gateAndLineageValid) {
     return {
       SPARSEVEC_SPIKE_PASS_STAGE_A: false,
       candidate_a_readiness_state: 'FAIL',
@@ -1185,6 +1217,11 @@ const REQUIRED_EVIDENCE_KEYS = [
 
 const FORBIDDEN_SELF_REF_KEYS = new Set(['repo_head', 'final_pr_head', 'containing_commit']);
 const FORBIDDEN_PRIVACY_KEYS = new Set([
+  'token_metadata',
+  'tokens',
+  'token_ids',
+  'raw_http',
+  'raw_provider_envelope',
   'apiKey',
   'api_key',
   'authorization',
@@ -1206,6 +1243,103 @@ function collectAllKeys(obj: unknown, out: Set<string>): void {
   for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
     out.add(k);
     collectAllKeys(v, out);
+  }
+}
+
+function pgFloat32Text(value: number): string {
+  for (let precision = 1; precision <= 9; precision++) {
+    const rounded = Number(value.toPrecision(precision));
+    if (Math.fround(rounded) !== value) continue;
+    const scientific = rounded.toExponential();
+    const exponent = Number(scientific.split('e')[1]);
+    return exponent < -4 || exponent >= 6
+      ? scientific.replace(/e([+-])([0-9])$/, 'e$10$2')
+      : String(rounded);
+  }
+  throw new Error('Expected finite float32 DB readback');
+}
+
+export function modeALineage(item: ModeAItem, row: ModeADbReadback) {
+  const mapped = mapActualPortSparseToPgSparsevec(item.sparse);
+  if (!mapped.ok) throw new Error(mapped.code);
+  const readbackText = `{${row.sparse.map(({ coord, value }) => `${coord}:${pgFloat32Text(value)}`).join(',')}}/${row.sparse_dimension}`;
+  return {
+    sample_id: item.sample_id,
+    provider_request_id: item.provider_request_id,
+    normalized_sparse_sha256: sha256Utf8(JSON.stringify(item.sparse.map(({ index, value }) => ({ index, value })))),
+    mapped_sparsevec_text_sha256: sha256Utf8(mapped.canonicalText),
+    db_readback_sha256: sha256Utf8(readbackText),
+    dense_sha256: sha256Utf8(`[${item.dense.map(Math.fround).join(',')}]`),
+    nnz: mapped.nnz,
+    observed_min_index: mapped.observedMinIndex,
+    observed_max_index: mapped.observedMaxIndex,
+  };
+}
+
+function validateModeAOuterEvidence(
+  evidence: Record<string, unknown>,
+  payload: RepositoryNumericEvidence,
+  manifest: ChineseSampleManifest,
+  errors: string[],
+): void {
+  const rowsById = new Map(payload.db_readback.map((row) => [row.sample_id, row]));
+  const lineage = Array.isArray(evidence.items) ? evidence.items : [];
+  if (lineage.length !== payload.items.length) errors.push('Outer Mode A lineage count mismatch');
+  for (const item of payload.items) {
+    const matching = lineage.filter((row) => isPlainObject(row) && row.sample_id === item.sample_id);
+    const expected = modeALineage(item, rowsById.get(item.sample_id)!);
+    if (matching.length !== 1 || !Object.entries(expected).every(([key, value]) => matching[0][key] === value)) {
+      errors.push(`Outer Mode A lineage mismatch for ${item.sample_id}`);
+    }
+  }
+
+  const calls = Array.isArray(evidence.provider_calls) ? evidence.provider_calls : [];
+  if (calls.length !== payload.provider_calls.length) errors.push('Outer Mode A provider call count mismatch');
+  for (const call of payload.provider_calls) {
+    const matching = calls.filter((row) => isPlainObject(row) && row.role === call.role);
+    if (matching.length !== 1 || (['text_type', 'request_id', 'provider_request_id'] as const)
+      .some((key) => matching[0][key] !== call[key])) {
+      errors.push(`Outer Mode A provider call mismatch for ${call.role}`);
+    }
+  }
+
+  const queries = Array.isArray(evidence.queries) ? evidence.queries : [];
+  if (queries.length !== manifest.queries.length) errors.push('Outer Mode A query count mismatch');
+  let chinesePassed = 0;
+  for (const query of manifest.queries) {
+    const pairs = payload.query_document_results.filter((pair) => pair.query_id === query.query_id);
+    const fusion = computeFixedFusion(query.query_id, query.expected_doc_id,
+      pairs.map((pair) => ({ ...pair, sample_id: pair.doc_id })));
+    if (fusion.strict_first) chinesePassed++;
+    const matching = queries.filter((row) => isPlainObject(row) && row.query_id === query.query_id);
+    const row = matching[0];
+    if (matching.length !== 1 || row.expected_doc_id !== query.expected_doc_id ||
+        canonicalSerialize(row.ranked_doc_ids) !== canonicalSerialize(fusion.ranked_doc_ids) ||
+        row.strict_first !== fusion.strict_first) {
+      errors.push(`Outer Mode A fusion outcome mismatch for ${query.query_id}`);
+      continue;
+    }
+    for (const key of ['raw_dense', 'raw_sparse', 'norm_dense', 'norm_sparse', 'fused'] as const) {
+      const expected = Object.fromEntries(pairs.map((pair) => [pair.doc_id, pair[key]]));
+      if (canonicalSerialize(row[key]) !== canonicalSerialize(expected)) {
+        errors.push(`Outer Mode A ${key} mismatch for ${query.query_id}`);
+      }
+    }
+  }
+  if (evidence.chinese_queries_passed !== chinesePassed) errors.push('Mode A Chinese strict-first count mismatch');
+  const flags = evidence.flags as EvidenceFlags | undefined;
+  const lowerTechnicalFlagsVerified = flags?.MAPPING_CONTRACT_VERIFIED === 'VERIFIED' &&
+    flags.SPARSE_PAYLOAD_VERIFIED === 'VERIFIED' && flags.PGVECTOR_SPARSEVEC_VERIFIED === 'VERIFIED';
+  if (flags?.FUSION_PROTOTYPE_VERIFIED !== deriveFusionPrototypeVerified({
+    fusionMechanicsOk: true, lowerTechnicalFlagsVerified, chineseQueriesPassed: chinesePassed,
+  })) errors.push('Mode A fusion flag does not match calculated outcomes');
+}
+
+function collectEvidenceStrings(value: unknown, strings: Set<string>): void {
+  if (typeof value === 'string') {
+    strings.add(value);
+  } else if (value && typeof value === 'object') {
+    for (const child of Object.values(value)) collectEvidenceStrings(child, strings);
   }
 }
 
@@ -1274,16 +1408,29 @@ export function validateSanitizedEvidence(
     }
   }
 
-  // Privacy scan against manifest excerpts (20 code-point windows)
-  const serialized = JSON.stringify(ev);
+  const evidenceStrings = new Set(allKeys);
+  collectEvidenceStrings(ev, evidenceStrings);
+  const sourceWindows = new Map<string, string>();
   for (const doc of manifest.documents) {
-    const cps = Array.from(doc.excerpt);
-    for (let i = 0; i <= cps.length - 20; i += 10) {
-      const sub = cps.slice(i, i + 20).join('');
-      if (serialized.includes(sub)) {
-        errors.push(`Evidence leaks 20-code-point excerpt substring from ${doc.doc_id}`);
+    const codePoints = Array.from(doc.excerpt);
+    for (let i = 0; i <= codePoints.length - 20; i++) {
+      sourceWindows.set(codePoints.slice(i, i + 20).join(''), doc.doc_id);
+    }
+  }
+  const secretPattern = /sk-[A-Za-z0-9]{16,}|DASHSCOPE_API_KEY\s*[:=]\s*\S|Authorization:\s*Bearer\s+\S/i;
+  for (const value of evidenceStrings) {
+    if (secretPattern.test(value)) errors.push('Evidence contains a credential pattern');
+    if (/\b[a-z][a-z0-9+.-]*:\/\/[^\s/@]+@/i.test(value)) errors.push('Evidence contains a credential-bearing URL');
+    const codePoints = Array.from(value);
+    for (let i = 0; i <= codePoints.length - 20; i++) {
+      const sourceId = sourceWindows.get(codePoints.slice(i, i + 20).join(''));
+      if (sourceId) {
+        errors.push(`Evidence leaks 20-code-point excerpt substring from ${sourceId}`);
         break;
       }
+    }
+    for (const query of manifest.queries) {
+      if (value.includes(query.query_text)) errors.push(`Evidence leaks raw query ${query.query_id}`);
     }
   }
 
@@ -1317,6 +1464,8 @@ export function validateSanitizedEvidence(
       errors.push(`Mode A evidence incomplete: ${evaluation.errors.join('; ')}`);
     } else if (evaluation.state === 'MISMATCH') {
       errors.push(`Mode A evidence integrity mismatch: ${evaluation.errors.join('; ')}`);
+    } else {
+      validateModeAOuterEvidence(ev, ev.repository_numeric_evidence as RepositoryNumericEvidence, manifest, errors);
     }
   } else if (evidenceMode === EVIDENCE_MODE_EXTERNAL_IMMUTABLE_REFERENCE) {
     const ref = ev.normalized_payload_evidence_ref;
@@ -1370,6 +1519,11 @@ export function validateSanitizedEvidence(
     }
   }
 
+  if (!isPlainObject(ev.flags) || CORE_EVIDENCE_FLAGS.some((key) => !EVIDENCE_FLAG_VALUES.has(ev.flags && (ev.flags as Record<string, unknown>)[key]))) {
+    errors.push('All four core evidence flags must have a frozen state');
+  }
+  if (ev.cleanup_status !== 'CLEAN' && ev.cleanup_status !== 'FAILED') errors.push('Invalid cleanup_status');
+
   // Verify derived state machine consistency
   if (flags && (ev.cleanup_status === 'CLEAN' || ev.cleanup_status === 'FAILED')) {
     const derived = deriveSpikeEvidenceStates({
@@ -1377,10 +1531,8 @@ export function validateSanitizedEvidence(
       cleanup_status: ev.cleanup_status,
       gateAndLineageValid: true,
     });
-    if (flags.SPARSE_PAYLOAD_VERIFIED === 'VERIFIED' && errors.length === 0) {
-      if (ev.SPARSEVEC_SPIKE_PASS_STAGE_A !== derived.SPARSEVEC_SPIKE_PASS_STAGE_A) {
-        errors.push('SPARSEVEC_SPIKE_PASS_STAGE_A does not match state machine');
-      }
+    if (ev.SPARSEVEC_SPIKE_PASS_STAGE_A !== derived.SPARSEVEC_SPIKE_PASS_STAGE_A) {
+      errors.push('SPARSEVEC_SPIKE_PASS_STAGE_A does not match state machine');
     }
     if (
       ev.candidate_a_readiness_state !== derived.candidate_a_readiness_state ||

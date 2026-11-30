@@ -9,6 +9,7 @@ import {
   canonicalizeSyntheticSparseForArchitectureTest,
   deriveMappingContractVerified,
   mapActualPortSparseToPgSparsevec,
+  modeALineage,
   resolveDbProbeMode,
   sha256Utf8,
   validateChineseManifest,
@@ -296,6 +297,7 @@ import {
   deriveSpikeEvidenceStates,
   evaluateModeANumericEvidence,
   mapActualPortSparseToPgSparsevec,
+  modeALineage,
   referenceDenseCosine,
   referenceSparseInnerProduct,
   resolveProviderPreflight,
@@ -584,13 +586,16 @@ function makeModeAPayload(
     dense: makeDenseVector(i + 1),
     sparse: makeSparseVector(i + 1),
   }));
-  const queries = manifestRaw.queries.map((query, i) => ({
+  const queries = manifestRaw.queries.map((query) => {
+    const target = docs.find((doc) => doc.sample_id === query.expected_doc_id)!;
+    return {
     sample_id: query.query_id,
     role: 'query' as const,
     provider_request_id: 'req-query-1',
-    dense: makeDenseVector(20 + i),
-    sparse: makeSparseVector(11 + i),
-  }));
+      dense: target.dense,
+      sparse: target.sparse,
+    };
+  });
   const items = [...docs, ...queries];
   const dbReadback = items.map((item) => {
     const mapped = mapActualPortSparseToPgSparsevec(item.sparse);
@@ -686,6 +691,21 @@ function makeModeAEvidence(overrides: Record<string, unknown> = {}) {
     repository_numeric_evidence_sha256: sha,
     flags,
     ...states,
+    provider_calls: payload.provider_calls,
+    items: payload.items.flatMap((item) => {
+      const readback = payload.db_readback.find((row) => row.sample_id === item.sample_id);
+      return readback ? [modeALineage(item, readback)] : [];
+    }),
+    queries: manifestRaw.queries.map((query) => {
+      const pairs = payload.query_document_results.filter((pair) => pair.query_id === query.query_id);
+      const fusion = computeFixedFusion(query.query_id, query.expected_doc_id,
+        pairs.map((pair) => ({ ...pair, sample_id: pair.doc_id })));
+      return {
+        ...fusion,
+        ...Object.fromEntries((['raw_dense', 'raw_sparse', 'norm_dense', 'norm_sparse', 'fused'] as const)
+          .map((key) => [key, Object.fromEntries(pairs.map((pair) => [pair.doc_id, pair[key]]))])),
+      };
+    }),
     chinese_queries_passed: 3,
     ...overrides,
   };
@@ -868,6 +888,17 @@ describe('Slice 21 bounded Audit 2 evidence regression', () => {
       }).state).toBe('MISMATCH');
     },
   );
+
+  it('S21-A2-03 rejects a missing core flag', () => {
+    const evidence = recordedEvidence();
+    delete evidence.flags.MAPPING_CONTRACT_VERIFIED;
+    expect(validateSanitizedEvidence(evidence, manifestRaw).ok).toBe(false);
+  });
+
+  it('S21-A2-03 rejects an aggregate boolean inconsistent with the flags', () => {
+    const evidence = makeValidEvidenceSkeleton({ SPARSEVEC_SPIKE_PASS_STAGE_A: true });
+    expect(validateSanitizedEvidence(evidence, manifestRaw).ok).toBe(false);
+  });
 
   it('S21-A2-03 rejects an invalid core flag', () => {
     const evidence = recordedEvidence();

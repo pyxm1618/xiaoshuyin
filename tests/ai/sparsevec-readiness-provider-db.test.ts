@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { Client } from 'pg';
 import {
   createEmbeddingProvider,
   loadEmbeddingRuntimeConfig,
+  type EmbeddingFailure,
 } from '../../apps/server/api/src/ai/embedding/index.js';
 import {
   DENSE_COSINE_ABS_TOL,
@@ -84,22 +85,179 @@ if (!shouldRun) {
       const runId = `s21-${new Date().toISOString().replace(/[:.]/g, '-')}`;
       const evidenceOutPath = process.env.SPARSEVEC_EVIDENCE_PATH;
       const DB_URL = process.env.DATABASE_URL;
-      if (!DB_URL) throw new Error('DATABASE_URL is required');
-
+      const outputPath = evidenceOutPath && resolve(ROOT, evidenceOutPath);
+      if (outputPath && existsSync(outputPath) && outputPath !== resolve(ROOT, 'tests/evidence/sparsevec-readiness-stage-a.json')) {
+        throw new Error(`Evidence output already exists for a different run; current run ${runId} did not write it`);
+      }
       const client = new Client({ connectionString: DB_URL });
-      await client.connect();
+      let mappingVerified = false;
+      let dbFixturesVerified = false;
+      let plannerRestoredObservation: boolean | 'NOT_EVALUATED' = 'NOT_EVALUATED';
+      let configuredSparseCap: number | 'NOT_EVALUATED' = 'NOT_EVALUATED';
+      let observedVocabularyBound: number | 'NOT_PROVIDED' | 'NOT_EVALUATED' = 'NOT_EVALUATED';
+      let connected = false;
+      let transactionOpen = false;
+      let plannerBefore: string | undefined;
+      let phase = 'DB_IDENTITY';
+      let providerBlocked = false;
+      let providerFailure: EmbeddingFailure | undefined;
+      const completedProviderCalls: Record<string, unknown>[] = [];
+      const lineageItems: Record<string, unknown>[] = [];
 
-      let pgVersion = 'unknown';
-      let pgVersionNum = 0;
-      let extVersion = 'unknown';
-      let execRole = 'unknown';
-      let rolSuper = false;
-      let rolBypass = false;
-      let canCreatePublic = false;
-      let extOwner = 'unknown';
+      let pgVersion = 'NOT_EVALUATED';
+      let pgVersionNum: number | 'NOT_EVALUATED' = 'NOT_EVALUATED';
+      let extVersion = 'NOT_EVALUATED';
+      let execRole = 'NOT_EVALUATED';
+      let rolSuper: boolean | 'NOT_EVALUATED' = 'NOT_EVALUATED';
+      let rolBypass: boolean | 'NOT_EVALUATED' = 'NOT_EVALUATED';
+      let canCreatePublic: boolean | 'NOT_EVALUATED' = 'NOT_EVALUATED';
+      let extOwner = 'NOT_EVALUATED';
       let cleanupStatus: 'CLEAN' | 'FAILED' = 'CLEAN';
 
+      const sourceFingerprints = manifestParsed.documents.map((d) => ({
+        doc_id: d.doc_id,
+        source_url: d.source_url,
+        text_sha256: d.text_sha256,
+        excerpt_code_points: Array.from(d.excerpt).length,
+      }));
+
+      const writeNonpositiveEvidence = (reason: string, blocked: boolean) => {
+        const flags: EvidenceFlags = {
+          ...deriveLowerFlags({
+            mapping: phase === 'MAPPING_FIXTURES' ? 'FAIL' : mappingVerified ? 'PASS' : 'NOT_EVALUATED',
+            provider: blocked ? 'BLOCKED' : phase.startsWith('PROVIDER') ? 'FAIL' : 'NOT_RUN',
+            evidenceMode: phase === 'EVIDENCE_INTEGRITY' ? 'MISMATCH' : 'NOT_EVALUATED',
+            linkedPgvector: !blocked && (phase === 'DB_IDENTITY' || phase === 'DB_FIXTURES' || phase === 'LINKED_DB') ? 'FAIL' : 'NOT_EVALUATED',
+          }),
+          FUSION_PROTOTYPE_VERIFIED: phase === 'FUSION' ? 'FAIL' : 'NOT_EVALUATED',
+        };
+        const states = deriveSpikeEvidenceStates({
+          flags,
+          cleanup_status: cleanupStatus,
+          gateAndLineageValid: true,
+        });
+        const evidence = {
+          schema_version: 1,
+          evidence_kind: 'S21_SPARSEVEC_READINESS_SPIKE',
+          run_id: runId,
+          checked_at: new Date().toISOString(),
+          evidence_ref: `tests/evidence/sparsevec-readiness-stage-a.json#subject=${subjectHeadS}#run=${runId}`,
+          implementation_subject_head: subjectHeadS,
+          implementation_subject_tree_clean: true,
+          manifest_commit: manifestCommit,
+          frozen_spec_head: FROZEN_SPEC_HEAD,
+          frozen_spec_blob: FROZEN_SPEC_BLOB,
+          planning_head: admittedPlanningHead,
+          slice19_provenance: {
+            pgvector_readiness_ci_run: slice19CiRun,
+            image_ref: PINNED_PGVECTOR_IMAGE_REF,
+          },
+          slice20_provenance: {
+            implementation_pr: 142,
+            implementation_head: '27a0ac5761b16ff7837a28936438f30aca1d68e0',
+            implementation_merge_commit: 'db07babd42976e5e13dbe08bc3e5f1a9b1c8cbaf',
+            original_audit2_result: 'FAIL',
+            original_audit2_evidence_ref: 'issuecomment-7189854137',
+            remediation_pr: 153,
+            remediation_head: 'ff89fc97a4dd13b441a7ae474420674f82050f2f',
+            final_audit2_closeout_ref: 'issuecomment-7206763327',
+            remediation_merge_commit: '5c2ff5a16d4f9116141f60e973b82b88aa5fbe35',
+            public_entry: 'apps/server/api/src/ai/embedding/index.ts',
+          },
+          stage: 'STAGE_A',
+          stage_b: 'NOT_EVALUATED',
+          stage_c: 'NOT_EVALUATED',
+          postgres_version: pgVersion,
+          postgres_version_num: pgVersionNum,
+          tencentdb_kernel_version: 'NOT_APPLICABLE_STAGE_A',
+          extension_name: 'vector',
+          extension_version: extVersion,
+          image_ref: PINNED_PGVECTOR_IMAGE_REF,
+          image_digest_source: 'operator_docker_inspect',
+          execution_role: execRole,
+          runtime_superuser: rolSuper,
+          runtime_bypassrls: rolBypass,
+          runtime_public_schema_create: canCreatePublic,
+          extension_owner: extOwner,
+          provider_calls: completedProviderCalls,
+          configured_sparse_cap: configuredSparseCap,
+          sparse_vocabulary_bound: observedVocabularyBound,
+          sparse_dimension: SPARSE_D,
+          dense_dimension: 1024,
+          dimension_policy: 'S21_SPIKE_ONLY_D_1E9',
+          items: lineageItems,
+          observed_nnz_max: lineageItems.length ? Math.max(...lineageItems.map((item) => Number(item.nnz))) : 'NOT_EVALUATED',
+          observed_min_index: lineageItems.length ? Math.min(...lineageItems.map((item) => Number(item.observed_min_index))) : 'NOT_EVALUATED',
+          observed_max_index: lineageItems.length ? Math.max(...lineageItems.map((item) => Number(item.observed_max_index))) : 'NOT_EVALUATED',
+          evidence_mode: EVIDENCE_MODE_NOT_EVALUATED,
+          repository_numeric_evidence: EVIDENCE_MODE_NOT_EVALUATED,
+          repository_numeric_evidence_sha256: EVIDENCE_MODE_NOT_EVALUATED,
+          normalized_payload_evidence_ref: EVIDENCE_MODE_NOT_EVALUATED,
+          normalized_payload_evidence_sha256: EVIDENCE_MODE_NOT_EVALUATED,
+          normalized_payload_evidence_version: EVIDENCE_MODE_NOT_EVALUATED,
+          normalized_payload_evidence_media_type: EVIDENCE_MODE_NOT_EVALUATED,
+          normalized_payload_evidence_run_id: EVIDENCE_MODE_NOT_EVALUATED,
+          normalized_payload_evidence_subject_head: EVIDENCE_MODE_NOT_EVALUATED,
+          mapping_result: flags.MAPPING_CONTRACT_VERIFIED,
+          db_roundtrip_result: dbFixturesVerified ? 'VERIFIED' : 'NOT_EVALUATED',
+          distance_result: dbFixturesVerified ? 'VERIFIED' : 'NOT_EVALUATED',
+          independent_calculation: dbFixturesVerified ? 'VERIFIED' : 'NOT_EVALUATED',
+          tolerances: {
+            sparse_ip_rel: SPARSE_IP_REL_TOL,
+            dense_cosine_abs: DENSE_COSINE_ABS_TOL,
+            fusion_recompute_abs: FUSION_RECOMPUTE_ABS_TOL,
+          },
+          index_behavior: {
+            hnsw_explain_index_used: dbFixturesVerified ? true : 'NOT_EVALUATED',
+            planner_restored: plannerRestoredObservation,
+            synthetic_boundaries: dbFixturesVerified ? ['D', 'D+1', '16000', '16001', '1000', '1001'] : [],
+            actual_hnsw_compatible: 'NOT_EVALUATED',
+          },
+          chinese_manifest_id: manifestParsed.manifest_id,
+          chinese_manifest_sha256: manifestSha256,
+          source_fingerprints: sourceFingerprints,
+          queries: [],
+          chinese_queries_passed: 0,
+          fusion_reference: {
+            formula_id: 'S21-MINMAX-0.5-0.5-V1',
+            recompute_max_abs_diff: 0,
+          },
+          negative_probes: [],
+          cleanup_status: cleanupStatus,
+          limitations: [`${phase}:${reason}`],
+          flags,
+          ...states,
+          readiness_scope: 'CANDIDATE_A_SPARSEVEC_SPIKE_STAGE_A_ONLY',
+          candidate_b_status: 'UNAFFECTED',
+          candidate_c_status: 'UNAFFECTED',
+          rag_readiness: 'NOT_DERIVED',
+          production_route_selection: 'DEFERRED_TO_GOLD_DATASET',
+        };
+
+        const check = validateSanitizedEvidence(evidence, manifestParsed);
+        expect(check).toEqual({ ok: true });
+        if (!outputPath) throw new Error(`Current run ${runId} requires SPARSEVEC_EVIDENCE_PATH`);
+        writeFileSync(outputPath, JSON.stringify(evidence, null, 2) + '\n', 'utf8');
+        expect(gitOutput(['rev-parse', 'HEAD'])).toBe(subjectHeadS);
+      };
+
+      function verifyDeterministicSuite(path: string): void {
+        const output = execFileSync(process.execPath, [
+          resolve(ROOT, 'node_modules/vitest/vitest.mjs'), 'run', path, '--reporter=json',
+        ], { cwd: ROOT, encoding: 'utf8', env: { ...process.env, SPARSEVEC_PROVIDER_VERIFY: '0' } });
+        const report = JSON.parse(output);
+        expect(report.numTotalTests).toBeGreaterThan(0);
+        expect(report.numPassedTests).toBe(report.numTotalTests);
+      }
+
       try {
+        phase = 'MAPPING_FIXTURES';
+        verifyDeterministicSuite('tests/architecture/sparsevec-readiness-evidence.test.ts');
+        mappingVerified = true;
+        phase = 'DB_IDENTITY';
+        if (!DB_URL) throw new Error('DATABASE_URL is required');
+        await client.connect();
+        connected = true;
         const ver = await client.query(
           "SELECT current_setting('server_version') AS version, current_setting('server_version_num') AS version_num",
         );
@@ -127,7 +285,11 @@ if (!shouldRun) {
         expect(execRole).toBe('xiaoshuyin_app');
         expect([rolSuper, rolBypass, canCreatePublic]).toEqual([false, false, false]);
         expect(extOwner).not.toBe(execRole);
-        const plannerBefore = (await client.query('SHOW enable_seqscan')).rows[0].enable_seqscan;
+        plannerBefore = (await client.query('SHOW enable_seqscan')).rows[0].enable_seqscan;
+        phase = 'DB_FIXTURES';
+        verifyDeterministicSuite('tests/db/sparsevec-readiness.test.ts');
+        dbFixturesVerified = true;
+        phase = 'PROVIDER_PREFLIGHT';
 
         const docEnv = buildRoleEnv(process.env, 'document');
         const queryEnv = buildRoleEnv(process.env, 'query');
@@ -139,6 +301,8 @@ if (!shouldRun) {
         try {
           docConfig = loadEmbeddingRuntimeConfig(docEnv);
           queryConfig = loadEmbeddingRuntimeConfig(queryEnv);
+          configuredSparseCap = docConfig.maxSparseElements;
+          observedVocabularyBound = docConfig.sparseVocabularyMax ?? 'NOT_PROVIDED';
         } catch (err) {
           const code = (err as { errorCode?: string })?.errorCode ?? 'CONFIG_MISSING';
           blockedReason = `BLOCKED:${code}`;
@@ -160,137 +324,18 @@ if (!shouldRun) {
           }
         }
 
-        const sourceFingerprints = manifestParsed.documents.map((d) => ({
-          doc_id: d.doc_id,
-          source_url: d.source_url,
-          text_sha256: d.text_sha256,
-          excerpt_code_points: Array.from(d.excerpt).length,
-        }));
-
         if (blockedReason || !docConfig || !queryConfig) {
-          const flags: EvidenceFlags = {
-            ...deriveLowerFlags({
-              mapping: 'PASS',
-              provider: 'BLOCKED',
-              evidenceMode: 'NOT_EVALUATED',
-              linkedPgvector: 'NOT_EVALUATED',
-            }),
-            FUSION_PROTOTYPE_VERIFIED: 'NOT_EVALUATED',
-          };
-          const states = deriveSpikeEvidenceStates({
-            flags,
-            cleanup_status: cleanupStatus,
-            gateAndLineageValid: true,
-          });
-          const sentinel = blockedReason ?? 'BLOCKED:MISSING_PREREQUISITE';
-          const evidence = {
-            schema_version: 1,
-            evidence_kind: 'S21_SPARSEVEC_READINESS_SPIKE',
-            run_id: runId,
-            checked_at: new Date().toISOString(),
-            evidence_ref: `tests/evidence/sparsevec-readiness-stage-a.json#subject=${subjectHeadS}#run=${runId}`,
-            implementation_subject_head: subjectHeadS,
-            implementation_subject_tree_clean: true,
-            manifest_commit: manifestCommit,
-            frozen_spec_head: FROZEN_SPEC_HEAD,
-            frozen_spec_blob: FROZEN_SPEC_BLOB,
-            planning_head: admittedPlanningHead,
-            slice19_provenance: {
-              pgvector_readiness_ci_run: slice19CiRun,
-              image_ref: PINNED_PGVECTOR_IMAGE_REF,
-            },
-            slice20_provenance: {
-              implementation_pr: 142,
-              implementation_head: '27a0ac5761b16ff7837a28936438f30aca1d68e0',
-              implementation_merge_commit: 'db07babd42976e5e13dbe08bc3e5f1a9b1c8cbaf',
-              original_audit2_result: 'FAIL',
-              original_audit2_evidence_ref: 'issuecomment-7189854137',
-              remediation_pr: 153,
-              remediation_head: 'ff89fc97a4dd13b441a7ae474420674f82050f2f',
-              final_audit2_closeout_ref: 'issuecomment-7206763327',
-              remediation_merge_commit: '5c2ff5a16d4f9116141f60e973b82b88aa5fbe35',
-              public_entry: 'apps/server/api/src/ai/embedding/index.ts',
-            },
-            stage: 'STAGE_A',
-            stage_b: 'NOT_EVALUATED',
-            stage_c: 'NOT_EVALUATED',
-            postgres_version: pgVersion,
-            postgres_version_num: pgVersionNum,
-            tencentdb_kernel_version: 'NOT_APPLICABLE_STAGE_A',
-            extension_name: 'vector',
-            extension_version: extVersion,
-            image_ref: PINNED_PGVECTOR_IMAGE_REF,
-            image_digest_source: 'operator_docker_inspect',
-            execution_role: execRole,
-            runtime_superuser: rolSuper,
-            runtime_bypassrls: rolBypass,
-            runtime_public_schema_create: canCreatePublic,
-            extension_owner: extOwner,
-            provider_calls: [],
-            configured_sparse_cap: 0,
-            sparse_vocabulary_bound: 'NOT_PROVIDED',
-            sparse_dimension: SPARSE_D,
-            dense_dimension: 1024,
-            dimension_policy: 'S21_SPIKE_ONLY_D_1E9',
-            items: [],
-            observed_nnz_max: 0,
-            observed_min_index: 0,
-            observed_max_index: 0,
-            evidence_mode: EVIDENCE_MODE_NOT_EVALUATED,
-            repository_numeric_evidence: EVIDENCE_MODE_NOT_EVALUATED,
-            repository_numeric_evidence_sha256: EVIDENCE_MODE_NOT_EVALUATED,
-            normalized_payload_evidence_ref: EVIDENCE_MODE_NOT_EVALUATED,
-            normalized_payload_evidence_sha256: EVIDENCE_MODE_NOT_EVALUATED,
-            normalized_payload_evidence_version: EVIDENCE_MODE_NOT_EVALUATED,
-            normalized_payload_evidence_media_type: EVIDENCE_MODE_NOT_EVALUATED,
-            normalized_payload_evidence_run_id: EVIDENCE_MODE_NOT_EVALUATED,
-            normalized_payload_evidence_subject_head: EVIDENCE_MODE_NOT_EVALUATED,
-            mapping_result: 'VERIFIED',
-            db_roundtrip_result: 'VERIFIED',
-            distance_result: 'VERIFIED',
-            independent_calculation: 'VERIFIED',
-            tolerances: {
-              sparse_ip_rel: SPARSE_IP_REL_TOL,
-              dense_cosine_abs: DENSE_COSINE_ABS_TOL,
-              fusion_recompute_abs: FUSION_RECOMPUTE_ABS_TOL,
-            },
-            index_behavior: {
-              hnsw_explain_index_used: true,
-              planner_restored: true,
-              synthetic_boundaries: ['D', 'D+1', '16000', '16001', '1000', '1001'],
-              actual_hnsw_compatible: false,
-            },
-            chinese_manifest_id: manifestParsed.manifest_id,
-            chinese_manifest_sha256: manifestSha256,
-            source_fingerprints: sourceFingerprints,
-            queries: [],
-            chinese_queries_passed: 0,
-            fusion_reference: {
-              formula_id: 'S21-MINMAX-0.5-0.5-V1',
-              recompute_max_abs_diff: 0,
-            },
-            negative_probes: [],
-            cleanup_status: cleanupStatus,
-            limitations: [sentinel],
-            flags,
-            ...states,
-            readiness_scope: 'CANDIDATE_A_SPARSEVEC_SPIKE_STAGE_A_ONLY',
-            candidate_b_status: 'UNAFFECTED',
-            candidate_c_status: 'UNAFFECTED',
-            rag_readiness: 'NOT_DERIVED',
-            production_route_selection: 'DEFERRED_TO_GOLD_DATASET',
-          };
-
-          const check = validateSanitizedEvidence(evidence, manifestParsed);
-          expect(check).toEqual({ ok: true });
-          if (evidenceOutPath) {
-            writeFileSync(resolve(ROOT, evidenceOutPath), JSON.stringify(evidence, null, 2) + '\n', 'utf8');
-          }
-          expect(gitOutput(['rev-parse', 'HEAD'])).toBe(subjectHeadS);
+          providerBlocked = true;
+          const relationCount = await client.query("SELECT count(*)::int AS cnt FROM pg_class WHERE relname LIKE 's21_%'");
+          plannerRestoredObservation = (await client.query('SHOW enable_seqscan')).rows[0].enable_seqscan === plannerBefore;
+          if (relationCount.rows[0].cnt !== 0 || !plannerRestoredObservation) cleanupStatus = 'FAILED';
+          writeNonpositiveEvidence(blockedReason ?? 'BLOCKED:MISSING_PREREQUISITE', true);
+          expect(cleanupStatus).toBe('CLEAN');
           return;
         }
 
         // Run through the public Port before selecting the evidence delivery mode.
+        phase = 'PROVIDER_DOCUMENT';
         const docProvider = createEmbeddingProvider({ env: docEnv });
         const queryProvider = createEmbeddingProvider({ env: queryEnv });
 
@@ -302,9 +347,20 @@ if (!shouldRun) {
           denseDimension: 1024,
           items: manifestParsed.documents.map((d) => d.excerpt),
         });
-        expect(docOutcome.kind).toBe('OK');
-        if (docOutcome.kind !== 'OK') throw new Error(docOutcome.failure.message);
+        if (docOutcome.kind !== 'OK') {
+          providerFailure = docOutcome.failure;
+          completedProviderCalls.push({
+            role: 'document',
+            request_id: providerFailure.requestId,
+            provider_request_id: providerFailure.providerRequestId,
+          });
+          throw new Error(providerFailure.errorCode);
+        }
 
+        completedProviderCalls.push({
+          role: 'document', request_id: docOutcome.result.requestId, provider_request_id: docOutcome.result.providerRequestId,
+        });
+        phase = 'PROVIDER_QUERY';
         const queryOutcome = await queryProvider.embed({
           requestId: `s21-${runId}-query`,
           configuredModelId: 'qwen3.7-text-embedding',
@@ -313,14 +369,26 @@ if (!shouldRun) {
           denseDimension: 1024,
           items: manifestParsed.queries.map((q) => q.query_text),
         });
-        expect(queryOutcome.kind).toBe('OK');
-        if (queryOutcome.kind !== 'OK') throw new Error(queryOutcome.failure.message);
+        if (queryOutcome.kind !== 'OK') {
+          providerFailure = queryOutcome.failure;
+          completedProviderCalls.push({
+            role: 'query',
+            request_id: providerFailure.requestId,
+            provider_request_id: providerFailure.providerRequestId,
+          });
+          throw new Error(providerFailure.errorCode);
+        }
 
+        completedProviderCalls.push({
+          role: 'query', request_id: queryOutcome.result.requestId, provider_request_id: queryOutcome.result.providerRequestId,
+        });
+        phase = 'PROVIDER_PAYLOAD';
         expect(docOutcome.result.items.length).toBe(6);
         expect(queryOutcome.result.items.length).toBe(3);
 
+        phase = 'LINKED_DB';
         await client.query('BEGIN');
-        const lineageItems: Record<string, unknown>[] = [];
+        transactionOpen = true;
         const modeAItems: ModeAItem[] = [];
         const modeADbReadback: ModeADbReadback[] = [];
         const modeAPairs: ModeAQueryDocumentResult[] = [];
@@ -490,7 +558,9 @@ if (!shouldRun) {
               dense: denseOrder.map((candidate) => candidate.sample_id),
               sparse: sparseOrder.map((candidate) => candidate.sample_id),
             });
+            phase = 'FUSION';
             const fusion = computeFixedFusion(q.query_id, q.expected_doc_id, candidates);
+            phase = 'LINKED_DB';
             maxFusionDiff = Math.max(maxFusionDiff, fusion.recompute_max_abs_diff);
             fusionResults.push(fusion);
             for (const c of fusion.candidates) {
@@ -528,13 +598,16 @@ if (!shouldRun) {
           }
 
           await client.query('COMMIT');
+          transactionOpen = false;
 
           const cleanupCnt = await client.query("SELECT count(*)::int AS cnt FROM pg_class WHERE relname LIKE 's21_%'");
           const plannerRestored = (await client.query('SHOW enable_seqscan')).rows[0].enable_seqscan === plannerBefore;
+          plannerRestoredObservation = plannerRestored;
           cleanupStatus = cleanupCnt.rows[0].cnt === 0 && plannerRestored ? 'CLEAN' : 'FAILED';
 
           const chinesePassed = fusionResults.filter((f) => f.strict_first).length;
 
+          phase = 'EVIDENCE_INTEGRITY';
           const repositoryNumericEvidence = {
             schema_version: 1 as const,
             run_id: runId,
@@ -576,10 +649,10 @@ if (!shouldRun) {
           );
 
           const lowerFlags = deriveLowerFlags({
-            mapping: 'PASS',
+            mapping: mappingVerified ? 'PASS' : 'NOT_EVALUATED',
             provider: 'RAN_COMPLETE',
             evidenceMode: modeAEvaluation.state,
-            linkedPgvector: cleanupStatus === 'CLEAN' ? 'PASS' : 'FAIL',
+            linkedPgvector: dbFixturesVerified && cleanupStatus === 'CLEAN' ? 'PASS' : 'FAIL',
           });
           const fusionFlag = deriveFusionPrototypeVerified({
             fusionMechanicsOk: maxFusionDiff <= FUSION_RECOMPUTE_ABS_TOL,
@@ -733,14 +806,49 @@ if (!shouldRun) {
 
           const check = validateSanitizedEvidence(evidence, manifestParsed);
           expect(check).toEqual({ ok: true });
-          if (evidenceOutPath) {
-            writeFileSync(resolve(ROOT, evidenceOutPath), JSON.stringify(evidence, null, 2) + '\n', 'utf8');
-          }
+          phase = 'EVIDENCE_OUTPUT';
+          if (!outputPath) throw new Error(`Current run ${runId} requires SPARSEVEC_EVIDENCE_PATH`);
+          writeFileSync(outputPath, JSON.stringify(evidence, null, 2) + '\n', 'utf8');
           expect(gitOutput(['rev-parse', 'HEAD'])).toBe(subjectHeadS);
-        } catch (e) {
-          await client.query('ROLLBACK');
-          throw e;
+          expect(states.candidate_a_readiness_state).not.toBe('FAIL');
+        } finally {
+          if (transactionOpen) {
+            try {
+              await client.query('ROLLBACK');
+              transactionOpen = false;
+            } catch {
+              cleanupStatus = 'FAILED';
+            }
+          }
         }
+      } catch (error) {
+        if (phase === 'EVIDENCE_OUTPUT' || providerBlocked) {
+          throw new Error(`Current run ${runId} evidence could not be confirmed at ${phase}`, { cause: error });
+        }
+        if (connected && cleanupStatus === 'CLEAN') {
+          try {
+            const relationCount = await client.query("SELECT count(*)::int AS cnt FROM pg_class WHERE relname LIKE 's21_%'");
+            const plannerRestored = plannerBefore === undefined ||
+              (await client.query('SHOW enable_seqscan')).rows[0].enable_seqscan === plannerBefore;
+            plannerRestoredObservation = plannerRestored;
+            if (relationCount.rows[0].cnt !== 0 || !plannerRestored) cleanupStatus = 'FAILED';
+          } catch {
+            cleanupStatus = 'FAILED';
+          }
+        }
+        try {
+          const upstreamUnavailable = providerFailure !== undefined && (
+            providerFailure.errorClass === 'BLOCKED' || providerFailure.errorClass === 'RETRYABLE' ||
+            ['AUTH_TERMINAL', 'DEADLINE_EXCEEDED', 'RETRY_EXHAUSTED'].includes(providerFailure.errorCode)
+          );
+          const reason = providerFailure?.errorCode ??
+            (error instanceof Error && error.message.startsWith('INVALID_EXPERIMENT_CONFIG')
+              ? 'INVALID_EXPERIMENT_CONFIG' : 'DETERMINISTIC_FAILURE');
+          writeNonpositiveEvidence(reason, upstreamUnavailable);
+        } catch (outputError) {
+          throw new AggregateError([error, outputError], `Current run ${runId} evidence unavailable at ${phase}`);
+        }
+        throw error;
       } finally {
         await client.end();
       }
