@@ -7,6 +7,7 @@
  * are explicitly allowed instead of being misclassified as future Slice 3 scope.
  */
 
+import { predecessorTableNames } from '../setup/phase4-migration-inventory.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { existsSync } from 'node:fs';
 import pg from 'pg';
@@ -78,7 +79,7 @@ describe('Evidence scope guard (T029)', () => {
     const { rows } = await verifyPool.query(
       `SELECT tablename FROM pg_tables WHERE schemaname = 'public'`
     );
-    const names = rows.map((r: any) => r.tablename);
+    const names = await predecessorTableNames(verifyPool, rows.map(row => row.tablename));
     for (const table of APPROVED_TABLES) {
       expect(names, `missing approved table ${table}`).toContain(table);
     }

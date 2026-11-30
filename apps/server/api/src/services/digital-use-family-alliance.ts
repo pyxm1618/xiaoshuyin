@@ -29,7 +29,6 @@ import {
   insertDigitalUseNodeCompletedAudit,
   insertDigitalUseNodeCompletedEvent,
   listCurrentDigitalUseTargetItems,
-  isProblemFormulationAuthoritativeExecutionBasis,
   lockCurrentProblemFormulation,
   lockFamilyForPrimaryDecision,
   lockSceneCase,
@@ -60,7 +59,11 @@ import {
   applyFamilyAllianceNodeSemantics,
   familyAllianceTargetIdentity,
 } from './family-alliance-semantics.js';
-import { assertDigitalUseCaseLifecycle } from './digital-use-case-lifecycle.js';
+import {
+  assertDigitalUseCaseLifecycle,
+  assertRecordedDigitalUseSolutionStage,
+} from './digital-use-case-lifecycle.js';
+import { isUsableProblemFormulationExecutionBasis } from './problem-formulations.js';
 
 const FAMILY_ALLIANCE_FEATURE = createServerFeatureDescriptor({
   featureCode: 'DIGITAL_USE_FAMILY_ALLIANCE_RUNTIME',
@@ -289,7 +292,7 @@ async function materializeLegalA3000Entry(
   }
 
   const formulation = await lockCurrentProblemFormulation(tx, input.caseId);
-  if (!formulation || !isProblemFormulationAuthoritativeExecutionBasis(formulation)) {
+  if (!formulation || !await isUsableProblemFormulationExecutionBasis(tx, formulation)) {
     throw familyHttpError('PROBLEM_FORMULATION_REQUIRED');
   }
 
@@ -556,7 +559,7 @@ export async function executeFamilyAllianceNodeInTransaction(
     }
 
     const formulation = await lockCurrentProblemFormulation(tx, input.caseId);
-    if (!formulation || !isProblemFormulationAuthoritativeExecutionBasis(formulation)) {
+    if (!formulation || !await isUsableProblemFormulationExecutionBasis(tx, formulation)) {
       throw familyHttpError('PROBLEM_FORMULATION_REQUIRED');
     }
 
@@ -573,12 +576,13 @@ export async function executeFamilyAllianceNodeInTransaction(
     );
 
     await assertBoundAssessmentCompliance(tx, input);
+    const solutionSummaryRef = await assertRecordedDigitalUseSolutionStage(tx, input.caseId, binding);
     const { current, initialA3000 } = await currentNodeBasis(tx, input, node);
     const semanticInputRefs = await targetInputBasis(
       tx,
       input,
       node,
-      current.input_refs
+      node.nodeCode === 'A3000' && solutionSummaryRef ? [solutionSummaryRef] : current.input_refs
     );
     const nextNodeRevision = current.revision + 1;
 
@@ -720,7 +724,7 @@ export async function executeFamilyAllianceNodeInTransaction(
       !finalFormulation ||
       finalFormulation.id !== formulation.id ||
       finalFormulation.version !== formulation.version ||
-      !isProblemFormulationAuthoritativeExecutionBasis(finalFormulation)
+      !await isUsableProblemFormulationExecutionBasis(tx, finalFormulation)
     ) {
       throw familyHttpError('PROBLEM_FORMULATION_REQUIRED');
     }
