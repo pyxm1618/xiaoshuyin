@@ -18,6 +18,7 @@ import {
 import {
   editKnowledgeCandidate,
   propagateKnowledgeDependencyImpact,
+  recordKnowledgeReview,
   retireKnowledgeVersion,
 } from '../apps/server/api/src/services/professional-knowledge.js';
 import {
@@ -446,12 +447,21 @@ describe('Slice 17 bounded remediation — Defect 2 identity binding', () => {
 
 describe('Slice 17 bounded remediation — Defect 3 self-review trigger', () => {
   async function reviewVersion(reviewer: Actor, versionId: string, revision: number) {
-    return withProfessionalKnowledgeAdminTransaction(app, reviewer, (tx) =>
-      tx.query(
-        "SELECT app.commit_professional_knowledge_review($1,$2,$3,$4,'REVIEWED',NULL,clock_timestamp(),'CURRENT','VALID')",
-        [versionId, revision, `reviewer:${reviewer.personId}`, `qual:${reviewer.personId}`]
-      )
-    );
+    return recordKnowledgeReview({
+      pool: app,
+      ...reviewer,
+      idempotencyKey: crypto.randomUUID(),
+      versionId,
+      expectedRevision: revision,
+      reviewerIdentity: `reviewer:${reviewer.personId}`,
+      qualificationRef: `qual:${reviewer.personId}`,
+      qualificationProvider: {
+        async resolve(input) {
+          return { ...input, status: 'RESOLVED', validFrom: '2025-01-01T00:00:00Z', validTo: null };
+        },
+      },
+      outcome: 'REVIEWED',
+    });
   }
 
   it('checks the installed review guard and records an independent reviewer decision', async () => {

@@ -78,3 +78,10 @@ Same-key replay is stable, mismatched replay conflicts, concurrent authority/lif
 ### Verification
 
 Prove complete-filename migration identity/order/checksum, clean + upgrade equivalence, exactly one current change-binding, registered implementation ownership, exact-head CI PASS, current-main composition PASS, no Phase 2 regression, and Head Drift NO.
+
+### Post-#194 trusted commit verification
+
+T1703, T1705 and T1706 (V1-D27–D29) verify the runtime ACL, missing and
+invalid trusted submission, exact command binding, key provisioning and
+rotation, normal review/release/consumption, transactional idempotency,
+concurrency, and fresh/upgrade/replay on PostgreSQL 18.
