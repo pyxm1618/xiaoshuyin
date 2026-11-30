@@ -1,6 +1,12 @@
 import { readdirSync } from 'node:fs';
 import type { Client } from 'pg';
 import { expect } from 'vitest';
+import {
+  expectPhase4DraftPolicyInventory,
+  expectPhase4BoundaryInventory,
+  expectPhase4ExecutionInventory,
+  phase4StorageTables,
+} from './phase4-migration-inventory.js';
 
 // Independently enumerate the inputs. Tests compare these with runner reports
 // and PostgreSQL's ledger, without using the runner's migration discovery.
@@ -23,7 +29,12 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
       WHERE schemaname = 'public'`
   );
 
-  expect(policies).toHaveLength(113 + appliedMigrations.length);
+  await expectPhase4DraftPolicyInventory(client);
+  await expectPhase4ExecutionInventory(client);
+  await expectPhase4BoundaryInventory(client);
+  const phase4Tables = new Set<string>(phase4StorageTables);
+  expect(policies.filter(({ tablename }) => !phase4Tables.has(tablename)))
+    .toHaveLength(113 + appliedMigrations.length);
   for (const [filename, policyname] of expectedAuditPolicies) {
     const applied = appliedMigrations.some((migration) => migration.filename === filename);
     expect(policies.filter((policy) => policy.policyname === policyname)).toEqual(applied ? [{
