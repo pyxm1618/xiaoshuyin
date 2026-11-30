@@ -1323,3 +1323,11 @@ The Spec is authority-consistent for Slice 12. The remaining blocker is an upstr
 The original Plan AI 1 Selection / Specify / Clarify work is not reopened. This reconciliation stops before production implementation.
 
 Permitted next action is Slice 12 production development beginning from the frozen task sequence after T1201. This closeout does not itself implement production runtime, migrations, tests, A3000+ runtime, or downstream Slice capabilities.
+
+## Phone Use Contract release follow-up
+
+V1-D42 and V1 Technical Design §12.6 and §40 require current exact Professional Content approval for professional examples and FAQ guidance. A4002 examples and A4011 FAQ require proof bound to the specific asset, Scene and content version, source blob and content hash. The independently attested qualification must cover the asset and Scene package and be valid at review and release. The reviewer must have held the exact Staff assignment at review and must retain it at release. The asset remains unavailable when this proof cannot be established.
+
+After resolving external approval, the server protects the current Case and locks the exact Staff assignment in the final release transaction. It resolves the same publication again under those locks and withholds the asset if the authority withdraws or changes the proof before the release decision. Current validity uses the database clock at the release decision. FAQ also requires the same active Contract version as the first authorized read. A4002's product-frozen template remains governed by its existing route and content rules.
+
+V1-C43 and V1 Technical Design §18.3 and §27B.3 require current Compliance evaluation before A4003 simulation responses are released, including responses saved by settled commands. The adult-only audience in V1-C40 applies to live training and any saved simulation text even if the current feature policy uses baseline minor access. Missing or unresolved applicability blocks release of saved simulation text. The server retains the settled result without running the command again. When a policy requires a usage reminder, the feature remains blocked until reminder enforcement exists.

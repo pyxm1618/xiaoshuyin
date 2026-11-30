@@ -597,3 +597,7 @@ OQ-1 ～ OQ-6 已 RESOLVED；OQ-7 继续 DEFERRED / NON-BLOCKING。没有剩余 
 SLICE 4 CLARIFY FINAL PASS
 READY FOR PLAN
 ```
+
+## 同一 Case 的有限参与验收
+
+依据 U11、V1-C20、V1-C21、V1 产品 §1.2 / §18 与技术 §10 / §28.8，合成家庭验收覆盖已认证的 14–17 岁孩子和另一名已属于该家庭的成年成员，各自在同一 Case 接受邀请并提交本人反馈。参与归属和退出按各自的 participation 生效。反馈不建立新的 Consent、结构化 Evidence 或跨成员用途，Case 管理人也不能将其直接用于 Formulation。该验收是 FR-008 / FR-024 / FR-027 的回归覆盖。
