@@ -1715,6 +1715,16 @@
           }
         },
         "responses": {
+          "200": {
+            "description": "普通开始承接获准读取的当前主案",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaseResponse"
+                }
+              }
+            }
+          },
           "201": {
             "description": "Case 已创建（或幂等重放原结果）",
             "content": {
@@ -1756,7 +1766,7 @@
             }
           },
           "409": {
-            "description": "`CURRENT_FAMILY_AMBIGUOUS`（current Family 无法唯一解析，真实可达） / `IDEMPOTENCY_PAYLOAD_MISMATCH`（共享幂等合同；当前 public HTTP command shape 下不可达）",
+            "description": "`CURRENT_FAMILY_AMBIGUOUS` / `IDEMPOTENCY_PAYLOAD_MISMATCH` / `CASE_START_RECHECK_REQUIRED`（普通开始的历史主案已变更，请重新查询）",
             "content": {
               "application/json": {
                 "schema": {
@@ -26476,9 +26486,26 @@
         "additionalProperties": false
       },
       "CreateCaseRequest": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "const": "START_PRIMARY"
+              }
+            },
+            "required": [
+              "mode"
+            ],
+            "additionalProperties": false
+          }
+        ]
       },
       "CaseResponse": {
         "type": "object",
