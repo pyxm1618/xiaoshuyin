@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 2,
+  "changeId": "stage-a-migration-role-isolation",
+  "classification": "REPOSITORY_INFRASTRUCTURE",
+  "exemptionClass": "BUILD_TOOLING",
+  "paths": [
+    "docker-compose.stage-a.yml"
+  ]
+}

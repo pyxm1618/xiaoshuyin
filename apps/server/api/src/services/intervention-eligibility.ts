@@ -10,7 +10,6 @@ import {
   getCaseForUpdate,
   lockParticipationById,
   getSceneNodeState,
-  isProblemFormulationAuthoritativeExecutionBasis,
   lockCurrentProblemFormulation,
   type InterventionDefinitionExactRef,
   type InterventionEligibilityResult,
@@ -36,6 +35,7 @@ import {
   unavailableProductionInterventionProfessionalAuthorityProvider,
   type InterventionProfessionalAuthorityProvider,
 } from './intervention-professional-authority.js';
+import { isUsableProblemFormulationExecutionBasis } from './problem-formulations.js';
 
 const UUID_REF =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -239,7 +239,7 @@ async function readCurrentInterventionEligibilityInTransaction(
   const formulation = await lockCurrentProblemFormulation(tx, input.caseId);
   const authoritativeFormulation =
     formulation !== null &&
-    isProblemFormulationAuthoritativeExecutionBasis(formulation)
+    await isUsableProblemFormulationExecutionBasis(tx, formulation)
       ? formulation
       : null;
 
@@ -249,14 +249,18 @@ async function readCurrentInterventionEligibilityInTransaction(
   const requiredEvidence = new Set(
     definition?.semantic.supporting_evidence_requirements ?? []
   );
+  const formulationContent = authoritativeFormulation === null
+    ? null
+    : contentOf(authoritativeFormulation);
   const evidenceSet =
-    authoritativeFormulation === null || requiredEvidence.size === 0
+    formulationContent === null || requiredEvidence.size === 0
       ? { refs: [], members: [] }
-      : await deriveAuthoritativeEvidenceSet(
-          tx,
-          input.caseId,
-          contentOf(authoritativeFormulation)
-        );
+      : await deriveAuthoritativeEvidenceSet(tx, input.caseId, formulationContent);
+  const explicitConflictRefs = new Set(
+    formulationContent?.conflicts.flatMap(({ evidenceRefs }) =>
+      (evidenceRefs ?? []).map(canonicalEvidenceKey)
+    )
+  );
   const evidence: Record<
     string,
     {
@@ -275,7 +279,7 @@ async function readCurrentInterventionEligibilityInTransaction(
     if (!requiredEvidence.has(ref)) continue;
     evidence[ref] = {
       state:
-        member.conflictGroupId !== null
+        member.conflictGroupId !== null || explicitConflictRefs.has(ref)
           ? 'CONFLICTING'
           : member.unknownState === null
             ? member.usable
