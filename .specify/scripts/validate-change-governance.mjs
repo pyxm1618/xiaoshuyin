@@ -27,19 +27,9 @@ const PHASE4_QUEUE_FEATURE = "phase4-caregiver-action-plan";
 const API_PACKAGE = "apps/server/api/package.json";
 const BUN_LOCKFILE = "bun.lock";
 const PG_BOSS_VERSION = "12.40.0";
-// Bun 1.4.4 resolutions from adding only the approved Phase 4 producer pin.
-const PG_BOSS_LOCK_RESOLUTIONS = Object.freeze({
-  "@opentelemetry/api": "@opentelemetry/api@1.10.0",
-  "cron-parser": "cron-parser@5.10.6",
-  "luxon": "luxon@3.7.2",
-  "non-error": "non-error@0.1.0",
-  "pg-boss": "pg-boss@" + PG_BOSS_VERSION,
-  "rrule-temporal": "rrule-temporal@2.3.0",
-  "serialize-error": "serialize-error@13.1.0",
-  "serialize-error/type-fest": "type-fest@5.10.0",
-  "tagged-tag": "tagged-tag@1.0.0",
-  "temporal-spec": "temporal-spec@1.0.1",
-});
+// Bun 1.4.4 generated this exact transition by adding only the API producer pin.
+const PG_BOSS_LOCK_BASE = "ec861107c1bd836c03d85cae21f3ca131993f99f";
+const PG_BOSS_LOCK_ADOPTED = "a7fe9749bb6ab6acf2c6bf8ad9e7cff77af57c06";
 const OWNERSHIP_REGISTRY = ".specify/implementation-ownership.json";
 const AUTHORITY_UNIT_REGISTRY = ".specify/authority-unit-registry.json";
 const TECHNICAL_AUTHORITY_DOCS = new Set(["Docs/总体技术架构.md", "Docs/V1技术设计.md"]);
@@ -230,21 +220,23 @@ function validatePhase4QueuePackage(changed, manifest, opts, errors) {
   const apiOwner = manifest.featureBindings.find((binding) =>
     Array.isArray(binding?.implementationPaths) && binding.implementationPaths.includes(API_PACKAGE)
   );
+  const apiChanged = changed.includes(API_PACKAGE);
   const lockChanged = changed.includes(BUN_LOCKFILE);
-  if (apiOwner?.feature !== PHASE4_QUEUE_FEATURE && !lockChanged) return;
-  if (!changed.includes(API_PACKAGE) || apiOwner?.feature !== PHASE4_QUEUE_FEATURE || !lockChanged) {
-    errors.push("Phase 4 queue dependency requires both the Phase 4-owned API package and bun.lock in the same change.");
-    return;
-  }
-  if (manifest.exemptionClass !== "BUILD_TOOLING" ||
-      !isDeepStrictEqual(manifest.paths, [BUN_LOCKFILE])) {
-    errors.push("Phase 4 queue dependency requires an exact BUILD_TOOLING declaration for bun.lock.");
-    return;
-  }
+  if (!apiChanged && !lockChanged) return;
   try {
     const base = git(["merge-base", opts.base, opts.head]).trim();
-    const before = JSON.parse(textAt(base, API_PACKAGE));
-    const after = JSON.parse(textAt(opts.head, API_PACKAGE));
+    const before = apiChanged ? JSON.parse(textAt(base, API_PACKAGE)) : null;
+    const after = apiChanged ? JSON.parse(textAt(opts.head, API_PACKAGE)) : null;
+    if (!lockChanged && before?.dependencies?.["pg-boss"] === after?.dependencies?.["pg-boss"]) return;
+    if (!apiChanged || apiOwner?.feature !== PHASE4_QUEUE_FEATURE || !lockChanged) {
+      errors.push("Phase 4 queue dependency requires both the Phase 4-owned API package and bun.lock in the same change.");
+      return;
+    }
+    if (manifest.exemptionClass !== "BUILD_TOOLING" ||
+        !isDeepStrictEqual(manifest.paths, [BUN_LOCKFILE])) {
+      errors.push("Phase 4 queue dependency requires an exact BUILD_TOOLING declaration for bun.lock.");
+      return;
+    }
     if (!before.dependencies || Object.hasOwn(before.dependencies, "pg-boss") ||
         !isDeepStrictEqual(after, {
           ...before,
@@ -252,27 +244,9 @@ function validatePhase4QueuePackage(changed, manifest, opts, errors) {
         })) {
       errors.push("Phase 4 API package delta must add only the runtime pg-boss@" + PG_BOSS_VERSION + " pin.");
     }
-
-    const lockBefore = readBunLockfile(base);
-    const lockAfter = readBunLockfile(opts.head);
-    const beforeDependencies = lockBefore.workspaces["apps/server/api"].dependencies;
-    const afterDependencies = lockAfter.workspaces["apps/server/api"].dependencies;
-    if (Object.hasOwn(beforeDependencies, "pg-boss") ||
-        afterDependencies["pg-boss"] !== PG_BOSS_VERSION ||
-        lockAfter.packages["pg-boss"]?.[0] !== PG_BOSS_LOCK_RESOLUTIONS["pg-boss"] ||
-        Object.hasOwn(lockBefore.packages, "pg-boss")) {
-      errors.push("bun.lock must add the Phase 4 API workspace pg-boss pin and its pinned resolution.");
-      return;
-    }
-    delete afterDependencies["pg-boss"];
-    for (const [key, resolution] of Object.entries(PG_BOSS_LOCK_RESOLUTIONS)) {
-      if (!Object.hasOwn(lockBefore.packages, key) &&
-          Array.isArray(lockAfter.packages[key]) && lockAfter.packages[key][0] === resolution) {
-        delete lockAfter.packages[key];
-      }
-    }
-    if (!isDeepStrictEqual(lockBefore, lockAfter)) {
-      errors.push("bun.lock contains changes outside the Phase 4 queue dependency resolutions.");
+    if (gitBlobSha(blobAt(base, BUN_LOCKFILE)) !== PG_BOSS_LOCK_BASE ||
+        gitBlobSha(blobAt(opts.head, BUN_LOCKFILE)) !== PG_BOSS_LOCK_ADOPTED) {
+      errors.push("bun.lock must match the complete approved Bun 1.4.4 Phase 4 queue lockfile transition.");
     }
   } catch (error) {
     errors.push("Cannot verify the Phase 4 API package and bun.lock delta: " + error.message);

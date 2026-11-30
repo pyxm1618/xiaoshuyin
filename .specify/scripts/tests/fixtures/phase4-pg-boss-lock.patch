@@ -1,0 +1,41 @@
+diff --git a/bun.lock b/bun.lock
+index ec861107..a7fe9749 100644
+--- a/bun.lock
++++ b/bun.lock
+@@ -34,0 +35 @@
++        "pg-boss": "12.40.0",
+@@ -182,0 +184,2 @@
++    "@opentelemetry/api": ["@opentelemetry/api@1.10.0", "https://registry.npmmirror.com/@opentelemetry/api/-/api-1.10.0.tgz", {}, "sha512-lMkyes8iHrG+mk6WH7X70MdCLI2RS0FwNBY1PyQ8UemaijE2m5mv5A0Niy3HtbYTFrgkUEQjFMXmSAk2hQDuPQ=="],
++
+@@ -314,0 +318,2 @@
++    "cron-parser": ["cron-parser@5.10.6", "https://registry.npmmirror.com/cron-parser/-/cron-parser-5.10.6.tgz", { "dependencies": { "luxon": "^3.7.2" } }, "sha512-kpoxgQyveO1l29nw+FWdvmotyV7eOSzGHQpxiXOEZIDOjqO1iR6kfgJ0PVHTuV26uBemKq3ppzma7dHFAG7viw=="],
++
+@@ -343,2 +347,0 @@
+-    "helmet": ["helmet@8.3.0", "https://registry.npmmirror.com/helmet/-/helmet-8.3.0.tgz", {}, "sha512-Qgpiaws3Sm30Av8Eah6sjMCZZwjlBu+E68rhpCWBshY1lb09HtLwj5GviX0OyQIn+ulUS0iX0AxN5n3tLZzz1w=="],
+-
+@@ -360,0 +364,2 @@
++    "helmet": ["helmet@8.3.0", "https://registry.npmmirror.com/helmet/-/helmet-8.3.0.tgz", {}, "sha512-Qgpiaws3Sm30Av8Eah6sjMCZZwjlBu+E68rhpCWBshY1lb09HtLwj5GviX0OyQIn+ulUS0iX0AxN5n3tLZzz1w=="],
++
+@@ -382,0 +388,2 @@
++    "luxon": ["luxon@3.7.2", "https://registry.npmmirror.com/luxon/-/luxon-3.7.2.tgz", {}, "sha512-vtEhXh/gNjI9Yg1u4jX/0YVPMvxzHuGgCm6tC5kZyb08yjGWGnqAjGJvcXbqQR2P3MyMEFnRbpcdFS6PBcLqew=="],
++
+@@ -390,0 +398,2 @@
++    "non-error": ["non-error@0.1.0", "https://registry.npmmirror.com/non-error/-/non-error-0.1.0.tgz", {}, "sha512-TMB1uHiGsHRGv1uYclfhivcnf0/PdFp2pNqRxXjncaAsjYMoisaQJI+SSZCqRq+VliwRTC8tsMQfmrWjDMhkPQ=="],
++
+@@ -404,0 +414,2 @@
++    "pg-boss": ["pg-boss@12.40.0", "https://registry.npmmirror.com/pg-boss/-/pg-boss-12.40.0.tgz", { "dependencies": { "cron-parser": "5.10.6", "pg": "^8.23.1", "rrule-temporal": "^2.3.0", "serialize-error": "^13.1.0" }, "peerDependencies": { "@opentelemetry/api": "^1.9.0" }, "bin": { "pg-boss": "dist/cli.js" } }, "sha512-iGnTn4NFSkDiPy10HgtGxpbAHabb3acro5VnbIpzR0O/hgGre8x7r70aN90U8/j3RS/NkLk/aVY6r+SsB80xvg=="],
++
+@@ -458,0 +470,2 @@
++    "rrule-temporal": ["rrule-temporal@2.3.0", "https://registry.npmmirror.com/rrule-temporal/-/rrule-temporal-2.3.0.tgz", { "dependencies": { "temporal-spec": "^1.0.0" } }, "sha512-5V5n6ZtD/0eRbMdOeiOqJ3GlIEy/qSWVq0d0zxjgZoD1HcujPT1TMeklwxsPokBnHdxTSlfgWYf7lefrwNKlaA=="],
++
+@@ -466,0 +480,2 @@
++    "serialize-error": ["serialize-error@13.1.0", "https://registry.npmmirror.com/serialize-error/-/serialize-error-13.1.0.tgz", { "dependencies": { "non-error": "^0.1.0", "type-fest": "^5.4.1" } }, "sha512-FT1EL2Pz7lAWA48I6Qb1qHEvGT9ZGz2pb1sYZ9Dhu2t+RmHN6O12WMu7HzFcqFRQaUWEl3Q+++EYBTrZpCoykQ=="],
++
+@@ -488,0 +504,4 @@
++    "tagged-tag": ["tagged-tag@1.0.0", "https://registry.npmmirror.com/tagged-tag/-/tagged-tag-1.0.0.tgz", {}, "sha512-yEFYrVhod+hdNyx7g5Bnkkb0G6si8HJurOoOEgC8B/O0uXLHlaey/65KRv6cuWBNhBgHKAROVpc7QyYqE5gFng=="],
++
++    "temporal-spec": ["temporal-spec@1.0.1", "https://registry.npmmirror.com/temporal-spec/-/temporal-spec-1.0.1.tgz", {}, "sha512-wxVoanmDeavXie1vu2JaQ3WIc3JZnWAOYFBsJyATaVsXsycKYUflGsyBmrRSnoCpZJpwPyr38VpgSUlQ8CbFxg=="],
++
+@@ -538,0 +558,2 @@
++    "serialize-error/type-fest": ["type-fest@5.10.0", "https://registry.npmmirror.com/type-fest/-/type-fest-5.10.0.tgz", { "dependencies": { "tagged-tag": "^1.0.0" } }, "sha512-NoSdpq/WEiAg5sjmBkmV/hfxv6HJH4NqPNrqjtSO5CwRmpsDfaf4begxW34KdJykH/l1yHtwBWQkCRdoXO8mPA=="],
++

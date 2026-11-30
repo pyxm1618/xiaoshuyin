@@ -301,7 +301,11 @@ for (const rename of [false, true]) {
   cleanup(root);
 }
 
-// The Phase 4 queue dependency has one feature-owned manifest and one generated lockfile.
+// Exercise the actual Bun 1.4.4 lock transition, including source and integrity metadata.
+const originalQueueLock = execFileSync("git", [
+  "show", "d9c8e083c0bd4443af1297a48911551756b359f6:bun.lock",
+], { cwd: here, encoding: "utf8" });
+const queueLockPatch = path.join(here, "fixtures", "phase4-pg-boss-lock.patch");
 for (const scenario of [
   { name: "exact queue dependency and lock pair", expected: 0 },
   { name: "missing lockfile", noLock: true, expected: 1 },
@@ -311,6 +315,10 @@ for (const scenario of [
   { name: "unrelated feature", wrongOwner: true, expected: 1 },
   { name: "unrelated runtime dependency", extraDependency: true, expected: 1 },
   { name: "unrelated lock resolution", extraLockPackage: true, expected: 1 },
+  { name: "missing queue transitive resolution", missingTransitive: true, expected: 1 },
+  { name: "changed queue source with same package version", alteredSource: true, expected: 1 },
+  { name: "normal API package edit after adoption", adopted: true, noLock: true, expected: 0 },
+  { name: "remove adopted API pin without lock", adopted: true, removePin: true, noLock: true, expected: 1 },
   { name: "non-exact queue version", version: "^12.40.0", expected: 1 },
   { name: "missing build tooling declaration", noExemption: true, expected: 1 },
 ]) {
@@ -326,40 +334,32 @@ for (const scenario of [
     ownershipRule("queue-api-package", "EXACT", apiPath, "FEATURE", [queueFeature]),
     ownershipRule("another", "EXACT", otherPath, "FEATURE", [otherFeature]),
   ]);
-  const lock = {
-    lockfileVersion: 2,
-    workspaces: { "apps/server/api": { dependencies: { pg: "^8.16.0" } } },
-    packages: { pg: ["pg@8.23.1"] },
-  };
   const api = { name: "@xiaoshuyin/server", dependencies: { pg: "^8.16.0" } };
-  write(root, apiPath, JSON.stringify(api));
-  write(root, lockPath, JSON.stringify(lock));
+  const pinnedApi = { ...api, dependencies: { ...api.dependencies, "pg-boss": "12.40.0" } };
+  write(root, apiPath, JSON.stringify(scenario.adopted ? pinnedApi : api));
+  write(root, lockPath, originalQueueLock);
+  if (scenario.adopted) git(root, ["apply", "--unidiff-zero", queueLockPatch]);
   const base = commit(root, "base");
   if (scenario.noApi) {
     write(root, otherPath, "export const unrelated = true;\n");
   } else if (!scenario.infrastructure) {
-    const dependencies = { ...api.dependencies, "pg-boss": scenario.version ?? "12.40.0" };
-    if (scenario.extraDependency) dependencies.unrelated = "1.0.0";
-    write(root, apiPath, JSON.stringify({ ...api, dependencies }));
+    const candidate = scenario.adopted
+      ? (scenario.removePin ? api : { ...pinnedApi, scripts: { dev: "bun src/server.ts" } })
+      : { ...api, dependencies: { ...api.dependencies, "pg-boss": scenario.version ?? "12.40.0" } };
+    if (scenario.extraDependency) candidate.dependencies.unrelated = "1.0.0";
+    write(root, apiPath, JSON.stringify(candidate));
   }
   if (!scenario.noLock && !scenario.ordinaryLock) {
-    lock.workspaces["apps/server/api"].dependencies["pg-boss"] = "12.40.0";
-    for (const resolution of [
-      "@opentelemetry/api@1.10.0", "cron-parser@5.10.6", "luxon@3.7.2", "non-error@0.1.0",
-      "pg-boss@12.40.0", "rrule-temporal@2.3.0", "serialize-error@13.1.0",
-      "tagged-tag@1.0.0", "temporal-spec@1.0.1", "serialize-error/type-fest@5.10.0",
-    ]) {
-      const packageKey = resolution.slice(0, resolution.lastIndexOf("@"));
-      const packageName = packageKey === "serialize-error/type-fest" ? "type-fest" : packageKey;
-      lock.packages[packageKey] = [packageName + resolution.slice(resolution.lastIndexOf("@"))];
-    }
-    if (scenario.extraLockPackage) lock.packages.pg = ["pg@8.24.0"];
-    write(root, lockPath, JSON.stringify(lock, null, 2));
+    git(root, ["apply", "--unidiff-zero", queueLockPatch]);
   }
-  if (scenario.ordinaryLock) {
-    lock.packages.pg = ["pg@8.24.0"];
-    write(root, lockPath, JSON.stringify(lock));
-  }
+  let lock = fs.readFileSync(path.join(root, lockPath), "utf8");
+  if (scenario.missingTransitive) lock = lock.replace(/^    "luxon": \[.*\],\n/m, "");
+  if (scenario.alteredSource) lock = lock.replace(
+    /https:\/\/registry\.npmmirror\.com\/pg-boss\//,
+    "https://example.invalid/pg-boss/",
+  );
+  if (scenario.extraLockPackage || scenario.ordinaryLock) lock = lock.replace('"pg@8.23.1"', '"pg@8.24.0"');
+  write(root, lockPath, lock);
   const feature = scenario.wrongOwner || scenario.noApi ? otherFeature : queueFeature;
   write(root, ".specify/change-bindings/queue.json", JSON.stringify({
     schemaVersion: 2,
