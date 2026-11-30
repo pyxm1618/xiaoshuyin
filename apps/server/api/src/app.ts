@@ -18,6 +18,7 @@ import { registerMessageRoutes } from './routes/messages.js';
 import { registerParticipationRoutes } from './routes/participations.js';
 import { registerProblemFormulationRoutes } from './routes/problem-formulations.js';
 import { registerGoalRoutes } from './routes/goals.js';
+import { registerCaregiverActionPlanRoutes } from './routes/caregiver-action-plan.js';
 import { registerDigitalUseAssessmentRoutes } from './routes/digital-use-assessment.js';
 import { registerDigitalUsePhoneContractRoutes } from './routes/digital-use-phone-contract.js';
 import { validatorCompiler, serializerCompiler } from 'fastify-type-provider-zod';
@@ -975,6 +976,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
   registerMessageRoutes(app, pool);
   registerProblemFormulationRoutes(app, pool);
   registerGoalRoutes(app, pool);
+  registerCaregiverActionPlanRoutes(app, pool);
   registerDigitalUseAssessmentRoutes(app, pool, {
     evidencePepper: runtime.evidencePepper,
     ...(options.digitalUseReview?.professionalContent === undefined

@@ -26,11 +26,12 @@ import {
   readDigitalUseAssessmentTarget,
   getCurrentProblemFormulation,
   getProblemFormulationByVersion,
-  hasTraceableProblemStatement,
   insertProblemFormulationAudit,
   insertProblemFormulationCaseEvent,
   insertProblemFormulationVersion,
   isDependencySubset,
+  listFormulationAccessibleEvidenceRefs,
+  isProblemFormulationAuthoritativeExecutionBasis,
   lockCaseForProblemFormulation,
   lockCurrentProblemFormulation,
   markCurrentFormulationSuperseded,
@@ -38,10 +39,12 @@ import {
   nextFormulationVersion,
   ProblemFormulationError,
   resolveActiveCaseParticipantPersonIds,
+  resolveConflictGroup,
   resolveEvidenceRefs,
   resolveTraceableStatement,
   toProblemFormulationDto,
   transitionProblemFormulationStatus,
+  validateFormulationConflicts,
   validateFormulationContent,
   revalidateStoredEvidenceDependencies,
   reassessmentBasisFingerprint,
@@ -287,7 +290,7 @@ async function revalidateStoredDependencies(
         'stored Consent dependency is no longer valid'
       );
     }
-    if (consent.decision !== 'GRANTED') {
+    if (consent.decision !== 'GRANTED' || !consent.is_chain_head) {
       throw pfError(
         'PROBLEM_FORMULATION_DEPENDENCY_INVALID',
         'stored Consent dependency is not GRANTED'
@@ -300,6 +303,112 @@ async function revalidateStoredDependencies(
       );
     }
   }
+}
+
+function formulationSourceRefs(content: ProblemFormulationContent): EvidenceRef[] {
+  return canonicalEvidenceRefs([
+    ...content.evidenceRefs,
+    ...(content.primaryProblem.evidenceRefs ?? []),
+    ...content.keyFactors.flatMap((factor) => factor.evidenceRefs),
+    ...content.unknowns.flatMap((unknown) => unknown.evidenceRefs),
+    ...content.conflicts.flatMap((conflict) => conflict.evidenceRefs ?? []),
+    ...content.dependencyRefs.flatMap((dependency) => dependency.type === 'EVIDENCE' ? [dependency.evidence] : []),
+  ]);
+}
+
+async function accessibleFormulationSources(
+  tx: pg.PoolClient,
+  caseId: string,
+  content: ProblemFormulationContent,
+  additionalRefs: readonly EvidenceRef[] = [],
+  confirmedSourceOwner?: string
+): Promise<EvidenceRef[] | null> {
+  const groupRefs: EvidenceRef[] = [];
+  for (const conflict of content.conflicts) {
+    if (!conflict.conflictGroupId) continue;
+    const group = await resolveConflictGroup(tx, caseId, conflict.conflictGroupId);
+    if (group.refs.length < 2) return null;
+    groupRefs.push(...group.refs);
+  }
+  const refs = canonicalEvidenceRefs([...formulationSourceRefs(content), ...groupRefs, ...additionalRefs]);
+  const accessible = await listFormulationAccessibleEvidenceRefs(tx, caseId, refs, confirmedSourceOwner);
+  return accessible.length === refs.length ? refs : null;
+}
+
+async function assertFormulationSourcesAccessible(
+  tx: pg.PoolClient,
+  caseId: string,
+  content: ProblemFormulationContent,
+  additionalRefs: readonly EvidenceRef[] = []
+): Promise<void> {
+  if (!await accessibleFormulationSources(tx, caseId, content, additionalRefs)) {
+    throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID', 'formulation source is unavailable for this purpose');
+  }
+}
+
+async function validateAccessibleFormulationContent(
+  tx: pg.PoolClient,
+  caseId: string,
+  content: ProblemFormulationContent
+): Promise<AuthoritativeEvidenceSet> {
+  await assertFormulationSourcesAccessible(tx, caseId, content);
+  return validateFormulationContent(tx, caseId, content);
+}
+
+async function hasCurrentFormulationConsent(
+  tx: pg.PoolClient,
+  dependencyRefs: readonly DependencyRef[]
+): Promise<boolean> {
+  for (const dep of dependencyRefs) {
+    if (dep.type !== 'CONSENT') continue;
+    const consent = await getConsentRecordForGate(tx, dep.id);
+    if (consent?.decision !== 'GRANTED' || !consent.is_chain_head ||
+        (dep.version !== undefined && Number(consent.version) !== dep.version)) return false;
+  }
+  return true;
+}
+
+/** Checks source authority and currentness without exposing formulation content. */
+export async function isUsableProblemFormulationExecutionBasis(
+  tx: pg.PoolClient,
+  row: ProblemFormulationRow,
+  scope: 'FAMILY_MANAGEMENT' | 'AUTHORIZED_CONTRACT_CONFIRMATION' = 'FAMILY_MANAGEMENT'
+): Promise<boolean> {
+  if (!isProblemFormulationAuthoritativeExecutionBasis(row)) return false;
+  const sourceOwner = scope === 'AUTHORIZED_CONTRACT_CONFIRMATION' ? row.confirmed_by_person_id : null;
+  if (scope === 'AUTHORIZED_CONTRACT_CONFIRMATION' && !sourceOwner) return false;
+
+  const content = contentOf(row);
+  const refs = await accessibleFormulationSources(tx, row.case_id, content, [], sourceOwner ?? undefined);
+  if (!refs?.length || !await hasCurrentFormulationConsent(tx, content.dependencyRefs)) return false;
+  const resolution = await resolveEvidenceRefs(tx, row.case_id, refs);
+  const members = [...resolution.members.values()];
+  if (resolution.missing.length > 0 || members.some((member) => !member.usable)) return false;
+
+  try {
+    await validateFormulationConflicts(tx, row.case_id, content, { refs, members }, sourceOwner ?? undefined);
+  } catch (error) {
+    if (!(error instanceof ProblemFormulationError) || error.code !== 'PROBLEM_FORMULATION_EVIDENCE_INVALID') {
+      throw error;
+    }
+    return false;
+  }
+  return true;
+}
+
+async function projectFormulationEnvelope(
+  tx: pg.PoolClient,
+  caseId: string,
+  result: Envelope
+): Promise<Envelope> {
+  if (result.current && (
+    !await accessibleFormulationSources(tx, caseId, result.current) ||
+    !await hasCurrentFormulationConsent(tx, result.current.dependencyRefs)
+  )) {
+    // Free text can carry private material anywhere in the snapshot.
+    return { caseVersion: result.caseVersion, current: null };
+  }
+  return result;
 }
 
 function envelope(caseVersion: number, row: ProblemFormulationRow | null): Envelope {
@@ -361,16 +470,19 @@ async function executeIdempotentBusiness(
   input: {
     actor: ServiceActor;
     commandType: string;
+    caseId: string;
     keyBytes: Buffer;
     slot: IdempotencySlot;
   },
   business: () => Promise<CommandResult>
 ): Promise<CommandResult> {
   if (input.slot.kind === 'REPLAY') {
-    const body = input.slot.body as { caseVersion?: unknown } | null;
+    const body = input.slot.body as Envelope | null;
     return {
       status: input.slot.status,
-      body: input.slot.body,
+      body: body?.current
+        ? await projectFormulationEnvelope(tx, input.caseId, body)
+        : input.slot.body,
       etag:
         body && typeof body.caseVersion === 'number'
           ? caseVersionEtag(body.caseVersion)
@@ -381,6 +493,10 @@ async function executeIdempotentBusiness(
   await tx.query(`SAVEPOINT ${savepoint}`);
   try {
     const result = await business();
+    const body = result.body as Envelope | null;
+    const projected = body?.current
+      ? { ...result, body: await projectFormulationEnvelope(tx, input.caseId, body) }
+      : result;
     await tx.query(`RELEASE SAVEPOINT ${savepoint}`);
     await completeIdempotency(tx, {
       actorAccountId: input.actor.accountId,
@@ -389,7 +505,7 @@ async function executeIdempotentBusiness(
       status: result.status,
       body: result.body,
     });
-    return result;
+    return projected;
   } catch (error) {
     const typed =
       error instanceof ProblemFormulationError
@@ -491,7 +607,7 @@ export async function prepareProblemFormulationInTransaction(
   const caseRow = await getCaseById(tx, input.caseId);
   if (!caseRow) throw httpError('CASE_NOT_FOUND', 'Case not found');
 
-  const authoritative = await validateFormulationContent(
+  const authoritative = await validateAccessibleFormulationContent(
     tx,
     input.caseId,
     input.content
@@ -543,7 +659,7 @@ export async function getCurrentProblemFormulationView(
       const caseRow = await getCaseById(tx, input.caseId);
       if (!caseRow) throw httpError('CASE_NOT_FOUND', 'Case not found');
       const current = await getCurrentProblemFormulation(tx, input.caseId);
-      return envelope(caseRow.version, current);
+      return projectFormulationEnvelope(tx, input.caseId, envelope(caseRow.version, current));
     }
   );
 }
@@ -613,6 +729,7 @@ async function startAssessmentAuthoritativeCommand(
     {
       actor: input.actor,
       commandType: 'CASE_START_ASSESSMENT',
+      caseId: input.caseId,
       keyBytes,
       slot,
     },
@@ -770,6 +887,7 @@ async function presentProblemFormulationAuthoritativeCommand(
     {
       actor: input.actor,
       commandType: 'PROBLEM_FORMULATION_PRESENT',
+      caseId: input.caseId,
       keyBytes,
       slot,
     },
@@ -778,7 +896,7 @@ async function presentProblemFormulationAuthoritativeCommand(
       const caseRow = await lockCase(tx, input.caseId);
       assertCaseGuards(caseRow, input.expectedCaseVersion, 'ASSESSMENT');
 
-      const authoritative = await validateFormulationContent(
+      const authoritative = await validateAccessibleFormulationContent(
         tx,
         input.caseId,
         input.content
@@ -909,7 +1027,7 @@ async function revalidateCurrent(
   caseId: string,
   current: ProblemFormulationRow
 ): Promise<AuthoritativeEvidenceSet> {
-  return validateFormulationContent(tx, caseId, contentOf(current));
+  return validateAccessibleFormulationContent(tx, caseId, contentOf(current));
 }
 
 export async function confirmProblemFormulation(
@@ -956,6 +1074,7 @@ export async function confirmProblemFormulation(
           {
             actor: input.actor,
             commandType: 'PROBLEM_FORMULATION_CONFIRM',
+            caseId: input.caseId,
             keyBytes,
             slot,
           },
@@ -1101,6 +1220,7 @@ export async function disputeProblemFormulation(
           {
             actor: input.actor,
             commandType: 'PROBLEM_FORMULATION_DISPUTE',
+            caseId: input.caseId,
             keyBytes,
             slot,
           },
@@ -1230,6 +1350,7 @@ export async function correctProblemFormulation(
           {
             actor: input.actor,
             commandType: 'PROBLEM_FORMULATION_CORRECT',
+            caseId: input.caseId,
             keyBytes,
             slot,
           },
@@ -1245,8 +1366,9 @@ export async function correctProblemFormulation(
         });
         assertStatusAllows('CORRECTION', current.status);
 
+        await assertFormulationSourcesAccessible(tx, input.caseId, contentOf(current));
         const merged = mergeCorrection(contentOf(current), input.changes);
-        const authoritative = await validateFormulationContent(tx, input.caseId, merged);
+        const authoritative = await validateAccessibleFormulationContent(tx, input.caseId, merged);
         const persons = await processingPersonIds(tx, {
           actor: input.actor,
           caseRow,
@@ -1503,6 +1625,7 @@ export async function resolveProblemFormulationReview(
           {
             actor: input.actor,
             commandType: 'PROBLEM_FORMULATION_REVIEW_RESOLVE',
+            caseId: input.caseId,
             keyBytes,
             slot,
           },
@@ -1565,6 +1688,9 @@ export async function resolveProblemFormulationReview(
                 reviewEvidenceRefs
               );
 
+              await assertFormulationSourcesAccessible(
+                tx, input.caseId, contentOf(current), reviewEvidenceRefs
+              );
               const authoritative: AuthoritativeEvidenceSet = {
                 refs: reviewEvidenceRefs,
                 members: [...reviewResolution.members.values()],
@@ -1619,8 +1745,9 @@ export async function resolveProblemFormulationReview(
                 'material change requires successor content'
               );
             }
+            await assertFormulationSourcesAccessible(tx, input.caseId, contentOf(current));
             const merged = mergeCorrection(contentOf(current), changes);
-            const authoritative = await validateFormulationContent(
+            const authoritative = await validateAccessibleFormulationContent(
               tx,
               input.caseId,
               merged
@@ -1753,6 +1880,7 @@ export async function reassessFromFormulation(
           {
             actor: input.actor,
             commandType: 'CASE_REASSESS_FROM_FORMULATION',
+            caseId: input.caseId,
             keyBytes,
             slot,
           },
