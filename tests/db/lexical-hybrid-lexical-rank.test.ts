@@ -1,6 +1,7 @@
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
+import { promisify } from 'node:util';
 import { Client, type PoolClient } from 'pg';
 import { expect, it, vi } from 'vitest';
 import { rankLexical } from '../../apps/server/api/src/ai/lexical-hybrid-retrieval/lexical-rank.js';
@@ -54,11 +55,14 @@ it('rejects duplicate, foreign, nonfinite and over-window database rows', async 
 const live = process.env.S25_LEXICAL_PG_VERIFY === '1' ? it : it.skip;
 const fixture = resolve('tests/fixtures/pg-jieba-readiness');
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
-const docker = (args: string[], timeout = 10_000, variables?: Record<string, string>) =>
-  execFileSync('docker', args, {
-    encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'pipe'],
+const execute = promisify(execFile);
+async function docker(args: string[], timeout = 10_000, variables?: Record<string, string>) {
+  const { stdout } = await execute('docker', args, {
+    encoding: 'utf8', timeout,
     env: variables ? { ...process.env, ...variables } : process.env,
-  }).trim();
+  });
+  return stdout.trim();
+}
 
 live('ranks only admitted rows on isolated PG18 with both extensions and the verified dictionary', async () => {
   const tag = 'xiaoshuyin-s25:' + randomUUID();
@@ -73,7 +77,7 @@ live('ranks only admitted rows on isolated PG18 with both extensions and the ver
   async function start(userDictionary: string) {
     const name = 'xsy-s25-' + randomUUID();
     names.push(name);
-    const id = docker(['run', '-d', '--name', name, '-p', '127.0.0.1::5432',
+    const id = await docker(['run', '-d', '--name', name, '-p', '127.0.0.1::5432',
       '-e', 'POSTGRES_PASSWORD', '-e', 'POSTGRES_MIGRATOR_PASSWORD', '-e', 'POSTGRES_APP_PASSWORD',
       '-v', resolve('db/init/01-roles.sh') + ':/docker-entrypoint-initdb.d/01-roles.sh:ro',
       '-v', resolve('db/init/02-pgvector.sh') + ':/docker-entrypoint-initdb.d/02-pgvector.sh:ro',
@@ -81,10 +85,10 @@ live('ranks only admitted rows on isolated PG18 with both extensions and the ver
       POSTGRES_PASSWORD: password, POSTGRES_MIGRATOR_PASSWORD: password, POSTGRES_APP_PASSWORD: password,
     });
     containers.push(id);
-    const mounts = JSON.parse(docker(['inspect', '--format', '{{json .Mounts}}', id])) as
+    const mounts = JSON.parse(await docker(['inspect', '--format', '{{json .Mounts}}', id])) as
       { Type: string; Name?: string }[];
     volumes.push(...mounts.flatMap((mount) => mount.Type === 'volume' && mount.Name ? [mount.Name] : []));
-    const port = Number(docker(['port', id, '5432/tcp']).split(':').at(-1));
+    const port = Number((await docker(['port', id, '5432/tcp'])).split(':').at(-1));
     const deadline = Date.now() + 40_000;
     async function connect(user: string) {
       const client = new Client({ host: '127.0.0.1', port, user, password, database: 'postgres',
@@ -118,18 +122,18 @@ live('ranks only admitted rows on isolated PG18 with both extensions and the ver
 
   try {
     try {
-      docker(['info', '--format', '{{.ServerVersion}}']);
-      docker(['build', '-q', '-t', tag, fixture], 300_000);
+      await docker(['info', '--format', '{{.ServerVersion}}']);
+      await docker(['build', '-q', '-t', tag, fixture], 300_000);
     } catch (error) {
       throw new Error('NOT_VERIFIED: isolated Docker image unavailable', { cause: error });
     }
-    const image = docker(['image', 'inspect', '--format', '{{.Id}}', tag]);
+    const image = await docker(['image', 'inspect', '--format', '{{.Id}}', tag]);
     const baseline = await start(lexicon.baseline_user_dict);
     const loaded = await start(dictionary);
     expect(await tokens(baseline.runtime)).not.toContain(term);
     expect(await tokens(loaded.runtime)).toContain(term);
-    const hash = docker(['exec', loaded.id, 'sh', '-c',
-      'sha256sum "$(pg_config --sharedir)/tsearch_data/xiaoshuyin_022_test.dict"']).split(/\s/)[0];
+    const hash = (await docker(['exec', loaded.id, 'sh', '-c',
+      'sha256sum "$(pg_config --sharedir)/tsearch_data/xiaoshuyin_022_test.dict"'])).split(/\s/)[0];
     expect(hash).toBe(lexicon.dictionary_sha256);
 
     const { rows: [environment] } = await loaded.runtime.query(`
@@ -195,19 +199,19 @@ live('ranks only admitted rows on isolated PG18 with both extensions and the ver
     }
     for (const name of names) {
       try {
-        const remaining = docker(['ps', '-aq', '--filter', 'name=^/' + name + '$']);
-        if (remaining) docker(['rm', '-fv', remaining]);
-        expect(docker(['ps', '-aq', '--filter', 'name=^/' + name + '$'])).toBe('');
+        const remaining = await docker(['ps', '-aq', '--filter', 'name=^/' + name + '$']);
+        if (remaining) await docker(['rm', '-fv', remaining]);
+        expect(await docker(['ps', '-aq', '--filter', 'name=^/' + name + '$'])).toBe('');
       } catch (error) { cleanupErrors.push(error); }
     }
     for (const volume of volumes) {
       try {
-        expect(docker(['volume', 'ls', '-q', '--filter', 'name=^' + volume + '$'])).toBe('');
+        expect(await docker(['volume', 'ls', '-q', '--filter', 'name=^' + volume + '$'])).toBe('');
       } catch (error) { cleanupErrors.push(error); }
     }
     try {
-      if (docker(['image', 'ls', '-q', tag])) docker(['image', 'rm', tag]);
-      expect(docker(['image', 'ls', '-q', tag])).toBe('');
+      if (await docker(['image', 'ls', '-q', tag])) await docker(['image', 'rm', tag]);
+      expect(await docker(['image', 'ls', '-q', tag])).toBe('');
     } catch (error) { cleanupErrors.push(error); }
     if (cleanupErrors.length) throw new AggregateError(cleanupErrors, 'S25 isolated PostgreSQL cleanup failed');
     console.info('S25 cleanup verified', { containers, volumes });

@@ -6,7 +6,11 @@ type LexicalRank = { chunkId: string; score: number; rank: number };
 
 const CONFIGURATION_SQL = `
   SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_jieba') AS has_extension,
-         to_regconfig('public.jiebacfg') IS NOT NULL AS has_config,
+         EXISTS (
+           SELECT 1 FROM pg_catalog.pg_ts_config AS configuration
+           JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = configuration.cfgnamespace
+           WHERE namespace.nspname = 'public' AND configuration.cfgname = 'jiebacfg'
+         ) AS has_config,
          current_setting('pg_jieba.user_dict', true) AS dictionary
 `;
 
