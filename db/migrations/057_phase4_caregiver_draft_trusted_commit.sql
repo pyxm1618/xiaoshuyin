@@ -218,7 +218,7 @@ DECLARE
   field text;
   operation text;
   proposal boolean;
-  session_epoch integer;
+  v_session_epoch integer;
   session_expires_at timestamptz;
   issued_at timestamptz;
   expires_at timestamptz;
@@ -293,13 +293,14 @@ BEGIN
        OR (envelope->>'sessionEpoch' ~ '^(0|[1-9][0-9]*)$') IS NOT TRUE THEN
       RAISE EXCEPTION 'CAREGIVER_DRAFT_TRUSTED_COMMIT_INVALID' USING ERRCODE = '42501';
     END IF;
-    session_epoch := (envelope->>'sessionEpoch')::integer;
+    v_session_epoch := (envelope->>'sessionEpoch')::integer;
     issued_at := (envelope->>'issuedAt')::timestamptz;
     expires_at := (envelope->>'expiresAt')::timestamptz;
     session_expires_at := (envelope->>'sessionExpiresAt')::timestamptz;
     IF (isfinite(issued_at) AND isfinite(expires_at) AND isfinite(session_expires_at)
         AND issued_at <= clock_timestamp() AND clock_timestamp() < expires_at
-        AND expires_at - issued_at <= interval '30 seconds' AND expires_at <= session_expires_at) IS NOT TRUE THEN
+        AND expires_at - issued_at <= interval '30 seconds' AND expires_at <= session_expires_at
+        AND (key_cutoff IS NULL OR expires_at <= key_cutoff)) IS NOT TRUE THEN
       RAISE EXCEPTION 'CAREGIVER_DRAFT_TRUSTED_COMMIT_INVALID' USING ERRCODE = '42501';
     END IF;
 
@@ -401,7 +402,8 @@ BEGIN
     approval := eligibility->'approvalProvenance';
     IF jsonb_typeof(eligibility) IS DISTINCT FROM 'object' OR NOT (eligibility ?& eligibility_fields)
        OR eligibility - eligibility_fields <> '{}'::jsonb
-       OR eligibility->'definitionRef' IS DISTINCT FROM release_ref
+       OR eligibility->'definitionRef' IS DISTINCT FROM
+          (release_ref || jsonb_build_object('sceneId', 'DIGITAL_USE', 'interventionCode', intent->'interventionCode'))
        OR eligibility->'definitionId' IS DISTINCT FROM intent->'definitionId'
        OR eligibility->'definitionVersion' IS DISTINCT FROM intent->'definitionVersion'
        OR eligibility->'definitionContentHash' IS DISTINCT FROM intent->'definitionHash'
@@ -468,7 +470,7 @@ BEGIN
 
   PERFORM 1 FROM public.accounts a JOIN public.persons p ON p.account_id = a.id
    WHERE a.id = public.app_account_id() AND p.id = public.app_person_id()
-     AND a.status = 'ACTIVE' AND a.session_epoch = session_epoch
+     AND a.status = 'ACTIVE' AND a.session_epoch = v_session_epoch
    FOR SHARE OF a, p;
   now_at := clock_timestamp();
   IF NOT FOUND OR now_at >= expires_at OR now_at >= session_expires_at
