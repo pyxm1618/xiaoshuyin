@@ -488,6 +488,19 @@
       }
     },
     {
+      "id": "phase4-caregiver-plan-execution-migration-053",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/053_phase4_caregiver_plan_execution.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
       "id": "common-core-goal-service",
       "match": {
         "kind": "EXACT",
