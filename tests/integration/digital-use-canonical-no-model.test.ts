@@ -1050,7 +1050,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
 
   });
 
-  async function prepareCatalogCase(label: string, caregiverMessage?: string, signInCode?: string, guardianEvidence: 'OBSERVATION' | 'RELAY' | null = null) {
+  async function prepareCatalogCase(label: string, caregiverMessage?: string, signInCode?: string, guardianEvidence: 'OBSERVATION' | 'RELAY' | 'CHILD_SELF_STATEMENT' | null = null) {
     const f = await fixture(label, signInCode);
     let caregiverMessageId: string | undefined;
     if (caregiverMessage !== undefined) {
@@ -1065,7 +1065,16 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     const scene = await finishA2010ForGoal(f);
     const formulation = await currentGoalFormulation(f);
     let guardianBaseline: { type: 'ASSERTION' | 'OBSERVATION'; id: string } | undefined;
-    if (guardianEvidence) {
+    if (guardianEvidence === 'CHILD_SELF_STATEMENT') {
+      const { rows: [childStatement] } = await admin.query(
+        `INSERT INTO assertions (family_id,case_id,subject_person_id,source_kind,source_person_id,
+          occurred_time_state,confirmation_status,kind,content)
+         VALUES ($1,$2,$3,'SELF_STATEMENT',$3,'UNKNOWN','UNCONFIRMED','STATEMENT',
+          'This statement is mine, not a caregiver observation.') RETURNING id`,
+        [f.familyId, f.caseId, f.targetPersonId],
+      );
+      guardianBaseline = { type: 'ASSERTION', id: childStatement.id };
+    } else if (guardianEvidence) {
       await admin.query('UPDATE person_compliance_profiles SET guardian_person_id=$1 WHERE person_id=$2',
         [f.manager.personId, f.targetPersonId]);
       const evidence = await withRlsTransaction(appPool, {
@@ -1589,6 +1598,31 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     } finally {
       catalogFixture.evaluate = undefined;
       catalogFixture.evaluateCommand = undefined;
+      catalogFixture.releases.length = 0;
+    }
+  });
+
+  it('rejects a child-sourced baseline at the caregiver selection endpoint', async () => {
+    const f = await prepareCatalogCase('caregiver-private-child-baseline', undefined, undefined, 'CHILD_SELF_STATEMENT');
+    const reviewer = await createCatalogReviewer();
+    const { definition, exactDefinition } = await createCatalogDefinition(reviewer);
+    const { rows: [basis] } = await admin.query(
+      `SELECT c.version,g.goal_id,g.version AS goal_version FROM cases c
+       JOIN goals g ON g.case_id=c.id AND g.confirmation_state='CONFIRMED' WHERE c.id=$1`, [f.caseId]);
+    catalogFixture.releases.push({ ...exactDefinition, scenePackageVersion: 'v1' });
+    try {
+      const result = await app.inject({
+        method: 'POST',
+        url: `/api/v1/cases/${f.caseId}/interventions/${definition.interventionCode}/select`,
+        headers: { ...commandHeaders(f.manager.token), 'if-match': `"case-v${basis.version}"` },
+        payload: { release: exactDefinition, goal: { id: basis.goal_id, version: basis.goal_version } },
+      });
+      expect(result.statusCode, result.body).toBe(404);
+      expect(result.json()).toMatchObject({ code: 'CASE_NOT_FOUND' });
+      const absence = await admin.query(
+        'SELECT 1 FROM intervention_instances WHERE case_id=$1', [f.caseId]);
+      expect(absence.rows).toEqual([]);
+    } finally {
       catalogFixture.releases.length = 0;
     }
   });
