@@ -1,10 +1,8 @@
 /**
  * T030 — Case contracts (packages/contracts/src/schemas.ts).
  *
- * CreateCaseRequest is a STRICT EMPTY business object: the idempotency key is
- * carried by the `Idempotency-Key` header, never by the body. Every
- * client-controlled field (including body `idempotencyKey`) must be rejected,
- * not stripped.
+ * Both CreateCaseRequest modes are strict. The idempotency key is carried by
+ * the `Idempotency-Key` header. Undeclared fields must be rejected.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -19,10 +17,15 @@ import {
 const KEY = 'case-key-0001';
 
 describe('CreateCaseRequest (T030)', () => {
-  it('accepts an empty business object only', () => {
+  it('preserves the empty legacy business object', () => {
     const parsed = CreateCaseRequest.safeParse({});
     expect(parsed.success).toBe(true);
     if (parsed.success) expect(parsed.data).toEqual({});
+  });
+
+  it('accepts only the exact ordinary-start mode', () => {
+    expect(CreateCaseRequest.parse({ mode: 'START_PRIMARY' })).toEqual({ mode: 'START_PRIMARY' });
+    expect(CreateCaseRequest.safeParse({ mode: 'other' }).success).toBe(false);
   });
 
   it('rejects a body-level idempotencyKey', () => {
@@ -50,11 +53,8 @@ describe('CreateCaseRequest (T030)', () => {
 
   for (const [field, value] of Object.entries(forbidden)) {
     it(`rejects undeclared field ${field}`, () => {
-      const parsed = CreateCaseRequest.safeParse({ [field]: value });
-      expect(parsed.success).toBe(false);
-      if (!parsed.success) {
-        expect(parsed.error.issues.some((i) => i.code === 'unrecognized_keys')).toBe(true);
-      }
+      expect(CreateCaseRequest.safeParse({ [field]: value }).success).toBe(false);
+      expect(CreateCaseRequest.safeParse({ mode: 'START_PRIMARY', [field]: value }).success).toBe(false);
     });
   }
 });
