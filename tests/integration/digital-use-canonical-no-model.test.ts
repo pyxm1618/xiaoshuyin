@@ -1241,10 +1241,13 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       expect(options.json()).toMatchObject({ availability: 'AVAILABLE', options: [exactDefinition] });
       const { caseVersion, goal } = options.json();
       const selectionHeaders = { ...commandHeaders(f.manager.token), 'if-match': `"case-v${caseVersion}"` };
-      const selectIntervention = () => app.inject({
+      const selectIntervention = (uppercase = false) => app.inject({
         method: 'POST', url: `/api/v1/cases/${f.caseId}/interventions/${definition.interventionCode}/select`,
         headers: selectionHeaders,
-        payload: { release: exactDefinition, goal },
+        payload: {
+          release: { ...exactDefinition, definitionId: uppercase ? exactDefinition.definitionId.toUpperCase() : exactDefinition.definitionId },
+          goal: { ...goal, id: uppercase ? goal.id.toUpperCase() : goal.id },
+        },
       });
       const defaultSelect = await selectIntervention();
       expect(defaultSelect.statusCode, defaultSelect.body).toBe(409);
@@ -1252,14 +1255,17 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       catalogFixture.evaluateCommand = evaluateCommand;
       const select = await selectIntervention();
       expect(select.statusCode, select.body).toBe(201);
+      const uppercaseSelectionReplay = await selectIntervention(true);
+      expect(uppercaseSelectionReplay.statusCode, uppercaseSelectionReplay.body).toBe(201);
+      expect(uppercaseSelectionReplay.json()).toEqual(select.json());
 
       const proposalVersion = select.json().caseVersion as number;
       const reviewAt = new Date(Date.now() + (fixedReviewDay ? 7.5 : 8) * 86400000).toISOString();
       const proposalHeaders = { ...commandHeaders(f.manager.token), 'if-match': `"case-v${proposalVersion}"` };
-      const propose = (payloadReviewAt: string, headers = proposalHeaders, exactGoal = goal, predecessorPlanVersionId?: string) => app.inject({
+      const propose = (payloadReviewAt: string, headers = proposalHeaders, exactGoal = goal, predecessorPlanVersionId?: string, uppercase = false) => app.inject({
         method: 'POST', url: `/api/v1/cases/${f.caseId}/plans/propose`, headers,
         payload: {
-          interventionInstanceId: select.json().interventionInstanceId,
+          interventionInstanceId: uppercase ? select.json().interventionInstanceId.toUpperCase() : select.json().interventionInstanceId,
           goal: exactGoal,
           caregiverExecution: { triggerOrCadence: 'Every evening', burden: 'One minute', barrierPlan: 'Use a written cue' },
           reviewAt: payloadReviewAt,
@@ -1278,7 +1284,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         reviewAt, rationale: expect.any(String), confirmation: null, followup: null,
         tasks: [expect.objectContaining({ ownerPersonId: f.manager.personId, requiredCollaboratorPersonIds: [] })],
       });
-      const replay = await propose(reviewAt);
+      const replay = await propose(reviewAt, proposalHeaders, { ...goal, id: goal.id.toUpperCase() }, undefined, true);
       expect(replay.statusCode, replay.body).toBe(201);
       expect(replay.json()).toEqual(draft.json());
       expect((await propose(new Date(Date.now() + 9 * 86400000).toISOString())).statusCode).toBe(409);
