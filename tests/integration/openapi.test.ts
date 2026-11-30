@@ -59,6 +59,8 @@ const FROZEN_SCHEMAS = [
   'ConsentRecord',
   'ConsentRequestResponse',
   'CreateCaseMessageRequest',
+  'InitialProblemStatementConflictError',
+  'InitialProblemStatementReceiptResponse',
   'CreateCaseRequest',
   'CreateConsentRequestRequest',
   'CreateFamilyRequest',
@@ -178,7 +180,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
     }
   });
 
-it('contains the exact frozen operation inventory including FE002 and the caregiver draft read', () => {
+it('contains the exact frozen operation inventory including FE002, W2 receipt and caregiver draft read', () => {
     const spec = JSON.parse(readFileSync(SPEC_PATH, 'utf-8'));
     const operations: string[] = [];
     for (const [path, methods] of Object.entries<any>(spec.paths)) {
@@ -211,6 +213,7 @@ it('contains the exact frozen operation inventory including FE002 and the caregi
       'POST /api/v1/cases/{id}/goals',
       'POST /api/v1/cases/{id}/interventions/{code}/select',
       'POST /api/v1/cases/{id}/messages',
+      'GET /api/v1/cases/{id}/messages/initial-statement-receipt',
       'POST /api/v1/cases/{id}/participation-invites',
       'POST /api/v1/cases/{id}/plans/propose',
       'POST /api/v1/cases/{id}/switch-primary',
@@ -323,8 +326,9 @@ it('contains the exact frozen operation inventory including FE002 and the caregi
       '/api/v1/identity-bindings/session',
       '/api/v1/identity-bindings/pending',
       '/api/v1/identity-bindings/pairing-decision',
-      // Slice 3 (003-evidence-core) — the single approved message POST.
+      // Slice 3 (003-evidence-core) — the approved message POST and W2 receipt GET.
       '/api/v1/cases/{id}/messages',
+      '/api/v1/cases/{id}/messages/initial-statement-receipt',
       // Common Core Goal runtime — single SAVE / CONFIRM surface.
       '/api/v1/cases/{id}/goals',
       // Phase 4 caregiver Intervention options, draft commands and exact draft read.
