@@ -330,6 +330,7 @@
         "kind": "SHARED",
         "features": [
           "002-case-core",
+          "003-evidence-core",
           "004-case-participant-core",
           "008-problem-formulation-core",
           "foundation-remaining-remediation",
@@ -350,6 +351,7 @@
         "kind": "SHARED",
         "features": [
           "002-case-core",
+          "003-evidence-core",
           "004-case-participant-core",
           "008-problem-formulation-core",
           "foundation-remaining-remediation",
@@ -370,6 +372,7 @@
         "kind": "SHARED",
         "features": [
           "002-case-core",
+          "003-evidence-core",
           "004-case-participant-core",
           "008-problem-formulation-core",
           "foundation-remaining-remediation",
@@ -1136,6 +1139,7 @@
         "kind": "SHARED",
         "features": [
           "002-case-core",
+          "003-evidence-core",
           "001-family-identity-core",
           "004-case-participant-core",
           "008-problem-formulation-core",
@@ -1562,6 +1566,19 @@
         "features": [
           "003-evidence-core",
           "004-case-participant-core"
+        ]
+      }
+    },
+    {
+      "id": "initial-problem-statement-provenance-migration-055",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/055_initial_problem_statement_provenance.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "003-evidence-core"
         ]
       }
     }
