@@ -1715,6 +1715,16 @@
           }
         },
         "responses": {
+          "200": {
+            "description": "普通开始承接获准读取的当前主案",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaseResponse"
+                }
+              }
+            }
+          },
           "201": {
             "description": "Case 已创建（或幂等重放原结果）",
             "content": {
@@ -1756,7 +1766,7 @@
             }
           },
           "409": {
-            "description": "`CURRENT_FAMILY_AMBIGUOUS`（current Family 无法唯一解析，真实可达） / `IDEMPOTENCY_PAYLOAD_MISMATCH`（共享幂等合同；当前 public HTTP command shape 下不可达）",
+            "description": "`CURRENT_FAMILY_AMBIGUOUS` / `IDEMPOTENCY_PAYLOAD_MISMATCH` / `CASE_START_RECHECK_REQUIRED`（普通开始的历史主案已变更，请重新查询）",
             "content": {
               "application/json": {
                 "schema": {
@@ -2041,7 +2051,7 @@
             }
           },
           "409": {
-            "description": "`CURRENT_FAMILY_AMBIGUOUS` / `IDEMPOTENCY_PAYLOAD_MISMATCH`",
+            "description": "`CURRENT_FAMILY_AMBIGUOUS` / `IDEMPOTENCY_PAYLOAD_MISMATCH` / initial statement conflicts",
             "content": {
               "application/json": {
                 "schema": {
@@ -2051,8 +2061,108 @@
                     },
                     {
                       "$ref": "#/components/schemas/IdempotencyPayloadMismatchError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InitialProblemStatementConflictError"
                     }
                   ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`VALIDATION_ERROR`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cases/{id}/messages/initial-statement-receipt": {
+      "get": {
+        "tags": [
+          "case"
+        ],
+        "operationId": "getInitialProblemStatementReceipt",
+        "summary": "Recover a current initial problem statement receipt",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current receipt or unconfirmed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InitialProblemStatementReceiptResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`UNAUTHENTICATED`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthenticatedError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`CURRENT_FAMILY_NOT_FOUND` / `CASE_NOT_FOUND`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/CurrentFamilyNotFoundError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CaseNotFoundError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`CURRENT_FAMILY_AMBIGUOUS`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CurrentFamilyAmbiguousError"
                 }
               }
             }
@@ -26476,9 +26586,26 @@
         "additionalProperties": false
       },
       "CreateCaseRequest": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "const": "START_PRIMARY"
+              }
+            },
+            "required": [
+              "mode"
+            ],
+            "additionalProperties": false
+          }
+        ]
       },
       "CaseResponse": {
         "type": "object",
@@ -26679,18 +26806,92 @@
         "additionalProperties": false
       },
       "CreateCaseMessageRequest": {
-        "type": "object",
-        "properties": {
-          "content": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 8000
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "content": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 8000
+              }
+            },
+            "required": [
+              "content"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "content": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 8000
+              },
+              "mode": {
+                "type": "string",
+                "const": "INITIAL_PROBLEM_STATEMENT"
+              },
+              "expectedCaseVersion": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "SELF_STATEMENT",
+                  "RELAYED_BY_SUBMITTER"
+                ]
+              },
+              "submission": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "W1_CREATED"
+                      },
+                      "startIdempotencyKey": {
+                        "type": "string",
+                        "minLength": 8,
+                        "maxLength": 128
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "startIdempotencyKey"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "CASE_SCOPED"
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "required": [
+              "content",
+              "mode",
+              "expectedCaseVersion",
+              "source",
+              "submission"
+            ],
+            "additionalProperties": false
           }
-        },
-        "required": [
-          "content"
-        ],
-        "additionalProperties": false
+        ]
       },
       "CaseMessageResponse": {
         "type": "object",
@@ -26715,6 +26916,69 @@
           "id",
           "caseId",
           "recordedAt"
+        ],
+        "additionalProperties": false
+      },
+      "InitialProblemStatementReceiptResponse": {
+        "type": "object",
+        "properties": {
+          "receipt": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "caseId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "recordedAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                  }
+                },
+                "required": [
+                  "id",
+                  "caseId",
+                  "recordedAt"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "receipt"
+        ],
+        "additionalProperties": false
+      },
+      "InitialProblemStatementConflictError": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "INITIAL_STATEMENT_RECHECK_REQUIRED",
+              "INITIAL_STATEMENT_ALREADY_RECORDED",
+              "INITIAL_STATEMENT_START_NOT_CREATED"
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
         ],
         "additionalProperties": false
       },

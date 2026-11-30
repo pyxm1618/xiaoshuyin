@@ -7,11 +7,26 @@
 
 ---
 
+## W1 普通开始增量（2026-11-30）
+
+依据 FR-W1-01–04（V1 产品 §2.1 / U04 / U05；V1 技设 §5 / §28.3 / §28.11）。
+
+- 旧严格空对象分支继续沿用以下历史事务及 `201 + CaseResponse` 重放语义。
+- 请求严格体为 `{"mode":"START_PRIMARY"}` 时，幂等 identity 仍是 actor、CASE_CREATE、精确 key。
+  两模式哈希为 `{familyId, body}`，body 取实际成功解析的请求体，同键跨模式冲突返回 409。
+- 首次及普通开始重放分支沿同一 RLS 事务取得 Family 行锁，在锁后复查 CASE_CREATE，
+  读取并锁定当前未结主案。无锁或多主案是完整性失败。首次无案只创建主案并持久化 201。
+  首次有案须经过真实 CASE_READ，持久化 200。显式鉴权拒绝统一 403，事务回滚。
+- 普通开始重放只接受合法的历史 200/201 和主案投影。在锁内确认仍是同一当前主案且有 CASE_READ
+  后，返回历史状态码和当前获准投影。当前主案消失或变更时返回无案标识的
+  409 CASE_START_RECHECK_REQUIRED，不更新幂等记录、不换案。保持基础设施故障与权限拒绝的区分。
+- 已有主案、普通开始并发落败或重放都不新增 Case、建案事件、审计或 Message。
+
 ## 1. 端点与数据访问总览
 
 | 端点 | 动作 | 授权 | 数据访问 | 写副作用 |
 |---|---|---|---|---|
-| `POST /api/v1/cases` | `CASE_CREATE` | 当前 Family 的 V1 管理主体 | Family 行锁、cases / events / audit / idempotency 写入 | Case + case_event + business_audit_event + idempotency |
+| `POST /api/v1/cases` | `CASE_CREATE`；普通开始承接现主案另验 `CASE_READ` | 当前 Family 的 V1 管理主体 | Family 行锁、Case 与幂等记录 | 建案写 Case、建案事件及审计；普通开始承接现主案只登记幂等结果 |
 | `GET /api/v1/cases` | `CASE_LIST` | 同上 | `cases` 只读 | 无 |
 | `GET /api/v1/cases/:id` | `CASE_READ` | 同上（无资格统一 404） | `cases` 只读（RLS 限定 Family） | 无 |
 
@@ -160,24 +175,24 @@ request_hash = sha256(canonicalJson({
 | `Idempotency-Key` header | 否 | 已在 scope 中；header 不进入 body |
 | `actor_account_id` | 否 | 已在 scope 中 |
 | `command_type` | 否 | 已在 scope 中 |
-| 请求体业务字段 | 是（当前恒为 `{}`） | 保持「同 key 不同 payload → 409」语义；body 不得含 `idempotencyKey` |
+| 严格解析后的请求体 | 是（旧模式 `{}` 或普通开始 `{"mode":"START_PRIMARY"}`） | 区分两种合法请求；幂等键只由 header 承载 |
 
-**可达性（冻结澄清）**：在**当前 V1 管理语义 + 同一 actor + 同一 current Family canonical context** 下，public `POST /api/v1/cases` 的 business body 恒为 `{}`（`Idempotency-Key` 在 header），`familyId` 由服务端 current Family 解析唯一确定。因此当前 public HTTP command shape **不存在第二种合法 business payload**，mismatch 分支在 HTTP 层不可达；该分支在 shared idempotency domain / repository contract 层验证。
+**可达性**：同一 actor 和服务端当前 Family 下，旧空对象模式内的 canonical body 恒为 `{}`。在旧空对象与普通开始之间复用同一 key 时，HTTP 层可达 `409 IDEMPOTENCY_PAYLOAD_MISMATCH`。共享幂等层仍独立验证不同 hash 的 mismatch。
 
-canonical hash 仍保留 `{ familyId: verifiedCurrentFamilyId, body: {} }`。未来若正式语义允许同一 actor 在多个 Family 执行 `CASE_CREATE`，相同 scope key + 不同 `familyId` 会得到不同 hash 并正确进入 mismatch；这不是当前 public HTTP 测试场景，不得删除 `familyId` hash。
+两种模式都用 `{familyId: verifiedCurrentFamilyId, body}` 计算 canonical hash。旧空对象的历史 hash 保持原值。服务端 Family 仍参与 hash，不得用伪造 Family 上下文测试跨模式冲突。
 
 ### 5.3 决策表
 
 | 现有记录 | hash 比较 | 结果 |
 |---|---|---|
 | 无 | — | `EXECUTE`（首次，占位后执行业务） |
-| 有 | 相同 | `REPLAY`：返回原 status / body；不写新 Case / event / audit |
+| 有 | 相同 | `REPLAY`：旧模式返回原 201 和历史响应；普通开始按 W1 增量复核权限和主案，再返回原状态码与当前获准投影或无案标识的错误。均不写 Case、建案事件或审计。 |
 | 有 | 不同 | `MISMATCH`：409 `IDEMPOTENCY_PAYLOAD_MISMATCH`；不修改原 Case |
 
 **验证分层（必须遵守）**
-- HTTP integration：只验证 same key replay、concurrent same key、Case/event/audit 不重复。
+- HTTP integration：验证同键重放、并发同键、跨模式冲突、普通开始现态重查及零额外建案副作用。
 - shared idempotency contract（domain / repository-service）：验证 same scope key + different `request_hash` → `MISMATCH` → 409 映射。
-- **禁止**声称 public HTTP API 存在可达的合法 different-payload 请求；**禁止**用换 actor（scope 改变）制造 mismatch。
+- 禁止用切换 actor（scope 改变）制造跨模式 mismatch。
 
 ### 5.4 占位与回填（CASE_CREATE bytea path）
 
@@ -186,14 +201,14 @@ canonical hash 仍保留 `{ familyId: verifiedCurrentFamilyId, body: {} }`。未
   —— `idempotency_key` 为 NULL，`idempotency_key_bytes` = logical key 的 **UTF-16LE bytes**。
 - 唯一身份：`(actor_account_id, command_type, idempotency_key_bytes)`；`003` 的 representation CHECK 保证「非 CASE_CREATE → text only；CASE_CREATE → 恰有其一」。
 - `getReservedIdempotency`：先按 bytes 查 `FOR SHARE`；未命中且 logical key 为 text-safe 时兼容 legacy `CASE_CREATE` text 行（`idempotency_key = $3 AND idempotency_key_bytes IS NULL`）。
-- 业务成功后：同一事务 `completeIdempotency` 按 bytes 回填 `201` + 完整响应体。
+- 业务成功后：在同一事务按 bytes 回填状态和完整响应。新建案或旧模式返回 201；普通开始承接获准现主案返回 200。
 - 并发同 key：第二个事务等待唯一索引判定；第一个提交则 REPLAY，第一个回滚则第二个执行。
 - 占位值在事务外不可见，不泄露。
 - **Slice 1 六个既有命令继续使用 text `idempotency_key` path**；不得删除 `003`、不得把 `CASE_CREATE` 改回 text、不得修改 Slice 1 六命令的物理语义。
 
 ---
 
-## 6. Case Create 事务序列（冻结）
+## 6. 旧空对象 Case Create 事务序列（冻结）
 
 ```text
 0. 认证（Bearer → actor）
@@ -227,7 +242,7 @@ canonical hash 仍保留 `{ familyId: verifiedCurrentFamilyId, body: {} }`。未
 
 **不变量**
 - 所有写步骤同一事务；任一失败整体回滚。
-- REPLAY 分支不获取 Family 锁，不写业务。
+- 旧空对象的 REPLAY 分支不取得 Family 锁；普通开始重放遵循 W1 锁内复核流程。两者都不新增业务记录。
 - 锁顺序固定；未来 Case 写命令必须沿用「先 Family 行锁」。
 - 应用不自动重试；锁超时 / 死锁 → 500 真实失败。
 
@@ -238,10 +253,11 @@ canonical hash 仍保留 `{ familyId: verifiedCurrentFamilyId, body: {} }`。未
 | 错误码 | HTTP | 使用场景 | 响应体 |
 |---|---:|---|---|
 | `UNAUTHENTICATED` | 401 | 缺少 / 无效 token | `{code,message}` |
-| `CASE_ACCESS_DENIED` | 403 | Family 已解析，actor 非管理主体（list / create） | 无 Case 数据 |
+| `CASE_ACCESS_DENIED` | 403 | Family 已解析，但 list / create 授权失败，或普通开始的现主案读取授权失败 | 无 Case 数据或存在性提示 |
 | `CURRENT_FAMILY_NOT_FOUND` | 404 | 当前 Family 未解析（Slice 1 语义；包括 actor 不是目标 Family 成员 / 仅有 guardian relationship） | 无 Case 数据 |
 | `CASE_NOT_FOUND` | 404 | 详情：不存在 / 跨 Family / 无资格（Family 已解析） | 逐字节一致，无 Case 字段 |
 | `IDEMPOTENCY_PAYLOAD_MISMATCH` | 409 | 同 key 不同 hash | 不改原 Case |
+| `CASE_START_RECHECK_REQUIRED` | 409 | 普通开始的历史目标已非当前主案 | 无案标识，不重建、不改原记录 |
 | `VALIDATION_ERROR` | 422 | strict schema 失败（含越权字段）；缺失 / 非法 `Idempotency-Key` header | **零业务写入**：Case / `case_event` / `business_audit_event` / 新幂等结果均无新增 |
 | `INTERNAL_ERROR` | 500 | 未预期错误 / 不变量破坏 | 不伪装成功 |
 
