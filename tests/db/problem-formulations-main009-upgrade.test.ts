@@ -597,6 +597,14 @@ async function assertUnionConstraints(
     commandSet.add('STAFF_AUTHORITY_GRANT');
     commandSet.add('STAFF_AUTHORITY_REVOKE');
   }
+  const { rows: [gateway] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    ['048_phase4_caregiver_draft_gateway.sql'],
+  );
+  if (gateway?.applied) {
+    commandSet.add('CASE_SELECT_INTERVENTION');
+    commandSet.add('CASE_PROPOSE_PLAN');
+  }
   const commandLiterals = literalsOf(definitions.get('idempotency_keys_command_type_check')!);
   expect(new Set(commandLiterals)).toEqual(commandSet);
 
