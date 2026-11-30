@@ -727,6 +727,27 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     expectCurrent(await respond(f, scene, 'A2005', { decision: 'WILLING' }, 'a2005-try'), 'A2007');
   });
 
+  it.each([
+    { node: 'A2004', decision: 'UNKNOWN', reason: 'A2004_DISCUSS_WITH_CHILD', guidance: '先问问孩子希望怎么安排' },
+    { node: 'A2004', decision: 'DECLINED', reason: 'ASSESSMENT_RESPONSE_DECLINED', guidance: '已记录这次暂不回答' },
+    { node: 'A2005', decision: 'QUESTIONS', reason: 'A2005_LEARN_DURING_PRACTICE', guidance: '过程中再了解' },
+    { node: 'A2005', decision: 'DECLINED', reason: 'ASSESSMENT_RESPONSE_DECLINED', guidance: '已记录这次暂不回答' },
+  ])('shows $node guidance after a real $decision response', async ({ node, decision, reason, guidance }) => {
+    const f = await fixture('guidance-' + node.toLowerCase() + '-' + decision.toLowerCase());
+    let scene = await enterA2004(f);
+    if (node === 'A2005') scene = await respond(f, scene, 'A2004', { decision: 'YES' }, 'enter-guidance-a2005');
+    scene = await respond(f, scene, node, { decision }, 'submit-guidance-response');
+    expect(scene.currentNode).toMatchObject({ nodeCode: node, status: 'IN_PROGRESS', branchReasonCodes: [reason] });
+
+    const read = await app.inject({
+      method: 'GET',
+      url: `/api/v1/cases/${f.caseId}/scene/nodes/${node}`,
+      headers: auth(f.manager.token),
+    });
+    expect(read.statusCode, read.body).toBe(200);
+    expect(read.json().content).toMatchObject({ availability: 'AVAILABLE', body: expect.stringContaining(guidance) });
+  });
+
   it.each(['UNDETERMINED', 'TRIED_BEFORE_NOT_WORKED', 'UNWILLING'])(
     'routes the A2005 response %s through A2008',
     async (decision) => {
