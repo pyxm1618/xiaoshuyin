@@ -813,7 +813,7 @@ export function buildOpenApiDocument() {
         requestBody: refBody('CreateParticipationResponseRequest'),
         responses: {
           '201': refResponse(
-            'Child-authored participation response recorded',
+            'Authenticated participant response recorded',
             'ParticipationResponseDto'
           ),
           '401': refResponse('`UNAUTHENTICATED`', 'UnauthenticatedError'),

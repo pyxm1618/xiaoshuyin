@@ -2812,7 +2812,7 @@
         },
         "responses": {
           "201": {
-            "description": "Child-authored participation response recorded",
+            "description": "Authenticated participant response recorded",
             "content": {
               "application/json": {
                 "schema": {

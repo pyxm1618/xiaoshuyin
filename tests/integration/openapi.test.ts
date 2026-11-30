@@ -335,7 +335,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       '/api/v1/participations/{id}/decline',
       '/api/v1/participations/{id}/withdraw',
       '/api/v1/participations/{id}',
-      // R01 — formalized child-authored participation response (supersedes DEFERRED).
+      // R01 — formalized participant-authored participation response (supersedes DEFERRED).
       '/api/v1/participations/{id}/responses',
       // Slice 7 (007-case-primary-switch) — the single approved switch POST.
       '/api/v1/cases/{id}/switch-primary',

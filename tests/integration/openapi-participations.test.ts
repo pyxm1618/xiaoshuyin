@@ -7,7 +7,7 @@ const spec = JSON.parse(
 );
 
 describe('Generated OpenAPI — Slice 4 participation surface', () => {
-  it('exposes the six frozen participation operations plus the formalized child response operation', () => {
+  it('exposes the six frozen participation operations plus the self-authored participation response operation', () => {
     const operations: string[] = [];
     for (const [path, item] of Object.entries(spec.paths as Record<string, any>)) {
       if (!path.includes('participation')) continue;
@@ -26,7 +26,7 @@ describe('Generated OpenAPI — Slice 4 participation surface', () => {
     ]);
   });
 
-  it('formalizes the child response operation without widening authority', () => {
+  it('formalizes each participant’s own response without widening authority', () => {
     const operation = (spec.paths as Record<string, any>)['/api/v1/participations/{id}/responses']?.post;
     expect(operation).toBeDefined();
     expect(operation.operationId).toBe('createParticipationResponse');

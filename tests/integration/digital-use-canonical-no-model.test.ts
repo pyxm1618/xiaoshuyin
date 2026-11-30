@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
+import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
 import { createAdminPool } from '../setup/db.js';
 import {
   auth,
@@ -101,18 +102,26 @@ describe('Slice 12 canonical no-model production orchestration', () => {
          now() - interval '1 minute','migration:slice12-canonical-no-model'
        )`
     );
+    await migrator.query(
+      `SELECT app.publish_compliance_feature_policy(
+         'DIGITAL_USE_FAMILY_ALLIANCE_RUNTIME','v1',NULL,1,
+         'NOT_APPLICABLE','BASELINE','BASELINE','BASELINE','BASELINE',
+         'Canonical Goal correction fixture','evidence://slice12/goal-correction',
+         now() - interval '1 minute','migration:slice12-goal-correction'
+       )`
+    );
   });
 
   afterAll(async () => {
     await admin.query(
       `UPDATE compliance_feature_policies
           SET superseded_by_policy_id = NULL
-        WHERE feature_code='DIGITAL_USE_ASSESSMENT_RUNTIME'
+        WHERE feature_code IN ('DIGITAL_USE_ASSESSMENT_RUNTIME','DIGITAL_USE_FAMILY_ALLIANCE_RUNTIME')
           AND feature_contract_revision='v1'`
     ).catch(() => undefined);
     await admin.query(
       `DELETE FROM compliance_feature_policies
-        WHERE feature_code='DIGITAL_USE_ASSESSMENT_RUNTIME'
+        WHERE feature_code IN ('DIGITAL_USE_ASSESSMENT_RUNTIME','DIGITAL_USE_FAMILY_ALLIANCE_RUNTIME')
           AND feature_contract_revision='v1'`
     ).catch(() => undefined);
     await migrator.end().catch(() => undefined);
@@ -487,6 +496,254 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     expect(visitedNodes).toContain('A3000');
     expect(networkRouteTruthCalls).toBe(0);
   });
+
+  it('keeps a non-time A2007 response open and produces a readable plan after correction', async () => {
+    const f = await fixture('timeline-meaningful-input');
+    let scene = await enterA2004(f);
+    scene = await respond(f, scene, 'A2004', { decision: 'YES' }, 'timeline-a2004');
+    scene = await respond(f, scene, 'A2005', { decision: 'WILLING' }, 'timeline-a2005');
+
+    scene = await respond(f, scene, 'A2007', {
+      timeline: { undecided: false },
+    }, 'timeline-undecided');
+    expect(scene.currentNode).toMatchObject({
+      nodeCode: 'A2007',
+      status: 'IN_PROGRESS',
+      branchReasonCodes: ['A2007_TIMELINE_REQUIRED'],
+    });
+    expect(scene.nodes.some((node: any) =>
+      ['A2010', 'A3000', 'A4001'].includes(node.nodeCode)
+    )).toBe(false);
+    expect(scene.artifacts).toHaveLength(0);
+
+    scene = await respond(f, scene, 'A2007', {
+      timeline: { allianceCommunicationDays: 6, reviewDate: '2026-12-01', cadence: 'weekly' },
+    }, 'timeline-corrected');
+    scene = await respond(f, scene, 'A2010', { action: 'GENERATE_SUMMARY' }, 'timeline-summary');
+    const summary = scene.artifacts.find((artifact: any) => artifact.type === 'SOLUTION_SUMMARY');
+    expect(summary.data.document).toMatchObject({
+      title: '手机使用方案总结',
+      timing: [
+        { label: '与家庭成员沟通', time: '6 天' },
+        { label: '回顾日期', time: '2026-12-01' },
+        { label: '回顾频率', time: '每周' },
+      ],
+      nextSteps: [{ nodeCode: 'A3000' }, { nodeCode: 'A4001' }],
+      reminderNote: expect.stringContaining('尚未安排提醒'),
+    });
+    expect(scene.activeNodes.map((node: any) => node.nodeCode)).toEqual(
+      expect.arrayContaining(['A3000', 'A4001'])
+    );
+  });
+
+  it.each(['AVAILABLE', 'COMPLETED'])(
+    'repairs a historical invalid timeline from an %s A2010 projection',
+    async (legacyStatus) => {
+      const f = await fixture('timeline-legacy-invalid-' + legacyStatus.toLowerCase());
+      let scene = await enterA2004(f);
+      scene = await respond(f, scene, 'A2004', { decision: 'YES' }, 'legacy-a2004');
+      scene = await respond(f, scene, 'A2005', { decision: 'WILLING' }, 'legacy-a2005');
+      const legacyTimelineRevision = scene.currentNode.revision + 1;
+
+      // Represent a timeline and route recorded by the first V1 implementation.
+      const { legacyId, legacySummaryId } = await withRlsTransaction(appPool, {
+        familyId: f.familyId,
+        accountId: f.manager.accountId,
+        personId: f.manager.personId,
+        purpose: 'FAMILY_MANAGEMENT',
+      }, async (tx) => {
+        const legacy = await tx.query<{ id: string }>(
+          `INSERT INTO scene_artifacts
+             (family_id,case_id,scene_package_version,artifact_type,schema_version,source_node_code,
+              data,owner_person_id,visibility,source_refs,revision)
+           VALUES ($1,$2,'v1','TIMELINE','v1','A2007',
+                   '{"timeline":{"undecided":false}}'::jsonb,$3,'FAMILY_AUTHORIZED','[]'::jsonb,1)
+           RETURNING id`,
+          [f.familyId, f.caseId, f.manager.personId]
+        );
+        const legacyId = legacy.rows[0]!.id;
+        const oldRefs = JSON.stringify([{ type: 'SCENE_ARTIFACT', id: legacyId }]);
+        await tx.query(
+          `UPDATE scene_node_states SET status='COMPLETED',completed_at=now(),
+             revision=revision+1,branch_reason_codes=ARRAY['TIMELINE_SET'],output_refs=$2
+           WHERE case_id=$1 AND node_code='A2007'`,
+          [f.caseId, oldRefs]
+        );
+        let legacySummaryId: string | null = null;
+        if (legacyStatus === 'COMPLETED') {
+          const old = await tx.query<{ id: string }>(
+            `INSERT INTO scene_artifacts
+               (family_id,case_id,scene_package_version,artifact_type,schema_version,source_node_code,
+                data,owner_person_id,visibility,source_refs,revision)
+             VALUES ($1,$2,'v1','SOLUTION_SUMMARY','v1','A2010',
+                     $3::jsonb,$4,'FAMILY_AUTHORIZED',$5,1)
+             RETURNING id`,
+            [f.familyId, f.caseId, JSON.stringify({
+              derivedFromTimelineArtifactId: legacyId,
+              timeline: { timeline: { undecided: false } },
+            }), f.manager.personId, oldRefs]
+          );
+          legacySummaryId = old.rows[0]!.id;
+        }
+        await tx.query(
+          `INSERT INTO scene_node_states
+             (family_id,case_id,scene_package_version,node_code,source_node_code,
+              status,branch_reason_codes,input_refs,output_refs,completed_at,revision)
+           VALUES ($1,$2,'v1','A2010','A 2010',$3,ARRAY['TIMELINE_SET'],$4,$5,
+                   CASE WHEN $3::scene_node_status='COMPLETED' THEN now() END,1)`,
+          [
+            f.familyId, f.caseId, legacyStatus, oldRefs,
+            JSON.stringify(legacySummaryId ? [{ type: 'SCENE_ARTIFACT', id: legacySummaryId }] : []),
+          ]
+        );
+        if (legacySummaryId) {
+          await tx.query(
+            `INSERT INTO scene_node_states
+               (family_id,case_id,scene_package_version,node_code,source_node_code,
+                status,branch_reason_codes,completed_at,revision)
+             VALUES
+               ($1,$2,'v1','A3000','A3000','COMPLETED',ARRAY['FAMILY_ALLIANCE_SELF_ASSESSMENT_COMPLETE'],now(),1),
+               ($1,$2,'v1','A4001','A4001','BLOCKED',ARRAY['LEGACY_CONTRACT_BLOCKED'],now(),1)`,
+            [f.familyId, f.caseId]
+          );
+        }
+        return { legacyId, legacySummaryId };
+      });
+      const reads = await app.inject({
+        method: 'GET',
+        url: `/api/v1/cases/${f.caseId}/scene`,
+        headers: auth(f.manager.token),
+      });
+      expect(reads.statusCode, reads.body).toBe(200);
+      const refreshed = reads.json();
+      const historySummaryNode = refreshed.nodes.find((node: any) => node.nodeCode === 'A2010');
+      const stopped = await app.inject({
+        method: 'POST',
+        url: `/api/v1/cases/${f.caseId}/scene/nodes/A2010/responses`,
+        headers: commandHeaders(f.manager.token, `legacy-stop-${crypto.randomUUID()}`),
+        payload: {
+          targetPersonId: f.targetPersonId,
+          expectedCaseVersion: refreshed.caseVersion,
+          expectedNodeRevision: historySummaryNode.revision,
+          response: { action: 'GENERATE_SUMMARY' },
+        },
+      });
+      expect(stopped.statusCode, stopped.body).toBe(200);
+      scene = stopped.json();
+      expect(scene.currentNode).toMatchObject({
+        nodeCode: 'A2007',
+        status: 'IN_PROGRESS',
+        branchReasonCodes: ['A2007_TIMELINE_REQUIRED'],
+      });
+      expect(scene.artifacts.map((artifact: any) => artifact.id)).toEqual(
+        legacySummaryId ? [legacyId, legacySummaryId] : [legacyId]
+      );
+      expect(scene.activeNodes.some((node: any) => ['A3000', 'A4001'].includes(node.nodeCode))).toBe(false);
+
+      const correctTimelineAt = (expectedNodeRevision: number) => app.inject({
+        method: 'POST',
+        url: `/api/v1/cases/${f.caseId}/scene/nodes/A2007/responses`,
+        headers: commandHeaders(f.manager.token, `legacy-repair-${crypto.randomUUID()}`),
+        payload: {
+          targetPersonId: f.targetPersonId,
+          expectedCaseVersion: scene.caseVersion,
+          expectedNodeRevision,
+          response: { timeline: { reviewDate: '2026-12-02' } },
+        },
+      });
+      const oldRevision = await correctTimelineAt(legacyTimelineRevision);
+      expect(oldRevision.statusCode, oldRevision.body).toBe(409);
+      expect(oldRevision.json().code).toBe('STALE_NODE_REVISION');
+      const attempts = await Promise.all([
+        correctTimelineAt(scene.currentNode.revision),
+        correctTimelineAt(scene.currentNode.revision),
+      ]);
+      expect(attempts.map((result) => result.statusCode).sort()).toEqual([200, 409]);
+      scene = attempts.find((result) => result.statusCode === 200)!.json();
+      const currentTimeline = scene.artifacts.find(
+        (artifact: any) => artifact.type === 'TIMELINE' && artifact.revision === 2
+      );
+      expect(scene.currentNode.inputRefs).toEqual([{ type: 'SCENE_ARTIFACT', id: currentTimeline.id }]);
+      scene = await respond(f, scene, 'A2010', { action: 'GENERATE_SUMMARY' }, 'legacy-summary');
+      const summary = scene.artifacts.find((artifact: any) =>
+        artifact.type === 'SOLUTION_SUMMARY' && artifact.revision === (legacySummaryId ? 2 : 1)
+      );
+      expect(summary.data.derivedFromTimelineArtifactId).toBe(currentTimeline.id);
+      expect(summary.data.document.timing).toEqual([{ label: '回顾日期', time: '2026-12-02' }]);
+      if (legacySummaryId) {
+        expect(scene.nodes.find((node: any) => node.nodeCode === 'A3000')).toMatchObject({
+          status: 'COMPLETED', revision: 1,
+        });
+        expect(scene.nodes.find((node: any) => node.nodeCode === 'A4001')).toMatchObject({
+          status: 'BLOCKED', revision: 1,
+        });
+      }
+      const sources = await admin.query(
+        'SELECT source_refs, supersedes_id FROM scene_artifacts WHERE id=$1 OR id=$2 ORDER BY artifact_type DESC',
+        [currentTimeline.id, summary.id]
+      );
+      expect(sources.rows).toEqual([
+        expect.objectContaining({ supersedes_id: legacyId }),
+        { supersedes_id: legacySummaryId, source_refs: [{ type: 'SCENE_ARTIFACT', id: currentTimeline.id }] },
+      ]);
+    }
+  );
+
+  it('gives an unsure parent communication guidance and preserves the final fallback as uncertainty', async () => {
+    const f = await fixture('a2004-uncertain');
+    let scene = await enterA2004(f);
+    scene = await respond(f, scene, 'A2004', { decision: 'UNKNOWN' }, 'a2004-unsure');
+    expect(scene.currentNode).toMatchObject({
+      nodeCode: 'A2004',
+      status: 'IN_PROGRESS',
+      branchReasonCodes: ['A2004_DISCUSS_WITH_CHILD'],
+    });
+    const priorAnswer = scene.currentNode.outputRefs[0].id;
+
+    scene = await respond(f, scene, 'A2004', { decision: 'UNDETERMINED' }, 'a2004-still-unsure');
+    expectCurrent(scene, 'A2006');
+    const completed = scene.nodes.find((node: any) => node.nodeCode === 'A2004');
+    const stored = await admin.query(
+      'SELECT content, supersedes_id FROM assertions WHERE id=$1',
+      [completed.outputRefs[0].id]
+    );
+    expect(stored.rows[0]).toEqual({
+      content: 'DUA:v1:a2004.collaborative_duration:{"decision":"UNDETERMINED"}',
+      supersedes_id: priorAnswer,
+    });
+  });
+
+  it.each(['ASKED_WHY', 'TRIED_BEFORE_NOT_WORKED', 'NO'])(
+    'routes the A2004 response %s through A2006',
+    async (decision) => {
+      const f = await fixture('a2004-' + decision.toLowerCase());
+      const scene = await enterA2004(f);
+      expectCurrent(await respond(f, scene, 'A2004', { decision }, 'a2004-no-like'), 'A2006');
+    }
+  );
+
+  it('guides A2005 questions and accepts a later willingness decision', async () => {
+    const f = await fixture('a2005-questions');
+    let scene = await enterA2004(f);
+    scene = await respond(f, scene, 'A2004', { decision: 'YES' }, 'a2004-a2005-help');
+    scene = await respond(f, scene, 'A2005', { decision: 'QUESTIONS' }, 'a2005-help');
+    expect(scene.currentNode).toMatchObject({
+      nodeCode: 'A2005',
+      status: 'IN_PROGRESS',
+      branchReasonCodes: ['A2005_LEARN_DURING_PRACTICE'],
+    });
+    expectCurrent(await respond(f, scene, 'A2005', { decision: 'WILLING' }, 'a2005-try'), 'A2007');
+  });
+
+  it.each(['UNDETERMINED', 'TRIED_BEFORE_NOT_WORKED', 'UNWILLING'])(
+    'routes the A2005 response %s through A2008',
+    async (decision) => {
+      const f = await fixture('a2005-' + decision.toLowerCase());
+      let scene = await enterA2004(f);
+      scene = await respond(f, scene, 'A2004', { decision: 'YES' }, 'a2004-a2005-fallback');
+      expectCurrent(await respond(f, scene, 'A2005', { decision }, 'a2005-no-like'), 'A2008');
+    }
+  );
 
   it('proves A200401 is marker-only across GET, POST, and A2003 recording', async () => {
     const f = await fixture('a200401');
@@ -943,6 +1200,33 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       payload: {},
     });
     expect(secondEndpoint.statusCode).toBe(404);
+  });
+
+  it('keeps a Goal unconfirmed when its completed legacy timeline has no time', async () => {
+    const family = await fixture('goal-invalid-historical-timeline');
+    const scene = await finishA2010ForGoal(family);
+    const formulation = await currentGoalFormulation(family);
+    const saved = await saveGoalFor(family, scene.caseVersion, formulation, crypto.randomUUID());
+    expect(saved.statusCode, saved.body).toBe(201);
+    const goal = saved.json();
+    // Represent an existing v1 row produced by the old A2007 contract.
+    const old = await admin.query(
+      `UPDATE scene_artifacts SET data = jsonb_set(data, '{timeline}', $2::jsonb)
+       WHERE case_id=$1 AND artifact_type='TIMELINE' RETURNING id`,
+      [family.caseId, JSON.stringify({ undecided: false })]
+    );
+    expect(old.rowCount).toBe(1);
+    const confirmed = await confirmGoalFor(
+      family, goal.caseVersion, goal.goalId, goal.goalVersion, crypto.randomUUID()
+    );
+    expect(confirmed.statusCode, confirmed.body).toBe(409);
+    expect(confirmed.json().code).toBe('CASE_PHASE_CONFLICT');
+    const stored = await admin.query(
+      `SELECT c.phase, g.confirmation_state FROM cases c JOIN goals g ON g.case_id=c.id
+       WHERE c.id=$1 AND g.goal_id=$2`,
+      [family.caseId, goal.goalId]
+    );
+    expect(stored.rows).toEqual([{ phase: 'GOALS', confirmation_state: 'UNCONFIRMED' }]);
   });
 
   it('rejects ConfirmGoal while A2010 is incomplete and leaves the Case in GOALS', async () => {
@@ -1626,6 +1910,110 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       [f.caseId]
     );
     expect(goal.rows[0].confirmation_state).toBe('UNCONFIRMED');
+  });
+
+  it('preserves a confirmed Goal when the same parent corrects supporting evidence', async () => {
+    const f = await fixture('goal-source-correction');
+    const prepared = await finishA2010ForGoal(f);
+    const formulation = await currentGoalFormulation(f);
+    const assessment = (answer: 'YES' | 'NO', caseVersion: number, nodeRevision: number) =>
+      app.inject({
+        method: 'POST',
+        url: `/api/v1/cases/${f.caseId}/scene/nodes/A3000/responses`,
+        headers: commandHeaders(f.manager.token, `goal-source-${answer}-${crypto.randomUUID()}`),
+        payload: {
+          targetPersonId: f.targetPersonId,
+          expectedCaseVersion: caseVersion,
+          expectedNodeRevision: nodeRevision,
+          expectedScenePackageVersion: 'v1',
+          response: {
+            kind: 'SELF_ASSESSMENT',
+            answers: {
+              emotionAttention: answer,
+              negotiatedAgreement: 'YES',
+              trustsAgreement: 'YES',
+              familyCoordination: 'YES',
+              parentEmotionFluctuation: 'YES',
+              keepsPromises: 'YES',
+            },
+          },
+        },
+      });
+
+    const availableNode = prepared.nodes.find((node: { nodeCode: string }) => node.nodeCode === 'A3000');
+    const originalResponse = await assessment('YES', prepared.caseVersion, availableNode?.revision ?? 0);
+    expect(originalResponse.statusCode, originalResponse.body).toBe(200);
+    const originalScene = originalResponse.json();
+    const originalNode = originalScene.nodes.find((node: { nodeCode: string }) => node.nodeCode === 'A3000');
+    expect(originalNode.status).toBe('COMPLETED');
+
+    const { rows: [original] } = await admin.query(
+      `SELECT id, content, source_person_id FROM assertions
+        WHERE case_id=$1 AND content LIKE 'DUFA:v1:a3000.emotionAttention:%'`,
+      [f.caseId]
+    );
+    expect(original).toMatchObject({ source_person_id: f.manager.personId });
+    const sourceRef = { type: 'ASSERTION', id: original.id };
+    const saved = await saveGoalFor(f, originalScene.caseVersion, formulation, 'goal-save-source-correction', {
+      baselineRefs: [sourceRef],
+      dependencyRefs: [...formulation.dependencyRefs, { type: 'EVIDENCE', evidence: sourceRef }],
+    });
+    expect(saved.statusCode, saved.body).toBe(201);
+    const { goalId, goalVersion, caseVersion } = saved.json();
+    const confirmed = await confirmGoalFor(f, caseVersion, goalId, goalVersion, 'goal-confirm-source-correction');
+    expect(confirmed.statusCode, confirmed.body).toBe(200);
+    expect(confirmed.json().phase).toBe('PLANNING');
+
+    const readGoal = async () => (await admin.query(
+      `SELECT review_state, to_jsonb(goals) - 'review_state' - 'updated_at' AS preserved
+        FROM goals WHERE case_id=$1 AND goal_id=$2 AND version=$3`,
+      [f.caseId, goalId, goalVersion]
+    )).rows[0];
+    const before = await readGoal();
+    expect(before).toMatchObject({
+      review_state: 'CURRENT',
+      preserved: {
+        lifecycle_status: 'ACTIVE',
+        confirmation_state: 'CONFIRMED',
+        confirmed_by_person_id: f.manager.personId,
+        confirmed_at: expect.any(String),
+      },
+    });
+
+    const correction = await assessment('NO', confirmed.json().caseVersion, originalNode.revision);
+    expect(correction.statusCode, correction.body).toBe(200);
+    const { rows: evidenceHistory } = await admin.query(
+      `SELECT id, content, source_person_id, supersedes_id
+        FROM assertions WHERE id=$1 OR supersedes_id=$1 ORDER BY supersedes_id NULLS FIRST`,
+      [original.id]
+    );
+    expect(evidenceHistory).toEqual([
+      { ...original, supersedes_id: null },
+      {
+        id: expect.any(String),
+        content: 'DUFA:v1:a3000.emotionAttention:{"state":"NO"}',
+        source_person_id: f.manager.personId,
+        supersedes_id: original.id,
+      },
+    ]);
+    expect(await readGoal()).toEqual({ ...before, review_state: 'NEEDS_REVIEW' });
+    const { rows: reviewAudit } = await admin.query(
+      `SELECT actor_account_id, metadata FROM business_audit_events
+        WHERE family_id=$1 AND resource_id=$2 AND event_type='GOAL_REVIEW_STATE_CHANGED'`,
+      [f.familyId, goalId]
+    );
+    expect(reviewAudit).toEqual([{
+      actor_account_id: f.manager.accountId,
+      metadata: expect.objectContaining({
+        goalId,
+        goalVersion,
+        fromReviewState: 'CURRENT',
+        toReviewState: 'NEEDS_REVIEW',
+        dependency: { type: 'EVIDENCE', evidence: sourceRef },
+      }),
+    }]);
+    const { rows: [caseAfter] } = await admin.query('SELECT phase FROM cases WHERE id=$1', [f.caseId]);
+    expect(caseAfter.phase).toBe('PLANNING');
   });
 
 });

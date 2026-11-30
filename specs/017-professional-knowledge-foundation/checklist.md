@@ -28,3 +28,13 @@ Implementation evidence provenance:
 | Spec Governance | OPEN | blocked until repository ownership prerequisite is authoritative |
 | Final head drift | OPEN | final remote read-back |
 | Merge | N/A | explicitly prohibited in this task |
+
+## Bounded consumption authority admission
+
+| Gate | Status | Evidence contract |
+|---|---|---|
+| Planning scope | OPEN | Independent bounded review of T1703/T1704/T1706 extension and Slice 24 Plan §§2–3 alignment |
+| Path ownership | OPEN | Separate Owner merge granting only migration 058 to Slice 17 |
+| Local snapshot and external time | OPEN | Current same-snapshot rebind, no Provider network wait in the rebind transaction, cohort expiry fence, fresh release and revocation cases |
+| Interface and authority | OPEN | Exact proof and Reviewer linkage, ordinary runtime identity, non-enumerating denial, Provider outage, no generic Staff reads or authority writes |
+| Release protection | OPEN | Existing ADMIN, A / D1 and idempotency regressions plus PG18 migration and governance evidence |

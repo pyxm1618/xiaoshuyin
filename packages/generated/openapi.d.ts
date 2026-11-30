@@ -4362,7 +4362,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Child-authored participation response recorded */
+            /** @description Authenticated participant response recorded */
             201: {
                 headers: {
                     [name: string]: unknown;
