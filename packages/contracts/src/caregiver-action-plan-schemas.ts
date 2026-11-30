@@ -60,6 +60,34 @@ const caregiverDraftTask = z.strictObject({
 const textList = z.array(z.string());
 const contentHash = z.string().regex(/^[a-f0-9]{64}$/);
 
+const exactRelease = z.strictObject({ definitionId: z.string().uuid(), definitionVersion: version, contentHash });
+
+export const CaregiverInterventionSelectionRequest = z.strictObject({
+  release: exactRelease,
+  goal: goalRef,
+});
+
+export const CaregiverPlanProposalRequest = z.strictObject({
+  interventionInstanceId: z.string().uuid(),
+  goal: goalRef,
+  predecessorPlanVersionId: z.string().uuid().optional(),
+  caregiverExecution: z.strictObject({
+    triggerOrCadence: z.string().min(1),
+    burden: z.string().min(1),
+    barrierPlan: z.string().min(1),
+  }),
+  reviewAt: z.iso.datetime({ offset: true }),
+});
+
+export const CaregiverInterventionSelectionResponse = z.strictObject({
+  ...base,
+  interventionInstanceId: z.string().uuid(),
+  release: exactRelease,
+  goal: goalRef,
+  rationale: z.string().min(1),
+  reviewState: z.literal('NEEDS_REVIEW'),
+});
+
 export const CaregiverDraftVersionResponse = z.strictObject({
   ...base,
   id: z.string().uuid(),
@@ -73,7 +101,7 @@ export const CaregiverDraftVersionResponse = z.strictObject({
   intervention: z.strictObject({
     ...base,
     interventionInstanceId: z.string().uuid(),
-    release: z.strictObject({ definitionId: z.string().uuid(), definitionVersion: version, contentHash }),
+    release: exactRelease,
     goal: goalRef,
     rationale: z.string(),
     reviewState: z.literal('NEEDS_REVIEW'),
