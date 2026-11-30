@@ -4,11 +4,14 @@ import { readFileSync } from 'node:fs';
 import { Client, Pool } from 'pg';
 import { describe, expect, it, vi } from 'vitest';
 import { withProfessionalKnowledgeAdminTransaction, withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
-import { listExactSceneKnowledgeVersionIds } from '../../apps/server/api/src/ai/dense-retrieval/repository.js';
+import { listExactSceneKnowledgeVersionIds, persistDenseProjection } from '../../apps/server/api/src/ai/dense-retrieval/repository.js';
 import { createAdminPool } from '../setup/db.js';
 import { createSafetyFixture } from '../setup/safety.js';
 import { createConsentRequest, createMember, grantConsent, revokeConsent } from '../setup/api.js';
 import { buildApp } from '../../apps/server/api/src/app.js';
+import { generateDenseKnowledgeProjection } from '../../apps/server/api/src/ai/dense-retrieval/index.js';
+import { denseConfigFingerprint, deriveKnowledgeChunks } from '../../apps/server/api/src/ai/dense-retrieval/projection.js';
+import { deriveCapabilityEvidence, type EmbeddingOutcome, type EmbeddingRequest } from '../../apps/server/api/src/ai/embedding/index.js';
 import { withDenseRetrievalAdmission } from '../../apps/server/api/src/ai/dense-retrieval/admission.js';
 import { releaseKnowledgeVersion } from '../../apps/server/api/src/services/professional-knowledge.js';
 import type { VerifiedKnowledgeEligibilityFacts } from '../../apps/server/api/src/services/professional-knowledge-consumption.js';
@@ -259,7 +262,7 @@ describe('Slice 24 current Case admission', () => {
         'INSERT INTO professional_knowledge_items (id, knowledge_key, created_by_account_id, created_by_person_id) VALUES ($1,$2,$3,$4)',
         [knowledgeId, key, actor.accountId, actor.personId],
       );
-      const body = { body: content };
+      const body = { body: content, note: 'Synthetic bounded second leaf' };
       const source = { sourceRef: 'source:' + key, sourceVersion: '1', sourceHash: 'c'.repeat(64), locator: null, metadata: {} };
       const ref = {
         knowledgeId, semanticVersion: '1.0.0',
@@ -324,7 +327,7 @@ describe('Slice 24 current Case admission', () => {
         },
       });
       expect(release.lifecycleStatus).toBe('PUBLISHED');
-      return { ref, versionId, proof, qualification };
+      return { ref, versionId, proof, qualification, body };
     }
 
     try {
@@ -457,6 +460,181 @@ describe('Slice 24 current Case admission', () => {
 
       const expectedCohort = [first.versionId, second.versionId].sort();
       await expect(run()).resolves.toEqual(expectedCohort);
+      await expect(generateDenseKnowledgeProjection({
+        pool: fixture.pool, actor: { accountId: reviewer.accountId, assignmentId }, versionId: first.versionId,
+      })).rejects.toMatchObject({ code: 'BLOCKED' });
+
+      const generationPool = new Pool({ connectionString: appUrl, max: 1, connectionTimeoutMillis: 1_000 });
+      const concurrentPool = new Pool({ connectionString: appUrl, max: 1, connectionTimeoutMillis: 1_000 });
+      try {
+        const writer = { accountId: reviewer.accountId, assignmentId };
+        const config = {
+          endpointUrl: 'https://provider.example/embeddings', modelId: 'qwen3.7-text-embedding',
+          modelVersionOrRevision: 'fixture-revision', denseDimension: 2, denseOutputParam: 'dense',
+          textType: 'document' as const, maxBatchSize: 1, maxInputChars: 256, maxAttempts: 2, totalBudgetMs: 1_000,
+        };
+        const fingerprint = denseConfigFingerprint(config);
+        const expiry = new Date(Date.now() + 180_000);
+        let permission: 'ALLOWED' | 'DENIED' = 'DENIED';
+        let duringEmbed: ((request: EmbeddingRequest) => void) | undefined;
+        let incompleteSecondBatch = false;
+        let failedSecondBatch = false;
+        let verifiesModelEcho = false;
+        const embed = vi.fn(async (request: EmbeddingRequest): Promise<EmbeddingOutcome> => {
+          // The sole pool connection must be available while the Port promise runs.
+          await generationPool.query('SELECT 1');
+          duringEmbed?.(request);
+          const configuredModel = { modelId: request.configuredModelId, versionOrRevision: request.configuredModelVersionOrRevision };
+          const usage = { totalTokens: 'NOT_PROVIDED', promptTokens: 'NOT_PROVIDED', granularity: 'REQUEST_AGGREGATE' } as const;
+          const providerRequestId = 'NOT_PROVIDED' as const;
+          const capabilityEvidence = deriveCapabilityEvidence({
+            contractChecksAllPassed: true, configComplete: true, providerVerification: null,
+          });
+          if (failedSecondBatch && request.items[0] === first.body.note) {
+            return { kind: 'FAILED', failure: {
+              requestId: request.requestId, providerRequestId, attempts: 1, errorClass: 'TERMINAL',
+              errorCode: 'TIMEOUT', finalCause: 'DEADLINE_EXCEEDED', capabilityEvidence,
+            } };
+          }
+          return { kind: 'OK', result: {
+            requestId: request.requestId, providerRequestId, outputType: request.outputType, configuredModel,
+            providerModelEcho: verifiesModelEcho ? 'PROVIDER_MODEL_ECHO_VERIFIED' : 'PROVIDER_MODEL_ECHO_NOT_AVAILABLE',
+            observedResponseEnvelope: 'HTTP_OUTPUT_WRAPPED',
+            items: incompleteSecondBatch && request.items[0] === first.body.note ? [] : [{
+              index: 0, dense: [0.1, 0.2], sparse: null, sparseElementCount: 'NOT_APPLICABLE',
+              observedMaxSparseIndex: 'NOT_APPLICABLE',
+            }],
+            usage,
+            cost: {
+              logicalRequestId: request.requestId, providerRequestId, usage, configuredModel,
+              perItemUsage: 'NOT_PROVIDED', perItemExactCost: 'UNKNOWN', pricingProvenance: 'NOT_CONFIGURED',
+              totalCost: 'UNKNOWN', totalCostKind: 'UNKNOWN', currency: 'UNKNOWN', costGuard: 'OK',
+            },
+            telemetry: {
+              event: 'embedding_provider_call', logicalRequestId: request.requestId, provider: 'ALIBABA_DASHSCOPE',
+              configuredModelId: configuredModel.modelId, configuredModelVersionOrRevision: configuredModel.versionOrRevision,
+              outputType: request.outputType, denseDimension: request.denseDimension, latencyMs: 0, attempts: 1,
+              providerRequestId, resultStatus: 'OK', sparseElementCount: 'NOT_APPLICABLE', endpointConfigFingerprint: 'fixture',
+            },
+            capabilityEvidence,
+          } };
+        });
+        const scope = { pool: generationPool, actor: writer, versionId: first.versionId };
+        type GenerationDependencies = NonNullable<Parameters<typeof generateDenseKnowledgeProjection>[0]['dependencies']>;
+        function generationDependencies(control: typeof first): GenerationDependencies {
+          const expected = deriveKnowledgeChunks(control.body, config.maxInputChars);
+          const proof = async () => {
+            await generationPool.query('SELECT 1');
+            return { status: 'RESOLVED' as const, proof: control.proof };
+          };
+          return {
+            embedding: { config, port: { embed } },
+            resolveSceneBinding: sceneBinding,
+            approvalProvider: { resolve: proof, revalidate: proof },
+            qualificationProvider: { async resolve() {
+              await generationPool.query('SELECT 1');
+              return control.qualification;
+            } },
+            async readProcessingPermission(_tx, request) {
+              if (permission === 'DENIED') return { status: 'DENIED' };
+              expect(request).toEqual({
+                purpose: 'NONPERSONAL_TECHNICAL_DOCUMENT_EMBEDDING', versionId: control.versionId,
+                contentHash: control.ref.contentHash, sourceSetHash: control.ref.sourceSetHash,
+                configFingerprint: fingerprint, maxAttempts: 2, totalBudgetMs: 1_000,
+                chunks: expected.map(({ pointer, chunkHash }) => ({ pointer, chunkHash })),
+              });
+              return {
+                status: 'ALLOWED', request, expiresAt: expiry,
+                sourceRightsRef: 'synthetic-source-rights-v1', externalPermissionRef: 'synthetic-fixture-egress-v1',
+              };
+            },
+          };
+        }
+        const generate = (control = first, pool = generationPool) => generateDenseKnowledgeProjection({
+          ...scope, pool, versionId: control.versionId, dependencies: generationDependencies(control),
+        });
+        const projectionRows = (versionId: string) => admin!.query(
+          `SELECT id,chunk_pointer,embedding::text,generation_request_ref,provider_model_echo
+             FROM knowledge_embeddings WHERE knowledge_version_id=$1 ORDER BY chunk_pointer`, [versionId],
+        ).then(result => result.rows);
+
+        await expect(generate()).rejects.toMatchObject({ code: 'DENIED' });
+        expect(embed).not.toHaveBeenCalled();
+        const incorrectRole = generationDependencies(first);
+        await expect(generateDenseKnowledgeProjection({
+          ...scope, dependencies: { ...incorrectRole, embedding: { config: { ...config, textType: 'query' }, port: { embed } } },
+        })).rejects.toMatchObject({ code: 'BLOCKED' });
+        expect(embed).not.toHaveBeenCalled();
+
+        permission = 'ALLOWED';
+        duringEmbed = () => { permission = 'DENIED'; };
+        await expect(generate()).rejects.toMatchObject({ code: 'DENIED' });
+        expect(embed).toHaveBeenCalledTimes(1);
+        expect(await projectionRows(first.versionId)).toEqual([]);
+        permission = 'ALLOWED';
+        embed.mockClear();
+        duringEmbed = request => {
+          if (request.items[0] === first.body.note) permission = 'DENIED';
+        };
+        await expect(generate()).rejects.toMatchObject({ code: 'DENIED' });
+        expect(embed).toHaveBeenCalledTimes(2);
+        expect(await projectionRows(first.versionId)).toEqual([]);
+        permission = 'ALLOWED';
+        duringEmbed = () => { config.modelVersionOrRevision = 'replacement-revision'; };
+        await expect(generate()).rejects.toMatchObject({ code: 'STALE' });
+        expect(await projectionRows(first.versionId)).toEqual([]);
+        config.modelVersionOrRevision = 'fixture-revision';
+        duringEmbed = undefined;
+        const deps = generationDependencies(first);
+        await expect(generateDenseKnowledgeProjection({
+          ...scope, dependencies: {
+            ...deps,
+            approvalProvider: { ...deps.approvalProvider, async resolve() {
+              return { status: 'UNAVAILABLE', reason: 'PROVIDER_UNAVAILABLE' };
+            } },
+          },
+        })).rejects.toMatchObject({ code: 'BLOCKED' });
+        expect(await projectionRows(first.versionId)).toEqual([]);
+        incompleteSecondBatch = true;
+        await expect(generate()).rejects.toThrow('INVALID_DENSE_DOCUMENT_RESULT');
+        expect(await projectionRows(first.versionId)).toEqual([]);
+        incompleteSecondBatch = false;
+        failedSecondBatch = true;
+        await expect(generate()).rejects.toMatchObject({
+          code: 'FAILED', providerFailure: { errorClass: 'TERMINAL', errorCode: 'TIMEOUT' },
+        });
+        expect(await projectionRows(first.versionId)).toEqual([]);
+        failedSecondBatch = false;
+
+        const [firstIds, concurrentIds] = await Promise.all([generate(), generate(first, concurrentPool)]);
+        expect(firstIds).toHaveLength(2);
+        expect(concurrentIds).toEqual(firstIds);
+        const stored = await projectionRows(first.versionId);
+        expect(stored.map(row => row.id)).toEqual(firstIds);
+        expect(stored.map(row => row.embedding)).toEqual(['[0.1,0.2]', '[0.1,0.2]']);
+        expect(stored.map(row => row.chunk_pointer)).toEqual(['/body', '/note']);
+        expect(stored.map(row => row.generation_request_ref)).toEqual(
+          expect.arrayContaining([expect.any(String), expect.any(String)]),
+        );
+        expect(new Set(stored.map(row => row.generation_request_ref)).size).toBe(2);
+        expect(stored.every(row => row.provider_model_echo === 'PROVIDER_MODEL_ECHO_NOT_AVAILABLE')).toBe(true);
+        verifiesModelEcho = true;
+        await expect(generate()).resolves.toEqual(firstIds);
+        expect(await projectionRows(first.versionId)).toEqual(stored);
+        verifiesModelEcho = false;
+
+        const [, conflictChunk] = deriveKnowledgeChunks(second.body, config.maxInputChars);
+        await withProfessionalKnowledgeAdminTransaction(generationPool, writer, tx => persistDenseProjection(tx, {
+          versionId: second.versionId, contentHash: second.ref.contentHash, sourceSetHash: second.ref.sourceSetHash,
+          configFingerprint: fingerprint, modelId: config.modelId, modelRevision: config.modelVersionOrRevision,
+          dimension: config.denseDimension,
+        }, [{ ...conflictChunk, vector: [4, 5], requestId: 'existing-technical-fixture', modelEcho: 'PROVIDER_MODEL_ECHO_NOT_AVAILABLE' }]));
+        const oldProjection = await projectionRows(second.versionId);
+        await expect(generate(second)).rejects.toMatchObject({ code: 'CONFLICT' });
+        expect(await projectionRows(second.versionId)).toEqual(oldProjection);
+      } finally {
+        await Promise.all([generationPool.end(), concurrentPool.end()]);
+      }
 
       const uppercaseRef = { ...first.ref, knowledgeId: first.ref.knowledgeId.toUpperCase() };
       expect(uppercaseRef.knowledgeId).not.toBe(first.ref.knowledgeId);

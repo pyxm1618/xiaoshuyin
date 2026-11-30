@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { listExactSceneKnowledgeVersionIds } from '../../apps/server/api/src/ai/dense-retrieval/repository.js';
-import { denseConfigFingerprint, deriveKnowledgeChunks, normalizeDenseVector } from '../../apps/server/api/src/ai/dense-retrieval/projection.js';
+import { denseConfigFingerprint, deriveKnowledgeChunks, normalizeDenseDocumentResult, normalizeDenseVector } from '../../apps/server/api/src/ai/dense-retrieval/projection.js';
 
 describe('Slice 24 projection identity', () => {
   it('orders object keys and array positions, escapes pointers and preserves each string byte', () => {
@@ -64,5 +64,38 @@ describe('Slice 24 exact Scene lookup', () => {
     const tx = { query: vi.fn() };
     await expect(listExactSceneKnowledgeVersionIds(tx, [])).resolves.toEqual([]);
     expect(tx.query).not.toHaveBeenCalled();
+  });
+});
+
+describe('Slice 24 document embedding result', () => {
+  const request = {
+    requestId: 'technical-test', configuredModelId: 'qwen3.7-text-embedding',
+    configuredModelVersionOrRevision: 'fixture-v1', outputType: 'dense' as const,
+    denseDimension: 2, items: ['Synthetic one', 'Synthetic two'],
+  };
+  const entry = (index: number, dense: number[]) => ({
+    index, dense, sparse: null, sparseElementCount: 'NOT_APPLICABLE' as const,
+    observedMaxSparseIndex: 'NOT_APPLICABLE' as const,
+  });
+  const result = {
+    requestId: request.requestId, outputType: request.outputType,
+    configuredModel: { modelId: request.configuredModelId, versionOrRevision: request.configuredModelVersionOrRevision },
+    providerModelEcho: 'PROVIDER_MODEL_ECHO_NOT_AVAILABLE' as const, observedResponseEnvelope: 'HTTP_OUTPUT_WRAPPED' as const,
+    items: [entry(1, [0.01, 2]), entry(0, [0.02, 1])],
+  };
+
+  it('requires a complete dense bijection and reorders normalized float32 coordinates', () => {
+    expect(normalizeDenseDocumentResult(request, result)).toEqual([[Math.fround(0.02), 1], [Math.fround(0.01), 2]]);
+    for (const failure of [
+      { ...result, requestId: 'other' },
+      { ...result, configuredModel: { ...result.configuredModel, versionOrRevision: 'other' } },
+      { ...result, items: [entry(0, [1, 0])] },
+      { ...result, items: [entry(1, [1, 0]), entry(1, [1, 0])] },
+      { ...result, items: [entry(0, [1, 0]), entry(2, [1, 0])] },
+      { ...result, items: [entry(0, [1, 0]), entry(1, [1e100, 1])] },
+      { ...result, items: [entry(0, [1, 0]), { ...entry(1, [1, 0]), sparse: [{ index: 0, value: 1 }] }] },
+    ]) {
+      expect(() => normalizeDenseDocumentResult(request, failure)).toThrow();
+    }
   });
 });
