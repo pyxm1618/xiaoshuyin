@@ -70,6 +70,8 @@ if (!shouldRun) {
   describe('Slice 21 T007-T010 — Actual Slice 20 Provider -> Actual Stage-A DB Linked Run', () => {
     it('executes linked provider -> DB -> Chinese -> fusion -> sanitized evidence at frozen S', async () => {
       const subjectHeadS = gitOutput(['rev-parse', 'HEAD']);
+      const admittedPlanningHead = '367e172e389d35f45bb83880504c325512ccf220';
+      const slice19CiRun = '46339379996';
       const manifestCommit = gitOutput(['log', '-1', '--format=%H', '--', MANIFEST_PATH]);
       const manifestRawText = readFileSync(resolve(ROOT, MANIFEST_PATH), 'utf8');
       const manifestParsed = JSON.parse(manifestRawText) as ChineseSampleManifest;
@@ -77,10 +79,7 @@ if (!shouldRun) {
       expect(manifestCheck.ok).toBe(true);
       const manifestSha256 = sha256Utf8(manifestRawText);
 
-      const dirtyOther = gitOutput(['status', '--porcelain', '--untracked-files=all'])
-        .split('\n')
-        .filter((line) => line.trim().length > 0 && !line.includes('tests/evidence/sparsevec-readiness-stage-a.json'));
-      expect(dirtyOther).toEqual([]);
+      expect(gitOutput(['status', '--porcelain', '--untracked-files=all'])).toBe('');
 
       const runId = `s21-${new Date().toISOString().replace(/[:.]/g, '-')}`;
       const evidenceOutPath = process.env.SPARSEVEC_EVIDENCE_PATH;
@@ -121,6 +120,14 @@ if (!shouldRun) {
           SELECT r.rolname AS owner FROM pg_extension e JOIN pg_roles r ON r.oid = e.extowner WHERE e.extname = 'vector'
         `);
         extOwner = String(owner.rows[0].owner);
+
+        expect(pgVersionNum).toBeGreaterThanOrEqual(180000);
+        expect(pgVersionNum).toBeLessThan(190000);
+        expect(extVersion).toBe(PINNED_PGVECTOR_VERSION);
+        expect(execRole).toBe('xiaoshuyin_app');
+        expect([rolSuper, rolBypass, canCreatePublic]).toEqual([false, false, false]);
+        expect(extOwner).not.toBe(execRole);
+        const plannerBefore = (await client.query('SHOW enable_seqscan')).rows[0].enable_seqscan;
 
         const docEnv = buildRoleEnv(process.env, 'document');
         const queryEnv = buildRoleEnv(process.env, 'query');
@@ -187,9 +194,9 @@ if (!shouldRun) {
             manifest_commit: manifestCommit,
             frozen_spec_head: FROZEN_SPEC_HEAD,
             frozen_spec_blob: FROZEN_SPEC_BLOB,
-            planning_head: gitOutput(['rev-parse', 'origin/main']),
+            planning_head: admittedPlanningHead,
             slice19_provenance: {
-              pgvector_readiness_ci_run: '46103105108',
+              pgvector_readiness_ci_run: slice19CiRun,
               image_ref: PINNED_PGVECTOR_IMAGE_REF,
             },
             slice20_provenance: {
@@ -283,7 +290,7 @@ if (!shouldRun) {
           return;
         }
 
-        // Full positive provider -> DB execution path when credentials & approved bundle exist
+        // Run through the public Port before selecting the evidence delivery mode.
         const docProvider = createEmbeddingProvider({ env: docEnv });
         const queryProvider = createEmbeddingProvider({ env: queryEnv });
 
@@ -447,6 +454,9 @@ if (!shouldRun) {
 
           const fusionResults: FusionQueryResult[] = [];
           let maxFusionDiff = 0;
+          const channelRankings = new Map<string, { dense: string[]; sparse: string[] }>();
+          const actualHnswCompatible = observedNnzMax <= 1000;
+          const hnswObservations: { query_id: string; ranked_doc_ids: string[]; exact_top_five: string[] }[] = [];
           for (const q of manifestParsed.queries) {
             const qDense = queryDenseVecs.get(q.query_id)!;
             const qMapped = queryMappedEntries.get(q.query_id)!;
@@ -474,6 +484,12 @@ if (!shouldRun) {
               );
               return { sample_id: String(r.sample_id), raw_dense: rawDense, raw_sparse: rawSparse };
             });
+            const denseOrder = [...candidates].sort((a, b) => b.raw_dense - a.raw_dense || a.sample_id.localeCompare(b.sample_id));
+            const sparseOrder = [...candidates].sort((a, b) => b.raw_sparse - a.raw_sparse || a.sample_id.localeCompare(b.sample_id));
+            channelRankings.set(q.query_id, {
+              dense: denseOrder.map((candidate) => candidate.sample_id),
+              sparse: sparseOrder.map((candidate) => candidate.sample_id),
+            });
             const fusion = computeFixedFusion(q.query_id, q.expected_doc_id, candidates);
             maxFusionDiff = Math.max(maxFusionDiff, fusion.recompute_max_abs_diff);
             fusionResults.push(fusion);
@@ -490,10 +506,32 @@ if (!shouldRun) {
             }
           }
 
+          if (actualHnswCompatible) {
+            await client.query('CREATE INDEX s21_actual_hnsw_idx ON pg_temp.s21_items USING hnsw (sparse sparsevec_ip_ops)');
+            await client.query('SET LOCAL enable_seqscan = off');
+            const rankedDocuments = `SELECT sample_id FROM s21_items WHERE role = 'document'
+              ORDER BY sparse <#> $1::sparsevec(1000000000) LIMIT 5`;
+            for (const q of manifestParsed.queries) {
+              const mapped = queryMappedEntries.get(q.query_id);
+              if (!mapped?.ok) throw new Error('Missing mapped query for actual HNSW probe');
+              const bindings = [mapped.canonicalText];
+              const explain = await client.query(`EXPLAIN (FORMAT JSON, COSTS OFF) ${rankedDocuments}`, bindings);
+              expect(JSON.stringify(explain.rows[0]['QUERY PLAN'])).toContain('"Index Name":"s21_actual_hnsw_idx"');
+              const observed = await client.query(rankedDocuments, bindings);
+              expect(observed.rows).toHaveLength(5);
+              hnswObservations.push({
+                query_id: q.query_id,
+                ranked_doc_ids: observed.rows.map((row) => String(row.sample_id)),
+                exact_top_five: channelRankings.get(q.query_id)!.sparse.slice(0, 5),
+              });
+            }
+          }
+
           await client.query('COMMIT');
 
           const cleanupCnt = await client.query("SELECT count(*)::int AS cnt FROM pg_class WHERE relname LIKE 's21_%'");
-          cleanupStatus = cleanupCnt.rows[0].cnt === 0 ? 'CLEAN' : 'FAILED';
+          const plannerRestored = (await client.query('SHOW enable_seqscan')).rows[0].enable_seqscan === plannerBefore;
+          cleanupStatus = cleanupCnt.rows[0].cnt === 0 && plannerRestored ? 'CLEAN' : 'FAILED';
 
           const chinesePassed = fusionResults.filter((f) => f.strict_first).length;
 
@@ -572,8 +610,8 @@ if (!shouldRun) {
             manifest_commit: manifestCommit,
             frozen_spec_head: FROZEN_SPEC_HEAD,
             frozen_spec_blob: FROZEN_SPEC_BLOB,
-            planning_head: gitOutput(['rev-parse', 'origin/main']),
-            slice19_provenance: { pgvector_readiness_ci_run: '46103105108', image_ref: PINNED_PGVECTOR_IMAGE_REF },
+            planning_head: admittedPlanningHead,
+            slice19_provenance: { pgvector_readiness_ci_run: slice19CiRun, image_ref: PINNED_PGVECTOR_IMAGE_REF },
             slice20_provenance: {
               implementation_pr: 142,
               implementation_head: '27a0ac5761b16ff7837a28936438f30aca1d68e0',
@@ -658,9 +696,10 @@ if (!shouldRun) {
             },
             index_behavior: {
               hnsw_explain_index_used: true,
-              planner_restored: true,
+              planner_restored: plannerRestored,
               synthetic_boundaries: ['D', 'D+1', '16000', '16001', '1000', '1001'],
-              actual_hnsw_compatible: observedNnzMax <= 1000,
+              actual_hnsw_compatible: actualHnswCompatible,
+              actual_hnsw_observations: hnswObservations,
             },
             chinese_manifest_id: manifestParsed.manifest_id,
             chinese_manifest_sha256: manifestSha256,
@@ -669,6 +708,8 @@ if (!shouldRun) {
               query_id: f.query_id,
               expected_doc_id: f.expected_doc_id,
               ranked_doc_ids: f.ranked_doc_ids,
+              dense_ranked_doc_ids: channelRankings.get(f.query_id)!.dense,
+              sparse_ranked_doc_ids: channelRankings.get(f.query_id)!.sparse,
               raw_dense: Object.fromEntries(f.candidates.map((c) => [c.sample_id, c.raw_dense])),
               raw_sparse: Object.fromEntries(f.candidates.map((c) => [c.sample_id, c.raw_sparse])),
               norm_dense: Object.fromEntries(f.candidates.map((c) => [c.sample_id, c.norm_dense])),
