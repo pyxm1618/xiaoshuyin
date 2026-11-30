@@ -329,6 +329,7 @@
       "ownership": {
         "kind": "SHARED",
         "features": [
+          "002-case-core",
           "004-case-participant-core",
           "008-problem-formulation-core",
           "foundation-remaining-remediation",
@@ -348,6 +349,7 @@
       "ownership": {
         "kind": "SHARED",
         "features": [
+          "002-case-core",
           "004-case-participant-core",
           "008-problem-formulation-core",
           "foundation-remaining-remediation",
@@ -367,6 +369,7 @@
       "ownership": {
         "kind": "SHARED",
         "features": [
+          "002-case-core",
           "004-case-participant-core",
           "008-problem-formulation-core",
           "foundation-remaining-remediation",
@@ -1132,6 +1135,7 @@
       "ownership": {
         "kind": "SHARED",
         "features": [
+          "002-case-core",
           "001-family-identity-core",
           "004-case-participant-core",
           "008-problem-formulation-core",
@@ -1531,6 +1535,33 @@
           "010-compliance-feature-policy-foundation",
           "foundation-remaining-remediation",
           "fe002-upstream-integration-readiness"
+        ]
+      }
+    },
+    {
+      "id": "case-message-route",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/routes/messages.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "003-evidence-core"
+        ]
+      }
+    },
+    {
+      "id": "shared-dialogue-message-writer",
+      "match": {
+        "kind": "EXACT",
+        "path": "packages/domain/src/internal/message-writer.ts"
+      },
+      "ownership": {
+        "kind": "SHARED",
+        "features": [
+          "003-evidence-core",
+          "004-case-participant-core"
         ]
       }
     }
