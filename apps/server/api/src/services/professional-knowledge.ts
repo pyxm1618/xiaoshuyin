@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 /**
  * Slice 17 Professional Knowledge command/application service.
  *
@@ -84,6 +85,19 @@ function unavailable(dependency: string): never {
     dependency,
     statusCode: 503,
   });
+}
+
+function signProfessionalKnowledgeCommit(payload: string): { keyId: string; mac: Buffer } {
+  const keyId = process.env['PROFESSIONAL_KNOWLEDGE_COMMIT_KEY_ID'];
+  const secret = process.env['PROFESSIONAL_KNOWLEDGE_COMMIT_KEY'];
+  if (!keyId || !/^[a-zA-Z0-9_-]{1,64}$/.test(keyId) ||
+      !secret || !/^[a-f0-9]{64}$/.test(secret)) {
+    unavailable('PROFESSIONAL_KNOWLEDGE_TRUSTED_COMMIT');
+  }
+  return {
+    keyId,
+    mac: createHmac('sha256', Buffer.from(secret, 'hex')).update(`${keyId}:${payload}`, 'utf8').digest(),
+  };
 }
 
 function invalidAuthority(reason: string): never {
@@ -281,7 +295,10 @@ async function requireQualification(input: {
   reviewerPersonId: string;
   scope: Parameters<ProfessionalQualificationProvider['resolve']>[0]['scope'];
   now?: Date;
-}): Promise<Extract<ProfessionalQualificationResult, { status: 'RESOLVED' }>> {
+}): Promise<{
+  qualification: Extract<ProfessionalQualificationResult, { status: 'RESOLVED' }>;
+  validatedAt: Date;
+}> {
   let result: ProfessionalQualificationResult;
   try {
     result = await input.provider.resolve({
@@ -294,6 +311,7 @@ async function requireQualification(input: {
   } catch {
     unavailable('PROFESSIONAL_QUALIFICATION');
   }
+  const validatedAt = input.now ?? new Date();
   const validation = validateProfessionalQualification({
     result,
     expected: {
@@ -303,11 +321,11 @@ async function requireQualification(input: {
       reviewerPersonId: input.reviewerPersonId,
       scope: input.scope,
     },
-    ...(input.now === undefined ? {} : { now: input.now }),
+    now: validatedAt,
   });
   if (validation.status === 'UNAVAILABLE') unavailable(validation.dependency);
   if (validation.status === 'INVALID') invalidAuthority(validation.reason);
-  return validation.qualification;
+  return { qualification: validation.qualification, validatedAt };
 }
 
 export async function recordKnowledgeReview(input: {
@@ -401,14 +419,14 @@ export async function recordKnowledgeReview(input: {
             ageBands: version.scope.ageBands,
             locale: version.scope.locale,
           } as const;
-          await requireQualification({
+          const { qualification, validatedAt } = await requireQualification({
             provider: qualificationProvider,
             qualificationRef: input.qualificationRef,
             reviewerIdentity: input.reviewerIdentity,
             reviewerAccountId: input.accountId,
             reviewerPersonId: input.personId,
             scope,
-            now: authorityNow,
+            ...(input.now === undefined ? {} : { now: input.now }),
           });
 
           const next =
@@ -419,10 +437,18 @@ export async function recordKnowledgeReview(input: {
           const revision = await appendProfessionalKnowledgeReviewEvidence(tx, {
             version,
             reviewerIdentity: input.reviewerIdentity,
-            reviewerAccountId: input.accountId,
-            reviewerPersonId: input.personId,
-            staffAssignmentRef: input.assignmentId,
-            qualificationRef: input.qualificationRef,
+            qualificationRef: qualification.qualificationRef,
+            authorization: {
+              accountId: input.accountId,
+              personId: input.personId,
+              assignmentId: input.assignmentId,
+              idempotencyKeyHash: hashPayload(input.idempotencyKey),
+              requestHash,
+              authorityTime: validatedAt,
+              qualificationValidFrom: qualification.validFrom,
+              qualificationValidTo: qualification.validTo,
+              sign: signProfessionalKnowledgeCommit,
+            },
             reviewOutcome: input.outcome,
             reviewReasonCode: input.reasonCode ?? null,
             reviewedAt,
@@ -453,7 +479,11 @@ export async function resolveAndValidateKnowledgeApproval(input: {
   mode: 'RESOLVE' | 'REVALIDATE';
   proofId?: string;
   now?: Date;
-}): Promise<ProfessionalApprovalValidation> {
+}): Promise<Exclude<ProfessionalApprovalValidation, { status: 'VALID' }> |
+    (Extract<ProfessionalApprovalValidation, { status: 'VALID' }> & {
+      qualification: Extract<ProfessionalQualificationResult, { status: 'RESOLVED' }>;
+      validatedAt: Date;
+    })> {
   const semanticBindingHash =
     hashProfessionalKnowledgeApprovalBinding(input.version);
   let providerResult: ProfessionalApprovalProviderResult;
@@ -527,13 +557,17 @@ export async function resolveAndValidateKnowledgeApproval(input: {
     };
   }
 
-  return validateProfessionalApproval({
+  const validatedAt = input.now ?? new Date();
+  const validation = validateProfessionalApproval({
     version: input.version,
     provider: providerResult,
     staffAuthority: staff,
     qualification,
-    ...(input.now === undefined ? {} : { now: input.now }),
+    now: validatedAt,
   });
+  if (validation.status !== 'VALID') return validation;
+  if (qualification.status !== 'RESOLVED') throw new Error('Validated approval requires resolved qualification');
+  return { ...validation, qualification, validatedAt };
 }
 
 /**
@@ -961,10 +995,20 @@ export async function releaseKnowledgeVersion(input: {
             // state and the release success audit.
             const revision =
               await releaseProfessionalKnowledgeVersionWithApprovalEvidence(tx, {
-                versionId: version.id,
-                expectedRevision: version.revision,
-                effectiveFrom: input.effectiveFrom ?? input.now ?? new Date(),
+                version,
+                effectiveFrom: input.effectiveFrom ?? approval.validatedAt,
                 proof: approval.proof,
+                authorization: {
+                  accountId: input.accountId,
+                  personId: input.personId,
+                  assignmentId: input.assignmentId,
+                  idempotencyKeyHash: hashPayload(input.idempotencyKey),
+                  requestHash,
+                  authorityTime: approval.validatedAt,
+                  qualificationValidFrom: approval.qualification.validFrom,
+                  qualificationValidTo: approval.qualification.validTo,
+                  sign: signProfessionalKnowledgeCommit,
+                },
                 sceneBindingRef,
               });
 
