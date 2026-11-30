@@ -49,10 +49,17 @@ const catalogFixture = vi.hoisted(() => ({
   verifyReleaseSet: undefined as ReleaseSetVerifier | undefined,
 }));
 
-vi.mock('@xiaoshuyin/scenes/digital-use', async (importOriginal) => ({
-  ...await importOriginal<typeof import('@xiaoshuyin/scenes/digital-use')>(),
-  PRODUCTION_DIGITAL_USE_INTERVENTION_INCLUSIONS: catalogFixture.releases,
-}));
+vi.mock('@xiaoshuyin/scenes/digital-use', async (importOriginal) => {
+  const scene = await importOriginal<typeof import('@xiaoshuyin/scenes/digital-use')>();
+  return {
+    ...scene,
+    get PRODUCTION_DIGITAL_USE_INTERVENTION_INCLUSIONS() {
+      return catalogFixture.releases.length > 0
+        ? catalogFixture.releases
+        : scene.PRODUCTION_DIGITAL_USE_INTERVENTION_INCLUSIONS;
+    },
+  };
+});
 
 vi.mock('../../apps/server/api/src/services/intervention-eligibility.js', async (importOriginal) => {
   const owner = await importOriginal<typeof import('../../apps/server/api/src/services/intervention-eligibility.js')>();
@@ -1317,6 +1324,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       headers: auth(f.manager.token),
     });
     expect(options.statusCode, options.body).toBe(200);
+    expect(options.headers['cache-control']).toBe('no-store');
     expect(options.json()).toEqual({
       caseId: f.caseId,
       caseVersion: confirmed.json().caseVersion,
@@ -1333,6 +1341,17 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       headers: auth(outsider.manager.token),
     });
     expect(foreignOptions.statusCode, foreignOptions.body).toBe(404);
+    const unauthenticatedOptions = await app.inject({
+      method: 'GET',
+      url: '/api/v1/cases/' + f.caseId + '/interventions',
+    });
+    expect(unauthenticatedOptions.statusCode).toBe(401);
+    const unregisteredHead = await app.inject({
+      method: 'HEAD',
+      url: '/api/v1/cases/' + f.caseId + '/interventions',
+      headers: auth(f.manager.token),
+    });
+    expect(unregisteredHead.statusCode).toBe(404);
 
     const replay = await confirmGoalFor(
       f,
@@ -1541,7 +1560,11 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     return { accountId: reviewer.accountId, personId: reviewer.personId };
   }
 
-  async function createCatalogDefinition(actor: { accountId: string; personId: string }, fixedReviewDay = false) {
+  async function createCatalogDefinition(
+    actor: { accountId: string; personId: string },
+    fixedReviewDay = false,
+    requiredParticipation: readonly string[] = [],
+  ) {
     const definition = await createInterventionDefinitionCandidate(appPool, {
       actor,
       sceneId: 'DIGITAL_USE',
@@ -1553,7 +1576,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         applicable_conditions: [],
         exclusion_or_contraindication_conditions: [],
         age_and_development_scope: { min_age_years: null, max_age_years: null, development_stages: [] },
-        participation_and_consent_requirements: { required_participation_refs: [], required_consent_purposes: [] },
+        participation_and_consent_requirements: { required_participation_refs: [...requiredParticipation], required_consent_purposes: [] },
       }),
       approvalScope: 'DIGITAL_USE',
       idempotencyKey: 'goal-catalog-create-' + crypto.randomUUID(),
@@ -1636,6 +1659,66 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       catalogFixture.evaluate = undefined;
       catalogFixture.releases.length = 0;
       await catalogApp.close();
+    }
+  });
+
+  it('keeps an included release unavailable without a current professional proof', async () => {
+    const f = await prepareCatalogCase('goal-catalog-no-proof');
+    const actor = await createCatalogReviewer();
+    const { exactDefinition } = await createCatalogDefinition(actor);
+    catalogFixture.releases.push({ ...exactDefinition, scenePackageVersion: 'v1' });
+    try {
+      const response = await app.inject({
+        method: 'GET',
+        url: '/api/v1/cases/' + f.caseId + '/interventions',
+        headers: auth(f.manager.token),
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toMatchObject({
+        availability: 'UNAVAILABLE',
+        reasonCode: 'ELIGIBILITY_UNVERIFIED',
+        options: [],
+      });
+    } finally {
+      catalogFixture.releases.length = 0;
+    }
+  });
+
+  it('keeps a release that requires a participant out of the caregiver-only catalog', async () => {
+    const f = await prepareCatalogCase('goal-catalog-participation');
+    const actor = await createCatalogReviewer();
+    const participant = 'CASE_PARTICIPANT:' + crypto.randomUUID();
+    const { exactDefinition } = await createCatalogDefinition(actor, false, [participant]);
+    const { previewCurrentInterventionEligibilityInTransaction: preview } = await vi.importActual<
+      typeof import('../../apps/server/api/src/services/intervention-eligibility.js')
+    >('../../apps/server/api/src/services/intervention-eligibility.js');
+    catalogFixture.releases.push({ ...exactDefinition, scenePackageVersion: 'v1' });
+    catalogFixture.evaluate = async (tx, input, adapters) => {
+      const result = await preview(tx, input, {
+        ...adapters,
+        async evaluateCompliance() { return 'PASS'; },
+        async resolveParticipation() { return { [participant]: 'PASS' }; },
+      }, professionalProvider(professionalProof(exactDefinition)), {
+        async resolve(inclusion) { return { status: 'INCLUDED', inclusion }; },
+      });
+      expect(result.allowed).toBe(true);
+      return result;
+    };
+    try {
+      const response = await app.inject({
+        method: 'GET',
+        url: '/api/v1/cases/' + f.caseId + '/interventions',
+        headers: auth(f.manager.token),
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toMatchObject({
+        availability: 'NONE_ELIGIBLE',
+        reasonCode: 'ELIGIBILITY_BLOCKED',
+        options: [],
+      });
+    } finally {
+      catalogFixture.evaluate = undefined;
+      catalogFixture.releases.length = 0;
     }
   });
 

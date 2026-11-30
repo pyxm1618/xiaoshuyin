@@ -140,7 +140,7 @@ export async function listCaregiverInterventionOptions(
           continue;
         }
         const definition = await getExactInterventionDefinition(client, ref);
-        if (definition === null) throw new Error('ELIGIBLE_INTERVENTION_DEFINITION_MISSING');
+        if (definition === null) return unavailable('ELIGIBILITY_UNVERIFIED', goalRef);
         if (definition.semantic.participation_and_consent_requirements.required_participation_refs.length) continue;
         decisions.push(decision);
         options.push({

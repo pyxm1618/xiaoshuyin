@@ -7,7 +7,6 @@
       "feature": "phase4-caregiver-action-plan",
       "specPath": "specs/phase4-caregiver-action-plan",
       "implementationPaths": [
-        "apps/server/api/src/app.ts",
         "apps/server/api/src/authz.ts",
         "apps/server/api/src/openapi-spec.ts",
         "apps/server/api/src/routes/caregiver-action-plan.ts",
