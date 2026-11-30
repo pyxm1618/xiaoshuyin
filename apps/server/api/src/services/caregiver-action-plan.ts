@@ -1,6 +1,10 @@
 import type pg from 'pg';
+import type { z } from 'zod';
 import { sql } from 'drizzle-orm';
-import type { CaregiverDraftVersion, CaregiverInterventionOptions } from '../../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
+import type {
+  CaregiverDraftVersion, CaregiverInterventionOptions,
+  CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, CaregiverPlanProposalRequest,
+} from '../../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
 import {
   decideOrdinaryProgression,
   getCaseForUpdate,
@@ -10,14 +14,16 @@ import {
   lockGoalVersion,
   lockCurrentProblemFormulation,
   lockFamilyForPrimaryDecision,
+  hashPayload,
 } from '@xiaoshuyin/domain';
-import { caregiverOwnsDraftBaseline, readExactCaregiverDraft } from '../../../../../packages/domain/src/caregiver-action-plan.js';
+import { caregiverOwnsDraftBaseline, readExactCaregiverDraft, readCaregiverDraftSelection, latestCaregiverDraftVersion, writeCaregiverDraft } from '../../../../../packages/domain/src/caregiver-action-plan.js';
 import { PRODUCTION_DIGITAL_USE_INTERVENTION_INCLUSIONS } from '@xiaoshuyin/scenes/digital-use';
 import { getExactInterventionDefinition } from '../../../../../packages/domain/src/intervention-definition-repository.js';
 import { isKnownAuthorizationDenial, requireFamilyAction } from '../authz.js';
 import { withDrizzleIdentityTransaction } from '../db/drizzle-tx.js';
 import { requireCurrentFamily } from '../family-context.js';
-import { previewCurrentInterventionEligibilityInTransaction, productionInterventionOwnerAdapters } from './intervention-eligibility.js';
+import { runIdempotentCommandInTransaction } from '../idempotency.js';
+import { evaluateCurrentInterventionEligibilityInTransaction, previewCurrentInterventionEligibilityInTransaction, productionInterventionOwnerAdapters } from './intervention-eligibility.js';
 
 function caseNotFound(): never {
   throw Object.assign(new Error('CASE_NOT_FOUND'), { code: 'CASE_NOT_FOUND', statusCode: 404 });
@@ -183,50 +189,280 @@ export function getCaregiverDraftVersion(
       }
       const caseRow = await getCaseForUpdate(client, caseId);
       if (caseRow === null || caseRow.family_id !== familyId) caseNotFound();
-      const scope = { ...input.actor, familyId, caseId };
-      const goal = await readAuthorizedDraftGoal(client, scope, { goalId: plan.goal_id, goalVersion: plan.goal_version });
-      if (goal === null) caseNotFound();
-
-      let predecessorPlanVersionId = null;
-      if (plan.predecessor_plan_version_id) {
-        const predecessor = await readExactCaregiverDraft(client, {
-          id: plan.predecessor_plan_version_id, familyId, ownerPersonId: input.actor.personId,
-        });
-        if (predecessor !== null && predecessor.case_id === caseId &&
-            ((predecessor.goal_id === plan.goal_id && predecessor.goal_version === plan.goal_version) ||
-            await readAuthorizedDraftGoal(client, scope, {
-              goalId: predecessor.goal_id, goalVersion: predecessor.goal_version,
-            }))) {
-          predecessorPlanVersionId = predecessor.id;
-        }
-      }
-
-      const base = { caseId, caseVersion: caseRow.version };
-      const goalRef = { id: plan.goal_id, version: plan.goal_version };
-      return {
-        ...base, id: plan.id, version: plan.version, contentHash: plan.content_hash,
-        predecessorPlanVersionId,
-        planFormat: 'ACTION_PLAN', status: 'DRAFT', reviewState: 'NEEDS_REVIEW', ownerPersonId: plan.owner_person_id,
-        intervention: {
-          ...base, interventionInstanceId: plan.intervention_instance_id, goal: goalRef, reviewState: 'NEEDS_REVIEW',
-          release: {
-            definitionId: plan.intervention_definition_id,
-            definitionVersion: plan.intervention_definition_version,
-            contentHash: plan.intervention_definition_hash,
-          },
-          rationale: plan.intervention_rationale,
-        },
-        goal: {
-          goal: goalRef, formulation: { id: plan.problem_formulation_id, version: plan.problem_formulation_version },
-          baselineRefs: goal.baseline_refs, targetDescription: goal.target_description,
-          observationMethod: goal.observation_method, observationWindow: goal.observation_window,
-          protectiveConditions: goal.protective_conditions, reviewPoint: goal.review_point, reviewState: goal.review_state,
-        },
-        rationale: plan.rationale, reviewAt: plan.review_at.toISOString(),
-        tasks: plan.tasks, followup: null,
-        reviewConditions: plan.review_conditions, adjustConditions: plan.adjust_conditions,
-        pauseConditions: plan.pause_conditions, safetyConditions: plan.safety_conditions, confirmation: null,
-      };
+      return projectCaregiverDraft(client, { ...input.actor, familyId, caseId }, caseRow.version, plan);
     },
   );
+}
+
+async function projectCaregiverDraft(
+  client: pg.PoolClient,
+  scope: { familyId: string; caseId: string; accountId: string; personId: string },
+  caseVersion: number,
+  plan: NonNullable<Awaited<ReturnType<typeof readExactCaregiverDraft>>>,
+): Promise<CaregiverDraftVersion> {
+  const { caseId } = scope;
+  const goal = await readAuthorizedDraftGoal(client, scope, { goalId: plan.goal_id, goalVersion: plan.goal_version });
+  if (goal === null) caseNotFound();
+
+  let predecessorPlanVersionId = null;
+  if (plan.predecessor_plan_version_id) {
+    const predecessor = await readExactCaregiverDraft(client, {
+      id: plan.predecessor_plan_version_id, familyId: scope.familyId, ownerPersonId: scope.personId,
+    });
+    if (predecessor !== null && predecessor.case_id === caseId &&
+        ((predecessor.goal_id === plan.goal_id && predecessor.goal_version === plan.goal_version) ||
+        await readAuthorizedDraftGoal(client, scope, {
+          goalId: predecessor.goal_id, goalVersion: predecessor.goal_version,
+        }))) {
+      predecessorPlanVersionId = predecessor.id;
+    }
+  }
+
+  const base = { caseId, caseVersion };
+  const goalRef = { id: plan.goal_id, version: plan.goal_version };
+  return {
+    ...base, id: plan.id, version: plan.version, contentHash: plan.content_hash,
+    predecessorPlanVersionId,
+    planFormat: 'ACTION_PLAN', status: 'DRAFT', reviewState: 'NEEDS_REVIEW', ownerPersonId: plan.owner_person_id,
+    intervention: {
+      ...base, interventionInstanceId: plan.intervention_instance_id, goal: goalRef, reviewState: 'NEEDS_REVIEW',
+      release: {
+        definitionId: plan.intervention_definition_id,
+        definitionVersion: plan.intervention_definition_version,
+        contentHash: plan.intervention_definition_hash,
+      },
+      rationale: plan.intervention_rationale,
+    },
+    goal: {
+      goal: goalRef, formulation: { id: plan.problem_formulation_id, version: plan.problem_formulation_version },
+      baselineRefs: goal.baseline_refs, targetDescription: goal.target_description,
+      observationMethod: goal.observation_method, observationWindow: goal.observation_window,
+      protectiveConditions: goal.protective_conditions, reviewPoint: goal.review_point, reviewState: goal.review_state,
+    },
+    rationale: plan.rationale, reviewAt: plan.review_at.toISOString(),
+    tasks: plan.tasks, followup: null,
+    reviewConditions: plan.review_conditions, adjustConditions: plan.adjust_conditions,
+    pauseConditions: plan.pause_conditions, safetyConditions: plan.safety_conditions, confirmation: null,
+  };
+}
+
+type CaregiverCommandInput = {
+  actor: { accountId: string; personId: string };
+  caseId: string;
+  expectedCaseVersion: number;
+  idempotencyKey: string;
+};
+
+type SelectionRequest = z.infer<typeof CaregiverInterventionSelectionRequest>;
+type ProposalRequest = z.infer<typeof CaregiverPlanProposalRequest>;
+type Command =
+  | { action: 'CASE_SELECT_INTERVENTION'; code: string; body: SelectionRequest }
+  | { action: 'CASE_PROPOSE_PLAN'; body: ProposalRequest };
+
+function draftConflict(code: string): never {
+  throw Object.assign(new Error(code), { code, statusCode: 409 });
+}
+
+async function prepareCaregiverDraftIntent(
+  client: pg.PoolClient,
+  scope: { familyId: string; caseId: string; accountId: string; personId: string },
+  caseVersion: number,
+  goalRef: SelectionRequest['goal'],
+  release: SelectionRequest['release'],
+  code: string,
+  auditDecision = true,
+) {
+  const isolation = await client.query<{ transaction_isolation: string }>('SHOW transaction_isolation');
+  if (isolation.rows[0]?.transaction_isolation !== 'read committed') draftConflict('ELIGIBILITY_UNVERIFIED');
+
+  const formulation = await lockCurrentProblemFormulation(client, scope.caseId);
+  if (formulation === null || !isProblemFormulationAuthoritativeExecutionBasis(formulation)) {
+    draftConflict('FORMULATION_NOT_CURRENT');
+  }
+  const activeGoal = await lockActiveGoal(client, scope.caseId);
+  if (activeGoal === null || activeGoal.goal_id !== goalRef.id || activeGoal.version !== goalRef.version ||
+      activeGoal.confirmation_state !== 'CONFIRMED' || activeGoal.review_state !== 'CURRENT' ||
+      activeGoal.problem_formulation_id !== formulation.id ||
+      activeGoal.problem_formulation_version !== formulation.version) draftConflict('GOAL_NOT_CURRENT');
+  const goal = await readAuthorizedDraftGoal(client, scope, { goalId: goalRef.id, goalVersion: goalRef.version });
+  if (goal === null) caseNotFound();
+
+  const scene = await getSceneNodeState(client, scope.caseId, 'A1001', true);
+  if (scene === null) draftConflict('SCENE_PACKAGE_UNAVAILABLE');
+  const includes = PRODUCTION_DIGITAL_USE_INTERVENTION_INCLUSIONS.filter(
+    (entry) => entry.scenePackageVersion === scene.scene_package_version,
+  );
+  if (includes.length !== 1 || !includes.some((entry) =>
+    entry.definitionId === release.definitionId && entry.definitionVersion === release.definitionVersion &&
+    entry.contentHash === release.contentHash)) draftConflict('ELIGIBILITY_UNVERIFIED');
+
+  const definitionRef = { id: release.definitionId, version: release.definitionVersion, contentHash: release.contentHash };
+  const evaluate = auditDecision
+    ? evaluateCurrentInterventionEligibilityInTransaction
+    : previewCurrentInterventionEligibilityInTransaction;
+  const eligibilityResult = await evaluate(
+    client, { actor: scope, familyId: scope.familyId, caseId: scope.caseId, definition: definitionRef },
+    productionInterventionOwnerAdapters,
+  );
+  if (!eligibilityResult.allowed) draftConflict(eligibilityResult.blockers.some(({ state }) => state === 'UNKNOWN')
+    ? 'ELIGIBILITY_UNVERIFIED' : 'ELIGIBILITY_BLOCKED');
+  const definition = await getExactInterventionDefinition(client, definitionRef);
+  const requirements = definition?.semantic.participation_and_consent_requirements;
+  if (definition === null || definition.interventionCode !== code ||
+      requirements?.required_participation_refs.length !== 0) draftConflict('ELIGIBILITY_BLOCKED');
+
+  return {
+    intent: {
+      caseId: scope.caseId, familyId: scope.familyId, caseVersion,
+      goalId: goalRef.id, goalVersion: goalRef.version,
+      formulationId: formulation.id, formulationVersion: formulation.version,
+      definitionId: release.definitionId, definitionVersion: release.definitionVersion, definitionHash: release.contentHash,
+      scenePackageVersion: scene.scene_package_version, interventionCode: code,
+      eligibilityResult, dependencyRefs: goal.dependency_refs, rationale: definition.semantic.rationale,
+    },
+    definition,
+    goal,
+  };
+}
+
+async function executeCaregiverDraft(
+  pool: pg.Pool,
+  input: CaregiverCommandInput,
+  command: Command,
+): Promise<z.infer<typeof CaregiverInterventionSelectionResponse> | CaregiverDraftVersion> {
+  return withDrizzleIdentityTransaction(pool, { ...input.actor, purpose: 'SELF_IDENTITY' }, async (tx, client) => {
+    const account = await client.query<{ status: string }>(
+      'SELECT status FROM accounts WHERE id=$1 FOR SHARE', [input.actor.accountId],
+    );
+    if (account.rows[0]?.status !== 'ACTIVE') {
+      throw Object.assign(new Error('UNAUTHENTICATED'), { code: 'UNAUTHENTICATED', statusCode: 401 });
+    }
+    const familyId = await requireCurrentFamily(client, input.actor.personId);
+    await tx.execute(sql`SELECT app.set_family_context(${familyId}, ${input.actor.personId}, 'FAMILY_MANAGEMENT')`);
+    if (!(await lockFamilyForPrimaryDecision(client, familyId))) caseNotFound();
+    const scope = { ...input.actor, familyId, caseId: input.caseId };
+    try {
+      await requireFamilyAction(client, {
+        ...scope, action: command.action, purpose: 'FAMILY_MANAGEMENT',
+        resource: { type: 'CASE', familyId, caseId: input.caseId },
+      });
+    } catch (error) {
+      if (isKnownAuthorizationDenial(error)) caseNotFound();
+      throw error;
+    }
+    const kase = await getCaseForUpdate(client, input.caseId);
+    if (kase === null || kase.family_id !== familyId) caseNotFound();
+    const caseVersion = kase.version;
+    const outcome = await runIdempotentCommandInTransaction(client, {
+      ...input.actor, purpose: 'FAMILY_MANAGEMENT', commandType: command.action,
+      idempotencyKey: input.idempotencyKey,
+      requestHash: hashPayload({ familyId, caseId: input.caseId, expectedCaseVersion: input.expectedCaseVersion, command }),
+    }, async () => {
+      const progression = decideOrdinaryProgression(kase.status);
+      if (!progression.allowed) draftConflict(progression.code);
+      if (!kase.is_primary || kase.phase !== 'PLANNING' || kase.status !== 'OPEN') draftConflict('CASE_NOT_CURRENT');
+      if (input.expectedCaseVersion !== caseVersion) draftConflict('STALE_CASE_VERSION');
+      let id: string;
+      if (command.action === 'CASE_SELECT_INTERVENTION') {
+        const { body, code } = command;
+        const { intent } = await prepareCaregiverDraftIntent(client, scope, caseVersion, body.goal, body.release, code);
+        const selection = { kind: 'SELECT_INTERVENTION' as const, ...intent };
+        id = await writeCaregiverDraft(client, selection);
+      } else {
+        const { body } = command;
+        const selection = await readCaregiverDraftSelection(client, scope, body.interventionInstanceId);
+        if (selection === null) caseNotFound();
+        if (selection.goal_id !== body.goal.id || selection.goal_version !== body.goal.version) draftConflict('GOAL_NOT_CURRENT');
+        const release = {
+          definitionId: selection.intervention_definition_id,
+          definitionVersion: selection.intervention_definition_version,
+          contentHash: selection.intervention_definition_hash,
+        };
+        const { intent, definition, goal } = await prepareCaregiverDraftIntent(
+          client, scope, caseVersion, body.goal, release, selection.intervention_code,
+        );
+        if (selection.scene_package_version !== intent.scenePackageVersion) draftConflict('SCENE_PACKAGE_UNAVAILABLE');
+        const latest = await latestCaregiverDraftVersion(client, scope);
+        if ((latest?.id ?? null) !== (body.predecessorPlanVersionId ?? null)) draftConflict('PLAN_VERSION_CONFLICT');
+        const semantic = definition.semantic;
+        const review = semantic.review_window_and_criteria;
+        const reviewInDays = (Date.parse(body.reviewAt) - Date.now()) / 86_400_000;
+        if (!Number.isFinite(reviewInDays) || reviewInDays < review.min_days ||
+            (review.max_days !== null && reviewInDays > review.max_days)) draftConflict('PLAN_REVIEW_WINDOW_INVALID');
+        const execution = body.caregiverExecution;
+        if (!execution.triggerOrCadence.trim() || !execution.burden.trim() || !execution.barrierPlan.trim()) {
+          draftConflict('PLAN_EXECUTION_CONTEXT_REQUIRED');
+        }
+        if (selection.approval_proof_ref !== intent.eligibilityResult.approvalProofRef ||
+            selection.approval_artifact_identity !== intent.eligibilityResult.approvalArtifactIdentity) {
+          draftConflict('ELIGIBILITY_UNVERIFIED');
+        }
+        if ([review.criteria, semantic.burden_and_barriers, semantic.adverse_or_worsening_signals,
+            semantic.stop_reassess_safety_referral_conditions].some((conditions) => conditions.length === 0)) {
+          draftConflict('PLAN_EXECUTION_BASIS_UNAVAILABLE');
+        }
+        const proposal = {
+          ...intent, kind: 'PROPOSE_PLAN' as const, interventionInstanceId: body.interventionInstanceId,
+          version: (latest?.version ?? 0) + 1, predecessorPlanVersionId: latest?.id ?? null,
+          tasks: semantic.intervention_steps.map((action) => ({
+            ownerPersonId: scope.personId, requiredCollaboratorPersonIds: [],
+            action, triggerOrCadence: execution.triggerOrCadence,
+            observationMethod: goal.observation_method,
+            supportOrBarrierPlan: execution.burden + '\n' + execution.barrierPlan,
+          })),
+          reviewAt: body.reviewAt, reviewConditions: review.criteria,
+          adjustConditions: semantic.burden_and_barriers, pauseConditions: semantic.adverse_or_worsening_signals,
+          safetyConditions: semantic.stop_reassess_safety_referral_conditions,
+        };
+        id = await writeCaregiverDraft(client, proposal);
+      }
+      return { status: 201, body: { id } };
+    });
+    if (outcome.action === 'MISMATCH') draftConflict('IDEMPOTENCY_PAYLOAD_MISMATCH');
+    const { id } = outcome.body as { id: string };
+    const selectionId = command.action === 'CASE_SELECT_INTERVENTION' ? id : command.body.interventionInstanceId;
+    const selection = await readCaregiverDraftSelection(client, scope, selectionId);
+    if (selection === null) caseNotFound();
+    const release = {
+      definitionId: selection.intervention_definition_id,
+      definitionVersion: selection.intervention_definition_version,
+      contentHash: selection.intervention_definition_hash,
+    };
+    const goal = { id: selection.goal_id, version: selection.goal_version };
+    if (outcome.action === 'REPLAY') {
+      if (!kase.is_primary || kase.phase !== 'PLANNING' || kase.status !== 'OPEN') draftConflict('CASE_NOT_CURRENT');
+      const { intent } = await prepareCaregiverDraftIntent(
+        client, scope, caseVersion, goal, release, selection.intervention_code, false,
+      );
+      if (selection.scene_package_version !== intent.scenePackageVersion ||
+          selection.approval_proof_ref !== intent.eligibilityResult.approvalProofRef ||
+          selection.approval_artifact_identity !== intent.eligibilityResult.approvalArtifactIdentity) {
+        draftConflict('ELIGIBILITY_UNVERIFIED');
+      }
+    }
+    if (command.action === 'CASE_SELECT_INTERVENTION') {
+      return {
+        caseId: input.caseId, caseVersion, interventionInstanceId: id, release, goal,
+        rationale: selection.rationale, reviewState: 'NEEDS_REVIEW' as const,
+      };
+    }
+    const plan = await readExactCaregiverDraft(client, { id, familyId, ownerPersonId: scope.personId });
+    if (plan === null || plan.case_id !== input.caseId) caseNotFound();
+    return projectCaregiverDraft(client, scope, caseVersion, plan);
+  }).catch((error: unknown) => {
+    if (error instanceof Error && 'code' in error && error.code === '40001') draftConflict('STALE_CASE_VERSION');
+    throw error;
+  });
+}
+
+export function selectCaregiverIntervention(
+  pool: pg.Pool, input: CaregiverCommandInput, code: string, body: SelectionRequest,
+) {
+  return executeCaregiverDraft(pool, input, { action: 'CASE_SELECT_INTERVENTION', code, body });
+}
+
+export function proposeCaregiverActionPlan(
+  pool: pg.Pool, input: CaregiverCommandInput, body: ProposalRequest,
+) {
+  return executeCaregiverDraft(pool, input, { action: 'CASE_PROPOSE_PLAN', body });
 }

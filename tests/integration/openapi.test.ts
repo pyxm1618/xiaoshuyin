@@ -211,8 +211,10 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       'POST /api/v1/auth/wechat',
       'POST /api/v1/cases',
       'POST /api/v1/cases/{id}/goals',
+      'POST /api/v1/cases/{id}/interventions/{code}/select',
       'POST /api/v1/cases/{id}/messages',
       'POST /api/v1/cases/{id}/participation-invites',
+      'POST /api/v1/cases/{id}/plans/propose',
       'POST /api/v1/cases/{id}/switch-primary',
       'GET /api/v1/cases/{id}/scene',
       'GET /api/v1/cases/{id}/scene/nodes/{nodeCode}',
@@ -268,6 +270,8 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       ['post', '/api/v1/staff/capability-grants'],
       ['post', '/api/v1/staff/capability-grants/{grantId}/revoke'],
       ['post', '/api/v1/cases/{id}/switch-primary'],
+      ['post', '/api/v1/cases/{id}/interventions/{code}/select'],
+      ['post', '/api/v1/cases/{id}/plans/propose'],
       ['post', '/api/v1/cases/{id}/assessments'],
       ['post', '/api/v1/cases/{id}/scene/nodes/{nodeCode}/responses'],
       ['post', '/api/v1/cases/{id}/digital-use/contract/drafts'],
@@ -326,8 +330,10 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       '/api/v1/cases/{id}/messages',
       // Common Core Goal runtime — single SAVE / CONFIRM surface.
       '/api/v1/cases/{id}/goals',
-      // Phase 4 bounded Intervention options and exact caregiver Plan draft reads.
+      // Phase 4 caregiver Intervention options, draft commands and exact draft read.
       '/api/v1/cases/{id}/interventions',
+      '/api/v1/cases/{id}/interventions/{code}/select',
+      '/api/v1/cases/{id}/plans/propose',
       '/api/v1/plans/{id}',
       // Slice 4 — exactly six participation surfaces.
       '/api/v1/cases/{id}/participation-invites',

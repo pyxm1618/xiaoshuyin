@@ -241,3 +241,54 @@ export async function caregiverOwnsDraftBaseline(tx: PoolClient, scope: {
   }
   return refs.length > 0;
 }
+
+export async function writeCaregiverDraft(tx: PoolClient, intent: { kind: 'SELECT_INTERVENTION' | 'PROPOSE_PLAN' }): Promise<string> {
+  const { rows } = await tx.query<{ id: string }>(
+    'SELECT app.write_caregiver_draft($1::jsonb) AS id', [JSON.stringify(intent)],
+  );
+  const id = rows[0]?.id;
+  if (!id) throw new Error('CAREGIVER_DRAFT_WRITE_WITHOUT_ID');
+  return id;
+}
+
+export async function readCaregiverDraftSelection(tx: PoolClient, scope: {
+  caseId: string;
+  familyId: string;
+  personId: string;
+}, selectionId: string) {
+  const { rows } = await tx.query<{
+    goal_id: string;
+    goal_version: number;
+    intervention_definition_id: string;
+    intervention_definition_version: number;
+    intervention_definition_hash: string;
+    intervention_code: string;
+    scene_package_version: string;
+    rationale: string;
+    approval_proof_ref: string | null;
+    approval_artifact_identity: string | null;
+  }>(
+    `SELECT goal_id,goal_version,intervention_definition_id,intervention_definition_version,
+            intervention_definition_hash,intervention_code,scene_package_version,rationale,
+            eligibility_result->>'approvalProofRef' AS approval_proof_ref,
+            eligibility_result->>'approvalArtifactIdentity' AS approval_artifact_identity
+       FROM intervention_instances
+      WHERE id=$1 AND case_id=$2 AND family_id=$3 AND owner_person_id=$4`,
+    [selectionId, scope.caseId, scope.familyId, scope.personId],
+  );
+  return rows[0] ?? null;
+}
+
+export async function latestCaregiverDraftVersion(tx: PoolClient, scope: {
+  caseId: string;
+  familyId: string;
+  personId: string;
+}) {
+  const { rows } = await tx.query<{ id: string; version: number }>(
+    `SELECT id,version FROM plan_versions
+      WHERE case_id=$1 AND family_id=$2 AND owner_person_id=$3
+      ORDER BY version DESC LIMIT 1`,
+    [scope.caseId, scope.familyId, scope.personId],
+  );
+  return rows[0] ?? null;
+}

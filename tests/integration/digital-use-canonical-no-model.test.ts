@@ -40,6 +40,7 @@ type EligibilityPreview = typeof import('../../apps/server/api/src/services/inte
 const catalogFixture = vi.hoisted(() => ({
   releases: [] as { scenePackageVersion: string; definitionId: string; definitionVersion: number; contentHash: string }[],
   evaluate: undefined as EligibilityPreview | undefined,
+  evaluateCommand: undefined as EligibilityPreview | undefined,
 }));
 
 vi.mock('@xiaoshuyin/scenes/digital-use', async (importOriginal) => ({
@@ -51,7 +52,9 @@ vi.mock('../../apps/server/api/src/services/intervention-eligibility.js', async 
   const owner = await importOriginal<typeof import('../../apps/server/api/src/services/intervention-eligibility.js')>();
   const preview: EligibilityPreview = (...args) =>
     (catalogFixture.evaluate ?? owner.previewCurrentInterventionEligibilityInTransaction)(...args);
-  return { ...owner, previewCurrentInterventionEligibilityInTransaction: preview };
+  const evaluate: EligibilityPreview = (...args) =>
+    (catalogFixture.evaluateCommand ?? owner.evaluateCurrentInterventionEligibilityInTransaction)(...args);
+  return { ...owner, previewCurrentInterventionEligibilityInTransaction: preview, evaluateCurrentInterventionEligibilityInTransaction: evaluate };
 });
 
 interface Fixture {
@@ -1625,6 +1628,116 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       expect(evaluated).toBe(0);
     } finally {
       catalogFixture.evaluate = undefined;
+      catalogFixture.releases.length = 0;
+    }
+  });
+
+  it('selects and proposes a caregiver draft over HTTP and reopens the same immutable version', async () => {
+    const signInCode = `draft-command-${crypto.randomUUID()}`;
+    const f = await prepareCatalogCase('caregiver-draft-command',
+      'My child refused to sign. I am willing to change my own response.', signInCode);
+    const reviewer = await createCatalogReviewer();
+    const { definition, exactDefinition } = await createCatalogDefinition(reviewer);
+    const owner = await vi.importActual<
+      typeof import('../../apps/server/api/src/services/intervention-eligibility.js')
+    >('../../apps/server/api/src/services/intervention-eligibility.js');
+    const authority = professionalProvider(professionalProof(exactDefinition));
+    catalogFixture.releases.push({ ...exactDefinition, scenePackageVersion: 'v1' });
+    const withFixtureAuthority = (evaluate: EligibilityPreview): EligibilityPreview => (tx, input, adapters) =>
+      evaluate(tx, input, { ...adapters, async evaluateCompliance() { return 'PASS'; } }, authority, {
+        async resolve(inclusion) { return { status: 'INCLUDED', inclusion }; },
+      });
+    catalogFixture.evaluate = withFixtureAuthority(owner.previewCurrentInterventionEligibilityInTransaction);
+    const evaluateCommand = withFixtureAuthority(owner.evaluateCurrentInterventionEligibilityInTransaction);
+
+    try {
+      const options = await app.inject({
+        method: 'GET', url: `/api/v1/cases/${f.caseId}/interventions`, headers: auth(f.manager.token),
+      });
+      expect(options.statusCode, options.body).toBe(200);
+      expect(options.json()).toMatchObject({ availability: 'AVAILABLE', options: [exactDefinition] });
+      const { caseVersion, goal } = options.json();
+      const selectIntervention = () => app.inject({
+        method: 'POST', url: `/api/v1/cases/${f.caseId}/interventions/${definition.interventionCode}/select`,
+        headers: { ...commandHeaders(f.manager.token), 'if-match': `"case-v${caseVersion}"` },
+        payload: { release: exactDefinition, goal },
+      });
+      const defaultSelect = await selectIntervention();
+      expect(defaultSelect.statusCode, defaultSelect.body).toBe(409);
+      expect(defaultSelect.json()).toMatchObject({ code: 'ELIGIBILITY_UNVERIFIED' });
+      catalogFixture.evaluateCommand = evaluateCommand;
+      const select = await selectIntervention();
+      expect(select.statusCode, select.body).toBe(201);
+
+      const proposalVersion = select.json().caseVersion as number;
+      const reviewAt = new Date(Date.now() + 8 * 86400000).toISOString();
+      const proposalHeaders = { ...commandHeaders(f.manager.token), 'if-match': `"case-v${proposalVersion}"` };
+      const propose = (payloadReviewAt: string, headers = proposalHeaders, exactGoal = goal) => app.inject({
+        method: 'POST', url: `/api/v1/cases/${f.caseId}/plans/propose`, headers,
+        payload: {
+          interventionInstanceId: select.json().interventionInstanceId,
+          goal: exactGoal,
+          caregiverExecution: { triggerOrCadence: 'Every evening', burden: 'One minute', barrierPlan: 'Use a written cue' },
+          reviewAt: payloadReviewAt,
+        },
+      });
+      catalogFixture.evaluateCommand = undefined;
+      const defaultProposal = await propose(reviewAt);
+      expect(defaultProposal.statusCode, defaultProposal.body).toBe(409);
+      expect(defaultProposal.json()).toMatchObject({ code: 'ELIGIBILITY_UNVERIFIED' });
+      catalogFixture.evaluateCommand = evaluateCommand;
+      const draft = await propose(reviewAt);
+      expect(draft.statusCode, draft.body).toBe(201);
+      expect(draft.json()).toMatchObject({
+        status: 'DRAFT', planFormat: 'ACTION_PLAN', ownerPersonId: f.manager.personId,
+        reviewAt, rationale: expect.any(String), confirmation: null, followup: null,
+        tasks: [expect.objectContaining({ ownerPersonId: f.manager.personId, requiredCollaboratorPersonIds: [] })],
+      });
+      const replay = await propose(reviewAt);
+      expect(replay.statusCode, replay.body).toBe(201);
+      expect(replay.json()).toEqual(draft.json());
+      expect((await propose(new Date(Date.now() + 9 * 86400000).toISOString())).statusCode).toBe(409);
+
+      const newProposalHeaders = () => ({ ...proposalHeaders, 'idempotency-key': crypto.randomUUID() });
+      const staleGoal = await propose(reviewAt, newProposalHeaders(), { ...goal, version: goal.version + 1 });
+      expect(staleGoal.statusCode, staleGoal.body).toBe(409);
+      expect(staleGoal.json()).toMatchObject({ code: 'GOAL_NOT_CURRENT' });
+
+      const retired = await retireInterventionDefinition(appPool, {
+        actor: reviewer,
+        definition: { id: definition.id, version: definition.version, contentHash: definition.contentHash, expectedRevision: definition.revision },
+        approvalScope: 'DIGITAL_USE', idempotencyKey: 'phase4-retire-' + crypto.randomUUID(),
+      }, TEST_ONLY_QUALIFICATION_PROVIDER);
+      expect(retired.state).toBe('RETIRED');
+      const staleReplay = await propose(reviewAt);
+      expect(staleReplay.statusCode, staleReplay.body).toBe(409);
+      const newAfterRetirement = await propose(reviewAt, newProposalHeaders());
+      expect(newAfterRetirement.statusCode, newAfterRetirement.body).toBe(409);
+      expect(newAfterRetirement.json()).toMatchObject({ code: 'ELIGIBILITY_BLOCKED' });
+
+      const logout = await app.inject({
+        method: 'POST', url: '/api/v1/auth/logout', headers: auth(f.manager.token),
+      });
+      expect(logout.statusCode).toBe(204);
+      const reopened = await login(app, signInCode);
+      expect(reopened.personId).toBe(f.manager.personId);
+      const read = await app.inject({
+        method: 'GET', url: `/api/v1/plans/${draft.json().id}`, headers: auth(reopened.token),
+      });
+      expect(read.statusCode, read.body).toBe(200);
+      expect(read.json()).toEqual(draft.json());
+
+      const { rows } = await admin.query(
+        `SELECT phase,
+           (SELECT count(*)::int FROM plan_versions WHERE case_id=$1) AS drafts,
+           (SELECT count(*)::int FROM intervention_instances WHERE case_id=$1) AS selected,
+           (SELECT count(*)::int FROM digital_use_contract_versions WHERE case_id=$1) AS contracts
+         FROM cases WHERE id=$1`, [f.caseId],
+      );
+      expect(rows).toEqual([{ phase: 'PLANNING', drafts: 1, selected: 1, contracts: 0 }]);
+    } finally {
+      catalogFixture.evaluate = undefined;
+      catalogFixture.evaluateCommand = undefined;
       catalogFixture.releases.length = 0;
     }
   });

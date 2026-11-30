@@ -26,6 +26,7 @@ describe('Caregiver draft command contracts', () => {
     };
     expect(CaregiverPlanProposalRequest.parse(proposal)).toEqual(proposal);
     expect(CaregiverPlanProposalRequest.safeParse({ ...proposal, reviewAt: '2027-01-03' }).success).toBe(false);
+    expect(CaregiverPlanProposalRequest.safeParse({ ...proposal, reviewAt: '2027-01-03T19:00:00z' }).success).toBe(false);
     expect(CaregiverPlanProposalRequest.safeParse({ ...proposal, tasks: [] }).success).toBe(false);
     expect(CaregiverPlanProposalRequest.safeParse({
       ...proposal, caregiverExecution: { ...caregiverExecution, ownerPersonId: definitionId },
