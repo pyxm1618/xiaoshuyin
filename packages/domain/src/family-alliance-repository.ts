@@ -304,13 +304,17 @@ export async function replaceDigitalUseTargetSelection(
   const inserted: DigitalUseTargetItemRow[] = [];
   for (const targetCode of FAMILY_ALLIANCE_TARGET_CODES) {
     const previous = byCode.get(targetCode);
+    const selected = uniqueSelected.has(targetCode);
+    const retained = selected && previous?.selected ? previous : undefined;
+    const sourceRefs = [...(input.sourceRefs ?? [])];
+    if (retained) sourceRefs.push({ type: 'TARGET_ITEM', id: retained.id });
     const { rows } = await tx.query<DigitalUseTargetItemRow>(
       `INSERT INTO digital_use_target_items
          (family_id, case_id, scene_package_version, target_code,
           selection_revision, revision, selected, concrete_target_text,
           feasibility_payload, progress_payload, progress_evidence_refs,
           help_history_refs, source_refs, created_by_person_id, supersedes_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,NULL,NULL,NULL,'[]'::jsonb,'[]'::jsonb,$8::jsonb,$9,$10)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11::jsonb,$12::jsonb,$13::jsonb,$14,$15)
        RETURNING ${TARGET_COLUMNS}`,
       [
         input.familyId,
@@ -319,8 +323,13 @@ export async function replaceDigitalUseTargetSelection(
         targetCode,
         nextSelectionRevision,
         previous === undefined ? 1 : previous.revision + 1,
-        uniqueSelected.has(targetCode),
-        JSON.stringify(input.sourceRefs ?? []),
+        selected,
+        retained?.concrete_target_text ?? null,
+        retained?.feasibility_payload ? JSON.stringify(retained.feasibility_payload) : null,
+        retained?.progress_payload ? JSON.stringify(retained.progress_payload) : null,
+        JSON.stringify(retained?.progress_evidence_refs ?? []),
+        JSON.stringify(retained?.help_history_refs ?? []),
+        JSON.stringify(sourceRefs),
         input.createdByPersonId,
         previous?.id ?? null,
       ]
@@ -385,22 +394,17 @@ export async function reviseDigitalUseTargetItem(
     input.patch.concreteTargetText === undefined
       ? current.concrete_target_text
       : input.patch.concreteTargetText;
-  const feasibilityPayload =
-    input.patch.feasibilityPayload === undefined
-      ? current.feasibility_payload
-      : input.patch.feasibilityPayload;
-  const progressPayload =
-    input.patch.progressPayload === undefined
-      ? current.progress_payload
-      : input.patch.progressPayload;
-  const progressEvidenceRefs =
-    input.patch.progressEvidenceRefs === undefined
-      ? current.progress_evidence_refs
-      : [...input.patch.progressEvidenceRefs];
-  const helpHistoryRefs =
-    input.patch.helpHistoryRefs === undefined
-      ? current.help_history_refs
-      : [...input.patch.helpHistoryRefs];
+  const changedDefinition = concreteTargetText !== current.concrete_target_text;
+  const feasibilityPayload = input.patch.feasibilityPayload === undefined
+    ? (changedDefinition ? null : current.feasibility_payload)
+    : input.patch.feasibilityPayload;
+  const progressPayload = input.patch.progressPayload === undefined
+    ? (changedDefinition ? null : current.progress_payload)
+    : input.patch.progressPayload;
+  const progressEvidenceRefs = input.patch.progressEvidenceRefs ??
+    (changedDefinition ? [] : current.progress_evidence_refs);
+  const helpHistoryRefs = input.patch.helpHistoryRefs ??
+    (changedDefinition ? [] : current.help_history_refs);
   const sourceRefs =
     input.patch.sourceRefs === undefined
       ? current.source_refs

@@ -540,9 +540,9 @@ describe('Workline C Targeted Remediation (#8, #9, #10, #24; #12 gap)', () => {
         `INSERT INTO roleplay_sessions
            (family_id, case_id, actor_person_id, status, scene_package_version,
             professional_content_version, compliance_policy_ref, adapter_ref, revision)
-         VALUES ($1, $2, $3, 'OPEN', $4, $5, 'test-compliance', 'test-adapter', 1)
+         VALUES ($1, $2, $3, 'OPEN', $4, $5, 'test-compliance', $6, 1)
          RETURNING id`,
-        [f.familyId, f.caseId, f.manager.personId, DIGITAL_USE_PACKAGE_VERSION, PHONE_USE_CONTRACT_CONTENT_VERSION]
+        [f.familyId, f.caseId, f.manager.personId, DIGITAL_USE_PACKAGE_VERSION, PHONE_USE_CONTRACT_CONTENT_VERSION, adapter.adapterRef]
       );
       const sessionId = sessionRes.rows[0]!.id;
 
@@ -564,6 +564,36 @@ describe('Workline C Targeted Remediation (#8, #9, #10, #24; #12 gap)', () => {
         expectedSessionRevision: 1,
         expectedNodeRevision: 1,
       };
+
+      const tooEarly = await roleplayApp.inject({
+        method: 'POST',
+        url: `/api/v1/cases/${f.caseId}/digital-use/roleplays/${sessionId}/select`,
+        headers: commandHeaders(f.manager.token, selectKey),
+        payload: selectPayload,
+      });
+      expect(tooEarly.statusCode, tooEarly.body).toBe(422);
+      const earlyState = await admin.query(
+        `SELECT status, selected_turn_id FROM roleplay_sessions WHERE id=$1`, [sessionId]
+      );
+      expect(earlyState.rows[0]).toEqual({ status: 'OPEN', selected_turn_id: null });
+
+      const secondRound = await roleplayApp.inject({
+        method: 'POST',
+        url: `/api/v1/cases/${f.caseId}/digital-use/roleplays/${sessionId}/turns`,
+        headers: commandHeaders(f.manager.token, `f10-second-round-${lifecycleStatus}`),
+        payload: {
+          expectedCaseVersion: f.caseVersion, expectedSessionRevision: 1,
+          simulatedChildInput: 'Continue the existing practice.',
+        },
+      });
+      expect(secondRound.statusCode, secondRound.body).toBe(201);
+      const rating = await roleplayApp.inject({
+        method: 'POST',
+        url: `/api/v1/cases/${f.caseId}/digital-use/roleplays/${sessionId}/rate`,
+        headers: commandHeaders(f.manager.token, `f10-rate-${lifecycleStatus}`),
+        payload: { expectedCaseVersion: f.caseVersion, turnId, rating: 4 },
+      });
+      expect(rating.statusCode, rating.body).toBe(200);
 
       // 1. First select
       const firstSelect = await roleplayApp.inject({

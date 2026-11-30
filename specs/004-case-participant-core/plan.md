@@ -845,3 +845,7 @@ READY FOR TARGETED CHECKLIST RE-VALIDATION ROUND 2
 ```
 
 **注意**：Plan PASS **不** 等于 Implement Gate OPEN。Implement Gate 当前为 `BLOCKED`，原因见 §D-17。
+
+## 同一 Case 的有限参与验证
+
+在 Phase 1 的参与业务边界内，使用迁移后的 PostgreSQL 和真实 Fastify 路由。通过 production invitation adapter 验证孩子绑定、接受、提交与退出，另一成年成员以已绑定家庭成员夹具开始并通过相同的参与 HTTP 路由操作。管理人自有 Case message 作为 Formulation 引用校验的正向对照。使用受 RLS 约束的正常 Formulation 引用校验验证他人反馈不可消费，使用独立数据库观察者核对作者、Consent 和结构化 Evidence。
