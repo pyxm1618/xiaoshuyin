@@ -20,7 +20,6 @@ import {
   hashPayload,
   insertGoalAudit,
   insertGoalVersion,
-  isProblemFormulationAuthoritativeExecutionBasis,
   lockActiveGoal,
   lockCaseForProblemFormulation,
   lockCurrentProblemFormulation,
@@ -55,6 +54,8 @@ import {
   type CommandOutcome,
 } from '../idempotency.js';
 import { toHttpError } from '../plugins/error-handler.js';
+import { readDigitalUseSolutionStageBasis } from './digital-use-case-lifecycle.js';
+import { isUsableProblemFormulationExecutionBasis } from './problem-formulations.js';
 
 export interface GoalServiceActor {
   accountId: string;
@@ -278,7 +279,7 @@ async function lockGoalBasis(
   const formulation = await lockCurrentProblemFormulation(tx, input.caseId);
   if (
     !formulation ||
-    !isProblemFormulationAuthoritativeExecutionBasis(formulation)
+    !await isUsableProblemFormulationExecutionBasis(tx, formulation)
   ) {
     throw httpError(
       'CASE_PHASE_CONFLICT',
@@ -421,6 +422,10 @@ async function assertA2010Completed(
       'CASE_PHASE_CONFLICT',
       'A2010 solution-stage prerequisite is incomplete'
     );
+  }
+  const basis = await readDigitalUseSolutionStageBasis(tx, caseId, binding, a2010);
+  if (basis.status !== 'READY') {
+    throw httpError('CASE_PHASE_CONFLICT', 'Review the Digital Use timeline and regenerate the solution summary before confirming this Goal');
   }
 }
 
