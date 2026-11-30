@@ -654,14 +654,14 @@ function makeModeAPayload(
       {
         role: 'document',
         text_type: 'document',
-        request_id: 's21-run-modea-1-doc',
+        request_id: `s21-${runId}-doc`,
         provider_request_id: 'req-doc-1',
         sample_ids: manifestRaw.documents.map((doc) => doc.doc_id),
       },
       {
         role: 'query',
         text_type: 'query',
-        request_id: 's21-run-modea-1-query',
+        request_id: `s21-${runId}-query`,
         provider_request_id: 'req-query-1',
         sample_ids: manifestRaw.queries.map((query) => query.query_id),
       },
@@ -682,6 +682,10 @@ function makeModeAEvidence(overrides: Record<string, unknown> = {}) {
     FUSION_PROTOTYPE_VERIFIED: 'VERIFIED',
   };
   const states = deriveSpikeEvidenceStates({ flags, cleanup_status: 'CLEAN', gateAndLineageValid: true });
+  const lineage = payload.items.flatMap((item) => {
+    const readback = payload.db_readback.find((row) => row.sample_id === item.sample_id);
+    return readback ? [modeALineage(item, readback)] : [];
+  });
   return {
     ...makeValidEvidenceSkeleton(),
     run_id: payload.run_id,
@@ -692,10 +696,10 @@ function makeModeAEvidence(overrides: Record<string, unknown> = {}) {
     flags,
     ...states,
     provider_calls: payload.provider_calls.map((call) => ({ ...payload.provider_config, ...call })),
-    items: payload.items.flatMap((item) => {
-      const readback = payload.db_readback.find((row) => row.sample_id === item.sample_id);
-      return readback ? [modeALineage(item, readback)] : [];
-    }),
+    items: lineage,
+    observed_nnz_max: Math.max(...lineage.map((item) => item.nnz)),
+    observed_min_index: Math.min(...lineage.map((item) => item.observed_min_index)),
+    observed_max_index: Math.max(...lineage.map((item) => item.observed_max_index)),
     queries: manifestRaw.queries.map((query) => {
       const pairs = payload.query_document_results.filter((pair) => pair.query_id === query.query_id);
       const fusion = computeFixedFusion(query.query_id, query.expected_doc_id,

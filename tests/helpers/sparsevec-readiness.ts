@@ -759,6 +759,7 @@ export function evaluateModeANumericEvidence(
     ...expectedIdsByRole.query.map((id) => [id, 'query'] as const),
   ]);
   const providerRequestByRole = new Map<string, string>();
+  const providerRequestIds = new Set<string>();
 
   if (p.schema_version !== 1) incomplete.push('schema_version must be 1');
   if (typeof p.run_id !== 'string' || p.run_id.length === 0) incomplete.push('run_id missing');
@@ -804,10 +805,14 @@ export function evaluateModeANumericEvidence(
       if (call.text_type !== role) mismatch.push(`provider_calls ${role} text_type must equal role`);
       if (typeof call.request_id !== 'string' || call.request_id.length === 0) {
         incomplete.push(`provider_calls ${role} request_id missing`);
+      } else if (typeof p.run_id === 'string' && call.request_id !== `s21-${p.run_id}-${role === 'document' ? 'doc' : 'query'}`) {
+        mismatch.push(`provider_calls ${role} request_id does not match the run`);
       }
       if (typeof call.provider_request_id !== 'string' || call.provider_request_id.length === 0) {
         incomplete.push(`provider_calls ${role} provider_request_id missing`);
       } else {
+        if (providerRequestIds.has(call.provider_request_id)) mismatch.push('Duplicate provider_request_id across roles');
+        providerRequestIds.add(call.provider_request_id);
         providerRequestByRole.set(role, call.provider_request_id);
       }
       if (!Array.isArray(call.sample_ids) || call.sample_ids.length === 0) {
@@ -1312,12 +1317,25 @@ function validateModeAOuterEvidence(
   const rowsById = new Map(payload.db_readback.map((row) => [row.sample_id, row]));
   const lineage = Array.isArray(evidence.items) ? evidence.items : [];
   if (lineage.length !== payload.items.length) errors.push('Outer Mode A lineage count mismatch');
-  for (const item of payload.items) {
-    const matching = lineage.filter((row) => isPlainObject(row) && row.sample_id === item.sample_id);
-    const expected = modeALineage(item, rowsById.get(item.sample_id)!);
+  const expectedLineage = payload.items.map((item) => modeALineage(item, rowsById.get(item.sample_id)!));
+  for (const expected of expectedLineage) {
+    const matching = lineage.filter((row) => isPlainObject(row) && row.sample_id === expected.sample_id);
     if (matching.length !== 1 || !Object.entries(expected).every(([key, value]) => matching[0][key] === value)) {
-      errors.push(`Outer Mode A lineage mismatch for ${item.sample_id}`);
+      errors.push(`Outer Mode A lineage mismatch for ${expected.sample_id}`);
     }
+  }
+
+  const nnzMax = Math.max(...expectedLineage.map((item) => item.nnz));
+  const minIndex = Math.min(...expectedLineage.map((item) => item.observed_min_index));
+  const maxIndex = Math.max(...expectedLineage.map((item) => item.observed_max_index));
+  if (evidence.observed_nnz_max !== nnzMax || evidence.observed_min_index !== minIndex || evidence.observed_max_index !== maxIndex) {
+    errors.push('Outer Mode A observed sparse bounds do not match item lineage');
+  }
+  if (!isFiniteNumber(evidence.configured_sparse_cap) || !Number.isSafeInteger(evidence.configured_sparse_cap) ||
+      evidence.configured_sparse_cap < nnzMax) errors.push('Configured sparse cap does not cover Mode A items');
+  const bound = evidence.sparse_vocabulary_bound;
+  if (bound !== 'NOT_PROVIDED' && (!isFiniteNumber(bound) || !Number.isSafeInteger(bound) || bound <= maxIndex || bound > SPARSE_D)) {
+    errors.push('Configured sparse vocabulary bound does not cover Mode A items');
   }
 
   const calls = Array.isArray(evidence.provider_calls) ? evidence.provider_calls : [];
