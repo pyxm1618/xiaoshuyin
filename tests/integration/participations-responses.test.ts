@@ -5,19 +5,27 @@ import {
   buildParticipationApp,
   createCase,
   createParticipationFixture,
+  getParticipation,
   invite,
   withdrawParticipation,
 } from '../setup/participation.js';
 import {
+  auth,
+  commandHeaders,
   createConsentRequest,
   grantConsent,
   revokeConsent,
 } from '../setup/api.js';
+import { candidateSession, confirmerDecision, startBinding } from '../setup/identity-binding.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import crypto from 'node:crypto';
 import pg from 'pg';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
-import { canonicalEvidenceKey, resolveEvidenceRefs } from '../../packages/domain/src/problem-formulations.js';
+import {
+  canonicalEvidenceKey,
+  listFormulationAccessibleEvidenceRefs,
+  resolveEvidenceRefs,
+} from '../../packages/domain/src/problem-formulations.js';
 
 describe('Finding #32 Child-authored Participation Responses API', () => {
   let h: Awaited<ReturnType<typeof buildParticipationApp>>;
@@ -186,6 +194,135 @@ describe('Finding #32 Child-authored Participation Responses API', () => {
     expect(postWithdraw.statusCode).toBe(409);
     expect(postWithdraw.json().code).toBe('PARTICIPATION_STATE_CONFLICT');
     expect(postWithdraw.json().currentState).toBe('WITHDRAWN');
+  });
+
+  it('keeps two participants in the same Case independent across self-response, purpose and withdrawal', async () => {
+    const f = await createParticipationFixture(h, 'same-case-response-authority', {
+      ageBand: 'MINOR_14_17',
+    });
+    const adult = await addBoundAdultNonManagerToFamily(h, f.familyId, 'same-case-response-adult');
+    const childInvite = await invite(h.app, f.manager.token, f.caseId, f.targetPersonId);
+    const adultInvite = await invite(h.app, f.manager.token, f.caseId, adult.personId);
+    expect(childInvite.statusCode).toBe(201);
+    expect(adultInvite.statusCode).toBe(201);
+    const childPart = childInvite.json() as { participationId: string; inviteToken: string };
+    const adultPart = adultInvite.json() as typeof childPart;
+
+    const binding = await startBinding(h, {
+      guardian: f.manager,
+      familyId: f.familyId,
+      targetPersonId: f.targetPersonId,
+      invitationToken: childPart.inviteToken,
+      participationId: childPart.participationId,
+    }, `same_case_child_${crypto.randomUUID()}`);
+    const confirmed = await confirmerDecision(h, f.manager.token, binding.pairingChallenge, {
+      personId: f.targetPersonId,
+      decision: 'AFFIRM',
+    });
+    expect(confirmed.statusCode).toBe(200);
+    expect(confirmed.json().state).toBe('COMMITTED');
+    const session = await candidateSession(h, binding.contextToken);
+    expect(session.statusCode).toBe(200);
+    const childToken = session.json().sessionToken as string;
+    const childAcceptance = await acceptInvite(h.app, childToken, childPart.inviteToken);
+    const adultAcceptance = await acceptInvite(h.app, adult.token, adultPart.inviteToken);
+    expect(childAcceptance.statusCode).toBe(200);
+    expect(adultAcceptance.statusCode).toBe(200);
+    expect(childAcceptance.json().state).toBe('ACTIVE');
+    expect(adultAcceptance.json().state).toBe('ACTIVE');
+
+    const submit = (token: string, participationId: string, payload: Record<string, unknown>, key: string) =>
+      h.app.inject({
+        method: 'POST',
+        url: `/api/v1/participations/${participationId}/responses`,
+        headers: { ...auth(token), 'idempotency-key': key },
+        payload,
+      });
+    const childFeedback = { content: '我平时晚上八点用完电脑。' };
+    const adultFeedback = { content: '晚饭后我会把我的手机放到书房。' };
+    const childKey = `same-case-child-${crypto.randomUUID()}`;
+    const attemptedPurpose = await submit(childToken, childPart.participationId, {
+      ...childFeedback,
+      purpose: 'COMMON_PLAN',
+    }, `same-case-injected-purpose-${crypto.randomUUID()}`);
+    expect(attemptedPurpose.statusCode).toBe(422);
+    const childResponse = await submit(childToken, childPart.participationId, childFeedback, childKey);
+    const adultResponse = await submit(adult.token, adultPart.participationId, adultFeedback, `same-case-adult-${crypto.randomUUID()}`);
+    expect(childResponse.statusCode).toBe(201);
+    expect(adultResponse.statusCode).toBe(201);
+    expect(childResponse.json()).toMatchObject({ caseId: f.caseId, authorPersonId: f.targetPersonId, ...childFeedback });
+    expect(adultResponse.json()).toMatchObject({ caseId: f.caseId, authorPersonId: adult.personId, ...adultFeedback });
+
+    const peerRead = await getParticipation(h.app, childToken, adultPart.participationId);
+    expect(peerRead.statusCode).toBe(404);
+    const peerWrite = await submit(adult.token, childPart.participationId, adultFeedback, `same-case-cross-write-${crypto.randomUUID()}`);
+    expect(peerWrite.statusCode).toBe(404);
+    const managerRead = await getParticipation(h.app, f.manager.token, childPart.participationId);
+    expect(managerRead.statusCode).toBe(200);
+    expect(managerRead.json()).not.toHaveProperty('content');
+
+    const managerResponse = await h.app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${f.caseId}/messages`,
+      headers: commandHeaders(f.manager.token, 'same-case-manager-source'),
+      payload: { content: '我愿意记录接下来一周的作息。' },
+    });
+    expect(managerResponse.statusCode).toBe(201);
+    const managerRef = { type: 'DIALOGUE_MESSAGE' as const, id: managerResponse.json().id as string };
+    const participantRefs = [childResponse, adultResponse].map((response) => ({
+      type: 'DIALOGUE_MESSAGE' as const,
+      id: response.json().id as string,
+    }));
+    const runtime = new pg.Pool({ connectionString: process.env['DATABASE_URL'], max: 1 });
+    try {
+      const accessible = await withRlsTransaction(runtime, {
+        familyId: f.familyId,
+        accountId: f.manager.accountId,
+        personId: f.manager.personId,
+        purpose: 'FAMILY_MANAGEMENT',
+      }, (tx) => listFormulationAccessibleEvidenceRefs(tx, f.caseId, [...participantRefs, managerRef]));
+      expect(accessible).toEqual([managerRef]);
+    } finally {
+      await runtime.end();
+    }
+
+    const withdrawn = await withdrawParticipation(h.app, childToken, childPart.participationId);
+    expect(withdrawn.statusCode).toBe(200);
+    expect(withdrawn.json().state).toBe('WITHDRAWN');
+    const replay = await submit(childToken, childPart.participationId, childFeedback, childKey);
+    expect(replay.statusCode).toBe(409);
+    expect(replay.json()).toMatchObject({ code: 'PARTICIPATION_STATE_CONFLICT', currentState: 'WITHDRAWN' });
+    const continued = await submit(adult.token, adultPart.participationId, adultFeedback, `same-case-adult-continue-${crypto.randomUUID()}`);
+    expect(continued.statusCode).toBe(201);
+    expect(continued.json().authorPersonId).toBe(adult.personId);
+
+    const adultWithdrawn = await withdrawParticipation(h.app, adult.token, adultPart.participationId);
+    expect(adultWithdrawn.statusCode).toBe(200);
+    expect(adultWithdrawn.json().state).toBe('WITHDRAWN');
+    const adultAfterWithdrawal = await submit(adult.token, adultPart.participationId, adultFeedback,
+      `same-case-adult-after-withdraw-${crypto.randomUUID()}`);
+    expect(adultAfterWithdrawal.statusCode).toBe(409);
+    expect(adultAfterWithdrawal.json()).toMatchObject({
+      code: 'PARTICIPATION_STATE_CONFLICT', currentState: 'WITHDRAWN',
+    });
+
+    const sources = await h.admin.query(
+      `SELECT source_person_id, count(*)::int AS messages FROM dialogue_messages
+        WHERE case_id = $1 GROUP BY source_person_id`, [f.caseId]
+    );
+    expect(sources.rows).toHaveLength(3);
+    expect(sources.rows).toEqual(expect.arrayContaining([
+      { source_person_id: f.targetPersonId, messages: 1 },
+      { source_person_id: adult.personId, messages: 2 },
+      { source_person_id: f.manager.personId, messages: 1 },
+    ]));
+    const sideEffects = await h.admin.query(
+      `SELECT (SELECT count(*)::int FROM consent_records WHERE family_id = $1) AS consents,
+              (SELECT count(*)::int FROM assertions WHERE case_id = $2) AS assertions,
+              (SELECT count(*)::int FROM observations WHERE case_id = $2) AS observations`,
+      [f.familyId, f.caseId],
+    );
+    expect(sideEffects.rows).toEqual([{ consents: 0, assertions: 0, observations: 0 }]);
   });
 
   it('allows MINOR_14_17 responses then blocks UNDER_14 administration-only, revoked and uncovered authority with zero side effects', async () => {
