@@ -37,6 +37,8 @@ import {
   validateAndPrepareMigrationSql,
 } from '../../scripts/db-migrate.mjs';
 
+import { phase4DraftStorageApplied } from '../setup/phase4-migration-inventory.js';
+
 const ROOT = new URL('../..', import.meta.url).pathname;
 const MIGRATIONS_DIR = join(ROOT, 'db', 'migrations');
 
@@ -83,6 +85,9 @@ function buildDbUrl(baseUrl: string, dbName: string): string {
 type SecurityDefinerRow = {
   schema_name: string;
   proname: string;
+  signature: string;
+  result_type: string;
+  volatility: string;
   owner_name: string;
   proconfig: string[] | null;
   public_execute: boolean;
@@ -157,6 +162,9 @@ async function assertFinding15SecurityDefinerPosture(
   const { rows } = await client.query<SecurityDefinerRow>(`
     SELECT n.nspname AS schema_name,
            p.proname,
+           oidvectortypes(p.proargtypes) AS signature,
+           pg_get_function_result(p.oid) AS result_type,
+           p.provolatile AS volatility,
            owner_role.rolname AS owner_name,
            p.proconfig,
            EXISTS (
@@ -175,14 +183,26 @@ async function assertFinding15SecurityDefinerPosture(
      ORDER BY n.nspname, p.proname
   `, [unauthorizedRole]);
 
+  const phase4Applied = await phase4DraftStorageApplied(client);
+  const expectedDefiners = { ...FINDING15_EXPECTED_DEFINERS };
+  if (phase4Applied) {
+    expectedDefiners['app.caregiver_draft_reader'] = {
+      searchPath: 'pg_catalog, public, pg_temp',
+      appExecute: true,
+    };
+  }
+
   const actualKeys = rows
     .map((row) => `${row.schema_name}.${row.proname}`)
     .sort();
-  expect(actualKeys).toEqual(Object.keys(FINDING15_EXPECTED_DEFINERS).sort());
+  expect(actualKeys).toEqual(Object.keys(expectedDefiners).sort());
 
   for (const row of rows) {
     const key = `${row.schema_name}.${row.proname}`;
-    const expected = FINDING15_EXPECTED_DEFINERS[key]!;
+    const expected = expectedDefiners[key]!;
+    if (key === 'app.caregiver_draft_reader') {
+      expect(row).toMatchObject({ signature: 'uuid, uuid', result_type: 'boolean', volatility: 's' });
+    }
     expect(row.owner_name, `${key} owner`).toBe(migratorRole);
     expect(finding15SearchPath(row), `${key} search_path`).toBe(expected.searchPath);
     expect(row.public_execute, `${key} PUBLIC EXECUTE`).toBe(false);

@@ -6,6 +6,7 @@
  * prose claims.
  */
 
+import { predecessorTableNames } from '../setup/phase4-migration-inventory.js';
 import { describe, it, expect } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
@@ -154,7 +155,7 @@ const PHASE5_R1_R2_AUTHORIZED_WORKTREE_PATHS = new Set([
       const { rows: tables } = await admin.query<{ tablename: string }>(
         `SELECT tablename FROM pg_tables WHERE schemaname = 'public'`
       );
-      const names = tables.map((row) => row.tablename);
+      const names = await predecessorTableNames(admin, tables.map(row => row.tablename));
       for (const forbidden of [
         'safety_states',
         'support_resources',
