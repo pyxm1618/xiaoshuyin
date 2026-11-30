@@ -1,4 +1,6 @@
-CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA app;
+CREATE SCHEMA professional_knowledge_crypto;
+REVOKE ALL ON SCHEMA professional_knowledge_crypto FROM PUBLIC, xiaoshuyin_app;
+CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA professional_knowledge_crypto;
 
 CREATE TABLE app.professional_knowledge_commit_keys (
   key_id text PRIMARY KEY CHECK (key_id ~ '^[a-zA-Z0-9_-]{1,64}$'),
@@ -45,7 +47,8 @@ BEGIN
 
   SELECT secret INTO signing_key
     FROM app.professional_knowledge_commit_keys
-   WHERE key_id = p_key_id AND (accept_until IS NULL OR accept_until > clock_timestamp());
+   WHERE key_id = p_key_id AND (accept_until IS NULL OR accept_until > clock_timestamp())
+   FOR SHARE;
 
   -- pgcrypto can already be installed in an administrator-owned schema.
   SELECT n.nspname INTO crypto_schema

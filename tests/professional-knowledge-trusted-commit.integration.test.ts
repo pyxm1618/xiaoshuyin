@@ -29,10 +29,12 @@ it('admits only the verified professional submission entry point for the runtime
         'EXECUTE'
       ) AS release_direct,
       has_table_privilege('app.professional_knowledge_commit_keys', 'SELECT') AS read_key,
-      has_table_privilege('app.professional_knowledge_commit_keys', 'INSERT') AS write_key
+      has_table_privilege('app.professional_knowledge_commit_keys', 'INSERT') AS write_key,
+      has_schema_privilege('professional_knowledge_crypto', 'USAGE') AS crypto_schema_usage
   `);
   expect(rows).toEqual([{
     trusted: true, review_direct: false, release_direct: false, read_key: false, write_key: false,
+    crypto_schema_usage: false,
   }]);
 });
 

@@ -1,7 +1,7 @@
 # Professional Knowledge trusted commit configuration
 
 Migration 051 needs PostgreSQL 18 with the bundled pgcrypto extension.
-The Migrator installs it if absent. The verifier accepts an existing
+The Migrator installs it in a private schema if absent. The verifier accepts an existing
 installation in a schema where the ordinary Runtime role cannot create
 objects. Check availability in the target environment before rollout.
 
