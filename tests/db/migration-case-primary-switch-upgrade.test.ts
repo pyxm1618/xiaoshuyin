@@ -1238,7 +1238,19 @@ describe('current-main 001–006 -> Slice 7 007 populated upgrade (S7-III-M03)',
       `Migration complete: ${repoMigrationFiles.length - historicalMigrationFiles.length} new, ${historicalMigrationFiles.length} previously applied.`
     );
     const beforeReplayRows = await rowSnapshot(seed);
-    expect(beforeReplayRows).toEqual(beforeCurrentUpgrade);
+    const historicalMessages = beforeCurrentUpgrade.dialogue_messages!;
+    expect(historicalMessages.c).toBeGreaterThan(0);
+    expect(beforeReplayRows).toEqual({
+      ...beforeCurrentUpgrade,
+      dialogue_messages: {
+        ...historicalMessages,
+        rows: historicalMessages.rows.map((message) => ({
+          ...message,
+          initial_statement_case_version: null,
+          initial_statement_source: null,
+        })),
+      },
+    });
     const beforeReplayConstraints = await constraintDefinitions(seed);
     const beforeReplayObjects = await objectFingerprint(seed);
 
@@ -1453,17 +1465,22 @@ const SEEDED_TABLES = [
   'idempotency_keys',
 ] as const;
 
-async function rowSnapshot(client: Client): Promise<Record<string, unknown>> {
-  const snapshot: Record<string, unknown> = {};
+interface TableRowsSnapshot {
+  c: number;
+  rows: Record<string, unknown>[];
+}
+
+async function rowSnapshot(client: Client): Promise<Record<string, TableRowsSnapshot>> {
+  const snapshot: Record<string, TableRowsSnapshot> = {};
   for (const table of SEEDED_TABLES) {
     // `person_compliance_profiles` is keyed by person_id, so order by the
     // canonical row text instead of assuming an `id` column on every table.
-    const { rows } = await client.query(
+    const { rows } = await client.query<TableRowsSnapshot>(
       `SELECT count(*)::int AS c,
               coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text), '[]'::jsonb) AS rows
          FROM ${table} t`
     );
-    snapshot[table] = rows[0];
+    snapshot[table] = rows[0]!;
   }
   return snapshot;
 }

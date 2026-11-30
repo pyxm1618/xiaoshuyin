@@ -207,3 +207,10 @@
 | 2026-11-05 | 重跑 100 项 Checklist：100 PASS / 0 FAIL / 0 NEEDS REVIEW | 全部 |
 | 2026-11-07 | Post-Slice1 Final dependency reconciliation：R1 body → header；authorize 改为 Final `AuthorizeFacts` + `authz.ts`；OpenAPI 适配 semantic equivalence；`app.ts` 保留 runtime-env / log privacy / provider；schemas 采用 Final 基线；追加 CHK101–CHK110 | CHK037、CHK038、CHK072、CHK097、CHK101–CHK110 |
 | 2026-11-07 | Audit I remediation：HIGH-01 新增当前执行任务组 T088–T100（全部 `[ ]`），旧 T001–T087 标记 historical；HIGH-02 T049 改为 CASE_CREATE bytea exact identity；HIGH-03 `requireFamilyAction` 改为 Final adapter 输入形状；MEDIUM-01 Acceptance 统一 18/18；LOW quickstart 状态与环境变量修正 | CHK037、CHK038、CHK062、CHK072、CHK091、CHK097、CHK101–CHK110 |
+
+## W1 限域复核（2026-11-30）
+
+- [x] CHK-W1-01 既有 U04/U05 与 Owner 单主线决定可追溯至 FR-W1-01–04。
+- [x] CHK-W1-02 严格旧空体和普通开始、响应身份、版本、重放及 403/409 条件有独立可验证定义。
+- [x] CHK-W1-03 并发串行点、授权、事务副作用及读写边界在 Spec、Plan 与合同一致。
+- [x] CHK-W1-04 普通开始与旧候选案行为均纳入真实数据库验收，历史任务文件保持原版本。

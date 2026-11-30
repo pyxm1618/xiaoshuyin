@@ -61,7 +61,7 @@ function literalCodes(schema: any): string[] {
 }
 
 describe('Generated OpenAPI — Case operations (T078)', () => {
-  it('contains the real Case paths and exactly twenty-seven Case business operations including Goal runtime and Phone Contract / Roleplay', () => {
+  it('contains the real Case paths and exactly twenty-eight Case business operations including Goal runtime and Phone Contract / Roleplay', () => {
     const casePaths = Object.keys(spec.paths).filter(
       (p) => p === CASE_PATH_PREFIX || p.startsWith(`${CASE_PATH_PREFIX}/`)
     );
@@ -69,6 +69,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       '/api/v1/cases',
       '/api/v1/cases/{id}',
       '/api/v1/cases/{id}/messages',
+      '/api/v1/cases/{id}/messages/initial-statement-receipt',
       '/api/v1/cases/{id}/goals',
       '/api/v1/cases/{id}/assessments',
       '/api/v1/cases/{id}/scene',
@@ -114,6 +115,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'POST /api/v1/cases',
       'POST /api/v1/cases/{id}/goals',
       'POST /api/v1/cases/{id}/messages',
+      'GET /api/v1/cases/{id}/messages/initial-statement-receipt',
       'POST /api/v1/cases/{id}/assessments',
       'GET /api/v1/cases/{id}/scene',
       'GET /api/v1/cases/{id}/scene/nodes/{nodeCode}',
@@ -137,7 +139,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/rate',
       'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/select',
     ].sort());
-    expect(operations).toHaveLength(27);
+    expect(operations).toHaveLength(28);
   });
 
   it('每个 operation 声明 frozen operationId 与 bearerAuth', () => {
@@ -146,6 +148,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'get /api/v1/cases': { op: 'listCases' },
       'get /api/v1/cases/{id}': { op: 'getCase' },
       'post /api/v1/cases/{id}/messages': { op: 'createCaseMessage' },
+      'get /api/v1/cases/{id}/messages/initial-statement-receipt': { op: 'getInitialProblemStatementReceipt' },
       'post /api/v1/cases/{id}/goals': { op: 'mutateGoal' },
       'post /api/v1/cases/{id}/assessments': { op: 'startDigitalUseAssessment', tag: 'digital-use-assessment' },
       'get /api/v1/cases/{id}/scene': { op: 'getDigitalUseScene', tag: 'digital-use-assessment' },
@@ -212,13 +215,21 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
     );
   });
 
-  it('CreateCaseRequest is a strict empty business object', () => {
-    const schema = resolveRef(
-      spec.paths['/api/v1/cases'].post.requestBody.content['application/json'].schema
-    );
-    expect(schema.additionalProperties).toBe(false);
-    expect(Object.keys(schema.properties ?? {})).toEqual([]);
-    expect(schema.required ?? []).toEqual([]);
+  it('CreateCaseRequest preserves the strict empty body and exposes only the strict ordinary-start mode', () => {
+    const operation = spec.paths['/api/v1/cases'].post;
+    const schema = resolveRef(operation.requestBody.content['application/json'].schema);
+    expect(schema.anyOf).toHaveLength(2);
+    const [legacy, ordinaryStart] = schema.anyOf;
+    expect(legacy.additionalProperties).toBe(false);
+    expect(Object.keys(legacy.properties ?? {})).toEqual([]);
+    expect(legacy.required ?? []).toEqual([]);
+    expect(ordinaryStart.additionalProperties).toBe(false);
+    expect(ordinaryStart.required).toEqual(['mode']);
+    expect(ordinaryStart.properties).toEqual({
+      mode: { type: 'string', const: 'START_PRIMARY' },
+    });
+    expect(schemaOf(operation, '200')).toEqual(schemaOf(operation, '201'));
+    expect(operation.responses['409'].description).toContain('CASE_START_RECHECK_REQUIRED');
   });
 
   it('CaseResponse exposes exactly the seven frozen fields', () => {
@@ -266,7 +277,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
 
   it('all pre-Slice-7 Case operations declare the real 409 status (MEDIUM-01)', () => {
     expect(Object.keys(spec.paths['/api/v1/cases'].post.responses).sort()).toEqual([
-      '201', '401', '403', '404', '409', '422', '500',
+      '200', '201', '401', '403', '404', '409', '422', '500',
     ]);
     expect(Object.keys(spec.paths['/api/v1/cases'].get.responses).sort()).toEqual([
       '200', '401', '403', '404', '409', '500',
