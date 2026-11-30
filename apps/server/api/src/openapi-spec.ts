@@ -9,7 +9,7 @@
  */
 
 import { z } from 'zod';
-import { CaregiverInterventionOptionsResponse } from '../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
+import { CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse } from '../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
 import {
   staffGrantRequest, staffMeResponse, staffMutationResponse,
 } from './staff-authority/schemas.js';
@@ -1465,6 +1465,22 @@ export function buildOpenApiDocument() {
           '200': jsonResponse('Current Intervention option availability for planning', toJsonSchema(CaregiverInterventionOptionsResponse)),
           '401': refResponse('`UNAUTHENTICATED`', 'UnauthenticatedError'),
           '404': refResponse('Current Family or Case unavailable', 'Error'),
+          '409': refResponse('Current Family is ambiguous', 'Error'),
+          '422': refResponse('Strict request validation failure', 'Error'),
+          '500': refResponse('`INTERNAL_ERROR`', 'InternalError'),
+        },
+      },
+    },
+    '/api/v1/plans/{id}': {
+      get: {
+        tags: ['case'],
+        operationId: 'getCaregiverActionPlanVersion',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: toJsonSchema(z.string().uuid()) }],
+        responses: {
+          '200': jsonResponse('Exact authorized caregiver Plan draft version', toJsonSchema(CaregiverDraftVersionResponse)),
+          '401': refResponse('`UNAUTHENTICATED`', 'UnauthenticatedError'),
+          '404': refResponse('Current Family, Case or Plan version unavailable', 'Error'),
           '409': refResponse('Current Family is ambiguous', 'Error'),
           '422': refResponse('Strict request validation failure', 'Error'),
           '500': refResponse('`INTERNAL_ERROR`', 'InternalError'),

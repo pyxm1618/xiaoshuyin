@@ -1,3 +1,6 @@
+import type { PoolClient } from 'pg';
+import type { EvidenceRef } from './problem-formulations.js';
+import { getAssertionSupersedeTarget, getDialogueMessageById, getObservationSupersedeTarget } from './repository.js';
 import type { CasePhaseValue, CaseStatusValue } from './cases.js';
 import type { GoalConfirmationState, GoalReviewState } from './goal-runtime.js';
 import type { InterventionGateState } from './intervention-eligibility.js';
@@ -157,4 +160,82 @@ export function decideCaregiverReviewCompletion(input: CaregiverReviewCompletion
     return { allowed: false, code: 'PLAN_NOT_CURRENT' };
   }
   return { allowed: true, nextPhase: NEXT_REVIEW_PHASE[action] };
+}
+
+interface StoredCaregiverDraft {
+  id: string;
+  version: number;
+  content_hash: string;
+  predecessor_plan_version_id: string | null;
+  case_id: string;
+  family_id: string;
+  owner_person_id: string;
+  goal_id: string;
+  goal_version: number;
+  problem_formulation_id: string;
+  problem_formulation_version: number;
+  intervention_instance_id: string;
+  intervention_definition_id: string;
+  intervention_definition_version: number;
+  intervention_definition_hash: string;
+  intervention_rationale: string;
+  tasks: CaregiverDraftTask[];
+  review_conditions: string[];
+  adjust_conditions: string[];
+  pause_conditions: string[];
+  safety_conditions: string[];
+}
+
+interface CaregiverDraftTask {
+  ownerPersonId: string;
+  requiredCollaboratorPersonIds: [];
+  action: string;
+  triggerOrCadence: string;
+  observationMethod: string;
+  supportOrBarrierPlan: string;
+}
+
+/** The app role and 045 RLS expose only the current caregiver's scoped history. */
+export async function readExactCaregiverDraft(tx: PoolClient, input: {
+  id: string;
+  familyId: string;
+  ownerPersonId: string;
+}): Promise<StoredCaregiverDraft | null> {
+  const { rows } = await tx.query<StoredCaregiverDraft>(
+    `SELECT p.id,p.version,p.content_hash,p.predecessor_plan_version_id,p.case_id,p.family_id,p.owner_person_id,
+            p.goal_id,p.goal_version,p.problem_formulation_id,p.problem_formulation_version,p.intervention_instance_id,
+            i.intervention_definition_id,i.intervention_definition_version,i.intervention_definition_hash,
+            i.rationale AS intervention_rationale,p.tasks,p.review_conditions,p.adjust_conditions,
+            p.pause_conditions,p.safety_conditions
+       FROM plan_versions p
+       JOIN intervention_instances i ON i.id=p.intervention_instance_id AND i.case_id=p.case_id
+         AND i.family_id=p.family_id AND i.owner_person_id=p.owner_person_id
+      WHERE p.id=$1 AND p.family_id=$2 AND p.owner_person_id=$3
+        AND p.plan_format='ACTION_PLAN' AND p.status='DRAFT' AND p.review_state='NEEDS_REVIEW'`,
+    [input.id, input.familyId, input.ownerPersonId],
+  );
+  return rows[0] ?? null;
+}
+
+export async function caregiverOwnsDraftBaseline(tx: PoolClient, scope: {
+  familyId: string;
+  caseId: string;
+  accountId: string;
+  personId: string;
+}, refs: readonly EvidenceRef[]): Promise<boolean> {
+  for (const ref of refs) {
+    if (ref.type === 'DIALOGUE_MESSAGE') {
+      const row = await getDialogueMessageById(tx, ref.id);
+      if (!row || row.family_id !== scope.familyId || row.case_id !== scope.caseId ||
+          row.actor_account_id !== scope.accountId || row.source_person_id !== scope.personId) return false;
+      continue;
+    }
+    const row = ref.type === 'ASSERTION'
+      ? await getAssertionSupersedeTarget(tx, ref.id)
+      : await getObservationSupersedeTarget(tx, ref.id);
+    if (!row || row.family_id !== scope.familyId || row.case_id !== scope.caseId ||
+        row.source_kind !== 'SELF_STATEMENT' || row.source_person_id !== scope.personId ||
+        row.subject_person_id !== scope.personId) return false;
+  }
+  return refs.length > 0;
 }

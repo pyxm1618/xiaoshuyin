@@ -1421,16 +1421,27 @@ describe('Slice 12 canonical no-model production orchestration', () => {
 
   });
 
-  async function prepareCatalogCase(label: string) {
+  async function prepareCatalogCase(label: string, caregiverMessage?: string) {
     const f = await fixture(label);
+    let caregiverMessageId: string | undefined;
+    if (caregiverMessage !== undefined) {
+      const message = await app.inject({
+        method: 'POST', url: `/api/v1/cases/${f.caseId}/messages`,
+        headers: commandHeaders(f.manager.token, crypto.randomUUID()),
+        payload: { content: caregiverMessage },
+      });
+      expect(message.statusCode, message.body).toBe(201);
+      caregiverMessageId = message.json().id as string;
+    }
     const scene = await finishA2010ForGoal(f);
     const formulation = await currentGoalFormulation(f);
-    const saved = await saveGoalFor(f, scene.caseVersion, formulation, 'goal-catalog-save-' + crypto.randomUUID());
+    const saved = await saveGoalFor(f, scene.caseVersion, formulation, 'goal-catalog-save-' + crypto.randomUUID(),
+      caregiverMessageId ? { baselineRefs: [{ type: 'DIALOGUE_MESSAGE', id: caregiverMessageId }] } : {});
     expect(saved.statusCode, saved.body).toBe(201);
     const { caseVersion, goalId, goalVersion } = saved.json();
     const confirmed = await confirmGoalFor(f, caseVersion, goalId, goalVersion, 'goal-catalog-confirm-' + crypto.randomUUID());
     expect(confirmed.statusCode, confirmed.body).toBe(200);
-    return f;
+    return { ...f, caregiverMessageId };
   }
 
   async function createCatalogReviewer() {
@@ -1607,6 +1618,95 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       catalogFixture.evaluate = undefined;
       catalogFixture.releases.length = 0;
     }
+  });
+
+  it('reads only the exact caregiver draft after a recorded refusal and real Goal confirmation', async () => {
+    const f = await prepareCatalogCase('caregiver-draft-history',
+      'My child refused to sign. I am willing to change my own response.');
+    const { rows: [goal] } = await admin.query(
+      "SELECT * FROM goals WHERE case_id=$1 AND confirmation_state='CONFIRMED'", [f.caseId],
+    );
+    expect(goal.confirmed_by_person_id).toBe(f.manager.personId);
+    const reviewer = await createCatalogReviewer();
+    const { definition } = await createCatalogDefinition(reviewer);
+    const tasks = [{
+      ownerPersonId: f.manager.personId, requiredCollaboratorPersonIds: [],
+      action: 'Offer one calm transition prompt.',
+      triggerOrCadence: 'At the evening transition.',
+      observationMethod: 'Record if the prompt was given.',
+      supportOrBarrierPlan: 'Use a written cue.',
+    }];
+    // The schema-owner fixtures exercise the historical GET while the
+    // application-role selection and proposal writers are still unavailable.
+    await migrator.query('BEGIN');
+    let firstId: string;
+    let firstHash: string;
+    let secondId: string;
+    try {
+      await migrator.query("SELECT app.set_identity_context($1,'FAMILY_MANAGEMENT')", [f.manager.accountId]);
+      await migrator.query("SELECT app.set_family_context($1,$2,'FAMILY_MANAGEMENT')", [f.familyId, f.manager.personId]);
+      const bind = [f.familyId,f.caseId,f.manager.personId,goal.goal_id,goal.version,
+        goal.problem_formulation_id,goal.problem_formulation_version];
+      const { rows: [selection] } = await migrator.query(
+        `INSERT INTO intervention_instances (
+          family_id,case_id,owner_person_id,goal_id,goal_version,problem_formulation_id,problem_formulation_version,
+          scene_id,stream_code,scene_package_version,intervention_code,intervention_definition_id,
+          intervention_definition_version,intervention_definition_hash,rationale,eligibility_result,dependency_refs)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,'DIGITAL_USE','FAMILY_ALLIANCE','v1',$8,$9,$10,$11,
+          'Synthetic reviewed rationale','{"allowed":true}',$12) RETURNING id`,
+        [...bind,definition.interventionCode,definition.id,definition.version,definition.contentHash,JSON.stringify(goal.dependency_refs)],
+      );
+      const insert = (version: number, predecessor: string | null, instruction: string) => migrator.query(
+        `INSERT INTO plan_versions (
+          family_id,case_id,owner_person_id,goal_id,goal_version,problem_formulation_id,problem_formulation_version,
+          intervention_instance_id,version,predecessor_plan_version_id,rationale,tasks,review_at,
+          review_conditions,adjust_conditions,pause_conditions,safety_conditions,dependency_refs)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'Caregiver draft',$11,clock_timestamp()+interval '7 days',
+          '["Review actual effort"]','["Adjust when burdensome"]','["Pause on distress"]',
+          '["Use the Safety owner"]',$12) RETURNING id,content_hash`,
+        [...bind,selection.id,version,predecessor,JSON.stringify([{ ...tasks[0], action: instruction }]),JSON.stringify(goal.dependency_refs)],
+      );
+      const { rows: [first] } = await insert(1, null, tasks[0]!.action);
+      const { rows: [second] } = await insert(2, first.id, 'Offer the prompt earlier.');
+      secondId = second.id;
+      firstId = first.id;
+      firstHash = first.content_hash;
+      await migrator.query('COMMIT');
+    } catch (error) {
+      await migrator.query('ROLLBACK');
+      throw error;
+    }
+    const read = (token: string, id = firstId) => app.inject({
+      method: 'GET', url: `/api/v1/plans/${id}`, headers: auth(token),
+    });
+    const historical = await read(f.manager.token);
+    expect(historical.statusCode, historical.body).toBe(200);
+    expect(historical.json()).toMatchObject({
+      id: firstId, version: 1, contentHash: firstHash, caseId: f.caseId,
+      goal: { goal: { id: goal.goal_id, version: goal.version } },
+      ownerPersonId: f.manager.personId, status: 'DRAFT',
+      reviewState: 'NEEDS_REVIEW', planFormat: 'ACTION_PLAN', tasks,
+      followup: null, confirmation: null,
+    });
+    expect(historical.headers['cache-control']).toBe('no-store');
+    const successor = await read(f.manager.token, secondId);
+    expect(successor.statusCode, successor.body).toBe(200);
+    expect(successor.json()).toMatchObject({ version: 2, predecessorPlanVersionId: firstId });
+    const outsider = await fixture('caregiver-draft-outsider');
+    expect((await read(outsider.manager.token)).statusCode).toBe(404);
+    const { rows } = await admin.query(
+      `SELECT phase,
+        (SELECT count(*)::int FROM digital_use_contract_versions WHERE case_id=$1) AS contracts,
+        (SELECT count(*)::int FROM dialogue_messages WHERE id=$2 AND actor_account_id=$3) AS caregiver_reports
+        FROM cases WHERE id=$1`, [f.caseId, f.caregiverMessageId, f.manager.accountId],
+    );
+    expect(rows).toEqual([{ phase: 'PLANNING', contracts: 0, caregiver_reports: 1 }]);
+    const removedSource = await admin.query(
+      'DELETE FROM dialogue_messages WHERE id=$1 AND case_id=$2 AND actor_account_id=$3',
+      [f.caregiverMessageId, f.caseId, f.manager.accountId],
+    );
+    expect(removedSource.rowCount).toBe(1);
+    expect((await read(f.manager.token)).statusCode).toBe(404);
   });
 
   it('rejects ConfirmGoal while A2010 is incomplete and leaves the Case in GOALS', async () => {
