@@ -178,7 +178,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
     }
   });
 
-it('contains exactly the 56 frozen business operations including the bounded FE002 entry read', () => {
+it('contains the exact frozen operation inventory including FE002 and the caregiver draft read', () => {
     const spec = JSON.parse(readFileSync(SPEC_PATH, 'utf-8'));
     const operations: string[] = [];
     for (const [path, methods] of Object.entries<any>(spec.paths)) {
@@ -203,6 +203,7 @@ it('contains exactly the 56 frozen business operations including the bounded FE0
       'GET /api/v1/staff/me',
       'GET /api/v1/participation-invites/{token}',
       'GET /api/v1/participations/{id}',
+      'GET /api/v1/plans/{id}',
       'PATCH /api/v1/families/{id}/members/{personId}',
       'POST /api/v1/auth/logout',
       'POST /api/v1/auth/wechat',
@@ -322,8 +323,9 @@ it('contains exactly the 56 frozen business operations including the bounded FE0
       '/api/v1/cases/{id}/messages',
       // Common Core Goal runtime — single SAVE / CONFIRM surface.
       '/api/v1/cases/{id}/goals',
-      // Phase 4 bounded Intervention option read.
+      // Phase 4 bounded Intervention options and exact caregiver Plan draft reads.
       '/api/v1/cases/{id}/interventions',
+      '/api/v1/plans/{id}',
       // Slice 4 — exactly six participation surfaces.
       '/api/v1/cases/{id}/participation-invites',
       '/api/v1/participation-invites/{token}',

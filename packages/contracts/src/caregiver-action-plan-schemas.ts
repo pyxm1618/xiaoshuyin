@@ -48,3 +48,59 @@ export const CaregiverInterventionOptionsResponse = z.discriminatedUnion('availa
 ]);
 
 export type CaregiverInterventionOptions = z.infer<typeof CaregiverInterventionOptionsResponse>;
+
+const caregiverDraftTask = z.strictObject({
+  ownerPersonId: z.string().uuid(),
+  action: z.string().min(1),
+  triggerOrCadence: z.string().min(1),
+  observationMethod: z.string().min(1),
+  supportOrBarrierPlan: z.string().min(1),
+  requiredCollaboratorPersonIds: z.tuple([]),
+});
+const textList = z.array(z.string());
+const contentHash = z.string().regex(/^[a-f0-9]{64}$/);
+
+export const CaregiverDraftVersionResponse = z.strictObject({
+  ...base,
+  id: z.string().uuid(),
+  version,
+  contentHash,
+  predecessorPlanVersionId: z.string().uuid().nullable(),
+  planFormat: z.literal('ACTION_PLAN'),
+  status: z.literal('DRAFT'),
+  reviewState: z.literal('NEEDS_REVIEW'),
+  ownerPersonId: z.string().uuid(),
+  intervention: z.strictObject({
+    ...base,
+    interventionInstanceId: z.string().uuid(),
+    release: z.strictObject({ definitionId: z.string().uuid(), definitionVersion: version, contentHash }),
+    goal: goalRef,
+    rationale: z.string(),
+    reviewState: z.literal('NEEDS_REVIEW'),
+  }),
+  goal: z.strictObject({
+    goal: goalRef,
+    formulation: goalRef,
+    baselineRefs: z.array(z.strictObject({
+      type: z.enum(['ASSERTION', 'OBSERVATION', 'DIALOGUE_MESSAGE']),
+      id: z.string().uuid(),
+    })),
+    targetDescription: z.string(),
+    observationMethod: z.string(),
+    observationWindow: z.string(),
+    protectiveConditions: textList,
+    reviewPoint: z.string(),
+    reviewState: z.enum(['CURRENT', 'NEEDS_REVIEW']),
+  }),
+  rationale: z.string().min(1),
+  reviewAt: z.iso.datetime(),
+  tasks: z.array(caregiverDraftTask).min(1),
+  followup: z.null(),
+  reviewConditions: textList,
+  adjustConditions: textList,
+  pauseConditions: textList,
+  safetyConditions: textList,
+  confirmation: z.null(),
+});
+
+export type CaregiverDraftVersion = z.infer<typeof CaregiverDraftVersionResponse>;

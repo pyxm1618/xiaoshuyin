@@ -304,7 +304,7 @@ components:
         ownerPersonId: { $ref: '#/components/schemas/Id' }
         intervention: { $ref: '#/components/schemas/Selection' }
         goal: { $ref: '#/components/schemas/GoalView' }
-        tasks: { type: array, items: { $ref: '#/components/schemas/TaskView' } }
+        tasks: { type: array, items: { $ref: '#/components/schemas/PlanTaskSnapshot' } }
         followup: { anyOf: [{ $ref: '#/components/schemas/FollowupView' }, { type: 'null' }] }
         reviewConditions: { $ref: '#/components/schemas/TextList' }
         adjustConditions: { $ref: '#/components/schemas/TextList' }
@@ -318,6 +318,21 @@ components:
       properties:
         actorPersonId: { $ref: '#/components/schemas/Id' }
         confirmedAt: { $ref: '#/components/schemas/TimePoint' }
+    PlanTaskSnapshot:
+      description: The exact task instructions stored with a PlanVersion. Execution Task identity and state are available through the tasks operation after materialization.
+      type: object
+      additionalProperties: false
+      required: [ownerPersonId, action, triggerOrCadence, observationMethod, supportOrBarrierPlan, requiredCollaboratorPersonIds]
+      properties:
+        ownerPersonId: { $ref: '#/components/schemas/Id' }
+        action: { $ref: '#/components/schemas/Text' }
+        triggerOrCadence: { $ref: '#/components/schemas/Text' }
+        observationMethod: { $ref: '#/components/schemas/Text' }
+        supportOrBarrierPlan: { $ref: '#/components/schemas/Text' }
+        requiredCollaboratorPersonIds:
+          type: array
+          maxItems: 0
+          items: { $ref: '#/components/schemas/Id' }
     TaskView:
       type: object
       additionalProperties: false
@@ -387,10 +402,18 @@ components:
     ReviewNextAction:
       type: string
       enum: [CONTINUE, ADJUST_PLAN, REASSESS, WAIT, PAUSE, MAINTENANCE, OUT_OF_SCOPE, REFERRAL, SAFETY_HOLD]
+    ReviewCompletionBasis:
+      description: Persisted rationale and sources of this exact Review version after authorized completion.
+      type: object
+      additionalProperties: false
+      required: [rationale, sourceRefs]
+      properties:
+        rationale: { $ref: '#/components/schemas/Text' }
+        sourceRefs: { $ref: '#/components/schemas/RefList' }
     ReviewView:
       type: object
       additionalProperties: false
-      required: [id, version, caseId, caseVersion, planVersionId, review_scope, goal, checkinRefs, executionState, benefits, adverseObservations, protectiveConditionObservations, uncertainty, nextAction, reviewerSource]
+      required: [id, version, caseId, caseVersion, planVersionId, review_scope, goal, checkinRefs, executionState, benefits, adverseObservations, protectiveConditionObservations, uncertainty, nextAction, completionBasis, reviewerSource]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         version: { $ref: '#/components/schemas/PositiveVersion' }
@@ -406,6 +429,9 @@ components:
         protectiveConditionObservations: { $ref: '#/components/schemas/RefList' }
         uncertainty: { $ref: '#/components/schemas/TextList' }
         nextAction: { anyOf: [{ $ref: '#/components/schemas/ReviewNextAction' }, { type: 'null' }] }
+        completionBasis:
+          description: Null before completion or when current read authority cannot disclose the completion basis.
+          anyOf: [{ $ref: '#/components/schemas/ReviewCompletionBasis' }, { type: 'null' }]
         reviewerSource: { $ref: '#/components/schemas/Id' }
     ReviewCollection:
       type: object
