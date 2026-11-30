@@ -254,7 +254,10 @@ components:
         goal: { $ref: '#/components/schemas/VersionRef' }
         predecessorPlanVersionId: { $ref: '#/components/schemas/Id' }
         caregiverExecution: { $ref: '#/components/schemas/CaregiverExecutionInput' }
-        reviewAt: { $ref: '#/components/schemas/TimePoint' }
+        reviewAt:
+          type: string
+          format: date-time
+          pattern: '(?:Z|[+-][0-9]{2}:[0-9]{2})$'
     CaregiverExecutionInput:
       description: The caregiver's own expectations and execution context for approved steps.
       type: object

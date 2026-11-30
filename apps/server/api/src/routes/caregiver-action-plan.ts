@@ -1,9 +1,37 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type pg from 'pg';
 import { z } from 'zod';
 import { ErrorSchema, InternalError, UnauthenticatedError } from '@xiaoshuyin/contracts';
-import { CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse } from '../../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
-import { getCaregiverDraftVersion, listCaregiverInterventionOptions } from '../services/caregiver-action-plan.js';
+import { caseVersionEtag } from '@xiaoshuyin/domain';
+import { readIdempotencyKey } from '../idempotency.js';
+import { toHttpError } from '../plugins/error-handler.js';
+import {
+  CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse,
+  CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, CaregiverPlanProposalRequest,
+} from '../../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
+import { getCaregiverDraftVersion, listCaregiverInterventionOptions, proposeCaregiverActionPlan, selectCaregiverIntervention } from '../services/caregiver-action-plan.js';
+
+const commandHeaders = z.object({
+  'if-match': z.string().regex(/^"case-v[1-9][0-9]{0,9}"$/),
+  'idempotency-key': z.string().min(8).max(128),
+});
+
+function readCommand(request: FastifyRequest, caseId: string) {
+  const actor = request.actor;
+  if (!actor?.accountId || !actor.personId) {
+    throw Object.assign(new Error('UNAUTHENTICATED'), { code: 'UNAUTHENTICATED', statusCode: 401 });
+  }
+  const raw = request.headers['if-match'] as string;
+  const expectedCaseVersion = Number(raw.slice(7, -1));
+  if (!Number.isInteger(expectedCaseVersion) || expectedCaseVersion < 1 || expectedCaseVersion > 2147483647) {
+    const error = toHttpError('VALIDATION_ERROR', 'If-Match version is out of range');
+    throw Object.assign(new Error(error.message), error);
+  }
+  return {
+    actor: { accountId: actor.accountId, personId: actor.personId },
+    caseId: caseId.toLowerCase(), expectedCaseVersion, idempotencyKey: readIdempotencyKey(request),
+  };
+}
 
 export function registerCaregiverActionPlanRoutes(app: FastifyInstance, pool: pg.Pool): void {
   app.get('/api/v1/cases/:id/interventions', {
@@ -35,6 +63,44 @@ export function registerCaregiverActionPlanRoutes(app: FastifyInstance, pool: pg
       pool, { actor: { accountId, personId }, caseId },
     );
     return reply.header('Cache-Control', 'no-store').send(result);
+  });
+  app.post('/api/v1/cases/:id/interventions/:code/select', {
+    onRequest: app.authenticate,
+    schema: {
+      operationId: 'selectCaregiverIntervention',
+      summary: 'Select an exact eligible caregiver Intervention',
+      tags: ['case'], security: [{ bearerAuth: [] }],
+      params: z.strictObject({ id: z.string().uuid(), code: z.string().min(1) }),
+      headers: commandHeaders,
+      body: CaregiverInterventionSelectionRequest,
+      response: { 201: CaregiverInterventionSelectionResponse, 401: UnauthenticatedError, 404: ErrorSchema,
+        409: ErrorSchema, 422: ErrorSchema, 500: InternalError },
+    },
+  }, async (request, reply) => {
+    const { id, code } = request.params as { id: string; code: string };
+    const body = request.body as z.infer<typeof CaregiverInterventionSelectionRequest>;
+    const selection = await selectCaregiverIntervention(pool, readCommand(request, id), code, body);
+    return reply.code(201).header('ETag', caseVersionEtag(selection.caseVersion))
+      .header('Cache-Control', 'no-store').send(selection);
+  });
+  app.post('/api/v1/cases/:id/plans/propose', {
+    onRequest: app.authenticate,
+    schema: {
+      operationId: 'proposeCaregiverActionPlan',
+      summary: 'Propose an immutable caregiver action plan draft',
+      tags: ['case'], security: [{ bearerAuth: [] }],
+      params: z.strictObject({ id: z.string().uuid() }),
+      headers: commandHeaders,
+      body: CaregiverPlanProposalRequest,
+      response: { 201: CaregiverDraftVersionResponse, 401: UnauthenticatedError, 404: ErrorSchema,
+        409: ErrorSchema, 422: ErrorSchema, 500: InternalError },
+    },
+  }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const body = request.body as z.infer<typeof CaregiverPlanProposalRequest>;
+    const draft = await proposeCaregiverActionPlan(pool, readCommand(request, id), body);
+    return reply.code(201).header('ETag', caseVersionEtag(draft.caseVersion))
+      .header('Cache-Control', 'no-store').send(draft);
   });
   app.get('/api/v1/plans/:id', {
     onRequest: app.authenticate,
