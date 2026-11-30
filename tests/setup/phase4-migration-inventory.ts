@@ -1,0 +1,121 @@
+import type { Client } from 'pg';
+import { expect } from 'vitest';
+
+type CatalogReader = Pick<Client, 'query'>;
+
+export const phase4DraftMigrationFile = '045_phase4_caregiver_action_plan.sql';
+export const phase4DraftTables = ['intervention_instances', 'plan_versions'] as const;
+export const phase4ExecutionMigrationFile = '053_phase4_caregiver_plan_execution.sql';
+export const phase4ExecutionTables = ['case_followup_schedules', 'tasks'] as const;
+const phase4BoundaryMigrationFile = '056_phase4_caregiver_plan_boundary.sql';
+const phase4BoundaryTable = 'plan_version_interventions';
+export const phase4StorageTables = [...phase4DraftTables, ...phase4ExecutionTables, phase4BoundaryTable] as const;
+export async function phase4DraftStorageApplied(client: CatalogReader): Promise<boolean> {
+  const { rows: [migration] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    [phase4DraftMigrationFile],
+  );
+  return migration!.applied;
+}
+
+export async function expectPhase4DraftTableInventory(client: CatalogReader): Promise<void> {
+  const applied = await phase4DraftStorageApplied(client);
+  const { rows } = await client.query(
+    `SELECT relname, relrowsecurity, relforcerowsecurity
+       FROM pg_class
+      WHERE relnamespace = 'public'::regnamespace AND relkind = 'r'
+        AND relname = ANY($1::text[])
+      ORDER BY relname`,
+    [phase4DraftTables],
+  );
+  expect(rows).toEqual(applied ? phase4DraftTables.map(relname => ({
+    relname, relrowsecurity: true, relforcerowsecurity: true,
+  })) : []);
+}
+
+export async function expectPhase4DraftPolicyInventory(client: CatalogReader): Promise<void> {
+  const applied = await phase4DraftStorageApplied(client);
+  const { rows } = await client.query(
+    `SELECT tablename, policyname, permissive, roles::text[] AS roles, cmd, qual, with_check
+       FROM pg_policies
+      WHERE schemaname = 'public' AND tablename = ANY($1::text[])
+      ORDER BY tablename, policyname`,
+    [phase4DraftTables],
+  );
+  const expected = phase4DraftTables.flatMap(tablename => [
+    {
+      tablename, policyname: tablename + '_caregiver_read', permissive: 'PERMISSIVE',
+      roles: ['xiaoshuyin_app'], cmd: 'SELECT',
+      qual: 'app.caregiver_draft_reader(family_id, owner_person_id)', with_check: null,
+    },
+    {
+      tablename, policyname: tablename + '_migrator', permissive: 'PERMISSIVE',
+      roles: ['xiaoshuyin_migrator'], cmd: 'ALL', qual: 'true', with_check: 'true',
+    },
+  ]);
+  expect(rows).toEqual(applied ? expected : []);
+}
+
+export async function expectPhase4ExecutionInventory(client: CatalogReader): Promise<void> {
+  const { rows: [migration] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    [phase4ExecutionMigrationFile],
+  );
+  const { rows: tables } = await client.query(
+    `SELECT relname, relrowsecurity, relforcerowsecurity
+       FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r'
+        AND relname = ANY($1::text[]) ORDER BY relname`,
+    [phase4ExecutionTables],
+  );
+  expect(tables).toEqual(migration!.applied
+    ? phase4ExecutionTables.map(relname => ({ relname, relrowsecurity: true, relforcerowsecurity: true }))
+    : []);
+  const { rows: policies } = await client.query(
+    `SELECT tablename, policyname, permissive, roles::text[] AS roles, cmd, qual, with_check
+       FROM pg_policies WHERE schemaname = 'public' AND tablename = ANY($1::text[])
+       ORDER BY tablename`,
+    [phase4ExecutionTables],
+  );
+  expect(policies).toEqual(migration!.applied ? phase4ExecutionTables.map(tablename => ({
+    tablename, policyname: tablename + '_execution_owner', permissive: 'PERMISSIVE',
+    roles: ['xiaoshuyin_migrator'], cmd: 'ALL', qual: 'true', with_check: 'true',
+  })) : []);
+}
+
+export async function expectPhase4BoundaryInventory(client: CatalogReader): Promise<void> {
+  const { rows: [migration] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    [phase4BoundaryMigrationFile],
+  );
+  const { rows: tables } = await client.query(
+    `SELECT relname, relrowsecurity, relforcerowsecurity
+       FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' AND relname = $1`,
+    [phase4BoundaryTable],
+  );
+  expect(tables).toEqual(migration!.applied
+    ? [{ relname: phase4BoundaryTable, relrowsecurity: true, relforcerowsecurity: true }]
+    : []);
+  const { rows: policies } = await client.query(
+    `SELECT policyname, roles::text[] AS roles, cmd, qual, with_check
+       FROM pg_policies WHERE schemaname = 'public' AND tablename = $1 ORDER BY policyname`,
+    [phase4BoundaryTable],
+  );
+  expect(policies).toEqual(migration!.applied ? [
+    { policyname: phase4BoundaryTable + '_caregiver_read', roles: ['xiaoshuyin_app'],
+      cmd: 'SELECT', qual: 'app.caregiver_draft_reader(family_id, plan_owner_person_id)', with_check: null },
+    { policyname: phase4BoundaryTable + '_migrator', roles: ['xiaoshuyin_migrator'],
+      cmd: 'ALL', qual: 'true', with_check: 'true' },
+  ] : []);
+}
+
+// Earlier slices retain their original absence and exact-inventory assertions.
+export async function predecessorTableNames(
+  client: CatalogReader,
+  tableNames: readonly string[],
+): Promise<string[]> {
+  await expectPhase4DraftTableInventory(client);
+  await expectPhase4ExecutionInventory(client);
+  await expectPhase4BoundaryInventory(client);
+  const storageTables = new Set<string>(phase4StorageTables);
+  return tableNames.filter(tableName => !storageTables.has(tableName));
+}
