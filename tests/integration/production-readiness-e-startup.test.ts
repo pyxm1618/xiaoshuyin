@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../../apps/server/api/src/app.js';
 
 describe('Phase 5 / Production Readiness E — Startup & WeChat fail-closed boundary', () => {
@@ -20,37 +20,42 @@ describe('Phase 5 / Production Readiness E — Startup & WeChat fail-closed boun
   };
 
   let prodApp: Awaited<ReturnType<typeof buildApp>>;
+  const upstreamFetch = vi.fn<typeof globalThis.fetch>();
 
   beforeAll(async () => {
-    // buildApp must succeed in production mode without requiring an injected mock provider
+    upstreamFetch.mockRejectedValue(new Error('private-upstream-network-failure'));
+    vi.stubGlobal('fetch', upstreamFetch);
+    // Exercise real production composition; only the external transport is stubbed.
     prodApp = await buildApp({ env: productionEnv });
     await prodApp.ready();
   });
 
   afterAll(async () => {
     await prodApp?.close();
+    vi.unstubAllGlobals();
   });
 
   it('allows production container to start and respond on /healthz', async () => {
     const response = await prodApp.inject({ method: 'GET', url: '/healthz' });
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ status: 'ok' });
+    expect(upstreamFetch).not.toHaveBeenCalled();
   });
 
-  it('keeps WeChat login strictly fail-closed in production when provider is unverified', async () => {
+  it('keeps WeChat login strictly fail-closed on upstream failure in production', async () => {
     const response = await prodApp.inject({
       method: 'POST',
       url: '/api/v1/auth/wechat',
       payload: { code: 'test_code_12345' },
     });
 
-    // In production without verified code2session, login must fail closed with 500
-    // and must never issue a fake openid or session token.
-    expect(response.statusCode).toBe(500);
+    expect(response.statusCode).toBe(503);
     const body = response.json();
-    expect(body.code).toBe('INTERNAL_ERROR');
+    expect(body.code).toBe('DEPENDENCY_UNAVAILABLE');
     expect(body.sessionToken).toBeUndefined();
     expect(body.accountId).toBeUndefined();
+    expect(response.body).not.toContain('private-upstream-network-failure');
+    expect(upstreamFetch).toHaveBeenCalledTimes(1);
   });
 
   it('matches Dockerfile runner Node patch version with root package.json and CI baseline', () => {

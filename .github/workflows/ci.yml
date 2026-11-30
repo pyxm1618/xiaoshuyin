@@ -148,7 +148,10 @@ jobs:
           POSTGRES_MIGRATOR_PASSWORD: ci_migrator_pw
           POSTGRES_APP_PASSWORD: ci_app_pw
       - name: Bootstrap pgvector
-        run: bash db/init/02-pgvector.sh
+        run: |
+          bash db/init/02-pgvector.sh
+          # Canonical verification creates scratch databases from template1.
+          POSTGRES_DB=template1 bash db/init/02-pgvector.sh
         env:
           PGHOST: localhost
           PGUSER: postgres
@@ -159,6 +162,21 @@ jobs:
         run: bun run db:migrate
         env:
           MIGRATION_DATABASE_URL: postgres://xiaoshuyin_migrator:ci_migrator_pw@localhost:5432/xiaoshuyin_test
+      - name: Provision isolated professional commit test key
+        shell: bash
+        run: |
+          set -euo pipefail
+          key="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')"
+          echo "::add-mask::$key"
+          export PROFESSIONAL_KNOWLEDGE_COMMIT_KEY_ID=ci-integration
+          export PROFESSIONAL_KNOWLEDGE_COMMIT_KEY="$key"
+          node db/operations/provision-professional-knowledge-commit-key.mjs install
+          {
+            echo "PROFESSIONAL_KNOWLEDGE_COMMIT_KEY_ID=$PROFESSIONAL_KNOWLEDGE_COMMIT_KEY_ID"
+            echo "PROFESSIONAL_KNOWLEDGE_COMMIT_KEY=$key"
+          } >> "$GITHUB_ENV"
+        env:
+          PROFESSIONAL_KNOWLEDGE_COMMIT_PROVISIONING_DATABASE_URL: postgres://postgres:postgres@localhost:5432/xiaoshuyin_test
       # MEDIUM-04: the canonical verify-all runs on the exact checked-out Head
       # and writes its complete provenance/output to an Actions artifact.
       - name: Run canonical verify-all

@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 /**
  * Slice 17 Professional Knowledge command/application service.
  *
@@ -48,6 +49,7 @@ import {
   type CommandOutcome,
 } from '../idempotency.js';
 import {
+  assertIdentityContextMatches,
   withIdentityTransaction,
   withProfessionalKnowledgeAdminTransaction,
 } from '../db/tx.js';
@@ -85,6 +87,19 @@ function unavailable(dependency: string): never {
   });
 }
 
+function signProfessionalKnowledgeCommit(payload: string): { keyId: string; mac: Buffer } {
+  const keyId = process.env['PROFESSIONAL_KNOWLEDGE_COMMIT_KEY_ID'];
+  const secret = process.env['PROFESSIONAL_KNOWLEDGE_COMMIT_KEY'];
+  if (!keyId || !/^[a-zA-Z0-9_-]{1,64}$/.test(keyId) ||
+      !secret || !/^[a-f0-9]{64}$/.test(secret)) {
+    unavailable('PROFESSIONAL_KNOWLEDGE_TRUSTED_COMMIT');
+  }
+  return {
+    keyId,
+    mac: createHmac('sha256', Buffer.from(secret, 'hex')).update(`${keyId}:${payload}`, 'utf8').digest(),
+  };
+}
+
 function invalidAuthority(reason: string): never {
   throw Object.assign(new Error(reason), {
     code: 'PROFESSIONAL_AUTHORITY_INVALID',
@@ -107,6 +122,23 @@ function assertVersionContract(version: ProfessionalKnowledgeVersionSnapshot): v
 function commandResult<T>(outcome: CommandOutcome): T {
   if (outcome.action === 'MISMATCH') conflict('IDEMPOTENCY_PAYLOAD_MISMATCH');
   return outcome.body as T;
+}
+
+/**
+ * Bind the caller-supplied personId to the authoritative account-derived
+ * identity already established by the transaction. Rejects BEFORE any business
+ * write or idempotency result, so a mismatched identity leaves no partial
+ * business, revision, idempotency or audit state.
+ */
+async function assertActorIdentityBinding(
+  tx: pg.PoolClient,
+  input: { accountId: string; personId: string }
+): Promise<void> {
+  await assertIdentityContextMatches(tx, {
+    accountId: input.accountId,
+    personId: input.personId,
+    purpose: 'PROFESSIONAL_KNOWLEDGE_ADMIN',
+  });
 }
 
 export interface CandidatePayload {
@@ -198,6 +230,7 @@ export async function editKnowledgeCandidate(input: {
     input.pool,
     { accountId: input.accountId, purpose: 'PROFESSIONAL_KNOWLEDGE_ADMIN' },
     async (tx) => {
+      await assertActorIdentityBinding(tx, input);
       const requestHash = hashPayload({
         command: 'PROFESSIONAL_KNOWLEDGE_CANDIDATE_EDIT',
         actor: { personId: input.personId, assignmentId: input.assignmentId },
@@ -254,7 +287,24 @@ export async function editKnowledgeCandidate(input: {
   );
 }
 
+async function readProfessionalAuthorityClock(tx: pg.PoolClient, now?: Date) {
+  const { rows: [clock] } = await tx.query<{ authority_at: Date }>(
+    'SELECT clock_timestamp() AS authority_at'
+  );
+  if (!clock) unavailable('PROFESSIONAL_KNOWLEDGE_TRUSTED_COMMIT');
+  const validatedAt = now ?? clock.authority_at;
+  return {
+    validatedAt,
+    // An injected authority clock advances from this validation sample.
+    // Live submissions always use the database wall clock without an offset.
+    authorityClockOffsetMs: now === undefined
+      ? 0
+      : validatedAt.getTime() - clock.authority_at.getTime(),
+  };
+}
+
 async function requireQualification(input: {
+  tx: pg.PoolClient;
   provider: ProfessionalQualificationProvider;
   qualificationRef: string;
   reviewerIdentity: string;
@@ -262,7 +312,11 @@ async function requireQualification(input: {
   reviewerPersonId: string;
   scope: Parameters<ProfessionalQualificationProvider['resolve']>[0]['scope'];
   now?: Date;
-}): Promise<Extract<ProfessionalQualificationResult, { status: 'RESOLVED' }>> {
+}): Promise<{
+  qualification: Extract<ProfessionalQualificationResult, { status: 'RESOLVED' }>;
+  validatedAt: Date;
+  authorityClockOffsetMs: number;
+}> {
   let result: ProfessionalQualificationResult;
   try {
     result = await input.provider.resolve({
@@ -275,6 +329,7 @@ async function requireQualification(input: {
   } catch {
     unavailable('PROFESSIONAL_QUALIFICATION');
   }
+  const clock = await readProfessionalAuthorityClock(input.tx, input.now);
   const validation = validateProfessionalQualification({
     result,
     expected: {
@@ -284,11 +339,11 @@ async function requireQualification(input: {
       reviewerPersonId: input.reviewerPersonId,
       scope: input.scope,
     },
-    ...(input.now === undefined ? {} : { now: input.now }),
+    now: clock.validatedAt,
   });
   if (validation.status === 'UNAVAILABLE') unavailable(validation.dependency);
   if (validation.status === 'INVALID') invalidAuthority(validation.reason);
-  return validation.qualification;
+  return { qualification: validation.qualification, ...clock };
 }
 
 export async function recordKnowledgeReview(input: {
@@ -364,16 +419,6 @@ export async function recordKnowledgeReview(input: {
           if (staff.status === 'INVALID') invalidAuthority('STAFF_AUTHORITY_INVALID');
           if (staff.status === 'UNAVAILABLE') unavailable('STAFF_AUTHORITY');
 
-          const authorityNow = input.now ?? new Date();
-          const reviewedAt = input.reviewedAt ?? authorityNow;
-          if (
-            !Number.isFinite(authorityNow.getTime()) ||
-            !Number.isFinite(reviewedAt.getTime()) ||
-            reviewedAt.getTime() > authorityNow.getTime()
-          ) {
-            invalidAuthority('REVIEWED_AT_INVALID');
-          }
-
           const scope = {
             product: version.scope.product,
             sceneCode: version.scope.sceneCode,
@@ -382,15 +427,21 @@ export async function recordKnowledgeReview(input: {
             ageBands: version.scope.ageBands,
             locale: version.scope.locale,
           } as const;
-          await requireQualification({
+          const { qualification, validatedAt, authorityClockOffsetMs } = await requireQualification({
+            tx,
             provider: qualificationProvider,
             qualificationRef: input.qualificationRef,
             reviewerIdentity: input.reviewerIdentity,
             reviewerAccountId: input.accountId,
             reviewerPersonId: input.personId,
             scope,
-            now: authorityNow,
+            ...(input.now === undefined ? {} : { now: input.now }),
           });
+
+          const reviewedAt = input.reviewedAt ?? validatedAt;
+          if (!Number.isFinite(reviewedAt.getTime()) || reviewedAt > validatedAt) {
+            invalidAuthority('REVIEWED_AT_INVALID');
+          }
 
           const next =
             input.outcome === 'NEEDS_REVIEW'
@@ -400,10 +451,18 @@ export async function recordKnowledgeReview(input: {
           const revision = await appendProfessionalKnowledgeReviewEvidence(tx, {
             version,
             reviewerIdentity: input.reviewerIdentity,
-            reviewerAccountId: input.accountId,
-            reviewerPersonId: input.personId,
-            staffAssignmentRef: input.assignmentId,
-            qualificationRef: input.qualificationRef,
+            qualificationRef: qualification.qualificationRef,
+            authorization: {
+              accountId: input.accountId,
+              personId: input.personId,
+              assignmentId: input.assignmentId,
+              idempotencyKeyHash: hashPayload(input.idempotencyKey),
+              requestHash,
+              authorityClockOffsetMs,
+              qualificationValidFrom: qualification.validFrom,
+              qualificationValidTo: qualification.validTo,
+              sign: signProfessionalKnowledgeCommit,
+            },
             reviewOutcome: input.outcome,
             reviewReasonCode: input.reasonCode ?? null,
             reviewedAt,
@@ -434,7 +493,12 @@ export async function resolveAndValidateKnowledgeApproval(input: {
   mode: 'RESOLVE' | 'REVALIDATE';
   proofId?: string;
   now?: Date;
-}): Promise<ProfessionalApprovalValidation> {
+}): Promise<Exclude<ProfessionalApprovalValidation, { status: 'VALID' }> |
+    (Extract<ProfessionalApprovalValidation, { status: 'VALID' }> & {
+      qualification: Extract<ProfessionalQualificationResult, { status: 'RESOLVED' }>;
+      validatedAt: Date;
+      authorityClockOffsetMs: number;
+    })> {
   const semanticBindingHash =
     hashProfessionalKnowledgeApprovalBinding(input.version);
   let providerResult: ProfessionalApprovalProviderResult;
@@ -508,13 +572,17 @@ export async function resolveAndValidateKnowledgeApproval(input: {
     };
   }
 
-  return validateProfessionalApproval({
+  const clock = await readProfessionalAuthorityClock(input.tx, input.now);
+  const validation = validateProfessionalApproval({
     version: input.version,
     provider: providerResult,
     staffAuthority: staff,
     qualification,
-    ...(input.now === undefined ? {} : { now: input.now }),
+    now: clock.validatedAt,
   });
+  if (validation.status !== 'VALID') return validation;
+  if (qualification.status !== 'RESOLVED') throw new Error('Validated approval requires resolved qualification');
+  return { ...validation, qualification, ...clock };
 }
 
 /**
@@ -738,6 +806,21 @@ function classifyReleaseAuthorityDenial(error: unknown): Omit<ReleaseAuthorityDe
     };
   }
 
+  if (code === '42501' && reason === 'PROFESSIONAL_KNOWLEDGE_COMMIT_QUALIFICATION_INVALID') {
+    return {
+      decisionCategory: 'INVALID',
+      reasonCode: 'PROFESSIONAL_QUALIFICATION_INVALID',
+      dependencyCategory: 'PROFESSIONAL_QUALIFICATION',
+    };
+  }
+  if (code === '42501' && reason === 'PROFESSIONAL_KNOWLEDGE_COMMIT_APPROVAL_INVALID') {
+    return {
+      decisionCategory: 'INVALID',
+      reasonCode: 'APPROVAL_INVALID',
+      dependencyCategory: 'APPROVAL',
+    };
+  }
+
   if (code === 'PROFESSIONAL_AUTHORITY_INVALID') {
     if (reason === 'APPROVAL_PROOF_ID_MISMATCH') {
       return {
@@ -942,10 +1025,20 @@ export async function releaseKnowledgeVersion(input: {
             // state and the release success audit.
             const revision =
               await releaseProfessionalKnowledgeVersionWithApprovalEvidence(tx, {
-                versionId: version.id,
-                expectedRevision: version.revision,
-                effectiveFrom: input.effectiveFrom ?? input.now ?? new Date(),
+                version,
+                effectiveFrom: input.effectiveFrom ?? approval.validatedAt,
                 proof: approval.proof,
+                authorization: {
+                  accountId: input.accountId,
+                  personId: input.personId,
+                  assignmentId: input.assignmentId,
+                  idempotencyKeyHash: hashPayload(input.idempotencyKey),
+                  requestHash,
+                  authorityClockOffsetMs: approval.authorityClockOffsetMs,
+                  qualificationValidFrom: approval.qualification.validFrom,
+                  qualificationValidTo: approval.qualification.validTo,
+                  sign: signProfessionalKnowledgeCommit,
+                },
                 sceneBindingRef,
               });
 
@@ -1027,6 +1120,7 @@ export async function retireKnowledgeVersion(input: {
     input.pool,
     { accountId: input.accountId, purpose: 'PROFESSIONAL_KNOWLEDGE_ADMIN' },
     async (tx) => {
+      await assertActorIdentityBinding(tx, input);
       const requestHash = hashPayload({
         command: 'PROFESSIONAL_KNOWLEDGE_RETIRE',
         actor: { personId: input.personId, assignmentId: input.assignmentId },
@@ -1088,6 +1182,7 @@ export async function propagateKnowledgeDependencyImpact(input: {
     input.pool,
     { accountId: input.accountId, purpose: 'PROFESSIONAL_KNOWLEDGE_ADMIN' },
     async (tx) => {
+      await assertActorIdentityBinding(tx, input);
       const requestHash = hashPayload({
         command: 'PROFESSIONAL_KNOWLEDGE_DEPENDENCY_PROPAGATE',
         actor: { personId: input.personId, assignmentId: input.assignmentId },
