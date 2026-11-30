@@ -18,6 +18,7 @@ import { getCurrentNoticeHash } from '@xiaoshuyin/compliance';
 import {
   runSafetyPrecheck,
   recordObservation,
+  recordStatement,
   type ApprovedPolicyIdentity,
 } from '@xiaoshuyin/domain';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
@@ -1049,7 +1050,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
 
   });
 
-  async function prepareCatalogCase(label: string, caregiverMessage?: string, signInCode?: string, guardianObservation = false) {
+  async function prepareCatalogCase(label: string, caregiverMessage?: string, signInCode?: string, guardianEvidence: 'OBSERVATION' | 'RELAY' | null = null) {
     const f = await fixture(label, signInCode);
     let caregiverMessageId: string | undefined;
     if (caregiverMessage !== undefined) {
@@ -1063,25 +1064,35 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     }
     const scene = await finishA2010ForGoal(f);
     const formulation = await currentGoalFormulation(f);
-    let observationId: string | undefined;
-    if (guardianObservation) {
+    let guardianBaseline: { type: 'ASSERTION' | 'OBSERVATION'; id: string } | undefined;
+    if (guardianEvidence) {
       await admin.query('UPDATE person_compliance_profiles SET guardian_person_id=$1 WHERE person_id=$2',
         [f.manager.personId, f.targetPersonId]);
-      const observation = await withRlsTransaction(appPool, {
+      const evidence = await withRlsTransaction(appPool, {
         ...f.manager, familyId: f.familyId, purpose: 'FAMILY_MANAGEMENT',
-      }, tx => recordObservation(tx, {
-        familyId: f.familyId, caseId: f.caseId, actorAccountId: f.manager.accountId,
-        actorPersonId: f.manager.personId, purpose: 'FAMILY_MANAGEMENT',
-      }, {
-        subjectPersonId: f.targetPersonId, sourcePersonId: f.manager.personId,
-        sourceKind: 'GUARDIAN_OBSERVATION', occurredTimeState: 'UNKNOWN',
-        confirmationStatus: 'UNCONFIRMED', observationCode: 'family.transitions',
-        value: { state: 'UNKNOWN' }, content: 'I observed a difficult transition.',
-      }));
-      observationId = observation.id;
+      }, tx => {
+        const context = {
+          familyId: f.familyId, caseId: f.caseId, actorAccountId: f.manager.accountId,
+          actorPersonId: f.manager.personId, purpose: 'FAMILY_MANAGEMENT' as const,
+        };
+        const provenance = {
+          subjectPersonId: f.targetPersonId, sourcePersonId: f.manager.personId,
+          occurredTimeState: 'UNKNOWN' as const, confirmationStatus: 'UNCONFIRMED' as const,
+        };
+        return guardianEvidence === 'OBSERVATION'
+          ? recordObservation(tx, context, {
+              ...provenance, sourceKind: 'GUARDIAN_OBSERVATION', observationCode: 'family.transitions',
+              value: { state: 'UNKNOWN' }, content: 'I observed a difficult transition.',
+            })
+          : recordStatement(tx, context, {
+              ...provenance, sourceKind: 'GUARDIAN_RELAY',
+              content: 'I am relaying what my child told me about a difficult transition.',
+            });
+      });
+      guardianBaseline = { type: guardianEvidence === 'OBSERVATION' ? 'OBSERVATION' : 'ASSERTION', id: evidence.id };
     }
-    const baseline = observationId ? { type: 'OBSERVATION', id: observationId }
-      : caregiverMessageId ? { type: 'DIALOGUE_MESSAGE', id: caregiverMessageId } : undefined;
+    const baseline = guardianBaseline ??
+      (caregiverMessageId ? { type: 'DIALOGUE_MESSAGE', id: caregiverMessageId } : undefined);
     const saved = await saveGoalFor(f, scene.caseVersion, formulation, 'goal-catalog-save-' + crypto.randomUUID(),
       baseline ? { baselineRefs: [baseline] } : {});
     expect(saved.statusCode, saved.body).toBe(201);
@@ -1089,6 +1100,36 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     const confirmed = await confirmGoalFor(f, caseVersion, goalId, goalVersion, 'goal-catalog-confirm-' + crypto.randomUUID());
     expect(confirmed.statusCode, confirmed.body).toBe(200);
     return { ...f, caregiverMessageId };
+  }
+
+  async function bindUnder14ConsentForDraft(f: Fixture): Promise<string> {
+    const { rows: [grant] } = await admin.query(
+      `WITH request AS (
+         INSERT INTO guardian_consent_requests
+           (family_id,guardian_person_id,subject_person_id,declared_age_band,
+            notice_version,notice_hash,status,expires_at,completed_at)
+         VALUES ($1,$2,$4,'UNDER_14','v1',$5,'GRANTED',now()+interval '1 hour',now())
+         RETURNING id
+       )
+       INSERT INTO consent_records
+         (family_id,guardian_person_id,guardian_account_id,purpose,decision,
+          version,onboarding_request_id,bound_person_id,bound_at,
+          notice_version,notice_hash,policy_version,evidence)
+       SELECT $1,$2,$3,'UNDER_14_GUARDIAN_CONSENT','GRANTED',1,id,$4,now(),'v1',$5,'v1',$6::jsonb
+       FROM request RETURNING id`,
+      [f.familyId, f.manager.personId, f.manager.accountId, f.targetPersonId, getCurrentNoticeHash(),
+        JSON.stringify({
+          channel: 'TEST', accepted_text_hash: 'b'.repeat(64), declared_age_band: 'UNDER_14',
+          client_ip_hash: 'c'.repeat(64), user_agent_hash: 'd'.repeat(64),
+        })],
+    );
+    await admin.query(
+      `UPDATE person_compliance_profiles SET age_band='UNDER_14',minor_mode=true,
+          guardian_consent_record_id=$2,guardian_consent_version=1,verified_source='GUARDIAN_RELAY'
+        WHERE person_id=$1 AND guardian_person_id=$3`,
+      [f.targetPersonId, grant.id, f.manager.personId],
+    );
+    return grant.id;
   }
 
   async function createCatalogReviewer() {
@@ -1260,6 +1301,47 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       expect(response.json()).toMatchObject({ availability: 'AVAILABLE', reasonCode: null });
       expect(response.json().options.map((option: { definitionId: string }) => option.definitionId).sort())
         .toEqual([...proofs.keys()].sort());
+
+      if (secondApproved) {
+        const accepted = catalogFixture.verifyReleaseSet!;
+        for (const invalidation of ['rotated', 'revoked', 'package invalidated', 'expired'] as const) {
+          let ownerCalled = false;
+          catalogFixture.verifyReleaseSet = (scope, decisions) => {
+            if (invalidation === 'expired') {
+              const expiresAt = Math.max(...decisions.map(({ approvalProvenance }) =>
+                Date.parse(approvalProvenance!.effectiveTo!)));
+              const now = vi.spyOn(Date, 'now').mockReturnValue(expiresAt);
+              return accepted(scope, decisions).finally(() => {
+                ownerCalled = true;
+                now.mockRestore();
+              });
+            }
+            return verifyCaregiverCatalogReleaseSet(scope, decisions, {
+              ...professionalProvider(null),
+              async verifyCaregiverReleaseSet(sharedScope, proposed) {
+                ownerCalled = true;
+                const live = new Map(proofs);
+                let livePackage = 'v1';
+                if (invalidation === 'rotated') {
+                  const first = live.get(releases[0]!.definitionId)!;
+                  live.set(first.definitionId, { ...first, artifactIdentity: 'TEST_ROTATED_ARTIFACT' });
+                }
+                if (invalidation === 'revoked') live.delete(releases[0]!.definitionId);
+                if (invalidation === 'package invalidated') livePackage = 'retired';
+                return sharedScope.scenePackageVersion === livePackage && proposed.every(decision =>
+                  live.get(decision.definitionId)?.artifactIdentity === decision.approvalArtifactIdentity);
+              },
+            });
+          };
+          const unavailable = await fetchOptions();
+          expect(ownerCalled, invalidation).toBe(true);
+          expect(unavailable.statusCode, unavailable.body).toBe(200);
+          expect(unavailable.json(), invalidation).toMatchObject({
+            availability: 'UNAVAILABLE', reasonCode: 'ELIGIBILITY_UNVERIFIED', options: [],
+          });
+        }
+      }
+
     } finally {
       catalogFixture.evaluate = undefined;
       catalogFixture.verifyReleaseSet = undefined;
@@ -1310,10 +1392,14 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     }
   });
 
-  it.each([false, true])('selects and proposes a caregiver draft over HTTP (fixed review day=%s)', async (fixedReviewDay) => {
+  it.each([
+    { fixedReviewDay: false, guardianEvidence: null },
+    { fixedReviewDay: true, guardianEvidence: 'OBSERVATION' },
+    { fixedReviewDay: true, guardianEvidence: 'RELAY' },
+  ] as const)('selects and proposes a caregiver draft over HTTP ($guardianEvidence, fixed day=$fixedReviewDay)', async ({ fixedReviewDay, guardianEvidence }) => {
     const signInCode = `draft-command-${crypto.randomUUID()}`;
     const f = await prepareCatalogCase('caregiver-draft-command',
-      fixedReviewDay ? undefined : 'My child refused to sign. I am willing to change my own response.', signInCode, fixedReviewDay);
+      fixedReviewDay ? undefined : 'My child refused to sign. I am willing to change my own response.', signInCode, guardianEvidence);
     const reviewer = await createCatalogReviewer();
     const { definition, exactDefinition } = await createCatalogDefinition(reviewer, fixedReviewDay);
     const owner = await vi.importActual<
@@ -1428,6 +1514,17 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       expect(staleGoal.statusCode, staleGoal.body).toBe(409);
       expect(staleGoal.json()).toMatchObject({ code: 'GOAL_NOT_CURRENT' });
 
+      if (guardianEvidence === 'OBSERVATION') {
+        await admin.query('UPDATE person_compliance_profiles SET guardian_person_id=NULL WHERE person_id=$1',
+          [f.targetPersonId]);
+        const deniedSelection = await selectIntervention();
+        expect(deniedSelection.statusCode, deniedSelection.body).toBe(404);
+        const deniedProposal = await propose(reviewAt);
+        expect(deniedProposal.statusCode, deniedProposal.body).toBe(404);
+        await admin.query('UPDATE person_compliance_profiles SET guardian_person_id=$2 WHERE person_id=$1',
+          [f.targetPersonId, f.manager.personId]);
+      }
+
       const retired = await retireInterventionDefinition(appPool, {
         actor: reviewer,
         definition: { id: definition.id, version: definition.version, contentHash: definition.contentHash, expectedRevision: definition.revision },
@@ -1455,13 +1552,30 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         intervention: { ...draft.json().intervention, caseVersion: restoredVersion },
       });
 
-      if (fixedReviewDay) {
+      if (guardianEvidence === 'OBSERVATION') {
         await admin.query('UPDATE person_compliance_profiles SET guardian_person_id=NULL WHERE person_id=$1',
           [f.targetPersonId]);
         const hidden = await app.inject({
           method: 'GET', url: `/api/v1/plans/${draft.json().id}`, headers: auth(reopened.token),
         });
         expect(hidden.statusCode, hidden.body).toBe(404);
+      }
+
+      if (guardianEvidence === 'RELAY') {
+        const grantId = await bindUnder14ConsentForDraft(f);
+        const readDraft = () => app.inject({
+          method: 'GET', url: `/api/v1/plans/${draft.json().id}`, headers: auth(reopened.token),
+        });
+        // The current v1 grant covers consent administration only. A valid
+        // grant therefore cannot authorize disclosure for Case processing.
+        const missingScope = await readDraft();
+        expect(missingScope.statusCode, missingScope.body).toBe(404);
+        expect(missingScope.json()).toMatchObject({ code: 'CASE_NOT_FOUND' });
+        const revoked = await revokeConsent(app, reopened.token, crypto.randomUUID(), grantId);
+        expect(revoked.statusCode, revoked.body).toBe(200);
+        const hidden = await readDraft();
+        expect(hidden.statusCode, hidden.body).toBe(404);
+        expect(hidden.json()).toMatchObject({ code: 'CASE_NOT_FOUND' });
       }
 
       const { rows } = await admin.query(
