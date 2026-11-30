@@ -434,12 +434,9 @@ components:
         相同 actor + CASE_CREATE + idempotencyKey，但 canonical payload hash 不同。
         不修改原 Case、不追加事件/审计。
 
-        当前 Slice 在同一 actor + 同一 current Family canonical context 下，business body 恒为
-        `{}`（`Idempotency-Key` 在 header，不进入 body），`familyId` 又由服务端 current Family
-        唯一解析，因此本响应在当前 public HTTP command shape 下**不可达**；合同保留并在
-        shared idempotency domain / repository contract 层验证。
-        canonical hash 仍保留 `{ familyId, body }`：未来若同一 actor 可在多个 Family 执行
-        CASE_CREATE，不同 `familyId` 会产生不同 hash 并正确进入本分支。
+        同一 actor 和服务端当前 Family 下，旧空对象模式内的请求体恒为 `{}`。
+        同一 key 跨旧空对象与普通开始时，HTTP 会返回此冲突。
+        两种模式的 canonical hash 均覆盖服务端解析的 Family 与严格业务请求体。
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }

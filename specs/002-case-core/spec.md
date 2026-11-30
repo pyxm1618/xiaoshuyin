@@ -108,7 +108,7 @@
 15. **当前 primary Case 的读取语义**：由 `GET /api/v1/cases` 的同一数据源表达；不得新增 `/cases/current` 之类的第二真相源，也不得把 primary 复制到另一张表（U04、§28.3）。
 16. **Case 级家庭隔离**：应用层授权判定 + 数据库 RLS 双层防线；`case_id` / `family_id` 只作为待验证参数（§9、§9.1、V1-C21）。
 17. **Case RLS**：`cases` 与 `case_events` 必须启用并强制 RLS，无上下文默认拒绝（§9.1）。
-18. **Case 创建幂等**：`CASE_CREATE` 属于关键命令，遵循 §8.5 合同；相同幂等键 + 相同 canonical payload（含并发同 key）返回原结果且只有一个业务结果；shared idempotency 合同对「相同 scope key + 不同 canonical payload hash」仍返回 409。本 Slice 的 public `POST /api/v1/cases` 请求体除 `idempotencyKey` 外无可变业务字段，因此 HTTP 层不存在可达的合法 different-payload 请求（见 Clarifications Q3）。
+18. **Case 创建幂等**：`CASE_CREATE` 遵循 §8.5。相同 key 和 canonical payload 不重复建案或写建案证据，重放按 FR-W1-03 返回结果。相同 scope key 和不同 hash 返回 409。旧空对象与普通开始是两种合法请求，跨模式同键冲突可通过 HTTP 验证。
 19. **Case 创建留痕**：创建 Case 必须在同一业务事务内产生 `case_event` 与 `business_audit_event`，不得出现“Case 已存在但无创建证据”的中间状态（§7.8、§7.9、§38）。普通读取不产生这两类记录，也不依赖审计写入成功（D7）。
 20. **U04 服务端能力**：能读取当前主要 Case 及其阶段；无 Case 时返回真实的空结果，不伪造默认 Case（U04）。
 
@@ -187,7 +187,7 @@
 9. **场景 A — guardian + Family 成员，但不是管理主体**：**Given** actor 是目标 Family 的合法 `family_member`，current Family 已成功解析为该 Family，actor 对该 Family 中某未成年人具有 guardian relationship，但 actor 不是 `families.created_by_person_id`，因而不是 V1 管理主体；**When** actor 访问该 Family 的 Case，**Then** `POST /api/v1/cases` 返回 `403 CASE_ACCESS_DENIED` 且不创建 Case，`GET /api/v1/cases` 返回 `403 CASE_ACCESS_DENIED` 且不返回 Case 数据，`GET /api/v1/cases/:id` 返回 `404 CASE_NOT_FOUND` 且不泄露 Case 是否存在；guardian relationship 不因叠加 Family membership 而获得 Case 管理权。**Upstream**: §9、D2、D6
 
    **场景 B — guardian 但不是目标 Family 成员**：**Given** actor 具有 guardian relationship，但不是目标 Family 的 `family_member`；**When** actor 访问该 Family 的 Case，**Then** current Family 尚未合法解析为目标 Family，系统 MUST 沿用 Slice 1 的 Family 授权 / current-family 语义且不返回任何 Case 数据；本 Slice MUST NOT 新增 Family 错误码，MUST NOT 将该场景强制转换为 `CASE_ACCESS_DENIED` / `CASE_NOT_FOUND`，该场景也不用于验证 Case manager 权限。**Upstream**: §9、D2、D6、FR-024
-10. **Given** 同一个 `CASE_CREATE` 幂等键与相同 canonical payload 已被处理，**When** 客户端重试相同请求（含并发同 key），**Then** 只有一个业务结果：返回原 Case，不创建第二条 Case，不追加第二组 `case_event` / `business_audit_event`。**Given** shared idempotency 合同收到「相同 scope key + 不同 canonical payload hash」，**Then** 返回 MISMATCH 并映射为 `409 IDEMPOTENCY_PAYLOAD_MISMATCH`，不修改原 Case。本 Slice 的 public `POST /api/v1/cases` 请求体除 `idempotencyKey` 外无可变业务字段，因此该 MISMATCH 分支在共享幂等基础设施层验证，不在 HTTP 层伪造。**Upstream**: §8.5、V1-C28
+10. **Given** 同一个 `CASE_CREATE` 幂等键和 canonical payload 已处理，**When** 重试或并发提交同一请求，**Then** 不重复建案或追加建案证据，按 FR-W1-03 返回相应结果。**Given** 同一 actor、Family 和 key 已用于旧空对象或普通开始，**When** 使用另一合法模式重试，**Then** 返回 `409 IDEMPOTENCY_PAYLOAD_MISMATCH`，原 Case 和幂等结果均不变。**Upstream**: §8.5、V1-C28
 11. **Given** 一次成功的 Case 创建，**When** 检查领域历史与审计，**Then** 存在与该 Case 对应的 `case_event` 与 `business_audit_event`，且 Case 落库、事件与幂等重放快照构成同一业务事务的结果；不得出现 Case 已存在但无创建证据的持久状态。**Upstream**: §7.8、§7.9、§38
 12. **Given** 本 Slice 的数据库结构与路由清单，**When** 做结构 / 路由断言，**Then** 不存在 `case_participants`、`assertions`、`observations`、`problem_formulations`、`scene_node_states`、`scene_artifacts`、`dialogue_messages`、Safety / Plan / Task / Notification 等越界表；不存在 pause / resume / switch-primary / close / recurrences / messages / assessments / participants 等越界路由或空壳实现。**Upstream**: §7.2、§28.3、Out of Scope
 13. **Given** 创建请求体有未声明的业务字段，**When** 处理请求，**Then** 返回 422、零业务写；参见 FR-015 / FR-W1-01。
@@ -206,7 +206,7 @@
 - **未来状态不可达**：即使数据库可以表达 §6.1 / §6.2 的完整词汇，本 Slice 也不存在任何可达路径把 Case 改成 `WAITING` / `PAUSED` / `CLOSED` 或 `ASSESSMENT` 等状态；不得创建“演示用”的转换接口。
 - **未来副作用不得伪造**：创建候选 Case 不得触发 Plan、Task、Follow-up、Notification、AI run、Memory 或 Safety 副作用；这些对象在本 Slice 不存在。
 - **客户端越权字段**：两种请求均采用 strict schema。客户端提交未声明字段时，返回 422 且零 Case、建案事件、建案审计或业务幂等结果；见 FR-015 / FR-W1-01。
-- **幂等 mismatch 可达性**：本 Slice 的 `POST /api/v1/cases` 请求体除 `idempotencyKey` 外没有可变业务字段，因此 public API 不存在合法的第二种业务 payload，`409 IDEMPOTENCY_PAYLOAD_MISMATCH` 在 HTTP 层不可达。不得通过切换 actor（会改变幂等 scope）、伪造 Family 上下文或新增无业务意义字段制造 mismatch；§8.5 的 mismatch→409 合同仍在 shared idempotency 基础设施层保持并验证。
+- **幂等 mismatch 可达性**：旧空对象模式内的 canonical body 恒为 `{}`。同一 actor、Family 和 key 跨旧空对象与普通开始时，HTTP 返回 `409 IDEMPOTENCY_PAYLOAD_MISMATCH`。不得切换 actor 或伪造 Family 上下文来模拟冲突。共享幂等层仍独立验证 §8.5 的 mismatch→409 合同。
 - **事务失败**：幂等记录、Case、`case_event`、`business_audit_event` 任一写入失败时，整个业务事务失败并返回真实错误；不得出现部分成功的“假成功”。
 - **对外 404 / 403 语义**：单 Case 详情将「不存在 / 跨 Family / 无访问资格」统一为 `404 CASE_NOT_FOUND`，不得通过状态码或响应体差异泄露某个 Case ID 是否存在；当前 Family 已合法解析但 actor 非管理主体的集合 / 创建操作返回 `403 CASE_ACCESS_DENIED`。两种语义 MUST NOT 互相替代，也 MUST NOT 削弱 RLS 的零行 / 拒绝行为（D6、FR-023、FR-024）。
 - **读审计**：本 Slice 不对 `GET /api/v1/cases` 与 `GET /api/v1/cases/:id` 写入 `case_event` 或 `business_audit_event`；读取结果 MUST NOT 因审计写入而改变。未来若正式的数据权利 / 安全审计需求要求访问日志，由对应 Slice 明确设计，不得在 Case Core 引入第二套 access-log 语义（D7、FR-025）。
@@ -323,7 +323,7 @@ Case 的领域历史与审计。逻辑约束：
 - **SC-003**: 创建的 Case 全部为 `OPEN + INTAKE`；`status` 与 `phase` 是两个独立返回 / 存储字段，不存在组合枚举、互相推导或单一字段替代。任何携带未声明业务字段的创建请求 MUST 以 `422 VALIDATION_ERROR` 拒绝，且不产生任何业务写入（Case、`case_event`、`business_audit_event`、幂等结果均无新增）。
 - **SC-004**: Family A 的管理主体无法读取 Family B 的 Case；单 Case 详情返回 `404 CASE_NOT_FOUND` 且不泄露字段或存在性；在 Family A 的 RLS 上下文直连查询 Family B Case 返回零行；无任何 RLS 上下文时 `cases` / `case_events` 查询返回零行。
 - **SC-005**: 普通 Family membership 与 guardian relationship 均不能单独获得 Case 创建 / 列表 / 读取权限；拒绝由服务端执行：目标 Family 已合法解析但 actor 非管理主体时（含 guardian 同时是目标 Family 成员），创建 / 列表返回 `403 CASE_ACCESS_DENIED`，单 Case 详情返回 `404 CASE_NOT_FOUND`；guardian 但不是目标 Family 成员时，current Family 未合法解析，沿用 Slice 1 Family 语义且不返回 Case 数据，不产生 Case 层 403 / 404。
-- **SC-006**: `CASE_CREATE` 相同幂等键 + 相同 canonical payload（含并发同 key）只产生一个 Case 结果，记录数不变，不追加第二组创建事件 / 审计；shared idempotency 合同对「相同 scope key + 不同 canonical payload hash」返回 MISMATCH 并映射为 409，且不修改原 Case。本 Slice 的 public HTTP 请求体没有第二种合法业务 payload，因此不要求也不允许构造 HTTP 层 different-payload 场景。
+- **SC-006**: `CASE_CREATE` 相同 scope key 和 canonical payload（含并发同 key）不重复建案、建案事件或审计。相同 scope key 和不同 canonical payload hash 返回 409，原结果不变。HTTP 验证跨合法模式同键冲突。普通开始重放的授权和主案重查按 FR-W1-03 验证。
 - **SC-007**: 每个成功创建的 Case 都有对应的 `case_event` 与 `business_audit_event`；不存在 Case 已持久化但无创建证据的状态，也不存在部分写入；普通读取不产生 `case_event` / `business_audit_event`，读取结果不依赖审计写入。
 - **SC-008**: 数据库结构与路由清单中不存在本 Spec 排除的 Case Participant、Evidence、Problem Formulation、Safety、Plan、Task、Notification 等表、路由、占位实现或抽象。
 - **SC-009**: 每个 Case 的 `version` 在创建后可读取且为确定初始值；本 Slice 没有任何更新 Case 的 API 改变该版本。
@@ -344,8 +344,8 @@ Case 的领域历史与审计。逻辑约束：
 | guardian + Family 成员但非管理主体（场景 9 场景 A、SC-005） | integration | actor 是目标 Family 合法 `family_member` 且具备 guardian relationship、但不是 `families.created_by_person_id`：`POST /cases` 与 `GET /cases` 返回 `403 CASE_ACCESS_DENIED` 且无 Case 写入 / Case 数据，`GET /cases/:id` 返回 `404 CASE_NOT_FOUND` |
 | guardian 但不是目标 Family 成员（场景 9 场景 B、FR-024） | integration | actor 仅有 guardian relationship、不是目标 Family 成员：current Family 未合法解析，沿用 Slice 1 Family 语义（如 `CURRENT_FAMILY_NOT_FOUND`），响应不含 Case 字段；不出现 `CASE_ACCESS_DENIED` / `CASE_NOT_FOUND` 映射 |
 | Case 404 / 403 固定语义（场景 6、8、9 场景 A、SC-004、SC-005、FR-023、FR-024） | integration | 详情对「不存在 ID / 跨 Family / 同 Family 无资格」三类输入均返回 `404 CASE_NOT_FOUND`，且响应体一致、无任何 Case 字段或存在性提示；列表 / 创建在 Family 已解析但非管理主体时返回 `403 CASE_ACCESS_DENIED` 且无 Case 数据 |
-| 创建幂等 HTTP 可达行为（场景 10、SC-006） | integration | 相同键 + 相同 canonical payload 重试（含并发同 key）后 Case 计数不变、返回原 ID，且 `case_events` / `business_audit_events` 行数不增加；只有一个业务结果 |
-| 共享幂等 mismatch 合同（场景 10、SC-006、§8.5） | domain / repository contract | 相同 scope key + 不同 `request_hash` 时返回 MISMATCH 并映射为 `409 IDEMPOTENCY_PAYLOAD_MISMATCH`，不改原结果；证据来自共享幂等基础设施层，**不得声称 public HTTP API 存在可达的 different-payload 请求** |
+| 创建幂等 HTTP 可达行为（场景 10、SC-006、FR-W1-03） | integration | 同键同请求重放不增加 Case、建案事件或审计。旧空体返回历史结果。普通开始按当前授权及主案比对返回同一案的现态或相应拒绝、重查结果。 |
+| 幂等 mismatch 合同（场景 10、SC-006、FR-W1-03、§8.5） | domain / repository contract + HTTP integration | 相同 scope key 和不同 hash 返回 `409 IDEMPOTENCY_PAYLOAD_MISMATCH`，原结果不变。HTTP 用例在同一 actor 和 Family 下复用旧空对象与普通开始的同一 key。 |
 | 创建事件与审计（场景 11、SC-007） | integration + database | 成功创建后 `case_events` 与 `business_audit_events` 各存在对应创建记录；构造事件写入失败时 Case 不落库（事务回滚证据） |
 | 读取不写审计（场景 16、SC-007、FR-025） | integration + database | 读取前后 `case_events` / `business_audit_events` 行数不变；读取路径不触发审计写入；不存在读取访问日志表 / 事件类型 |
 | 越界 schema / API 不存在（场景 12、SC-008） | database introspection + route enumeration | 目录 / 路由清单断言不存在排除对象；执行真实的 schema 与路由枚举输出 |
