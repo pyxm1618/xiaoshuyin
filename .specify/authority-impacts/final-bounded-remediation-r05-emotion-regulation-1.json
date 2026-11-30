@@ -5,8 +5,8 @@
   "authorityChanges": [
     {
       "path": "Docs/V1产品需求.md",
-      "previousBlobSha": "379cb8cfb377924cd21ccfe55baa5aecdf207f5e",
-      "newBlobSha": "b32c7366375568ebf5f5e352c8704f0fe23e0307"
+      "previousBlobSha": "fcd7dd5069ee29ad74af78780bb8028722bd68f5",
+      "newBlobSha": "139cbe39153fcc5303b46a9d0f2b77e37a547030"
     },
     {
       "path": "Docs/V1技术设计.md",

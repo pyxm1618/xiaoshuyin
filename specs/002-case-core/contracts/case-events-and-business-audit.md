@@ -102,9 +102,9 @@
 |---|---|---|
 | 首次创建成功 | +1 行 `CASE_CREATED` | +1 行 `CASE_CREATED` |
 | 同 key 同 payload 重放 | 不增加 | 不增加 |
-| MISMATCH（shared contract；当前 CASE_CREATE 请求体形状下 HTTP 不可达） | 不增加 | 不增加 |
+| 同键跨模式 MISMATCH | 不增加 | 不增加 |
 | 业务事务失败 | 回滚，不留下 | 回滚，不留下 |
-| 并发两个不同 key | 各 +1 行；对应两个不同 Case | 各 +1 行 |
+| 两个不同 key 并发提交旧空对象 | 各 +1 行；对应两个不同 Case | 各 +1 行 |
 | GET / list / detail | 不增加（D7） | 不增加（D7） |
 
 **证据要求**：读取前后对两表执行 `count(*)`，断言行数不变；创建后按 `resource_id` / `case_id` 断言各恰好 1 行；并断言 `case_events.metadata` key 集合恰为 `{primary, version}`，直接 DB 写入额外 key / 正文 / PII 被 `case_events_metadata_shape_check` 拒绝。
@@ -136,3 +136,9 @@ INSERT cases
 - 不存在第二个 audit 写入入口（例如 `case_audit_events`）。
 
 **测试要求**：对 `event_type` 取值集合、`pg_constraint`、路由清单做真实 introspection 断言。
+
+## W1 普通开始增量（FR-W1-02 / FR-W1-03）
+
+普通开始首次成功新建主案时，各追加一条 `CASE_CREATED` 领域事件和业务审计。
+已有主案（包括并发落败）、重放、拒绝、冲突均不新增 Case、建案事件、建案审计或消息。
+已有主案的获准首次请求只保留 200 幂等结果。旧空体创建候选案仍保留原建案事件与审计。
