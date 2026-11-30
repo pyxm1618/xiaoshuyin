@@ -1538,8 +1538,9 @@ describe('Slice 17 Audit 2 targeted remediation — real service semantics', () 
               await blocker.query('BEGIN');
               await blocker.query('LOCK TABLE business_audit_events IN SHARE MODE');
               const unlock = blocker.query('SELECT pg_sleep_until($1)', [authorityCutoff])
-                .then(() => blocker.query('ROLLBACK'));
-              const [commit] = await Promise.allSettled([execute(text, values), unlock]);
+                .finally(() => blocker.query('ROLLBACK'));
+              const [commit, released] = await Promise.allSettled([execute(text, values), unlock]);
+              if (released.status === 'rejected') throw released.reason;
               if (commit.status === 'rejected') throw commit.reason;
               return commit.value;
             } finally {
