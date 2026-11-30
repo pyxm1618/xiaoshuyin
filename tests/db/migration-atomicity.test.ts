@@ -114,13 +114,17 @@ const FINDING15_EXPECTED_DEFINERS: Record<
     searchPath: 'pg_catalog, app, pg_temp',
     appExecute: true,
   },
+  'app.commit_professional_knowledge': {
+    searchPath: 'pg_catalog, pg_temp',
+    appExecute: true,
+  },
   'app.commit_professional_knowledge_review': {
     searchPath: 'pg_catalog, public, app, pg_temp',
-    appExecute: true,
+    appExecute: false,
   },
   'app.commit_professional_knowledge_release': {
     searchPath: 'pg_catalog, public, app, pg_temp',
-    appExecute: true,
+    appExecute: false,
   },
   'app.require_staff_authority_control': {
     searchPath: 'pg_catalog, public, pg_temp',
