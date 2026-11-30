@@ -470,9 +470,32 @@ describe('Slice 24 current Case admission', () => {
       const generationPool = new Pool({ connectionString: appUrl, max: 1, connectionTimeoutMillis: 1_000 });
       const concurrentPool = new Pool({ connectionString: appUrl, max: 1, connectionTimeoutMillis: 1_000 });
       let expiringStaff: { id: string; projectionReads: number } | undefined;
+      let processingDeadline: { deadline: Date; stallOn: number; reads: number } | undefined;
+      async function waitForDatabaseDeadline(deadline: Date, timeout = 6_000) {
+        await vi.waitFor(async () => {
+          const { rows: [clock] } = await admin!.query<{ reached: boolean }>(
+            'SELECT clock_timestamp() >= $1::timestamptz AS reached', [deadline],
+          );
+          expect(clock.reached).toBe(true);
+        }, { timeout, interval: 20 });
+      }
       generationPool.on('connect', client => {
         client.query = new Proxy(client.query, {
           apply(query, receiver, args) {
+            const processing = processingDeadline;
+            if (processing && args[0] === 'SELECT clock_timestamp() AS now') {
+              const read = ++processing.reads;
+              if (read === processing.stallOn) {
+                processingDeadline = undefined;
+                return waitForDatabaseDeadline(processing.deadline).then(() => Reflect.apply(query, receiver, args));
+              }
+              if (read === 1) {
+                return Promise.resolve(Reflect.apply(query, receiver, args)).then(rows => {
+                  expect(rows.rows[0].now.getTime()).toBeLessThan(processing.deadline.getTime());
+                  return rows;
+                });
+              }
+            }
             const result = Reflect.apply(query, receiver, args);
             const expiry = expiringStaff;
             if (!expiry || typeof args[0] !== 'string' ||
@@ -690,6 +713,13 @@ describe('Slice 24 current Case admission', () => {
 
         const queryText = '合成技术查询：光谱校准';
         let queryAllowed = true;
+        let shortQueryWindow = false;
+        const deadlineFromDatabase = async (tx: { query: typeof generationPool.query }, milliseconds: number) => {
+          const { rows: [clock] } = await tx.query<{ deadline: Date }>(
+            "SELECT clock_timestamp() + $1::int * interval '1 millisecond' AS deadline", [milliseconds],
+          );
+          return clock.deadline;
+        };
         let duringQuery: (() => void | Promise<void>) | undefined;
         const queryTransport = vi.fn<LocalTransport['request']>(async request => {
           await generationPool.query('SELECT 1');
@@ -715,8 +745,13 @@ describe('Slice 24 current Case admission', () => {
           approvalProvider: { resolve: approval, async revalidate() { throw new Error('Unexpected revalidation'); } },
           qualificationProvider: { async resolve() { return first.qualification; } },
           embedding: { env: queryEnv, transport: { request: queryTransport } },
-          async readQueryPermission(_tx, request) {
-            return queryAllowed ? { status: 'ALLOWED', request, permissionRef: 'synthetic-query-approved', expiresAt: expiry }
+          async readQueryPermission(tx, request) {
+            let expiresAt = expiry;
+            if (shortQueryWindow) {
+              expiresAt = await deadlineFromDatabase(tx, request.totalBudgetMs + 300);
+              processingDeadline = { deadline: new Date(expiresAt.getTime() - request.totalBudgetMs), stallOn: 2, reads: 0 };
+            }
+            return queryAllowed ? { status: 'ALLOWED', request, permissionRef: 'synthetic-query-approved', expiresAt }
               : { status: 'DENIED' };
           },
         };
@@ -798,6 +833,8 @@ describe('Slice 24 current Case admission', () => {
         const rerankerOptions = { baseUrl: 'https://synthetic.cn-test.maas.aliyuncs.com/api/v1' };
         let rerankPermission = true;
         let rerankExpiry = expiry;
+        let rerankWindowTest: 'DISPATCH' | 'RELEASE' | undefined;
+        let releaseWindow: Date | undefined;
         let outsideRerankPermission: (() => void) | undefined;
         let duringRerank: (() => void | Promise<void>) | undefined;
         let overrideResults: readonly { index: number; relevance_score: number | string }[] | undefined;
@@ -825,8 +862,22 @@ describe('Slice 24 current Case admission', () => {
         const contextDeps: ContextDeps = {
           ...rankingDependencies,
           reranker: rerankerOptions,
-          async readRerankPermission(_tx, request) {
+          async readRerankPermission(tx, request) {
             outsideRerankPermission?.();
+            if (rerankWindowTest === 'DISPATCH') {
+              rerankExpiry = await deadlineFromDatabase(tx, request.totalBudgetMs + 300);
+              processingDeadline = {
+                deadline: new Date(rerankExpiry.getTime() - request.totalBudgetMs), stallOn: 3, reads: 0,
+              };
+            }
+            if (rerankWindowTest === 'RELEASE') {
+              if (releaseWindow) {
+                processingDeadline = { deadline: releaseWindow, stallOn: 3, reads: 0 };
+              } else {
+                releaseWindow = await deadlineFromDatabase(tx, request.totalBudgetMs + 350);
+                rerankExpiry = releaseWindow;
+              }
+            }
             expect(request).toMatchObject({
               purpose: 'NONPERSONAL_TECHNICAL_QUERY_AND_CHUNK_RERANK',
               queryHash: createHash('sha256').update(queryText).digest('hex'),
@@ -908,6 +959,37 @@ describe('Slice 24 current Case admission', () => {
             await expect(retrieve()).rejects.toMatchObject({ code: 'INVALID' });
           }
           expect(rerankHttp).toHaveBeenCalledTimes(9);
+          overrideResults = undefined;
+          const rerankCalls = rerankHttp.mock.calls.length;
+          const beforeQueryDeadline = queryTransport.mock.calls.length;
+          shortQueryWindow = true;
+          try {
+            await expect.soft(retrieve()).rejects.toMatchObject({ code: 'DENIED', message: 'QUERY_PERMISSION_WINDOW_EXPIRED' });
+            expect.soft(queryTransport).toHaveBeenCalledTimes(beforeQueryDeadline);
+          } finally {
+            shortQueryWindow = false;
+            processingDeadline = undefined;
+          }
+
+          rerankWindowTest = 'DISPATCH';
+          await expect.soft(retrieve()).rejects.toMatchObject({ code: 'DENIED', message: 'RERANK_PERMISSION_WINDOW_EXPIRED' });
+          expect.soft(rerankHttp).toHaveBeenCalledTimes(rerankCalls);
+          processingDeadline = undefined;
+
+          const beforeReleaseDeadline = rerankHttp.mock.calls.length;
+          rerankWindowTest = 'RELEASE';
+          duringRerank = () => {
+            // Use the owner approval call outside the transaction to approach the real cutoff.
+            afterApproval = async () => {
+              afterApproval = undefined;
+              await waitForDatabaseDeadline(new Date(releaseWindow!.getTime() - 500), 25_000);
+            };
+          };
+          await expect.soft(retrieve()).rejects.toMatchObject({ code: 'DENIED', message: 'RERANK_PERMISSION_WINDOW_EXPIRED' });
+          expect.soft(rerankHttp).toHaveBeenCalledTimes(beforeReleaseDeadline + 1);
+          rerankWindowTest = undefined;
+          processingDeadline = undefined;
+          afterApproval = undefined;
         } finally {
           vi.unstubAllGlobals();
           vi.unstubAllEnvs();

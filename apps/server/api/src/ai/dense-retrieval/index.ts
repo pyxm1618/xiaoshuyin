@@ -307,18 +307,32 @@ type RankingInput = Omit<DenseRetrievalAdmissionInput, 'dependencies'> & {
   readonly dependencies?: RankingDependencies;
 };
 
-async function assertProcessingWindow(
-  tx: pg.PoolClient,
-  expiresAt: Date,
-  admissionEnd: Date | null,
-  budgetMs: number,
-  stage: 'QUERY' | 'RERANK',
-) {
-  const { rows: [clock] } = await tx.query<{ now: Date }>('SELECT clock_timestamp() AS now');
-  if (!clock) fail('BLOCKED', `${stage}_AUTHORITY_CLOCK_UNAVAILABLE`);
-  if (clock.now.getTime() + budgetMs >= Math.min(expiresAt.getTime(), admissionEnd?.getTime() ?? Infinity)) {
+type ProcessingWindow = { expiresAt: Date; budgetMs: number; stage: 'QUERY' | 'RERANK' };
+
+function assertProcessingWindow(now: Date | undefined, admissionEnd: Date | null, window: ProcessingWindow) {
+  const { stage, expiresAt, budgetMs } = window;
+  if (!now || !Number.isFinite(now.getTime())) fail('BLOCKED', `${stage}_AUTHORITY_CLOCK_UNAVAILABLE`);
+  if (now.getTime() + budgetMs >= Math.min(expiresAt.getTime(), admissionEnd?.getTime() ?? Infinity)) {
     fail('DENIED', `${stage}_PERMISSION_WINDOW_EXPIRED`);
   }
+}
+
+async function checkProcessingWindow(tx: pg.PoolClient, admissionEnd: Date | null, window: ProcessingWindow) {
+  const { rows: [clock] } = await tx.query<{ now: Date }>('SELECT clock_timestamp() AS now');
+  assertProcessingWindow(clock?.now, admissionEnd, window);
+}
+
+async function atProcessingBoundary<T>(
+  pool: pg.Pool,
+  admissionEnd: Date | null,
+  windows: readonly ProcessingWindow[],
+  act: () => T | Promise<T>,
+): Promise<T> {
+  // The 017 decision and its transaction have finished. Recheck every carried deadline using
+  // the same database clock, then dispatch or return in this turn with no intervening await.
+  const { rows: [clock] } = await pool.query<{ now: Date }>('SELECT clock_timestamp() AS now');
+  for (const window of windows) assertProcessingWindow(clock?.now, admissionEnd, window);
+  return act();
 }
 
 /** Bind a transient query vector to an authority and corpus snapshot for current decisions. */
@@ -342,9 +356,10 @@ async function prepareDenseQuery(input: RankingInput) {
       requestTimeoutMs: config.requestTimeoutMs, retryBaseDelayMs: config.retryBaseDelayMs,
     };
     const permission = await readAllowedQueryPermission(tx, deps, permissionRequest);
-    await assertProcessingWindow(tx, permission.expiresAt, admission.validUntil, config.totalBudgetMs, 'QUERY');
+    const queryWindow: ProcessingWindow = { stage: 'QUERY', expiresAt: permission.expiresAt, budgetMs: config.totalBudgetMs };
+    await checkProcessingWindow(tx, admission.validUntil, queryWindow);
     return { deps, env, config, fingerprint, corpus, corpusFingerprint, permission, permissionRequest, authorityFingerprint,
-      transport: deps.embedding.transport };
+      queryWindow, admissionEnd: admission.validUntil, transport: deps.embedding.transport };
   });
   if (!initial) return null;
 
@@ -355,7 +370,12 @@ async function prepareDenseQuery(input: RankingInput) {
     configuredModelVersionOrRevision: config.modelVersionOrRevision,
     outputType: 'dense', denseDimension: config.denseDimension, items: [query],
   };
-  const outcome = await port.embed(request);
+  const outcome = await atProcessingBoundary(pool, initial.admissionEnd, [initial.queryWindow], () => {
+    if (!isDeepStrictEqual(config, loadDenseConfig(deps.embedding.env, 'query')) || deps.embedding.transport !== transport) {
+      fail('STALE', 'DENSE_QUERY_AUTHORITY_CHANGED');
+    }
+    return port.embed(request);
+  });
   if (outcome.kind === 'FAILED') {
     throw Object.assign(new Error('DENSE_QUERY_EMBEDDING_FAILED'), {
       code: 'FAILED', providerFailure: { errorClass: outcome.failure.errorClass, errorCode: outcome.failure.errorCode },
@@ -367,7 +387,7 @@ async function prepareDenseQuery(input: RankingInput) {
     corpus: DenseCorpus,
     versions: readonly ProfessionalKnowledgeVersionSnapshot[],
     validUntil: Date | null,
-  ) => Promise<T>): Promise<T> => {
+  ) => Promise<T>) => {
     return withDenseRetrievalAdmission(scope, async (tx, admission, authorityFingerprint) => {
       if (authorityFingerprint !== initial.authorityFingerprint ||
           !isDeepStrictEqual(config, loadDenseConfig(deps.embedding.env, 'query')) ||
@@ -376,10 +396,11 @@ async function prepareDenseQuery(input: RankingInput) {
       if (!isDeepStrictEqual(corpus, initial.corpus)) fail('STALE', 'DENSE_CORPUS_CHANGED');
       const permission = await readAllowedQueryPermission(tx, deps, permissionRequest);
       if (!isDeepStrictEqual(permission, initial.permission)) fail('STALE', 'DENSE_QUERY_PERMISSION_CHANGED');
-      await assertProcessingWindow(tx, permission.expiresAt, admission.validUntil, 0, 'QUERY');
+      const queryWindow: ProcessingWindow = { stage: 'QUERY', expiresAt: permission.expiresAt, budgetMs: 0 };
+      await checkProcessingWindow(tx, admission.validUntil, queryWindow);
       const result = await decide(tx, corpus, admission.versions, admission.validUntil);
-      await assertProcessingWindow(tx, permission.expiresAt, admission.validUntil, 0, 'QUERY');
-      return result;
+      await checkProcessingWindow(tx, admission.validUntil, queryWindow);
+      return { result, admissionEnd: admission.validUntil, queryWindow };
     });
   };
 
@@ -398,10 +419,11 @@ async function prepareDenseQuery(input: RankingInput) {
 export async function rankDenseKnowledge(input: RankingInput) {
   const prepared = await prepareDenseQuery(input);
   if (!prepared) return { status: 'EMPTY' as const };
-  return prepared.withCurrentCorpus(async (tx, corpus) => ({
+  const ranked = await prepared.withCurrentCorpus(async (tx, corpus) => ({
     status: 'OK' as const, cohort: corpus.map(({ rowRevision: _rowRevision, ...chunk }) => chunk),
     ranking: await prepared.rank(tx, corpus), provenance: prepared.provenance,
   }));
+  return atProcessingBoundary(input.pool, ranked.admissionEnd, [ranked.queryWindow], () => ranked.result);
 }
 
 async function readAllowedQueryPermission(
@@ -511,7 +533,7 @@ export async function retrieveDenseContext(input: RetrievalInput) {
     rerankFailure(error);
   }
 
-  const dispatch = await prepared.withCurrentCorpus(async (tx, corpus, versions, validUntil) => {
+  const dispatchDecision = await prepared.withCurrentCorpus(async (tx, corpus, versions, validUntil) => {
     const ranking = await prepared.rank(tx, corpus);
     const byId = new Map(corpus.map(chunk => [chunk.id, chunk]));
     const versionChunks = new Map(versions.map(version => [version.id,
@@ -543,27 +565,33 @@ export async function retrieveDenseContext(input: RetrievalInput) {
     };
     assertCurrentConfig();
     const permission = await readAllowedRerankPermission(tx, deps, permissionRequest);
-    await assertProcessingWindow(tx, permission.expiresAt, validUntil, rerankBudgetMs, 'RERANK');
-    return { request, permissionRequest, permission, candidates };
+    const window: ProcessingWindow = { stage: 'RERANK', expiresAt: permission.expiresAt, budgetMs: rerankBudgetMs };
+    await checkProcessingWindow(tx, validUntil, window);
+    return { request, permissionRequest, permission, candidates, window };
   });
 
-  assertCurrentConfig();
+  const dispatch = dispatchDecision.result;
   let result: RerankResult;
   try {
-    result = await port.rerank(dispatch.request);
+    result = await atProcessingBoundary(input.pool, dispatchDecision.admissionEnd,
+      [dispatchDecision.queryWindow, dispatch.window], () => {
+        assertCurrentConfig();
+        return port.rerank(dispatch.request);
+      });
   } catch (error) {
     rerankFailure(error);
   }
-  return prepared.withCurrentCorpus(async (tx, _corpus, _versions, validUntil) => {
+  const releaseDecision = await prepared.withCurrentCorpus(async (tx, _corpus, _versions, validUntil) => {
     assertCurrentConfig();
     const permission = await readAllowedRerankPermission(tx, deps, dispatch.permissionRequest);
     assertCurrentConfig();
     if (!isDeepStrictEqual(permission, dispatch.permission)) fail('STALE', 'RERANK_PROCESSING_PERMISSION_CHANGED');
     validateDenseRerankResult(dispatch.request, result);
-    await assertProcessingWindow(tx, permission.expiresAt, validUntil, 0, 'RERANK');
+    const window: ProcessingWindow = { stage: 'RERANK', expiresAt: permission.expiresAt, budgetMs: 0 };
+    await checkProcessingWindow(tx, validUntil, window);
     const byId = new Map(dispatch.candidates.map(candidate => [candidate.reference.id, candidate]));
     return {
-      status: 'OK' as const,
+      window, status: 'OK' as const,
       candidates: result.results.slice(0, 5).map(({ candidateId, score, rank }) => {
         const { reference, distance } = byId.get(candidateId)!;
         return { ...reference, denseDistance: distance, rerankScore: score, rerankRank: rank };
@@ -578,5 +606,10 @@ export async function retrieveDenseContext(input: RetrievalInput) {
         },
       },
     };
+  });
+  const { window, ...released } = releaseDecision.result;
+  return atProcessingBoundary(input.pool, releaseDecision.admissionEnd, [releaseDecision.queryWindow, window], () => {
+    assertCurrentConfig();
+    return released;
   });
 }
