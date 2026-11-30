@@ -92,6 +92,8 @@ export const CaregiverDraftVersionResponse = z.strictObject({
     reviewPoint: z.string(),
     reviewState: z.enum(['CURRENT', 'NEEDS_REVIEW']),
   }),
+  rationale: z.string().min(1),
+  reviewAt: z.iso.datetime(),
   tasks: z.array(caregiverDraftTask).min(1),
   followup: z.null(),
   reviewConditions: textList,

@@ -242,6 +242,12 @@ paths:
                       - supportOrBarrierPlan
                       - requiredCollaboratorPersonIds
                       additionalProperties: false
+                  rationale:
+                    type: string
+                    minLength: 1
+                  reviewAt:
+                    type: string
+                    format: date-time
                   followup:
                     type: 'null'
                   reviewConditions:
@@ -276,6 +282,8 @@ paths:
                 - intervention
                 - goal
                 - tasks
+                - rationale
+                - reviewAt
                 - followup
                 - reviewConditions
                 - adjustConditions
