@@ -547,6 +547,16 @@ export async function withProfessionalKnowledgeAdminTransaction<T>(
   });
 }
 
+/** Last read of an asset-release transaction. Drop the Family identity before
+ * validating the reviewer through the ordinary Staff self-read policy. */
+export async function setProfessionalReleaseReviewerContext(
+  tx: TxClient,
+  reviewerAccountId: string
+): Promise<void> {
+  await tx.query("SELECT set_config('app.family_id', '', true), set_config('app.person_id', '', true)");
+  await tx.query("SELECT app.set_identity_context($1, 'SELF_IDENTITY')", [reviewerAccountId]);
+}
+
 /**
  * HIGH-001 closed boundary: arbitrary privileged callbacks are forbidden.
  *
