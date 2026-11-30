@@ -19,6 +19,11 @@ interface Basis extends Identity {
   formulationId: string;
   instanceId: string;
   dependencies: string;
+  interventionCode: string;
+  definitionId: string;
+  definitionHash: string;
+  definitionVersion: number;
+  caseVersion: number;
 }
 
 async function identity(): Promise<Identity> {
@@ -143,7 +148,9 @@ async function createBasis(): Promise<Basis> {
       definition.id, definition.version, definition.contentHash, dependencies],
   ), 'FAMILY_MANAGEMENT', migrator);
   return { ...owner, familyId: family.id, caseId: caseRow.id, goalId: goal.goal_id,
-    formulationId: formulation.id, instanceId: selection.rows[0].id, dependencies };
+    formulationId: formulation.id, instanceId: selection.rows[0].id, dependencies,
+    interventionCode: code, definitionId: definition.id, definitionHash: definition.contentHash,
+    definitionVersion: definition.version, caseVersion: caseRow.version + 1 };
 }
 
 function task(ownerPersonId: string) {
@@ -221,6 +228,75 @@ describe('Phase 4 immutable draft persistence in PostgreSQL', () => {
 
   afterAll(async () => {
     await Promise.all([admin.end(), app.end(), migrator.end()]);
+  });
+
+  it('uses the scoped app gateway for exact selection and proposal while retaining direct DML denial', async () => {
+    const owner = await createBasis();
+    const evaluation = {
+      allowed: true, approvalStatus: 'VALID', approvalProofRef: 'fixture:approval',
+      approvalArtifactIdentity: 'fixture:artifact', sceneId: 'DIGITAL_USE', scenePackageVersion: 'v1',
+      definitionId: owner.definitionId, definitionVersion: owner.definitionVersion,
+      definitionContentHash: owner.definitionHash, caseRevision: owner.caseVersion, formulationVersion: 1,
+      approvalProvenance: {
+        approvalProofRef: 'fixture:approval', artifactIdentity: 'fixture:artifact',
+        publicationStatus: 'PUBLISHED', effectiveFrom: '2025-01-01T00:00:00Z', effectiveTo: null,
+      },
+    };
+    const intent = {
+      kind: 'SELECT_INTERVENTION', familyId: owner.familyId, caseId: owner.caseId,
+      caseVersion: owner.caseVersion, goalId: owner.goalId, goalVersion: 1,
+      formulationId: owner.formulationId, formulationVersion: 1,
+      definitionId: owner.definitionId, definitionHash: owner.definitionHash,
+      definitionVersion: owner.definitionVersion, interventionCode: owner.interventionCode,
+      scenePackageVersion: 'v1', eligibilityResult: evaluation,
+      dependencyRefs: JSON.parse(owner.dependencies), rationale: 'Approved fixture steps',
+    };
+    const write = (actor: Identity, familyId: string, command: object) =>
+      appScope(actor, familyId, tx => tx.query('SELECT app.write_caregiver_draft($1::jsonb) AS id', [command]));
+    const selected = (await write(owner, owner.familyId, intent)).rows[0].id;
+    const proposal = {
+      ...intent, kind: 'PROPOSE_PLAN', interventionInstanceId: selected,
+      version: 1, predecessorPlanVersionId: null, tasks: [task(owner.personId)],
+      reviewAt: '2026-12-03T08:00:00Z', reviewConditions: ['Observe'], adjustConditions: ['Simplify'],
+      pauseConditions: ['Pause if burdensome'], safetyConditions: ['Stop and route to Safety'],
+    };
+    const planId = (await write(owner, owner.familyId, proposal)).rows[0].id;
+    await expect(appScope(owner, owner.familyId, tx =>
+      tx.query('SELECT id, status, owner_person_id FROM plan_versions WHERE id=$1', [planId])))
+      .resolves.toMatchObject({ rows: [{ id: planId, status: 'DRAFT', owner_person_id: owner.personId }] });
+
+    await expect(write(second, second.familyId, intent)).rejects.toMatchObject({ code: '42501' });
+    const sameFamilyMember = await identity();
+    await admin.query('INSERT INTO family_members (family_id,person_id) VALUES ($1,$2)', [
+      owner.familyId, sameFamilyMember.personId,
+    ]);
+    await expect(write(sameFamilyMember, owner.familyId, intent)).rejects.toMatchObject({ code: '42501' });
+    await expect(write(owner, owner.familyId, { ...intent, caseVersion: owner.caseVersion - 1 }))
+      .rejects.toMatchObject({ code: '23514' });
+    await expect(write(owner, owner.familyId, { ...intent, eligibilityResult: { allowed: true } }))
+      .rejects.toMatchObject({ code: '23514' });
+    await expect(appScope(owner, owner.familyId, tx => repeatSelection(tx, owner)))
+      .rejects.toMatchObject({ code: '42501' });
+    await expect(appScope(owner, owner.familyId, tx => draft(tx, owner)))
+      .rejects.toMatchObject({ code: '42501' });
+    await expect(write(owner, owner.familyId, {
+      ...intent,
+      eligibilityResult: {
+        ...evaluation,
+        approvalProvenance: { ...evaluation.approvalProvenance, effectiveTo: '2025-01-02T00:00:00Z' },
+      },
+    })).rejects.toMatchObject({ code: '23514', message: 'CAREGIVER_DRAFT_ELIGIBILITY_INVALID' });
+
+    let rolledBackId: string | undefined;
+    await expect(appScope(owner, owner.familyId, async tx => {
+      const { rows } = await tx.query('SELECT app.write_caregiver_draft($1::jsonb) AS id', [intent]);
+      rolledBackId = rows[0].id;
+      throw new Error('fixture rolls back the caller transaction');
+    })).rejects.toThrow('fixture rolls back the caller transaction');
+    expect(rolledBackId).toBeDefined();
+    await expect(appScope(owner, owner.familyId, tx =>
+      tx.query('SELECT id FROM intervention_instances WHERE id=$1', [rolledBackId])))
+      .resolves.toMatchObject({ rowCount: 0 });
   });
 
   it('stores and reads exact consecutive versions without rewriting the first snapshot', async () => {

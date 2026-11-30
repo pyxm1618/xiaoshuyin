@@ -55,6 +55,28 @@ export async function expectPhase4DraftPolicyInventory(client: CatalogReader): P
   expect(rows).toEqual(applied ? expected : []);
 }
 
+export async function expectPhase4GatewayDefinitionPolicy(client: CatalogReader): Promise<boolean> {
+  const { rows: [migration] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    ['048_phase4_caregiver_draft_gateway.sql'],
+  );
+  const { rows } = await client.query(
+    `SELECT tablename, policyname, permissive, roles::text[] AS roles, cmd, qual, with_check
+       FROM pg_policies
+      WHERE schemaname = 'public' AND policyname = 'intervention_definitions_caregiver_gateway_read'`,
+  );
+  expect(rows).toEqual(migration!.applied ? [{
+    tablename: 'intervention_definitions',
+    policyname: 'intervention_definitions_caregiver_gateway_read',
+    permissive: 'PERMISSIVE',
+    roles: ['xiaoshuyin_migrator'],
+    cmd: 'SELECT',
+    qual: "((app_current_purpose() = 'FAMILY_MANAGEMENT'::text) AND app.caregiver_draft_reader(app_family_id(), app_person_id()))",
+    with_check: null,
+  }] : []);
+  return migration!.applied;
+}
+
 // Earlier slices retain their original absence and exact-inventory assertions.
 export async function predecessorTableNames(
   client: CatalogReader,

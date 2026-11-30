@@ -514,6 +514,19 @@
       }
     },
     {
+      "id": "phase4-caregiver-draft-gateway-migration-048",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/048_phase4_caregiver_draft_gateway.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
       "id": "common-core-goal-service",
       "match": {
         "kind": "EXACT",

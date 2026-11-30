@@ -1,7 +1,11 @@
 import { readdirSync } from 'node:fs';
 import type { Client } from 'pg';
 import { expect } from 'vitest';
-import { expectPhase4DraftPolicyInventory, phase4DraftTables } from './phase4-migration-inventory.js';
+import {
+  expectPhase4DraftPolicyInventory,
+  expectPhase4GatewayDefinitionPolicy,
+  phase4DraftTables,
+} from './phase4-migration-inventory.js';
 
 // Independently enumerate the inputs. Tests compare these with runner reports
 // and PostgreSQL's ledger, without using the runner's migration discovery.
@@ -21,10 +25,11 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   );
 
   await expectPhase4DraftPolicyInventory(client);
-  const predecessorPolicies = policies.filter(policy =>
+  const gatewayApplied = await expectPhase4GatewayDefinitionPolicy(client);
+  const nonDraftPolicies = policies.filter(policy =>
     !(phase4DraftTables as readonly string[]).includes(policy.tablename)
   );
-  expect(predecessorPolicies).toHaveLength(migration.applied ? 114 : 113);
+  expect(nonDraftPolicies).toHaveLength(113 + Number(migration.applied) + Number(gatewayApplied));
   expect(policies.filter((policy) => policy.policyname === 'audit_professional_knowledge_formal_source'))
     .toEqual(migration.applied ? [{
       policyname: 'audit_professional_knowledge_formal_source',
