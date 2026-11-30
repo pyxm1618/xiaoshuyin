@@ -23,9 +23,10 @@ import { join } from 'node:path';
 
 import {
   expectPhase4DraftPolicyInventory,
+  expectPhase4ExecutionInventory,
   expectPhase4GatewayDefinitionPolicy,
   migrationInventory,
-  phase4DraftTables,
+  phase4StorageTables,
 } from '../setup/phase4-migration-inventory.js';
 
 const ADMIN_URL = process.env['TEST_ADMIN_DATABASE_URL']!;
@@ -297,10 +298,11 @@ expect(output).toContain('APPLY 005_case_participant_core.sql');
     }
 
     await expectPhase4DraftPolicyInventory(migrator);
+    await expectPhase4ExecutionInventory(migrator);
     const { rows: policyRows } = await migrator.query(
       `SELECT count(*)::int AS count FROM pg_policies
         WHERE schemaname = 'public' AND NOT (tablename = ANY($1::text[]))`,
-      [phase4DraftTables],
+      [phase4StorageTables],
     );
     const gatewayApplied = await expectPhase4GatewayDefinitionPolicy(migrator);
     expect(policyRows[0].count).toBe(gatewayApplied ? 114 : 113);

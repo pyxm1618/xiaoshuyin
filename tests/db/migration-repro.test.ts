@@ -14,8 +14,9 @@
 
 import {
   expectPhase4DraftPolicyInventory,
+  expectPhase4ExecutionInventory,
   expectPhase4GatewayDefinitionPolicy,
-  phase4DraftTables,
+  phase4StorageTables,
   predecessorTableNames,
 } from '../setup/phase4-migration-inventory.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -204,7 +205,8 @@ describe('Migration Reproducibility (T011 RED)', () => {
     `);
 
     await expectPhase4DraftPolicyInventory(client);
-    const predecessorPolicies = rows.filter(row => !(phase4DraftTables as readonly string[]).includes(row.tablename));
+    await expectPhase4ExecutionInventory(client);
+    const predecessorPolicies = rows.filter(row => !(phase4StorageTables as readonly string[]).includes(row.tablename));
     const gatewayApplied = await expectPhase4GatewayDefinitionPolicy(client);
     expect(predecessorPolicies).toHaveLength(EXPECTED_POLICIES + Number(gatewayApplied));
   });

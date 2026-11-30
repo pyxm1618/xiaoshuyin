@@ -8,9 +8,10 @@ import { Client, Pool } from 'pg';
 
 import {
   expectPhase4DraftPolicyInventory,
+  expectPhase4ExecutionInventory,
   expectPhase4DraftTableInventory,
   expectPhase4GatewayDefinitionPolicy,
-  phase4DraftTables,
+  phase4StorageTables,
 } from '../setup/phase4-migration-inventory.js';
 
 const MIGRATION_URL = process.env['MIGRATION_DATABASE_URL'] ?? process.env['DATABASE_URL']!;
@@ -42,7 +43,8 @@ describe('RLS', () => {
 
     // Prior reviewed owners plus Slice 16 InterventionDefinition and Slice 17 Professional Knowledge tables.
     await expectPhase4DraftTableInventory(client);
-    expect(rlsTables.filter(row => !(phase4DraftTables as readonly string[]).includes(row.relname))).toHaveLength(39);
+    await expectPhase4ExecutionInventory(client);
+    expect(rlsTables.filter(row => !(phase4StorageTables as readonly string[]).includes(row.relname))).toHaveLength(39);
     expect(rlsTables.some((row) => row.relname === 'digital_use_assessment_context')).toBe(true);
     expect(noRlsTables).toEqual([]);
 
@@ -68,7 +70,7 @@ describe('RLS', () => {
       'professional_knowledge_sources',
       'professional_knowledge_review_evidence',
       'professional_knowledge_approval_evidence',
-      ...phase4DraftTables,
+      ...phase4StorageTables,
     ]);
     expect(rows.filter((row) => !additionalOwners.has(row.relname)).length).toBe(33);
     expect(rows.some((row) => row.relname === 'intervention_definitions')).toBe(true);
@@ -79,8 +81,9 @@ describe('RLS', () => {
       `SELECT policyname, tablename FROM pg_policies WHERE schemaname = 'public'`
     );
     await expectPhase4DraftPolicyInventory(client);
+    await expectPhase4ExecutionInventory(client);
     const gatewayApplied = await expectPhase4GatewayDefinitionPolicy(client);
-    expect(rows.filter(row => !(phase4DraftTables as readonly string[]).includes(row.tablename)))
+    expect(rows.filter(row => !(phase4StorageTables as readonly string[]).includes(row.tablename)))
       .toHaveLength(gatewayApplied ? 114 : 113);
     expect(rows).toContainEqual({
       tablename: 'digital_use_assessment_context',
