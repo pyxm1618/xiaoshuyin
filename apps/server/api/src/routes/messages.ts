@@ -1,8 +1,9 @@
 /**
  * Evidence Core public route: POST /api/v1/cases/:id/messages.
  *
- * This is the only new public route in Slice 3. It stores the raw Case message
- * and never creates an Assertion / Observation / case_event / AI job.
+ * The POST records raw Case messages and explicit initial statements. The
+ * receipt GET reads only committed metadata in the authorized current Case.
+ * Neither creates an Assertion / Observation / case_event / AI job.
  *
  * Frozen order (plan.md D-7/D-8, contracts/security-idempotency.md §6–§7):
  *   authenticate → strict body parse → Idempotency-Key header → current Family
@@ -21,11 +22,23 @@ import { z } from 'zod';
 import {
   CreateCaseMessageRequest,
   CaseMessageResponse,
+  CaseResponse,
+  InitialProblemStatementReceiptResponse,
+  type CaseMessageResponseType,
+  type InitialProblemStatementRequestType,
   ErrorSchema,
 } from '@xiaoshuyin/contracts';
 import {
   buildCaseMessageRequestHash,
+  caseIdempotencyKeyBytes,
+  getAccountById,
   getCaseById,
+  getCurrentPrimaryForUpdate,
+  getIdempotencyKey,
+  getReservedIdempotency,
+  hashPayload,
+  isLegacyTextLookupSafe,
+  lockFamilyForPrimaryDecision,
 } from '@xiaoshuyin/domain';
 // AUD-II-001 / ULT-001: explicit *workspace-internal* seam.
 //
@@ -33,11 +46,22 @@ import {
 // module can only be reached through a workspace relative source reference.
 // It is deliberately NOT a package export: the production Evidence public
 // writer surface stays exactly the four frozen writers.
-import { recordDialogueMessage } from '../../../../../packages/domain/src/internal/message-writer.js';
-import { withIdentityTransaction, withRlsTransaction, setFamilyContext } from '../db/tx.js';
+import {
+  getDialogueMessageReceipt,
+  hasInitialProblemStatement,
+  recordDialogueMessage,
+} from '../../../../../packages/domain/src/internal/message-writer.js';
+import {
+  assertIdentityContextMatches,
+  setFamilyContext,
+  withIdentityTransaction,
+  withRlsTransaction,
+} from '../db/tx.js';
 import { requireCurrentFamily } from '../family-context.js';
 import {
+  lockIdempotentCommandInTransaction,
   readIdempotencyKey,
+  runLockedIdempotentCommandInTransaction,
   runIdempotentCommand,
   sendCommandOutcome,
 } from '../idempotency.js';
@@ -92,7 +116,7 @@ interface CaseContext {
  * infrastructure errors) propagate unchanged so the global error handler
  * answers 500 INTERNAL_ERROR instead of misreporting "Case not found".
  */
-async function requireAuthorizedCase(tx: pg.PoolClient, ctx: CaseContext): Promise<void> {
+async function requireAuthorizedCase(tx: pg.PoolClient, ctx: CaseContext) {
   try {
     await requireFamilyAction(tx, {
       accountId: ctx.accountId,
@@ -111,6 +135,140 @@ async function requireAuthorizedCase(tx: pg.PoolClient, ctx: CaseContext): Promi
   if (!UUID_PATTERN.test(ctx.caseId)) throw caseNotFound();
   const found = await getCaseById(tx, ctx.caseId);
   if (!found) throw caseNotFound();
+  return found;
+}
+
+const INITIAL_STATEMENT_CONFLICTS = {
+  INITIAL_STATEMENT_RECHECK_REQUIRED: 'Recheck the current Case before submitting an initial statement',
+  INITIAL_STATEMENT_ALREADY_RECORDED: 'An initial statement was already recorded',
+  INITIAL_STATEMENT_START_NOT_CREATED: 'The specified ordinary start did not create this Case',
+} as const;
+
+function statementConflict(code: keyof typeof INITIAL_STATEMENT_CONFLICTS) {
+  return Object.assign(new Error(INITIAL_STATEMENT_CONFLICTS[code]), { statusCode: 409, code });
+}
+
+function acceptsInitialStatement(kase: { is_primary: boolean; status: string; phase: string }): boolean {
+  return kase.is_primary && kase.status === 'OPEN' && kase.phase === 'INTAKE';
+}
+
+async function requireCurrentStatementAccount(tx: pg.PoolClient, ctx: CaseContext, lock: boolean) {
+  // Account status is visible only to the caller in the SELF_IDENTITY context.
+  // The write rechecks it after Case locking and holds it stable until commit.
+  await tx.query("SELECT app.set_identity_context($1, 'SELF_IDENTITY')", [ctx.accountId]);
+  await assertIdentityContextMatches(tx, { ...ctx, purpose: 'SELF_IDENTITY' });
+  const account = await getAccountById(tx, ctx.accountId, lock ? 'FOR SHARE' : undefined);
+  if (account?.status !== 'ACTIVE') throw toHttpError('UNAUTHENTICATED');
+  await setFamilyContext(tx, ctx.familyId, ctx.personId, PURPOSE);
+}
+
+async function requireW1CreationReceipt(tx: pg.PoolClient, ctx: CaseContext, key: string) {
+  // W1 takes its receipt row before Family. Never acquire that row under a
+  // Family lock, which would reverse the order during a concurrent retry.
+  const reserved = await getReservedIdempotency(tx, {
+    actorAccountId: ctx.accountId,
+    commandType: 'CASE_CREATE',
+    keyBytes: caseIdempotencyKeyBytes(key),
+    legacyKeyText: isLegacyTextLookupSafe(key) ? key : null,
+  });
+  const expectedHash = hashPayload({ familyId: ctx.familyId, body: { mode: 'START_PRIMARY' } });
+  const created = CaseResponse.safeParse(reserved?.response_body);
+  if (
+    reserved?.response_status !== 201 ||
+    reserved.request_hash !== expectedHash ||
+    !created.success ||
+    !created.data.primary ||
+    created.data.id !== ctx.caseId
+  ) {
+    throw statementConflict('INITIAL_STATEMENT_START_NOT_CREATED');
+  }
+}
+
+async function readCurrentStatementReceipt(
+  tx: pg.PoolClient,
+  ctx: CaseContext,
+  caseVersion: number,
+  status: number,
+  body: unknown
+): Promise<CaseMessageResponseType | null> {
+  const receipt = CaseMessageResponse.safeParse(body);
+  if (status !== 201 || !receipt.success) throw new Error('Invalid committed Case message receipt');
+  if (receipt.data.caseId !== ctx.caseId) return null;
+  const row = await getDialogueMessageReceipt(tx, { ...ctx, id: receipt.data.id });
+  if (!row || row.recorded_at.toISOString() !== receipt.data.recordedAt) {
+    throw new Error('Invalid committed Case message metadata');
+  }
+  return row.initial_statement_case_version === caseVersion ? receipt.data : null;
+}
+
+async function recordInitialProblemStatement(
+  pool: pg.Pool,
+  ctx: CaseContext,
+  idempotencyKey: string,
+  request: InitialProblemStatementRequestType
+) {
+  const config = {
+    accountId: ctx.accountId,
+    personId: ctx.personId,
+    purpose: PURPOSE,
+    commandType: COMMAND,
+    idempotencyKey,
+    requestHash: hashPayload({
+      ...ctx,
+      purpose: PURPOSE,
+      body: request,
+    }),
+  };
+
+  return withRlsTransaction(pool, { ...ctx, purpose: PURPOSE }, async (tx) => {
+    await lockIdempotentCommandInTransaction(tx, config);
+    await requireAuthorizedCase(tx, ctx);
+    if (request.submission.kind === 'W1_CREATED') {
+      await requireW1CreationReceipt(tx, ctx, request.submission.startIdempotencyKey);
+    }
+
+    if (!(await lockFamilyForPrimaryDecision(tx, ctx.familyId))) throw caseNotFound();
+    const primaries = await getCurrentPrimaryForUpdate(tx, ctx.familyId);
+    if (primaries.length > 1) throw new Error('Multiple current primary Cases');
+    const [primary] = primaries;
+    await requireCurrentStatementAccount(tx, ctx, true);
+    if (await requireCurrentFamily(tx, ctx.personId) !== ctx.familyId) throw caseNotFound();
+    await requireAuthorizedCase(tx, ctx);
+    if (
+      !primary ||
+      primary.id !== ctx.caseId ||
+      !acceptsInitialStatement(primary) ||
+      primary.version !== request.expectedCaseVersion
+    ) {
+      throw statementConflict('INITIAL_STATEMENT_RECHECK_REQUIRED');
+    }
+
+    const outcome = await runLockedIdempotentCommandInTransaction(tx, config, async (commandTx) => {
+      if (await hasInitialProblemStatement(commandTx, ctx.familyId, ctx.caseId)) {
+        throw statementConflict('INITIAL_STATEMENT_ALREADY_RECORDED');
+      }
+      const message = await recordDialogueMessage(
+        commandTx,
+        {
+          familyId: ctx.familyId,
+          caseId: ctx.caseId,
+          actorAccountId: ctx.accountId,
+          actorPersonId: ctx.personId,
+          purpose: PURPOSE,
+        },
+        request.content,
+        { source: request.source, caseVersion: primary.version }
+      );
+      return {
+        status: 201,
+        body: { id: message.id, caseId: ctx.caseId, recordedAt: message.recordedAt.toISOString() },
+      };
+    });
+    if (outcome.action !== 'REPLAY') return outcome;
+    const receipt = await readCurrentStatementReceipt(tx, ctx, primary.version, outcome.status, outcome.body);
+    if (!receipt) throw new Error('Committed initial statement does not match its Case metadata');
+    return { ...outcome, body: receipt };
+  });
 }
 
 export function registerMessageRoutes(app: FastifyInstance, pool: pg.Pool) {
@@ -147,7 +305,7 @@ export function registerMessageRoutes(app: FastifyInstance, pool: pg.Pool) {
       const personId = actor.personId;
       const caseId = (req.params as { id: string }).id;
 
-      // Strict contract: only `content`; whitespace-only is not a message.
+      // Both request modes are strict; whitespace-only is not a message.
       const parsed = CreateCaseMessageRequest.safeParse(req.body ?? {});
       if (!parsed.success || parsed.data.content.trim().length === 0) {
         const err = validationError();
@@ -166,9 +324,12 @@ export function registerMessageRoutes(app: FastifyInstance, pool: pg.Pool) {
       );
 
       const ctx: CaseContext = { accountId, personId, familyId, caseId };
-      const requestHash = buildCaseMessageRequestHash({ familyId, caseId, content });
-
       try {
+        if ('mode' in parsed.data) {
+          const outcome = await recordInitialProblemStatement(pool, ctx, idempotencyKey, parsed.data);
+          return sendCommandOutcome(reply, outcome);
+        }
+        const requestHash = buildCaseMessageRequestHash({ familyId, caseId, content });
         // Authorization preflight BEFORE any replay fast path.
         await withRlsTransaction(
           pool,
@@ -234,6 +395,58 @@ export function registerMessageRoutes(app: FastifyInstance, pool: pg.Pool) {
         }
         throw err;
       }
+    }
+  );
+  app.get(
+    '/api/v1/cases/:id/messages/initial-statement-receipt',
+    {
+      exposeHeadRoute: false,
+      onRequest: app.authenticate,
+      schema: {
+        operationId: 'getInitialProblemStatementReceipt',
+        summary: 'Recover a current initial problem statement receipt',
+        tags: ['case'],
+        security: BEARER_SECURITY,
+        params: CaseIdParams,
+        response: {
+          200: InitialProblemStatementReceiptResponse,
+          401: ErrorSchema,
+          404: ErrorSchema,
+          409: ErrorSchema,
+          422: ErrorSchema,
+          500: ErrorSchema,
+        },
+      },
+    },
+    async (req, reply) => {
+      const actor = req.actor;
+      if (!actor?.accountId || !actor.personId) {
+        const err = toHttpError('UNAUTHENTICATED');
+        return reply.status(401).send({ code: err.code, message: err.message });
+      }
+      const { accountId, personId } = actor;
+      const caseId = (req.params as { id: string }).id;
+      const idempotencyKey = readIdempotencyKey(req);
+      const familyId = await withIdentityTransaction(
+        pool,
+        { accountId, purpose: PURPOSE },
+        (tx) => requireCurrentFamily(tx, personId)
+      );
+      const ctx = { accountId, personId, familyId, caseId };
+      const receipt = await withRlsTransaction(
+        pool,
+        { ...ctx, purpose: PURPOSE, isolationLevel: 'REPEATABLE READ' },
+        async (tx) => {
+          await requireCurrentStatementAccount(tx, ctx, false);
+          if (await requireCurrentFamily(tx, personId) !== familyId) throw caseNotFound();
+          const kase = await requireAuthorizedCase(tx, ctx);
+          if (!acceptsInitialStatement(kase)) return null;
+          const stored = await getIdempotencyKey(tx, accountId, COMMAND, idempotencyKey);
+          if (!stored) return null;
+          return readCurrentStatementReceipt(tx, ctx, kase.version, stored.response_status, stored.response_body);
+        }
+      );
+      return reply.status(200).send({ receipt });
     }
   );
 }

@@ -22,7 +22,7 @@
 | V1-C24 | `Docs/V1产品需求.md` §19 / §24 | AI 不能独立把 Statement / Hypothesis 升级为 Fact |
 | V1-C30 | `Docs/V1产品需求.md` §24 | Evidence Core 属于可复用 Common Core，不硬编码 Digital Use 业务 |
 | V1-X05 | `Docs/V1产品需求.md` §26 | 多来源冲突必须保留冲突，不由 AI 私自决定事实 |
-| U05（部分） | `Docs/V1产品需求.md` §23 | 只承载“描述问题”的通用 Case message 入口；Digital Use Assessment 本身不在本 Slice |
+| U05（部分） | `Docs/V1产品需求.md` §23 | Case 消息、首份问题表达及其最小回执；Digital Use Assessment 属后续 Slice |
 | §5 不变量 3–5 | `Docs/V1技术设计.md` | Evidence 分层、转述不自动成为本人事实、UNKNOWN 等真实状态 |
 | §7.2 | `Docs/V1技术设计.md` | `dialogue_messages` / `assertions` / `observations` 与 assertion 最小 provenance 字段 |
 | §7.10 | `Docs/V1技术设计.md` | assertion / observation 是后续派生对象的依赖来源 |
@@ -134,7 +134,7 @@
 6. **Given** 一条旧 Evidence 后续被更正，**When** 新 Evidence supersedes 旧 Evidence，**Then** 旧记录仍存在，validity / supersession 可追溯。
 7. **Given** Case 属于 Family B，**When** Family A actor 使用已知 Case ID 请求写入或访问，**Then** 应用层拒绝且 RLS 不返回 B 的 Evidence。
 8. **Given** 一个 message / assertion / observation，**When** 读取其 provenance，**Then** 至少可追到 Case、subject、source kind、source person/message（适用时）、occurred/recorded time、confirmation/validity/conflict 信息。
-9. **Given** 当前 Slice 的路由清单，**When** 枚举 API，**Then** 只增加批准的 `POST /api/v1/cases/:id/messages`；不存在 generic Evidence CRUD、assessment、problem-formulation、scene、participant 路由。
+9. **Given** 当前 Slice 的路由清单，**When** 枚举 API，**Then** 公开 Case 消息写入与 W2 专用只读回执；不存在 generic Evidence CRUD、assessment、problem-formulation、scene、participant 路由。
 10. **Given** 当前 Slice 的 schema，**When** 做结构断言，**Then** `observations` 与 `assertions` 分开，`assertions.kind` 不含 OBSERVATION。
 11. **Given** 一条 AI / automated extractor 提出的候选（未来调用方），**When** 没有用户/规则允许的确认动作，**Then** Evidence Core 只能保存为适当候选/HYPOTHESIS 或拒绝，不能自行确认成 FACT。
 12. **Given** Slice 1/2 尚未合并 main，**When** 本 Slice 进入设计阶段，**Then** Spec/Plan/Tasks 可以完成；**When** 尝试进入 Implement，**Then** gate 必须 BLOCK。
@@ -225,7 +225,7 @@
 
 - Slice 1 的身份、Consent、Authorization、RLS、provenance 基线与 Slice 2 的 Case / Case ownership 将在本 Slice Implement 前作为已合并依赖存在。
 - 本 Slice 可以在不接 AI、不实现 Digital Use Scene 的情况下，以 domain/database/integration tests 完整验证 Evidence Core。
-- `POST /api/v1/cases/:id/messages` 是本 Slice 唯一需要交付的新增 public route；其它 Evidence 写入先通过内部 domain/repository contract 为后续 Slice 服务，但该内部能力不构成当前 Slice 的正式 FACT 创建/确认入口。
+- 本 Slice 的公开写入通过 `POST /api/v1/cases/:id/messages`；W2 回执通过专用 GET 恢复。结构化 Evidence 写入通过内部 domain/repository contract 服务后续 Slice，正式 FACT 创建/确认留待其对应业务权限。
 - Problem Formulation、Assessment、Participant、Safety 与 AI 都会在后续独立 Slice 中接入本 Evidence Core，而不是在本 Slice 预造 placeholder。
 
 ## Clarifications
@@ -253,3 +253,12 @@
 1. **Q1 — PLAN-LEVEL — NOT A CLARIFY BLOCKER**: `observations` 的最小列级结构如何与 `assertions` 共用 provenance，而又不复制一套会漂移的来源模型？
 2. **Q2 — PLAN-LEVEL — NOT A CLARIFY BLOCKER**: UNKNOWN / NOT_COLLECTED / DECLINED / N/A / CONFLICT 的数据库表达是统一 typed state、按 Evidence 类型分别表达，还是其它等价结构？
 3. **Q3 — PLAN-LEVEL — NOT A CLARIFY BLOCKER**: `POST /cases/:id/messages` 的幂等 scope / transport / shared idempotency 实现如何落地？Plan 必须复用既有 contract，不得新建第二套。
+
+## W2 首份问题陈述与恢复
+
+依据 U05、V1-C02、V1-C21、V1 技设 §8.5、§9、§28.3、§28.11 和已批准的 FE-003/004 交接。
+
+- **FR-W2-01 主动表达与来源**：显式 W2 提交仅接受当前账户写下的本人陈述或由该人明确标记的转述。服务端记录实际 Person、Family、Case、用途和提交时版本。客户端不得提供作者或被转述者的标识。提交只保存既有 Message 原文及来源，自动创建 Assertion 数为零。
+- **FR-W2-02 当前上下文与建案事实**：当前账户在现有资源级用途授权下，只能对当前 `OPEN/INTAKE` 主案及匹配版本提交。延续建案前表达必须绑定同账户、同家庭、同案、W1 普通开始请求的服务端持久化 201。W1 200 的既有案承接方必须在当前案重新明确提交，旧表达不得自动改标后写入。
+- **FR-W2-03 幂等与原子副作用**：同一有效意图只记录一个 Message 和一个 MESSAGE_RECORDED 业务审计。已有首份陈述、权限/版本/主案变化及建案凭据失配不得新增成功记录。普通消息及既有参与者写入保留原合同。
+- **FR-W2-04 只读恢复**：认证后按原提交键在同一合法上下文恢复最小回执。返回前重核授权、Case 版本、当前主案及来源。未知与失败保持区分。读取无业务写入，也不代表评估资格。
