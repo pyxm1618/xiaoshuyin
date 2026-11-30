@@ -736,6 +736,9 @@ describe('Slice 24 current Case admission', () => {
         });
         type RankingDependencies = NonNullable<Parameters<typeof rankDenseKnowledge>[0]['dependencies']>;
         const queryEnv = { ...transportEnv, EMBEDDING_TEXT_TYPE: 'query' };
+        const originalQueryTransport = { request: queryTransport };
+        const queryEmbedding = { env: queryEnv, transport: originalQueryTransport };
+        let changeQueryBinding: { afterPermissionRead: number; reads: number; change: () => void } | undefined;
         let denyNearerVersion = false;
         const rankingDependencies: RankingDependencies = {
           resolveSceneBinding: sceneBinding,
@@ -744,8 +747,11 @@ describe('Slice 24 current Case admission', () => {
           },
           approvalProvider: { resolve: approval, async revalidate() { throw new Error('Unexpected revalidation'); } },
           qualificationProvider: { async resolve() { return first.qualification; } },
-          embedding: { env: queryEnv, transport: { request: queryTransport } },
+          embedding: queryEmbedding,
           async readQueryPermission(tx, request) {
+            if (changeQueryBinding && ++changeQueryBinding.reads === changeQueryBinding.afterPermissionRead) {
+              changeQueryBinding.change();
+            }
             let expiresAt = expiry;
             if (shortQueryWindow) {
               expiresAt = await deadlineFromDatabase(tx, request.totalBudgetMs + 300);
@@ -960,6 +966,31 @@ describe('Slice 24 current Case admission', () => {
           }
           expect(rerankHttp).toHaveBeenCalledTimes(9);
           overrideResults = undefined;
+          async function expectLateQueryDrift(
+            read: number,
+            change: () => void,
+            runAttempt: () => Promise<unknown>,
+            rerankDispatches: number,
+          ) {
+            const previousReranks = rerankHttp.mock.calls.length;
+            const fixture = { afterPermissionRead: read, reads: 0, change };
+            changeQueryBinding = fixture;
+            try {
+              const verdict = await runAttempt().then(() => ({ status: 'RESOLVED' }), (error: unknown) => error);
+              expect.soft(verdict).toMatchObject({ code: 'STALE', message: 'DENSE_QUERY_AUTHORITY_CHANGED' });
+              expect.soft(fixture.reads).toBe(read);
+              expect.soft(rerankHttp).toHaveBeenCalledTimes(previousReranks + rerankDispatches);
+            } finally {
+              changeQueryBinding = undefined;
+              queryEnv.EMBEDDING_MODEL_VERSION_OR_REVISION = 'fixture-revision';
+              queryEmbedding.transport = originalQueryTransport;
+            }
+          }
+          const replaceQueryRevision = () => { queryEnv.EMBEDDING_MODEL_VERSION_OR_REVISION = 'stale-test-replacement'; };
+          await expectLateQueryDrift(2, replaceQueryRevision, rank, 0);
+          await expectLateQueryDrift(2, replaceQueryRevision, retrieve, 0);
+          await expectLateQueryDrift(3, () => { queryEmbedding.transport = { request: queryTransport }; }, retrieve, 1);
+
           const rerankCalls = rerankHttp.mock.calls.length;
           const beforeQueryDeadline = queryTransport.mock.calls.length;
           shortQueryWindow = true;

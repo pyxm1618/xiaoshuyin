@@ -364,18 +364,24 @@ async function prepareDenseQuery(input: RankingInput) {
   if (!initial) return null;
 
   const { deps, env, config, fingerprint, permissionRequest, transport } = initial;
+  const assertCurrentQueryBinding = () => {
+    if (!isDeepStrictEqual(config, loadDenseConfig(deps.embedding.env, 'query')) || deps.embedding.transport !== transport) {
+      fail('STALE', 'DENSE_QUERY_AUTHORITY_CHANGED');
+    }
+  };
+  const atQueryBoundary = <T>(
+    admissionEnd: Date | null, windows: readonly ProcessingWindow[], act: () => T | Promise<T>,
+  ) => atProcessingBoundary(pool, admissionEnd, windows, () => {
+    assertCurrentQueryBinding();
+    return act();
+  });
   const port = createEmbeddingProvider({ env }, transport === undefined ? {} : { transport });
   const request: EmbeddingRequest = {
     requestId: randomUUID(), configuredModelId: config.modelId,
     configuredModelVersionOrRevision: config.modelVersionOrRevision,
     outputType: 'dense', denseDimension: config.denseDimension, items: [query],
   };
-  const outcome = await atProcessingBoundary(pool, initial.admissionEnd, [initial.queryWindow], () => {
-    if (!isDeepStrictEqual(config, loadDenseConfig(deps.embedding.env, 'query')) || deps.embedding.transport !== transport) {
-      fail('STALE', 'DENSE_QUERY_AUTHORITY_CHANGED');
-    }
-    return port.embed(request);
-  });
+  const outcome = await atQueryBoundary(initial.admissionEnd, [initial.queryWindow], () => port.embed(request));
   if (outcome.kind === 'FAILED') {
     throw Object.assign(new Error('DENSE_QUERY_EMBEDDING_FAILED'), {
       code: 'FAILED', providerFailure: { errorClass: outcome.failure.errorClass, errorCode: outcome.failure.errorCode },
@@ -389,9 +395,8 @@ async function prepareDenseQuery(input: RankingInput) {
     validUntil: Date | null,
   ) => Promise<T>) => {
     return withDenseRetrievalAdmission(scope, async (tx, admission, authorityFingerprint) => {
-      if (authorityFingerprint !== initial.authorityFingerprint ||
-          !isDeepStrictEqual(config, loadDenseConfig(deps.embedding.env, 'query')) ||
-          deps.embedding.transport !== transport) fail('STALE', 'DENSE_QUERY_AUTHORITY_CHANGED');
+      if (authorityFingerprint !== initial.authorityFingerprint) fail('STALE', 'DENSE_QUERY_AUTHORITY_CHANGED');
+      assertCurrentQueryBinding();
       const corpus = await readDenseProjectionCorpus(tx, admission.versions, config, fingerprint);
       if (!isDeepStrictEqual(corpus, initial.corpus)) fail('STALE', 'DENSE_CORPUS_CHANGED');
       const permission = await readAllowedQueryPermission(tx, deps, permissionRequest);
@@ -405,7 +410,7 @@ async function prepareDenseQuery(input: RankingInput) {
   };
 
   return {
-    withCurrentCorpus, config,
+    withCurrentCorpus, atQueryBoundary, config,
     rank: (tx: pg.PoolClient, corpus: DenseCorpus) => rankDenseProjection(tx, corpus, vector!, config, fingerprint),
     provenance: {
       configFingerprint: fingerprint, corpusFingerprint: initial.corpusFingerprint,
@@ -423,7 +428,7 @@ export async function rankDenseKnowledge(input: RankingInput) {
     status: 'OK' as const, cohort: corpus.map(({ rowRevision: _rowRevision, ...chunk }) => chunk),
     ranking: await prepared.rank(tx, corpus), provenance: prepared.provenance,
   }));
-  return atProcessingBoundary(input.pool, ranked.admissionEnd, [ranked.queryWindow], () => ranked.result);
+  return prepared.atQueryBoundary(ranked.admissionEnd, [ranked.queryWindow], () => ranked.result);
 }
 
 async function readAllowedQueryPermission(
@@ -573,7 +578,7 @@ export async function retrieveDenseContext(input: RetrievalInput) {
   const dispatch = dispatchDecision.result;
   let result: RerankResult;
   try {
-    result = await atProcessingBoundary(input.pool, dispatchDecision.admissionEnd,
+    result = await prepared.atQueryBoundary(dispatchDecision.admissionEnd,
       [dispatchDecision.queryWindow, dispatch.window], () => {
         assertCurrentConfig();
         return port.rerank(dispatch.request);
@@ -608,7 +613,7 @@ export async function retrieveDenseContext(input: RetrievalInput) {
     };
   });
   const { window, ...released } = releaseDecision.result;
-  return atProcessingBoundary(input.pool, releaseDecision.admissionEnd, [releaseDecision.queryWindow, window], () => {
+  return prepared.atQueryBoundary(releaseDecision.admissionEnd, [releaseDecision.queryWindow, window], () => {
     assertCurrentConfig();
     return released;
   });
