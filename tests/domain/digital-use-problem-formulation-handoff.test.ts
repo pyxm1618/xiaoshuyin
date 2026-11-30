@@ -3,8 +3,9 @@ import { readFileSync } from 'node:fs';
 
 const {
   getSceneNodeState,
-  getSceneEvidenceText,
   listCurrentSceneEvidenceStatements,
+  listFormulationAccessibleEvidenceRefs,
+  readDigitalUseAssessmentTarget,
   getCaseById,
   resolveEvidenceRefs,
   resolveActiveCaseParticipantPersonIds,
@@ -13,8 +14,9 @@ const {
   presentProblemFormulationInTransaction,
 } = vi.hoisted(() => ({
   getSceneNodeState: vi.fn(),
-  getSceneEvidenceText: vi.fn(),
   listCurrentSceneEvidenceStatements: vi.fn(),
+  listFormulationAccessibleEvidenceRefs: vi.fn(),
+  readDigitalUseAssessmentTarget: vi.fn(),
   getCaseById: vi.fn(),
   resolveEvidenceRefs: vi.fn(),
   resolveActiveCaseParticipantPersonIds: vi.fn(),
@@ -28,8 +30,9 @@ vi.mock('@xiaoshuyin/domain', async (importOriginal) => {
   return {
     ...actual,
     getSceneNodeState,
-    getSceneEvidenceText,
     listCurrentSceneEvidenceStatements,
+    listFormulationAccessibleEvidenceRefs,
+    readDigitalUseAssessmentTarget,
     getCaseById,
     resolveEvidenceRefs,
     resolveActiveCaseParticipantPersonIds,
@@ -75,7 +78,8 @@ describe('T1216 Digital Use Problem Formulation handoff', () => {
     getSceneNodeState.mockResolvedValue({
       input_refs: [{ type: 'DIALOGUE_MESSAGE', id: carrierId }],
     });
-    getSceneEvidenceText.mockResolvedValue('My child is having a digital-use problem.');
+    listFormulationAccessibleEvidenceRefs.mockImplementation(async (_tx, _caseId, refs) => refs);
+    readDigitalUseAssessmentTarget.mockResolvedValue(actorPersonId);
     getCaseById.mockResolvedValue({ created_by_person_id: actorPersonId });
     resolveActiveCaseParticipantPersonIds.mockResolvedValue([]);
     getComplianceProfileForGate.mockResolvedValue(null);
@@ -111,7 +115,7 @@ describe('T1216 Digital Use Problem Formulation handoff', () => {
         state: 'UNKNOWN',
       }),
       row('00000000-0000-7000-8000-000000000013', '01002.emotion', {
-        state: 'KNOWN', selections: ['A'],
+        state: 'KNOWN', selections: ['C'],
       }),
       row('00000000-0000-7000-8000-000000000014', '01003.family_relationship', {
         state: 'KNOWN', selection: 'A',
@@ -129,10 +133,19 @@ describe('T1216 Digital Use Problem Formulation handoff', () => {
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.content.primaryProblem).toEqual({
-      text: 'My child is having a digital-use problem.',
-      evidenceRefs: [{ type: 'DIALOGUE_MESSAGE', id: carrierId }],
-    });
+    const sleepRef = { type: 'ASSERTION', id: '00000000-0000-7000-8000-000000000011' };
+    expect(result.content.primaryProblem.text).toContain('睡眠');
+    expect(result.content.primaryProblem.evidenceRefs).toContainEqual(sleepRef);
+    expect(result.content.keyFactors).toEqual(
+      expect.arrayContaining([expect.objectContaining({
+        text: expect.stringContaining('睡眠'),
+        evidenceRefs: [sleepRef],
+      })])
+    );
+    expect(result.content.alternativeExplanations[0]?.text).toContain('情绪变化');
+    expect(result.content.alternativeExplanations[0]?.text).toContain('学习压力');
+    expect(result.content.reassessmentConditions).not.toHaveLength(0);
+    expect(result.content.exitConditions).not.toHaveLength(0);
     expect(result.content.unknowns).toContainEqual({
       topic: 'a1001.impact.study_or_necessary_affairs',
       state: 'UNKNOWN',
@@ -208,6 +221,123 @@ describe('T1216 Digital Use Problem Formulation handoff', () => {
     });
   });
 
+  it('blocks a contested functional dimension only when no other dimension independently supports continuing', async () => {
+    const impactRows = [
+      row('00000000-0000-7000-8000-000000000035', 'a1001.impact.sleep', {
+        state: 'KNOWN', impacted: true,
+      }),
+      row('00000000-0000-7000-8000-000000000036', 'a1001.impact.sleep', {
+        state: 'KNOWN', impacted: false,
+      }),
+    ];
+    const input = {
+      actor: {
+        accountId: '00000000-0000-7000-8000-000000000001',
+        personId: actorPersonId,
+      },
+      familyId: '00000000-0000-7000-8000-000000000003',
+      caseId,
+    };
+    listCurrentSceneEvidenceStatements.mockResolvedValueOnce(impactRows);
+    await expect(buildDigitalUseProblemFormulationCandidate({} as never, input)).resolves.toEqual({
+      ok: false,
+      reasonCode: 'PROBLEM_FORMULATION_EVIDENCE_CONFLICT',
+    });
+
+    const study = row('00000000-0000-7000-8000-000000000037', 'a1001.impact.study_or_necessary_affairs', {
+      state: 'KNOWN', impacted: true,
+    });
+    listCurrentSceneEvidenceStatements.mockResolvedValueOnce([...impactRows, study]);
+    const result = await buildDigitalUseProblemFormulationCandidate({} as never, input);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.content.conflicts[0]?.evidenceRefs).toEqual(
+      impactRows.map(({ id }) => ({ type: 'ASSERTION', id }))
+    );
+    expect(result.content.keyFactors[0]?.evidenceRefs).toEqual([{ type: 'ASSERTION', id: study.id }]);
+  });
+
+  it('keeps an independent factor when a different dimension cannot be supported', async () => {
+    const sleep = row('00000000-0000-7000-8000-000000000041', 'a1001.impact.sleep', {
+      state: 'KNOWN', impacted: true,
+    });
+    const privateSleep = row('00000000-0000-7000-8000-000000000042', 'a1001.impact.sleep', {
+      state: 'KNOWN', impacted: false,
+    });
+    const study = row('00000000-0000-7000-8000-000000000043', 'a1001.impact.study_or_necessary_affairs', {
+      state: 'KNOWN', impacted: true,
+    });
+    const duration = row('00000000-0000-7000-8000-000000000044', 'a1001.duration.total_auxiliary', {
+      state: 'KNOWN', minutesPerDay: 360,
+    });
+    const privateDuration = row('00000000-0000-7000-8000-000000000045', 'a1001.duration.total_auxiliary', {
+      state: 'KNOWN', minutesPerDay: 120,
+    });
+    const input = {
+      actor: { accountId: '00000000-0000-7000-8000-000000000001', personId: actorPersonId },
+      familyId: '00000000-0000-7000-8000-000000000003',
+      caseId,
+    };
+    listFormulationAccessibleEvidenceRefs.mockImplementation(async (_tx, _case, refs) =>
+      refs.filter(({ id }: { id: string }) => id !== privateSleep.id && id !== privateDuration.id)
+    );
+
+    listCurrentSceneEvidenceStatements.mockResolvedValueOnce([sleep, privateSleep, study, duration, privateDuration]);
+    const result = await buildDigitalUseProblemFormulationCandidate({} as never, input);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.content.keyFactors).toHaveLength(1);
+    expect(result.content.keyFactors[0]?.evidenceRefs).toEqual([{ type: 'ASSERTION', id: study.id }]);
+    expect(result.content.primaryProblem.text).not.toContain('睡眠');
+    expect(result.content.conflicts).toEqual([]);
+    expect(result.content.evidenceRefs).toEqual([
+      { type: 'ASSERTION', id: study.id }, { type: 'DIALOGUE_MESSAGE', id: carrierId },
+    ]);
+
+    listCurrentSceneEvidenceStatements.mockResolvedValueOnce([sleep, privateSleep]);
+    await expect(buildDigitalUseProblemFormulationCandidate({} as never, input)).resolves.toEqual({
+      ok: false,
+      reasonCode: 'PROBLEM_FORMULATION_EVIDENCE_UNRESOLVED',
+    });
+  });
+
+  it('preserves both reported durations when independently reported sleep impact supports continuing', async () => {
+    const shortReport = row('00000000-0000-7000-8000-000000000021', 'a1001.duration.total_auxiliary', {
+      state: 'KNOWN', minutesPerDay: 90,
+    });
+    const longReport = row('00000000-0000-7000-8000-000000000022', 'a1001.duration.total_auxiliary', {
+      state: 'KNOWN', minutesPerDay: 180,
+    });
+    const sleepReport = row('00000000-0000-7000-8000-000000000023', 'a1001.impact.sleep', {
+      state: 'KNOWN', impacted: true,
+    });
+    listCurrentSceneEvidenceStatements.mockResolvedValue([shortReport, longReport, sleepReport]);
+
+    const result = await buildDigitalUseProblemFormulationCandidate({} as never, {
+      actor: {
+        accountId: '00000000-0000-7000-8000-000000000001',
+        personId: actorPersonId,
+      },
+      familyId: '00000000-0000-7000-8000-000000000003',
+      caseId,
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.content.conflicts).toEqual([{
+      topic: expect.stringMatching(/总时长.*90 分钟.*180 分钟/),
+      evidenceRefs: [
+        { type: 'ASSERTION', id: shortReport.id },
+        { type: 'ASSERTION', id: longReport.id },
+      ],
+    }]);
+    expect(result.content.primaryProblem.evidenceRefs).toContainEqual({
+      type: 'ASSERTION', id: sleepReport.id,
+    });
+    expect(result.content.primaryProblem.evidenceRefs).not.toContainEqual({
+      type: 'ASSERTION', id: shortReport.id,
+    });
+  });
+
   it('uses the Slice 8 owner-computed mandatory dependency set without recomputing it', async () => {
     listCurrentSceneEvidenceStatements.mockResolvedValue([
       row('00000000-0000-7000-8000-000000000025', 'a1001.impact.sleep', {
@@ -278,7 +408,7 @@ describe('T1216 Digital Use Problem Formulation handoff', () => {
       expectedCaseVersion: 8,
       content: {
         primaryProblem: {
-          text: 'My child is having a digital-use problem.',
+          text: expect.stringContaining('睡眠'),
         },
       },
     });
