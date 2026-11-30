@@ -1127,23 +1127,23 @@ export function deriveSpikeEvidenceStates(params: {
       rag_candidate_status: 'CANDIDATE_A_SPARSEVEC_PREREQUISITE_UNKNOWN',
     };
   }
-  if (vals.includes('NOT_EVALUATED')) {
+  if (vals.every((flag) => flag === 'VERIFIED')) {
     return {
-      SPARSEVEC_SPIKE_PASS_STAGE_A: false,
-      candidate_a_readiness_state: 'NOT_EVALUATED',
-      execution_completion_state: 'NOT_EVALUATED',
-      sparsevec_spike_status: 'NOT_EVALUATED',
-      readiness_status: 'NOT_EVALUATED',
-      rag_candidate_status: 'CANDIDATE_A_SPARSEVEC_PREREQUISITE_NOT_EVALUATED',
+      SPARSEVEC_SPIKE_PASS_STAGE_A: true,
+      candidate_a_readiness_state: 'PASS',
+      execution_completion_state: 'COMPLETED_WITH_PASS',
+      sparsevec_spike_status: 'PASS_STAGE_A',
+      readiness_status: 'PASS_STAGE_A',
+      rag_candidate_status: 'CANDIDATE_A_SPARSEVEC_PREREQUISITE_MET_STAGE_A',
     };
   }
   return {
-    SPARSEVEC_SPIKE_PASS_STAGE_A: true,
-    candidate_a_readiness_state: 'PASS',
-    execution_completion_state: 'COMPLETED_WITH_PASS',
-    sparsevec_spike_status: 'PASS_STAGE_A',
-    readiness_status: 'PASS_STAGE_A',
-    rag_candidate_status: 'CANDIDATE_A_SPARSEVEC_PREREQUISITE_MET_STAGE_A',
+    SPARSEVEC_SPIKE_PASS_STAGE_A: false,
+    candidate_a_readiness_state: 'NOT_EVALUATED',
+    execution_completion_state: 'NOT_EVALUATED',
+    sparsevec_spike_status: 'NOT_EVALUATED',
+    readiness_status: 'NOT_EVALUATED',
+    rag_candidate_status: 'CANDIDATE_A_SPARSEVEC_PREREQUISITE_NOT_EVALUATED',
   };
 }
 
@@ -1585,7 +1585,7 @@ export function validateSanitizedEvidence(
     const derived = deriveSpikeEvidenceStates({
       flags,
       cleanup_status: ev.cleanup_status,
-      gateAndLineageValid: true,
+      gateAndLineageValid: !isPositiveSparse || errors.length === 0,
     });
     if (ev.SPARSEVEC_SPIKE_PASS_STAGE_A !== derived.SPARSEVEC_SPIKE_PASS_STAGE_A) {
       errors.push('SPARSEVEC_SPIKE_PASS_STAGE_A does not match state machine');
