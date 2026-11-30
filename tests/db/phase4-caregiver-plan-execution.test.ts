@@ -52,7 +52,7 @@ describe('Phase 4 Plan execution storage', () => {
       { relation: 'tasks',
         declaration: 'FOREIGN KEY (plan_version_id, case_id, family_id) REFERENCES plan_versions(id, case_id, family_id) ON DELETE RESTRICT' },
       { relation: 'tasks',
-        declaration: 'FOREIGN KEY (family_id, owner_person_id) REFERENCES family_members(family_id, person_id) ON DELETE RESTRICT' },
+        declaration: 'FOREIGN KEY (family_id, owner_person_id) REFERENCES family_members(family_id, person_id) ON DELETE RESTRICT NOT VALID' },
     ]);
   });
 });

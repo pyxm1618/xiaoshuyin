@@ -21,10 +21,11 @@ CREATE TABLE plan_version_interventions (
   problem_formulation_version integer NOT NULL,
   PRIMARY KEY (plan_version_id, position),
   UNIQUE (plan_version_id, intervention_instance_id),
-  FOREIGN KEY (plan_version_id, case_id, family_id, plan_owner_person_id, goal_id,
+  CONSTRAINT plan_version_interventions_exact_plan_fk
+    FOREIGN KEY (plan_version_id, case_id, family_id, plan_owner_person_id, goal_id,
     goal_version, problem_formulation_id, problem_formulation_version)
     REFERENCES plan_versions (id, case_id, family_id, owner_person_id, goal_id,
-      goal_version, problem_formulation_id, problem_formulation_version) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED,
+      goal_version, problem_formulation_id, problem_formulation_version) ON DELETE RESTRICT DEFERRABLE INITIALLY IMMEDIATE,
   FOREIGN KEY (intervention_instance_id, case_id, family_id, goal_id,
     goal_version, problem_formulation_id, problem_formulation_version)
     REFERENCES intervention_instances (id, case_id, family_id, goal_id,
@@ -39,6 +40,9 @@ SELECT id, 1, intervention_instance_id, case_id, family_id, owner_person_id,
   goal_id, goal_version, problem_formulation_id, problem_formulation_version
 FROM plan_versions;
 
+ALTER TABLE plan_version_interventions ALTER CONSTRAINT plan_version_interventions_exact_plan_fk
+  DEFERRABLE INITIALLY DEFERRED;
+
 -- A null scalar identifies the common v2 hash scheme. The legacy trigger
 -- still runs over exactly the old row shape and produces byte-identical hashes.
 ALTER TABLE plan_versions
@@ -47,9 +51,7 @@ ALTER TABLE plan_versions
   ADD CONSTRAINT plan_versions_supported_format CHECK (
     plan_format IN ('ACTION_PLAN', 'FAMILY_AGREEMENT') AND
     (intervention_instance_id IS NULL OR plan_format = 'ACTION_PLAN')
-  ),
-  ADD CONSTRAINT plan_versions_owner_member_fk FOREIGN KEY (family_id, owner_person_id)
-    REFERENCES family_members (family_id, person_id) ON DELETE RESTRICT;
+  );
 
 ALTER TABLE intervention_instances
   DROP CONSTRAINT intervention_instances_stream_code_check,
@@ -125,7 +127,7 @@ DECLARE
   actor text;
   task_owner text;
   task_participants text[];
-  participants uuid[] := ARRAY[]::uuid[];
+  participants uuid[] := ARRAY[NEW.owner_person_id];
 BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended('PLAN_VERSION:' || NEW.id::text, 0));
   IF current_setting('transaction_isolation') <> 'read committed' THEN
@@ -277,6 +279,8 @@ GRANT SELECT ON plan_version_interventions TO xiaoshuyin_app;
 
 -- Task rows retain the exact plan version/scope and materialized snapshot.
 -- Schedule ownership remains tied to the Plan owner by its existing FK.
+-- Legacy tasks already proved the owner through the old Plan/selection FKs.
+-- Avoid re-scanning scoped membership without a family context during upgrade.
 ALTER TABLE plan_versions ADD CONSTRAINT plan_versions_task_scope_key UNIQUE (id, case_id, family_id);
 ALTER TABLE tasks
   DROP CONSTRAINT tasks_exact_plan_fk,
@@ -284,7 +288,7 @@ ALTER TABLE tasks
   ADD CONSTRAINT tasks_exact_version_fk FOREIGN KEY (plan_version_id, case_id, family_id)
     REFERENCES plan_versions (id, case_id, family_id) ON DELETE RESTRICT,
   ADD CONSTRAINT tasks_owner_member_fk FOREIGN KEY (family_id, owner_person_id)
-    REFERENCES family_members (family_id, person_id) ON DELETE RESTRICT,
+    REFERENCES family_members (family_id, person_id) ON DELETE RESTRICT NOT VALID,
   ADD CONSTRAINT tasks_required_collaborators_array CHECK (jsonb_typeof(required_collaborators) = 'array');
 
 CREATE OR REPLACE FUNCTION app.guard_caregiver_execution_insert() RETURNS trigger
