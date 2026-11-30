@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "changeId": "017-professional-knowledge-bounded-remediation",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "017-professional-knowledge-foundation",
+      "specPath": "specs/017-professional-knowledge-foundation",
+      "implementationPaths": [
+        "apps/server/api/src/services/professional-knowledge.ts",
+        "db/migrations/043_professional_knowledge_audit_and_self_review_boundary.sql"
+      ]
+    }
+  ]
+}
