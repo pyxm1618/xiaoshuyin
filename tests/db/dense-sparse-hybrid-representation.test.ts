@@ -18,9 +18,14 @@ const corpus = [
   ['G', dense(-1, 2), [[0, 3]]],
   ['OUTSIDE', dense(1), [[0, 100]]],
 ] as const;
-const admitted = corpus.slice(0, -1).map(([id]) => ({
-  id, attempt: 'current', version: '1.0', content: 'a'.repeat(64), source: 'b'.repeat(64), config: 'pair-v1',
+const currentRound = {
+  attempt: 'current', queryDigest: 'query-current', admittedSet: 'set-current', config: 'pair-v1',
+};
+type PairedIdentity = typeof currentRound & { id: string; version: string; content: string; source: string };
+const storedPairs = corpus.map<PairedIdentity>(([id]) => ({
+  id, ...currentRound, version: id === 'B' ? '2.0' : '1.0', content: 'a'.repeat(64), source: 'b'.repeat(64),
 }));
+const admitted = storedPairs.slice(0, -1);
 
 describe.runIf(process.env.S26_PAIRED_PG_VERIFY === '1')('T2602 paired PostgreSQL representation', () => {
   let client: Client;
@@ -98,15 +103,18 @@ describe.runIf(process.env.S26_PAIRED_PG_VERIFY === '1')('T2602 paired PostgreSQ
   });
 
   it('ranks the same verified pairs in both top-three windows and rejects incomplete or stale rounds', async () => {
+    const rank = (requested: readonly PairedIdentity[]) => rankPaired(client, currentRound, requested);
     await client.query('BEGIN');
     try {
       await client.query(`CREATE TEMP TABLE s26_pair (
-        id text PRIMARY KEY, attempt text, version text, content text, source text, config text,
-        dense vector(1024), sparse sparsevec(1000000000)
+        id text PRIMARY KEY, attempt text, query_digest text, admitted_set text,
+        version text, content text, source text, config text, dense vector(1024), sparse sparsevec(1000000000)
       ) ON COMMIT DROP`);
-      for (const [id, coordinates, weights] of corpus) {
-        await client.query('INSERT INTO pg_temp.s26_pair VALUES ($1,$2,$3,$4,$5,$6,$7,$8)', [
-          id, 'current', '1.0', 'a'.repeat(64), 'b'.repeat(64), 'pair-v1', encodeDense(coordinates), encodeSparse(weights),
+      for (const [index, [, coordinates, weights]] of corpus.entries()) {
+        const row = storedPairs[index]!;
+        await client.query('INSERT INTO pg_temp.s26_pair VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)', [
+          row.id, row.attempt, row.queryDigest, row.admittedSet, row.version, row.content, row.source, row.config,
+          encodeDense(coordinates), encodeSparse(weights),
         ]);
       }
       const { rows: pairs } = await client.query(
@@ -124,7 +132,7 @@ describe.runIf(process.env.S26_PAIRED_PG_VERIFY === '1')('T2602 paired PostgreSQ
       expect(JSON.parse(query.dense).map(Math.fround)).toEqual(queryDense);
       expect(readSparse(query.sparse)).toEqual(querySparse);
       const reference = independentScores(pairs, query);
-      const actual = await rankPaired(client, admitted);
+      const actual = await rank(admitted);
       expect(actual.dense.map(({ id }) => id)).toEqual(['A', 'B', 'C']);
       expect(actual.sparse.map(({ id }) => id)).toEqual(['D', 'E', 'F']);
       for (const branch of ['dense', 'sparse'] as const) {
@@ -140,21 +148,41 @@ describe.runIf(process.env.S26_PAIRED_PG_VERIFY === '1')('T2602 paired PostgreSQ
         });
       }
       console.info('S26 top-three', JSON.stringify(actual));
-      await expect(rankPaired(client, [])).resolves.toEqual({ dense: [], sparse: [] });
+      await expect(rank([])).resolves.toEqual({ dense: [], sparse: [] });
+
+      // Each complete alternative row matches its request element exactly.
+      // The common verified scope must disqualify the entire mixed set.
+      for (const drift of [
+        { id: 'HISTORICAL', attempt: 'previous' },
+        { id: 'OTHER_QUERY', queryDigest: 'other-query' },
+        { id: 'OTHER_SET', admittedSet: 'other-set' },
+        { id: 'OTHER_REPRESENTATION', config: 'pair-v0' },
+      ]) {
+        const other = { ...admitted[0]!, ...drift };
+        const inserted = await client.query(`
+          INSERT INTO pg_temp.s26_pair
+          SELECT $1, $2, $3, $4, version, content, source, $5, dense, sparse
+          FROM pg_temp.s26_pair WHERE id = 'A'
+          RETURNING id
+        `, [other.id, other.attempt, other.queryDigest, other.admittedSet, other.config]);
+        expect(inserted.rows).toEqual([{ id: other.id }]);
+        await expect(rank([other, ...admitted.slice(1)])).rejects.toThrow('PAIR_INCOMPLETE');
+        await expect(rank([other])).rejects.toThrow('PAIR_INCOMPLETE');
+      }
 
       const mismatches = [
         { id: 'MISSING' }, { attempt: 'previous' }, { version: '0.9' },
         { content: 'wrong' }, { source: 'wrong' }, { config: 'other' },
       ];
       for (const mismatch of mismatches) {
-        await expect(rankPaired(client, [{ ...admitted[0]!, ...mismatch }, ...admitted.slice(1)]))
+        await expect(rank([{ ...admitted[0]!, ...mismatch }, ...admitted.slice(1)]))
           .rejects.toThrow('PAIR_INCOMPLETE');
       }
-      await expect(rankPaired(client, [...admitted, admitted[0]!])).rejects.toThrow('PAIR_DUPLICATE');
+      await expect(rank([...admitted, admitted[0]!])).rejects.toThrow('PAIR_DUPLICATE');
       await client.query("UPDATE pg_temp.s26_pair SET sparse = NULL WHERE id = 'A'");
-      await expect(rankPaired(client, admitted)).rejects.toThrow('PAIR_INCOMPLETE');
+      await expect(rank(admitted)).rejects.toThrow('PAIR_INCOMPLETE');
       await client.query("UPDATE pg_temp.s26_pair SET dense = NULL WHERE id = 'B'");
-      await expect(rankPaired(client, admitted.slice(1))).rejects.toThrow('PAIR_INCOMPLETE');
+      await expect(rank(admitted.slice(1))).rejects.toThrow('PAIR_INCOMPLETE');
     } finally {
       await client.query('ROLLBACK');
     }
@@ -229,17 +257,24 @@ function independentScores(pairs: Readback[], query: Omit<Readback, 'id'>) {
   });
 }
 
-async function rankPaired(client: Client, requested: typeof admitted): Promise<Windows> {
+async function rankPaired(
+  client: Client,
+  verifiedRound: typeof currentRound,
+  requested: readonly PairedIdentity[],
+): Promise<Windows> {
   if (new Set(requested.map(({ id }) => id)).size !== requested.length) throw new Error('PAIR_DUPLICATE');
   const { rows } = await client.query<Windows & { complete: boolean }>(`
     WITH requested AS MATERIALIZED (
       SELECT * FROM jsonb_to_recordset($1::jsonb)
-        AS r(id text, attempt text, version text, content text, source text, config text)
+        AS r(id text, attempt text, "queryDigest" text, "admittedSet" text,
+             version text, content text, source text, config text)
     ), paired AS MATERIALIZED (
       SELECT p.id, p.dense, p.sparse
       FROM requested r
       JOIN pg_temp.s26_pair p USING (id, attempt, version, content, source, config)
-      WHERE p.dense IS NOT NULL AND p.sparse IS NOT NULL
+      WHERE p.query_digest = r."queryDigest" AND p.admitted_set = r."admittedSet"
+        AND p.attempt = $4 AND p.query_digest = $5 AND p.admitted_set = $6 AND p.config = $7
+        AND p.dense IS NOT NULL AND p.sparse IS NOT NULL
     ), coverage AS MATERIALIZED (
       SELECT (SELECT count(*) FROM paired) = (SELECT count(*) FROM requested) AS complete
     ), eligible AS MATERIALIZED (
@@ -253,7 +288,10 @@ async function rankPaired(client: Client, requested: typeof admitted): Promise<W
        FROM (SELECT id, -(sparse <#> $3::sparsevec(1000000000)) AS score FROM eligible
              ORDER BY score DESC, id COLLATE "C" LIMIT 3) s) AS sparse
     FROM coverage
-  `, [JSON.stringify(requested), encodeDense(queryDense), encodeSparse(querySparse)]);
+  `, [
+    JSON.stringify(requested), encodeDense(queryDense), encodeSparse(querySparse),
+    verifiedRound.attempt, verifiedRound.queryDigest, verifiedRound.admittedSet, verifiedRound.config,
+  ]);
   const result = rows[0];
   if (!result?.complete) throw new Error('PAIR_INCOMPLETE');
   return { dense: result.dense, sparse: result.sparse };
