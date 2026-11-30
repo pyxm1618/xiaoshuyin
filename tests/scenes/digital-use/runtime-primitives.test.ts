@@ -41,6 +41,51 @@ describe('T1206 Scene runtime pure primitives', () => {
     });
   });
 
+  it.each([
+    {},
+    { undecided: false },
+    { cadence: 'weekly', note: 'we plan to discuss it' },
+    { reviewDate: true },
+    { reviewDate: '2026-02-30' },
+    { reviewDate: 'next week' },
+    { allianceCommunicationDays: 0 },
+    { allianceCommunicationDays: 1.5 },
+    { unrelatedNumber: 30 },
+  ])('requires an actual date or task duration in %j', (timeline) => {
+    expect(() => buildTimelineArtifactData(timeline)).toThrow('SCENE_RESPONSE_INVALID');
+  });
+
+  it('rejects a historical summary source without an interpretable timeline', () => {
+    expect(() => buildSolutionSummaryArtifactData({
+      timelineArtifactId: 'artifact-1',
+      timelineData: { timeline: { undecided: false } },
+    })).toThrow('SCENE_RESPONSE_INVALID');
+  });
+
+  it('summarizes the recorded time for each parallel path in family-facing text', () => {
+    const result = buildSolutionSummaryArtifactData({
+      timelineArtifactId: 'artifact-1',
+      timelineData: buildTimelineArtifactData({
+        allianceCommunicationDays: 6,
+        contractPreparationDays: 2,
+        reviewDate: '2026-12-01',
+      }),
+    });
+    expect(result.document).toMatchObject({
+      title: '手机使用方案总结',
+      timing: [
+        { label: '与家庭成员沟通', time: '6 天' },
+        { label: '准备制订手机使用合约', time: '2 天' },
+        { label: '回顾日期', time: '2026-12-01' },
+      ],
+      nextSteps: [
+        { nodeCode: 'A3000', title: '建立家庭使用手机联盟' },
+        { nodeCode: 'A4001', title: '制订手机使用合约' },
+      ],
+      reminderNote: expect.stringContaining('尚未安排提醒'),
+    });
+  });
+
   it('builds A2010 summary with truthful downstream-unavailable boundary', () => {
     const data=buildSolutionSummaryArtifactData({
       timelineArtifactId:'artifact-1',
