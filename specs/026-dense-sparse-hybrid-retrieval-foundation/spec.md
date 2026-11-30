@@ -62,11 +62,11 @@
 
 | 依赖 | 当前证据与阻断范围 |
 |---|---|
-| 021 真实 sparse readiness | [#168](https://github.com/pyxm1618/xiaoshuyin/pull/168) OPEN，原开发作者在 head [`0028f7b…`](https://github.com/pyxm1618/xiaoshuyin/commit/0028f7bb48b9b1d2335dc3b97f491b587e05a6ae) 报告真实 Stage A 实验：通过 020 取得 query/document 响应，验证实际 PG18/pgvector 路径与三条中文查询并清理。该 head 尚待独立复核与合入，旧 head 审核不能替代。正式开发前核实当前适用、已独立审计且合入的 021 真实证据，包括映射、维度、非零数量、写读/距离、目标版本索引/查询行为和原型融合。若真实 Spike 失败，A 的正式开发受阻；证据缺失或目标不兼容保持 `BLOCKED`。观察只覆盖对应 Stage、模型/配置和语料。 |
+| 021 真实 sparse readiness | [#168](https://github.com/pyxm1618/xiaoshuyin/pull/168) OPEN，原开发作者在 head [`0028f7b…`](https://github.com/pyxm1618/xiaoshuyin/commit/0028f7bb48b9b1d2335dc3b97f491b587e05a6ae) 报告真实 Stage A 实验：通过 020 取得 query/document 响应，验证实际 PG18/pgvector 路径与三条中文查询并清理。该 head 尚待独立复核与合入，旧 head 审核不能替代。按《总体技术架构》§11.3 与《V1技术设计》§13.6 核实当前适用、已独立审计且合入的 021 真实证据：真实 020 payload 的映射、维度、非零数量、写读/距离、目标版本索引/查询行为、原型融合和真实中文专业样本的检索正确性。三条受控中文查询的观察限于对应 Stage、模型/配置和语料，正式 Gold 语料及标签仍需独立的专业批准。适用的真实 Spike 通过是进入生产候选的前提；真实 Spike 失败阻断 A 的正式开发，缺证据或目标不兼容则阻断依赖该能力的工作。 |
 | 024 准入、版本与兼容接缝 | [#250](https://github.com/pyxm1618/xiaoshuyin/pull/250) 为 T2402 投影 Draft，未提供已合入的共同准入或可复用预排名接口。T2403 还等 017 的 [#252](https://github.com/pyxm1618/xiaoshuyin/pull/252) 准入及实际实现。026 集成前确认可安全组合的已合入、经独立审计最小接缝：同轮授权与 Published/Scenario/Stage/Age/Applicability/Version、精确 chunk/内容身份，以及 A 的双表示与密集路径亲和性。C 的最终 Top Context 不能作为 A 的密集输入。仅 dense-only 配置或仅有规划，均不能证明 dense+sparse 兼容；接缝不存在或不兼容时暂停集成。 |
 | 019/020/023 实际端口与环境 | [019 #110](https://github.com/pyxm1618/xiaoshuyin/pull/110) 是数据库基线，[020 #175](https://github.com/pyxm1618/xiaoshuyin/pull/175) 涉及 DashScope 原生位置映射，[023 #172](https://github.com/pyxm1618/xiaoshuyin/pull/172) 是公共重排。依已合入的真实契约复用，不另建 provider 客户端或修改接口；集成和验收环境各有同轮实证。 |
 | 025 / 018 | [#213](https://github.com/pyxm1618/xiaoshuyin/pull/213) 是 Candidate B 的 Draft 机制，RRF 在该候选的范围，A 不依赖该实现。018 的正式语料与 Gold 标签须有真实专业批准，正式对照仍须同一 Gold Dataset，比对 Recall/nDCG/MRR、术语与排除、hard-filter fidelity、rerank 后质量、延迟、存储及索引/查询成本。之后才按 release 规则批准 pinned 生产路线和模型；合成技术验收不能补足正式放行证据。 |
 
-1. **当前允许**。仅 Specify / Clarify。021 技术就绪和 024 业务准入是独立前置，均不得从本文声明为已满足。
+1. **当前允许**。本次仅 Specify / Clarify。可从 Authority 独立推导的规格与后续规划可先推进。021 的真实 Port 与目标 sparse 能力、024 的业务准入与版本接缝分别核实。
 2. **Plan 待决**。按真实上游确定可复用接缝、是否复用 projection 与如何存储、索引/精确扫描取舍、兼容配置、定量窗口、距离、fusion 算法及平局/合法零命中规则，以及验证数据和运行环境。021 试验维度、距离、公式和环境或 025 RRF 均不预设为 026 方案。冻结之前以给定版本的实际支持和可复算证据为准。
-3. **开发准入**。Plan / Checklist / Tasks、交叉检查、独立 Audit 1、已合入且适用的前置、实际变更路径的归属及开发授权尚须完成。遇到接缝缺失、证据或外发条件无法核实、归属重叠或真实产品/架构冲突，记录受阻范围。权威变更需求由 Owner 先处理。当前无已确认的权威冲突。
+3. **开发准入**。Plan / Checklist / Tasks、交叉检查、独立 Audit 1、适用的已合入前置、实际变更路径的归属及开发授权尚须完成。024 或满足同一权威契约的已审计、已合入最小实物接缝仅门控依赖该接缝的集成。独立技术设计可以按自身前置推进，C/B 的完整交付及正式 Gold 不构成该步门槛。遇到接缝缺失、证据或外发条件无法核实、归属重叠或真实产品/架构冲突，记录受阻范围。权威变更需求由 Owner 先处理。当前无已确认的权威冲突。
