@@ -1,9 +1,9 @@
 import type pg from 'pg';
 import type { z } from 'zod';
 import { sql } from 'drizzle-orm';
-import type {
-  CaregiverDraftVersion, CaregiverInterventionOptions,
-  CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, CaregiverPlanProposalRequest,
+import {
+  type CaregiverDraftVersion, CaregiverDraftVersionResponse, type CaregiverInterventionOptions,
+  type CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, type CaregiverPlanProposalRequest,
 } from '../../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
 import {
   decideOrdinaryProgression,
@@ -325,6 +325,32 @@ async function prepareCaregiverDraftIntent(
   };
 }
 
+async function readDraftCommandReceipt(
+  client: pg.PoolClient,
+  scope: { familyId: string; caseId: string; accountId: string; personId: string },
+  action: Command['action'],
+  id: string,
+  caseVersion: number,
+) {
+  if (action === 'CASE_PROPOSE_PLAN') {
+    const plan = await readExactCaregiverDraft(client, { id, familyId: scope.familyId, ownerPersonId: scope.personId });
+    if (plan === null || plan.case_id !== scope.caseId) caseNotFound();
+    return projectCaregiverDraft(client, scope, caseVersion, plan);
+  }
+  const selection = await readCaregiverDraftSelection(client, scope, id);
+  if (selection === null) caseNotFound();
+  return {
+    caseId: scope.caseId, caseVersion, interventionInstanceId: id, reviewState: 'NEEDS_REVIEW' as const,
+    release: {
+      definitionId: selection.intervention_definition_id,
+      definitionVersion: selection.intervention_definition_version,
+      contentHash: selection.intervention_definition_hash,
+    },
+    goal: { id: selection.goal_id, version: selection.goal_version },
+    rationale: selection.rationale,
+  };
+}
+
 async function executeCaregiverDraft(
   pool: pg.Pool,
   input: CaregiverCommandInput,
@@ -387,8 +413,15 @@ async function executeCaregiverDraft(
         const semantic = definition.semantic;
         const review = semantic.review_window_and_criteria;
         const reviewInDays = (Date.parse(body.reviewAt) - Date.now()) / 86_400_000;
-        if (!Number.isFinite(reviewInDays) || reviewInDays < review.min_days ||
-            (review.max_days !== null && reviewInDays > review.max_days)) draftConflict('PLAN_REVIEW_WINDOW_INVALID');
+        // A fixed integer day names the whole elapsed day instead of one exact
+        // instant that an HTTP caller cannot reliably time.
+        const fixedDay = review.max_days === review.min_days && Number.isInteger(review.min_days);
+        const exceedsReviewWindow = fixedDay
+          ? reviewInDays >= review.min_days + 1
+          : review.max_days !== null && reviewInDays > review.max_days;
+        if (!Number.isFinite(reviewInDays) || reviewInDays < review.min_days || exceedsReviewWindow) {
+          draftConflict('PLAN_REVIEW_WINDOW_INVALID');
+        }
         const execution = body.caregiverExecution;
         if (!execution.triggerOrCadence.trim() || !execution.burden.trim() || !execution.barrierPlan.trim()) {
           draftConflict('PLAN_EXECUTION_CONTEXT_REQUIRED');
@@ -416,11 +449,19 @@ async function executeCaregiverDraft(
         };
         id = await writeCaregiverDraft(client, proposal);
       }
-      return { status: 201, body: { id } };
+      const receipt = await readDraftCommandReceipt(client, scope, command.action, id, caseVersion);
+      return { status: 201, body: receipt };
     });
     if (outcome.action === 'MISMATCH') draftConflict('IDEMPOTENCY_PAYLOAD_MISMATCH');
-    const { id } = outcome.body as { id: string };
-    const selectionId = command.action === 'CASE_SELECT_INTERVENTION' ? id : command.body.interventionInstanceId;
+
+    const receipt = command.action === 'CASE_SELECT_INTERVENTION'
+      ? CaregiverInterventionSelectionResponse.parse(outcome.body)
+      : CaregiverDraftVersionResponse.parse(outcome.body);
+    if (outcome.action === 'EXECUTED') return receipt;
+
+    if (!kase.is_primary || kase.phase !== 'PLANNING' || kase.status !== 'OPEN') draftConflict('CASE_NOT_CURRENT');
+    const id = 'id' in receipt ? receipt.id : receipt.interventionInstanceId;
+    const selectionId = 'id' in receipt ? receipt.intervention.interventionInstanceId : receipt.interventionInstanceId;
     const selection = await readCaregiverDraftSelection(client, scope, selectionId);
     if (selection === null) caseNotFound();
     const release = {
@@ -429,26 +470,20 @@ async function executeCaregiverDraft(
       contentHash: selection.intervention_definition_hash,
     };
     const goal = { id: selection.goal_id, version: selection.goal_version };
-    if (outcome.action === 'REPLAY') {
-      if (!kase.is_primary || kase.phase !== 'PLANNING' || kase.status !== 'OPEN') draftConflict('CASE_NOT_CURRENT');
-      const { intent } = await prepareCaregiverDraftIntent(
-        client, scope, caseVersion, goal, release, selection.intervention_code, false,
-      );
-      if (selection.scene_package_version !== intent.scenePackageVersion ||
-          selection.approval_proof_ref !== intent.eligibilityResult.approvalProofRef ||
-          selection.approval_artifact_identity !== intent.eligibilityResult.approvalArtifactIdentity) {
-        draftConflict('ELIGIBILITY_UNVERIFIED');
-      }
+    const { intent } = await prepareCaregiverDraftIntent(
+      client, scope, caseVersion, goal, release, selection.intervention_code, false,
+    );
+    if (selection.scene_package_version !== intent.scenePackageVersion ||
+        selection.approval_proof_ref !== intent.eligibilityResult.approvalProofRef ||
+        selection.approval_artifact_identity !== intent.eligibilityResult.approvalArtifactIdentity) {
+      draftConflict('ELIGIBILITY_UNVERIFIED');
     }
-    if (command.action === 'CASE_SELECT_INTERVENTION') {
-      return {
-        caseId: input.caseId, caseVersion, interventionInstanceId: id, release, goal,
-        rationale: selection.rationale, reviewState: 'NEEDS_REVIEW' as const,
-      };
-    }
-    const plan = await readExactCaregiverDraft(client, { id, familyId, ownerPersonId: scope.personId });
-    if (plan === null || plan.case_id !== input.caseId) caseNotFound();
-    return projectCaregiverDraft(client, scope, caseVersion, plan);
+
+    const current = await readDraftCommandReceipt(client, scope, command.action, id, receipt.caseVersion);
+    // A receipt may carry an exact predecessor or source that can no longer be
+    // disclosed. Keep the original response private if its projection changed.
+    if (hashPayload(current) !== hashPayload(receipt)) caseNotFound();
+    return receipt;
   }).catch((error: unknown) => {
     if (error instanceof Error && 'code' in error && error.code === '40001') draftConflict('STALE_CASE_VERSION');
     throw error;
