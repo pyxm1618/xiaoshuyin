@@ -13,9 +13,6 @@
  */
 
 import {
-  expectPhase4DraftPolicyInventory,
-  expectPhase4GatewayDefinitionPolicy,
-  phase4DraftTables,
   predecessorTableNames,
 } from '../setup/phase4-migration-inventory.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';

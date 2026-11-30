@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "changeId": "phase4-caregiver-plan-execution-storage",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [{
+    "feature": "phase4-caregiver-action-plan",
+    "specPath": "specs/phase4-caregiver-action-plan",
+    "implementationPaths": ["db/migrations/053_phase4_caregiver_plan_execution.sql"]
+  }]
+}

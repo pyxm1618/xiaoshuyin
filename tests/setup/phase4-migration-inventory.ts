@@ -6,6 +6,9 @@ type CatalogReader = Pick<Client, 'query'>;
 
 export const phase4DraftMigrationFile = '045_phase4_caregiver_action_plan.sql';
 export const phase4DraftTables = ['intervention_instances', 'plan_versions'] as const;
+export const phase4ExecutionMigrationFile = '053_phase4_caregiver_plan_execution.sql';
+export const phase4ExecutionTables = ['case_followup_schedules', 'tasks'] as const;
+export const phase4StorageTables = [...phase4DraftTables, ...phase4ExecutionTables] as const;
 export const migrationInventory = readdirSync(new URL('../../db/migrations/', import.meta.url))
   .filter(filename => filename.endsWith('.sql')).sort();
 
@@ -55,17 +58,22 @@ export async function expectPhase4DraftPolicyInventory(client: CatalogReader): P
   expect(rows).toEqual(applied ? expected : []);
 }
 
-export async function expectPhase4GatewayDefinitionPolicy(client: CatalogReader): Promise<boolean> {
+export async function phase4DraftGatewayApplied(client: CatalogReader): Promise<boolean> {
   const { rows: [migration] } = await client.query<{ applied: boolean }>(
     'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
     ['048_phase4_caregiver_draft_gateway.sql'],
   );
+  return migration!.applied;
+}
+
+export async function expectPhase4GatewayDefinitionPolicy(client: CatalogReader): Promise<boolean> {
+  const applied = await phase4DraftGatewayApplied(client);
   const { rows } = await client.query(
     `SELECT tablename, policyname, permissive, roles::text[] AS roles, cmd, qual, with_check
        FROM pg_policies
       WHERE schemaname = 'public' AND policyname = 'intervention_definitions_caregiver_gateway_read'`,
   );
-  expect(rows).toEqual(migration!.applied ? [{
+  expect(rows).toEqual(applied ? [{
     tablename: 'intervention_definitions',
     policyname: 'intervention_definitions_caregiver_gateway_read',
     permissive: 'PERMISSIVE',
@@ -74,7 +82,33 @@ export async function expectPhase4GatewayDefinitionPolicy(client: CatalogReader)
     qual: "((app_current_purpose() = 'FAMILY_MANAGEMENT'::text) AND app.caregiver_draft_reader(app_family_id(), app_person_id()))",
     with_check: null,
   }] : []);
-  return migration!.applied;
+  return applied;
+}
+
+export async function expectPhase4ExecutionInventory(client: CatalogReader): Promise<void> {
+  const { rows: [migration] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    [phase4ExecutionMigrationFile],
+  );
+  const { rows: tables } = await client.query(
+    `SELECT relname, relrowsecurity, relforcerowsecurity
+       FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r'
+        AND relname = ANY($1::text[]) ORDER BY relname`,
+    [phase4ExecutionTables],
+  );
+  expect(tables).toEqual(migration!.applied
+    ? phase4ExecutionTables.map(relname => ({ relname, relrowsecurity: true, relforcerowsecurity: true }))
+    : []);
+  const { rows: policies } = await client.query(
+    `SELECT tablename, policyname, permissive, roles::text[] AS roles, cmd, qual, with_check
+       FROM pg_policies WHERE schemaname = 'public' AND tablename = ANY($1::text[])
+       ORDER BY tablename`,
+    [phase4ExecutionTables],
+  );
+  expect(policies).toEqual(migration!.applied ? phase4ExecutionTables.map(tablename => ({
+    tablename, policyname: tablename + '_execution_owner', permissive: 'PERMISSIVE',
+    roles: ['xiaoshuyin_migrator'], cmd: 'ALL', qual: 'true', with_check: 'true',
+  })) : []);
 }
 
 // Earlier slices retain their original absence and exact-inventory assertions.
@@ -83,6 +117,7 @@ export async function predecessorTableNames(
   tableNames: readonly string[],
 ): Promise<string[]> {
   await expectPhase4DraftTableInventory(client);
-  const draftTables = new Set<string>(phase4DraftTables);
-  return tableNames.filter(tableName => !draftTables.has(tableName));
+  await expectPhase4ExecutionInventory(client);
+  const storageTables = new Set<string>(phase4StorageTables);
+  return tableNames.filter(tableName => !storageTables.has(tableName));
 }

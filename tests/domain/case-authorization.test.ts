@@ -209,7 +209,7 @@ describe('authorize() — Case actions (T029)', () => {
     expect(authorize(hostile)).toEqual({ decision: 'DENY', reason: 'AUTHORIZATION_ERROR' });
   });
 });
-describe.each(['CASE_SELECT_INTERVENTION', 'CASE_PROPOSE_PLAN'] as const)(
+describe.each(['CASE_SELECT_INTERVENTION', 'CASE_PROPOSE_PLAN', 'CASE_CONFIRM_PLAN'] as const)(
   'caregiver draft command %s',
   (action) => {
     const request = {

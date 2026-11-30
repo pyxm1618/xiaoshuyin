@@ -22,12 +22,6 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import {
-  expectPhase4DraftPolicyInventory,
-  expectPhase4GatewayDefinitionPolicy,
-  migrationInventory,
-  phase4DraftTables,
-} from '../setup/phase4-migration-inventory.js';
 
 const ADMIN_URL = process.env['TEST_ADMIN_DATABASE_URL']!;
 const MIGRATION_URL = process.env['MIGRATION_DATABASE_URL']!;

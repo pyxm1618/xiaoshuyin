@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "changeId": "phase4-caregiver-confirmation-authority",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "phase4-caregiver-action-plan",
+      "specPath": "specs/phase4-caregiver-action-plan",
+      "implementationPaths": [
+        "apps/server/api/src/authz.ts",
+        "packages/authorization/src/authorize.ts"
+      ]
+    }
+  ]
+}
