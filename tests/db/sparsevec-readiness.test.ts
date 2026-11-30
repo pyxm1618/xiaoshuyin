@@ -54,11 +54,12 @@ async function withAppClient<T>(fn: (client: Client) => Promise<T>): Promise<T> 
 
 async function assertNoS21Relations(client: Client): Promise<void> {
   const res = await client.query(`
-    SELECT count(*)::int AS cnt
+    SELECT count(*) FILTER (WHERE relpersistence = 't')::int AS temp_count,
+           count(*) FILTER (WHERE relpersistence <> 't')::int AS non_temp_count
       FROM pg_class
-     WHERE relname LIKE 's21_%'
+     WHERE starts_with(relname, 's21_')
   `);
-  expect(res.rows[0].cnt).toBe(0);
+  expect(res.rows[0]).toEqual({ temp_count: 0, non_temp_count: 0 });
 }
 
 if (modeInfo.mode === 'SKIP') {
