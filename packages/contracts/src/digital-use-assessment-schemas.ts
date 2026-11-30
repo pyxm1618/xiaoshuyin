@@ -287,6 +287,7 @@ export const SceneRuntimeError = z.strictObject({
     'TARGET_SCOPE_INVALID',
     'TARGET_SELECTION_STATE_INVALID',
     'FAMILY_ALLIANCE_ENTRY_BLOCKED',
+    'FEASIBILITY_NOT_APPLICABLE',
     'PROBLEM_FORMULATION_REQUIRED',
     'CONSENT_BLOCKED',
     'DEPENDENCY_UNAVAILABLE',
@@ -322,4 +323,3 @@ export const DigitalUseApiError = z.union([
   SceneRuntimeError,
 ]);
 export type DigitalUseApiErrorType = z.infer<typeof DigitalUseApiError>;
-

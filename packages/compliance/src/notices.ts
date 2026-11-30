@@ -46,13 +46,28 @@ export function getCurrentNoticeHash(): string {
 }
 
 export function getCatalog() {
-  return NOTICE_CATALOG.map((n) => ({
-    version: n.version,
-    hash: getNoticeHash(n.version)!,
-    title: n.title,
-    purpose: n.purpose,
-    effectiveAt: n.effectiveAt,
-  }));
+  return NOTICE_CATALOG.map((n) => {
+    const hash = getNoticeHash(n.version);
+    const acceptanceText = getAcceptanceText(n.version);
+    const acceptanceHash = getAcceptanceTextHash(n.version);
+    const revocationText = getRevocationText(n.version);
+    const revocationHash = getRevocationTextHash(n.version);
+    if (!n.body || !hash || !acceptanceText || !acceptanceHash || !revocationText || !revocationHash) {
+      throw new Error('NOTICE_CONTENT_INCOMPLETE');
+    }
+    return {
+      version: n.version,
+      hash,
+      title: n.title,
+      purpose: n.purpose,
+      effectiveAt: n.effectiveAt,
+      body: n.body,
+      acceptanceText,
+      acceptanceHash,
+      revocationText,
+      revocationHash,
+    };
+  });
 }
 // ── Versioned confirmation statements (evidence) ────────────
 //

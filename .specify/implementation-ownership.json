@@ -60,7 +60,8 @@
         "features": [
           "common-core-goal-confirmgoal-runtime",
           "017-professional-knowledge-foundation",
-          "phase5-c3-staff-assignment-control-plane"
+          "phase5-c3-staff-assignment-control-plane",
+          "phase4-caregiver-action-plan"
         ]
       }
     },
@@ -315,7 +316,9 @@
           "common-core-goal-confirmgoal-runtime",
           "phase5-c3-staff-assignment-control-plane",
           "phase5-d6-real-external-authority-content",
-          "phase5-production-readiness-e"
+          "phase5-production-readiness-e",
+          "fe002-upstream-integration-readiness",
+          "phase4-caregiver-action-plan"
         ]
       }
     },
@@ -328,12 +331,16 @@
       "ownership": {
         "kind": "SHARED",
         "features": [
+          "002-case-core",
+          "003-evidence-core",
           "004-case-participant-core",
           "008-problem-formulation-core",
           "foundation-remaining-remediation",
           "common-core-goal-confirmgoal-runtime",
           "phase5-c3-staff-assignment-control-plane",
-          "012-digital-use-assessment-runtime"
+          "012-digital-use-assessment-runtime",
+          "fe002-upstream-integration-readiness",
+          "phase4-caregiver-action-plan"
         ]
       }
     },
@@ -346,12 +353,16 @@
       "ownership": {
         "kind": "SHARED",
         "features": [
+          "002-case-core",
+          "003-evidence-core",
           "004-case-participant-core",
           "008-problem-formulation-core",
           "foundation-remaining-remediation",
           "common-core-goal-confirmgoal-runtime",
           "phase5-c3-staff-assignment-control-plane",
-          "012-digital-use-assessment-runtime"
+          "012-digital-use-assessment-runtime",
+          "fe002-upstream-integration-readiness",
+          "phase4-caregiver-action-plan"
         ]
       }
     },
@@ -364,12 +375,16 @@
       "ownership": {
         "kind": "SHARED",
         "features": [
+          "002-case-core",
+          "003-evidence-core",
           "004-case-participant-core",
           "008-problem-formulation-core",
           "foundation-remaining-remediation",
           "common-core-goal-confirmgoal-runtime",
           "phase5-c3-staff-assignment-control-plane",
-          "012-digital-use-assessment-runtime"
+          "012-digital-use-assessment-runtime",
+          "fe002-upstream-integration-readiness",
+          "phase4-caregiver-action-plan"
         ]
       }
     },
@@ -426,6 +441,19 @@
       }
     },
     {
+      "id": "common-core-goal-responsibility-migration-044",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/044_goal_responsibility_evidence.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "common-core-goal-confirmgoal-runtime"
+        ]
+      }
+    },
+    {
       "id": "common-core-goal-domain",
       "match": {
         "kind": "PREFIX",
@@ -467,7 +495,8 @@
           "006-identity-binding-runtime",
           "009-safety-hold-control-foundation",
           "common-core-goal-confirmgoal-runtime",
-          "017-professional-knowledge-foundation"
+          "017-professional-knowledge-foundation",
+          "phase4-caregiver-action-plan"
         ]
       }
     },
@@ -506,9 +535,10 @@
         "path": "apps/server/api/src/services/professional-knowledge-consumption.ts"
       },
       "ownership": {
-        "kind": "FEATURE",
+        "kind": "SHARED",
         "features": [
-          "017-professional-knowledge-foundation"
+          "017-professional-knowledge-foundation",
+          "024-dense-only-retrieval-foundation"
         ]
       }
     },
@@ -556,6 +586,58 @@
       "match": {
         "kind": "EXACT",
         "path": "db/migrations/028_professional_knowledge_authority_boundary_remediation.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "017-professional-knowledge-foundation"
+        ]
+      }
+    },
+    {
+      "id": "professional-knowledge-migration-043",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/043_professional_knowledge_audit_and_self_review_boundary.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "017-professional-knowledge-foundation"
+        ]
+      }
+    },
+    {
+      "id": "professional-knowledge-migration-050",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/050_professional_knowledge_audit_integrity.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "017-professional-knowledge-foundation"
+        ]
+      }
+    },
+    {
+      "id": "professional-knowledge-migration-051",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/051_professional_knowledge_trusted_commit.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "017-professional-knowledge-foundation"
+        ]
+      }
+    },
+    {
+      "id": "professional-knowledge-commit-key-provisioning",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/operations/provision-professional-knowledge-commit-key.mjs"
       },
       "ownership": {
         "kind": "FEATURE",
@@ -657,6 +739,20 @@
       }
     },
     {
+      "id": "family-alliance-semantics-service",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/services/family-alliance-semantics.ts"
+      },
+      "ownership": {
+        "kind": "SHARED",
+        "features": [
+          "012-digital-use-assessment-runtime",
+          "013-digital-use-family-alliance-runtime"
+        ]
+      }
+    },
+    {
       "id": "digital-use-case-lifecycle-authority",
       "match": {
         "kind": "EXACT",
@@ -712,6 +808,19 @@
       }
     },
     {
+      "id": "evidence-conflict-group-immutability-migration-041",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/041_evidence_conflict_group_immutability.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "003-evidence-core"
+        ]
+      }
+    },
+    {
       "id": "problem-formulation-command-service",
       "match": {
         "kind": "EXACT",
@@ -740,6 +849,19 @@
       }
     },
     {
+      "id": "family-alliance-target-item-persistence",
+      "match": {
+        "kind": "EXACT",
+        "path": "packages/domain/src/family-alliance-repository.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "013-digital-use-family-alliance-runtime"
+        ]
+      }
+    },
+    {
       "id": "digital-use-scene-runtime-repository",
       "match": {
         "kind": "EXACT",
@@ -759,6 +881,19 @@
       "match": {
         "kind": "EXACT",
         "path": "apps/server/api/src/services/digital-use-assessment.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "012-digital-use-assessment-runtime"
+        ]
+      }
+    },
+    {
+      "id": "digital-use-formulation-handoff-service",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/services/digital-use-problem-formulation.ts"
       },
       "ownership": {
         "kind": "FEATURE",
@@ -895,7 +1030,8 @@
         "kind": "SHARED",
         "features": [
           "001-family-identity-core",
-          "001-consent-01004-narrow-post-merge-remediation"
+          "001-consent-01004-narrow-post-merge-remediation",
+          "fe002-upstream-integration-readiness"
         ]
       }
     },
@@ -954,7 +1090,8 @@
           "004-case-participant-core",
           "009-safety-hold-control-foundation",
           "common-core-goal-confirmgoal-runtime",
-          "017-professional-knowledge-foundation"
+          "017-professional-knowledge-foundation",
+          "phase4-caregiver-action-plan"
         ]
       }
     },
@@ -1035,10 +1172,13 @@
       "ownership": {
         "kind": "SHARED",
         "features": [
+          "002-case-core",
+          "003-evidence-core",
           "001-family-identity-core",
           "004-case-participant-core",
           "008-problem-formulation-core",
-          "009-safety-hold-control-foundation"
+          "009-safety-hold-control-foundation",
+          "fe002-upstream-integration-readiness"
         ]
       }
     },
@@ -1049,9 +1189,10 @@
         "path": "apps/server/api/src/runtime-env.ts"
       },
       "ownership": {
-        "kind": "FEATURE",
+        "kind": "SHARED",
         "features": [
-          "phase5-production-readiness-e"
+          "phase5-production-readiness-e",
+          "fe002-upstream-integration-readiness"
         ]
       }
     },
@@ -1202,7 +1343,8 @@
           "009-safety-hold-control-foundation",
           "010-compliance-feature-policy-foundation",
           "012-digital-use-assessment-runtime",
-          "016-psychological-behavioral-intervention-contract-authority-reconciliation"
+          "016-psychological-behavioral-intervention-contract-authority-reconciliation",
+          "024-dense-only-retrieval-foundation"
         ]
       }
     },
@@ -1211,6 +1353,19 @@
       "match": {
         "kind": "EXACT",
         "path": "db/migrations/037_goal_target_compliance_revalidation.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "common-core-goal-confirmgoal-runtime"
+        ]
+      }
+    },
+    {
+      "id": "common-core-goal-confirmation-review-state-migration-049",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/049_goal_confirmation_review_state.sql"
       },
       "ownership": {
         "kind": "FEATURE",
@@ -1315,10 +1470,130 @@
       }
     },
     {
-      "id": "evidence-conflict-group-immutability-migration-041",
+      "id": "dense-retrieval-024",
+      "match": {
+        "kind": "PREFIX",
+        "path": "apps/server/api/src/ai/dense-retrieval/"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "024-dense-only-retrieval-foundation"
+        ]
+      }
+    },
+    {
+      "id": "dense-retrieval-schema-024",
       "match": {
         "kind": "EXACT",
-        "path": "db/migrations/041_evidence_conflict_group_immutability.sql"
+        "path": "packages/domain/src/dense-retrieval-schema.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "024-dense-only-retrieval-foundation"
+        ]
+      }
+    },
+    {
+      "id": "knowledge-embeddings-migration-042",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/042_knowledge_embeddings.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "024-dense-only-retrieval-foundation"
+        ]
+      }
+    },
+    {
+      "id": "lexical-hybrid-rrf-025",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/lexical-hybrid-retrieval/rrf.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "025-lexical-hybrid-retrieval-foundation"
+        ]
+      }
+    },
+    {
+      "id": "lexical-hybrid-lexical-rank-025",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/lexical-hybrid-retrieval/lexical-rank.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "025-lexical-hybrid-retrieval-foundation"
+        ]
+      }
+    },
+    {
+      "id": "fe002-apps-server-api-src-auth-wechat-provider-ts",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/auth/wechat-provider.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "fe002-upstream-integration-readiness"
+        ]
+      }
+    },
+    {
+      "id": "fe002-apps-server-api-src-plugins-auth-ts",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/plugins/auth.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "fe002-upstream-integration-readiness"
+        ]
+      }
+    },
+    {
+      "id": "fe002-apps-server-api-src-routes-service-entry-ts",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/routes/service-entry.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "fe002-upstream-integration-readiness"
+        ]
+      }
+    },
+    {
+      "id": "fe002-packages-compliance-src-notices-ts",
+      "match": {
+        "kind": "EXACT",
+        "path": "packages/compliance/src/notices.ts"
+      },
+      "ownership": {
+        "kind": "SHARED",
+        "features": [
+          "001-consent-01004-narrow-post-merge-remediation",
+          "010-compliance-feature-policy-foundation",
+          "foundation-remaining-remediation",
+          "fe002-upstream-integration-readiness"
+        ]
+      }
+    },
+    {
+      "id": "case-message-route",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/routes/messages.ts"
       },
       "ownership": {
         "kind": "FEATURE",
@@ -1328,16 +1603,160 @@
       }
     },
     {
-      "id": "family-alliance-semantics-service",
+      "id": "shared-dialogue-message-writer",
       "match": {
         "kind": "EXACT",
-        "path": "apps/server/api/src/services/family-alliance-semantics.ts"
+        "path": "packages/domain/src/internal/message-writer.ts"
       },
       "ownership": {
         "kind": "SHARED",
         "features": [
-          "012-digital-use-assessment-runtime",
-          "013-digital-use-family-alliance-runtime"
+          "003-evidence-core",
+          "004-case-participant-core"
+        ]
+      }
+    },
+    {
+      "id": "initial-problem-statement-provenance-migration-055",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/055_initial_problem_statement_provenance.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "003-evidence-core"
+        ]
+      }
+    },
+    {
+      "id": "intervention-eligibility-preview-and-decision",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/services/intervention-eligibility.ts"
+      },
+      "ownership": {
+        "kind": "SHARED",
+        "features": [
+          "016-psychological-behavioral-intervention-contract-authority-reconciliation",
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-intervention-route",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/routes/caregiver-action-plan.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-intervention-service",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/services/caregiver-action-plan.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-intervention-contract",
+      "match": {
+        "kind": "EXACT",
+        "path": "packages/contracts/src/caregiver-action-plan-schemas.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-action-plan-domain",
+      "match": {
+        "kind": "EXACT",
+        "path": "packages/domain/src/caregiver-action-plan.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-action-plan-migration-045",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/045_phase4_caregiver_action_plan.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-draft-writer-migration-047",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/047_phase4_caregiver_draft_writer_authority.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-draft-gateway-migration-048",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/048_phase4_caregiver_draft_gateway.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-plan-boundary-migration-056",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/056_phase4_caregiver_plan_boundary.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-plan-execution-migration-053",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/053_phase4_caregiver_plan_execution.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
         ]
       }
     }

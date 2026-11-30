@@ -127,20 +127,25 @@ export function validateProviderEmbeddings(input: {
 }): { readonly items: readonly EmbeddingItemResult[] } | InternalProblem {
   if (input.embeddings.length !== input.request.items.length) return terminal('DENSE_CARDINALITY_MISMATCH');
   const seen = new Set<number>();
-  const items: EmbeddingItemResult[] = [];
 
   for (const rawItem of input.embeddings) {
-    if (typeof rawItem.position !== 'number' || !Number.isInteger(rawItem.position)) return terminal('RESPONSE_MALFORMED');
+    if (typeof rawItem.position !== 'number' || !Number.isInteger(rawItem.position)) return terminal('MALFORMED_PROVIDER_RESPONSE');
     if (rawItem.position < 0 || rawItem.position >= input.request.items.length || seen.has(rawItem.position)) {
-      return terminal('RESPONSE_MALFORMED');
+      return terminal('MALFORMED_PROVIDER_RESPONSE');
     }
     seen.add(rawItem.position);
+  }
+  if (seen.size !== input.request.items.length) return terminal('MALFORMED_PROVIDER_RESPONSE');
+
+  const items: EmbeddingItemResult[] = [];
+  for (const rawItem of input.embeddings) {
+    const position = rawItem.position as number; // Validated for the entire batch above.
     const dense = denseVector(rawItem.denseVector, input.request.denseDimension);
     if ('errorClass' in dense) return dense;
 
     if (input.request.outputType === 'dense') {
       items.push(Object.freeze({
-        index: rawItem.position,
+        index: position,
         dense,
         sparse: null,
         sparseElementCount: 'NOT_APPLICABLE' as const,
@@ -153,7 +158,7 @@ export function validateProviderEmbeddings(input: {
     const sparse = sparseVector(rawItem.sparseVector, input.config);
     if ('errorClass' in sparse) return sparse;
     items.push(Object.freeze({
-      index: rawItem.position,
+      index: position,
       dense,
       sparse: sparse.entries,
       sparseElementCount: sparse.entries.length,
@@ -161,7 +166,6 @@ export function validateProviderEmbeddings(input: {
     }));
   }
 
-  if (seen.size !== input.request.items.length) return terminal('RESPONSE_MALFORMED');
   items.sort((a, b) => a.index - b.index);
   return Object.freeze({ items: Object.freeze(items) });
 }
