@@ -431,6 +431,7 @@ async function executeCaregiverDraft(
         );
         if (selection.scene_package_version !== intent.scenePackageVersion) draftConflict('SCENE_PACKAGE_UNAVAILABLE');
         const latest = await latestCaregiverDraftVersion(client, scope);
+        if (latest && !latest.legacy_projection) draftConflict('PLAN_VERSION_CONFLICT');
         if ((latest?.id ?? null) !== (body.predecessorPlanVersionId ?? null)) draftConflict('PLAN_VERSION_CONFLICT');
         const semantic = definition.semantic;
         const review = semantic.review_window_and_criteria;

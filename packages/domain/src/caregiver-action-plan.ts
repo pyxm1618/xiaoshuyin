@@ -323,7 +323,8 @@ export async function readCaregiverDraftSelection(tx: PoolClient, scope: {
             eligibility_result->>'approvalProofRef' AS approval_proof_ref,
             eligibility_result->>'approvalArtifactIdentity' AS approval_artifact_identity
        FROM intervention_instances
-      WHERE id=$1 AND case_id=$2 AND family_id=$3 AND owner_person_id=$4`,
+      WHERE id=$1 AND case_id=$2 AND family_id=$3 AND owner_person_id=$4
+        AND scene_id='DIGITAL_USE' AND stream_code='FAMILY_ALLIANCE'`,
     [selectionId, scope.caseId, scope.familyId, scope.personId],
   );
   return rows[0] ?? null;
@@ -334,8 +335,8 @@ export async function latestCaregiverDraftVersion(tx: PoolClient, scope: {
   familyId: string;
   personId: string;
 }) {
-  const { rows } = await tx.query<{ id: string; version: number }>(
-    `SELECT id,version FROM plan_versions
+  const { rows } = await tx.query<{ id: string; version: number; legacy_projection: boolean }>(
+    `SELECT id,version,intervention_instance_id IS NOT NULL AS legacy_projection FROM plan_versions
       WHERE case_id=$1 AND family_id=$2 AND owner_person_id=$3
       ORDER BY version DESC LIMIT 1`,
     [scope.caseId, scope.familyId, scope.personId],

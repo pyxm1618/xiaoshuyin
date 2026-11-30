@@ -39,16 +39,20 @@ describe('Phase 4 Plan execution storage', () => {
     )).rejects.toMatchObject({ code: '23514', message: 'CAREGIVER_EXECUTION_PLAN_NOT_CURRENT' });
   });
 
-  it('pins both records to the exact PlanVersion, Case, Family and caregiver', async () => {
+  it('pins Tasks to exact plan scope and membership, and Schedules to the Plan owner', async () => {
     const { rows } = await admin.query(
       `SELECT conrelid::regclass::text AS relation, pg_get_constraintdef(oid) AS declaration
          FROM pg_constraint
-        WHERE conname IN ('tasks_exact_plan_fk', 'case_followup_schedules_exact_plan_fk')
-        ORDER BY relation`,
+        WHERE conname IN ('tasks_exact_version_fk', 'tasks_owner_member_fk', 'case_followup_schedules_exact_plan_fk')
+        ORDER BY relation, conname`,
     );
-    expect(rows).toEqual(['case_followup_schedules', 'tasks'].map(relation => ({
-      relation,
-      declaration: 'FOREIGN KEY (plan_version_id, case_id, family_id, owner_person_id) REFERENCES plan_versions(id, case_id, family_id, owner_person_id) ON DELETE RESTRICT',
-    })));
+    expect(rows).toEqual([
+      { relation: 'case_followup_schedules',
+        declaration: 'FOREIGN KEY (plan_version_id, case_id, family_id, owner_person_id) REFERENCES plan_versions(id, case_id, family_id, owner_person_id) ON DELETE RESTRICT' },
+      { relation: 'tasks',
+        declaration: 'FOREIGN KEY (plan_version_id, case_id, family_id) REFERENCES plan_versions(id, case_id, family_id) ON DELETE RESTRICT' },
+      { relation: 'tasks',
+        declaration: 'FOREIGN KEY (family_id, owner_person_id) REFERENCES family_members(family_id, person_id) ON DELETE RESTRICT' },
+    ]);
   });
 });

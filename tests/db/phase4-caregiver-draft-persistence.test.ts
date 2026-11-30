@@ -1,3 +1,4 @@
+import { readExactCaregiverDraft } from '../../packages/domain/src/caregiver-action-plan.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
 import { createInterventionDefinitionCandidate } from '../../apps/server/api/src/services/intervention-definitions.js';
@@ -208,7 +209,7 @@ function repeatSelection(tx: pg.PoolClient, basis: Basis, changedHash: string | 
        problem_formulation_version,scene_id,stream_code,scene_package_version,
        intervention_code,intervention_definition_id,intervention_definition_version,
        COALESCE($2, intervention_definition_hash),rationale,eligibility_result,dependency_refs
-       FROM intervention_instances WHERE id=$1`,
+       FROM intervention_instances WHERE id=$1 RETURNING id`,
     [basis.instanceId, changedHash],
   );
 }
@@ -345,6 +346,80 @@ describe('Phase 4 immutable draft persistence in PostgreSQL', () => {
       'SELECT 1 FROM plan_version_interventions WHERE plan_version_id=$1', [version.id],
     ));
     expect(hidden.rows).toEqual([]);
+  });
+
+  it.each(['ACTION_PLAN', 'FAMILY_AGREEMENT'])('stores an ordered common %s without a caregiver projection', async (format) => {
+    const basis = await createBasis();
+    const participant = await identity();
+    await admin.query('INSERT INTO family_members (family_id,person_id) VALUES ($1,$2)',
+      [basis.familyId, participant.personId]);
+    await admin.query(
+      `INSERT INTO person_compliance_profiles (person_id,age_band,minor_mode,verified_source)
+       VALUES ($1,'ADULT',false,'SELF_STATEMENT')`, [participant.personId]);
+    await admin.query(
+      `INSERT INTO case_participants (family_id,case_id,person_id,state,invite_token_hash,
+         invite_expires_at,created_by_person_id,accepted_at)
+       VALUES ($1,$2,$3,'ACTIVE',encode(sha256(uuidv7()::text::bytea),'hex'),now()+interval '1 day',$4,now())`,
+      [basis.familyId, basis.caseId, participant.personId, basis.personId],
+    );
+    const planId = crypto.randomUUID();
+    const secondInstance = await appScope(basis, basis.familyId, async tx =>
+      (await repeatSelection(tx, basis)).rows[0].id, 'FAMILY_MANAGEMENT', migrator);
+    const writeSnapshot = (collaborators: string[], instances: string[], preview = false) =>
+      appScope(basis, basis.familyId, async tx => {
+        if (preview) await tx.query('SAVEPOINT candidate_hash');
+        await tx.query(
+          `INSERT INTO plan_version_interventions
+             (plan_version_id,position,intervention_instance_id,case_id,family_id,
+              plan_owner_person_id,goal_id,goal_version,problem_formulation_id,problem_formulation_version)
+           SELECT $1,ordinality::int,instance,$3,$4,$5,$6,1,$7,1
+             FROM unnest($2::uuid[]) WITH ORDINALITY AS release(instance, ordinality)`,
+          [planId, instances, basis.caseId, basis.familyId, basis.personId, basis.goalId, basis.formulationId],
+        );
+        const snapshot = await tx.query(
+          `INSERT INTO plan_versions (id,case_id,family_id,owner_person_id,goal_id,goal_version,
+             problem_formulation_id,problem_formulation_version,version,plan_format,rationale,tasks,
+             review_at,review_conditions,adjust_conditions,pause_conditions,safety_conditions,dependency_refs)
+           VALUES ($1,$2,$3,$4,$5,1,$6,1,1,$7,'Common plan',$8,
+             '2026-12-03T08:00:00Z','["Review"]','["Adjust"]','["Pause"]','["Stop"]',$9)
+           RETURNING id,plan_format,intervention_instance_id,content_hash`,
+          [planId, basis.caseId, basis.familyId, basis.personId, basis.goalId, basis.formulationId,
+            format, JSON.stringify([{ ...task(participant.personId), requiredCollaboratorPersonIds: collaborators }]),
+            basis.dependencies],
+        );
+        if (preview) await tx.query('ROLLBACK TO SAVEPOINT candidate_hash');
+        return snapshot;
+      }, 'FAMILY_MANAGEMENT', migrator);
+    const instances = [basis.instanceId, secondInstance];
+    const outsider = await createBasis();
+    await expect(writeSnapshot([basis.personId], [])).rejects.toMatchObject({
+      code: '23514', message: 'PLAN_SNAPSHOT_INTERVENTIONS_NOT_EXACT',
+    });
+    await expect(writeSnapshot([basis.personId], [basis.instanceId, basis.instanceId]))
+      .rejects.toMatchObject({ code: '23505' });
+    await expect(writeSnapshot([basis.personId], [basis.instanceId, outsider.instanceId]))
+      .rejects.toMatchObject({ code: '23503' });
+    await expect(writeSnapshot([outsider.personId], instances)).rejects.toMatchObject({
+      code: '23514', message: 'PLAN_TASK_PARTICIPANT_NOT_AUTHORIZED',
+    });
+    await expect(writeSnapshot([basis.personId, basis.personId], instances)).rejects.toMatchObject({
+      code: '23514', message: 'PLAN_SNAPSHOT_TASKS_INVALID',
+    });
+    const reverse = await writeSnapshot([basis.personId], [...instances].reverse(), true);
+    const withoutCollaborator = await writeSnapshot([], instances, true);
+    const result = await writeSnapshot([basis.personId], instances);
+    expect(result.rows[0].content_hash).not.toEqual(reverse.rows[0].content_hash);
+    expect(result.rows[0].content_hash).not.toEqual(withoutCollaborator.rows[0].content_hash);
+    expect(result.rows).toEqual([{ id: planId, plan_format: format,
+      intervention_instance_id: null, content_hash: expect.stringMatching(/^[0-9a-f]{64}$/) }]);
+    const links = await migrator.query(
+      'SELECT position,intervention_instance_id FROM plan_version_interventions WHERE plan_version_id=$1 ORDER BY position',
+      [planId]);
+    expect(links.rows.map(row => row.position)).toEqual([1, 2]);
+    expect(links.rows[0].intervention_instance_id).toBe(basis.instanceId);
+    await expect(appScope(basis, basis.familyId, tx => readExactCaregiverDraft(tx, {
+      id: planId, familyId: basis.familyId, ownerPersonId: basis.personId,
+    }))).resolves.toBeNull();
   });
 
   it('binds the exact Case, Goal, selection, and caregiver and denies activation through raw writes', async () => {
