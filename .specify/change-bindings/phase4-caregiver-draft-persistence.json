@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "changeId": "phase4-caregiver-draft-persistence",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "phase4-caregiver-action-plan",
+      "specPath": "specs/phase4-caregiver-action-plan",
+      "implementationPaths": ["db/migrations/045_phase4_caregiver_action_plan.sql"]
+    }
+  ]
+}

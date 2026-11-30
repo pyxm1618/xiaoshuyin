@@ -8,6 +8,7 @@ import {
   commandHeaders,
   createFamily,
   createMember,
+  login,
   loginWithLabel,
   revokeConsent,
   type LoginResult,
@@ -19,6 +20,39 @@ import {
   type ApprovedPolicyIdentity,
 } from '@xiaoshuyin/domain';
 import { enterSafetyHold } from '../../apps/server/api/src/safety/enter-safety-hold.js';
+
+import {
+  createInterventionDefinitionCandidate,
+  retireInterventionDefinition,
+} from '../../apps/server/api/src/services/intervention-definitions.js';
+import {
+  TEST_ONLY_QUALIFICATION_PROVIDER,
+  interventionSemantic,
+  professionalProof,
+  professionalProvider,
+} from '../support/intervention.js';
+
+type EligibilityPreview = typeof import('../../apps/server/api/src/services/intervention-eligibility.js').previewCurrentInterventionEligibilityInTransaction;
+
+const catalogFixture = vi.hoisted(() => ({
+  releases: [] as { scenePackageVersion: string; definitionId: string; definitionVersion: number; contentHash: string }[],
+  evaluate: undefined as EligibilityPreview | undefined,
+  evaluateCommand: undefined as EligibilityPreview | undefined,
+}));
+
+vi.mock('@xiaoshuyin/scenes/digital-use', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@xiaoshuyin/scenes/digital-use')>(),
+  PRODUCTION_DIGITAL_USE_INTERVENTION_INCLUSIONS: catalogFixture.releases,
+}));
+
+vi.mock('../../apps/server/api/src/services/intervention-eligibility.js', async (importOriginal) => {
+  const owner = await importOriginal<typeof import('../../apps/server/api/src/services/intervention-eligibility.js')>();
+  const preview: EligibilityPreview = (...args) =>
+    (catalogFixture.evaluate ?? owner.previewCurrentInterventionEligibilityInTransaction)(...args);
+  const evaluate: EligibilityPreview = (...args) =>
+    (catalogFixture.evaluateCommand ?? owner.evaluateCurrentInterventionEligibilityInTransaction)(...args);
+  return { ...owner, previewCurrentInterventionEligibilityInTransaction: preview, evaluateCurrentInterventionEligibilityInTransaction: evaluate };
+});
 
 interface Fixture {
   manager: LoginResult;
@@ -122,8 +156,8 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     fetchSpy.mockRestore();
   });
 
-  async function fixture(label: string): Promise<Fixture> {
-    const manager = await loginWithLabel(app, `du-canonical-${label}`);
+  async function fixture(label: string, signInCode?: string): Promise<Fixture> {
+    const manager = signInCode ? await login(app, signInCode) : await loginWithLabel(app, `du-canonical-${label}`);
     const family = await createFamily(app, manager.token, `du-canonical-${label}`);
     expect(family.statusCode, family.body).toBe(201);
     const familyId = family.json().id as string;
@@ -878,6 +912,29 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       confirmedBy: f.manager.personId,
     });
 
+    const options = await app.inject({
+      method: 'GET',
+      url: '/api/v1/cases/' + f.caseId + '/interventions',
+      headers: auth(f.manager.token),
+    });
+    expect(options.statusCode, options.body).toBe(200);
+    expect(options.json()).toEqual({
+      caseId: f.caseId,
+      caseVersion: confirmed.json().caseVersion,
+      goal: { id: saveBody.goalId, version: saveBody.goalVersion },
+      availability: 'UNAVAILABLE',
+      reasonCode: 'NO_RELEASED_INTERVENTION',
+      options: [],
+    });
+
+    const outsider = await fixture('goal-intervention-outsider');
+    const foreignOptions = await app.inject({
+      method: 'GET',
+      url: '/api/v1/cases/' + f.caseId + '/interventions',
+      headers: auth(outsider.manager.token),
+    });
+    expect(foreignOptions.statusCode, foreignOptions.body).toBe(404);
+
     const replay = await confirmGoalFor(
       f,
       saveBody.caseVersion,
@@ -943,6 +1000,467 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       payload: {},
     });
     expect(secondEndpoint.statusCode).toBe(404);
+    const trustedPolicyIdentity: ApprovedPolicyIdentity = {
+      policyRef: 'policy.goal-intervention-test',
+      policyVersion: '1',
+      ruleRef: 'rule.goal-intervention-test',
+      ruleVersion: '1',
+    };
+    const held = await enterSafetyHold(appPool, {
+      accountId: f.manager.accountId,
+      personId: f.manager.personId,
+      caseId: f.caseId,
+      idempotencyKey: 'goal-intervention-safety-' + crypto.randomUUID(),
+      expectedCaseVersion: confirmed.json().caseVersion,
+      decision: runSafetyPrecheck({
+        case: { caseId: f.caseId, status: 'OPEN', version: confirmed.json().caseVersion },
+        trustedPolicyIdentity,
+        approvedEvaluation: {
+          outcome: 'HOLD_REQUIRED',
+          ...trustedPolicyIdentity,
+          riskCategoryRef: 'GOAL_INTERVENTION_TEST',
+          evidenceRefs: [{ kind: 'EVIDENCE', ref: 'goal-intervention-test' }],
+        },
+      }),
+      trustedPolicyIdentity,
+    });
+    expect(held.status).toBe(200);
+    const heldOptions = await app.inject({
+      method: 'GET',
+      url: '/api/v1/cases/' + f.caseId + '/interventions',
+      headers: auth(f.manager.token),
+    });
+    expect(heldOptions.statusCode, heldOptions.body).toBe(200);
+    expect(heldOptions.json()).toEqual({
+      caseId: f.caseId,
+      caseVersion: (held.body as { version: number }).version,
+      goal: null,
+      availability: 'UNAVAILABLE',
+      reasonCode: 'SAFETY_HOLD_BLOCKED',
+      options: [],
+    });
+
+  });
+
+  async function prepareCatalogCase(label: string, caregiverMessage?: string, signInCode?: string) {
+    const f = await fixture(label, signInCode);
+    let caregiverMessageId: string | undefined;
+    if (caregiverMessage !== undefined) {
+      const message = await app.inject({
+        method: 'POST', url: `/api/v1/cases/${f.caseId}/messages`,
+        headers: commandHeaders(f.manager.token, crypto.randomUUID()),
+        payload: { content: caregiverMessage },
+      });
+      expect(message.statusCode, message.body).toBe(201);
+      caregiverMessageId = message.json().id as string;
+    }
+    const scene = await finishA2010ForGoal(f);
+    const formulation = await currentGoalFormulation(f);
+    const saved = await saveGoalFor(f, scene.caseVersion, formulation, 'goal-catalog-save-' + crypto.randomUUID(),
+      caregiverMessageId ? { baselineRefs: [{ type: 'DIALOGUE_MESSAGE', id: caregiverMessageId }] } : {});
+    expect(saved.statusCode, saved.body).toBe(201);
+    const { caseVersion, goalId, goalVersion } = saved.json();
+    const confirmed = await confirmGoalFor(f, caseVersion, goalId, goalVersion, 'goal-catalog-confirm-' + crypto.randomUUID());
+    expect(confirmed.statusCode, confirmed.body).toBe(200);
+    return { ...f, caregiverMessageId };
+  }
+
+  async function createCatalogReviewer() {
+    const reviewer = await loginWithLabel(app, 'goal-catalog-reviewer-' + crypto.randomUUID());
+    await admin.query(
+      "INSERT INTO staff_assignments (account_id,person_id,capability,scope_type,granted_by_account_id) VALUES ($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1)",
+      [reviewer.accountId, reviewer.personId],
+    );
+    return { accountId: reviewer.accountId, personId: reviewer.personId };
+  }
+
+  async function createCatalogDefinition(actor: { accountId: string; personId: string }, fixedReviewDay = false) {
+    const definition = await createInterventionDefinitionCandidate(appPool, {
+      actor,
+      sceneId: 'DIGITAL_USE',
+      interventionCode: 'TEST_CATALOG_' + crypto.randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase(),
+      semantic: interventionSemantic({
+        ...(fixedReviewDay ? { review_window_and_criteria: { min_days: 7, max_days: 7, criteria: ['Review actual effort'] } } : {}),
+        formulation_dependencies: [],
+        supporting_evidence_requirements: [],
+        applicable_conditions: [],
+        exclusion_or_contraindication_conditions: [],
+        age_and_development_scope: { min_age_years: null, max_age_years: null, development_stages: [] },
+        participation_and_consent_requirements: { required_participation_refs: [], required_consent_purposes: [] },
+      }),
+      approvalScope: 'DIGITAL_USE',
+      idempotencyKey: 'goal-catalog-create-' + crypto.randomUUID(),
+    }, TEST_ONLY_QUALIFICATION_PROVIDER);
+    const exactDefinition = {
+      definitionId: definition.id,
+      definitionVersion: definition.version,
+      contentHash: definition.contentHash,
+    };
+    return { definition, exactDefinition };
+  }
+
+  it.each(['read committed', 'repeatable read'])('keeps the catalog current with %s session default', async (sessionIsolation) => {
+    const f = await prepareCatalogCase('goal-catalog-retirement');
+    const actor = await createCatalogReviewer();
+    const { definition, exactDefinition } = await createCatalogDefinition(actor);
+    const authority = professionalProvider(professionalProof(exactDefinition));
+    const { previewCurrentInterventionEligibilityInTransaction: preview } = await vi.importActual<
+      typeof import('../../apps/server/api/src/services/intervention-eligibility.js')
+    >('../../apps/server/api/src/services/intervention-eligibility.js');
+    const catalogDbUrl = new URL(process.env['DATABASE_URL']!);
+    catalogDbUrl.searchParams.set('options', '-c default_transaction_isolation=' + sessionIsolation.replace(' ', '\\ '));
+    const catalogApp = await buildApp({ env: { ...process.env, DATABASE_URL: catalogDbUrl.toString() } });
+
+    let retireBeforeFinalRead = false;
+    let complianceReads = 0;
+    catalogFixture.releases.push({ ...exactDefinition, scenePackageVersion: 'v1' });
+    catalogFixture.evaluate = (tx, input, adapters) =>
+      preview(tx, input, {
+        ...adapters,
+        async evaluateCompliance() {
+          complianceReads++;
+          const { rows } = await tx.query('SHOW default_transaction_isolation');
+          expect(rows[0]?.default_transaction_isolation).toBe(sessionIsolation);
+          // Runs after the owner loaded the initial definition and before it locks
+          // the lifecycle chain for its final exact-definition read.
+          if (retireBeforeFinalRead) {
+            const retired = await retireInterventionDefinition(appPool, {
+              actor,
+              definition: { id: definition.id, version: definition.version, contentHash: definition.contentHash, expectedRevision: definition.revision },
+              approvalScope: 'DIGITAL_USE',
+              idempotencyKey: 'goal-catalog-retire-' + crypto.randomUUID(),
+            }, TEST_ONLY_QUALIFICATION_PROVIDER);
+            expect(retired.state).toBe('RETIRED');
+          }
+          return 'PASS';
+        },
+      }, authority, {
+        async resolve(inclusion) {
+          return { status: 'INCLUDED', inclusion };
+        },
+      });
+    try {
+      const beforeRetire = await catalogApp.inject({
+        method: 'GET',
+        url: '/api/v1/cases/' + f.caseId + '/interventions',
+        headers: auth(f.manager.token),
+      });
+      expect(beforeRetire.statusCode, beforeRetire.body).toBe(200);
+      if (sessionIsolation !== 'read committed') {
+        expect(beforeRetire.json()).toMatchObject({
+          availability: 'UNAVAILABLE',
+          reasonCode: 'ELIGIBILITY_UNVERIFIED',
+          options: [],
+        });
+        expect(complianceReads).toBe(0);
+        return;
+      }
+      expect(beforeRetire.json()).toMatchObject({ availability: 'AVAILABLE', options: [exactDefinition] });
+
+      retireBeforeFinalRead = true;
+      const concurrent = await catalogApp.inject({
+        method: 'GET',
+        url: '/api/v1/cases/' + f.caseId + '/interventions',
+        headers: auth(f.manager.token),
+      });
+      expect(concurrent.statusCode, concurrent.body).toBe(200);
+      expect(concurrent.json()).toMatchObject({ availability: 'NONE_ELIGIBLE', options: [] });
+    } finally {
+      catalogFixture.evaluate = undefined;
+      catalogFixture.releases.length = 0;
+      await catalogApp.close();
+    }
+  });
+
+  it('withholds a multi-candidate catalog when its release source can certify only one item at a time', async () => {
+    const f = await prepareCatalogCase('goal-catalog-batch-freshness');
+    const actor = await createCatalogReviewer();
+    const first = await createCatalogDefinition(actor);
+    const second = await createCatalogDefinition(actor);
+    const releases = [first.exactDefinition, second.exactDefinition];
+    const { previewCurrentInterventionEligibilityInTransaction: preview } = await vi.importActual<
+      typeof import('../../apps/server/api/src/services/intervention-eligibility.js')
+    >('../../apps/server/api/src/services/intervention-eligibility.js');
+    let evaluated = 0;
+    catalogFixture.releases.push(...releases.map(release => ({ ...release, scenePackageVersion: 'v1' })));
+    catalogFixture.evaluate = (tx, input, adapters) => {
+      // Only this item has a valid approval in this synthetic owner revision.
+      // On the next preview the owner replaces it, so there is no revision
+      // that certifies the aggregate of both successful per-item decisions.
+      const approvedRelease = releases[evaluated++]!;
+      return preview(tx, input, {
+        ...adapters,
+        async evaluateCompliance() { return 'PASS'; },
+      }, professionalProvider(professionalProof(approvedRelease)), {
+        async resolve(inclusion) { return { status: 'INCLUDED', inclusion }; },
+      });
+    };
+
+    try {
+      const response = await app.inject({
+        method: 'GET',
+        url: '/api/v1/cases/' + f.caseId + '/interventions',
+        headers: auth(f.manager.token),
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toMatchObject({
+        availability: 'UNAVAILABLE',
+        reasonCode: 'ELIGIBILITY_UNVERIFIED',
+        options: [],
+      });
+      expect(evaluated).toBe(0);
+    } finally {
+      catalogFixture.evaluate = undefined;
+      catalogFixture.releases.length = 0;
+    }
+  });
+
+  it.each([false, true])('selects and proposes a caregiver draft over HTTP (fixed review day=%s)', async (fixedReviewDay) => {
+    const signInCode = `draft-command-${crypto.randomUUID()}`;
+    const f = await prepareCatalogCase('caregiver-draft-command',
+      'My child refused to sign. I am willing to change my own response.', signInCode);
+    const reviewer = await createCatalogReviewer();
+    const { definition, exactDefinition } = await createCatalogDefinition(reviewer, fixedReviewDay);
+    const owner = await vi.importActual<
+      typeof import('../../apps/server/api/src/services/intervention-eligibility.js')
+    >('../../apps/server/api/src/services/intervention-eligibility.js');
+    const authority = professionalProvider(professionalProof(exactDefinition));
+    catalogFixture.releases.push({ ...exactDefinition, scenePackageVersion: 'v1' });
+    const withFixtureAuthority = (evaluate: EligibilityPreview): EligibilityPreview => (tx, input, adapters) =>
+      evaluate(tx, input, { ...adapters, async evaluateCompliance() { return 'PASS'; } }, authority, {
+        async resolve(inclusion) { return { status: 'INCLUDED', inclusion }; },
+      });
+    catalogFixture.evaluate = withFixtureAuthority(owner.previewCurrentInterventionEligibilityInTransaction);
+    const evaluateCommand = withFixtureAuthority(owner.evaluateCurrentInterventionEligibilityInTransaction);
+
+    try {
+      const options = await app.inject({
+        method: 'GET', url: `/api/v1/cases/${f.caseId}/interventions`, headers: auth(f.manager.token),
+      });
+      expect(options.statusCode, options.body).toBe(200);
+      expect(options.json()).toMatchObject({ availability: 'AVAILABLE', options: [exactDefinition] });
+      const { caseVersion, goal } = options.json();
+      const selectionHeaders = { ...commandHeaders(f.manager.token), 'if-match': `"case-v${caseVersion}"` };
+      const selectIntervention = () => app.inject({
+        method: 'POST', url: `/api/v1/cases/${f.caseId}/interventions/${definition.interventionCode}/select`,
+        headers: selectionHeaders,
+        payload: { release: exactDefinition, goal },
+      });
+      const defaultSelect = await selectIntervention();
+      expect(defaultSelect.statusCode, defaultSelect.body).toBe(409);
+      expect(defaultSelect.json()).toMatchObject({ code: 'ELIGIBILITY_UNVERIFIED' });
+      catalogFixture.evaluateCommand = evaluateCommand;
+      const select = await selectIntervention();
+      expect(select.statusCode, select.body).toBe(201);
+
+      const proposalVersion = select.json().caseVersion as number;
+      const reviewAt = new Date(Date.now() + (fixedReviewDay ? 7.5 : 8) * 86400000).toISOString();
+      const proposalHeaders = { ...commandHeaders(f.manager.token), 'if-match': `"case-v${proposalVersion}"` };
+      const propose = (payloadReviewAt: string, headers = proposalHeaders, exactGoal = goal, predecessorPlanVersionId?: string) => app.inject({
+        method: 'POST', url: `/api/v1/cases/${f.caseId}/plans/propose`, headers,
+        payload: {
+          interventionInstanceId: select.json().interventionInstanceId,
+          goal: exactGoal,
+          caregiverExecution: { triggerOrCadence: 'Every evening', burden: 'One minute', barrierPlan: 'Use a written cue' },
+          reviewAt: payloadReviewAt,
+          predecessorPlanVersionId,
+        },
+      });
+      catalogFixture.evaluateCommand = undefined;
+      const defaultProposal = await propose(reviewAt);
+      expect(defaultProposal.statusCode, defaultProposal.body).toBe(409);
+      expect(defaultProposal.json()).toMatchObject({ code: 'ELIGIBILITY_UNVERIFIED' });
+      catalogFixture.evaluateCommand = evaluateCommand;
+      const draft = await propose(reviewAt);
+      expect(draft.statusCode, draft.body).toBe(201);
+      expect(draft.json()).toMatchObject({
+        status: 'DRAFT', planFormat: 'ACTION_PLAN', ownerPersonId: f.manager.personId,
+        reviewAt, rationale: expect.any(String), confirmation: null, followup: null,
+        tasks: [expect.objectContaining({ ownerPersonId: f.manager.personId, requiredCollaboratorPersonIds: [] })],
+      });
+      const replay = await propose(reviewAt);
+      expect(replay.statusCode, replay.body).toBe(201);
+      expect(replay.json()).toEqual(draft.json());
+      expect((await propose(new Date(Date.now() + 9 * 86400000).toISOString())).statusCode).toBe(409);
+
+      const newProposalHeaders = () => ({ ...proposalHeaders, 'idempotency-key': crypto.randomUUID() });
+      if (fixedReviewDay) {
+        const outOfWindow = await propose(new Date(Date.now() + 8.1 * 86400000).toISOString(), newProposalHeaders(), goal, draft.json().id);
+        expect(outOfWindow.statusCode, outOfWindow.body).toBe(409);
+        expect(outOfWindow.json().code).toBe('PLAN_REVIEW_WINDOW_INVALID');
+      }
+
+      const other = await createCase(app, f.manager.token, 'draft-primary-other');
+      expect(other.statusCode, other.body).toBe(201);
+      const switchPrimary = (id: string, previousId: string, previousVersion: number) => app.inject({
+        method: 'POST', url: `/api/v1/cases/${id}/switch-primary`,
+        headers: commandHeaders(f.manager.token),
+        payload: { reason: 'Verify current draft authority', expectedPrimaryCaseId: previousId, expectedPrimaryVersion: previousVersion },
+      });
+      const otherId = other.json().id as string;
+      const away = await switchPrimary(otherId, f.caseId, proposalVersion);
+      expect(away.statusCode, away.body).toBe(200);
+      expect((await propose(reviewAt)).statusCode).toBe(409);
+      const restored = await switchPrimary(f.caseId, otherId, away.json().primary.version);
+      expect(restored.statusCode, restored.body).toBe(200);
+      const restoredVersion = restored.json().primary.version as number;
+      expect(restoredVersion).toBeGreaterThan(proposalVersion);
+      const restoredSelection = await selectIntervention();
+      expect(restoredSelection.statusCode, restoredSelection.body).toBe(201);
+      expect(restoredSelection.json()).toEqual(select.json());
+      const restoredReplay = await propose(reviewAt);
+      expect(restoredReplay.statusCode, restoredReplay.body).toBe(201);
+      expect(restoredReplay.json()).toEqual(draft.json());
+      expect(restoredReplay.headers.etag).toBe(draft.headers.etag);
+      const latestHeaders = () => ({ ...newProposalHeaders(), 'if-match': `"case-v${restoredVersion}"` });
+
+      const staleGoal = await propose(reviewAt, latestHeaders(), { ...goal, version: goal.version + 1 });
+      expect(staleGoal.statusCode, staleGoal.body).toBe(409);
+      expect(staleGoal.json()).toMatchObject({ code: 'GOAL_NOT_CURRENT' });
+
+      const retired = await retireInterventionDefinition(appPool, {
+        actor: reviewer,
+        definition: { id: definition.id, version: definition.version, contentHash: definition.contentHash, expectedRevision: definition.revision },
+        approvalScope: 'DIGITAL_USE', idempotencyKey: 'phase4-retire-' + crypto.randomUUID(),
+      }, TEST_ONLY_QUALIFICATION_PROVIDER);
+      expect(retired.state).toBe('RETIRED');
+      const staleReplay = await propose(reviewAt);
+      expect(staleReplay.statusCode, staleReplay.body).toBe(409);
+      const newAfterRetirement = await propose(reviewAt, latestHeaders());
+      expect(newAfterRetirement.statusCode, newAfterRetirement.body).toBe(409);
+      expect(newAfterRetirement.json()).toMatchObject({ code: 'ELIGIBILITY_BLOCKED' });
+
+      const logout = await app.inject({
+        method: 'POST', url: '/api/v1/auth/logout', headers: auth(f.manager.token),
+      });
+      expect(logout.statusCode).toBe(204);
+      const reopened = await login(app, signInCode);
+      expect(reopened.personId).toBe(f.manager.personId);
+      const read = await app.inject({
+        method: 'GET', url: `/api/v1/plans/${draft.json().id}`, headers: auth(reopened.token),
+      });
+      expect(read.statusCode, read.body).toBe(200);
+      expect(read.json()).toEqual({
+        ...draft.json(), caseVersion: restoredVersion,
+        intervention: { ...draft.json().intervention, caseVersion: restoredVersion },
+      });
+
+      const { rows } = await admin.query(
+        `SELECT phase,
+           (SELECT count(*)::int FROM plan_versions WHERE case_id=$1) AS drafts,
+           (SELECT count(*)::int FROM intervention_instances WHERE case_id=$1) AS selected,
+           (SELECT count(*)::int FROM digital_use_contract_versions WHERE case_id=$1) AS contracts
+         FROM cases WHERE id=$1`, [f.caseId],
+      );
+      expect(rows).toEqual([{ phase: 'PLANNING', drafts: 1, selected: 1, contracts: 0 }]);
+    } finally {
+      catalogFixture.evaluate = undefined;
+      catalogFixture.evaluateCommand = undefined;
+      catalogFixture.releases.length = 0;
+    }
+  });
+
+  it('reads only the exact caregiver draft after a recorded refusal and real Goal confirmation', async () => {
+    const signInCode = `draft-caregiver-${crypto.randomUUID()}`;
+    const f = await prepareCatalogCase('caregiver-draft-history',
+      'My child refused to sign. I am willing to change my own response.', signInCode);
+    const { rows: [goal] } = await admin.query(
+      "SELECT * FROM goals WHERE case_id=$1 AND confirmation_state='CONFIRMED'", [f.caseId],
+    );
+    expect(goal.confirmed_by_person_id).toBe(f.manager.personId);
+    const reviewer = await createCatalogReviewer();
+    const { definition } = await createCatalogDefinition(reviewer);
+    const tasks = [{
+      ownerPersonId: f.manager.personId, requiredCollaboratorPersonIds: [],
+      action: 'Offer one calm transition prompt.',
+      triggerOrCadence: 'At the evening transition.',
+      observationMethod: 'Record if the prompt was given.',
+      supportOrBarrierPlan: 'Use a written cue.',
+    }];
+    // The schema-owner fixtures exercise the historical GET while the
+    // application-role selection and proposal writers are still unavailable.
+    await migrator.query('BEGIN');
+    let firstId: string;
+    let firstReviewAt: string;
+    let firstHash: string;
+    let secondId: string;
+    try {
+      await migrator.query("SELECT app.set_identity_context($1,'FAMILY_MANAGEMENT')", [f.manager.accountId]);
+      await migrator.query("SELECT app.set_family_context($1,$2,'FAMILY_MANAGEMENT')", [f.familyId, f.manager.personId]);
+      const bind = [f.familyId,f.caseId,f.manager.personId,goal.goal_id,goal.version,
+        goal.problem_formulation_id,goal.problem_formulation_version];
+      const { rows: [selection] } = await migrator.query(
+        `INSERT INTO intervention_instances (
+          family_id,case_id,owner_person_id,goal_id,goal_version,problem_formulation_id,problem_formulation_version,
+          scene_id,stream_code,scene_package_version,intervention_code,intervention_definition_id,
+          intervention_definition_version,intervention_definition_hash,rationale,eligibility_result,dependency_refs)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,'DIGITAL_USE','FAMILY_ALLIANCE','v1',$8,$9,$10,$11,
+          'Synthetic reviewed rationale','{"allowed":true}',$12) RETURNING id`,
+        [...bind,definition.interventionCode,definition.id,definition.version,definition.contentHash,JSON.stringify(goal.dependency_refs)],
+      );
+      const insert = (version: number, predecessor: string | null, instruction: string) => migrator.query(
+        `INSERT INTO plan_versions (
+          family_id,case_id,owner_person_id,goal_id,goal_version,problem_formulation_id,problem_formulation_version,
+          intervention_instance_id,version,predecessor_plan_version_id,rationale,tasks,review_at,
+          review_conditions,adjust_conditions,pause_conditions,safety_conditions,dependency_refs)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'Caregiver draft ' || $9::int::text,$11,clock_timestamp()+make_interval(days => $9::int + 7),
+          '["Review actual effort"]','["Adjust when burdensome"]','["Pause on distress"]',
+          '["Use the Safety owner"]',$12) RETURNING id,content_hash,review_at`,
+        [...bind,selection.id,version,predecessor,JSON.stringify([{ ...tasks[0], action: instruction }]),JSON.stringify(goal.dependency_refs)],
+      );
+      const { rows: [first] } = await insert(1, null, tasks[0]!.action);
+      const { rows: [second] } = await insert(2, first.id, 'Offer the prompt earlier.');
+      secondId = second.id;
+      firstId = first.id;
+      firstHash = first.content_hash;
+      firstReviewAt = first.review_at.toISOString();
+      await migrator.query('COMMIT');
+    } catch (error) {
+      await migrator.query('ROLLBACK');
+      throw error;
+    }
+    const read = (token: string, id = firstId) => app.inject({
+      method: 'GET', url: `/api/v1/plans/${id}`, headers: auth(token),
+    });
+    const historical = await read(f.manager.token);
+    expect(historical.statusCode, historical.body).toBe(200);
+    expect(historical.json()).toMatchObject({
+      id: firstId, version: 1, contentHash: firstHash, caseId: f.caseId,
+      goal: { goal: { id: goal.goal_id, version: goal.version } },
+      ownerPersonId: f.manager.personId, status: 'DRAFT',
+      reviewState: 'NEEDS_REVIEW', planFormat: 'ACTION_PLAN', tasks,
+      rationale: 'Caregiver draft 1', reviewAt: firstReviewAt,
+      followup: null, confirmation: null,
+    });
+    expect(historical.headers['cache-control']).toBe('no-store');
+    const logout = await app.inject({
+      method: 'POST', url: '/api/v1/auth/logout', headers: auth(f.manager.token),
+    });
+    expect(logout.statusCode).toBe(204);
+    expect((await read(f.manager.token)).statusCode).toBe(401);
+    const reopened = await login(app, signInCode);
+    expect(reopened.personId).toBe(f.manager.personId);
+    const reopenedDraft = await read(reopened.token);
+    expect(reopenedDraft.statusCode, reopenedDraft.body).toBe(200);
+    expect(reopenedDraft.json()).toEqual(historical.json());
+    const successor = await read(reopened.token, secondId);
+    expect(successor.statusCode, successor.body).toBe(200);
+    expect(successor.json()).toMatchObject({ version: 2, predecessorPlanVersionId: firstId });
+    const outsider = await fixture('caregiver-draft-outsider');
+    expect((await read(outsider.manager.token)).statusCode).toBe(404);
+    const { rows } = await admin.query(
+      `SELECT phase,
+        (SELECT count(*)::int FROM digital_use_contract_versions WHERE case_id=$1) AS contracts,
+        (SELECT count(*)::int FROM dialogue_messages WHERE id=$2 AND actor_account_id=$3) AS caregiver_reports
+        FROM cases WHERE id=$1`, [f.caseId, f.caregiverMessageId, f.manager.accountId],
+    );
+    expect(rows).toEqual([{ phase: 'PLANNING', contracts: 0, caregiver_reports: 1 }]);
+    const removedSource = await admin.query(
+      'DELETE FROM dialogue_messages WHERE id=$1 AND case_id=$2 AND actor_account_id=$3',
+      [f.caregiverMessageId, f.caseId, f.manager.accountId],
+    );
+    expect(removedSource.rowCount).toBe(1);
+    expect((await read(reopened.token)).statusCode).toBe(404);
   });
 
   it('rejects ConfirmGoal while A2010 is incomplete and leaves the Case in GOALS', async () => {

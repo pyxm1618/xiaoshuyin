@@ -178,7 +178,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
     }
   });
 
-it('contains exactly the 56 frozen business operations including the bounded FE002 entry read', () => {
+it('contains the exact frozen operation inventory including FE002 and the caregiver draft read', () => {
     const spec = JSON.parse(readFileSync(SPEC_PATH, 'utf-8'));
     const operations: string[] = [];
     for (const [path, methods] of Object.entries<any>(spec.paths)) {
@@ -191,6 +191,7 @@ it('contains exactly the 56 frozen business operations including the bounded FE0
     expect(operations.sort()).toEqual([
       'GET /api/v1/cases',
       'GET /api/v1/cases/{id}',
+      'GET /api/v1/cases/{id}/interventions',
       'GET /api/v1/compliance/notices',
       'GET /api/v1/compliance/profile',
       'GET /api/v1/consents',
@@ -202,13 +203,16 @@ it('contains exactly the 56 frozen business operations including the bounded FE0
       'GET /api/v1/staff/me',
       'GET /api/v1/participation-invites/{token}',
       'GET /api/v1/participations/{id}',
+      'GET /api/v1/plans/{id}',
       'PATCH /api/v1/families/{id}/members/{personId}',
       'POST /api/v1/auth/logout',
       'POST /api/v1/auth/wechat',
       'POST /api/v1/cases',
       'POST /api/v1/cases/{id}/goals',
+      'POST /api/v1/cases/{id}/interventions/{code}/select',
       'POST /api/v1/cases/{id}/messages',
       'POST /api/v1/cases/{id}/participation-invites',
+      'POST /api/v1/cases/{id}/plans/propose',
       'POST /api/v1/cases/{id}/switch-primary',
       'GET /api/v1/cases/{id}/scene',
       'GET /api/v1/cases/{id}/scene/nodes/{nodeCode}',
@@ -263,6 +267,8 @@ it('contains exactly the 56 frozen business operations including the bounded FE0
       ['post', '/api/v1/staff/capability-grants'],
       ['post', '/api/v1/staff/capability-grants/{grantId}/revoke'],
       ['post', '/api/v1/cases/{id}/switch-primary'],
+      ['post', '/api/v1/cases/{id}/interventions/{code}/select'],
+      ['post', '/api/v1/cases/{id}/plans/propose'],
       ['post', '/api/v1/cases/{id}/assessments'],
       ['post', '/api/v1/cases/{id}/scene/nodes/{nodeCode}/responses'],
       ['post', '/api/v1/cases/{id}/digital-use/contract/drafts'],
@@ -321,6 +327,11 @@ it('contains exactly the 56 frozen business operations including the bounded FE0
       '/api/v1/cases/{id}/messages',
       // Common Core Goal runtime — single SAVE / CONFIRM surface.
       '/api/v1/cases/{id}/goals',
+      // Phase 4 caregiver Intervention options, draft commands and exact draft read.
+      '/api/v1/cases/{id}/interventions',
+      '/api/v1/cases/{id}/interventions/{code}/select',
+      '/api/v1/cases/{id}/plans/propose',
+      '/api/v1/plans/{id}',
       // Slice 4 — exactly six participation surfaces.
       '/api/v1/cases/{id}/participation-invites',
       '/api/v1/participation-invites/{token}',

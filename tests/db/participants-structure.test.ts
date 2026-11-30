@@ -1,3 +1,4 @@
+import { predecessorTableNames } from '../setup/phase4-migration-inventory.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Client } from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
@@ -13,7 +14,7 @@ describe('Slice 4 structural scope boundary', () => {
     const {rows}=await db.query(
       `SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename`
     );
-    const names=rows.map((r:any)=>r.tablename);
+    const names = await predecessorTableNames(db, rows.map(row => row.tablename));
     expect(names).toContain('case_participants');
     for(const forbidden of [
       'participant_responses','participation_responses','participant_roles',
