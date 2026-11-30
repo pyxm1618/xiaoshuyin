@@ -390,6 +390,17 @@ async function executeCaregiverDraft(
         if (!Number.isFinite(reviewInDays) || reviewInDays < review.min_days ||
             (review.max_days !== null && reviewInDays > review.max_days)) draftConflict('PLAN_REVIEW_WINDOW_INVALID');
         const execution = body.caregiverExecution;
+        if (!execution.triggerOrCadence.trim() || !execution.burden.trim() || !execution.barrierPlan.trim()) {
+          draftConflict('PLAN_EXECUTION_CONTEXT_REQUIRED');
+        }
+        if (selection.approval_proof_ref !== intent.eligibilityResult.approvalProofRef ||
+            selection.approval_artifact_identity !== intent.eligibilityResult.approvalArtifactIdentity) {
+          draftConflict('ELIGIBILITY_UNVERIFIED');
+        }
+        if ([review.criteria, semantic.burden_and_barriers, semantic.adverse_or_worsening_signals,
+            semantic.stop_reassess_safety_referral_conditions].some((conditions) => conditions.length === 0)) {
+          draftConflict('PLAN_EXECUTION_BASIS_UNAVAILABLE');
+        }
         const proposal = {
           ...intent, kind: 'PROPOSE_PLAN' as const, interventionInstanceId: body.interventionInstanceId,
           version: (latest?.version ?? 0) + 1, predecessorPlanVersionId: latest?.id ?? null,
@@ -397,7 +408,7 @@ async function executeCaregiverDraft(
             ownerPersonId: scope.personId, requiredCollaboratorPersonIds: [],
             action, triggerOrCadence: execution.triggerOrCadence,
             observationMethod: goal.observation_method,
-            supportOrBarrierPlan: execution.barrierPlan,
+            supportOrBarrierPlan: execution.burden + '\n' + execution.barrierPlan,
           })),
           reviewAt: body.reviewAt, reviewConditions: review.criteria,
           adjustConditions: semantic.burden_and_barriers, pauseConditions: semantic.adverse_or_worsening_signals,
@@ -420,7 +431,14 @@ async function executeCaregiverDraft(
     const goal = { id: selection.goal_id, version: selection.goal_version };
     if (outcome.action === 'REPLAY') {
       if (!kase.is_primary || kase.phase !== 'PLANNING' || kase.status !== 'OPEN') draftConflict('CASE_NOT_CURRENT');
-      await prepareCaregiverDraftIntent(client, scope, caseVersion, goal, release, selection.intervention_code, false);
+      const { intent } = await prepareCaregiverDraftIntent(
+        client, scope, caseVersion, goal, release, selection.intervention_code, false,
+      );
+      if (selection.scene_package_version !== intent.scenePackageVersion ||
+          selection.approval_proof_ref !== intent.eligibilityResult.approvalProofRef ||
+          selection.approval_artifact_identity !== intent.eligibilityResult.approvalArtifactIdentity) {
+        draftConflict('ELIGIBILITY_UNVERIFIED');
+      }
     }
     if (command.action === 'CASE_SELECT_INTERVENTION') {
       return {

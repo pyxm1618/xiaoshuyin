@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "changeId": "phase4-caregiver-draft-command-runtime",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "phase4-caregiver-action-plan",
+      "specPath": "specs/phase4-caregiver-action-plan",
+      "implementationPaths": [
+        "apps/server/api/src/openapi-spec.ts",
+        "apps/server/api/src/routes/caregiver-action-plan.ts",
+        "apps/server/api/src/services/caregiver-action-plan.ts",
+        "packages/domain/src/caregiver-action-plan.ts",
+        "packages/domain/src/idempotency.ts",
+        "packages/generated/openapi.d.ts",
+        "packages/generated/openapi.json"
+      ]
+    }
+  ]
+}

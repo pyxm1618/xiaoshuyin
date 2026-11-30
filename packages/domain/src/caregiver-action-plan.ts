@@ -265,9 +265,13 @@ export async function readCaregiverDraftSelection(tx: PoolClient, scope: {
     intervention_code: string;
     scene_package_version: string;
     rationale: string;
+    approval_proof_ref: string | null;
+    approval_artifact_identity: string | null;
   }>(
     `SELECT goal_id,goal_version,intervention_definition_id,intervention_definition_version,
-            intervention_definition_hash,intervention_code,scene_package_version,rationale
+            intervention_definition_hash,intervention_code,scene_package_version,rationale,
+            eligibility_result->>'approvalProofRef' AS approval_proof_ref,
+            eligibility_result->>'approvalArtifactIdentity' AS approval_artifact_identity
        FROM intervention_instances
       WHERE id=$1 AND case_id=$2 AND family_id=$3 AND owner_person_id=$4`,
     [selectionId, scope.caseId, scope.familyId, scope.personId],

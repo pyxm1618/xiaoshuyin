@@ -1230,7 +1230,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         async resolve(inclusion) { return { status: 'INCLUDED', inclusion }; },
       });
     catalogFixture.evaluate = withFixtureAuthority(owner.previewCurrentInterventionEligibilityInTransaction);
-    catalogFixture.evaluateCommand = withFixtureAuthority(owner.evaluateCurrentInterventionEligibilityInTransaction);
+    const evaluateCommand = withFixtureAuthority(owner.evaluateCurrentInterventionEligibilityInTransaction);
 
     try {
       const options = await app.inject({
@@ -1239,25 +1239,35 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       expect(options.statusCode, options.body).toBe(200);
       expect(options.json()).toMatchObject({ availability: 'AVAILABLE', options: [exactDefinition] });
       const { caseVersion, goal } = options.json();
-      const select = await app.inject({
+      const selectIntervention = () => app.inject({
         method: 'POST', url: `/api/v1/cases/${f.caseId}/interventions/${definition.interventionCode}/select`,
         headers: { ...commandHeaders(f.manager.token), 'if-match': `"case-v${caseVersion}"` },
         payload: { release: exactDefinition, goal },
       });
+      const defaultSelect = await selectIntervention();
+      expect(defaultSelect.statusCode, defaultSelect.body).toBe(409);
+      expect(defaultSelect.json()).toMatchObject({ code: 'ELIGIBILITY_UNVERIFIED' });
+      catalogFixture.evaluateCommand = evaluateCommand;
+      const select = await selectIntervention();
       expect(select.statusCode, select.body).toBe(201);
 
       const proposalVersion = select.json().caseVersion as number;
       const reviewAt = new Date(Date.now() + 8 * 86400000).toISOString();
       const proposalHeaders = { ...commandHeaders(f.manager.token), 'if-match': `"case-v${proposalVersion}"` };
-      const propose = (payloadReviewAt: string) => app.inject({
-        method: 'POST', url: `/api/v1/cases/${f.caseId}/plans/propose`, headers: proposalHeaders,
+      const propose = (payloadReviewAt: string, headers = proposalHeaders, exactGoal = goal) => app.inject({
+        method: 'POST', url: `/api/v1/cases/${f.caseId}/plans/propose`, headers,
         payload: {
           interventionInstanceId: select.json().interventionInstanceId,
-          goal,
+          goal: exactGoal,
           caregiverExecution: { triggerOrCadence: 'Every evening', burden: 'One minute', barrierPlan: 'Use a written cue' },
           reviewAt: payloadReviewAt,
         },
       });
+      catalogFixture.evaluateCommand = undefined;
+      const defaultProposal = await propose(reviewAt);
+      expect(defaultProposal.statusCode, defaultProposal.body).toBe(409);
+      expect(defaultProposal.json()).toMatchObject({ code: 'ELIGIBILITY_UNVERIFIED' });
+      catalogFixture.evaluateCommand = evaluateCommand;
       const draft = await propose(reviewAt);
       expect(draft.statusCode, draft.body).toBe(201);
       expect(draft.json()).toMatchObject({
@@ -1270,6 +1280,11 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       expect(replay.json()).toEqual(draft.json());
       expect((await propose(new Date(Date.now() + 9 * 86400000).toISOString())).statusCode).toBe(409);
 
+      const newProposalHeaders = () => ({ ...proposalHeaders, 'idempotency-key': crypto.randomUUID() });
+      const staleGoal = await propose(reviewAt, newProposalHeaders(), { ...goal, version: goal.version + 1 });
+      expect(staleGoal.statusCode, staleGoal.body).toBe(409);
+      expect(staleGoal.json()).toMatchObject({ code: 'GOAL_NOT_CURRENT' });
+
       const retired = await retireInterventionDefinition(appPool, {
         actor: reviewer,
         definition: { id: definition.id, version: definition.version, contentHash: definition.contentHash, expectedRevision: definition.revision },
@@ -1278,6 +1293,9 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       expect(retired.state).toBe('RETIRED');
       const staleReplay = await propose(reviewAt);
       expect(staleReplay.statusCode, staleReplay.body).toBe(409);
+      const newAfterRetirement = await propose(reviewAt, newProposalHeaders());
+      expect(newAfterRetirement.statusCode, newAfterRetirement.body).toBe(409);
+      expect(newAfterRetirement.json()).toMatchObject({ code: 'ELIGIBILITY_BLOCKED' });
 
       const logout = await app.inject({
         method: 'POST', url: '/api/v1/auth/logout', headers: auth(f.manager.token),
