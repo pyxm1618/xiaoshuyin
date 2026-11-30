@@ -99,7 +99,8 @@
         "features": [
           "common-core-goal-confirmgoal-runtime",
           "017-professional-knowledge-foundation",
-          "phase5-c3-staff-assignment-control-plane"
+          "phase5-c3-staff-assignment-control-plane",
+          "phase4-caregiver-action-plan"
         ]
       }
     },
@@ -500,6 +501,19 @@
       }
     },
     {
+      "id": "phase4-caregiver-draft-writer-migration-047",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/047_phase4_caregiver_draft_writer_authority.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
       "id": "common-core-goal-service",
       "match": {
         "kind": "EXACT",
@@ -606,7 +620,8 @@
           "006-identity-binding-runtime",
           "009-safety-hold-control-foundation",
           "common-core-goal-confirmgoal-runtime",
-          "017-professional-knowledge-foundation"
+          "017-professional-knowledge-foundation",
+          "phase4-caregiver-action-plan"
         ]
       }
     },
