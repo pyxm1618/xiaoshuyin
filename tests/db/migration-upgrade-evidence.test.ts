@@ -23,6 +23,7 @@ import { join } from 'node:path';
 
 import {
   expectPhase4DraftPolicyInventory,
+  expectPhase4GatewayDefinitionPolicy,
   migrationInventory,
   phase4DraftTables,
 } from '../setup/phase4-migration-inventory.js';
@@ -301,7 +302,8 @@ expect(output).toContain('APPLY 005_case_participant_core.sql');
         WHERE schemaname = 'public' AND NOT (tablename = ANY($1::text[]))`,
       [phase4DraftTables],
     );
-    expect(policyRows[0].count).toBe(113);
+    const gatewayApplied = await expectPhase4GatewayDefinitionPolicy(migrator);
+    expect(policyRows[0].count).toBe(gatewayApplied ? 114 : 113);
 
     // Runtime grants: SELECT/INSERT on all three, column UPDATE only, no DELETE.
     const { rows: grants } = await migrator.query(

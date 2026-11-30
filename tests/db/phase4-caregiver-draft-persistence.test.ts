@@ -266,6 +266,11 @@ describe('Phase 4 immutable draft persistence in PostgreSQL', () => {
       .resolves.toMatchObject({ rows: [{ id: planId, status: 'DRAFT', owner_person_id: owner.personId }] });
 
     await expect(write(second, second.familyId, intent)).rejects.toMatchObject({ code: '42501' });
+    const sameFamilyMember = await identity();
+    await admin.query('INSERT INTO family_members (family_id,person_id) VALUES ($1,$2)', [
+      owner.familyId, sameFamilyMember.personId,
+    ]);
+    await expect(write(sameFamilyMember, owner.familyId, intent)).rejects.toMatchObject({ code: '42501' });
     await expect(write(owner, owner.familyId, { ...intent, caseVersion: owner.caseVersion - 1 }))
       .rejects.toMatchObject({ code: '23514' });
     await expect(write(owner, owner.familyId, { ...intent, eligibilityResult: { allowed: true } }))
@@ -274,6 +279,24 @@ describe('Phase 4 immutable draft persistence in PostgreSQL', () => {
       .rejects.toMatchObject({ code: '42501' });
     await expect(appScope(owner, owner.familyId, tx => draft(tx, owner)))
       .rejects.toMatchObject({ code: '42501' });
+    await expect(write(owner, owner.familyId, {
+      ...intent,
+      eligibilityResult: {
+        ...evaluation,
+        approvalProvenance: { ...evaluation.approvalProvenance, effectiveTo: '2025-01-02T00:00:00Z' },
+      },
+    })).rejects.toMatchObject({ code: '23514', message: 'CAREGIVER_DRAFT_ELIGIBILITY_INVALID' });
+
+    let rolledBackId: string | undefined;
+    await expect(appScope(owner, owner.familyId, async tx => {
+      const { rows } = await tx.query('SELECT app.write_caregiver_draft($1::jsonb) AS id', [intent]);
+      rolledBackId = rows[0].id;
+      throw new Error('fixture rolls back the caller transaction');
+    })).rejects.toThrow('fixture rolls back the caller transaction');
+    expect(rolledBackId).toBeDefined();
+    await expect(appScope(owner, owner.familyId, tx =>
+      tx.query('SELECT id FROM intervention_instances WHERE id=$1', [rolledBackId])))
+      .resolves.toMatchObject({ rowCount: 0 });
   });
 
   it('stores and reads exact consecutive versions without rewriting the first snapshot', async () => {

@@ -14,6 +14,7 @@
 
 import {
   expectPhase4DraftPolicyInventory,
+  expectPhase4GatewayDefinitionPolicy,
   phase4DraftTables,
   predecessorTableNames,
 } from '../setup/phase4-migration-inventory.js';
@@ -195,7 +196,7 @@ describe('Migration Reproducibility (T011 RED)', () => {
     expect(rows.length).toBe(EXPECTED_CONTEXT_FUNCTIONS);
   });
 
-  it('should have 113 RLS policies', async () => {
+  it('retains the historical policy count plus the exact gateway policy when applied', async () => {
     const { rows } = await client.query(`
       SELECT policyname, tablename FROM pg_policies
       WHERE schemaname = 'public'
@@ -204,7 +205,8 @@ describe('Migration Reproducibility (T011 RED)', () => {
 
     await expectPhase4DraftPolicyInventory(client);
     const predecessorPolicies = rows.filter(row => !(phase4DraftTables as readonly string[]).includes(row.tablename));
-    expect(predecessorPolicies).toHaveLength(EXPECTED_POLICIES);
+    const gatewayApplied = await expectPhase4GatewayDefinitionPolicy(client);
+    expect(predecessorPolicies).toHaveLength(EXPECTED_POLICIES + Number(gatewayApplied));
   });
 
   it('should have consent_records_guard trigger', async () => {
