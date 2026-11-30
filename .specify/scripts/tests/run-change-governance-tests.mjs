@@ -301,6 +301,84 @@ for (const rename of [false, true]) {
   cleanup(root);
 }
 
+// The Phase 4 queue dependency has one feature-owned manifest and one generated lockfile.
+for (const scenario of [
+  { name: "exact queue dependency and lock pair", expected: 0 },
+  { name: "missing lockfile", noLock: true, expected: 1 },
+  { name: "missing API manifest", noApi: true, expected: 1 },
+  { name: "lock-only infrastructure cannot stage the queue pin", infrastructure: true, expected: 1 },
+  { name: "unrelated standalone lock maintenance", infrastructure: true, ordinaryLock: true, expected: 0 },
+  { name: "unrelated feature", wrongOwner: true, expected: 1 },
+  { name: "unrelated runtime dependency", extraDependency: true, expected: 1 },
+  { name: "unrelated lock resolution", extraLockPackage: true, expected: 1 },
+  { name: "non-exact queue version", version: "^12.40.0", expected: 1 },
+  { name: "missing build tooling declaration", noExemption: true, expected: 1 },
+]) {
+  const root = project();
+  const queueFeature = "phase4-caregiver-action-plan";
+  const otherFeature = "001-family-identity-core";
+  const apiPath = "apps/server/api/package.json";
+  const lockPath = "bun.lock";
+  const otherPath = "packages/another/src/index.ts";
+  addFeature(root, queueFeature);
+  addFeature(root, otherFeature);
+  addOwnership(root, [
+    ownershipRule("queue-api-package", "EXACT", apiPath, "FEATURE", [queueFeature]),
+    ownershipRule("another", "EXACT", otherPath, "FEATURE", [otherFeature]),
+  ]);
+  const lock = {
+    lockfileVersion: 2,
+    workspaces: { "apps/server/api": { dependencies: { pg: "^8.16.0" } } },
+    packages: { pg: ["pg@8.23.1"] },
+  };
+  const api = { name: "@xiaoshuyin/server", dependencies: { pg: "^8.16.0" } };
+  write(root, apiPath, JSON.stringify(api));
+  write(root, lockPath, JSON.stringify(lock));
+  const base = commit(root, "base");
+  if (scenario.noApi) {
+    write(root, otherPath, "export const unrelated = true;\n");
+  } else if (!scenario.infrastructure) {
+    const dependencies = { ...api.dependencies, "pg-boss": scenario.version ?? "12.40.0" };
+    if (scenario.extraDependency) dependencies.unrelated = "1.0.0";
+    write(root, apiPath, JSON.stringify({ ...api, dependencies }));
+  }
+  if (!scenario.noLock && !scenario.ordinaryLock) {
+    lock.workspaces["apps/server/api"].dependencies["pg-boss"] = "12.40.0";
+    for (const resolution of [
+      "@opentelemetry/api@1.10.0", "cron-parser@5.10.6", "luxon@3.7.2", "non-error@0.1.0",
+      "pg-boss@12.40.0", "rrule-temporal@2.3.0", "serialize-error@13.1.0",
+      "tagged-tag@1.0.0", "temporal-spec@1.0.1", "serialize-error/type-fest@5.10.0",
+    ]) {
+      const packageKey = resolution.slice(0, resolution.lastIndexOf("@"));
+      const packageName = packageKey === "serialize-error/type-fest" ? "type-fest" : packageKey;
+      lock.packages[packageKey] = [packageName + resolution.slice(resolution.lastIndexOf("@"))];
+    }
+    if (scenario.extraLockPackage) lock.packages.pg = ["pg@8.24.0"];
+    write(root, lockPath, JSON.stringify(lock, null, 2));
+  }
+  if (scenario.ordinaryLock) {
+    lock.packages.pg = ["pg@8.24.0"];
+    write(root, lockPath, JSON.stringify(lock));
+  }
+  const feature = scenario.wrongOwner || scenario.noApi ? otherFeature : queueFeature;
+  write(root, ".specify/change-bindings/queue.json", JSON.stringify({
+    schemaVersion: 2,
+    changeId: "phase4-queue-admission",
+    ...(scenario.infrastructure ? { classification: "REPOSITORY_INFRASTRUCTURE" } : {
+      classification: "FEATURE_IMPLEMENTATION",
+      featureBindings: [{
+        feature,
+        specPath: "specs/" + feature,
+        implementationPaths: [scenario.noApi ? otherPath : apiPath],
+      }],
+    }),
+    ...(scenario.noExemption ? {} : { exemptionClass: "BUILD_TOOLING", paths: [lockPath] }),
+  }));
+  commit(root, scenario.name);
+  record("G1 queue dependency admission: " + scenario.name, scenario.expected, run(root, base));
+  cleanup(root);
+}
+
 // G2 fixtures.
 function setupG2() {
   const root = project();
