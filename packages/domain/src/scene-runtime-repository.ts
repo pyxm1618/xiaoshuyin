@@ -382,8 +382,8 @@ export async function casRecompleteSceneNodeState(
 
 /**
  * Digital Use vertical convergence CAS for authoritative triage re-evaluation.
- * Only previously BLOCKED/COMPLETED triage nodes may use this primitive; the
- * caller owns that bounded reachability decision. History remains in append-only
+ * The caller must prove a recoverable triage node or an exact legacy timeline
+ * repair before reevaluating the projection. History remains in append-only
  * Case Event/Audit/Evidence stores while this current Scene projection advances.
  */
 export async function casReevaluateSceneNodeState(

@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 2,
+  "changeId": "goal-responsibility-evidence",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "common-core-goal-confirmgoal-runtime",
+      "specPath": "specs/common-core-goal-confirmgoal-runtime",
+      "implementationPaths": [
+        "apps/server/api/src/services/goals.ts",
+        "db/migrations/044_goal_responsibility_evidence.sql",
+        "packages/domain/src/goal-runtime.ts"
+      ]
+    }
+  ]
+}

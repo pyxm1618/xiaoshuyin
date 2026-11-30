@@ -1696,6 +1696,32 @@
       }
     },
     {
+      "id": "phase4-caregiver-queue-api-package",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/package.json"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-followup-queue-adapter",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/db/caregiver-followup-queue.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
       "id": "phase4-caregiver-intervention-route",
       "match": {
         "kind": "EXACT",
