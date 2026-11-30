@@ -146,12 +146,13 @@ describe('Caregiver trusted commit database boundary', () => {
       }
 
       async function credential(
-        variant: 'current' | 'expired' | 'wrong-domain' = 'current',
+        variant: 'current' | 'expired' | 'wrong-domain' | 'wait-expiry' = 'current',
       ): Promise<[string, string, Buffer]> {
         const { rows: [stamp] } = await client.query<{ transaction_id: string; now_at: Date; result_id: string }>(
           'SELECT pg_current_xact_id()::text AS transaction_id, clock_timestamp() AS now_at, uuidv7() AS result_id',
         );
         const now = stamp!.now_at.getTime();
+        const lifetime = variant === 'expired' ? -1000 : variant === 'wait-expiry' ? 2000 : 20_000;
         const payload = canonicalJson({
           protocol, operation: command.action, transactionId: stamp!.transaction_id,
           accountId: account.id, personId: person.id, sessionEpoch: account.session_epoch,
@@ -160,7 +161,7 @@ describe('Caregiver trusted commit database boundary', () => {
           requestCanonical: canonicalJson(request), requestHash: hashPayload(request),
           idempotencyKeyHash: hashPayload('isolated-caregiver-boundary'),
           issuedAt: new Date(now - (variant === 'expired' ? 2000 : 0)).toISOString(),
-          expiresAt: new Date(now + (variant === 'expired' ? -1000 : 20_000)).toISOString(),
+          expiresAt: new Date(now + lifetime).toISOString(),
           releaseSetBasis: { scope, definitions: [release], eligibilityDigest: hashPayload(eligibilityResult) },
           intent: {
             ...scope, kind: 'SELECT_INTERVENTION', resultId: stamp!.result_id, caseVersion: kase.version,
@@ -260,6 +261,43 @@ describe('Caregiver trusted commit database boundary', () => {
       await withinScope(async () => {
         await expect(client.query(verifier, valid)).rejects.toMatchObject(invalid);
       });
+      await withinScope(async () => {
+        const { rows: [session] } = await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+        await admin.query('BEGIN');
+        try {
+          // Hold the same account row needed by the verifier's current-session read.
+          await admin.query('SELECT id FROM accounts WHERE id=$1 FOR UPDATE', [account.id]);
+          const proof = await credential('wait-expiry');
+          const expiresAt = JSON.parse(proof[1]).expiresAt;
+          const outcome = client.query(verifier, proof).then(
+            () => ({ accepted: true }),
+            (error: unknown) => ({ accepted: false, error }),
+          );
+
+          const observationDeadline = performance.now() + 1500;
+          let waitingWhileValid = false;
+          do {
+            const { rows: [status] } = await admin.query<{ blocked: boolean; before_expiry: boolean }>(
+              `SELECT pg_backend_pid() = ANY(pg_blocking_pids($1)) AS blocked,
+                      clock_timestamp() < $2::timestamptz AS before_expiry`,
+              [session!.pid, expiresAt],
+            );
+            waitingWhileValid = status!.blocked && status!.before_expiry;
+            if (!waitingWhileValid) await new Promise(resolve => setTimeout(resolve, 20));
+          } while (!waitingWhileValid && performance.now() < observationDeadline);
+
+          expect(waitingWhileValid).toBe(true);
+          await admin.query(
+            `SELECT pg_sleep(greatest(0, extract(epoch FROM ($1::timestamptz - clock_timestamp()))) + 0.05)`,
+            [expiresAt],
+          );
+          await admin.query('COMMIT');
+          expect(await outcome).toMatchObject({ accepted: false, error: invalid });
+        } finally {
+          await admin.query('ROLLBACK');
+        }
+      });
+
       const { rows } = await admin.query(
         `SELECT (SELECT count(*)::int FROM intervention_instances WHERE case_id=$1) AS selections,
                 (SELECT count(*)::int FROM plan_versions WHERE case_id=$1) AS plans,
