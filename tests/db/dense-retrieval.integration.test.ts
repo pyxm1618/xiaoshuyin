@@ -9,7 +9,7 @@ import { createAdminPool } from '../setup/db.js';
 import { createSafetyFixture } from '../setup/safety.js';
 import { createConsentRequest, createMember, grantConsent, revokeConsent } from '../setup/api.js';
 import { buildApp } from '../../apps/server/api/src/app.js';
-import { generateDenseKnowledgeProjection } from '../../apps/server/api/src/ai/dense-retrieval/index.js';
+import { generateDenseKnowledgeProjection, rankDenseKnowledge } from '../../apps/server/api/src/ai/dense-retrieval/index.js';
 import { denseConfigFingerprint, deriveKnowledgeChunks } from '../../apps/server/api/src/ai/dense-retrieval/projection.js';
 import { createEmbeddingProvider, loadEmbeddingRuntimeConfig } from '../../apps/server/api/src/ai/embedding/index.js';
 import { withDenseRetrievalAdmission } from '../../apps/server/api/src/ai/dense-retrieval/admission.js';
@@ -254,6 +254,7 @@ describe('Slice 24 current Case admission', () => {
       assignmentId: string,
       content: string,
       interventionDefinitionRef?: { definitionId: string; definitionVersion: number; contentHash: string },
+      extraLeaves: readonly string[] = [],
     ) {
       if (!admin || !fixture) throw new Error('Admission fixture is unavailable');
       const key = 's24-admission-' + crypto.randomUUID();
@@ -262,7 +263,7 @@ describe('Slice 24 current Case admission', () => {
         'INSERT INTO professional_knowledge_items (id, knowledge_key, created_by_account_id, created_by_person_id) VALUES ($1,$2,$3,$4)',
         [knowledgeId, key, actor.accountId, actor.personId],
       );
-      const body = { body: content, note: 'Synthetic bounded second leaf' };
+      const body = { body: content, note: 'Synthetic bounded second leaf', extraLeaves };
       const source = { sourceRef: 'source:' + key, sourceVersion: '1', sourceHash: 'c'.repeat(64), locator: null, metadata: {} };
       const ref = {
         knowledgeId, semanticVersion: '1.0.0',
@@ -432,7 +433,8 @@ describe('Slice 24 current Case admission', () => {
       );
       const first = await publishControl(reviewer, assignmentId, 'Synthetic control one',
         { definitionId, definitionVersion: 1, contentHash: definitionContentHash });
-      const second = await publishControl(reviewer, assignmentId, 'Synthetic control two');
+      const second = await publishControl(reviewer, assignmentId, 'Synthetic control two', undefined,
+        Array.from({ length: 23 }, (_, index) => 'Synthetic ranking leaf ' + index));
       let refs: readonly ScenePackageProfessionalKnowledgeRef[] = [first.ref, second.ref];
       let facts: VerifiedKnowledgeEligibilityFacts = {
         stage: 'ASSESSMENT', ageBand: 'ADULT', locale: 'zh-CN',
@@ -458,6 +460,7 @@ describe('Slice 24 current Case admission', () => {
         },
       }, callback);
 
+      const retrievalScope = scope;
       const expectedCohort = [first.versionId, second.versionId].sort();
       await expect(run()).resolves.toEqual(expectedCohort);
       await expect(generateDenseKnowledgeProjection({
@@ -684,6 +687,112 @@ describe('Slice 24 current Case admission', () => {
         const oldProjection = await projectionRows(second.versionId);
         await expect(generate(second)).rejects.toMatchObject({ code: 'CONFLICT' });
         expect(await projectionRows(second.versionId)).toEqual(oldProjection);
+
+        const queryText = '合成技术查询：光谱校准';
+        let queryAllowed = true;
+        let duringQuery: (() => void | Promise<void>) | undefined;
+        const queryTransport = vi.fn<LocalTransport['request']>(async request => {
+          await generationPool.query('SELECT 1');
+          expect(request.body).toMatchObject({
+            input: { texts: [queryText] },
+            parameters: { dimension: 2, output_type: 'dense', text_type: 'query' },
+          });
+          await duringQuery?.();
+          return { status: 200, retryAfter: null, body: {
+            request_id: 'synthetic-dense-query',
+            usage: { total_tokens: 1 },
+            output: { embeddings: [{ text_index: 0, embedding: [0, 0] }] },
+          } };
+        });
+        type RankingDependencies = NonNullable<Parameters<typeof rankDenseKnowledge>[0]['dependencies']>;
+        const queryEnv = { ...transportEnv, EMBEDDING_TEXT_TYPE: 'query' };
+        let denyNearerVersion = false;
+        const rankingDependencies: RankingDependencies = {
+          resolveSceneBinding: sceneBinding,
+          async resolveEligibilityFacts(_tx, { version }) {
+            return denyNearerVersion && version.id === first.versionId ? { ...facts, riskLevel: 'HIGH' } : facts;
+          },
+          approvalProvider: { resolve: approval, async revalidate() { throw new Error('Unexpected revalidation'); } },
+          qualificationProvider: { async resolve() { return first.qualification; } },
+          embedding: { env: queryEnv, transport: { request: queryTransport } },
+          async readQueryPermission(_tx, request) {
+            return queryAllowed ? { status: 'ALLOWED', request, permissionRef: 'synthetic-query-approved', expiresAt: expiry }
+              : { status: 'DENIED' };
+          },
+        };
+        const rank = () => rankDenseKnowledge({ ...retrievalScope, pool: generationPool, query: queryText, dependencies: rankingDependencies });
+        refs = [first.ref, second.ref];
+        await expect(rank()).rejects.toMatchObject({ code: 'INCOMPLETE_CORPUS' });
+        refs = [];
+        await expect(rank()).resolves.toMatchObject({ status: 'EMPTY' });
+        expect(queryTransport).not.toHaveBeenCalled();
+        refs = [first.ref];
+        queryAllowed = false;
+        await expect(rank()).rejects.toMatchObject({ code: 'DENIED' });
+        expect(queryTransport).not.toHaveBeenCalled();
+        queryAllowed = true;
+        duringQuery = () => { queryAllowed = false; };
+        await expect(rank()).rejects.toMatchObject({ code: 'DENIED' });
+        expect(queryTransport).toHaveBeenCalledTimes(1);
+        duringQuery = undefined;
+        queryAllowed = true;
+        const ranked = await rank();
+        expect(ranked.status).toBe('OK');
+        if (ranked.status !== 'OK') throw new Error('Missing ranking');
+        expect(ranked.cohort.map(row => row.id).sort()).toEqual(stored.map(row => row.id).sort());
+        expect(ranked.cohort).toEqual(expect.arrayContaining([expect.objectContaining({
+          versionId: first.versionId, ...first.ref, role: 'document', sources: [expect.objectContaining({ sourceVersion: '1' })],
+        })]));
+        expect(ranked.provenance).toMatchObject({
+          configFingerprint: fingerprint, role: 'query', providerModelEcho: 'PROVIDER_MODEL_ECHO_NOT_AVAILABLE',
+          corpusFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
+        });
+        expect(ranked.ranking.map(row => row.id)).toEqual(stored.map(row => row.id).sort());
+        for (const row of ranked.ranking) expect(row.distance).toBeCloseTo(Math.hypot(Math.fround(0.1), Math.fround(0.2)), 7);
+        refs = [first.ref, second.ref];
+
+        const secondChunks = deriveKnowledgeChunks(second.body, config.maxInputChars);
+        await withProfessionalKnowledgeAdminTransaction(generationPool, writer, tx => persistDenseProjection(tx, {
+          versionId: second.versionId, contentHash: second.ref.contentHash, sourceSetHash: second.ref.sourceSetHash,
+          configFingerprint: fingerprint, modelId: config.modelId, modelRevision: config.modelVersionOrRevision,
+          dimension: config.denseDimension,
+        }, secondChunks.filter(chunk => chunk.pointer !== conflictChunk.pointer).map((chunk, index) => ({
+          ...chunk, vector: [index === 0 ? 1 : 2, 0], requestId: 'synthetic-ranking-window',
+          modelEcho: 'PROVIDER_MODEL_ECHO_NOT_AVAILABLE',
+        }))));
+        denyNearerVersion = true;
+        queryEnv.EMBEDDING_TEXT_TYPE = 'document';
+        await expect(rank()).rejects.toMatchObject({ code: 'BLOCKED' });
+        queryEnv.EMBEDDING_TEXT_TYPE = 'query';
+        queryEnv.EMBEDDING_MODEL_VERSION_OR_REVISION = 'incompatible';
+        await expect(rank()).rejects.toMatchObject({ code: 'INCOMPLETE_CORPUS' });
+        queryEnv.EMBEDDING_MODEL_VERSION_OR_REVISION = 'fixture-revision';
+        expect(queryTransport).toHaveBeenCalledTimes(2);
+        const persistedRankingRows = await projectionRows(second.versionId);
+        const oracle = persistedRankingRows.map(({ id, embedding }) => ({
+          id, distance: Math.hypot(...(JSON.parse(embedding) as number[]).map(Math.fround)),
+        })).sort((left, right) => left.distance - right.distance || (left.id < right.id ? -1 : 1));
+        expect(oracle).toHaveLength(25);
+        expect(oracle[19]!.distance).toBe(oracle[20]!.distance);
+        const window = await rank();
+        if (window.status !== 'OK') throw new Error('Missing ranking window');
+        expect(window.cohort.map(row => row.id).sort()).toEqual(oracle.map(row => row.id).sort());
+        expect(window.ranking.map(row => row.id)).toEqual(oracle.slice(0, 20).map(row => row.id));
+        window.ranking.forEach((row, index) => {
+          const expected = oracle[index]!.distance;
+          expect(Math.abs(row.distance - expected)).toBeLessThanOrEqual(1e-6 + 1e-6 * Math.abs(expected));
+        });
+        expect(Math.hypot(Math.fround(0.1), Math.fround(0.2))).toBeLessThan(oracle[0]!.distance);
+        duringQuery = async () => {
+          const result = await admin!.query(
+            'UPDATE knowledge_embeddings SET embedding=$2::vector WHERE id=$1',
+            [oracle[0]!.id, '[3,0]'],
+          );
+          expect(result.rowCount).toBe(1);
+        };
+        await expect(rank()).rejects.toMatchObject({ code: 'STALE' });
+        duringQuery = undefined;
+        denyNearerVersion = false;
 
         async function expiringAssignment(account: { accountId: string; personId: string }) {
           const { rows: [{ id }] } = await admin!.query<{ id: string }>(

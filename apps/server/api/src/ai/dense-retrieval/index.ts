@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import {
   getProfessionalKnowledgeVersion,
@@ -26,7 +26,11 @@ import {
   type EmbeddingRuntimeConfig,
 } from '../embedding/index.js';
 import { denseConfigFingerprint, deriveKnowledgeChunks, normalizeDenseDocumentResult } from './projection.js';
-import { normalizeSceneKnowledgeRefs, persistDenseProjection, type DenseProjectionChunk } from './repository.js';
+import { withDenseRetrievalAdmission, type DenseRetrievalAdmissionInput } from './admission.js';
+import {
+  normalizeSceneKnowledgeRefs, persistDenseProjection, rankDenseProjection, readDenseProjectionCorpus,
+  type DenseProjectionChunk,
+} from './repository.js';
 
 type DocumentTransport = NonNullable<Parameters<typeof createEmbeddingProvider>[1]>['transport'];
 
@@ -72,16 +76,17 @@ type GenerationInput = {
   readonly dependencies?: GenerationDependencies;
 };
 
-function loadDocumentConfig(env: Readonly<NodeJS.ProcessEnv>): EmbeddingRuntimeConfig {
+function loadDenseConfig(env: Readonly<NodeJS.ProcessEnv>, role: 'document' | 'query'): EmbeddingRuntimeConfig {
+  const invalidConfig = role === 'document' ? 'DENSE_DOCUMENT_CONFIG_INVALID' : 'DENSE_QUERY_CONFIG_INVALID';
   let config: EmbeddingRuntimeConfig;
   try {
     config = loadEmbeddingRuntimeConfig(env);
   } catch {
-    fail('BLOCKED', 'DENSE_DOCUMENT_CONFIG_INVALID');
+    fail('BLOCKED', invalidConfig);
   }
-  if (env['EMBEDDING_TEXT_TYPE']?.trim() !== 'document' || config.textType !== 'document' ||
+  if (env['EMBEDDING_TEXT_TYPE']?.trim() !== role || config.textType !== role ||
       config.modelId !== 'qwen3.7-text-embedding' || !config.denseOutputParam) {
-    fail('BLOCKED', 'DENSE_DOCUMENT_CONFIG_INVALID');
+    fail('BLOCKED', invalidConfig);
   }
   return config;
 }
@@ -177,7 +182,7 @@ export async function generateDenseKnowledgeProjection(input: GenerationInput): 
   const { transport } = deps.embedding;
   // 020 reloads its own configuration when embedding. Both reads use the same immutable input.
   const env = Object.freeze({ ...deps.embedding.env });
-  const config = loadDocumentConfig(env);
+  const config = loadDenseConfig(env, 'document');
   const port = createEmbeddingProvider({ env }, transport === undefined ? {} : { transport });
   const fingerprint = denseConfigFingerprint(config);
   const initial = await withProfessionalKnowledgeAdminTransaction(pool, actor, async tx => {
@@ -199,7 +204,7 @@ export async function generateDenseKnowledgeProjection(input: GenerationInput): 
   ) {
     const snapshot = await readDocumentSnapshot(tx, versionId, config, fingerprint, deps, lock);
     if (!isDeepStrictEqual(snapshot, initial) || !isDeepStrictEqual(authority, initialAuthority) ||
-        !isDeepStrictEqual(config, loadDocumentConfig(deps.embedding.env)) || deps.embedding.transport !== transport) {
+        !isDeepStrictEqual(config, loadDenseConfig(deps.embedding.env, 'document')) || deps.embedding.transport !== transport) {
       fail('STALE', 'DENSE_PROJECTION_AUTHORITY_CHANGED');
     }
     // Only immutable results from the completed owner calls enter this transaction.
@@ -266,4 +271,124 @@ export async function generateDenseKnowledgeProjection(input: GenerationInput): 
     }
     return ids;
   });
+}
+
+type QueryPermissionRequest = {
+  readonly purpose: 'NONPERSONAL_TECHNICAL_QUERY_EMBEDDING';
+  readonly queryHash: string;
+  readonly configFingerprint: string;
+  readonly maxAttempts: number;
+  readonly totalBudgetMs: number;
+  readonly requestTimeoutMs: number;
+  readonly retryBaseDelayMs: number;
+};
+
+type QueryPermission =
+  | { readonly status: 'DENIED' | 'UNAVAILABLE' }
+  | {
+      readonly status: 'ALLOWED';
+      readonly request: QueryPermissionRequest;
+      readonly permissionRef: string;
+      readonly expiresAt: Date;
+    };
+
+type RankingDependencies = NonNullable<DenseRetrievalAdmissionInput['dependencies']> & {
+  readonly embedding: GenerationDependencies['embedding'];
+  // A trusted, local-only reader of permission for the exact technical query, purpose and bounded request.
+  readQueryPermission(tx: pg.PoolClient, request: QueryPermissionRequest): Promise<QueryPermission>;
+};
+
+type RankingInput = Omit<DenseRetrievalAdmissionInput, 'dependencies'> & {
+  readonly query: string;
+  readonly dependencies?: RankingDependencies;
+};
+
+async function assertQueryWindow(
+  tx: pg.PoolClient,
+  expiresAt: Date,
+  admissionEnd: Date | null,
+  budgetMs: number,
+) {
+  const { rows: [clock] } = await tx.query<{ now: Date }>('SELECT clock_timestamp() AS now');
+  if (!clock) fail('BLOCKED', 'QUERY_AUTHORITY_CLOCK_UNAVAILABLE');
+  if (clock.now.getTime() + budgetMs >= Math.min(expiresAt.getTime(), admissionEnd?.getTime() ?? Infinity)) {
+    fail('DENIED', 'QUERY_PERMISSION_WINDOW_EXPIRED');
+  }
+}
+
+/** Exact dense-only ranking over one verified cohort. The query and its vector are transient. */
+export async function rankDenseKnowledge(input: RankingInput) {
+  const { dependencies, query, pool, familyId, caseId, targetPersonId } = input;
+  const scope: DenseRetrievalAdmissionInput = {
+    pool, familyId, caseId, targetPersonId, actor: { ...input.actor }, ...(dependencies ? { dependencies } : {}),
+  };
+  const initial = await withDenseRetrievalAdmission(scope, async (tx, admission, authorityFingerprint) => {
+    if (admission.versions.length === 0) return null;
+    const deps = dependencies ?? fail('BLOCKED', 'QUERY_PROCESSING_AUTHORITY_UNAVAILABLE');
+    const env = Object.freeze({ ...deps.embedding.env });
+    const config = loadDenseConfig(env, 'query');
+    if (!query.trim() || query.length > config.maxInputChars) fail('INVALID', 'DENSE_QUERY_INVALID');
+    const fingerprint = denseConfigFingerprint(config);
+    const corpus = await readDenseProjectionCorpus(tx, admission.versions, config, fingerprint);
+    const corpusFingerprint = createHash('sha256').update(JSON.stringify([fingerprint, corpus])).digest('hex');
+    const permissionRequest: QueryPermissionRequest = {
+      purpose: 'NONPERSONAL_TECHNICAL_QUERY_EMBEDDING', queryHash: createHash('sha256').update(query).digest('hex'),
+      configFingerprint: fingerprint, maxAttempts: config.maxAttempts, totalBudgetMs: config.totalBudgetMs,
+      requestTimeoutMs: config.requestTimeoutMs, retryBaseDelayMs: config.retryBaseDelayMs,
+    };
+    const permission = await readAllowedQueryPermission(tx, deps, permissionRequest);
+    await assertQueryWindow(tx, permission.expiresAt, admission.validUntil, config.totalBudgetMs);
+    return { deps, env, config, fingerprint, corpus, corpusFingerprint, permission, permissionRequest, authorityFingerprint,
+      transport: deps.embedding.transport };
+  });
+  if (!initial) return { status: 'EMPTY' as const };
+
+  const { deps, env, config, fingerprint, permissionRequest, transport } = initial;
+  const port = createEmbeddingProvider({ env }, transport === undefined ? {} : { transport });
+  const request: EmbeddingRequest = {
+    requestId: randomUUID(), configuredModelId: config.modelId,
+    configuredModelVersionOrRevision: config.modelVersionOrRevision,
+    outputType: 'dense', denseDimension: config.denseDimension, items: [query],
+  };
+  const outcome = await port.embed(request);
+  if (outcome.kind === 'FAILED') {
+    throw Object.assign(new Error('DENSE_QUERY_EMBEDDING_FAILED'), {
+      code: 'FAILED', providerFailure: { errorClass: outcome.failure.errorClass, errorCode: outcome.failure.errorCode },
+    });
+  }
+  const [vector] = normalizeDenseDocumentResult(request, outcome.result);
+  return withDenseRetrievalAdmission(scope, async (tx, admission, authorityFingerprint) => {
+    if (authorityFingerprint !== initial.authorityFingerprint ||
+        !isDeepStrictEqual(config, loadDenseConfig(deps.embedding.env, 'query')) ||
+        deps.embedding.transport !== transport) fail('STALE', 'DENSE_QUERY_AUTHORITY_CHANGED');
+    const corpus = await readDenseProjectionCorpus(tx, admission.versions, config, fingerprint);
+    if (!isDeepStrictEqual(corpus, initial.corpus)) fail('STALE', 'DENSE_CORPUS_CHANGED');
+    const permission = await readAllowedQueryPermission(tx, deps, permissionRequest);
+    if (!isDeepStrictEqual(permission, initial.permission)) fail('STALE', 'DENSE_QUERY_PERMISSION_CHANGED');
+    await assertQueryWindow(tx, permission.expiresAt, admission.validUntil, 0);
+    const ranking = await rankDenseProjection(tx, corpus, vector!, config, fingerprint);
+    await assertQueryWindow(tx, permission.expiresAt, admission.validUntil, 0);
+    return {
+      status: 'OK' as const, cohort: corpus.map(({ rowRevision: _rowRevision, ...chunk }) => chunk), ranking,
+      provenance: {
+        configFingerprint: fingerprint, corpusFingerprint: initial.corpusFingerprint,
+        requestId: request.requestId, role: 'query' as const,
+        configuredModel: outcome.result.configuredModel, providerModelEcho: outcome.result.providerModelEcho,
+        observedResponseEnvelope: outcome.result.observedResponseEnvelope,
+      },
+    };
+  });
+}
+
+async function readAllowedQueryPermission(
+  tx: pg.PoolClient,
+  deps: RankingDependencies,
+  request: QueryPermissionRequest,
+) {
+  const permission = await deps.readQueryPermission(tx, structuredClone(request));
+  if (permission.status === 'UNAVAILABLE') fail('BLOCKED', 'QUERY_PROCESSING_PERMISSION_UNAVAILABLE');
+  if (permission.status !== 'ALLOWED' || !isDeepStrictEqual(permission.request, request) ||
+      !permission.permissionRef.trim() || !(permission.expiresAt instanceof Date) ||
+      !Number.isFinite(permission.expiresAt.getTime())) fail('DENIED', 'QUERY_PROCESSING_PERMISSION_INVALID');
+  return structuredClone(permission);
 }

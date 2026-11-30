@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
-import { listExactSceneKnowledgeVersionIds } from '../../apps/server/api/src/ai/dense-retrieval/repository.js';
+import { listExactSceneKnowledgeVersionIds, rankDenseProjection } from '../../apps/server/api/src/ai/dense-retrieval/repository.js';
 import { denseConfigFingerprint, deriveKnowledgeChunks, normalizeDenseDocumentResult, normalizeDenseVector } from '../../apps/server/api/src/ai/dense-retrieval/projection.js';
 
 describe('Slice 24 projection identity', () => {
@@ -96,6 +96,31 @@ describe('Slice 24 document embedding result', () => {
       { ...result, items: [entry(0, [1, 0]), { ...entry(1, [1, 0]), sparse: [{ index: 0, value: 1 }] }] },
     ]) {
       expect(() => normalizeDenseDocumentResult(request, failure)).toThrow();
+    }
+  });
+});
+
+describe('Slice 24 dense ranking repository', () => {
+  const id = 'a0000000-0000-4000-8000-000000000001';
+  const config = { denseDimension: 2, modelId: 'technical-model', modelVersionOrRevision: 'fixture-v1' };
+  const fingerprint = 'a'.repeat(64);
+
+  it('binds the allowed row relation before distance and rejects malformed or foreign result rows', async () => {
+    const ranked = { id, distance: 0.125, eligibleCount: 1 };
+    const tx = { query: vi.fn().mockResolvedValue({ rows: [ranked] }) };
+    const run = () => rankDenseProjection(tx, [{ id }], [0, 1], config, fingerprint);
+    await expect(run()).resolves.toEqual([{ id, distance: 0.125 }]);
+    const [sql, values] = tx.query.mock.calls[0]!;
+    expect(sql.split('SELECT id, embedding <->')).toHaveLength(2);
+    expect(sql.split('SELECT id, embedding <->')[0]).toContain('WITH eligible AS MATERIALIZED');
+    expect(sql.split('SELECT id, embedding <->')[0]).toContain('JOIN unnest($1::uuid[])');
+    expect(values).toEqual([[id], '[0,1]', 20, fingerprint, 2, config.modelId, config.modelVersionOrRevision]);
+
+    for (const rows of [
+      [], [{ ...ranked, id: 'unadmitted' }], [{ ...ranked, eligibleCount: 2 }], [{ ...ranked, distance: Infinity }],
+    ]) {
+      tx.query.mockResolvedValueOnce({ rows });
+      await expect(run()).rejects.toMatchObject({ code: 'INCOMPLETE_CORPUS' });
     }
   });
 });
