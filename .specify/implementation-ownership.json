@@ -1748,6 +1748,32 @@
       }
     },
     {
+      "id": "phase4-caregiver-draft-trusted-commit-migration-057",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/057_phase4_caregiver_draft_trusted_commit.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-draft-commit-key-provisioning",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/operations/provision-caregiver-draft-commit-key.mjs"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
       "id": "phase4-caregiver-plan-execution-migration-053",
       "match": {
         "kind": "EXACT",
