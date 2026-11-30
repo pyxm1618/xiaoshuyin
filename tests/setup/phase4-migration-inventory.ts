@@ -8,7 +8,14 @@ export const phase4DraftMigrationFile = '045_phase4_caregiver_action_plan.sql';
 export const phase4DraftTables = ['intervention_instances', 'plan_versions'] as const;
 export const phase4ExecutionMigrationFile = '053_phase4_caregiver_plan_execution.sql';
 export const phase4ExecutionTables = ['case_followup_schedules', 'tasks'] as const;
-export const phase4StorageTables = [...phase4DraftTables, ...phase4ExecutionTables] as const;
+const phase4CheckinMigrationFile = '054_phase4_caregiver_checkin.sql';
+const phase4CheckinTables = ['checkins'] as const;
+const phase4ExecutionInventory = [
+  { filename: phase4ExecutionMigrationFile, tables: phase4ExecutionTables },
+  { filename: phase4CheckinMigrationFile, tables: phase4CheckinTables },
+];
+const phase4ExecutionTableNames = [...phase4ExecutionTables, ...phase4CheckinTables];
+export const phase4StorageTables = [...phase4DraftTables, ...phase4ExecutionTableNames] as const;
 export const migrationInventory = readdirSync(new URL('../../db/migrations/', import.meta.url))
   .filter(filename => filename.endsWith('.sql')).sort();
 
@@ -86,29 +93,34 @@ export async function expectPhase4GatewayDefinitionPolicy(client: CatalogReader)
 }
 
 export async function expectPhase4ExecutionInventory(client: CatalogReader): Promise<void> {
-  const { rows: [migration] } = await client.query<{ applied: boolean }>(
-    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
-    [phase4ExecutionMigrationFile],
+  const { rows: migrations } = await client.query<{ filename: string }>(
+    'SELECT filename FROM schema_migrations WHERE filename = ANY($1::text[])',
+    [phase4ExecutionInventory.map(({ filename }) => filename)],
   );
+  const appliedFiles = new Set(migrations.map(({ filename }) => filename));
+  const appliedTables = phase4ExecutionInventory
+    .filter(({ filename }) => appliedFiles.has(filename))
+    .flatMap(({ tables }) => [...tables])
+    .sort();
   const { rows: tables } = await client.query(
     `SELECT relname, relrowsecurity, relforcerowsecurity
        FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r'
         AND relname = ANY($1::text[]) ORDER BY relname`,
-    [phase4ExecutionTables],
+    [phase4ExecutionTableNames],
   );
-  expect(tables).toEqual(migration!.applied
-    ? phase4ExecutionTables.map(relname => ({ relname, relrowsecurity: true, relforcerowsecurity: true }))
-    : []);
+  expect(tables).toEqual(
+    appliedTables.map(relname => ({ relname, relrowsecurity: true, relforcerowsecurity: true }))
+  );
   const { rows: policies } = await client.query(
     `SELECT tablename, policyname, permissive, roles::text[] AS roles, cmd, qual, with_check
        FROM pg_policies WHERE schemaname = 'public' AND tablename = ANY($1::text[])
        ORDER BY tablename`,
-    [phase4ExecutionTables],
+    [phase4ExecutionTableNames],
   );
-  expect(policies).toEqual(migration!.applied ? phase4ExecutionTables.map(tablename => ({
+  expect(policies).toEqual(appliedTables.map(tablename => ({
     tablename, policyname: tablename + '_execution_owner', permissive: 'PERMISSIVE',
     roles: ['xiaoshuyin_migrator'], cmd: 'ALL', qual: 'true', with_check: 'true',
-  })) : []);
+  })));
 }
 
 // Earlier slices retain their original absence and exact-inventory assertions.

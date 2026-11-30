@@ -17,6 +17,7 @@ import {
 } from '../../scripts/db-migrate.mjs';
 import { scanAndValidateMigrations } from '../../scripts/lib/migration-transactions.mjs';
 
+import { migrationInventory as repoMigrationFiles } from '../setup/phase4-migration-inventory.js';
 const ROOT = new URL('../..', import.meta.url).pathname;
 
 describe('Check Migration Transactions Guard & Adversarial Fixtures', () => {
@@ -33,12 +34,12 @@ describe('Check Migration Transactions Guard & Adversarial Fixtures', () => {
       cwd: ROOT,
       encoding: 'utf8',
     });
-    expect(output).toContain('check-migration-transactions: PASS (43 migrations validated, 8 legacy stripped)');
+    expect(output).toContain(`check-migration-transactions: PASS (${repoMigrationFiles.length} migrations validated, 8 legacy stripped)`);
   });
 
   it('exactly 8 migrations are stripped and match the authoritative whitelist', () => {
     const results = scanAndValidateMigrations(DEFAULT_MIGRATIONS_DIR);
-    expect(results.length).toBe(43);
+    expect(results.map(({ filename }) => filename)).toEqual(repoMigrationFiles);
 
     const stripped = results.filter((r) => r.stripped).map((r) => r.filename);
     expect(stripped.length).toBe(8);

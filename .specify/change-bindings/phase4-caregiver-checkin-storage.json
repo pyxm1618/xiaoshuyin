@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "changeId": "phase4-caregiver-checkin-storage",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "phase4-caregiver-action-plan",
+      "specPath": "specs/phase4-caregiver-action-plan",
+      "implementationPaths": [
+        "db/migrations/054_phase4_caregiver_checkin.sql"
+      ]
+    }
+  ]
+}
