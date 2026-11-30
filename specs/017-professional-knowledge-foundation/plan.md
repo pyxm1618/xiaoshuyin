@@ -81,3 +81,88 @@ events and the denial receipt. Migration 043 continues to reserve formal
 success events for the existing function owners. Verify policy composition,
 legitimate family and Professional Knowledge writes, denial receipts, and the
 migration ledger on fresh, upgrade and replay paths.
+
+## Bounded consumption authority for Slice 24 T2403
+
+Phase 3, V1-C34, V1技术设计 §9 and §36, 总体技术架构 §11,
+Slice 17 T1703/T1704/T1706 and Slice 24 Plan §§2–3. The existing
+consumer's injected Approval resolver cannot verify the current Reviewer in
+a family transaction: migration 026 requires ADMIN and delegates to the
+ADMIN-only migration 025 target helper. Keep both ADMIN paths intact.
+This admission covers the upstream read seam only.
+
+### Contract and implementation
+
+- In `apps/server/api/src/services/professional-knowledge-consumption.ts`,
+  expose a server-only in-transaction consumer authority resolver. Reuse the
+  existing family gate order (verified account/person, Family Manager, exact
+  Case, target membership, Compliance/Consent, Safety) before checking any
+  version. Preserve the public consumption contract and unavailable production
+  defaults. Slice 24 will use the gated resolver with its own transaction at
+  each admission or release boundary. Existing shared service ownership applies.
+- Use `apps/server/api/src/services/professional-knowledge.ts` to share
+  Provider-result processing and the canonical semantic hash and approval/
+  qualification validation with the ADMIN path. Keep ADMIN Staff locking
+  and trusted submission unchanged. The consumer uses a two-step interface.
+  After an authorized bounded preflight identifies immutable requests, close
+  the transaction and resolve or revalidate the exact proof through the
+  existing Approval Provider and resolve Qualification through its existing
+  Provider. Hold only attempt-local responses and exact preflight inputs.
+  Reopen with the same authenticated actor and scope, repeat existing family
+  gates before trusting the inputs, relist the required candidate set and
+  reject drift, and rebind each response to the current version and scope in
+  that transaction. Never reuse responses between admission and release.
+  Scope, proof ID, version, reviewer and qualification must match. Consumed
+  proof evidence is a binding witness.
+- In `packages/domain/src/professional-knowledge-repository.ts`, call the
+  fixed read-only SQL command with exact Case, version ID/revision, proof
+  ID, semantic binding hash, and the returned proof's Reviewer and
+  qualification binding. No consumer API accepts a free-standing Staff tuple.
+  The reserved forward migration is
+  `db/migrations/058_professional_knowledge_consumption_authority.sql`.
+- Use the existing scoped SQL command pattern with a hardened search path,
+  schema-qualified objects, no public execute, and explicit runtime session
+  and purpose checks. The owner is the existing NOBYPASSRLS migration owner
+  solely while executing the fixed SECURITY DEFINER command. SELECT-only
+  FORCE RLS policies as needed apply only to that owner, the ordinary
+  runtime session, the consumption purpose and the relevant row predicates.
+  The application connects as the ordinary runtime role and never SET ROLE.
+  The server gate binds the authenticated actor and exact scope to the
+  connection; custom GUC values alone are not authentication. The direct
+  SQL call independently checks identity and the relational scope below.
+  No HTTP route accepts SQL arguments or Provider results from the family. The fixed database command must verify current account/person,
+  manager membership and the exact open Case under the existing family
+  context. A version must be currently consumable and match its recorded
+  publication proof, exact Reviewer tuple, content/source/semantic hashes,
+  and qualification binding before using the existing exact Staff predicate.
+  Reuse that predicate via owner-controlled visibility and preserve the
+  caller's Actor, Family, Case, Purpose and PostgreSQL transaction.
+  Do not introduce caller-set authority markers, grant raw Reviewer reads
+  to runtime, or give the read command any write or ADMIN entry point.
+  The SQL result is restricted to validity and, on a valid binding only,
+  the exact decision's time limit as needed for the final batch fence.
+  Missing/invalid/mismatched/hidden rows have the same negative result. The server keeps dependency outage distinct
+  from known invalidity and exposes the existing non-enumerating denial.
+  An old evidence row without the required canonical binding fails closed.
+- Use the caller's REPEATABLE READ local snapshot. Read Staff validity using
+  wall-clock time after Provider calls and validate version/proof/qualification
+  effective windows at the consumption decision. After all local candidate
+  checks, read one database wall-clock value before each rank/dispatch/release
+  decision and reject the whole attempt if any required candidate's earliest
+  Staff, version, proof or qualification expiry has elapsed. Before returning
+  there is no additional application await unrelated to the decision. The
+  same-snapshot read phase never awaits network I/O. Do not take Staff
+  mutation locks or global locks. After asynchronous retrieval stages, repeat
+  preflight, fresh Provider calls and final transaction for release. A commit
+  after the local snapshot is observed by the next snapshot. External
+  authority is observed only at its Provider validation boundaries. There is
+  no cross-system atomicity.
+
+### Admission and verification
+
+The migration path requires a separate Owner-merged exact ownership rule
+before implementation. Three existing production paths listed above already
+admit Slice 17. Implementation uses its own change binding and changes no
+Authority Docs, other Slice artifacts, CI, guard or historical migration.
+Review the exact admission diff before Owner merge. Use the existing
+T1703/T1704/T1706 evidence obligations and the additional contract below.
