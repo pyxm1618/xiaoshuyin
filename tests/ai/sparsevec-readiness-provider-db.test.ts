@@ -72,7 +72,7 @@ if (!shouldRun) {
     it('executes linked provider -> DB -> Chinese -> fusion -> sanitized evidence at frozen S', async () => {
       const subjectHeadS = gitOutput(['rev-parse', 'HEAD']);
       const admittedPlanningHead = '367e172e389d35f45bb83880504c325512ccf220';
-      const slice19CiRun = '46387717276';
+      const slice19CiRun = '46389639243';
       const manifestCommit = gitOutput(['log', '-1', '--format=%H', '--', MANIFEST_PATH]);
       const manifestRawText = readFileSync(resolve(ROOT, MANIFEST_PATH), 'utf8');
       const manifestParsed = JSON.parse(manifestRawText) as ChineseSampleManifest;
