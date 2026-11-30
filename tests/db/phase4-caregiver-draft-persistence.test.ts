@@ -131,7 +131,7 @@ async function createBasis(): Promise<Basis> {
 
   // Synthetic owner-authorized selection for storage tests. The runtime role
   // lacks write grants and the actual professional selection flow is absent.
-  const selection = await migrator.query(
+  const selection = await appScope(owner, family.id, tx => tx.query(
     `INSERT INTO intervention_instances (
        family_id,case_id,owner_person_id,goal_id,goal_version,problem_formulation_id,
        problem_formulation_version,scene_id,stream_code,scene_package_version,
@@ -141,7 +141,7 @@ async function createBasis(): Promise<Basis> {
        'Test rationale','{"allowed":true}',$10) RETURNING id`,
     [family.id, caseRow.id, owner.personId, goal.goal_id, formulation.id, code,
       definition.id, definition.version, definition.contentHash, dependencies],
-  );
+  ), 'FAMILY_MANAGEMENT', migrator);
   return { ...owner, familyId: family.id, caseId: caseRow.id, goalId: goal.goal_id,
     formulationId: formulation.id, instanceId: selection.rows[0].id, dependencies };
 }
@@ -188,6 +188,22 @@ function persistDraft(
 ) {
   return appScope(basis, basis.familyId,
     tx => draft(tx, basis, version, predecessorId, tasks, status), 'FAMILY_MANAGEMENT', migrator);
+}
+
+function repeatSelection(tx: pg.PoolClient, basis: Basis, changedHash: string | null = null) {
+  return tx.query(
+    `INSERT INTO intervention_instances (
+       family_id,case_id,owner_person_id,goal_id,goal_version,problem_formulation_id,
+       problem_formulation_version,scene_id,stream_code,scene_package_version,
+       intervention_code,intervention_definition_id,intervention_definition_version,
+       intervention_definition_hash,rationale,eligibility_result,dependency_refs)
+     SELECT family_id,case_id,owner_person_id,goal_id,goal_version,problem_formulation_id,
+       problem_formulation_version,scene_id,stream_code,scene_package_version,
+       intervention_code,intervention_definition_id,intervention_definition_version,
+       COALESCE($2, intervention_definition_hash),rationale,eligibility_result,dependency_refs
+       FROM intervention_instances WHERE id=$1`,
+    [basis.instanceId, changedHash],
+  );
 }
 
 describe('Phase 4 immutable draft persistence in PostgreSQL', () => {
@@ -254,23 +270,36 @@ describe('Phase 4 immutable draft persistence in PostgreSQL', () => {
   });
 
   it('keeps selection history exact and denies forged release hashes', async () => {
-    const insertWithHash = `INSERT INTO intervention_instances (
-      family_id,case_id,owner_person_id,goal_id,goal_version,problem_formulation_id,
-      problem_formulation_version,scene_id,stream_code,scene_package_version,
-      intervention_code,intervention_definition_id,intervention_definition_version,
-      intervention_definition_hash,rationale,eligibility_result,dependency_refs)
-      SELECT family_id,case_id,owner_person_id,goal_id,goal_version,problem_formulation_id,
-      problem_formulation_version,scene_id,stream_code,scene_package_version,
-      intervention_code,intervention_definition_id,intervention_definition_version,
-      $2,rationale,eligibility_result,dependency_refs FROM intervention_instances WHERE id=$1`;
-    await expect(migrator.query(insertWithHash, [first.instanceId, '0'.repeat(64)])).rejects.toMatchObject({
+    const mismatched = (tx: pg.PoolClient) => repeatSelection(tx, first, '0'.repeat(64));
+    await expect(appScope(first, first.familyId, mismatched, 'FAMILY_MANAGEMENT', migrator)).rejects.toMatchObject({
       code: '23503',
       constraint: 'intervention_instances_exact_release_fk',
     });
-    await expect(appScope(first, first.familyId, tx => tx.query(insertWithHash, [first.instanceId, '0'.repeat(64)])))
+    await expect(appScope(first, first.familyId, mismatched))
       .rejects.toMatchObject({ code: '42501' });
     await expect(migrator.query('UPDATE intervention_instances SET rationale=$1 WHERE id=$2', ['rewrite', first.instanceId]))
       .rejects.toMatchObject({ code: '23514' });
+  });
+
+  it('keeps historical rows readable and withholds both new writes after Formulation review invalidation', async () => {
+    const owner = await createBasis();
+    const predecessor = (await persistDraft(owner)).rows[0];
+    await admin.query(
+      "UPDATE problem_formulations SET review_state='NEEDS_REVIEW' WHERE id=$1",
+      [owner.formulationId],
+    );
+
+    await expect(appScope(owner, owner.familyId, tx => repeatSelection(tx, owner), 'FAMILY_MANAGEMENT', migrator))
+      .rejects.toMatchObject({ code: '23514', message: 'CAREGIVER_DRAFT_FORMULATION_NOT_CURRENT' });
+    await expect(persistDraft(owner, 2, predecessor.id))
+      .rejects.toMatchObject({ code: '23514', message: 'CAREGIVER_DRAFT_FORMULATION_NOT_CURRENT' });
+
+    await appScope(owner, owner.familyId, async tx => {
+      expect((await tx.query('SELECT id FROM intervention_instances WHERE case_id=$1', [owner.caseId])).rows)
+        .toEqual([{ id: owner.instanceId }]);
+      expect((await tx.query('SELECT id FROM plan_versions WHERE case_id=$1', [owner.caseId])).rows)
+        .toEqual([{ id: predecessor.id }]);
+    });
   });
 
   it('scopes reads by the live caregiver Account, family membership, and purpose', async () => {
