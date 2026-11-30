@@ -393,7 +393,10 @@ export const CasePhase = z.enum([
 ]);
 export type CasePhaseType = z.infer<typeof CasePhase>;
 
-export const CreateCaseRequest = z.strictObject({});
+export const CreateCaseRequest = z.union([
+  z.strictObject({}),
+  z.strictObject({ mode: z.literal('START_PRIMARY') }),
+]);
 export type CreateCaseRequestType = z.infer<typeof CreateCaseRequest>;
 
 export const CaseResponse = z.strictObject({
@@ -457,14 +460,26 @@ export const SwitchPrimaryCaseResponse = z.strictObject({
 export type SwitchPrimaryCaseResponseType = z.infer<typeof SwitchPrimaryCaseResponse>;
 
 // ── Evidence Core message schemas (Slice 3) ─────────────────
-// `content` is the only legal business field. The idempotency key travels in
-// the `Idempotency-Key` HTTP header and is rejected inside the body. The
-// response deliberately never echoes raw content (the idempotency response
-// snapshot must not become a second copy of the message).
+// The legacy request is strict. Initial statements are explicitly selected,
+// and both variants record raw content once without echoing it in a receipt.
+const CaseMessageContent = z.string().min(1).max(8000).refine(hasOnlyPairedUtf16Surrogates);
 
-export const CreateCaseMessageRequest = z.strictObject({
-  content: z.string().min(1).max(8000).refine(hasOnlyPairedUtf16Surrogates),
+const InitialProblemStatementRequest = z.strictObject({
+  content: CaseMessageContent,
+  mode: z.literal('INITIAL_PROBLEM_STATEMENT'),
+  expectedCaseVersion: z.number().int().min(1).max(2147483647),
+  source: z.enum(['SELF_STATEMENT', 'RELAYED_BY_SUBMITTER']),
+  submission: z.union([
+    z.strictObject({ kind: z.literal('W1_CREATED'), startIdempotencyKey: z.string().min(8).max(128) }),
+    z.strictObject({ kind: z.literal('CASE_SCOPED') }),
+  ]),
 });
+export type InitialProblemStatementRequestType = z.infer<typeof InitialProblemStatementRequest>;
+
+export const CreateCaseMessageRequest = z.union([
+  z.strictObject({ content: CaseMessageContent }),
+  InitialProblemStatementRequest,
+]);
 export type CreateCaseMessageRequestType = z.infer<typeof CreateCaseMessageRequest>;
 
 export const CaseMessageResponse = z.strictObject({
@@ -473,6 +488,19 @@ export const CaseMessageResponse = z.strictObject({
   recordedAt: z.string().datetime(),
 });
 export type CaseMessageResponseType = z.infer<typeof CaseMessageResponse>;
+
+export const InitialProblemStatementReceiptResponse = z.strictObject({
+  receipt: CaseMessageResponse.nullable(),
+});
+
+export const InitialProblemStatementConflictError = z.strictObject({
+  code: z.enum([
+    'INITIAL_STATEMENT_RECHECK_REQUIRED',
+    'INITIAL_STATEMENT_ALREADY_RECORDED',
+    'INITIAL_STATEMENT_START_NOT_CREATED',
+  ]),
+  message: z.string(),
+});
 
 export const UnauthenticatedError = z.strictObject({
   code: z.enum(['UNAUTHENTICATED']),
