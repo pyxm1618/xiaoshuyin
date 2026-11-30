@@ -17,7 +17,7 @@ const req = (patch: Partial<EmbeddingRequest> = {}): EmbeddingRequest => ({
   denseDimension: 4, items: ['synthetic alpha'], ...patch,
 });
 const wrapped = (patch: { dense?: unknown; sparse?: unknown; includeSparse?: boolean; total?: unknown; omitPrompt?: boolean } = {}): unknown => {
-  const item: Record<string, unknown> = { index: 0, embedding: patch.dense ?? [1,2,3,4] };
+  const item: Record<string, unknown> = { text_index: 0, embedding: patch.dense ?? [1,2,3,4] };
   if (patch.includeSparse !== false) item['sparse_embedding'] = patch.sparse ?? [{ index: 111290, value: .4 }, { index: 1130, value: .2 }];
   const usage: Record<string, unknown> = { total_tokens: patch.total ?? 7 };
   if (!patch.omitPrompt) usage['prompt_tokens'] = 7;
@@ -52,8 +52,8 @@ describe('Slice 20 embedding provider contract', () => {
 
   it('normalizes order and accepts sparse index 111290 independent of dense dimension', async () => {
     const body = { request_id:'p', output:{ embeddings:[
-      { index:1, embedding:[2,2,2,2], sparse_embedding:[] },
-      { index:0, embedding:[1,1,1,1], sparse_embedding:[{index:7149,value:.7},{index:111290,value:.3},{index:3759,value:.2},{index:1130,value:.1}] },
+      { text_index:1, embedding:[2,2,2,2], sparse_embedding:[] },
+      { text_index:0, embedding:[1,1,1,1], sparse_embedding:[{index:7149,value:.7},{index:111290,value:.3},{index:3759,value:.2},{index:1130,value:.1}] },
     ]}, usage:{total_tokens:9} };
     const { o } = await call(body, { r:req({ items:['a','b'] }) }); expect(o.kind).toBe('OK');
     if (o.kind === 'OK') { expect(o.result.items.map(x=>x.index)).toEqual([0,1]); expect(o.result.items[0]?.sparse?.map(x=>x.index)).toEqual([1130,3759,7149,111290]); expect(o.result.items[0]?.observedMaxSparseIndex).toBe(111290); }
@@ -88,17 +88,17 @@ describe('Slice 20 embedding provider contract', () => {
 
   it('rejects cardinality/index incompleteness for the whole batch', async () => {
     fail((await call(wrapped(), { r:req({items:['a','b']}) })).o, 'DENSE_CARDINALITY_MISMATCH');
-    const body={request_id:'p',output:{embeddings:[{index:0,embedding:[1,1,1,1],sparse_embedding:[]},{index:0,embedding:[2,2,2,2],sparse_embedding:[]}]},usage:{total_tokens:3}};
-    fail((await call(body,{r:req({items:['a','b']})})).o,'RESPONSE_MALFORMED');
+    const body={request_id:'p',output:{embeddings:[{text_index:0,embedding:[1,1,1,1],sparse_embedding:[]},{text_index:0,embedding:[2,2,2,2],sparse_embedding:[]}]},usage:{total_tokens:3}};
+    fail((await call(body,{r:req({items:['a','b']})})).o,'MALFORMED_PROVIDER_RESPONSE');
   });
 
   it('rejects N+1 provider embeddings without truncation', async () => {
-    const body={request_id:'p',output:{embeddings:[{index:0,embedding:[1,1,1,1],sparse_embedding:[]},{index:1,embedding:[2,2,2,2],sparse_embedding:[]}]},usage:{total_tokens:3}};
+    const body={request_id:'p',output:{embeddings:[{text_index:0,embedding:[1,1,1,1],sparse_embedding:[]},{text_index:1,embedding:[2,2,2,2],sparse_embedding:[]}]},usage:{total_tokens:3}};
     fail((await call(body)).o,'DENSE_CARDINALITY_MISMATCH');
   });
 
   it('fails the whole batch when the second embedding is invalid', async () => {
-    const body={request_id:'p',output:{embeddings:[{index:0,embedding:[1,1,1,1],sparse_embedding:[]},{index:1,embedding:[2,2,Number.NaN,2],sparse_embedding:[]}]},usage:{total_tokens:3}};
+    const body={request_id:'p',output:{embeddings:[{text_index:0,embedding:[1,1,1,1],sparse_embedding:[]},{text_index:1,embedding:[2,2,Number.NaN,2],sparse_embedding:[]}]},usage:{total_tokens:3}};
     const outcome=(await call(body,{r:req({items:['a','b']})})).o; fail(outcome,'DENSE_INVALID_VALUE'); expect(outcome.kind).toBe('FAILED');
   });
 
@@ -245,6 +245,6 @@ describe('Slice 20 embedding provider contract', () => {
   });
 
   it('never leaks raw body, input, secret, or stack into failures', async () => {
-    const {o}=await call({request_id:'p',output:{embeddings:[{index:0,embedding:[1,2]}]},secret:'raw-marker'}); fail(o,'DIMENSION_MISMATCH'); const s=JSON.stringify(o); for(const x of ['test-secret','raw-marker','synthetic alpha','stack']) expect(s).not.toContain(x);
+    const {o}=await call({request_id:'p',output:{embeddings:[{text_index:0,embedding:[1,2]}]},secret:'raw-marker'}); fail(o,'DIMENSION_MISMATCH'); const s=JSON.stringify(o); for(const x of ['test-secret','raw-marker','synthetic alpha','stack']) expect(s).not.toContain(x);
   });
 });
