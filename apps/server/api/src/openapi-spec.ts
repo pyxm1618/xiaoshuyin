@@ -59,6 +59,8 @@ import {
   BindingContextInvalidError,
   CreateCaseMessageRequest,
   CaseMessageResponse,
+  InitialProblemStatementReceiptResponse,
+  InitialProblemStatementConflictError,
   SwitchPrimaryCaseRequest,
   SwitchPrimaryCaseResponse,
   UnauthenticatedError,
@@ -206,6 +208,8 @@ export function buildOpenApiDocument() {
     CaseNotFoundError: toJsonSchema(CaseNotFoundErrorSchema),
     CreateCaseMessageRequest: toJsonSchema(CreateCaseMessageRequest),
     CaseMessageResponse: toJsonSchema(CaseMessageResponse),
+    InitialProblemStatementReceiptResponse: toJsonSchema(InitialProblemStatementReceiptResponse),
+    InitialProblemStatementConflictError: toJsonSchema(InitialProblemStatementConflictError),
     SwitchPrimaryCaseRequest: toJsonSchema(SwitchPrimaryCaseRequest),
     SwitchPrimaryCaseResponse: toJsonSchema(SwitchPrimaryCaseResponse),
     UnauthenticatedError: toJsonSchema(UnauthenticatedError),
@@ -570,12 +574,13 @@ export function buildOpenApiDocument() {
         parameters: [paramRef('IdempotencyKeyHeader')],
         requestBody: refBody('CreateCaseRequest'),
         responses: {
+          '200': refResponse('普通开始承接获准读取的当前主案', 'CaseResponse'),
           '201': refResponse('Case 已创建（或幂等重放原结果）', 'CaseResponse'),
           '401': errorResponse('`UNAUTHENTICATED`'),
           '403': refResponse('`CASE_ACCESS_DENIED`', 'CaseAccessDeniedError'),
           '404': refResponse('`CURRENT_FAMILY_NOT_FOUND`', 'CurrentFamilyNotFoundError'),
           '409': errorResponse(
-            '`CURRENT_FAMILY_AMBIGUOUS`（current Family 无法唯一解析，真实可达） / `IDEMPOTENCY_PAYLOAD_MISMATCH`（共享幂等合同；当前 public HTTP command shape 下不可达）'
+            '`CURRENT_FAMILY_AMBIGUOUS` / `IDEMPOTENCY_PAYLOAD_MISMATCH` / `CASE_START_RECHECK_REQUIRED`（普通开始的历史主案已变更，请重新查询）'
           ),
           '422': errorResponse('`VALIDATION_ERROR`'),
           '500': errorResponse('`INTERNAL_ERROR`'),
@@ -646,14 +651,37 @@ export function buildOpenApiDocument() {
             oneOf: [ref('CurrentFamilyNotFoundError'), ref('CaseNotFoundError')],
           }),
           '409': jsonResponse(
-            '`CURRENT_FAMILY_AMBIGUOUS` / `IDEMPOTENCY_PAYLOAD_MISMATCH`',
+            '`CURRENT_FAMILY_AMBIGUOUS` / `IDEMPOTENCY_PAYLOAD_MISMATCH` / initial statement conflicts',
             {
               oneOf: [
                 ref('CurrentFamilyAmbiguousError'),
                 ref('IdempotencyPayloadMismatchError'),
+                ref('InitialProblemStatementConflictError'),
               ],
             }
           ),
+          '422': refResponse('`VALIDATION_ERROR`', 'ValidationError'),
+          '500': refResponse('`INTERNAL_ERROR`', 'InternalError'),
+        },
+      },
+    },
+    '/api/v1/cases/{id}/messages/initial-statement-receipt': {
+      get: {
+        tags: ['case'],
+        operationId: 'getInitialProblemStatementReceipt',
+        summary: 'Recover a current initial problem statement receipt',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+          paramRef('IdempotencyKeyHeader'),
+        ],
+        responses: {
+          '200': refResponse('Current receipt or unconfirmed', 'InitialProblemStatementReceiptResponse'),
+          '401': refResponse('`UNAUTHENTICATED`', 'UnauthenticatedError'),
+          '404': jsonResponse('`CURRENT_FAMILY_NOT_FOUND` / `CASE_NOT_FOUND`', {
+            oneOf: [ref('CurrentFamilyNotFoundError'), ref('CaseNotFoundError')],
+          }),
+          '409': refResponse('`CURRENT_FAMILY_AMBIGUOUS`', 'CurrentFamilyAmbiguousError'),
           '422': refResponse('`VALIDATION_ERROR`', 'ValidationError'),
           '500': refResponse('`INTERNAL_ERROR`', 'InternalError'),
         },

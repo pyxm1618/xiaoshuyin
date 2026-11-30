@@ -136,6 +136,7 @@ expect(output).toContain('APPLY 005_case_participant_core.sql');
     expect(output).toContain('APPLY 028_professional_knowledge_authority_boundary_remediation.sql');
     expect(output).toContain('APPLY 029_staff_assignment_control_plane.sql');
     expect(output).toContain('APPLY 039_final_bounded_remediation.sql');
+    expect(output).toContain('APPLY 041_evidence_conflict_group_immutability.sql');
     expect(output).toContain(`Migration complete: ${repoMigrationFiles.length - PRE_EVIDENCE_MIGRATIONS.length} new, ${PRE_EVIDENCE_MIGRATIONS.length} previously applied.`);
 
     // Data survival.
@@ -196,6 +197,7 @@ expect(output).toContain('APPLY 005_case_participant_core.sql');
     );
     const filenames = migrationRows.map((r: { filename: string }) => r.filename);
     expect(filenames).toEqual(repoMigrationFiles);
+    expect(filenames).toContain('041_evidence_conflict_group_immutability.sql');
     expect(filenames.filter((filename) => filename <= '040_consent_dependency_canonical_matching.sql')).toEqual([
       '001_initial_schema.sql',
       '002_case_core.sql',
