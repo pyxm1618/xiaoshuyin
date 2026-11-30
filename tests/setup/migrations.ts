@@ -1,6 +1,12 @@
 import { readdirSync } from 'node:fs';
 import type { Client } from 'pg';
 import { expect } from 'vitest';
+import {
+  expectPhase4DraftPolicyInventory,
+  expectPhase4BoundaryInventory,
+  expectPhase4ExecutionInventory,
+  phase4StorageTables,
+} from './phase4-migration-inventory.js';
 
 // Independently enumerate the inputs. Tests compare these with runner reports
 // and PostgreSQL's ledger, without using the runner's migration discovery.
@@ -18,9 +24,15 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
     ['knowledge_embeddings_admin_insert', 'INSERT'],
     ['knowledge_embeddings_current_read', 'SELECT'],
   ] as const;
+  const consumptionMigration = '058_professional_knowledge_consumption_authority.sql';
+  const expectedConsumptionPolicies = [
+    ['professional_knowledge_versions_consumption_authority_read', 'professional_knowledge_versions'],
+    ['professional_knowledge_approval_evidence_consumption_read', 'professional_knowledge_approval_evidence'],
+    ['staff_assignments_knowledge_consumption_read', 'staff_assignments'],
+  ] as const;
   const { rows: appliedMigrations } = await client.query<{ filename: string }>(
     `SELECT filename FROM schema_migrations WHERE filename = ANY($1::text[])`,
-    [[...expectedAuditPolicies.map(([filename]) => filename), projectionMigration]]
+    [[...expectedAuditPolicies.map(([filename]) => filename), projectionMigration, consumptionMigration]]
   );
   const { rows: policies } = await client.query(
     `SELECT policyname, tablename, permissive, roles::text[] AS roles, cmd
@@ -28,9 +40,19 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
       WHERE schemaname = 'public'`
   );
 
+  await expectPhase4DraftPolicyInventory(client);
+  await expectPhase4ExecutionInventory(client);
+  await expectPhase4BoundaryInventory(client);
+  const phase4Tables = new Set<string>(phase4StorageTables);
+  const consumptionApplied = appliedMigrations.some(({ filename }) => filename === consumptionMigration);
   const projectionApplied = appliedMigrations.some(({ filename }) => filename === projectionMigration);
-  const auditMigrationsApplied = appliedMigrations.length - Number(projectionApplied);
-  expect(policies).toHaveLength(113 + auditMigrationsApplied + 2 * Number(projectionApplied));
+  const expectedAuditCount = expectedAuditPolicies.filter(([filename]) =>
+    appliedMigrations.some((migration) => migration.filename === filename)).length;
+  expect(policies.filter(({ tablename }) => !phase4Tables.has(tablename))).toHaveLength(
+    113 + expectedAuditCount +
+    (projectionApplied ? expectedProjectionPolicies.length : 0) +
+    (consumptionApplied ? expectedConsumptionPolicies.length : 0)
+  );
   for (const [policyname, cmd] of expectedProjectionPolicies) {
     expect(policies.filter((policy) => policy.policyname === policyname)).toEqual(projectionApplied ? [{
       policyname,
@@ -48,6 +70,15 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
       permissive: 'RESTRICTIVE',
       roles: ['xiaoshuyin_app'],
       cmd: 'INSERT',
+    }] : []);
+  }
+  for (const [policyname, tablename] of expectedConsumptionPolicies) {
+    expect(policies.filter((policy) => policy.policyname === policyname)).toEqual(consumptionApplied ? [{
+      policyname,
+      tablename,
+      permissive: 'PERMISSIVE',
+      roles: ['xiaoshuyin_migrator'],
+      cmd: 'SELECT',
     }] : []);
   }
 }

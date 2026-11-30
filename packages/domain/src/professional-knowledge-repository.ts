@@ -6,13 +6,17 @@
  * and approval resolution. This module never manufactures those authorities.
  */
 import type { Tx } from './repository.js';
-import { hashProfessionalKnowledgeApprovalBinding } from './professional-knowledge.js';
+import {
+  hashProfessionalKnowledgeApprovalBinding,
+  hasValidProfessionalQualificationTimestamps,
+} from './professional-knowledge.js';
 import type {
   ProfessionalKnowledgeSourceSnapshot,
   ProfessionalKnowledgeVersionSnapshot,
   ProfessionalKnowledgeScopeMetadata,
   StaffProfessionalReviewAuthorityResult,
   ProfessionalApprovalProof,
+  ProfessionalQualificationResult,
 } from './professional-knowledge.js';
 
 interface KnowledgeVersionDbRow {
@@ -82,6 +86,75 @@ export async function resolveProfessionalReviewStaffAuthority(
     // command will roll back and classify this as dependency unavailable.
     return { status: 'UNAVAILABLE', reason: 'STAFF_AUTHORITY_UNAVAILABLE' };
   }
+}
+
+export async function verifyProfessionalKnowledgeConsumption(
+  tx: Tx,
+  input: {
+    caseId: string;
+    version: ProfessionalKnowledgeVersionSnapshot;
+    proof: ProfessionalApprovalProof;
+    qualification: Extract<ProfessionalQualificationResult, { status: 'RESOLVED' }>;
+  },
+): Promise<{ valid: true; validUntil: Date | null } | { valid: false }> {
+  const { caseId, version, proof, qualification } = input;
+  if (
+    proof.approvalStatus !== 'APPROVED' ||
+    proof.publicationStatus !== 'EFFECTIVE' ||
+    proof.knowledgeId !== version.knowledgeId ||
+    proof.semanticVersion !== version.semanticVersion ||
+    proof.contentHash !== version.contentHash ||
+    proof.sourceSetHash !== version.sourceSetHash ||
+    proof.semanticBindingHash !== hashProfessionalKnowledgeApprovalBinding(version) ||
+    qualification.qualificationRef !== proof.qualificationRef ||
+    qualification.reviewerIdentity !== proof.reviewerIdentity ||
+    qualification.reviewerAccountId !== proof.reviewerAccountId ||
+    qualification.reviewerPersonId !== proof.reviewerPersonId ||
+    !hasValidProfessionalQualificationTimestamps(qualification)
+  ) {
+    return { valid: false };
+  }
+  const { rows } = await tx.query<{ valid: boolean; valid_until: Date | null }>(
+    `SELECT valid, valid_until
+       FROM app.verify_professional_knowledge_consumption(
+         $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14
+       )`,
+    [
+      caseId, version.id, version.revision, proof.proofId, proof.semanticBindingHash,
+      proof.reviewerAccountId, proof.reviewerPersonId, proof.reviewerIdentity,
+      proof.staffAssignmentRef, qualification.qualificationRef, qualification.scope,
+      proof.scope, qualification.validFrom, qualification.validTo,
+    ],
+  );
+  const decision = rows[0];
+  if (!decision || rows.length !== 1) {
+    throw new Error('Professional Knowledge consumption authority returned an invalid result');
+  }
+  return decision.valid ? { valid: true, validUntil: decision.valid_until } : { valid: false };
+}
+
+export async function lockCurrentProfessionalReviewAssignmentAtReview(
+  tx: Tx,
+  input: { assignmentId: string; accountId: string; personId: string; reviewedAt: string }
+): Promise<Date | null> {
+  // Staff revocation and Account disable both use this account lock.
+  await tx.query(
+    "SELECT pg_advisory_xact_lock(hashtextextended('AUTH_ACCOUNT:' || ($1::uuid)::text, 0))",
+    [input.accountId]
+  );
+  const { rows } = await tx.query<{ checked_at: Date }>(
+    `WITH decision_clock AS MATERIALIZED (SELECT clock_timestamp() AS checked_at)
+     SELECT checked_at
+       FROM staff_assignments CROSS JOIN decision_clock
+      WHERE id = $1
+        AND granted_at <= $4
+        AND valid_from <= $4
+        AND valid_from <= checked_at
+        AND (valid_until IS NULL OR valid_until > checked_at)
+        AND app.validate_professional_review_assignment($1, $2, $3)`,
+    [input.assignmentId, input.accountId, input.personId, input.reviewedAt]
+  );
+  return rows[0]?.checked_at ?? null;
 }
 
 async function insertSources(

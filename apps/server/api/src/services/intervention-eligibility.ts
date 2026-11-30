@@ -10,7 +10,6 @@ import {
   getCaseForUpdate,
   lockParticipationById,
   getSceneNodeState,
-  isProblemFormulationAuthoritativeExecutionBasis,
   lockCurrentProblemFormulation,
   type InterventionDefinitionExactRef,
   type InterventionEligibilityResult,
@@ -36,6 +35,7 @@ import {
   unavailableProductionInterventionProfessionalAuthorityProvider,
   type InterventionProfessionalAuthorityProvider,
 } from './intervention-professional-authority.js';
+import { isUsableProblemFormulationExecutionBasis } from './problem-formulations.js';
 
 const UUID_REF =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -191,7 +191,7 @@ export const productionInterventionOwnerAdapters:
     },
   });
 
-export async function evaluateCurrentInterventionEligibilityInTransaction(
+async function readCurrentInterventionEligibilityInTransaction(
   tx: pg.PoolClient,
   input: {
     actor: { accountId: string; personId: string };
@@ -205,7 +205,7 @@ export async function evaluateCurrentInterventionEligibilityInTransaction(
     unavailableProductionInterventionProfessionalAuthorityProvider,
   packageInclusionProvider: DigitalUseInterventionInclusionProvider =
     productionDigitalUseInterventionInclusionProvider
-): Promise<InterventionEligibilityResult> {
+): Promise<{ result: InterventionEligibilityResult; decisionTimestamp: number }> {
   // Authorization is first and uses the frozen CASE_READ + FAMILY_MANAGEMENT
   // composition. No protected professional/package/family details are read
   // before this succeeds.
@@ -239,7 +239,7 @@ export async function evaluateCurrentInterventionEligibilityInTransaction(
   const formulation = await lockCurrentProblemFormulation(tx, input.caseId);
   const authoritativeFormulation =
     formulation !== null &&
-    isProblemFormulationAuthoritativeExecutionBasis(formulation)
+    await isUsableProblemFormulationExecutionBasis(tx, formulation)
       ? formulation
       : null;
 
@@ -249,14 +249,18 @@ export async function evaluateCurrentInterventionEligibilityInTransaction(
   const requiredEvidence = new Set(
     definition?.semantic.supporting_evidence_requirements ?? []
   );
+  const formulationContent = authoritativeFormulation === null
+    ? null
+    : contentOf(authoritativeFormulation);
   const evidenceSet =
-    authoritativeFormulation === null || requiredEvidence.size === 0
+    formulationContent === null || requiredEvidence.size === 0
       ? { refs: [], members: [] }
-      : await deriveAuthoritativeEvidenceSet(
-          tx,
-          input.caseId,
-          contentOf(authoritativeFormulation)
-        );
+      : await deriveAuthoritativeEvidenceSet(tx, input.caseId, formulationContent);
+  const explicitConflictRefs = new Set(
+    formulationContent?.conflicts.flatMap(({ evidenceRefs }) =>
+      (evidenceRefs ?? []).map(canonicalEvidenceKey)
+    )
+  );
   const evidence: Record<
     string,
     {
@@ -275,7 +279,7 @@ export async function evaluateCurrentInterventionEligibilityInTransaction(
     if (!requiredEvidence.has(ref)) continue;
     evidence[ref] = {
       state:
-        member.conflictGroupId !== null
+        member.conflictGroupId !== null || explicitConflictRefs.has(ref)
           ? 'CONFLICTING'
           : member.unknownState === null
             ? member.usable
@@ -527,6 +531,26 @@ export async function evaluateCurrentInterventionEligibilityInTransaction(
     ],
   });
 
+  return { result, decisionTimestamp };
+}
+
+type EligibilityInputs = Parameters<typeof readCurrentInterventionEligibilityInTransaction>;
+
+/**
+ * Catalog previews preserve the eligibility gates without recording a command decision.
+ * Call under READ COMMITTED so that the post-chain-lock read sees earlier retirements.
+ */
+export async function previewCurrentInterventionEligibilityInTransaction(
+  ...inputs: EligibilityInputs
+): Promise<InterventionEligibilityResult> {
+  return (await readCurrentInterventionEligibilityInTransaction(...inputs)).result;
+}
+
+export async function evaluateCurrentInterventionEligibilityInTransaction(
+  ...inputs: EligibilityInputs
+): Promise<InterventionEligibilityResult> {
+  const [tx, input] = inputs;
+  const { result, decisionTimestamp } = await readCurrentInterventionEligibilityInTransaction(...inputs);
   await insertInterventionDefinitionAudit(tx, {
     familyId: input.familyId,
     actorAccountId: input.actor.accountId,

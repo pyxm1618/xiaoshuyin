@@ -563,3 +563,9 @@ spec.md / plan.md / research.md / data-model.md / quickstart.md / contracts/** /
 TARGETED CHECKLIST RE-VALIDATION ROUND 2 PASS
 READY FOR TASKS REMEDIATION ROUND 2
 ```
+
+## 同一 Case 的有限参与验收清单
+
+- [x] 参与授权及退出绑定各自 Person、Participation 和 Case（U11、V1-C20）。
+- [x] 本人反馈、管理人自有 Case message 和跨成员授权各有独立的可观察结果（V1-C21）。
+- [x] 验收明确技术用途、外部真实身份与权限的范围，使用实际路由和数据库。

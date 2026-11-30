@@ -6,6 +6,7 @@
  * notification objects, and `cases` carries no content columns.
  */
 
+import { predecessorTableNames } from '../setup/phase4-migration-inventory.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
@@ -140,7 +141,7 @@ describe('Case scope guard (T031)', () => {
     const { rows } = await verifyPool.query(
       `SELECT tablename FROM pg_tables WHERE schemaname = 'public'`
     );
-    const names = rows.map((r: any) => r.tablename);
+    const names = await predecessorTableNames(verifyPool, rows.map(row => row.tablename));
     for (const table of FORBIDDEN_TABLES) {
       expect(names, `forbidden table ${table}`).not.toContain(table);
     }
