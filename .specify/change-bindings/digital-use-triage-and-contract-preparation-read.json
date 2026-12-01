@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "changeId": "digital-use-contract-quiz-read",
+  "changeId": "digital-use-triage-and-contract-preparation-read",
   "classification": "FEATURE_IMPLEMENTATION",
   "featureBindings": [
     {
@@ -8,6 +8,7 @@
       "specPath": "specs/012-digital-use-assessment-runtime",
       "implementationPaths": [
         "apps/server/api/src/services/digital-use-assessment.ts",
+        "apps/server/api/src/services/digital-use-node-semantics.ts",
         "packages/contracts/src/digital-use-assessment-schemas.ts",
         "packages/generated/openapi.d.ts",
         "packages/generated/openapi.json",

@@ -407,6 +407,8 @@ It is legal only when all of the following are mechanically proven from the auth
 
 A2001 MUST NOT be inferred from absence of A2002/A2003, total duration, historical duration band, missing Evidence, model judgment, RAG content or a hidden/default branch.
 
+The initial A2001 read explains the integrated basis and invites the parent to request advice. The command accepts a separate explicit intent to continue the concern or return to other content. The table reserves the three clarification options for an intent that is still unclear after one repeat. The read identifies the unavailable clarification state while no such repeat is recorded.
+
 Approved downstream outcomes remain:
 
 - general Digital Use advice → A1000;
@@ -749,7 +751,7 @@ Rules:
 6. No extra public route is added merely to simplify tests.
 7. A200401 is never addressable as a node endpoint.
 8. (R07, final bounded remediation) GET node additively returns `content` and `targetCatalog`; no new public route is added.
-   - `content` is the backend-owned content projection for the requested node. It is `AVAILABLE` only for content that already exists in the frozen product Authority (the A3002 target-selection question, the A3000/A30x3 help content, and the A30x0 target pages). Professional questionnaire content without an approved version (A1001 / 01002 / 01003) and unregistered nodes return `UNAVAILABLE` with the exact `missing` list; the runtime never fabricates questions, options, dimensions or provenance.
+   - `content` is the backend-owned content projection for the requested node. It is `AVAILABLE` only for content that already exists in the frozen product Authority (the initial A2001 explanation and invitation in §8.5, the A2002 explanation and three choices in §8.6, the five A2003 family interview fields in §8.9, the A3002 target-selection question, the A3000/A30x3 help content, and the A30x0 target pages). Professional questionnaire content without an approved version (A1001 / 01002 / 01003) and unregistered nodes return `UNAVAILABLE` with the exact `missing` list; the runtime never fabricates questions, options, dimensions or provenance.
    - `targetCatalog` is non-null only for A3002 and lists the ten canonical target codes with display names, mandatory basis, the Case-specific mandatory judgment, current selection state, target revisions, `catalogVersion`, Authority provenance and structured `MANDATORY_TARGETS_UNSELECTED` guidance. When the 01002 / 01003 integrated triage evidence is unavailable the catalog reports `mandatoryStatus: UNAVAILABLE` with an `INTEGRATED_TRIAGE_EVIDENCE` missing item; a normal empty selection is never treated as a defect.
    - The mandatory judgment reuses the same rule that enforces target submission; an unselected mandatory target still fails A3002 with `TARGET_SELECTION_INVALID`.
 

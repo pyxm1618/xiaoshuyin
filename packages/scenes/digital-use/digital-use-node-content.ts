@@ -120,6 +120,81 @@ export const DIGITAL_USE_TARGET_SELECTION_CONTENT = Object.freeze({
   }),
 });
 
+// Family-facing triage content is bound to the frozen V1 table at registration.
+const TRIAGE_CONTENT_VERSION = 'digital-use-family-triage-content-v1';
+const TRIAGE_PROVENANCE = Object.freeze({
+  authorityDocument: 'Docs/V1产品需求.md',
+  authorityDocumentVersion: 'v3.9',
+  sourceBlob: '139cbe39153fcc5303b46a9d0f2b77e37a547030',
+  contentVersion: TRIAGE_CONTENT_VERSION,
+});
+
+const GENERAL_ADVICE_INVITATION: DigitalUseAvailableNodeContent = Object.freeze({
+  nodeCode: 'A2001',
+  contentVersion: TRIAGE_CONTENT_VERSION,
+  availability: 'AVAILABLE',
+  authorityKind: 'PRODUCT_FROZEN',
+  provenance: Object.freeze({ ...TRIAGE_PROVENANCE, sectionHeading: '原始需求正文镜像 / A2001' }),
+  body: '综合考虑手机使用的用途、时长、功能影响、睡眠、情绪、家庭关系和冲突等信息，目前暂未发现需要干预手机使用的充分依据。您可以继续表达担忧，了解建议后仍然可以返回继续解决手机使用问题。',
+  question: Object.freeze({
+    text: '您想了解更多数字使用建议吗？',
+    selection: 'SINGLE',
+    submissionKind: 'CHOICE',
+    minSelections: 1,
+    maxSelections: 1,
+    options: Object.freeze([Object.freeze({ value: 'GENERAL_ADVICE', label: '愿意去获得更多建议' })]),
+  }),
+  missing: Object.freeze([Object.freeze({
+    contentKind: 'CLARIFICATION_STATE_UNAVAILABLE' as const,
+    authorityRef: 'Docs/V1产品需求.md 原始需求正文镜像 / A2001',
+    reason: '三个澄清选项仅在重问一次后仍无法判断意图时展示。当前没有可验证的重问记录。',
+  })]),
+});
+
+const FURTHER_ASSESSMENT_CONTENT: DigitalUseAvailableNodeContent = Object.freeze({
+  nodeCode: 'A2002',
+  contentVersion: TRIAGE_CONTENT_VERSION,
+  availability: 'AVAILABLE',
+  authorityKind: 'PRODUCT_FROZEN',
+  provenance: Object.freeze({ ...TRIAGE_PROVENANCE, sectionHeading: '原始需求正文镜像 / A2002' }),
+  body: null,
+  question: Object.freeze({
+    text: '当前信息不足以用数字使用时长单独说明问题性质；家长可能还需要关注孩子其它方面的需求，建议做进一步评估。',
+    selection: 'SINGLE',
+    submissionKind: 'CHOICE',
+    minSelections: 1,
+    maxSelections: 1,
+    options: Object.freeze([
+      Object.freeze({ value: 'FURTHER_ASSESSMENT', label: '愿意做进一步评估' }),
+      Object.freeze({ value: 'OTHER_CONTENT', label: '希望了解一些其他内容' }),
+      Object.freeze({ value: 'CONTINUE_DIGITAL_USE', label: '坚持认为孩子使用手机有问题' }),
+    ]),
+  }),
+});
+
+const FAMILY_EXPECTATION_FIELDS = Object.freeze([
+  Object.freeze({ key: 'expectedDuration', kind: 'DURATION_MINUTES_PER_DAY', label: '期待孩子使用手机的时间长度是多长' }),
+  Object.freeze({ key: 'reason', kind: 'TEXT', label: '理由是什么？' }),
+  Object.freeze({ key: 'priorMethods', kind: 'TEXT', label: '之前采取过什么样的方式来试图解决这个问题？' }),
+  Object.freeze({ key: 'observedEffect', kind: 'TEXT', label: '效果' }),
+  Object.freeze({ key: 'difficulties', kind: 'TEXT', label: '有什么困难？' }),
+] as const);
+const FAMILY_EXPECTATIONS_INTERVIEW = Object.freeze({
+  fields: FAMILY_EXPECTATION_FIELDS,
+  unresolvedStates: Object.freeze(['UNKNOWN', 'NOT_COLLECTED', 'DECLINED', 'NOT_APPLICABLE'] as const),
+});
+
+const FAMILY_EXPECTATIONS_CONTENT: DigitalUseAvailableNodeContent = Object.freeze({
+  nodeCode: 'A2003',
+  contentVersion: TRIAGE_CONTENT_VERSION,
+  availability: 'AVAILABLE',
+  authorityKind: 'PRODUCT_FROZEN',
+  provenance: Object.freeze({ ...TRIAGE_PROVENANCE, sectionHeading: '原始需求正文镜像 / A2003' }),
+  body: FAMILY_EXPECTATION_FIELDS.map((field) => field.label).join('\n'),
+  interview: FAMILY_EXPECTATIONS_INTERVIEW,
+  question: null,
+});
+
 /**
  * Target-definition pages. Each target's A30x0 page text is transcribed
  * verbatim from the frozen product Authority section for that target; nodes
@@ -181,6 +256,7 @@ export interface DigitalUseMissingContentItem {
   readonly contentKind:
     | 'PROFESSIONAL_APPROVED_CONTENT'
     | 'APPROVED_CONTENT_VERSION'
+    | 'CLARIFICATION_STATE_UNAVAILABLE'
     | 'INTEGRATED_TRIAGE_EVIDENCE'
     | 'NODE_CONTENT_NOT_REGISTERED';
   readonly authorityRef: string;
@@ -218,6 +294,8 @@ const UNREGISTERED_CONTENT: readonly DigitalUseMissingContentItem[] = Object.fre
 
 export interface DigitalUseAvailableNodeContent {
   readonly quiz?: typeof CONTRACT_COMPREHENSION_QUIZ;
+  readonly missing?: readonly DigitalUseMissingContentItem[];
+  readonly interview?: typeof FAMILY_EXPECTATIONS_INTERVIEW;
   readonly nodeCode: string;
   readonly contentVersion: string;
   readonly availability: 'AVAILABLE';
@@ -233,7 +311,7 @@ export interface DigitalUseAvailableNodeContent {
   readonly question: {
     readonly text: string;
     readonly selection: 'SINGLE' | 'MULTI';
-    readonly submissionKind: 'TARGET_SELECTION';
+    readonly submissionKind: 'TARGET_SELECTION' | 'CHOICE';
     readonly minSelections: number;
     readonly maxSelections: number;
     readonly options: readonly { readonly value: string; readonly label: string }[];
@@ -286,6 +364,9 @@ export function resolveDigitalUseNodeContent(
 ): DigitalUseNodeContentDefinition | null {
   if (nodeCode === 'A4001') return CONTRACT_COMPREHENSION_CONTENT;
   if (nodeCode === 'A3002') return DIGITAL_USE_TARGET_SELECTION_CONTENT;
+  if (nodeCode === 'A2001') return GENERAL_ADVICE_INVITATION;
+  if (nodeCode === 'A2002') return FURTHER_ASSESSMENT_CONTENT;
+  if (nodeCode === 'A2003') return FAMILY_EXPECTATIONS_CONTENT;
   const targetPage = TARGET_PAGE_CONTENT[nodeCode];
   if (targetPage !== undefined) {
     return Object.freeze({
