@@ -257,3 +257,7 @@ command_type += CASE_MESSAGE_CREATE
 ## 13. Explicitly absent schema
 
 不得新增 `evidence_items`、`case_participants`、`assessments`、`problem_formulations`、`scene_node_states`、`scene_artifacts`、`goals`、`plans`、`tasks`、Safety、AI、Memory、Embedding、Notification 表或 future placeholder columns。
+
+## W2 首份陈述来源
+
+迁移 `055_initial_problem_statement_provenance.sql` 在既有 `dialogue_messages` 增加可空 `initial_statement_source` 与 `initial_statement_case_version`。两个字段为空的行沿用普通消息含义。首份陈述两字段均非空，来源为 `SELF_STATEMENT` 或 `RELAYED_BY_SUBMITTER`，版本为大于零的 Case 整数版本。约束显式检查非空组合，并以条件唯一索引限制每案一条首份陈述。既有原文、提交者、记录时间、组合外键和 RLS 继续提供身份和案归属；转述来源仍为提交者，独立被转述人不被推断。迁移不改历史行、表写权限或普通消息唯一性。

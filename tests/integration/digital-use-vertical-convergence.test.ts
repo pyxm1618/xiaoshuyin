@@ -1,11 +1,11 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import type { RoleplayAdapter } from '../../apps/server/api/src/services/digital-use-roleplay-adapter.js';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
-import { recordStatement } from '@xiaoshuyin/domain';
+import { getRoleplaySession, recordStatement } from '@xiaoshuyin/domain';
 import { resolveFamilyAllianceContent } from '@xiaoshuyin/scenes/digital-use';
 import { createAdminPool } from '../setup/db.js';
 import {
@@ -19,6 +19,7 @@ import {
 import {
   acceptInvite,
   createCase,
+  declineParticipation,
   invite,
 } from '../setup/participation.js';
 import {
@@ -32,6 +33,11 @@ import {
   TestProfessionalReviewContentProvider,
   normalizedReviewResponse,
 } from '../support/digital-use-review-professional-content.js';
+
+vi.mock('@xiaoshuyin/domain', async (importOriginal) => {
+  const domain = await importOriginal<typeof import('@xiaoshuyin/domain')>();
+  return { ...domain, getRoleplaySession: vi.fn(domain.getRoleplaySession) };
+});
 
 interface Fixture {
   manager: LoginResult;
@@ -672,10 +678,11 @@ describe('Digital Use vertical convergence', () => {
   }
 
 
-  async function bindAndAcceptCanonicalParticipant(
+  async function bindAndRespondCanonicalParticipant(
     f: Fixture,
     label: string,
-    personId = f.targetPersonId
+    personId = f.targetPersonId,
+    decision: 'ACCEPT' | 'DECLINE' = 'ACCEPT'
   ): Promise<{ personId: string; participationId: string; token: string }> {
     const created = await invite(
       app,
@@ -714,17 +721,14 @@ describe('Digital Use vertical convergence', () => {
     expect(session.json().binding).toBe('COMMITTED');
     const token = session.json().sessionToken as string;
 
-    const accepted = await acceptInvite(
-      app,
-      token,
-      target.invitationToken,
-      `phase3-${label}-accept-${crypto.randomUUID()}`
-    );
-    expect(accepted.statusCode, accepted.body).toBe(200);
-    expect(accepted.json()).toMatchObject({
+    const response = decision === 'ACCEPT'
+      ? await acceptInvite(app, token, target.invitationToken, `phase3-${label}-accept`)
+      : await declineParticipation(app, token, target.participationId, `phase3-${label}-decline`);
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json()).toMatchObject({
       id: target.participationId,
       personId,
-      state: 'ACTIVE',
+      state: decision === 'ACCEPT' ? 'ACTIVE' : 'DECLINED',
     });
     return { personId, participationId: target.participationId, token };
   }
@@ -876,6 +880,222 @@ describe('Digital Use vertical convergence', () => {
       },
     });
   }
+
+  it('reads a legacy solution document from its exact timeline without writing it back', async () => {
+    const f = await fixture('legacy-solution-read');
+    const initial = await advanceToParallelLanes(f);
+    const summary = initial.artifacts.find((artifact: any) => artifact.type === 'SOLUTION_SUMMARY');
+    const timeline = initial.artifacts.find((artifact: any) => artifact.type === 'TIMELINE');
+    await admin.query("UPDATE scene_artifacts SET data=data-'document' WHERE id=$1", [summary.id]);
+
+    const scene = await getScene(f);
+    expect(scene.downstream.available).toBe(true);
+    expect(scene.reachableNodes.map((node: any) => node.nodeCode)).not.toContain('A2010');
+    expect(scene.artifacts.find((artifact: any) => artifact.id === summary.id)).toEqual(summary);
+    const node = await app.inject({
+      method: 'GET',
+      url: `/api/v1/cases/${f.caseId}/scene/nodes/A2010`,
+      headers: auth(f.manager.token),
+    });
+    expect(node.statusCode, node.body).toBe(200);
+    expect(node.json().artifacts).toEqual([summary]);
+    const persisted = await admin.query('SELECT data,revision FROM scene_artifacts WHERE id=$1', [summary.id]);
+    expect(persisted.rows[0]).toMatchObject({
+      data: { derivedFromTimelineArtifactId: timeline.id },
+      revision: summary.revision,
+    });
+    expect(persisted.rows[0].data).not.toHaveProperty('document');
+
+    await withRlsTransaction(appPool, {
+      familyId: f.familyId,
+      accountId: f.manager.accountId,
+      personId: f.manager.personId,
+      purpose: 'FAMILY_MANAGEMENT',
+    }, (tx) => tx.query(
+      `INSERT INTO scene_artifacts
+         (family_id,case_id,scene_package_version,artifact_type,schema_version,source_node_code,
+          data,owner_person_id,visibility,source_refs,revision,supersedes_id)
+       SELECT family_id,case_id,scene_package_version,artifact_type,schema_version,source_node_code,
+              jsonb_set(data,'{timeline}','{"reviewDate":"2026-12-09"}'),
+              owner_person_id,visibility,source_refs,revision+1,id
+         FROM scene_artifacts WHERE id=$1`,
+      [timeline.id]
+    ));
+    const historical = await getScene(f);
+    expect(historical.artifacts.find((artifact: any) => artifact.id === summary.id)).toEqual(summary);
+
+    await admin.query("UPDATE scene_artifacts SET source_refs='[]'::jsonb WHERE id=$1", [summary.id]);
+    const unbound = await getScene(f);
+    expect(unbound.artifacts.find((artifact: any) => artifact.id === summary.id).data)
+      .not.toHaveProperty('document');
+  });
+
+  it('holds new work in both legacy lanes until the exact repaired solution is complete', async () => {
+    const f = await fixture('legacy-solution-progression');
+    const initial = await advanceToParallelLanes(f);
+    const timeline = initial.artifacts.find((artifact: any) => artifact.type === 'TIMELINE');
+    const summary = initial.artifacts.find((artifact: any) => artifact.type === 'SOLUTION_SUMMARY');
+    const laneActions = [
+      ['A3000', familySelfAssessment()],
+      ['A4001', { contentVersion: 'phone-use-contract-v1', answers: [true, false, false, false, false] }],
+    ] as const;
+    const laneRequests = laneActions.map(([nodeCode, response]) => ({
+      method: 'POST' as const,
+      url: `/api/v1/cases/${f.caseId}/scene/nodes/${nodeCode}/responses`,
+      headers: commandHeaders(f.manager.token, `legacy-lane-${nodeCode}-${crypto.randomUUID()}`),
+      payload: {
+        targetPersonId: f.targetPersonId,
+        expectedCaseVersion: initial.caseVersion,
+        expectedNodeRevision: initial.nodes.find((node: any) => node.nodeCode === nodeCode).revision,
+        expectedScenePackageVersion: initial.scenePackageVersion,
+        response,
+      },
+    }));
+    const quizReplay = {
+      ...laneRequests[1]!,
+      headers: commandHeaders(f.manager.token, `legacy-lane-replay-${crypto.randomUUID()}`),
+      payload: {
+        ...laneRequests[1]!.payload,
+        response: { contentVersion: 'phone-use-contract-v1', answers: [true, true, true, true, true] },
+      },
+    };
+    const accepted = await app.inject(quizReplay);
+    expect(accepted.statusCode, accepted.body).toBe(200);
+    laneRequests[1]!.payload.expectedNodeRevision =
+      accepted.json().nodes.find((node: any) => node.nodeCode === 'A4001').revision;
+
+    await admin.query("UPDATE scene_artifacts SET data=data-'document' WHERE id=$1", [summary.id]);
+    await admin.query(
+      "UPDATE scene_artifacts SET data=jsonb_set(data,'{timeline}','{\"undecided\":false}') WHERE id=$1",
+      [timeline.id]
+    );
+    const heldLanes = async () => {
+      for (const request of laneRequests) {
+        const held = await app.inject(request);
+        expect(held.statusCode, held.body).toBe(409);
+        expect(held.json().code).toBe('CASE_PHASE_CONFLICT');
+      }
+    };
+    await heldLanes();
+    const replay = await app.inject(quizReplay);
+    expect(replay.statusCode, replay.body).toBe(200);
+    expect(replay.json()).toEqual(accepted.json());
+
+    await admin.query('UPDATE scene_artifacts SET owner_person_id=$1 WHERE id=$2', [f.targetPersonId, summary.id]);
+    const otherAuthor = await getScene(f);
+    expect(otherAuthor.downstream).toMatchObject({ available: false, routeIntent: null });
+    expect(otherAuthor.reachableNodes.map((node: any) => node.nodeCode)).not.toContain('A2010');
+    await admin.query('UPDATE scene_artifacts SET owner_person_id=$1 WHERE id=$2', [f.manager.personId, summary.id]);
+
+    const readCorrection = async (expected: 'A2007' | 'A2010') => {
+      const scene = await getScene(f);
+      expect(scene.downstream).toMatchObject({ available: false, routeIntent: expected });
+      expect(scene.currentNode.nodeCode).toBe(expected);
+      expect(scene.reachableNodes.map((node: any) => node.nodeCode)).toContain(expected);
+      for (const nodes of [scene.activeNodes, scene.reachableNodes]) {
+        expect(nodes.map((node: any) => node.nodeCode)).not.toContain('A3000');
+        expect(nodes.map((node: any) => node.nodeCode)).not.toContain('A4001');
+      }
+      return scene.downstream.routeIntent;
+    };
+    await respondNode(f, await readCorrection('A2010'), { action: 'GENERATE_SUMMARY' });
+    await heldLanes();
+    await respondNode(f, await readCorrection('A2007'), { timeline: { reviewDate: '2026-12-03' } });
+    await heldLanes();
+    const repaired = await respondNode(f, await readCorrection('A2010'), { action: 'GENERATE_SUMMARY' });
+    expect(repaired.downstream.available).toBe(true);
+    expect(repaired.artifacts.find((artifact: any) => artifact.id === summary.id).data)
+      .not.toHaveProperty('document');
+
+    for (const request of laneRequests) {
+      const resumed = await app.inject(request);
+      expect(resumed.statusCode, resumed.body).toBe(200);
+    }
+    const final = await getScene(f);
+    expect(final.activeNodes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ nodeCode: 'A3001' }),
+      expect.objectContaining({ nodeCode: 'A4002' }),
+    ]));
+    const newSummary = repaired.artifacts.find((artifact: any) =>
+      artifact.type === 'SOLUTION_SUMMARY' && artifact.revision === 2
+    );
+    for (const [nodeCode] of laneActions) {
+      expect(final.nodes.find((node: any) => node.nodeCode === nodeCode).inputRefs)
+        .toEqual([{ type: 'SCENE_ARTIFACT', id: newSummary.id }]);
+    }
+  });
+
+  it('rechecks the recorded solution for independent roleplay and contract commands', async () => {
+    const f = await fixture('legacy-solution-direct-commands');
+    const initial = await advanceToParallelLanes(f);
+    await respondNode(f, 'A4001', {
+      contentVersion: 'phone-use-contract-v1',
+      answers: [true, false, false, false, false],
+    });
+    await respondNode(f, 'A4002', {
+      contentVersion: 'phone-use-contract-v1',
+      action: 'ACKNOWLEDGE_TEMPLATE',
+    });
+    const timeline = initial.artifacts.find((artifact: any) => artifact.type === 'TIMELINE');
+    const summary = initial.artifacts.find((artifact: any) => artifact.type === 'SOLUTION_SUMMARY');
+    await admin.query("UPDATE scene_artifacts SET data=data-'document' WHERE id=$1", [summary.id]);
+    await admin.query(
+      `UPDATE scene_artifacts SET data=jsonb_set(data,'{timeline}','{"undecided":false}') WHERE id=$1`,
+      [timeline.id]
+    );
+
+    const roleplayRequest = {
+      method: 'POST' as const,
+      url: `/api/v1/cases/${f.caseId}/digital-use/roleplays`,
+      headers: commandHeaders(f.manager.token, `legacy-roleplay-${crypto.randomUUID()}`),
+      payload: {
+        expectedCaseVersion: initial.caseVersion,
+        professionalContentVersion: 'test-professional-roleplay-v1',
+      },
+    };
+    const draft = { state: 'PENDING' };
+    const draftRequest = {
+      method: 'POST' as const,
+      url: `/api/v1/cases/${f.caseId}/digital-use/contract/drafts`,
+      headers: commandHeaders(f.manager.token, `legacy-contract-draft-${crypto.randomUUID()}`),
+      payload: {
+        expectedCaseVersion: initial.caseVersion,
+        adultPartyPersonId: f.manager.personId,
+        childPartyPersonId: f.targetPersonId,
+        sourceTemplateVersion: 'phone-use-contract-v1',
+        dependencyRefs: [],
+        terms: {
+          purpose: draft, phoneUseRules: draft, executionPeriod: draft, parentSupportMeasures: draft,
+          supervisionMeasures: draft, incentives: draft, breachResponsibilities: draft,
+        },
+      },
+    };
+    for (const request of [roleplayRequest, draftRequest]) {
+      const held = await app.inject(request);
+      expect(held.statusCode, held.body).toBe(409);
+      expect(held.json().code).toBe('CASE_PHASE_CONFLICT');
+    }
+    const effects = await admin.query(
+      `SELECT (SELECT count(*)::int FROM roleplay_sessions WHERE case_id=$1) AS sessions,
+              (SELECT count(*)::int FROM digital_use_contract_versions WHERE case_id=$1) AS contracts`,
+      [f.caseId]
+    );
+    expect(effects.rows).toEqual([{ sessions: 0, contracts: 0 }]);
+
+    await respondNode(f, 'A2010', { action: 'GENERATE_SUMMARY' });
+    await respondNode(f, 'A2007', { timeline: { reviewDate: '2026-12-03' } });
+    await respondNode(f, 'A2010', { action: 'GENERATE_SUMMARY' });
+    adapterAvailable = true;
+    try {
+      const resumed = await app.inject(roleplayRequest);
+      expect(resumed.statusCode, resumed.body).toBe(201);
+    } finally {
+      adapterAvailable = false;
+    }
+    const draftPrerequisites = await app.inject(draftRequest);
+    expect(draftPrerequisites.statusCode, draftPrerequisites.body).toBe(409);
+    expect(draftPrerequisites.json().code).toBe('PHONE_USE_CONTRACT_ILLEGAL_ENTRY');
+  });
 
   it('Golden E2E reaches real authority boundary without business-state fabrication', async () => {
     const f = await fixture('golden-e2e', productionBoundaryApp);
@@ -1690,6 +1910,24 @@ describe('Digital Use vertical convergence', () => {
       promptVersionRef: 'test-prompt:vertical-v1',
     });
 
+    const rating = await app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${f.caseId}/digital-use/roleplays/${session.id}/rate`,
+      headers: commandHeaders(f.manager.token, 'du-vertical-roleplay-rate'),
+      payload: { expectedCaseVersion: beforeRetry.caseVersion, turnId: turn.json().id, rating: 4 },
+    });
+    expect(rating.statusCode, rating.body).toBe(200);
+    const secondTurn = await app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${f.caseId}/digital-use/roleplays/${session.id}/turns`,
+      headers: commandHeaders(f.manager.token, 'du-vertical-roleplay-second-turn'),
+      payload: {
+        expectedCaseVersion: beforeRetry.caseVersion,
+        expectedSessionRevision: session.revision,
+        simulatedChildInput: 'What if we choose the rule together?',
+      },
+    });
+    expect(secondTurn.statusCode, secondTurn.body).toBe(201);
     const beforeSelect = await getScene(f);
     const a4003 = beforeSelect.nodes.find(
       (node: any) => node.nodeCode === 'A4003'
@@ -1862,6 +2100,176 @@ describe('Digital Use vertical convergence', () => {
     expect(casePhase.rows[0]?.phase).toBe('GOALS');
   });
 
+  it('preserves a child’s recorded participation refusal while the parent continues Family Alliance', async () => {
+    professionalReviewProvider.restore('FAMILY_ALLIANCE_REVIEW');
+    const f = await fixture('phase3-declined-alliance');
+    await advanceToParallelLanes(f);
+    await respondNode(f, 'A4001', {
+      contentVersion: 'phone-use-contract-v1',
+      answers: [true, false, false, false, false],
+    });
+    const refusal = await bindAndRespondCanonicalParticipant(f, 'declined-alliance', f.targetPersonId, 'DECLINE');
+
+    const continued = await completeCanonicalSleepRuntime(f);
+    const review = await submitCanonicalA5001(f, continued);
+    expect(review.statusCode, review.body).toBe(200);
+    expect(review.json().nodes.find((node: any) => node.nodeCode === 'A5001'))
+      .toMatchObject({ status: 'COMPLETED' });
+    const state = await admin.query(
+      `SELECT state::text,declined_at IS NOT NULL AS declined,
+              (SELECT count(*)::int FROM digital_use_contract_versions WHERE case_id=$2) AS contracts
+         FROM case_participants WHERE id=$1`,
+      [refusal.participationId, f.caseId]
+    );
+    expect(state.rows).toEqual([{ state: 'DECLINED', declined: true, contracts: 0 }]);
+    expect(review.json().nodes.some((node: any) => node.nodeCode === 'A4011')).toBe(false);
+  });
+
+  it('rechecks the same manager’s current adult eligibility before releasing saved A4003 turns', async () => {
+    const f = await fixture('a4003-replay-age-correction');
+    await advanceToParallelLanes(f);
+    await respondNode(f, 'A4001', {
+      contentVersion: 'phone-use-contract-v1',
+      answers: [true, false, false, false, false],
+    });
+    const scene = await respondNode(f, 'A4002', {
+      contentVersion: 'phone-use-contract-v1',
+      action: 'ACKNOWLEDGE_TEMPLATE',
+    });
+    const roleplayUrl = `/api/v1/cases/${f.caseId.toUpperCase()}/digital-use/roleplays`;
+    const priorAdapterAvailability = adapterAvailable;
+    adapterAvailable = true;
+    try {
+      const create = await app.inject({
+        method: 'POST',
+        url: roleplayUrl,
+        headers: commandHeaders(f.manager.token, 'a4003-replay-eligibility-create'),
+        payload: {
+          expectedCaseVersion: scene.caseVersion,
+          professionalContentVersion: 'test-professional-roleplay-v1',
+        },
+      });
+      expect(create.statusCode, create.body).toBe(201);
+      const session = create.json();
+      const request = (operation: string, key: string, payload: Record<string, unknown>) => ({
+        method: 'POST' as const,
+        url: `${roleplayUrl}/${session.id.toUpperCase()}/${operation}`,
+        headers: commandHeaders(f.manager.token, key),
+        payload: { expectedCaseVersion: scene.caseVersion, ...payload },
+      });
+
+      const firstInput = 'I want to keep the phone after our agreed stopping time.';
+      const turnRequest = request('turns', 'a4003-replay-eligibility-turn', {
+        expectedSessionRevision: session.revision, simulatedChildInput: firstInput,
+      });
+      const turn = await app.inject(turnRequest);
+      expect(turn.statusCode, turn.body).toBe(201);
+      const savedResponse = turn.json();
+      expect(savedResponse.simulatedParentOutput).toContain(firstInput);
+
+      const rateRequest = request('rate', 'a4003-replay-eligibility-rate', {
+        turnId: savedResponse.id, rating: 4,
+      });
+      const rating = await app.inject(rateRequest);
+      expect(rating.statusCode, rating.body).toBe(200);
+      expect(rating.json().simulatedParentOutput).toBe(savedResponse.simulatedParentOutput);
+
+      const second = await app.inject(request('turns', 'a4003-replay-eligibility-second-turn', {
+        expectedSessionRevision: session.revision, simulatedChildInput: 'How can we change the rule together?',
+      }));
+      expect(second.statusCode, second.body).toBe(201);
+      const beforeSelect = await getScene(f);
+      const selectRequest = request('select', 'a4003-replay-eligibility-select', {
+        turnId: savedResponse.id,
+        expectedSessionRevision: session.revision,
+        expectedNodeRevision: beforeSelect.nodes.find((node: any) => node.nodeCode === 'A4003').revision,
+      });
+      const selection = await app.inject(selectRequest);
+      expect(selection.statusCode, selection.body).toBe(200);
+      expect(selection.json().selectedTurn.simulatedParentOutput).toBe(savedResponse.simulatedParentOutput);
+      const replayRequests = [turnRequest, rateRequest, selectRequest];
+      const expectedResults = [turn, rating, selection].map((response) => ({
+        status: response.statusCode, body: response.json(),
+      }));
+      const replay = async () => {
+        const results = [];
+        for (const replayRequest of replayRequests) {
+          const response = await app.inject(replayRequest);
+          results.push({ status: response.statusCode, body: response.json() });
+        }
+        return results;
+      };
+      expect(await replay()).toEqual(expectedResults);
+
+      const withLowercaseCase = await app.inject({
+        ...turnRequest,
+        url: turnRequest.url.replace(f.caseId.toUpperCase(), f.caseId),
+      });
+      expect(withLowercaseCase.statusCode, withLowercaseCase.body).toBe(201);
+      expect(withLowercaseCase.json()).toEqual(savedResponse);
+
+      const withLowercaseSession = await app.inject({
+        ...turnRequest,
+        url: turnRequest.url.replace(session.id.toUpperCase(), session.id),
+      });
+      expect(withLowercaseSession.statusCode, withLowercaseSession.body).toBe(409);
+      expect(withLowercaseSession.json()).toMatchObject({ code: 'IDEMPOTENCY_PAYLOAD_MISMATCH' });
+
+      const correctAge = async (ageBand: 'ADULT' | 'MINOR_14_17' | 'UNKNOWN') => {
+        const corrected = await admin.query(
+          `UPDATE person_compliance_profiles
+              SET age_band=$2::age_band, minor_mode=($2::age_band='MINOR_14_17'), updated_at=now()
+            WHERE person_id=$1 AND verified_source='SELF_STATEMENT'`,
+          [f.manager.personId, ageBand]
+        );
+        expect(corrected.rowCount).toBe(1);
+      };
+      const deniedResults = [];
+      for (const [ageBand, code] of [
+        ['MINOR_14_17', 'FORBIDDEN'],
+        ['UNKNOWN', 'AGE_BAND_UNKNOWN'],
+      ] as const) {
+        await correctAge(ageBand);
+        deniedResults.push({ ageBand, code, outcomes: await replay() });
+      }
+      await correctAge('ADULT');
+      expect(await replay()).toEqual(expectedResults);
+
+      for (const { ageBand, code, outcomes } of deniedResults) {
+        expect(outcomes.map(({ status, body }) => ({ status, code: body.code })), ageBand)
+          .toEqual(Array.from({ length: 3 }, () => ({ status: 403, code })));
+        expect(JSON.stringify(outcomes)).not.toContain(firstInput);
+      }
+
+      // Keep the original Case URL and keys. A repository snapshot belonging
+      // to a different Case or session cannot establish this request's scope.
+      const sessionLookup = vi.mocked(getRoleplaySession);
+      const readSession = sessionLookup.getMockImplementation()!;
+      try {
+        for (const unexpectedScope of [
+          { case_id: crypto.randomUUID() },
+          { id: crypto.randomUUID() },
+        ]) {
+          sessionLookup.mockImplementation(async (...args) => {
+            const stored = await readSession(...args);
+            return stored === null ? null : { ...stored, ...unexpectedScope };
+          });
+          const mismatched = await replay();
+          expect(mismatched.map(({ status, body }) => ({ status, code: body.code })))
+            .toEqual(Array.from({ length: 3 }, () => ({
+              status: 404, code: 'PHONE_USE_CONTRACT_NOT_FOUND',
+            })));
+          expect(JSON.stringify(mismatched)).not.toContain(firstInput);
+        }
+      } finally {
+        sessionLookup.mockImplementation(readSession);
+      }
+      expect(await replay()).toEqual(expectedResults);
+    } finally {
+      adapterAvailable = priorAdapterAvailability;
+    }
+  });
+
   it('preserves the canonical roleplay and formal Contract path through A5002 without admin SQL business-state fabrication', async () => {
     professionalReviewProvider.restore('PHONE_USE_CONTRACT_REVIEW');
     adapterAvailable = true;
@@ -1912,28 +2320,61 @@ describe('Digital Use vertical convergence', () => {
     const a4003 = beforeSelect.nodes.find(
       (node: any) => node.nodeCode === 'A4003'
     );
-    const selected = await app.inject({
+    const select = (turnId: string, idempotencyKey: string) => app.inject({
       method: 'POST',
       url: `/api/v1/cases/${f.caseId}/digital-use/roleplays/${created.json().id}/select`,
-      headers: commandHeaders(
-        f.manager.token,
-        `phase3-roleplay-select-${crypto.randomUUID()}`
-      ),
+      headers: { ...auth(f.manager.token), 'idempotency-key': idempotencyKey },
       payload: {
         expectedCaseVersion: beforeSelect.caseVersion,
         expectedSessionRevision: created.json().revision,
-        turnId: turn.json().id,
+        turnId,
         expectedNodeRevision: a4003.revision,
       },
     });
+    const rate = (turnId: string) => app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${f.caseId}/digital-use/roleplays/${created.json().id}/rate`,
+      headers: commandHeaders(f.manager.token, `phase3-roleplay-rate-${turnId}`),
+      payload: { expectedCaseVersion: beforeSelect.caseVersion, turnId, rating: 4 },
+    });
+    const premature = await select(turn.json().id, 'phase3-roleplay-selection');
+    expect(premature.statusCode, premature.body).toBe(422);
+    expect((await rate(turn.json().id)).statusCode).toBe(200);
+    const ratedButSingleRound = await select(turn.json().id, 'phase3-roleplay-selection');
+    expect(ratedButSingleRound.statusCode, ratedButSingleRound.body).toBe(422);
+
+    const secondTurn = await app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${f.caseId}/digital-use/roleplays/${created.json().id}/turns`,
+      headers: commandHeaders(f.manager.token, 'phase3-roleplay-second-turn'),
+      payload: {
+        expectedCaseVersion: beforeSelect.caseVersion,
+        expectedSessionRevision: created.json().revision,
+        simulatedChildInput: 'What if I need the phone to call a friend?',
+      },
+    });
+    expect(secondTurn.statusCode, secondTurn.body).toBe(201);
+    expect(secondTurn.json().roundNumber).toBe(2);
+    const unratedSelection = await select(secondTurn.json().id, 'phase3-roleplay-unrated');
+    expect(unratedSelection.statusCode, unratedSelection.body).toBe(422);
+    expect(await getScene(f)).toEqual(beforeSelect);
+
+    const selected = await select(turn.json().id, 'phase3-roleplay-selection');
     expect(selected.statusCode, selected.body).toBe(200);
-    expect(selected.json().selectedTurn.provenance).toBe('SIMULATION');
+    expect(selected.json().selectedTurn).toMatchObject({
+      id: turn.json().id,
+      userRating: 4,
+      provenance: 'SIMULATION',
+    });
+    const replay = await select(turn.json().id, 'phase3-roleplay-selection');
+    expect(replay.statusCode, replay.body).toBe(200);
+    expect(replay.json()).toEqual(selected.json());
 
     scene = await respondNode(f, 'A4004', { tool: 'DURATION' });
     expect(scene.nodes.find((node: any) => node.nodeCode === 'A4005')?.status)
       .toBe('AVAILABLE');
 
-    const participant = await bindAndAcceptCanonicalParticipant(
+    const participant = await bindAndRespondCanonicalParticipant(
       f,
       'a5002-contract-party'
     );
@@ -1952,7 +2393,7 @@ describe('Digital Use vertical convergence', () => {
       ageBand: 'MINOR_14_17', ageBandSource: 'OTHER_MEMBER_RELAY',
     });
     expect(sibling.statusCode, sibling.body).toBe(201);
-    const otherParticipant = await bindAndAcceptCanonicalParticipant(f, 'contract-sibling', sibling.json().personId);
+    const otherParticipant = await bindAndRespondCanonicalParticipant(f, 'contract-sibling', sibling.json().personId);
     const contractEffects = async () => (await admin.query(
       `SELECT
         (SELECT count(*) FROM digital_use_contract_versions WHERE case_id=$1) AS contracts,
@@ -1979,6 +2420,7 @@ describe('Digital Use vertical convergence', () => {
     expect(rejectedDraft.json().code).toBe('PHONE_USE_CONTRACT_INVALID_PAYLOAD');
     expect(await contractEffects()).toEqual(beforeRejectedDraft);
     expect(await getScene(f)).toEqual(beforeDraft);
+    const pending = Object.fromEntries(Object.keys(terms).map((field) => [field, { state: 'PENDING' }]));
     const draft = await app.inject({
       method: 'POST',
       url: `/api/v1/cases/${f.caseId}/digital-use/contract/drafts`,
@@ -1993,7 +2435,7 @@ describe('Digital Use vertical convergence', () => {
         childParticipationId: participant.participationId,
         sourceTemplateVersion: 'phone-use-contract-v1',
         dependencyRefs: [],
-        terms,
+        terms: pending,
       },
     });
     expect(draft.statusCode, draft.body).toBe(201);
@@ -2002,6 +2444,41 @@ describe('Digital Use vertical convergence', () => {
       draftRevision: 1,
       status: 'DRAFT',
     });
+
+    const emptyConfirmations = await Promise.all([f.manager, participant].map((actor, index) => app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${f.caseId}/digital-use/contract/1/confirm`,
+      headers: commandHeaders(actor.token, `phase3-contract-empty-${index}`),
+      payload: { expectedCaseVersion: beforeDraft.caseVersion, expectedDraftRevision: 1 },
+    })));
+    expect(emptyConfirmations.map((result) => result.statusCode)).toEqual([422, 422]);
+    const stillDraft = await app.inject({
+      method: 'GET',
+      url: `/api/v1/cases/${f.caseId}/digital-use/contract/current`,
+      headers: auth(f.manager.token),
+    });
+    expect(stillDraft.json()).toMatchObject({
+      status: 'DRAFT', parentConfirmation: null, childConfirmation: null, activatedAt: null,
+    });
+    expect((await getScene(f)).nodes.some((node: any) => node.nodeCode === 'A4011')).toBe(false);
+
+    const concreteDraft = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/cases/${f.caseId}/digital-use/contract/drafts/1`,
+      headers: commandHeaders(f.manager.token, 'phase3-contract-concrete-draft'),
+      payload: {
+        expectedCaseVersion: beforeDraft.caseVersion,
+        expectedDraftRevision: 1,
+        dependencyRefs: [],
+        terms: {
+          ...pending,
+          phoneUseRules: terms.phoneUseRules,
+          incentives: { state: 'NOT_APPLICABLE', reason: 'We agreed on no rewards.' },
+        },
+      },
+    });
+    expect(concreteDraft.statusCode, concreteDraft.body).toBe(200);
+    expect(concreteDraft.json()).toMatchObject({ status: 'DRAFT', draftRevision: 2 });
 
     const beforeAdultConfirm = await getScene(f);
     const adultConfirm = await app.inject({
@@ -2013,7 +2490,7 @@ describe('Digital Use vertical convergence', () => {
       ),
       payload: {
         expectedCaseVersion: beforeAdultConfirm.caseVersion,
-        expectedDraftRevision: 1,
+        expectedDraftRevision: 2,
       },
     });
     expect(adultConfirm.statusCode, adultConfirm.body).toBe(200);
@@ -2029,13 +2506,13 @@ describe('Digital Use vertical convergence', () => {
       ),
       payload: {
         expectedCaseVersion: beforeChildConfirm.caseVersion,
-        expectedDraftRevision: 1,
+        expectedDraftRevision: 2,
       },
     });
     expect(childConfirm.statusCode, childConfirm.body).toBe(200);
     expect(childConfirm.json()).toMatchObject({
       version: 1,
-      draftRevision: 1,
+      draftRevision: 2,
       status: 'ACTIVE',
       childParticipationId: participant.participationId,
     });
@@ -2087,7 +2564,7 @@ describe('Digital Use vertical convergence', () => {
       subject: {
         contractId: childConfirm.json().id,
         contractVersion: 1,
-        contractRevision: 1,
+        contractRevision: 2,
         contractStatus: 'ACTIVE',
       },
     });

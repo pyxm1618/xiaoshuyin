@@ -5,6 +5,7 @@ import { configPlugin } from './plugins/config.js';
 import { registerAuthPlugin } from './plugins/auth.js';
 import { errorHandler, toHttpError } from './plugins/error-handler.js';
 import { registerAuthRoutes } from './routes/auth.js';
+import { registerServiceEntryRoute } from './routes/service-entry.js';
 import { registerMeRoutes } from './routes/me.js';
 import { registerStaffAuthorityRoutes } from './staff-authority/routes.js';
 import { registerFamilyRoutes } from './routes/families.js';
@@ -17,6 +18,7 @@ import { registerMessageRoutes } from './routes/messages.js';
 import { registerParticipationRoutes } from './routes/participations.js';
 import { registerProblemFormulationRoutes } from './routes/problem-formulations.js';
 import { registerGoalRoutes } from './routes/goals.js';
+import { registerCaregiverActionPlanRoutes } from './routes/caregiver-action-plan.js';
 import { registerDigitalUseAssessmentRoutes } from './routes/digital-use-assessment.js';
 import { registerDigitalUsePhoneContractRoutes } from './routes/digital-use-phone-contract.js';
 import { validatorCompiler, serializerCompiler } from 'fastify-type-provider-zod';
@@ -884,26 +886,6 @@ function buildLoggerOptions(
   };
 }
 
-/**
- * Fail-closed WeChat provider for production when real code2session is not verified.
- * Allows production process startup and operational /healthz probe while keeping
- * unverified WeChat login strictly fail-closed (throwing WECHAT_PROVIDER_NOT_VERIFIED
- * on code2session execution, preventing account creation or fake openid leakage).
- */
-export const unavailableProductionWechatProvider: WechatAuthProvider = Object.freeze({
-  async code2session(_code: string): Promise<{ openid: string }> {
-    throw Object.assign(
-      new Error(
-        'WECHAT_PROVIDER_NOT_VERIFIED: real code2session is NOT VERIFIED in this slice; the fake provider is not allowed in production'
-      ),
-      {
-        statusCode: 500,
-        code: 'INTERNAL_ERROR',
-      }
-    );
-  },
-});
-
 export async function buildApp(options: BuildAppOptions = {}) {
   const env = options.env ?? process.env;
 
@@ -967,16 +949,11 @@ export async function buildApp(options: BuildAppOptions = {}) {
     );
   });
 
-  // Resolve WeChat provider:
-  // In test/development, fallback to createWechatProvider (FakeWechatProvider).
-  // In production, real code2session is NOT VERIFIED in this slice (§40 Platform gate).
-  // Instead of failing the entire process startup (which blocks operational /healthz),
-  // use the unavailable provider adapter which fails closed on code2session execution.
+  // Preserve the explicit server DI seam; production defaults to the bounded
+  // real exchange adapter, while only test/development select the fake.
   const wechatProvider =
     options.identityBinding?.wechatProvider ??
-    (runtime.mode === 'test' || runtime.mode === 'development'
-      ? createWechatProvider(runtime)
-      : unavailableProductionWechatProvider);
+    createWechatProvider(runtime);
 
   // Auth plugin
   registerAuthPlugin(app, pool, runtime.sessionSecret);
@@ -987,6 +964,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
   });
 
   // Routes
+  registerServiceEntryRoute(app);
   registerAuthRoutes(app, pool, wechatProvider, runtime.sessionSecret);
   registerMeRoutes(app, pool);
   registerStaffAuthorityRoutes(app, pool, runtime.sessionSecret);
@@ -998,6 +976,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
   registerMessageRoutes(app, pool);
   registerProblemFormulationRoutes(app, pool);
   registerGoalRoutes(app, pool);
+  registerCaregiverActionPlanRoutes(app, pool);
   registerDigitalUseAssessmentRoutes(app, pool, {
     evidencePepper: runtime.evidencePepper,
     ...(options.digitalUseReview?.professionalContent === undefined

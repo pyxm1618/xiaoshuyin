@@ -15,8 +15,8 @@ function write(root, rel, content) {
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, content, "utf8");
 }
-function run(root, base, env = {}) {
-  const r = spawnSync(process.execPath, [validator, "--base", base, "--head", "HEAD"], {
+function run(root, base, env = {}, args = []) {
+  const r = spawnSync(process.execPath, [validator, "--base", base, "--head", "HEAD", ...args], {
     cwd: root,
     encoding: "utf8",
     env: { ...process.env, ...env },
@@ -191,6 +191,22 @@ function impactManifest(root, base, unitImpacts, changeId = "authority-test") {
   cleanup(root);
 }
 
+// G1: deletion and rename out of a protected production path still require ownership binding.
+for (const rename of [false, true]) {
+  const root = project();
+  addFeature(root, "001-feature-a");
+  addOwnership(root, [ownershipRule("owned", "PREFIX", "packages/owned/", "FEATURE", ["001-feature-a"])]);
+  write(root, "packages/owned/old.ts", "export const old = 1;\n");
+  const base = commit(root, "base");
+  if (rename) {
+    fs.mkdirSync(path.join(root, "Docs"), { recursive: true });
+    fs.renameSync(path.join(root, "packages/owned/old.ts"), path.join(root, "Docs/old.ts"));
+  } else fs.unlinkSync(path.join(root, "packages/owned/old.ts"));
+  commit(root, "remove protected path");
+  record("G1 protected production " + (rename ? "rename" : "deletion") + " requires binding", 1, run(root, base), "Exactly one changed .specify/change-bindings");
+  cleanup(root);
+}
+
 // G1-C1: real production path cannot self-bind to unrelated existing spec.
 {
   const root = project();
@@ -282,6 +298,84 @@ function impactManifest(root, base, unitImpacts, changeId = "authority-test") {
   }, null, 2) + "\n");
   commit(root, "infra attack");
   record("G1-C5 production-as-infrastructure attack fails", 1, run(root, base), "Product implementation changes require classification FEATURE_IMPLEMENTATION");
+  cleanup(root);
+}
+
+// Exercise the actual Bun 1.4.4 lock transition, including source and integrity metadata.
+const originalQueueLock = execFileSync("git", [
+  "show", "d9c8e083c0bd4443af1297a48911551756b359f6:bun.lock",
+], { cwd: here, encoding: "utf8" });
+const queueLockPatch = path.join(here, "fixtures", "phase4-pg-boss-lock.patch");
+for (const scenario of [
+  { name: "exact queue dependency and lock pair", expected: 0 },
+  { name: "missing lockfile", noLock: true, expected: 1 },
+  { name: "missing API manifest", noApi: true, expected: 1 },
+  { name: "lock-only infrastructure cannot stage the queue pin", infrastructure: true, expected: 1 },
+  { name: "unrelated standalone lock maintenance", infrastructure: true, ordinaryLock: true, expected: 0 },
+  { name: "unrelated feature", wrongOwner: true, expected: 1 },
+  { name: "unrelated runtime dependency", extraDependency: true, expected: 1 },
+  { name: "unrelated lock resolution", extraLockPackage: true, expected: 1 },
+  { name: "missing queue transitive resolution", missingTransitive: true, expected: 1 },
+  { name: "changed queue source with same package version", alteredSource: true, expected: 1 },
+  { name: "normal API package edit after adoption", adopted: true, noLock: true, expected: 0 },
+  { name: "remove adopted API pin without lock", adopted: true, removePin: true, noLock: true, expected: 1 },
+  { name: "non-exact queue version", version: "^12.40.0", expected: 1 },
+  { name: "missing build tooling declaration", noExemption: true, expected: 1 },
+]) {
+  const root = project();
+  const queueFeature = "phase4-caregiver-action-plan";
+  const otherFeature = "001-family-identity-core";
+  const apiPath = "apps/server/api/package.json";
+  const lockPath = "bun.lock";
+  const otherPath = "packages/another/src/index.ts";
+  addFeature(root, queueFeature);
+  addFeature(root, otherFeature);
+  addOwnership(root, [
+    ownershipRule("queue-api-package", "EXACT", apiPath, "FEATURE", [queueFeature]),
+    ownershipRule("another", "EXACT", otherPath, "FEATURE", [otherFeature]),
+  ]);
+  const api = { name: "@xiaoshuyin/server", dependencies: { pg: "^8.16.0" } };
+  const pinnedApi = { ...api, dependencies: { ...api.dependencies, "pg-boss": "12.40.0" } };
+  write(root, apiPath, JSON.stringify(scenario.adopted ? pinnedApi : api));
+  write(root, lockPath, originalQueueLock);
+  if (scenario.adopted) git(root, ["apply", "--unidiff-zero", queueLockPatch]);
+  const base = commit(root, "base");
+  if (scenario.noApi) {
+    write(root, otherPath, "export const unrelated = true;\n");
+  } else if (!scenario.infrastructure) {
+    const candidate = scenario.adopted
+      ? (scenario.removePin ? api : { ...pinnedApi, scripts: { dev: "bun src/server.ts" } })
+      : { ...api, dependencies: { ...api.dependencies, "pg-boss": scenario.version ?? "12.40.0" } };
+    if (scenario.extraDependency) candidate.dependencies.unrelated = "1.0.0";
+    write(root, apiPath, JSON.stringify(candidate));
+  }
+  if (!scenario.noLock && !scenario.ordinaryLock) {
+    git(root, ["apply", "--unidiff-zero", queueLockPatch]);
+  }
+  let lock = fs.readFileSync(path.join(root, lockPath), "utf8");
+  if (scenario.missingTransitive) lock = lock.replace(/^    "luxon": \[.*\],\n/m, "");
+  if (scenario.alteredSource) lock = lock.replace(
+    /https:\/\/registry\.npmmirror\.com\/pg-boss\//,
+    "https://example.invalid/pg-boss/",
+  );
+  if (scenario.extraLockPackage || scenario.ordinaryLock) lock = lock.replace('"pg@8.23.1"', '"pg@8.24.0"');
+  write(root, lockPath, lock);
+  const feature = scenario.wrongOwner || scenario.noApi ? otherFeature : queueFeature;
+  write(root, ".specify/change-bindings/queue.json", JSON.stringify({
+    schemaVersion: 2,
+    changeId: "phase4-queue-admission",
+    ...(scenario.infrastructure ? { classification: "REPOSITORY_INFRASTRUCTURE" } : {
+      classification: "FEATURE_IMPLEMENTATION",
+      featureBindings: [{
+        feature,
+        specPath: "specs/" + feature,
+        implementationPaths: [scenario.noApi ? otherPath : apiPath],
+      }],
+    }),
+    ...(scenario.noExemption ? {} : { exemptionClass: "BUILD_TOOLING", paths: [lockPath] }),
+  }));
+  commit(root, scenario.name);
+  record("G1 queue dependency admission: " + scenario.name, scenario.expected, run(root, base));
   cleanup(root);
 }
 
@@ -570,7 +664,15 @@ function setupG2() {
 
 // G2-R8: the unimplemented technical Authority path is narrowly document-only.
 for (const [name, options, expected, marker] of [
-  ["valid technical revision", {}, 0, "Change governance PASS"],
+  ["valid separately authorized technical revision", {}, 0, "Change governance PASS"],
+  ["unregistered future unit with plausible assessment", { noApproval: true }, 1, "requires a separately approved exact document transition"],
+  ["approval for stale source blob", { staleApproval: true }, 1, "requires a separately approved exact document transition"],
+  ["approval for different target blob", { wrongTarget: true }, 1, "requires a separately approved exact document transition"],
+  ["same-PR approval", { headApproval: true }, 1, "cannot self-authorize"],
+  ["deleted unrelated test", { deleteExtra: true }, 1, "technical Authority-only change"],
+  ["rename unrelated file into permitted manifest path", { renameManifest: true }, 1, "technical Authority-only change"],
+  ["deleted snapshot", { deleteSnapshot: true }, 1, "must not delete or rename away a file"],
+  ["supplied paths conceal deletion", { deleteExtra: true, omitDeletedPath: true }, 1, "--changed-files must exactly match the actual Git diff"],
   ["missing downstream declaration", { omitDownstream: true }, 1, "explicitly empty registered and declared downstream"],
   ["fabricated downstream", { downstream: [{ feature: "001-feature-a" }] }, 1, "explicitly empty registered and declared downstream"],
   ["missing impact assessment", { assessment: "" }, 1, "non-empty impactAssessment"],
@@ -586,11 +688,22 @@ for (const [name, options, expected, marker] of [
   const root = setupG2();
   const doc = options.productDoc || options.implemented ? "Docs/V1产品需求.md" : "Docs/V1技术设计.md";
   const id = options.implemented ? "AUTH-A" : options.productDoc ? "AUTH-V1-ROOT" : "UNIT-" + doc;
-  const base = commit(root, "base");
   const old = fs.readFileSync(path.join(root, doc), "utf8");
   const next = options.implemented ? old.replace("old normative", "new normative") :
     old.replace(/^(# [^\n]+\n)/, "$1revised future technical detail\n");
-  write(root, doc, next);
+  const registryPath = ".specify/authority-unit-registry.json";
+  const registry = JSON.parse(fs.readFileSync(path.join(root, registryPath), "utf8"));
+  const grant = {
+    previousBlobSha: options.staleApproval ? "a".repeat(40) : blobSha(old),
+    newBlobSha: options.wrongTarget ? "b".repeat(40) : blobSha(next),
+    reason: "Fixture: prior independent review of exact future-only revision.",
+  };
+  const authorize = () => {
+    registry.documents.find((d) => d.path === doc).units.find((u) => u.id === id).approvedUnimplementedRevision = grant;
+    write(root, registryPath, JSON.stringify(registry, null, 2) + "\n");
+  };
+  if (!options.noApproval && !options.headApproval && !options.productDoc && !options.implemented) authorize();
+  if (options.deleteExtra) write(root, "tests/retired.test.ts", "retired fixture\n");
   const impacts = [{
     authorityUnitId: id,
     classification: options.classification ?? "REVISES_UNIMPLEMENTED_AUTHORITY",
@@ -602,18 +715,37 @@ for (const [name, options, expected, marker] of [
     const other = "Docs/V1产品需求.md";
     const before = fs.readFileSync(path.join(root, other), "utf8");
     const after = before.replace("# V1\n", "# V1\nchanged product authority\n");
-    write(root, other, after);
     authorityChanges.push({ path: other, previousBlobSha: blobSha(before), newBlobSha: blobSha(after) });
     impacts.push({ authorityUnitId: "AUTH-V1-ROOT", classification: "REVISES_UNIMPLEMENTED_AUTHORITY", downstream: [], impactAssessment: "fixture" });
   }
-  if (options.extra) write(root, options.extra, "unrelated change\n");
-  refreshSnapshot(root);
-  write(root, ".specify/authority-impacts/test.json", JSON.stringify({
+  const manifestPath = ".specify/authority-impacts/test.json";
+  const manifestText = JSON.stringify({
     schemaVersion: 2, changeId: "future-technical-revision", status: "CONVERGED",
     authorityChanges, unitImpacts: impacts,
-  }, null, 2) + "\n");
+  }, null, 2) + "\n";
+  if (options.renameManifest) write(root, "tests/retired.json", manifestText);
+  const base = commit(root, "base");
+  if (options.headApproval) authorize();
+  write(root, doc, next);
+  if (options.mixed) {
+    const other = "Docs/V1产品需求.md";
+    write(root, other, fs.readFileSync(path.join(root, other), "utf8").replace("# V1\n", "# V1\nchanged product authority\n"));
+  }
+  if (options.deleteExtra) fs.unlinkSync(path.join(root, "tests/retired.test.ts"));
+  if (options.extra) write(root, options.extra, "unrelated change\n");
+  refreshSnapshot(root);
+  if (options.deleteSnapshot) fs.unlinkSync(path.join(root, ".specify/authority-inputs.json"));
+  if (options.renameManifest) {
+    fs.mkdirSync(path.join(root, ".specify/authority-impacts"), { recursive: true });
+    fs.renameSync(path.join(root, "tests/retired.json"), path.join(root, manifestPath));
+  } else write(root, manifestPath, manifestText);
   commit(root, name);
-  record("G2-R8 " + name, expected, run(root, base), marker);
+  const args = [];
+  if (options.omitDeletedPath) {
+    write(root, "claimed-diff.txt", [doc, ".specify/authority-inputs.json", manifestPath].join("\n") + "\n");
+    args.push("--changed-files", path.join(root, "claimed-diff.txt"));
+  }
+  record("G2-R8 " + name, expected, run(root, base, {}, args), marker);
   cleanup(root);
 }
 

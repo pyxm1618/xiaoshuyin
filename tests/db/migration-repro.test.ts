@@ -12,8 +12,12 @@
  * Final verification is by T067.
  */
 
+import {
+  predecessorTableNames,
+} from '../setup/phase4-migration-inventory.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Client } from 'pg';
+import { expectPublicRlsPolicyInventory } from '../setup/migrations.js';
 
 const MIGRATION_URL = process.env['MIGRATION_DATABASE_URL'] ?? process.env['DATABASE_URL']!;
 
@@ -22,7 +26,6 @@ const EXPECTED_ENUMS = 27; // + independent problem_formulation_review_state (AU
 const EXPECTED_TABLES = 38; // + Slice 16 InterventionDefinition + Slice 17 Professional Knowledge owner tables
 const EXPECTED_RLS_FUNCTIONS = 4; // app_family_id, app_person_id, app_account_id, app_current_purpose
 const EXPECTED_CONTEXT_FUNCTIONS = 5; // + set_staff_case_context
-const EXPECTED_POLICIES = 113;
 const EXPECTED_TRIGGERS = 14; // + runtime elevation, self-review, and authority-executor release guards
 
 const EXPECTED_ENUM_NAMES = [
@@ -125,7 +128,7 @@ describe('Migration Reproducibility (T011 RED)', () => {
     expect(enumNames.length).toBe(EXPECTED_ENUMS);
   });
 
-  it('should have all 39 tables', async () => {
+  it('preserves all 39 baseline tables and admits only the registered Phase 4 additions', async () => {
     const { rows } = await client.query(`
       SELECT tablename FROM pg_tables
       WHERE schemaname = 'public'
@@ -133,7 +136,7 @@ describe('Migration Reproducibility (T011 RED)', () => {
       ORDER BY tablename
     `);
 
-    const tableNames = rows.map((r: any) => r.tablename).sort();
+    const tableNames = await predecessorTableNames(client, rows.map(row => row.tablename).sort());
     expect(tableNames).toEqual(EXPECTED_TABLE_NAMES);
   });
 
@@ -153,9 +156,8 @@ describe('Migration Reproducibility (T011 RED)', () => {
       'professional_knowledge_review_evidence',
       'professional_knowledge_approval_evidence',
     ]);
-    const slice16Tables = rows
-      .map((row) => row.tablename)
-      .filter((table) => !additionalOwners.has(table));
+    const earlierTables = await predecessorTableNames(client, rows.map(row => row.tablename));
+    const slice16Tables = earlierTables.filter(table => !additionalOwners.has(table));
 
     expect(slice16Tables).toHaveLength(33);
     expect(slice16Tables).toContain('intervention_definitions');
@@ -191,14 +193,8 @@ describe('Migration Reproducibility (T011 RED)', () => {
     expect(rows.length).toBe(EXPECTED_CONTEXT_FUNCTIONS);
   });
 
-  it('should have 113 RLS policies', async () => {
-    const { rows } = await client.query(`
-      SELECT policyname, tablename FROM pg_policies
-      WHERE schemaname = 'public'
-      ORDER BY tablename, policyname
-    `);
-
-    expect(rows.length).toBe(EXPECTED_POLICIES);
+  it('should have the expected RLS policy inventory', async () => {
+    await expectPublicRlsPolicyInventory(client);
   });
 
   it('should have consent_records_guard trigger', async () => {

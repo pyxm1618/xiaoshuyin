@@ -68,4 +68,16 @@ describe('Phase 2 participant age/consent authority projection', () => {
     expect(spec).toContain('不得创造 REVOKED / CANCELLED / unauthorized-void / manager-cancel 终态');
     expect(spec).not.toContain('Slice 4 继续持有 participation resource 生命周期');
   });
+
+  it('describes both authorized groups of self-authored participation responses', () => {
+    expect(spec).toContain('FR-036 [final-bounded-remediation-20261127 / §28.8]');
+    expect(spec).toContain('POST /api/v1/participations/:id/responses');
+    expect(spec).toContain('formally contracted participant-authored participation response surface');
+    expect(spec).toContain('including authorized adults and children submitting their own responses');
+    expect(spec).toContain('MUST NOT authorize cross-member use of private responses');
+    expect(spec).toContain('MUST NOT create or mutate assertions, observations, Case content');
+    expect(spec).not.toContain('唯一 DEFERRED 为 `POST /api/v1/participations/:id/responses`');
+    expect(spec).toContain('FR-037 [UPSTREAM: §1.2 / `Docs/V1技术设计.md` §10 Phase 2 Invitation Lifecycle Authority]');
+    expect(spec).toContain('MUST NOT redefine, extend, re-open or add invitation authorization');
+  });
 });

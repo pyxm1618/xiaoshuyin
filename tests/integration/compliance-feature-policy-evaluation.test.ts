@@ -281,11 +281,14 @@ describe('compliance feature policy integration', () => {
           targetPersonId: owner.personId,
           supportedObligations: SUPPORTED,
         });
-        // A concurrent reviewed publication happens after the result was read.
+        // Use the evaluator's database clock for an immediately effective publication.
+        const { rows: [publicationTime] } = await client.query<{ effective_from: Date }>(
+          'SELECT clock_timestamp() AS effective_from'
+        );
         await publish(code, {
           expectedVersion: 1,
           version: 2,
-          effectiveFrom: new Date(),
+          effectiveFrom: publicationTime!.effective_from,
         });
         return evaluated;
       }

@@ -1276,9 +1276,14 @@ describe('Slice 13 FAMILY_ALLIANCE canonical runtime', () => {
       .toBe('AVAILABLE');
     expect(body.nodes.map((node: any) => node.nodeCode)).not.toContain('A3012');
 
-    // A reselection resets every target payload revision while the already
-    // materialized A3011 node state survives. The command invariant, not the
-    // materialization gate, must reject the stale client order.
+    // Removing a target and later selecting it again starts a new definition.
+    const removed = await respond(
+      f, 'A3002',
+      { kind: 'TARGET_SELECTION', confirmed: true, selectedTargets: ['HOBBIES'] },
+      { expectedSelectionRevision: sleep.selectionRevision }
+    );
+    expect(removed.statusCode, removed.body).toBe(200);
+    sleep = removed.json().targets.find((item: any) => item.targetCode === 'SLEEP');
     const reselect = await respond(
       f,
       'A3002',
@@ -1363,18 +1368,34 @@ describe('Slice 13 FAMILY_ALLIANCE canonical runtime', () => {
     sleep = body.targets.find((item: any) => item.targetCode === 'SLEEP');
     expect(sleep.progress).toMatchObject({ kind: 'GENERAL_MATRIX' });
 
-    // Second reselection: A3012 now exists and is reenterable, so only the
-    // command invariant can stop PROGRESS without a fresh FEASIBILITY.
+    // Adding a sibling target keeps the family's work on the same sleep goal.
+    const assessedSleep = sleep;
     const reselectAgain = await respond(
-      f,
-      'A3002',
-      { kind: 'TARGET_SELECTION', confirmed: true, selectedTargets: ['SLEEP'] },
+      f, 'A3002',
+      { kind: 'TARGET_SELECTION', confirmed: true, selectedTargets: ['SLEEP', 'HOBBIES'] },
       { expectedSelectionRevision: sleep.selectionRevision }
     );
     expect(reselectAgain.statusCode, reselectAgain.body).toBe(200);
     body = reselectAgain.json();
     sleep = body.targets.find((item: any) => item.targetCode === 'SLEEP');
+    expect(sleep.selectionRevision).toBeGreaterThan(assessedSleep.selectionRevision);
+    expect(sleep.concreteTargetText).toBe(assessedSleep.concreteTargetText);
+    expect(assessedSleep.feasibility).not.toBeNull();
+    expect(sleep.feasibility).toEqual(assessedSleep.feasibility);
+    expect(assessedSleep.progress).not.toBeNull();
+    expect(sleep.progress).toEqual(assessedSleep.progress);
+    expect(sleep.progressEvidenceRefs).toEqual(assessedSleep.progressEvidenceRefs);
+    const changed = await respond(
+      f, 'A3010',
+      { kind: 'TARGET_DEFINITION', concreteTargetText: 'Move the phone outside the bedroom after dinner' },
+      { expectedSelectionRevision: sleep.selectionRevision, expectedTargetRevision: sleep.revision }
+    );
+    expect(changed.statusCode, changed.body).toBe(200);
+    body = changed.json();
+    sleep = body.targets.find((item: any) => item.targetCode === 'SLEEP');
     expect(sleep.feasibility).toBeNull();
+    expect(sleep.progress).toBeNull();
+    expect(sleep.progressEvidenceRefs).toEqual([]);
 
     const progressBeforeFeasibilityAgain = await respond(
       f,
