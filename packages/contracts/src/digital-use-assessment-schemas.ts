@@ -171,15 +171,12 @@ export const DigitalUseNodeContentResponse = z.strictObject({
     when: z.literal('USER_EXPLICITLY_STATES_INTENT'),
     field: z.literal('choice'),
     acceptedValues: z.array(A2001ChoiceResponse.shape.choice),
-  }).describe('A2001 submission values for an explicitly stated intent. Initial display options are in question.options.').optional(),
+  }).optional(),
   interview: z.strictObject({
     fields: z.array(z.strictObject({
       key: z.enum(['expectedDuration', 'reason', 'priorMethods', 'observedEffect', 'difficulties']),
       label: z.string().min(1),
-      kind: z.enum(['DURATION_MINUTES_PER_DAY', 'TEXT']).describe(
-        'For KNOWN duration send {state, minutesPerDay: 0..1440, certainty: EXACT|ESTIMATE}. ' +
-        'For KNOWN text send {state, text: 1..2000 characters}. For unresolved answers send only {state}.'
-      ),
+      kind: z.enum(['DURATION_MINUTES_PER_DAY', 'TEXT']),
     })).length(5),
     unresolvedStates: z.array(z.enum(['UNKNOWN', 'NOT_COLLECTED', 'DECLINED', 'NOT_APPLICABLE'])),
   }).optional(),

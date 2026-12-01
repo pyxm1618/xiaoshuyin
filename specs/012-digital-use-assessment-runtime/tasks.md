@@ -505,6 +505,7 @@ Four public APIs / OpenAPI / generated client.
 ### Verification
 
 - Route inventory, contract/error, OpenAPI generation and generated-client drift tests.
+- Verify A2001 and A2003 node content remains compatible with the frontend transport generator using the full generated OpenAPI. Confirm that changes to documentation leave the published validation constraints intact.
 
 ### Prerequisites
 
