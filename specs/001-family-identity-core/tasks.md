@@ -290,3 +290,10 @@
 5. 偏离已记录，且若改变意图必须先回到上游文档。
 
 Feature 未完成，直到 `/analyze` 通过、CI 全绿、且 converge 报告无剩余缺口。
+
+## Bounded Consent supplement — independent technical repair and conditional scope
+
+- [ ] T073 [REQ:FR-010;V1-C20;V1-C21;V1-C22;V1-C28;V1-C39;§9;§29.5] [VERIFY:independent Audit 1 of consent-case-serialization.md, exact paths, actual head and six CI] Review the finite same-Family serialization repair and #247 coordination; confirm current ACL/purpose and real reachable lock graph, no scope/notice/consent-purpose change.
+- [ ] T074 [REQ:FR-010;V1-C21;V1-C22;V1-C28;§29.5] [VERIFY:bunx vitest run tests/integration/consent-case-serialization.test.ts tests/integration/consent-revoke.test.ts tests/integration/consent-reconsent.test.ts; PostgreSQL blocked-lock traces, rollback and replay; independent Audit 2] Add the existing Family fence before guardian chain/profile/dependency locks in admitted Consent routes, preserve original gates and exact effects. AI 2 separately proves #247 history/draft current-source paths and both winner orders; synthetic mechanism evidence cannot satisfy O2 legal CASE positive.
+- [ ] T075 [REQ:V1-C20;V1-C21;V1-C22;V1-C39;V1-C41;§9;§29.5] [VERIFY:exact Owner-approved redline; real versioned Legal/Compliance decision with actual notice/acceptance/coverage/validity; independently admitted Authority Unit bindings and merged Docs convergence] Conditional 01/03/O2 input only: resolve proposed finite use/visibility and guardian CASE scope. No implementation under unapproved vocabulary; no v1 grant expansion.
+- [ ] T076 [REQ:V1-C02;V1-C20;V1-C21;V1-C22;V1-C28;V1-X05;§7.10;§29.5] [VERIFY:independent exact Spec/Plan/Checklist/Tasks/registry admission after T075; real authorized grant/use/revoke on same source; derived output/conflict scope and dependency invalidation tests] Once authority has actually landed, freeze and admit the minimal existing Consent/Evidence/Participation/Formulation/Goal/Plan/Dependency paths; implement only in respective authorized worklines. Legal grant alone is not application permission or action commitment. Keep private source hidden outside exact scope. No completion of 01/03/O2 now.

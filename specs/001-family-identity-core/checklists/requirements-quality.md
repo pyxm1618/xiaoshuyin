@@ -121,3 +121,12 @@
 - 本轮为**评审阶段**复核（Checklist Review Closeout）：逐条对照 spec / plan / contracts 的实际表述后勾选，非机械全选。
 - `[Gap]` 标记用于“文档尚未给出答案”的条目；本轮收口后**无残留 `[Gap]`**。新增缺口仍应标 `[Gap]` 并保持未勾选。
 - 追溯引用约定：`FR-xxx` / `SC-xxx` / `场景 N` 指向 `spec.md`；`D-x` 指向 `plan.md`；`§x` 指向对应契约文件或正式 Docs。
+
+## 2026-12-01 supplemental checklist (candidate)
+
+- [x] Current Consent purpose vocabulary and v1 administration-only boundary identified; no active scope amendment.
+- [x] 01/03 own-source explicit use distinguished from guardian permission, participation and 08 undertaking.
+- [x] Existing Consent owner and proposed exact finite technical Family-fence repair; lock graph and test matrix recorded.
+- [ ] Independent Audit 1, real runtime-role lock feasibility/reachability, exact base and six CI; coordinate AI 2's #247 branch without parallel shared-file edits.
+- [ ] Real versioned Owner/Legal/Compliance decision and Authority convergence for any new use scope/guardian CASE policy; separate topology and path admission. No approval fabricated.
+- [ ] Real grant/use/withdrawal and affected-output acceptance; independent Audit 2 and actual downstream verification.
