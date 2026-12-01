@@ -583,6 +583,16 @@ function fallbackPair(alternate = seal(unsignedRoute('alternate'))) {
 }
 
 describe('T2805 explicit fallback and bounded alternative', () => {
+  it('rejects a primary with NONE and declared alternatives even with matching policy evidence', async () => {
+    const compare = await registry('resolve', 'compareTaskModelRoute');
+    const alternate = seal(unsignedRoute('alternate'));
+    const primary = seal({
+      ...baseRoute, fallbackPolicy: 'NONE', alternateRouteVersions: [alternate.routeVersion],
+      evidenceRefs: [...baseRoute.evidenceRefs, reference('FALLBACK_POLICY', 'primary')],
+    });
+    expectRefusal(compare(requireRoute(primary), snapshot(primary, [alternate]), now), 'ROUTE_INVALID');
+  });
+
   it('matches only the exact declared alternate and preserves its distinct provenance', async () => {
     const fallback = await registry('resolve', 'compareTaskModelFallback');
     const candidate = unsignedRoute('tighter');

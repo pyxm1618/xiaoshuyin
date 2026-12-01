@@ -2,7 +2,7 @@ import {
   isPinnedModelIdentifier, isRouteVersion, isSafeIdentifier, isTaskRole, normalizeEstimatedCostLimit,
   normalizeEvidenceRef, normalizeModelRoute, normalizeOperationalBudget, readDenseArray, readExactRecord,
 } from './contracts.js';
-import type { EvidenceKind, EvidenceRef, ModelRoute, OperationalBudget, TaskRole } from './contracts.js';
+import type { ContextBudget, EvidenceKind, EvidenceRef, ModelRoute, OperationalBudget, TaskRole } from './contracts.js';
 
 const routeRequestKeys = ['taskRole', 'expectedRouteVersion', 'intendedUse'] as const;
 const fallbackRequestKeys = [...routeRequestKeys, 'alternateRouteVersion'] as const;
@@ -42,8 +42,8 @@ export type RouteRefusalReason =
   | 'CONSTRAINT_MISMATCH' | 'FALLBACK_FORBIDDEN';
 
 export type RouteRefusal = Readonly<{ status: 'REFUSED'; reason: RouteRefusalReason }>;
-type ValidatedRequest = Readonly<{ taskRole: TaskRole; expectedRouteVersion: string; intendedUse: IntendedUse }>;
-type ValidatedFallbackRequest = ValidatedRequest & Readonly<{ alternateRouteVersion: string }>;
+export type TaskModelRouteRequest = Readonly<{ taskRole: TaskRole; expectedRouteVersion: string; intendedUse: IntendedUse }>;
+export type TaskModelFallbackRequest = TaskModelRouteRequest & Readonly<{ alternateRouteVersion: string }>;
 type RequestValidation<Request> = Readonly<{ status: 'VALID'; request: Request }> | RouteRefusal;
 export type RouteComparison = Readonly<{ status: 'MATCH'; route: ModelRoute }> | RouteRefusal;
 type RegistrySnapshot = Readonly<Record<'primaryRoutes' | 'alternateRoutes' | 'evidence', unknown>>;
@@ -104,9 +104,9 @@ function readIntendedUse(input: unknown): IntendedUse | undefined {
   };
 }
 
-export function validateRouteRequest(input: unknown, fallback: true): RequestValidation<ValidatedFallbackRequest>;
-export function validateRouteRequest(input: unknown, fallback?: false): RequestValidation<ValidatedRequest>;
-export function validateRouteRequest(input: unknown, fallback = false): RequestValidation<ValidatedRequest> {
+export function validateRouteRequest(input: unknown, fallback: true): RequestValidation<TaskModelFallbackRequest>;
+export function validateRouteRequest(input: unknown, fallback?: false): RequestValidation<TaskModelRouteRequest>;
+export function validateRouteRequest(input: unknown, fallback = false): RequestValidation<TaskModelRouteRequest> {
   const fallbackRequest = fallback ? readExactRecord(input, fallbackRequestKeys) : undefined;
   const request = fallback ? fallbackRequest : readExactRecord(input, routeRequestKeys);
   if (!request) return refuseRoute('INVALID_REQUEST');
@@ -142,7 +142,7 @@ function selectOwnValue(input: unknown, key: string): unknown {
 }
 
 function findPrimaryRoute(
-  input: unknown, request: ValidatedRequest,
+  input: unknown, request: TaskModelRouteRequest,
 ): Readonly<{ status: 'VALID'; route: ModelRoute }> | RouteRefusal {
   const routes = readDenseArray(input);
   if (!routes) return refuseRoute('ROUTE_INVALID');
@@ -160,6 +160,22 @@ function findPrimaryRoute(
   if (normalized.status === 'REFUSED') return normalized;
   if (normalized.route.taskRole !== request.taskRole) return refuseRoute('ROUTE_INVALID');
   if (normalized.route.routeVersion !== request.expectedRouteVersion) return refuseRoute('VERSION_MISMATCH');
+  return normalized;
+}
+
+function findAlternateRoute(
+  input: unknown, version: string,
+): Readonly<{ status: 'VALID'; route: ModelRoute }> | RouteRefusal {
+  const routes = readDenseArray(input);
+  if (!routes) return refuseRoute('ROUTE_INVALID');
+
+  const matching = routes.filter(route => selectOwnValue(route, 'routeVersion') === version);
+  if (matching.length === 0) return refuseRoute('ROUTE_MISSING');
+  if (matching.length > 1) return refuseRoute('ROUTE_CONFLICT');
+
+  const normalized = normalizeModelRoute(matching[0]);
+  if (normalized.status === 'REFUSED') return normalized;
+  if (normalized.route.routeVersion !== version) return refuseRoute('VERSION_MISMATCH');
   return normalized;
 }
 
@@ -314,6 +330,15 @@ function isBudgetWithin(budget: OperationalBudget, cap: OperationalBudget): bool
     cost.currency === costCap.currency && cost.unit === costCap.unit && cost.amount <= costCap.amount;
 }
 
+function isContextWithin(budget: ContextBudget, cap: ContextBudget): boolean {
+  return budget.max_context_tokens <= cap.max_context_tokens &&
+    budget.reserved_output_tokens <= cap.reserved_output_tokens &&
+    budget.max_context_tokens - budget.reserved_output_tokens <= cap.max_context_tokens - cap.reserved_output_tokens &&
+    budget.memory_budget <= cap.memory_budget &&
+    budget.rag_budget <= cap.rag_budget &&
+    budget.recent_conversation_budget <= cap.recent_conversation_budget;
+}
+
 function compareRouteEvidence(route: ModelRoute, use: IntendedUse, evidence: unknown, now: number): RouteComparison {
   const declaredKinds = new Set(route.evidenceRefs.map(ref => ref.kind));
   if (declaredKinds.size !== route.evidenceRefs.length) return refuseRoute('EVIDENCE_INVALID');
@@ -354,12 +379,48 @@ function compareRouteEvidence(route: ModelRoute, use: IntendedUse, evidence: unk
   return Object.freeze({ status: 'MATCH', route });
 }
 
+function comparePrimaryRoute(request: TaskModelRouteRequest, registry: RegistrySnapshot, now: number): RouteComparison {
+  const primary = findPrimaryRoute(registry.primaryRoutes, request);
+  if (primary.status === 'REFUSED') return primary;
+  const { route } = primary;
+  if (route.fallbackPolicy === 'NONE' && route.alternateRouteVersions.length > 0) return refuseRoute('ROUTE_INVALID');
+  return compareRouteEvidence(route, request.intendedUse, registry.evidence, now);
+}
+
 export function compareTaskModelRoute(request: unknown, snapshot: unknown, now: number): RouteComparison {
   const validated = validateRouteRequest(request);
   if (validated.status === 'REFUSED') return validated;
   const registry = readRegistrySnapshot(snapshot);
   if (!registry) return refuseRoute('ROUTE_INVALID');
-  const primary = findPrimaryRoute(registry.primaryRoutes, validated.request);
+  return comparePrimaryRoute(validated.request, registry, now);
+}
+
+export function compareTaskModelFallback(request: unknown, snapshot: unknown, now: number): RouteComparison {
+  const validated = validateRouteRequest(request, true);
+  if (validated.status === 'REFUSED') return validated;
+  const registry = readRegistrySnapshot(snapshot);
+  if (!registry) return refuseRoute('ROUTE_INVALID');
+
+  const { alternateRouteVersion, intendedUse } = validated.request;
+  const primary = comparePrimaryRoute(validated.request, registry, now);
   if (primary.status === 'REFUSED') return primary;
-  return compareRouteEvidence(primary.route, validated.request.intendedUse, registry.evidence, now);
+  if (primary.route.fallbackPolicy !== 'APPROVED_MODEL_ONLY' || alternateRouteVersion === primary.route.routeVersion ||
+    !primary.route.alternateRouteVersions.includes(alternateRouteVersion)) {
+    return refuseRoute('FALLBACK_FORBIDDEN');
+  }
+
+  const alternate = findAlternateRoute(registry.alternateRoutes, alternateRouteVersion);
+  if (alternate.status === 'REFUSED') return alternate;
+  const { route } = alternate;
+  if (route.taskRole !== primary.route.taskRole || route.fallbackPolicy !== 'NONE' || route.alternateRouteVersions.length > 0) {
+    return refuseRoute('FALLBACK_FORBIDDEN');
+  }
+
+  const comparison = compareRouteEvidence(route, intendedUse, registry.evidence, now);
+  if (comparison.status === 'REFUSED') return comparison;
+  if (!isContextWithin(route.contextBudget, primary.route.contextBudget) ||
+    !isBudgetWithin(route.operationalBudget, primary.route.operationalBudget)) {
+    return refuseRoute('CONSTRAINT_MISMATCH');
+  }
+  return comparison;
 }
