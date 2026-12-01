@@ -7610,6 +7610,18 @@ export interface operations {
                             reasonCode: string | null;
                         };
                         content: {
+                            quiz?: {
+                                preparationSectionHeading: string;
+                                items: {
+                                    /** @enum {string} */
+                                    id: "Q1" | "Q2" | "Q3" | "Q4" | "Q5";
+                                    statement: string;
+                                }[];
+                                options: {
+                                    value: boolean;
+                                    label: string;
+                                }[];
+                            };
                             /** @description A2001 submission values for an explicitly stated intent. Initial display options are in question.options. */
                             explicitIntentSubmission?: {
                                 /** @constant */
