@@ -130,3 +130,22 @@ Extend the bounded consumer evidence with mixed Approval and Qualification
 INVALID, an authorized empty set, and failure when another candidate's
 authority is unavailable or its exact publication proof or cohort changes.
 Retain the existing ordinary-role, snapshot, release-time and ADMIN controls.
+
+### T1703 / T1704 / T1706 bounded authority decision evidence
+
+[REQ:V1-C34,V1-D27,V1-D28,V1-D29] [VERIFY:TEST tests/professional-knowledge-consumption.integration.test.ts]
+
+On isolated PostgreSQL 18, use only the admitted ADMIN release context and
+synthetic published evidence. Verify exact two-account/assignment binding,
+both expiry orders and null semantics, elapsed and revoked authority,
+disabled account, mismatched publication proof, failure without ADMIN, and
+dependency failure. Check transaction identity and RLS/ACL preservation.
+Verify fresh, upgrade, replay, DB evidence and exact-head CI. Record separate
+independent audit evidence and the post-merge tree before downstream use.
+
+For B-02, combine explicit Qualification INVALID with exact and mismatched
+published proof and with committed Reviewer revocation during provider I/O.
+Require candidate-level exclusion only for the exact current proof,
+whole-attempt denial for changed/missing bindings, and no raw Staff/evidence
+visibility in the ordinary consumption context. Regress the original 058
+contract for resolved qualifications.

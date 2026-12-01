@@ -44,3 +44,11 @@ Implementation evidence provenance:
 - [x] T1703/T1704/T1706 and 024 C05 trace to the existing owner and require explicit Provider INVALID for candidate-level exclusion.
 - [x] The plan retains fail-closed handling for unavailable authority, proof mismatch, combined database denial and full-cohort drift.
 - [ ] Independent exact-head audit and Owner merge evidence.
+
+### Bounded authority decision admission
+
+- [ ] Exact forward path admitted by Owner before production implementation.
+- [ ] Normal ADMIN context and published evidence gate, exact two Staff locks and no RLS expansion.
+- [ ] Earliest expiry and clock proven with ordinary runtime in PostgreSQL 18.
+- [ ] Independent exact-head and post-merge evidence for Slice 24 B-01/M-01.
+- [ ] B-02 qualifies explicit Qualification INVALID as exclusion only after independent publication-proof and current Staff binding checks.
