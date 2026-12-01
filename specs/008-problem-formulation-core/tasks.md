@@ -1,6 +1,6 @@
 # Slice 8 — Implementation Tasks
 
-> Historical implementation record. Slice 8 implementation is merged and independently audited; checkbox state is reconciled against `.specify/task-evidence/008-problem-formulation-core.json`. Stable task IDs, task wording, REQ and VERIFY contracts remain unchanged.
+> Historical implementation record. Slice 8 implementation is merged and independently audited; checkbox state is reconciled against `.specify/task-evidence/008-problem-formulation-core.json`. The original task wording, REQ and VERIFY conditions are preserved. Reviewed tasks append their implementation verification paths.
 
 ## Task rules
 
@@ -304,7 +304,7 @@ Schema unit/integration tests reject unknown fields, client status/version/confi
 
 ## T813 [S] — Add Problem Formulation domain types and pure transition policy
 
-- [ ] T813 [REQ:FR-001–FR-004, FR-008, FR-010–FR-013, FR-027, FR-029] Add Problem Formulation domain types and pure transition policy [VERIFY:T807 green; no Assessment/Scene/Goal/AI import/dependency exists.]
+- [x] T813 [REQ:FR-001–FR-004, FR-008, FR-010–FR-013, FR-027, FR-029] Add Problem Formulation domain types and pure transition policy [VERIFY:T807 green; no Assessment/Scene/Goal/AI import/dependency exists. Verification files: tests/domain/problem-formulations-state.test.ts]
 
 **Maps:** FR-001–FR-004, FR-008, FR-010–FR-013, FR-027, FR-029
 
@@ -403,7 +403,7 @@ Run only focused migration/schema/RLS tests first. Confirm no files `001`–`007
 
 ## T817 [S] — Turn schema/RLS/role tests green
 
-- [ ] T817 [REQ:FR-003, FR-004, FR-018, FR-027] Turn schema/RLS/role tests green [VERIFY:Focused DB tests pass under app/migrator/admin roles and direct-SQL negative cases.]
+- [x] T817 [REQ:FR-003, FR-004, FR-018, FR-027] Turn schema/RLS/role tests green [VERIFY:Focused DB tests pass under app/migrator/admin roles and direct-SQL negative cases. Verification files: tests/db/migration-repro.test.ts tests/db/problem-formulations-schema.test.ts tests/db/roles.test.ts tests/integration/problem-formulations-rls-migration.test.ts]
 
 **Maps:** FR-003, FR-004, FR-018, FR-027
 
@@ -644,7 +644,7 @@ Focused route integration tests prove exact status/error bodies, no route-level 
 
 ## T827 [S] — Register only the approved route plugin
 
-- [ ] T827 [REQ:FR-022, FR-025, FR-028] Register only the approved route plugin [VERIFY:`app.printRoutes()` contains exactly the four Slice 8 operations and no fifth formulation/assessment transition route.]
+- [x] T827 [REQ:FR-022, FR-025, FR-028] Register only the approved route plugin [VERIFY:`app.printRoutes()` contains exactly the four Slice 8 operations and no fifth formulation/assessment transition route. Verification files: tests/integration/problem-formulations-scope.test.ts]
 
 **Maps:** FR-022, FR-025, FR-028
 
@@ -690,7 +690,7 @@ Before generation, checker reports only expected generated drift; old frozen con
 
 ## T829 [S, GENERATOR] — Generate OpenAPI artifacts formally
 
-- [ ] T829 [REQ:FR-022] Generate OpenAPI artifacts formally [VERIFY:`bun run openapi:generate` succeeds; immediate second run is diff-no-op; `bun run openapi:check` passes.]
+- [x] T829 [REQ:FR-022] Generate OpenAPI artifacts formally [VERIFY:`bun run openapi:generate` succeeds; immediate second run is diff-no-op; `bun run openapi:check` passes. Verification files: scripts/openapi-check.mjs]
 
 **Maps:** FR-022
 
@@ -741,7 +741,7 @@ Dedicated tests + `openapi:check` pass and enumerate no fifth route. Contract te
 
 ## T831 [S] — Narrow static scope guard exactly for Slice 8
 
-- [ ] T831 [REQ:FR-001, FR-025, FR-028, FR-029] Narrow static scope guard exactly for Slice 8 [VERIFY:`bun run guard:static` passes; a temporary/fixture forbidden `goals` or `scene_node_states` definition is still caught by the guard test mechanism.]
+- [x] T831 [REQ:FR-001, FR-025, FR-028, FR-029] Narrow static scope guard exactly for Slice 8 [VERIFY:`bun run guard:static` passes; a temporary/fixture forbidden `goals` or `scene_node_states` definition is still caught by the guard test mechanism. Verification files: scripts/guard-static.mjs tests/integration/guard-scope.test.ts]
 
 **Maps:** FR-001, FR-025, FR-028, FR-029
 
@@ -764,7 +764,7 @@ T816.
 
 ## T832 [S] — Reconcile legacy Case scope tests without weakening them
 
-- [ ] T832 [REQ:FR-022, FR-025] Reconcile legacy Case scope tests without weakening them [VERIFY:Old Case semantics remain green; all unrelated negative-space assertions still execute.]
+- [x] T832 [REQ:FR-022, FR-025] Reconcile legacy Case scope tests without weakening them [VERIFY:Old Case semantics remain green; all unrelated negative-space assertions still execute. Verification files: tests/integration/case-primary-switch-scope.test.ts tests/integration/cases-scope.test.ts tests/integration/openapi-cases.test.ts]
 
 **Maps:** FR-022, FR-025
 
@@ -788,7 +788,7 @@ Old Case semantics remain green; all unrelated negative-space assertions still e
 
 ## T833 [S] — Update migration reproduction and exact role tests
 
-- [ ] T833 [REQ:FR-018, FR-023, FR-025, FR-027] Update migration reproduction and exact role tests [VERIFY:Both tests pass on fresh migrated DB; direct privilege queries match the Plan.]
+- [x] T833 [REQ:FR-018, FR-023, FR-025, FR-027] Update migration reproduction and exact role tests [VERIFY:Both tests pass on fresh migrated DB; direct privilege queries match the Plan. Verification files: tests/db/migration-repro.test.ts tests/db/problem-formulations-schema.test.ts tests/db/roles.test.ts]
 
 **Maps:** FR-018, FR-023, FR-025, FR-027
 
@@ -1014,7 +1014,7 @@ AS-20/22/23/24 pass and no event/audit JSON contains primary problem, unknown/co
 
 ## T843 [S, MIGRATION] — Prove fresh / upgrade / replay / rollback behavior
 
-- [ ] T843 [REQ:FR-018, FR-023, FR-027] Prove fresh / upgrade / replay / rollback behavior [VERIFY:Record exact `schema_migrations` filenames/timestamps, object fingerprints and zero partial objects after forced failure.]
+- [x] T843 [REQ:FR-018, FR-023, FR-027] Prove fresh / upgrade / replay / rollback behavior [VERIFY:Record exact `schema_migrations` filenames/timestamps, object fingerprints and zero partial objects after forced failure. Verification files: scripts/db-evidence.mjs tests/db/problem-formulations-upgrade.test.ts tests/integration/problem-formulations-rls-migration.test.ts]
 
 **Maps:** FR-018, FR-023, FR-027
 
@@ -1037,7 +1037,7 @@ Record exact `schema_migrations` filenames/timestamps, object fingerprints and z
 
 ## T844 [S] — Prove OpenAPI semantic equivalence and runtime drift closure
 
-- [ ] T844 [REQ:FR-022, FR-024] Prove OpenAPI semantic equivalence and runtime drift closure [VERIFY:`bun run openapi:generate` then `bun run openapi:check` pass; second generation is diff-no-op; runtime has exactly four Slice 8 public operations.]
+- [x] T844 [REQ:FR-022, FR-024] Prove OpenAPI semantic equivalence and runtime drift closure [VERIFY:`bun run openapi:generate` then `bun run openapi:check` pass; second generation is diff-no-op; runtime has exactly four Slice 8 public operations. Verification files: scripts/openapi-check.mjs tests/integration/problem-formulations-scope.test.ts]
 
 **Maps:** FR-022, FR-024
 
@@ -1062,7 +1062,7 @@ T830, T832, T839–T842.
 
 ## T845 [S] — Run focused Slice 8 verification
 
-- [ ] T845 [REQ:FR-001–FR-030; AS-1–AS-25; user A–K] Run focused Slice 8 verification [VERIFY:All focused test files pass in one run with real DB concurrency tests enabled.]
+- [x] T845 [REQ:FR-001–FR-030; AS-1–AS-25; user A–K] Run focused Slice 8 verification [VERIFY:All focused test files pass in one run with real DB concurrency tests enabled. Verification files: tests/db/problem-formulations-main009-upgrade.test.ts tests/db/problem-formulations-schema.test.ts tests/db/problem-formulations-upgrade.test.ts tests/domain/problem-formulations-state.test.ts tests/integration/openapi-cases.test.ts tests/integration/openapi.test.ts tests/integration/problem-formulations-atomicity.test.ts tests/integration/problem-formulations-case-version-boundary.test.ts tests/integration/problem-formulations-compliance.test.ts tests/integration/problem-formulations-concurrency.test.ts tests/integration/problem-formulations-final-remediation.test.ts tests/integration/problem-formulations-h01-idempotency.test.ts tests/integration/problem-formulations-idempotency.test.ts tests/integration/problem-formulations-lifecycle.test.ts tests/integration/problem-formulations-remediation-evidence.test.ts tests/integration/problem-formulations-rls-migration.test.ts tests/integration/problem-formulations-scope.test.ts tests/integration/problem-formulations-t835-idempotency.test.ts tests/integration/problem-formulations-t838-atomicity.test.ts]
 
 **Maps:** FR-001–FR-030; AS-1–AS-25; user A–K
 
@@ -1085,7 +1085,7 @@ All focused test files pass in one run with real DB concurrency tests enabled.
 
 ## T846 [S] — Run repository-wide canonical verification
 
-- [ ] T846 [REQ:FR-023, FR-025 plus regression safety for all upstream slices] Run repository-wide canonical verification [VERIFY:At minimum all exit 0: ```text bun run typecheck bun run guard:static bun run db:evidence -- --no-archive bun run openapi:generate bun run openapi:check bun run coverage:audit bun run test -- --run bun run verify-all ``` A second `openapi:generate` must be a no-op.]
+- [x] T846 [REQ:FR-023, FR-025 plus regression safety for all upstream slices] Run repository-wide canonical verification [VERIFY:At minimum all exit 0: ```text bun run typecheck bun run guard:static bun run db:evidence -- --no-archive bun run openapi:generate bun run openapi:check bun run coverage:audit bun run test -- --run bun run verify-all ``` A second `openapi:generate` must be a no-op. Verification files: scripts/db-evidence.mjs scripts/guard-static.mjs scripts/openapi-check.mjs]
 
 **Maps:** FR-023, FR-025 plus regression safety for all upstream slices
 
