@@ -107,6 +107,42 @@ describe('Dialogue run admission through the authenticated Case message route', 
     expect(replay.headers.location).toBe(statusUrl);
     expect(replay.json()).toEqual(receipt);
 
+    const receiptUrl = `${url}/initial-statement-receipt`;
+    const noStatement = await app.inject({ url: receiptUrl, headers });
+    expect(noStatement.statusCode).toBe(200);
+    expect(noStatement.json()).toEqual({ receipt: null });
+
+    const postVariant = (requestHeaders: typeof headers, payload: object) =>
+      app.inject({ method: 'POST', url, headers: requestHeaders, payload });
+    const legacyVariants = [
+      { content },
+      {
+        content,
+        mode: 'INITIAL_PROBLEM_STATEMENT',
+        expectedCaseVersion: admittedRevision,
+        source: 'SELF_STATEMENT',
+        submission: { kind: 'CASE_SCOPED' },
+      },
+    ];
+    for (const payload of legacyVariants) {
+      const conflict = await postVariant(headers, payload);
+      expect(conflict.statusCode).toBe(409);
+      expect(conflict.json().code).toBe('IDEMPOTENCY_PAYLOAD_MISMATCH');
+
+      const legacyHeaders: typeof headers = { ...auth(actor.token), 'idempotency-key': idemKey('dialogue-test-legacy') };
+      const legacy = await postVariant(legacyHeaders, payload);
+      expect(legacy.statusCode).toBe(201);
+      expect(legacy.json()).toEqual({
+        id: expect.any(String), caseId, recordedAt: expect.any(String),
+      });
+      const dialogueMismatch = await postVariant(legacyHeaders, { mode: 'DIALOGUE', content });
+      expect(dialogueMismatch.statusCode).toBe(409);
+      expect(dialogueMismatch.json().code).toBe('IDEMPOTENCY_PAYLOAD_MISMATCH');
+      const recovered = await app.inject({ url: receiptUrl, headers: legacyHeaders });
+      expect(recovered.statusCode).toBe(200);
+      expect(recovered.json()).toEqual({ receipt: 'mode' in payload ? legacy.json() : null });
+    }
+
     const stranger = await loginWithLabel(app, 'dialogue-run-stranger');
     expect((await createFamily(app, stranger.token, 'dialogue-run-stranger')).statusCode).toBe(201);
     const denied = await app.inject({ url: statusUrl, headers: auth(stranger.token) });
