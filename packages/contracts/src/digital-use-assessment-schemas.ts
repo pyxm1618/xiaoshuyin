@@ -191,6 +191,15 @@ export const DigitalUseNodeContentResponse = z.strictObject({
   body: z.string().nullable(),
   question: DigitalUseContentQuestion.nullable(),
   missing: z.array(DigitalUseMissingContentItem),
+  disclosure: z.strictObject({
+    reference: z.string().min(1),
+    version: z.string().min(1),
+    hash: z.string().regex(/^[0-9a-f]{64}$/),
+  }).optional(),
+  navigation: z.strictObject({
+    nodeCode: z.string().min(1).max(64),
+    label: z.string().min(1),
+  }).optional(),
 });
 export type DigitalUseNodeContentResponseType = z.infer<typeof DigitalUseNodeContentResponse>;
 

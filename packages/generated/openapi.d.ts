@@ -7663,6 +7663,15 @@ export interface operations {
                                 authorityRef: string;
                                 reason: string;
                             }[];
+                            disclosure?: {
+                                reference: string;
+                                version: string;
+                                hash: string;
+                            };
+                            navigation?: {
+                                nodeCode: string;
+                                label: string;
+                            };
                         };
                         targetCatalog: {
                             sceneCode: string;
