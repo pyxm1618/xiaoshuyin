@@ -74,7 +74,7 @@ describe('Current Family Determinism (G11)', () => {
     const res = await getCurrent(token);
     expect(res.statusCode).toBe(404);
     const body = res.json();
-    expect(body.code).toBe('CURRENT_FAMILY_NOT_FOUND');
+    expect(body).toEqual({ code: 'CURRENT_FAMILY_NOT_FOUND', message: 'CURRENT_FAMILY_NOT_FOUND' });
     expectNoFamilyFields(body);
   });
 
@@ -135,7 +135,7 @@ describe('Current Family Determinism (G11)', () => {
       const res = await getCurrent(actor.token);
       expect(res.statusCode).toBe(409);
       const body = res.json();
-      expect(body.code).toBe('CURRENT_FAMILY_AMBIGUOUS');
+      expect(body).toEqual({ code: 'CURRENT_FAMILY_AMBIGUOUS', message: 'CURRENT_FAMILY_AMBIGUOUS' });
       expectNoFamilyFields(body);
       expect(JSON.stringify(body)).not.toContain(familyB);
       expect(JSON.stringify(body)).not.toContain(familyC);
@@ -182,7 +182,7 @@ describe('Current Family Determinism (G11)', () => {
       });
       expect(res.statusCode).toBe(409);
       const body = res.json();
-      expect(body.code).toBe('CURRENT_FAMILY_AMBIGUOUS');
+      expect(body).toEqual({ code: 'CURRENT_FAMILY_AMBIGUOUS', message: 'CURRENT_FAMILY_AMBIGUOUS' });
       expect(body).not.toHaveProperty('items');
       expectNoFamilyFields(body);
     }
