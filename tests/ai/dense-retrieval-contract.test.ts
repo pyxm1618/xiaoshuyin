@@ -1,3 +1,5 @@
+import { validateDenseRerankResult } from '../../apps/server/api/src/ai/dense-retrieval/index.js';
+import type { RerankResult } from '../../apps/server/api/src/ai/reranker/index.js';
 import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { listExactSceneKnowledgeVersionIds, rankDenseProjection } from '../../apps/server/api/src/ai/dense-retrieval/repository.js';
@@ -119,6 +121,35 @@ describe('Slice 24 dense ranking repository', () => {
     ]) {
       tx.query.mockResolvedValueOnce({ rows });
       await expect(run()).rejects.toMatchObject({ code: 'INCOMPLETE_CORPUS' });
+    }
+  });
+});
+
+describe('Slice 24 normalized rerank result', () => {
+  const request = {
+    query: 'Synthetic query', options: { instruct: 'Rank candidates by relevance to the query.' },
+    candidates: [
+      { candidateId: 'dense-first', candidateText: 'Synthetic A' },
+      { candidateId: 'dense-second', candidateText: 'Synthetic B' },
+    ],
+  };
+  const first = { candidateId: 'dense-first', score: 0.5, rank: 1 };
+  const second = { candidateId: 'dense-second', score: 0.5, rank: 2 };
+  const response: RerankResult = {
+    provider: 'ALIBABA_DASHSCOPE', configuredModelId: 'qwen3-rerank', configuredModelRevision: null,
+    providerRequestId: 'synthetic-rerank', usage: { totalTokens: 3 }, results: [first, second],
+  };
+
+  it('validates the whole normalized window, including equal-score order and contiguous ranks', () => {
+    expect(() => validateDenseRerankResult(request, response)).not.toThrow();
+    for (const results of [
+      [], [first], [first, second, second], [first, { ...second, candidateId: 'outside' }],
+      [first, { ...second, candidateId: first.candidateId }], [first, { ...second, rank: 3 }],
+      [first, { ...second, score: NaN }], [first, { ...second, score: 0.6 }],
+      [{ ...second, rank: 1 }, { ...first, rank: 2 }],
+    ]) {
+      expect(() => validateDenseRerankResult(request, { ...response, results }))
+        .toThrow(expect.objectContaining({ code: 'INVALID' }));
     }
   });
 });
