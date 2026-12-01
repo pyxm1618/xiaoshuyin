@@ -8,6 +8,7 @@
 import type pg from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import {
+  CURRENT_SUPPLEMENTAL_ASSESSMENT_DISCLOSURE,
   createServerFeatureDescriptor,
   getComplianceProfileForUpdate,
   loadComplianceEvaluationSnapshot,
@@ -32,6 +33,7 @@ import {
   hashPayload,
   isLegacyTextLookupSafe,
   listSceneArtifacts,
+  listCurrentSceneEvidenceStatements,
   listSceneNodeStates,
   resolveTraceableStatement,
   ensureSceneNodeAvailable,
@@ -42,11 +44,13 @@ import {
   type StoredSceneRef,
 } from '@xiaoshuyin/domain';
 import {
+  DIGITAL_USE_NODE_CONTENT_VERSION,
   DIGITAL_USE_PACKAGE_VERSION,
   DIGITAL_USE_PRODUCT_AUTHORITY,
   DIGITAL_USE_SCENE_CODE,
   DIGITAL_USE_TARGET_CATALOG_VERSION,
   DIGITAL_USE_TARGET_OPTIONS,
+  FAMILY_PREPARATION_GUIDANCE,
   authorizeRoutedReactivation,
   buildSolutionSummaryArtifactData,
   evaluateIntegratedTriage,
@@ -906,7 +910,7 @@ export async function getDigitalUseNode(
         routeReasonCode: node.branchReasonCodes.at(-1) ?? null,
         recovery: envelope.recovery,
         downstream: envelope.downstream,
-        content: buildDigitalUseNodeContent(manifestNode.nodeCode),
+        content: await buildDigitalUseNodeContent(tx, node, stored, input.actor, envelope, caseRow),
         targetCatalog:
           manifestNode.nodeCode === 'A3002'
             ? await buildDigitalUseTargetCatalog(tx, envelope)
@@ -917,15 +921,135 @@ export async function getDigitalUseNode(
 }
 
 /**
- * Node content projection. Only content that already exists in the frozen
- * product Authority is served; professional questionnaire content without an
- * approved version fails closed with the exact missing list.
+ * Personalize only from the exact, current marker assertions the viewer
+ * reported about themselves. A stale marker or someone else's statement
+ * leaves the registered explanation in place.
  */
-function buildDigitalUseNodeContent(
-  nodeCode: string
-): DigitalUseNodeContentResponseType {
-  const definition = resolveDigitalUseNodeContent(nodeCode);
+async function readParentMotivationContext(
+  tx: pg.PoolClient,
+  node: SceneNodeStateRow,
+  actor: DigitalUseActor
+): Promise<string | null> {
+  const markers = node.input_refs.filter((ref) =>
+    ref.type === 'RECORD_MARKER' && ref.markerCode === 'A200401'
+  );
+  const marker = markers.length === 1 ? markers[0] : null;
+  if (marker?.type !== 'RECORD_MARKER') return null;
+  const ids = new Set(marker.evidenceRefs
+    .filter((ref) => ref.type === 'ASSERTION')
+    .map((ref) => ref.id));
+  const rows = await listCurrentSceneEvidenceStatements(tx, node.case_id, 'DUA:v1:a2003.');
+  const statements = rows.filter((row) =>
+    ids.has(row.id) &&
+    row.family_id === node.family_id &&
+    row.source_person_id === actor.personId &&
+    row.subject_person_id === actor.personId &&
+    row.conflict_group_id === null &&
+    row.confirmation_status !== 'DISPUTED'
+  );
+  for (const prefix of ['DUA:v1:a2003.difficulties:', 'DUA:v1:a2003.reason:']) {
+    const matches = statements.filter((row) => row.content.startsWith(prefix));
+    if (matches.length !== 1) continue;
+    let answer: unknown;
+    try {
+      answer = JSON.parse(matches[0]!.content.slice(prefix.length));
+    } catch (error) {
+      // Unparseable legacy data cannot support personal guidance.
+      if (!(error instanceof SyntaxError)) throw error;
+      continue;
+    }
+    if (
+      typeof answer === 'object' && answer !== null && 'state' in answer &&
+      answer.state === 'KNOWN' && 'text' in answer &&
+      typeof answer.text === 'string' && answer.text.trim().length > 0 &&
+      answer.text.length <= 2000
+    ) {
+      return answer.text;
+    }
+  }
+  return null;
+}
+
+function preparationGuidance(node: SceneNodeStateRow): string | null {
+  if (node.status !== 'IN_PROGRESS') return null;
+  const reason = node.branch_reason_codes.at(-1);
+  if (node.node_code === 'A2004') {
+    if (reason === 'A2004_DISCUSS_WITH_CHILD' || reason === 'ASSESSMENT_RESPONSE_DECLINED') {
+      return FAMILY_PREPARATION_GUIDANCE.A2004[reason];
+    }
+  }
+  if (node.node_code === 'A2005') {
+    if (reason === 'A2005_LEARN_DURING_PRACTICE' || reason === 'ASSESSMENT_RESPONSE_DECLINED') {
+      return FAMILY_PREPARATION_GUIDANCE.A2005[reason];
+    }
+  }
+  return null;
+}
+
+/**
+ * The Case-dependent parts use the same authorized read transaction as the
+ * node envelope. Navigation selects an already reachable node and never
+ * records a decision or changes either lane.
+ */
+async function buildDigitalUseNodeContent(
+  tx: pg.PoolClient,
+  node: DigitalUseNodeResponseType['node'],
+  stored: SceneNodeStateRow | null,
+  actor: DigitalUseActor,
+  envelope: DigitalUseSceneResponseType,
+  caseRow: SceneCaseRow
+): Promise<DigitalUseNodeContentResponseType> {
+  if (node.nodeCode === '01004') {
+    const { body, reference, version, hash } = CURRENT_SUPPLEMENTAL_ASSESSMENT_DISCLOSURE;
+    return {
+      nodeCode: node.nodeCode,
+      availability: 'AVAILABLE',
+      authorityKind: 'PRODUCT_FROZEN',
+      contentVersion: DIGITAL_USE_NODE_CONTENT_VERSION,
+      provenance: {
+        ...DIGITAL_USE_PRODUCT_AUTHORITY,
+        sectionHeading: '### 01004 Supplemental Assessment Disclosure V1（产品冻结 Authority）',
+        contentVersion: version,
+      },
+      body,
+      question: null,
+      missing: [],
+      disclosure: { reference, version, hash },
+    };
+  }
+  const definition = resolveDigitalUseNodeContent(node.nodeCode);
   if (definition === null) throw sceneError('SCENE_NODE_NOT_FOUND');
+  let body = definition.body;
+  let navigation: DigitalUseNodeContentResponseType['navigation'];
+  if (stored && definition.availability === 'AVAILABLE') {
+    if (node.nodeCode === 'A2006' || node.nodeCode === 'A2008') {
+      const context = await readParentMotivationContext(tx, stored, actor);
+      if (context !== null) {
+        const suggestion = node.nodeCode === 'A2006'
+          ? '可以从这件事开始，问问孩子希望怎样安排，并一起商量一个能试行的办法。'
+          : '可以从这件事开始，和家人商量谁能提供支持、遇到困难时怎么调整。';
+        body = `你之前提到：“${context}”。${suggestion}\n\n${body}`;
+      }
+    }
+    const guidance = preparationGuidance(stored);
+    if (guidance !== null) body = [body, guidance].filter(Boolean).join('\n\n');
+  }
+  const registryNode: DigitalUseNodeManifestEntry = resolveDigitalUseRuntimeNode(node.nodeCode);
+  const beforeSigning = registryNode.stream === 'PHONE_USE_CONTRACT' &&
+    node.nodeCode !== 'A4011' && node.nodeCode !== 'A4012';
+  if (beforeSigning && (node.status === 'AVAILABLE' || node.status === 'IN_PROGRESS') &&
+      caseRow.status === 'OPEN' && caseRow.is_primary) {
+    const destination = [...envelope.activeNodes, ...envelope.reachableNodes].find((entry) => {
+      const candidate: DigitalUseNodeManifestEntry = resolveDigitalUseRuntimeNode(entry.nodeCode);
+      return candidate.stream === 'FAMILY_ALLIANCE';
+    });
+    if (destination) {
+      navigation = {
+        nodeCode: destination.nodeCode,
+        label: node.nodeCode === 'A4010' ? '继续家庭使用手机联盟' : '暂不签约，继续家庭使用手机联盟',
+      };
+    }
+  }
   return {
     nodeCode: definition.nodeCode,
     contentVersion: definition.contentVersion,
@@ -933,7 +1057,7 @@ function buildDigitalUseNodeContent(
     authorityKind: definition.authorityKind,
     provenance:
       definition.provenance === null ? null : { ...definition.provenance },
-    body: definition.body,
+    body,
     question:
       definition.question === null
         ? null
@@ -947,6 +1071,7 @@ function buildDigitalUseNodeContent(
       definition.availability === 'AVAILABLE'
         ? []
         : definition.missing.map((item) => ({ ...item })),
+    ...(navigation === undefined ? {} : { navigation }),
   };
 }
 
