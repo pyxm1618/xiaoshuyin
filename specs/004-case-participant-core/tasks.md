@@ -1031,3 +1031,5 @@ READY FOR FINAL ANALYZE ROUND 3
 ## 后端审核补充验证
 
 - [ ] T098 验证同一 Case 的两个参与者独立提交本人反馈和退出，拒绝用途注入、跨成员读取及替代提交，并证明管理人只可引用其自有 Case message。 [REQ: FR-008 / FR-024 / FR-027 / U11 / V1-C20 / V1-C21] [VERIFY: `bun run vitest run tests/integration/participations-responses.test.ts`]
+
+- [ ] T099 正式发布本人参与回复的 API 合同，核对运行时状态及 FE002 服务入口仍在全量操作集合中。 [REQ: FR-036 / V1-C20 / V1-C21 / 技术设计 §28.8] [VERIFY: `bunx vitest run tests/integration/openapi-participations.test.ts tests/integration/openapi-runtime-drift.test.ts tests/integration/openapi.test.ts tests/integration/participations-responses.test.ts`；`bun run openapi:check`]
