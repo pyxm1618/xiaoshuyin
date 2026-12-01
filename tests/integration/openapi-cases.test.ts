@@ -15,7 +15,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { CaregiverInterventionOptionsResponse } from '../../packages/contracts/src/caregiver-action-plan-schemas.js';
+import { CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse } from '../../packages/contracts/src/caregiver-action-plan-schemas.js';
 
 const spec = JSON.parse(
   readFileSync(join(process.cwd(), 'packages/generated/openapi.json'), 'utf-8')
@@ -89,6 +89,26 @@ describe('Caregiver intervention catalog options', () => {
       const options = optionsByAvailability[availability];
       expect(options).toEqual({ type: 'array', maxItems: 0 });
     }
+  });
+});
+
+describe('Caregiver draft task collaborators', () => {
+  const collaboratorId = '45079d23-9719-4f44-a190-1edb935561a2';
+  const collaborators = CaregiverDraftVersionResponse.shape.tasks.element.shape.requiredCollaboratorPersonIds;
+
+  it('accepts only an empty array in the runtime response', () => {
+    expect(collaborators.safeParse([]).success).toBe(true);
+    expect(collaborators.safeParse([collaboratorId]).success).toBe(false);
+    expect(collaborators.safeParse(null).success).toBe(false);
+  });
+
+  it.each([
+    ['/api/v1/cases/{id}/plans/propose', 'post', '201'],
+    ['/api/v1/plans/{id}', 'get', '200'],
+  ])('publishes a zero-length array for %s %s %s', (path, method, status) => {
+    const schema = schemaOf(spec.paths[path][method], status);
+    expect(schema.properties.tasks.items.properties.requiredCollaboratorPersonIds)
+      .toEqual({ type: 'array', maxItems: 0 });
   });
 });
 

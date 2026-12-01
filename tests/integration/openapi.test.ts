@@ -67,6 +67,7 @@ const FROZEN_SCHEMAS = [
   'CreateMemberRequest',
   'CreateParticipationInviteRequest',
   'CreateParticipationInviteResponse',
+  'CreateParticipationResponseRequest',
   'CreatorInput',
   'CurrentFamilyAmbiguousError',
   'CurrentFamilyNotFoundError',
@@ -112,6 +113,7 @@ const FROZEN_SCHEMAS = [
   'ParticipationNotFoundError',
   'ParticipationNotice',
   'ParticipationResource',
+  'ParticipationResponseDto',
   'ParticipationStateConflictError',
   'ParticipationTargetIneligibleError',
   'PersonSummary',
@@ -180,7 +182,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
     }
   });
 
-it('contains the exact frozen operation inventory including FE002, W2 receipt and caregiver draft read', () => {
+  it('publishes exactly the frozen operations, including FE002 entry, W2 receipts, participation replies and caregiver drafts', () => {
     const spec = JSON.parse(readFileSync(SPEC_PATH, 'utf-8'));
     const operations: string[] = [];
     for (const [path, methods] of Object.entries<any>(spec.paths)) {
@@ -249,6 +251,7 @@ it('contains the exact frozen operation inventory including FE002, W2 receipt an
       'POST /api/v1/identity-bindings/pairing-decision',
       'POST /api/v1/participation-invites/{token}/accept',
       'POST /api/v1/participations/{id}/decline',
+      'POST /api/v1/participations/{id}/responses',
       'POST /api/v1/participations/{id}/withdraw',
       'POST /api/v1/staff/capability-grants',
       'POST /api/v1/staff/capability-grants/{grantId}/revoke',
@@ -343,6 +346,8 @@ it('contains the exact frozen operation inventory including FE002, W2 receipt an
       '/api/v1/participations/{id}/decline',
       '/api/v1/participations/{id}/withdraw',
       '/api/v1/participations/{id}',
+      // R01 — formalized participant-authored participation response (supersedes DEFERRED).
+      '/api/v1/participations/{id}/responses',
       // Slice 7 (007-case-primary-switch) — the single approved switch POST.
       '/api/v1/cases/{id}/switch-primary',
       // Slice 12 — exactly four Digital Use Assessment / Scene surfaces.

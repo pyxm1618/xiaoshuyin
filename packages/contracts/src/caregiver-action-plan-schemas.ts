@@ -11,7 +11,7 @@ const option = z.strictObject({
 });
 
 // Keep the empty tuple at runtime and publish its zero length as an array bound.
-const emptyOptions = z.tuple([]).meta({ prefixItems: undefined, items: undefined });
+const emptyTuple = z.tuple([]).meta({ prefixItems: undefined, items: undefined });
 
 const base = {
   caseId: z.string().uuid(),
@@ -39,14 +39,14 @@ export const CaregiverInterventionOptionsResponse = z.discriminatedUnion('availa
       'NO_RELEASED_INTERVENTION',
       'ELIGIBILITY_UNVERIFIED',
     ]),
-    options: emptyOptions,
+    options: emptyTuple,
   }),
   z.strictObject({
     ...base,
     goal: goalRef,
     availability: z.literal('NONE_ELIGIBLE'),
     reasonCode: z.literal('ELIGIBILITY_BLOCKED'),
-    options: emptyOptions,
+    options: emptyTuple,
   }),
 ]);
 
@@ -58,7 +58,7 @@ const caregiverDraftTask = z.strictObject({
   triggerOrCadence: z.string().min(1),
   observationMethod: z.string().min(1),
   supportOrBarrierPlan: z.string().min(1),
-  requiredCollaboratorPersonIds: z.tuple([]),
+  requiredCollaboratorPersonIds: emptyTuple,
 });
 const textList = z.array(z.string());
 const contentHash = z.string().regex(/^[a-f0-9]{64}$/);

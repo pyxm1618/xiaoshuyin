@@ -2068,6 +2068,48 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       expect(defaultProposal.statusCode, defaultProposal.body).toBe(409);
       expect(defaultProposal.json()).toMatchObject({ code: 'ELIGIBILITY_UNVERIFIED' });
       catalogFixture.evaluateCommand = evaluateCommand;
+      if (!fixedReviewDay) {
+        const readDraftEffects = async () => (await admin.query(
+          `SELECT
+             ARRAY(SELECT to_jsonb(i) FROM intervention_instances i WHERE i.case_id=$1 ORDER BY i.id) AS selections,
+             ARRAY(SELECT to_jsonb(p) FROM plan_versions p WHERE p.case_id=$1 ORDER BY p.id) AS drafts,
+             ARRAY(SELECT to_jsonb(l) FROM plan_version_interventions l WHERE l.case_id=$1
+                   ORDER BY l.plan_version_id, l.position) AS links,
+             ARRAY(SELECT to_jsonb(a) FROM business_audit_events a WHERE a.family_id=$2 ORDER BY a.id) AS audits,
+             ARRAY(SELECT to_jsonb(k) FROM idempotency_keys k WHERE k.actor_account_id=$3
+                   AND k.command_type IN ('CASE_SELECT_INTERVENTION', 'CASE_PROPOSE_PLAN') ORDER BY k.id) AS receipts`,
+          [f.caseId, f.familyId, f.manager.accountId],
+        )).rows[0];
+
+        const beforeFaults = await readDraftEffects();
+        await admin.query(`
+          CREATE FUNCTION phase4_test_fail_draft_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN
+            RAISE EXCEPTION 'Phase 4 rollback fixture: %', TG_TABLE_NAME;
+          END;
+          $$`);
+        try {
+          for (const [table, rowScope] of [
+            ['business_audit_events', "NEW.event_type = 'INTERVENTION_ELIGIBILITY_EVALUATED'"],
+            ['plan_version_interventions', 'TRUE'],
+            ['idempotency_keys', "NEW.command_type = 'CASE_PROPOSE_PLAN'"],
+          ]) {
+            await admin.query(`
+              CREATE TRIGGER phase4_test_fail_draft_insert AFTER INSERT ON ${table}
+              FOR EACH ROW WHEN (${rowScope}) EXECUTE FUNCTION phase4_test_fail_draft_insert()`);
+            try {
+              const failed = await propose(reviewAt);
+              expect(failed.statusCode, `${table}: ${failed.body}`).toBe(500);
+              expect(failed.json()).toEqual({ code: 'INTERNAL_ERROR', message: 'An internal error occurred' });
+              expect(await readDraftEffects(), table).toEqual(beforeFaults);
+            } finally {
+              await admin.query(`DROP TRIGGER phase4_test_fail_draft_insert ON ${table}`);
+            }
+          }
+        } finally {
+          await admin.query('DROP FUNCTION phase4_test_fail_draft_insert()');
+        }
+      }
       const [draft, doubleProposal] = await Promise.all([propose(reviewAt), propose(reviewAt)]);
       for (const result of [draft, doubleProposal]) expect(result.statusCode, result.body).toBe(201);
       expect(doubleProposal.json()).toEqual(draft.json());
