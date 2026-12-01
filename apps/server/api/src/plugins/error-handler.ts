@@ -173,33 +173,40 @@ function isExplicitOperational5xx(httpErr: HttpError): boolean {
   return httpErr.statusCode === 503 && httpErr.code === 'DEPENDENCY_UNAVAILABLE';
 }
 
+const phoneContractAndRoleplayCommands = new Set([
+  'POST /api/v1/cases/:id/digital-use/contract/drafts',
+  'PATCH /api/v1/cases/:id/digital-use/contract/drafts/:version',
+  'POST /api/v1/cases/:id/digital-use/contract/:version/confirm',
+  'POST /api/v1/cases/:id/digital-use/contract/:version/revise',
+  'POST /api/v1/cases/:id/digital-use/contract/:version/review',
+  'POST /api/v1/cases/:id/digital-use/roleplays',
+  'POST /api/v1/cases/:id/digital-use/roleplays/:sessionId/turns',
+  'POST /api/v1/cases/:id/digital-use/roleplays/:sessionId/rate',
+  'POST /api/v1/cases/:id/digital-use/roleplays/:sessionId/select',
+]);
+
+const strictJsonCommands = new Set([
+  'POST /api/v1/cases',
+  'POST /api/v1/cases/:id/messages',
+  'POST /api/v1/cases/:id/switch-primary',
+  'POST /api/v1/cases/:id/participation-invites',
+  'POST /api/v1/participation-invites/:token/accept',
+  'POST /api/v1/participations/:id/decline',
+  'POST /api/v1/participations/:id/withdraw',
+  'POST /api/v1/cases/:id/assessments',
+  'POST /api/v1/cases/:id/scene/nodes/:nodeCode/responses',
+  ...phoneContractAndRoleplayCommands,
+]);
+
 export function errorHandler(err: Error, req: FastifyRequest, reply: FastifyReply) {
-  // Secure JSON parsing rejects prototype-polluting payloads and invalid JSON.
-  // The Case create contract requires every undeclared business field to be a
-  // 422 VALIDATION_ERROR with zero writes, so this parse failure is mapped for
-  // that command only. Other endpoints keep the Fastify default (400).
-  const routeUrl = req.routeOptions?.url ?? req.url;
-  const strictJsonCommands = new Set([
-    'POST /api/v1/cases',
-    'POST /api/v1/cases/:id/messages',
-    'POST /api/v1/cases/:id/switch-primary',
-    'POST /api/v1/cases/:id/participation-invites',
-    'POST /api/v1/participation-invites/:token/accept',
-    'POST /api/v1/participations/:id/decline',
-    'POST /api/v1/participations/:id/withdraw',
-    'POST /api/v1/cases/:id/assessments',
-    'POST /api/v1/cases/:id/scene/nodes/:nodeCode/responses',
-    'POST /api/v1/cases/:id/digital-use/contract/drafts',
-    'PATCH /api/v1/cases/:id/digital-use/contract/drafts/:version',
-    'POST /api/v1/cases/:id/digital-use/contract/:version/confirm',
-    'POST /api/v1/cases/:id/digital-use/contract/:version/revise',
-    'POST /api/v1/cases/:id/digital-use/roleplays',
-    'POST /api/v1/cases/:id/digital-use/roleplays/:sessionId/turns',
-    'POST /api/v1/cases/:id/digital-use/roleplays/:sessionId/rate',
-    'POST /api/v1/cases/:id/digital-use/roleplays/:sessionId/select',
-  ]);
-  const isStrictJsonCommand = strictJsonCommands.has(`${req.method} ${routeUrl}`);
-  if (isStrictJsonCommand && (err as any).code === 'FST_ERR_CTP_INVALID_JSON_BODY') {
+  // Fastify parses JSON before route schema validation. Apply the same public
+  // error to parser failures covered by each command's validation contract.
+  const command = `${req.method} ${req.routeOptions?.url ?? req.url}`;
+  const parserCode = (err as NodeJS.ErrnoException).code;
+  if (
+    (parserCode === 'FST_ERR_CTP_INVALID_JSON_BODY' && strictJsonCommands.has(command)) ||
+    (parserCode === 'FST_ERR_CTP_EMPTY_JSON_BODY' && phoneContractAndRoleplayCommands.has(command))
+  ) {
     return reply.status(422).send({
       code: 'VALIDATION_ERROR',
       message: 'Invalid request body',
