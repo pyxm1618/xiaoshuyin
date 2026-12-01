@@ -7,7 +7,20 @@
   "implementationHeadSha": "2a6fea2e5e449830fc20016fd99bba8e03098f73",
   "mergeCommitSha": "f3f45f3c002eeb9cf169c201d4fae0f74fe03602",
   "mergedAt": "2026-11-12T01:57:04Z",
-  "taskIds": [],
+  "taskIds": [
+    "T813",
+    "T817",
+    "T827",
+    "T829",
+    "T831",
+    "T832",
+    "T833",
+    "T835",
+    "T843",
+    "T844",
+    "T845",
+    "T846"
+  ],
   "artifactPaths": [
     "apps/server/api/src/app.ts",
     "apps/server/api/src/openapi-spec.ts",
@@ -15,12 +28,65 @@
     "apps/server/api/src/routes/problem-formulations.ts",
     "scripts/db-evidence.mjs",
     "scripts/guard-static.mjs",
+    "scripts/openapi-check.mjs",
     "tests/db/case-primary-switch-shared-vocabulary.test.ts",
     "tests/db/cases-rls.test.ts",
     "tests/db/migration-case-primary-switch-upgrade.test.ts",
-    "tests/db/migration-case-status-paused-removal.test.ts"
+    "tests/db/migration-case-status-paused-removal.test.ts",
+    "tests/db/migration-repro.test.ts",
+    "tests/db/problem-formulations-main009-upgrade.test.ts",
+    "tests/db/problem-formulations-schema.test.ts",
+    "tests/db/problem-formulations-upgrade.test.ts",
+    "tests/db/roles.test.ts",
+    "tests/domain/problem-formulations-state.test.ts",
+    "tests/integration/case-primary-switch-scope.test.ts",
+    "tests/integration/cases-scope.test.ts",
+    "tests/integration/guard-scope.test.ts",
+    "tests/integration/openapi-cases.test.ts",
+    "tests/integration/openapi.test.ts",
+    "tests/integration/problem-formulations-atomicity.test.ts",
+    "tests/integration/problem-formulations-case-version-boundary.test.ts",
+    "tests/integration/problem-formulations-compliance.test.ts",
+    "tests/integration/problem-formulations-concurrency.test.ts",
+    "tests/integration/problem-formulations-final-remediation.test.ts",
+    "tests/integration/problem-formulations-h01-idempotency.test.ts",
+    "tests/integration/problem-formulations-idempotency.test.ts",
+    "tests/integration/problem-formulations-lifecycle.test.ts",
+    "tests/integration/problem-formulations-remediation-evidence.test.ts",
+    "tests/integration/problem-formulations-rls-migration.test.ts",
+    "tests/integration/problem-formulations-scope.test.ts",
+    "tests/integration/problem-formulations-t835-idempotency.test.ts",
+    "tests/integration/problem-formulations-t838-atomicity.test.ts"
   ],
-  "verificationPaths": [],
+  "verificationPaths": [
+    "scripts/db-evidence.mjs",
+    "scripts/guard-static.mjs",
+    "scripts/openapi-check.mjs",
+    "tests/db/migration-repro.test.ts",
+    "tests/db/problem-formulations-main009-upgrade.test.ts",
+    "tests/db/problem-formulations-schema.test.ts",
+    "tests/db/problem-formulations-upgrade.test.ts",
+    "tests/db/roles.test.ts",
+    "tests/domain/problem-formulations-state.test.ts",
+    "tests/integration/case-primary-switch-scope.test.ts",
+    "tests/integration/cases-scope.test.ts",
+    "tests/integration/guard-scope.test.ts",
+    "tests/integration/openapi-cases.test.ts",
+    "tests/integration/openapi.test.ts",
+    "tests/integration/problem-formulations-atomicity.test.ts",
+    "tests/integration/problem-formulations-case-version-boundary.test.ts",
+    "tests/integration/problem-formulations-compliance.test.ts",
+    "tests/integration/problem-formulations-concurrency.test.ts",
+    "tests/integration/problem-formulations-final-remediation.test.ts",
+    "tests/integration/problem-formulations-h01-idempotency.test.ts",
+    "tests/integration/problem-formulations-idempotency.test.ts",
+    "tests/integration/problem-formulations-lifecycle.test.ts",
+    "tests/integration/problem-formulations-remediation-evidence.test.ts",
+    "tests/integration/problem-formulations-rls-migration.test.ts",
+    "tests/integration/problem-formulations-scope.test.ts",
+    "tests/integration/problem-formulations-t835-idempotency.test.ts",
+    "tests/integration/problem-formulations-t838-atomicity.test.ts"
+  ],
   "ciRuns": [
     {
       "name": "Spec Governance",
@@ -35,7 +101,135 @@
       "headSha": "2a6fea2e5e449830fc20016fd99bba8e03098f73"
     }
   ],
-  "taskVerifications": [],
+  "taskVerifications": [
+    {
+      "taskId": "T813",
+      "reqContract": "FR-001–FR-004, FR-008, FR-010–FR-013, FR-027, FR-029",
+      "verifyContract": "T807 green; no Assessment/Scene/Goal/AI import/dependency exists. Verification files: tests/domain/problem-formulations-state.test.ts",
+      "verificationPaths": [
+        "tests/domain/problem-formulations-state.test.ts"
+      ]
+    },
+    {
+      "taskId": "T817",
+      "reqContract": "FR-003, FR-004, FR-018, FR-027",
+      "verifyContract": "Focused DB tests pass under app/migrator/admin roles and direct-SQL negative cases. Verification files: tests/db/migration-repro.test.ts tests/db/problem-formulations-schema.test.ts tests/db/roles.test.ts tests/integration/problem-formulations-rls-migration.test.ts",
+      "verificationPaths": [
+        "tests/db/migration-repro.test.ts",
+        "tests/db/problem-formulations-schema.test.ts",
+        "tests/db/roles.test.ts",
+        "tests/integration/problem-formulations-rls-migration.test.ts"
+      ]
+    },
+    {
+      "taskId": "T827",
+      "reqContract": "FR-022, FR-025, FR-028",
+      "verifyContract": "`app.printRoutes()` contains exactly the four Slice 8 operations and no fifth formulation/assessment transition route. Verification files: tests/integration/problem-formulations-scope.test.ts",
+      "verificationPaths": [
+        "tests/integration/problem-formulations-scope.test.ts"
+      ]
+    },
+    {
+      "taskId": "T829",
+      "reqContract": "FR-022",
+      "verifyContract": "`bun run openapi:generate` succeeds; immediate second run is diff-no-op; `bun run openapi:check` passes. Verification files: scripts/openapi-check.mjs",
+      "verificationPaths": [
+        "scripts/openapi-check.mjs"
+      ]
+    },
+    {
+      "taskId": "T831",
+      "reqContract": "FR-001, FR-025, FR-028, FR-029",
+      "verifyContract": "`bun run guard:static` passes; a temporary/fixture forbidden `goals` or `scene_node_states` definition is still caught by the guard test mechanism. Verification files: scripts/guard-static.mjs tests/integration/guard-scope.test.ts",
+      "verificationPaths": [
+        "scripts/guard-static.mjs",
+        "tests/integration/guard-scope.test.ts"
+      ]
+    },
+    {
+      "taskId": "T832",
+      "reqContract": "FR-022, FR-025",
+      "verifyContract": "Old Case semantics remain green; all unrelated negative-space assertions still execute. Verification files: tests/integration/case-primary-switch-scope.test.ts tests/integration/cases-scope.test.ts tests/integration/openapi-cases.test.ts",
+      "verificationPaths": [
+        "tests/integration/case-primary-switch-scope.test.ts",
+        "tests/integration/cases-scope.test.ts",
+        "tests/integration/openapi-cases.test.ts"
+      ]
+    },
+    {
+      "taskId": "T833",
+      "reqContract": "FR-018, FR-023, FR-025, FR-027",
+      "verifyContract": "Both tests pass on fresh migrated DB; direct privilege queries match the Plan. Verification files: tests/db/migration-repro.test.ts tests/db/problem-formulations-schema.test.ts tests/db/roles.test.ts",
+      "verificationPaths": [
+        "tests/db/migration-repro.test.ts",
+        "tests/db/problem-formulations-schema.test.ts",
+        "tests/db/roles.test.ts"
+      ]
+    },
+    {
+      "taskId": "T835",
+      "reqContract": "FR-019, FR-021, FR-023; AS-14",
+      "verifyContract": "Matrix passes with exact row counts and original response snapshots. Verification files: tests/integration/problem-formulations-t835-idempotency.test.ts",
+      "verificationPaths": [
+        "tests/integration/problem-formulations-t835-idempotency.test.ts"
+      ]
+    },
+    {
+      "taskId": "T843",
+      "reqContract": "FR-018, FR-023, FR-027",
+      "verifyContract": "Record exact `schema_migrations` filenames/timestamps, object fingerprints and zero partial objects after forced failure. Verification files: scripts/db-evidence.mjs tests/db/problem-formulations-upgrade.test.ts tests/integration/problem-formulations-rls-migration.test.ts",
+      "verificationPaths": [
+        "scripts/db-evidence.mjs",
+        "tests/db/problem-formulations-upgrade.test.ts",
+        "tests/integration/problem-formulations-rls-migration.test.ts"
+      ]
+    },
+    {
+      "taskId": "T844",
+      "reqContract": "FR-022, FR-024",
+      "verifyContract": "`bun run openapi:generate` then `bun run openapi:check` pass; second generation is diff-no-op; runtime has exactly four Slice 8 public operations. Verification files: scripts/openapi-check.mjs tests/integration/problem-formulations-scope.test.ts",
+      "verificationPaths": [
+        "scripts/openapi-check.mjs",
+        "tests/integration/problem-formulations-scope.test.ts"
+      ]
+    },
+    {
+      "taskId": "T845",
+      "reqContract": "FR-001–FR-030; AS-1–AS-25; user A–K",
+      "verifyContract": "All focused test files pass in one run with real DB concurrency tests enabled. Verification files: tests/db/problem-formulations-main009-upgrade.test.ts tests/db/problem-formulations-schema.test.ts tests/db/problem-formulations-upgrade.test.ts tests/domain/problem-formulations-state.test.ts tests/integration/openapi-cases.test.ts tests/integration/openapi.test.ts tests/integration/problem-formulations-atomicity.test.ts tests/integration/problem-formulations-case-version-boundary.test.ts tests/integration/problem-formulations-compliance.test.ts tests/integration/problem-formulations-concurrency.test.ts tests/integration/problem-formulations-final-remediation.test.ts tests/integration/problem-formulations-h01-idempotency.test.ts tests/integration/problem-formulations-idempotency.test.ts tests/integration/problem-formulations-lifecycle.test.ts tests/integration/problem-formulations-remediation-evidence.test.ts tests/integration/problem-formulations-rls-migration.test.ts tests/integration/problem-formulations-scope.test.ts tests/integration/problem-formulations-t835-idempotency.test.ts tests/integration/problem-formulations-t838-atomicity.test.ts",
+      "verificationPaths": [
+        "tests/db/problem-formulations-main009-upgrade.test.ts",
+        "tests/db/problem-formulations-schema.test.ts",
+        "tests/db/problem-formulations-upgrade.test.ts",
+        "tests/domain/problem-formulations-state.test.ts",
+        "tests/integration/openapi-cases.test.ts",
+        "tests/integration/openapi.test.ts",
+        "tests/integration/problem-formulations-atomicity.test.ts",
+        "tests/integration/problem-formulations-case-version-boundary.test.ts",
+        "tests/integration/problem-formulations-compliance.test.ts",
+        "tests/integration/problem-formulations-concurrency.test.ts",
+        "tests/integration/problem-formulations-final-remediation.test.ts",
+        "tests/integration/problem-formulations-h01-idempotency.test.ts",
+        "tests/integration/problem-formulations-idempotency.test.ts",
+        "tests/integration/problem-formulations-lifecycle.test.ts",
+        "tests/integration/problem-formulations-remediation-evidence.test.ts",
+        "tests/integration/problem-formulations-rls-migration.test.ts",
+        "tests/integration/problem-formulations-scope.test.ts",
+        "tests/integration/problem-formulations-t835-idempotency.test.ts",
+        "tests/integration/problem-formulations-t838-atomicity.test.ts"
+      ]
+    },
+    {
+      "taskId": "T846",
+      "reqContract": "FR-023, FR-025 plus regression safety for all upstream slices",
+      "verifyContract": "At minimum all exit 0: ```text bun run typecheck bun run guard:static bun run db:evidence -- --no-archive bun run openapi:generate bun run openapi:check bun run coverage:audit bun run test -- --run bun run verify-all ``` A second `openapi:generate` must be a no-op. Verification files: scripts/db-evidence.mjs scripts/guard-static.mjs scripts/openapi-check.mjs",
+      "verificationPaths": [
+        "scripts/db-evidence.mjs",
+        "scripts/guard-static.mjs",
+        "scripts/openapi-check.mjs"
+      ]
+    }
+  ],
   "historicalCompletionStatus": "PARTIAL_MACHINE_VERIFIED",
   "historicalCompletionGaps": [
     "T801",
@@ -50,11 +244,9 @@
     "T810",
     "T811",
     "T812",
-    "T813",
     "T814",
     "T815",
     "T816",
-    "T817",
     "T818",
     "T819",
     "T820",
@@ -64,15 +256,9 @@
     "T824",
     "T825",
     "T826",
-    "T827",
     "T828",
-    "T829",
     "T830",
-    "T831",
-    "T832",
-    "T833",
     "T834",
-    "T835",
     "T836",
     "T837",
     "T838",
@@ -80,10 +266,6 @@
     "T840",
     "T841",
     "T842",
-    "T843",
-    "T844",
-    "T845",
-    "T846",
     "T847"
   ]
 }
