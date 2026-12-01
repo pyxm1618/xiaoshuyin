@@ -147,6 +147,19 @@
       }
     },
     {
+      "id": "intervention-definition-candidate-insert-migration-063",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/063_intervention_definition_candidate_insert.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "016-psychological-behavioral-intervention-contract-authority-reconciliation"
+        ]
+      }
+    },
+    {
       "id": "intervention-service",
       "match": {
         "kind": "PREFIX",
