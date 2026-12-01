@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   A5001FamilyAllianceReviewSubmission,
   A5002PhoneUseContractReviewSubmission,
@@ -478,6 +478,39 @@ describe('Slice 15 authority-reconciled review contracts and fingerprints', () =
       await expect(requireProfessionalReviewPackage(
         { resolve: broken, revalidate: broken }, input, mode
       )).rejects.toBe(defect);
+    }
+  );
+
+  it.each(['RESOLVE', 'REVALIDATE'] as const)(
+    'expires the Professional package at its exact effective end in %s',
+    async (mode) => {
+      const input = {
+        stream: 'FAMILY_ALLIANCE_REVIEW' as const,
+        scenePackageVersion: 'v1',
+        ...TEST_A5001_PACKAGE,
+      };
+      const packageFixture = await new TestProfessionalReviewContentProvider().resolve(input);
+      if (packageFixture === null) throw new Error('missing test package fixture');
+
+      const now = Date.parse('2030-01-01T00:00:00.000Z');
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+      const readPackage = (remainingMs: number) => {
+        const value = {
+          ...packageFixture,
+          proof: { ...packageFixture.proof, effectiveTo: new Date(now + remainingMs).toISOString() },
+        };
+        const load = async () => value;
+        return requireProfessionalReviewPackage({ resolve: load, revalidate: load }, input, mode);
+      };
+      try {
+        await expect(readPackage(1)).resolves.toMatchObject({
+          proof: { packageId: input.packageId, effectiveTo: new Date(now + 1).toISOString() },
+        });
+        await expect(readPackage(0)).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+        await expect(readPackage(-1)).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+      } finally {
+        clock.mockRestore();
+      }
     }
   );
 

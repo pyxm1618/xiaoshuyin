@@ -204,7 +204,7 @@ function packageMatches(
     effectiveFrom <= now &&
     publishedAt <= now &&
     (proof.effectiveTo === null ||
-      (effectiveTo !== null && effectiveTo >= now)) &&
+      (effectiveTo !== null && effectiveTo > now)) &&
 
     scope.some((entry) =>
       entry.stream === input.stream && entry.scenePackageVersion === input.scenePackageVersion
