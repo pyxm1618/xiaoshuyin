@@ -14,6 +14,13 @@ export const repoMigrationFiles = readdirSync(new URL('../../db/migrations/', im
   .filter((filename) => filename.endsWith('.sql'))
   .sort();
 
+export const goalResponsibilityMigration = '059_goal_self_responsibility.sql';
+export const goalResponsibilityMarkerPolicies = [
+  ['assertions_responsibility_marker_insert', 'INSERT'],
+  ['assertions_responsibility_marker_read', 'SELECT'],
+  ['assertions_responsibility_marker_update', 'UPDATE'],
+] as const;
+
 export async function expectPublicRlsPolicyInventory(client: Client): Promise<void> {
   const expectedAuditPolicies = [
     ['043_professional_knowledge_audit_and_self_review_boundary.sql', 'audit_professional_knowledge_formal_source'],
@@ -32,7 +39,7 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   ] as const;
   const { rows: appliedMigrations } = await client.query<{ filename: string }>(
     `SELECT filename FROM schema_migrations WHERE filename = ANY($1::text[])`,
-    [[...expectedAuditPolicies.map(([filename]) => filename), projectionMigration, consumptionMigration]]
+    [[...expectedAuditPolicies.map(([filename]) => filename), projectionMigration, consumptionMigration, goalResponsibilityMigration]]
   );
   const { rows: policies } = await client.query(
     `SELECT policyname, tablename, permissive, roles::text[] AS roles, cmd
@@ -46,12 +53,14 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   const phase4Tables = new Set<string>(phase4StorageTables);
   const consumptionApplied = appliedMigrations.some(({ filename }) => filename === consumptionMigration);
   const projectionApplied = appliedMigrations.some(({ filename }) => filename === projectionMigration);
+  const goalResponsibilityApplied = appliedMigrations.some(({ filename }) => filename === goalResponsibilityMigration);
   const expectedAuditCount = expectedAuditPolicies.filter(([filename]) =>
     appliedMigrations.some((migration) => migration.filename === filename)).length;
   expect(policies.filter(({ tablename }) => !phase4Tables.has(tablename))).toHaveLength(
     113 + expectedAuditCount +
     (projectionApplied ? expectedProjectionPolicies.length : 0) +
-    (consumptionApplied ? expectedConsumptionPolicies.length : 0)
+    (consumptionApplied ? expectedConsumptionPolicies.length : 0) +
+    (goalResponsibilityApplied ? goalResponsibilityMarkerPolicies.length : 0)
   );
   for (const [policyname, cmd] of expectedProjectionPolicies) {
     expect(policies.filter((policy) => policy.policyname === policyname)).toEqual(projectionApplied ? [{
@@ -59,6 +68,15 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
       tablename: 'knowledge_embeddings',
       permissive: 'PERMISSIVE',
       roles: ['xiaoshuyin_app'],
+      cmd,
+    }] : []);
+  }
+  for (const [policyname, cmd] of goalResponsibilityMarkerPolicies) {
+    expect(policies.filter((policy) => policy.policyname === policyname)).toEqual(goalResponsibilityApplied ? [{
+      policyname,
+      tablename: 'assertions',
+      permissive: 'RESTRICTIVE',
+      roles: ['public'],
       cmd,
     }] : []);
   }

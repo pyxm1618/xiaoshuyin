@@ -58,13 +58,18 @@ it('preserves ordinary application-role assertions and fences responsibility sto
              has_table_privilege('app.goal_responsibility_access', 'SELECT,INSERT,UPDATE,DELETE') AS guard
     `);
     expect(acl).toEqual({ keys: false, guard: false });
-    const { rows: [policy] } = await admin.query(`
-      SELECT relrowsecurity, relforcerowsecurity, polpermissive
+    const { rows: policies } = await admin.query(`
+      SELECT relrowsecurity, relforcerowsecurity, polname, polpermissive
       FROM pg_policy JOIN pg_class ON pg_class.oid = polrelid
-      WHERE polrelid = 'public.assertions'::regclass
-        AND polname = 'assertions_responsibility_marker_fence'
+      WHERE pg_class.oid = 'public.assertions'::regclass
+        AND polname LIKE 'assertions_responsibility_marker_%'
+      ORDER BY polname
     `);
-    expect(policy).toEqual({ relrowsecurity: true, relforcerowsecurity: true, polpermissive: false });
+    expect(policies).toEqual([
+      { relrowsecurity: true, relforcerowsecurity: true, polname: 'assertions_responsibility_marker_insert', polpermissive: false },
+      { relrowsecurity: true, relforcerowsecurity: true, polname: 'assertions_responsibility_marker_read', polpermissive: false },
+      { relrowsecurity: true, relforcerowsecurity: true, polname: 'assertions_responsibility_marker_update', polpermissive: false },
+    ]);
   } finally {
     await tx.query('ROLLBACK');
     tx.release();

@@ -83,7 +83,15 @@ ALTER POLICY assertions_update ON public.assertions
 ALTER POLICY assertions_staff_safety_select ON public.assertions
   USING (app.staff_case_authorized(case_id) AND responsibility_event IS NULL);
 
-CREATE POLICY assertions_responsibility_marker_fence ON public.assertions
-  AS RESTRICTIVE
+CREATE POLICY assertions_responsibility_marker_read ON public.assertions
+  AS RESTRICTIVE FOR SELECT
+  USING (responsibility_event IS NULL);
+
+CREATE POLICY assertions_responsibility_marker_insert ON public.assertions
+  AS RESTRICTIVE FOR INSERT
+  WITH CHECK (responsibility_event IS NULL);
+
+CREATE POLICY assertions_responsibility_marker_update ON public.assertions
+  AS RESTRICTIVE FOR UPDATE
   USING (responsibility_event IS NULL)
   WITH CHECK (responsibility_event IS NULL);
