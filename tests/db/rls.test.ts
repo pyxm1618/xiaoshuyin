@@ -45,7 +45,7 @@ describe('RLS', () => {
     await expectPhase4DraftTableInventory(client);
     await expectPhase4ExecutionInventory(client);
     await expectPhase4BoundaryInventory(client);
-    expect(rlsTables.filter(row => !(phase4StorageTables as readonly string[]).includes(row.relname))).toHaveLength(39);
+    expect(rlsTables.filter(row => !(phase4StorageTables as readonly string[]).includes(row.relname))).toHaveLength(40);
     expect(rlsTables.some((row) => row.relname === 'digital_use_assessment_context')).toBe(true);
     expect(noRlsTables).toEqual([]);
 
@@ -65,6 +65,7 @@ describe('RLS', () => {
       ORDER BY relname
     `);
     const additionalOwners = new Set([
+      'knowledge_embeddings',
       'digital_use_assessment_context',
       'professional_knowledge_items',
       'professional_knowledge_versions',

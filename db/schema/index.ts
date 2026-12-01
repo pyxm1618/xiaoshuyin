@@ -13,3 +13,5 @@ export * from '../../packages/domain/src/scene-runtime-schema.js';
 export * from '../../packages/domain/src/phone-use-contract-schema.js';
 
 export * from '../../packages/domain/src/intervention-definition-schema.js';
+
+export * from '../../packages/domain/src/dense-retrieval-schema.js';
