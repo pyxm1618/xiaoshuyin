@@ -4,6 +4,7 @@ import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
 import {
+  FAMILY_ALLIANCE_TARGET_CODES,
   insertDigitalUseAssessmentTarget,
   recordStatement,
 } from '@xiaoshuyin/domain';
@@ -557,6 +558,200 @@ describe('R07 Digital Use node content & mandatory target delivery', () => {
     const unknown = await getNode(f, 'A200401');
     expect(unknown.statusCode, unknown.body).toBe(404);
     expect(unknown.json().code).toBe('SCENE_NODE_NOT_FOUND');
+  });
+
+  async function setReadFixtureNode(
+    f: Fixture,
+    nodeCode: string,
+    status: 'AVAILABLE' | 'IN_PROGRESS',
+    reasons: string[],
+    inputRefs: object[] = []
+  ) {
+    await admin.query(
+      `UPDATE scene_node_states
+          SET status=$3, completed_at=NULL, revision=revision+1,
+              branch_reason_codes=$4, input_refs=$5
+        WHERE case_id=$1 AND node_code=$2`,
+      [f.caseId, nodeCode, status, reasons, JSON.stringify(inputRefs)]
+    );
+  }
+
+  it('reads the legacy A3082 projection without materializing a node row', async () => {
+    // This represents a pre-upgrade ER1 case waiting on feasibility.
+    const f = await fixture('legacy-er1-projection', { seedNodes: ['A3080', 'A3081'] });
+    await setReadFixtureNode(f, 'A3081', 'AVAILABLE', ['TARGET_SELECTED']);
+    await admin.query(
+      `INSERT INTO digital_use_target_items
+         (family_id, case_id, scene_package_version, target_code, selection_revision,
+          revision, selected, concrete_target_text, created_by_person_id)
+       SELECT $1, $2, 'v1', code, 1, 1, code='EMOTION_REGULATION_1',
+              CASE WHEN code='EMOTION_REGULATION_1' THEN $3 END, $4
+         FROM unnest($5::text[]) AS codes(code)`,
+      [f.familyId, f.caseId, 'Pause before replying about digital use.', f.manager.personId,
+        FAMILY_ALLIANCE_TARGET_CODES]
+    );
+    expect((await getScene(f)).activeNodes).toContainEqual(
+      expect.objectContaining({ nodeCode: 'A3082', status: 'AVAILABLE', revision: 1 })
+    );
+
+    const response = await getNode(f, 'A3082');
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json()).toMatchObject({
+      node: { nodeCode: 'A3082', status: 'AVAILABLE', revision: 1 },
+      content: { nodeCode: 'A3082', availability: 'UNAVAILABLE' },
+    });
+    const stored = await admin.query(
+      `SELECT 1 FROM scene_node_states WHERE case_id=$1 AND node_code='A3082'`,
+      [f.caseId]
+    );
+    expect(stored.rows).toEqual([]);
+  });
+
+  it('shows preparation advice and a caregiver-readable timeline prompt', async () => {
+    const f = await fixture('family-guidance', { seedNodes: ['A2004', 'A2005', 'A2007'] });
+    await setReadFixtureNode(f, 'A2004', 'IN_PROGRESS', ['A2004_DISCUSS_WITH_CHILD']);
+    await setReadFixtureNode(f, 'A2005', 'IN_PROGRESS', ['A2005_LEARN_DURING_PRACTICE']);
+    await setReadFixtureNode(f, 'A2007', 'IN_PROGRESS', ['A2007_TIMELINE_REQUIRED']);
+
+    const collaborative = await contentOf(f, 'A2004');
+    expect(collaborative.availability).toBe('AVAILABLE');
+    expect(collaborative.body).toContain('先问问孩子希望怎么安排');
+    const solution = await contentOf(f, 'A2005');
+    expect(solution.availability).toBe('AVAILABLE');
+    expect(solution.body).toContain('过程中再了解');
+    const timeline = await contentOf(f, 'A2007');
+    expect(timeline.availability).toBe('AVAILABLE');
+    expect(timeline.body).toContain('与家庭成员沟通');
+    expect(timeline.body).toContain('6 天');
+    expect(timeline.body).toContain('回顾进展');
+    expect(timeline.body).toContain('合约准备需要几天');
+    expect(timeline.body).not.toMatch(/allianceCommunicationDays|reviewDate|contractPreparationDays/);
+    expect(timeline.body).toContain('尚未安排提醒');
+  });
+
+  it.each(['A2006', 'A2008'] as const)('personalizes %s only from the viewer’s current A200401 evidence', async (nodeCode) => {
+    const f = await fixture(`own-marker-${nodeCode.toLowerCase()}`, { seedNodes: [nodeCode] });
+    const { staleId, ownId, relayId, disputedId } = await withRlsTransaction(
+      appDb,
+      {
+        familyId: f.familyId,
+        accountId: f.manager.accountId,
+        personId: f.manager.personId,
+        purpose: 'FAMILY_MANAGEMENT',
+      },
+      async (tx) => {
+        const context = {
+          familyId: f.familyId,
+          caseId: f.caseId,
+          actorAccountId: f.manager.accountId,
+          actorPersonId: f.manager.personId,
+          purpose: 'FAMILY_MANAGEMENT' as const,
+        };
+        const answer = {
+          sourceKind: 'SELF_STATEMENT' as const,
+          sourcePersonId: f.manager.personId,
+          subjectPersonId: f.manager.personId,
+          occurredTimeState: 'UNKNOWN' as const,
+          confirmationStatus: 'UNCONFIRMED' as const,
+        };
+        const old = await recordStatement(tx, context, {
+          ...answer,
+          content: 'DUA:v1:a2003.reason:{"state":"KNOWN","text":"OLD_MARKER_REASON"}',
+        });
+        await recordStatement(tx, context, {
+          ...answer,
+          content: 'DUA:v1:a2003.reason:{"state":"KNOWN","text":"CURRENT_BUT_NOT_MARKER"}',
+          supersedesId: old.id,
+        });
+        const difficulty = await recordStatement(tx, context, {
+          ...answer,
+          content: 'DUA:v1:a2003.difficulties:{"state":"KNOWN","text":"吃晚饭前孩子很难停下来"}',
+        });
+        const childRelay = await recordStatement(tx, context, {
+          ...answer,
+          sourceKind: 'OTHER_MEMBER_RELAY',
+          subjectPersonId: f.targetPersonId,
+          content: 'DUA:v1:a2003.difficulties:{"state":"KNOWN","text":"OTHER_SUBJECT_REASON"}',
+        });
+        const disputed = await recordStatement(tx, context, {
+          ...answer,
+          confirmationStatus: 'DISPUTED',
+          content: 'DUA:v1:a2003.reason:{"state":"KNOWN","text":"DISPUTED_REASON"}',
+        });
+        return { staleId: old.id, ownId: difficulty.id, relayId: childRelay.id, disputedId: disputed.id };
+      }
+    );
+    const setMarkerRefs = (ids: string[]) => setReadFixtureNode(f, nodeCode, 'AVAILABLE', [], [
+      {
+        type: 'RECORD_MARKER',
+        markerCode: 'A200401',
+        evidenceRefs: ids.map((id) => ({ type: 'ASSERTION', id })),
+      },
+    ]);
+    await setMarkerRefs([staleId, ownId, relayId]);
+
+    const content = await contentOf(f, nodeCode);
+    expect(content.availability).toBe('AVAILABLE');
+    expect(content.body).toContain('吃晚饭前孩子很难停下来');
+    expect(content.body).toContain(nodeCode === 'A2006' ? '让孩子参与' : '谁能提供支持');
+    expect(content.body).not.toMatch(/OLD_MARKER_REASON|CURRENT_BUT_NOT_MARKER|OTHER_SUBJECT_REASON/);
+
+    await setMarkerRefs([staleId, relayId, disputedId]);
+    const generic = await contentOf(f, nodeCode);
+    expect(generic.availability).toBe('AVAILABLE');
+    expect(generic.body).not.toMatch(/你之前提到|OLD_MARKER_REASON|CURRENT_BUT_NOT_MARKER|OTHER_SUBJECT_REASON|DISPUTED_REASON/);
+  });
+
+  it('directs an unsigned contract to an existing family-alliance task without changing either stream', async () => {
+    const f = await fixture('alliance-before-signing', { seedNodes: ['A4010', 'A3001'] });
+    await setReadFixtureNode(f, 'A4010', 'AVAILABLE', ['PHONE_USE_CONTRACT_TOOL_CATALOG_COMPLETE']);
+
+    const closedLane = await contentOf(f, 'A4010');
+    expect(closedLane.availability).toBe('AVAILABLE');
+    expect(closedLane.body).toContain('孩子不愿签约');
+    expect(closedLane.navigation).toBeUndefined();
+
+    await setReadFixtureNode(f, 'A3001', 'AVAILABLE', ['FAMILY_ALLIANCE_SELF_ASSESSMENT_COMPLETE']);
+    const before = await getScene(f);
+    const response = await getNode(f, 'A4010');
+    expect(response.statusCode, response.body).toBe(200);
+    const content = response.json().content;
+    expect(content.navigation).toEqual({ nodeCode: 'A3001', label: '继续家庭使用手机联盟' });
+    expect(response.json().reachableNodes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ nodeCode: content.navigation.nodeCode }),
+    ]));
+    const destination = await getNode(f, content.navigation.nodeCode);
+    expect(destination.statusCode, destination.body).toBe(200);
+    expect(destination.json().content).toMatchObject({
+      availability: 'AVAILABLE',
+      body: expect.stringContaining('家长可以先说一件自己愿意做的事'),
+    });
+    expect((await getScene(f)).nodes).toEqual(before.nodes);
+  });
+
+  it('lets a parent who reports a signing refusal continue from the first contract screen', async () => {
+    const f = await fixture('parent-before-contract', { seedNodes: ['A4001', 'A3000'] });
+    await setReadFixtureNode(f, 'A4001', 'AVAILABLE', ['PHONE_USE_CONTRACT_PARALLEL_STREAM_AVAILABLE']);
+    await setReadFixtureNode(f, 'A3000', 'AVAILABLE', ['FAMILY_ALLIANCE_PARALLEL_STREAM_AVAILABLE']);
+
+    const note = await app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${f.caseId}/messages`,
+      headers: commandHeaders(f.manager.token, 'r07-parent-reports-refusal'),
+      payload: { content: '孩子跟我说暂时不想签手机合约。我想先从家里共同能做的事开始。' },
+    });
+    expect(note.statusCode, note.body).toBe(201);
+    const { navigation } = await contentOf(f, 'A4001');
+    expect(navigation?.nodeCode).toBe('A3000');
+    expect(navigation.label).toContain('家庭使用手机联盟');
+    await completeA3000(f);
+    const stored = await admin.query(
+      `SELECT source_person_id,
+              (SELECT count(*)::int FROM digital_use_contract_versions WHERE case_id=$1) AS contracts
+       FROM dialogue_messages WHERE case_id=$1 AND id=$2`,
+      [f.caseId, note.json().id]
+    );
+    expect(stored.rows).toEqual([{ source_person_id: f.manager.personId, contracts: 0 }]);
   });
 
   it('R07-AUTH-01 denies the enriched node read to a non-member', async () => {
