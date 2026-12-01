@@ -166,3 +166,77 @@ admit Slice 17. Implementation uses its own change binding and changes no
 Authority Docs, other Slice artifacts, CI, guard or historical migration.
 Review the exact admission diff before Owner merge. Use the existing
 T1703/T1704/T1706 evidence obligations and the additional contract below.
+
+### B-02 candidate-level authority remediation
+
+Phase 3, T1703/T1704/T1706 and Slice 24 FR-007/FR-009, AS-05, C05 and
+T2403. In the existing batch owner, only an explicit Approval or Qualification
+Provider INVALID for the exact request is a candidate-level exclusion. The
+second transaction still compares the complete preflight cohort and local
+eligibility, including excluded candidates. Resolved proof or qualification
+mismatch, any negative result from the combined 058 verifier, and elapsed
+required authority windows still reject the attempt. The 058 result does
+not distinguish a stable candidate refusal from invalid scope or drift.
+Provider outages, unknown facts and database failures propagate. The callback
+receives only admitted versions and can receive an empty set. Its time bound
+is the earliest limit across the complete required decision, including
+Compliance and any exact proof and Staff binding used to establish an
+exclusion. It does not expose excluded identities or reasons. The existing
+single-version and ADMIN interfaces retain their contracts.
+
+Verify with published synthetic controls and ordinary runtime on PostgreSQL
+18. Exercise mixed and empty sets, mixed invalid and unavailable authority,
+binding and cohort drift, and the existing gate, exact-proof and expiry
+regressions. Slice 24 owns the outbound and final fresh-decision comparison.
+
+The internal callback also receives an opaque comparison digest of the
+authorized cohort, application gates, Provider decisions and per-candidate
+database deadlines. Slice 24 compares it alongside its corpus and processing
+permission on fresh decisions. The digest is internal and must stay out of
+public responses and outbound requests.
+
+### Forward admission for B-02 and the B-01 / M-01 Staff window
+
+Phase 3, V1-C34, V1-D27–D29 and T1703/T1706. Slice 24 needs the earlier
+expiry of the ordinary ADMIN transaction's executing Reviewer assignment
+and the assignment in an exact verified published approval. The existing
+025/026 ADMIN gate and target lock return validity only and cannot supply the
+cross-reviewer deadline. The Staff-control projection in 029 requires a
+separate authority. The 058 consumer is scoped to Family/Case/Purpose.
+
+Reserve only `db/migrations/060_professional_knowledge_bounded_authority_decisions.sql`.
+Implement separately after Owner admission. The server-only owner operation
+takes the already verified published version and Approval binding in the
+current ADMIN transaction. Use the same exact session actor and assignment,
+published proof and bound reviewer tuple, existing Staff predicates and
+Account/assignment locks for both parties. Confirm the current published
+evidence through the existing ADMIN visibility before reading any target
+deadline. Any owner-internal use of Staff self visibility must be scoped to
+one exact assignment and restore transaction identity on all paths. Require
+ordinary runtime and the existing ADMIN context, keep FORCE RLS and existing
+ACLs, and grant no new table roles or access. No general Staff listing,
+caller-selected runtime role, write capability or household path.
+
+The result is RESOLVED with PostgreSQL wall-clock `checkedAt: Date` and
+`validUntil: Date | null`, or distinct non-enumerating INVALID/UNAVAILABLE.
+The deadline is the earliest finite deadline of both assignments, and null
+only if both are unbounded. Use a final database clock sample with both
+locks held and reject elapsed bounds. Existing boolean, single-version,
+review and publication paths retain their contracts. Slice 24 owns the
+after-COMMIT external dispatch budget, tail of projection writes and the
+coordination with Intervention Definition authority.
+
+For B-02, a resolved Approval with an explicit Qualification Provider INVALID
+still carries a publication proof. Bind that proof before candidate exclusion.
+The 058 verifier cannot check this case because it requires a real resolved
+qualification and its current time window. Add a narrowly scoped
+proof-binding decision under the same ordinary runtime, authorized
+Family/Case/Purpose, REPEATABLE READ, immutable version/revision, exact
+persisted proof/scope/Reviewer and current Staff predicates. This read checks
+only those facts and cannot resolve Qualification or admit a version.
+A false, hidden or mismatched proof or Staff binding still denies the full
+attempt. Never supply fabricated Qualification data or reinterpret 058's
+ambiguous false as candidate-level. Preserve the existing signature and
+behavior for resolved decisions. A proof-less explicit Approval INVALID is
+already bound to the exact authorized provider request and subject to the
+complete local cohort recheck.

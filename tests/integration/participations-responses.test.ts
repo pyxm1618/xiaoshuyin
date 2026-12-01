@@ -68,9 +68,19 @@ describe('Finding #32 Child-authored Participation Responses API', () => {
     );
     expect(accepted.statusCode).toBe(200);
 
-    // 3. Child/target submits response successfully -> 201
     const idemKey = 'resp-active-key-' + crypto.randomUUID();
     const content = '我希望每天晚上九点后不再使用手机';
+    const endpoint = `/api/v1/participations/${participationId}/responses`;
+    const missingKey = await h.app.inject({
+      method: 'POST',
+      url: endpoint,
+      headers: auth(target.token),
+      payload: { content },
+    });
+    expect(missingKey.statusCode).toBe(422);
+    expect(missingKey.json().code).toBe('VALIDATION_ERROR');
+
+    // 3. Header-only key is accepted for the first write.
     const res = await h.app.inject({
       method: 'POST',
       url: `/api/v1/participations/${participationId}/responses`,
@@ -109,18 +119,24 @@ describe('Finding #32 Child-authored Participation Responses API', () => {
     expect(audit.rows.length).toBe(1);
     expect(audit.rows[0].actor_account_id).toBe(target.accountId);
 
-    // 4. Exact replay with same key and same content returns 201 with identical id
+    // 4. The body key is accepted when the header is absent.
     const replay = await h.app.inject({
       method: 'POST',
-      url: `/api/v1/participations/${participationId}/responses`,
-      headers: {
-        authorization: `Bearer ${target.token}`,
-        'idempotency-key': idemKey,
-      },
-      payload: { content },
+      url: endpoint,
+      headers: auth(target.token),
+      payload: { content, idempotencyKey: idemKey },
     });
     expect(replay.statusCode).toBe(201);
     expect(replay.json().id).toBe(body.id);
+
+    const headerWins = await h.app.inject({
+      method: 'POST',
+      url: endpoint,
+      headers: { ...auth(target.token), 'idempotency-key': idemKey },
+      payload: { content, idempotencyKey: 'resp-unused-body-key' },
+    });
+    expect(headerWins.statusCode).toBe(201);
+    expect(headerWins.json().id).toBe(body.id);
 
     // No duplicate message in DB
     const count = await h.admin.query(
