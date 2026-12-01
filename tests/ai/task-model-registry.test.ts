@@ -59,10 +59,16 @@ const intendedUse = {
   },
 };
 
+const termsVersion = 'synthetic-terms-v1';
+const ragScope = { goldDatasetVersion: 'synthetic-gold-v1', ragRouteVersion: 'synthetic-rag-route-v1' };
+
 function reference(kind: EvidenceKind, label: string): EvidenceRef {
   let version = 'synthetic-evidence-v1';
+  if (kind === 'TERMS') version = termsVersion;
   if (kind === 'USE_POLICY') version = intendedUse.policyVersion;
   if (kind === 'EXTERNAL_AI_DATA_POLICY') version = 'synthetic-external-policy-v1';
+  if (kind === 'RAG_GOLD') version = ragScope.goldDatasetVersion;
+  if (kind === 'RAG_ROUTE') version = ragScope.ragRouteVersion;
   return { kind, id: `synthetic-${label}-${kind.toLowerCase()}`, version };
 }
 
@@ -130,15 +136,13 @@ const dataScope = {
   purposes: ['synthetic-consultation'], dataClasses: ['SYNTHETIC'],
   allowedFieldIds: ['synthetic-field-one'], externalProcessing: true,
 };
-const ragScope = { goldDatasetVersion: 'synthetic-gold-v1', ragRouteVersion: 'synthetic-rag-route-v1' };
-
 function evidenceScope(route: Route, kind: EvidenceKind): Record<string, unknown> {
   switch (kind) {
     case 'PIN': return { immutable: true };
     case 'CAPABILITIES':
       return { measured: true, structuredOutput: route.structuredOutput, streaming: route.streaming, toolCalling: route.toolCalling };
     case 'TASK_EVAL': return { evalVersion: route.evalVersion, evaluation: 'XIAOSHUYIN_TASK', passed: true };
-    case 'TERMS': return { ...dataScope, termsVersion: 'synthetic-terms-v1' };
+    case 'TERMS': return { ...dataScope, termsVersion };
     case 'REGION': return { permitted: true };
     case 'PRICE': return { priceVersion: route.priceVersion, estimatedCostLimit: { ...route.operationalBudget.estimated_cost_limit } };
     case 'USE_POLICY': return { ...dataScope, policyVersion: intendedUse.policyVersion };
@@ -203,7 +207,7 @@ describe('T2803 contract, budget and version', () => {
   it('normalizes unordered references and agrees with the independently sealed digest', async () => {
     const normalize = await registry('contracts', 'normalizeModelRoute');
     const route = seal(baseRoute);
-    expect(route.routeVersion).toBe('sha256:a85b278d9db1399a9e74e1009f2f1c1ef1932867eb83a7d658188afef73c360d');
+    expect(route.routeVersion).toBe('sha256:91013d954ef6b216fb48202ab657967136f6e86b0506250e864e4f6a70890cf6');
     const permuted = { ...route, evidenceRefs: [...route.evidenceRefs].reverse() };
     const canonical = normalize(route);
     expect(canonical).toEqual({ status: 'VALID', route });
@@ -415,6 +419,7 @@ describe('T2804 exact lookup, evidence and use constraints', () => {
     ['price version', 'PRICE', { scope: { priceVersion: 'synthetic-old-price', estimatedCostLimit } }],
     ['cost amount', 'PRICE', { scope: { priceVersion: baseRoute.priceVersion, estimatedCostLimit: { ...estimatedCostLimit, amount: 0 } } }],
     ['terms basis', 'TERMS', { scope: dataScope }],
+    ['sealed terms scope version', 'TERMS', { scope: { ...dataScope, termsVersion: 'synthetic-terms-v2' } }],
     ['region confirmation', 'REGION', { scope: { permitted: false } }],
     ['processing policy version', 'USE_POLICY', { scope: { ...dataScope, policyVersion: 'synthetic-unrelated-policy' } }],
   ];
@@ -533,6 +538,19 @@ describe('T2804 exact lookup, evidence and use constraints', () => {
         scope: { ...evidenceScope(route, 'RAG_ROUTE'), goldDatasetVersion: 'synthetic-unrelated-gold' },
       }),
     }, now), 'EVIDENCE_INVALID');
+  });
+
+  it.each([
+    ['goldDatasetVersion', 'synthetic-gold-v2'], ['ragRouteVersion', 'synthetic-rag-route-v2'],
+  ] as const)('rejects coordinated RAG scope drift in %s under unchanged sealed references', async (key, version) => {
+    const compare = await registry('resolve', 'compareTaskModelRoute');
+    const route = seal(unsignedRoute('rag', 'rag_query'));
+    const current = snapshot(route);
+    expect(compare(requireRoute(route), current, now)).toEqual({ status: 'MATCH', route });
+    const evidence = current.evidence.map(fact => ragKinds.some(kind => kind === fact.kind)
+      ? { ...fact, scope: { ...fact.scope, [key]: version } }
+      : fact);
+    expectRefusal(compare(requireRoute(route), { ...current, evidence }, now), 'EVIDENCE_INVALID');
   });
 
   it.each([
@@ -655,7 +673,7 @@ describe('T2805 explicit fallback and bounded alternative', () => {
     }, now), 'EVIDENCE_DENIED');
     expectRefusal(fallback(request, {
       ...current, evidence: editFact(current.evidence, alternate, 'TERMS', {
-        scope: { ...dataScope, termsVersion: 'synthetic-terms-v1', allowedFieldIds: ['synthetic-other-field'] },
+        scope: { ...dataScope, termsVersion, allowedFieldIds: ['synthetic-other-field'] },
       }),
     }, now), 'CONSTRAINT_MISMATCH');
   });
@@ -670,6 +688,32 @@ describe('T2805 explicit fallback and bounded alternative', () => {
     expectRefusal(fallback(chain.request, {
       ...chain.current, alternateRoutes: [step, leaf], evidence: [...chain.current.evidence, ...facts(leaf)],
     }, now), 'FALLBACK_FORBIDDEN');
+  });
+
+  it.each([
+    ['applicable retrieval bundle', 'consultation_normal', []],
+    ['required reranker', 'rag_query', ['RAG_GOLD', 'RAG_ROUTE', 'EMBEDDING_PIN']],
+  ] as const)('requires independent alternate evidence for the primary’s %s', async (_name, role, keptKinds) => {
+    const fallback = await registry('resolve', 'compareTaskModelFallback');
+    const candidate = unsignedRoute('alternate-rag', role);
+    const compareAlternate = (alternate: Route) => {
+      const primary = seal({
+        ...unsignedRoute('primary-rag', role), fallbackPolicy: 'APPROVED_MODEL_ONLY',
+        alternateRouteVersions: [alternate.routeVersion],
+        evidenceRefs: [...requiredKinds, ...ragKinds, 'FALLBACK_POLICY' as const].map(kind => reference(kind, 'primary-rag')),
+      });
+      const request = { ...requireRoute(primary), alternateRouteVersion: alternate.routeVersion };
+      return fallback(request, snapshot(primary, [alternate]), now);
+    };
+
+    const complete = seal({
+      ...candidate, evidenceRefs: [...requiredKinds, ...ragKinds].map(kind => reference(kind, 'alternate-rag')),
+    });
+    expect(compareAlternate(complete)).toEqual({ status: 'MATCH', route: complete });
+    const incomplete = seal({
+      ...candidate, evidenceRefs: [...requiredKinds, ...keptKinds].map(kind => reference(kind, 'alternate-rag')),
+    });
+    expectRefusal(compareAlternate(incomplete), 'EVIDENCE_MISSING');
   });
 
   const widenedAlternative: [string, Partial<UnsignedRoute>][] = [

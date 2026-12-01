@@ -264,6 +264,7 @@ function hasExactRagEvidence(scopes: EvidenceScopes, route: ModelRoute): boolean
   if (!ragEvidenceKinds.some(kind => scopes.has(kind))) return true;
 
   const goldRef = route.evidenceRefs.find(ref => ref.kind === 'RAG_GOLD');
+  const ragRouteRef = route.evidenceRefs.find(ref => ref.kind === 'RAG_ROUTE');
   const embeddingRef = route.evidenceRefs.find(ref => ref.kind === 'EMBEDDING_PIN');
   const rerankerRef = route.evidenceRefs.find(ref => ref.kind === 'RERANKER_PIN');
   const gold = readExactRecord(scopes.get('RAG_GOLD'), ragKeys);
@@ -272,9 +273,10 @@ function hasExactRagEvidence(scopes: EvidenceScopes, route: ModelRoute): boolean
   const rerankedBinding = rerankerRef ? readExactRecord(bindingInput, [...bindingKeys, 'rerankerPinRef']) : undefined;
   const binding = rerankerRef ? rerankedBinding : readExactRecord(bindingInput, bindingKeys);
 
-  if (!gold || gold.qualification !== 'COMMON_GOLD_COMPARISON' ||
-    !isStableVersion(gold.goldDatasetVersion) || !isStableVersion(gold.ragRouteVersion) ||
-    !binding || binding.qualification !== 'APPROVED_RAG_ROUTE' ||
+  if (!goldRef || !gold || gold.qualification !== 'COMMON_GOLD_COMPARISON' ||
+    gold.goldDatasetVersion !== goldRef.version ||
+    !ragRouteRef || !binding || binding.qualification !== 'APPROVED_RAG_ROUTE' ||
+    binding.ragRouteVersion !== ragRouteRef.version ||
     binding.goldDatasetVersion !== gold.goldDatasetVersion || binding.ragRouteVersion !== gold.ragRouteVersion ||
     !sameRef(goldRef, normalizeEvidenceRef(binding.goldRef)) ||
     !sameRef(embeddingRef, normalizeEvidenceRef(binding.embeddingPinRef)) ||
@@ -356,9 +358,10 @@ function compareRouteEvidence(route: ModelRoute, use: IntendedUse, evidence: unk
   const policy = readExactRecord(scopes.get('USE_POLICY'), [...dataScopeKeys, 'policyVersion']);
   const termsScope = terms && readDataScope(terms);
   const policyScope = policy && readDataScope(policy);
+  const termsRef = route.evidenceRefs.find(ref => ref.kind === 'TERMS');
   const policyRef = route.evidenceRefs.find(ref => ref.kind === 'USE_POLICY');
   const externalPolicy = readExternalPolicy(scopes, route, now);
-  if (!termsScope || !isStableVersion(terms?.termsVersion) || !policyScope || policy?.policyVersion !== policyRef?.version ||
+  if (!termsScope || terms?.termsVersion !== termsRef?.version || !policyScope || policy?.policyVersion !== policyRef?.version ||
     !hasExactModelEvidence(scopes, route) || !hasExactRagEvidence(scopes, route) || !hasExactFallbackEvidence(scopes, route) ||
     (declaredKinds.has('EXTERNAL_AI_DATA_POLICY') && !externalPolicy)) {
     return refuseRoute('EVIDENCE_INVALID');
@@ -415,6 +418,9 @@ export function compareTaskModelFallback(request: unknown, snapshot: unknown, no
   if (route.taskRole !== primary.route.taskRole || route.alternateRouteVersions.length > 0) {
     return refuseRoute('FALLBACK_FORBIDDEN');
   }
+  const missingRagEvidence = ragEvidenceKinds.some(kind =>
+    primary.route.evidenceRefs.some(ref => ref.kind === kind) && !route.evidenceRefs.some(ref => ref.kind === kind));
+  if (missingRagEvidence) return refuseRoute('EVIDENCE_MISSING');
 
   const comparison = compareRouteEvidence(route, intendedUse, registry.evidence, now);
   if (comparison.status === 'REFUSED') return comparison;
