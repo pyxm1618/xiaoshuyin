@@ -16905,6 +16905,7 @@
                                 "enum": [
                                   "PROFESSIONAL_APPROVED_CONTENT",
                                   "APPROVED_CONTENT_VERSION",
+                                  "CLARIFICATION_STATE_UNAVAILABLE",
                                   "INTEGRATED_TRIAGE_EVIDENCE",
                                   "NODE_CONTENT_NOT_REGISTERED"
                                 ]
@@ -17102,6 +17103,7 @@
                                     "enum": [
                                       "PROFESSIONAL_APPROVED_CONTENT",
                                       "APPROVED_CONTENT_VERSION",
+                                      "CLARIFICATION_STATE_UNAVAILABLE",
                                       "INTEGRATED_TRIAGE_EVIDENCE",
                                       "NODE_CONTENT_NOT_REGISTERED"
                                     ]

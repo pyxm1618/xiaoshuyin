@@ -445,7 +445,23 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     let f = await fixture('a2001');
     let scene = await triage(f, false, 'A', 'A');
     expectCurrent(scene, 'A2001');
-    scene = await respond(f, scene, 'A2001', { choice: 'GENERAL_ADVICE' }, 'a2001-general');
+    const entry = await app.inject({
+      method: 'GET', url: `/api/v1/cases/${f.caseId}/scene/nodes/A2001`,
+      headers: auth(f.manager.token),
+    });
+    expect(entry.statusCode, entry.body).toBe(200);
+    const invitation = entry.json().content;
+    expect(invitation).toMatchObject({
+      availability: 'AVAILABLE', authorityKind: 'PRODUCT_FROZEN',
+      provenance: { sourceBlob: '139cbe39153fcc5303b46a9d0f2b77e37a547030', sectionHeading: '原始需求正文镜像 / A2001' },
+      question: { text: '您想了解更多数字使用建议吗？', selection: 'SINGLE', submissionKind: 'CHOICE' },
+      missing: [{ contentKind: 'CLARIFICATION_STATE_UNAVAILABLE' }],
+    });
+    for (const basis of ['用途', '时长', '功能影响', '睡眠', '情绪', '家庭关系', '冲突', '暂未发现', '仍然可以返回']) {
+      expect(invitation.body).toContain(basis);
+    }
+    expect(invitation.question.options).toEqual([{ value: 'GENERAL_ADVICE', label: '愿意去获得更多建议' }]);
+    scene = await respond(f, scene, 'A2001', { choice: invitation.question.options[0].value }, 'a2001-general');
     expectCurrent(scene, 'A1000');
     scene = await respond(f, scene, 'A1000', { action: 'RETURN_MAIN' }, 'a1000-return');
     expect(scene.routeReasonCode).toBe('RETURN_MAIN');

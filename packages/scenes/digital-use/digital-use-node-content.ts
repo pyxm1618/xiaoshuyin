@@ -79,14 +79,35 @@ export const DIGITAL_USE_TARGET_SELECTION_CONTENT = Object.freeze({
   }),
 });
 
-// The V1 table gives A2002 its three choices and A2003 its four interview
-// prompts. Historical reads retain the precise registration snapshot.
+// Family-facing triage content is bound to the frozen V1 table at registration.
 const TRIAGE_CONTENT_VERSION = 'digital-use-family-triage-content-v1';
 const TRIAGE_PROVENANCE = Object.freeze({
   authorityDocument: 'Docs/V1产品需求.md',
   authorityDocumentVersion: 'v3.9',
   sourceBlob: '139cbe39153fcc5303b46a9d0f2b77e37a547030',
   contentVersion: TRIAGE_CONTENT_VERSION,
+});
+
+const GENERAL_ADVICE_INVITATION: DigitalUseAvailableNodeContent = Object.freeze({
+  nodeCode: 'A2001',
+  contentVersion: TRIAGE_CONTENT_VERSION,
+  availability: 'AVAILABLE',
+  authorityKind: 'PRODUCT_FROZEN',
+  provenance: Object.freeze({ ...TRIAGE_PROVENANCE, sectionHeading: '原始需求正文镜像 / A2001' }),
+  body: '综合考虑手机使用的用途、时长、功能影响、睡眠、情绪、家庭关系和冲突等信息，目前暂未发现需要干预手机使用的充分依据。您可以继续表达担忧，了解建议后仍然可以返回继续解决手机使用问题。',
+  question: Object.freeze({
+    text: '您想了解更多数字使用建议吗？',
+    selection: 'SINGLE',
+    submissionKind: 'CHOICE',
+    minSelections: 1,
+    maxSelections: 1,
+    options: Object.freeze([Object.freeze({ value: 'GENERAL_ADVICE', label: '愿意去获得更多建议' })]),
+  }),
+  missing: Object.freeze([Object.freeze({
+    contentKind: 'CLARIFICATION_STATE_UNAVAILABLE' as const,
+    authorityRef: 'Docs/V1产品需求.md 原始需求正文镜像 / A2001',
+    reason: '三个澄清选项仅在重问一次后仍无法判断意图时展示。当前没有可验证的重问记录。',
+  })]),
 });
 
 const FURTHER_ASSESSMENT_CONTENT: DigitalUseAvailableNodeContent = Object.freeze({
@@ -194,6 +215,7 @@ export interface DigitalUseMissingContentItem {
   readonly contentKind:
     | 'PROFESSIONAL_APPROVED_CONTENT'
     | 'APPROVED_CONTENT_VERSION'
+    | 'CLARIFICATION_STATE_UNAVAILABLE'
     | 'INTEGRATED_TRIAGE_EVIDENCE'
     | 'NODE_CONTENT_NOT_REGISTERED';
   readonly authorityRef: string;
@@ -230,6 +252,7 @@ const UNREGISTERED_CONTENT: readonly DigitalUseMissingContentItem[] = Object.fre
 ]);
 
 export interface DigitalUseAvailableNodeContent {
+  readonly missing?: readonly DigitalUseMissingContentItem[];
   readonly interview?: typeof FAMILY_EXPECTATIONS_INTERVIEW;
   readonly nodeCode: string;
   readonly contentVersion: string;
@@ -298,6 +321,7 @@ export function resolveDigitalUseNodeContent(
   nodeCode: string
 ): DigitalUseNodeContentDefinition | null {
   if (nodeCode === 'A3002') return DIGITAL_USE_TARGET_SELECTION_CONTENT;
+  if (nodeCode === 'A2001') return GENERAL_ADVICE_INVITATION;
   if (nodeCode === 'A2002') return FURTHER_ASSESSMENT_CONTENT;
   if (nodeCode === 'A2003') return FAMILY_EXPECTATIONS_CONTENT;
   const targetPage = TARGET_PAGE_CONTENT[nodeCode];

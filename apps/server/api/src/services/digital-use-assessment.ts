@@ -911,10 +911,7 @@ function buildDigitalUseNodeContent(
               ...option,
             })),
           },
-    missing:
-      definition.availability === 'AVAILABLE'
-        ? []
-        : definition.missing.map((item) => ({ ...item })),
+    missing: (definition.missing ?? []).map((item) => ({ ...item })),
   };
 }
 

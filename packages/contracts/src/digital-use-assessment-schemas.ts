@@ -153,6 +153,7 @@ export const DigitalUseMissingContentItem = z.strictObject({
   contentKind: z.enum([
     'PROFESSIONAL_APPROVED_CONTENT',
     'APPROVED_CONTENT_VERSION',
+    'CLARIFICATION_STATE_UNAVAILABLE',
     'INTEGRATED_TRIAGE_EVIDENCE',
     'NODE_CONTENT_NOT_REGISTERED',
   ]),

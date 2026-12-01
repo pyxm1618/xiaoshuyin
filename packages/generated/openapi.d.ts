@@ -7651,7 +7651,7 @@ export interface operations {
                             } | null;
                             missing: {
                                 /** @enum {string} */
-                                contentKind: "PROFESSIONAL_APPROVED_CONTENT" | "APPROVED_CONTENT_VERSION" | "INTEGRATED_TRIAGE_EVIDENCE" | "NODE_CONTENT_NOT_REGISTERED";
+                                contentKind: "PROFESSIONAL_APPROVED_CONTENT" | "APPROVED_CONTENT_VERSION" | "CLARIFICATION_STATE_UNAVAILABLE" | "INTEGRATED_TRIAGE_EVIDENCE" | "NODE_CONTENT_NOT_REGISTERED";
                                 authorityRef: string;
                                 reason: string;
                             }[];
@@ -7688,7 +7688,7 @@ export interface operations {
                             } | null;
                             missing: {
                                 /** @enum {string} */
-                                contentKind: "PROFESSIONAL_APPROVED_CONTENT" | "APPROVED_CONTENT_VERSION" | "INTEGRATED_TRIAGE_EVIDENCE" | "NODE_CONTENT_NOT_REGISTERED";
+                                contentKind: "PROFESSIONAL_APPROVED_CONTENT" | "APPROVED_CONTENT_VERSION" | "CLARIFICATION_STATE_UNAVAILABLE" | "INTEGRATED_TRIAGE_EVIDENCE" | "NODE_CONTENT_NOT_REGISTERED";
                                 authorityRef: string;
                                 reason: string;
                             }[];
