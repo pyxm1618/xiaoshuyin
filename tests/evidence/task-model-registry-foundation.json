@@ -1,0 +1,957 @@
+{
+  "schemaVersion": 1,
+  "feature": "028-task-model-registry-foundation",
+  "phase": "V1 Phase 3, Professional Knowledge and AI",
+  "evidenceKind": "IMPLEMENTATION_DEVELOPMENT_VERIFICATION",
+  "status": "SOURCE_AND_LOCAL_EVIDENCE_RECORDED_FINAL_HOSTED_PENDING",
+  "repository": "pyxm1618/xiaoshuyin",
+  "plannedRepositoryPath": "tests/evidence/task-model-registry-foundation.json",
+  "admission": {
+    "task": "T2801",
+    "outcome": "PASS",
+    "recordedAt": "2026-12-01T16:01:35Z",
+    "phase": "PROSPECTIVE_PRE_IMPLEMENTATION_WRITE",
+    "repository": "pyxm1618/xiaoshuyin",
+    "main": {
+      "commit": "f4b498f282d4083e3c4bafe182357efa9b8ea965",
+      "tree": "19418baa336b3103b8783125d34433d6120f91f1",
+      "checks": {
+        "Static Checks": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46683785129/job/142772017377",
+        "Spec Governance": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46683785051/job/142772015987",
+        "Unit Tests": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46683785129/job/142772016898",
+        "DB Migration": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46683785129/job/142772017472",
+        "Contract": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46683785129/job/142772017533",
+        "Integration Tests": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46683785129/job/142772565145"
+      }
+    },
+    "planning": {
+      "pr": 285,
+      "head": "5b99ee829c8ea29e51c078aae67fade216025044",
+      "mergeCommit": "fd20ede49eb6cb0cbfcc3c0b07a777d50ed439ee",
+      "mergedBy": "pyxm1618",
+      "mergedAt": "2026-12-01T15:14:49Z",
+      "unresolvedThreads": 0,
+      "audit1": "FINAL_PASS",
+      "freeze": "PASS",
+      "evidence": "https://github.com/pyxm1618/xiaoshuyin/pull/285#issuecomment-7315368898"
+    },
+    "ownership": {
+      "pr": 296,
+      "base": "802191f13046a9c25f8c19afac15946207cb5ab5",
+      "head": "a7e96e6fa42f1abf994e3c1ba8bea6d984faa610",
+      "tree": "19418baa336b3103b8783125d34433d6120f91f1",
+      "mergeCommit": "f4b498f282d4083e3c4bafe182357efa9b8ea965",
+      "mergedBy": "pyxm1618",
+      "mergedAt": "2026-12-01T15:49:41Z",
+      "unresolvedThreads": 0,
+      "independentReview": "PASS_ZERO_FINDINGS",
+      "evidence": "https://github.com/pyxm1618/xiaoshuyin/pull/296#issuecomment-7316360598",
+      "exactPaths": [
+        "apps/server/api/src/ai/task-model-registry/contracts.ts",
+        "apps/server/api/src/ai/task-model-registry/resolve.ts",
+        "apps/server/api/src/ai/task-model-registry/index.ts"
+      ],
+      "registryBlob": "03958e7006f387f247f434eda23889d9fa9dda44",
+      "premergeBaseChecks": {
+        "Static Checks": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46680763484/job/142761155884",
+        "Spec Governance": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46680763354/job/142761148304",
+        "Unit Tests": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46680763484/job/142761156044",
+        "DB Migration": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46680763484/job/142761155286",
+        "Contract": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46680763484/job/142761156109",
+        "Integration Tests": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46680763484/job/142761835309"
+      },
+      "headChecks": {
+        "Static Checks": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46681370339/job/142763341799",
+        "Spec Governance": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46681350396/job/142763266312",
+        "Unit Tests": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46681370339/job/142763342178",
+        "DB Migration": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46681370339/job/142763342436",
+        "Contract": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46681370339/job/142763341897",
+        "Integration Tests": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46681370339/job/142763930706"
+      }
+    },
+    "frozenBlobs": {
+      "spec.md": "3ee4bf07e6039bc0cd81de1eab03204665860340",
+      "plan.md": "c773ef156f85e674054b91592c04008988f2381d",
+      "checklist.md": "358f902501771c88feb562967861fbb002681b38",
+      "tasks.md": "ba3732c65e1e8784d6a5844de61a299df43065c5"
+    },
+    "authorityBlobs": {
+      "Docs/总产品需求.md": "97c69bb8d9c7c42070f5763fe81a3ab1ae2ecf29",
+      "Docs/V1产品需求.md": "139cbe39153fcc5303b46a9d0f2b77e37a547030",
+      "Docs/总体技术架构.md": "f2e1589e3f87d1970f5ce342887fc7d3bf95dee4",
+      "Docs/V1技术设计.md": "f84ed89710bf040500f520e5b6e82362c2cd5a26"
+    },
+    "ownerDevelopmentAuthorization": {
+      "source": "Owner's explicit conditional Slice 28 authorization, recorded in the prospective Implement Gate",
+      "scope": "Frozen Slice 28 implementation only",
+      "gateSatisfied": true
+    },
+    "scope": {
+      "existingImplementationPaths": 0,
+      "openPRsInspected": 19,
+      "competingOwnershipRules": [
+        {
+          "pr": 288,
+          "path": "db/migrations/062_phase4_caregiver_plan_feasibility.sql"
+        },
+        {
+          "pr": 302,
+          "path": "db/migrations/061_a4003_usage_episode_state.sql"
+        },
+        {
+          "pr": 309,
+          "path": "db/migrations/064_case_start_provenance.sql"
+        }
+      ],
+      "directPathOrContractConflicts": 0,
+      "dependencyConflicts": 0,
+      "authorityDrift": 0,
+      "gitWorktreeClean": true
+    },
+    "localGovernance": {
+      "spec": "PASS",
+      "change": "PASS",
+      "diffCheck": "PASS",
+      "ownershipProbes": "PASS"
+    },
+    "productionModelApproval": "NOT_AUTHORIZED",
+    "prospectiveRecord": "https://github.com/pyxm1618/xiaoshuyin/pull/296#issuecomment-7316913397"
+  },
+  "sourceCandidate": {
+    "pullRequest": 322,
+    "url": "https://github.com/pyxm1618/xiaoshuyin/pull/322",
+    "pullRequestStateWhenRecorded": "DRAFT",
+    "head": "d56b5f20850549ac881e414fea2961d15f2084ee",
+    "tree": "72f9127517e4693fe4ee69252af5d02ceb38dada",
+    "base": "ae14d152c23ad0587d6ccabc57bfaae73f6233a2",
+    "mergeBase": "ae14d152c23ad0587d6ccabc57bfaae73f6233a2",
+    "changedPaths": [
+      ".specify/change-bindings/028-task-model-registry-foundation.json",
+      "apps/server/api/src/ai/task-model-registry/contracts.ts",
+      "apps/server/api/src/ai/task-model-registry/index.ts",
+      "apps/server/api/src/ai/task-model-registry/resolve.ts",
+      "tests/ai/task-model-registry.test.ts",
+      "tests/architecture/task-model-registry-boundary.test.ts"
+    ],
+    "changedPathBlobs": {
+      ".specify/change-bindings/028-task-model-registry-foundation.json": "887b77d219e4d504bea0b3fa2ce6d93331b72434",
+      "apps/server/api/src/ai/task-model-registry/contracts.ts": "9b4917266a6eb08ddea532aa9573bfe334274223",
+      "apps/server/api/src/ai/task-model-registry/index.ts": "74b64dbead715ea09aa43e9420a52583962f1d5a",
+      "apps/server/api/src/ai/task-model-registry/resolve.ts": "11be6621dff02e5e0f575fb756a3bc7b6181512f",
+      "tests/ai/task-model-registry.test.ts": "5eb371fb59dbf6452e2e3cc382e49c991759cd08",
+      "tests/architecture/task-model-registry-boundary.test.ts": "50f98a351e3571ca97a42119d6a4660903667826"
+    },
+    "bindingManifest": {
+      "path": ".specify/change-bindings/028-task-model-registry-foundation.json",
+      "blob": "887b77d219e4d504bea0b3fa2ce6d93331b72434",
+      "schemaVersion": 2,
+      "classification": "FEATURE_IMPLEMENTATION",
+      "productionPaths": [
+        "apps/server/api/src/ai/task-model-registry/contracts.ts",
+        "apps/server/api/src/ai/task-model-registry/resolve.ts",
+        "apps/server/api/src/ai/task-model-registry/index.ts"
+      ]
+    },
+    "compatibleBaseDrift": {
+      "pullRequest": 313,
+      "from": "f4b498f282d4083e3c4bafe182357efa9b8ea965",
+      "to": "ae14d152c23ad0587d6ccabc57bfaae73f6233a2",
+      "localObservation": "Unchanged four Authority and four frozen artifacts, unchanged four regression test blobs, exact admitted source delta only."
+    },
+    "gitDiffCheckExitCode": 0
+  },
+  "tasks": {
+    "T2801": {
+      "executionStatus": "EXECUTED_PREWRITE_GATE_PASS",
+      "evidenceRef": "admission",
+      "verification": [
+        "Implement Gate"
+      ],
+      "frozenTaskStatus": "UNCHECKED",
+      "frozenRequirementContract": "V1-C24, V1-C27, V1-X14; V1技术设计 §19/§40; FR-001–010",
+      "frozenVerifyPaths": [
+        "tests/evidence/task-model-registry-foundation.json"
+      ]
+    },
+    "T2802": {
+      "executionStatus": "EXECUTED_TEST_FIRST",
+      "commit": "d610035050bc0e739adb767e61b40b2075bd4d2e",
+      "verification": [
+        "V01",
+        "V02",
+        "V03",
+        "V04"
+      ],
+      "runs": [
+        {
+          "phase": "RED",
+          "scope": "BOTH_COMPLETE_TARGET_SUITES",
+          "passed": 1,
+          "failed": 135,
+          "excludedBySelector": 0,
+          "exitCode": 1,
+          "expected": "The unimplemented registry contract fails after assertions are collected.",
+          "actual": "136 collected, 135 missing-capability failures and one passing no-wiring check."
+        }
+      ],
+      "sourceGreenRunRef": "localVerification.target-tests",
+      "frozenTaskStatus": "UNCHECKED",
+      "frozenRequirementContract": "V1-C20, V1-C21, V1-C24, V1-C25, V1-C27, V1-C28, V1-C37, V1-C39, V1-C41, V1-X01, V1-X11, V1-X14; FR-001–010; AS-01–09; SC-001–005",
+      "frozenVerifyPaths": [
+        "tests/ai/task-model-registry.test.ts",
+        "tests/architecture/task-model-registry-boundary.test.ts"
+      ]
+    },
+    "T2803": {
+      "executionStatus": "EXECUTED_LOCAL_PASS",
+      "commit": "6a41fa8c1d592d88d571ce4113badb1aeee8f275",
+      "verification": [
+        "V01"
+      ],
+      "runs": [
+        {
+          "phase": "RED",
+          "scope": "FOCUSED_SELECTOR",
+          "passed": 0,
+          "failed": 57,
+          "excludedBySelector": 75,
+          "exitCode": 1
+        },
+        {
+          "phase": "GREEN",
+          "scope": "FOCUSED_SELECTOR",
+          "passed": 57,
+          "failed": 0,
+          "excludedBySelector": 75,
+          "exitCode": 0
+        }
+      ],
+      "observed": "Closed role vocabulary, strict route and budget limits, immutable references, independently calculated version.",
+      "frozenTaskStatus": "UNCHECKED",
+      "frozenRequirementContract": "V1-C24, V1-C27, V1-C28, V1-X11; V1技术设计 §14A.4/§19/§37.1; FR-001, FR-002, FR-003, FR-006; AS-01, AS-02, AS-03, AS-06; SC-001, SC-002, SC-004",
+      "frozenVerifyPaths": [
+        "apps/server/api/src/ai/task-model-registry/contracts.ts",
+        "tests/ai/task-model-registry.test.ts"
+      ]
+    },
+    "T2804": {
+      "executionStatus": "EXECUTED_LOCAL_PASS",
+      "commit": "8d71d3f1caae611d87ffff8265bd281d7e59494a",
+      "verification": [
+        "V01",
+        "V02"
+      ],
+      "runs": [
+        {
+          "phase": "RED",
+          "scope": "FOCUSED_SELECTOR",
+          "passed": 0,
+          "failed": 50,
+          "excludedBySelector": 82,
+          "exitCode": 1
+        },
+        {
+          "phase": "GREEN",
+          "scope": "COMBINED_CONTRACT_AND_RESOLUTION_SELECTOR",
+          "passed": 107,
+          "failed": 0,
+          "excludedBySelector": 25,
+          "exitCode": 0
+        }
+      ],
+      "observed": "Exact role/version lookup and refusal precedence, current evidence and intended-use constraints, plus eight targeted synthetic probes.",
+      "resolvedFollowUpRef": "tasks.T2805",
+      "frozenTaskStatus": "UNCHECKED",
+      "frozenRequirementContract": "V1-C20, V1-C21, V1-C24, V1-C25, V1-C27, V1-C37, V1-C39, V1-C41, V1-X01, V1-X11; V1技术设计 §19–20/§32.13/§40; FR-001, FR-002, FR-004, FR-005, FR-006, FR-008, FR-009; AS-01, AS-02, AS-04, AS-05, AS-06, AS-08; SC-001, SC-002, SC-004, SC-005",
+      "frozenVerifyPaths": [
+        "apps/server/api/src/ai/task-model-registry/resolve.ts",
+        "tests/ai/task-model-registry.test.ts"
+      ]
+    },
+    "T2805": {
+      "executionStatus": "EXECUTED_LOCAL_PASS",
+      "commits": [
+        "d2a0fac0ff09dda84d624adeccfa3e070eac0a6f",
+        "45c9cf2b7b4e45fbb7a2fe3467b4b07b3b12305a",
+        "d56b5f20850549ac881e414fea2961d15f2084ee"
+      ],
+      "verification": [
+        "V03"
+      ],
+      "runs": [
+        {
+          "phase": "RED",
+          "scope": "FOCUSED_SELECTOR",
+          "passed": 0,
+          "failed": 14,
+          "excludedBySelector": 118,
+          "actual": "Fallback contract failed before the mechanism existed."
+        },
+        {
+          "phase": "RED",
+          "scope": "FOCUSED_SELECTOR",
+          "passed": 0,
+          "failed": 1,
+          "excludedBySelector": 132,
+          "expected": "NONE with a declared alternate refuses.",
+          "actual": "Contradictory NONE metadata yielded a synthetic match before the fix."
+        },
+        {
+          "phase": "GREEN",
+          "scope": "COMBINED_MECHANICS_SELECTOR",
+          "passed": 122,
+          "failed": 0,
+          "excludedBySelector": 11
+        },
+        {
+          "phase": "RED",
+          "scope": "FOCUSED_SELECTOR",
+          "passed": 0,
+          "failed": 1,
+          "excludedBySelector": 133,
+          "expected": "A declared alternate can have zero onward options.",
+          "actual": "A lawful zero-options alternate was refused before the fix."
+        },
+        {
+          "phase": "GREEN",
+          "scope": "COMBINED_MECHANICS_SELECTOR",
+          "passed": 123,
+          "failed": 0,
+          "excludedBySelector": 11
+        },
+        {
+          "phase": "RED",
+          "scope": "FOCUSED_SELECTOR",
+          "passed": 0,
+          "failed": 5,
+          "excludedBySelector": 134,
+          "expected": "Version drift and loss of applicable retrieval evidence refuse.",
+          "actual": "Five newly added cases reproduced the missing checks."
+        },
+        {
+          "phase": "GREEN",
+          "scope": "BOTH_COMPLETE_TARGET_SUITES",
+          "passed": 143,
+          "failed": 0,
+          "excludedBySelector": 0
+        }
+      ],
+      "observed": "Explicit same-role alternate, independent evidence, bounded budgets, no chaining, exact terms/Gold/RAG evidence version bindings and retained applicable retrieval prerequisites.",
+      "frozenTaskStatus": "UNCHECKED",
+      "frozenRequirementContract": "V1-C24, V1-C25, V1-C27, V1-C41; V1技术设计 §19–20/§37/§40; FR-005, FR-006, FR-007, FR-010; AS-07; SC-003",
+      "frozenVerifyPaths": [
+        "apps/server/api/src/ai/task-model-registry/resolve.ts",
+        "tests/ai/task-model-registry.test.ts"
+      ]
+    },
+    "T2806": {
+      "executionStatus": "EXECUTED_LOCAL_PASS",
+      "commit": "04735ebe408452780853bfc736d006eb147df0ed",
+      "verification": [
+        "V04"
+      ],
+      "runs": [
+        {
+          "phase": "RED",
+          "scope": "FOCUSED_SELECTOR",
+          "passed": 1,
+          "failed": 14,
+          "excludedBySelector": 123,
+          "exitCode": 1
+        },
+        {
+          "phase": "GREEN",
+          "scope": "BOTH_COMPLETE_TARGET_SUITES",
+          "passed": 138,
+          "failed": 0,
+          "excludedBySelector": 0,
+          "exitCode": 0
+        }
+      ],
+      "observed": "Two read-only public queries, immutable empty production snapshot, no caller/source injection or runtime wiring, synthetic matching confined to internal mechanics.",
+      "sourceGreenRunRef": "localVerification.target-tests",
+      "frozenTaskStatus": "UNCHECKED",
+      "frozenRequirementContract": "V1-C20, V1-C24, V1-C25, V1-C27, V1-C28, V1-X14; V1技术设计 §14A.4–5/§15/§19/§21–22; FR-001, FR-003, FR-004, FR-006, FR-008, FR-009, FR-010; AS-01, AS-02, AS-03, AS-06, AS-08, AS-09; SC-001, SC-002, SC-004, SC-005",
+      "frozenVerifyPaths": [
+        "apps/server/api/src/ai/task-model-registry/index.ts",
+        "tests/ai/task-model-registry.test.ts",
+        "tests/architecture/task-model-registry-boundary.test.ts"
+      ]
+    },
+    "T2807": {
+      "executionStatus": "LOCAL_VERIFICATION_PASS_SOURCE_HOSTED_FAILURE_FINAL_HOSTED_PENDING",
+      "verification": [
+        "V01",
+        "V02",
+        "V03",
+        "V04",
+        "V05",
+        "V06"
+      ],
+      "sourceCommit": "d56b5f20850549ac881e414fea2961d15f2084ee",
+      "frozenTaskStatus": "UNCHECKED",
+      "frozenRequirementContract": "V1-C20, V1-C21, V1-C24, V1-C25, V1-C27, V1-C28, V1-C37, V1-C39, V1-C41, V1-X01, V1-X11, V1-X14; FR-001–010; AS-01–09; SC-001–005",
+      "frozenVerifyPaths": [
+        "tests/evidence/task-model-registry-foundation.json",
+        ".specify/change-bindings/028-task-model-registry-foundation.json",
+        "tests/ai/task-model-registry.test.ts",
+        "tests/architecture/task-model-registry-boundary.test.ts"
+      ],
+      "sourceHostedEvidenceRef": "sourceHostedVerification",
+      "updatedRunnerBaselineRef": "updatedRunnerBaseline"
+    }
+  },
+  "coverage": {
+    "FR-001": {
+      "tasks": [
+        "T2802",
+        "T2803",
+        "T2804",
+        "T2806",
+        "T2807"
+      ],
+      "verification": [
+        "V01",
+        "V04",
+        "V06"
+      ],
+      "scenarios": [
+        "AS-01",
+        "AS-02"
+      ],
+      "successCriteria": [
+        "SC-001",
+        "SC-002"
+      ]
+    },
+    "FR-002": {
+      "tasks": [
+        "T2802",
+        "T2803",
+        "T2804",
+        "T2807"
+      ],
+      "verification": [
+        "V01",
+        "V02",
+        "V06"
+      ],
+      "scenarios": [
+        "AS-01",
+        "AS-02"
+      ],
+      "successCriteria": [
+        "SC-001",
+        "SC-002"
+      ]
+    },
+    "FR-003": {
+      "tasks": [
+        "T2802",
+        "T2803",
+        "T2806",
+        "T2807"
+      ],
+      "verification": [
+        "V01",
+        "V04",
+        "V06"
+      ],
+      "scenarios": [
+        "AS-03"
+      ],
+      "successCriteria": [
+        "SC-001",
+        "SC-004"
+      ]
+    },
+    "FR-004": {
+      "tasks": [
+        "T2802",
+        "T2804",
+        "T2806",
+        "T2807"
+      ],
+      "verification": [
+        "V02",
+        "V04",
+        "V06"
+      ],
+      "scenarios": [
+        "AS-04",
+        "AS-08"
+      ],
+      "successCriteria": [
+        "SC-002",
+        "SC-005"
+      ],
+      "productionDependencies": [
+        "V07"
+      ]
+    },
+    "FR-005": {
+      "tasks": [
+        "T2802",
+        "T2804",
+        "T2805",
+        "T2807"
+      ],
+      "verification": [
+        "V02",
+        "V03",
+        "V06"
+      ],
+      "scenarios": [
+        "AS-05",
+        "AS-07"
+      ],
+      "successCriteria": [
+        "SC-002",
+        "SC-003"
+      ],
+      "productionDependencies": [
+        "V07"
+      ]
+    },
+    "FR-006": {
+      "tasks": [
+        "T2802",
+        "T2803",
+        "T2804",
+        "T2805",
+        "T2806",
+        "T2807"
+      ],
+      "verification": [
+        "V01",
+        "V02",
+        "V03",
+        "V04",
+        "V06"
+      ],
+      "scenarios": [
+        "AS-01",
+        "AS-06"
+      ],
+      "successCriteria": [
+        "SC-002",
+        "SC-004"
+      ]
+    },
+    "FR-007": {
+      "tasks": [
+        "T2802",
+        "T2805",
+        "T2807"
+      ],
+      "verification": [
+        "V03",
+        "V06"
+      ],
+      "scenarios": [
+        "AS-07"
+      ],
+      "successCriteria": [
+        "SC-003"
+      ],
+      "productionDependencies": [
+        "V07"
+      ]
+    },
+    "FR-008": {
+      "tasks": [
+        "T2802",
+        "T2804",
+        "T2806",
+        "T2807"
+      ],
+      "verification": [
+        "V02",
+        "V04",
+        "V06"
+      ],
+      "scenarios": [
+        "AS-02",
+        "AS-04",
+        "AS-06",
+        "AS-09"
+      ],
+      "successCriteria": [
+        "SC-002",
+        "SC-004",
+        "SC-005"
+      ]
+    },
+    "FR-009": {
+      "tasks": [
+        "T2802",
+        "T2804",
+        "T2806",
+        "T2807"
+      ],
+      "verification": [
+        "V02",
+        "V04",
+        "V06"
+      ],
+      "scenarios": [
+        "AS-08"
+      ],
+      "successCriteria": [
+        "SC-002",
+        "SC-005"
+      ],
+      "productionDependencies": [
+        "V07"
+      ]
+    },
+    "FR-010": {
+      "tasks": [
+        "T2802",
+        "T2805",
+        "T2806",
+        "T2807"
+      ],
+      "verification": [
+        "V03",
+        "V04",
+        "V05",
+        "V06"
+      ],
+      "scenarios": [
+        "AS-03",
+        "AS-05",
+        "AS-07",
+        "AS-09"
+      ],
+      "successCriteria": [
+        "SC-004",
+        "SC-005"
+      ]
+    }
+  },
+  "verificationPlan": {
+    "V01": {
+      "status": "LOCAL_PASS",
+      "localEvidence": [
+        "target-tests"
+      ],
+      "verified": "Seven roles, exact route fields, budget bounds, unchanged evidence identity requirements and content-addressed version."
+    },
+    "V02": {
+      "status": "LOCAL_PASS",
+      "localEvidence": [
+        "target-tests"
+      ],
+      "verified": "Current task-specific evidence, exact pin, region, capability, terms, cost, purpose/data limits, applicable policy and retrieval provenance, explicit refusal."
+    },
+    "V03": {
+      "status": "LOCAL_PASS",
+      "localEvidence": [
+        "target-tests"
+      ],
+      "verified": "NONE and explicit eligible synthetic alternate; same-role independent current constraints, no fallback chain, preserved applicable retrieval requirements."
+    },
+    "V04": {
+      "status": "LOCAL_PASS",
+      "localEvidence": [
+        "target-tests"
+      ],
+      "verified": "Public production refusal, immutable metadata, synthetic fixture isolation, forbidden dependencies and wiring, no provider or DB side effects."
+    },
+    "V05": {
+      "status": "LOCAL_PASS",
+      "localEvidence": [
+        "existing-regression-tests",
+        "typecheck",
+        "guard-static"
+      ],
+      "verified": "Existing Embedding, Reranker and Dense contracts and Dense architecture, type checks and static checks."
+    },
+    "V06": {
+      "status": "LOCAL_PASS_SOURCE_HOSTED_FAILURE_FINAL_HOSTED_PENDING",
+      "localEvidence": [
+        "spec-governance",
+        "change-governance",
+        "spec-governance-self-test",
+        "change-governance-self-test",
+        "ruleset-governance-self-test"
+      ],
+      "hostedEvidence": "sourceHostedVerification",
+      "finalHostedEvidence": "PENDING_EXTERNAL_EXACT_HEAD_BINDING"
+    },
+    "V07": {
+      "status": "NOT_AUTHORIZED",
+      "statement": "PRODUCTION MODEL APPROVAL — NOT AUTHORIZED",
+      "scope": "Authentic owner-approved task Eval, actual provider pin, capability, data terms, region, price, external AI policy, applicable Gold and pinned retrieval, production release remain unauthorized and unverified."
+    }
+  },
+  "syntheticVersionOracle": {
+    "subject": "Exact fixture content-address binding at the source candidate.",
+    "method": "Independent Python SHA-256 of a literal canonical tuple serialized as UTF-8, matched to the test assertion.",
+    "expected": "sha256:91013d954ef6b216fb48202ab657967136f6e86b0506250e864e4f6a70890cf6",
+    "actual": "sha256:91013d954ef6b216fb48202ab657967136f6e86b0506250e864e4f6a70890cf6",
+    "historicalInitialRedDigest": "sha256:a85b278d9db1399a9e74e1009f2f1c1ef1932867eb83a7d658188afef73c360d"
+  },
+  "localRuntime": {
+    "node": "26.13.0",
+    "bun": "1.4.4"
+  },
+  "localVerification": {
+    "target-tests": {
+      "command": "bunx vitest run tests/ai/task-model-registry.test.ts tests/architecture/task-model-registry-boundary.test.ts",
+      "exitCode": 0,
+      "status": "PASS",
+      "logSha256": "4208cedbe0e564f22d92765058036b38eecb7d48da0fb1d093ecf64650195e62",
+      "suites": {
+        "tests/ai/task-model-registry.test.ts": {
+          "blob": "5eb371fb59dbf6452e2e3cc382e49c991759cd08",
+          "passed": 139,
+          "failed": 0,
+          "skipped": 0
+        },
+        "tests/architecture/task-model-registry-boundary.test.ts": {
+          "blob": "50f98a351e3571ca97a42119d6a4660903667826",
+          "passed": 4,
+          "failed": 0,
+          "skipped": 0
+        }
+      },
+      "totals": {
+        "suites": 2,
+        "passed": 143,
+        "failed": 0,
+        "skipped": 0
+      }
+    },
+    "existing-regression-tests": {
+      "command": "bunx vitest run tests/ai/embedding-provider-contract.test.ts tests/ai/reranker-provider-contract.test.ts tests/ai/dense-retrieval-contract.test.ts tests/architecture/dense-retrieval-boundary.test.ts",
+      "exitCode": 0,
+      "status": "PASS",
+      "logSha256": "554ab793052f6667d92d5b7943ead380bd2681c652ad74a3bec4083a5411b124",
+      "suites": {
+        "tests/ai/embedding-provider-contract.test.ts": {
+          "blob": "906289f4edb42cadece58581d472922497f410d1",
+          "passed": 37,
+          "failed": 0,
+          "skipped": 0
+        },
+        "tests/ai/reranker-provider-contract.test.ts": {
+          "blob": "a4c0efe34c0ee65b1ccdaeba34225f69e1c7cbeb",
+          "passed": 107,
+          "failed": 0,
+          "skipped": 0
+        },
+        "tests/ai/dense-retrieval-contract.test.ts": {
+          "blob": "e961a45addbf527fea44b9d167e98b7d1f0c23e6",
+          "passed": 10,
+          "failed": 0,
+          "skipped": 0
+        },
+        "tests/architecture/dense-retrieval-boundary.test.ts": {
+          "blob": "a2461a0f6772ad5182ff7985ac174adb841f6ff5",
+          "passed": 2,
+          "failed": 0,
+          "skipped": 0
+        }
+      },
+      "totals": {
+        "suites": 4,
+        "passed": 156,
+        "failed": 0,
+        "skipped": 0
+      }
+    },
+    "typecheck": {
+      "command": "bun run typecheck",
+      "exitCode": 0,
+      "status": "PASS",
+      "logSha256": "faed7c16247fed53f111b920d32acf784823f80ea2187e033421e77068de3290",
+      "projectsChecked": 7
+    },
+    "guard-static": {
+      "command": "bun run guard:static",
+      "exitCode": 0,
+      "status": "PASS",
+      "logSha256": "ec5506dd267ff5888538d075beafa27da5f6aec2522bd93c3222abf52d0eccb9",
+      "violations": 0
+    },
+    "spec-governance": {
+      "command": "node .specify/scripts/validate-governance.mjs",
+      "exitCode": 0,
+      "status": "PASS",
+      "logSha256": "4e3978c1c461d1a82e1d6d963bbde293881d0960b3f17084d33c7e90f1a3da80"
+    },
+    "change-governance": {
+      "command": "node .specify/scripts/validate-change-governance.mjs --base ae14d152c23ad0587d6ccabc57bfaae73f6233a2 --head HEAD",
+      "exitCode": 0,
+      "status": "PASS",
+      "logSha256": "8ad97349ae95dc54768346ff8acb783dba27b4852b7b7760065a2a8c2ae8ba34",
+      "base": "ae14d152c23ad0587d6ccabc57bfaae73f6233a2",
+      "head": "d56b5f20850549ac881e414fea2961d15f2084ee",
+      "changedPaths": 6,
+      "productionPaths": 3,
+      "authorityDocsChanged": 0
+    },
+    "spec-governance-self-test": {
+      "command": "node .specify/scripts/tests/run-governance-tests.mjs",
+      "exitCode": 0,
+      "status": "PASS",
+      "logSha256": "92a36bb84910e7bb72759cb01c88789f7465ed931e8d31f0ccc22c50c3e45858",
+      "passed": 19,
+      "failed": 0
+    },
+    "change-governance-self-test": {
+      "command": "node .specify/scripts/tests/run-change-governance-tests.mjs",
+      "exitCode": 0,
+      "status": "PASS",
+      "logSha256": "6c3ae7ea38fc3f647f54f05e1437264e24a5a96a2376d473fb6d37a92f9fce10",
+      "passed": 87,
+      "failed": 0
+    },
+    "ruleset-governance-self-test": {
+      "command": "node .specify/scripts/tests/run-ruleset-governance-tests.mjs",
+      "exitCode": 0,
+      "status": "PASS",
+      "logSha256": "a17563d5455cb224d0b08bbee86a2f0ed2081d5ec5c34611f03270fa3a85ba1f",
+      "passed": 10,
+      "failed": 0
+    }
+  },
+  "sourceHostedVerification": {
+    "status": "FAILURE",
+    "pullRequestHead": "d56b5f20850549ac881e414fea2961d15f2084ee",
+    "testedCheckout": {
+      "commit": "533e2d41353519a03538ed8a1bca2da235c230f5",
+      "tree": "72f9127517e4693fe4ee69252af5d02ceb38dada",
+      "sameTreeAsSource": true
+    },
+    "ci": {
+      "runId": 46692998355,
+      "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46692998355",
+      "status": "FAILURE"
+    },
+    "governance": {
+      "runId": 46692998373,
+      "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46692998373",
+      "status": "SUCCESS"
+    },
+    "requiredChecks": {
+      "Static Checks": {
+        "status": "SUCCESS",
+        "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46692998355/job/142805222890"
+      },
+      "Spec Governance": {
+        "status": "SUCCESS",
+        "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46692998373/job/142805222580"
+      },
+      "Unit Tests": {
+        "status": "SUCCESS",
+        "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46692998355/job/142805222654"
+      },
+      "DB Migration": {
+        "status": "SUCCESS",
+        "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46692998355/job/142805222847"
+      },
+      "Contract": {
+        "status": "SUCCESS",
+        "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46692998355/job/142805222133"
+      },
+      "Integration Tests": {
+        "status": "FAILURE",
+        "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46692998355/job/142805828950"
+      }
+    },
+    "canonicalVerifyAll": {
+      "status": "FAILURE",
+      "runId": 46692998355,
+      "runAttempt": 1,
+      "command": "node scripts/verify-all.mjs",
+      "artifact": {
+        "id": 15511338735,
+        "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46692998355/artifacts/15511338735",
+        "verifyAllLogSha256": "64b828ba5e263b8fa4eff3bada1148ce347ac9b6da16f743cc5dcbfe57350df4"
+      },
+      "rootFailure": {
+        "gate": "G1",
+        "timeoutSeconds": 600,
+        "subprocessExitCode": 143,
+        "observed": "G1 exceeded the 600 second subprocess limit; spawnSync bunx ETIMEDOUT, exit 143."
+      },
+      "dependentFailures": [
+        "G1b Slice 17 Semantic Evidence Gate missed Vitest JSON",
+        "G8 FR/SC coverage audit missed Vitest JSON"
+      ],
+      "fullVitestReporterArtifactPresent": false,
+      "targetSuiteLogObservations": {
+        "status": "BOTH_TARGET_SUITES_LOGGED_SUCCESS_BEFORE_G1_TIMEOUT",
+        "suites": {
+          "tests/ai/task-model-registry.test.ts": {
+            "passed": 139
+          },
+          "tests/architecture/task-model-registry-boundary.test.ts": {
+            "passed": 4
+          }
+        },
+        "use": "Positive observations in the failed canonical run log. Complete suite reporter evidence and canonical success remain unverified."
+      }
+    }
+  },
+  "finalCandidate": {
+    "status": "PENDING_EXTERNAL_EXACT_HEAD_BINDING",
+    "independentAudit2": "PENDING",
+    "ownerMerge": "PENDING",
+    "governedTaskCloseout": "PENDING_AFTER_MERGE",
+    "expectedBase": "1b4487e16150c4974b1b7a773d67404974d2a213",
+    "preEvidenceParent": "a771bddb68698377de21c18bf738f12c19ba9fba",
+    "evidenceCommitScope": [
+      "tests/evidence/task-model-registry-foundation.json"
+    ],
+    "requiredContinuation": [
+      "Run the two target suites on the resulting evidence commit with zero skips and validate its exact current-base change governance.",
+      "Run the six required hosted jobs for the final PR head on the updated runner baseline. Inspect actual canonical verify-all subject, artifact, full execution and target-suite outcomes.",
+      "Record the resulting final PR head and tree, evidence blob, exact target rerun, six hosted job results and canonical artifact externally. Bind independent Audit 2 to the same candidate."
+    ],
+    "historicalSourceRerun": "The failed older-base run is retained. The next hosted verification is on the final evidence-bearing candidate with the current runner baseline.",
+    "selfReferenceHandling": "Record the evidence-bearing commit and its own blob externally."
+  },
+  "updatedRunnerBaseline": {
+    "mergedChange": "https://github.com/pyxm1618/xiaoshuyin/pull/321",
+    "previousBase": "ae14d152c23ad0587d6ccabc57bfaae73f6233a2",
+    "currentBase": "1b4487e16150c4974b1b7a773d67404974d2a213",
+    "synchronizedSource": {
+      "commit": "a771bddb68698377de21c18bf738f12c19ba9fba",
+      "tree": "c954e602f01613706cc08287ea3b7984e90d7fab"
+    },
+    "runner": {
+      "changedPathsRelativeToPreviousBase": [
+        "scripts/verify-all.mjs"
+      ],
+      "g1PreviousTimeoutSeconds": 600,
+      "g1CurrentTimeoutSeconds": 1200,
+      "otherDefaultTimeoutSeconds": 600
+    },
+    "observedBaselineEffect": "The owner-merged runner raised only the G1 timeout from 600 to 1200 seconds. The command, test scope, evidence, and failure propagation are unchanged.",
+    "shipScope": "The runner modification is inherited from the independently merged base. The six source code, test and binding paths and all six blobs are identical after synchronization.",
+    "localVerification": {
+      "targetSuites": {
+        "command": "bunx vitest run tests/ai/task-model-registry.test.ts tests/architecture/task-model-registry-boundary.test.ts",
+        "exitCode": 0,
+        "passed": 143,
+        "failed": 0,
+        "skipped": 0
+      },
+      "changeGovernance": {
+        "command": "node .specify/scripts/validate-change-governance.mjs --base 1b4487e16150c4974b1b7a773d67404974d2a213 --head HEAD",
+        "base": "1b4487e16150c4974b1b7a773d67404974d2a213",
+        "head": "a771bddb68698377de21c18bf738f12c19ba9fba",
+        "exitCode": 0,
+        "status": "PASS",
+        "changedPaths": 6,
+        "productionPaths": 3,
+        "authorityDocsChanged": 0
+      }
+    },
+    "finalExactHostedStatus": "PENDING"
+  }
+}
