@@ -161,7 +161,8 @@ it('commits and retracts an active minor’s Goal responsibility through the dat
         await dbApp.query("SELECT app.set_identity_context($1,'PARTICIPATION')", [current.account_id]);
         await dbApp.query("SELECT app.set_family_context($1,$2,'PARTICIPATION')", [familyId, targetPersonId]);
         const { rows: [time] } = await dbApp.query(
-          'SELECT pg_current_xact_id()::text AS transaction_id,clock_timestamp() AS now',
+          `SELECT pg_current_xact_id()::text AS transaction_id,clock_timestamp() AS now,version
+           FROM cases WHERE id=$1 AND family_id=$2`, [caseId, familyId],
         );
         const now = (time.now as Date).getTime();
         const isRetraction = command === 'RETRACT_GOAL_RESPONSIBILITY';
@@ -169,7 +170,7 @@ it('commits and retracts an active minor’s Goal responsibility through the dat
         const payload = JSON.stringify({
           protocol, command, accountId: current.account_id, personId: targetPersonId,
           sessionEpoch: Number(current.session_epoch), sessionExp: Math.floor(now / 1000) + 60,
-          familyId, caseId, participationId, currentCaseVersion: current.version, originalAssertionId,
+          familyId, caseId, participationId, currentCaseVersion: time.version, originalAssertionId,
           resultAssertionId, requestHash: hash(requestIdentity), idempotencyKeyHash: hash('key-' + requestIdentity),
           transactionId: time.transaction_id, issuedAt: new Date(now).toISOString(),
           expiresAt: new Date(now + 20_000).toISOString(), ...(isRetraction ? {} : positive),
@@ -255,6 +256,56 @@ it('commits and retracts an active minor’s Goal responsibility through the dat
       { version: goal.goalVersion, lifecycle_status: 'SUPERSEDED' },
       { version: goal.goalVersion + 1, lifecycle_status: 'ACTIVE' },
     ]);
+    await harness.admin.query(
+      `INSERT INTO scene_node_states
+        (family_id,case_id,scene_package_version,node_code,source_node_code,status,completed_at)
+       SELECT family_id,case_id,scene_package_version,'A2010','A2007','COMPLETED',now()
+       FROM scene_node_states WHERE case_id=$1 AND node_code='A1001'`, [caseId],
+    );
+    await dbApp.query('BEGIN');
+    try {
+      await dbApp.query("SELECT app.set_identity_context($1,'FAMILY_MANAGEMENT')", [manager.accountId]);
+      await dbApp.query("SELECT app.set_family_context($1,$2,'FAMILY_MANAGEMENT')", [familyId, manager.personId]);
+      const { rows: [transition] } = await dbApp.query(
+        'SELECT app.confirm_goal_transition($1,$2,$3,$4,$5) AS version',
+        [caseId, current.version, goal.goalId, goal.goalVersion + 1, manager.personId],
+      );
+      expect(transition).toEqual({ version: current.version + 1 });
+      await dbApp.query('COMMIT');
+    } catch (error) {
+      await dbApp.query('ROLLBACK');
+      throw error;
+    }
+
+    const readConsumerState = async () => (await harness.admin.query(
+      `SELECT c.phase,g.confirmation_state,g.review_state
+       FROM cases c JOIN goals g ON g.case_id=c.id WHERE g.goal_id=$1 AND g.version=$2`,
+      [goal.goalId, goal.goalVersion + 1],
+    )).rows[0];
+    await expect(readConsumerState()).resolves.toEqual({
+      phase: 'PLANNING', confirmation_state: 'CONFIRMED', review_state: 'CURRENT',
+    });
+    const requirePlanResponsibility = async () => {
+      await migrator.query('BEGIN');
+      try {
+        await migrator.query("SELECT app.set_identity_context($1,'FAMILY_MANAGEMENT')", [manager.accountId]);
+        await migrator.query("SELECT app.set_family_context($1,$2,'FAMILY_MANAGEMENT')", [familyId, manager.personId]);
+        await migrator.query('SELECT id FROM families WHERE id=$1 FOR UPDATE', [familyId]);
+        await migrator.query(
+          'SELECT app.require_sourced_plan_task_responsibility($1,$2,$3,$4,$5,$6,$7)',
+          [caseId, familyId, goal.goalId, goal.goalVersion + 1, manager.personId, targetPersonId, responsibility],
+        );
+      } finally {
+        await migrator.query('ROLLBACK');
+      }
+    };
+    await expect(requirePlanResponsibility()).resolves.toBeUndefined();
+    await commit('RETRACT_GOAL_RESPONSIBILITY', currentProof, randomUUID());
+    await expect(readConsumerState()).resolves.toEqual({
+      phase: 'PLANNING', confirmation_state: 'CONFIRMED', review_state: 'NEEDS_REVIEW',
+    });
+    await expect(requirePlanResponsibility())
+      .rejects.toMatchObject({ code: '23514', message: 'PLAN_TASK_RESPONSIBILITY_NOT_AUTHORIZED' });
   } finally {
     try {
       await harness.admin.query(

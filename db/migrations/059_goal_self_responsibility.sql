@@ -771,8 +771,7 @@ BEGIN
      AND g.version=p_goal_version
      AND g.lifecycle_status='ACTIVE'
      AND g.confirmation_state='UNCONFIRMED'
-     AND g.review_state='CURRENT'
-   FOR UPDATE;
+     AND g.review_state='CURRENT';
   IF NOT FOUND OR v_goal_family_id IS DISTINCT FROM v_family_id THEN
     RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_GOAL_INVALID' USING ERRCODE='23514';
   END IF;
@@ -790,9 +789,19 @@ BEGIN
         WHERE newer.case_id=p_case_id
           AND newer.status<>'SUPERSEDED'
           AND newer.version>v_problem_formulation_version
-     );
+     )
+   FOR UPDATE OF pf;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_FORMULATION_INVALID' USING ERRCODE='23514';
+  END IF;
+
+  -- Goal basis columns are immutable. Recheck its mutable authority after
+  -- taking the Formulation lock and before reading any dependent evidence.
+  PERFORM 1 FROM goals g WHERE g.id=v_goal_row_id AND g.family_id=v_family_id AND g.case_id=p_case_id
+    AND g.lifecycle_status='ACTIVE' AND g.confirmation_state='UNCONFIRMED' AND g.review_state='CURRENT'
+    FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_GOAL_INVALID' USING ERRCODE='23514';
   END IF;
 
   -- Finding #1 (Digital Use core): the only authorized PACKAGE dependency is
