@@ -1941,6 +1941,19 @@
           "003-evidence-core"
         ]
       }
+    },
+    {
+      "id": "goal-self-responsibility-commit-key-provisioning",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/operations/provision-goal-responsibility-commit-key.mjs"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "common-core-goal-confirmgoal-runtime"
+        ]
+      }
     }
   ]
 }
