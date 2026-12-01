@@ -15,9 +15,9 @@ Background/LEAVE closes that lease segment and discards its uncertified tail; ti
 
 | Question | Status and scope |
 | --- | --- |
-| When does this training episode end? | Owner approved the participant's explicit “结束本次训练” action as the end of the episode. Inactivity alone does not end it. The proposed END_EPISODE behavior applies to that shared episode; FE-011 must still verify the wording and cross-device behavior. |
+| When does this training episode end? | Owner approved the participant's explicit “结束本次训练” action as the end of the episode. Inactivity alone does not end it. The all-device lease transition remains proposed; FE-011 must still verify the wording and cross-device behavior. |
 | What survives interruption? | Owner approved preserving verified accumulated time and pending reminders across device changes, relogin, backgrounding and disconnection. Gaps receive no automatic credit. |
-| What constitutes trustworthy observation? | Open. A1 requires explicit Legal/Compliance approval of bounded server-receipt inference, cadence, confirmation lag and real platform evidence. A2 requires a directly verifiable continuous observer and retains HOLD until such an observer is proven. Neither option credits an unknown gap by default. |
+| What constitutes trustworthy observation? | Open. Owner must explicitly confirm A1 or A2 in a separate decision. A1 requires applicable Legal/Compliance approval of bounded server-receipt inference, cadence and confirmation lag. FE-011 supplies actual observation and reminder display evidence. A2 requires a directly verifiable continuous observer and retains HOLD until such an observer is proven. Neither option credits an unknown gap by default. |
 | What authorizes implementation and release? | Independent review and exact Registry admission remain required. FE-011 must verify foreground, recovery and actual reminder rendering on the supported device. Proposed DTOs remain unpublished; generated and published contracts change only after admission. REQUIRED release remains gated on verified capability and applicable approvals. |
 
 Count exactly two hours as not exceeded. A durable reminder is due for each milestone exceeded.

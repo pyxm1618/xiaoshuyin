@@ -21,5 +21,5 @@
 ## Audit 1 revision 2
 - [x] Exact current session-bound usageLease on all four REQUIRED roleplay content commands and replays, including two-device END then another ENTER; no hardware fingerprint or raw bearer persisted.
 - [x] Explicit generation retirement on observed short offline loss, chained nonce/provisional confirmation, delayed request negative and re-entry contract.
-- [ ] Legal/Compliance and FE-011 resolve the observation assumption and confirmation lag (or select A2 and remain HOLD); independently validate actual platform behavior.
+- [ ] Owner explicitly confirms A1 or A2 in a separate decision. Obtain applicable Legal/Compliance approval and FE-011 evidence of actual observation, recovery and reminder display. Keep HOLD while the required evidence or approvals are missing.
 - [ ] Independent recheck current exact Head, the actual #265/#273 merged Registry baseline, next free migration number (061 conditional; former A4003 060 candidate withdrawn) and finite shared app composition path before actual Registry admission; no PASS claimed.
