@@ -21,6 +21,7 @@ import {
   caseVersionEtag,
   contentOf,
   getCaseById,
+  getAssessmentInitialStatement,
   deriveMandatoryDependencyRefs,
   deriveProcessingPersonIds,
   readDigitalUseAssessmentTarget,
@@ -664,6 +665,24 @@ export async function getCurrentProblemFormulationView(
   );
 }
 
+async function resolveAssessmentStatement(
+  tx: pg.PoolClient,
+  input: AssessmentStartInput,
+  caseVersion: number,
+): Promise<EvidenceRef | null> {
+  if (!input.digitalUse) return resolveTraceableStatement(tx, input.caseId);
+  const initial = await getAssessmentInitialStatement(tx, input.familyId, input.caseId);
+  const receiptId = input.digitalUse.initialStatementId;
+  if (!initial) return receiptId === undefined ? resolveTraceableStatement(tx, input.caseId) : null;
+  if (
+    initial.initial_statement_case_version !== caseVersion ||
+    initial.actor_account_id !== input.actor.accountId ||
+    initial.source_person_id !== input.actor.personId ||
+    (receiptId !== undefined && receiptId !== initial.id)
+  ) return null;
+  return { type: 'DIALOGUE_MESSAGE', id: initial.id };
+}
+
 /**
  * Slice 8 same-transaction composition seam (post-merge owner remediation).
  *
@@ -715,6 +734,9 @@ async function startAssessmentAuthoritativeCommand(
     caseId: input.caseId,
     expectedCaseVersion: input.expectedCaseVersion,
     ...(input.digitalUse ? { targetPersonId: input.digitalUse.targetPersonId } : {}),
+    ...(input.digitalUse?.initialStatementId === undefined
+      ? {}
+      : { mode: 'INITIAL_PROBLEM_STATEMENT', initialStatementId: input.digitalUse.initialStatementId }),
   });
   const keyBytes = caseIdempotencyKeyBytes(input.idempotencyKey);
   const slot = await acquireSlot(
@@ -724,7 +746,8 @@ async function startAssessmentAuthoritativeCommand(
     keyBytes,
     hash
   );
-  return executeIdempotentBusiness(
+  let sceneCarrier: EvidenceRef | undefined;
+  const result = await executeIdempotentBusiness(
     tx,
     {
       actor: input.actor,
@@ -739,7 +762,7 @@ async function startAssessmentAuthoritativeCommand(
       assertCaseGuards(caseRow, input.expectedCaseVersion, 'INTAKE');
       await input.digitalUse?.bindTarget(tx);
 
-      const carrier = await resolveTraceableStatement(tx, input.caseId);
+      const carrier = await resolveAssessmentStatement(tx, input, caseRow.version);
       if (!carrier) throw pfError('TRACEABLE_PROBLEM_STATEMENT_REQUIRED');
 
       const carrierResolution = await resolveEvidenceRefs(tx, input.caseId, [carrier]);
@@ -748,6 +771,7 @@ async function startAssessmentAuthoritativeCommand(
         !carrierMember ||
         !carrierMember.usable ||
         carrierMember.caseId !== input.caseId ||
+        carrierMember.familyId !== input.familyId ||
         (carrier.type === 'ASSERTION' && carrierMember.assertionKind !== 'STATEMENT')
       ) {
         throw pfError('TRACEABLE_PROBLEM_STATEMENT_REQUIRED');
@@ -795,10 +819,17 @@ async function startAssessmentAuthoritativeCommand(
         },
       });
 
+      sceneCarrier = carrier;
       const body = envelope(updated.version, null);
       return { status: 200, body, etag: caseVersionEtag(updated.version) };
     }
   );
+  // Keep Scene initialization outside sticky business rejections but inside
+  // the caller transaction. A failed write also rolls back the owner's slot.
+  if (result.status === 200 && sceneCarrier) {
+    await input.digitalUse?.initializeScene(tx, sceneCarrier);
+  }
+  return result;
 }
 
 /**
@@ -827,7 +858,9 @@ export async function startAssessment(
 type AssessmentStartInput = MutationInput & {
   readonly digitalUse?: {
     readonly targetPersonId: string;
+    readonly initialStatementId?: string;
     readonly bindTarget: (tx: pg.PoolClient) => Promise<void>;
+    readonly initializeScene: (tx: pg.PoolClient, carrier: EvidenceRef) => Promise<void>;
   };
 };
 
