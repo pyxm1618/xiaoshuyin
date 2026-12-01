@@ -501,6 +501,7 @@ Four public APIs / OpenAPI / generated client.
 
 ### Verification
 
+- FR-023 / V1-D15: Read the five ordered A4001 statements before submission, then read wrong-answer explanations and retry through the existing A2010 parallel-entry path.
 - Route inventory, contract/error, OpenAPI generation and generated-client drift tests.
 
 ### Prerequisites

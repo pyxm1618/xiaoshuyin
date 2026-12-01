@@ -12,6 +12,38 @@ import {
   type FamilyAllianceContentNodeCode,
 } from './family-alliance-content.js';
 
+import {
+  PHONE_USE_CONTRACT_CONTENT_VERSION,
+  PHONE_USE_CONTRACT_QUIZ,
+} from './phone-use-contract-content.js';
+
+const CONTRACT_COMPREHENSION_QUIZ = Object.freeze({
+  items: Object.freeze(PHONE_USE_CONTRACT_QUIZ.map(({ id, statement }) =>
+    Object.freeze({ id, statement })
+  )),
+  options: Object.freeze([
+    Object.freeze({ value: true, label: '对' }),
+    Object.freeze({ value: false, label: '错' }),
+  ]),
+});
+
+const CONTRACT_COMPREHENSION_CONTENT: DigitalUseAvailableNodeContent = Object.freeze({
+  nodeCode: 'A4001',
+  contentVersion: PHONE_USE_CONTRACT_CONTENT_VERSION,
+  availability: 'AVAILABLE',
+  authorityKind: 'PRODUCT_FROZEN',
+  provenance: Object.freeze({
+    authorityDocument: 'Docs/V1产品需求.md',
+    authorityDocumentVersion: 'v3.9',
+    sourceBlob: '139cbe39153fcc5303b46a9d0f2b77e37a547030',
+    sectionHeading: '### E. A4001 contract comprehension',
+    contentVersion: PHONE_USE_CONTRACT_CONTENT_VERSION,
+  }),
+  body: null,
+  question: null,
+  quiz: CONTRACT_COMPREHENSION_QUIZ,
+});
+
 export const DIGITAL_USE_NODE_CONTENT_VERSION = 'digital-use-node-content-v1' as const;
 export const DIGITAL_USE_TARGET_CATALOG_VERSION = 'family-alliance-target-catalog-v1' as const;
 
@@ -176,6 +208,7 @@ const UNREGISTERED_CONTENT: readonly DigitalUseMissingContentItem[] = Object.fre
 ]);
 
 export interface DigitalUseAvailableNodeContent {
+  readonly quiz?: typeof CONTRACT_COMPREHENSION_QUIZ;
   readonly nodeCode: string;
   readonly contentVersion: string;
   readonly availability: 'AVAILABLE';
@@ -242,6 +275,7 @@ function helpContent(
 export function resolveDigitalUseNodeContent(
   nodeCode: string
 ): DigitalUseNodeContentDefinition | null {
+  if (nodeCode === 'A4001') return CONTRACT_COMPREHENSION_CONTENT;
   if (nodeCode === 'A3002') return DIGITAL_USE_TARGET_SELECTION_CONTENT;
   const targetPage = TARGET_PAGE_CONTENT[nodeCode];
   if (targetPage !== undefined) {

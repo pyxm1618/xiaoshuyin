@@ -162,6 +162,13 @@ export const DigitalUseMissingContentItem = z.strictObject({
 export type DigitalUseMissingContentItemType = z.infer<typeof DigitalUseMissingContentItem>;
 
 export const DigitalUseNodeContentResponse = z.strictObject({
+  quiz: z.strictObject({
+    items: z.array(z.strictObject({
+      id: z.enum(['Q1', 'Q2', 'Q3', 'Q4', 'Q5']),
+      statement: z.string().min(1),
+    })).length(5),
+    options: z.array(z.strictObject({ value: z.boolean(), label: z.string().min(1) })).length(2),
+  }).optional(),
   nodeCode: z.string().min(1).max(64),
   contentVersion: z.string().min(1),
   availability: z.enum(['AVAILABLE', 'UNAVAILABLE']),

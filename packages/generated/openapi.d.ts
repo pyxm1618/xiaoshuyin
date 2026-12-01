@@ -7610,6 +7610,17 @@ export interface operations {
                             reasonCode: string | null;
                         };
                         content: {
+                            quiz?: {
+                                items: {
+                                    /** @enum {string} */
+                                    id: "Q1" | "Q2" | "Q3" | "Q4" | "Q5";
+                                    statement: string;
+                                }[];
+                                options: {
+                                    value: boolean;
+                                    label: string;
+                                }[];
+                            };
                             nodeCode: string;
                             contentVersion: string;
                             /** @enum {string} */

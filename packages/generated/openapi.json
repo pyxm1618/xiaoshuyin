@@ -16689,6 +16689,67 @@
                     "content": {
                       "type": "object",
                       "properties": {
+                        "quiz": {
+                          "type": "object",
+                          "properties": {
+                            "items": {
+                              "minItems": 5,
+                              "maxItems": 5,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "enum": [
+                                      "Q1",
+                                      "Q2",
+                                      "Q3",
+                                      "Q4",
+                                      "Q5"
+                                    ]
+                                  },
+                                  "statement": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "statement"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "options": {
+                              "minItems": 2,
+                              "maxItems": 2,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "value": {
+                                    "type": "boolean"
+                                  },
+                                  "label": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "value",
+                                  "label"
+                                ],
+                                "additionalProperties": false
+                              }
+                            }
+                          },
+                          "required": [
+                            "items",
+                            "options"
+                          ],
+                          "additionalProperties": false
+                        },
                         "nodeCode": {
                           "type": "string",
                           "minLength": 1,

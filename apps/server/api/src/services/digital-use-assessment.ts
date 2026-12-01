@@ -889,6 +889,9 @@ function buildDigitalUseNodeContent(
   const definition = resolveDigitalUseNodeContent(nodeCode);
   if (definition === null) throw sceneError('SCENE_NODE_NOT_FOUND');
   return {
+    ...(definition.availability === 'AVAILABLE' && definition.quiz
+      ? { quiz: { items: [...definition.quiz.items], options: [...definition.quiz.options] } }
+      : {}),
     nodeCode: definition.nodeCode,
     contentVersion: definition.contentVersion,
     availability: definition.availability,
