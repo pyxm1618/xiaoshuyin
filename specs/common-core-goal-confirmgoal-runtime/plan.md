@@ -144,7 +144,7 @@ V1 Technical Design §29.6 allows dependency invalidation to change an affected 
 
 ## 08 / O1 bounded delivery plan — 2026-12-01
 
-**Status: candidate for independent Audit 1, not implementation authorization.** Base main `f4be97589aa71e95ca780931e41fbbdce37eaa5c`. No changes to Authority Docs or historical SQL. Reuse AGENTS, existing 003/004/Goal, 044, 049, 056, 033/035/040 propagation and shared authorization/transaction/idempotency owners. Phase 4; limited Phase 1 Participation/Evidence seams only. See [strict candidate contract](contracts/participant-goal-responsibility.md).
+**Status: candidate for independent Audit 1, not implementation authorization.** Base main `a38256b8f849c7926e48fc48da86b4c934e5c300`. No changes to Authority Docs or historical SQL. Reuse AGENTS, existing 003/004/Goal, 044, 049, 056, 033/035/040 propagation and shared authorization/transaction/idempotency owners. Phase 4; limited Phase 1 Participation/Evidence seams only. See [strict candidate contract](contracts/participant-goal-responsibility.md).
 
 ### Root cause and decisions
 - Current routes/participations.ts response records DIALOGUE_MESSAGE under PARTICIPATION, without general Case authority. Current recordStatement/insertEvidenceAssertion uses manager-oriented CASE_READ/FAMILY_MANAGEMENT and source confirmation identity checks. 044 app.goal_responsibilities_supported requires every person be the transaction actor with that actor's matching DIALOGUE_MESSAGE. Goal SAVE and CONFIRM both call it; changing only Evidence producer cannot pass. 056 app.require_sourced_plan_task_responsibility already requires exact confirmed/current Goal and child's current SELF_STATEMENT/SOURCE_CONFIRMED assertion, but seeded evidence is not a live path. Maintain all existing adult/self-only and privacy negatives.
@@ -172,3 +172,6 @@ Current main registry reserves through 058, open PR filename inventory found no 
 
 ### Verification / release
 Independent Audit 1 must review this exact plan/spec/checklist/tasks/contract and all path allocations. No task marked completed, no new implementation or tests here. T2010–T2014 are the only new tasks; don't reopen historical T2001–T2009. Required RED/GREEN covers live two-person HTTP and real runtime-role SQL, fresh/upgrade/replay, auth before replay, exact current basis/actions, privacy and derived data, deterministic failure and rollback, withdrawal races, existing 044/056, full static/contract/governance/CI and independent Audit 2. Actual WeChat delivery and O2/O3 remain independent.
+
+## Baseline refresh
+The original inspected Main was f4be97589aa71e95ca780931e41fbbdce37eaa5c. Main a38256b8f849c7926e48fc48da86b4c934e5c300 adds R05 family alliance changes only (no change to the nine candidate files or 044/056/Consent/Goal source paths); preserve the new Authority and generated files verbatim. The supplement's cited §1.2, §2.6, §7.10, §9 and other relevant rules are unchanged. Independently recheck actual Main before final admission. No runtime writes.
