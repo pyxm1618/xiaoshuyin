@@ -205,7 +205,7 @@ BEGIN
   JOIN public.family_members m ON m.family_id = c.family_id AND m.person_id = p.id
   JOIN public.accounts a ON a.id = p.account_id AND a.status = 'ACTIVE'
   WHERE c.id = p_participation_id AND p.id = public.app_person_id()
-    AND c.family_id = public.app_family_id() AND c.state IN ('ACTIVE','WITHDRAWN');
+    AND c.family_id = public.app_family_id();
   IF NOT FOUND THEN
     RAISE EXCEPTION 'GOAL_RESPONSIBILITY_NOT_FOUND' USING ERRCODE = '42501';
   END IF;
@@ -1452,3 +1452,107 @@ BEGIN
   END IF;
 END
 $function$;
+
+-- The installed 039 Goal guard resolves public enum/table names. Give it a
+-- stable search path when invoked by the private withdrawal owner.
+ALTER FUNCTION public.goals_update_guard() SET search_path = pg_catalog, public, pg_temp;
+
+-- Participation exit invalidates only a current Goal bound to an exact
+-- protected assertion from this participation, never ordinary replies.
+CREATE FUNCTION app.invalidate_withdrawn_goal_responsibilities() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $function$
+DECLARE
+  guard_pid integer := pg_backend_pid();
+  guard_xid xid8 := pg_current_xact_id();
+  affected_goal record;
+  source_id uuid;
+  matched_source uuid;
+  dependency jsonb;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM public.goals g
+    CROSS JOIN LATERAL jsonb_array_elements(g.participant_responsibilities) r
+    WHERE g.family_id=NEW.family_id AND g.case_id=NEW.case_id
+      AND g.lifecycle_status='ACTIVE' AND g.review_state='CURRENT'
+      AND r->>'personId'=NEW.person_id::text
+  ) THEN RETURN NEW; END IF;
+
+  IF session_user <> 'xiaoshuyin_app'
+     OR public.app_current_purpose() IS DISTINCT FROM 'PARTICIPATION'
+     OR public.app_family_id() IS DISTINCT FROM NEW.family_id
+     OR public.app_person_id() IS DISTINCT FROM NEW.person_id
+     OR NOT EXISTS (
+       SELECT 1 FROM public.persons p
+       JOIN public.family_members m ON m.person_id=p.id AND m.family_id=NEW.family_id
+       JOIN public.accounts a ON a.id=p.account_id AND a.status='ACTIVE'
+       WHERE p.id=NEW.person_id AND p.account_id=public.app_account_id()
+     ) THEN
+    RAISE EXCEPTION 'GOAL_RESPONSIBILITY_NOT_FOUND' USING ERRCODE='42501';
+  END IF;
+
+  -- The authorized WITHDRAW command already takes this exact Family lock
+  -- before locking participation. Never wait in reverse order from a trigger.
+  PERFORM 1 FROM public.families f WHERE f.id=NEW.family_id FOR UPDATE NOWAIT;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'GOAL_RESPONSIBILITY_NOT_FOUND' USING ERRCODE='42501';
+  END IF;
+
+  FOR affected_goal IN
+    SELECT g.id,g.goal_id,g.version,g.participant_responsibilities,g.dependency_refs
+    FROM public.goals g WHERE g.family_id=NEW.family_id AND g.case_id=NEW.case_id
+      AND g.lifecycle_status='ACTIVE' AND g.review_state='CURRENT'
+    ORDER BY g.id FOR UPDATE
+  LOOP
+    matched_source := NULL;
+    FOR source_id IN
+      SELECT DISTINCT (ref->>'id')::uuid AS id
+      FROM jsonb_array_elements(affected_goal.participant_responsibilities) r
+      CROSS JOIN LATERAL jsonb_array_elements(r->'evidenceRefs') ref
+      WHERE r->>'personId'=NEW.person_id::text AND ref->>'type'='ASSERTION'
+        AND coalesce(ref->>'id','') ~*
+          '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+        AND affected_goal.dependency_refs @>
+          jsonb_build_array(jsonb_build_object('type','EVIDENCE','evidence',ref))
+      ORDER BY id
+    LOOP
+      INSERT INTO app.goal_responsibility_access VALUES
+        (guard_pid,guard_xid,source_id,'READ_ORIGIN',NEW.family_id,NEW.case_id,NEW.id,NEW.person_id);
+      SELECT a.id INTO matched_source FROM public.assertions a
+      WHERE a.id=source_id AND a.responsibility_event='CONFIRMED'
+        AND a.responsibility_participation_id=NEW.id
+        AND a.family_id=NEW.family_id AND a.case_id=NEW.case_id
+        AND a.source_person_id=NEW.person_id AND a.subject_person_id=NEW.person_id;
+      DELETE FROM app.goal_responsibility_access g WHERE g.backend_pid=guard_pid
+        AND g.transaction_id=guard_xid AND g.original_assertion_id=source_id AND g.access_mode='READ_ORIGIN';
+      IF matched_source IS NOT NULL THEN EXIT; END IF;
+    END LOOP;
+    IF matched_source IS NULL THEN CONTINUE; END IF;
+
+    dependency := jsonb_build_object('type','EVIDENCE',
+      'evidence',jsonb_build_object('type','ASSERTION','id',matched_source));
+    -- Reuse 039's private review-state authority, but touch only the exact
+    -- matched Goal. The generic 040 fan-out could also mark phone contracts.
+    INSERT INTO app.dependency_review_propagation_authority(backend_pid,transaction_id)
+      VALUES (guard_pid,guard_xid);
+    UPDATE public.goals SET review_state='NEEDS_REVIEW', updated_at=now()
+      WHERE id=affected_goal.id;
+    DELETE FROM app.dependency_review_propagation_authority
+      WHERE backend_pid=guard_pid AND transaction_id=guard_xid;
+    INSERT INTO public.business_audit_events(
+      family_id,actor_account_id,event_type,resource_type,resource_id,metadata
+    ) VALUES (
+      NEW.family_id,public.app_account_id(),'GOAL_REVIEW_STATE_CHANGED','GOAL',affected_goal.goal_id,
+      jsonb_build_object('goalId',affected_goal.goal_id,'goalVersion',affected_goal.version,'caseId',NEW.case_id,
+        'fromReviewState','CURRENT','toReviewState','NEEDS_REVIEW',
+        'reason','DEPENDENCY_INVALIDATED','dependency',dependency)
+    );
+  END LOOP;
+  RETURN NEW;
+END
+$function$;
+REVOKE ALL ON FUNCTION app.invalidate_withdrawn_goal_responsibilities() FROM PUBLIC, xiaoshuyin_app;
+CREATE TRIGGER goal_responsibility_participation_withdrawal
+  AFTER UPDATE OF state ON public.case_participants FOR EACH ROW
+  WHEN (OLD.state='ACTIVE' AND NEW.state='WITHDRAWN')
+  EXECUTE FUNCTION app.invalidate_withdrawn_goal_responsibilities();

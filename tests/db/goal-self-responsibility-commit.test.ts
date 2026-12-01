@@ -3,9 +3,10 @@ import pg from 'pg';
 import { expect, it } from 'vitest';
 import { auth, commandHeaders, createFamily, createMember, loginWithLabel } from '../setup/api.js';
 import { candidateSession, confirmerDecision, startBinding } from '../setup/identity-binding.js';
-import { acceptInvite, buildParticipationApp, createCase, invite } from '../setup/participation.js';
+import { acceptInvite, buildParticipationApp, createCase, invite, withdrawParticipation } from '../setup/participation.js';
 
-it('commits and retracts an active minor’s Goal responsibility through the database owner', async () => {
+it.each(['retract', 'withdraw without dependency', 'withdraw with dependency'] as const)(
+  'maintains exact Goal responsibility on %s', async (ending) => {
   const harness = await buildParticipationApp();
   const { app } = harness;
   const migrator = new pg.Client({ connectionString: process.env['MIGRATION_DATABASE_URL'] });
@@ -108,6 +109,22 @@ it('commits and retracts an active minor’s Goal responsibility through the dat
     const candidate = await candidateSession(harness, binding.contextToken);
     expect(candidate.statusCode, candidate.body).toBe(200);
     const childToken = candidate.json().sessionToken;
+    await dbApp.connect();
+    if (ending === 'withdraw without dependency') {
+      const { rows: [child] } = await harness.admin.query(
+        'SELECT account_id FROM persons WHERE id=$1', [targetPersonId],
+      );
+      await dbApp.query('BEGIN');
+      try {
+        await dbApp.query("SELECT app.set_identity_context($1,'PARTICIPATION')", [child.account_id]);
+        await dbApp.query("SELECT app.set_family_context($1,$2,'PARTICIPATION')", [familyId, targetPersonId]);
+        await dbApp.query('SELECT app.lock_goal_responsibility_family($1)', [participationId]);
+      } finally {
+        await dbApp.query('ROLLBACK');
+      }
+      const pending = await withdrawParticipation(app, childToken, participationId, 'pending-goal-withdraw');
+      expect(pending.statusCode, pending.body).toBe(409);
+    }
     const accepted = await acceptInvite(app, childToken, inviteToken);
     expect(accepted.statusCode, accepted.body).toBe(200);
     expect(accepted.json()).toMatchObject({ state: 'ACTIVE' });
@@ -146,7 +163,6 @@ it('commits and retracts an active minor’s Goal responsibility through the dat
     const key = randomBytes(32);
     await migrator.query('INSERT INTO app.goal_responsibility_commit_keys(key_id,secret_bytes) VALUES ($1,$2)',
       [keyId, key]);
-    await dbApp.connect();
     const hash = (value: string) => createHash('sha256').update(value).digest('hex');
     const freshAssertionId = randomUUID();
     const responsibility = 'I will choose a time to stop using my phone in the evening.';
@@ -199,6 +215,24 @@ it('commits and retracts an active minor’s Goal responsibility through the dat
       recorded_at: expect.any(Date),
     });
     await expect(commit('REVALIDATE_CONFIRMATION_RECEIPT', null, freshAssertionId)).resolves.toEqual(confirmed);
+    if (ending === 'withdraw without dependency') {
+      const baseline = (await harness.admin.query(
+        'SELECT version,lifecycle_status,confirmation_state,review_state FROM goals WHERE id=$1',
+        [current.goal_row_id],
+      )).rows;
+      const result = await withdrawParticipation(app, childToken, participationId);
+      expect(result.statusCode, result.body).toBe(200);
+      expect(result.json()).toMatchObject({ state: 'WITHDRAWN' });
+      expect((await harness.admin.query(
+        'SELECT version,lifecycle_status,confirmation_state,review_state FROM goals WHERE id=$1',
+        [current.goal_row_id],
+      )).rows).toEqual(baseline);
+      expect((await harness.admin.query(
+        "SELECT count(*)::int AS count FROM business_audit_events WHERE resource_id=$1 AND event_type='GOAL_REVIEW_STATE_CHANGED'",
+        [goal.goalId],
+      )).rows).toEqual([{ count: 0 }]);
+      return;
+    }
     const successorId = randomUUID();
     const retracted = await commit('RETRACT_GOAL_RESPONSIBILITY', freshAssertionId, successorId);
     expect(retracted).toEqual({ ...confirmed, assertion_id: successorId, recorded_at: expect.any(Date) });
@@ -300,7 +334,26 @@ it('commits and retracts an active minor’s Goal responsibility through the dat
       }
     };
     await expect(requirePlanResponsibility()).resolves.toBeUndefined();
-    await commit('RETRACT_GOAL_RESPONSIBILITY', currentProof, randomUUID());
+    if (ending === 'withdraw with dependency') {
+      const result = await withdrawParticipation(app, childToken, participationId, 'bound-goal-withdraw');
+      expect(result.statusCode, result.body).toBe(200);
+      expect(result.json()).toMatchObject({ state: 'WITHDRAWN' });
+      const replay = await withdrawParticipation(app, childToken, participationId, 'bound-goal-withdraw');
+      expect(replay.statusCode, replay.body).toBe(200);
+      expect(replay.json()).toEqual(result.json());
+      expect((await harness.admin.query(
+        `SELECT responsibility_event,supersedes_id FROM assertions
+         WHERE id=$1 OR supersedes_id=$1 ORDER BY id`, [currentProof],
+      )).rows).toEqual([{ responsibility_event: 'CONFIRMED', supersedes_id: null }]);
+      const { rows: audit } = await harness.admin.query(
+        `SELECT actor_account_id,metadata->'dependency'->'evidence'->>'id' AS source_id
+         FROM business_audit_events WHERE resource_id=$1 AND event_type='GOAL_REVIEW_STATE_CHANGED'`,
+        [goal.goalId],
+      );
+      expect(audit).toEqual([{ actor_account_id: current.account_id, source_id: currentProof }]);
+    } else {
+      await commit('RETRACT_GOAL_RESPONSIBILITY', currentProof, randomUUID());
+    }
     await expect(readConsumerState()).resolves.toEqual({
       phase: 'PLANNING', confirmation_state: 'CONFIRMED', review_state: 'NEEDS_REVIEW',
     });
