@@ -3090,7 +3090,7 @@
                     "heading": "## Requirements"
                   },
                   "requiredArtifacts": [
-                    "specs/001-family-identity-core/contracts/consent-onboarding.md",
+                    "tests/integration/consent-grant-authz.test.ts",
                     "tests/integration/consent-revoke.test.ts",
                     "tests/integration/consent-first.test.ts"
                   ]
@@ -5168,7 +5168,7 @@
                     "heading": "## Requirements"
                   },
                   "requiredArtifacts": [
-                    "specs/001-family-identity-core/contracts/consent-onboarding.md",
+                    "tests/integration/consent-grant-authz.test.ts",
                     "tests/integration/consent-revoke.test.ts"
                   ]
                 }
@@ -5185,7 +5185,7 @@
                     "heading": "## Requirements"
                   },
                   "requiredArtifacts": [
-                    "specs/003-evidence-core/contracts/evidence-domain.md",
+                    "tests/integration/evidence-person-processing-gate.test.ts",
                     "tests/integration/evidence-writer-authorization.test.ts"
                   ]
                 }
