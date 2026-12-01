@@ -40,7 +40,7 @@ paths:
             schema: { $ref: '#/components/schemas/ProposePlanRequest' }
       responses:
         '201':
-          description: An exact version available for caregiver confirmation after proposal checks
+          description: An exact draft available for the caregiver's feasibility review
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PlanView' }
@@ -65,10 +65,33 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Invalid' }
         '500': { $ref: '#/components/responses/InternalError' }
+  /api/v1/plans/{id}/feasibility:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      operationId: recordCaregiverPlanFeasibility
+      description: Records the authenticated caregiver's answer about this exact Plan version and derives its current readiness for confirmation.
+      parameters: [{ $ref: '#/components/parameters/CaseVersion' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlanFeasibilityRequest' }
+      responses:
+        '200':
+          description: The recorded answer and server-derived readiness for this Plan version
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlanFeasibility' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/OutOfScope' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /api/v1/plans/{id}/confirm:
     parameters: [{ $ref: '#/components/parameters/Id' }]
     post:
       operationId: confirmCaregiverActionPlan
+      description: Confirms and activates this exact Plan after rechecking its current caregiver feasibility result and all applicable gates.
       parameters: [{ $ref: '#/components/parameters/CaseVersion' }, { $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody:
         required: true
@@ -267,6 +290,35 @@ components:
         triggerOrCadence: { $ref: '#/components/schemas/Text' }
         burden: { $ref: '#/components/schemas/Text' }
         barrierPlan: { $ref: '#/components/schemas/Text' }
+    PlanFeasibilityAnswer:
+      type: string
+      enum: [CAN_EXECUTE, NEEDS_ADJUSTMENT, UNSURE]
+    PlanFeasibilityRequest:
+      type: object
+      additionalProperties: false
+      required: [version, contentHash, answer]
+      properties:
+        version: { $ref: '#/components/schemas/PositiveVersion' }
+        contentHash: { type: string, pattern: '^[a-f0-9]{64}$' }
+        answer: { $ref: '#/components/schemas/PlanFeasibilityAnswer' }
+        constraintNote: { $ref: '#/components/schemas/Text' }
+    PlanFeasibility:
+      type: object
+      additionalProperties: false
+      required: [version, contentHash, answer, outcome, reasonCodes, checkedAt]
+      properties:
+        version: { $ref: '#/components/schemas/PositiveVersion' }
+        contentHash: { type: string, pattern: '^[a-f0-9]{64}$' }
+        answer: { $ref: '#/components/schemas/PlanFeasibilityAnswer' }
+        outcome: { type: string, enum: [READY_TO_CONFIRM, NEEDS_ADJUSTMENT, UNVERIFIED] }
+        reasonCodes:
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+            enum: [CAREGIVER_ADJUSTMENT_REQUIRED, CAREGIVER_UNSURE, PROTECTIVE_CONDITION_FAILED, PROTECTIVE_CONDITION_UNVERIFIED]
+        checkedAt: { $ref: '#/components/schemas/TimePoint' }
+        constraintNote: { $ref: '#/components/schemas/Text' }
     ConfirmPlanRequest:
       type: object
       additionalProperties: false
@@ -313,6 +365,7 @@ components:
         adjustConditions: { $ref: '#/components/schemas/TextList' }
         pauseConditions: { $ref: '#/components/schemas/TextList' }
         safetyConditions: { $ref: '#/components/schemas/TextList' }
+        feasibility: { $ref: '#/components/schemas/PlanFeasibility' }
         confirmation: { anyOf: [{ $ref: '#/components/schemas/Confirmation' }, { type: 'null' }] }
     Confirmation:
       type: object
