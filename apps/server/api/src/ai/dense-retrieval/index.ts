@@ -10,7 +10,8 @@ import {
   type ProfessionalQualificationProvider,
 } from '@xiaoshuyin/domain';
 import { resolveDigitalUseProfessionalKnowledgeBinding } from '@xiaoshuyin/scenes/digital-use';
-import type pg from 'pg';
+import pg from 'pg';
+import { getExactInterventionDefinition } from '../../../../../../packages/domain/src/intervention-definition-repository.js';
 import { withProfessionalKnowledgeAdminTransaction } from '../../db/tx.js';
 import {
   readProfessionalApprovalProvider,
@@ -22,6 +23,7 @@ import {
 import {
   createEmbeddingProvider,
   loadEmbeddingRuntimeConfig,
+  type EmbeddingFailure,
   type EmbeddingRequest,
   type EmbeddingRuntimeConfig,
 } from '../embedding/index.js';
@@ -97,6 +99,51 @@ function loadDenseConfig(env: Readonly<NodeJS.ProcessEnv>, role: 'document' | 'q
 
 function fail(code: 'BLOCKED' | 'DENIED' | 'INVALID' | 'INCOMPLETE_CORPUS' | 'STALE', reason: string): never {
   throw Object.assign(new Error(reason), { code });
+}
+
+const ownerFailureCodes = {
+  RESOURCE_NOT_FOUND: 'DENIED',
+  DEPENDENCY_UNAVAILABLE: 'BLOCKED',
+  COMPLIANCE_BLOCKED: 'BLOCKED',
+  SAFETY_HOLD_BLOCKED: 'BLOCKED',
+} as const;
+
+const databaseConnectionCodes = new Set(['ECONNREFUSED', 'ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN']);
+
+function withDenseFailureClassification<Input, Result>(operation: (input: Input) => Promise<Result>) {
+  return async (input: Input): Promise<Result> => {
+    try {
+      return await operation(input);
+    } catch (error) {
+      if (!(error instanceof Error) || !('code' in error) || typeof error.code !== 'string') throw error;
+      const { code } = error;
+      if (Object.hasOwn(ownerFailureCodes, code)) {
+        throw Object.assign(new Error('DENSE_RETRIEVAL_AUTHORITY_REJECTED'), {
+          code: ownerFailureCodes[code as keyof typeof ownerFailureCodes],
+          upstreamFailure: { code },
+        });
+      }
+      if (error instanceof pg.DatabaseError && code === '42501' &&
+          error.message === 'PROFESSIONAL_REVIEW_ASSIGNMENT_REQUIRED') {
+        throw Object.assign(new Error('DOCUMENT_STAFF_AUTHORITY_INVALID'), {
+          code: 'DENIED', databaseFailure: { code },
+        });
+      }
+      if ((error instanceof pg.DatabaseError && /^[0-9A-Z]{5}$/.test(code)) || databaseConnectionCodes.has(code)) {
+        throw Object.assign(new Error('DENSE_RETRIEVAL_DATABASE_FAILED'), {
+          code: 'FAILED', databaseFailure: { code },
+        });
+      }
+      throw error;
+    }
+  };
+}
+
+function embeddingFailure(stage: 'DOCUMENT' | 'QUERY', failure: EmbeddingFailure): never {
+  const { errorClass, errorCode } = failure;
+  const code = errorClass === 'BLOCKED' || errorClass === 'UNSUPPORTED' ? 'BLOCKED' :
+    errorCode === 'INVALID_REQUEST' || errorCode === 'OUTPUT_TYPE_INVALID' ? 'INVALID' : 'FAILED';
+  throw Object.assign(new Error(`DENSE_${stage}_EMBEDDING_FAILED`), { code, providerFailure: { errorClass, errorCode } });
 }
 
 async function readAuthority(
@@ -179,7 +226,7 @@ function assertCurrentWindow(
 }
 
 /** Generate one complete immutable version projection. No provider I/O runs under a DB transaction. */
-export async function generateDenseKnowledgeProjection(input: GenerationInput): Promise<readonly string[]> {
+async function generateProjection(input: GenerationInput): Promise<readonly string[]> {
   const { pool, versionId } = input;
   const deps = input.dependencies ?? fail('BLOCKED', 'DOCUMENT_PROCESSING_AUTHORITY_UNAVAILABLE');
   const actor = { accountId: input.actor.accountId, assignmentId: input.actor.assignmentId };
@@ -187,7 +234,6 @@ export async function generateDenseKnowledgeProjection(input: GenerationInput): 
   // 020 reloads its own configuration when embedding. Both reads use the same immutable input.
   const env = Object.freeze({ ...deps.embedding.env });
   const config = loadDenseConfig(env, 'document');
-  const port = createEmbeddingProvider({ env }, transport === undefined ? {} : { transport });
   const fingerprint = denseConfigFingerprint(config);
   const initial = await withProfessionalKnowledgeAdminTransaction(pool, actor, async tx => {
     const snapshot = await readDocumentSnapshot(tx, versionId, config, fingerprint, deps, false);
@@ -230,7 +276,7 @@ export async function generateDenseKnowledgeProjection(input: GenerationInput): 
   const projected: DenseProjectionChunk[] = [];
   for (let offset = 0; offset < initial.chunks.length; offset += config.maxBatchSize) {
     const authority = offset === 0 ? initialAuthority : await currentAuthority();
-    await withProfessionalKnowledgeAdminTransaction(pool, actor, tx =>
+    const authorityExpiresAt = await withProfessionalKnowledgeAdminTransaction(pool, actor, tx =>
       recheck(tx, authority, offset === 0 ? 'RESOLVE' : 'REVALIDATE', false));
     const batch = initial.chunks.slice(offset, offset + config.maxBatchSize);
     const request: EmbeddingRequest = {
@@ -238,12 +284,8 @@ export async function generateDenseKnowledgeProjection(input: GenerationInput): 
       configuredModelVersionOrRevision: config.modelVersionOrRevision,
       outputType: 'dense', denseDimension: config.denseDimension, items: batch.map(chunk => chunk.text),
     };
-    const outcome = await port.embed(request);
-    if (outcome.kind === 'FAILED') {
-      throw Object.assign(new Error('DENSE_DOCUMENT_EMBEDDING_FAILED'), {
-        code: 'FAILED', providerFailure: { errorClass: outcome.failure.errorClass, errorCode: outcome.failure.errorCode },
-      });
-    }
+    const outcome = await embedDocumentWithinAuthority(pool, env, transport, request, config.totalBudgetMs, authorityExpiresAt);
+    if (outcome.kind === 'FAILED') embeddingFailure('DOCUMENT', outcome.failure);
     const vectors = normalizeDenseDocumentResult(request, outcome.result);
     batch.forEach(({ pointer, pointerHash, chunkHash }, index) => projected.push({
       pointer, pointerHash, chunkHash, vector: vectors[index]!,
@@ -259,6 +301,15 @@ export async function generateDenseKnowledgeProjection(input: GenerationInput): 
       configFingerprint: fingerprint, modelId: config.modelId,
       modelRevision: config.modelVersionOrRevision, dimension: config.denseDimension,
     }, projected);
+    const interventionRef = initial.version.scope.interventionDefinitionRef;
+    if (interventionRef) {
+      // The 016 writer takes this same row lock to retire or supersede the exact definition.
+      // READ COMMITTED makes a retirement that finished during projection writes visible here.
+      const definition = await getExactInterventionDefinition(tx, {
+        id: interventionRef.definitionId, version: interventionRef.definitionVersion, contentHash: interventionRef.contentHash,
+      }, true);
+      if (definition?.state !== 'CURRENT') fail('STALE', 'DENSE_PROJECTION_INTERVENTION_CHANGED');
+    }
     const proof = authority.approval.proof;
     // The owner command checks the executing actor and the bound proof reviewer
     // against the DB clock after the last projection statement.
@@ -275,6 +326,37 @@ export async function generateDenseKnowledgeProjection(input: GenerationInput): 
     }
     return ids;
   });
+}
+
+export const generateDenseKnowledgeProjection = withDenseFailureClassification(generateProjection);
+
+async function embedDocumentWithinAuthority(
+  pool: pg.Pool,
+  env: Readonly<NodeJS.ProcessEnv>,
+  transport: DocumentTransport,
+  request: EmbeddingRequest,
+  budgetMs: number,
+  expiresAt: number,
+) {
+  const sampledBefore = performance.now();
+  const { rows: [clock] } = await pool.query<{ now: Date }>('SELECT clock_timestamp() AS now');
+  const dbTime = clock?.now.getTime();
+  if (dbTime === undefined || !Number.isFinite(dbTime)) fail('BLOCKED', 'DOCUMENT_AUTHORITY_CLOCK_UNAVAILABLE');
+
+  // Charge the clock query's full round trip to the authority window. The Port
+  // reads the same advancing clock immediately before each transport attempt and
+  // caps the transport timeout to its remaining total budget.
+  let started = false;
+  const now = () => {
+    const current = Math.ceil(dbTime + performance.now() - sampledBefore);
+    if (current + (started ? 0 : budgetMs) >= expiresAt) {
+      fail('DENIED', 'DOCUMENT_PROCESSING_PERMISSION_EXPIRED');
+    }
+    started = true;
+    return current;
+  };
+  const port = createEmbeddingProvider({ env }, { now, ...(transport ? { transport } : {}) });
+  return port.embed(request);
 }
 
 type QueryPermissionRequest = {
@@ -382,11 +464,7 @@ async function prepareDenseQuery(input: RankingInput) {
     outputType: 'dense', denseDimension: config.denseDimension, items: [query],
   };
   const outcome = await atQueryBoundary(initial.admissionEnd, [initial.queryWindow], () => port.embed(request));
-  if (outcome.kind === 'FAILED') {
-    throw Object.assign(new Error('DENSE_QUERY_EMBEDDING_FAILED'), {
-      code: 'FAILED', providerFailure: { errorClass: outcome.failure.errorClass, errorCode: outcome.failure.errorCode },
-    });
-  }
+  if (outcome.kind === 'FAILED') embeddingFailure('QUERY', outcome.failure);
   const [vector] = normalizeDenseDocumentResult(request, outcome.result);
   const withCurrentCorpus = <T>(decide: (
     tx: pg.PoolClient,
@@ -421,7 +499,7 @@ async function prepareDenseQuery(input: RankingInput) {
   };
 }
 
-export async function rankDenseKnowledge(input: RankingInput) {
+async function rankKnowledge(input: RankingInput) {
   const prepared = await prepareDenseQuery(input);
   if (!prepared) return { status: 'EMPTY' as const };
   const ranked = await prepared.withCurrentCorpus(async (tx, corpus) => ({
@@ -430,6 +508,8 @@ export async function rankDenseKnowledge(input: RankingInput) {
   }));
   return prepared.atQueryBoundary(ranked.admissionEnd, [ranked.queryWindow], () => ranked.result);
 }
+
+export const rankDenseKnowledge = withDenseFailureClassification(rankKnowledge);
 
 async function readAllowedQueryPermission(
   tx: pg.PoolClient,
@@ -521,7 +601,7 @@ function rerankFailure(error: unknown): never {
 }
 
 /** Return bounded technical references only, after current authority verifies the whole attempt. */
-export async function retrieveDenseContext(input: RetrievalInput) {
+async function retrieveContext(input: RetrievalInput) {
   const { query, dependencies: deps } = input;
   const options = deps ? Object.freeze({ baseUrl: deps.reranker.baseUrl }) : null;
   const prepared = await prepareDenseQuery(input);
@@ -618,3 +698,5 @@ export async function retrieveDenseContext(input: RetrievalInput) {
     return released;
   });
 }
+
+export const retrieveDenseContext = withDenseFailureClassification(retrieveContext);

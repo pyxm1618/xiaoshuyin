@@ -20,8 +20,8 @@ describe('Slice 24 projection identity', () => {
   });
 
   it('rejects an empty projection or any required leaf above the input limit', () => {
-    expect(() => deriveKnowledgeChunks({ blank: '  ' }, 3)).toThrow('INCOMPLETE_CORPUS');
-    expect(() => deriveKnowledgeChunks({ valid: 'a', invalid: 'abcd' }, 3)).toThrow('INCOMPLETE_CORPUS');
+    expect(() => deriveKnowledgeChunks({ blank: '  ' }, 3)).toThrow(expect.objectContaining({ code: 'INCOMPLETE_CORPUS', message: 'NO_TEXT_CHUNKS' }));
+    expect(() => deriveKnowledgeChunks({ valid: 'a', invalid: 'abcd' }, 3)).toThrow(expect.objectContaining({ code: 'INCOMPLETE_CORPUS', message: 'CHUNK_INPUT_TOO_LONG' }));
   });
 
   it('binds compatible document/query configurations without credentials or operational limits', () => {

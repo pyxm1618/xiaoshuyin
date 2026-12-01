@@ -8,6 +8,10 @@ export interface KnowledgeChunk {
   readonly text: string;
 }
 
+function incompleteCorpus(reason: string): never {
+  throw Object.assign(new Error(reason), { code: 'INCOMPLETE_CORPUS' });
+}
+
 function sha256(value: string): string {
   return createHash('sha256').update(value, 'utf8').digest('hex');
 }
@@ -21,7 +25,7 @@ export function deriveKnowledgeChunks(
   function visit(value: unknown, pointer: string): void {
     if (typeof value === 'string') {
       if (value.trim().length === 0) return;
-      if (value.length > maxInputChars) throw new Error('INCOMPLETE_CORPUS: CHUNK_INPUT_TOO_LONG');
+      if (value.length > maxInputChars) incompleteCorpus('CHUNK_INPUT_TOO_LONG');
       chunks.push({ pointer, pointerHash: sha256(pointer), chunkHash: sha256(value), text: value });
     } else if (Array.isArray(value)) {
       value.forEach((item, index) => visit(item, `${pointer}/${index}`));
@@ -35,10 +39,10 @@ export function deriveKnowledgeChunks(
   }
 
   if (!Number.isSafeInteger(maxInputChars) || maxInputChars < 1) {
-    throw new Error('INCOMPLETE_CORPUS: INVALID_CHUNK_INPUT_LIMIT');
+    incompleteCorpus('INVALID_CHUNK_INPUT_LIMIT');
   }
   visit(content, '');
-  if (chunks.length === 0) throw new Error('INCOMPLETE_CORPUS: NO_TEXT_CHUNKS');
+  if (chunks.length === 0) incompleteCorpus('NO_TEXT_CHUNKS');
   return chunks;
 }
 

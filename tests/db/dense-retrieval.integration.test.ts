@@ -13,6 +13,8 @@ import { generateDenseKnowledgeProjection, rankDenseKnowledge, retrieveDenseCont
 import { denseConfigFingerprint, deriveKnowledgeChunks } from '../../apps/server/api/src/ai/dense-retrieval/projection.js';
 import { createEmbeddingProvider, loadEmbeddingRuntimeConfig } from '../../apps/server/api/src/ai/embedding/index.js';
 import { withDenseRetrievalAdmission } from '../../apps/server/api/src/ai/dense-retrieval/admission.js';
+import { retireInterventionDefinition } from '../../apps/server/api/src/services/intervention-definitions.js';
+import { TEST_ONLY_QUALIFICATION_PROVIDER } from '../support/intervention.js';
 import { releaseKnowledgeVersion } from '../../apps/server/api/src/services/professional-knowledge.js';
 import type { VerifiedKnowledgeEligibilityFacts } from '../../apps/server/api/src/services/professional-knowledge-consumption.js';
 import {
@@ -417,7 +419,8 @@ describe('Slice 24 current Case admission', () => {
         [reviewer.accountId, reviewer.personId],
       );
       const definitionContentHash = 'e'.repeat(64);
-      const { rows: [{ id: definitionId }] } = await admin.query<{ id: string }>(
+      async function seedIntervention(code: string) {
+        const { rows: [{ id: definitionId }] } = await admin!.query<{ id: string }>(
         `INSERT INTO intervention_definitions (
            scene_id,intervention_code,version,content_hash,definition_state,target_problem_or_mechanism,
            formulation_dependencies,supporting_evidence_requirements,applicable_conditions,
@@ -426,11 +429,14 @@ describe('Slice 24 current Case admission', () => {
            expected_observable_change,burden_and_barriers,adverse_or_worsening_signals,
            review_window_and_criteria,stop_reassess_safety_referral_conditions,allowed_combinations,
            conflicting_interventions,professional_source_refs,created_by_person_id
-         ) VALUES ('DIGITAL_USE','S24_TECHNICAL',1,$1,'CURRENT','Synthetic reference',
+         ) VALUES ('DIGITAL_USE',$3,1,$1,'CURRENT','Synthetic reference',
            '[]','[]','[]','[]','{}','Technical fixture','[]','{}','{}','[]','[]','[]','{}',
            '[]','[]','[]','[]',$2) RETURNING id`,
-        [definitionContentHash, reviewer.personId],
+        [definitionContentHash, reviewer.personId, code],
       );
+        return definitionId;
+      }
+      const definitionId = await seedIntervention('S24_TECHNICAL');
       const first = await publishControl(reviewer, assignmentId, 'Synthetic control one',
         { definitionId, definitionVersion: 1, contentHash: definitionContentHash });
       const second = await publishControl(reviewer, assignmentId, 'Synthetic control two', undefined,
@@ -471,6 +477,8 @@ describe('Slice 24 current Case admission', () => {
       const concurrentPool = new Pool({ connectionString: appUrl, max: 1, connectionTimeoutMillis: 1_000 });
       let expiringStaff: { id: string; projectionReads: number } | undefined;
       let processingDeadline: { deadline: Date; stallOn: number; reads: number } | undefined;
+      let onProjectionRead: (() => Promise<void>) | undefined;
+      let afterDocumentCommit: (() => Promise<void>) | undefined;
       async function waitForDatabaseDeadline(deadline: Date, timeout = 6_000) {
         await vi.waitFor(async () => {
           const { rows: [clock] } = await admin!.query<{ reached: boolean }>(
@@ -482,6 +490,14 @@ describe('Slice 24 current Case admission', () => {
       generationPool.on('connect', client => {
         client.query = new Proxy(client.query, {
           apply(query, receiver, args) {
+            const afterCommit = afterDocumentCommit;
+            if (afterCommit && args[0] === 'COMMIT') {
+              afterDocumentCommit = undefined;
+              return Promise.resolve(Reflect.apply(query, receiver, args)).then(async result => {
+                await afterCommit();
+                return result;
+              });
+            }
             const processing = processingDeadline;
             if (processing && args[0] === 'SELECT clock_timestamp() AS now') {
               const read = ++processing.reads;
@@ -497,6 +513,14 @@ describe('Slice 24 current Case admission', () => {
               }
             }
             const result = Reflect.apply(query, receiver, args);
+            if (onProjectionRead && typeof args[0] === 'string' && args[0].includes('SELECT id,chunk_pointer,embedding_capability')) {
+              const read = onProjectionRead;
+              onProjectionRead = undefined;
+              return Promise.resolve(result).then(async rows => {
+                await read();
+                return rows;
+              });
+            }
             const expiry = expiringStaff;
             if (!expiry || typeof args[0] !== 'string' ||
                 !args[0].includes('SELECT id,chunk_pointer,embedding_capability') ||
@@ -630,6 +654,45 @@ describe('Slice 24 current Case admission', () => {
         expect(embed).not.toHaveBeenCalled();
 
         permission = 'ALLOWED';
+        const deadlineFromDatabase = async (tx: { query: typeof generationPool.query }, milliseconds: number) => {
+          const { rows: [clock] } = await tx.query<{ deadline: Date }>(
+            "SELECT clock_timestamp() + $1::int * interval '1 millisecond' AS deadline", [milliseconds],
+          );
+          return clock.deadline;
+        };
+        let shortDocumentDeadline: Date | undefined;
+        const windowDeps = generationDependencies(first);
+        let permissionReads = 0;
+        await expect.soft(generateDenseKnowledgeProjection({
+          ...scope,
+          dependencies: {
+            ...windowDeps,
+            async readProcessingPermission(tx, request) {
+              const result = await windowDeps.readProcessingPermission(tx, request);
+              if (result.status !== 'ALLOWED') return result;
+              shortDocumentDeadline ??= await deadlineFromDatabase(tx, request.totalBudgetMs + 500);
+              const deadline = shortDocumentDeadline;
+              if (++permissionReads === 2) afterDocumentCommit = () => waitForDatabaseDeadline(deadline);
+              return { ...result, expiresAt: deadline };
+            },
+          },
+        })).rejects.toMatchObject({ code: 'DENIED', message: 'DOCUMENT_PROCESSING_PERMISSION_EXPIRED' });
+        expect.soft(permissionReads).toBeGreaterThanOrEqual(2);
+        expect.soft(embed).not.toHaveBeenCalled();
+        expect.soft(await projectionRows(first.versionId)).toEqual([]);
+        embed.mockClear();
+
+        await expect.soft(generateDenseKnowledgeProjection({
+          ...scope,
+          dependencies: {
+            ...windowDeps,
+            async readProcessingPermission(tx) {
+              await tx.query('SELECT 1/0');
+              return { status: 'DENIED' };
+            },
+          },
+        })).rejects.toMatchObject({ code: 'FAILED', databaseFailure: { code: '22012' } });
+
         const wrongTransport = vi.fn(async () => ({ status: 400, body: {}, retryAfter: null }));
         const independentPort = createEmbeddingProvider({
           env: { ...transportEnv, EMBEDDING_TEXT_TYPE: 'query' },
@@ -673,6 +736,13 @@ describe('Slice 24 current Case admission', () => {
         });
         expect(await projectionRows(first.versionId)).toEqual([]);
         incompleteSecondBatch = false;
+        transportEnv['EMBEDDING_MAX_TOKENS_PER_PROCESS' as keyof typeof transportEnv] = '1';
+        await expect.soft(generate()).rejects.toMatchObject({
+          code: 'BLOCKED', providerFailure: { errorClass: 'BLOCKED', errorCode: 'COST_LIMIT_REACHED' },
+        });
+        delete transportEnv['EMBEDDING_MAX_TOKENS_PER_PROCESS' as keyof typeof transportEnv];
+        embed.mockClear();
+
         failedSecondBatch = true;
         await expect(generate()).rejects.toMatchObject({
           code: 'FAILED', providerFailure: { errorClass: 'TERMINAL', errorCode: 'REQUEST_REJECTED' },
@@ -714,12 +784,6 @@ describe('Slice 24 current Case admission', () => {
         const queryText = '合成技术查询：光谱校准';
         let queryAllowed = true;
         let shortQueryWindow = false;
-        const deadlineFromDatabase = async (tx: { query: typeof generationPool.query }, milliseconds: number) => {
-          const { rows: [clock] } = await tx.query<{ deadline: Date }>(
-            "SELECT clock_timestamp() + $1::int * interval '1 millisecond' AS deadline", [milliseconds],
-          );
-          return clock.deadline;
-        };
         let duringQuery: (() => void | Promise<void>) | undefined;
         const queryTransport = vi.fn<LocalTransport['request']>(async request => {
           await generationPool.query('SELECT 1');
@@ -1064,6 +1128,31 @@ describe('Slice 24 current Case admission', () => {
         expect.soft(expiringStaff.projectionReads).toBe(2);
         expect.soft(await projectionRows(reviewerControl.versionId)).toEqual([]);
         expiringStaff = undefined;
+
+        const concurrentDefinitionId = await seedIntervention('S24_CONCURRENT_RETIRE');
+        const interventionControl = await publishControl(reviewer, assignmentId, 'Synthetic concurrent retirement control', {
+          definitionId: concurrentDefinitionId, definitionVersion: 1, contentHash: definitionContentHash,
+        });
+        refs = [interventionControl.ref];
+        const retirementActor = await fixture.login('intervention-retirer');
+        await admin.query(
+          `INSERT INTO staff_assignments (account_id,person_id,capability,scope_type,granted_by_account_id)
+           VALUES ($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1)`,
+          [retirementActor.accountId, retirementActor.personId],
+        );
+        onProjectionRead = async () => {
+          const retired = await retireInterventionDefinition(concurrentPool, {
+            actor: { accountId: retirementActor.accountId, personId: retirementActor.personId },
+            definition: { id: concurrentDefinitionId, version: 1, contentHash: definitionContentHash, expectedRevision: 1 },
+            approvalScope: 'DIGITAL_USE', idempotencyKey: 's24-concurrent-retire',
+          }, TEST_ONLY_QUALIFICATION_PROVIDER);
+          expect(retired.state).toBe('RETIRED');
+        };
+        await expect.soft(generate(interventionControl)).rejects.toMatchObject({
+          code: 'STALE', message: 'DENSE_PROJECTION_INTERVENTION_CHANGED',
+        });
+        expect.soft(onProjectionRead).toBeUndefined();
+        expect.soft(await projectionRows(interventionControl.versionId)).toEqual([]);
         refs = [first.ref, second.ref];
       } finally {
         await Promise.all([generationPool.end(), concurrentPool.end()]);

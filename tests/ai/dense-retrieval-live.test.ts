@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { inspect, isDeepStrictEqual } from 'node:util';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { Client, Pool } from 'pg';
@@ -43,6 +44,54 @@ function verifyManifest() {
   expect(admitted.chunks).toHaveLength(corpus.expected.admittedChunkCount);
   expect(denied.chunks[0]!.chunkHash).toBe(admitted.chunks[0]!.chunkHash);
 }
+
+
+function stageAFailure(error: unknown) {
+  const code = error instanceof Error && error.message === 'STAGE_A_VECTOR_READBACK_MISMATCH'
+    ? 'STAGE_A_VECTOR_READBACK_MISMATCH' : 'STAGE_A_STEP_FAILED';
+  return { evidence: { code }, reportedError: new Error(code) };
+}
+
+function verifyVectorReadback(actual: readonly number[], expected: readonly number[] | undefined) {
+  if (!isDeepStrictEqual(actual, expected)) throw new Error('STAGE_A_VECTOR_READBACK_MISMATCH');
+}
+
+function verifyDeniedWouldEnterTopK(deniedDistance: number, oracle: readonly { distance: number }[], limit: number) {
+  // The Kth item is at zero-based index K - 1. Equality is insufficient for this control.
+  expect(deniedDistance).toBeLessThan(oracle[limit - 1]!.distance);
+}
+
+it('kills the Stage A adversarial control strictly at the Kth item', () => {
+  const ranked = Array.from({ length: 21 }, (_, index) => ({ distance: index + 1 }));
+  expect(() => verifyDeniedWouldEnterTopK(19.5, ranked, 20)).not.toThrow();
+  expect(() => verifyDeniedWouldEnterTopK(20, ranked, 20)).toThrow();
+  expect(() => verifyDeniedWouldEnterTopK(20.5, ranked, 20)).toThrow();
+});
+
+it('keeps deliberate mismatch logs and evidence free of vectors, credentials and payloads', () => {
+  const actual = [0.123456789, 2];
+  const provider = [0.987654321, 2];
+  let mismatch: unknown;
+  verifyVectorReadback(actual, [...actual]);
+  try {
+    verifyVectorReadback(actual, provider);
+  } catch (error) {
+    mismatch = error;
+  }
+  const rawCredential = 'SYNTHETIC_UNAUTHORIZED_CREDENTIAL';
+  const rawPayload = 'Synthetic unapproved payload sentinel';
+  const unsafeError = Object.assign(new Error(rawPayload), { name: rawCredential, code: rawCredential });
+  expect(mismatch).toBeInstanceOf(Error);
+  expect(inspect(mismatch).includes(String(actual[0])) || inspect(mismatch).includes(String(provider[0]))).toBe(false);
+  const protections = [mismatch, unsafeError].map(stageAFailure);
+  expect(protections.map(({ evidence }) => evidence.code)).toEqual([
+    'STAGE_A_VECTOR_READBACK_MISMATCH', 'STAGE_A_STEP_FAILED',
+  ]);
+  const output = inspect(protections) + JSON.stringify(protections.map(({ evidence }) => evidence));
+  for (const sentinel of [String(actual[0]), String(provider[0]), rawCredential, rawPayload]) {
+    expect(output.includes(sentinel)).toBe(false);
+  }
+});
 
 it('binds the fixed Stage A query, knowledge source sets and chunk identities', verifyManifest);
 
@@ -344,7 +393,7 @@ it.skipIf(process.env['DENSE_RETRIEVAL_LIVE_VERIFY'] !== '1')('verifies real Can
         content_hash: admitted.contentHash, source_set_hash: admitted.sourceSetHash, config_fingerprint: fingerprint });
       const vector = (JSON.parse(row.embedding) as number[]).map(Math.fround);
       expect(vector).toHaveLength(config.denseDimension);
-      expect(vector).toEqual(documentVectors.get(chunk.text));
+      verifyVectorReadback(vector, documentVectors.get(chunk.text));
       return { row, text: chunk.text, vector };
     });
     const seed = actual.find(item => item.row.chunk_pointer === '/passages/0')!;
@@ -382,7 +431,7 @@ it.skipIf(process.env['DENSE_RETRIEVAL_LIVE_VERIFY'] !== '1')('verifies real Can
           const oracle = actual.map(({ row, text, vector }) => ({ id: row.id, text, distance: l2(vector, query) }))
             .sort((a, b) => a.distance - b.distance || a.id.localeCompare(b.id));
           const deniedDistance = l2(seed.vector, query);
-          expect(deniedDistance).toBeLessThan(oracle[corpus.expected.denseLimit]!.distance);
+          verifyDeniedWouldEnterTopK(deniedDistance, oracle, corpus.expected.denseLimit);
           expectedDense = oracle.slice(0, corpus.expected.denseLimit);
           expect(request.candidates.map(({ id }) => id)).toEqual(expectedDense.map(({ id }) => id));
           expect(request.candidates.every(({ versionId }) => versionId === positive.versionId)).toBe(true);
@@ -426,13 +475,10 @@ it.skipIf(process.env['DENSE_RETRIEVAL_LIVE_VERIFY'] !== '1')('verifies real Can
     states.INTEGRATED_C = 'PASS';
   } catch (error) {
     evidence.failedPhase = phase;
-    evidence.failure = {
-      type: error instanceof Error ? error.name : 'UNKNOWN',
-      code: typeof error === 'object' && error && 'code' in error &&
-        typeof error.code === 'string' && /^[A-Z0-9_]{1,100}$/.test(error.code) ? error.code : 'UNKNOWN',
-    };
+    const failure = stageAFailure(error);
+    evidence.failure = failure.evidence;
     states.INTEGRATED_C = 'FAIL';
-    throw error;
+    throw failure.reportedError;
   } finally {
     vi.unstubAllGlobals();
     try {
