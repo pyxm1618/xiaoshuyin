@@ -18,3 +18,9 @@ Keep the existing 003 raw evidence and initial-statement flows. The explicit con
 4. Use PostgreSQL-backed public endpoint tests for transaction rollback, duplicate requests, stale or revoked access and legacy contract compatibility. Run generated contract validation and repository governance checks after final paths are registered.
 
 Production execution depends on approved D6 Safety input and a message-bound handoff into the existing Safety authority. The current provider defaults to unavailable and takes only a Case snapshot. Validated intent execution also depends on the admitted model route and context version sources. Release and Scene integration are outside this ingress increment.
+
+### Bounded execution and recovery
+
+Use Technical Design §37.2's AI ordinary-request status vocabulary (`PROCESSING`, `SUCCESS`, `FAILED`, `STALE`, `INTERRUPTED`). The ingress-only migration and transaction must persist completion time and the real unavailable reason; there is no scheduler or background timer in this slice. The 202 reports the real state at admission and is retained for idempotent replay. The current GET is authoritative after that point. Without a production runtime, the persisted run is terminal before the 202 is sent. Never infer production readiness from the presence of a provider interface, process flag, test double or configuration name.
+
+Actual execution requires a current D6-approved rule identity, an evaluator that consumes the exact persisted message as risk-bearing Evidence, and a bounded durable execution mechanism. Only after this boundary is in place may an implementation expose a pending GET state, with a durable lease/deadline and a verified terminal recovery path for worker loss and timeout. Only actual evaluated unavailability may emit the D6-specific failure reason. Neither failure path may classify intent, render a question, apply a Scene transition or consume approved-knowledge proof.
