@@ -16862,6 +16862,48 @@
                             ],
                             "additionalProperties": false
                           }
+                        },
+                        "disclosure": {
+                          "type": "object",
+                          "properties": {
+                            "reference": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "version": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "hash": {
+                              "type": "string",
+                              "pattern": "^[0-9a-f]{64}$"
+                            }
+                          },
+                          "required": [
+                            "reference",
+                            "version",
+                            "hash"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "navigation": {
+                          "type": "object",
+                          "properties": {
+                            "nodeCode": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 64
+                            },
+                            "label": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": [
+                            "nodeCode",
+                            "label"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [

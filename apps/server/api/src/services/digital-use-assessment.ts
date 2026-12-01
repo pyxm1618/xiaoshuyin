@@ -8,6 +8,7 @@
 import type pg from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import {
+  CURRENT_SUPPLEMENTAL_ASSESSMENT_DISCLOSURE,
   createServerFeatureDescriptor,
   getComplianceProfileForUpdate,
   loadComplianceEvaluationSnapshot,
@@ -32,6 +33,7 @@ import {
   hashPayload,
   isLegacyTextLookupSafe,
   listSceneArtifacts,
+  listCurrentSceneEvidenceStatements,
   listSceneNodeStates,
   resolveTraceableStatement,
   ensureSceneNodeAvailable,
@@ -42,11 +44,13 @@ import {
   type StoredSceneRef,
 } from '@xiaoshuyin/domain';
 import {
+  DIGITAL_USE_NODE_CONTENT_VERSION,
   DIGITAL_USE_PACKAGE_VERSION,
   DIGITAL_USE_PRODUCT_AUTHORITY,
   DIGITAL_USE_SCENE_CODE,
   DIGITAL_USE_TARGET_CATALOG_VERSION,
   DIGITAL_USE_TARGET_OPTIONS,
+  FAMILY_PREPARATION_GUIDANCE,
   authorizeRoutedReactivation,
   buildSolutionSummaryArtifactData,
   evaluateIntegratedTriage,
@@ -71,6 +75,7 @@ import { toHttpError } from '../plugins/error-handler.js';
 import { startAssessmentInTransaction, type CommandResult } from './problem-formulations.js';
 import {
   familyAllianceTargetIdentity,
+  legacyEr1ProgressAvailableSince,
   resolveMandatoryFamilyAllianceTargets,
 } from './family-alliance-semantics.js';
 import { loadIntegratedTriageEvidence } from './digital-use-triage-evidence.js';
@@ -256,7 +261,9 @@ export async function materializeRoutedSceneNode(
   return reactivated;
 }
 
-function nodeDto(row: SceneNodeStateRow) {
+type SceneNodeProjection = Omit<SceneNodeStateRow, 'id'>;
+
+function nodeDto(row: SceneNodeProjection) {
   return {
     nodeCode: row.node_code,
     sourceNodeCode: row.source_node_code,
@@ -330,13 +337,13 @@ function targetDto(row: DigitalUseTargetItemRow) {
 }
 
 function sceneNodeReachable(
-  row: SceneNodeStateRow,
+  row: SceneNodeProjection,
   selectedTargets: ReadonlySet<string>,
   solutionHeld: boolean
 ): boolean {
   const manifest = (digitalUseNodeManifest as readonly DigitalUseNodeManifestEntry[])
     .find((entry) => entry.nodeCode === row.node_code);
-  if (!manifest) return false;
+  if (!manifest || row.node_code === 'A3081') return false;
   if (solutionHeld && (manifest.stream === 'FAMILY_ALLIANCE' || manifest.stream === 'PHONE_USE_CONTRACT')) {
     return false;
   }
@@ -381,7 +388,6 @@ export function buildSceneEnvelope(input: {
 }): DigitalUseSceneResponseType {
   const targets = input.targets ?? [];
   const recovery = input.recovery ?? null;
-  const projected = input.nodes.map(nodeDto);
   const selectedTargets = new Set(
     targets.filter((target) => target.selected).map((target) => target.target_code)
   );
@@ -399,8 +405,38 @@ export function buildSceneEnvelope(input: {
   const correction = solutionHeld && input.caseRow.status === 'OPEN' && input.caseRow.is_primary
     ? historicalSolutionCorrectionNode(DIGITAL_USE_PACKAGE_VERSION, input.nodes, timeline, summary, input.actorPersonId)
     : null;
+  // Keep Scene reads side-effect free. The first successful A3082 response
+  // materializes this initial revision under the normal Family Alliance locks.
+  const nodes: SceneNodeProjection[] = [...input.nodes];
+  if (!solutionHeld && input.caseRow.status === 'OPEN' && input.caseRow.is_primary &&
+      !nodes.some((node) => node.node_code === 'A3082')) {
+    const legacyTarget = targets.find((target) => target.target_code === 'EMOTION_REGULATION_1');
+    const availableSince = legacyEr1ProgressAvailableSince(
+      input.nodes.find((node) => node.node_code === 'A3080'),
+      input.nodes.find((node) => node.node_code === 'A3081'),
+      legacyTarget
+    );
+    if (legacyTarget && availableSince) {
+      const progress = resolveDigitalUseRuntimeNode('A3082');
+      nodes.push({
+        family_id: legacyTarget.family_id,
+        case_id: legacyTarget.case_id,
+        scene_package_version: DIGITAL_USE_PACKAGE_VERSION,
+        node_code: progress.nodeCode,
+        source_node_code: progress.sourceNodeCode,
+        status: 'AVAILABLE',
+        branch_reason_codes: ['TARGET_SELECTED'],
+        input_refs: [{ type: 'TARGET_ITEM', id: legacyTarget.id }],
+        output_refs: [],
+        entered_at: availableSince,
+        completed_at: null,
+        revision: 1,
+      });
+    }
+  }
+  const projected = nodes.map(nodeDto);
   const correctionReason = 'SOLUTION_STAGE_CORRECTION_REQUIRED';
-  const reachableRows = input.nodes.filter((row) => {
+  const reachableRows = nodes.filter((row) => {
     if (solutionHeld && (row.node_code === 'A2010' || row.node_code === 'A2007')) {
       return row.node_code === correction;
     }
@@ -414,7 +450,7 @@ export function buildSceneEnvelope(input: {
   );
   // A previously completed summary remains historical while offering its owner a repair.
   const currentNode = projected.find((node) => node.nodeCode === correction) ??
-    active[0] ?? (solutionHeld ? null : projected.at(-1) ?? null);
+    active[0] ?? (solutionHeld ? null : projected.findLast((node) => node.nodeCode !== 'A3081') ?? null);
   const latestReason = correction ? correctionReason : currentNode?.branchReasonCodes.at(-1) ?? null;
   const targetSelectionRevision = coherentCurrentSelectionRevision(targets);
   const artifactsById = new Map(input.artifacts.map((artifact) => [artifact.id, artifact]));
@@ -827,7 +863,7 @@ export async function getDigitalUseScene(
 
 /**
  * Authorized read-only node view. Manifest identity is necessary but not
- * sufficient: a node without a current sparse projection is unreachable.
+ * sufficient: a node without a stored or eligible legacy projection is unreachable.
  * A200401 is rejected by the canonical runtime-node resolver.
  */
 export async function getDigitalUseNode(
@@ -846,29 +882,35 @@ export async function getDigitalUseNode(
       const caseRow = await authorizeSceneRead(tx, input);
       const manifestNode = resolveRequestedDigitalUseNode(input.nodeCode);
       const stored = await getSceneNodeState(tx, input.caseId, manifestNode.nodeCode);
-      if (!stored) throw sceneError('SCENE_NODE_UNREACHABLE');
-      if (stored.scene_package_version !== DIGITAL_USE_PACKAGE_VERSION) {
+      if (!stored && manifestNode.nodeCode !== 'A3082') {
+        throw sceneError('SCENE_NODE_UNREACHABLE');
+      }
+      if (stored && stored.scene_package_version !== DIGITAL_USE_PACKAGE_VERSION) {
         throw sceneError('STALE_SCENE_PACKAGE');
       }
       const envelope = await currentSceneEnvelope(tx, input.caseId);
+      const node = stored
+        ? nodeDto(stored)
+        : envelope.nodes.find((entry) => entry.nodeCode === manifestNode.nodeCode);
+      if (!node) throw sceneError('SCENE_NODE_UNREACHABLE');
       return {
         caseId: caseRow.id,
         targetPersonId: envelope.targetPersonId,
         caseVersion: caseRow.version,
         sceneCode: DIGITAL_USE_SCENE_CODE,
         scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
-        node: nodeDto(stored),
+        node,
         activeNodes: envelope.activeNodes,
         reachableNodes: envelope.reachableNodes,
         artifacts: envelope.artifacts.filter(
-          (artifact) => artifact.sourceNodeCode === stored.node_code
+          (artifact) => artifact.sourceNodeCode === node.nodeCode
         ),
         targetSelectionRevision: envelope.targetSelectionRevision,
         targets: envelope.targets,
-        routeReasonCode: stored.branch_reason_codes.at(-1) ?? null,
+        routeReasonCode: node.branchReasonCodes.at(-1) ?? null,
         recovery: envelope.recovery,
         downstream: envelope.downstream,
-        content: buildDigitalUseNodeContent(manifestNode.nodeCode),
+        content: await buildDigitalUseNodeContent(tx, node, stored, input.actor, envelope, caseRow),
         targetCatalog:
           manifestNode.nodeCode === 'A3002'
             ? await buildDigitalUseTargetCatalog(tx, envelope)
@@ -879,15 +921,135 @@ export async function getDigitalUseNode(
 }
 
 /**
- * Node content projection. Only content that already exists in the frozen
- * product Authority is served; professional questionnaire content without an
- * approved version fails closed with the exact missing list.
+ * Personalize only from the exact, current marker assertions the viewer
+ * reported about themselves. A stale marker or someone else's statement
+ * leaves the registered explanation in place.
  */
-function buildDigitalUseNodeContent(
-  nodeCode: string
-): DigitalUseNodeContentResponseType {
-  const definition = resolveDigitalUseNodeContent(nodeCode);
+async function readParentMotivationContext(
+  tx: pg.PoolClient,
+  node: SceneNodeStateRow,
+  actor: DigitalUseActor
+): Promise<string | null> {
+  const markers = node.input_refs.filter((ref) =>
+    ref.type === 'RECORD_MARKER' && ref.markerCode === 'A200401'
+  );
+  const marker = markers.length === 1 ? markers[0] : null;
+  if (marker?.type !== 'RECORD_MARKER') return null;
+  const ids = new Set(marker.evidenceRefs
+    .filter((ref) => ref.type === 'ASSERTION')
+    .map((ref) => ref.id));
+  const rows = await listCurrentSceneEvidenceStatements(tx, node.case_id, 'DUA:v1:a2003.');
+  const statements = rows.filter((row) =>
+    ids.has(row.id) &&
+    row.family_id === node.family_id &&
+    row.source_person_id === actor.personId &&
+    row.subject_person_id === actor.personId &&
+    row.conflict_group_id === null &&
+    row.confirmation_status !== 'DISPUTED'
+  );
+  for (const prefix of ['DUA:v1:a2003.difficulties:', 'DUA:v1:a2003.reason:']) {
+    const matches = statements.filter((row) => row.content.startsWith(prefix));
+    if (matches.length !== 1) continue;
+    let answer: unknown;
+    try {
+      answer = JSON.parse(matches[0]!.content.slice(prefix.length));
+    } catch (error) {
+      // Unparseable legacy data cannot support personal guidance.
+      if (!(error instanceof SyntaxError)) throw error;
+      continue;
+    }
+    if (
+      typeof answer === 'object' && answer !== null && 'state' in answer &&
+      answer.state === 'KNOWN' && 'text' in answer &&
+      typeof answer.text === 'string' && answer.text.trim().length > 0 &&
+      answer.text.length <= 2000
+    ) {
+      return answer.text;
+    }
+  }
+  return null;
+}
+
+function preparationGuidance(node: SceneNodeStateRow): string | null {
+  if (node.status !== 'IN_PROGRESS') return null;
+  const reason = node.branch_reason_codes.at(-1);
+  if (node.node_code === 'A2004') {
+    if (reason === 'A2004_DISCUSS_WITH_CHILD' || reason === 'ASSESSMENT_RESPONSE_DECLINED') {
+      return FAMILY_PREPARATION_GUIDANCE.A2004[reason];
+    }
+  }
+  if (node.node_code === 'A2005') {
+    if (reason === 'A2005_LEARN_DURING_PRACTICE' || reason === 'ASSESSMENT_RESPONSE_DECLINED') {
+      return FAMILY_PREPARATION_GUIDANCE.A2005[reason];
+    }
+  }
+  return null;
+}
+
+/**
+ * The Case-dependent parts use the same authorized read transaction as the
+ * node envelope. Navigation selects an already reachable node and never
+ * records a decision or changes either lane.
+ */
+async function buildDigitalUseNodeContent(
+  tx: pg.PoolClient,
+  node: DigitalUseNodeResponseType['node'],
+  stored: SceneNodeStateRow | null,
+  actor: DigitalUseActor,
+  envelope: DigitalUseSceneResponseType,
+  caseRow: SceneCaseRow
+): Promise<DigitalUseNodeContentResponseType> {
+  if (node.nodeCode === '01004') {
+    const { body, reference, version, hash } = CURRENT_SUPPLEMENTAL_ASSESSMENT_DISCLOSURE;
+    return {
+      nodeCode: node.nodeCode,
+      availability: 'AVAILABLE',
+      authorityKind: 'PRODUCT_FROZEN',
+      contentVersion: DIGITAL_USE_NODE_CONTENT_VERSION,
+      provenance: {
+        ...DIGITAL_USE_PRODUCT_AUTHORITY,
+        sectionHeading: '### 01004 Supplemental Assessment Disclosure V1（产品冻结 Authority）',
+        contentVersion: version,
+      },
+      body,
+      question: null,
+      missing: [],
+      disclosure: { reference, version, hash },
+    };
+  }
+  const definition = resolveDigitalUseNodeContent(node.nodeCode);
   if (definition === null) throw sceneError('SCENE_NODE_NOT_FOUND');
+  let body = definition.body;
+  let navigation: DigitalUseNodeContentResponseType['navigation'];
+  if (stored && definition.availability === 'AVAILABLE') {
+    if (node.nodeCode === 'A2006' || node.nodeCode === 'A2008') {
+      const context = await readParentMotivationContext(tx, stored, actor);
+      if (context !== null) {
+        const suggestion = node.nodeCode === 'A2006'
+          ? '可以从这件事开始，问问孩子希望怎样安排，并一起商量一个能试行的办法。'
+          : '可以从这件事开始，和家人商量谁能提供支持、遇到困难时怎么调整。';
+        body = `你之前提到：“${context}”。${suggestion}\n\n${body}`;
+      }
+    }
+    const guidance = preparationGuidance(stored);
+    if (guidance !== null) body = [body, guidance].filter(Boolean).join('\n\n');
+  }
+  const registryNode: DigitalUseNodeManifestEntry = resolveDigitalUseRuntimeNode(node.nodeCode);
+  const beforeSigning = registryNode.stream === 'PHONE_USE_CONTRACT' &&
+    node.nodeCode !== 'A4011' && node.nodeCode !== 'A4012';
+  if (beforeSigning && (node.status === 'AVAILABLE' || node.status === 'IN_PROGRESS') &&
+      caseRow.status === 'OPEN' && caseRow.is_primary) {
+    const destination = [...envelope.activeNodes, ...envelope.reachableNodes].find((entry) => {
+      const candidate: DigitalUseNodeManifestEntry = resolveDigitalUseRuntimeNode(entry.nodeCode);
+      return candidate.stream === 'FAMILY_ALLIANCE';
+    });
+    if (destination) {
+      navigation = {
+        nodeCode: destination.nodeCode,
+        label: node.nodeCode === 'A4010' ? '继续家庭使用手机联盟' : '暂不签约，继续家庭使用手机联盟',
+      };
+    }
+  }
   return {
     nodeCode: definition.nodeCode,
     contentVersion: definition.contentVersion,
@@ -895,7 +1057,7 @@ function buildDigitalUseNodeContent(
     authorityKind: definition.authorityKind,
     provenance:
       definition.provenance === null ? null : { ...definition.provenance },
-    body: definition.body,
+    body,
     question:
       definition.question === null
         ? null
@@ -909,6 +1071,7 @@ function buildDigitalUseNodeContent(
       definition.availability === 'AVAILABLE'
         ? []
         : definition.missing.map((item) => ({ ...item })),
+    ...(navigation === undefined ? {} : { navigation }),
   };
 }
 
