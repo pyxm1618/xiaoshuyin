@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 2,
+  "changeId": "024-dense-only-retrieval-readmitted",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "024-dense-only-retrieval-foundation",
+      "specPath": "specs/024-dense-only-retrieval-foundation",
+      "implementationPaths": [
+        "apps/server/api/src/ai/dense-retrieval/admission.ts",
+        "apps/server/api/src/ai/dense-retrieval/index.ts",
+        "apps/server/api/src/ai/dense-retrieval/projection.ts",
+        "apps/server/api/src/ai/dense-retrieval/repository.ts",
+        "db/migrations/042_knowledge_embeddings.sql",
+        "db/schema/index.ts",
+        "packages/domain/src/dense-retrieval-schema.ts"
+      ]
+    }
+  ]
+}
