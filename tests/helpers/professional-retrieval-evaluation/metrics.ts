@@ -5,7 +5,7 @@ type PositiveJudgment = Identity & Readonly<{ grade: 1 | 2 }>;
 
 export type CaseLabels = Readonly<{ caseId: string; dimensions: readonly string[] }> & (
   | Readonly<{ kind: 'POSITIVE'; judgedCorpus: readonly JudgedIdentity[]; positives: readonly PositiveJudgment[] }>
-  | Readonly<{ kind: 'EXPECTED_EMPTY'; judgedCorpus: readonly JudgedIdentity[] }>
+  | Readonly<{ kind: 'EXPECTED_EMPTY'; judgedCorpus: readonly JudgedIdentity[]; positives?: readonly [] }>
   | Readonly<{ kind: 'UNKNOWN' }>
 );
 
@@ -32,6 +32,8 @@ type InvalidRawReason = 'INVALID_CHUNK_ID' | 'DUPLICATE_CHUNK_ID' | 'INVALID_RAN
   | 'NON_FINITE_SCORE' | 'UNKNOWN_IDENTITY' | 'CONFLICTING_PROVENANCE';
 
 type ProjectedChunk = Readonly<{ raw: RawChunk; projectedRank: number }>;
+type RawChunkLineage = Pick<RawChunk, 'chunkId' | 'knowledgeId' | 'version' | 'rank'>
+  & Readonly<{ provenance: string | undefined }>;
 type Projection =
   | Readonly<{ status: 'VALID'; projected: readonly ProjectedChunk[] }>
   | Readonly<{ status: 'INVALID_RAW'; rank: number; reason: InvalidRawReason }>;
@@ -54,6 +56,7 @@ type StageScore = Readonly<{
       scope: 'COMMON' | 'STAGE_DIAGNOSTIC';
       quality: Quality;
       projectedCount: number;
+      rawLineage: readonly RawChunkLineage[];
       emptySource?: EmptySource;
       nativeWindow: Readonly<{ cap: number; rawCount: number; reciprocalRank: number }>;
     }>
@@ -68,7 +71,7 @@ type StageScore = Readonly<{
 );
 
 type DeltaFailure = 'STAGE_MISMATCH' | 'CASE_MISMATCH' | 'LABEL_BINDING_MISMATCH' | 'CUTOFF_MISMATCH'
-  | 'DIAGNOSTIC_CUTOFF' | 'UNMEASURED_STAGE' | 'ATTEMPT_MISMATCH' | 'RERANK_NOT_EXECUTED';
+  | 'DIAGNOSTIC_CUTOFF' | 'UNMEASURED_STAGE' | 'ATTEMPT_MISMATCH' | 'RERANK_NOT_EXECUTED' | 'FINAL_LINEAGE_MISMATCH';
 type StageDelta = Readonly<{ caseId: string; labelBinding: string; cutoff: MetricCutoff }> & (
   | Readonly<{ status: 'MEASURED'; attemptId: string; quality: Quality }>
   | Readonly<{ status: 'NOT_COMPARABLE'; reason: DeltaFailure }>
@@ -85,7 +88,12 @@ function bindCaseLabels(labels: CaseLabels): string {
   const corpus = labels.judgedCorpus
     .map(({ knowledgeId, version, provenance }) => JSON.stringify([knowledgeId, version, provenance]))
     .sort();
-  if (labels.kind === 'EXPECTED_EMPTY') return JSON.stringify([...fixedCase, corpus]);
+  if (labels.kind === 'EXPECTED_EMPTY') {
+    if (labels.positives !== undefined && (!Array.isArray(labels.positives) || labels.positives.length !== 0)) {
+      throw new Error(`Expected-empty case ${labels.caseId} cannot carry positive judgments`);
+    }
+    return JSON.stringify([...fixedCase, corpus]);
+  }
 
   const positives = labels.positives
     .map(({ knowledgeId, version, grade }) => JSON.stringify([knowledgeId, version, grade]))
@@ -158,13 +166,13 @@ function indexPositiveGrades(
 
 function validateWindow(window: StageWindow, cutoff: MetricCutoff): Exclude<WindowFailure, 'INVALID_RAW'> | undefined {
   if (window.status === 'UNAVAILABLE') return window.reason;
-  if (window.eligibleCoverage === 'VIOLATION') return 'GATE_VIOLATION';
-  if (window.eligibleCoverage !== 'VERIFIED') return 'UNRESOLVED_COVERAGE';
-  if (!window.complete) return 'INCOMPLETE_WINDOW';
   if (!window.attemptId.trim() || !Number.isSafeInteger(window.rawCap) || window.rawCap < 1
     || window.chunks.length > window.rawCap) return 'INVALID_WINDOW';
   const observedEmpty = window.emptySource === 'EMPTY_ADMITTED_SET' || window.emptySource === 'EMPTY_ROUTE_RESULT';
   if (window.chunks.length === 0 ? !observedEmpty : window.emptySource !== undefined) return 'INVALID_WINDOW';
+  if (window.eligibleCoverage === 'VIOLATION') return 'GATE_VIOLATION';
+  if (window.eligibleCoverage !== 'VERIFIED') return 'UNRESOLVED_COVERAGE';
+  if (!window.complete) return 'INCOMPLETE_WINDOW';
   if (window.rawCap < cutoff) return 'UNSUPPORTED_CAP';
   return undefined;
 }
@@ -174,12 +182,13 @@ function expectedEmptyOutcome(
   judgedCorpus: ReadonlyMap<string, JudgedIdentity>,
   failure: WindowFailure | undefined,
 ): EmptyOutcome {
-  if (failure === 'GATE_VIOLATION') return 'OBSERVED_INCORRECT';
-  if (failure && failure !== 'UNSUPPORTED_CAP') return 'UNRESOLVED';
-  if (window.status !== 'OBSERVED' || projectJudgedChunks(window.chunks, judgedCorpus).status !== 'VALID') {
+  if (window.status !== 'OBSERVED') return 'UNRESOLVED';
+  if (failure && failure !== 'UNSUPPORTED_CAP' && failure !== 'INCOMPLETE_WINDOW' && failure !== 'GATE_VIOLATION') {
     return 'UNRESOLVED';
   }
-  return window.chunks.length === 0 ? 'VERIFIED_CORRECT' : 'OBSERVED_INCORRECT';
+  if (projectJudgedChunks(window.chunks, judgedCorpus).status !== 'VALID') return 'UNRESOLVED';
+  if (failure === 'GATE_VIOLATION' || window.chunks.length > 0) return 'OBSERVED_INCORRECT';
+  return failure === 'INCOMPLETE_WINDOW' ? 'UNRESOLVED' : 'VERIFIED_CORRECT';
 }
 
 function discountedGain(grades: readonly number[]): number {
@@ -238,6 +247,9 @@ export function scoreStage(labels: CaseLabels, window: StageWindow, cutoff: Metr
       reciprocalRank: firstPositiveRank > 0 && firstPositiveRank <= cutoff ? 1 / firstPositiveRank : 0,
     },
     projectedCount: grades.length,
+    rawLineage: window.chunks.map(({ chunkId, knowledgeId, version, provenance, rank }) => ({
+      chunkId, knowledgeId, version, provenance, rank,
+    })),
     ...(window.emptySource ? { emptySource: window.emptySource } : {}),
     nativeWindow: {
       cap: window.rawCap,
@@ -258,6 +270,17 @@ export function compareStages(pre: StageScore, final: StageScore, rerankExecuted
   if (pre.status !== 'MEASURED' || final.status !== 'MEASURED') return unavailable('UNMEASURED_STAGE');
   if (pre.attemptId !== final.attemptId) return unavailable('ATTEMPT_MISMATCH');
   if (!rerankExecuted) return unavailable('RERANK_NOT_EXECUTED');
+  if (final.rawLineage.length === 0) {
+    return unavailable(pre.rawLineage.length === 0 ? 'RERANK_NOT_EXECUTED' : 'FINAL_LINEAGE_MISMATCH');
+  }
+
+  const preByChunkId = new Map(pre.rawLineage.map((chunk) => [chunk.chunkId, chunk]));
+  for (const finalChunk of final.rawLineage) {
+    const preChunk = preByChunkId.get(finalChunk.chunkId);
+    if (!preChunk || preChunk.knowledgeId !== finalChunk.knowledgeId || preChunk.version !== finalChunk.version
+      || preChunk.provenance !== finalChunk.provenance) return unavailable('FINAL_LINEAGE_MISMATCH');
+  }
+
   return {
     ...subject,
     status: 'MEASURED',
@@ -369,10 +392,10 @@ function summarizeInventory(
   assertMetricCutoff(cutoff);
   const dimensionCases = new Map(dimensions.map((dimension) => [dimension, [] as CaseLabels[]]));
   if (dimensionCases.size !== dimensions.length) throw new Error('Duplicate dimension in the fixed inventory');
-  const casesById = new Map<string, CaseLabels>();
+  const casesById = new Map<string, { labels: CaseLabels; labelBinding: string }>();
   for (const labels of cases) {
     if (casesById.has(labels.caseId)) throw new Error(`Duplicate fixed case ${labels.caseId}`);
-    casesById.set(labels.caseId, labels);
+    casesById.set(labels.caseId, { labels, labelBinding: bindCaseLabels(labels) });
     const memberships = new Set(labels.dimensions);
     if (memberships.size !== labels.dimensions.length) throw new Error(`Duplicate dimension for case ${labels.caseId}`);
     for (const dimension of memberships) {
@@ -384,13 +407,14 @@ function summarizeInventory(
 
   const indexed = new Map<string, StageScore | StageDelta>();
   for (const result of observations) {
-    const labels = casesById.get(result.caseId);
-    if (!labels) throw new Error(`Observation for ${result.caseId} lies outside the fixed inventory`);
+    const fixedCase = casesById.get(result.caseId);
+    if (!fixedCase) throw new Error(`Observation for ${result.caseId} lies outside the fixed inventory`);
+    const { labels, labelBinding } = fixedCase;
     if (indexed.has(result.caseId)) throw new Error(`Duplicate observation for ${result.caseId}`);
     if (result.cutoff !== cutoff || (stage !== undefined && (!('stage' in result) || result.stage !== stage))) {
       throw new Error(`Observation for ${result.caseId} has the wrong stage or cutoff`);
     }
-    if (result.labelBinding !== bindCaseLabels(labels)) {
+    if (result.labelBinding !== labelBinding) {
       throw new Error(`Observation for ${result.caseId} has the wrong label binding for the fixed case`);
     }
     if ((result.status === 'MEASURED' && labels.kind !== 'POSITIVE')

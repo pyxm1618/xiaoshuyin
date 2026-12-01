@@ -40,11 +40,14 @@ const unknown = {
   dimensions: ['terminology'],
   kind: 'UNKNOWN',
 } satisfies CaseLabels;
-const chunk = (identity: typeof primary, rank: number, chunkId = `chunk-${rank}`): RawChunk =>
+const chunk = (identity: Pick<RawChunk, 'knowledgeId' | 'version' | 'provenance'>, rank: number, chunkId = `chunk-${rank}`): RawChunk =>
   ({ ...identity, chunkId, rank, score: 0.5 });
 
 const preOrder = [chunk(irrelevant, 1), chunk(primary, 2), chunk(primary, 3), chunk(supporting, 4)];
-const finalOrder = [chunk(supporting, 1), chunk(primary, 2)];
+const finalOrder = [
+  { ...chunk(supporting, 1, 'chunk-4'), score: 0.9 },
+  { ...chunk(primary, 2), score: 0.7 },
+];
 const observed = (
   stage: StageWindow['stage'],
   chunks: readonly RawChunk[],
@@ -62,7 +65,7 @@ const zeroQuality = { recall: 0, ndcg: 0, reciprocalRank: 0 };
 const expectedNdcgPreAt2 = (3 / Math.log2(3)) / (3 + 1 / Math.log2(3));
 const expectedNdcgFinalAt2 = (1 + 3 / Math.log2(3)) / (3 + 1 / Math.log2(3));
 const changedPositiveLabels = { ...labels, positives: [{ ...oldPrimary, grade: 2 }] } satisfies CaseLabels;
-const oldVersionOrder = [chunk(oldPrimary, 1)];
+const oldVersionOrder = [chunk(oldPrimary, 1, 'p-v1')];
 
 describe('exact rank projection', () => {
   it('keeps authoritative tie order, first chunks and their original ranks', () => {
@@ -216,6 +219,47 @@ describe('stage relevance scores', () => {
     });
   });
 
+  it('rejects structurally supplied positive judgments on an expected-empty case', () => {
+    const contradictory = { ...expectedEmpty, positives };
+    // @ts-expect-error A normalized expected-empty case cannot carry positive judgments.
+    const invalid: CaseLabels = contradictory;
+    const completeEmpty = observed('FINAL', []);
+    expect(() => scoreStage(invalid, completeEmpty, 2)).toThrow(/expected-empty.*positive/i);
+    expect(() => summarizeStage([invalid], expectedEmpty.dimensions, [], 'FINAL', 2))
+      .toThrow(/expected-empty.*positive/i);
+  });
+
+  it.each([
+    ['an exact nonempty final', observed('FINAL', finalOrder, { complete: false }), 'OBSERVED_INCORRECT'],
+    ['an absent hit in a partial final', observed('FINAL', [], { complete: false }), 'UNRESOLVED'],
+    ['an unbound attempt', observed('FINAL', finalOrder, { complete: false, attemptId: '' }), 'UNRESOLVED'],
+    ['a missing eligible coverage check', observed('FINAL', finalOrder, {
+      complete: false, eligibleCoverage: 'UNRESOLVED',
+    }), 'UNRESOLVED'],
+    ['an unknown raw identity', observed('FINAL', [chunk({ ...primary, version: 'unmapped' }, 1)], {
+      complete: false,
+    }), 'UNRESOLVED'],
+    ['a conflicting raw source', observed('FINAL', [chunk({ ...primary, provenance: 'foreign' }, 1)], {
+      complete: false,
+    }), 'UNRESOLVED'],
+    ['a raw rank gap', observed('FINAL', [chunk(primary, 2)], { complete: false }), 'UNRESOLVED'],
+  ] as const)('classifies %s in an incomplete expected-empty window', (_name, window, emptyOutcome) => {
+    const result = scoreStage(expectedEmpty, window, 2);
+    expect(result).toMatchObject({ status: 'NOT_APPLICABLE', reason: 'EXPECTED_EMPTY', emptyOutcome });
+    expect(result).not.toHaveProperty('quality');
+    expect(summarizeStage([expectedEmpty], expectedEmpty.dimensions, [result], 'FINAL', 2)).toMatchObject({
+      overall: {
+        state: 'NOT_APPLICABLE',
+        measuredCount: 0,
+        expectedEmpty: {
+          plannedCount: 1, verifiedCorrect: 0,
+          observedIncorrect: emptyOutcome === 'OBSERVED_INCORRECT' ? 1 : 0,
+          unresolved: emptyOutcome === 'UNRESOLVED' ? 1 : 0,
+        },
+      },
+    });
+  });
+
   it('does not infer irrelevance when the case judgment is unknown', () => {
     expect(scoreStage(unknown, observed('FINAL', []), 2)).toMatchObject({
       status: 'UNKNOWN', reason: 'UNKNOWN_JUDGMENTS',
@@ -263,7 +307,7 @@ describe('same-attempt rerank delta', () => {
     scoreStage(labels, observed('FINAL', finalOrder), cutoff),
   ] as const);
 
-  it('uses final minus pre at equal common K', () => {
+  it('uses final minus pre at equal common K after reordering an exact raw subset', () => {
     const result = compareStages(...scores(), true);
     expect(result).toMatchObject({
       status: 'MEASURED', cutoff: 2, quality: { recall: 0.5, reciprocalRank: 0.5 },
@@ -317,6 +361,74 @@ describe('same-attempt rerank delta', () => {
     expect(compareStages(...scores(5), true)).toMatchObject({
       status: 'NOT_COMPARABLE', reason: 'DIAGNOSTIC_CUTOFF',
     });
+  });
+
+  it.each([
+    ['raw chunk ID remapped to another version', [chunk(oldPrimary, 1, 'same')], [chunk(primary, 1, 'same')]],
+    ['raw chunk ID remapped to another Knowledge identity', [chunk(irrelevant, 1, 'same')], [chunk(primary, 1, 'same')]],
+    ['new chunk ID for the same Knowledge version', [chunk(primary, 1, 'original')], [chunk(primary, 1, 'alias')]],
+    ['any final chunk after an empty pre window', [], [chunk(primary, 1)]],
+  ] as const)('rejects %s at the same case, attempt and cutoff', (_name, preChunks, finalChunks) => {
+    const pre = scoreStage(labels, observed('PRE', preChunks), 2);
+    const final = scoreStage(labels, observed('FINAL', finalChunks), 2);
+    expect(pre.status).toBe('MEASURED');
+    expect(final.status).toBe('MEASURED');
+    const delta = compareStages(pre, final, true);
+    expect(delta).toMatchObject({ status: 'NOT_COMPARABLE', reason: 'FINAL_LINEAGE_MISMATCH' });
+    expect(delta).not.toHaveProperty('quality');
+    expect(summarizeDeltas([labels], labels.dimensions, [delta], 2)).toMatchObject({
+      overall: { state: 'NOT_COMPARABLE', measuredCount: 0, noScoreByReason: { FINAL_LINEAGE_MISMATCH: 1 } },
+    });
+  });
+
+  it('rejects the same raw chunk ID remapped to a different judged version and source', () => {
+    const old = { ...oldPrimary, provenance: 'source-v1' };
+    const current = { ...primary, provenance: 'source-v2' };
+    const sourcedLabels = { ...labels, judgedCorpus: [old, current, supporting] };
+    const pre = scoreStage(sourcedLabels, observed('PRE', [chunk(old, 1, 'same')]), 2);
+    const final = scoreStage(sourcedLabels, observed('FINAL', [chunk(current, 1, 'same')]), 2);
+    expect(pre.status).toBe('MEASURED');
+    expect(final.status).toBe('MEASURED');
+    expect(compareStages(pre, final, true)).toMatchObject({
+      status: 'NOT_COMPARABLE', reason: 'FINAL_LINEAGE_MISMATCH',
+    });
+  });
+
+  it('rejects changed, missing or null raw provenance for an exact judged version before pairing', () => {
+    const current = { ...primary, provenance: 'source-v2' };
+    const sourcedLabels = { ...labels, judgedCorpus: [current, supporting] };
+    const pre = scoreStage(sourcedLabels, observed('PRE', [chunk(current, 1)]), 2);
+    for (const finalChunk of [
+      chunk({ ...current, provenance: 'unbound-source' }, 1),
+      chunk(primary, 1),
+      { ...chunk(primary, 1), provenance: null } as unknown as RawChunk,
+    ]) {
+      const final = scoreStage(sourcedLabels, observed('FINAL', [finalChunk]), 2);
+      expect(final).toMatchObject({
+        status: 'NOT_COMPARABLE', reason: 'INVALID_RAW', rawFailure: { reason: 'CONFLICTING_PROVENANCE' },
+      });
+      expect(compareStages(pre, final, true)).toMatchObject({ status: 'NOT_COMPARABLE', reason: 'UNMEASURED_STAGE' });
+    }
+  });
+
+  it('accepts a reranker choosing a raw chunk hidden by the pre-stage version projection', () => {
+    const pre = scoreStage(labels, observed('PRE', preOrder), 2);
+    const final = scoreStage(labels, observed('FINAL', [chunk(primary, 1, 'chunk-3')]), 2);
+    expect(compareStages(pre, final, true)).toMatchObject({
+      status: 'MEASURED', quality: { recall: 0, reciprocalRank: 0.5 },
+    });
+  });
+
+  it.each([
+    ['there were no inputs to rerank', [], 'RERANK_NOT_EXECUTED'],
+    ['the final window lost every rerank input', [chunk(primary, 1)], 'FINAL_LINEAGE_MISMATCH'],
+  ] as const)('does not report a rerank delta when %s', (_scenario, preChunks, reason) => {
+    const pre = scoreStage(labels, observed('PRE', preChunks), 2);
+    const final = scoreStage(labels, observed('FINAL', []), 2);
+    expect(final).toMatchObject({ status: 'MEASURED', quality: zeroQuality });
+    const delta = compareStages(pre, final, true);
+    expect(delta).toMatchObject({ status: 'NOT_COMPARABLE', reason });
+    expect(delta).not.toHaveProperty('quality');
   });
 });
 
@@ -386,8 +498,11 @@ describe('fixed-case relevance inventory', () => {
     });
     expect(incomplete?.overall).not.toHaveProperty('mean');
 
+    const nonHit = chunk(irrelevant, 3, 'chunk-1');
     const otherPair = compareStages(
-      scoreStage(second, observed('PRE', finalOrder), 2), secondFinal(), true,
+      scoreStage(second, observed('PRE', [...finalOrder, nonHit]), 2),
+      scoreStage(second, observed('FINAL', [{ ...nonHit, rank: 1 }]), 2),
+      true,
     );
     expect(summarizeDeltas([labels, second], dimensions, [onlyPair, otherPair], 2)).toMatchObject({
       overall: { state: 'COMPLETE', measuredCount: 2, mean: { recall: -0.25, reciprocalRank: -0.25 } },
@@ -406,7 +521,9 @@ describe('fixed-case relevance inventory', () => {
 
   it('rejects measured stages and deltas with a stale label binding for the same case ID', () => {
     const fixed = scoreStage(labels, observed('FINAL', oldVersionOrder), 2);
-    const stalePre = scoreStage(changedPositiveLabels, observed('PRE', []), 2);
+    const stalePre = scoreStage(changedPositiveLabels, observed('PRE', [
+      chunk(irrelevant, 1), chunk(supporting, 2), chunk(oldPrimary, 3, 'p-v1'),
+    ]), 2);
     const staleFinal = scoreStage(changedPositiveLabels, observed('FINAL', oldVersionOrder), 2);
     const staleDelta = compareStages(stalePre, staleFinal, true);
 

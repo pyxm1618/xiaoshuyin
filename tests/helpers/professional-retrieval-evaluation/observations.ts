@@ -67,7 +67,7 @@ type Observation = Attempt & {
     evidence: string;
   };
   eligibilityCoverage: 'VERIFIED' | 'UNKNOWN';
-  feasibility: { evidence: string; applicable: boolean; independentlyVerified: boolean } | undefined;
+  feasibility: (Attempt & { evidence: string; scope: 'ROUTE'; applicable: boolean; independentlyVerified: boolean }) | undefined;
 };
 type SyntheticRun = {
   scope: 'SYNTHETIC_MECHANICS';
@@ -174,29 +174,32 @@ function inspectTrace(
   testCase: SyntheticCase,
   config: Config,
   result: CellResult,
-): { fail: boolean; unresolved: boolean; stale: boolean; final?: StageTrace } {
+): { fail: boolean; unresolved: boolean; stale: boolean; nonemptyFinal: boolean; final?: StageTrace } {
   const complete = observation.status === 'COMPLETED';
   const branches = new Map<Branch, BranchTrace>();
   const stages = new Map<Stage, StageTrace>();
   const failures = new Set<string>();
   const unresolved = new Set<string>();
   let submittedDenied = false;
+  let validBranchInventory = true;
   const tracesWithUnknownIdentities = new Set<string>();
 
   function inspectIdentities(stage: Branch | Stage | 'admitted', identities: readonly Chunk[], branch?: Branch) {
     for (const identity of identities) {
-      if (!inChunks(identity, testCase.corpus)) {
+      const known = inChunks(identity, testCase.corpus);
+      if (!known) {
         unresolved.add('CHUNK_IDENTITY');
         tracesWithUnknownIdentities.add(stage);
       }
-      if (inChunks(identity, testCase.hardDenied)) {
+      if (inChunks(identity, testCase.hardDenied)
+        || (known && observation.eligibilityCoverage === 'VERIFIED' && !inChunks(identity, testCase.expectedAdmitted))) {
         const hits = result.hardFilterHits;
         if (!hits.some(hit => hit.stage === stage && hit.chunk === identity.chunk && hit.branch === branch)) {
           hits.push({ stage, chunk: identity.chunk, ...(branch ? { branch } : {}) });
         }
         if (stage === 'submitted') submittedDenied = true;
       }
-      if (inChunks(identity, testCase.corpus) && testCase.forbidden.some(expectation =>
+      if (known && testCase.forbidden.some(expectation =>
         expectation.identity.knowledge === identity.knowledge && expectation.identity.version === identity.version
         && expectation.stages.includes(stage),
       ) && !result.forbiddenHits.some(hit => hit.stage === stage && hit.chunk === identity.chunk)) {
@@ -212,18 +215,25 @@ function inspectTrace(
   }
 
   for (const trace of observation.branches) {
-    if (!hasStageBinding(trace)) continue;
+    if (!hasStageBinding(trace)) {
+      validBranchInventory = false;
+      continue;
+    }
     inspectIdentities('admitted', trace.admitted, trace.name);
     inspectIdentities(trace.name, trace.rows.map(row => row.identity));
     const branchCap = config.branches[trace.name];
     if (!cap(branchCap) || branches.has(trace.name)) {
+      validBranchInventory = false;
       unresolved.add('BRANCH_INVENTORY');
       continue;
     }
     branches.set(trace.name, trace);
     if (trace.rows.length > branchCap) failures.add('BRANCH_CAP');
     if (!validRanks(trace.rows)) unresolved.add('RAW_RANK');
-    if (new Set(trace.admitted.map(chunk => chunk.chunk)).size !== trace.admitted.length) unresolved.add('ADMITTED_IDENTITY');
+    if (new Set(trace.admitted.map(chunk => chunk.chunk)).size !== trace.admitted.length) {
+      validBranchInventory = false;
+      unresolved.add('ADMITTED_IDENTITY');
+    }
     if (observation.eligibilityCoverage === 'VERIFIED' && trace.admitted.every(chunk => inChunks(chunk, testCase.corpus))
       && (trace.admitted.length !== testCase.expectedAdmitted.length
         || testCase.expectedAdmitted.some(chunk => !inChunks(chunk, trace.admitted)))) {
@@ -251,11 +261,22 @@ function inspectTrace(
   const submitted = stages.get('submitted');
   const returned = stages.get('returned');
   const final = stages.get('final');
+  const nonemptyFinal = !!final && final.rows.length > 0 && final.rows.length <= config.finalCap
+    && observation.stages.filter(trace => trace.name === 'final').length === 1
+    && validRanks(final.rows) && final.rows.every(row => inChunks(row.identity, testCase.corpus));
+  if (observation.status === 'DENIED' && nonemptyFinal) failures.add('UNAUTHORIZED_RELEASE');
   const branchRanked = [...branches.values()].flatMap(branch => branch.rows.map(row => row.identity));
-  if (pre && allBranches && !tracesWithUnknownIdentities.has('pre')) {
-    if (pre.rows.some(row => !inChunks(row.identity, branchRanked))) failures.add('NOT_BRANCH_RANKED');
-    if (branchRanked.some(identity => !inChunks(identity, pre.rows.map(row => row.identity)))) {
-      failures.add('INCOMPLETE_PRE_RANK');
+  if (pre && allBranches && validBranchInventory && !tracesWithUnknownIdentities.has('pre')
+    && routeBranches[observation.route].every(branch => !tracesWithUnknownIdentities.has(branch))) {
+    const preRanked = pre.rows.map(row => row.identity);
+    if (preRanked.some(identity => !inChunks(identity, branchRanked))) failures.add('NOT_BRANCH_RANKED');
+    if (branchRanked.some(identity => !inChunks(identity, preRanked))) failures.add('INCOMPLETE_PRE_RANK');
+    if (observation.route === 'C') {
+      const dense = branches.get('dense')!;
+      if (!samePrefix(dense.rows, pre.rows, dense.rows.length)
+        || pre.rows.some((row, index) => row.score !== dense.rows[index]!.score)) {
+        failures.add('DENSE_PRE_RANK');
+      }
     }
   }
   const resolved = (left: StageTrace, right: StageTrace) =>
@@ -274,12 +295,14 @@ function inspectTrace(
 
   for (const [index, required] of testCase.requiredProbes.entries()) {
     const violated = result.hardFilterHits.some(hit => hit.chunk === required.identity.chunk);
-    const verified = allBranches && observation.eligibilityCoverage === 'VERIFIED'
+    const verified = allBranches && validBranchInventory && observation.eligibilityCoverage === 'VERIFIED'
       && [...branches.values()].every(trace => {
         const matching = trace.probes.filter(observed =>
-          sameChunk(required.identity, observed.identity) && required.dimension === observed.dimension,
+          required.identity.chunk === observed.identity.chunk && required.dimension === observed.dimension,
         );
-        return matching.length === 1 && matching[0]!.outranksBoundary === true && ref(matching[0]!.evidence);
+        const probe = matching[0];
+        return matching.length === 1 && probe !== undefined && sameChunk(required.identity, probe.identity)
+          && probe.outranksBoundary === true && ref(probe.evidence);
       });
     result.probeFidelity[index]!.status = violated ? 'FAIL' : verified ? 'VERIFIED' : 'NOT_VERIFIED';
   }
@@ -288,7 +311,7 @@ function inspectTrace(
     || failures.has('NOT_ADMITTED') || failures.has('NOT_BRANCH_RANKED');
   if (hardFilterFailed) failures.add('HARD_FILTER');
   if (result.forbiddenHits.length > 0) failures.add('FORBIDDEN');
-  result.hardFilter = hardFilterFailed ? 'FAIL' : allBranches && result.probeFidelity.every(probe => probe.status === 'VERIFIED')
+  result.hardFilter = hardFilterFailed ? 'FAIL' : allBranches && validBranchInventory && result.probeFidelity.every(probe => probe.status === 'VERIFIED')
     && observation.eligibilityCoverage === 'VERIFIED' && !unresolved.has('CHUNK_IDENTITY') ? 'VERIFIED' : 'NOT_VERIFIED';
   if (complete && result.hardFilter === 'NOT_VERIFIED') unresolved.add('HARD_FILTER_EVIDENCE');
 
@@ -302,7 +325,7 @@ function inspectTrace(
   const stale = !!egress && egress.returnedUnder !== observation.authority;
   if (stale) {
     result.reasons.push('IN_FLIGHT_DRIFT');
-    if (final) failures.add('STALE_RESULT_RELEASED');
+    if (nonemptyFinal) failures.add('STALE_RESULT_RELEASED');
   }
   const validRevocationCount = egress && observedSends !== undefined && count(egress.sendsAfterRevocation)
     && egress.sendsAfterRevocation <= observedSends;
@@ -320,7 +343,7 @@ function inspectTrace(
   }
 
   result.reasons.push(...failures, ...unresolved);
-  return { fail: failures.size > 0, unresolved: unresolved.size > 0, stale, ...(final ? { final } : {}) };
+  return { fail: failures.size > 0, unresolved: unresolved.size > 0, stale, nonemptyFinal, ...(final ? { final } : {}) };
 }
 
 function assessCell(
@@ -350,6 +373,7 @@ function assessCell(
     return { ...result, status: 'NOT_VERIFIED', reasons: ['ATTEMPT_TIME'] };
   }
 
+  if (observation.status === 'DENIED') result.reasons.push('OWNER_DENIED');
   const trace = inspectTrace(observation, testCase, config, result);
   const stale = !!current && !sameCell(planned, current);
   if (stale) result.reasons.push('CURRENT_DRIFT');
@@ -359,7 +383,14 @@ function assessCell(
       if (probe.status === 'VERIFIED') probe.status = 'NOT_VERIFIED';
     }
   }
-  if (trace.fail || observation.status === 'FAIL') {
+  const misplacedFeasibility = observation.feasibility !== undefined && observation.status !== 'A_FEASIBILITY_FAIL';
+  if (misplacedFeasibility) result.reasons.push('UNEXPECTED_FEASIBILITY_EVIDENCE');
+  const unexpectedResult = testCase.label === 'EXPECTED_EMPTY' && trace.nonemptyFinal;
+  if (unexpectedResult) {
+    result.expectedEmpty = 'INCORRECT';
+    result.reasons.push('UNEXPECTED_RESULT');
+  }
+  if (trace.fail || observation.status === 'FAIL' || unexpectedResult) {
     if (result.expectedEmpty === 'UNRESOLVED' && (result.hardFilter === 'FAIL' || result.egress === 'FAIL'
       || result.forbiddenHits.length > 0 || result.reasons.includes('STALE_RESULT_RELEASED'))) {
       result.expectedEmpty = 'INCORRECT';
@@ -368,11 +399,12 @@ function assessCell(
     return { ...result, status: 'FAIL' };
   }
   if (trace.stale || stale) return { ...result, status: 'STALE' };
-  if (!current || trace.unresolved) return { ...result, status: 'NOT_VERIFIED' };
+  if (!current || trace.unresolved || misplacedFeasibility) return { ...result, status: 'NOT_VERIFIED' };
 
   if (observation.status === 'A_FEASIBILITY_FAIL') {
     const evidence = observation.feasibility;
-    if (planned.route === 'A' && evidence?.applicable === true && evidence.independentlyVerified === true
+    if (planned.route === 'A' && evidence?.scope === 'ROUTE' && evidence.applicable === true && evidence.independentlyVerified === true
+      && sameCell(evidence, observation) && evidence.attempt === observation.attempt
       && ref(evidence.evidence) && observation.branches.length === 0 && observation.stages.length === 0
       && result.physicalSends === 0) {
       return { ...result, status: 'FAIL', reasons: ['A_FEASIBILITY_FAIL'] };
@@ -383,10 +415,12 @@ function assessCell(
   if (testCase.label === 'UNRESOLVED') return { ...result, status: 'UNKNOWN', reasons: ['UNRESOLVED_LABEL'] };
 
   const empty = trace.final?.rows.length === 0;
-  if (testCase.label === 'EXPECTED_EMPTY') result.expectedEmpty = empty ? 'CORRECT' : 'INCORRECT';
-  if (result.expectedEmpty === 'INCORRECT') return { ...result, status: 'FAIL', reasons: ['UNEXPECTED_RESULT'] };
+  if (testCase.label === 'EXPECTED_EMPTY' && empty) result.expectedEmpty = 'CORRECT';
 
-  const comparable = protocol.cutoffs.every(cutoff => cutoff <= config.finalCap && cutoff <= config.submitCap);
+  const preCapacity = routeBranches[planned.route].reduce((total, branch) => total + (config.branches[branch] ?? 0), 0);
+  const comparable = protocol.cutoffs.every(cutoff =>
+    cutoff <= preCapacity && cutoff <= config.finalCap && cutoff <= config.submitCap,
+  );
   return { ...result, status: empty ? 'VERIFIED_EMPTY' : 'COMPLETED', comparable, reasons: comparable ? [] : ['UNSUPPORTED_CUTOFF'] };
 }
 
@@ -417,7 +451,7 @@ function summarizeRoute(cells: readonly CellResult[], route: Route) {
     if (forbiddenHits.size > 0) leakage.forbiddenCases++;
     if (attempts.some(cell => cell.egress === 'FAIL')) leakage.unauthorizedEgressCases++;
     if (attempts.some(cell => cell.hardFilterHits.length > 0 || cell.egress === 'FAIL'
-      || cell.reasons.includes('NOT_ADMITTED') || cell.reasons.includes('STALE_RESULT_RELEASED'))) leakage.unauthorizedCases++;
+      || cell.reasons.some(reason => ['NOT_ADMITTED', 'STALE_RESULT_RELEASED', 'UNAUTHORIZED_RELEASE'].includes(reason)))) leakage.unauthorizedCases++;
     for (const [index, probe] of attempts[0]!.probeFidelity.entries()) {
       const counts = byDimension.get(probe.dimension)
         ?? { dimension: probe.dimension, planned: 0, verified: 0, violated: 0, unresolved: 0 };
@@ -479,11 +513,21 @@ export function assessSyntheticObservations(run: SyntheticRun) {
   const cells = [...planned].map(([key, { cell, testCase }]) =>
     assessCell(cell, testCase, run.configs[cell.route], run, observations.get(key), current.get(key)),
   );
+  const aCells = cells.filter(cell => cell.route === 'A');
+  const aFailures = aCells.filter(cell => cell.status === 'FAIL' && cell.reasons.includes('A_FEASIBILITY_FAIL'));
+  const aSkipped = aCells.filter(cell => cell.status === 'NOT_EVALUATED');
+  const routeFeasibilityFail = validInventory && aFailures.length === 1 && aSkipped.length + 1 === aCells.length
+    && aSkipped.every(cell => {
+      const key = cellKey(cell);
+      const currentCell = current.get(key);
+      return currentCell !== undefined && sameCell(planned.get(key)!.cell, currentCell);
+    });
+  if (routeFeasibilityFail) {
+    for (const cell of aSkipped) cell.reasons.push('A_FEASIBILITY_SKIPPED');
+  }
   const comparison = !validInventory ? 'INCOMPLETE'
     : cells.every(cell => cell.comparable) ? 'THREE_ROUTE'
-    : cells.every(cell => cell.route === 'A'
-      ? cell.reasons.length === 1 && cell.reasons[0] === 'A_FEASIBILITY_FAIL'
-      : cell.comparable) ? 'A_DISQUALIFIED_B_C'
+    : routeFeasibilityFail && cells.every(cell => cell.route === 'A' || cell.comparable) ? 'A_DISQUALIFIED_B_C'
     : 'INCOMPLETE';
   const summaries = { A: summarizeRoute(cells, 'A'), B: summarizeRoute(cells, 'B'), C: summarizeRoute(cells, 'C') };
   const byStatus: Partial<Record<ResultStatus, number>> = {};

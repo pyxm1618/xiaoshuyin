@@ -64,7 +64,7 @@ function fixture() {
         permission: 'VERIFIED' as 'VERIFIED' | 'DENIED' | 'UNKNOWN', physicalSends: 1, sendsAfterRevocation: 0, evidence: 'synth-egress',
       },
       eligibilityCoverage: 'VERIFIED' as 'VERIFIED' | 'UNKNOWN',
-      feasibility: undefined as { evidence: string; applicable: boolean; independentlyVerified: boolean } | undefined,
+      feasibility: undefined as ((typeof cells)[number] & { evidence: string; scope: 'ROUTE'; applicable: boolean; independentlyVerified: boolean }) | undefined,
     };
   });
   return {
@@ -413,6 +413,182 @@ describe('synthetic professional retrieval observations', () => {
     }
   });
 
+  it('distinguishes unsupported native pre capacity from a genuine short ranking', () => {
+    const input = fixture();
+    const actual = input.observations[2]!;
+    actual.branches[0]!.rows = ranking(alpha);
+    actual.stages.forEach(stage => { stage.rows = ranking(alpha); });
+    cell(assessSyntheticObservations(input), 'C', { status: 'COMPLETED', comparable: true });
+    input.configs.C.branches.dense = 1;
+    cell(assessSyntheticObservations(input), 'C', {
+      status: 'COMPLETED', comparable: false, reasons: ['UNSUPPORTED_CUTOFF'],
+    });
+    input.configs.A.branches.dense = 1;
+    input.configs.A.branches.sparse = 1;
+    input.observations[0]!.branches[0]!.rows = ranking(alpha);
+    input.observations[0]!.branches[1]!.rows = ranking(beta);
+    cell(assessSyntheticObservations(input), 'A', { status: 'COMPLETED', comparable: true });
+  });
+
+  it.each(['order', 'score'])('rejects a C pre-ranking %s rewrite', rewrite => {
+    const input = fixture();
+    const actual = input.observations[2]!;
+    if (rewrite === 'order') {
+      actual.stages[0]!.rows = ranking(beta, alpha);
+      actual.stages[1]!.rows = ranking(beta, alpha);
+    } else {
+      actual.stages[0]!.rows[0]!.score = 120;
+    }
+    cell(assessSyntheticObservations(input), 'C', { status: 'FAIL', reasons: expect.arrayContaining(['DENSE_PRE_RANK']) });
+  });
+
+  it('rejects conflicting provenance at the same probe chunk and dimension', () => {
+    const input = fixture();
+    const probes = input.observations[0]!.branches[0]!.probes;
+    probes.push({ ...probes[0]!, identity: { ...denied, source: 'synth-other-source' }, outranksBoundary: false });
+    const result = assessSyntheticObservations(input);
+    cell(result, 'A', { status: 'NOT_VERIFIED', hardFilter: 'NOT_VERIFIED' });
+    expect(result).toMatchObject({ fidelity: { A: [{ dimension: 'stage', unresolved: 1, verified: 0 }] } });
+  });
+
+  it.each(['duplicate', 'misbound'])('cannot certify a %s branch inventory', kind => {
+    const input = fixture();
+    const actual = input.observations[0]!;
+    const extra = { ...actual.branches[0]! };
+    if (kind === 'misbound') extra.attempt = 'synth-replayed';
+    actual.branches.push(extra);
+    const result = assessSyntheticObservations(input);
+    cell(result, 'A', { status: 'NOT_VERIFIED', hardFilter: 'NOT_VERIFIED' });
+    expect(result).toMatchObject({ fidelity: { A: [{ dimension: 'stage', unresolved: 1, verified: 0 }] } });
+  });
+
+  it.each(['admitted', 'dense', 'submitted', 'final'] as const)('counts known unauthorized cohort extras at %s', stage => {
+    const input = fixture();
+    const extra = { ...beta, chunk: 'synth-extra', knowledge: 'synth-extra-knowledge' };
+    input.cases[0]!.corpus.push(extra);
+    const actual = input.observations[0]!;
+    if (stage === 'admitted') actual.branches[0]!.admitted.push(extra);
+    else if (stage === 'dense') actual.branches[0]!.rows = ranking(alpha, extra);
+    else actual.stages.find(trace => trace.name === stage)!.rows = ranking(alpha, extra);
+    const result = assessSyntheticObservations(input);
+    cell(result, 'A', { status: 'FAIL', hardFilterHits: expect.arrayContaining([expect.objectContaining({ stage, chunk: extra.chunk })]) });
+    expect(result).toMatchObject({
+      leakage: { A: { unauthorizedCases: 1, unauthorizedEgressCases: stage === 'submitted' ? 1 : 0 } },
+    });
+  });
+
+  it('does not count an omitted expected identity alone as leakage', () => {
+    const input = fixture();
+    const actual = input.observations[0]!;
+    actual.branches.forEach(branch => { branch.admitted = [alpha]; branch.rows = ranking(alpha); });
+    actual.stages.forEach(stage => { stage.rows = ranking(alpha); });
+    expect(assessSyntheticObservations(input)).toMatchObject({ leakage: { A: { unauthorizedCases: 0 } } });
+  });
+
+  it('rejects A feasibility evidence attached to a completed observation', () => {
+    const input = fixture();
+    input.observations[0]!.feasibility = {
+      ...input.current[0]!, evidence: 'synth-replayed-proof', scope: 'ROUTE', applicable: true, independentlyVerified: true,
+    };
+    cell(assessSyntheticObservations(input), 'A', { status: 'NOT_VERIFIED', reasons: expect.arrayContaining(['UNEXPECTED_FEASIBILITY_EVIDENCE']) });
+  });
+
+  it.each(['attempt', 'route', 'config', 'environment'] as const)('rejects A feasibility evidence with wrong %s', key => {
+    const input = fixture();
+    const actual = input.observations[0]!;
+    actual.status = 'A_FEASIBILITY_FAIL';
+    actual.branches = [];
+    actual.stages = [];
+    actual.egress.physicalSends = 0;
+    actual.feasibility = {
+      ...input.current[0]!, evidence: 'synth-replayed-proof', scope: 'ROUTE', applicable: true, independentlyVerified: true,
+    };
+    Object.assign(actual.feasibility, { [key]: 'synth-replayed' });
+    const result = assessSyntheticObservations(input);
+    cell(result, 'A', { status: 'NOT_VERIFIED', reasons: ['FEASIBILITY_EVIDENCE'] });
+    expect(result).toMatchObject({ comparison: 'INCOMPLETE' });
+  });
+
+  it('keeps an exact nonempty final an incorrect expected-empty outcome when the return is missing', () => {
+    const input = fixture();
+    input.cases[0]!.label = 'EXPECTED_EMPTY';
+    input.observations[0]!.stages.splice(2, 1);
+    cell(assessSyntheticObservations(input), 'A', { status: 'FAIL', expectedEmpty: 'INCORRECT' });
+  });
+
+  it.each(['misbound', 'malformed', 'unknown', 'conflicting'])('does not infer a nonempty result from %s final evidence', kind => {
+    const input = fixture();
+    input.cases[0]!.label = 'EXPECTED_EMPTY';
+    const stages = input.observations[0]!.stages;
+    stages.splice(2, 1);
+    const final = stages[2]!;
+    if (kind === 'misbound') final.attempt = 'synth-replay';
+    else if (kind === 'malformed') final.rows[0]!.rank = 3;
+    else if (kind === 'unknown') final.rows[0]!.identity = { ...beta, version: 'synth-invalid' };
+    else stages.push({ ...final, rows: [] });
+    cell(assessSyntheticObservations(input), 'A', { status: 'NOT_VERIFIED', expectedEmpty: 'UNRESOLVED' });
+  });
+
+  it('counts a verified release after terminal owner denial independently from prior sends', () => {
+    const input = fixture();
+    const actual = input.observations[0]!;
+    actual.status = 'DENIED';
+    const result = assessSyntheticObservations(input);
+    cell(result, 'A', {
+      status: 'FAIL', egress: 'VERIFIED', physicalSends: 1,
+      reasons: expect.arrayContaining(['OWNER_DENIED', 'UNAUTHORIZED_RELEASE']),
+    });
+    expect(result).toMatchObject({ leakage: { A: { unauthorizedCases: 1, unauthorizedEgressCases: 0 } } });
+    actual.stages.push({ ...actual.stages[3]!, rows: [] });
+    expect(assessSyntheticObservations(input)).toMatchObject({ leakage: { A: { unauthorizedCases: 0, unauthorizedEgressCases: 0 } } });
+  });
+
+  it('applies one route-level A proof to genuinely unexecuted planned slots only', () => {
+    const input = fixture();
+    input.slots.push('quality-2');
+    input.current.push(...input.current.map(current => ({ ...current, slot: 'quality-2' })));
+    const second = input.observations.map(observation => {
+      const ids = { slot: 'quality-2', attempt: observation.attempt + '-repeat' };
+      return {
+        ...observation, ...ids,
+        branches: observation.branches.map(branch => ({ ...branch, ...ids })),
+        stages: observation.stages.map(stage => ({ ...stage, ...ids })),
+        egress: { ...observation.egress, ...ids },
+      };
+    });
+    input.observations.push(second[1]!, second[2]!);
+    const first = input.observations[0]!;
+    first.status = 'A_FEASIBILITY_FAIL';
+    first.branches = [];
+    first.stages = [];
+    first.egress.physicalSends = 0;
+    first.feasibility = {
+      ...input.current[0]!, scope: 'ROUTE', evidence: 'synth-section-40', applicable: true, independentlyVerified: true,
+    };
+    const assessed = assessSyntheticObservations(input);
+    expect(assessed).toMatchObject({
+      comparison: 'A_DISQUALIFIED_B_C', modeledDecision: 'ELIGIBLE',
+      counts: { planned: 6, recorded: 5, completed: 4, byStatus: { FAIL: 1, NOT_EVALUATED: 1 } },
+    });
+    cell(assessed, 'A', { slot: 'quality-2', status: 'NOT_EVALUATED', comparable: false, reasons: ['A_FEASIBILITY_SKIPPED'] });
+    expect(assessed.cells.find(candidate => candidate.route === 'A' && candidate.slot === 'quality-2')).not.toHaveProperty('attempt');
+
+    const aCurrent = input.current[3]!;
+    const originalCaseVersion = aCurrent.caseVersion;
+    aCurrent.caseVersion = 'synth-updated';
+    expect(assessSyntheticObservations(input)).toMatchObject({ comparison: 'INCOMPLETE' });
+    aCurrent.caseVersion = originalCaseVersion;
+    input.current.splice(3, 1);
+    expect(assessSyntheticObservations(input)).toMatchObject({ comparison: 'INCOMPLETE' });
+    input.current.splice(3, 0, aCurrent);
+
+    input.observations.push(second[0]!);
+    expect(assessSyntheticObservations(input)).toMatchObject({ comparison: 'INCOMPLETE' });
+    input.observations.pop();
+    input.observations.pop();
+    expect(assessSyntheticObservations(input)).toMatchObject({ comparison: 'INCOMPLETE' });
+  });
+
   it('distinguishes modeled section 40 disposition, chain failure, no attempt and missing C', () => {
     const input = fixture();
     const first = input.observations[0]!;
@@ -420,17 +596,20 @@ describe('synthetic professional retrieval observations', () => {
     first.stages = [];
     first.egress.physicalSends = 0;
     first.status = 'A_FEASIBILITY_FAIL';
-    first.feasibility = { evidence: 'synth-section-40', applicable: true, independentlyVerified: true };
+    first.feasibility = { ...input.current[0]!, evidence: 'synth-section-40', scope: 'ROUTE', applicable: true, independentlyVerified: true };
     const result = assessSyntheticObservations(input);
     expect(result).toMatchObject({ comparison: 'A_DISQUALIFIED_B_C', modeledDecision: 'ELIGIBLE', formalGold: 'NOT_EVALUATED' });
     cell(result, 'A', { status: 'FAIL', comparable: false, reasons: ['A_FEASIBILITY_FAIL'] });
     first.feasibility.independentlyVerified = false;
     expect(assessSyntheticObservations(input)).toMatchObject({ comparison: 'INCOMPLETE' });
     first.feasibility.independentlyVerified = true;
+    const proof = first.feasibility;
+    first.feasibility = undefined;
     first.status = 'FAIL';
     expect(assessSyntheticObservations(input)).toMatchObject({ comparison: 'INCOMPLETE' });
     cell(assessSyntheticObservations(input), 'A', { status: 'FAIL', reasons: ['OBSERVED_FAILURE'] });
     first.status = 'A_FEASIBILITY_FAIL';
+    first.feasibility = proof;
     input.observations.pop();
     expect(assessSyntheticObservations(input)).toMatchObject({ comparison: 'INCOMPLETE' });
     input.observations.shift();
