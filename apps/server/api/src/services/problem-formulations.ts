@@ -895,6 +895,7 @@ async function presentProblemFormulationAuthoritativeCommand(
       await lockFamily(tx, input.familyId);
       const caseRow = await lockCase(tx, input.caseId);
       assertCaseGuards(caseRow, input.expectedCaseVersion, 'ASSESSMENT');
+      const current = await lockCurrentProblemFormulation(tx, input.caseId);
 
       const authoritative = await validateAccessibleFormulationContent(
         tx,
@@ -916,7 +917,6 @@ async function presentProblemFormulationAuthoritativeCommand(
         );
       }
 
-      const current = await lockCurrentProblemFormulation(tx, input.caseId);
       const version = nextFormulationVersion(current);
       if (current) {
         await markCurrentFormulationSuperseded(tx, {
