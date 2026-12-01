@@ -3,7 +3,7 @@ import pg from 'pg';
 import { expect, it, vi } from 'vitest';
 import { auth, commandHeaders, createFamily, createMember, loginWithLabel } from '../setup/api.js';
 import { candidateSession, confirmerDecision, startBinding } from '../setup/identity-binding.js';
-import { acceptInvite, buildParticipationApp, createCase, invite } from '../setup/participation.js';
+import { acceptInvite, buildParticipationApp, createCase, invite, withdrawParticipation } from '../setup/participation.js';
 
 it('records and retracts an active minor’s explicit Goal responsibility while preserving ordinary replies', async () => {
   const harness = await buildParticipationApp();
@@ -101,6 +101,22 @@ it('records and retracts an active minor’s explicit Goal responsibility while 
     expect(confirmation.statusCode, confirmation.body).toBe(200);
     const formulation = confirmation.json().current;
     expect(formulation?.status).toBe('CONFIRMED');
+    const refreshedScene = await app.inject({
+      method: 'GET', url: `${casePath}/scene`, headers: auth(manager.token),
+    });
+    expect(refreshedScene.statusCode, refreshedScene.body).toBe(200);
+    scene = refreshedScene.json();
+    await respond('A2003', {
+      expectedDuration: { state: 'KNOWN', minutesPerDay: 90, certainty: 'ESTIMATE' },
+      reason: { state: 'KNOWN', text: 'Reduce disruption around daily routines.' },
+      priorMethods: { state: 'UNKNOWN' },
+      observedEffect: { state: 'UNKNOWN' },
+      difficulties: { state: 'KNOWN', text: 'Transitions are difficult.' },
+    });
+    await respond('A2004', { decision: 'YES' });
+    await respond('A2005', { decision: 'WILLING' });
+    await respond('A2007', { timeline: { reviewDate: '2026-12-01', cadence: 'weekly' } });
+    await respond('A2010', { action: 'GENERATE_SUMMARY' });
 
     const invitation = await invite(app, manager.token, caseId, targetPersonId);
     expect(invitation.statusCode, invitation.body).toBe(201);
@@ -227,17 +243,25 @@ it('records and retracts an active minor’s explicit Goal responsibility while 
       goalId: goal.goalId, goalVersion: goal.goalVersion + 1, confirmationState: 'UNCONFIRMED',
     });
 
-    const retractShared = await app.inject({
-      ...retractRequest,
-      headers: commandHeaders(childToken, 'goal-retract-after-shared-goal'),
-      payload: { ...retractRequest.payload, assertionId: renewedAssertionId },
+    const confirmedGoal = await app.inject({
+      method: 'POST', url: `${casePath}/goals`,
+      headers: {
+        ...commandHeaders(manager.token, 'goal-confirm-with-current-commitment'),
+        'if-match': `"case-v${sharedGoal.json().caseVersion}"`,
+      },
+      payload: { operation: 'CONFIRM', goalId: goal.goalId, goalVersion: sharedGoal.json().goalVersion },
     });
-    expect(retractShared.statusCode, retractShared.body).toBe(201);
+    expect(confirmedGoal.statusCode, confirmedGoal.body).toBe(200);
+    expect(confirmedGoal.json()).toMatchObject({ confirmationState: 'CONFIRMED', phase: 'PLANNING' });
+
+    const withdrawn = await withdrawParticipation(app, childToken, participationId);
+    expect(withdrawn.statusCode, withdrawn.body).toBe(200);
+    expect(withdrawn.json()).toMatchObject({ state: 'WITHDRAWN' });
     const { rows } = await harness.admin.query(
-      'SELECT review_state FROM goals WHERE case_id = $1 AND goal_id = $2 AND version = $3',
+      'SELECT confirmation_state, review_state FROM goals WHERE case_id = $1 AND goal_id = $2 AND version = $3',
       [caseId, goal.goalId, sharedGoal.json().goalVersion]
     );
-    expect(rows).toEqual([{ review_state: 'NEEDS_REVIEW' }]);
+    expect(rows).toEqual([{ confirmation_state: 'CONFIRMED', review_state: 'NEEDS_REVIEW' }]);
   } finally {
     vi.unstubAllEnvs();
     try {

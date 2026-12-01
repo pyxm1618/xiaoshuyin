@@ -327,6 +327,9 @@ async function runSelfStateCommand(
     input.personId,
     'PARTICIPATION'
   );
+  if (input.command === 'WITHDRAW') {
+    await tx.query('SELECT app.lock_goal_responsibility_family($1::uuid)', [visible.id]);
+  }
 
   const locked = await lockParticipationById(tx, visible.id);
   if (!locked) throw participationNotFound();
