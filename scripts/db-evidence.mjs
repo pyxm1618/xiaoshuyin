@@ -387,71 +387,80 @@ function runBaselineMigrator(url, migrationsDir = join(ROOT, 'db', 'migrations')
   return output;
 }
 
-async function verify007To008(tmpUrl, adminUrl, beforeRecords, beforeRoles) {
-  const prefix = mkdtempSync(join(os.tmpdir(), 'xiaoshuyin-migrations-008-'));
-  const admin = new pg.Client({ connectionString: adminUrl });
+async function withMigrationPrefix(files, verify) {
+  const prefix = mkdtempSync(join(os.tmpdir(), 'xiaoshuyin-migrations-prefix-'));
   try {
-    const expectedFiles = [...THROUGH_007, FORMULATION_MIGRATION];
-    for (const file of expectedFiles) {
+    for (const file of files) {
       copyFileSync(join(ROOT, 'db', 'migrations', file), join(prefix, file));
     }
-    await admin.connect();
-
-    // Populate the exact pre-008 schema with representative Case and Evidence rows.
-    const [{ id: accountId }] = await q(admin,
-      "INSERT INTO accounts (wechat_openid) VALUES ('t834-upgrade-fixture') RETURNING id");
-    const { rows: [{ id: personId }] } = await admin.query(
-      'INSERT INTO persons (account_id, created_by_account_id) VALUES ($1, $1) RETURNING id',
-      [accountId]);
-    const [{ id: familyId }] = await q(admin, 'SELECT uuidv7() AS id');
-    await admin.query('SELECT app.create_family($1, $2, $3)', [familyId, personId, 'T834']);
-    await admin.query('INSERT INTO family_members (family_id, person_id) VALUES ($1, $2)', [familyId, personId]);
-    const { rows: [{ id: caseId }] } = await admin.query(
-      `INSERT INTO cases (family_id, created_by_person_id, status, phase, is_primary, version)
-       VALUES ($1, $2, 'OPEN', 'INTAKE', true, 1) RETURNING id`, [familyId, personId]);
-    await admin.query(
-      `INSERT INTO dialogue_messages (family_id, case_id, actor_account_id, source_person_id, content)
-       VALUES ($1, $2, $3, $4, 'pre-008 evidence fixture')`, [familyId, caseId, accountId, personId]);
-
-    const readRows = async () => (await admin.query(
-      `SELECT (SELECT to_jsonb(c) FROM cases c WHERE c.id = $1) AS case_row,
-              (SELECT jsonb_agg(to_jsonb(m) ORDER BY m.id) FROM dialogue_messages m WHERE m.case_id = $1) AS messages`,
-      [caseId])).rows;
-    const readLedger = () => q(admin, 'SELECT * FROM schema_migrations ORDER BY filename');
-    const tableExists = async () => (await q(admin,
-      "SELECT to_regclass('public.problem_formulations') IS NOT NULL AS found"))[0].found;
-    const originalRows = await readRows();
-    check('pre-008 formulation table is absent', false, await tableExists());
-
-    log('  Exact 001–007 → 008 upgrade:');
-    const output = runBaselineMigrator(tmpUrl, prefix);
-    check('pre-008 upgrade skips the complete 001–007 baseline in order', THROUGH_007,
-      [...output.matchAll(/^\s*SKIP (\S+\.sql) /gm)].map((match) => match[1]));
-    check('pre-008 upgrade applies only 008', [FORMULATION_MIGRATION],
-      [...output.matchAll(/^\s*APPLY (\S+\.sql)$/gm)].map((match) => match[1]));
-    check('008 creates the formulation table before later migrations', true, await tableExists());
-    const boundaryLedger = await readLedger();
-    check('008 boundary ledger contains only the exact prefix', expectedFiles,
-      boundaryLedger.map((row) => row.filename));
-    check('008 preserves baseline migration timestamps', true,
-      beforeRecords.rows.every((row, index) =>
-        boundaryLedger[index]?.applied_at.getTime() === row.applied_at.getTime()));
-    check('008 preserves populated legacy Case and dialogue rows', originalRows, await readRows());
-    check('008 preserves runtime and migration roles', beforeRoles.rows, await q(admin, UPGRADE_ROLES_SQL));
-
-    const boundaryObjects = await objectFingerprint(admin);
-    log('  Exact 008-boundary replay:');
-    const replay = runBaselineMigrator(tmpUrl, prefix);
-    check('008-boundary replay applies zero new migrations', true,
-      replay.includes(`Migration complete: 0 new, ${expectedFiles.length} previously applied.`));
-    check('008-boundary replay preserves the ledger', boundaryLedger, await readLedger());
-    check('008-boundary replay preserves the object inventory', boundaryObjects, await objectFingerprint(admin));
-    check('008-boundary replay preserves populated legacy rows', originalRows, await readRows());
-    check('008-boundary replay preserves roles', beforeRoles.rows, await q(admin, UPGRADE_ROLES_SQL));
+    return await verify(prefix);
   } finally {
-    await admin.end();
     rmSync(prefix, { recursive: true, force: true });
   }
+}
+
+async function verify007To008(tmpUrl, adminUrl, beforeRecords, beforeRoles) {
+  const expectedFiles = [...THROUGH_007, FORMULATION_MIGRATION];
+  await withMigrationPrefix(expectedFiles, async (prefix) => {
+    const admin = new pg.Client({ connectionString: adminUrl });
+    await admin.connect();
+    try {
+
+      // Populate the exact pre-008 schema with representative Case and Evidence rows.
+      const [{ id: accountId }] = await q(admin,
+        "INSERT INTO accounts (wechat_openid) VALUES ('t834-upgrade-fixture') RETURNING id");
+      const { rows: [{ id: personId }] } = await admin.query(
+        'INSERT INTO persons (account_id, created_by_account_id) VALUES ($1, $1) RETURNING id',
+        [accountId]);
+      const [{ id: familyId }] = await q(admin, 'SELECT uuidv7() AS id');
+      await admin.query('SELECT app.create_family($1, $2, $3)', [familyId, personId, 'T834']);
+      await admin.query('INSERT INTO family_members (family_id, person_id) VALUES ($1, $2)', [familyId, personId]);
+      const { rows: [{ id: caseId }] } = await admin.query(
+        `INSERT INTO cases (family_id, created_by_person_id, status, phase, is_primary, version)
+         VALUES ($1, $2, 'OPEN', 'INTAKE', true, 1) RETURNING id`, [familyId, personId]);
+      await admin.query(
+        `INSERT INTO dialogue_messages (family_id, case_id, actor_account_id, source_person_id, content)
+         VALUES ($1, $2, $3, $4, 'pre-008 evidence fixture')`, [familyId, caseId, accountId, personId]);
+
+      const readRows = async () => (await admin.query(
+        `SELECT (SELECT to_jsonb(c) FROM cases c WHERE c.id = $1) AS case_row,
+                (SELECT jsonb_agg(to_jsonb(m) ORDER BY m.id) FROM dialogue_messages m WHERE m.case_id = $1) AS messages`,
+        [caseId])).rows;
+      const readLedger = () => q(admin, 'SELECT * FROM schema_migrations ORDER BY filename');
+      const tableExists = async () => (await q(admin,
+        "SELECT to_regclass('public.problem_formulations') IS NOT NULL AS found"))[0].found;
+      const originalRows = await readRows();
+      check('pre-008 formulation table is absent', false, await tableExists());
+
+      log('  Exact 001–007 → 008 upgrade:');
+      const output = runBaselineMigrator(tmpUrl, prefix);
+      check('pre-008 upgrade skips the complete 001–007 baseline in order', THROUGH_007,
+        [...output.matchAll(/^\s*SKIP (\S+\.sql) /gm)].map((match) => match[1]));
+      check('pre-008 upgrade applies only 008', [FORMULATION_MIGRATION],
+        [...output.matchAll(/^\s*APPLY (\S+\.sql)$/gm)].map((match) => match[1]));
+      check('008 creates the formulation table before later migrations', true, await tableExists());
+      const boundaryLedger = await readLedger();
+      check('008 boundary ledger contains only the exact prefix', expectedFiles,
+        boundaryLedger.map((row) => row.filename));
+      check('008 preserves baseline migration timestamps', true,
+        beforeRecords.rows.every((row, index) =>
+          boundaryLedger[index]?.applied_at.getTime() === row.applied_at.getTime()));
+      check('008 preserves populated legacy Case and dialogue rows', originalRows, await readRows());
+      check('008 preserves runtime and migration roles', beforeRoles.rows, await q(admin, UPGRADE_ROLES_SQL));
+
+      const boundaryObjects = await objectFingerprint(admin);
+      log('  Exact 008-boundary replay:');
+      const replay = runBaselineMigrator(tmpUrl, prefix);
+      check('008-boundary replay applies zero new migrations', true,
+        replay.includes(`Migration complete: 0 new, ${expectedFiles.length} previously applied.`));
+      check('008-boundary replay preserves the ledger', boundaryLedger, await readLedger());
+      check('008-boundary replay preserves the object inventory', boundaryObjects, await objectFingerprint(admin));
+      check('008-boundary replay preserves populated legacy rows', originalRows, await readRows());
+      check('008-boundary replay preserves roles', beforeRoles.rows, await q(admin, UPGRADE_ROLES_SQL));
+    } finally {
+      await admin.end();
+    }
+  });
 }
 
 async function upgradeFromBaseline(baseline, baselineFiles, { verify008 = false } = {}) {
@@ -482,19 +491,24 @@ async function upgradeFromBaseline(baseline, baselineFiles, { verify008 = false 
     // ledger format. The canonical migrator applies the forward migrations.
     client = new pg.Client({ connectionString: tmpUrl.toString() });
     await client.connect();
-    await client.query(`
-      CREATE TABLE IF NOT EXISTS schema_migrations (
-        filename   text PRIMARY KEY,
-        applied_at timestamptz NOT NULL DEFAULT now()
-      )
-    `);
-    for (const file of baselineFiles) {
-      const sql = readFileSync(join(ROOT, 'db', 'migrations', file), 'utf-8');
-      await client.query('BEGIN');
-      await client.query(sql);
-      await client.query('INSERT INTO schema_migrations (filename) VALUES ($1)', [file]);
-      await client.query('COMMIT');
-      log(`  BASELINE APPLY ${file}`);
+    if (verify008) {
+      log('  Build 001–007 baseline with the canonical migrator:');
+      await withMigrationPrefix(baselineFiles, (prefix) => runBaselineMigrator(tmpUrl, prefix));
+    } else {
+      await client.query(`
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+          filename   text PRIMARY KEY,
+          applied_at timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      for (const file of baselineFiles) {
+        const sql = readFileSync(join(ROOT, 'db', 'migrations', file), 'utf-8');
+        await client.query('BEGIN');
+        await client.query(sql);
+        await client.query('INSERT INTO schema_migrations (filename) VALUES ($1)', [file]);
+        await client.query('COMMIT');
+        log(`  BASELINE APPLY ${file}`);
+      }
     }
     const beforeRecords = await client.query(
       'SELECT filename, applied_at FROM schema_migrations ORDER BY filename'
