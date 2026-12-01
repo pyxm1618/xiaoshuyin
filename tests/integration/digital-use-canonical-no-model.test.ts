@@ -371,6 +371,99 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     return scene;
   }
 
+  it.each([
+    ['FURTHER_ASSESSMENT', '愿意做进一步评估', '01004'],
+    ['OTHER_CONTENT', '希望了解一些其他内容', 'MAIN'],
+    ['CONTINUE_DIGITAL_USE', '坚持认为孩子使用手机有问题', 'A2003'],
+  ])('serves and accepts the A2002 choice %s after ordinary triage', async (choice, label, next) => {
+    const f = await fixture(`read-a2002-${choice}`);
+    const scene = await triage(f, false, 'B', 'A');
+    expectCurrent(scene, 'A2002');
+    const detail = await app.inject({
+      method: 'GET', url: `/api/v1/cases/${f.caseId}/scene/nodes/A2002`,
+      headers: auth(f.manager.token),
+    });
+    expect(detail.statusCode, detail.body).toBe(200);
+    const content = detail.json().content;
+    expect(content).toMatchObject({
+      availability: 'AVAILABLE', authorityKind: 'PRODUCT_FROZEN', missing: [],
+      question: { selection: 'SINGLE', submissionKind: 'CHOICE', minSelections: 1, maxSelections: 1 },
+    });
+    expect(content.question.options).toHaveLength(3);
+    const option = content.question.options.find((item: { label: string }) => item.label === label);
+    expect(option?.value).toBe(choice);
+    const after = await respond(f, scene, 'A2002', { choice: option.value }, 'submit-read-choice');
+    if (next === 'MAIN') {
+      expect(after.routeReasonCode).toBe('USER_WANTS_OTHER_CONTENT');
+      return;
+    }
+    expectCurrent(after, next);
+    if (next === 'A2003') {
+      const prompts = await app.inject({
+        method: 'GET', url: `/api/v1/cases/${f.caseId}/scene/nodes/A2003`,
+        headers: auth(f.manager.token),
+      });
+      expect(prompts.statusCode, prompts.body).toBe(200);
+      const interview = prompts.json().content.interview;
+      expect(interview.fields.map((field: { key: string }) => field.key)).toEqual([
+        'expectedDuration', 'reason', 'priorMethods', 'observedEffect', 'difficulties',
+      ]);
+      expect(interview.unresolvedStates).toEqual(['UNKNOWN', 'NOT_COLLECTED', 'DECLINED', 'NOT_APPLICABLE']);
+      const answers = Object.fromEntries(interview.fields.map((field: { key: string; kind: string; label: string }) => {
+        if (field.kind === 'DURATION_MINUTES_PER_DAY') {
+          return [field.key, { state: 'KNOWN', minutesPerDay: 60, certainty: 'ESTIMATE' }];
+        }
+        if (field.label === '效果') return [field.key, { state: 'KNOWN', text: '晚饭时放下了手机' }];
+        return [field.key, { state: 'DECLINED' }];
+      }));
+      const recorded = await respond(f, after, 'A2003', answers, 'submit-five-read-fields');
+      expectCurrent(recorded, 'A2004');
+      const effect = await admin.query<{ id: string; content: string }>(
+        `SELECT id, content FROM assertions
+          WHERE case_id=$1 AND family_id=$2 AND source_person_id=$3 AND subject_person_id=$4
+            AND content LIKE 'DUA:v1:a2003.observed_effect:%'`,
+        [f.caseId, f.familyId, f.manager.personId, f.targetPersonId]
+      );
+      expect(effect.rows).toHaveLength(1);
+      const savedEffect = effect.rows[0]!;
+      expect(JSON.parse(savedEffect.content.slice('DUA:v1:a2003.observed_effect:'.length))).toEqual({
+        state: 'KNOWN', text: '晚饭时放下了手机',
+      });
+      expect(recorded.nodes.find((node: { nodeCode: string }) => node.nodeCode === 'A2003')?.outputRefs)
+        .toContainEqual(expect.objectContaining({
+          type: 'RECORD_MARKER', markerCode: 'A200401',
+          evidenceRefs: expect.arrayContaining([{ type: 'ASSERTION', id: savedEffect.id }]),
+        }));
+    }
+  });
+
+  it.each([
+    ['GENERAL_ADVICE', 'A1000'],
+    ['CONTINUE_DIGITAL_USE', 'A2003'],
+    ['OTHER_CONTENT', 'MAIN'],
+  ])('accepts the A2001 explicit intent %s from the read contract', async (intent, destination) => {
+    const f = await fixture(`read-a2001-${intent}`);
+    const scene = await triage(f, false, 'A', 'A');
+    expectCurrent(scene, 'A2001');
+    const detail = await app.inject({
+      method: 'GET', url: `/api/v1/cases/${f.caseId}/scene/nodes/A2001`,
+      headers: auth(f.manager.token),
+    });
+    expect(detail.statusCode, detail.body).toBe(200);
+    const { question, explicitIntentSubmission, missing } = detail.json().content;
+    expect(question.options.map((item: { value: string }) => item.value)).toEqual(['GENERAL_ADVICE']);
+    expect(missing.map((item: { contentKind: string }) => item.contentKind)).toContain('CLARIFICATION_STATE_UNAVAILABLE');
+    expect(explicitIntentSubmission).toEqual({
+      when: 'USER_EXPLICITLY_STATES_INTENT', field: 'choice',
+      acceptedValues: ['GENERAL_ADVICE', 'CONTINUE_DIGITAL_USE', 'OTHER_CONTENT'],
+    });
+    const value = explicitIntentSubmission.acceptedValues.find((item: string) => item === intent);
+    const response = { [explicitIntentSubmission.field]: value };
+    const after = await respond(f, scene, 'A2001', response, 'submit-clear-intent');
+    if (destination === 'MAIN') expect(after.routeReasonCode).toBe('USER_WANTS_OTHER_CONTENT');
+    else expectCurrent(after, destination);
+  });
+
   it('runs the full canonical Slice 12 production orchestration without LLM, RAG, or network route truth', async () => {
     visitedNodes.clear();
     networkRouteTruthCalls = 0;
@@ -379,7 +472,23 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     let f = await fixture('a2001');
     let scene = await triage(f, false, 'A', 'A');
     expectCurrent(scene, 'A2001');
-    scene = await respond(f, scene, 'A2001', { choice: 'GENERAL_ADVICE' }, 'a2001-general');
+    const entry = await app.inject({
+      method: 'GET', url: `/api/v1/cases/${f.caseId}/scene/nodes/A2001`,
+      headers: auth(f.manager.token),
+    });
+    expect(entry.statusCode, entry.body).toBe(200);
+    const invitation = entry.json().content;
+    expect(invitation).toMatchObject({
+      availability: 'AVAILABLE', authorityKind: 'PRODUCT_FROZEN',
+      provenance: { sourceBlob: '139cbe39153fcc5303b46a9d0f2b77e37a547030', sectionHeading: '原始需求正文镜像 / A2001' },
+      question: { text: '您想了解更多数字使用建议吗？', selection: 'SINGLE', submissionKind: 'CHOICE' },
+      missing: [{ contentKind: 'CLARIFICATION_STATE_UNAVAILABLE' }],
+    });
+    for (const basis of ['用途', '时长', '功能影响', '睡眠', '情绪', '家庭关系', '冲突', '暂未发现', '仍然可以返回']) {
+      expect(invitation.body).toContain(basis);
+    }
+    expect(invitation.question.options).toEqual([{ value: 'GENERAL_ADVICE', label: '愿意去获得更多建议' }]);
+    scene = await respond(f, scene, 'A2001', { choice: invitation.question.options[0].value }, 'a2001-general');
     expectCurrent(scene, 'A1000');
     scene = await respond(f, scene, 'A1000', { action: 'RETURN_MAIN' }, 'a1000-return');
     expect(scene.routeReasonCode).toBe('RETURN_MAIN');

@@ -137,7 +137,7 @@ export type DigitalUseContentProvenanceType = z.infer<typeof DigitalUseContentPr
 export const DigitalUseContentQuestion = z.strictObject({
   text: z.string().min(1),
   selection: z.enum(['SINGLE', 'MULTI']),
-  submissionKind: z.literal('TARGET_SELECTION'),
+  submissionKind: z.enum(['TARGET_SELECTION', 'CHOICE']),
   minSelections: z.number().int().min(0),
   maxSelections: z.number().int().min(1),
   options: z.array(
@@ -153,6 +153,7 @@ export const DigitalUseMissingContentItem = z.strictObject({
   contentKind: z.enum([
     'PROFESSIONAL_APPROVED_CONTENT',
     'APPROVED_CONTENT_VERSION',
+    'CLARIFICATION_STATE_UNAVAILABLE',
     'INTEGRATED_TRIAGE_EVIDENCE',
     'NODE_CONTENT_NOT_REGISTERED',
   ]),
@@ -161,7 +162,27 @@ export const DigitalUseMissingContentItem = z.strictObject({
 });
 export type DigitalUseMissingContentItemType = z.infer<typeof DigitalUseMissingContentItem>;
 
+export const A2001ChoiceResponse = z.strictObject({
+  choice: z.enum(['GENERAL_ADVICE', 'CONTINUE_DIGITAL_USE', 'OTHER_CONTENT']),
+});
+
 export const DigitalUseNodeContentResponse = z.strictObject({
+  explicitIntentSubmission: z.strictObject({
+    when: z.literal('USER_EXPLICITLY_STATES_INTENT'),
+    field: z.literal('choice'),
+    acceptedValues: z.array(A2001ChoiceResponse.shape.choice),
+  }).describe('A2001 submission values for an explicitly stated intent. Initial display options are in question.options.').optional(),
+  interview: z.strictObject({
+    fields: z.array(z.strictObject({
+      key: z.enum(['expectedDuration', 'reason', 'priorMethods', 'observedEffect', 'difficulties']),
+      label: z.string().min(1),
+      kind: z.enum(['DURATION_MINUTES_PER_DAY', 'TEXT']).describe(
+        'For KNOWN duration send {state, minutesPerDay: 0..1440, certainty: EXACT|ESTIMATE}. ' +
+        'For KNOWN text send {state, text: 1..2000 characters}. For unresolved answers send only {state}.'
+      ),
+    })).length(5),
+    unresolvedStates: z.array(z.enum(['UNKNOWN', 'NOT_COLLECTED', 'DECLINED', 'NOT_APPLICABLE'])),
+  }).optional(),
   nodeCode: z.string().min(1).max(64),
   contentVersion: z.string().min(1),
   availability: z.enum(['AVAILABLE', 'UNAVAILABLE']),
