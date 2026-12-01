@@ -7,6 +7,7 @@
  * non-enumerating denial; infrastructure dependency failures remain distinct.
  */
 import type pg from 'pg';
+import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import {
   assertComplianceObligationsSupported,
@@ -21,7 +22,6 @@ import {
   getCaseById,
   getProfessionalKnowledgeVersion,
   hashProfessionalKnowledgeApprovalBinding,
-  hashPayload,
   isFamilyMember,
   validateProfessionalApproval,
   validateProfessionalKnowledgeVersionContract,
@@ -463,15 +463,18 @@ export async function withVerifiedProfessionalKnowledgeConsumption<T>(
         decisions.push({ candidate, authority, validUntil: decision.validUntil });
       }
 
-      const authorityFingerprint = hashPayload({
+      const evidence = {
         scope,
-        // Normalize database Date values before canonical JSON sorts the keys.
-        cohort: JSON.parse(JSON.stringify(current)),
+        cohort: current,
         authorities: [...authorities],
-        databaseBounds: decisions.map(({ candidate, validUntil }) => [
-          candidate.version.id, validUntil?.toISOString() ?? null,
-        ]),
-      });
+        databaseBounds: decisions.map(({ candidate, validUntil }) => [candidate.version.id, validUntil]),
+      };
+      const authorityFingerprint = createHash('sha256').update(JSON.stringify(evidence, (_key, value: unknown) => {
+        if (value === null || typeof value !== 'object' || Array.isArray(value)) return value;
+        return Object.fromEntries(Object.entries(value).sort(([left], [right]) =>
+          left < right ? -1 : left > right ? 1 : 0
+        ));
+      })).digest('hex');
       const decisionTime = await readConsumptionDecisionTime(tx);
       const currentLocal = selectLocallyEligibleCandidates(current.candidates, decisionTime);
       if (!isDeepStrictEqual(currentLocal, required)) protectedUnavailable();
