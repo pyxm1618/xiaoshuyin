@@ -1,8 +1,8 @@
 import { isDeepStrictEqual } from 'node:util';
-import type { ScenePackageProfessionalKnowledgeRef } from '@xiaoshuyin/domain';
+import type { ProfessionalKnowledgeVersionSnapshot, ScenePackageProfessionalKnowledgeRef } from '@xiaoshuyin/domain';
 import type { PoolClient } from 'pg';
-import type { ProviderModelEchoStatus } from '../embedding/index.js';
-import { normalizeDenseVector, type KnowledgeChunk } from './projection.js';
+import type { EmbeddingRuntimeConfig, ProviderModelEchoStatus } from '../embedding/index.js';
+import { deriveKnowledgeChunks, normalizeDenseVector, type KnowledgeChunk } from './projection.js';
 
 export function normalizeSceneKnowledgeRefs(
   refs: readonly ScenePackageProfessionalKnowledgeRef[],
@@ -121,4 +121,107 @@ export async function persistDenseProjection(
     ids.push(stored.id);
   }
   return ids;
+}
+
+function incompleteCorpus(): never {
+  throw Object.assign(new Error('DENSE_CORPUS_COVERAGE_INVALID'), { code: 'INCOMPLETE_CORPUS' });
+}
+
+type StoredChunk = {
+  id: string;
+  pointer: string;
+  pointerHash: string;
+  chunkHash: string;
+  modelId: string;
+  modelRevision: string;
+  dimension: number;
+  actualDimension: number;
+  capability: string;
+  role: string;
+  scheme: string;
+  rowRevision: string;
+  modelEcho: ProviderModelEchoStatus;
+  responseEnvelope: 'HTTP_OUTPUT_WRAPPED';
+  generationRequestRef: string | null;
+};
+
+export async function readDenseProjectionCorpus(
+  tx: Pick<PoolClient, 'query'>,
+  versions: readonly ProfessionalKnowledgeVersionSnapshot[],
+  config: EmbeddingRuntimeConfig,
+  fingerprint: string,
+) {
+  const corpus = [];
+  for (const version of versions) {
+    const expected = deriveKnowledgeChunks(version.content, config.maxInputChars);
+    const { rows } = await tx.query<StoredChunk>(
+      `SELECT id, chunk_pointer AS pointer, chunk_pointer_hash AS "pointerHash", chunk_hash AS "chunkHash",
+              configured_model_id AS "modelId", configured_model_revision AS "modelRevision",
+              dense_dimension AS dimension, vector_dims(embedding) AS "actualDimension",
+              embedding_capability AS capability, embedding_role AS role, chunk_scheme AS scheme,
+              xmin::text AS "rowRevision", provider_model_echo AS "modelEcho",
+              observed_response_envelope AS "responseEnvelope", generation_request_ref AS "generationRequestRef"
+         FROM knowledge_embeddings
+        WHERE knowledge_version_id=$1 AND content_hash=$2 AND source_set_hash=$3 AND config_fingerprint=$4
+        ORDER BY id`,
+      [version.id, version.contentHash, version.sourceSetHash, fingerprint],
+    );
+    if (rows.length !== expected.length || version.sources.length === 0) incompleteCorpus();
+    const byPointer = new Map(rows.map(row => [row.pointer, row]));
+    for (const chunk of expected) {
+      const row = byPointer.get(chunk.pointer);
+      if (!row || row.pointerHash !== chunk.pointerHash || row.chunkHash !== chunk.chunkHash ||
+          row.modelId !== config.modelId || row.modelRevision !== config.modelVersionOrRevision ||
+          row.dimension !== config.denseDimension || row.actualDimension !== config.denseDimension ||
+          row.capability !== '020' || row.role !== 'document' || row.scheme !== 'v1') incompleteCorpus();
+      corpus.push({
+        ...row,
+        knowledgeId: version.knowledgeId, versionId: version.id, revision: version.revision,
+        semanticVersion: version.semanticVersion, contentHash: version.contentHash, sourceSetHash: version.sourceSetHash,
+        sources: version.sources.map(({ sourceRef, sourceVersion, sourceHash, locator }) =>
+          ({ sourceRef, sourceVersion, sourceHash, locator })),
+      });
+    }
+  }
+  return corpus;
+}
+
+export type DenseCorpus = Awaited<ReturnType<typeof readDenseProjectionCorpus>>;
+
+export async function rankDenseProjection(
+  tx: Pick<PoolClient, 'query'>,
+  corpus: readonly Pick<DenseCorpus[number], 'id'>[],
+  queryVector: readonly number[],
+  config: Pick<EmbeddingRuntimeConfig, 'denseDimension' | 'modelId' | 'modelVersionOrRevision'>,
+  fingerprint: string,
+) {
+  const ids = corpus.map(({ id }) => id);
+  const admitted = new Set(ids);
+  if (admitted.size !== ids.length) incompleteCorpus();
+  const limit = 20;
+  const { rows } = await tx.query<{ id: string; distance: number; eligibleCount: number }>(
+    `WITH eligible AS MATERIALIZED (
+       SELECT e.id, e.embedding
+         FROM knowledge_embeddings e
+         JOIN unnest($1::uuid[]) admitted(id) ON e.id=admitted.id
+         JOIN professional_knowledge_versions v ON v.id=e.knowledge_version_id
+        WHERE e.content_hash=v.content_hash AND e.source_set_hash=v.source_set_hash
+          AND e.config_fingerprint=$4 AND e.dense_dimension=$5 AND e.configured_model_id=$6
+          AND e.configured_model_revision=$7 AND e.embedding_role='document'
+          AND e.chunk_scheme='v1' AND e.embedding_capability='020'
+     )
+     SELECT id, embedding <-> $2::vector AS distance, count(*) OVER ()::int AS "eligibleCount"
+       FROM eligible ORDER BY distance ASC, id ASC LIMIT $3`,
+    [ids, JSON.stringify(queryVector), limit, fingerprint, config.denseDimension, config.modelId,
+      config.modelVersionOrRevision],
+  );
+  if (rows.length !== Math.min(limit, ids.length)) incompleteCorpus();
+  for (const [index, row] of rows.entries()) {
+    const previous = rows[index - 1];
+    if (row.eligibleCount !== ids.length || !admitted.delete(row.id) ||
+        !Number.isFinite(row.distance) || row.distance < 0 ||
+        (previous && (previous.distance > row.distance ||
+          (previous.distance === row.distance && previous.id >= row.id)))) incompleteCorpus();
+  }
+  return rows.map(({ id, distance }) => ({ id, distance }));
 }

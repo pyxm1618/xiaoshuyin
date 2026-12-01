@@ -9,7 +9,7 @@ import { listExactSceneKnowledgeVersionIds, normalizeSceneKnowledgeRefs } from '
 
 type OwnerAdmissionInput = Parameters<typeof withVerifiedProfessionalKnowledgeConsumption>[0];
 type OwnerDecision = Parameters<typeof withVerifiedProfessionalKnowledgeConsumption>[1];
-type DenseRetrievalAdmissionInput = Omit<OwnerAdmissionInput, 'loadCandidates' | 'dependencies'> & {
+export type DenseRetrievalAdmissionInput = Omit<OwnerAdmissionInput, 'loadCandidates' | 'dependencies'> & {
   dependencies?: Pick<OwnerAdmissionInput['dependencies'],
     'resolveEligibilityFacts' | 'resolveSceneBinding' | 'approvalProvider' | 'qualificationProvider'>;
 };

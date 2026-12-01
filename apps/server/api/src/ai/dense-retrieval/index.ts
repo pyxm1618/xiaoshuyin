@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import {
   getProfessionalKnowledgeVersion,
@@ -27,9 +27,11 @@ import {
   type EmbeddingRequest,
   type EmbeddingRuntimeConfig,
 } from '../embedding/index.js';
+import { withDenseRetrievalAdmission, type DenseRetrievalAdmissionInput } from './admission.js';
 import { denseConfigFingerprint, deriveKnowledgeChunks, normalizeDenseDocumentResult } from './projection.js';
 import {
-  normalizeSceneKnowledgeRefs, persistDenseProjection, type DenseProjectionChunk,
+  normalizeSceneKnowledgeRefs, persistDenseProjection, rankDenseProjection, readDenseProjectionCorpus,
+  type DenseCorpus, type DenseProjectionChunk,
 } from './repository.js';
 
 type DocumentTransport = NonNullable<Parameters<typeof createEmbeddingProvider>[1]>['transport'];
@@ -323,9 +325,9 @@ async function generateProjection(input: GenerationInput): Promise<readonly stri
     if (staff.status === 'UNAVAILABLE') fail('BLOCKED', 'DOCUMENT_STAFF_AUTHORITY_UNAVAILABLE');
     if (staff.status !== 'RESOLVED') fail('STALE', 'DENSE_PROJECTION_STAFF_AUTHORITY_EXPIRED');
     const finalDeadline = Math.min(authorityExpiresAt, staff.validUntil?.getTime() ?? Infinity);
-    const { rows: [clock] } = await tx.query<{ now: Date }>('SELECT clock_timestamp() AS now');
+    const advancingTime = await readAdvancingDatabaseTime(tx, 'DOCUMENT_AUTHORITY_CLOCK_UNAVAILABLE');
     assertCurrentDocumentConfig();
-    if (!clock || !(clock.now.getTime() < finalDeadline)) {
+    if (!(advancingTime() < finalDeadline)) {
       fail('STALE', 'DENSE_PROJECTION_AUTHORITY_EXPIRED');
     }
     return ids;
@@ -333,6 +335,18 @@ async function generateProjection(input: GenerationInput): Promise<readonly stri
 }
 
 export const generateDenseKnowledgeProjection = withDenseFailureClassification(generateProjection);
+
+async function readAdvancingDatabaseTime(
+  connection: Pick<pg.PoolClient, 'query'>,
+  unavailable: string,
+): Promise<() => number> {
+  const sampledBefore = performance.now();
+  const { rows: [clock] } = await connection.query<{ now: Date }>('SELECT clock_timestamp() AS now');
+  const dbTime = clock?.now.getTime();
+  if (dbTime === undefined || !Number.isFinite(dbTime)) fail('BLOCKED', unavailable);
+  // Charge the whole round trip and subsequent scheduling delay to the decision window.
+  return () => Math.ceil(dbTime + performance.now() - sampledBefore);
+}
 
 async function embedDocumentWithinAuthority(
   pool: pg.Pool,
@@ -343,18 +357,13 @@ async function embedDocumentWithinAuthority(
   expiresAt: number,
   assertCurrentDocumentConfig: () => void,
 ) {
-  const sampledBefore = performance.now();
-  const { rows: [clock] } = await pool.query<{ now: Date }>('SELECT clock_timestamp() AS now');
-  const dbTime = clock?.now.getTime();
-  if (dbTime === undefined || !Number.isFinite(dbTime)) fail('BLOCKED', 'DOCUMENT_AUTHORITY_CLOCK_UNAVAILABLE');
-
-  // Charge the clock query's full round trip to the authority window. The Port
-  // reads the same advancing clock immediately before each transport attempt and
-  // caps the transport timeout to its remaining total budget.
+  const advancingTime = await readAdvancingDatabaseTime(pool, 'DOCUMENT_AUTHORITY_CLOCK_UNAVAILABLE');
+  // The 020 Port reads this clock immediately before every transport attempt and
+  // caps each timeout to the remaining budget.
   let started = false;
   const now = () => {
     assertCurrentDocumentConfig();
-    const current = Math.ceil(dbTime + performance.now() - sampledBefore);
+    const current = advancingTime();
     if (current + (started ? 0 : budgetMs) >= expiresAt) {
       fail('DENIED', 'DOCUMENT_PROCESSING_PERMISSION_EXPIRED');
     }
@@ -363,4 +372,169 @@ async function embedDocumentWithinAuthority(
   };
   const port = createEmbeddingProvider({ env }, { now, ...(transport ? { transport } : {}) });
   return port.embed(request);
+}
+
+type QueryPermissionRequest = {
+  readonly purpose: 'NONPERSONAL_TECHNICAL_QUERY_EMBEDDING';
+  readonly queryHash: string;
+  readonly configFingerprint: string;
+  readonly maxAttempts: number;
+  readonly totalBudgetMs: number;
+  readonly requestTimeoutMs: number;
+  readonly retryBaseDelayMs: number;
+};
+
+type QueryPermission =
+  | { readonly status: 'DENIED' | 'UNAVAILABLE' }
+  | {
+      readonly status: 'ALLOWED';
+      readonly request: QueryPermissionRequest;
+      readonly permissionRef: string;
+      readonly expiresAt: Date;
+    };
+
+type RankingDependencies = NonNullable<DenseRetrievalAdmissionInput['dependencies']> & {
+  readonly embedding: GenerationDependencies['embedding'];
+  // A trusted, local-only reader of permission for the exact technical query, purpose and bounded request.
+  readQueryPermission(tx: pg.PoolClient, request: QueryPermissionRequest): Promise<QueryPermission>;
+};
+
+type RankingInput = Omit<DenseRetrievalAdmissionInput, 'dependencies'> & {
+  readonly query: string;
+  readonly dependencies?: RankingDependencies;
+};
+
+type ProcessingWindow = { expiresAt: Date; budgetMs: number; stage: 'QUERY' | 'RERANK' };
+
+function assertProcessingWindow(now: Date | undefined, admissionEnd: Date | null, window: ProcessingWindow) {
+  const { stage, expiresAt, budgetMs } = window;
+  if (!now || !Number.isFinite(now.getTime())) fail('BLOCKED', `${stage}_AUTHORITY_CLOCK_UNAVAILABLE`);
+  if (now.getTime() + budgetMs >= Math.min(expiresAt.getTime(), admissionEnd?.getTime() ?? Infinity)) {
+    fail('DENIED', `${stage}_PERMISSION_WINDOW_EXPIRED`);
+  }
+}
+
+async function checkProcessingWindow(tx: pg.PoolClient, admissionEnd: Date | null, window: ProcessingWindow) {
+  const { rows: [clock] } = await tx.query<{ now: Date }>('SELECT clock_timestamp() AS now');
+  assertProcessingWindow(clock?.now, admissionEnd, window);
+}
+
+async function atProcessingBoundary<T>(
+  pool: pg.Pool,
+  admissionEnd: Date | null,
+  windows: readonly ProcessingWindow[],
+  act: () => T | Promise<T>,
+): Promise<T> {
+  // The 017 decision and its transaction have finished. Recheck every carried deadline using
+  // the same database clock, then dispatch or return in this turn with no intervening await.
+  const advancingTime = await readAdvancingDatabaseTime(pool, `${windows[0]?.stage ?? 'DENSE'}_AUTHORITY_CLOCK_UNAVAILABLE`);
+  for (const window of windows) assertProcessingWindow(new Date(advancingTime()), admissionEnd, window);
+  return act();
+}
+
+/** Bind a transient query vector to an authority and corpus snapshot for current decisions. */
+async function prepareDenseQuery(input: RankingInput) {
+  const { dependencies, query, pool, familyId, caseId, targetPersonId } = input;
+  const scope: DenseRetrievalAdmissionInput = {
+    pool, familyId, caseId, targetPersonId, actor: { ...input.actor }, ...(dependencies ? { dependencies } : {}),
+  };
+  const initial = await withDenseRetrievalAdmission(scope, async (tx, admission) => {
+    if (admission.versions.length === 0) return null;
+    const deps = dependencies ?? fail('BLOCKED', 'QUERY_PROCESSING_AUTHORITY_UNAVAILABLE');
+    const env = Object.freeze({ ...deps.embedding.env });
+    const config = loadDenseConfig(env, 'query');
+    if (!query.trim() || query.length > config.maxInputChars) fail('INVALID', 'DENSE_QUERY_INVALID');
+    const fingerprint = denseConfigFingerprint(config);
+    const corpus = await readDenseProjectionCorpus(tx, admission.versions, config, fingerprint);
+    const corpusFingerprint = createHash('sha256').update(JSON.stringify([fingerprint, corpus])).digest('hex');
+    const permissionRequest: QueryPermissionRequest = {
+      purpose: 'NONPERSONAL_TECHNICAL_QUERY_EMBEDDING', queryHash: createHash('sha256').update(query).digest('hex'),
+      configFingerprint: fingerprint, maxAttempts: config.maxAttempts, totalBudgetMs: config.totalBudgetMs,
+      requestTimeoutMs: config.requestTimeoutMs, retryBaseDelayMs: config.retryBaseDelayMs,
+    };
+    const permission = await readAllowedQueryPermission(tx, deps, permissionRequest);
+    const queryWindow: ProcessingWindow = { stage: 'QUERY', expiresAt: permission.expiresAt, budgetMs: config.totalBudgetMs };
+    await checkProcessingWindow(tx, admission.validUntil, queryWindow);
+    return { deps, env, config, fingerprint, corpus, corpusFingerprint, permission, permissionRequest, authorityFingerprint: admission.authorityFingerprint,
+      queryWindow, admissionEnd: admission.validUntil, transport: deps.embedding.transport };
+  });
+  if (!initial) return null;
+
+  const { deps, env, config, fingerprint, permissionRequest, transport } = initial;
+  const assertCurrentQueryBinding = () => {
+    if (!isDeepStrictEqual(config, loadDenseConfig(deps.embedding.env, 'query')) || deps.embedding.transport !== transport) {
+      fail('STALE', 'DENSE_QUERY_AUTHORITY_CHANGED');
+    }
+  };
+  const atQueryBoundary = <T>(
+    admissionEnd: Date | null, windows: readonly ProcessingWindow[], act: () => T | Promise<T>,
+  ) => atProcessingBoundary(pool, admissionEnd, windows, () => {
+    assertCurrentQueryBinding();
+    return act();
+  });
+  const port = createEmbeddingProvider({ env }, transport === undefined ? {} : { transport });
+  const request: EmbeddingRequest = {
+    requestId: randomUUID(), configuredModelId: config.modelId,
+    configuredModelVersionOrRevision: config.modelVersionOrRevision,
+    outputType: 'dense', denseDimension: config.denseDimension, items: [query],
+  };
+  const outcome = await atQueryBoundary(initial.admissionEnd, [initial.queryWindow], () => port.embed(request));
+  if (outcome.kind === 'FAILED') embeddingFailure('QUERY', outcome.failure);
+  const [vector] = normalizeDenseDocumentResult(request, outcome.result);
+  const withCurrentCorpus = <T>(decide: (
+    tx: pg.PoolClient,
+    corpus: DenseCorpus,
+    versions: readonly ProfessionalKnowledgeVersionSnapshot[],
+    validUntil: Date | null,
+  ) => Promise<T>) => {
+    return withDenseRetrievalAdmission(scope, async (tx, admission) => {
+      if (admission.authorityFingerprint !== initial.authorityFingerprint) fail('STALE', 'DENSE_QUERY_AUTHORITY_CHANGED');
+      assertCurrentQueryBinding();
+      const corpus = await readDenseProjectionCorpus(tx, admission.versions, config, fingerprint);
+      if (!isDeepStrictEqual(corpus, initial.corpus)) fail('STALE', 'DENSE_CORPUS_CHANGED');
+      const permission = await readAllowedQueryPermission(tx, deps, permissionRequest);
+      if (!isDeepStrictEqual(permission, initial.permission)) fail('STALE', 'DENSE_QUERY_PERMISSION_CHANGED');
+      const queryWindow: ProcessingWindow = { stage: 'QUERY', expiresAt: permission.expiresAt, budgetMs: 0 };
+      await checkProcessingWindow(tx, admission.validUntil, queryWindow);
+      const result = await decide(tx, corpus, admission.versions, admission.validUntil);
+      await checkProcessingWindow(tx, admission.validUntil, queryWindow);
+      return { result, admissionEnd: admission.validUntil, queryWindow };
+    });
+  };
+
+  return {
+    withCurrentCorpus, atQueryBoundary, config,
+    rank: (tx: pg.PoolClient, corpus: DenseCorpus) => rankDenseProjection(tx, corpus, vector!, config, fingerprint),
+    provenance: {
+      configFingerprint: fingerprint, corpusFingerprint: initial.corpusFingerprint,
+      requestId: request.requestId, role: 'query' as const,
+      configuredModel: outcome.result.configuredModel, providerModelEcho: outcome.result.providerModelEcho,
+      observedResponseEnvelope: outcome.result.observedResponseEnvelope,
+    },
+  };
+}
+
+async function rankKnowledge(input: RankingInput) {
+  const prepared = await prepareDenseQuery(input);
+  if (!prepared) return { status: 'EMPTY' as const };
+  const ranked = await prepared.withCurrentCorpus(async (tx, corpus) => ({
+    status: 'OK' as const, cohort: corpus.map(({ rowRevision: _rowRevision, ...chunk }) => chunk),
+    ranking: await prepared.rank(tx, corpus), provenance: prepared.provenance,
+  }));
+  return prepared.atQueryBoundary(ranked.admissionEnd, [ranked.queryWindow], () => ranked.result);
+}
+
+export const rankDenseKnowledge = withDenseFailureClassification(rankKnowledge);
+
+async function readAllowedQueryPermission(
+  tx: pg.PoolClient,
+  deps: RankingDependencies,
+  request: QueryPermissionRequest,
+) {
+  const permission = await deps.readQueryPermission(tx, structuredClone(request));
+  if (permission.status === 'UNAVAILABLE') fail('BLOCKED', 'QUERY_PROCESSING_PERMISSION_UNAVAILABLE');
+  if (permission.status !== 'ALLOWED' || !isDeepStrictEqual(permission.request, request) ||
+      !permission.permissionRef.trim() || !(permission.expiresAt instanceof Date) ||
+      !Number.isFinite(permission.expiresAt.getTime())) fail('DENIED', 'QUERY_PROCESSING_PERMISSION_INVALID');
+  return structuredClone(permission);
 }
