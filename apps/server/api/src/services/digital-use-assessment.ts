@@ -890,7 +890,11 @@ function buildDigitalUseNodeContent(
   if (definition === null) throw sceneError('SCENE_NODE_NOT_FOUND');
   return {
     ...(definition.availability === 'AVAILABLE' && definition.quiz
-      ? { quiz: { items: [...definition.quiz.items], options: [...definition.quiz.options] } }
+      ? { quiz: {
+          preparationSectionHeading: definition.quiz.preparationSectionHeading,
+          items: [...definition.quiz.items],
+          options: [...definition.quiz.options],
+        } }
       : {}),
     nodeCode: definition.nodeCode,
     contentVersion: definition.contentVersion,

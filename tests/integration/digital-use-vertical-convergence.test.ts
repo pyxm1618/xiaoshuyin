@@ -1116,6 +1116,10 @@ describe('Digital Use vertical convergence', () => {
       contentVersion: 'phone-use-contract-v1', missing: [],
       quiz: { options: [{ value: true, label: '对' }, { value: false, label: '错' }] },
     });
+    const product = readFileSync('Docs/V1产品需求.md', 'utf8');
+    const preparation = product.split('## 制订手机使用合约的准备工作')[1]!.split('正误判断题：')[0]!.trim();
+    expect(quizContent.body).toBe(preparation + '\n\n接下来请回答 5 道正误判断题。');
+    expect(quizContent.quiz.preparationSectionHeading).toBe('## 制订手机使用合约的准备工作');
     expect(quizContent.quiz.items.map((item: { id: string }) => item.id)).toEqual(['Q1', 'Q2', 'Q3', 'Q4', 'Q5']);
     for (const item of quizContent.quiz.items) {
       expect(Object.keys(item).sort()).toEqual(['id', 'statement']);

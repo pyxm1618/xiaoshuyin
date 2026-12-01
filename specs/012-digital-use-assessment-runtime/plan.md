@@ -590,7 +590,7 @@ Every injected failure must roll back the whole business result. Forbidden parti
 
 ## 16. API Surface
 
-For FR-023 / V1-D15, deliver the five A4001 product-comprehension statements through the authorized reached-node read. Reuse the existing versioned Phone Contract asset and the ordered Boolean response accepted by the existing command. Verify the wrong attempt, public feedback, retry and A4002 transition on the ordinary dual-track flow.
+For FR-023 / V1-D15, deliver the complete frozen preparation text and five-question test notice before the five A4001 product-comprehension statements through the authorized reached-node read. Reuse the existing versioned Phone Contract asset and the ordered Boolean response accepted by the existing command. Verify the wrong attempt, public feedback, retry and A4002 transition on the ordinary dual-track flow.
 
 Only:
 

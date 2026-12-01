@@ -16692,6 +16692,10 @@
                         "quiz": {
                           "type": "object",
                           "properties": {
+                            "preparationSectionHeading": {
+                              "type": "string",
+                              "minLength": 1
+                            },
                             "items": {
                               "minItems": 5,
                               "maxItems": 5,
@@ -16745,6 +16749,7 @@
                             }
                           },
                           "required": [
+                            "preparationSectionHeading",
                             "items",
                             "options"
                           ],

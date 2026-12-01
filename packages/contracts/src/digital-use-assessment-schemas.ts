@@ -163,6 +163,7 @@ export type DigitalUseMissingContentItemType = z.infer<typeof DigitalUseMissingC
 
 export const DigitalUseNodeContentResponse = z.strictObject({
   quiz: z.strictObject({
+    preparationSectionHeading: z.string().min(1),
     items: z.array(z.strictObject({
       id: z.enum(['Q1', 'Q2', 'Q3', 'Q4', 'Q5']),
       statement: z.string().min(1),
