@@ -147,6 +147,19 @@
       }
     },
     {
+      "id": "intervention-definition-candidate-insert-migration-063",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/063_intervention_definition_candidate_insert.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "016-psychological-behavioral-intervention-contract-authority-reconciliation"
+        ]
+      }
+    },
+    {
       "id": "intervention-service",
       "match": {
         "kind": "PREFIX",
@@ -1965,6 +1978,45 @@
         "kind": "FEATURE",
         "features": [
           "common-core-goal-confirmgoal-runtime"
+        ]
+      }
+    },
+    {
+      "id": "dense-sparse-hybrid-retrieval-026",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/dense-sparse-hybrid-retrieval/retrieval.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "026-dense-sparse-hybrid-retrieval-foundation"
+        ]
+      }
+    },
+    {
+      "id": "dense-sparse-hybrid-representation-026",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/dense-sparse-hybrid-retrieval/representation.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "026-dense-sparse-hybrid-retrieval-foundation"
+        ]
+      }
+    },
+    {
+      "id": "dense-sparse-hybrid-fusion-026",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/dense-sparse-hybrid-retrieval/fusion.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "026-dense-sparse-hybrid-retrieval-foundation"
         ]
       }
     }
