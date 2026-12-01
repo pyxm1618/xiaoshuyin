@@ -1,9 +1,18 @@
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import pg from 'pg';
-import { expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { auth, commandHeaders, createFamily, createMember, loginWithLabel } from '../setup/api.js';
 import { candidateSession, confirmerDecision, startBinding } from '../setup/identity-binding.js';
 import { acceptInvite, buildParticipationApp, createCase, invite, withdrawParticipation } from '../setup/participation.js';
+import { createGoalResponsibilityTestDatabase } from '../setup/goal-responsibility-database.js';
+
+let closeDatabase: (() => Promise<void>) | undefined;
+beforeAll(async () => {
+  closeDatabase = await createGoalResponsibilityTestDatabase();
+});
+afterAll(async () => {
+  await closeDatabase?.();
+});
 
 it.each(['retract', 'withdraw without dependency', 'withdraw with dependency', 'expire a Goal-only baseline'] as const)(
   'maintains exact Goal responsibility on %s', async (ending) => {

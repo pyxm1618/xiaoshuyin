@@ -2,10 +2,19 @@ import { createInterventionDefinitionCandidate } from '../../apps/server/api/src
 import { TEST_ONLY_QUALIFICATION_PROVIDER, interventionSemantic } from '../support/intervention.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import pg from 'pg';
-import { expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { auth, commandHeaders, createFamily, createMember, loginWithLabel } from '../setup/api.js';
 import { candidateSession, confirmerDecision, startBinding } from '../setup/identity-binding.js';
 import { acceptInvite, buildParticipationApp, createCase, invite, withdrawParticipation } from '../setup/participation.js';
+import { createGoalResponsibilityTestDatabase } from '../setup/goal-responsibility-database.js';
+
+let closeDatabase: (() => Promise<void>) | undefined;
+beforeAll(async () => {
+  closeDatabase = await createGoalResponsibilityTestDatabase();
+});
+afterAll(async () => {
+  await closeDatabase?.();
+});
 
 it('records and retracts an active minor’s explicit Goal responsibility while preserving ordinary replies', async () => {
   const harness = await buildParticipationApp();
