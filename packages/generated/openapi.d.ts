@@ -324,6 +324,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ai-runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Recover the current status of an authorized dialogue run */
+        get: operations["getDialogueRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cases/{id}/messages/initial-statement-receipt": {
         parameters: {
             query?: never;
@@ -1393,6 +1410,41 @@ export interface components {
                 /** @constant */
                 kind: "CASE_SCOPED";
             };
+        } | {
+            /** @constant */
+            mode: "DIALOGUE";
+            content: string;
+        };
+        CreateCaseMessageResponse: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            caseId: string;
+            /** Format: date-time */
+            recordedAt: string;
+        } | {
+            /** Format: uuid */
+            message_id: string;
+            /** Format: uuid */
+            run_id: string;
+            /** @constant */
+            persisted: true;
+            /** @constant */
+            state: "FAILED";
+            /** @constant */
+            error_code: "DIALOGUE_RUNTIME_UNAVAILABLE";
+        };
+        DialogueRunReceiptResponse: {
+            /** Format: uuid */
+            message_id: string;
+            /** Format: uuid */
+            run_id: string;
+            /** @constant */
+            persisted: true;
+            /** @constant */
+            state: "FAILED";
+            /** @constant */
+            error_code: "DIALOGUE_RUNTIME_UNAVAILABLE";
         };
         CaseMessageResponse: {
             /** Format: uuid */
@@ -3824,13 +3876,15 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Message recorded */
+            /** @description Message recorded or terminal dialogue admission created */
             201: {
                 headers: {
+                    /** @description Present only for a dialogue admission. Resource path of the persisted run. */
+                    Location?: string;
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CaseMessageResponse"];
+                    "application/json": components["schemas"]["CreateCaseMessageResponse"];
                 };
             };
             /** @description `UNAUTHENTICATED` */
@@ -3867,6 +3921,64 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ValidationError"];
+                };
+            };
+            /** @description `INTERNAL_ERROR` */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternalError"];
+                };
+            };
+        };
+    };
+    getDialogueRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Persisted run status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DialogueRunReceiptResponse"];
+                };
+            };
+            /** @description `UNAUTHENTICATED` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnauthenticatedError"];
+                };
+            };
+            /** @description Current Family or authorized run not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CurrentFamilyNotFoundError"] | components["schemas"]["CaseNotFoundError"];
+                };
+            };
+            /** @description `CURRENT_FAMILY_AMBIGUOUS` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CurrentFamilyAmbiguousError"];
                 };
             };
             /** @description `INTERNAL_ERROR` */

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import { auth, commandHeaders, createFamily, idemKey, loginWithLabel } from '../setup/api.js';
 import { createAdminPool } from '../setup/db.js';
-import { acceptInvite, addBoundAdultTargetToFamily, invite } from '../setup/participation.js';
+import { acceptInvite, addBoundAdultNonManagerToFamily, invite } from '../setup/participation.js';
 
 describe('Dialogue run admission through the authenticated Case message route', () => {
   let app: Awaited<ReturnType<typeof buildApp>>;
@@ -31,7 +31,7 @@ describe('Dialogue run admission through the authenticated Case message route', 
     });
     expect(createdCase.statusCode).toBe(201);
     const { id: caseId } = createdCase.json();
-    const otherActor = await addBoundAdultTargetToFamily(
+    const otherActor = await addBoundAdultNonManagerToFamily(
       { app, admin: database, close: async () => app.close() },
       family.json().id,
       'dialogue-run-other-actor'

@@ -59,6 +59,7 @@ const FROZEN_SCHEMAS = [
   'ConsentRecord',
   'ConsentRequestResponse',
   'CreateCaseMessageRequest',
+  'CreateCaseMessageResponse',
   'InitialProblemStatementConflictError',
   'InitialProblemStatementReceiptResponse',
   'CreateCaseRequest',
@@ -76,6 +77,7 @@ const FROZEN_SCHEMAS = [
   'ProblemFormulationStatus',
   'ProblemFormulationReviewState',
   'DialogueMessageRef',
+  'DialogueRunReceiptResponse',
   'AssertionRef',
   'ObservationRef',
   'EvidenceRef',
@@ -193,6 +195,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       }
     }
     expect(operations.sort()).toEqual([
+      'GET /api/v1/ai-runs/{id}',
       'GET /api/v1/cases',
       'GET /api/v1/cases/{id}',
       'GET /api/v1/cases/{id}/interventions',
@@ -296,6 +299,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
     const spec = JSON.parse(readFileSync(SPEC_PATH, 'utf-8'));
     const allowedPaths = new Set([
       '/healthz',
+      '/api/v1/ai-runs/{id}',
       // FE002 plan Task 2: only the versioned unavailable entry projection.
       '/api/v1/service-entry',
       '/api/v1/auth/wechat',
