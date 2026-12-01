@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "changeId": "intervention-fact-read-scope",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "016-psychological-behavioral-intervention-contract-authority-reconciliation",
+      "specPath": "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation",
+      "implementationPaths": [
+        "apps/server/api/src/services/intervention-eligibility.ts"
+      ]
+    }
+  ]
+}

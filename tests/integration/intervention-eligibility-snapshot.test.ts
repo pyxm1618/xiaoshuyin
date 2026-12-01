@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
@@ -153,6 +153,8 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
       requiredAssessmentReport?: keyof Awaited<ReturnType<typeof confirmAssessmentWithConflict>>;
       nonStaffFamilyActor?: boolean;
       requiredParticipation?: boolean;
+      applicableConditions?: ReturnType<typeof interventionSemantic>['applicable_conditions'];
+      exclusionConditions?: ReturnType<typeof interventionSemantic>['exclusion_or_contraindication_conditions'];
     } = {}
   ): Promise<Fixture> {
     const manager = await loginWithLabel(app, 's16-snapshot-' + label);
@@ -280,8 +282,8 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
         evidenceAssertionId === null
           ? []
           : ['ASSERTION:' + evidenceAssertionId.toLowerCase()],
-      applicable_conditions: [],
-      exclusion_or_contraindication_conditions: [],
+      applicable_conditions: options.applicableConditions ?? [],
+      exclusion_or_contraindication_conditions: options.exclusionConditions ?? [],
       age_and_development_scope: {
         min_age_years: null,
         max_age_years: null,
@@ -365,6 +367,153 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
     await new Promise((resolve) => setTimeout(resolve, milliseconds));
     expect(settled).toBe(false);
   }
+
+  it('reads exactly the approved condition keys once in the authorized Case transaction', async () => {
+    const f = await fixture('scoped-facts-' + crypto.randomUUID(), {
+      applicableConditions: [
+        { fact_ref: 'test.sourceA', operator: 'EQUALS', value: 0 },
+        { fact_ref: 'test.sourceA', operator: 'EXISTS' },
+      ],
+      exclusionConditions: [{ fact_ref: 'test.sourceB', operator: 'EQUALS', value: true }],
+    });
+    const actor = { accountId: f.manager.accountId, personId: f.manager.personId };
+    const definition = { id: f.definitionId, version: f.version, contentHash: f.contentHash };
+    const caseResult = await admin.query<{ version: number }>(
+      'SELECT version FROM cases WHERE id = $1', [f.caseId]
+    );
+    const resolveFacts = vi.fn<InterventionEligibilityOwnerAdapters['resolveFacts']>(
+      async (tx) => {
+        const currentCase = await tx.query(
+          'SELECT family_id FROM cases WHERE id = $1', [f.caseId]
+        );
+        expect(currentCase.rows).toEqual([{ family_id: f.familyId }]);
+        return { 'test.sourceA': 0, 'test.sourceB': false };
+      }
+    );
+
+    const result = await evaluateCurrentInterventionEligibility(
+      appDb,
+      { actor, definition, familyId: f.familyId, caseId: f.caseId },
+      { ...passAdapters, resolveFacts },
+      authorityFor(f),
+      exactPackage
+    );
+
+    expect(result.allowed).toBe(true);
+    expect(resolveFacts).toHaveBeenCalledTimes(1);
+    expect(resolveFacts.mock.calls[0]?.[1]).toMatchObject({
+      actor,
+      definition,
+      familyId: f.familyId,
+      caseId: f.caseId,
+      caseVersion: caseResult.rows[0]?.version,
+      scenePackageVersion: 'v1',
+      requiredFactRefs: ['test.sourceA', 'test.sourceB'],
+    });
+  });
+
+  it('does not read requested facts before current release and family gates are satisfied', async () => {
+    const f = await fixture('blocked-facts-' + crypto.randomUUID(), {
+      applicableConditions: [{ fact_ref: 'test.source', operator: 'EXISTS' }],
+    });
+    const input = {
+      actor: { accountId: f.manager.accountId, personId: f.manager.personId },
+      familyId: f.familyId,
+      caseId: f.caseId,
+      definition: { id: f.definitionId, version: f.version, contentHash: f.contentHash },
+    };
+    const resolveFacts = vi.fn<InterventionEligibilityOwnerAdapters['resolveFacts']>(
+      async () => ({ 'test.source': true })
+    );
+    const adapters = { ...passAdapters, resolveFacts };
+    const approved = authorityFor(f);
+    const excluded: DigitalUseInterventionInclusionProvider = {
+      async resolve() { return { status: 'NOT_INCLUDED' }; },
+    };
+    const differentContent: DigitalUseInterventionInclusionProvider = {
+      async resolve(inclusion) {
+        return { status: 'INCLUDED', inclusion: { ...inclusion, contentHash: 'different' } };
+      },
+    };
+    const withdrawn = {
+      resolve: approved.resolve,
+      async revalidate() { return null; },
+    };
+
+    for (const [ownerAdapters, authority, inclusion] of [
+      [adapters, professionalProvider(), exactPackage],
+      [adapters, approved, excluded],
+      [adapters, approved, differentContent],
+      [adapters, withdrawn, exactPackage],
+      [{ ...adapters, async evaluateCompliance() { return 'UNKNOWN' as const; } }, approved, exactPackage],
+    ] as const) {
+      const result = await evaluateCurrentInterventionEligibility(
+        appDb, input, ownerAdapters, authority, inclusion
+      );
+      expect(result.allowed).toBe(false);
+      expect(resolveFacts.mock.calls.length).toBe(0);
+    }
+
+    const outsider = await loginWithLabel(app, 's16-facts-outsider-' + crypto.randomUUID());
+    await expect(evaluateCurrentInterventionEligibility(
+      appDb,
+      { ...input, actor: { accountId: outsider.accountId, personId: outsider.personId } },
+      adapters,
+      approved,
+      exactPackage
+    )).rejects.toBeTruthy();
+    expect(resolveFacts.mock.calls.length).toBe(0);
+
+    const noConditions = await fixture('no-facts-' + crypto.randomUUID());
+    const noConditionsResult = await evaluateCurrentInterventionEligibility(
+      appDb,
+      {
+        actor: { accountId: noConditions.manager.accountId, personId: noConditions.manager.personId },
+        familyId: noConditions.familyId,
+        caseId: noConditions.caseId,
+        definition: { id: noConditions.definitionId, version: noConditions.version, contentHash: noConditions.contentHash },
+      },
+      adapters,
+      authorityFor(noConditions),
+      exactPackage
+    );
+    expect(noConditionsResult.allowed).toBe(true);
+    expect(resolveFacts.mock.calls.length).toBe(0);
+  });
+
+  it('discards facts when the release is withdrawn while reading them', async () => {
+    const factRef = 'test.withdrawn';
+    const f = await fixture('withdrawn-facts-' + crypto.randomUUID(), {
+      applicableConditions: [{ fact_ref: factRef, operator: 'EXISTS' }],
+    });
+    const approved = authorityFor(f);
+    let withdrawn = false;
+    const resolveFacts = vi.fn<InterventionEligibilityOwnerAdapters['resolveFacts']>(
+      async () => {
+        withdrawn = true;
+        return { [factRef]: false };
+      }
+    );
+    const result = await evaluateCurrentInterventionEligibility(
+      appDb,
+      {
+        actor: { accountId: f.manager.accountId, personId: f.manager.personId },
+        familyId: f.familyId,
+        caseId: f.caseId,
+        definition: { id: f.definitionId, version: f.version, contentHash: f.contentHash },
+      },
+      { ...passAdapters, resolveFacts },
+      {
+        resolve: approved.resolve,
+        async revalidate(input) { return withdrawn ? null : approved.revalidate(input); },
+      },
+      exactPackage
+    );
+    expect(resolveFacts).toHaveBeenCalledTimes(1);
+    expect(result.allowed).toBe(false);
+    expect(result.approvalStatus).toBe('UNAVAILABLE');
+    expect(result.applicableConditionResult).toBe('UNKNOWN');
+  });
 
   it('allows an authorized non-staff Family manager to evaluate exact eligibility while mutation stays blocked', async () => {
     const f = await fixture('non-staff-' + crypto.randomUUID(), {
@@ -1121,7 +1270,12 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
 
 
   it('blocks when exact Approval expires during package await before the final decision boundary', async () => {
-    const f = await fixture('approval-expiry-race-' + crypto.randomUUID());
+    const f = await fixture('approval-expiry-race-' + crypto.randomUUID(), {
+      applicableConditions: [{ fact_ref: 'test.expired', operator: 'EXISTS' }],
+    });
+    const resolveFacts = vi.fn<InterventionEligibilityOwnerAdapters['resolveFacts']>(
+      async () => ({ 'test.expired': true })
+    );
     let proof: ReturnType<typeof professionalProof> | null = null;
     const provider = {
       async resolve() {
@@ -1163,7 +1317,7 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
         },
         consideredDefinitions: [],
       },
-      passAdapters,
+      { ...passAdapters, resolveFacts },
       provider,
       blockingPackage
     );
@@ -1176,6 +1330,7 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
     releasePackage();
 
     const result = await eligibility;
+    expect(resolveFacts.mock.calls.length).toBe(0);
     expect(result.allowed).toBe(false);
     expect(result.approvalStatus).toBe('INVALID');
     expect(result.professionalAuthorityBlockers).toContain('APPROVAL_EXPIRED');

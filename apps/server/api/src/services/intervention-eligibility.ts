@@ -12,7 +12,9 @@ import {
   getSceneNodeState,
   lockCurrentProblemFormulation,
   type InterventionDefinitionExactRef,
+  type InterventionEligibilityInput,
   type InterventionEligibilityResult,
+  type InterventionDefinitionRecord,
   type InterventionGateState,
 } from '@xiaoshuyin/domain';
 import {
@@ -28,12 +30,13 @@ import {
   productionDigitalUseInterventionInclusionProvider,
   type DigitalUseInterventionInclusionProvider,
 } from '@xiaoshuyin/scenes/digital-use';
-import { requireFamilyAction } from '../authz.js';
+import { requireFamilyAction, type FamilyActionRequest } from '../authz.js';
 import { withDrizzleRlsTransaction } from '../db/drizzle-tx.js';
 import {
   resolveInterventionProfessionalAuthority,
   unavailableProductionInterventionProfessionalAuthorityProvider,
   type InterventionProfessionalAuthorityProvider,
+  type InterventionProfessionalAuthorityResult,
 } from './intervention-professional-authority.js';
 import { isUsableProblemFormulationExecutionBasis } from './problem-formulations.js';
 
@@ -49,21 +52,19 @@ export interface InterventionEligibilityOwnerAdapters {
       actor: { accountId: string; personId: string };
     }
   ) => Promise<{ ageYears: number | null; developmentStages: readonly string[] }>;
+  /** The owner adapter validates the actual subject, purpose and evidence provenance. */
   readonly resolveFacts: (
     tx: pg.PoolClient,
     input: {
       familyId: string;
       caseId: string;
+      caseVersion: number;
       actor: { accountId: string; personId: string };
+      definition: InterventionDefinitionExactRef;
+      scenePackageVersion: string;
+      requiredFactRefs: readonly string[];
     }
-  ) => Promise<
-    Readonly<
-      Record<
-        string,
-        string | number | boolean | readonly (string | number | boolean)[]
-      >
-    >
-  >;
+  ) => Promise<InterventionEligibilityInput['facts']>;
   readonly resolveParticipation: (
     tx: pg.PoolClient,
     input: {
@@ -191,6 +192,50 @@ export const productionInterventionOwnerAdapters:
     },
   });
 
+async function revalidateExactInterventionApproval(
+  professionalProvider: InterventionProfessionalAuthorityProvider,
+  definition: InterventionDefinitionRecord,
+  professional: Extract<InterventionProfessionalAuthorityResult, { status: 'VALID' }>,
+  now: () => number
+): Promise<InterventionProfessionalAuthorityResult> {
+  const revalidated = await resolveInterventionProfessionalAuthority(
+    professionalProvider,
+    {
+      definitionId: definition.id,
+      definitionVersion: definition.version,
+      contentHash: definition.contentHash,
+      sceneId: definition.sceneId,
+      sourceRefs: definition.semantic.professional_source_refs,
+      approvalScope: definition.sceneId,
+    },
+    'REVALIDATE',
+    now,
+    {
+      approvalProofRef: professional.approvalProofRef,
+      artifactIdentity: professional.artifactIdentity,
+    }
+  );
+  if (revalidated.status !== 'VALID') return revalidated;
+  return (
+    revalidated.approvalProofRef === professional.approvalProofRef &&
+    revalidated.artifactIdentity === professional.artifactIdentity &&
+    revalidated.reviewerIdentityRef === professional.reviewerIdentityRef &&
+    revalidated.qualificationRef === professional.qualificationRef &&
+    revalidated.proof.staffAuthority.assignmentRef ===
+      professional.proof.staffAuthority.assignmentRef &&
+    revalidated.proof.staffAuthority.scopeRef ===
+      professional.proof.staffAuthority.scopeRef &&
+    revalidated.proof.professionalQualification.scopeRef ===
+      professional.proof.professionalQualification.scopeRef &&
+    revalidated.proof.reviewedAt === professional.proof.reviewedAt &&
+    revalidated.proof.effectiveFrom === professional.proof.effectiveFrom &&
+    revalidated.proof.effectiveTo === professional.proof.effectiveTo &&
+    revalidated.proof.publishedAt === professional.proof.publishedAt
+      ? revalidated
+      : ({ status: 'INVALID', reason: 'APPROVAL_PROOF_CHANGED' } as const)
+  );
+}
+
 async function readCurrentInterventionEligibilityInTransaction(
   tx: pg.PoolClient,
   input: {
@@ -209,7 +254,7 @@ async function readCurrentInterventionEligibilityInTransaction(
   // Authorization is first and uses the frozen CASE_READ + FAMILY_MANAGEMENT
   // composition. No protected professional/package/family details are read
   // before this succeeds.
-  await requireFamilyAction(tx, {
+  const authorization = {
     accountId: input.actor.accountId,
     personId: input.actor.personId,
     familyId: input.familyId,
@@ -217,7 +262,8 @@ async function readCurrentInterventionEligibilityInTransaction(
     action: 'CASE_READ',
     purpose: 'FAMILY_MANAGEMENT',
     resource: { type: 'CASE', familyId: input.familyId, caseId: input.caseId },
-  });
+  } satisfies FamilyActionRequest;
+  await requireFamilyAction(tx, authorization);
 
   // Decision-boundary authority pin: use the existing Case owner row lock.
   // Under READ COMMITTED this sees the latest committed authority and prevents
@@ -317,14 +363,9 @@ async function readCurrentInterventionEligibilityInTransaction(
     definition?.semantic.participation_and_consent_requirements
       .required_consent_purposes ?? [];
 
-  const [ageDevelopment, facts, participation, consent, compliance] =
+  const [ageDevelopment, participation, consent, compliance] =
     await Promise.all([
       adapters.resolveAgeDevelopment(tx, {
-        familyId: input.familyId,
-        caseId: input.caseId,
-        actor: input.actor,
-      }),
-      adapters.resolveFacts(tx, {
         familyId: input.familyId,
         caseId: input.caseId,
         actor: input.actor,
@@ -379,62 +420,79 @@ async function readCurrentInterventionEligibilityInTransaction(
         definitionVersion: finalDefinition.version,
         contentHash: finalDefinition.contentHash,
       });
-      packageInclusion = inclusion.status === 'INCLUDED' ? 'PASS' : 'BLOCK';
+      if (inclusion.status === 'NOT_INCLUDED') {
+        packageInclusion = 'BLOCK';
+      } else if (
+        inclusion.status === 'INCLUDED' &&
+        inclusion.inclusion.scenePackageVersion === scenePackageVersion &&
+        inclusion.inclusion.definitionId === finalDefinition.id &&
+        inclusion.inclusion.definitionVersion === finalDefinition.version &&
+        inclusion.inclusion.contentHash === finalDefinition.contentHash
+      ) {
+        packageInclusion = 'PASS';
+      }
     } catch {
       // Technical package-owner failure is not equivalent to "not included".
       packageInclusion = 'UNKNOWN';
     }
   }
 
-  // All other async authority dependencies are now complete. Re-establish the
-  // exact original Professional Approval proof last, and capture the timestamp
-  // used by the synchronous lifecycle/effective-period validation. No external
-  // authority await occurs between this point and deterministic eligibility.
+  let facts: InterventionEligibilityInput['facts'] = {};
   let finalProfessional = professional;
   let decisionTimestamp = Date.now();
   if (professional.status === 'VALID' && finalDefinition !== null) {
-    const revalidated = await resolveInterventionProfessionalAuthority(
-      professionalProvider,
-      {
-        definitionId: finalDefinition.id,
-        definitionVersion: finalDefinition.version,
-        contentHash: finalDefinition.contentHash,
-        sceneId: finalDefinition.sceneId,
-        sourceRefs: finalDefinition.semantic.professional_source_refs,
-        approvalScope: finalDefinition.sceneId,
-      },
-      'REVALIDATE',
-      () => {
+    const conditions = [
+      ...finalDefinition.semantic.applicable_conditions,
+      ...finalDefinition.semantic.exclusion_or_contraindication_conditions,
+    ];
+    const requiredFactRefs = [...new Set(conditions.map(({ fact_ref }) => fact_ref))];
+    const revalidate = () => revalidateExactInterventionApproval(
+      professionalProvider, finalDefinition, professional, () => {
         decisionTimestamp = Date.now();
         return decisionTimestamp;
-      },
-      {
-        approvalProofRef: professional.approvalProofRef,
-        artifactIdentity: professional.artifactIdentity,
       }
     );
-    if (revalidated.status !== 'VALID') {
-      finalProfessional = revalidated;
-    } else {
-      finalProfessional =
-        revalidated.approvalProofRef === professional.approvalProofRef &&
-        revalidated.artifactIdentity === professional.artifactIdentity &&
-        revalidated.reviewerIdentityRef === professional.reviewerIdentityRef &&
-        revalidated.qualificationRef === professional.qualificationRef &&
-        revalidated.proof.staffAuthority.assignmentRef ===
-          professional.proof.staffAuthority.assignmentRef &&
-        revalidated.proof.staffAuthority.scopeRef ===
-          professional.proof.staffAuthority.scopeRef &&
-        revalidated.proof.professionalQualification.scopeRef ===
-          professional.proof.professionalQualification.scopeRef &&
-        revalidated.proof.reviewedAt === professional.proof.reviewedAt &&
-        revalidated.proof.effectiveFrom === professional.proof.effectiveFrom &&
-        revalidated.proof.effectiveTo === professional.proof.effectiveTo &&
-        revalidated.proof.publishedAt === professional.proof.publishedAt
-          ? revalidated
-          : ({ status: 'INVALID', reason: 'APPROVAL_PROOF_CHANGED' } as const);
+
+    if (
+      requiredFactRefs.length > 0 &&
+      packageInclusion === 'PASS' &&
+      scenePackageVersion !== null &&
+      // The definition row tracks retirement/supersession. Approval and
+      // publication are proven by the independent provider.
+      finalDefinition.state === 'CANDIDATE' &&
+      caseRow.is_primary &&
+      caseRow.status === 'OPEN' &&
+      authoritativeFormulation !== null &&
+      compliance === 'PASS' &&
+      requiredParticipation.every((ref) => participation[ref] === 'PASS') &&
+      requiredConsent.every((purpose) => consent[purpose] === 'PASS')
+    ) {
+      // Recheck the current proof before the owner reads family evidence and
+      // again at the decision boundary if facts were read.
+      finalProfessional = await revalidate();
+      if (finalProfessional.status === 'VALID') {
+        await requireFamilyAction(tx, authorization);
+        facts = await adapters.resolveFacts(tx, {
+          familyId: caseRow.family_id,
+          caseId: caseRow.id,
+          caseVersion: caseRow.version,
+          actor: input.actor,
+          definition: {
+            id: finalDefinition.id,
+            version: finalDefinition.version,
+            contentHash: finalDefinition.contentHash,
+            sceneId: finalDefinition.sceneId,
+            interventionCode: finalDefinition.interventionCode,
+          },
+          scenePackageVersion,
+          requiredFactRefs,
+        });
+        await requireFamilyAction(tx, authorization);
+      }
     }
+    if (finalProfessional.status === 'VALID') finalProfessional = await revalidate();
   }
+  if (finalProfessional.status !== 'VALID') facts = {};
 
   const result = evaluateInterventionEligibility({
     authorization: 'PASS',
