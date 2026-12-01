@@ -1009,6 +1009,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
   registerParticipationRoutes(app, pool, {
     inviteTtlSeconds: runtime.participationInviteTtlSeconds,
     inviteTokenSecret: runtime.participationInviteTokenSecret,
+    sessionSecret: runtime.sessionSecret,
   });
 
   // Slice 006: exactly six identity-binding capability routes.

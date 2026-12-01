@@ -13,6 +13,8 @@ import {
   CreateParticipationInviteResponse,
   DeclineParticipationRequest,
   ErrorSchema,
+  GoalResponsibilityParticipationReceipt,
+  GoalResponsibilityParticipationRequest,
   InvitationNotAvailableError,
   ParticipationAlreadyExistsError,
   ParticipationInvitePublicView,
@@ -80,12 +82,17 @@ import {
   type IdempotentCommandConfig,
 } from '../idempotency.js';
 import { toHttpError } from '../plugins/error-handler.js';
+import { executeGoalResponsibilityCommand } from '../services/goal-responsibility.js';
 import { recordDialogueMessage } from '../../../../../packages/domain/src/internal/message-writer.js';
 
 const TAG = ['participation'];
 const BEARER = [{ bearerAuth: [] }];
 const IdParams = z.object({ id: z.string().meta({ format: 'uuid' }) });
 const ParticipationIdParams = z.object({ id: z.string().uuid() });
+const ParticipationResponseRequest = z.union([
+  CreateParticipationResponseRequest,
+  GoalResponsibilityParticipationRequest,
+]);
 const TokenParams = z.object({ token: z.string() });
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -93,6 +100,7 @@ const UUID_PATTERN =
 export interface ParticipationRouteOptions {
   inviteTtlSeconds: number;
   inviteTokenSecret: string;
+  sessionSecret: string;
 }
 
 function typedError(code: string, message: string): Error & {
@@ -935,12 +943,12 @@ export function registerParticipationRoutes(
       onRequest: app.authenticate,
       schema: {
         tags: TAG,
-        summary: 'Submit a child-authored participation response message',
+        summary: 'Submit an own participation response or Goal responsibility',
         security: BEARER,
         params: ParticipationIdParams,
-        body: CreateParticipationResponseRequest,
+        body: ParticipationResponseRequest,
         response: {
-          201: ParticipationResponseDto,
+          201: z.union([ParticipationResponseDto, GoalResponsibilityParticipationReceipt]),
           401: ErrorSchema,
           403: ErrorSchema,
           404: ParticipationNotFoundError,
@@ -961,17 +969,30 @@ export function registerParticipationRoutes(
       }
       const participationId = params.data.id;
 
-      const parsed = CreateParticipationResponseRequest.safeParse(req.body);
+      const parsed = ParticipationResponseRequest.safeParse(req.body);
       if (!parsed.success) {
         throw typedError('VALIDATION_ERROR', 'Invalid response body');
       }
-      const content = parsed.data.content;
       const idempotencyKey =
         (req.headers['idempotency-key'] as string | undefined) ??
         parsed.data.idempotencyKey;
       if (!idempotencyKey || idempotencyKey.length < 8 || idempotencyKey.length > 128) {
         throw typedError('VALIDATION_ERROR', 'Valid idempotencyKey is required');
       }
+
+      if ('operation' in parsed.data) {
+        const outcome = await executeGoalResponsibilityCommand(pool, {
+          actor: { accountId: actorAccountId, personId: actorPersonId },
+          ...(req.headers.authorization ? { authorization: req.headers.authorization } : {}),
+          sessionSecret: options.sessionSecret,
+          participationId,
+          command: parsed.data,
+          idempotencyKey,
+        });
+        return sendCommandOutcome(reply, outcome);
+      }
+
+      const content = parsed.data.content;
       const requestHash = hashPayload({ participationId, content });
 
       // Finding #32: current authorization and idempotency replay must share

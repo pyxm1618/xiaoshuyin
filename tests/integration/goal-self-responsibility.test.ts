@@ -146,14 +146,15 @@ it('records and retracts an active minor’s explicit Goal responsibility while 
 
     const basisCase = await app.inject({ method: 'GET', url: casePath, headers: auth(manager.token) });
     expect(basisCase.statusCode, basisCase.body).toBe(200);
-    const commitment = await app.inject({
-      method: 'POST', url: responsesUrl, headers: commandHeaders(childToken, 'goal-commitment'),
+    const confirmRequest = {
+      method: 'POST' as const, url: responsesUrl, headers: commandHeaders(childToken, 'goal-commitment'),
       payload: {
         operation: 'CONFIRM_GOAL_RESPONSIBILITY', goalId: goal.goalId, goalVersion: goal.goalVersion,
         expectedCaseVersion: basisCase.json().version,
         responsibility: 'I will leave my phone outside my bedroom on school nights.',
       },
-    });
+    };
+    const commitment = await app.inject(confirmRequest);
     expect(commitment.statusCode, commitment.body).toBe(201);
     expect(commitment.json()).toEqual({
       operation: 'CONFIRM_GOAL_RESPONSIBILITY', participationId, goalId: goal.goalId,
@@ -161,6 +162,9 @@ it('records and retracts an active minor’s explicit Goal responsibility while 
     });
 
     const originalAssertionId = commitment.json().assertionId;
+    const confirmRetry = await app.inject(confirmRequest);
+    expect(confirmRetry.statusCode, confirmRetry.body).toBe(201);
+    expect(confirmRetry.json()).toEqual(commitment.json());
     const retractRequest = {
       method: 'POST' as const, url: responsesUrl, headers: commandHeaders(childToken, 'goal-retraction'),
       payload: { operation: 'RETRACT_GOAL_RESPONSIBILITY', assertionId: originalAssertionId },
@@ -173,6 +177,9 @@ it('records and retracts an active minor’s explicit Goal responsibility while 
       retractedAssertionId: originalAssertionId,
     });
     expect(retraction.json().assertionId).not.toBe(originalAssertionId);
+    const withdrawnConfirmation = await app.inject(confirmRequest);
+    expect(withdrawnConfirmation.statusCode, withdrawnConfirmation.body).toBe(409);
+    expect(withdrawnConfirmation.json()).not.toHaveProperty('assertionId');
     const replay = await app.inject(retractRequest);
     expect(replay.statusCode, replay.body).toBe(201);
     expect(replay.json()).toEqual(retraction.json());

@@ -51,9 +51,30 @@ interface CommitmentResult {
   recorded_at: Date;
 }
 
+type CommitmentCommand = GoalResponsibilityParticipationRequestType['operation'] |
+  'REVALIDATE_CONFIRMATION_RECEIPT';
+
 function commandError(code: string, message?: string) {
   const error = toHttpError(code, message);
   return Object.assign(new Error(error.message), error);
+}
+
+function mapCommitFailure(error: unknown): unknown {
+  if (!(error instanceof Error) || !('code' in error)) return error;
+  if (error.code === '23514' && error.message === 'GOAL_RESPONSIBILITY_BASIS_CHANGED') {
+    return commandError('CASE_PHASE_CONFLICT', 'Goal responsibility basis changed');
+  }
+  if (error.code !== '42501') return error;
+  switch (error.message) {
+    case 'GOAL_RESPONSIBILITY_NOT_FOUND':
+      return commandError('PARTICIPATION_NOT_FOUND');
+    case 'GOAL_RESPONSIBILITY_PROCESSING_DISALLOWED':
+      return commandError('FORBIDDEN', 'Participation processing disallowed');
+    case 'GOAL_RESPONSIBILITY_COMMIT_INVALID':
+      return commandError('FORBIDDEN', 'Goal responsibility commit not authorized');
+    default:
+      return error;
+  }
 }
 
 function signCommitment(payload: string) {
@@ -136,13 +157,12 @@ export async function executeGoalResponsibilityCommand(
   const cfg: IdempotentCommandConfig = {
     ...actor,
     purpose: PURPOSE,
-    // These two command names are registered with the consumer route.
-    commandType: (confirming ? 'GOAL_RESPONSIBILITY_CONFIRM' : 'GOAL_RESPONSIBILITY_RETRACT') as IdempotentCommandConfig['commandType'],
+    commandType: confirming ? 'GOAL_RESPONSIBILITY_CONFIRM' : 'GOAL_RESPONSIBILITY_RETRACT',
     idempotencyKey,
     requestHash: hashPayload({ participationId, operation: command.operation, ...intent }),
   };
 
-  return withIdentityTransaction(pool, { accountId: actor.accountId, purpose: 'SELF_IDENTITY' }, async (tx) => {
+  return withIdentityTransaction(pool, { accountId: actor.accountId, purpose: 'SELF_IDENTITY' }, async (tx): Promise<CommandOutcome> => {
     await assertIdentityContextMatches(tx, { ...actor, purpose: 'SELF_IDENTITY' });
     const account = await getAccountById(tx, actor.accountId, 'FOR SHARE');
     if (!account || !hasAuthenticatedSessionAuthority(
@@ -191,10 +211,10 @@ export async function executeGoalResponsibilityCommand(
     requireCurrentSession(session.exp, clock.current_time);
 
     const originalAssertionId = confirming ? null : command.assertionId.toLowerCase();
-    const outcome = await runLockedIdempotentCommandInTransaction(tx, cfg, async () => {
+    const commit = async (operation: CommitmentCommand, assertionId: string) => {
       const payload = JSON.stringify({
         protocol: PROTOCOL,
-        command: command.operation,
+        command: operation,
         ...actor,
         sessionEpoch: session.epoch,
         sessionExp: session.exp,
@@ -203,7 +223,7 @@ export async function executeGoalResponsibilityCommand(
         participationId: participation.id,
         currentCaseVersion: caseRow.version,
         originalAssertionId,
-        resultAssertionId: randomUUID(),
+        resultAssertionId: assertionId,
         requestHash: cfg.requestHash,
         idempotencyKeyHash: createHash('sha256').update(idempotencyKey, 'utf8').digest('hex'),
         transactionId: clock.transaction_id,
@@ -217,7 +237,11 @@ export async function executeGoalResponsibilityCommand(
         [keyId, payload, mac]
       );
       if (rows.length !== 1 || !rows[0]) throw commandError('INTERNAL_ERROR');
-      const result = rows[0];
+      return rows[0];
+    };
+
+    const outcome = await runLockedIdempotentCommandInTransaction(tx, cfg, async () => {
+      const result = await commit(command.operation, randomUUID());
       return {
         status: 201,
         body: GoalResponsibilityParticipationReceipt.parse({
@@ -231,19 +255,32 @@ export async function executeGoalResponsibilityCommand(
         }),
       };
     });
-    // The app role cannot re-read protected assertion lineage. Until a scoped
-    // protected receipt recheck is admitted, do not disclose an old confirmation.
     if (outcome.action !== 'REPLAY') return outcome;
-    if (confirming) {
-      throw commandError('CASE_PHASE_CONFLICT', 'Goal responsibility confirmation cannot be replayed');
-    }
+
     const receipt = GoalResponsibilityParticipationReceipt.safeParse(outcome.body);
     if (!receipt.success || outcome.status !== 201 ||
-        receipt.data.operation !== 'RETRACT_GOAL_RESPONSIBILITY' ||
-        receipt.data.participationId !== participation.id ||
-        receipt.data.retractedAssertionId !== originalAssertionId) {
+        receipt.data.operation !== command.operation ||
+        receipt.data.participationId !== participation.id) {
+      throw commandError('INTERNAL_ERROR');
+    }
+    if (receipt.data.operation === 'RETRACT_GOAL_RESPONSIBILITY') {
+      if (receipt.data.retractedAssertionId !== originalAssertionId) throw commandError('INTERNAL_ERROR');
+      return { ...outcome, body: receipt.data };
+    }
+
+    if (!confirming || receipt.data.goalId !== command.goalId.toLowerCase() ||
+        receipt.data.basisGoalVersion !== command.goalVersion) {
+      throw commandError('INTERNAL_ERROR');
+    }
+    const source = await commit('REVALIDATE_CONFIRMATION_RECEIPT', receipt.data.assertionId);
+    if (source.assertion_id !== receipt.data.assertionId ||
+        source.goal_id !== receipt.data.goalId ||
+        source.basis_goal_version !== receipt.data.basisGoalVersion ||
+        source.recorded_at.toISOString() !== receipt.data.recordedAt) {
       throw commandError('INTERNAL_ERROR');
     }
     return { ...outcome, body: receipt.data };
+  }).catch((error: unknown) => {
+    throw mapCommitFailure(error);
   });
 }
