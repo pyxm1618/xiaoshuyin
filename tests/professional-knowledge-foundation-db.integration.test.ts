@@ -34,7 +34,10 @@ describe('Slice 17 Professional Knowledge persistence', () => {
             'knowledge_audit_ledger','knowledge_idempotency'
           )`
     );
-    expect(forbidden.rows).toEqual([]);
+    const { rowCount: projectionApplied } = await admin.query(
+      "SELECT 1 FROM public.schema_migrations WHERE filename = '042_knowledge_embeddings.sql'"
+    );
+    expect(forbidden.rows).toEqual(projectionApplied ? [{ table_name: 'knowledge_embeddings' }] : []);
   });
 
   it('separates lifecycle, review and validity constraints mechanically', async () => {
