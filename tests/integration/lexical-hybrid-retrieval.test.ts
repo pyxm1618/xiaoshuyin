@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { Client, Pool } from 'pg';
+import { Client, Pool, type PoolClient } from 'pg';
 import { expect, it, vi } from 'vitest';
 import { withProfessionalKnowledgeAdminTransaction } from '../../apps/server/api/src/db/tx.js';
 import { persistDenseProjection } from '../../apps/server/api/src/ai/dense-retrieval/repository.js';
@@ -215,12 +215,33 @@ it('runs Candidate B only on the verified PostgreSQL lexical substrate', async (
       expect((await fixture.pool.query('SELECT id FROM knowledge_embeddings')).rows).toEqual([]);
       const decisions: { lane: string; pid: number; xid: string; texts?: string[] }[] = [];
       let failLexicalQuery = false;
+      let postCommit: { cutoff: Date } | undefined;
+      let expiredAfterCommit = false;
+      async function expireOnCommit(client: PoolClient, budgetMs: number) {
+        const { rows: [clock] } = await client.query<{ cutoff: Date }>(
+          "SELECT clock_timestamp() + interval '500 milliseconds' AS cutoff",
+        );
+        postCommit = { cutoff: clock!.cutoff };
+        return new Date(clock!.cutoff.getTime() + budgetMs);
+      }
       retrievalPool = new Pool({ connectionString: appUrl });
       retrievalPool.on('connect', client => {
         client.query = new Proxy(client.query, {
           apply(original, receiver, args) {
-            if (typeof args[0] !== 'string') return Reflect.apply(original, receiver, args);
-            const sql = args[0];
+            const sql = typeof args[0] === 'string' ? args[0] : args[0]?.text;            if (typeof sql !== 'string') return Reflect.apply(original, receiver, args);
+            if (sql.trim().toLowerCase() === 'commit' && postCommit) {
+              const { cutoff } = postCommit;
+              postCommit = undefined;
+              return Promise.resolve(Reflect.apply(original, receiver, args)).then(async result => {
+                const { rows: [clock] } = await admin!.query<{ expired: boolean }>(
+                  `SELECT clock_timestamp() >= $1::timestamptz AS expired
+                   FROM pg_sleep(GREATEST(0, EXTRACT(epoch FROM ($1::timestamptz - clock_timestamp()))) + 0.025)`,
+                  [cutoff],
+                );
+                expiredAfterCommit = clock!.expired;
+                return result;
+              });
+            }
             const lane = sql.includes('embedding <->') ? 'dense' : sql.includes('ts_rank_cd(') ? 'lexical' : null;
             if (!lane) return Reflect.apply(original, receiver, args);
             const observed = Reflect.apply(original, receiver, [
@@ -237,23 +258,54 @@ it('runs Candidate B only on the verified PostgreSQL lexical substrate', async (
       const expiry = new Date(Date.now() + 120_000);
       type Input = Parameters<typeof retrieveLexicalHybridContext>[0];
       type Dependencies = NonNullable<Input['dependencies']>;
-      const readQueryPermission = vi.fn<Dependencies['readQueryPermission']>(async (_tx, request) =>
-        ({ status: 'ALLOWED', request, permissionRef: 's25-local-query', expiresAt: expiry }));
+      let queryPermission: 'ALLOW' | 'DENY' | 'REPLAY' | 'EXPIRE' | 'SINGLE_SEND_ONLY' = 'ALLOW';
+      let capturedQuery: Parameters<Dependencies['readQueryPermission']>[1] | undefined;
+      const readQueryPermission = vi.fn<Dependencies['readQueryPermission']>(async (tx, request) => {
+        if (queryPermission === 'DENY' || (queryPermission === 'SINGLE_SEND_ONLY' && request.maxAttempts !== 1)) {
+          return { status: 'DENIED' };
+        }
+        return {
+          status: 'ALLOWED',
+          request: queryPermission === 'REPLAY' ? capturedQuery! : request,
+          permissionRef: 's25-local-query',
+          expiresAt: queryPermission === 'EXPIRE' ? await expireOnCommit(tx, request.totalBudgetMs) : expiry,
+        };
+      });
       let drift = false;
       let refs = [published.ref];
-      let rerankMode: 'COMPLETE' | 'MISSING' | 'EXTRA' = 'COMPLETE';
-      const readRerankPermission = vi.fn<Dependencies['readRerankPermission']>(async (_tx, request) =>
-        ({ status: 'ALLOWED', request, sourceRightsRef: 'synthetic-local-rights',
-          permissionRef: drift ? 'changed-rerank' : 's25-local-rerank', expiresAt: expiry }));
-      const request = vi.fn(async () => ({ status: 200, retryAfter: null, body: {
-        request_id: 's25-local-query', usage: { total_tokens: 1 }, output: { embeddings: [{ text_index: 0, embedding: [0, 0] }] },
-      } }));
+      let rerankMode: 'COMPLETE' | 'MISSING' | 'EXTRA' | 'DUPLICATE' = 'COMPLETE';
+      let rerankPermission: 'ALLOW' | 'DENY' | 'FOREIGN' | 'EXPIRE' = 'ALLOW';
+      const readRerankPermission = vi.fn<Dependencies['readRerankPermission']>(async (tx, request) => {
+        if (rerankPermission === 'DENY') return { status: 'DENIED' };
+        return {
+          status: 'ALLOWED',
+          request: rerankPermission === 'FOREIGN' ? {
+            ...request, candidates: [{ ...request.candidates[0]!, id: crypto.randomUUID() }, ...request.candidates.slice(1)],
+          } : request,
+          sourceRightsRef: 'synthetic-local-rights',
+          permissionRef: drift ? 'changed-rerank' : 's25-local-rerank',
+          expiresAt: rerankPermission === 'EXPIRE' ? await expireOnCommit(tx, request.totalBudgetMs) : expiry,
+        };
+      });
+      let afterQueryResponse: (() => void | Promise<void>) | undefined;
+      let retryQueryOnce = false;
+      const request = vi.fn<NonNullable<Dependencies['embedding']['transport']>['request']>(async () => {
+        if (retryQueryOnce) {
+          retryQueryOnce = false;
+          return { status: 429, retryAfter: null, body: {} };
+        }
+        await afterQueryResponse?.();
+        return { status: 200, retryAfter: null, body: {
+          request_id: 's25-local-query', usage: { total_tokens: 1 }, output: { embeddings: [{ text_index: 0, embedding: [0, 0] }] },
+        } };
+      });
       let driftAfterResponse = false;
       const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
         const body = JSON.parse(String(init?.body));
         expect(body.input.documents).toEqual(expectedTexts);
         if (driftAfterResponse) drift = true;
         const results = expectedTexts.map((_, index) => ({ index, relevance_score: 0.8 }));
+        if (rerankMode === 'DUPLICATE') results[0]!.index = 1;
         if (rerankMode === 'MISSING') results.pop();
         if (rerankMode === 'EXTRA') results.push({ index: results.length, relevance_score: 0.8 });
         return new Response(JSON.stringify({
@@ -266,6 +318,7 @@ it('runs Candidate B only on the verified PostgreSQL lexical substrate', async (
         applicabilityFacts: ['technical-match'], exclusionFacts: [], riskLevel: 'LOW',
       } as const;
       let facts: Awaited<ReturnType<Dependencies['resolveEligibilityFacts']>> = eligibleFacts;
+      const queryEnv = { ...env, EMBEDDING_TEXT_TYPE: 'query' };
       const deps: Dependencies = {
         resolveSceneBinding: packageVersion => ({
           status: 'RESOLVED', sceneCode: 'DIGITAL_USE', scenePackageVersion: packageVersion, refs,
@@ -276,19 +329,23 @@ it('runs Candidate B only on the verified PostgreSQL lexical substrate', async (
           async revalidate() { return { status: 'RESOLVED', proof: published.proof }; },
         },
         qualificationProvider: { async resolve() { return published.qualification; } },
-        embedding: { env: { ...env, EMBEDDING_TEXT_TYPE: 'query' }, transport: { request } },
+        embedding: { env: queryEnv, transport: { request } },
         reranker: { baseUrl: 'https://synthetic.cn-test.maas.aliyuncs.com/api/v1' },
         readQueryPermission, readRerankPermission,
       };
       const dictionarySha256 = '8e46659d808a38fec075eafcaf0b16d049e0b8fe474208f44b6be2222f9f0343';
-      const retrieve = (actor = scope.actor, query = term, dictionarySetting = 'jieba_user,xiaoshuyin_022_test') => retrieveLexicalHybridContext({
-        ...scope, pool: retrievalPool!, actor, query, dependencies: deps,
+      const retrieve = (actor = scope.actor, query = term, dictionarySetting = 'jieba_user,xiaoshuyin_022_test',
+        targetPersonId = scope.targetPersonId) => retrieveLexicalHybridContext({
+        ...scope, pool: retrievalPool!, actor, query, targetPersonId, dependencies: deps,
         lexicalBinding: { dictionarySetting, dictionarySha256 },
       });
       vi.stubGlobal('fetch', fetch);
       vi.stubEnv('DASHSCOPE_API_KEY', 'synthetic-offline-transport');
       try {
         await expect(retrieve({ personId: outsider.personId, accountId: outsider.accountId })).rejects.toMatchObject({ code: 'DENIED' });
+        await expect(retrieve(scope.actor, term, undefined, outsider.personId)).rejects.toMatchObject({
+          code: 'DENIED', message: 'DENSE_RETRIEVAL_AUTHORITY_REJECTED',
+        });
         expect(readQueryPermission).not.toHaveBeenCalled();
         if (!strict) {
           await expect(retrieve()).rejects.toMatchObject({ code: 'BLOCKED', message: 'B_LEXICAL_BINDING_UNAVAILABLE' });
@@ -369,7 +426,7 @@ it('runs Candidate B only on the verified PostgreSQL lexical substrate', async (
         expect(fetch).toHaveBeenCalledTimes(2);
         drift = false;
         driftAfterResponse = false;
-        for (const invalid of ['MISSING', 'EXTRA'] as const) {
+        for (const invalid of ['MISSING', 'EXTRA', 'DUPLICATE'] as const) {
           rerankMode = invalid;
           await expect(retrieve()).rejects.toMatchObject({ code: 'INVALID' });
         }
@@ -379,10 +436,91 @@ it('runs Candidate B only on the verified PostgreSQL lexical substrate', async (
         expect(denseOnly.status).toBe('OK');
         if (denseOnly.status !== 'OK') throw new Error('Expected proven lexical zero-match result');
         expect(denseOnly.candidates.map(row => row.id)).toEqual(dense.slice(0, 5).map(row => row.id));
+        expectedTexts = expectedIds.map(id => chunks.get(eligible.find(row => row.id === id)!.hash)!);
+        async function expectBlockedDispatch(message: string, querySends: number) {
+          const queryCount = request.mock.calls.length;
+          const rerankCount = fetch.mock.calls.length;
+          await expect(retrieve()).rejects.toMatchObject({ message });
+          expect(request).toHaveBeenCalledTimes(queryCount + querySends);
+          expect(fetch).toHaveBeenCalledTimes(rerankCount);
+        }
+
+        capturedQuery = readQueryPermission.mock.calls.find(([, sent]) => sent.queryHash === createHash('sha256').update(term).digest('hex'))?.[1];
+        expect(capturedQuery?.candidateB?.attemptId).toBeTruthy();
+        queryPermission = 'DENY';
+        await expectBlockedDispatch('QUERY_PROCESSING_PERMISSION_INVALID', 0);
+        queryPermission = 'SINGLE_SEND_ONLY';
+        await expectBlockedDispatch('QUERY_PROCESSING_PERMISSION_INVALID', 0);
+        queryPermission = 'REPLAY';
+        await expectBlockedDispatch('QUERY_PROCESSING_PERMISSION_INVALID', 0);
+        expect(readQueryPermission.mock.calls.at(-1)?.[1].candidateB?.attemptId).not.toBe(capturedQuery?.candidateB?.attemptId);
+        queryPermission = 'EXPIRE';
+        await expectBlockedDispatch('QUERY_PERMISSION_WINDOW_EXPIRED', 0);
+        expect(expiredAfterCommit).toBe(true);
+        queryPermission = 'ALLOW';
+
+        rerankPermission = 'DENY';
+        await expectBlockedDispatch('RERANK_PROCESSING_PERMISSION_INVALID', 1);
+        rerankPermission = 'FOREIGN';
+        await expectBlockedDispatch('RERANK_PROCESSING_PERMISSION_INVALID', 1);
+        rerankPermission = 'EXPIRE';
+        expiredAfterCommit = false;
+        await expectBlockedDispatch('RERANK_PERMISSION_WINDOW_EXPIRED', 1);
+        expect(expiredAfterCommit).toBe(true);
+        rerankPermission = 'ALLOW';
+
+        afterQueryResponse = () => { facts = { ...eligibleFacts, stage: 'REVIEW' }; };
+        await expectBlockedDispatch('DENSE_QUERY_AUTHORITY_CHANGED', 1);
+        facts = eligibleFacts;
+        const originalModel = queryEnv.EMBEDDING_MODEL_VERSION_OR_REVISION!;
+        afterQueryResponse = () => { queryEnv.EMBEDDING_MODEL_VERSION_OR_REVISION = 'changed-after-query'; };
+        await expectBlockedDispatch('DENSE_QUERY_AUTHORITY_CHANGED', 1);
+        queryEnv.EMBEDDING_MODEL_VERSION_OR_REVISION = originalModel;
+        afterQueryResponse = () => { queryPermission = 'DENY'; };
+        await expectBlockedDispatch('QUERY_PROCESSING_PERMISSION_INVALID', 1);
+        queryPermission = 'ALLOW';
+        afterQueryResponse = undefined;
+        const beforeRetry = request.mock.calls.length;
+        const beforeRetryRerank = fetch.mock.calls.length;
+        retryQueryOnce = true;
+        await expect(retrieve()).resolves.toMatchObject({ status: 'OK' });
+        expect(request).toHaveBeenCalledTimes(beforeRetry + 2);
+        expect(request.mock.calls[beforeRetry]?.[0].body).toEqual(request.mock.calls[beforeRetry + 1]?.[0].body);
+        expect(fetch).toHaveBeenCalledTimes(beforeRetryRerank + 1);
+
+        // Alter only a known row in this run's isolated database, then restore it.
+        const fingerprint = denseConfigFingerprint(config);
+        const changedFingerprint = '0'.repeat(64);
+        const setProjectionFingerprint = async (value: string) => {
+          const modified = await admin!.query(
+            'UPDATE knowledge_embeddings SET config_fingerprint=$2 WHERE id=$1 AND knowledge_version_id=$3',
+            [tailId, value, published.versionId],
+          );
+          expect(modified.rowCount).toBe(1);
+        };
+        try {
+          await setProjectionFingerprint(changedFingerprint);
+          await expectBlockedDispatch('DENSE_CORPUS_COVERAGE_INVALID', 0);
+        } finally {
+          await setProjectionFingerprint(fingerprint);
+        }
+
+        const setProjectionRevision = async (value: string) => {
+          const modified = await admin!.query(
+            'UPDATE knowledge_embeddings SET configured_model_revision=$2 WHERE id=$1 AND knowledge_version_id=$3',
+            [tailId, value, published.versionId],
+          );
+          expect(modified.rowCount).toBe(1);
+        };
+        try {
+          await setProjectionRevision('incompatible-projection-revision');
+          await expectBlockedDispatch('DENSE_CORPUS_COVERAGE_INVALID', 0);
+        } finally {
+          await setProjectionRevision(config.modelVersionOrRevision);
+        }
+
         failLexicalQuery = true;
-        const priorReranks = fetch.mock.calls.length;
-        await expect(retrieve()).rejects.toMatchObject({ code: 'FAILED', message: 'B_LOCAL_OPERATION_FAILED' });
-        expect(fetch).toHaveBeenCalledTimes(priorReranks);
+        await expectBlockedDispatch('B_LOCAL_OPERATION_FAILED', 1);
       } finally {
         vi.unstubAllGlobals();
         vi.unstubAllEnvs();
