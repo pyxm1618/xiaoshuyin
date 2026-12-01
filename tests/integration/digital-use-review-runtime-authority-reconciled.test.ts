@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
+import type { ProfessionalReviewResolvedPackage } from '../../apps/server/api/src/services/digital-use-review-professional-content.js';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
 import { insertDigitalUseAssessmentTarget } from '@xiaoshuyin/domain';
 import { recordStatement } from '@xiaoshuyin/domain';
@@ -914,21 +915,37 @@ describe('Slice 15 authority-reconciled A5001/A5002 runtime', () => {
     expect((await getScene(app, f)).caseVersion).toBe(scene.caseVersion);
   });
 
-  it.each(['A5001', 'A5002'] as const)(
-    '%s rejects a published package with incomplete source provenance',
-    async (nodeCode) => {
-      const resolve = provider.resolve.bind(provider);
-      const sourceProof = vi.spyOn(provider, 'resolve').mockImplementation(async (input) => {
-        const resolved = await resolve(input);
+  it.each([
+    ['A5001', 'resolve', 'source'],
+    ['A5002', 'resolve', 'source'],
+    ['A5001', 'resolve', 'binding'],
+    ['A5002', 'resolve', 'normalizer'],
+    ['A5001', 'revalidate', 'timestamp'],
+    ['A5002', 'revalidate', 'scope'],
+    ['A5001', 'resolve', 'unavailable'],
+    ['A5002', 'revalidate', 'unavailable'],
+  ] as const)(
+    '%s treats Professional package %s failure (%s) as unavailable',
+    async (nodeCode, method, malformedField) => {
+      const readPackage = provider[method].bind(provider);
+      const sourceProof = vi.spyOn(provider, method).mockImplementation(async (input) => {
+        if (malformedField === 'unavailable') {
+          throw Object.assign(new Error('test release unavailable'), { code: 'DEPENDENCY_UNAVAILABLE' });
+        }
+        const resolved = await readPackage(input);
         if (resolved === null) return null;
-        return {
-          ...resolved,
-          proof: { ...resolved.proof, sourceRefs: [...resolved.proof.sourceRefs, ' '] },
-        };
+        const malformed = {
+          source: { proof: { ...resolved.proof, sourceRefs: [...resolved.proof.sourceRefs, ' '] } },
+          binding: { proof: { ...resolved.proof, approvalBinding: undefined } },
+          normalizer: { validateAndNormalizeResponse: undefined },
+          timestamp: { proof: { ...resolved.proof, reviewedAt: 123 } },
+          scope: { proof: { ...resolved.proof, scope: [null, ...resolved.proof.scope] } },
+        }[malformedField];
+        return { ...resolved, ...malformed } as unknown as ProfessionalReviewResolvedPackage;
       });
 
       try {
-        const label = `source-provenance-${nodeCode.toLowerCase()}`;
+        const label = `bad-package-${nodeCode.toLowerCase()}-${malformedField}`;
         let fixture: BaseFixture;
         let result: Awaited<ReturnType<typeof submitA5001>>;
         if (nodeCode === 'A5001') {

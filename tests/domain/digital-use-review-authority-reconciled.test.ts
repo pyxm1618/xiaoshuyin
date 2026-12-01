@@ -431,6 +431,56 @@ describe('Slice 15 authority-reconciled review contracts and fingerprints', () =
     }
   );
 
+  it.each(['RESOLVE', 'REVALIDATE'] as const)(
+    'T1502 validates the full provider response shape in %s',
+    async (mode) => {
+      const input = {
+        stream: 'FAMILY_ALLIANCE_REVIEW' as const,
+        scenePackageVersion: 'v1',
+        ...TEST_A5001_PACKAGE,
+      };
+      const valid = await new TestProfessionalReviewContentProvider().resolve(input);
+      if (valid === null) throw new Error('missing test package fixture');
+      const proof = valid.proof;
+      const values: unknown[] = [
+        undefined,
+        [],
+        {},
+        { ...valid, proof: null },
+        { ...valid, proof: { ...proof, approvalBinding: null } },
+        { ...valid, proof: { ...proof, reviewedAt: 123 } },
+        { ...valid, proof: { ...proof, effectiveFrom: undefined } },
+        { ...valid, proof: { ...proof, effectiveTo: undefined } },
+        { ...valid, proof: { ...proof, approvalProofRef: {} } },
+        { ...valid, proof: { ...proof, reviewerIdentity: null } },
+        { ...valid, proof: { ...proof, reviewerQualificationRef: undefined } },
+        { ...valid, proof: { ...proof, scope: null } },
+        { ...valid, proof: { ...proof, scope: [...proof.scope, null] } },
+        { ...valid, proof: { ...proof, scope: [...proof.scope, { stream: 'UNKNOWN' }] } },
+        { ...valid, validateAndNormalizeResponse: undefined },
+      ];
+      for (const raw of values) {
+        const load = async () => raw as ProfessionalReviewResolvedPackage;
+        await expect(requireProfessionalReviewPackage(
+          { resolve: load, revalidate: load }, input, mode
+        )).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE', statusCode: 503 });
+      }
+
+      const explicitUnavailable = async () => {
+        throw Object.assign(new Error('upstream release unavailable'), { code: 'DEPENDENCY_UNAVAILABLE' });
+      };
+      await expect(requireProfessionalReviewPackage(
+        { resolve: explicitUnavailable, revalidate: explicitUnavailable }, input, mode
+      )).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE', statusCode: 503 });
+
+      const defect = new Error('unrelated provider defect');
+      const broken = async () => { throw defect; };
+      await expect(requireProfessionalReviewPackage(
+        { resolve: broken, revalidate: broken }, input, mode
+      )).rejects.toBe(defect);
+    }
+  );
+
   it('Finding #33: maps Review streams to GOALS minimum Case phase and rejects ASSESSMENT/PROBLEM_FORMULATION', () => {
     // The lifecycle authority must recognise the real Manifest stream
     // identities. Passing a sibling stream (e.g. `{...node, stream:
