@@ -461,3 +461,985 @@ END
 $function$;
 REVOKE ALL ON FUNCTION app.commit_goal_responsibility(text,text,bytea) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app.commit_goal_responsibility(text,text,bytea) TO xiaoshuyin_app;
+
+-- Validate one protected reference against the persisted successor, never
+-- against caller-attested values or a generic Evidence projection.
+CREATE FUNCTION app.goal_self_responsibility_valid(
+  p_goal_row_id uuid,p_assertion_id uuid,p_person_id uuid,p_action text
+) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $function$
+DECLARE
+  goal_row public.goals%ROWTYPE;
+  basis public.goals%ROWTYPE;
+  family_scope uuid := public.app_family_id();
+  participation_scope uuid;
+  guard_xid xid8 := pg_current_xact_id();
+  guard_pid integer := pg_backend_pid();
+  source_ok boolean;
+BEGIN
+  SELECT g.* INTO goal_row FROM public.goals g WHERE g.id=p_goal_row_id
+    AND g.family_id=family_scope AND g.lifecycle_status='ACTIVE' AND g.review_state='CURRENT';
+  IF NOT FOUND OR goal_row.version <= 1 OR p_person_id=goal_row.saved_by_person_id
+     OR p_action IS NULL OR btrim(p_action)='' THEN RETURN false; END IF;
+
+  SELECT g.* INTO basis FROM public.goals g
+    WHERE g.goal_id=goal_row.goal_id AND g.version=goal_row.version-1
+      AND g.case_id=goal_row.case_id AND g.family_id=family_scope
+      AND g.confirmation_state='UNCONFIRMED' AND g.lifecycle_status='SUPERSEDED';
+  IF NOT FOUND OR goal_row.supersedes_version IS DISTINCT FROM basis.version OR
+     ROW(goal_row.problem_formulation_id,goal_row.problem_formulation_version,goal_row.baseline_refs,
+         goal_row.target_description,goal_row.observation_method,goal_row.observation_window,
+         goal_row.protective_conditions,goal_row.parent_actions,goal_row.review_point,goal_row.saved_by_person_id)
+     IS DISTINCT FROM
+     ROW(basis.problem_formulation_id,basis.problem_formulation_version,basis.baseline_refs,
+         basis.target_description,basis.observation_method,basis.observation_window,
+         basis.protective_conditions,basis.parent_actions,basis.review_point,basis.saved_by_person_id)
+     THEN RETURN false; END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM jsonb_array_elements(goal_row.participant_responsibilities) r
+    WHERE r->>'personId'=p_person_id::text AND r->>'responsibility'=p_action
+      AND r->'evidenceRefs' @> jsonb_build_array(jsonb_build_object('type','ASSERTION','id',p_assertion_id))
+  ) OR NOT EXISTS (
+    SELECT 1 FROM jsonb_array_elements(goal_row.dependency_refs) d
+    WHERE d=jsonb_build_object('type','EVIDENCE','evidence',jsonb_build_object('type','ASSERTION','id',p_assertion_id))
+  ) OR EXISTS (
+    SELECT 1 FROM jsonb_array_elements(goal_row.baseline_refs) r
+    WHERE r->>'type'='ASSERTION' AND lower(r->>'id')=p_assertion_id::text
+  ) OR EXISTS (
+    SELECT 1 FROM public.problem_formulations f
+      CROSS JOIN LATERAL jsonb_array_elements(f.evidence_refs || f.dependency_refs) d
+    WHERE f.id=goal_row.problem_formulation_id AND f.family_id=family_scope AND f.case_id=goal_row.case_id
+      AND ((d->>'type'='ASSERTION' AND lower(d->>'id')=p_assertion_id::text)
+        OR (d->>'type'='EVIDENCE' AND d->'evidence'->>'type'='ASSERTION'
+          AND lower(d->'evidence'->>'id')=p_assertion_id::text))
+  ) THEN RETURN false; END IF;
+
+  SELECT cp.id INTO participation_scope FROM public.case_participants cp
+    JOIN public.family_members m ON m.family_id=cp.family_id AND m.person_id=cp.person_id
+    JOIN public.person_compliance_profiles p ON p.person_id=cp.person_id
+    JOIN public.persons s ON s.id=cp.person_id
+    JOIN public.accounts a ON a.id=s.account_id AND a.status='ACTIVE'
+    WHERE cp.family_id=family_scope AND cp.case_id=goal_row.case_id AND cp.person_id=p_person_id
+      AND cp.state='ACTIVE' AND p.age_band='MINOR_14_17' AND p.minor_mode FOR SHARE OF cp,p;
+  IF NOT FOUND THEN RETURN false; END IF;
+
+  INSERT INTO app.goal_responsibility_access VALUES
+    (guard_pid,guard_xid,p_assertion_id,'READ_ORIGIN',family_scope,goal_row.case_id,participation_scope,p_person_id),
+    (guard_pid,guard_xid,p_assertion_id,'LINEAGE_EXISTS',family_scope,goal_row.case_id,participation_scope,p_person_id);
+  PERFORM 1 FROM public.assertions a WHERE a.id=p_assertion_id AND a.responsibility_event='CONFIRMED'
+    AND a.responsibility_basis_goal_row_id=basis.id AND a.content=p_action
+    AND a.conflict_group_id IS NULL
+    AND (a.valid_from IS NULL OR a.valid_from<=clock_timestamp())
+    AND (a.valid_until IS NULL OR a.valid_until>clock_timestamp()) FOR SHARE;
+  source_ok := FOUND AND NOT EXISTS (
+    SELECT 1 FROM public.assertions successor
+    WHERE successor.supersedes_id=p_assertion_id AND successor.family_id=family_scope
+      AND successor.case_id=goal_row.case_id
+  );
+  DELETE FROM app.goal_responsibility_access g WHERE g.backend_pid=guard_pid
+    AND g.transaction_id=guard_xid AND g.original_assertion_id=p_assertion_id;
+  RETURN source_ok;
+END
+$function$;
+REVOKE ALL ON FUNCTION app.goal_self_responsibility_valid(uuid,uuid,uuid,text) FROM PUBLIC, xiaoshuyin_app;
+
+-- Validate the whole successor delta before any saved Goal can be returned.
+CREATE FUNCTION app.validate_goal_self_responsibility_delta(p_goal_row_id uuid) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $function$
+DECLARE
+  new_goal public.goals%ROWTYPE;
+  old_goal public.goals%ROWTYPE;
+  responsibility jsonb;
+  reference jsonb;
+  source_id uuid;
+  new_responsibilities jsonb := '[]';
+  new_dependencies jsonb := '[]';
+  preserved_responsibilities jsonb;
+  preserved_dependencies jsonb;
+BEGIN
+  SELECT g.* INTO new_goal FROM public.goals g WHERE g.id=p_goal_row_id
+    AND g.family_id=public.app_family_id();
+  IF NOT FOUND THEN RETURN false; END IF;
+
+  FOR responsibility IN SELECT value FROM jsonb_array_elements(new_goal.participant_responsibilities)
+  LOOP
+    IF responsibility->>'personId'=new_goal.saved_by_person_id::text THEN CONTINUE; END IF;
+    IF jsonb_typeof(responsibility->'evidenceRefs') IS DISTINCT FROM 'array'
+       OR jsonb_array_length(responsibility->'evidenceRefs')=0
+       OR (coalesce(responsibility->>'personId','') ~*
+         '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') IS NOT TRUE
+       THEN RETURN false; END IF;
+    IF new_responsibilities @> jsonb_build_array(responsibility) THEN RETURN false; END IF;
+    new_responsibilities := new_responsibilities || jsonb_build_array(responsibility);
+    FOR reference IN SELECT value FROM jsonb_array_elements(responsibility->'evidenceRefs')
+    LOOP
+      IF reference->>'type' IS DISTINCT FROM 'ASSERTION'
+         OR (coalesce(reference->>'id','') ~*
+           '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') IS NOT TRUE
+         THEN RETURN false; END IF;
+      source_id := (reference->>'id')::uuid;
+      IF new_dependencies @> jsonb_build_array(jsonb_build_object('type','EVIDENCE','evidence',reference))
+         OR NOT app.goal_self_responsibility_valid(new_goal.id,source_id,
+           (responsibility->>'personId')::uuid,responsibility->>'responsibility')
+         THEN RETURN false; END IF;
+      new_dependencies := new_dependencies || jsonb_build_array(
+        jsonb_build_object('type','EVIDENCE','evidence',reference));
+    END LOOP;
+  END LOOP;
+  IF new_responsibilities='[]'::jsonb THEN RETURN true; END IF;
+
+  SELECT g.* INTO old_goal FROM public.goals g WHERE g.goal_id=new_goal.goal_id
+    AND g.version=new_goal.version-1 AND g.case_id=new_goal.case_id AND g.family_id=new_goal.family_id;
+  IF NOT FOUND THEN RETURN false; END IF;
+  SELECT coalesce(jsonb_agg(r.value ORDER BY r.ordinality),'[]'::jsonb) INTO preserved_responsibilities
+  FROM jsonb_array_elements(new_goal.participant_responsibilities) WITH ORDINALITY r
+  WHERE NOT new_responsibilities @> jsonb_build_array(r.value);
+  SELECT coalesce(jsonb_agg(d.value ORDER BY d.ordinality),'[]'::jsonb) INTO preserved_dependencies
+  FROM jsonb_array_elements(new_goal.dependency_refs) WITH ORDINALITY d
+  WHERE NOT new_dependencies @> jsonb_build_array(d.value);
+
+  RETURN preserved_responsibilities=old_goal.participant_responsibilities
+    AND preserved_dependencies=old_goal.dependency_refs
+    AND jsonb_array_length(new_goal.dependency_refs)=
+      jsonb_array_length(old_goal.dependency_refs)+jsonb_array_length(new_dependencies);
+END
+$function$;
+REVOKE ALL ON FUNCTION app.validate_goal_self_responsibility_delta(uuid) FROM PUBLIC, xiaoshuyin_app;
+
+CREATE FUNCTION app.guard_goal_self_responsibility_insert() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $function$
+DECLARE
+  has_protected_responsibilities boolean;
+BEGIN
+  has_protected_responsibilities := EXISTS (
+    SELECT 1 FROM jsonb_array_elements(NEW.participant_responsibilities) r
+    WHERE r->>'personId' IS DISTINCT FROM NEW.saved_by_person_id::text
+  );
+  IF has_protected_responsibilities THEN
+    -- Normal SAVE already holds the Family fence. A direct SQL caller must
+    -- not wait for it after taking Goal row locks in a different order.
+    PERFORM 1 FROM public.families f WHERE f.id=NEW.family_id AND f.id=public.app_family_id()
+      FOR UPDATE NOWAIT;
+    IF NOT FOUND OR NOT app.validate_goal_self_responsibility_delta(NEW.id) THEN
+      RAISE EXCEPTION 'GOAL_RESPONSIBILITY_BASIS_CHANGED' USING ERRCODE='23514';
+    END IF;
+  END IF;
+  IF session_user='xiaoshuyin_app' AND EXISTS (
+    SELECT 1 FROM (
+      SELECT value AS ref FROM jsonb_array_elements(NEW.baseline_refs)
+      UNION ALL
+      SELECT ref.value FROM jsonb_array_elements(NEW.participant_responsibilities) r
+      CROSS JOIN LATERAL jsonb_array_elements(r->'evidenceRefs') ref
+      WHERE r->>'personId'=NEW.saved_by_person_id::text
+      UNION ALL
+      SELECT d->'evidence' FROM jsonb_array_elements(NEW.dependency_refs) d
+      WHERE d->>'type'='EVIDENCE' AND NOT (
+        has_protected_responsibilities AND EXISTS (
+          SELECT 1 FROM jsonb_array_elements(NEW.participant_responsibilities) r
+          WHERE r->>'personId'<>NEW.saved_by_person_id::text
+            AND r->'evidenceRefs' @> jsonb_build_array(d->'evidence')
+        )
+      )
+    ) ordinary
+    WHERE ordinary.ref->>'type'='ASSERTION' AND NOT EXISTS (
+      SELECT 1 FROM public.assertions a
+      WHERE a.id::text=lower(ordinary.ref->>'id') AND a.family_id=NEW.family_id AND a.case_id=NEW.case_id
+        AND a.responsibility_event IS NULL
+    )
+  ) THEN
+    RAISE EXCEPTION 'GOAL_RESPONSIBILITY_BASIS_CHANGED' USING ERRCODE='23514';
+  END IF;
+  RETURN NEW;
+END
+$function$;
+REVOKE ALL ON FUNCTION app.guard_goal_self_responsibility_insert() FROM PUBLIC, xiaoshuyin_app;
+CREATE TRIGGER goals_self_responsibility_insert_guard AFTER INSERT ON public.goals
+  FOR EACH ROW EXECUTE FUNCTION app.guard_goal_self_responsibility_insert();
+
+-- Forward-only replacement of 037, preserving the formal transition.
+CREATE OR REPLACE FUNCTION app.confirm_goal_transition(
+  p_case_id uuid,
+  p_expected_case_version integer,
+  p_goal_id uuid,
+  p_goal_version integer,
+  p_actor_person_id uuid
+) RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+SET row_security = on
+AS $function$
+DECLARE
+  v_family_id uuid;
+  v_case_created_by_person_id uuid;
+  v_goal_family_id uuid;
+  v_goal_row_id uuid;
+  v_problem_formulation_id uuid;
+  v_problem_formulation_version integer;
+  v_goal_dependencies jsonb;
+  v_formulation_dependencies jsonb;
+  v_package_binding text;
+  v_baseline_refs jsonb;
+  v_protective_conditions jsonb;
+  v_parent_actions jsonb;
+  v_participant_responsibilities jsonb;
+  v_dependency jsonb;
+  v_ref jsonb;
+  v_responsibility jsonb;
+  v_ref_type text;
+  v_ref_id uuid;
+  v_responsibility_person_id uuid;
+  v_person_id uuid;
+  v_consent_id uuid;
+  v_consent_version integer;
+  v_age_band age_band;
+  v_guardian_person_id uuid;
+  v_guardian_consent_record_id uuid;
+  v_consent_bound_person_id uuid;
+  v_consent_notice_hash text;
+  v_consent_guardian_person_id uuid;
+  v_case_version integer;
+  v_confirmed_goal_id uuid;
+  -- Keep this synchronized with @xiaoshuyin/compliance getCurrentNoticeHash().
+  v_current_notice_hash constant text :=
+    '2f8bf14402d5a32ba9e399477567fe763a859a64af416fa68c7784485e2246bf';
+BEGIN
+  -- The privileged primitive must bind the Family Person to the authenticated
+  -- Account. app.set_family_context() alone is only an RLS scope setter and may
+  -- not be promoted into application authorization.
+  IF app_current_purpose() IS DISTINCT FROM 'FAMILY_MANAGEMENT'
+     OR app_family_id() IS NULL
+     OR app_account_id() IS NULL
+     OR app_person_id() IS NULL
+     OR p_actor_person_id IS DISTINCT FROM app_person_id()
+     OR NOT EXISTS (
+       SELECT 1 FROM persons p
+        WHERE p.id=app_person_id()
+          AND p.account_id=app_account_id()
+     )
+  THEN
+    RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_CONTEXT_INVALID' USING ERRCODE='23514';
+  END IF;
+
+  PERFORM 1 FROM families f WHERE f.id=app_family_id()
+    AND f.created_by_person_id=app_person_id()
+    AND EXISTS (SELECT 1 FROM family_members m WHERE m.family_id=f.id AND m.person_id=app_person_id())
+    FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_AUTHORITY_INVALID' USING ERRCODE='23514';
+  END IF;
+
+  SELECT c.family_id,c.created_by_person_id
+    INTO v_family_id,v_case_created_by_person_id
+    FROM cases c
+   WHERE c.id=p_case_id
+     AND c.family_id=app_family_id()
+     AND c.status='OPEN'
+     AND c.phase='GOALS'
+     AND c.is_primary IS TRUE
+     AND c.version=p_expected_case_version
+   FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_CASE_INVALID' USING ERRCODE='23514';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM families f
+     WHERE f.id=v_family_id AND f.created_by_person_id=app_person_id()
+  ) OR NOT EXISTS (
+    SELECT 1 FROM family_members fm
+     WHERE fm.family_id=v_family_id AND fm.person_id=app_person_id()
+  ) THEN
+    RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_AUTHORITY_INVALID' USING ERRCODE='23514';
+  END IF;
+
+  SELECT g.id,g.family_id,g.problem_formulation_id,
+         g.problem_formulation_version,g.dependency_refs,
+         g.baseline_refs,g.protective_conditions,g.parent_actions,
+         g.participant_responsibilities
+    INTO v_goal_row_id,v_goal_family_id,v_problem_formulation_id,
+         v_problem_formulation_version,v_goal_dependencies,
+         v_baseline_refs,v_protective_conditions,v_parent_actions,
+         v_participant_responsibilities
+    FROM goals g
+   WHERE g.case_id=p_case_id
+     AND g.goal_id=p_goal_id
+     AND g.version=p_goal_version
+     AND g.lifecycle_status='ACTIVE'
+     AND g.confirmation_state='UNCONFIRMED'
+     AND g.review_state='CURRENT'
+   FOR UPDATE;
+  IF NOT FOUND OR v_goal_family_id IS DISTINCT FROM v_family_id THEN
+    RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_GOAL_INVALID' USING ERRCODE='23514';
+  END IF;
+
+  SELECT pf.dependency_refs INTO v_formulation_dependencies
+    FROM problem_formulations pf
+   WHERE pf.id=v_problem_formulation_id
+     AND pf.case_id=p_case_id
+     AND pf.family_id=v_family_id
+     AND pf.version=v_problem_formulation_version
+     AND pf.status='CONFIRMED'
+     AND pf.review_state='CURRENT'
+     AND NOT EXISTS (
+       SELECT 1 FROM problem_formulations newer
+        WHERE newer.case_id=p_case_id
+          AND newer.status<>'SUPERSEDED'
+          AND newer.version>v_problem_formulation_version
+     );
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_FORMULATION_INVALID' USING ERRCODE='23514';
+  END IF;
+
+  -- Finding #1 (Digital Use core): the only authorized PACKAGE dependency is
+  -- the Case's active Scene package binding. Resolve it from the single A1001
+  -- package anchor, which is also the A2010 gate's binding source below.
+  SELECT a1001.scene_package_version
+    INTO v_package_binding
+    FROM scene_node_states a1001
+   WHERE a1001.case_id=p_case_id
+     AND a1001.node_code='A1001';
+
+  -- Mirror the persisted Goal contract checks that formal confirmGoal() runs
+  -- before it may use a stored Goal as an execution basis.
+  IF jsonb_typeof(v_baseline_refs)<>'array'
+     OR jsonb_array_length(v_baseline_refs)=0
+     OR jsonb_typeof(v_protective_conditions)<>'array'
+     OR jsonb_array_length(v_protective_conditions)=0
+     OR jsonb_typeof(v_parent_actions)<>'array'
+     OR jsonb_array_length(v_parent_actions)=0
+     OR jsonb_typeof(v_participant_responsibilities)<>'array'
+     OR jsonb_typeof(v_goal_dependencies)<>'array'
+     OR jsonb_array_length(v_goal_dependencies)=0
+  THEN
+    RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_CONTRACT_INVALID' USING ERRCODE='23514';
+  END IF;
+
+  FOR v_ref IN SELECT value FROM jsonb_array_elements(v_baseline_refs)
+  LOOP
+    IF jsonb_typeof(v_ref)<>'object'
+       OR COALESCE(v_ref->>'type','') NOT IN ('DIALOGUE_MESSAGE','ASSERTION','OBSERVATION')
+       OR COALESCE(v_ref->>'id','') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    THEN
+      RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_CONTRACT_INVALID' USING ERRCODE='23514';
+    END IF;
+  END LOOP;
+
+  FOR v_ref IN SELECT value FROM jsonb_array_elements(v_protective_conditions)
+  LOOP
+    IF jsonb_typeof(v_ref)<>'string' OR btrim(v_ref #>> '{}')='' THEN
+      RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_CONTRACT_INVALID' USING ERRCODE='23514';
+    END IF;
+  END LOOP;
+
+  FOR v_ref IN SELECT value FROM jsonb_array_elements(v_parent_actions)
+  LOOP
+    IF jsonb_typeof(v_ref)<>'string' OR btrim(v_ref #>> '{}')='' THEN
+      RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_CONTRACT_INVALID' USING ERRCODE='23514';
+    END IF;
+  END LOOP;
+
+  FOR v_dependency IN SELECT value FROM jsonb_array_elements(v_goal_dependencies)
+  LOOP
+    IF jsonb_typeof(v_dependency)<>'object'
+       OR COALESCE(v_dependency->>'type','') NOT IN ('EVIDENCE','CONSENT','PACKAGE')
+    THEN
+      RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_DEPENDENCY_UNSUPPORTED' USING ERRCODE='23514';
+    END IF;
+
+    -- PACKAGE is a bounded package-binding dependency, not Evidence. It is
+    -- accepted only for the canonical Digital Use key and only at the Case's
+    -- active binding version; unsupported keys, versions, or a missing active
+    -- binding fail closed.
+    IF v_dependency->>'type'='PACKAGE' THEN
+      IF jsonb_typeof(v_dependency->'key')<>'string'
+         OR btrim(COALESCE(v_dependency->>'key',''))=''
+         OR jsonb_typeof(v_dependency->'version')<>'string'
+         OR btrim(COALESCE(v_dependency->>'version',''))=''
+         OR v_dependency->>'key'<>'DIGITAL_USE'
+         OR v_package_binding IS NULL
+         OR v_dependency->>'version' IS DISTINCT FROM v_package_binding
+      THEN
+        RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_DEPENDENCY_UNSUPPORTED' USING ERRCODE='23514';
+      END IF;
+      CONTINUE;
+    END IF;
+
+    IF v_dependency->>'type'='EVIDENCE' THEN
+      v_ref:=v_dependency->'evidence';
+      IF v_ref IS NULL
+         OR jsonb_typeof(v_ref)<>'object'
+         OR COALESCE(v_ref->>'type','') NOT IN ('DIALOGUE_MESSAGE','ASSERTION','OBSERVATION')
+         OR COALESCE(v_ref->>'id','') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+      THEN
+        RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_CONTRACT_INVALID' USING ERRCODE='23514';
+      END IF;
+    ELSE
+      IF COALESCE(v_dependency->>'id','') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+      THEN
+        RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_CONTRACT_INVALID' USING ERRCODE='23514';
+      END IF;
+      IF v_dependency ? 'version' THEN
+        IF jsonb_typeof(v_dependency->'version')<>'number'
+           OR (v_dependency->>'version')::numeric<>trunc((v_dependency->>'version')::numeric)
+           OR (v_dependency->>'version')::numeric<1
+           OR (v_dependency->>'version')::numeric>2147483647
+        THEN
+          RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_CONTRACT_INVALID' USING ERRCODE='23514';
+        END IF;
+      END IF;
+    END IF;
+  END LOOP;
+
+  IF jsonb_typeof(v_formulation_dependencies)<>'array' THEN
+    RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_FORMULATION_DEPENDENCY_UNSUPPORTED' USING ERRCODE='23514';
+  END IF;
+
+  -- Match the application canonicalDependencyKey/isDependencySubset semantics
+  -- exactly. In particular, a versionless CONSENT dependency is NOT covered by
+  -- the same Consent id with an added version (and vice versa).
+  FOR v_dependency IN SELECT value FROM jsonb_array_elements(v_formulation_dependencies)
+  LOOP
+    IF jsonb_typeof(v_dependency)<>'object'
+       OR COALESCE(v_dependency->>'type','') NOT IN ('EVIDENCE','CONSENT','PACKAGE')
+    THEN
+      RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_FORMULATION_DEPENDENCY_UNSUPPORTED' USING ERRCODE='23514';
+    END IF;
+
+    -- PACKAGE coverage is exact on key and version, matching the application
+    -- canonicalDependencyKey() projection PACKAGE:<key>:<version>.
+    IF v_dependency->>'type'='PACKAGE' THEN
+      IF jsonb_typeof(v_dependency->'key')<>'string'
+         OR btrim(COALESCE(v_dependency->>'key',''))=''
+         OR jsonb_typeof(v_dependency->'version')<>'string'
+         OR btrim(COALESCE(v_dependency->>'version',''))=''
+      THEN
+        RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_FORMULATION_DEPENDENCY_UNSUPPORTED' USING ERRCODE='23514';
+      END IF;
+
+      IF NOT EXISTS (
+        SELECT 1
+          FROM jsonb_array_elements(v_goal_dependencies) goal_dependency(value)
+         WHERE goal_dependency.value->>'type'='PACKAGE'
+           AND goal_dependency.value->>'key'=v_dependency->>'key'
+           AND goal_dependency.value->>'version'=v_dependency->>'version'
+      ) THEN
+        RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_DEPENDENCY_COVERAGE_INVALID' USING ERRCODE='23514';
+      END IF;
+      CONTINUE;
+    END IF;
+
+    IF v_dependency->>'type'='EVIDENCE' THEN
+      v_ref:=v_dependency->'evidence';
+      IF v_ref IS NULL
+         OR jsonb_typeof(v_ref)<>'object'
+         OR COALESCE(v_ref->>'type','') NOT IN ('DIALOGUE_MESSAGE','ASSERTION','OBSERVATION')
+         OR COALESCE(v_ref->>'id','') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+      THEN
+        RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_FORMULATION_DEPENDENCY_UNSUPPORTED' USING ERRCODE='23514';
+      END IF;
+
+      IF NOT EXISTS (
+        SELECT 1
+          FROM jsonb_array_elements(v_goal_dependencies) goal_dependency(value)
+         WHERE goal_dependency.value->>'type'='EVIDENCE'
+           AND goal_dependency.value->'evidence'->>'type'=v_ref->>'type'
+           AND (goal_dependency.value->'evidence'->>'id')::uuid=(v_ref->>'id')::uuid
+      ) THEN
+        RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_DEPENDENCY_COVERAGE_INVALID' USING ERRCODE='23514';
+      END IF;
+    ELSE
+      IF COALESCE(v_dependency->>'id','') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+      THEN
+        RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_FORMULATION_DEPENDENCY_UNSUPPORTED' USING ERRCODE='23514';
+      END IF;
+      IF v_dependency ? 'version' THEN
+        IF jsonb_typeof(v_dependency->'version')<>'number'
+           OR (v_dependency->>'version')::numeric<>trunc((v_dependency->>'version')::numeric)
+           OR (v_dependency->>'version')::numeric<1
+           OR (v_dependency->>'version')::numeric>2147483647
+        THEN
+          RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_FORMULATION_DEPENDENCY_UNSUPPORTED' USING ERRCODE='23514';
+        END IF;
+      END IF;
+
+      IF NOT EXISTS (
+        SELECT 1
+          FROM jsonb_array_elements(v_goal_dependencies) goal_dependency(value)
+         WHERE goal_dependency.value->>'type'='CONSENT'
+           AND (goal_dependency.value->>'id')::uuid=(v_dependency->>'id')::uuid
+           AND (
+             (
+               NOT (v_dependency ? 'version')
+               AND NOT (goal_dependency.value ? 'version')
+             )
+             OR
+             (
+               v_dependency ? 'version'
+               AND goal_dependency.value ? 'version'
+               AND (goal_dependency.value->>'version')::integer=
+                   (v_dependency->>'version')::integer
+             )
+           )
+      ) THEN
+        RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_DEPENDENCY_COVERAGE_INVALID' USING ERRCODE='23514';
+      END IF;
+    END IF;
+  END LOOP;
+
+  FOR v_responsibility IN
+    SELECT value FROM jsonb_array_elements(v_participant_responsibilities)
+  LOOP
+    IF jsonb_typeof(v_responsibility)<>'object'
+       OR COALESCE(v_responsibility->>'personId','') !~*
+          '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+       OR btrim(COALESCE(v_responsibility->>'responsibility',''))=''
+       OR jsonb_typeof(v_responsibility->'evidenceRefs')<>'array'
+       OR jsonb_array_length(v_responsibility->'evidenceRefs')=0
+    THEN
+      RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_CONTRACT_INVALID' USING ERRCODE='23514';
+    END IF;
+
+    FOR v_ref IN
+      SELECT value FROM jsonb_array_elements(v_responsibility->'evidenceRefs')
+    LOOP
+      IF jsonb_typeof(v_ref)<>'object'
+         OR COALESCE(v_ref->>'type','') NOT IN ('DIALOGUE_MESSAGE','ASSERTION','OBSERVATION')
+         OR COALESCE(v_ref->>'id','') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+      THEN
+        RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_CONTRACT_INVALID' USING ERRCODE='23514';
+      END IF;
+    END LOOP;
+  END LOOP;
+
+  -- Preserve the existing A2010 gate before the deeper revalidation work.
+  IF NOT EXISTS (
+    SELECT 1
+      FROM scene_node_states a2010
+      JOIN scene_node_states binding
+        ON binding.case_id=a2010.case_id
+       AND binding.family_id=a2010.family_id
+       AND binding.node_code='A1001'
+       AND binding.scene_package_version=a2010.scene_package_version
+     WHERE a2010.case_id=p_case_id
+       AND a2010.family_id=v_family_id
+       AND a2010.node_code='A2010'
+       AND a2010.status='COMPLETED'
+  ) THEN
+    RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_A2010_REQUIRED' USING ERRCODE='23514';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM jsonb_array_elements(v_participant_responsibilities) r
+    WHERE lower(r->>'personId')<>app_person_id()::text
+  ) AND NOT app.validate_goal_self_responsibility_delta(v_goal_row_id) THEN
+    RAISE EXCEPTION 'GOAL_RESPONSIBILITY_BASIS_CHANGED' USING ERRCODE='23514';
+  END IF;
+
+  -- Revalidate every stored Goal Evidence dependency against current truth.
+  FOR v_dependency IN SELECT value FROM jsonb_array_elements(v_goal_dependencies)
+  LOOP
+    IF v_dependency->>'type'<>'EVIDENCE' THEN CONTINUE; END IF;
+    v_ref:=v_dependency->'evidence';
+    v_ref_type:=v_ref->>'type';
+    v_ref_id:=(v_ref->>'id')::uuid;
+
+    IF v_ref_type='ASSERTION' AND EXISTS (
+      SELECT 1 FROM jsonb_array_elements(v_participant_responsibilities) r
+      WHERE lower(r->>'personId')<>app_person_id()::text
+        AND r->'evidenceRefs' @> jsonb_build_array(v_ref)
+        AND app.goal_self_responsibility_valid(v_goal_row_id,v_ref_id,
+          (r->>'personId')::uuid,r->>'responsibility')
+    ) THEN CONTINUE; END IF;
+
+    IF v_ref_type='DIALOGUE_MESSAGE' THEN
+      IF NOT EXISTS (
+        SELECT 1 FROM dialogue_messages d
+         WHERE d.id=v_ref_id AND d.case_id=p_case_id
+      ) THEN
+        RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_EVIDENCE_INVALID' USING ERRCODE='23514';
+      END IF;
+    ELSIF v_ref_type='ASSERTION' THEN
+      IF NOT EXISTS (
+        SELECT 1 FROM assertions a
+         WHERE a.id=v_ref_id
+           AND a.case_id=p_case_id
+           AND (a.valid_from IS NULL OR a.valid_from<=now())
+           AND (a.valid_until IS NULL OR a.valid_until>now())
+           AND NOT EXISTS (
+             SELECT 1 FROM assertions successor
+              WHERE successor.supersedes_id=a.id
+           )
+      ) THEN
+        RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_EVIDENCE_INVALID' USING ERRCODE='23514';
+      END IF;
+    ELSE
+      IF NOT EXISTS (
+        SELECT 1 FROM observations o
+         WHERE o.id=v_ref_id
+           AND o.case_id=p_case_id
+           AND (o.valid_from IS NULL OR o.valid_from<=now())
+           AND (o.valid_until IS NULL OR o.valid_until>now())
+           AND NOT EXISTS (
+             SELECT 1 FROM observations successor
+              WHERE successor.supersedes_id=o.id
+           )
+      ) THEN
+        RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_EVIDENCE_INVALID' USING ERRCODE='23514';
+      END IF;
+    END IF;
+  END LOOP;
+
+  -- Baseline and participant-responsibility Evidence are also authoritative
+  -- inputs to formal confirmGoal(), even when not duplicated in dependency_refs.
+  FOR v_ref IN
+    SELECT value FROM jsonb_array_elements(v_baseline_refs)
+    UNION ALL
+    SELECT evidence_ref
+      FROM jsonb_array_elements(v_participant_responsibilities) responsibility,
+           LATERAL jsonb_array_elements(responsibility->'evidenceRefs') evidence_ref
+     WHERE NOT (evidence_ref->>'type'='ASSERTION'
+       AND lower(responsibility->>'personId')<>app_person_id()::text
+       AND app.goal_self_responsibility_valid(v_goal_row_id,(evidence_ref->>'id')::uuid,
+         (responsibility->>'personId')::uuid,responsibility->>'responsibility'))
+  LOOP
+    v_ref_type:=v_ref->>'type';
+    v_ref_id:=(v_ref->>'id')::uuid;
+
+    IF v_ref_type='DIALOGUE_MESSAGE' THEN
+      IF NOT EXISTS (
+        SELECT 1 FROM dialogue_messages d
+         WHERE d.id=v_ref_id AND d.case_id=p_case_id
+      ) THEN
+        RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_EVIDENCE_INVALID' USING ERRCODE='23514';
+      END IF;
+    ELSIF v_ref_type='ASSERTION' THEN
+      IF NOT EXISTS (
+        SELECT 1 FROM assertions a
+         WHERE a.id=v_ref_id
+           AND a.case_id=p_case_id
+           AND (a.valid_from IS NULL OR a.valid_from<=now())
+           AND (a.valid_until IS NULL OR a.valid_until>now())
+           AND NOT EXISTS (
+             SELECT 1 FROM assertions successor
+              WHERE successor.supersedes_id=a.id
+           )
+      ) THEN
+        RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_EVIDENCE_INVALID' USING ERRCODE='23514';
+      END IF;
+    ELSE
+      IF NOT EXISTS (
+        SELECT 1 FROM observations o
+         WHERE o.id=v_ref_id
+           AND o.case_id=p_case_id
+           AND (o.valid_from IS NULL OR o.valid_from<=now())
+           AND (o.valid_until IS NULL OR o.valid_until>now())
+           AND NOT EXISTS (
+             SELECT 1 FROM observations successor
+              WHERE successor.supersedes_id=o.id
+           )
+      ) THEN
+        RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_EVIDENCE_INVALID' USING ERRCODE='23514';
+      END IF;
+    END IF;
+  END LOOP;
+
+  -- Participant responsibilities require current ACTIVE participation and at
+  -- least one current Evidence member attributable to that Person.
+  FOR v_responsibility IN
+    SELECT value FROM jsonb_array_elements(v_participant_responsibilities)
+  LOOP
+    v_responsibility_person_id:=(v_responsibility->>'personId')::uuid;
+    IF v_responsibility_person_id<>app_person_id() AND NOT EXISTS (
+      SELECT 1 FROM jsonb_array_elements(v_responsibility->'evidenceRefs') ref
+      WHERE ref->>'type' <> 'ASSERTION' OR NOT app.goal_self_responsibility_valid(
+        v_goal_row_id,(ref->>'id')::uuid,v_responsibility_person_id,v_responsibility->>'responsibility')
+    ) THEN CONTINUE; END IF;
+    IF NOT EXISTS (
+      SELECT 1 FROM case_participants cp
+       WHERE cp.case_id=p_case_id
+         AND cp.person_id=v_responsibility_person_id
+         AND cp.state='ACTIVE'
+    ) THEN
+      RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_PARTICIPANT_INVALID' USING ERRCODE='23514';
+    END IF;
+
+    IF NOT EXISTS (
+      SELECT 1
+        FROM jsonb_array_elements(v_responsibility->'evidenceRefs') ref(value)
+       WHERE (
+         (ref.value->>'type'='DIALOGUE_MESSAGE' AND EXISTS (
+           SELECT 1 FROM dialogue_messages d
+            WHERE d.id=(ref.value->>'id')::uuid
+              AND d.case_id=p_case_id
+              AND d.source_person_id=v_responsibility_person_id
+         ))
+         OR
+         (ref.value->>'type'='ASSERTION' AND EXISTS (
+           SELECT 1 FROM assertions a
+            WHERE a.id=(ref.value->>'id')::uuid
+              AND a.case_id=p_case_id
+              AND (
+                a.subject_person_id=v_responsibility_person_id
+                OR a.source_person_id=v_responsibility_person_id
+              )
+         ))
+         OR
+         (ref.value->>'type'='OBSERVATION' AND EXISTS (
+           SELECT 1 FROM observations o
+            WHERE o.id=(ref.value->>'id')::uuid
+              AND o.case_id=p_case_id
+              AND (
+                o.subject_person_id=v_responsibility_person_id
+                OR o.source_person_id=v_responsibility_person_id
+              )
+         ))
+       )
+    ) THEN
+      RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_PARTICIPANT_EVIDENCE_INVALID' USING ERRCODE='23514';
+    END IF;
+  END LOOP;
+
+  -- Revalidate Goal Consent dependencies with the same guardian-consent
+  -- read gate as the application service: exact record, usable evidence,
+  -- current GRANTED chain head and exact version when the Goal pins one.
+  FOR v_dependency IN SELECT value FROM jsonb_array_elements(v_goal_dependencies)
+  LOOP
+    IF v_dependency->>'type'<>'CONSENT' THEN CONTINUE; END IF;
+    v_consent_id:=(v_dependency->>'id')::uuid;
+
+    -- Guardian revocation locks the predecessor before appending a successor.
+    -- Check for a successor in a separate statement after acquiring that lock.
+    PERFORM 1 FROM consent_records c
+     WHERE c.id=v_consent_id AND c.purpose='UNDER_14_GUARDIAN_CONSENT'
+     FOR UPDATE;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_CONSENT_INVALID' USING ERRCODE='23514';
+    END IF;
+
+    SELECT c.version INTO v_consent_version
+      FROM consent_records c
+     WHERE c.id=v_consent_id
+       AND c.purpose='UNDER_14_GUARDIAN_CONSENT'
+       AND c.decision='GRANTED'
+       AND NOT EXISTS (
+         SELECT 1 FROM consent_records successor
+          WHERE successor.supersedes_id=c.id
+            AND successor.purpose=c.purpose
+       )
+       AND jsonb_typeof(c.evidence)='object'
+       AND c.evidence ?& ARRAY[
+         'channel','accepted_text_hash','declared_age_band',
+         'client_ip_hash','user_agent_hash'
+       ]
+       AND (
+         c.evidence - ARRAY[
+           'channel','accepted_text_hash','declared_age_band',
+           'client_ip_hash','user_agent_hash'
+         ]::text[]
+       )='{}'::jsonb
+       AND jsonb_typeof(c.evidence->'channel')='string'
+       AND c.evidence->>'channel' IN ('MINIPROGRAM','TEST')
+       AND jsonb_typeof(c.evidence->'accepted_text_hash')='string'
+       AND c.evidence->>'accepted_text_hash' ~ '^[0-9a-f]{64}$'
+       AND jsonb_typeof(c.evidence->'declared_age_band')='string'
+       AND c.evidence->>'declared_age_band'='UNDER_14'
+       AND jsonb_typeof(c.evidence->'client_ip_hash')='string'
+       AND c.evidence->>'client_ip_hash' ~ '^[0-9a-f]{64}$'
+       AND jsonb_typeof(c.evidence->'user_agent_hash')='string'
+       AND c.evidence->>'user_agent_hash' ~ '^[0-9a-f]{64}$';
+    IF NOT FOUND
+       OR (
+         v_dependency ? 'version'
+         AND v_consent_version<>(v_dependency->>'version')::integer
+       )
+    THEN
+      RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_CONSENT_INVALID' USING ERRCODE='23514';
+    END IF;
+  END LOOP;
+
+  -- Formal confirmGoal() re-runs the current CASE-processing Compliance gate
+  -- for the actor, Case creator, every ACTIVE participant, and the bound Digital
+  -- Use target even when that target is not an ACTIVE Case participant.
+  -- Frozen Authority keeps guardian-consent v1 administration-only, so UNDER_14
+  -- cannot be promoted into downstream CASE processing by this privileged seam.
+  FOR v_person_id IN
+    SELECT DISTINCT subject_person_id
+      FROM (
+        SELECT app_person_id() AS subject_person_id
+        UNION ALL SELECT v_case_created_by_person_id
+        UNION ALL
+        SELECT cp.person_id
+          FROM case_participants cp
+         WHERE cp.case_id=p_case_id
+           AND cp.state='ACTIVE'
+        UNION ALL
+        SELECT dac.target_person_id
+          FROM digital_use_assessment_context dac
+         WHERE dac.case_id=p_case_id
+           AND dac.family_id=v_family_id
+      ) subjects
+     WHERE subject_person_id IS NOT NULL
+  LOOP
+    SELECT pcp.age_band,pcp.guardian_person_id,pcp.guardian_consent_record_id
+      INTO v_age_band,v_guardian_person_id,v_guardian_consent_record_id
+      FROM person_compliance_profiles pcp
+     WHERE pcp.person_id=v_person_id
+     FOR UPDATE;
+
+    IF NOT FOUND OR v_age_band='UNKNOWN' THEN
+      RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_COMPLIANCE_INVALID' USING ERRCODE='23514';
+    END IF;
+
+    IF v_age_band='UNDER_14' THEN
+      RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_COMPLIANCE_INVALID' USING ERRCODE='23514';
+    END IF;
+  END LOOP;
+
+  UPDATE cases
+     SET phase='PLANNING',version=version+1,updated_at=now()
+   WHERE id=p_case_id
+     AND family_id=v_family_id
+     AND version=p_expected_case_version
+     AND phase='GOALS'
+   RETURNING version INTO v_case_version;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_CASE_WRITE_CONFLICT' USING ERRCODE='23514';
+  END IF;
+
+  UPDATE goals
+     SET confirmation_state='CONFIRMED',
+         confirmed_by_person_id=p_actor_person_id,
+         confirmed_at=now(),
+         updated_at=now()
+   WHERE case_id=p_case_id
+     AND goal_id=p_goal_id
+     AND version=p_goal_version
+     AND lifecycle_status='ACTIVE'
+     AND confirmation_state='UNCONFIRMED'
+     AND review_state='CURRENT'
+   RETURNING goal_id INTO v_confirmed_goal_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_GOAL_WRITE_CONFLICT' USING ERRCODE='23514';
+  END IF;
+  INSERT INTO case_events (family_id, case_id, actor_account_id, event_type, metadata)
+  VALUES (
+    v_family_id, p_case_id, app_account_id(), 'CASE_GOAL_CONFIRMED',
+    jsonb_build_object(
+      'goalId', p_goal_id, 'goalVersion', p_goal_version,
+      'fromPhase', 'GOALS', 'toPhase', 'PLANNING',
+      'fromVersion', p_expected_case_version, 'toVersion', v_case_version
+    )
+  );
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_EVENT_WRITE_FAILED' USING ERRCODE='23514';
+  END IF;
+
+  INSERT INTO business_audit_events (
+    family_id, actor_account_id, event_type, resource_type, resource_id, metadata
+  ) VALUES (
+    v_family_id, app_account_id(), 'GOAL_CONFIRMED', 'GOAL', p_goal_id,
+    jsonb_build_object(
+      'goalVersion', p_goal_version, 'caseId', p_case_id,
+      'fromCaseVersion', p_expected_case_version, 'toCaseVersion', v_case_version,
+      'confirmedByPersonId', p_actor_person_id,
+      'problemFormulationId', v_problem_formulation_id,
+      'problemFormulationVersion', v_problem_formulation_version
+    )
+  );
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_AUDIT_WRITE_FAILED' USING ERRCODE='23514';
+  END IF;
+
+  RETURN v_case_version;
+END
+$function$;
+
+-- Also protect confirmation of the actual persisted row from other SQL paths.
+CREATE OR REPLACE FUNCTION app.guard_goal_responsibility_confirmation() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $function$
+DECLARE
+  ordinary_responsibilities jsonb;
+BEGIN
+  IF OLD.confirmation_state IS NOT DISTINCT FROM NEW.confirmation_state
+     OR NEW.confirmation_state<>'CONFIRMED' THEN RETURN NEW; END IF;
+  SELECT coalesce(jsonb_agg(r.value ORDER BY r.ordinality),'[]'::jsonb)
+    INTO ordinary_responsibilities
+  FROM jsonb_array_elements(NEW.participant_responsibilities) WITH ORDINALITY r
+  WHERE r.value->>'personId'=NEW.saved_by_person_id::text;
+  IF NOT app.goal_responsibilities_supported(NEW.case_id,ordinary_responsibilities) THEN
+    RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_PARTICIPANT_EVIDENCE_INVALID' USING ERRCODE='23514';
+  END IF;
+  IF ordinary_responsibilities IS DISTINCT FROM NEW.participant_responsibilities
+     AND NOT app.validate_goal_self_responsibility_delta(OLD.id) THEN
+    RAISE EXCEPTION 'GOAL_RESPONSIBILITY_BASIS_CHANGED' USING ERRCODE='23514';
+  END IF;
+  RETURN NEW;
+END
+$function$;
+
+-- Both Common Plan snapshot and task materialization use this existing seam.
+CREATE OR REPLACE FUNCTION app.require_sourced_plan_task_responsibility(
+  plan_case uuid, plan_family uuid, plan_goal uuid, plan_goal_version integer,
+  plan_owner uuid, actor uuid, task_action text
+) RETURNS void
+LANGUAGE plpgsql SECURITY INVOKER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+BEGIN
+  IF actor = plan_owner THEN
+    RETURN;
+  END IF;
+  PERFORM 1 FROM public.goals goal
+    CROSS JOIN LATERAL jsonb_array_elements(goal.participant_responsibilities) AS responsibility(item)
+    CROSS JOIN LATERAL jsonb_array_elements(responsibility.item->'evidenceRefs') AS reference(item)
+    JOIN public.assertions evidence ON evidence.id=(reference.item->>'id')::uuid
+   WHERE goal.goal_id=plan_goal AND goal.version=plan_goal_version
+     AND goal.case_id=plan_case AND goal.family_id=plan_family
+     AND goal.confirmation_state='CONFIRMED' AND goal.lifecycle_status='ACTIVE'
+     AND goal.review_state='CURRENT'
+     AND responsibility.item->>'personId'=actor::text
+     AND responsibility.item->>'responsibility'=task_action
+     AND reference.item->>'type'='ASSERTION'
+     AND evidence.case_id=plan_case AND evidence.family_id=plan_family
+     AND evidence.source_person_id=actor AND evidence.subject_person_id=actor
+     AND evidence.source_kind='SELF_STATEMENT' AND evidence.kind='STATEMENT'
+     AND evidence.confirmation_status='SOURCE_CONFIRMED' AND evidence.conflict_group_id IS NULL
+     AND evidence.content=task_action
+     AND (evidence.valid_from IS NULL OR evidence.valid_from<=clock_timestamp())
+     AND (evidence.valid_until IS NULL OR evidence.valid_until>clock_timestamp())
+     AND NOT EXISTS (
+       SELECT 1 FROM public.assertions successor WHERE successor.supersedes_id=evidence.id
+     )
+   ORDER BY evidence.id LIMIT 1 FOR SHARE OF goal, evidence;
+  IF FOUND THEN RETURN; END IF;
+
+  -- The current writer has the Family fence at command entry. A caller
+  -- already holding Plan/Goal locks must never wait for it in reverse order.
+  PERFORM 1 FROM public.families f WHERE f.id=plan_family AND f.id=public.app_family_id()
+    FOR UPDATE NOWAIT;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'PLAN_TASK_RESPONSIBILITY_NOT_AUTHORIZED' USING ERRCODE = '23514';
+  END IF;
+  PERFORM 1 FROM public.goals goal
+    CROSS JOIN LATERAL jsonb_array_elements(goal.participant_responsibilities) AS responsibility(item)
+    CROSS JOIN LATERAL jsonb_array_elements(responsibility.item->'evidenceRefs') AS reference(item)
+   WHERE goal.goal_id=plan_goal AND goal.version=plan_goal_version
+     AND goal.case_id=plan_case AND goal.family_id=plan_family
+     AND goal.confirmation_state='CONFIRMED' AND goal.lifecycle_status='ACTIVE'
+     AND goal.review_state='CURRENT'
+     AND responsibility.item->>'personId'=actor::text
+     AND responsibility.item->>'responsibility'=task_action
+     AND reference.item->>'type'='ASSERTION'
+     AND app.goal_self_responsibility_valid(goal.id,(reference.item->>'id')::uuid,actor,task_action)
+   LIMIT 1 FOR SHARE OF goal;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'PLAN_TASK_RESPONSIBILITY_NOT_AUTHORIZED' USING ERRCODE = '23514';
+  END IF;
+END
+$function$;

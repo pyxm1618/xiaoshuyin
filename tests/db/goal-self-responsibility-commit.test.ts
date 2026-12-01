@@ -214,9 +214,54 @@ it('commits and retracts an active minor’s Goal responsibility through the dat
       { id: successorId, content: responsibility, supersedes_id: freshAssertionId,
         recorded_at: retracted.recorded_at, responsibility_event: 'RETRACTED' },
     ]);
+    const saveSuccessor = async (sourceId: string) => {
+      await dbApp.query('BEGIN');
+      try {
+        await dbApp.query("SELECT app.set_identity_context($1,'FAMILY_MANAGEMENT')", [manager.accountId]);
+        await dbApp.query("SELECT app.set_family_context($1,$2,'FAMILY_MANAGEMENT')", [familyId, manager.personId]);
+        await dbApp.query('SELECT id FROM families WHERE id=$1 FOR UPDATE', [familyId]);
+        const ref = { type: 'ASSERTION', id: sourceId };
+        await dbApp.query("UPDATE goals SET lifecycle_status='SUPERSEDED' WHERE id=$1", [current.goal_row_id]);
+        const { rows: [successor] } = await dbApp.query(
+          `INSERT INTO goals (
+            goal_id,family_id,case_id,version,problem_formulation_id,problem_formulation_version,
+            baseline_refs,target_description,observation_method,observation_window,protective_conditions,
+            parent_actions,review_point,dependency_refs,participant_responsibilities,saved_by_person_id,supersedes_version
+          ) SELECT goal_id,family_id,case_id,version+1,problem_formulation_id,problem_formulation_version,
+            baseline_refs,target_description,observation_method,observation_window,protective_conditions,
+            parent_actions,review_point,dependency_refs || $2::jsonb,$3::jsonb,saved_by_person_id,version
+          FROM goals WHERE id=$1 RETURNING id,version`, [
+            current.goal_row_id,
+            JSON.stringify([{ type: 'EVIDENCE', evidence: ref }]),
+            JSON.stringify([{ personId: targetPersonId, responsibility, evidenceRefs: [ref] }]),
+          ],
+        );
+        await dbApp.query('COMMIT');
+        return successor;
+      } catch (error) {
+        await dbApp.query('ROLLBACK');
+        throw error;
+      }
+    };
+    await expect(saveSuccessor(freshAssertionId))
+      .rejects.toMatchObject({ code: '23514', message: 'GOAL_RESPONSIBILITY_BASIS_CHANGED' });
+    const currentProof = randomUUID();
+    await commit('CONFIRM_GOAL_RESPONSIBILITY', null, currentProof);
+    await expect(saveSuccessor(currentProof)).resolves.toMatchObject({ version: goal.goalVersion + 1 });
+    const { rows: versions } = await harness.admin.query(
+      'SELECT version,lifecycle_status FROM goals WHERE goal_id=$1 ORDER BY version', [goal.goalId],
+    );
+    expect(versions).toEqual([
+      { version: goal.goalVersion, lifecycle_status: 'SUPERSEDED' },
+      { version: goal.goalVersion + 1, lifecycle_status: 'ACTIVE' },
+    ]);
   } finally {
-    await dbApp.end();
-    await migrator.end();
-    await harness.close();
+    try {
+      await harness.admin.query(
+        'DELETE FROM compliance_feature_policies WHERE review_evidence_ref = $1', [policyEvidenceRef],
+      );
+    } finally {
+      await Promise.all([dbApp.end(), migrator.end(), harness.close()]);
+    }
   }
 });
