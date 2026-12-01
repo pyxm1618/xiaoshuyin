@@ -39,3 +39,11 @@
 
 - [x] CHK016 No unresolved `NEEDS UPSTREAM DECISION` blocker remains; boundary between code seam readiness and real-world human authority is unambiguous.
 - [x] CHK017 The slice is small enough to implement and review independently.
+
+
+## 13/D42/O3 actual inputs (not closed)
+- [ ] Actual verified reviewer and qualification + valid Staff scope.
+- [ ] Independently reviewed exact content/source hash and actual approval/publication.
+- [ ] Exact Scene binding and real current release-set verifier with enforceable concurrent revocation guarantee.
+- [ ] Actual model/prompt/runtime and key custody; no fixture-derived approval.
+- [ ] Independent review, exact current production integration tests and six required CI; separate actual legal/platform gate.

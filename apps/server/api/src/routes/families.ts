@@ -219,12 +219,12 @@ export function registerFamilyRoutes(app: FastifyInstance, pool: pg.Pool) {
 
     if (resolution.status === 'NONE') {
       const err = toHttpError('CURRENT_FAMILY_NOT_FOUND');
-      return reply.status(err.statusCode).send(err);
+      return reply.status(err.statusCode).send({ code: err.code, message: err.message });
     }
 
     if (resolution.status === 'AMBIGUOUS') {
       const err = toHttpError('CURRENT_FAMILY_AMBIGUOUS');
-      return reply.status(err.statusCode).send(err);
+      return reply.status(err.statusCode).send({ code: err.code, message: err.message });
     }
 
     const family = resolution.family;
