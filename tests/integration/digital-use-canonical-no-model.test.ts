@@ -2609,9 +2609,14 @@ describe('Slice 12 canonical no-model production orchestration', () => {
               "SELECT pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM ($1::timestamptz - clock_timestamp()))) + 0.02)",
               [expiry],
             );
-            // The release owner checks the process clock, which can trail the
-            // PostgreSQL clock when the test database runs in a container.
-            await vi.waitFor(() => expect(Date.now()).toBeGreaterThanOrEqual(Date.parse(expiry)));
+            // Reproduce a process clock trailing PostgreSQL only while the
+            // real release owner compares the same fixture deadline.
+            const processClock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(expiry) - 1);
+            try {
+              return await owner.verifyCaregiverCatalogReleaseSet(scope, decisions, expiringAuthority);
+            } finally {
+              processClock.mockRestore();
+            }
           }
           return owner.verifyCaregiverCatalogReleaseSet(scope, decisions, expiringAuthority);
         };

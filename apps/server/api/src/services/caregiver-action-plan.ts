@@ -427,6 +427,16 @@ async function draftDeadlineIsCurrent(client: pg.PoolClient, deadline: Date): Pr
   return rows[0]?.valid === true;
 }
 
+async function requireCurrentDraftDeadlines(client: pg.PoolClient, sessionExpiresAt: Date, basis: DraftBasis) {
+  if (!(await draftDeadlineIsCurrent(client, sessionExpiresAt))) {
+    throw Object.assign(new Error('UNAUTHENTICATED'), { code: 'UNAUTHENTICATED', statusCode: 401 });
+  }
+  const approvalDeadline = releaseDeadline(basis);
+  if (approvalDeadline !== Infinity && !(await draftDeadlineIsCurrent(client, new Date(approvalDeadline)))) {
+    draftConflict('ELIGIBILITY_UNVERIFIED');
+  }
+}
+
 async function readDraftCommandReceipt(
   client: pg.PoolClient,
   scope: { familyId: string; caseId: string; accountId: string; personId: string },
@@ -592,7 +602,10 @@ async function executeCaregiverDraft(
       const current = await readDraftCommandReceipt(client, scope, command.action, receiptId, receipt.caseVersion);
       if (hashPayload(current) !== hashPayload(receipt)) caseNotFound();
       await revalidateDraftBasis(client, scope, committed.basis);
-      if (!(await draftDeadlineIsCurrent(client, committed.expiresAt))) invalidDraftCommit('INVALID');
+      if (!(await draftDeadlineIsCurrent(client, committed.expiresAt))) {
+        await requireCurrentDraftDeadlines(client, sessionExpiresAt, committed.basis);
+        invalidDraftCommit('INVALID');
+      }
       return receipt;
     }
 
@@ -620,13 +633,7 @@ async function executeCaregiverDraft(
     }
 
     await verifyDraftRelease(scope, intent);
-    if (!(await draftDeadlineIsCurrent(client, sessionExpiresAt))) {
-      throw Object.assign(new Error('UNAUTHENTICATED'), { code: 'UNAUTHENTICATED', statusCode: 401 });
-    }
-    const approvalDeadline = releaseDeadline(intent);
-    if (approvalDeadline !== Infinity && !(await draftDeadlineIsCurrent(client, new Date(approvalDeadline)))) {
-      draftConflict('ELIGIBILITY_UNVERIFIED');
-    }
+    await requireCurrentDraftDeadlines(client, sessionExpiresAt, intent);
     return receipt;
   }).catch((error: unknown) => {
     if (error instanceof Error && 'code' in error && error.code === '40001') draftConflict('STALE_CASE_VERSION');
