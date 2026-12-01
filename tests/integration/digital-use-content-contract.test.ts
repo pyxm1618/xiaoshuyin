@@ -4,6 +4,7 @@ import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
 import {
+  FAMILY_ALLIANCE_TARGET_CODES,
   insertDigitalUseAssessmentTarget,
   recordStatement,
 } from '@xiaoshuyin/domain';
@@ -574,6 +575,37 @@ describe('R07 Digital Use node content & mandatory target delivery', () => {
       [f.caseId, nodeCode, status, reasons, JSON.stringify(inputRefs)]
     );
   }
+
+  it('reads the legacy A3082 projection without materializing a node row', async () => {
+    // This represents a pre-upgrade ER1 case waiting on feasibility.
+    const f = await fixture('legacy-er1-projection', { seedNodes: ['A3080', 'A3081'] });
+    await setReadFixtureNode(f, 'A3081', 'AVAILABLE', ['TARGET_SELECTED']);
+    await admin.query(
+      `INSERT INTO digital_use_target_items
+         (family_id, case_id, scene_package_version, target_code, selection_revision,
+          revision, selected, concrete_target_text, created_by_person_id)
+       SELECT $1, $2, 'v1', code, 1, 1, code='EMOTION_REGULATION_1',
+              CASE WHEN code='EMOTION_REGULATION_1' THEN $3 END, $4
+         FROM unnest($5::text[]) AS codes(code)`,
+      [f.familyId, f.caseId, 'Pause before replying about digital use.', f.manager.personId,
+        FAMILY_ALLIANCE_TARGET_CODES]
+    );
+    expect((await getScene(f)).activeNodes).toContainEqual(
+      expect.objectContaining({ nodeCode: 'A3082', status: 'AVAILABLE', revision: 1 })
+    );
+
+    const response = await getNode(f, 'A3082');
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json()).toMatchObject({
+      node: { nodeCode: 'A3082', status: 'AVAILABLE', revision: 1 },
+      content: { nodeCode: 'A3082', availability: 'UNAVAILABLE' },
+    });
+    const stored = await admin.query(
+      `SELECT 1 FROM scene_node_states WHERE case_id=$1 AND node_code='A3082'`,
+      [f.caseId]
+    );
+    expect(stored.rows).toEqual([]);
+  });
 
   it('shows preparation advice and a caregiver-readable timeline prompt', async () => {
     const f = await fixture('family-guidance', { seedNodes: ['A2004', 'A2005', 'A2007'] });

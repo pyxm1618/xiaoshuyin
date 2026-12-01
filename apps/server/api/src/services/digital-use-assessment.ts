@@ -910,7 +910,7 @@ export async function getDigitalUseNode(
         routeReasonCode: node.branchReasonCodes.at(-1) ?? null,
         recovery: envelope.recovery,
         downstream: envelope.downstream,
-        content: await buildDigitalUseNodeContent(tx, stored, input.actor, envelope, caseRow),
+        content: await buildDigitalUseNodeContent(tx, node, stored, input.actor, envelope, caseRow),
         targetCatalog:
           manifestNode.nodeCode === 'A3002'
             ? await buildDigitalUseTargetCatalog(tx, envelope)
@@ -993,15 +993,16 @@ function preparationGuidance(node: SceneNodeStateRow): string | null {
  */
 async function buildDigitalUseNodeContent(
   tx: pg.PoolClient,
-  node: SceneNodeStateRow,
+  node: DigitalUseNodeResponseType['node'],
+  stored: SceneNodeStateRow | null,
   actor: DigitalUseActor,
   envelope: DigitalUseSceneResponseType,
   caseRow: SceneCaseRow
 ): Promise<DigitalUseNodeContentResponseType> {
-  if (node.node_code === '01004') {
+  if (node.nodeCode === '01004') {
     const { body, reference, version, hash } = CURRENT_SUPPLEMENTAL_ASSESSMENT_DISCLOSURE;
     return {
-      nodeCode: node.node_code,
+      nodeCode: node.nodeCode,
       availability: 'AVAILABLE',
       authorityKind: 'PRODUCT_FROZEN',
       contentVersion: DIGITAL_USE_NODE_CONTENT_VERSION,
@@ -1016,26 +1017,26 @@ async function buildDigitalUseNodeContent(
       disclosure: { reference, version, hash },
     };
   }
-  const definition = resolveDigitalUseNodeContent(node.node_code);
+  const definition = resolveDigitalUseNodeContent(node.nodeCode);
   if (definition === null) throw sceneError('SCENE_NODE_NOT_FOUND');
   let body = definition.body;
   let navigation: DigitalUseNodeContentResponseType['navigation'];
-  if (definition.availability === 'AVAILABLE') {
-    if (node.node_code === 'A2006' || node.node_code === 'A2008') {
-      const context = await readParentMotivationContext(tx, node, actor);
+  if (stored && definition.availability === 'AVAILABLE') {
+    if (node.nodeCode === 'A2006' || node.nodeCode === 'A2008') {
+      const context = await readParentMotivationContext(tx, stored, actor);
       if (context !== null) {
-        const suggestion = node.node_code === 'A2006'
+        const suggestion = node.nodeCode === 'A2006'
           ? '可以从这件事开始，问问孩子希望怎样安排，并一起商量一个能试行的办法。'
           : '可以从这件事开始，和家人商量谁能提供支持、遇到困难时怎么调整。';
         body = `你之前提到：“${context}”。${suggestion}\n\n${body}`;
       }
     }
-    const guidance = preparationGuidance(node);
+    const guidance = preparationGuidance(stored);
     if (guidance !== null) body = [body, guidance].filter(Boolean).join('\n\n');
   }
-  const registryNode: DigitalUseNodeManifestEntry = resolveDigitalUseRuntimeNode(node.node_code);
+  const registryNode: DigitalUseNodeManifestEntry = resolveDigitalUseRuntimeNode(node.nodeCode);
   const beforeSigning = registryNode.stream === 'PHONE_USE_CONTRACT' &&
-    node.node_code !== 'A4011' && node.node_code !== 'A4012';
+    node.nodeCode !== 'A4011' && node.nodeCode !== 'A4012';
   if (beforeSigning && (node.status === 'AVAILABLE' || node.status === 'IN_PROGRESS') &&
       caseRow.status === 'OPEN' && caseRow.is_primary) {
     const destination = [...envelope.activeNodes, ...envelope.reachableNodes].find((entry) => {
@@ -1045,7 +1046,7 @@ async function buildDigitalUseNodeContent(
     if (destination) {
       navigation = {
         nodeCode: destination.nodeCode,
-        label: node.node_code === 'A4010' ? '继续家庭使用手机联盟' : '暂不签约，继续家庭使用手机联盟',
+        label: node.nodeCode === 'A4010' ? '继续家庭使用手机联盟' : '暂不签约，继续家庭使用手机联盟',
       };
     }
   }
