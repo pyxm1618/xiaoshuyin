@@ -1,3 +1,5 @@
+import { createInterventionDefinitionCandidate } from '../../apps/server/api/src/services/intervention-definitions.js';
+import { TEST_ONLY_QUALIFICATION_PROVIDER, interventionSemantic } from '../support/intervention.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { expect, it, vi } from 'vitest';
@@ -8,6 +10,7 @@ import { acceptInvite, buildParticipationApp, createCase, invite, withdrawPartic
 it('records and retracts an active minor’s explicit Goal responsibility while preserving ordinary replies', async () => {
   const harness = await buildParticipationApp();
   const { app } = harness;
+  const applicationPool = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
   const migrator = new pg.Client({ connectionString: process.env['MIGRATION_DATABASE_URL'] });
   const policyEvidenceRef = `evidence://tests/goal-self-responsibility/${randomUUID()}`;
   const keyId = `goal_responsibility_http_${randomUUID()}`;
@@ -254,6 +257,81 @@ it('records and retracts an active minor’s explicit Goal responsibility while 
     expect(confirmedGoal.statusCode, confirmedGoal.body).toBe(200);
     expect(confirmedGoal.json()).toMatchObject({ confirmationState: 'CONFIRMED', phase: 'PLANNING' });
 
+    const reviewer = await loginWithLabel(app, `goal-plan-reviewer-${label}`);
+    await harness.admin.query(
+      `INSERT INTO staff_assignments (account_id,person_id,capability,scope_type,granted_by_account_id)
+       VALUES ($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1)`,
+      [reviewer.accountId, reviewer.personId],
+    );
+    const interventionCode = 'PLAN_' + reviewer.personId.replaceAll('-', '').toUpperCase();
+    const definition = await createInterventionDefinitionCandidate(applicationPool, {
+      actor: reviewer, sceneId: 'DIGITAL_USE', interventionCode,
+      semantic: interventionSemantic(), approvalScope: 'DIGITAL_USE',
+      idempotencyKey: `goal-plan-fixture-${label}`,
+    }, TEST_ONLY_QUALIFICATION_PROVIDER);
+    const goalVersion = sharedGoal.json().goalVersion;
+    const planTask = {
+      ownerPersonId: targetPersonId, requiredCollaboratorPersonIds: [],
+      action: confirmRequest.payload.responsibility, triggerOrCadence: 'School nights',
+      observationMethod: 'Caregiver observation', supportOrBarrierPlan: 'Leave a charging spot outside the room',
+    };
+    // As in the 056 storage suite, the synthetic selection and snapshot use the
+    // migrator fixture lane. The Goal, action and Assertion originate in HTTP.
+    const persistSnapshot = async (planId: string, version: number, predecessor: string | null) => {
+      await migrator.query('BEGIN');
+      try {
+        await migrator.query('SELECT app.set_identity_context($1,$2)', [manager.accountId, 'FAMILY_MANAGEMENT']);
+        await migrator.query('SELECT app.set_family_context($1,$2,$3)', [familyId, manager.personId, 'FAMILY_MANAGEMENT']);
+        const { rows: [instance] } = await migrator.query(
+          `INSERT INTO intervention_instances
+             (family_id,case_id,owner_person_id,goal_id,goal_version,problem_formulation_id,
+              problem_formulation_version,scene_id,stream_code,scene_package_version,intervention_code,
+              intervention_definition_id,intervention_definition_version,intervention_definition_hash,
+              rationale,eligibility_result,dependency_refs)
+           SELECT family_id,case_id,$4,goal_id,version,problem_formulation_id,
+             problem_formulation_version,'DIGITAL_USE','FAMILY_ALLIANCE','v1',$5,$6,$7,$8,
+             'Synthetic storage fixture','{"allowed":true}',dependency_refs
+           FROM goals WHERE case_id=$1 AND goal_id=$2 AND version=$3 RETURNING id`,
+          [caseId, goal.goalId, goalVersion, manager.personId, interventionCode,
+            definition.id, definition.version, definition.contentHash],
+        );
+        await migrator.query(
+          `INSERT INTO plan_version_interventions
+             (plan_version_id,position,intervention_instance_id,case_id,family_id,plan_owner_person_id,
+              goal_id,goal_version,problem_formulation_id,problem_formulation_version)
+           SELECT $4,1,$5,case_id,family_id,$6,goal_id,version,problem_formulation_id,problem_formulation_version
+           FROM goals WHERE case_id=$1 AND goal_id=$2 AND version=$3`,
+          [caseId, goal.goalId, goalVersion, planId, instance.id, manager.personId],
+        );
+        const { rows: [snapshot] } = await migrator.query(
+          `INSERT INTO plan_versions
+             (id,case_id,family_id,owner_person_id,goal_id,goal_version,problem_formulation_id,
+              problem_formulation_version,version,predecessor_plan_version_id,plan_format,rationale,tasks,
+              review_at,review_conditions,adjust_conditions,pause_conditions,safety_conditions,dependency_refs)
+           SELECT $4,case_id,family_id,$5,goal_id,version,problem_formulation_id,problem_formulation_version,
+             $6,$7,'FAMILY_AGREEMENT','Synthetic storage fixture',$8,now()+interval '8 days',
+             '["Review"]','["Adjust"]','["Pause"]','["Stop"]',dependency_refs
+           FROM goals WHERE case_id=$1 AND goal_id=$2 AND version=$3
+           RETURNING id, goal_id, goal_version, tasks, dependency_refs, status, content_hash`,
+          [caseId, goal.goalId, goalVersion, planId, manager.personId, version, predecessor, JSON.stringify([planTask])],
+        );
+        await migrator.query('COMMIT');
+        return snapshot;
+      } catch (error) {
+        await migrator.query('ROLLBACK');
+        throw error;
+      }
+    };
+    const planId = randomUUID();
+    const snapshot = await persistSnapshot(planId, 1, null);
+    expect(snapshot).toMatchObject({
+      id: planId, goal_id: goal.goalId, goal_version: goalVersion, tasks: [planTask],
+      status: 'DRAFT', content_hash: expect.stringMatching(/^[0-9a-f]{64}$/),
+    });
+    expect(snapshot.dependency_refs).toContainEqual({
+      type: 'EVIDENCE', evidence: { type: 'ASSERTION', id: renewedAssertionId },
+    });
+
     const withdrawn = await withdrawParticipation(app, childToken, participationId);
     expect(withdrawn.statusCode, withdrawn.body).toBe(200);
     expect(withdrawn.json()).toMatchObject({ state: 'WITHDRAWN' });
@@ -262,6 +340,21 @@ it('records and retracts an active minor’s explicit Goal responsibility while 
       [caseId, goal.goalId, sharedGoal.json().goalVersion]
     );
     expect(rows).toEqual([{ confirmation_state: 'CONFIRMED', review_state: 'NEEDS_REVIEW' }]);
+    await expect(persistSnapshot(randomUUID(), 2, planId)).rejects.toMatchObject({
+      code: '23514', message: 'CAREGIVER_DRAFT_GOAL_NOT_CURRENT',
+    });
+    const { rows: history } = await harness.admin.query(
+      'SELECT id, goal_id, goal_version, tasks, dependency_refs, status, content_hash FROM plan_versions WHERE case_id=$1',
+      [caseId],
+    );
+    expect(history).toEqual([snapshot]);
+    const { rows: effects } = await harness.admin.query(
+      `SELECT
+         (SELECT count(*)::int FROM intervention_instances WHERE case_id=$1) AS selections,
+         (SELECT count(*)::int FROM plan_version_interventions WHERE case_id=$1) AS links,
+         (SELECT count(*)::int FROM tasks WHERE case_id=$1) AS tasks`, [caseId],
+    );
+    expect(effects).toEqual([{ selections: 1, links: 1, tasks: 0 }]);
   } finally {
     vi.unstubAllEnvs();
     try {
@@ -270,6 +363,7 @@ it('records and retracts an active minor’s explicit Goal responsibility while 
         [policyEvidenceRef]
       );
     } finally {
+      await applicationPool.end();
       await migrator.end();
       await harness.close();
     }
