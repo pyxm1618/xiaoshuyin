@@ -83,6 +83,8 @@ import {
   InvitationNotAvailableError,
   ParticipationNotFoundError,
   ParticipationValidationError,
+  CreateParticipationResponseRequest,
+  ParticipationResponseDto,
   DigitalUseSceneResponse,
   DigitalUseNodeResponse,
   DigitalUseApiError,
@@ -247,6 +249,8 @@ export function buildOpenApiDocument() {
     ParticipationTargetIneligibleError: toJsonSchema(ParticipationTargetIneligibleError),
     InvitationNotAvailableError: toJsonSchema(InvitationNotAvailableError),
     ParticipationNotFoundError: toJsonSchema(ParticipationNotFoundError),
+    CreateParticipationResponseRequest: toJsonSchema(CreateParticipationResponseRequest),
+    ParticipationResponseDto: toJsonSchema(ParticipationResponseDto),
     PhoneUseContractDto: toJsonSchema(PhoneUseContractDto),
     SavePhoneUseContractDraftRequest: toJsonSchema(SavePhoneUseContractDraftRequest),
     UpdatePhoneUseContractDraftRequest: toJsonSchema(UpdatePhoneUseContractDraftRequest),
@@ -798,6 +802,43 @@ export function buildOpenApiDocument() {
           }),
           '422': jsonResponse('`VALIDATION_ERROR`', toJsonSchema(ParticipationValidationError)),
           '500': refResponse('`INTERNAL_ERROR`', 'InternalError'),
+        },
+      },
+    },
+    '/api/v1/participations/{id}/responses': {
+      post: {
+        tags: ['participation'],
+        operationId: 'createParticipationResponse',
+        description:
+          'Supply the idempotency key in the Idempotency-Key header or in the idempotencyKey body field. ' +
+          'The header takes precedence when both are supplied. If neither is supplied, the operation returns 422.',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          paramRef('ParticipationIdPath'),
+          {
+            name: 'Idempotency-Key',
+            in: 'header',
+            required: false,
+            description: 'Required when the request body omits idempotencyKey.',
+            schema: { type: 'string', minLength: 8, maxLength: 128 },
+          },
+        ],
+        requestBody: refBody('CreateParticipationResponseRequest'),
+        responses: {
+          '201': refResponse(
+            'Participant’s own response recorded',
+            'ParticipationResponseDto'
+          ),
+          '401': refResponse('`UNAUTHENTICATED`', 'UnauthenticatedError'),
+          '403': refResponse('`FORBIDDEN` / `PARTICIPATION_PROCESSING_DISALLOWED`', 'ErrorResponse'),
+          '404': refResponse('`PARTICIPATION_NOT_FOUND`', 'ParticipationNotFoundError'),
+          '409': jsonResponse('State conflict / idempotency mismatch', {
+            oneOf: [
+              ref('ParticipationStateConflictError'),
+              ref('ErrorResponse'),
+            ],
+          }),
+          '422': jsonResponse('`VALIDATION_ERROR`', toJsonSchema(ParticipationValidationError)),
         },
       },
     },
