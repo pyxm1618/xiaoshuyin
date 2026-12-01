@@ -1136,3 +1136,9 @@ T1001 still revalidates current main, migration numbering, Drizzle versions/seam
 **SLICE 10 — PLAN RE-FROZEN**
 
 **READY FOR DEVELOPMENT**
+
+## Bounded follow-up — Persisted age provenance
+
+Phase 1 Compliance owner follow-up for Phase 2 D4, V1-C39 and FR-031/FR-032. The database's shared provenance enum admits values intended for other evidence. At the age-dependent decision boundary, accept the union of the actual family/member age writers for known non-UNDER_14 profiles and the existing guardian-only subset for UNDER_14. Retain each writer's narrower path checks. An invalid source makes age authority unknown. Apply the check to person-processing decisions and the feature-policy actor age check when `MINORS_BLOCKED` applies, including policy-only evaluation. Reuse existing reasons and preserve current notice, consent scope and publication semantics.
+
+T1013 verifies real PostgreSQL enum values outside the allowed age vocabulary under the normal application RLS evaluation, with allowed source controls, and runs current consent/feature-policy regressions. No migration, data repair, expanded consent, Legal Authority, or production publication is part of T1013.
