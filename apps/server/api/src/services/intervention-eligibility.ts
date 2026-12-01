@@ -8,6 +8,7 @@ import {
   effectiveParticipationState,
   evaluateInterventionEligibility,
   getCaseForUpdate,
+  isCurrentInterventionCase,
   lockParticipationById,
   getSceneNodeState,
   lockCurrentProblemFormulation,
@@ -363,31 +364,39 @@ async function readCurrentInterventionEligibilityInTransaction(
     definition?.semantic.participation_and_consent_requirements
       .required_consent_purposes ?? [];
 
-  const [ageDevelopment, participation, consent, compliance] =
+  const caseSnapshot = {
+    id: caseRow.id,
+    familyId: caseRow.family_id,
+    status: caseRow.status,
+    phase: caseRow.phase,
+    version: caseRow.version,
+    isPrimary: caseRow.is_primary,
+  };
+  const ownerContext = {
+    actor: input.actor,
+    familyId: caseSnapshot.familyId,
+    caseId: caseSnapshot.id,
+  };
+  const consentContext = { ...ownerContext, requiredPurposes: requiredConsent };
+  const [ageDevelopment, participation, initialConsent, initialCompliance] =
     await Promise.all([
-      adapters.resolveAgeDevelopment(tx, {
-        familyId: input.familyId,
-        caseId: input.caseId,
-        actor: input.actor,
-      }),
-      adapters.resolveParticipation(tx, {
-        familyId: input.familyId,
-        caseId: input.caseId,
-        actor: input.actor,
-        requiredRefs: requiredParticipation,
-      }),
-      adapters.resolveConsent(tx, {
-        familyId: input.familyId,
-        caseId: input.caseId,
-        actor: input.actor,
-        requiredPurposes: requiredConsent,
-      }),
-      adapters.evaluateCompliance(tx, {
-        familyId: input.familyId,
-        caseId: input.caseId,
-        actor: input.actor,
-      }),
+      adapters.resolveAgeDevelopment(tx, ownerContext),
+      adapters.resolveParticipation(tx, { ...ownerContext, requiredRefs: requiredParticipation }),
+      adapters.resolveConsent(tx, consentContext),
+      adapters.evaluateCompliance(tx, ownerContext),
     ]);
+  let consent = initialConsent;
+  let compliance = initialCompliance;
+  const controlsAllowFactRead = () =>
+    compliance === 'PASS' &&
+    requiredConsent.every((purpose) => consent[purpose] === 'PASS');
+  const refreshFactReadControls = async () => {
+    // The existing production Consent owner pins the scoped decision through
+    // commit. Check again for authorities that can expire during consumption.
+    if (requiredConsent.length > 0) consent = await adapters.resolveConsent(tx, consentContext);
+    compliance = await adapters.evaluateCompliance(tx, ownerContext);
+    return controlsAllowFactRead();
+  };
 
   // Safety consumes the existing single ordinary-progression rule. It remains
   // independent from Professional Approval and Compliance.
@@ -459,35 +468,37 @@ async function readCurrentInterventionEligibilityInTransaction(
       scenePackageVersion !== null &&
       // The definition row tracks retirement/supersession. Approval and
       // publication are proven by the independent provider.
-      finalDefinition.state === 'CANDIDATE' &&
-      caseRow.is_primary &&
-      caseRow.status === 'OPEN' &&
+      finalDefinition.state !== 'RETIRED' &&
+      finalDefinition.state !== 'SUPERSEDED' &&
+      isCurrentInterventionCase(caseSnapshot) &&
       authoritativeFormulation !== null &&
-      compliance === 'PASS' &&
       requiredParticipation.every((ref) => participation[ref] === 'PASS') &&
-      requiredConsent.every((purpose) => consent[purpose] === 'PASS')
+      controlsAllowFactRead()
     ) {
       // Recheck the current proof before the owner reads family evidence and
       // again at the decision boundary if facts were read.
       finalProfessional = await revalidate();
       if (finalProfessional.status === 'VALID') {
         await requireFamilyAction(tx, authorization);
-        facts = await adapters.resolveFacts(tx, {
-          familyId: caseRow.family_id,
-          caseId: caseRow.id,
-          caseVersion: caseRow.version,
-          actor: input.actor,
-          definition: {
-            id: finalDefinition.id,
-            version: finalDefinition.version,
-            contentHash: finalDefinition.contentHash,
-            sceneId: finalDefinition.sceneId,
-            interventionCode: finalDefinition.interventionCode,
-          },
-          scenePackageVersion,
-          requiredFactRefs,
-        });
-        await requireFamilyAction(tx, authorization);
+        const controlsCurrent = await refreshFactReadControls();
+        const approvalEndsAt = finalProfessional.proof.effectiveTo;
+        if (controlsCurrent && (approvalEndsAt === null || Date.parse(approvalEndsAt) > Date.now())) {
+          const requestedFacts = await adapters.resolveFacts(tx, {
+            ...ownerContext,
+            caseVersion: caseSnapshot.version,
+            definition: {
+              id: finalDefinition.id,
+              version: finalDefinition.version,
+              contentHash: finalDefinition.contentHash,
+              sceneId: finalDefinition.sceneId,
+              interventionCode: finalDefinition.interventionCode,
+            },
+            scenePackageVersion,
+            requiredFactRefs,
+          });
+          await requireFamilyAction(tx, authorization);
+          if (await refreshFactReadControls()) facts = requestedFacts;
+        }
       }
     }
     if (finalProfessional.status === 'VALID') finalProfessional = await revalidate();
@@ -496,14 +507,7 @@ async function readCurrentInterventionEligibilityInTransaction(
 
   const result = evaluateInterventionEligibility({
     authorization: 'PASS',
-    case: {
-      id: caseRow.id,
-      familyId: caseRow.family_id,
-      status: caseRow.status,
-      phase: caseRow.phase,
-      version: caseRow.version,
-      isPrimary: caseRow.is_primary,
-    },
+    case: caseSnapshot,
     formulation:
       authoritativeFormulation === null
         ? null

@@ -150,6 +150,16 @@ const PHASE_ORDER = [
   'CLOSED',
 ] as const;
 
+export function isCurrentInterventionCase(
+  snapshot: Pick<InterventionEligibilityInput['case'], 'status' | 'phase' | 'isPrimary'>
+): boolean {
+  const phaseIndex = PHASE_ORDER.indexOf(snapshot.phase as (typeof PHASE_ORDER)[number]);
+  return snapshot.status === 'OPEN' &&
+    snapshot.isPrimary &&
+    phaseIndex >= PHASE_ORDER.indexOf('GOALS') &&
+    snapshot.phase !== 'CLOSED';
+}
+
 function conditionResult(
   condition: InterventionFactCondition,
   facts: InterventionEligibilityInput['facts']
@@ -222,15 +232,7 @@ export function evaluateInterventionEligibility(
 
   // 2. Current primary/open Case. Later legal phases are valid; no Scene-node
   // phase equality is introduced.
-  const phaseIndex = PHASE_ORDER.indexOf(
-    input.case.phase as (typeof PHASE_ORDER)[number]
-  );
-  if (
-    input.case.status !== 'OPEN' ||
-    !input.case.isPrimary ||
-    phaseIndex < PHASE_ORDER.indexOf('GOALS') ||
-    input.case.phase === 'CLOSED'
-  ) {
+  if (!isCurrentInterventionCase(input.case)) {
     block('case', 'BLOCK', 'CASE_NOT_CURRENT');
   }
 

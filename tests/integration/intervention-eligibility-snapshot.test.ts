@@ -153,6 +153,8 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
       requiredAssessmentReport?: keyof Awaited<ReturnType<typeof confirmAssessmentWithConflict>>;
       nonStaffFamilyActor?: boolean;
       requiredParticipation?: boolean;
+      requiredConsentPurposes?: readonly string[];
+      historicalCurrent?: boolean;
       applicableConditions?: ReturnType<typeof interventionSemantic>['applicable_conditions'];
       exclusionConditions?: ReturnType<typeof interventionSemantic>['exclusion_or_contraindication_conditions'];
     } = {}
@@ -292,7 +294,7 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
       participation_and_consent_requirements: {
         required_participation_refs:
           participationId === null ? [] : [participationId],
-        required_consent_purposes: [],
+        required_consent_purposes: options.requiredConsentPurposes ?? [],
       },
     });
     const definitionActor =
@@ -322,11 +324,26 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
       },
       TEST_ONLY_QUALIFICATION_PROVIDER
     );
+    const definitionId = options.historicalCurrent
+      // Model a retained legacy CURRENT row under the test admin role;
+      // current application-role writes are still CANDIDATE-only.
+      ? (await admin.query<{ id: string }>(
+          `INSERT INTO intervention_definitions
+           SELECT (jsonb_populate_record(NULL::intervention_definitions,
+             to_jsonb(candidate) || jsonb_build_object(
+               'id', uuidv7(), 'intervention_code', candidate.intervention_code || '_LEGACY',
+               'definition_state', 'CURRENT'
+             ))).*
+           FROM intervention_definitions candidate WHERE candidate.id = $1
+           RETURNING id`,
+          [created.id]
+        )).rows[0]!.id
+      : created.id;
     return {
       manager,
       familyId,
       caseId,
-      definitionId: created.id,
+      definitionId,
       version: created.version,
       contentHash: created.contentHash,
       evidenceAssertionId,
@@ -368,49 +385,53 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
     expect(settled).toBe(false);
   }
 
-  it('reads exactly the approved condition keys once in the authorized Case transaction', async () => {
-    const f = await fixture('scoped-facts-' + crypto.randomUUID(), {
-      applicableConditions: [
-        { fact_ref: 'test.sourceA', operator: 'EQUALS', value: 0 },
-        { fact_ref: 'test.sourceA', operator: 'EXISTS' },
-      ],
-      exclusionConditions: [{ fact_ref: 'test.sourceB', operator: 'EQUALS', value: true }],
-    });
-    const actor = { accountId: f.manager.accountId, personId: f.manager.personId };
-    const definition = { id: f.definitionId, version: f.version, contentHash: f.contentHash };
-    const caseResult = await admin.query<{ version: number }>(
-      'SELECT version FROM cases WHERE id = $1', [f.caseId]
-    );
-    const resolveFacts = vi.fn<InterventionEligibilityOwnerAdapters['resolveFacts']>(
-      async (tx) => {
-        const currentCase = await tx.query(
-          'SELECT family_id FROM cases WHERE id = $1', [f.caseId]
-        );
-        expect(currentCase.rows).toEqual([{ family_id: f.familyId }]);
-        return { 'test.sourceA': 0, 'test.sourceB': false };
-      }
-    );
+  it.each(['CANDIDATE', 'CURRENT'] as const)(
+    'reads exactly the approved condition keys once for a %s definition in the authorized Case transaction',
+    async (definitionState) => {
+      const f = await fixture('scoped-facts-' + crypto.randomUUID(), {
+        historicalCurrent: definitionState === 'CURRENT',
+        applicableConditions: [
+          { fact_ref: 'test.sourceA', operator: 'EQUALS', value: 0 },
+          { fact_ref: 'test.sourceA', operator: 'EXISTS' },
+        ],
+        exclusionConditions: [{ fact_ref: 'test.sourceB', operator: 'EQUALS', value: true }],
+      });
+      const actor = { accountId: f.manager.accountId, personId: f.manager.personId };
+      const definition = { id: f.definitionId, version: f.version, contentHash: f.contentHash };
+      const caseResult = await admin.query<{ version: number }>(
+        'SELECT version FROM cases WHERE id = $1', [f.caseId]
+      );
+      const resolveFacts = vi.fn<InterventionEligibilityOwnerAdapters['resolveFacts']>(
+        async (tx) => {
+          const currentCase = await tx.query(
+            'SELECT family_id FROM cases WHERE id = $1', [f.caseId]
+          );
+          expect(currentCase.rows).toEqual([{ family_id: f.familyId }]);
+          return { 'test.sourceA': 0, 'test.sourceB': false };
+        }
+      );
 
-    const result = await evaluateCurrentInterventionEligibility(
-      appDb,
-      { actor, definition, familyId: f.familyId, caseId: f.caseId },
-      { ...passAdapters, resolveFacts },
-      authorityFor(f),
-      exactPackage
-    );
+      const result = await evaluateCurrentInterventionEligibility(
+        appDb,
+        { actor, definition, familyId: f.familyId, caseId: f.caseId },
+        { ...passAdapters, resolveFacts },
+        authorityFor(f),
+        exactPackage
+      );
 
-    expect(result.allowed).toBe(true);
-    expect(resolveFacts).toHaveBeenCalledTimes(1);
-    expect(resolveFacts.mock.calls[0]?.[1]).toMatchObject({
-      actor,
-      definition,
-      familyId: f.familyId,
-      caseId: f.caseId,
-      caseVersion: caseResult.rows[0]?.version,
-      scenePackageVersion: 'v1',
-      requiredFactRefs: ['test.sourceA', 'test.sourceB'],
-    });
-  });
+      expect(result.allowed).toBe(true);
+      expect(resolveFacts).toHaveBeenCalledTimes(1);
+      expect(resolveFacts.mock.calls[0]?.[1]).toMatchObject({
+        actor,
+        definition,
+        familyId: f.familyId,
+        caseId: f.caseId,
+        caseVersion: caseResult.rows[0]?.version,
+        scenePackageVersion: 'v1',
+        requiredFactRefs: ['test.sourceA', 'test.sourceB'],
+      });
+    }
+  );
 
   it('does not read requested facts before current release and family gates are satisfied', async () => {
     const f = await fixture('blocked-facts-' + crypto.randomUUID(), {
@@ -454,6 +475,25 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
       expect(resolveFacts.mock.calls.length).toBe(0);
     }
 
+    let policyWithdrawn = false;
+    const blockedBeforeRead = await evaluateCurrentInterventionEligibility(
+      appDb,
+      input,
+      {
+        ...adapters,
+        async evaluateCompliance() { return policyWithdrawn ? 'BLOCK' : 'PASS'; },
+      },
+      approved,
+      {
+        async resolve(inclusion) {
+          policyWithdrawn = true;
+          return { status: 'INCLUDED', inclusion };
+        },
+      }
+    );
+    expect(blockedBeforeRead.complianceResult).toBe('BLOCK');
+    expect(resolveFacts.mock.calls.length).toBe(0);
+
     const outsider = await loginWithLabel(app, 's16-facts-outsider-' + crypto.randomUUID());
     await expect(evaluateCurrentInterventionEligibility(
       appDb,
@@ -462,6 +502,12 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
       approved,
       exactPackage
     )).rejects.toBeTruthy();
+    expect(resolveFacts.mock.calls.length).toBe(0);
+
+    await admin.query("UPDATE cases SET phase = 'ASSESSMENT' WHERE id = $1", [f.caseId]);
+    expect((await evaluateCurrentInterventionEligibility(
+      appDb, input, adapters, approved, exactPackage
+    )).reasonCodes).toContain('CASE_NOT_CURRENT');
     expect(resolveFacts.mock.calls.length).toBe(0);
 
     const noConditions = await fixture('no-facts-' + crypto.randomUUID());
@@ -514,6 +560,50 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
     expect(result.approvalStatus).toBe('UNAVAILABLE');
     expect(result.applicableConditionResult).toBe('UNKNOWN');
   });
+
+  it.each(['consent', 'compliance'] as const)(
+    'discards facts when %s becomes blocked during the owner read',
+    async (withdrawnGate) => {
+      const factRef = 'test.changed-control';
+      const requiredConsentPurpose = 'DIGITAL_USE_SUPPLEMENTAL_ASSESSMENT';
+      const f = await fixture('changed-control-' + crypto.randomUUID(), {
+        applicableConditions: [{ fact_ref: factRef, operator: 'EXISTS' }],
+        requiredConsentPurposes: [requiredConsentPurpose],
+      });
+      let revoked = false;
+      const resolveFacts = vi.fn<InterventionEligibilityOwnerAdapters['resolveFacts']>(
+        async () => {
+          revoked = true;
+          return { [factRef]: false };
+        }
+      );
+      const result = await evaluateCurrentInterventionEligibility(
+        appDb,
+        {
+          actor: { accountId: f.manager.accountId, personId: f.manager.personId },
+          familyId: f.familyId,
+          caseId: f.caseId,
+          definition: { id: f.definitionId, version: f.version, contentHash: f.contentHash },
+        },
+        {
+          ...passAdapters,
+          resolveFacts,
+          async resolveConsent() {
+            return { [requiredConsentPurpose]: revoked && withdrawnGate === 'consent' ? 'BLOCK' : 'PASS' };
+          },
+          async evaluateCompliance() {
+            return revoked && withdrawnGate === 'compliance' ? 'BLOCK' : 'PASS';
+          },
+        },
+        authorityFor(f),
+        exactPackage
+      );
+      expect(resolveFacts).toHaveBeenCalledTimes(1);
+      expect(result.allowed).toBe(false);
+      expect(result[withdrawnGate === 'consent' ? 'consentResult' : 'complianceResult']).toBe('BLOCK');
+      expect(result.applicableConditionResult).toBe('UNKNOWN');
+    }
+  );
 
   it('allows an authorized non-staff Family manager to evaluate exact eligibility while mutation stays blocked', async () => {
     const f = await fixture('non-staff-' + crypto.randomUUID(), {

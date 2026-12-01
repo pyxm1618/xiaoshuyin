@@ -7,7 +7,8 @@
       "feature": "016-psychological-behavioral-intervention-contract-authority-reconciliation",
       "specPath": "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation",
       "implementationPaths": [
-        "apps/server/api/src/services/intervention-eligibility.ts"
+        "apps/server/api/src/services/intervention-eligibility.ts",
+        "packages/domain/src/intervention-eligibility.ts"
       ]
     }
   ]
