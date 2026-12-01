@@ -7,6 +7,7 @@
  */
 import type pg from 'pg';
 import { z } from 'zod';
+import { A2001ChoiceResponse } from '@xiaoshuyin/contracts';
 import {
   canonicalJson,
   getLatestSceneArtifact,
@@ -220,10 +221,6 @@ const WillingnessResponse = z.strictObject({
 
 const AgreementResponse = z.strictObject({
   decision: z.enum(['AGREE', 'DISAGREE', 'UNKNOWN', 'DECLINED']),
-});
-
-const A2001ChoiceResponse = z.strictObject({
-  choice: z.enum(['GENERAL_ADVICE', 'CONTINUE_DIGITAL_USE', 'OTHER_CONTENT']),
 });
 
 const A2002ChoiceResponse = z.strictObject({
