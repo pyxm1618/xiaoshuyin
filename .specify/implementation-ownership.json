@@ -848,6 +848,19 @@
       }
     },
     {
+      "id": "digital-use-review-professional-content-consumer",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/services/digital-use-review-professional-content.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "015-digital-use-review-runtime-authority-reconciliation"
+        ]
+      }
+    },
+    {
       "id": "digital-use-family-alliance-review-service",
       "match": {
         "kind": "EXACT",
