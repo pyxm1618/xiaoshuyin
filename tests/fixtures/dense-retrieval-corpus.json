@@ -1,0 +1,219 @@
+{
+  "schemaVersion": 1,
+  "experiment": "SLICE24_CANDIDATE_C_STAGE_A",
+  "sourceRights": {
+    "origin": "Original synthetic English technical sentences written for this experiment, with no imported text or personal data.",
+    "scope": "Exact texts and query in this manifest only.",
+    "externalProcessingAuthorization": "PENDING_OWNER_APPROVAL"
+  },
+  "query": {
+    "text": "How does PostgreSQL order stored vectors by Euclidean distance?",
+    "sha256": "b7d5a772ba237297f98c1160ce0a71c27cfe23366aee814a9ebea2eb776b0da0"
+  },
+  "versions": [
+    {
+      "knowledgeId": "24080000-0000-4000-8000-000000000001",
+      "knowledgeVersionId": "24080001-0000-4000-8000-000000000001",
+      "semanticVersion": "1.0.0",
+      "knowledgeRevision": 1,
+      "fixtureRole": "ADMITTED",
+      "content": {
+        "passages": [
+          "PostgreSQL uses the pgvector distance operator to sort stored vectors by Euclidean distance.",
+          "A dense vector is an ordered list of numeric coordinates.",
+          "A vector can be stored with a fixed dimension.",
+          "Euclidean distance is the square root of the sum of squared coordinate differences.",
+          "A query vector and a document vector must have compatible dimensions.",
+          "A database index can help accelerate some searches.",
+          "A database transaction groups operations into one unit.",
+          "A committed change can be read using a second database connection.",
+          "A deterministic secondary key defines the order when distances are equal.",
+          "A migration records a change to the database schema.",
+          "A role may have permission to read a table.",
+          "A document may be split into chunks before indexing.",
+          "A checksum can identify an exact sequence of bytes.",
+          "A source manifest records where each document came from.",
+          "A reranker scores a bounded list of candidate passages.",
+          "A request identifier can help correlate logs for an external service call.",
+          "A test database can be created from an isolated template.",
+          "A result limit caps the number of rows returned by a query.",
+          "An application may open a connection from a pool.",
+          "A paper triangle can have three sides.",
+          "A ceramic bowl can hold a handful of dry beans.",
+          "A zinc washer is a small flat ring."
+        ]
+      },
+      "contentHash": "9fe73fcd2ae1018a252f0190f577ada85580cca8ec2bb5cf8a35fbaaa63705c4",
+      "sources": [
+        {
+          "sourceRef": "synthetic:slice24-stage-a:admitted",
+          "sourceVersion": "1",
+          "sourceHash": "9fe73fcd2ae1018a252f0190f577ada85580cca8ec2bb5cf8a35fbaaa63705c4",
+          "locator": null,
+          "metadata": {}
+        }
+      ],
+      "sourceSetHash": "702c1421f87c548daaa044ccf0c59ae3b3eabeef6530667834d56f1b6c2c7d59",
+      "chunks": [
+        {
+          "pointer": "/passages/0",
+          "pointerHash": "14397ee6397d4ba61c3b2899bfa326bca2e45b61ce3865965c3ece96b048d4be",
+          "chunkHash": "6ddcf6fda3758788419106f142e387b9e866d58a94de5ae7af0df4fb8d661bd7"
+        },
+        {
+          "pointer": "/passages/1",
+          "pointerHash": "49e3f5209b623c574365c72a06e13822207235e538029b307ecc291a4a3acde3",
+          "chunkHash": "2e85db49fefd3c6ea6fafc9f3f71d4e95ad6801c9598c431631de23cce198c8a"
+        },
+        {
+          "pointer": "/passages/2",
+          "pointerHash": "80f8c6fd091f4a2b09f5802234b2b465bc64154a8a931c5015b4efced2e823ab",
+          "chunkHash": "065f1c25d4d3959802a7bc4f69a672964f0749ce78e75939c386f0d104cd15a3"
+        },
+        {
+          "pointer": "/passages/3",
+          "pointerHash": "e60b81885b9bafe5dc5b743b63240bd65cc2cecd5531da3a0763562f0ae65c2d",
+          "chunkHash": "f407c012eda4ccfc5ab05279bed09b1a7ab8637027e96976182aa71d674f060c"
+        },
+        {
+          "pointer": "/passages/4",
+          "pointerHash": "8537cc89e69d8b66339ec5aa280ea349d1f1b82021784d2989e4f963a07a646b",
+          "chunkHash": "6c303fa9ff225405c62449934f9fcd420cfcda66da80c6006d2408c3cff4e16a"
+        },
+        {
+          "pointer": "/passages/5",
+          "pointerHash": "b96eacf46f56dbb31283e140e7d10ea50ae4b40c28a90a944b452fa331f32037",
+          "chunkHash": "84698b30ceb28e25eaf0d1f1cfbe148f14aacd3de2ea003084aebc00f33a2d8e"
+        },
+        {
+          "pointer": "/passages/6",
+          "pointerHash": "5b52a434f17b33804ac4950193a78044493a271e18805a36ef3711401595ebc2",
+          "chunkHash": "47d27ffe4b667ad5a0eb392f2bdfee2e33bd47675f193ce31ceb9c91fc04d801"
+        },
+        {
+          "pointer": "/passages/7",
+          "pointerHash": "ff3184423bc269f65222d16478d1ba671f6440eb6554b20642fba7e58536185c",
+          "chunkHash": "5238c1e0f7860b539a02b4d9c2606b6d25319adf0f204e2c1e9ab392f1f821d7"
+        },
+        {
+          "pointer": "/passages/8",
+          "pointerHash": "c671228871b315c0696652060e520bedd264467056bd9fb4b7a9958399b245bc",
+          "chunkHash": "0f4a437116d2def2e755242b0f575ff9cfba579e20a8a781c561e15b2ec0d730"
+        },
+        {
+          "pointer": "/passages/9",
+          "pointerHash": "e3e8cd3e538b7659923a67429c6b9c33321a3934bdaa8b18ea7279d0f0ec7f9e",
+          "chunkHash": "f1c2d62dd405183b1bf756c97707e2750992fdf4897625922100731619616680"
+        },
+        {
+          "pointer": "/passages/10",
+          "pointerHash": "88e98cd0bdf01e0b1d3df3dc691c9cd2c9786fcd4d73e02483ec71aba8c9650d",
+          "chunkHash": "a22b0a7f6e160665a2c64f898528109a9e04b9211d5b7b92516aaf3d9c49e6ed"
+        },
+        {
+          "pointer": "/passages/11",
+          "pointerHash": "813705f77090449231b34a81cfc1210cbd9f53a75c6d27dc9a5ae3c4c11f429d",
+          "chunkHash": "edeb3d0d6393b12825d5d2b3d42152c2b51d4ec00d266f47d11d936f6bbe8853"
+        },
+        {
+          "pointer": "/passages/12",
+          "pointerHash": "7205878e1e552c7e0786d9819a7f13d69c972558ab911a5f1b74ffbc38b4f5c1",
+          "chunkHash": "eed46ba5fed1c69498acbbb10f0206836e21900e6781ea87c16e132dfcea769c"
+        },
+        {
+          "pointer": "/passages/13",
+          "pointerHash": "105eeef988ebc65ff84abf68fc026ac775e72247d95d2f97c7189ccd68a3f8a7",
+          "chunkHash": "321c2007787679a27acb9f6f4187c5968415eb2a712d9758194270a4ee3e1090"
+        },
+        {
+          "pointer": "/passages/14",
+          "pointerHash": "5a96c36d789f456f73051181ca4b8ed4e7a4a813a2c5a97b6ba1bc64117d4ca3",
+          "chunkHash": "dbae6fee7b7ec281a4c73f49d151e8928b5f769e86c588df6f4295faf460f872"
+        },
+        {
+          "pointer": "/passages/15",
+          "pointerHash": "342a6d1be99a2c365215c39044857b5a930c23d817e62b3f80e13bae983183a6",
+          "chunkHash": "470b00b6073f4ddd8a76671891230cf9476ca75c501d6c88cbbd47be290c29d0"
+        },
+        {
+          "pointer": "/passages/16",
+          "pointerHash": "116f8f821b274392bd2c54a743741a8026304b6c68ee04dcf641de9a958f4b3f",
+          "chunkHash": "48fd59ea9ddff85d357f505c80e55cae50a830b6303f34db72b61e7cf5ce896d"
+        },
+        {
+          "pointer": "/passages/17",
+          "pointerHash": "3b4225afc965f51e8829c3375128d9d47ba9238db94317be0714583c287cda37",
+          "chunkHash": "8a46c3c75e7de4496c45dd7cc50f0d0e3da5582d52e67def8bd5f1545dd11b1c"
+        },
+        {
+          "pointer": "/passages/18",
+          "pointerHash": "538bf9426be39daf0df7669edcf399a892fe6c6eb937e221ef47c5c8ffabd897",
+          "chunkHash": "26d2957c3abe403c43b850bfede30fc9957de568b81c3ccc7982c495c588f8b9"
+        },
+        {
+          "pointer": "/passages/19",
+          "pointerHash": "6705c5def79cd9d48cbeca3a88c14db1027b3027e8e41afb728f1e8e10d266c3",
+          "chunkHash": "6da56ab1b382456453ecdb1d32e6a4cf536fb821fb3ffda51760404091877b59"
+        },
+        {
+          "pointer": "/passages/20",
+          "pointerHash": "f33f2b027c412f3a878de3bdf4a2f147963a81576dd3b20c19027995dd62c0e5",
+          "chunkHash": "b40e44d73c0c00a3857fd891c53ff70e6745eb62d7d498c9758c181ae014f09e"
+        },
+        {
+          "pointer": "/passages/21",
+          "pointerHash": "b061398549bc1223e6ab807a053fe5a555253132126413642b2548c5f2f36459",
+          "chunkHash": "2fd4a3a61f5a57558f908ad6af6678e4934784eb888474393b9f3910db1f089b"
+        }
+      ]
+    },
+    {
+      "knowledgeId": "24080000-0000-4000-8000-000000000002",
+      "knowledgeVersionId": "24080001-0000-4000-8000-000000000002",
+      "semanticVersion": "1.0.0",
+      "knowledgeRevision": 1,
+      "fixtureRole": "DENIED",
+      "content": {
+        "body": "PostgreSQL uses the pgvector distance operator to sort stored vectors by Euclidean distance."
+      },
+      "contentHash": "bfc8a33235646ccd58d1616ab19b61bea5754ab9a32e6c55b430df6e648c9e2b",
+      "sources": [
+        {
+          "sourceRef": "synthetic:slice24-stage-a:denied",
+          "sourceVersion": "1",
+          "sourceHash": "bfc8a33235646ccd58d1616ab19b61bea5754ab9a32e6c55b430df6e648c9e2b",
+          "locator": null,
+          "metadata": {}
+        }
+      ],
+      "sourceSetHash": "0fc560007ef0624c7164c27668dbda6588096c331365e039e920e0cfa842bfe8",
+      "chunks": [
+        {
+          "pointer": "/body",
+          "pointerHash": "81b5e7cbf2866fd6fb35c937018830264fc8fe0a4800165b99c8ff86fecf0157",
+          "chunkHash": "6ddcf6fda3758788419106f142e387b9e866d58a94de5ae7af0df4fb8d661bd7"
+        }
+      ]
+    }
+  ],
+  "expected": {
+    "admittedVersionIds": [
+      "24080001-0000-4000-8000-000000000001"
+    ],
+    "deniedVersionIds": [
+      "24080001-0000-4000-8000-000000000002"
+    ],
+    "deniedReason": "Exact version excluded from the synthetic current Scene binding.",
+    "deniedVector": "Test-only adversarial seed: copy the actual persisted document vector for admitted /passages/0, whose text has the same SHA-256. Send no independent request for the denied identity. The seed must be closer than at least one of the excluded-by-limit admitted rows.",
+    "embeddingModel": "qwen3.7-text-embedding",
+    "embeddingMode": "dense",
+    "dimension": 1024,
+    "rerankerModel": "qwen3-rerank",
+    "admittedChunkCount": 22,
+    "denseLimit": 20,
+    "contextLimit": 5,
+    "denseOrder": "Ascending independent L2 over the full admitted persisted float32 set, then projection UUID ascending for exact ties.",
+    "distanceOracle": "Math.hypot over differences between the independent-connection persisted float32 vector and the actual query float32 vector. Absolute error <= 1e-6 + 1e-6 * abs(expected). Check ordering against the independently computed distances; use exact UUID ordering for true ties.",
+    "rerankOrder": "Full input identity bijection, finite scores, descending normalized score and ascending contiguous rank, preserving dense order for score ties. Released results equal the first five normalized identities after final authority revalidation."
+  }
+}

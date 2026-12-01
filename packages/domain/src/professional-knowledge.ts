@@ -518,6 +518,43 @@ export function validateProfessionalQualification(input: {
     : { status: 'INVALID', reason: 'PROFESSIONAL_QUALIFICATION_MISMATCH' };
 }
 
+/** Compare the observed proof without asserting Staff or Qualification validity. */
+export function matchesCurrentProfessionalApprovalProof(
+  version: ProfessionalKnowledgeVersionSnapshot,
+  proof: ProfessionalApprovalProof,
+  now: Date,
+): boolean {
+  const expectedScope = knowledgeApprovalScope(version.scope);
+  const checkedAt = now.getTime();
+  const reviewedAt = parseAuthorityTime(proof.reviewedAt);
+  const effectiveFrom = parseAuthorityTime(proof.effectiveFrom);
+  const effectiveTo = parseOptionalAuthorityEnd(proof.effectiveTo);
+  return (
+    Number.isFinite(checkedAt) &&
+    exactNonEmpty(proof.proofId) &&
+    proof.knowledgeId === version.knowledgeId &&
+    proof.semanticVersion === version.semanticVersion &&
+    proof.contentHash === version.contentHash &&
+    proof.sourceSetHash === version.sourceSetHash &&
+    proof.semanticBindingHash === hashProfessionalKnowledgeApprovalBinding(version) &&
+    canonicalize(normalizedUnique(version.sources.map((source) => source.sourceRef))) ===
+      canonicalize(normalizedUnique(proof.sourceRefs)) &&
+    sameApprovalScope(proof.scope, expectedScope) &&
+    proof.approvalStatus === 'APPROVED' &&
+    proof.publicationStatus === 'EFFECTIVE' &&
+    exactNonEmpty(proof.reviewerIdentity) &&
+    proof.staffCapability === 'PROFESSIONAL_REVIEW' &&
+    sameApprovalScope(proof.qualificationScope, expectedScope) &&
+    samePackageRef(version.scope.professionalContentPackageRef, proof.professionalContentPackageRef) &&
+    reviewedAt !== null &&
+    effectiveFrom !== null &&
+    effectiveTo.valid &&
+    reviewedAt <= checkedAt &&
+    effectiveFrom <= checkedAt &&
+    (effectiveTo.value === null || effectiveTo.value > checkedAt)
+  );
+}
+
 export function validateProfessionalApproval(input: {
   readonly version: ProfessionalKnowledgeVersionSnapshot;
   readonly provider: ProfessionalApprovalProviderResult;
@@ -547,35 +584,11 @@ export function validateProfessionalApproval(input: {
   }
 
   const proof = input.provider.proof;
-  const expectedScope = knowledgeApprovalScope(input.version.scope);
-  const expectedSemanticBinding =
-    hashProfessionalKnowledgeApprovalBinding(input.version);
-  const now = (input.now ?? new Date()).getTime();
-  const reviewedAt = parseAuthorityTime(proof.reviewedAt);
-  const effectiveFrom = parseAuthorityTime(proof.effectiveFrom);
-  const effectiveTo = parseOptionalAuthorityEnd(proof.effectiveTo);
+  const now = input.now ?? new Date();
   const qualificationFrom = parseAuthorityTime(input.qualification.validFrom);
   const qualificationTo = parseOptionalAuthorityEnd(input.qualification.validTo);
-
-  const expectedSourceRefs = normalizedUnique(
-    input.version.sources.map((source) => source.sourceRef)
-  );
-  const proofSourceRefs = normalizedUnique(proof.sourceRefs);
-
   const exact =
-    Number.isFinite(now) &&
-    exactNonEmpty(proof.proofId) &&
-    proof.knowledgeId === input.version.knowledgeId &&
-    proof.semanticVersion === input.version.semanticVersion &&
-    proof.contentHash === input.version.contentHash &&
-    proof.sourceSetHash === input.version.sourceSetHash &&
-    proof.semanticBindingHash === expectedSemanticBinding &&
-    canonicalize(expectedSourceRefs) === canonicalize(proofSourceRefs) &&
-    sameApprovalScope(proof.scope, expectedScope) &&
-    proof.approvalStatus === 'APPROVED' &&
-    proof.publicationStatus === 'EFFECTIVE' &&
-    exactNonEmpty(proof.reviewerIdentity) &&
-    proof.staffCapability === 'PROFESSIONAL_REVIEW' &&
+    matchesCurrentProfessionalApprovalProof(input.version, proof, now) &&
     proof.staffAssignmentRef === input.staffAuthority.assignmentRef &&
     proof.reviewerAccountId === input.staffAuthority.accountId &&
     proof.reviewerPersonId === input.staffAuthority.personId &&
@@ -585,22 +598,11 @@ export function validateProfessionalApproval(input: {
     proof.reviewerIdentity === input.qualification.reviewerIdentity &&
     proof.reviewerAccountId === input.qualification.reviewerAccountId &&
     proof.reviewerPersonId === input.qualification.reviewerPersonId &&
-    sameApprovalScope(proof.qualificationScope, expectedScope) &&
-    sameApprovalScope(input.qualification.scope, expectedScope) &&
-    samePackageRef(
-      input.version.scope.professionalContentPackageRef,
-      proof.professionalContentPackageRef
-    ) &&
-    reviewedAt !== null &&
-    effectiveFrom !== null &&
-    effectiveTo.valid &&
+    sameApprovalScope(input.qualification.scope, knowledgeApprovalScope(input.version.scope)) &&
     qualificationFrom !== null &&
     qualificationTo.valid &&
-    reviewedAt <= now &&
-    effectiveFrom <= now &&
-    qualificationFrom <= now &&
-    (effectiveTo.value === null || effectiveTo.value > now) &&
-    (qualificationTo.value === null || qualificationTo.value > now);
+    qualificationFrom <= now.getTime() &&
+    (qualificationTo.value === null || qualificationTo.value > now.getTime());
 
   return exact
     ? { status: 'VALID', proof }
