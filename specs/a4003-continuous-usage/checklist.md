@@ -21,4 +21,4 @@
 - [x] Exact current session-bound usageLease on all four REQUIRED roleplay content commands and replays, including two-device END then another ENTER; no hardware fingerprint or raw bearer persisted.
 - [x] Explicit generation retirement on observed short offline loss, chained nonce/provisional confirmation, delayed request negative and re-entry contract.
 - [ ] Owner/Legal/FE-011 approve observation assumption and confirmation lag (or select A2 and remain HOLD); independently validate actual platform behavior.
-- [ ] Independent recheck current exact Head, reservation 060 and finite shared app composition path before actual Registry admission; no PASS claimed.
+- [ ] Independent recheck current exact Head, the actual #265/#273 merged Registry baseline, next free migration number (061 conditional; former A4003 060 candidate withdrawn) and finite shared app composition path before actual Registry admission; no PASS claimed.
