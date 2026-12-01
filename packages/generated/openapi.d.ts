@@ -7622,7 +7622,6 @@ export interface operations {
                                     label: string;
                                 }[];
                             };
-                            /** @description A2001 submission values for an explicitly stated intent. Initial display options are in question.options. */
                             explicitIntentSubmission?: {
                                 /** @constant */
                                 when: "USER_EXPLICITLY_STATES_INTENT";
@@ -7635,10 +7634,7 @@ export interface operations {
                                     /** @enum {string} */
                                     key: "expectedDuration" | "reason" | "priorMethods" | "observedEffect" | "difficulties";
                                     label: string;
-                                    /**
-                                     * @description For KNOWN duration send {state, minutesPerDay: 0..1440, certainty: EXACT|ESTIMATE}. For KNOWN text send {state, text: 1..2000 characters}. For unresolved answers send only {state}.
-                                     * @enum {string}
-                                     */
+                                    /** @enum {string} */
                                     kind: "DURATION_MINUTES_PER_DAY" | "TEXT";
                                 }[];
                                 unresolvedStates: ("UNKNOWN" | "NOT_COLLECTED" | "DECLINED" | "NOT_APPLICABLE")[];
