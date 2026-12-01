@@ -28,3 +28,6 @@ Tests require separate real authenticated manager and 14–17 child in same Case
 
 ## Baseline refresh
 The original inspected Main was f4be97589aa71e95ca780931e41fbbdce37eaa5c. Main a38256b8f849c7926e48fc48da86b4c934e5c300 adds R05 family alliance changes only (no change to the nine candidate files or 044/056/Consent/Goal source paths); preserve the new Authority and generated files verbatim. The supplement's cited §1.2, §2.6, §7.10, §9 and other relevant rules are unchanged. Independently recheck actual Main before final admission. No runtime writes.
+
+## Protected lineage clarification (revision 3)
+The exact protected reader in goal-responsibility-trusted-commit.md uses a separately scoped LINEAGE_EXISTS mode to detect a marked retraction successor of the guarded original. Retraction before the first Goal SAVE must reject use of the original, even when no artifact was yet available for dependency invalidation. Use one current-source predicate throughout SAVE/CONFIRM/056, including direct database paths; no ordinary reader obtains successor content or identity. Test actual child HTTP CONFIRM→RETRACT→manager SAVE negative, and later retraction before CONFIRM/Plan use, all with no stale receipt or partial effect.

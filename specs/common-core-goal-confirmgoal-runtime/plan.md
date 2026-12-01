@@ -176,3 +176,6 @@ Independent Audit 1 must review this exact plan/spec/checklist/tasks/contract an
 
 ## Baseline refresh
 The original inspected Main was f4be97589aa71e95ca780931e41fbbdce37eaa5c. Main a38256b8f849c7926e48fc48da86b4c934e5c300 adds R05 family alliance changes only (no change to the nine candidate files or 044/056/Consent/Goal source paths); preserve the new Authority and generated files verbatim. The supplement's cited §1.2, §2.6, §7.10, §9 and other relevant rules are unchanged. Independently recheck actual Main before final admission. No runtime writes.
+
+### Revision 3 lineage predicate and current baseline
+Use the exact private LINEAGE_EXISTS guard described in the trusted-commit contract to detect retraction before any dependent Goal exists, not a generic RLS-filtered successor query. T2011–T2013 include the real pre-first-SAVE negative. Base now 8f65ac7bc2b05d90bc6682af7353fae70d3cba95; preserve intervening unrelated main changes. No product code or shared generator write; pending independent Audit 1 and complete reservation evidence.

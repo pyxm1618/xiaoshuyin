@@ -59,3 +59,6 @@
 - [ ] Live backend acceptance and independent Audit 2; frontend actual platform separate.
 
 - [ ] Review of revision 2: independent 08 signer/provisioner, exact protected reader/trigger, legacy RLS preservation and Family fence/withdrawal protocol; independent audit of complete reservations and AI 2 acknowledgement remain pending.
+
+- [x] Revision 3 planning selects exact protected lineage-existence access, including pre-first-SAVE retraction; no raw successor exposure.
+- [ ] Independently verify RLS predicate permits exact successor existence but no unrelated marked row; real PostgreSQL/HTTP pre-first-SAVE retraction negative remains unrun.
