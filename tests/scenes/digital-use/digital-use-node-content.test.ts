@@ -96,6 +96,25 @@ describe('R07 Digital Use node content registry', () => {
     }
   });
 
+  it('binds family-facing A2002 choices and A2003 prompts to their exact Authority rows', () => {
+    const doc = authorityText();
+    for (const nodeCode of ['A2002', 'A2003']) {
+      const content = resolveDigitalUseNodeContent(nodeCode);
+      if (content?.availability !== 'AVAILABLE') throw new Error(`${nodeCode} content unavailable`);
+      expect(content.provenance.sourceBlob).toBe('139cbe39153fcc5303b46a9d0f2b77e37a547030');
+      expect(content.provenance.sectionHeading).toBe(`原始需求正文镜像 / ${nodeCode}`);
+      const anchor = doc.indexOf(nodeCode === 'A2002' ? '<td rowspan="3">A2002</td>' : '<td>A2003</td>');
+      expect(anchor).toBeGreaterThan(-1);
+      const source = doc.slice(anchor, doc.indexOf(nodeCode === 'A2002' ? '<td>01002F</td>' : '<td rowspan="2">A2004</td>', anchor));
+      const lines = [
+        ...(content.body?.split('\n') ?? []),
+        ...(content.question ? [content.question.text, ...content.question.options.map(option => option.label)] : []),
+      ];
+      expect(lines.length).toBeGreaterThan(0);
+      for (const line of lines) expect(source).toContain(line);
+    }
+  });
+
   it('R07-REG-04 professional questionnaire nodes fail closed without fabricated content', () => {
     for (const nodeCode of ['A1001', '01002', '01003', '01000']) {
       const content = resolveDigitalUseNodeContent(nodeCode);
@@ -111,8 +130,23 @@ describe('R07 Digital Use node content registry', () => {
     }
   });
 
+  it('delivers the versioned A4001 product statements in the order accepted by the response', () => {
+    const content = resolveDigitalUseNodeContent('A4001');
+    if (content?.availability !== 'AVAILABLE') throw new Error('A4001 unavailable');
+    expect(content.provenance).toMatchObject({
+      sourceBlob: '139cbe39153fcc5303b46a9d0f2b77e37a547030',
+      sectionHeading: '### E. A4001 contract comprehension',
+      contentVersion: 'phone-use-contract-v1',
+    });
+    const doc = authorityText().split(content.provenance.sectionHeading)[1]!.split('Retry / completion')[0]!;
+    const expected = [...doc.matchAll(/^\| (Q[1-5]) \| (.*?) \| [对错] \|/gm)]
+      .map(([, id, statement]) => ({ id, statement }));
+    expect(expected).toHaveLength(5);
+    expect(content.quiz?.items).toEqual(expected);
+  });
+
   it('R07-REG-05 structured and unregistered nodes return the explicit missing list', () => {
-    for (const nodeCode of ['A3011', 'A3012', 'A4001', 'A4002']) {
+    for (const nodeCode of ['A3011', 'A3012', 'A4002', 'A4005']) {
       const content = resolveDigitalUseNodeContent(nodeCode);
       if (content === null || content.availability !== 'UNAVAILABLE') {
         throw new Error(`${nodeCode} must be UNAVAILABLE`);

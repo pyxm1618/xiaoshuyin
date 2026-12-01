@@ -16689,6 +16689,161 @@
                     "content": {
                       "type": "object",
                       "properties": {
+                        "quiz": {
+                          "type": "object",
+                          "properties": {
+                            "preparationSectionHeading": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "items": {
+                              "minItems": 5,
+                              "maxItems": 5,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "enum": [
+                                      "Q1",
+                                      "Q2",
+                                      "Q3",
+                                      "Q4",
+                                      "Q5"
+                                    ]
+                                  },
+                                  "statement": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "statement"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "options": {
+                              "minItems": 2,
+                              "maxItems": 2,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "value": {
+                                    "type": "boolean"
+                                  },
+                                  "label": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "value",
+                                  "label"
+                                ],
+                                "additionalProperties": false
+                              }
+                            }
+                          },
+                          "required": [
+                            "preparationSectionHeading",
+                            "items",
+                            "options"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "explicitIntentSubmission": {
+                          "type": "object",
+                          "properties": {
+                            "when": {
+                              "type": "string",
+                              "const": "USER_EXPLICITLY_STATES_INTENT"
+                            },
+                            "field": {
+                              "type": "string",
+                              "const": "choice"
+                            },
+                            "acceptedValues": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "GENERAL_ADVICE",
+                                  "CONTINUE_DIGITAL_USE",
+                                  "OTHER_CONTENT"
+                                ]
+                              }
+                            }
+                          },
+                          "required": [
+                            "when",
+                            "field",
+                            "acceptedValues"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "interview": {
+                          "type": "object",
+                          "properties": {
+                            "fields": {
+                              "minItems": 5,
+                              "maxItems": 5,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "key": {
+                                    "type": "string",
+                                    "enum": [
+                                      "expectedDuration",
+                                      "reason",
+                                      "priorMethods",
+                                      "observedEffect",
+                                      "difficulties"
+                                    ]
+                                  },
+                                  "label": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "DURATION_MINUTES_PER_DAY",
+                                      "TEXT"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "key",
+                                  "label",
+                                  "kind"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "unresolvedStates": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "UNKNOWN",
+                                  "NOT_COLLECTED",
+                                  "DECLINED",
+                                  "NOT_APPLICABLE"
+                                ]
+                              }
+                            }
+                          },
+                          "required": [
+                            "fields",
+                            "unresolvedStates"
+                          ],
+                          "additionalProperties": false
+                        },
                         "nodeCode": {
                           "type": "string",
                           "minLength": 1,
@@ -16782,7 +16937,10 @@
                                 },
                                 "submissionKind": {
                                   "type": "string",
-                                  "const": "TARGET_SELECTION"
+                                  "enum": [
+                                    "TARGET_SELECTION",
+                                    "CHOICE"
+                                  ]
                                 },
                                 "minSelections": {
                                   "type": "integer",
@@ -16842,6 +17000,7 @@
                                 "enum": [
                                   "PROFESSIONAL_APPROVED_CONTENT",
                                   "APPROVED_CONTENT_VERSION",
+                                  "CLARIFICATION_STATE_UNAVAILABLE",
                                   "INTEGRATED_TRIAGE_EVIDENCE",
                                   "NODE_CONTENT_NOT_REGISTERED"
                                 ]
@@ -17081,6 +17240,7 @@
                                     "enum": [
                                       "PROFESSIONAL_APPROVED_CONTENT",
                                       "APPROVED_CONTENT_VERSION",
+                                      "CLARIFICATION_STATE_UNAVAILABLE",
                                       "INTEGRATED_TRIAGE_EVIDENCE",
                                       "NODE_CONTENT_NOT_REGISTERED"
                                     ]
