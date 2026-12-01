@@ -71,6 +71,7 @@ import { toHttpError } from '../plugins/error-handler.js';
 import { startAssessmentInTransaction, type CommandResult } from './problem-formulations.js';
 import {
   familyAllianceTargetIdentity,
+  legacyEr1ProgressAvailableSince,
   resolveMandatoryFamilyAllianceTargets,
 } from './family-alliance-semantics.js';
 import { loadIntegratedTriageEvidence } from './digital-use-triage-evidence.js';
@@ -256,7 +257,9 @@ export async function materializeRoutedSceneNode(
   return reactivated;
 }
 
-function nodeDto(row: SceneNodeStateRow) {
+type SceneNodeProjection = Omit<SceneNodeStateRow, 'id'>;
+
+function nodeDto(row: SceneNodeProjection) {
   return {
     nodeCode: row.node_code,
     sourceNodeCode: row.source_node_code,
@@ -330,13 +333,13 @@ function targetDto(row: DigitalUseTargetItemRow) {
 }
 
 function sceneNodeReachable(
-  row: SceneNodeStateRow,
+  row: SceneNodeProjection,
   selectedTargets: ReadonlySet<string>,
   solutionHeld: boolean
 ): boolean {
   const manifest = (digitalUseNodeManifest as readonly DigitalUseNodeManifestEntry[])
     .find((entry) => entry.nodeCode === row.node_code);
-  if (!manifest) return false;
+  if (!manifest || row.node_code === 'A3081') return false;
   if (solutionHeld && (manifest.stream === 'FAMILY_ALLIANCE' || manifest.stream === 'PHONE_USE_CONTRACT')) {
     return false;
   }
@@ -381,7 +384,6 @@ export function buildSceneEnvelope(input: {
 }): DigitalUseSceneResponseType {
   const targets = input.targets ?? [];
   const recovery = input.recovery ?? null;
-  const projected = input.nodes.map(nodeDto);
   const selectedTargets = new Set(
     targets.filter((target) => target.selected).map((target) => target.target_code)
   );
@@ -399,8 +401,38 @@ export function buildSceneEnvelope(input: {
   const correction = solutionHeld && input.caseRow.status === 'OPEN' && input.caseRow.is_primary
     ? historicalSolutionCorrectionNode(DIGITAL_USE_PACKAGE_VERSION, input.nodes, timeline, summary, input.actorPersonId)
     : null;
+  // Keep Scene reads side-effect free. The first successful A3082 response
+  // materializes this initial revision under the normal Family Alliance locks.
+  const nodes: SceneNodeProjection[] = [...input.nodes];
+  if (!solutionHeld && input.caseRow.status === 'OPEN' && input.caseRow.is_primary &&
+      !nodes.some((node) => node.node_code === 'A3082')) {
+    const legacyTarget = targets.find((target) => target.target_code === 'EMOTION_REGULATION_1');
+    const availableSince = legacyEr1ProgressAvailableSince(
+      input.nodes.find((node) => node.node_code === 'A3080'),
+      input.nodes.find((node) => node.node_code === 'A3081'),
+      legacyTarget
+    );
+    if (legacyTarget && availableSince) {
+      const progress = resolveDigitalUseRuntimeNode('A3082');
+      nodes.push({
+        family_id: legacyTarget.family_id,
+        case_id: legacyTarget.case_id,
+        scene_package_version: DIGITAL_USE_PACKAGE_VERSION,
+        node_code: progress.nodeCode,
+        source_node_code: progress.sourceNodeCode,
+        status: 'AVAILABLE',
+        branch_reason_codes: ['TARGET_SELECTED'],
+        input_refs: [{ type: 'TARGET_ITEM', id: legacyTarget.id }],
+        output_refs: [],
+        entered_at: availableSince,
+        completed_at: null,
+        revision: 1,
+      });
+    }
+  }
+  const projected = nodes.map(nodeDto);
   const correctionReason = 'SOLUTION_STAGE_CORRECTION_REQUIRED';
-  const reachableRows = input.nodes.filter((row) => {
+  const reachableRows = nodes.filter((row) => {
     if (solutionHeld && (row.node_code === 'A2010' || row.node_code === 'A2007')) {
       return row.node_code === correction;
     }
@@ -414,7 +446,7 @@ export function buildSceneEnvelope(input: {
   );
   // A previously completed summary remains historical while offering its owner a repair.
   const currentNode = projected.find((node) => node.nodeCode === correction) ??
-    active[0] ?? (solutionHeld ? null : projected.at(-1) ?? null);
+    active[0] ?? (solutionHeld ? null : projected.findLast((node) => node.nodeCode !== 'A3081') ?? null);
   const latestReason = correction ? correctionReason : currentNode?.branchReasonCodes.at(-1) ?? null;
   const targetSelectionRevision = coherentCurrentSelectionRevision(targets);
   const artifactsById = new Map(input.artifacts.map((artifact) => [artifact.id, artifact]));
@@ -827,7 +859,7 @@ export async function getDigitalUseScene(
 
 /**
  * Authorized read-only node view. Manifest identity is necessary but not
- * sufficient: a node without a current sparse projection is unreachable.
+ * sufficient: a node without a stored or eligible legacy projection is unreachable.
  * A200401 is rejected by the canonical runtime-node resolver.
  */
 export async function getDigitalUseNode(
@@ -846,26 +878,32 @@ export async function getDigitalUseNode(
       const caseRow = await authorizeSceneRead(tx, input);
       const manifestNode = resolveRequestedDigitalUseNode(input.nodeCode);
       const stored = await getSceneNodeState(tx, input.caseId, manifestNode.nodeCode);
-      if (!stored) throw sceneError('SCENE_NODE_UNREACHABLE');
-      if (stored.scene_package_version !== DIGITAL_USE_PACKAGE_VERSION) {
+      if (!stored && manifestNode.nodeCode !== 'A3082') {
+        throw sceneError('SCENE_NODE_UNREACHABLE');
+      }
+      if (stored && stored.scene_package_version !== DIGITAL_USE_PACKAGE_VERSION) {
         throw sceneError('STALE_SCENE_PACKAGE');
       }
       const envelope = await currentSceneEnvelope(tx, input.caseId);
+      const node = stored
+        ? nodeDto(stored)
+        : envelope.nodes.find((entry) => entry.nodeCode === manifestNode.nodeCode);
+      if (!node) throw sceneError('SCENE_NODE_UNREACHABLE');
       return {
         caseId: caseRow.id,
         targetPersonId: envelope.targetPersonId,
         caseVersion: caseRow.version,
         sceneCode: DIGITAL_USE_SCENE_CODE,
         scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
-        node: nodeDto(stored),
+        node,
         activeNodes: envelope.activeNodes,
         reachableNodes: envelope.reachableNodes,
         artifacts: envelope.artifacts.filter(
-          (artifact) => artifact.sourceNodeCode === stored.node_code
+          (artifact) => artifact.sourceNodeCode === node.nodeCode
         ),
         targetSelectionRevision: envelope.targetSelectionRevision,
         targets: envelope.targets,
-        routeReasonCode: stored.branch_reason_codes.at(-1) ?? null,
+        routeReasonCode: node.branchReasonCodes.at(-1) ?? null,
         recovery: envelope.recovery,
         downstream: envelope.downstream,
         content: buildDigitalUseNodeContent(manifestNode.nodeCode),
