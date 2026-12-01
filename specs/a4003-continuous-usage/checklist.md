@@ -16,3 +16,9 @@
 - [ ] Product and FE-011 owner settle explicit-end semantics and observation contract; no invented legal threshold.
 - [ ] Independent Audit 1 binds exact Head, source/lock/DTO and release capability; actual exact Registry admission and migration reservation merged, shared code/contract writing serialized.
 - [ ] Real PostgreSQL/HTTP plus WeChat device visible reminder and auth/device recovery, independent Audit 2 and exact CI. No production release without actual approvals.
+
+## Audit 1 revision 2
+- [x] Exact current session-bound usageLease on all four REQUIRED roleplay content commands and replays, including two-device END then another ENTER; no hardware fingerprint or raw bearer persisted.
+- [x] Explicit generation retirement on observed short offline loss, chained nonce/provisional confirmation, delayed request negative and re-entry contract.
+- [ ] Owner/Legal/FE-011 approve observation assumption and confirmation lag (or select A2 and remain HOLD); independently validate actual platform behavior.
+- [ ] Independent recheck current exact Head, reservation 060 and finite shared app composition path before actual Registry admission; no PASS claimed.
