@@ -15,7 +15,6 @@
     "T831",
     "T832",
     "T833",
-    "T835",
     "T843",
     "T844",
     "T845",
@@ -167,14 +166,6 @@
       ]
     },
     {
-      "taskId": "T835",
-      "reqContract": "FR-019, FR-021, FR-023; AS-14",
-      "verifyContract": "Matrix passes with exact row counts and original response snapshots. Verification files: tests/integration/problem-formulations-t835-idempotency.test.ts",
-      "verificationPaths": [
-        "tests/integration/problem-formulations-t835-idempotency.test.ts"
-      ]
-    },
-    {
       "taskId": "T843",
       "reqContract": "FR-018, FR-023, FR-027",
       "verifyContract": "Record exact `schema_migrations` filenames/timestamps, object fingerprints and zero partial objects after forced failure. Verification files: scripts/db-evidence.mjs tests/db/problem-formulations-upgrade.test.ts tests/integration/problem-formulations-rls-migration.test.ts",
@@ -259,6 +250,7 @@
     "T828",
     "T830",
     "T834",
+    "T835",
     "T836",
     "T837",
     "T838",

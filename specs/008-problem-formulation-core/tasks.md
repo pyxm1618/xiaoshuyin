@@ -837,7 +837,7 @@ T833.
 
 ## T835 [P] — Add idempotency replay/mismatch integration matrix
 
-- [x] T835 [REQ:FR-019, FR-021, FR-023; AS-14] Add idempotency replay/mismatch integration matrix [VERIFY:Matrix passes with exact row counts and original response snapshots. Verification files: tests/integration/problem-formulations-t835-idempotency.test.ts]
+- [ ] T835 [REQ:FR-019, FR-021, FR-023; AS-14] Add idempotency replay/mismatch integration matrix [VERIFY:Matrix passes with exact row counts and original response snapshots.]
 
 **Maps:** FR-019, FR-021, FR-023; AS-14
 
