@@ -16,6 +16,7 @@
 import {
   assertMinorProcessingAllowed,
   CURRENT_GUARDIAN_CONSENT_POLICY_VERSION,
+  hasKnownAgeAuthority,
   type AgeBand,
   type ComplianceProfile,
   type ConsentRecord,
@@ -405,7 +406,7 @@ export function evaluateCompliance(
         policy
       );
     }
-    if (actor.ageBand === 'UNKNOWN') {
+    if (!hasKnownAgeAuthority(actor)) {
       return baseResult(snapshot, 'BLOCK', 'COMPLIANCE_AGE_UNKNOWN', obligations, policy);
     }
     if (actor.ageBand === 'MINOR_14_17' || actor.ageBand === 'UNDER_14') {
