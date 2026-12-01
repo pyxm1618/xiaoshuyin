@@ -41,7 +41,7 @@ describe('Dialogue run admission through the authenticated Case message route', 
     });
 
     const duplicates = await Promise.all([post(content), post(content)]);
-    expect(duplicates.map((response) => response.statusCode)).toEqual([202, 202]);
+    expect(duplicates.map((response) => response.statusCode)).toEqual([201, 201]);
     const receipt = duplicates[0].json();
     expect(duplicates[1].json()).toEqual(receipt);
     expect(receipt).toEqual({
@@ -60,6 +60,7 @@ describe('Dialogue run admission through the authenticated Case message route', 
     expect(input.rows).toEqual([{ id: receipt.message_id, content, actor_account_id: actor.accountId }]);
 
     const statusUrl = `/api/v1/ai-runs/${receipt.run_id}`;
+    expect(duplicates.map((response) => response.headers.location)).toEqual([statusUrl, statusUrl]);
     await app.close();
     app = await buildApp();
     await app.ready();
@@ -67,12 +68,18 @@ describe('Dialogue run admission through the authenticated Case message route', 
     expect(status.statusCode).toBe(200);
     expect(status.json()).toEqual(receipt);
     const replay = await post(content);
-    expect(replay.statusCode).toBe(202);
+    expect(replay.statusCode).toBe(201);
+    expect(replay.headers.location).toBe(statusUrl);
     expect(replay.json()).toEqual(receipt);
 
     const stranger = await loginWithLabel(app, 'dialogue-run-stranger');
     expect((await createFamily(app, stranger.token, 'dialogue-run-stranger')).statusCode).toBe(201);
     const denied = await app.inject({ url: statusUrl, headers: auth(stranger.token) });
     expect(denied.statusCode).toBe(404);
+
+    await database.query('UPDATE accounts SET session_epoch = session_epoch + 1 WHERE id = $1', [actor.accountId]);
+    const revoked = await app.inject({ url: statusUrl, headers: auth(actor.token) });
+    expect(revoked.statusCode).toBe(401);
+    expect((await post(content)).statusCode).toBe(401);
   });
 });
