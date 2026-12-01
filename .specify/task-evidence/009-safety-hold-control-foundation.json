@@ -7,40 +7,8 @@
   "implementationHeadSha": "7b4f5796ef1c6ac1126f9b7bb687293df8a8ceef",
   "mergeCommitSha": "6fab0b79a942c5bf961a2201138ed02bf3197859",
   "mergedAt": "2026-11-11T11:30:22Z",
-  "taskIds": [],
-  "artifactPaths": [
-    "apps/server/api/src/authz.ts",
-    "apps/server/api/src/db/drizzle-tx.ts",
-    "apps/server/api/src/plugins/error-handler.ts",
-    "apps/server/api/src/routes/cases.ts",
-    "scripts/db-evidence.mjs",
-    "scripts/guard-static.mjs",
-    "tests/db/case-primary-switch-shared-vocabulary.test.ts",
-    "tests/db/cases-rls.test.ts",
-    "tests/db/migration-case-primary-switch-upgrade.test.ts",
-    "tests/db/migration-case-status-paused-removal.test.ts"
-  ],
-  "verificationPaths": [],
-  "ciRuns": [
-    {
-      "name": "Spec Governance",
-      "runId": 43009288028,
-      "conclusion": "success",
-      "headSha": "7b4f5796ef1c6ac1126f9b7bb687293df8a8ceef"
-    },
-    {
-      "name": "CI",
-      "runId": 43009288032,
-      "conclusion": "success",
-      "headSha": "7b4f5796ef1c6ac1126f9b7bb687293df8a8ceef"
-    }
-  ],
-  "taskVerifications": [],
-  "historicalCompletionStatus": "PARTIAL_MACHINE_VERIFIED",
-  "historicalCompletionGaps": [
-    "T901",
+  "taskIds": [
     "T902",
-    "T903",
     "T904",
     "T905",
     "T906",
@@ -55,8 +23,232 @@
     "T915",
     "T916",
     "T917",
-    "T918",
-    "T919",
     "T920"
+  ],
+  "artifactPaths": [
+    "apps/server/api/src/authz.ts",
+    "apps/server/api/src/db/drizzle-tx.ts",
+    "apps/server/api/src/plugins/error-handler.ts",
+    "apps/server/api/src/routes/cases.ts",
+    "scripts/db-evidence.mjs",
+    "scripts/guard-static.mjs",
+    "tests/db/case-primary-switch-shared-vocabulary.test.ts",
+    "tests/db/cases-rls.test.ts",
+    "tests/db/migration-case-primary-switch-upgrade.test.ts",
+    "tests/db/migration-case-status-paused-removal.test.ts",
+    "tests/db/roles.test.ts",
+    "tests/db/safety-atomicity.test.ts",
+    "tests/db/safety-concurrency.test.ts",
+    "tests/db/safety-drizzle-tx.test.ts",
+    "tests/db/safety-guard.test.ts",
+    "tests/db/safety-idempotency.test.ts",
+    "tests/db/safety-migration-reconcile.test.ts",
+    "tests/db/safety-persistence.test.ts",
+    "tests/db/safety-risk-events-schema.test.ts",
+    "tests/db/safety-rls-grants.test.ts",
+    "tests/domain/safety-authorization.test.ts",
+    "tests/domain/safety-error-matrix.test.ts",
+    "tests/domain/safety-precheck-static.test.ts",
+    "tests/domain/safety-precheck.test.ts",
+    "tests/domain/safety-slice8-seam.test.ts",
+    "tests/integration/case-primary-switch-scope.test.ts",
+    "tests/integration/safety-authorization-fail-closed.test.ts",
+    "tests/integration/safety-enter-hold.test.ts",
+    "tests/integration/safety-integration-matrix.test.ts",
+    "tests/integration/safety-resolve-risk.test.ts",
+    "tests/integration/safety-scope-negative.test.ts"
+  ],
+  "verificationPaths": [
+    "scripts/guard-static.mjs",
+    "tests/db/cases-rls.test.ts",
+    "tests/db/roles.test.ts",
+    "tests/db/safety-atomicity.test.ts",
+    "tests/db/safety-concurrency.test.ts",
+    "tests/db/safety-drizzle-tx.test.ts",
+    "tests/db/safety-guard.test.ts",
+    "tests/db/safety-idempotency.test.ts",
+    "tests/db/safety-migration-reconcile.test.ts",
+    "tests/db/safety-persistence.test.ts",
+    "tests/db/safety-risk-events-schema.test.ts",
+    "tests/db/safety-rls-grants.test.ts",
+    "tests/domain/safety-authorization.test.ts",
+    "tests/domain/safety-error-matrix.test.ts",
+    "tests/domain/safety-precheck-static.test.ts",
+    "tests/domain/safety-precheck.test.ts",
+    "tests/domain/safety-slice8-seam.test.ts",
+    "tests/integration/case-primary-switch-scope.test.ts",
+    "tests/integration/safety-authorization-fail-closed.test.ts",
+    "tests/integration/safety-enter-hold.test.ts",
+    "tests/integration/safety-integration-matrix.test.ts",
+    "tests/integration/safety-resolve-risk.test.ts",
+    "tests/integration/safety-scope-negative.test.ts"
+  ],
+  "ciRuns": [
+    {
+      "name": "Spec Governance",
+      "runId": 43009288028,
+      "conclusion": "success",
+      "headSha": "7b4f5796ef1c6ac1126f9b7bb687293df8a8ceef"
+    },
+    {
+      "name": "CI",
+      "runId": 43009288032,
+      "conclusion": "success",
+      "headSha": "7b4f5796ef1c6ac1126f9b7bb687293df8a8ceef"
+    }
+  ],
+  "taskVerifications": [
+    {
+      "taskId": "T902",
+      "reqContract": "FR-027; plan §5 Drizzle Strategy",
+      "verifyContract": "Drizzle CLI/config/schema-loading smoke + migrated-DB schema parity + same-client identity/Family/RLS transaction tests Verification files: tests/db/safety-drizzle-tx.test.ts tests/db/safety-risk-events-schema.test.ts",
+      "verificationPaths": [
+        "tests/db/safety-drizzle-tx.test.ts",
+        "tests/db/safety-risk-events-schema.test.ts"
+      ]
+    },
+    {
+      "taskId": "T904",
+      "reqContract": "FR-002,FR-003,FR-004,FR-021; plan §6.1",
+      "verifyContract": "deterministic unit matrix + malformed/unapproved input tests + no-network/model static dependency scan Verification files: tests/domain/safety-precheck-static.test.ts tests/domain/safety-precheck.test.ts",
+      "verificationPaths": [
+        "tests/domain/safety-precheck-static.test.ts",
+        "tests/domain/safety-precheck.test.ts"
+      ]
+    },
+    {
+      "taskId": "T905",
+      "reqContract": "FR-012,FR-016,FR-017; plan §13",
+      "verifyContract": "DB constraints/RLS + three-record persistence assertions + raw-content-negative checks Verification files: tests/db/safety-persistence.test.ts tests/db/safety-risk-events-schema.test.ts",
+      "verificationPaths": [
+        "tests/db/safety-persistence.test.ts",
+        "tests/db/safety-risk-events-schema.test.ts"
+      ]
+    },
+    {
+      "taskId": "T906",
+      "reqContract": "FR-013,FR-014,FR-022; plan §8",
+      "verifyContract": "authorization fact/action tests + production composition deny-by-default + infrastructure-error propagation Verification files: tests/domain/safety-authorization.test.ts tests/integration/safety-authorization-fail-closed.test.ts",
+      "verificationPaths": [
+        "tests/domain/safety-authorization.test.ts",
+        "tests/integration/safety-authorization-fail-closed.test.ts"
+      ]
+    },
+    {
+      "taskId": "T907",
+      "reqContract": "FR-005,FR-006,FR-007,FR-021,FR-023; plan §6.2",
+      "verifyContract": "EnterSafetyHold integration/DB state-event-audit-idempotency assertions + closed/stale/negative paths Verification files: tests/integration/safety-enter-hold.test.ts",
+      "verificationPaths": [
+        "tests/integration/safety-enter-hold.test.ts"
+      ]
+    },
+    {
+      "taskId": "T908",
+      "reqContract": "FR-003,FR-008,FR-010; plan §7",
+      "verifyContract": "transaction-backed guard tests proving DB status controls outcome + non-global-write regression Verification files: tests/db/safety-guard.test.ts tests/integration/safety-integration-matrix.test.ts",
+      "verificationPaths": [
+        "tests/db/safety-guard.test.ts",
+        "tests/integration/safety-integration-matrix.test.ts"
+      ]
+    },
+    {
+      "taskId": "T909",
+      "reqContract": "FR-009; plan §§7,15",
+      "verifyContract": "existing Slice 7 SwitchPrimary suite + held current/target precedence + auth/idempotency/concurrency regression Verification files: tests/integration/case-primary-switch-scope.test.ts tests/integration/safety-integration-matrix.test.ts",
+      "verificationPaths": [
+        "tests/integration/case-primary-switch-scope.test.ts",
+        "tests/integration/safety-integration-matrix.test.ts"
+      ]
+    },
+    {
+      "taskId": "T910",
+      "reqContract": "FR-011,FR-012,FR-015,FR-023; plan §6.3",
+      "verifyContract": "production fail-closed + controlled resolver success + evidence validation + WAITING/phase/no-autoresume assertions Verification files: tests/integration/safety-resolve-risk.test.ts",
+      "verificationPaths": [
+        "tests/integration/safety-resolve-risk.test.ts"
+      ]
+    },
+    {
+      "taskId": "T911",
+      "reqContract": "FR-019; plan §10",
+      "verifyContract": "same-store replay/mismatch/concurrent-key tests + one idempotency row per command key + no-second-store scan Verification files: tests/db/safety-concurrency.test.ts tests/db/safety-idempotency.test.ts tests/integration/safety-enter-hold.test.ts tests/integration/safety-resolve-risk.test.ts",
+      "verificationPaths": [
+        "tests/db/safety-concurrency.test.ts",
+        "tests/db/safety-idempotency.test.ts",
+        "tests/integration/safety-enter-hold.test.ts",
+        "tests/integration/safety-resolve-risk.test.ts"
+      ]
+    },
+    {
+      "taskId": "T912",
+      "reqContract": "FR-018; plan §12",
+      "verifyContract": "real runtime role privilege matrix + risk_events ENABLE/FORCE RLS + cross-Family tests + cases-rls/roles regression Verification files: tests/db/cases-rls.test.ts tests/db/roles.test.ts tests/db/safety-risk-events-schema.test.ts tests/db/safety-rls-grants.test.ts",
+      "verificationPaths": [
+        "tests/db/cases-rls.test.ts",
+        "tests/db/roles.test.ts",
+        "tests/db/safety-risk-events-schema.test.ts",
+        "tests/db/safety-rls-grants.test.ts"
+      ]
+    },
+    {
+      "taskId": "T913",
+      "reqContract": "FR-002,FR-004,FR-017,FR-028; plan §§14,17",
+      "verifyContract": "table-driven unit error/status mapping + metadata non-leak assertions Verification files: tests/domain/safety-error-matrix.test.ts",
+      "verificationPaths": [
+        "tests/domain/safety-error-matrix.test.ts"
+      ]
+    },
+    {
+      "taskId": "T914",
+      "reqContract": "FR-007,FR-008,FR-009,FR-014,FR-015,FR-019,FR-028; plan §§15,17,23",
+      "verifyContract": "real service-composition Safety integration + DB trace assertions + OpenAPI/public-route negative Verification files: tests/integration/safety-enter-hold.test.ts tests/integration/safety-integration-matrix.test.ts tests/integration/safety-resolve-risk.test.ts",
+      "verificationPaths": [
+        "tests/integration/safety-enter-hold.test.ts",
+        "tests/integration/safety-integration-matrix.test.ts",
+        "tests/integration/safety-resolve-risk.test.ts"
+      ]
+    },
+    {
+      "taskId": "T915",
+      "reqContract": "FR-006,FR-027,FR-028; plan §§9,18",
+      "verifyContract": "staged fault injection with full rollback and no completed idempotency result Verification files: tests/db/safety-atomicity.test.ts",
+      "verificationPaths": [
+        "tests/db/safety-atomicity.test.ts"
+      ]
+    },
+    {
+      "taskId": "T916",
+      "reqContract": "FR-020,FR-021; plan §11",
+      "verifyContract": "real concurrent transaction races + stale N→N+1 precheck rejection Verification files: tests/db/safety-concurrency.test.ts",
+      "verificationPaths": [
+        "tests/db/safety-concurrency.test.ts"
+      ]
+    },
+    {
+      "taskId": "T917",
+      "reqContract": "FR-025; plan §15",
+      "verifyContract": "six-command held-block tests if runtime exists, otherwise static/contract six-command guard-seam evidence Verification files: tests/domain/safety-slice8-seam.test.ts",
+      "verificationPaths": [
+        "tests/domain/safety-slice8-seam.test.ts"
+      ]
+    },
+    {
+      "taskId": "T920",
+      "reqContract": "FR-001 through FR-028; plan §§17,23,24",
+      "verifyContract": "focused Safety suites + shared DB/migration regressions + scope-negative scans + bun run guard:static + bun run test -- --run + bun run verify-all + changed-file review Verification files: scripts/guard-static.mjs tests/db/safety-migration-reconcile.test.ts tests/integration/safety-integration-matrix.test.ts tests/integration/safety-scope-negative.test.ts",
+      "verificationPaths": [
+        "scripts/guard-static.mjs",
+        "tests/db/safety-migration-reconcile.test.ts",
+        "tests/integration/safety-integration-matrix.test.ts",
+        "tests/integration/safety-scope-negative.test.ts"
+      ]
+    }
+  ],
+  "historicalCompletionStatus": "PARTIAL_MACHINE_VERIFIED",
+  "historicalCompletionGaps": [
+    "T901",
+    "T903",
+    "T918",
+    "T919"
   ]
 }
