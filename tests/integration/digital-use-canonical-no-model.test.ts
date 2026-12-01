@@ -437,6 +437,33 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     }
   });
 
+  it.each([
+    ['GENERAL_ADVICE', 'A1000'],
+    ['CONTINUE_DIGITAL_USE', 'A2003'],
+    ['OTHER_CONTENT', 'MAIN'],
+  ])('accepts the A2001 explicit intent %s from the read contract', async (intent, destination) => {
+    const f = await fixture(`read-a2001-${intent}`);
+    const scene = await triage(f, false, 'A', 'A');
+    expectCurrent(scene, 'A2001');
+    const detail = await app.inject({
+      method: 'GET', url: `/api/v1/cases/${f.caseId}/scene/nodes/A2001`,
+      headers: auth(f.manager.token),
+    });
+    expect(detail.statusCode, detail.body).toBe(200);
+    const { question, explicitIntentSubmission, missing } = detail.json().content;
+    expect(question.options.map((item: { value: string }) => item.value)).toEqual(['GENERAL_ADVICE']);
+    expect(missing.map((item: { contentKind: string }) => item.contentKind)).toContain('CLARIFICATION_STATE_UNAVAILABLE');
+    expect(explicitIntentSubmission).toEqual({
+      when: 'USER_EXPLICITLY_STATES_INTENT', field: 'choice',
+      acceptedValues: ['GENERAL_ADVICE', 'CONTINUE_DIGITAL_USE', 'OTHER_CONTENT'],
+    });
+    const value = explicitIntentSubmission.acceptedValues.find((item: string) => item === intent);
+    const response = { [explicitIntentSubmission.field]: value };
+    const after = await respond(f, scene, 'A2001', response, 'submit-clear-intent');
+    if (destination === 'MAIN') expect(after.routeReasonCode).toBe('USER_WANTS_OTHER_CONTENT');
+    else expectCurrent(after, destination);
+  });
+
   it('runs the full canonical Slice 12 production orchestration without LLM, RAG, or network route truth', async () => {
     visitedNodes.clear();
     networkRouteTruthCalls = 0;

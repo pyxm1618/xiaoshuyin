@@ -57,12 +57,13 @@ import {
   type DigitalUseMissingContentItem,
   type DigitalUseNodeManifestEntry,
 } from '@xiaoshuyin/scenes/digital-use';
-import type {
-  DigitalUseNodeContentResponseType,
-  DigitalUseNodeResponseType,
-  DigitalUseRecoveryType,
-  DigitalUseSceneResponseType,
-  DigitalUseTargetCatalogResponseType,
+import {
+  A2001ChoiceResponse,
+  type DigitalUseNodeContentResponseType,
+  type DigitalUseNodeResponseType,
+  type DigitalUseRecoveryType,
+  type DigitalUseSceneResponseType,
+  type DigitalUseTargetCatalogResponseType,
 } from '@xiaoshuyin/contracts';
 import { withRlsTransaction } from '../db/tx.js';
 import { isKnownAuthorizationDenial, requireFamilyAction } from '../authz.js';
@@ -889,6 +890,13 @@ function buildDigitalUseNodeContent(
   const definition = resolveDigitalUseNodeContent(nodeCode);
   if (definition === null) throw sceneError('SCENE_NODE_NOT_FOUND');
   return {
+    ...(definition.nodeCode === 'A2001' && definition.availability === 'AVAILABLE'
+      ? { explicitIntentSubmission: {
+          when: 'USER_EXPLICITLY_STATES_INTENT' as const,
+          field: 'choice' as const,
+          acceptedValues: [...A2001ChoiceResponse.shape.choice.options],
+        } }
+      : {}),
     ...(definition.availability === 'AVAILABLE' && definition.interview
       ? { interview: {
           fields: [...definition.interview.fields],

@@ -848,6 +848,8 @@ Keep the existing route, authorization and RLS contracts. Resolve the initial st
 
 Use the PostgreSQL-backed route suite to demonstrate rejected unscoped proof, qualification timing and scope, concurrent Staff revocation, publication withdrawal, publication and qualification expiration, a stalled publication lookup with successful recovery, concurrent Safety Hold, and supported and blocked replay under the live Compliance decision. Verify the unchanged public contract and the implementation ownership gate.
 
-### A2002 and A2003 family content delivery (Phase 2, T1211 / T1213)
+### A2001–A2003 family content delivery (Phase 2, T1211 / T1213)
 
 Register the exact V1 product table rows in the existing Scene content registry. The authorized sparse node read delivers the A2002 explanation and a single choice using the values consumed by the existing response command. A2003 delivers the four source questions and the observed-effect field required by V1-D04. The GET binds each label to its existing response key and answer format, including the accepted unresolved states. DURATION_MINUTES_PER_DAY accepts KNOWN plus minutesPerDay (0–1440) and EXACT/ESTIMATE certainty. TEXT accepts KNOWN plus 1–2000 characters. Every field may instead carry just an unresolved state. The existing response and unresolved-answer contracts continue to govern capture. Verify each A2002 selection through normal Case creation, triage, node read and response on PostgreSQL.
+
+The A2001 read returns the initial invitation in `question` and the accepted command values in `explicitIntentSubmission`. Derive the values from the same A2001ChoiceResponse used by the command boundary. Keep the lack of a recorded repeat explicit in `missing`.

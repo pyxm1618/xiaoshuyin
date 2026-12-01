@@ -162,7 +162,16 @@ export const DigitalUseMissingContentItem = z.strictObject({
 });
 export type DigitalUseMissingContentItemType = z.infer<typeof DigitalUseMissingContentItem>;
 
+export const A2001ChoiceResponse = z.strictObject({
+  choice: z.enum(['GENERAL_ADVICE', 'CONTINUE_DIGITAL_USE', 'OTHER_CONTENT']),
+});
+
 export const DigitalUseNodeContentResponse = z.strictObject({
+  explicitIntentSubmission: z.strictObject({
+    when: z.literal('USER_EXPLICITLY_STATES_INTENT'),
+    field: z.literal('choice'),
+    acceptedValues: z.array(A2001ChoiceResponse.shape.choice),
+  }).describe('A2001 submission values for an explicitly stated intent. Initial display options are in question.options.').optional(),
   interview: z.strictObject({
     fields: z.array(z.strictObject({
       key: z.enum(['expectedDuration', 'reason', 'priorMethods', 'observedEffect', 'difficulties']),

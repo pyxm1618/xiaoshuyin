@@ -7610,6 +7610,14 @@ export interface operations {
                             reasonCode: string | null;
                         };
                         content: {
+                            /** @description A2001 submission values for an explicitly stated intent. Initial display options are in question.options. */
+                            explicitIntentSubmission?: {
+                                /** @constant */
+                                when: "USER_EXPLICITLY_STATES_INTENT";
+                                /** @constant */
+                                field: "choice";
+                                acceptedValues: ("GENERAL_ADVICE" | "CONTINUE_DIGITAL_USE" | "OTHER_CONTENT")[];
+                            };
                             interview?: {
                                 fields: {
                                     /** @enum {string} */
