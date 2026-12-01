@@ -1,3 +1,4 @@
+import { predecessorTableNames } from '../setup/phase4-migration-inventory.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
 import { getTableConfig } from 'drizzle-orm/pg-core';
@@ -244,6 +245,6 @@ describe('T1303/T1305 Digital Use Family Alliance target persistence', () => {
           AND relname = ANY($1::text[])`,
       [['family_alliance_answers','tasks','checkins','outcomes','plan_versions']]
     );
-    expect(rows).toEqual([]);
+    expect(await predecessorTableNames(admin, rows.map(row => row.relname))).toEqual([]);
   });
 });

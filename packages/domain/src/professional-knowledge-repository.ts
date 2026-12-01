@@ -6,12 +6,17 @@
  * and approval resolution. This module never manufactures those authorities.
  */
 import type { Tx } from './repository.js';
+import {
+  hashProfessionalKnowledgeApprovalBinding,
+  hasValidProfessionalQualificationTimestamps,
+} from './professional-knowledge.js';
 import type {
   ProfessionalKnowledgeSourceSnapshot,
   ProfessionalKnowledgeVersionSnapshot,
   ProfessionalKnowledgeScopeMetadata,
   StaffProfessionalReviewAuthorityResult,
   ProfessionalApprovalProof,
+  ProfessionalQualificationResult,
 } from './professional-knowledge.js';
 
 interface KnowledgeVersionDbRow {
@@ -81,6 +86,75 @@ export async function resolveProfessionalReviewStaffAuthority(
     // command will roll back and classify this as dependency unavailable.
     return { status: 'UNAVAILABLE', reason: 'STAFF_AUTHORITY_UNAVAILABLE' };
   }
+}
+
+export async function verifyProfessionalKnowledgeConsumption(
+  tx: Tx,
+  input: {
+    caseId: string;
+    version: ProfessionalKnowledgeVersionSnapshot;
+    proof: ProfessionalApprovalProof;
+    qualification: Extract<ProfessionalQualificationResult, { status: 'RESOLVED' }>;
+  },
+): Promise<{ valid: true; validUntil: Date | null } | { valid: false }> {
+  const { caseId, version, proof, qualification } = input;
+  if (
+    proof.approvalStatus !== 'APPROVED' ||
+    proof.publicationStatus !== 'EFFECTIVE' ||
+    proof.knowledgeId !== version.knowledgeId ||
+    proof.semanticVersion !== version.semanticVersion ||
+    proof.contentHash !== version.contentHash ||
+    proof.sourceSetHash !== version.sourceSetHash ||
+    proof.semanticBindingHash !== hashProfessionalKnowledgeApprovalBinding(version) ||
+    qualification.qualificationRef !== proof.qualificationRef ||
+    qualification.reviewerIdentity !== proof.reviewerIdentity ||
+    qualification.reviewerAccountId !== proof.reviewerAccountId ||
+    qualification.reviewerPersonId !== proof.reviewerPersonId ||
+    !hasValidProfessionalQualificationTimestamps(qualification)
+  ) {
+    return { valid: false };
+  }
+  const { rows } = await tx.query<{ valid: boolean; valid_until: Date | null }>(
+    `SELECT valid, valid_until
+       FROM app.verify_professional_knowledge_consumption(
+         $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14
+       )`,
+    [
+      caseId, version.id, version.revision, proof.proofId, proof.semanticBindingHash,
+      proof.reviewerAccountId, proof.reviewerPersonId, proof.reviewerIdentity,
+      proof.staffAssignmentRef, qualification.qualificationRef, qualification.scope,
+      proof.scope, qualification.validFrom, qualification.validTo,
+    ],
+  );
+  const decision = rows[0];
+  if (!decision || rows.length !== 1) {
+    throw new Error('Professional Knowledge consumption authority returned an invalid result');
+  }
+  return decision.valid ? { valid: true, validUntil: decision.valid_until } : { valid: false };
+}
+
+export async function lockCurrentProfessionalReviewAssignmentAtReview(
+  tx: Tx,
+  input: { assignmentId: string; accountId: string; personId: string; reviewedAt: string }
+): Promise<Date | null> {
+  // Staff revocation and Account disable both use this account lock.
+  await tx.query(
+    "SELECT pg_advisory_xact_lock(hashtextextended('AUTH_ACCOUNT:' || ($1::uuid)::text, 0))",
+    [input.accountId]
+  );
+  const { rows } = await tx.query<{ checked_at: Date }>(
+    `WITH decision_clock AS MATERIALIZED (SELECT clock_timestamp() AS checked_at)
+     SELECT checked_at
+       FROM staff_assignments CROSS JOIN decision_clock
+      WHERE id = $1
+        AND granted_at <= $4
+        AND valid_from <= $4
+        AND valid_from <= checked_at
+        AND (valid_until IS NULL OR valid_until > checked_at)
+        AND app.validate_professional_review_assignment($1, $2, $3)`,
+    [input.assignmentId, input.accountId, input.personId, input.reviewedAt]
+  );
+  return rows[0]?.checked_at ?? null;
 }
 
 async function insertSources(
@@ -373,43 +447,77 @@ export async function getProfessionalKnowledgeCreatorIdentity(
     : null;
 }
 
+interface ProfessionalCommitAuthorization {
+  accountId: string;
+  personId: string;
+  assignmentId: string;
+  idempotencyKeyHash: string;
+  requestHash: string;
+  authorityClockOffsetMs: number;
+  qualificationValidFrom: string;
+  qualificationValidTo: string | null;
+  sign: (payload: string) => { keyId: string; mac: Buffer };
+}
+
+async function commitVerifiedProfessionalKnowledge(
+  tx: Tx,
+  operation: 'PROFESSIONAL_KNOWLEDGE_REVIEW_RECORD' | 'PROFESSIONAL_KNOWLEDGE_RELEASE',
+  version: ProfessionalKnowledgeVersionSnapshot,
+  authorization: ProfessionalCommitAuthorization,
+  evidence: object,
+  publicationEffectiveFrom?: Date,
+): Promise<number | null> {
+  const { rows: [transaction] } = await tx.query<{ id: string; issued_at: string }>(
+    'SELECT pg_current_xact_id()::text AS id, clock_timestamp()::text AS issued_at'
+  );
+  if (!transaction) throw new Error('Professional knowledge commit transaction context missing');
+  const { sign, ...binding } = authorization;
+  const payload = JSON.stringify({
+    protocol: 'xiaoshuyin.professional-knowledge.commit.v1',
+    operation,
+    transactionId: transaction.id,
+    issuedAt: transaction.issued_at,
+    ...binding,
+    target: {
+      versionId: version.id,
+      revision: version.revision,
+      knowledgeId: version.knowledgeId,
+      knowledgeKey: version.knowledgeKey,
+      semanticVersion: version.semanticVersion,
+      contentHash: version.contentHash,
+      sourceSetHash: version.sourceSetHash,
+      scope: version.scope,
+      semanticBindingHash: hashProfessionalKnowledgeApprovalBinding(version),
+    },
+    evidence,
+    publicationEffectiveFrom,
+  });
+  const { keyId, mac } = sign(payload);
+  const committed = await tx.query<{ revision: number | null }>(
+    'SELECT app.commit_professional_knowledge($1,$2,$3) AS revision',
+    [keyId, payload, mac]
+  );
+  return committed.rows[0]?.revision ?? null;
+}
+
 export async function appendProfessionalKnowledgeReviewEvidence(
   tx: Tx,
   input: {
     version: ProfessionalKnowledgeVersionSnapshot;
     reviewerIdentity: string;
-    reviewerAccountId: string;
-    reviewerPersonId: string;
-    staffAssignmentRef: string;
     qualificationRef: string;
     reviewOutcome: 'REVIEWED' | 'NEEDS_REVIEW' | 'NO_MATERIAL_IMPACT';
     reviewReasonCode?: string | null;
     reviewedAt: Date;
     nextReviewState: ProfessionalKnowledgeVersionSnapshot['reviewState'];
     nextValidityState: ProfessionalKnowledgeVersionSnapshot['validityState'];
+    authorization: ProfessionalCommitAuthorization;
   }
 ): Promise<number> {
-  // HIGH-001: authority elevation is DB-bound. The formal service validates
-  // qualification before this call; the narrow primitive derives persisted
-  // reviewer Account/Person/Staff identity from the transaction context and
-  // atomically writes evidence + state + success audit.
-  const committed = await tx.query<{ revision: number | null }>(
-    `SELECT app.commit_professional_knowledge_review(
-       $1,$2,$3,$4,$5,$6,$7,$8,$9
-     ) AS revision`,
-    [
-      input.version.id,
-      input.version.revision,
-      input.reviewerIdentity,
-      input.qualificationRef,
-      input.reviewOutcome,
-      input.reviewReasonCode ?? null,
-      input.reviewedAt,
-      input.nextReviewState,
-      input.nextValidityState,
-    ]
+  const { version, authorization, ...evidence } = input;
+  const revision = await commitVerifiedProfessionalKnowledge(
+    tx, 'PROFESSIONAL_KNOWLEDGE_REVIEW_RECORD', version, authorization, evidence
   );
-  const revision = committed.rows[0]?.revision ?? null;
   if (revision === null) {
     throw Object.assign(new Error('PROFESSIONAL_KNOWLEDGE_STALE_REVISION'), {
       code: 'PROFESSIONAL_KNOWLEDGE_CONFLICT',
@@ -584,8 +692,8 @@ export async function releaseProfessionalKnowledgeVersion(
 export async function releaseProfessionalKnowledgeVersionWithApprovalEvidence(
   tx: Tx,
   input: {
-    versionId: string;
-    expectedRevision: number;
+    version: ProfessionalKnowledgeVersionSnapshot;
+    authorization: ProfessionalCommitAuthorization;
     effectiveFrom: Date;
     proof: ProfessionalApprovalProof;
     sceneBindingRef: {
@@ -617,18 +725,10 @@ export async function releaseProfessionalKnowledgeVersionWithApprovalEvidence(
       input.proof.professionalContentPackageRef ?? null,
     sceneBindingRef: input.sceneBindingRef,
   };
-  const committed = await tx.query<{ revision: number | null }>(
-    `SELECT app.commit_professional_knowledge_release(
-       $1,$2,$3,$4::jsonb
-     ) AS revision`,
-    [
-      input.versionId,
-      input.expectedRevision,
-      input.effectiveFrom,
-      JSON.stringify(evidence),
-    ]
+  const revision = await commitVerifiedProfessionalKnowledge(
+    tx, 'PROFESSIONAL_KNOWLEDGE_RELEASE', input.version, input.authorization,
+    evidence, input.effectiveFrom
   );
-  const revision = committed.rows[0]?.revision ?? null;
   if (revision === null) {
     throw Object.assign(new Error('PROFESSIONAL_KNOWLEDGE_RELEASE_CONFLICT'), {
       code: 'PROFESSIONAL_KNOWLEDGE_CONFLICT',

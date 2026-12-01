@@ -7,9 +7,9 @@
  *   1. create a throw-away database owned by the migrator role
  *   2. apply ONLY current-main 001–006 (7 reviewed SQL files; 004 has two)
  *   3. insert representative legal upstream data and snapshot rows/constraints
- *   4. run the real migrator, which APPLYs ONLY 007
+ *   4. run the real migrator through the reviewed 040 schema
  *   5. assert rows preserved, literals only appended, case_status still five-state
- *   6. replay and require 0 unexpected migrations + a stable schema fingerprint
+ *   6. upgrade to the full checkout, then require a zero-new replay and stable schema
  *
  * This is a different regression contract from
  * `tests/db/migration-upgrade-evidence.test.ts`, whose starting point is
@@ -18,13 +18,17 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Client } from 'pg';
+import { repoMigrationFiles } from '../setup/migrations.js';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const ADMIN_URL = process.env['TEST_ADMIN_DATABASE_URL']!;
 const MIGRATION_URL = process.env['MIGRATION_DATABASE_URL']!;
 const ROOT = new URL('../..', import.meta.url).pathname;
+const HISTORY_END = '040_consent_dependency_canonical_matching.sql';
+const historicalMigrationFiles = repoMigrationFiles.filter((filename) => filename <= HISTORY_END);
 
 /** Current authoritative main = 001–006. 004 contributes two reviewed files. */
 const CURRENT_MAIN_MIGRATIONS = [
@@ -779,10 +783,10 @@ function urlForDatabase(baseUrl: string, database: string): string {
   return url.toString();
 }
 
-function runMigrator(connectionString: string): string {
+function runMigrator(connectionString: string, migrationsDir = join(ROOT, 'db', 'migrations')): string {
   return execFileSync(process.execPath, [join(ROOT, 'scripts', 'db-migrate.mjs')], {
     cwd: ROOT,
-    env: { ...process.env, MIGRATION_DATABASE_URL: connectionString },
+    env: { ...process.env, MIGRATION_DATABASE_URL: connectionString, MIGRATIONS_DIR: migrationsDir },
     encoding: 'utf8',
     timeout: 120_000,
   });
@@ -998,8 +1002,19 @@ describe('current-main 001–006 -> Slice 7 007 populated upgrade (S7-III-M03)',
     await admin?.end().catch(() => {});
   }, 180_000);
 
-  it('applies only 007 over populated current-main data and preserves every row', async () => {
-    const output = runMigrator(upgradeUrl);
+  it('upgrades populated 001–006 through the reviewed 040 schema and preserves every row', async () => {
+    // The exact historical object inventory below belongs to the schema
+    // after 040. The replay test upgrades this database to the full checkout.
+    const historicalDirectory = mkdtempSync(join(tmpdir(), 'xsy-primary-history-'));
+    let output: string;
+    try {
+      for (const filename of historicalMigrationFiles) {
+        copyFileSync(join(ROOT, 'db', 'migrations', filename), join(historicalDirectory, filename));
+      }
+      output = runMigrator(upgradeUrl, historicalDirectory);
+    } finally {
+      rmSync(historicalDirectory, { recursive: true, force: true });
+    }
     for (const filename of CURRENT_MAIN_MIGRATIONS) {
       expect(output).toContain(`SKIP ${filename}`);
     }
@@ -1008,7 +1023,7 @@ describe('current-main 001–006 -> Slice 7 007 populated upgrade (S7-III-M03)',
     expect(output).toContain('APPLY 009_safety_hold_control_foundation.sql');
     expect(output).not.toContain('APPLY 001_initial_schema.sql');
     expect(output).not.toContain('APPLY 006_case_status_paused_removal.sql');
-    expect(output).toMatch(/Migration complete: 36 new, 7 previously applied\./);
+    expect(output).toContain(`Migration complete: ${historicalMigrationFiles.length - CURRENT_MAIN_MIGRATIONS.length} new, ${CURRENT_MAIN_MIGRATIONS.length} previously applied.`);
 
     // Rows preserved verbatim, table by table.
     expect(await rowSnapshot(seed)).toEqual(beforeRows);
@@ -1216,13 +1231,31 @@ describe('current-main 001–006 -> Slice 7 007 populated upgrade (S7-III-M03)',
     expect(tableGrant[0].ok).toBe(false);
   }, 180_000);
 
-  it('replay applies 0 unexpected migrations and leaves the schema stable', async () => {
+  it('upgrades to all current migrations, then replays with zero new migrations and a stable schema', async () => {
+    const beforeCurrentUpgrade = await rowSnapshot(seed);
+    const upgradeOutput = runMigrator(upgradeUrl);
+    expect(upgradeOutput).toContain(
+      `Migration complete: ${repoMigrationFiles.length - historicalMigrationFiles.length} new, ${historicalMigrationFiles.length} previously applied.`
+    );
     const beforeReplayRows = await rowSnapshot(seed);
+    const historicalMessages = beforeCurrentUpgrade.dialogue_messages!;
+    expect(historicalMessages.c).toBeGreaterThan(0);
+    expect(beforeReplayRows).toEqual({
+      ...beforeCurrentUpgrade,
+      dialogue_messages: {
+        ...historicalMessages,
+        rows: historicalMessages.rows.map((message) => ({
+          ...message,
+          initial_statement_case_version: null,
+          initial_statement_source: null,
+        })),
+      },
+    });
     const beforeReplayConstraints = await constraintDefinitions(seed);
     const beforeReplayObjects = await objectFingerprint(seed);
 
     const output = runMigrator(upgradeUrl);
-    expect(output).toMatch(/Migration complete: 0 new, 43 previously applied\./);
+    expect(output).toContain(`Migration complete: 0 new, ${repoMigrationFiles.length} previously applied.`);
     expect(output).not.toContain('APPLY 007_case_primary_switch.sql');
     expect(output).not.toContain('APPLY 009_safety_hold_control_foundation.sql');
 
@@ -1233,7 +1266,9 @@ describe('current-main 001–006 -> Slice 7 007 populated upgrade (S7-III-M03)',
     const { rows: applied } = await seed.query(
       'SELECT filename FROM schema_migrations ORDER BY filename'
     );
-    expect(applied.map((row: any) => row.filename)).toEqual([
+    const filenames = applied.map((row: { filename: string }) => row.filename);
+    expect(filenames).toEqual(repoMigrationFiles);
+    expect(filenames.filter((filename) => filename <= HISTORY_END)).toEqual([
       ...CURRENT_MAIN_MIGRATIONS,
       '007_case_primary_switch.sql',
       '008_problem_formulation_core.sql',
@@ -1430,17 +1465,22 @@ const SEEDED_TABLES = [
   'idempotency_keys',
 ] as const;
 
-async function rowSnapshot(client: Client): Promise<Record<string, unknown>> {
-  const snapshot: Record<string, unknown> = {};
+interface TableRowsSnapshot {
+  c: number;
+  rows: Record<string, unknown>[];
+}
+
+async function rowSnapshot(client: Client): Promise<Record<string, TableRowsSnapshot>> {
+  const snapshot: Record<string, TableRowsSnapshot> = {};
   for (const table of SEEDED_TABLES) {
     // `person_compliance_profiles` is keyed by person_id, so order by the
     // canonical row text instead of assuming an `id` column on every table.
-    const { rows } = await client.query(
+    const { rows } = await client.query<TableRowsSnapshot>(
       `SELECT count(*)::int AS c,
               coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text), '[]'::jsonb) AS rows
          FROM ${table} t`
     );
-    snapshot[table] = rows[0];
+    snapshot[table] = rows[0]!;
   }
   return snapshot;
 }

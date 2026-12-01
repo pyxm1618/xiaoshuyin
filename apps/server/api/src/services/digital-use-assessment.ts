@@ -48,6 +48,7 @@ import {
   DIGITAL_USE_TARGET_CATALOG_VERSION,
   DIGITAL_USE_TARGET_OPTIONS,
   authorizeRoutedReactivation,
+  buildSolutionSummaryArtifactData,
   evaluateIntegratedTriage,
   initialA1001Projection,
   resolveDigitalUseNodeContent,
@@ -73,6 +74,10 @@ import {
   resolveMandatoryFamilyAllianceTargets,
 } from './family-alliance-semantics.js';
 import { loadIntegratedTriageEvidence } from './digital-use-triage-evidence.js';
+import {
+  digitalUseSolutionStageBasis, historicalSolutionCorrectionNode,
+  solutionSummaryUsesTimeline,
+} from './digital-use-case-lifecycle.js';
 
 export interface DigitalUseActor {
   readonly accountId: string;
@@ -265,14 +270,32 @@ function nodeDto(row: SceneNodeStateRow) {
   };
 }
 
-function artifactDto(row: SceneArtifactRow) {
+function artifactDto(
+  row: SceneArtifactRow,
+  artifactsById: ReadonlyMap<string, SceneArtifactRow>
+) {
+  const timelineId = row.data.derivedFromTimelineArtifactId;
+  const timeline = row.artifact_type === 'SOLUTION_SUMMARY' &&
+    !Object.hasOwn(row.data, 'document') && typeof timelineId === 'string'
+    ? artifactsById.get(timelineId)
+    : undefined;
+  const data = timeline && solutionSummaryUsesTimeline(row, timeline, DIGITAL_USE_PACKAGE_VERSION)
+    ? {
+        ...row.data,
+        document: buildSolutionSummaryArtifactData({
+          timelineArtifactId: timeline.id,
+          timelineData: timeline.data,
+        }).document,
+      }
+    : row.data;
+
   return {
     id: row.id,
     type: row.artifact_type,
     schemaVersion: row.schema_version,
     sourceNodeCode: row.source_node_code,
     revision: row.revision,
-    data: row.data,
+    data,
     sourceRefs: row.source_refs,
     createdAt: new Date(row.created_at).toISOString(),
   };
@@ -308,11 +331,15 @@ function targetDto(row: DigitalUseTargetItemRow) {
 
 function sceneNodeReachable(
   row: SceneNodeStateRow,
-  selectedTargets: ReadonlySet<string>
+  selectedTargets: ReadonlySet<string>,
+  solutionHeld: boolean
 ): boolean {
   const manifest = (digitalUseNodeManifest as readonly DigitalUseNodeManifestEntry[])
     .find((entry) => entry.nodeCode === row.node_code);
   if (!manifest) return false;
+  if (solutionHeld && (manifest.stream === 'FAMILY_ALLIANCE' || manifest.stream === 'PHONE_USE_CONTRACT')) {
+    return false;
+  }
 
   // Target-selection gating belongs only to FAMILY_ALLIANCE. Re-entry semantics
   // themselves are Manifest-owned across every Digital Use stream.
@@ -345,6 +372,7 @@ function sceneNodeReachable(
 
 export function buildSceneEnvelope(input: {
   targetPersonId: string;
+  actorPersonId: string | null;
   caseRow: SceneCaseRow;
   nodes: SceneNodeStateRow[];
   artifacts: SceneArtifactRow[];
@@ -357,25 +385,39 @@ export function buildSceneEnvelope(input: {
   const selectedTargets = new Set(
     targets.filter((target) => target.selected).map((target) => target.target_code)
   );
-  const reachableRows = input.nodes.filter((row) =>
-    sceneNodeReachable(row, selectedTargets)
-  );
+  const latest = (type: 'TIMELINE' | 'SOLUTION_SUMMARY') => input.artifacts
+    .filter((artifact) => artifact.artifact_type === type)
+    .sort((a, b) => b.revision - a.revision)[0] ?? null;
+  const timeline = latest('TIMELINE');
+  const summary = latest('SOLUTION_SUMMARY');
+  const completion = input.nodes.find((node) => node.node_code === 'A2010') ?? null;
+  const a3000 = input.nodes.find((node) => node.node_code === 'A3000');
+  const a4001 = input.nodes.find((node) => node.node_code === 'A4001');
+  const basis = digitalUseSolutionStageBasis(DIGITAL_USE_PACKAGE_VERSION, completion, timeline, summary);
+  const solutionHeld = (basis.status === 'INVALID' || basis.status === 'INCOMPLETE') &&
+    Boolean(a3000 || a4001 || summary);
+  const correction = solutionHeld && input.caseRow.status === 'OPEN' && input.caseRow.is_primary
+    ? historicalSolutionCorrectionNode(DIGITAL_USE_PACKAGE_VERSION, input.nodes, timeline, summary, input.actorPersonId)
+    : null;
+  const correctionReason = 'SOLUTION_STAGE_CORRECTION_REQUIRED';
+  const reachableRows = input.nodes.filter((row) => {
+    if (solutionHeld && (row.node_code === 'A2010' || row.node_code === 'A2007')) {
+      return row.node_code === correction;
+    }
+    return sceneNodeReachable(row, selectedTargets, solutionHeld);
+  });
   const reachableCodes = new Set(reachableRows.map((row) => row.node_code));
   const active = projected.filter(
     (node) =>
       (node.status === 'AVAILABLE' || node.status === 'IN_PROGRESS') &&
       reachableCodes.has(node.nodeCode)
   );
-  // Backward-compatible representative only. activeNodes/reachableNodes are
-  // authoritative for Slice 13 parallel Scene projection.
-  const currentNode = active[0] ?? projected.at(-1) ?? null;
-  const latestReason = currentNode?.branchReasonCodes.at(-1) ?? null;
-  const a2010 = input.artifacts
-    .filter((artifact) => artifact.artifact_type === 'SOLUTION_SUMMARY')
-    .sort((a, b) => b.revision - a.revision)[0];
-  const a3000 = input.nodes.find((node) => node.node_code === 'A3000');
-  const a4001 = input.nodes.find((node) => node.node_code === 'A4001');
+  // A previously completed summary remains historical while offering its owner a repair.
+  const currentNode = projected.find((node) => node.nodeCode === correction) ??
+    active[0] ?? (solutionHeld ? null : projected.at(-1) ?? null);
+  const latestReason = correction ? correctionReason : currentNode?.branchReasonCodes.at(-1) ?? null;
   const targetSelectionRevision = coherentCurrentSelectionRevision(targets);
+  const artifactsById = new Map(input.artifacts.map((artifact) => [artifact.id, artifact]));
 
   return {
     caseId: input.caseRow.id,
@@ -395,20 +437,21 @@ export function buildSceneEnvelope(input: {
         interactionRefs: [...manifest.interactionRefs],
         outputRefs: [...manifest.outputRefs],
         helpOrReentryRefs: [...manifest.helpOrReentryRefs],
-        reasonCode:
+        reasonCode: row.node_code === correction ? correctionReason :
           row.status === 'COMPLETED'
             ? 'MANIFEST_REENTRY_AVAILABLE'
             : row.branch_reason_codes.at(-1) ?? 'SCENE_NODE_AVAILABLE',
       };
     }),
     nodes: projected,
-    artifacts: input.artifacts.map(artifactDto),
+    artifacts: input.artifacts.map((artifact) => artifactDto(artifact, artifactsById)),
     targetSelectionRevision,
     targets: targets.map(targetDto),
     routeReasonCode: latestReason,
     recovery,
-    downstream:
-      a3000 !== undefined && a4001 !== undefined
+    downstream: solutionHeld
+      ? { routeIntent: correction, available: false, reasonCode: correctionReason }
+      : a3000 !== undefined && a4001 !== undefined
         ? {
             routeIntent: null,
             available: true,
@@ -420,7 +463,7 @@ export function buildSceneEnvelope(input: {
               available: false,
               reasonCode: 'PARALLEL_LANE_CONVERGENCE_REQUIRED',
             }
-          : a2010
+          : summary
             ? {
                 routeIntent: 'A3000',
                 available: false,
@@ -476,7 +519,15 @@ export async function currentSceneEnvelope(
     listCurrentDigitalUseTargetItems(tx, caseId),
   ]);
   const targetPersonId = await requireDigitalUseAssessmentTarget(tx, caseId);
+  // Recovery is offered only to the original author in this RLS-bound transaction.
+  const hasLegacySummary = artifacts.some((artifact) =>
+    artifact.artifact_type === 'SOLUTION_SUMMARY' && !Object.hasOwn(artifact.data, 'document')
+  );
+  const actorPersonId = hasLegacySummary
+    ? (await tx.query<{ person_id: string | null }>('SELECT app_person_id() AS person_id')).rows[0]?.person_id ?? null
+    : null;
   return buildSceneEnvelope({
+    actorPersonId,
     caseRow,
     nodes,
     artifacts,

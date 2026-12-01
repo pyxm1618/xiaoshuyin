@@ -53,15 +53,21 @@ const FROZEN_SCHEMAS = [
   'CaseStatus',
   'ComplianceProfile',
   'ComplianceProfileSummary',
+  // FE002 bounded additive contracts; no full child-profile read surface.
+  'ConsentAdministrationRecovery',
+  'ServiceEntryResponse',
   'ConsentRecord',
   'ConsentRequestResponse',
   'CreateCaseMessageRequest',
+  'InitialProblemStatementConflictError',
+  'InitialProblemStatementReceiptResponse',
   'CreateCaseRequest',
   'CreateConsentRequestRequest',
   'CreateFamilyRequest',
   'CreateMemberRequest',
   'CreateParticipationInviteRequest',
   'CreateParticipationInviteResponse',
+  'CreateParticipationResponseRequest',
   'CreatorInput',
   'CurrentFamilyAmbiguousError',
   'CurrentFamilyNotFoundError',
@@ -107,6 +113,7 @@ const FROZEN_SCHEMAS = [
   'ParticipationNotFoundError',
   'ParticipationNotice',
   'ParticipationResource',
+  'ParticipationResponseDto',
   'ParticipationStateConflictError',
   'ParticipationTargetIneligibleError',
   'PersonSummary',
@@ -175,7 +182,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
     }
   });
 
-it('contains exactly the 55 frozen business operations including Common Core Goal runtime, C3 Staff authority and Phone Contract', () => {
+  it('publishes exactly the frozen business operations, including FE002 entry, W2 receipts and participation replies', () => {
     const spec = JSON.parse(readFileSync(SPEC_PATH, 'utf-8'));
     const operations: string[] = [];
     for (const [path, methods] of Object.entries<any>(spec.paths)) {
@@ -188,6 +195,7 @@ it('contains exactly the 55 frozen business operations including Common Core Goa
     expect(operations.sort()).toEqual([
       'GET /api/v1/cases',
       'GET /api/v1/cases/{id}',
+      'GET /api/v1/cases/{id}/interventions',
       'GET /api/v1/compliance/notices',
       'GET /api/v1/compliance/profile',
       'GET /api/v1/consents',
@@ -195,6 +203,7 @@ it('contains exactly the 55 frozen business operations including Common Core Goa
       'GET /api/v1/identity-bindings/pending',
       'GET /api/v1/identity-bindings/status',
       'GET /api/v1/me',
+      'GET /api/v1/service-entry',
       'GET /api/v1/staff/me',
       'GET /api/v1/participation-invites/{token}',
       'GET /api/v1/participations/{id}',
@@ -204,6 +213,7 @@ it('contains exactly the 55 frozen business operations including Common Core Goa
       'POST /api/v1/cases',
       'POST /api/v1/cases/{id}/goals',
       'POST /api/v1/cases/{id}/messages',
+      'GET /api/v1/cases/{id}/messages/initial-statement-receipt',
       'POST /api/v1/cases/{id}/participation-invites',
       'POST /api/v1/cases/{id}/switch-primary',
       'GET /api/v1/cases/{id}/scene',
@@ -238,6 +248,7 @@ it('contains exactly the 55 frozen business operations including Common Core Goa
       'POST /api/v1/identity-bindings/pairing-decision',
       'POST /api/v1/participation-invites/{token}/accept',
       'POST /api/v1/participations/{id}/decline',
+      'POST /api/v1/participations/{id}/responses',
       'POST /api/v1/participations/{id}/withdraw',
       'POST /api/v1/staff/capability-grants',
       'POST /api/v1/staff/capability-grants/{grantId}/revoke',
@@ -285,6 +296,8 @@ it('contains exactly the 55 frozen business operations including Common Core Goa
     const spec = JSON.parse(readFileSync(SPEC_PATH, 'utf-8'));
     const allowedPaths = new Set([
       '/healthz',
+      // FE002 plan Task 2: only the versioned unavailable entry projection.
+      '/api/v1/service-entry',
       '/api/v1/auth/wechat',
       '/api/v1/auth/logout',
       '/api/v1/me',
@@ -311,10 +324,12 @@ it('contains exactly the 55 frozen business operations including Common Core Goa
       '/api/v1/identity-bindings/session',
       '/api/v1/identity-bindings/pending',
       '/api/v1/identity-bindings/pairing-decision',
-      // Slice 3 (003-evidence-core) — the single approved message POST.
+      // Slice 3 (003-evidence-core) — the approved message POST and W2 receipt GET.
       '/api/v1/cases/{id}/messages',
+      '/api/v1/cases/{id}/messages/initial-statement-receipt',
       // Common Core Goal runtime — single SAVE / CONFIRM surface.
       '/api/v1/cases/{id}/goals',
+      '/api/v1/cases/{id}/interventions',
       // Slice 4 — exactly six participation surfaces.
       '/api/v1/cases/{id}/participation-invites',
       '/api/v1/participation-invites/{token}',
@@ -322,6 +337,8 @@ it('contains exactly the 55 frozen business operations including Common Core Goa
       '/api/v1/participations/{id}/decline',
       '/api/v1/participations/{id}/withdraw',
       '/api/v1/participations/{id}',
+      // R01 — formalized participant-authored participation response (supersedes DEFERRED).
+      '/api/v1/participations/{id}/responses',
       // Slice 7 (007-case-primary-switch) — the single approved switch POST.
       '/api/v1/cases/{id}/switch-primary',
       // Slice 12 — exactly four Digital Use Assessment / Scene surfaces.

@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "changeId": "goal-confirmation-review-state",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "common-core-goal-confirmgoal-runtime",
+      "specPath": "specs/common-core-goal-confirmgoal-runtime",
+      "implementationPaths": [
+        "db/migrations/049_goal_confirmation_review_state.sql"
+      ]
+    }
+  ]
+}

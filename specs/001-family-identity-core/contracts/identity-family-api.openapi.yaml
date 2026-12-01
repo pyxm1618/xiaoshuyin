@@ -14,6 +14,11 @@ info:
     监护人同意在本 Slice 只有一条写入路径：`POST /api/v1/compliance/guardian-consents`。
     两条写入路径会为同一事实制造两个真相源，故不实现。
 
+    FE002 bounded additive projection (2026-11-29): see
+    specs/fe002-upstream-integration-readiness/spec.md. Real provider errors,
+    unavailable service-entry facts and exact notice content are now explicit.
+    This does not approve new processing scope or complete U02/profile recovery.
+
 servers:
   - url: http://localhost:8787
     description: Stage A local
@@ -24,8 +29,30 @@ tags:
   - name: family
   - name: consent
   - name: compliance
+  - name: service
 
 paths:
+  /api/v1/service-entry:
+    get:
+      tags: [service]
+      operationId: getServiceEntry
+      summary: 读取版本化服务范围、AI声明和当前不可用事实
+      description: |
+        Public, no user data; Cache-Control no-store. This projection has no OPEN
+        branch and grants no processing authority. Missing opening and general
+        necessary-authorization scope remain explicitly UNAVAILABLE.
+      responses:
+        "200":
+          description: 服务范围、AI 声明与当前不可用状态
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceEntryResponse" }
+        "500":
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
   /api/v1/auth/wechat:
     post:
       tags: [auth]
@@ -67,9 +94,22 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/LoginResponse" }
         "401":
-          $ref: "#/components/responses/Unauthenticated"
+          description: UNAUTHENTICATED / WECHAT_AUTH_FAILED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "422":
           $ref: "#/components/responses/ValidationError"
+        "500":
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503":
+          description: DEPENDENCY_UNAVAILABLE (sanitized WeChat upstream failure; obtain a fresh code before retry)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 
   /api/v1/auth/logout:
     post:
@@ -249,7 +289,11 @@ paths:
       operationId: listConsents
       summary: 列出当前家庭范围内的同意记录
       description: |
-        集合端点：actor 尚无任何 Family 时返回 200 `{ "items": [] }`——零条同意是真实结果，
+        集合端点：actor 尚无任何 Family 时返回 200，items 与 consentAdministrationRecovery.subjects 均为空。
+        FE002 新增恢复摘要仅为当前监护人的 GUARDIAN_CONSENT_ADMINISTRATION，固定标记
+        NOT_A_FAMILY_ROSTER，不含儿童姓名、档案或账号绑定；空摘要不能推断没有儿童。
+        CURRENT_VALID 必须通过既有完整同意门禁；REVOKED 必须证明当前撤回事实；其余可确认
+        当前监护关系的主体返回 UNAVAILABLE 且 consentId/consentVersion 为 null。零条同意是真实结果，
         不伪造 404，也不与“无权”混同。actor 存在多个 membership 且无法唯一解析当前
         Family → 409 `CURRENT_FAMILY_AMBIGUOUS`，不得返回空列表或任一家庭的数据。
       security: [{ bearerAuth: [] }]
@@ -260,17 +304,24 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [items]
+                required: [items, consentAdministrationRecovery]
                 properties:
                   items:
                     type: array
                     items: { $ref: "#/components/schemas/ConsentRecord" }
+                  consentAdministrationRecovery:
+                    $ref: "#/components/schemas/ConsentAdministrationRecovery"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/CurrentFamilyAmbiguous"
+        "500":
+          description: INTERNAL_ERROR；基础设施失败不得返回空列表
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 
   /api/v1/consents/{id}/revoke:
     post:
@@ -335,7 +386,10 @@ paths:
       tags: [compliance]
       operationId: listComplianceNotices
       summary: 告知目录（版本化）
-      description: 告知正文由 `packages/compliance/notices.ts` 版本化持有；响应含 version 与 hash，供同意时校验。
+      description: |
+        告知正文由 packages/compliance/src/notices.ts 版本化持有。响应公开 exact body、
+        acceptance/revocation statements 与各自 hash；hash 仍仅覆盖正文，acceptanceHash
+        对应 accepted_text_hash。历史 v1 文案/用途不变；内容交付不是法律批准或 scope 扩大。
       responses:
         "200":
           description: 告知目录
@@ -348,6 +402,11 @@ paths:
                   notices:
                     type: array
                     items: { $ref: "#/components/schemas/Notice" }
+        "500":
+          description: INTERNAL_ERROR (incomplete content is not substituted)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 
   /api/v1/compliance/guardian-consents/requests:
     post:
@@ -769,10 +828,57 @@ components:
     Notice:
       type: object
       additionalProperties: false
-      required: [version, hash, title, purpose, effectiveAt]
+      required: [version, hash, title, purpose, effectiveAt, body, acceptanceText, acceptanceHash, revocationText, revocationHash]
       properties:
         version: { type: string }
         hash: { type: string }
         title: { type: string }
         purpose: { type: string, enum: [UNDER_14_GUARDIAN_CONSENT] }
         effectiveAt: { type: string, format: date-time }
+        body: { type: string, minLength: 1 }
+        acceptanceText: { type: string, minLength: 1 }
+        acceptanceHash: { type: string, pattern: '^[0-9a-f]{64}$' }
+        revocationText: { type: string, minLength: 1 }
+        revocationHash: { type: string, pattern: '^[0-9a-f]{64}$' }
+
+    ConsentAdministrationRecovery:
+      type: object
+      additionalProperties: false
+      required: [scope, completeness, subjects]
+      properties:
+        scope: { type: string, const: GUARDIAN_CONSENT_ADMINISTRATION }
+        completeness: { type: string, const: NOT_A_FAMILY_ROSTER }
+        subjects:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [personId, consentId, consentVersion, status]
+            properties:
+              personId: { type: string, format: uuid }
+              consentId: { type: [string, "null"], format: uuid }
+              consentVersion: { type: [integer, "null"], minimum: 1 }
+              status: { type: string, enum: [CURRENT_VALID, REVOKED, UNAVAILABLE] }
+
+    ServiceEntryResponse:
+      type: object
+      additionalProperties: false
+      required: [contentVersion, serviceScope, aiDisclosure, availability, necessaryAuthorization]
+      properties:
+        contentVersion: { type: string, minLength: 1 }
+        serviceScope: { type: string, minLength: 1 }
+        aiDisclosure: { type: string, minLength: 1 }
+        availability:
+          type: object
+          additionalProperties: false
+          required: [status, reason]
+          properties:
+            status: { type: string, const: UNAVAILABLE }
+            reason: { type: string, const: SERVICE_OPENING_NOT_VERIFIED }
+        necessaryAuthorization:
+          type: object
+          additionalProperties: false
+          required: [status, reason]
+          properties:
+            status: { type: string, const: UNAVAILABLE }
+            reason: { type: string, const: ENTRY_AUTHORIZATION_SCOPE_NOT_APPROVED }

@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "changeId": "a4003-verified-usage-storage",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "a4003-continuous-usage",
+      "specPath": "specs/a4003-continuous-usage",
+      "implementationPaths": [
+        "apps/server/api/src/services/a4003-usage-storage.ts",
+        "db/migrations/046_a4003_verified_usage_storage.sql"
+      ]
+    }
+  ]
+}
