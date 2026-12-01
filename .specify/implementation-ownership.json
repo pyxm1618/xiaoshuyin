@@ -2006,6 +2006,45 @@
           "026-dense-sparse-hybrid-retrieval-foundation"
         ]
       }
+    },
+    {
+      "id": "task-model-registry-contracts-028",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/task-model-registry/contracts.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "028-task-model-registry-foundation"
+        ]
+      }
+    },
+    {
+      "id": "task-model-registry-resolve-028",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/task-model-registry/resolve.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "028-task-model-registry-foundation"
+        ]
+      }
+    },
+    {
+      "id": "task-model-registry-index-028",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/task-model-registry/index.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "028-task-model-registry-foundation"
+        ]
+      }
     }
   ]
 }
