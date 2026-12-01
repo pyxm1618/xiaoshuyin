@@ -8,7 +8,6 @@
   "mergeCommitSha": "6fab0b79a942c5bf961a2201138ed02bf3197859",
   "mergedAt": "2026-11-11T11:30:22Z",
   "taskIds": [
-    "T902",
     "T904",
     "T905",
     "T906",
@@ -22,8 +21,7 @@
     "T914",
     "T915",
     "T916",
-    "T917",
-    "T920"
+    "T917"
   ],
   "artifactPaths": [
     "apps/server/api/src/authz.ts",
@@ -39,10 +37,8 @@
     "tests/db/roles.test.ts",
     "tests/db/safety-atomicity.test.ts",
     "tests/db/safety-concurrency.test.ts",
-    "tests/db/safety-drizzle-tx.test.ts",
     "tests/db/safety-guard.test.ts",
     "tests/db/safety-idempotency.test.ts",
-    "tests/db/safety-migration-reconcile.test.ts",
     "tests/db/safety-persistence.test.ts",
     "tests/db/safety-risk-events-schema.test.ts",
     "tests/db/safety-rls-grants.test.ts",
@@ -55,19 +51,15 @@
     "tests/integration/safety-authorization-fail-closed.test.ts",
     "tests/integration/safety-enter-hold.test.ts",
     "tests/integration/safety-integration-matrix.test.ts",
-    "tests/integration/safety-resolve-risk.test.ts",
-    "tests/integration/safety-scope-negative.test.ts"
+    "tests/integration/safety-resolve-risk.test.ts"
   ],
   "verificationPaths": [
-    "scripts/guard-static.mjs",
     "tests/db/cases-rls.test.ts",
     "tests/db/roles.test.ts",
     "tests/db/safety-atomicity.test.ts",
     "tests/db/safety-concurrency.test.ts",
-    "tests/db/safety-drizzle-tx.test.ts",
     "tests/db/safety-guard.test.ts",
     "tests/db/safety-idempotency.test.ts",
-    "tests/db/safety-migration-reconcile.test.ts",
     "tests/db/safety-persistence.test.ts",
     "tests/db/safety-risk-events-schema.test.ts",
     "tests/db/safety-rls-grants.test.ts",
@@ -80,8 +72,7 @@
     "tests/integration/safety-authorization-fail-closed.test.ts",
     "tests/integration/safety-enter-hold.test.ts",
     "tests/integration/safety-integration-matrix.test.ts",
-    "tests/integration/safety-resolve-risk.test.ts",
-    "tests/integration/safety-scope-negative.test.ts"
+    "tests/integration/safety-resolve-risk.test.ts"
   ],
   "ciRuns": [
     {
@@ -98,15 +89,6 @@
     }
   ],
   "taskVerifications": [
-    {
-      "taskId": "T902",
-      "reqContract": "FR-027; plan §5 Drizzle Strategy",
-      "verifyContract": "Drizzle CLI/config/schema-loading smoke + migrated-DB schema parity + same-client identity/Family/RLS transaction tests Verification files: tests/db/safety-drizzle-tx.test.ts tests/db/safety-risk-events-schema.test.ts",
-      "verificationPaths": [
-        "tests/db/safety-drizzle-tx.test.ts",
-        "tests/db/safety-risk-events-schema.test.ts"
-      ]
-    },
     {
       "taskId": "T904",
       "reqContract": "FR-002,FR-003,FR-004,FR-021; plan §6.1",
@@ -231,24 +213,15 @@
       "verificationPaths": [
         "tests/domain/safety-slice8-seam.test.ts"
       ]
-    },
-    {
-      "taskId": "T920",
-      "reqContract": "FR-001 through FR-028; plan §§17,23,24",
-      "verifyContract": "focused Safety suites + shared DB/migration regressions + scope-negative scans + bun run guard:static + bun run test -- --run + bun run verify-all + changed-file review Verification files: scripts/guard-static.mjs tests/db/safety-migration-reconcile.test.ts tests/integration/safety-integration-matrix.test.ts tests/integration/safety-scope-negative.test.ts",
-      "verificationPaths": [
-        "scripts/guard-static.mjs",
-        "tests/db/safety-migration-reconcile.test.ts",
-        "tests/integration/safety-integration-matrix.test.ts",
-        "tests/integration/safety-scope-negative.test.ts"
-      ]
     }
   ],
   "historicalCompletionStatus": "PARTIAL_MACHINE_VERIFIED",
   "historicalCompletionGaps": [
     "T901",
+    "T902",
     "T903",
     "T918",
-    "T919"
+    "T919",
+    "T920"
   ]
 }
