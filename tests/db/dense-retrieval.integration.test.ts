@@ -9,7 +9,7 @@ import { createAdminPool } from '../setup/db.js';
 import { createSafetyFixture } from '../setup/safety.js';
 import { createConsentRequest, createMember, grantConsent, revokeConsent } from '../setup/api.js';
 import { buildApp } from '../../apps/server/api/src/app.js';
-import { generateDenseKnowledgeProjection, rankDenseKnowledge, retrieveDenseContext } from '../../apps/server/api/src/ai/dense-retrieval/index.js';
+import { generateDenseKnowledgeProjection, rankDenseKnowledge, retrieveCandidateBContext, retrieveDenseContext, type CandidateBDatabase } from '../../apps/server/api/src/ai/dense-retrieval/index.js';
 import { denseConfigFingerprint, deriveKnowledgeChunks } from '../../apps/server/api/src/ai/dense-retrieval/projection.js';
 import { createEmbeddingProvider, loadEmbeddingRuntimeConfig } from '../../apps/server/api/src/ai/embedding/index.js';
 import { withDenseRetrievalAdmission } from '../../apps/server/api/src/ai/dense-retrieval/admission.js';
@@ -440,7 +440,7 @@ describe('Slice 24 current Case admission', () => {
       const first = await publishControl(reviewer, assignmentId, 'Synthetic control one',
         { definitionId, definitionVersion: 1, contentHash: definitionContentHash });
       const second = await publishControl(reviewer, assignmentId, 'Synthetic control two', undefined,
-        Array.from({ length: 23 }, (_, index) => 'Synthetic ranking control ' + index));
+        Array.from({ length: 23 }, (_, index) => '  合成 / Synthetic ranking control ' + index + '  '));
       let refs: readonly ScenePackageProfessionalKnowledgeRef[] = [first.ref, second.ref];
       let facts: VerifiedKnowledgeEligibilityFacts = {
         stage: 'ASSESSMENT', ageBand: 'ADULT', locale: 'zh-CN',
@@ -496,11 +496,13 @@ describe('Slice 24 current Case admission', () => {
       }
       let expiringStaff: { id: string; staffReads: number; delayClockResponse?: boolean; clockDelayed?: boolean } | undefined;
       let onProjectionRead: (() => Promise<void>) | undefined;
+      let onCandidateBRank: ((tx: PoolClient) => Promise<void>) | undefined;
       let afterDocumentCommit: (() => void) | undefined;
       let afterFinalStaffDecision: (() => void) | undefined;
       let staffDecisions = 0;
       let documentCommits = 0;
       let dispatchExpiry: { id: string; commits: number } | undefined;
+      let afterOwnerDecision: { commits: number; complete: () => void | Promise<void> } | undefined;
       async function waitForStaffExpiry(id: string) {
         await vi.waitFor(async () => {
           const { rows: [state] } = await admin!.query<{ expired: boolean }>(
@@ -536,10 +538,25 @@ describe('Slice 24 current Case admission', () => {
                 return rows;
               });
             }
+            const decision = afterOwnerDecision;
+            const statement = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string })?.text;
+            if (decision && statement?.toLowerCase() === 'commit' && ++decision.commits === 2) {
+              return Promise.resolve(result).then(async rows => {
+                await decision.complete();
+                return rows;
+              });
+            }
             const dispatch = dispatchExpiry;
             if (dispatch && args[0] === 'COMMIT' && ++dispatch.commits === 2) {
               return Promise.resolve(result).then(async rows => {
                 await waitForStaffExpiry(dispatch.id);
+                return rows;
+              });
+            }
+            if (onCandidateBRank && typeof args[0] === 'string' && args[0].includes('WITH eligible AS MATERIALIZED')) {
+              const observeRank = onCandidateBRank;
+              return Promise.resolve(result).then(async rows => {
+                await observeRank(client);
                 return rows;
               });
             }
@@ -1038,6 +1055,321 @@ describe('Slice 24 current Case admission', () => {
           outsideRerankPermission = undefined;
           rerankExpiry = expiry;
 
+          const strictJieba = process.env['S24_SAME_ROUND_JIEBA_VERIFY'] === '1';
+          const strictDigest = process.env['S24_SAME_ROUND_JIEBA_DICTIONARY_SHA256'];
+          const preparedDictionary = strictJieba ? 'jieba_user,xiaoshuyin_022_test' : 'TEST_ONLY_PGVECTOR_CONTROL';
+          const stableDigest = strictJieba ? strictDigest! : createHash('sha256').update(preparedDictionary).digest('hex');
+          const bindingConfig = {
+            extension: strictJieba ? 'pg_jieba' : 'vector',
+            configuration: strictJieba ? 'public.jiebacfg' : 'TEST_ONLY_PGVECTOR_CONTROL',
+            dictionarySetting: preparedDictionary,
+            dictionarySha256: stableDigest,
+          };
+          const readJieba = async ({ query }: CandidateBDatabase) => {
+            const result = await query<{
+              extension: string; extensionVersion: string; configuration: string | null; dictionarySetting: string | null;
+            }>(`SELECT e.extname AS extension, e.extversion AS "extensionVersion",
+                 (SELECT format('%I.%I', n.nspname, c.cfgname) FROM pg_ts_config c
+                    JOIN pg_namespace n ON n.oid = c.cfgnamespace
+                   WHERE n.nspname = 'public' AND c.cfgname = 'jiebacfg') AS configuration,
+                 current_setting('pg_jieba.user_dict', true) AS "dictionarySetting"
+                FROM pg_extension e WHERE e.extname = 'pg_jieba'`);
+            const observed = result.rows[0];
+            if (!observed?.configuration || !observed.dictionarySetting) return null;
+            return {
+              extension: observed.extension, extensionVersion: observed.extensionVersion,
+              configuration: observed.configuration,
+              dictionarySetting: observed.dictionarySetting,
+            };
+          };
+          const identity = async (db: CandidateBDatabase) => {
+            const result = await db.query<{ role: string; database: string; pid: number; xid: string; version: string; vector: string }>(
+              `SELECT current_user AS role, current_database() AS database, pg_backend_pid() AS pid,
+                      pg_current_xact_id()::text AS xid, current_setting('server_version_num') AS version,
+                      (SELECT extversion FROM pg_extension WHERE extname='vector') AS vector`,
+            );
+            const row = result.rows[0]!;
+            expect(row).toMatchObject({ role: 'xiaoshuyin_app', database, version: expect.stringMatching(/^18[0-9]{4}$/), vector: '0.8.7' });
+            return row;
+          };
+          const readControl = async (db: CandidateBDatabase) => {
+            const observed = await identity(db);
+            const { rows: [substrate] } = await db.query<{ noExtension: boolean; noConfig: boolean }>(
+              `SELECT NOT EXISTS (SELECT FROM pg_extension WHERE extname='pg_jieba') AS "noExtension",
+                       NOT EXISTS (SELECT FROM pg_ts_config c JOIN pg_namespace n ON n.oid=c.cfgnamespace
+                                    WHERE n.nspname='public' AND c.cfgname='jiebacfg') AS "noConfig"`,
+            );
+            expect(substrate).toEqual({ noExtension: true, noConfig: true });
+            return { extension: 'vector', extensionVersion: observed.vector,
+              configuration: 'TEST_ONLY_PGVECTOR_CONTROL', dictionarySetting: 'TEST_ONLY_PGVECTOR_CONTROL' };
+          };
+          let strictEvidenceRecorded = false;
+          const readReal = async (db: CandidateBDatabase) => {
+            const dbIdentity = await identity(db);
+            const receipt = await readJieba(db);
+            if (!receipt) return null;
+            const { rows: [probe] } = await db.query<{ lexemes: string[]; elevated: boolean }>(
+              `SELECT tsvector_to_array(to_tsvector('public.jiebacfg', $1)) AS lexemes,
+                      (SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname=current_user)
+                      OR has_schema_privilege(current_user,'public','CREATE') AS elevated`,
+              ['手机使用合约等历史设计有价值。'],
+            );
+            expect(probe).toMatchObject({ elevated: false });
+            expect(probe!.lexemes).toContain('手机使用合约');
+            if (!strictEvidenceRecorded) {
+              strictEvidenceRecorded = true;
+              console.info('T2410 strict PostgreSQL receipt', {
+                role: dbIdentity.role, postgres: dbIdentity.version, vector: dbIdentity.vector,
+                ...receipt, dictionarySha256: strictDigest, dictionaryProbe: 'PASS',
+              });
+            }
+            return receipt;
+          };
+          if (strictJieba) {
+            const manifest = JSON.parse(readFileSync('tests/fixtures/pg-jieba-readiness/lexicon-manifest.json', 'utf8'));
+            expect(strictDigest).toBe(manifest.dictionary_sha256);
+            expect(preparedDictionary).toBe(manifest.loaded_user_dict);
+          }
+          if (!strictJieba) {
+            console.info('T2410: pg_jieba positive lane NOT_EVALUATED; running the stock PostgreSQL control');
+          }
+          let queryPermissionMismatch = false;
+          let queryAuthorityTx: Awaited<ReturnType<typeof identity>> | undefined;
+          let capturedDb: CandidateBDatabase | undefined;
+          let candidatePayload: string[] = [];
+          let selectionCount = 0;
+          let malformedSelection: 'foreign' | 'duplicate' | 'attempt' | 'leak' | 'getter' | 'iterator' | 'unawaited' | undefined;
+          const tailId = oracle[24]!.id;
+          const tailRef = window.cohort.find(row => row.id === tailId)!;
+          const tailText = secondChunks.find(chunk => chunk.chunkHash === tailRef.chunkHash)!.text;
+          const firstDenseId = oracle[0]!.id;
+          const firstDenseRef = window.cohort.find(row => row.id === firstDenseId)!;
+          const firstDenseText = secondChunks.find(chunk => chunk.chunkHash === firstDenseRef.chunkHash)!.text;
+          const bRerank = vi.fn<typeof globalThis.fetch>(async (url, init) => {
+            expect(String(url)).toBe(rerankerOptions.baseUrl + '/services/rerank/text-rerank/text-rerank');
+            const payload = JSON.parse(String(init?.body));
+            expect(payload).toMatchObject({
+              model: 'qwen3-rerank',
+              input: { query: queryText, documents: candidatePayload },
+              parameters: { instruct: 'Rank candidates by relevance to the query.' },
+            });
+            await duringRerank?.();
+            const results = overrideResults ?? candidatePayload.map((_, index) => ({ index, relevance_score: 0.8 }));
+            return new Response(JSON.stringify({ request_id: 'synthetic-b-rerank', usage: { total_tokens: 17 }, output: { results } }));
+          });
+          const bScope = { ...retrievalScope, pool: generationPool, query: queryText };
+          const baseQueryPermission = contextDeps.readQueryPermission;
+          const bQueryPermission = vi.fn<typeof baseQueryPermission>(async (tx, request) => {
+            queryAuthorityTx = await identity(tx);
+            expect(request).toMatchObject({
+              candidateB: { route: 'B', attemptId: expect.any(String), lexicalFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/) },
+              corpusFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
+              queryHash: createHash('sha256').update(queryText).digest('hex'),
+            });
+            const permission = await baseQueryPermission(tx, request);
+            if (permission.status !== 'ALLOWED' || !queryPermissionMismatch) return permission;
+            return { ...permission, request: { ...request, candidateB: { ...request.candidateB!, attemptId: 'different' } } };
+          });
+          let rerankRequest: Parameters<ContextDeps['readRerankPermission']>[1] | undefined;
+          let rerankPermissionMismatch = false;
+          let bRerankPermissionRef = 'synthetic-b-rerank-approved';
+          const bRerankPermission = vi.fn<ContextDeps['readRerankPermission']>(async (tx, request) => {
+            const currentTx = await identity(tx);
+            if (!rerankRequest) expect(currentTx).toEqual(queryAuthorityTx);
+            rerankRequest = request;
+            expect(request.candidates.map(({ id, versionId, sourceSetHash }) => [id, versionId, sourceSetHash]))
+              .toEqual([tailId, firstDenseId].map(id => [id, second.versionId, second.ref.sourceSetHash]));
+            return {
+              status: 'ALLOWED',
+              request: rerankPermissionMismatch ? { ...request, candidates: [...request.candidates].reverse() } : request,
+              permissionRef: bRerankPermissionRef, sourceRightsRef: 'synthetic-source-rights', expiresAt: expiry,
+            };
+          });
+          const receiptDriftMarker = 't2410-test-receipt-drift';
+          const readCurrentLexicalBinding = async (db: CandidateBDatabase) => {
+            const receipt = await (strictJieba ? readReal : readControl)(db);
+            const { rows: [state] } = await db.query<{ name: string }>(
+              "SELECT current_setting('application_name') AS name",
+            );
+            if (receipt && state?.name === receiptDriftMarker) {
+              // A test-only session marker forces an observed receipt mismatch without changing the installed lexicon.
+              return { ...receipt, extensionVersion: receipt.extensionVersion + '-changed' };
+            }
+            return receipt;
+          };
+          const candidateB: Parameters<typeof retrieveCandidateBContext>[0]['candidateB'] = {
+            config: bindingConfig,
+            readLexicalBinding: readCurrentLexicalBinding,
+            async select(db, view) {
+              selectionCount++;
+              capturedDb = db;
+              expect(await identity(db)).toEqual(queryAuthorityTx);
+              expect(view.query).toBe(queryText);
+              expect(view.denseRanking.map(row => row.id)).toEqual(oracle.slice(0, 20).map(row => row.id));
+              expect(view.corpus.map(row => row.id).sort()).toEqual(oracle.map(row => row.id).sort());
+              expect(view.corpus.every(row => createHash('sha256').update(row.text).digest('hex') === row.chunkHash)).toBe(true);
+              expect(view.corpus.find(row => row.id === tailId)?.text).toBe(tailText);
+              expect(Object.isFrozen(view.corpus[0])).toBe(true);
+              expect(Object.isFrozen(view.corpus[0]!.sources[0])).toBe(true);
+              expect(Reflect.set(view.corpus[0]!, 'text', 'forged fixture text')).toBe(false);
+              expect(view.denseRanking.some(row => row.id === tailId)).toBe(false);
+              const { rows } = await db.query<{ id: string }>(strictJieba
+                ? `SELECT id FROM unnest($1::uuid[], $2::text[]) AS admitted(id, body)
+                    WHERE body=$3 AND to_tsvector('public.jiebacfg',body) @@ plainto_tsquery('public.jiebacfg',$3)`
+                : 'SELECT id FROM unnest($1::uuid[], $2::text[]) AS admitted(id, body) WHERE body=$3',
+              [view.corpus.map(row => row.id), view.corpus.map(row => row.text), tailText]);
+              expect(rows).toEqual([{ id: tailId }]);
+              if (malformedSelection === 'leak') throw new Error(tailText);
+              if (malformedSelection === 'unawaited') {
+                void db.query('SELECT CAST($1 AS integer)', ['invalid technical integer']);
+              }
+              candidatePayload = [tailText, firstDenseText];
+              if (malformedSelection === 'getter') {
+                return { attemptId: view.attemptId, get ids(): readonly string[] { throw new Error(tailText); } };
+              }
+              if (malformedSelection === 'iterator') {
+                const ids = [tailId, firstDenseId];
+                ids[Symbol.iterator] = () => { throw new Error(tailText); };
+                return { attemptId: view.attemptId, ids };
+              }
+              return { attemptId: malformedSelection === 'attempt' ? 'foreign-attempt' : view.attemptId,
+                ids: malformedSelection === 'duplicate' ? [tailId, tailId] :
+                  malformedSelection === 'foreign' ? ['unadmitted'] : [tailId, firstDenseId] };
+            },
+          };
+          const retrieveB = async (operations = candidateB, actor = bScope.actor) => {
+            rerankRequest = undefined;
+            onCandidateBRank = async tx => { expect(await identity(tx)).toEqual(queryAuthorityTx); };
+            try {
+              return await retrieveCandidateBContext({ ...bScope, actor, candidateB: operations, dependencies: {
+                ...contextDeps, readQueryPermission: bQueryPermission, readRerankPermission: bRerankPermission,
+              } });
+            } finally {
+              onCandidateBRank = undefined;
+            }
+          };
+          refs = [first.ref, second.ref];
+          const bQueryCalls = queryTransport.mock.calls.length;
+          await expect(retrieveB({ ...candidateB, readLexicalBinding: readJieba,
+            config: { ...bindingConfig, dictionarySetting: 'nonexistent_022_dict' },
+          })).rejects.toMatchObject({ code: 'BLOCKED' });
+          expect(bQueryPermission).not.toHaveBeenCalled();
+          expect(queryTransport).toHaveBeenCalledTimes(bQueryCalls);
+          expect(selectionCount).toBe(0);
+          vi.stubGlobal('fetch', bRerank);
+          refs = [];
+          await expect(retrieveB()).resolves.toEqual({ status: 'EMPTY' });
+          expect(bQueryPermission).not.toHaveBeenCalled();
+          expect(selectionCount).toBe(0);
+          refs = [first.ref, second.ref];
+          await expect(retrieveB(candidateB, outsider)).rejects.toMatchObject({ code: 'DENIED' });
+          expect(selectionCount).toBe(0);
+          queryPermissionMismatch = true;
+          await expect(retrieveB()).rejects.toMatchObject({ code: 'DENIED' });
+          queryPermissionMismatch = false;
+          expect(queryTransport).toHaveBeenCalledTimes(bQueryCalls);
+          expect(bRerank).not.toHaveBeenCalled();
+          bQueryPermission.mockClear();
+          await expect(retrieveB({
+            ...candidateB,
+            async readLexicalBinding(db) {
+              const receipt = await readCurrentLexicalBinding(db);
+              if (!receipt) return null;
+              return { ...receipt, get extensionVersion(): string { throw new Error(tailText); } };
+            },
+          })).rejects.toMatchObject({ code: 'FAILED', message: 'B_LOCAL_OPERATION_FAILED' });
+          expect(bQueryPermission).not.toHaveBeenCalled();
+          expect(queryTransport).toHaveBeenCalledTimes(bQueryCalls);
+          const bResult = await retrieveB();
+          expect(bResult).toMatchObject({
+            status: 'OK',
+            candidates: [{ id: tailId, denseDistance: null }, { id: firstDenseId, denseDistance: oracle[0]!.distance }],
+          });
+          expect(JSON.stringify(bResult)).not.toContain(tailText);
+          expect(bRerank).toHaveBeenCalledTimes(1);
+          expect(rerankRequest).toMatchObject({ candidateB: bQueryPermission.mock.calls[0]![1].candidateB });
+          await expect(capturedDb!.query('SELECT 1')).rejects.toMatchObject({ code: 'INVALID' });
+          for (const invalid of ['foreign', 'duplicate', 'attempt', 'leak', 'getter', 'iterator', 'unawaited'] as const) {
+            malformedSelection = invalid;
+            await expect(retrieveB()).rejects.toMatchObject({
+              code: ['leak', 'getter', 'iterator'].includes(invalid) ? 'FAILED' : 'INVALID',
+              message: invalid === 'unawaited' ? 'B_DATABASE_QUERY_NOT_AWAITED' : expect.not.stringContaining(tailText),
+            });
+          }
+          malformedSelection = undefined;
+          await expect(retrieveB({
+            ...candidateB, async select(_db, view) { return { attemptId: view.attemptId, ids: [tailId] }; },
+          })).rejects.toMatchObject({ code: 'INVALID', message: 'B_DATABASE_QUERY_NOT_EXECUTED' });
+          rerankPermissionMismatch = true;
+          await expect(retrieveB()).rejects.toMatchObject({ code: 'DENIED' });
+          rerankPermissionMismatch = false;
+          expect(bRerank).toHaveBeenCalledTimes(1);
+          const bAttemptsBeforeClock = queryTransport.mock.calls.length;
+          let bQueryProbe: typeof delayedProcessingClock;
+          readQueryWindow = async (tx, budgetMs) => {
+            const { probe, expiresAt } = await setDelayedWindow(tx, budgetMs, 2);
+            bQueryProbe = probe;
+            return expiresAt;
+          };
+          await expect(retrieveB()).rejects.toMatchObject({ code: 'DENIED', message: 'QUERY_PERMISSION_WINDOW_EXPIRED' });
+          expect(bQueryProbe?.verified).toBe(true);
+          expect(queryTransport).toHaveBeenCalledTimes(bAttemptsBeforeClock);
+          readQueryWindow = undefined;
+          const afterBCommit = {
+            commits: 0,
+            complete() { bindingConfig.dictionarySetting = 'changed-after-initial-commit'; },
+          };
+          afterOwnerDecision = afterBCommit;
+          try {
+            await expect(retrieveB()).rejects.toMatchObject({ code: 'STALE', message: 'B_LEXICAL_CONFIG_CHANGED' });
+            expect(afterBCommit.commits).toBe(2);
+            expect(queryTransport).toHaveBeenCalledTimes(bAttemptsBeforeClock);
+          } finally {
+            afterOwnerDecision = undefined;
+            bindingConfig.dictionarySetting = preparedDictionary;
+          }
+          duringQuery = () => { bindingConfig.dictionarySetting = 'changed-after-query'; };
+          await expect(retrieveB()).rejects.toMatchObject({ code: 'STALE' });
+          bindingConfig.dictionarySetting = preparedDictionary;
+          duringQuery = undefined;
+          expect(bRerank).toHaveBeenCalledTimes(1);
+          duringRerank = () => { bindingConfig.dictionarySetting = 'changed-after-rerank'; };
+          await expect(retrieveB()).rejects.toMatchObject({ code: 'STALE' });
+          bindingConfig.dictionarySetting = preparedDictionary;
+          duringRerank = undefined;
+          expect(bRerank).toHaveBeenCalledTimes(2);
+          overrideResults = [];
+          await expect(retrieveB()).rejects.toMatchObject({ code: 'INVALID' });
+          overrideResults = undefined;
+          expect(bRerank).toHaveBeenCalledTimes(3);
+          duringRerank = () => { bRerankPermissionRef = 'changed-synthetic-permission'; };
+          await expect(retrieveB()).rejects.toMatchObject({ code: 'STALE', message: 'RERANK_PROCESSING_PERMISSION_CHANGED' });
+          duringRerank = undefined;
+          expect(bRerank).toHaveBeenCalledTimes(4);
+          const setReceiptMarker = async (name: string) => {
+            await generationPool.query("SELECT set_config('application_name', $1, false)", [name]);
+          };
+          const beforeReceiptDrift = { ...bindingConfig };
+          duringQuery = () => setReceiptMarker(receiptDriftMarker);
+          try {
+            await expect(retrieveB()).rejects.toMatchObject({ code: 'STALE', message: 'B_LEXICAL_BINDING_CHANGED' });
+            expect(bindingConfig).toEqual(beforeReceiptDrift);
+            expect(bRerank).toHaveBeenCalledTimes(4);
+          } finally {
+            duringQuery = undefined;
+            await setReceiptMarker('');
+          }
+          duringRerank = () => setReceiptMarker(receiptDriftMarker);
+          try {
+            await expect(retrieveB()).rejects.toMatchObject({ code: 'STALE', message: 'B_LEXICAL_BINDING_CHANGED' });
+            expect(bindingConfig).toEqual(beforeReceiptDrift);
+            expect(bRerank).toHaveBeenCalledTimes(5);
+          } finally {
+            duringRerank = undefined;
+            await setReceiptMarker('');
+          }
+          vi.stubGlobal('fetch', rerankHttp);
+
           const excludedReviewer = await fixture.login('excluded-digest-reviewer');
           const { rows: [{ id: excludedAssignment }] } = await admin.query<{ id: string }>(
             `INSERT INTO staff_assignments
@@ -1104,6 +1436,28 @@ describe('Slice 24 current Case admission', () => {
           expect(afterRerank.versions).toEqual(after.versions);
           expect(afterRerank.validUntil).toEqual(after.validUntil);
           expect(afterRerank.authorityFingerprint).not.toBe(after.authorityFingerprint);
+
+          // This valid exclusion still bounds the empty decision's lifetime.
+          refs = [proofBackedExclusion.ref];
+          await admin.query(
+            "UPDATE staff_assignments SET valid_until=clock_timestamp()+interval '1250 milliseconds' WHERE id=$1",
+            [excludedAssignment],
+          );
+          const emptyExpiry = { commits: 0, complete: () => waitForStaffExpiry(excludedAssignment) };
+          afterOwnerDecision = emptyExpiry;
+          const emptyQueriesBefore = queryTransport.mock.calls.length;
+          const emptySelectionBefore = selectionCount;
+          const emptyReranksBefore = rerankHttp.mock.calls.length;
+          try {
+            await expect(retrieveCandidateBContext({ ...bScope, candidateB, dependencies: digestDeps }))
+              .rejects.toMatchObject({ code: 'STALE', message: 'B_EMPTY_ADMISSION_EXPIRED' });
+            expect(emptyExpiry.commits).toBe(2);
+            expect(queryTransport).toHaveBeenCalledTimes(emptyQueriesBefore);
+            expect(selectionCount).toBe(emptySelectionBefore);
+            expect(rerankHttp).toHaveBeenCalledTimes(emptyReranksBefore);
+          } finally {
+            afterOwnerDecision = undefined;
+          }
         } finally {
           vi.unstubAllGlobals();
           vi.unstubAllEnvs();
