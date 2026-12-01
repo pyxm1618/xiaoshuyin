@@ -19,3 +19,6 @@ All tasks are pending implementation. Execution proceeds in dependency order aft
 - [ ] T008 Wire production composition in app builder and audit against test fixtures and fake authority shortcuts. [REQ:D6-01,D6-05,D6-08] [VERIFY:production buildApp binds verified seams, zero imports from tests/fixtures, zero approved=true bypasses]
 - [ ] T009 Run targeted fail-closed security matrix and consumer regression suites. [REQ:D6-01,D6-02,D6-03,D6-04,D6-05,D6-06,D6-07,D6-08] [VERIFY:Safety C2, Staff C3, Slice 16, Slice 17, and Digital Use regression suites pass]
 - [ ] T010 Execute full verification suite and Spec Governance gate closeout documenting exact real-world authority status. [REQ:D6-01,D6-02,D6-03,D6-04,D6-05,D6-06,D6-07,D6-08] [VERIFY:Contract, Static Checks, DB Migration, Unit Tests, Integration Tests, Verify-All, and Spec Governance pass on candidate HEAD]
+
+
+T003–T008 use the pinned [real authority intake contract](contracts/real-authority-intake.md). Prepare only actual owner evidence, verify current external release/revocation boundary and keep missing authority unavailable. No task box changed; no approval by intake packet.
