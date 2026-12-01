@@ -1506,7 +1506,32 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     }
   }
 
-  async function prepareCatalogCase(label: string, caregiverMessage?: string, signInCode?: string, guardianEvidence: 'OBSERVATION' | 'RELAY' | 'CHILD_SELF_STATEMENT' | null = null, pinUnboundConsent = false) {
+  function answerParentAssessment(f: Fixture, answer: 'YES' | 'NO', caseVersion: number, nodeRevision: number) {
+    return app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${f.caseId}/scene/nodes/A3000/responses`,
+      headers: commandHeaders(f.manager.token, `goal-source-${answer}-${crypto.randomUUID()}`),
+      payload: {
+        targetPersonId: f.targetPersonId,
+        expectedCaseVersion: caseVersion,
+        expectedNodeRevision: nodeRevision,
+        expectedScenePackageVersion: 'v1',
+        response: {
+          kind: 'SELF_ASSESSMENT',
+          answers: {
+            emotionAttention: answer,
+            negotiatedAgreement: 'YES',
+            trustsAgreement: 'YES',
+            familyCoordination: 'YES',
+            parentEmotionFluctuation: 'YES',
+            keepsPromises: 'YES',
+          },
+        },
+      },
+    });
+  }
+
+  async function prepareCatalogCase(label: string, caregiverMessage?: string, signInCode?: string, guardianEvidence: 'OBSERVATION' | 'RELAY' | 'CHILD_SELF_STATEMENT' | null = null, pinUnboundConsent = false, useAssessmentBaseline = false) {
     const f = await fixture(label, signInCode);
     let caregiverMessageId: string | undefined;
     if (caregiverMessage !== undefined) {
@@ -1518,7 +1543,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       expect(message.statusCode, message.body).toBe(201);
       caregiverMessageId = message.json().id as string;
     }
-    const scene = await finishA2010ForGoal(f);
+    let scene = await finishA2010ForGoal(f);
     const formulation = await currentGoalFormulation(f);
     let guardianBaseline: { type: 'ASSERTION' | 'OBSERVATION'; id: string } | undefined;
     if (guardianEvidence === 'CHILD_SELF_STATEMENT') {
@@ -1556,7 +1581,21 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       });
       guardianBaseline = { type: guardianEvidence === 'OBSERVATION' ? 'OBSERVATION' : 'ASSERTION', id: evidence.id };
     }
-    const baseline = guardianBaseline ??
+    let assessmentRevision: number | undefined;
+    let assessmentBaseline: { type: 'ASSERTION'; id: string } | undefined;
+    if (useAssessmentBaseline) {
+      const node = scene.nodes.find((entry: { nodeCode: string }) => entry.nodeCode === 'A3000');
+      const result = await answerParentAssessment(f, 'YES', scene.caseVersion, node?.revision ?? 0);
+      expect(result.statusCode, result.body).toBe(200);
+      scene = result.json();
+      assessmentRevision = scene.nodes.find((entry: { nodeCode: string }) => entry.nodeCode === 'A3000').revision;
+      const { rows: [assertion] } = await admin.query<{ id: string }>(
+        "SELECT id FROM assertions WHERE case_id=$1 AND source_person_id=$2 AND content LIKE 'DUFA:v1:a3000.emotionAttention:%'",
+        [f.caseId, f.manager.personId],
+      );
+      assessmentBaseline = { type: 'ASSERTION', id: assertion!.id };
+    }
+    const baseline = assessmentBaseline ?? guardianBaseline ??
       (caregiverMessageId ? { type: 'DIALOGUE_MESSAGE', id: caregiverMessageId } : undefined);
     let consentId: string | undefined;
     if (pinUnboundConsent) {
@@ -1572,12 +1611,13 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     const saved = await saveGoalFor(f, scene.caseVersion, formulation, 'goal-catalog-save-' + crypto.randomUUID(), {
       ...(baseline ? { baselineRefs: [baseline] } : {}),
       ...(consentId ? { dependencyRefs: [...formulation.dependencyRefs, { type: 'CONSENT', id: consentId, version: 1 }] } : {}),
+      ...(assessmentBaseline ? { dependencyRefs: [...formulation.dependencyRefs, { type: 'EVIDENCE', evidence: assessmentBaseline }] } : {}),
     });
     expect(saved.statusCode, saved.body).toBe(201);
     const { caseVersion, goalId, goalVersion } = saved.json();
     const confirmed = await confirmGoalFor(f, caseVersion, goalId, goalVersion, 'goal-catalog-confirm-' + crypto.randomUUID());
     expect(confirmed.statusCode, confirmed.body).toBe(200);
-    return { ...f, caregiverMessageId, consentId };
+    return { ...f, caregiverMessageId, consentId, assessmentRevision };
   }
 
   async function bindUnder14ConsentForDraft(f: Fixture): Promise<string> {
@@ -1935,19 +1975,21 @@ describe('Slice 12 canonical no-model production orchestration', () => {
   });
 
   it.each([
-    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null },
-    { fixedReviewDay: true, guardianEvidence: 'OBSERVATION', safetyOrder: null, keyOrder: null, consentOrder: null },
-    { fixedReviewDay: true, guardianEvidence: 'RELAY', safetyOrder: null, keyOrder: null, consentOrder: null },
-    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: 'HOLD_FIRST', keyOrder: null, consentOrder: null },
-    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: 'DRAFT_FIRST', keyOrder: null, consentOrder: null },
-    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: 'RETIRE_FIRST', consentOrder: null },
-    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: 'DRAFT_FIRST', consentOrder: null },
-    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: 'REVOKE_FIRST' },
-    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: 'DRAFT_FIRST' },
-  ] as const)('selects and proposes a caregiver draft over HTTP ($guardianEvidence, fixed day=$fixedReviewDay, Safety=$safetyOrder, key=$keyOrder, Consent=$consentOrder)', async ({ fixedReviewDay, guardianEvidence, safetyOrder, keyOrder, consentOrder }) => {
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null },
+    { fixedReviewDay: true, guardianEvidence: 'OBSERVATION', safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null },
+    { fixedReviewDay: true, guardianEvidence: 'RELAY', safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null },
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: 'HOLD_FIRST', keyOrder: null, consentOrder: null, sourceOrder: null },
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: 'DRAFT_FIRST', keyOrder: null, consentOrder: null, sourceOrder: null },
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: 'RETIRE_FIRST', consentOrder: null, sourceOrder: null },
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: 'DRAFT_FIRST', consentOrder: null, sourceOrder: null },
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: 'REVOKE_FIRST', sourceOrder: null },
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: 'DRAFT_FIRST', sourceOrder: null },
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: 'CORRECT_FIRST' },
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: 'DRAFT_FIRST' },
+  ] as const)('selects and proposes a caregiver draft over HTTP ($guardianEvidence, fixed day=$fixedReviewDay, Safety=$safetyOrder, key=$keyOrder, Consent=$consentOrder, source=$sourceOrder)', async ({ fixedReviewDay, guardianEvidence, safetyOrder, keyOrder, consentOrder, sourceOrder }) => {
     const signInCode = `draft-command-${crypto.randomUUID()}`;
     const f = await prepareCatalogCase('caregiver-draft-command',
-      fixedReviewDay ? undefined : 'My child refused to sign. I am willing to change my own response.', signInCode, guardianEvidence, consentOrder !== null);
+      fixedReviewDay ? undefined : 'My child refused to sign. I am willing to change my own response.', signInCode, guardianEvidence, consentOrder !== null, sourceOrder !== null);
     const reviewer = await createCatalogReviewer();
     const { definition, exactDefinition } = await createCatalogDefinition(reviewer, fixedReviewDay);
     const owner = await vi.importActual<
@@ -2038,11 +2080,13 @@ describe('Slice 12 canonical no-model production orchestration', () => {
           `SELECT
              (SELECT count(*)::int FROM intervention_instances WHERE case_id=$1) AS selections,
              (SELECT count(*)::int FROM idempotency_keys WHERE actor_account_id=$2
-              AND command_type='CASE_SELECT_INTERVENTION' AND idempotency_key=$3) AS receipts`,
-          [f.caseId, f.manager.accountId, selectionHeaders['idempotency-key']],
+              AND command_type='CASE_SELECT_INTERVENTION' AND idempotency_key=$3) AS receipts,
+             (SELECT count(*)::int FROM business_audit_events WHERE family_id=$4
+              AND event_type='INTERVENTION_ELIGIBILITY_EVALUATED') AS eligibility_audits`,
+          [f.caseId, f.manager.accountId, selectionHeaders['idempotency-key'], f.familyId],
         );
         const committed = safetyOrder === 'DRAFT_FIRST' ? 1 : 0;
-        expect(effects).toEqual({ selections: committed, receipts: committed });
+        expect(effects).toEqual({ selections: committed, receipts: committed, eligibility_audits: committed });
         expect((await selectIntervention()).statusCode).toBe(409);
         return;
       }
@@ -2057,6 +2101,41 @@ describe('Slice 12 canonical no-model production orchestration', () => {
                  AND k.command_type IN ('CASE_SELECT_INTERVENTION', 'CASE_PROPOSE_PLAN') ORDER BY k.id) AS receipts`,
         [f.caseId, f.familyId, f.manager.accountId],
       )).rows[0];
+
+      if (sourceOrder !== null) {
+        catalogFixture.evaluateCommand = evaluateCommand;
+        const correct = () => answerParentAssessment(f, 'NO', caseVersion, f.assessmentRevision!);
+        const familyLock = (tx: pg.PoolClient) => tx.query(
+          'SELECT id FROM families WHERE id=$1 FOR UPDATE', [f.familyId],
+        );
+        const [corrected, selected] = sourceOrder === 'CORRECT_FIRST'
+          ? await runInObservedLockOrder(familyLock, correct, () => selectIntervention())
+          : await runInObservedLockOrder(familyLock, () => selectIntervention(), correct)
+              .then(([draft, correction]) => [correction, draft] as const);
+
+        expect(corrected.statusCode, corrected.body).toBe(200);
+        expect(selected.statusCode, selected.body).toBe(sourceOrder === 'CORRECT_FIRST' ? 409 : 201);
+        const { rows: [activeGoal] } = await admin.query(
+          'SELECT review_state, confirmation_state FROM goals WHERE case_id=$1 AND goal_id=$2 AND version=$3',
+          [f.caseId, goal.id, goal.version],
+        );
+        expect(activeGoal).toEqual({ review_state: 'NEEDS_REVIEW', confirmation_state: 'CONFIRMED' });
+        const effects = await readDraftEffects();
+        const committed = sourceOrder === 'DRAFT_FIRST' ? 1 : 0;
+        expect(effects.selections).toHaveLength(committed);
+        expect(effects.receipts).toHaveLength(committed);
+        expect(effects.audits.filter((event: { event_type: string }) =>
+          event.event_type === 'INTERVENTION_ELIGIBILITY_EVALUATED')).toHaveLength(committed);
+        const replay = await selectIntervention();
+        expect(replay.statusCode, replay.body).toBe(409);
+        selectionHeaders['idempotency-key'] = crypto.randomUUID();
+        selectionHeaders['if-match'] = `"case-v${corrected.json().caseVersion}"`;
+        const next = await selectIntervention();
+        expect(next.statusCode, next.body).toBe(409);
+        expect(next.json()).toMatchObject({ code: 'GOAL_NOT_CURRENT' });
+        expect(await readDraftEffects()).toEqual(effects);
+        return;
+      }
 
       if (consentOrder !== null) {
         catalogFixture.evaluateCommand = evaluateCommand;
@@ -2083,6 +2162,8 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         const committed = consentOrder === 'DRAFT_FIRST' ? 1 : 0;
         expect(effects.selections).toHaveLength(committed);
         expect(effects.receipts).toHaveLength(committed);
+        expect(effects.audits.filter((event: { event_type: string }) =>
+          event.event_type === 'INTERVENTION_ELIGIBILITY_EVALUATED')).toHaveLength(committed);
         const replay = await selectIntervention();
         expect(replay.statusCode, replay.body).toBe(409);
         expect(replay.json()).toMatchObject({ code: 'GOAL_NOT_CURRENT' });
@@ -3486,32 +3567,8 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     const f = await fixture('goal-source-correction');
     const prepared = await finishA2010ForGoal(f);
     const formulation = await currentGoalFormulation(f);
-    const assessment = (answer: 'YES' | 'NO', caseVersion: number, nodeRevision: number) =>
-      app.inject({
-        method: 'POST',
-        url: `/api/v1/cases/${f.caseId}/scene/nodes/A3000/responses`,
-        headers: commandHeaders(f.manager.token, `goal-source-${answer}-${crypto.randomUUID()}`),
-        payload: {
-          targetPersonId: f.targetPersonId,
-          expectedCaseVersion: caseVersion,
-          expectedNodeRevision: nodeRevision,
-          expectedScenePackageVersion: 'v1',
-          response: {
-            kind: 'SELF_ASSESSMENT',
-            answers: {
-              emotionAttention: answer,
-              negotiatedAgreement: 'YES',
-              trustsAgreement: 'YES',
-              familyCoordination: 'YES',
-              parentEmotionFluctuation: 'YES',
-              keepsPromises: 'YES',
-            },
-          },
-        },
-      });
-
     const availableNode = prepared.nodes.find((node: { nodeCode: string }) => node.nodeCode === 'A3000');
-    const originalResponse = await assessment('YES', prepared.caseVersion, availableNode?.revision ?? 0);
+    const originalResponse = await answerParentAssessment(f, 'YES', prepared.caseVersion, availableNode?.revision ?? 0);
     expect(originalResponse.statusCode, originalResponse.body).toBe(200);
     const originalScene = originalResponse.json();
     const originalNode = originalScene.nodes.find((node: { nodeCode: string }) => node.nodeCode === 'A3000');
@@ -3550,7 +3607,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       },
     });
 
-    const correction = await assessment('NO', confirmed.json().caseVersion, originalNode.revision);
+    const correction = await answerParentAssessment(f, 'NO', confirmed.json().caseVersion, originalNode.revision);
     expect(correction.statusCode, correction.body).toBe(200);
     const { rows: evidenceHistory } = await admin.query(
       `SELECT id, content, source_person_id, supersedes_id
