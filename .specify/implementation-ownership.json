@@ -392,7 +392,8 @@
           "phase5-c3-staff-assignment-control-plane",
           "012-digital-use-assessment-runtime",
           "fe002-upstream-integration-readiness",
-          "phase4-caregiver-action-plan"
+          "phase4-caregiver-action-plan",
+          "030-dialogue-run-ingress"
         ]
       }
     },
@@ -414,7 +415,8 @@
           "phase5-c3-staff-assignment-control-plane",
           "012-digital-use-assessment-runtime",
           "fe002-upstream-integration-readiness",
-          "phase4-caregiver-action-plan"
+          "phase4-caregiver-action-plan",
+          "030-dialogue-run-ingress"
         ]
       }
     },
@@ -436,7 +438,8 @@
           "phase5-c3-staff-assignment-control-plane",
           "012-digital-use-assessment-runtime",
           "fe002-upstream-integration-readiness",
-          "phase4-caregiver-action-plan"
+          "phase4-caregiver-action-plan",
+          "030-dialogue-run-ingress"
         ]
       }
     },
@@ -1256,7 +1259,8 @@
           "004-case-participant-core",
           "008-problem-formulation-core",
           "009-safety-hold-control-foundation",
-          "fe002-upstream-integration-readiness"
+          "fe002-upstream-integration-readiness",
+          "030-dialogue-run-ingress"
         ]
       }
     },
@@ -1422,7 +1426,8 @@
           "010-compliance-feature-policy-foundation",
           "012-digital-use-assessment-runtime",
           "016-psychological-behavioral-intervention-contract-authority-reconciliation",
-          "024-dense-only-retrieval-foundation"
+          "024-dense-only-retrieval-foundation",
+          "030-dialogue-run-ingress"
         ]
       }
     },
@@ -1687,9 +1692,10 @@
         "path": "apps/server/api/src/routes/messages.ts"
       },
       "ownership": {
-        "kind": "FEATURE",
+        "kind": "SHARED",
         "features": [
-          "003-evidence-core"
+          "003-evidence-core",
+          "030-dialogue-run-ingress"
         ]
       }
     },
@@ -2069,6 +2075,32 @@
         "kind": "FEATURE",
         "features": [
           "028-task-model-registry-foundation"
+        ]
+      }
+    },
+    {
+      "id": "dialogue-run-ingress-service",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/services/dialogue-run-ingress.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "030-dialogue-run-ingress"
+        ]
+      }
+    },
+    {
+      "id": "dialogue-run-ingress-migration-070",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/070_dialogue_run_ingress.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "030-dialogue-run-ingress"
         ]
       }
     }
