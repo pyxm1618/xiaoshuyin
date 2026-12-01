@@ -1055,7 +1055,7 @@ No Docs, frozen Slice 1–11 spec, or historical migration is modified to make t
 
 ### FR-023 — Backend-owned node content and mandatory target delivery
 
-The node read delivers `content` for the requested node and `targetCatalog` for A3002, both derived from registered Scene Package sources with version and provenance. Content that does not exist in the frozen product Authority fails closed with an exact `missing` list instead of being reconstructed. The Case-specific mandatory target judgment is computed only by the backend; the frontend renders it and never re-derives or invents it.
+The node read delivers `content` for the requested node and `targetCatalog` for A3002, both derived from registered Scene Package sources with version and provenance. Content that does not exist in the frozen product Authority fails closed with an exact `missing` list instead of being reconstructed. The reached A4001 read also presents the frozen preparation section and alerts the parent to the upcoming five-question test, then projects the ordered question IDs and statements from the versioned Phone Contract quiz with its two Boolean choices (V1 product §E). Correct answers and explanations stay in the existing scoring path; the existing attempt artifact carries feedback. The Case-specific mandatory target judgment is computed only by the backend; the frontend renders it and never re-derives or invents it.
 
 ---
 
