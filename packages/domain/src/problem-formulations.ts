@@ -728,6 +728,17 @@ export async function validateFormulationContent(
     throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID', 'Digital Use working explanation is incomplete');
   }
 
+  if (content.primaryProblem.evidenceRefs.length === 0) {
+    throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID', 'primaryProblem.evidenceRefs is empty');
+  }
+  const unsupportedFactorIndex = content.keyFactors.findIndex((factor) => factor.evidenceRefs.length === 0);
+  if (unsupportedFactorIndex !== -1) {
+    throw pfError(
+      'PROBLEM_FORMULATION_EVIDENCE_INVALID',
+      `keyFactors[${unsupportedFactorIndex}].evidenceRefs is empty`
+    );
+  }
+
   const topLevelKeys = new Set(content.evidenceRefs.map(canonicalEvidenceKey));
   const nestedRefs: EvidenceRef[] = [
     ...content.primaryProblem.evidenceRefs,
