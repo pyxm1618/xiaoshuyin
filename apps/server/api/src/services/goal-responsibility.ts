@@ -5,11 +5,13 @@ import {
   GoalResponsibilityParticipationRequest,
   type GoalResponsibilityParticipationRequestType,
 } from '@xiaoshuyin/contracts';
-import { getComplianceProfileForUpdate } from '@xiaoshuyin/compliance';
+import { getComplianceProfileForUpdate, getConsentRecordForGate } from '@xiaoshuyin/compliance';
 import {
   assertCaseGuards,
+  canonicalDependencies,
   getAccountById,
   getParticipationById,
+  getScenePackageBinding,
   hashPayload,
   isParticipationProcessingAllowed,
   isProblemFormulationAuthoritativeExecutionBasis,
@@ -18,7 +20,9 @@ import {
   lockCurrentProblemFormulation,
   lockParticipationById,
   ProblemFormulationError,
+  revalidateStoredEvidenceDependencies,
   type CaseRow,
+  type DependencyRef,
 } from '@xiaoshuyin/domain';
 import { hasAuthenticatedSessionAuthority } from '../auth/account-authority.js';
 import { verifyToken } from '../auth/session-token.js';
@@ -120,13 +124,46 @@ async function lockConfirmationBasis(
     throw commandError('CASE_PHASE_CONFLICT', 'Goal responsibility basis changed');
   }
   return {
-    basisGoalRowId: goal.id,
-    basisGoalId: goal.goal_id,
-    basisGoalVersion: goal.version,
-    currentFormulationId: goal.problem_formulation_id,
-    currentFormulationVersion: goal.problem_formulation_version,
-    canonicalAction: command.responsibility,
+    dependencies: canonicalDependencies([...formulation.dependency_refs, ...goal.dependency_refs]),
+    proof: {
+      basisGoalRowId: goal.id,
+      basisGoalId: goal.goal_id,
+      basisGoalVersion: goal.version,
+      currentFormulationId: goal.problem_formulation_id,
+      currentFormulationVersion: goal.problem_formulation_version,
+      canonicalAction: command.responsibility,
+    },
   };
+}
+
+async function requireCurrentBasisDependencies(
+  tx: pg.PoolClient,
+  caseId: string,
+  dependencies: readonly DependencyRef[]
+): Promise<void> {
+  const stale = () => commandError('CASE_PHASE_CONFLICT', 'Goal responsibility basis changed');
+  try {
+    // Recheck the already-bound refs in the scoped transaction. This delivers
+    // no Formulation, evidence content, or participant CASE_READ.
+    await revalidateStoredEvidenceDependencies(tx, caseId, dependencies);
+  } catch (error) {
+    if (error instanceof ProblemFormulationError &&
+        error.code === 'PROBLEM_FORMULATION_DEPENDENCY_INVALID') throw stale();
+    throw error;
+  }
+  for (const dependency of dependencies) {
+    if (dependency.type === 'CONSENT') {
+      const consent = await getConsentRecordForGate(tx, dependency.id);
+      if (consent?.decision !== 'GRANTED' || !consent.is_chain_head ||
+          (dependency.version !== undefined && Number(consent.version) !== dependency.version)) {
+        throw stale();
+      }
+    } else if (dependency.type === 'PACKAGE' &&
+        (dependency.key !== 'DIGITAL_USE' ||
+          await getScenePackageBinding(tx, caseId) !== dependency.version)) {
+      throw stale();
+    }
+  }
 }
 
 export async function executeGoalResponsibilityCommand(
@@ -179,7 +216,7 @@ export async function executeGoalResponsibilityCommand(
 
     const caseRow = await lockCaseForProblemFormulation(tx, visible.case_id);
     if (!caseRow || caseRow.family_id !== visible.family_id) throw commandError('PARTICIPATION_NOT_FOUND');
-    const basis = confirming ? await lockConfirmationBasis(tx, caseRow, command) : {};
+    const confirmationBasis = confirming ? await lockConfirmationBasis(tx, caseRow, command) : null;
 
     const participation = await lockParticipationById(tx, participationId);
     if (!participation || participation.person_id !== actor.personId ||
@@ -202,6 +239,9 @@ export async function executeGoalResponsibilityCommand(
           !await isParticipationProcessingAllowed(tx, actor.personId)) {
         throw commandError('FORBIDDEN', 'Participation processing disallowed');
       }
+    }
+    if (confirmationBasis) {
+      await requireCurrentBasisDependencies(tx, caseRow.id, confirmationBasis.dependencies);
     }
 
     const { rows: [clock] } = await tx.query<{ transaction_id: string; current_time: Date }>(
@@ -229,7 +269,7 @@ export async function executeGoalResponsibilityCommand(
         transactionId: clock.transaction_id,
         issuedAt: clock.current_time.toISOString(),
         expiresAt: new Date(Math.min(clock.current_time.getTime() + 30_000, session.exp * 1000)).toISOString(),
-        ...basis,
+        ...confirmationBasis?.proof,
       });
       const { keyId, mac } = signCommitment(payload);
       const { rows } = await tx.query<CommitmentResult>(
