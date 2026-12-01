@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 2,
+  "changeId": "024-same-round-hybrid-interface",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "024-dense-only-retrieval-foundation",
+      "specPath": "specs/024-dense-only-retrieval-foundation",
+      "implementationPaths": [
+        "apps/server/api/src/ai/dense-retrieval/index.ts"
+      ]
+    }
+  ]
+}

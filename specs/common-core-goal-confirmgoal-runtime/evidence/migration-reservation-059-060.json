@@ -1,0 +1,3668 @@
+{
+  "schemaVersion": 1,
+  "scope": "bounded 059/060 outstanding migration reservation inventory, not repository-wide audit",
+  "baseMain": "8f65ac7bc2b05d90bc6682af7353fae70d3cba95",
+  "inspectedPlanningHead": "6c4d828bbaf6c0b8532ea131af10dcc291815767",
+  "refCount": 339,
+  "dispositionCounts": {
+    "ancestor": 183,
+    "exactClosedPr": 90,
+    "remaining": 66
+  },
+  "method": [
+    "List all branch pages (initial 338 refs); list all commits reachable from pinned Main through page 23 (2296 commits, page 24 empty); classify exact ancestor tips.",
+    "Classify exact tip of closed PR only when no open PR on that exact head. These are historical closed candidates, not current reservations. If reopened or ref moves, recheck before implementation.",
+    "Compare every remaining head to Main, record migration paths and registry changes; read distinct changed registry files; inspect added planning lines referencing 059–069 in spec deltas; read whole files where compare omitted patches.",
+    "Re-read all ref pages and Main; two changed/new refs, one at Main and one S24 head changed; inspect the actual new S24 compare (42 only). No deleted refs. Results are bound to this snapshot, not a claim that future branches cannot reserve.",
+    "No full content audit of ancestor or exact closed PR branches. No proof of local-only reservations or unpushed work."
+  ],
+  "mainMigrationCount": 57,
+  "mainRegistryMax": 58,
+  "mainRegistryBlob": "41a15a223db5c92bd39b63be0110fa49d83a087c",
+  "refs": [
+    {
+      "name": "admission/024-dense-only-retrieval-foundation",
+      "head": "3a1e3e2d9cdfa889ca28ee257b94aa2b30b7fdda",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 170,
+      "mergedAt": "2026-11-28T08:37:30Z"
+    },
+    {
+      "name": "admit/020-embedding-provider-adapter-foundation",
+      "head": "8a0a16bad93bb0862999dae650d2c022d7d7e8a7",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "admit/020-r5-text-index-authority",
+      "head": "170af98ebdf1c0b33c5690102e21311c04c925c3",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "admit/021-sparsevec-readiness-spike",
+      "head": "b5c8f1c1577dd7d7227a517e2fdba68aa8235080",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "admit/023-reranker-provider-adapter-foundation",
+      "head": "3366d33beac6f41be517a993ee113cc393c34726",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 150,
+      "mergedAt": "2026-11-26T09:12:36Z"
+    },
+    {
+      "name": "chore/common-core-goal-authority-topology",
+      "head": "913da506468ad34cb98c2bd5a2e2f39f34db68ba",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "chore/common-core-goal-confirmgoal-authority-topology",
+      "head": "52c5f52d9bbcaa75df30dc4747775216ac3f7a85",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 73,
+      "mergedAt": null
+    },
+    {
+      "name": "chore/common-core-goal-confirmgoal-runtime-prerequisite",
+      "head": "c90b7c7b1c7e2a4ce5c99e00397191760c0877a2",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "chore/common-core-goal-confirmgoal-runtime-topology-prerequisite",
+      "head": "1112c7520bdf585c9845176643af97968260b133",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 72,
+      "mergedAt": null
+    },
+    {
+      "name": "chore/common-core-goal-idempotency-ownership",
+      "head": "94af1be2b4efdeefdf75f3dea2302e96606e3c3c",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "chore/d3-integrated-triage-topology-unlock",
+      "head": "3e83fc2b428280ecb58fd97836831c590ea40997",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 69,
+      "mergedAt": "2026-11-18T11:34:48Z"
+    },
+    {
+      "name": "chore/fe002-readiness-plan",
+      "head": "c34a88b252d8153fa97d0c282fbc1f984bfc1790",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "chore/fe002-upstream-closeout",
+      "head": "aa400261c53576e30d2dc26bb3f48c29292a7ac9",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "chore/fe-001-transport-authority-topology",
+      "head": "b40dd9e7162cd22aac907c1df0c513bf7388e1c6",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 155,
+      "mergedAt": null
+    },
+    {
+      "name": "chore/final-bounded-remediation-ownership",
+      "head": "b716b8101a5d71b5d75df31fbe86ebe2d6c780b1",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 140,
+      "mergedAt": "2026-11-24T09:19:22Z"
+    },
+    {
+      "name": "chore/final-remediation-governance-topology",
+      "head": "bddf78197810189be6f2369a968f6dd8fb46b987",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "chore/fix-completed-task-governance",
+      "head": "376030e26fd9a0a6b3f1afb135f41d664d895780",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "chore/goal-authority-required-artifact-topology",
+      "head": "d9ada729ae157716a96a996546a758898284be65",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "chore/goal-confirmation-049-ownership",
+      "head": "211e40f52bfba6414e78d264c161d7ed04a8d62d",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "chore/goal-responsibility-migration-ownership",
+      "head": "251ae42212f6bd984947336c15bbc83c8ad02468",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "chore/phase2-authority-contract-slot",
+      "head": "6568d2db04b91289c26b1468c99494f4f0799c70",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "chore/phase2-authority-registry-topology",
+      "head": "9bda0c6b7865138c51a5486a2c6dfdd825948a86",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "chore/phase2-authority-topology",
+      "head": "d7911bbf577f16b4942437226048edec10a2b63c",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 67,
+      "mergedAt": null
+    },
+    {
+      "name": "chore/phase5-c2-safety-api-ownership",
+      "head": "54af016348f5609b7bd311e673a655bd5c8ae6d8",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 88,
+      "mergedAt": null
+    },
+    {
+      "name": "chore/phase5-c3-governance",
+      "head": "dc34eab3c6885b5b444b8641bf1e51a4247e1249",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "chore/phase5-c3-shared-idempotency",
+      "head": "f4d3cce20932e594af4857d41566b678ba065f1d",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "chore/phase5-c3-staff-composition-ownership",
+      "head": "79ef172a9b7d28d80ea80e20323ee3ba53a74819",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "chore/phase5-d6-governance",
+      "head": "b8d1e23fe4d945f983f140e241d0ebbccf6eca6e",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "chore/phase5-production-readiness-e-governance",
+      "head": "b39b88b4d7994e263b1a1a5c1975a0fa73d8a1b6",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "chore/phase5-r3-family-alliance-ownership",
+      "head": "fa45ab6d99504782a5ee6334f7d8fe0f8b5a3bc6",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "chore/phase5-r3-implementation-ownership",
+      "head": "2051b2f697edc3dd70d56002fd7315e2115aa063",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "chore/post-merge-closeout-provenance",
+      "head": "89d2388cba3044e9ded4664c0aa7b94d4b4e2bb7",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 145,
+      "mergedAt": "2026-11-26T02:32:57Z"
+    },
+    {
+      "name": "chore/r1-r2-implementation-ownership",
+      "head": "a348da32abf5b3427e1dab943150f07a0b023f8b",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "chore/remed-v2-b-lifecycle-authority-ownership",
+      "head": "cf0ba38eb135772243c3eb4745a35cce9840b9c6",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "chore/remed-v2-b-migration-031-ownership",
+      "head": "2ba1f6f55b399fd7858462f9e7c77490e8661e8e",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 128,
+      "mergedAt": "2026-11-23T08:29:42Z"
+    },
+    {
+      "name": "chore/remed-v2-c-contract-roleplay-review-ownership",
+      "head": "e29dfc68f329302110237e1b458838b65cc765d9",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 120,
+      "mergedAt": "2026-11-23T09:26:15Z"
+    },
+    {
+      "name": "chore/remed-v2-f-implementation-ownership",
+      "head": "dd15f1c163bd633fb1326c036eac1d38caf0526b",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 129,
+      "mergedAt": "2026-11-23T09:07:25Z"
+    },
+    {
+      "name": "chore/remed-v2-security-schema-ownership",
+      "head": "630807dbb5a499de0ed54ee03f43e1b5b1483487",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "chore/s17-admit-migration-043-ownership",
+      "head": "fb208662c0ae5ebfdd49e6333a22497bbee01c61",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 174,
+      "mergedAt": "2026-11-29T03:48:00Z"
+    },
+    {
+      "name": "chore/slice17-professional-knowledge-ownership-governance",
+      "head": "47edd3482d46eb0c33e1a3fe78b992e2e7afac71",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "chore/spec-kit-governance-bootstrap",
+      "head": "7c712149dff970cc66d680a9b141253fa85cbd47",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "chore/unimplemented-technical-authority-revisions",
+      "head": "b222077f0374498164fe478733bc54ae858b39a4",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 157,
+      "mergedAt": "2026-11-27T01:10:22Z"
+    },
+    {
+      "name": "chore/workline-c-postmerge-migration-035-ownership",
+      "head": "1c28cde185f44d76512bc870a2f6cad3c2cc5dd3",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 133,
+      "mergedAt": "2026-11-24T01:46:25Z"
+    },
+    {
+      "name": "chore/017-authorize-authority-boundary-migration",
+      "head": "6711f2f64030bd093e8a3485c78afa8e27cd2a2c",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 83,
+      "mergedAt": null
+    },
+    {
+      "name": "chore/017-authorize-authority-boundary-migration-v2",
+      "head": "5cd3c028c00ad29598d1d701bde89547a568fa57",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "chore/019-pgvector-readiness-governance-prerequisite",
+      "head": "3ffe4b4d2b8957a19fd60e12023463e336a20796",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "chore/020-post-merge-closeout",
+      "head": "7de4ee5a345cd1c4c9c4ec812673a419995f7f6e",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 147,
+      "mergedAt": "2026-11-26T03:26:23Z"
+    },
+    {
+      "name": "codex/a4003-server-usage-accounting",
+      "head": "1f221e719e5589917447d91a9d2c42e785cdf0fc",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "codex/a4003-usage-reminder-admission",
+      "head": "12b404cf483885f755e8d6c9be1402fffd7c20ca",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "codex/a4003-usage-storage",
+      "head": "1eaa7c2dad9e61dd255ca358ad24127a7548fafb",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "codex/a4003-usage-storage-ownership",
+      "head": "5898f152c30a4cfc91b45d15a44776a97dc32abe",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "codex/fe003-upstream-ownership",
+      "head": "82927bf95c566b5b618a5f15ce821287a64fa53f",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "codex/fe003-w1-closeout",
+      "head": "9b03f2e3220713bbe1aac1b2d517a0f9c883412b",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "codex/fe003-w1-primary-start",
+      "head": "13fc50a0e520eaf70f78379b166a0ad24c6723db",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "codex/fe003-w2-closeout",
+      "head": "1dc87ed65bffc80d9849630c13c42a72a344e4f6",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "codex/fe003-w2-initial-statement",
+      "head": "7643d8015745de7eed3081dced4ec45b577067a6",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "codex/fe003-w2-ownership",
+      "head": "5d102f893ed2e1d4421d29df72b90a31cf13b766",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "codex/fix-caregiver-catalog-empty-array",
+      "head": "f9338ad4c5f4abfa3d1f25e65f6ba4f824d9b8fd",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "codex/participation-contract-after-privacy-1129",
+      "head": "0ca17ce48e7095fe2dc1dd4f4e62aeefdee1ac7c",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 197,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/participation-r01-consumer-contract",
+      "head": "30f0ac1890db6e3868a6f65c2807dd73d9401790",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 259,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-052-054-governance-admission",
+      "head": "b1ccf488857d46d831e9912be1b55cdfb5b394d3",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "codex/phase4-boundary-admission-main",
+      "head": "18ab8b784f5ac303f26acc5bb3af49fb082937c8",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "codex/phase4-boundary-composition",
+      "head": "07f9a11ce1f0f2cdfa7cf85962a8e5e8819a647f",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "codex/phase4-boundary-migration-admission",
+      "head": "942c766b67e33f9db516583a53c79feddbacfe6d",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 244,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-bounded-boundary-plan-correction",
+      "head": "34c4f13bd5019c4f4f9fc95d20400c20eb560d87",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 241,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-caregiver-045-static-scope",
+      "head": "9801c2b46e38fc45c1fbb7f5e9b225919779ac49",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 205,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-caregiver-action-plan-entry",
+      "head": "87ab93cc29171de9f4dfab2654dfc2f7a06a88d7",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 193,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-caregiver-action-plan-spec",
+      "head": "7f5789fbd8e415bf982a343f1be5c9a54b32096b",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 196,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-caregiver-catalog-batch-freshness",
+      "head": "93525a17409b946874950c0d4435150bcb10a91a",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 207,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-caregiver-draft-persistence",
+      "head": "87afa6edaa38a5ab1cd3184fdebe7e93a865cf2b",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 206,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-caregiver-execution-contract",
+      "head": "90c1b45d2b677ac012f6283c9cf347db042e4efa",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 198,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-caregiver-plan-domain",
+      "head": "285823b24ffd880dc36d510e46b3294ff04a3630",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 203,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-caregiver-plan-path-ownership",
+      "head": "38b1c4c5355dd716d83aa6beb1987e01d44075a7",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 199,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-draft-readback",
+      "head": "cf40121a633479dacece37d50b7087568d01db96",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 214,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-model-isolation",
+      "head": "3072f85af4bfdb2c726ad67e31dc17fec3571d57",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "codex/phase4-options-path-ownership",
+      "head": "e1d049ca8d1b5c958d98c8dffba5f02c1d0e5309",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 195,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-queue-052-main",
+      "head": "095c71acedcffb967d140843f7da3c55ae0b1d01",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "codex/phase4-queue-admission-takeover",
+      "head": "938c9cf712262141deba001eb43a4721860e75c9",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "codex/phase4-queue-runtime-pin",
+      "head": "cf8f660dbf4da1fe2a6140f3130f25eb5a908870",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "codex/phase4-read-options-goal",
+      "head": "24dbd643f917c1af52228d281dd2357c17f69369",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "codex/phase4-review-rationale-history",
+      "head": "1d63eba5745abe362bd0313de53cbbbaf8bbba00",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 209,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-t004-t005-boundary",
+      "head": "97c4782ece588b987bbbc62163166824b37d56ee",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "codex/phase4-t005-caregiver-command-auth",
+      "head": "46297d7bc17e75c7a5292b8e77c44ddb51fa4571",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 215,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-t005-draft-basis-fence",
+      "head": "b0e83de563f1f0bb79a8e9972d9cf93927cd157f",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 218,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-t005-draft-command-schemas",
+      "head": "9291e4359df4b41fbc490d7884d0ce110b20f526",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 220,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-t005-draft-contract",
+      "head": "d81868ebb4cb112a078d2644643cc577876ab8ad",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 210,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-t005-draft-gateway",
+      "head": "5a337e70d7bc54f464f13995f8aced87a5b7caa9",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 223,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-t005-exact-draft-read",
+      "head": "415371bc9249b53b8e78a672e548982c32aeca7e",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 212,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-t005-http-draft-commands",
+      "head": "00bddb3daa8a8f6fb9cec4de7dcbde5c6afdb410",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 224,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-t005-http-prerequisites",
+      "head": "83626e939cb7b79ca14c1338f83d4739df339c3d",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "codex/phase4-t005-server-age-fact",
+      "head": "630f3b10ca708ee96b2c13a736810d2f53a0d615",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 217,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-t005-server-age-ownership",
+      "head": "5b6e0d64eb1c019c4173e8e858bbc5db63e4ba43",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 216,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-t005-verified-write-ownership",
+      "head": "9b9a67599239b20953ee8e07753b5f66e4698b4f",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 222,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-t005-writer-path-ownership",
+      "head": "901a3e388a8502749773530eed49d2573c6f2a7a",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 211,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-t006-caregiver-queue-producer",
+      "head": "445b1193e844e4f8e2251dc6056c1d704135123d",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 235,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-t006-confirmation-authority",
+      "head": "feb2ee59b1fb9a3f42751151387c78e46f50eb40",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 229,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-t006-execution-path-ownership",
+      "head": "530530a5c4ec2dae92c563abfb4001ba9e0b93c7",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 230,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-t006-execution-static-scope",
+      "head": "1446918d2d66f45921f45be63f5a40290b7d7497",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 231,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-t006-execution-storage",
+      "head": "0c8ba45412222f6b31ca7c93f29cf68530a301ce",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 234,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-t006-queue-migration-ownership",
+      "head": "573a0f8ada679c357808c402fd5287f21b8d8cd1",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 233,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-t007-checkin-ownership",
+      "head": "0918b9b977fe65c391edf31576fd8f0e9dc827f0",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 237,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-t007-checkin-static-scope",
+      "head": "b8bcd86f4deeafb777baa9229ec96e3a7f666667",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 238,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/phase4-t007-checkin-storage",
+      "head": "fb3f7d650723f66974b7c37cbd25ab1055d16ef0",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "codex/phase4-uuid-idempotency",
+      "head": "31d63628099e9a95bc38600201c6bd4d3f38c8de",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 228,
+      "mergedAt": null
+    },
+    {
+      "name": "codex/r05-er1-legacy-resume",
+      "head": "afc1ac874a036e140ead9d9bd3dbd27f2c5152a2",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "codex/s17-audit-integrity",
+      "head": "dfbe9cfba79ca5b19b15ba0fea80ec0c46ec9811",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "codex/s17-audit-ownership",
+      "head": "45f344e95066804fe18c9cfb8fd6bce8d36728fe",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "codex/s17-consumption-authority-admission",
+      "head": "077f81e7c483cbdaae4ba3f6ad9ff03c0183c809",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "codex/s17-consumption-authority-implementation",
+      "head": "98479326363651406bcab650abb5b9ba74d16e01",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "codex/s17-d1-ownership",
+      "head": "c2647ee38b4dfa651c10b20a4266f4b84543e9d5",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "codex/s17-final-audit-combination",
+      "head": "551d5f0a5a50588c669872bad5a0800f745b5dbd",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "codex/s17-final-two-finding-combination",
+      "head": "2c60d28a6f23499ad4391cc588377247dd5b3bb3",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "codex/s17-final-two-finding-combination-4af9199",
+      "head": "e4bc446daa470d9d215f888b9b78d31b1aad8a0b",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "codex/s17-trusted-professional-commit",
+      "head": "8a228bbc219c06d1833a82a3616a0c2e6d6de9e1",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "codex/s24-legacy-db-expectation-plan",
+      "head": "d0fa8bf9318317a722954d516b5cd7cc65915148",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "codex/s26-independent-mechanisms",
+      "head": "bc12cf0274e6e836706f3f0916667a0c2caedb87",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "codex/sc14-postgresql-clock-regression",
+      "head": "259fa0e445e0864e40fa80088f188e429831dddf",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "codex/024-dense-only-retrieval",
+      "head": "38ed55da4681336868d6c35b81c00971282c719d",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "codex/025-lexical-hybrid-implementation",
+      "head": "6679383e7360cf5aa30f862d70c5509c6713bc40",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "codex/025-mechanics-ownership",
+      "head": "0c229cd147307272bcbdfaac0886fd5f907fae52",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "codex/026-dense-sparse-hybrid-spec",
+      "head": "d9239c55786c3bc4201269fc64886798aba87936",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "coord/consent-case-scope-and-serialization-plan",
+      "head": "33f1ee3a4299b0125c7a86b0b328ccd96f5fa276",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 269,
+      "mergedAt": null
+    },
+    {
+      "name": "coord/01-03-consent-authority-candidate",
+      "head": "88ca1f603d874504d41bf53105315173f844b91d",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "coord/08-self-goal-responsibility-admission",
+      "head": "6c4d828bbaf6c0b8532ea131af10dcc291815767",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "coord/13-d42-o3-real-authority-intake",
+      "head": "4fe40870d4e05e4e9c093224c7a1ee9e33e406fb",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "coord/14-a4003-observer-delivery-plan",
+      "head": "9b8c983576b902b21671865f68e01607b25050df",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "docs/align-v1-tech-to-04",
+      "head": "f82274fd14894b1e73f93b672d84fe71f5d4e07e",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 3,
+      "mergedAt": "2026-10-27T03:39:14Z"
+    },
+    {
+      "name": "docs/authority/fe-001-wechat-thin-typed-transport",
+      "head": "ef477bbb8be846276e544e154a597466f5c68d70",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 156,
+      "mergedAt": null
+    },
+    {
+      "name": "docs/clarify-under14-consent-onboarding",
+      "head": "396d04418e9edf62bc2ef69bf7e23061b5f742fd",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "docs/consulting-ai-landscape-summary-20261115",
+      "head": "71bd78023809540a5d4965b74beea7dfe55025a7",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "docs/digital-use-authority-remediation",
+      "head": "ec96b737b197e97f66339b661791b9afd1d44f28",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "docs/fix-contract-template-binary",
+      "head": "7f780a93ceb9e23aec908293db8167d0a7efbd45",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "docs/foundation-authority-reconciliation",
+      "head": "1458fc7a2e3fccfbd7b6c4218dfb1861f4cf9c50",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "docs/freeze-step1-experience-principles",
+      "head": "59e8f69693b10106729027903a0f0bc491f94b77",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "docs/frontend-design-authority-index",
+      "head": "901688e3ebd19363dadaa15306f3f070d226c117",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "docs/frontend-step1-quality-floor-reconciliation-20261121",
+      "head": "b71ceffda4ddfe798045d89af4917cf507dd758f",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "docs/frontend-step1-step3-final-governance-closeout",
+      "head": "f5bd68aaf8ef83f9619775bad630a65803f73e74",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 101,
+      "mergedAt": null
+    },
+    {
+      "name": "docs/frontend-step1-step3-final-governance-closeout-v2",
+      "head": "61b93bfbe4e301c4aa81b1738db8aa66c437e8d8",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "docs/frontend-step2-authority-reconciliation",
+      "head": "e40cf6514fe51e566663b4002d7b4d78898adc73",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 63,
+      "mergedAt": null
+    },
+    {
+      "name": "docs/frontend-step2-entry-baseline",
+      "head": "a8755df538d6669c1ea8c8f5775edee9a9f9e014",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 64,
+      "mergedAt": null
+    },
+    {
+      "name": "docs/frontend-step2-experience-quality-reconciliation-20261121-1029",
+      "head": "84fa88073bbbbdedbc5ade9c9e11b56c948efb90",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 96,
+      "mergedAt": null
+    },
+    {
+      "name": "docs/frontend-step2-experience-quality-reconciliation-20261121",
+      "head": "edcbc3dcae2dc0375ddce72e76aa0d29f92c350d",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "docs/frontend-step2-final-information-architecture",
+      "head": "03fd44ae5982ce28e41b73ef1e0af62d5e8e7cb3",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "docs/frontend-step2-freeze-closeout",
+      "head": "91ae39ca17bacd5fafb4f83ad0fdf6b33686d916",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "docs/frontend-step3-experience-quality-reconciliation",
+      "head": "5146a3eab554046135d285a587cc190335882a24",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "docs/frontend-step3-final-targeted-hardening",
+      "head": "f7399dd04a69487d0eaf39718b8eb8a5a46df3a6",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "docs/frontend-step3-freeze-closeout",
+      "head": "8c5fc2c5c606d21d2830b688926fa1e00f0d45cf",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "docs/frontend-step3-screen-state-experience",
+      "head": "bec325c8978a4873f0db0f7f9a49ec9940315da4",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "docs/goal-save-confirm-transport-authority",
+      "head": "a2ee735f08d119b862bea0c62ac5bd5c8666b335",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "docs/invited-person-identity-binding-contract",
+      "head": "4ef44d0837e35f972984108f66f7ba1dd45ddba8",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "docs/phase2-authority-semantic-convergence",
+      "head": "9a7f0be839b88023225d611968ce4e4c947e603b",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "docs/rebuild-v1-product-requirements",
+      "head": "07e38a5477c616e7d745a0f46bcc942464ad6aa2",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "docs/remove-case-level-pause-resume",
+      "head": "97f16dc4b43d3c67715bca47fcc8f20ba1815e36",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "docs/resolve-family-identity-decisions",
+      "head": "861579927cdcfb74bf4e7365606720f21a84a490",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "docs/s12-integrated-triage-authority-remediation",
+      "head": "d0542de1af707124f93f2e9416ac96350c8a6d49",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "docs/shared-client-authority-boundary",
+      "head": "4217699a8911defc03754fc195c70b2bb4159588",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 158,
+      "mergedAt": "2026-11-27T01:25:06Z"
+    },
+    {
+      "name": "docs/v1-authority-convergence-20261116",
+      "head": "fbdedd9cc9207cf473b21ec5672f9b28283a9f71",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "docs/v1-psych-intervention-node-manifest",
+      "head": "badb88afccca54592f60da5ba383ba60014fa937",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/common-core-goal-confirmgoal-runtime",
+      "head": "9871821709ca05f0c196ab8dd8c623ebb5c047b8",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/compat-child-response-20261129",
+      "head": "b18afd40729b2162676009d3c7dc8f16647e9387",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/compat-evidence-ownership-20261129",
+      "head": "723742c3fc3b7dfd89ee9873dd34ea42f74942bb",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/fe002-upstream-implementation",
+      "head": "438d2ac02770a4858d852aac7f1225f865a06f28",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/goal-action-provenance-20261129",
+      "head": "4e79a88676a88d9af2e0792e4345e959d77eae4d",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/goal-confirmation-049-review",
+      "head": "2d52cbb8f8d42c233d1d457d682cdaa04d767a9e",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/phase3-phase2-product-closeout-c4-c5-c6-t1-t2",
+      "head": "7359293fd2d9177c1e6049eb3083a6cc65c24876",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/phase5-c1-compliance-policy-provisioning",
+      "head": "33ffd0467f16bcffe4df29e1f021a5438a14f892",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/phase5-c2-safety-production-entry",
+      "head": "cd81a142c338dc728112f101c71543870d6f4012",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "feat/phase5-c2-safety-production-entry-resolve",
+      "head": "df13b3a221ef4deac7b1291cf041779618ee8e6b",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/phase5-c3-staff-authority",
+      "head": "9ba2326458b133b7976532c4f8a643c86f012f18",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/phase5-d6-real-external-authority-content",
+      "head": "61f701cf773ff7a920af5fc94342250c8382880b",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/phase5-production-readiness-e",
+      "head": "1b8c1b40936b9305dcce3eeae5c85df7656807c5",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/pr54-high001-exact-head-ci",
+      "head": "4f03a0bda4803e42a6725084b9fc1fd0d820363b",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/pr76-exact-head-ci",
+      "head": "a2ee735f08d119b862bea0c62ac5bd5c8666b335",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/pr77-auth-v1t-117-exact-head-ci",
+      "head": "d9ada729ae157716a96a996546a758898284be65",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/pr109-exact-head-ci",
+      "head": "3ffe4b4d2b8957a19fd60e12023463e336a20796",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/professional-review-migration-043-20261129",
+      "head": "2dcf4bb7ec086f16abe71b4bcce37f5873d88af9",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/r3-exact-head-ci",
+      "head": "bf59e9156f9c3c94340ec81e080154a98e0fcfc4",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/s17-audit-integrity-admitted-exact-ci",
+      "head": "dfbe9cfba79ca5b19b15ba0fea80ec0c46ec9811",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/s17-audit-integrity-exact-ci",
+      "head": "b80d00252d84be0b0200656798c151de1287545f",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/s17-trusted-professional-commit-exact-ci",
+      "head": "8a228bbc219c06d1833a82a3616a0c2e6d6de9e1",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/scene-artifact-exact-ref-currentness-owner-ci",
+      "head": "1ff2be899ea80c9eb9fba99ac6ad44686604f97f",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/verified-embedding-beijing-20261129",
+      "head": "5a5e679f018c9c404676870f3652ef6e93a2e55a",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/verify-backend-audit-20261129",
+      "head": "29a0b599950e1e9e9f843bea109026c77a3e37ea",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/verify-backend-guidance-20261129",
+      "head": "c37f467e5cc267f0cf3f623d02d547cb8ff05fa2",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "feat/verify-backend-ownership-20261129",
+      "head": "251ae42212f6bd984947336c15bbc83c8ad02468",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/verify-backend-stage-a-20261129",
+      "head": "d8e8a4eed3c7679bf179058885ba65b7534ede69",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/001-family-identity-core",
+      "head": "1107527f2bd135cba2a707832b02299975f4a224",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/002-case-core",
+      "head": "98df6eaa47aca3846095178a0646ef55676ee4b3",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/003-evidence-core",
+      "head": "440fa4d1c266e2c23dc236d88a3b5a7c611f26b0",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/004-case-participant-core",
+      "head": "79a3267152b16bce65f668c1a57313956fc885b5",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/006-identity-binding-runtime",
+      "head": "65aa98f19aab3ff3d98f127f470504dee9d0441a",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/006-identity-binding-runtime-phase15",
+      "head": "8353c7fbf0f6f8f6bbaf62e228d307d1507c4a8f",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/007-case-primary-switch",
+      "head": "d8ec70c69bf2b75f490d07124e3297b9e0d6491d",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/008-problem-formulation-core",
+      "head": "2a6fea2e5e449830fc20016fd99bba8e03098f73",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/009-safety-hold-control-foundation",
+      "head": "7b4f5796ef1c6ac1126f9b7bb687293df8a8ceef",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/010-compliance-feature-policy-foundation",
+      "head": "542f5aeb946b6a650daf1d8c0ea6017597cab219",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/011-digital-use-node-manifest-routing-foundation",
+      "head": "e7ad9975c25d8fc4ddf30b769d7e74a16e42cf8d",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/012-digital-use-assessment-runtime",
+      "head": "23c9e14f5ca5937f81373f3e3ec01db01042b35c",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/013-digital-use-family-alliance-runtime",
+      "head": "858caa7ac3c96596439a708fac39edbee3b32175",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/014-digital-use-phone-use-contract-runtime",
+      "head": "7f7bb306a2d51a3fbc2f6a748d666ca72e53d481",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/015-digital-use-review-runtime",
+      "head": "114ecb63a570e963435e08b4c08053f0054130d4",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 39,
+      "mergedAt": null
+    },
+    {
+      "name": "feat/015-digital-use-review-runtime-authority-reconciled",
+      "head": "960050ad86dc86317dc84f30b49e6b66d52a2389",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/016-post-merge-forensic-exact-head-ci",
+      "head": "5c82d6e22dcb4df07b8a67a5d3b7e31d59c43299",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/016-post-merge-forensic-findings-remediation-exact-ci",
+      "head": "7017ab0c6baca772fa75e884be9efd9018cb774c",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/016-psychological-behavioral-intervention-contract-authority-reconciliation",
+      "head": "8f704679b3704a59cc6573f65af2fe6828b8b7d9",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/017-professional-knowledge-foundation-authority-reconciliation",
+      "head": "8a54ad2000e2d15d7d129035b485708c655a2e83",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/019-pgvector-readiness-current-main",
+      "head": "0f069bb7bb343071266f97fa3a3772fc4d7d2969",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/019-post-merge-targeted-remediation",
+      "head": "d40dc972461fee8914e241c848e924e958809357",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/019-professional-retrieval-pgvector-readiness",
+      "head": "8d78146c2d8e74876356015e01a40e6a95ddd30e",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 43,
+      "mergedAt": null
+    },
+    {
+      "name": "feat/020-embedding-provider-adapter-foundation",
+      "head": "27a0ac5761b16ff7837a28936438f30aca1d68e0",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 142,
+      "mergedAt": "2026-11-24T10:04:28Z"
+    },
+    {
+      "name": "feat/021-sparsevec-readiness-spike",
+      "head": "0028f7bb48b9b1d2335dc3b97f491b587e05a6ae",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "feat/022-pg-jieba-lexical-readiness-spike",
+      "head": "9567250191427842ddb6033e37db08a01ff01c93",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 149,
+      "mergedAt": "2026-11-26T10:28:39Z"
+    },
+    {
+      "name": "feat/023-reranker-provider-adapter-foundation",
+      "head": "97d65ec0d5b83dd6724ee3605d53b12ae413e2db",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 172,
+      "mergedAt": "2026-11-29T00:23:40Z"
+    },
+    {
+      "name": "fix/auth-disabled-hard-disable",
+      "head": "1ff2be899ea80c9eb9fba99ac6ad44686604f97f",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "fix/authorization-contract-confirmation-owner-seam",
+      "head": "b56b4fdd24d3eed25e7f1c2d97f7bf886e6581c4",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "fix/backend-product-audit-20261129",
+      "head": "57bbd8c3bc26fd0d30ab6c25036c15a38c06762a",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "fix/ci-pgvector-scratch-template",
+      "head": "05a6614bfcd23a398c6c8336ef2c0154f6b7daf6",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "fix/consent-01004-owner-seam",
+      "head": "b3d06bd31129f9d548081ae07332263c0b9dbcc4",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "fix/current-family-determinism",
+      "head": "5ca796b85bdaf0e284a972539e513d0de41b8fae",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "fix/digital-use-family-node-guidance",
+      "head": "0e8271d4c2ec506acc61427874538718b344a590",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "fix/digital-use-vertical-convergence",
+      "head": "26a470d930c3825538aad3b6afbafd2add9823ae",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "fix/end-to-end-closeout",
+      "head": "a507c8a5f25c5c3a3e076a2c07f164380501f5ae",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "fix/final-bounded-remediation-20261124",
+      "head": "0599202a5ad16dda6e4fd2536709b89755b40a71",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 139,
+      "mergedAt": "2026-11-26T01:05:49Z"
+    },
+    {
+      "name": "fix/finding-19-docker-runtime",
+      "head": "6eb769831e00f41fe7c3c6f88e114867db69227d",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 138,
+      "mergedAt": "2026-11-24T08:54:21Z"
+    },
+    {
+      "name": "fix/foundation-database-integrity-1",
+      "head": "de5c5f6ccddc1c6122e3e9bc251bdfa92346c569",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "fix/foundation-identity-participation-evidence-2",
+      "head": "9310e378fb88c8c4c63c08714cf84889b403f7b7",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "fix/foundation-remaining-remediation",
+      "head": "470a46d46bbca2a0da48fb3eea253913e967108e",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "fix/foundation-safety-compliance-routing-3",
+      "head": "6c4d442f4d847f632412b03f99d5755c1b81ead2",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "fix/governance-foundation-remediation",
+      "head": "5552efffc28b4c9ea8436b74e75846a7cd71a47a",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "fix/governance-unimplemented-authority-admission",
+      "head": "f3d3499e8d0563cb09b00a7fa259cee3f1596ef9",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 163,
+      "mergedAt": "2026-11-27T02:19:51Z"
+    },
+    {
+      "name": "fix/n05-p2-remediation-20261126",
+      "head": "04e659824a130a7f35bfd216bd2e1749e6b58329",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 166,
+      "mergedAt": "2026-11-28T03:05:55Z"
+    },
+    {
+      "name": "fix/phase5-r1-r2-runtime",
+      "head": "59fb253454e9d6dcc0bb254e1830d47057837c4c",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "fix/phase5-r3-target-provenance",
+      "head": "bf59e9156f9c3c94340ec81e080154a98e0fcfc4",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "fix/problem-formulation-review-state",
+      "head": "eba0ab63395cc943bcd2db0483223963d1657a7b",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "fix/r01-r03-child-response-authority",
+      "head": "be123b1ce8f731e35c9a5463b950e0bb1df86a53",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "fix/r02-evidence-conflict-group-immutability",
+      "head": "94cdaf6157b98b802bf909935160e88e82749524",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "fix/r05-emotion-regulation-1-original-flow",
+      "head": "15922cbf8d55eec4e9bed0e621d949ade4711821",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "fix/r07-digital-use-content-contract",
+      "head": "ebf12a56f94536ac3e2d71b20e3525f6aaf9bcf6",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "fix/s20-audit2-bounded-remediation",
+      "head": "ff89fc97a4dd13b441a7ae474420674f82050f2f",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 153,
+      "mergedAt": "2026-11-27T00:50:19Z"
+    },
+    {
+      "name": "fix/s23-t001-provider-boundary",
+      "head": "ba4bcf63be3c10d4339e18a8d29dedc6d29764fd",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 152,
+      "mergedAt": "2026-11-26T10:43:05Z"
+    },
+    {
+      "name": "fix/safety-resolver-staff-authority",
+      "head": "2cc3fba04f86ea22a5a4abcc34be8ecaa741836d",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "fix/scene-artifact-exact-ref-currentness-owner-seam",
+      "head": "c38af7a0cb9affb63d1cb6b102a3bc4aafd451dc",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "fix/slice1-final-audit-remediation",
+      "head": "95cd47bd4e6e59e59e3c352a207774c52978963a",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "fix/slice2-authz-error-propagation",
+      "head": "0c01c4db709628660086fba6b409a840ea973ae4",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "fix/slice8-same-transaction-seam",
+      "head": "441beaec6e2c7525a8a37c26063cd8e331b61eef",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "fix/stage-a-migration-role-isolation",
+      "head": "d377d7cf35224a2c0e763dcb3eb457354e9c5895",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "fix/016-post-merge-forensic-findings-remediation",
+      "head": "7017ab0c6baca772fa75e884be9efd9018cb774c",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "fix/019-post-merge-targeted-remediation",
+      "head": "d40dc972461fee8914e241c848e924e958809357",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "fix/020-r5-native-text-index",
+      "head": "ab5c24a8f88d48e3a98a776aaf4162da409830dd",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "fix/01004-supplemental-assessment-disclosure-authority",
+      "head": "6a31fe1a8558af21d09cbe08504e55c4eda0ad71",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "govern/a2-goal-target-compliance-037",
+      "head": "39a47d1489a302118ed642cdffc3beae8a3f7f25",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 136,
+      "mergedAt": "2026-11-24T03:45:01Z"
+    },
+    {
+      "name": "govern/f12-phone-contract-038",
+      "head": "2a7db967aef4785f45f89be4901acb696c9ecdde",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 137,
+      "mergedAt": "2026-11-24T04:42:40Z"
+    },
+    {
+      "name": "govern/020-embedding-provider-adapter-foundation",
+      "head": "bc57af6c8960c92799e50a83c743ac82664ce220",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 118,
+      "mergedAt": "2026-11-24T08:16:25Z"
+    },
+    {
+      "name": "govern/023-reranker-provider-adapter-foundation",
+      "head": "1a6b888e1a2b73b5784d5550e7b6689f49bb06f0",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 151,
+      "mergedAt": "2026-11-26T09:43:40Z"
+    },
+    {
+      "name": "govern/024-dense-only-retrieval-foundation",
+      "head": "657baa0f4174497a8795ea5b8c2c7a3af879a62b",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "governance/f09-exact-wording-correction",
+      "head": "22834701085ec55bb974e559287d29cc65bb5ac2",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 148,
+      "mergedAt": null
+    },
+    {
+      "name": "governance/pr139-a2-semantics-ownership",
+      "head": "528ba249228693cf90beca09cd7f9228635ad05c",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 146,
+      "mergedAt": "2026-11-25T01:50:25Z"
+    },
+    {
+      "name": "governance/pr139-audit2-prerequisite",
+      "head": "c2b785d69018a5aff34993d5c93bb501b62a5004",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 144,
+      "mergedAt": "2026-11-25T01:38:07Z"
+    },
+    {
+      "name": "governance/remed-v2-a-implementation-ownership",
+      "head": "a5eaf87ceb1efd9880b2af23c482eaf18ae0982b",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "governance/remed-v2-d-implementation-ownership",
+      "head": "b01b5c5892d5c45db32b734be80bc9fabd392d54",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "governance/remed-v2-e2-implementation-ownership",
+      "head": "2935fefe7d2538f734f51cfa3cb7f946b69ace8b",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "governance/009-safety-hold-artifacts",
+      "head": "ed0b0949ef18000d1ad93a1bd22a59661a8890af",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "infra/pr139-stage-a-postgres-hardening",
+      "head": "a7ed27391509979e7d4cbe51495fa39aeea8b310",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 143,
+      "mergedAt": "2026-11-25T01:27:24Z"
+    },
+    {
+      "name": "infra/remed-v2-e2-dockerignore",
+      "head": "2ef2ac9b0807154f6bfc05d91be924de4767537e",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "infra/remed-v2-e2-env-example",
+      "head": "5c813eecc7a5c4a188e1f71d60d98209f8997f9a",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 127,
+      "mergedAt": "2026-11-23T08:54:38Z"
+    },
+    {
+      "name": "main",
+      "head": "8f65ac7bc2b05d90bc6682af7353fae70d3cba95",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "plan/phase4-trusted-draft-admission",
+      "head": "c72e158849e6a03b35d22acf1f245cd289df3c5d",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "plan/009-safety-hold-control-foundation",
+      "head": "937456d77e9e5336ec04e2729606973daee3cb7a",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "plan/010-compliance-feature-policy-foundation",
+      "head": "117c43f4be3ff6b0e41cbafe8aba8d165a8edb31",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "plan/011-digital-use-node-manifest-routing-foundation",
+      "head": "aee468b793a55c83ccef87303d532fdb7b67b666",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "plan/012-digital-use-assessment-runtime",
+      "head": "496f8d33c7147fcb77848fa1acc8e990d75c2ab0",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "plan/012-digital-use-assessment-runtime-final-closeout",
+      "head": "add03ecb3ca774fbc6b2177701712ba401759018",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "plan/012-digital-use-assessment-runtime-reconciliation",
+      "head": "fd0fba32f1eb58b8cb99743fb7c2ef717aaaa08a",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "plan/013-digital-use-family-alliance-runtime",
+      "head": "f2d13df2d12e7a75e09da4ebcf22fe6579e008a4",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "plan/014-digital-use-phone-use-contract-runtime",
+      "head": "81de51936a34360ff4b1aaca9b18c7434f21e7b5",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "plan/015-digital-use-review-runtime",
+      "head": "26652fe800563f1b3c1be222ff8a111f29c70f3b",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "plan/015-digital-use-review-runtime-authority-reconciliation",
+      "head": "d378b3f77447cdc0ade2c19245f9b98567f88cca",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "plan/016-psychological-behavioral-intervention-contract",
+      "head": "40d6c4e19b9207b287aec03c5ba02868260dd8fe",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "plan/016-psychological-behavioral-intervention-contract-authority-reconciliation",
+      "head": "e6bbe464e518f5cc18d5935f825898960844fa2a",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "plan/017-professional-knowledge-foundation",
+      "head": "a1d4e4390d313502696493573243adf401dbae90",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "plan/017-professional-knowledge-foundation-authority-reconciliation",
+      "head": "62020e02c908b870ff4aa445d068d6b09c19405a",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "plan/018-professional-retrieval-gold-dataset",
+      "head": "9254c6bf387dd5471f7935be056c122fd5508672",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "plan/018-professional-retrieval-gold-dataset-authority-reconciliation",
+      "head": "575495386d52f58a690155f103107ae0afa9bd6d",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "plan/019-professional-retrieval-pgvector-readiness",
+      "head": "a46cb8a9170bcfc253a6ad0d447ebc7dd5f31a05",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "plan/020-embedding-provider-adapter-foundation",
+      "head": "6b50f7456d800e02cbe74222b9c8f4b765026e9b",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "plan/021-sparsevec-readiness-spike",
+      "head": "5d07b5f77b79805fe2a07401f6cd0736ca4ab892",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "plan/022-pg-jieba-lexical-readiness-spike",
+      "head": "3f6d2c0f9ac30bdaab895c9b0e36523ccc844d6d",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "plan/023-reranker-provider-adapter-foundation",
+      "head": "2c03ca64a53f92acf837816c65630c9546ff7cda",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "plan/024-dense-only-retrieval-foundation",
+      "head": "707e51a1ba5f840df0f426bda30d7992c2b576ce",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "plan/024-shared-rls-inventory-admission",
+      "head": "c42bcceb8d24f1ab265f608a886939e1cc211648",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "plan/025-lexical-hybrid-retrieval-foundation",
+      "head": "0e3b6c2cd140f233f559f40be6f4eff04ae41a84",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "plan-correction/022-targeted",
+      "head": "63d0e3fa696118d9a50067681d6c7b5eadc25a97",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "plan-correction/023-change-binding-dc626ac",
+      "head": "c6b33a6a5b3038ee09c3daca537a4b523fd1c796",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 154,
+      "mergedAt": "2026-11-26T11:51:57Z"
+    },
+    {
+      "name": "plan-correction/023-targeted",
+      "head": "75d5a2a36ba6eb2257b6140f9a6b027e22157223",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "planfix/020-r5-text-index-reconciliation",
+      "head": "978aa50b95c5e6734ea7350893bd645b4367e7d4",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "planfix/021-d04-source-access",
+      "head": "6f591da05310f9c0a4d03e0dfc9240d1579d6126",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "planfix/021-t007-evidence-delivery",
+      "head": "367e172e389d35f45bb83880504c325512ccf220",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "planfix/024-migration-verification-scope",
+      "head": "04774286a1bd51becd9f233071c612a00c45356a",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "remed/v2-a-compliance-consent",
+      "head": "cf3fdbeb479b7d15ded3e0704bda7a8de3da94a6",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 114,
+      "mergedAt": "2026-11-23T09:54:28Z"
+    },
+    {
+      "name": "remed/v2-b-digital-use-core",
+      "head": "d9840639056fc1fcff2fd2ea50f170e71abf48c4",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 116,
+      "mergedAt": "2026-11-23T10:12:02Z"
+    },
+    {
+      "name": "remed/v2-c-contract-roleplay-review",
+      "head": "f79b97baeaa8c69c015ba18c34c8685ea30b2c4a",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 121,
+      "mergedAt": "2026-11-23T09:41:15Z"
+    },
+    {
+      "name": "remed/v2-c-post-merge-targeted",
+      "head": "f51a2fc98c6849cfcfb1be2ae6d78ac89eebe694",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 134,
+      "mergedAt": "2026-11-24T03:14:21Z"
+    },
+    {
+      "name": "remed/v2-d-safety-identity-authz-participation",
+      "head": "bf2fe543d6a51a6a4064ecd189cbba045eb6a138",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 122,
+      "mergedAt": "2026-11-24T02:57:15Z"
+    },
+    {
+      "name": "remed/v2-e1-migration-atomicity",
+      "head": "3c2f6aa97893974df4f4f72385f56285245777d5",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "remed/v2-e2-db-runtime-operations",
+      "head": "5afc435d0d67c9c4b7cd2cdaecaa2143d9415347",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 124,
+      "mergedAt": "2026-11-24T01:57:56Z"
+    },
+    {
+      "name": "remed/v2-f-profknowledge-schema-http",
+      "head": "3cb44fc66eeb6e9ddcdea3fa35632753d06d48f3",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 115,
+      "mergedAt": "2026-11-24T05:35:45Z"
+    },
+    {
+      "name": "remediation/post-merge-participation-test-isolation",
+      "head": "64fb458a091240e4a22fedcc507e896b670bd6ba",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "remediation/remove-case-paused-runtime",
+      "head": "75b9d05ba92e78e8b9165741f601fcdb93a6644f",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "remediation/slice9-post-merge-ci",
+      "head": "90c2934d8a7507d45234e93a1cb21a3972bc5fcb",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "review/slice1-final-independent-audit",
+      "head": "dd7549f67b184dec05b15975ac32edadffa0d0f4",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "spec/008-problem-formulation-core",
+      "head": "03f667b94a6c1931c685cb66d081edba61c67709",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "spec/009-safety-hold-control-foundation",
+      "head": "6737b90b7b0809fc12bdb2aae7fa46db45531403",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "spec/010-compliance-feature-policy-foundation",
+      "head": "20b6eaecf7a1ac24904409f805042759631f5cf0",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "spec/011-digital-use-node-manifest-routing-foundation",
+      "head": "0960bebf7b373567443da0664f2f585861204f47",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "spec/012-digital-use-assessment-runtime",
+      "head": "5e397fee86eb29da1acc1a5a1d176e0c73aa8849",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "spec/013-digital-use-family-alliance-runtime",
+      "head": "07f3692b9f4e79b98a27a0c7f21913e0e6776b34",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "spec/014-digital-use-phone-use-contract-runtime",
+      "head": "3984a04b1b30b2beb96f146f65668bfb95ae05a3",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "spec/015-digital-use-review-runtime",
+      "head": "246465f00156d37c03d33fd638ae9e605ceab3d9",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "spec/015-digital-use-review-runtime-authority-reconciliation",
+      "head": "bbbee99c7d81380459b0b2dbe057893fb7651c07",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "spec/016-psychological-behavioral-intervention-contract",
+      "head": "05aa4594cbb99c433035f9fa313376a7fec99785",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "spec/016-psychological-behavioral-intervention-contract-authority-reconciliation",
+      "head": "0b0385f6efa07e930a09874d914453a0743cebbf",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "spec/017-professional-knowledge-foundation",
+      "head": "22e69a546e00a37b6bf26fb3e28b10e18fd6f024",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "spec/017-professional-knowledge-foundation-authority-reconciliation",
+      "head": "9763bfd796aca9dbac20a94137dc330ef2b15971",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "spec/018-professional-retrieval-gold-dataset",
+      "head": "4624b3df6d59c6055421e175b95051782615de9a",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "spec/018-professional-retrieval-gold-dataset-authority-reconciliation",
+      "head": "1f7f6804e99dd688a91accc73a18519c8cd69a2a",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "spec/019-professional-retrieval-pgvector-readiness",
+      "head": "9c02823268c564bde15bc7cd7caf76fa43164ca2",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "spec/020-embedding-provider-adapter-foundation",
+      "head": "95c37f45fade2dde9c90d2f16ba0e8430beadb1e",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "spec/021-sparsevec-readiness-spike",
+      "head": "8792c4cf4e366b5507ac451a68cd31b73e7f5261",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "spec/022-pg-jieba-lexical-readiness-spike",
+      "head": "c583e7d67d3cca7bb5b9f1b533f08448c2362334",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "spec/023-reranker-provider-adapter-foundation",
+      "head": "8fae7497df58446ad034d2986168f6a912444eb3",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "spec/024-dense-only-retrieval-foundation",
+      "head": "c3e77df03173c9ff7d856186fe09a366ba64b985",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "spec/025-lexical-hybrid-retrieval-foundation",
+      "head": "2290c537de4f03c9d70543e54d77967b993660d2",
+      "disposition": "MAIN_ANCESTOR"
+    },
+    {
+      "name": "spec-correction/022-governance",
+      "head": "210363fb3e6a739c49c4aa6e95338b80935dd465",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "spec-correction/023-targeted",
+      "head": "092c18d514d46a1e4e40f3544d428302cde00fa8",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "specfix/020-r5-text-index-contract",
+      "head": "1e1589924e557a82ff37558d677645da7fc7e9fc",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "test/final-bounded-stage-a-7738bf57",
+      "head": "7ed91a0e8b0841ac9297b0ea019e6fec5bd8e3b4",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "validation/final-remediation-stage-a",
+      "head": "ce0517d7e825d717d7164953855231e027d5c02c",
+      "disposition": "COMPARED_OUTSTANDING"
+    },
+    {
+      "name": "validation/stage-a-exact-head-runner",
+      "head": "8d8ae6e3514f583f84e677ec852cffdda59d9f45",
+      "disposition": "EXACT_CLOSED_PR_TIP",
+      "closedPr": 141,
+      "mergedAt": null
+    },
+    {
+      "name": "spec/027-professional-retrieval-evaluation",
+      "head": "8f65ac7bc2b05d90bc6682af7353fae70d3cba95",
+      "disposition": "MAIN_ANCESTOR"
+    }
+  ],
+  "outstandingComparisons": [
+    {
+      "name": "codex/phase4-boundary-composition",
+      "head": "07f9a11ce1f0f2cdfa7cf85962a8e5e8819a647f",
+      "ahead": 63,
+      "behind": 258,
+      "tooLarge": false,
+      "count": 69,
+      "registry": true,
+      "migrations": [
+        "db/migrations/045_phase4_caregiver_action_plan.sql",
+        "db/migrations/047_phase4_caregiver_draft_writer_authority.sql",
+        "db/migrations/048_phase4_caregiver_draft_gateway.sql",
+        "db/migrations/053_phase4_caregiver_plan_execution.sql"
+      ],
+      "planning": [
+        "specs/phase4-caregiver-action-plan/contracts/caregiver-action-plan.md",
+        "specs/phase4-caregiver-action-plan/plan.md",
+        "specs/phase4-caregiver-action-plan/spec.md",
+        "specs/phase4-caregiver-action-plan/tasks.md"
+      ]
+    },
+    {
+      "name": "codex/phase4-t004-t005-boundary",
+      "head": "97c4782ece588b987bbbc62163166824b37d56ee",
+      "ahead": 34,
+      "behind": 0,
+      "tooLarge": false,
+      "count": 37,
+      "registry": false,
+      "migrations": [
+        "db/migrations/048_phase4_caregiver_draft_gateway.sql",
+        "db/migrations/057_phase4_caregiver_draft_trusted_commit.sql"
+      ],
+      "planning": []
+    },
+    {
+      "name": "codex/phase4-t005-http-prerequisites",
+      "head": "83626e939cb7b79ca14c1338f83d4739df339c3d",
+      "ahead": 43,
+      "behind": 297,
+      "tooLarge": false,
+      "count": 58,
+      "registry": true,
+      "migrations": [
+        "db/migrations/045_phase4_caregiver_action_plan.sql",
+        "db/migrations/047_phase4_caregiver_draft_writer_authority.sql",
+        "db/migrations/048_phase4_caregiver_draft_gateway.sql"
+      ],
+      "planning": [
+        "specs/phase4-caregiver-action-plan/contracts/caregiver-action-plan.md",
+        "specs/phase4-caregiver-action-plan/plan.md",
+        "specs/phase4-caregiver-action-plan/spec.md",
+        "specs/phase4-caregiver-action-plan/tasks.md"
+      ]
+    },
+    {
+      "name": "codex/phase4-t007-checkin-storage",
+      "head": "fb3f7d650723f66974b7c37cbd25ab1055d16ef0",
+      "ahead": 59,
+      "behind": 297,
+      "tooLarge": false,
+      "count": 72,
+      "registry": true,
+      "migrations": [
+        "db/migrations/045_phase4_caregiver_action_plan.sql",
+        "db/migrations/047_phase4_caregiver_draft_writer_authority.sql",
+        "db/migrations/048_phase4_caregiver_draft_gateway.sql",
+        "db/migrations/053_phase4_caregiver_plan_execution.sql",
+        "db/migrations/054_phase4_caregiver_checkin.sql"
+      ],
+      "planning": [
+        "specs/phase4-caregiver-action-plan/contracts/caregiver-action-plan.md",
+        "specs/phase4-caregiver-action-plan/plan.md",
+        "specs/phase4-caregiver-action-plan/spec.md",
+        "specs/phase4-caregiver-action-plan/tasks.md"
+      ]
+    },
+    {
+      "name": "codex/r05-er1-legacy-resume",
+      "head": "afc1ac874a036e140ead9d9bd3dbd27f2c5152a2",
+      "ahead": 1,
+      "behind": 0,
+      "tooLarge": false,
+      "count": 5,
+      "registry": false,
+      "migrations": [],
+      "planning": []
+    },
+    {
+      "name": "codex/s17-final-audit-combination",
+      "head": "551d5f0a5a50588c669872bad5a0800f745b5dbd",
+      "ahead": 1,
+      "behind": 253,
+      "tooLarge": false,
+      "count": 6,
+      "registry": false,
+      "migrations": [
+        "db/migrations/050_professional_knowledge_audit_integrity.sql"
+      ],
+      "planning": [
+        "specs/017-professional-knowledge-foundation/plan.md",
+        "specs/017-professional-knowledge-foundation/tasks.md"
+      ]
+    },
+    {
+      "name": "codex/s17-final-two-finding-combination",
+      "head": "2c60d28a6f23499ad4391cc588377247dd5b3bb3",
+      "ahead": 1,
+      "behind": 247,
+      "tooLarge": false,
+      "count": 6,
+      "registry": false,
+      "migrations": [
+        "db/migrations/050_professional_knowledge_audit_integrity.sql"
+      ],
+      "planning": [
+        "specs/017-professional-knowledge-foundation/plan.md",
+        "specs/017-professional-knowledge-foundation/tasks.md"
+      ]
+    },
+    {
+      "name": "codex/s17-final-two-finding-combination-4af9199",
+      "head": "e4bc446daa470d9d215f888b9b78d31b1aad8a0b",
+      "ahead": 1,
+      "behind": 242,
+      "tooLarge": false,
+      "count": 6,
+      "registry": false,
+      "migrations": [
+        "db/migrations/050_professional_knowledge_audit_integrity.sql"
+      ],
+      "planning": [
+        "specs/017-professional-knowledge-foundation/plan.md",
+        "specs/017-professional-knowledge-foundation/tasks.md"
+      ]
+    },
+    {
+      "name": "codex/s26-independent-mechanisms",
+      "head": "bc12cf0274e6e836706f3f0916667a0c2caedb87",
+      "ahead": 6,
+      "behind": 20,
+      "tooLarge": false,
+      "count": 4,
+      "registry": false,
+      "migrations": [],
+      "planning": []
+    },
+    {
+      "name": "codex/024-dense-only-retrieval",
+      "head": "38ed55da4681336868d6c35b81c00971282c719d",
+      "ahead": 27,
+      "behind": 0,
+      "tooLarge": false,
+      "count": 17,
+      "registry": false,
+      "migrations": [
+        "db/migrations/042_knowledge_embeddings.sql"
+      ],
+      "planning": [],
+      "previousInspectedHead": "fd9ba7c511a3941ac764c990fccb792eba8d51b6"
+    },
+    {
+      "name": "codex/025-lexical-hybrid-implementation",
+      "head": "6679383e7360cf5aa30f862d70c5509c6713bc40",
+      "ahead": 5,
+      "behind": 20,
+      "tooLarge": false,
+      "count": 5,
+      "registry": false,
+      "migrations": [],
+      "planning": []
+    },
+    {
+      "name": "coord/01-03-consent-authority-candidate",
+      "head": "88ca1f603d874504d41bf53105315173f844b91d",
+      "ahead": 3,
+      "behind": 0,
+      "tooLarge": false,
+      "count": 7,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/001-family-identity-core/contracts/case-source-purpose.md",
+        "specs/001-family-identity-core/contracts/consent-authority-redline.md",
+        "specs/001-family-identity-core/plan.md",
+        "specs/001-family-identity-core/spec.md",
+        "specs/phase4-caregiver-action-plan/contracts/consent-revocation-serialization.md"
+      ]
+    },
+    {
+      "name": "coord/08-self-goal-responsibility-admission",
+      "head": "6c4d828bbaf6c0b8532ea131af10dcc291815767",
+      "ahead": 4,
+      "behind": 0,
+      "tooLarge": false,
+      "count": 10,
+      "registry": true,
+      "migrations": [],
+      "planning": [
+        "specs/003-evidence-core/contracts/evidence-domain.md",
+        "specs/003-evidence-core/spec.md",
+        "specs/004-case-participant-core/spec.md",
+        "specs/common-core-goal-confirmgoal-runtime/contracts/goal-responsibility-trusted-commit.md",
+        "specs/common-core-goal-confirmgoal-runtime/contracts/participant-goal-responsibility.md",
+        "specs/common-core-goal-confirmgoal-runtime/plan.md",
+        "specs/common-core-goal-confirmgoal-runtime/spec.md",
+        "specs/common-core-goal-confirmgoal-runtime/tasks.md"
+      ]
+    },
+    {
+      "name": "coord/13-d42-o3-real-authority-intake",
+      "head": "4fe40870d4e05e4e9c093224c7a1ee9e33e406fb",
+      "ahead": 1,
+      "behind": 0,
+      "tooLarge": false,
+      "count": 4,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/phase5-d6-real-external-authority-content/contracts/real-authority-intake.md",
+        "specs/phase5-d6-real-external-authority-content/plan.md",
+        "specs/phase5-d6-real-external-authority-content/tasks.md"
+      ]
+    },
+    {
+      "name": "coord/14-a4003-observer-delivery-plan",
+      "head": "9b8c983576b902b21671865f68e01607b25050df",
+      "ahead": 2,
+      "behind": 0,
+      "tooLarge": false,
+      "count": 5,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/a4003-continuous-usage/contracts/observer-delivery-contract.md",
+        "specs/a4003-continuous-usage/plan.md",
+        "specs/a4003-continuous-usage/spec.md",
+        "specs/a4003-continuous-usage/tasks.md"
+      ]
+    },
+    {
+      "name": "docs/rebuild-v1-product-requirements",
+      "head": "07e38a5477c616e7d745a0f46bcc942464ad6aa2",
+      "ahead": 15,
+      "behind": 2278,
+      "tooLarge": false,
+      "count": 5,
+      "registry": false,
+      "migrations": [],
+      "planning": []
+    },
+    {
+      "name": "feat/phase5-c2-safety-production-entry",
+      "head": "cd81a142c338dc728112f101c71543870d6f4012",
+      "ahead": 6,
+      "behind": 516,
+      "tooLarge": false,
+      "count": 3,
+      "registry": false,
+      "migrations": [],
+      "planning": []
+    },
+    {
+      "name": "feat/verify-backend-guidance-20261129",
+      "head": "c37f467e5cc267f0cf3f623d02d547cb8ff05fa2",
+      "ahead": 5,
+      "behind": 338,
+      "tooLarge": false,
+      "count": 10,
+      "registry": false,
+      "migrations": [],
+      "planning": []
+    },
+    {
+      "name": "fix/digital-use-family-node-guidance",
+      "head": "0e8271d4c2ec506acc61427874538718b344a590",
+      "ahead": 8,
+      "behind": 0,
+      "tooLarge": false,
+      "count": 10,
+      "registry": false,
+      "migrations": [],
+      "planning": []
+    },
+    {
+      "name": "plan/011-digital-use-node-manifest-routing-foundation",
+      "head": "aee468b793a55c83ccef87303d532fdb7b67b666",
+      "ahead": 2,
+      "behind": 1816,
+      "tooLarge": false,
+      "count": 4,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/011-digital-use-node-manifest-routing-foundation/plan.md",
+        "specs/011-digital-use-node-manifest-routing-foundation/spec.md",
+        "specs/011-digital-use-node-manifest-routing-foundation/tasks.md"
+      ]
+    },
+    {
+      "name": "plan/012-digital-use-assessment-runtime",
+      "head": "496f8d33c7147fcb77848fa1acc8e990d75c2ab0",
+      "ahead": 5,
+      "behind": 1816,
+      "tooLarge": false,
+      "count": 4,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/012-digital-use-assessment-runtime/plan.md",
+        "specs/012-digital-use-assessment-runtime/spec.md",
+        "specs/012-digital-use-assessment-runtime/tasks.md"
+      ]
+    },
+    {
+      "name": "plan/012-digital-use-assessment-runtime-reconciliation",
+      "head": "fd0fba32f1eb58b8cb99743fb7c2ef717aaaa08a",
+      "ahead": 1,
+      "behind": 1711,
+      "tooLarge": false,
+      "count": 4,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/012-digital-use-assessment-runtime/plan.md",
+        "specs/012-digital-use-assessment-runtime/spec.md",
+        "specs/012-digital-use-assessment-runtime/tasks.md"
+      ]
+    },
+    {
+      "name": "plan/013-digital-use-family-alliance-runtime",
+      "head": "f2d13df2d12e7a75e09da4ebcf22fe6579e008a4",
+      "ahead": 5,
+      "behind": 1798,
+      "tooLarge": false,
+      "count": 4,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/013-digital-use-family-alliance-runtime/plan.md",
+        "specs/013-digital-use-family-alliance-runtime/spec.md",
+        "specs/013-digital-use-family-alliance-runtime/tasks.md"
+      ]
+    },
+    {
+      "name": "plan/014-digital-use-phone-use-contract-runtime",
+      "head": "81de51936a34360ff4b1aaca9b18c7434f21e7b5",
+      "ahead": 7,
+      "behind": 1728,
+      "tooLarge": false,
+      "count": 4,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/014-digital-use-phone-use-contract-runtime/plan.md",
+        "specs/014-digital-use-phone-use-contract-runtime/spec.md",
+        "specs/014-digital-use-phone-use-contract-runtime/tasks.md"
+      ]
+    },
+    {
+      "name": "plan/015-digital-use-review-runtime",
+      "head": "26652fe800563f1b3c1be222ff8a111f29c70f3b",
+      "ahead": 2,
+      "behind": 1726,
+      "tooLarge": false,
+      "count": 4,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/015-digital-use-review-runtime/plan.md",
+        "specs/015-digital-use-review-runtime/spec.md",
+        "specs/015-digital-use-review-runtime/tasks.md"
+      ]
+    },
+    {
+      "name": "plan/015-digital-use-review-runtime-authority-reconciliation",
+      "head": "d378b3f77447cdc0ade2c19245f9b98567f88cca",
+      "ahead": 3,
+      "behind": 1086,
+      "tooLarge": false,
+      "count": 4,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/015-digital-use-review-runtime-authority-reconciliation/plan.md",
+        "specs/015-digital-use-review-runtime-authority-reconciliation/spec.md",
+        "specs/015-digital-use-review-runtime-authority-reconciliation/tasks.md"
+      ]
+    },
+    {
+      "name": "plan/016-psychological-behavioral-intervention-contract",
+      "head": "40d6c4e19b9207b287aec03c5ba02868260dd8fe",
+      "ahead": 17,
+      "behind": 1726,
+      "tooLarge": false,
+      "count": 4,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/016-psychological-behavioral-intervention-contract/plan.md",
+        "specs/016-psychological-behavioral-intervention-contract/spec.md",
+        "specs/016-psychological-behavioral-intervention-contract/tasks.md"
+      ]
+    },
+    {
+      "name": "plan/016-psychological-behavioral-intervention-contract-authority-reconciliation",
+      "head": "e6bbe464e518f5cc18d5935f825898960844fa2a",
+      "ahead": 8,
+      "behind": 945,
+      "tooLarge": false,
+      "count": 4,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation/plan.md",
+        "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation/spec.md",
+        "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation/tasks.md"
+      ]
+    },
+    {
+      "name": "plan/017-professional-knowledge-foundation",
+      "head": "a1d4e4390d313502696493573243adf401dbae90",
+      "ahead": 10,
+      "behind": 1524,
+      "tooLarge": false,
+      "count": 4,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/017-professional-knowledge-foundation/plan.md",
+        "specs/017-professional-knowledge-foundation/spec.md",
+        "specs/017-professional-knowledge-foundation/tasks.md"
+      ]
+    },
+    {
+      "name": "plan/017-professional-knowledge-foundation-authority-reconciliation",
+      "head": "62020e02c908b870ff4aa445d068d6b09c19405a",
+      "ahead": 3,
+      "behind": 945,
+      "tooLarge": false,
+      "count": 4,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/017-professional-knowledge-foundation/plan.md",
+        "specs/017-professional-knowledge-foundation/spec.md",
+        "specs/017-professional-knowledge-foundation/tasks.md"
+      ]
+    },
+    {
+      "name": "plan/018-professional-retrieval-gold-dataset",
+      "head": "9254c6bf387dd5471f7935be056c122fd5508672",
+      "ahead": 2,
+      "behind": 1520,
+      "tooLarge": false,
+      "count": 4,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/018-professional-retrieval-gold-dataset/plan.md",
+        "specs/018-professional-retrieval-gold-dataset/spec.md",
+        "specs/018-professional-retrieval-gold-dataset/tasks.md"
+      ]
+    },
+    {
+      "name": "plan/018-professional-retrieval-gold-dataset-authority-reconciliation",
+      "head": "575495386d52f58a690155f103107ae0afa9bd6d",
+      "ahead": 16,
+      "behind": 892,
+      "tooLarge": false,
+      "count": 4,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/018-professional-retrieval-gold-dataset/plan.md",
+        "specs/018-professional-retrieval-gold-dataset/spec.md",
+        "specs/018-professional-retrieval-gold-dataset/tasks.md"
+      ]
+    },
+    {
+      "name": "plan/019-professional-retrieval-pgvector-readiness",
+      "head": "a46cb8a9170bcfc253a6ad0d447ebc7dd5f31a05",
+      "ahead": 2,
+      "behind": 1520,
+      "tooLarge": false,
+      "count": 4,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/019-professional-retrieval-pgvector-readiness/plan.md",
+        "specs/019-professional-retrieval-pgvector-readiness/spec.md",
+        "specs/019-professional-retrieval-pgvector-readiness/tasks.md"
+      ]
+    },
+    {
+      "name": "plan/020-embedding-provider-adapter-foundation",
+      "head": "6b50f7456d800e02cbe74222b9c8f4b765026e9b",
+      "ahead": 16,
+      "behind": 402,
+      "tooLarge": false,
+      "count": 4,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/020-embedding-provider-adapter-foundation/plan.md",
+        "specs/020-embedding-provider-adapter-foundation/spec.md",
+        "specs/020-embedding-provider-adapter-foundation/tasks.md"
+      ]
+    },
+    {
+      "name": "plan/021-sparsevec-readiness-spike",
+      "head": "5d07b5f77b79805fe2a07401f6cd0736ca4ab892",
+      "ahead": 27,
+      "behind": 343,
+      "tooLarge": false,
+      "count": 4,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/021-sparsevec-readiness-spike/plan.md",
+        "specs/021-sparsevec-readiness-spike/spec.md",
+        "specs/021-sparsevec-readiness-spike/tasks.md"
+      ]
+    },
+    {
+      "name": "plan/022-pg-jieba-lexical-readiness-spike",
+      "head": "3f6d2c0f9ac30bdaab895c9b0e36523ccc844d6d",
+      "ahead": 5,
+      "behind": 366,
+      "tooLarge": false,
+      "count": 4,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/022-pg-jieba-lexical-readiness-spike/plan.md",
+        "specs/022-pg-jieba-lexical-readiness-spike/spec.md",
+        "specs/022-pg-jieba-lexical-readiness-spike/tasks.md"
+      ]
+    },
+    {
+      "name": "plan/023-reranker-provider-adapter-foundation",
+      "head": "2c03ca64a53f92acf837816c65630c9546ff7cda",
+      "ahead": 5,
+      "behind": 365,
+      "tooLarge": false,
+      "count": 4,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/023-reranker-provider-adapter-foundation/plan.md",
+        "specs/023-reranker-provider-adapter-foundation/spec.md",
+        "specs/023-reranker-provider-adapter-foundation/tasks.md"
+      ]
+    },
+    {
+      "name": "plan/024-dense-only-retrieval-foundation",
+      "head": "707e51a1ba5f840df0f426bda30d7992c2b576ce",
+      "ahead": 2,
+      "behind": 334,
+      "tooLarge": false,
+      "count": 4,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/024-dense-only-retrieval-foundation/plan.md",
+        "specs/024-dense-only-retrieval-foundation/spec.md",
+        "specs/024-dense-only-retrieval-foundation/tasks.md"
+      ]
+    },
+    {
+      "name": "plan-correction/022-targeted",
+      "head": "63d0e3fa696118d9a50067681d6c7b5eadc25a97",
+      "ahead": 4,
+      "behind": 352,
+      "tooLarge": false,
+      "count": 4,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/022-pg-jieba-lexical-readiness-spike/plan.md",
+        "specs/022-pg-jieba-lexical-readiness-spike/spec.md",
+        "specs/022-pg-jieba-lexical-readiness-spike/tasks.md"
+      ]
+    },
+    {
+      "name": "plan-correction/023-targeted",
+      "head": "75d5a2a36ba6eb2257b6140f9a6b027e22157223",
+      "ahead": 11,
+      "behind": 352,
+      "tooLarge": false,
+      "count": 4,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/023-reranker-provider-adapter-foundation/plan.md",
+        "specs/023-reranker-provider-adapter-foundation/spec.md",
+        "specs/023-reranker-provider-adapter-foundation/tasks.md"
+      ]
+    },
+    {
+      "name": "planfix/020-r5-text-index-reconciliation",
+      "head": "978aa50b95c5e6734ea7350893bd645b4367e7d4",
+      "ahead": 6,
+      "behind": 328,
+      "tooLarge": false,
+      "count": 4,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/020-embedding-provider-adapter-foundation/plan.md",
+        "specs/020-embedding-provider-adapter-foundation/spec.md",
+        "specs/020-embedding-provider-adapter-foundation/tasks.md"
+      ]
+    },
+    {
+      "name": "review/slice1-final-independent-audit",
+      "head": "dd7549f67b184dec05b15975ac32edadffa0d0f4",
+      "ahead": 1,
+      "behind": 2197,
+      "tooLarge": false,
+      "count": 1,
+      "registry": false,
+      "migrations": [],
+      "planning": []
+    },
+    {
+      "name": "spec/008-problem-formulation-core",
+      "head": "03f667b94a6c1931c685cb66d081edba61c67709",
+      "ahead": 5,
+      "behind": 1820,
+      "tooLarge": false,
+      "count": 6,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/008-problem-formulation-core/plan.md",
+        "specs/008-problem-formulation-core/spec.md",
+        "specs/008-problem-formulation-core/tasks.md"
+      ]
+    },
+    {
+      "name": "spec/011-digital-use-node-manifest-routing-foundation",
+      "head": "0960bebf7b373567443da0664f2f585861204f47",
+      "ahead": 1,
+      "behind": 1816,
+      "tooLarge": false,
+      "count": 1,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/011-digital-use-node-manifest-routing-foundation/spec.md"
+      ]
+    },
+    {
+      "name": "spec/012-digital-use-assessment-runtime",
+      "head": "5e397fee86eb29da1acc1a5a1d176e0c73aa8849",
+      "ahead": 2,
+      "behind": 1816,
+      "tooLarge": false,
+      "count": 1,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/012-digital-use-assessment-runtime/spec.md"
+      ]
+    },
+    {
+      "name": "spec/013-digital-use-family-alliance-runtime",
+      "head": "07f3692b9f4e79b98a27a0c7f21913e0e6776b34",
+      "ahead": 2,
+      "behind": 1798,
+      "tooLarge": false,
+      "count": 1,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/013-digital-use-family-alliance-runtime/spec.md"
+      ]
+    },
+    {
+      "name": "spec/014-digital-use-phone-use-contract-runtime",
+      "head": "3984a04b1b30b2beb96f146f65668bfb95ae05a3",
+      "ahead": 1,
+      "behind": 1728,
+      "tooLarge": false,
+      "count": 1,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/014-digital-use-phone-use-contract-runtime/spec.md"
+      ]
+    },
+    {
+      "name": "spec/015-digital-use-review-runtime",
+      "head": "246465f00156d37c03d33fd638ae9e605ceab3d9",
+      "ahead": 1,
+      "behind": 1726,
+      "tooLarge": false,
+      "count": 1,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/015-digital-use-review-runtime/spec.md"
+      ]
+    },
+    {
+      "name": "spec/015-digital-use-review-runtime-authority-reconciliation",
+      "head": "bbbee99c7d81380459b0b2dbe057893fb7651c07",
+      "ahead": 1,
+      "behind": 1086,
+      "tooLarge": false,
+      "count": 1,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/015-digital-use-review-runtime-authority-reconciliation/spec.md"
+      ]
+    },
+    {
+      "name": "spec/016-psychological-behavioral-intervention-contract",
+      "head": "05aa4594cbb99c433035f9fa313376a7fec99785",
+      "ahead": 1,
+      "behind": 1726,
+      "tooLarge": false,
+      "count": 1,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/016-psychological-behavioral-intervention-contract/spec.md"
+      ]
+    },
+    {
+      "name": "spec/016-psychological-behavioral-intervention-contract-authority-reconciliation",
+      "head": "0b0385f6efa07e930a09874d914453a0743cebbf",
+      "ahead": 1,
+      "behind": 945,
+      "tooLarge": false,
+      "count": 1,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation/spec.md"
+      ]
+    },
+    {
+      "name": "spec/017-professional-knowledge-foundation",
+      "head": "22e69a546e00a37b6bf26fb3e28b10e18fd6f024",
+      "ahead": 7,
+      "behind": 1524,
+      "tooLarge": false,
+      "count": 1,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/017-professional-knowledge-foundation/spec.md"
+      ]
+    },
+    {
+      "name": "spec/017-professional-knowledge-foundation-authority-reconciliation",
+      "head": "9763bfd796aca9dbac20a94137dc330ef2b15971",
+      "ahead": 2,
+      "behind": 945,
+      "tooLarge": false,
+      "count": 1,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/017-professional-knowledge-foundation/spec.md"
+      ]
+    },
+    {
+      "name": "spec/018-professional-retrieval-gold-dataset",
+      "head": "4624b3df6d59c6055421e175b95051782615de9a",
+      "ahead": 1,
+      "behind": 1520,
+      "tooLarge": false,
+      "count": 1,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/018-professional-retrieval-gold-dataset/spec.md"
+      ]
+    },
+    {
+      "name": "spec/018-professional-retrieval-gold-dataset-authority-reconciliation",
+      "head": "1f7f6804e99dd688a91accc73a18519c8cd69a2a",
+      "ahead": 8,
+      "behind": 892,
+      "tooLarge": false,
+      "count": 1,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/018-professional-retrieval-gold-dataset/spec.md"
+      ]
+    },
+    {
+      "name": "spec/019-professional-retrieval-pgvector-readiness",
+      "head": "9c02823268c564bde15bc7cd7caf76fa43164ca2",
+      "ahead": 1,
+      "behind": 1520,
+      "tooLarge": false,
+      "count": 1,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/019-professional-retrieval-pgvector-readiness/spec.md"
+      ]
+    },
+    {
+      "name": "spec/020-embedding-provider-adapter-foundation",
+      "head": "95c37f45fade2dde9c90d2f16ba0e8430beadb1e",
+      "ahead": 11,
+      "behind": 405,
+      "tooLarge": false,
+      "count": 1,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/020-embedding-provider-adapter-foundation/spec.md"
+      ]
+    },
+    {
+      "name": "spec/021-sparsevec-readiness-spike",
+      "head": "8792c4cf4e366b5507ac451a68cd31b73e7f5261",
+      "ahead": 5,
+      "behind": 369,
+      "tooLarge": false,
+      "count": 1,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/021-sparsevec-readiness-spike/spec.md"
+      ]
+    },
+    {
+      "name": "spec/022-pg-jieba-lexical-readiness-spike",
+      "head": "c583e7d67d3cca7bb5b9f1b533f08448c2362334",
+      "ahead": 1,
+      "behind": 367,
+      "tooLarge": false,
+      "count": 1,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/022-pg-jieba-lexical-readiness-spike/spec.md"
+      ]
+    },
+    {
+      "name": "spec/023-reranker-provider-adapter-foundation",
+      "head": "8fae7497df58446ad034d2986168f6a912444eb3",
+      "ahead": 1,
+      "behind": 365,
+      "tooLarge": false,
+      "count": 1,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/023-reranker-provider-adapter-foundation/spec.md"
+      ]
+    },
+    {
+      "name": "spec/024-dense-only-retrieval-foundation",
+      "head": "c3e77df03173c9ff7d856186fe09a366ba64b985",
+      "ahead": 1,
+      "behind": 334,
+      "tooLarge": false,
+      "count": 1,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/024-dense-only-retrieval-foundation/spec.md"
+      ]
+    },
+    {
+      "name": "spec-correction/022-governance",
+      "head": "210363fb3e6a739c49c4aa6e95338b80935dd465",
+      "ahead": 3,
+      "behind": 352,
+      "tooLarge": false,
+      "count": 1,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/022-pg-jieba-lexical-readiness-spike/spec.md"
+      ]
+    },
+    {
+      "name": "spec-correction/023-targeted",
+      "head": "092c18d514d46a1e4e40f3544d428302cde00fa8",
+      "ahead": 3,
+      "behind": 352,
+      "tooLarge": false,
+      "count": 1,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/023-reranker-provider-adapter-foundation/spec.md"
+      ]
+    },
+    {
+      "name": "specfix/020-r5-text-index-contract",
+      "head": "1e1589924e557a82ff37558d677645da7fc7e9fc",
+      "ahead": 2,
+      "behind": 328,
+      "tooLarge": false,
+      "count": 1,
+      "registry": false,
+      "migrations": [],
+      "planning": [
+        "specs/020-embedding-provider-adapter-foundation/spec.md"
+      ]
+    },
+    {
+      "name": "test/final-bounded-stage-a-7738bf57",
+      "head": "7ed91a0e8b0841ac9297b0ea019e6fec5bd8e3b4",
+      "ahead": 9,
+      "behind": 360,
+      "tooLarge": false,
+      "count": 32,
+      "registry": false,
+      "migrations": [
+        "db/migrations/039_final_bounded_remediation.sql"
+      ],
+      "planning": []
+    },
+    {
+      "name": "validation/final-remediation-stage-a",
+      "head": "ce0517d7e825d717d7164953855231e027d5c02c",
+      "ahead": 5,
+      "behind": 360,
+      "tooLarge": false,
+      "count": 32,
+      "registry": false,
+      "migrations": [
+        "db/migrations/039_final_bounded_remediation.sql"
+      ],
+      "planning": []
+    }
+  ],
+  "registryEvidence": [
+    {
+      "ref": "8f65ac7bc2b05d90bc6682af7353fae70d3cba95",
+      "blob": "41a15a223db5c92bd39b63be0110fa49d83a087c",
+      "reservations": [],
+      "maxMigration": 58
+    },
+    {
+      "ref": "07f9a11ce1f0f2cdfa7cf85962a8e5e8819a647f",
+      "blob": "13667f50d818b7aa3708c756173feda4d96cfb8a",
+      "reservations": [],
+      "maxMigration": 53
+    },
+    {
+      "ref": "83626e939cb7b79ca14c1338f83d4739df339c3d",
+      "blob": "16bdd0a576ea3908fbfe5b106f4d4082d597c613",
+      "reservations": [],
+      "maxMigration": 48
+    },
+    {
+      "ref": "fb3f7d650723f66974b7c37cbd25ab1055d16ef0",
+      "blob": "4825f6f9d401b59194ab69a2ebad4d9ee4381b91",
+      "reservations": [],
+      "maxMigration": 54
+    },
+    {
+      "ref": "6c4d828bbaf6c0b8532ea131af10dcc291815767",
+      "blob": "511f3ef3d697ea9a291f96c724f0552e386556dc",
+      "reservations": [
+        {
+          "id": "goal-self-responsibility-migration-059",
+          "path": "db/migrations/059_goal_self_responsibility.sql",
+          "owner": [
+            "common-core-goal-confirmgoal-runtime"
+          ]
+        }
+      ],
+      "maxMigration": 59
+    }
+  ],
+  "planningPatchEvidence": [
+    {
+      "head": "07f9a11ce1f0f2cdfa7cf85962a8e5e8819a647f",
+      "name": "codex/phase4-boundary-composition",
+      "fileCount": 69,
+      "checked": 9,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "83626e939cb7b79ca14c1338f83d4739df339c3d",
+      "name": "codex/phase4-t005-http-prerequisites",
+      "fileCount": 58,
+      "checked": 8,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "fb3f7d650723f66974b7c37cbd25ab1055d16ef0",
+      "name": "codex/phase4-t007-checkin-storage",
+      "fileCount": 72,
+      "checked": 9,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "551d5f0a5a50588c669872bad5a0800f745b5dbd",
+      "name": "codex/s17-final-audit-combination",
+      "fileCount": 6,
+      "checked": 2,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "2c60d28a6f23499ad4391cc588377247dd5b3bb3",
+      "name": "codex/s17-final-two-finding-combination",
+      "fileCount": 6,
+      "checked": 2,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "e4bc446daa470d9d215f888b9b78d31b1aad8a0b",
+      "name": "codex/s17-final-two-finding-combination-4af9199",
+      "fileCount": 6,
+      "checked": 2,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "88ca1f603d874504d41bf53105315173f844b91d",
+      "name": "coord/01-03-consent-authority-candidate",
+      "fileCount": 7,
+      "checked": 7,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "6c4d828bbaf6c0b8532ea131af10dcc291815767",
+      "name": "coord/08-self-goal-responsibility-admission",
+      "fileCount": 10,
+      "checked": 9,
+      "missing": [],
+      "hits": [
+        {
+          "file": "specs/common-core-goal-confirmgoal-runtime/contracts/goal-responsibility-trusted-commit.md",
+          "line": "+059 adds nullable immutable markers to assertions (same Case/Family, participation and exact basis row FKs; no cascade). Replace only assertion policies with equivalent legacy predicates AND marker-null for all ordinary SELECT/INSERT/UPDATE, includi"
+        },
+        {
+          "file": "specs/common-core-goal-confirmgoal-runtime/contracts/goal-responsibility-trusted-commit.md",
+          "line": "+Withdrawal/retraction: in same transaction under fence find marked assertions bound to withdrawing participation only (protected lookup exact IDs; no return body), use 039/040 authorized dependency propagation semantics to mark exact affected curren"
+        },
+        {
+          "file": "specs/common-core-goal-confirmgoal-runtime/contracts/goal-responsibility-trusted-commit.md",
+          "line": "+Only 059 and exact dedicated provisioning script plus existing Goal/004/003 owners; existing Consent route belongs to Consent owner, not this registry. No product code in planning PR. Before runtime work verify remote 059 availability, all exact sha"
+        },
+        {
+          "file": "specs/common-core-goal-confirmgoal-runtime/plan.md",
+          "line": "+`.specify/implementation-ownership.json` adds 059, exact goal-responsibility provisioning script and narrow Evidence/service seam entries only; existing ownership of route, schema, auth, Goal, shared outputs and idempotency retained/selected per lon"
+        },
+        {
+          "file": "specs/common-core-goal-confirmgoal-runtime/plan.md",
+          "line": "+| db/migrations/059_goal_self_responsibility.sql | common-core-goal-confirmgoal-runtime (proposed exact forward migration; reservation not effective until merge) |"
+        },
+        {
+          "file": "specs/common-core-goal-confirmgoal-runtime/plan.md",
+          "line": "+Current main registry reserves through 058. Remote branch listing returned 334 refs/324 distinct heads; the full per-head reservation scan hit the tool call ceiling and is NOT complete. The 059 reservation and shared writer acknowledgement remain BL"
+        },
+        {
+          "file": "specs/common-core-goal-confirmgoal-runtime/tasks.md",
+          "line": "+- [ ] T2012 [REQ:GCR-016,GCR-017,GCR-018,GCR-005,GCR-010,V1-C22,V1-C28] [VERIFY:bunx vitest run tests/integration/goal-self-responsibility.test.ts tests/db/goal-self-responsibility.test.ts tests/db/goal-responsibility-evidence-upgrade.test.ts tests/"
+        }
+      ]
+    },
+    {
+      "head": "4fe40870d4e05e4e9c093224c7a1ee9e33e406fb",
+      "name": "coord/13-d42-o3-real-authority-intake",
+      "fileCount": 4,
+      "checked": 4,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "9b8c983576b902b21671865f68e01607b25050df",
+      "name": "coord/14-a4003-observer-delivery-plan",
+      "fileCount": 5,
+      "checked": 5,
+      "missing": [],
+      "hits": [
+        {
+          "file": "specs/a4003-continuous-usage/checklist.md",
+          "line": "+- [ ] Independent recheck current exact Head, reservation 060 and finite shared app composition path before actual Registry admission; no PASS claimed."
+        },
+        {
+          "file": "specs/a4003-continuous-usage/contracts/observer-delivery-contract.md",
+          "line": "+Reuse 046 immutable observation and milestone records with no checksum change. Forward candidate 060 adds a minimal Person/context/episode state, per-client ephemeral server-issued lease state (no hardware fingerprint; store only exact verified sess"
+        },
+        {
+          "file": "specs/a4003-continuous-usage/contracts/observer-delivery-contract.md",
+          "line": "+Original independent review: #266 discussion_r4747944390 (exact content lease) and discussion_r4747944395 (short offline continuity). Revision 2 selects a concrete session-bound lease/nonce/generation protocol and makes the bounded-observation assum"
+        },
+        {
+          "file": "specs/a4003-continuous-usage/plan.md",
+          "line": "+2. Forward-only candidate 060 adds finite Person-scoped episode and foreground lease authority plus immutable transmission/ack facts, backed by existing observations/reminders. One open episode per Person/context (DB uniqueness), server clock, exact"
+        },
+        {
+          "file": "specs/a4003-continuous-usage/plan.md",
+          "line": "+New candidate exact migration `db/migrations/060_a4003_usage_episode_delivery.sql` owned by a4003-continuous-usage; 059 belongs to proposed #265, 060 reservation only after collision check and registry merge. Candidate additions to existing shared e"
+        }
+      ]
+    },
+    {
+      "head": "aee468b793a55c83ccef87303d532fdb7b67b666",
+      "name": "plan/011-digital-use-node-manifest-routing-foundation",
+      "fileCount": 4,
+      "checked": 4,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "496f8d33c7147fcb77848fa1acc8e990d75c2ab0",
+      "name": "plan/012-digital-use-assessment-runtime",
+      "fileCount": 4,
+      "checked": 4,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "fd0fba32f1eb58b8cb99743fb7c2ef717aaaa08a",
+      "name": "plan/012-digital-use-assessment-runtime-reconciliation",
+      "fileCount": 4,
+      "checked": 4,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "f2d13df2d12e7a75e09da4ebcf22fe6579e008a4",
+      "name": "plan/013-digital-use-family-alliance-runtime",
+      "fileCount": 4,
+      "checked": 4,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "81de51936a34360ff4b1aaca9b18c7434f21e7b5",
+      "name": "plan/014-digital-use-phone-use-contract-runtime",
+      "fileCount": 4,
+      "checked": 4,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "26652fe800563f1b3c1be222ff8a111f29c70f3b",
+      "name": "plan/015-digital-use-review-runtime",
+      "fileCount": 4,
+      "checked": 4,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "d378b3f77447cdc0ade2c19245f9b98567f88cca",
+      "name": "plan/015-digital-use-review-runtime-authority-reconciliation",
+      "fileCount": 4,
+      "checked": 4,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "40d6c4e19b9207b287aec03c5ba02868260dd8fe",
+      "name": "plan/016-psychological-behavioral-intervention-contract",
+      "fileCount": 4,
+      "checked": 4,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "e6bbe464e518f5cc18d5935f825898960844fa2a",
+      "name": "plan/016-psychological-behavioral-intervention-contract-authority-reconciliation",
+      "fileCount": 4,
+      "checked": 4,
+      "missing": [],
+      "hits": [
+        {
+          "file": "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation/plan.md",
+          "line": "+| FR-059 | §11 exact audit binding | T1609 |"
+        },
+        {
+          "file": "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation/plan.md",
+          "line": "+| FR-060 | §11 audit not professional truth | T1609/T1613 |"
+        },
+        {
+          "file": "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation/plan.md",
+          "line": "+| FR-061 | §4.4 candidate without fake approval | T1610 |"
+        },
+        {
+          "file": "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation/plan.md",
+          "line": "+| FR-062 | §1/§4.4 production unavailable | T1610 |"
+        },
+        {
+          "file": "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation/plan.md",
+          "line": "+| FR-063 | §14/§7.5 no Phase 4/RAG/AI runtime | T1613 |"
+        },
+        {
+          "file": "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation/plan.md",
+          "line": "+| FR-064 | §13 then-next migration | T1601/T1602 |"
+        },
+        {
+          "file": "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation/spec.md",
+          "line": "+FR-059 — Audit SHALL bind exact definition/version/hash, approval proof ref and package context."
+        },
+        {
+          "file": "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation/spec.md",
+          "line": "+FR-060 — Audit SHALL not become a second professional truth store."
+        },
+        {
+          "file": "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation/spec.md",
+          "line": "+FR-061 — Development SHALL permit candidate/draft definitions without falsely marking them production approved."
+        },
+        {
+          "file": "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation/spec.md",
+          "line": "+FR-062 — Production without a real qualified approved reviewer SHALL fail closed as candidate/unavailable."
+        },
+        {
+          "file": "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation/spec.md",
+          "line": "+FR-063 — Slice 16 SHALL create no Phase 4 business truth and no RAG/AI runtime."
+        },
+        {
+          "file": "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation/spec.md",
+          "line": "+FR-064 — Future implementation SHALL allocate the then-next safe migration rather than reusing the historical migration assumption."
+        },
+        {
+          "file": "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation/tasks.md",
+          "line": "+FR-001, FR-064."
+        },
+        {
+          "file": "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation/tasks.md",
+          "line": "+FR-002–FR-010, FR-026, FR-061, FR-064."
+        },
+        {
+          "file": "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation/tasks.md",
+          "line": "+FR-009, FR-010, FR-023, FR-026, FR-051, FR-061."
+        },
+        {
+          "file": "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation/tasks.md",
+          "line": "+FR-055–FR-060."
+        },
+        {
+          "file": "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation/tasks.md",
+          "line": "+FR-020–FR-023, FR-061, FR-062."
+        },
+        {
+          "file": "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation/tasks.md",
+          "line": "+FR-013, FR-024, FR-033, FR-047, FR-049, FR-059, FR-060."
+        },
+        {
+          "file": "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation/tasks.md",
+          "line": "+- FR-001–FR-064 each have one or more executable/static tests;"
+        },
+        {
+          "file": "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation/tasks.md",
+          "line": "+FR-001–FR-064."
+        },
+        {
+          "file": "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation/tasks.md",
+          "line": "+FR-012, FR-018–FR-020, FR-029, FR-032, FR-048, FR-050, FR-054, FR-060, FR-063."
+        },
+        {
+          "file": "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation/tasks.md",
+          "line": "+FR-001–FR-064 read-back."
+        }
+      ]
+    },
+    {
+      "head": "a1d4e4390d313502696493573243adf401dbae90",
+      "name": "plan/017-professional-knowledge-foundation",
+      "fileCount": 4,
+      "checked": 4,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "62020e02c908b870ff4aa445d068d6b09c19405a",
+      "name": "plan/017-professional-knowledge-foundation-authority-reconciliation",
+      "fileCount": 4,
+      "checked": 4,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "9254c6bf387dd5471f7935be056c122fd5508672",
+      "name": "plan/018-professional-retrieval-gold-dataset",
+      "fileCount": 4,
+      "checked": 4,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "575495386d52f58a690155f103107ae0afa9bd6d",
+      "name": "plan/018-professional-retrieval-gold-dataset-authority-reconciliation",
+      "fileCount": 4,
+      "checked": 4,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "a46cb8a9170bcfc253a6ad0d447ebc7dd5f31a05",
+      "name": "plan/019-professional-retrieval-pgvector-readiness",
+      "fileCount": 4,
+      "checked": 4,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "6b50f7456d800e02cbe74222b9c8f4b765026e9b",
+      "name": "plan/020-embedding-provider-adapter-foundation",
+      "fileCount": 4,
+      "checked": 4,
+      "missing": [
+        "specs/020-embedding-provider-adapter-foundation/plan.md",
+        "specs/020-embedding-provider-adapter-foundation/spec.md"
+      ],
+      "hits": [
+        {
+          "file": "specs/020-embedding-provider-adapter-foundation/checklist.md",
+          "line": "+  FR  69 / 69（含 FR-068 strict HTTP_OUTPUT_WRAPPED、FR-069 ambiguous/malformed fail closed）"
+        },
+        {
+          "file": "specs/020-embedding-provider-adapter-foundation/tasks.md",
+          "line": "+| T006 | I2 Adapter（config / transport / protocol） | FR-002、FR-022..FR-027、FR-042、FR-068、FR-069；`plan.md` §6.12–6.13 |"
+        },
+        {
+          "file": "specs/020-embedding-provider-adapter-foundation/tasks.md",
+          "line": "+| T007 | I3 Validation / error / retry | FR-011..FR-021、FR-028..FR-036、FR-063..FR-069；`plan.md` §6.4–6.7、§6.13.1 |"
+        },
+        {
+          "file": "specs/020-embedding-provider-adapter-foundation/tasks.md",
+          "line": "+| T009 | I5 Contract tests | FR-001..FR-040、FR-053..FR-055、FR-068、FR-069、AS-037..AS-039；`plan.md` §7.3–7.4 |"
+        },
+        {
+          "file": "specs/020-embedding-provider-adapter-foundation/tasks.md",
+          "line": "+| T010 | I6 Architecture / static guards | FR-041、FR-044..FR-052、FR-056..FR-062；NS-001..NS-042；`plan.md` §7.2–7.5 |"
+        },
+        {
+          "file": "specs/020-embedding-provider-adapter-foundation/tasks.md",
+          "line": "+| T011 | I7 Optional real-provider verification | FR-056..FR-062、EVC-01..EVC-10；`plan.md` §8 |"
+        },
+        {
+          "file": "specs/020-embedding-provider-adapter-foundation/tasks.md",
+          "line": "+- [ ] T006 I2 DashScope protocol adapter (config / transport / mapping) — [REQ:FR-022,FR-023,FR-024,FR-025,FR-026,FR-027,FR-042,FR-044,FR-045,FR-068,FR-069] [VERIFY: tests/ai/embedding-dashscope-adapter.test.ts]"
+        },
+        {
+          "file": "specs/020-embedding-provider-adapter-foundation/tasks.md",
+          "line": "+- [ ] T007 I3 validation / error normalization / timeout / retry / cancellation — [REQ:FR-011,FR-012,FR-013,FR-014,FR-015,FR-016,FR-017,FR-018,FR-019,FR-020,FR-021,FR-028,FR-029,FR-030,FR-031,FR-032,FR-033,FR-034,FR-035,FR-036,FR-063,FR-064,FR-065,F"
+        },
+        {
+          "file": "specs/020-embedding-provider-adapter-foundation/tasks.md",
+          "line": "+- [ ] T009 I5 contract test suite completion — [REQ:FR-001,FR-006,FR-009,FR-010,FR-039,FR-040,FR-053,FR-054,FR-055,FR-068,FR-069] [VERIFY: tests/ai/embedding-provider-contract.test.ts tests/ai/embedding-dashscope-adapter.test.ts tests/integration/em"
+        },
+        {
+          "file": "specs/020-embedding-provider-adapter-foundation/tasks.md",
+          "line": "+- [ ] T010 I6 architecture / negative-scope static guards（含 egress-only-seam / Port-only consumer / endpoint policy / dependency boundary）— [REQ:FR-041,FR-044,FR-045,FR-046,FR-049,FR-050,FR-051,FR-052,FR-056,FR-057,FR-058,FR-059,FR-060,FR-061,FR-062"
+        },
+        {
+          "file": "specs/020-embedding-provider-adapter-foundation/tasks.md",
+          "line": "+- [ ] T011 I7 optional real-provider verification (explicit opt-in) — [REQ:FR-056,FR-057,FR-058,FR-059,FR-060,FR-061,FR-062,FR-069] [VERIFY: tests/ai/embedding-provider-verification.test.ts tests/evidence/embedding-provider-verification.json]"
+        },
+        {
+          "file": "specs/020-embedding-provider-adapter-foundation/tasks.md",
+          "line": "+- [ ] T012 I8 canonical regression + STOP at READY FOR AUDIT 2（含 V15 guard blob equality）— [REQ:FR-051,FR-053,FR-055,FR-059; NS-003,NS-018,NS-039] [VERIFY: scripts/verify-all.mjs scripts/guard-static.mjs]"
+        },
+        {
+          "file": "specs/020-embedding-provider-adapter-foundation/tasks.md",
+          "line": "+**Frozen Spec Authority**：FR-011..FR-021、FR-028..FR-036、FR-063..FR-069；`plan.md` §6.4–6.7、§6.13.1。"
+        },
+        {
+          "file": "specs/020-embedding-provider-adapter-foundation/tasks.md",
+          "line": "+**Frozen Spec Authority**：FR-001..FR-040、FR-053..FR-055、FR-068、FR-069；AS-021、AS-037..AS-039；`plan.md` §7.3–7.5。"
+        },
+        {
+          "file": "specs/020-embedding-provider-adapter-foundation/tasks.md",
+          "line": "+**Frozen Spec Authority**：FR-041、FR-044..FR-052、FR-056..FR-062；NS-001..NS-042；AS-035；`plan.md` §7.2–7.5。"
+        },
+        {
+          "file": "specs/020-embedding-provider-adapter-foundation/tasks.md",
+          "line": "+unknown-path）；FR-041/044..052/056..062 的结构证据。"
+        },
+        {
+          "file": "specs/020-embedding-provider-adapter-foundation/tasks.md",
+          "line": "+**Frozen Spec Authority**：FR-056..FR-062、FR-069、EVC-01..EVC-10（EVC-03 含 `observed_response_envelope`）；`plan.md` §8。"
+        }
+      ]
+    },
+    {
+      "head": "5d07b5f77b79805fe2a07401f6cd0736ca4ab892",
+      "name": "plan/021-sparsevec-readiness-spike",
+      "fileCount": 4,
+      "checked": 4,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "3f6d2c0f9ac30bdaab895c9b0e36523ccc844d6d",
+      "name": "plan/022-pg-jieba-lexical-readiness-spike",
+      "fileCount": 4,
+      "checked": 4,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "2c03ca64a53f92acf837816c65630c9546ff7cda",
+      "name": "plan/023-reranker-provider-adapter-foundation",
+      "fileCount": 4,
+      "checked": 4,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "707e51a1ba5f840df0f426bda30d7992c2b576ce",
+      "name": "plan/024-dense-only-retrieval-foundation",
+      "fileCount": 4,
+      "checked": 4,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "63d0e3fa696118d9a50067681d6c7b5eadc25a97",
+      "name": "plan-correction/022-targeted",
+      "fileCount": 4,
+      "checked": 4,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "75d5a2a36ba6eb2257b6140f9a6b027e22157223",
+      "name": "plan-correction/023-targeted",
+      "fileCount": 4,
+      "checked": 4,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "978aa50b95c5e6734ea7350893bd645b4367e7d4",
+      "name": "planfix/020-r5-text-index-reconciliation",
+      "fileCount": 4,
+      "checked": 4,
+      "missing": [],
+      "hits": [
+        {
+          "file": "specs/020-embedding-provider-adapter-foundation/checklist.md",
+          "line": "+  FR  69 / 69（含 FR-068 strict HTTP_OUTPUT_WRAPPED / raw text_index only、FR-069 ambiguous/malformed fail closed）"
+        },
+        {
+          "file": "specs/020-embedding-provider-adapter-foundation/plan.md",
+          "line": "+**Response 错误码层级（Revision 5 以 Frozen Spec §2.3 / FR-068 / §14.2 为准；既有其它条目层错误码不变）**"
+        },
+        {
+          "file": "specs/020-embedding-provider-adapter-foundation/plan.md",
+          "line": "+| 成功响应解析字段（严格 `HTTP_OUTPUT_WRAPPED`） | `request_id`、`output.embeddings[].text_index`、`output.embeddings[].embedding`、`output.embeddings[].sparse_embedding[]`、`usage.total_tokens`、`usage.prompt_tokens?`；top-level `embeddings` 不是 native HTTP success |"
+        },
+        {
+          "file": "specs/020-embedding-provider-adapter-foundation/plan.md",
+          "line": "+| FR-005 | 6.3, 6.4, 6.13.1 | 契约测试：合法 raw `text_index=0,1`（含乱序）→ N 条输入对应 N 条输出，`items[k].index === k`；非法 raw ordinal 按 FR-068 fail closed |"
+        },
+        {
+          "file": "specs/020-embedding-provider-adapter-foundation/plan.md",
+          "line": "+| FR-068 | 6.13.1 | T-ADAPTER/契约测试：仅 `output.embeddings` 成功；flat SDK-like / `data`/`result`/`payload`/`response.embeddings` / 任意深层均 `MALFORMED_PROVIDER_RESPONSE`；合法 `text_index` 唯一映射；缺失/非 number/非整数/越界/重复/仅 outer `index` 均 `TERMINAL / MALFORMED_PROV"
+        },
+        {
+          "file": "specs/020-embedding-provider-adapter-foundation/plan.md",
+          "line": "+`observed_response_envelope` 为必填字段（Spec FR-057 / FR-069 / EVC-03）：成功的 MODE A provider evidence 必须为 `HTTP_OUTPUT_WRAPPED`；若真实观测到 flat SDK-like、其它 shape 或非法 raw `text_index`，只能形成失败证据并保持 `PROVIDER_NOT_VERIFIED`。本字段是 schema 合同，不代表 T011 已执行或已存在 provider "
+        },
+        {
+          "file": "specs/020-embedding-provider-adapter-foundation/plan.md",
+          "line": "+- Revision 5 delta: outer native HTTP ordinal `index` → `text_index` only；§6.4、§6.6、§6.13.1、FR-005/FR-068/AS-037/NS-042/EVC-03/C20-22 与现有 tasks/checklist 已定向协调；既有覆盖编号不变。"
+        },
+        {
+          "file": "specs/020-embedding-provider-adapter-foundation/spec.md",
+          "line": "+- **FR-068 — SHALL**：MODE A native HTTP success parser 只允许 `HTTP_OUTPUT_WRAPPED`（`output.embeddings`）这一官方 documented HTTP envelope，并在 Adapter seam 内 normalize 为统一 `NormalizedProviderResponse`；top-level `embeddings` 仅属于 SDK response surface，在 native "
+        }
+      ]
+    },
+    {
+      "head": "03f667b94a6c1931c685cb66d081edba61c67709",
+      "name": "spec/008-problem-formulation-core",
+      "fileCount": 6,
+      "checked": 6,
+      "missing": [],
+      "hits": [
+        {
+          "file": "specs/008-problem-formulation-core/checklists/requirements-quality.md",
+          "line": "+| CQ-059 | same Family + same Case validation is explicit | cross-Case/cross-Family ref can pass |"
+        },
+        {
+          "file": "specs/008-problem-formulation-core/checklists/requirements-quality.md",
+          "line": "+| CQ-060 | assertion/observation current validity checks supersession + validity window | stale Evidence can Confirm |"
+        },
+        {
+          "file": "specs/008-problem-formulation-core/checklists/requirements-quality.md",
+          "line": "+| CQ-061 | UNKNOWN/NOT_COLLECTED/DECLINED cannot satisfy positive support | unknown is promoted to fact |"
+        },
+        {
+          "file": "specs/008-problem-formulation-core/checklists/requirements-quality.md",
+          "line": "+| CQ-062 | conflicts retain all relevant sides/no winner | one source can silently overwrite conflict |"
+        },
+        {
+          "file": "specs/008-problem-formulation-core/checklists/requirements-quality.md",
+          "line": "+| CQ-063 | primary problem and each key factor require positive support | unsupported deterministic claim can persist |"
+        },
+        {
+          "file": "specs/008-problem-formulation-core/checklists/requirements-quality.md",
+          "line": "+| CQ-064 | nested evidence refs are reconciled to top-level snapshot | hidden/untracked support refs can exist |"
+        },
+        {
+          "file": "specs/008-problem-formulation-core/checklists/requirements-quality.md",
+          "line": "+| CQ-065 | dependency union is traceable and bounded | dependency payload embeds arbitrary bodies |"
+        },
+        {
+          "file": "specs/008-problem-formulation-core/checklists/requirements-quality.md",
+          "line": "+| CQ-066 | Confirm revalidates all determinable dependencies | dependency validation happens only at Present |"
+        },
+        {
+          "file": "specs/008-problem-formulation-core/checklists/requirements-quality.md",
+          "line": "+| CQ-067 | unsupported future dependency registry is reported as not currently verifiable, not guessed valid | false verification claim |"
+        },
+        {
+          "file": "specs/008-problem-formulation-core/checklists/requirements-quality.md",
+          "line": "+| CQ-068 | NEEDS_REVIEW propagation remains explicitly deferred | future propagation engine is partially invented |"
+        },
+        {
+          "file": "specs/008-problem-formulation-core/checklists/requirements-quality.md",
+          "line": "+| CQ-069 | Start: INTAKE→ASSESSMENT only | extra phase transitions |"
+        }
+      ]
+    },
+    {
+      "head": "0960bebf7b373567443da0664f2f585861204f47",
+      "name": "spec/011-digital-use-node-manifest-routing-foundation",
+      "fileCount": 1,
+      "checked": 1,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "5e397fee86eb29da1acc1a5a1d176e0c73aa8849",
+      "name": "spec/012-digital-use-assessment-runtime",
+      "fileCount": 1,
+      "checked": 1,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "07f3692b9f4e79b98a27a0c7f21913e0e6776b34",
+      "name": "spec/013-digital-use-family-alliance-runtime",
+      "fileCount": 1,
+      "checked": 1,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "3984a04b1b30b2beb96f146f65668bfb95ae05a3",
+      "name": "spec/014-digital-use-phone-use-contract-runtime",
+      "fileCount": 1,
+      "checked": 1,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "246465f00156d37c03d33fd638ae9e605ceab3d9",
+      "name": "spec/015-digital-use-review-runtime",
+      "fileCount": 1,
+      "checked": 1,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "bbbee99c7d81380459b0b2dbe057893fb7651c07",
+      "name": "spec/015-digital-use-review-runtime-authority-reconciliation",
+      "fileCount": 1,
+      "checked": 1,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "05aa4594cbb99c433035f9fa313376a7fec99785",
+      "name": "spec/016-psychological-behavioral-intervention-contract",
+      "fileCount": 1,
+      "checked": 1,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "0b0385f6efa07e930a09874d914453a0743cebbf",
+      "name": "spec/016-psychological-behavioral-intervention-contract-authority-reconciliation",
+      "fileCount": 1,
+      "checked": 1,
+      "missing": [],
+      "hits": [
+        {
+          "file": "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation/spec.md",
+          "line": "+FR-059 — Audit SHALL bind exact definition/version/hash, approval proof ref and package context."
+        },
+        {
+          "file": "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation/spec.md",
+          "line": "+FR-060 — Audit SHALL not become a second professional truth store."
+        },
+        {
+          "file": "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation/spec.md",
+          "line": "+FR-061 — Development SHALL permit candidate/draft definitions without falsely marking them production approved."
+        },
+        {
+          "file": "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation/spec.md",
+          "line": "+FR-062 — Production without a real qualified approved reviewer SHALL fail closed as candidate/unavailable."
+        },
+        {
+          "file": "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation/spec.md",
+          "line": "+FR-063 — Slice 16 SHALL create no Phase 4 business truth and no RAG/AI runtime."
+        },
+        {
+          "file": "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation/spec.md",
+          "line": "+FR-064 — Future implementation SHALL allocate the then-next safe migration rather than reusing the historical migration assumption."
+        }
+      ]
+    },
+    {
+      "head": "22e69a546e00a37b6bf26fb3e28b10e18fd6f024",
+      "name": "spec/017-professional-knowledge-foundation",
+      "fileCount": 1,
+      "checked": 1,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "9763bfd796aca9dbac20a94137dc330ef2b15971",
+      "name": "spec/017-professional-knowledge-foundation-authority-reconciliation",
+      "fileCount": 1,
+      "checked": 1,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "4624b3df6d59c6055421e175b95051782615de9a",
+      "name": "spec/018-professional-retrieval-gold-dataset",
+      "fileCount": 1,
+      "checked": 1,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "1f7f6804e99dd688a91accc73a18519c8cd69a2a",
+      "name": "spec/018-professional-retrieval-gold-dataset-authority-reconciliation",
+      "fileCount": 1,
+      "checked": 1,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "9c02823268c564bde15bc7cd7caf76fa43164ca2",
+      "name": "spec/019-professional-retrieval-pgvector-readiness",
+      "fileCount": 1,
+      "checked": 1,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "95c37f45fade2dde9c90d2f16ba0e8430beadb1e",
+      "name": "spec/020-embedding-provider-adapter-foundation",
+      "fileCount": 1,
+      "checked": 1,
+      "missing": [
+        "specs/020-embedding-provider-adapter-foundation/spec.md"
+      ],
+      "hits": []
+    },
+    {
+      "head": "8792c4cf4e366b5507ac451a68cd31b73e7f5261",
+      "name": "spec/021-sparsevec-readiness-spike",
+      "fileCount": 1,
+      "checked": 1,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "c583e7d67d3cca7bb5b9f1b533f08448c2362334",
+      "name": "spec/022-pg-jieba-lexical-readiness-spike",
+      "fileCount": 1,
+      "checked": 1,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "8fae7497df58446ad034d2986168f6a912444eb3",
+      "name": "spec/023-reranker-provider-adapter-foundation",
+      "fileCount": 1,
+      "checked": 1,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "c3e77df03173c9ff7d856186fe09a366ba64b985",
+      "name": "spec/024-dense-only-retrieval-foundation",
+      "fileCount": 1,
+      "checked": 1,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "210363fb3e6a739c49c4aa6e95338b80935dd465",
+      "name": "spec-correction/022-governance",
+      "fileCount": 1,
+      "checked": 1,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "092c18d514d46a1e4e40f3544d428302cde00fa8",
+      "name": "spec-correction/023-targeted",
+      "fileCount": 1,
+      "checked": 1,
+      "missing": [],
+      "hits": []
+    },
+    {
+      "head": "1e1589924e557a82ff37558d677645da7fc7e9fc",
+      "name": "specfix/020-r5-text-index-contract",
+      "fileCount": 1,
+      "checked": 1,
+      "missing": [],
+      "hits": [
+        {
+          "file": "specs/020-embedding-provider-adapter-foundation/spec.md",
+          "line": "+- **FR-068 — SHALL**：MODE A native HTTP success parser 只允许 `HTTP_OUTPUT_WRAPPED`（`output.embeddings`）这一官方 documented HTTP envelope，并在 Adapter seam 内 normalize 为统一 `NormalizedProviderResponse`；top-level `embeddings` 仅属于 SDK response surface，在 native "
+        }
+      ]
+    }
+  ],
+  "missingPatchFullFileReadback": [
+    {
+      "head": "6b50f7456d800e02cbe74222b9c8f4b765026e9b",
+      "path": "specs/020-embedding-provider-adapter-foundation/plan.md",
+      "blob": "b723883dd94c7f497c385b87a539edf2e2324c00",
+      "lines": 2098,
+      "hits": []
+    },
+    {
+      "head": "6b50f7456d800e02cbe74222b9c8f4b765026e9b",
+      "path": "specs/020-embedding-provider-adapter-foundation/spec.md",
+      "blob": "76c10f4fc81907cb1dcb37f5d522ec7086efef5b",
+      "lines": 1546,
+      "hits": []
+    },
+    {
+      "head": "95c37f45fade2dde9c90d2f16ba0e8430beadb1e",
+      "path": "specs/020-embedding-provider-adapter-foundation/spec.md",
+      "blob": "76c10f4fc81907cb1dcb37f5d522ec7086efef5b",
+      "lines": 1546,
+      "hits": []
+    }
+  ],
+  "conclusion": {
+    "competing059": "none found in compared outstanding refs or actual main registry",
+    "competing060": "none found other than #266's stated conditional 060 candidate",
+    "actualNewMigrationFiles059to069": [],
+    "candidate059": "#265 only, not effective until Owner merge",
+    "candidate060": "#266 only, proposed not effective",
+    "sameNumberFutureChanges": "require immediate recheck before owner merge and implementation",
+    "sharedWriter": "AI 2 #247 acknowledgement still missing; no admission or merge claim",
+    "independentAudit": "required, do not claim complete Audit 1"
+  }
+}
