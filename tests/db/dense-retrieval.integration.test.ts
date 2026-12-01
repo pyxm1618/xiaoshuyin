@@ -1138,7 +1138,7 @@ describe('Slice 24 current Case admission', () => {
           let capturedDb: CandidateBDatabase | undefined;
           let candidatePayload: string[] = [];
           let selectionCount = 0;
-          let malformedSelection: 'foreign' | 'duplicate' | 'attempt' | 'leak' | 'unawaited' | undefined;
+          let malformedSelection: 'foreign' | 'duplicate' | 'attempt' | 'leak' | 'getter' | 'iterator' | 'unawaited' | undefined;
           const tailId = oracle[24]!.id;
           const tailRef = window.cohort.find(row => row.id === tailId)!;
           const tailText = secondChunks.find(chunk => chunk.chunkHash === tailRef.chunkHash)!.text;
@@ -1185,9 +1185,21 @@ describe('Slice 24 current Case admission', () => {
               permissionRef: bRerankPermissionRef, sourceRightsRef: 'synthetic-source-rights', expiresAt: expiry,
             };
           });
+          const receiptDriftMarker = 't2410-test-receipt-drift';
+          const readCurrentLexicalBinding = async (db: CandidateBDatabase) => {
+            const receipt = await (strictJieba ? readReal : readControl)(db);
+            const { rows: [state] } = await db.query<{ name: string }>(
+              "SELECT current_setting('application_name') AS name",
+            );
+            if (receipt && state?.name === receiptDriftMarker) {
+              // A test-only session marker forces an observed receipt mismatch without changing the installed lexicon.
+              return { ...receipt, extensionVersion: receipt.extensionVersion + '-changed' };
+            }
+            return receipt;
+          };
           const candidateB: Parameters<typeof retrieveCandidateBContext>[0]['candidateB'] = {
             config: bindingConfig,
-            readLexicalBinding: strictJieba ? readReal : readControl,
+            readLexicalBinding: readCurrentLexicalBinding,
             async select(db, view) {
               selectionCount++;
               capturedDb = db;
@@ -1212,6 +1224,14 @@ describe('Slice 24 current Case admission', () => {
                 void db.query('SELECT CAST($1 AS integer)', ['invalid technical integer']);
               }
               candidatePayload = [tailText, firstDenseText];
+              if (malformedSelection === 'getter') {
+                return { attemptId: view.attemptId, get ids(): readonly string[] { throw new Error(tailText); } };
+              }
+              if (malformedSelection === 'iterator') {
+                const ids = [tailId, firstDenseId];
+                ids[Symbol.iterator] = () => { throw new Error(tailText); };
+                return { attemptId: view.attemptId, ids };
+              }
               return { attemptId: malformedSelection === 'attempt' ? 'foreign-attempt' : view.attemptId,
                 ids: malformedSelection === 'duplicate' ? [tailId, tailId] :
                   malformedSelection === 'foreign' ? ['unadmitted'] : [tailId, firstDenseId] };
@@ -1250,6 +1270,16 @@ describe('Slice 24 current Case admission', () => {
           expect(queryTransport).toHaveBeenCalledTimes(bQueryCalls);
           expect(bRerank).not.toHaveBeenCalled();
           bQueryPermission.mockClear();
+          await expect(retrieveB({
+            ...candidateB,
+            async readLexicalBinding(db) {
+              const receipt = await readCurrentLexicalBinding(db);
+              if (!receipt) return null;
+              return { ...receipt, get extensionVersion(): string { throw new Error(tailText); } };
+            },
+          })).rejects.toMatchObject({ code: 'FAILED', message: 'B_LOCAL_OPERATION_FAILED' });
+          expect(bQueryPermission).not.toHaveBeenCalled();
+          expect(queryTransport).toHaveBeenCalledTimes(bQueryCalls);
           const bResult = await retrieveB();
           expect(bResult).toMatchObject({
             status: 'OK',
@@ -1259,10 +1289,10 @@ describe('Slice 24 current Case admission', () => {
           expect(bRerank).toHaveBeenCalledTimes(1);
           expect(rerankRequest).toMatchObject({ candidateB: bQueryPermission.mock.calls[0]![1].candidateB });
           await expect(capturedDb!.query('SELECT 1')).rejects.toMatchObject({ code: 'INVALID' });
-          for (const invalid of ['foreign', 'duplicate', 'attempt', 'leak', 'unawaited'] as const) {
+          for (const invalid of ['foreign', 'duplicate', 'attempt', 'leak', 'getter', 'iterator', 'unawaited'] as const) {
             malformedSelection = invalid;
             await expect(retrieveB()).rejects.toMatchObject({
-              code: invalid === 'leak' ? 'FAILED' : 'INVALID',
+              code: ['leak', 'getter', 'iterator'].includes(invalid) ? 'FAILED' : 'INVALID',
               message: invalid === 'unawaited' ? 'B_DATABASE_QUERY_NOT_AWAITED' : expect.not.stringContaining(tailText),
             });
           }
@@ -1316,6 +1346,28 @@ describe('Slice 24 current Case admission', () => {
           await expect(retrieveB()).rejects.toMatchObject({ code: 'STALE', message: 'RERANK_PROCESSING_PERMISSION_CHANGED' });
           duringRerank = undefined;
           expect(bRerank).toHaveBeenCalledTimes(4);
+          const setReceiptMarker = async (name: string) => {
+            await generationPool.query("SELECT set_config('application_name', $1, false)", [name]);
+          };
+          const beforeReceiptDrift = { ...bindingConfig };
+          duringQuery = () => setReceiptMarker(receiptDriftMarker);
+          try {
+            await expect(retrieveB()).rejects.toMatchObject({ code: 'STALE', message: 'B_LEXICAL_BINDING_CHANGED' });
+            expect(bindingConfig).toEqual(beforeReceiptDrift);
+            expect(bRerank).toHaveBeenCalledTimes(4);
+          } finally {
+            duringQuery = undefined;
+            await setReceiptMarker('');
+          }
+          duringRerank = () => setReceiptMarker(receiptDriftMarker);
+          try {
+            await expect(retrieveB()).rejects.toMatchObject({ code: 'STALE', message: 'B_LEXICAL_BINDING_CHANGED' });
+            expect(bindingConfig).toEqual(beforeReceiptDrift);
+            expect(bRerank).toHaveBeenCalledTimes(5);
+          } finally {
+            duringRerank = undefined;
+            await setReceiptMarker('');
+          }
           vi.stubGlobal('fetch', rerankHttp);
 
           const excludedReviewer = await fixture.login('excluded-digest-reviewer');

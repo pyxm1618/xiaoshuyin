@@ -493,13 +493,17 @@ async function prepareCandidateBAttempt(tx: pg.PoolClient, operations: Candidate
   };
   const readBoundReceipt = async (client: pg.PoolClient) => {
     assertCurrentConfig();
-    const observed = await withCandidateBDatabase(client, readLexicalBinding);
+    const observed = await withCandidateBDatabase(client, async db => {
+      const receipt = await readLexicalBinding(db);
+      if (!receipt) return null;
+      const { extension, extensionVersion, configuration, dictionarySetting } = receipt;
+      return { extension, extensionVersion, configuration, dictionarySetting };
+    });
     assertCurrentConfig();
     if (!observed || observed.extension !== config.extension || observed.configuration !== config.configuration ||
         observed.dictionarySetting !== config.dictionarySetting ||
         typeof observed.extensionVersion !== 'string' || !observed.extensionVersion.trim()) return null;
-    return { extension: observed.extension, extensionVersion: observed.extensionVersion,
-      configuration: observed.configuration, dictionarySetting: observed.dictionarySetting };
+    return observed;
   };
   const receipt = await readBoundReceipt(tx);
   if (!receipt) fail('BLOCKED', 'B_LEXICAL_BINDING_UNAVAILABLE');
@@ -792,12 +796,22 @@ async function selectCandidateB(
     corpus: Object.freeze(corpus),
     denseRanking: Object.freeze(ranking.map(rank => Object.freeze({ ...rank }))),
   });
-  const selected = await withCandidateBDatabase(tx, db => attempt.select(db, view));
-  if (!selected || selected.attemptId !== view.attemptId ||
-      !Array.isArray(selected.ids) || !selected.ids.length || selected.ids.length > 20) {
-    fail('INVALID', 'B_SELECTION_INVALID');
-  }
-  const ids = [...selected.ids];
+  const selected = await withCandidateBDatabase(tx, async db => {
+    const selection = await attempt.select(db, view);
+    if (!selection) return null;
+    const { attemptId, ids } = selection;
+    if (!Array.isArray(ids)) return null;
+    const length = ids.length;
+    if (!Number.isSafeInteger(length) || length < 1 || length > 20) return null;
+    const copied: string[] = [];
+    for (const id of ids) {
+      if (copied.length >= length) return null;
+      copied.push(id);
+    }
+    return copied.length === length ? { attemptId, ids: copied } : null;
+  });
+  if (!selected || selected.attemptId !== view.attemptId) fail('INVALID', 'B_SELECTION_INVALID');
+  const { ids } = selected;
   if (new Set(ids).size !== ids.length || ids.some(id => typeof id !== 'string' || !admitted.has(id))) {
     fail('INVALID', 'B_SELECTION_INVALID');
   }
