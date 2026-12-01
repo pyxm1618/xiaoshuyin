@@ -464,6 +464,48 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     else expectCurrent(after, destination);
   });
 
+  it('keeps A2001 at its initial invitation after raw messages, command replay, and repeated reads', async () => {
+    const f = await fixture('a2001-raw-dialogue');
+    const scene = await triage(f, false, 'A', 'A');
+    expectCurrent(scene, 'A2001');
+
+    const readNode = () => app.inject({
+      method: 'GET', url: `/api/v1/cases/${f.caseId}/scene/nodes/A2001`,
+      headers: auth(f.manager.token),
+    });
+    const before = await readNode();
+    expect(before.statusCode, before.body).toBe(200);
+    expect(before.json().content.question.options.map((option: { value: string }) => option.value))
+      .toEqual(['GENERAL_ADVICE']);
+
+    for (const content of ['嗯，让我再想想', '我也说不清楚']) {
+      const command = {
+        method: 'POST' as const,
+        url: `/api/v1/cases/${f.caseId}/messages`,
+        headers: commandHeaders(f.manager.token),
+        payload: { content },
+      };
+      const receipt = await app.inject(command);
+      expect(receipt.statusCode, receipt.body).toBe(201);
+      expect(receipt.json()).toEqual({
+        id: expect.any(String), caseId: f.caseId, recordedAt: expect.any(String),
+      });
+      const replay = await app.inject(command);
+      expect(replay.statusCode, replay.body).toBe(201);
+      expect(replay.json()).toEqual(receipt.json());
+
+      const stored = await admin.query(
+        'SELECT id, content FROM dialogue_messages WHERE case_id = $1 AND content = $2',
+        [f.caseId, content]
+      );
+      expect(stored.rows).toEqual([{ id: receipt.json().id, content }]);
+      for (const read of [await readNode(), await readNode()]) {
+        expect(read.statusCode, read.body).toBe(200);
+        expect(read.json().content).toEqual(before.json().content);
+      }
+    }
+  });
+
   it('runs the full canonical Slice 12 production orchestration without LLM, RAG, or network route truth', async () => {
     visitedNodes.clear();
     networkRouteTruthCalls = 0;

@@ -409,6 +409,11 @@ A2001 MUST NOT be inferred from absence of A2002/A2003, total duration, historic
 
 The initial A2001 read explains the integrated basis and invites the parent to request advice. The command accepts a separate explicit intent to continue the concern or return to other content. The table reserves the three clarification options for an intent that is still unclear after one repeat. The read identifies the unavailable clarification state while no such repeat is recorded.
 
+The conversational requirement starts only within the current A2001 visit of the authorized caregiver. A successfully evaluated first unclear answer results in exactly one repeat of the advice question. Its release must be attributable to the validated decision for that answer. A distinct subsequent answer to the released repeat must separately be evaluated as unclear before the three choices become available, in the order fixed by A2001: other content, continue the phone concern, advice. A resolved intent uses its existing route without requiring a repeat or fallback. This is downstream of the integrated triage conclusion, per V1-D02.
+
+The server must distinguish an unclear intent from a missing decision, rejected candidate, Safety hold, invalidated version, failed invocation or blocked/unreleased repeat. Read access and raw message persistence provide no evidence of an evaluated intent or actual release. A saved repeat can be offered again through the authorized resume path as the same response; it does not count as a further question. The repeat and fallback are scoped to the current visit and caregiver and do not affect eligibility, Evidence truth, or another caregiver's dialogue. See V1 Technical Design §§15, 18 and Phase 2 / Phase 3.
+
+
 Approved downstream outcomes remain:
 
 - general Digital Use advice → A1000;
