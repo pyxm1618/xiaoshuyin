@@ -96,6 +96,9 @@ describe('Dialogue run admission through the authenticated Case message route', 
 
     const statusUrl = `/api/v1/ai-runs/${receipt.run_id}`;
     expect(duplicates.map((response) => response.headers.location)).toEqual([statusUrl, statusUrl]);
+    const immediate = await app.inject({ url: statusUrl, headers: auth(actor.token) });
+    expect(immediate.statusCode).toBe(200);
+    expect(immediate.json()).toEqual(receipt);
     await app.close();
     app = await buildApp();
     await app.ready();
@@ -147,6 +150,16 @@ describe('Dialogue run admission through the authenticated Case message route', 
     expect((await createFamily(app, stranger.token, 'dialogue-run-stranger')).statusCode).toBe(201);
     const denied = await app.inject({ url: statusUrl, headers: auth(stranger.token) });
     expect(denied.statusCode).toBe(404);
+    const participantReply = await app.inject({
+      method: 'POST',
+      url: `/api/v1/participations/${invitation.json().participationId}/responses`,
+      headers: commandHeaders(otherActor.token, 'dialogue-participant-reply'),
+      payload: { content: '这是参与者的独立回复。' },
+    });
+    expect(participantReply.statusCode).toBe(201);
+    expect(participantReply.json()).toMatchObject({ caseId, authorPersonId: otherActor.personId });
+    const admittedRuns = await database.query('SELECT id FROM ai_runs WHERE case_id = $1', [caseId]);
+    expect(admittedRuns.rows).toEqual([{ id: receipt.run_id }]);
     const otherActorRead = await app.inject({ url: statusUrl, headers: auth(otherActor.token) });
     expect(otherActorRead.statusCode).toBe(404);
     const otherActorReplay = await app.inject({
