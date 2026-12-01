@@ -67,12 +67,13 @@ describe('compliance feature policy integration', () => {
       version: number;
       effectiveFrom: Date;
       applicability?: 'REQUIRED' | 'NOT_APPLICABLE' | 'UNKNOWN';
+      minorAccessRule?: 'BASELINE' | 'MINORS_BLOCKED';
     }
   ): Promise<string> {
     const applicability = input.applicability ?? 'NOT_APPLICABLE';
     const result = await migrator.query<{ id: string }>(
       `SELECT app.publish_compliance_feature_policy(
-         $1,'v1',$2,$3,$4,'BASELINE',$5,'BASELINE',$5,$6,$7,$8,'migration:integration'
+         $1,'v1',$2,$3,$4,$9,$5,'BASELINE',$5,$6,$7,$8,'migration:integration'
        ) AS id`,
       [
         code,
@@ -83,6 +84,7 @@ describe('compliance feature policy integration', () => {
         applicability === 'UNKNOWN' ? null : 'reviewed basis',
         applicability === 'UNKNOWN' ? null : 'evidence://integration',
         input.effectiveFrom,
+        input.minorAccessRule ?? 'BASELINE',
       ]
     );
     return result.rows[0]!.id;
@@ -156,6 +158,54 @@ describe('compliance feature policy integration', () => {
     expect(result.featureContractRevision).toBe('v1');
     expect(result.applicability).toBe('NOT_APPLICABLE');
     expect(result.evaluatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  });
+
+  it.each([
+    { lane: 'person processing', minorAccessRule: 'BASELINE', targetRequired: true },
+    { lane: 'policy-only actor', minorAccessRule: 'MINORS_BLOCKED', targetRequired: false },
+  ] as const)('blocks unauthorized persisted age provenance for $lane', async ({
+    minorAccessRule, targetRequired,
+  }) => {
+    const code = featureCode(`PROVENANCE_${minorAccessRule}`);
+    await publish(code, {
+      expectedVersion: null,
+      version: 1,
+      effectiveFrom: new Date(Date.now() - 60_000),
+      minorAccessRule,
+    });
+
+    const evaluate = () => withDrizzleRlsTransaction(
+      pool,
+      {
+        familyId,
+        accountId: owner.accountId,
+        personId: owner.personId,
+        purpose: 'COMPLIANCE_EVALUATION',
+      },
+      (tx, client) => evaluateComplianceAtTransactionTime(tx, client, {
+        descriptor: descriptor(code),
+        actorPersonId: owner.personId,
+        targetPersonId: targetRequired ? owner.personId : null,
+        supportedObligations: SUPPORTED,
+      })
+    );
+
+    expect((await evaluate()).gate).toBe('ALLOW');
+    await admin.query(
+      "UPDATE person_compliance_profiles SET verified_source = 'AI_HYPOTHESIS' WHERE person_id = $1",
+      [owner.personId]
+    );
+    try {
+      expect(await evaluate()).toMatchObject({
+        gate: 'BLOCK',
+        reasonCode: 'COMPLIANCE_AGE_UNKNOWN',
+      });
+    } finally {
+      await admin.query(
+        "UPDATE person_compliance_profiles SET verified_source = 'SELF_STATEMENT' WHERE person_id = $1",
+        [owner.personId]
+      );
+    }
   });
 
   it('runtime sees only the currently effective row; future-only fails closed', async () => {

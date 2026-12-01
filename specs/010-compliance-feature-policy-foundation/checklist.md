@@ -331,3 +331,7 @@ Planning-contract review after remediation contains no FAIL item.
 **SLICE 10 — PLAN FROZEN**
 
 This checklist records the Implement Gate as **OPEN** because the Slice 9 Drizzle foundation is merged and verified on current main. T1001 must revalidate those facts at development start before any production edit.
+
+## Bounded follow-up — Persisted age provenance
+
+- [ ] CHK-T1013 — Known age with an unauthorized persisted provenance source fails closed for person processing and the actor-only age threshold. Existing Family and Member writer choices, guardian grant administration, consent scope, and feature-policy behavior remain covered by positive controls and regressions. Trace FR-031/FR-032 and V1-C39.
