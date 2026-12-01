@@ -137,7 +137,7 @@ export type DigitalUseContentProvenanceType = z.infer<typeof DigitalUseContentPr
 export const DigitalUseContentQuestion = z.strictObject({
   text: z.string().min(1),
   selection: z.enum(['SINGLE', 'MULTI']),
-  submissionKind: z.literal('TARGET_SELECTION'),
+  submissionKind: z.enum(['TARGET_SELECTION', 'CHOICE']),
   minSelections: z.number().int().min(0),
   maxSelections: z.number().int().min(1),
   options: z.array(

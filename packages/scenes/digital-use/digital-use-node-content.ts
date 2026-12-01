@@ -79,6 +79,52 @@ export const DIGITAL_USE_TARGET_SELECTION_CONTENT = Object.freeze({
   }),
 });
 
+// The V1 table gives A2002 its three choices and A2003 its four interview
+// prompts. Historical reads retain the precise registration snapshot.
+const TRIAGE_CONTENT_VERSION = 'digital-use-family-triage-content-v1';
+const TRIAGE_PROVENANCE = Object.freeze({
+  authorityDocument: 'Docs/V1产品需求.md',
+  authorityDocumentVersion: 'v3.9',
+  sourceBlob: '139cbe39153fcc5303b46a9d0f2b77e37a547030',
+  contentVersion: TRIAGE_CONTENT_VERSION,
+});
+
+const FURTHER_ASSESSMENT_CONTENT: DigitalUseAvailableNodeContent = Object.freeze({
+  nodeCode: 'A2002',
+  contentVersion: TRIAGE_CONTENT_VERSION,
+  availability: 'AVAILABLE',
+  authorityKind: 'PRODUCT_FROZEN',
+  provenance: Object.freeze({ ...TRIAGE_PROVENANCE, sectionHeading: '原始需求正文镜像 / A2002' }),
+  body: null,
+  question: Object.freeze({
+    text: '当前信息不足以用数字使用时长单独说明问题性质；家长可能还需要关注孩子其它方面的需求，建议做进一步评估。',
+    selection: 'SINGLE',
+    submissionKind: 'CHOICE',
+    minSelections: 1,
+    maxSelections: 1,
+    options: Object.freeze([
+      Object.freeze({ value: 'FURTHER_ASSESSMENT', label: '愿意做进一步评估' }),
+      Object.freeze({ value: 'OTHER_CONTENT', label: '希望了解一些其他内容' }),
+      Object.freeze({ value: 'CONTINUE_DIGITAL_USE', label: '坚持认为孩子使用手机有问题' }),
+    ]),
+  }),
+});
+
+const FAMILY_EXPECTATIONS_CONTENT: DigitalUseAvailableNodeContent = Object.freeze({
+  nodeCode: 'A2003',
+  contentVersion: TRIAGE_CONTENT_VERSION,
+  availability: 'AVAILABLE',
+  authorityKind: 'PRODUCT_FROZEN',
+  provenance: Object.freeze({ ...TRIAGE_PROVENANCE, sectionHeading: '原始需求正文镜像 / A2003' }),
+  body: [
+    '期待孩子使用手机的时间长度是多长',
+    '理由是什么？',
+    '之前采取过什么样的方式来试图解决这个问题？',
+    '有什么困难？',
+  ].join('\n'),
+  question: null,
+});
+
 /**
  * Target-definition pages. Each target's A30x0 page text is transcribed
  * verbatim from the frozen product Authority section for that target; nodes
@@ -191,7 +237,7 @@ export interface DigitalUseAvailableNodeContent {
   readonly question: {
     readonly text: string;
     readonly selection: 'SINGLE' | 'MULTI';
-    readonly submissionKind: 'TARGET_SELECTION';
+    readonly submissionKind: 'TARGET_SELECTION' | 'CHOICE';
     readonly minSelections: number;
     readonly maxSelections: number;
     readonly options: readonly { readonly value: string; readonly label: string }[];
@@ -243,6 +289,8 @@ export function resolveDigitalUseNodeContent(
   nodeCode: string
 ): DigitalUseNodeContentDefinition | null {
   if (nodeCode === 'A3002') return DIGITAL_USE_TARGET_SELECTION_CONTENT;
+  if (nodeCode === 'A2002') return FURTHER_ASSESSMENT_CONTENT;
+  if (nodeCode === 'A2003') return FAMILY_EXPECTATIONS_CONTENT;
   const targetPage = TARGET_PAGE_CONTENT[nodeCode];
   if (targetPage !== undefined) {
     return Object.freeze({

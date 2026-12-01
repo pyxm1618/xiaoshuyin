@@ -16782,7 +16782,10 @@
                                 },
                                 "submissionKind": {
                                   "type": "string",
-                                  "const": "TARGET_SELECTION"
+                                  "enum": [
+                                    "TARGET_SELECTION",
+                                    "CHOICE"
+                                  ]
                                 },
                                 "minSelections": {
                                   "type": "integer",

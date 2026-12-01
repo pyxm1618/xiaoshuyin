@@ -371,6 +371,49 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     return scene;
   }
 
+  it.each([
+    ['FURTHER_ASSESSMENT', '愿意做进一步评估', '01004'],
+    ['OTHER_CONTENT', '希望了解一些其他内容', 'MAIN'],
+    ['CONTINUE_DIGITAL_USE', '坚持认为孩子使用手机有问题', 'A2003'],
+  ])('serves and accepts the A2002 choice %s after ordinary triage', async (choice, label, next) => {
+    const f = await fixture(`read-a2002-${choice}`);
+    const scene = await triage(f, false, 'B', 'A');
+    expectCurrent(scene, 'A2002');
+    const detail = await app.inject({
+      method: 'GET', url: `/api/v1/cases/${f.caseId}/scene/nodes/A2002`,
+      headers: auth(f.manager.token),
+    });
+    expect(detail.statusCode, detail.body).toBe(200);
+    const content = detail.json().content;
+    expect(content).toMatchObject({
+      availability: 'AVAILABLE', authorityKind: 'PRODUCT_FROZEN', missing: [],
+      question: { selection: 'SINGLE', submissionKind: 'CHOICE', minSelections: 1, maxSelections: 1 },
+    });
+    expect(content.question.options).toHaveLength(3);
+    const option = content.question.options.find((item: { label: string }) => item.label === label);
+    expect(option?.value).toBe(choice);
+    const after = await respond(f, scene, 'A2002', { choice: option.value }, 'submit-read-choice');
+    if (next === 'MAIN') {
+      expect(after.routeReasonCode).toBe('USER_WANTS_OTHER_CONTENT');
+      return;
+    }
+    expectCurrent(after, next);
+    if (next === 'A2003') {
+      const prompts = await app.inject({
+        method: 'GET', url: `/api/v1/cases/${f.caseId}/scene/nodes/A2003`,
+        headers: auth(f.manager.token),
+      });
+      expect(prompts.statusCode, prompts.body).toBe(200);
+      expect(prompts.json().content).toMatchObject({
+        availability: 'AVAILABLE', question: null, missing: [],
+        body: [
+          '期待孩子使用手机的时间长度是多长', '理由是什么？',
+          '之前采取过什么样的方式来试图解决这个问题？', '有什么困难？',
+        ].join('\n'),
+      });
+    }
+  });
+
   it('runs the full canonical Slice 12 production orchestration without LLM, RAG, or network route truth', async () => {
     visitedNodes.clear();
     networkRouteTruthCalls = 0;

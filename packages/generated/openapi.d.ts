@@ -7627,8 +7627,8 @@ export interface operations {
                                 text: string;
                                 /** @enum {string} */
                                 selection: "SINGLE" | "MULTI";
-                                /** @constant */
-                                submissionKind: "TARGET_SELECTION";
+                                /** @enum {string} */
+                                submissionKind: "TARGET_SELECTION" | "CHOICE";
                                 minSelections: number;
                                 maxSelections: number;
                                 options: {
