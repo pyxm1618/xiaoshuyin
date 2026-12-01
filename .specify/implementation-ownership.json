@@ -147,6 +147,19 @@
       }
     },
     {
+      "id": "intervention-definition-candidate-insert-migration-063",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/063_intervention_definition_candidate_insert.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "016-psychological-behavioral-intervention-contract-authority-reconciliation"
+        ]
+      }
+    },
+    {
       "id": "intervention-service",
       "match": {
         "kind": "PREFIX",
@@ -1600,6 +1613,19 @@
       }
     },
     {
+      "id": "lexical-hybrid-integration-025",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/lexical-hybrid-retrieval/index.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "025-lexical-hybrid-retrieval-foundation"
+        ]
+      }
+    },
+    {
       "id": "fe002-apps-server-api-src-auth-wechat-provider-ts",
       "match": {
         "kind": "EXACT",
@@ -1900,6 +1926,110 @@
         "kind": "FEATURE",
         "features": [
           "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "goal-self-responsibility-migration-059",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/059_goal_self_responsibility.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "common-core-goal-confirmgoal-runtime"
+        ]
+      }
+    },
+    {
+      "id": "goal-self-responsibility-service",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/services/goal-responsibility.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "common-core-goal-confirmgoal-runtime"
+        ]
+      }
+    },
+    {
+      "id": "evidence-core-statement-writer",
+      "match": {
+        "kind": "EXACT",
+        "path": "packages/domain/src/evidence.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "003-evidence-core"
+        ]
+      }
+    },
+    {
+      "id": "evidence-core-writer-authorization",
+      "match": {
+        "kind": "EXACT",
+        "path": "packages/domain/src/internal/evidence-authorization.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "003-evidence-core"
+        ]
+      }
+    },
+    {
+      "id": "goal-self-responsibility-commit-key-provisioning",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/operations/provision-goal-responsibility-commit-key.mjs"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "common-core-goal-confirmgoal-runtime"
+        ]
+      }
+    },
+    {
+      "id": "dense-sparse-hybrid-retrieval-026",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/dense-sparse-hybrid-retrieval/retrieval.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "026-dense-sparse-hybrid-retrieval-foundation"
+        ]
+      }
+    },
+    {
+      "id": "dense-sparse-hybrid-representation-026",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/dense-sparse-hybrid-retrieval/representation.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "026-dense-sparse-hybrid-retrieval-foundation"
+        ]
+      }
+    },
+    {
+      "id": "dense-sparse-hybrid-fusion-026",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/dense-sparse-hybrid-retrieval/fusion.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "026-dense-sparse-hybrid-retrieval-foundation"
         ]
       }
     }

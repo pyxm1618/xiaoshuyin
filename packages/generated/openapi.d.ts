@@ -7610,6 +7610,35 @@ export interface operations {
                             reasonCode: string | null;
                         };
                         content: {
+                            quiz?: {
+                                preparationSectionHeading: string;
+                                items: {
+                                    /** @enum {string} */
+                                    id: "Q1" | "Q2" | "Q3" | "Q4" | "Q5";
+                                    statement: string;
+                                }[];
+                                options: {
+                                    value: boolean;
+                                    label: string;
+                                }[];
+                            };
+                            explicitIntentSubmission?: {
+                                /** @constant */
+                                when: "USER_EXPLICITLY_STATES_INTENT";
+                                /** @constant */
+                                field: "choice";
+                                acceptedValues: ("GENERAL_ADVICE" | "CONTINUE_DIGITAL_USE" | "OTHER_CONTENT")[];
+                            };
+                            interview?: {
+                                fields: {
+                                    /** @enum {string} */
+                                    key: "expectedDuration" | "reason" | "priorMethods" | "observedEffect" | "difficulties";
+                                    label: string;
+                                    /** @enum {string} */
+                                    kind: "DURATION_MINUTES_PER_DAY" | "TEXT";
+                                }[];
+                                unresolvedStates: ("UNKNOWN" | "NOT_COLLECTED" | "DECLINED" | "NOT_APPLICABLE")[];
+                            };
                             nodeCode: string;
                             contentVersion: string;
                             /** @enum {string} */
@@ -7627,8 +7656,8 @@ export interface operations {
                                 text: string;
                                 /** @enum {string} */
                                 selection: "SINGLE" | "MULTI";
-                                /** @constant */
-                                submissionKind: "TARGET_SELECTION";
+                                /** @enum {string} */
+                                submissionKind: "TARGET_SELECTION" | "CHOICE";
                                 minSelections: number;
                                 maxSelections: number;
                                 options: {
@@ -7638,10 +7667,19 @@ export interface operations {
                             } | null;
                             missing: {
                                 /** @enum {string} */
-                                contentKind: "PROFESSIONAL_APPROVED_CONTENT" | "APPROVED_CONTENT_VERSION" | "INTEGRATED_TRIAGE_EVIDENCE" | "NODE_CONTENT_NOT_REGISTERED";
+                                contentKind: "PROFESSIONAL_APPROVED_CONTENT" | "APPROVED_CONTENT_VERSION" | "CLARIFICATION_STATE_UNAVAILABLE" | "INTEGRATED_TRIAGE_EVIDENCE" | "NODE_CONTENT_NOT_REGISTERED";
                                 authorityRef: string;
                                 reason: string;
                             }[];
+                            disclosure?: {
+                                reference: string;
+                                version: string;
+                                hash: string;
+                            };
+                            navigation?: {
+                                nodeCode: string;
+                                label: string;
+                            };
                         };
                         targetCatalog: {
                             sceneCode: string;
@@ -7675,7 +7713,7 @@ export interface operations {
                             } | null;
                             missing: {
                                 /** @enum {string} */
-                                contentKind: "PROFESSIONAL_APPROVED_CONTENT" | "APPROVED_CONTENT_VERSION" | "INTEGRATED_TRIAGE_EVIDENCE" | "NODE_CONTENT_NOT_REGISTERED";
+                                contentKind: "PROFESSIONAL_APPROVED_CONTENT" | "APPROVED_CONTENT_VERSION" | "CLARIFICATION_STATE_UNAVAILABLE" | "INTEGRATED_TRIAGE_EVIDENCE" | "NODE_CONTENT_NOT_REGISTERED";
                                 authorityRef: string;
                                 reason: string;
                             }[];
