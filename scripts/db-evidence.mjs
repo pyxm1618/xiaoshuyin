@@ -359,9 +359,23 @@ async function rebuildFromEmpty() {
   }
 }
 
-async function upgradeFrom003() {
+const THROUGH_003 = [
+  '001_initial_schema.sql',
+  '002_case_core.sql',
+  '003_case_idempotency_key_bytes.sql',
+];
+const THROUGH_007 = [
+  ...THROUGH_003,
+  '004_evidence_core.sql',
+  '004_identity_binding_runtime.sql',
+  '005_case_participant_core.sql',
+  '006_case_status_paused_removal.sql',
+  '007_case_primary_switch.sql',
+];
+
+async function upgradeFromBaseline(baseline, baselineFiles, { replay = false } = {}) {
   log('');
-  log('## 001–003 基线库 → 004 upgrade（真实 db:migrate，非手工执行 004）');
+  log(`## ${baseline} baseline upgrade via db:migrate`);
 
   const adminUrl = process.env['TEST_ADMIN_DATABASE_URL'];
   const migrationUrl = process.env['MIGRATION_DATABASE_URL'];
@@ -383,10 +397,8 @@ async function upgradeFrom003() {
 
   let client;
   try {
-    // Construct the real pre-004 state from the reviewed 001–003 files using
-    // the same BEGIN → apply → record sequence as the runner. 004 is NOT
-    // applied here: the normal db:migrate runner below must apply it, which
-    // is exactly the upgrade path under test.
+    // Apply only the baseline migrations and record them in the historical
+    // ledger format. The canonical migrator applies the forward migrations.
     client = new pg.Client({ connectionString: tmpUrl.toString() });
     await client.connect();
     await client.query(`
@@ -395,13 +407,13 @@ async function upgradeFrom003() {
         applied_at timestamptz NOT NULL DEFAULT now()
       )
     `);
-    for (const file of ['001_initial_schema.sql', '002_case_core.sql', '003_case_idempotency_key_bytes.sql']) {
+    for (const file of baselineFiles) {
       const sql = readFileSync(join(ROOT, 'db', 'migrations', file), 'utf-8');
       await client.query('BEGIN');
       await client.query(sql);
       await client.query('INSERT INTO schema_migrations (filename) VALUES ($1)', [file]);
       await client.query('COMMIT');
-      log(`  PRE-004 APPLY ${file}`);
+      log(`  BASELINE APPLY ${file}`);
     }
     const beforeRecords = await client.query(
       'SELECT filename, applied_at FROM schema_migrations ORDER BY filename'
@@ -418,44 +430,34 @@ async function upgradeFrom003() {
       encoding: 'utf8',
       env: { ...process.env, MIGRATION_DATABASE_URL: tmpUrl.toString() },
     });
-    log('  第一次 db:migrate（数据库状态 = 001–003 applied、004 未应用）:');
+    log('  First db:migrate on the historical baseline:');
     output.trim().split('\n').forEach((l) => log(`    ${l}`));
-    check(
-      'upgrade 前三条 migration 被 SKIP（未重新执行）',
-      true,
-      /SKIP 001_initial_schema\.sql/.test(output) &&
-        /SKIP 002_case_core\.sql/.test(output) &&
-        /SKIP 003_case_idempotency_key_bytes\.sql/.test(output)
-    );
+    check('upgrade skips the baseline migrations in order', baselineFiles,
+      [...output.matchAll(/^\s*SKIP (\S+\.sql) /gm)].map((match) => match[1]));
     const allMigrationFiles = readdirSync(join(ROOT, 'db', 'migrations'))
       .filter((file) => file.endsWith('.sql'))
       .sort();
-    const baselineFiles = [
-      '001_initial_schema.sql',
-      '002_case_core.sql',
-      '003_case_idempotency_key_bytes.sql',
-    ];
     const forwardFiles = allMigrationFiles.filter(
       (file) => !baselineFiles.includes(file)
     );
+    check('upgrade applies every current forward migration exactly once and in order',
+      forwardFiles, [...output.matchAll(/^\s*APPLY (\S+\.sql)$/gm)].map((match) => match[1]));
+    if (replay) {
+      check('pre-008 upgrade applies migration 008 first',
+        '008_problem_formulation_core.sql', forwardFiles[0]);
+    }
     check(
-      'upgrade applies every current forward migration exactly once',
-      true,
-      forwardFiles.every((file) => output.includes(`APPLY ${file}`)) &&
-        baselineFiles.every((file) => !output.includes(`APPLY ${file}`))
-    );
-    check(
-      `upgrade 结果为 ${forwardFiles.length} new / 3 previously applied`,
+      `upgrade result is ${forwardFiles.length} new / ${baselineFiles.length} previously applied`,
       true,
       output.includes(
-        `Migration complete: ${forwardFiles.length} new, 3 previously applied.`
+        `Migration complete: ${forwardFiles.length} new, ${baselineFiles.length} previously applied.`
       )
     );
 
     client = new pg.Client({ connectionString: tmpUrl.toString() });
     await client.connect();
     const afterRecords = await client.query(
-      'SELECT filename, applied_at FROM schema_migrations ORDER BY filename'
+      'SELECT * FROM schema_migrations ORDER BY filename'
     );
     check(
       'schema_migrations records added for every current migration',
@@ -463,7 +465,7 @@ async function upgradeFrom003() {
       afterRecords.rows.map((r) => r.filename)
     );
     check(
-      '001–003 历史记录时间戳未被改写',
+      `${baseline} original ledger timestamps preserved`,
       true,
       beforeRecords.rows.every(
         (r) => afterRecords.rows.find((a) => a.filename === r.filename)?.applied_at?.getTime() === r.applied_at.getTime()
@@ -471,12 +473,12 @@ async function upgradeFrom003() {
     );
 
     const d = await collect(client);
-    verifyStructure('001–003 → 004/005 upgrade 结果', d);
+    verifyStructure(`${baseline} upgrade result`, d);
 
     const afterFingerprint = await objectFingerprint(client);
     const afterSet = new Set(afterFingerprint.split('|'));
     check(
-      '001–003 既有对象无破坏性重写',
+      `${baseline} original objects preserved`,
       true,
       beforeFingerprint.split('|').every((entry) => afterSet.has(entry))
     );
@@ -488,6 +490,25 @@ async function upgradeFrom003() {
       beforeRoles.rows.map((r) => `${r.rolname}=${r.rolbypassrls}`).join(','),
       afterRoles.rows.map((r) => `${r.rolname}=${r.rolbypassrls}`).join(',')
     );
+    if (replay) {
+      check('migration 008 creates the formulation table', true,
+        !beforeFingerprint.split('|').includes('table:problem_formulations') &&
+          afterSet.has('table:problem_formulations'));
+      const replayOutput = execFileSync('node', ['scripts/db-migrate.mjs'], {
+        cwd: ROOT,
+        encoding: 'utf8',
+        env: { ...process.env, MIGRATION_DATABASE_URL: tmpUrl.toString() },
+      });
+      log('  Second db:migrate on the upgraded database (replay):');
+      replayOutput.trim().split('\n').forEach((line) => log(`    ${line}`));
+      check('upgrade replay reports zero new migrations', true,
+        replayOutput.includes(`Migration complete: 0 new, ${allMigrationFiles.length} previously applied.`));
+      check('upgrade replay preserves the object inventory', afterFingerprint, await objectFingerprint(client));
+      const replayRecords = await client.query(
+        'SELECT * FROM schema_migrations ORDER BY filename'
+      );
+      check('upgrade replay preserves the entire migration ledger', afterRecords.rows, replayRecords.rows);
+    }
   } finally {
     if (client) { try { await client.end(); } catch { /* ignore */ } }
     const cleanup = new pg.Client({ connectionString: adminUrl });
@@ -537,7 +558,8 @@ async function main() {
   }
 
   await rebuildFromEmpty();
-  await upgradeFrom003();
+  await upgradeFromBaseline('001–003', THROUGH_003);
+  await upgradeFromBaseline('001–007', THROUGH_007, { replay: true });
   await archiveT011T012();
 
   log('');
