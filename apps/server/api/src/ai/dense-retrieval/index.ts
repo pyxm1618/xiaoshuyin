@@ -380,6 +380,145 @@ async function embedWithinAuthority(
   return port.embed(request);
 }
 
+type DenseReference = Omit<DenseCorpus[number], 'rowRevision'>;
+type DenseRank = Awaited<ReturnType<typeof rankDenseProjection>>[number];
+
+type CandidateBLexicalConfig = Readonly<{
+  extension: string;
+  configuration: string;
+  dictionarySetting: string;
+  dictionarySha256: string;
+}>;
+
+type CandidateBLexicalReceipt = Omit<CandidateBLexicalConfig, 'dictionarySha256'> & {
+  readonly extensionVersion: string;
+};
+
+type CandidateBAttemptContext = Readonly<{
+  route: 'B';
+  attemptId: string;
+  lexicalFingerprint: string;
+}>;
+
+export type CandidateBDatabase = Readonly<{
+  query<Row extends pg.QueryResultRow>(sql: string, values?: readonly unknown[]): Promise<pg.QueryResult<Row>>;
+}>;
+
+type CandidateBChunk = Readonly<Omit<DenseReference, 'sources'>> & {
+  readonly sources: ReadonlyArray<Readonly<DenseReference['sources'][number]>>;
+  readonly text: string;
+};
+
+type CandidateBOperations = Readonly<{
+  config: CandidateBLexicalConfig;
+  readLexicalBinding(db: CandidateBDatabase): Promise<CandidateBLexicalReceipt | null>;
+  select(db: CandidateBDatabase, view: Readonly<{
+    attemptId: string;
+    query: string;
+    corpus: readonly CandidateBChunk[];
+    denseRanking: ReadonlyArray<Readonly<DenseRank>>;
+  }>): Promise<Readonly<{ attemptId: string; ids: readonly string[] }>>;
+}>;
+
+function candidateBOperationFailure() {
+  return Object.assign(new Error('B_LOCAL_OPERATION_FAILED'), { code: 'FAILED' });
+}
+
+// Both operations belong to a statically assembled server caller. This limits
+// client capabilities and lifetime. The reviewed SQL and caller remain trusted.
+async function withCandidateBDatabase<Result>(
+  tx: pg.PoolClient,
+  operation: (db: CandidateBDatabase) => Promise<Result>,
+): Promise<Result> {
+  let active = true;
+  let completed = 0;
+  let queryFailed = false;
+  const pending = new Set<Promise<unknown>>();
+  const db: CandidateBDatabase = Object.freeze({
+    query<Row extends pg.QueryResultRow>(sql: string, values?: readonly unknown[]) {
+      if (!active) {
+        const closed = Promise.reject<pg.QueryResult<Row>>(
+          Object.assign(new Error('B_DATABASE_SCOPE_CLOSED'), { code: 'INVALID' }),
+        );
+        void closed.catch(() => {});
+        return closed;
+      }
+      const query = Promise.resolve().then(() => tx.query<Row>(sql, values ? [...values] : [])).catch(() => {
+        throw candidateBOperationFailure();
+      });
+      pending.add(query);
+      // Observe the actual returned promise so a forgotten await cannot publish an
+      // unhandled rejection. A failed or unfinished query still rejects the decision.
+      void query.then(() => {
+        pending.delete(query);
+        completed++;
+      }, () => {
+        pending.delete(query);
+        queryFailed = true;
+      });
+      return query;
+    },
+  });
+  let result: Result;
+  try {
+    result = await operation(db);
+  } catch {
+    throw candidateBOperationFailure();
+  } finally {
+    active = false;
+    if (pending.size) {
+      await Promise.allSettled(pending);
+      fail('INVALID', 'B_DATABASE_QUERY_NOT_AWAITED');
+    }
+  }
+  if (queryFailed) throw candidateBOperationFailure();
+  if (!completed) fail('INVALID', 'B_DATABASE_QUERY_NOT_EXECUTED');
+  return result;
+}
+
+async function prepareCandidateBAttempt(tx: pg.PoolClient, operations: CandidateBOperations) {
+  const { config: configured, readLexicalBinding, select } = operations;
+  const config = { ...configured };
+  if (![config.extension, config.configuration, config.dictionarySetting].every(
+    value => typeof value === 'string' && value.trim() !== '',
+  ) || !/^[a-f0-9]{64}$/.test(config.dictionarySha256) ||
+      typeof readLexicalBinding !== 'function' || typeof select !== 'function') {
+    fail('BLOCKED', 'B_LEXICAL_CONFIG_UNAVAILABLE');
+  }
+  const assertCurrentConfig = () => {
+    if (!isDeepStrictEqual(operations.config, config) ||
+        operations.readLexicalBinding !== readLexicalBinding || operations.select !== select) {
+      fail('STALE', 'B_LEXICAL_CONFIG_CHANGED');
+    }
+  };
+  const readBoundReceipt = async (client: pg.PoolClient) => {
+    assertCurrentConfig();
+    const observed = await withCandidateBDatabase(client, async db => {
+      const receipt = await readLexicalBinding(db);
+      if (!receipt) return null;
+      const { extension, extensionVersion, configuration, dictionarySetting } = receipt;
+      return { extension, extensionVersion, configuration, dictionarySetting };
+    });
+    assertCurrentConfig();
+    if (!observed || observed.extension !== config.extension || observed.configuration !== config.configuration ||
+        observed.dictionarySetting !== config.dictionarySetting ||
+        typeof observed.extensionVersion !== 'string' || !observed.extensionVersion.trim()) return null;
+    return observed;
+  };
+  const receipt = await readBoundReceipt(tx);
+  if (!receipt) fail('BLOCKED', 'B_LEXICAL_BINDING_UNAVAILABLE');
+  const context: CandidateBAttemptContext = Object.freeze({
+    route: 'B', attemptId: randomUUID(),
+    lexicalFingerprint: createHash('sha256').update(JSON.stringify([config.dictionarySha256, receipt])).digest('hex'),
+  });
+  const assertCurrentReceipt = async (client: pg.PoolClient) => {
+    if (!isDeepStrictEqual(await readBoundReceipt(client), receipt)) fail('STALE', 'B_LEXICAL_BINDING_CHANGED');
+  };
+  return { context, assertCurrentConfig, assertCurrentReceipt, select };
+}
+
+type CandidateBAttempt = Awaited<ReturnType<typeof prepareCandidateBAttempt>>;
+
 type QueryPermissionRequest = {
   readonly purpose: 'NONPERSONAL_TECHNICAL_QUERY_EMBEDDING';
   readonly queryHash: string;
@@ -388,6 +527,8 @@ type QueryPermissionRequest = {
   readonly totalBudgetMs: number;
   readonly requestTimeoutMs: number;
   readonly retryBaseDelayMs: number;
+  readonly candidateB?: CandidateBAttemptContext;
+  readonly corpusFingerprint?: string;
 };
 
 type QueryPermission =
@@ -439,13 +580,15 @@ async function atProcessingBoundary<T>(
 }
 
 /** Bind a transient query vector to an authority and corpus snapshot for current decisions. */
-async function prepareDenseQuery(input: RankingInput) {
+async function prepareDenseQuery(input: RankingInput, operations?: CandidateBOperations) {
   const { dependencies, query, pool, familyId, caseId, targetPersonId } = input;
   const scope: DenseRetrievalAdmissionInput = {
     pool, familyId, caseId, targetPersonId, actor: { ...input.actor }, ...(dependencies ? { dependencies } : {}),
   };
   const initial = await withDenseRetrievalAdmission(scope, async (tx, admission) => {
-    if (admission.versions.length === 0) return null;
+    if (admission.versions.length === 0) {
+      return operations ? { emptyAdmissionUntil: admission.validUntil } : null;
+    }
     const deps = dependencies ?? fail('BLOCKED', 'QUERY_PROCESSING_AUTHORITY_UNAVAILABLE');
     const env = Object.freeze({ ...deps.embedding.env });
     const config = loadDenseConfig(env, 'query');
@@ -453,24 +596,35 @@ async function prepareDenseQuery(input: RankingInput) {
     const fingerprint = denseConfigFingerprint(config);
     const corpus = await readDenseProjectionCorpus(tx, admission.versions, config, fingerprint);
     const corpusFingerprint = createHash('sha256').update(JSON.stringify([fingerprint, corpus])).digest('hex');
+    const candidateB = operations ? await prepareCandidateBAttempt(tx, operations) : null;
     const permissionRequest: QueryPermissionRequest = {
       purpose: 'NONPERSONAL_TECHNICAL_QUERY_EMBEDDING', queryHash: createHash('sha256').update(query).digest('hex'),
       configFingerprint: fingerprint, maxAttempts: config.maxAttempts, totalBudgetMs: config.totalBudgetMs,
       requestTimeoutMs: config.requestTimeoutMs, retryBaseDelayMs: config.retryBaseDelayMs,
+      ...(candidateB ? { candidateB: candidateB.context, corpusFingerprint } : {}),
     };
     const permission = await readAllowedQueryPermission(tx, deps, permissionRequest);
     const queryWindow: ProcessingWindow = { stage: 'QUERY', expiresAt: permission.expiresAt, budgetMs: config.totalBudgetMs };
     await checkProcessingWindow(tx, admission.validUntil, queryWindow);
-    return { deps, env, config, fingerprint, corpus, corpusFingerprint, permission, permissionRequest, authorityFingerprint: admission.authorityFingerprint,
+    return { deps, env, config, fingerprint, corpus, corpusFingerprint, permission, permissionRequest, candidateB, authorityFingerprint: admission.authorityFingerprint,
       queryWindow, admissionEnd: admission.validUntil, transport: deps.embedding.transport };
   });
   if (!initial) return null;
+  if ('emptyAdmissionUntil' in initial) {
+    const validUntil = initial.emptyAdmissionUntil;
+    if (validUntil) {
+      const advancingTime = await readAdvancingDatabaseTime(pool, 'B_EMPTY_ADMISSION_CLOCK_UNAVAILABLE');
+      if (advancingTime() >= validUntil.getTime()) fail('STALE', 'B_EMPTY_ADMISSION_EXPIRED');
+    }
+    return null;
+  }
 
-  const { deps, env, config, fingerprint, permissionRequest, transport } = initial;
+  const { deps, env, config, fingerprint, permissionRequest, transport, candidateB } = initial;
   const assertCurrentQueryBinding = () => {
     if (!isDeepStrictEqual(config, loadDenseConfig(deps.embedding.env, 'query')) || deps.embedding.transport !== transport) {
       fail('STALE', 'DENSE_QUERY_AUTHORITY_CHANGED');
     }
+    candidateB?.assertCurrentConfig();
   };
   const atQueryBoundary = <T>(
     admissionEnd: Date | null, windows: readonly ProcessingWindow[], act: () => T | Promise<T>,
@@ -503,6 +657,7 @@ async function prepareDenseQuery(input: RankingInput) {
       if (!isDeepStrictEqual(corpus, initial.corpus)) fail('STALE', 'DENSE_CORPUS_CHANGED');
       const permission = await readAllowedQueryPermission(tx, deps, permissionRequest);
       if (!isDeepStrictEqual(permission, initial.permission)) fail('STALE', 'DENSE_QUERY_PERMISSION_CHANGED');
+      if (candidateB) await candidateB.assertCurrentReceipt(tx);
       const queryWindow: ProcessingWindow = { stage: 'QUERY', expiresAt: permission.expiresAt, budgetMs: 0 };
       await checkProcessingWindow(tx, admission.validUntil, queryWindow);
       const result = await decide(tx, corpus, admission.versions, admission.validUntil);
@@ -512,7 +667,7 @@ async function prepareDenseQuery(input: RankingInput) {
   };
 
   return {
-    withCurrentCorpus, atQueryBoundary, config,
+    withCurrentCorpus, atQueryBoundary, config, candidateB,
     rank: (tx: pg.PoolClient, corpus: DenseCorpus) => rankDenseProjection(tx, corpus, vector!, config, fingerprint),
     provenance: {
       configFingerprint: fingerprint, corpusFingerprint: initial.corpusFingerprint,
@@ -557,6 +712,7 @@ type RerankPermissionRequest = {
   readonly queryHash: string;
   readonly corpusFingerprint: string;
   readonly rerankerConfigFingerprint: string;
+  readonly candidateB?: CandidateBAttemptContext;
   readonly totalBudgetMs: number;
   readonly candidates: readonly Pick<DenseCorpus[number],
     'id' | 'versionId' | 'revision' | 'semanticVersion' | 'contentHash' | 'sourceSetHash' | 'pointerHash' | 'chunkHash'>[];
@@ -624,12 +780,63 @@ function rerankFailure(error: unknown): never {
   throw Object.assign(new Error('DENSE_RERANK_FAILED'), { code, providerFailure });
 }
 
+async function selectCandidateB(
+  tx: pg.PoolClient,
+  attempt: CandidateBAttempt,
+  query: string,
+  ranking: readonly DenseRank[],
+  admitted: ReadonlyMap<string, { reference: DenseReference; text: string }>,
+): Promise<readonly string[]> {
+  const corpus = [...admitted.values()].map(({ reference, text }) => Object.freeze({
+    ...reference, sources: Object.freeze(reference.sources.map(source => Object.freeze({ ...source }))), text,
+  }));
+  const view = Object.freeze({
+    attemptId: attempt.context.attemptId,
+    query,
+    corpus: Object.freeze(corpus),
+    denseRanking: Object.freeze(ranking.map(rank => Object.freeze({ ...rank }))),
+  });
+  const selected = await withCandidateBDatabase(tx, async db => {
+    const selection = await attempt.select(db, view);
+    if (!selection) return null;
+    const { attemptId, ids } = selection;
+    if (!Array.isArray(ids)) return null;
+    const length = ids.length;
+    if (!Number.isSafeInteger(length) || length < 1 || length > 20) return null;
+    const copied: string[] = [];
+    for (const id of ids) {
+      if (copied.length >= length) return null;
+      copied.push(id);
+    }
+    return copied.length === length ? { attemptId, ids: copied } : null;
+  });
+  if (!selected || selected.attemptId !== view.attemptId) fail('INVALID', 'B_SELECTION_INVALID');
+  const { ids } = selected;
+  if (new Set(ids).size !== ids.length || ids.some(id => typeof id !== 'string' || !admitted.has(id))) {
+    fail('INVALID', 'B_SELECTION_INVALID');
+  }
+  return ids;
+}
+
+type RetrievedContext<Distance extends number | null> = { status: 'EMPTY' } | {
+  status: 'OK';
+  candidates: Array<DenseReference & { denseDistance: Distance; rerankScore: number; rerankRank: number }>;
+  provenance: {
+    embedding: NonNullable<Awaited<ReturnType<typeof prepareDenseQuery>>>['provenance'];
+    reranker: Pick<RerankResult, 'provider' | 'configuredModelId' | 'configuredModelRevision' | 'providerRequestId' | 'usage'> &
+      { configFingerprint: string };
+  };
+};
+
 /** Return bounded technical references only, after current authority verifies the whole attempt. */
-async function retrieveContext(input: RetrievalInput) {
+function retrieveContext(input: RetrievalInput): Promise<RetrievedContext<number>>;
+function retrieveContext(input: RetrievalInput, operations: CandidateBOperations): Promise<RetrievedContext<number | null>>;
+async function retrieveContext(input: RetrievalInput, operations?: CandidateBOperations) {
   const { query, dependencies: deps } = input;
   const options = deps ? Object.freeze({ baseUrl: deps.reranker.baseUrl }) : null;
-  const prepared = await prepareDenseQuery(input);
+  const prepared = await prepareDenseQuery(input, operations);
   if (!prepared) return { status: 'EMPTY' as const };
+  const candidateB = prepared.candidateB;
   if (!deps || !options) fail('BLOCKED', 'RERANK_PROCESSING_AUTHORITY_UNAVAILABLE');
   const assertCurrentConfig = () => {
     if (deps.reranker.baseUrl !== options.baseUrl) fail('STALE', 'RERANK_CONFIG_CHANGED');
@@ -648,15 +855,24 @@ async function retrieveContext(input: RetrievalInput) {
     const versionChunks = new Map(versions.map(version => [version.id,
       new Map(deriveKnowledgeChunks(version.content, prepared.config.maxInputChars).map(chunk => [chunk.pointer, chunk])),
     ]));
-    const candidates = ranking.map(({ id, distance }) => {
+    const reconstruct = (id: string) => {
       const row = byId.get(id);
       const content = row && versionChunks.get(row.versionId)?.get(row.pointer);
       if (!row || !content || content.chunkHash !== row.chunkHash || content.pointerHash !== row.pointerHash) {
         fail('INCOMPLETE_CORPUS', 'DENSE_RERANK_CHUNK_UNAVAILABLE');
       }
       const { rowRevision: _rowRevision, ...reference } = row;
-      return { reference, distance, text: content.text };
-    });
+      return { reference, text: content.text };
+    };
+    let candidates;
+    if (candidateB) {
+      const admitted = new Map(corpus.map(({ id }) => [id, reconstruct(id)]));
+      const selected = await selectCandidateB(tx, candidateB, query, ranking, admitted);
+      const distanceById = new Map(ranking.map(({ id, distance }) => [id, distance]));
+      candidates = selected.map(id => ({ ...admitted.get(id)!, distance: distanceById.get(id) ?? null }));
+    } else {
+      candidates = ranking.map(({ id, distance }) => ({ ...reconstruct(id), distance }));
+    }
     const request: RerankRequest = {
       query, options: { instruct: rerankInstruction },
       candidates: candidates.map(({ reference, text }) => ({ candidateId: reference.id, candidateText: text })),
@@ -667,13 +883,16 @@ async function retrieveContext(input: RetrievalInput) {
       corpusFingerprint: prepared.provenance.corpusFingerprint,
       rerankerConfigFingerprint: createHash('sha256').update(JSON.stringify([options, rerankInstruction, '023'])).digest('hex'),
       totalBudgetMs: rerankBudgetMs,
+      ...(candidateB ? { candidateB: candidateB.context } : {}),
       candidates: candidates.map(({ reference }) => {
         const { id, versionId, revision, semanticVersion, contentHash, sourceSetHash, pointerHash, chunkHash } = reference;
         return { id, versionId, revision, semanticVersion, contentHash, sourceSetHash, pointerHash, chunkHash };
       }),
     };
     assertCurrentConfig();
+    candidateB?.assertCurrentConfig();
     const permission = await readAllowedRerankPermission(tx, deps, permissionRequest);
+    if (candidateB) await candidateB.assertCurrentReceipt(tx);
     const window: ProcessingWindow = { stage: 'RERANK', expiresAt: permission.expiresAt, budgetMs: rerankBudgetMs };
     await checkProcessingWindow(tx, validUntil, window);
     return { request, permissionRequest, permission, candidates, window };
@@ -693,6 +912,7 @@ async function retrieveContext(input: RetrievalInput) {
   const releaseDecision = await prepared.withCurrentCorpus(async (tx, _corpus, _versions, validUntil) => {
     assertCurrentConfig();
     const permission = await readAllowedRerankPermission(tx, deps, dispatch.permissionRequest);
+    if (candidateB) await candidateB.assertCurrentReceipt(tx);
     assertCurrentConfig();
     if (!isDeepStrictEqual(permission, dispatch.permission)) fail('STALE', 'RERANK_PROCESSING_PERMISSION_CHANGED');
     validateDenseRerankResult(dispatch.request, result);
@@ -723,4 +943,12 @@ async function retrieveContext(input: RetrievalInput) {
   });
 }
 
-export const retrieveDenseContext = withDenseFailureClassification(retrieveContext);
+export const retrieveDenseContext = withDenseFailureClassification((input: RetrievalInput) => retrieveContext(input));
+
+/** Internal Candidate B assembly; raw content stays inside the verified ranking decision. */
+export const retrieveCandidateBContext = withDenseFailureClassification(
+  async (input: RetrievalInput & { readonly candidateB: CandidateBOperations }) => {
+    if (!input.candidateB) fail('BLOCKED', 'B_OPERATIONS_UNAVAILABLE');
+    return retrieveContext(input, input.candidateB);
+  },
+);

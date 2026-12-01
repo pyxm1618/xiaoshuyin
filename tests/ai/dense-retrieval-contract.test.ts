@@ -1,3 +1,4 @@
+import * as retrieval from '../../apps/server/api/src/ai/dense-retrieval/index.js';
 import { validateDenseRerankResult } from '../../apps/server/api/src/ai/dense-retrieval/index.js';
 import type { RerankResult } from '../../apps/server/api/src/ai/reranker/index.js';
 import { createHash } from 'node:crypto';
@@ -151,5 +152,12 @@ describe('Slice 24 normalized rerank result', () => {
       expect(() => validateDenseRerankResult(request, { ...response, results }))
         .toThrow(expect.objectContaining({ code: 'INVALID' }));
     }
+  });
+});
+
+describe('Slice 24 internal Candidate B contract', () => {
+  it('exposes the owner-controlled internal entry alongside Candidate C', () => {
+    expect(retrieval.retrieveCandidateBContext).toBeTypeOf('function');
+    expect(retrieval.retrieveDenseContext).toBeTypeOf('function');
   });
 });
