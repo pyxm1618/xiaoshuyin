@@ -844,3 +844,7 @@ Governance Self-tests: **PASS** — exit status `0`, `15/15` cases passed.
 **SLICE 10 — PLAN RE-FROZEN**
 
 **READY FOR DEVELOPMENT**
+
+## T1013 — Validate persisted age provenance at the Compliance boundary
+
+- [ ] T1013 [REQ:FR-031; FR-032; V1-C39; V1产品需求 §19A.2 D4] Reject unsupported age provenance before age-dependent actor and subject decisions, using the current owner-path vocabulary. [VERIFY:Real PostgreSQL compliance feature-policy evaluation reproduces both false ALLOW outcomes before the fix and returns COMPLIANCE_AGE_UNKNOWN after the fix; existing legal-source, consent and policy regressions pass.]
