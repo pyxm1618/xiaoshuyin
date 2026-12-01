@@ -71,7 +71,8 @@ type StageScore = Readonly<{
 );
 
 type DeltaFailure = 'STAGE_MISMATCH' | 'CASE_MISMATCH' | 'LABEL_BINDING_MISMATCH' | 'CUTOFF_MISMATCH'
-  | 'DIAGNOSTIC_CUTOFF' | 'UNMEASURED_STAGE' | 'ATTEMPT_MISMATCH' | 'RERANK_NOT_EXECUTED' | 'FINAL_LINEAGE_MISMATCH';
+  | 'DIAGNOSTIC_CUTOFF' | 'UNMEASURED_STAGE' | 'ATTEMPT_MISMATCH' | 'RERANK_NOT_EXECUTED'
+  | 'FINAL_LINEAGE_MISMATCH' | 'FINAL_CARDINALITY_MISMATCH';
 type StageDelta = Readonly<{ caseId: string; labelBinding: string; cutoff: MetricCutoff }> & (
   | Readonly<{ status: 'MEASURED'; attemptId: string; quality: Quality }>
   | Readonly<{ status: 'NOT_COMPARABLE'; reason: DeltaFailure }>
@@ -183,12 +184,13 @@ function expectedEmptyOutcome(
   failure: WindowFailure | undefined,
 ): EmptyOutcome {
   if (window.status !== 'OBSERVED') return 'UNRESOLVED';
-  if (failure && failure !== 'UNSUPPORTED_CAP' && failure !== 'INCOMPLETE_WINDOW' && failure !== 'GATE_VIOLATION') {
+  if (failure && failure !== 'UNSUPPORTED_CAP' && failure !== 'INCOMPLETE_WINDOW'
+    && failure !== 'UNRESOLVED_COVERAGE' && failure !== 'GATE_VIOLATION') {
     return 'UNRESOLVED';
   }
   if (projectJudgedChunks(window.chunks, judgedCorpus).status !== 'VALID') return 'UNRESOLVED';
   if (failure === 'GATE_VIOLATION' || window.chunks.length > 0) return 'OBSERVED_INCORRECT';
-  return failure === 'INCOMPLETE_WINDOW' ? 'UNRESOLVED' : 'VERIFIED_CORRECT';
+  return failure === undefined || failure === 'UNSUPPORTED_CAP' ? 'VERIFIED_CORRECT' : 'UNRESOLVED';
 }
 
 function discountedGain(grades: readonly number[]): number {
@@ -279,6 +281,9 @@ export function compareStages(pre: StageScore, final: StageScore, rerankExecuted
     const preChunk = preByChunkId.get(finalChunk.chunkId);
     if (!preChunk || preChunk.knowledgeId !== finalChunk.knowledgeId || preChunk.version !== finalChunk.version
       || preChunk.provenance !== finalChunk.provenance) return unavailable('FINAL_LINEAGE_MISMATCH');
+  }
+  if (final.rawLineage.length !== Math.min(final.nativeWindow.cap, pre.rawLineage.length)) {
+    return unavailable('FINAL_CARDINALITY_MISMATCH');
   }
 
   return {

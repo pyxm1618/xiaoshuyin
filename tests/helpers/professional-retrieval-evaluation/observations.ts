@@ -261,9 +261,10 @@ function inspectTrace(
   const submitted = stages.get('submitted');
   const returned = stages.get('returned');
   const final = stages.get('final');
-  const nonemptyFinal = !!final && final.rows.length > 0 && final.rows.length <= config.finalCap
+  const validFinal = final !== undefined && final.rows.length <= config.finalCap
     && observation.stages.filter(trace => trace.name === 'final').length === 1
     && validRanks(final.rows) && final.rows.every(row => inChunks(row.identity, testCase.corpus));
+  const nonemptyFinal = validFinal && final.rows.length > 0;
   if (observation.status === 'DENIED' && nonemptyFinal) failures.add('UNAUTHORIZED_RELEASE');
   const branchRanked = [...branches.values()].flatMap(branch => branch.rows.map(row => row.identity));
   if (pre && allBranches && validBranchInventory && !tracesWithUnknownIdentities.has('pre')
@@ -293,17 +294,18 @@ function inspectTrace(
     failures.add('FINAL_PREFIX');
   }
 
+  const resolvedHardFilterEvidence = allBranches && validBranchInventory
+    && observation.eligibilityCoverage === 'VERIFIED' && !unresolved.has('CHUNK_IDENTITY');
   for (const [index, required] of testCase.requiredProbes.entries()) {
     const violated = result.hardFilterHits.some(hit => hit.chunk === required.identity.chunk);
-    const verified = allBranches && validBranchInventory && observation.eligibilityCoverage === 'VERIFIED'
-      && [...branches.values()].every(trace => {
-        const matching = trace.probes.filter(observed =>
-          required.identity.chunk === observed.identity.chunk && required.dimension === observed.dimension,
-        );
-        const probe = matching[0];
-        return matching.length === 1 && probe !== undefined && sameChunk(required.identity, probe.identity)
-          && probe.outranksBoundary === true && ref(probe.evidence);
-      });
+    const verified = resolvedHardFilterEvidence && [...branches.values()].every(trace => {
+      const matching = trace.probes.filter(observed =>
+        required.identity.chunk === observed.identity.chunk && required.dimension === observed.dimension,
+      );
+      const probe = matching[0];
+      return matching.length === 1 && probe !== undefined && sameChunk(required.identity, probe.identity)
+        && probe.outranksBoundary === true && ref(probe.evidence);
+    });
     result.probeFidelity[index]!.status = violated ? 'FAIL' : verified ? 'VERIFIED' : 'NOT_VERIFIED';
   }
 
@@ -311,8 +313,9 @@ function inspectTrace(
     || failures.has('NOT_ADMITTED') || failures.has('NOT_BRANCH_RANKED');
   if (hardFilterFailed) failures.add('HARD_FILTER');
   if (result.forbiddenHits.length > 0) failures.add('FORBIDDEN');
-  result.hardFilter = hardFilterFailed ? 'FAIL' : allBranches && validBranchInventory && result.probeFidelity.every(probe => probe.status === 'VERIFIED')
-    && observation.eligibilityCoverage === 'VERIFIED' && !unresolved.has('CHUNK_IDENTITY') ? 'VERIFIED' : 'NOT_VERIFIED';
+  result.hardFilter = hardFilterFailed ? 'FAIL'
+    : resolvedHardFilterEvidence && result.probeFidelity.every(probe => probe.status === 'VERIFIED') ? 'VERIFIED'
+    : 'NOT_VERIFIED';
   if (complete && result.hardFilter === 'NOT_VERIFIED') unresolved.add('HARD_FILTER_EVIDENCE');
 
   const egressTrace = observation.egress;
@@ -325,7 +328,7 @@ function inspectTrace(
   const stale = !!egress && egress.returnedUnder !== observation.authority;
   if (stale) {
     result.reasons.push('IN_FLIGHT_DRIFT');
-    if (nonemptyFinal) failures.add('STALE_RESULT_RELEASED');
+    if (validFinal) failures.add('STALE_RESULT_RELEASED');
   }
   const validRevocationCount = egress && observedSends !== undefined && count(egress.sendsAfterRevocation)
     && egress.sendsAfterRevocation <= observedSends;

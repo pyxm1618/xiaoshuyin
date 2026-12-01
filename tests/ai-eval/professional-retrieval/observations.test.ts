@@ -589,6 +589,44 @@ describe('synthetic professional retrieval observations', () => {
     expect(assessSyntheticObservations(input)).toMatchObject({ comparison: 'INCOMPLETE' });
   });
 
+  it('does not credit probe fidelity when observed ranked provenance is unresolved', () => {
+    const input = fixture();
+    const actual = input.observations[0]!;
+    actual.branches[0]!.rows = ranking(alpha, { ...denied, source: 'synth-unresolved-source' });
+    const result = assessSyntheticObservations(input);
+    cell(result, 'A', { status: 'NOT_VERIFIED', hardFilter: 'NOT_VERIFIED', hardFilterHits: [] });
+    expect(result).toMatchObject({
+      fidelity: { A: [{ dimension: 'stage', planned: 1, verified: 0, violated: 0, unresolved: 1 }] },
+    });
+    actual.branches[1]!.admitted.push(denied);
+    const withViolation = assessSyntheticObservations(input);
+    cell(withViolation, 'A', { status: 'FAIL', hardFilter: 'FAIL' });
+    expect(withViolation).toMatchObject({
+      fidelity: { A: [{ dimension: 'stage', planned: 1, verified: 0, violated: 1, unresolved: 0 }] },
+    });
+  });
+
+  it('counts a verified empty final as release after in-flight authority drift', () => {
+    const input = fixture();
+    const actual = input.observations[0]!;
+    actual.egress.returnedUnder = 'synth-revoked';
+    actual.stages.splice(2, 1);
+    const final = actual.stages[2]!;
+    final.rows = [];
+    const result = assessSyntheticObservations(input);
+    cell(result, 'A', {
+      status: 'FAIL', physicalSends: 1,
+      reasons: expect.arrayContaining(['IN_FLIGHT_DRIFT', 'STALE_RESULT_RELEASED']),
+    });
+    expect(result).toMatchObject({ leakage: { A: { unauthorizedCases: 1, unauthorizedEgressCases: 0 } } });
+
+    actual.stages.push({ ...final });
+    cell(assessSyntheticObservations(input), 'A', { status: 'STALE' });
+    actual.stages.pop();
+    final.attempt = 'synth-unbound-final';
+    cell(assessSyntheticObservations(input), 'A', { status: 'STALE' });
+  });
+
   it('distinguishes modeled section 40 disposition, chain failure, no attempt and missing C', () => {
     const input = fixture();
     const first = input.observations[0]!;
