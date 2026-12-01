@@ -121,21 +121,22 @@ it('records and retracts an active minor’s explicit Goal responsibility while 
 
     const currentCase = await app.inject({ method: 'GET', url: casePath, headers: auth(manager.token) });
     expect(currentCase.statusCode, currentCase.body).toBe(200);
+    const savedPayload = {
+      operation: 'SAVE', problemFormulationId: formulation.id, problemFormulationVersion: formulation.version,
+      baselineRefs: [formulation.evidenceRefs[0]],
+      targetDescription: 'Reduce evening disruption while preserving needed contact.',
+      observationMethod: 'Observe bedtime and required-contact access.', observationWindow: '14 days',
+      protectiveConditions: ['Preserve necessary family contact.'],
+      parentActions: ['Use one agreed transition prompt.'], reviewPoint: 'After 14 days.',
+      dependencyRefs: formulation.dependencyRefs, participantResponsibilities: [],
+    };
     const saved = await app.inject({
       method: 'POST', url: `${casePath}/goals`,
       headers: {
         ...commandHeaders(manager.token, 'goal-save'),
         'if-match': `"case-v${currentCase.json().version}"`,
       },
-      payload: {
-        operation: 'SAVE', problemFormulationId: formulation.id, problemFormulationVersion: formulation.version,
-        baselineRefs: [formulation.evidenceRefs[0]],
-        targetDescription: 'Reduce evening disruption while preserving needed contact.',
-        observationMethod: 'Observe bedtime and required-contact access.', observationWindow: '14 days',
-        protectiveConditions: ['Preserve necessary family contact.'],
-        parentActions: ['Use one agreed transition prompt.'], reviewPoint: 'After 14 days.',
-        dependencyRefs: formulation.dependencyRefs, participantResponsibilities: [],
-      },
+      payload: savedPayload,
     });
     expect(saved.statusCode, saved.body).toBe(201);
     const goal = saved.json();
@@ -191,6 +192,52 @@ it('records and retracts an active minor’s explicit Goal responsibility while 
     const replay = await app.inject(retractRequest);
     expect(replay.statusCode, replay.body).toBe(201);
     expect(replay.json()).toEqual(retraction.json());
+
+    const saveSharedGoal = (assertionId: string, requestKey: string) => {
+      const evidence = { type: 'ASSERTION', id: assertionId };
+      return app.inject({
+        method: 'POST', url: `${casePath}/goals`,
+        headers: {
+          ...commandHeaders(manager.token, requestKey),
+          'if-match': `"case-v${basisCase.json().version}"`,
+        },
+        payload: {
+          ...savedPayload,
+          dependencyRefs: [...savedPayload.dependencyRefs, { type: 'EVIDENCE', evidence }],
+          participantResponsibilities: [{
+            personId: targetPersonId,
+            responsibility: confirmRequest.payload.responsibility,
+            evidenceRefs: [evidence],
+          }],
+        },
+      });
+    };
+    const withdrawnSave = await saveSharedGoal(originalAssertionId, 'goal-save-after-retraction');
+    expect(withdrawnSave.statusCode, withdrawnSave.body).toBe(409);
+
+    const renewed = await app.inject({
+      ...confirmRequest,
+      headers: commandHeaders(childToken, 'goal-renewed-commitment'),
+    });
+    expect(renewed.statusCode, renewed.body).toBe(201);
+    const renewedAssertionId = renewed.json().assertionId;
+    const sharedGoal = await saveSharedGoal(renewedAssertionId, 'goal-save-with-current-commitment');
+    expect(sharedGoal.statusCode, sharedGoal.body).toBe(201);
+    expect(sharedGoal.json()).toMatchObject({
+      goalId: goal.goalId, goalVersion: goal.goalVersion + 1, confirmationState: 'UNCONFIRMED',
+    });
+
+    const retractShared = await app.inject({
+      ...retractRequest,
+      headers: commandHeaders(childToken, 'goal-retract-after-shared-goal'),
+      payload: { ...retractRequest.payload, assertionId: renewedAssertionId },
+    });
+    expect(retractShared.statusCode, retractShared.body).toBe(201);
+    const { rows } = await harness.admin.query(
+      'SELECT review_state FROM goals WHERE case_id = $1 AND goal_id = $2 AND version = $3',
+      [caseId, goal.goalId, sharedGoal.json().goalVersion]
+    );
+    expect(rows).toEqual([{ review_state: 'NEEDS_REVIEW' }]);
   } finally {
     vi.unstubAllEnvs();
     try {
