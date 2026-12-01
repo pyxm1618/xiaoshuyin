@@ -6,15 +6,17 @@
  * formulation and leave exactly one valid outcome.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
+import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
 import { createAdminPool } from '../setup/db.js';
 import {
   confirmProblemFormulation,
   correctProblemFormulation,
   disputeProblemFormulation,
   presentProblemFormulation,
+  presentProblemFormulationInTransaction,
   reassessFromFormulation,
   startAssessment,
 } from '../../apps/server/api/src/services/problem-formulations.js';
@@ -128,6 +130,40 @@ describe('problem formulation concurrency (Slice 8)', () => {
     });
     return { owner, familyId, caseId: created.id, caseVersion: started.body.caseVersion, messageId };
   }
+
+  it('locks the current formulation before reading source evidence for its successor', async () => {
+    const { owner, familyId, caseId, caseVersion, messageId } = await prepare('successor-order');
+    const actor = { accountId: owner.accountId, personId: owner.personId };
+    const input = { actor, familyId, caseId };
+    const first = await presentProblemFormulation(pool, {
+      ...input, expectedCaseVersion: caseVersion, idempotencyKey: `present-1-${caseId}`, content: content(messageId),
+    });
+    expect(first.status).toBe(200);
+    const reassessed = await reassessFromFormulation(pool, {
+      ...input, formulationVersion: 1, expectedCaseVersion: first.body.caseVersion,
+      idempotencyKey: `reassess-${caseId}`, basis: { kind: 'REASSESSMENT_CONDITION', text: 'new evidence' },
+    });
+    expect(reassessed.status).toBe(200);
+
+    await withRlsTransaction(pool, { ...actor, familyId, purpose: 'FAMILY_MANAGEMENT' }, async (tx) => {
+      const queries = vi.spyOn(tx, 'query');
+      try {
+        const successor = await presentProblemFormulationInTransaction(tx, {
+          ...input, expectedCaseVersion: reassessed.body.caseVersion,
+          idempotencyKey: `present-2-${caseId}`, content: content(messageId),
+        });
+        expect(successor.status).toBe(200);
+        expect(successor.body).toMatchObject({ current: { version: 2, supersedesVersion: 1 } });
+        const statements = queries.mock.calls.map(([query]) => typeof query === 'string' ? query : '');
+        const locked = statements.findIndex(sql => /FROM\s+problem_formulations\b[\s\S]*?FOR UPDATE/i.test(sql));
+        const evidence = statements.findIndex(sql => /FROM\s+(dialogue_messages|assertions|observations)\b/i.test(sql));
+        expect(locked).toBeGreaterThanOrEqual(0);
+        expect(evidence).toBeGreaterThan(locked);
+      } finally {
+        queries.mockRestore();
+      }
+    });
+  });
 
   it('concurrent Present/Present yields one version and one current row', async () => {
     const { owner, familyId, caseId, caseVersion, messageId } = await prepare('present');
