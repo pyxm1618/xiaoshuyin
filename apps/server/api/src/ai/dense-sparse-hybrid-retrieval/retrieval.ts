@@ -28,7 +28,7 @@ type Stage = 'document' | 'query' | 'rerank';
 type PhysicalPolicy = readonly [attempts: number, budgetMs: number, timeoutMs: number, retryDelayMs: number,
   sameContentRetry: true, reauthorizeEachPhysicalAttempt: false];
 
-export type PermissionRequest = {
+type PermissionContext = {
   readonly attemptId: string;
   readonly familyId: string;
   readonly caseId: string;
@@ -46,8 +46,11 @@ export type PermissionRequest = {
   readonly queryDigest: string;
 };
 
+export type PermissionRequest = PermissionContext & { readonly wirePayloadDigest: string };
+
 export type PermissionReceipt = {
   readonly request: PermissionRequest;
+  readonly wirePayloadDigest: string;
   readonly proofRef: string;
   readonly revision: number;
   readonly validFrom: number;
@@ -73,6 +76,7 @@ export type HybridInput = {
   };
   readonly embeddingEnv: Readonly<NodeJS.ProcessEnv>;
   readonly rerankerBaseUrl: string;
+  readonly resolveApprovedWirePayloadDigest: (request: PermissionContext) => string | undefined;
   readonly readDocumentPermission: PermissionReader;
   readonly readQueryPermission: PermissionReader;
   readonly readRerankPermission: PermissionReader;
@@ -82,7 +86,7 @@ export type HybridInput = {
   };
 };
 
-type SourceReference = Pick<ProfessionalKnowledgeSourceSnapshot, 'sourceRef' | 'sourceVersion' | 'sourceHash'>;
+type SourceReference = Pick<ProfessionalKnowledgeSourceSnapshot, 'sourceRef' | 'sourceVersion' | 'sourceHash' | 'locator'>;
 type BoundSource = SourceReference & { readonly key: string };
 
 type Chunk = ReturnType<typeof deriveKnowledgeChunks>[number] & {
@@ -116,7 +120,7 @@ function readCorpus(versions: readonly ProfessionalKnowledgeVersionSnapshot[], l
     const packageRef = professionalContentPackageRef ? { ...professionalContentPackageRef } : null;
     const sources = version.sources.map(({ sourceRef, sourceVersion, sourceHash, locator }) => ({
       key: hashIdentity(['professional-source/v1', sourceRef, sourceVersion, sourceHash, locator]),
-      sourceRef, sourceVersion, sourceHash,
+      sourceRef, sourceVersion, sourceHash, locator,
     })).sort((left, right) => left.key < right.key ? -1 : left.key === right.key ? 0 : 1);
     if (!sources.length || new Set(sources.map(source => source.key)).size !== sources.length) {
       fail('CONFLICT', 'INVALID_CHUNK_SOURCE_SET');
@@ -164,7 +168,8 @@ function validateReceipt(request: PermissionRequest, receipt: PermissionReceipt,
   }
   const ids = receipt.sourceRights.map(right => right.sourceVersionKey);
   const expectedSources = request.sourceVersionKeys.length ? request.sourceVersionKeys : ['00000000-0000-0000-0000-000000000000'];
-  if (!isDeepStrictEqual(request, receipt.request) || typeof receipt.proofRef !== 'string' || !receipt.proofRef.trim() ||
+  if (!isDeepStrictEqual(request, receipt.request) || receipt.wirePayloadDigest !== request.wirePayloadDigest ||
+      !sha256.test(receipt.wirePayloadDigest) || typeof receipt.proofRef !== 'string' || !receipt.proofRef.trim() ||
       !Number.isSafeInteger(receipt.revision) || receipt.revision < 1 ||
       !window(receipt.validFrom, receipt.expiresAt) || new Set(ids).size !== ids.length ||
       !isDeepStrictEqual([...ids].sort(), expectedSources) ||
@@ -207,9 +212,18 @@ function selectReranked(
     }
     seen.add(candidateId);
     const { text: _text, sources, ...reference } = chunk;
-    return { ...reference, sources: sources.map(({sourceRef,sourceVersion,sourceHash}) => ({sourceRef,sourceVersion,sourceHash})), rank, score };
+    return { ...reference, sources: sources.map(({ sourceRef, sourceVersion, sourceHash, locator }) => ({ sourceRef, sourceVersion, sourceHash, locator })), rank, score };
   });
   return candidates.slice(0, 2);
+}
+
+function scopeAuthorityBinding(scope: DenseRetrievalAdmissionInput) {
+  const owner = scope.dependencies;
+  return [
+    scope.actor.accountId, scope.actor.personId, scope.familyId, scope.caseId, scope.targetPersonId,
+    owner?.resolveEligibilityFacts, owner?.resolveSceneBinding,
+    owner?.approvalProvider?.resolve, owner?.approvalProvider?.revalidate, owner?.qualificationProvider?.resolve,
+  ] as const;
 }
 
 async function retrieve(input: HybridInput): Promise<HybridOutcome> {
@@ -218,6 +232,11 @@ async function retrieve(input: HybridInput): Promise<HybridOutcome> {
   const scope = { ...input.scope, actor: { ...input.scope.actor },
     ...(input.scope.dependencies && { dependencies: { ...input.scope.dependencies } }) };
   const trial = { ...input.trial };
+  const authorityBinding = scopeAuthorityBinding(input.scope);
+  const approvalProvider = input.scope.dependencies?.approvalProvider;
+  const qualificationProvider = input.scope.dependencies?.qualificationProvider;
+  const approvedWire = input.resolveApprovedWirePayloadDigest;
+  if (typeof approvedWire !== 'function') fail('BLOCKED', 'EXACT_WIRE_APPROVAL_UNAVAILABLE');
   if (typeof query !== 'string' || !query.trim() || !trial.attemptId || !sha256.test(trial.approvedQueryDigest) ||
       !Number.isSafeInteger(trial.expiresAt)) fail('INVALID', 'INVALID_TRIAL_INPUT');
   const queryDigest = hashIdentity(query);
@@ -258,7 +277,11 @@ async function retrieve(input: HybridInput): Promise<HybridOutcome> {
           input.rerankerBaseUrl !== rerankOptions.baseUrl || process.env['DASHSCOPE_API_KEY'] !== rerankKey ||
           input.providers.createEmbedding !== providers.createEmbedding || input.providers.createReranker !== providers.createReranker ||
           input.readDocumentPermission !== readers.document || input.readQueryPermission !== readers.query ||
-          input.readRerankPermission !== readers.rerank || input.query !== query || !isDeepStrictEqual(input.trial, trial)) {
+          input.readRerankPermission !== readers.rerank || input.resolveApprovedWirePayloadDigest !== approvedWire ||
+          input.query !== query || !isDeepStrictEqual(input.trial, trial) || input.scope.pool !== scope.pool ||
+          input.scope.dependencies?.approvalProvider !== approvalProvider ||
+          input.scope.dependencies?.qualificationProvider !== qualificationProvider ||
+          !isDeepStrictEqual(scopeAuthorityBinding(input.scope), authorityBinding)) {
         fail('STALE', 'PROCESSING_CONFIGURATION_CHANGED');
       }
     } catch {
@@ -266,6 +289,10 @@ async function retrieve(input: HybridInput): Promise<HybridOutcome> {
     }
   }
   const usedReceipts = new Map<Stage, PermissionReceipt>();
+  function assertWireApproval(request: PermissionRequest) {
+    const { wirePayloadDigest, ...context } = request;
+    if (approvedWire(structuredClone(context)) !== wirePayloadDigest) fail('STALE', 'WIRE_APPROVAL_CHANGED');
+  }
   let initial: { readonly round: RoundBinding; readonly corpus: readonly Chunk[]; readonly admissionEnd: number } | undefined;
 
   const current = <T>(decide: (context: {
@@ -284,6 +311,7 @@ async function retrieve(input: HybridInput): Promise<HybridOutcome> {
       let expiresAt = Math.min(trial.expiresAt, admissionEnd);
       const now = await advancingDatabaseTime(tx);
       const checkPermission = async (request: PermissionRequest) => {
+        assertWireApproval(request);
         const receipt = await readers[request.role](tx, structuredClone(request));
         const previous = usedReceipts.get(request.role);
         if (!receipt) {
@@ -307,8 +335,12 @@ async function retrieve(input: HybridInput): Promise<HybridOutcome> {
     });
   };
 
-  async function atBoundary<T>(decision: { expiresAt: number }, budget: number, act: (clock: () => number) => T): Promise<T> {
+  async function atBoundary<T>(
+    decision: { expiresAt: number }, budget: number, act: (clock: () => number) => T, nextRequest?: PermissionRequest,
+  ): Promise<T> {
     const now = await advancingDatabaseTime(scope.pool);
+    for (const { request } of usedReceipts.values()) assertWireApproval(request);
+    if (nextRequest) assertWireApproval(nextRequest);
     assertCurrentBinding();
     ensureTime(now(), decision.expiresAt, budget);
     return act(now);
@@ -317,13 +349,20 @@ async function retrieve(input: HybridInput): Promise<HybridOutcome> {
   const permissionRequest = (
     round: RoundBinding, role: Stage, payload: unknown, endpoint: string, physicalPolicy: PhysicalPolicy,
     sources: readonly Chunk[], configurationFingerprint: string,
-  ): PermissionRequest => ({
-    attemptId, familyId: scope.familyId, caseId: scope.caseId, actorAccountId: scope.actor.accountId,
-    targetPersonId: scope.targetPersonId, purpose, role, payloadDigest: hashIdentity(payload),
-    endpointHash: hashIdentity(endpoint), physicalPolicy, configurationFingerprint,
-    authorityFingerprint: round.authorityFingerprint, corpusDigest: round.corpusDigest, queryDigest: round.queryDigest,
-    sourceVersionKeys: [...new Set(sources.flatMap(chunk => chunk.sources.map(source => source.key)))].sort(),
-  });
+  ): PermissionRequest => {
+    const context: PermissionContext = {
+      attemptId, familyId: scope.familyId, caseId: scope.caseId, actorAccountId: scope.actor.accountId,
+      targetPersonId: scope.targetPersonId, purpose, role, payloadDigest: hashIdentity(payload),
+      endpointHash: hashIdentity(endpoint), physicalPolicy, configurationFingerprint,
+      authorityFingerprint: round.authorityFingerprint, corpusDigest: round.corpusDigest, queryDigest: round.queryDigest,
+      sourceVersionKeys: [...new Set(sources.flatMap(chunk => chunk.sources.map(source => source.key)))].sort(),
+    };
+    const wirePayloadDigest = approvedWire(structuredClone(context));
+    if (typeof wirePayloadDigest !== 'string' || !sha256.test(wirePayloadDigest)) {
+      fail('BLOCKED', 'EXACT_WIRE_APPROVAL_UNAVAILABLE');
+    }
+    return { ...context, wirePayloadDigest };
+  };
 
   async function prepareEmbedding(role: 'document' | 'query', config: EmbeddingRuntimeConfig) {
     return current(async ({ round, corpus, checkPermission }) => {
@@ -348,6 +387,7 @@ async function retrieve(input: HybridInput): Promise<HybridOutcome> {
     const role = config.textType;
     const outcome = await atBoundary(decision, config.totalBudgetMs + budgetMarginMs, now => {
       const clock = () => {
+        assertWireApproval(prepared.permission.request);
         assertCurrentBinding();
         const active = now();
         ensureTime(active, decision.expiresAt);
@@ -356,7 +396,7 @@ async function retrieve(input: HybridInput): Promise<HybridOutcome> {
       const port = providers.createEmbedding({ env }, { now: clock });
       ensureTime(clock(), decision.expiresAt, config.totalBudgetMs);
       return port.embed(prepared.request);
-    });
+    }, prepared.permission.request);
     usedReceipts.set(role, prepared.permission);
     if (outcome.kind !== 'OK') {
       const { errorClass, errorCode } = outcome.failure;
@@ -392,7 +432,8 @@ async function retrieve(input: HybridInput): Promise<HybridOutcome> {
       hashIdentity(['023', 'qwen3-rerank', null, rerankEndpoint, rerankPolicy])));
     return { permission };
   });
-  const result = await atBoundary(dispatch, rerankPolicy[1] + budgetMarginMs, () => rerankPort.rerank(request));
+  const result = await atBoundary(dispatch, rerankPolicy[1] + budgetMarginMs, () => rerankPort.rerank(request),
+    dispatch.result.permission.request);
   usedReceipts.set('rerank', dispatch.result.permission);
 
   const release = await current(async ({ corpus }) => {

@@ -17,7 +17,7 @@ import {
   retrieveDenseSparseHybrid, type HybridInput, type PermissionRequest, type PermissionReceipt,
 } from '../../apps/server/api/src/ai/dense-sparse-hybrid-retrieval/retrieval.js';
 import { createEmbeddingProvider, loadEmbeddingRuntimeConfig } from '../../apps/server/api/src/ai/embedding/index.js';
-import { createReranker, type RerankRequest, type RerankResult } from '../../apps/server/api/src/ai/reranker/index.js';
+import { createReranker, RerankerTechnicalError, type RerankRequest, type RerankResult } from '../../apps/server/api/src/ai/reranker/index.js';
 import {
   denseSparseFingerprint,
   normalizeDenseSparseResponse,
@@ -112,8 +112,10 @@ describe.runIf(optIn)('Slice 26 transaction-local paired ranking', () => {
 });
 
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const sourceKey = (source: {sourceRef:string;sourceVersion:string;sourceHash:string;locator:string|null}) =>
+type FixtureSource = {sourceRef:string;sourceVersion:string;sourceHash:string;locator:string|null};
+const sourceKey = (source: FixtureSource) =>
   hash(['professional-source/v1',source.sourceRef,source.sourceVersion,source.sourceHash,source.locator]);
+const wireHash = (bytes: string) => createHash('sha256').update(bytes, 'utf8').digest('hex');
 const zeroSource = '00000000-0000-0000-0000-000000000000';
 const queryText = 'Synthetic technical query';
 const instruction = 'Rank candidates by relevance to the query.';
@@ -160,9 +162,10 @@ async function withAuthorityFixture(run: (fixture: {
   failNextRankInDatabase: () => void;
   docIds: readonly string[];
   docTexts: readonly string[];
-  docVersion: string;
+  expectedVersionById: ReadonlyMap<string,string>;
+  expectedSourcesById: ReadonlyMap<string,readonly FixtureSource[]>;
   expectedSourceKeys: readonly string[];
-  expectedSources: readonly {sourceRef:string;sourceVersion:string;sourceHash:string}[];
+  omittedLocatorKey: string;
   deniedText: string;
   authorityFingerprint: string;
   corpusDigest: string;
@@ -186,6 +189,7 @@ async function withAuthorityFixture(run: (fixture: {
     content: string,
     eligible = true,
     extraLeaves: readonly string[] = [],
+    sharedLocator?: string,
   ) {
     if (!admin || !fixture) throw new Error('Admission fixture is unavailable');
     const key = 's26-admission-' + crypto.randomUUID();
@@ -196,8 +200,9 @@ async function withAuthorityFixture(run: (fixture: {
     );
     const body = { body: content, extraLeaves };
     const sources = ['c', 'd'].map((digest, index) => ({
-      sourceRef: 'source:' + key + ':' + index, sourceVersion: String(index + 1),
-      sourceHash: digest.repeat(64), locator: null, metadata: {},
+      sourceRef: sharedLocator && index === 0 ? 'source:s26-shared' : 'source:' + key + ':' + index,
+      sourceVersion: String(index + 1), sourceHash: digest.repeat(64),
+      locator: sharedLocator && index === 0 ? sharedLocator : null, metadata: {},
     }));
     const ref = {
       knowledgeId, semanticVersion: '1.0.0',
@@ -218,8 +223,8 @@ async function withAuthorityFixture(run: (fixture: {
     );
     for (const [index, source] of sources.entries()) {
       await admin.query(`INSERT INTO professional_knowledge_sources
-        (knowledge_version_id,knowledge_revision,ordinal,source_ref,source_version,source_hash,snapshot_metadata)
-        VALUES ($1,1,$2,$3,$4,$5,'{}')`, [versionId,index+1,source.sourceRef,source.sourceVersion,source.sourceHash]);
+        (knowledge_version_id,knowledge_revision,ordinal,source_ref,source_version,source_hash,locator,snapshot_metadata)
+        VALUES ($1,1,$2,$3,$4,$5,$6,'{}')`, [versionId,index+1,source.sourceRef,source.sourceVersion,source.sourceHash,source.locator]);
     }
     const version = await withProfessionalKnowledgeAdminTransaction(
       fixture.pool, { accountId: actor.accountId, assignmentId },
@@ -303,7 +308,8 @@ async function withAuthorityFixture(run: (fixture: {
        VALUES ($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1,clock_timestamp()-interval '1 minute') RETURNING id`,
       [reviewer.accountId, reviewer.personId]);
     const admitted = await publishControl(reviewer, assignment!.id, 'Synthetic admitted leaf',
-      true, Array.from({ length: 6 }, (_, index) => `Synthetic admitted leaf ${index}`));
+      true, Array.from({ length: 5 }, (_, index) => `Synthetic admitted leaf ${index}`), 'section:first');
+    const second = await publishControl(reviewer, assignment!.id, 'Synthetic other exact version leaf', true, [], 'section:second');
     const deniedText = 'Synthetic locally scored high-match reject';
     const denied = await publishControl(reviewer, assignment!.id, deniedText, false);
     let empty = false;
@@ -337,14 +343,16 @@ async function withAuthorityFixture(run: (fixture: {
       dependencies: {
         resolveSceneBinding(version) {
           return { status: 'RESOLVED', sceneCode: 'DIGITAL_USE', scenePackageVersion: version,
-            refs: empty ? [denied.ref] : [wrongVersion ? {...admitted.ref,semanticVersion:'0.0.1'} : admitted.ref, denied.ref] };
+            refs: empty ? [denied.ref] : wrongVersion
+              ? [{...admitted.ref,semanticVersion:'0.0.1'}, {...second.ref,semanticVersion:'0.0.1'}, denied.ref]
+              : [admitted.ref, second.ref, denied.ref] };
         },
         async resolveEligibilityFacts() {
           return { ...normalFacts, ...factOverrides };
         },
         approvalProvider: {
           async resolve({ knowledgeId }) {
-            const selected = [admitted, denied].find(row => row.ref.knowledgeId === knowledgeId);
+            const selected = [admitted, second, denied].find(row => row.ref.knowledgeId === knowledgeId);
             if (!selected) return { status: 'INVALID', reason: 'NOT_FOUND' };
             return { status: 'RESOLVED', proof: selected.proof };
           },
@@ -355,7 +363,7 @@ async function withAuthorityFixture(run: (fixture: {
     };
     const { roster, authorityFingerprint } = await withDenseRetrievalAdmission(scope, async (tx, { versions, authorityFingerprint }) => {
       expect((await tx.query('SHOW transaction_isolation')).rows).toEqual([{ transaction_isolation: 'repeatable read' }]);
-      expect(versions.map(version => version.id)).toEqual([admitted.versionId]);
+      expect(versions.map(version => version.id).sort()).toEqual([admitted.versionId,second.versionId].sort());
       const roster = versions.flatMap(version => deriveKnowledgeChunks(version.content, 6000).map(chunk => ({
         id: hash(['v1', 'DIGITAL_USE', scenePackageVersion, version.knowledgeId, version.id, version.semanticVersion,
           version.revision, version.contentHash, version.sourceSetHash, version.scope.professionalContentPackageRef ?? null,
@@ -364,7 +372,7 @@ async function withAuthorityFixture(run: (fixture: {
         revision: version.revision, scenePackageVersion, contentHash: version.contentHash, sourceSetHash: version.sourceSetHash,
         packageRef: version.scope.professionalContentPackageRef ?? null,
         sources: version.sources.map(({sourceRef,sourceVersion,sourceHash,locator}) => ({
-          key:sourceKey({sourceRef,sourceVersion,sourceHash,locator}),sourceRef,sourceVersion,sourceHash,
+          key:sourceKey({sourceRef,sourceVersion,sourceHash,locator}),sourceRef,sourceVersion,sourceHash,locator,
         })).sort((a,b)=>a.key < b.key ? -1 : 1),
       }))).map(({id, pointer, pointerHash, chunkHash, text, ...source}) => ({pointer,pointerHash,chunkHash,text,id,...source}))
         .sort((a, b) => a.id < b.id ? -1 : 1);
@@ -377,8 +385,9 @@ async function withAuthorityFixture(run: (fixture: {
         role text, payload_sha256 text, source_version_id text, proof_ref text NOT NULL,
         permission_revision integer NOT NULL, source_right_ref text NOT NULL, source_right_revision integer NOT NULL,
         purpose text NOT NULL, endpoint_hash text NOT NULL, policy_sha256 text NOT NULL,
-        context_sha256 text NOT NULL,
+        context_sha256 text NOT NULL, wire_payload_sha256 text NOT NULL,
         allowed boolean NOT NULL, valid_from timestamptz NOT NULL, valid_until timestamptz NOT NULL,
+        source_valid_from timestamptz NOT NULL, source_valid_until timestamptz NOT NULL,
         PRIMARY KEY (attempt_id, family_id, case_id, actor_account_id, target_person_id, role, payload_sha256, source_version_id)
       );
       GRANT USAGE ON SCHEMA s26_test TO xiaoshuyin_app;
@@ -386,6 +395,12 @@ async function withAuthorityFixture(run: (fixture: {
     `);
     expect((await fixture.pool.query(`SELECT has_table_privilege(current_user,'s26_test.processing_receipts','SELECT') AS read,
       has_table_privilege(current_user,'s26_test.processing_receipts','UPDATE') AS write`)).rows).toEqual([{read:true,write:false}]);
+    expect(admitted.sources[0]).toMatchObject({
+      sourceRef: second.sources[0]!.sourceRef, sourceVersion: second.sources[0]!.sourceVersion,
+      sourceHash: second.sources[0]!.sourceHash,
+    });
+    expect(admitted.sources[0]?.locator).not.toBe(second.sources[0]?.locator);
+    expect(sourceKey(admitted.sources[0]!)).not.toBe(sourceKey(second.sources[0]!));
     await run({
       admin, scope, outsider: {accountId: outsider.accountId, personId: outsider.personId},
       setEmpty(value) { empty = value; },
@@ -393,10 +408,10 @@ async function withAuthorityFixture(run: (fixture: {
       useWrongVersion(value) { wrongVersion = value; },
       failNextRankInDatabase() { failRank = true; },
       docIds: roster.map(row => row.id), docTexts: roster.map(row => row.text),
-      docVersion: admitted.versionId,
-      expectedSourceKeys: admitted.sources.map(sourceKey).sort(),
-      expectedSources: [...admitted.sources].sort((a,b)=>sourceKey(a)<sourceKey(b) ? -1 : 1)
-        .map(({sourceRef,sourceVersion,sourceHash})=>({sourceRef,sourceVersion,sourceHash})),
+      expectedVersionById: new Map(roster.map(row=>[row.id,row.versionId])),
+      expectedSourcesById: new Map(roster.map(row=>[row.id,row.sources.map(({key:_key,...source})=>source)])),
+      expectedSourceKeys: [...admitted.sources,...second.sources].map(sourceKey).sort(),
+      omittedLocatorKey: sourceKey(second.sources[0]!),
       deniedText, authorityFingerprint, corpusDigest: hash(roster),
       afterNextCommit(callback, skip = 0) { commitProbe = {callback,skip}; },
     });
@@ -424,7 +439,7 @@ describe.runIf(optIn)('Slice 26 actual owner seam and processing', () => {
       const compactEmbedding = [
         [1, 0.125, 1], [1, 1, -2], [1, 1, -3], [1, 1, 3], [0, 1, 3], [-1, 1, 3], [-1, 2, 3],
       ];
-      const { scope, admin, docIds, docTexts, docVersion } = fixture;
+      const { scope, admin, docIds, docTexts } = fixture;
       expect(docTexts).toHaveLength(7);
       expect(docTexts).not.toContain(fixture.deniedText);
       // An independently declared local control would beat both observed first scores.
@@ -443,15 +458,36 @@ describe.runIf(optIn)('Slice 26 actual owner seam and processing', () => {
       let lastResponse: RerankResult | undefined;
       let replay: RerankResult | undefined;
       let afterRerankReceipt: (() => Promise<void>) | undefined;
+      let wireApproval: { digests: Record<'document'|'query'|'rerank', string>; ends: number;
+        firstAuthorized: Map<'document'|'query'|'rerank', number> } | undefined;
+      let rerankPortCode: string | undefined;
+      let afterInitialStageReceipt: {role: 'query' | 'rerank'; callback: () => Promise<void>} | undefined;
 
-      async function trial(options: { skipStage?: string; actor?: HybridInput['scope']['actor']; durationMs?: number; actualPorts?: boolean; oneSendOnly?: boolean; omitSecondSource?: boolean } = {}) {
+      async function trial(options: { skipStage?: string; actor?: HybridInput['scope']['actor']; durationMs?: number; actualPorts?: boolean; oneSendOnly?: boolean; omitSecondSource?: boolean; wrongApprovedWire?: boolean; wrongReceiptWire?: boolean } = {}) {
         const attemptId = randomUUID();
         const currentEnv = {...embeddingEnv};
+        const currentScope = { ...scope, actor: options.actor ?? scope.actor,
+          ...(scope.dependencies ? {dependencies:{...scope.dependencies}} : {}) };
         const rerankRows = candidateRows.map(row => ({...row, candidateId:hash(['023',attemptId,row.candidateId])}));
         const payloads = {
           document: docTexts, query: [queryText],
           rerank: [queryText, rerankRows.map(row => [row.candidateId, row.candidateText]), instruction],
         };
+        const embeddingsWire = (role: 'document'|'query') => JSON.stringify({
+          model:emConfig.modelId,input:{texts:payloads[role]},
+          parameters:{dimension:1024,output_type:'dense&sparse',text_type:role},
+        });
+        const currentWire = {
+          document: wireHash(embeddingsWire('document')),
+          query: wireHash(embeddingsWire('query')),
+          rerank: wireHash(JSON.stringify({
+            model:'qwen3-rerank',
+            input:{query:queryText,documents:rerankRows.map(row=>row.candidateText)},
+            parameters:{top_n:rerankRows.length,return_documents:false,instruct:instruction},
+          })),
+        };
+        if (options.wrongApprovedWire) currentWire.document = wireHash(embeddingsWire('document')+' ');
+        const firstAuthorized = new Map<'document'|'query'|'rerank', number>();
         const begins = new Date(Date.now() - 60_000);
         const ends = new Date(Date.now() + (options.durationMs ?? 90_000));
         const binding = [attemptId, scope.familyId, scope.caseId, scope.actor.accountId, scope.targetPersonId];
@@ -460,26 +496,36 @@ describe.runIf(optIn)('Slice 26 actual owner seam and processing', () => {
             fixture.afterNextCommit(afterRerankReceipt);
             afterRerankReceipt = undefined;
           }
+          if (afterInitialStageReceipt && request.role === afterInitialStageReceipt.role &&
+              stages.length === (request.role === 'query' ? 1 : 2)) {
+            fixture.afterNextCommit(afterInitialStageReceipt.callback);
+            afterInitialStageReceipt = undefined;
+          }
           const versions = request.sourceVersionKeys.length ? request.sourceVersionKeys : [zeroSource];
           // The SQL key is the canonical exact source digest (query uses a non-source sentinel).
           type Row = { source_version_id:string; source_right_ref:string; source_right_revision:number;
-            permission_revision:number; proof_ref:string; valid_from:Date; valid_until:Date };
+            permission_revision:number; proof_ref:string; wire_payload_sha256:string; valid_from:Date; valid_until:Date; source_valid_from:Date; source_valid_until:Date };
           const { rows } = await tx.query<Row>(`
-            SELECT source_version_id,source_right_ref,source_right_revision,permission_revision,proof_ref,valid_from,valid_until
+            SELECT source_version_id,source_right_ref,source_right_revision,permission_revision,proof_ref,wire_payload_sha256,valid_from,valid_until,source_valid_from,source_valid_until
             FROM s26_test.processing_receipts
             WHERE attempt_id=$1 AND family_id=$2 AND case_id=$3 AND actor_account_id=$4 AND target_person_id=$5
               AND role=$6 AND payload_sha256=$7 AND source_version_id=ANY($8::text[]) AND allowed
               AND purpose=$9 AND endpoint_hash=$10 AND policy_sha256=$11 AND context_sha256=$12
+            ORDER BY source_version_id COLLATE "C"
           `, [request.attemptId, request.familyId, request.caseId, request.actorAccountId, request.targetPersonId,
             request.role, request.payloadDigest, versions, request.purpose, request.endpointHash, hash(request.physicalPolicy),
             hash([request.configurationFingerprint, request.authorityFingerprint, request.corpusDigest, request.queryDigest])]);
           if (rows.length !== versions.length) return null;
           const [first] = rows;
-          return { request, proofRef: first!.proof_ref, revision: first!.permission_revision,
+          if (rows.some(row => row.proof_ref !== first!.proof_ref || row.permission_revision !== first!.permission_revision || row.wire_payload_sha256 !== first!.wire_payload_sha256 ||
+              row.valid_from.getTime() !== first!.valid_from.getTime() || row.valid_until.getTime() !== first!.valid_until.getTime())) {
+            return null;
+          }
+          return { request, wirePayloadDigest:first!.wire_payload_sha256,proofRef: first!.proof_ref, revision: first!.permission_revision,
             validFrom: first!.valid_from.getTime(), expiresAt: first!.valid_until.getTime(),
             sourceRights: rows.map(row => ({ sourceVersionKey: row.source_version_id,
               rightRef: row.source_right_ref, revision: row.source_right_revision,
-              validFrom: row.valid_from.getTime(), expiresAt: row.valid_until.getTime() })) };
+              validFrom: row.source_valid_from.getTime(), expiresAt: row.source_valid_until.getTime() })) };
         }
         const representation = hash(['020', emConfig.endpointUrl, emConfig.modelId, emConfig.modelVersionOrRevision,
           emConfig.denseSparseOutputParam, emConfig.denseDimension, null, 'dense+sparse', 'Float32',
@@ -491,28 +537,61 @@ describe.runIf(optIn)('Slice 26 actual owner seam and processing', () => {
             ? hash(['023', 'qwen3-rerank', null, rerankEndpoint, rerankPolicy])
             : hash([representation, role, embeddingPolicy]);
           const context = hash([configuration, fixture.authorityFingerprint, fixture.corpusDigest, hash(queryText)]);
-          const sources = role === 'query' ? [zeroSource] : fixture.expectedSourceKeys;
+          const sources = role === 'query' ? [zeroSource] : role === 'document' ? fixture.expectedSourceKeys :
+            [...new Set(candidateRows.flatMap(({candidateId}) =>
+              fixture.expectedSourcesById.get(candidateId)!.map(sourceKey)))].sort();
           for (const [index,key] of sources.entries()) {
-            if (role === 'document' && options.omitSecondSource && index === 1) continue;
+            if (role === 'document' && options.omitSecondSource && key === fixture.omittedLocatorKey) continue;
             const { rowCount } = await admin.query(`
-              INSERT INTO s26_test.processing_receipts VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,1,$10,1,$11,$12,$13,$14,true,$15,$16)
+              INSERT INTO s26_test.processing_receipts VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,1,$10,1,$11,$12,$13,$14,$15,true,$16,$17,$16,$17)
             `, [...binding, role, hash(payloads[role]), key,
               'synthetic-proof', 'synthetic-source-right-'+index, 'NONPERSONAL_SYNTHETIC_CANDIDATE_A',
-              role === 'rerank' ? rerankHash : embeddingHash, hash(role === 'rerank' ? rerankPolicy : embeddingPolicy), context, begins, ends]);
+              role === 'rerank' ? rerankHash : embeddingHash, hash(role === 'rerank' ? rerankPolicy : embeddingPolicy), context, options.wrongReceiptWire && role === 'document' ? 'a'.repeat(64) : currentWire[role], begins, ends]);
             expect(rowCount).toBe(1);
           }
         }
         return {
+          driftCallerScope() { currentScope.actor = fixture.outsider; },
+          driftDependency() {
+            if (!currentScope.dependencies) throw new Error('Fixture owner dependency required');
+            currentScope.dependencies.resolveEligibilityFacts = async () => { throw new Error('Replaced dependency'); };
+          },
           driftConfig() {currentEnv.EMBEDDING_MODEL_VERSION_OR_REVISION='S26-UNAPPROVED-DRIFT';},
           attemptId, expiresAt: ends.getTime(),
           async run() {
             stages.length = 0;
+            wireApproval = options.actualPorts ? {digests:currentWire, ends:ends.getTime(), firstAuthorized} : undefined;
             return retrieveDenseSparseHybrid({
-              scope: { ...scope, actor: options.actor ?? scope.actor }, query: queryText,
+              scope: currentScope, query: queryText,
               trial: { attemptId, approvedQueryDigest: hash(queryText), expiresAt: ends.getTime() },
               embeddingEnv: options.oneSendOnly ? {...currentEnv,EMBEDDING_MAX_ATTEMPTS:'1'} : currentEnv, rerankerBaseUrl,
               readDocumentPermission: readReceipt, readQueryPermission: readReceipt, readRerankPermission: readReceipt,
-              providers: options.actualPorts ? {createEmbedding:createEmbeddingProvider,createReranker} : {
+              resolveApprovedWirePayloadDigest(request) {
+                if (request.payloadDigest !== hash(payloads[request.role])) return undefined;
+                if (!firstAuthorized.has(request.role)) firstAuthorized.set(request.role,Date.now());
+                return currentWire[request.role];
+              },
+              providers: options.actualPorts ? {
+                createEmbedding(config, dependencies) {
+                  const port = createEmbeddingProvider(config, dependencies);
+                  return { embed(request, signal) {
+                    stages.push(config?.env?.EMBEDDING_TEXT_TYPE as 'document'|'query');
+                    return port.embed(request, signal);
+                  }};
+                },
+                createReranker(config) {
+                  const port = createReranker(config);
+                  return { async rerank(request) {
+                    stages.push('rerank');
+                    try {
+                      return await port.rerank(request);
+                    } catch (error) {
+                      rerankPortCode = error instanceof RerankerTechnicalError ? error.code : 'UNEXPECTED';
+                      throw error;
+                    }
+                  }};
+                },
+              } : {
                 createEmbedding({env}, dependencies) {
                   const role = env?.EMBEDDING_TEXT_TYPE as 'document'|'query';
                   return { async embed(request) {
@@ -542,7 +621,7 @@ describe.runIf(optIn)('Slice 26 actual owner seam and processing', () => {
               },
             });
           },
-          async revokeDocumentRight() {
+          async revokeDocumentRight(commonProof = false) {
             const params = [...binding, 'document', hash(payloads.document), fixture.expectedSourceKeys[1]];
             const where = `attempt_id=$1 AND family_id=$2 AND case_id=$3 AND actor_account_id=$4
               AND target_person_id=$5 AND role=$6 AND payload_sha256=$7 AND source_version_id=$8
@@ -551,7 +630,8 @@ describe.runIf(optIn)('Slice 26 actual owner seam and processing', () => {
             try {
               await tx.query('BEGIN');
               expect((await tx.query('SELECT 1 FROM s26_test.processing_receipts WHERE '+where+' FOR UPDATE',params)).rowCount).toBe(1);
-              expect((await tx.query('UPDATE s26_test.processing_receipts SET source_right_revision=2 WHERE '+where+' RETURNING 1',params)).rowCount).toBe(1);
+              const update = commonProof ? "proof_ref='synthetic-proof-drift',permission_revision=2" : 'source_right_revision=2';
+              expect((await tx.query('UPDATE s26_test.processing_receipts SET '+update+' WHERE '+where+' RETURNING 1',params)).rowCount).toBe(1);
               await tx.query('COMMIT');
             } catch (error) {
               await tx.query('ROLLBACK');
@@ -566,11 +646,15 @@ describe.runIf(optIn)('Slice 26 actual owner seam and processing', () => {
       const completed = await (await trial()).run();
       expect(stages).toEqual(['document','query','rerank']);
       expect(completed).toMatchObject({status:'OK', candidates: [...candidateRows].reverse().slice(0,2)
-        .map(({candidateId})=>({id:candidateId,versionId:docVersion,sources:fixture.expectedSources}))});
+        .map(({candidateId})=>({id:candidateId,versionId:fixture.expectedVersionById.get(candidateId),sources:fixture.expectedSourcesById.get(candidateId)}))});
       expect(JSON.stringify(completed)).not.toContain(fixture.deniedText);
       const incompleteRights = await trial({omitSecondSource:true});
       expect(await incompleteRights.run()).toMatchObject({status:'BLOCKED'});
       expect(stages).toEqual([]);
+      const commonProofDrift = await trial();
+      onPhysicalAttempt = async stage => {if (stage === 'document') await commonProofDrift.revokeDocumentRight(true);};
+      expect(await commonProofDrift.run()).toMatchObject({status:'STALE'});
+      expect(stages).toEqual(['document']);
       for (const driftAfter of ['document','rerank'] as const) {
         const drift = await trial();
         onPhysicalAttempt = async stage => {if (stage === driftAfter) drift.driftConfig();};
@@ -584,6 +668,15 @@ describe.runIf(optIn)('Slice 26 actual owner seam and processing', () => {
       fixture.afterNextCommit(async () => commitDrift.driftConfig(),1);
       expect(await commitDrift.run()).toMatchObject({status:'STALE'});
       expect(stages).toEqual([]);
+      const callerDrift = await trial();
+      onPhysicalAttempt = async stage => { if (stage === 'document') callerDrift.driftCallerScope(); };
+      expect(await callerDrift.run()).toMatchObject({status:'STALE'});
+      expect(stages).toEqual(['document']);
+      const dependencyDrift = await trial();
+      onPhysicalAttempt = async stage => { if (stage === 'rerank') dependencyDrift.driftDependency(); };
+      expect(await dependencyDrift.run()).toMatchObject({status:'STALE'});
+      expect(stages).toEqual(['document','query','rerank']);
+      onPhysicalAttempt = undefined;
       replay = lastResponse;
       expect(await (await trial()).run()).toMatchObject({status:'CONFLICT'});
       expect(stages).toEqual(['document','query','rerank']);
@@ -630,21 +723,43 @@ describe.runIf(optIn)('Slice 26 actual owner seam and processing', () => {
       expect(stages).toEqual(['document','query']);
       fixture.setEmpty(false);
       onPhysicalAttempt = undefined;
+      expect(await (await trial({wrongReceiptWire:true})).run()).toMatchObject({status:'DENIED'});
+      expect(stages).toEqual([]);
       const attempts: {role: string; bytes: string}[] = [];
+      const refusals: string[] = [];
       const oldKey = process.env['DASHSCOPE_API_KEY'];
       process.env['DASHSCOPE_API_KEY'] = 'synthetic-stage-a-no-network';
-      const simulatedWire = vi.spyOn(globalThis, 'fetch').mockImplementation(async (target, init) => {
+      const originalFetch = globalThis.fetch;
+      globalThis.fetch = async (target, init) => {
         const address = String(target);
         const bytes = String(init?.body);
-        const body = JSON.parse(bytes);
-        const role = address.endsWith('/text-rerank') ? 'rerank' : body.parameters.text_type;
-        expect(init?.method).toBe('POST');
-        expect(init?.redirect).toBe(role === 'rerank' ? 'manual' : 'error');
-        expect(address).toBe(role === 'rerank' ? rerankerBaseUrl + '/services/rerank/text-rerank/text-rerank' : emConfig.endpointUrl);
-        expect(init?.signal?.aborted).toBe(false);
-        const prior = attempts.filter(attempt => attempt.role === role);
+        let body;
+        try {
+          body = JSON.parse(bytes);
+        } catch {
+          refusals.push('unparseable');
+          return Response.json({code:'InvalidParameter'},{status:400});
+        }
+        const role: 'document'|'query'|'rerank' = address.endsWith('/text-rerank') ? 'rerank' : body.parameters.text_type;
+        const phase = attempts.at(-1)?.role;
+        const allowedPhase = phase === undefined ? role === 'document' :
+          phase === 'document' ? role === 'document' || role === 'query' :
+          phase === 'query' ? role === 'query' || role === 'rerank' : role === 'rerank';
+        const sent = attempts.filter(attempt => attempt.role === role).length;
+        const allowedSince = wireApproval?.firstAuthorized.get(role);
+        const approvedAddress = role === 'rerank' ? rerankerBaseUrl+'/services/rerank/text-rerank/text-rerank' : emConfig.endpointUrl;
+        const refusal =
+          !wireApproval || !allowedPhase ? 'phase' : address !== approvedAddress ? 'destination' :
+          init?.method !== 'POST' || init.redirect !== (role === 'rerank' ? 'manual' : 'error') ? 'method-or-redirect' :
+          !init.signal || init.signal.aborted ? 'cancelled' : wireHash(bytes) !== wireApproval.digests[role] ? 'bytes' :
+          sent >= 2 ? 'attempt-limit' : allowedSince === undefined || (!sent && Date.now() - allowedSince > 1_000) ?
+            'first-send-window' : Date.now() + 10_000 >= wireApproval.ends ? 'deadline' : undefined;
+        if (refusal) {
+          refusals.push(role + ':' + refusal);
+          return Response.json({code:'InvalidParameter'},{status:400});
+        }
         attempts.push({role,bytes});
-        if (role !== 'query' && !prior.length) return new Response(JSON.stringify({code:'ServiceUnavailable'}),{status:503});
+        if (role !== 'query' && !sent) return new Response(JSON.stringify({code:'ServiceUnavailable'}),{status:503});
         if (role === 'rerank') {
           expect(body.input.documents).toEqual(candidateRows.map(row => row.candidateText));
           return Response.json({request_id:'synthetic-wire-rerank',usage:{total_tokens:17}, output:{
@@ -658,15 +773,22 @@ describe.runIf(optIn)('Slice 26 actual owner seam and processing', () => {
             text_index:index,embedding:dense(x!,y!),sparse_embedding:[{index:0,value:weight}],
           })).reverse(),
         }});
-      });
+      };
       try {
+        const wrongWire = await (await trial({actualPorts:true,wrongApprovedWire:true})).run();
+        expect(wrongWire).toMatchObject({status:'FAILED'});
+        expect(refusals).toEqual(['document:bytes']);
+        expect(stages).toEqual(['document']);
+        expect(attempts).toEqual([]);
         const actual = await (await trial({actualPorts:true})).run();
-        expect(actual).toMatchObject({status:'OK'});
+        expect(actual.status, JSON.stringify({ actual, rerankPortCode, stages, refusals, attempts: attempts.map(attempt=>attempt.role) })).toBe('OK');
+        expect(stages).toEqual(['document','query','rerank']);
         expect(attempts.map(attempt=>attempt.role)).toEqual(['document','document','query','rerank','rerank']);
         expect(attempts[0]?.bytes).toBe(attempts[1]?.bytes);
         expect(attempts[3]?.bytes).toBe(attempts[4]?.bytes);
+        expect(refusals).toEqual(['document:bytes']);
       } finally {
-        simulatedWire.mockRestore();
+        globalThis.fetch = originalFetch;
         if (oldKey === undefined) delete process.env['DASHSCOPE_API_KEY'];
         else process.env['DASHSCOPE_API_KEY'] = oldKey;
       }
@@ -685,6 +807,14 @@ describe.runIf(optIn)('Slice 26 actual owner seam and processing', () => {
       fixture.afterNextCommit(() => waitForDatabaseTime(dispatchExpiry.expiresAt - 21_000), 1);
       expect(await dispatchExpiry.run()).toMatchObject({status:'BLOCKED'});
       expect(stages).toEqual([]);
+      for (const role of ['query','rerank'] as const) {
+        const expires = await trial({durationMs:23_500});
+        afterInitialStageReceipt = {role,callback:() => waitForDatabaseTime(expires.expiresAt-21_000)};
+        const deniedDispatch = await expires.run();
+        expect(deniedDispatch).toMatchObject({status:'BLOCKED'});
+        expect(Object.hasOwn(deniedDispatch,'candidates')).toBe(false);
+        expect(stages).toEqual(role === 'query' ? ['document'] : ['document','query']);
+      }
       const releaseExpiry = await trial({ durationMs: 23_500 });
       afterRerankReceipt = () => waitForDatabaseTime(releaseExpiry.expiresAt);
       const expiredRelease = await releaseExpiry.run();
