@@ -207,6 +207,8 @@ assertMinorProcessingAllowed(
 ): { allowed: true; minorMode: boolean } | { allowed: false; reason: GateReason }
 ```
 
+已认证人通过 `GET /api/v1/compliance/profile` 读取本人档案时，若档案尚未建立，返回 **403 `PROFILE_MISSING`**，响应体仅含 `code` 与 `message`。首次登录后的合法缺档状态不触发家庭解析，也不据此推断年龄。
+
 判定顺序（**短路，先拒绝**）：
 
 | 顺序 | 条件 | 结果 |
