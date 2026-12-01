@@ -605,6 +605,41 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
     }
   );
 
+  it('keeps a malformed owner fact unknown through the current eligibility snapshot', async () => {
+    const factRef = 'TEST_ONLY_OWNER_FACT';
+    const f = await fixture('malformed-fact-' + crypto.randomUUID(), {
+      applicableConditions: [{ fact_ref: factRef, operator: 'NOT_EQUALS', value: true }],
+    });
+
+    const command = {
+      actor: { accountId: f.manager.accountId, personId: f.manager.personId },
+      familyId: f.familyId,
+      caseId: f.caseId,
+      definition: { id: f.definitionId, version: f.version, contentHash: f.contentHash },
+      consideredDefinitions: [],
+    };
+    const checkAgainstOwnerFact = (value: number | null) => evaluateCurrentInterventionEligibility(
+      appDb,
+      command,
+      {
+        ...passAdapters,
+        async resolveFacts() {
+          return { [factRef]: value } as Awaited<ReturnType<InterventionEligibilityOwnerAdapters['resolveFacts']>>;
+        },
+      },
+      authorityFor(f),
+      exactPackage
+    );
+
+    expect((await checkAgainstOwnerFact(0)).allowed).toBe(true);
+    const unknown = await checkAgainstOwnerFact(null);
+    expect(unknown.allowed).toBe(false);
+    expect(unknown.applicableConditionResult).toBe('UNKNOWN');
+    expect(unknown.blockers).toContainEqual(expect.objectContaining({
+      gate: 'applicability', state: 'UNKNOWN', ref: factRef,
+    }));
+  });
+
   it('allows an authorized non-staff Family manager to evaluate exact eligibility while mutation stays blocked', async () => {
     const f = await fixture('non-staff-' + crypto.randomUUID(), {
       nonStaffFamilyActor: true,
