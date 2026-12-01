@@ -11,6 +11,7 @@ Status: NARROW RECONCILIATION COMPLETE / AUDIT 1 FINAL PASS PRESERVED / FINAL DE
 This Plan translates the Frozen Spec into an executable engineering contract. It does not authorize development.
 
 
+
 ## 1. Authority Gate
 
 Narrow reconciliation verified fresh remote truth:
@@ -588,6 +589,8 @@ Inject failures at minimum:
 Every injected failure must roll back the whole business result. Forbidden partial states include Evidence without node completion, node completion without required artifact, route advance without required consent, formulation phase advance without formulation write, or idempotency success after business rollback.
 
 ## 16. API Surface
+
+For FR-023 / V1-D15, deliver the complete frozen preparation text and five-question test notice before the five A4001 product-comprehension statements through the authorized reached-node read. Reuse the existing versioned Phone Contract asset and the ordered Boolean response accepted by the existing command. Verify the wrong attempt, public feedback, retry and A4002 transition on the ordinary dual-track flow.
 
 Only:
 

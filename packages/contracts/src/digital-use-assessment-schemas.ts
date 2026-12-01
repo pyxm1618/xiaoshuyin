@@ -167,6 +167,14 @@ export const A2001ChoiceResponse = z.strictObject({
 });
 
 export const DigitalUseNodeContentResponse = z.strictObject({
+  quiz: z.strictObject({
+    preparationSectionHeading: z.string().min(1),
+    items: z.array(z.strictObject({
+      id: z.enum(['Q1', 'Q2', 'Q3', 'Q4', 'Q5']),
+      statement: z.string().min(1),
+    })).length(5),
+    options: z.array(z.strictObject({ value: z.boolean(), label: z.string().min(1) })).length(2),
+  }).optional(),
   explicitIntentSubmission: z.strictObject({
     when: z.literal('USER_EXPLICITLY_STATES_INTENT'),
     field: z.literal('choice'),
