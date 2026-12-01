@@ -1065,6 +1065,13 @@ async function buildDigitalUseNodeContent(
           unresolvedStates: [...definition.interview.unresolvedStates],
         } }
       : {}),
+    ...(definition.availability === 'AVAILABLE' && definition.quiz
+      ? { quiz: {
+          preparationSectionHeading: definition.quiz.preparationSectionHeading,
+          items: [...definition.quiz.items],
+          options: [...definition.quiz.options],
+        } }
+      : {}),
     nodeCode: definition.nodeCode,
     contentVersion: definition.contentVersion,
     availability: definition.availability,
