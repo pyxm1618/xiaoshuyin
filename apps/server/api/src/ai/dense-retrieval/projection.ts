@@ -1,11 +1,15 @@
 import { createHash } from 'node:crypto';
-import type { EmbeddingRuntimeConfig } from '../embedding/index.js';
+import type { EmbeddingRequest, EmbeddingResult, EmbeddingRuntimeConfig } from '../embedding/index.js';
 
 export interface KnowledgeChunk {
   readonly pointer: string;
   readonly pointerHash: string;
   readonly chunkHash: string;
   readonly text: string;
+}
+
+function incompleteCorpus(reason: string): never {
+  throw Object.assign(new Error(reason), { code: 'INCOMPLETE_CORPUS' });
 }
 
 function sha256(value: string): string {
@@ -21,7 +25,7 @@ export function deriveKnowledgeChunks(
   function visit(value: unknown, pointer: string): void {
     if (typeof value === 'string') {
       if (value.trim().length === 0) return;
-      if (value.length > maxInputChars) throw new Error('INCOMPLETE_CORPUS: CHUNK_INPUT_TOO_LONG');
+      if (value.length > maxInputChars) incompleteCorpus('CHUNK_INPUT_TOO_LONG');
       chunks.push({ pointer, pointerHash: sha256(pointer), chunkHash: sha256(value), text: value });
     } else if (Array.isArray(value)) {
       value.forEach((item, index) => visit(item, `${pointer}/${index}`));
@@ -35,10 +39,10 @@ export function deriveKnowledgeChunks(
   }
 
   if (!Number.isSafeInteger(maxInputChars) || maxInputChars < 1) {
-    throw new Error('INCOMPLETE_CORPUS: INVALID_CHUNK_INPUT_LIMIT');
+    incompleteCorpus('INVALID_CHUNK_INPUT_LIMIT');
   }
   visit(content, '');
-  if (chunks.length === 0) throw new Error('INCOMPLETE_CORPUS: NO_TEXT_CHUNKS');
+  if (chunks.length === 0) incompleteCorpus('NO_TEXT_CHUNKS');
   return chunks;
 }
 
@@ -47,7 +51,8 @@ export function normalizeDenseVector(vector: readonly number[], dimension: numbe
     throw new Error('INVALID_DENSE_VECTOR: DIMENSION');
   }
 
-  return vector.map((coordinate) => {
+  return Array.from(vector, (coordinate) => {
+    if (typeof coordinate !== 'number') throw new Error('INVALID_DENSE_VECTOR: NONFINITE_COORDINATE');
     const rounded = Math.fround(coordinate);
     if (!Number.isFinite(rounded)) throw new Error('INVALID_DENSE_VECTOR: NONFINITE_COORDINATE');
     return rounded === 0 ? 0 : rounded;
@@ -67,4 +72,30 @@ export function denseConfigFingerprint(config: Pick<
     denseOutputParam: config.denseOutputParam ?? null,
     outputType: 'dense',
   }));
+}
+
+export function normalizeDenseDocumentResult(
+  request: EmbeddingRequest,
+  result: Pick<EmbeddingResult,
+    'requestId' | 'outputType' | 'configuredModel' | 'providerModelEcho' | 'observedResponseEnvelope' | 'items'>,
+): readonly (readonly number[])[] {
+  if (request.outputType !== 'dense' || result.requestId !== request.requestId || result.outputType !== 'dense' ||
+      result.configuredModel.modelId !== request.configuredModelId ||
+      result.configuredModel.versionOrRevision !== request.configuredModelVersionOrRevision ||
+      result.observedResponseEnvelope !== 'HTTP_OUTPUT_WRAPPED' ||
+      (result.providerModelEcho !== 'PROVIDER_MODEL_ECHO_VERIFIED' &&
+       result.providerModelEcho !== 'PROVIDER_MODEL_ECHO_NOT_AVAILABLE') ||
+      result.items.length !== request.items.length) {
+    throw new Error('INVALID_DENSE_DOCUMENT_RESULT');
+  }
+  const vectors = new Map<number, readonly number[]>();
+  for (const item of result.items) {
+    if (!Number.isInteger(item.index) || item.index < 0 || item.index >= request.items.length ||
+        vectors.has(item.index) || item.sparse !== null || item.sparseElementCount !== 'NOT_APPLICABLE' ||
+        item.observedMaxSparseIndex !== 'NOT_APPLICABLE') {
+      throw new Error('INVALID_DENSE_DOCUMENT_RESULT');
+    }
+    vectors.set(item.index, normalizeDenseVector(item.dense, request.denseDimension));
+  }
+  return request.items.map((_, index) => vectors.get(index)!);
 }
