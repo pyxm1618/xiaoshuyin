@@ -1,3 +1,5 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
@@ -9,8 +11,10 @@ import { createAdminPool } from '../setup/db.js';
 import {
   auth,
   commandHeaders,
+  createConsentRequest,
   createFamily,
   createMember,
+  grantConsent,
   login,
   loginWithLabel,
   revokeConsent,
@@ -1461,7 +1465,48 @@ describe('Slice 12 canonical no-model production orchestration', () => {
 
   });
 
-  async function prepareCatalogCase(label: string, caregiverMessage?: string, signInCode?: string, guardianEvidence: 'OBSERVATION' | 'RELAY' | 'CHILD_SELF_STATEMENT' | null = null) {
+  async function runInObservedLockOrder<First, Second>(
+    takeFixtureLock: (tx: pg.PoolClient) => Promise<unknown>,
+    startFirst: () => Promise<First>,
+    startSecond: () => Promise<Second>,
+  ): Promise<[First, Second]> {
+    const barrier = await admin.connect();
+    let first: Promise<First> | undefined;
+    let second: Promise<Second> | undefined;
+    try {
+      await barrier.query('BEGIN');
+      await takeFixtureLock(barrier);
+      const { rows: [gate] } = await barrier.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+      const waitingBackend = (blockers: number[], earlierWaiter?: number) => vi.waitFor(async () => {
+        const { rows } = await admin.query<{ pid: number }>(
+          `SELECT pid FROM pg_stat_activity
+            WHERE $1::int[] && pg_blocking_pids(pid)
+              AND pid IS DISTINCT FROM $2::int`,
+          [blockers, earlierWaiter ?? null],
+        );
+        expect(rows).toHaveLength(1);
+        return rows[0]!.pid;
+      }, { interval: 20, timeout: 3000 });
+
+      first = startFirst();
+      const firstWaiter = await Promise.race([
+        waitingBackend([gate!.pid]),
+        first.then(() => { throw new Error('First transaction finished before waiting for the fixture lock'); }),
+      ]);
+      second = startSecond();
+      await Promise.race([
+        waitingBackend([gate!.pid, firstWaiter], firstWaiter),
+        second.then(() => { throw new Error('Second transaction finished before waiting for the fixture lock'); }),
+      ]);
+      await barrier.query('COMMIT');
+      return await Promise.all([first, second]);
+    } finally {
+      await barrier.query('ROLLBACK').finally(() => barrier.release());
+      await Promise.allSettled([first, second]);
+    }
+  }
+
+  async function prepareCatalogCase(label: string, caregiverMessage?: string, signInCode?: string, guardianEvidence: 'OBSERVATION' | 'RELAY' | 'CHILD_SELF_STATEMENT' | null = null, pinUnboundConsent = false) {
     const f = await fixture(label, signInCode);
     let caregiverMessageId: string | undefined;
     if (caregiverMessage !== undefined) {
@@ -1513,13 +1558,26 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     }
     const baseline = guardianBaseline ??
       (caregiverMessageId ? { type: 'DIALOGUE_MESSAGE', id: caregiverMessageId } : undefined);
-    const saved = await saveGoalFor(f, scene.caseVersion, formulation, 'goal-catalog-save-' + crypto.randomUUID(),
-      baseline ? { baselineRefs: [baseline] } : {});
+    let consentId: string | undefined;
+    if (pinUnboundConsent) {
+      // Exercise a real Goal dependency without claiming CASE processing
+      // authority. The v1 grant remains unbound and no child profile changes.
+      const label = crypto.randomUUID();
+      const request = await createConsentRequest(app, f.manager.token, label);
+      expect(request.statusCode, request.body).toBe(201);
+      const grant = await grantConsent(app, f.manager.token, label, request.json().requestId);
+      expect(grant.statusCode, grant.body).toBe(201);
+      consentId = grant.json().id as string;
+    }
+    const saved = await saveGoalFor(f, scene.caseVersion, formulation, 'goal-catalog-save-' + crypto.randomUUID(), {
+      ...(baseline ? { baselineRefs: [baseline] } : {}),
+      ...(consentId ? { dependencyRefs: [...formulation.dependencyRefs, { type: 'CONSENT', id: consentId, version: 1 }] } : {}),
+    });
     expect(saved.statusCode, saved.body).toBe(201);
     const { caseVersion, goalId, goalVersion } = saved.json();
     const confirmed = await confirmGoalFor(f, caseVersion, goalId, goalVersion, 'goal-catalog-confirm-' + crypto.randomUUID());
     expect(confirmed.statusCode, confirmed.body).toBe(200);
-    return { ...f, caregiverMessageId };
+    return { ...f, caregiverMessageId, consentId };
   }
 
   async function bindUnder14ConsentForDraft(f: Fixture): Promise<string> {
@@ -1877,13 +1935,19 @@ describe('Slice 12 canonical no-model production orchestration', () => {
   });
 
   it.each([
-    { fixedReviewDay: false, guardianEvidence: null },
-    { fixedReviewDay: true, guardianEvidence: 'OBSERVATION' },
-    { fixedReviewDay: true, guardianEvidence: 'RELAY' },
-  ] as const)('selects and proposes a caregiver draft over HTTP ($guardianEvidence, fixed day=$fixedReviewDay)', async ({ fixedReviewDay, guardianEvidence }) => {
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null },
+    { fixedReviewDay: true, guardianEvidence: 'OBSERVATION', safetyOrder: null, keyOrder: null, consentOrder: null },
+    { fixedReviewDay: true, guardianEvidence: 'RELAY', safetyOrder: null, keyOrder: null, consentOrder: null },
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: 'HOLD_FIRST', keyOrder: null, consentOrder: null },
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: 'DRAFT_FIRST', keyOrder: null, consentOrder: null },
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: 'RETIRE_FIRST', consentOrder: null },
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: 'DRAFT_FIRST', consentOrder: null },
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: 'REVOKE_FIRST' },
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: 'DRAFT_FIRST' },
+  ] as const)('selects and proposes a caregiver draft over HTTP ($guardianEvidence, fixed day=$fixedReviewDay, Safety=$safetyOrder, key=$keyOrder, Consent=$consentOrder)', async ({ fixedReviewDay, guardianEvidence, safetyOrder, keyOrder, consentOrder }) => {
     const signInCode = `draft-command-${crypto.randomUUID()}`;
     const f = await prepareCatalogCase('caregiver-draft-command',
-      fixedReviewDay ? undefined : 'My child refused to sign. I am willing to change my own response.', signInCode, guardianEvidence);
+      fixedReviewDay ? undefined : 'My child refused to sign. I am willing to change my own response.', signInCode, guardianEvidence, consentOrder !== null);
     const reviewer = await createCatalogReviewer();
     const { definition, exactDefinition } = await createCatalogDefinition(reviewer, fixedReviewDay);
     const owner = await vi.importActual<
@@ -1937,6 +2001,51 @@ describe('Slice 12 canonical no-model production orchestration', () => {
           goal: { ...goal, id: uppercase ? goal.id.toUpperCase() : goal.id },
         },
       });
+      if (safetyOrder !== null) {
+        catalogFixture.evaluateCommand = evaluateCommand;
+        const trustedPolicyIdentity: ApprovedPolicyIdentity = {
+          policyRef: 'policy.draft-safety-order-fixture', policyVersion: '1',
+          ruleRef: 'rule.draft-safety-order-fixture', ruleVersion: '1',
+        };
+        const hold = () => enterSafetyHold(appPool, {
+          accountId: f.manager.accountId, personId: f.manager.personId, caseId: f.caseId,
+          idempotencyKey: crypto.randomUUID(), expectedCaseVersion: caseVersion,
+          trustedPolicyIdentity,
+          decision: runSafetyPrecheck({
+            case: { caseId: f.caseId, status: 'OPEN', version: caseVersion },
+            trustedPolicyIdentity,
+            approvedEvaluation: {
+              outcome: 'HOLD_REQUIRED', ...trustedPolicyIdentity,
+              riskCategoryRef: 'DRAFT_SAFETY_ORDER',
+              evidenceRefs: [{ kind: 'EVIDENCE', ref: 'draft-safety-order-fixture' }],
+            },
+          }),
+        });
+
+        const familyLock = (tx: pg.PoolClient) => tx.query(
+          'SELECT id FROM families WHERE id=$1 FOR UPDATE', [f.familyId],
+        );
+        const [held, selected] = safetyOrder === 'HOLD_FIRST'
+          ? await runInObservedLockOrder(familyLock, hold, () => selectIntervention())
+          : await runInObservedLockOrder(familyLock, () => selectIntervention(), hold).then(([draft, safety]) => [safety, draft] as const);
+
+        expect(held).toMatchObject({ status: 200, body: { status: 'SAFETY_HOLD' } });
+        expect(selected.statusCode, selected.body).toBe(safetyOrder === 'HOLD_FIRST' ? 409 : 201);
+        if (safetyOrder === 'HOLD_FIRST') {
+          expect(selected.json()).toMatchObject({ code: 'SAFETY_HOLD_BLOCKED' });
+        }
+        const { rows: [effects] } = await admin.query(
+          `SELECT
+             (SELECT count(*)::int FROM intervention_instances WHERE case_id=$1) AS selections,
+             (SELECT count(*)::int FROM idempotency_keys WHERE actor_account_id=$2
+              AND command_type='CASE_SELECT_INTERVENTION' AND idempotency_key=$3) AS receipts`,
+          [f.caseId, f.manager.accountId, selectionHeaders['idempotency-key']],
+        );
+        const committed = safetyOrder === 'DRAFT_FIRST' ? 1 : 0;
+        expect(effects).toEqual({ selections: committed, receipts: committed });
+        expect((await selectIntervention()).statusCode).toBe(409);
+        return;
+      }
       const readDraftEffects = async () => (await admin.query(
         `SELECT
            ARRAY(SELECT to_jsonb(i) FROM intervention_instances i WHERE i.case_id=$1 ORDER BY i.id) AS selections,
@@ -1948,6 +2057,125 @@ describe('Slice 12 canonical no-model production orchestration', () => {
                  AND k.command_type IN ('CASE_SELECT_INTERVENTION', 'CASE_PROPOSE_PLAN') ORDER BY k.id) AS receipts`,
         [f.caseId, f.familyId, f.manager.accountId],
       )).rows[0];
+
+      if (consentOrder !== null) {
+        catalogFixture.evaluateCommand = evaluateCommand;
+        const revoke = () => revokeConsent(app, f.manager.token, crypto.randomUUID(), f.consentId!);
+        const goalLock = (tx: pg.PoolClient) => tx.query(
+          'SELECT goal_id FROM goals WHERE case_id=$1 AND goal_id=$2 AND version=$3 FOR UPDATE',
+          [f.caseId, goal.id, goal.version],
+        );
+        const [revoked, selected] = consentOrder === 'REVOKE_FIRST'
+          ? await runInObservedLockOrder(goalLock, revoke, () => selectIntervention())
+          : await runInObservedLockOrder(goalLock, () => selectIntervention(), revoke)
+              .then(([draft, revocation]) => [revocation, draft] as const);
+
+        expect(revoked.statusCode, revoked.body).toBe(200);
+        expect(revoked.json()).toMatchObject({ decision: 'REVOKED', version: 2 });
+        expect(selected.statusCode, selected.body).toBe(consentOrder === 'REVOKE_FIRST' ? 409 : 201);
+        if (consentOrder === 'REVOKE_FIRST') expect(selected.json()).toMatchObject({ code: 'GOAL_NOT_CURRENT' });
+        const { rows: [activeGoal] } = await admin.query(
+          'SELECT review_state, confirmation_state FROM goals WHERE case_id=$1 AND goal_id=$2 AND version=$3',
+          [f.caseId, goal.id, goal.version],
+        );
+        expect(activeGoal).toEqual({ review_state: 'NEEDS_REVIEW', confirmation_state: 'CONFIRMED' });
+        const effects = await readDraftEffects();
+        const committed = consentOrder === 'DRAFT_FIRST' ? 1 : 0;
+        expect(effects.selections).toHaveLength(committed);
+        expect(effects.receipts).toHaveLength(committed);
+        const replay = await selectIntervention();
+        expect(replay.statusCode, replay.body).toBe(409);
+        expect(replay.json()).toMatchObject({ code: 'GOAL_NOT_CURRENT' });
+        expect(await readDraftEffects()).toEqual(effects);
+        return;
+      }
+
+      if (keyOrder !== null) {
+        const keyId = 'tc09-' + crypto.randomUUID();
+        const secret = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('hex');
+        const provisioningUrl = new URL(process.env.TEST_ADMIN_DATABASE_URL!);
+        provisioningUrl.searchParams.set('application_name', keyId);
+        const provision = (action: 'install' | 'retire') => promisify(execFile)(
+          process.execPath, ['db/operations/provision-caregiver-draft-commit-key.mjs', action], {
+            env: {
+              ...process.env,
+              CAREGIVER_DRAFT_COMMIT_PROVISIONING_DATABASE_URL: provisioningUrl.href,
+              CAREGIVER_DRAFT_COMMIT_KEY_ID: keyId,
+              CAREGIVER_DRAFT_COMMIT_KEY: secret,
+              CAREGIVER_DRAFT_COMMIT_ACCEPT_UNTIL: new Date(Date.now() - 60_000).toISOString(),
+            },
+          },
+        );
+        await provision('install');
+        vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY_ID', keyId);
+        vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY', secret);
+
+        catalogFixture.evaluateCommand = evaluateCommand;
+        const before = await readDraftEffects();
+        const atBoundary = Promise.withResolvers<void>();
+        const resumeDraft = Promise.withResolvers<void>();
+        const verifyRelease = catalogFixture.verifyReleaseSet!;
+        let releaseChecks = 0;
+        catalogFixture.verifyReleaseSet = async (...args) => {
+          if (++releaseChecks === (keyOrder === 'RETIRE_FIRST' ? 1 : 2)) {
+            atBoundary.resolve();
+            await resumeDraft.promise;
+          }
+          return verifyRelease(...args);
+        };
+
+        const selection = selectIntervention();
+        let retirement: ReturnType<typeof provision> | undefined;
+        try {
+          await Promise.race([
+            atBoundary.promise,
+            selection.then((response) => {
+              throw new Error(`Selection completed before reaching the key ordering boundary: ${response.statusCode}`);
+            }),
+          ]);
+          retirement = provision('retire');
+          if (keyOrder === 'RETIRE_FIRST') {
+            // Retirement commits before the verifier can lock the key.
+            await retirement;
+            resumeDraft.resolve();
+            const denied = await selection;
+            expect(denied.statusCode, denied.body).toBe(500);
+            expect(denied.json()).toEqual({ code: 'INTERNAL_ERROR', message: 'An internal error occurred' });
+            expect(await readDraftEffects()).toEqual(before);
+          } else {
+            await Promise.race([
+              retirement.then(() => { throw new Error('Retirement finished while the verifier held the key lock'); }),
+              vi.waitFor(async () => {
+                const { rowCount } = await admin.query(
+                  `SELECT 1 FROM pg_stat_activity
+                   WHERE application_name=$1 AND cardinality(pg_blocking_pids(pid)) > 0`,
+                  [keyId],
+                );
+                expect(rowCount).toBe(1);
+              }, { interval: 20, timeout: 3000 }),
+            ]);
+            resumeDraft.resolve();
+            const accepted = await selection;
+            expect(accepted.statusCode, accepted.body).toBe(201);
+            await retirement;
+            const committed = await readDraftEffects();
+            expect(committed.selections).toHaveLength(1);
+            expect(committed.receipts).toHaveLength(1);
+            const replay = await selectIntervention();
+            expect(replay.statusCode, replay.body).toBe(201);
+            expect(replay.json()).toEqual(accepted.json());
+            selectionHeaders['idempotency-key'] = crypto.randomUUID();
+            const denied = await selectIntervention();
+            expect(denied.statusCode, denied.body).toBe(500);
+            expect(await readDraftEffects()).toEqual(committed);
+          }
+        } finally {
+          resumeDraft.resolve();
+          await Promise.allSettled([selection, retirement]);
+          vi.unstubAllEnvs();
+        }
+        return;
+      }
 
       const expectDraftRollback = async (
         table: string, rowScope: string, request: () => ReturnType<typeof selectIntervention>,
@@ -2320,6 +2548,34 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         const retryAfterRetire = await proposeSuccessor();
         expect(retryAfterRetire.statusCode, retryAfterRetire.body).toBe(409);
         expect(retryAfterRetire.json()).toMatchObject({ code: 'ELIGIBILITY_BLOCKED' });
+      } else if (guardianEvidence === 'OBSERVATION') {
+        const atEligibility = Promise.withResolvers<void>();
+        const resumeEligibility = Promise.withResolvers<void>();
+        const beforeRetirement = await readDraftEffects();
+        catalogFixture.evaluateCommand = async (...args) => {
+          atEligibility.resolve();
+          await resumeEligibility.promise;
+          return evaluateCommand(...args);
+        };
+        const proposal = proposeSuccessor();
+        try {
+          await Promise.race([
+            atEligibility.promise,
+            proposal.then((response) => {
+              throw new Error(`Proposal completed before reaching Eligibility: ${response.statusCode}`);
+            }),
+          ]);
+          retired = await retire();
+          resumeEligibility.resolve();
+          const denied = await proposal;
+          expect(denied.statusCode, denied.body).toBe(409);
+          expect(denied.json()).toMatchObject({ code: 'ELIGIBILITY_BLOCKED' });
+          expect(await readDraftEffects()).toEqual(beforeRetirement);
+        } finally {
+          resumeEligibility.resolve();
+          catalogFixture.evaluateCommand = evaluateCommand;
+          await Promise.allSettled([proposal]);
+        }
       } else {
         retired = await retire();
       }
