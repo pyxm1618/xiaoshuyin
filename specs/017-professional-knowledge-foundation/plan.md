@@ -186,3 +186,9 @@ Verify with published synthetic controls and ordinary runtime on PostgreSQL
 18. Exercise mixed and empty sets, mixed invalid and unavailable authority,
 binding and cohort drift, and the existing gate, exact-proof and expiry
 regressions. Slice 24 owns the outbound and final fresh-decision comparison.
+
+The internal callback also receives an opaque comparison digest of the
+authorized cohort, application gates, Provider decisions and per-candidate
+database deadlines. Slice 24 compares it alongside its corpus and processing
+permission on fresh decisions. The digest is internal and must stay out of
+public responses and outbound requests.

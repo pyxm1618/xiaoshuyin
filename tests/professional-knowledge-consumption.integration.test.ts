@@ -581,7 +581,16 @@ describe('family Professional Knowledge consumption full gate composition', () =
       expect(calls).toBe(2);
 
       invalidApprovalFor.add(second.candidate.versionId);
-      await expect(consume()).resolves.toMatchObject({ versions: [{ id: first.candidate.versionId }] });
+      const mixedApproval = await consume();
+      expect(mixedApproval.versions.map(({ id }) => id)).toEqual([first.candidate.versionId]);
+      expect(mixedApproval.authorityFingerprint).toMatch(/^[a-f0-9]{64}$/);
+      await expect(consume()).resolves.toMatchObject({ authorityFingerprint: mixedApproval.authorityFingerprint });
+      expect(mixedApproval.authorityFingerprint).not.toBe(admitted.authorityFingerprint);
+      secondStage = 'PLAN';
+      const locallyRejected = await consume();
+      expect(locallyRejected.versions.map(({ id }) => id)).toEqual([first.candidate.versionId]);
+      expect(locallyRejected.authorityFingerprint).not.toBe(mixedApproval.authorityFingerprint);
+      secondStage = 'ASSESSMENT';
       invalidApprovalFor.add(first.candidate.versionId);
       await expect(consume()).resolves.toMatchObject({ versions: [] });
       invalidApprovalFor.clear();
