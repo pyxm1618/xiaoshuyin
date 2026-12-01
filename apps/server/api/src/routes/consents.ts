@@ -350,7 +350,7 @@ export function registerConsentRoutes(
     }
     if (resolution.status === 'AMBIGUOUS') {
       const err = toHttpError('CURRENT_FAMILY_AMBIGUOUS');
-      return reply.status(err.statusCode).send(err);
+      return reply.status(err.statusCode).send({ code: err.code, message: err.message });
     }
 
     return reply.status(200).send({

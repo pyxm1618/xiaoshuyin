@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "changeId": "fe002-current-family-error-envelope",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "001-family-identity-core",
+      "specPath": "specs/001-family-identity-core",
+      "implementationPaths": [
+        "apps/server/api/src/routes/families.ts",
+        "apps/server/api/src/routes/consents.ts"
+      ]
+    }
+  ]
+}
