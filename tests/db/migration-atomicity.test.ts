@@ -118,6 +118,10 @@ const FINDING15_EXPECTED_DEFINERS: Record<
     searchPath: 'pg_catalog, pg_temp',
     appExecute: true,
   },
+  'app.verify_professional_knowledge_publication_binding': {
+    searchPath: 'pg_catalog, pg_temp',
+    appExecute: true,
+  },
   'app.commit_professional_knowledge': {
     searchPath: 'pg_catalog, pg_temp',
     appExecute: true,
@@ -228,6 +232,13 @@ async function assertFinding15SecurityDefinerPosture(
     }
     if (key === 'app.commit_caregiver_draft') {
       expect(row).toMatchObject({ signature: 'text, text, bytea', result_type: 'uuid', volatility: 'v' });
+    }
+    if (key === 'app.verify_professional_knowledge_publication_binding') {
+      expect(row).toMatchObject({
+        signature: 'uuid, uuid, integer, text, text, uuid, uuid, text, uuid, text, jsonb, jsonb',
+        result_type: 'TABLE(valid boolean, valid_until timestamp with time zone)',
+        volatility: 'v',
+      });
     }
     expect(row.owner_name, `${key} owner`).toBe(migratorRole);
     expect(finding15SearchPath(row), `${key} search_path`).toBe(expected.searchPath);

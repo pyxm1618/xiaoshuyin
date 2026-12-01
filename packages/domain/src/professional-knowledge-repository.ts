@@ -133,6 +133,66 @@ export async function verifyProfessionalKnowledgeConsumption(
   return decision.valid ? { valid: true, validUntil: decision.valid_until } : { valid: false };
 }
 
+type PublishedApprovalBinding = {
+  version: ProfessionalKnowledgeVersionSnapshot;
+  proof: ProfessionalApprovalProof;
+};
+
+function publishedApprovalBindingParameters({ version, proof }: PublishedApprovalBinding) {
+  return [
+    version.id, version.revision, proof.proofId, proof.semanticBindingHash,
+    proof.reviewerAccountId, proof.reviewerPersonId, proof.reviewerIdentity,
+    proof.staffAssignmentRef, proof.qualificationRef, proof.qualificationScope, proof.scope,
+  ];
+}
+
+export async function verifyProfessionalKnowledgePublicationBinding(
+  tx: Tx,
+  input: PublishedApprovalBinding & { caseId: string },
+): Promise<{ valid: true; validUntil: Date | null } | { valid: false }> {
+  const { rows } = await tx.query<{ valid: boolean; valid_until: Date | null }>(
+    `SELECT valid, valid_until FROM app.verify_professional_knowledge_publication_binding(
+      $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12
+    )`,
+    [input.caseId, ...publishedApprovalBindingParameters(input)],
+  );
+  const decision = rows[0];
+  if (!decision || rows.length !== 1) {
+    throw new Error('Professional Knowledge publication binding returned an invalid result');
+  }
+  return decision.valid ? { valid: true, validUntil: decision.valid_until } : { valid: false };
+}
+
+export type ProfessionalKnowledgeAdminStaffWindow =
+  | { status: 'RESOLVED'; checkedAt: Date; validUntil: Date | null }
+  | { status: 'INVALID' }
+  | { status: 'UNAVAILABLE' };
+
+/** Run on the existing ADMIN transaction after verifying the exact published Approval. */
+export async function readProfessionalKnowledgeAdminStaffWindow(
+  tx: Tx,
+  input: PublishedApprovalBinding,
+): Promise<ProfessionalKnowledgeAdminStaffWindow> {
+  try {
+    const { rows } = await tx.query<{ valid: boolean; checked_at: Date | null; valid_until: Date | null }>(
+      `SELECT valid, checked_at, valid_until FROM app.read_professional_knowledge_admin_staff_window(
+        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11
+      )`,
+      publishedApprovalBindingParameters(input),
+    );
+    const decision = rows[0];
+    if (!decision || rows.length !== 1) return { status: 'UNAVAILABLE' };
+    if (decision.valid === false) return { status: 'INVALID' };
+    if (decision.valid !== true || decision.checked_at === null || !Number.isFinite(decision.checked_at.getTime()) ||
+        (decision.valid_until !== null && !Number.isFinite(decision.valid_until.getTime()))) {
+      return { status: 'UNAVAILABLE' };
+    }
+    return { status: 'RESOLVED', checkedAt: decision.checked_at, validUntil: decision.valid_until };
+  } catch {
+    return { status: 'UNAVAILABLE' };
+  }
+}
+
 export async function lockCurrentProfessionalReviewAssignmentAtReview(
   tx: Tx,
   input: { assignmentId: string; accountId: string; personId: string; reviewedAt: string }
