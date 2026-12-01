@@ -71,6 +71,23 @@ describe('Consent Read Integration (T060)', () => {
     expect(Array.isArray(body.items)).toBe(true);
   });
 
+  it('T060: GET /compliance/profile without an authenticated person returns 401', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/v1/compliance/profile' });
+    expect(res.statusCode).toBe(401);
+    expect(res.json().code).toBe('UNAUTHENTICATED');
+  });
+
+  it('T060: GET /compliance/profile before own profile creation returns PROFILE_MISSING', async () => {
+    const { token } = await loginWithLabel(app, 'crd_no_profile');
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/v1/compliance/profile',
+      headers: auth(token),
+    });
+    expect(res.statusCode).toBe(403);
+    expect(res.json()).toEqual({ code: 'PROFILE_MISSING', message: 'No compliance profile' });
+  });
+
   it('T060: GET /compliance/profile returns profile', async () => {
     const { token, personId } = await setupManagerAndFamily('t060b');
 
