@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "scope": "SYNTHETIC_MECHANICS",
-  "implementationSubject": "40bd47597bae22145adde871e011d1bb9f6c1081",
-  "implementationParent": "a811bdf243e259d46ccaf9a9d4a72b1abdf36a31",
-  "implementationTree": "1299ef12f933ee9195b16042b4390928bff63a9a",
+  "implementationSubject": "2c2239b19d5924b62cfa8e8b0124f5a658bf5247",
+  "implementationParent": "fe828a8bc9d3c945af5ff1ebfe09e08696ee5a3d",
+  "implementationTree": "f8dbacad037a02d4b410d4c3a8248f54446b22d8",
   "toolchain": {
     "node": "26.13.0",
     "bun": "1.4.4",
@@ -150,8 +150,8 @@
       "sha256": "9c67416386daea4a5c176a8b8d5aa000f34fcbce489ad38106e63479829cda9f"
     },
     "tests/ai-eval/professional-retrieval/observations.test.ts": {
-      "blob": "e30edcd102bebf52dfec99db5a54ef4817a83808",
-      "sha256": "ec2b879a99bbbbe88d3b14559c6856d9a38380c0cf2b3d45fb52b444d5fda9bb"
+      "blob": "8bd7d677dcef94a49d1d9b4d7bdc85e5bd78194b",
+      "sha256": "7dc155b7e2fb13918811f3729b4ee68432774b546e6c90e576464d81e7ad454b"
     },
     "tests/ai-eval/professional-retrieval/oracle.ts": {
       "blob": "89b11153d8dd391aa7adebdfe7776c8fcb068982",
@@ -166,58 +166,30 @@
       "sha256": "261a38a7f8ad4645a8784543df0bdc32e895b29809ffef5688d61cc53188f7cb"
     },
     "tests/helpers/professional-retrieval-evaluation/observations.ts": {
-      "blob": "142bc0dd3662e97fe9ac6a7ce7af27bc250bd87f",
-      "sha256": "4d5b2085994cc2ffebcf8e9a1fbaa964d3c2f4df9f1ed59b09aab7c255cc60a9"
+      "blob": "3426e3ffff926de60d2461ecd927536fb5c3fd25",
+      "sha256": "b4707c9bd77fdd855f2f6b9abfa0ae1c8dba4fee2bd35fc6b0774937a8cce0d6"
     }
   },
   "verification": {
     "V02": {
       "command": "bunx vitest run tests/ai-eval/professional-retrieval/metrics.test.ts",
-      "newReviewRed": [
-        {
-          "name": "revised-metrics-red.log",
-          "sha256": "498e905d7631be7a944ae67f33729a07ce1233b66a25befcbba4de869876e8ff"
-        },
-        {
-          "name": "revised-metrics-followup-red.log",
-          "sha256": "070b5e9f36418118789c99ff1862451dfa717b5213930fe27472804618efefcb"
-        },
-        {
-          "name": "revised-metrics-empty-delta-red.log",
-          "sha256": "6914421bcc9579222ae28ab178bc1117743f10b197c5fe709d14d8127646f7c1"
-        },
-        {
-          "name": "revised-metrics-closure-red.log",
-          "sha256": "3cc205d0292fcbee50d5a0cf1c20c530e996e351047d7b3005e9fe54c6c2c11a"
-        }
-      ],
-      "green": {
-        "name": "revised-publish-metrics.log",
-        "sha256": "ee30ac724694a253f165b967e9ee8d342804966a534221a1975371ef8caeb369"
-      },
-      "scopedTestCount": 100
+      "scopedTestCount": 100,
+      "currentCombinedReport": {
+        "name": "handoff-v04-first-combined.json",
+        "sha256": "dac654c02b5aea72fb4b15296716026dcc65949e87b34f1331e7ce935f566ca7"
+      }
     },
     "V03": {
       "command": "bunx vitest run tests/ai-eval/professional-retrieval/observations.test.ts",
-      "newReviewRed": [
-        {
-          "name": "revised-observations-red.stderr",
-          "sha256": "2217e85675f7997e36c5301a04f97639f12c10e273f38bae34f6d38cbf311449"
-        },
-        {
-          "name": "revised-observations-followup-red.stderr",
-          "sha256": "631dc1014ef6934b3a2a7eaf94ec0bcc6a3a74dac657961783b869b9df3bb5d3"
-        },
-        {
-          "name": "revised-observations-closure-red.stderr",
-          "sha256": "73790e5b4883ef55a8fc5aba0b864357168fdc39d5fea4b32fe38b841b9a1171"
-        }
-      ],
-      "green": {
-        "name": "revised-publish-observations.log",
-        "sha256": "12d3af2b21e23802144318cfd2ef1c76226eadeafa51a423e5841bc3bf1e5566"
+      "scopedTestCount": 83,
+      "red": {
+        "name": "handoff-observations-red.stderr",
+        "sha256": "018ce70c5adaeb2699c7c9c1f061f7efadaeb8792323a276d702cd5d90f8e9b8"
       },
-      "scopedTestCount": 75
+      "green": {
+        "name": "handoff-observations-green.stdout",
+        "sha256": "e7ba5c8dcd0bca4b7d5b05445c07854ff216edc66ea1cb4f882e6567619d8577"
+      }
     },
     "V04": {
       "tests": {
@@ -225,39 +197,39 @@
         "runs": [
           {
             "exitCode": 0,
-            "passed": 175,
+            "passed": 183,
             "failed": 0,
             "skipped": 0,
             "report": {
-              "name": "revised-publish-v04-first-combined.json",
-              "sha256": "a8ff47c6391bc712cdd4c98e177122eab1ea1bb8e61078547f9f99fcfc59a86b"
+              "name": "handoff-v04-first-combined.json",
+              "sha256": "dac654c02b5aea72fb4b15296716026dcc65949e87b34f1331e7ce935f566ca7"
             },
             "stdout": {
-              "name": "revised-publish-v04-first-combined.log",
-              "sha256": "2bfcd1de51ad67a8196805a9f4761d6499ab7a9771d1a376383f18af3a5695a8"
+              "name": "handoff-v04-first-combined.log",
+              "sha256": "c841d4c38f821431a2ab079e8d24e6a9d30f2fed3a9b00f563efa4a64895abb9"
             }
           },
           {
             "exitCode": 0,
-            "passed": 175,
+            "passed": 183,
             "failed": 0,
             "skipped": 0,
             "report": {
-              "name": "revised-publish-v04-repeat-combined.json",
-              "sha256": "3fa0aea4e94d6e22f216fa1372a552b566873f9a94d95be303ac41e744d04acf"
+              "name": "handoff-v04-repeat-combined.json",
+              "sha256": "0ffa2728ed9332c26836be84a11cdfd016ffd7f2fa6cdfc5ac559a61491a0363"
             },
             "stdout": {
-              "name": "revised-publish-v04-repeat-combined.log",
-              "sha256": "832711fdffaf3d4a44cc27a88a753b2de574d2c3f51b8df7ddb5f68c31ced6e3"
+              "name": "handoff-v04-repeat-combined.log",
+              "sha256": "ca683d019e0100b7c112b3a3c08226f6bb3e31227c487a45774b99e066934f07"
             }
           }
         ],
         "deterministicAssertionSet": true,
-        "assertionNamesSha256": "248e6bcc2b1b9139093ea9731148a56705a61a9cb1d40292fd9b067accccd8c6",
         "testFiles": {
           "tests/ai-eval/professional-retrieval/metrics.test.ts": 100,
-          "tests/ai-eval/professional-retrieval/observations.test.ts": 75
-        }
+          "tests/ai-eval/professional-retrieval/observations.test.ts": 83
+        },
+        "assertionNamesSha256": "d5e210c9d1aa1f23bb189ecf11b5ec96add807f139ff331f43286c18e6f7ab61"
       },
       "independentOracle": {
         "compared": 1956,
@@ -295,10 +267,9 @@
           }
         },
         "report": {
-          "name": "revised-publish-v04-oracle.json",
+          "name": "handoff-v04-oracle.json",
           "sha256": "91a3844c202cf84c7d541cb0e3d8cff1ce9c146fbcb798bb7a0caf1656edf343"
-        },
-        "description": "All ordered prefixes of five raw chunks, three relevance layouts, K=1 and K=2, plus four hand calculations."
+        }
       }
     }
   },
@@ -361,32 +332,100 @@
         "name": "revised-sol-max-closure.json",
         "sha256": "f29df3587dcf6b98539f47328974768537310bf8e7cf573f368b069c7e15ddc0"
       }
+    },
+    "limitedStageAuditHandoff": {
+      "subject": "2c2239b19d5924b62cfa8e8b0124f5a658bf5247",
+      "scope": "Independent Group A pre-audit and targeted correction recheck",
+      "reviewer": {
+        "model": "gpt-6.2-sol",
+        "reasoningEffort": "max"
+      },
+      "finding": "Missing submission/return authority evidence was counted as a confirmed egress violation or stale release",
+      "findingStatus": "RESOLVED",
+      "checks": {
+        "original-probes-red": {
+          "passed": 7,
+          "failed": 2,
+          "skipped": 0
+        },
+        "original-probes-green": {
+          "passed": 9,
+          "failed": 0,
+          "skipped": 0
+        },
+        "extra-authority-controls": {
+          "passed": 13,
+          "failed": 0,
+          "skipped": 0
+        },
+        "tracked-suites-green": {
+          "passed": 183,
+          "failed": 0,
+          "skipped": 0
+        }
+      },
+      "proofs": [
+        {
+          "name": "handoff-auditor-P2-verification.json",
+          "sha256": "46ce6a9a40676b9aa8909be4a4534195ad742cc0354c49f6218385ca51f1ef39"
+        },
+        {
+          "name": "handoff-auditor-original-probes-red.json",
+          "sha256": "6b32deb04b17763978e58fc343ebc48615ee6e1e0693cf1f81f7a3cf07c56e63"
+        },
+        {
+          "name": "handoff-auditor-original-probes-green.json",
+          "sha256": "3f3fb94d7689219ae7b18ea058088eb886f49700c94ee26ac46e17f806e9d94f"
+        },
+        {
+          "name": "handoff-auditor-extra-authority-controls.json",
+          "sha256": "9bac682baf72531aabdfb091dc64def2aa6a55cda3617703029d8f01239fbfef"
+        },
+        {
+          "name": "handoff-auditor-tracked-suites-green.json",
+          "sha256": "36703f4eb03ae9fce94ebb08e6dd2a1324d345a7dcc4c2542450f00e19a43d62"
+        }
+      ],
+      "record": {
+        "name": "handoff-audit-closure.json",
+        "sha256": "b8f4b2db2b467eea10f3b45f5c21eac6cfb75a8bdd54db3e44b758af29e6ba87"
+      },
+      "originalCounterexamples": {
+        "name": "handoff-independent-red.log",
+        "sha256": "ee4d94f76ccd2aa8ab9146081c4c4b8e2031725bedcfcfe07a8d290cf6db6eee"
+      }
     }
   },
   "actualCandidateEvaluation": "NOT_EVALUATED",
   "formalGoldEvaluation": "NOT_EVALUATED",
   "productionApproval": "NOT_AUTHORIZED",
-  "scopeLimits": "The candidate changes seven authorized synthetic test and evidence paths. The subsequent evidence-only commit keeps each tested source blob identical. The fixture results confer no actual candidate evaluation, Gold approval, or release authorization.",
+  "scopeLimits": "Group A evidence covers synthetic mechanics and the targeted authority-evidence classification repair. The subsequent evidence-only commit keeps all six source blobs unchanged. Actual candidate integration, formal Gold, and full independent Audit 2 are outside this record.",
   "previousSyntheticEvidence": {
     "subject": "9753edce3899e5034e6cefb9a4180997d36ab836",
     "publishedHead": "4ca6e9e2286305bfaf775003e293a0cbbe513046",
     "sha256": "e2c2d8a2fb74b0a347d45a975278ca334aae749fd92c5772726a6cec72d0a68c",
     "testCount": 127
   },
-  "verificationBase": "4b3f2ad1a73f1afa46aab3944c557dc667444a2e",
+  "verificationBase": "802191f13046a9c25f8c19afac15946207cb5ab5",
   "implementationParents": [
-    "a811bdf243e259d46ccaf9a9d4a72b1abdf36a31",
-    "4b3f2ad1a73f1afa46aab3944c557dc667444a2e"
+    "fe828a8bc9d3c945af5ff1ebfe09e08696ee5a3d",
+    "802191f13046a9c25f8c19afac15946207cb5ab5"
   ],
   "pathRevalidation": {
-    "baseline": "4b3f2ad1a73f1afa46aab3944c557dc667444a2e",
-    "scope": "Seven paths under the fixed tests exemption",
-    "ownershipRegistryBlob": "0f5c19cb5412a2c1fc254bb44e7d8614b0b5b215",
-    "openWorklinesChecked": 22,
+    "baseline": "802191f13046a9c25f8c19afac15946207cb5ab5",
+    "openWorklinesChecked": 18,
+    "ownershipRegistryBlob": "602afd2b23c2f62f5a67083aabb7316d16c54b8b",
     "collisions": 0,
+    "scope": "Seven exact tests and evidence paths",
     "record": {
-      "name": "revised-publish-path-scan-4b3f2ad1.json",
-      "sha256": "31a627f229ed903ae5e79352815f0fd55f37f511b51e7f32906b9b4909c86a5f"
+      "name": "group-a-scope-802191f1.json",
+      "sha256": "3890facc728618e98cb66ba5c86ebfb9b03dac81fbd7ead90283f4cb6c09c461"
     }
+  },
+  "priorPublishedEvidence": {
+    "head": "c32f0bc3c072a671bdf8949f6c0a449363389928",
+    "subject": "40bd47597bae22145adde871e011d1bb9f6c1081",
+    "sha256": "e1b356a5dfdee1b37e6544b96c38e1f6bdd62d7572c9eba092a628470c3c66a6",
+    "syntheticTests": 175
   }
 }
