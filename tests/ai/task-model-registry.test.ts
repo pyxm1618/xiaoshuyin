@@ -606,6 +606,15 @@ describe('T2805 explicit fallback and bounded alternative', () => {
     expect((result.route as Route).routeVersion).not.toEqual(primary.routeVersion);
   });
 
+  it('matches an APPROVED_MODEL_ONLY alternate with no declared alternatives of its own', async () => {
+    const fallback = await registry('resolve', 'compareTaskModelFallback');
+    const alternate = seal({
+      ...unsignedRoute('leaf'), fallbackPolicy: 'APPROVED_MODEL_ONLY', alternateRouteVersions: [],
+    });
+    const { current, request } = fallbackPair(alternate);
+    expect(fallback(request, current, now)).toEqual({ status: 'MATCH', route: alternate });
+  });
+
   it('refuses NONE, undeclared alternate and self-fallback', async () => {
     const fallback = await registry('resolve', 'compareTaskModelFallback');
     const { current, request, primary, alternate } = fallbackPair();

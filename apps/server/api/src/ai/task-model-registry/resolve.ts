@@ -412,7 +412,7 @@ export function compareTaskModelFallback(request: unknown, snapshot: unknown, no
   const alternate = findAlternateRoute(registry.alternateRoutes, alternateRouteVersion);
   if (alternate.status === 'REFUSED') return alternate;
   const { route } = alternate;
-  if (route.taskRole !== primary.route.taskRole || route.fallbackPolicy !== 'NONE' || route.alternateRouteVersions.length > 0) {
+  if (route.taskRole !== primary.route.taskRole || route.alternateRouteVersions.length > 0) {
     return refuseRoute('FALLBACK_FORBIDDEN');
   }
 
