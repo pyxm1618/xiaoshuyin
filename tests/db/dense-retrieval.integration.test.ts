@@ -776,6 +776,7 @@ describe('Slice 24 current Case admission', () => {
         let queryAllowed = true;
         let readQueryWindow: ((tx: PoolClient, budgetMs: number) => Promise<Date>) | undefined;
         let duringQuery: (() => void | Promise<void>) | undefined;
+        let retryQueryOnce = false;
         const queryTransport = vi.fn<LocalTransport['request']>(async request => {
           await generationPool.query('SELECT 1');
           expect(request.body).toMatchObject({
@@ -783,6 +784,10 @@ describe('Slice 24 current Case admission', () => {
             parameters: { dimension: 2, output_type: 'dense', text_type: 'query' },
           });
           await duringQuery?.();
+          if (retryQueryOnce) {
+            retryQueryOnce = false;
+            return { status: 429, body: {}, retryAfter: null };
+          }
           return { status: 200, retryAfter: null, body: {
             request_id: 'synthetic-dense-query',
             usage: { total_tokens: 1 },
@@ -819,6 +824,12 @@ describe('Slice 24 current Case admission', () => {
         expect(queryTransport).toHaveBeenCalledTimes(1);
         duringQuery = undefined;
         queryAllowed = true;
+        retryQueryOnce = true;
+        duringQuery = () => { queryEnv.EMBEDDING_MODEL_VERSION_OR_REVISION = 'changed-during-retry'; };
+        await expect.soft(rank()).rejects.toMatchObject({ code: 'STALE', message: 'DENSE_QUERY_AUTHORITY_CHANGED' });
+        expect.soft(queryTransport).toHaveBeenCalledTimes(2);
+        duringQuery = undefined;
+        queryEnv.EMBEDDING_MODEL_VERSION_OR_REVISION = 'fixture-revision';
         const ranked = await rank();
         expect(ranked.status).toBe('OK');
         if (ranked.status !== 'OK') throw new Error('Missing ranking');
@@ -850,7 +861,7 @@ describe('Slice 24 current Case admission', () => {
         queryEnv.EMBEDDING_MODEL_VERSION_OR_REVISION = 'incompatible';
         await expect(rank()).rejects.toMatchObject({ code: 'INCOMPLETE_CORPUS' });
         queryEnv.EMBEDDING_MODEL_VERSION_OR_REVISION = 'fixture-revision';
-        expect(queryTransport).toHaveBeenCalledTimes(2);
+        expect(queryTransport).toHaveBeenCalledTimes(3);
         const persistedRankingRows = await projectionRows(second.versionId);
         const oracle = persistedRankingRows.map(({ id, embedding }) => ({
           id, distance: Math.hypot(...(JSON.parse(embedding) as number[]).map(Math.fround)),

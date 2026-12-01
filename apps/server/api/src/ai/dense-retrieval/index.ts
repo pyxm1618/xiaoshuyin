@@ -295,9 +295,10 @@ async function generateProjection(input: GenerationInput): Promise<readonly stri
       configuredModelVersionOrRevision: config.modelVersionOrRevision,
       outputType: 'dense', denseDimension: config.denseDimension, items: batch.map(chunk => chunk.text),
     };
-    const outcome = await embedDocumentWithinAuthority(
-      pool, env, transport, request, config.totalBudgetMs, authorityExpiresAt, assertCurrentDocumentConfig,
-    );
+    const outcome = await embedWithinAuthority(pool, env, transport, request, {
+      stage: 'DOCUMENT', budgetMs: config.totalBudgetMs, expiresAt: authorityExpiresAt,
+      assertCurrentConfig: assertCurrentDocumentConfig,
+    });
     if (outcome.kind === 'FAILED') embeddingFailure('DOCUMENT', outcome.failure);
     const vectors = normalizeDenseDocumentResult(request, outcome.result);
     batch.forEach(({ pointer, pointerHash, chunkHash }, index) => projected.push({
@@ -352,24 +353,25 @@ async function readAdvancingDatabaseTime(
   return () => Math.ceil(dbTime + performance.now() - sampledBefore);
 }
 
-async function embedDocumentWithinAuthority(
+async function embedWithinAuthority(
   pool: pg.Pool,
   env: Readonly<NodeJS.ProcessEnv>,
   transport: DocumentTransport,
   request: EmbeddingRequest,
-  budgetMs: number,
-  expiresAt: number,
-  assertCurrentDocumentConfig: () => void,
+  authority: {
+    stage: 'DOCUMENT' | 'QUERY'; budgetMs: number; expiresAt: number; assertCurrentConfig: () => void;
+  },
 ) {
-  const advancingTime = await readAdvancingDatabaseTime(pool, 'DOCUMENT_AUTHORITY_CLOCK_UNAVAILABLE');
+  const { stage, budgetMs, expiresAt, assertCurrentConfig } = authority;
+  const advancingTime = await readAdvancingDatabaseTime(pool, `${stage}_AUTHORITY_CLOCK_UNAVAILABLE`);
   // The 020 Port reads this clock immediately before every transport attempt and
   // caps each timeout to the remaining budget.
   let started = false;
   const now = () => {
-    assertCurrentDocumentConfig();
+    assertCurrentConfig();
     const current = advancingTime();
     if (current + (started ? 0 : budgetMs) >= expiresAt) {
-      fail('DENIED', 'DOCUMENT_PROCESSING_PERMISSION_EXPIRED');
+      fail('DENIED', stage === 'DOCUMENT' ? 'DOCUMENT_PROCESSING_PERMISSION_EXPIRED' : 'QUERY_PERMISSION_WINDOW_EXPIRED');
     }
     started = true;
     return current;
@@ -476,13 +478,16 @@ async function prepareDenseQuery(input: RankingInput) {
     assertCurrentQueryBinding();
     return act();
   });
-  const port = createEmbeddingProvider({ env }, transport === undefined ? {} : { transport });
   const request: EmbeddingRequest = {
     requestId: randomUUID(), configuredModelId: config.modelId,
     configuredModelVersionOrRevision: config.modelVersionOrRevision,
     outputType: 'dense', denseDimension: config.denseDimension, items: [query],
   };
-  const outcome = await atQueryBoundary(initial.admissionEnd, [initial.queryWindow], () => port.embed(request));
+  const outcome = await embedWithinAuthority(pool, env, transport, request, {
+    stage: 'QUERY', budgetMs: initial.queryWindow.budgetMs,
+    expiresAt: Math.min(initial.queryWindow.expiresAt.getTime(), initial.admissionEnd?.getTime() ?? Infinity),
+    assertCurrentConfig: assertCurrentQueryBinding,
+  });
   if (outcome.kind === 'FAILED') embeddingFailure('QUERY', outcome.failure);
   const [vector] = normalizeDenseDocumentResult(request, outcome.result);
   const withCurrentCorpus = <T>(decide: (
