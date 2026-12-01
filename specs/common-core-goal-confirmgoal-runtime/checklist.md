@@ -65,3 +65,8 @@
 
 - [x] Bounded exact remote reservation evidence submitted: every listed branch tip classified, outstanding comparisons and planning/registry scan retained; 059/060 no conflict found at snapshot.
 - [ ] Independent reviewer verifies inventory, current ref drift and AI 2 shared-writer handback; no full Audit 1 PASS or effective reservation yet.
+
+## O1 protected retraction clarification
+
+- [ ] Independently review the exact revision 4 planning Head. Verify the app never needs a read of the marked origin. The retained sole submission entry derives the origin after checking exact author and participation under the approved locks.
+- [ ] During implementation, exercise ordinary protected retraction with no retained original receipt and verify the minimal returned facts match the actual successor. Keep the existing public request, authorization, withdrawal and privacy boundary.
