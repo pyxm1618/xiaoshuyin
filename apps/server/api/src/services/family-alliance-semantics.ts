@@ -18,6 +18,7 @@ import {
   reviseDigitalUseTargetItem,
   type DigitalUseTargetItemRow,
   type FamilyAllianceTargetCode,
+  type SceneNodeStateRow,
   type StoredSceneRef,
 } from '@xiaoshuyin/domain';
 import {
@@ -56,6 +57,25 @@ export interface FamilyAllianceSemanticResult {
   readonly conditions: Readonly<Record<string, boolean>>;
   readonly selectedTargets?: readonly FamilyAllianceTargetCode[];
   readonly targetRow?: DigitalUseTargetItemRow;
+}
+
+// Only the legacy runtime left a pending feasibility node after defining ER1.
+export function legacyEr1ProgressAvailableSince(
+  definition: SceneNodeStateRow | null | undefined,
+  feasibility: SceneNodeStateRow | null | undefined,
+  target: DigitalUseTargetItemRow | null | undefined
+): Date | null {
+  if (
+    definition?.status !== 'COMPLETED' ||
+    definition.scene_package_version !== DIGITAL_USE_PACKAGE_VERSION ||
+    feasibility?.status !== 'AVAILABLE' ||
+    feasibility.scene_package_version !== DIGITAL_USE_PACKAGE_VERSION ||
+    !target?.selected ||
+    target.scene_package_version !== DIGITAL_USE_PACKAGE_VERSION ||
+    !target.concrete_target_text
+  ) return null;
+
+  return definition.completed_at;
 }
 
 function familyError(code: string): never {
