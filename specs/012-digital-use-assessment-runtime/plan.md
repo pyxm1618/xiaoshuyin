@@ -315,6 +315,8 @@ Owner-approved FE-004 W3 source binding (U05, V1-D01, FR-004 and Slice 8 FR-030)
 - Only the explicit mode and ID change the successful or rejected initial-start idempotency payload. Exact authorized replay preserves the original start. A new initial-statement-mode key on an already started Case must use the ordinary GET Scene recovery flow. Invalid or unavailable source returns the Assessment POST's `TRACEABLE_PROBLEM_STATEMENT_REQUIRED` 422. No route or permission is introduced.
 
 
+For a Case created by a new W1 `START_PRIMARY` 201, the first Assessment start requires the explicit `INITIAL_PROBLEM_STATEMENT` body. This rule uses the Case's immutable internal creation mark under the existing Family and Case locks, independent of the caller or message history. A legacy first-start body on such a Case returns the existing 422 and saves only its idempotent failure receipt. An unmarked Case retains the historical behavior. Existing start replays and authorized recovery of an already started Assessment retain their prior semantics.
+
 ### 8.2 Scene/node reads
 
 GET scene and GET node:

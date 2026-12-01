@@ -112,7 +112,12 @@ describe('T1218 Digital Use runtime hardening', () => {
     await app.close();
   });
 
-  async function assessmentIntake(label: string, targetApp: FastifyInstance, boundChild?: LoginResult) {
+  async function assessmentIntake(
+    label: string,
+    targetApp: FastifyInstance,
+    boundChild?: LoginResult,
+    createPayload: Record<string, unknown> = {},
+  ) {
     const manager = await loginWithLabel(targetApp, `du-hard-${label}`);
     const family = await createFamily(targetApp, manager.token, `du-hard-${label}`);
     expect(family.statusCode).toBe(201);
@@ -138,11 +143,14 @@ describe('T1218 Digital Use runtime hardening', () => {
       expect(target.statusCode, target.body).toBe(201);
       targetPersonId = target.json().personId as string;
     }
-    const kase = await createCase(targetApp, manager.token, `du-hard-${label}`);
+    const createHeaders = commandHeaders(manager.token, `du-hard-${label}`);
+    const kase = await targetApp.inject({
+      method: 'POST', url: '/api/v1/cases', headers: createHeaders, payload: createPayload,
+    });
     expect(kase.statusCode).toBe(201);
     const caseId = kase.json().id as string;
     const initialVersion = kase.json().version as number;
-    return { manager, targetPersonId, familyId, caseId, initialVersion };
+    return { manager, targetPersonId, familyId, caseId, initialVersion, createHeaders };
   }
 
   async function fixture(label: string, targetApp: FastifyInstance = app, boundChild?: LoginResult): Promise<Fixture> {
@@ -303,6 +311,96 @@ describe('T1218 Digital Use runtime hardening', () => {
       }
     },
   );
+
+  it.each([false, true])('W1 creation origin protects W3 with historical creation = %s', async (historical) => {
+    const createPayload = historical ? {} : { mode: 'START_PRIMARY' };
+    const { manager, targetPersonId, familyId, caseId, initialVersion, createHeaders } =
+      await assessmentIntake(`w1-origin-${historical}`, app, undefined, createPayload);
+    const create = (headers: ReturnType<typeof commandHeaders>, payload: object) =>
+      app.inject({ method: 'POST', url: '/api/v1/cases', headers, payload });
+    const continued = await create(commandHeaders(manager.token), { mode: 'START_PRIMARY' });
+    expect(continued.statusCode, continued.body).toBe(200);
+    expect(continued.json().id).toBe(caseId);
+    expect(continued.json()).not.toHaveProperty('creationMode');
+    const creationReplay = await create(createHeaders, createPayload);
+    expect(creationReplay.statusCode, creationReplay.body).toBe(201);
+    expect(creationReplay.json().id).toBe(caseId);
+
+    // Change the current manager on the synthetic Family to exercise a
+    // different Account/Person with real manager authority on the same Case.
+    const actor = historical ? manager : await loginWithLabel(app, 'w1-origin-transferred-manager');
+    if (!historical) {
+      await admin.query('INSERT INTO family_members (family_id, person_id) VALUES ($1, $2)',
+        [familyId, actor.personId]);
+      await admin.query(
+        `INSERT INTO person_compliance_profiles (person_id, age_band, minor_mode, verified_source)
+         VALUES ($1, 'ADULT', false, 'SELF_STATEMENT')`, [actor.personId],
+      );
+      await admin.query('UPDATE families SET created_by_person_id = $1 WHERE id = $2',
+        [actor.personId, familyId]);
+    }
+    const postMessage = (payload: object) => app.inject({
+      method: 'POST', url: `/api/v1/cases/${caseId}/messages`, headers: commandHeaders(actor.token), payload,
+    });
+    const ordinary = await postMessage({ content: 'Ordinary message in the same version of the Case' });
+    expect(ordinary.statusCode, ordinary.body).toBe(201);
+    const start = (headers: ReturnType<typeof commandHeaders>, extra = {}, expectedCaseVersion = initialVersion) =>
+      app.inject({
+        method: 'POST', url: `/api/v1/cases/${caseId}/assessments`, headers,
+        payload: { expectedCaseVersion, targetPersonId, ...extra },
+      });
+    const legacyHeaders = commandHeaders(actor.token, 'w1-origin-legacy-start');
+    const legacy = await start(legacyHeaders);
+    expect(legacy.statusCode, legacy.body).toBe(historical ? 200 : 422);
+    const replay = await start(legacyHeaders);
+    expect(replay.statusCode, replay.body).toBe(legacy.statusCode);
+    expect(replay.json()).toEqual(legacy.json());
+    const state = await admin.query(
+      `SELECT c.phase, c.version, c.creation_mode,
+              (SELECT count(*)::int FROM scene_node_states WHERE case_id = c.id) AS nodes,
+              (SELECT count(*)::int FROM digital_use_assessment_context WHERE case_id = c.id) AS targets,
+              (SELECT count(*)::int FROM case_events WHERE case_id = c.id AND event_type = 'CASE_ASSESSMENT_STARTED') AS events,
+              (SELECT count(*)::int FROM business_audit_events WHERE resource_id = c.id AND event_type = 'CASE_ASSESSMENT_STARTED') AS audits,
+              (SELECT array_agg(response_status) FROM idempotency_keys WHERE actor_account_id = $2
+                AND command_type = 'CASE_START_ASSESSMENT') AS start_receipts
+         FROM cases c WHERE c.id = $1`,
+      [caseId, actor.accountId],
+    );
+    if (historical) {
+      expect(state.rows).toEqual([{
+        phase: 'ASSESSMENT', version: initialVersion + 1, creation_mode: null,
+        nodes: 1, targets: 1, events: 1, audits: 1, start_receipts: [200],
+      }]);
+      expect(legacy.json().currentNode.inputRefs).toEqual([{ type: 'DIALOGUE_MESSAGE', id: ordinary.json().id }]);
+      return;
+    }
+
+    expect(legacy.json().code).toBe('TRACEABLE_PROBLEM_STATEMENT_REQUIRED');
+    expect(state.rows).toEqual([{
+      phase: 'INTAKE', version: initialVersion, creation_mode: 'START_PRIMARY',
+      nodes: 0, targets: 0, events: 0, audits: 0, start_receipts: [422],
+    }]);
+    const receipt = await postMessage({
+      mode: 'INITIAL_PROBLEM_STATEMENT', content: 'The current manager’s initial statement',
+      source: 'SELF_STATEMENT', expectedCaseVersion: initialVersion, submission: { kind: 'CASE_SCOPED' },
+    });
+    expect(receipt.statusCode, receipt.body).toBe(201);
+    const creatorMode = { mode: 'INITIAL_PROBLEM_STATEMENT', initialStatementId: receipt.json().id };
+    const legacyAfterW2 = await start(commandHeaders(actor.token));
+    expect(legacyAfterW2.statusCode, legacyAfterW2.body).toBe(422);
+    const strict = await start(commandHeaders(actor.token), creatorMode);
+    expect(strict.statusCode, strict.body).toBe(200);
+    expect(strict.json().currentNode.inputRefs).toEqual([{ type: 'DIALOGUE_MESSAGE', id: receipt.json().id }]);
+    const resume = await start(commandHeaders(actor.token), {}, strict.json().caseVersion);
+    expect(resume.statusCode, resume.body).toBe(200);
+    expect(resume.json().currentNode.inputRefs).toEqual(strict.json().currentNode.inputRefs);
+    const finalOrigin = await admin.query('SELECT creation_mode FROM cases WHERE id = $1', [caseId]);
+    expect(finalOrigin.rows).toEqual([{ creation_mode: 'START_PRIMARY' }]);
+    const privilege = await appPool.query(
+      `SELECT has_column_privilege(current_user, 'cases', 'creation_mode', 'UPDATE') AS can_update`,
+    );
+    expect(privilege.rows).toEqual([{ can_update: false }]);
+  });
 
   it('W3 initial-statement mode requires the current receipt and binds it to start idempotency', async () => {
     const { manager, targetPersonId, caseId, initialVersion } = await assessmentIntake('w3-receipt', app);

@@ -21,6 +21,7 @@ import {
   caseVersionEtag,
   contentOf,
   getCaseById,
+  getLockedCaseCreationMode,
   getAssessmentInitialStatement,
   deriveMandatoryDependencyRefs,
   deriveProcessingPersonIds,
@@ -760,6 +761,10 @@ async function startAssessmentAuthoritativeCommand(
       await lockFamily(tx, input.familyId);
       const caseRow = await lockCase(tx, input.caseId);
       assertCaseGuards(caseRow, input.expectedCaseVersion, 'INTAKE');
+      if (input.digitalUse?.initialStatementId === undefined &&
+          await getLockedCaseCreationMode(tx, caseRow.id) === 'START_PRIMARY') {
+        throw pfError('TRACEABLE_PROBLEM_STATEMENT_REQUIRED');
+      }
       await input.digitalUse?.bindTarget(tx);
 
       const carrier = await resolveAssessmentStatement(tx, input, caseRow.version);
