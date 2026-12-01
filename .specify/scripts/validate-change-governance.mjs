@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 const root = process.cwd();
 const AUTHORITY_DOCS = Object.freeze([
@@ -22,6 +23,13 @@ const FIXED_EXEMPT_PREFIXES = Object.freeze([
 ]);
 const FIXED_EXEMPT_FILES = new Set(["AGENTS.md"]);
 const INFRA_EXEMPTION_CLASSES = new Set(["BUILD_TOOLING", "REPOSITORY_METADATA"]);
+const PHASE4_QUEUE_FEATURE = "phase4-caregiver-action-plan";
+const API_PACKAGE = "apps/server/api/package.json";
+const BUN_LOCKFILE = "bun.lock";
+const PG_BOSS_VERSION = "12.40.0";
+// Bun 1.4.4 generated this exact transition by adding only the API producer pin.
+const PG_BOSS_LOCK_BASE = "ec861107c1bd836c03d85cae21f3ca131993f99f";
+const PG_BOSS_LOCK_ADOPTED = "a7fe9749bb6ab6acf2c6bf8ad9e7cff77af57c06";
 const OWNERSHIP_REGISTRY = ".specify/implementation-ownership.json";
 const AUTHORITY_UNIT_REGISTRY = ".specify/authority-unit-registry.json";
 const TECHNICAL_AUTHORITY_DOCS = new Set(["Docs/总体技术架构.md", "Docs/V1技术设计.md"]);
@@ -193,7 +201,59 @@ function resolveOwnership(registry, rel) {
   return { ambiguous: false, rule: best[0] };
 }
 
-function validateChangeBinding(changed, errors) {
+function readBunLockfile(ref) {
+  // Generated Bun lockfiles are JSON with trailing commas. Leave quoted strings intact.
+  return JSON.parse(textAt(ref, BUN_LOCKFILE).replace(
+    /"(?:[^"\\]|\\.)*"|,(?=\s*[}\]])/g,
+    (token) => token === "," ? "" : token,
+  ));
+}
+
+function queueLockIdentity(lockfile) {
+  return [
+    lockfile.workspaces?.["apps/server/api"]?.dependencies?.["pg-boss"],
+    lockfile.packages?.["pg-boss"],
+  ];
+}
+
+function validatePhase4QueuePackage(changed, manifest, opts, errors) {
+  const apiOwner = manifest.featureBindings.find((binding) =>
+    Array.isArray(binding?.implementationPaths) && binding.implementationPaths.includes(API_PACKAGE)
+  );
+  const apiChanged = changed.includes(API_PACKAGE);
+  const lockChanged = changed.includes(BUN_LOCKFILE);
+  if (!apiChanged && !lockChanged) return;
+  try {
+    const base = git(["merge-base", opts.base, opts.head]).trim();
+    const before = apiChanged ? JSON.parse(textAt(base, API_PACKAGE)) : null;
+    const after = apiChanged ? JSON.parse(textAt(opts.head, API_PACKAGE)) : null;
+    if (!lockChanged && before?.dependencies?.["pg-boss"] === after?.dependencies?.["pg-boss"]) return;
+    if (!apiChanged || apiOwner?.feature !== PHASE4_QUEUE_FEATURE || !lockChanged) {
+      errors.push("Phase 4 queue dependency requires both the Phase 4-owned API package and bun.lock in the same change.");
+      return;
+    }
+    if (manifest.exemptionClass !== "BUILD_TOOLING" ||
+        !isDeepStrictEqual(manifest.paths, [BUN_LOCKFILE])) {
+      errors.push("Phase 4 queue dependency requires an exact BUILD_TOOLING declaration for bun.lock.");
+      return;
+    }
+    if (!before.dependencies || Object.hasOwn(before.dependencies, "pg-boss") ||
+        !isDeepStrictEqual(after, {
+          ...before,
+          dependencies: { ...before.dependencies, "pg-boss": PG_BOSS_VERSION },
+        })) {
+      errors.push("Phase 4 API package delta must add only the runtime pg-boss@" + PG_BOSS_VERSION + " pin.");
+    }
+    if (gitBlobSha(blobAt(base, BUN_LOCKFILE)) !== PG_BOSS_LOCK_BASE ||
+        gitBlobSha(blobAt(opts.head, BUN_LOCKFILE)) !== PG_BOSS_LOCK_ADOPTED) {
+      errors.push("bun.lock must match the complete approved Bun 1.4.4 Phase 4 queue lockfile transition.");
+    }
+  } catch (error) {
+    errors.push("Cannot verify the Phase 4 API package and bun.lock delta: " + error.message);
+  }
+}
+
+function validateChangeBinding(changed, opts, errors) {
   const productChanged = changed.filter(isProductPath).sort();
   const unknownChanged = changed.filter((file) => !isProductPath(file) && !isFixedExemptPath(file)).sort();
   const bindingFiles = changed.filter((file) => /^\.specify\/change-bindings\/[^/]+\.json$/.test(file));
@@ -283,8 +343,10 @@ function validateChangeBinding(changed, errors) {
       errors.push("Product implementation path is bound more than once; bindings must be exact and unambiguous.");
     }
     assertExactSet(boundPaths, productChanged, "Product implementation binding", errors);
-    if (unknownChanged.length > 0) {
-      errors.push("FEATURE_IMPLEMENTATION cannot absorb unclassified repository paths: " + unknownChanged.join(", "));
+    validatePhase4QueuePackage(changed, manifest, opts, errors);
+    const unclassified = unknownChanged.filter((file) => file !== BUN_LOCKFILE);
+    if (unclassified.length > 0) {
+      errors.push("FEATURE_IMPLEMENTATION cannot absorb unclassified repository paths: " + unclassified.join(", "));
     }
     return;
   }
@@ -304,6 +366,16 @@ function validateChangeBinding(changed, errors) {
     errors.push("REPOSITORY_INFRASTRUCTURE cannot exempt product implementation paths.");
   }
   assertExactSet(manifest.paths, unknownChanged, "Repository infrastructure exemption", errors);
+  if (unknownChanged.includes(BUN_LOCKFILE)) {
+    try {
+      const base = git(["merge-base", opts.base, opts.head]).trim();
+      if (!isDeepStrictEqual(queueLockIdentity(readBunLockfile(base)), queueLockIdentity(readBunLockfile(opts.head)))) {
+        errors.push("The Phase 4 API pg-boss pin and resolution cannot change in a standalone bun.lock change.");
+      }
+    } catch (error) {
+      errors.push("Cannot verify the scope of the standalone bun.lock change: " + error.message);
+    }
+  }
 }
 
 function headingLevel(line) {
@@ -1328,7 +1400,7 @@ console.log("  changed files: " + changed.length);
 console.log("  product implementation files: " + changed.filter(isProductPath).length);
 console.log("  authority docs changed: " + changed.filter((file) => AUTHORITY_DOCS.includes(file)).length);
 
-validateChangeBinding(changed, errors);
+validateChangeBinding(changed, opts, errors);
 validateAuthorityImpact(changed, opts, errors);
 validateTaskCompletionEvidence(changed, opts, errors);
 

@@ -11,7 +11,7 @@ import {
   assertCaseGuards,
   assertGoalDependenciesCoverProblemFormulation,
   bumpCaseVersionWithoutPhaseChange,
-  canonicalEvidenceKey,
+  assertGoalResponsibilityEvidence,
   caseVersionEtag,
   confirmGoalTransition,
   getSceneNodeState,
@@ -320,19 +320,18 @@ async function assertGoalEvidence(
   caseId: string,
   contract: GoalContractInput
 ): Promise<void> {
-  const allRefs = [
-    ...contract.baselineRefs,
-    ...contract.participantResponsibilities.flatMap(
-      (item) => item.evidenceRefs
-    ),
-  ];
+  await assertGoalResponsibilityEvidence(
+    tx,
+    caseId,
+    contract.participantResponsibilities
+  );
   await revalidateStoredEvidenceDependencies(
     tx,
     caseId,
     contract.dependencyRefs
   );
 
-  const resolved = await resolveEvidenceRefs(tx, caseId, allRefs);
+  const resolved = await resolveEvidenceRefs(tx, caseId, contract.baselineRefs);
   if (resolved.missing.length > 0) {
     throw httpError(
       'VALIDATION_ERROR',
@@ -342,28 +341,6 @@ async function assertGoalEvidence(
   for (const member of resolved.members.values()) {
     if (!member.usable) {
       throw httpError('CASE_PHASE_CONFLICT', 'Goal Evidence is stale');
-    }
-  }
-
-  const activeParticipants = new Set(
-    await resolveActiveCaseParticipantPersonIds(tx, caseId)
-  );
-  for (const responsibility of contract.participantResponsibilities) {
-    if (!activeParticipants.has(responsibility.personId)) {
-      throw httpError(
-        'VALIDATION_ERROR',
-        'Participant responsibility requires ACTIVE participation'
-      );
-    }
-    const supported = responsibility.evidenceRefs.some((ref) => {
-      const member = resolved.members.get(canonicalEvidenceKey(ref));
-      return member?.personIds.includes(responsibility.personId) === true;
-    });
-    if (!supported) {
-      throw httpError(
-        'VALIDATION_ERROR',
-        'Participant responsibility lacks participant Evidence'
-      );
     }
   }
 }

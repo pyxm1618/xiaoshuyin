@@ -4,6 +4,45 @@
   "policy": "Unknown production paths fail closed. Registry changes are governance-sensitive and may not ride with product implementation.",
   "rules": [
     {
+      "id": "a4003-continuous-usage-accounting",
+      "match": {
+        "kind": "EXACT",
+        "path": "packages/compliance/src/continuous-usage.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "a4003-continuous-usage"
+        ]
+      }
+    },
+    {
+      "id": "a4003-verified-usage-storage",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/services/a4003-usage-storage.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "a4003-continuous-usage"
+        ]
+      }
+    },
+    {
+      "id": "a4003-verified-usage-migration-046",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/046_a4003_verified_usage_storage.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "a4003-continuous-usage"
+        ]
+      }
+    },
+    {
       "id": "compliance-package",
       "match": {
         "kind": "PREFIX",
@@ -1652,6 +1691,32 @@
         "kind": "SHARED",
         "features": [
           "016-psychological-behavioral-intervention-contract-authority-reconciliation",
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-queue-api-package",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/package.json"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-followup-queue-adapter",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/db/caregiver-followup-queue.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
           "phase4-caregiver-action-plan"
         ]
       }
