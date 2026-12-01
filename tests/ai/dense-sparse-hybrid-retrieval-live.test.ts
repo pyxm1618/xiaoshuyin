@@ -1051,17 +1051,21 @@ async function withScratch(freeze: ReturnType<typeof readApproval>, evidence: Re
   let fixture: ReturnType<typeof createSafetyFixture> | undefined;
   const cleanup: Record<string, string> = {};
   evidence.cleanup = cleanup;
+  let phase = 'SCRATCH_DATABASE';
   try {
     const { rows } = await control.query('SELECT 1 FROM pg_database WHERE datname=$1', [database]);
     requireStage(rows.length === 0, 'SCRATCH_NAME_EXISTS');
     // This identifier is derived only from a validated v4 UUID.
     await control.query(`CREATE DATABASE "${database}" OWNER xiaoshuyin_migrator`);
     created = true;
+    phase = 'SCRATCH_MIGRATIONS';
     const envWithoutAdmin = { ...environment, MIGRATION_DATABASE_URL: migratorUrl };
     runLocalScript(['scripts/db-migrate.mjs'], envWithoutAdmin);
+    phase = 'SCRATCH_COMMIT_KEY';
     runLocalScript(['db/operations/provision-professional-knowledge-commit-key.mjs', 'install'], {
       ...environment, PROFESSIONAL_KNOWLEDGE_COMMIT_PROVISIONING_DATABASE_URL: adminUrl,
     });
+    phase = 'APPLICATION_BOOTSTRAP';
     admin = new Pool({ ...options, connectionString: adminUrl });
     runtime = new Pool({ ...options, connectionString: runtimeUrl, max: 1 });
     migrator = new Client({ ...options, connectionString: migratorUrl });
@@ -1071,15 +1075,22 @@ async function withScratch(freeze: ReturnType<typeof readApproval>, evidence: Re
     const previousEnv = process.env;
     try {
       process.env = { DATABASE_URL: runtimeUrl };
-      fixture = createSafetyFixture({ app, admin, prefix: 'S26_STAGE_A_' + randomUUID() });
+      fixture = createSafetyFixture({
+        app, admin, prefix: 'S26_STAGE_A_' + randomUUID(), displayLabel: 'S26_STAGE_A',
+      });
     } finally {
       process.env = previousEnv;
     }
+    phase = 'DATABASE_VERIFICATION';
     evidence.database = await verifyDatabase(admin, runtime);
+    phase = 'ACTOR_BOOTSTRAP';
     const owner = await fixture.login('owner');
     const reviewer = await fixture.login('reviewer');
+    phase = 'FAMILY_BOOTSTRAP';
     const familyId = await fixture.createFamily(owner, 'stage-a-synthetic');
+    phase = 'CASE_BOOTSTRAP';
     const { id: caseId } = await fixture.createCase(owner);
+    phase = 'OWNER_FIXTURE_SETUP';
     await migrator.query(`SELECT app.publish_compliance_feature_policy(
       'PROFESSIONAL_KNOWLEDGE_CONSUMPTION','v1',NULL,1,'NOT_APPLICABLE','BASELINE',
       'BASELINE','BASELINE','BASELINE','TEST ONLY','evidence://slice26/stage-a',
@@ -1093,6 +1104,7 @@ async function withScratch(freeze: ReturnType<typeof readApproval>, evidence: Re
        VALUES ($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1,clock_timestamp()-interval '1 minute') RETURNING id`,
       [reviewer.accountId, reviewer.personId]);
     requireStage(assignment, 'REVIEWER_ASSIGNMENT_MISSING');
+    phase = 'PUBLICATION_FIXTURE';
     const published: Published[] = [];
     for (const entry of manifest.versions) published.push(await publishVersion(admin, fixture.pool, reviewer, assignment.id, entry));
     const scope: HybridInput['scope'] = {
@@ -1117,7 +1129,11 @@ async function withScratch(freeze: ReturnType<typeof readApproval>, evidence: Re
         qualificationProvider: { async resolve() { return published[0]!.qualification; } },
       },
     };
+    phase = 'RETRIEVAL_ROUND';
     await run(scope, admin, published);
+  } catch (error) {
+    if (error instanceof StageError) throw error;
+    throw new StageError(`STAGE_A_${phase}_FAILED`);
   } finally {
     const closers = {
       fixture: fixture && (() => fixture!.close()), app: app && (() => app!.close()),
