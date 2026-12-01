@@ -7,7 +7,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import pg from 'pg';
-import { goalResponsibilityMarkerPolicies, goalResponsibilityMigration } from '../setup/migrations.js';
+import { goalResponsibilityAssertionPolicies, goalResponsibilityMigration } from '../setup/migrations.js';
 
 const ADMIN_URL = process.env['TEST_ADMIN_DATABASE_URL']!;
 const APP_URL = process.env['DATABASE_URL']!;
@@ -145,13 +145,16 @@ describe('Evidence RLS / grants (T015)', () => {
       [goalResponsibilityMigration],
     );
     const assertionPolicies = byTable.get('assertions') ?? [];
-    const markerPolicies = assertionPolicies.filter((row) => row.policyname.startsWith('assertions_responsibility_marker_'));
+    const markerPolicies = assertionPolicies.filter((row) =>
+      row.policyname.startsWith('assertions_responsibility_marker_') ||
+      row.policyname.startsWith('assertions_goal_responsibility_')
+    );
     expect(markerPolicies.map(({ policyname, permissive, roles, cmd }) => ({ policyname, permissive, roles, cmd }))).toEqual(
       migration?.applied
-        ? goalResponsibilityMarkerPolicies.map(([policyname, cmd]) => ({
+        ? goalResponsibilityAssertionPolicies.map(([policyname, cmd, permissive, role]) => ({
           policyname,
-          permissive: 'RESTRICTIVE',
-          roles: ['public'],
+          permissive,
+          roles: [role],
           cmd,
         }))
         : [],

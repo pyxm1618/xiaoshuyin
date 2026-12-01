@@ -15,10 +15,16 @@ export const repoMigrationFiles = readdirSync(new URL('../../db/migrations/', im
   .sort();
 
 export const goalResponsibilityMigration = '059_goal_self_responsibility.sql';
-export const goalResponsibilityMarkerPolicies = [
-  ['assertions_responsibility_marker_insert', 'INSERT'],
-  ['assertions_responsibility_marker_read', 'SELECT'],
-  ['assertions_responsibility_marker_update', 'UPDATE'],
+export const goalResponsibilityAssertionPolicies = [
+  ['assertions_goal_responsibility_insert', 'INSERT', 'PERMISSIVE', 'xiaoshuyin_migrator'],
+  ['assertions_goal_responsibility_insert_fence', 'INSERT', 'RESTRICTIVE', 'xiaoshuyin_migrator'],
+  ['assertions_goal_responsibility_lock', 'UPDATE', 'PERMISSIVE', 'xiaoshuyin_migrator'],
+  ['assertions_goal_responsibility_lock_fence', 'UPDATE', 'RESTRICTIVE', 'xiaoshuyin_migrator'],
+  ['assertions_goal_responsibility_read', 'SELECT', 'PERMISSIVE', 'xiaoshuyin_migrator'],
+  ['assertions_goal_responsibility_read_fence', 'SELECT', 'RESTRICTIVE', 'xiaoshuyin_migrator'],
+  ['assertions_responsibility_marker_insert', 'INSERT', 'RESTRICTIVE', 'xiaoshuyin_app'],
+  ['assertions_responsibility_marker_read', 'SELECT', 'RESTRICTIVE', 'xiaoshuyin_app'],
+  ['assertions_responsibility_marker_update', 'UPDATE', 'RESTRICTIVE', 'xiaoshuyin_app'],
 ] as const;
 
 export async function expectPublicRlsPolicyInventory(client: Client): Promise<void> {
@@ -60,7 +66,7 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
     113 + expectedAuditCount +
     (projectionApplied ? expectedProjectionPolicies.length : 0) +
     (consumptionApplied ? expectedConsumptionPolicies.length : 0) +
-    (goalResponsibilityApplied ? goalResponsibilityMarkerPolicies.length : 0)
+    (goalResponsibilityApplied ? goalResponsibilityAssertionPolicies.length : 0)
   );
   for (const [policyname, cmd] of expectedProjectionPolicies) {
     expect(policies.filter((policy) => policy.policyname === policyname)).toEqual(projectionApplied ? [{
@@ -71,12 +77,12 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
       cmd,
     }] : []);
   }
-  for (const [policyname, cmd] of goalResponsibilityMarkerPolicies) {
+  for (const [policyname, cmd, permissive, role] of goalResponsibilityAssertionPolicies) {
     expect(policies.filter((policy) => policy.policyname === policyname)).toEqual(goalResponsibilityApplied ? [{
       policyname,
       tablename: 'assertions',
-      permissive: 'RESTRICTIVE',
-      roles: ['public'],
+      permissive,
+      roles: [role],
       cmd,
     }] : []);
   }

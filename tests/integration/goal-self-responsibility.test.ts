@@ -1,6 +1,6 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import pg from 'pg';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { auth, commandHeaders, createFamily, createMember, loginWithLabel } from '../setup/api.js';
 import { candidateSession, confirmerDecision, startBinding } from '../setup/identity-binding.js';
 import { acceptInvite, buildParticipationApp, createCase, invite } from '../setup/participation.js';
@@ -10,8 +10,16 @@ it('records and retracts an active minor’s explicit Goal responsibility while 
   const { app } = harness;
   const migrator = new pg.Client({ connectionString: process.env['MIGRATION_DATABASE_URL'] });
   const policyEvidenceRef = `evidence://tests/goal-self-responsibility/${randomUUID()}`;
+  const keyId = `goal_responsibility_http_${randomUUID()}`;
+  const secret = randomBytes(32);
   try {
     await migrator.connect();
+    await migrator.query(
+      'INSERT INTO app.goal_responsibility_commit_keys (key_id, secret_bytes) VALUES ($1, $2)',
+      [keyId, secret]
+    );
+    vi.stubEnv('GOAL_RESPONSIBILITY_COMMIT_KEY_ID', keyId);
+    vi.stubEnv('GOAL_RESPONSIBILITY_COMMIT_KEY', secret.toString('hex'));
     for (const feature of ['DIGITAL_USE_ASSESSMENT_RUNTIME', 'DIGITAL_USE_FAMILY_ALLIANCE_RUNTIME']) {
       await migrator.query(
         `SELECT app.publish_compliance_feature_policy($1,'v1',NULL,1,
@@ -184,6 +192,7 @@ it('records and retracts an active minor’s explicit Goal responsibility while 
     expect(replay.statusCode, replay.body).toBe(201);
     expect(replay.json()).toEqual(retraction.json());
   } finally {
+    vi.unstubAllEnvs();
     try {
       await harness.admin.query(
         'DELETE FROM compliance_feature_policies WHERE review_evidence_ref = $1',
