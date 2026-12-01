@@ -96,6 +96,23 @@ describe('Dialogue run admission through the authenticated Case message route', 
     });
     expect(otherActorReplay.statusCode).toBe(404);
 
+    const familyId = family.json().id;
+    // Change the fixture's current authority without invalidating either session.
+    const moveFamilyAuthority = (personId: string) => database.query(
+      'UPDATE families SET created_by_person_id = $1 WHERE id = $2', [personId, familyId]
+    );
+    expect((await moveFamilyAuthority(otherActor.personId)).rowCount).toBe(1);
+    try {
+      const caseRead = await app.inject({ url: `/api/v1/cases/${caseId}`, headers: auth(otherActor.token) });
+      expect(caseRead.statusCode).toBe(200);
+      expect((await app.inject({ url: statusUrl, headers: auth(otherActor.token) })).statusCode).toBe(404);
+      const lostAccess = await app.inject({ url: statusUrl, headers: auth(actor.token) });
+      expect(lostAccess.statusCode).toBe(404);
+      expect((await post(content)).statusCode).toBe(404);
+    } finally {
+      await moveFamilyAuthority(actor.personId);
+    }
+
     await database.query('UPDATE accounts SET session_epoch = session_epoch + 1 WHERE id = $1', [actor.accountId]);
     const revoked = await app.inject({ url: statusUrl, headers: auth(actor.token) });
     expect(revoked.statusCode).toBe(401);
