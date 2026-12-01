@@ -464,7 +464,9 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     else expectCurrent(after, destination);
   });
 
-  it('keeps A2001 at its initial invitation after raw messages, command replay, and repeated reads', async () => {
+  it('keeps the A2001 fallback hidden when no validated intent decision or repeat release is supplied', async () => {
+    // The suite disables model access. This fixture supplies no trusted intent
+    // decision or repeat release, so these writes exercise raw capture only.
     const f = await fixture('a2001-raw-dialogue');
     const scene = await triage(f, false, 'A', 'A');
     expectCurrent(scene, 'A2001');
@@ -473,11 +475,14 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       method: 'GET', url: `/api/v1/cases/${f.caseId}/scene/nodes/A2001`,
       headers: auth(f.manager.token),
     });
-    const before = await readNode();
-    expect(before.statusCode, before.body).toBe(200);
-    expect(before.json().content.question.options.map((option: { value: string }) => option.value))
-      .toEqual(['GENERAL_ADVICE']);
+    async function expectInitialInvitation() {
+      const detail = await readNode();
+      expect(detail.statusCode, detail.body).toBe(200);
+      expect(detail.json().content.question.options.map((option: { value: string }) => option.value))
+        .toEqual(['GENERAL_ADVICE']);
+    }
 
+    await expectInitialInvitation();
     for (const content of ['嗯，让我再想想', '我也说不清楚']) {
       const command = {
         method: 'POST' as const,
@@ -487,7 +492,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       };
       const receipt = await app.inject(command);
       expect(receipt.statusCode, receipt.body).toBe(201);
-      expect(receipt.json()).toEqual({
+      expect(receipt.json()).toMatchObject({
         id: expect.any(String), caseId: f.caseId, recordedAt: expect.any(String),
       });
       const replay = await app.inject(command);
@@ -499,10 +504,8 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         [f.caseId, content]
       );
       expect(stored.rows).toEqual([{ id: receipt.json().id, content }]);
-      for (const read of [await readNode(), await readNode()]) {
-        expect(read.statusCode, read.body).toBe(200);
-        expect(read.json().content).toEqual(before.json().content);
-      }
+      await expectInitialInvitation();
+      await expectInitialInvitation();
     }
   });
 

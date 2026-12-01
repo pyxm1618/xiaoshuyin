@@ -413,7 +413,6 @@ The conversational requirement starts only within the current A2001 visit of the
 
 The server must distinguish an unclear intent from a missing decision, rejected candidate, Safety hold, invalidated version, failed invocation or blocked/unreleased repeat. Read access and raw message persistence provide no evidence of an evaluated intent or actual release. A saved repeat can be offered again through the authorized resume path as the same response; it does not count as a further question. The repeat and fallback are scoped to the current visit and caregiver and do not affect eligibility, Evidence truth, or another caregiver's dialogue. See V1 Technical Design §§15, 18 and Phase 2 / Phase 3.
 
-
 Approved downstream outcomes remain:
 
 - general Digital Use advice → A1000;
