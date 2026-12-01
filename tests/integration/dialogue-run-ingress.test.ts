@@ -40,6 +40,14 @@ describe('Dialogue run admission through the authenticated Case message route', 
     expect(invitation.statusCode).toBe(201);
     const accepted = await acceptInvite(app, otherActor.token, invitation.json().inviteToken, idemKey('dialogue-accept'));
     expect(accepted.statusCode).toBe(200);
+    // Persist a non-default revision so a constant or a stale admission snapshot fails.
+    const changedCase = await database.query(
+      'UPDATE cases SET version = version + 1 WHERE id = $1 RETURNING version',
+      [caseId]
+    );
+    expect(changedCase.rowCount).toBe(1);
+    const admittedRevision = changedCase.rows[0].version;
+    expect(admittedRevision).toBeGreaterThan(1);
     const headers = { ...auth(actor.token), 'idempotency-key': idemKey('dialogue-run') };
     const url = `/api/v1/cases/${caseId}/messages`;
     const content = '我还想说说孩子使用手机的事。';
@@ -68,6 +76,23 @@ describe('Dialogue run admission through the authenticated Case message route', 
       [caseId]
     );
     expect(input.rows).toEqual([{ id: receipt.message_id, content, actor_account_id: actor.accountId }]);
+
+    const run = await database.query(
+      `SELECT to_jsonb(ai_runs) AS run FROM ai_runs WHERE id = $1`,
+      [receipt.run_id]
+    );
+    expect(run.rows).toHaveLength(1);
+    expect(run.rows[0].run).toMatchObject({
+      message_id: receipt.message_id,
+      case_id: caseId,
+      case_version: admittedRevision,
+      actor_account_id: actor.accountId,
+      actor_person_id: actor.personId,
+      status: 'FAILED',
+      error_code: 'DIALOGUE_RUNTIME_UNAVAILABLE',
+      completed_at: expect.any(String),
+    });
+    expect(JSON.stringify(run.rows[0].run)).not.toContain(content);
 
     const statusUrl = `/api/v1/ai-runs/${receipt.run_id}`;
     expect(duplicates.map((response) => response.headers.location)).toEqual([statusUrl, statusUrl]);
