@@ -12,6 +12,47 @@ import {
   type FamilyAllianceContentNodeCode,
 } from './family-alliance-content.js';
 
+import {
+  PHONE_USE_CONTRACT_CONTENT_VERSION,
+  PHONE_USE_CONTRACT_QUIZ,
+} from './phone-use-contract-content.js';
+
+const CONTRACT_COMPREHENSION_QUIZ = Object.freeze({
+  preparationSectionHeading: '## 制订手机使用合约的准备工作',
+  items: Object.freeze(PHONE_USE_CONTRACT_QUIZ.map(({ id, statement }) =>
+    Object.freeze({ id, statement })
+  )),
+  options: Object.freeze([
+    Object.freeze({ value: true, label: '对' }),
+    Object.freeze({ value: false, label: '错' }),
+  ]),
+});
+
+const CONTRACT_COMPREHENSION_CONTENT: DigitalUseAvailableNodeContent = Object.freeze({
+  nodeCode: 'A4001',
+  contentVersion: PHONE_USE_CONTRACT_CONTENT_VERSION,
+  availability: 'AVAILABLE',
+  authorityKind: 'PRODUCT_FROZEN',
+  provenance: Object.freeze({
+    authorityDocument: 'Docs/V1产品需求.md',
+    authorityDocumentVersion: 'v3.9',
+    sourceBlob: '139cbe39153fcc5303b46a9d0f2b77e37a547030',
+    sectionHeading: '### E. A4001 contract comprehension',
+    contentVersion: PHONE_USE_CONTRACT_CONTENT_VERSION,
+  }),
+  body: [
+    '如果你购买电话或者手机上网服务，你会和通信商签一份合约。当你允许孩子拥有第一部手机的时候，你应该和孩子签订一份手机使用合约。',
+    '不同的是，你和通信商的合约里面所有的条款都是由通信商制订的，你能做的只是表达同意或者不同意',
+    '而当你和孩子签订一份手机使用合约的时候，你完全可以邀请孩子一起来指定条款。',
+    '如果你的孩子使用手机已经有一段时间了，甚至已经出现了一些不太好的行为，或者已经养成了一些不良习惯，你仍然可以和他一起签订一份手机使用合约，为时不晚。',
+    '你需要做的就是和孩子一起来制订这份合约的条款。如果你有几个孩子，那么你需要和每一个孩子分别签订合约。',
+    '如果你已经跟孩子签订过类似的“合同”，但是没有执行下去，那么大概率是因为你没有邀请孩子一起来制订合约的条款。',
+    '接下来请回答 5 道正误判断题。',
+  ].join('\n\n'),
+  question: null,
+  quiz: CONTRACT_COMPREHENSION_QUIZ,
+});
+
 export const DIGITAL_USE_NODE_CONTENT_VERSION = 'digital-use-node-content-v1' as const;
 export const DIGITAL_USE_TARGET_CATALOG_VERSION = 'family-alliance-target-catalog-v1' as const;
 
@@ -303,6 +344,7 @@ const UNREGISTERED_CONTENT: readonly DigitalUseMissingContentItem[] = Object.fre
 ]);
 
 export interface DigitalUseAvailableNodeContent {
+  readonly quiz?: typeof CONTRACT_COMPREHENSION_QUIZ;
   readonly missing?: readonly DigitalUseMissingContentItem[];
   readonly interview?: typeof FAMILY_EXPECTATIONS_INTERVIEW;
   readonly nodeCode: string;
@@ -371,6 +413,7 @@ function helpContent(
 export function resolveDigitalUseNodeContent(
   nodeCode: string
 ): DigitalUseNodeContentDefinition | null {
+  if (nodeCode === 'A4001') return CONTRACT_COMPREHENSION_CONTENT;
   if (nodeCode === 'A3002') return DIGITAL_USE_TARGET_SELECTION_CONTENT;
   if (nodeCode === 'A2001') return GENERAL_ADVICE_INVITATION;
   if (nodeCode === 'A2002') return FURTHER_ASSESSMENT_CONTENT;

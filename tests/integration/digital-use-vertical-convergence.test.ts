@@ -1099,15 +1099,39 @@ describe('Digital Use vertical convergence', () => {
 
   it('Golden E2E reaches real authority boundary without business-state fabrication', async () => {
     const f = await fixture('golden-e2e', productionBoundaryApp);
+    const quizRequest = {
+      method: 'GET' as const,
+      url: `/api/v1/cases/${f.caseId}/scene/nodes/A4001`,
+      headers: auth(f.manager.token),
+    };
+    const beforeEntry = await productionBoundaryApp.inject(quizRequest);
+    expect(beforeEntry.statusCode, beforeEntry.body).toBe(409);
+    expect(beforeEntry.json().code).toBe('SCENE_NODE_UNREACHABLE');
     let scene = await advanceToParallelLanes(f, productionBoundaryApp);
-
+    const questionPage = await productionBoundaryApp.inject(quizRequest);
+    expect(questionPage.statusCode, questionPage.body).toBe(200);
+    const quizContent = questionPage.json().content;
+    expect(quizContent).toMatchObject({
+      availability: 'AVAILABLE', authorityKind: 'PRODUCT_FROZEN',
+      contentVersion: 'phone-use-contract-v1', missing: [],
+      quiz: { options: [{ value: true, label: '对' }, { value: false, label: '错' }] },
+    });
+    const product = readFileSync('Docs/V1产品需求.md', 'utf8');
+    const preparation = product.split('## 制订手机使用合约的准备工作')[1]!.split('正误判断题：')[0]!.trim();
+    expect(quizContent.body).toBe(preparation + '\n\n接下来请回答 5 道正误判断题。');
+    expect(quizContent.quiz.preparationSectionHeading).toBe('## 制订手机使用合约的准备工作');
+    expect(quizContent.quiz.items.map((item: { id: string }) => item.id)).toEqual(['Q1', 'Q2', 'Q3', 'Q4', 'Q5']);
+    for (const item of quizContent.quiz.items) {
+      expect(Object.keys(item).sort()).toEqual(['id', 'statement']);
+      expect(item.statement.length).toBeGreaterThan(0);
+    }
     // Wrong quiz answers are a real retry, not a forced node transition.
     scene = await respondNode(
       f,
       'A4001',
       {
-        contentVersion: 'phone-use-contract-v1',
-        answers: [true, true, true, true, true],
+        contentVersion: quizContent.contentVersion,
+        answers: quizContent.quiz.items.map(() => quizContent.quiz.options[0].value),
       },
       {},
       productionBoundaryApp
@@ -1116,6 +1140,14 @@ describe('Digital Use vertical convergence', () => {
       .toBe('IN_PROGRESS');
     expect(scene.nodes.some((node: any) => node.nodeCode === 'A4002')).toBe(false);
 
+    const feedbackPage = await productionBoundaryApp.inject(quizRequest);
+    expect(feedbackPage.statusCode, feedbackPage.body).toBe(200);
+    const feedback = feedbackPage.json().artifacts.find((item: { type: string }) => item.type === 'PHONE_USE_CONTRACT_QUIZ_ATTEMPT');
+    expect(feedback.data.results.filter((item: { correct: boolean }) => !item.correct)).toEqual(
+      ['Q2', 'Q3', 'Q4', 'Q5'].map(questionId => expect.objectContaining({
+        questionId, explanation: expect.any(String),
+      }))
+    );
     const wrongAttempt = await admin.query<{ data: any }>(
       `SELECT data
          FROM scene_artifacts
