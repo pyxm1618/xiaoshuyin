@@ -28,8 +28,8 @@
   - 在初次权限、post-COMMIT、020 回包后、023 前及 023 后释放复核分别注入负例。精确区分逻辑调用与内部网络发送。禁止未获许可的新请求和过期释放。仅在隔离测试实例内注入测试 authority 和 fixture，真实 credential 缺席不阻挡合规的 deterministic 和 DB 机制验证。
 
 - [ ] T2506 [REQ:V1-C27, V1-C41, V1-X11, V1-X14; FR-003, FR-005, FR-006, FR-007] 运行同轮真实 Stage A 并保留可复算证据 [VERIFY:tests/evidence/lexical-hybrid-stage-a.json]
-  - 前置 T2505、本轮批准的非个人样本（覆盖精确目的、外发和适配器内部同内容有限重试）、真实 020/023 实际访问及同库环境。验证 V07。使用 Plan 的固定 Stage A 测试名和另获 Owner 批准的本地 manifest，只运行一次。复用 024 admin 文档入口及单独认可的 B 文档处理权限，公开端口承接每次实际出站。只有正向运行实际发生才在本行约定的证据路径写入正向 Stage A 证据。
-  - 证据包括 exact subject 配置、许可和语料/字典摘要、实际 PG/扩展与两支计算、020 document/query 调用、023 标准化 ID/score/rank，独立复算和资源清理。本轮依赖不可用记录对应状态并停止相应真实操作。无 positive evidence 时保持该任务未完成。
+  - 前置 T2505、本轮批准的非个人样本（覆盖精确目的、外发和适配器内部同内容有限重试）、真实 020/023 实际访问及同库环境。验证 V07。使用 Plan 的固定 Stage A 测试名和另获 Owner 批准的本地 manifest，只运行一次。复用 024 admin 文档入口及独立的精确 B 文档许可，核对当前资格和原 ProcessingRequest。先跑两个公开默认端口的离线出站 canary，再检查外部授权、原子消费一次性 claim、阶段与期限；运行真实调用时两端口共用测试专用实际 fetch 守卫。只有正向运行实际发生才在本行约定的证据路径写入正向 Stage A 证据。
+  - 证据包括 exact subject 配置、许可和语料/字典摘要、实际 PG/扩展与两支计算、020 document/query 调用、023 标准化 ID/score/rank，独立复算和资源清理。本轮缺先决条件时不发请求。结果先记在 repo 外，经外层清理、准确 subject/输入、证据 hash 与分类独立核验后才能 evidence-only 追加。失败或部分执行不得重开 claim，无 positive evidence 保持未完成。
 
 ## Phase C — Regression and Convergence
 

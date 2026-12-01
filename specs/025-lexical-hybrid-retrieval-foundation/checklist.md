@@ -32,7 +32,7 @@
 
 - [x] CHK013 下表覆盖每个 FR、AS 与 SC。任务历史 [REQ]/[VERIFY] 固定到第一份含冻结 Spec 与任务的规划 PR，本定向候选已列实际 024 入口、准确的 025 路径与可执行验证，等待独立复审。
 - [x] CHK014 独立机制任务可在不削弱上游守卫、夹具和验收期望的前提下完成。
-- [x] CHK015 T2503 机制正向由 S25_LEXICAL_PG_VERIFY=1 独立触发。T2505 默认在 stock PG 跑真实缺扩展负例，严格 022 lane 分别验证词典、角色、FORCE RLS、尾部及两支 oracle。T2506 单次外发须独立授权与实跑。
+- [x] CHK015 T2503 机制正向由 S25_LEXICAL_PG_VERIFY=1 独立触发。T2505 默认在 stock PG 跑真实缺扩展负例，严格 022 lane 分别验证词典、角色、FORCE RLS、尾部及两支 oracle。T2506 单次外发须独立授权、排他 claim、默认两端口真实出站守卫及离线探针；只有实际清理后核验才归档。
 
 ## Review Decision
 

@@ -80,7 +80,7 @@
 
 ## Project Structure
 
-基线 tree 及规划工作树均尚无下表文件。下表仅登记本计划的新增机制候选。远端规划 PR 相对 main 只新增四件制品，即字节原样的冻结 Spec 与三份规划文件。后续在本次 Plan 通过独立 Audit 1、规划准入和适用归属批准之前无实现写入。下一步先取得 Developer 授权和规约指明的精确路径准入：
+本次定向相对合入 Main 只修改 plan.md、tasks.md、checklist.md 三文件，冻结 Spec 未变。下表列唯一 #213 实现 PR 的精确范围。#188 的两条机制 EXACT 已生效，新 index.ts 待独立登记。独立 Audit 1、Owner 合入、正式 Main 检查和 Developer 授权齐备后才可开始对应实现。
 
 | 拟准入路径 | 独立责任 |
 |---|---|
@@ -132,16 +132,26 @@ S25_CANDIDATE_B_JIEBA_VERIFY=1 S25_CANDIDATE_B_JIEBA_DICTIONARY_SHA256="$expecte
 S25_CANDIDATE_B_JIEBA_VERIFY=1 S25_CANDIDATE_B_JIEBA_DICTIONARY_SHA256="$expected" \
 S25_CANDIDATE_B_STAGE_A=1 S25_CANDIDATE_B_STAGE_A_MANIFEST="$S25_CANDIDATE_B_STAGE_A_MANIFEST" \
   bunx vitest run tests/integration/lexical-hybrid-retrieval.test.ts \
-    -t 'Slice 25 Candidate B authorized Stage A' --maxWorkers=1 --testTimeout=120000
+    -t 'Slice 25 Candidate B authorized Stage A' --maxWorkers=1 --testTimeout=240000
 ```
 
-Stage A 开关、manifest 与证据输出目录只属于该测试。校验 loopback 隔离 DB、实际授权与配置，任何缺项发送为零。B 文档调用使用既有 024 管理入口 `generateDenseKnowledgeProjection` 和单独核验的精确 B 文档许可，按实际 020 batch 循环，并从独立连接读回已提交向量。再调用同一 025 服务入口发起真实 020 query 与真实 023。同一份 22 项文档且批准 batch 16 时，最多四次逻辑调用（16+6、一次 query、至多一次重排 ≤20）。用已准入合成文档的同文本向量作另一个被拒绝身份的隔离负例，不新增外发。统计物理次数、实际使用量和成本或 UNKNOWN；记录模型配置/回执、版本不确定性、独立 dense/lexical/RRF oracle、023 归一化结果、最终授权释放和清理。正向须由同一尝试实际完成后才归档指定 JSON。
+**实际出站与离线探针。** 在独占测试进程中，先保存真实 fetch，再于任何端口创建、测试内加载或调用前安装一个测试专用共享 `globalThis.fetch` 包装。020 默认 transport 动态读取 fetch，023 默认 transport 在构造时捕获 fetch，均使用各自的已合入公开端口和默认 HTTP 路径，不启用注入 transport/fetch。预期端点、阶段、模型、角色及请求字节由独立获准 manifest 和同轮 oracle 先生成，绝不从待发请求反向建立期望。实际请求必须是已授权 HTTPS origin、端口、精确路径、无额外搜索参数/用户信息/片段的 POST。核验确切原始 UTF-8 body SHA、模型、document/query 角色、参数、整批文本顺序、023 候选及次序。023 请求结构无 020 role 字段，以准确 023 阶段与协议核验。禁止跨阶段、额外发送、替换请求及跳转。包装每次核验实际阶段、唯一逻辑请求身份、物理序号、正常未终止的阶段、审批的同内容重试条件及推进数据库时钟，在同步预留本次发送后将原 URL/input、原 init（含原 signal）原样交给保存的 fetch。已有 signal 已取消、字节或期限不符即拒绝。只记录脱敏阶段、计数、摘要与安全错误，不记录请求/响应原文、凭证或完整 header/URL 错误。恢复 fetch 放在 finally，异常也不得留置。
+
+020 保持 `redirect: 'error'`。该策略下 fetch rejection 无法区分被挡的 3xx 和其他网络失败，所以包装将 020 的任何 fetch rejection 或意外可见 3xx 封为本阶段终态，后续适配器尝试不得转发。023 保持 `redirect: 'manual'`，原 3xx 响应交回公开端口作 terminal/no-follow 分类，包装同时封止本阶段。对于确知非跳转、受授权且端口判为可重试的响应，仍只允许同一请求字节按授权的有限次数重试。离线 canary 通过实际两个默认端口和测试替身下游核查原 init/signal、两种实际 redirect policy 及正确预期转发；错误正文、阶段、端点、方法、redirect policy、已取消信号、未获准重试或过期均从首次拒绝起零转发。各自模拟终端跳转，证明向跳转目标零转发且终端后重试零转发。020 同时验证 redirect:error 导致的 fetch rejection 路径。默认 CI 只运行这些无网络探针和 stock 负例。
+
+**一次性消耗与时限。** 在首次新逻辑请求（文档也包括在内）前，完成准确 subject/tree、批准 attempt ID、manifest SHA、角色、目标、当前权限、时钟与环境校验。Owner 指定唯一持久化的 repo 外受限目录，同一批准的任何运行均必须用该目录。验证权限为仅运行者（目录 0700、文件 0600）与真实非符号链接路径。以批准的 attempt ID、subject 和 manifest SHA 的确定性绑定为键，原子排他创建 claim 文件（例如 `open('wx')`），同步文件和目录落盘后才继续；该 attempt 的 ID 独立唯一并且只按批准的 subject/manifest 绑定解析。已存在、空文件、部分写入或路径/写入验证失败一律阻断。首次 claim 后即消耗批准，进程中断、部分运行、取消、清理或失败都不得删除、换目录或重开；请求已经发出时不承诺撤回。claim 不归临时数据库的清理范围。
+
+020 document 和 query 固定 `EMBEDDING_MAX_ATTEMPTS=2`、`EMBEDDING_REQUEST_TIMEOUT_MS=10000`、`EMBEDDING_TOTAL_BUDGET_MS=21000`、`EMBEDDING_RETRY_BASE_DELAY_MS=250`，按实际已合入配置读取并比对。023 使用现有两次、每次 10 秒、最多一次 1 秒退避的 21 秒预算。该端口的预算许可不代替精确请求核验。最多四次逻辑调用共 84 秒端口预算，另计准备、权限和验证。Stage A 测试上限 240 秒，外发截止取 Owner 批准的更早期限、实际权限/准入窗口和测试起算后 210 秒的最早者；另保留至少 30 秒做核验、结束和清理，外层 setup/cleanup 自己有界且测量。以隔离 DB 的实际时钟及单调经过时间校验，串行绑定阶段。新的逻辑调用必须有完整预算，任何物理请求剩余窗口无法容纳该次超时就零转发。测试计时不是批准来源。T2505 无真实外发，沿用 C17 有界 readiness/setup 与单 worker 每测试 120 秒；本地权限/Oracle 运行超时须诊断，不无限放宽。
+
+**B 文档和证据。** 使用 `generateDenseKnowledgeProjection` 的当前 admin account/assignment，原 024 owner 核验现行发布版本、Scene/Intervention、真实来源权利以及 reviewer/approval proof/qualification 和必要的当前复核。文档许可读取方对原 `ProcessingRequest` 中精确 purpose、versionId、contentHash、sourceSetHash、configFingerprint、完整有序 pointer/chunkHash、maxAttempts/总预算/超时/退避逐项比对，返回当前 sourceRightsRef/externalPermissionRef 和 expiresAt。外层 B manifest 另绑定批准尝试、上述同一版本/来源/精确 chunk、批次正文与顺序及每批预算；024 payload 不扩字段，也不继承 #274 许可。先两批文档并独立从已提交库读回，再按同一 025 入口执行真实 query 和至多一次重排。被拒绝同文本副本仅在隔离对抗夹具使用已获准的对应向量，不增加外发。
+
+所有正向及失败结果先留在受限的 off-repo 目录，标为 provisional；保留同轮、各阶段逻辑/物理计数、脱敏实际结果、成本或 UNKNOWN 与 oracle。外层 shell 确认 Docker/DB、临时凭证及测试资源均已成功清理后，独立核对真实分类、输出 hash、准确干净 subject/tree、执行代码和输入 blobs、权限、回执及终态。只有同轮正向完整且核对通过才可另加 evidence-only commit 写入指定 Stage A JSON；其实现与验证输入相对已验证 subject 须字节一致。失败、终止或清理失败只保留真实 off-repo 记录，且 claim 持续有效。
 
 ## Task evidence and closeout
 
 1. #187 相对其 base 增加冻结 spec.md、plan.md、checklist.md、tasks.md。#187 仍作为最终 PLANNING source。先独立审核规划，再在单独的实现归属 PR 登记两条机制 EXACT 路径。随后可在一个 025 实现分支／草稿 PR 写测、落地、验证两机制，所有任务保持未勾选。该实现 PR 可以积累已独立验证机制和后续集成，只有计划内完整证据具备且全部适用门槛通过，才由 Owner 作为一份 IMPLEMENTATION PR 合入。
 2. 核对 T2504 实物后本次另开定向规划 PR，保持原始 PLANNING 源的 [REQ] 和 [VERIFY] 逐字一致。实际集成生产路径若需新增 grant，以独立实施归属 PR 预先登记，保留之前两机制归属。执行者更新实现分支至这些实际合入物，使用同一精确 feature binding，并把变化限制为准入路径。最终 GOVERNANCE source 是实际引入最后所需 025 权限的一份合入 PR，其 ownership diff 本身必须建立 025 归属且按其 head 的完整 registry 解析时覆盖最终绑定所有生产路径。无额外路径时可用最初机制归属 PR。只引用实际合入、同仓库、目标 main 的三份不同 PR 与其 exact head / merge SHA，避免用仅改 Plan/Tasks 的补订 PR 充作 PLANNING source。
-3. 随真实实现 PR 提交实际执行的两项机制测试、T2505 Vitest 测试和首次产生的 025 证据文件。T2504 的 admission JSON 来自实际只读核对和复审，记录真的上游 PR/head/merge、Audit、受审契约与路径及权限判定。该证据在允许的实现阶段归档，不把只读闸门本身变成写步骤。T2506 的 Stage A JSON 仅在真实运行后提交脱敏原始核验信息和终态。Positive evidence 若需要后附提交，绑定被验证的实现 subject 和实际输入 blobs，并对最终候选证明除真实证据外字节一致；运行最终外部 CI 并保存实际结果。禁止以通用 CI PASS、预期值、空记录或手工伪造 025 测试证明真实运行。
+3. 随真实实现 PR 提交实际执行的两项机制测试、T2505 Vitest 测试和首次产生的 025 证据文件。T2504 的 admission JSON 来自实际只读核对和复审，记录真的上游 PR/head/merge、Audit、受审契约与路径及权限判定。该证据在允许的实现阶段归档，不把只读闸门本身变成写步骤。T2506 的 Stage A JSON 仅在真实运行后提交脱敏原始核验信息和终态。Positive evidence 必须在外层清理及独立终态复核后通过仅增证据的提交追加，绑定被验证的实现 subject 和实际输入 blobs，并对最终候选证明除真实证据外字节一致；运行最终外部 CI 并保存实际结果。禁止以通用 CI PASS、预期值、空记录或手工伪造 025 测试证明真实运行。
 4. 实现 PR 合入后，由独立治理 PR 在 .specify/task-provenance-registry.json 的 postMergeCloseouts 增添一条有限 025 权限并先合入。授权真实 T2501–T2507 及其实际有证据的精确路径。映射两项现有校验脚本使用 TREE 身份，锁定实际 source head 和 blob SHA。实测新增的 tests 或 evidence 使用 IMPLEMENTATION DELTA，必须确实存在于实现 PR 的变更清单。受审 PLANNING 的 spec.md 与 tasks.md、GOVERNANCE 的实际登记与 IMPLEMENTATION 的 .specify/change-bindings/025-lexical-hybrid-retrieval-foundation.json 也以实际 DELTA 核验。各有 verification 的 source 至少关联一个实有的成功 pull_request workflow，核验精确 source head 和 Actions 信息。机制 opt-in、集成及 Stage A 的专用证据另行检验，不能只凭默认 CI。
 5. 最后另开证据关闭 PR，只在已批准的 trusted-base registry 后勾选有证据的任务及提交 .specify/task-evidence/025-lexical-hybrid-retrieval-foundation.json。采用 schemaVersion 4、provenanceKind POST_MERGE_CLOSEOUT、准确 closeoutBindingId，按本合同提供 taskIds、精确 reqContract/verifyContract、其 verificationPaths 和实际 ciRuns。消费者不得自行添加 sources/files、扩大 taskIds 或改写历史字节。核对本地 validate-change-governance 与托管 validate-task-evidence-remote 都 PASS 才可关闭。阶段机制能先交付证据并供审阅，任务完成权限等待这个独立关闭流程。
 
