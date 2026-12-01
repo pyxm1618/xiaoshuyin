@@ -48,7 +48,8 @@ describe('Dialogue run admission through the authenticated Case message route', 
       persisted: true,
       message_id: expect.any(String),
       run_id: expect.any(String),
-      state: 'PROCESSING',
+      state: 'FAILED',
+      error_code: 'DIALOGUE_RUNTIME_UNAVAILABLE',
     });
     expect((await post('不同的输入')).statusCode).toBe(409);
 
@@ -59,9 +60,15 @@ describe('Dialogue run admission through the authenticated Case message route', 
     expect(input.rows).toEqual([{ id: receipt.message_id, content, actor_account_id: actor.accountId }]);
 
     const statusUrl = `/api/v1/ai-runs/${receipt.run_id}`;
+    await app.close();
+    app = await buildApp();
+    await app.ready();
     const status = await app.inject({ url: statusUrl, headers: auth(actor.token) });
     expect(status.statusCode).toBe(200);
     expect(status.json()).toEqual(receipt);
+    const replay = await post(content);
+    expect(replay.statusCode).toBe(202);
+    expect(replay.json()).toEqual(receipt);
 
     const stranger = await loginWithLabel(app, 'dialogue-run-stranger');
     expect((await createFamily(app, stranger.token, 'dialogue-run-stranger')).statusCode).toBe(201);
