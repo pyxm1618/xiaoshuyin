@@ -389,7 +389,7 @@ async function readConsumptionAuthority(
     dependencies.qualificationProvider, structuredClone(proof),
   );
   if (qualification.status === 'UNAVAILABLE') dependencyUnavailable('PROFESSIONAL_QUALIFICATION');
-  if (qualification.status === 'INVALID') return { status: 'QUALIFICATION_INVALID' as const, approval, qualification };
+  if (qualification.status === 'INVALID') return { status: 'QUALIFICATION_INVALID' as const, approval, qualification: structuredClone(qualification) };
   if (qualification.status !== 'RESOLVED') dependencyUnavailable('PROFESSIONAL_QUALIFICATION');
   return { status: 'RESOLVED' as const, approval, qualification: structuredClone(qualification) };
 }
@@ -489,17 +489,17 @@ export async function withVerifiedProfessionalKnowledgeConsumption<T>(
       const decisionTime = await readConsumptionDecisionTime(tx);
       const currentLocal = selectLocallyEligibleCandidates(current.candidates, decisionTime);
       if (!isDeepStrictEqual(currentLocal, required)) protectedUnavailable();
-      let excludedBindingEnd = Infinity;
+      const complianceEnd = current.gates.compliance.decision.effectiveUntil;
+      let earliest = complianceEnd === null ? Infinity : Date.parse(complianceEnd);
+      // A proof-backed exclusion remains part of the complete cohort decision.
       for (const { version, proof, validUntil } of excludedBindings) {
         if (!matchesCurrentProfessionalApprovalProof(version, proof, decisionTime)) protectedUnavailable();
-        excludedBindingEnd = Math.min(
-          excludedBindingEnd,
+        earliest = Math.min(
+          earliest,
           validUntil?.getTime() ?? Infinity,
           proof.effectiveTo === null ? Infinity : Date.parse(proof.effectiveTo),
         );
       }
-      const complianceEnd = current.gates.compliance.decision.effectiveUntil;
-      let earliest = complianceEnd === null ? Infinity : Date.parse(complianceEnd);
       for (const { candidate: { version, eligibility }, authority, validUntil } of decisions) {
         const { approval, qualification } = authority;
         const { proof } = approval;
@@ -522,15 +522,14 @@ export async function withVerifiedProfessionalKnowledgeConsumption<T>(
           qualification.validTo === null ? Infinity : Date.parse(qualification.validTo),
         );
       }
-      const decisionEnd = Math.min(earliest, excludedBindingEnd);
-      if (Number.isNaN(decisionEnd) || decisionEnd <= decisionTime.getTime()) protectedUnavailable();
+      if (Number.isNaN(earliest) || earliest <= decisionTime.getTime()) protectedUnavailable();
       const result = await decide(tx, {
         versions: decisions.map(({ candidate }) => candidate.version),
         authorityFingerprint,
         validUntil: earliest === Infinity ? null : new Date(earliest),
       });
       const releaseTime = await readConsumptionDecisionTime(tx);
-      if (decisionEnd <= releaseTime.getTime()) protectedUnavailable();
+      if (earliest <= releaseTime.getTime()) protectedUnavailable();
       return result;
     });
   } catch (error) {

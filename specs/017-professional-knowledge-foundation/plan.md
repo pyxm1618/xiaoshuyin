@@ -178,9 +178,11 @@ mismatch, any negative result from the combined 058 verifier, and elapsed
 required authority windows still reject the attempt. The 058 result does
 not distinguish a stable candidate refusal from invalid scope or drift.
 Provider outages, unknown facts and database failures propagate. The callback
-receives only admitted versions and their earliest bound (including
-Compliance), and can receive an empty set. The single-version and ADMIN
-interfaces retain their existing contracts.
+receives only admitted versions and can receive an empty set. Its time bound
+is the earliest limit across the complete required decision, including
+Compliance and any exact proof and Staff binding used to establish an
+exclusion. It does not expose excluded identities or reasons. The existing
+single-version and ADMIN interfaces retain their contracts.
 
 Verify with published synthetic controls and ordinary runtime on PostgreSQL
 18. Exercise mixed and empty sets, mixed invalid and unavailable authority,

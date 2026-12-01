@@ -151,6 +151,8 @@ DECLARE
   reviewer_end timestamptz;
   window_end timestamptz;
   reviewer_valid boolean;
+  publication_evidence_id uuid;
+  publication_end timestamptz;
 BEGIN
   IF session_user <> 'xiaoshuyin_app'
      OR current_user <> 'xiaoshuyin_app'
@@ -165,7 +167,8 @@ BEGIN
   writer_assignment := NULLIF(current_setting('app.professional_review_assignment_id', true), '')::uuid;
 
   checked_at := clock_timestamp();
-  PERFORM 1
+  SELECT evidence.id, LEAST(version.effective_to, evidence.effective_to)
+    INTO publication_evidence_id, publication_end
     FROM public.professional_knowledge_versions version
     JOIN public.professional_knowledge_approval_evidence evidence
       ON evidence.knowledge_version_id = version.id
@@ -250,9 +253,23 @@ BEGIN
     RAISE;
   END;
 
+  -- Evidence is append-only and the published semantic binding is immutable.
+  -- After a lock wait, re-read the exact publication under the restored ADMIN
+  -- identity and compare its effective bound against the final clock.
+  PERFORM 1
+    FROM public.professional_knowledge_versions version
+    JOIN public.professional_knowledge_approval_evidence evidence
+      ON evidence.knowledge_version_id = version.id
+   WHERE version.id = p_version_id
+     AND version.revision = p_revision
+     AND version.lifecycle_status = 'PUBLISHED'
+     AND version.review_state = 'CURRENT'
+     AND version.validity_state = 'VALID'
+     AND evidence.id = publication_evidence_id;
+
   window_end := LEAST(writer_end, reviewer_end);
   checked_at := clock_timestamp();
-  IF reviewer_valid IS NOT TRUE OR window_end <= checked_at THEN
+  IF NOT FOUND OR reviewer_valid IS NOT TRUE OR LEAST(window_end, publication_end) <= checked_at THEN
     RETURN QUERY SELECT false, NULL::timestamptz, NULL::timestamptz;
   ELSE
     RETURN QUERY SELECT true, checked_at, window_end;

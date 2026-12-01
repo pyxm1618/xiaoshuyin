@@ -15,6 +15,7 @@ import { releaseKnowledgeVersion } from '../apps/server/api/src/services/profess
 import {
   getProfessionalKnowledgeVersion,
   readProfessionalKnowledgeAdminStaffWindow,
+  retireProfessionalKnowledgeVersion,
   verifyProfessionalKnowledgeConsumption,
 } from '../packages/domain/src/professional-knowledge-repository.js';
 import {
@@ -585,16 +586,16 @@ describe('family Professional Knowledge consumption full gate composition', () =
       await expect(decide(tx)).resolves.toEqual(denied);
     });
 
-    const delayedReviewer = new Date(Date.now() + 400);
-    await setWindows(null, delayedReviewer);
-    const blocker = await admin.connect();
-    const waiting = withProfessionalKnowledgeAdminTransaction(fixture.pool, context, async (tx) => {
-      try {
+    const whileWaitingForReviewer = async (
+      reviewerAccountId: string, args: typeof proofArgs, changeAuthority: (tx: pg.PoolClient) => Promise<unknown>,
+    ) => {
+      const blocker = await admin.connect();
+      return withProfessionalKnowledgeAdminTransaction(fixture.pool, context, async (tx) => {
         await blocker.query('BEGIN');
         await blocker.query("SELECT pg_advisory_xact_lock(hashtextextended('AUTH_ACCOUNT:' || $1, 0))", [
-          reviewer.accountId,
+          reviewerAccountId,
         ]);
-        const waitingDecision = decide(tx);
+        const waitingDecision = decide(tx, args);
         try {
           await blocker.query(`DO $wait$
             BEGIN
@@ -609,17 +610,34 @@ describe('family Professional Knowledge consumption full gate composition', () =
               END LOOP;
             END
           $wait$`);
-          await blocker.query('SELECT pg_sleep_until($1)', [delayedReviewer]);
+          await changeAuthority(blocker);
         } finally {
-          await blocker.query('ROLLBACK');
+          await blocker.query('COMMIT');
         }
-        await expect(waitingDecision).resolves.toEqual(denied);
-      } finally {
-        blocker.release();
-      }
-    });
-    await waiting;
+        return waitingDecision;
+      }).finally(() => blocker.release());
+    };
+
+    const delayedReviewer = new Date(Date.now() + 600);
+    await setWindows(null, delayedReviewer);
+    await expect(whileWaitingForReviewer(reviewer.accountId, proofArgs, (blocker) =>
+      blocker.query('SELECT pg_sleep_until($1)', [delayedReviewer]),
+    )).resolves.toEqual(denied);
     await setWindows(null, null);
+
+    const retired = await publishConsumptionControl();
+    const retiredProof = retired.proof;
+    const retiredProofArgs = [
+      retired.candidate.versionId, retired.release.revision, retiredProof.proofId, retiredProof.semanticBindingHash,
+      retiredProof.reviewerAccountId, retiredProof.reviewerPersonId, retiredProof.reviewerIdentity,
+      retiredProof.staffAssignmentRef, retiredProof.qualificationRef, retiredProof.qualificationScope, retiredProof.scope,
+    ];
+    await expect(whileWaitingForReviewer(retired.reviewer.accountId, retiredProofArgs, (blocker) =>
+      retireProfessionalKnowledgeVersion(blocker, {
+        versionId: retired.candidate.versionId, expectedRevision: retired.release.revision,
+      }),
+    )).resolves.toEqual(denied);
+
     await admin.query("UPDATE accounts SET status='DISABLED' WHERE id=$1", [reviewer.accountId]);
     await expect(read()).resolves.toEqual(denied);
     await admin.query("UPDATE accounts SET status='ACTIVE' WHERE id=$1", [reviewer.accountId]);
@@ -636,8 +654,9 @@ describe('family Professional Knowledge consumption full gate composition', () =
     const controls = [first, second];
     const shortProofEnd = new Date(Date.now() + 120_000).toISOString();
     let firstProofEnd = shortProofEnd;
+    let secondProofEnd = second.proof.effectiveTo!;
     const proofEndFor = (control: typeof first) =>
-      control === first ? firstProofEnd : control.proof.effectiveTo!;
+      control === first ? firstProofEnd : secondProofEnd;
     const pool = new pg.Pool({
       connectionString: process.env['DATABASE_URL'],
       max: 1,
@@ -757,7 +776,12 @@ describe('family Professional Knowledge consumption full gate composition', () =
       invalidApprovalFor.clear();
 
       invalidQualificationFor.add(second.reviewer.accountId);
-      await expect(consume()).resolves.toMatchObject({ versions: [{ id: first.candidate.versionId }] });
+      secondProofEnd = new Date(Date.now() + 60_000).toISOString();
+      await expect(consume()).resolves.toMatchObject({
+        versions: [{ id: first.candidate.versionId }],
+        validUntil: new Date(secondProofEnd),
+      });
+      secondProofEnd = second.proof.effectiveTo!;
       proofRefOverride = { versionId: second.candidate.versionId, proofId: 'different-publication-proof' };
       await expect(consume()).rejects.toMatchObject({ code: 'RESOURCE_NOT_FOUND' });
       proofRefOverride = undefined;

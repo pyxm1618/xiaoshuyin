@@ -129,7 +129,9 @@ migration fresh, upgrade and replay checks.
 Extend the bounded consumer evidence with mixed Approval and Qualification
 INVALID, an authorized empty set, and failure when another candidate's
 authority is unavailable or its exact publication proof or cohort changes.
-Retain the existing ordinary-role, snapshot, release-time and ADMIN controls.
+Verify that an earlier proof-backed exclusion bounds the whole decision
+while the callback still returns only admitted versions. Retain the
+existing ordinary-role, snapshot, release-time and ADMIN controls.
 
 ### T1703 / T1704 / T1706 bounded authority decision evidence
 
