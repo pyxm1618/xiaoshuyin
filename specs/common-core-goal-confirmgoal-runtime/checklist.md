@@ -46,3 +46,14 @@
 - [ ] integration path through A2003-A2010 without administrator SQL phase write.
 - [ ] generated OpenAPI artifacts synchronized with the source projection.
 - [ ] Contract / Static / Migration / Unit / Integration / Spec Governance / verify-all PASS.
+
+## 08 / O1 supplemental requirements-quality checklist (candidate)
+- [x] Traceable to V1 product §1.2/§2.6 and V1-C05/C20/C21; no arbitrary private source or new Consent purpose.
+- [x] 044 producer/consumer mismatch and 056 exact downstream predicate identified; no child manager capability, no alternative phase writer.
+- [x] Defined exact predecessor and one successor version; parent-only Goal remains legal.
+- [x] Separate explicit action confirmation/retraction from ordinary reply; source history and dependency review kept separate.
+- [x] Exact finite path candidate, current open PR overlap recorded; no implementation diff, no old task completion changes.
+- [ ] Independent Audit 1 confirms complete concrete proof boundary (actual RLS/ACL, transaction identity, exact proof access, locks and actual migration reservations), DTO and downstream compatibility; any required additional exact path is separately admitted. 
+- [ ] Candidate main/Head CI all six required checks and Owner merge of admitted registry/plan.
+- [ ] AI 2 acknowledges shared writer sequencing with #247 and exact merged planning input before implementation.
+- [ ] Live backend acceptance and independent Audit 2; frontend actual platform separate.

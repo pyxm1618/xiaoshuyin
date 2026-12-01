@@ -209,3 +209,7 @@ Evidence 更正/失效对这些未来对象的传播属于后续 Slice。
 ## W2 原始来源标注
 
 W2 在同一次已有 Message writer 调用中持久化首份陈述的来源和提交版本，实际提交者仍由当前身份决定。共同 writer 的普通消息与参与者路径无需提供 W2 元数据。首份标注用于 scoped 回执恢复和后续正式门禁收敛，保留 Message 与结构化 Assertion 的边界。写入仍与原 `MESSAGE_RECORDED` 审计同事务。
+
+## 08 finite self-responsibility writer supplement (proposed)
+
+The historical recordStatement/CASE_READ/FAMILY_MANAGEMENT contract remains unchanged for every existing caller. A dedicated finite internal entry may create only a marked Goal undertaking (SELF_STATEMENT, source=subject=real actor, SOURCE_CONFIRMED, server identity/time, exact active draft/participation), or a scoped append-only retraction successor, through the same Evidence storage/provenance owner. This path does not grant CASE_READ, general recordStatement, conflict manipulation, generic Evidence reads or private message sharing. See [exact candidate](../../common-core-goal-confirmgoal-runtime/contracts/participant-goal-responsibility.md) and GCR-014–018. The runtime role's generic DML must not manufacture equivalent marked proof. Before implementation independent review must establish finite protected writer and reader, ACL/RLS, source-bound current processing, dependency propagation and exact transaction locks. No new global consent purpose or separate responsibility ledger.

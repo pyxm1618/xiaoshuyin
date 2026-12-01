@@ -1889,6 +1889,58 @@
           "phase4-caregiver-action-plan"
         ]
       }
+    },
+    {
+      "id": "goal-self-responsibility-migration-059",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/059_goal_self_responsibility.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "common-core-goal-confirmgoal-runtime"
+        ]
+      }
+    },
+    {
+      "id": "goal-self-responsibility-service",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/services/goal-responsibility.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "common-core-goal-confirmgoal-runtime"
+        ]
+      }
+    },
+    {
+      "id": "evidence-core-statement-writer",
+      "match": {
+        "kind": "EXACT",
+        "path": "packages/domain/src/evidence.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "003-evidence-core"
+        ]
+      }
+    },
+    {
+      "id": "evidence-core-writer-authorization",
+      "match": {
+        "kind": "EXACT",
+        "path": "packages/domain/src/internal/evidence-authorization.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "003-evidence-core"
+        ]
+      }
     }
   ]
 }
