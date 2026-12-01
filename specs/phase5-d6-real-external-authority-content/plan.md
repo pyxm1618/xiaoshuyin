@@ -31,3 +31,7 @@ Implementation must be verified via:
 2. Fail-closed verification covering missing assets, expired credentials, hash mismatch, identity drift during evaluation, and unassigned reviewers;
 3. C2 Safety, C3 Staff authority, Slice 16, Slice 17, and Digital Use regressions;
 4. Full validation suite execution: Contract, Static Checks, DB Migration, Unit Tests, Integration Tests, Verify-All, and Spec Governance on exact candidate HEAD.
+
+
+## 13/D42/O3 production-input package
+Use [real authority intake](contracts/real-authority-intake.md) for existing T003–T008. Review exact content and source identity, actual qualification and separate Staff assignment, current publication and exact scene binding, external revocation guarantee and independent key custody. No new implementation paths admitted. Keep unavailable defaults and actual release blocked until supplied.
