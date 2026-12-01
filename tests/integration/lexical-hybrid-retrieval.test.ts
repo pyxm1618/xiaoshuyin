@@ -1,4 +1,8 @@
 import { execFileSync } from 'node:child_process';
+import { readFileSync, openSync, writeFileSync, fsyncSync, closeSync, realpathSync, statSync, constants, fstatSync, lstatSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
+import { dirname, join, resolve } from 'node:path';
+import { generateDenseKnowledgeProjection } from '../../apps/server/api/src/ai/dense-retrieval/index.js';
 import { createHash } from 'node:crypto';
 import { Client, Pool, type PoolClient } from 'pg';
 import { expect, it, vi } from 'vitest';
@@ -9,7 +13,8 @@ import { createSafetyFixture } from '../setup/safety.js';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import { retrieveLexicalHybridContext } from '../../apps/server/api/src/ai/lexical-hybrid-retrieval/index.js';
 import { denseConfigFingerprint, deriveKnowledgeChunks } from '../../apps/server/api/src/ai/dense-retrieval/projection.js';
-import { loadEmbeddingRuntimeConfig } from '../../apps/server/api/src/ai/embedding/index.js';
+import { createEmbeddingProvider, loadEmbeddingRuntimeConfig } from '../../apps/server/api/src/ai/embedding/index.js';
+import { createReranker } from '../../apps/server/api/src/ai/reranker/index.js';
 import { releaseKnowledgeVersion } from '../../apps/server/api/src/services/professional-knowledge.js';
 import {
   getProfessionalKnowledgeVersion,
@@ -19,8 +24,12 @@ import {
   type ProfessionalApprovalProof,
   type ScenePackageProfessionalKnowledgeRef,
 } from '@xiaoshuyin/domain';
-it('runs Candidate B only on the verified PostgreSQL lexical substrate', async () => {
+async function withCandidateBFixture(stage?: 'captive' | 'live') {
+    const started = performance.now();
+    const trial = stage ? loadCandidateBTrial(stage, started) : undefined;
+    const staged: Record<string, unknown> = {};
     const database = 'xsy_s25_admission_' + crypto.randomUUID().replaceAll('-', '');
+    if (trial) validateBLoopback();
     const control = createAdminPool();
     let created = false;
     let app: Awaited<ReturnType<typeof buildApp>> | undefined;
@@ -45,6 +54,9 @@ it('runs Candidate B only on the verified PostgreSQL lexical substrate', async (
       content: string,
       interventionDefinitionRef?: { definitionId: string; definitionVersion: number; contentHash: string },
       extraLeaves: readonly string[] = [],
+      exactPassages?: readonly string[],
+      isFoil = false,
+      exactSource?: { sourceRef:string; sourceHash:string },
     ) {
       if (!admin || !fixture) throw new Error('Admission fixture is unavailable');
       const key = 's25-admission-' + crypto.randomUUID();
@@ -53,8 +65,9 @@ it('runs Candidate B only on the verified PostgreSQL lexical substrate', async (
         'INSERT INTO professional_knowledge_items (id, knowledge_key, created_by_account_id, created_by_person_id) VALUES ($1,$2,$3,$4)',
         [knowledgeId, key, actor.accountId, actor.personId],
       );
-      const body = { body: content, note: 'Synthetic bounded second leaf', extraLeaves };
-      const source = { sourceRef: 'source:' + key, sourceVersion: '1', sourceHash: 'c'.repeat(64), locator: null, metadata: {} };
+      const body = exactPassages ? { passages: exactPassages } : { body: content, note: 'Synthetic bounded second leaf', extraLeaves };
+      const source = { sourceRef: exactSource?.sourceRef ?? 'source:' + key, sourceVersion: '1',
+        sourceHash: exactSource?.sourceHash ?? 'c'.repeat(64), locator: null, metadata: {} };
       const ref = {
         knowledgeId, semanticVersion: '1.0.0',
         contentHash: hashProfessionalKnowledgeContent(body),
@@ -62,7 +75,7 @@ it('runs Candidate B only on the verified PostgreSQL lexical substrate', async (
       };
       const scope = {
         product: 'V1', sceneCode: 'DIGITAL_USE', scenePackageVersion, stages: ['ASSESSMENT'],
-        ageBands: ['ADULT'], applicability: ['technical-match'], exclusions: ['technical-exclusion'],
+        ageBands: ['ADULT'], applicability: [isFoil ? 'other-scenario' : 'technical-match'], exclusions: ['technical-exclusion'],
         riskLevels: ['LOW'], locale: 'zh-CN',
         ...(interventionDefinitionRef ? { interventionDefinitionRef } : {}),
       };
@@ -118,7 +131,7 @@ it('runs Candidate B only on the verified PostgreSQL lexical substrate', async (
         },
       });
       expect(release.lifecycleStatus).toBe('PUBLISHED');
-      return { ref, versionId, proof, qualification, body };
+      return { ref, versionId, proof, qualification, body, source };
     }
     try {
       const appUrl = databaseUrl('DATABASE_URL');
@@ -139,7 +152,7 @@ it('runs Candidate B only on the verified PostgreSQL lexical substrate', async (
       const priorUrl = process.env['DATABASE_URL'];
       process.env['DATABASE_URL'] = appUrl;
       try {
-        fixture = createSafetyFixture({ app, admin, prefix: 'S25ADM_' + crypto.randomUUID() });
+        fixture = createSafetyFixture({ app, admin, prefix: 'S25ADM_' + crypto.randomUUID(), ...(stage ? { displayLabel: 'S25_STAGE_A' } : {}) });
       } finally {
         if (priorUrl === undefined) delete process.env['DATABASE_URL'];
         else process.env['DATABASE_URL'] = priorUrl;
@@ -178,6 +191,13 @@ it('runs Candidate B only on the verified PostgreSQL lexical substrate', async (
         [reviewer.accountId, reviewer.personId],
       );
       const term = '手机使用合约';
+      if (trial) {
+        const published = await publishControl(reviewer, assignmentId, '', undefined, [], trial.documents, false,
+          {sourceRef:trial.sourceRef,sourceHash:trial.sourceHash});
+        const foil = await publishControl(reviewer, assignmentId, '', undefined, [], [trial.documents[trial.foilIndex]!], true);
+        await verifyCandidateBRound(trial, admin, { ...scope, pool: fixture.pool }, published, foil, reviewer.accountId, assignmentId, staged);
+        return;
+      }
       const published = await publishControl(reviewer, assignmentId, 'Synthetic corpus', undefined,
         [...Array.from({ length: 23 }, (_, i) => '  合成 / Synthetic ranking control ' + i + '  '), '  ' + term + '  ']);
       const denied = await publishControl(reviewer, assignmentId, term + ' ' + term);
@@ -525,6 +545,10 @@ it('runs Candidate B only on the verified PostgreSQL lexical substrate', async (
         vi.unstubAllGlobals();
         vi.unstubAllEnvs();
       }
+    } catch (error) {
+      if (stage !== 'live') throw error;
+      staged.failure = error instanceof Error && /^B_[A-Z_]+$/.test(error.message) ? error.message : 'B_STAGE_FAILURE';
+      throw new Error(String(staged.failure));
     } finally {
       try {
         const closures = await Promise.allSettled([migrator?.end(), fixture?.close(), admin?.end(), app?.close(), retrievalPool?.end()]);
@@ -537,9 +561,414 @@ it('runs Candidate B only on the verified PostgreSQL lexical substrate', async (
             expect(sessions.rowCount).toBe(0);
           }, { timeout: 5_000, interval: 25 });
           await control.query(`DROP DATABASE "${database}"`);
+          expect((await control.query('SELECT 1 FROM pg_database WHERE datname=$1',[database])).rowCount).toBe(0);
         }
+        staged.scratchCleanup = created ? 'PASS' : 'NOT_CREATED';
       } finally {
-        await control.end();
+        try { await control.end(); }
+        finally {
+          if (trial?.live) bExclusive(trial.evidencePath, { subject: trial.subject, tree: trial.tree,
+            attemptId: trial.attemptId, manifestSha256: trial.manifestHash, status: 'NOT_VERIFIED', ...staged });
+        }
       }
     }
-}, 120_000);
+}
+it('runs Candidate B only on the verified PostgreSQL lexical substrate', () => withCandidateBFixture(), 120_000);
+it.runIf(process.env.S25_CANDIDATE_B_REHEARSAL === '1')('Slice 25 Candidate B captive rehearsal', () => withCandidateBFixture('captive'), 240_000);
+it.runIf(process.env.S25_CANDIDATE_B_STAGE_A === '1')('Slice 25 Candidate B authorized Stage A', () => withCandidateBFixture('live'), 240_000);
+
+const bSha = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
+const bDictionary = '8e46659d808a38fec075eafcaf0b16d049e0b8fe474208f44b6be2222f9f0343';
+const bInstruction = 'Rank candidates by relevance to the query.';
+const bStages = ['document', 'document', 'query', 'rerank'] as const;
+
+function bRequire(condition: unknown, code: string): asserts condition {
+  if (!condition) throw new Error(code);
+}
+
+type BManifest = {
+  documents: string[]; query: string; foilIndex: number; attemptId: string; subject: string; tree: string;
+  purpose: string; approvalRef: string; workspace: string; cutoff: string;
+  rightsRef: string; evidencePath: string; allowIdenticalRetries: boolean; expenseScope:string;
+  sourceRef: string; sourceHash: string;
+};
+
+function bExclusive(path: string, value: unknown) {
+  const fd = openSync(path, 'wx', 0o600);
+  try { writeFileSync(fd, JSON.stringify(value, null, 2) + '\n'); fsyncSync(fd); }
+  finally { closeSync(fd); }
+  const parent = openSync(dirname(path), 'r');
+  try { fsyncSync(parent); } finally { closeSync(parent); }
+}
+
+function loadCandidateBTrial(mode: 'captive' | 'live', started: number) {
+  bRequire(process.env.S25_CANDIDATE_B_JIEBA_VERIFY === '1' &&
+    process.env.S25_CANDIDATE_B_JIEBA_DICTIONARY_SHA256 === bDictionary, 'B_STRICT_SUBSTRATE_REQUIRED');
+  const live = mode === 'live';
+  const manifestPath = process.env.S25_CANDIDATE_B_STAGE_A_MANIFEST;
+  let manifest: BManifest;
+  let manifestHash: string;
+  if (live) {
+    bRequire(manifestPath && dirname(manifestPath) === realpathSync(dirname(manifestPath)) &&
+      !(statSync(dirname(manifestPath)).mode & 0o077) && statSync(dirname(manifestPath)).uid === process.getuid?.() &&
+      dirname(manifestPath) !== resolve('.') && !dirname(manifestPath).startsWith(resolve('.') + '/'), 'B_PRIVATE_MANIFEST_REQUIRED');
+    const fd = openSync(manifestPath, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const info = fstatSync(fd);
+      bRequire(info.isFile() && !(info.mode & 0o077) && info.uid === process.getuid?.(), 'B_PRIVATE_MANIFEST_REQUIRED');
+      const raw = readFileSync(fd);
+      manifestHash = bSha(raw);
+      manifest = JSON.parse(raw.toString('utf8')) as BManifest;
+    } finally { closeSync(fd); }
+    const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+    bRequire(process.env.S25_CANDIDATE_B_APPROVED_MANIFEST_SHA256 === manifestHash &&
+      git('status', '--porcelain') === '' && git('rev-parse', 'HEAD') === manifest.subject &&
+      git('rev-parse', 'HEAD^{tree}') === manifest.tree &&
+      /^owner:[a-zA-Z0-9._:-]{1,100}$/.test(manifest.approvalRef) &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(manifest.attemptId) &&
+      /^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.maas\.aliyuncs\.com$/.test(manifest.workspace) &&
+      manifest.evidencePath === join(dirname(manifestPath), 'staged-evidence.json') &&
+      !lstatSync(manifest.evidencePath, {throwIfNoEntry:false}) &&
+      !['HTTPS_PROXY','https_proxy','HTTP_PROXY','http_proxy','ALL_PROXY','all_proxy','NODE_USE_ENV_PROXY'].some(k => process.env[k]),
+      'B_APPROVAL_SCOPE_INVALID');
+  } else {
+    const base = JSON.parse(readFileSync(new URL('../fixtures/dense-retrieval-corpus.json', import.meta.url), 'utf8')) as
+      {versions: [{content: {passages:string[]}}]};
+    bRequire(base.versions[0].content.passages.length === 22, 'B_PREVIEW_SOURCE_COUNT');
+    manifest = {
+      documents: [...base.versions[0].content.passages.slice(0,21), '手机使用合约'],
+      query: '手机使用合约', foilIndex: 21, attemptId: crypto.randomUUID(), subject: '', tree: '',
+      purpose: 'NONPERSONAL_SYNTHETIC_CANDIDATE_B', approvalRef: 'captive', workspace: 'https://fixture.cn-test.maas.aliyuncs.com',
+      cutoff: new Date(Date.now() + 185_000).toISOString(), rightsRef: 'captive-synthetic-rights',
+      evidencePath: '', allowIdenticalRetries: true, expenseScope:'OWNER_APPROVED_CONSTRAINED_ONE_TIME_ATTEMPT',
+      sourceRef:'synthetic:s25-stage-a-preview', sourceHash:'',
+    };
+    manifest.sourceHash = bSha(JSON.stringify(manifest.documents));
+    manifestHash = bSha(JSON.stringify(manifest));
+  }
+  const cutoff = Date.parse(manifest.cutoff);
+  bRequire(manifest.documents.length === 22 && new Set(manifest.documents).size === 22 &&
+    manifest.documents.every(x => typeof x === 'string' && x.trim() && x.length <= 256) &&
+    typeof manifest.query === 'string' && manifest.query.trim() && manifest.query.length <= 256 &&
+    Number.isInteger(manifest.foilIndex) && manifest.foilIndex >= 0 && manifest.foilIndex < 22 &&
+    manifest.purpose === 'NONPERSONAL_SYNTHETIC_CANDIDATE_B' && manifest.allowIdenticalRetries === true &&
+    manifest.expenseScope === 'OWNER_APPROVED_CONSTRAINED_ONE_TIME_ATTEMPT' &&
+    /^synthetic:[a-zA-Z0-9._:-]{1,120}$/.test(manifest.sourceRef) && manifest.sourceHash === bSha(JSON.stringify(manifest.documents)) &&
+    /^[a-zA-Z0-9._:-]{1,128}$/.test(manifest.rightsRef) &&
+    cutoff - Date.now() >= 84_000 && cutoff - Date.now() + performance.now() - started < 210_000,
+    'B_MANIFEST_INVALID');
+  return { ...manifest, live, manifestHash, cutoff, monotonicCutoff: performance.now() + cutoff - Date.now(), manifestPath };
+}
+
+async function verifyCandidateBRound(trial: ReturnType<typeof loadCandidateBTrial>, admin: Pool,
+  scope: Pick<Parameters<typeof retrieveLexicalHybridContext>[0], 'pool' | 'actor' | 'familyId' | 'caseId' | 'targetPersonId'>,
+  published: { versionId: string; ref: ScenePackageProfessionalKnowledgeRef; proof: ProfessionalApprovalProof;
+    qualification: NonNullable<Awaited<ReturnType<NonNullable<Parameters<typeof generateDenseKnowledgeProjection>[0]['dependencies']>['qualificationProvider']['resolve']>>>;
+    source: {sourceRef:string;sourceVersion:string;sourceHash:string;locator:null} },
+  foil: typeof published, reviewerId: string, assignmentId: string, staged: Record<string, unknown>) {
+  const fakeKey = 'captive-local-key';
+  const key = trial.live ? process.env.DASHSCOPE_API_KEY : fakeKey;
+  bRequire(key?.trim() && key.trim() === key, 'B_PROVIDER_KEY_MISSING');
+  const env = {
+    DASHSCOPE_API_KEY: key, DASHSCOPE_EMBEDDING_BASE_URL: trial.workspace, EMBEDDING_MODEL_ID: 'qwen3.7-text-embedding',
+    EMBEDDING_MODEL_VERSION_OR_REVISION: 'S25-STAGE-A-UNPINNED-OBSERVATION', EMBEDDING_DENSE_DIMENSION: '1024',
+    EMBEDDING_OUTPUT_TYPE_DENSE_PARAM: 'dense', EMBEDDING_TEXT_TYPE: 'document', EMBEDDING_MAX_BATCH_SIZE: '16',
+    EMBEDDING_REQUEST_TIMEOUT_MS: '10000', EMBEDDING_TOTAL_BUDGET_MS: '21000', EMBEDDING_RETRY_BASE_DELAY_MS: '250',
+    EMBEDDING_MAX_ATTEMPTS: '2', EMBEDDING_MAX_TOKENS_PER_CALL: '4096', EMBEDDING_MAX_TOKENS_PER_PROCESS: '16384',
+  };
+  const config = loadEmbeddingRuntimeConfig(env);
+  const reranker = { baseUrl: trial.workspace + '/api/v1' };
+  const endpoint = (i: number) => i === 3 ? reranker.baseUrl + '/services/rerank/text-rerank/text-rerank' : config.endpointUrl;
+  const vectors = new Map<number, number[]>();
+  const queryTexts = [trial.query];
+  const inputs: string[][] = [trial.documents.slice(0, 16), trial.documents.slice(16), queryTexts, []];
+  type Row = { id: string; pointer: string; hash: string; vector: string };
+  let candidates: Row[] = [];
+  let boundQueryReceipt: unknown;
+  let boundRerankReceipt: unknown;
+  let roundContext: unknown;
+  let corpusFingerprint: string | undefined;
+  let queryVector: number[] | undefined;
+  let rankResponse: { index: number; relevance_score: number }[] = [];
+  const stages: { role: string; attempt: number; status?: number; forwarded: boolean }[] = [];
+  const logical: string[] = [];
+  const transportMetadata: Record<number, unknown> = {};
+  const original = globalThis.fetch;
+  const envBefore = process.env;
+  let active = -1, attempts = 0, stageDeadline = 0, terminal = false, retry = false;
+  let stageApprovedAt = 0;
+  const evidence = Object.assign(staged, { subject: trial.subject, tree: trial.tree, attemptId: trial.attemptId,
+    manifestSha256: trial.manifestHash, logical, physical: stages, dictionarySha256: bDictionary,
+    providerRequests: transportMetadata, expenseScope: trial.expenseScope,
+    admittedVersion: {versionId:published.versionId,...published.ref,source:published.source}, status: 'NOT_VERIFIED', actualCharge: 'UNKNOWN' as const }) as Record<string, unknown>;
+  const fingerprint = denseConfigFingerprint(config);
+  const queryHash = bSha(trial.query);
+  const policy = { maxAttempts: 2, totalBudgetMs: 21000, requestTimeoutMs: 10000, retryBaseDelayMs: 250 };
+  let projected = false;
+  const boundKnowledge = (knowledgeId: string) => knowledgeId === foil.ref.knowledgeId ? foil : published;
+  const authority = {
+    resolveSceneBinding: (scenePackageVersion: string) => ({ status: 'RESOLVED' as const, sceneCode: 'DIGITAL_USE' as const,
+      scenePackageVersion, refs: projected ? [published.ref, foil.ref] : [published.ref] }),
+    approvalProvider: {
+      async resolve({knowledgeId}: {knowledgeId:string}) { return { status: 'RESOLVED' as const, proof: boundKnowledge(knowledgeId).proof }; },
+      async revalidate({knowledgeId}: {knowledgeId:string}) { return { status: 'RESOLVED' as const, proof: boundKnowledge(knowledgeId).proof }; },
+    },
+    qualificationProvider: { async resolve() { return published.qualification; } },
+  };
+  let redirectCanary = false;
+  const checkClock = async (tx: PoolClient, next: number) => {
+    if (next <= active) return;
+    bRequire(next === active + 1 && (active < 0 || attempts > 0) && !terminal, 'B_STAGE_ORDER');
+    const before = performance.now();
+    const { rows: [clock] } = await tx.query<{ now: Date }>('SELECT clock_timestamp() AS now');
+    bRequire(clock, 'B_DB_CLOCK_UNAVAILABLE');
+    const remaining = Math.min(trial.cutoff - clock.now.getTime(), trial.monotonicCutoff - before);
+    bRequire(remaining > 22_000, 'B_STAGE_BUDGET_EXPIRED');
+    if (next === 0 && trial.live) bExclusive(join(dirname(trial.manifestPath!), 's25-' + trial.attemptId + '.claim'),
+      { attemptId: trial.attemptId, subject: trial.subject, manifestSha256: trial.manifestHash });
+    logical.push(bStages[next]!);
+    active = next; attempts = 0; retry = false;
+    stageApprovedAt = before; stageDeadline = before + Math.min(22_000, remaining);
+  };
+  function expectedBody(index: number) {
+    return index === 3 ? JSON.stringify({ model: 'qwen3-rerank', input: { query: trial.query, documents: inputs[index] },
+      parameters: { top_n: inputs[index]!.length, return_documents: false, instruct: bInstruction } })
+      : JSON.stringify({ model: config.modelId, input: { texts: inputs[index] },
+        parameters: { dimension: 1024, output_type: 'dense', text_type: bStages[index] } });
+  }
+  const secureFetch: typeof fetch = (url, init) => {
+    const current = active;
+    const now = performance.now();
+    const role = bStages[current];
+    const headers = (() => { try { return new Headers(init?.headers); } catch { return new Headers(); } })();
+    const wire = typeof init?.body === 'string' ? init.body : '';
+    const approved = role && !terminal && (attempts === 0 || (attempts === 1 && retry)) && current < 4 &&
+      (attempts !== 0 || now - stageApprovedAt <= 1000) && stageDeadline - now >= 10000 &&
+      url === endpoint(current) && init?.method === 'POST' && init.redirect === (current === 3 ? 'manual' : 'error') &&
+      init.signal && !init.signal.aborted && [...headers.keys()].length === 2 &&
+      headers.get('authorization') === 'Bearer ' + (redirectCanary ? fakeKey : key) && headers.get('content-type') === 'application/json' &&
+      Buffer.from(wire).equals(Buffer.from(expectedBody(current)));
+    if (!approved) {
+      terminal = true;
+      stages.push({ role: role ?? 'unarmed', attempt: attempts + 1, forwarded: false });
+      throw new Error('B_WIRE_SEND_BLOCKED');
+    }
+    const record: typeof stages[number] = { role, attempt: ++attempts, forwarded: true };
+    stages.push(record);
+    retry = false;
+    const connection = redirectCanary ? (current === 3
+      ? Promise.resolve(new Response('', {status:302, headers:{location:'https://never-forward.invalid'}}))
+      : Promise.reject(new TypeError('captive ambiguous fetch rejection')))
+      : trial.live ? original(url, init) : Promise.resolve(Response.json(current === 3
+      ? { request_id: 'captive-rerank', usage: { total_tokens: 1 },
+        output: { results: candidates.map((_, index) => ({ index, relevance_score: index === candidates.findIndex(row =>
+          row.pointer === '/passages/' + trial.foilIndex) ? 1 : 0.5 })).sort((a, b) => b.relevance_score - a.relevance_score) } }
+      : { request_id: 'captive-embedding-' + current, usage: { total_tokens: 1 }, output: {
+        embeddings: inputs[current]!.map((_, index) => ({ text_index: index,
+          embedding: [current === 2 ? 0 : (current * 16 + index === trial.foilIndex ? 100 : current * 16 + index + 1),
+            ...Array<number>(1023).fill(0)] })) } }));
+    return connection.then(async response => {
+      record.status = response.status;
+      if (response.status >= 300 && response.status < 400) terminal = true;
+      retry = response.status === 429 || (current === 3 ? response.status === 503 : response.status >= 500);
+      if (response.ok) {
+        const raw = await response.clone().json();
+        bRequire(typeof raw.request_id === 'string' && /^[a-zA-Z0-9._:-]{1,128}$/.test(raw.request_id),
+          'B_PROVIDER_RESPONSE_ID_INVALID');
+        transportMetadata[current] = { role, providerRequestId: raw.request_id,
+          observedModel: raw.model === (current === 3 ? 'qwen3-rerank' : config.modelId) ? raw.model : 'UNKNOWN',
+          usedTokens: Number.isSafeInteger(raw.usage?.total_tokens) ? raw.usage.total_tokens : 'UNKNOWN' };
+        if (current === 3) rankResponse = raw.output.results;
+        else if (current === 2) queryVector = raw.output.embeddings[0].embedding.map(Math.fround);
+        else for (const item of raw.output.embeddings) vectors.set(current * 16 + item.text_index, item.embedding.map(Math.fround));
+      }
+      return response;
+    }, () => {
+      if (current !== 3) terminal = true;
+      else retry = true;
+      throw new Error('B_NATIVE_FETCH_FAILED');
+    });
+  };
+  const db = await scope.pool.query(`SELECT current_user AS role, current_setting('server_version_num') AS version,
+    current_setting('pg_jieba.user_dict') AS dictionary,
+    (SELECT extversion FROM pg_extension WHERE extname='pg_jieba') AS jieba,
+    (SELECT extversion FROM pg_extension WHERE extname='vector') AS vector,
+    rolsuper OR rolbypassrls OR has_schema_privilege(current_user,'public','CREATE') AS elevated
+    FROM pg_roles WHERE rolname=current_user`);
+  expect(db.rows).toEqual([{ role: 'xiaoshuyin_app', version: '180007', dictionary: 'jieba_user,xiaoshuyin_022_test',
+    jieba: '1.1.1', vector: '0.8.7', elevated: false }]);
+  evidence.database = db.rows[0];
+  const runCanary = async () => {
+    const prior = process.env;
+    const priorDocuments = inputs[3]!;
+    const start = (index: number) => {
+      active = index; attempts = 0; stageApprovedAt = performance.now();
+      stageDeadline = stageApprovedAt + 22000; terminal = false; retry = false; redirectCanary = true;
+    };
+    try {
+      globalThis.fetch = secureFetch;
+      process.env = { ...prior, DASHSCOPE_API_KEY: fakeKey };
+      start(0);
+      const adapter = createEmbeddingProvider({env:{...env,DASHSCOPE_API_KEY:fakeKey}});
+      expect((await adapter.embed({ requestId:'captive-doc-terminal', configuredModelId:config.modelId,
+        configuredModelVersionOrRevision:config.modelVersionOrRevision, outputType:'dense', denseDimension:1024,
+        items:inputs[0]! })).kind).toBe('FAILED');
+      expect(stages.filter(x=>x.forwarded)).toHaveLength(1);
+      expect(stages.filter(x=>!x.forwarded).length).toBeGreaterThan(0);
+      stages.length=0;
+      start(3);
+      inputs[3]=[trial.documents[0]!];
+      const ranker = createReranker(reranker);
+      await expect(ranker.rerank({query:trial.query, candidates:[{candidateId:'bounded-fixture',
+        candidateText:inputs[3][0]!}], options:{instruct:bInstruction}})).rejects.toMatchObject({retryable:false});
+      expect(stages).toMatchObject([{role:'rerank',status:302,forwarded:true}]);
+      expect(() => secureFetch('https://never-forward.invalid')).toThrow('B_WIRE_SEND_BLOCKED');
+      expect(stages.filter(x=>x.forwarded)).toHaveLength(1);
+      for (const [url, change] of [
+        [endpoint(0) + '?wrong=1', {}],
+        [endpoint(0), {body:expectedBody(0)+' '}],
+        [endpoint(0), {redirect:'manual'}],
+        [endpoint(0), {method:'GET'}],
+        [endpoint(0), {headers:{Authorization:'Bearer '+fakeKey,'Content-Type':'application/json','X-Extra':'bad'}}],
+        [endpoint(0), {signal:AbortSignal.abort()}],
+      ] as [string,RequestInit][]) {
+        start(0);
+        expect(() => secureFetch(url,{method:'POST',redirect:'error',body:expectedBody(0),
+          signal:new AbortController().signal,headers:{Authorization:'Bearer '+fakeKey,'Content-Type':'application/json'},
+          ...change})).toThrow('B_WIRE_SEND_BLOCKED');
+        expect(stages.at(-1)?.forwarded).toBe(false);
+      }
+      start(0);
+      stageDeadline = performance.now();
+      expect(() => secureFetch(endpoint(0),{method:'POST',redirect:'error',body:expectedBody(0),signal:new AbortController().signal,
+        headers:{Authorization:'Bearer '+fakeKey,'Content-Type':'application/json'}})).toThrow('B_WIRE_SEND_BLOCKED');
+      evidence.outboundCanary = 'PASS';
+    } finally {
+      process.env=prior; globalThis.fetch=original; inputs[3]=priorDocuments; active=-1; terminal=false;
+      attempts=0; redirectCanary=false; retry=false; stages.length=0; logical.length=0;
+      for (const stage of Object.keys(transportMetadata)) delete transportMetadata[Number(stage)];
+    }
+  };
+  if (trial.live) bRequire(process.env.S25_CANDIDATE_B_REHEARSAL === undefined,'B_REAL_AND_CAPTIVE_OVERLAP');
+  await runCanary();
+  globalThis.fetch = secureFetch;
+  if (!trial.live) process.env = { ...envBefore, DASHSCOPE_API_KEY: fakeKey };
+  try {
+    const chunks = trial.documents.map((text, index) => ({ pointer: '/passages/' + index, chunkHash: bSha(text) }));
+    await generateDenseKnowledgeProjection({ pool: scope.pool, actor: { accountId: reviewerId, assignmentId }, versionId: published.versionId,
+      dependencies: { ...authority, embedding: { env }, async readProcessingPermission(tx, request) {
+        expect(request).toEqual({ purpose: 'NONPERSONAL_TECHNICAL_DOCUMENT_EMBEDDING', versionId: published.versionId,
+          contentHash: published.ref.contentHash, sourceSetHash: published.ref.sourceSetHash, configFingerprint: fingerprint, chunks, ...policy });
+        if (active < 0 || (active === 0 && attempts > 0)) await checkClock(tx, active + 1);
+        return { status: 'ALLOWED', request, sourceRightsRef: trial.rightsRef, externalPermissionRef: trial.approvalRef,
+          expiresAt: new Date(trial.cutoff) };
+      } },
+    });
+    expect(logical).toEqual(['document', 'document']);
+    const stored = await admin.query<Row>(`SELECT id, chunk_pointer AS pointer, chunk_hash AS hash, embedding::text AS vector
+      FROM knowledge_embeddings WHERE knowledge_version_id=$1 AND config_fingerprint=$2`, [published.versionId, fingerprint]);
+    expect(stored.rows).toHaveLength(22);
+    for (const [index, chunk] of chunks.entries()) {
+      const row = stored.rows.find(row => row.pointer === chunk.pointer);
+      expect(row?.hash).toBe(chunk.chunkHash);
+      expect((JSON.parse(row!.vector) as number[]).map(Math.fround)).toEqual(vectors.get(index));
+    }
+    const localFoil = vectors.get(trial.foilIndex);
+    bRequire(localFoil, 'B_LOCAL_FOIL_VECTOR_MISSING');
+    await withProfessionalKnowledgeAdminTransaction(scope.pool, { accountId: reviewerId, assignmentId }, tx =>
+      persistDenseProjection(tx, { versionId: foil.versionId, contentHash: foil.ref.contentHash,
+        sourceSetHash: foil.ref.sourceSetHash, configFingerprint: fingerprint, modelId: config.modelId,
+        modelRevision: config.modelVersionOrRevision, dimension: config.denseDimension }, [{
+        pointer: '/passages/0', pointerHash: bSha('/passages/0'), chunkHash: bSha(trial.documents[trial.foilIndex]!),
+        vector: localFoil, requestId: 'local-foil-no-egress', modelEcho: 'PROVIDER_MODEL_ECHO_NOT_AVAILABLE',
+      }]));
+    projected = true;
+    const result = await retrieveLexicalHybridContext({ ...scope, query: trial.query,
+      lexicalBinding: { dictionarySetting: 'jieba_user,xiaoshuyin_022_test', dictionarySha256: bDictionary },
+      dependencies: { ...authority, reranker, embedding: { env: { ...env, EMBEDDING_TEXT_TYPE: 'query' } },
+        async resolveEligibilityFacts() { return { stage: 'ASSESSMENT', ageBand: 'ADULT', locale: 'zh-CN',
+          applicabilityFacts: ['technical-match'], exclusionFacts: [], riskLevel: 'LOW' }; },
+        async readQueryPermission(tx, request) {
+          expect(request).toMatchObject({ purpose: 'NONPERSONAL_TECHNICAL_QUERY_EMBEDDING', queryHash, configFingerprint: fingerprint, ...policy });
+          bRequire(request.candidateB?.attemptId && request.corpusFingerprint, 'B_QUERY_BINDING_MISSING');
+          if (boundQueryReceipt) bRequire(isDeepStrictEqual(boundQueryReceipt, request), 'B_QUERY_RECEIPT_CHANGED');
+          else {
+            boundQueryReceipt = structuredClone(request);
+            roundContext = structuredClone(request.candidateB);
+            corpusFingerprint = request.corpusFingerprint;
+            evidence.receipts = { queryHash, corpusFingerprint, roundContext, purpose: trial.purpose,
+              rightsRef: trial.rightsRef, permissionRef: trial.approvalRef };
+          }
+          await checkClock(tx, 2);
+          return { status: 'ALLOWED', request, permissionRef: trial.approvalRef, expiresAt: new Date(trial.cutoff) };
+        },
+        async readRerankPermission(tx, request) {
+          expect(request).toMatchObject({ purpose: 'NONPERSONAL_TECHNICAL_QUERY_AND_CHUNK_RERANK', queryHash, totalBudgetMs: 21000,
+            rerankerConfigFingerprint: bSha(JSON.stringify([reranker, bInstruction, '023'])) });
+          bRequire(isDeepStrictEqual(request.candidateB, roundContext) && request.corpusFingerprint === corpusFingerprint,
+            'B_RERANK_ROUND_CHANGED');
+          if (boundRerankReceipt) bRequire(isDeepStrictEqual(boundRerankReceipt, request), 'B_RERANK_RECEIPT_CHANGED');
+          else boundRerankReceipt = structuredClone(request);
+          if (active !== 3) {
+            bRequire(queryVector && queryVector.length === 1024, 'B_QUERY_READBACK_MISSING');
+            const textAt = (row: Row) => trial.documents[Number(row.pointer.split('/').at(-1))]!;
+            const distance = (row: Row) => Math.hypot(...(JSON.parse(row.vector) as number[]).map((n, i) => Math.fround(n) - queryVector![i]!));
+            const tie = (a: Row,b: Row) => Buffer.compare(Buffer.from(a.id),Buffer.from(b.id));
+            const dense = stored.rows.map(row => ({ row, score: distance(row) })).sort((a,b) => a.score-b.score || tie(a.row,b.row)).slice(0,20);
+            const lexical: typeof dense = [];
+            for (const row of stored.rows) {
+              const { rows: [actual] } = await tx.query(`SELECT doc @@ q AS matches, ts_rank_cd(doc,q,0) AS score
+                FROM (SELECT to_tsvector('public.jiebacfg',$1) AS doc, plainto_tsquery('public.jiebacfg',$2) AS q) oracle`, [textAt(row),trial.query]);
+              if (actual.matches) lexical.push({row,score:actual.score});
+            }
+            lexical.sort((a,b)=>b.score-a.score || tie(a.row,b.row));
+            const window = lexical.slice(0,20);
+            const scores = new Map<string,number>();
+            for (const branch of [dense,window]) branch.forEach(({row},index)=>scores.set(row.id,(scores.get(row.id)??0)+1/(61+index)));
+            candidates = stored.rows.filter(row=>scores.has(row.id))
+              .sort((a,b)=>scores.get(b.id)!-scores.get(a.id)! || tie(a,b)).slice(0,20);
+            bRequire(candidates.some(row=>window.some(x=>x.row.id===row.id) && !dense.some(x=>x.row.id===row.id)), 'B_LEXICAL_TAIL_NOT_OBSERVED');
+            evidence.oracle = { dense: dense.map(x=>[x.row.id,x.score]), lexical: window.map(x=>[x.row.id,x.score]),
+              ordered: candidates.map(row=>[row.id,scores.get(row.id)]) };
+            inputs[3] = candidates.map(textAt);
+            await checkClock(tx, 3);
+          }
+          expect(request.candidates.map(row=>[row.id,row.versionId,row.contentHash,row.sourceSetHash,row.pointerHash,row.chunkHash]))
+            .toEqual(candidates.map(row=>[row.id,published.versionId,published.ref.contentHash,published.ref.sourceSetHash,
+              bSha(row.pointer),row.hash]));
+          return { status: 'ALLOWED', request, sourceRightsRef: trial.rightsRef, permissionRef: trial.approvalRef, expiresAt: new Date(trial.cutoff) };
+        } },
+    });
+    expect(logical).toEqual(bStages);
+    bRequire(result.status === 'OK' && rankResponse.length === candidates.length &&
+      result.candidates.every(row => row.versionId === published.versionId), 'B_RELEASE_MISSING');
+    const expected = rankResponse.toSorted((a,b)=>b.relevance_score-a.relevance_score || a.index-b.index);
+    expect(result.candidates.map(x=>[x.id,x.rerankRank,x.rerankScore])).toEqual(expected.slice(0,5)
+      .map((x,i)=>[candidates[x.index]!.id,i+1,x.relevance_score]));
+    for (const row of result.candidates) {
+      expect(row.sources).toEqual([{ sourceRef: published.source.sourceRef, sourceVersion: published.source.sourceVersion,
+        sourceHash: published.source.sourceHash, locator: published.source.locator }]);
+    }
+    evidence.wire = bStages.map((role,index)=>({role,bodySha256:bSha(expectedBody(index)),endpointSha256:bSha(endpoint(index))}));
+    evidence.released = result.candidates;
+    evidence.inProcessChain = trial.live ? 'PASS' : 'OFFLINE_ONLY';
+  } finally {
+    globalThis.fetch = original;
+    process.env = envBefore;
+    evidence.fetchRestored = globalThis.fetch === original;
+    if (!trial.live) console.info('S25 captive round', { logical, physical: stages.map(x=>[x.role,x.status]), result: evidence.inProcessChain });
+  }
+}
+
+function validateBLoopback() {
+  const roles = ['postgres','xiaoshuyin_migrator','xiaoshuyin_app'];
+  const urls = ['TEST_ADMIN_DATABASE_URL','MIGRATION_DATABASE_URL','DATABASE_URL'].map(name => {
+    const value = process.env[name];
+    bRequire(value,'B_DATABASE_SETTING_MISSING');
+    return new URL(value);
+  });
+  bRequire(urls.every((url,index) => ['postgres:','postgresql:'].includes(url.protocol) &&
+    url.hostname === '127.0.0.1' && url.port && url.host === urls[0]!.host &&
+    url.pathname === urls[0]!.pathname && !url.search && !url.hash && url.username === roles[index] && url.password),
+    'B_LOOPBACK_DATABASE_REQUIRED');
+}
