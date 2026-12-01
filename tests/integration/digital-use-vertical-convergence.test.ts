@@ -2575,6 +2575,38 @@ describe('Digital Use vertical convergence', () => {
     expect(casePhase.rows[0]?.phase).toBe('GOALS');
   });
 
+  it('returns the documented 422 for empty and truncated JSON on Phone Contract and Roleplay commands', async () => {
+    const f = await fixture('phone-contract-json');
+    const base = `/api/v1/cases/${f.caseId}/digital-use`;
+    const sessionId = crypto.randomUUID();
+    const commands = [
+      ['POST', 'contract/drafts'],
+      ['PATCH', 'contract/drafts/1'],
+      ['POST', 'contract/1/confirm'],
+      ['POST', 'contract/1/revise'],
+      ['POST', 'contract/1/review'],
+      ['POST', 'roleplays'],
+      ['POST', `roleplays/${sessionId}/turns`],
+      ['POST', `roleplays/${sessionId}/rate`],
+      ['POST', `roleplays/${sessionId}/select`],
+    ] as const;
+
+    for (const [method, path] of commands) {
+      for (const payload of ['', '{']) {
+        const response = await app.inject({
+          method,
+          url: `${base}/${path}`,
+          headers: { ...commandHeaders(f.manager.token), 'content-type': 'application/json' },
+          payload,
+        });
+        expect.soft(
+          [response.statusCode, response.json().code],
+          `${method} ${path} with ${payload ? 'truncated' : 'empty'} JSON`
+        ).toEqual([422, 'VALIDATION_ERROR']);
+      }
+    }
+  });
+
   it('exposes every formal Phone Contract / Roleplay runtime route in canonical OpenAPI and keeps malformed requests at 422', async () => {
     const generated = JSON.parse(
       readFileSync('packages/generated/openapi.json', 'utf-8')
