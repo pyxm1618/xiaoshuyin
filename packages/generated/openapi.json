@@ -16689,6 +16689,66 @@
                     "content": {
                       "type": "object",
                       "properties": {
+                        "interview": {
+                          "type": "object",
+                          "properties": {
+                            "fields": {
+                              "minItems": 5,
+                              "maxItems": 5,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "key": {
+                                    "type": "string",
+                                    "enum": [
+                                      "expectedDuration",
+                                      "reason",
+                                      "priorMethods",
+                                      "observedEffect",
+                                      "difficulties"
+                                    ]
+                                  },
+                                  "label": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "DURATION_MINUTES_PER_DAY",
+                                      "TEXT"
+                                    ],
+                                    "description": "For KNOWN duration send {state, minutesPerDay: 0..1440, certainty: EXACT|ESTIMATE}. For KNOWN text send {state, text: 1..2000 characters}. For unresolved answers send only {state}."
+                                  }
+                                },
+                                "required": [
+                                  "key",
+                                  "label",
+                                  "kind"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "unresolvedStates": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "UNKNOWN",
+                                  "NOT_COLLECTED",
+                                  "DECLINED",
+                                  "NOT_APPLICABLE"
+                                ]
+                              }
+                            }
+                          },
+                          "required": [
+                            "fields",
+                            "unresolvedStates"
+                          ],
+                          "additionalProperties": false
+                        },
                         "nodeCode": {
                           "type": "string",
                           "minLength": 1,

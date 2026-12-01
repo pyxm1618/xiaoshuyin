@@ -404,13 +404,36 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         headers: auth(f.manager.token),
       });
       expect(prompts.statusCode, prompts.body).toBe(200);
-      expect(prompts.json().content).toMatchObject({
-        availability: 'AVAILABLE', question: null, missing: [],
-        body: [
-          '期待孩子使用手机的时间长度是多长', '理由是什么？',
-          '之前采取过什么样的方式来试图解决这个问题？', '有什么困难？',
-        ].join('\n'),
+      const interview = prompts.json().content.interview;
+      expect(interview.fields.map((field: { key: string }) => field.key)).toEqual([
+        'expectedDuration', 'reason', 'priorMethods', 'observedEffect', 'difficulties',
+      ]);
+      expect(interview.unresolvedStates).toEqual(['UNKNOWN', 'NOT_COLLECTED', 'DECLINED', 'NOT_APPLICABLE']);
+      const answers = Object.fromEntries(interview.fields.map((field: { key: string; kind: string; label: string }) => {
+        if (field.kind === 'DURATION_MINUTES_PER_DAY') {
+          return [field.key, { state: 'KNOWN', minutesPerDay: 60, certainty: 'ESTIMATE' }];
+        }
+        if (field.label === '效果') return [field.key, { state: 'KNOWN', text: '晚饭时放下了手机' }];
+        return [field.key, { state: 'DECLINED' }];
+      }));
+      const recorded = await respond(f, after, 'A2003', answers, 'submit-five-read-fields');
+      expectCurrent(recorded, 'A2004');
+      const effect = await admin.query<{ id: string; content: string }>(
+        `SELECT id, content FROM assertions
+          WHERE case_id=$1 AND family_id=$2 AND source_person_id=$3 AND subject_person_id=$4
+            AND content LIKE 'DUA:v1:a2003.observed_effect:%'`,
+        [f.caseId, f.familyId, f.manager.personId, f.targetPersonId]
+      );
+      expect(effect.rows).toHaveLength(1);
+      const savedEffect = effect.rows[0]!;
+      expect(JSON.parse(savedEffect.content.slice('DUA:v1:a2003.observed_effect:'.length))).toEqual({
+        state: 'KNOWN', text: '晚饭时放下了手机',
       });
+      expect(recorded.nodes.find((node: { nodeCode: string }) => node.nodeCode === 'A2003')?.outputRefs)
+        .toContainEqual(expect.objectContaining({
+          type: 'RECORD_MARKER', markerCode: 'A200401',
+          evidenceRefs: expect.arrayContaining([{ type: 'ASSERTION', id: savedEffect.id }]),
+        }));
     }
   });
 

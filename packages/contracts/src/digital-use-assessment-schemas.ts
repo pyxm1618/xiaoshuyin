@@ -162,6 +162,17 @@ export const DigitalUseMissingContentItem = z.strictObject({
 export type DigitalUseMissingContentItemType = z.infer<typeof DigitalUseMissingContentItem>;
 
 export const DigitalUseNodeContentResponse = z.strictObject({
+  interview: z.strictObject({
+    fields: z.array(z.strictObject({
+      key: z.enum(['expectedDuration', 'reason', 'priorMethods', 'observedEffect', 'difficulties']),
+      label: z.string().min(1),
+      kind: z.enum(['DURATION_MINUTES_PER_DAY', 'TEXT']).describe(
+        'For KNOWN duration send {state, minutesPerDay: 0..1440, certainty: EXACT|ESTIMATE}. ' +
+        'For KNOWN text send {state, text: 1..2000 characters}. For unresolved answers send only {state}.'
+      ),
+    })).length(5),
+    unresolvedStates: z.array(z.enum(['UNKNOWN', 'NOT_COLLECTED', 'DECLINED', 'NOT_APPLICABLE'])),
+  }).optional(),
   nodeCode: z.string().min(1).max(64),
   contentVersion: z.string().min(1),
   availability: z.enum(['AVAILABLE', 'UNAVAILABLE']),

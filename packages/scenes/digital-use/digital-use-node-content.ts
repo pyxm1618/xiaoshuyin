@@ -110,18 +110,26 @@ const FURTHER_ASSESSMENT_CONTENT: DigitalUseAvailableNodeContent = Object.freeze
   }),
 });
 
+const FAMILY_EXPECTATION_FIELDS = Object.freeze([
+  Object.freeze({ key: 'expectedDuration', kind: 'DURATION_MINUTES_PER_DAY', label: '期待孩子使用手机的时间长度是多长' }),
+  Object.freeze({ key: 'reason', kind: 'TEXT', label: '理由是什么？' }),
+  Object.freeze({ key: 'priorMethods', kind: 'TEXT', label: '之前采取过什么样的方式来试图解决这个问题？' }),
+  Object.freeze({ key: 'observedEffect', kind: 'TEXT', label: '效果' }),
+  Object.freeze({ key: 'difficulties', kind: 'TEXT', label: '有什么困难？' }),
+] as const);
+const FAMILY_EXPECTATIONS_INTERVIEW = Object.freeze({
+  fields: FAMILY_EXPECTATION_FIELDS,
+  unresolvedStates: Object.freeze(['UNKNOWN', 'NOT_COLLECTED', 'DECLINED', 'NOT_APPLICABLE'] as const),
+});
+
 const FAMILY_EXPECTATIONS_CONTENT: DigitalUseAvailableNodeContent = Object.freeze({
   nodeCode: 'A2003',
   contentVersion: TRIAGE_CONTENT_VERSION,
   availability: 'AVAILABLE',
   authorityKind: 'PRODUCT_FROZEN',
   provenance: Object.freeze({ ...TRIAGE_PROVENANCE, sectionHeading: '原始需求正文镜像 / A2003' }),
-  body: [
-    '期待孩子使用手机的时间长度是多长',
-    '理由是什么？',
-    '之前采取过什么样的方式来试图解决这个问题？',
-    '有什么困难？',
-  ].join('\n'),
+  body: FAMILY_EXPECTATION_FIELDS.map((field) => field.label).join('\n'),
+  interview: FAMILY_EXPECTATIONS_INTERVIEW,
   question: null,
 });
 
@@ -222,6 +230,7 @@ const UNREGISTERED_CONTENT: readonly DigitalUseMissingContentItem[] = Object.fre
 ]);
 
 export interface DigitalUseAvailableNodeContent {
+  readonly interview?: typeof FAMILY_EXPECTATIONS_INTERVIEW;
   readonly nodeCode: string;
   readonly contentVersion: string;
   readonly availability: 'AVAILABLE';

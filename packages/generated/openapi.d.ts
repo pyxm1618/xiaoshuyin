@@ -7610,6 +7610,19 @@ export interface operations {
                             reasonCode: string | null;
                         };
                         content: {
+                            interview?: {
+                                fields: {
+                                    /** @enum {string} */
+                                    key: "expectedDuration" | "reason" | "priorMethods" | "observedEffect" | "difficulties";
+                                    label: string;
+                                    /**
+                                     * @description For KNOWN duration send {state, minutesPerDay: 0..1440, certainty: EXACT|ESTIMATE}. For KNOWN text send {state, text: 1..2000 characters}. For unresolved answers send only {state}.
+                                     * @enum {string}
+                                     */
+                                    kind: "DURATION_MINUTES_PER_DAY" | "TEXT";
+                                }[];
+                                unresolvedStates: ("UNKNOWN" | "NOT_COLLECTED" | "DECLINED" | "NOT_APPLICABLE")[];
+                            };
                             nodeCode: string;
                             contentVersion: string;
                             /** @enum {string} */
