@@ -2609,6 +2609,9 @@ describe('Slice 12 canonical no-model production orchestration', () => {
               "SELECT pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM ($1::timestamptz - clock_timestamp()))) + 0.02)",
               [expiry],
             );
+            // The release owner checks the process clock, which can trail the
+            // PostgreSQL clock when the test database runs in a container.
+            await vi.waitFor(() => expect(Date.now()).toBeGreaterThanOrEqual(Date.parse(expiry)));
           }
           return owner.verifyCaregiverCatalogReleaseSet(scope, decisions, expiringAuthority);
         };
@@ -2802,12 +2805,48 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       const proposeSuccessor = () => propose(reviewAt, successorHeaders, goal, draft.json().id);
       let retired;
       if (!fixedReviewDay) {
+        const observer = await login(app, signInCode);
+        expect({ accountId: observer.accountId, personId: observer.personId }).toEqual({
+          accountId: f.manager.accountId, personId: f.manager.personId,
+        });
+        // Normal login advances the account's session epoch. Keep the
+        // mutation requests current while history runs in its own HTTP read.
+        f.manager = observer;
+        Object.assign(selectionHeaders, auth(observer.token));
+        Object.assign(proposalHeaders, auth(observer.token));
+        Object.assign(successorHeaders, auth(observer.token));
+        const readOriginalDraft = async () => {
+          const history = await app.inject({
+            method: 'GET', url: `/api/v1/plans/${draft.json().id}`, headers: auth(observer.token),
+          });
+          expect(history.statusCode, history.body).toBe(200);
+          expect(history.json()).toMatchObject({
+            id: draft.json().id,
+            version: draft.json().version,
+            contentHash: draft.json().contentHash,
+            predecessorPlanVersionId: draft.json().predecessorPlanVersionId,
+            intervention: { interventionInstanceId: draft.json().intervention.interventionInstanceId },
+          });
+          // The history GET has no public ETag. The original command replay
+          // does, so check its actual version header alongside the exact GET.
+          const original = await propose(reviewAt, { ...proposalHeaders, ...auth(observer.token) });
+          expect(original.statusCode, original.body).toBe(201);
+          expect(original.body).toBe(draft.body);
+          expect(original.headers.etag).toBe(draft.headers.etag);
+          expect(original.headers.etag).toEqual(expect.any(String));
+          return {
+            history: history.body, historyEtag: history.headers.etag,
+            originalEtag: original.headers.etag,
+          };
+        };
         for (const [table, rowScope] of [
           ['business_audit_events', "NEW.event_type = 'INTERVENTION_ELIGIBILITY_EVALUATED'"],
           ['plan_version_interventions', 'TRUE'],
           ['idempotency_keys', "NEW.command_type = 'CASE_PROPOSE_PLAN'"],
         ]) {
+          const before = await readOriginalDraft();
           await expectDraftRollback(table, rowScope, proposeSuccessor);
+          expect(await readOriginalDraft(), table).toEqual(before);
         }
 
         // The second release check runs after the provisional write while the
