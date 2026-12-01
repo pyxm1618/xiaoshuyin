@@ -504,7 +504,9 @@ Four public APIs / OpenAPI / generated client.
 
 ### Verification
 
+- FR-023 / V1-D15: Read the frozen preparation section and five-question test notice followed by the five ordered A4001 statements before submission, then read wrong-answer explanations and retry through the existing A2010 parallel-entry path.
 - Route inventory, contract/error, OpenAPI generation and generated-client drift tests.
+- Verify A2001 and A2003 node content remains compatible with the frontend transport generator using the full generated OpenAPI. Confirm that changes to documentation leave the published validation constraints intact.
 
 ### Prerequisites
 
