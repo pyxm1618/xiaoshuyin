@@ -58,6 +58,7 @@ import {
 import {
   applyFamilyAllianceNodeSemantics,
   familyAllianceTargetIdentity,
+  legacyEr1ProgressAvailableSince,
 } from './family-alliance-semantics.js';
 import {
   assertDigitalUseCaseLifecycle,
@@ -341,6 +342,28 @@ function entryModeFor(
   return 'ROUTED';
 }
 
+async function materializeLegacyEr1Progress(
+  tx: pg.PoolClient,
+  input: FamilyAllianceExecutionInput,
+  node: DigitalUseNodeManifestEntry
+): Promise<SceneNodeStateRow> {
+  const target = await getCurrentDigitalUseTargetItem(tx, input.caseId, 'EMOTION_REGULATION_1', true);
+  const definition = await getSceneNodeState(tx, input.caseId, 'A3080');
+  const feasibility = await getSceneNodeState(tx, input.caseId, 'A3081');
+  if (!target || !legacyEr1ProgressAvailableSince(definition, feasibility, target)) {
+    throw familyHttpError('SCENE_NODE_UNREACHABLE');
+  }
+  return ensureSceneNodeAvailable(tx, {
+    familyId: input.familyId,
+    caseId: input.caseId,
+    scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
+    nodeCode: node.nodeCode,
+    sourceNodeCode: node.sourceNodeCode,
+    branchReasonCodes: ['TARGET_SELECTED'],
+    inputRefs: [{ type: 'TARGET_ITEM', id: target.id }],
+  });
+}
+
 async function currentNodeBasis(
   tx: pg.PoolClient,
   input: FamilyAllianceExecutionInput,
@@ -348,6 +371,9 @@ async function currentNodeBasis(
 ): Promise<{ current: SceneNodeStateRow; initialA3000: boolean }> {
   let current = await getSceneNodeState(tx, input.caseId, node.nodeCode, true);
   let initialA3000 = false;
+  if (current === null && node.nodeCode === 'A3082') {
+    current = await materializeLegacyEr1Progress(tx, input, node);
+  }
   if (current === null) {
     current = await materializeLegalA3000Entry(tx, input, node);
     initialA3000 = true;
