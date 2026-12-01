@@ -62,3 +62,6 @@
 
 - [x] Revision 3 planning selects exact protected lineage-existence access, including pre-first-SAVE retraction; no raw successor exposure.
 - [ ] Independently verify RLS predicate permits exact successor existence but no unrelated marked row; real PostgreSQL/HTTP pre-first-SAVE retraction negative remains unrun.
+
+- [x] Bounded exact remote reservation evidence submitted: every listed branch tip classified, outstanding comparisons and planning/registry scan retained; 059/060 no conflict found at snapshot.
+- [ ] Independent reviewer verifies inventory, current ref drift and AI 2 shared-writer handback; no full Audit 1 PASS or effective reservation yet.
