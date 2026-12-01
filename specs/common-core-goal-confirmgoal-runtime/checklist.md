@@ -68,5 +68,6 @@
 
 ## O1 protected retraction clarification
 
-- [ ] Independently review the exact revision 4 planning Head. Verify the app never needs a read of the marked origin. The retained sole submission entry derives the origin after checking exact author and participation under the approved locks.
+- [ ] Independently review the exact revision 5 planning Head. Verify the app never needs direct access to a marked origin. In the retained sole protected entry, retraction derives the exact origin and a same-key CONFIRM receipt re-checks the exact persisted source and lineage using the approved locks.
 - [ ] During implementation, exercise ordinary protected retraction with no retained original receipt and verify the minimal returned facts match the actual successor. Keep the existing public request, authorization, withdrawal and privacy boundary.
+- [ ] Exercise a CONFIRM retry before first manager SAVE, the same retry after retraction or a change of basis, and a protective RETRACT retry after a change of basis. Confirm the valid receipt is unchanged and there are no added business writes or direct app reads.
