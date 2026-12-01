@@ -325,7 +325,12 @@ function inspectTrace(
   const observedSends = egress && count(egress.physicalSends) ? egress.physicalSends : undefined;
   if (observedSends !== undefined) result.physicalSends = observedSends;
   const dispatched = (observedSends ?? 0) > 0 || (submitted?.rows.length ?? 0) > 0;
-  const stale = !!egress && egress.returnedUnder !== observation.authority;
+  const submittedAuthority = egress && ref(egress.submittedUnder) ? egress.submittedUnder : undefined;
+  const returnedAuthority = egress && ref(egress.returnedUnder) ? egress.returnedUnder : undefined;
+  if (egress && (submittedAuthority === undefined || returnedAuthority === undefined)) {
+    unresolved.add('EGRESS_AUTHORITY_EVIDENCE');
+  }
+  const stale = returnedAuthority !== undefined && returnedAuthority !== observation.authority;
   if (stale) {
     result.reasons.push('IN_FLIGHT_DRIFT');
     if (validFinal) failures.add('STALE_RESULT_RELEASED');
@@ -334,10 +339,11 @@ function inspectTrace(
     && egress.sendsAfterRevocation <= observedSends;
   if (egress && !validRevocationCount) unresolved.add('EGRESS_SEND_COUNT');
   if (submittedDenied || (validRevocationCount && egress.sendsAfterRevocation > 0) || (dispatched && (egress?.permission === 'DENIED'
-    || (!!egress && egress.submittedUnder !== observation.authority)))) {
+    || (submittedAuthority !== undefined && submittedAuthority !== observation.authority)))) {
     result.egress = 'FAIL';
     failures.add('UNAUTHORIZED_EGRESS');
-  } else if (!stale && egress?.permission === 'VERIFIED' && egress.submittedUnder === observation.authority
+  } else if (egress?.permission === 'VERIFIED'
+    && submittedAuthority === observation.authority && returnedAuthority === observation.authority
     && submitted && validRevocationCount && (submitted.rows.length > 0) === (observedSends > 0)
     && submitted.rows.every(row => inChunks(row.identity, testCase.corpus))) {
     result.egress = 'VERIFIED';

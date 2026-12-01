@@ -254,6 +254,48 @@ describe('synthetic professional retrieval observations', () => {
     expect(result).toMatchObject({ leakage: { A: { unauthorizedCases: 1 } } });
   });
 
+  it.each([
+    ['submittedUnder', ''],
+    ['returnedUnder', ''],
+    ['submittedUnder', ' synth-authority-v1 '],
+    ['returnedUnder', ' synth-authority-v1 '],
+  ] as const)('treats malformed %s reference %j as unresolved, without alleging leakage', (field, value) => {
+    const input = fixture();
+    input.observations[0]!.egress[field] = value;
+    const result = assessSyntheticObservations(input);
+    cell(result, 'A', {
+      status: 'NOT_VERIFIED', egress: 'NOT_VERIFIED', comparable: false, physicalSends: 1,
+      reasons: expect.arrayContaining(['EGRESS_AUTHORITY_EVIDENCE']),
+    });
+    expect(result).toMatchObject({ leakage: { A: { unauthorizedCases: 0, unauthorizedEgressCases: 0 } } });
+  });
+
+  it.each([
+    ['explicit denial', { submittedUnder: '', permission: 'DENIED' }],
+    ['observed post-revocation send', { submittedUnder: '', returnedUnder: '', sendsAfterRevocation: 1 }],
+    ['different dispatch authority', { submittedUnder: 'synth-other-authority', returnedUnder: '' }],
+  ] as const)('preserves %s despite a missing authority reference', (_kind, egress) => {
+    const input = fixture();
+    Object.assign(input.observations[0]!.egress, egress);
+    const result = assessSyntheticObservations(input);
+    cell(result, 'A', {
+      status: 'FAIL', egress: 'FAIL', physicalSends: 1,
+      reasons: expect.arrayContaining(['EGRESS_AUTHORITY_EVIDENCE', 'UNAUTHORIZED_EGRESS']),
+    });
+    expect(result).toMatchObject({ leakage: { A: { unauthorizedCases: 1, unauthorizedEgressCases: 1 } } });
+  });
+
+  it('preserves known in-flight drift when the dispatch authority reference is missing', () => {
+    const input = fixture();
+    Object.assign(input.observations[0]!.egress, { submittedUnder: '', returnedUnder: 'synth-revoked' });
+    const result = assessSyntheticObservations(input);
+    cell(result, 'A', {
+      status: 'FAIL', egress: 'NOT_VERIFIED', physicalSends: 1,
+      reasons: expect.arrayContaining(['EGRESS_AUTHORITY_EVIDENCE', 'IN_FLIGHT_DRIFT', 'STALE_RESULT_RELEASED']),
+    });
+    expect(result).toMatchObject({ leakage: { A: { unauthorizedCases: 1, unauthorizedEgressCases: 0 } } });
+  });
+
   it('records revoked in-flight evidence and already-sent calls', () => {
     const input = fixture();
     input.observations[0]!.egress.returnedUnder = 'synth-revoked';
