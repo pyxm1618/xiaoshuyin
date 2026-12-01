@@ -449,6 +449,8 @@ BEGIN
   ) RETURNING a.recorded_at INTO written_at;
   DELETE FROM app.goal_responsibility_access g WHERE g.backend_pid = backend_id
     AND g.transaction_id = commit_xid AND g.original_assertion_id = result_id;
+  INSERT INTO public.business_audit_events(family_id,actor_account_id,event_type,resource_type,resource_id)
+    VALUES (family_scope,actor_account,'ASSERTION_RECORDED','ASSERTION',result_id);
   IF retract THEN
     PERFORM app.propagate_downstream_dependency_review(family_scope,case_scope,
       jsonb_build_object('type','EVIDENCE','evidence',jsonb_build_object('type','ASSERTION','id',origin_id)));

@@ -209,12 +209,24 @@ it.each(['retract', 'withdraw without dependency', 'withdraw with dependency'] a
       }
     }
 
+    const readAssertionAudit = async () => (await harness.admin.query(
+      `SELECT family_id,actor_account_id,event_type,resource_type,resource_id,metadata
+       FROM business_audit_events WHERE actor_account_id=$1 AND event_type='ASSERTION_RECORDED'
+       ORDER BY occurred_at,id`, [current.account_id],
+    )).rows;
+    const assertionAudit = (resourceId: string) => ({
+      family_id: familyId, actor_account_id: current.account_id, event_type: 'ASSERTION_RECORDED',
+      resource_type: 'ASSERTION', resource_id: resourceId, metadata: {},
+    });
+    await expect(readAssertionAudit()).resolves.toEqual([]);
     const confirmed = await commit('CONFIRM_GOAL_RESPONSIBILITY', null, freshAssertionId);
     expect(confirmed).toEqual({
       assertion_id: freshAssertionId, goal_id: goal.goalId, basis_goal_version: goal.goalVersion,
       recorded_at: expect.any(Date),
     });
+    await expect(readAssertionAudit()).resolves.toEqual([assertionAudit(freshAssertionId)]);
     await expect(commit('REVALIDATE_CONFIRMATION_RECEIPT', null, freshAssertionId)).resolves.toEqual(confirmed);
+    await expect(readAssertionAudit()).resolves.toEqual([assertionAudit(freshAssertionId)]);
     if (ending === 'withdraw without dependency') {
       const baseline = (await harness.admin.query(
         'SELECT version,lifecycle_status,confirmation_state,review_state FROM goals WHERE id=$1',
@@ -236,8 +248,13 @@ it.each(['retract', 'withdraw without dependency', 'withdraw with dependency'] a
     const successorId = randomUUID();
     const retracted = await commit('RETRACT_GOAL_RESPONSIBILITY', freshAssertionId, successorId);
     expect(retracted).toEqual({ ...confirmed, assertion_id: successorId, recorded_at: expect.any(Date) });
+    const initialAudits = [assertionAudit(freshAssertionId), assertionAudit(successorId)];
+    await expect(readAssertionAudit()).resolves.toEqual(initialAudits);
     await expect(commit('REVALIDATE_CONFIRMATION_RECEIPT', null, freshAssertionId))
       .rejects.toMatchObject({ code: '23514', message: 'GOAL_RESPONSIBILITY_BASIS_CHANGED' });
+    await expect(commit('RETRACT_GOAL_RESPONSIBILITY', freshAssertionId, randomUUID()))
+      .rejects.toMatchObject({ code: '23514', message: 'GOAL_RESPONSIBILITY_BASIS_CHANGED' });
+    await expect(readAssertionAudit()).resolves.toEqual(initialAudits);
     const { rows } = await harness.admin.query(
       `SELECT id,content,supersedes_id,recorded_at,responsibility_event
        FROM assertions WHERE id=ANY($1::uuid[]) ORDER BY recorded_at,id`,
