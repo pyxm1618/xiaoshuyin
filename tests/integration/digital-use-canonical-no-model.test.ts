@@ -2634,6 +2634,64 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         expect(await observedWrites()).toEqual(beforeDenied);
       }
       if (!fixedReviewDay) {
+        const beforeSessionExpiry = await readDraftEffects();
+        const { rows: [clock] } = await admin.query<{ expires_at: Date }>(
+          "SELECT date_trunc('second', clock_timestamp()) + interval '6 seconds' AS expires_at",
+        );
+        const sessionDeadline = clock!.expires_at;
+        expect(Date.parse(proof.effectiveTo!)).toBeGreaterThan(sessionDeadline.getTime());
+        // Only issuance time is synthetic. The ordinary login route creates
+        // its own session, then all requests and deadline checks use real clocks.
+        const issueClock = vi.spyOn(Date, 'now').mockReturnValue(sessionDeadline.getTime() - 86_400_000);
+        const shortLogin = await app.inject({
+          method: 'POST', url: '/api/v1/auth/wechat', payload: { code: signInCode },
+        }).finally(() => issueClock.mockRestore());
+        expect(shortLogin.statusCode).toBe(200);
+        const shortSession = shortLogin.json();
+        expect(shortSession).toMatchObject({
+          accountId: f.manager.accountId, person: { id: f.manager.personId },
+          expiresAt: sessionDeadline.toISOString(),
+        });
+        Object.assign(selectionHeaders, auth(shortSession.sessionToken));
+        const verifyRelease = catalogFixture.verifyReleaseSet!;
+        let releaseChecks = 0;
+        let provisionalSelectionSeen = false;
+        catalogFixture.evaluate = async (tx, input, adapters) => {
+          if (releaseChecks === 1) {
+            const { rows: [observed] } = await tx.query(
+              `SELECT count(*)::int AS selections, clock_timestamp() < $2::timestamptz AS session_live
+               FROM intervention_instances WHERE case_id=$1`, [f.caseId, sessionDeadline],
+            );
+            expect(observed).toEqual({ selections: 1, session_live: true });
+            provisionalSelectionSeen = true;
+          }
+          return withFixtureAuthority(owner.previewCurrentInterventionEligibilityInTransaction)(tx, input, adapters);
+        };
+        catalogFixture.verifyReleaseSet = async (scope, decisions) => {
+          if (++releaseChecks === 2) {
+            expect(decisions[0]?.approvalProvenance?.effectiveTo).toBe(proof.effectiveTo);
+            await admin.query(
+              "SELECT pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM ($1::timestamptz - clock_timestamp()))) + 0.02)",
+              [sessionDeadline],
+            );
+          }
+          return verifyRelease(scope, decisions);
+        };
+        try {
+          const expired = await selectIntervention();
+          expect(expired.statusCode, expired.body).toBe(401);
+          expect(expired.json()).toMatchObject({ code: 'UNAUTHENTICATED' });
+        } finally {
+          catalogFixture.evaluate = withFixtureAuthority(owner.previewCurrentInterventionEligibilityInTransaction);
+          catalogFixture.verifyReleaseSet = verifyRelease;
+        }
+        expect(releaseChecks).toBe(2);
+        expect(provisionalSelectionSeen).toBe(true);
+        expect(await readDraftEffects()).toEqual(beforeSessionExpiry);
+        f.manager = await login(app, signInCode);
+        Object.assign(selectionHeaders, auth(f.manager.token));
+      }
+      if (!fixedReviewDay) {
         await expectDraftRollback('intervention_instances', 'TRUE', selectIntervention);
       }
       const [select, doubleSelection] = await Promise.all([selectIntervention(), selectIntervention()]);
