@@ -23,9 +23,11 @@ import {
   getProfessionalKnowledgeVersion,
   hashProfessionalKnowledgeApprovalBinding,
   isFamilyMember,
+  matchesCurrentProfessionalApprovalProof,
   validateProfessionalApproval,
   validateProfessionalKnowledgeVersionContract,
   verifyProfessionalKnowledgeConsumption,
+  verifyProfessionalKnowledgePublicationBinding,
   type ProfessionalApprovalProvider,
   type ProfessionalApprovalValidation,
   type ProfessionalKnowledgeAgeBand,
@@ -372,7 +374,7 @@ async function readConsumptionAuthority(
 ) {
   const approval = structuredClone(await readProfessionalApprovalProvider(dependencies.approvalProvider, version, 'RESOLVE'));
   if (approval.status === 'UNAVAILABLE') dependencyUnavailable(`APPROVAL:${approval.reason}`);
-  if (approval.status === 'INVALID') return { status: 'INELIGIBLE' as const, approval };
+  if (approval.status === 'INVALID') return { status: 'APPROVAL_INVALID' as const, approval };
   if (approval.status !== 'RESOLVED') dependencyUnavailable('APPROVAL');
   const { proof } = approval;
   if (proof.knowledgeId !== version.knowledgeId ||
@@ -387,7 +389,7 @@ async function readConsumptionAuthority(
     dependencies.qualificationProvider, structuredClone(proof),
   );
   if (qualification.status === 'UNAVAILABLE') dependencyUnavailable('PROFESSIONAL_QUALIFICATION');
-  if (qualification.status === 'INVALID') return { status: 'INELIGIBLE' as const, approval, qualification };
+  if (qualification.status === 'INVALID') return { status: 'QUALIFICATION_INVALID' as const, approval, qualification };
   if (qualification.status !== 'RESOLVED') dependencyUnavailable('PROFESSIONAL_QUALIFICATION');
   return { status: 'RESOLVED' as const, approval, qualification: structuredClone(qualification) };
 }
@@ -451,11 +453,19 @@ export async function withVerifiedProfessionalKnowledgeConsumption<T>(
       const requiredIds = new Set(locallyEligible.map(({ version }) => version.id));
       const required = current.candidates.filter(({ version }) => requiredIds.has(version.id));
       const decisions = [];
+      const excludedBindings = [];
       for (const candidate of required) {
         const { version } = candidate;
         const authority = authorities.get(version.id);
         if (!authority) throw new Error('Professional Knowledge candidate authority missing');
-        if (authority.status === 'INELIGIBLE') continue;
+        if (authority.status === 'APPROVAL_INVALID') continue;
+        if (authority.status === 'QUALIFICATION_INVALID') {
+          const { proof } = authority.approval;
+          const binding = await verifyProfessionalKnowledgePublicationBinding(tx, { caseId, version, proof });
+          if (!binding.valid) protectedUnavailable();
+          excludedBindings.push({ version, proof, validUntil: binding.validUntil });
+          continue;
+        }
         const decision = await verifyProfessionalKnowledgeConsumption(tx, {
           caseId, version, proof: authority.approval.proof, qualification: authority.qualification,
         });
@@ -468,6 +478,7 @@ export async function withVerifiedProfessionalKnowledgeConsumption<T>(
         cohort: current,
         authorities: [...authorities],
         databaseBounds: decisions.map(({ candidate, validUntil }) => [candidate.version.id, validUntil]),
+        excludedBindingBounds: excludedBindings.map(({ version, validUntil }) => [version.id, validUntil]),
       };
       const authorityFingerprint = createHash('sha256').update(JSON.stringify(evidence, (_key, value: unknown) => {
         if (value === null || typeof value !== 'object' || Array.isArray(value)) return value;
@@ -478,6 +489,15 @@ export async function withVerifiedProfessionalKnowledgeConsumption<T>(
       const decisionTime = await readConsumptionDecisionTime(tx);
       const currentLocal = selectLocallyEligibleCandidates(current.candidates, decisionTime);
       if (!isDeepStrictEqual(currentLocal, required)) protectedUnavailable();
+      let excludedBindingEnd = Infinity;
+      for (const { version, proof, validUntil } of excludedBindings) {
+        if (!matchesCurrentProfessionalApprovalProof(version, proof, decisionTime)) protectedUnavailable();
+        excludedBindingEnd = Math.min(
+          excludedBindingEnd,
+          validUntil?.getTime() ?? Infinity,
+          proof.effectiveTo === null ? Infinity : Date.parse(proof.effectiveTo),
+        );
+      }
       const complianceEnd = current.gates.compliance.decision.effectiveUntil;
       let earliest = complianceEnd === null ? Infinity : Date.parse(complianceEnd);
       for (const { candidate: { version, eligibility }, authority, validUntil } of decisions) {
@@ -502,14 +522,15 @@ export async function withVerifiedProfessionalKnowledgeConsumption<T>(
           qualification.validTo === null ? Infinity : Date.parse(qualification.validTo),
         );
       }
-      if (Number.isNaN(earliest) || earliest <= decisionTime.getTime()) protectedUnavailable();
+      const decisionEnd = Math.min(earliest, excludedBindingEnd);
+      if (Number.isNaN(decisionEnd) || decisionEnd <= decisionTime.getTime()) protectedUnavailable();
       const result = await decide(tx, {
         versions: decisions.map(({ candidate }) => candidate.version),
         authorityFingerprint,
         validUntil: earliest === Infinity ? null : new Date(earliest),
       });
       const releaseTime = await readConsumptionDecisionTime(tx);
-      if (earliest <= releaseTime.getTime()) protectedUnavailable();
+      if (decisionEnd <= releaseTime.getTime()) protectedUnavailable();
       return result;
     });
   } catch (error) {

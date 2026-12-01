@@ -14,6 +14,7 @@ import { withProfessionalKnowledgeAdminTransaction, withRlsTransaction } from '.
 import { releaseKnowledgeVersion } from '../apps/server/api/src/services/professional-knowledge.js';
 import {
   getProfessionalKnowledgeVersion,
+  readProfessionalKnowledgeAdminStaffWindow,
   verifyProfessionalKnowledgeConsumption,
 } from '../packages/domain/src/professional-knowledge-repository.js';
 import {
@@ -470,6 +471,165 @@ describe('family Professional Knowledge consumption full gate composition', () =
     await expect(bind(args)).resolves.toEqual(denied);
   });
 
+  it('bounds the ADMIN decision by the writer and exact published reviewer Staff windows', async () => {
+    const { reviewer, assignment, candidate, proof, release } = await publishConsumptionControl();
+    const writer = await fixture.login(`consumption-writer-${crypto.randomUUID()}`);
+    const { rows: [writerAssignment] } = await admin.query<{ id: string }>(
+      `INSERT INTO staff_assignments (account_id, person_id, capability, scope_type, granted_by_account_id)
+       VALUES ($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1) RETURNING id`,
+      [writer.accountId, writer.personId],
+    );
+    const context = { accountId: writer.accountId, assignmentId: writerAssignment.id };
+    const commands = await admin.query(`
+      SELECT command.proname, command.prosecdef, owner.rolname, owner.rolbypassrls,
+             array_agg(grantee.rolname::text ORDER BY grantee.rolname) AS execute_roles
+        FROM pg_proc command
+        JOIN pg_namespace namespace ON namespace.oid=command.pronamespace
+        JOIN pg_roles owner ON owner.oid=command.proowner
+        CROSS JOIN LATERAL aclexplode(command.proacl) grant_row
+        LEFT JOIN pg_roles grantee ON grantee.oid=grant_row.grantee
+       WHERE namespace.nspname='app' AND command.proname IN (
+         'read_professional_knowledge_admin_staff_window',
+         'verify_professional_knowledge_publication_binding'
+       ) AND grant_row.privilege_type='EXECUTE'
+       GROUP BY command.proname, command.prosecdef, owner.rolname, owner.rolbypassrls
+       ORDER BY command.proname
+    `);
+    expect(commands.rows).toEqual([
+      {
+        proname: 'read_professional_knowledge_admin_staff_window', prosecdef: false,
+        rolname: 'xiaoshuyin_migrator', rolbypassrls: false, execute_roles: ['xiaoshuyin_app', 'xiaoshuyin_migrator'],
+      },
+      {
+        proname: 'verify_professional_knowledge_publication_binding', prosecdef: true,
+        rolname: 'xiaoshuyin_migrator', rolbypassrls: false, execute_roles: ['xiaoshuyin_app', 'xiaoshuyin_migrator'],
+      },
+    ]);
+    const proofArgs = [
+      candidate.versionId, release.revision, proof.proofId, proof.semanticBindingHash,
+      proof.reviewerAccountId, proof.reviewerPersonId, proof.reviewerIdentity, proof.staffAssignmentRef,
+      proof.qualificationRef, proof.qualificationScope, proof.scope,
+    ];
+    const decide = async (tx: pg.PoolClient, args = proofArgs) => {
+      const readContext = async () => (await tx.query(`
+        SELECT session_user, app_account_id(), app_person_id(), app_current_purpose(),
+               current_setting('app.professional_review_assignment_id', true) AS writer,
+               current_setting('app.professional_review_target_assignment_id', true) AS reviewer
+      `)).rows;
+      const before = await readContext();
+      const { rows } = await tx.query(
+        'SELECT valid, checked_at, valid_until FROM app.read_professional_knowledge_admin_staff_window($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',
+        args,
+      );
+      expect(await readContext()).toEqual(before);
+      expect(rows).toHaveLength(1);
+      return rows[0];
+    };
+    const read = (args = proofArgs) =>
+      withProfessionalKnowledgeAdminTransaction(fixture.pool, context, (tx) => decide(tx, args));
+    const soon = new Date(Date.now() + 60_000);
+    const later = new Date(Date.now() + 120_000);
+    const setWindows = async (writerEnd: Date | null, reviewerEnd: Date | null) => {
+      await admin.query('UPDATE staff_assignments SET valid_until=$2 WHERE id=$1', [writerAssignment.id, writerEnd]);
+      await admin.query('UPDATE staff_assignments SET valid_until=$2 WHERE id=$1', [assignment.id, reviewerEnd]);
+    };
+    for (const [writerEnd, reviewerEnd, expectedEnd] of [
+      [null, null, null],
+      [soon, later, soon],
+      [later, soon, soon],
+      [null, later, later],
+      [soon, null, soon],
+    ] as const) {
+      await setWindows(writerEnd, reviewerEnd);
+      const clock = await admin.query('SELECT clock_timestamp() AS now');
+      const result = await read();
+      expect(result).toEqual({ valid: true, checked_at: expect.any(Date), valid_until: expectedEnd });
+      expect(result.checked_at.getTime()).toBeGreaterThanOrEqual(clock.rows[0].now.getTime());
+    }
+    await withProfessionalKnowledgeAdminTransaction(fixture.pool, context, async (tx) => {
+      const version = await getProfessionalKnowledgeVersion(tx, candidate.versionId);
+      expect(version).not.toBeNull();
+      await expect(readProfessionalKnowledgeAdminStaffWindow(tx, { version: version!, proof }))
+        .resolves.toEqual({ status: 'RESOLVED', checkedAt: expect.any(Date), validUntil: soon });
+      const keys = [
+        `AUTH_ACCOUNT:${writer.accountId}`, `AUTH_ROW:${writerAssignment.id}`,
+        `AUTH_ACCOUNT:${reviewer.accountId}`, `AUTH_ROW:${assignment.id}`,
+      ];
+      for (const key of keys) {
+        const { rows } = await admin.query(
+          'SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS acquired', [key],
+        );
+        expect(rows).toEqual([{ acquired: false }]);
+      }
+      await expect(readProfessionalKnowledgeAdminStaffWindow(tx, {
+        version: version!, proof: { ...proof, proofId: 'different-proof' },
+      })).resolves.toEqual({ status: 'INVALID' });
+      await tx.query('SAVEPOINT authority_dependency');
+      await expect(tx.query('SELECT 1 / 0')).rejects.toMatchObject({ code: '22012' });
+      await expect(readProfessionalKnowledgeAdminStaffWindow(tx, { version: version!, proof }))
+        .resolves.toEqual({ status: 'UNAVAILABLE' });
+      await tx.query('ROLLBACK TO SAVEPOINT authority_dependency');
+    });
+
+    const denied = { valid: false, checked_at: null, valid_until: null };
+    for (const [index, mismatch] of [[1, release.revision - 1], [2, 'different-proof'], [7, writerAssignment.id]] as const) {
+      const args = [...proofArgs];
+      args[index] = mismatch;
+      await expect(read(args)).resolves.toEqual(denied);
+    }
+
+    await withRlsTransaction(fixture.pool, {
+      accountId: owner.accountId, personId: owner.personId, familyId,
+      purpose: 'PROFESSIONAL_KNOWLEDGE_CONSUMPTION', isolationLevel: 'REPEATABLE READ',
+    }, async (tx) => {
+      await expect(decide(tx)).resolves.toEqual(denied);
+    });
+
+    const delayedReviewer = new Date(Date.now() + 400);
+    await setWindows(null, delayedReviewer);
+    const blocker = await admin.connect();
+    const waiting = withProfessionalKnowledgeAdminTransaction(fixture.pool, context, async (tx) => {
+      try {
+        await blocker.query('BEGIN');
+        await blocker.query("SELECT pg_advisory_xact_lock(hashtextextended('AUTH_ACCOUNT:' || $1, 0))", [
+          reviewer.accountId,
+        ]);
+        const waitingDecision = decide(tx);
+        try {
+          await blocker.query(`DO $wait$
+            BEGIN
+              FOR attempt IN 1..200 LOOP
+                EXIT WHEN EXISTS (
+                  SELECT 1 FROM pg_stat_activity
+                  WHERE usename = 'xiaoshuyin_app' AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+                );
+                IF attempt = 200 THEN RAISE EXCEPTION 'expected reviewer authority lock wait'; END IF;
+                PERFORM pg_stat_clear_snapshot();
+                PERFORM pg_sleep(0.005);
+              END LOOP;
+            END
+          $wait$`);
+          await blocker.query('SELECT pg_sleep_until($1)', [delayedReviewer]);
+        } finally {
+          await blocker.query('ROLLBACK');
+        }
+        await expect(waitingDecision).resolves.toEqual(denied);
+      } finally {
+        blocker.release();
+      }
+    });
+    await waiting;
+    await setWindows(null, null);
+    await admin.query("UPDATE accounts SET status='DISABLED' WHERE id=$1", [reviewer.accountId]);
+    await expect(read()).resolves.toEqual(denied);
+    await admin.query("UPDATE accounts SET status='ACTIVE' WHERE id=$1", [reviewer.accountId]);
+    await admin.query(
+      'UPDATE staff_assignments SET revoked_at=clock_timestamp(), revoked_by_account_id=$2 WHERE id=$1',
+      [assignment.id, reviewer.accountId],
+    );
+    await expect(read()).resolves.toEqual(denied);
+  });
+
   it('rebinds the whole cohort after releasing the DB transaction for Approval and Qualification', async () => {
     const first = await publishConsumptionControl();
     const second = await publishConsumptionControl();
@@ -489,7 +649,7 @@ describe('family Professional Knowledge consumption full gate composition', () =
     let qualificationUnavailable = false;
     let approvalTransportFailureFor: string | undefined;
     const invalidQualificationFor = new Set<string>();
-    let proofRefOverride: string | undefined;
+    let proofRefOverride: { versionId: string; proofId: string } | undefined;
     let qualificationWindow: Partial<{ validFrom: string; validTo: string | null }> = {};
     let secondStage = 'ASSESSMENT';
     let dropCandidate = false;
@@ -542,7 +702,8 @@ describe('family Professional Knowledge consumption full gate composition', () =
             }
             return {
               status: 'RESOLVED' as const,
-              proof: { ...control.proof, proofId: proofRefOverride ?? control.proof.proofId, effectiveTo: proofEndFor(control) },
+              proof: { ...control.proof, proofId: proofRefOverride?.versionId === control.candidate.versionId
+                ? proofRefOverride.proofId : control.proof.proofId, effectiveTo: proofEndFor(control) },
             };
           },
           async revalidate() { throw new Error('This fixture begins with an unresolved proof reference'); },
@@ -597,6 +758,9 @@ describe('family Professional Knowledge consumption full gate composition', () =
 
       invalidQualificationFor.add(second.reviewer.accountId);
       await expect(consume()).resolves.toMatchObject({ versions: [{ id: first.candidate.versionId }] });
+      proofRefOverride = { versionId: second.candidate.versionId, proofId: 'different-publication-proof' };
+      await expect(consume()).rejects.toMatchObject({ code: 'RESOURCE_NOT_FOUND' });
+      proofRefOverride = undefined;
       invalidQualificationFor.add(first.reviewer.accountId);
       await expect(consume()).resolves.toMatchObject({ versions: [] });
       invalidQualificationFor.clear();
@@ -606,7 +770,7 @@ describe('family Professional Knowledge consumption full gate composition', () =
       await expect(consume()).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
       approvalTransportFailureFor = undefined;
 
-      proofRefOverride = 'different-publication-proof';
+      proofRefOverride = { versionId: first.candidate.versionId, proofId: 'different-publication-proof' };
       await expect(consume()).rejects.toMatchObject({ code: 'RESOURCE_NOT_FOUND' });
       proofRefOverride = undefined;
 
@@ -705,6 +869,7 @@ describe('family Professional Knowledge consumption full gate composition', () =
       await expect(consume()).rejects.toMatchObject({ code: 'RESOURCE_NOT_FOUND' });
       firstProofEnd = shortProofEnd;
 
+      invalidQualificationFor.add(second.reviewer.accountId);
       onApproval = async () => {
         onApproval = undefined;
         await admin.query(
@@ -712,6 +877,12 @@ describe('family Professional Knowledge consumption full gate composition', () =
           [second.assignment.id, second.reviewer.accountId],
         );
       };
+      let revokedCallbackStarted = false;
+      await expect(withVerifiedProfessionalKnowledgeConsumption(input, async () => {
+        revokedCallbackStarted = true;
+      })).rejects.toMatchObject({ code: 'RESOURCE_NOT_FOUND' });
+      expect(revokedCallbackStarted).toBe(false);
+      invalidQualificationFor.clear();
       await expect(consume()).rejects.toMatchObject({ code: 'RESOURCE_NOT_FOUND' });
     } finally {
       await pool.end();

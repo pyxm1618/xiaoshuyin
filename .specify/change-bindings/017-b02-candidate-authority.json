@@ -7,7 +7,10 @@
       "feature": "017-professional-knowledge-foundation",
       "specPath": "specs/017-professional-knowledge-foundation",
       "implementationPaths": [
-        "apps/server/api/src/services/professional-knowledge-consumption.ts"
+        "apps/server/api/src/services/professional-knowledge-consumption.ts",
+        "db/migrations/060_professional_knowledge_bounded_authority_decisions.sql",
+        "packages/domain/src/professional-knowledge-repository.ts",
+        "packages/domain/src/professional-knowledge.ts"
       ]
     }
   ]
