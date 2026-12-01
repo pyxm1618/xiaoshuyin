@@ -116,7 +116,7 @@ describe('R07 Digital Use node content registry', () => {
   });
 
   it('R07-REG-04 professional questionnaire nodes fail closed without fabricated content', () => {
-    for (const nodeCode of ['A1001', '01002', '01003']) {
+    for (const nodeCode of ['A1001', '01002', '01003', '01000']) {
       const content = resolveDigitalUseNodeContent(nodeCode);
       if (content === null || content.availability !== 'UNAVAILABLE') {
         throw new Error(`${nodeCode} must be UNAVAILABLE`);
@@ -146,7 +146,7 @@ describe('R07 Digital Use node content registry', () => {
   });
 
   it('R07-REG-05 structured and unregistered nodes return the explicit missing list', () => {
-    for (const nodeCode of ['A3011', 'A3012', 'A3001', 'A4005']) {
+    for (const nodeCode of ['A3011', 'A3012', 'A4002', 'A4005']) {
       const content = resolveDigitalUseNodeContent(nodeCode);
       if (content === null || content.availability !== 'UNAVAILABLE') {
         throw new Error(`${nodeCode} must be UNAVAILABLE`);

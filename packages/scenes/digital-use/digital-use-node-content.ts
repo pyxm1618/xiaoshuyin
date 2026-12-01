@@ -252,6 +252,56 @@ const TARGET_PAGE_CONTENT: Readonly<
   }),
 });
 
+const FAMILY_PREPARATION_CONTENT: Readonly<
+  Record<string, { readonly sectionHeading: string; readonly body: string | null }>
+> = Object.freeze({
+  A2004: {
+    sectionHeading: '## 原始需求正文镜像',
+    body: '你愿意和孩子一起商量手机使用时间吗？孩子的期待可能和你不同，一起商量后的安排也可能和你原来的想法不同。',
+  },
+  A2005: {
+    sectionHeading: '## 原始需求正文镜像',
+    body: '家庭使用手机联盟是家人一起为孩子提供支持。手机使用合约是家长和孩子一起商量并写下双方同意的使用约定。你愿意和孩子一起尝试这两种做法吗？',
+  },
+  A2006: {
+    sectionHeading: '## 内在动机',
+    body: '让孩子参与决定使用时间，给孩子表达想法和选择的机会。可以先商量一个孩子做得到的小步骤，试一试，再回顾哪里需要调整。听孩子说出感受，也说说你担心什么。你愿意试试换一种处理方式吗？',
+  },
+  A2007: {
+    sectionHeading: '## 时间线',
+    body: '请填入一个计划日期，或至少一项任务预计需要的天数。建立家庭使用手机联盟与制订手机使用合约可以同时准备。\n\n例如，预计与家庭成员沟通需要 6 天，或者选一个日期回顾进展。你也可以记录合约准备需要几天。这些时间供你回顾计划，系统尚未安排提醒。',
+  },
+  A2008: {
+    sectionHeading: '## 原始需求正文镜像',
+    body: '建立家庭使用手机联盟，是请家人一起支持孩子，并和孩子商量清楚的手机使用边界。改变已经形成的习惯可能需要时间。可以请家人先各提一件愿意做的事，再和孩子试行一项大家商量好的约定，让孩子也能说出自己愿意尝试的做法。你愿意继续尝试吗？',
+  },
+  A2009: {
+    sectionHeading: '## 亲子关系潜在问题',
+    body: '如果每次谈到手机使用就容易争执，或者双方渐渐不愿谈，这些沟通方式也可能值得进一步了解。你愿意先看看亲子关系评估的说明，再决定是否参加吗？也可以先返回首页。',
+  },
+  A3001: {
+    sectionHeading: '### 建立家庭手机使用联盟的原则和注意事项',
+    body: '准备和家人商量怎样一起支持孩子。先想想哪些人需要参与，包括平时照顾孩子的家长和祖父母。听听大家的想法，家长可以先说一件自己愿意做的事，比如吃饭时也把自己的手机放在一旁。准备沟通的同时，也可以继续选择目标和评估目标是否做得到。',
+  },
+  A4010: {
+    sectionHeading: '## A4001–A4012 详细子规格：《手机使用合约模版》忠实融合',
+    body: '如果孩子不愿签约，可以先暂停讨论合约，继续家庭使用手机联盟。从家长能做的事开始，例如听听孩子的想法、和家人沟通。只有孩子和家长分别同意，合约才能进入执行。',
+  },
+});
+
+export const FAMILY_PREPARATION_GUIDANCE = Object.freeze({
+  A2004: {
+    A2004_DISCUSS_WITH_CHILD:
+      '可以先问问孩子希望怎么安排手机使用时间，再说说你的期待和原因。听过彼此的理由后，可以回来回答。如果仍无法判断，也可以继续了解为什么要和孩子一起商量。',
+    ASSESSMENT_RESPONSE_DECLINED: '已记录这次暂不回答。准备好后，可以回来继续。',
+  },
+  A2005: {
+    A2005_LEARN_DURING_PRACTICE:
+      '有些细节可以在尝试家庭使用手机联盟、和孩子制订合约的过程中再了解。准备好后，可以回来选择是否愿意尝试。如果仍无法判断，也可以继续了解家庭联盟能提供什么支持。',
+    ASSESSMENT_RESPONSE_DECLINED: '已记录这次暂不回答。准备好后，可以回来继续。',
+  },
+} as const);
+
 export interface DigitalUseMissingContentItem {
   readonly contentKind:
     | 'PROFESSIONAL_APPROVED_CONTENT'
@@ -282,6 +332,7 @@ const UNAVAILABLE_CONTENT: Readonly<Record<string, readonly DigitalUseMissingCon
     A1001: PROFESSIONAL_CONTENT_MISSING,
     '01002': PROFESSIONAL_CONTENT_MISSING,
     '01003': PROFESSIONAL_CONTENT_MISSING,
+    '01000': PROFESSIONAL_CONTENT_MISSING,
   });
 
 const UNREGISTERED_CONTENT: readonly DigitalUseMissingContentItem[] = Object.freeze([
@@ -367,8 +418,8 @@ export function resolveDigitalUseNodeContent(
   if (nodeCode === 'A2001') return GENERAL_ADVICE_INVITATION;
   if (nodeCode === 'A2002') return FURTHER_ASSESSMENT_CONTENT;
   if (nodeCode === 'A2003') return FAMILY_EXPECTATIONS_CONTENT;
-  const targetPage = TARGET_PAGE_CONTENT[nodeCode];
-  if (targetPage !== undefined) {
+  const page = TARGET_PAGE_CONTENT[nodeCode] ?? FAMILY_PREPARATION_CONTENT[nodeCode];
+  if (page !== undefined) {
     return Object.freeze({
       nodeCode,
       contentVersion: DIGITAL_USE_NODE_CONTENT_VERSION,
@@ -376,10 +427,10 @@ export function resolveDigitalUseNodeContent(
       authorityKind: 'PRODUCT_FROZEN' as const,
       provenance: Object.freeze({
         ...DIGITAL_USE_PRODUCT_AUTHORITY,
-        sectionHeading: targetPage.sectionHeading,
+        sectionHeading: page.sectionHeading,
         contentVersion: DIGITAL_USE_NODE_CONTENT_VERSION,
       }),
-      body: targetPage.body,
+      body: page.body,
       question: null,
     });
   }
