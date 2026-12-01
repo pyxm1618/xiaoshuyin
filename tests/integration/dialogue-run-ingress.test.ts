@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import { auth, commandHeaders, createFamily, idemKey, loginWithLabel } from '../setup/api.js';
 import { createAdminPool } from '../setup/db.js';
+import { acceptInvite, addBoundAdultTargetToFamily, invite } from '../setup/participation.js';
 
 describe('Dialogue run admission through the authenticated Case message route', () => {
   let app: Awaited<ReturnType<typeof buildApp>>;
@@ -30,6 +31,15 @@ describe('Dialogue run admission through the authenticated Case message route', 
     });
     expect(createdCase.statusCode).toBe(201);
     const { id: caseId } = createdCase.json();
+    const otherActor = await addBoundAdultTargetToFamily(
+      { app, admin: database, close: async () => app.close() },
+      family.json().id,
+      'dialogue-run-other-actor'
+    );
+    const invitation = await invite(app, actor.token, caseId, otherActor.personId, idemKey('dialogue-invite'));
+    expect(invitation.statusCode).toBe(201);
+    const accepted = await acceptInvite(app, otherActor.token, invitation.json().inviteToken, idemKey('dialogue-accept'));
+    expect(accepted.statusCode).toBe(200);
     const headers = { ...auth(actor.token), 'idempotency-key': idemKey('dialogue-run') };
     const url = `/api/v1/cases/${caseId}/messages`;
     const content = '我还想说说孩子使用手机的事。';
@@ -76,10 +86,68 @@ describe('Dialogue run admission through the authenticated Case message route', 
     expect((await createFamily(app, stranger.token, 'dialogue-run-stranger')).statusCode).toBe(201);
     const denied = await app.inject({ url: statusUrl, headers: auth(stranger.token) });
     expect(denied.statusCode).toBe(404);
+    const otherActorRead = await app.inject({ url: statusUrl, headers: auth(otherActor.token) });
+    expect(otherActorRead.statusCode).toBe(404);
+    const otherActorReplay = await app.inject({
+      method: 'POST',
+      url,
+      headers: { ...headers, ...auth(otherActor.token) },
+      payload: { mode: 'DIALOGUE', content },
+    });
+    expect(otherActorReplay.statusCode).toBe(404);
 
     await database.query('UPDATE accounts SET session_epoch = session_epoch + 1 WHERE id = $1', [actor.accountId]);
     const revoked = await app.inject({ url: statusUrl, headers: auth(actor.token) });
     expect(revoked.statusCode).toBe(401);
     expect((await post(content)).statusCode).toBe(401);
+  });
+
+  it('rolls back message, audit, run and receipt if the receipt cannot commit', async () => {
+    const actor = await loginWithLabel(app, 'dialogue-run-rollback');
+    const family = await createFamily(app, actor.token, 'dialogue-run-rollback');
+    expect(family.statusCode).toBe(201);
+    const createdCase = await app.inject({
+      method: 'POST',
+      url: '/api/v1/cases',
+      headers: commandHeaders(actor.token, 'dialogue-run-rollback'),
+      payload: {},
+    });
+    expect(createdCase.statusCode).toBe(201);
+    const { id: caseId } = createdCase.json();
+    const { id: familyId } = family.json();
+    const post = () => app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${caseId}/messages`,
+      headers,
+      payload: { mode: 'DIALOGUE', content: '数据库提交失败时保留重试入口。' },
+    });
+    const headers = commandHeaders(actor.token, 'dialogue-run-rollback-message');
+    const counts = async () => (await database.query(
+      `SELECT
+         (SELECT count(*)::int FROM dialogue_messages WHERE case_id = $1) AS messages,
+         (SELECT count(*)::int FROM ai_runs WHERE case_id = $1) AS runs,
+         (SELECT count(*)::int FROM business_audit_events
+           WHERE family_id = $2 AND event_type = 'MESSAGE_RECORDED') AS audits,
+         (SELECT count(*)::int FROM idempotency_keys
+           WHERE actor_account_id = $3 AND response_body ? 'run_id') AS receipts`,
+      [caseId, familyId, actor.accountId]
+    )).rows[0];
+
+    const failureConstraint = `test_dialogue_receipt_failure_${crypto.randomUUID().replaceAll('-', '').slice(0, 12)}`;
+    if (!/^[0-9a-f-]{36}$/.test(actor.accountId)) throw new Error('Expected a fixture account UUID');
+    await database.query(
+      `ALTER TABLE idempotency_keys ADD CONSTRAINT ${failureConstraint}
+       CHECK (actor_account_id <> '${actor.accountId}'::uuid OR NOT (response_body ? 'run_id'))`
+    );
+    try {
+      expect((await post()).statusCode).toBe(500);
+      expect(await counts()).toEqual({ messages: 0, runs: 0, audits: 0, receipts: 0 });
+    } finally {
+      await database.query(`ALTER TABLE idempotency_keys DROP CONSTRAINT ${failureConstraint}`);
+    }
+
+    const retry = await post();
+    expect(retry.statusCode).toBe(201);
+    expect(await counts()).toEqual({ messages: 1, runs: 1, audits: 1, receipts: 1 });
   });
 });
