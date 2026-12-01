@@ -38,3 +38,11 @@ Implementation evidence provenance:
 | Local snapshot and external time | OPEN | Current same-snapshot rebind, no Provider network wait in the rebind transaction, cohort expiry fence, fresh release and revocation cases |
 | Interface and authority | OPEN | Exact proof and Reviewer linkage, ordinary runtime identity, non-enumerating denial, Provider outage, no generic Staff reads or authority writes |
 | Release protection | OPEN | Existing ADMIN, A / D1 and idempotency regressions plus PG18 migration and governance evidence |
+
+### Bounded authority decision admission
+
+- [ ] Exact forward path admitted by Owner before production implementation.
+- [ ] Normal ADMIN context and published evidence gate, exact two Staff locks and no RLS expansion.
+- [ ] Earliest expiry and clock proven with ordinary runtime in PostgreSQL 18.
+- [ ] Independent exact-head and post-merge evidence for Slice 24 B-01/M-01.
+- [ ] B-02 qualifies explicit Qualification INVALID as exclusion only after independent publication-proof and current Staff binding checks.
