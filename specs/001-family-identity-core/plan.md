@@ -855,3 +855,10 @@ tests/
 - 原 R-4 `RELATION_DESCRIPTOR`：为证明 provenance 而新增无正式需求的资料字段，已按审核意见删除，且不设替代字段。
 - 原 R-7（创建者 Person 的建立时机）：已撤销；Person 由首次登录建立，符合 spec US1「登录时建立 Account 与对应 Person」。
 - 原 R-5 中 `idempotency_keys` 无 RLS：已改为身份级 RLS。
+
+
+## 01 / 03 / O2 plan supplement — pending Owner/Legal approval
+1. Review actual technical §9 two-purpose limit and proposed redline, register exact topology before Authority edit; separate approval of actual guardian CASE notice/scope. Do not mark current grant sufficient.
+2. Independently review finite technical revocation serialization contract and real reachability; prepare existing-owned 001 route correction and exclusive #247 AI 2 read correction after Audit 1, actual PG proof. Can proceed before Legal and 01/03 release. Do not merge authority or widen gates.
+3. After approved Authority convergence, exact path/migration admission, implement finite consent chain and strict grant/current-read/revoke + scoped consumers; coordinate #265 and #247/FE-001, no concurrent shared writes. Verify old two purposes and privacy unchanged.
+4. Test real authority, both race orders, exact history and conflict invalidation, age/purpose isolation, review and all six checks. Independent Audit 2 only for exact implemented head; real external legal/professional/device evidence separate. No migration number yet; no production registry or Doc change in this proposal.
