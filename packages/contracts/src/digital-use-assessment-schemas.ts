@@ -137,7 +137,7 @@ export type DigitalUseContentProvenanceType = z.infer<typeof DigitalUseContentPr
 export const DigitalUseContentQuestion = z.strictObject({
   text: z.string().min(1),
   selection: z.enum(['SINGLE', 'MULTI']),
-  submissionKind: z.literal('TARGET_SELECTION'),
+  submissionKind: z.enum(['TARGET_SELECTION', 'CHOICE']),
   minSelections: z.number().int().min(0),
   maxSelections: z.number().int().min(1),
   options: z.array(
@@ -153,6 +153,7 @@ export const DigitalUseMissingContentItem = z.strictObject({
   contentKind: z.enum([
     'PROFESSIONAL_APPROVED_CONTENT',
     'APPROVED_CONTENT_VERSION',
+    'CLARIFICATION_STATE_UNAVAILABLE',
     'INTEGRATED_TRIAGE_EVIDENCE',
     'NODE_CONTENT_NOT_REGISTERED',
   ]),
@@ -161,7 +162,32 @@ export const DigitalUseMissingContentItem = z.strictObject({
 });
 export type DigitalUseMissingContentItemType = z.infer<typeof DigitalUseMissingContentItem>;
 
+export const A2001ChoiceResponse = z.strictObject({
+  choice: z.enum(['GENERAL_ADVICE', 'CONTINUE_DIGITAL_USE', 'OTHER_CONTENT']),
+});
+
 export const DigitalUseNodeContentResponse = z.strictObject({
+  quiz: z.strictObject({
+    preparationSectionHeading: z.string().min(1),
+    items: z.array(z.strictObject({
+      id: z.enum(['Q1', 'Q2', 'Q3', 'Q4', 'Q5']),
+      statement: z.string().min(1),
+    })).length(5),
+    options: z.array(z.strictObject({ value: z.boolean(), label: z.string().min(1) })).length(2),
+  }).optional(),
+  explicitIntentSubmission: z.strictObject({
+    when: z.literal('USER_EXPLICITLY_STATES_INTENT'),
+    field: z.literal('choice'),
+    acceptedValues: z.array(A2001ChoiceResponse.shape.choice),
+  }).optional(),
+  interview: z.strictObject({
+    fields: z.array(z.strictObject({
+      key: z.enum(['expectedDuration', 'reason', 'priorMethods', 'observedEffect', 'difficulties']),
+      label: z.string().min(1),
+      kind: z.enum(['DURATION_MINUTES_PER_DAY', 'TEXT']),
+    })).length(5),
+    unresolvedStates: z.array(z.enum(['UNKNOWN', 'NOT_COLLECTED', 'DECLINED', 'NOT_APPLICABLE'])),
+  }).optional(),
   nodeCode: z.string().min(1).max(64),
   contentVersion: z.string().min(1),
   availability: z.enum(['AVAILABLE', 'UNAVAILABLE']),
