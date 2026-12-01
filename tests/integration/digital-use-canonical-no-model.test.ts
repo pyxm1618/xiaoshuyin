@@ -1937,6 +1937,45 @@ describe('Slice 12 canonical no-model production orchestration', () => {
           goal: { ...goal, id: uppercase ? goal.id.toUpperCase() : goal.id },
         },
       });
+      const readDraftEffects = async () => (await admin.query(
+        `SELECT
+           ARRAY(SELECT to_jsonb(i) FROM intervention_instances i WHERE i.case_id=$1 ORDER BY i.id) AS selections,
+           ARRAY(SELECT to_jsonb(p) FROM plan_versions p WHERE p.case_id=$1 ORDER BY p.id) AS drafts,
+           ARRAY(SELECT to_jsonb(l) FROM plan_version_interventions l WHERE l.case_id=$1
+                 ORDER BY l.plan_version_id, l.position) AS links,
+           ARRAY(SELECT to_jsonb(a) FROM business_audit_events a WHERE a.family_id=$2 ORDER BY a.id) AS audits,
+           ARRAY(SELECT to_jsonb(k) FROM idempotency_keys k WHERE k.actor_account_id=$3
+                 AND k.command_type IN ('CASE_SELECT_INTERVENTION', 'CASE_PROPOSE_PLAN') ORDER BY k.id) AS receipts`,
+        [f.caseId, f.familyId, f.manager.accountId],
+      )).rows[0];
+
+      const expectDraftRollback = async (
+        table: string, rowScope: string, request: () => ReturnType<typeof selectIntervention>,
+      ) => {
+        const before = await readDraftEffects();
+        await admin.query(`
+          CREATE FUNCTION phase4_test_fail_draft_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN
+            RAISE EXCEPTION 'Phase 4 rollback fixture: %', TG_TABLE_NAME;
+          END;
+          $$`);
+        try {
+          await admin.query(`
+            CREATE TRIGGER phase4_test_fail_draft_insert AFTER INSERT ON ${table}
+            FOR EACH ROW WHEN (${rowScope}) EXECUTE FUNCTION phase4_test_fail_draft_insert()`);
+          try {
+            const failed = await request();
+            expect(failed.statusCode, `${table}: ${failed.body}`).toBe(500);
+            expect(failed.json()).toEqual({ code: 'INTERNAL_ERROR', message: 'An internal error occurred' });
+            expect(await readDraftEffects(), table).toEqual(before);
+          } finally {
+            await admin.query(`DROP TRIGGER phase4_test_fail_draft_insert ON ${table}`);
+          }
+        } finally {
+          await admin.query('DROP FUNCTION phase4_test_fail_draft_insert()');
+        }
+      };
+
       const defaultSelect = await selectIntervention();
       expect(defaultSelect.statusCode, defaultSelect.body).toBe(409);
       expect(defaultSelect.json()).toMatchObject({ code: 'ELIGIBILITY_UNVERIFIED' });
@@ -2043,6 +2082,9 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         expect(provisionalSelectionSeen).toBe(true);
         expect(await observedWrites()).toEqual(beforeDenied);
       }
+      if (!fixedReviewDay) {
+        await expectDraftRollback('intervention_instances', 'TRUE', selectIntervention);
+      }
       const [select, doubleSelection] = await Promise.all([selectIntervention(), selectIntervention()]);
       for (const result of [select, doubleSelection]) expect(result.statusCode, result.body).toBe(201);
       expect(doubleSelection.json()).toEqual(select.json());
@@ -2068,48 +2110,6 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       expect(defaultProposal.statusCode, defaultProposal.body).toBe(409);
       expect(defaultProposal.json()).toMatchObject({ code: 'ELIGIBILITY_UNVERIFIED' });
       catalogFixture.evaluateCommand = evaluateCommand;
-      if (!fixedReviewDay) {
-        const readDraftEffects = async () => (await admin.query(
-          `SELECT
-             ARRAY(SELECT to_jsonb(i) FROM intervention_instances i WHERE i.case_id=$1 ORDER BY i.id) AS selections,
-             ARRAY(SELECT to_jsonb(p) FROM plan_versions p WHERE p.case_id=$1 ORDER BY p.id) AS drafts,
-             ARRAY(SELECT to_jsonb(l) FROM plan_version_interventions l WHERE l.case_id=$1
-                   ORDER BY l.plan_version_id, l.position) AS links,
-             ARRAY(SELECT to_jsonb(a) FROM business_audit_events a WHERE a.family_id=$2 ORDER BY a.id) AS audits,
-             ARRAY(SELECT to_jsonb(k) FROM idempotency_keys k WHERE k.actor_account_id=$3
-                   AND k.command_type IN ('CASE_SELECT_INTERVENTION', 'CASE_PROPOSE_PLAN') ORDER BY k.id) AS receipts`,
-          [f.caseId, f.familyId, f.manager.accountId],
-        )).rows[0];
-
-        const beforeFaults = await readDraftEffects();
-        await admin.query(`
-          CREATE FUNCTION phase4_test_fail_draft_insert() RETURNS trigger LANGUAGE plpgsql AS $$
-          BEGIN
-            RAISE EXCEPTION 'Phase 4 rollback fixture: %', TG_TABLE_NAME;
-          END;
-          $$`);
-        try {
-          for (const [table, rowScope] of [
-            ['business_audit_events', "NEW.event_type = 'INTERVENTION_ELIGIBILITY_EVALUATED'"],
-            ['plan_version_interventions', 'TRUE'],
-            ['idempotency_keys', "NEW.command_type = 'CASE_PROPOSE_PLAN'"],
-          ]) {
-            await admin.query(`
-              CREATE TRIGGER phase4_test_fail_draft_insert AFTER INSERT ON ${table}
-              FOR EACH ROW WHEN (${rowScope}) EXECUTE FUNCTION phase4_test_fail_draft_insert()`);
-            try {
-              const failed = await propose(reviewAt);
-              expect(failed.statusCode, `${table}: ${failed.body}`).toBe(500);
-              expect(failed.json()).toEqual({ code: 'INTERNAL_ERROR', message: 'An internal error occurred' });
-              expect(await readDraftEffects(), table).toEqual(beforeFaults);
-            } finally {
-              await admin.query(`DROP TRIGGER phase4_test_fail_draft_insert ON ${table}`);
-            }
-          }
-        } finally {
-          await admin.query('DROP FUNCTION phase4_test_fail_draft_insert()');
-        }
-      }
       const [draft, doubleProposal] = await Promise.all([propose(reviewAt), propose(reviewAt)]);
       for (const result of [draft, doubleProposal]) expect(result.statusCode, result.body).toBe(201);
       expect(doubleProposal.json()).toEqual(draft.json());
@@ -2250,11 +2250,79 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         Object.assign(proposalHeaders, auth(resumed.token));
       }
 
-      const retired = await retireInterventionDefinition(appPool, {
+      const retire = () => retireInterventionDefinition(appPool, {
         actor: reviewer,
         definition: { id: definition.id, version: definition.version, contentHash: definition.contentHash, expectedRevision: definition.revision },
         approvalScope: 'DIGITAL_USE', idempotencyKey: 'phase4-retire-' + crypto.randomUUID(),
       }, TEST_ONLY_QUALIFICATION_PROVIDER);
+      const successorHeaders = latestHeaders();
+      const proposeSuccessor = () => propose(reviewAt, successorHeaders, goal, draft.json().id);
+      let retired;
+      if (!fixedReviewDay) {
+        for (const [table, rowScope] of [
+          ['business_audit_events', "NEW.event_type = 'INTERVENTION_ELIGIBILITY_EVALUATED'"],
+          ['plan_version_interventions', 'TRUE'],
+          ['idempotency_keys', "NEW.command_type = 'CASE_PROPOSE_PLAN'"],
+        ]) {
+          await expectDraftRollback(table, rowScope, proposeSuccessor);
+        }
+
+        // The second release check runs after the provisional write while the
+        // definition owner lock is held. Wait for the real retirement command
+        // to queue on that exact lock before either transaction can continue.
+        const beforeRetirement = Promise.withResolvers<void>();
+        const allowCommit = Promise.withResolvers<void>();
+        const verifyRelease = catalogFixture.verifyReleaseSet!;
+        let releaseChecks = 0;
+        catalogFixture.verifyReleaseSet = async (scope, decisions) => {
+          if (++releaseChecks === 2) {
+            beforeRetirement.resolve();
+            await allowCommit.promise;
+          }
+          return verifyRelease(scope, decisions);
+        };
+        const successor = proposeSuccessor();
+        let retirement: ReturnType<typeof retire> | undefined;
+        try {
+          await Promise.race([
+            beforeRetirement.promise,
+            successor.then((response) => {
+              throw new Error(`Proposal finished before reaching the post-write check: ${response.statusCode}`);
+            }),
+          ]);
+          retirement = retire();
+          const retirementOutcome = retirement.then(
+            () => { throw new Error('Retirement finished before the caregiver command released the lock'); },
+            (error: unknown) => { throw error; },
+          );
+          await Promise.race([retirementOutcome, vi.waitFor(async () => {
+            const { rows: [lock] } = await admin.query(
+              `SELECT EXISTS (
+                 SELECT 1 FROM pg_locks
+                  WHERE locktype='advisory' AND NOT granted AND objsubid=1
+                    AND classid::bigint=(hashtextextended($1, 0) >> 32 & 4294967295)
+                    AND objid::bigint=(hashtextextended($1, 0) & 4294967295)
+               ) AS waiting`,
+              ['INTERVENTION_DEFINITION:DIGITAL_USE:' + definition.interventionCode],
+            );
+            expect(lock.waiting).toBe(true);
+          }, { timeout: 3000, interval: 20 })]);
+          allowCommit.resolve();
+          const committed = await successor;
+          expect(committed.statusCode, committed.body).toBe(201);
+          expect(committed.json()).toMatchObject({ predecessorPlanVersionId: draft.json().id, version: 2 });
+          retired = await retirement;
+        } finally {
+          allowCommit.resolve();
+          catalogFixture.verifyReleaseSet = verifyRelease;
+          await Promise.allSettled([successor, retirement]);
+        }
+        const retryAfterRetire = await proposeSuccessor();
+        expect(retryAfterRetire.statusCode, retryAfterRetire.body).toBe(409);
+        expect(retryAfterRetire.json()).toMatchObject({ code: 'ELIGIBILITY_BLOCKED' });
+      } else {
+        retired = await retire();
+      }
       expect(retired.state).toBe('RETIRED');
       const staleReplay = await propose(reviewAt);
       expect(staleReplay.statusCode, staleReplay.body).toBe(409);
@@ -2311,7 +2379,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
            (SELECT count(*)::int FROM digital_use_contract_versions WHERE case_id=$1) AS contracts
          FROM cases WHERE id=$1`, [f.caseId],
       );
-      expect(rows).toEqual([{ phase: 'PLANNING', drafts: 1, selected: 1, contracts: 0 }]);
+      expect(rows).toEqual([{ phase: 'PLANNING', drafts: fixedReviewDay ? 1 : 2, selected: 1, contracts: 0 }]);
     } finally {
       catalogFixture.evaluate = undefined;
       catalogFixture.evaluateCommand = undefined;
