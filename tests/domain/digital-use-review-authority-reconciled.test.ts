@@ -400,6 +400,37 @@ describe('Slice 15 authority-reconciled review contracts and fingerprints', () =
     ).resolves.toEqual(valid);
   });
 
+  it.each(['RESOLVE', 'REVALIDATE'] as const)(
+    'T1502 requires every bound Professional source reference in %s',
+    async (mode) => {
+      const input = {
+        stream: 'FAMILY_ALLIANCE_REVIEW' as const,
+        scenePackageVersion: 'v1',
+        ...TEST_A5001_PACKAGE,
+      };
+      const valid = await new TestProfessionalReviewContentProvider().resolve(input);
+      if (valid === null) throw new Error('missing test package fixture');
+
+      const providerForSources = (sourceRefs: readonly string[]): ProfessionalReviewContentProvider => {
+        const value = { ...valid, proof: { ...valid.proof, sourceRefs } };
+        return { resolve: async () => value, revalidate: async () => value };
+      };
+      const actualSources = valid.proof.sourceRefs;
+      expect(actualSources).toHaveLength(1);
+      await expect(requireProfessionalReviewPackage(
+        providerForSources(actualSources), input, mode
+      )).resolves.toEqual(valid);
+
+      const sparseSources = [...actualSources];
+      sparseSources.length += 1;
+      for (const sources of [[], [' '], [...actualSources, '\t'], sparseSources]) {
+        await expect(requireProfessionalReviewPackage(
+          providerForSources(sources), input, mode
+        )).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+      }
+    }
+  );
+
   it('Finding #33: maps Review streams to GOALS minimum Case phase and rejects ASSESSMENT/PROBLEM_FORMULATION', () => {
     // The lifecycle authority must recognise the real Manifest stream
     // identities. Passing a sibling stream (e.g. `{...node, stream:

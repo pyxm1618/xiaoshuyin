@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
@@ -914,6 +914,47 @@ describe('Slice 15 authority-reconciled A5001/A5002 runtime', () => {
     expect((await getScene(app, f)).caseVersion).toBe(scene.caseVersion);
   });
 
+  it.each(['A5001', 'A5002'] as const)(
+    '%s rejects a published package with incomplete source provenance',
+    async (nodeCode) => {
+      const resolve = provider.resolve.bind(provider);
+      const sourceProof = vi.spyOn(provider, 'resolve').mockImplementation(async (input) => {
+        const resolved = await resolve(input);
+        if (resolved === null) return null;
+        return {
+          ...resolved,
+          proof: { ...resolved.proof, sourceRefs: [...resolved.proof.sourceRefs, ' '] },
+        };
+      });
+
+      try {
+        const label = `source-provenance-${nodeCode.toLowerCase()}`;
+        let fixture: BaseFixture;
+        let result: Awaited<ReturnType<typeof submitA5001>>;
+        if (nodeCode === 'A5001') {
+          const { f, scene, payload } = await prepareA5001(app, label);
+          fixture = f;
+          result = await submitA5001(app, f, scene, payload, label);
+        } else {
+          const { f, scene, payload } = await prepareA5002(app, label);
+          fixture = f;
+          result = await submitA5002(app, f, scene, payload, label);
+        }
+        expect(sourceProof).toHaveBeenCalled();
+        expect(result.statusCode).toBe(503);
+        expect(result.json()).toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+        expect(await reviewCounts(fixture, nodeCode)).toMatchObject({
+          artifacts: 0,
+          completed: 0,
+          events: 0,
+          idempotency: 0,
+        });
+      } finally {
+        sourceProof.mockRestore();
+      }
+    }
+  );
+
   it('T1503/T1506 production A5001 fails closed while the test-only exact package completes only A5001', async () => {
     provider.restore('FAMILY_ALLIANCE_REVIEW');
     const production = await prepareA5001(productionApp, 'a5001-prod-closed');
@@ -950,7 +991,10 @@ describe('Slice 15 authority-reconciled A5001/A5002 runtime', () => {
     const artifact = body.artifacts.find(
       (item: any) => item.type === 'DIGITAL_USE_A5001_EFFECT_EVALUATION'
     );
-    expect(artifact.data.professionalPackage).toMatchObject(TEST_A5001_PACKAGE);
+    expect(artifact.data.professionalPackage).toMatchObject({
+      ...TEST_A5001_PACKAGE,
+      sourceRefs: ['test://professional-authority/family_alliance_review/test-v1'],
+    });
     expect(artifact.data.subject.familyAllianceSubject.selectionRevision)
       .toBe(positive.scene.targetSelectionRevision);
     expect(artifact.data.subject.selectedTargets).toHaveLength(1);
@@ -1004,7 +1048,10 @@ describe('Slice 15 authority-reconciled A5001/A5002 runtime', () => {
       contractRevision: 1,
       contractStatus: 'ACTIVE',
     });
-    expect(artifact.data.professionalPackage).toMatchObject(TEST_A5002_PACKAGE);
+    expect(artifact.data.professionalPackage).toMatchObject({
+      ...TEST_A5002_PACKAGE,
+      sourceRefs: ['test://professional-authority/phone_use_contract_review/test-v1'],
+    });
     expect(artifact.data.a4012Boundary).toBe('OBSERVE_ONLY');
   });
 

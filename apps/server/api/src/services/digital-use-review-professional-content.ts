@@ -171,7 +171,11 @@ function packageMatches(
     proof.reviewerQualificationRef.trim().length > 0 &&
     proof.reviewerProofStatus === 'VALID' &&
 
+    Array.isArray(proof.sourceRefs) &&
     proof.sourceRefs.length > 0 &&
+    Array.from(proof.sourceRefs).every(
+      (sourceRef) => typeof sourceRef === 'string' && sourceRef.trim().length > 0
+    ) &&
     reviewedAt !== null &&
     effectiveFrom !== null &&
     publishedAt !== null &&

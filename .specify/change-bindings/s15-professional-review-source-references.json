@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "changeId": "s15-professional-review-source-references",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "015-digital-use-review-runtime-authority-reconciliation",
+      "specPath": "specs/015-digital-use-review-runtime-authority-reconciliation",
+      "implementationPaths": [
+        "apps/server/api/src/services/digital-use-review-professional-content.ts"
+      ]
+    }
+  ]
+}
