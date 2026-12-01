@@ -484,6 +484,10 @@ describe('Slice 24 current Case admission', () => {
       const concurrentPool = new Pool({ connectionString: appUrl, max: 1, connectionTimeoutMillis: 1_000 });
       let expiringStaff: { id: string; staffReads: number } | undefined;
       let onProjectionRead: (() => Promise<void>) | undefined;
+      let afterDocumentCommit: (() => void) | undefined;
+      let afterFinalStaffDecision: (() => void) | undefined;
+      let staffDecisions = 0;
+      let documentCommits = 0;
       let dispatchExpiry: { id: string; commits: number } | undefined;
       async function waitForStaffExpiry(id: string) {
         await vi.waitFor(async () => {
@@ -497,6 +501,19 @@ describe('Slice 24 current Case admission', () => {
         client.query = new Proxy(client.query, {
           apply(query, receiver, args) {
             const result = Reflect.apply(query, receiver, args);
+            if (afterDocumentCommit && args[0] === 'COMMIT' && ++documentCommits === 2) {
+              return Promise.resolve(result).then(rows => {
+                afterDocumentCommit?.();
+                return rows;
+              });
+            }
+            if (afterFinalStaffDecision && typeof args[0] === 'string' &&
+                args[0].includes('app.read_professional_knowledge_admin_staff_window') && ++staffDecisions === 4) {
+              return Promise.resolve(result).then(rows => {
+                afterFinalStaffDecision?.();
+                return rows;
+              });
+            }
             const dispatch = dispatchExpiry;
             if (dispatch && args[0] === 'COMMIT' && ++dispatch.commits === 2) {
               return Promise.resolve(result).then(async rows => {
@@ -789,6 +806,26 @@ describe('Slice 24 current Case admission', () => {
         dispatchExpiry = undefined;
         refs = [first.ref, second.ref];
         refs = [first.ref, second.ref];
+        const driftRevision = () => { transportEnv.EMBEDDING_MODEL_VERSION_OR_REVISION = 'changed-at-boundary'; };
+        refs = [writerControl.ref];
+        embed.mockClear();
+        afterDocumentCommit = driftRevision;
+        await expect.soft(generate(writerControl)).rejects.toMatchObject({ code: 'STALE' });
+        expect.soft(documentCommits).toBe(2);
+        expect.soft(embed).not.toHaveBeenCalled();
+        expect.soft(await projectionRows(writerControl.versionId)).toEqual([]);
+        afterDocumentCommit = undefined;
+        transportEnv.EMBEDDING_MODEL_VERSION_OR_REVISION = 'fixture-revision';
+
+        const finalConfigControl = await publishControl(reviewer, assignmentId, 'Synthetic final config control');
+        refs = [finalConfigControl.ref];
+        afterFinalStaffDecision = driftRevision;
+        await expect.soft(generate(finalConfigControl)).rejects.toMatchObject({ code: 'STALE' });
+        expect.soft(staffDecisions).toBe(4);
+        expect.soft(await projectionRows(finalConfigControl.versionId)).toEqual([]);
+        afterFinalStaffDecision = undefined;
+        transportEnv.EMBEDDING_MODEL_VERSION_OR_REVISION = 'fixture-revision';
+
         const concurrentDefinitionId = await seedIntervention('S24_CONCURRENT_RETIRE');
         const interventionControl = await publishControl(reviewer, assignmentId, 'Synthetic concurrent retirement control', {
           definitionId: concurrentDefinitionId, definitionVersion: 1, contentHash: definitionContentHash,

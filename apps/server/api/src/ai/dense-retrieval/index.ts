@@ -229,6 +229,11 @@ async function generateProjection(input: GenerationInput): Promise<readonly stri
   const env = Object.freeze({ ...deps.embedding.env });
   const config = loadDenseConfig(env, 'document');
   const fingerprint = denseConfigFingerprint(config);
+  const assertCurrentDocumentConfig = () => {
+    if (!isDeepStrictEqual(config, loadDenseConfig(deps.embedding.env, 'document')) || deps.embedding.transport !== transport) {
+      fail('STALE', 'DENSE_PROJECTION_AUTHORITY_CHANGED');
+    }
+  };
   const initial = await withProfessionalKnowledgeAdminTransaction(pool, actor, async tx => {
     const snapshot = await readDocumentSnapshot(tx, versionId, config, fingerprint, deps, false);
     const { rows: [clock] } = await tx.query<{ now: Date }>('SELECT clock_timestamp() AS now');
@@ -247,8 +252,8 @@ async function generateProjection(input: GenerationInput): Promise<readonly stri
     lock: boolean,
   ) {
     const snapshot = await readDocumentSnapshot(tx, versionId, config, fingerprint, deps, lock);
-    if (!isDeepStrictEqual(snapshot, initial) || !isDeepStrictEqual(authority, initialAuthority) ||
-        !isDeepStrictEqual(config, loadDenseConfig(deps.embedding.env, 'document')) || deps.embedding.transport !== transport) {
+    assertCurrentDocumentConfig();
+    if (!isDeepStrictEqual(snapshot, initial) || !isDeepStrictEqual(authority, initialAuthority)) {
       fail('STALE', 'DENSE_PROJECTION_AUTHORITY_CHANGED');
     }
     // Only immutable results from the completed owner calls enter this transaction.
@@ -284,7 +289,9 @@ async function generateProjection(input: GenerationInput): Promise<readonly stri
       configuredModelVersionOrRevision: config.modelVersionOrRevision,
       outputType: 'dense', denseDimension: config.denseDimension, items: batch.map(chunk => chunk.text),
     };
-    const outcome = await embedDocumentWithinAuthority(pool, env, transport, request, config.totalBudgetMs, authorityExpiresAt);
+    const outcome = await embedDocumentWithinAuthority(
+      pool, env, transport, request, config.totalBudgetMs, authorityExpiresAt, assertCurrentDocumentConfig,
+    );
     if (outcome.kind === 'FAILED') embeddingFailure('DOCUMENT', outcome.failure);
     const vectors = normalizeDenseDocumentResult(request, outcome.result);
     batch.forEach(({ pointer, pointerHash, chunkHash }, index) => projected.push({
@@ -317,6 +324,7 @@ async function generateProjection(input: GenerationInput): Promise<readonly stri
     if (staff.status !== 'RESOLVED') fail('STALE', 'DENSE_PROJECTION_STAFF_AUTHORITY_EXPIRED');
     const finalDeadline = Math.min(authorityExpiresAt, staff.validUntil?.getTime() ?? Infinity);
     const { rows: [clock] } = await tx.query<{ now: Date }>('SELECT clock_timestamp() AS now');
+    assertCurrentDocumentConfig();
     if (!clock || !(clock.now.getTime() < finalDeadline)) {
       fail('STALE', 'DENSE_PROJECTION_AUTHORITY_EXPIRED');
     }
@@ -333,6 +341,7 @@ async function embedDocumentWithinAuthority(
   request: EmbeddingRequest,
   budgetMs: number,
   expiresAt: number,
+  assertCurrentDocumentConfig: () => void,
 ) {
   const sampledBefore = performance.now();
   const { rows: [clock] } = await pool.query<{ now: Date }>('SELECT clock_timestamp() AS now');
@@ -344,6 +353,7 @@ async function embedDocumentWithinAuthority(
   // caps the transport timeout to its remaining total budget.
   let started = false;
   const now = () => {
+    assertCurrentDocumentConfig();
     const current = Math.ceil(dbTime + performance.now() - sampledBefore);
     if (current + (started ? 0 : budgetMs) >= expiresAt) {
       fail('DENIED', 'DOCUMENT_PROCESSING_PERMISSION_EXPIRED');
