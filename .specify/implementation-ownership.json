@@ -43,6 +43,19 @@
       }
     },
     {
+      "id": "a4003-usage-episode-state-migration-061",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/061_a4003_usage_episode_state.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "a4003-continuous-usage"
+        ]
+      }
+    },
+    {
       "id": "compliance-package",
       "match": {
         "kind": "PREFIX",
