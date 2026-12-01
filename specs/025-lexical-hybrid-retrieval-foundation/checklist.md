@@ -2,7 +2,7 @@
 
 **Feature**: [冻结规格](spec.md) · [计划](plan.md) · [任务](tasks.md)
 **Created**: 2026-11-29
-**状态**: Plan AI 2 要求质量自检，待确切提交的独立 Audit 1。勾选只表示已在规划中核查该项。所有实现／真实验证仍未执行。
+**状态**: T2504 定向规划质量自检，待 Main 正式证据和本候选独立 Audit 1。勾选表示规划自检。既有机制和 T2410 实测记录见 Plan，025 集成尚未执行。
 
 ## Traceability
 
@@ -14,7 +14,7 @@
 
 - [x] CHK004 规划范围是两个可单独验证的技术机制及有门槛的内部 Candidate B 集成。
 - [x] CHK005 分支边界排除面向用户的功能、新路由、生产启用及 V2–V5 能力。
-- [x] CHK006 机制路径分离且精确。022、024、017、schema、迁移、CI 和共享路径保持现有归属。
+- [x] CHK006 机制路径分离且精确，新增唯一 025 index.ts 需独立 EXACT 登记。022、024、017、schema、迁移、CI 和共享路径保持现有归属。
 
 ## Product Fidelity
 
@@ -30,13 +30,13 @@
 
 ## Verification
 
-- [x] CHK013 下表覆盖每个 FR、AS 与 SC。任务历史 [REQ]/[VERIFY] 固定到第一份含冻结 Spec 与任务的规划 PR，实际集成接口、生产路径与运行方式由 T2504 后的定向复审补齐。
+- [x] CHK013 下表覆盖每个 FR、AS 与 SC。任务历史 [REQ]/[VERIFY] 固定到第一份含冻结 Spec 与任务的规划 PR，本定向候选已列实际 024 入口、准确的 025 路径与可执行验证，等待独立复审。
 - [x] CHK014 独立机制任务可在不削弱上游守卫、夹具和验收期望的前提下完成。
-- [x] CHK015 G1 的默认 PG 真实用例显式 skip。正向仅由 S25_LEXICAL_PG_VERIFY=1 独立触发。PG18 两扩展、词典差异、runtime 角色及独立 oracle 的证据分开列明，业务 FORCE RLS 留在 T2505。真实外部与完整链结论留在 T2506。
+- [x] CHK015 T2503 机制正向由 S25_LEXICAL_PG_VERIFY=1 独立触发。T2505 默认在 stock PG 跑真实缺扩展负例，严格 022 lane 分别验证词典、角色、FORCE RLS、尾部及两支 oracle。T2506 单次外发须独立授权与实跑。
 
 ## Review Decision
 
-- [x] CHK016 就独立机制而言没有未解决 Authority 决策。024 实物与合法调用权未获证，需 T2504 与受影响的重新冻结。
+- [x] CHK016 无新 Authority 决策。已核对实际合入的 T2410 受限调用契约。T2504 仍须 Main 正式证据，本规划、Owner 及实现许可各自验收。
 - [x] CHK017 第一组路径独立，机制验证可以先在同一未合入的实现 PR 进行。最终实现和 schemaVersion 4 关闭须按计划用真实 merged PR、GOVERNANCE 登记树和有效证据完成。
 
 ## Cross-artifact coverage
@@ -54,7 +54,7 @@
 | Gate | 规划检查结果 |
 |---|---|
 | 确切规格与追溯 | 冻结 blob 4f8c8d3631403f4138d5d5e62e5b1e5fd24cac35。对应 7/7 FR、6/6 AS、3/3 SC。 |
-| 独立机制准入 | 候选路径已核对无重叠且拟新增。未有独立 Audit 1、规划合入、生产归属预授权或 Developer 准入。 |
-| 集成定向冻结 | BLOCKED，待 024 审计合入的兼容接缝、使用权和真实路径证据。 |
+| 独立机制准入 | #187 已合入初始规划，#188 已登记两个机制 EXACT 路径，#213 为单一未合入实现。待 025 集成入口独立登记和开发许可。 |
+| 集成定向冻结 | T2410 实物已合入且初步核对范围。当前候选等待 Main 正式验证、该候选独立 Audit 1、Owner 合入及精确入口归属。 |
 | 任务关闭计划 | 固定七条具体机器证据。PLANNING 初始四文件、GOVERNANCE 全部实际归属和 IMPLEMENTATION 单一完整 PR。通过提前合入的独立 provenance registry 记录之后，另开证据 PR。 |
 | Stage A 和释放 | NOT_EVALUATED，本轮只有规划。正式 Gold 和生产由各自 owner 控制。 |

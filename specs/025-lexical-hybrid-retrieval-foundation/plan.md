@@ -3,8 +3,8 @@
 **Feature**: [025 冻结规格](spec.md)
 **Date**: 2026-11-29
 **V1 Phase**: Phase 3 — 专业知识与 AI
-**状态**: Plan AI 2 候选，待独立 Audit 1。集成规划冻结待 024 可审核实物
-**规划基线**: main e6c24f6776b41f201a83e03c047bf88e8c5da8c5。冻结规格提交 2290c537de4f03c9d70543e54d77967b993660d2，blob 4f8c8d3631403f4138d5d5e62e5b1e5fd24cac35。
+**状态**: T2504 定向规划草案。待 Main 正式验证及独立 Audit 1
+**规划基线**: Main a9ea436d756568c0bfa526a8b1629e0a30d3b3e9。首次规划基线 e6c24f6776b41f201a83e03c047bf88e8c5da8c5。冻结规格提交 2290c537de4f03c9d70543e54d77967b993660d2，blob 4f8c8d3631403f4138d5d5e62e5b1e5fd24cac35。
 
 ## Upstream Traceability
 
@@ -16,7 +16,7 @@
 
 ## Summary
 
-在现有模块化 API 服务内实现两个可独立复用的机制。一个函数将两支已验证的名次合并，另一个通过现有 PG 客户端仅排序已经准入的 chunk 全集。分别用纯函数和真实 PostgreSQL 测试证明机制。各自通过前置准入后可先行，两个任务无共享可写路径。完整 Candidate B 以 024 已审计合入的同轮资格、确切版本/chunk 和重排前 dense 排名接缝为上游。集成门之前只锁验证要求，集成接口、实现落点和固定验证入口的实际调用等实物出现后作定向重新冻结和确切提交审阅。
+在现有模块化 API 服务内实现两个可独立复用的机制。一个函数将两支已验证的名次合并，另一个通过现有 PG 客户端仅排序已经准入的 chunk 全集。分别用纯函数和真实 PostgreSQL 测试证明机制。各自通过前置准入后可先行，两个任务无共享可写路径。完整 Candidate B 以 024 已审计合入的同轮资格、确切版本/chunk 和重排前 dense 排名接缝为上游。本次仅根据已合入的 T2410 实物定向冻结调用、路径和验证入口，独立审阅与实现准入仍须分别完成。
 
 ## Technical Baseline
 
@@ -26,7 +26,7 @@
 **Testing / Eval**: Vitest 确定性、真库与安全边界验证。正式 Promptfoo / Gold 与候选质量比较由批准路径处理。
 **Deployment target**: 仅受控 Stage A 技术证据。目标运行阶段的兼容性与切换由其 release gate 确认。独立 PG Vitest 命令拥有并清理本轮 Docker 资源，不使用开发共享数据库或添加正式环境变量。
 
-### 远端核对和范围
+### 首次规划时的远端核对（历史）
 
 - 四 Authority blob 与冻结 Spec 相同。cb77a57 至 b3a056c 只变实现路径登记。b3a056c 至 e6c24f6 只变 CI，#182 已合入 scratch pgvector 初始化。#186 唯一改动是原始 Spec，审阅和证据保留在 #186。写计划前远端无其他 025 分支。前端 main c707f95，#26 前端治理、#29 微信传输／窄屏与探针、#30 FE-002 规格均与 025 私有链无共享路径。
 - 016/017 #57/#58 与后续修复已合入，保留权威。Digital Use v1 knowledge refs 为空。批准的 Professional Reviewer / Legal Authority 当前缺席。018 reconciled planning head 5754953 的 T1801 仍因真实语料／评审者受阻，未见已发布 Gold。021 #168 仍 OPEN，真实 sparse 凭证受阻。两者均不阻挡 025 机制测试。
@@ -45,7 +45,7 @@
 
 ### 1. 可独立验证的词法机制
 
-025 私有词法模块只对已完整准入的稳定 ID/原始 chunk 文本绑定列表及同一 Query 排名。调用参数按已有 node-postgres 客户端，运行在调用方已验证并持有的事务内。机制入口为 rankLexical(client, query, admittedChunks, expectedDictionary)，client 仅需现有 PoolClient 的 query 能力，admittedChunks 为只读 {chunkId, text} 列表，expectedDictionary 是环境已核验的非空实际字典设置，从受控配置取得。模块不创建连接、不解析身份或接收 public 请求。T2504 以前仅通过隔离测试使用。只有后续受审集成调用者可从真实 024 同轮绑定构造列表。上游无法在受控事务/同轮规则下提供原文、全集或绑定时停止。输入保留完整身份，排序结果只返回原 ID、有限技术分数及连续名次。同支重复、空白文本/ID、畸形或越界返回视为无效。数据库/配置失败直接交由集成结果分类。
+025 私有词法模块只对已完整准入的稳定 ID/原始 chunk 文本绑定列表及同一 Query 排名。调用参数按已有 node-postgres 客户端，运行在调用方已验证并持有的事务内。机制入口为 rankLexical(client, query, admittedChunks, expectedDictionary)，client 仅需现有 PoolClient 的 query 能力，admittedChunks 为只读 {chunkId, text} 列表，expectedDictionary 是环境已核验的非空实际字典设置，从受控配置取得。模块不创建连接、不解析身份或接收 public 请求。T2505 仅按下文 Design 3 收窄 query 参数类型，原实现行为保持。只有受审集成调用者可从实际 024 同轮绑定构造列表。上游无法在受控事务/同轮规则下提供原文、全集或绑定时停止。输入保留完整身份，排序结果只返回原 ID、有限技术分数及连续名次。同支重复、空白文本/ID、畸形或越界返回视为无效。数据库/配置失败直接交由集成结果分类。
 
 采用现有参数绑定 SQL 和物化 admitted relation。仅将本轮受控、已验证完整的 ID 与正文平行数组绑定为行，检查身份与文本到行的一一对应后才评分。使用同一确认有效的 public.jiebacfg 对 chunk 运行 to_tsvector，对原 Query 运行 plainto_tsquery，以 @@ 确定匹配。对匹配用 ts_rank_cd(..., 0) 降序，平局用 PostgreSQL COLLATE "C" 按原稳定 ID UTF-8 字节升序。固定词法窗口 20，连续名次从 1 起。拒绝空白 Query。非空 Query 产生空 tsquery 或无匹配时，保留真实执行及其零结果状态。空全集由集成权威先独立验证，字典缺失或读库异常不生成空成功。仅使用同轮已核验的 pg_jieba extension、配置、活跃字典和版本。独立夹具快照记录镜像 digest、扩展/配置、已加载字典名与实际字节摘要以及差异词探针。配置/字典由有权的隔离环境准备者验证，应用角色无 DDL 或提升权限。开始词法查询前在同事务检查 pg_jieba 已注册、public.jiebacfg 存在、current_setting('pg_jieba.user_dict', true) 与绑定的字典设置一致。设置名一致只证明配置绑定，实际文件字节和差异词仍须实证。实际运行时可重新检查的配置及部署绑定须由集成计划对照实物选定。词法不先用 dense Top K 限定输入。
 
@@ -61,15 +61,21 @@
 
 ### 3. 024 同轮接缝与最小集成门
 
-T2504 只读，核对 current main 实际合入改动、独立 exact-head 审阅、现行路径和验证证据。确认输出来自一个可组合快照，提供已验证的 actor/purpose/Case 与 Consent/Compliance/Safety 边界、当前 Scene/Intervention 及 017 资格、精确版本/来源/内容/chunk 身份和文字、完整准入全集及覆盖、同一 query 的重排前 dense 排名与兼容配置。核查 024 已合入接缝可执行的授权和版本刷新方式，且允许 025 调用路径和足够证据证明 020 新逻辑调用前授权、受限重试和快照完整性。允许多个已审且合入的 024 交付组合。完整 C 的 live 收尾与 B 合用接缝可分别验证。024 私有文件、SQL 表、规划中的方法签名、C 已重排 Top Context 和 fixture 皆不构成接缝。若缺任何项，记录精确缺口，等待 024 正常交付或由 Owner 授权上游有限更改和审阅。025 不写 024/017/020/023。
+#274 提供 024 资格、投影和 dense 路径，#275 冻结 T2410，#287 实装。#287 exact head `fb6b3b06b3553bf37b6d0afdd0d46723340ff5ff` 完成独立 Audit 2 及六项检查。合入 Main `a9ea436d756568c0bfa526a8b1629e0a30d3b3e9` 的父提交是原 Main `99f9a508c16a26300f711a1a0c5109697a39ecf4` 与该 head，tree `a385aa22635574462b6f0ba74c6259b53109240f` 与该 head 相同。候选 canonical 产物 15479470931 记录 3815 通过、0 失败、20 跳过。本地 stock 16/16、严格 PG18 4/4，含普通角色、真实扩展、词典和 D02。正式准入时重查合入 Main CI 46629258754、治理 46629258997、独立审计原始记录及准确上传产物。发生 Main 漂移则复核差异与新检查。 [#287](https://github.com/pyxm1618/xiaoshuyin/pull/287) · [候选归档](https://github.com/pyxm1618/xiaoshuyin/actions/runs/46627007478/artifacts/15479470931)
 
-实物满足后，先定向更新这三份规划，冻结真实接口、路径／ownership、调用时序、真库测试及 live 命令。以该新确切 head 重跑 Analyze 和独立 Audit 1，完成相应准入之后才启动集成。既有纯机制的精确参数与路径仅因实物不兼容且受审变更才修改。T2505 固定验证入口与 T2504/T2506 的证据路径仅给任务合同提供可追溯锚点，不提前准入写入，也不假设 024 的接口、目标运行路径或实际测试命令。定向规划 PR 保持本次准入版 T2501–T2507 的任务编号和 [REQ]/[VERIFY] 文本逐字一致，只在正文与表格中补齐已观察的接缝、实现路径、具体运行步骤和相应归属。发现任务合同需实质重开时暂停，向 Owner 报告现行历史来源约束。若需要新持久化、扩展生产部署、共享文件、绕开授权或改变 Authority，则暂停受影响集成。当前不批准任何集成生产/测试写路径。
+- 当前 017 消费 owner（实际 blob `b019d9459187e566be0de21be9c829957f17df09`）由 024 委托核查已验证 actor、Family、Case 与目标绑定、Scene/Intervention、资格、Consent、Compliance、Safety、版本、来源及消费 RLS。#58、#274、020 公开端口 #153/#175 和 023 端口 #172 均已合入，020/023 只经公开 `index.ts` 使用。025 不提供资格、权威事实或 caller supplied 候选 ID。
+- 唯一新增生产落点 `apps/server/api/src/ai/lexical-hybrid-retrieval/index.ts` 固定组装 024 服务内部 `retrieveCandidateBContext`（blob `aae4dac4ae09404a34a56b8a572fbe048467c607`）。输入沿用已认证的 pool/actor/familyId/caseId/targetPersonId/query，以及受信任 owner、020/023 与两个精确许可读取依赖。内部入口类型由 `Parameters<typeof retrieveCandidateBContext>[0]` 排除 `candidateB` 得出，固定操作在模块中组装。请求、调用者和通用配置均不得传回调。无新增生产布线。
+- `readLexicalBinding(db)` 只收到 `CandidateBDatabase`，用固定只读 catalog/settings SQL 返回实际 pg_jieba、版号、`public.jiebacfg` 与活动词典，缺项返回 null。预期配置的字典 SHA-256 来自独立核验的部署字节，由受信任服务设置固定；与请求隔离。缺部署绑定则阻断，不把 022 测试字典设为生产默认。024 将 SHA 和实测回执绑定到 B attempt，后续在 owner 决策中重读。两操作只获限于当前事务与操作期限的 `query(sql, values)`，必须等待固定参数化 SQL，禁写入、角色/事务控制及缓存、记录、外发原文。未执行、失败或悬挂查询阻断决定。
+- `select(db, {attemptId,query,corpus,denseRanking})` 获冻结的同轮原文全集和 dense `{id,distance}` 窗口。024 验证全集兼容投影，并逐项重建文本。以权威行的 exact version ID/revision/semver、content/source-set/pointer/chunk hashes 和来源 ref/version/hash/locator 绑定两支身份。025 对全集调用 rankLexical，检查两支覆盖和顺序、调用原 fuseRankings，再只返回 `{attemptId, ids}`。024 核验本轮 1–20 个唯一准入 ID 并组装精确 023 payload。释放为已证 EMPTY 或至多五条许可引用和技术 provenance，dense 窗外项距离为 null，不释放原文或原始权威对象。
+- `lexical-rank.ts` 仅将参数缩窄成 `query<Row extends QueryResultRow>(sql: string, values?: unknown[]): Promise<QueryResult<Row>>`，兼容 024 facade 和既有 pg Client/PoolClient 测试。SQL、行为、原测试及 rrf.ts 保持。无强转至 raw PoolClient 或引入 024 私有文件。
+- #187 仍为原 PLANNING。#188 已登记两机制 EXACT 路径。#213（远端 `6679383e7360cf5aa30f862d70c5509c6713bc40`）为唯一未合入的实现草稿。定向规划只改 plan/tasks/checklist；保留冻结 Spec 和历史任务 [REQ]/[VERIFY]。等 Main 证据、独立 Audit 1 与 Owner 合入规划，再另行登记唯一 EXACT index.ts。确认 Developer 授权后同步 #213 到实际 Main、核对竞争路径、原机制差异及权限，再开始 RED。任何接缝、权威或路径冲突都停止相关项。
 
 ### 4. 集成不变量和证据
 
 - 权限边界：两支绑定同一 verified corpus、精确文本、Query/config 和尝试，所有资格在词法和 dense 各自打分前限定。不得用 caller IDs 授权。任何必须门禁未知、缺兼容向量、非空 dense 意外为空、ID/来源冲突或跨轮重放均失败关闭。明确授权范围和完整性均得到正证的空全集返回空。两支零结果、无重排，以计数证明。非空全集下允许真实词法零命中并输出正常 dense RRF，前提为本轮词法已实跑、参数和完整 dense 都证明。
 - API / 合同：消费 020 与 023 的 index.ts，不导入 adapter 私有模块，不改 route/app/OpenAPI/FE。将唯一、有限且有效的融合结果按确定顺序提交恰好一次 023 逻辑操作。同 request 当轮对比精确 ID set、无重复、有效有限分数、连续名次、归一化降序和同分输入顺序，按名次截至 5。每项保留最小可授权来源/版本和分数信息。不得把 023 技术排名、未钉住的 provider revision 或未知成本呈现为生产结果。
 - 外发与并发：在读排名、发起每次新的 020 document/query 或 023 逻辑调用、释放结果前，通过所属权威重新核验本轮资格、版本、配置与精确 payload 许可。外发只供本轮明确准许的非个人受控样本，许可覆盖适配器同内容及有限期限重试。要求单次物理发送／逐发送复核但端口无法执行时，BLOCKED 且发送为零。保持逻辑次数与物理尝试分账。漂移后无本轮新逻辑调用或结果释放，也无跨请求重放、fallback、自定义 retry 或软化上游边界。数据库事务不跨外部 await，最终释放前核验权威快照、词典与配置没有实质漂移。
+- 许可与时钟：词典实测回执在初次 020 query 许可前；许可绑定 B route/attempt/词典 fingerprint、query SHA、完整 cohort、020 配置和精确重试参数。023 许可另绑定准确有序 chunk 及来源身份、配置、source rights、permission ref 和 21 秒预算。024 在外部 await 前的 post-COMMIT 边界以推进的数据库时钟校验当前配置及到期点，020 后和 023 后分别重新准入与重查权限/完整语料/实际词典。原 024 admin 文档入口保留，由另核准的 B 文档许可授权。要求逐物理重审或限制仅一物理发送而适配器无法实现时，在发起逻辑调用前 fail closed。
 - Evidence：独立 Oracle 用授权样本、精确 chunk 及落库 float 表示机制复算两支窗口、技术分数、RRF 和最终截取，核验真实 023 归一化 ID/名次/分数与精确提交集合。不比较或重现供应商的内部打分。独立记录离线、实库、020 document/query、023 与集成结果及原因。正向 Stage A 需要同一可追溯 subject 与一次连贯尝试中实际完成全部步骤。资质、批准、密钥或真正环境不可得则如实 BLOCKED 或 NOT_VERIFIED。正式评测、运营或生产数据处理状态单独留待其 owner。
 
 ## Project Structure
@@ -82,9 +88,10 @@ T2504 只读，核对 current main 实际合入改动、独立 exact-head 审阅
 | tests/ai/lexical-hybrid-rrf.test.ts | T2502 纯离线验证。现有生产归属不包含此测试路径。 |
 | apps/server/api/src/ai/lexical-hybrid-retrieval/lexical-rank.ts | T2503 仅受限 PG 词法排名。新生产路径，需独立 EXACT ownership。 |
 | tests/db/lexical-hybrid-lexical-rank.test.ts | T2503 隔离库安排、验证证据和关停。复用 022 文件只读。 |
+| apps/server/api/src/ai/lexical-hybrid-retrieval/index.ts | T2505 固定 025 服务调用、真实词典回执和同轮两支融合；独立 EXACT 登记后才可写。 |
 | .specify/change-bindings/025-lexical-hybrid-retrieval-foundation.json | 同一 025 实现 PR 的 schemaVersion 2 FEATURE_IMPLEMENTATION 绑定。机制阶段只列当时的实际实现路径。集成准入后随真实 diff 增补，始终只保留这一份最终绑定。 |
 
-当前 registry 的路径为 020、023 各自 adapter prefix，024 dense prefix/schema/042，017 现有消费及极窄共同归属。不存在 025 条目。归属 PR 与实现 PR 分开，unknown path fail-closed。实现绑定只匹配实际 diff（含删除/重命名端点），不声明广义 ai 前缀。测试目录排除于 validate-change-governance.mjs 的生产所有权分类，仍受 Plan 允许路径与变更证据约束。隔离机制路径与 024/017、共享 schema/barrel、迁移、CI、现有 tests inventory 无写交集。代码验证对照 scripts/guard-static.mjs Rule 17 行 875–973、Rule 19 行 998–1114，020/023 architecture 守卫分别涵盖私有导入、禁止广义根与无新 egress、无 app wiring。维持保护，验证不得靠改 guard。若共享路径或监管目录确有需要，按 T2504 另审。集成没有继承此表的授权。仅保留以下可识别的验证锚点，写入在 T2504 后执行或证据归档时按实际准入：tests/integration/lexical-hybrid-retrieval.test.ts、tests/evidence/lexical-hybrid-integration-admission.json、tests/evidence/lexical-hybrid-stage-a.json。三者当前均不存在。实际测试构造、待测调用路径和 Stage A 执行入口在 T2504 后定向规划。
+#188 的两条机制 EXACT 路径保留。先行独立归属 PR 只新增 `apps/server/api/src/ai/lexical-hybrid-retrieval/index.ts`。现有 025 binding 声明最终实际 diff 中三条生产路径。唯一新增测试 `tests/integration/lexical-hybrid-retrieval.test.ts` 内含本地真库和受控 Stage A 入口；既有两机制测试保留。仅获准实现后归档 `tests/evidence/lexical-hybrid-integration-admission.json`，实际 T2506 达成后归档 `tests/evidence/lexical-hybrid-stage-a.json`。无新增 repo 夹具或共享 024/017/020/023、022、schema、迁移、CI、守卫、registry、Authority 改动。
 
 ## Verification Plan
 
@@ -94,15 +101,46 @@ T2504 只读，核对 current main 实际合入改动、独立 exact-head 审阅
 | V02 · FR-002、FR-006 · AS-01、AS-03、AS-06 | T2503 默认运行轻量测试并明确真实用例 skip，另按 Design 1 执行 S25_LEXICAL_PG_VERIFY=1 唯一 opt-in 命令，并审阅实际运行及清理 | 两个 extension/版本和字典的同库证据、SQL ranking/窗口、空与缺字典区别、最小 vector probe、已加载字典差异、runtime 不能 DDL、清理。数组机制证据不覆盖业务表 FORCE RLS。 |
 | V03 · FR-003、FR-004 · AS-02、AS-03、AS-04 · SC-001、SC-002 | T2502 `bunx vitest run tests/ai/lexical-hybrid-rrf.test.ts`。T2505 同轮 oracle/端口 contract | 手算分数、精确 ties、重复/缺名次拒绝。融合后一次逻辑 023、有界唯一集和结果一一匹配。 |
 | V04 · FR-001、FR-005、FR-007 · AS-01、AS-05 | T2504 current main/Frozen artifacts、actual ownership、024 exact-head Audit/merge/contract evidence 和重定稿 | 同一已审兼容快照及合法调用边界，集成 Plan/Checklist/Tasks 重冻前禁止集成。 |
-| V05 · FR-004、FR-005 · AS-03、AS-04、AS-05 · SC-002 | T2505 Vitest + 真实 PG18。等到 V04 锁定实际测试入口 | 已证空集、词法零命中、失败、未知、模型/密集缺覆盖、权威冲突与重放逐项区别。RLS、高匹配未准入、名单异常和漂移无失效释放。 |
+| V05 · FR-004、FR-005 · AS-03、AS-04、AS-05 · SC-002 | T2505 Vitest + 真实 PG18。使用以下默认与严格命令 | 已证空集、词法零命中、失败、未知、模型/密集缺覆盖、权威冲突与重放逐项区别。RLS、高匹配未准入、名单异常和漂移无失效释放。 |
 | V06 · FR-005 · AS-05 · SC-002 | T2505 测试获准 payload、受限内部同内容重试、一次物理/逐次复核不满足、外部 await 前后漂移 | 对 document/query/rerank 分别检查准许的逻辑及物理数量。受阻发送为零。漂移后本轮无新逻辑调用，无过期释放。 |
-| V07 · FR-006、FR-007 · AS-02、AS-06 · SC-003 | T2506 Stage A isolated PG18 + 实际 020 两种 role + 实际 023，由 V04 冻结入口，端口启用前另核实际授权 | 新鲜 exact-head、同库同轮、确切 corpus/配置/扩展与字典、规范化实测回包、独立复算及成本报告。逐项记录成功、失败、阻断或未验证及其原因。 |
+| V07 · FR-006、FR-007 · AS-02、AS-06 · SC-003 | T2506 Stage A isolated PG18 + 实际 020 两种 role + 实际 023，使用以下受控 Stage A 入口，端口启用前另核实际授权 | 新鲜 exact-head、同库同轮、确切 corpus/配置/扩展与字典、规范化实测回包、独立复算及成本报告。逐项记录成功、失败、阻断或未验证及其原因。 |
 | V08 · FR-001–FR-007 · AS-01–06 · SC-001–003 | T2501/T2507 Spec + Change Governance 与 self-test、`bun run guard:static`、守卫 Vitest、canonical CI 六项及现有 CI 的 `node scripts/verify-all.mjs` 和真实上传归档 | scope-negative、路径回读、无受保护历史修改，独立审核约束与精确验证产物追溯。机制可以先单独实现和审阅。完整实现及正式关闭使用同一实现 PR，托管归档按既有工作流生成。 |
+
+### T2505 默认与严格入口
+
+默认在现有 stock PG18/pgvector 隔离测试数据库执行，缺 pg_jieba 与 public.jiebacfg 时校验实际 025 消费者在查询许可前 BLOCKED，020/023 发送与释放为零。真实词法正向记录 NOT_EVALUATED。RED 先观察针对待实现行为的预计失败。
+
+```bash
+bunx vitest run tests/integration/lexical-hybrid-retrieval.test.ts --maxWorkers=1 --testTimeout=120000
+```
+
+严格模式沿用已合入 [024 T2410/C17 Bash 设置](../024-dense-only-retrieval-foundation/plan.md#executable-verification-lanes-for-t2410--c17) 到最后 Vitest 命令前，随机 `run_id` 换为 `xsy-s25-jieba-` 前缀。保留 022 固定镜像、两扩展在目标库和 template1 的设置、当前 canonical 迁移、仅本轮角色/commit key、镜像内 SHA 核对和退出清理。在同一 shell 替换末条命令：
+
+```bash
+S25_CANDIDATE_B_JIEBA_VERIFY=1 S25_CANDIDATE_B_JIEBA_DICTIONARY_SHA256="$expected" \
+  bunx vitest run tests/integration/lexical-hybrid-retrieval.test.ts --maxWorkers=1 --testTimeout=120000
+```
+
+严格模式缺事实非零，正向必须实跑。核对 022 D02、实际配置与词典及 `xiaoshuyin_app` 无超级用户、BYPASSRLS、DDL。新测试内用现有 setup helpers 创建独立 Case，验证 017/024 FORCE RLS、错误 actor/Case 与错误 Scene、阶段、年龄、权限、来源及版本拒绝。预声明至少 21 个准入项、能进入融合窗的真实 lexical-only dense 窗外项及高匹配却被拒绝的项。用同库 backend PID/xact、实际原文 UTF-8/空白和 SHA 验同轮，并独立复算全量落库 float32 L2、逐文档 `ts_rank_cd`、RRF 与排名限额；检查唯一精确 023 逻辑调用和最多五条释放。分别覆盖已证空集、真实词法零命中、未执行/错误 SQL、缺尾或不兼容投影、错误词典/配置、伪造/冲突/重放、外部等待前后漂移和 023 回包缺项/多项。测试 authority/端口仅作确定性本地响应，独立统计每阶段逻辑/模拟物理次数。保留 commit/tree、镜像、022 blobs、实际迁移与角色、词典和清理记录。
+
+### T2506 单次受控真实 Stage A
+
+使用同一严格隔离设置。T2505 后先验证 Owner 对本轮 B 的单独授权及准确的本地 manifest SHA。Manifest 限定一次尝试、B 用途、查询/文档字节和 hash、权限与版本来源、端点与模型配置、明确到期和预算、端口同内容有限重试、允许留存的脱敏证据。#274 的 22 段原创新编合成文本可作为基础，冻结本轮 B 的 query 与最少必要合成补充，预声明有效词法、尾部和强匹配排除项。先批准并在本地严库确认词法条件。#274 的 C 许可不转移，022 D02 留在本地。真实模型可能改变 dense 尾部，按预先登记的 oracle 检查，未满足条件如实报告，禁止自动追加尝试。
+
+```bash
+: "${S25_CANDIDATE_B_STAGE_A_MANIFEST:?required Owner-approved local manifest}"
+S25_CANDIDATE_B_JIEBA_VERIFY=1 S25_CANDIDATE_B_JIEBA_DICTIONARY_SHA256="$expected" \
+S25_CANDIDATE_B_STAGE_A=1 S25_CANDIDATE_B_STAGE_A_MANIFEST="$S25_CANDIDATE_B_STAGE_A_MANIFEST" \
+  bunx vitest run tests/integration/lexical-hybrid-retrieval.test.ts \
+    -t 'Slice 25 Candidate B authorized Stage A' --maxWorkers=1 --testTimeout=120000
+```
+
+Stage A 开关、manifest 与证据输出目录只属于该测试。校验 loopback 隔离 DB、实际授权与配置，任何缺项发送为零。B 文档调用使用既有 024 管理入口 `generateDenseKnowledgeProjection` 和单独核验的精确 B 文档许可，按实际 020 batch 循环，并从独立连接读回已提交向量。再调用同一 025 服务入口发起真实 020 query 与真实 023。同一份 22 项文档且批准 batch 16 时，最多四次逻辑调用（16+6、一次 query、至多一次重排 ≤20）。用已准入合成文档的同文本向量作另一个被拒绝身份的隔离负例，不新增外发。统计物理次数、实际使用量和成本或 UNKNOWN；记录模型配置/回执、版本不确定性、独立 dense/lexical/RRF oracle、023 归一化结果、最终授权释放和清理。正向须由同一尝试实际完成后才归档指定 JSON。
 
 ## Task evidence and closeout
 
-1. 本规划准入 PR 相对 main 增加冻结 spec.md、plan.md、checklist.md、tasks.md。它应作为最终 PLANNING source。先独立审核规划，再在单独的实现归属 PR 登记两条机制 EXACT 路径。随后可在一个 025 实现分支／草稿 PR 写测、落地、验证两机制，所有任务保持未勾选。该实现 PR 可以积累已独立验证机制和后续集成，只有计划内完整证据具备且全部适用门槛通过，才由 Owner 作为一份 IMPLEMENTATION PR 合入。
-2. T2504 获得证据后另开定向规划 PR，保持原始 PLANNING 源的 [REQ] 和 [VERIFY] 逐字一致。实际集成生产路径若需新增 grant，以独立实施归属 PR 预先登记，保留之前两机制归属。执行者更新实现分支至这些实际合入物，使用同一精确 feature binding，并把变化限制为准入路径。最终 GOVERNANCE source 是实际引入最后所需 025 权限的一份合入 PR，其 ownership diff 本身必须建立 025 归属且按其 head 的完整 registry 解析时覆盖最终绑定所有生产路径。无额外路径时可用最初机制归属 PR。只引用实际合入、同仓库、目标 main 的三份不同 PR 与其 exact head / merge SHA，避免用仅改 Plan/Tasks 的补订 PR 充作 PLANNING source。
+1. #187 相对其 base 增加冻结 spec.md、plan.md、checklist.md、tasks.md。#187 仍作为最终 PLANNING source。先独立审核规划，再在单独的实现归属 PR 登记两条机制 EXACT 路径。随后可在一个 025 实现分支／草稿 PR 写测、落地、验证两机制，所有任务保持未勾选。该实现 PR 可以积累已独立验证机制和后续集成，只有计划内完整证据具备且全部适用门槛通过，才由 Owner 作为一份 IMPLEMENTATION PR 合入。
+2. 核对 T2504 实物后本次另开定向规划 PR，保持原始 PLANNING 源的 [REQ] 和 [VERIFY] 逐字一致。实际集成生产路径若需新增 grant，以独立实施归属 PR 预先登记，保留之前两机制归属。执行者更新实现分支至这些实际合入物，使用同一精确 feature binding，并把变化限制为准入路径。最终 GOVERNANCE source 是实际引入最后所需 025 权限的一份合入 PR，其 ownership diff 本身必须建立 025 归属且按其 head 的完整 registry 解析时覆盖最终绑定所有生产路径。无额外路径时可用最初机制归属 PR。只引用实际合入、同仓库、目标 main 的三份不同 PR 与其 exact head / merge SHA，避免用仅改 Plan/Tasks 的补订 PR 充作 PLANNING source。
 3. 随真实实现 PR 提交实际执行的两项机制测试、T2505 Vitest 测试和首次产生的 025 证据文件。T2504 的 admission JSON 来自实际只读核对和复审，记录真的上游 PR/head/merge、Audit、受审契约与路径及权限判定。该证据在允许的实现阶段归档，不把只读闸门本身变成写步骤。T2506 的 Stage A JSON 仅在真实运行后提交脱敏原始核验信息和终态。Positive evidence 若需要后附提交，绑定被验证的实现 subject 和实际输入 blobs，并对最终候选证明除真实证据外字节一致；运行最终外部 CI 并保存实际结果。禁止以通用 CI PASS、预期值、空记录或手工伪造 025 测试证明真实运行。
 4. 实现 PR 合入后，由独立治理 PR 在 .specify/task-provenance-registry.json 的 postMergeCloseouts 增添一条有限 025 权限并先合入。授权真实 T2501–T2507 及其实际有证据的精确路径。映射两项现有校验脚本使用 TREE 身份，锁定实际 source head 和 blob SHA。实测新增的 tests 或 evidence 使用 IMPLEMENTATION DELTA，必须确实存在于实现 PR 的变更清单。受审 PLANNING 的 spec.md 与 tasks.md、GOVERNANCE 的实际登记与 IMPLEMENTATION 的 .specify/change-bindings/025-lexical-hybrid-retrieval-foundation.json 也以实际 DELTA 核验。各有 verification 的 source 至少关联一个实有的成功 pull_request workflow，核验精确 source head 和 Actions 信息。机制 opt-in、集成及 Stage A 的专用证据另行检验，不能只凭默认 CI。
 5. 最后另开证据关闭 PR，只在已批准的 trusted-base registry 后勾选有证据的任务及提交 .specify/task-evidence/025-lexical-hybrid-retrieval-foundation.json。采用 schemaVersion 4、provenanceKind POST_MERGE_CLOSEOUT、准确 closeoutBindingId，按本合同提供 taskIds、精确 reqContract/verifyContract、其 verificationPaths 和实际 ciRuns。消费者不得自行添加 sources/files、扩大 taskIds 或改写历史字节。核对本地 validate-change-governance 与托管 validate-task-evidence-remote 都 PASS 才可关闭。阶段机制能先交付证据并供审阅，任务完成权限等待这个独立关闭流程。
@@ -119,7 +157,7 @@ T2504 只读，核对 current main 实际合入改动、独立 exact-head 审阅
 
 ## Cross-artifact Analysis
 
-执行矩阵见 checklist 末节。复核 7 FR、6 AS、3 SC 均可追到任务和精确证据条目。独立机制可在其可证范围内闭环。V04/V05–V07 的接口、写入路径和集成命令因当前上游缺失处于阻断，已有明确关闭条件。当前无须引入新的产品决定或改写冻结规格。若实物只能支持 C 的最终结果或需要新的共用职责，触发冻结 Spec 的停止规则。Audit 1 对本候选只可判定所观察的范围与阶段门，集成须另行复审。
+执行矩阵见 checklist 末节。复核 7 FR、6 AS、3 SC 均可追到任务和精确证据条目。独立机制可在其可证范围内闭环。V04 绑定真实 T2410 合入与独立证据，V05–V07 分别覆盖默认负例、隔离真库及单独授权的真实外发。当前无须引入新的产品决定或改写冻结规格。若实物只能支持 C 的最终结果或需要新的共用职责，触发冻结 Spec 的停止规则。Audit 1 对本候选只可判定所观察的范围与阶段门，集成须另行复审。
 
 ## Rollback / Recovery
 
