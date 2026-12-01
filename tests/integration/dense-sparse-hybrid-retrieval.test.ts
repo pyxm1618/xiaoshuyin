@@ -159,6 +159,10 @@ async function withAuthorityFixture(run: (fixture: {
   setEmpty: (empty: boolean) => void;
   setFacts: (facts: Partial<VerifiedKnowledgeEligibilityFacts>) => void;
   useWrongVersion: (wrong: boolean) => void;
+  useWrongScenePackage: (wrong: boolean) => void;
+  useUnpublishedOnly: (only: boolean) => void;
+  readonly rankInputs: readonly (readonly string[])[];
+  unpublishedText: string;
   failNextRankInDatabase: () => void;
   docIds: readonly string[];
   docTexts: readonly string[];
@@ -190,6 +194,7 @@ async function withAuthorityFixture(run: (fixture: {
     eligible = true,
     extraLeaves: readonly string[] = [],
     sharedLocator?: string,
+    publish = true,
   ) {
     if (!admin || !fixture) throw new Error('Admission fixture is unavailable');
     const key = 's26-admission-' + crypto.randomUUID();
@@ -226,6 +231,7 @@ async function withAuthorityFixture(run: (fixture: {
         (knowledge_version_id,knowledge_revision,ordinal,source_ref,source_version,source_hash,locator,snapshot_metadata)
         VALUES ($1,1,$2,$3,$4,$5,$6,'{}')`, [versionId,index+1,source.sourceRef,source.sourceVersion,source.sourceHash,source.locator]);
     }
+    if (!publish) return { ref, versionId, proof: null, qualification: null, sources };
     const version = await withProfessionalKnowledgeAdminTransaction(
       fixture.pool, { accountId: actor.accountId, assignmentId },
       (tx) => getProfessionalKnowledgeVersion(tx, versionId),
@@ -312,7 +318,16 @@ async function withAuthorityFixture(run: (fixture: {
     const second = await publishControl(reviewer, assignment!.id, 'Synthetic other exact version leaf', true, [], 'section:second');
     const deniedText = 'Synthetic locally scored high-match reject';
     const denied = await publishControl(reviewer, assignment!.id, deniedText, false);
+    const unpublishedText = 'Synthetic unpublished locally scored high-match control';
+    const unpublished = await publishControl(reviewer, assignment!.id, unpublishedText, true, [], undefined, false);
+    const publication = await admin.query(
+      'SELECT lifecycle_status, released_at FROM professional_knowledge_versions WHERE id=$1 AND content_hash=$2 AND source_set_hash=$3',
+      [unpublished.versionId, unpublished.ref.contentHash, unpublished.ref.sourceSetHash]);
+    expect(publication.rows).toEqual([{ lifecycle_status: 'CANDIDATE', released_at: null }]);
     let empty = false;
+    let wrongScenePackage = false;
+    let unpublishedOnly = false;
+    const rankInputs: string[][] = [];
     let wrongVersion = false;
     let factOverrides: Partial<VerifiedKnowledgeEligibilityFacts> = {};
     const normalFacts: VerifiedKnowledgeEligibilityFacts = {
@@ -324,9 +339,13 @@ async function withAuthorityFixture(run: (fixture: {
       client.query = new Proxy(client.query, {
         apply(target, receiver, args) {
           const sql = typeof args[0] === 'string' ? args[0] : args[0]?.text;
-          if (failRank && typeof sql === 'string' && sql.includes('WITH paired AS MATERIALIZED')) {
-            failRank = false;
-            return Reflect.apply(target, receiver, ['SELECT 1 / 0']);
+          if (typeof sql === 'string' && sql.includes('WITH paired AS MATERIALIZED')) {
+            if (failRank) {
+              failRank = false;
+              return Reflect.apply(target, receiver, ['SELECT 1 / 0']);
+            }
+            const rows: { id: string }[] = JSON.parse(args[1][0]);
+            rankInputs.push(rows.map(({ id }) => id));
           }
           const result = Reflect.apply(target, receiver, args);
           if (!(typeof sql === 'string' && /^commit$/i.test(sql.trim()) && commitProbe) || commitProbe.skip-- > 0) return result;
@@ -342,10 +361,11 @@ async function withAuthorityFixture(run: (fixture: {
       familyId, caseId, targetPersonId: owner.personId,
       dependencies: {
         resolveSceneBinding(version) {
-          return { status: 'RESOLVED', sceneCode: 'DIGITAL_USE', scenePackageVersion: version,
-            refs: empty ? [denied.ref] : wrongVersion
+          return { status: 'RESOLVED', sceneCode: 'DIGITAL_USE',
+            scenePackageVersion: wrongScenePackage ? 'other-exact-scene-package' : version,
+            refs: unpublishedOnly ? [unpublished.ref] : empty ? [denied.ref] : wrongVersion
               ? [{...admitted.ref,semanticVersion:'0.0.1'}, {...second.ref,semanticVersion:'0.0.1'}, denied.ref]
-              : [admitted.ref, second.ref, denied.ref] };
+              : [admitted.ref, second.ref, denied.ref, unpublished.ref] };
         },
         async resolveEligibilityFacts() {
           return { ...normalFacts, ...factOverrides };
@@ -353,12 +373,18 @@ async function withAuthorityFixture(run: (fixture: {
         approvalProvider: {
           async resolve({ knowledgeId }) {
             const selected = [admitted, second, denied].find(row => row.ref.knowledgeId === knowledgeId);
-            if (!selected) return { status: 'INVALID', reason: 'NOT_FOUND' };
+            if (knowledgeId === unpublished.ref.knowledgeId) {
+              throw new Error('Approval resolution must never see the unpublished exact version');
+            }
+            if (!selected?.proof) return { status: 'INVALID', reason: 'NOT_FOUND' };
             return { status: 'RESOLVED', proof: selected.proof };
           },
           async revalidate() { throw new Error('Unexpected approval write path'); },
         },
-        qualificationProvider: { async resolve() { return admitted.qualification; } },
+        qualificationProvider: { async resolve() {
+          if (!admitted.qualification) throw new Error('Published control qualification missing');
+          return admitted.qualification;
+        } },
       },
     };
     const { roster, authorityFingerprint } = await withDenseRetrievalAdmission(scope, async (tx, { versions, authorityFingerprint }) => {
@@ -406,6 +432,9 @@ async function withAuthorityFixture(run: (fixture: {
       setEmpty(value) { empty = value; },
       setFacts(value) { factOverrides = value; },
       useWrongVersion(value) { wrongVersion = value; },
+      useWrongScenePackage(value) { wrongScenePackage = value; },
+      useUnpublishedOnly(value) { unpublishedOnly = value; },
+      rankInputs, unpublishedText,
       failNextRankInDatabase() { failRank = true; },
       docIds: roster.map(row => row.id), docTexts: roster.map(row => row.text),
       expectedVersionById: new Map(roster.map(row=>[row.id,row.versionId])),
@@ -441,10 +470,12 @@ describe.runIf(optIn)('Slice 26 actual owner seam and processing', () => {
       ];
       const { scope, admin, docIds, docTexts } = fixture;
       expect(docTexts).toHaveLength(7);
-      expect(docTexts).not.toContain(fixture.deniedText);
-      // An independently declared local control would beat both observed first scores.
-      expect(1).toBeGreaterThan(1 / Math.hypot(1, 0.125));
-      expect(100).toBeGreaterThan(3);
+      for (const rejectedText of [fixture.deniedText, fixture.unpublishedText]) {
+        expect(docTexts).not.toContain(rejectedText);
+        const highMatch = { dense: [1, 0], sparse: 100 };
+        expect(highMatch.dense[0]! / Math.hypot(...highMatch.dense)).toBeGreaterThan(1 / Math.hypot(1, 0.125));
+        expect(highMatch.sparse).toBeGreaterThan(3);
+      }
       const fusionIndices = [0, 3, 4, 5].sort((a, b) => docIds[a]! < docIds[b]! ? -1 : 1);
       const candidateRows = fusionIndices.map(index => ({ candidateId: docIds[index]!, candidateText: docTexts[index]! }));
       const emConfig = loadEmbeddingRuntimeConfig(embeddingEnv);
@@ -647,7 +678,29 @@ describe.runIf(optIn)('Slice 26 actual owner seam and processing', () => {
       expect(stages).toEqual(['document','query','rerank']);
       expect(completed).toMatchObject({status:'OK', candidates: [...candidateRows].reverse().slice(0,2)
         .map(({candidateId})=>({id:candidateId,versionId:fixture.expectedVersionById.get(candidateId),sources:fixture.expectedSourcesById.get(candidateId)}))});
+      expect(fixture.rankInputs).toEqual([docIds]);
       expect(JSON.stringify(completed)).not.toContain(fixture.deniedText);
+      expect(JSON.stringify(completed)).not.toContain(fixture.unpublishedText);
+
+      fixture.useWrongScenePackage(true);
+      const decide = vi.fn(async () => undefined);
+      await expect(withDenseRetrievalAdmission(scope, decide)).rejects.toMatchObject({
+        code: 'DEPENDENCY_UNAVAILABLE', dependency: 'SCENE_KNOWLEDGE_BINDING',
+      });
+      expect(decide).not.toHaveBeenCalled();
+      expect(await (await trial()).run()).toEqual({status:'BLOCKED',reason:'ADMISSION_UNAVAILABLE'});
+      expect(stages).toEqual([]);
+      expect(fixture.rankInputs).toHaveLength(1);
+      fixture.useWrongScenePackage(false);
+
+      fixture.useUnpublishedOnly(true);
+      const admittedUnpublishedOnly = await withDenseRetrievalAdmission(scope, async (_tx, admission) => admission.versions);
+      expect(admittedUnpublishedOnly).toEqual([]);
+      expect(await (await trial()).run()).toEqual({status:'EMPTY'});
+      expect(stages).toEqual([]);
+      expect(fixture.rankInputs).toHaveLength(1);
+      fixture.useUnpublishedOnly(false);
+
       const incompleteRights = await trial({omitSecondSource:true});
       expect(await incompleteRights.run()).toMatchObject({status:'BLOCKED'});
       expect(stages).toEqual([]);
