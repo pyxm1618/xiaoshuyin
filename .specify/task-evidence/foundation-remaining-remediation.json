@@ -7,19 +7,52 @@
   "implementationHeadSha": "470a46d46bbca2a0da48fb3eea253913e967108e",
   "mergeCommitSha": "b3d840c8dd1b8083b217bd72d9bd46919f1b6a2f",
   "mergedAt": "2026-11-16T04:08:32Z",
-  "taskIds": [],
+  "taskIds": [
+    "T001",
+    "T002",
+    "T003",
+    "T004",
+    "T005",
+    "T006",
+    "T007",
+    "T008",
+    "T009",
+    "T010"
+  ],
   "artifactPaths": [
     ".github/workflows/ci.yml",
     ".specify/authority-inputs.json",
+    ".specify/scripts/tests/run-governance-tests.mjs",
     "apps/server/api/src/app.ts",
     "apps/server/api/src/routes/auth.ts",
     "apps/server/api/src/routes/consents.ts",
+    "tests/db/safety-guard.test.ts",
+    "tests/domain/digital-use-assessment-evidence-semantics.test.ts",
+    "tests/domain/digital-use-problem-formulation-handoff.test.ts",
+    "tests/domain/problem-formulations-state.test.ts",
     "tests/integration/auth.test.ts",
+    "tests/integration/consent-grant.test.ts",
     "tests/integration/consent-revoke.test.ts",
     "tests/integration/http-security-boundary.test.ts",
-    "tests/scenes/digital-use/integrated-triage.test.ts"
+    "tests/integration/problem-formulation-review-state-authority.test.ts",
+    "tests/scenes/digital-use/integrated-triage.test.ts",
+    "tests/scenes/digital-use/routing.test.ts"
   ],
-  "verificationPaths": [],
+  "verificationPaths": [
+    ".github/workflows/ci.yml",
+    ".specify/scripts/tests/run-governance-tests.mjs",
+    "tests/db/safety-guard.test.ts",
+    "tests/domain/digital-use-assessment-evidence-semantics.test.ts",
+    "tests/domain/digital-use-problem-formulation-handoff.test.ts",
+    "tests/domain/problem-formulations-state.test.ts",
+    "tests/integration/auth.test.ts",
+    "tests/integration/consent-grant.test.ts",
+    "tests/integration/consent-revoke.test.ts",
+    "tests/integration/http-security-boundary.test.ts",
+    "tests/integration/problem-formulation-review-state-authority.test.ts",
+    "tests/scenes/digital-use/integrated-triage.test.ts",
+    "tests/scenes/digital-use/routing.test.ts"
+  ],
   "ciRuns": [
     {
       "name": "CI",
@@ -34,18 +67,95 @@
       "headSha": "470a46d46bbca2a0da48fb3eea253913e967108e"
     }
   ],
-  "taskVerifications": [],
-  "historicalCompletionStatus": "PARTIAL_MACHINE_VERIFIED",
-  "historicalCompletionGaps": [
-    "T001",
-    "T002",
-    "T003",
-    "T004",
-    "T005",
-    "T006",
-    "T007",
-    "T008",
-    "T009",
-    "T010"
-  ]
+  "taskVerifications": [
+    {
+      "taskId": "T001",
+      "reqContract": "V1-C39,V1-X06",
+      "verifyContract": "real PostgreSQL stale/supersede/race/rollback tests Verification files: tests/integration/consent-revoke.test.ts",
+      "verificationPaths": [
+        "tests/integration/consent-revoke.test.ts"
+      ]
+    },
+    {
+      "taskId": "T002",
+      "reqContract": "V1-C39,V1-X06",
+      "verifyContract": "integration audit + rollback tests Verification files: tests/integration/consent-grant.test.ts tests/integration/consent-revoke.test.ts",
+      "verificationPaths": [
+        "tests/integration/consent-grant.test.ts",
+        "tests/integration/consent-revoke.test.ts"
+      ]
+    },
+    {
+      "taskId": "T003",
+      "reqContract": "V1-C44,V1-X06",
+      "verifyContract": "concurrent HTTP integration test Verification files: tests/integration/auth.test.ts",
+      "verificationPaths": [
+        "tests/integration/auth.test.ts"
+      ]
+    },
+    {
+      "taskId": "T004",
+      "reqContract": "V1-D02,V1-X05",
+      "verifyContract": "routing truth-table tests Verification files: tests/scenes/digital-use/integrated-triage.test.ts tests/scenes/digital-use/routing.test.ts",
+      "verificationPaths": [
+        "tests/scenes/digital-use/integrated-triage.test.ts",
+        "tests/scenes/digital-use/routing.test.ts"
+      ]
+    },
+    {
+      "taskId": "T005",
+      "reqContract": "V1-X05,V1-X09",
+      "verifyContract": "Evidence/Problem Formulation/routing tests Verification files: tests/domain/digital-use-assessment-evidence-semantics.test.ts tests/domain/digital-use-problem-formulation-handoff.test.ts tests/scenes/digital-use/routing.test.ts",
+      "verificationPaths": [
+        "tests/domain/digital-use-assessment-evidence-semantics.test.ts",
+        "tests/domain/digital-use-problem-formulation-handoff.test.ts",
+        "tests/scenes/digital-use/routing.test.ts"
+      ]
+    },
+    {
+      "taskId": "T006",
+      "reqContract": "V1-X09",
+      "verifyContract": "Common Core DB guard + Problem Formulation domain regression Verification files: tests/db/safety-guard.test.ts tests/domain/problem-formulations-state.test.ts",
+      "verificationPaths": [
+        "tests/db/safety-guard.test.ts",
+        "tests/domain/problem-formulations-state.test.ts"
+      ]
+    },
+    {
+      "taskId": "T007",
+      "reqContract": "V1-X05,V1-X06",
+      "verifyContract": "PostgreSQL review-state integration counterfactual Verification files: tests/integration/problem-formulation-review-state-authority.test.ts",
+      "verificationPaths": [
+        "tests/integration/problem-formulation-review-state-authority.test.ts"
+      ]
+    },
+    {
+      "taskId": "T008",
+      "reqContract": "V1-X09",
+      "verifyContract": "governance drift self-test Verification files: .specify/scripts/tests/run-governance-tests.mjs",
+      "verificationPaths": [
+        ".specify/scripts/tests/run-governance-tests.mjs"
+      ]
+    },
+    {
+      "taskId": "T009",
+      "reqContract": "V1-X09",
+      "verifyContract": "exact PR CI and dependency/config evidence Verification files: .github/workflows/ci.yml tests/integration/http-security-boundary.test.ts",
+      "verificationPaths": [
+        ".github/workflows/ci.yml",
+        "tests/integration/http-security-boundary.test.ts"
+      ]
+    },
+    {
+      "taskId": "T010",
+      "reqContract": "V1-X06,V1-X09",
+      "verifyContract": "CI + Spec Governance exact final head Verification files: .github/workflows/ci.yml .specify/scripts/tests/run-governance-tests.mjs",
+      "verificationPaths": [
+        ".github/workflows/ci.yml",
+        ".specify/scripts/tests/run-governance-tests.mjs"
+      ]
+    }
+  ],
+  "historicalCompletionStatus": "MACHINE_VERIFIED",
+  "historicalCompletionGaps": []
 }
