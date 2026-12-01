@@ -1,11 +1,11 @@
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import pg from 'pg';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { auth, commandHeaders, createFamily, createMember, loginWithLabel } from '../setup/api.js';
 import { candidateSession, confirmerDecision, startBinding } from '../setup/identity-binding.js';
 import { acceptInvite, buildParticipationApp, createCase, invite, withdrawParticipation } from '../setup/participation.js';
 
-it.each(['retract', 'withdraw without dependency', 'withdraw with dependency'] as const)(
+it.each(['retract', 'withdraw without dependency', 'withdraw with dependency', 'expire a Goal-only baseline'] as const)(
   'maintains exact Goal responsibility on %s', async (ending) => {
   const harness = await buildParticipationApp();
   const { app } = harness;
@@ -131,6 +131,18 @@ it.each(['retract', 'withdraw without dependency', 'withdraw with dependency'] a
 
     const currentCase = await app.inject({ method: 'GET', url: casePath, headers: auth(manager.token) });
     expect(currentCase.statusCode, currentCase.body).toBe(200);
+    const { rows: [expiringBaseline] } = ending === 'expire a Goal-only baseline'
+      ? await harness.admin.query<{ id: string }>(
+          `INSERT INTO assertions
+             (family_id, case_id, subject_person_id, source_kind, source_person_id,
+              occurred_time_state, confirmation_status, kind, content, valid_from, valid_until)
+           VALUES ($1, $2, $3, 'SELF_STATEMENT', $3, 'UNKNOWN', 'UNCONFIRMED',
+                   'STATEMENT', 'My bedtime routine has been difficult this week.',
+                   clock_timestamp(), clock_timestamp() + interval '5 seconds')
+           RETURNING id`,
+          [familyId, caseId, manager.personId],
+        )
+      : { rows: [] };
     const saved = await app.inject({
       method: 'POST', url: `${casePath}/goals`,
       headers: {
@@ -139,7 +151,9 @@ it.each(['retract', 'withdraw without dependency', 'withdraw with dependency'] a
       },
       payload: {
         operation: 'SAVE', problemFormulationId: formulation.id, problemFormulationVersion: formulation.version,
-        baselineRefs: [formulation.evidenceRefs[0]],
+        baselineRefs: expiringBaseline
+          ? [{ type: 'ASSERTION', id: expiringBaseline.id }]
+          : [formulation.evidenceRefs[0]],
         targetDescription: 'Reduce evening disruption while preserving needed contact.',
         observationMethod: 'Observe bedtime and required-contact access.', observationWindow: '14 days',
         protectiveConditions: ['Preserve necessary family contact.'],
@@ -150,6 +164,60 @@ it.each(['retract', 'withdraw without dependency', 'withdraw with dependency'] a
     expect(saved.statusCode, saved.body).toBe(201);
     const goal = saved.json();
     expect(goal).toMatchObject({ operation: 'SAVE', confirmationState: 'UNCONFIRMED', phase: 'GOALS' });
+
+    if (expiringBaseline) {
+      const keyId = 'http-goal-commit-' + randomUUID();
+      const key = randomBytes(32);
+      await migrator.query(
+        'INSERT INTO app.goal_responsibility_commit_keys(key_id,secret_bytes) VALUES ($1,$2)',
+        [keyId, key],
+      );
+      vi.stubEnv('GOAL_RESPONSIBILITY_COMMIT_KEY_ID', keyId);
+      vi.stubEnv('GOAL_RESPONSIBILITY_COMMIT_KEY', key.toString('hex'));
+      try {
+        const url = `/api/v1/participations/${participationId}/responses`;
+        const confirm = (key: string) => app.inject({
+          method: 'POST',
+          url,
+          headers: commandHeaders(childToken, key),
+          payload: {
+            operation: 'CONFIRM_GOAL_RESPONSIBILITY',
+            goalId: goal.goalId,
+            goalVersion: goal.goalVersion,
+            expectedCaseVersion: goal.caseVersion,
+            responsibility: 'I will choose a time to stop using my phone in the evening.',
+          },
+        });
+        const first = await confirm('normal-expiring-goal-confirm');
+        expect(first.statusCode, first.body).toBe(201);
+        await vi.waitFor(async () => {
+          const { rows: [basis] } = await harness.admin.query<{ expired: boolean }>(
+            'SELECT valid_until <= clock_timestamp() AS expired FROM assertions WHERE id=$1',
+            [expiringBaseline.id],
+          );
+          expect(basis?.expired).toBe(true);
+        }, { timeout: 8_000, interval: 100 });
+        for (const key of ['normal-expiring-goal-confirm', 'normal-expired-goal-confirm']) {
+          const denied = await confirm(key);
+          expect(denied.statusCode, denied.body).toBe(409);
+          expect(denied.json()).toEqual({ code: 'CASE_PHASE_CONFLICT', message: 'Goal responsibility basis changed' });
+        }
+        const retracted = await app.inject({
+          method: 'POST',
+          url,
+          headers: commandHeaders(childToken, 'normal-expired-goal-retract'),
+          payload: { operation: 'RETRACT_GOAL_RESPONSIBILITY', assertionId: first.json().assertionId },
+        });
+        expect(retracted.statusCode, retracted.body).toBe(201);
+        expect(retracted.json()).toMatchObject({
+          operation: 'RETRACT_GOAL_RESPONSIBILITY', participationId, goalId: goal.goalId,
+          basisGoalVersion: goal.goalVersion, retractedAssertionId: first.json().assertionId,
+        });
+        return;
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    }
 
     const { rows: [current] } = await harness.admin.query(
       `SELECT p.account_id,a.session_epoch,c.version,g.id AS goal_row_id
