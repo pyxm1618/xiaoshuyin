@@ -76,6 +76,7 @@ export type HybridInput = {
   };
   readonly embeddingEnv: Readonly<NodeJS.ProcessEnv>;
   readonly rerankerBaseUrl: string;
+  readonly rerankerProvider: RerankResult['provider'];
   readonly resolveApprovedWirePayloadDigest: (request: PermissionContext) => string | undefined;
   readonly readDocumentPermission: PermissionReader;
   readonly readQueryPermission: PermissionReader;
@@ -190,11 +191,12 @@ function rerankCandidates(ids: readonly string[], corpus: readonly Chunk[], quer
 
 function selectReranked(
   corpus: readonly Chunk[], fusedIds: readonly string[], request: RerankRequest, result: RerankResult,
+  expectedProvider: RerankResult['provider'],
 ): readonly Candidate[] {
   const chunks = new Map(corpus.map(chunk => [chunk.id, chunk]));
   const positions = new Map(request.candidates.map(({ candidateId }, index) => [candidateId, index]));
   const seen = new Set<string>();
-  if (!result || result.provider !== 'ALIBABA_DASHSCOPE' || result.configuredModelId !== 'qwen3-rerank' ||
+  if (!result || result.provider !== expectedProvider || result.configuredModelId !== 'qwen3-rerank' ||
       result.configuredModelRevision !== null || typeof result.providerRequestId !== 'string' ||
       !result.providerRequestId.trim() || !Array.isArray(result.results) || result.results.length !== positions.size) {
     fail('CONFLICT', 'INVALID_RERANK_RESULT');
@@ -246,6 +248,8 @@ async function retrieve(input: HybridInput): Promise<HybridOutcome> {
   const queryEnv = Object.freeze({ ...documentEnv, EMBEDDING_TEXT_TYPE: 'query' });
   let documentConfig: EmbeddingRuntimeConfig;
   let queryConfig: EmbeddingRuntimeConfig;
+  const rerankerProvider = input.rerankerProvider;
+  if (typeof rerankerProvider !== 'string' || !rerankerProvider.trim()) fail('BLOCKED', 'TRIAL_PROVIDER_CONFIGURATION_UNAVAILABLE');
   const rerankOptions = Object.freeze({ baseUrl: input.rerankerBaseUrl });
   let rerankPort: ReturnType<typeof createReranker>;
   try {
@@ -268,13 +272,12 @@ async function retrieve(input: HybridInput): Promise<HybridOutcome> {
   const { attemptId } = trial;
   const scopeDigest = hashIdentity([scope.actor, scope.familyId, scope.caseId, scope.targetPersonId, purpose]);
   const readers = { document: input.readDocumentPermission, query: input.readQueryPermission, rerank: input.readRerankPermission };
-  const rerankKey = process.env['DASHSCOPE_API_KEY'];
   function assertCurrentBinding() {
     try {
       const currentEnv = { ...input.embeddingEnv };
       if (!isDeepStrictEqual(documentConfig, loadEmbeddingRuntimeConfig({ ...currentEnv, EMBEDDING_TEXT_TYPE: 'document' })) ||
           !isDeepStrictEqual(queryConfig, loadEmbeddingRuntimeConfig({ ...currentEnv, EMBEDDING_TEXT_TYPE: 'query' })) ||
-          input.rerankerBaseUrl !== rerankOptions.baseUrl || process.env['DASHSCOPE_API_KEY'] !== rerankKey ||
+          input.rerankerBaseUrl !== rerankOptions.baseUrl || input.rerankerProvider !== rerankerProvider ||
           input.providers.createEmbedding !== providers.createEmbedding || input.providers.createReranker !== providers.createReranker ||
           input.readDocumentPermission !== readers.document || input.readQueryPermission !== readers.query ||
           input.readRerankPermission !== readers.rerank || input.resolveApprovedWirePayloadDigest !== approvedWire ||
@@ -429,7 +432,7 @@ async function retrieve(input: HybridInput): Promise<HybridOutcome> {
     const permission = await checkPermission(permissionRequest(round, 'rerank',
       [request.query, request.candidates.map(row => [row.candidateId, row.candidateText]), request.options.instruct],
       rerankEndpoint, rerankPolicy, corpus.filter(chunk => fusedIds.includes(chunk.id)),
-      hashIdentity(['023', 'qwen3-rerank', null, rerankEndpoint, rerankPolicy])));
+      hashIdentity(['023', rerankerProvider, 'qwen3-rerank', null, rerankEndpoint, rerankPolicy])));
     return { permission };
   });
   const result = await atBoundary(dispatch, rerankPolicy[1] + budgetMarginMs, () => rerankPort.rerank(request),
@@ -438,7 +441,7 @@ async function retrieve(input: HybridInput): Promise<HybridOutcome> {
 
   const release = await current(async ({ corpus }) => {
     if (!isDeepStrictEqual(rerankCandidates(fusedIds, corpus, query, attemptId), request)) fail('STALE', 'RERANK_PAYLOAD_CHANGED');
-    return selectReranked(corpus, fusedIds, request, result);
+    return selectReranked(corpus, fusedIds, request, result, rerankerProvider);
   });
   return atBoundary(release, 0, () => ({ status: 'OK' as const, candidates: release.result }));
 }

@@ -131,6 +131,7 @@ const embeddingEnv = {
   EMBEDDING_MAX_ATTEMPTS: '2',
   EMBEDDING_TOTAL_BUDGET_MS: '21000',
 };
+const rerankerProvider: RerankResult['provider'] = 'ALIBABA_DASHSCOPE';
 const rerankerBaseUrl = 'https://fixture.cn-beijing.maas.aliyuncs.com/api/v1';
 
 function scratchUrls(database: string) {
@@ -565,7 +566,7 @@ describe.runIf(optIn)('Slice 26 actual owner seam and processing', () => {
         for (const role of ['document','query','rerank'] as const) {
           if (options.skipStage === role) continue;
           const configuration = role === 'rerank'
-            ? hash(['023', 'qwen3-rerank', null, rerankEndpoint, rerankPolicy])
+            ? hash(['023', rerankerProvider, 'qwen3-rerank', null, rerankEndpoint, rerankPolicy])
             : hash([representation, role, embeddingPolicy]);
           const context = hash([configuration, fixture.authorityFingerprint, fixture.corpusDigest, hash(queryText)]);
           const sources = role === 'query' ? [zeroSource] : role === 'document' ? fixture.expectedSourceKeys :
@@ -595,7 +596,7 @@ describe.runIf(optIn)('Slice 26 actual owner seam and processing', () => {
             return retrieveDenseSparseHybrid({
               scope: currentScope, query: queryText,
               trial: { attemptId, approvedQueryDigest: hash(queryText), expiresAt: ends.getTime() },
-              embeddingEnv: options.oneSendOnly ? {...currentEnv,EMBEDDING_MAX_ATTEMPTS:'1'} : currentEnv, rerankerBaseUrl,
+              embeddingEnv: options.oneSendOnly ? {...currentEnv,EMBEDDING_MAX_ATTEMPTS:'1'} : currentEnv, rerankerBaseUrl, rerankerProvider,
               readDocumentPermission: readReceipt, readQueryPermission: readReceipt, readRerankPermission: readReceipt,
               resolveApprovedWirePayloadDigest(request) {
                 if (request.payloadDigest !== hash(payloads[request.role])) return undefined;
@@ -643,7 +644,7 @@ describe.runIf(optIn)('Slice 26 actual owner seam and processing', () => {
                     await onPhysicalAttempt?.('rerank');
                     const ranked = [...request.candidates].reverse();
                     if (replay) return replay;
-                    lastResponse = { provider:'ALIBABA_DASHSCOPE', configuredModelId:'qwen3-rerank',
+                    lastResponse = { provider: rerankerProvider, configuredModelId:'qwen3-rerank',
                       configuredModelRevision:null, providerRequestId:'synthetic-rerank', usage:{totalTokens:1},
                       results: (badRerank ? ranked.slice(1) : ranked).map(({candidateId},i) => ({candidateId,score:1-i/10,rank:i+1})) };
                     return lastResponse;
