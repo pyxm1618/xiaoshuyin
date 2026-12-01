@@ -122,6 +122,17 @@ migration fresh, upgrade and replay checks.
   No T2403 or release claim until the upstream change lands and post-merge
   verification passes.
 
+### B-02 candidate decision regression
+
+[REQ:V1-C34,V1-C37; V1 Technical Design §§13.4,32.6] [VERIFY:TEST tests/professional-knowledge-consumption.integration.test.ts]
+
+Extend the bounded consumer evidence with mixed Approval and Qualification
+INVALID, an authorized empty set, and failure when another candidate's
+authority is unavailable or its exact publication proof or cohort changes.
+Verify that an earlier proof-backed exclusion bounds the whole decision
+while the callback still returns only admitted versions. Retain the
+existing ordinary-role, snapshot, release-time and ADMIN controls.
+
 ### T1703 / T1704 / T1706 bounded authority decision evidence
 
 [REQ:V1-C34,V1-D27,V1-D28,V1-D29] [VERIFY:TEST tests/professional-knowledge-consumption.integration.test.ts]
