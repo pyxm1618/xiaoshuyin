@@ -371,7 +371,8 @@ async function readConsumptionAuthority(
 ) {
   const approval = structuredClone(await readProfessionalApprovalProvider(dependencies.approvalProvider, version, 'RESOLVE'));
   if (approval.status === 'UNAVAILABLE') dependencyUnavailable(`APPROVAL:${approval.reason}`);
-  if (approval.status !== 'RESOLVED') protectedUnavailable();
+  if (approval.status === 'INVALID') return { status: 'INELIGIBLE' as const };
+  if (approval.status !== 'RESOLVED') dependencyUnavailable('APPROVAL');
   const { proof } = approval;
   if (proof.knowledgeId !== version.knowledgeId ||
       proof.semanticVersion !== version.semanticVersion ||
@@ -385,8 +386,9 @@ async function readConsumptionAuthority(
     dependencies.qualificationProvider, structuredClone(proof),
   );
   if (qualification.status === 'UNAVAILABLE') dependencyUnavailable('PROFESSIONAL_QUALIFICATION');
-  if (qualification.status !== 'RESOLVED') protectedUnavailable();
-  return { approval, qualification: structuredClone(qualification) };
+  if (qualification.status === 'INVALID') return { status: 'INELIGIBLE' as const };
+  if (qualification.status !== 'RESOLVED') dependencyUnavailable('PROFESSIONAL_QUALIFICATION');
+  return { status: 'RESOLVED' as const, approval, qualification: structuredClone(qualification) };
 }
 
 async function readConsumptionDecisionTime(tx: pg.PoolClient): Promise<Date> {
@@ -401,6 +403,8 @@ async function readConsumptionDecisionTime(tx: pg.PoolClient): Promise<Date> {
  * Server-only owner seam for one admission or release decision. Discovery
  * supplies the owner-bound target, Scene package and complete visible cohort
  * from the checked local transaction. Both callbacks are local DB-only.
+ * An explicit Provider INVALID excludes only its candidate from admission.
+ * The callback receives no rejected identities or reasons.
  * Call again for each decision to get fresh external and local authority.
  */
 export async function withVerifiedProfessionalKnowledgeConsumption<T>(
@@ -429,9 +433,12 @@ export async function withVerifiedProfessionalKnowledgeConsumption<T>(
       const now = await readConsumptionDecisionTime(tx);
       return { preflight, locallyEligible: selectLocallyEligibleCandidates(preflight.candidates, now) };
     });
-    const authorities: Awaited<ReturnType<typeof readConsumptionAuthority>>[] = [];
+    const authorities = new Map<string, Extract<
+      Awaited<ReturnType<typeof readConsumptionAuthority>>, { status: 'RESOLVED' }
+    >>();
     for (const { version } of locallyEligible) {
-      authorities.push(await readConsumptionAuthority(version, dependencies));
+      const authority = await readConsumptionAuthority(version, dependencies);
+      if (authority.status === 'RESOLVED') authorities.set(version.id, authority);
     }
 
     return await withDrizzleRlsTransaction(pool, context, async (_drizzle, tx) => {
@@ -441,13 +448,15 @@ export async function withVerifiedProfessionalKnowledgeConsumption<T>(
       const requiredIds = new Set(locallyEligible.map(({ version }) => version.id));
       const required = current.candidates.filter(({ version }) => requiredIds.has(version.id));
       const decisions = [];
-      for (const [index, { version }] of required.entries()) {
-        const authority = authorities[index]!;
+      for (const candidate of required) {
+        const { version } = candidate;
+        const authority = authorities.get(version.id);
+        if (!authority) continue;
         const decision = await verifyProfessionalKnowledgeConsumption(tx, {
           caseId, version, proof: authority.approval.proof, qualification: authority.qualification,
         });
         if (!decision.valid) protectedUnavailable();
-        decisions.push(decision);
+        decisions.push({ candidate, authority, validUntil: decision.validUntil });
       }
 
       const decisionTime = await readConsumptionDecisionTime(tx);
@@ -455,8 +464,8 @@ export async function withVerifiedProfessionalKnowledgeConsumption<T>(
       if (!isDeepStrictEqual(currentLocal, required)) protectedUnavailable();
       const complianceEnd = current.gates.compliance.decision.effectiveUntil;
       let earliest = complianceEnd === null ? Infinity : Date.parse(complianceEnd);
-      for (const [index, { version, eligibility }] of required.entries()) {
-        const { approval, qualification } = authorities[index]!;
+      for (const { candidate: { version, eligibility }, authority, validUntil } of decisions) {
+        const { approval, qualification } = authority;
         const { proof } = approval;
         const validation = validateProfessionalApproval({
           version,
@@ -470,17 +479,16 @@ export async function withVerifiedProfessionalKnowledgeConsumption<T>(
           now: decisionTime,
         });
         assertKnowledgeEligibility(version, validation, eligibility, decisionTime);
-        const databaseEnd = decisions[index]!.validUntil;
         earliest = Math.min(
           earliest,
-          databaseEnd?.getTime() ?? Infinity,
+          validUntil?.getTime() ?? Infinity,
           proof.effectiveTo === null ? Infinity : Date.parse(proof.effectiveTo),
           qualification.validTo === null ? Infinity : Date.parse(qualification.validTo),
         );
       }
       if (Number.isNaN(earliest) || earliest <= decisionTime.getTime()) protectedUnavailable();
       const result = await decide(tx, {
-        versions: required.map(({ version }) => version),
+        versions: decisions.map(({ candidate }) => candidate.version),
         validUntil: earliest === Infinity ? null : new Date(earliest),
       });
       const releaseTime = await readConsumptionDecisionTime(tx);

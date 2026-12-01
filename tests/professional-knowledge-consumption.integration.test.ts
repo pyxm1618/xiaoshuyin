@@ -485,7 +485,11 @@ describe('family Professional Knowledge consumption full gate composition', () =
     });
     let calls = 0;
     let unavailable = false;
-    let qualificationStatus: 'RESOLVED' | 'INVALID' | 'UNAVAILABLE' = 'RESOLVED';
+    const invalidApprovalFor = new Set<string>();
+    let qualificationUnavailable = false;
+    let approvalTransportFailureFor: string | undefined;
+    const invalidQualificationFor = new Set<string>();
+    let proofRefOverride: string | undefined;
     let qualificationWindow: Partial<{ validFrom: string; validTo: string | null }> = {};
     let secondStage = 'ASSESSMENT';
     let dropCandidate = false;
@@ -530,7 +534,16 @@ describe('family Professional Knowledge consumption full gate composition', () =
             await onApproval?.();
             if (unavailable) return { status: 'UNAVAILABLE' as const, reason: 'TEST_TRANSPORT' };
             const control = controls.find(({ proof }) => proof.knowledgeId === request.knowledgeId)!;
-            return { status: 'RESOLVED' as const, proof: { ...control.proof, effectiveTo: proofEndFor(control) } };
+            if (approvalTransportFailureFor === control.candidate.versionId) {
+              throw new Error('synthetic Approval transport failure');
+            }
+            if (invalidApprovalFor.has(control.candidate.versionId)) {
+              return { status: 'INVALID' as const, reason: 'TEST_APPROVAL_INVALID' };
+            }
+            return {
+              status: 'RESOLVED' as const,
+              proof: { ...control.proof, proofId: proofRefOverride ?? control.proof.proofId, effectiveTo: proofEndFor(control) },
+            };
           },
           async revalidate() { throw new Error('This fixture begins with an unresolved proof reference'); },
         },
@@ -538,10 +551,13 @@ describe('family Professional Knowledge consumption full gate composition', () =
           async resolve(request: { reviewerAccountId: string }) {
             await pool.query('SELECT 1');
             await onQualification?.();
-            if (qualificationStatus !== 'RESOLVED') {
-              return { status: qualificationStatus, reason: 'TEST_QUALIFICATION' };
+            if (qualificationUnavailable) {
+              return { status: 'UNAVAILABLE' as const, reason: 'TEST_QUALIFICATION' };
             }
             const control = controls.find(({ reviewer }) => reviewer.accountId === request.reviewerAccountId)!;
+            if (invalidQualificationFor.has(control.reviewer.accountId)) {
+              return { status: 'INVALID' as const, reason: 'TEST_QUALIFICATION_INVALID' };
+            }
             return { ...control.qualification, ...qualificationWindow };
           },
         },
@@ -563,6 +579,33 @@ describe('family Professional Knowledge consumption full gate composition', () =
         .toEqual(controls.map(({ candidate }) => candidate.versionId).sort());
       expect(admitted.validUntil).toEqual(new Date(shortProofEnd));
       expect(calls).toBe(2);
+
+      invalidApprovalFor.add(second.candidate.versionId);
+      await expect(consume()).resolves.toMatchObject({ versions: [{ id: first.candidate.versionId }] });
+      invalidApprovalFor.add(first.candidate.versionId);
+      await expect(consume()).resolves.toMatchObject({ versions: [] });
+      invalidApprovalFor.clear();
+
+      invalidQualificationFor.add(second.reviewer.accountId);
+      await expect(consume()).resolves.toMatchObject({ versions: [{ id: first.candidate.versionId }] });
+      invalidQualificationFor.add(first.reviewer.accountId);
+      await expect(consume()).resolves.toMatchObject({ versions: [] });
+      invalidQualificationFor.clear();
+
+      invalidApprovalFor.add(second.candidate.versionId);
+      approvalTransportFailureFor = first.candidate.versionId;
+      await expect(consume()).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+      approvalTransportFailureFor = undefined;
+
+      proofRefOverride = 'different-publication-proof';
+      await expect(consume()).rejects.toMatchObject({ code: 'RESOURCE_NOT_FOUND' });
+      proofRefOverride = undefined;
+
+      calls = 0;
+      dropCandidate = true;
+      await expect(consume()).rejects.toMatchObject({ code: 'RESOURCE_NOT_FOUND' });
+      dropCandidate = false;
+      invalidApprovalFor.clear();
 
       for (const [label, window] of [
         ['malformed start', { validFrom: 'invalid-timestamp' }],
@@ -613,11 +656,9 @@ describe('family Professional Knowledge consumption full gate composition', () =
       await expect(consume()).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
       expect(calls).toBe(3);
       unavailable = false;
-      qualificationStatus = 'UNAVAILABLE';
+      qualificationUnavailable = true;
       await expect(consume()).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
-      qualificationStatus = 'INVALID';
-      await expect(consume()).rejects.toMatchObject({ code: 'RESOURCE_NOT_FOUND' });
-      qualificationStatus = 'RESOLVED';
+      qualificationUnavailable = false;
       calls = 0;
       dropCandidate = true;
       await expect(consume()).rejects.toMatchObject({ code: 'RESOURCE_NOT_FOUND' });

@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 2,
+  "changeId": "017-b02-candidate-authority",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "017-professional-knowledge-foundation",
+      "specPath": "specs/017-professional-knowledge-foundation",
+      "implementationPaths": [
+        "apps/server/api/src/services/professional-knowledge-consumption.ts"
+      ]
+    }
+  ]
+}

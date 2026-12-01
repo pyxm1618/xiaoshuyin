@@ -166,3 +166,23 @@ admit Slice 17. Implementation uses its own change binding and changes no
 Authority Docs, other Slice artifacts, CI, guard or historical migration.
 Review the exact admission diff before Owner merge. Use the existing
 T1703/T1704/T1706 evidence obligations and the additional contract below.
+
+### B-02 candidate-level authority remediation
+
+Phase 3, T1703/T1704/T1706 and Slice 24 FR-007/FR-009, AS-05, C05 and
+T2403. In the existing batch owner, only an explicit Approval or Qualification
+Provider INVALID for the exact request is a candidate-level exclusion. The
+second transaction still compares the complete preflight cohort and local
+eligibility, including excluded candidates. Resolved proof or qualification
+mismatch, any negative result from the combined 058 verifier, and elapsed
+required authority windows still reject the attempt. The 058 result does
+not distinguish a stable candidate refusal from invalid scope or drift.
+Provider outages, unknown facts and database failures propagate. The callback
+receives only admitted versions and their earliest bound (including
+Compliance), and can receive an empty set. The single-version and ADMIN
+interfaces retain their existing contracts.
+
+Verify with published synthetic controls and ordinary runtime on PostgreSQL
+18. Exercise mixed and empty sets, mixed invalid and unavailable authority,
+binding and cohort drift, and the existing gate, exact-proof and expiry
+regressions. Slice 24 owns the outbound and final fresh-decision comparison.

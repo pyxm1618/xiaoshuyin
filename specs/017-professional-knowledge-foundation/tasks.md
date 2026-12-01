@@ -121,3 +121,12 @@ migration fresh, upgrade and replay checks.
   Spec Governance. Record the independent exact-head audit and stable links.
   No T2403 or release claim until the upstream change lands and post-merge
   verification passes.
+
+### B-02 candidate decision regression
+
+[REQ:V1-C34,V1-C37; V1 Technical Design §§13.4,32.6] [VERIFY:TEST tests/professional-knowledge-consumption.integration.test.ts]
+
+Extend the bounded consumer evidence with mixed Approval and Qualification
+INVALID, an authorized empty set, and failure when another candidate's
+authority is unavailable or its exact publication proof or cohort changes.
+Retain the existing ordinary-role, snapshot, release-time and ADMIN controls.
