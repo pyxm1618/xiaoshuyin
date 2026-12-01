@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "changeId": "fe002-own-compliance-profile-missing",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "001-family-identity-core",
+      "specPath": "specs/001-family-identity-core",
+      "implementationPaths": [
+        "apps/server/api/src/routes/consents.ts"
+      ]
+    }
+  ]
+}
