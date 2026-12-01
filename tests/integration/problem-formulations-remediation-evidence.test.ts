@@ -210,6 +210,36 @@ describe('S8 remediation evidence rules', () => {
   }
 
   // ── S8-H02 ────────────────────────────────────────────────
+  it.each([
+    ['family_common_core', 'primary problem'],
+    ['family_common_core', 'key factor'],
+    ['DIGITAL_USE', 'key factor'],
+  ])('requires evidence for each %s %s even when the candidate cites a valid message', async (sceneFit, claim) => {
+    const p = await prepare('individual-claim-sources');
+    const candidate = baseContent(p.messageId);
+    candidate.sceneFit = sceneFit;
+    candidate.keyFactors.push({ text: '已有依据的因素', evidenceRefs: [...candidate.evidenceRefs] });
+    if (claim === 'primary problem') {
+      candidate.primaryProblem.evidenceRefs = [];
+    } else {
+      candidate.keyFactors.push({ text: '需要依据的因素', evidenceRefs: [] });
+    }
+
+    const denied = await present(p.owner, p.familyId, p.caseId, p.caseVersion, candidate);
+    expect(denied.status).toBe(422);
+    expect(denied.body).toMatchObject({ code: 'PROBLEM_FORMULATION_EVIDENCE_INVALID' });
+
+    const source = { type: 'DIALOGUE_MESSAGE' as const, id: p.messageId };
+    if (claim === 'primary problem') {
+      candidate.primaryProblem.evidenceRefs = [source];
+    } else {
+      candidate.keyFactors[1]!.evidenceRefs = [source];
+    }
+    const accepted = await present(p.owner, p.familyId, p.caseId, p.caseVersion, candidate);
+    expect(accepted.status).toBe(200);
+    expect(accepted.body).toMatchObject({ current: { version: 1, status: 'PRESENTED' } });
+  });
+
   it('rejects DISPUTED assertion / observation as primary and key-factor support', async () => {
     for (const mode of ['assertion-primary', 'assertion-factor', 'observation-primary'] as const) {
       const p = await prepare(`h02-${mode}`);
