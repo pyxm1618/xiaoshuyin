@@ -1,4 +1,4 @@
-import type { PoolClient } from 'pg';
+import type { QueryResult, QueryResultRow } from 'pg';
 
 const WINDOW = 20;
 type AdmittedChunk = { chunkId: string; text: string };
@@ -33,7 +33,9 @@ const RANK_SQL = `
 `;
 
 export async function rankLexical(
-  client: Pick<PoolClient, 'query'>,
+  client: {
+    query<Row extends QueryResultRow>(sql: string, values?: unknown[]): Promise<QueryResult<Row>>;
+  },
   query: string,
   admittedChunks: readonly AdmittedChunk[],
   expectedDictionary: string,

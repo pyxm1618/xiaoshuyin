@@ -7,6 +7,7 @@
       "feature": "025-lexical-hybrid-retrieval-foundation",
       "specPath": "specs/025-lexical-hybrid-retrieval-foundation",
       "implementationPaths": [
+        "apps/server/api/src/ai/lexical-hybrid-retrieval/index.ts",
         "apps/server/api/src/ai/lexical-hybrid-retrieval/lexical-rank.ts",
         "apps/server/api/src/ai/lexical-hybrid-retrieval/rrf.ts"
       ]
