@@ -52,16 +52,14 @@ function sanitize(value) {
   return out;
 }
 
-function runCommand(exec, args, extraEnv) {
+function runCommand(exec, args, extraEnv, timeout = 600_000) {
   const started = Date.now();
   const r = spawnSync(exec, args, {
     cwd: ROOT,
     encoding: 'utf8',
     env: extraEnv ? { ...process.env, ...extraEnv } : process.env,
     maxBuffer: 16 * 1024 * 1024,
-    // The full suite runs with bounded forks (vitest.config.ts maxWorkers) and
-    // needs ~5-6 minutes; 300s killed it with ETIMEDOUT/143 mid-run.
-    timeout: 600000,
+    timeout,
   });
   const output = `${r.stdout ?? ''}${r.stderr ?? ''}`;
   const code = r.status === null ? 124 : r.status;
@@ -255,6 +253,8 @@ const rows = [
 const gates = [
   {
     label: 'G1 全量测试套件',
+    // The bounded-worker full suite can exceed ten minutes on hosted runners.
+    timeout: 1_200_000,
     exec: 'bunx',
     args: [
       'vitest',
@@ -466,7 +466,7 @@ async function main() {
           const output = `${x.stdout ?? ''}${x.stderr ?? ''}`;
           return { code: x.status === null ? 124 : x.status, output, ms: Date.now() - started, error: x.error?.message };
         })()
-      : runCommand(g.exec, g.args, g.env);
+      : runCommand(g.exec, g.args, g.env, g.timeout);
     show(`  [${g.label}]`, g.exec, g.args, r);
     if (r.code === 0) pass++; else fail++;
     log(`  [${g.label}] 结果: ${r.code === 0 ? 'PASS' : 'FAIL'}`);
