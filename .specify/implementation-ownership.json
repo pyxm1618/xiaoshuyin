@@ -147,6 +147,19 @@
       }
     },
     {
+      "id": "intervention-definition-candidate-insert-migration-063",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/063_intervention_definition_candidate_insert.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "016-psychological-behavioral-intervention-contract-authority-reconciliation"
+        ]
+      }
+    },
+    {
       "id": "intervention-service",
       "match": {
         "kind": "PREFIX",
@@ -1591,6 +1604,19 @@
       "match": {
         "kind": "EXACT",
         "path": "apps/server/api/src/ai/lexical-hybrid-retrieval/lexical-rank.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "025-lexical-hybrid-retrieval-foundation"
+        ]
+      }
+    },
+    {
+      "id": "lexical-hybrid-integration-025",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/lexical-hybrid-retrieval/index.ts"
       },
       "ownership": {
         "kind": "FEATURE",
