@@ -23,6 +23,8 @@ import {
   buildSolutionSummaryArtifactData,
   buildTimelineArtifactData,
   evaluateIntegratedTriage,
+  hasMeaningfulDigitalUseTimeline,
+  TIMELINE_REQUIRED_REASON,
 } from '@xiaoshuyin/scenes/digital-use';
 import type {
   DigitalUseConditionState,
@@ -67,6 +69,10 @@ export interface DigitalUseNodeSemanticResult {
   readonly holdReasonCode?:
     | 'INTEGRATED_TRIAGE_INSUFFICIENT'
     | 'APPROVED_INSTRUMENT_UNAVAILABLE'
+    | 'ASSESSMENT_RESPONSE_DECLINED'
+    | 'A2004_DISCUSS_WITH_CHILD'
+    | 'A2005_LEARN_DURING_PRACTICE'
+    | typeof TIMELINE_REQUIRED_REASON
     | 'PHONE_USE_CONTRACT_QUIZ_NOT_PASSED'
     | 'PHONE_USE_CONTRACT_SUPPORT_RECORDED';
   readonly blockReasonCode?: string;
@@ -191,6 +197,7 @@ const A2004Response = z.strictObject({
     'ASKED_WHY',
     'TRIED_BEFORE_NOT_WORKED',
     'UNKNOWN',
+    'UNDETERMINED',
     'DECLINED',
   ]),
 });
@@ -200,7 +207,9 @@ const A2005Response = z.strictObject({
     'WILLING',
     'UNWILLING',
     'TRIED_BEFORE_NOT_WORKED',
+    'QUESTIONS',
     'UNKNOWN',
+    'UNDETERMINED',
     'DECLINED',
   ]),
 });
@@ -235,9 +244,9 @@ const TimelineScalar = z.union([
   z.boolean(),
 ]);
 
+
 const A2007Response = z.strictObject({
-  timeline: z.record(z.string().min(1).max(64), TimelineScalar)
-    .refine((value) => Object.keys(value).length > 0),
+  timeline: z.record(z.string().min(1).max(64), TimelineScalar),
 });
 
 const A2010Response = z.strictObject({
@@ -672,31 +681,34 @@ async function handleA2004(
   const parsed = A2004Response.safeParse(context.response);
   if (!parsed.success) semanticError('SCENE_RESPONSE_INVALID');
   const ref = await recordAssessmentStatement(context, 'a2004.collaborative_duration', parsed.data);
-  let conditions: Record<string, DigitalUseConditionState>;
-  if (parsed.data.decision === 'YES') {
-    conditions = {
-      COLLABORATIVE_DURATION_YES: true,
-      COLLABORATIVE_DURATION_NO: false,
-    };
-  } else if (
-    parsed.data.decision === 'NO' ||
-    parsed.data.decision === 'ASKED_WHY' ||
-    parsed.data.decision === 'TRIED_BEFORE_NOT_WORKED'
-  ) {
-    conditions = {
-      COLLABORATIVE_DURATION_YES: false,
-      COLLABORATIVE_DURATION_NO: true,
-    };
-  } else {
-    conditions = {
-      COLLABORATIVE_DURATION_YES: parsed.data.decision,
-      COLLABORATIVE_DURATION_NO: parsed.data.decision,
-    };
-  }
-  return {
+  const decision = parsed.data.decision;
+  const base = {
     inputRefs: context.currentInputRefs,
     outputRefs: [ref],
-    conditions,
+  };
+  if (decision === 'UNKNOWN' || decision === 'DECLINED') {
+    return {
+      ...base,
+      conditions: {
+        COLLABORATIVE_DURATION_YES: decision,
+        COLLABORATIVE_DURATION_NO: decision,
+      },
+      progression: 'HOLD',
+      holdReasonCode: decision === 'UNKNOWN'
+        ? 'A2004_DISCUSS_WITH_CHILD'
+        : 'ASSESSMENT_RESPONSE_DECLINED',
+    };
+  }
+
+  // A question about why, an ineffective prior attempt, and still being
+  // unable to decide all use the existing NO route without rewriting Evidence.
+  const willing = decision === 'YES';
+  return {
+    ...base,
+    conditions: {
+      COLLABORATIVE_DURATION_YES: willing,
+      COLLABORATIVE_DURATION_NO: !willing,
+    },
     progression: 'ROUTE',
     nextInputRefs: propagatedRefs(context, [ref]),
   };
@@ -708,30 +720,33 @@ async function handleA2005(
   const parsed = A2005Response.safeParse(context.response);
   if (!parsed.success) semanticError('SCENE_RESPONSE_INVALID');
   const ref = await recordAssessmentStatement(context, 'a2005.solution_willingness', parsed.data);
-  let conditions: Record<string, DigitalUseConditionState>;
-  if (parsed.data.decision === 'WILLING') {
-    conditions = {
-      SOLUTION_APPROACH_WILLING: true,
-      SOLUTION_APPROACH_UNWILLING: false,
-    };
-  } else if (
-    parsed.data.decision === 'UNWILLING' ||
-    parsed.data.decision === 'TRIED_BEFORE_NOT_WORKED'
-  ) {
-    conditions = {
-      SOLUTION_APPROACH_WILLING: false,
-      SOLUTION_APPROACH_UNWILLING: true,
-    };
-  } else {
-    conditions = {
-      SOLUTION_APPROACH_WILLING: parsed.data.decision,
-      SOLUTION_APPROACH_UNWILLING: parsed.data.decision,
-    };
-  }
-  return {
+  const decision = parsed.data.decision;
+  const base = {
     inputRefs: context.currentInputRefs,
     outputRefs: [ref],
-    conditions,
+  };
+  if (decision === 'UNKNOWN' || decision === 'QUESTIONS' || decision === 'DECLINED') {
+    const unresolved = decision === 'DECLINED' ? 'DECLINED' : 'UNKNOWN';
+    return {
+      ...base,
+      conditions: {
+        SOLUTION_APPROACH_WILLING: unresolved,
+        SOLUTION_APPROACH_UNWILLING: unresolved,
+      },
+      progression: 'HOLD',
+      holdReasonCode: decision === 'DECLINED'
+        ? 'ASSESSMENT_RESPONSE_DECLINED'
+        : 'A2005_LEARN_DURING_PRACTICE',
+    };
+  }
+
+  const willing = decision === 'WILLING';
+  return {
+    ...base,
+    conditions: {
+      SOLUTION_APPROACH_WILLING: willing,
+      SOLUTION_APPROACH_UNWILLING: !willing,
+    },
     progression: 'ROUTE',
     nextInputRefs: propagatedRefs(context, [ref]),
   };
@@ -774,14 +789,28 @@ async function handleA2006(
 }
 
 
+function holdForTimeline(context: DigitalUseNodeSemanticsContext): DigitalUseNodeSemanticResult {
+  return {
+    inputRefs: context.currentInputRefs,
+    outputRefs: [],
+    conditions: {},
+    progression: 'HOLD',
+    holdReasonCode: TIMELINE_REQUIRED_REASON,
+  };
+}
+
 async function handleA2007(
   context: DigitalUseNodeSemanticsContext
 ): Promise<DigitalUseNodeSemanticResult> {
   const parsed = A2007Response.safeParse(context.response);
   if (!parsed.success) semanticError('SCENE_RESPONSE_INVALID');
 
+  if (!hasMeaningfulDigitalUseTimeline(parsed.data.timeline)) return holdForTimeline(context);
   const data = buildTimelineArtifactData(parsed.data.timeline);
   const previous = await getLatestSceneArtifact(context.tx, context.caseId, 'TIMELINE');
+  if (previous && previous.owner_person_id !== context.actor.personId) {
+    semanticError('SCENE_NODE_UNREACHABLE');
+  }
   const artifact = await insertSceneArtifact(context.tx, {
     familyId: context.familyId,
     caseId: context.caseId,
@@ -813,7 +842,17 @@ async function handleA2010(
   if (!parsed.success) semanticError('SCENE_RESPONSE_INVALID');
 
   const timeline = await getLatestSceneArtifact(context.tx, context.caseId, 'TIMELINE');
-  if (!timeline) semanticError('SCENE_RESPONSE_INVALID');
+  if (
+    !timeline ||
+    timeline.source_node_code !== 'A2007' ||
+    !context.currentInputRefs.some((ref) => ref.type === 'SCENE_ARTIFACT' && ref.id === timeline.id)
+  ) {
+    semanticError('SCENE_RESPONSE_INVALID');
+  }
+  if (!hasMeaningfulDigitalUseTimeline(timeline.data.timeline)) {
+    if (timeline.owner_person_id !== context.actor.personId) semanticError('SCENE_NODE_UNREACHABLE');
+    return holdForTimeline(context);
+  }
 
   const data = buildSolutionSummaryArtifactData({
     timelineArtifactId: timeline.id,
@@ -824,6 +863,9 @@ async function handleA2010(
     context.caseId,
     'SOLUTION_SUMMARY'
   );
+  if (previousSummary && previousSummary.owner_person_id !== context.actor.personId) {
+    semanticError('SCENE_NODE_UNREACHABLE');
+  }
   const artifact = await insertSceneArtifact(context.tx, {
     familyId: context.familyId,
     caseId: context.caseId,
@@ -833,10 +875,7 @@ async function handleA2010(
     sourceNodeCode: 'A2010',
     data: data as Record<string, unknown>,
     ownerPersonId: context.actor.personId,
-    sourceRefs: [
-      { type: 'SCENE_ARTIFACT', id: timeline.id },
-      ...context.currentInputRefs,
-    ],
+    sourceRefs: context.currentInputRefs,
     revision: previousSummary === null ? 1 : previousSummary.revision + 1,
     ...(previousSummary === null ? {} : { supersedesId: previousSummary.id }),
   });

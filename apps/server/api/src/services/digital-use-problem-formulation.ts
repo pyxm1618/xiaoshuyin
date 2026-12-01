@@ -9,15 +9,18 @@ import type pg from 'pg';
 import {
   canonicalDependencies,
   canonicalEvidenceRefs,
+  canonicalEvidenceKey,
   canonicalJson,
-  getSceneEvidenceText,
+  digitalUseComparableReport,
   getSceneNodeState,
   hashPayload,
   listCurrentSceneEvidenceStatements,
+  listFormulationAccessibleEvidenceRefs,
+  readDigitalUseAssessmentTarget,
   resolveEvidenceRefs,
+  resolveTraceableStatement,
   type EvidenceRef,
   type ProblemFormulationContent,
-  type StoredEvidenceRef,
 } from '@xiaoshuyin/domain';
 import { DIGITAL_USE_PACKAGE_VERSION } from '@xiaoshuyin/scenes/digital-use';
 import {
@@ -35,10 +38,6 @@ export type ProblemFormulationCandidateDecision =
         | 'PROBLEM_FORMULATION_EVIDENCE_CONFLICT'
         | 'PROBLEM_FORMULATION_EVIDENCE_INVALID';
     };
-
-function evidenceRef(ref: StoredEvidenceRef): EvidenceRef {
-  return { type: ref.type, id: ref.id };
-}
 
 function structuredPayload(content: string): { code: string; value: unknown } | null {
   const match = /^DUA:v1:([^:]+):(.*)$/s.exec(content);
@@ -71,67 +70,132 @@ function collectUnresolvedStates(
   for (const nested of Object.values(row)) collectUnresolvedStates(nested, into);
 }
 
+const impactLabels = new Map([
+  ['a1001.impact.sleep', '睡眠'],
+  ['a1001.impact.study_or_necessary_affairs', '学习或必要事务'],
+  ['a1001.impact.real_world_activity_displacement', '现实活动'],
+]);
+const durationLabels = new Map([
+  ['a1001.duration.learning_research_homework', '学习使用时长'],
+  ['a1001.duration.necessary_contact', '必要联系时长'],
+  ['a1001.duration.entertainment_gaming_video_social_non_learning', '娱乐使用时长'],
+  ['a1001.duration.total_auxiliary', '总时长'],
+  ['a1001.duration.historical_band_auxiliary', '历史时长分档'],
+]);
+
+type AssessmentRows = Awaited<ReturnType<typeof listCurrentSceneEvidenceStatements>>;
+const assertionRef = (row: AssessmentRows[number]): EvidenceRef => ({ type: 'ASSERTION', id: row.id });
+
 type CurrentEvidenceAnalysis =
   | {
       readonly ok: true;
       readonly unknowns: ProblemFormulationContent['unknowns'];
+      readonly conflicts: ProblemFormulationContent['conflicts'];
+      readonly keyFactors: ProblemFormulationContent['keyFactors'];
+      readonly relevantClues: string[];
     }
   | Exclude<ProblemFormulationCandidateDecision, { ok: true }>;
 
-function analyzeCurrentEvidence(
-  rows: Awaited<ReturnType<typeof listCurrentSceneEvidenceStatements>>
-): CurrentEvidenceAnalysis {
-  const knownByCode = new Map<string, Set<string>>();
+function analyzeCurrentEvidence(rows: AssessmentRows): CurrentEvidenceAnalysis {
+  const knownByCode = new Map<string, { value: unknown; row: AssessmentRows[number] }[]>();
   const unknownKeys = new Set<string>();
   const unknowns: ProblemFormulationContent['unknowns'] = [];
 
   for (const row of rows) {
-    if (row.conflict_group_id !== null || row.confirmation_status === 'DISPUTED') {
-      return { ok: false, reasonCode: 'PROBLEM_FORMULATION_EVIDENCE_CONFLICT' };
-    }
     const structured = structuredPayload(row.content);
-    if (!structured) {
+    if (!structured) return { ok: false, reasonCode: 'PROBLEM_FORMULATION_EVIDENCE_INVALID' };
+    const { code, value } = structured;
+    const unresolved = new Set<ProblemFormulationContent['unknowns'][number]['state']>();
+    collectUnresolvedStates(value, unresolved);
+    for (const state of unresolved) {
+      const key = `${code}:${state}`;
+      if (unknownKeys.has(key)) continue;
+      unknownKeys.add(key);
+      // The Assertion itself remains at the top level. Nested refs in the
+      // owner contract identify native Observations.
+      unknowns.push({ topic: code, state, evidenceRefs: [] });
+    }
+    const contested = row.conflict_group_id !== null || row.confirmation_status === 'DISPUTED';
+    if (unresolved.size > 0 && !contested) continue;
+    const comparable = digitalUseComparableReport(code, value);
+    if ((impactLabels.has(code) || durationLabels.has(code)) && comparable === undefined) {
       return { ok: false, reasonCode: 'PROBLEM_FORMULATION_EVIDENCE_INVALID' };
     }
+    const reports = knownByCode.get(code) ?? [];
+    reports.push({ value: comparable ?? value, row });
+    knownByCode.set(code, reports);
+  }
 
-    const unresolved = new Set<
-      'UNKNOWN' | 'NOT_COLLECTED' | 'DECLINED' | 'NOT_APPLICABLE'
-    >();
-    collectUnresolvedStates(structured.value, unresolved);
-    if (unresolved.size > 0) {
-      // Slice 8 permits UnknownItem without a native Observation ref. The exact
-      // source assertion remains in top-level evidenceRefs; an empty nested ref
-      // list avoids falsely claiming that an Assertion is an Observation.
-      for (const state of unresolved) {
-        const key = `${structured.code}:${state}`;
-        if (unknownKeys.has(key)) continue;
-        unknownKeys.add(key);
-        unknowns.push({
-          topic: structured.code,
-          state,
-          evidenceRefs: [],
-        });
+  const keyFactors: ProblemFormulationContent['keyFactors'] = [];
+  const conflicts: ProblemFormulationContent['conflicts'] = [];
+  let blockingConflict = false;
+  let directImpactConflict = false;
+  const relevantClues: string[] = [];
+  const otherNeedChoices = ['B', 'C', 'D', 'E'];
+  for (const [code, reports] of knownByCode) {
+    const impact = impactLabels.get(code);
+    const duration = durationLabels.get(code);
+    const values = new Set(reports.map(({ value }) => canonicalJson(value)));
+    const groupIds = new Set(reports.map(({ row }) => row.conflict_group_id).filter((id) => id !== null));
+    const disputed = reports.some(({ row }) => row.confirmation_status === 'DISPUTED');
+
+    if (values.size > 1 || groupIds.size > 0 || disputed) {
+      const label = duration ?? impact;
+      if (!label) {
+        blockingConflict = true;
+        continue;
       }
-      // Missing-like current reports never become Conflict merely because a
-      // different approved source also has a usable current value.
+      if (impact) directImpactConflict = true;
+
+      const ungrouped = reports.filter(({ row }) => row.conflict_group_id === null);
+      const ungroupedValues = new Set(ungrouped.map(({ value }) => value));
+      if (ungroupedValues.size > 1) {
+        conflicts.push({
+          topic: duration
+            ? `${label}的报告有分歧（${[...ungroupedValues].map((value) =>
+              typeof value === 'number' ? `${value} 分钟/天` : value
+            ).join('、')}），仍需核对。`
+            : `${label}的报告不一致，仍需核对。`,
+          evidenceRefs: canonicalEvidenceRefs(ungrouped.map(({ row }) => assertionRef(row))),
+        });
+      } else if (ungrouped.length > 0) {
+        // One unresolved report alone cannot stand in for both sides.
+        blockingConflict = true;
+      }
+      for (const conflictGroupId of groupIds) {
+        conflicts.push({ topic: `${label}的报告存在争议，仍需核对。`, conflictGroupId });
+      }
       continue;
     }
 
-    const values = knownByCode.get(structured.code) ?? new Set<string>();
-    values.add(canonicalJson(structured.value));
-    knownByCode.set(structured.code, values);
+    if (impact && reports[0]?.value === true) {
+      keyFactors.push({
+        text: `本次评估中有报告称，数字使用影响了${impact}。`,
+        evidenceRefs: canonicalEvidenceRefs(reports.map(({ row }) => assertionRef(row))),
+      });
+    }
+    const reported = reports[0]?.value;
+    if (!reported || typeof reported !== 'object' || !('state' in reported) || reported.state !== 'KNOWN') {
+      continue;
+    }
+    if (code === '01002.emotion' && 'selections' in reported && Array.isArray(reported.selections) &&
+        reported.selections.some((option) => otherNeedChoices.includes(option))) {
+      relevantClues.push('情绪变化');
+    }
+    if (code === '01003.family_relationship' && 'selection' in reported && typeof reported.selection === 'string' &&
+        otherNeedChoices.includes(reported.selection)) {
+      relevantClues.push('亲子沟通或冲突');
+    }
+    if (code === 'triage.other_needs' && 'present' in reported && reported.present === true) {
+      relevantClues.push('其他需要关注的问题');
+    }
   }
-
-  if ([...knownByCode.values()].some((values) => values.size > 1)) {
+  if (blockingConflict || (directImpactConflict && keyFactors.length === 0)) {
     return { ok: false, reasonCode: 'PROBLEM_FORMULATION_EVIDENCE_CONFLICT' };
   }
-  return { ok: true, unknowns };
+  return { ok: true, unknowns, conflicts, keyFactors, relevantClues };
 }
 
-/**
- * Build only when the current Assessment Evidence can be preserved without
- * inventing an owner-native Unknown/Conflict representation.
- */
 export async function buildDigitalUseProblemFormulationCandidate(
   tx: pg.PoolClient,
   input: {
@@ -141,67 +205,85 @@ export async function buildDigitalUseProblemFormulationCandidate(
   }
 ): Promise<ProblemFormulationCandidateDecision> {
   const a1001 = await getSceneNodeState(tx, input.caseId, 'A1001');
-  const carrier = a1001?.input_refs.find(
-    (ref): ref is StoredEvidenceRef =>
-      ref.type === 'DIALOGUE_MESSAGE' ||
-      ref.type === 'ASSERTION' ||
-      ref.type === 'OBSERVATION'
+  const initialRef = a1001?.input_refs.find(
+    (ref): ref is EvidenceRef => ref.type === 'DIALOGUE_MESSAGE' || ref.type === 'ASSERTION'
   );
+  const accessibleInitial = initialRef && (
+    await listFormulationAccessibleEvidenceRefs(tx, input.caseId, [initialRef])
+  ).length > 0;
+  const carrier = accessibleInitial ? initialRef : await resolveTraceableStatement(tx, input.caseId);
   if (!carrier || carrier.type === 'OBSERVATION') {
     return { ok: false, reasonCode: 'PROBLEM_FORMULATION_CARRIER_UNAVAILABLE' };
   }
 
-  const carrierText = await getSceneEvidenceText(tx, {
-    caseId: input.caseId,
-    ref: carrier,
-  });
-  if (!carrierText || carrierText.trim().length === 0) {
-    return { ok: false, reasonCode: 'PROBLEM_FORMULATION_CARRIER_UNAVAILABLE' };
-  }
-
-  const currentAssessment = await listCurrentSceneEvidenceStatements(
-    tx,
-    input.caseId,
-    'DUA:v1:'
-  );
+  const target = await readDigitalUseAssessmentTarget(tx, input.caseId);
+  if (!target) return { ok: false, reasonCode: 'PROBLEM_FORMULATION_EVIDENCE_UNRESOLVED' };
+  const assessmentRows = (await listCurrentSceneEvidenceStatements(tx, input.caseId, 'DUA:v1:'))
+    .filter((row) => {
+      const actorReport = row.content.startsWith('DUA:v1:a200') &&
+        !row.content.startsWith('DUA:v1:a2003.observed_effect:');
+      return row.subject_person_id === (actorReport ? input.actor.personId : target);
+    });
+  const allowed = new Set((await listFormulationAccessibleEvidenceRefs(
+    tx, input.caseId, assessmentRows.map(assertionRef)
+  )).map(canonicalEvidenceKey));
+  // Do not interpret or publish a field with an inaccessible source. Treat
+  // the whole field as unavailable before considering its visible reports.
+  const fieldOf = (row: AssessmentRows[number]) => row.content.split(':', 4)[2];
+  const excludedFields = new Set(assessmentRows
+    .filter((row) => !allowed.has(canonicalEvidenceKey(assertionRef(row))))
+    .map(fieldOf));
+  const currentAssessment = assessmentRows.filter((row) => !excludedFields.has(fieldOf(row)));
   const analysis = analyzeCurrentEvidence(currentAssessment);
   if (!analysis.ok) return analysis;
 
-  const refs = canonicalEvidenceRefs([
-    evidenceRef(carrier),
-    ...currentAssessment.map((row) => ({
-      type: 'ASSERTION' as const,
-      id: row.id,
-    })),
-  ]);
+  if (excludedFields.has('01002.emotion') || excludedFields.has('01003.family_relationship') ||
+      excludedFields.has('triage.other_needs') ||
+      (analysis.keyFactors.length === 0 && [...impactLabels.keys()].some((code) => excludedFields.has(code)))) {
+    return { ok: false, reasonCode: 'PROBLEM_FORMULATION_EVIDENCE_UNRESOLVED' };
+  }
 
+  const refs = canonicalEvidenceRefs([carrier, ...currentAssessment.map(assertionRef)]);
   const resolution = await resolveEvidenceRefs(tx, input.caseId, refs);
-  if (
-    resolution.missing.length > 0 ||
-    refs.some((ref) => {
-      const member = resolution.members.get(`${ref.type}:${ref.id.toLowerCase()}`);
-      return !member || !member.usable || member.conflictGroupId !== null;
-    })
-  ) {
+  const carrierMember = resolution.members.get(canonicalEvidenceKey(carrier));
+  if (!carrierMember?.usable || carrierMember.conflictGroupId !== null ||
+      carrierMember.confirmationStatus === 'DISPUTED' ||
+      (carrier.type === 'ASSERTION' && carrierMember.assertionKind !== 'STATEMENT')) {
+    return { ok: false, reasonCode: 'PROBLEM_FORMULATION_CARRIER_UNAVAILABLE' };
+  }
+  if (resolution.missing.length > 0 || refs.some(
+    (ref) => !resolution.members.get(canonicalEvidenceKey(ref))?.usable
+  )) {
     return { ok: false, reasonCode: 'PROBLEM_FORMULATION_EVIDENCE_INVALID' };
   }
 
-  // Build the content shell first. Mandatory dependencies are computed only
-  // by the Slice 8 owner preparation seam below; Slice 12 does not duplicate
-  // processing-person, minor-consent or Compliance dependency logic.
+  const supportedImpacts = analysis.keyFactors.length > 0;
+  const impactSummary = analysis.keyFactors.map(({ text }) => text).join('');
+  const alternative = analysis.relevantClues.length > 0
+    ? `本次评估记录了${analysis.relevantClues.join('、')}。请核对这些线索，以及学习压力或作息变化，是否更能解释目前的困难。`
+    : '情绪、家庭关系、学习压力或作息变化也可能影响日常生活，目前还不能判断它们各自的作用。';
   const content: ProblemFormulationContent = {
     primaryProblem: {
-      text: carrierText,
-      evidenceRefs: [evidenceRef(carrier)],
+      text: supportedImpacts
+        ? `目前优先理解数字使用与日常生活的影响。${impactSummary}可以先在数字使用场景核对这些影响及出现的情境。`
+        : '家庭提出了数字使用方面的困扰。目前还不能确定数字使用对日常生活造成了哪些影响。可以先在这个场景核对具体情况。',
+      evidenceRefs: canonicalEvidenceRefs([carrier, ...analysis.keyFactors.flatMap((factor) => factor.evidenceRefs)]),
     },
-    keyFactors: [],
+    keyFactors: supportedImpacts ? analysis.keyFactors : [{
+      text: '当前依据是家庭在本案提出的数字使用困扰，具体影响仍待核对。',
+      evidenceRefs: [carrier],
+    }],
     evidenceRefs: refs,
     unknowns: analysis.unknowns,
-    conflicts: [],
+    conflicts: analysis.conflicts,
     sceneFit: 'DIGITAL_USE',
-    alternativeExplanations: [],
-    reassessmentConditions: [],
-    exitConditions: [],
+    alternativeExplanations: [{ text: alternative }],
+    reassessmentConditions: [{
+      text: '如果不同来源对日常影响的描述不一致，或发现情绪、家庭关系、学习压力或作息方面的新情况，应重新核对当前理解。',
+    }],
+    exitConditions: [{
+      text: '如果确认主要困难需要在其他场景处理，或原来的困扰已经解决，可以停止当前数字使用场景并重新选择下一步。',
+    }],
     dependencyRefs: [],
   };
 

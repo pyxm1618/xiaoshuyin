@@ -1,0 +1,92 @@
+{
+  "schemaVersion": 1,
+  "feature": "020-embedding-provider-adapter-foundation",
+  "evidenceState": "PROVIDER_VERIFIED",
+  "capabilityEvidenceState": "PROVIDER_VERIFIED",
+  "externalAvailabilityStatus": "READY",
+  "contractEvidence": true,
+  "providerEvidence": true,
+  "command": "EMBEDDING_VERIFICATION_ENABLED=true bunx vitest run tests/ai/embedding-provider-verification.test.ts",
+  "executedAt": "2026-11-29T08:21:19.648Z",
+  "environmentId": "local-dev",
+  "configuredModel": {
+    "modelId": "qwen3.7-text-embedding",
+    "versionOrRevision": "qwen3.7-text-embedding"
+  },
+  "provider": "ALIBABA_DASHSCOPE",
+  "outputTypes": [
+    "dense",
+    "dense+sparse"
+  ],
+  "observed_response_envelope": "HTTP_OUTPUT_WRAPPED",
+  "providerRequestId": "dced9de0-1252-9814-92ba-473a7d9c3a1b",
+  "providerModelEcho": "PROVIDER_MODEL_ECHO_NOT_AVAILABLE",
+  "inputDigest": "5c46f84317ae64fe8be47b39cfada2c44b1c0c69de4cf4b907640b96f4414e96",
+  "resultSummary": "EVC-01:PROVIDER_MODEL_ECHO_NOT_AVAILABLE; EVC-02:dense,dense+sparse accepted; EVC-03:HTTP_OUTPUT_WRAPPED; EVC-04:denseDimension=1024; EVC-05:sparse payload normalized; EVC-06:sparseElements=564,observedMaxSparseIndex=109426; EVC-07:duplicate=SPARSE_INDEX_DUPLICATE;non_finite=SPARSE_VALUE_INVALID;malformed=SPARSE_MALFORMED; EVC-08:TERMINAL/REQUEST_REJECTED; EVC-09:RETRY_EXHAUSTED/RETRY_EXHAUSTED;timeoutMs=1000;attempts=1; EVC-10:telemetry/cost/result/error sanitized",
+  "evcCoverage": [
+    "EVC-01",
+    "EVC-02",
+    "EVC-03",
+    "EVC-04",
+    "EVC-05",
+    "EVC-06",
+    "EVC-07",
+    "EVC-08",
+    "EVC-09",
+    "EVC-10"
+  ],
+  "evcDetails": [
+    {
+      "id": "EVC-01",
+      "derivation": "REAL_PROVIDER_CALL",
+      "observed": "PROVIDER_MODEL_ECHO_NOT_AVAILABLE"
+    },
+    {
+      "id": "EVC-02",
+      "derivation": "REAL_PROVIDER_CALL",
+      "observed": "dense,dense+sparse accepted"
+    },
+    {
+      "id": "EVC-03",
+      "derivation": "REAL_PROVIDER_CALL",
+      "observed": "HTTP_OUTPUT_WRAPPED"
+    },
+    {
+      "id": "EVC-04",
+      "derivation": "REAL_PROVIDER_CALL",
+      "observed": "denseDimension=1024"
+    },
+    {
+      "id": "EVC-05",
+      "derivation": "REAL_PROVIDER_CALL",
+      "observed": "sparse payload normalized"
+    },
+    {
+      "id": "EVC-06",
+      "derivation": "REAL_PROVIDER_CALL",
+      "observed": "sparseElements=564,observedMaxSparseIndex=109426"
+    },
+    {
+      "id": "EVC-07",
+      "derivation": "REAL_PROVIDER_PAYLOAD_MUTATION",
+      "observed": "duplicate=SPARSE_INDEX_DUPLICATE;non_finite=SPARSE_VALUE_INVALID;malformed=SPARSE_MALFORMED"
+    },
+    {
+      "id": "EVC-08",
+      "derivation": "REAL_PROVIDER_CALL",
+      "observed": "TERMINAL/REQUEST_REJECTED"
+    },
+    {
+      "id": "EVC-09",
+      "derivation": "REAL_PROVIDER_CALL_CONTROLLED_DEADLINE",
+      "observed": "RETRY_EXHAUSTED/RETRY_EXHAUSTED;timeoutMs=1000;attempts=1"
+    },
+    {
+      "id": "EVC-10",
+      "derivation": "REAL_PROVIDER_PORT_CAPTURE",
+      "observed": "telemetry/cost/result/error sanitized"
+    }
+  ],
+  "missingEvc": [],
+  "secretDisclosureCheck": "PASS"
+}

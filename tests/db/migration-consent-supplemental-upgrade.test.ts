@@ -13,6 +13,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Client } from 'pg';
+import { repoMigrationFiles } from '../setup/migrations.js';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -229,7 +230,7 @@ describe('Consent 01004 supplemental migration upgrade', () => {
     for (const filename of POST_CONSENT_APPROVED_MIGRATIONS) {
       expect(output).toContain(`APPLY ${filename}`);
     }
-    expect(output).toMatch(/Migration complete: 31 new, 12 previously applied\./);
+    expect(output).toContain(`Migration complete: ${repoMigrationFiles.length - PRE_REMEDIATION_MIGRATIONS.length} new, ${PRE_REMEDIATION_MIGRATIONS.length} previously applied.`);
     expect(output).toContain('Verified: app role has no DDL permissions.');
   });
 
@@ -325,12 +326,14 @@ describe('Consent 01004 supplemental migration upgrade', () => {
   it('records both new migrations and a second apply is a zero-new no-op', async () => {
     const before = await schemaFingerprint(migrator);
     const output = runMigrator(upgradeUrl);
-    expect(output).toMatch(/Migration complete: 0 new, 43 previously applied\./);
+    expect(output).toContain(`Migration complete: 0 new, ${repoMigrationFiles.length} previously applied.`);
     const after = await schemaFingerprint(migrator);
     expect(after).toEqual(before);
 
     const { rows } = await migrator.query('SELECT filename FROM schema_migrations ORDER BY filename');
-    expect(rows.map((r: any) => r.filename)).toEqual([
+    const filenames = rows.map((r: { filename: string }) => r.filename);
+    expect(filenames).toEqual(repoMigrationFiles);
+    expect(filenames.filter((filename) => filename <= '040_consent_dependency_canonical_matching.sql')).toEqual([
       ...PRE_REMEDIATION_MIGRATIONS,
       ...NEW_MIGRATIONS,
       ...POST_CONSENT_APPROVED_MIGRATIONS,
@@ -343,7 +346,7 @@ it('bootstraps the full schema from an empty database', async () => {
     let fresh: Client | null = null;
     try {
       const output = runMigrator(freshUrl);
-      expect(output).toMatch(/Migration complete: 43 new, 0 previously applied\./);
+      expect(output).toContain(`Migration complete: ${repoMigrationFiles.length} new, 0 previously applied.`);
 
       fresh = new Client({ connectionString: urlForDatabase(ADMIN_URL, freshDatabase) });
       await fresh.connect();
