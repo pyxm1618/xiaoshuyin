@@ -40,6 +40,7 @@ const revision = 'S26-STAGE-A-UNPINNED-OBSERVATION';
 const dimension = 1024;
 const sparseDimension = 1_000_000_000;
 const tokenCap = 4096;
+const approvedExpenseScope = 'OWNER_APPROVED_CONSTRAINED_ONE_TIME_ATTEMPT';
 const timeout = 10_000;
 const budget = 21_000;
 const scheduling = 1_000;
@@ -87,8 +88,19 @@ type ClockSample = { issued: number; databaseMs: number };
 type WireApproval = { body: string; endpoint: string };
 type PhysicalWitness = { stage: Stage; attempt: number; elapsedMs: number; disposition: 'FORWARDED' | 'REJECTED' };
 
-function makeGuard(downstream: Fetch, cutoff: number, now: () => number = () => performance.now(),
-  monotonicCutoff = Infinity, expectedAuthorization?: string) {
+function matchesNativeHeaders(input: HeadersInit | undefined, authorization: string): boolean {
+  try {
+    const headers = new Headers(input);
+    const names = [...headers.keys()];
+    return names.length === 2 && headers.get('authorization') === authorization &&
+      headers.get('content-type') === 'application/json';
+  } catch {
+    return false;
+  }
+}
+
+function makeGuard(downstream: Fetch, cutoff: number, expectedAuthorization: string,
+  now: () => number = () => performance.now(), monotonicCutoff = Infinity) {
   const logical: Stage[] = [];
   const physical: PhysicalWitness[] = [];
   const statuses: { stage: Stage; attempt: number; status: number | 'FETCH_ERROR' }[] = [];
@@ -114,7 +126,7 @@ function makeGuard(downstream: Fetch, cutoff: number, now: () => number = () => 
     if (!current || terminal || typeof input !== 'string' || input !== current.approval.endpoint ||
       init?.method !== 'POST' || init.redirect !== (stage === 'rerank' ? 'manual' : 'error') ||
       !init.signal || init.signal.aborted || typeof init.body !== 'string' ||
-      (expectedAuthorization !== undefined && new Headers(init.headers).get('authorization') !== expectedAuthorization) ||
+      !matchesNativeHeaders(init.headers, expectedAuthorization) ||
       !Buffer.from(init.body, 'utf8').equals(Buffer.from(current.approval.body, 'utf8')) ||
       attempt > 2 || (attempt === 1 && timestamp > current.firstBy) ||
       (attempt === 2 && (current.retryAfter === undefined || timestamp < current.retryAfter)) ||
@@ -167,6 +179,8 @@ function roleEnvironment(base: string, tokenBudget: number, key: string): Readon
 
 const offlineBase = 'https://fixture.cn-beijing.maas.aliyuncs.com';
 const originalKeyName = 'DASHSCOPE_API_KEY';
+const offlineKey = 'synthetic-local-canary';
+const offlineAuthorization = 'Bearer ' + offlineKey;
 
 async function verifyDefaultTransports() {
   const before = globalThis.fetch;
@@ -189,7 +203,7 @@ async function verifyDefaultTransports() {
         : { request_id: 'canary-embedding',
           output: { embeddings: [{ text_index: 0, embedding: [1, ...Array<number>(1023).fill(0)],
             sparse_embedding: [{ index: 0, value: 1 }] }] } }));
-    }) as Fetch, 60_000);
+    }) as Fetch, 60_000, offlineAuthorization);
     globalThis.fetch = guard.fetch;
     requireStage(globalThis.fetch === guard.fetch, 'FETCH_INSTALL');
     await effect(guard, calls);
@@ -211,7 +225,7 @@ async function verifyDefaultTransports() {
         });
       }
       return await createEmbeddingProvider({ env: {
-        ...roleEnvironment(offlineBase, tokenCap * 4, 'synthetic-local-canary'), EMBEDDING_TEXT_TYPE: role,
+        ...roleEnvironment(offlineBase, tokenCap * 4, offlineKey), EMBEDDING_TEXT_TYPE: role,
       } }).embed({
         requestId: 'canary-' + role, configuredModelId: model, configuredModelVersionOrRevision: revision,
         outputType: 'dense+sparse', denseDimension: dimension, items: texts,
@@ -221,7 +235,7 @@ async function verifyDefaultTransports() {
     }
   }
   try {
-    process.env = { [originalKeyName]: 'synthetic-local-canary' };
+    process.env = { [originalKeyName]: offlineKey };
     await withInstalledGuard(async (guard, calls) => {
       for (const stage of ['document', 'query'] as const) {
         expect(await drive(guard, stage)).toMatchObject({ kind: 'OK' });
@@ -268,10 +282,12 @@ it('validates the original synthetic manifest and exercises both public default 
   await verifyDefaultTransports();
 });
 
-it('rejects unauthorized stages, changed wire bytes, endpoints, redirect, expired windows and cancelled signals before forwarding', async () => {
+it('rejects unauthorized stages, wire bytes, endpoints, headers, redirect, expired windows and cancelled signals before forwarding', async () => {
   const endpoint = offlineBase + embeddingPath;
   const body = wire('document', [manifest.versions[0]!.text]);
-  const original = { method: 'POST', redirect: 'error' as const, body, signal: new AbortController().signal };
+  const headers = { Authorization: offlineAuthorization, 'Content-Type': 'application/json' };
+  const original = { method: 'POST', redirect: 'error' as const, body,
+    headers, signal: new AbortController().signal };
   const cancelled = new AbortController();
   cancelled.abort();
   const sent: [FetchInput, RequestInit | undefined][] = [];
@@ -280,12 +296,23 @@ it('rejects unauthorized stages, changed wire bytes, endpoints, redirect, expire
     const guard = makeGuard(((input: FetchInput, request?: RequestInit) => {
       sent.push([input, request]);
       return Promise.resolve(new Response());
-    }) as Fetch, 30_000, () => tick);
+    }) as Fetch, 30_000, offlineAuthorization, () => tick);
     return { guard, advance(value: number) { tick = value; } };
   }
   for (const [url, init, delay] of [
     [endpoint + '?wrong=1', original, 0],
     [endpoint, { ...original, body: body + ' ' }, 0],
+    [endpoint, { ...original, headers: {} }, 0],
+    [endpoint, { ...original, headers: { 'Content-Type': 'application/json' } }, 0],
+    [endpoint, { ...original, headers: { Authorization: offlineAuthorization } }, 0],
+    [endpoint, { ...original, headers: { ...headers, Authorization: 'Bearer different-fixture' } }, 0],
+    [endpoint, { ...original, headers: { ...headers, 'Content-Type': 'application/json; charset=utf-8' } }, 0],
+    [endpoint, { ...original, headers: { ...headers, 'X-Unapproved': 'fixture' } }, 0],
+    [endpoint, { ...original, headers: [
+      ['authorization', offlineAuthorization], ['Authorization', offlineAuthorization],
+      ['content-type', 'application/json'],
+    ] }, 0],
+    [endpoint, { ...original, headers: { ...headers, 'bad header': 'fixture' } }, 0],
     [endpoint, { ...original, redirect: 'follow' }, 0],
     [endpoint, { ...original, redirect: 'manual' }, 0],
     [endpoint, { ...original, signal: cancelled.signal }, 0],
@@ -308,6 +335,7 @@ it('rejects unauthorized stages, changed wire bytes, endpoints, redirect, expire
   await guard.fetch(endpoint, original);
   expect(sent[0]?.[1]).toBe(original);
   expect(sent[0]?.[1]?.signal).toBe(original.signal);
+  expect(sent[0]?.[1]?.headers).toBe(original.headers);
   advance(12_001);
   expect(() => guard.fetch(endpoint, original)).toThrow('PHYSICAL_NOT_AUTHORIZED');
   expect(sent).toHaveLength(1);
@@ -326,9 +354,9 @@ function git(...args: string[]) {
 type Approval = {
   schemaVersion: 1; ref: string; subject: string; manifestSha256: string; attemptId: string;
   validFrom: string; cutoff: string; workspaceBase: string; claimDirectory: string;
-  maxEmbeddingTokensPerProcess: number; maxChargeMinorUnits: number; currency: string;
+  maxEmbeddingTokensPerProcess: number; expenseScope: typeof approvedExpenseScope;
   authorizedPolicy: 'ONE_DOCUMENT_6_ONE_QUERY_ONE_RERANK_AT_MOST_4_TWO_SAME_BYTES_PER_STAGE';
-  image: string; databaseContainerId: string; spendLimitRef: string; evidencePath: string;
+  image: string; databaseContainerId: string; evidencePath: string;
 };
 
 function operatorFile(path: string) {
@@ -362,12 +390,11 @@ function readApproval(testStarted: number) {
     /^[0-9a-f]{40}$/.test(subject) && subject === approval.subject && git('status', '--porcelain') === '' &&
     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(approval.attemptId) &&
     approval.manifestSha256 === manifestSha256 && approval.image === image && setting('PGVECTOR_IMAGE_REF') === image &&
-    /^[a-f0-9]{64}$/.test(approval.databaseContainerId) && safeIdentifier.test(approval.spendLimitRef) &&
+    /^[a-f0-9]{64}$/.test(approval.databaseContainerId) && approval.expenseScope === approvedExpenseScope &&
     /^https:\/\/[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.maas\.aliyuncs\.com$/.test(approval.workspaceBase) &&
     approval.authorizedPolicy === 'ONE_DOCUMENT_6_ONE_QUERY_ONE_RERANK_AT_MOST_4_TWO_SAME_BYTES_PER_STAGE' &&
     Number.isSafeInteger(approval.maxEmbeddingTokensPerProcess) && approval.maxEmbeddingTokensPerProcess >= tokenCap &&
-    approval.maxEmbeddingTokensPerProcess <= tokenCap * 4 && Number.isSafeInteger(approval.maxChargeMinorUnits) &&
-    approval.maxChargeMinorUnits > 0 && /^[A-Z]{3}$/.test(approval.currency) &&
+    approval.maxEmbeddingTokensPerProcess <= tokenCap * 4 &&
     Number.isFinite(validFrom) && Number.isFinite(cutoff) && validFrom <= Date.now() &&
     cutoff - Date.now() >= 3 * (budget + scheduling) &&
     cutoff - Date.now() + performance.now() - testStarted < 210_000 &&
@@ -801,7 +828,9 @@ async function runRound(scope: HybridInput['scope'], admin: Pool, published: Pub
     embeddingConfig.totalBudgetMs === budget && embeddingConfig.requestTimeoutMs === timeout &&
     embeddingConfig.retryBaseDelayMs === 250 && embeddingConfig.maxBatchSize === 6 &&
     embeddingConfig.maxInputChars === 256 && embeddingConfig.maxSparseElements === 20_000 &&
-    embeddingConfig.maxTokensPerCall === tokenCap && !embeddingConfig.verificationEnabled, 'EMBEDDING_CONFIGURATION_DRIFT');
+    embeddingConfig.maxTokensPerCall === tokenCap &&
+    embeddingConfig.maxTokensPerProcess === freeze.approval.maxEmbeddingTokensPerProcess &&
+    !embeddingConfig.verificationEnabled, 'EMBEDDING_CONFIGURATION_DRIFT');
   const representation = hash(['020', endpoint, model, revision, 'dense&sparse', dimension, null,
     'dense+sparse', 'Float32', 'zero-based-to-one-based/v1', sparseDimension]);
   const configFingerprint = (role: Stage) => role === 'rerank'
@@ -840,8 +869,8 @@ async function runRound(scope: HybridInput['scope'], admin: Pool, published: Pub
         rawRerank = response.clone().json().catch(() => { rawRerankCaptureFailed = true; return null; });
       }
       return response;
-    })) as Fetch, Math.min(freeze.cutoff, ownerDeadline ?? Infinity), undefined, freeze.monotonicCutoff,
-  'Bearer ' + environment['DASHSCOPE_API_KEY']);
+    })) as Fetch, Math.min(freeze.cutoff, ownerDeadline ?? Infinity),
+    'Bearer ' + environment['DASHSCOPE_API_KEY'], undefined, freeze.monotonicCutoff);
   evidence.logical = guard.logical;
   evidence.physical = guard.physical;
   evidence.httpStatuses = guard.statuses;
@@ -1136,8 +1165,10 @@ it.runIf(process.env['S26_STAGE_A_VERIFY'] === '1')('executes the single owner-a
   const evidence: Record<string, unknown> = {
     schemaVersion: 1, status: 'NOT_VERIFIED', subject: freeze.subject, manifestSha256: freeze.manifestSha256,
     attemptId: approval.attemptId, startedAt, logical: [], physical: [], httpStatuses: [], cutoff: approval.cutoff, approvalRef: approval.ref, purpose,
-    pinnedImage: image, querySha256: manifest.query.textSha256, authorizedChargeCeiling: {
-      minorUnits: approval.maxChargeMinorUnits, currency: approval.currency, spendLimitRef: approval.spendLimitRef, actualCharge: 'UNKNOWN',
+    pinnedImage: image, querySha256: manifest.query.textSha256, approvedExpenseScope: {
+      kind: approval.expenseScope, attemptCount: 1, logicalStages: stages, maxPhysicalSends: 6,
+      policy: approval.authorizedPolicy, maxEmbeddingTokensPerCall: tokenCap,
+      maxEmbeddingTokensPerProcess: approval.maxEmbeddingTokensPerProcess, actualCharge: 'UNKNOWN',
     }, gold: 'NOT_EVALUATED', production: 'NOT_EVALUATED',
   };
   // A failure or abort consumes the authorization. Deliberately keep the marker for subsequent processes.
