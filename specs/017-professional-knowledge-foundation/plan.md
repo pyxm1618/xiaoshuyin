@@ -167,6 +167,34 @@ Authority Docs, other Slice artifacts, CI, guard or historical migration.
 Review the exact admission diff before Owner merge. Use the existing
 T1703/T1704/T1706 evidence obligations and the additional contract below.
 
+### B-02 candidate-level authority remediation
+
+Phase 3, T1703/T1704/T1706 and Slice 24 FR-007/FR-009, AS-05, C05 and
+T2403. In the existing batch owner, only an explicit Approval or Qualification
+Provider INVALID for the exact request is a candidate-level exclusion. The
+second transaction still compares the complete preflight cohort and local
+eligibility, including excluded candidates. Resolved proof or qualification
+mismatch, any negative result from the combined 058 verifier, and elapsed
+required authority windows still reject the attempt. The 058 result does
+not distinguish a stable candidate refusal from invalid scope or drift.
+Provider outages, unknown facts and database failures propagate. The callback
+receives only admitted versions and can receive an empty set. Its time bound
+is the earliest limit across the complete required decision, including
+Compliance and any exact proof and Staff binding used to establish an
+exclusion. It does not expose excluded identities or reasons. The existing
+single-version and ADMIN interfaces retain their contracts.
+
+Verify with published synthetic controls and ordinary runtime on PostgreSQL
+18. Exercise mixed and empty sets, mixed invalid and unavailable authority,
+binding and cohort drift, and the existing gate, exact-proof and expiry
+regressions. Slice 24 owns the outbound and final fresh-decision comparison.
+
+The internal callback also receives an opaque comparison digest of the
+authorized cohort, application gates, Provider decisions and per-candidate
+database deadlines. Slice 24 compares it alongside its corpus and processing
+permission on fresh decisions. The digest is internal and must stay out of
+public responses and outbound requests.
+
 ### Forward admission for B-02 and the B-01 / M-01 Staff window
 
 Phase 3, V1-C34, V1-D27–D29 and T1703/T1706. Slice 24 needs the earlier

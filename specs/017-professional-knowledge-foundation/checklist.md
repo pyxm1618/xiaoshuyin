@@ -39,6 +39,12 @@ Implementation evidence provenance:
 | Interface and authority | OPEN | Exact proof and Reviewer linkage, ordinary runtime identity, non-enumerating denial, Provider outage, no generic Staff reads or authority writes |
 | Release protection | OPEN | Existing ADMIN, A / D1 and idempotency regressions plus PG18 migration and governance evidence |
 
+### B-02 bounded scope
+
+- [x] T1703/T1704/T1706 and 024 C05 trace to the existing owner and require explicit Provider INVALID for candidate-level exclusion.
+- [x] The plan retains fail-closed handling for unavailable authority, proof mismatch, combined database denial and full-cohort drift.
+- [ ] Independent exact-head audit and Owner merge evidence.
+
 ### Bounded authority decision admission
 
 - [ ] Exact forward path admitted by Owner before production implementation.
