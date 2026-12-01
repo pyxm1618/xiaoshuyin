@@ -784,6 +784,60 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     }
   );
 
+  it.each([
+    ['A2004', 'UNKNOWN', 'A2004_DISCUSS_WITH_CHILD', '先问问孩子希望怎么安排'],
+    ['A2004', 'DECLINED', 'ASSESSMENT_RESPONSE_DECLINED', '已记录这次暂不回答'],
+    ['A2005', 'UNKNOWN', 'A2005_LEARN_DURING_PRACTICE', '过程中再了解'],
+    ['A2005', 'DECLINED', 'ASSESSMENT_RESPONSE_DECLINED', '已记录这次暂不回答'],
+  ] as const)(
+    'R07 guidance: ordinary %s %s response persists the hold and returns matching node content',
+    async (nodeCode, decision, reason, guidance) => {
+      const f = await fixture('guidance-' + nodeCode.toLowerCase() + '-' + decision.toLowerCase());
+      let scene = await enterA2004(f);
+      if (nodeCode === 'A2005') {
+        scene = await respond(f, scene, 'A2004', { decision: 'YES' }, 'guidance-enter-a2005');
+      }
+      scene = await respond(f, scene, nodeCode, { decision }, 'guidance-hold');
+      expect(scene.currentNode).toMatchObject({
+        nodeCode,
+        status: 'IN_PROGRESS',
+        branchReasonCodes: [reason],
+      });
+
+      const persisted = await admin.query(
+        `SELECT status, branch_reason_codes, completed_at
+           FROM scene_node_states
+          WHERE family_id=$1 AND case_id=$2 AND node_code=$3`,
+        [f.familyId, f.caseId, nodeCode]
+      );
+      expect(persisted.rows).toEqual([{
+        status: 'IN_PROGRESS',
+        branch_reason_codes: [reason],
+        completed_at: null,
+      }]);
+
+      const read = await app.inject({
+        method: 'GET',
+        url: `/api/v1/cases/${f.caseId}/scene/nodes/${nodeCode}`,
+        headers: auth(f.manager.token),
+      });
+      expect(read.statusCode, read.body).toBe(200);
+      expect(read.json().node).toMatchObject({
+        nodeCode,
+        revision: scene.currentNode.revision,
+        status: 'IN_PROGRESS',
+        branchReasonCodes: [reason],
+      });
+      expect(read.json().content).toMatchObject({
+        nodeCode,
+        availability: 'AVAILABLE',
+        authorityKind: 'PRODUCT_FROZEN',
+        body: expect.stringContaining(guidance),
+        missing: [],
+      });
+    }
+  );
+
   it('proves A200401 is marker-only across GET, POST, and A2003 recording', async () => {
     const f = await fixture('a200401');
     let scene = await triage(f, true, 'A', 'A');
