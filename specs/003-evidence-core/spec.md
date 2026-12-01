@@ -262,3 +262,7 @@
 - **FR-W2-02 当前上下文与建案事实**：当前账户在现有资源级用途授权下，只能对当前 `OPEN/INTAKE` 主案及匹配版本提交。延续建案前表达必须绑定同账户、同家庭、同案、W1 普通开始请求的服务端持久化 201。W1 200 的既有案承接方必须在当前案重新明确提交，旧表达不得自动改标后写入。
 - **FR-W2-03 幂等与原子副作用**：同一有效意图只记录一个 Message 和一个 MESSAGE_RECORDED 业务审计。已有首份陈述、权限/版本/主案变化及建案凭据失配不得新增成功记录。普通消息及既有参与者写入保留原合同。
 - **FR-W2-04 只读恢复**：认证后按原提交键在同一合法上下文恢复最小回执。返回前重核授权、Case 版本、当前主案及来源。未知与失败保持区分。读取无业务写入，也不代表评估资格。
+
+## 08 limited self-responsibility source (proposed, not yet admitted)
+
+V1-C02/C05/C20/C21/C22/C24/C28: one explicitly shared Goal undertaking by an eligible authenticated ACTIVE 14–17 participant may create a narrowly marked self-sourced SOURCE_CONFIRMED STATEMENT via the existing Evidence owner, as defined in [the joint Goal contract](../common-core-goal-confirmgoal-runtime/contracts/participant-goal-responsibility.md). This is the sole bounded exception proposed to manager-only evidence production; not a general writer, source visibility grant, FACT, automatic extraction, private-message conversion or general Consent mechanism. Exact basis/action/actor binding, source-specific access, retraction/supersedes, audit and dependency invalidation must be proven. Preserve all ordinary Evidence contracts and RLS. Not authorized until independent review and actual merged admission.
