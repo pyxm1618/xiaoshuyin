@@ -123,8 +123,16 @@ async function lockConfirmationBasis(
       goal.problem_formulation_version !== formulation.version) {
     throw commandError('CASE_PHASE_CONFLICT', 'Goal responsibility basis changed');
   }
+  const goalSources = [
+    ...goal.baseline_refs,
+    ...goal.participant_responsibilities.flatMap(({ evidenceRefs }) => evidenceRefs),
+  ];
   return {
-    dependencies: canonicalDependencies([...formulation.dependency_refs, ...goal.dependency_refs]),
+    dependencies: canonicalDependencies([
+      ...formulation.dependency_refs,
+      ...goal.dependency_refs,
+      ...goalSources.map((evidence) => ({ type: 'EVIDENCE' as const, evidence })),
+    ]),
     proof: {
       basisGoalRowId: goal.id,
       basisGoalId: goal.goal_id,
