@@ -101,3 +101,104 @@ Every row points to checklist and tasks of same identities. SC-001 through SC-00
 ## Stop conditions
 Frozen spec/authority mismatch, unresolved gate, ownership/guard conflict, competing work, unsupported corpus, unverified authority, stale source or evidence, unauthorized external processing, failed required tests -> STOP affected step, report exact reason; no widening, no fallback. Planning freeze does not open Developer Gate. No development, Audit 2 or merge in this phase.
 
+
+## 9. Owner follow-up for the Candidate B same-round interface
+
+This separate Phase 3 planning admission follows merged #274 (implementation head `f547c92db7c3f644d36dff1e32a528350ee107b7`; observed main `3e9bdf70df447ce0e524766e70eef45bc1446cef`). T2410 and C17 apply only to this follow-up. The frozen C spec, original T2401–T2409 / C01–C16 and their evidence subjects continue to govern C. Trace to V1-C20/C21/C24/C25/C27/C28/C37/C41, V1-X01/X14, V1技术设计 §§13.2/13.4/32.6/32.13, 总体技术架构 §11, 总产品需求 §§25/31A and 025 T2504 / Plan Design 3. Product behavior and production routing decisions remain upstream.
+
+### Contract and trust boundary
+
+`rankDenseKnowledge` provides the admitted identities and the pre-rerank dense top 20, after the transaction. `retrieveDenseContext` can dispatch and release the exact C payload. Neither public return value can supply the original-text same-transaction view or accept an ordered B selection. Extend the existing 024 composition in `index.ts` with one server-internal B-specific entry. Use one shared path for query preparation and the existing selected-payload permission, dispatch and release. Preserve current C signatures, output fields and outcomes, including the ordinary empty result, dense distance, failure classification, existing adapters and captured database clock boundaries. No dependency of 024 on 025 and no change to 017, 042 or 060.
+
+- Only a statically assembled, independently reviewed 025 server caller may supply the fixed B operations. The approved source and its call site form the trust boundary. No caller-supplied function via request or DI configuration, route, plugin registration, generic strategy or selectable external processor. 024 accepts the narrow operations for same-transaction B selection and re-reading the specific lexical environment binding. The production caller and actual lexical work require separate 025 approval. Tests can supply fixed in-repository operations. Read the functions as trusted code that can see raw text; signatures and freezing do not sandbox JavaScript. Audit the eventual 025 operation for local ranking with parameterized fixed SQL, pure fusion, no network, logging, persistence or retention of query/text, and no captured provider or unrestricted connection. If this boundary cannot be maintained, stop for a bounded plan correction.
+- For nonempty B admission, create the opaque attempt ID and capture the current fixed B route/config binding. In the initial 024 owner transaction, after verifying scope and full compatible coverage, read the actual lexical environment under the ordinary runtime role and compare it to that binding. Reject missing or incompatible configuration, extension, configuration object or active dictionary before reading query-processing permission or making any 020 call. Use the same immutable B attempt context for the exact query and rerank permission requests and equality checks, including fixed B route, attempt ID and a fingerprint of the normalized actual lexical receipt and expected deployment/config binding. Bind the B query request to the exact query, compatible embedding settings, full cohort fingerprint and existing attempt budgets. The C permission request shapes remain unchanged. At the existing post-COMMIT advancing-clock edge, compare the captured B config binding and recheck current config and authority windows immediately before the logical query dispatch, with existing physical retry fences preserved. This clock edge carries the verified database receipt from the owner transaction; the next database decision re-reads it. The existing 024 admin document projection retains its own exact permission and behavior; 025 owns the separate B document-processing context and exact permission for a future technical Stage A.
+- After the existing permitted 020 query, enter `withCurrentCorpus` and let 024 verify complete coverage and the fresh exact scope, authority, B route/config and actual lexical receipt, query/model/permission and corpus. Compare the receipt and context with the initial owner decision before ranking. Within that decision transaction run existing PostgreSQL dense rank and reconstruct the exact UTF-8 string for **every** admitted chunk from the verified 017 snapshots. Check exact version/pointer/pointer hash and recomputed text SHA-256 against the row, including dense-window tail. Abort before calling the B selector if even one required identity or text is missing or inconsistent. Do not broaden the source set or infer narrower source attribution. Preserve the existing C top-20-only payload reconstruction behavior.
+- Give the B selector immutable copies of the exact admitted metadata and text, the same query, an opaque attempt ID and dense technical scores/order before rerank. Do not give it raw versions, vector, provider, permission, pool, raw transaction client or 024 working objects. Expose only scoped, awaited `query` for the fixed read-only lexical SQL on the current runtime transaction. Disable that capability outside each awaited operation, including an escaped wrapper; the separate lexical-binding reader receives only the scoped query capability and no corpus/query text. Its fixed, parameterized read-only SQL inspects the required current binding through the ordinary role. Review both call sites for the allowed statements and scope, with no maintenance, DDL, writes, transaction control or role/session changes. The facade limits availability and surface area. Arbitrary SQL is outside its trust contract. Choose a snapshot/receipt bearing the actual extension/version, config and active dictionary settings and the expected trusted deployment dictionary binding. The setting name alone cannot prove the file contents. Future 025 admission must validate the deployment binding and actual dictionary separately as prescribed in 025 Plan Design 1.
+- The selector returns only this attempt ID and ordered candidate IDs. Copy the result immediately, validate dense-list uniqueness/finite distances and selector nonempty cardinality (1–20 with nonempty corpus), uniqueness, type, attempt and exact membership of each ID in the complete owner corpus. Reject invalid, foreign, duplicated, cross-attempt or oversized selections as a whole, even if earlier entries are valid. Zero lexical hits may yield the independently validated dense selection in 025. Missing lexical execution, failed SQL, missing/changed binding or malformed result may not do so. Build references/text and exact ordered 023 request only from the 024 canonical snapshot. No caller text, floating score, identity metadata, config field or arbitrary object is echoed or used as authority. B returns bounded references and technical provenance after release, with a null dense distance for IDs outside the dense window. A raw-text-free error path must reject operation failure, including operation-generated errors containing text; retain established safe failure classes.
+- In the dispatch decision compare the current B config and actual lexical binding to the initial receipt at selection and again after reading exact rerank permission. Before calling 023 recheck current in-memory config binding together with existing query/rerank config and release/dispatch windows on the advancing database clock. Only existing public 023 and exact purpose, B attempt context, query hash, full corpus fingerprint, ordered source/version/chunk identity, reranker fingerprint, source rights and budget authorize dispatch. Close the decision transaction before provider await. The post-response decision opens fresh owner admission and compares the entire original cohort, current permission and config, and fresh B lexical binding, validates the exact 023 response, and applies the existing release-time clock and config checks. A fresh lexical-binding read is required before release even on valid provider success. The in-memory binding comparison at the no-await clock edge does not extend the database snapshot beyond the existing decision semantics. Preserve true EMPTY only for authorized complete empty admission (zero ports and B operations); propagate blocked/denied/stale/failed outcomes with no new dispatch or release after failed checks.
+
+### Paths and evidence
+
+Planning changes are exactly `plan.md`, `tasks.md`, `checklist.md` in this directory. Implementation may modify only `apps/server/api/src/ai/dense-retrieval/index.ts`, `tests/ai/dense-retrieval-contract.test.ts`, `tests/db/dense-retrieval.integration.test.ts`, and the existing `.specify/change-bindings/024-dense-only-retrieval-foundation.json` to declare this follow-up's actual single production path. The binding is the implementation candidate's per-change declaration; prior implementation evidence remains bound to its own immutable PR/head/tree. Recheck governance before editing. If another path is required or a binding cannot be represented, stop and obtain separate admission. No migrations, lexical/RRF implementation, route, provider or governance registry change.
+
+T2410/C17 require targeted RED then GREEN contract and ordinary-runtime PostgreSQL 18 verification with the current canonical applied migrations, not a mocked transaction. Test a complete independently enumerated >20 corpus where a stable admitted tail item is selected and a higher-scoring denied row is excluded before either rank. Assert same transaction via PostgreSQL session and transaction identity plus authorized bindings, actual dense top 20 against an independent oracle and original text equality including UTF-8/whitespace SHA. Inspect exact ordered rerank request and release metadata for the tail item. Cover untrusted/incompatible selection output, escaped query capability and text-bearing failure, no callback/port on empty or invalid admission, missing or invalid lexical binding before query permission with zero 020 sends, exact B query permission with mismatched route/receipt, B config drift at the post-COMMIT dispatch edge, disallowed exact rerank payload, altered permission/cohort/source/config/dictionary (including changes after 020 or 023 response), expired windows with no new dispatch/release, unauthorized mutation and 023 malformed response. Use existing in-test technical port fixtures for the follow-up; actual external processing requires separate current authorization.
+
+Run `bunx vitest run tests/ai/dense-retrieval-contract.test.ts tests/db/dense-retrieval.integration.test.ts tests/architecture/dense-retrieval-boundary.test.ts` against the prepared runtime database. Run the existing static and type checks and inspect the full current canonical CI/governance results, including actual integration execution. Owner approves execution only after independent exact-head Audit 1 and plan admission. Independent exact-head Audit 2 plus actual evidence, CI, governance and Owner decision gate implementation merge. Only then can 025 T2504 recheck current main and separately freeze its caller, approved ownership, dictionary and true integration proof. T2410 stays unchecked pending the repository's applicable separate post-merge evidence process.
+
+### Executable verification lanes for T2410 / C17
+
+Both lanes use the same 024 entry, the existing isolated Case admission fixture in `tests/db/dense-retrieval.integration.test.ts`, the same synthetic corpus manifest and all existing owner checks. Share the test assertions across lanes for authorization, ordinary RLS role, PostgreSQL backend and transaction identity, exact originals, independent dense window and tail selection, query/rerank permissions, advancing clock and final release. The Case fixture must keep creating its scratch database with the current full migration runner and its existing test-only proof/key provisioning. Use the existing test files and local commands exclusively. Do not change CI, 022, deployment assets or runtime role grants.
+
+1. **Canonical integration (default, no opt-in).** The pinned stock PG18/pgvector CI service does not install pg_jieba. Every default run executes the full 024 flow against actual PostgreSQL. The fixed test-only lexical-binding control reads `current_user`, `current_database()`, `pg_backend_pid()`, `pg_current_xact_id()::text`, `current_setting('server_version_num')` and vector's installed `extversion` from the same runtime transaction using fixed SELECTs. Record transaction/backend identity for assertions inside each decision. Use only stable database/role/version/extension identity and the fixed `TEST_ONLY_PGVECTOR_CONTROL` marker for binding comparison across decisions. The selection control uses one fixed parameterized SQL read over the admitted ID/text arrays, choosing the unique stable ID for a predeclared exact synthetic tail string. It also records same-transaction identity for comparison with the authority and dense queries. This lane proves actual 024 orchestration and admission under a declared local control. It emits zero pg_jieba or lexical-relevance evidence. A separate canonical negative uses the strict catalog/settings reader described below, verifies absence of pg_jieba and `public.jiebacfg`, and requires a pre-permission BLOCKED result with zero 020/023 sends. No synthetic extension record or fallback on failure.
+2. **Strict 022 substrate (mandatory separate run).** `S24_SAME_ROUND_JIEBA_VERIFY=1` is a test-file-only selector. It uses the same Case fixture and shared owner-flow assertions with a strict fixed reader. It must check real PG18, `vector=0.8.7`, installed `pg_jieba` and its observed version, the exact `public.jiebacfg` object and active `pg_jieba.user_dict`, under `xiaoshuyin_app` in the owner transaction. The stable receipt includes those actual values and the verified 022 deployment digest. In that same transaction run the exact 022 D02 `to_tsvector('public.jiebacfg', $1)` probe, assert the single `手机使用合约` lexeme, and evaluate the synthetic tail string via a fixed parameterized `public.jiebacfg` predicate on the admitted ID/text arrays. This tests the binding and full ownership path with real dictionary behavior and deliberately leaves B ranking/fusion to 025. Assert real missing/wrong binding fails before query permission, with zero dispatch, and that later receipt/config drift prevents rerank or release at the applicable edge. Use a deliberately wrong expected binding as an additional strict negative without mutating the installed dictionary. Verify app has no superuser, BYPASSRLS or schema CREATE capability. There is no control-reader substitution in this lane. Skip the strict positive only when the flag is unset and report it as NOT_EVALUATED. When the flag is set, missing infrastructure or evidence is nonzero and the strict case must actually execute with no skip. The default stock-only absence case is replaced by the strict wrong-binding case on this database.
+
+Run the strict lane at the exact clean implementation candidate using Bash, Docker, the existing repo-pinned Node/Bun and the current lockfile. The existing 022 Dockerfile pins its base image and pg_jieba/libjieba revisions. The disposable admin creates the extension in both the prepared DB and `template1`, so the Case fixture's scratch DB inherits both extensions. The app role performs the actual retrieval decision. Record the commit/tree, built image ID, fixture blobs, in-image digest, observed PG/vector/pg_jieba versions, config/active dictionary, role, C17 outcomes and successful cleanup, omitting fixture keys and connection strings. This command is for a local verification session only.
+
+```bash
+set -euo pipefail
+test -z "$(git status --porcelain)"
+git rev-parse HEAD HEAD^{tree}
+git rev-parse HEAD:tests/fixtures/pg-jieba-readiness/{Dockerfile,lexicon-manifest.json,corpus-manifest.json,xiaoshuyin_022_test.dict}
+bun install --frozen-lockfile
+
+run_id="xsy-s24-jieba-$(node -e 'process.stdout.write(require("node:crypto").randomBytes(8).toString("hex"))')"
+image="${run_id}:test"
+volume="${run_id}-db"
+container="${run_id}-pg"
+cleanup() {
+  status=$?
+  trap - EXIT
+  docker info >/dev/null 2>&1 || exit 1
+  if docker container inspect "$container" >/dev/null 2>&1; then docker rm -f "$container" >/dev/null || status=1; fi
+  if docker volume inspect "$volume" >/dev/null 2>&1; then docker volume rm "$volume" >/dev/null || status=1; fi
+  if docker image inspect "$image" >/dev/null 2>&1; then docker image rm "$image" >/dev/null || status=1; fi
+  docker container inspect "$container" >/dev/null 2>&1 && status=1
+  docker volume inspect "$volume" >/dev/null 2>&1 && status=1
+  docker image inspect "$image" >/dev/null 2>&1 && status=1
+  if [ "$status" -eq 0 ]; then printf '%s\n' "Cleaned verification resources for $run_id"; fi
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+docker build -f tests/fixtures/pg-jieba-readiness/Dockerfile -t "$image" tests/fixtures/pg-jieba-readiness
+docker image inspect "$image" --format '{{.Id}}'
+docker volume create "$volume" >/dev/null
+export POSTGRES_PASSWORD="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(16).toString("hex"))')"
+export POSTGRES_MIGRATOR_PASSWORD="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(16).toString("hex"))')"
+export POSTGRES_APP_PASSWORD="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(16).toString("hex"))')"
+docker run -d --name "$container" -e POSTGRES_USER=postgres -e POSTGRES_DB=xiaoshuyin_test \
+  -e POSTGRES_PASSWORD -e POSTGRES_MIGRATOR_PASSWORD -e POSTGRES_APP_PASSWORD \
+  -v "$volume:/var/lib/postgresql" -v "$PWD/db/init:/docker-entrypoint-initdb.d:ro" \
+  -p 127.0.0.1:0:5432 "$image" -c shared_preload_libraries=pg_jieba \
+  -c pg_jieba.user_dict=jieba_user,xiaoshuyin_022_test >/dev/null
+ready=0
+for _ in {1..90}; do
+  if docker exec "$container" pg_isready -h 127.0.0.1 -U postgres -d xiaoshuyin_test >/dev/null 2>&1; then ready=1; break; fi
+  sleep 1
+done
+test "$ready" -eq 1
+docker exec -e POSTGRES_DB=template1 "$container" bash /docker-entrypoint-initdb.d/02-pgvector.sh
+for database in xiaoshuyin_test template1; do
+  docker exec "$container" psql -v ON_ERROR_STOP=1 -U postgres -d "$database" -c 'CREATE EXTENSION pg_jieba'
+done
+expected=8e46659d808a38fec075eafcaf0b16d049e0b8fe474208f44b6be2222f9f0343
+actual="$(docker exec "$container" sh -ec 'sha256sum "$(pg_config --sharedir)/tsearch_data/xiaoshuyin_022_test.dict"')"
+test "${actual%% *}" = "$expected"
+printf 'Dictionary SHA-256 %s\n' "$expected"
+endpoint="$(docker port "$container" 5432/tcp)"
+[[ "$endpoint" =~ ^127\.0\.0\.1:[0-9]+$ ]]
+port="${endpoint##*:}"
+export DATABASE_URL="postgres://xiaoshuyin_app:$POSTGRES_APP_PASSWORD@127.0.0.1:$port/xiaoshuyin_test"
+export MIGRATION_DATABASE_URL="postgres://xiaoshuyin_migrator:$POSTGRES_MIGRATOR_PASSWORD@127.0.0.1:$port/xiaoshuyin_test"
+export TEST_ADMIN_DATABASE_URL="postgres://postgres:$POSTGRES_PASSWORD@127.0.0.1:$port/xiaoshuyin_test"
+export PROFESSIONAL_KNOWLEDGE_COMMIT_PROVISIONING_DATABASE_URL="$TEST_ADMIN_DATABASE_URL"
+export PROFESSIONAL_KNOWLEDGE_COMMIT_KEY_ID=s24-jieba-integration
+export PROFESSIONAL_KNOWLEDGE_COMMIT_KEY="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')"
+bun run db:migrate
+node db/operations/provision-professional-knowledge-commit-key.mjs install
+S24_SAME_ROUND_JIEBA_VERIFY=1 S24_SAME_ROUND_JIEBA_DICTIONARY_SHA256="$expected" \
+  bunx vitest run tests/db/dense-retrieval.integration.test.ts --maxWorkers=1 --testTimeout=120000
+```
+
+The strict fixture verifies the expected dictionary digest env against the frozen 022 manifest and consumes the deployment binding in the permission and freshness checks. The shell digest assertion supplies actual bytes from the running image, and the SQL setting and probe verify activation. Capture both lanes against the same head before claiming C17 or handing off Audit 2.
