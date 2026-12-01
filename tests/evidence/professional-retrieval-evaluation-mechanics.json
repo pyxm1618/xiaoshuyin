@@ -1,0 +1,316 @@
+{
+  "schemaVersion": 1,
+  "scope": "SYNTHETIC_MECHANICS",
+  "implementationSubject": "9753edce3899e5034e6cefb9a4180997d36ab836",
+  "implementationParent": "118504d15a19b181ad4d8952e4ee76c62569fa13",
+  "implementationTree": "7560f92a6a624c56429224ece3f33cbf8e243159",
+  "toolchain": {
+    "node": "26.13.0",
+    "bun": "1.4.4",
+    "vitest": "3.2.7"
+  },
+  "admission": {
+    "task": "T2701",
+    "verification": "V01",
+    "decision": "ADMITTED_SYNTHETIC_MECHANICS_ONLY",
+    "observedAt": "2026-12-01T12:27:16Z",
+    "ownerAuthorization": "The Owner instruction in the Slice 27 handoff authorizes Group A after CHK021 and prospective path verification. This scope is tests-only.",
+    "frozenBlobs": {
+      "spec.md": "b63646f1ce9e113924a56bcf6b057638a918bcab",
+      "plan.md": "97f7043a31083c5ac3aa97a32536a2ba415d4615",
+      "checklists/requirements.md": "b8fa4151ff1f0e925e1b509e124d02424aaa9461",
+      "tasks.md": "9e879c290bef2cdcb08bad96cb95e58cdbe84df5"
+    },
+    "implementationOwnership": "0f5c19cb5412a2c1fc254bb44e7d8614b0b5b215",
+    "pathClassification": "FIXED_TESTS_EXEMPTION",
+    "evidenceClosure": "Task checkboxes retain their current state pending legitimate merged task-evidence provenance",
+    "hosted": {
+      "main": "e774699e3173e930dbd3999d73458e6009fbd536",
+      "head": "0502031212e01bca564b37b6a387dd8fc3aa11fe",
+      "mergeBase": "e774699e3173e930dbd3999d73458e6009fbd536",
+      "ahead": 13,
+      "behind": 0,
+      "testedTree": "795b7f20824a3f072ba1cd1081f04286b26e468d",
+      "testedComposite": "4a09f207057af9a621d4c92059b3fc3c9e217931",
+      "pr": 272,
+      "mainChecks": [
+        {
+          "name": "Integration Tests",
+          "status": "completed",
+          "conclusion": "success",
+          "head": "e774699e3173e930dbd3999d73458e6009fbd536",
+          "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46643710121/job/142629734031"
+        },
+        {
+          "name": "Spec Governance",
+          "status": "completed",
+          "conclusion": "success",
+          "head": "e774699e3173e930dbd3999d73458e6009fbd536",
+          "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46643710141/job/142629280055"
+        },
+        {
+          "name": "Static Checks",
+          "status": "completed",
+          "conclusion": "success",
+          "head": "e774699e3173e930dbd3999d73458e6009fbd536",
+          "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46643710121/job/142629279148"
+        },
+        {
+          "name": "Contract",
+          "status": "completed",
+          "conclusion": "success",
+          "head": "e774699e3173e930dbd3999d73458e6009fbd536",
+          "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46643710121/job/142629279094"
+        },
+        {
+          "name": "DB Migration",
+          "status": "completed",
+          "conclusion": "success",
+          "head": "e774699e3173e930dbd3999d73458e6009fbd536",
+          "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46643710121/job/142629279060"
+        },
+        {
+          "name": "Unit Tests",
+          "status": "completed",
+          "conclusion": "success",
+          "head": "e774699e3173e930dbd3999d73458e6009fbd536",
+          "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46643710121/job/142629278522"
+        }
+      ],
+      "headChecks": [
+        {
+          "name": "Integration Tests",
+          "status": "completed",
+          "conclusion": "success",
+          "head": "0502031212e01bca564b37b6a387dd8fc3aa11fe",
+          "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46644027884/job/142630810675"
+        },
+        {
+          "name": "Spec Governance",
+          "status": "completed",
+          "conclusion": "success",
+          "head": "0502031212e01bca564b37b6a387dd8fc3aa11fe",
+          "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46644028158/job/142630381178"
+        },
+        {
+          "name": "DB Migration",
+          "status": "completed",
+          "conclusion": "success",
+          "head": "0502031212e01bca564b37b6a387dd8fc3aa11fe",
+          "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46644027884/job/142630380872"
+        },
+        {
+          "name": "Unit Tests",
+          "status": "completed",
+          "conclusion": "success",
+          "head": "0502031212e01bca564b37b6a387dd8fc3aa11fe",
+          "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46644027884/job/142630380833"
+        },
+        {
+          "name": "Static Checks",
+          "status": "completed",
+          "conclusion": "success",
+          "head": "0502031212e01bca564b37b6a387dd8fc3aa11fe",
+          "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46644027884/job/142630380751"
+        },
+        {
+          "name": "Contract",
+          "status": "completed",
+          "conclusion": "success",
+          "head": "0502031212e01bca564b37b6a387dd8fc3aa11fe",
+          "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46644027884/job/142630380223"
+        }
+      ],
+      "prState": "open",
+      "draft": true
+    },
+    "reviewThreadsUnresolved": 0,
+    "receipt": {
+      "actor": "pyxm1618",
+      "createdAt": "2026-12-01T12:26:30Z",
+      "receipt": true,
+      "url": "https://github.com/pyxm1618/xiaoshuyin/pull/272#issuecomment-7311135656"
+    },
+    "plannedPaths": [
+      "tests/ai-eval/professional-retrieval/metrics.test.ts",
+      "tests/ai-eval/professional-retrieval/observations.test.ts",
+      "tests/ai-eval/professional-retrieval/oracle.ts",
+      "tests/ai-eval/professional-retrieval/synthetic-fixtures.ts",
+      "tests/evidence/professional-retrieval-evaluation-mechanics.json",
+      "tests/helpers/professional-retrieval-evaluation/metrics.ts",
+      "tests/helpers/professional-retrieval-evaluation/observations.ts"
+    ],
+    "openWorklinesChecked": 29,
+    "collisions": 0,
+    "recordSha256": "727a628a0e4548cc9fde4f405bc31884d8038a5cf48fe4d6192ccf7b421f64d8"
+  },
+  "code": {
+    "tests/ai-eval/professional-retrieval/metrics.test.ts": {
+      "blob": "9f6716133825614cf1d76c7a58c754b1535f0e81",
+      "sha256": "b71ba3242a995419f7f238dee84c1316699fb3f601b679cd3124ce77d7876044"
+    },
+    "tests/ai-eval/professional-retrieval/observations.test.ts": {
+      "blob": "de00e0698f30f3e5dbf6c0951fe09fb9a7bfc9ca",
+      "sha256": "f5ba3ac8988eb3ec1f69110727c786732749c72b3165045306e67649abb4b26c"
+    },
+    "tests/ai-eval/professional-retrieval/oracle.ts": {
+      "blob": "89b11153d8dd391aa7adebdfe7776c8fcb068982",
+      "sha256": "79b6978d4cff5460e0050b83370204ce793ddbd23980d6ea4d58dfa9fed26a18"
+    },
+    "tests/ai-eval/professional-retrieval/synthetic-fixtures.ts": {
+      "blob": "2c3683b9dfa54703adc4b8690a3dd97c5e5840e0",
+      "sha256": "d6ccfc1db62e3f2fc42b7fc50c0a118b37e6043c4111072f81af7234d11f7d02"
+    },
+    "tests/helpers/professional-retrieval-evaluation/metrics.ts": {
+      "blob": "9126a9ab3fc3e179f7aeea547bb07b27ebc59fd4",
+      "sha256": "34521c4c5eeaf52ee283df620345688ed02448b6b8aabe894f8453d29160f99e"
+    },
+    "tests/helpers/professional-retrieval-evaluation/observations.ts": {
+      "blob": "2cbcccedebc3a35044bce40029b5261696b0e16f",
+      "sha256": "4023e789104e7948ce1e492751af64211bab7db3a326a5c4b530fce75152873d"
+    }
+  },
+  "verification": {
+    "V02": {
+      "command": "bunx vitest run tests/ai-eval/professional-retrieval/metrics.test.ts",
+      "initialRed": {
+        "name": "metrics-red-verified.log",
+        "sha256": "16c07bc88a3964467b827deb70cbbe2a4656c2adcc85ad01178ffc6c1fbc9b17"
+      },
+      "invalidCutoffRed": {
+        "name": "metrics-red-boundaries.log",
+        "sha256": "5600def9bcc70140d3f8fda30aae8e8c411f973e37d99089802bd7ff56e80307"
+      },
+      "labelDriftRed": {
+        "name": "metrics-red-label-binding.log",
+        "sha256": "e5b294a83117c196d9ad41c141b8e29362a14a207cd5b53e2725d70fbb488905"
+      },
+      "green": {
+        "name": "metrics-green-label-binding.log",
+        "sha256": "364ffc813ecc0682cf08acb3f67e8c2dfb714250e8e9ffd8ecfe05b72e7029ef"
+      },
+      "scopedTestCount": 77
+    },
+    "V03": {
+      "command": "bunx vitest run tests/ai-eval/professional-retrieval/observations.test.ts",
+      "initialRed": {
+        "name": "observations-red.stderr",
+        "sha256": "84aeee989cfc6d69dfd27bd8d56c2ba96766931f5bc92b9deaadc9150bd36596"
+      },
+      "admissionRed": {
+        "name": "observations-admission-red.stderr",
+        "sha256": "c4e253f1fa89922c6bb75b451102ec2add2c81ccca439a27344708aabb90538d"
+      },
+      "independentReviewRed": {
+        "name": "observations-independent-red.stderr",
+        "sha256": "f8792671da6108ad9dd57bf6b94e212f16d1f91b87d782c0c05b75e6aeeb2440"
+      },
+      "green": {
+        "name": "observations-green.stdout",
+        "sha256": "e7ef3664611c0154e0ad5854274cdd4d3272b1bf49e110307eb016a8bc13eadf"
+      },
+      "scopedTestCount": 50
+    },
+    "V04": {
+      "tests": {
+        "command": "bunx vitest run tests/ai-eval/professional-retrieval/metrics.test.ts tests/ai-eval/professional-retrieval/observations.test.ts",
+        "reporterArgs": [
+          "--reporter=default",
+          "--reporter=json",
+          "--outputFile.json",
+          "<temporary report>"
+        ],
+        "runs": [
+          {
+            "exitCode": 0,
+            "passed": 127,
+            "failed": 0,
+            "skipped": 0,
+            "report": {
+              "name": "v04-first-combined.json",
+              "sha256": "769c4b2a11ee38ad8b49b8270316d09b31ed32d179e0fc59e8a7c36bbb3cf5f8"
+            },
+            "stdout": {
+              "name": "v04-first-combined.log",
+              "sha256": "eb4e730d2ef481abb7f290ec1e557d7e7c1828667d1ea18bf33d83b248c0cc0a"
+            }
+          },
+          {
+            "exitCode": 0,
+            "passed": 127,
+            "failed": 0,
+            "skipped": 0,
+            "report": {
+              "name": "v04-repeat-combined.json",
+              "sha256": "7c27d99ae0bcfd0014a1e35450ba39699d047f5f3f1626cd3efe81e3b5acff9f"
+            },
+            "stdout": {
+              "name": "v04-repeat-combined.log",
+              "sha256": "bd21bc475e21a5bb7921ee9f6387f3fa1967415256a4adbe7331694f87f86a50"
+            }
+          }
+        ],
+        "deterministicAssertionSet": true,
+        "assertionNamesSha256": "26c0cbd686f0db201ce6f9e693dff2ffdf897dd3b682259ebcca849b377923a4",
+        "testFiles": {
+          "tests/ai-eval/professional-retrieval/metrics.test.ts": 77,
+          "tests/ai-eval/professional-retrieval/observations.test.ts": 50
+        }
+      },
+      "independentOracle": {
+        "compared": 1956,
+        "checkedMetricValues": 7824,
+        "epsilon": 1e-12,
+        "maxAbsoluteError": 0,
+        "handVerified": {
+          "pre": {
+            "1": {
+              "recall": 0,
+              "ndcg": 0,
+              "reciprocalRank": 0,
+              "nativeReciprocalRank": 0.5
+            },
+            "2": {
+              "recall": 0.5,
+              "ndcg": 0.52129602861432,
+              "reciprocalRank": 0.5,
+              "nativeReciprocalRank": 0.5
+            }
+          },
+          "final": {
+            "1": {
+              "recall": 0.5,
+              "ndcg": 0.3333333333333333,
+              "reciprocalRank": 1,
+              "nativeReciprocalRank": 1
+            },
+            "2": {
+              "recall": 1,
+              "ndcg": 0.7967075809905066,
+              "reciprocalRank": 1,
+              "nativeReciprocalRank": 1
+            }
+          }
+        },
+        "report": {
+          "name": "v04-oracle.json",
+          "sha256": "91a3844c202cf84c7d541cb0e3d8cff1ce9c146fbcb798bb7a0caf1656edf343"
+        },
+        "description": "All ordered prefixes of five distinct raw chunks, including two chunks of one Knowledge version and a distinct old version, with three positive-grade layouts, K=1 and K=2. Includes the four hand calculations."
+      }
+    }
+  },
+  "developmentReview": {
+    "scope": "Group A internal review",
+    "independentlyReproducedAndCorrected": [
+      "Mixing exact fixed-case labels across a same-attempt delta or the fixed case aggregate",
+      "Using a different raw chunk from the same forbidden Knowledge version",
+      "Counting future or pre-run observations or policy recorded after run start",
+      "Conflicting negative control observations certifying hard-filter fidelity"
+    ]
+  },
+  "actualCandidateEvaluation": "NOT_EVALUATED",
+  "formalGoldEvaluation": "NOT_EVALUATED",
+  "productionApproval": "NOT_AUTHORIZED",
+  "scopeLimits": "The implementation subject has only six synthetic test paths. The evidence file is appended separately. No owner eligibility evaluator, database, provider, professional approval, or release decision is exercised by these tests."
+}
