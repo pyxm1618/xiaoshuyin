@@ -96,6 +96,25 @@ describe('R07 Digital Use node content registry', () => {
     }
   });
 
+  it('binds family-facing A2002 choices and A2003 prompts to their exact Authority rows', () => {
+    const doc = authorityText();
+    for (const nodeCode of ['A2002', 'A2003']) {
+      const content = resolveDigitalUseNodeContent(nodeCode);
+      if (content?.availability !== 'AVAILABLE') throw new Error(`${nodeCode} content unavailable`);
+      expect(content.provenance.sourceBlob).toBe('139cbe39153fcc5303b46a9d0f2b77e37a547030');
+      expect(content.provenance.sectionHeading).toBe(`原始需求正文镜像 / ${nodeCode}`);
+      const anchor = doc.indexOf(nodeCode === 'A2002' ? '<td rowspan="3">A2002</td>' : '<td>A2003</td>');
+      expect(anchor).toBeGreaterThan(-1);
+      const source = doc.slice(anchor, doc.indexOf(nodeCode === 'A2002' ? '<td>01002F</td>' : '<td rowspan="2">A2004</td>', anchor));
+      const lines = [
+        ...(content.body?.split('\n') ?? []),
+        ...(content.question ? [content.question.text, ...content.question.options.map(option => option.label)] : []),
+      ];
+      expect(lines.length).toBeGreaterThan(0);
+      for (const line of lines) expect(source).toContain(line);
+    }
+  });
+
   it('R07-REG-04 professional questionnaire nodes fail closed without fabricated content', () => {
     for (const nodeCode of ['A1001', '01002', '01003', '01000']) {
       const content = resolveDigitalUseNodeContent(nodeCode);

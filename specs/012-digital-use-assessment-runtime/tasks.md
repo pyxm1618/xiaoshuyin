@@ -309,6 +309,8 @@ A2001 / A1000 / A2002 / 01005 / 01006 triage.
 
 - Implement one pure deterministic Integrated Triage evaluator over authoritative current Evidence.
 - Derive only the approved predicates and emit at most one normal Integrated Triage condition, or one priority/fail-closed result.
+- Verify the initial reached A2001 read shows the integrated explanation, one affirmative invitation and a distinct submission contract for all three explicit intents. Exercise each returned command value against its frozen outcome and check the missing clarification state.
+- Verify the reached A2002 node read serves the product-frozen explanation and three choices, and that each served value selects its existing outcome in the response command.
 - Project approved A1000 advice and truthful 01005/01006 terminal/external behavior without a second Scene or Referral truth.
 
 ### Mandatory contracts
@@ -398,6 +400,7 @@ A2003 / A200401 / A2004–A2009.
 
 ### Expected scope
 
+- Verify the reachable A2003 read delivers the five family interview fields with exact source provenance. Submit the returned keys, including observedEffect, and verify A200401.
 - Keep A2003 content collection unchanged: expected duration, reason, prior methods, observed effect and difficulty.
 - Map A200401 marker metadata and A2004/A2005/A2006/A2008/A2009 decision branches.
 - Preserve the distinction between initial Integrated Triage entry to A2003 and a later explicit A2001/A2002 user choice to continue the current Digital Use problem.
