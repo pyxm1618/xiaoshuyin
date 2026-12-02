@@ -675,3 +675,7 @@ Implement Gate: OPEN — READY FOR SLICE 12 DEVELOPMENT
 
 - [ ] T1223 Connect the current A2001 visit to validated first-turn intent and release the single repeat. [REQ:A2001,V1-D02,Technical §18] [VERIFY:PostgreSQL-backed public message yields one committed caregiver message; a trusted unclear decision produces one committed and authorized repeat release; retry and resume preserve its identity; failure, Safety interruption, invalid version and cross-actor access do not yield release evidence]
 - [ ] T1224 Project the exact three choices after a separately validated second unclear answer to that release. [REQ:A2001,V1-D02,Technical §18] [VERIFY:PostgreSQL-backed public ingress and Scene read prove hidden-before-release, raw-message/read/replay invariance, distinct correlated second unclear answer, exact ordering of three choices, rejection of stale/cross-Case/cross-actor/cross-visit release references, unchanged three explicit routes and generated client compatibility]
+
+## FE-012 current phone-use agreement versions
+
+- [ ] T1225 Expose the authorized ACTIVE and open revision in one current read with the existing execution guards. [REQ:V1-C07,V1-D24,V1-D26,V1-D41,A4010,A4011,A4012] [VERIFY:PostgreSQL-backed HTTP verifies same-Case re-entry, open draft, first and second signature, historical provenance, ACTIVE under review, Safety Hold, withdrawal, cross-household denial and the unchanged legacy read; generated OpenAPI and TypeScript artifacts bind the exact public types]
