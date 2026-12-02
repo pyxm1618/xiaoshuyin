@@ -131,6 +131,10 @@ const FROZEN_DOCS = [
     path: join(ROOT, 'specs', 'phase4-caregiver-action-plan', 'contracts', 'caregiver-plan-history.openapi.yaml'),
   },
   {
+    label: 'phase4-caregiver-execution-feedback',
+    path: join(ROOT, 'specs', 'phase4-caregiver-action-plan', 'contracts', 'caregiver-execution-feedback.openapi.yaml'),
+  },
+  {
     label: 'phase5-c3-staff-assignment-control-plane',
     path: join(ROOT, 'specs', 'phase5-c3-staff-assignment-control-plane', 'contracts', 'staff-authority-api.openapi.yaml'),
   },
@@ -158,12 +162,15 @@ function fail(message) {
   process.exit(1);
 }
 
-function collectOperations(spec) {
+function collectOperations(spec, inheritParameters = false) {
   const ops = new Map();
   for (const [path, methods] of Object.entries(spec.paths ?? {})) {
     for (const method of Object.keys(methods ?? {})) {
       if (!['get', 'post', 'put', 'patch', 'delete'].includes(method)) continue;
-      ops.set(`${method.toUpperCase()} ${path}`, methods[method]);
+      const operation = methods[method];
+      ops.set(`${method.toUpperCase()} ${path}`, inheritParameters
+        ? { ...operation, parameters: [...(methods.parameters ?? []), ...(operation.parameters ?? [])] }
+        : operation);
     }
   }
   return ops;
@@ -231,8 +238,8 @@ const ADDITIVE_RESPONSE_STATUS_POLICY = new Map([
 ]);
 
 function compareSubset(frozen, generated, label, collidingSchemaNames, options = {}) {
-  const frozenOps = collectOperations(frozen);
-  const generatedOps = collectOperations(generated);
+  const frozenOps = collectOperations(frozen, options.executionFeedback);
+  const generatedOps = collectOperations(generated, options.executionFeedback);
 
   for (const [key, f] of frozenOps) {
     const g = generatedOps.get(key);
@@ -242,9 +249,15 @@ function compareSubset(frozen, generated, label, collidingSchemaNames, options =
       fail(`[${label}] ${key}: operationId differs (${f.operationId} vs ${g.operationId})`);
     }
 
-    if (!equal(normalize(f.parameters ?? [], frozen, options), normalize(g.parameters ?? [], generated, options))) {
-      fail(`[${label}] ${key}: parameters differ`);
-    }
+    const parameters = (operation, spec) => normalize(
+      (operation.parameters ?? []).map(parameter => options.executionFeedback ? resolveLocalRef(parameter, spec) : parameter),
+      spec,
+      options
+    );
+    if (!equal(parameters(f, frozen), parameters(g, generated))) fail(`[${label}] ${key}: parameters differ`);
+    if (options.executionFeedback && (
+      !equal(f.security ?? frozen.security, g.security ?? generated.security) || !equal(f.tags, g.tags)
+    )) fail(`[${label}] ${key}: security or tags differ`);
 
     const frozenBody = f.requestBody;
     const generatedBody = g.requestBody;
@@ -316,7 +329,17 @@ function compareSubset(frozen, generated, label, collidingSchemaNames, options =
       const generatedResponse = resolveLocalRef(g.responses?.[status], generated);
       const frozenSchema = frozenResponse?.content?.['application/json']?.schema;
       const generatedSchema = generatedResponse?.content?.['application/json']?.schema;
+      if (options.executionFeedback) {
+        const headers = (response, spec) => Object.fromEntries(
+          Object.entries(response?.headers ?? {}).map(([name, header]) =>
+            [name, normalize(resolveLocalRef(header, spec), spec, options)])
+        );
+        if (!equal(headers(frozenResponse, frozen), headers(generatedResponse, generated))) {
+          fail(`[${label}] ${key}: response ${status} headers differ`);
+        }
+      }
       const mustCompareBody =
+        options.executionFeedback ||
         label === '004-case-participant-core' ||
         label === '007-case-primary-switch' ||
         label === '008-problem-formulation-core' ||
@@ -396,9 +419,11 @@ function main() {
       generated,
       doc.label,
       collidingSchemaNames,
-      doc.label === '007-case-primary-switch' || doc.label === 'phase5-c3-staff-assignment-control-plane'
-        ? { keepPatterns: true }
-        : {}
+      doc.label === 'phase4-caregiver-execution-feedback'
+        ? { keepPatterns: true, executionFeedback: true }
+        : doc.label === '007-case-primary-switch' || doc.label === 'phase5-c3-staff-assignment-control-plane'
+          ? { keepPatterns: true }
+          : {}
     );
     for (const op of result.operations) unionOps.add(op);
     for (const name of result.schemas) unionSchemas.add(name);

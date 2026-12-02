@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ErrorSchema, InternalError, UnauthenticatedError } from './schemas.js';
 
 const version = z.number().int().min(1).max(2147483647);
 const goalRef = z.strictObject({ id: z.string().uuid(), version });
@@ -183,3 +184,97 @@ export const CaregiverPlanVersionResponse = CaregiverDraftVersionResponse.extend
 });
 
 export type CaregiverPlanVersion = z.infer<typeof CaregiverPlanVersionResponse>;
+
+// T007: reported execution is not Task lifecycle or an Outcome conclusion.
+const feedbackText = z.string().min(1).regex(/\S/);
+const feedbackTextList = z.array(feedbackText);
+const feedbackSourceRef = z.strictObject({
+  type: z.enum(['ASSERTION', 'OBSERVATION', 'DIALOGUE_MESSAGE', 'CHECKIN']),
+  id: commandUuid,
+});
+const feedbackSourceRefs = z.array(feedbackSourceRef).superRefine((refs, context) => {
+  const keys = refs.map(ref => `${ref.type}:${ref.id}`);
+  if (new Set(keys).size !== refs.length) context.addIssue({ code: 'custom', message: 'Duplicate source reference' });
+}).meta({ uniqueItems: true });
+
+const caregiverReportedExecution = z.enum(['UNKNOWN', 'IN_PROGRESS', 'PARTIAL', 'COMPLETED', 'NOT_EXECUTED']);
+const feedbackTime = z.iso.datetime();
+export const CaregiverFeedbackCaseEtag = z.string().regex(/^"case-v[1-9][0-9]{0,9}"$/);
+export const CaregiverFeedbackError = ErrorSchema.strict();
+export const CaregiverFeedbackUnauthenticated = UnauthenticatedError.extend({ code: z.literal('UNAUTHENTICATED') });
+export const CaregiverFeedbackInternalError = InternalError.extend({ code: z.literal('INTERNAL_ERROR') });
+
+export const CaregiverCheckinRequest = z.strictObject({
+  clientSubmissionId: commandUuid,
+  planVersionId: commandUuid,
+  taskId: commandUuid.optional(),
+  executionState: caregiverReportedExecution,
+  barriers: feedbackTextList,
+  observedChanges: feedbackTextList,
+  newConcerns: feedbackTextList,
+  sourceRefs: feedbackSourceRefs,
+});
+export type CaregiverCheckin = z.infer<typeof CaregiverCheckinRequest>;
+
+export const CaregiverCheckinReceipt = z.strictObject({
+  ...base,
+  planVersionId: commandUuid,
+  id: commandUuid,
+  submittedByPersonId: commandUuid,
+  submittedAt: feedbackTime,
+});
+export const CaregiverCheckinView = CaregiverCheckinRequest.extend({
+  ...CaregiverCheckinReceipt.omit({ caseVersion: true }).shape,
+  taskId: commandUuid.nullable(),
+});
+
+export const CaregiverExecutionTaskView = z.strictObject({
+  id: commandUuid,
+  ownerPersonId: commandUuid,
+  action: feedbackText,
+  triggerOrCadence: feedbackText,
+  observationMethod: feedbackText,
+  supportOrBarrierPlan: feedbackText,
+  state: z.enum(['PENDING', 'IN_PROGRESS', 'PARTIAL', 'COMPLETED', 'NOT_EXECUTED', 'PAUSED', 'CANCELLED']),
+  reviewState: z.enum(['CURRENT', 'NEEDS_REVIEW']),
+  dueAt: feedbackTime.optional(),
+});
+export const CaregiverExecutionTaskCollection = z.strictObject({
+  planVersionId: commandUuid,
+  items: z.array(CaregiverExecutionTaskView),
+  checkins: z.array(CaregiverCheckinView),
+});
+const CaregiverExecutionFollowupView = z.strictObject({
+  id: commandUuid,
+  planVersionId: commandUuid,
+  revision: version,
+  reviewAt: feedbackTime,
+  trackingMode: z.literal('USER_INITIATED_RETURN'),
+  status: z.enum(['SCHEDULED', 'CANCELLED']),
+  cancelledAt: feedbackTime.nullable(),
+});
+export const CaregiverExecutionFollowupCollection = z.strictObject({
+  planVersionId: commandUuid,
+  items: z.array(CaregiverExecutionFollowupView),
+});
+
+export const caregiverExecutionFeedbackSchemas = {
+  CaregiverFeedbackId: commandUuid,
+  CaregiverFeedbackVersion: version,
+  CaregiverFeedbackTime: feedbackTime,
+  CaregiverFeedbackText: feedbackText,
+  CaregiverFeedbackTextList: feedbackTextList,
+  CaregiverFeedbackSourceRef: feedbackSourceRef,
+  CaregiverFeedbackSourceRefs: feedbackSourceRefs,
+  CaregiverReportedExecution: caregiverReportedExecution,
+  CaregiverCheckinRequest,
+  CaregiverCheckinReceipt,
+  CaregiverCheckinView,
+  CaregiverExecutionTaskView,
+  CaregiverExecutionTaskCollection,
+  CaregiverExecutionFollowupView,
+  CaregiverExecutionFollowupCollection,
+  CaregiverFeedbackError,
+  CaregiverFeedbackUnauthenticated,
+  CaregiverFeedbackInternalError,
+};
