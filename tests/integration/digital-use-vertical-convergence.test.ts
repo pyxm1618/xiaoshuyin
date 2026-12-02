@@ -2652,7 +2652,9 @@ describe('Digital Use vertical convergence', () => {
         path.includes('/digital-use/contract/') ||
         path.includes('/digital-use/roleplays')
     );
-    expect(phoneOperations).toHaveLength(13);
+    expect(phoneOperations).toHaveLength(14);
+    expect(generated.paths['/api/v1/cases/{id}/digital-use/contract/current/versions'])
+      .toEqual({ get: expect.objectContaining({ operationId: 'getCurrentPhoneUseContractVersions' }) });
 
     for (const [path, methods] of phoneOperations) {
       const runtimeUrl = path

@@ -9,6 +9,7 @@ import {
   ConfirmPhoneUseContractRequest,
   CreatePhoneUseRoleplayRequest,
   CreatePhoneUseRoleplayTurnRequest,
+  PhoneUseContractCurrentVersionsResponse,
   PhoneUseContractDto,
   PhoneUseContractExamplesResponse,
   PhoneUseContractFaqResponse,
@@ -33,6 +34,7 @@ import {
   confirmPhoneUseContract,
   createPhoneUseContractDraft,
   getPhoneUseContractCurrent,
+  getPhoneUseContractCurrentVersions,
   getPhoneUseContractExamples,
   getPhoneUseContractFaq,
   getPhoneUseContractTemplate,
@@ -113,6 +115,21 @@ export function registerDigitalUsePhoneContractRoutes(
  },async(req,reply)=>{
   const actor=actorOf(req),caseId=caseIdOf((req.params as {id:string}).id),familyId=await resolveFamily(pool,actor.accountId,actor.personId);
   return reply.status(200).send(await getPhoneUseContractCurrent(pool,{actor,familyId,caseId}));
+ });
+
+ app.get('/api/v1/cases/:id/digital-use/contract/current/versions', {
+  onRequest: app.authenticate, exposeHeadRoute: false,
+  schema: {
+   operationId: 'getCurrentPhoneUseContractVersions',
+   summary: 'Read the authorized active agreement and its current open revision',
+   tags: TAGS, security: BEARER_SECURITY, params: CaseParams,
+   response: { 200: PhoneUseContractCurrentVersionsResponse, ...Errors },
+  },
+ }, async (req, reply) => {
+  const actor = actorOf(req);
+  const caseId = caseIdOf((req.params as { id: string }).id);
+  const familyId = await resolveFamily(pool, actor.accountId, actor.personId);
+  return reply.status(200).send(await getPhoneUseContractCurrentVersions(pool, { actor, familyId, caseId }));
  });
 
  app.post('/api/v1/cases/:id/digital-use/contract/drafts',{
