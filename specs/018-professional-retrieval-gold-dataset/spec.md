@@ -14,7 +14,7 @@
 
 ## Scope
 
-本候选只为既有 Slice 18 定义一次有界的离线结构交付，沿用相同 feature ID。历史冻结 T1801–T1822、验收与签发门禁继续管辖完整 Slice 18。本候选的结构工作必须先经过独立 Audit 1、Planning Freeze、Mode B 有限归属生效和 Owner 单独开发授权。结构验收最高状态为 `STRUCTURE_ONLY`。
+本候选只为既有 Slice 18 定义一次有界的离线结构交付，沿用相同 feature ID。历史冻结 T1801–T1822、验收和签发门禁当前仍全部有效。原 T1801 未通过时禁止任何实现，包括 schema、validator 和测试。当前批准只允许起草本后继候选。若 Owner 在独立 Audit 1 和 Planning Freeze 后单独明确签发本后继生效决定，只有该决定绑定的 S18-O01–05 和 T1823–T1825 可进入独立实施门禁。之后仍须 Mode B 精确归属正式合入并验后，且取得 Owner 单独的实施授权。结构验收最高状态为 `STRUCTURE_ONLY`。
 
 - **S18-O01 结构合同。** 沿用历史冻结的四份 JSON 逻辑形状和哈希语义。定义严格的 manifest、corpus manifest、cases 和 review bindings 输入，以及能够区分结构结果和权威状态的输出。保持 Gold 自身 lifecycle 与 review/validity 分离。结构检查只核对审批引用和精确哈希绑定，签发真实性和当前有效性未经核验，输出权威状态统一为 UNAVAILABLE。
 - **S18-O02 固定版本读取。** 输入为本地 Git 仓库、完整提交 OID 和精确 dataset_version。只读取该提交中合成结构夹具专用目录下的四组普通文件，校验目录与工件身份。拒绝分支及标签名、短 SHA、`latest` / `current`、目录逃逸、缺件及非普通文件。Git 工作区修改不能改变读取结果。路径和内容都取自指定提交，无网络获取。
@@ -22,7 +22,7 @@
 - **S18-O04 017 精确元数据。** 知识稳定身份为 `knowledgeId + semanticVersion`。版本成员绑定 `contentHash`、`sourceSetHash`、精确 Scene/package，并分开表达 lifecycle、review、validity。知识 lifecycle 采用 `CANDIDATE/PUBLISHED/SUPERSEDED/RETIRED/EXPIRED`，review 采用 `PENDING/CURRENT/NEEDS_REVIEW`，validity 采用 `UNKNOWN/VALID/INVALID`。结构正向资格断言只允许 `PUBLISHED/CURRENT/VALID`，其余仅作显式排除情形。历史 Spec §§10、11.3、C18-13 的 Knowledge `DRAFT/REVIEWED` 统一解释为“未发布或当前不符合资格”的测试概念，不是 017 字段值。Gold artifact 的 `DRAFT` 仍是自身 lifecycle。结构断言不产生真实资格。
 - **S18-O05 合成与隔离。** 测试在临时本地 Git 仓库的合成专用路径生成四文件工件。每组工件的 `manifest.json` 必须有 `fixture_kind: "SYNTHETIC"`，该字段与其余内容一起参与 `manifest_hash`。固定版本读取器在加载其余文件之前核对标记，独立结构校验也必须核对。缺失或错误标记即使所有摘要重新计算一致，也返回 `STRUCTURE_INVALID`。零真实家庭数据、专业语料与专业 Gold 标签。当前范围不接入 DB、RLS runtime、服务、provider、模型、Promptfoo、027、发布目录或生产应用，也不引入依赖或新的权威登记。暂不实现 retirement/revalidation 事件处理、语料代表性判定、真实 approval resolve 或当前有效期判定。
 
-这里的独立准入候选只适用于 S18-O01–05。完整 Slice 18 仍需 T1801 的 16 项、真实材料和另外授权。历史遗留的 017 生命周期投影在本段由 S18-O04 收敛，完整规划重开时继续对历史条款逐项收敛。
+后继生效决定必须绑定旧、新 Spec、Plan、Checklist、Tasks 四 Blob、T1823–T1825 及唯一拟登记产品路径 `packages/contracts/src/professional-retrieval-gold.ts`。未签发该决定时，结构工作继续受原停线约束。PR 1 合入或一般开发授权本身不足以让后继生效。历史任务 T1801–T1822、完整 Slice 18 及 027 均沿原门禁。历史遗留的 017 生命周期投影在本段由 S18-O04 收敛，完整规划重开时继续对历史条款逐项收敛。
 
 ## Acceptance Scenarios
 

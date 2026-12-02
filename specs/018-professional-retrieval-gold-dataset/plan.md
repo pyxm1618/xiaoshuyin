@@ -10,7 +10,7 @@ Scope 为本目录 [Spec](spec.md) S18-O01–05。历史冻结 575495386d52f58a6
 
 - 使用现有 Node、Bun、Zod 与 Vitest。保持四 Authority、017 及历史 018 冻结 refs 原样。Slice 18 是唯一 Gold 工件所有者。
 - 复用 017 已公布的版本与状态语义，通过合成元数据验证结构。017 的真实 resolver、RLS 与专业审批服务保持原边界，未来真实 owner 消费另行准入。
-- 历史 T1801 继续独立封锁真实语料、签发、发布和正向有效性判断。Owner 当前批准覆盖规划，独立 Audit 1 与开发授权均独立登记。
+- 历史 T1801 继续封锁全部实现，包括此次拟单独准入的离线 schema、固定读取、校验和测试。Owner 当前批准覆盖规划。后继只有在专门的生效决定、正式路径生效和单独实施授权均满足后才可执行，任一未核实时执行原停线。
 
 ## Implementation and paths
 
@@ -37,14 +37,14 @@ Scope 为本目录 [Spec](spec.md) S18-O01–05。历史冻结 575495386d52f58a6
 | --- | --- |
 | V01 · S18-A01、A04、A05 | `bun run test --run tests/eval/professional-retrieval-gold-contract.test.ts`。覆盖纯结构、规范哈希、版本身份、分立状态、显式排除、来源/审批绑定、重复和矛盾。对合成标记的缺失和错误分别重算全部摘要，仍须被纯结构校验拒绝。 |
 | V02 · S18-A01–03 | `bun run test --run tests/eval/professional-retrieval-gold-validator.test.ts`。临时仓库保存两个提交与未提交覆盖，验证固定读回、同输入同结果、恶意路径与错误对象、缺件和无权威结果。提交两组分别缺标和错标且重算摘要的夹具，读取器须在取其余文件前拒绝。真实 Git 执行，合成工件。 |
-| V03 · S18-A02、A05 | 精确 diff 只出现上述路径，实际 spec/ownership 先行，检查无 DB、服务、真实文件、生产链路、构建或 Authority 差异；`bun run typecheck`、`bun run guard:static`。 |
+| V03 · S18-A02、A05 | 用 PR 1 的生效决定核对准确旧、新四 Blob、边界、任务 ID、唯一 EXACT 产品路径及独立 Audit 1。回读 PR 1 正式检查、合入提交和 Main 六项检查、已生效归属与 Owner 专项实施授权。精确 diff 只出现上述路径，检查无 DB、服务、真实文件、生产链路、构建或 Authority 差异；`bun run typecheck`、`bun run guard:static`。 |
 | V04 · S18-A01–05 | 交付时运行 Spec Governance、实际 Base/Head 的 Change Governance、要求的六项正式 CI；回读 exact candidate、测试及合成身份。再交独立 Audit 2，Owner merge 后回读 Main。 |
 
 所有实现测试均在后续授权后才执行。完成登记以经合入实际路径、exact head、当前 VERIFY 和正式证据为准。
 
 ### Mode B sequence
 
-1. 规划候选在 018 原目录承载。独立审计查 Scope、历史 refs、017 语义、四份工件和真实未决条件。在相应 PR 上记录 Specify、Clarify、Spec Freeze、Plan、Checklist、Tasks、Analyze、Audit 1 和 Planning Freeze。真实完整 T1801 保持原门禁。
-2. 将本目录四件与一条 EXACT ownership 按 Mode B 纳入 PR 1。当前候选只记录拟授予的 path 与规则，尚无 registry 变更。协调人确认有效 Main、登记一条规则、审查 exact 候选并通过六项 CI，Owner 合入并核验生效。
-3. Owner 单独给 S18-O01–05 开发授权后，PR 2 方可提交有限代码、测试和唯一 change binding。先写有针对性的结构失败测试，后验证正确读回。独立 Audit 2、正式检查和 Owner 合并均按现行治理。
+1. 规划候选在 018 原目录承载。独立审计查 Scope、历史 refs、017 语义、四份工件和真实未决条件。在 PR 1 上记录 Specify、Clarify、Spec Freeze、Plan、Checklist、Tasks、Analyze、Audit 1 和 Planning Freeze。
+2. Audit 1 与冻结完成后，由 Owner 在 PR 1 独立签发或拒绝后继生效决定。签发记录绑定旧、新 Spec/Plan/Checklist/Tasks 四个 Blob，限 S18-O01–05、T1823–T1825、唯一拟授予产品路径 `packages/contracts/src/professional-retrieval-gold.ts` 和表内辅助路径。记录明确原 T1801–T1822、原真实范围及 027 继续适用原门禁。归档位置为 PR 1 的独立 Owner 评论或审阅记录，标题为“018 离线结构后继生效决定”，在本候选 [Checklist](checklist.md) 保留未签发状态，PR 1 未建立前无正式记录。
+3. 专项决定记录后，按 Mode B 以四份规划和唯一 EXACT 归属作为 PR 1 的全差异。协调人核对实际 Main、待审 Head 和六项正式 CI，由 Owner 合入并回读主线六项检查、受审 Blob 和规则生效。独立的决定和实际归属同时有效后，Owner 另行授予该段的实施权限，再由 PR 2 提交有限代码、测试和唯一 change binding。先写有针对性的结构失败测试，后验证正确读回。独立 Audit 2、正式检查和 Owner 合并按现行治理。PR 1 合入或一般开发授权都不能代替专项生效决定。
 4. 真实材料沿 #268 收集并按 T1801 重核。正式 018 RELEASE、027、专业质量和生产状态由其原有阶段门禁决定。

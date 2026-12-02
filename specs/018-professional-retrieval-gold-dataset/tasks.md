@@ -4,7 +4,7 @@
 
 ## Read-only preflight
 
-回读最新 Main、四份规划 Blob、独立 Audit 1、已合入精确归属和 Owner 限定授权，核实全量 T1801 仍单独受限。缺一项即结构实现停止。此治理检查单独记录，避免把它作为实现任务申报完成。
+依次核对独立 Audit 1 与 Planning Freeze、PR 1 中 Owner 专项生效决定（准确旧、新四 Blob，S18-O01–05、T1823–T1825、唯一 EXACT 产品路径与允许的辅助路径）、PR 1 正式 CI、Owner merge 与 Main 验后和归属生效、Owner 单独实施授权。回读最新 Main 和四份受审规划 Blob，证明原 T1801–T1822、原真实范围及 027 仍适用原门禁。任一缺失继续执行原停线，包括禁止写 schema、校验器和测试。此治理检查单独记录，避免把它作为实现任务申报完成。
 
 ## Implementation sequence
 
