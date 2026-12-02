@@ -29,6 +29,7 @@ import {
 const runtimeUrl = process.env['DATABASE_URL'];
 const sha256 = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 type DenseRankRow = { id: string; distance: number; eligibleCount: number };
+type DenseProjectionRow = { id: string; pointerHash: string; chunkHash: string };
 
 describe('Slice 24 projection schema', () => {
   it('exposes only the two scoped policies on a forced-RLS table', async () => {
@@ -488,18 +489,21 @@ describe('Slice 24 current Case admission', () => {
 
       const generationPool = new Pool({ connectionString: appUrl, max: 1, connectionTimeoutMillis: 1_000 });
       const concurrentPool = new Pool({ connectionString: appUrl, max: 1, connectionTimeoutMillis: 1_000 });
-      let delayedProcessingClock: { reads: number; sampleAt: number; until: Date; verified: boolean } | undefined;
+      type DelayedProcessingClock = {
+        reads: number; sampleAt: number; until: Date; verified: boolean; sampled?: Date; observedAfter?: Date;
+      };
+      let delayedProcessingClock: DelayedProcessingClock | undefined;
       async function waitForDatabaseTime(until: Date) {
-        await vi.waitFor(async () => {
-          const { rows: [clock] } = await admin!.query<{ reached: boolean }>(
-            'SELECT clock_timestamp() >= $1::timestamptz AS reached', [until],
-          );
-          expect(clock.reached).toBe(true);
+        return vi.waitFor(async () => {
+          const { rows: [clock] } = await admin!.query<{ now: Date }>('SELECT clock_timestamp() AS now');
+          expect(clock.now.getTime()).toBeGreaterThanOrEqual(until.getTime());
+          return clock.now;
         }, { timeout: 25_000, interval: 20 });
       }
       let expiringStaff: { id: string; staffReads: number; delayClockResponse?: boolean; clockDelayed?: boolean } | undefined;
       let onProjectionRead: (() => Promise<void>) | undefined;
       let onDenseRank: ((tx: PoolClient, values: unknown[], rows: DenseRankRow[]) => Promise<void>) | undefined;
+      let onDenseProjection: ((tx: PoolClient, values: string[], rows: DenseProjectionRow[]) => void) | undefined;
       const denseTransactions = new WeakMap<PoolClient, number>();
       let denseTransactionSequence = 0;
       let afterDocumentCommit: (() => void) | undefined;
@@ -537,8 +541,9 @@ describe('Slice 24 current Case admission', () => {
             if (delay && args[0] === 'SELECT clock_timestamp() AS now' && ++delay.reads === delay.sampleAt) {
               delayedProcessingClock = undefined;
               return Promise.resolve(result).then(async rows => {
-                expect(rows.rows[0].now.getTime()).toBeLessThan(delay.until.getTime());
-                await waitForDatabaseTime(delay.until);
+                delay.sampled = rows.rows[0].now;
+                expect(delay.sampled!.getTime()).toBeLessThan(delay.until.getTime());
+                delay.observedAfter = await waitForDatabaseTime(delay.until);
                 delay.verified = true;
                 return rows;
               });
@@ -556,6 +561,13 @@ describe('Slice 24 current Case admission', () => {
             if (dispatch && args[0] === 'COMMIT' && ++dispatch.commits === 2) {
               return Promise.resolve(result).then(async rows => {
                 await waitForStaffExpiry(dispatch.id);
+                return rows;
+              });
+            }
+            if (onDenseProjection && statement?.startsWith('SELECT id, chunk_pointer AS pointer,')) {
+              const observeProjection = onDenseProjection;
+              return Promise.resolve(result).then(rows => {
+                observeProjection(client, args[1], rows.rows);
                 return rows;
               });
             }
@@ -1031,7 +1043,7 @@ describe('Slice 24 current Case admission', () => {
             const { rows: [clock] } = await tx.query<{ cutoff: Date }>(
               "SELECT clock_timestamp() + interval '350 milliseconds' AS cutoff",
             );
-            const probe = { reads: 0, sampleAt, until: clock.cutoff, verified: false };
+            const probe: DelayedProcessingClock = { reads: 0, sampleAt, until: clock.cutoff, verified: false };
             delayedProcessingClock = probe;
             return { probe, expiresAt: new Date(clock.cutoff.getTime() + budgetMs) };
           }
@@ -1475,6 +1487,16 @@ describe('Slice 24 current Case admission', () => {
           const originalAdmission = admissionModule.withDenseRetrievalAdmission;
           const originalReranker = rerankerModule.createReranker;
           type RerankPermissionRequest = Omit<Parameters<ContextDeps['readRerankPermission']>[1], 'candidateB'>;
+          type NormalizedRerank = Awaited<ReturnType<ReturnType<typeof originalReranker>['rerank']>>;
+          type ProjectedChunk = DenseProjectionRow & {
+            versionId: string; revision: number; semanticVersion: string;
+            contentHash: string; sourceSetHash: string; embeddingConfigFingerprint: string;
+          };
+          const closerExcluded = stored.map(({ id, embedding }) => ({
+            id: id as string,
+            distance: Math.hypot(...(JSON.parse(embedding) as number[]).map(Math.fround)),
+          })).reduce((nearest, row) => row.distance < nearest.distance ? row : nearest);
+          const protocolVersion = '023';
 
           async function observeC(
             scenario: 'eligible' | 'query-drift' | 'rerank-drift' | 'expired-window' | 'partial-response' | 'trusted-empty',
@@ -1492,12 +1514,21 @@ describe('Slice 24 current Case admission', () => {
               fingerprint: string;
               validUntil: string | null;
             }[] = [];
-            const ranks: { transaction: number | null; admittedIds: string[]; rows: DenseRankRow[] }[] = [];
+            const projections = new Map<number, ProjectedChunk[]>();
+            const ranks: { transaction: number; admittedIds: string[]; cohort: ProjectedChunk[]; rows: DenseRankRow[] }[] = [];
             const permissions: { transaction: number | null; request: RerankPermissionRequest; expiresAt: string | null }[] = [];
-            const portRequests: { queryHash: string; candidates: { id: string; chunkHash: string }[] }[] = [];
-            const physicalRequests: { queryHash: string; chunkHashes: string[] }[] = [];
-            const normalizedReturns: { requestId: string; results: readonly { candidateId: string; score: number; rank: number }[] }[] = [];
-            let release: { status: string; candidateIds: string[]; corpusFingerprint: string | null };
+            const portRequests: {
+              protocolVersion: string; configFingerprint: string; endpointHash: string; instructHash: string;
+              queryHash: string; candidates: { id: string; chunkHash: string }[];
+            }[] = [];
+            const physicalRequests: {
+              model: string; endpointHash: string; instructHash: string; queryHash: string; chunkHashes: string[];
+            }[] = [];
+            const normalizedReturns: NormalizedRerank[] = [];
+            let release: {
+              status: string; reason: string | null; providerFailureCode: string | null;
+              candidateIds: string[]; corpusFingerprint: string | null;
+            };
             let deadline: Awaited<ReturnType<typeof setDelayedWindow>> | undefined;
 
             const admission = vi.spyOn(admissionModule, 'withDenseRetrievalAdmission').mockImplementation(
@@ -1516,33 +1547,67 @@ describe('Slice 24 current Case admission', () => {
               const port = originalReranker(options);
               return {
                 async rerank(request, assertSendWindow) {
-                  portRequests.push({ queryHash: sha256(request.query),
+                  portRequests.push({
+                    protocolVersion,
+                    configFingerprint: sha256(JSON.stringify([options, request.options.instruct, protocolVersion])),
+                    endpointHash: sha256(options.baseUrl + '/services/rerank/text-rerank/text-rerank'),
+                    instructHash: sha256(request.options.instruct),
+                    queryHash: sha256(request.query),
                     candidates: request.candidates.map(({ candidateId, candidateText }) =>
-                      ({ id: candidateId, chunkHash: sha256(candidateText) })) });
+                      ({ id: candidateId, chunkHash: sha256(candidateText) })),
+                  });
                   const result = await port.rerank(request, assertSendWindow);
                   normalizedReturns.push({
-                    requestId: result.providerRequestId,
+                    provider: result.provider,
+                    configuredModelId: result.configuredModelId,
+                    configuredModelRevision: result.configuredModelRevision,
+                    providerRequestId: result.providerRequestId,
+                    usage: { totalTokens: result.usage.totalTokens },
                     results: result.results.map(({ candidateId, rank, score }) => ({ candidateId, rank, score })),
                   });
                   return result;
                 },
               };
             });
+            onDenseProjection = (tx, [versionId, contentHash, sourceSetHash, embeddingConfigFingerprint], rows) => {
+              const transaction = denseTransactions.get(tx);
+              const decision = ownerDecisions.find(item => item.transaction === transaction);
+              const version = decision?.versions.find(item => item.id === versionId);
+              if (transaction === undefined || !version) throw new Error('Projection read lacks its same-transaction owner version');
+              expect([contentHash, sourceSetHash, embeddingConfigFingerprint]).toEqual([version.contentHash, version.sourceSetHash, fingerprint]);
+              const projected = projections.get(transaction) ?? [];
+              for (const { id, pointerHash, chunkHash } of rows) {
+                projected.push({
+                  id, pointerHash, chunkHash, versionId: version.id, revision: version.revision, semanticVersion: version.semanticVersion,
+                  contentHash: version.contentHash, sourceSetHash: version.sourceSetHash, embeddingConfigFingerprint: fingerprint,
+                });
+              }
+              projections.set(transaction, projected);
+            };
             onDenseRank = async (tx, values, rows) => {
               expect(values[1]).toBe('[0,0]');
               expect(values.slice(2, 4)).toEqual([20, fingerprint]);
+              const transaction = denseTransactions.get(tx);
+              const cohort = transaction === undefined ? undefined : projections.get(transaction);
+              if (transaction === undefined || !cohort) throw new Error('Rank lacks its same-transaction projection rows');
               ranks.push({
-                transaction: denseTransactions.get(tx) ?? null,
+                transaction, cohort: [...cohort],
                 admittedIds: [...values[0] as string[]],
                 rows: rows.map(({ id, distance, eligibleCount }) => ({ id, distance, eligibleCount })),
               });
             };
             if (scenario === 'query-drift') duringQuery = () => changeOnlyExcludedWindow(6);
+            const previousFetch = globalThis.fetch;
             vi.stubGlobal('fetch', async (url: RequestInfo | URL, init?: RequestInit) => {
               expect(String(url)).toBe(rerankerOptions.baseUrl + '/services/rerank/text-rerank/text-rerank');
-              const request = JSON.parse(String(init?.body)) as { model: string; input: { query: string; documents: string[] } };
+              const request = JSON.parse(String(init?.body)) as {
+                model: string; input: { query: string; documents: string[] }; parameters: { instruct: string };
+              };
               expect(request.model).toBe('qwen3-rerank');
-              physicalRequests.push({ queryHash: sha256(request.input.query), chunkHashes: request.input.documents.map(sha256) });
+              physicalRequests.push({
+                model: request.model, endpointHash: sha256(String(url)), instructHash: sha256(request.parameters.instruct),
+                queryHash: sha256(request.input.query), chunkHashes: request.input.documents.map(sha256),
+              });
               if (scenario === 'rerank-drift') await changeOnlyExcludedWindow(5);
               const count = request.input.documents.length;
               const results = request.input.documents.map((_, index) =>
@@ -1569,26 +1634,39 @@ describe('Slice 24 current Case admission', () => {
                   return deadline && decision.status === 'ALLOWED' ? { ...decision, expiresAt: deadline.expiresAt } : decision;
                 },
               } });
-              release = result.status === 'OK'
-                ? { status: result.status, candidateIds: result.candidates.map(row => row.id), corpusFingerprint: result.provenance.embedding.corpusFingerprint }
-                : { status: result.status, candidateIds: [], corpusFingerprint: null };
+              release = {
+                status: result.status, reason: null, providerFailureCode: null,
+                candidateIds: result.status === 'OK' ? result.candidates.map(row => row.id) : [],
+                corpusFingerprint: result.status === 'OK' ? result.provenance.embedding.corpusFingerprint : null,
+              };
             } catch (error) {
               if (!(error instanceof Error) || !('code' in error) || typeof error.code !== 'string') throw error;
               if (scenario === 'expired-window') expect(error.message).toBe('RERANK_PERMISSION_WINDOW_EXPIRED');
-              if (scenario === 'query-drift' || scenario === 'rerank-drift') {
-                expect(error.message).toBe('DENSE_QUERY_AUTHORITY_CHANGED');
+              if (scenario === 'query-drift' || scenario === 'rerank-drift') expect(error.message).toBe('DENSE_QUERY_AUTHORITY_CHANGED');
+              const providerFailure = 'providerFailure' in error ? error.providerFailure as { code: unknown } : undefined;
+              if (scenario === 'partial-response') {
+                expect(error.message).toBe('DENSE_RERANK_FAILED');
+                expect(providerFailure?.code).toBe('PARTIAL_RESPONSE');
               }
-              if (scenario === 'partial-response') expect(error).toMatchObject({ providerFailure: { code: 'PARTIAL_RESPONSE' } });
-              release = { status: error.code, candidateIds: [], corpusFingerprint: null };
+              if (error.code !== status) throw error;
+              release = {
+                status: error.code, reason: error.message,
+                providerFailureCode: providerFailure?.code === 'PARTIAL_RESPONSE' ? providerFailure.code : null,
+                candidateIds: [], corpusFingerprint: null,
+              };
             } finally {
               duringQuery = undefined;
               delayedProcessingClock = undefined;
               onDenseRank = undefined;
+              onDenseProjection = undefined;
               reranker.mockRestore();
               admission.mockRestore();
-              vi.stubGlobal('fetch', rerankHttp);
+              vi.stubGlobal('fetch', previousFetch);
             }
 
+            expect(globalThis.fetch).toBe(previousFetch);
+            expect(admissionModule.withDenseRetrievalAdmission).toBe(originalAdmission);
+            expect(rerankerModule.createReranker).toBe(originalReranker);
             const querySends = queryTransport.mock.calls.length - queryCalls;
             expect(querySends, scenario).toBe(status === 'EMPTY' ? 0 : 1);
             expect(release.status, scenario).toBe(status);
@@ -1600,6 +1678,7 @@ describe('Slice 24 current Case admission', () => {
             }
             expect(ranks, scenario).toHaveLength(rankCount);
             expect(permissions, scenario).toHaveLength(status === 'OK' ? 2 : rankCount);
+            expect(portRequests, scenario).toHaveLength(sendCount);
             expect(physicalRequests, scenario).toHaveLength(sendCount);
             expect(normalizedReturns, scenario).toHaveLength(returnCount);
             if (scenario === 'query-drift' || scenario === 'rerank-drift') {
@@ -1609,11 +1688,19 @@ describe('Slice 24 current Case admission', () => {
             if (scenario === 'expired-window') expect(deadline?.probe.verified).toBe(true);
 
             const [rank] = ranks;
+            const [port] = portRequests;
             const [send] = physicalRequests;
             const [returned] = normalizedReturns;
             const [approved, rechecked] = permissions;
             if (rank) {
               expect([...rank.admittedIds].sort()).toEqual(oracle.map(row => row.id).sort());
+              expect(rank.cohort.map(row => row.id).sort()).toEqual([...rank.admittedIds].sort());
+              const selected = new Map(rank.cohort.map(row => [row.id, row]));
+              expect(approved?.request.candidates).toEqual(rank.rows.map(({ id }) => {
+                const { embeddingConfigFingerprint: _fingerprint, ...identity } = selected.get(id)!;
+                return identity;
+              }));
+              expect(closerExcluded.distance).toBeLessThan(rank.rows[0]!.distance);
               expect(rank.rows.map(row => row.id)).toEqual(oracle.slice(0, 20).map(row => row.id));
               rank.rows.forEach(({ distance, eligibleCount }, index) => {
                 expect(distance).toBeCloseTo(oracle[index]!.distance, 6);
@@ -1626,13 +1713,22 @@ describe('Slice 24 current Case admission', () => {
               expect(approved?.request.candidates.map(({ id }) => id)).toEqual(rank.rows.map(({ id }) => id));
             }
             if (send) {
-              expect(portRequests).toEqual([{ queryHash, candidates: approved?.request.candidates.map(({ id, chunkHash }) => ({ id, chunkHash })) }]);
-              expect(send).toEqual({ queryHash, chunkHashes: approved?.request.candidates.map(({ chunkHash }) => chunkHash) });
+              expect(port).toMatchObject({
+                queryHash, protocolVersion, configFingerprint: approved?.request.rerankerConfigFingerprint,
+                candidates: approved?.request.candidates.map(({ id, chunkHash }) => ({ id, chunkHash })),
+              });
+              expect(send).toMatchObject({
+                queryHash, instructHash: port?.instructHash, endpointHash: port?.endpointHash,
+                chunkHashes: approved?.request.candidates.map(({ chunkHash }) => chunkHash),
+              });
               expect(approved?.request.queryHash).toBe(queryHash);
               expect(approved?.request.corpusFingerprint).toMatch(/^[a-f0-9]{64}$/);
             }
             if (returned) {
-              expect(returned.requestId).toBe(attemptId);
+              expect(returned).toMatchObject({
+                provider: 'ALIBABA_DASHSCOPE', configuredModelId: send?.model, configuredModelRevision: null,
+                providerRequestId: attemptId, usage: { totalTokens: 17 },
+              });
               expect(returned.results.map(({ candidateId, rank, score }) => [candidateId, rank, score])).toEqual(
                 [...portRequests[0]!.candidates].reverse().map(({ id }, index) => [id, index + 1, (20 - index) / 100]),
               );
@@ -1644,8 +1740,17 @@ describe('Slice 24 current Case admission', () => {
               expect(release.corpusFingerprint).toBe(approved?.request.corpusFingerprint);
               expect(release.candidateIds).toEqual(returned?.results.slice(0, 5).map(({ candidateId }) => candidateId));
             }
-            return { attemptId, scenario, queryHash, querySends, ownerDecisions, ranks, permissions, portRequests,
-              physicalRequests, normalizedReturns, release };
+            return {
+              attemptId, scenario, queryHash, querySends, ownerDecisions, ranks, permissions, portRequests,
+              physicalRequests, normalizedReturns, release,
+              exclusionControl: rank ? { ...closerExcluded, nearestAdmittedDistance: rank.rows[0]!.distance } : null,
+              deadline: deadline ? {
+                cutoff: deadline.probe.until.toISOString(),
+                permissionExpiresAt: deadline.expiresAt.toISOString(),
+                databaseSampleBeforeCutoff: deadline.probe.sampled!.toISOString(),
+                databaseObservedAtOrAfterCutoff: deadline.probe.observedAfter!.toISOString(),
+              } : null,
+            };
           }
 
           const candidateCAttempts = [
@@ -1658,7 +1763,7 @@ describe('Slice 24 current Case admission', () => {
           refs = [proofBackedExclusion.ref];
           candidateCAttempts.push(await observeC('trusted-empty', 'EMPTY', 0, 0, 0));
           candidateCReceipt = {
-            schemaVersion: 1,
+            schemaVersion: 2,
             fixture: { kind: 'SYNTHETIC_MECHANICS', scenePackageVersion },
             testSourceSha256: sha256(readFileSync(new URL(import.meta.url))),
             attempts: candidateCAttempts,
