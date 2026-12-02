@@ -26,13 +26,13 @@ Specify → Clarify → Spec Freeze → Plan → Checklist → Tasks → Analyze
 
 | AI role | Responsibility |
 | --- | --- |
-| Planning AI 1 | Specify, clarify, and freeze the requirement scope and acceptance criteria by exact Spec Blob. |
-| Planning AI 2 | Plan against the frozen Spec, produce the checklist and task verification contracts, and analyze the full artifact set. |
-| Independent Audit AI | Sign Audit 1 against the planning scope and frozen Blobs before implementation. Sign Audit 2 against the exact implementation candidate and real verification evidence before merge. |
-| Development AI | Implement and verify the authorized scope after Audit 1 and Owner authorization. Keep frozen scope and acceptance criteria intact and return material changes to the affected planning and audit gates. |
+| Planning AI 1 | Complete Specify, Clarify, and Spec Freeze. Bind the requirement scope and acceptance criteria to the exact Spec Blob. |
+| Planning AI 2 | Lead Plan against the frozen Spec, then Checklist, Tasks, Analyze, Audit 1, and Planning Freeze. Record the exact planning Blobs reviewed at Audit 1. |
+| Development AI | Implement, test, and converge the authorized scope against the frozen planning artifacts after Audit 1 and Owner authorization. Keep frozen scope and acceptance criteria intact and return material changes to the affected planning and audit gates. |
+| Independent Audit AI | Join the slice as a new auditor at Audit 2 only. Review the exact implementation candidate and real verification evidence before merge. |
 
 - **Mode A, one PR.** Use one branch and PR when protected Main already grants the feature every production path needed. Complete the planning stages and record Audit 1, Planning Freeze, and Owner development authorization before implementation on that PR.
-- **Mode B, two PRs.** Put planning, the finite Ownership admission, and Audit 1 in PR 1. The Owner must merge PR 1 through formal CI, and the authorization must be effective before PR 2 consumes those paths. PR 2 carries implementation, tests, evidence, and Audit 2. Independently reviewed slices with clear dependencies may share one admission PR when each path is concrete, finite, and conflict-free.
+- **Mode B, two PRs.** Put planning, the finite Ownership admission, and Audit 1 in PR 1. The Owner must merge PR 1 through formal CI, and the authorization must be effective before PR 2 consumes those paths. PR 2 carries implementation, tests, evidence, and Audit 2. Slices with individually completed Audit 1 and clear dependencies may share one admission PR when each path is concrete, finite, and conflict-free.
 - **Exceptions.** Give a concrete engineering reason for any additional PR, such as an Authority revision with a required prior grant, an actual dependency, an independent deliverable, a defect or necessary evidence repair, or a machine gate that requires distinct changes.
 
 ### Stage records and transition
@@ -104,8 +104,6 @@ The machine formats still have these limits. v3 FEATURE_IMPLEMENTATION requires 
 ## Required CI
 
 Both workflows run for PRs to Main and pushes to Main. Open a draft PR for official feedback during development. All changes receive the full six required checks, including planning, Ownership, task evidence, and governance changes. Inspect the actual results and preserve the run identity for audit. The privileged governance read token is selected only for protected Main pushes.
-
-By default, each run and attempt has its own concurrency group. The optional `ci:disposable` label allows cancellation only for first attempts triggered by forward updates to a draft PR. Within that workflow and PR, the new run can target only the Head named as its predecessor in the update event. Use the label only for draft iterations whose superseded results need no retention. Remove it before triggering a candidate for audit or evidence collection and before rewriting a branch in a way that could reuse an old Head. An existing eligible run keeps the classification captured by its event. If that exact candidate needs a retained run and matching completed evidence is unavailable, rerun it on a separate attempt. Unmarked PRs, ready-for-review PRs, reruns, and Main runs have independent groups.
 
 ## Docs/** change control
 

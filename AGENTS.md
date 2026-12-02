@@ -46,10 +46,10 @@ For each implementation slice:
 5. Produce `plan.md` using the frozen technical design.
 6. Complete requirements-quality checklist review.
 7. Produce `tasks.md` with requirement IDs and explicit verification evidence for every implementation task.
-8. Run cross-artifact analysis, obtain independent Audit 1 on the frozen planning artifacts, and obtain Owner development authorization before implementing.
+8. Have Planning AI 2 run cross-artifact analysis, perform Audit 1, and record Planning Freeze. Obtain Owner development authorization before implementing.
 9. Implement in dependency order with tests.
 10. Re-read the upstream requirements and converge implementation against spec/plan/tasks.
-11. Inspect actual test and CI outputs, then obtain independent Audit 2 for the merge candidate.
+11. Inspect actual test and CI outputs, then obtain Audit 2 from a new independent AI for the exact merge candidate.
 12. The Owner decides whether to merge. Verify the merged result and record delivery, task provenance registration, and production approval separately.
 
 For large slices, implement one task group at a time. Do not ask an agent to “build all V1” in one execution.

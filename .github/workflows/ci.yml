@@ -6,25 +6,6 @@ on:
   pull_request:
     branches: [main]
 
-# Only opted-in draft updates can be superseded. Retained runs and
-# their attempts use distinct groups, including consecutive Main pushes.
-concurrency:
-  group: >-
-    ${{
-      github.event_name == 'pull_request' &&
-      github.event.action == 'synchronize' &&
-      github.event.pull_request.draft &&
-      github.run_attempt == '1' &&
-      contains(github.event.pull_request.labels.*.name, 'ci:disposable') &&
-      github.event.before != '' &&
-      github.event.after != '' &&
-      github.event.before != github.event.after &&
-      github.event.after == github.event.pull_request.head.sha &&
-      format('{0}-pr-{1}-head-{2}', github.workflow, github.event.pull_request.number, github.event.after) ||
-      format('{0}-run-{1}-attempt-{2}', github.workflow, github.run_id, github.run_attempt)
-    }}
-  cancel-in-progress: false
-
 env:
   NODE_VERSION: '26.13.0'
   BUN_VERSION: '1.4.4'
@@ -32,23 +13,6 @@ env:
 jobs:
   static:
     name: Static Checks
-    # Target the head this event replaced, regardless of run arrival order.
-    concurrency:
-      group: >-
-        ${{
-          github.event_name == 'pull_request' &&
-          github.event.action == 'synchronize' &&
-          github.event.pull_request.draft &&
-          github.run_attempt == '1' &&
-          contains(github.event.pull_request.labels.*.name, 'ci:disposable') &&
-          github.event.before != '' &&
-          github.event.after != '' &&
-          github.event.before != github.event.after &&
-          github.event.after == github.event.pull_request.head.sha &&
-          format('{0}-pr-{1}-head-{2}', github.workflow, github.event.pull_request.number, github.event.before) ||
-          format('{0}-job-{1}-attempt-{2}', github.workflow, github.run_id, github.run_attempt)
-        }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
