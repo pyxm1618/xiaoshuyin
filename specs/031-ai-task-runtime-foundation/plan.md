@@ -1,0 +1,152 @@
+# Implementation Plan: Slice 31 — AI Task Runtime Foundation
+
+**Status**: Plan AI 2 candidate; not frozen; no implementation authorization  
+**Phase**: V1 Phase 3  
+**Feature**: 031-ai-task-runtime-foundation  
+**Frozen Spec**: 33716f60d75e8b119f72dc9916f6bda736b762b7; #337 Specify/Clarify handoff comment 7344491586; initial exact head 6dffbecfc58266b471f18edb9488c272c0835cff. Do not edit spec.md or reinterpret its frozen scope.
+
+## Upstream Traceability
+
+| Authority (unchanged frozen blobs) | Applicable contract |
+| --- | --- |
+| Docs/总产品需求.md — 97c69bb8d9c7c42070f5763fe81a3ab1ae2ecf29 | §§17,20–22,31A: task-oriented AI, candidate not fact, professional/legal authority boundaries |
+| Docs/V1产品需求.md — 139cbe39153fcc5303b46a9d0f2b77e37a547030 | V1-C01–03,20–25,27,28,30,32,37,39,41; V1-X01/X11/X14; V1-D02/A2001 (consumer only) |
+| Docs/总体技术架构.md — f2e1589e3f87d1970f5ce342887fc7d3bf95dee4 | §§5,7–9,11–14,19A,21: single domain fact source, task runtime, isolation, existing infrastructure |
+| Docs/V1技术设计.md — f84ed89710bf040500f520e5b6e82362c2cd5a26 | §§2,7.8,14A,15–22,25,27,27B,28.7,29.5–30,32.13,34,37–38,40: execution, provenance, API, budget, gates, acceptance |
+
+The existing Authority Unit Registry (59e0f410fc6bb0ffe5bdc24ab9c87a584d1dfa4e) is read-only: notably AUTH-V1T-089,095–104,109,115–116,125,189–191,200. A registry lifecycle marker does not prove absence/presence of implementation. No Authority amendment or separate workflow. Inherit #330 and the Spec Freeze. This Plan is a downstream technical decision only.
+
+## Technical Context and Remote Truth
+
+Node 26.13.0 / TypeScript ESM / Fastify 5.12.8 / Bun 1.4.4 / PostgreSQL 18 / Drizzle 0.45 + drizzle-kit 0.31 / node-postgres; Zod and Vitest; existing pg-boss 12.40.0 for durable asynchronous work. No new deployment, general scheduler, agent, gateway or tool system.
+
+Observed Main 44e1cbe2a2430b4220080c37e325eba697077b7b (#304 Group A); latest observed qualified Main 2b2705bf9ec20b855e667fc3030425acb6fc4d2c (#213; CI 46873742100, Spec Governance 46873742304). At initial observation #304 Main Integration Tests pending. Initial actual merge base ceab3a8ff9ea2e0a21df49fc68708aa1f5559c36 (#330); #337 original head one ahead / 62 behind at observation, PR base_sha reported 499cf1bfef3a9ee5156975c2fe5e542ba2691f50. Spec-only six checks previously PASS (46872791416/46872790811), not evidence for this Plan head. #308 Case/initial statement/assessment contracts must be retained on latest Main; #213 and #304 retrieval/eval changes do not grant new runtime authority. Four Authority blobs and ownership registry unchanged between initial merge base and observed Main. Compare relevant paths again at actual final merge window, do not repeat Specify solely for unrelated drift.
+
+| Owner | Actual observation and consequence |
+| --- | --- |
+| 025 #213 | Merged, bounded technical delivery recorded in #213 comment 7344614142; no production approval or automatic retrieval route selection. |
+| 026 #263/#327 | Merged, Candidate A implementation and PG invalidation correction; no selected production retrieval authority inferred. |
+| 027 #304 | Group A T2701–T2704 synthetic eval mechanics merged; real B/C and authoritative Gold/production selection remain separate. |
+| 028 #322 | Merged public task-model-registry/index.ts 74b64dbead715ea09aa43e9420a52583962f1d5a: productionPrimaryRoutes empty. Actual public resolveTaskModelRoute validates TaskRole, expectedRouteVersion, intendedUse, returns ELIGIBLE or REFUSED. No positive route currently established. |
+| 029 #299 | Open planning, head 75ed8558fc2e5388133475bd83e735901c917daa at observation; no Main implementation; no guessed API. Its selection.ts admission candidate is not ours. |
+| 030 #316/#317/#326 | Merged. Read specs/030-dialogue-run-ingress/{spec,plan,checklist,tasks}.md and actual migration 070, schema, service, route and API. Existing one message / one run, terminal FAILED only, immutable 201; GET status only. |
+| Safety and current owners | packages/domain/src/safety/precheck.ts consumes approved deterministic rule evaluation and versioned evidence, not raw AI output. D6 intake requires actual rule/evaluator; exact-message D6 authority absent. Authorization service requireFamilyAction and withRlsTransaction, Consent and Compliance services are real; no arbitrary task action/descriptor or prompt authority inferred. |
+| Queue | Migration 052 and caregiver-followup-queue.ts implement existing pg-boss schema / transaction adapter / caregiver queue. No delivered general AI worker; do not use caregiver queue. §7.8 forbids separate job lease/outbox. |
+| Parallel lines | #299, Phase 4, FE Case read, Authority topology and other shared API owners retain scope; new migration 071 is a bounded proposed reservation (070 highest observed, no open PR using 071 at inspection). Recheck migration number and exact registry match before effective admission. |
+
+**Actual machine dependency blocker G-SDK**: Main apps/server/api/package.json and bun.lock do not include ai / @ai-sdk. bun.lock a7fe9749bb6ab6acf2c6bf8ad9e7cff77af57c06. In .specify/scripts/validate-change-governance.mjs, validatePhase4QueuePackage requires a changed lockfile in a product implementation to match the historical Phase 4 pg-boss dependency transition (owner, manifest, exact dependency delta and historical old/new lock blobs). A normal SDK 7 adoption cannot satisfy it. This is a real engineering gate, not a product decision. Before A2, Owner must authorize a narrow, reviewed dependency-admission correction with negative tests preserving the Phase 4 protection and enabling only the approved SDK 7 adoption with exact package+lock provenance. Do not bypass by changing owner labels, separating the lock change to evade checks, installing an untracked dependency, changing the root package, or downgrading SDK. No validator or dependency mutation in this Plan PR. Prefer a bounded correction within an authorized existing governance path; separate PR only if the machine gate requires it, never an administrative default.
+
+## Constitution Check
+
+| Principle | Planning disposition |
+| --- | --- |
+| Existing state / ownership | Extend public.ai_runs; keep message and Domain State owners. No second run table, public execution API or workflow state machine. |
+| Real authority / least privilege | Fail closed, exact actor/purpose/source, current owner contracts; no model decides authorization/Safety/Compliance. |
+| Bounded execution | One task, finite claim, deadline, one safe retry maximum, actual SDK 7, no fallback or tools; no new long-term scheduler. |
+| Truth and minimization | No synthetic production route, no invented approval/usage, no duplicate sensitive body; immutable receipts and terminal run evidence. |
+| Tests / delivery | Actual PostgreSQL and SDK transport, real upstream and live-call gates separately; no unchecked dependency treated as success. |
+| Governance | #330 Mode B; finite exact paths only; formal CI/Audit 1 and Owner authorization precede development. G-SDK open; no unapproved tooling change. |
+
+## Design
+
+### D1. Closed internal task contract (FR-001/002/003/011)
+
+Internal types in apps/server/api/src/ai/task-runtime/contracts.ts: AiTaskRequest binds one existing or atomically admitted run, exact source message, server-resolved task name and TaskRole, actor/account/person/family/case/purpose, case/input/context revisions, current policy/scene-package/prompt/route versions, consent/Safety/Compliance identities and exact actual source provenance. Session authority comes from authenticated account/epoch/expiration, not saved bearer token; revocation and current Case/family membership are re-read. Distinguish task name from 028 role; actual mapping/descriptor/prompt comes from legitimate task owner, not request body, queue payload, model or configurable arbitrary URL. Validate strict finite shape; unknown/missing required authority is refusal, not defaults. Use actual owner-issued versions; absent/inapplicable optional values explicitly distinct from unknown. AiTaskResult contains only validated internal candidate and run identity, actual provider/model identity, sourceRefs, actual start/end and optional confidence if supported; no public serialization.
+
+One controlled test target: a bounded_decision role and §17 structured candidate shape under synthetic non-personal test authority, no new risk thresholds, intent routing or action semantics. Strict candidate envelope and task-specific schema reject extra properties, coercion, tool requests, unsupported assertions and invented source IDs/versions; reference set must be a subset of actual authorized trimmed provenance with required refs satisfied. Do not imply a candidate is a fact or permission. candidate.ts owns mechanics only; no task catalog or production synthetic fixture. No generic execute(model, prompt) endpoint or unrestricted exported factory. Keep low-level implementation module internal; only a concrete authorized Application Service can compose production entry. Tests directly exercise internal mechanics with fixture authority and cannot be loaded as production adapters.
+
+### D2. Actual owner gates and dispatch order (FR-002/003/008/010)
+
+Use withRlsTransaction (apps/server/api/src/db/tx.ts) and requireFamilyAction/decideFamilyAction (authz.ts), existing domain state and current consent owner; verify session epoch/exp and account enabled. Existing CASE_READ is necessary for retrieval but NOT sufficient AI execution permission. Evaluate compliance via actual evaluateComplianceAtTransactionTime and actual server-resolved applicable descriptor; no fabricated generic AI descriptor. Check current Case, mainline, status/phase/node and Safety before any protected content, then Policy/Scene/Prompt/Task owner. D6 actual exact-message approved current evaluator required for 030; do not pass precheck a synthetic RuleEvaluation, empty signal or OPEN Case as allow. Safety Hold remains independent, risk outranks ordinary execution.
+
+Read-only current 028 public index, resolveTaskModelRoute({taskRole, expectedRouteVersion, intendedUse}); intendedUse carries purpose/dataClass/externalProcessing/requiredCapabilities/permittedRegions/policyVersion/fieldIds/chainConstraints and applicable externalAiDataPolicyVersion. Consume ELIGIBLE result's actual model route, region, routeVersion, operationalBudget, contextBudget. Never import internal comparison resolve.ts to fake eligibility, never use fallback resolver, provider default or alternate route. Use route budget and 029 actual approved task context / trimmed provenance ONLY after access allowed. Do not define 029 input/output API now; its legitimate public delivery, current validity, actual required/optional-source semantics and provider pin must be read at B gate. Memory/RAG required by actual task -> real owner or refuse; optional omission only as authorized. No raw content read on denied scope; no logging payload. Current REFUSED route, absent 029 or missing D6 remains unavailable.
+
+Ordered execution: admission preflight -> scope/owner checks -> claim and budget check -> read/build authorized content -> validate provenance and request -> re-read required current authority at actual outbound boundary (not only enqueue/SDK entry) -> reserve attempt -> one physical dispatch -> strict candidate validation -> fresh authoritative post-return comparison -> terminal CAS -> return in-memory candidate only on valid committed SUCCESS and current consumption eligibility. Retry repeats checks and reservation, not merely the transport. Use current owner locking/version fences to define dispatch authorization linearization; no long-lived transaction across model response. If a gate cannot be meaningfully revalidated/serialized at handoff, B must remain blocked. A concurrent revoke after authorized dispatch cannot recall transmitted content; abort where possible, isolate candidate, no retry/consumption. Source correction/deletion/revocation or authority read error must not silently reuse cache; fail closed. Before handing to a later release/command consumer, it must revalidate all applicable versions and ownership, not trust SUCCESS alone. No release/Domain command in Slice 31.
+
+### D3. Single persisted run and bounded transition protocol (FR-006/007/008/009)
+
+Migration 071_ai_task_runtime_lifecycle.sql alters existing public.ai_runs (070 immutable), matching db/schema/index.ts. Preserve UUIDv7, UNIQUE message_id, exact composite source FK, original actor/account/person/family/case/purpose and CASE version. No widening to initial statement, participation or unsupported purpose. Existing INSERT column grant, RLS predicate and historical completed_at and error remain valid for ingress-only FAILED/DIALOGUE_RUNTIME_UNAVAILABLE. Do not rewrite historical rows to manufacture task identity, invocation or time.
+
+Add nullable execution-only task identity/role, input and context revisions, authority/version bundle, approved route/model/prompt identity and bounded provenance references, accepted_at, deadline_at, started_at, claim generation/token and claim_until, bounded attempt metadata, outcome reason. Reuse completed_at; NULL only for PROCESSING; retain default for original insert path. Enforce mutually exclusive legacy admission / execution shape, finite valid deadline and timestamps, terminal completed_at, error_code only for FAILED (internal reason for STALE/INTERRUPTED); SUCCESS requires actual validated invocation evidence. Legacy columns-only INSERT cannot create PROCESSING, SUCCESS or manufacture execution fields; no general UPDATE/DELETE grant. Fixed typed allowlist for metadata (JSON where needed with bounded shape/count/length, no arbitrary payloads). Distinguish reservation from confirmed dispatch, provider response, unknown outcome and measured usage. Store no prompt, message body, context, raw response, candidate body, raw provider error, secret or duplicate source material. If a version is a fingerprint, bind it to exact actual owner refs; don't store sensitive text digests as evidence. No fake confidence or cost.
+
+| Current state | Allowed next state / action |
+| --- | --- |
+| No run | Existing 030 terminal FAILED on unavailable; or create PROCESSING only in the actual atomic accepted bounded-work path after gates. |
+| PROCESSING | Claim via scoped CAS on generation + deadline; one active claim. Reserve next attempt atomically within call/deadline budget, before dispatch. Retry within same run only if proven safe, fresh gates and budget; never resurrect a terminal row. |
+| PROCESSING | SUCCESS only actual candidate validated/current, live claim + deadline, exact generation; FAILED on known failure, timeout, budget, schema or unavailable; STALE on version invalidation; INTERRUPTED on cancellation, Safety preemption or abandoned execution. Terminal states cannot transition. |
+| Any terminal | Historical receipt unchanged; late owner CAS loses; never dispatch on replay. SUCCESS may become ineligible for consumption without falsifying historical execution. |
+
+run-store.ts uses fixed parameterized SQL and existing scoped transactions. Claim uses PostgreSQL clock, compare-and-set and generation (fencing, not second job lease framework), bounded by absolute chain deadline. Never extend deadline on retry/restart. Short transactional row locks only. Use exact run/message and actor/family/purpose and active claim predicates; ensure current authorization on caller path. Privilege boundary: no broad app UPDATE; narrow fixed transition functions with schema-qualified objects, locked search_path, REVOKE PUBLIC, narrowly granted EXECUTE and explicit FORCE RLS policies for function execution identity. Verify actual database role capabilities, use existing trusted migration/function ownership pattern only if it preserves RLS and scope; no app BYPASSRLS, owner role, unrestricted definer SQL or global scans returning data. Existing app SELECT policy remains; protect internal proof/token metadata from public DTO; scope-limited functions must not let ordinary caller manufacture success, change source/actor or bypass state. Application authority and DB transitions both required; DB cannot attest external call by itself. If necessary role capability not actually provisioned, stop and review with owner; no new role or privilege workaround by assumption.
+
+Crash before reservation: safe to re-claim only after bounded claim expiry and fresh owner checks, before deadline. Crash or lost connection after attempt reservation and before verifiable dispatch/response: outcome UNKNOWN, no retry without evidence of no send; conservatively terminate on recovery, do not count reservation as actual invocation. On expiry, terminalize expired PROCESSING with accurate reason using CAS (no stale owner overwrites), even if no successful candidate. Cancellation/expiry never creates another message. For A1 isolated PG tests exercise transition functions through ordinary scoped role, including independent connections, restart and bounded expiry; no production pending admission. In B, real durable enqueue atomically with message/run/idempotency receipt, using existing pg-boss transaction capability and dedicated queue pointer only (runId, no content/secret); queue transport not authority or second run store. No auto queue retry of model invocation; worker reloads authoritative scope and checks deadline, source, identity, current owners. Real startup/recovery and finite periodic expiry (including no GET and revoked actor), using existing infrastructure with narrowly scoped metadata-only expiry authorization, no cross-family content reads. Verify worker identity / queue permission and error handling; if unavailable no 202. Worker/queue producer and later migration paths to be chosen and separately admitted only against real delivered contracts, not by inventing production seams now. No new cross-family application privilege. §7.8 prohibits generic second job lease, outbox or follow-up scheduler.
+
+### D4. Budget, SDK and errors (FR-004/005/007)
+
+budget.ts computes effective min of actual route limits and owner chain policy: input tokens include actual serialized prompt/system/context/schema, reserved output and total context constraints; max output tokens; per-call timeout bounded by remaining absolute chain deadline; foreground call total cap 2 ordinary / 3 highest-impact including all chain calls and retries; max one safe transient retry, at most two attempts in this single-task runtime, no extra call to fill allowance. If shared chain budget cannot be established, fail closed. Reserve budget for attempts atomically; do not reset on duplicate/restart. Preflight estimated cost limit with actual approved units/currency/rate and remaining budget; uncertain estimate cannot authorize a call under cost cap. Actual usage/cost absent -> UNKNOWN, never 0. Explicit timeout via abort and deadline watchdog; SDK/adapter internal retries zero. Timeout/lost response/unknown outcome is not proof of non-dispatch. Allow retry only on positively known safe transient rejection/no side effect under owner policy, remaining time/tokens/calls/cost, current authority, same pinned model; no provider fallback. Discard all late result or overbudget/invalid output.
+
+execute.ts calls actual pinned Vercel AI SDK 7 structured-output mechanism after G-SDK is resolved; verify exact package version, official version-matched exports/options and transport behavior before implementation. Candidate API to verify is generateText with structured output schema (e.g. Output.object if present in exact version), explicit model handle from approved route, maxRetries=0, abortSignal and output limit; do not rely on guessed method names. Enforce one model step, no stream, no tool definition/execution, no gateway or implicit default model. Actual outbound adapter boundary must count physical invocations and run fresh gate; test SDK with controlled non-personal local transport through real SDK code, including retry defaults/redirects/hidden extra requests, invalid structured output/tool calls, abort and unknown outcome. No production test adapters, arbitrary endpoint or route injection. Real provider adapter composition remains B/C gate with pin, region, data-use approval, no use of direct SDK as Registry bypass. Failures carry stable sanitized internal reason enum and public safe error mapping; no raw provider error or arbitrary string. No-route distinct from missing D6; when runtime absent retain DIALOGUE_RUNTIME_UNAVAILABLE. Use actual D6 authority unavailable only when installed path actually determines that condition. Map timeout/UNKNOWN/budget/schema/dispatch failure separately; unauthenticated/wrong scope must retain existing non-disclosure semantics rather than expose internal reason.
+
+### D5. Existing public contracts (FR-009/010/011)
+
+A1/A2 leave 030 production routes untouched: 201 terminal unavailable for ordinary dialogue, existing Location and GET status; preserve raw/initial/participation, actor-scoped CASE_MESSAGE_CREATE shared key, strict discriminator/hash and 409 mismatch; initial-statement GET with raw/dialogue key remains null. B only: extend existing dialogue-run-ingress.ts and routes/messages.ts atomic service, preserving existing locks, current account epoch, current Family and Case checks on replay/GET. Atomically write message/audit/run/receipt and durable enqueue or existing terminal receipt, never orphan message/run or return accepted state before commit. Old replay must return exact originally stored response/status/Location, never transform 201 into 202. New terminal admission = 201; new genuinely accepted work = 202 with PROCESSING; GET current state only (safe metadata, FAILED with bounded error code; other states omit error_code), same routes, no candidate/response, no cancel/retry/stream endpoint. Fresh authorization and current family/Case/actor on each read/replay; deny revoked/wrong scope without existence leak. Don't conflate receipt with current execution status. Keep existing 003 frozen requirements; additive projection only in schemas.ts/openapi-spec.ts/generated openapi.json and .d.ts plus existing messages-api.openapi.yaml where actual contract requires (do not edit frozen spec). Coordinate #308 and other active shared API changes, regenerate current contract and compare actual runtime schemas. No public API change until B actual mechanism.
+
+### D6. Staged execution and dependency gates
+
+| Stage | Actual deliverable / allowed claim | Gates |
+| --- | --- | --- |
+| Planning | Four frozen blobs, exact finite proposed ownership, Audit 1 and real CI; not development | Mode B Owner merge and Main verification; G-SDK resolution separately tracked |
+| A1 | Real PostgreSQL lifecycle, closed contracts, budget/candidate validation, bounded CAS/expiry and existing refusal path. Real PG isolated tests, no SDK/live/production activation. | Owner authorizes after effective admission; no 029, route or D6 dependency. This is meaningful persisted mechanism, not a mock runtime; cannot alone satisfy SC-001/AS-01. |
+| A2 | Actual SDK 7 execution mechanics, controlled synthetic positive through real SDK plus durable run/negative/late tests. | A1 and G-SDK authorized exact dependency transition; no real route/029 needed for test-only fixture. A1+A2 Group A technical mechanics only. |
+| B | Actual positive owner composition + real existing route/queue/worker admission and recovery, contract compatibility. | A1/A2, actually delivered 029, public eligible 028 route appropriate for authorized test scope, task/prompt/policy/source/Consent/Compliance/Safety/D6 exact-message owner, real durable worker and permission paths, approved additional ownership where needed. Missing any -> keep 201/FAILED; no synthetic production port. |
+| C | Actual controlled external model call evidence | B plus separately authorized non-personal test scope, actual pinned route/provider/region/use, external processing authorization and outbound controls. No real family/child data. |
+| Production | Separate §40 owner approval | Required Gold/Eval, Safety/D6, professional/legal/Compliance/consent and data approval, deployment/budget/operations/evidence. Not granted by this Slice or mechanics/real-call PASS. |
+
+Do not mark full Slice technical delivery if required B/C acceptance not established; record group-specific PASS/BLOCKED separately. No development authorization in this PR. A1 can proceed independently once planning/admission effective and Owner authorizes; A2 remains machine blocked. G-SDK is a known dependency, not license to change governance. No extra administrative stage or repeated audits on immaterial drift.
+
+## Ownership and Project Structure
+
+Mode B per #330. Registry baseline 93f8b11ba0d6fb95cef7c00de3db104c4b7342a0 (156 rules); 031 had no ownership. PR #337 adds these finite proposed rules only, plus Plan/Checklist/Tasks; existing owners retained. PR 2 implements authorized scope only, not in #337.
+
+| Exact production path | Change boundary |
+| --- | --- |
+| apps/server/api/src/ai/task-runtime/contracts.ts | A1 closed internal request/result identity |
+| apps/server/api/src/ai/task-runtime/budget.ts | A1 bounded budget rules |
+| apps/server/api/src/ai/task-runtime/candidate.ts | A1 strict validation/source binding |
+| apps/server/api/src/ai/task-runtime/run-store.ts | A1 single ai_runs transition operations |
+| db/migrations/071_ai_task_runtime_lifecycle.sql | A1 additive migration; reserve 071, never edit 070 |
+| db/schema/index.ts | A1 existing shared projection only |
+| apps/server/api/src/ai/task-runtime/execute.ts | A2 actual SDK mechanism after G-SDK |
+| apps/server/api/package.json | A2 exact approved SDK dependency only; retain Phase 4 pg-boss, no other changes |
+| apps/server/api/src/services/dialogue-run-ingress.ts | B existing 030 admission/read, no activation before actual gates |
+| apps/server/api/src/routes/messages.ts | B same POST/GET and legacy regression |
+| packages/contracts/src/schemas.ts | B additive run status/receipt definitions only |
+| apps/server/api/src/openapi-spec.ts | B shared existing contract projection only |
+| packages/generated/openapi.json | B regenerate from canonical current contract |
+| packages/generated/openapi.d.ts | B regenerate from canonical current contract |
+
+All are exact, no wildcard. Existing 030 and Phase 4 owners retain their rules; shared admission is limited to stated boundaries, not authority transfer. bun.lock is a machine-governed dependency artifact, not ownership bypass; G-SDK remains. Tests/evidence and existing API spec projection are not production-path grants; obey actual governance. No 028/029/Domain/Safety/Compliance/Policy/Scene, app.ts, queue worker, provider adapter or future migration grant now; B/C real scope must be admitted before modification. Check changed-path binding, migration collision and active parallel ownership before actual merge/development. #337 must pass formal six checks and Spec Governance before final planning freeze per Owner mandate. In final window synchronize only as needed per current Main, coordinate other registry candidates, and obtain Owner merge + postmerge Main checks before development. No self-merge.
+
+## Verification Plan
+
+All numbered tasks and evidence are in tasks.md. Tests use real PostgreSQL 18 ordinary xiaoshuyin_app credentials via DATABASE_URL, migration via MIGRATION_DATABASE_URL, TEST_ADMIN_DATABASE_URL only for fixture provisioning/catalog assertions, never product execution. Clean schema migration, upgrade from 070 with real historical rows and receipts, replay (migration runner idempotence), independent connections/process restart and negative direct privileges/RLS. Real SDK controlled transport is not external call. Unit/adversarial cases assert exact zero unauthorized content reads, provider dispatch, accepted candidate, release and domain writes; spy on actual boundaries and compare DB state, not only mocks or status enums.
+
+| Frozen requirements | Scenarios / criteria | Tasks |
+| --- | --- | --- |
+| FR-001 | AS-01; SC-001/004 | T3102, T3107, T3109 |
+| FR-002 | AS-03; SC-002 | T3102, T3106–T3107, T3109–T3111 |
+| FR-003 | AS-02/03; SC-002/004/006 | T3107, T3109, T3111 |
+| FR-004 | AS-01/05/09; SC-001/002 | T3103, T3107–T3108 |
+| FR-005 | AS-05/10; SC-002/003/006 | T3103, T3105, T3107–T3108, T3112 |
+| FR-006 | AS-01/04/07; SC-003 | T3104–T3106, T3108, T3110 |
+| FR-007 | AS-01/06/08/10; SC-004 | T3102–T3105, T3107–T3108, T3110–T3112 |
+| FR-008 | AS-06; SC-002/003/004 | T3102, T3105, T3107–T3109, T3111 |
+| FR-009 | AS-04/07/08; SC-003/005 | T3104–T3106, T3110–T3111 |
+| FR-010 | AS-03/04/07/08; SC-005 | T3106, T3109–T3111 |
+| FR-011 | AS-01/08/09; SC-001/002/005 | T3102–T3103, T3107–T3108, T3110–T3111 |
+| FR-012 | AS-01/02/10; SC-006 | T3101, T3107–T3109, T3112–T3113 |
+
+A1: targeted runtime unit, PG and 030 regression; A2: actual SDK plus PG, architecture guard; B: actual owner integration, real queue/crash and generated OpenAPI, all prior tests; C: separately authorized actual invocation and evidence. Run bun install --frozen-lockfile, bun run typecheck, bun run guard:static, bunx vitest run (targeted files plus full verify-all), bun run db:migrate (appropriate isolated DB), bun run openapi:generate/check as applicable, bun run verify-all and required change/spec governance. Inspect actual outputs and formal CI six checks at exact head (including tested synthetic merge commit/tree/run attempt); no unrelated inherited CI as new-head evidence. Record commands, DB role/version, fixture/transport/live distinction, actual counts, sanitized artifacts/hashes and negative side-effect proof. Audit 2 is independent post-implementation, not in this Plan.
+
+## Planning Review Boundary
+
+Analyze mapping covers 12 FR, 10 AS and 6 SC. Actual owner contracts above delimit the design; no product requirement modified. Known blockers: G-SDK machine dependency admission, missing actual 029/eligible 028 route/task-prompt/D6 and worker composition, separately approved live-call and production gates. These do not justify fake implementations. This candidate's local structural review and remote readback do not substitute for formal CI or complete Audit 1. Final exact planning blobs and CI evidence must be registered on #337 when actually verified; no PASS or merge authorization merely from file creation.

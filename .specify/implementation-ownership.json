@@ -419,7 +419,8 @@
           "012-digital-use-assessment-runtime",
           "fe002-upstream-integration-readiness",
           "phase4-caregiver-action-plan",
-          "030-dialogue-run-ingress"
+          "030-dialogue-run-ingress",
+          "031-ai-task-runtime-foundation"
         ]
       }
     },
@@ -442,7 +443,8 @@
           "012-digital-use-assessment-runtime",
           "fe002-upstream-integration-readiness",
           "phase4-caregiver-action-plan",
-          "030-dialogue-run-ingress"
+          "030-dialogue-run-ingress",
+          "031-ai-task-runtime-foundation"
         ]
       }
     },
@@ -465,7 +467,8 @@
           "012-digital-use-assessment-runtime",
           "fe002-upstream-integration-readiness",
           "phase4-caregiver-action-plan",
-          "030-dialogue-run-ingress"
+          "030-dialogue-run-ingress",
+          "031-ai-task-runtime-foundation"
         ]
       }
     },
@@ -1299,7 +1302,8 @@
           "008-problem-formulation-core",
           "009-safety-hold-control-foundation",
           "fe002-upstream-integration-readiness",
-          "030-dialogue-run-ingress"
+          "030-dialogue-run-ingress",
+          "031-ai-task-runtime-foundation"
         ]
       }
     },
@@ -1466,7 +1470,8 @@
           "012-digital-use-assessment-runtime",
           "016-psychological-behavioral-intervention-contract-authority-reconciliation",
           "024-dense-only-retrieval-foundation",
-          "030-dialogue-run-ingress"
+          "030-dialogue-run-ingress",
+          "031-ai-task-runtime-foundation"
         ]
       }
     },
@@ -1734,7 +1739,8 @@
         "kind": "SHARED",
         "features": [
           "003-evidence-core",
-          "030-dialogue-run-ingress"
+          "030-dialogue-run-ingress",
+          "031-ai-task-runtime-foundation"
         ]
       }
     },
@@ -1786,9 +1792,10 @@
         "path": "apps/server/api/package.json"
       },
       "ownership": {
-        "kind": "FEATURE",
+        "kind": "SHARED",
         "features": [
-          "phase4-caregiver-action-plan"
+          "phase4-caregiver-action-plan",
+          "031-ai-task-runtime-foundation"
         ]
       }
     },
@@ -2137,9 +2144,10 @@
         "path": "apps/server/api/src/services/dialogue-run-ingress.ts"
       },
       "ownership": {
-        "kind": "FEATURE",
+        "kind": "SHARED",
         "features": [
-          "030-dialogue-run-ingress"
+          "030-dialogue-run-ingress",
+          "031-ai-task-runtime-foundation"
         ]
       }
     },
@@ -2153,6 +2161,84 @@
         "kind": "FEATURE",
         "features": [
           "030-dialogue-run-ingress"
+        ]
+      }
+    },
+    {
+      "id": "ai-task-runtime-contracts-031",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/task-runtime/contracts.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "031-ai-task-runtime-foundation"
+        ]
+      }
+    },
+    {
+      "id": "ai-task-runtime-budget-031",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/task-runtime/budget.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "031-ai-task-runtime-foundation"
+        ]
+      }
+    },
+    {
+      "id": "ai-task-runtime-candidate-031",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/task-runtime/candidate.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "031-ai-task-runtime-foundation"
+        ]
+      }
+    },
+    {
+      "id": "ai-task-runtime-run-store-031",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/task-runtime/run-store.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "031-ai-task-runtime-foundation"
+        ]
+      }
+    },
+    {
+      "id": "ai-task-runtime-execute-031",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/task-runtime/execute.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "031-ai-task-runtime-foundation"
+        ]
+      }
+    },
+    {
+      "id": "ai-task-runtime-migration-071-031",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/071_ai_task_runtime_lifecycle.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "031-ai-task-runtime-foundation"
         ]
       }
     }
