@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 2,
+  "changeId": "029-context-builder-selection",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "029-context-builder-foundation",
+      "specPath": "specs/029-context-builder-foundation",
+      "implementationPaths": [
+        "apps/server/api/src/ai/context-builder/selection.ts"
+      ]
+    }
+  ]
+}
