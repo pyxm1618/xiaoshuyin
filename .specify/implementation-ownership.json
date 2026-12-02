@@ -1975,6 +1975,19 @@
       }
     },
     {
+      "id": "phase4-caregiver-plan-feasibility-migration-062",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/062_phase4_caregiver_plan_feasibility.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
       "id": "goal-self-responsibility-migration-059",
       "match": {
         "kind": "EXACT",
