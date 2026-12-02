@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "changeId": "t818-formulation-savepoint-ownership",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "008-problem-formulation-core",
+      "specPath": "specs/008-problem-formulation-core",
+      "implementationPaths": [
+        "apps/server/api/src/services/problem-formulations.ts",
+        "packages/domain/src/problem-formulations.ts"
+      ]
+    }
+  ]
+}
