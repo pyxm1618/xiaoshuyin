@@ -35,20 +35,22 @@ Agents and developers MUST NOT:
 
 ## 3. Required delivery workflow
 
+Follow the [Spec Kit delivery workflow](.specify/README.md#slice-delivery-workflow) for PR mode, phase records, transition, and merge coordination. The four AI roles and gates named there apply within the chosen PR mode.
+
 For each implementation slice:
 
 1. Identify the existing `V1技术设计.md` Phase (1–6). Do not invent a parallel roadmap.
 2. Create one feature directory under `specs/`.
 3. Produce `spec.md` as a traceable projection of approved requirements.
-4. Resolve ambiguity. Any unresolved product or architecture ambiguity is a BLOCKER, not permission for the agent to guess.
+4. Resolve ambiguity and record Spec Freeze before planning. Any unresolved product or architecture ambiguity blocks implementation.
 5. Produce `plan.md` using the frozen technical design.
 6. Complete requirements-quality checklist review.
 7. Produce `tasks.md` with requirement IDs and explicit verification evidence for every implementation task.
-8. Run cross-artifact analysis before coding.
+8. Run cross-artifact analysis, obtain independent Audit 1 on the frozen planning artifacts, and obtain Owner development authorization before implementing.
 9. Implement in dependency order with tests.
 10. Re-read the upstream requirements and converge implementation against spec/plan/tasks.
-11. Run CI and inspect actual outputs before claiming completion.
-12. Open/review a PR. Merge is a separate decision.
+11. Inspect actual test and CI outputs, then obtain independent Audit 2 for the merge candidate.
+12. The Owner decides whether to merge. Verify the merged result and record delivery, task provenance registration, and production approval separately.
 
 For large slices, implement one task group at a time. Do not ask an agent to “build all V1” in one execution.
 

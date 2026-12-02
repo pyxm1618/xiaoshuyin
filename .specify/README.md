@@ -18,6 +18,37 @@ For each implementation slice use the production path:
 
 Project-specific templates in `.specify/templates/` add mandatory upstream traceability, scope boundaries, and verification evidence.
 
+## Slice delivery workflow
+
+Use the same sequence in either PR mode.
+
+Specify → Clarify → Spec Freeze → Plan → Checklist → Tasks → Analyze → Audit 1 → Owner development authorization → Implement → Verify and converge → Audit 2 → Owner merge → Post-merge verification
+
+| AI role | Responsibility |
+| --- | --- |
+| Planning AI 1 | Specify, clarify, and freeze the requirement scope and acceptance criteria by exact Spec Blob. |
+| Planning AI 2 | Plan against the frozen Spec, produce the checklist and task verification contracts, and analyze the full artifact set. |
+| Independent Audit AI | Sign Audit 1 against the planning scope and frozen Blobs before implementation. Sign Audit 2 against the exact implementation candidate and real verification evidence before merge. |
+| Development AI | Implement and verify the authorized scope after Audit 1 and Owner authorization. Keep frozen scope and acceptance criteria intact and return material changes to the affected planning and audit gates. |
+
+- **Mode A, one PR.** Use one branch and PR when protected Main already grants the feature every production path needed. Complete the planning stages and record Audit 1, Planning Freeze, and Owner development authorization before implementation on that PR.
+- **Mode B, two PRs.** Put planning, the finite Ownership admission, and Audit 1 in PR 1. The Owner must merge PR 1 through formal CI, and the authorization must be effective before PR 2 consumes those paths. PR 2 carries implementation, tests, evidence, and Audit 2. Independently reviewed slices with clear dependencies may share one admission PR when each path is concrete, finite, and conflict-free.
+- **Exceptions.** Give a concrete engineering reason for any additional PR, such as an Authority revision with a required prior grant, an actual dependency, an independent deliverable, a defect or necessary evidence repair, or a machine gate that requires distinct changes.
+
+### Stage records and transition
+
+Use comments or reviews on the corresponding PR to record Specify and Clarify, Spec Freeze, Plan, Checklist, Tasks, Analyze, Audit 1, Planning Freeze, Owner authorization and handoff, Audit 2, and post-merge verification and delivery. Record reviewed scope, the relevant file Blobs and Head, evidence links, open issues, and authorization status. Planning Freeze identifies the exact Git Blobs of Spec, Plan, Checklist, Tasks, and any frozen acceptance contracts reviewed in Audit 1. A stage may reference a verified historical candidate with its identity. Stage records need no administrative commit, new PR, fresh CI, or Main synchronization. Machine gates still evaluate repository state and actual evidence.
+
+Existing lines may continue authorized implementation, testing, repairs, independent audits, and technical delivery in their existing PRs. Carry forward frozen artifacts, approvals, and evidence for their recorded scope. The Owner's transition supersedes administrative splits and repeated synchronization without material impact. No migration of existing PRs or frozen files is required. New Slice delivery uses this workflow after this change and the required Main verification pass.
+
+### Main drift and merge coordination
+
+Synchronize for a changed dependency, Authority or protected contract, an actual conflict, a development blocker, or the final merge window. Retain the original audit record. An independent auditor may carry forward its unaffected scope after comparing the frozen Blobs, code delta, relevant Authority, contracts, dependencies, and affected environment. Record the comparison, residual risk, any targeted re-verification, and the exact candidate covered by the final audit. Re-audit the affected scope when any of those inputs changes materially.
+
+Strict required checks still govern actual merge. The Owner's designated merge coordinator schedules the sole merge window and coordinates any final Main synchronization. Request a window after substantive changes, internal review, and local verification. During the window, parallel development and testing can continue while non-urgent merges wait. Release the window when substantive repair is needed. The Owner alone decides to merge, and the corresponding Main checks must be verified afterward.
+
+For final evidence record the PR Head, Base SHA, Git merge base, actual tested commit and Tree, workflow run ID and attempt, and final merge commit once available. Use the PR record, Git parents and Tree, and the run's checkout or verification artifact. GitHub may run PR checks against a synthetic merge commit.
+
 ## Feature lifecycle and what the gate enforces
 
 Spec Kit delivers a feature in stages, and the governance gate accepts those stages:
@@ -55,6 +86,26 @@ implementation PR/head → actual PR changed-file set → concrete implementatio
 verification artifacts. Evidence artifacts must be present in the referenced PR delta, and
 the checked task `[VERIFY:...]` contracts are digest-bound. A successful unrelated PR or
 generic successful CI run cannot be reused as universal task evidence.
+
+### Delivery, task registration, and release
+
+Record each status independently on the original delivery PR.
+
+| Status | What it establishes |
+| --- | --- |
+| TECHNICAL DELIVERY | Required implementation, task acceptance coverage, applicable tests and environments, and independent audit are verified. Report BLOCKED, FAIL, or NOT VERIFIED when the corresponding substantive condition is unmet. |
+| TASK PROVENANCE REGISTRATION | Repository task checkboxes are supported by the existing machine evidence contract. A verified delivery can carry DEFERRED / NOT REGISTERED while this administrative work waits. |
+| PRODUCTION APPROVAL | Record the applicable production, business, professional, compliance, and real-platform approvals and evidence. Keep absent approvals or evidence explicit. |
+
+Use verified technical delivery for downstream work whose real dependencies are satisfied. Deferred task registration alone does not block that work. Where a downstream gate requires machine-registered completion, that condition still applies. Batch necessary registrations across delivered slices when practical. If a v4 grant is required, batch eligible grants on the trusted baseline first and consume them in a later batch. Preserve historical registrations and the immutable legacy baseline.
+
+The machine formats still have these limits. v3 FEATURE_IMPLEMENTATION requires both the feature Spec and Tasks in the actual implementation PR delta. v4 POST_MERGE_CLOSEOUT requires separate merged planning, governance, and implementation sources and a prior trusted registry grant. Keep frozen artifacts intact. Record the delivery and defer registration when the actual source graph cannot satisfy the existing format.
+
+## Required CI
+
+Both workflows run for PRs to Main and pushes to Main. Open a draft PR for official feedback during development. All changes receive the full six required checks, including planning, Ownership, task evidence, and governance changes. Inspect the actual results and preserve the run identity for audit. The privileged governance read token is selected only for protected Main pushes.
+
+By default, each run and attempt has its own concurrency group. The optional `ci:disposable` label allows cancellation only for first attempts triggered by forward updates to a draft PR. Within that workflow and PR, the new run can target only the Head named as its predecessor in the update event. Use the label only for draft iterations whose superseded results need no retention. Remove it before triggering a candidate for audit or evidence collection and before rewriting a branch in a way that could reuse an old Head. An existing eligible run keeps the classification captured by its event. If that exact candidate needs a retained run and matching completed evidence is unavailable, rerun it on a separate attempt. Unmarked PRs, ready-for-review PRs, reruns, and Main runs have independent groups.
 
 ## Docs/** change control
 
