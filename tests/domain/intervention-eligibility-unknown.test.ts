@@ -89,6 +89,47 @@ describe('Slice 16 UNKNOWN-family eligibility semantics', () => {
     });
   }
 
+  it.each([[undefined], [null], [NaN], [Infinity], [[null]], [Array(1)]])(
+    'treats malformed owner fact %p as unknown for applicability and exclusions',
+    (value) => {
+      const input = baseline();
+      const definition = interventionDefinition({
+        ...input.definition!.semantic,
+        applicable_conditions: [{ fact_ref: 'family.ready', operator: 'EXISTS' }],
+        exclusion_or_contraindication_conditions: [
+          { fact_ref: 'safety.worsening', operator: 'IN', value: [true] },
+        ],
+      });
+      const result = evaluateInterventionEligibility({
+        ...input,
+        definition,
+        facts: { 'family.ready': value, 'safety.worsening': value } as InterventionEligibilityInput['facts'],
+      });
+      expect(result.allowed).toBe(false);
+      expect(result.applicableConditionResult).toBe('UNKNOWN');
+      expect(result.blockers).toEqual(expect.arrayContaining([
+        expect.objectContaining({ gate: 'applicability', state: 'UNKNOWN' }),
+        expect.objectContaining({ gate: 'exclusion', state: 'UNKNOWN' }),
+      ]));
+    }
+  );
+
+  it.each([[false], [0], [[]], [[false, 0]]])(
+    'preserves known owner fact %p',
+    (value) => {
+      const input = baseline();
+      const definition = interventionDefinition({
+        ...input.definition!.semantic,
+        applicable_conditions: [{ fact_ref: 'family.ready', operator: 'EXISTS' }],
+      });
+      expect(evaluateInterventionEligibility({
+        ...input,
+        definition,
+        facts: { 'family.ready': value, 'safety.worsening': false },
+      }).allowed).toBe(true);
+    }
+  );
+
   it('preserves DECLINED and CONFLICTING as blockers instead of coercing safe false', () => {
     for (const state of ['DECLINED', 'CONFLICTING'] as const) {
       const input = baseline();
