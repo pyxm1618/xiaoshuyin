@@ -297,6 +297,19 @@
       }
     },
     {
+      "id": "case-start-provenance-migration-064",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/064_case_start_provenance.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "002-case-core"
+        ]
+      }
+    },
+    {
       "id": "case-primary-switch-domain",
       "match": {
         "kind": "EXACT",
