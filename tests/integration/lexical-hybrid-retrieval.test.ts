@@ -954,6 +954,10 @@ async function verifyCandidateBRound(trial: ReturnType<typeof loadCandidateBTria
                 chunkHash: bSha(trial.documents[trial.foilIndex]!) },
               dense: dense.map(x=>[x.row.id,x.score]), lexical: window.map(x=>[x.row.id,x.score]),
               ordered: candidates.map(row=>[row.id,scores.get(row.id)]) };
+            if (!trial.live) {
+              expect(window.map(({ row }) => row.pointer).sort()).toEqual(['/passages/20', '/passages/21']);
+              console.info('S25 rehearsal lexical oracle', window.map(({ row, score }) => [row.pointer, score]));
+            }
             bRequire(candidates.some(row=>window.some(x=>x.row.id===row.id) && !dense.some(x=>x.row.id===row.id)), 'B_LEXICAL_TAIL_NOT_OBSERVED');
             inputs[3] = candidates.map(textAt);
             await checkClock(tx, 3);
