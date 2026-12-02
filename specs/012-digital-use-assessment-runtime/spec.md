@@ -755,7 +755,8 @@ Rules:
 6. No extra public route is added merely to simplify tests.
 7. A200401 is never addressable as a node endpoint.
 8. (R07, final bounded remediation) GET node additively returns `content` and `targetCatalog`; no new public route is added.
-   - `content` is the backend-owned content projection for the requested node. It is `AVAILABLE` only for content that already exists in the frozen product Authority (the initial A2001 explanation and invitation in §8.5, the A2002 explanation and three choices in §8.6, the five A2003 family interview fields in §8.9, the A3002 target-selection question, the A3000/A30x3 help content, and the A30x0 target pages). Professional questionnaire content without an approved version (A1001 / 01002 / 01003) and unregistered nodes return `UNAVAILABLE` with the exact `missing` list; the runtime never fabricates questions, options, dimensions or provenance.
+   - **Current R07 runtime baseline (not changed by this planning Draft):** `content` is the backend-owned content projection for the requested node. It is `AVAILABLE` only for content that already exists in the frozen product Authority (the initial A2001 explanation and invitation in §8.5, the A2002 explanation and three choices in §8.6, the five A2003 family interview fields in §8.9, the A3002 target-selection question, the A3000/A30x3 help content, and the A30x0 target pages). Professional questionnaire content without an approved version (A1001 / 01002 / 01003) and unregistered nodes return `UNAVAILABLE` with the exact `missing` list; the runtime never fabricates questions, options, dimensions or provenance.
+   - **Proposed A1001-only acceptance target, to be reviewed and defined before Spec/Planning Freeze:** an authorized read of a valid product-source/version-bound A1001 definition may expose only the existing device, three-purpose, recent-two-week average daily duration and three functional-impact facts with a readable parent explanation. The explanation and input mapping preserve reported/estimated/unknown states; no score, threshold, diagnosis or professional approval is implied. A1001 unavailable content remains unavailable with its actual `missing` projection and no client-fabricated fallback; malformed, absent or mismatched product provenance/version is not a positive content result. Existing authorization/read errors remain errors. 01002/01003 retain their respective current review and gates; 01000, unapproved professional content and unregistered nodes retain fail-closed behavior. This target changes neither write eligibility nor Case/target/node/package versions, Safety, Consent, Compliance, sources or routing. Freeze records this acceptance contract only; runtime/test changes require subsequent separate implementation authorization.
    - `targetCatalog` is non-null only for A3002 and lists the ten canonical target codes with display names, mandatory basis, the Case-specific mandatory judgment, current selection state, target revisions, `catalogVersion`, Authority provenance and structured `MANDATORY_TARGETS_UNSELECTED` guidance. When the 01002 / 01003 integrated triage evidence is unavailable the catalog reports `mandatoryStatus: UNAVAILABLE` with an `INTEGRATED_TRIAGE_EVIDENCE` missing item; a normal empty selection is never treated as a defect.
    - The mandatory judgment reuses the same rule that enforces target submission; an unselected mandatory target still fails A3002 with `TARGET_SELECTION_INVALID`.
 
@@ -1102,7 +1103,7 @@ The node read delivers `content` for the requested node and `targetCatalog` for 
 35. **No-model regression**: the full canonical Assessment fixture reaches all intended Slice 12 branches without model/network routing.
 36. **Scope negative**: changed-file review proves no A3000+, Goal/Plan, AI/RAG, notification runtime, second Scene, second manifest or second idempotency store was added.
 37. **R07 content delivery**: the A3002 node read returns the frozen ten-option target-selection question and a catalog whose mandatory set matches the 01002/01003 rule; an unselected mandatory target is rejected on submission while a normal empty selection is not an error.
-38. **R07 fail-closed content**: A1001 / 01002 / 01003 and unregistered structured nodes return `UNAVAILABLE` with the exact `missing` list; no professional content is fabricated.
+38. **R07 fail-closed content and proposed A1001 facts:** the current runtime baseline remains A1001 / 01002 / 01003 and unregistered structured nodes returning `UNAVAILABLE` with the exact `missing` list, without fabricated professional content. The A1001-only acceptance target to settle before Spec/Planning Freeze is: (a) authorized, correctly versioned and product-provenance-bound facts yield the readable four-category A1001 fact projection defined in §12.8, preserving device enums, three independent purposes, recent-two-week average daily durations, three impacts and source/estimate/unknown semantics; (b) actual A1001 `UNAVAILABLE`, absent/mismatched legitimate content source or version never yields invented body/question/provenance or automatic progression; (c) authorization, cross-Case, stale Case/target/node/package, Safety/Consent/Compliance and invalid input retain their existing rejection/atomicity behavior, and content availability alone grants no write; (d) 01002/01003 retain their own current review/gates, 01000/unregistered/unapproved professional content stays fail closed, and all existing triage precedence and no-default rules remain. These are the single proposed acceptance criteria for this increment, not an assertion of current runtime delivery or permission to change tests before implementation authorization.
 
 > Scenarios 37–38 were added by the final bounded remediation R07 and are additive to Scenarios 1–36.
 
@@ -1349,7 +1350,7 @@ Phase 2, PHONE_USE_CONTRACT. A4010, A4011 and A4012 (V1-C07, V1-D24, V1-D26 and 
 
 ## FE004 product fact collection — PROPOSED（2026-12-02）
 
-本节为原Scope012/Phase2的正式规划Draft候选，未Spec/Planning Freeze、未Audit1或新增实施准入。承接Base为正式Main dc955ee9ebed771ff0a3701e43b1c82697360aa9（#332/#333/#299均已合入；复用已审f7ba183eb80b70a5d378c0ada8ed3a4bbf41643a三文件候选）。上游为U05、V1-C02/C03/C21、V1-D01及当前产品A1001/01002/01003、文档使用规则5–7，技术§12.2/§12.3、§27/§28.11、§38；四份Authority方向/技术边界不变，不改Docs或创造专业批准。
+本节为原Scope012/Phase2的正式规划Draft候选，未Spec/Planning Freeze、未Audit1或新增实施准入。承接Base为正式Main 25d7c753933861bf37f06c15ace2fea7d3a43aee（#332/#333/#299均已合入；复用已审f7ba183eb80b70a5d378c0ada8ed3a4bbf41643a三文件候选）。上游为U05、V1-C02/C03/C21、V1-D01及当前产品A1001/01002/01003、文档使用规则5–7，技术§12.2/§12.3、§27/§28.11、§38；四份Authority方向/技术边界不变，不改Docs或创造专业批准。
 
 2026-12-03，Owner已同意仅按现有Docs的设备、用途、时长和实际影响事实采集范围推进正式规划，由总负责人复核后提交Draft；不记录Spec/Planning Freeze、题面发布或实施授权。原T1210的Evidence语义及历史验收保留，当前只规划事实呈现、来源/未知保真与单源技术合同。
 
@@ -1364,9 +1365,11 @@ A1001现行产品正文明确要求采集设备、三类用途、最近两周分
 - FR-FACT-03 [UPSTREAM:A1001;原FR-005] 设备、三用途、分用途时长、三项影响的真实state与certainty映射必须逐字段一致；不以总时长/历史band给出判断。不知道/未采集/拒绝/不适用不补值；用户报告年龄不覆盖合规年龄。设备未知不能伪造OTHER；首批不新增历史band控件，旧band仅按既有适用年龄校验继续接受，不创造6岁以下band或统一最低年龄。
 - FR-FACT-04 [UPSTREAM:01002/01003;原FR-006/007/008] 仅保留两节点各自现行受审范围、原文/原选项及其既有使用后果，引用其正式审定来源；本增量不另行审定或放开题面。保留原始用户选择和未知/拒答等真实状态。01002最多两项、A不排他且可与F并选、含F既有01005优先；01003单项、其F在01002非F后保持01006路由；双F仍01005优先且不丢01003来源。不得把F视为临床确诊、重写标签或新增评分/阈值/专业解释。
 - FR-FACT-05 [UPSTREAM:使用规则5–7,V1-C21;原FR-015/016/019] 事实内容可见性不改变actor/Family/Case/target/当前版本、node可达性、Safety/Consent/Compliance、幂等及原子门禁；GET无写，提交在既有入口重验。PRODUCT_FROZEN不是专业资格；01002/01003保持各自当前门禁，未获批准的内容及真实专业内容保持UNAVAILABLE，不制造正规批准或全局跳过专业门禁。
-- FR-FACT-06 [UPSTREAM:U05;原Scenario38/R07] 正式验收替换必须在冻结范围内将“整节点全不可用”拆成明确可用的A1001产品事实与仍不可用的专业用途，并新增更强反例，不删掉保护。原R07-REG-04和Scenario38、R07-CONTENT-03当前仍有效；本Proposed未使旧失败消失，既有13项隔离schema检查不是官方PG/HTTP/CI或正式前端验收。
+- FR-FACT-06 [UPSTREAM:U05;原Scenario38/R07] 正式验收替换必须在冻结范围内将“整节点全不可用”拆成明确可用的A1001产品事实与仍不可用的专业用途，并新增更强反例，不删掉保护。§12.8与Scenario38现已并列标明当前运行保护和Freeze前待审的唯一窄目标；原R07-REG-04/R07-CONTENT-03运行测试当前仍有效，本Proposed未使旧失败消失，既有13项隔离schema检查不是官方PG/HTTP/CI或正式前端验收。
 
-### Proposed acceptance delta（未生效）
+### Proposed acceptance traceability（非第二验收源，未生效）
+
+唯一待冻结验收为§12.8/Scenario38的当前/目标断言；下表仅作对应说明。
 
 | 现行范围 | 冻结本增量后的窄候选 | 保留/新增防护 |
 |---|---|---|
@@ -1374,4 +1377,4 @@ A1001现行产品正文明确要求采集设备、三类用途、最近两周分
 | R07-CONTENT-03当前断言A1001 body/null、UNAVAILABLE | 改为授权实库读得A1001事实内容并与版本/来源绑定 | 增设01002/01003/01000不可用实测，非成员/跨案/漂移/安全阻断、拒绝零副作用不弱化 |
 | A1001Response私有、public responses.response泛型 | 单源共享schema与可生成的强类型组件，不改变旧合法提交 | 严格额外字段拒绝，UNKNOWN/DECLINED/ESTIMATE、去重、band细化及actual Evidence记录保持 |
 
-仅当相关用途/文案、单源组件和这一验收变化经独立规划审核并明确冻结，才可执行相应生产改动。01002与01003继续各自现行受审范围，不能用A1001许可代替其各自审定；两节点独立交付不作为本事实采集范围的新增审定任务。实现任务见[fact-collection-tasks.md](fact-collection-tasks.md)；历史tasks.md及其完成证据不改。
+仅当相关用途/文案、单源组件和这一验收变化经独立规划审核并明确冻结，才可执行相应生产改动。01002与01003继续各自现行受审范围，不能用A1001许可代替其各自审定；两节点独立交付不作为本事实采集范围的新增审定任务。实现任务见规范[tasks.md 的 FE004 A1001 product fact collection 区段](tasks.md#fe004-a1001-product-fact-collection)；该文件旧任务前缀及历史完成证据逐字保留，六项新增任务仍未勾选。

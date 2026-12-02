@@ -886,7 +886,7 @@ The planning prerequisites are a current Safety result for the ordinary-message 
 
 ## FE004 product facts planning — PROPOSED（2026-12-02）
 
-原012的FR-FACT-01–06增量；承接Base正式Main dc955ee9ebed771ff0a3701e43b1c82697360aa9（保留#332手机合约、#333照护计划、#299规划/归属及历史台账；复用已审f7ba183e三文件Proposed）。未正式Freeze/实施，现有R07断言不因本计划自动失效。Node26.13.0/ESM/Fastify、Zod4、生成OpenAPI、PostgreSQL及确定性Scene规则保持；不加依赖、迁移、诊断/评分/专业阈值或UI。
+原012的FR-FACT-01–06增量；承接Base正式Main 25d7c753933861bf37f06c15ace2fea7d3a43aee（保留#332手机合约、#333照护计划、#299规划/归属及历史台账；复用已审f7ba183e三文件Proposed）。未正式Freeze/实施，现有R07断言不因本计划自动失效。Node26.13.0/ESM/Fastify、Zod4、生成OpenAPI、PostgreSQL及确定性Scene规则保持；不加依赖、迁移、诊断/评分/专业阈值或UI。
 
 ### 1. 最小交付与审定顺序
 
@@ -894,7 +894,7 @@ The planning prerequisites are a current Safety result for the ordinary-message 
 
 家长文案候选（仅待根审核，非新增量表题）：
 
-> 先了解孩子最近两周使用数字设备的情况。请分别告诉我们，最近两周平均每天用于学习、必要联系和娱乐的时间，以及是否影响睡眠、学习或必要事务、日常线下活动。时长可以填写估计值；不清楚或暂时不想回答的项目，可以如实选择。
+> 先了解孩子现在用哪些数字设备。也可以填写你了解的孩子年龄。请分别告诉我们，最近两周平均每天用于学习、必要联系和娱乐的时间，以及是否影响睡眠、学习或必要事务、日常线下活动。时长可以填写估计值；不清楚或暂时不想回答的项目，可以如实选择。
 
 单页事实控制的标签/单位只投影下面现有字段；不将上述说明加工为专业分数或干预结论。产品contentVersion与真实Authority blob/section绑定，不称Professional Approved；本轮不冻结实际新版本号或直接采用隔离-candidate身份。
 
@@ -930,15 +930,15 @@ The planning prerequisites are a current Safety result for the ordinary-message 
 
 ### 5. 正式路径与共享writer
 
-现有registry明确012拥有digital-use-node-semantics.ts、digital-use-assessment-schemas.ts；scene包、OpenAPI源与两生成件为有限共享归属，012在允许列表。注册表不是当前写入锁。本轮只改012 spec/plan及新fact-collection-tasks，历史tasks不改。未来最小实现候选涉及上述现有生产文件、适用合同投影与已有R07/内容集成测试；独立A1001/schema防护测试沿tests/scenes或contracts现有目录实现，实际有限路径由实施绑定和准确Main验证，不改registry来自授权。
+现有registry明确012拥有digital-use-node-semantics.ts、digital-use-assessment-schemas.ts；scene包、OpenAPI源与两生成件为有限共享归属，012在允许列表。注册表不是当前写入锁。本轮只改012 spec/plan和规范tasks.md的新增Proposed区段；旧tasks前缀/证据逐字保留，不另设任务入口。未来最小实现候选涉及上述现有生产文件、适用合同投影与已有R07/内容集成测试；独立A1001/schema防护测试沿tests/scenes或contracts现有目录实现，实际有限路径由实施绑定和准确Main验证，不改registry来自授权。
 
-#332/#333/#299均已合入当前正式Main dc955ee9ebed771ff0a3701e43b1c82697360aa9；#299仅规划/归属，不视为真实Context Builder实现。保留#332的ACTIVE/open revision双槽读取、执行资格与旧读取兼容，以及#333的照护计划精确读、feasibility与confirm命令；不再把#333旧draft/共享窗口记作仍在途。正式tasks中的T1225归#332，本Proposed继续T1231–T1236，历史tasks全字节不变。当前三文件只增规划和真实技术证据，不写生产、合同YAML或共享OpenAPI。未来实施按届时Main协调唯一生成writer，从源再生并保留所有现行operation，不能覆盖回旧文件；Registry归属不是本轮写入授权。
+#332/#333/#299均已合入当前正式Main 25d7c753933861bf37f06c15ace2fea7d3a43aee；#299仅规划/归属，不视为真实Context Builder实现。保留#332的ACTIVE/open revision双槽读取、执行资格与旧读取兼容，以及#333的照护计划精确读、feasibility与confirm命令；不再把#333旧draft/共享窗口记作仍在途。正式tasks中的T1225归#332，本Proposed继续T1231–T1236，历史tasks前缀全字节不变。当前三文件只增规划和真实技术证据，不写生产、合同YAML或共享OpenAPI。未来实施按届时Main协调唯一生成writer，从源再生并保留所有现行operation，不能覆盖回旧文件；Registry归属不是本轮写入授权。
 
 采用现行.specify/README.md的Mode A组织候选：既有012及允许共享路径已在正式Main归属内，本三文件作为同一独立Draft的规划阶段，由总负责人按已获窄事实规划提交授权复核提审，不冒称Mode B准入、另开Ownership授权或已冻结。本轮窄事实规划范围已获同意，但尚无正式Spec Freeze；Planning AI 1需完成相应澄清并明确Spec Freeze；Planning AI 2按Checklist/Tasks/Analyze完成Audit 1与Planning Freeze，绑定实际Spec/Plan/Checklist/Tasks及适用验收合同的准确Blobs；阶段记录按既有PR评论/复审记录方式办理，本轮不发评论。旧012的Audit1/Implement Gate只保留旧范围，不能覆盖本增量；实施仍须Owner独立开发授权，后续精确候选交新的独立AI做Audit2及自动门禁，Owner另决合并。
 
 ### 6. 验证与冻结清单
 
-先保留旧R07/Scenario38证据：隔离13schema检查成立；原R07两文件20项中19pass/1fail，失败就是A1001 must be UNAVAILABLE。该结果只说明旧规划将事实与专业按整节点合并；不是将失败重命名为PASS。冻结后才在同一 reviewed change改spec范围/Scenario38及R07-REG-04/R07-CONTENT-03，加A1001正向事实、01002/01003/01000及专业扩展负向、授权与实际写入回归；不把原保护删除。
+先保留旧R07/Scenario38证据：隔离13schema检查成立；原R07两文件20项中19pass/1fail，失败就是A1001 must be UNAVAILABLE。该结果只说明旧规划将事实与专业按整节点合并；不是将失败重命名为PASS。本规划已在spec现行§12.8和Scenario38锚点明确当前保护与待审目标。应在Spec/Planning Freeze前将这一唯一窄验收及文案/映射交独审并定稿，Freeze绑定实际Blobs；不能先Freeze再由实施者自行改验收。后续另获实施授权后，代码与R07-REG-04/R07-CONTENT-03才依该冻结矩阵同步：A1001事实正例和临时不可用负例、01002/01003/01000及专业扩展负例、授权/版本/来源与原子回归。不删除保护，不改本轮之外的冻结验收。
 
 验收必须覆盖：家长body无内部指令或诊断；原字段与共用schema/生成type一致，输入schema不退any；非法diagnosis/professionalApproved/source/score等字段被拒且零写；三用途、UNKNOWN/DECLINED/ESTIMATE、设备去重、旧band与under6负例保持；无权/跨案/错误target/包版本/node revision/Safety/Consent/Compliance拒绝；事实读不授权提交；旧幂等/重放/Scene路由/双F优先与不足冲突不变；真正专业问卷无批准仍不可用。JSON类型不能单独证明来源或专业批准。
 
