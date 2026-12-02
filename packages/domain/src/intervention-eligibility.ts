@@ -150,22 +150,30 @@ const PHASE_ORDER = [
   'CLOSED',
 ] as const;
 
+function isFactScalar(value: unknown): value is string | number | boolean {
+  return typeof value === 'string' ||
+    (typeof value === 'number' && Number.isFinite(value)) ||
+    typeof value === 'boolean';
+}
+
 function conditionResult(
   condition: InterventionFactCondition,
   facts: InterventionEligibilityInput['facts']
 ): true | false | 'UNKNOWN' | 'INVALID' {
   if (!Object.prototype.hasOwnProperty.call(facts, condition.fact_ref)) return 'UNKNOWN';
   const current = facts[condition.fact_ref];
+  // A source key alone does not establish a known value. Check each item,
+  // including sparse positions, before applying any operator.
+  const known = Array.isArray(current)
+    ? Array.from(current).every(isFactScalar)
+    : isFactScalar(current);
+  if (!known) return 'UNKNOWN';
   if (condition.operator === 'EXISTS') {
     return Object.prototype.hasOwnProperty.call(condition, 'value') ? 'INVALID' : true;
   }
 
-  const scalar =
-    typeof condition.value === 'string' ||
-    (typeof condition.value === 'number' && Number.isFinite(condition.value)) ||
-    typeof condition.value === 'boolean';
   if (condition.operator === 'EQUALS' || condition.operator === 'NOT_EQUALS') {
-    if (!scalar) return 'INVALID';
+    if (!isFactScalar(condition.value)) return 'INVALID';
     const equal = current === condition.value;
     return condition.operator === 'EQUALS' ? equal : !equal;
   }

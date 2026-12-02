@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "task": "T2604",
+  "verification": "V03",
+  "scope": "Read-only admission and compatibility of the owner seam for the bounded Slice 26 integration",
+  "admittedBase": {
+    "head": "99f9a508c16a26300f711a1a0c5109697a39ecf4",
+    "tree": "2f56931857d463b9c718671edcc6a5d4e1720143",
+    "ciRun": 46625780792,
+    "specGovernanceRun": 46625780789,
+    "actualCanonicalArtifact": {
+      "id": 15477006068,
+      "sha256": "f3bb7299d997f59fc25ef1872b5f7777c520081b0cf54e06f559ec6f55cf0fa6",
+      "passedTests": 3814,
+      "failedTests": 0,
+      "configuredSkips": 20
+    }
+  },
+  "planning": {
+    "originalPr": 255,
+    "pr": 279,
+    "head": "deabb523455089e0a1feb8f716c2aeaf358152ff",
+    "mergedCommit": "889b244159ab483677c2e46d42da52bd7efa532b",
+    "independentReview": "https://github.com/pyxm1618/xiaoshuyin/pull/279#issuecomment-7307319521",
+    "specBlob": "5fc1579fa2ead61602ee2608e463191cb6724b94",
+    "planBlob": "909e95f9b6b978a77bb1863ec2ec84ef4e7f4bf5",
+    "tasksBlob": "714f70693c681dde19f0253aaa98cde59eea74b1",
+    "checklistBlob": "d307c0bb8d38722a817c89a5e3ea09b3b7ae2340"
+  },
+  "ownership": {
+    "pr": 282,
+    "head": "90340bd16c8977dda968f9cfe86ccf283a73c7a1",
+    "registryBlob": "5391316358514d9752dca959e0fd2b5464d19097",
+    "exactRuleIds": [
+      "dense-sparse-hybrid-retrieval-026",
+      "dense-sparse-hybrid-representation-026",
+      "dense-sparse-hybrid-fusion-026"
+    ]
+  },
+  "seam": {
+    "pr": 274,
+    "auditedHead": "f547c92db7c3f644d36dff1e32a528350ee107b7",
+    "mergedCommit": "3e9bdf70df447ce0e524766e70eef45bc1446cef",
+    "auditReportSha256": "169f209a9bca370f728984dd1f663ea65d52ba4d33e5a70f3b1ace53f1422e80",
+    "admission": "apps/server/api/src/ai/dense-retrieval/admission.ts#L37-L77",
+    "owner": "apps/server/api/src/services/professional-knowledge-consumption.ts#L414-L533",
+    "chunkDerivation": "apps/server/api/src/ai/dense-retrieval/projection.ts#L19-L46",
+    "sameBlobsAsAuditedSeamOnAdmittedBase": true,
+    "decision": "Use exact owner-admitted versions, current RLS transaction, complete opaque decision fingerprint and earliest bound. Derive stable chunks from original version content. Store no paired vectors across attempts, bind both halves to one attempt and use typed PG parameters on the fresh owner transaction. No Candidate C vectors or Top Context are reused."
+  },
+  "upstreamMixedReadiness": {
+    "pr": 168,
+    "evidencePath": "tests/evidence/sparsevec-readiness-stage-a.json",
+    "evidenceAnchor": "384e7a44",
+    "evidenceSha256": "8a384a09cc56466bbdef154d679b9467a26ed133fcc5ba2e53aeedcba6e8c929",
+    "scope": "Historical 021 mixed qwen3.7 document/query and PG18.6 / pgvector 0.8.7 only"
+  },
+  "targetedVerification": {
+    "path": "tests/integration/dense-sparse-hybrid-retrieval.test.ts",
+    "domain": "Actual synthetic owner scope under PostgreSQL; deterministic capability transports",
+    "providerTraffic": "NOT_EXECUTED",
+    "stageAIntegratedChain": "NOT_VERIFIED",
+    "formalGold": "NOT_EVALUATED",
+    "production": "NOT_EVALUATED"
+  }
+}
