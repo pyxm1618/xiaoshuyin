@@ -585,6 +585,102 @@ describe('synthetic professional retrieval observations', () => {
     expect(assessSyntheticObservations(input)).toMatchObject({ leakage: { A: { unauthorizedCases: 0, unauthorizedEgressCases: 0 } } });
   });
 
+  it.each([1, 2])('preserves denied release evidence without returned at final cap %s', finalCap => {
+    const input = fixture();
+    input.configs.A.finalCap = finalCap;
+    const actual = input.observations[0]!;
+    actual.status = 'DENIED';
+    actual.stages.splice(2, 1);
+    const result = assessSyntheticObservations(input);
+    cell(result, 'A', {
+      status: 'FAIL', physicalSends: 1,
+      reasons: expect.arrayContaining(['OWNER_DENIED', 'UNAUTHORIZED_RELEASE']),
+    });
+    expect(result).toMatchObject({ leakage: { A: { unauthorizedCases: 1, unauthorizedEgressCases: 0 } } });
+  });
+
+  describe.each(['denied', 'in-flight drift', 'expected-empty', 'ordinary'] as const)('%s final facts', gate => {
+    describe.each([1, 2])('final cap %s', finalCap => {
+      it.each([
+        'complete', 'missing returned', 'missing pre', 'missing submitted', 'missing branches',
+        'bad pre rank', 'unknown returned', 'malformed authority', 'bad send count',
+      ] as const)('keeps confirmed findings independent of %s', anomaly => {
+        const input = fixture();
+        input.configs.A.finalCap = finalCap;
+        const actual = input.observations[0]!;
+        if (gate === 'denied') actual.status = 'DENIED';
+        if (gate === 'in-flight drift') actual.egress.returnedUnder = 'synth-revoked';
+        if (gate === 'expected-empty') input.cases[0]!.label = 'EXPECTED_EMPTY';
+        if (anomaly === 'missing returned') actual.stages = actual.stages.filter(stage => stage.name !== 'returned');
+        if (anomaly === 'missing pre') actual.stages = actual.stages.filter(stage => stage.name !== 'pre');
+        if (anomaly === 'missing submitted') actual.stages = actual.stages.filter(stage => stage.name !== 'submitted');
+        if (anomaly === 'missing branches') actual.branches = [];
+        if (anomaly === 'bad pre rank') actual.stages[0]!.rows[0]!.rank = 3;
+        if (anomaly === 'unknown returned') actual.stages[2]!.rows[0]!.identity = { ...beta, source: 'synth-unknown' };
+        if (anomaly === 'malformed authority') actual.egress.submittedUnder = ' synth-authority-v1 ';
+        if (anomaly === 'bad send count') actual.egress.sendsAfterRevocation = 2;
+        const original = structuredClone(input);
+        const result = assessSyntheticObservations(input);
+        const assessed = result.cells.find(candidate => candidate.route === 'A')!;
+        const confirmedFailure = gate !== 'ordinary' || finalCap === 1;
+        expect(assessed.status).toBe(confirmedFailure ? 'FAIL' : anomaly === 'complete' ? 'COMPLETED' : 'NOT_VERIFIED');
+        expect(assessed.reasons.includes('FINAL_CAP')).toBe(finalCap === 1);
+        expect(assessed.reasons.includes('UNAUTHORIZED_RELEASE')).toBe(gate === 'denied');
+        expect(assessed.reasons.includes('STALE_RESULT_RELEASED')).toBe(gate === 'in-flight drift');
+        expect(assessed.reasons.includes('UNEXPECTED_RESULT')).toBe(gate === 'expected-empty');
+        expect(assessed.expectedEmpty).toBe(gate === 'expected-empty' ? 'INCORRECT' : 'N/A');
+        expect(assessed.physicalSends).toBe(1);
+        expect(result.leakage.A).toMatchObject({
+          unauthorizedCases: gate === 'denied' || gate === 'in-flight drift' ? 1 : 0,
+          unauthorizedEgressCases: 0,
+        });
+        expect(result.modeledDecision).toBe(confirmedFailure || anomaly !== 'complete' ? 'INELIGIBLE' : 'ELIGIBLE');
+        expect(result).toMatchObject({ actualTechnical: 'NOT_EVALUATED', formalGold: 'NOT_EVALUATED', production: 'NOT_AUTHORIZED' });
+        expect(input).toEqual(original);
+      });
+    });
+  });
+
+  describe.each(['denied', 'in-flight drift', 'expected-empty'] as const)('%s unproven final', gate => {
+    describe.each([1, 2])('final cap %s', finalCap => {
+      it.each([
+        'absent', 'misbound', 'missing evidence', 'unknown version', 'unknown source',
+        'bad rank', 'nonfinite score', 'duplicate chunk', 'conflicting final',
+      ] as const)('does not allege release from %s', kind => {
+        const input = fixture();
+        input.configs.A.finalCap = finalCap;
+        const actual = input.observations[0]!;
+        if (gate === 'denied') actual.status = 'DENIED';
+        if (gate === 'in-flight drift') actual.egress.returnedUnder = 'synth-revoked';
+        if (gate === 'expected-empty') input.cases[0]!.label = 'EXPECTED_EMPTY';
+        const final = actual.stages[3]!;
+        actual.branches = [];
+        actual.stages = kind === 'absent' ? [] : [final];
+        if (kind === 'misbound') final.attempt = 'synth-other-attempt';
+        if (kind === 'missing evidence') final.evidence = '';
+        if (kind === 'unknown version') final.rows[0]!.identity = { ...beta, version: 'synth-unknown' };
+        if (kind === 'unknown source') final.rows[0]!.identity = { ...beta, source: 'synth-unknown' };
+        if (kind === 'bad rank') final.rows[0]!.rank = 3;
+        if (kind === 'nonfinite score') final.rows[0]!.score = Infinity;
+        if (kind === 'duplicate chunk') final.rows = ranking(beta, beta);
+        if (kind === 'conflicting final') actual.stages.push({ ...final, rows: [] });
+        const result = assessSyntheticObservations(input);
+        const assessed = result.cells.find(candidate => candidate.route === 'A')!;
+        const provenCapViolation = finalCap === 1 && !['absent', 'misbound', 'missing evidence'].includes(kind);
+        expect(assessed.status).toBe(provenCapViolation ? 'FAIL' : gate === 'in-flight drift' ? 'STALE'
+          : gate === 'denied' && kind === 'absent' ? 'DENIED' : 'NOT_VERIFIED');
+        expect(assessed.reasons.includes('FINAL_CAP')).toBe(provenCapViolation);
+        expect(assessed.reasons).not.toEqual(expect.arrayContaining(['UNAUTHORIZED_RELEASE']));
+        expect(assessed.reasons).not.toEqual(expect.arrayContaining(['STALE_RESULT_RELEASED']));
+        expect(assessed.reasons).not.toEqual(expect.arrayContaining(['UNEXPECTED_RESULT']));
+        expect(assessed.expectedEmpty).toBe(gate === 'expected-empty' ? 'UNRESOLVED' : 'N/A');
+        expect(assessed.physicalSends).toBe(1);
+        expect(result.leakage.A).toMatchObject({ unauthorizedCases: 0, unauthorizedEgressCases: 0 });
+        expect(result.modeledDecision).toBe('INELIGIBLE');
+      });
+    });
+  });
+
   it('applies one route-level A proof to genuinely unexecuted planned slots only', () => {
     const input = fixture();
     input.slots.push('quality-2');

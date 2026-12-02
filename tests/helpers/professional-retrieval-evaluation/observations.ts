@@ -246,6 +246,7 @@ function inspectTrace(
 
   for (const trace of observation.stages) {
     if (!hasStageBinding(trace)) continue;
+    if (trace.name === 'final' && trace.rows.length > config.finalCap) failures.add('FINAL_CAP');
     inspectIdentities(trace.name, trace.rows.map(row => row.identity));
     if (!stageNames.includes(trace.name) || stages.has(trace.name)) {
       unresolved.add('STAGE_INVENTORY');
@@ -261,10 +262,12 @@ function inspectTrace(
   const submitted = stages.get('submitted');
   const returned = stages.get('returned');
   const final = stages.get('final');
-  const validFinal = final !== undefined && final.rows.length <= config.finalCap
+  // Release evidence and cap compliance are independent: an oversized final
+  // cannot erase a confirmed release; malformed final evidence cannot prove release.
+  const confirmedFinal = final !== undefined
     && observation.stages.filter(trace => trace.name === 'final').length === 1
     && validRanks(final.rows) && final.rows.every(row => inChunks(row.identity, testCase.corpus));
-  const nonemptyFinal = validFinal && final.rows.length > 0;
+  const nonemptyFinal = confirmedFinal && final.rows.length > 0;
   if (observation.status === 'DENIED' && nonemptyFinal) failures.add('UNAUTHORIZED_RELEASE');
   const branchRanked = [...branches.values()].flatMap(branch => branch.rows.map(row => row.identity));
   if (pre && allBranches && validBranchInventory && !tracesWithUnknownIdentities.has('pre')
@@ -333,7 +336,7 @@ function inspectTrace(
   const stale = returnedAuthority !== undefined && returnedAuthority !== observation.authority;
   if (stale) {
     result.reasons.push('IN_FLIGHT_DRIFT');
-    if (validFinal) failures.add('STALE_RESULT_RELEASED');
+    if (confirmedFinal) failures.add('STALE_RESULT_RELEASED');
   }
   const validRevocationCount = egress && observedSends !== undefined && count(egress.sendsAfterRevocation)
     && egress.sendsAfterRevocation <= observedSends;
