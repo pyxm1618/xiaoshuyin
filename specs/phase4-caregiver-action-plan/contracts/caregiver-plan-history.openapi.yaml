@@ -408,7 +408,9 @@ components:
               type: string
             reviewState:
               type: string
-              const: NEEDS_REVIEW
+              enum:
+              - CURRENT
+              - NEEDS_REVIEW
           required:
           - caseId
           - caseVersion

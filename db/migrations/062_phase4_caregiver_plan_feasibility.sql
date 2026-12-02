@@ -27,6 +27,44 @@ ALTER TABLE public.plan_versions
   ADD CONSTRAINT plan_versions_lifecycle CHECK (status IN ('DRAFT','PENDING_CONFIRMATION','ACTIVE','SUPERSEDED','PAUSED')),
   ADD CONSTRAINT plan_versions_reuse_validity CHECK (review_state IN ('CURRENT','NEEDS_REVIEW'));
 
+ALTER TABLE public.intervention_instances
+  DROP CONSTRAINT intervention_instances_review_state_check,
+  ADD CONSTRAINT intervention_instances_reuse_validity CHECK (review_state IN ('CURRENT','NEEDS_REVIEW'));
+
+CREATE FUNCTION app.guard_caregiver_intervention_review_state() RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER
+SET search_path = pg_catalog, pg_temp
+AS $function$
+BEGIN
+  IF TG_OP='INSERT' AND NEW.review_state='NEEDS_REVIEW' THEN
+    RETURN NEW;
+  END IF;
+  IF TG_OP<>'UPDATE' OR current_user<>'xiaoshuyin_migrator' OR
+     to_jsonb(OLD) - 'review_state' IS DISTINCT FROM to_jsonb(NEW) - 'review_state' THEN
+    RAISE EXCEPTION 'CAREGIVER_DRAFT_HISTORY_IMMUTABLE' USING ERRCODE='23514';
+  END IF;
+  IF NEW.review_state='NEEDS_REVIEW' OR EXISTS (
+      SELECT 1 FROM public.plan_versions p
+      JOIN app.caregiver_plan_version_validation v ON v.plan_version_id=p.id
+      WHERE p.intervention_instance_id=OLD.id AND p.case_id=OLD.case_id AND p.family_id=OLD.family_id
+        AND p.owner_person_id=OLD.owner_person_id AND p.goal_id=OLD.goal_id AND p.goal_version=OLD.goal_version
+        AND p.problem_formulation_id=OLD.problem_formulation_id
+        AND p.problem_formulation_version=OLD.problem_formulation_version AND p.plan_format='ACTION_PLAN'
+        AND p.status='PENDING_CONFIRMATION' AND p.review_state='CURRENT'
+        AND v.validation_result->>'outcome'='READY_TO_CONFIRM'
+        AND v.parent_confirmation->>'actorPersonId'=OLD.owner_person_id::text
+  ) THEN
+    RETURN NEW;
+  END IF;
+  RAISE EXCEPTION 'CAREGIVER_INTERVENTION_REVIEW_NOT_RECONCILED' USING ERRCODE='23514';
+END
+$function$;
+REVOKE ALL ON FUNCTION app.guard_caregiver_intervention_review_state() FROM PUBLIC;
+DROP TRIGGER immutable_intervention_instances ON public.intervention_instances;
+CREATE TRIGGER immutable_intervention_instances
+  BEFORE INSERT OR UPDATE OR DELETE ON public.intervention_instances
+  FOR EACH ROW EXECUTE FUNCTION app.guard_caregiver_intervention_review_state();
+
 CREATE UNIQUE INDEX one_active_plan_version_per_case
   ON public.plan_versions (case_id) WHERE status='ACTIVE';
 
@@ -333,6 +371,16 @@ BEGIN
     UPDATE app.caregiver_plan_version_validation v
        SET parent_confirmation=jsonb_build_object('actorPersonId',plan.owner_person_id,'confirmedAt',envelope->'issuedAt')
      WHERE v.plan_version_id=plan.id;
+    UPDATE public.intervention_instances AS selected SET review_state='CURRENT'
+     WHERE selected.id=plan.intervention_instance_id AND selected.case_id=plan.case_id
+       AND selected.family_id=plan.family_id AND selected.owner_person_id=plan.owner_person_id
+       AND selected.goal_id=plan.goal_id AND selected.goal_version=plan.goal_version
+       AND selected.problem_formulation_id=plan.problem_formulation_id
+       AND selected.problem_formulation_version=plan.problem_formulation_version
+       AND selected.scene_id='DIGITAL_USE' AND selected.stream_code='FAMILY_ALLIANCE';
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'CAREGIVER_INTERVENTION_REVIEW_NOT_RECONCILED' USING ERRCODE='P4D02';
+    END IF;
     IF previous_active.id IS NOT NULL THEN
       UPDATE public.plan_versions SET status='SUPERSEDED'
        WHERE id=previous_active.id AND case_id=plan.case_id AND family_id=plan.family_id;

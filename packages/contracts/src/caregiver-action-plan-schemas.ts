@@ -163,6 +163,9 @@ export const CaregiverDraftVersionResponse = z.strictObject({
 export type CaregiverDraftVersion = z.infer<typeof CaregiverDraftVersionResponse>;
 
 export const CaregiverPlanVersionResponse = CaregiverDraftVersionResponse.extend({
+  intervention: CaregiverDraftVersionResponse.shape.intervention.extend({
+    reviewState: z.enum(['CURRENT', 'NEEDS_REVIEW']),
+  }),
   status: z.enum(['DRAFT', 'PENDING_CONFIRMATION', 'ACTIVE', 'SUPERSEDED', 'PAUSED']),
   reviewState: z.enum(['CURRENT', 'NEEDS_REVIEW']),
   feasibility: CaregiverPlanFeasibilityResponse.optional(),

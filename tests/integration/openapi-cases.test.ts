@@ -313,6 +313,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
     }
     const version = schemaOf(spec.paths['/api/v1/plans/{id}'].get, '200');
     expect(version.properties.status.enum).toEqual(['DRAFT', 'PENDING_CONFIRMATION', 'ACTIVE', 'SUPERSEDED', 'PAUSED']);
+    expect(version.properties.intervention.properties.reviewState.enum).toEqual(['CURRENT', 'NEEDS_REVIEW']);
     expect(version.properties.feasibility).toBeDefined();
     expect(version.required).not.toContain('feasibility');
   });

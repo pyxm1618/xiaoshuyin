@@ -834,14 +834,19 @@ async function projectCaregiverPlan(
   const snapshot = await projectCaregiverDraft(client, scope, kase.version, plan);
   const validation = checkedValidation ?? await readPlanValidation(client, plan.id);
   let feasibility = checkedValidation?.validation_result;
-  if (!checkedValidation && validation && (plan.status === 'DRAFT' || plan.review_state === 'CURRENT') &&
+  let interventionReviewState: CaregiverPlanVersion['intervention']['reviewState'] =
+    checkedValidation ? plan.intervention_review_state : 'NEEDS_REVIEW';
+  const mayDiscloseFeasibility = validation && (plan.status === 'DRAFT' || plan.review_state === 'CURRENT');
+  if (!checkedValidation && (mayDiscloseFeasibility || plan.intervention_review_state === 'CURRENT') &&
       kase.is_primary && kase.status === 'OPEN' && (kase.phase === 'PLANNING' || kase.phase === 'EXECUTION')) {
-    const latest = await latestCaregiverDraftVersion(client, scope);
-    if (latest?.id === plan.id) {
+    const latest = mayDiscloseFeasibility ? await latestCaregiverDraftVersion(client, scope) : null;
+    if (latest?.id === plan.id || plan.intervention_review_state === 'CURRENT') {
       try {
         await authorizePlanCommand(client, scope);
         const current = await resolveCurrentPlanBasis(client, scope, kase, plan, protectiveFacts);
-        if (matchesCurrentValidation(validation, current.basis, kase, plan)) {
+        interventionReviewState = plan.intervention_review_state;
+        if (latest?.id === plan.id && validation && matchesCurrentValidation(validation, current.basis, kase, plan) &&
+            (plan.status !== 'ACTIVE' || interventionReviewState === 'CURRENT')) {
           feasibility = validation.validation_result;
         }
       } catch (error) {
@@ -852,8 +857,8 @@ async function projectCaregiverPlan(
   }
   return {
     ...snapshot, status: plan.status,
-    reviewState: (plan.status === 'PENDING_CONFIRMATION' || plan.status === 'ACTIVE') && !feasibility
-      ? 'NEEDS_REVIEW' : plan.review_state,
+    intervention: { ...snapshot.intervention, reviewState: interventionReviewState },
+    reviewState: plan.review_state === 'CURRENT' && !feasibility ? 'NEEDS_REVIEW' : plan.review_state,
     followup: validation?.followup ?? null, confirmation: validation?.parent_confirmation ?? null,
     ...(feasibility ? { feasibility } : {}),
   };
@@ -955,7 +960,8 @@ async function executeCaregiverPlan(
         command.body.contentHash !== plan.content_hash) draftConflict('PLAN_VERSION_MISMATCH');
 
     const replayingActivation = receipt?.action === 'REPLAY' && command.action === 'CASE_CONFIRM_PLAN';
-    if (replayingActivation ? kase.phase !== 'EXECUTION' || plan.status !== 'ACTIVE' || plan.review_state !== 'CURRENT'
+    if (replayingActivation ? kase.phase !== 'EXECUTION' || plan.status !== 'ACTIVE' ||
+        plan.review_state !== 'CURRENT' || plan.intervention_review_state !== 'CURRENT'
       : kase.phase !== 'PLANNING' || (plan.status !== 'DRAFT' && plan.status !== 'PENDING_CONFIRMATION') ||
         (plan.status === 'PENDING_CONFIRMATION' && plan.review_state !== 'CURRENT')) {
       draftConflict('PLAN_NOT_CONFIRMABLE');
@@ -1009,7 +1015,8 @@ async function executeCaregiverPlan(
       const active = await readExactCaregiverDraft(client, locator);
       const activeCase = await getCaseForUpdate(client, kase.id);
       const committed = await readPlanValidation(client, plan.id);
-      if (!active || !activeCase || !committed?.followup || !committed.parent_confirmation) {
+      if (!active || active.intervention_review_state !== 'CURRENT' || !activeCase ||
+          !committed?.followup || !committed.parent_confirmation) {
         invalidDraftCommit('INVALID');
       }
       const rechecked = await resolveCurrentPlanBasis(client, scope, activeCase, active, protectiveFacts);

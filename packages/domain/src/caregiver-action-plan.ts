@@ -208,6 +208,7 @@ interface StoredCaregiverDraft {
   intervention_definition_version: number;
   intervention_definition_hash: string;
   intervention_rationale: string;
+  intervention_review_state: GoalReviewState;
   rationale: string;
   review_at: Date;
   tasks: CaregiverDraftTask[];
@@ -236,7 +237,7 @@ export async function readExactCaregiverDraft(tx: PoolClient, input: {
     `SELECT p.id,p.version,p.content_hash,p.predecessor_plan_version_id,p.status,p.review_state,p.case_id,p.family_id,p.owner_person_id,
             p.goal_id,p.goal_version,p.problem_formulation_id,p.problem_formulation_version,link.intervention_instance_id,
             i.intervention_definition_id,i.intervention_definition_version,i.intervention_definition_hash,
-            i.rationale AS intervention_rationale,p.rationale,p.review_at,p.tasks,p.review_conditions,p.adjust_conditions,
+            i.rationale AS intervention_rationale,i.review_state AS intervention_review_state,p.rationale,p.review_at,p.tasks,p.review_conditions,p.adjust_conditions,
             p.pause_conditions,p.safety_conditions
        FROM plan_versions p
        JOIN plan_version_interventions link ON link.plan_version_id=p.id AND link.position=1

@@ -2288,13 +2288,15 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, commitExpiry: 'RELEASE_BEFORE_SQL' },
     { fixedReviewDay: true, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, activation: 'SUCCESS' },
     { fixedReviewDay: true, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, activation: 'CONSENT' },
+    { fixedReviewDay: true, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, activation: 'CONSENT_AFTER_ACTIVE' },
     { fixedReviewDay: true, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, activation: 'SAFETY' },
   ] as const)('selects and proposes a caregiver draft over HTTP ($guardianEvidence, fixed day=$fixedReviewDay, Safety=$safetyOrder, key=$keyOrder, Consent=$consentOrder, source=$sourceOrder, commit expiry=$commitExpiry, activation=$activation)', async (scenario) => {
     const { fixedReviewDay, guardianEvidence, safetyOrder, keyOrder, consentOrder, sourceOrder } = scenario;
     const signInCode = `draft-command-${crypto.randomUUID()}`;
     const f = await prepareCatalogCase('caregiver-draft-command',
       fixedReviewDay && !('activation' in scenario) ? undefined : 'My child refused to sign. I am willing to change my own response.', signInCode, guardianEvidence,
-      consentOrder !== null || ('activation' in scenario && scenario.activation === 'CONSENT'), sourceOrder !== null);
+      consentOrder !== null || ('activation' in scenario && scenario.activation.startsWith('CONSENT')),
+      sourceOrder !== null);
     const reviewer = await createCatalogReviewer();
     const { definition, exactDefinition } = await createCatalogDefinition(reviewer, fixedReviewDay);
     const owner = await vi.importActual<
@@ -2865,10 +2867,10 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       const proposalVersion = select.json().caseVersion as number;
       const reviewAt = new Date(Date.now() + (fixedReviewDay ? 7.5 : 8) * 86400000).toISOString();
       const proposalHeaders = { ...commandHeaders(f.manager.token), 'if-match': `"case-v${proposalVersion}"` };
-      const propose = (payloadReviewAt: string, headers = proposalHeaders, exactGoal = goal, predecessorPlanVersionId?: string, uppercase = false) => app.inject({
+      const propose = (payloadReviewAt: string, headers = proposalHeaders, exactGoal = goal, predecessorPlanVersionId?: string, uppercase = false, selectionId = select.json().interventionInstanceId) => app.inject({
         method: 'POST', url: `/api/v1/cases/${f.caseId}/plans/propose`, headers,
         payload: {
-          interventionInstanceId: uppercase ? select.json().interventionInstanceId.toUpperCase() : select.json().interventionInstanceId,
+          interventionInstanceId: uppercase ? selectionId.toUpperCase() : selectionId,
           goal: exactGoal,
           caregiverExecution: { triggerOrCadence: 'Every evening', burden: 'One minute', barrierPlan: 'Use a written cue' },
           reviewAt: payloadReviewAt,
@@ -2919,8 +2921,12 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         const read = (token = f.manager.token, id = exactDraft.id) => app.inject({
           method: 'GET', url: `/api/v1/plans/${id}`, headers: auth(token),
         });
+        const selectAnother = () => app.inject({
+          method: 'POST', url: `/api/v1/cases/${f.caseId}/interventions/${definition.interventionCode}/select`,
+          headers: activationHeaders(), payload: { release: exactDefinition, goal },
+        });
         const effects = async () => (await admin.query(
-          `SELECT c.phase,c.version,v.status,v.review_state,v.content_hash,r.parent_confirmation,
+          `SELECT c.phase,c.version,v.status,v.review_state,v.content_hash,r.parent_confirmation,i.review_state AS intervention_review_state,
              (SELECT count(*)::int FROM tasks WHERE plan_version_id=v.id) AS tasks,
              (SELECT count(*)::int FROM case_followup_schedules WHERE plan_version_id=v.id) AS schedules,
              (SELECT count(*)::int FROM pgboss.job j JOIN case_followup_schedules s
@@ -2932,10 +2938,11 @@ describe('Slice 12 canonical no-model production orchestration', () => {
                  AND event_type='CAREGIVER_PLAN_ACTIVATED') AS events
              FROM cases c JOIN plan_versions v ON v.case_id=c.id
              LEFT JOIN app.caregiver_plan_version_validation r ON r.plan_version_id=v.id
+             JOIN intervention_instances i ON i.id=v.intervention_instance_id
              WHERE v.id=$1`, [exactDraft.id],
         )).rows[0];
         const expectNoActivation = async () => expect(await effects()).toMatchObject({
-          phase: 'PLANNING', version: caseVersion, parent_confirmation: null,
+          phase: 'PLANNING', version: caseVersion, parent_confirmation: null, intervention_review_state: 'NEEDS_REVIEW',
           tasks: 0, schedules: 0, jobs: 0, audits: 0, events: 0,
         });
 
@@ -2983,6 +2990,25 @@ describe('Slice 12 canonical no-model production orchestration', () => {
           await expectNoActivation();
           return;
         }
+        if (scenario.activation === 'CONSENT_AFTER_ACTIVE') {
+          expect(f.consentId).toBeTruthy();
+          const launch = activationHeaders();
+          const familyLock = (tx: pg.PoolClient) => tx.query('SELECT id FROM families WHERE id=$1 FOR UPDATE', [f.familyId]);
+          const [active, revoked] = await runInObservedLockOrder(
+            familyLock, () => confirm(launch), () => revokeConsent(app, f.manager.token, crypto.randomUUID(), f.consentId!),
+          );
+          expect(active.statusCode, active.body).toBe(200);
+          expect(active.json()).toMatchObject({ status: 'ACTIVE', reviewState: 'CURRENT',
+            intervention: { reviewState: 'CURRENT' } });
+          expect(revoked.statusCode, revoked.body).toBe(200);
+          const stale = await read();
+          expect(stale.statusCode, stale.body).toBe(200);
+          expect(stale.json()).toMatchObject({ status: 'ACTIVE', reviewState: 'NEEDS_REVIEW',
+            intervention: { reviewState: 'NEEDS_REVIEW' }, confirmation: active.json().confirmation });
+          expect(stale.json()).not.toHaveProperty('feasibility');
+          expect((await confirm(launch)).statusCode).toBe(409);
+          return;
+        }
         if (scenario.activation === 'SAFETY') {
           const trustedPolicyIdentity: ApprovedPolicyIdentity = {
             policyRef: 'policy.plan-safety-fixture', policyVersion: '1',
@@ -3010,6 +3036,13 @@ describe('Slice 12 canonical no-model production orchestration', () => {
           return;
         }
 
+        const unchosen = await selectAnother();
+        expect(unchosen.statusCode, unchosen.body).toBe(201);
+        const unchosenSelection = unchosen.json().interventionInstanceId;
+        const assertUnchosenNeedsReview = async () => expect((await admin.query(
+          'SELECT review_state FROM intervention_instances WHERE id=$1 AND case_id=$2 AND family_id=$3',
+          [unchosenSelection, f.caseId, f.familyId],
+        )).rows).toEqual([{ review_state: 'NEEDS_REVIEW' }]);
         const outsider = await fixture('caregiver-activation-outsider');
         expect((await read(outsider.manager.token)).statusCode).toBe(404);
         expect((await confirm({ ...activationHeaders(), ...auth(outsider.manager.token) })).statusCode).toBe(404);
@@ -3066,6 +3099,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
                BEGIN
                  IF EXISTS (SELECT 1 FROM public.case_followup_schedules s JOIN public.plan_versions p
                    ON p.id=s.plan_version_id AND p.status='ACTIVE'
+                   JOIN public.intervention_instances i ON i.id=p.intervention_instance_id AND i.review_state='CURRENT'
                    JOIN public.tasks t ON t.plan_version_id=p.id
                    JOIN public.case_events e ON e.case_id=s.case_id AND e.event_type='CAREGIVER_PLAN_ACTIVATED'
                    WHERE s.id::text=NEW.data->>'scheduleId' AND p.id=TG_ARGV[0]::uuid) THEN
@@ -3097,9 +3131,11 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         expect(active.json()).toMatchObject({
           ...exactIntent(), status: 'ACTIVE', caseVersion: proposalVersion + 1, reviewState: 'CURRENT',
           confirmation: { actorPersonId: f.manager.personId },
+          intervention: { reviewState: 'CURRENT', interventionInstanceId: exactDraft.intervention.interventionInstanceId },
           followup: { planVersionId: exactDraft.id, revision: 1, reviewAt, trackingMode: 'USER_INITIATED_RETURN' },
         });
         expect((await read()).json()).toEqual(active.json());
+        await assertUnchosenNeedsReview();
         const reopened = await login(app, signInCode);
         expect(reopened.personId).toBe(f.manager.personId);
         const reopenedReceipt = await confirm({ ...launch, ...auth(reopened.token) });
@@ -3111,17 +3147,19 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         expect((await confirm()).statusCode).toBe(409);
         expect(await effects()).toMatchObject({
           phase: 'EXECUTION', version: proposalVersion + 1, status: 'ACTIVE',
-          content_hash: exactDraft.contentHash, tasks: active.json().tasks.length,
+          content_hash: exactDraft.contentHash, intervention_review_state: 'CURRENT', tasks: active.json().tasks.length,
           schedules: 1, jobs: 1, audits: 1, events: 1,
         });
 
         const oldActive = exactDraft;
         const oldHistory = async () => (await admin.query(
           `SELECT p.status,p.content_hash,v.parent_confirmation,s.status AS followup_status,s.cancelled_at,
+             i.review_state AS intervention_review_state,
              (SELECT array_agg(t.id ORDER BY t.position) FROM tasks t WHERE t.plan_version_id=p.id) AS task_ids,
              (SELECT j.id FROM pgboss.job j WHERE j.name='caregiver-followup' AND j.data->>'scheduleId'=s.id::text) AS job_id
              FROM plan_versions p JOIN app.caregiver_plan_version_validation v ON v.plan_version_id=p.id
              JOIN case_followup_schedules s ON s.plan_version_id=p.id AND s.schedule_revision=1
+             JOIN intervention_instances i ON i.id=p.intervention_instance_id
              WHERE p.id=$1`, [oldActive.id],
         )).rows[0];
         const originalHistory = await oldHistory();
@@ -3134,7 +3172,16 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         );
         expect(returned?.version).toBe(proposalVersion + 2);
         caseVersion = returned!.version;
-        const replacementDraft = await propose(reviewAt, activationHeaders(), goal, oldActive.id);
+        Object.assign(selectionHeaders, auth(f.manager.token));
+        const historicalSelection = await selectIntervention();
+        expect(historicalSelection.statusCode, historicalSelection.body).toBe(201);
+        expect(historicalSelection.json()).toEqual(select.json());
+        expect(historicalSelection.json().reviewState).toBe('NEEDS_REVIEW');
+        const replacementSelection = await selectAnother();
+        expect(replacementSelection.statusCode, replacementSelection.body).toBe(201);
+        const replacementInstance = replacementSelection.json().interventionInstanceId;
+        expect(replacementInstance).not.toBe(oldActive.intervention.interventionInstanceId);
+        const replacementDraft = await propose(reviewAt, activationHeaders(), goal, oldActive.id, false, replacementInstance);
         expect(replacementDraft.statusCode, replacementDraft.body).toBe(201);
         exactDraft = replacementDraft.json();
         const replacementReady = await answer('CAN_EXECUTE');
@@ -3143,13 +3190,16 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         const replacementKey = activationHeaders();
         await enforceEnqueueRollback(replacementKey, async beforeFailure => {
           expect(await effects()).toEqual(beforeFailure);
+          expect(await effects()).toMatchObject({ intervention_review_state: 'NEEDS_REVIEW' });
           expect(await oldHistory()).toEqual(originalHistory);
           expect((await read()).json()).toMatchObject({ status: 'PENDING_CONFIRMATION', confirmation: null });
         });
         const replacement = await confirm(replacementKey);
         expect(replacement.statusCode, replacement.body).toBe(200);
         expect(replacement.json()).toMatchObject({ status: 'ACTIVE', caseVersion: caseVersion + 1,
-          predecessorPlanVersionId: oldActive.id, followup: { planVersionId: exactDraft.id, revision: 1 } });
+          predecessorPlanVersionId: oldActive.id,
+          intervention: { interventionInstanceId: replacementInstance, reviewState: 'CURRENT' },
+          followup: { planVersionId: exactDraft.id, revision: 1 } });
         expect(await oldHistory()).toEqual({
           ...originalHistory, status: 'SUPERSEDED', followup_status: 'CANCELLED', cancelled_at: expect.any(Date),
         });
@@ -3162,6 +3212,21 @@ describe('Slice 12 canonical no-model production orchestration', () => {
           [f.familyId, f.caseId, exactDraft.id],
         );
         expect(replacementAudit?.metadata).toMatchObject({ supersededPlanVersionId: oldActive.id });
+        const retired = await retireInterventionDefinition(appPool, {
+          actor: reviewer,
+          definition: { id: definition.id, version: definition.version, contentHash: definition.contentHash, expectedRevision: definition.revision },
+          approvalScope: 'DIGITAL_USE', idempotencyKey: 'plan-retire-fixture-' + crypto.randomUUID(),
+        }, TEST_ONLY_QUALIFICATION_PROVIDER);
+        expect(retired.state).toBe('RETIRED');
+        const staleActive = await read();
+        expect(staleActive.statusCode, staleActive.body).toBe(200);
+        expect(staleActive.json()).toMatchObject({
+          status: 'ACTIVE', reviewState: 'NEEDS_REVIEW', confirmation: replacement.json().confirmation,
+          intervention: { interventionInstanceId: replacementInstance, reviewState: 'NEEDS_REVIEW' },
+        });
+        expect(staleActive.json()).not.toHaveProperty('feasibility');
+        expect((await confirm(replacementKey)).statusCode).toBe(409);
+        await assertUnchosenNeedsReview();
         return;
       }
 

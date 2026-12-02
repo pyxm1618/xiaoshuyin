@@ -1070,8 +1070,8 @@ export interface components {
                     version: number;
                 };
                 rationale: string;
-                /** @constant */
-                reviewState: "NEEDS_REVIEW";
+                /** @enum {string} */
+                reviewState: "CURRENT" | "NEEDS_REVIEW";
             };
             goal: {
                 goal: {
