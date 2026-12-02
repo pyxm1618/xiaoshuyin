@@ -6,6 +6,19 @@ type CatalogReader = Pick<Client, 'query'>;
 export const phase4DraftMigrationFile = '045_phase4_caregiver_action_plan.sql';
 export const phase4DraftTables = ['intervention_instances', 'plan_versions'] as const;
 export const phase4ExecutionMigrationFile = '053_phase4_caregiver_plan_execution.sql';
+export const phase4PlanActivationMigrationFile = '062_phase4_caregiver_plan_feasibility.sql';
+export const phase4PlanActivationCaseEvents = ['CAREGIVER_PLAN_ACTIVATED'] as const;
+export const phase4PlanActivationAuditEvents = ['CAREGIVER_PLAN_FEASIBILITY_RECORDED', 'CAREGIVER_PLAN_ACTIVATED'] as const;
+export const phase4PlanActivationCommands = ['CASE_PLAN_FEASIBILITY', 'CASE_CONFIRM_PLAN'] as const;
+
+export async function phase4PlanActivationApplied(client: CatalogReader): Promise<boolean> {
+  const { rows: [migration] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    [phase4PlanActivationMigrationFile],
+  );
+  return migration!.applied;
+}
+
 export const phase4ExecutionTables = ['case_followup_schedules', 'tasks'] as const;
 const phase4BoundaryMigrationFile = '056_phase4_caregiver_plan_boundary.sql';
 const phase4BoundaryTable = 'plan_version_interventions';

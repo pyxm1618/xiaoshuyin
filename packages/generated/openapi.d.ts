@@ -695,6 +695,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cases/{id}/digital-use/contract/current/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getCurrentPhoneUseContractVersions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cases/{id}/digital-use/contract/drafts": {
         parameters: {
             query?: never;
@@ -935,6 +951,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/plans/{id}/feasibility": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["recordCaregiverPlanFeasibility"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plans/{id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["confirmCaregiverActionPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cases/{id}/problem-formulations/current": {
         parameters: {
             query?: never;
@@ -1003,6 +1051,127 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        CaregiverPlanVersion: {
+            /** Format: uuid */
+            caseId: string;
+            caseVersion: number;
+            /** Format: uuid */
+            id: string;
+            version: number;
+            contentHash: string;
+            predecessorPlanVersionId: string | null;
+            /** @constant */
+            planFormat: "ACTION_PLAN";
+            /** @enum {string} */
+            status: "DRAFT" | "PENDING_CONFIRMATION" | "ACTIVE" | "SUPERSEDED" | "PAUSED";
+            /** @enum {string} */
+            reviewState: "CURRENT" | "NEEDS_REVIEW";
+            /** Format: uuid */
+            ownerPersonId: string;
+            intervention: {
+                /** Format: uuid */
+                caseId: string;
+                caseVersion: number;
+                /** Format: uuid */
+                interventionInstanceId: string;
+                release: {
+                    /** Format: uuid */
+                    definitionId: string;
+                    definitionVersion: number;
+                    contentHash: string;
+                };
+                goal: {
+                    /** Format: uuid */
+                    id: string;
+                    version: number;
+                };
+                rationale: string;
+                /** @enum {string} */
+                reviewState: "CURRENT" | "NEEDS_REVIEW";
+            };
+            goal: {
+                goal: {
+                    /** Format: uuid */
+                    id: string;
+                    version: number;
+                };
+                formulation: {
+                    /** Format: uuid */
+                    id: string;
+                    version: number;
+                };
+                baselineRefs: {
+                    /** @enum {string} */
+                    type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE";
+                    /** Format: uuid */
+                    id: string;
+                }[];
+                targetDescription: string;
+                observationMethod: string;
+                observationWindow: string;
+                protectiveConditions: string[];
+                reviewPoint: string;
+                /** @enum {string} */
+                reviewState: "CURRENT" | "NEEDS_REVIEW";
+            };
+            rationale: string;
+            /** Format: date-time */
+            reviewAt: string;
+            tasks: {
+                /** Format: uuid */
+                ownerPersonId: string;
+                action: string;
+                triggerOrCadence: string;
+                observationMethod: string;
+                supportOrBarrierPlan: string;
+                requiredCollaboratorPersonIds: unknown[];
+            }[];
+            followup: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                planVersionId: string;
+                revision: number;
+                /** Format: date-time */
+                reviewAt: string;
+                /** @constant */
+                trackingMode: "USER_INITIATED_RETURN";
+            } | null;
+            reviewConditions: string[];
+            adjustConditions: string[];
+            pauseConditions: string[];
+            safetyConditions: string[];
+            confirmation: {
+                /** Format: uuid */
+                actorPersonId: string;
+                /** Format: date-time */
+                confirmedAt: string;
+            } | null;
+            feasibility?: {
+                version: number;
+                contentHash: string;
+                /** @enum {string} */
+                answer: "CAN_EXECUTE" | "NEEDS_ADJUSTMENT" | "UNSURE";
+                constraintNote?: string;
+                /** @enum {string} */
+                outcome: "READY_TO_CONFIRM" | "NEEDS_ADJUSTMENT" | "UNVERIFIED";
+                reasonCodes: ("CAREGIVER_ADJUSTMENT_REQUIRED" | "CAREGIVER_UNSURE" | "PROTECTIVE_CONDITION_FAILED" | "PROTECTIVE_CONDITION_UNVERIFIED")[];
+                /** Format: date-time */
+                checkedAt: string;
+            };
+        };
+        CaregiverPlanFeasibility: {
+            version: number;
+            contentHash: string;
+            /** @enum {string} */
+            answer: "CAN_EXECUTE" | "NEEDS_ADJUSTMENT" | "UNSURE";
+            constraintNote?: string;
+            /** @enum {string} */
+            outcome: "READY_TO_CONFIRM" | "NEEDS_ADJUSTMENT" | "UNVERIFIED";
+            reasonCodes: ("CAREGIVER_ADJUSTMENT_REQUIRED" | "CAREGIVER_UNSURE" | "PROTECTIVE_CONDITION_FAILED" | "PROTECTIVE_CONDITION_UNVERIFIED")[];
+            /** Format: date-time */
+            checkedAt: string;
+        };
         Error: {
             code: string;
             message: string;
@@ -2055,6 +2224,21 @@ export interface components {
             activatedAt: string | null;
             supersededAt: string | null;
             pausedAt: string | null;
+        };
+        PhoneUseContractCurrentVersionsResponse: {
+            activeVersion: {
+                contract: components["schemas"]["PhoneUseContractDto"];
+                execution: {
+                    /** @constant */
+                    status: "EXECUTABLE";
+                } | {
+                    /** @constant */
+                    status: "BLOCKED";
+                    /** @enum {string} */
+                    reasonCode: "CASE_CLOSED" | "CASE_NOT_OPEN" | "CASE_NOT_PRIMARY" | "CASE_PHASE_CONFLICT" | "SAFETY_HOLD_BLOCKED" | "PROBLEM_FORMULATION_REQUIRED" | "COMPLIANCE_BLOCKED" | "SCENE_NODE_UNREACHABLE" | "STALE_SCENE_PACKAGE" | "PHONE_USE_CONTRACT_CONTENT_STALE" | "PHONE_USE_CONTRACT_STALE_REVISION" | "PHONE_USE_CONTRACT_CONSENT_BLOCKED";
+                };
+            } | null;
+            openRevision: components["schemas"]["PhoneUseContractDto"] | null;
         };
         SavePhoneUseContractDraftRequest: {
             expectedCaseVersion: number;
@@ -9444,6 +9628,82 @@ export interface operations {
             };
         };
     };
+    getCurrentPhoneUseContractVersions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CaseId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized active phone-use agreement with current execution eligibility and open revision */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhoneUseContractCurrentVersionsResponse"];
+                };
+            };
+            /** @description `UNAUTHENTICATED` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhoneUseContractRuntimeError"];
+                };
+            };
+            /** @description `FORBIDDEN` / `NOT_FAMILY_MEMBER` / `NOT_FAMILY_MANAGER` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhoneUseContractRuntimeError"];
+                };
+            };
+            /** @description `CASE_NOT_FOUND` / `PHONE_USE_CONTRACT_NOT_FOUND` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhoneUseContractRuntimeError"];
+                };
+            };
+            /** @description Concurrency, contract state or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhoneUseContractRuntimeError"];
+                };
+            };
+            /** @description `VALIDATION_ERROR` / contract payload invalid */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhoneUseContractRuntimeError"];
+                };
+            };
+            /** @description `INTERNAL_ERROR` */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhoneUseContractRuntimeError"];
+                };
+            };
+        };
+    };
     createPhoneUseContractDraft: {
         parameters: {
             query?: never;
@@ -10839,94 +11099,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Exact authorized caregiver Plan draft version */
+            /** @description Exact authorized caregiver Plan version */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        /** Format: uuid */
-                        caseId: string;
-                        caseVersion: number;
-                        /** Format: uuid */
-                        id: string;
-                        version: number;
-                        contentHash: string;
-                        predecessorPlanVersionId: string | null;
-                        /** @constant */
-                        planFormat: "ACTION_PLAN";
-                        /** @constant */
-                        status: "DRAFT";
-                        /** @constant */
-                        reviewState: "NEEDS_REVIEW";
-                        /** Format: uuid */
-                        ownerPersonId: string;
-                        intervention: {
-                            /** Format: uuid */
-                            caseId: string;
-                            caseVersion: number;
-                            /** Format: uuid */
-                            interventionInstanceId: string;
-                            release: {
-                                /** Format: uuid */
-                                definitionId: string;
-                                definitionVersion: number;
-                                contentHash: string;
-                            };
-                            goal: {
-                                /** Format: uuid */
-                                id: string;
-                                version: number;
-                            };
-                            rationale: string;
-                            /** @constant */
-                            reviewState: "NEEDS_REVIEW";
-                        };
-                        goal: {
-                            goal: {
-                                /** Format: uuid */
-                                id: string;
-                                version: number;
-                            };
-                            formulation: {
-                                /** Format: uuid */
-                                id: string;
-                                version: number;
-                            };
-                            baselineRefs: {
-                                /** @enum {string} */
-                                type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE";
-                                /** Format: uuid */
-                                id: string;
-                            }[];
-                            targetDescription: string;
-                            observationMethod: string;
-                            observationWindow: string;
-                            protectiveConditions: string[];
-                            reviewPoint: string;
-                            /** @enum {string} */
-                            reviewState: "CURRENT" | "NEEDS_REVIEW";
-                        };
-                        rationale: string;
-                        /** Format: date-time */
-                        reviewAt: string;
-                        tasks: {
-                            /** Format: uuid */
-                            ownerPersonId: string;
-                            action: string;
-                            triggerOrCadence: string;
-                            observationMethod: string;
-                            supportOrBarrierPlan: string;
-                            requiredCollaboratorPersonIds: unknown[];
-                        }[];
-                        followup: null;
-                        reviewConditions: string[];
-                        adjustConditions: string[];
-                        pauseConditions: string[];
-                        safetyConditions: string[];
-                        confirmation: null;
-                    };
+                    "application/json": components["schemas"]["CaregiverPlanVersion"];
                 };
             };
             /** @description `UNAUTHENTICATED` */
@@ -10948,6 +11127,169 @@ export interface operations {
                 };
             };
             /** @description Current Family is ambiguous */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Strict request validation failure */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `INTERNAL_ERROR` */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternalError"];
+                };
+            };
+        };
+    };
+    recordCaregiverPlanFeasibility: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Transport representation of the existing cases.version optimistic-concurrency token. It is not a second business version. Runtime must parse the decimal payload and reject values outside 1..2147483647 before repository/SQL access; the regex is only a lexical gate. */
+                "If-Match": components["parameters"]["IfMatchCaseVersionHeader"];
+                /** @description 关键命令幂等键（§8.5）。同 key 不同 payload → 409。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKeyHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    version: number;
+                    contentHash: string;
+                    /** @enum {string} */
+                    answer: "CAN_EXECUTE" | "NEEDS_ADJUSTMENT" | "UNSURE";
+                    constraintNote?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Exact caregiver answer and current feasibility */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaregiverPlanFeasibility"];
+                };
+            };
+            /** @description `UNAUTHENTICATED` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnauthenticatedError"];
+                };
+            };
+            /** @description Current Family, Case or Plan version unavailable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Current authority, exact Plan version or feasibility conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Strict request validation failure */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `INTERNAL_ERROR` */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternalError"];
+                };
+            };
+        };
+    };
+    confirmCaregiverActionPlan: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Transport representation of the existing cases.version optimistic-concurrency token. It is not a second business version. Runtime must parse the decimal payload and reject values outside 1..2147483647 before repository/SQL access; the regex is only a lexical gate. */
+                "If-Match": components["parameters"]["IfMatchCaseVersionHeader"];
+                /** @description 关键命令幂等键（§8.5）。同 key 不同 payload → 409。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKeyHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    version: number;
+                    contentHash: string;
+                    /** @constant */
+                    decision: "CONFIRM";
+                };
+            };
+        };
+        responses: {
+            /** @description Exact activated caregiver Plan version */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaregiverPlanVersion"];
+                };
+            };
+            /** @description `UNAUTHENTICATED` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnauthenticatedError"];
+                };
+            };
+            /** @description Current Family, Case or Plan version unavailable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Current authority, exact Plan version or feasibility conflict */
             409: {
                 headers: {
                     [name: string]: unknown;
