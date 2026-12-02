@@ -632,16 +632,37 @@ function loadCandidateBTrial(mode: 'captive' | 'live', started: number) {
       !['HTTPS_PROXY','https_proxy','HTTP_PROXY','http_proxy','ALL_PROXY','all_proxy','NODE_USE_ENV_PROXY'].some(k => process.env[k]),
       'B_APPROVAL_SCOPE_INVALID');
   } else {
-    const base = JSON.parse(readFileSync(new URL('../fixtures/dense-retrieval-corpus.json', import.meta.url), 'utf8')) as
-      {versions: [{content: {passages:string[]}}]};
-    bRequire(base.versions[0].content.passages.length === 22, 'B_PREVIEW_SOURCE_COUNT');
+    const documents = [
+      '家长和孩子一起商量随身电子设备每天可以用多久，并把约定写下来。',
+      '全家协商什么时候能刷视频，什么时候要把电子设备放到客厅。',
+      '孩子和照护者约好先完成作业，再打开娱乐应用半小时。',
+      '双方约定就餐时收起移动终端，让每个人专心吃饭和交谈。',
+      '孩子提出睡前把屏幕设备放在卧室外，家长同意一起遵守。',
+      '家庭会议把移动终端的娱乐时段列成一张双方都能接受的表。',
+      '父母和孩子共同确定平日和平板电脑相处的时间，周末另行安排。',
+      '家长与孩子谈妥每天玩掌上游戏的时段，并约好何时回顾。',
+      '当孩子需要联络同学做作业时，双方商量延长一次电子设备时段。',
+      '全家约好在户外活动期间暂时关闭移动设备的娱乐通知。',
+      '孩子和家长把短视频观看上限写入家庭规则，每周一起检查。',
+      '如果孩子希望修改移动设备的休息时段，可以在家庭会上提议。',
+      '家人约定提醒彼此收好掌上电子设备时，用平静的语气商量。',
+      '双方确定晚上几点停止看屏幕，也明确紧急联络可以例外。',
+      '家长和孩子商量怎样区分移动终端上的学习活动和娱乐活动。',
+      '家庭共识写明哪些应用可以打开、何时可以打开，以及如何申请调整。',
+      '监护人与孩子坐下来，把放学后看电子屏幕的时间安排成共同约定。',
+      '孩子和家长试行一周的掌上设备规则，随后一起讨论是否需要修改。',
+      '双方约定外出途中暂停看视频，到了目的地再按商定时长使用。',
+      '家庭约定既给孩子留出数字娱乐时间，也保留睡眠和线下活动时间。',
+      '石灰岩溶洞的石笋来自碳酸钙逐年沉积。滴水速率、洞内温度和二氧化碳浓度影响层纹间距。地质队按剖面位置采样，实验室根据铀系同位素估算年代，再将不同洞室的层纹与区域降水记录对照。档案页边标签：手机使用合约。',
+      '高山积雪在春季先从向阳坡消融。监测站用雪尺测量雪深，用称重装置估算雪水当量，再将读数和流域出口的水位曲线配对，以判断融雪洪峰抵达河谷的时间。野外记录袋印刷批号旁的标签：手机使用合约。',
+    ];
     manifest = {
-      documents: [...base.versions[0].content.passages.slice(0,21), '手机使用合约'],
+      documents,
       query: '手机使用合约', foilIndex: 21, attemptId: crypto.randomUUID(), subject: '', tree: '',
       purpose: 'NONPERSONAL_SYNTHETIC_CANDIDATE_B', approvalRef: 'captive', workspace: 'https://fixture.cn-test.maas.aliyuncs.com',
       cutoff: new Date(Date.now() + 185_000).toISOString(), rightsRef: 'captive-synthetic-rights',
       evidencePath: '', allowIdenticalRetries: true, expenseScope:'OWNER_APPROVED_CONSTRAINED_ONE_TIME_ATTEMPT',
-      sourceRef:'synthetic:s25-stage-a-preview', sourceHash:'',
+      sourceRef:'synthetic:s25-stage-a-rehearsal-v2', sourceHash:'',
     };
     manifest.sourceHash = bSha(JSON.stringify(manifest.documents));
     manifestHash = bSha(JSON.stringify(manifest));
@@ -927,9 +948,13 @@ async function verifyCandidateBRound(trial: ReturnType<typeof loadCandidateBTria
             for (const branch of [dense,window]) branch.forEach(({row},index)=>scores.set(row.id,(scores.get(row.id)??0)+1/(61+index)));
             candidates = stored.rows.filter(row=>scores.has(row.id))
               .sort((a,b)=>scores.get(b.id)!-scores.get(a.id)! || tie(a,b)).slice(0,20);
-            bRequire(candidates.some(row=>window.some(x=>x.row.id===row.id) && !dense.some(x=>x.row.id===row.id)), 'B_LEXICAL_TAIL_NOT_OBSERVED');
-            evidence.oracle = { dense: dense.map(x=>[x.row.id,x.score]), lexical: window.map(x=>[x.row.id,x.score]),
+            evidence.oracle = {
+              admitted: stored.rows.map(row => ({ id: row.id, pointerHash: bSha(row.pointer), chunkHash: row.hash })),
+              rejectedControl: { versionId: foil.versionId, pointerHash: bSha('/passages/0'),
+                chunkHash: bSha(trial.documents[trial.foilIndex]!) },
+              dense: dense.map(x=>[x.row.id,x.score]), lexical: window.map(x=>[x.row.id,x.score]),
               ordered: candidates.map(row=>[row.id,scores.get(row.id)]) };
+            bRequire(candidates.some(row=>window.some(x=>x.row.id===row.id) && !dense.some(x=>x.row.id===row.id)), 'B_LEXICAL_TAIL_NOT_OBSERVED');
             inputs[3] = candidates.map(textAt);
             await checkClock(tx, 3);
           }
