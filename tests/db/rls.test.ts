@@ -5,7 +5,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Client, Pool } from 'pg';
-import { expectPublicRlsPolicyInventory } from '../setup/migrations.js';
+import { expectDialogueRunMigrationInventory, expectPublicRlsPolicyInventory } from '../setup/migrations.js';
 
 import {
   expectPhase4ExecutionInventory,
@@ -45,7 +45,9 @@ describe('RLS', () => {
     await expectPhase4DraftTableInventory(client);
     await expectPhase4ExecutionInventory(client);
     await expectPhase4BoundaryInventory(client);
-    expect(rlsTables.filter(row => !(phase4StorageTables as readonly string[]).includes(row.relname))).toHaveLength(40);
+    const dialogueRunApplied = await expectDialogueRunMigrationInventory(client);
+    expect(rlsTables.filter(row => !(phase4StorageTables as readonly string[]).includes(row.relname)))
+      .toHaveLength(40 + (dialogueRunApplied ? 1 : 0));
     expect(rlsTables.some((row) => row.relname === 'digital_use_assessment_context')).toBe(true);
     expect(noRlsTables).toEqual([]);
 
@@ -73,6 +75,7 @@ describe('RLS', () => {
       'professional_knowledge_review_evidence',
       'professional_knowledge_approval_evidence',
       ...phase4StorageTables,
+      ...(await expectDialogueRunMigrationInventory(client) ? ['ai_runs'] : []),
     ]);
     expect(rows.filter((row) => !additionalOwners.has(row.relname)).length).toBe(33);
     expect(rows.some((row) => row.relname === 'intervention_definitions')).toBe(true);
