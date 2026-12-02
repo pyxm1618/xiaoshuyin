@@ -23731,6 +23731,96 @@
         }
       }
     },
+    "/api/v1/cases/{id}/digital-use/contract/current/versions": {
+      "get": {
+        "tags": [
+          "digital-use-phone-contract"
+        ],
+        "operationId": "getCurrentPhoneUseContractVersions",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CaseId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized active phone-use agreement with current execution eligibility and open revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneUseContractCurrentVersionsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`UNAUTHENTICATED`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneUseContractRuntimeError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN` / `NOT_FAMILY_MEMBER` / `NOT_FAMILY_MANAGER`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneUseContractRuntimeError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`CASE_NOT_FOUND` / `PHONE_USE_CONTRACT_NOT_FOUND`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneUseContractRuntimeError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Concurrency, contract state or idempotency conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneUseContractRuntimeError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`VALIDATION_ERROR` / contract payload invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneUseContractRuntimeError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneUseContractRuntimeError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/cases/{id}/digital-use/contract/drafts": {
       "post": {
         "tags": [
@@ -31793,6 +31883,94 @@
           "activatedAt",
           "supersededAt",
           "pausedAt"
+        ],
+        "additionalProperties": false
+      },
+      "PhoneUseContractCurrentVersionsResponse": {
+        "type": "object",
+        "properties": {
+          "activeVersion": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "contract": {
+                    "$ref": "#/components/schemas/PhoneUseContractDto"
+                  },
+                  "execution": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "status": {
+                            "type": "string",
+                            "const": "EXECUTABLE"
+                          }
+                        },
+                        "required": [
+                          "status"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "status": {
+                            "type": "string",
+                            "const": "BLOCKED"
+                          },
+                          "reasonCode": {
+                            "type": "string",
+                            "enum": [
+                              "CASE_CLOSED",
+                              "CASE_NOT_OPEN",
+                              "CASE_NOT_PRIMARY",
+                              "CASE_PHASE_CONFLICT",
+                              "SAFETY_HOLD_BLOCKED",
+                              "PROBLEM_FORMULATION_REQUIRED",
+                              "COMPLIANCE_BLOCKED",
+                              "SCENE_NODE_UNREACHABLE",
+                              "STALE_SCENE_PACKAGE",
+                              "PHONE_USE_CONTRACT_CONTENT_STALE",
+                              "PHONE_USE_CONTRACT_STALE_REVISION",
+                              "PHONE_USE_CONTRACT_CONSENT_BLOCKED"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "status",
+                          "reasonCode"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "contract",
+                  "execution"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "openRevision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PhoneUseContractDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "activeVersion",
+          "openRevision"
         ],
         "additionalProperties": false
       },

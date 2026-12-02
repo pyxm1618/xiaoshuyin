@@ -61,6 +61,17 @@ export async function getCurrentPhoneUseContract(tx:Tx,caseId:string):Promise<Ph
   [caseId]); return rows[0]??null;
 }
 
+export async function readPhoneUseContractCurrentVersions(
+ tx: Tx, scope: { familyId: string; caseId: string },
+): Promise<PhoneUseContractVersionRow[]> {
+ const { rows } = await tx.query<PhoneUseContractVersionRow>(
+  `SELECT ${CONTRACT_COLUMNS} FROM digital_use_contract_versions
+    WHERE family_id=$1 AND case_id=$2 AND status IN ('ACTIVE','DRAFT','PENDING_CONFIRMATION')`,
+  [scope.familyId, scope.caseId],
+ );
+ return rows;
+}
+
 export interface PhoneUseContractChildParticipationRow {
  id:string;family_id:string;case_id:string;person_id:string;state:'ACTIVE';
 }
