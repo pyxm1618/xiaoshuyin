@@ -8035,6 +8035,10 @@ export interface operations {
                     targetPersonId: string;
                     expectedCaseVersion: number;
                     expectedNodeRevision: number;
+                    /** @constant */
+                    expectedScenePackageVersion?: "v1";
+                    expectedSelectionRevision?: number;
+                    expectedTargetRevision?: number;
                     response: {
                         [key: string]: unknown;
                     };

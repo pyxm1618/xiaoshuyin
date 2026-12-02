@@ -9,6 +9,7 @@
  */
 
 import { z } from 'zod';
+import { CompleteDigitalUseNodeRequest } from '../../../../packages/contracts/src/digital-use-assessment-schemas.js';
 import { CaregiverInterventionOptionsResponse } from '../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
 import {
   staffGrantRequest, staffMeResponse, staffMutationResponse,
@@ -1058,28 +1059,7 @@ export function buildOpenApiDocument() {
           paramRef('NodeCode'),
           paramRef('IdempotencyKeyHeader'),
         ],
-        requestBody: jsonBody({
-          type: 'object',
-          additionalProperties: false,
-          properties: {
-            targetPersonId: { type: 'string', format: 'uuid' },
-            expectedCaseVersion: {
-              type: 'integer',
-              minimum: 1,
-              maximum: 2147483647,
-            },
-            expectedNodeRevision: {
-              type: 'integer',
-              minimum: 1,
-              maximum: 2147483647,
-            },
-            response: {
-              type: 'object',
-              additionalProperties: {},
-            },
-          },
-          required: ['targetPersonId', 'expectedCaseVersion', 'expectedNodeRevision', 'response'],
-        }),
+        requestBody: jsonBody(toJsonSchema(CompleteDigitalUseNodeRequest)),
         responses: {
           '200': jsonResponse('Node response committed or idempotently replayed', toJsonSchema(DigitalUseSceneResponse)),
           '401': jsonResponse('`UNAUTHENTICATED`', toJsonSchema(DigitalUseApiError)),
