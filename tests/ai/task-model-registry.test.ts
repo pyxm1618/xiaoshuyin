@@ -735,6 +735,256 @@ describe('T2805 explicit fallback and bounded alternative', () => {
   });
 });
 
+// These policies are legal SYNTHETIC comparison fixtures, not the REAL-only legacy fixture
+// and never approval evidence for production (FR-005 / §32.13).
+const externalPolicyVersion = 'synthetic-external-policy-v1';
+
+function syntheticExternalPolicyScope(patch: Record<string, unknown> = {}) {
+  return {
+    ...dataScope, policyVersion: externalPolicyVersion,
+    training_use: false, retention: 'synthetic-retention-v1', zero_data_retention: true,
+    subprocessors: [], deletion_capability: true, dpa_evidence: 'synthetic-dpa-v1',
+    approved_at: now, approved_by: 'synthetic-principal', ...patch,
+  };
+}
+
+function withExternalPolicy(route: UnsignedRoute): Route {
+  return seal({ ...route, evidenceRefs: [...route.evidenceRefs, reference('EXTERNAL_AI_DATA_POLICY', route.modelId)] });
+}
+
+function syntheticExternalFacts(route: Route, scopePatch: Record<string, unknown> = {}): Fact[] {
+  return editFact(facts(route), route, 'EXTERNAL_AI_DATA_POLICY', { scope: syntheticExternalPolicyScope(scopePatch) });
+}
+
+describe('MAJOR-01 bound external policy cannot be bypassed by omitting request version', () => {
+  // Isolate each restriction to the external policy; TERMS and USE_POLICY still permit the request.
+  const scopeConflicts: [string, Record<string, unknown>][] = [
+    ['purpose', { purposes: ['synthetic-other-purpose'] }],
+    ['dataClass', { dataClasses: ['IRREVERSIBLY_DEIDENTIFIED'] }],
+    ['allowed fields', { allowedFieldIds: ['synthetic-other-field'] }],
+    ['externalProcessing', { externalProcessing: false }],
+  ];
+
+  it.each(scopeConflicts)('refuses conflicting %s with the exact explicit policy version', async (_name, patch) => {
+    const compare = await registry('resolve', 'compareTaskModelRoute');
+    const route = withExternalPolicy(unsignedRoute('external-primary'));
+    const current = { ...snapshot(route), evidence: syntheticExternalFacts(route, patch) };
+    const request = { ...requireRoute(route), intendedUse: { ...intendedUse, externalAiDataPolicyVersion: externalPolicyVersion } };
+    expectRefusal(compare(request, current, now), 'CONSTRAINT_MISMATCH');
+  });
+
+  it.each(scopeConflicts)('refuses conflicting %s even without a request policy version', async (_name, patch) => {
+    const compare = await registry('resolve', 'compareTaskModelRoute');
+    const route = withExternalPolicy(unsignedRoute('external-primary'));
+    const current = { ...snapshot(route), evidence: syntheticExternalFacts(route, patch) };
+    expectRefusal(compare(requireRoute(route), current, now), 'CONSTRAINT_MISMATCH');
+  });
+
+  it.each(scopeConflicts)('refuses alternate-only conflicting %s while the primary is legal', async (_name, patch) => {
+    const compare = await registry('resolve', 'compareTaskModelRoute');
+    const fallback = await registry('resolve', 'compareTaskModelFallback');
+    const alternate = withExternalPolicy(unsignedRoute('external-alternate'));
+    const primary = withExternalPolicy(declareAlternate(alternate.routeVersion, 'external-primary'));
+    const current = {
+      ...snapshot(primary, [alternate]),
+      evidence: [...syntheticExternalFacts(primary), ...syntheticExternalFacts(alternate, patch)],
+    };
+    expect(compare(requireRoute(primary), current, now)).toEqual({ status: 'MATCH', route: primary });
+    expectRefusal(fallback({ ...requireRoute(primary), alternateRouteVersion: alternate.routeVersion }, current, now), 'CONSTRAINT_MISMATCH');
+  });
+
+  it.each([true, false])('preserves legal primary and alternate scopes (explicit version: %s)', async explicit => {
+    const compare = await registry('resolve', 'compareTaskModelRoute');
+    const fallback = await registry('resolve', 'compareTaskModelFallback');
+    const alternate = withExternalPolicy(unsignedRoute('external-alternate'));
+    const primary = withExternalPolicy(declareAlternate(alternate.routeVersion, 'external-primary'));
+    const current = {
+      ...snapshot(primary, [alternate]), evidence: [...syntheticExternalFacts(primary), ...syntheticExternalFacts(alternate)],
+    };
+    const use = { ...intendedUse, ...(explicit ? { externalAiDataPolicyVersion: externalPolicyVersion } : {}) };
+    expect(compare({ ...requireRoute(primary), intendedUse: use }, current, now)).toEqual({ status: 'MATCH', route: primary });
+    expect(fallback({ ...requireRoute(primary), intendedUse: use, alternateRouteVersion: alternate.routeVersion }, current, now))
+      .toEqual({ status: 'MATCH', route: alternate });
+  });
+
+  it('refuses the wrong exact requested policy version for both primary and alternate', async () => {
+    const compare = await registry('resolve', 'compareTaskModelRoute');
+    const fallback = await registry('resolve', 'compareTaskModelFallback');
+    const route = withExternalPolicy(unsignedRoute('external-primary'));
+    const request = { ...requireRoute(route), intendedUse: { ...intendedUse, externalAiDataPolicyVersion: 'synthetic-external-policy-v2' } };
+    expectRefusal(compare(request, { ...snapshot(route), evidence: syntheticExternalFacts(route) }, now), 'CONSTRAINT_MISMATCH');
+    const alternate = withExternalPolicy(unsignedRoute('external-alternate'));
+    const primaryWithPolicy = withExternalPolicy(declareAlternate(alternate.routeVersion, 'external-primary-v2'));
+    const primary = seal({ ...primaryWithPolicy, evidenceRefs: primaryWithPolicy.evidenceRefs.map(ref =>
+      ref.kind === 'EXTERNAL_AI_DATA_POLICY' ? { ...ref, version: 'synthetic-external-policy-v2' } : ref) });
+    const current = { ...snapshot(primary, [alternate]), evidence: [
+      ...syntheticExternalFacts(primary, { policyVersion: 'synthetic-external-policy-v2' }), ...syntheticExternalFacts(alternate),
+    ] };
+    const primaryRequest = { ...request, expectedRouteVersion: primary.routeVersion };
+    expect(compare(primaryRequest, current, now)).toEqual({ status: 'MATCH', route: primary });
+    expectRefusal(fallback({ ...primaryRequest, alternateRouteVersion: alternate.routeVersion }, current, now), 'CONSTRAINT_MISMATCH');
+  });
+
+  it('keeps permitted synthetic processing without an applicable external policy', async () => {
+    const compare = await registry('resolve', 'compareTaskModelRoute');
+    const fallback = await registry('resolve', 'compareTaskModelFallback');
+    const { primary, alternate, current, request } = fallbackPair();
+    expect(compare(requireRoute(primary), current, now)).toEqual({ status: 'MATCH', route: primary });
+    expect(fallback(request, current, now)).toEqual({ status: 'MATCH', route: alternate });
+    expectRefusal(compare({ ...requireRoute(primary), intendedUse: { ...intendedUse, externalAiDataPolicyVersion: externalPolicyVersion } }, current, now), 'EVIDENCE_MISSING');
+  });
+
+  it.each([
+    ['missing', 'EVIDENCE_MISSING'], ['stale', 'EVIDENCE_STALE'],
+    ['denied', 'EVIDENCE_DENIED'], ['invalid', 'EVIDENCE_INVALID'],
+  ])('refuses %s bound policy without relying on the optional version', async (state, reason) => {
+    const compare = await registry('resolve', 'compareTaskModelRoute');
+    const route = withExternalPolicy(unsignedRoute('external-primary'));
+    let evidence = syntheticExternalFacts(route);
+    if (state === 'missing') evidence = evidence.filter(fact => fact.kind !== 'EXTERNAL_AI_DATA_POLICY');
+    if (state === 'stale') evidence = editFact(evidence, route, 'EXTERNAL_AI_DATA_POLICY', { validFrom: now - 100, validUntil: now });
+    if (state === 'denied') evidence = editFact(evidence, route, 'EXTERNAL_AI_DATA_POLICY', { status: 'DENIED' });
+    if (state === 'invalid') evidence = syntheticExternalFacts(route, { policyVersion: 'synthetic-unsealed-policy' });
+    expectRefusal(compare(requireRoute(route), { ...snapshot(route), evidence }, now), reason);
+  });
+
+  it.each(['REAL_FAMILY', 'REAL_CHILD'])('never promotes synthetic evidence to %s authority, with or without version', async dataClass => {
+    const compare = await registry('resolve', 'compareTaskModelRoute');
+    const route = withExternalPolicy(unsignedRoute('external-primary'));
+    const evidence = syntheticExternalFacts(route, { dataClasses: [dataClass] }).map(fact =>
+      fact.kind === 'TERMS' || fact.kind === 'USE_POLICY' ? { ...fact, scope: { ...fact.scope, dataClasses: [dataClass] } } : fact);
+    for (const explicit of [true, false]) {
+      const use = { ...intendedUse, dataClass, ...(explicit ? { externalAiDataPolicyVersion: externalPolicyVersion } : {}) };
+      expectRefusal(compare({ ...requireRoute(route), intendedUse: use }, { ...snapshot(route), evidence }, now), 'EVIDENCE_DENIED');
+    }
+  });
+});
+
+type RetrievalFixtureOptions = {
+  goldDatasetVersion?: string;
+  ragRouteVersion?: string;
+  embedding?: Record<string, unknown>;
+  reranker?: Record<string, unknown>;
+  noReranker?: boolean;
+  pinProofVersion?: string;
+};
+
+// Re-seal changed reference versions and keep every evidence scope internally coherent.
+// Proof IDs/versions may differ; actual retrieval identity is scope.modelId + immutable revision.
+function retrievalFixture(label: string, options: RetrievalFixtureOptions = {}, alternateVersion?: string) {
+  const scope = {
+    goldDatasetVersion: options.goldDatasetVersion ?? ragScope.goldDatasetVersion,
+    ragRouteVersion: options.ragRouteVersion ?? ragScope.ragRouteVersion,
+  };
+  const unsigned = unsignedRoute(label, 'rag_query');
+  const refs = unsigned.evidenceRefs.filter(ref => !(options.noReranker && ref.kind === 'RERANKER_PIN')).map(ref => {
+    if (ref.kind === 'RAG_GOLD') return { ...ref, version: scope.goldDatasetVersion };
+    if (ref.kind === 'RAG_ROUTE') return { ...ref, version: scope.ragRouteVersion };
+    if (ref.kind === 'EMBEDDING_PIN' || ref.kind === 'RERANKER_PIN') return { ...ref, version: options.pinProofVersion ?? ref.version };
+    return ref;
+  });
+  const route = seal({
+    ...unsigned, evalVersion: `synthetic-eval-${label}`,
+    evidenceRefs: alternateVersion ? [...refs, reference('FALLBACK_POLICY', label)] : refs,
+    fallbackPolicy: alternateVersion ? 'APPROVED_MODEL_ONLY' : 'NONE',
+    alternateRouteVersions: alternateVersion ? [alternateVersion] : [],
+  });
+  const evidence = facts(route).map(fact => {
+    if (!ragKinds.some(kind => kind === fact.kind)) return fact;
+    const pinPatch = fact.kind === 'EMBEDDING_PIN' ? options.embedding : fact.kind === 'RERANKER_PIN' ? options.reranker : undefined;
+    return { ...fact, scope: { ...fact.scope, ...scope, ...pinPatch } };
+  });
+  return { route, evidence };
+}
+
+function retrievalFallback(options: RetrievalFixtureOptions = {}, primaryOptions: RetrievalFixtureOptions = {}) {
+  const alternate = retrievalFixture('retrieval-alternate', options);
+  const primary = retrievalFixture('retrieval-primary', primaryOptions, alternate.route.routeVersion);
+  return {
+    primary, alternate,
+    current: { primaryRoutes: [primary.route], alternateRoutes: [alternate.route], evidence: [...primary.evidence, ...alternate.evidence] },
+    request: { ...requireRoute(primary.route), alternateRouteVersion: alternate.route.routeVersion },
+  };
+}
+
+describe('MAJOR-02 fallback preserves primary Gold, RAG and actual retrieval pins', () => {
+  it('permits independent generation provider/model/pin/Eval and retrieval proof IDs/versions with identical context', async () => {
+    const compare = await registry('resolve', 'compareTaskModelRoute');
+    const fallback = await registry('resolve', 'compareTaskModelFallback');
+    const { primary, alternate, current, request } = retrievalFallback({ pinProofVersion: 'synthetic-independent-proof-v2' });
+    for (const key of ['provider', 'modelId', 'modelVersionOrRevision', 'evalVersion'] as const) {
+      expect(alternate.route[key]).not.toBe(primary.route[key]);
+    }
+    expect(alternate.route.evidenceRefs.find(ref => ref.kind === 'EMBEDDING_PIN'))
+      .not.toEqual(primary.route.evidenceRefs.find(ref => ref.kind === 'EMBEDDING_PIN'));
+    expect(compare(requireRoute(primary.route), current, now)).toEqual({ status: 'MATCH', route: primary.route });
+    expect(compare(requireRoute(alternate.route), { ...current, primaryRoutes: [alternate.route] }, now))
+      .toEqual({ status: 'MATCH', route: alternate.route });
+    expect(fallback(request, current, now)).toEqual({ status: 'MATCH', route: alternate.route });
+  });
+
+  const contextChanges: [string, RetrievalFixtureOptions][] = [
+    ['Gold only', { goldDatasetVersion: 'synthetic-gold-v2' }],
+    ['RAG only', { ragRouteVersion: 'synthetic-rag-route-v2' }],
+    ['Gold and RAG', { goldDatasetVersion: 'synthetic-gold-v2', ragRouteVersion: 'synthetic-rag-route-v2' }],
+    ['embedding modelId', { embedding: { modelId: 'synthetic-other-embedding' }, pinProofVersion: 'synthetic-independent-proof-v2' }],
+    ['embedding revision', { embedding: { modelVersionOrRevision: 'synthetic-other-embedding-revision' }, pinProofVersion: 'synthetic-independent-proof-v2' }],
+    ['reranker modelId', { reranker: { modelId: 'synthetic-other-reranker' }, pinProofVersion: 'synthetic-independent-proof-v2' }],
+    ['reranker revision', { reranker: { modelVersionOrRevision: 'synthetic-other-reranker-revision' }, pinProofVersion: 'synthetic-independent-proof-v2' }],
+  ];
+
+  it.each(contextChanges)('refuses independently valid alternate changing %s', async (_name, options) => {
+    const compare = await registry('resolve', 'compareTaskModelRoute');
+    const fallback = await registry('resolve', 'compareTaskModelFallback');
+    const { primary, alternate, current, request } = retrievalFallback(options);
+    expect(compare(requireRoute(primary.route), current, now)).toEqual({ status: 'MATCH', route: primary.route });
+    // This must MATCH as its own primary: not malformed scope drift or stale references.
+    expect(compare(requireRoute(alternate.route), { ...current, primaryRoutes: [alternate.route] }, now))
+      .toEqual({ status: 'MATCH', route: alternate.route });
+    expectRefusal(fallback(request, current, now), 'CONSTRAINT_MISMATCH');
+  });
+
+  it.each(['EMBEDDING_PIN', 'RERANKER_PIN'] as const)('refuses missing %s model identity or immutable revision', async kind => {
+    const compare = await registry('resolve', 'compareTaskModelRoute');
+    const fallback = await registry('resolve', 'compareTaskModelFallback');
+    const { alternate, current, request } = retrievalFallback();
+    for (const key of ['modelId', 'modelVersionOrRevision']) {
+      const evidence = current.evidence.map(fact => {
+        if (fact.routeVersion !== alternate.route.routeVersion || fact.kind !== kind) return fact;
+        const scope = { ...fact.scope };
+        delete scope[key];
+        return { ...fact, scope };
+      });
+      expectRefusal(compare(requireRoute(alternate.route), { ...current, primaryRoutes: [alternate.route], evidence }, now), 'EVIDENCE_INVALID');
+      expectRefusal(fallback(request, { ...current, evidence }, now), 'EVIDENCE_INVALID');
+    }
+  });
+
+  it.each(ragKinds)('refuses missing required alternate %s fact', async kind => {
+    const fallback = await registry('resolve', 'compareTaskModelFallback');
+    const { alternate, current, request } = retrievalFallback();
+    const evidence = current.evidence.filter(fact => !(fact.routeVersion === alternate.route.routeVersion && fact.kind === kind));
+    expectRefusal(fallback(request, { ...current, evidence }, now), 'EVIDENCE_MISSING');
+  });
+
+  it('refuses dropping an applicable reranker even when the alternate is valid without it', async () => {
+    const compare = await registry('resolve', 'compareTaskModelRoute');
+    const fallback = await registry('resolve', 'compareTaskModelFallback');
+    const { alternate, current, request } = retrievalFallback({ noReranker: true });
+    expect(compare(requireRoute(alternate.route), { ...current, primaryRoutes: [alternate.route] }, now))
+      .toEqual({ status: 'MATCH', route: alternate.route });
+    expectRefusal(fallback(request, current, now), 'EVIDENCE_MISSING');
+  });
+
+  it('preserves lawful RAG without a reranker on either route and lawful non-RAG fallback', async () => {
+    const fallback = await registry('resolve', 'compareTaskModelFallback');
+    const { alternate, current, request } = retrievalFallback({ noReranker: true }, { noReranker: true });
+    expect(fallback(request, current, now)).toEqual({ status: 'MATCH', route: alternate.route });
+    const nonRag = fallbackPair();
+    expect(fallback(nonRag.request, nonRag.current, now)).toEqual({ status: 'MATCH', route: nonRag.alternate });
+  });
+});
+
 describe('T2806 public production boundary', () => {
   it.each(roles)('returns an honest missing production route for %s', async taskRole => {
     const resolve = await registry('index', 'resolveTaskModelRoute');

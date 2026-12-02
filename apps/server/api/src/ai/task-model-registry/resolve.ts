@@ -54,6 +54,14 @@ type DataScope = Readonly<{
   externalProcessing: boolean;
 }>;
 type EvidenceScopes = ReadonlyMap<EvidenceKind, unknown>;
+type RetrievalPin = Readonly<{ modelId: string; modelVersionOrRevision: string }>;
+type RagContext = Readonly<{
+  goldDatasetVersion: string;
+  ragRouteVersion: string;
+  embedding: RetrievalPin;
+  reranker?: RetrievalPin;
+}>;
+type ComparedRoute = Readonly<{ status: 'MATCH'; route: ModelRoute; ragContext: RagContext | null }> | RouteRefusal;
 
 export function refuseRoute(reason: RouteRefusalReason): RouteRefusal {
   return Object.freeze({ status: 'REFUSED', reason });
@@ -260,8 +268,8 @@ function hasExactModelEvidence(scopes: EvidenceScopes, route: ModelRoute): boole
     actualCost?.amount === routeCost.amount && actualCost.currency === routeCost.currency && actualCost.unit === routeCost.unit;
 }
 
-function hasExactRagEvidence(scopes: EvidenceScopes, route: ModelRoute): boolean {
-  if (!ragEvidenceKinds.some(kind => scopes.has(kind))) return true;
+function readRagContext(scopes: EvidenceScopes, route: ModelRoute): RagContext | null | undefined {
+  if (!ragEvidenceKinds.some(kind => scopes.has(kind))) return null;
 
   const goldRef = route.evidenceRefs.find(ref => ref.kind === 'RAG_GOLD');
   const ragRouteRef = route.evidenceRefs.find(ref => ref.kind === 'RAG_ROUTE');
@@ -281,18 +289,38 @@ function hasExactRagEvidence(scopes: EvidenceScopes, route: ModelRoute): boolean
     !sameRef(goldRef, normalizeEvidenceRef(binding.goldRef)) ||
     !sameRef(embeddingRef, normalizeEvidenceRef(binding.embeddingPinRef)) ||
     (rerankerRef && !sameRef(rerankerRef, normalizeEvidenceRef(rerankedBinding?.rerankerPinRef)))) {
-    return false;
+    return undefined;
   }
 
   const pinKeys = [...ragKeys, 'modelId', 'modelVersionOrRevision'] as const;
   const embedding = readExactRecord(scopes.get('EMBEDDING_PIN'), pinKeys);
   const reranker = rerankerRef ? readExactRecord(scopes.get('RERANKER_PIN'), pinKeys) : undefined;
-  const pins = [{ pin: embedding, qualification: 'PINNED_EMBEDDING' }];
-  if (rerankerRef) pins.push({ pin: reranker, qualification: 'PINNED_RERANKER' });
-  return pins.every(({ pin, qualification }) =>
-    pin?.qualification === qualification && pin.goldDatasetVersion === gold.goldDatasetVersion &&
-    pin.ragRouteVersion === gold.ragRouteVersion &&
-    isPinnedModelIdentifier(pin.modelId) && isPinnedModelIdentifier(pin.modelVersionOrRevision));
+  const readPin = (pin: typeof embedding, qualification: string): RetrievalPin | undefined => {
+    if (pin?.qualification !== qualification || pin.goldDatasetVersion !== gold.goldDatasetVersion ||
+      pin.ragRouteVersion !== gold.ragRouteVersion ||
+      !isPinnedModelIdentifier(pin.modelId) || !isPinnedModelIdentifier(pin.modelVersionOrRevision)) {
+      return undefined;
+    }
+    return Object.freeze({ modelId: pin.modelId, modelVersionOrRevision: pin.modelVersionOrRevision });
+  };
+  const embeddingPin = readPin(embedding, 'PINNED_EMBEDDING');
+  const rerankerPin = rerankerRef ? readPin(reranker, 'PINNED_RERANKER') : undefined;
+  if (!embeddingPin || (rerankerRef && !rerankerPin)) return undefined;
+  return Object.freeze({
+    goldDatasetVersion: goldRef.version, ragRouteVersion: ragRouteRef.version,
+    embedding: embeddingPin, ...(rerankerPin ? { reranker: rerankerPin } : {}),
+  });
+}
+
+function preservesRagContext(primary: RagContext | null, alternate: RagContext | null): boolean {
+  if (primary === null) return true;
+  if (alternate === null) return false;
+  const samePin = (left: RetrievalPin | undefined, right: RetrievalPin | undefined): boolean =>
+    left === undefined || right === undefined ? left === right :
+      left.modelId === right.modelId && left.modelVersionOrRevision === right.modelVersionOrRevision;
+  return primary.goldDatasetVersion === alternate.goldDatasetVersion &&
+    primary.ragRouteVersion === alternate.ragRouteVersion && samePin(primary.embedding, alternate.embedding) &&
+    samePin(primary.reranker, alternate.reranker);
 }
 
 function hasExactFallbackEvidence(scopes: EvidenceScopes, route: ModelRoute): boolean {
@@ -341,7 +369,7 @@ function isContextWithin(budget: ContextBudget, cap: ContextBudget): boolean {
     budget.recent_conversation_budget <= cap.recent_conversation_budget;
 }
 
-function compareRouteEvidence(route: ModelRoute, use: IntendedUse, evidence: unknown, now: number): RouteComparison {
+function compareRouteEvidence(route: ModelRoute, use: IntendedUse, evidence: unknown, now: number): ComparedRoute {
   const declaredKinds = new Set(route.evidenceRefs.map(ref => ref.kind));
   if (declaredKinds.size !== route.evidenceRefs.length) return refuseRoute('EVIDENCE_INVALID');
   const requiresRag = route.taskRole === 'rag_query' || ragEvidenceKinds.some(kind => declaredKinds.has(kind));
@@ -361,8 +389,9 @@ function compareRouteEvidence(route: ModelRoute, use: IntendedUse, evidence: unk
   const termsRef = route.evidenceRefs.find(ref => ref.kind === 'TERMS');
   const policyRef = route.evidenceRefs.find(ref => ref.kind === 'USE_POLICY');
   const externalPolicy = readExternalPolicy(scopes, route, now);
+  const ragContext = readRagContext(scopes, route);
   if (!termsScope || terms?.termsVersion !== termsRef?.version || !policyScope || policy?.policyVersion !== policyRef?.version ||
-    !hasExactModelEvidence(scopes, route) || !hasExactRagEvidence(scopes, route) || !hasExactFallbackEvidence(scopes, route) ||
+    !hasExactModelEvidence(scopes, route) || ragContext === undefined || !hasExactFallbackEvidence(scopes, route) ||
     (declaredKinds.has('EXTERNAL_AI_DATA_POLICY') && !externalPolicy)) {
     return refuseRoute('EVIDENCE_INVALID');
   }
@@ -371,18 +400,19 @@ function compareRouteEvidence(route: ModelRoute, use: IntendedUse, evidence: unk
   if (isRealData(use.dataClass)) return refuseRoute('EVIDENCE_DENIED');
   if (use.externalAiDataPolicyVersion !== undefined && !externalPolicy) return refuseRoute('EVIDENCE_MISSING');
   if (!allowsUse(termsScope, use) || !allowsUse(policyScope, use) || use.policyVersion !== policy.policyVersion ||
+    (externalPolicy !== undefined && !allowsUse(externalPolicy, use)) ||
     (use.externalAiDataPolicyVersion !== undefined &&
-      (!externalPolicy || externalPolicy.policyVersion !== use.externalAiDataPolicyVersion || !allowsUse(externalPolicy, use))) ||
+      externalPolicy?.policyVersion !== use.externalAiDataPolicyVersion) ||
     !use.permittedRegions.includes(route.region) ||
     capabilityKeys.some(key => use.requiredCapabilities[key] && !route[key]) ||
     !isBudgetWithin(route.operationalBudget, use.chainConstraints)) {
     return refuseRoute('CONSTRAINT_MISMATCH');
   }
 
-  return Object.freeze({ status: 'MATCH', route });
+  return Object.freeze({ status: 'MATCH', route, ragContext });
 }
 
-function comparePrimaryRoute(request: TaskModelRouteRequest, registry: RegistrySnapshot, now: number): RouteComparison {
+function comparePrimaryRoute(request: TaskModelRouteRequest, registry: RegistrySnapshot, now: number): ComparedRoute {
   const primary = findPrimaryRoute(registry.primaryRoutes, request);
   if (primary.status === 'REFUSED') return primary;
   const { route } = primary;
@@ -395,7 +425,8 @@ export function compareTaskModelRoute(request: unknown, snapshot: unknown, now: 
   if (validated.status === 'REFUSED') return validated;
   const registry = readRegistrySnapshot(snapshot);
   if (!registry) return refuseRoute('ROUTE_INVALID');
-  return comparePrimaryRoute(validated.request, registry, now);
+  const comparison = comparePrimaryRoute(validated.request, registry, now);
+  return comparison.status === 'REFUSED' ? comparison : Object.freeze({ status: 'MATCH', route: comparison.route });
 }
 
 export function compareTaskModelFallback(request: unknown, snapshot: unknown, now: number): RouteComparison {
@@ -424,9 +455,10 @@ export function compareTaskModelFallback(request: unknown, snapshot: unknown, no
 
   const comparison = compareRouteEvidence(route, intendedUse, registry.evidence, now);
   if (comparison.status === 'REFUSED') return comparison;
-  if (!isContextWithin(route.contextBudget, primary.route.contextBudget) ||
+  if (!preservesRagContext(primary.ragContext, comparison.ragContext) ||
+    !isContextWithin(route.contextBudget, primary.route.contextBudget) ||
     !isBudgetWithin(route.operationalBudget, primary.route.operationalBudget)) {
     return refuseRoute('CONSTRAINT_MISMATCH');
   }
-  return comparison;
+  return Object.freeze({ status: 'MATCH', route: comparison.route });
 }
