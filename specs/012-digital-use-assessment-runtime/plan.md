@@ -882,3 +882,64 @@ The planning prerequisites are a current Safety result for the ordinary-message 
 1. Use the existing contract Route, domain repository and RLS policies. Read the unique ACTIVE and unique DRAFT/PENDING_CONFIRMATION slots in the authorized Case snapshot. Exclude PAUSED and SUPERSEDED from both slots.
 2. Use the current caregiver scene-read and exact child party/participation checks for visibility. Derive execution eligibility from the existing A4011 lifecycle, review, scope, Compliance, dependency and child-participation rules. Use the authorized child contract scope for server-side checks. Keep historical write paths and professional support checks in their existing owners.
 3. Publish the typed `GET /api/v1/cases/{id}/digital-use/contract/current/versions` read in the existing phone contract OpenAPI artifacts. A companion route keeps the legacy `GET /contract/current` operation, single DTO response and generated client type compatible. Both slots use the same repeatable read transaction and the existing scoped manager or exact child party read. The active slot adds a distinct execution result. A read with neither authorized slot returns the existing not-found outcome. Verify against real HTTP on PostgreSQL 18 with the application role, including pending, atomic activation, review, Safety Hold, withdrawal and cross-household denial.
+
+
+## FE004 product facts planning — PROPOSED（2026-12-02）
+
+原012的FR-FACT-01–06增量；承接Base正式Main dc955ee9ebed771ff0a3701e43b1c82697360aa9（保留#332手机合约、#333照护计划、#299规划/归属及历史台账；复用已审f7ba183e三文件Proposed）。未正式Freeze/实施，现有R07断言不因本计划自动失效。Node26.13.0/ESM/Fastify、Zod4、生成OpenAPI、PostgreSQL及确定性Scene规则保持；不加依赖、迁移、诊断/评分/专业阈值或UI。
+
+### 1. 最小交付与审定顺序
+
+先收敛A1001产品事实说明、字段映射及强类型单源，独审采用后再按原Scope012准入实施；01002/01003只保留各自现行受审范围及门禁，不在本增量重新审定、不作为A1001许可的搭车开放。真正专业问卷与解释仍等待原真实专业包。不得直接提交隔离candidate中的body，它是产品给开发者的说明，不是家长文案。
+
+家长文案候选（仅待根审核，非新增量表题）：
+
+> 先了解孩子最近两周使用数字设备的情况。请分别告诉我们，最近两周平均每天用于学习、必要联系和娱乐的时间，以及是否影响睡眠、学习或必要事务、日常线下活动。时长可以填写估计值；不清楚或暂时不想回答的项目，可以如实选择。
+
+单页事实控制的标签/单位只投影下面现有字段；不将上述说明加工为专业分数或干预结论。产品contentVersion与真实Authority blob/section绑定，不称Professional Approved；本轮不冻结实际新版本号或直接采用隔离-candidate身份。
+
+### 2. 真实字段/来源映射（现有约束不变）
+
+| 数据位置 | 用户事实/现有约束 | 来源与防误用 |
+|---|---|---|
+| reportedAgeYears（可选） | 用户所了解的年龄；沿现有校验 | USER_REPORTED_EVIDENCE_ONLY；不覆盖Compliance Profile或授权年龄 |
+| devices | PHONE/TABLET/COMPUTER/GAME_CONSOLE_OR_DEVICE/OTHER_RELATED_DIGITAL_DEVICE，至少一项，既有去重 | 电脑/游戏设备不丢；OTHER只用于已知相关设备，不能代填未知 |
+| purposeDurations.learningResearchHomework | 最近两周学习用途平均每日分钟 | KNOWN要求minutesPerDay与EXACT/ESTIMATE；数值0–1440为现有输入边界，不是专业阈值 |
+| purposeDurations.necessaryContact | 同期必要联系 | 独立记录；不并入娱乐或只报总数 |
+| purposeDurations.entertainmentGamingVideoSocialNonLearning | 同期娱乐/游戏/视频/社交等非学习用途 | 同一DurationAnswer结构，保留未知/拒答等UnresolvedState |
+| functionalImpact.sleep / studyOrNecessaryAffairs / realWorldActivityDisplacement | KNOWN的impacted布尔，或现有未解决状态 | 记录家长报告，不由模型替其判断 |
+| totalDuration（可选） | 原DurationAnswer摘要 | 不单独支持有无问题/是否干预结论 |
+| historicalDurationBand（可选旧字段） | 首批不新增控件；保留原A–D及6–18适用校验 | 不回退旧请求合法性，不造6岁以下band，不能单独判断 |
+| actor/target/Case及来源 | 后端既有事务/recordTargetStatement产生 | A1001Response没有source请求字段；不得照搬隔离映射表的概念source为客户端可写字段 |
+
+### 3. 强类型单源：明确工程路径，暂不实施
+
+在现有packages/contracts/src/digital-use-assessment-schemas.ts导出既有A1001Response及必要的同文件Duration/Impact/Unresolved依赖和推导类型；服务digital-use-node-semantics.ts仅import并调用同一schema，删除私有重复声明而不改合法值/normalization/跨字段校验。不要创建新通用框架、复制A2003 interview或让前端私造权威schema。
+
+在现有apps/server/api/src/openapi-spec.ts从同一A1001输入schema登记命名组件，再沿原生成链生成两份openapi文件，前端后续只能消费该组件推导的请求类型。现有转换器默认io=output/unrepresentable=any，对含devices transform的schema不可直接套用；本组件必须验证输入结构可表达且不是any/空schema，保留additionalProperties=false、state联合及单位/枚举。superRefine等不能由静态类型表达的限制仍由服务端同一schema执行，不能因JSON转换而删除。优先只登记专用组件并保留现有responses泛型外层和旧payload，不额外创造公开表单元数据、路由或手写第二套约束。若现有工具不能无损发布有效输入结构，停在合同技术阻断交根审核，不偷偷退成any或猜前端shape。
+
+已确证技术预检（合成隔离证据，非正式合同发布）：在准确d496上直接复用原单源recipe，声明来源blob60e512ab63f2ece1e634ac12c9a15db93daf5f50、声明SHA256 f975c19309a78890c18197f5c01d11c0c48080290e630be0b7f42d4be0f7ed75保持。沿现有contracts单源导出、服务import、原helper默认output且仅A1001具名输入用input，可由原生成入口产生非any输入，保留transform/superRefine；API编译与8个正反编译预期成立。65路径/66操作及124递归引用均保留，generic responses不缩窄，旧TS paths/operations文本不变。
+
+必须同时保留两阶段结果：仅3源码+2生成件时原openapi:check因新增组件未登记冻结contracts并集而FAIL；另一个Proposed隔离候选只在现有specs/012-digital-use-assessment-runtime/contracts/digital-use-assessment-api.openapi.yaml登记同一Zod生成的A1001Response输入组件后，原生成入口/原openapi:check PASS，3+2文件逐字未改。源码+生成patch SHA256 d85d4d607dbaf64ecce1770a4262ab077698b1bf0228faa2950cc2b695118e8e，单YAML patch SHA256 14395ff4e6160340e7ece7d5de79dfdeda8d190b3e071ba26a1a7ff2d3f18a72；这些是本地合成审阅证据，不是正式Git Head、Freeze、产品发布、PG/HTTP/微信或专业批准。后续正式授权范围必须包括此既有合同投影的单组件同步，不能放宽checker来跳过。当前规划候选没有将上述实验源码、生成件或YAML带入diff。
+
+### 4. 01002/01003既有受审边界（本轮不新增审定）
+
+- 两节点继续各自现行受审范围、题面用途和正式许可门禁；本A1001事实采集增量只引用其正式回交，不新增两题用途裁决、内容版本或题面发布任务，也不等待两线另行审定才规划本事实范围。
+- 01002保持同一产品blob139cbe39153fcc5303b46a9d0f2b77e37a547030的原A–F、最近两周、最多两项、A非排他及含F优先；01003保持原A–F、单项及01006路由。双F仍01005优先并保留双方来源。
+- 不重写用户选项，不把F或“叛逆”等升级为诊断，不新增关系分数、筛查阈值或专业解释。A1001产品事实许可不替代两节点或真正专业内容的各自许可；未获批准内容继续原UNAVAILABLE门禁。
+
+### 5. 正式路径与共享writer
+
+现有registry明确012拥有digital-use-node-semantics.ts、digital-use-assessment-schemas.ts；scene包、OpenAPI源与两生成件为有限共享归属，012在允许列表。注册表不是当前写入锁。本轮只改012 spec/plan及新fact-collection-tasks，历史tasks不改。未来最小实现候选涉及上述现有生产文件、适用合同投影与已有R07/内容集成测试；独立A1001/schema防护测试沿tests/scenes或contracts现有目录实现，实际有限路径由实施绑定和准确Main验证，不改registry来自授权。
+
+#332/#333/#299均已合入当前正式Main dc955ee9ebed771ff0a3701e43b1c82697360aa9；#299仅规划/归属，不视为真实Context Builder实现。保留#332的ACTIVE/open revision双槽读取、执行资格与旧读取兼容，以及#333的照护计划精确读、feasibility与confirm命令；不再把#333旧draft/共享窗口记作仍在途。正式tasks中的T1225归#332，本Proposed继续T1231–T1236，历史tasks全字节不变。当前三文件只增规划和真实技术证据，不写生产、合同YAML或共享OpenAPI。未来实施按届时Main协调唯一生成writer，从源再生并保留所有现行operation，不能覆盖回旧文件；Registry归属不是本轮写入授权。
+
+采用现行.specify/README.md的Mode A组织候选：既有012及允许共享路径已在正式Main归属内，本三文件作为同一独立Draft的规划阶段，由总负责人按已获窄事实规划提交授权复核提审，不冒称Mode B准入、另开Ownership授权或已冻结。本轮窄事实规划范围已获同意，但尚无正式Spec Freeze；Planning AI 1需完成相应澄清并明确Spec Freeze；Planning AI 2按Checklist/Tasks/Analyze完成Audit 1与Planning Freeze，绑定实际Spec/Plan/Checklist/Tasks及适用验收合同的准确Blobs；阶段记录按既有PR评论/复审记录方式办理，本轮不发评论。旧012的Audit1/Implement Gate只保留旧范围，不能覆盖本增量；实施仍须Owner独立开发授权，后续精确候选交新的独立AI做Audit2及自动门禁，Owner另决合并。
+
+### 6. 验证与冻结清单
+
+先保留旧R07/Scenario38证据：隔离13schema检查成立；原R07两文件20项中19pass/1fail，失败就是A1001 must be UNAVAILABLE。该结果只说明旧规划将事实与专业按整节点合并；不是将失败重命名为PASS。冻结后才在同一 reviewed change改spec范围/Scenario38及R07-REG-04/R07-CONTENT-03，加A1001正向事实、01002/01003/01000及专业扩展负向、授权与实际写入回归；不把原保护删除。
+
+验收必须覆盖：家长body无内部指令或诊断；原字段与共用schema/生成type一致，输入schema不退any；非法diagnosis/professionalApproved/source/score等字段被拒且零写；三用途、UNKNOWN/DECLINED/ESTIMATE、设备去重、旧band与under6负例保持；无权/跨案/错误target/包版本/node revision/Safety/Consent/Compliance拒绝；事实读不授权提交；旧幂等/重放/Scene路由/双F优先与不足冲突不变；真正专业问卷无批准仍不可用。JSON类型不能单独证明来源或专业批准。
+
+真实PG/HTTP测试与官方静态/类型/合同/全量CI由获准实施线运行并绑定准确Head，独立Audit2与Owner merge仍分离。前端正式合同、宿主/设计/微信验收在后续获准同步线做，不用本规划或旧13项替代。当前至少等待A1001最终文案/单源组件方案的独审及Freeze、共享writer窗口与正式下游准入；01002/01003继续各自现行受审范围，不在本线新增裁决；不得据旧“IMPLEMENT GATE OPEN”标题声称本增量可实施。

@@ -1345,3 +1345,33 @@ Phase 2, PHONE_USE_CONTRACT. A4010, A4011 and A4012 (V1-C07, V1-D24, V1-D26 and 
 - The authorized current read must distinguish the family's ACTIVE agreement from the independent open DRAFT or PENDING_CONFIRMATION in the same Case. Each visible version retains its identifier, version, draft revision and review state. One signature does not replace the ACTIVE agreement. The second valid signature atomically replaces it and closes the open revision.
 - Stored ACTIVE status alone does not establish current execution eligibility. The read must distinguish a valid execution basis from ACTIVE status under review, Safety Hold, loss of applicable Case or Scene eligibility, invalid upstream dependencies, or loss of child participation or applicable consent. Current read authorization still governs disclosure to each viewer. Previously confirmed versions and confirmation provenance remain historical facts.
 - Preserve the existing single-version current response for clients using that contract. This read changes no command, release decision, eligibility rule, execution period interpretation, professional content or historical artifact.
+
+
+## FE004 product fact collection — PROPOSED（2026-12-02）
+
+本节为原Scope012/Phase2的正式规划Draft候选，未Spec/Planning Freeze、未Audit1或新增实施准入。承接Base为正式Main dc955ee9ebed771ff0a3701e43b1c82697360aa9（#332/#333/#299均已合入；复用已审f7ba183eb80b70a5d378c0ada8ed3a4bbf41643a三文件候选）。上游为U05、V1-C02/C03/C21、V1-D01及当前产品A1001/01002/01003、文档使用规则5–7，技术§12.2/§12.3、§27/§28.11、§38；四份Authority方向/技术边界不变，不改Docs或创造专业批准。
+
+2026-12-03，Owner已同意仅按现有Docs的设备、用途、时长和实际影响事实采集范围推进正式规划，由总负责人复核后提交Draft；不记录Spec/Planning Freeze、题面发布或实施授权。原T1210的Evidence语义及历史验收保留，当前只规划事实呈现、来源/未知保真与单源技术合同。
+
+### 用途判定和当前可直行证据
+
+A1001现行产品正文明确要求采集设备、三类用途、最近两周分用途时长、睡眠/学习必要事务/现实活动影响及用户来源/估计；现有FR-005、§8.2和私有A1001Response已实现这些记录语义。因此按这些已批准事实规划简明说明与真实字段控制，不需把事实记录伪称新量表/专业审核。但现行R07展示范围与Scenario38仍明确将整个A1001置UNAVAILABLE，必须先将这一过度按节点分类的下游规划收敛并获独审，不能直接改测试求绿。本节仅提出该窄差异。
+
+01002/01003分别有原题/原A–F选项及用户报告、选择数、分流的产品来源；准确转录不自动批准任何专业用途。两节点保持各自现行受审范围和门禁，本A1001增量不另作用途裁决、改变可用性或发布题面。真正专业问卷/维度、评分、cutoff、临床/诊断解释、干预建议或Safety专业规则仍受使用规则5真实批准版本门禁，不能以PRODUCT_FROZEN一概放开。01000与其它专业包保持原门禁。
+
+- FR-FACT-01 [UPSTREAM:U05,V1-D01;A1001;原FR-005] A1001只给家长简明事实说明和真实字段映射；正文不照搬“记录/至少/向用户说明”等开发指令，也不出现Evidence、专业阈值、schema/字段路径等内部字样。保留真实产品来源与产品内容版本，question可为null；不得赋予虚构专业provenance、approved或诊断含义。
+- FR-FACT-02 [UPSTREAM:V1-C02/C03;A1001;原FR-003/005] 既有私有A1001Response需沿现有contracts schema单源发布，服务改为消费同一schema；导出的类型和正式生成组件服务前端专用事实控制。保持当前合法payload、dedup/校验和持久来源语义。保留generic response外层旧用法，不新增路由或通用表单框架，不复用A2003 interview。不能用手写前端字段类型或untyped any替代单源强类型。
+- FR-FACT-03 [UPSTREAM:A1001;原FR-005] 设备、三用途、分用途时长、三项影响的真实state与certainty映射必须逐字段一致；不以总时长/历史band给出判断。不知道/未采集/拒绝/不适用不补值；用户报告年龄不覆盖合规年龄。设备未知不能伪造OTHER；首批不新增历史band控件，旧band仅按既有适用年龄校验继续接受，不创造6岁以下band或统一最低年龄。
+- FR-FACT-04 [UPSTREAM:01002/01003;原FR-006/007/008] 仅保留两节点各自现行受审范围、原文/原选项及其既有使用后果，引用其正式审定来源；本增量不另行审定或放开题面。保留原始用户选择和未知/拒答等真实状态。01002最多两项、A不排他且可与F并选、含F既有01005优先；01003单项、其F在01002非F后保持01006路由；双F仍01005优先且不丢01003来源。不得把F视为临床确诊、重写标签或新增评分/阈值/专业解释。
+- FR-FACT-05 [UPSTREAM:使用规则5–7,V1-C21;原FR-015/016/019] 事实内容可见性不改变actor/Family/Case/target/当前版本、node可达性、Safety/Consent/Compliance、幂等及原子门禁；GET无写，提交在既有入口重验。PRODUCT_FROZEN不是专业资格；01002/01003保持各自当前门禁，未获批准的内容及真实专业内容保持UNAVAILABLE，不制造正规批准或全局跳过专业门禁。
+- FR-FACT-06 [UPSTREAM:U05;原Scenario38/R07] 正式验收替换必须在冻结范围内将“整节点全不可用”拆成明确可用的A1001产品事实与仍不可用的专业用途，并新增更强反例，不删掉保护。原R07-REG-04和Scenario38、R07-CONTENT-03当前仍有效；本Proposed未使旧失败消失，既有13项隔离schema检查不是官方PG/HTTP/CI或正式前端验收。
+
+### Proposed acceptance delta（未生效）
+
+| 现行范围 | 冻结本增量后的窄候选 | 保留/新增防护 |
+|---|---|---|
+| §12 API内容范围第8项/R07-REG-04/Scenario38将A1001、01002、01003整体列专业不可用 | 仅明确采纳A1001非专业事实说明；01002/01003在用途裁决前不改 | 真实产品来源、家长可读说明、无诊断/虚构批准；01000及未批准专业内容仍精确缺项 |
+| R07-CONTENT-03当前断言A1001 body/null、UNAVAILABLE | 改为授权实库读得A1001事实内容并与版本/来源绑定 | 增设01002/01003/01000不可用实测，非成员/跨案/漂移/安全阻断、拒绝零副作用不弱化 |
+| A1001Response私有、public responses.response泛型 | 单源共享schema与可生成的强类型组件，不改变旧合法提交 | 严格额外字段拒绝，UNKNOWN/DECLINED/ESTIMATE、去重、band细化及actual Evidence记录保持 |
+
+仅当相关用途/文案、单源组件和这一验收变化经独立规划审核并明确冻结，才可执行相应生产改动。01002与01003继续各自现行受审范围，不能用A1001许可代替其各自审定；两节点独立交付不作为本事实采集范围的新增审定任务。实现任务见[fact-collection-tasks.md](fact-collection-tasks.md)；历史tasks.md及其完成证据不改。
