@@ -21,7 +21,8 @@ export type RerankerOrchestrationDependencies = {
 };
 
 export type RerankPort = {
-  rerank(request: RerankRequest): Promise<RerankResult>;
+  /** Optionally enforce the caller's existing authorization at each physical send. */
+  rerank(request: RerankRequest, assertSendWindow?: (attemptTimeoutMs: number) => void): Promise<RerankResult>;
 };
 
 type ParsedResultItem = {
@@ -84,7 +85,7 @@ export function createReranker(
   const config = createRerankerConfig({ baseUrl: options.baseUrl });
 
   return {
-    async rerank(request: RerankRequest): Promise<RerankResult> {
+    async rerank(request, assertSendWindow): Promise<RerankResult> {
       // Validate all caller inputs locally before constructing or invoking any transport.
       const validation = validateRerankRequest(request);
       if (!validation.ok) {
@@ -95,7 +96,7 @@ export function createReranker(
       }
 
       const transport = resolveTransport(config, deps);
-      const parsed = await executeDashScopeRerank(validation.value, transport);
+      const parsed = await executeDashScopeRerank(validation.value, transport, assertSendWindow);
 
       return {
         provider: config.provider,

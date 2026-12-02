@@ -268,15 +268,19 @@ paths:
     post:
       tags: [participation]
       operationId: createParticipationResponse
-      summary: 本人提交参与回应消息
+      summary: 本人提交参与回应或 Goal 责任命令
       description: |
         只有 ACTIVE participation 的本人（resolved personId 等于 participation.person_id）可以提交
         回应消息；消息以 dialogue_message 记录，authorPersonId 等于本人。PENDING / DECLINED / EXPIRED /
         WITHDRAWN → 409 PARTICIPATION_STATE_CONFLICT；非本人 / 不存在 → 404 PARTICIPATION_NOT_FOUND；
         参与处理被 Compliance / Consent 门禁禁止 → 403 PARTICIPATION_PROCESSING_DISALLOWED。
         必须在 Idempotency-Key 请求头或 body 的 idempotencyKey 字段中提供幂等键。两处都有时以请求头为准，两处均缺失返回 422。
-        幂等：同 actor + command_type + key 返回原结果；同 key 不同 payload → 409。
-        该端点只写参与对话消息，不授予 Case 读取、不产生 Evidence、不自动 accept。
+        幂等：同 actor + command_type + key + payload 在当前授权与对应重放门禁通过后返回原结果；同 key 不同 payload → 409。
+        无 operation 的普通回应只写私密对话消息，不授予 Case 读取、不产生 Evidence、不自动 accept。
+        CONFIRM_GOAL_RESPONSIBILITY 仅记录通过当前参与、年龄、CASE 处理和精确 Goal 依据门禁的本人行动；
+        responsibility 提交时先裁剪首尾空白，再校验非空及长度，不改写正文。
+        RETRACT_GOAL_RESPONSIBILITY 仅撤回本人在同一参与范围内的精确来源，不要求继续使用许可。
+        两个命令返回独立最小回执，不返回对话或行动正文。
         本端点在 Slice 4 冻结时被明确 DEFERRED；其正式化由 final-bounded-remediation-20261127
         依据 Docs/V1技术设计.md §28.8 追加，Slice 4 其余六条路由与全部授权保护不变。
       security: [{ bearerAuth: [] }]
@@ -291,13 +295,19 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/CreateParticipationResponseRequest" }
+            schema:
+              oneOf:
+                - $ref: "#/components/schemas/CreateParticipationResponseRequest"
+                - $ref: "#/components/schemas/GoalResponsibilityParticipationRequest"
       responses:
         "201":
-          description: 本人回应消息已记录
+          description: 本人参与回应或 Goal 责任命令已记录
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/ParticipationResponseDto" }
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ParticipationResponseDto"
+                  - $ref: "#/components/schemas/GoalResponsibilityParticipationReceipt"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -308,7 +318,7 @@ paths:
         "404":
           $ref: "#/components/responses/ParticipationNotFound"
         "409":
-          description: participation 非法状态，或幂等 payload mismatch
+          description: participation 非法状态、Goal 责任依据变化或幂等 payload mismatch
           content:
             application/json:
               schema:
@@ -539,6 +549,50 @@ components:
         createdAt:
           type: string
           format: date-time
+
+    GoalResponsibilityParticipationRequest:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [operation, goalId, goalVersion, expectedCaseVersion, responsibility]
+          properties:
+            operation: { type: string, const: CONFIRM_GOAL_RESPONSIBILITY }
+            goalId: { type: string, format: uuid }
+            goalVersion: { type: integer, minimum: 1, maximum: 2147483647 }
+            expectedCaseVersion: { type: integer, minimum: 1, maximum: 2147483647 }
+            responsibility: { type: string, minLength: 1, maxLength: 2000 }
+            idempotencyKey: { type: string, minLength: 8, maxLength: 128 }
+        - type: object
+          additionalProperties: false
+          required: [operation, assertionId]
+          properties:
+            operation: { type: string, const: RETRACT_GOAL_RESPONSIBILITY }
+            assertionId: { type: string, format: uuid }
+            idempotencyKey: { type: string, minLength: 8, maxLength: 128 }
+
+    GoalResponsibilityParticipationReceipt:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [operation, participationId, goalId, basisGoalVersion, assertionId, recordedAt]
+          properties:
+            operation: { type: string, const: CONFIRM_GOAL_RESPONSIBILITY }
+            participationId: { type: string, format: uuid }
+            goalId: { type: string, format: uuid }
+            basisGoalVersion: { type: integer, minimum: 1, maximum: 2147483647 }
+            assertionId: { type: string, format: uuid }
+            recordedAt: { type: string, format: date-time }
+        - type: object
+          additionalProperties: false
+          required: [operation, participationId, goalId, basisGoalVersion, assertionId, recordedAt, retractedAssertionId]
+          properties:
+            operation: { type: string, const: RETRACT_GOAL_RESPONSIBILITY }
+            participationId: { type: string, format: uuid }
+            goalId: { type: string, format: uuid }
+            basisGoalVersion: { type: integer, minimum: 1, maximum: 2147483647 }
+            assertionId: { type: string, format: uuid, description: 撤回追加记录的 ID }
+            recordedAt: { type: string, format: date-time }
+            retractedAssertionId: { type: string, format: uuid, description: 被撤回的确认记录 ID }
 
     ParticipationResource:
       type: object

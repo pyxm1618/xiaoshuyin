@@ -216,6 +216,41 @@ async function assertFinding15SecurityDefinerPosture(
     };
   }
 
+  const { rows: [responsibilityMigration] } = await client.query(
+    "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = '059_goal_self_responsibility.sql') AS applied"
+  );
+  if (responsibilityMigration.applied) {
+    const { rows: privateTables } = await client.query(`
+      SELECT c.relname, r.rolname AS owner_name,
+             EXISTS (
+               SELECT 1
+                 FROM aclexplode(COALESCE(c.relacl, acldefault('r', c.relowner))) acl
+                WHERE acl.grantee = 0
+             ) AS public_access,
+             has_table_privilege('xiaoshuyin_app', c.oid,
+               'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN') AS app_access
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_roles r ON r.oid = c.relowner
+       WHERE n.nspname = 'app'
+         AND c.relname IN ('goal_responsibility_access', 'goal_responsibility_commit_keys')
+       ORDER BY c.relname
+    `);
+    expect(privateTables).toEqual([
+      { relname: 'goal_responsibility_access', owner_name: migratorRole, public_access: false, app_access: false },
+      { relname: 'goal_responsibility_commit_keys', owner_name: migratorRole, public_access: false, app_access: false },
+    ]);
+    Object.assign(expectedDefiners, {
+      'app.commit_goal_responsibility': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+      'app.goal_self_responsibility_valid': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
+      'app.guard_goal_responsibility_confirmation': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
+      'app.guard_goal_self_responsibility_insert': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
+      'app.invalidate_withdrawn_goal_responsibilities': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
+      'app.lock_goal_responsibility_family': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+      'app.validate_goal_self_responsibility_delta': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
+    });
+  }
+
   const actualKeys = rows
     .map((row) => `${row.schema_name}.${row.proname}`)
     .sort();
@@ -224,6 +259,16 @@ async function assertFinding15SecurityDefinerPosture(
   for (const row of rows) {
     const key = `${row.schema_name}.${row.proname}`;
     const expected = expectedDefiners[key]!;
+    if (key === 'app.commit_goal_responsibility') {
+      expect(row).toMatchObject({
+        signature: 'text, text, bytea',
+        result_type: 'TABLE(assertion_id uuid, goal_id uuid, basis_goal_version integer, recorded_at timestamp with time zone)',
+        volatility: 'v',
+      });
+    }
+    if (key === 'app.lock_goal_responsibility_family') {
+      expect(row).toMatchObject({ signature: 'uuid', result_type: 'void', volatility: 'v' });
+    }
     if (key === 'app.caregiver_draft_reader') {
       expect(row).toMatchObject({ signature: 'uuid, uuid', result_type: 'boolean', volatility: 's' });
     }

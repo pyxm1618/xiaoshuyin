@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "scenePackageVersion": "s26-stage-a-v1",
+  "query": {
+    "text": "在虚构的家庭里，怎样帮助孩子在约定的游戏时间结束后切换到下一项活动？",
+    "textSha256": "66f2ab2585c8ebc88fe5951c874dafd4dad63c2634db94725202cf285990dbab"
+  },
+  "instruction": "Rank candidates by relevance to the query.",
+  "versions": [
+    {
+      "id": "S01",
+      "text": "在虚构的青禾社区，家庭先同孩子约定游戏结束的时间，再用五分钟提示帮助切换到下一项活动。",
+      "textSha256": "5ead084cbfc400c9f75dd6c2c1ec150a5ec677fe1153b8a8d804f33f8608f17b",
+      "sourceRef": "synthetic:s26-stage-a:S01",
+      "sourceVersion": "1",
+      "sourceHash": "5ead084cbfc400c9f75dd6c2c1ec150a5ec677fe1153b8a8d804f33f8608f17b",
+      "locator": "/body",
+      "admit": true
+    },
+    {
+      "id": "S02",
+      "text": "在虚构的云屿家庭，游戏结束后把手柄放回收纳盒，接着一起选择散步或拼图。",
+      "textSha256": "174dfe225f7f772b6f8a5f36b076f47559871c4115ab62dd109d2d70f40dfaf7",
+      "sourceRef": "synthetic:s26-stage-a:S02",
+      "sourceVersion": "1",
+      "sourceHash": "174dfe225f7f772b6f8a5f36b076f47559871c4115ab62dd109d2d70f40dfaf7",
+      "locator": "/body",
+      "admit": true
+    },
+    {
+      "id": "S03",
+      "text": "在虚构的松桥图书角，借阅者先把读完的绘本放到归还架，再去挑选下一本。",
+      "textSha256": "d82fd2cdb0cfa56f61efd32c14bcb166e6750639280acd852a510aa556f835fb",
+      "sourceRef": "synthetic:s26-stage-a:S03",
+      "sourceVersion": "1",
+      "sourceHash": "d82fd2cdb0cfa56f61efd32c14bcb166e6750639280acd852a510aa556f835fb",
+      "locator": "/body",
+      "admit": true
+    },
+    {
+      "id": "S04",
+      "text": "在虚构的石溪活动室，活动结束前给参加者留出整理工具和向同伴告别的时间。",
+      "textSha256": "b113a40da80710d3f45abebf32957cf42218281d8a59f01a0ec35854d72bbfce",
+      "sourceRef": "synthetic:s26-stage-a:S04",
+      "sourceVersion": "1",
+      "sourceHash": "b113a40da80710d3f45abebf32957cf42218281d8a59f01a0ec35854d72bbfce",
+      "locator": "/body",
+      "admit": true
+    },
+    {
+      "id": "S05",
+      "text": "在虚构的竹海家庭，家人先约定一项双方都能遵守的共同规则，再讨论不方便时如何调整。",
+      "textSha256": "f82ad285c1b6c70b08d5f128e94627974cc3645758628effb7c6c1e92339e292",
+      "sourceRef": "synthetic:s26-stage-a:S05",
+      "sourceVersion": "1",
+      "sourceHash": "f82ad285c1b6c70b08d5f128e94627974cc3645758628effb7c6c1e92339e292",
+      "locator": "/body",
+      "admit": true
+    },
+    {
+      "id": "S06",
+      "text": "在虚构的灯塔手工课堂，老师用图卡展示活动顺序，让孩子提前知道下一步要做什么。",
+      "textSha256": "5c1477baa27b9134554b64faa1eb5d99f26a25359d2c659e3ecbeeff8c6d42e4",
+      "sourceRef": "synthetic:s26-stage-a:S06",
+      "sourceVersion": "1",
+      "sourceHash": "5c1477baa27b9134554b64faa1eb5d99f26a25359d2c659e3ecbeeff8c6d42e4",
+      "locator": "/body",
+      "admit": true
+    },
+    {
+      "id": "S07",
+      "text": "仅供本地拒绝控制：在虚构的海湾客厅，游戏结束前提醒孩子，并和孩子一起选择接下来的活动。",
+      "textSha256": "6f29384aaace916085aa47d1c52976716ae253004c2f2e309ad14a4b0f35f4e0",
+      "sourceRef": "synthetic:s26-stage-a:S07",
+      "sourceVersion": "1",
+      "sourceHash": "6f29384aaace916085aa47d1c52976716ae253004c2f2e309ad14a4b0f35f4e0",
+      "locator": "/body",
+      "admit": false
+    }
+  ],
+  "expected": {
+    "documentCount": 6,
+    "windows": 3,
+    "rerankLimit": 4,
+    "releaseLimit": 2,
+    "rejectionControl": "S07",
+    "rerankRule": "dense-cosine+sparse-inner-product;top-3-per-branch;min-max-equal-weight;ASCII-full-id-ties;top-4"
+  }
+}

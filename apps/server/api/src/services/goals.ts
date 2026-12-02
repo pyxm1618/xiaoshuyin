@@ -106,6 +106,13 @@ function rethrowKnown(error: unknown): never {
     typeof error === 'object' && error !== null
       ? (error as { code?: unknown }).code
       : undefined;
+  if (
+    code === '23514' &&
+    error instanceof Error &&
+    error.message === 'GOAL_RESPONSIBILITY_BASIS_CHANGED'
+  ) {
+    throw httpError('CASE_PHASE_CONFLICT', 'Goal responsibility basis changed');
+  }
   if (typeof code === 'string') {
     const mapped = toHttpError(code);
     if (mapped.statusCode < 500) {
@@ -277,10 +284,7 @@ async function lockGoalBasis(
   assertCaseGuards(caseRow, input.expectedCaseVersion, 'GOALS');
 
   const formulation = await lockCurrentProblemFormulation(tx, input.caseId);
-  if (
-    !formulation ||
-    !await isUsableProblemFormulationExecutionBasis(tx, formulation)
-  ) {
+  if (!formulation) {
     throw httpError(
       'CASE_PHASE_CONFLICT',
       'Current confirmed Problem Formulation required'
@@ -288,6 +292,15 @@ async function lockGoalBasis(
   }
 
   return { caseRow, formulation };
+}
+
+async function assertCurrentFormulationExecutionBasis(
+  tx: pg.PoolClient,
+  formulation: NonNullable<Awaited<ReturnType<typeof lockCurrentProblemFormulation>>>
+): Promise<void> {
+  if (!await isUsableProblemFormulationExecutionBasis(tx, formulation)) {
+    throw httpError('CASE_PHASE_CONFLICT', 'Current confirmed Problem Formulation required');
+  }
 }
 
 function assertExactFormulation(
@@ -317,19 +330,48 @@ function assertExactFormulation(
 
 async function assertGoalEvidence(
   tx: pg.PoolClient,
-  caseId: string,
-  contract: GoalContractInput
+  input: {
+    caseId: string;
+    actorPersonId: string;
+    contract: GoalContractInput;
+    formulationDependencies: readonly DependencyRef[];
+  }
 ): Promise<void> {
-  await assertGoalResponsibilityEvidence(
-    tx,
-    caseId,
-    contract.participantResponsibilities
+  const { caseId, contract } = input;
+  const actorPersonId = input.actorPersonId.toLowerCase();
+  const ownResponsibilities = contract.participantResponsibilities.filter(
+    (responsibility) => responsibility.personId.toLowerCase() === actorPersonId
   );
-  await revalidateStoredEvidenceDependencies(
-    tx,
-    caseId,
-    contract.dependencyRefs
+  await assertGoalResponsibilityEvidence(tx, caseId, ownResponsibilities);
+
+  const assertionDependencyIds = (dependencies: readonly DependencyRef[]) => new Set(
+    dependencies.flatMap((dependency) =>
+      dependency.type === 'EVIDENCE' && dependency.evidence.type === 'ASSERTION'
+        ? [dependency.evidence.id.toLowerCase()]
+        : [])
   );
+  const goalAssertions = assertionDependencyIds(contract.dependencyRefs);
+  const formulationAssertions = assertionDependencyIds(input.formulationDependencies);
+  const protectedCandidates = new Set<string>();
+  for (const responsibility of contract.participantResponsibilities) {
+    if (responsibility.personId.toLowerCase() === actorPersonId) continue;
+    for (const ref of responsibility.evidenceRefs) {
+      const id = ref.id.toLowerCase();
+      if (ref.type !== 'ASSERTION' || !goalAssertions.has(id) || formulationAssertions.has(id)) {
+        throw httpError('VALIDATION_ERROR', 'Participant responsibility requires an exact Goal assertion dependency');
+      }
+      protectedCandidates.add(id);
+    }
+  }
+
+  // This is only a shape check. 059 validates the persisted row on SAVE and
+  // the existing 037/044 transition validates it on CONFIRM. Marked sources
+  // remain inaccessible to the generic Evidence readers below.
+  await revalidateStoredEvidenceDependencies(tx, caseId, contract.dependencyRefs.filter(
+    (dependency) => dependency.type !== 'EVIDENCE' ||
+      dependency.evidence.type !== 'ASSERTION' ||
+      !protectedCandidates.has(dependency.evidence.id.toLowerCase())
+  ));
 
   const resolved = await resolveEvidenceRefs(tx, caseId, contract.baselineRefs);
   if (resolved.missing.length > 0) {
@@ -377,6 +419,7 @@ async function assertStoredGoalCurrent(
   tx: pg.PoolClient,
   input: {
     caseId: string;
+    actorPersonId: string;
     goal: GoalRow;
     formulation: {
       id: string;
@@ -395,7 +438,12 @@ async function assertStoredGoalCurrent(
   const contract = goalContractFromRow(input.goal);
   validateGoalContract(contract);
   assertExactFormulation(input.formulation, contract);
-  await assertGoalEvidence(tx, input.caseId, contract);
+  await assertGoalEvidence(tx, {
+    caseId: input.caseId,
+    actorPersonId: input.actorPersonId,
+    contract,
+    formulationDependencies: input.formulation.dependency_refs,
+  });
   await assertGoalDependencyConsents(tx, contract.dependencyRefs);
   await assertGoalPackageDependencies(tx, input.caseId, contract.dependencyRefs);
 
@@ -487,8 +535,15 @@ export async function saveGoal(
           },
           async () => {
             const { caseRow, formulation } = await lockGoalBasis(tx, input);
+            const active = await lockActiveGoal(tx, input.caseId);
+            await assertCurrentFormulationExecutionBasis(tx, formulation);
             assertExactFormulation(formulation, input.contract);
-            await assertGoalEvidence(tx, input.caseId, input.contract);
+            await assertGoalEvidence(tx, {
+              caseId: input.caseId,
+              actorPersonId: input.actor.personId,
+              contract: input.contract,
+              formulationDependencies: formulation.dependency_refs,
+            });
             await assertGoalDependencyConsents(
               tx,
               input.contract.dependencyRefs
@@ -508,7 +563,6 @@ export async function saveGoal(
               })
             );
 
-            const active = await lockActiveGoal(tx, input.caseId);
             if (active?.confirmation_state === 'CONFIRMED') {
               throw httpError(
                 'CASE_PHASE_CONFLICT',
@@ -637,8 +691,10 @@ export async function confirmGoal(
               );
             }
 
+            await assertCurrentFormulationExecutionBasis(tx, formulation);
             await assertStoredGoalCurrent(tx, {
               caseId: input.caseId,
+              actorPersonId: input.actor.personId,
               goal,
               formulation,
             });

@@ -18,6 +18,35 @@ import { listCurrentSceneEvidenceStatements, readDigitalUseAssessmentTarget } fr
 
 type Tx = PoolClient;
 
+// Names are allocated here, never supplied by callers. Distinct invocations
+// can share a transaction without releasing or rolling back another savepoint.
+let savepointSequence = 0;
+
+interface FormulationBusinessSavepoint {
+  release(): Promise<void>;
+  rollback(): Promise<void>;
+}
+
+export async function openFormulationBusinessSavepoint(
+  tx: Tx
+): Promise<FormulationBusinessSavepoint> {
+  savepointSequence += 1;
+  const name = `pf_business_${savepointSequence}`;
+  await tx.query(`SAVEPOINT ${name}`);
+
+  async function release(): Promise<void> {
+    await tx.query(`RELEASE SAVEPOINT ${name}`);
+  }
+
+  return {
+    release,
+    async rollback() {
+      await tx.query(`ROLLBACK TO SAVEPOINT ${name}`);
+      await release();
+    },
+  };
+}
+
 export const PROBLEM_FORMULATION_STATUSES = [
   'DRAFT',
   'PRESENTED',
@@ -726,6 +755,17 @@ export async function validateFormulationContent(
     content.exitConditions.length === 0
   )) {
     throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID', 'Digital Use working explanation is incomplete');
+  }
+
+  if (content.primaryProblem.evidenceRefs.length === 0) {
+    throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID', 'primaryProblem.evidenceRefs is empty');
+  }
+  const unsupportedFactorIndex = content.keyFactors.findIndex((factor) => factor.evidenceRefs.length === 0);
+  if (unsupportedFactorIndex !== -1) {
+    throw pfError(
+      'PROBLEM_FORMULATION_EVIDENCE_INVALID',
+      `keyFactors[${unsupportedFactorIndex}].evidenceRefs is empty`
+    );
   }
 
   const topLevelKeys = new Set(content.evidenceRefs.map(canonicalEvidenceKey));

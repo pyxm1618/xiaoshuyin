@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "changeId": "formulation-claim-sources",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "008-problem-formulation-core",
+      "specPath": "specs/008-problem-formulation-core",
+      "implementationPaths": ["packages/domain/src/problem-formulations.ts"]
+    }
+  ]
+}

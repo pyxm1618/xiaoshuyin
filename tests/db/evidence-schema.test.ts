@@ -169,7 +169,19 @@ describe('Evidence Core schema (T012)', () => {
   });
 
   it('assertions has exactly the frozen assertion columns', async () => {
-    expect(await columnsOf(client, 'assertions')).toEqual(ASSERTION_COLUMNS);
+    const { rows: [migration] } = await client.query(
+      "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = '059_goal_self_responsibility.sql') AS applied"
+    );
+    const responsibilityColumns = migration.applied ? [
+      'responsibility_basis_goal_row_id',
+      'responsibility_event',
+      'responsibility_lineage_expected',
+      'responsibility_lineage_target',
+      'responsibility_participation_id',
+    ] : [];
+    expect(await columnsOf(client, 'assertions')).toEqual(
+      [...ASSERTION_COLUMNS, ...responsibilityColumns].sort()
+    );
   });
 
   it('observations is a separate table with typed-value columns and no kind', async () => {

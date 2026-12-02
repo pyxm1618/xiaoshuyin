@@ -29,3 +29,9 @@ The following items concern the supplement only. They do not reopen Specify, cer
 - [x] Correct the two Owner dependencies to actual latest code: existing 14–17 responsibility consumer lacks the legitimate confirmed-source producer; under-14 CASE processing lacks approved scope and a real grant/re-consent entry. Keep current caregiver scope and old Consent scope unchanged.
 - [ ] Complete bounded independent review of the final supplement Head and record exact-head GitHub checks. This is review of the added trust/paths/acceptance, not a fresh whole-slice Audit 1 or implementation Audit 2.
 - [ ] Owner merges the exact finite admission before the development PR consumes it; development then proves every TC case and the updated T004/T005 VERIFY contract on its own exact Head.
+
+## T006 feasibility planning review
+
+- [x] The Owner confirmed an explicit caregiver answer before activation, scoped to the exact plan and current protective conditions.
+- [ ] Independently review the exact planning head for FR-003 and FR-006 traceability, strict transport and actual authority inputs. Confirm the separate answer preserves exact confirmation, old plan reads, the T004/T005 prerequisite and the T007 order.
+- [ ] Confirm the exact ownership and forward migration proposal for the validation and confirmation fields before implementation. Confirm the approval and publication owners before production activation.

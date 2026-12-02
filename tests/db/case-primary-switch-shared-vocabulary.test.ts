@@ -7,6 +7,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import pg from 'pg';
 import { createAdminPool } from '../setup/db.js';
+import { goalResponsibilityMigration } from '../setup/migrations.js';
 import { phase4DraftGatewayApplied } from '../setup/phase4-migration-inventory.js';
 
 const EXPECTED_AUDIT_EVENTS = [
@@ -178,11 +179,16 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
     expect(new Set(values)).toEqual(new Set(EXPECTED_RESOURCE_TYPES));
   });
 
-  it('idempotency_keys.command_type preserves the exact reviewed vocabulary through Phase 5 C3', async () => {
+  it('idempotency_keys.command_type preserves the exact vocabulary of the applied migrations', async () => {
     const values = literalsOf(await definition('idempotency_keys_command_type_check'));
     const gatewayApplied = await phase4DraftGatewayApplied(admin);
+    const { rows: [migration] } = await admin.query<{ applied: boolean }>(
+      'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+      [goalResponsibilityMigration],
+    );
     expect(new Set(values)).toEqual(new Set([
       ...EXPECTED_COMMANDS,
+      ...(migration?.applied ? ['GOAL_RESPONSIBILITY_CONFIRM', 'GOAL_RESPONSIBILITY_RETRACT'] : []),
       ...(gatewayApplied ? ['CASE_SELECT_INTERVENTION', 'CASE_PROPOSE_PLAN'] : []),
     ]));
   });

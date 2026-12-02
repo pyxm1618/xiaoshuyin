@@ -481,6 +481,51 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     else expectCurrent(after, destination);
   });
 
+  it('keeps the A2001 fallback hidden when no validated intent decision or repeat release is supplied', async () => {
+    // The suite disables model access. This fixture supplies no trusted intent
+    // decision or repeat release, so these writes exercise raw capture only.
+    const f = await fixture('a2001-raw-dialogue');
+    const scene = await triage(f, false, 'A', 'A');
+    expectCurrent(scene, 'A2001');
+
+    const readNode = () => app.inject({
+      method: 'GET', url: `/api/v1/cases/${f.caseId}/scene/nodes/A2001`,
+      headers: auth(f.manager.token),
+    });
+    async function expectInitialInvitation() {
+      const detail = await readNode();
+      expect(detail.statusCode, detail.body).toBe(200);
+      expect(detail.json().content.question.options.map((option: { value: string }) => option.value))
+        .toEqual(['GENERAL_ADVICE']);
+    }
+
+    await expectInitialInvitation();
+    for (const content of ['嗯，让我再想想', '我也说不清楚']) {
+      const command = {
+        method: 'POST' as const,
+        url: `/api/v1/cases/${f.caseId}/messages`,
+        headers: commandHeaders(f.manager.token),
+        payload: { content },
+      };
+      const receipt = await app.inject(command);
+      expect(receipt.statusCode, receipt.body).toBe(201);
+      expect(receipt.json()).toMatchObject({
+        id: expect.any(String), caseId: f.caseId, recordedAt: expect.any(String),
+      });
+      const replay = await app.inject(command);
+      expect(replay.statusCode, replay.body).toBe(201);
+      expect(replay.json()).toEqual(receipt.json());
+
+      const stored = await admin.query(
+        'SELECT id, content FROM dialogue_messages WHERE case_id = $1 AND content = $2',
+        [f.caseId, content]
+      );
+      expect(stored.rows).toEqual([{ id: receipt.json().id, content }]);
+      await expectInitialInvitation();
+      await expectInitialInvitation();
+    }
+  });
+
   it('runs the full canonical Slice 12 production orchestration without LLM, RAG, or network route truth', async () => {
     visitedNodes.clear();
     networkRouteTruthCalls = 0;

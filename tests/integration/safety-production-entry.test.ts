@@ -495,6 +495,42 @@ describe('Phase 5 / C2 Safety production entry / resolve', () => {
     expect(await fixture.countCaseEvents(held.id)).toBe(eventsBefore);
   });
 
+  it('preserves an existing hold when the production rule is unavailable', async () => {
+    const open = await newCase();
+    const openInput = {
+      actor: owner,
+      caseId: open.id,
+      operationKey: operationKey('open-rule-missing'),
+    };
+    await expect(runSafetyProductionEntry(fixture.pool, openInput)).rejects.toMatchObject({
+      code: 'SAFETY_PRECHECK_INVALID',
+    });
+
+    const held = await enterHeldCase();
+    const heldInput = {
+      actor: owner,
+      caseId: held.id,
+      operationKey: operationKey('held-rule-missing'),
+    };
+    const outsider = await fixture.login('unrelated-held-reader');
+    await fixture.createFamily(outsider, 'unrelated-held-reader');
+    await expect(runSafetyProductionEntry(fixture.pool, { ...heldInput, actor: outsider }))
+      .rejects.toMatchObject({ code: 'CASE_NOT_FOUND' });
+    const riskBefore = await fixture.countRiskEvents(held.id);
+    const eventsBefore = await fixture.countCaseEvents(held.id);
+
+    await expect(runSafetyProductionEntry(fixture.pool, heldInput)).resolves.toEqual({
+      kind: 'ALREADY_HELD',
+      caseId: held.id,
+      caseVersion: held.version,
+    });
+    expect((await fixture.getCase(held.id)).status).toBe('SAFETY_HOLD');
+    expect((await fixture.getCase(held.id)).version).toBe(held.version);
+    expect(await fixture.countRiskEvents(held.id)).toBe(riskBefore);
+    expect(await fixture.countCaseEvents(held.id)).toBe(eventsBefore);
+    expect(await fixture.countRiskEvents(open.id)).toBe(0);
+  });
+
   it('fails closed when the Case revision changes after evaluation', async () => {
     const created = await newCase();
     const before = await fixture.getCase(created.id);

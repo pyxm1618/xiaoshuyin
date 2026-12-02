@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "changeId": "phase4-t002-caregiver-followup-producer",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "phase4-caregiver-action-plan",
+      "specPath": "specs/phase4-caregiver-action-plan",
+      "implementationPaths": [
+        "apps/server/api/src/db/caregiver-followup-queue.ts"
+      ]
+    }
+  ]
+}
