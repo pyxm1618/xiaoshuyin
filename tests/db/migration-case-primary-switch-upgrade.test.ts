@@ -1233,6 +1233,8 @@ describe('current-main 001–006 -> Slice 7 007 populated upgrade (S7-III-M03)',
 
   it('upgrades to all current migrations, then replays with zero new migrations and a stable schema', async () => {
     const beforeCurrentUpgrade = await rowSnapshot(seed);
+    const historicalCases = beforeCurrentUpgrade.cases!;
+    expect(historicalCases.c).toBeGreaterThan(0);
     const upgradeOutput = runMigrator(upgradeUrl);
     expect(upgradeOutput).toContain(
       `Migration complete: ${repoMigrationFiles.length - historicalMigrationFiles.length} new, ${historicalMigrationFiles.length} previously applied.`
@@ -1261,6 +1263,13 @@ describe('current-main 001–006 -> Slice 7 007 populated upgrade (S7-III-M03)',
           ...message,
           initial_statement_case_version: null,
           initial_statement_source: null,
+        })),
+      },
+      cases: {
+        ...historicalCases,
+        rows: historicalCases.rows.map((historicalCase) => ({
+          ...historicalCase,
+          creation_mode: null,
         })),
       },
     });

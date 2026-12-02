@@ -311,6 +311,7 @@ export function registerCaseRoutes(app: FastifyInstance, pool: pg.Pool) {
               familyId,
               createdByPersonId: personId,
               isPrimary,
+              creationMode: startPrimary ? 'START_PRIMARY' : null,
             });
 
             await insertCaseEvent(tx, {

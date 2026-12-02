@@ -13,6 +13,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import type pg from 'pg';
 import { z } from 'zod';
 import {
+  AssessmentStartValidationError,
   CompleteDigitalUseNodeRequest,
   DigitalUseNodeResponse,
   DigitalUseSceneResponse,
@@ -117,6 +118,7 @@ export function registerDigitalUseAssessmentRoutes(
         response: {
           200: DigitalUseSceneResponse,
           ...MutationErrors,
+          422: AssessmentStartValidationError,
         },
       },
     },
@@ -133,6 +135,7 @@ export function registerDigitalUseAssessmentRoutes(
         targetPersonId: body.targetPersonId,
         expectedCaseVersion: body.expectedCaseVersion,
         idempotencyKey,
+        ...('mode' in body ? { initialStatementId: body.initialStatementId.toLowerCase() } : {}),
       });
       if ('status' in result) return (reply as FastifyReply).status(result.status).send(result.body);
       return reply.status(200).send(result);

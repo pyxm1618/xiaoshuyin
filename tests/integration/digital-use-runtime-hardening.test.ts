@@ -11,10 +11,11 @@ import {
   commandHeaders,
   createFamily,
   createMember,
+  login,
   loginWithLabel,
   type LoginResult,
 } from '../setup/api.js';
-import { createCase } from '../setup/participation.js';
+import { createCase, withdrawParticipation } from '../setup/participation.js';
 import {
   insertSceneArtifact,
   lockFamilyForPrimaryDecision,
@@ -112,8 +113,14 @@ describe('T1218 Digital Use runtime hardening', () => {
     await app.close();
   });
 
-  async function fixture(label: string, targetApp: FastifyInstance = app, boundChild?: LoginResult): Promise<Fixture> {
-    const manager = await loginWithLabel(targetApp, `du-hard-${label}`);
+  async function assessmentIntake(
+    label: string,
+    targetApp: FastifyInstance,
+    boundChild?: LoginResult,
+    createPayload: Record<string, unknown> = {},
+    managerSession?: LoginResult,
+  ) {
+    const manager = managerSession ?? await loginWithLabel(targetApp, `du-hard-${label}`);
     const family = await createFamily(targetApp, manager.token, `du-hard-${label}`);
     expect(family.statusCode).toBe(201);
     const familyId = family.json().id as string;
@@ -138,11 +145,21 @@ describe('T1218 Digital Use runtime hardening', () => {
       expect(target.statusCode, target.body).toBe(201);
       targetPersonId = target.json().personId as string;
     }
-    const kase = await createCase(targetApp, manager.token, `du-hard-${label}`);
+    const createHeaders = commandHeaders(manager.token, `du-hard-${label}`);
+    const kase = await targetApp.inject({
+      method: 'POST', url: '/api/v1/cases', headers: createHeaders, payload: createPayload,
+    });
     expect(kase.statusCode).toBe(201);
     const caseId = kase.json().id as string;
     const initialVersion = kase.json().version as number;
+    return { manager, targetPersonId, familyId, caseId, initialVersion, createHeaders };
+  }
 
+  async function fixture(
+    label: string, targetApp: FastifyInstance = app, boundChild?: LoginResult, managerSession?: LoginResult,
+  ): Promise<Fixture> {
+    const { manager, targetPersonId, familyId, caseId, initialVersion } =
+      await assessmentIntake(label, targetApp, boundChild, {}, managerSession);
     const message = await targetApp.inject({
       method: 'POST',
       url: `/api/v1/cases/${caseId}/messages`,
@@ -194,6 +211,318 @@ describe('T1218 Digital Use runtime hardening', () => {
       },
     });
   }
+
+  it.each(['current W2', 'stale W2', 'other actor W2', 'no carrier', 'legacy dialogue', 'legacy assertion'] as const)(
+    'W3 assessment entry keeps one authoritative source for %s',
+    async (source) => {
+      const label = 'w3-' + source.toLowerCase().replaceAll(' ', '-');
+      const { manager, targetPersonId, familyId, caseId, initialVersion } = await assessmentIntake(label, app);
+      let expectedVersion = initialVersion;
+      let expectedRef: { type: 'DIALOGUE_MESSAGE' | 'ASSERTION'; id: string } | null = null;
+      if (source.endsWith(' W2')) {
+        const initial = await app.inject({
+          method: 'POST', url: `/api/v1/cases/${caseId}/messages`,
+          headers: commandHeaders(manager.token, `${label}-w2`),
+          payload: {
+            mode: 'INITIAL_PROBLEM_STATEMENT', content: 'Initial description of the concern.',
+            expectedCaseVersion: initialVersion, source: 'RELAYED_BY_SUBMITTER',
+            submission: { kind: 'CASE_SCOPED' },
+          },
+        });
+        expect(initial.statusCode, initial.body).toBe(201);
+        if (source === 'current W2') {
+          expectedRef = { type: 'DIALOGUE_MESSAGE', id: initial.json().id };
+        } else if (source === 'stale W2') {
+          const next = await admin.query(
+            'UPDATE cases SET version = version + 1 WHERE id = $1 RETURNING version',
+            [caseId],
+          );
+          expectedVersion = next.rows[0].version;
+          const staleReceipt = await app.inject({
+            method: 'POST', url: `/api/v1/cases/${caseId}/assessments`,
+            headers: commandHeaders(manager.token, `${label}-start-receipt`),
+            payload: {
+              mode: 'INITIAL_PROBLEM_STATEMENT', expectedCaseVersion: expectedVersion,
+              targetPersonId, initialStatementId: initial.json().id,
+            },
+          });
+          expect(staleReceipt.statusCode, staleReceipt.body).toBe(422);
+          expect(staleReceipt.json().code).toBe('TRACEABLE_PROBLEM_STATEMENT_REQUIRED');
+        } else {
+          const other = await loginWithLabel(app, `${label}-other`);
+          await admin.query('INSERT INTO family_members (family_id, person_id) VALUES ($1, $2)',
+            [familyId, other.personId]);
+          await admin.query(
+            'UPDATE dialogue_messages SET actor_account_id = $1, source_person_id = $2 WHERE id = $3',
+            [other.accountId, other.personId, initial.json().id],
+          );
+        }
+      }
+
+      if (source.endsWith(' W2') || source === 'legacy dialogue') {
+        const ordinary = await app.inject({
+          method: 'POST', url: `/api/v1/cases/${caseId}/messages`,
+          headers: commandHeaders(manager.token, `${label}-chat`),
+          payload: { content: 'An ordinary follow-up message.' },
+        });
+        expect(ordinary.statusCode, ordinary.body).toBe(201);
+        if (source === 'legacy dialogue') expectedRef = { type: 'DIALOGUE_MESSAGE', id: ordinary.json().id };
+      }
+      if (source === 'legacy assertion') {
+        const assertion = await withRlsTransaction(appPool, {
+          familyId, accountId: manager.accountId, personId: manager.personId, purpose: 'FAMILY_MANAGEMENT',
+        }, (tx) => recordStatement(tx, {
+          familyId, caseId, actorAccountId: manager.accountId,
+          actorPersonId: manager.personId, purpose: 'FAMILY_MANAGEMENT',
+        }, {
+          subjectPersonId: manager.personId, sourcePersonId: manager.personId,
+          sourceKind: 'SELF_STATEMENT', occurredTimeState: 'UNKNOWN',
+          confirmationStatus: 'UNCONFIRMED', content: 'A traceable statement of the concern.',
+        }));
+        expectedRef = { type: 'ASSERTION', id: assertion.id };
+      }
+
+      const startHeaders = commandHeaders(manager.token, `${label}-start`);
+      const start = () => app.inject({
+        method: 'POST', url: `/api/v1/cases/${caseId}/assessments`,
+        headers: startHeaders,
+        payload: { expectedCaseVersion: expectedVersion, targetPersonId },
+      });
+      const first = await start();
+      const replay = await start();
+      expect(replay.statusCode, replay.body).toBe(first.statusCode);
+      expect(replay.json()).toEqual(first.json());
+      const [nodes, currentCase, targets, events] = await Promise.all([
+        admin.query('SELECT input_refs FROM scene_node_states WHERE case_id = $1', [caseId]),
+        admin.query('SELECT phase, version FROM cases WHERE id = $1', [caseId]),
+        admin.query('SELECT target_person_id FROM digital_use_assessment_context WHERE case_id = $1', [caseId]),
+        admin.query("SELECT id FROM case_events WHERE case_id = $1 AND event_type = 'CASE_ASSESSMENT_STARTED'", [caseId]),
+      ]);
+      if (expectedRef) {
+        expect(first.statusCode, first.body).toBe(200);
+        expect(first.json().currentNode).toMatchObject({ nodeCode: 'A1001', inputRefs: [expectedRef] });
+        expect(nodes.rows).toEqual([{ input_refs: [expectedRef] }]);
+        expect(currentCase.rows).toEqual([{ phase: 'ASSESSMENT', version: expectedVersion + 1 }]);
+        expect(targets.rows).toEqual([{ target_person_id: targetPersonId }]);
+        expect(events.rows).toHaveLength(1);
+      } else {
+        expect(first.statusCode, first.body).toBe(422);
+        expect(first.json()).toMatchObject({ code: 'TRACEABLE_PROBLEM_STATEMENT_REQUIRED' });
+        expect(nodes.rows).toEqual([]);
+        expect(currentCase.rows).toEqual([{ phase: 'INTAKE', version: expectedVersion }]);
+        expect(targets.rows).toEqual([]);
+        expect(events.rows).toEqual([]);
+      }
+    },
+  );
+
+  it.each([false, true])('W1 creation origin protects W3 with historical creation = %s', async (historical) => {
+    const createPayload = historical ? {} : { mode: 'START_PRIMARY' };
+    const { manager, targetPersonId, familyId, caseId, initialVersion, createHeaders } =
+      await assessmentIntake(`w1-origin-${historical}`, app, undefined, createPayload);
+    const create = (headers: ReturnType<typeof commandHeaders>, payload: object) =>
+      app.inject({ method: 'POST', url: '/api/v1/cases', headers, payload });
+    const continued = await create(commandHeaders(manager.token), { mode: 'START_PRIMARY' });
+    expect(continued.statusCode, continued.body).toBe(200);
+    expect(continued.json().id).toBe(caseId);
+    expect(continued.json()).not.toHaveProperty('creationMode');
+    const creationReplay = await create(createHeaders, createPayload);
+    expect(creationReplay.statusCode, creationReplay.body).toBe(201);
+    expect(creationReplay.json().id).toBe(caseId);
+
+    // Change the current manager on the synthetic Family to exercise a
+    // different Account/Person with real manager authority on the same Case.
+    const actor = historical ? manager : await loginWithLabel(app, 'w1-origin-transferred-manager');
+    if (!historical) {
+      await admin.query('INSERT INTO family_members (family_id, person_id) VALUES ($1, $2)',
+        [familyId, actor.personId]);
+      await admin.query(
+        `INSERT INTO person_compliance_profiles (person_id, age_band, minor_mode, verified_source)
+         VALUES ($1, 'ADULT', false, 'SELF_STATEMENT')`, [actor.personId],
+      );
+      await admin.query('UPDATE families SET created_by_person_id = $1 WHERE id = $2',
+        [actor.personId, familyId]);
+    }
+    const postMessage = (payload: object) => app.inject({
+      method: 'POST', url: `/api/v1/cases/${caseId}/messages`, headers: commandHeaders(actor.token), payload,
+    });
+    const ordinary = await postMessage({ content: 'Ordinary message in the same version of the Case' });
+    expect(ordinary.statusCode, ordinary.body).toBe(201);
+    const start = (headers: ReturnType<typeof commandHeaders>, extra = {}, expectedCaseVersion = initialVersion) =>
+      app.inject({
+        method: 'POST', url: `/api/v1/cases/${caseId}/assessments`, headers,
+        payload: { expectedCaseVersion, targetPersonId, ...extra },
+      });
+    const legacyHeaders = commandHeaders(actor.token, 'w1-origin-legacy-start');
+    const legacy = await start(legacyHeaders);
+    expect(legacy.statusCode, legacy.body).toBe(historical ? 200 : 422);
+    const replay = await start(legacyHeaders);
+    expect(replay.statusCode, replay.body).toBe(legacy.statusCode);
+    expect(replay.json()).toEqual(legacy.json());
+    const state = await admin.query(
+      `SELECT c.phase, c.version, c.creation_mode,
+              (SELECT count(*)::int FROM scene_node_states WHERE case_id = c.id) AS nodes,
+              (SELECT count(*)::int FROM digital_use_assessment_context WHERE case_id = c.id) AS targets,
+              (SELECT count(*)::int FROM case_events WHERE case_id = c.id AND event_type = 'CASE_ASSESSMENT_STARTED') AS events,
+              (SELECT count(*)::int FROM business_audit_events WHERE resource_id = c.id AND event_type = 'CASE_ASSESSMENT_STARTED') AS audits,
+              (SELECT array_agg(response_status) FROM idempotency_keys WHERE actor_account_id = $2
+                AND command_type = 'CASE_START_ASSESSMENT') AS start_receipts
+         FROM cases c WHERE c.id = $1`,
+      [caseId, actor.accountId],
+    );
+    if (historical) {
+      expect(state.rows).toEqual([{
+        phase: 'ASSESSMENT', version: initialVersion + 1, creation_mode: null,
+        nodes: 1, targets: 1, events: 1, audits: 1, start_receipts: [200],
+      }]);
+      expect(legacy.json().currentNode.inputRefs).toEqual([{ type: 'DIALOGUE_MESSAGE', id: ordinary.json().id }]);
+      return;
+    }
+
+    expect(legacy.json().code).toBe('TRACEABLE_PROBLEM_STATEMENT_REQUIRED');
+    expect(state.rows).toEqual([{
+      phase: 'INTAKE', version: initialVersion, creation_mode: 'START_PRIMARY',
+      nodes: 0, targets: 0, events: 0, audits: 0, start_receipts: [422],
+    }]);
+    const receipt = await postMessage({
+      mode: 'INITIAL_PROBLEM_STATEMENT', content: 'The current manager’s initial statement',
+      source: 'SELF_STATEMENT', expectedCaseVersion: initialVersion, submission: { kind: 'CASE_SCOPED' },
+    });
+    expect(receipt.statusCode, receipt.body).toBe(201);
+    const creatorMode = { mode: 'INITIAL_PROBLEM_STATEMENT', initialStatementId: receipt.json().id };
+    const legacyAfterW2 = await start(commandHeaders(actor.token));
+    expect(legacyAfterW2.statusCode, legacyAfterW2.body).toBe(422);
+    const strict = await start(commandHeaders(actor.token), creatorMode);
+    expect(strict.statusCode, strict.body).toBe(200);
+    expect(strict.json().currentNode.inputRefs).toEqual([{ type: 'DIALOGUE_MESSAGE', id: receipt.json().id }]);
+    const resume = await start(commandHeaders(actor.token), {}, strict.json().caseVersion);
+    expect(resume.statusCode, resume.body).toBe(200);
+    expect(resume.json().currentNode.inputRefs).toEqual(strict.json().currentNode.inputRefs);
+    const finalOrigin = await admin.query('SELECT creation_mode FROM cases WHERE id = $1', [caseId]);
+    expect(finalOrigin.rows).toEqual([{ creation_mode: 'START_PRIMARY' }]);
+    const privilege = await appPool.query(
+      `SELECT has_column_privilege(current_user, 'cases', 'creation_mode', 'UPDATE') AS can_update`,
+    );
+    expect(privilege.rows).toEqual([{ can_update: false }]);
+  });
+
+  it('W3 initial-statement mode requires the current receipt and binds it to start idempotency', async () => {
+    const { manager, targetPersonId, caseId, initialVersion } = await assessmentIntake('w3-receipt', app);
+    const url = `/api/v1/cases/${caseId}/assessments`;
+    const legacy = { expectedCaseVersion: initialVersion, targetPersonId };
+    const current = { ...legacy, mode: 'INITIAL_PROBLEM_STATEMENT' };
+    const invoke = (headers: ReturnType<typeof commandHeaders>, payload: object) =>
+      app.inject({ method: 'POST', url, headers, payload });
+    const postMessage = (payload: object) => app.inject({
+      method: 'POST', url: `/api/v1/cases/${caseId}/messages`,
+      headers: commandHeaders(manager.token, 'w3-dedicated-message'), payload,
+    });
+
+    for (const invalidPayload of [current, { ...legacy, initialStatementId: crypto.randomUUID() },
+      { ...current, initialStatementId: 'not a UUID' }, { ...current, mode: 'OTHER' }]) {
+      const invalid = await invoke(commandHeaders(manager.token), invalidPayload);
+      expect(invalid.statusCode, invalid.body).toBe(422);
+      expect(invalid.json().code).toBe('VALIDATION_ERROR');
+    }
+
+    const ordinary = await postMessage({ content: 'Ordinary follow-up text' });
+    expect(ordinary.statusCode, ordinary.body).toBe(201);
+    const ordinaryId = ordinary.json().id;
+    const foreign = await assessmentIntake('w3-receipt-foreign', app);
+    const foreignReceipt = await app.inject({
+      method: 'POST', url: `/api/v1/cases/${foreign.caseId}/messages`,
+      headers: commandHeaders(foreign.manager.token),
+      payload: {
+        mode: 'INITIAL_PROBLEM_STATEMENT', content: 'A different Case statement',
+        source: 'SELF_STATEMENT', expectedCaseVersion: foreign.initialVersion,
+        submission: { kind: 'CASE_SCOPED' },
+      },
+    });
+    expect(foreignReceipt.statusCode, foreignReceipt.body).toBe(201);
+    for (const deniedId of [ordinaryId, crypto.randomUUID(), foreignReceipt.json().id]) {
+      const denied = await invoke(commandHeaders(manager.token), { ...current, initialStatementId: deniedId });
+      expect(denied.statusCode, denied.body).toBe(422);
+      expect(denied.json().code).toBe('TRACEABLE_PROBLEM_STATEMENT_REQUIRED');
+    }
+
+    const receipt = await postMessage({
+      mode: 'INITIAL_PROBLEM_STATEMENT', content: 'Current initial statement',
+      source: 'SELF_STATEMENT', expectedCaseVersion: initialVersion, submission: { kind: 'CASE_SCOPED' },
+    });
+    expect(receipt.statusCode, receipt.body).toBe(201);
+    const initialStatementId = receipt.json().id;
+    const payload = { ...current, initialStatementId };
+    const startHeaders = commandHeaders(manager.token, 'w3-dedicated-success');
+    const [started, replay] = await Promise.all([invoke(startHeaders, payload), invoke(startHeaders, payload)]);
+    expect(started.statusCode, started.body).toBe(200);
+    expect(started.json().currentNode.inputRefs).toEqual([{ type: 'DIALOGUE_MESSAGE', id: initialStatementId }]);
+    expect(replay.statusCode, replay.body).toBe(200);
+    expect(replay.json()).toEqual(started.json());
+
+    const mismatch = await invoke(startHeaders, { ...payload, initialStatementId: ordinaryId });
+    expect(mismatch.statusCode, mismatch.body).toBe(409);
+    expect(mismatch.json().code).toBe('IDEMPOTENCY_PAYLOAD_MISMATCH');
+    const switchRoute = await invoke(startHeaders, legacy);
+    expect(switchRoute.statusCode, switchRoute.body).toBe(409);
+    expect(switchRoute.json().code).toBe('IDEMPOTENCY_PAYLOAD_MISMATCH');
+
+    const newKey = await invoke(commandHeaders(manager.token), { ...payload, expectedCaseVersion: started.json().caseVersion });
+    expect(newKey.statusCode, newKey.body).toBe(409);
+    expect(newKey.json().code).toBe('CASE_PHASE_CONFLICT');
+    const scene = await app.inject({
+      method: 'GET', url: `/api/v1/cases/${caseId}/scene`, headers: auth(manager.token),
+    });
+    expect(scene.statusCode, scene.body).toBe(200);
+    expect(scene.json().currentNode.inputRefs).toEqual(started.json().currentNode.inputRefs);
+  });
+
+  it('W3 rolls back the owner slot and all Case effects if A1001 initialization fails', async () => {
+    const { manager, targetPersonId, caseId, initialVersion } = await assessmentIntake('w3-fault', app);
+    const assessmentUrl = `/api/v1/cases/${caseId}/assessments`;
+    const receipt = await app.inject({
+      method: 'POST', url: `/api/v1/cases/${caseId}/messages`,
+      headers: commandHeaders(manager.token),
+      payload: {
+        mode: 'INITIAL_PROBLEM_STATEMENT', content: 'Initial statement before an injected Scene fault',
+        source: 'SELF_STATEMENT', expectedCaseVersion: initialVersion, submission: { kind: 'CASE_SCOPED' },
+      },
+    });
+    expect(receipt.statusCode, receipt.body).toBe(201);
+    const headers = commandHeaders(manager.token, 'w3-fault-start');
+    const start = () => app.inject({
+      method: 'POST', url: assessmentUrl, headers,
+      payload: {
+        mode: 'INITIAL_PROBLEM_STATEMENT', initialStatementId: receipt.json().id,
+        expectedCaseVersion: initialVersion, targetPersonId,
+      },
+    });
+    // The constraint targets this fixture in the isolated test database.
+    try {
+      await admin.query(`ALTER TABLE scene_node_states ADD CONSTRAINT test_w3_a1001_fault
+        CHECK (case_id <> '${caseId}' OR node_code <> 'A1001')`);
+      const failed = await start();
+      expect(failed.statusCode, failed.body).toBe(500);
+      const state = await admin.query(
+        `SELECT c.phase, c.version,
+                EXISTS(SELECT FROM scene_node_states WHERE case_id = c.id) AS has_node,
+                EXISTS(SELECT FROM digital_use_assessment_context WHERE case_id = c.id) AS has_target,
+                EXISTS(SELECT FROM case_events WHERE case_id = c.id AND event_type = 'CASE_ASSESSMENT_STARTED') AS has_event,
+                EXISTS(SELECT FROM business_audit_events WHERE resource_id = c.id AND event_type = 'CASE_ASSESSMENT_STARTED') AS has_audit,
+                EXISTS(SELECT FROM idempotency_keys WHERE actor_account_id = $2 AND command_type = 'CASE_START_ASSESSMENT') AS has_slot
+           FROM cases c WHERE c.id = $1`,
+        [caseId, manager.accountId],
+      );
+      expect(state.rows).toEqual([{
+        phase: 'INTAKE', version: initialVersion, has_node: false, has_target: false,
+        has_event: false, has_audit: false, has_slot: false,
+      }]);
+    } finally {
+      await admin.query('ALTER TABLE scene_node_states DROP CONSTRAINT IF EXISTS test_w3_a1001_fault');
+    }
+    const repeated = await start();
+    expect(repeated.statusCode, repeated.body).toBe(200);
+    expect(repeated.json().currentNode.inputRefs).toEqual([{ type: 'DIALOGUE_MESSAGE', id: receipt.json().id }]);
+  });
 
   it.each(['OTHER_MEMBER_RELAY', 'GUARDIAN_RELAY'] as const)('R3 binds a minor and records %s provenance', async (sourceKind) => {
     const fixtureState = await fixture('r3-target');
@@ -4709,7 +5038,16 @@ describe('T1218 Digital Use runtime hardening', () => {
 
   it('Slice 14 A4012 keeps old ACTIVE truth until the replacement is independently reconfirmed', async () => {
     const child = await loginWithLabel(app, `s14-revision-child-${crypto.randomUUID()}`);
-    const f = await fixture('s14-revision', app, child);
+    const managerLoginCode = `du-hard-s14-revision-${crypto.randomUUID()}`;
+    const managerSession = await login(app, managerLoginCode);
+    const f = await fixture('s14-revision', app, child, managerSession);
+    const url = `/api/v1/cases/${f.caseId}/digital-use/contract/current/versions`;
+    const readVersions = (token: string) => app.inject({
+      method: 'GET', url, headers: auth(token),
+    });
+    const initial = await readVersions(f.manager.token);
+    expect(initial.statusCode, initial.body).toBe(404);
+    expect(initial.json().code).toBe('PHONE_USE_CONTRACT_NOT_FOUND');
     await admin.query(`INSERT INTO family_members(family_id,person_id) VALUES($1,$2) ON CONFLICT DO NOTHING`,[f.familyId,child.personId]);
     const p=await admin.query<{id:string}>(
       `INSERT INTO case_participants(family_id,case_id,person_id,state,invite_token_hash,invite_expires_at,created_by_person_id,accepted_at)
@@ -4722,6 +5060,10 @@ describe('T1218 Digital Use runtime hardening', () => {
     const terms={purpose:v('p'),phoneUseRules:v('r'),executionPeriod:v('e'),parentSupportMeasures:v('s'),supervisionMeasures:v('m'),incentives:v('i'),breachResponsibilities:v('b')};
     const draft=await app.inject({method:'POST',url:`/api/v1/cases/${f.caseId}/digital-use/contract/drafts`,headers:commandHeaders(f.manager.token,'s14-rev-draft'),payload:{expectedCaseVersion:f.caseVersion,adultPartyPersonId:f.manager.personId,childPartyPersonId:child.personId,childParticipationId:p.rows[0]!.id,sourceTemplateVersion:'phone-use-contract-v1',dependencyRefs:[],terms}});
     expect(draft.statusCode,draft.body).toBe(201);
+    const initialDraftRead = await readVersions(f.manager.token);
+    expect(initialDraftRead.statusCode, initialDraftRead.body).toBe(200);
+    expect(initialDraftRead.json()).toEqual({ activeVersion: null, openRevision: draft.json() });
+
     const [adult,childResponse]=await Promise.all([
       app.inject({method:'POST',url:`/api/v1/cases/${f.caseId}/digital-use/contract/1/confirm`,headers:commandHeaders(f.manager.token,'s14-rev-adult'),payload:{expectedCaseVersion:f.caseVersion,expectedDraftRevision:1}}),
       app.inject({method:'POST',url:`/api/v1/cases/${f.caseId}/digital-use/contract/1/confirm`,headers:commandHeaders(child.token,'s14-rev-child'),payload:{expectedCaseVersion:f.caseVersion,expectedDraftRevision:1}}),
@@ -4735,6 +5077,45 @@ describe('T1218 Digital Use runtime hardening', () => {
       app.inject({method:'POST',url:`/api/v1/cases/${f.caseId}/digital-use/contract/1/revise`,headers:commandHeaders(f.manager.token,'s14-rev-b'),payload:{expectedCaseVersion:f.caseVersion,expectedActiveDraftRevision:1,updateTrigger:'PERIOD_COMPLETE',updateReason:'Execution period completed'}}),
     ]);
     expect([r1.statusCode,r2.statusCode].sort()).toEqual([201,409]);
+
+    const readLegacyCurrent = () => app.inject({
+      method: 'GET', url: `/api/v1/cases/${f.caseId}/digital-use/contract/current`,
+      headers: auth(f.manager.token),
+    });
+    const legacyAfterDraft = await readLegacyCurrent();
+    expect(legacyAfterDraft.statusCode, legacyAfterDraft.body).toBe(200);
+    expect(legacyAfterDraft.json()).toEqual((r1.statusCode === 201 ? r1 : r2).json());
+
+    const expectVersions = async (
+      token: string, active: object, openRevision: object | null,
+    ) => {
+      const read = await readVersions(token);
+      expect(read.statusCode, read.body).toBe(200);
+      expect(read.json()).toEqual({
+        activeVersion: { contract: active, execution: { status: 'EXECUTABLE' } },
+        openRevision,
+      });
+    };
+    const reentered = await login(app, managerLoginCode);
+    expect(reentered).toMatchObject({ accountId: f.manager.accountId, personId: f.manager.personId });
+    expect(reentered.token).not.toBe(f.manager.token);
+    f.manager = reentered;
+    const activeDraftView = await readVersions(reentered.token);
+    expect(activeDraftView.statusCode, activeDraftView.body).toBe(200);
+    const v1 = activeDraftView.json().activeVersion.contract;
+    expect(v1).toMatchObject({
+      id: active1.rows[0].id, familyId: f.familyId, caseId: f.caseId,
+      version: 1, draftRevision: 1, status: 'ACTIVE', reviewState: 'CURRENT',
+      parentConfirmation: { accountId: f.manager.accountId, personId: f.manager.personId },
+      childConfirmation: { accountId: child.accountId, personId: child.personId },
+    });
+    await expectVersions(f.manager.token, v1, legacyAfterDraft.json());
+    await expectVersions(child.token, v1, legacyAfterDraft.json());
+    const outside = await fixture('s14-current-versions-outsider');
+    const outsideRead = await readVersions(outside.manager.token);
+    expect(outsideRead.statusCode, outsideRead.body).toBe(404);
+    expect(outsideRead.json()).toEqual({ code: 'PHONE_USE_CONTRACT_NOT_FOUND', message: 'PHONE_USE_CONTRACT_NOT_FOUND' });
+
 
     const pending=await admin.query(
       `SELECT version,status,supersedes_id,parent_confirmation,child_confirmation
@@ -4791,6 +5172,17 @@ describe('T1218 Digital Use runtime hardening', () => {
     expect(confirmAdult.json().status).toBe('PENDING_CONFIRMATION');
     const stillOld=await admin.query(`SELECT version,status FROM digital_use_contract_versions WHERE case_id=$1 AND status='ACTIVE'`,[f.caseId]);
     expect(stillOld.rows).toEqual([{version:1,status:'ACTIVE'}]);
+    const legacyAfterFirstSignature = await readLegacyCurrent();
+    expect(legacyAfterFirstSignature.statusCode, legacyAfterFirstSignature.body).toBe(200);
+    expect(legacyAfterFirstSignature.json()).toEqual(confirmAdult.json());
+    await expectVersions(f.manager.token, v1, confirmAdult.json());
+    await expectVersions(child.token, v1, confirmAdult.json());
+    expect(confirmAdult.json()).toMatchObject({
+      parentConfirmation: { accountId: f.manager.accountId, draftRevision: 3 },
+      childConfirmation: null,
+    });
+
+
 
     const childV2Key='s14-rev-confirm-child';
     const cleanupSupersedeFault=await installFaultTrigger({
@@ -4815,6 +5207,8 @@ describe('T1218 Digital Use runtime hardening', () => {
       {version:1,status:'ACTIVE',child_ok:true},
       {version:2,status:'PENDING_CONFIRMATION',child_ok:false},
     ]);
+    await expectVersions(f.manager.token, v1, confirmAdult.json());
+
     const confirmChild=await app.inject({
       method:'POST',url:`/api/v1/cases/${f.caseId}/digital-use/contract/2/confirm`,
       headers:commandHeaders(child.token,childV2Key),
@@ -4822,6 +5216,10 @@ describe('T1218 Digital Use runtime hardening', () => {
     });
     expect(confirmChild.statusCode,confirmChild.body).toBe(200);
     expect(confirmChild.json().status).toBe('ACTIVE');
+    await expectVersions(f.manager.token, confirmChild.json(), null);
+    await expectVersions(child.token, confirmChild.json(), null);
+    expect((await readLegacyCurrent()).json()).toEqual(confirmChild.json());
+
 
     const final=await admin.query(`SELECT version,status,supersedes_id FROM digital_use_contract_versions WHERE case_id=$1 ORDER BY version`,[f.caseId]);
     expect(final.rows).toEqual([
@@ -4884,6 +5282,43 @@ describe('T1218 Digital Use runtime hardening', () => {
       [f.caseId]
     );
     expect(activeAfterNewProblem.rows).toEqual([{version:2,status:'ACTIVE'}]);
+
+    const thirdVersionFirstSignature = await app.inject({
+      method: 'POST', url: `/api/v1/cases/${f.caseId}/digital-use/contract/3/confirm`,
+      headers: commandHeaders(f.manager.token, 's14-rev-confirm-v3-adult'),
+      payload: { expectedCaseVersion: f.caseVersion, expectedDraftRevision: 1 },
+    });
+    expect(thirdVersionFirstSignature.statusCode, thirdVersionFirstSignature.body).toBe(200);
+    expect(thirdVersionFirstSignature.json().status).toBe('PENDING_CONFIRMATION');
+    await expectVersions(child.token, confirmChild.json(), thirdVersionFirstSignature.json());
+
+    const beforeWithdrawal = await admin.query(
+      `SELECT * FROM digital_use_contract_versions WHERE case_id=$1 ORDER BY version`, [f.caseId]);
+    expect(beforeWithdrawal.rows[0]).toMatchObject({
+      id: v1.id,
+      status: 'SUPERSEDED',
+      parent_confirmation: v1.parentConfirmation,
+      child_confirmation: v1.childConfirmation,
+    });
+    const withdrawn = await withdrawParticipation(app, child.token, p.rows[0]!.id);
+    expect(withdrawn.statusCode, withdrawn.body).toBe(200);
+    expect(withdrawn.json().state).toBe('WITHDRAWN');
+    const childAfterWithdrawal = await readVersions(child.token);
+    expect(childAfterWithdrawal.statusCode, childAfterWithdrawal.body).toBe(404);
+    expect(childAfterWithdrawal.json()).toEqual({ code: 'PHONE_USE_CONTRACT_NOT_FOUND', message: 'PHONE_USE_CONTRACT_NOT_FOUND' });
+    const managerAfterWithdrawal = await readVersions(f.manager.token);
+    expect(managerAfterWithdrawal.statusCode, managerAfterWithdrawal.body).toBe(200);
+    expect(managerAfterWithdrawal.json()).toEqual({
+      activeVersion: {
+        contract: confirmChild.json(),
+        execution: { status: 'BLOCKED', reasonCode: 'PHONE_USE_CONTRACT_CONSENT_BLOCKED' },
+      },
+      openRevision: thirdVersionFirstSignature.json(),
+    });
+    const afterWithdrawal = await admin.query(
+      `SELECT * FROM digital_use_contract_versions WHERE case_id=$1 ORDER BY version`, [f.caseId]);
+    expect(afterWithdrawal.rows).toEqual(beforeWithdrawal.rows);
+
   });
 
 
@@ -5318,7 +5753,30 @@ describe('T1218 Digital Use runtime hardening', () => {
     expect(childConfirm.statusCode,childConfirm.body).toBe(200);
     expect(childConfirm.json().status).toBe('ACTIVE');
 
+    const readVersions = (token: string) => app.inject({
+      method: 'GET', url: `/api/v1/cases/${f.caseId}/digital-use/contract/current/versions`,
+      headers: auth(token),
+    });
+    const current = await readVersions(child.token);
+    expect(current.statusCode, current.body).toBe(200);
+    expect(current.json()).toEqual({
+      activeVersion: { contract: childConfirm.json(), execution: { status: 'EXECUTABLE' } },
+      openRevision: null,
+    });
+
     await insertTimelineArtifact(f,2,a1.id);
+
+    for (const party of [f.manager, child]) {
+      const blocked = await readVersions(party.token);
+      expect(blocked.statusCode, blocked.body).toBe(200);
+      expect(blocked.json()).toEqual({
+        activeVersion: {
+          contract: childConfirm.json(),
+          execution: { status: 'BLOCKED', reasonCode: 'PHONE_USE_CONTRACT_STALE_REVISION' },
+        },
+        openRevision: null,
+      });
+    }
 
     const support=await app.inject({
       method:'GET',
@@ -5378,6 +5836,26 @@ describe('T1218 Digital Use runtime hardening', () => {
     const active1=await admin.query(`SELECT id,status FROM digital_use_contract_versions WHERE case_id=$1 AND version=1`,[f.caseId]);
     expect(active1.rows[0].status).toBe('ACTIVE');
 
+    const currentVersions = (token: string) => app.inject({
+      method: 'GET', url: `/api/v1/cases/${f.caseId}/digital-use/contract/current/versions`,
+      headers: auth(token),
+    });
+    for (const party of [f.manager, child]) {
+      const executable = await currentVersions(party.token);
+      expect(executable.statusCode, executable.body).toBe(200);
+      expect(executable.json()).toMatchObject({
+        activeVersion: {
+          contract: {
+            id: active1.rows[0].id, version: 1, status: 'ACTIVE',
+            dependencyRefs: [{ type: 'DIALOGUE_MESSAGE', id: f.messageId }],
+          },
+          execution: { status: 'EXECUTABLE' },
+        },
+        openRevision: null,
+      });
+    }
+
+
 
     const before=(await admin.query(`SELECT * FROM digital_use_contract_versions WHERE case_id=$1 AND version=1`,[f.caseId])).rows[0];
     await withRlsTransaction(appPool,{familyId:f.familyId,accountId:f.manager.accountId,personId:f.manager.personId,purpose:'FAMILY_MANAGEMENT'},async tx=>{
@@ -5386,6 +5864,16 @@ describe('T1218 Digital Use runtime hardening', () => {
     const current=await app.inject({method:'GET',url:`/api/v1/cases/${f.caseId}/digital-use/contract/current`,headers:auth(f.manager.token)});
     expect(current.statusCode,current.body).toBe(200);
     expect(current.json()).toMatchObject({version:1,status:'ACTIVE',reviewState:'NEEDS_REVIEW'});
+    const needsReview = await currentVersions(f.manager.token);
+    expect(needsReview.statusCode, needsReview.body).toBe(200);
+    expect(needsReview.json()).toEqual({
+      activeVersion: {
+        contract: current.json(),
+        execution: { status: 'BLOCKED', reasonCode: 'PHONE_USE_CONTRACT_STALE_REVISION' },
+      },
+      openRevision: null,
+    });
+
     const node=(await admin.query(`SELECT revision FROM scene_node_states WHERE case_id=$1 AND node_code='A4011'`,[f.caseId])).rows[0];
     for(const action of ['FAQ_VIEWED','PERIOD_COMPLETE','NEW_PROBLEM']){
       const blocked=await respondSceneNode(f,'A4011',node.revision,{
@@ -5403,6 +5891,13 @@ describe('T1218 Digital Use runtime hardening', () => {
     const reviewed=await app.inject({method:'POST',url,headers,payload});
     expect(reviewed.statusCode,reviewed.body).toBe(200);
     expect(reviewed.json()).toMatchObject({id:before.id,version:1,draftRevision:1,status:'ACTIVE',reviewState:'CURRENT'});
+    const restored = await currentVersions(child.token);
+    expect(restored.statusCode, restored.body).toBe(200);
+    expect(restored.json()).toEqual({
+      activeVersion: { contract: reviewed.json(), execution: {status: 'EXECUTABLE'} },
+      openRevision: null,
+    });
+
     const replay=await app.inject({method:'POST',url,headers,payload});
     expect(replay.statusCode,replay.body).toBe(200);
     expect(replay.json()).toEqual(reviewed.json());
@@ -5429,6 +5924,20 @@ describe('T1218 Digital Use runtime hardening', () => {
     expect(history).toHaveLength(2);
     expect(history[0]).toMatchObject({version:1,status:'SUPERSEDED',review_state:'NEEDS_REVIEW',phone_use_rules:before.phone_use_rules,parent_confirmation:before.parent_confirmation,child_confirmation:before.child_confirmation});
     expect(history[1]).toMatchObject({version:2,status:'ACTIVE',review_state:'CURRENT',phone_use_rules:changedTerms.phoneUseRules});
+
+    await admin.query(`UPDATE cases SET status='SAFETY_HOLD' WHERE id=$1`, [f.caseId]);
+    for (const party of [f.manager, child]) {
+      const held = await currentVersions(party.token);
+      expect(held.statusCode, held.body).toBe(200);
+      expect(held.json()).toMatchObject({
+        activeVersion: {
+          contract: { version: 2, status: 'ACTIVE', reviewState: 'CURRENT' },
+          execution: { status: 'BLOCKED', reasonCode: 'SAFETY_HOLD_BLOCKED' },
+        },
+        openRevision: null,
+      });
+    }
+
   });
 
 

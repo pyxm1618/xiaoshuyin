@@ -36,6 +36,7 @@ import {
   lockCurrentProfessionalReviewAssignmentAtReview,
   lockSceneCase,
   nextPhoneUseContractVersion,
+  readPhoneUseContractCurrentVersions,
   recordAdultContractConfirmationCas,
   recordChildContractConfirmationCas,
   revalidateStoredEvidenceDependencies,
@@ -59,8 +60,12 @@ import {
   resolvePhoneUseContractContent,
   routeDigitalUseTopology,
 } from '@xiaoshuyin/scenes/digital-use';
-import type { PhoneUseContractTermsType } from '@xiaoshuyin/contracts';
-import { setProfessionalReleaseReviewerContext, withRlsTransaction } from '../db/tx.js';
+import {
+  PhoneUseContractExecutionBlockReason,
+  type PhoneUseContractExecutionType,
+  type PhoneUseContractTermsType,
+} from '@xiaoshuyin/contracts';
+import { setFamilyContext, setProfessionalReleaseReviewerContext, withRlsTransaction } from '../db/tx.js';
 import {
   decideFamilyAction,
   isKnownAuthorizationDenial,
@@ -519,6 +524,140 @@ export async function getPhoneUseContractCurrent(
    await assertBoundAssessmentCompliance(tx, input);
    return dto(row);
  });
+}
+
+type PhoneUseContractReadScope = { actor: DigitalUseActor; familyId: string; caseId: string };
+
+async function childCanReadContractVersion(
+ tx: pg.PoolClient, input: PhoneUseContractReadScope, row: PhoneUseContractVersionRow,
+): Promise<boolean> {
+ try {
+  const participation = await resolvePhoneUseContractChildParticipationForConfirmation(tx, {
+   familyId: input.familyId, caseId: input.caseId, childPersonId: row.child_party_person_id,
+   boundParticipationId: row.child_participation_id,
+  });
+  await requirePhoneUseContractChildConfirmation(tx, {
+   accountId: input.actor.accountId, personId: input.actor.personId,
+   familyId: input.familyId, caseId: input.caseId,
+   contract: { ...row, child_participation_id: participation.id }, participation,
+  });
+  await assertBoundAssessmentCompliance(tx, input);
+  return true;
+ } catch (error) {
+  if (isKnownAuthorizationDenial(error)) return false;
+  if (error instanceof Error && 'code' in error && (
+   error.code === 'PHONE_USE_CONTRACT_NOT_FOUND' ||
+   error.code === 'PHONE_USE_CONTRACT_INVALID_PAYLOAD' ||
+   error.code === 'PHONE_USE_CONTRACT_CONSENT_BLOCKED' ||
+   error.code === 'COMPLIANCE_BLOCKED' ||
+   error.code === 'TARGET_SCOPE_INVALID'
+  )) return false;
+  throw error;
+ }
+}
+
+async function readActivePhoneUseContractExecution(
+ tx: pg.PoolClient, input: PhoneUseContractReadScope,
+ caseRow: NonNullable<Awaited<ReturnType<typeof lockSceneCase>>>,
+ active: PhoneUseContractVersionRow, isManager: boolean,
+): Promise<PhoneUseContractExecutionType> {
+ try {
+  assertNodeCasePreconditions(caseRow, resolveDigitalUseRuntimeNode('A4011'), caseRow.version);
+  if (!isPhoneUseContractAuthoritativeExecutionBasis(active)) {
+   throw contractError('PHONE_USE_CONTRACT_STALE_REVISION');
+  }
+  await assertCurrentDigitalUseProblemFormulation(tx, input.caseId,
+   isManager ? 'FAMILY_MANAGEMENT' : 'AUTHORIZED_CONTRACT_CONFIRMATION');
+  if (isManager) await assertBoundAssessmentCompliance(tx, input);
+  const binding = await getScenePackageBinding(tx, input.caseId);
+  if (binding !== DIGITAL_USE_PACKAGE_VERSION) {
+   throw contractError(binding === null ? 'SCENE_NODE_UNREACHABLE' : 'STALE_SCENE_PACKAGE');
+  }
+  const node = await getSceneNodeState(tx, input.caseId, 'A4011');
+  if (!node || (node.status !== 'AVAILABLE' && node.status !== 'IN_PROGRESS' && node.status !== 'COMPLETED')) {
+   throw contractError('SCENE_NODE_UNREACHABLE');
+  }
+  if (node.scene_package_version !== binding) throw contractError('STALE_SCENE_PACKAGE');
+  await assertRecordedDigitalUseSolutionStage(tx, input.caseId, binding);
+  resolvePhoneUseContractContent(active.source_template_version);
+  if (isManager) {
+   const participation = active.child_participation_id
+    ? await lockParticipationById(tx, active.child_participation_id) : null;
+   if (!participation || participation.family_id !== input.familyId || participation.case_id !== input.caseId ||
+       participation.person_id !== active.child_party_person_id || participation.state !== 'ACTIVE' ||
+       !await isParticipationProcessingAllowed(tx, participation.person_id)) {
+    throw contractError('PHONE_USE_CONTRACT_CONSENT_BLOCKED');
+   }
+  }
+  await assertPhoneUseContractDependencies(tx, {
+   actor: active.parent_confirmation
+    ? { accountId: active.parent_confirmation.accountId, personId: active.parent_confirmation.personId }
+    : input.actor,
+   familyId: input.familyId, caseId: input.caseId, dependencyRefs: active.dependency_refs,
+  });
+  return { status: 'EXECUTABLE' };
+ } catch (error) {
+  if (error instanceof Error && 'code' in error) {
+   // The dependency validator reports an invalid stored reference using the input-error code.
+   const reason = PhoneUseContractExecutionBlockReason.safeParse(
+    error.code === 'PHONE_USE_CONTRACT_INVALID_PAYLOAD' ? 'PHONE_USE_CONTRACT_STALE_REVISION' : error.code,
+   );
+   if (reason.success) return { status: 'BLOCKED', reasonCode: reason.data };
+  }
+  throw error;
+ }
+}
+
+export async function getPhoneUseContractCurrentVersions(
+ pool: pg.Pool, input: PhoneUseContractReadScope,
+) {
+ try {
+  return await withRlsTransaction(pool, {
+   familyId: input.familyId, accountId: input.actor.accountId, personId: input.actor.personId,
+   purpose: 'FAMILY_MANAGEMENT', isolationLevel: 'REPEATABLE READ',
+  }, async tx => {
+   const managerDecision = await decideFamilyAction(tx, {
+    accountId: input.actor.accountId, personId: input.actor.personId,
+    familyId: input.familyId, caseId: input.caseId,
+    action: 'CASE_READ_ASSESSMENT_SCENE', purpose: 'FAMILY_MANAGEMENT',
+    resource: { type: 'CASE', familyId: input.familyId, caseId: input.caseId },
+   });
+   const isManager = managerDecision.decision === 'ALLOW';
+   if (!isManager) await setFamilyContext(tx, input.familyId, input.actor.personId, 'PHONE_USE_CONTRACT');
+
+   const rows = await readPhoneUseContractCurrentVersions(tx, input);
+   if (rows.length === 0 || !await lockFamilyForPrimaryDecision(tx, input.familyId)) {
+    throw contractError('PHONE_USE_CONTRACT_NOT_FOUND');
+   }
+   const caseRow = await lockSceneCase(tx, input.caseId);
+   if (!caseRow || caseRow.family_id !== input.familyId) throw contractError('PHONE_USE_CONTRACT_NOT_FOUND');
+
+   const target = await readDigitalUseAssessmentTarget(tx, input.caseId);
+   let active: PhoneUseContractVersionRow | null = null;
+   let open: PhoneUseContractVersionRow | null = null;
+   for (const row of rows) {
+    if (row.child_party_person_id !== target || (!isManager && !await childCanReadContractVersion(tx, input, row))) continue;
+    if (row.status === 'ACTIVE') active = row;
+    else open = row;
+   }
+   if (!active && !open) throw contractError('PHONE_USE_CONTRACT_NOT_FOUND');
+   return {
+    activeVersion: active ? {
+     contract: dto(active),
+     execution: await readActivePhoneUseContractExecution(tx, input, caseRow, active, isManager),
+    } : null,
+    openRevision: open ? dto(open) : null,
+   };
+  });
+ } catch (error) {
+  if (error instanceof Error && 'code' in error) {
+   if (error.code === '40001') throw contractError('STALE_CASE_VERSION');
+   if (error.code === '42501' && error.message === 'FAMILY_MEMBERSHIP_REQUIRED') {
+    throw contractError('PHONE_USE_CONTRACT_NOT_FOUND');
+   }
+  }
+  throw error;
+ }
 }
 
 export async function createPhoneUseContractDraft(

@@ -23,6 +23,10 @@ const CASE_OPERATIONS: Record<string, string> = {
   'POST /api/v1/cases/:id/messages': '/api/v1/cases/{id}/messages',
   'POST /api/v1/cases/:id/goals': '/api/v1/cases/{id}/goals',
   'POST /api/v1/cases/:id/switch-primary': '/api/v1/cases/{id}/switch-primary',
+  'GET /api/v1/cases/:id/digital-use/contract/current':
+    '/api/v1/cases/{id}/digital-use/contract/current',
+  'GET /api/v1/cases/:id/digital-use/contract/current/versions':
+    '/api/v1/cases/{id}/digital-use/contract/current/versions',
   'POST /api/v1/cases/:id/scene/nodes/:nodeCode/responses':
     '/api/v1/cases/{id}/scene/nodes/{nodeCode}/responses',
 };

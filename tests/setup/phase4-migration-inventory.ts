@@ -6,10 +6,24 @@ type CatalogReader = Pick<Client, 'query'>;
 export const phase4DraftMigrationFile = '045_phase4_caregiver_action_plan.sql';
 export const phase4DraftTables = ['intervention_instances', 'plan_versions'] as const;
 export const phase4ExecutionMigrationFile = '053_phase4_caregiver_plan_execution.sql';
+export const phase4PlanActivationMigrationFile = '062_phase4_caregiver_plan_feasibility.sql';
+export const phase4PlanActivationCaseEvents = ['CAREGIVER_PLAN_ACTIVATED'] as const;
+export const phase4PlanActivationAuditEvents = ['CAREGIVER_PLAN_FEASIBILITY_RECORDED', 'CAREGIVER_PLAN_ACTIVATED'] as const;
+export const phase4PlanActivationCommands = ['CASE_PLAN_FEASIBILITY', 'CASE_CONFIRM_PLAN'] as const;
+
+export async function phase4PlanActivationApplied(client: CatalogReader): Promise<boolean> {
+  const { rows: [migration] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    [phase4PlanActivationMigrationFile],
+  );
+  return migration!.applied;
+}
+
 export const phase4ExecutionTables = ['case_followup_schedules', 'tasks'] as const;
 const phase4BoundaryMigrationFile = '056_phase4_caregiver_plan_boundary.sql';
 const phase4BoundaryTable = 'plan_version_interventions';
 export const phase4StorageTables = [...phase4DraftTables, ...phase4ExecutionTables, phase4BoundaryTable] as const;
+
 export async function phase4DraftStorageApplied(client: CatalogReader): Promise<boolean> {
   const { rows: [migration] } = await client.query<{ applied: boolean }>(
     'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
@@ -54,6 +68,33 @@ export async function expectPhase4DraftPolicyInventory(client: CatalogReader): P
     },
   ]);
   expect(rows).toEqual(applied ? expected : []);
+}
+
+export async function phase4DraftGatewayApplied(client: CatalogReader): Promise<boolean> {
+  const { rows: [migration] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    ['048_phase4_caregiver_draft_gateway.sql'],
+  );
+  return migration!.applied;
+}
+
+export async function expectPhase4GatewayDefinitionPolicy(client: CatalogReader): Promise<boolean> {
+  const applied = await phase4DraftGatewayApplied(client);
+  const { rows } = await client.query(
+    `SELECT tablename, policyname, permissive, roles::text[] AS roles, cmd, qual, with_check
+       FROM pg_policies
+      WHERE schemaname = 'public' AND policyname = 'intervention_definitions_caregiver_gateway_read'`,
+  );
+  expect(rows).toEqual(applied ? [{
+    tablename: 'intervention_definitions',
+    policyname: 'intervention_definitions_caregiver_gateway_read',
+    permissive: 'PERMISSIVE',
+    roles: ['xiaoshuyin_migrator'],
+    cmd: 'SELECT',
+    qual: "((app_current_purpose() = 'FAMILY_MANAGEMENT'::text) AND app.caregiver_draft_reader(app_family_id(), app_person_id()))",
+    with_check: null,
+  }] : []);
+  return applied;
 }
 
 export async function expectPhase4ExecutionInventory(client: CatalogReader): Promise<void> {

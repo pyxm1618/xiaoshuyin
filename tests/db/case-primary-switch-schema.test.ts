@@ -172,12 +172,13 @@ describe('case primary switch schema (T722)', () => {
     ).rejects.toThrow();
   });
 
-  it('cases still has exactly nine columns', async () => {
-    const { rows } = await admin.query(
-      `SELECT count(*)::int AS c
+  it('cases has exactly ten columns including the creation provenance marker', async () => {
+    const { rows } = await admin.query<{ column_name: string }>(
+      `SELECT column_name
          FROM information_schema.columns
         WHERE table_schema = 'public' AND table_name = 'cases'`
     );
-    expect(rows[0].c).toBe(9);
+    expect(rows).toHaveLength(10);
+    expect(rows.map(({ column_name }) => column_name)).toContain('creation_mode');
   });
 });

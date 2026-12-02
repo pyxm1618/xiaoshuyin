@@ -8,6 +8,7 @@
  */
 
 import { predecessorTableNames } from '../setup/phase4-migration-inventory.js';
+import { expectDialogueRunMigrationInventory } from '../setup/migrations.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { existsSync } from 'node:fs';
 import pg from 'pg';
@@ -83,7 +84,9 @@ describe('Evidence scope guard (T029)', () => {
     for (const table of APPROVED_TABLES) {
       expect(names, `missing approved table ${table}`).toContain(table);
     }
+    const dialogueRunApplied = await expectDialogueRunMigrationInventory(verifyPool);
     for (const table of FORBIDDEN_TABLES) {
+      if (dialogueRunApplied && table === 'ai_runs') continue;
       expect(names, `forbidden table ${table}`).not.toContain(table);
     }
     const evidenceLike = names.filter((n: string) => /evidence|assert|observ|dialogue/i.test(n));

@@ -608,6 +608,37 @@ export async function previewCurrentInterventionEligibilityInTransaction(
   return (await readCurrentInterventionEligibilityInTransaction(...inputs)).result;
 }
 
+/**
+ * A release owner may attest an exact set in one decision. Single-release
+ * resolve/revalidate calls cannot implement this contract by iteration.
+ */
+export type CaregiverCatalogReleaseSetVerifier = (
+  scope: Readonly<{ familyId: string; caseId: string; scenePackageVersion: string }>,
+  decisions: readonly InterventionEligibilityResult[],
+) => Promise<boolean>;
+
+type CatalogProfessionalAuthority = InterventionProfessionalAuthorityProvider & {
+  verifyCaregiverReleaseSet?: CaregiverCatalogReleaseSetVerifier;
+};
+
+export async function verifyCaregiverCatalogReleaseSet(
+  scope: Parameters<CaregiverCatalogReleaseSetVerifier>[0],
+  decisions: readonly InterventionEligibilityResult[],
+  professionalOwner: CatalogProfessionalAuthority = unavailableProductionInterventionProfessionalAuthorityProvider,
+): Promise<boolean> {
+  if (decisions.length === 0 || decisions.some((decision) =>
+    !decision.allowed || decision.scenePackageVersion !== scope.scenePackageVersion ||
+    !decision.approvalProofRef || !decision.approvalArtifactIdentity || !decision.approvalProvenance)) return false;
+  if (!professionalOwner.verifyCaregiverReleaseSet) return false;
+  if (!(await professionalOwner.verifyCaregiverReleaseSet(scope, decisions))) return false;
+  const now = Date.now();
+  return decisions.every(({ approvalProvenance }) => {
+    const proof = approvalProvenance!;
+    return Date.parse(proof.effectiveFrom) <= now &&
+      (proof.effectiveTo === null || Date.parse(proof.effectiveTo) > now);
+  });
+}
+
 export async function evaluateCurrentInterventionEligibilityInTransaction(
   ...inputs: EligibilityInputs
 ): Promise<InterventionEligibilityResult> {
