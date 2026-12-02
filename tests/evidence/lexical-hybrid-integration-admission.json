@@ -31,6 +31,13 @@
     "integrationMerge": "9e4069ada962b77e499e9f8c0befd4bd45d7665b",
     "caller": "apps/server/api/src/ai/lexical-hybrid-retrieval/index.ts"
   },
+  "driftRecheck": {
+    "verifiedMainHead": "050f21cb563846d4c25762349cc87d8f75629a61",
+    "seamBlob": "aae4dac4ae09404a34a56b8a572fbe048467c607",
+    "seamChangedSinceBaseline": false,
+    "migrationsAddedSinceBaseline": 0,
+    "outcome": "ADMISSION_HOLDS"
+  },
   "contract": {
     "scopeOwner": "024 verified 017 consumption under runtime RLS",
     "selection": "Same-transaction complete authorized original corpus and pre-rerank dense window; scoped awaited read-only SQL; ordered in-attempt IDs only",
