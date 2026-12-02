@@ -126,14 +126,30 @@ function unavailable(): never {
   });
 }
 
-function validTimestamp(value: string): number | null {
-  if (value.trim().length === 0) return null;
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isNonBlankString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function isPackageScope(value: unknown): value is ProfessionalReviewPackageScope {
+  return (
+    isRecord(value) &&
+    (value.stream === 'FAMILY_ALLIANCE_REVIEW' || value.stream === 'PHONE_USE_CONTRACT_REVIEW') &&
+    isNonBlankString(value.scenePackageVersion)
+  );
+}
+
+function validTimestamp(value: unknown): number | null {
+  if (!isNonBlankString(value)) return null;
   const parsed = Date.parse(value);
   return Number.isFinite(parsed) ? parsed : null;
 }
 
 function packageMatches(
-  value: ProfessionalReviewResolvedPackage | null,
+  value: unknown,
   input: {
     readonly stream: ProfessionalReviewStream;
     readonly scenePackageVersion: string;
@@ -142,8 +158,15 @@ function packageMatches(
     readonly contentHash: string;
   }
 ): value is ProfessionalReviewResolvedPackage {
-  if (value === null) return false;
+  if (!isRecord(value) || typeof value.validateAndNormalizeResponse !== 'function') {
+    return false;
+  }
   const proof = value.proof;
+  if (!isRecord(proof) || !isRecord(proof.approvalBinding) || !Array.isArray(proof.scope)) {
+    return false;
+  }
+  const scope: readonly unknown[] = Array.from(proof.scope);
+  if (!scope.every(isPackageScope)) return false;
 
   const reviewedAt = validTimestamp(proof.reviewedAt);
   const effectiveFrom = validTimestamp(proof.effectiveFrom);
@@ -161,17 +184,19 @@ function packageMatches(
     proof.approvalBinding.packageId === proof.packageId &&
     proof.approvalBinding.packageVersion === proof.packageVersion &&
     proof.approvalBinding.contentHash === proof.contentHash &&
-    proof.approvalProofRef.trim().length > 0 &&
+    isNonBlankString(proof.approvalProofRef) &&
 
     proof.reviewStatus === 'APPROVED' &&
     proof.publicationStatus === 'PUBLISHED' &&
     proof.lifecycleStatus === 'CURRENT' &&
 
-    proof.reviewerIdentity.trim().length > 0 &&
-    proof.reviewerQualificationRef.trim().length > 0 &&
+    isNonBlankString(proof.reviewerIdentity) &&
+    isNonBlankString(proof.reviewerQualificationRef) &&
     proof.reviewerProofStatus === 'VALID' &&
 
+    Array.isArray(proof.sourceRefs) &&
     proof.sourceRefs.length > 0 &&
+    Array.from(proof.sourceRefs).every(isNonBlankString) &&
     reviewedAt !== null &&
     effectiveFrom !== null &&
     publishedAt !== null &&
@@ -179,12 +204,10 @@ function packageMatches(
     effectiveFrom <= now &&
     publishedAt <= now &&
     (proof.effectiveTo === null ||
-      (effectiveTo !== null && effectiveTo >= now)) &&
+      (effectiveTo !== null && effectiveTo > now)) &&
 
-    proof.scope.some(
-      (scope) =>
-        scope.stream === input.stream &&
-        scope.scenePackageVersion === input.scenePackageVersion
+    scope.some((entry) =>
+      entry.stream === input.stream && entry.scenePackageVersion === input.scenePackageVersion
     )
   );
 }
@@ -200,10 +223,13 @@ export async function requireProfessionalReviewPackage(
   },
   mode: 'RESOLVE' | 'REVALIDATE'
 ): Promise<ProfessionalReviewResolvedPackage> {
-  const value =
-    mode === 'RESOLVE'
-      ? await provider.resolve(input)
-      : await provider.revalidate(input);
+  let value: unknown;
+  try {
+    value = mode === 'RESOLVE' ? await provider.resolve(input) : await provider.revalidate(input);
+  } catch (error) {
+    if (isRecord(error) && error.code === 'DEPENDENCY_UNAVAILABLE') unavailable();
+    throw error;
+  }
   if (!packageMatches(value, input)) unavailable();
   return value;
 }
