@@ -570,13 +570,13 @@ async function atProcessingBoundary<T>(
   pool: pg.Pool,
   admissionEnd: Date | null,
   windows: readonly ProcessingWindow[],
-  act: () => T | Promise<T>,
+  act: (advancingTime: () => number) => T | Promise<T>,
 ): Promise<T> {
   // The 017 decision and its transaction have finished. Recheck every carried deadline using
   // the same database clock, then dispatch or return in this turn with no intervening await.
   const advancingTime = await readAdvancingDatabaseTime(pool, `${windows[0]?.stage ?? 'DENSE'}_AUTHORITY_CLOCK_UNAVAILABLE`);
   for (const window of windows) assertProcessingWindow(new Date(advancingTime()), admissionEnd, window);
-  return act();
+  return act(advancingTime);
 }
 
 /** Bind a transient query vector to an authority and corpus snapshot for current decisions. */
@@ -627,10 +627,11 @@ async function prepareDenseQuery(input: RankingInput, operations?: CandidateBOpe
     candidateB?.assertCurrentConfig();
   };
   const atQueryBoundary = <T>(
-    admissionEnd: Date | null, windows: readonly ProcessingWindow[], act: () => T | Promise<T>,
-  ) => atProcessingBoundary(pool, admissionEnd, windows, () => {
+    admissionEnd: Date | null, windows: readonly ProcessingWindow[],
+    act: (advancingTime: () => number) => T | Promise<T>,
+  ) => atProcessingBoundary(pool, admissionEnd, windows, advancingTime => {
     assertCurrentQueryBinding();
-    return act();
+    return act(advancingTime);
   });
   const request: EmbeddingRequest = {
     requestId: randomUUID(), configuredModelId: config.modelId,
@@ -902,9 +903,18 @@ async function retrieveContext(input: RetrievalInput, operations?: CandidateBOpe
   let result: RerankResult;
   try {
     result = await prepared.atQueryBoundary(dispatchDecision.admissionEnd,
-      [dispatchDecision.queryWindow, dispatch.window], () => {
+      [dispatchDecision.queryWindow, dispatch.window], advancingTime => {
+        const deadline = advancingTime() + dispatch.window.budgetMs;
         assertCurrentConfig();
-        return port.rerank(dispatch.request);
+        return port.rerank(dispatch.request, attemptTimeoutMs => {
+          assertCurrentConfig();
+          const now = new Date(advancingTime());
+          assertProcessingWindow(now, dispatchDecision.admissionEnd, dispatchDecision.queryWindow);
+          assertProcessingWindow(now, dispatchDecision.admissionEnd, {
+            ...dispatch.window, budgetMs: attemptTimeoutMs,
+          });
+          if (now.getTime() + attemptTimeoutMs > deadline) fail('DENIED', 'RERANK_PERMISSION_WINDOW_EXPIRED');
+        });
       });
   } catch (error) {
     rerankFailure(error);
