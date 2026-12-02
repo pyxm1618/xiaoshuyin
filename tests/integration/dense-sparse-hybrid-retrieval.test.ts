@@ -174,6 +174,7 @@ async function withAuthorityFixture(run: (fixture: {
   deniedText: string;
   authorityFingerprint: string;
   corpusDigest: string;
+  shortenExcludedReviewerWindowDuringRank: () => void;
   afterNextCommit: (callback: () => Promise<void>, skip?: number) => void;
 }) => Promise<void>) {
   const database = 'xsy_s26_t2605_' + randomUUID().replaceAll('-', '');
@@ -186,6 +187,7 @@ async function withAuthorityFixture(run: (fixture: {
   let migrator: Client | undefined;
   let admissionPool: Pool | undefined;
   let failRank: boolean = false;
+  let shortenReviewerWindow = false;
   let commitProbe: { callback: () => Promise<void>; skip: number } | undefined;
 
   async function publishControl(
@@ -300,6 +302,7 @@ async function withAuthorityFixture(run: (fixture: {
     const owner = await fixture.login('owner');
     const reviewer = await fixture.login('reviewer');
     const outsider = await fixture.login('outsider');
+    const excludedReviewer = await fixture.login('excluded-reviewer');
     const familyId = await fixture.createFamily(owner, 't2605');
     const { id: caseId } = await fixture.createCase(owner);
     await migrator.query(`SELECT app.publish_compliance_feature_policy(
@@ -317,6 +320,11 @@ async function withAuthorityFixture(run: (fixture: {
     const admitted = await publishControl(reviewer, assignment!.id, 'Synthetic admitted leaf',
       true, Array.from({ length: 5 }, (_, index) => `Synthetic admitted leaf ${index}`), 'section:first');
     const second = await publishControl(reviewer, assignment!.id, 'Synthetic other exact version leaf', true, [], 'section:second');
+    const { rows: [excludedAssignment] } = await admin.query<{ id: string }>(
+      `INSERT INTO staff_assignments (account_id,person_id,capability,scope_type,granted_by_account_id,valid_from)
+       VALUES ($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1,clock_timestamp()-interval '1 minute') RETURNING id`,
+      [excludedReviewer.accountId, excludedReviewer.personId]);
+    const excluded = await publishControl(excludedReviewer, excludedAssignment!.id, 'Synthetic reviewer-excluded leaf');
     const deniedText = 'Synthetic locally scored high-match reject';
     const denied = await publishControl(reviewer, assignment!.id, deniedText, false);
     const unpublishedText = 'Synthetic unpublished locally scored high-match control';
@@ -347,6 +355,36 @@ async function withAuthorityFixture(run: (fixture: {
             }
             const rows: { id: string }[] = JSON.parse(args[1][0]);
             rankInputs.push(rows.map(({ id }) => id));
+            if (shortenReviewerWindow) {
+              shortenReviewerWindow = false;
+              // Dispatch the real ranks, pausing the owner callback before it consumes them.
+              const ranks = Reflect.apply(target, receiver, args);
+              return Promise.resolve(ranks).then(async rankedRows => {
+                const writer = await admin!.connect();
+                try {
+                  await writer.query('BEGIN');
+                  await writer.query("SET LOCAL statement_timeout = '3s'");
+                  const change = await writer.query<{ deadline: Date; changedAt: Date; writerPid: number }>(
+                    `UPDATE staff_assignments SET valid_until = clock_timestamp() + interval '450 seconds'
+                     WHERE id=$1 AND valid_until IS NULL AND revoked_at IS NULL
+                     RETURNING valid_until AS deadline, clock_timestamp() AS "changedAt", pg_backend_pid() AS "writerPid"`,
+                    [excludedAssignment!.id],
+                  );
+                  expect(change.rowCount).toBe(1);
+                  expect((await writer.query(
+                    "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND pid <> pg_backend_pid() AND state='idle in transaction' AND query LIKE '%WITH paired AS MATERIALIZED%'",
+                  )).rowCount).toBe(1);
+                  await writer.query('COMMIT');
+                  console.info('S26 committed excluded reviewer change before rank callback resumed', change.rows[0]);
+                  return rankedRows;
+                } catch (error) {
+                  await writer.query('ROLLBACK');
+                  throw error;
+                } finally {
+                  writer.release();
+                }
+              });
+            }
           }
           const result = Reflect.apply(target, receiver, args);
           if (!(typeof sql === 'string' && /^commit$/i.test(sql.trim()) && commitProbe) || commitProbe.skip-- > 0) return result;
@@ -366,14 +404,14 @@ async function withAuthorityFixture(run: (fixture: {
             scenePackageVersion: wrongScenePackage ? 'other-exact-scene-package' : version,
             refs: unpublishedOnly ? [unpublished.ref] : empty ? [denied.ref] : wrongVersion
               ? [{...admitted.ref,semanticVersion:'0.0.1'}, {...second.ref,semanticVersion:'0.0.1'}, denied.ref]
-              : [admitted.ref, second.ref, denied.ref, unpublished.ref] };
+              : [admitted.ref, second.ref, denied.ref, unpublished.ref, excluded.ref] };
         },
         async resolveEligibilityFacts() {
           return { ...normalFacts, ...factOverrides };
         },
         approvalProvider: {
           async resolve({ knowledgeId }) {
-            const selected = [admitted, second, denied].find(row => row.ref.knowledgeId === knowledgeId);
+            const selected = [admitted, second, denied, excluded].find(row => row.ref.knowledgeId === knowledgeId);
             if (knowledgeId === unpublished.ref.knowledgeId) {
               throw new Error('Approval resolution must never see the unpublished exact version');
             }
@@ -382,7 +420,10 @@ async function withAuthorityFixture(run: (fixture: {
           },
           async revalidate() { throw new Error('Unexpected approval write path'); },
         },
-        qualificationProvider: { async resolve() {
+        qualificationProvider: { async resolve({ reviewerAccountId }) {
+          if (reviewerAccountId === excludedReviewer.accountId) {
+            return { status: 'INVALID', reason: 'SYNTHETIC_EXCLUDED_QUALIFICATION' };
+          }
           if (!admitted.qualification) throw new Error('Published control qualification missing');
           return admitted.qualification;
         } },
@@ -443,6 +484,7 @@ async function withAuthorityFixture(run: (fixture: {
       expectedSourceKeys: [...admitted.sources,...second.sources].map(sourceKey).sort(),
       omittedLocatorKey: sourceKey(second.sources[0]!),
       deniedText, authorityFingerprint, corpusDigest: hash(roster),
+      shortenExcludedReviewerWindowDuringRank() { shortenReviewerWindow = true; },
       afterNextCommit(callback, skip = 0) { commitProbe = {callback,skip}; },
     });
   } finally {
@@ -784,7 +826,8 @@ describe.runIf(optIn)('Slice 26 actual owner seam and processing', () => {
       const oldKey = process.env['DASHSCOPE_API_KEY'];
       process.env['DASHSCOPE_API_KEY'] = 'synthetic-stage-a-no-network';
       const originalFetch = globalThis.fetch;
-      globalThis.fetch = async (target, init) => {
+      let injectTransientWireFailure = true;
+      const syntheticFetch: typeof fetch = async (target, init) => {
         const address = String(target);
         const bytes = String(init?.body);
         let body;
@@ -813,7 +856,7 @@ describe.runIf(optIn)('Slice 26 actual owner seam and processing', () => {
           return Response.json({code:'InvalidParameter'},{status:400});
         }
         attempts.push({role,bytes});
-        if (role !== 'query' && !sent) return new Response(JSON.stringify({code:'ServiceUnavailable'}),{status:503});
+        if (injectTransientWireFailure && role !== 'query' && !sent) return new Response(JSON.stringify({code:'ServiceUnavailable'}),{status:503});
         if (role === 'rerank') {
           expect(body.input.documents).toEqual(candidateRows.map(row => row.candidateText));
           return Response.json({request_id:'synthetic-wire-rerank',usage:{total_tokens:17}, output:{
@@ -828,6 +871,7 @@ describe.runIf(optIn)('Slice 26 actual owner seam and processing', () => {
           })).reverse(),
         }});
       };
+      globalThis.fetch = syntheticFetch;
       try {
         const wrongWire = await (await trial({actualPorts:true,wrongApprovedWire:true})).run();
         expect(wrongWire).toMatchObject({status:'FAILED'});
@@ -875,6 +919,43 @@ describe.runIf(optIn)('Slice 26 actual owner seam and processing', () => {
       expect(expiredRelease).toMatchObject({status:'STALE'});
       expect(Object.hasOwn(expiredRelease,'candidates')).toBe(false);
       expect(stages).toEqual(['document','query','rerank']);
+
+      const readAuthority = () => withDenseRetrievalAdmission(scope, async (_tx, admission) => ({
+        roster: admission.versions,
+        deadline: admission.validUntil,
+        fingerprint: admission.authorityFingerprint,
+      }));
+      const beforeRankDrift = await readAuthority();
+      expect(beforeRankDrift.fingerprint).toBe(fixture.authorityFingerprint);
+      attempts.length = 0;
+      refusals.length = 0;
+      injectTransientWireFailure = false;
+      const rankCount = fixture.rankInputs.length;
+      const changingRank = await trial({actualPorts:true});
+      fixture.shortenExcludedReviewerWindowDuringRank();
+      process.env['DASHSCOPE_API_KEY'] = 'synthetic-stage-a-no-network';
+      globalThis.fetch = syntheticFetch;
+      try {
+        expect(await changingRank.run()).toEqual({ status: 'STALE', reason: 'ADMISSION_CHANGED' });
+      } finally {
+        globalThis.fetch = originalFetch;
+        if (oldKey === undefined) delete process.env['DASHSCOPE_API_KEY'];
+        else process.env['DASHSCOPE_API_KEY'] = oldKey;
+      }
+      const afterRankDrift = await readAuthority();
+      expect(fixture.rankInputs.slice(rankCount)).toEqual([docIds]);
+      expect(afterRankDrift.roster).toEqual(beforeRankDrift.roster);
+      expect(afterRankDrift.deadline).toEqual(beforeRankDrift.deadline);
+      expect(afterRankDrift.fingerprint).not.toBe(beforeRankDrift.fingerprint);
+      expect(stages).toEqual(['document','query']);
+      const physicalAttempts = attempts.map(({role}) => role);
+      expect(physicalAttempts).toEqual(['document','query']);
+      expect(refusals).toEqual([]);
+      console.info('S26 rank drift evidence', {
+        rosterUnchanged: true, deadline: beforeRankDrift.deadline,
+        before: beforeRankDrift.fingerprint, after: afterRankDrift.fingerprint,
+        outcome: 'STALE', logical: stages, localTransportAttempts: physicalAttempts, released: 0,
+      });
     });
   }, 120_000);
 });
