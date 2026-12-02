@@ -4,11 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches:
-      - main
-      - "chore/**"
-      - "feat/**"
-      - "fix/**"
+    branches: [main]
 
 permissions:
   contents: read
