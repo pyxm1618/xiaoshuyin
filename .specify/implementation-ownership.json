@@ -2168,6 +2168,19 @@
           "029-context-builder-foundation"
         ]
       }
+    },
+    {
+      "id": "professional-retrieval-gold-contract-018",
+      "match": {
+        "kind": "EXACT",
+        "path": "packages/contracts/src/professional-retrieval-gold.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "018-professional-retrieval-gold-dataset"
+        ]
+      }
     }
   ]
 }
