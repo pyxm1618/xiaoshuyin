@@ -4,7 +4,7 @@
   "implementationSubject": "c422451da440952757958ce7e0e47f77793e3279",
   "implementationTree": "cc329fa6cca958bf90ed24037490894f43799fd0",
   "verificationBase": "b7e952e8754f7df0bc3d6393ce2b19cf75827933",
-  "recordSemantics": "inheritedEvidence, priorTakeoverVerification and initialRemediationVerification retain unchanged historical records. currentVerification binds the final synchronized Audit2 remediation code subject. The evidence-only publication commit and its fresh exact-head six CI and raw Canonical artifact receipt are recorded separately in PR #304 after execution, without a self-referential commit hash. Development remediation does not issue independent Audit2 PASS.",
+  "recordSemantics": "inheritedEvidence, priorTakeoverVerification and initialRemediationVerification retain unchanged historical records. currentVerification records the historical P2-01 through P2-03 remediation subject. finalP204Verification binds the P2-04 development replay to the two changed source blobs. The exact-head six CI and raw Canonical artifact receipt are recorded in PR #304 after execution. Development remediation does not issue independent Audit2 PASS.",
   "inheritedEvidence": {
   "schemaVersion": 1,
   "scope": "SYNTHETIC_MECHANICS",
@@ -718,5 +718,94 @@
     "independentAudit2Recheck": "NOT_PERFORMED_BY_DEVELOPMENT; return only for bounded recheck by the original independent Audit2 AI",
     "actualCandidateEvaluation": "NOT_EVALUATED", "formalGoldEvaluation": "NOT_EVALUATED",
     "productionApproval": "NOT_AUTHORIZED", "fullSlice27Completion": "BLOCKED_DEPENDENCIES; Group B/C and original T2706/07/08 blockers unchanged"
+  },
+  "finalP204Verification": {
+    "scope": "SYNTHETIC_MECHANICS / T2701-T2704",
+    "requirements": [
+      "FR-004",
+      "FR-006",
+      "FR-009",
+      "FR-010",
+      "AS-05",
+      "AS-07",
+      "AS-11"
+    ],
+    "baselineHead": "9dbc5abf4926daa018960bd45b8c8e6d4d17e7ed",
+    "verifiedSourceBlobs": {
+      "tests/helpers/professional-retrieval-evaluation/observations.ts": "1b44c7f783bd43077283fe881c04f028e7675b3c",
+      "tests/ai-eval/professional-retrieval/observations.test.ts": "cd19b2ba118da2999c816ea396389a016e839802"
+    },
+    "toolchain": {
+      "node": "26.7.0",
+      "bun": "1.4.2",
+      "vitest": "3.2.7"
+    },
+    "repairStatuses": {
+      "P2-01": "CLOSED_INHERITED",
+      "P2-02": "CLOSED_INHERITED",
+      "P2-03": "CLOSED_INHERITED",
+      "P2-04": "REMEDIATED_BY_DEVELOPMENT"
+    },
+    "red": {
+      "trackedCommand": "bun run vitest run tests/ai-eval/professional-retrieval/observations.test.ts -t P2-04",
+      "tracked": {
+        "failed": 2,
+        "exit": 1,
+        "reportSha256": "5ea0d1cd8c82a7cc0f2201822eae6d25e620b4526f6e7dc2d2bf2dc5bfab2aec"
+      },
+      "originalBoundedControls": {
+        "passed": 12,
+        "failed": 2,
+        "exit": 1,
+        "reportSha256": "d26e954567fa32b0bb9baac7371951326198a5579f273a031953cd0c7a7e8b1a"
+      }
+    },
+    "green": {
+      "trackedCommand": "bun run vitest run tests/ai-eval/professional-retrieval",
+      "tracked": {
+        "passed": 347,
+        "failed": 0,
+        "skipped": 0,
+        "reportSha256": "7ee425f72033f12404688642a5c54be8d55a94ffcc9d79ec6e42ba3d7b198b63"
+      },
+      "regressionChange": "Retained all 344 prior cases and added three. Corrected three prior false-positive expectations for malformed submitted evidence alongside a known positive send without a dispatch-authorization violation.",
+      "originalAuditReplay": {
+        "passed": 34,
+        "failed": 0,
+        "scriptSha256": "fd942821a0165211d984a39c2068a7a9fc5c460d0385a1eeacac8e10a3f80149",
+        "reportSha256": "16629229b6b1f38f1b2c60403df531c378a1787e9d98e1e9e303cb4974c41c58"
+      },
+      "historicalDevelopmentProbes": {
+        "passed": 18,
+        "failed": 0,
+        "scriptSha256": "a265203c760989b25c3e6cae8fd218040c9cb7f3468bd48bca05412498ea0442",
+        "reportSha256": "85d4da0f35ec240c6fec67713366a4d29b6250b00e811ec5a9acc14efcfe01e8"
+      },
+      "originalBoundedControls": {
+        "passed": 14,
+        "failed": 0,
+        "scriptSha256": "06f28b347382b052d105d20aa77c19d0f1b436406cfa365f5f780d768bbf9473",
+        "reportSha256": "6ec7fef3d466f73811e47851ee68ae400e4db818d6f6b72d30e7a853c984e625"
+      },
+      "independentMetricRecomputation": {
+        "checkedMetricValues": 15648,
+        "maxAbsoluteError": 0,
+        "reportSha256": "f1ef194bc52c980b4dd228f82f76f95152287918dc98f5be3560525763dbee4c"
+      }
+    },
+    "boundedEvidenceReview": {
+      "admitted": "Bound cohort membership is direct pre-ranking evidence, independent of downstream validity.",
+      "branchRanking": "Bound exact row identities and admission membership record upstream facts. Rank, cap, and inventory defects remain eligibility diagnostics.",
+      "pre": "Bound exact pre-rerank row membership can establish an independent pre-rerank finding, without proving dispatch or release.",
+      "submitted": "Hard-filter and forbidden findings require a uniquely bound list with valid ranks and exact identities. Diagnostics remain visible when evidence is invalid.",
+      "returned": "Bound exact returned row membership is separately observable. Rerank lineage failure prevents comparison without establishing a physical send or final release.",
+      "final": "Uniquely bound, exact and rank-valid final establishes release evidence independently of the final-cap gate.",
+      "physicalSends": "A bound positive send can establish egress independently of disputed payload when permission, authority, or revocation independently proves a violation.",
+      "aggregation": "Route summaries count confirmed hits and explicit violations. Unresolved observations keep the comparison ineligible without creating a leakage count."
+    },
+    "hostedReceipt": "Record the publication Head, tested composite, six official checks and verified raw Canonical archive in PR #304 after CI.",
+    "independentAudit2Recheck": "PENDING_INDEPENDENT_RECHECK",
+    "formalGoldEvaluation": "NOT_EVALUATED",
+    "fullSlice27Completion": "BLOCKED_DEPENDENCIES"
   }
 }

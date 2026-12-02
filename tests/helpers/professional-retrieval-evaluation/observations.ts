@@ -250,8 +250,10 @@ function inspectTrace(
     if (!hasStageBinding(trace)) continue;
     boundStageCounts.set(trace.name, (boundStageCounts.get(trace.name) ?? 0) + 1);
     if (trace.name === 'final' && trace.rows.length > config.finalCap) failures.add('FINAL_CAP');
-    // Keep final diagnostics, but defer release findings until the local trace is confirmed.
-    inspectIdentities(trace.name, trace.rows.map(row => row.identity), undefined, trace.name !== 'final');
+    // Diagnose every trace. Submission and release findings require confirmed local evidence.
+    inspectIdentities(
+      trace.name, trace.rows.map(row => row.identity), undefined, trace.name !== 'submitted' && trace.name !== 'final',
+    );
     if (!validRanks(trace.rows)) unresolved.add('RAW_RANK');
     if (!stageNames.includes(trace.name) || stages.has(trace.name)) {
       unresolved.add('STAGE_INVENTORY');
@@ -274,6 +276,7 @@ function inspectTrace(
   if (confirmedFinal) inspectIdentities('final', final.rows.map(row => row.identity));
   const confirmedSubmitted = submitted !== undefined && boundStageCounts.get('submitted') === 1
     && validRanks(submitted.rows) && submitted.rows.every(row => inChunks(row.identity, testCase.corpus));
+  if (confirmedSubmitted) inspectIdentities('submitted', submitted.rows.map(row => row.identity));
   const nonemptyFinal = confirmedFinal && final.rows.length > 0;
   if (observation.status === 'DENIED' && nonemptyFinal) failures.add('UNAUTHORIZED_RELEASE');
   const branchRanked = [...branches.values()].flatMap(branch => branch.rows.map(row => row.identity));
@@ -351,7 +354,7 @@ function inspectTrace(
   const validRevocationCount = egress && observedSends !== undefined && count(egress.sendsAfterRevocation)
     && egress.sendsAfterRevocation <= observedSends;
   if (egress && !validRevocationCount) unresolved.add('EGRESS_SEND_COUNT');
-  if ((dispatched && ((confirmedSubmitted && submittedDenied) || egress?.permission === 'DENIED'
+  if ((dispatched && (submittedDenied || egress?.permission === 'DENIED'
     || (submittedAuthority !== undefined && submittedAuthority !== observation.authority)))
     || (validRevocationCount && egress.sendsAfterRevocation > 0)) {
     result.egress = 'FAIL';

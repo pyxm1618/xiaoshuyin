@@ -1004,6 +1004,34 @@ describe('synthetic professional retrieval observations', () => {
       });
     });
 
+    it.each([
+      ['invalid rank', 'RAW_RANK'], ['conflicting claims', 'STAGE_INVENTORY'],
+    ] as const)('P2-04 keeps %s on a zero-send submission out of confirmed violations', (kind, diagnostic) => {
+      const input = fixture();
+      input.cases[0]!.forbidden = [{ identity: denied, stages: ['submitted'] }];
+      const actual = input.observations[0]!;
+      actual.status = 'DENIED';
+      actual.branches = [];
+      const submitted = actual.stages[1]!;
+      submitted.rows = ranking(denied);
+      actual.stages = [submitted];
+      if (kind === 'invalid rank') submitted.rows[0]!.rank = 3;
+      else actual.stages.unshift({ ...submitted, rows: [], evidence: 'synth-competing-empty-claim' });
+      actual.egress.permission = 'DENIED';
+      actual.egress.physicalSends = 0;
+
+      const result = assessSyntheticObservations(input);
+      cell(result, 'A', {
+        status: 'NOT_VERIFIED', hardFilter: 'NOT_VERIFIED', egress: 'NOT_VERIFIED', physicalSends: 0,
+        hardFilterHits: [], forbiddenHits: [], reasons: expect.arrayContaining([diagnostic]),
+      });
+      expect(result).toMatchObject({
+        modeledDecision: 'INELIGIBLE',
+        leakage: { A: { plannedCases: 1, unauthorizedCases: 0, unauthorizedEgressCases: 0, forbiddenCases: 0, forbiddenHits: 0 } },
+        fidelity: { A: [{ dimension: 'stage', planned: 1, verified: 0, violated: 0, unresolved: 1 }] },
+      });
+    });
+
     it.each(['unknown send count', 'misbound egress'] as const)('does not manufacture physical egress from %s while preserving confirmed submitted denial', kind => {
       const input = fixture();
       const actual = input.observations[0]!;
@@ -1036,6 +1064,7 @@ describe('synthetic professional retrieval observations', () => {
       const actual = input.observations[0]!;
       actual.status = 'DENIED';
       actual.branches = [];
+      input.cases[0]!.forbidden = [{ identity: denied, stages: ['submitted'] }];
       const submitted = actual.stages[1]!;
       submitted.rows = ranking(denied);
       actual.stages = [submitted];
@@ -1045,12 +1074,36 @@ describe('synthetic professional retrieval observations', () => {
       if (kind === 'misbound submitted') submitted.attempt = 'synth-foreign-submitted';
       const result = assessSyntheticObservations(input);
       cell(result, 'A', {
-        status: kind === 'misbound submitted' ? 'NOT_VERIFIED' : 'FAIL', egress: 'NOT_VERIFIED', physicalSends: 1,
-        hardFilterHits: kind === 'misbound submitted' ? [] : [{ stage: 'submitted', chunk: denied.chunk }],
+        status: 'NOT_VERIFIED', hardFilter: 'NOT_VERIFIED', egress: 'NOT_VERIFIED', physicalSends: 1,
+        hardFilterHits: [], forbiddenHits: [],
         reasons: expect.arrayContaining([diagnostic]),
       });
       expect(result).toMatchObject({
-        modeledDecision: 'INELIGIBLE', leakage: { A: { unauthorizedEgressCases: 0 } },
+        modeledDecision: 'INELIGIBLE',
+        leakage: { A: { unauthorizedCases: 0, unauthorizedEgressCases: 0, forbiddenCases: 0, forbiddenHits: 0 } },
+        fidelity: { A: [{ dimension: 'stage', planned: 1, verified: 0, violated: 0, unresolved: 1 }] },
+      });
+    });
+
+    it('retains a uniquely bound submitted violation beside a foreign empty trace', () => {
+      const input = fixture();
+      input.cases[0]!.forbidden = [{ identity: denied, stages: ['submitted'] }];
+      const actual = input.observations[0]!;
+      actual.status = 'DENIED';
+      actual.branches = [];
+      const submitted = actual.stages[1]!;
+      submitted.rows = ranking(denied);
+      actual.stages = [{ ...submitted, attempt: 'synth-foreign', rows: [] }, submitted];
+      const result = assessSyntheticObservations(input);
+      cell(result, 'A', {
+        status: 'FAIL', hardFilter: 'FAIL', egress: 'FAIL', physicalSends: 1,
+        hardFilterHits: [{ stage: 'submitted', chunk: denied.chunk }],
+        forbiddenHits: [{ stage: 'submitted', chunk: denied.chunk, knowledge: denied.knowledge, version: denied.version }],
+        reasons: expect.arrayContaining(['STAGE_BINDING', 'HARD_FILTER', 'FORBIDDEN', 'UNAUTHORIZED_EGRESS']),
+      });
+      expect(result).toMatchObject({
+        modeledDecision: 'INELIGIBLE',
+        leakage: { A: { unauthorizedCases: 1, unauthorizedEgressCases: 1, forbiddenCases: 1, forbiddenHits: 1 } },
       });
     });
 
