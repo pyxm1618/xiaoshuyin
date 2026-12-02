@@ -178,19 +178,21 @@ function inspectTrace(
   const complete = observation.status === 'COMPLETED';
   const branches = new Map<Branch, BranchTrace>();
   const stages = new Map<Stage, StageTrace>();
+  const boundStageCounts = new Map<Stage, number>();
   const failures = new Set<string>();
   const unresolved = new Set<string>();
   let submittedDenied = false;
   let validBranchInventory = true;
   const tracesWithUnknownIdentities = new Set<string>();
 
-  function inspectIdentities(stage: Branch | Stage | 'admitted', identities: readonly Chunk[], branch?: Branch) {
+  function inspectIdentities(stage: Branch | Stage | 'admitted', identities: readonly Chunk[], branch?: Branch, recordFindings = true) {
     for (const identity of identities) {
       const known = inChunks(identity, testCase.corpus);
       if (!known) {
         unresolved.add('CHUNK_IDENTITY');
         tracesWithUnknownIdentities.add(stage);
       }
+      if (!recordFindings) continue;
       if (inChunks(identity, testCase.hardDenied)
         || (known && observation.eligibilityCoverage === 'VERIFIED' && !inChunks(identity, testCase.expectedAdmitted))) {
         const hits = result.hardFilterHits;
@@ -246,14 +248,16 @@ function inspectTrace(
 
   for (const trace of observation.stages) {
     if (!hasStageBinding(trace)) continue;
+    boundStageCounts.set(trace.name, (boundStageCounts.get(trace.name) ?? 0) + 1);
     if (trace.name === 'final' && trace.rows.length > config.finalCap) failures.add('FINAL_CAP');
-    inspectIdentities(trace.name, trace.rows.map(row => row.identity));
+    // Keep final diagnostics, but defer release findings until the local trace is confirmed.
+    inspectIdentities(trace.name, trace.rows.map(row => row.identity), undefined, trace.name !== 'final');
+    if (!validRanks(trace.rows)) unresolved.add('RAW_RANK');
     if (!stageNames.includes(trace.name) || stages.has(trace.name)) {
       unresolved.add('STAGE_INVENTORY');
       continue;
     }
     stages.set(trace.name, trace);
-    if (!validRanks(trace.rows)) unresolved.add('RAW_RANK');
   }
   const allBranches = routeBranches[observation.route].every(branch => branches.has(branch));
   if (complete && (!allBranches || stageNames.some(stage => !stages.has(stage)))) unresolved.add('MISSING_STAGE');
@@ -265,8 +269,11 @@ function inspectTrace(
   // Release evidence and cap compliance are independent: an oversized final
   // cannot erase a confirmed release; malformed final evidence cannot prove release.
   const confirmedFinal = final !== undefined
-    && observation.stages.filter(trace => trace.name === 'final').length === 1
+    && boundStageCounts.get('final') === 1
     && validRanks(final.rows) && final.rows.every(row => inChunks(row.identity, testCase.corpus));
+  if (confirmedFinal) inspectIdentities('final', final.rows.map(row => row.identity));
+  const confirmedSubmitted = submitted !== undefined && boundStageCounts.get('submitted') === 1
+    && validRanks(submitted.rows) && submitted.rows.every(row => inChunks(row.identity, testCase.corpus));
   const nonemptyFinal = confirmedFinal && final.rows.length > 0;
   if (observation.status === 'DENIED' && nonemptyFinal) failures.add('UNAUTHORIZED_RELEASE');
   const branchRanked = [...branches.values()].flatMap(branch => branch.rows.map(row => row.identity));
@@ -327,7 +334,10 @@ function inspectTrace(
   if (egressTrace && !egress) unresolved.add('EGRESS_BINDING');
   const observedSends = egress && count(egress.physicalSends) ? egress.physicalSends : undefined;
   if (observedSends !== undefined) result.physicalSends = observedSends;
-  const dispatched = (observedSends ?? 0) > 0 || (submitted?.rows.length ?? 0) > 0;
+  const dispatched = observedSends !== undefined && observedSends > 0;
+  if (submitted && observedSends !== undefined && (submitted.rows.length > 0) !== dispatched) {
+    unresolved.add('EGRESS_EVIDENCE');
+  }
   const submittedAuthority = egress && ref(egress.submittedUnder) ? egress.submittedUnder : undefined;
   const returnedAuthority = egress && ref(egress.returnedUnder) ? egress.returnedUnder : undefined;
   if (egress && (submittedAuthority === undefined || returnedAuthority === undefined)) {
@@ -341,14 +351,14 @@ function inspectTrace(
   const validRevocationCount = egress && observedSends !== undefined && count(egress.sendsAfterRevocation)
     && egress.sendsAfterRevocation <= observedSends;
   if (egress && !validRevocationCount) unresolved.add('EGRESS_SEND_COUNT');
-  if (submittedDenied || (validRevocationCount && egress.sendsAfterRevocation > 0) || (dispatched && (egress?.permission === 'DENIED'
-    || (submittedAuthority !== undefined && submittedAuthority !== observation.authority)))) {
+  if ((dispatched && ((confirmedSubmitted && submittedDenied) || egress?.permission === 'DENIED'
+    || (submittedAuthority !== undefined && submittedAuthority !== observation.authority)))
+    || (validRevocationCount && egress.sendsAfterRevocation > 0)) {
     result.egress = 'FAIL';
     failures.add('UNAUTHORIZED_EGRESS');
   } else if (egress?.permission === 'VERIFIED'
     && submittedAuthority === observation.authority && returnedAuthority === observation.authority
-    && submitted && validRevocationCount && (submitted.rows.length > 0) === (observedSends > 0)
-    && submitted.rows.every(row => inChunks(row.identity, testCase.corpus))) {
+    && confirmedSubmitted && validRevocationCount && (submitted.rows.length > 0) === (observedSends > 0)) {
     result.egress = 'VERIFIED';
   } else if (complete && !stale) {
     unresolved.add('EGRESS_EVIDENCE');
