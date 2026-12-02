@@ -102,7 +102,7 @@ describe('T2902/T2903 context selection mechanics', () => {
       [present('FAMILY_MEMORY', item('bad', { version: ' ' }))],
       [present('FAMILY_MEMORY', item('bad', { relevance: Infinity }))],
       [present('FAMILY_MEMORY', item('bad', { ownerOrder: -1 }))],
-      [present('FAMILY_MEMORY', { ...item('bad'), retention: undefined })],
+      [{ ...present('FAMILY_MEMORY'), items: [{ ...item('bad'), retention: undefined }] }],
       [present('FAMILY_MEMORY', item('same')), present('PROFESSIONAL_RAG', item('same'))],
       [present('FAMILY_MEMORY', item('one')), present('FAMILY_MEMORY', item('two'))],
     ];

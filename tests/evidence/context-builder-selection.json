@@ -30,7 +30,10 @@
         "T2902",
         "T2903",
         "T2904"
-      ]
+      ],
+      "sourceTurnId": "01a238c0-cebd-7dd0-b72a-0ef24b853df4",
+      "sourceTurnStartedAt": "2026-12-02T21:54:49Z",
+      "sourceMessageId": "01a238c0-cf29-7b42-8130-0ecf002aea2d"
     },
     "planningAndOwnership": {
       "pullRequest": 299,
@@ -99,13 +102,14 @@
       "testsPassed": 13,
       "testsFailed": 0,
       "testsSkipped": 0,
-      "outputSha256": "3cc88d323e6ce9c51289a6534422b294405070aad6fd907a56edb1e5fba3d6e1",
+      "outputSha256": "d7c3bf19bddf62c4084429946830ed6830aa8a3f5f7944f17913b335520bbe9d",
       "coverage": {
         "V01": "Source precedence, version conflicts, state and necessary or optional source handling.",
         "V02": "Finite class/removal order, explicit duplicates, component scopes and protected minimums.",
         "V03": "Selected reference projection after each removal; sanitized non-success.",
         "V04": "Only admitted production module, no dependency or I/O edges and no production caller."
-      }
+      },
+      "outputArtifact": "green-evidence-repair.log"
     },
     "v08": {
       "command": "bunx vitest run tests/integration/authorization-dimensions.test.ts tests/integration/app-runtime-consent-isolation.test.ts tests/integration/consent-revoke.test.ts tests/integration/evidence-scope.test.ts tests/db/safety-concurrency.test.ts tests/ai/dense-retrieval-contract.test.ts",
@@ -115,8 +119,16 @@
       "testsFailed": 0,
       "testsSkipped": 0,
       "environment": "Isolated local PostgreSQL 18.6, existing pgvector 0.8.2, 67 migrations, NOBYPASSRLS app role and synthetic fixtures.",
-      "outputSha256": "8846c53713867d8088ad0b539388a5eb57a4bd6523eda6fc9936304095dd549f",
-      "vitestJsonSha256": "a51601e361a7594db8197e72520e038b4ab68bf2c35d985da887b043bdcb06a7"
+      "outputSha256": "3e9346b2fe43eabc86cd52b96b6db573b9f9bcbf1b3d0f417521cf0f2925639a",
+      "vitestJsonSha256": "9e5c5ed5cbd19304b2764f5b506847b168bb1a003aeabaae51393d3fb4cc89bc",
+      "executedSourceHead": "5f07a00ad9b528d54a8740511d1cc6e60758b66f",
+      "baseline": "25d7c753933861bf37f06c15ace2fea7d3a43aee",
+      "reporters": [
+        "default",
+        "json"
+      ],
+      "outputArtifact": "v08-final-source.log",
+      "vitestJsonArtifact": "v08-final-source-results.json"
     },
     "otherLocalChecks": [
       {
@@ -146,6 +158,10 @@
         "command": "node .specify/scripts/tests/run-ruleset-governance-tests.mjs",
         "result": "PASS",
         "cases": 10
+      },
+      {
+        "command": "TypeScript strict no-emit on the two Group A test files using installed Node/Vite types",
+        "result": "PASS"
       }
     ],
     "candidateIdentityAndChangeGovernance": "Read the implementation PR and its exact candidate verification receipt. The evidence file is included in the candidate tree.",
@@ -164,7 +180,7 @@
     "contentSha256": {
       ".specify/change-bindings/029-context-builder-selection.json": "21141dfb0a9fbe1aae5794cf3a4e7d8e93415072333a77f560007770f9ec106a",
       "apps/server/api/src/ai/context-builder/selection.ts": "badb2222bf046bee11e7181d1f17ff4866710bf97b020bf99dd12a74d067e83f",
-      "tests/ai/context-builder-selection.test.ts": "1af20902f48215eedb67126d7417b6ca1e5395cf15e0644565a9593c38f68034",
+      "tests/ai/context-builder-selection.test.ts": "e1aac82560b147b39bac3c65bae8f59c250d805e78cb57d190effe2a0d4eafa1",
       "tests/architecture/context-builder-boundary.test.ts": "c23e062dffbc0d738a2037deade7fb5a5d2116819353d0a159dec21d14a8e9c8"
     },
     "mainMovementObserved": {
