@@ -19,7 +19,7 @@ const commandHeaders = z.object({
   'idempotency-key': z.string().min(8).max(128),
 });
 
-function readCommand(request: FastifyRequest, sessionSecret: string) {
+function readCaregiverSession(request: FastifyRequest, sessionSecret: string) {
   const actor = request.actor;
   const authorization = request.headers.authorization;
   const session = authorization?.startsWith('Bearer ')
@@ -28,6 +28,14 @@ function readCommand(request: FastifyRequest, sessionSecret: string) {
   if (!actor?.accountId || !actor.personId || session?.accountId !== actor.accountId) {
     throw Object.assign(new Error('UNAUTHENTICATED'), { code: 'UNAUTHENTICATED', statusCode: 401 });
   }
+  return {
+    actor: { accountId: actor.accountId, personId: actor.personId },
+    session: { epoch: session.epoch, exp: session.exp },
+  };
+}
+
+function readCommand(request: FastifyRequest, sessionSecret: string) {
+  const identity = readCaregiverSession(request, sessionSecret);
   const raw = request.headers['if-match'] as string;
   const expectedCaseVersion = Number(raw.slice(7, -1));
   if (!Number.isInteger(expectedCaseVersion) || expectedCaseVersion < 1 || expectedCaseVersion > 2147483647) {
@@ -35,9 +43,7 @@ function readCommand(request: FastifyRequest, sessionSecret: string) {
     throw Object.assign(new Error(error.message), error);
   }
   return {
-    actor: { accountId: actor.accountId, personId: actor.personId },
-    session: { epoch: session.epoch, exp: session.exp },
-    expectedCaseVersion, idempotencyKey: readIdempotencyKey(request),
+    ...identity, expectedCaseVersion, idempotencyKey: readIdempotencyKey(request),
   };
 }
 
@@ -162,13 +168,9 @@ export function registerCaregiverActionPlanRoutes(
         409: ErrorSchema, 422: ErrorSchema, 500: InternalError },
     },
   }, async (request, reply) => {
-    const actor = request.actor;
-    if (!actor?.accountId || !actor.personId) {
-      throw Object.assign(new Error('UNAUTHENTICATED'), { code: 'UNAUTHENTICATED', statusCode: 401 });
-    }
-    const { accountId, personId } = actor;
+    const identity = readCaregiverSession(request, sessionSecret);
     const planVersionId = (request.params as { id: string }).id.toLowerCase();
-    const version = await getCaregiverDraftVersion(pool, { actor: { accountId, personId }, planVersionId }, protectiveFacts);
+    const version = await getCaregiverDraftVersion(pool, { ...identity, planVersionId }, protectiveFacts);
     return reply.header('Cache-Control', 'no-store').send(version);
   });
 }

@@ -2295,6 +2295,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     { fixedReviewDay: true, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, activation: 'EXPIRY_FEASIBILITY_REPLAY' },
     { fixedReviewDay: true, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, activation: 'EXPIRY_CONFIRM_REPLAY' },
     { fixedReviewDay: true, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, activation: 'EXPIRY_SESSION_REPLAY' },
+    { fixedReviewDay: true, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, activation: 'EXPIRY_GET_SESSION' },
   ] as const)('selects and proposes a caregiver draft over HTTP ($guardianEvidence, fixed day=$fixedReviewDay, Safety=$safetyOrder, key=$keyOrder, Consent=$consentOrder, source=$sourceOrder, commit expiry=$commitExpiry, activation=$activation)', async (scenario) => {
     const { fixedReviewDay, guardianEvidence, safetyOrder, keyOrder, consentOrder, sourceOrder } = scenario;
     const signInCode = `draft-command-${crypto.randomUUID()}`;
@@ -3019,7 +3020,14 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         await expectNoActivation();
 
         if (scenario.activation.startsWith('EXPIRY')) {
-          if (scenario.activation === 'EXPIRY_SESSION_REPLAY') {
+          const isSessionExpiryRead = scenario.activation === 'EXPIRY_GET_SESSION';
+          if (scenario.activation === 'EXPIRY_SESSION_REPLAY' || isSessionExpiryRead) {
+            let activeReceipt: unknown;
+            if (isSessionExpiryRead) {
+              const active = await confirm();
+              expect(active.statusCode, active.body).toBe(200);
+              activeReceipt = active.json();
+            }
             const { rows: [clock] } = await admin.query<{ expires_at: Date }>(
               "SELECT date_trunc('second', clock_timestamp()) + interval '4 seconds' AS expires_at",
             );
@@ -3031,12 +3039,20 @@ describe('Slice 12 canonical no-model production orchestration', () => {
             expect(shortLogin.statusCode, shortLogin.body).toBe(200);
             expect(shortLogin.json().expiresAt).toBe(sessionDeadline.toISOString());
             waitForExpiry = sessionDeadline;
-            const expiredSession = await answer('CAN_EXECUTE', {
-              ...readinessHeaders, ...auth(shortLogin.json().sessionToken),
-            });
+            const expiredSession = isSessionExpiryRead
+              ? await read(shortLogin.json().sessionToken)
+              : await answer('CAN_EXECUTE', { ...readinessHeaders, ...auth(shortLogin.json().sessionToken) });
             expect(reachedExpiryFixture).toBe(true);
             expect(expiredSession.statusCode, expiredSession.body).toBe(401);
             expect(expiredSession.json()).toMatchObject({ code: 'UNAUTHENTICATED' });
+            if (isSessionExpiryRead) {
+              waitForExpiry = undefined;
+              const reopened = await login(app, signInCode);
+              expect(reopened.personId).toBe(f.manager.personId);
+              const history = await read(reopened.token);
+              expect(history.statusCode, history.body).toBe(200);
+              expect(history.json()).toEqual(activeReceipt);
+            }
             return;
           }
           if (scenario.activation === 'EXPIRY_FEASIBILITY_REPLAY') {
