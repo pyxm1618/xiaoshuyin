@@ -15,6 +15,8 @@ import { retrieveLexicalHybridContext } from '../../apps/server/api/src/ai/lexic
 import { denseConfigFingerprint, deriveKnowledgeChunks } from '../../apps/server/api/src/ai/dense-retrieval/projection.js';
 import { createEmbeddingProvider, loadEmbeddingRuntimeConfig } from '../../apps/server/api/src/ai/embedding/index.js';
 import { createReranker } from '../../apps/server/api/src/ai/reranker/index.js';
+import * as embeddingPublic from '../../apps/server/api/src/ai/embedding/index.js';
+import * as rerankerPublic from '../../apps/server/api/src/ai/reranker/index.js';
 import { releaseKnowledgeVersion } from '../../apps/server/api/src/services/professional-knowledge.js';
 import {
   getProfessionalKnowledgeVersion,
@@ -387,6 +389,25 @@ async function withCandidateBFixture(stage?: 'captive' | 'live') {
         ...scope, pool: retrievalPool!, actor, query, targetPersonId, caseId: activeCaseId, dependencies: deps,
         lexicalBinding: { dictionarySetting, dictionarySha256 },
       });
+      const embeddingInvocations: { role: string; count: () => number }[] = [];
+      const rerankerInvocations: (() => number)[] = [];
+      const logicalEmbedding = (role: 'document' | 'query') => embeddingInvocations.reduce(
+        (total, invocation) => total + (invocation.role === role ? invocation.count() : 0), 0);
+      const logicalRerank = () => rerankerInvocations.reduce((total, count) => total + count(), 0);
+      const realEmbeddingFactory = embeddingPublic.createEmbeddingProvider;
+      const realRerankerFactory = rerankerPublic.createReranker;
+      const embeddingFactorySpy = vi.spyOn(embeddingPublic, 'createEmbeddingProvider').mockImplementation((options, dependencies) => {
+        const port = realEmbeddingFactory(options, dependencies);
+        const embed = vi.fn(port.embed.bind(port));
+        embeddingInvocations.push({ role: options?.env?.EMBEDDING_TEXT_TYPE ?? 'document', count: () => embed.mock.calls.length });
+        return { ...port, embed };
+      });
+      const rerankerFactorySpy = vi.spyOn(rerankerPublic, 'createReranker').mockImplementation(options => {
+        const port = realRerankerFactory(options);
+        const rerank = vi.fn(port.rerank.bind(port));
+        rerankerInvocations.push(() => rerank.mock.calls.length);
+        return { ...port, rerank };
+      });
       vi.stubGlobal('fetch', fetch);
       vi.stubEnv('DASHSCOPE_API_KEY', 'synthetic-offline-transport');
       try {
@@ -494,6 +515,7 @@ async function withCandidateBFixture(stage?: 'captive' | 'live') {
           documentGrant = grant;
           await expect(generate()).rejects.toMatchObject({ code: 'BLOCKED', message: 'DOCUMENT_PROCESSING_PERMISSION_UNAVAILABLE' });
           expect(documentSend).not.toHaveBeenCalled();
+          expect(logicalEmbedding('document')).toBe(0);
         }
         expect(readProcessingPermission).toHaveBeenCalledTimes(2);
         documentGrant = 'ALLOW';
@@ -510,7 +532,9 @@ async function withCandidateBFixture(stage?: 'captive' | 'live') {
         documentGrant = 'ALLOW';
         documentRetry = true;
         const documentBatchCount = Math.ceil(documentChunks.length / documentConfig.maxBatchSize);
+        const beforeDocumentRetryLogical = logicalEmbedding('document');
         await expect(generate()).resolves.toHaveLength(documentChunks.length);
+        expect(logicalEmbedding('document') - beforeDocumentRetryLogical).toBe(documentBatchCount);
         expect(documentSend).toHaveBeenCalledTimes(2 + documentBatchCount);
         expect(documentSend.mock.calls[1]![0].body).toEqual(documentSend.mock.calls[2]![0].body);
 
@@ -572,9 +596,15 @@ async function withCandidateBFixture(stage?: 'captive' | 'live') {
         async function expectBlockedDispatch(message: string, querySends: number, code?: 'BLOCKED') {
           const queryCount = request.mock.calls.length;
           const rerankCount = fetch.mock.calls.length;
+          const queryLogical = logicalEmbedding('query');
+          const rerankLogical = logicalRerank();
           await expect(retrieve()).rejects.toMatchObject({ message, ...(code ? { code } : {}) });
           expect(request).toHaveBeenCalledTimes(queryCount + querySends);
           expect(fetch).toHaveBeenCalledTimes(rerankCount);
+          if (code === 'BLOCKED') {
+            expect(logicalEmbedding('query') - queryLogical).toBe(querySends);
+            expect(logicalRerank() - rerankLogical).toBe(0);
+          }
         }
 
         capturedQuery = readQueryPermission.mock.calls.find(([, sent]) => sent.queryHash === createHash('sha256').update(term).digest('hex'))?.[1];
@@ -620,14 +650,18 @@ async function withCandidateBFixture(stage?: 'captive' | 'live') {
         afterQueryResponse = undefined;
         const beforeRetry = request.mock.calls.length;
         const beforeRetryRerank = fetch.mock.calls.length;
+        const beforeQueryRetryLogical = logicalEmbedding('query');
         retryQueryOnce = true;
         await expect(retrieve()).resolves.toMatchObject({ status: 'OK' });
+        expect(logicalEmbedding('query') - beforeQueryRetryLogical).toBe(1);
         expect(request).toHaveBeenCalledTimes(beforeRetry + 2);
         expect(request.mock.calls[beforeRetry]?.[0].body).toEqual(request.mock.calls[beforeRetry + 1]?.[0].body);
         expect(fetch).toHaveBeenCalledTimes(beforeRetryRerank + 1);
         const beforeRerankRetry = fetch.mock.calls.length;
+        const beforeRerankRetryLogical = logicalRerank();
         retryRerankOnce = true;
         await expect(retrieve()).resolves.toMatchObject({ status: 'OK' });
+        expect(logicalRerank() - beforeRerankRetryLogical).toBe(1);
         expect(fetch).toHaveBeenCalledTimes(beforeRerankRetry + 2);
         expect(fetch.mock.calls[beforeRerankRetry]?.[1]?.body).toEqual(fetch.mock.calls[beforeRerankRetry + 1]?.[1]?.body);
 
@@ -665,6 +699,8 @@ async function withCandidateBFixture(stage?: 'captive' | 'live') {
         failLexicalQuery = true;
         await expectBlockedDispatch('B_LOCAL_OPERATION_FAILED', 1);
       } finally {
+        embeddingFactorySpy.mockRestore();
+        rerankerFactorySpy.mockRestore();
         vi.unstubAllGlobals();
         vi.unstubAllEnvs();
       }
