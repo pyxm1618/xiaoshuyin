@@ -60,6 +60,8 @@ import {
   BindingNotFoundError,
   BindingContextInvalidError,
   CreateCaseMessageRequest,
+  CreateCaseMessageResponse,
+  DialogueRunReceiptResponse,
   CaseMessageResponse,
   InitialProblemStatementReceiptResponse,
   InitialProblemStatementConflictError,
@@ -213,6 +215,8 @@ export function buildOpenApiDocument() {
     CaseAccessDeniedError: toJsonSchema(CaseAccessDeniedErrorSchema),
     CaseNotFoundError: toJsonSchema(CaseNotFoundErrorSchema),
     CreateCaseMessageRequest: toJsonSchema(CreateCaseMessageRequest),
+    CreateCaseMessageResponse: toJsonSchema(CreateCaseMessageResponse),
+    DialogueRunReceiptResponse: toJsonSchema(DialogueRunReceiptResponse),
     CaseMessageResponse: toJsonSchema(CaseMessageResponse),
     InitialProblemStatementReceiptResponse: toJsonSchema(InitialProblemStatementReceiptResponse),
     InitialProblemStatementConflictError: toJsonSchema(InitialProblemStatementConflictError),
@@ -655,7 +659,15 @@ export function buildOpenApiDocument() {
         ],
         requestBody: refBody('CreateCaseMessageRequest'),
         responses: {
-          '201': refResponse('Message recorded', 'CaseMessageResponse'),
+          '201': {
+            ...refResponse('Message recorded or terminal dialogue admission created', 'CreateCaseMessageResponse'),
+            headers: {
+              Location: {
+                description: 'Present only for a dialogue admission. Resource path of the persisted run.',
+                schema: { type: 'string', format: 'uri-reference' },
+              },
+            },
+          },
           '401': refResponse('`UNAUTHENTICATED`', 'UnauthenticatedError'),
           '404': jsonResponse('`CURRENT_FAMILY_NOT_FOUND` / `CASE_NOT_FOUND`', {
             oneOf: [ref('CurrentFamilyNotFoundError'), ref('CaseNotFoundError')],
@@ -671,6 +683,24 @@ export function buildOpenApiDocument() {
             }
           ),
           '422': refResponse('`VALIDATION_ERROR`', 'ValidationError'),
+          '500': refResponse('`INTERNAL_ERROR`', 'InternalError'),
+        },
+      },
+    },
+    '/api/v1/ai-runs/{id}': {
+      get: {
+        tags: ['case'],
+        operationId: 'getDialogueRun',
+        summary: 'Recover the current status of an authorized dialogue run',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        responses: {
+          '200': refResponse('Persisted run status', 'DialogueRunReceiptResponse'),
+          '401': refResponse('`UNAUTHENTICATED`', 'UnauthenticatedError'),
+          '404': jsonResponse('Current Family or authorized run not found', {
+            oneOf: [ref('CurrentFamilyNotFoundError'), ref('CaseNotFoundError')],
+          }),
+          '409': refResponse('`CURRENT_FAMILY_AMBIGUOUS`', 'CurrentFamilyAmbiguousError'),
           '500': refResponse('`INTERNAL_ERROR`', 'InternalError'),
         },
       },
