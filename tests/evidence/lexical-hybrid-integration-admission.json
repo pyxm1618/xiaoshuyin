@@ -32,7 +32,7 @@
     "caller": "apps/server/api/src/ai/lexical-hybrid-retrieval/index.ts"
   },
   "driftRecheck": {
-    "verifiedMainHead": "050f21cb563846d4c25762349cc87d8f75629a61",
+    "verifiedMainHead": "bb50389c693054acc25da98f7c299522215cdb8b",
     "seamBlob": "aae4dac4ae09404a34a56b8a572fbe048467c607",
     "seamChangedSinceBaseline": false,
     "migrationsAddedSinceBaseline": 0,
