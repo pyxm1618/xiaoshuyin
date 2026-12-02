@@ -186,6 +186,161 @@
           "blobSha": "2de9b5dc50836236a56c7bd89d886566047ac5c5"
         }
       ]
+    },
+    {
+      "id": "s26-post-merge-closeout",
+      "featureId": "026-dense-sparse-hybrid-retrieval-foundation",
+      "authorizedTaskIds": [
+        "T2601",
+        "T2602",
+        "T2603",
+        "T2604",
+        "T2605",
+        "T2606",
+        "T2607"
+      ],
+      "sources": [
+        {
+          "id": "planning",
+          "role": "PLANNING",
+          "pr": 255,
+          "headSha": "d9239c55786c3bc4201269fc64886798aba87936",
+          "mergeCommitSha": "50805516e09343f630bf964d5e606a93f21df971"
+        },
+        {
+          "id": "governance",
+          "role": "GOVERNANCE",
+          "pr": 282,
+          "headSha": "90340bd16c8977dda968f9cfe86ccf283a73c7a1",
+          "mergeCommitSha": "99f9a508c16a26300f711a1a0c5109697a39ecf4"
+        },
+        {
+          "id": "implementation",
+          "role": "IMPLEMENTATION",
+          "pr": 263,
+          "headSha": "7c010e4c62e3a4d344616c8823757fed56b1ca66",
+          "mergeCommitSha": "bb50389c693054acc25da98f7c299522215cdb8b"
+        }
+      ],
+      "files": [
+        {
+          "sourceId": "planning",
+          "identity": "DELTA",
+          "path": "specs/026-dense-sparse-hybrid-retrieval-foundation/spec.md",
+          "verification": false
+        },
+        {
+          "sourceId": "planning",
+          "identity": "DELTA",
+          "path": "specs/026-dense-sparse-hybrid-retrieval-foundation/tasks.md",
+          "verification": false
+        },
+        {
+          "sourceId": "governance",
+          "identity": "DELTA",
+          "path": ".specify/implementation-ownership.json",
+          "verification": false
+        },
+        {
+          "sourceId": "implementation",
+          "identity": "DELTA",
+          "path": ".specify/change-bindings/026-dense-sparse-hybrid-retrieval-foundation.json",
+          "verification": false
+        },
+        {
+          "sourceId": "implementation",
+          "identity": "DELTA",
+          "path": "apps/server/api/src/ai/dense-sparse-hybrid-retrieval/fusion.ts",
+          "verification": false
+        },
+        {
+          "sourceId": "implementation",
+          "identity": "DELTA",
+          "path": "apps/server/api/src/ai/dense-sparse-hybrid-retrieval/representation.ts",
+          "verification": false
+        },
+        {
+          "sourceId": "implementation",
+          "identity": "DELTA",
+          "path": "apps/server/api/src/ai/dense-sparse-hybrid-retrieval/retrieval.ts",
+          "verification": false
+        },
+        {
+          "sourceId": "implementation",
+          "identity": "DELTA",
+          "path": "tests/ai/dense-sparse-hybrid-fusion.test.ts",
+          "verification": true
+        },
+        {
+          "sourceId": "implementation",
+          "identity": "DELTA",
+          "path": "tests/ai/dense-sparse-hybrid-retrieval-live.test.ts",
+          "verification": false
+        },
+        {
+          "sourceId": "implementation",
+          "identity": "DELTA",
+          "path": "tests/db/dense-sparse-hybrid-representation.test.ts",
+          "verification": true
+        },
+        {
+          "sourceId": "implementation",
+          "identity": "DELTA",
+          "path": "tests/evidence/dense-sparse-hybrid-integration-admission.json",
+          "verification": true
+        },
+        {
+          "sourceId": "implementation",
+          "identity": "DELTA",
+          "path": "tests/evidence/dense-sparse-hybrid-representation.json",
+          "verification": true
+        },
+        {
+          "sourceId": "implementation",
+          "identity": "DELTA",
+          "path": "tests/evidence/dense-sparse-hybrid-stage-a.json",
+          "verification": true
+        },
+        {
+          "sourceId": "implementation",
+          "identity": "DELTA",
+          "path": "tests/fixtures/dense-sparse-hybrid-stage-a.json",
+          "verification": false
+        },
+        {
+          "sourceId": "implementation",
+          "identity": "DELTA",
+          "path": "tests/helpers/dense-sparse-hybrid-fusion-reference.ts",
+          "verification": false
+        },
+        {
+          "sourceId": "implementation",
+          "identity": "DELTA",
+          "path": "tests/integration/dense-sparse-hybrid-retrieval.test.ts",
+          "verification": true
+        },
+        {
+          "sourceId": "governance",
+          "identity": "TREE",
+          "path": ".specify/scripts/validate-change-governance.mjs",
+          "verification": true,
+          "blobSha": "94271051cc885ee3fe3d3e29d012806d9793f601"
+        },
+        {
+          "sourceId": "implementation",
+          "identity": "TREE",
+          "path": "scripts/guard-static.mjs",
+          "verification": true,
+          "blobSha": "f37ec58386dec79cd466529af103c7452ba2b9aa"
+        },
+        {
+          "sourceId": "implementation",
+          "identity": "TREE",
+          "path": "scripts/verify-all.mjs",
+          "verification": true,
+          "blobSha": "7162ff85e92ffd745274fd531aa215ea9604245d"
+        }
+      ]
     }
   ]
 }
