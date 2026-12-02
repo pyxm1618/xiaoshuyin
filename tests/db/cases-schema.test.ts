@@ -14,6 +14,7 @@ const MIGRATION_URL = process.env['MIGRATION_DATABASE_URL'] ?? process.env['DATA
 const CASES_COLUMNS = [
   'created_at',
   'created_by_person_id',
+  'creation_mode',
   'family_id',
   'id',
   'is_primary',

@@ -96,6 +96,8 @@ import {
   DigitalUseSceneResponse,
   DigitalUseNodeResponse,
   DigitalUseApiError,
+  AssessmentStartValidationError,
+  StartDigitalUseAssessmentRequest,
   PhoneUseContractDto,
   SavePhoneUseContractDraftRequest,
   UpdatePhoneUseContractDraftRequest,
@@ -1003,24 +1005,32 @@ export function buildOpenApiDocument() {
           paramRef('IdempotencyKeyHeader'),
         ],
         requestBody: jsonBody({
-          type: 'object',
-          additionalProperties: false,
-          properties: {
-            targetPersonId: { type: 'string', format: 'uuid' },
-            expectedCaseVersion: {
-              type: 'integer',
-              minimum: 1,
-              maximum: 2147483647,
+          anyOf: [
+            {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                targetPersonId: { type: 'string', format: 'uuid' },
+                expectedCaseVersion: {
+                  type: 'integer',
+                  minimum: 1,
+                  maximum: 2147483647,
+                },
+              },
+              required: ['targetPersonId', 'expectedCaseVersion'],
             },
-          },
-          required: ['targetPersonId', 'expectedCaseVersion'],
+            toJsonSchema(StartDigitalUseAssessmentRequest.options[1]),
+          ],
         }),
         responses: {
           '200': jsonResponse('Digital Use Assessment started or resumed', toJsonSchema(DigitalUseSceneResponse)),
           '401': jsonResponse('`UNAUTHENTICATED`', toJsonSchema(DigitalUseApiError)),
           '404': jsonResponse('`CURRENT_FAMILY_NOT_FOUND` / `CASE_NOT_FOUND`', toJsonSchema(DigitalUseApiError)),
           '409': jsonResponse('Assessment state, Safety, Compliance or idempotency conflict', toJsonSchema(DigitalUseApiError)),
-          '422': jsonResponse('Strict request or Scene validation failure', toJsonSchema(DigitalUseApiError)),
+          '422': jsonResponse(
+            'Strict request validation or `TRACEABLE_PROBLEM_STATEMENT_REQUIRED`',
+            toJsonSchema(AssessmentStartValidationError)
+          ),
           '500': jsonResponse('`INTERNAL_ERROR`', toJsonSchema(DigitalUseApiError)),
         },
       },

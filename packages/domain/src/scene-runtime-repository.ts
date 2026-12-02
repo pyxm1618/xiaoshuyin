@@ -127,6 +127,22 @@ export async function lockSceneCase(tx: Tx, caseId: string): Promise<SceneCaseRo
   return rows[0] ?? null;
 }
 
+/** RLS-scoped metadata for the Case's unique marked initial statement. */
+export async function getAssessmentInitialStatement(tx: Tx, familyId: string, caseId: string) {
+  const { rows } = await tx.query<{
+    id: string;
+    actor_account_id: string;
+    source_person_id: string;
+    initial_statement_case_version: number;
+  }>(
+    `SELECT id, actor_account_id, source_person_id, initial_statement_case_version
+       FROM dialogue_messages
+      WHERE family_id = $1 AND case_id = $2 AND initial_statement_source IS NOT NULL`,
+    [familyId, caseId]
+  );
+  return rows[0] ?? null;
+}
+
 export async function getScenePackageBinding(
   tx: Tx,
   caseId: string
