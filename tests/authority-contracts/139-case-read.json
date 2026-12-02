@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "phase": "BASELINE",
+  "managerOnly": true,
+  "sourceDisclosureRequired": true,
+  "zeroBusinessWrites": true,
+  "kind": "CASE_RETURN_READ",
+  "defaultFields": [
+    "id",
+    "status",
+    "phase",
+    "primary",
+    "version",
+    "createdAt",
+    "updatedAt"
+  ]
+}
