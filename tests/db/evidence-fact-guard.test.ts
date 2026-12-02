@@ -48,19 +48,48 @@ describe('FACT hard guard (T016)', () => {
     };
   }
 
-  it('the only INSERT-capable assertions policy is family-scoped AND kind <> FACT', async () => {
+  it('keeps ordinary assertion INSERT family-scoped and FACT-free', async () => {
     const { rows } = await admin.query(
-      `SELECT policyname, cmd, with_check
+      `SELECT policyname, cmd, permissive, roles::text AS roles, with_check
          FROM pg_policies
         WHERE schemaname = 'public' AND tablename = 'assertions'
           AND (cmd = 'INSERT' OR cmd = 'ALL')
         ORDER BY policyname`
     );
-    expect(rows.map((r: any) => r.policyname)).toEqual(['assertions_insert']);
-    const policy = rows[0];
+    const { rows: [migration] } = await admin.query(
+      "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = '059_goal_self_responsibility.sql') AS applied"
+    );
+    expect(rows.map((row) => row.policyname)).toEqual(migration.applied ? [
+      'assertions_goal_responsibility_insert',
+      'assertions_goal_responsibility_insert_fence',
+      'assertions_insert',
+      'assertions_responsibility_marker_insert',
+    ] : ['assertions_insert']);
+    const policy = rows.find((row) => row.policyname === 'assertions_insert')!;
+    expect(policy).toMatchObject({ permissive: 'PERMISSIVE', roles: '{public}' });
     expect(policy.cmd).toBe('INSERT');
     expect(policy.with_check).toMatch(/family_id\s*=\s*app_family_id\(\)/);
     expect(policy.with_check).toMatch(/kind\s*<>\s*'FACT'/);
+    if (migration.applied) {
+      expect(policy.with_check).toMatch(/responsibility_event IS NULL/);
+      expect(rows.filter((row) => row !== policy)).toEqual([
+        {
+          policyname: 'assertions_goal_responsibility_insert', cmd: 'INSERT',
+          permissive: 'PERMISSIVE', roles: '{xiaoshuyin_migrator}',
+          with_check: "app.goal_responsibility_guard_matches(assertions.*, 'INSERT'::text)",
+        },
+        {
+          policyname: 'assertions_goal_responsibility_insert_fence', cmd: 'INSERT',
+          permissive: 'RESTRICTIVE', roles: '{xiaoshuyin_migrator}',
+          with_check: "((responsibility_event IS NULL) OR app.goal_responsibility_guard_matches(assertions.*, 'INSERT'::text))",
+        },
+        {
+          policyname: 'assertions_responsibility_marker_insert', cmd: 'INSERT',
+          permissive: 'RESTRICTIVE', roles: '{xiaoshuyin_app}',
+          with_check: '(responsibility_event IS NULL)',
+        },
+      ]);
+    }
   });
 
   it('runtime app role with the correct Family context cannot INSERT FACT', async () => {

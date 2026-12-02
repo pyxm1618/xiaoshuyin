@@ -44,7 +44,9 @@
 - [x] CHK021 Ownership: observed no 029 grant; proposed exact paths not authority; separate Owner-merged admission before code; shared owner files untouched. B actual contracts/path convergence must precede B writes.
 - [x] CHK022 Remote dependencies: #322/#326 OPEN, #327 MERGED technical proof only, #304 OPEN Audit 2 FAIL; no route/Gold/Memory/real source or task policy approval inferred. No group currently ready; no release/implementation authorization.
 - [x] CHK023 Scope/negative-space tests include no external model/tool call, database writes, ingress/runtime, public fake context, duplicated facts or leakage; synthetic mechanism tests cannot establish production success.
-- [ ] CHK024 Formal gate: re-read current qualified Main, actual non-force sync / merge base, exact candidate 6/6 and Spec Governance, unchanged four Authority and frozen Spec blobs, only planned files in delta, zero unresolved review threads; record final Analyze/Audit 1 and Planning Freeze in original PR conversation. Current Main was 5/6 at read, no final PASS.
-- [ ] CHK025 Full gate review: confirm plan/checklist/tasks exact committed blob identities and actual remote governance checks; document bounded remaining Authority/owner evidence limitations without declaring unavailable dependencies satisfied.
+### External final planning gates (not content checkboxes)
 
-Checklist is not task completion evidence. CHK024–025 remain open; no development or merge authorization.
+- CHK024: re-read current qualified Main, actual non-force sync / merge base, exact candidate 6/6 and Spec Governance, unchanged four Authority and frozen Spec blobs, only planned files in delta, zero unresolved review threads. Register final Analyze/Audit 1 and Planning Freeze in original PR conversation only after real evidence.
+- CHK025: confirm plan/checklist/tasks exact committed blob identities and actual remote governance checks; document remaining Authority/owner evidence limitations without declaring unavailable dependencies satisfied.
+
+These gates remain pending until actually verified and recorded against the exact Head. Their external receipts must not edit these files merely to mark CI success, create another commit/PR or trigger a new CI cycle. Checklist is not task completion evidence; no development or merge authorization.

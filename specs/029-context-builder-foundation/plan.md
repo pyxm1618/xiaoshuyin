@@ -37,7 +37,7 @@ Build a small, read-only, server-local Context Builder boundary, not a Prompt co
 - [x] Authorization, Consent, RLS, Safety and Compliance remain independent and precede protected reads.
 - [x] Provenance, version, explicit UNKNOWN/CONFLICT, failure and concurrency specified.
 - [x] Every FR/AS/SC has a mechanical or real-owner verification obligation; no fixture as release evidence.
-- [ ] Formal exact-head governance, qualified current baseline and Audit 1 receipt remain outstanding. This is a candidate, not implementation authorization.
+External final planning gate (not a content checkbox): qualified current Main, exact-head governance/CI and Audit 1 receipt must be independently observed and recorded in the original PR conversation. This is a candidate, not implementation authorization.
 
 ## Design
 
