@@ -1244,6 +1244,19 @@ describe('current-main 001–006 -> Slice 7 007 populated upgrade (S7-III-M03)',
     expect(historicalMessages.c).toBeGreaterThan(0);
     expect(beforeReplayRows).toEqual({
       ...beforeCurrentUpgrade,
+      ...(repoMigrationFiles.includes('059_goal_self_responsibility.sql') ? {
+        assertions: {
+          ...beforeCurrentUpgrade.assertions!,
+          rows: beforeCurrentUpgrade.assertions!.rows.map((assertion) => ({
+            ...assertion,
+            responsibility_basis_goal_row_id: null,
+            responsibility_event: null,
+            responsibility_lineage_expected: 'ORDINARY',
+            responsibility_lineage_target: 'ORDINARY',
+            responsibility_participation_id: null,
+          })),
+        },
+      } : {}),
       dialogue_messages: {
         ...historicalMessages,
         rows: historicalMessages.rows.map((message) => ({
