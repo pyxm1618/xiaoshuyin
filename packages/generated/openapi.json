@@ -3454,22 +3454,57 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "targetPersonId": {
-                    "type": "string",
-                    "format": "uuid"
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "targetPersonId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "expectedCaseVersion": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 2147483647
+                      }
+                    },
+                    "required": [
+                      "targetPersonId",
+                      "expectedCaseVersion"
+                    ]
                   },
-                  "expectedCaseVersion": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 2147483647
+                  {
+                    "type": "object",
+                    "properties": {
+                      "targetPersonId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "expectedCaseVersion": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 2147483647
+                      },
+                      "mode": {
+                        "type": "string",
+                        "const": "INITIAL_PROBLEM_STATEMENT"
+                      },
+                      "initialStatementId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      }
+                    },
+                    "required": [
+                      "targetPersonId",
+                      "expectedCaseVersion",
+                      "mode",
+                      "initialStatementId"
+                    ],
+                    "additionalProperties": false
                   }
-                },
-                "required": [
-                  "targetPersonId",
-                  "expectedCaseVersion"
                 ]
               }
             }
@@ -8014,7 +8049,7 @@
             }
           },
           "422": {
-            "description": "Strict request or Scene validation failure",
+            "description": "Strict request validation or `TRACEABLE_PROBLEM_STATEMENT_REQUIRED`",
             "content": {
               "application/json": {
                 "schema": {
@@ -8169,6 +8204,23 @@
                             "VALIDATION_ERROR",
                             "INTERNAL_ERROR"
                           ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "TRACEABLE_PROBLEM_STATEMENT_REQUIRED"
                         },
                         "message": {
                           "type": "string"
@@ -23679,6 +23731,96 @@
         }
       }
     },
+    "/api/v1/cases/{id}/digital-use/contract/current/versions": {
+      "get": {
+        "tags": [
+          "digital-use-phone-contract"
+        ],
+        "operationId": "getCurrentPhoneUseContractVersions",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CaseId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized active phone-use agreement with current execution eligibility and open revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneUseContractCurrentVersionsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`UNAUTHENTICATED`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneUseContractRuntimeError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN` / `NOT_FAMILY_MEMBER` / `NOT_FAMILY_MANAGER`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneUseContractRuntimeError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`CASE_NOT_FOUND` / `PHONE_USE_CONTRACT_NOT_FOUND`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneUseContractRuntimeError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Concurrency, contract state or idempotency conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneUseContractRuntimeError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`VALIDATION_ERROR` / contract payload invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneUseContractRuntimeError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneUseContractRuntimeError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/cases/{id}/digital-use/contract/drafts": {
       "post": {
         "tags": [
@@ -32203,6 +32345,94 @@
           "activatedAt",
           "supersededAt",
           "pausedAt"
+        ],
+        "additionalProperties": false
+      },
+      "PhoneUseContractCurrentVersionsResponse": {
+        "type": "object",
+        "properties": {
+          "activeVersion": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "contract": {
+                    "$ref": "#/components/schemas/PhoneUseContractDto"
+                  },
+                  "execution": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "status": {
+                            "type": "string",
+                            "const": "EXECUTABLE"
+                          }
+                        },
+                        "required": [
+                          "status"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "status": {
+                            "type": "string",
+                            "const": "BLOCKED"
+                          },
+                          "reasonCode": {
+                            "type": "string",
+                            "enum": [
+                              "CASE_CLOSED",
+                              "CASE_NOT_OPEN",
+                              "CASE_NOT_PRIMARY",
+                              "CASE_PHASE_CONFLICT",
+                              "SAFETY_HOLD_BLOCKED",
+                              "PROBLEM_FORMULATION_REQUIRED",
+                              "COMPLIANCE_BLOCKED",
+                              "SCENE_NODE_UNREACHABLE",
+                              "STALE_SCENE_PACKAGE",
+                              "PHONE_USE_CONTRACT_CONTENT_STALE",
+                              "PHONE_USE_CONTRACT_STALE_REVISION",
+                              "PHONE_USE_CONTRACT_CONSENT_BLOCKED"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "status",
+                          "reasonCode"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "contract",
+                  "execution"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "openRevision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PhoneUseContractDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "activeVersion",
+          "openRevision"
         ],
         "additionalProperties": false
       },

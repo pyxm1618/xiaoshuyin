@@ -30,6 +30,32 @@ export const PhoneUseContractDto=z.strictObject({
  activatedAt:z.string().datetime().nullable(),supersededAt:z.string().datetime().nullable(),pausedAt:z.string().datetime().nullable(),
 });
 export type PhoneUseContractDtoType=z.infer<typeof PhoneUseContractDto>;
+
+// Execution eligibility is independent of the stored ACTIVE status.
+export const PhoneUseContractExecutionBlockReason = z.enum([
+  'CASE_CLOSED', 'CASE_NOT_OPEN', 'CASE_NOT_PRIMARY', 'CASE_PHASE_CONFLICT',
+  'SAFETY_HOLD_BLOCKED', 'PROBLEM_FORMULATION_REQUIRED', 'COMPLIANCE_BLOCKED',
+  'SCENE_NODE_UNREACHABLE', 'STALE_SCENE_PACKAGE',
+  'PHONE_USE_CONTRACT_CONTENT_STALE', 'PHONE_USE_CONTRACT_STALE_REVISION',
+  'PHONE_USE_CONTRACT_CONSENT_BLOCKED',
+]);
+export const PhoneUseContractExecution = z.discriminatedUnion('status', [
+  z.strictObject({ status: z.literal('EXECUTABLE') }),
+  z.strictObject({
+    status: z.literal('BLOCKED'),
+    reasonCode: PhoneUseContractExecutionBlockReason,
+  }),
+]);
+export type PhoneUseContractExecutionType = z.infer<typeof PhoneUseContractExecution>;
+
+export const PhoneUseContractCurrentVersionsResponse = z.strictObject({
+  activeVersion: z.strictObject({
+    contract: PhoneUseContractDto,
+    execution: PhoneUseContractExecution,
+  }).nullable(),
+  openRevision: PhoneUseContractDto.nullable(),
+});
+
 export const SavePhoneUseContractDraftRequest=z.strictObject({
  expectedCaseVersion:z.number().int().min(1).max(PG_INTEGER_MAX),
  adultPartyPersonId:z.string().uuid(),childPartyPersonId:z.string().uuid(),childParticipationId:z.string().uuid().optional(),

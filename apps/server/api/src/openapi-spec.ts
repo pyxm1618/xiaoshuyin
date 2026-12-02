@@ -97,6 +97,9 @@ import {
   DigitalUseSceneResponse,
   DigitalUseNodeResponse,
   DigitalUseApiError,
+  AssessmentStartValidationError,
+  StartDigitalUseAssessmentRequest,
+  PhoneUseContractCurrentVersionsResponse,
   PhoneUseContractDto,
   SavePhoneUseContractDraftRequest,
   UpdatePhoneUseContractDraftRequest,
@@ -119,13 +122,20 @@ import {
 
 type JsonSchema = Record<string, unknown>;
 
-function toJsonSchema(schema: z.ZodTypeAny): JsonSchema {
+function toJsonSchema(
+  schema: z.ZodTypeAny,
+  componentRefs?: z.core.$ZodRegistry<{ id: string }>,
+): JsonSchema {
   const json = z.toJSONSchema(schema, {
     io: 'output',
     target: 'draft-2020-12',
     unrepresentable: 'any',
+    ...(componentRefs ? {
+      external: { registry: componentRefs, uri: (id: string) => `#/components/schemas/${id}`, defs: {} },
+    } : {}),
   }) as JsonSchema;
   delete json['$schema'];
+  if (componentRefs) delete json['$id'];
   return json;
 }
 
@@ -185,6 +195,9 @@ const CurrentFamilyAmbiguousErrorSchema = z.strictObject({
 });
 
 export function buildOpenApiDocument() {
+  const phoneContractComponentRefs = z.registry<{ id: string }>()
+    .add(PhoneUseContractDto, { id: 'PhoneUseContractDto' })
+    .add(PhoneUseContractCurrentVersionsResponse, { id: 'PhoneUseContractCurrentVersionsResponse' });
   const schemas: Record<string, JsonSchema> = {
     Error: toJsonSchema(ErrorSchema),
     ErrorResponse: toJsonSchema(ErrorSchema),
@@ -265,6 +278,9 @@ export function buildOpenApiDocument() {
     GoalResponsibilityParticipationRequest: toJsonSchema(GoalResponsibilityParticipationRequest),
     GoalResponsibilityParticipationReceipt: toJsonSchema(GoalResponsibilityParticipationReceipt),
     PhoneUseContractDto: toJsonSchema(PhoneUseContractDto),
+    PhoneUseContractCurrentVersionsResponse: toJsonSchema(
+      PhoneUseContractCurrentVersionsResponse, phoneContractComponentRefs,
+    ),
     SavePhoneUseContractDraftRequest: toJsonSchema(SavePhoneUseContractDraftRequest),
     UpdatePhoneUseContractDraftRequest: toJsonSchema(UpdatePhoneUseContractDraftRequest),
     ConfirmPhoneUseContractRequest: toJsonSchema(ConfirmPhoneUseContractRequest),
@@ -1004,24 +1020,32 @@ export function buildOpenApiDocument() {
           paramRef('IdempotencyKeyHeader'),
         ],
         requestBody: jsonBody({
-          type: 'object',
-          additionalProperties: false,
-          properties: {
-            targetPersonId: { type: 'string', format: 'uuid' },
-            expectedCaseVersion: {
-              type: 'integer',
-              minimum: 1,
-              maximum: 2147483647,
+          anyOf: [
+            {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                targetPersonId: { type: 'string', format: 'uuid' },
+                expectedCaseVersion: {
+                  type: 'integer',
+                  minimum: 1,
+                  maximum: 2147483647,
+                },
+              },
+              required: ['targetPersonId', 'expectedCaseVersion'],
             },
-          },
-          required: ['targetPersonId', 'expectedCaseVersion'],
+            toJsonSchema(StartDigitalUseAssessmentRequest.options[1]),
+          ],
         }),
         responses: {
           '200': jsonResponse('Digital Use Assessment started or resumed', toJsonSchema(DigitalUseSceneResponse)),
           '401': jsonResponse('`UNAUTHENTICATED`', toJsonSchema(DigitalUseApiError)),
           '404': jsonResponse('`CURRENT_FAMILY_NOT_FOUND` / `CASE_NOT_FOUND`', toJsonSchema(DigitalUseApiError)),
           '409': jsonResponse('Assessment state, Safety, Compliance or idempotency conflict', toJsonSchema(DigitalUseApiError)),
-          '422': jsonResponse('Strict request or Scene validation failure', toJsonSchema(DigitalUseApiError)),
+          '422': jsonResponse(
+            'Strict request validation or `TRACEABLE_PROBLEM_STATEMENT_REQUIRED`',
+            toJsonSchema(AssessmentStartValidationError)
+          ),
           '500': jsonResponse('`INTERNAL_ERROR`', toJsonSchema(DigitalUseApiError)),
         },
       },
@@ -1123,6 +1147,21 @@ export function buildOpenApiDocument() {
           '200': refResponse(
             'Authorized current phone-use Contract version',
             'PhoneUseContractDto'
+          ),
+          ...phoneContractErrors,
+        },
+      },
+    },
+    '/api/v1/cases/{id}/digital-use/contract/current/versions': {
+      get: {
+        tags: ['digital-use-phone-contract'],
+        operationId: 'getCurrentPhoneUseContractVersions',
+        security: [{ bearerAuth: [] }],
+        parameters: [paramRef('CaseId')],
+        responses: {
+          '200': refResponse(
+            'Authorized active phone-use agreement with current execution eligibility and open revision',
+            'PhoneUseContractCurrentVersionsResponse'
           ),
           ...phoneContractErrors,
         },
