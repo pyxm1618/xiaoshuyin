@@ -2290,6 +2290,11 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     { fixedReviewDay: true, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, activation: 'CONSENT' },
     { fixedReviewDay: true, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, activation: 'CONSENT_AFTER_ACTIVE' },
     { fixedReviewDay: true, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, activation: 'SAFETY' },
+    { fixedReviewDay: true, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, activation: 'EXPIRY_GET_RELEASE' },
+    { fixedReviewDay: true, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, activation: 'EXPIRY_GET_PROTECTION' },
+    { fixedReviewDay: true, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, activation: 'EXPIRY_FEASIBILITY_REPLAY' },
+    { fixedReviewDay: true, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, activation: 'EXPIRY_CONFIRM_REPLAY' },
+    { fixedReviewDay: true, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, activation: 'EXPIRY_SESSION_REPLAY' },
   ] as const)('selects and proposes a caregiver draft over HTTP ($guardianEvidence, fixed day=$fixedReviewDay, Safety=$safetyOrder, key=$keyOrder, Consent=$consentOrder, source=$sourceOrder, commit expiry=$commitExpiry, activation=$activation)', async (scenario) => {
     const { fixedReviewDay, guardianEvidence, safetyOrder, keyOrder, consentOrder, sourceOrder } = scenario;
     const signInCode = `draft-command-${crypto.randomUUID()}`;
@@ -2959,7 +2964,21 @@ describe('Slice 12 canonical no-model production orchestration', () => {
 
         let conditionState: 'PASS' | 'BLOCK' = 'PASS';
         let proofVersion = 1;
+        let protectiveExpiry: Date | undefined;
+        let waitForExpiry: Date | undefined;
+        let reachedExpiryFixture = false;
         catalogFixture.resolveProtectiveFacts = async (tx, input) => {
+          if (waitForExpiry) {
+            const { rows: [clock] } = await tx.query<{ still_current: boolean }>(
+              'SELECT clock_timestamp() < $1::timestamptz AS still_current', [waitForExpiry],
+            );
+            expect(clock?.still_current).toBe(true);
+            await tx.query(
+              "SELECT pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM ($1::timestamptz - clock_timestamp()))) + 0.03)",
+              [waitForExpiry],
+            );
+            reachedExpiryFixture = true;
+          }
           expect(input).toMatchObject({
             familyId: f.familyId, caseId: f.caseId, personId: f.manager.personId, goalId: goal.id,
           });
@@ -2969,15 +2988,84 @@ describe('Slice 12 canonical no-model production orchestration', () => {
           expect(source?.version).toBe(goal.version);
           return input.conditions.map((condition, position) => ({
             position, condition, state: conditionState, revisionRef: `fixture:current-goal-protection:${proofVersion}:${position}`,
-            validUntil: null,
+            validUntil: protectiveExpiry?.toISOString() ?? null,
           }));
         };
-        const ready = await answer('CAN_EXECUTE');
+        const isReleaseExpiry = scenario.activation === 'EXPIRY_GET_RELEASE' ||
+          scenario.activation === 'EXPIRY_FEASIBILITY_REPLAY' || scenario.activation === 'EXPIRY_CONFIRM_REPLAY';
+        const isProofExpiry = scenario.activation === 'EXPIRY_GET_PROTECTION';
+        let expiry: Date | undefined;
+        if (isReleaseExpiry || isProofExpiry) {
+          const { rows: [clock] } = await admin.query<{ expires_at: Date }>(
+            "SELECT clock_timestamp() + interval '4 seconds' AS expires_at",
+          );
+          expiry = clock!.expires_at;
+          if (isReleaseExpiry) {
+            const expiringAuthority = {
+              ...authority, ...professionalProvider({ ...proof, effectiveTo: expiry.toISOString() }),
+            };
+            catalogFixture.evaluate = withFixtureAuthority(owner.previewCurrentInterventionEligibilityInTransaction, expiringAuthority);
+            catalogFixture.verifyReleaseSet = (scope, decisions) => owner.verifyCaregiverCatalogReleaseSet(scope, decisions, expiringAuthority);
+          } else {
+            protectiveExpiry = expiry;
+          }
+        }
+
+        const readinessHeaders = activationHeaders();
+        const ready = await answer('CAN_EXECUTE', readinessHeaders);
         expect(ready.statusCode, ready.body).toBe(200);
         expect(ready.json()).toMatchObject({ outcome: 'READY_TO_CONFIRM', reasonCodes: [] });
         expect((await read()).json()).toMatchObject({ status: 'PENDING_CONFIRMATION', feasibility: ready.json() });
         await expectNoActivation();
 
+        if (scenario.activation.startsWith('EXPIRY')) {
+          if (scenario.activation === 'EXPIRY_SESSION_REPLAY') {
+            const { rows: [clock] } = await admin.query<{ expires_at: Date }>(
+              "SELECT date_trunc('second', clock_timestamp()) + interval '4 seconds' AS expires_at",
+            );
+            const sessionDeadline = clock!.expires_at;
+            const issuedAt = vi.spyOn(Date, 'now').mockReturnValue(sessionDeadline.getTime() - 86_400_000);
+            const shortLogin = await app.inject({
+              method: 'POST', url: '/api/v1/auth/wechat', payload: { code: signInCode },
+            }).finally(() => issuedAt.mockRestore());
+            expect(shortLogin.statusCode, shortLogin.body).toBe(200);
+            expect(shortLogin.json().expiresAt).toBe(sessionDeadline.toISOString());
+            waitForExpiry = sessionDeadline;
+            const expiredSession = await answer('CAN_EXECUTE', {
+              ...readinessHeaders, ...auth(shortLogin.json().sessionToken),
+            });
+            expect(reachedExpiryFixture).toBe(true);
+            expect(expiredSession.statusCode, expiredSession.body).toBe(401);
+            expect(expiredSession.json()).toMatchObject({ code: 'UNAUTHENTICATED' });
+            return;
+          }
+          if (scenario.activation === 'EXPIRY_FEASIBILITY_REPLAY') {
+            waitForExpiry = expiry;
+            const replay = await answer('CAN_EXECUTE', readinessHeaders);
+            expect(reachedExpiryFixture).toBe(true);
+            expect(replay.statusCode, replay.body).toBe(409);
+            await expectNoActivation();
+            return;
+          }
+
+          const confirmHeaders = activationHeaders();
+          const active = await confirm(confirmHeaders);
+          expect(active.statusCode, active.body).toBe(200);
+          waitForExpiry = expiry;
+          const readback = scenario.activation === 'EXPIRY_CONFIRM_REPLAY' ? await confirm(confirmHeaders) : await read();
+          expect(reachedExpiryFixture).toBe(true);
+          if (scenario.activation === 'EXPIRY_CONFIRM_REPLAY') {
+            expect(readback.statusCode, readback.body).toBe(409);
+          } else {
+            expect(readback.statusCode, readback.body).toBe(200);
+            expect(readback.json()).toMatchObject({
+              status: 'ACTIVE', reviewState: 'NEEDS_REVIEW', confirmation: active.json().confirmation,
+              intervention: { reviewState: isProofExpiry ? 'CURRENT' : 'NEEDS_REVIEW' },
+            });
+            expect(readback.json()).not.toHaveProperty('feasibility');
+          }
+          return;
+        }
         if (scenario.activation === 'CONSENT') {
           expect(f.consentId).toBeTruthy();
           const familyLock = (tx: pg.PoolClient) => tx.query('SELECT id FROM families WHERE id=$1 FOR UPDATE', [f.familyId]);

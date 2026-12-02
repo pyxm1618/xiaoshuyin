@@ -782,8 +782,9 @@ async function resolveCurrentPlanBasis(
   })) ?? [];
   const { rows: [clock] } = await client.query<{ now_at: Date }>('SELECT clock_timestamp() AS now_at');
   if (!clock) draftConflict('PLAN_EXECUTION_BASIS_UNAVAILABLE');
-  const deadline = releaseDeadline(intent);
-  let proofDeadline = deadline;
+  const interventionDeadline = releaseDeadline(intent);
+  if (Number.isNaN(interventionDeadline)) draftConflict('ELIGIBILITY_UNVERIFIED');
+  let proofDeadline = interventionDeadline;
   const states: InterventionGateState[] = [];
   const conditionBasis = conditions.map((condition, position) => {
     const matching = facts.filter(fact => fact.position === position);
@@ -808,7 +809,28 @@ async function resolveCurrentPlanBasis(
     goal: goalRef, conditions: conditionBasis, eligibility, evidenceBasis, goalDependencies: intent.dependencyRefs,
   });
   const basis: ValidationBasis = { caseVersion: kase.version, digest };
-  return { basis, states, goal, proofDeadline };
+  return { basis, states, goal, interventionDeadline, proofDeadline };
+}
+
+/** Fence independently expiring owner proofs against one authoritative DB clock. */
+async function readPlanAuthorityLiveness(
+  client: pg.PoolClient,
+  current: { interventionDeadline: number; proofDeadline: number },
+  sessionExpiresAt?: Date,
+) {
+  const asTimestamp = (deadline: number) => deadline === Infinity ? null : new Date(deadline);
+  const { rows: [live] } = await client.query<{
+    session_live: boolean; release_live: boolean; proof_live: boolean;
+  }>(
+    `WITH current_clock AS MATERIALIZED (SELECT clock_timestamp() AS checked_at)
+     SELECT ($1::timestamptz IS NULL OR checked_at < $1) AS session_live,
+            ($2::timestamptz IS NULL OR checked_at < $2) AS release_live,
+            ($3::timestamptz IS NULL OR checked_at < $3) AS proof_live
+       FROM current_clock`,
+    [sessionExpiresAt ?? null, asTimestamp(current.interventionDeadline), asTimestamp(current.proofDeadline)],
+  );
+  if (!live) throw new Error('CAREGIVER_PLAN_CLOCK_UNAVAILABLE');
+  return live;
 }
 
 function matchesCurrentValidation(
@@ -844,8 +866,10 @@ async function projectCaregiverPlan(
       try {
         await authorizePlanCommand(client, scope);
         const current = await resolveCurrentPlanBasis(client, scope, kase, plan, protectiveFacts);
-        interventionReviewState = plan.intervention_review_state;
-        if (latest?.id === plan.id && validation && matchesCurrentValidation(validation, current.basis, kase, plan) &&
+        const live = await readPlanAuthorityLiveness(client, current);
+        if (live.release_live) interventionReviewState = plan.intervention_review_state;
+        if (live.proof_live && latest?.id === plan.id && validation &&
+            matchesCurrentValidation(validation, current.basis, kase, plan) &&
             (plan.status !== 'ACTIVE' || interventionReviewState === 'CURRENT')) {
           feasibility = validation.validation_result;
         }
@@ -968,21 +992,30 @@ async function executeCaregiverPlan(
     }
     if (!replayingActivation && input.expectedCaseVersion !== kase.version) draftConflict('STALE_CASE_VERSION');
     const validation = await readPlanValidation(client, plan.id);
-    const current = await resolveCurrentPlanBasis(client, scope, kase, plan, protectiveFacts);
+    const current = await resolveCurrentPlanBasis(client, scope, kase, plan, protectiveFacts).catch(async (error: unknown) => {
+      const status = (error as { statusCode?: unknown } | null)?.statusCode;
+      if (receipt?.action === 'REPLAY' && (status === 404 || status === 409) &&
+          !await draftDeadlineIsCurrent(client, sessionExpiresAt)) throwUnauthenticated();
+      throw error;
+    });
 
     if (receipt?.action === 'REPLAY') {
-      if (!validation || !matchesCurrentValidation(validation, current.basis, kase, plan) ||
-          !await draftDeadlineIsCurrent(client, sessionExpiresAt)) draftConflict('PLAN_VALIDATION_STALE');
-      if (command.action === 'CASE_PLAN_FEASIBILITY') {
-        const answer = feasibilityReceipt.parse(receipt.body);
-        if (answer.validationId !== validation.validation_id ||
-            hashPayload(answer.result) !== hashPayload(validation.validation_result)) draftConflict('PLAN_VALIDATION_STALE');
-        return answer.result;
+      let replay: FeasibilityResult | CaregiverPlanVersion | undefined;
+      if (validation && matchesCurrentValidation(validation, current.basis, kase, plan)) {
+        if (command.action === 'CASE_PLAN_FEASIBILITY') {
+          const answer = feasibilityReceipt.parse(receipt.body);
+          if (answer.validationId === validation.validation_id &&
+              hashPayload(answer.result) === hashPayload(validation.validation_result)) replay = answer.result;
+        } else {
+          const activation = CaregiverPlanVersionResponse.parse(receipt.body);
+          const refreshed = await projectCaregiverPlan(client, scope, kase, plan, protectiveFacts, validation);
+          if (hashPayload(activation) === hashPayload(refreshed)) replay = activation;
+        }
       }
-      const activation = CaregiverPlanVersionResponse.parse(receipt.body);
-      const refreshed = await projectCaregiverPlan(client, scope, kase, plan, protectiveFacts, validation);
-      if (hashPayload(activation) !== hashPayload(refreshed)) draftConflict('PLAN_VALIDATION_STALE');
-      return activation;
+      const live = await readPlanAuthorityLiveness(client, current, sessionExpiresAt);
+      if (!live.session_live) throwUnauthenticated();
+      if (!live.proof_live || !replay) draftConflict('PLAN_VALIDATION_STALE');
+      return replay;
     }
 
     if (command.action === 'CASE_CONFIRM_PLAN') {
@@ -1025,9 +1058,9 @@ async function executeCaregiverPlan(
       return { status: 200, body };
     });
     if (outcome.action !== 'EXECUTED') invalidDraftCommit('INVALID');
-    if (!await draftDeadlineIsCurrent(client, sessionExpiresAt)) throwUnauthenticated();
-    if (Number.isFinite(current.proofDeadline) &&
-        !await draftDeadlineIsCurrent(client, new Date(current.proofDeadline))) draftConflict('PLAN_VALIDATION_STALE');
+    const live = await readPlanAuthorityLiveness(client, current, sessionExpiresAt);
+    if (!live.session_live) throwUnauthenticated();
+    if (!live.proof_live) draftConflict('PLAN_VALIDATION_STALE');
     return command.action === 'CASE_PLAN_FEASIBILITY'
       ? feasibilityReceipt.parse(outcome.body).result : CaregiverPlanVersionResponse.parse(outcome.body);
   }).catch((error: unknown) => {
