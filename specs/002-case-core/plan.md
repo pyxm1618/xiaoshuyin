@@ -1174,14 +1174,14 @@ Goal：当前有权管理Case的账号能读取可披露变化、下一步或等
 
 ### 最小文件和执行次序
 
-1. 当前规划仅改002 spec/plan及独立[r2-tasks.md](r2-tasks.md)；原tasks.md受finite legacy baseline保护，保持字节不变，沿W1独立任务清单先例接续；不改Docs、registry、正式contracts/generated、代码或历史完成勾选。规划Freeze/Audit1前，核对FR-017无内容约束的窄例外和来源表，任何未解决项保留BLOCKED。
+1. 当前规划仅收敛002 spec/plan的任务引用，将原五项Proposed任务追加到规范[tasks.md](tasks.md#fe003-r2-proposed-tasks2026-12-02全部未执行)，删除原r2-tasks.md，形成单一入口。原tasks.md全部历史文本作为完整前缀保留，旧完成勾选不变，新任务仍未勾。finite legacy baseline按整文件blob校验，追加后的现行门禁结果须如实单列；本规划不修改该登记、补造历史证据或更改Docs、正式合同、代码。规划Freeze/Audit1前，核对FR-017无内容约束的窄例外和来源表，任何未解决项保留BLOCKED。
 2. 获实施授权后，由002按真实source contracts最小改动Case route及必要聚合函数；共享Zod/OpenAPI源、两份生成件与既有Case API YAML须单写入人串行。具体文件准入依现有ownership及同级AUTH-V1T-139结果，不在本PR自授权。只读聚合不应复制008/012命令或Risk原始表。
 3. 测试先行：沿现有tests/integration/cases-read.test.ts、cases-authorization.test.ts、cases-scope.test.ts及当前OpenAPI合同测试扩展R2；真实PG验证RLS/授权及读取无任何Case/event/audit/Receipt/Referral写入。精确最终文件和命令在传输/源冻结后登记，不以目前不存在的接口做假RED或PASS。
 4. 测试逐项通过后，按既有机制生成/检查合同及完整规定检查，独立Audit2绑定准确候选；Owner决定merge。前端#33合同同步、Step4、匹配部署及微信观察另行验收，不属于本Proposed已完成状态。
 
 ### 并行文件与集成
 
-规划已接入正式Main 499cf1bfef3a9ee5156975c2fe5e542ba2691f50（#308已合入，Tree与原候选63d01c55一致）。原Proposal Base为ceab3a8ff9ea2e0a21df49fc68708aa1f5559c36；#308在本目录仅于plan前部加W1创建来源段。R2只在spec/plan末尾追加独立章节并新增r2-tasks.md，不编辑该段或任何旧内容。预先验证同一patch可应用于两者；本次已按先#308合入、再以真实merged Main复核并应用R2执行。原tasks.md不重写，历史完成证据和当前Proposed任务分离。若同期有人改末尾或源合同，重新三方对照，不用旧文件整体覆盖。该顺序不授权推送或合并#308。
+规划已接入正式Main 499cf1bfef3a9ee5156975c2fe5e542ba2691f50（#308已合入，Tree与原候选63d01c55一致）。原Proposal Base为ceab3a8ff9ea2e0a21df49fc68708aa1f5559c36；#308在本目录仅于plan前部加W1创建来源段。原R2候选在spec/plan末尾追加独立章节并新增r2-tasks.md，保留该次历史承接。此次普通合入准确Main 25d7c753933861bf37f06c15ace2fea7d3a43aee后，只把同五项任务迁入canonical tasks.md并收敛引用；旧候选Head仍为祖先。历史任务前缀和完成勾选不改，当前Proposed任务全部未执行。#338工程规则已在Main，不替代来源、§28.3转换、Spec Freeze、Audit1或实施授权。若同期有人改末尾或源合同，重新三方对照，不用旧文件整体覆盖。该顺序不授权推送或合并#308。
 
 ### 最小验收矩阵（当前未执行）
 

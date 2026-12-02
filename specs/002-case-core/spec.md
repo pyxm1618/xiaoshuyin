@@ -433,4 +433,4 @@ Slice 1 当前仍在独立分支 Implement。开始 Slice 2 实现前 MUST 验�
 
 Scope002牵头；008交首页可披露当前理解的用途、来源/版本及待复核限制；012交当前节点与逐动作同源资格/公开等待条件；Safety交公开原因许可；Referral归属线交真实支持资源的发布/适用/撤销读取依据。具名承接人、基准真实来源及精确验证方式、最终传输选择和严格DTO、各源权限/失败/一致性合同均尚未核实，列为BLOCKED，不交给开发者猜。AUTH-V1T-139真实拓扑由同级处理；本补丁不触Docs/registry或声明已获该准入。
 
-Proposed任务见[r2-tasks.md](r2-tasks.md)；历史tasks.md逐字节保留，不重写旧完成状态或伪造Task Provenance Registration。
+Proposed五项任务统一见[tasks.md](tasks.md#fe003-r2-proposed-tasks2026-12-02全部未执行)。原历史任务文本及勾选逐字节保留，新增T101–T105均未勾；未Freeze、未执行，Task Provenance Registration未由此规划补齐。
