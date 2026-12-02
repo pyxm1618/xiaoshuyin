@@ -309,6 +309,8 @@ A2001 / A1000 / A2002 / 01005 / 01006 triage.
 
 - Implement one pure deterministic Integrated Triage evaluator over authoritative current Evidence.
 - Derive only the approved predicates and emit at most one normal Integrated Triage condition, or one priority/fail-closed result.
+- Verify the initial reached A2001 read shows the integrated explanation, one affirmative invitation and a distinct submission contract for all three explicit intents. Exercise each returned command value against its frozen outcome and check the missing clarification state.
+- Verify the reached A2002 node read serves the product-frozen explanation and three choices, and that each served value selects its existing outcome in the response command.
 - Project approved A1000 advice and truthful 01005/01006 terminal/external behavior without a second Scene or Referral truth.
 
 ### Mandatory contracts
@@ -398,6 +400,7 @@ A2003 / A200401 / A2004–A2009.
 
 ### Expected scope
 
+- Verify the reachable A2003 read delivers the five family interview fields with exact source provenance. Submit the returned keys, including observedEffect, and verify A200401.
 - Keep A2003 content collection unchanged: expected duration, reason, prior methods, observed effect and difficulty.
 - Map A200401 marker metadata and A2004/A2005/A2006/A2008/A2009 decision branches.
 - Preserve the distinction between initial Integrated Triage entry to A2003 and a later explicit A2001/A2002 user choice to continue the current Digital Use problem.
@@ -501,7 +504,9 @@ Four public APIs / OpenAPI / generated client.
 
 ### Verification
 
+- FR-023 / V1-D15: Read the frozen preparation section and five-question test notice followed by the five ordered A4001 statements before submission, then read wrong-answer explanations and retry through the existing A2010 parallel-entry path.
 - Route inventory, contract/error, OpenAPI generation and generated-client drift tests.
+- Verify A2001 and A2003 node content remains compatible with the frontend transport generator using the full generated OpenAPI. Confirm that changes to documentation leave the published validation constraints intact.
 
 ### Prerequisites
 
@@ -664,3 +669,9 @@ Implement Gate: OPEN — READY FOR SLICE 12 DEVELOPMENT
 
 - [ ] T1221 Bind professional examples and FAQ release to current exact qualification, Staff assignment and Case authority. [REQ:V1-D42] [VERIFY:PostgreSQL-backed examples route rejects unscoped proof, mismatched scope, invalid review timing and Safety Hold during approval resolution; examples and FAQ block reviewer revocation, publication withdrawal and expiry during the final Case check; stalled publication lookup fails closed and releases the Case for a successful retry]
 - [ ] T1222 Apply the current Compliance decision to settled A4003 replay before returning the saved response and enforce the fixed adult audience for live training. [REQ:V1-C40,V1-C43] [VERIFY:PostgreSQL-backed A4003 turn replay blocks required reminders, unknown applicability and missing policy while preserving its one stored execution; a corrected minor is denied during new training even under a baseline minor-access policy]
+
+
+## A2001 conversational continuation
+
+- [ ] T1223 Connect the current A2001 visit to validated first-turn intent and release the single repeat. [REQ:A2001,V1-D02,Technical §18] [VERIFY:PostgreSQL-backed public message yields one committed caregiver message; a trusted unclear decision produces one committed and authorized repeat release; retry and resume preserve its identity; failure, Safety interruption, invalid version and cross-actor access do not yield release evidence]
+- [ ] T1224 Project the exact three choices after a separately validated second unclear answer to that release. [REQ:A2001,V1-D02,Technical §18] [VERIFY:PostgreSQL-backed public ingress and Scene read prove hidden-before-release, raw-message/read/replay invariance, distinct correlated second unclear answer, exact ordering of three choices, rejection of stale/cross-Case/cross-actor/cross-visit release references, unchanged three explicit routes and generated client compatibility]
