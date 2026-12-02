@@ -6686,7 +6686,7 @@
                     "heading": "## Requirements"
                   },
                   "requiredArtifacts": [
-                    "specs/002-case-core/contracts/cases-api.openapi.yaml"
+                    "packages/generated/openapi.json"
                   ]
                 },
                 {
@@ -6696,7 +6696,7 @@
                     "heading": "## W1 普通开始（2026-11-30）"
                   },
                   "requiredArtifacts": [
-                    "specs/002-case-core/contracts/cases-api.openapi.yaml"
+                    "packages/generated/openapi.json"
                   ]
                 }
               ]
@@ -6712,7 +6712,7 @@
                     "heading": "## Requirements"
                   },
                   "requiredArtifacts": [
-                    "specs/003-evidence-core/contracts/messages-api.openapi.yaml"
+                    "packages/generated/openapi.json"
                   ]
                 },
                 {
@@ -6722,7 +6722,7 @@
                     "heading": "## W2 首份问题陈述与恢复"
                   },
                   "requiredArtifacts": [
-                    "specs/003-evidence-core/contracts/messages-api.openapi.yaml"
+                    "packages/generated/openapi.json"
                   ]
                 }
               ]
@@ -6738,7 +6738,7 @@
                     "heading": "## 12. Requirements"
                   },
                   "requiredArtifacts": [
-                    "specs/007-case-primary-switch/contracts/case-primary-switch-api.openapi.yaml"
+                    "packages/generated/openapi.json"
                   ]
                 }
               ]
@@ -6754,7 +6754,7 @@
                     "heading": "## 15. Requirements"
                   },
                   "requiredArtifacts": [
-                    "specs/008-problem-formulation-core/contracts/problem-formulation-api.openapi.yaml"
+                    "packages/generated/openapi.json"
                   ]
                 },
                 {
@@ -6764,7 +6764,7 @@
                     "heading": "### 9.7 读取当前 formulation（public）"
                   },
                   "requiredArtifacts": [
-                    "specs/008-problem-formulation-core/contracts/problem-formulation-api.openapi.yaml"
+                    "packages/generated/openapi.json"
                   ]
                 }
               ]
@@ -6780,7 +6780,7 @@
                     "heading": "## 12. API Contract Surface"
                   },
                   "requiredArtifacts": [
-                    "specs/012-digital-use-assessment-runtime/contracts/digital-use-assessment-api.openapi.yaml"
+                    "packages/generated/openapi.json"
                   ]
                 },
                 {
@@ -6790,7 +6790,7 @@
                     "heading": "## 21. Functional Requirements"
                   },
                   "requiredArtifacts": [
-                    "specs/012-digital-use-assessment-runtime/contracts/digital-use-assessment-api.openapi.yaml"
+                    "packages/generated/openapi.json"
                   ]
                 }
               ]
@@ -6806,7 +6806,7 @@
                     "heading": "## Scope"
                   },
                   "requiredArtifacts": [
-                    "specs/003-evidence-core/contracts/messages-api.openapi.yaml"
+                    "packages/generated/openapi.json"
                   ]
                 },
                 {
@@ -6816,7 +6816,7 @@
                     "heading": "### Public message and run contract"
                   },
                   "requiredArtifacts": [
-                    "specs/003-evidence-core/contracts/messages-api.openapi.yaml"
+                    "packages/generated/openapi.json"
                   ]
                 }
               ]
@@ -6832,7 +6832,7 @@
                     "heading": "## Requirements"
                   },
                   "requiredArtifacts": [
-                    "specs/common-core-goal-confirmgoal-runtime/contracts/goal-api.openapi.yaml"
+                    "packages/generated/openapi.json"
                   ]
                 }
               ]
@@ -6848,8 +6848,7 @@
                     "heading": "## Requirements"
                   },
                   "requiredArtifacts": [
-                    "specs/phase4-caregiver-action-plan/contracts/caregiver-intervention-options.openapi.yaml",
-                    "specs/phase4-caregiver-action-plan/contracts/caregiver-draft-commands.openapi.yaml"
+                    "packages/generated/openapi.json"
                   ]
                 }
               ]
