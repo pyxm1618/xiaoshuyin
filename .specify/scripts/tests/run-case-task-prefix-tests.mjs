@@ -37,6 +37,28 @@ try {
   test('duplicate old ID rejected',()=>write(task,old+pending+'- [ ] T001 [REQ:FR-R2-01] duplicate [VERIFY:tests/domain/cases-read.test.ts]\n'),1);
   test('duplicate new ID rejected',()=>write(task,old+pending+pending),1);
   test('no append retains original baseline behavior',()=>{},0);
+  test('ordinary paragraph mentioning a checkbox is not a task',()=>write(task,old+'\nExample prose mentions + [ ] T001 without declaring a task.\n'),0);
+  test('new checked task with exact task-specific mapping continues through local rules',()=>{
+    const verification='tests/case-prefix-positive.test.ts';
+    write(verification,'// isolated verification fixture; no remote PR or CI claim\n');
+    const implementation=save();
+    write(task,old+'- [x] T101 [REQ:FR-R2-01] new fixture task [VERIFY:'+verification+']\n');
+    write('.specify/task-evidence/002-case-core.json',JSON.stringify({schemaVersion:3,featureId:'002-case-core',
+      provenanceKind:'FEATURE_IMPLEMENTATION',taskFile:task,implementationPr:1,
+      implementationHeadSha:implementation,mergeCommitSha:implementation,taskIds:['T101'],
+      taskVerifications:[{taskId:'T101',reqContract:'FR-R2-01',verifyContract:verification,verificationPaths:[verification]}],
+      artifactPaths:[verification],verificationPaths:[verification],
+      ciRuns:[{name:'CI',runId:1,conclusion:'success',headSha:implementation}]}));
+  },0);
+
+  test('deleted historical task file rejected',()=>fs.rmSync(path.join(root,task)),1,'Case historical tasks');
+  test('deleted entire historical feature rejected',()=>fs.rmSync(path.join(root,'specs/002-case-core'),{recursive:true}),1,'Case historical tasks');
+  test('all historical completions unchecked rejected',()=>write(task,old.replaceAll('[x]','[ ]').replaceAll('[X]','[ ]')),1,'Case historical tasks');
+  test('plus checkbox alias rejected',()=>write(task,old+'\n+ [ ] T001 [REQ:FR-R2-01] duplicate [VERIFY:tests/domain/cases-read.test.ts]\n'),1);
+  test('ordered checkbox alias rejected',()=>write(task,old+'\n1. [ ] T001 [REQ:FR-R2-01] duplicate [VERIFY:tests/domain/cases-read.test.ts]\n'),1);
+  test('indented checkbox alias rejected',()=>write(task,old+'\n  - [ ] T001 [REQ:FR-R2-01] duplicate [VERIFY:tests/domain/cases-read.test.ts]\n'),1);
+  test('canonical record directly after the historical LF passes',()=>write(task,old+pending.split('\n').find(x=>x.startsWith('- [ ]'))+'\n'),0);
+
   test('reordered historical lines rejected',()=>{const lines=old.split('\n');[lines[2],lines[3]]=[lines[3],lines[2]];write(task,lines.join('\n')+pending);},1);
   test('append missing REQ rejected',()=>write(task,old+pending.replace('[REQ:FR-R2-01]','')),1);
   test('append noncanonical duplicate alias rejected',()=>write(task,old+pending+'- [ ] **T001** duplicate [REQ:FR-R2-01] [VERIFY:tests/domain/cases-read.test.ts]\n'),1);

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import fs from "node:fs";
-import { caseTaskEvidenceSuffix } from "./case-task-legacy-prefix.mjs";
+import { CASE_TASK_PATH, caseTaskEvidenceSuffix } from "./case-task-legacy-prefix.mjs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 
@@ -388,6 +388,17 @@ async function validateRemoteCloseout(evidence, tasks, registry, rel, errors) {
 }
 
 const errors = [];
+let caseTaskBytes = null;
+let caseTaskSuffix = null;
+try {
+  const target = path.join(taskSourceRoot, CASE_TASK_PATH);
+  if (fs.existsSync(target)) caseTaskBytes = fs.readFileSync(target);
+  caseTaskSuffix = caseTaskEvidenceSuffix({ root, base: process.env.GOVERNANCE_BASE || "origin/main",
+    taskPath: CASE_TASK_PATH, content: caseTaskBytes });
+} catch (error) {
+  errors.push(CASE_TASK_PATH + ": " + error.message);
+}
+
 let registry = null;
 try {
   registry = JSON.parse(fs.readFileSync(registryPath, "utf8"));
@@ -443,7 +454,7 @@ for (const name of files) {
 
   let taskContent = "";
   try {
-    taskContent = fs.readFileSync(path.join(taskSourceRoot, evidence.taskFile), "utf8");
+    taskContent = (evidence.taskFile === CASE_TASK_PATH ? caseTaskBytes : fs.readFileSync(path.join(taskSourceRoot, evidence.taskFile))).toString("utf8");
   } catch {
     errors.push(rel + ": cannot read taskFile " + String(evidence.taskFile) + ".");
   }
@@ -452,14 +463,7 @@ for (const name of files) {
     await validateRemoteCloseout(evidence, tasks, registry, rel, errors);
     continue;
   }
-  try {
-    const suffix = caseTaskEvidenceSuffix({ root, base: process.env.GOVERNANCE_BASE || "origin/main",
-      taskPath: evidence.taskFile, content: taskContent });
-    if (suffix !== null) tasks = parseCompletedTasks(suffix);
-  } catch (error) {
-    errors.push(rel + ": " + error.message);
-    continue;
-  }
+  if (evidence.taskFile === CASE_TASK_PATH && caseTaskSuffix !== null) tasks = parseCompletedTasks(caseTaskSuffix);
   const taskIds = tasks.map((task) => task.id);
   if (!Array.isArray(evidence.taskIds) || !exactSet(evidence.taskIds, taskIds)) {
     errors.push(rel + ": taskIds do not exactly match completed tasks.");
