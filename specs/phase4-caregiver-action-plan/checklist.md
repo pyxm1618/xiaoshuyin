@@ -35,3 +35,23 @@ The following items concern the supplement only. They do not reopen Specify, cer
 - [x] The Owner confirmed an explicit caregiver answer before activation, scoped to the exact plan and current protective conditions.
 - [ ] Independently review the exact planning head for FR-003 and FR-006 traceability, strict transport and actual authority inputs. Confirm the separate answer preserves exact confirmation, old plan reads, the T004/T005 prerequisite and the T007 order.
 - [ ] Confirm the exact ownership and forward migration proposal for the validation and confirmation fields before implementation. Confirm the approval and publication owners before production activation.
+
+## T007 bounded feedback planning review — 2026-12-03
+
+These checked items record Planning AI 2's review of the new additive planning only. Original unchecked items and full T007 acceptance remain intact; no implementation, PG/HTTP GREEN, CI or production approval is implied.
+
+- [x] Preserve exact Spec and the original T007 checkbox/VERIFY; Review is an explicit open remainder, not removed for GOAL-R convenience.
+- [x] Re-read current AGENTS and separate professional source material from version publication, legal applicability, consent and technical owner-interface evidence.
+- [x] Pin opening Main, refreshed Main and the intake Head; compare unchanged Authority/Phase4/production/Registry blobs and preserve the user-owned intake.
+- [x] Inspect #239 original bytes/discussion and #256 actual admission: no whole-file freeze found; applied-file checksum is a genuine hard boundary, and prefix preservation is not checksum compatibility.
+- [x] Restrict 054 append to no-054-history targets; freeze all 3212 original bytes, clean/late-upgrade order, old-checksum rejection and the stop/fallback strategy. Do not reserve occupied071 or unapproved072.
+- [x] Bind each required production file to its current exact/shared Registry rule; identify unowned Case/schema/export/runtime/global-handler/worker paths instead of self-granting them.
+- [x] Freeze strict seven-field Checkin + optional Task, independently scoped three-operation YAML, full reports in GET tasks and separate SCHEDULED/CANCELLED followup history schema; old T006 schemas/receipts unchanged.
+- [x] Resolve actual actor/source authority, private child/ref denial, current disclosure vs historical expiry, UNKNOWN/negative/absent feedback, explicit CASE_RECORD_EXECUTION and no ordinary Task/Case version mutation.
+- [x] Bind signed writer to independent 057-derived T007 key domain, exact transaction/session/request/current basis/refs/deadlines, original ACL closure and same-transaction audit/idempotency rollback.
+- [x] Use 062's existing same-status Plan/Intervention NEEDS_REVIEW allowance; freeze exact Safety affected set, unfinished Task pause, schedule/job revision cancellation, re-enqueue denial and no auto-resume. No new Safety decision or Safety-owned TS change.
+- [x] Keep FORCE RLS during backfill and require real multi-Family migration-role coverage; normalize new Checkin parser errors in the feature route instead of editing the unowned global handler.
+- [x] Define EF01–EF17 RED/GREEN observables for real app-role PG18, actual network HTTP, clean/upgrade/replay, sources/history, concurrency/expiry/failure injection and unchanged T006/A5001/A5002 regressions.
+- [x] Correct obsolete O1 using current059 producer; retain only applicable release/protective/CASE authorization/Review/worker interfaces and records as open dependencies, not new professional-material objections.
+- [ ] Development proves the frozen EF matrix and original applicable VERIFY commands with fresh exact-subject outputs; earlier Main121/121 cannot close T007.
+- [ ] New independent Audit2, all six exact-candidate CI checks, Owner merge and post-merge evidence; separate task-provenance and production decisions. Planning AI2 does not provide these statuses.
