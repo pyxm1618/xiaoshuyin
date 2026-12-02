@@ -479,6 +479,7 @@ export type InitialProblemStatementRequestType = z.infer<typeof InitialProblemSt
 export const CreateCaseMessageRequest = z.union([
   z.strictObject({ content: CaseMessageContent }),
   InitialProblemStatementRequest,
+  z.strictObject({ mode: z.literal('DIALOGUE'), content: CaseMessageContent }),
 ]);
 export type CreateCaseMessageRequestType = z.infer<typeof CreateCaseMessageRequest>;
 
@@ -488,6 +489,16 @@ export const CaseMessageResponse = z.strictObject({
   recordedAt: z.string().datetime(),
 });
 export type CaseMessageResponseType = z.infer<typeof CaseMessageResponse>;
+
+export const DialogueRunReceiptResponse = z.strictObject({
+  message_id: z.string().uuid(),
+  run_id: z.string().uuid(),
+  persisted: z.literal(true),
+  state: z.literal('FAILED'),
+  error_code: z.literal('DIALOGUE_RUNTIME_UNAVAILABLE'),
+});
+
+export const CreateCaseMessageResponse = z.union([CaseMessageResponse, DialogueRunReceiptResponse]);
 
 export const InitialProblemStatementReceiptResponse = z.strictObject({
   receipt: CaseMessageResponse.nullable(),

@@ -17,7 +17,7 @@ import {
 } from '../setup/phase4-migration-inventory.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Client } from 'pg';
-import { expectPublicRlsPolicyInventory } from '../setup/migrations.js';
+import { expectDialogueRunMigrationInventory, expectPublicRlsPolicyInventory } from '../setup/migrations.js';
 
 const MIGRATION_URL = process.env['MIGRATION_DATABASE_URL'] ?? process.env['DATABASE_URL']!;
 
@@ -129,7 +129,7 @@ describe('Migration Reproducibility (T011 RED)', () => {
     expect(enumNames.length).toBe(EXPECTED_ENUMS);
   });
 
-  it('preserves all 40 non-Phase 4 tables and admits only the registered Phase 4 additions', async () => {
+  it('preserves the exact predecessor table inventory and registered additions', async () => {
     const { rows } = await client.query(`
       SELECT tablename FROM pg_tables
       WHERE schemaname = 'public'
@@ -138,10 +138,13 @@ describe('Migration Reproducibility (T011 RED)', () => {
     `);
 
     const tableNames = await predecessorTableNames(client, rows.map(row => row.tablename).sort());
-    expect(tableNames).toEqual(EXPECTED_TABLE_NAMES);
+    const expected = await expectDialogueRunMigrationInventory(client)
+      ? [...EXPECTED_TABLE_NAMES, 'ai_runs'].sort()
+      : EXPECTED_TABLE_NAMES;
+    expect(tableNames).toEqual(expected);
   });
 
-  it('preserves all 33 tables in the baseline owner subset outside Slice 17 and R3', async () => {
+  it('preserves all 33 tables in the baseline owner subset across later registered additions', async () => {
     const { rows } = await client.query<{ tablename: string }>(`
       SELECT tablename
       FROM pg_tables
@@ -157,6 +160,7 @@ describe('Migration Reproducibility (T011 RED)', () => {
       'professional_knowledge_sources',
       'professional_knowledge_review_evidence',
       'professional_knowledge_approval_evidence',
+      ...(await expectDialogueRunMigrationInventory(client) ? ['ai_runs'] : []),
     ]);
     const earlierTables = await predecessorTableNames(client, rows.map(row => row.tablename));
     const slice16Tables = earlierTables.filter(table => !additionalOwners.has(table));
