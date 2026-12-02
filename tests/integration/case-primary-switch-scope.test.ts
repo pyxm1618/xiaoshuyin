@@ -65,11 +65,12 @@ const SLICE12_ADDED_OPERATION_IDS = [
   'completeDigitalUseSceneNode',
 ] as const;
 
-/** Phase 5 R2 — the twelve reviewed Phone Contract / Roleplay operations. */
+/** Phase 5 R2 — reviewed Phone Contract / Roleplay operations including the FE-012 current versions read. */
 const PHONE_CONTRACT_ADDED_OPERATION_IDS = [
   'getPhoneUseContractTemplate',
   'getPhoneUseContractExamples',
   'getCurrentPhoneUseContract',
+  'getCurrentPhoneUseContractVersions',
   'createPhoneUseContractDraft',
   'updatePhoneUseContractDraft',
   'confirmPhoneUseContractVersion',
@@ -108,6 +109,7 @@ const KNOWN_CASE_PATHS = [
   '/api/v1/cases/{id}/digital-use/contract/template',
   '/api/v1/cases/{id}/digital-use/contract/examples',
   '/api/v1/cases/{id}/digital-use/contract/current',
+  '/api/v1/cases/{id}/digital-use/contract/current/versions',
   '/api/v1/cases/{id}/digital-use/contract/drafts',
   '/api/v1/cases/{id}/digital-use/contract/drafts/{version}',
   '/api/v1/cases/{id}/digital-use/contract/{version}/confirm',
@@ -157,7 +159,7 @@ describe('case primary switch scope (T730)', () => {
     await admin.end();
   });
 
-  it('keeps the exact 31 approved Case business operations', () => {
+  it('keeps the exact 32 approved Case business operations', () => {
     // Path layer: every real Case path is present, and nothing unexpected was added.
     const paths = casePathKeys();
     expect(paths.sort()).toEqual([...KNOWN_CASE_PATHS].sort());
@@ -191,6 +193,7 @@ describe('case primary switch scope (T730)', () => {
         'GET /api/v1/cases/{id}/digital-use/contract/template',
         'GET /api/v1/cases/{id}/digital-use/contract/examples',
         'GET /api/v1/cases/{id}/digital-use/contract/current',
+        'GET /api/v1/cases/{id}/digital-use/contract/current/versions',
         'POST /api/v1/cases/{id}/digital-use/contract/drafts',
         'PATCH /api/v1/cases/{id}/digital-use/contract/drafts/{version}',
         'POST /api/v1/cases/{id}/digital-use/contract/{version}/confirm',
@@ -224,7 +227,7 @@ describe('case primary switch scope (T730)', () => {
     }
     expect(BASE_CASE_OPERATION_IDS).toHaveLength(4);
 
-    // Final = 31, exact equality (contains/>= would hide an extra operation).
+    // Final = 32, exact equality (contains/>= would hide an extra operation).
     expect(businessOperationIds).toEqual(
       [
         ...BASE_CASE_OPERATION_IDS,
@@ -237,7 +240,7 @@ describe('case primary switch scope (T730)', () => {
         ...PHASE4_ENTRY_OPERATION_IDS,
       ].sort()
     );
-    expect(businessOperationIds).toHaveLength(31);
+    expect(businessOperationIds).toHaveLength(32);
 
     // Slice 7 delta = exactly 1.
     const slice7Delta = businessOperationIds.filter(
@@ -285,7 +288,7 @@ describe('case primary switch scope (T730)', () => {
     expect(phoneContractDelta.sort()).toEqual(
       [...PHONE_CONTRACT_ADDED_OPERATION_IDS].sort()
     );
-    expect(phoneContractDelta).toHaveLength(13);
+    expect(phoneContractDelta).toHaveLength(14);
 
     const goalDelta = businessOperationIds.filter((id) =>
       (GOAL_RUNTIME_ADDED_OPERATION_IDS as readonly string[]).includes(id)

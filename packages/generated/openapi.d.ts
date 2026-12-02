@@ -695,6 +695,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cases/{id}/digital-use/contract/current/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getCurrentPhoneUseContractVersions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cases/{id}/digital-use/contract/drafts": {
         parameters: {
             query?: never;
@@ -2055,6 +2071,21 @@ export interface components {
             activatedAt: string | null;
             supersededAt: string | null;
             pausedAt: string | null;
+        };
+        PhoneUseContractCurrentVersionsResponse: {
+            activeVersion: {
+                contract: components["schemas"]["PhoneUseContractDto"];
+                execution: {
+                    /** @constant */
+                    status: "EXECUTABLE";
+                } | {
+                    /** @constant */
+                    status: "BLOCKED";
+                    /** @enum {string} */
+                    reasonCode: "CASE_CLOSED" | "CASE_NOT_OPEN" | "CASE_NOT_PRIMARY" | "CASE_PHASE_CONFLICT" | "SAFETY_HOLD_BLOCKED" | "PROBLEM_FORMULATION_REQUIRED" | "COMPLIANCE_BLOCKED" | "SCENE_NODE_UNREACHABLE" | "STALE_SCENE_PACKAGE" | "PHONE_USE_CONTRACT_CONTENT_STALE" | "PHONE_USE_CONTRACT_STALE_REVISION" | "PHONE_USE_CONTRACT_CONSENT_BLOCKED";
+                };
+            } | null;
+            openRevision: components["schemas"]["PhoneUseContractDto"] | null;
         };
         SavePhoneUseContractDraftRequest: {
             expectedCaseVersion: number;
@@ -9386,6 +9417,82 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PhoneUseContractDto"];
+                };
+            };
+            /** @description `UNAUTHENTICATED` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhoneUseContractRuntimeError"];
+                };
+            };
+            /** @description `FORBIDDEN` / `NOT_FAMILY_MEMBER` / `NOT_FAMILY_MANAGER` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhoneUseContractRuntimeError"];
+                };
+            };
+            /** @description `CASE_NOT_FOUND` / `PHONE_USE_CONTRACT_NOT_FOUND` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhoneUseContractRuntimeError"];
+                };
+            };
+            /** @description Concurrency, contract state or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhoneUseContractRuntimeError"];
+                };
+            };
+            /** @description `VALIDATION_ERROR` / contract payload invalid */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhoneUseContractRuntimeError"];
+                };
+            };
+            /** @description `INTERNAL_ERROR` */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhoneUseContractRuntimeError"];
+                };
+            };
+        };
+    };
+    getCurrentPhoneUseContractVersions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CaseId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized active phone-use agreement with current execution eligibility and open revision */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhoneUseContractCurrentVersionsResponse"];
                 };
             };
             /** @description `UNAUTHENTICATED` */

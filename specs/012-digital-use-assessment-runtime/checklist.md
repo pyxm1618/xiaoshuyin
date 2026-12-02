@@ -447,3 +447,8 @@ Implement Gate: OPEN — READY FOR SLICE 12 DEVELOPMENT
 - Confirmed against the A2001 table: the first unclear intent triggers one repeat. Only persistent ambiguity after the repeat triggers the three ordered choices.
 - Confirmed against V1-D02: the dialogue consumes an already established A2001 outcome. Clarification cannot create integrated triage Evidence.
 - Pending before implementation freeze: current ordinary-message Safety status handoff, authoritative intent decision contract, release/response correlation contract, and exact path ownership. The current raw-message and Scene-read APIs cannot supply these facts.
+
+## FE-012 current phone-use agreement versions
+
+- Requirements quality reviewed against V1-C07, V1-D24, V1-D26, V1-D41 and Technical Design §§12.6, 28.6, 29.3. ACTIVE, executable and open revision have independent meanings and testable transitions.
+- The plan and T1225 cover truthful empty and blocked states, exact read authorization, version retention, legacy compatibility and the generated contract. Existing database uniqueness for ACTIVE and open revision is sufficient. Authority, migrations and action permissions are outside the change.

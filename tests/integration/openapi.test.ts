@@ -134,6 +134,7 @@ const FROZEN_SCHEMAS = [
   'AcceptParticipationRequest',
   'WritableSource',
   'PhoneUseContractDto',
+  'PhoneUseContractCurrentVersionsResponse',
   'SavePhoneUseContractDraftRequest',
   'UpdatePhoneUseContractDraftRequest',
   'ConfirmPhoneUseContractRequest',
@@ -235,6 +236,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       'GET /api/v1/cases/{id}/digital-use/contract/template',
       'GET /api/v1/cases/{id}/digital-use/contract/examples',
       'GET /api/v1/cases/{id}/digital-use/contract/current',
+      'GET /api/v1/cases/{id}/digital-use/contract/current/versions',
       'POST /api/v1/cases/{id}/digital-use/contract/drafts',
       'PATCH /api/v1/cases/{id}/digital-use/contract/drafts/{version}',
       'POST /api/v1/cases/{id}/digital-use/contract/{version}/confirm',
@@ -261,6 +263,46 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       'POST /api/v1/staff/capability-grants',
       'POST /api/v1/staff/capability-grants/{grantId}/revoke',
     ].sort());
+  });
+
+  it('publishes the phone agreement versions in a strict separate read contract', () => {
+    const spec = JSON.parse(readFileSync(SPEC_PATH, 'utf-8'));
+    const current = '/api/v1/cases/{id}/digital-use/contract/current';
+    const responseType = (path: string) =>
+      spec.paths[path].get.responses['200'].content['application/json'].schema;
+    const dto = { $ref: '#/components/schemas/PhoneUseContractDto' };
+    expect(responseType(current)).toEqual(dto);
+    expect(spec.paths[`${current}/versions`].get).toMatchObject({
+      operationId: 'getCurrentPhoneUseContractVersions',
+      parameters: [{ $ref: '#/components/parameters/CaseId' }],
+      security: [{ bearerAuth: [] }],
+    });
+    expect(responseType(`${current}/versions`)).toEqual({
+      $ref: '#/components/schemas/PhoneUseContractCurrentVersionsResponse',
+    });
+    const schema = spec.components.schemas.PhoneUseContractCurrentVersionsResponse;
+    expect(schema.required).toEqual(['activeVersion', 'openRevision']);
+    expect(schema.additionalProperties).toBe(false);
+    expect(schema.properties.openRevision).toEqual({ anyOf: [dto, { type: 'null' }] });
+    const [active, absent] = schema.properties.activeVersion.anyOf;
+    expect(absent).toEqual({ type: 'null' });
+    expect(active.required).toEqual(['contract', 'execution']);
+    expect(active.additionalProperties).toBe(false);
+    expect(active.properties.contract).toEqual(dto);
+    const [executable, blocked] = active.properties.execution.oneOf;
+    expect(executable).toMatchObject({
+      properties: { status: { const: 'EXECUTABLE' } },
+      required: ['status'],
+      additionalProperties: false,
+    });
+    expect(blocked).toMatchObject({
+      properties: {
+        status: { const: 'BLOCKED' },
+        reasonCode: { enum: expect.arrayContaining(['SAFETY_HOLD_BLOCKED', 'PHONE_USE_CONTRACT_STALE_REVISION']) },
+      },
+      required: ['status', 'reasonCode'],
+      additionalProperties: false,
+    });
   });
 
   it('every mutating command declares the Idempotency-Key header parameter', () => {
@@ -370,6 +412,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       '/api/v1/cases/{id}/digital-use/contract/template',
       '/api/v1/cases/{id}/digital-use/contract/examples',
       '/api/v1/cases/{id}/digital-use/contract/current',
+      '/api/v1/cases/{id}/digital-use/contract/current/versions',
       '/api/v1/cases/{id}/digital-use/contract/drafts',
       '/api/v1/cases/{id}/digital-use/contract/drafts/{version}',
       '/api/v1/cases/{id}/digital-use/contract/{version}/confirm',
