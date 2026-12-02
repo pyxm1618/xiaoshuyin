@@ -39,6 +39,7 @@ import {
   markCurrentFormulationSuperseded,
   mergeCorrection,
   nextFormulationVersion,
+  openFormulationBusinessSavepoint,
   ProblemFormulationError,
   resolveActiveCaseParticipantPersonIds,
   resolveConflictGroup,
@@ -453,20 +454,6 @@ export interface CommandResult {
   etag: string | null;
 }
 
-/**
- * Savepoint names must be unique per invocation so that a caller-owned
- * transaction (Slice 12 same-transaction composition) cannot collide with, or
- * accidentally roll back to, its own savepoints. A counter is sufficient and
- * deterministic: savepoints are scoped to one transaction, and names are never
- * persisted.
- */
-let savepointSequence = 0;
-
-function nextBusinessSavepointName(): string {
-  savepointSequence += 1;
-  return `pf_business_${savepointSequence}`;
-}
-
 async function executeIdempotentBusiness(
   tx: pg.PoolClient,
   input: {
@@ -491,15 +478,14 @@ async function executeIdempotentBusiness(
           : null,
     };
   }
-  const savepoint = nextBusinessSavepointName();
-  await tx.query(`SAVEPOINT ${savepoint}`);
+  const savepoint = await openFormulationBusinessSavepoint(tx);
   try {
     const result = await business();
     const body = result.body as Envelope | null;
     const projected = body?.current
       ? { ...result, body: await projectFormulationEnvelope(tx, input.caseId, body) }
       : result;
-    await tx.query(`RELEASE SAVEPOINT ${savepoint}`);
+    await savepoint.release();
     await completeIdempotency(tx, {
       actorAccountId: input.actor.accountId,
       commandType: input.commandType as never,
@@ -521,8 +507,7 @@ async function executeIdempotentBusiness(
       typed.statusCode < 500 &&
       typeof typed.code === 'string'
     ) {
-      await tx.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
-      await tx.query(`RELEASE SAVEPOINT ${savepoint}`);
+      await savepoint.rollback();
       const body = { code: typed.code, message: typed.message ?? typed.code };
       await completeIdempotency(tx, {
         actorAccountId: input.actor.accountId,
