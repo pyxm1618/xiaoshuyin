@@ -743,7 +743,13 @@ function validateAuthority139PolicyChange(changed, opts, errors) {
         isProductPath(file) || file.startsWith(".specify/authority-impacts/"));
     if (forbidden.length)
         errors.push("AUTH139 policy admission must be separate from Authority/spec/product/impact changes: " + forbidden.join(", "));
-    const policy = readJson(AUTH139_POLICY, errors);
+    let policy;
+    try {
+        policy = JSON.parse(textAt(opts.head, AUTH139_POLICY));
+    } catch (error) {
+        errors.push("AUTH139: cannot read exact head transition registry: " + error.message);
+        return;
+    }
     if (!policy || policy.schemaVersion !== 1 || policy.authorityUnitId !== "AUTH-V1T-139" ||
         JSON.stringify(Object.keys(policy).sort()) !== JSON.stringify(["authorityUnitId", "schemaVersion", "transitions"]) || !Array.isArray(policy.transitions)) {
         errors.push("AUTH139: invalid finite transition registry.");
@@ -753,8 +759,7 @@ function validateAuthority139PolicyChange(changed, opts, errors) {
         return; // Bootstrap tooling grants no transition.
     if (changed.length !== 1)
         errors.push("AUTH139 exact transition grants require a separate policy-only change.");
-    if (!trustedAuthority139(opts, "--policy", { base: opts.base, policy }, errors))
-        return;
+    trustedAuthority139(opts, "--policy", { base: opts.base, policy }, errors);
 }
 
 function validateAuthorityImpact(changed, opts, errors) {
@@ -961,11 +966,7 @@ function validateAuthorityImpact(changed, opts, errors) {
     }
 
     if (impact.convergenceMode !== undefined) {
-      if (impact.convergenceMode !== "AUTHORITY_ONLY_COMPATIBILITY_V1" || unit.id !== "AUTH-V1T-139") {
-        errors.push("Unsupported finite Authority convergence mode/unit.");
-      } else {
-        trustedAuthority139(opts, "--request", { base: opts.base, head: opts.head, impact }, errors);
-      }
+      trustedAuthority139(opts, "--request", { base: opts.base, head: opts.head, impact }, errors);
       continue;
     }
 
