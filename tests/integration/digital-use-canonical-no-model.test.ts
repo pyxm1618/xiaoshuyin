@@ -2265,7 +2265,10 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: 'DRAFT_FIRST', sourceOrder: null },
     { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: 'CORRECT_FIRST' },
     { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: 'DRAFT_FIRST' },
-  ] as const)('selects and proposes a caregiver draft over HTTP ($guardianEvidence, fixed day=$fixedReviewDay, Safety=$safetyOrder, key=$keyOrder, Consent=$consentOrder, source=$sourceOrder)', async ({ fixedReviewDay, guardianEvidence, safetyOrder, keyOrder, consentOrder, sourceOrder }) => {
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, sqlExpiry: 'SESSION' },
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, sqlExpiry: 'RELEASE' },
+  ] as const)('selects and proposes a caregiver draft over HTTP ($guardianEvidence, fixed day=$fixedReviewDay, Safety=$safetyOrder, key=$keyOrder, Consent=$consentOrder, source=$sourceOrder, SQL expiry=$sqlExpiry)', async (scenario) => {
+    const { fixedReviewDay, guardianEvidence, safetyOrder, keyOrder, consentOrder, sourceOrder } = scenario;
     const signInCode = `draft-command-${crypto.randomUUID()}`;
     const f = await prepareCatalogCase('caregiver-draft-command',
       fixedReviewDay ? undefined : 'My child refused to sign. I am willing to change my own response.', signInCode, guardianEvidence, consentOrder !== null, sourceOrder !== null);
@@ -2380,6 +2383,70 @@ describe('Slice 12 canonical no-model production orchestration', () => {
                  AND k.command_type IN ('CASE_SELECT_INTERVENTION', 'CASE_PROPOSE_PLAN') ORDER BY k.id) AS receipts`,
         [f.caseId, f.familyId, f.manager.accountId],
       )).rows[0];
+
+      if ('sqlExpiry' in scenario) {
+        const { rows: [clock] } = await admin.query<{ expires_at: Date }>(
+          "SELECT date_trunc('second', clock_timestamp()) + interval '5 seconds' AS expires_at",
+        );
+        const deadline = clock!.expires_at;
+        const sessionExpires = scenario.sqlExpiry === 'SESSION';
+        if (sessionExpires) {
+          expect(Date.parse(proof.effectiveTo!)).toBeGreaterThan(deadline.getTime());
+          const issuanceClock = vi.spyOn(Date, 'now').mockReturnValue(deadline.getTime() - 86_400_000);
+          const session = await login(app, signInCode).finally(() => issuanceClock.mockRestore());
+          Object.assign(selectionHeaders, auth(session.token));
+        }
+        const currentAuthority = sessionExpires ? authority : {
+          ...authority, ...professionalProvider({ ...proof, effectiveTo: deadline.toISOString() }),
+        };
+        catalogFixture.evaluate = withFixtureAuthority(owner.previewCurrentInterventionEligibilityInTransaction, currentAuthority);
+        catalogFixture.evaluateCommand = withFixtureAuthority(owner.evaluateCurrentInterventionEligibilityInTransaction, currentAuthority);
+        catalogFixture.verifyReleaseSet = (scope, decisions) =>
+          owner.verifyCaregiverCatalogReleaseSet(scope, decisions, currentAuthority);
+
+        const before = await readDraftEffects();
+        // The sequence survives rollback, so we can prove the real INSERT was
+        // reached while authority was current and waited past the deadline.
+        await admin.query(`
+          CREATE SEQUENCE phase4_test_sql_expiry_observed;
+          GRANT USAGE ON SEQUENCE phase4_test_sql_expiry_observed TO xiaoshuyin_migrator;
+          CREATE FUNCTION phase4_test_cross_sql_expiry() RETURNS trigger LANGUAGE plpgsql AS $$
+          DECLARE deadline timestamptz := TG_ARGV[0]::timestamptz;
+          BEGIN
+            IF clock_timestamp() >= deadline THEN
+              RAISE EXCEPTION 'Fixture deadline reached before INSERT';
+            END IF;
+            PERFORM pg_sleep(EXTRACT(EPOCH FROM (deadline - clock_timestamp())) + 0.02);
+            PERFORM nextval('phase4_test_sql_expiry_observed');
+            RETURN NEW;
+          END;
+          $$;
+        `);
+        try {
+          await admin.query(`
+            CREATE TRIGGER phase4_test_cross_sql_expiry AFTER INSERT ON intervention_instances
+            FOR EACH ROW WHEN (NEW.case_id = '${f.caseId}')
+            EXECUTE FUNCTION phase4_test_cross_sql_expiry('${deadline.toISOString()}');
+          `);
+          try {
+            const response = await selectIntervention();
+            const { rows: [observation] } = await admin.query(
+              'SELECT is_called FROM phase4_test_sql_expiry_observed',
+            );
+            expect(observation?.is_called, response.body).toBe(true);
+            expect(await readDraftEffects()).toEqual(before);
+            expect(response.statusCode, response.body).toBe(sessionExpires ? 401 : 409);
+            expect(response.json()).toMatchObject({
+              code: sessionExpires ? 'UNAUTHENTICATED' : 'ELIGIBILITY_UNVERIFIED',
+            });
+          } finally {
+            await admin.query('DROP TRIGGER phase4_test_cross_sql_expiry ON intervention_instances');
+          }
+        } finally {
+          await admin.query('DROP FUNCTION phase4_test_cross_sql_expiry(); DROP SEQUENCE phase4_test_sql_expiry_observed');
+        }
+        return;
+      }
 
       if (sourceOrder !== null) {
         catalogFixture.evaluateCommand = evaluateCommand;

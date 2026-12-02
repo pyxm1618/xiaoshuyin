@@ -111,12 +111,12 @@ BEGIN
      OR NOT isfinite((v_release->>'effectiveFrom')::timestamptz)
      OR (v_release->>'effectiveFrom')::timestamptz > clock_timestamp()
      OR (v_release ? 'effectiveTo') IS NOT TRUE
-     OR (
-       v_release->>'effectiveTo' IS NOT NULL
-       AND (NOT isfinite((v_release->>'effectiveTo')::timestamptz)
-            OR (v_release->>'effectiveTo')::timestamptz <= clock_timestamp())
-     ) THEN
+     OR (v_release->>'effectiveTo' IS NOT NULL AND NOT isfinite((v_release->>'effectiveTo')::timestamptz)) THEN
     RAISE EXCEPTION 'CAREGIVER_DRAFT_ELIGIBILITY_INVALID' USING ERRCODE = '23514';
+  END IF;
+  -- The private verifier classifies the deadline that actually limited its proof.
+  IF (v_release->>'effectiveTo')::timestamptz <= clock_timestamp() THEN
+    RETURN NULL;
   END IF;
 
   IF v_kind = 'SELECT_INTERVENTION' THEN
@@ -226,6 +226,7 @@ DECLARE
   release_starts_at timestamptz;
   now_at timestamptz;
   result_id uuid;
+  written_id uuid;
 BEGIN
   IF session_user <> 'xiaoshuyin_app' OR p_key_id IS NULL OR p_key_id !~ '^[a-zA-Z0-9_-]{1,64}$'
      OR p_payload IS NULL OR octet_length(convert_to(p_payload, 'UTF8')) > 1048576
@@ -298,7 +299,7 @@ BEGIN
     expires_at := (envelope->>'expiresAt')::timestamptz;
     session_expires_at := (envelope->>'sessionExpiresAt')::timestamptz;
     IF (isfinite(issued_at) AND isfinite(expires_at) AND isfinite(session_expires_at)
-        AND issued_at <= clock_timestamp() AND clock_timestamp() < expires_at
+        AND issued_at <= clock_timestamp() AND issued_at < expires_at
         AND expires_at - issued_at <= interval '30 seconds' AND expires_at <= session_expires_at
         AND (key_cutoff IS NULL OR expires_at <= key_cutoff)) IS NOT TRUE THEN
       RAISE EXCEPTION 'CAREGIVER_DRAFT_TRUSTED_COMMIT_INVALID' USING ERRCODE = '42501';
@@ -461,7 +462,7 @@ BEGIN
     release_expires_at := (approval->>'effectiveTo')::timestamptz;
     IF isfinite(release_starts_at) IS NOT TRUE OR release_starts_at > clock_timestamp()
        OR (release_expires_at IS NOT NULL AND
-           (NOT isfinite(release_expires_at) OR release_expires_at <= clock_timestamp() OR expires_at > release_expires_at)) THEN
+           (NOT isfinite(release_expires_at) OR release_starts_at >= release_expires_at OR expires_at > release_expires_at)) THEN
       RAISE EXCEPTION 'CAREGIVER_DRAFT_TRUSTED_COMMIT_INVALID' USING ERRCODE = '42501';
     END IF;
   EXCEPTION WHEN data_exception THEN
@@ -472,17 +473,31 @@ BEGIN
    WHERE a.id = public.app_account_id() AND p.id = public.app_person_id()
      AND a.status = 'ACTIVE' AND a.session_epoch = v_session_epoch
    FOR SHARE OF a, p;
-  now_at := clock_timestamp();
-  IF NOT FOUND OR now_at >= expires_at OR now_at >= session_expires_at
-     OR now_at >= release_expires_at OR now_at >= key_cutoff THEN
+  IF NOT FOUND THEN
     RAISE EXCEPTION 'CAREGIVER_DRAFT_TRUSTED_COMMIT_INVALID' USING ERRCODE = '42501';
   END IF;
 
-  IF app.write_caregiver_draft(intent) IS DISTINCT FROM result_id THEN
-    RAISE EXCEPTION 'CAREGIVER_DRAFT_TRUSTED_COMMIT_INVALID' USING ERRCODE = '42501';
-  END IF;
   now_at := clock_timestamp();
-  IF now_at >= expires_at OR now_at >= session_expires_at OR now_at >= release_expires_at OR now_at >= key_cutoff THEN
+  IF now_at < expires_at AND (key_cutoff IS NULL OR now_at < key_cutoff) THEN
+    written_id := app.write_caregiver_draft(intent);
+    IF written_id IS NOT NULL AND written_id IS DISTINCT FROM result_id THEN
+      RAISE EXCEPTION 'CAREGIVER_DRAFT_TRUSTED_COMMIT_INVALID' USING ERRCODE = '42501';
+    END IF;
+    now_at := clock_timestamp();
+  END IF;
+
+  -- The signer caps expires_at at the session and release deadlines. Identify
+  -- the limiting deadline of this verified proof, preserving generic failure
+  -- for the private TTL and key cutoff. A tied session and release expires as
+  -- a session, matching the service's session-first checks.
+  IF now_at >= expires_at AND (key_cutoff IS NULL OR now_at < key_cutoff) THEN
+    IF expires_at = session_expires_at THEN
+      RAISE EXCEPTION 'CAREGIVER_DRAFT_SESSION_EXPIRED' USING ERRCODE = 'P4D01';
+    ELSIF expires_at = release_expires_at THEN
+      RAISE EXCEPTION 'CAREGIVER_DRAFT_RELEASE_EXPIRED' USING ERRCODE = 'P4D02';
+    END IF;
+  END IF;
+  IF written_id IS DISTINCT FROM result_id OR now_at >= expires_at OR now_at >= key_cutoff THEN
     RAISE EXCEPTION 'CAREGIVER_DRAFT_TRUSTED_COMMIT_INVALID' USING ERRCODE = '42501';
   END IF;
   RETURN result_id;

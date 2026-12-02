@@ -512,7 +512,15 @@ async function executeCaregiverDraft(
         issuedAt: clock.issued_at.toISOString(), expiresAt: expiresAt.toISOString(),
         releaseSetBasis, intent: { ...intent, resultId: clock.result_id },
       });
-      const id = await writeCaregiverDraft(client, { ...signCaregiverDraftCommit(payload), payload });
+      const id = await writeCaregiverDraft(client, { ...signCaregiverDraftCommit(payload), payload }).catch((error: unknown) => {
+        if (error instanceof Error && 'code' in error) {
+          if (error.code === 'P4D01') {
+            throw Object.assign(new Error('UNAUTHENTICATED'), { code: 'UNAUTHENTICATED', statusCode: 401 });
+          }
+          if (error.code === 'P4D02') draftConflict('ELIGIBILITY_UNVERIFIED');
+        }
+        throw error;
+      });
       if (id !== clock.result_id) invalidDraftCommit('INVALID');
       committed = { basis, expiresAt };
       return id;
