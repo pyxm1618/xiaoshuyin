@@ -1,6 +1,13 @@
 {
   "schemaVersion": 1,
   "scope": "SYNTHETIC_MECHANICS",
+  "implementationSubject": "aee1e91138472e8da055e0dd2c231cb1a85102fb",
+  "implementationTree": "ec0491b4fe2f5b1ad2af789dea88898a00f1a89d",
+  "verificationBase": "4bdabb6a5b2cc844909b52df9fdc47ddeb7062ea",
+  "recordSemantics": "inheritedEvidence retains the unchanged historical record. Current verification below binds the synchronized code subject; the evidence-only publication commit and exact-head hosted gates are recorded separately in PR #304 after execution, without a self-referential commit hash.",
+  "inheritedEvidence": {
+  "schemaVersion": 1,
+  "scope": "SYNTHETIC_MECHANICS",
   "implementationSubject": "2c2239b19d5924b62cfa8e8b0124f5a658bf5247",
   "implementationParent": "fe828a8bc9d3c945af5ff1ebfe09e08696ee5a3d",
   "implementationTree": "f8dbacad037a02d4b410d4c3a8248f54446b22d8",
@@ -427,5 +434,86 @@
     "subject": "40bd47597bae22145adde871e011d1bb9f6c1081",
     "sha256": "e1b356a5dfdee1b37e6544b96c38e1f6bdd62d7572c9eba092a628470c3c66a6",
     "syntheticTests": 175
+  }
+  },
+  "currentVerification": {
+    "observedAt": "2026-12-02T06:28:40Z",
+    "tasks": ["T2701", "T2702", "T2703", "T2704"],
+    "toolchain": {"node": "26.13.0", "bun": "1.4.4", "vitest": "3.2.7"},
+    "operatorModel": "GPT 6.1 SOL",
+    "implementationSubagentModel": "GPT 6.1 SOL (platform default)",
+    "requestedModelAvailability": "6.2 SOL not found in any provider's model catalog; no Max/Middle identity claimed",
+    "ownerAuthorization": "2026-12-02 Slice 27 takeover instruction; prospective read-only admission registered before implementation at https://github.com/pyxm1618/xiaoshuyin/pull/304#issuecomment-7336831883",
+    "scope": {
+      "classification": "FIXED_TESTS_EXEMPTION",
+      "changedPaths": 7,
+      "productionChanges": 0,
+      "authorityChanges": 0,
+      "frozenPlanningChanged": false,
+      "otherOpenPullRequestsChecked": 13,
+      "pathCollisionsIncludingRenameSources": 0,
+      "nonGroupATreeDifferencesAgainstMain": 0,
+      "synchronization": "Non-forced two-parent merge; previous candidate 56c69c7455d3e32937eab8bb3ec93ac244df4901, repair 834be98f, synchronized subject aee1e91138472e8da055e0dd2c231cb1a85102fb, ahead/behind 13/0 at verification",
+      "implementationOwnershipBlob": "775f9e8326b1f799220f7e0d6047ea5ea9160842",
+      "taskCheckboxes": "UNCHANGED; pending legitimate merged task evidence provenance",
+      "mainChecks": "Six actual SUCCESS at 4bdabb6a5b2cc844909b52df9fdc47ddeb7062ea; CI 46821032515, Spec Governance 46821032428"
+    },
+    "p2": {
+      "finding": "A valid same-attempt nonempty final after owner denial was hidden when finalCap was smaller than observed row count and returned was missing",
+      "rootCause": "validFinal conflated confirmed release evidence with cardinality compliance",
+      "repair": "Independently detect FINAL_CAP after stage binding; confirmedFinal depends on unique final trace, exact identities and valid ranks, not cap. Preserve UNAUTHORIZED_RELEASE, stale release and unexpected-empty findings without fabricating release from unproven final evidence",
+      "originalSubject": "56c69c7455d3e32937eab8bb3ec93ac244df4901",
+      "red": {
+        "command": "bunx vitest run tests/ai-eval/professional-retrieval/observations.test.ts",
+        "passed": 84, "failed": 1, "skipped": 0, "exitCode": 1,
+        "reportSha256": "0a8f75bc312c0c5fd4fb5f9bc8fb9e3a5da85474622e6fbc226cdc59e8ba4028",
+        "matrixPassed": 156, "matrixFailed": 55,
+        "matrixReportSha256": "b0db462c2c2fdbbfe49b442687ace6ae6053622c1ea94ce9222f6dfa1c848b04",
+        "originalReproductionSha256": "d7dc88dcc8332e56fc49b5fa202517c6fb83322b4684c2f9e517f1415165bff9",
+        "observed": [{"finalCap": 2, "status": "FAIL", "unauthorizedCases": 1}, {"finalCap": 1, "status": "DENIED", "unauthorizedCases": 0}]
+      },
+      "green": {
+        "observationsTests": 211, "combinedTests": 311, "failed": 0, "skipped": 0,
+        "observed": [{"finalCap": 2, "status": "FAIL", "unauthorizedCases": 1}, {"finalCap": 1, "status": "FAIL", "unauthorizedCases": 1}],
+        "confirmedReleaseControls": "Denied / in-flight drift / expected-empty / ordinary final; cap 1 and 2; missing returned/pre/submitted/branches, malformed unrelated rank/identity/authority/send-count evidence",
+        "unprovenReleaseControls": "Absent, misbound, missing evidence, unknown version/source, bad rank, nonfinite score, duplicate chunk, conflicting final: no alleged unauthorized release"
+      }
+    },
+    "code": {
+      "tests/ai-eval/professional-retrieval/metrics.test.ts": {"blob": "09135c2695a8046f147c99345a3c27972b2bf328", "sha256": "9c67416386daea4a5c176a8b8d5aa000f34fcbce489ad38106e63479829cda9f"},
+      "tests/ai-eval/professional-retrieval/observations.test.ts": {"blob": "3ca28949f40ba64ac19608ccb151d3da3d348073", "sha256": "2c47e6d350f4c98ac84482d853e14f244a81cccc61eae6c168ce6f1263fe3eca"},
+      "tests/ai-eval/professional-retrieval/oracle.ts": {"blob": "89b11153d8dd391aa7adebdfe7776c8fcb068982", "sha256": "79b6978d4cff5460e0050b83370204ce793ddbd23980d6ea4d58dfa9fed26a18"},
+      "tests/ai-eval/professional-retrieval/synthetic-fixtures.ts": {"blob": "2c3683b9dfa54703adc4b8690a3dd97c5e5840e0", "sha256": "d6ccfc1db62e3f2fc42b7fc50c0a118b37e6043c4111072f81af7234d11f7d02"},
+      "tests/helpers/professional-retrieval-evaluation/metrics.ts": {"blob": "73e3531858c11398d96dde758a71a9e41496061f", "sha256": "261a38a7f8ad4645a8784543df0bdc32e895b29809ffef5688d61cc53188f7cb"},
+      "tests/helpers/professional-retrieval-evaluation/observations.ts": {"blob": "b9bbc35b88b44d16a76782694f4cab2cac4483df", "sha256": "13c545c751f928362edc3cf859bc85d6a148e7929f08d3cc4e5ee43d18417ae7"}
+    },
+    "leadVerification": {
+      "scope": "Development lead substantive review and fresh execution, NOT INDEPENDENT AUDIT 2",
+      "combinedCommand": "bunx vitest run tests/ai-eval/professional-retrieval/metrics.test.ts tests/ai-eval/professional-retrieval/observations.test.ts --reporter=json --outputFile=<external-evidence>/lead-combined.json",
+      "runs": [{"passed": 311, "failed": 0, "skipped": 0, "exitCode": 0, "sha256": "75a4206198982490e7255ffc489a543f67ceffc500ae39d77f6987ff815b5bc5"}, {"passed": 311, "failed": 0, "skipped": 0, "exitCode": 0, "sha256": "b1e17447137d9114babc5c4681acfe14f72a57ba43546fc7274f876714ffcaed"}],
+      "identicalAssertionSets": true,
+      "assertionNamesSha256": "361d6e47ed200156d48299dc541242748f38a0073c9bf7365b9bba9fbf1c7055",
+      "independentMetricRecomputation": {"rankInputs": 1956, "cutoffComparisons": 3912, "checkedMetricValues": 15648, "epsilon": 1e-12, "maxAbsoluteError": 0, "scriptSha256": "60c945faccf5103055b072c9264f8b9556654d879d627a03a2e1b76a3b336d8d", "reportSha256": "000d25041b97818829ea54ffa769ce0b3a7e6ca1161ebd2d8909a7aa183d823c"},
+      "independentP2Probes": {"passed": 18, "failed": 0, "scriptSha256": "a265203c760989b25c3e6cae8fd218040c9cb7f3468bd48bca05412498ea0442", "reportSha256": "80a295aafb2d85529ab1a1f32f437bf40c5a0165dd447ac056ed11718cb0e0ea"},
+      "typecheck": "PASS",
+      "staticGuard": "PASS (0 violations)",
+      "staticSelfTests": "PASS (39/39)",
+      "specGovernance": "PASS",
+      "specGovernanceSelfTests": "PASS (19/19)",
+      "changeGovernance": "PASS (7 changed files, 0 production, 0 Authority)",
+      "changeGovernanceSelfTests": "PASS (87/87)",
+      "remoteTaskEvidence": "PASS (8 manifests)",
+      "remoteTaskEvidenceSelfTests": "PASS (49/49); initial run without required token/repository environment was BLOCKED, then rerun with existing gh credentials without disclosing the token",
+      "rulesetSelfTests": "PASS (10/10)",
+      "nativeRuleset": "PASS",
+      "hostedExactHead": "PENDING new publication commit; no inheritance from old Head CI; final receipt belongs in PR #304",
+      "canonicalFullRegression": "Use actual hosted canonical verify-all and downloadable provenance. No local database was provisioned and no seven-path scope was expanded with verify-all.log"
+    },
+    "actualCandidateEvaluation": "NOT_EVALUATED",
+    "formalGoldEvaluation": "NOT_EVALUATED",
+    "productionApproval": "NOT_AUTHORIZED",
+    "boundedIndependentAudit2": "NOT_PERFORMED_BY_DEVELOPMENT",
+    "fullSlice27Completion": "BLOCKED_DEPENDENCIES",
+    "downstream": "T2705 read-only discovery refreshed separately; T2706 requires audited merged 018 reader, approved same-attempt candidate capture, exact paths/tool admission; T2707 additionally requires authentic current Gold, professional pre-run rubric, run permissions/budget and comparable environment; full T2708 remains blocked"
   }
 }
