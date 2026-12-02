@@ -3454,22 +3454,57 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "targetPersonId": {
-                    "type": "string",
-                    "format": "uuid"
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "targetPersonId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "expectedCaseVersion": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 2147483647
+                      }
+                    },
+                    "required": [
+                      "targetPersonId",
+                      "expectedCaseVersion"
+                    ]
                   },
-                  "expectedCaseVersion": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 2147483647
+                  {
+                    "type": "object",
+                    "properties": {
+                      "targetPersonId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "expectedCaseVersion": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 2147483647
+                      },
+                      "mode": {
+                        "type": "string",
+                        "const": "INITIAL_PROBLEM_STATEMENT"
+                      },
+                      "initialStatementId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      }
+                    },
+                    "required": [
+                      "targetPersonId",
+                      "expectedCaseVersion",
+                      "mode",
+                      "initialStatementId"
+                    ],
+                    "additionalProperties": false
                   }
-                },
-                "required": [
-                  "targetPersonId",
-                  "expectedCaseVersion"
                 ]
               }
             }
@@ -8014,7 +8049,7 @@
             }
           },
           "422": {
-            "description": "Strict request or Scene validation failure",
+            "description": "Strict request validation or `TRACEABLE_PROBLEM_STATEMENT_REQUIRED`",
             "content": {
               "application/json": {
                 "schema": {
@@ -8169,6 +8204,23 @@
                             "VALIDATION_ERROR",
                             "INTERNAL_ERROR"
                           ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "TRACEABLE_PROBLEM_STATEMENT_REQUIRED"
                         },
                         "message": {
                           "type": "string"

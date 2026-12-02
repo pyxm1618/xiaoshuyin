@@ -259,10 +259,17 @@ export const DigitalUseNodeResponse = z.strictObject({
 });
 export type DigitalUseNodeResponseType = z.infer<typeof DigitalUseNodeResponse>;
 
-export const StartDigitalUseAssessmentRequest = z.strictObject({
+const LegacyAssessmentStartRequest = z.strictObject({
   targetPersonId: z.string().uuid(),
   expectedCaseVersion: z.number().int().min(1).max(PG_INTEGER_MAX),
 });
+export const StartDigitalUseAssessmentRequest = z.union([
+  LegacyAssessmentStartRequest,
+  LegacyAssessmentStartRequest.extend({
+    mode: z.literal('INITIAL_PROBLEM_STATEMENT'),
+    initialStatementId: z.string().uuid(),
+  }),
+]);
 export type StartDigitalUseAssessmentRequestType =
   z.infer<typeof StartDigitalUseAssessmentRequest>;
 
@@ -350,3 +357,8 @@ export const DigitalUseApiError = z.union([
 ]);
 export type DigitalUseApiErrorType = z.infer<typeof DigitalUseApiError>;
 
+
+export const AssessmentStartValidationError = z.union([
+  ...DigitalUseApiError.options,
+  z.strictObject({ code: z.literal('TRACEABLE_PROBLEM_STATEMENT_REQUIRED'), message: z.string() }),
+]);

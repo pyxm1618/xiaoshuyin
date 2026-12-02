@@ -307,6 +307,16 @@ Flow:
 
 A StartAssessment success with failed A1001 initialization is forbidden; fault injection must prove rollback of the whole business result.
 
+Owner-approved FE-004 W3 source binding (U05, V1-D01, FR-004 and Slice 8 FR-030):
+
+- The existing Assessment POST accepts the historical strict body and a distinct strict `INITIAL_PROBLEM_STATEMENT` mode with required `initialStatementId` from the current W2 receipt. The mode is required for the new FE-004 flow. It accepts only the current marked W2 on the same Case for its authorized actor and Person. Payloads missing mode or a valid ID fail validation if they contain any W3 field.
+- The owner resolves one source under the existing Family and Case locks. Any marked initial statement takes precedence for a new start in either mode. A stale or unusable mark cannot be replaced by ordinary dialogue or an assertion. The same validated Evidence ref feeds Compliance and A1001, whose initialization commits with the owner outcome.
+- Historical callers retain the approved unmarked dialogue or STATEMENT assertion compatibility where a Case has no W2 mark. This remains a legacy caller contract. FE-004 adoption of the W3-specific request and migration or retirement of unmarked callers are separate Owner decisions.
+- Only the explicit mode and ID change the successful or rejected initial-start idempotency payload. Exact authorized replay preserves the original start. A new initial-statement-mode key on an already started Case must use the ordinary GET Scene recovery flow. Invalid or unavailable source returns the Assessment POST's `TRACEABLE_PROBLEM_STATEMENT_REQUIRED` 422. No route or permission is introduced.
+
+
+For a Case created by a new W1 `START_PRIMARY` 201, the first Assessment start requires the explicit `INITIAL_PROBLEM_STATEMENT` body. This rule uses the Case's immutable internal creation mark under the existing Family and Case locks, independent of the caller or message history. A legacy first-start body on such a Case returns the existing 422 and saves only its idempotent failure receipt. An unmarked Case retains the historical behavior. Existing start replays and authorized recovery of an already started Assessment retain their prior semantics.
+
 ### 8.2 Scene/node reads
 
 GET scene and GET node:
