@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 2,
+  "changeId": "026-dense-sparse-hybrid-retrieval-integration",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "026-dense-sparse-hybrid-retrieval-foundation",
+      "specPath": "specs/026-dense-sparse-hybrid-retrieval-foundation",
+      "implementationPaths": [
+        "apps/server/api/src/ai/dense-sparse-hybrid-retrieval/fusion.ts",
+        "apps/server/api/src/ai/dense-sparse-hybrid-retrieval/representation.ts",
+        "apps/server/api/src/ai/dense-sparse-hybrid-retrieval/retrieval.ts"
+      ]
+    }
+  ]
+}
