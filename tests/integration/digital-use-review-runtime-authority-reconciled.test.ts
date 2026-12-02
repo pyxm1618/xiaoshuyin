@@ -1,7 +1,8 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
+import type { ProfessionalReviewResolvedPackage } from '../../apps/server/api/src/services/digital-use-review-professional-content.js';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
 import { insertDigitalUseAssessmentTarget } from '@xiaoshuyin/domain';
 import { recordStatement } from '@xiaoshuyin/domain';
@@ -914,6 +915,63 @@ describe('Slice 15 authority-reconciled A5001/A5002 runtime', () => {
     expect((await getScene(app, f)).caseVersion).toBe(scene.caseVersion);
   });
 
+  it.each([
+    ['A5001', 'resolve', 'source'],
+    ['A5002', 'resolve', 'source'],
+    ['A5001', 'resolve', 'binding'],
+    ['A5002', 'resolve', 'normalizer'],
+    ['A5001', 'revalidate', 'timestamp'],
+    ['A5002', 'revalidate', 'scope'],
+    ['A5001', 'resolve', 'unavailable'],
+    ['A5002', 'revalidate', 'unavailable'],
+  ] as const)(
+    '%s treats Professional package %s failure (%s) as unavailable',
+    async (nodeCode, method, malformedField) => {
+      const readPackage = provider[method].bind(provider);
+      const sourceProof = vi.spyOn(provider, method).mockImplementation(async (input) => {
+        if (malformedField === 'unavailable') {
+          throw Object.assign(new Error('test release unavailable'), { code: 'DEPENDENCY_UNAVAILABLE' });
+        }
+        const resolved = await readPackage(input);
+        if (resolved === null) return null;
+        const malformed = {
+          source: { proof: { ...resolved.proof, sourceRefs: [...resolved.proof.sourceRefs, ' '] } },
+          binding: { proof: { ...resolved.proof, approvalBinding: undefined } },
+          normalizer: { validateAndNormalizeResponse: undefined },
+          timestamp: { proof: { ...resolved.proof, reviewedAt: 123 } },
+          scope: { proof: { ...resolved.proof, scope: [null, ...resolved.proof.scope] } },
+        }[malformedField];
+        return { ...resolved, ...malformed } as unknown as ProfessionalReviewResolvedPackage;
+      });
+
+      try {
+        const label = `bad-package-${nodeCode.toLowerCase()}-${malformedField}`;
+        let fixture: BaseFixture;
+        let result: Awaited<ReturnType<typeof submitA5001>>;
+        if (nodeCode === 'A5001') {
+          const { f, scene, payload } = await prepareA5001(app, label);
+          fixture = f;
+          result = await submitA5001(app, f, scene, payload, label);
+        } else {
+          const { f, scene, payload } = await prepareA5002(app, label);
+          fixture = f;
+          result = await submitA5002(app, f, scene, payload, label);
+        }
+        expect(sourceProof).toHaveBeenCalled();
+        expect(result.statusCode).toBe(503);
+        expect(result.json()).toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+        expect(await reviewCounts(fixture, nodeCode)).toMatchObject({
+          artifacts: 0,
+          completed: 0,
+          events: 0,
+          idempotency: 0,
+        });
+      } finally {
+        sourceProof.mockRestore();
+      }
+    }
+  );
+
   it('T1503/T1506 production A5001 fails closed while the test-only exact package completes only A5001', async () => {
     provider.restore('FAMILY_ALLIANCE_REVIEW');
     const production = await prepareA5001(productionApp, 'a5001-prod-closed');
@@ -950,7 +1008,10 @@ describe('Slice 15 authority-reconciled A5001/A5002 runtime', () => {
     const artifact = body.artifacts.find(
       (item: any) => item.type === 'DIGITAL_USE_A5001_EFFECT_EVALUATION'
     );
-    expect(artifact.data.professionalPackage).toMatchObject(TEST_A5001_PACKAGE);
+    expect(artifact.data.professionalPackage).toMatchObject({
+      ...TEST_A5001_PACKAGE,
+      sourceRefs: ['test://professional-authority/family_alliance_review/test-v1'],
+    });
     expect(artifact.data.subject.familyAllianceSubject.selectionRevision)
       .toBe(positive.scene.targetSelectionRevision);
     expect(artifact.data.subject.selectedTargets).toHaveLength(1);
@@ -1004,7 +1065,10 @@ describe('Slice 15 authority-reconciled A5001/A5002 runtime', () => {
       contractRevision: 1,
       contractStatus: 'ACTIVE',
     });
-    expect(artifact.data.professionalPackage).toMatchObject(TEST_A5002_PACKAGE);
+    expect(artifact.data.professionalPackage).toMatchObject({
+      ...TEST_A5002_PACKAGE,
+      sourceRefs: ['test://professional-authority/phone_use_contract_review/test-v1'],
+    });
     expect(artifact.data.a4012Boundary).toBe('OBSERVE_ONLY');
   });
 

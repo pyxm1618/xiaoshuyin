@@ -597,6 +597,13 @@ async function assertUnionConstraints(
     commandSet.add('STAFF_AUTHORITY_GRANT');
     commandSet.add('STAFF_AUTHORITY_REVOKE');
   }
+  const { rows: [responsibilityMigration] } = await client.query(
+    "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = '059_goal_self_responsibility.sql') AS applied"
+  );
+  if (responsibilityMigration.applied) {
+    commandSet.add('GOAL_RESPONSIBILITY_CONFIRM');
+    commandSet.add('GOAL_RESPONSIBILITY_RETRACT');
+  }
   const commandLiterals = literalsOf(definitions.get('idempotency_keys_command_type_check')!);
   expect(new Set(commandLiterals)).toEqual(commandSet);
 

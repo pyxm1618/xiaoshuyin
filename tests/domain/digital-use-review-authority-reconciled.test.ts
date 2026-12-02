@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   A5001FamilyAllianceReviewSubmission,
   A5002PhoneUseContractReviewSubmission,
@@ -399,6 +399,120 @@ describe('Slice 15 authority-reconciled review contracts and fingerprints', () =
       requireProfessionalReviewPackage(providerFor(valid), input, 'RESOLVE')
     ).resolves.toEqual(valid);
   });
+
+  it.each(['RESOLVE', 'REVALIDATE'] as const)(
+    'T1502 requires every bound Professional source reference in %s',
+    async (mode) => {
+      const input = {
+        stream: 'FAMILY_ALLIANCE_REVIEW' as const,
+        scenePackageVersion: 'v1',
+        ...TEST_A5001_PACKAGE,
+      };
+      const valid = await new TestProfessionalReviewContentProvider().resolve(input);
+      if (valid === null) throw new Error('missing test package fixture');
+
+      const providerForSources = (sourceRefs: readonly string[]): ProfessionalReviewContentProvider => {
+        const value = { ...valid, proof: { ...valid.proof, sourceRefs } };
+        return { resolve: async () => value, revalidate: async () => value };
+      };
+      const actualSources = valid.proof.sourceRefs;
+      expect(actualSources).toHaveLength(1);
+      await expect(requireProfessionalReviewPackage(
+        providerForSources(actualSources), input, mode
+      )).resolves.toEqual(valid);
+
+      const sparseSources = [...actualSources];
+      sparseSources.length += 1;
+      for (const sources of [[], [' '], [...actualSources, '\t'], sparseSources]) {
+        await expect(requireProfessionalReviewPackage(
+          providerForSources(sources), input, mode
+        )).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+      }
+    }
+  );
+
+  it.each(['RESOLVE', 'REVALIDATE'] as const)(
+    'T1502 validates the full provider response shape in %s',
+    async (mode) => {
+      const input = {
+        stream: 'FAMILY_ALLIANCE_REVIEW' as const,
+        scenePackageVersion: 'v1',
+        ...TEST_A5001_PACKAGE,
+      };
+      const valid = await new TestProfessionalReviewContentProvider().resolve(input);
+      if (valid === null) throw new Error('missing test package fixture');
+      const proof = valid.proof;
+      const values: unknown[] = [
+        undefined,
+        [],
+        {},
+        { ...valid, proof: null },
+        { ...valid, proof: { ...proof, approvalBinding: null } },
+        { ...valid, proof: { ...proof, reviewedAt: 123 } },
+        { ...valid, proof: { ...proof, effectiveFrom: undefined } },
+        { ...valid, proof: { ...proof, effectiveTo: undefined } },
+        { ...valid, proof: { ...proof, approvalProofRef: {} } },
+        { ...valid, proof: { ...proof, reviewerIdentity: null } },
+        { ...valid, proof: { ...proof, reviewerQualificationRef: undefined } },
+        { ...valid, proof: { ...proof, scope: null } },
+        { ...valid, proof: { ...proof, scope: [...proof.scope, null] } },
+        { ...valid, proof: { ...proof, scope: [...proof.scope, { stream: 'UNKNOWN' }] } },
+        { ...valid, validateAndNormalizeResponse: undefined },
+      ];
+      for (const raw of values) {
+        const load = async () => raw as ProfessionalReviewResolvedPackage;
+        await expect(requireProfessionalReviewPackage(
+          { resolve: load, revalidate: load }, input, mode
+        )).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE', statusCode: 503 });
+      }
+
+      const explicitUnavailable = async () => {
+        throw Object.assign(new Error('upstream release unavailable'), { code: 'DEPENDENCY_UNAVAILABLE' });
+      };
+      await expect(requireProfessionalReviewPackage(
+        { resolve: explicitUnavailable, revalidate: explicitUnavailable }, input, mode
+      )).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE', statusCode: 503 });
+
+      const defect = new Error('unrelated provider defect');
+      const broken = async () => { throw defect; };
+      await expect(requireProfessionalReviewPackage(
+        { resolve: broken, revalidate: broken }, input, mode
+      )).rejects.toBe(defect);
+    }
+  );
+
+  it.each(['RESOLVE', 'REVALIDATE'] as const)(
+    'expires the Professional package at its exact effective end in %s',
+    async (mode) => {
+      const input = {
+        stream: 'FAMILY_ALLIANCE_REVIEW' as const,
+        scenePackageVersion: 'v1',
+        ...TEST_A5001_PACKAGE,
+      };
+      const packageFixture = await new TestProfessionalReviewContentProvider().resolve(input);
+      if (packageFixture === null) throw new Error('missing test package fixture');
+
+      const now = Date.parse('2030-01-01T00:00:00.000Z');
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+      const readPackage = (remainingMs: number) => {
+        const value = {
+          ...packageFixture,
+          proof: { ...packageFixture.proof, effectiveTo: new Date(now + remainingMs).toISOString() },
+        };
+        const load = async () => value;
+        return requireProfessionalReviewPackage({ resolve: load, revalidate: load }, input, mode);
+      };
+      try {
+        await expect(readPackage(1)).resolves.toMatchObject({
+          proof: { packageId: input.packageId, effectiveTo: new Date(now + 1).toISOString() },
+        });
+        await expect(readPackage(0)).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+        await expect(readPackage(-1)).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+      } finally {
+        clock.mockRestore();
+      }
+    }
+  );
 
   it('Finding #33: maps Review streams to GOALS minimum Case phase and rejects ASSESSMENT/PROBLEM_FORMULATION', () => {
     // The lifecycle authority must recognise the real Manifest stream

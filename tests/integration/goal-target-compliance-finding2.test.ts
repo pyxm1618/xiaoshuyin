@@ -176,28 +176,42 @@ describe('A/#2 Goal compliance includes the bound Digital Use target',()=>{
         idempotencyKey:`goal-observation-save-${f.caseId}`, contract,
       })).rejects.toMatchObject({code:'VALIDATION_ERROR'});
 
-      await admin.query(
-        `INSERT INTO scene_node_states
-           (family_id,case_id,scene_package_version,node_code,source_node_code,status,completed_at)
-         VALUES
-           ($1,$2,'a2-v1','A1001','A1001','COMPLETED',now()),
-           ($1,$2,'a2-v1','A2010','A2007','COMPLETED',now())`,
-        [f.familyId,f.caseId]
+      const { rows: [migration] } = await admin.query<{ applied: boolean }>(
+        "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = '059_goal_self_responsibility.sql') AS applied"
       );
+      expect(migration).toBeDefined();
+      const protectedWrite = migration!.applied;
       const context = {...actor,familyId:f.familyId,purpose:'FAMILY_MANAGEMENT'};
-      const legacy = await withRlsTransaction(pool,context,(tx) => insertGoalVersion(tx,{
+      const insertDraft = () => withRlsTransaction(pool,context,(tx) => insertGoalVersion(tx,{
         goalId:null, familyId:f.familyId,caseId:f.caseId,version:1,supersedesVersion:null,
         savedByPersonId:f.ownerPersonId,contract,
       }));
-      await expect(withRlsTransaction(pool,context,(tx)=>tx.query(
-        'SELECT app.confirm_goal_transition($1,$2,$3,$4,$5)',
-        [f.caseId,7,legacy.goal_id,legacy.version,f.ownerPersonId]
-      ))).rejects.toThrow('GOAL_CONFIRM_TRANSITION_PARTICIPANT_EVIDENCE_INVALID');
+
+      if (protectedWrite) {
+        await expect(insertDraft()).rejects.toMatchObject({
+          code:'23514', message:'GOAL_RESPONSIBILITY_BASIS_CHANGED',
+        });
+      } else {
+        await admin.query(
+          `INSERT INTO scene_node_states
+             (family_id,case_id,scene_package_version,node_code,source_node_code,status,completed_at)
+           VALUES
+             ($1,$2,'a2-v1','A1001','A1001','COMPLETED',now()),
+             ($1,$2,'a2-v1','A2010','A2007','COMPLETED',now())`,
+          [f.familyId,f.caseId]
+        );
+        const legacy = await insertDraft();
+        await expect(withRlsTransaction(pool,context,(tx)=>tx.query(
+          'SELECT app.confirm_goal_transition($1,$2,$3,$4,$5)',
+          [f.caseId,7,legacy.goal_id,legacy.version,f.ownerPersonId]
+        ))).rejects.toThrow('GOAL_CONFIRM_TRANSITION_PARTICIPANT_EVIDENCE_INVALID');
+      }
+
       const { rows } = await admin.query(
-        'SELECT phase,version FROM cases WHERE id=$1',
+        'SELECT phase,version,(SELECT count(*)::int FROM goals WHERE case_id=$1) AS goals FROM cases WHERE id=$1',
         [f.caseId]
       );
-      expect(rows).toEqual([{phase:'GOALS', version:7}]);
+      expect(rows).toEqual([{phase:'GOALS', version:7, goals:protectedWrite ? 0 : 1}]);
       expect(participation!.id).toBeTruthy();
     }finally{
       await admin.query('DELETE FROM observations WHERE case_id=$1',[f.caseId]);
