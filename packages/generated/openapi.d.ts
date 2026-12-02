@@ -446,7 +446,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Supply the idempotency key in the Idempotency-Key header or in the idempotencyKey body field. The header takes precedence when both are supplied. If neither is supplied, the operation returns 422. */
+        /** @description Supply the idempotency key in the Idempotency-Key header or in the idempotencyKey body field. The header takes precedence when both are supplied. If neither is supplied, the operation returns 422. A request without operation records private dialogue. CONFIRM_GOAL_RESPONSIBILITY and RETRACT_GOAL_RESPONSIBILITY apply only to the authenticated participant’s own Goal responsibility. Confirmation trims outer whitespace from the action before validation. Responsibility receipts omit dialogue and action content. */
         post: operations["createParticipationResponse"];
         delete?: never;
         options?: never;
@@ -1714,6 +1714,49 @@ export interface components {
             content: string;
             /** Format: date-time */
             createdAt: string;
+        };
+        GoalResponsibilityParticipationRequest: {
+            /** @constant */
+            operation: "CONFIRM_GOAL_RESPONSIBILITY";
+            /** Format: uuid */
+            goalId: string;
+            goalVersion: number;
+            expectedCaseVersion: number;
+            responsibility: string;
+            idempotencyKey?: string;
+        } | {
+            /** @constant */
+            operation: "RETRACT_GOAL_RESPONSIBILITY";
+            /** Format: uuid */
+            assertionId: string;
+            idempotencyKey?: string;
+        };
+        GoalResponsibilityParticipationReceipt: {
+            /** @constant */
+            operation: "CONFIRM_GOAL_RESPONSIBILITY";
+            /** Format: uuid */
+            participationId: string;
+            /** Format: uuid */
+            goalId: string;
+            basisGoalVersion: number;
+            /** Format: uuid */
+            assertionId: string;
+            /** Format: date-time */
+            recordedAt: string;
+        } | {
+            /** @constant */
+            operation: "RETRACT_GOAL_RESPONSIBILITY";
+            /** Format: uuid */
+            participationId: string;
+            /** Format: uuid */
+            goalId: string;
+            basisGoalVersion: number;
+            /** Format: uuid */
+            assertionId: string;
+            /** Format: date-time */
+            recordedAt: string;
+            /** Format: uuid */
+            retractedAssertionId: string;
         };
         PhoneUseContractDto: {
             /** Format: uuid */
@@ -4378,7 +4421,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateParticipationResponseRequest"];
+                "application/json": components["schemas"]["CreateParticipationResponseRequest"] | components["schemas"]["GoalResponsibilityParticipationRequest"];
             };
         };
         responses: {
@@ -4388,7 +4431,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ParticipationResponseDto"];
+                    "application/json": components["schemas"]["ParticipationResponseDto"] | components["schemas"]["GoalResponsibilityParticipationReceipt"];
                 };
             };
             /** @description `UNAUTHENTICATED` */
@@ -7923,6 +7966,10 @@ export interface operations {
                     targetPersonId: string;
                     expectedCaseVersion: number;
                     expectedNodeRevision: number;
+                    /** @constant */
+                    expectedScenePackageVersion?: "v1";
+                    expectedSelectionRevision?: number;
+                    expectedTargetRevision?: number;
                     response: {
                         [key: string]: unknown;
                     };

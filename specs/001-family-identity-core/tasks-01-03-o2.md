@@ -1,0 +1,10 @@
+# 01 / 03 / O2 supplemental Tasks — proposed, not admitted
+
+Current legacy 001 tasks.md remains byte-for-byte at the finite historical baseline. These new, unchecked tasks are a separately reviewable supplement, not a retrospective change to completed task evidence. Before actual implementation, follow the repository's evidence rules and approved task convergence; no grandfathered completion claim.
+
+## 01 / 03 / O2 supplemental tasks (not admitted)
+- [ ] T073 [REQ:FR-018,FR-020,V1-C20,V1-C21,V1-C39] Resolve proposed limited redline, actual Legal/Compliance artifact and separate exact Authority topology/impact; no code before proper approval [VERIFY:Owner decision + actual legal approval + independently reviewed topology and Authority convergence PRs].
+- [ ] T074 [REQ:FR-021,V1-C22,V1-C28] Independently review current revoke lock correction and coordinate #247 AI 2; local real PG RED/GREEN both orderings, preserve denials [VERIFY:exact-head independent Audit 1, reachable paths, PG wait/rollback/replay traces, canonical CI].
+- [ ] T075 [REQ:FR-018,FR-019,V1-C21,V1-C22] After T073 and exact path admission, implement finite actual source-use grant/read/revoke and exact current consumers, private raw deny, conflict/correction history and affected invalidation [VERIFY:actual authenticated route and PG app-role positive/negative tests, fresh/upgrade/replay, legacy API tests].
+- [ ] T076 [REQ:FR-020,V1-C39] After actual Legal/Compliance approval and exact admission, implement versioned guardian CASE scope through existing grant/re-consent/read/revoke path; old v1 unchanged [VERIFY:actual grant/re-consent route, approved notice policy/version/validity, v1 deny, precise positive and revoked/expired/cross-scope negatives].
+- [ ] T077 [REQ:FR-018,FR-019,FR-020,FR-021,V1-C28] Exclusive shared contracts converge, actual six required CI, verify-all and independent Audit 2; report technical, professional/legal and true WeChat gates separately [VERIFY:exact-head logs, approved contracts, no fake release or copied consent].

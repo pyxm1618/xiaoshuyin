@@ -83,7 +83,7 @@ it('applies migration 044 over a real pre-044 ledger, preserves history, and ins
     });
 
     const permissions = await migrator.query(`
-      SELECT p.proname, p.prosecdef AS security_definer,
+      SELECT p.proname, p.prosecdef AS security_definer, p.proconfig,
         has_function_privilege('xiaoshuyin_app', p.oid, 'EXECUTE') AS app_execute,
         EXISTS (
           SELECT 1 FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) AS acl
@@ -96,9 +96,10 @@ it('applies migration 044 over a real pre-044 ledger, preserves history, and ins
       )
       ORDER BY p.proname
     `);
+    const has059 = after.some(({ filename }) => filename === '059_goal_self_responsibility.sql');
     expect(permissions.rows).toEqual([
-      { proname: 'goal_responsibilities_supported', security_definer: false, app_execute: true, public_execute: false },
-      { proname: 'guard_goal_responsibility_confirmation', security_definer: false, app_execute: false, public_execute: false },
+      { proname: 'goal_responsibilities_supported', security_definer: false, proconfig: ['search_path=pg_catalog, public, pg_temp'], app_execute: true, public_execute: false },
+      { proname: 'guard_goal_responsibility_confirmation', security_definer: has059, proconfig: has059 ? ['search_path=pg_catalog, pg_temp'] : ['search_path=pg_catalog, public, pg_temp'], app_execute: false, public_execute: false },
     ]);
 
     const trigger = await migrator.query(`

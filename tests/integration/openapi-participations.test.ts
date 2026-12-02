@@ -46,7 +46,16 @@ describe('Generated OpenAPI — Slice 4 participation surface', () => {
     expect(spec.components.schemas.CreateParticipationResponseRequest.properties.idempotencyKey)
       .toMatchObject({ type: 'string', minLength: 8, maxLength: 128 });
     expect(operation.requestBody.content['application/json'].schema).toEqual({
-      $ref: '#/components/schemas/CreateParticipationResponseRequest',
+      oneOf: [
+        { $ref: '#/components/schemas/CreateParticipationResponseRequest' },
+        { $ref: '#/components/schemas/GoalResponsibilityParticipationRequest' },
+      ],
+    });
+    expect(operation.responses['201'].content['application/json'].schema).toEqual({
+      oneOf: [
+        { $ref: '#/components/schemas/ParticipationResponseDto' },
+        { $ref: '#/components/schemas/GoalResponsibilityParticipationReceipt' },
+      ],
     });
     expect(Object.keys(operation.responses).sort()).toEqual([
       '201', '401', '403', '404', '409', '422',
@@ -56,6 +65,31 @@ describe('Generated OpenAPI — Slice 4 participation surface', () => {
     expect(Object.keys(spec.components.schemas.ParticipationResponseDto.properties).sort()).toEqual([
       'authorPersonId', 'caseId', 'content', 'createdAt', 'id', 'participationId',
     ]);
+  });
+
+  it('documents only the finite strict Goal responsibility requests and receipts', () => {
+    const { schemas } = spec.components;
+    const requestArms = schemas.GoalResponsibilityParticipationRequest.oneOf;
+    const receiptArms = schemas.GoalResponsibilityParticipationReceipt.oneOf;
+    const receiptFields = [
+      'operation', 'participationId', 'goalId', 'basisGoalVersion', 'assertionId', 'recordedAt',
+    ];
+
+    expect(requestArms).toHaveLength(2);
+    expect(receiptArms).toHaveLength(2);
+
+    for (const [arm, operation, required, optional] of [
+      [requestArms[0], 'CONFIRM_GOAL_RESPONSIBILITY',
+        ['operation', 'goalId', 'goalVersion', 'expectedCaseVersion', 'responsibility'], ['idempotencyKey']],
+      [requestArms[1], 'RETRACT_GOAL_RESPONSIBILITY', ['operation', 'assertionId'], ['idempotencyKey']],
+      [receiptArms[0], 'CONFIRM_GOAL_RESPONSIBILITY', receiptFields, []],
+      [receiptArms[1], 'RETRACT_GOAL_RESPONSIBILITY', [...receiptFields, 'retractedAssertionId'], []],
+    ] as const) {
+      expect(arm.additionalProperties).toBe(false);
+      expect(arm.properties.operation.const).toBe(operation);
+      expect([...arm.required].sort()).toEqual([...required].sort());
+      expect(Object.keys(arm.properties).sort()).toEqual([...required, ...optional].sort());
+    }
   });
 
   it('does not expose generic participant management routes', () => {

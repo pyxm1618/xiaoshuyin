@@ -43,6 +43,19 @@
       }
     },
     {
+      "id": "a4003-usage-episode-state-migration-061",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/061_a4003_usage_episode_state.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "a4003-continuous-usage"
+        ]
+      }
+    },
+    {
       "id": "compliance-package",
       "match": {
         "kind": "PREFIX",
@@ -288,6 +301,19 @@
       "match": {
         "kind": "EXACT",
         "path": "packages/domain/src/cases.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "002-case-core"
+        ]
+      }
+    },
+    {
+      "id": "case-start-provenance-migration-064",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/064_case_start_provenance.sql"
       },
       "ownership": {
         "kind": "FEATURE",
@@ -1940,6 +1966,19 @@
       "match": {
         "kind": "EXACT",
         "path": "db/migrations/053_phase4_caregiver_plan_execution.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-plan-feasibility-migration-062",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/062_phase4_caregiver_plan_feasibility.sql"
       },
       "ownership": {
         "kind": "FEATURE",

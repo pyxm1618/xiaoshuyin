@@ -9,6 +9,7 @@
  */
 
 import { z } from 'zod';
+import { CompleteDigitalUseNodeRequest } from '../../../../packages/contracts/src/digital-use-assessment-schemas.js';
 import { CaregiverInterventionOptionsResponse } from '../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
 import {
   staffGrantRequest, staffMeResponse, staffMutationResponse,
@@ -84,6 +85,8 @@ import {
   ParticipationNotFoundError,
   ParticipationValidationError,
   CreateParticipationResponseRequest,
+  GoalResponsibilityParticipationRequest,
+  GoalResponsibilityParticipationReceipt,
   ParticipationResponseDto,
   DigitalUseSceneResponse,
   DigitalUseNodeResponse,
@@ -251,6 +254,8 @@ export function buildOpenApiDocument() {
     ParticipationNotFoundError: toJsonSchema(ParticipationNotFoundError),
     CreateParticipationResponseRequest: toJsonSchema(CreateParticipationResponseRequest),
     ParticipationResponseDto: toJsonSchema(ParticipationResponseDto),
+    GoalResponsibilityParticipationRequest: toJsonSchema(GoalResponsibilityParticipationRequest),
+    GoalResponsibilityParticipationReceipt: toJsonSchema(GoalResponsibilityParticipationReceipt),
     PhoneUseContractDto: toJsonSchema(PhoneUseContractDto),
     SavePhoneUseContractDraftRequest: toJsonSchema(SavePhoneUseContractDraftRequest),
     UpdatePhoneUseContractDraftRequest: toJsonSchema(UpdatePhoneUseContractDraftRequest),
@@ -811,7 +816,10 @@ export function buildOpenApiDocument() {
         operationId: 'createParticipationResponse',
         description:
           'Supply the idempotency key in the Idempotency-Key header or in the idempotencyKey body field. ' +
-          'The header takes precedence when both are supplied. If neither is supplied, the operation returns 422.',
+          'The header takes precedence when both are supplied. If neither is supplied, the operation returns 422. ' +
+          'A request without operation records private dialogue. CONFIRM_GOAL_RESPONSIBILITY and ' +
+          'RETRACT_GOAL_RESPONSIBILITY apply only to the authenticated participant’s own Goal responsibility. ' +
+          'Confirmation trims outer whitespace from the action before validation. Responsibility receipts omit dialogue and action content.',
         security: [{ bearerAuth: [] }],
         parameters: [
           paramRef('ParticipationIdPath'),
@@ -823,12 +831,13 @@ export function buildOpenApiDocument() {
             schema: { type: 'string', minLength: 8, maxLength: 128 },
           },
         ],
-        requestBody: refBody('CreateParticipationResponseRequest'),
+        requestBody: jsonBody({
+          oneOf: [ref('CreateParticipationResponseRequest'), ref('GoalResponsibilityParticipationRequest')],
+        }),
         responses: {
-          '201': refResponse(
-            'Participant’s own response recorded',
-            'ParticipationResponseDto'
-          ),
+          '201': jsonResponse('Participant’s own response recorded', {
+            oneOf: [ref('ParticipationResponseDto'), ref('GoalResponsibilityParticipationReceipt')],
+          }),
           '401': refResponse('`UNAUTHENTICATED`', 'UnauthenticatedError'),
           '403': refResponse('`FORBIDDEN` / `PARTICIPATION_PROCESSING_DISALLOWED`', 'ErrorResponse'),
           '404': refResponse('`PARTICIPATION_NOT_FOUND`', 'ParticipationNotFoundError'),
@@ -1028,28 +1037,7 @@ export function buildOpenApiDocument() {
           paramRef('NodeCode'),
           paramRef('IdempotencyKeyHeader'),
         ],
-        requestBody: jsonBody({
-          type: 'object',
-          additionalProperties: false,
-          properties: {
-            targetPersonId: { type: 'string', format: 'uuid' },
-            expectedCaseVersion: {
-              type: 'integer',
-              minimum: 1,
-              maximum: 2147483647,
-            },
-            expectedNodeRevision: {
-              type: 'integer',
-              minimum: 1,
-              maximum: 2147483647,
-            },
-            response: {
-              type: 'object',
-              additionalProperties: {},
-            },
-          },
-          required: ['targetPersonId', 'expectedCaseVersion', 'expectedNodeRevision', 'response'],
-        }),
+        requestBody: jsonBody(toJsonSchema(CompleteDigitalUseNodeRequest)),
         responses: {
           '200': jsonResponse('Node response committed or idempotently replayed', toJsonSchema(DigitalUseSceneResponse)),
           '401': jsonResponse('`UNAUTHENTICATED`', toJsonSchema(DigitalUseApiError)),
