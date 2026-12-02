@@ -144,7 +144,7 @@ describe('Migration Reproducibility (T011 RED)', () => {
     expect(tableNames).toEqual(expected);
   });
 
-  it('preserves all 33 baseline owner tables outside later registered additions', async () => {
+  it('preserves all 33 tables in the baseline owner subset across later registered additions', async () => {
     const { rows } = await client.query<{ tablename: string }>(`
       SELECT tablename
       FROM pg_tables
