@@ -290,6 +290,7 @@ async function withCandidateBFixture(stage?: 'captive' | 'live') {
         return { status: 'UNAVAILABLE' as const };
       };
       let queryPermission: 'ALLOW' | 'DENY' | 'REPLAY' | 'EXPIRE' | RestrictedGrant = 'ALLOW';
+      let queryExpiry = expiry;
       let capturedQuery: Parameters<Dependencies['readQueryPermission']>[1] | undefined;
       const readQueryPermission = vi.fn<Dependencies['readQueryPermission']>(async (tx, request) => {
         if (queryPermission === 'DENY') return { status: 'DENIED' };
@@ -303,13 +304,14 @@ async function withCandidateBFixture(stage?: 'captive' | 'live') {
           status: 'ALLOWED',
           request: queryPermission === 'REPLAY' ? capturedQuery! : request,
           permissionRef: 's25-local-query',
-          expiresAt: queryPermission === 'EXPIRE' ? await expireOnCommit(tx, request.totalBudgetMs) : expiry,
+          expiresAt: queryPermission === 'EXPIRE' ? await expireOnCommit(tx, request.totalBudgetMs) : queryExpiry,
         };
       });
       let drift = false;
       let refs = [published.ref];
       let rerankMode: 'COMPLETE' | 'MISSING' | 'EXTRA' | 'DUPLICATE' = 'COMPLETE';
       let rerankPermission: 'ALLOW' | 'DENY' | 'FOREIGN' | 'EXPIRE' | RestrictedGrant = 'ALLOW';
+      let rerankExpiry = expiry;
       let allowedRerankRequest: Parameters<Dependencies['readRerankPermission']>[1] | undefined;
       const readRerankPermission = vi.fn<Dependencies['readRerankPermission']>(async (tx, request) => {
         if (rerankPermission === 'DENY') return { status: 'DENIED' };
@@ -328,7 +330,7 @@ async function withCandidateBFixture(stage?: 'captive' | 'live') {
           } : request,
           sourceRightsRef: 'synthetic-local-rights',
           permissionRef: drift ? 'changed-rerank' : 's25-local-rerank',
-          expiresAt: rerankPermission === 'EXPIRE' ? await expireOnCommit(tx, request.totalBudgetMs) : expiry,
+          expiresAt: rerankPermission === 'EXPIRE' ? await expireOnCommit(tx, request.totalBudgetMs) : rerankExpiry,
         };
       });
       let afterQueryResponse: (() => void | Promise<void>) | undefined;
@@ -343,7 +345,7 @@ async function withCandidateBFixture(stage?: 'captive' | 'live') {
           request_id: 's25-local-query', usage: { total_tokens: 1 }, output: { embeddings: [{ text_index: 0, embedding: [0, 0] }] },
         } };
       });
-      let driftAfterResponse = false;
+      let afterRerankResponse: (() => void) | undefined;
       let retryRerankOnce = false;
       const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
         const body = JSON.parse(String(init?.body));
@@ -352,7 +354,7 @@ async function withCandidateBFixture(stage?: 'captive' | 'live') {
           retryRerankOnce = false;
           return Response.json({ code: 'Throttling' }, { status: 429 });
         }
-        if (driftAfterResponse) drift = true;
+        afterRerankResponse?.();
         const results = expectedTexts.map((_, index) => ({ index, relevance_score: 0.8 }));
         if (rerankMode === 'DUPLICATE') results[0]!.index = 1;
         if (rerankMode === 'MISSING') results.pop();
@@ -479,6 +481,7 @@ async function withCandidateBFixture(stage?: 'captive' | 'live') {
         type DocumentDependencies = NonNullable<Parameters<typeof generateDenseKnowledgeProjection>[0]['dependencies']>;
         type DocumentRequest = NonNullable<DocumentDependencies['embedding']['transport']>['request'];
         let documentGrant: RestrictedGrant | 'ALLOW' | 'DENY' = 'ALLOW';
+        let documentExpiry = expiry;
         let documentRetry = false;
         let afterDocumentResponse: (() => void) | undefined;
         const documentSend = vi.fn<DocumentRequest>(async ({ body }) => {
@@ -504,7 +507,7 @@ async function withCandidateBFixture(stage?: 'captive' | 'live') {
           if (documentGrant === 'DENY') return { status: 'DENIED' };
           if (documentGrant !== 'ALLOW') return unavailableForGrant(documentGrant, request.maxAttempts);
           return { status: 'ALLOWED', request, sourceRightsRef: 'synthetic-local-rights',
-            externalPermissionRef: 's25-local-document', expiresAt: expiry };
+            externalPermissionRef: 's25-local-document', expiresAt: documentExpiry };
         });
         const generate = () => generateDenseKnowledgeProjection({
           pool: fixture!.pool, actor: writer, versionId: published.versionId,
@@ -519,24 +522,47 @@ async function withCandidateBFixture(stage?: 'captive' | 'live') {
         }
         expect(readProcessingPermission).toHaveBeenCalledTimes(2);
         documentGrant = 'ALLOW';
-        afterDocumentResponse = () => { documentGrant = 'DENY'; };
-        await expect(generate()).rejects.toMatchObject({ code: 'DENIED', message: 'DOCUMENT_PROCESSING_PERMISSION_INVALID' });
-        expect(documentSend).toHaveBeenCalledTimes(1);
+        documentExpiry = new Date(0);
+        await expect(generate()).rejects.toMatchObject({ code: 'DENIED', message: 'DOCUMENT_PROCESSING_PERMISSION_EXPIRED' });
+        expect(logicalEmbedding('document')).toBe(0);
+        expect(documentSend).not.toHaveBeenCalled();
+        documentExpiry = expiry;
+
         const documentFingerprint = denseConfigFingerprint(documentConfig);
-        const { rows: [uncommitted] } = await admin!.query(
-          'SELECT count(*)::int AS count FROM knowledge_embeddings WHERE knowledge_version_id=$1 AND config_fingerprint=$2',
-          [published.versionId, documentFingerprint],
-        );
-        expect(uncommitted.count).toBe(0);
-        afterDocumentResponse = undefined;
-        documentGrant = 'ALLOW';
+        const documentRevision = documentEnv.EMBEDDING_MODEL_VERSION_OR_REVISION;
+        for (const [change, code, message] of [
+          [() => { documentGrant = 'DENY'; }, 'DENIED', 'DOCUMENT_PROCESSING_PERMISSION_INVALID'],
+          [() => { documentExpiry = new Date(0); }, 'STALE', 'DENSE_PROJECTION_AUTHORITY_CHANGED'],
+          [() => { documentEnv.EMBEDDING_MODEL_VERSION_OR_REVISION = 'after-document'; }, 'STALE', 'DENSE_PROJECTION_AUTHORITY_CHANGED'],
+        ] as const) {
+          const logicalBefore = logicalEmbedding('document');
+          const physicalBefore = documentSend.mock.calls.length;
+          afterDocumentResponse = change;
+          try {
+            await expect(generate()).rejects.toMatchObject({ code, message });
+            expect(logicalEmbedding('document') - logicalBefore).toBe(1);
+            expect(documentSend).toHaveBeenCalledTimes(physicalBefore + 1);
+            const { rows: [uncommitted] } = await admin!.query(
+              'SELECT count(*)::int AS count FROM knowledge_embeddings WHERE knowledge_version_id=$1 AND config_fingerprint=$2',
+              [published.versionId, documentFingerprint],
+            );
+            expect(uncommitted.count).toBe(0);
+          } finally {
+            afterDocumentResponse = undefined;
+            documentGrant = 'ALLOW';
+            documentExpiry = expiry;
+            documentEnv.EMBEDDING_MODEL_VERSION_OR_REVISION = documentRevision;
+          }
+        }
         documentRetry = true;
         const documentBatchCount = Math.ceil(documentChunks.length / documentConfig.maxBatchSize);
         const beforeDocumentRetryLogical = logicalEmbedding('document');
+        const beforeDocumentRetryPhysical = documentSend.mock.calls.length;
         await expect(generate()).resolves.toHaveLength(documentChunks.length);
         expect(logicalEmbedding('document') - beforeDocumentRetryLogical).toBe(documentBatchCount);
-        expect(documentSend).toHaveBeenCalledTimes(2 + documentBatchCount);
-        expect(documentSend.mock.calls[1]![0].body).toEqual(documentSend.mock.calls[2]![0].body);
+        expect(documentSend).toHaveBeenCalledTimes(beforeDocumentRetryPhysical + documentBatchCount + 1);
+        expect(documentSend.mock.calls[beforeDocumentRetryPhysical]![0].body)
+          .toEqual(documentSend.mock.calls[beforeDocumentRetryPhysical + 1]![0].body);
 
         const chunks = new Map(deriveKnowledgeChunks(published.body, config.maxInputChars).map(chunk => [chunk.chunkHash, chunk.text]));
         const { rows } = await admin.query<{ id: string; versionId: string; hash: string; vector: string }>(`
@@ -577,11 +603,25 @@ async function withCandidateBFixture(stage?: 'captive' | 'live') {
         expect(result.candidates.find(row => row.id === tailId)?.denseDistance).toBeNull();
         expect(request).toHaveBeenCalledTimes(1);
         expect(fetch).toHaveBeenCalledTimes(1);
-        driftAfterResponse = true;
-        await expect(retrieve()).rejects.toMatchObject({ code: 'STALE', message: 'RERANK_PROCESSING_PERMISSION_CHANGED' });
-        expect(fetch).toHaveBeenCalledTimes(2);
-        drift = false;
-        driftAfterResponse = false;
+        for (const [change, message] of [
+          [() => { drift = true; }, 'RERANK_PROCESSING_PERMISSION_CHANGED'],
+          [() => { rerankExpiry = new Date(0); }, 'RERANK_PROCESSING_PERMISSION_CHANGED'],
+          [() => { refs = []; }, 'DENSE_QUERY_AUTHORITY_CHANGED'],
+        ] as const) {
+          const logicalBefore = logicalRerank();
+          const physicalBefore = fetch.mock.calls.length;
+          afterRerankResponse = change;
+          try {
+            await expect(retrieve()).rejects.toMatchObject({ code: 'STALE', message });
+            expect(logicalRerank() - logicalBefore).toBe(1);
+            expect(fetch).toHaveBeenCalledTimes(physicalBefore + 1);
+          } finally {
+            afterRerankResponse = undefined;
+            drift = false;
+            rerankExpiry = expiry;
+            refs = [published.ref];
+          }
+        }
         for (const invalid of ['MISSING', 'EXTRA', 'DUPLICATE'] as const) {
           rerankMode = invalid;
           await expect(retrieve()).rejects.toMatchObject({ code: 'INVALID' });
@@ -647,6 +687,9 @@ async function withCandidateBFixture(stage?: 'captive' | 'live') {
         afterQueryResponse = () => { queryPermission = 'DENY'; };
         await expectBlockedDispatch('QUERY_PROCESSING_PERMISSION_INVALID', 1);
         queryPermission = 'ALLOW';
+        afterQueryResponse = () => { queryExpiry = new Date(0); };
+        await expectBlockedDispatch('DENSE_QUERY_PERMISSION_CHANGED', 1);
+        queryExpiry = expiry;
         afterQueryResponse = undefined;
         const beforeRetry = request.mock.calls.length;
         const beforeRetryRerank = fetch.mock.calls.length;
