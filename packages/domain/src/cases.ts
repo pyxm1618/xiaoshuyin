@@ -20,6 +20,8 @@ export type CasePhaseValue =
   | 'INTAKE' | 'ASSESSMENT' | 'PROBLEM_FORMULATION' | 'GOALS'
   | 'PLANNING' | 'EXECUTION' | 'REVIEW' | 'MAINTENANCE' | 'CLOSED';
 
+type CaseCreationMode = 'START_PRIMARY' | null;
+
 export interface CaseRow {
   id: string;
   family_id: string;
@@ -59,19 +61,34 @@ export async function existsCurrentPrimary(tx: Tx, familyId: string): Promise<bo
 
 export async function insertCase(
   tx: Tx,
-  input: { familyId: string; createdByPersonId: string; isPrimary: boolean }
+  input: {
+    familyId: string;
+    createdByPersonId: string;
+    isPrimary: boolean;
+    creationMode: CaseCreationMode;
+  }
 ): Promise<CaseRow> {
   const { rows } = await tx.query<CaseRow>(
     `INSERT INTO cases
-       (family_id, created_by_person_id, status, phase, is_primary, version)
-     VALUES ($1, $2, 'OPEN', 'INTAKE', $3, 1)
+       (family_id, created_by_person_id, status, phase, is_primary, version, creation_mode)
+     VALUES ($1, $2, 'OPEN', 'INTAKE', $3, 1, $4)
      RETURNING id, family_id, created_by_person_id, status, phase,
                is_primary, version, created_at, updated_at`,
-    [input.familyId, input.createdByPersonId, input.isPrimary]
+    [input.familyId, input.createdByPersonId, input.isPrimary, input.creationMode]
   );
   const inserted = rows[0];
   if (!inserted) throw new Error('CASE_INSERT_RETURNED_NO_ROW');
   return inserted;
+}
+
+/** Read the internal creation mark from the Case already locked by the caller. */
+export async function getLockedCaseCreationMode(tx: Tx, caseId: string): Promise<CaseCreationMode> {
+  const { rows: [row] } = await tx.query<{ creation_mode: CaseCreationMode }>(
+    'SELECT creation_mode FROM cases WHERE id = $1',
+    [caseId]
+  );
+  if (!row) throw new Error('LOCKED_CASE_CREATION_MODE_NOT_VISIBLE');
+  return row.creation_mode;
 }
 
 export async function getCaseById(tx: Tx, caseId: string): Promise<CaseRow | null> {
