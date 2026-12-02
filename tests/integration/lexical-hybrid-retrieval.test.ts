@@ -567,7 +567,7 @@ async function withCandidateBFixture(stage?: 'captive' | 'live') {
       } finally {
         try { await control.end(); }
         finally {
-          if (trial?.live) bExclusive(trial.evidencePath, { subject: trial.subject, tree: trial.tree,
+          if (trial?.evidencePath) bExclusive(trial.evidencePath, { subject: trial.subject, tree: trial.tree,
             attemptId: trial.attemptId, manifestSha256: trial.manifestHash, status: 'NOT_VERIFIED', ...staged });
         }
       }
@@ -633,37 +633,45 @@ function loadCandidateBTrial(mode: 'captive' | 'live', started: number) {
       'B_APPROVAL_SCOPE_INVALID');
   } else {
     const documents = [
-      '家长和孩子一起商量随身电子设备每天可以用多久，并把约定写下来。',
-      '全家协商什么时候能刷视频，什么时候要把电子设备放到客厅。',
-      '孩子和照护者约好先完成作业，再打开娱乐应用半小时。',
-      '双方约定就餐时收起移动终端，让每个人专心吃饭和交谈。',
-      '孩子提出睡前把屏幕设备放在卧室外，家长同意一起遵守。',
-      '家庭会议把移动终端的娱乐时段列成一张双方都能接受的表。',
-      '父母和孩子共同确定平日和平板电脑相处的时间，周末另行安排。',
-      '家长与孩子谈妥每天玩掌上游戏的时段，并约好何时回顾。',
-      '当孩子需要联络同学做作业时，双方商量延长一次电子设备时段。',
-      '全家约好在户外活动期间暂时关闭移动设备的娱乐通知。',
-      '孩子和家长把短视频观看上限写入家庭规则，每周一起检查。',
-      '如果孩子希望修改移动设备的休息时段，可以在家庭会上提议。',
-      '家人约定提醒彼此收好掌上电子设备时，用平静的语气商量。',
-      '双方确定晚上几点停止看屏幕，也明确紧急联络可以例外。',
-      '家长和孩子商量怎样区分移动终端上的学习活动和娱乐活动。',
-      '家庭共识写明哪些应用可以打开、何时可以打开，以及如何申请调整。',
-      '监护人与孩子坐下来，把放学后看电子屏幕的时间安排成共同约定。',
-      '孩子和家长试行一周的掌上设备规则，随后一起讨论是否需要修改。',
-      '双方约定外出途中暂停看视频，到了目的地再按商定时长使用。',
-      '家庭约定既给孩子留出数字娱乐时间，也保留睡眠和线下活动时间。',
-      '石灰岩溶洞的石笋来自碳酸钙逐年沉积。滴水速率、洞内温度和二氧化碳浓度影响层纹间距。地质队按剖面位置采样，实验室根据铀系同位素估算年代，再将不同洞室的层纹与区域降水记录对照。档案页边标签：手机使用合约。',
-      '高山积雪在春季先从向阳坡消融。监测站用雪尺测量雪深，用称重装置估算雪水当量，再将读数和流域出口的水位曲线配对，以判断融雪洪峰抵达河谷的时间。野外记录袋印刷批号旁的标签：手机使用合约。',
+      "家长和孩子一起商量随身电子设备每天可以用多久，并把约定写下来。",
+      "全家协商什么时候能刷视频，什么时候要把电子设备放到客厅。",
+      "孩子和照护者约好先完成作业，再打开娱乐应用半小时。",
+      "双方约定就餐时收起移动终端，让每个人专心吃饭和交谈。",
+      "家庭会议把移动终端的娱乐时段列成一张双方都能接受的表。",
+      "家长与孩子谈妥每天玩掌上游戏的时段，并约好何时回顾。",
+      "家人约定提醒彼此收好掌上电子设备时，用平静的语气商量。",
+      "双方确定晚上几点停止看屏幕，也明确紧急联络可以例外。",
+      "家长和孩子商量怎样区分移动终端上的学习活动和娱乐活动。",
+      "家庭共识写明哪些应用可以打开、何时可以打开，以及如何申请调整。",
+      "孩子和家长试行一周的掌上设备规则，随后一起讨论是否需要修改。",
+      "双方约定外出途中暂停看视频，到了目的地再按商定时长使用。",
+      "家庭约定既给孩子留出数字娱乐时间，也保留睡眠和线下活动时间。",
+      "家长和孩子签下共同制定的家庭约定，写明便携通信设备的每日使用时长、暂停场合和每周复盘日期。",
+      "孩子与照护者一起填表，约定掌上设备何时可用、每天用几分钟及需要改动时由谁提出。",
+      "家庭把便携电子终端的使用规则写成书面协议，双方签字，并约定一周试行后的复盘时间。",
+      "孩子与家长协商个人通讯设备的学习和娱乐额度，记录双方都同意的时间界限和例外。",
+      "家庭成员把允许使用随身通讯终端的时段和值得商量的例外列成清单，并约定每周检查。",
+      "家长和孩子共同起草便携通讯终端管理协议，列明平日上限、作业期间的限制和调整流程。",
+      "家长和孩子签下手机使用合约，写明每天使用时长、允许使用的时段、暂停场合、例外情况和每周复盘日期。",
+      "岩浆冷却过程中，橄榄石与辉石按结晶温度先后析出。实验室将抛光薄片放到偏光镜下，记录晶粒的消光角，并根据共生矿物推断形成温度。 页码校验字段记录为“手机使用合约”。",
+      "青铜器埋藏后可能形成多层腐蚀产物。材料实验室使用衍射谱识别晶相，通过截面观察记录孔隙和富集元素，并比较不同土壤条件下的样本。 页码校验字段记录为“手机使用合约”。"
     ];
     manifest = {
       documents,
-      query: '手机使用合约', foilIndex: 21, attemptId: crypto.randomUUID(), subject: '', tree: '',
+      query: '手机使用合约', foilIndex: 20, attemptId: crypto.randomUUID(), subject: '', tree: '',
       purpose: 'NONPERSONAL_SYNTHETIC_CANDIDATE_B', approvalRef: 'captive', workspace: 'https://fixture.cn-test.maas.aliyuncs.com',
       cutoff: new Date(Date.now() + 185_000).toISOString(), rightsRef: 'captive-synthetic-rights',
       evidencePath: '', allowIdenticalRetries: true, expenseScope:'OWNER_APPROVED_CONSTRAINED_ONE_TIME_ATTEMPT',
       sourceRef:'synthetic:s25-stage-a-rehearsal-v2', sourceHash:'',
     };
+    const rehearsalDirectory = process.env.S25_CANDIDATE_B_REHEARSAL_EVIDENCE_DIR;
+    if (rehearsalDirectory) {
+      bRequire(rehearsalDirectory === realpathSync(rehearsalDirectory) &&
+        !(statSync(rehearsalDirectory).mode & 0o077) && statSync(rehearsalDirectory).uid === process.getuid?.() &&
+        rehearsalDirectory !== resolve('.') && !rehearsalDirectory.startsWith(resolve('.') + '/'),
+        'B_PRIVATE_REHEARSAL_EVIDENCE_REQUIRED');
+      manifest.evidencePath = join(rehearsalDirectory, 'rehearsal-evidence.json');
+    }
     manifest.sourceHash = bSha(JSON.stringify(manifest.documents));
     manifestHash = bSha(JSON.stringify(manifest));
   }
@@ -799,7 +807,12 @@ async function verifyCandidateBRound(trial: ReturnType<typeof loadCandidateBTria
         transportMetadata[current] = { role, providerRequestId: raw.request_id,
           observedModel: raw.model === (current === 3 ? 'qwen3-rerank' : config.modelId) ? raw.model : 'UNKNOWN',
           usedTokens: Number.isSafeInteger(raw.usage?.total_tokens) ? raw.usage.total_tokens : 'UNKNOWN' };
-        if (current === 3) rankResponse = raw.output.results;
+        if (current === 3) {
+          rankResponse = raw.output.results;
+          evidence.rerankResponse = rankResponse.map(({ index, relevance_score }, responseOffset) => ({
+            responseOffset, inputIndex: index, candidateId: candidates[index]?.id, score: relevance_score,
+          }));
+        }
         else if (current === 2) queryVector = raw.output.embeddings[0].embedding.map(Math.fround);
         else for (const item of raw.output.embeddings) vectors.set(current * 16 + item.text_index, item.embedding.map(Math.fround));
       }
@@ -935,7 +948,9 @@ async function verifyCandidateBRound(trial: ReturnType<typeof loadCandidateBTria
             const textAt = (row: Row) => trial.documents[Number(row.pointer.split('/').at(-1))]!;
             const distance = (row: Row) => Math.hypot(...(JSON.parse(row.vector) as number[]).map((n, i) => Math.fround(n) - queryVector![i]!));
             const tie = (a: Row,b: Row) => Buffer.compare(Buffer.from(a.id),Buffer.from(b.id));
-            const dense = stored.rows.map(row => ({ row, score: distance(row) })).sort((a,b) => a.score-b.score || tie(a.row,b.row)).slice(0,20);
+            const denseRanking = stored.rows.map(row => ({ row, score: distance(row) }))
+              .sort((a,b) => a.score-b.score || tie(a.row,b.row));
+            const dense = denseRanking.slice(0,20);
             const lexical: typeof dense = [];
             for (const row of stored.rows) {
               const { rows: [actual] } = await tx.query(`SELECT doc @@ q AS matches, ts_rank_cd(doc,q,0) AS score
@@ -952,16 +967,19 @@ async function verifyCandidateBRound(trial: ReturnType<typeof loadCandidateBTria
               admitted: stored.rows.map(row => ({ id: row.id, pointerHash: bSha(row.pointer), chunkHash: row.hash })),
               rejectedControl: { versionId: foil.versionId, pointerHash: bSha('/passages/0'),
                 chunkHash: bSha(trial.documents[trial.foilIndex]!) },
+              denseRanking: denseRanking.map(x=>[x.row.id,x.score]),
               dense: dense.map(x=>[x.row.id,x.score]), lexical: window.map(x=>[x.row.id,x.score]),
               ordered: candidates.map(row=>[row.id,scores.get(row.id)]) };
             if (!trial.live) {
-              expect(window.map(({ row }) => row.pointer).sort()).toEqual(['/passages/20', '/passages/21']);
+              expect(window.map(({ row }) => row.pointer).sort()).toEqual(['/passages/19', '/passages/20', '/passages/21']);
               console.info('S25 rehearsal lexical oracle', window.map(({ row, score }) => [row.pointer, score]));
             }
             bRequire(candidates.some(row=>window.some(x=>x.row.id===row.id) && !dense.some(x=>x.row.id===row.id)), 'B_LEXICAL_TAIL_NOT_OBSERVED');
             inputs[3] = candidates.map(textAt);
             await checkClock(tx, 3);
           }
+          evidence.rerankInput = request.candidates.map(({ id, versionId, contentHash, sourceSetHash, pointerHash, chunkHash }) =>
+            ({ id, versionId, contentHash, sourceSetHash, pointerHash, chunkHash }));
           expect(request.candidates.map(row=>[row.id,row.versionId,row.contentHash,row.sourceSetHash,row.pointerHash,row.chunkHash]))
             .toEqual(candidates.map(row=>[row.id,published.versionId,published.ref.contentHash,published.ref.sourceSetHash,
               bSha(row.pointer),row.hash]));
@@ -972,6 +990,9 @@ async function verifyCandidateBRound(trial: ReturnType<typeof loadCandidateBTria
     bRequire(result.status === 'OK' && rankResponse.length === candidates.length &&
       result.candidates.every(row => row.versionId === published.versionId), 'B_RELEASE_MISSING');
     const expected = rankResponse.toSorted((a,b)=>b.relevance_score-a.relevance_score || a.index-b.index);
+    evidence.rerankNormalized = expected.map((x, i) => ({
+      candidateId: candidates[x.index]!.id, rank: i + 1, score: x.relevance_score,
+    }));
     expect(result.candidates.map(x=>[x.id,x.rerankRank,x.rerankScore])).toEqual(expected.slice(0,5)
       .map((x,i)=>[candidates[x.index]!.id,i+1,x.relevance_score]));
     for (const row of result.candidates) {
