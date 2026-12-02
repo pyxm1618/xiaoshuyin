@@ -274,6 +274,56 @@ export function checkContracts(root, ref = 'HEAD') {
     }
     return results;
 }
+function verifyRequirementConvergence({ root, base, head, impact, registered, grant, api }) {
+    const stable = {};
+    for (const r of registered) {
+        const t = impact.downstream.find(t => t.feature + '\0' + t.requirementId === r.key);
+        const actual = CHANGED.includes(r.key);
+        keys(t, ['feature', 'specPath', 'requirementId', 'requiredArtifacts', 'convergenceDisposition'], 'downstream target');
+        assert(t.specPath === r.spec.slice(0, -8), 'spec alias');
+        const before = section(text(root, base, r.spec), r.selector.heading).value, after = section(text(root, head, r.spec), r.selector.heading).value;
+        if (actual) {
+            const review = grant.requirements.find(x => x.feature + '\0' + x.requirementId === r.key), c = Object.values(CONTRACTS).find(c => c.feature === r.feature);
+            assert(
+                t.convergenceDisposition === 'CHANGED' &&
+                sameSet(t.requiredArtifacts, [c.path]),
+                'real change relabeled or artifact substituted'
+            );
+            assert(
+                before !== after &&
+                digest(before) === review.beforeRequirementSha256 &&
+                digest(after) === review.afterRequirementSha256,
+                'real requirement not converged/reviewed'
+            );
+            assert(
+                object(root, base, r.spec) === review.beforeSpecBlob &&
+                object(root, head, r.spec) === review.afterSpecBlob,
+                'Spec Freeze/review source mismatch'
+            );
+            assert(object(root, head, c.path) === grant.contractBlobs[c.path], 'unreviewed normative contract');
+        }
+        else {
+            assert(
+                t.convergenceDisposition === 'VERIFIED_COMPATIBLE' &&
+                sameSet(t.requiredArtifacts, [OPENAPI]) &&
+                before === after,
+                'compatible requirement actually changed or reclassified'
+            );
+            const operations = STABLE_OPERATIONS[r.key].map(id => {
+                const hits = Object.entries(api.paths).flatMap(([path, methods]) => Object.entries(methods).filter(([, op]) => op?.operationId === id).map(([method]) => ({
+                    method, path, operationId: id, contractBlob: object(root, head, OPENAPI)
+                })));
+                assert(hits.length === 1, 'missing/aliased compatible operation ' + id);
+                return hits[0];
+            });
+            stable[r.key] = {
+                requirementSha256: digest(before), operations, verified: true
+            };
+        }
+    }
+    return stable;
+}
+
 export function evaluate(root, input, makeEvidence = false) {
     keys(input, ['base', 'head', 'impact'], 'request');
     const base = commit(root, input.base), head = commit(root, input.head);
@@ -370,52 +420,7 @@ export function evaluate(root, input, makeEvidence = false) {
         sameSet(impact.downstream.map(t => t.feature + '\0' + t.requirementId), registered.map(r => r.key)),
         'missing/duplicate downstream'
     );
-    const stable = {};
-    for (const r of registered) {
-        const t = impact.downstream.find(t => t.feature + '\0' + t.requirementId === r.key);
-        const actual = CHANGED.includes(r.key);
-        keys(t, ['feature', 'specPath', 'requirementId', 'requiredArtifacts', 'convergenceDisposition'], 'downstream target');
-        assert(t.specPath === r.spec.slice(0, -8), 'spec alias');
-        const before = section(text(root, base, r.spec), r.selector.heading).value, after = section(text(root, head, r.spec), r.selector.heading).value;
-        if (actual) {
-            const review = grant.requirements.find(x => x.feature + '\0' + x.requirementId === r.key), c = Object.values(CONTRACTS).find(c => c.feature === r.feature);
-            assert(
-                t.convergenceDisposition === 'CHANGED' &&
-                sameSet(t.requiredArtifacts, [c.path]),
-                'real change relabeled or artifact substituted'
-            );
-            assert(
-                before !== after &&
-                digest(before) === review.beforeRequirementSha256 &&
-                digest(after) === review.afterRequirementSha256,
-                'real requirement not converged/reviewed'
-            );
-            assert(
-                object(root, base, r.spec) === review.beforeSpecBlob &&
-                object(root, head, r.spec) === review.afterSpecBlob,
-                'Spec Freeze/review source mismatch'
-            );
-            assert(object(root, head, c.path) === grant.contractBlobs[c.path], 'unreviewed normative contract');
-        }
-        else {
-            assert(
-                t.convergenceDisposition === 'VERIFIED_COMPATIBLE' &&
-                sameSet(t.requiredArtifacts, [OPENAPI]) &&
-                before === after,
-                'compatible requirement actually changed or reclassified'
-            );
-            const operations = STABLE_OPERATIONS[r.key].map(id => {
-                const hits = Object.entries(api.paths).flatMap(([path, methods]) => Object.entries(methods).filter(([, op]) => op?.operationId === id).map(([method]) => ({
-                    method, path, operationId: id, contractBlob: object(root, head, OPENAPI)
-                })));
-                assert(hits.length === 1, 'missing/aliased compatible operation ' + id);
-                return hits[0];
-            });
-            stable[r.key] = {
-                requirementSha256: digest(before), operations, verified: true
-            };
-        }
-    }
+    const stable = verifyRequirementConvergence({ root, base, head, impact, registered, grant, api });
     const checks = checkContracts(root, head);
     assert(
         checks.length === 2 &&

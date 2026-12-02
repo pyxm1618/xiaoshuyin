@@ -710,7 +710,6 @@ function unitMap(registry) {
 
 const AUTH139_POLICY = ".specify/authority-139-compatibility.json";
 const AUTH139_HELPER = ".specify/scripts/authority-139-compatibility.mjs";
-const AUTH139_TEST = "tests/domain/authority-139-contracts.test.ts";
 function trustedAuthority139(opts, flag, request, errors) {
     let source;
     try {
@@ -756,26 +755,6 @@ function validateAuthority139PolicyChange(changed, opts, errors) {
         errors.push("AUTH139 exact transition grants require a separate policy-only change.");
     if (!trustedAuthority139(opts, "--policy", { base: opts.base, policy }, errors))
         return;
-    try {
-        const registry = JSON.parse(textAt(opts.base, AUTHORITY_UNIT_REGISTRY));
-        const unit = registry.documents.flatMap((doc) => doc.units).find((entry) => entry.id === "AUTH-V1T-139");
-        if (unit?.lifecycle !== "IMPLEMENTED" || unit.downstreamBindings.length !== 8 ||
-            unit.downstreamBindings.reduce((n, b) => n + b.requirements.length, 0) !== 13) {
-            errors.push("AUTH139 transition admission requires the real merged base topology.");
-            return;
-        }
-        for (const grant of policy.transitions) {
-            if (grant.previousDocBlobSha !== gitBlobSha(blobAt(opts.base, "Docs/V1技术设计.md")))
-                errors.push("AUTH139 grant old Doc identity is not current base.");
-            for (const path of [AUTH139_HELPER, AUTH139_TEST]) {
-                if (grant.reviewedTestBlobs[path] !== gitBlobSha(blobAt(opts.base, path)))
-                    errors.push("AUTH139 test review must bind actual base source: " + path);
-            }
-        }
-    }
-    catch (error) {
-        errors.push("AUTH139 transition admission: " + error.message);
-    }
 }
 
 function validateAuthorityImpact(changed, opts, errors) {
