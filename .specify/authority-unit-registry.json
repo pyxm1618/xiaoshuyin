@@ -6673,9 +6673,188 @@
             "heading": "### 28.3 Case / Scene / Problem Formulation"
           },
           "normative": true,
-          "lifecycle": "FUTURE_UNIMPLEMENTED",
-          "downstreamBindings": [],
-          "futureReason": "No repository-implemented downstream contract is registered for this authority unit yet."
+          "lifecycle": "IMPLEMENTED",
+          "downstreamBindings": [
+            {
+              "feature": "002-case-core",
+              "specPath": "specs/002-case-core",
+              "requirements": [
+                {
+                  "id": "Requirements",
+                  "selector": {
+                    "kind": "MARKDOWN_SECTION",
+                    "heading": "## Requirements"
+                  },
+                  "requiredArtifacts": [
+                    "specs/002-case-core/contracts/cases-api.openapi.yaml"
+                  ]
+                },
+                {
+                  "id": "W1 普通开始（2026-11-30）",
+                  "selector": {
+                    "kind": "MARKDOWN_SECTION",
+                    "heading": "## W1 普通开始（2026-11-30）"
+                  },
+                  "requiredArtifacts": [
+                    "specs/002-case-core/contracts/cases-api.openapi.yaml"
+                  ]
+                }
+              ]
+            },
+            {
+              "feature": "003-evidence-core",
+              "specPath": "specs/003-evidence-core",
+              "requirements": [
+                {
+                  "id": "Requirements",
+                  "selector": {
+                    "kind": "MARKDOWN_SECTION",
+                    "heading": "## Requirements"
+                  },
+                  "requiredArtifacts": [
+                    "specs/003-evidence-core/contracts/messages-api.openapi.yaml"
+                  ]
+                },
+                {
+                  "id": "W2 首份问题陈述与恢复",
+                  "selector": {
+                    "kind": "MARKDOWN_SECTION",
+                    "heading": "## W2 首份问题陈述与恢复"
+                  },
+                  "requiredArtifacts": [
+                    "specs/003-evidence-core/contracts/messages-api.openapi.yaml"
+                  ]
+                }
+              ]
+            },
+            {
+              "feature": "007-case-primary-switch",
+              "specPath": "specs/007-case-primary-switch",
+              "requirements": [
+                {
+                  "id": "12. Requirements",
+                  "selector": {
+                    "kind": "MARKDOWN_SECTION",
+                    "heading": "## 12. Requirements"
+                  },
+                  "requiredArtifacts": [
+                    "specs/007-case-primary-switch/contracts/case-primary-switch-api.openapi.yaml"
+                  ]
+                }
+              ]
+            },
+            {
+              "feature": "008-problem-formulation-core",
+              "specPath": "specs/008-problem-formulation-core",
+              "requirements": [
+                {
+                  "id": "15. Requirements",
+                  "selector": {
+                    "kind": "MARKDOWN_SECTION",
+                    "heading": "## 15. Requirements"
+                  },
+                  "requiredArtifacts": [
+                    "specs/008-problem-formulation-core/contracts/problem-formulation-api.openapi.yaml"
+                  ]
+                },
+                {
+                  "id": "9.7 读取当前 formulation（public）",
+                  "selector": {
+                    "kind": "MARKDOWN_SECTION",
+                    "heading": "### 9.7 读取当前 formulation（public）"
+                  },
+                  "requiredArtifacts": [
+                    "specs/008-problem-formulation-core/contracts/problem-formulation-api.openapi.yaml"
+                  ]
+                }
+              ]
+            },
+            {
+              "feature": "012-digital-use-assessment-runtime",
+              "specPath": "specs/012-digital-use-assessment-runtime",
+              "requirements": [
+                {
+                  "id": "12. API Contract Surface",
+                  "selector": {
+                    "kind": "MARKDOWN_SECTION",
+                    "heading": "## 12. API Contract Surface"
+                  },
+                  "requiredArtifacts": [
+                    "specs/012-digital-use-assessment-runtime/contracts/digital-use-assessment-api.openapi.yaml"
+                  ]
+                },
+                {
+                  "id": "21. Functional Requirements",
+                  "selector": {
+                    "kind": "MARKDOWN_SECTION",
+                    "heading": "## 21. Functional Requirements"
+                  },
+                  "requiredArtifacts": [
+                    "specs/012-digital-use-assessment-runtime/contracts/digital-use-assessment-api.openapi.yaml"
+                  ]
+                }
+              ]
+            },
+            {
+              "feature": "030-dialogue-run-ingress",
+              "specPath": "specs/030-dialogue-run-ingress",
+              "requirements": [
+                {
+                  "id": "Scope",
+                  "selector": {
+                    "kind": "MARKDOWN_SECTION",
+                    "heading": "## Scope"
+                  },
+                  "requiredArtifacts": [
+                    "specs/003-evidence-core/contracts/messages-api.openapi.yaml"
+                  ]
+                },
+                {
+                  "id": "Public message and run contract",
+                  "selector": {
+                    "kind": "MARKDOWN_SECTION",
+                    "heading": "### Public message and run contract"
+                  },
+                  "requiredArtifacts": [
+                    "specs/003-evidence-core/contracts/messages-api.openapi.yaml"
+                  ]
+                }
+              ]
+            },
+            {
+              "feature": "common-core-goal-confirmgoal-runtime",
+              "specPath": "specs/common-core-goal-confirmgoal-runtime",
+              "requirements": [
+                {
+                  "id": "Requirements",
+                  "selector": {
+                    "kind": "MARKDOWN_SECTION",
+                    "heading": "## Requirements"
+                  },
+                  "requiredArtifacts": [
+                    "specs/common-core-goal-confirmgoal-runtime/contracts/goal-api.openapi.yaml"
+                  ]
+                }
+              ]
+            },
+            {
+              "feature": "phase4-caregiver-action-plan",
+              "specPath": "specs/phase4-caregiver-action-plan",
+              "requirements": [
+                {
+                  "id": "Requirements",
+                  "selector": {
+                    "kind": "MARKDOWN_SECTION",
+                    "heading": "## Requirements"
+                  },
+                  "requiredArtifacts": [
+                    "specs/phase4-caregiver-action-plan/contracts/caregiver-intervention-options.openapi.yaml",
+                    "specs/phase4-caregiver-action-plan/contracts/caregiver-draft-commands.openapi.yaml"
+                  ]
+                }
+              ]
+            }
+          ]
         },
         {
           "id": "AUTH-V1T-140",
