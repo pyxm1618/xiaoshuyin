@@ -122,6 +122,27 @@ function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
+/**
+ * Age facts must use a source produced by an authorized V1 age writer.
+ * The shared storage enum also contains sources for unrelated evidence.
+ */
+export function hasKnownAgeAuthority(
+  profile: Pick<ComplianceProfile, 'ageBand' | 'verifiedSource'>
+): boolean {
+  const { ageBand, verifiedSource } = profile;
+  const guardianSource =
+    verifiedSource === 'GUARDIAN_RELAY' || verifiedSource === 'GUARDIAN_OBSERVATION';
+
+  if (ageBand === 'UNDER_14') return guardianSource;
+  if (ageBand !== 'ADULT' && ageBand !== 'MINOR_14_17') return false;
+
+  return (
+    guardianSource ||
+    verifiedSource === 'SELF_STATEMENT' ||
+    verifiedSource === 'OTHER_MEMBER_RELAY'
+  );
+}
+
 export function assertMinorProcessingAllowed(
   personId: string,
   processingCategory: MinorProcessingCategory,
@@ -135,8 +156,8 @@ export function assertMinorProcessingAllowed(
 
   const { ageBand } = profile;
 
-  // 2. UNKNOWN → BLOCK
-  if (ageBand === 'UNKNOWN') {
+  // 2. Unknown age or unsupported age provenance → BLOCK
+  if (!hasKnownAgeAuthority(profile)) {
     return { decision: 'BLOCK', reason: 'AGE_BAND_UNKNOWN' };
   }
 
