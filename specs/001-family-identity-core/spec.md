@@ -295,3 +295,13 @@ No requirement may be invented to make implementation easier.
 | 创建 Family 后创建者成为 guardian（原 FR-005、场景 2、US1） | 上游只说家长发起；guardian 是 per-minor 引用 | 改为「创建者属于该家庭」，guardian 由 compliance profile 单独表达 | §28.1、§7.7A |
 | 幂等适用于全部操作（原 Scope 8） | §8.5 只给「关键命令」 | 限定为关键命令，并保留「同 key 不同 payload → 409」 | §8.5 |
 | 先建 age_band / guardian / consent 的正式记录，再补同意（原 A-3） | 把「同意记录可以存在」误推为「正式 Person 可以先建」，与新 Docs「同意先于正式 child profile」相反 | 删除该推导；A-3 结案为 consent-first，写入 FR-008 (a)–(d) 与场景 4 / 5 / 6 | 产品需求 v3.3 §19A.2；技术设计 v3.8 §7.7A / §10 |
+
+
+## 01 / 03 / O2 bounded future-purpose convergence (candidate only)
+
+- **FR-018 [PROPOSED; V1-C20,C21,C39]**: exact actor, same-case, per-source and finite-use authorization; ordinary private input remains private, derived-only scope does not grant raw/source-label/model access. Existing two-purpose vocabulary unchanged until explicit Authority amendment.
+- **FR-019 [PROPOSED; V1-C22,C28]**: exact immutable source/consent version, real current read, append-only grant/revoke, conflict/correction retains history, affected dependency invalidation atomic before return, no unrelated invalidation.
+- **FR-020 [PROPOSED; V1-C39]**: current guardian v1 remains onboarding-only; CASE is processing category. Expanded minor coverage requires real Legal/Compliance-approved notice/policy/scope and guardian re-consent, actual expiry/current gates. Fail closed until then.
+- **FR-021 [V1-C21,C22,C28]**: technical serialization of current revoke/consumer paths is independent of expanded legal scope, real race proof required.
+
+See [minimal Authority redline](contracts/consent-authority-redline.md), [bounded contract](contracts/case-source-purpose.md), [Phase4 serialization](../phase4-caregiver-action-plan/contracts/consent-revocation-serialization.md). No current feature approval claimed, no 08 dependency on expansion.
