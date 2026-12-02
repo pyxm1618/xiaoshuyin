@@ -5,7 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import { verifyToken } from '../../apps/server/api/src/auth/session-token.js';
-import { selectCaregiverIntervention } from '../../apps/server/api/src/services/caregiver-action-plan.js';
+import { selectCaregiverIntervention, type CaregiverProtectiveFactsResolver } from '../../apps/server/api/src/services/caregiver-action-plan.js';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
 import { createAdminPool } from '../setup/db.js';
 import {
@@ -52,6 +52,7 @@ const catalogFixture = vi.hoisted(() => ({
   evaluate: undefined as EligibilityPreview | undefined,
   evaluateCommand: undefined as EligibilityPreview | undefined,
   verifyReleaseSet: undefined as ReleaseSetVerifier | undefined,
+  resolveProtectiveFacts: undefined as CaregiverProtectiveFactsResolver | undefined,
 }));
 
 vi.mock('@xiaoshuyin/scenes/digital-use', async (importOriginal) => {
@@ -75,6 +76,17 @@ vi.mock('../../apps/server/api/src/services/intervention-eligibility.js', async 
   const verifyReleaseSet: ReleaseSetVerifier = (...args) =>
     (catalogFixture.verifyReleaseSet ?? owner.verifyCaregiverCatalogReleaseSet)(...args);
   return { ...owner, previewCurrentInterventionEligibilityInTransaction: preview, evaluateCurrentInterventionEligibilityInTransaction: evaluate, verifyCaregiverCatalogReleaseSet: verifyReleaseSet };
+});
+
+vi.mock('../../apps/server/api/src/routes/caregiver-action-plan.js', async (importOriginal) => {
+  const routes = await importOriginal<typeof import('../../apps/server/api/src/routes/caregiver-action-plan.js')>();
+  return {
+    ...routes,
+    registerCaregiverActionPlanRoutes: (
+      app: FastifyInstance, pool: pg.Pool, sessionSecret: string,
+    ) => routes.registerCaregiverActionPlanRoutes(app, pool, sessionSecret,
+      async (tx, input) => (await catalogFixture.resolveProtectiveFacts?.(tx, input)) ?? []),
+  };
 });
 
 interface Fixture {
@@ -2036,6 +2048,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     } finally {
       catalogFixture.evaluate = undefined;
       catalogFixture.releases.length = 0;
+      catalogFixture.resolveProtectiveFacts = undefined;
       await catalogApp.close();
     }
   });
@@ -2059,6 +2072,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       });
     } finally {
       catalogFixture.releases.length = 0;
+      catalogFixture.resolveProtectiveFacts = undefined;
     }
   });
 
@@ -2097,6 +2111,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     } finally {
       catalogFixture.evaluate = undefined;
       catalogFixture.releases.length = 0;
+      catalogFixture.resolveProtectiveFacts = undefined;
     }
   });
 
@@ -2207,6 +2222,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       catalogFixture.evaluate = undefined;
       catalogFixture.verifyReleaseSet = undefined;
       catalogFixture.releases.length = 0;
+      catalogFixture.resolveProtectiveFacts = undefined;
     }
   });
 
@@ -2250,6 +2266,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     } finally {
       catalogFixture.evaluate = undefined;
       catalogFixture.releases.length = 0;
+      catalogFixture.resolveProtectiveFacts = undefined;
     }
   });
 
@@ -2269,11 +2286,15 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, commitExpiry: 'RELEASE_IN_SQL' },
     { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, commitExpiry: 'SESSION_BEFORE_SQL' },
     { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, commitExpiry: 'RELEASE_BEFORE_SQL' },
-  ] as const)('selects and proposes a caregiver draft over HTTP ($guardianEvidence, fixed day=$fixedReviewDay, Safety=$safetyOrder, key=$keyOrder, Consent=$consentOrder, source=$sourceOrder, commit expiry=$commitExpiry)', async (scenario) => {
+    { fixedReviewDay: true, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, activation: 'SUCCESS' },
+    { fixedReviewDay: true, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, activation: 'CONSENT' },
+    { fixedReviewDay: true, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, activation: 'SAFETY' },
+  ] as const)('selects and proposes a caregiver draft over HTTP ($guardianEvidence, fixed day=$fixedReviewDay, Safety=$safetyOrder, key=$keyOrder, Consent=$consentOrder, source=$sourceOrder, commit expiry=$commitExpiry, activation=$activation)', async (scenario) => {
     const { fixedReviewDay, guardianEvidence, safetyOrder, keyOrder, consentOrder, sourceOrder } = scenario;
     const signInCode = `draft-command-${crypto.randomUUID()}`;
     const f = await prepareCatalogCase('caregiver-draft-command',
-      fixedReviewDay ? undefined : 'My child refused to sign. I am willing to change my own response.', signInCode, guardianEvidence, consentOrder !== null, sourceOrder !== null);
+      fixedReviewDay && !('activation' in scenario) ? undefined : 'My child refused to sign. I am willing to change my own response.', signInCode, guardianEvidence,
+      consentOrder !== null || ('activation' in scenario && scenario.activation === 'CONSENT'), sourceOrder !== null);
     const reviewer = await createCatalogReviewer();
     const { definition, exactDefinition } = await createCatalogDefinition(reviewer, fixedReviewDay);
     const owner = await vi.importActual<
@@ -2881,6 +2902,269 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         reviewAt, rationale: expect.any(String), confirmation: null, followup: null,
         tasks: [expect.objectContaining({ ownerPersonId: f.manager.personId, requiredCollaboratorPersonIds: [] })],
       });
+      if ('activation' in scenario) {
+        let exactDraft = draft.json();
+        let caseVersion = proposalVersion;
+        const activationHeaders = () => ({ ...commandHeaders(f.manager.token), 'if-match': `"case-v${caseVersion}"` });
+        const exactIntent = () => ({ version: exactDraft.version, contentHash: exactDraft.contentHash });
+        const answer = (value: string, headers = activationHeaders(), version = exactDraft) => app.inject({
+          method: 'POST', url: `/api/v1/plans/${version.id}/feasibility`, headers,
+          payload: { version: version.version, contentHash: version.contentHash,
+            answer: value, constraintNote: 'Evenings work for me.' },
+        });
+        const confirm = (headers = activationHeaders(), intent = exactIntent()) => app.inject({
+          method: 'POST', url: `/api/v1/plans/${exactDraft.id}/confirm`, headers,
+          payload: { ...intent, decision: 'CONFIRM' },
+        });
+        const read = (token = f.manager.token, id = exactDraft.id) => app.inject({
+          method: 'GET', url: `/api/v1/plans/${id}`, headers: auth(token),
+        });
+        const effects = async () => (await admin.query(
+          `SELECT c.phase,c.version,v.status,v.review_state,v.content_hash,r.parent_confirmation,
+             (SELECT count(*)::int FROM tasks WHERE plan_version_id=v.id) AS tasks,
+             (SELECT count(*)::int FROM case_followup_schedules WHERE plan_version_id=v.id) AS schedules,
+             (SELECT count(*)::int FROM pgboss.job j JOIN case_followup_schedules s
+                 ON j.data->>'scheduleId'=s.id::text AND j.name='caregiver-followup'
+                 WHERE s.plan_version_id=v.id) AS jobs,
+             (SELECT count(*)::int FROM business_audit_events WHERE resource_id=c.id
+                 AND event_type='CAREGIVER_PLAN_ACTIVATED') AS audits,
+             (SELECT count(*)::int FROM case_events WHERE case_id=c.id
+                 AND event_type='CAREGIVER_PLAN_ACTIVATED') AS events
+             FROM cases c JOIN plan_versions v ON v.case_id=c.id
+             LEFT JOIN app.caregiver_plan_version_validation r ON r.plan_version_id=v.id
+             WHERE v.id=$1`, [exactDraft.id],
+        )).rows[0];
+        const expectNoActivation = async () => expect(await effects()).toMatchObject({
+          phase: 'PLANNING', version: caseVersion, parent_confirmation: null,
+          tasks: 0, schedules: 0, jobs: 0, audits: 0, events: 0,
+        });
+
+        expect((await confirm()).statusCode).toBe(409);
+        const noProofHeaders = activationHeaders();
+        const unknown = await answer('CAN_EXECUTE', noProofHeaders);
+        expect(unknown.statusCode, unknown.body).toBe(200);
+        expect(unknown.json()).toMatchObject({ ...exactIntent(), answer: 'CAN_EXECUTE', outcome: 'UNVERIFIED',
+          reasonCodes: ['PROTECTIVE_CONDITION_UNVERIFIED'], constraintNote: 'Evenings work for me.' });
+        expect((await read()).json()).toMatchObject({ status: 'DRAFT', feasibility: unknown.json(), confirmation: null });
+        expect((await answer('CAN_EXECUTE', noProofHeaders)).json()).toEqual(unknown.json());
+        expect((await confirm()).statusCode).toBe(409);
+        await expectNoActivation();
+
+        let conditionState: 'PASS' | 'BLOCK' = 'PASS';
+        let proofVersion = 1;
+        catalogFixture.resolveProtectiveFacts = async (tx, input) => {
+          expect(input).toMatchObject({
+            familyId: f.familyId, caseId: f.caseId, personId: f.manager.personId, goalId: goal.id,
+          });
+          const { rows: [source] } = await tx.query<{ version: number }>(
+            'SELECT version FROM goals WHERE goal_id=$1 AND version=$2', [goal.id, goal.version],
+          );
+          expect(source?.version).toBe(goal.version);
+          return input.conditions.map((condition, position) => ({
+            position, condition, state: conditionState, revisionRef: `fixture:current-goal-protection:${proofVersion}:${position}`,
+            validUntil: null,
+          }));
+        };
+        const ready = await answer('CAN_EXECUTE');
+        expect(ready.statusCode, ready.body).toBe(200);
+        expect(ready.json()).toMatchObject({ outcome: 'READY_TO_CONFIRM', reasonCodes: [] });
+        expect((await read()).json()).toMatchObject({ status: 'PENDING_CONFIRMATION', feasibility: ready.json() });
+        await expectNoActivation();
+
+        if (scenario.activation === 'CONSENT') {
+          expect(f.consentId).toBeTruthy();
+          const familyLock = (tx: pg.PoolClient) => tx.query('SELECT id FROM families WHERE id=$1 FOR UPDATE', [f.familyId]);
+          const [revoked, denied] = await runInObservedLockOrder(
+            familyLock, () => revokeConsent(app, f.manager.token, crypto.randomUUID(), f.consentId!), () => confirm(),
+          );
+          expect(revoked.statusCode, revoked.body).toBe(200);
+          expect(denied.statusCode, denied.body).toBe(409);
+          expect((await read()).json()).not.toHaveProperty('feasibility');
+          await expectNoActivation();
+          return;
+        }
+        if (scenario.activation === 'SAFETY') {
+          const trustedPolicyIdentity: ApprovedPolicyIdentity = {
+            policyRef: 'policy.plan-safety-fixture', policyVersion: '1',
+            ruleRef: 'rule.plan-safety-fixture', ruleVersion: '1',
+          };
+          const held = await enterSafetyHold(appPool, {
+            accountId: f.manager.accountId, personId: f.manager.personId, caseId: f.caseId,
+            idempotencyKey: crypto.randomUUID(), expectedCaseVersion: proposalVersion,
+            trustedPolicyIdentity,
+            decision: runSafetyPrecheck({
+              case: { caseId: f.caseId, status: 'OPEN', version: proposalVersion }, trustedPolicyIdentity,
+              approvedEvaluation: {
+                outcome: 'HOLD_REQUIRED', ...trustedPolicyIdentity, riskCategoryRef: 'PLAN_SAFETY',
+                evidenceRefs: [{ kind: 'EVIDENCE', ref: 'plan-safety-fixture' }],
+              },
+            }),
+          });
+          expect(held).toMatchObject({ status: 200, body: { status: 'SAFETY_HOLD' } });
+          const denied = await confirm();
+          expect(denied.statusCode, denied.body).toBe(409);
+          expect(denied.json()).toMatchObject({ code: 'SAFETY_HOLD_BLOCKED' });
+          expect((await read()).json()).not.toHaveProperty('feasibility');
+          expect(await effects()).toMatchObject({ status: 'PENDING_CONFIRMATION', parent_confirmation: null,
+            tasks: 0, schedules: 0, jobs: 0, audits: 0, events: 0 });
+          return;
+        }
+
+        const outsider = await fixture('caregiver-activation-outsider');
+        expect((await read(outsider.manager.token)).statusCode).toBe(404);
+        expect((await confirm({ ...activationHeaders(), ...auth(outsider.manager.token) })).statusCode).toBe(404);
+        expect((await confirm(activationHeaders(), { ...exactIntent(), contentHash: '0'.repeat(64) })).statusCode).toBe(409);
+        expect((await answer('CAN_EXECUTE', noProofHeaders)).statusCode).toBe(409);
+        proofVersion += 1;
+        expect((await confirm()).statusCode).toBe(409);
+        expect((await read()).json()).not.toHaveProperty('feasibility');
+        conditionState = 'BLOCK';
+        const failed = await answer('CAN_EXECUTE');
+        expect(failed.statusCode, failed.body).toBe(200);
+        expect(failed.json()).toMatchObject({ outcome: 'NEEDS_ADJUSTMENT', reasonCodes: ['PROTECTIVE_CONDITION_FAILED'] });
+        expect((await read()).json()).toMatchObject({ status: 'DRAFT', feasibility: failed.json() });
+        conditionState = 'PASS';
+        const unsure = await answer('UNSURE');
+        expect(unsure.statusCode, unsure.body).toBe(200);
+        expect(unsure.json()).toMatchObject({ outcome: 'UNVERIFIED', reasonCodes: ['CAREGIVER_UNSURE'] });
+        const readyBeforeRevision = await answer('CAN_EXECUTE');
+        expect(readyBeforeRevision.statusCode, readyBeforeRevision.body).toBe(200);
+
+        const predecessor = exactDraft;
+        const successor = await propose(reviewAt, activationHeaders(), goal, predecessor.id);
+        expect(successor.statusCode, successor.body).toBe(201);
+        exactDraft = successor.json();
+        expect(exactDraft).toMatchObject({ predecessorPlanVersionId: predecessor.id, version: predecessor.version + 1 });
+        expect((await read(f.manager.token, predecessor.id)).json()).not.toHaveProperty('feasibility');
+        expect((await answer('CAN_EXECUTE', activationHeaders(), predecessor)).statusCode).toBe(409);
+        expect((await confirm()).statusCode).toBe(409);
+        expect((await answer('CAN_EXECUTE')).statusCode).toBe(200);
+        const familyLock = (tx: pg.PoolClient) => tx.query('SELECT id FROM families WHERE id=$1 FOR UPDATE', [f.familyId]);
+        const [adjust, blockedConfirm] = await runInObservedLockOrder(
+          familyLock, () => answer('NEEDS_ADJUSTMENT'), () => confirm(),
+        );
+        expect(adjust.statusCode, adjust.body).toBe(200);
+        expect(adjust.json()).toMatchObject({
+          outcome: 'NEEDS_ADJUSTMENT', reasonCodes: ['CAREGIVER_ADJUSTMENT_REQUIRED'],
+        });
+        expect(blockedConfirm.statusCode, blockedConfirm.body).toBe(409);
+        expect((await answer('CAN_EXECUTE')).statusCode).toBe(200);
+        await expectNoActivation();
+
+        const { rows: [queue] } = await admin.query<{ table_name: string }>(
+          "SELECT table_name FROM pgboss.queue WHERE name='caregiver-followup'",
+        );
+        expect(queue?.table_name).toMatch(/^[a-z_0-9]+$/);
+        const enforceEnqueueRollback = async (
+          launch: ReturnType<typeof activationHeaders>,
+          afterFailure: (beforeFailure: unknown) => Promise<void>,
+        ) => {
+          const queueFailureFixture = 't006_fail_' + crypto.randomUUID().replaceAll('-', '');
+          await admin.query(
+            `CREATE FUNCTION public.${queueFailureFixture}() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+               SET search_path=pg_catalog,pg_temp AS $fixture$
+               BEGIN
+                 IF EXISTS (SELECT 1 FROM public.case_followup_schedules s JOIN public.plan_versions p
+                   ON p.id=s.plan_version_id AND p.status='ACTIVE'
+                   JOIN public.tasks t ON t.plan_version_id=p.id
+                   JOIN public.case_events e ON e.case_id=s.case_id AND e.event_type='CAREGIVER_PLAN_ACTIVATED'
+                   WHERE s.id::text=NEW.data->>'scheduleId' AND p.id=TG_ARGV[0]::uuid) THEN
+                   RAISE EXCEPTION 'fixture rejects the queue write after Plan, Task, Schedule and Case event' USING ERRCODE='P4006';
+                 END IF;
+                 RETURN NEW;
+               END $fixture$;
+               CREATE TRIGGER ${queueFailureFixture} BEFORE INSERT ON pgboss.${queue!.table_name}
+               FOR EACH ROW EXECUTE FUNCTION public.${queueFailureFixture}('${exactDraft.id}');`,
+          );
+          const beforeFailure = await effects();
+          try {
+            const failedActivation = await confirm(launch);
+            expect(failedActivation.statusCode, failedActivation.body).toBe(500);
+            await afterFailure(beforeFailure);
+          } finally {
+            await admin.query(`DROP TRIGGER ${queueFailureFixture} ON pgboss.${queue!.table_name};
+               DROP FUNCTION public.${queueFailureFixture}()`);
+          }
+
+        };
+        const launch = activationHeaders();
+        await enforceEnqueueRollback(launch, async beforeFailure => expect(await effects()).toEqual(beforeFailure));
+
+        const [active, retry] = await Promise.all([confirm(launch), confirm(launch)]);
+        expect(active.statusCode, active.body).toBe(200);
+        expect(retry.statusCode, retry.body).toBe(200);
+        expect(retry.json()).toEqual(active.json());
+        expect(active.json()).toMatchObject({
+          ...exactIntent(), status: 'ACTIVE', caseVersion: proposalVersion + 1, reviewState: 'CURRENT',
+          confirmation: { actorPersonId: f.manager.personId },
+          followup: { planVersionId: exactDraft.id, revision: 1, reviewAt, trackingMode: 'USER_INITIATED_RETURN' },
+        });
+        expect((await read()).json()).toEqual(active.json());
+        const reopened = await login(app, signInCode);
+        expect(reopened.personId).toBe(f.manager.personId);
+        const reopenedReceipt = await confirm({ ...launch, ...auth(reopened.token) });
+        expect(reopenedReceipt.statusCode, reopenedReceipt.body).toBe(200);
+        expect(reopenedReceipt.json()).toEqual(active.json());
+        expect((await read(reopened.token)).json()).toEqual(active.json());
+        f.manager = reopened;
+        expect((await answer('UNSURE')).statusCode).toBe(409);
+        expect((await confirm()).statusCode).toBe(409);
+        expect(await effects()).toMatchObject({
+          phase: 'EXECUTION', version: proposalVersion + 1, status: 'ACTIVE',
+          content_hash: exactDraft.contentHash, tasks: active.json().tasks.length,
+          schedules: 1, jobs: 1, audits: 1, events: 1,
+        });
+
+        const oldActive = exactDraft;
+        const oldHistory = async () => (await admin.query(
+          `SELECT p.status,p.content_hash,v.parent_confirmation,s.status AS followup_status,s.cancelled_at,
+             (SELECT array_agg(t.id ORDER BY t.position) FROM tasks t WHERE t.plan_version_id=p.id) AS task_ids,
+             (SELECT j.id FROM pgboss.job j WHERE j.name='caregiver-followup' AND j.data->>'scheduleId'=s.id::text) AS job_id
+             FROM plan_versions p JOIN app.caregiver_plan_version_validation v ON v.plan_version_id=p.id
+             JOIN case_followup_schedules s ON s.plan_version_id=p.id AND s.schedule_revision=1
+             WHERE p.id=$1`, [oldActive.id],
+        )).rows[0];
+        const originalHistory = await oldHistory();
+        // Supply the already-approved PLANNING state after a later Review.
+        // T007 command handling remains outside this test; activation is real HTTP.
+        const { rows: [returned] } = await admin.query<{ version: number }>(
+          `UPDATE cases SET phase='PLANNING',version=version+1
+             WHERE id=$1 AND family_id=$2 AND phase='EXECUTION' AND version=$3 RETURNING version`,
+          [f.caseId, f.familyId, proposalVersion + 1],
+        );
+        expect(returned?.version).toBe(proposalVersion + 2);
+        caseVersion = returned!.version;
+        const replacementDraft = await propose(reviewAt, activationHeaders(), goal, oldActive.id);
+        expect(replacementDraft.statusCode, replacementDraft.body).toBe(201);
+        exactDraft = replacementDraft.json();
+        const replacementReady = await answer('CAN_EXECUTE');
+        expect(replacementReady.statusCode, replacementReady.body).toBe(200);
+        expect(replacementReady.json()).toMatchObject({ outcome: 'READY_TO_CONFIRM' });
+        const replacementKey = activationHeaders();
+        await enforceEnqueueRollback(replacementKey, async beforeFailure => {
+          expect(await effects()).toEqual(beforeFailure);
+          expect(await oldHistory()).toEqual(originalHistory);
+          expect((await read()).json()).toMatchObject({ status: 'PENDING_CONFIRMATION', confirmation: null });
+        });
+        const replacement = await confirm(replacementKey);
+        expect(replacement.statusCode, replacement.body).toBe(200);
+        expect(replacement.json()).toMatchObject({ status: 'ACTIVE', caseVersion: caseVersion + 1,
+          predecessorPlanVersionId: oldActive.id, followup: { planVersionId: exactDraft.id, revision: 1 } });
+        expect(await oldHistory()).toEqual({
+          ...originalHistory, status: 'SUPERSEDED', followup_status: 'CANCELLED', cancelled_at: expect.any(Date),
+        });
+        expect((await read(f.manager.token, oldActive.id)).json()).toMatchObject({
+          status: 'SUPERSEDED', contentHash: oldActive.contentHash, confirmation: active.json().confirmation, followup: null,
+        });
+        const { rows: [replacementAudit] } = await admin.query(
+          `SELECT metadata FROM business_audit_events WHERE family_id=$1 AND resource_id=$2
+            AND event_type='CAREGIVER_PLAN_ACTIVATED' AND metadata->>'planVersionId'=$3`,
+          [f.familyId, f.caseId, exactDraft.id],
+        );
+        expect(replacementAudit?.metadata).toMatchObject({ supersededPlanVersionId: oldActive.id });
+        return;
+      }
+
       const replay = await propose(reviewAt, proposalHeaders, { ...goal, id: goal.id.toUpperCase() }, undefined, true);
       expect(replay.statusCode, replay.body).toBe(201);
       expect(replay.json()).toEqual(draft.json());
@@ -3198,6 +3482,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       catalogFixture.evaluateCommand = undefined;
       catalogFixture.verifyReleaseSet = undefined;
       catalogFixture.releases.length = 0;
+      catalogFixture.resolveProtectiveFacts = undefined;
     }
   });
 
@@ -3223,6 +3508,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       expect(absence.rows).toEqual([]);
     } finally {
       catalogFixture.releases.length = 0;
+      catalogFixture.resolveProtectiveFacts = undefined;
     }
   });
 

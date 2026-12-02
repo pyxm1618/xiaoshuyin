@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   checkCaregiverPlanConfirmation,
   decideCaregiverReviewCompletion,
+  decideCaregiverPlanFeasibility,
   writeCaregiverDraft,
   type CaregiverPlanConfirmationInput,
   type CaregiverReviewCompletionInput,
@@ -40,6 +41,19 @@ const completion: CaregiverReviewCompletionInput = {
 };
 
 describe('Phase 4 parent-only ACTION_PLAN domain guards', () => {
+  it.each([
+    ['CAN_EXECUTE', ['PASS'], 'READY_TO_CONFIRM', []],
+    ['CAN_EXECUTE', [], 'UNVERIFIED', ['PROTECTIVE_CONDITION_UNVERIFIED']],
+    ['CAN_EXECUTE', ['PASS', 'UNKNOWN'], 'UNVERIFIED', ['PROTECTIVE_CONDITION_UNVERIFIED']],
+    ['CAN_EXECUTE', ['BLOCK', 'UNKNOWN'], 'NEEDS_ADJUSTMENT',
+      ['PROTECTIVE_CONDITION_FAILED', 'PROTECTIVE_CONDITION_UNVERIFIED']],
+    ['NEEDS_ADJUSTMENT', ['PASS', 'PASS'], 'NEEDS_ADJUSTMENT', ['CAREGIVER_ADJUSTMENT_REQUIRED']],
+    ['UNSURE', ['BLOCK', 'UNKNOWN'], 'NEEDS_ADJUSTMENT',
+      ['CAREGIVER_UNSURE', 'PROTECTIVE_CONDITION_FAILED', 'PROTECTIVE_CONDITION_UNVERIFIED']],
+  ] as const)('derives readiness for %s from %j', (answer, conditions, outcome, reasonCodes) => {
+    expect(decideCaregiverPlanFeasibility(answer, conditions)).toEqual({ outcome, reasonCodes });
+  });
+
   it('accepts only the exact current caregiver proposal at the activation guard', () => {
     expect(checkCaregiverPlanConfirmation(activation)).toEqual({ allowed: true });
   });

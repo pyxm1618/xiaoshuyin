@@ -138,6 +138,7 @@ describe('Caregiver draft task collaborators', () => {
   it.each([
     ['/api/v1/cases/{id}/plans/propose', 'post', '201'],
     ['/api/v1/plans/{id}', 'get', '200'],
+    ['/api/v1/plans/{id}/confirm', 'post', '200'],
   ])('publishes a zero-length array for %s %s %s', (path, method, status) => {
     const schema = schemaOf(spec.paths[path][method], status);
     expect(schema.properties.tasks.items.properties.requiredCollaboratorPersonIds)
@@ -256,6 +257,8 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'get /api/v1/cases/{id}/interventions': { op: 'listCaregiverInterventionOptions' },
       'post /api/v1/cases/{id}/interventions/{code}/select': { op: 'selectCaregiverIntervention' },
       'post /api/v1/cases/{id}/plans/propose': { op: 'proposeCaregiverActionPlan' },
+      'post /api/v1/plans/{id}/feasibility': { op: 'recordCaregiverPlanFeasibility' },
+      'post /api/v1/plans/{id}/confirm': { op: 'confirmCaregiverActionPlan' },
       'post /api/v1/cases/{id}/assessments': { op: 'startDigitalUseAssessment', tag: 'digital-use-assessment' },
       'get /api/v1/cases/{id}/scene': { op: 'getDigitalUseScene', tag: 'digital-use-assessment' },
       'get /api/v1/cases/{id}/scene/nodes/{nodeCode}': { op: 'getDigitalUseSceneNode', tag: 'digital-use-assessment' },
@@ -290,6 +293,28 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       type: 'http',
       scheme: 'bearer',
     });
+  });
+
+  it('requires the exact Plan binding for feasibility and confirmation and exposes only the current authorized result', () => {
+    const planPaths = Object.keys(spec.paths).filter(path => path.startsWith('/api/v1/plans/'));
+    expect(planPaths.sort()).toEqual([
+      '/api/v1/plans/{id}', '/api/v1/plans/{id}/confirm', '/api/v1/plans/{id}/feasibility',
+    ]);
+    for (const action of ['feasibility', 'confirm']) {
+      const operation = spec.paths[`/api/v1/plans/{id}/${action}`].post;
+      expect(operation.parameters.map(resolveParameter)).toEqual(expect.arrayContaining([
+        expect.objectContaining({ name: 'If-Match', required: true }),
+        expect.objectContaining({ name: 'Idempotency-Key', required: true }),
+      ]));
+      expect(operation.requestBody.content['application/json'].schema.required).toEqual(
+        action === 'feasibility' ? ['version', 'contentHash', 'answer'] : ['version', 'contentHash', 'decision'],
+      );
+      expect(Object.keys(operation.responses).sort()).toEqual(['200', '401', '404', '409', '422', '500']);
+    }
+    const version = schemaOf(spec.paths['/api/v1/plans/{id}'].get, '200');
+    expect(version.properties.status.enum).toEqual(['DRAFT', 'PENDING_CONFIRMATION', 'ACTIVE', 'SUPERSEDED', 'PAUSED']);
+    expect(version.properties.feasibility).toBeDefined();
+    expect(version.required).not.toContain('feasibility');
   });
 
   it('detail path parameter documents format uuid', () => {
