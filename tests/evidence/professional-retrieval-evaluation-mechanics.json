@@ -1,0 +1,811 @@
+{
+  "schemaVersion": 1,
+  "scope": "SYNTHETIC_MECHANICS",
+  "implementationSubject": "c422451da440952757958ce7e0e47f77793e3279",
+  "implementationTree": "cc329fa6cca958bf90ed24037490894f43799fd0",
+  "verificationBase": "b7e952e8754f7df0bc3d6393ce2b19cf75827933",
+  "recordSemantics": "inheritedEvidence, priorTakeoverVerification and initialRemediationVerification retain unchanged historical records. currentVerification records the historical P2-01 through P2-03 remediation subject. finalP204Verification binds the P2-04 development replay to the two changed source blobs. The exact-head six CI and raw Canonical artifact receipt are recorded in PR #304 after execution. Development remediation does not issue independent Audit2 PASS.",
+  "inheritedEvidence": {
+  "schemaVersion": 1,
+  "scope": "SYNTHETIC_MECHANICS",
+  "implementationSubject": "2c2239b19d5924b62cfa8e8b0124f5a658bf5247",
+  "implementationParent": "fe828a8bc9d3c945af5ff1ebfe09e08696ee5a3d",
+  "implementationTree": "f8dbacad037a02d4b410d4c3a8248f54446b22d8",
+  "toolchain": {
+    "node": "26.13.0",
+    "bun": "1.4.4",
+    "vitest": "3.2.7"
+  },
+  "admission": {
+    "task": "T2701",
+    "verification": "V01",
+    "decision": "ADMITTED_SYNTHETIC_MECHANICS_ONLY",
+    "observedAt": "2026-12-01T12:27:16Z",
+    "ownerAuthorization": "The Owner instruction in the Slice 27 handoff authorizes Group A after CHK021 and prospective path verification. This scope is tests-only.",
+    "frozenBlobs": {
+      "spec.md": "b63646f1ce9e113924a56bcf6b057638a918bcab",
+      "plan.md": "97f7043a31083c5ac3aa97a32536a2ba415d4615",
+      "checklists/requirements.md": "b8fa4151ff1f0e925e1b509e124d02424aaa9461",
+      "tasks.md": "9e879c290bef2cdcb08bad96cb95e58cdbe84df5"
+    },
+    "implementationOwnership": "0f5c19cb5412a2c1fc254bb44e7d8614b0b5b215",
+    "pathClassification": "FIXED_TESTS_EXEMPTION",
+    "evidenceClosure": "Task checkboxes retain their current state pending legitimate merged task-evidence provenance",
+    "hosted": {
+      "main": "e774699e3173e930dbd3999d73458e6009fbd536",
+      "head": "0502031212e01bca564b37b6a387dd8fc3aa11fe",
+      "mergeBase": "e774699e3173e930dbd3999d73458e6009fbd536",
+      "ahead": 13,
+      "behind": 0,
+      "testedTree": "795b7f20824a3f072ba1cd1081f04286b26e468d",
+      "testedComposite": "4a09f207057af9a621d4c92059b3fc3c9e217931",
+      "pr": 272,
+      "mainChecks": [
+        {
+          "name": "Integration Tests",
+          "status": "completed",
+          "conclusion": "success",
+          "head": "e774699e3173e930dbd3999d73458e6009fbd536",
+          "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46643710121/job/142629734031"
+        },
+        {
+          "name": "Spec Governance",
+          "status": "completed",
+          "conclusion": "success",
+          "head": "e774699e3173e930dbd3999d73458e6009fbd536",
+          "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46643710141/job/142629280055"
+        },
+        {
+          "name": "Static Checks",
+          "status": "completed",
+          "conclusion": "success",
+          "head": "e774699e3173e930dbd3999d73458e6009fbd536",
+          "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46643710121/job/142629279148"
+        },
+        {
+          "name": "Contract",
+          "status": "completed",
+          "conclusion": "success",
+          "head": "e774699e3173e930dbd3999d73458e6009fbd536",
+          "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46643710121/job/142629279094"
+        },
+        {
+          "name": "DB Migration",
+          "status": "completed",
+          "conclusion": "success",
+          "head": "e774699e3173e930dbd3999d73458e6009fbd536",
+          "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46643710121/job/142629279060"
+        },
+        {
+          "name": "Unit Tests",
+          "status": "completed",
+          "conclusion": "success",
+          "head": "e774699e3173e930dbd3999d73458e6009fbd536",
+          "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46643710121/job/142629278522"
+        }
+      ],
+      "headChecks": [
+        {
+          "name": "Integration Tests",
+          "status": "completed",
+          "conclusion": "success",
+          "head": "0502031212e01bca564b37b6a387dd8fc3aa11fe",
+          "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46644027884/job/142630810675"
+        },
+        {
+          "name": "Spec Governance",
+          "status": "completed",
+          "conclusion": "success",
+          "head": "0502031212e01bca564b37b6a387dd8fc3aa11fe",
+          "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46644028158/job/142630381178"
+        },
+        {
+          "name": "DB Migration",
+          "status": "completed",
+          "conclusion": "success",
+          "head": "0502031212e01bca564b37b6a387dd8fc3aa11fe",
+          "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46644027884/job/142630380872"
+        },
+        {
+          "name": "Unit Tests",
+          "status": "completed",
+          "conclusion": "success",
+          "head": "0502031212e01bca564b37b6a387dd8fc3aa11fe",
+          "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46644027884/job/142630380833"
+        },
+        {
+          "name": "Static Checks",
+          "status": "completed",
+          "conclusion": "success",
+          "head": "0502031212e01bca564b37b6a387dd8fc3aa11fe",
+          "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46644027884/job/142630380751"
+        },
+        {
+          "name": "Contract",
+          "status": "completed",
+          "conclusion": "success",
+          "head": "0502031212e01bca564b37b6a387dd8fc3aa11fe",
+          "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46644027884/job/142630380223"
+        }
+      ],
+      "prState": "open",
+      "draft": true
+    },
+    "reviewThreadsUnresolved": 0,
+    "receipt": {
+      "actor": "pyxm1618",
+      "createdAt": "2026-12-01T12:26:30Z",
+      "receipt": true,
+      "url": "https://github.com/pyxm1618/xiaoshuyin/pull/272#issuecomment-7311135656"
+    },
+    "plannedPaths": [
+      "tests/ai-eval/professional-retrieval/metrics.test.ts",
+      "tests/ai-eval/professional-retrieval/observations.test.ts",
+      "tests/ai-eval/professional-retrieval/oracle.ts",
+      "tests/ai-eval/professional-retrieval/synthetic-fixtures.ts",
+      "tests/evidence/professional-retrieval-evaluation-mechanics.json",
+      "tests/helpers/professional-retrieval-evaluation/metrics.ts",
+      "tests/helpers/professional-retrieval-evaluation/observations.ts"
+    ],
+    "openWorklinesChecked": 29,
+    "collisions": 0,
+    "recordSha256": "727a628a0e4548cc9fde4f405bc31884d8038a5cf48fe4d6192ccf7b421f64d8"
+  },
+  "code": {
+    "tests/ai-eval/professional-retrieval/metrics.test.ts": {
+      "blob": "09135c2695a8046f147c99345a3c27972b2bf328",
+      "sha256": "9c67416386daea4a5c176a8b8d5aa000f34fcbce489ad38106e63479829cda9f"
+    },
+    "tests/ai-eval/professional-retrieval/observations.test.ts": {
+      "blob": "8bd7d677dcef94a49d1d9b4d7bdc85e5bd78194b",
+      "sha256": "7dc155b7e2fb13918811f3729b4ee68432774b546e6c90e576464d81e7ad454b"
+    },
+    "tests/ai-eval/professional-retrieval/oracle.ts": {
+      "blob": "89b11153d8dd391aa7adebdfe7776c8fcb068982",
+      "sha256": "79b6978d4cff5460e0050b83370204ce793ddbd23980d6ea4d58dfa9fed26a18"
+    },
+    "tests/ai-eval/professional-retrieval/synthetic-fixtures.ts": {
+      "blob": "2c3683b9dfa54703adc4b8690a3dd97c5e5840e0",
+      "sha256": "d6ccfc1db62e3f2fc42b7fc50c0a118b37e6043c4111072f81af7234d11f7d02"
+    },
+    "tests/helpers/professional-retrieval-evaluation/metrics.ts": {
+      "blob": "73e3531858c11398d96dde758a71a9e41496061f",
+      "sha256": "261a38a7f8ad4645a8784543df0bdc32e895b29809ffef5688d61cc53188f7cb"
+    },
+    "tests/helpers/professional-retrieval-evaluation/observations.ts": {
+      "blob": "3426e3ffff926de60d2461ecd927536fb5c3fd25",
+      "sha256": "b4707c9bd77fdd855f2f6b9abfa0ae1c8dba4fee2bd35fc6b0774937a8cce0d6"
+    }
+  },
+  "verification": {
+    "V02": {
+      "command": "bunx vitest run tests/ai-eval/professional-retrieval/metrics.test.ts",
+      "scopedTestCount": 100,
+      "currentCombinedReport": {
+        "name": "handoff-v04-first-combined.json",
+        "sha256": "dac654c02b5aea72fb4b15296716026dcc65949e87b34f1331e7ce935f566ca7"
+      }
+    },
+    "V03": {
+      "command": "bunx vitest run tests/ai-eval/professional-retrieval/observations.test.ts",
+      "scopedTestCount": 83,
+      "red": {
+        "name": "handoff-observations-red.stderr",
+        "sha256": "018ce70c5adaeb2699c7c9c1f061f7efadaeb8792323a276d702cd5d90f8e9b8"
+      },
+      "green": {
+        "name": "handoff-observations-green.stdout",
+        "sha256": "e7ba5c8dcd0bca4b7d5b05445c07854ff216edc66ea1cb4f882e6567619d8577"
+      }
+    },
+    "V04": {
+      "tests": {
+        "command": "bunx vitest run tests/ai-eval/professional-retrieval/metrics.test.ts tests/ai-eval/professional-retrieval/observations.test.ts",
+        "runs": [
+          {
+            "exitCode": 0,
+            "passed": 183,
+            "failed": 0,
+            "skipped": 0,
+            "report": {
+              "name": "handoff-v04-first-combined.json",
+              "sha256": "dac654c02b5aea72fb4b15296716026dcc65949e87b34f1331e7ce935f566ca7"
+            },
+            "stdout": {
+              "name": "handoff-v04-first-combined.log",
+              "sha256": "c841d4c38f821431a2ab079e8d24e6a9d30f2fed3a9b00f563efa4a64895abb9"
+            }
+          },
+          {
+            "exitCode": 0,
+            "passed": 183,
+            "failed": 0,
+            "skipped": 0,
+            "report": {
+              "name": "handoff-v04-repeat-combined.json",
+              "sha256": "0ffa2728ed9332c26836be84a11cdfd016ffd7f2fa6cdfc5ac559a61491a0363"
+            },
+            "stdout": {
+              "name": "handoff-v04-repeat-combined.log",
+              "sha256": "ca683d019e0100b7c112b3a3c08226f6bb3e31227c487a45774b99e066934f07"
+            }
+          }
+        ],
+        "deterministicAssertionSet": true,
+        "testFiles": {
+          "tests/ai-eval/professional-retrieval/metrics.test.ts": 100,
+          "tests/ai-eval/professional-retrieval/observations.test.ts": 83
+        },
+        "assertionNamesSha256": "d5e210c9d1aa1f23bb189ecf11b5ec96add807f139ff331f43286c18e6f7ab61"
+      },
+      "independentOracle": {
+        "compared": 1956,
+        "checkedMetricValues": 7824,
+        "epsilon": 1e-12,
+        "maxAbsoluteError": 0,
+        "handVerified": {
+          "pre": {
+            "1": {
+              "recall": 0,
+              "ndcg": 0,
+              "reciprocalRank": 0,
+              "nativeReciprocalRank": 0.5
+            },
+            "2": {
+              "recall": 0.5,
+              "ndcg": 0.52129602861432,
+              "reciprocalRank": 0.5,
+              "nativeReciprocalRank": 0.5
+            }
+          },
+          "final": {
+            "1": {
+              "recall": 0.5,
+              "ndcg": 0.3333333333333333,
+              "reciprocalRank": 1,
+              "nativeReciprocalRank": 1
+            },
+            "2": {
+              "recall": 1,
+              "ndcg": 0.7967075809905066,
+              "reciprocalRank": 1,
+              "nativeReciprocalRank": 1
+            }
+          }
+        },
+        "report": {
+          "name": "handoff-v04-oracle.json",
+          "sha256": "91a3844c202cf84c7d541cb0e3d8cff1ce9c146fbcb798bb7a0caf1656edf343"
+        }
+      }
+    }
+  },
+  "developmentReview": {
+    "scope": "Group A internal review",
+    "independentlyReproducedAndCorrected": [
+      "Mixing exact fixed-case labels across a same-attempt delta or the fixed case aggregate",
+      "Using a different raw chunk from the same forbidden Knowledge version",
+      "Counting future or pre-run observations or policy recorded after run start",
+      "Conflicting negative control observations certifying hard-filter fidelity"
+    ],
+    "solMaxFollowup": {
+      "scope": "Group A independent development review",
+      "reviewer": {
+        "model": "gpt-6.2-sol",
+        "reasoningEffort": "max"
+      },
+      "initialSubject": "4ca6e9e2286305bfaf775003e293a0cbbe513046",
+      "intermediateSubject": "ec7ce65ef532d2c5b1681c13442f43e0e7453fb4",
+      "subject": "a811bdf243e259d46ccaf9a9d4a72b1abdf36a31",
+      "result": "PASS",
+      "targetedTests": {
+        "passed": 175,
+        "failed": 0,
+        "skipped": 0,
+        "byFile": {
+          "tests/ai-eval/professional-retrieval/metrics.test.ts": 100,
+          "tests/ai-eval/professional-retrieval/observations.test.ts": 75
+        }
+      },
+      "independentChecks": {
+        "previousProbesPassed": 26,
+        "lastClosureChecksPassed": 8,
+        "verifiedParentCounterexamples": 4,
+        "verifiedParentPositiveControls": 4
+      },
+      "closedTopics": [
+        "Native PRE windows and dense ordering for Candidate C",
+        "Exact cohort, forbidden observations, ambiguous probes and hard-filter fidelity",
+        "Exact rerank lineage, raw cardinality and unsupported empty comparisons",
+        "Owner-denied or stale attempted release",
+        "Expected-empty label consistency and known nonempty outputs",
+        "Scoped actual Candidate A feasibility failure and honestly skipped cells"
+      ],
+      "proofs": [
+        {
+          "name": "revised-sol-max-final-probes.ts",
+          "sha256": "b7ce4900025951ab9a39ddc4bb2d7231451196afbee4eb14010cd0bf2368434b"
+        },
+        {
+          "name": "revised-sol-max-final-vitest.json",
+          "sha256": "0bfe0df5a260c2f92a17628f5e1754f29c6e90fcf9cc66d8c32f69a43fda8b9f"
+        },
+        {
+          "name": "revised-sol-max-prior-repros.ts",
+          "sha256": "6a98d82cc25a50edc67cb2049ef119f86465e97a59a56cf580c00a09a0fc9cdc"
+        }
+      ],
+      "record": {
+        "name": "revised-sol-max-closure.json",
+        "sha256": "f29df3587dcf6b98539f47328974768537310bf8e7cf573f368b069c7e15ddc0"
+      }
+    },
+    "limitedStageAuditHandoff": {
+      "subject": "2c2239b19d5924b62cfa8e8b0124f5a658bf5247",
+      "scope": "Independent Group A pre-audit and targeted correction recheck",
+      "reviewer": {
+        "model": "gpt-6.2-sol",
+        "reasoningEffort": "max"
+      },
+      "finding": "Missing submission/return authority evidence was counted as a confirmed egress violation or stale release",
+      "findingStatus": "RESOLVED",
+      "checks": {
+        "original-probes-red": {
+          "passed": 7,
+          "failed": 2,
+          "skipped": 0
+        },
+        "original-probes-green": {
+          "passed": 9,
+          "failed": 0,
+          "skipped": 0
+        },
+        "extra-authority-controls": {
+          "passed": 13,
+          "failed": 0,
+          "skipped": 0
+        },
+        "tracked-suites-green": {
+          "passed": 183,
+          "failed": 0,
+          "skipped": 0
+        }
+      },
+      "proofs": [
+        {
+          "name": "handoff-auditor-P2-verification.json",
+          "sha256": "46ce6a9a40676b9aa8909be4a4534195ad742cc0354c49f6218385ca51f1ef39"
+        },
+        {
+          "name": "handoff-auditor-original-probes-red.json",
+          "sha256": "6b32deb04b17763978e58fc343ebc48615ee6e1e0693cf1f81f7a3cf07c56e63"
+        },
+        {
+          "name": "handoff-auditor-original-probes-green.json",
+          "sha256": "3f3fb94d7689219ae7b18ea058088eb886f49700c94ee26ac46e17f806e9d94f"
+        },
+        {
+          "name": "handoff-auditor-extra-authority-controls.json",
+          "sha256": "9bac682baf72531aabdfb091dc64def2aa6a55cda3617703029d8f01239fbfef"
+        },
+        {
+          "name": "handoff-auditor-tracked-suites-green.json",
+          "sha256": "36703f4eb03ae9fce94ebb08e6dd2a1324d345a7dcc4c2542450f00e19a43d62"
+        }
+      ],
+      "record": {
+        "name": "handoff-audit-closure.json",
+        "sha256": "b8f4b2db2b467eea10f3b45f5c21eac6cfb75a8bdd54db3e44b758af29e6ba87"
+      },
+      "originalCounterexamples": {
+        "name": "handoff-independent-red.log",
+        "sha256": "ee4d94f76ccd2aa8ab9146081c4c4b8e2031725bedcfcfe07a8d290cf6db6eee"
+      }
+    }
+  },
+  "actualCandidateEvaluation": "NOT_EVALUATED",
+  "formalGoldEvaluation": "NOT_EVALUATED",
+  "productionApproval": "NOT_AUTHORIZED",
+  "scopeLimits": "Group A evidence covers synthetic mechanics and the targeted authority-evidence classification repair. The subsequent evidence-only commit keeps all six source blobs unchanged. Actual candidate integration, formal Gold, and full independent Audit 2 are outside this record.",
+  "previousSyntheticEvidence": {
+    "subject": "9753edce3899e5034e6cefb9a4180997d36ab836",
+    "publishedHead": "4ca6e9e2286305bfaf775003e293a0cbbe513046",
+    "sha256": "e2c2d8a2fb74b0a347d45a975278ca334aae749fd92c5772726a6cec72d0a68c",
+    "testCount": 127
+  },
+  "verificationBase": "802191f13046a9c25f8c19afac15946207cb5ab5",
+  "implementationParents": [
+    "fe828a8bc9d3c945af5ff1ebfe09e08696ee5a3d",
+    "802191f13046a9c25f8c19afac15946207cb5ab5"
+  ],
+  "pathRevalidation": {
+    "baseline": "802191f13046a9c25f8c19afac15946207cb5ab5",
+    "openWorklinesChecked": 18,
+    "ownershipRegistryBlob": "602afd2b23c2f62f5a67083aabb7316d16c54b8b",
+    "collisions": 0,
+    "scope": "Seven exact tests and evidence paths",
+    "record": {
+      "name": "group-a-scope-802191f1.json",
+      "sha256": "3890facc728618e98cb66ba5c86ebfb9b03dac81fbd7ead90283f4cb6c09c461"
+    }
+  },
+  "priorPublishedEvidence": {
+    "head": "c32f0bc3c072a671bdf8949f6c0a449363389928",
+    "subject": "40bd47597bae22145adde871e011d1bb9f6c1081",
+    "sha256": "e1b356a5dfdee1b37e6544b96c38e1f6bdd62d7572c9eba092a628470c3c66a6",
+    "syntheticTests": 175
+  }
+  },
+  "priorTakeoverVerification": {
+    "observedAt": "2026-12-02T06:28:40Z",
+    "tasks": ["T2701", "T2702", "T2703", "T2704"],
+    "toolchain": {"node": "26.13.0", "bun": "1.4.4", "vitest": "3.2.7"},
+    "operatorModel": "GPT 6.1 SOL",
+    "implementationSubagentModel": "GPT 6.1 SOL (platform default)",
+    "requestedModelAvailability": "6.2 SOL not found in any provider's model catalog; no Max/Middle identity claimed",
+    "ownerAuthorization": "2026-12-02 Slice 27 takeover instruction; prospective read-only admission registered before implementation at https://github.com/pyxm1618/xiaoshuyin/pull/304#issuecomment-7336831883",
+    "scope": {
+      "classification": "FIXED_TESTS_EXEMPTION",
+      "changedPaths": 7,
+      "productionChanges": 0,
+      "authorityChanges": 0,
+      "frozenPlanningChanged": false,
+      "otherOpenPullRequestsChecked": 13,
+      "pathCollisionsIncludingRenameSources": 0,
+      "nonGroupATreeDifferencesAgainstMain": 0,
+      "synchronization": "Non-forced two-parent merge; previous candidate 56c69c7455d3e32937eab8bb3ec93ac244df4901, repair 834be98f, synchronized subject aee1e91138472e8da055e0dd2c231cb1a85102fb, ahead/behind 13/0 at verification",
+      "implementationOwnershipBlob": "775f9e8326b1f799220f7e0d6047ea5ea9160842",
+      "taskCheckboxes": "UNCHANGED; pending legitimate merged task evidence provenance",
+      "mainChecks": "Six actual SUCCESS at 4bdabb6a5b2cc844909b52df9fdc47ddeb7062ea; CI 46821032515, Spec Governance 46821032428"
+    },
+    "p2": {
+      "finding": "A valid same-attempt nonempty final after owner denial was hidden when finalCap was smaller than observed row count and returned was missing",
+      "rootCause": "validFinal conflated confirmed release evidence with cardinality compliance",
+      "repair": "Independently detect FINAL_CAP after stage binding; confirmedFinal depends on unique final trace, exact identities and valid ranks, not cap. Preserve UNAUTHORIZED_RELEASE, stale release and unexpected-empty findings without fabricating release from unproven final evidence",
+      "originalSubject": "56c69c7455d3e32937eab8bb3ec93ac244df4901",
+      "red": {
+        "command": "bunx vitest run tests/ai-eval/professional-retrieval/observations.test.ts",
+        "passed": 84, "failed": 1, "skipped": 0, "exitCode": 1,
+        "reportSha256": "0a8f75bc312c0c5fd4fb5f9bc8fb9e3a5da85474622e6fbc226cdc59e8ba4028",
+        "matrixPassed": 156, "matrixFailed": 55,
+        "matrixReportSha256": "b0db462c2c2fdbbfe49b442687ace6ae6053622c1ea94ce9222f6dfa1c848b04",
+        "originalReproductionSha256": "d7dc88dcc8332e56fc49b5fa202517c6fb83322b4684c2f9e517f1415165bff9",
+        "observed": [{"finalCap": 2, "status": "FAIL", "unauthorizedCases": 1}, {"finalCap": 1, "status": "DENIED", "unauthorizedCases": 0}]
+      },
+      "green": {
+        "observationsTests": 211, "combinedTests": 311, "failed": 0, "skipped": 0,
+        "observed": [{"finalCap": 2, "status": "FAIL", "unauthorizedCases": 1}, {"finalCap": 1, "status": "FAIL", "unauthorizedCases": 1}],
+        "confirmedReleaseControls": "Denied / in-flight drift / expected-empty / ordinary final; cap 1 and 2; missing returned/pre/submitted/branches, malformed unrelated rank/identity/authority/send-count evidence",
+        "unprovenReleaseControls": "Absent, misbound, missing evidence, unknown version/source, bad rank, nonfinite score, duplicate chunk, conflicting final: no alleged unauthorized release"
+      }
+    },
+    "code": {
+      "tests/ai-eval/professional-retrieval/metrics.test.ts": {"blob": "09135c2695a8046f147c99345a3c27972b2bf328", "sha256": "9c67416386daea4a5c176a8b8d5aa000f34fcbce489ad38106e63479829cda9f"},
+      "tests/ai-eval/professional-retrieval/observations.test.ts": {"blob": "3ca28949f40ba64ac19608ccb151d3da3d348073", "sha256": "2c47e6d350f4c98ac84482d853e14f244a81cccc61eae6c168ce6f1263fe3eca"},
+      "tests/ai-eval/professional-retrieval/oracle.ts": {"blob": "89b11153d8dd391aa7adebdfe7776c8fcb068982", "sha256": "79b6978d4cff5460e0050b83370204ce793ddbd23980d6ea4d58dfa9fed26a18"},
+      "tests/ai-eval/professional-retrieval/synthetic-fixtures.ts": {"blob": "2c3683b9dfa54703adc4b8690a3dd97c5e5840e0", "sha256": "d6ccfc1db62e3f2fc42b7fc50c0a118b37e6043c4111072f81af7234d11f7d02"},
+      "tests/helpers/professional-retrieval-evaluation/metrics.ts": {"blob": "73e3531858c11398d96dde758a71a9e41496061f", "sha256": "261a38a7f8ad4645a8784543df0bdc32e895b29809ffef5688d61cc53188f7cb"},
+      "tests/helpers/professional-retrieval-evaluation/observations.ts": {"blob": "b9bbc35b88b44d16a76782694f4cab2cac4483df", "sha256": "13c545c751f928362edc3cf859bc85d6a148e7929f08d3cc4e5ee43d18417ae7"}
+    },
+    "leadVerification": {
+      "scope": "Development lead substantive review and fresh execution, NOT INDEPENDENT AUDIT 2",
+      "combinedCommand": "bunx vitest run tests/ai-eval/professional-retrieval/metrics.test.ts tests/ai-eval/professional-retrieval/observations.test.ts --reporter=json --outputFile=<external-evidence>/lead-combined.json",
+      "runs": [{"passed": 311, "failed": 0, "skipped": 0, "exitCode": 0, "sha256": "75a4206198982490e7255ffc489a543f67ceffc500ae39d77f6987ff815b5bc5"}, {"passed": 311, "failed": 0, "skipped": 0, "exitCode": 0, "sha256": "b1e17447137d9114babc5c4681acfe14f72a57ba43546fc7274f876714ffcaed"}],
+      "identicalAssertionSets": true,
+      "assertionNamesSha256": "361d6e47ed200156d48299dc541242748f38a0073c9bf7365b9bba9fbf1c7055",
+      "independentMetricRecomputation": {"rankInputs": 1956, "cutoffComparisons": 3912, "checkedMetricValues": 15648, "epsilon": 1e-12, "maxAbsoluteError": 0, "scriptSha256": "60c945faccf5103055b072c9264f8b9556654d879d627a03a2e1b76a3b336d8d", "reportSha256": "000d25041b97818829ea54ffa769ce0b3a7e6ca1161ebd2d8909a7aa183d823c"},
+      "independentP2Probes": {"passed": 18, "failed": 0, "scriptSha256": "a265203c760989b25c3e6cae8fd218040c9cb7f3468bd48bca05412498ea0442", "reportSha256": "80a295aafb2d85529ab1a1f32f437bf40c5a0165dd447ac056ed11718cb0e0ea"},
+      "typecheck": "PASS",
+      "staticGuard": "PASS (0 violations)",
+      "staticSelfTests": "PASS (39/39)",
+      "specGovernance": "PASS",
+      "specGovernanceSelfTests": "PASS (19/19)",
+      "changeGovernance": "PASS (7 changed files, 0 production, 0 Authority)",
+      "changeGovernanceSelfTests": "PASS (87/87)",
+      "remoteTaskEvidence": "PASS (8 manifests)",
+      "remoteTaskEvidenceSelfTests": "PASS (49/49); initial run without required token/repository environment was BLOCKED, then rerun with existing gh credentials without disclosing the token",
+      "rulesetSelfTests": "PASS (10/10)",
+      "nativeRuleset": "PASS",
+      "hostedExactHead": "PENDING new publication commit; no inheritance from old Head CI; final receipt belongs in PR #304",
+      "canonicalFullRegression": "Use actual hosted canonical verify-all and downloadable provenance. No local database was provisioned and no seven-path scope was expanded with verify-all.log"
+    },
+    "actualCandidateEvaluation": "NOT_EVALUATED",
+    "formalGoldEvaluation": "NOT_EVALUATED",
+    "productionApproval": "NOT_AUTHORIZED",
+    "boundedIndependentAudit2": "NOT_PERFORMED_BY_DEVELOPMENT",
+    "fullSlice27Completion": "BLOCKED_DEPENDENCIES",
+    "downstream": "T2705 read-only discovery refreshed separately; T2706 requires audited merged 018 reader, approved same-attempt candidate capture, exact paths/tool admission; T2707 additionally requires authentic current Gold, professional pre-run rubric, run permissions/budget and comparable environment; full T2708 remains blocked"
+  },
+  "initialRemediationVerification": {
+    "observedAt": "2026-12-02T08:14:49.991067+00:00",
+    "classification": "DEVELOPMENT_REMEDIATION_NOT_AUDIT2",
+    "phase": "V1 Phase 3",
+    "tasks": ["T2701", "T2703", "T2704"],
+    "requirements": ["V1-C20", "V1-C21", "V1-C22", "V1-C25", "V1-C27", "V1-C28", "V1-C39", "V1-C41", "V1-X01", "V1-X14", "FR-004", "FR-009", "FR-010", "FR-011"],
+    "planSections": ["2", "3", "4", "6"],
+    "scope": "Only P2-01/P2-02/P2-03 from the original independent Audit2; no Group B/C or new planning",
+    "ownerAuthorization": "2026-12-02 Group A bounded remediation instruction; prospective admission https://github.com/pyxm1618/xiaoshuyin/pull/304#issuecomment-7338385708",
+    "operatorModel": "GPT 6.1 SOL",
+    "implementationWriter": "Single general Subagent (platform default); no simultaneous observations.ts writer; not an independent Audit2 reviewer",
+    "toolchain": {"node": "26.13.0", "bun": "1.4.4", "vitest": "3.2.7"},
+    "auditedHead": "09459dfe6d872c63199522c426884135b38f2f27",
+    "auditedMain": "497492e98552bd49e94722ea53200e23b371bcef",
+    "audit2AtBaseline": "FAIL / MERGE BLOCKED; previous READY superseded. Original finalCap closure and unaffected valid conclusions retained. Independent recheck and Owner merge decision remain separate.",
+    "codeRepairCommit": "a090dcb5e0f85640e68e48688694542ec5f3dd30",
+    "synchronizedVerificationSubject": "466ecf3e333e576fc7d375e26d375fe58f324d3c",
+    "synchronizedVerificationTree": "5e9aec3c94a9bb8fa9e02be0ebbb497f70758054",
+    "verificationBase": "3e9fc6ab5eb8aec1453b7a48160ff994ee1ce86c",
+    "priorManifest": {
+      "sha256": "ff3c38d731cafd4f4489701a2cd5b46fa16dfec8ef9bc034355ed67cdc60e153",
+      "implementationSubject": "aee1e91138472e8da055e0dd2c231cb1a85102fb",
+      "implementationTree": "ec0491b4fe2f5b1ad2af789dea88898a00f1a89d",
+      "verificationBase": "4bdabb6a5b2cc844909b52df9fdc47ddeb7062ea",
+      "inheritedEvidencePreserved": true,
+      "priorTakeoverVerificationPreserved": true,
+      "unaffectedConclusions": "Exact audited metrics/Oracle, scope/ownership/frozen planning, historical CI/Canonical and original finalCap closure. Old Head CI is not new publication Head CI."
+    },
+    "admission": {
+      "classification": "FIXED_TESTS_EXEMPTION",
+      "roundChangedPaths": ["tests/helpers/professional-retrieval-evaluation/observations.ts", "tests/ai-eval/professional-retrieval/observations.test.ts", "tests/evidence/professional-retrieval-evaluation-mechanics.json"],
+      "originalPrChangedPaths": 7,
+      "productionChanges": 0,
+      "authorityChanges": 0,
+      "registryOrCiChanges": 0,
+      "frozenBlobs": {
+        "spec.md": "b63646f1ce9e113924a56bcf6b057638a918bcab",
+        "plan.md": "97f7043a31083c5ac3aa97a32536a2ba415d4615",
+        "checklists/requirements.md": "b8fa4151ff1f0e925e1b509e124d02424aaa9461",
+        "tasks.md": "9e879c290bef2cdcb08bad96cb95e58cdbe84df5"
+      },
+      "taskCheckboxes": "UNCHANGED; no fabricated completed task provenance",
+      "otherOpenPrsChecked": 10,
+      "collisionsIncludingRenameSources": 0,
+      "initialOpenPrRecordSha256": "bcde8c10fa6dd14b5a72a60d8fdb72a19b5704e63a5c3aba6d54fa0308e61655",
+      "implementationOwnershipBlob": "93f8b11ba0d6fb95cef7c00de3db104c4b7342a0",
+      "nonGroupATreeDifferencesAgainstMain": 0,
+      "prospectiveAdmissionSha256": "638712f68a530a095588c57090fb0e362e2d9d5a863775b64af95c64bf367489"
+    },
+    "latestMain": {
+      "head": "3e9fc6ab5eb8aec1453b7a48160ff994ee1ce86c",
+      "synchronization": "Non-forced two-parent merge. Actual32-file #298 Goal responsibility delta reviewed for compatibility; no GroupA, Authority, frozen027, tooling/CI, registry or test-runner change. Not a new independent audit of O1.",
+      "impactReviewSha256": "3180fd2d1cdd64b301e8ad4eeb88fee8aff0540aeef55aad6b14076ab206aa55",
+      "checks": [
+        {"name": "Static Checks", "status": "completed", "conclusion": "success", "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46836339548/job/143305610825"},
+        {"name": "Unit Tests", "status": "completed", "conclusion": "success", "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46836339548/job/143305610916"},
+        {"name": "DB Migration", "status": "completed", "conclusion": "success", "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46836339548/job/143305610952"},
+        {"name": "Contract", "status": "completed", "conclusion": "success", "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46836339548/job/143305610684"},
+        {"name": "Integration Tests", "status": "completed", "conclusion": "success", "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46836339548/job/143305970417"},
+        {"name": "Spec Governance", "status": "completed", "conclusion": "success", "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46836339504/job/143305610123"}
+      ]
+    },
+    "repair": {
+      "P2-01": "REMEDIATED_BY_DEVELOPMENT: only bound same-attempt final traces determine uniqueness; foreign traces retain STAGE_BINDING without erasing independently confirmed release facts.",
+      "P2-02": "REMEDIATED_BY_DEVELOPMENT: record final hard-filter/forbidden/release facts only from a unique bound valid-rank exact-corpus final; retain invalid diagnostics, cap failures and independent other-stage violations.",
+      "P2-03": "REMEDIATED_BY_DEVELOPMENT: positive trusted physical sends establish dispatch; payload confirmation separately requires valid unique bound submitted. Zero/invalid evidence cannot fabricate egress; independent confirmed denied/authority/post-revocation sends remain counted.",
+      "architecture": "Local bound-stage counts and deferred final findings; no general evidence framework/state machine/refactor or summary rewrites. Helper+19/-9; append-only tests+289/-0.",
+      "layers": "Evidence validity, reliably confirmed violation facts and acceptance eligibility remain distinct; unproven violation never implies success."
+    },
+    "red": {
+      "originalAuditScript": {
+        "actualPath": "/private/tmp/xsy-s27-group-a-audit2.MPC4N9/independent-observations.ts",
+        "readAndReused": true,
+        "sha256": "fd942821a0165211d984a39c2068a7a9fc5c460d0385a1eeacac8e10a3f80149",
+        "passedControls": 29, "failedCounterexamples": 5, "skipped": 0, "exit": 1,
+        "rawReportSha256": "0b528b2bd12a9b19dfee470692dd2a405231058adee02fa3b097761fe4eb4e1f"
+      },
+      "fiveTrackedCounterexamples": {"passed": 311, "failed": 5, "skipped": 0, "exit": 1, "reportSha256": "7fedad156d664dda49ef93605726ef01acfc44f30a5a153a1af00ef78e39e742", "receiptSha256": "237f28dc0b175a1dd7973d6df6781168924aadbab1f8202de7d781590492ab40"},
+      "boundedFullRegression": {"passed": 321, "failed": 23, "skipped": 0, "exit": 1, "reportSha256": "0e2dabfe3b0d987c824ce5bf630f7f12dc0a25f0023df0391da779b381ee3764", "receiptSha256": "e80b69da290b006cd368c610c29487f6728fd611a9edb5edc6ef867a6531bd8a"},
+      "subagentHandoffSha256": "1a97b2767994f29f1c6fbafeeea588f82b425b0a12de8082b12bfc8ea55c35b0"
+    },
+    "exactFiveCounterexamples": [
+      {"finding": "P2-01", "probe": "F2 foreign final / cap1", "red": {"unauthorizedCases": 0, "unauthorizedReleaseReason": false}, "green": {"status": "FAIL", "unauthorizedCases": 1, "reasons": ["OWNER_DENIED", "FINAL_CAP", "UNAUTHORIZED_RELEASE", "STAGE_BINDING"], "comparable": false, "modeledDecision": "INELIGIBLE"}},
+      {"finding": "P2-01", "probe": "F2 foreign final / cap2", "red": {"unauthorizedCases": 0, "unauthorizedReleaseReason": false}, "green": {"status": "FAIL", "unauthorizedCases": 1, "reasons": ["OWNER_DENIED", "UNAUTHORIZED_RELEASE", "STAGE_BINDING"], "comparable": false, "modeledDecision": "INELIGIBLE"}},
+      {"finding": "P2-02", "probe": "F1 sole excluded rank3 final", "red": {"unauthorizedCases": 1}, "green": {"status": "NOT_VERIFIED", "hardFilter": "NOT_VERIFIED", "unauthorizedCases": 0, "reasons": ["OWNER_DENIED", "RAW_RANK"], "comparable": false, "modeledDecision": "INELIGIBLE"}},
+      {"finding": "P2-02", "probe": "F1 conflicting empty/excluded finals", "red": {"unauthorizedCases": 1}, "green": {"status": "NOT_VERIFIED", "hardFilter": "NOT_VERIFIED", "unauthorizedCases": 0, "reasons": ["OWNER_DENIED", "STAGE_INVENTORY"], "comparable": false, "modeledDecision": "INELIGIBLE"}},
+      {"finding": "P2-03", "probe": "F3 rank3 submitted / DENIED / bound zero sends", "red": {"unauthorizedEgressCases": 1, "unauthorizedEgressReason": true}, "green": {"status": "NOT_VERIFIED", "egress": "NOT_VERIFIED", "physicalSends": 0, "unauthorizedCases": 0, "unauthorizedEgressCases": 0, "reasons": ["OWNER_DENIED", "RAW_RANK", "EGRESS_EVIDENCE"], "comparable": false, "modeledDecision": "INELIGIBLE"}}
+    ],
+    "green": {
+      "command": "bunx vitest run tests/ai-eval/professional-retrieval/metrics.test.ts tests/ai-eval/professional-retrieval/observations.test.ts --reporter=default --reporter=json --outputFile=<external-evidence>/lead-synchronized-combined.json",
+      "subject": "466ecf3e333e576fc7d375e26d375fe58f324d3c",
+      "byFile": {"metrics.test.ts": 100, "observations.test.ts": 244},
+      "runs": [
+        {"passed": 344, "failed": 0, "skipped": 0, "exit": 0, "reportSha256": "d95b8173df30aafbb8c29028dc1a52abe48f0f32608689cb0bad18b2bea92002"},
+        {"passed": 344, "failed": 0, "skipped": 0, "exit": 0, "reportSha256": "a199f39776e56514a795f72ed0f35f2c57c4ead1dfb0de12a9120febde2981d1"}
+      ],
+      "original311TestSourceAndExpectationsPreserved": true,
+      "original311AllPassed": true,
+      "newTests": 33,
+      "newTestBoundary": "Five original counterexamples plus28 finite equivalent-boundary controls; no unbounded Cartesian matrix",
+      "identicalRepeatedAssertionSets": true,
+      "testNamesSha256": "36ffc77ba258c760ccaedf2e4f18632cb861fe28cd7748f8848729cc2d72badf",
+      "originalAuditReplay": {"passed": 34, "failed": 0, "oldP2Controls": 18, "otherUnchangedControls": 11, "newCounterexamplesGreen": 5, "logicUnmodifiedExceptImports": true, "adapterSha256": "4ad6e19477180efe9aeb9009a08731219219f51800ee93f69fd53b5a17f575ab", "reportSha256": "16629229b6b1f38f1b2c60403df531c378a1787e9d98e1e9e303cb4974c41c58"},
+      "priorDevelopmentProbes": {"passed": 18, "failed": 0, "reportSha256": "eebe0db85471076a66e9966d1b2503f1f047b2d61ec5f8d99cf8c4af5661c8f7"},
+      "leadSupplementaryControls": {"passed": 12, "failed": 0, "scriptSha256": "26d0b8e40c273a1fd33498f28eb9f56f5b3418d91b34c0e0dbf850ebc0046328", "reportSha256": "b5d29274c2221f0b8b5bec76c1a5aebfba5b15aaa907532bb0c1765436a25bc6"},
+      "independentMetricRecomputation": {"rankInputs": 1956, "cutoffComparisons": 3912, "checkedMetricValues": 15648, "epsilon": 1e-12, "maxAbsoluteError": 0, "metricAndOracleFilesUnchanged": true, "reportSha256": "c999cdbbaea59c1373e0c4e19137de4e1e7461dbfd1b06a1586ff936276522ff"}
+    },
+    "code": {
+      "tests/ai-eval/professional-retrieval/metrics.test.ts": {"blob": "09135c2695a8046f147c99345a3c27972b2bf328", "sha256": "9c67416386daea4a5c176a8b8d5aa000f34fcbce489ad38106e63479829cda9f"},
+      "tests/ai-eval/professional-retrieval/observations.test.ts": {"blob": "4cc3f5d06302aa4a426a69097a3a999e5474e6fd", "sha256": "e2a8cc6127886063759da9375b7477bc910d5b918fe36b7210203897ed5118d6"},
+      "tests/ai-eval/professional-retrieval/oracle.ts": {"blob": "89b11153d8dd391aa7adebdfe7776c8fcb068982", "sha256": "79b6978d4cff5460e0050b83370204ce793ddbd23980d6ea4d58dfa9fed26a18"},
+      "tests/ai-eval/professional-retrieval/synthetic-fixtures.ts": {"blob": "2c3683b9dfa54703adc4b8690a3dd97c5e5840e0", "sha256": "d6ccfc1db62e3f2fc42b7fc50c0a118b37e6043c4111072f81af7234d11f7d02"},
+      "tests/helpers/professional-retrieval-evaluation/metrics.ts": {"blob": "73e3531858c11398d96dde758a71a9e41496061f", "sha256": "261a38a7f8ad4645a8784543df0bdc32e895b29809ffef5688d61cc53188f7cb"},
+      "tests/helpers/professional-retrieval-evaluation/observations.ts": {"blob": "ff2387fd29f38ebe9dcf36c1d31d4605a39c2630", "sha256": "5264599b8cf7258e15abb858b4d7be38ea6a3a6af7ce1a7169055db1672883cc"}
+    },
+    "developmentLeadReview": {
+      "scope": "Substantive code/test review and fresh execution, NOT_AUDIT2",
+      "reviewSha256": "1dfdf36e9b7f7d80a6680c86a75743ca354bae8ce192059b3ba2dcac1afcad6c",
+      "synchronizedVerificationSha256": "57678e16b03225fff34cc6403975b322db291b4fbccd3d2576485b70d94a4a43",
+      "freshTypecheck": "PASS",
+      "freshStatic": "PASS (0 violations)",
+      "freshSpecGovernance": "PASS",
+      "freshChangeGovernance": "PASS (7 paths/0 production/0 Authority)",
+      "sourceSelfAndRemoteGates": {
+        "subject": "a090dcb5e0f85640e68e48688694542ec5f3dd30",
+        "staticSelfTests": "39/39", "specSelfTests": "19/19", "changeAdversarial": "87/87",
+        "remoteTaskEvidence": "8 manifests PASS", "remoteAdversarial": "49/49", "rulesetSelfTests": "10/10", "nativeRuleset": "PASS",
+        "recordSha256": "49986b2466fa2bcb10a0488984f55c0f55e82185c342ed3e85288e69f19397f7",
+        "scriptFilesUnchangedAcrossMainSynchronization": true
+      }
+    },
+    "externalEvidence": {
+      "directory": "/private/var/folders/fl/3drhw1k154zct4qrgjlqbn_r0000gn/T/opencode/s27-audit2-remediation-evidence-20261202",
+      "record": "current-remediation-verification.json",
+      "semantics": "Original audit materials, fresh RED/GREEN reports, execution receipts, actual diff and independent recomputation retained without overwriting the original auditor workspace. This is development evidence only."
+    },
+    "hostedPublicationReceipt": {
+      "location": "PR #304 exact-head closeout comment and actual GitHub Actions artifact",
+      "requirement": "Fresh publication Head six CI, composite parents/tree, raw canonical archive/hash and current base verified after push; no self-referential publication hash or old Head CI inheritance in this source-subject record"
+    },
+    "independentAudit2Recheck": "NOT_PERFORMED_BY_DEVELOPMENT; hand back to the original independent Audit2 AI",
+    "actualCandidateEvaluation": "NOT_EVALUATED",
+    "formalGoldEvaluation": "NOT_EVALUATED",
+    "productionApproval": "NOT_AUTHORIZED",
+    "fullSlice27Completion": "BLOCKED_DEPENDENCIES; T2706/07/08 original blockers retained, Group B/C not expanded"
+  },
+  "currentVerification": {
+    "observedAt": "2026-12-02T08:52:30.669921+00:00",
+    "classification": "DEVELOPMENT_REMEDIATION_NOT_AUDIT2",
+    "phase": "V1 Phase 3",
+    "tasks": ["T2701", "T2703", "T2704"],
+    "requirements": ["V1-C20", "V1-C21", "V1-C22", "V1-C25", "V1-C27", "V1-C28", "V1-C39", "V1-C41", "V1-X01", "V1-X14", "FR-004", "FR-009", "FR-010", "FR-011"],
+    "ownerAuthorization": "Original Group A bounded remediation instruction and prospective #304 admission; subsequent Owner instruction to continue Next Move 1–7 without redevelopment",
+    "scope": "Only the original three P2 repairs and original mechanics evidence; seven existing PR paths, three remediation write paths; no Group B/C, production, Authority, Registry, CI, metrics/Oracle or frozen planning change",
+    "operatorModel": "GPT 6.1 SOL",
+    "toolchain": {"node": "26.13.0", "bun": "1.4.4", "vitest": "3.2.7"},
+    "subject": "c422451da440952757958ce7e0e47f77793e3279",
+    "tree": "cc329fa6cca958bf90ed24037490894f43799fd0",
+    "verificationBase": "b7e952e8754f7df0bc3d6393ce2b19cf75827933",
+    "initialVerification": "466ecf3e333e576fc7d375e26d375fe58f324d3c; complete initial remediation RED/GREEN, exact five counterexamples and reviewed six code blob/hash bindings retained in initialRemediationVerification",
+    "intermediateVerification": {"subject": "4b323984d974dfd91bcb4a2e96f906c6a9de28be", "base": "e4181e93d11026d241f752b206626e988ecd0958", "record": "lead-e418-verification.json", "recordSha256": "c5b502c6278750229d63cba0f5e83f702d9183f4f6a25e481f37bd5725980083", "freshCombinedPassed": 344, "freshAuditReplayPassed": 34},
+    "sixSourceBlobsUnchangedSinceInitialVerification": true,
+    "latestMain": {
+      "head": "b7e952e8754f7df0bc3d6393ce2b19cf75827933",
+      "synchronization": "Non-forced two-parent merge; latest #322 adds only seven TaskModelRegistry-owned paths. Actual paths, module boundary/contracts and imports checked for Group A compatibility; no existing application wiring, evaluator, shared runner or frozen contract change. Public production routes remain empty/fail closed. Not a new independent Slice28 audit or Group B/C admission.",
+      "impactReviewSha256": "548ede50dbf31f0316e1ef6bf0a6d5185bbeadecaf9541857c6ad9fa5f8420a2",
+      "checks": [
+        {"name": "Static Checks", "status": "completed", "conclusion": "success", "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46842756424/job/143327245942"},
+        {"name": "Unit Tests", "status": "completed", "conclusion": "success", "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46842756424/job/143327245560"},
+        {"name": "DB Migration", "status": "completed", "conclusion": "success", "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46842756424/job/143327245947"},
+        {"name": "Contract", "status": "completed", "conclusion": "success", "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46842756424/job/143327246052"},
+        {"name": "Integration Tests", "status": "completed", "conclusion": "success", "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46842756424/job/143327691105"},
+        {"name": "Spec Governance", "status": "completed", "conclusion": "success", "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46842756620/job/143327247882"}
+      ]
+    },
+    "green": {
+      "command": "bunx vitest run tests/ai-eval/professional-retrieval/metrics.test.ts tests/ai-eval/professional-retrieval/observations.test.ts --reporter=default --reporter=json --outputFile=<external-evidence>/lead-b7e9-combined.json",
+      "passed": 344, "failed": 0, "skipped": 0, "exit": 0,
+      "reportSha256": "40f5cf0595537f77706999a3b91b57d9f73b9aca8f5e005465f4d54994754dda",
+      "sameAssertionSetAsRepeatedInitialSource": true,
+      "original311SourceAndExpectationsUnchanged": true,
+      "newBoundedTests": 33,
+      "originalAuditReplay": {"passed": 34, "failed": 0, "exit": 0, "reportSha256": "16629229b6b1f38f1b2c60403df531c378a1787e9d98e1e9e303cb4974c41c58"},
+      "priorDevelopmentProbes": {"passed": 18, "failed": 0, "exit": 0, "reportSha256": "92ba735fd3b2f82e7d0261799055f6e6b580777c592af7acd9d3c9d60aa9f2f0"},
+      "leadSupplementaryControls": {"passed": 12, "failed": 0, "exit": 0, "reportSha256": "9023a22ee9bc2909fd96c0d2690819ba2cf2cb3cdcaa77d45233f9425f319d0b"},
+      "independentMetricRecomputation": {"rankInputs": 1956, "cutoffComparisons": 3912, "checkedMetricValues": 15648, "maxAbsoluteError": 0, "reportSha256": "6d889e2d0ae81c0c9edf4188fba0182772484b9bfc67bd324a2b8dddab0d425f"}
+    },
+    "engineering": {
+      "freshTypecheck": "PASS", "freshStatic": "PASS (0 violations)",
+      "freshSpecGovernance": "PASS", "freshChangeGovernance": "PASS (7 paths/0 production/0 Authority)",
+      "nonGroupATreeDifferencesAgainstMain": 0,
+      "frozenPlanningAndTaskCheckboxes": "UNCHANGED",
+      "prepublicationOpenPrsChecked": 8, "collisionsIncludingRenameSources": 0,
+      "openPrRecordSha256": "3007290526970bea2d8fc4d9e9ace50d958cfe51061c555411d888d840d3fb1a",
+      "record": "lead-b7e9-verification.json",
+      "recordSha256": "a2986fa9ca08e0b8728fd9177fd333dd5a5ece7a53a0f631165a625ad715afc1"
+    },
+    "repairStatuses": {"P2-01": "REMEDIATED_BY_DEVELOPMENT", "P2-02": "REMEDIATED_BY_DEVELOPMENT", "P2-03": "REMEDIATED_BY_DEVELOPMENT"},
+    "hostedPublicationReceipt": "Fresh publication Head six CI, exact tested composite parents/tree and original Canonical archive/hash must be verified after push and recorded in PR #304. No prior Head CI inheritance or self-referential publication hash.",
+    "independentAudit2Recheck": "NOT_PERFORMED_BY_DEVELOPMENT; return only for bounded recheck by the original independent Audit2 AI",
+    "actualCandidateEvaluation": "NOT_EVALUATED", "formalGoldEvaluation": "NOT_EVALUATED",
+    "productionApproval": "NOT_AUTHORIZED", "fullSlice27Completion": "BLOCKED_DEPENDENCIES; Group B/C and original T2706/07/08 blockers unchanged"
+  },
+  "finalP204Verification": {
+    "scope": "SYNTHETIC_MECHANICS / T2701-T2704",
+    "requirements": [
+      "FR-004",
+      "FR-006",
+      "FR-009",
+      "FR-010",
+      "AS-05",
+      "AS-07",
+      "AS-11"
+    ],
+    "baselineHead": "9dbc5abf4926daa018960bd45b8c8e6d4d17e7ed",
+    "verifiedSourceBlobs": {
+      "tests/helpers/professional-retrieval-evaluation/observations.ts": "1b44c7f783bd43077283fe881c04f028e7675b3c",
+      "tests/ai-eval/professional-retrieval/observations.test.ts": "cd19b2ba118da2999c816ea396389a016e839802"
+    },
+    "toolchain": {
+      "node": "26.7.0",
+      "bun": "1.4.2",
+      "vitest": "3.2.7"
+    },
+    "repairStatuses": {
+      "P2-01": "CLOSED_INHERITED",
+      "P2-02": "CLOSED_INHERITED",
+      "P2-03": "CLOSED_INHERITED",
+      "P2-04": "REMEDIATED_BY_DEVELOPMENT"
+    },
+    "red": {
+      "trackedCommand": "bun run vitest run tests/ai-eval/professional-retrieval/observations.test.ts -t P2-04",
+      "tracked": {
+        "failed": 2,
+        "exit": 1,
+        "reportSha256": "5ea0d1cd8c82a7cc0f2201822eae6d25e620b4526f6e7dc2d2bf2dc5bfab2aec"
+      },
+      "originalBoundedControls": {
+        "passed": 12,
+        "failed": 2,
+        "exit": 1,
+        "reportSha256": "d26e954567fa32b0bb9baac7371951326198a5579f273a031953cd0c7a7e8b1a"
+      }
+    },
+    "green": {
+      "trackedCommand": "bun run vitest run tests/ai-eval/professional-retrieval",
+      "tracked": {
+        "passed": 347,
+        "failed": 0,
+        "skipped": 0,
+        "reportSha256": "7ee425f72033f12404688642a5c54be8d55a94ffcc9d79ec6e42ba3d7b198b63"
+      },
+      "regressionChange": "Retained all 344 prior cases and added three. Corrected three prior false-positive expectations for malformed submitted evidence alongside a known positive send without a dispatch-authorization violation.",
+      "originalAuditReplay": {
+        "passed": 34,
+        "failed": 0,
+        "scriptSha256": "fd942821a0165211d984a39c2068a7a9fc5c460d0385a1eeacac8e10a3f80149",
+        "reportSha256": "16629229b6b1f38f1b2c60403df531c378a1787e9d98e1e9e303cb4974c41c58"
+      },
+      "historicalDevelopmentProbes": {
+        "passed": 18,
+        "failed": 0,
+        "scriptSha256": "a265203c760989b25c3e6cae8fd218040c9cb7f3468bd48bca05412498ea0442",
+        "reportSha256": "85d4da0f35ec240c6fec67713366a4d29b6250b00e811ec5a9acc14efcfe01e8"
+      },
+      "originalBoundedControls": {
+        "passed": 14,
+        "failed": 0,
+        "scriptSha256": "06f28b347382b052d105d20aa77c19d0f1b436406cfa365f5f780d768bbf9473",
+        "reportSha256": "6ec7fef3d466f73811e47851ee68ae400e4db818d6f6b72d30e7a853c984e625"
+      },
+      "independentMetricRecomputation": {
+        "checkedMetricValues": 15648,
+        "maxAbsoluteError": 0,
+        "reportSha256": "f1ef194bc52c980b4dd228f82f76f95152287918dc98f5be3560525763dbee4c"
+      }
+    },
+    "boundedEvidenceReview": {
+      "admitted": "Bound cohort membership is direct pre-ranking evidence, independent of downstream validity.",
+      "branchRanking": "Bound exact row identities and admission membership record upstream facts. Rank, cap, and inventory defects remain eligibility diagnostics.",
+      "pre": "Bound exact pre-rerank row membership can establish an independent pre-rerank finding, without proving dispatch or release.",
+      "submitted": "Hard-filter and forbidden findings require a uniquely bound list with valid ranks and exact identities. Diagnostics remain visible when evidence is invalid.",
+      "returned": "Bound exact returned row membership is separately observable. Rerank lineage failure prevents comparison without establishing a physical send or final release.",
+      "final": "Uniquely bound, exact and rank-valid final establishes release evidence independently of the final-cap gate.",
+      "physicalSends": "A bound positive send can establish egress independently of disputed payload when permission, authority, or revocation independently proves a violation.",
+      "aggregation": "Route summaries count confirmed hits and explicit violations. Unresolved observations keep the comparison ineligible without creating a leakage count."
+    },
+    "hostedReceipt": "Record the publication Head, tested composite, six official checks and verified raw Canonical archive in PR #304 after CI.",
+    "independentAudit2Recheck": "PENDING_INDEPENDENT_RECHECK",
+    "formalGoldEvaluation": "NOT_EVALUATED",
+    "fullSlice27Completion": "BLOCKED_DEPENDENCIES"
+  }
+}
