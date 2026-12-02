@@ -708,6 +708,50 @@ function unitMap(registry) {
   return map;
 }
 
+const AUTH139_POLICY = ".specify/authority-139-compatibility.json";
+const AUTH139_HELPER = ".specify/scripts/authority-139-compatibility.mjs";
+const AUTH139_TEST = "tests/domain/authority-139-contracts.test.ts";
+function trustedAuthority139(opts, flag, request, errors) {
+  let source;
+  try { source = textAt(opts.base, AUTH139_HELPER); }
+  catch { errors.push("AUTH139: trusted base interpreter is missing; consumer cannot introduce it."); return null; }
+  const result = spawnSync(process.execPath, ["--input-type=module", "--eval", source, "--", flag], {
+    cwd: root, encoding: "utf8", input: JSON.stringify(request), maxBuffer: 16 * 1024 * 1024,
+  });
+  let response;
+  try { response = JSON.parse(result.stdout); } catch { errors.push("AUTH139: invalid trusted interpreter result."); return null; }
+  if (result.status !== 0 || response.ok !== true) { errors.push(response.error || "AUTH139: trusted check failed."); return null; }
+  return response.result ?? response;
+}
+function validateAuthority139PolicyChange(changed, opts, errors) {
+  if (!changed.includes(AUTH139_POLICY)) return;
+  const forbidden = changed.filter((file) => AUTHORITY_DOCS.includes(file) || file.startsWith("specs/") ||
+    isProductPath(file) || file.startsWith(".specify/authority-impacts/"));
+  if (forbidden.length) errors.push("AUTH139 policy admission must be separate from Authority/spec/product/impact changes: " + forbidden.join(", "));
+  const policy = readJson(AUTH139_POLICY, errors);
+  if (!policy || policy.schemaVersion !== 1 || policy.authorityUnitId !== "AUTH-V1T-139" ||
+      JSON.stringify(Object.keys(policy).sort()) !== JSON.stringify(["authorityUnitId", "schemaVersion", "transitions"]) || !Array.isArray(policy.transitions)) {
+    errors.push("AUTH139: invalid finite transition registry."); return;
+  }
+  if (policy.transitions.length === 0) return; // Bootstrap tooling grants no transition.
+  if (changed.length !== 1) errors.push("AUTH139 exact transition grants require a separate policy-only change.");
+  if (!trustedAuthority139(opts, "--policy", {base:opts.base, policy}, errors)) return;
+  try {
+    const registry = JSON.parse(textAt(opts.base, AUTHORITY_UNIT_REGISTRY));
+    const unit = registry.documents.flatMap((doc) => doc.units).find((entry) => entry.id === "AUTH-V1T-139");
+    if (unit?.lifecycle !== "IMPLEMENTED" || unit.downstreamBindings.length !== 8 ||
+        unit.downstreamBindings.reduce((n,b)=>n+b.requirements.length,0) !== 13) {
+      errors.push("AUTH139 transition admission requires the real merged base topology."); return;
+    }
+    for (const grant of policy.transitions) {
+      if (grant.previousDocBlobSha !== gitBlobSha(blobAt(opts.base, "Docs/V1技术设计.md"))) errors.push("AUTH139 grant old Doc identity is not current base.");
+      for (const path of [AUTH139_HELPER, AUTH139_TEST]) {
+        if (grant.reviewedTestBlobs[path] !== gitBlobSha(blobAt(opts.base,path))) errors.push("AUTH139 test review must bind actual base source: " + path);
+      }
+    }
+  } catch (error) { errors.push("AUTH139 transition admission: " + error.message); }
+}
+
 function validateAuthorityImpact(changed, opts, errors) {
   const authorityChanged = changed.filter((file) => AUTHORITY_DOCS.includes(file)).sort();
   const impactFiles = changed.filter((file) => /^\.specify\/authority-impacts\/[^/]+\.json$/.test(file));
@@ -902,6 +946,15 @@ function validateAuthorityImpact(changed, opts, errors) {
     }
     if (downstream.length === 0) {
       errors.push("Substantive Authority Unit " + unit.id + " requires non-empty downstream convergence.");
+      continue;
+    }
+
+    if (impact.convergenceMode !== undefined) {
+      if (impact.convergenceMode !== "AUTHORITY_ONLY_COMPATIBILITY_V1" || unit.id !== "AUTH-V1T-139") {
+        errors.push("Unsupported finite Authority convergence mode/unit.");
+      } else {
+        trustedAuthority139(opts, "--request", { base: opts.base, head: opts.head, impact }, errors);
+      }
       continue;
     }
 
@@ -1401,6 +1454,7 @@ console.log("  product implementation files: " + changed.filter(isProductPath).l
 console.log("  authority docs changed: " + changed.filter((file) => AUTHORITY_DOCS.includes(file)).length);
 
 validateChangeBinding(changed, opts, errors);
+validateAuthority139PolicyChange(changed, opts, errors);
 validateAuthorityImpact(changed, opts, errors);
 validateTaskCompletionEvidence(changed, opts, errors);
 

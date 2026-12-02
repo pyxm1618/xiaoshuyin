@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "phase": "BASELINE",
+  "managerOnly": true,
+  "sourceDisclosureRequired": true,
+  "zeroBusinessWrites": true,
+  "kind": "GOAL_CURRENT_READ",
+  "mutationEndpoint": "POST /api/v1/cases/:id/goals",
+  "saveAndConfirmSeparate": true
+}
