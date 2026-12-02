@@ -8,11 +8,11 @@
 
 ## Implementation sequence
 
-- [ ] T1823 [REQ:V1-C34,V1-X01;V1T-§13.1/§32.6;S18-O01,S18-O03,S18-O04;S18-A01,S18-A04,S18-A05] 结构合同、017 语义与交叉验证 [VERIFY:tests/eval/professional-retrieval-gold-contract.test.ts packages/contracts/src/professional-retrieval-gold.ts]
-  - 依赖 Read-only preflight。先验证可机械检测错误与矛盾的 RED，再实现四输入合同、canonicalJsonV1 哈希和精确引用。V01 验证分立状态、失效不抬升和内容、版本、来源与引用不一致均拒绝。
+- [ ] T1823 [REQ:V1-C34,V1-X01;V1T-§13.1/§32.6;S18-O01,S18-O03,S18-O04,S18-O05;S18-A01,S18-A02,S18-A04,S18-A05] 结构合同、017 语义与交叉验证 [VERIFY:tests/eval/professional-retrieval-gold-contract.test.ts packages/contracts/src/professional-retrieval-gold.ts]
+  - 依赖 Read-only preflight。先验证可机械检测错误与矛盾的 RED，再实现四输入合同、canonicalJsonV1 哈希和精确引用。V01 验证分立状态、失效不抬升和内容、版本、来源与引用不一致均拒绝。纯结构校验拒绝缺失或错误的 `fixture_kind`，包括重算整组摘要后仍自洽的工件。
 
 - [ ] T1824 [REQ:V1-C34,V1-X01;V1T-§32.6/§32.10;S18-O02,S18-O03,S18-O05;S18-A01,S18-A02,S18-A03] 固定提交读取与结构结果输出 [VERIFY:tests/eval/professional-retrieval-gold-validator.test.ts scripts/validate-professional-retrieval-gold.mjs]
-  - 依赖 T1823。V02 先覆盖两个不同提交、工作区变动、缺文件、版本别名、目录逃逸和 symlink，再做实际 Git 读取。只输出结构结论及精确身份。无真实资料、审批或当前有效性断言。
+  - 依赖 T1823。V02 先覆盖两个不同提交、工作区变动、缺文件、版本别名、目录逃逸、symlink 和摘要重算后缺标或错标，再做实际 Git 读取。读完 manifest 即检查标记，失败时不取其余文件。只输出结构结论及精确身份。无真实资料、审批或当前有效性断言。
 
 - [ ] T1825 [REQ:V1-C34,V1-X01;V1T-§32.6/§32.10;S18-O01,S18-O02,S18-O03,S18-O04,S18-O05;S18-A01,S18-A02,S18-A03,S18-A04,S18-A05] 有界证据、路径与审计交接 [VERIFY:tests/eval/professional-retrieval-gold-contract.test.ts tests/eval/professional-retrieval-gold-validator.test.ts .specify/change-bindings/018-professional-retrieval-gold-structure.json]
   - 依赖 T1823–T1824。重跑 V01–V04，记录 exact head、命令及结果和合成输入出处。未满足任一验收前不报告结构交付。提交新的独立 Audit 2 与 Owner 合并流程。

@@ -20,7 +20,7 @@
 - **S18-O02 固定版本读取。** 输入为本地 Git 仓库、完整提交 OID 和精确 dataset_version。只读取该提交中合成结构夹具专用目录下的四组普通文件，校验目录与工件身份。拒绝分支及标签名、短 SHA、`latest` / `current`、目录逃逸、缺件及非普通文件。Git 工作区修改不能改变读取结果。路径和内容都取自指定提交，无网络获取。
 - **S18-O03 结构一致性。** 校验确定性 SHA-256、自哈希排除、跨文件版本和引用、case 唯一性、缺件、同一项正负重叠及 UNKNOWN 与预期空结果的冲突。结构可解析但权威不明时，返回 `STRUCTURE_ONLY` 与 `authorityStatus=UNAVAILABLE`。位置或内容错误返回有明确原因的 `STRUCTURE_INVALID`。固定版本读取也不构成对当前有效性的重新核验。
 - **S18-O04 017 精确元数据。** 知识稳定身份为 `knowledgeId + semanticVersion`。版本成员绑定 `contentHash`、`sourceSetHash`、精确 Scene/package，并分开表达 lifecycle、review、validity。知识 lifecycle 采用 `CANDIDATE/PUBLISHED/SUPERSEDED/RETIRED/EXPIRED`，review 采用 `PENDING/CURRENT/NEEDS_REVIEW`，validity 采用 `UNKNOWN/VALID/INVALID`。结构正向资格断言只允许 `PUBLISHED/CURRENT/VALID`，其余仅作显式排除情形。历史 Spec §§10、11.3、C18-13 的 Knowledge `DRAFT/REVIEWED` 统一解释为“未发布或当前不符合资格”的测试概念，不是 017 字段值。Gold artifact 的 `DRAFT` 仍是自身 lifecycle。结构断言不产生真实资格。
-- **S18-O05 合成与隔离。** 测试在临时本地 Git 仓库生成干净、明确合成的工件。零真实家庭数据、专业语料与专业 Gold 标签。当前范围不接入 DB、RLS runtime、服务、provider、模型、Promptfoo、027、发布目录或生产应用，也不引入依赖或新的权威登记。暂不实现 retirement/revalidation 事件处理、语料代表性判定、真实 approval resolve 或当前有效期判定。
+- **S18-O05 合成与隔离。** 测试在临时本地 Git 仓库的合成专用路径生成四文件工件。每组工件的 `manifest.json` 必须有 `fixture_kind: "SYNTHETIC"`，该字段与其余内容一起参与 `manifest_hash`。固定版本读取器在加载其余文件之前核对标记，独立结构校验也必须核对。缺失或错误标记即使所有摘要重新计算一致，也返回 `STRUCTURE_INVALID`。零真实家庭数据、专业语料与专业 Gold 标签。当前范围不接入 DB、RLS runtime、服务、provider、模型、Promptfoo、027、发布目录或生产应用，也不引入依赖或新的权威登记。暂不实现 retirement/revalidation 事件处理、语料代表性判定、真实 approval resolve 或当前有效期判定。
 
 这里的独立准入候选只适用于 S18-O01–05。完整 Slice 18 仍需 T1801 的 16 项、真实材料和另外授权。历史遗留的 017 生命周期投影在本段由 S18-O04 收敛，完整规划重开时继续对历史条款逐项收敛。
 
@@ -29,7 +29,7 @@
 | 场景 | 可观测结果 |
 | --- | --- |
 | S18-A01 正确合成结构与固定提交、同版第二次读取 | 两次结果完全相同，输出锁定提交、精确版本与摘要，以及 `STRUCTURE_ONLY/UNAVAILABLE`。 |
-| S18-A02 伪造成功状态或填满合成签发字段 | 不出现任何当前有效、专业批准、生产发布或路由可用的结果。 |
+| S18-A02 伪造成功状态、填满合成签发字段、删除或替换合成标记 | 合法标记仍只允许结构结果。缺失或错误标记在结构校验和固定读取都失败，即使重算全部摘要也一样。 |
 | S18-A03 版本别名、缺件、换文件为 symlink、工作区有未提交改动 | 前三类明确失败，工作区不干扰固定提交结果。提交必须已在本地存在。 |
 | S18-A04 改内容、版本、来源摘要、审批引用、重复 case 或重叠正负项 | 不接受哈希、引用或状态矛盾。JSON 对象字段重排不改变语义哈希。 |
 | S18-A05 两层状态混用、CANDIDATE 冒充或 PUBLISHED + NEEDS_REVIEW/INVALID | 知识状态的 DRAFT/REVIEWED 值无效；非当前有效知识只能作为显式排除结构。 |
