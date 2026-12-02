@@ -89,6 +89,8 @@ const FROZEN_SCHEMAS = [
   'ConsentDependencyRef',
   'PackageDependencyRef',
   'GoalDependencyRef',
+  'GoalResponsibilityParticipationReceipt',
+  'GoalResponsibilityParticipationRequest',
   'VersionedKeyDependencyRef',
   'DependencyRef',
   'ProblemFormulationContent',
