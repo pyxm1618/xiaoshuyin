@@ -22,6 +22,10 @@ const SERVICE_PATH = fileURLToPath(
 );
 
 const source = readFileSync(SERVICE_PATH, 'utf8');
+const repositorySource = readFileSync(
+  new URL('../../packages/domain/src/problem-formulations.ts', import.meta.url),
+  'utf8'
+);
 
 /**
  * Extract a function body by brace matching, ignoring braces inside comments,
@@ -219,9 +223,9 @@ const presentInTransaction = extractFunctionBody(
   'export async function presentProblemFormulationInTransaction('
 );
 const savepointHelper = extractFunctionBody(source, 'async function executeIdempotentBusiness(');
-const savepointNameHelper = extractFunctionBody(
-  source,
-  'function nextBusinessSavepointName('
+const repositorySavepoint = extractFunctionBody(
+  repositorySource,
+  'export async function openFormulationBusinessSavepoint('
 );
 
 describe('Slice 8 single authoritative implementation (static)', () => {
@@ -294,14 +298,22 @@ describe('Slice 8 single authoritative implementation (static)', () => {
   });
 
   it('keeps a savepoint (never a nested transaction) with caller-safe unique names', () => {
-    expect(savepointHelper).toContain('SAVEPOINT');
-    expect(savepointHelper).toContain('ROLLBACK TO SAVEPOINT');
-    expect(savepointHelper).not.toContain("'BEGIN'");
-    expect(savepointHelper).not.toContain("'COMMIT'");
-    expect(savepointHelper).toContain('nextBusinessSavepointName()');
-    // One counter-derived name per invocation: no collision with caller names.
-    expect(savepointNameHelper).toContain('pf_business_');
-    expect(savepointNameHelper).toContain('savepointSequence += 1');
+    expect(savepointHelper).toContain('openFormulationBusinessSavepoint(tx)');
+    expect(savepointHelper).toContain('savepoint.release()');
+    expect(savepointHelper).toContain('savepoint.rollback()');
+    expect(repositorySavepoint).toContain('SAVEPOINT');
+    expect(repositorySavepoint).toContain('ROLLBACK TO SAVEPOINT');
+    expect(repositorySavepoint).not.toMatch(/['`](BEGIN|COMMIT)\b/);
+    expect(repositorySavepoint).toContain('pf_business_');
+    expect(repositorySavepoint).toContain('savepointSequence += 1');
+  });
+
+  it('delegates database work from the Slice 8 transaction orchestration', () => {
+    const privateAuth006 = extractFunctionBody(
+      source, 'async function resolveProblemFormulationReviewState('
+    );
+    const slice8Source = stripComments(source.replace(privateAuth006, ''));
+    expect(slice8Source).not.toMatch(/\btx\s*\.\s*query\s*\(/);
   });
 
   it('adds no Slice 12 production surface', () => {

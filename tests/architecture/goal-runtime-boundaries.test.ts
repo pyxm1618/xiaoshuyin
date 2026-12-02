@@ -5,16 +5,16 @@ import { getCurrentNoticeHash } from '@xiaoshuyin/compliance';
 
 const ROOT = new URL('../..', import.meta.url).pathname;
 const COMMAND_OWNER = 'apps/server/api/src/services/goals.ts';
-// Forward-only migration discipline: 026 is the origin definition, 031 is the
-// Finding #1 PACKAGE supersession, and 037 is the current effective definition
-// after A/#2 target-compliance revalidation. These are historical lineage, not
-// three simultaneous runtime authorities: only the last definition is effective.
+// Each forward migration replaces the same formal transition. The last
+// definition includes verification of exact protected responsibility evidence.
 const TRANSITION_ORIGIN =
   'db/migrations/026_common_core_goal_confirm_goal_runtime.sql';
 const TRANSITION_PACKAGE_SUPERSESSION =
   'db/migrations/031_common_core_goal_confirm_goal_package_dependency.sql';
-const TRANSITION_OWNER =
+const TRANSITION_TARGET_REVALIDATION =
   'db/migrations/037_goal_target_compliance_revalidation.sql';
+const TRANSITION_OWNER =
+  'db/migrations/059_goal_self_responsibility.sql';
 const TRANSITION_DECLARATION = 'FUNCTION app.confirm_goal_transition(';
 
 function walk(dir: string): string[] {
@@ -45,8 +45,11 @@ describe('Common Core Goal authority boundaries', () => {
     expect(writers).toEqual([
       TRANSITION_ORIGIN,
       TRANSITION_PACKAGE_SUPERSESSION,
+      TRANSITION_TARGET_REVALIDATION,
       TRANSITION_OWNER,
     ]);
+    const effectiveTransition = readFileSync(join(ROOT, TRANSITION_OWNER), 'utf8');
+    expect(effectiveTransition).toContain(`CREATE OR REPLACE ${TRANSITION_DECLARATION}`);
   });
 
   it('places the A2010 COMPLETED gate before the owned transition', () => {

@@ -654,12 +654,54 @@ export const ParticipationResponseDto = z.strictObject({
 });
 export type ParticipationResponseDtoType =
   z.infer<typeof ParticipationResponseDto>;
+// Every DB-backed integer version is bounded to PostgreSQL integer.
+export const PG_INTEGER_MAX = 2147483647;
+
+const GoalResponsibilityVersion = z.number().int().min(1).max(PG_INTEGER_MAX);
+
+export const GoalResponsibilityParticipationRequest = z.discriminatedUnion('operation', [
+  z.strictObject({
+    operation: z.literal('CONFIRM_GOAL_RESPONSIBILITY'),
+    goalId: z.string().uuid(),
+    goalVersion: GoalResponsibilityVersion,
+    expectedCaseVersion: GoalResponsibilityVersion,
+    responsibility: z.string().trim().min(1).max(2000),
+    idempotencyKey: ParticipationIdempotencyKey.optional(),
+  }),
+  z.strictObject({
+    operation: z.literal('RETRACT_GOAL_RESPONSIBILITY'),
+    assertionId: z.string().uuid(),
+    idempotencyKey: ParticipationIdempotencyKey.optional(),
+  }),
+]);
+export type GoalResponsibilityParticipationRequestType =
+  z.infer<typeof GoalResponsibilityParticipationRequest>;
+
+const goalResponsibilityReceiptFields = {
+  participationId: z.string().uuid(),
+  goalId: z.string().uuid(),
+  basisGoalVersion: GoalResponsibilityVersion,
+  assertionId: z.string().uuid(),
+  recordedAt: z.string().datetime(),
+};
+
+export const GoalResponsibilityParticipationReceipt = z.discriminatedUnion('operation', [
+  z.strictObject({
+    operation: z.literal('CONFIRM_GOAL_RESPONSIBILITY'),
+    ...goalResponsibilityReceiptFields,
+  }),
+  z.strictObject({
+    operation: z.literal('RETRACT_GOAL_RESPONSIBILITY'),
+    ...goalResponsibilityReceiptFields,
+    retractedAssertionId: z.string().uuid(),
+  }),
+]);
+export type GoalResponsibilityParticipationReceiptType =
+  z.infer<typeof GoalResponsibilityParticipationReceipt>;
+
 // ── Problem Formulation Core schemas (Slice 8) ─────────────
 // Frozen surface: specs/008-problem-formulation-core/contracts/problem-formulation-api.openapi.yaml.
-// Every DB-backed integer version is bounded to PostgreSQL `integer` (1..2147483647);
-// `If-Match` parsing/range validation is a separate route gate before SQL.
-
-export const PG_INTEGER_MAX = 2147483647;
+// If-Match parsing/range validation is a separate route gate before SQL.
 
 export const ProblemFormulationStatus = z.enum([
   'DRAFT', 'PRESENTED', 'CONFIRMED', 'DISPUTED', 'SUPERSEDED',

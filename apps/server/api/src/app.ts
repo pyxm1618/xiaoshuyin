@@ -650,21 +650,29 @@ async function runSafetyProductionEntryWithAuthority(
   if (replay !== null) return replay;
 
   const snapshot = await readSafetyCaseSnapshot(pool, actor, caseId);
+  // An authorized read of a persisted hold remains valid when the provider
+  // is unavailable. Only a new policy decision requires its current rule.
+  if (snapshot.status === 'SAFETY_HOLD') {
+    return {
+      kind: 'ALREADY_HELD',
+      caseId: snapshot.caseId,
+      caseVersion: snapshot.version,
+    };
+  }
+
   const identityAtEvaluation = await currentTrustedSafetyIdentity(
     authority,
     snapshot.caseId
   );
 
-  let approvedEvaluation: ApprovedRuleEvaluation | null | undefined;
-  if (snapshot.status !== 'SAFETY_HOLD') {
-    try {
-      approvedEvaluation = await authority.evaluate({
-        case: snapshot,
-        trustedPolicyIdentity: identityAtEvaluation,
-      });
-    } catch {
-      throw new SafetyError('SAFETY_PRECHECK_INVALID', 'approved Safety evaluation unavailable');
-    }
+  let approvedEvaluation: ApprovedRuleEvaluation | null;
+  try {
+    approvedEvaluation = await authority.evaluate({
+      case: snapshot,
+      trustedPolicyIdentity: identityAtEvaluation,
+    });
+  } catch {
+    throw new SafetyError('SAFETY_PRECHECK_INVALID', 'approved Safety evaluation unavailable');
   }
 
   // Re-read the server-owned identity after the evaluator returns. A policy or
@@ -681,16 +689,13 @@ async function runSafetyProductionEntryWithAuthority(
   const decision = runSafetyPrecheck({
     case: snapshot,
     trustedPolicyIdentity: currentIdentity,
-    ...(snapshot.status === 'SAFETY_HOLD'
-      ? {}
-      : { approvedEvaluation: approvedEvaluation ?? null }),
+    approvedEvaluation,
   });
 
   // runSafetyPrecheck validates the strict evaluation shape. Its NO_HOLD path
   // intentionally does not itself compare identity, so the production entry
   // performs that current-identity check before an ALLOW is returned.
   if (
-    approvedEvaluation !== undefined &&
     approvedEvaluation !== null &&
     !sameSafetyIdentity(approvedEvaluation, currentIdentity)
   ) {
@@ -1009,6 +1014,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
   registerParticipationRoutes(app, pool, {
     inviteTtlSeconds: runtime.participationInviteTtlSeconds,
     inviteTokenSecret: runtime.participationInviteTokenSecret,
+    sessionSecret: runtime.sessionSecret,
   });
 
   // Slice 006: exactly six identity-binding capability routes.

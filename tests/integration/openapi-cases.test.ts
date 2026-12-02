@@ -15,6 +15,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { CompleteDigitalUseNodeRequest } from '../../packages/contracts/src/digital-use-assessment-schemas.js';
 import { CaregiverInterventionOptionsResponse } from '../../packages/contracts/src/caregiver-action-plan-schemas.js';
 
 const spec = JSON.parse(
@@ -48,6 +49,38 @@ function resolveParameter(node: any): any {
 function schemaOf(operation: any, status: string): any {
   return resolveRef(operation.responses[status]?.content?.['application/json']?.schema);
 }
+
+it('publishes the strict Scene node write body used by A3000 and A3002 (V1-D09/D11, T1304)', () => {
+  const path = '/api/v1/cases/{id}/scene/nodes/{nodeCode}/responses';
+  const published = spec.paths[path].post.requestBody.content['application/json'].schema;
+  const { $schema: _dialect, ...runtime } = CompleteDigitalUseNodeRequest.toJSONSchema({
+    io: 'output', target: 'draft-2020-12', unrepresentable: 'any',
+  });
+  expect(published).toEqual(runtime);
+
+  const firstResponse = {
+    targetPersonId: '45079d23-9719-4f44-a190-1edb935561a2',
+    expectedCaseVersion: 1,
+    expectedNodeRevision: 0,
+    response: { state: 'KNOWN' },
+  };
+  expect(CompleteDigitalUseNodeRequest.safeParse(firstResponse).success).toBe(true);
+  expect(CompleteDigitalUseNodeRequest.safeParse({
+    ...firstResponse, expectedScenePackageVersion: 'v1', expectedSelectionRevision: 0,
+  }).success).toBe(true);
+  expect(CompleteDigitalUseNodeRequest.safeParse({
+    ...firstResponse, expectedNodeRevision: 1, expectedTargetRevision: 1,
+  }).success).toBe(true);
+  for (const fields of [
+    { expectedNodeRevision: -1 },
+    { expectedScenePackageVersion: 'v2' },
+    { expectedSelectionRevision: -1 },
+    { expectedTargetRevision: 0 },
+    { extra: true },
+  ]) {
+    expect(CompleteDigitalUseNodeRequest.safeParse({ ...firstResponse, ...fields }).success).toBe(false);
+  }
+});
 
 describe('Caregiver intervention catalog options', () => {
   const caseId = '45079d23-9719-4f44-a190-1edb935561a2';

@@ -7,6 +7,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import pg from 'pg';
+import { goalResponsibilityAssertionPolicies, goalResponsibilityMigration } from '../setup/migrations.js';
 
 const ADMIN_URL = process.env['TEST_ADMIN_DATABASE_URL']!;
 const APP_URL = process.env['DATABASE_URL']!;
@@ -123,7 +124,7 @@ describe('Evidence RLS / grants (T015)', () => {
 
   it('policies are command-specific and never FOR ALL / DELETE', async () => {
     const { rows } = await catalog.query(
-      `SELECT tablename, policyname, cmd, qual, with_check
+      `SELECT tablename, policyname, cmd, permissive, roles::text[] AS roles, qual, with_check
          FROM pg_policies
         WHERE schemaname = 'public' AND tablename = ANY($1::text[])
         ORDER BY tablename, policyname`,
@@ -139,7 +140,26 @@ describe('Evidence RLS / grants (T015)', () => {
       'SELECT',
       'SELECT',
     ]);
-    expect(byTable.get('assertions')?.map((r) => r.cmd)).toEqual([
+    const { rows: [migration] } = await catalog.query<{ applied: boolean }>(
+      'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+      [goalResponsibilityMigration],
+    );
+    const assertionPolicies = byTable.get('assertions') ?? [];
+    const markerPolicies = assertionPolicies.filter((row) =>
+      row.policyname.startsWith('assertions_responsibility_marker_') ||
+      row.policyname.startsWith('assertions_goal_responsibility_')
+    );
+    expect(markerPolicies.map(({ policyname, permissive, roles, cmd }) => ({ policyname, permissive, roles, cmd }))).toEqual(
+      migration?.applied
+        ? goalResponsibilityAssertionPolicies.map(([policyname, cmd, permissive, role]) => ({
+          policyname,
+          permissive,
+          roles: [role],
+          cmd,
+        }))
+        : [],
+    );
+    expect(assertionPolicies.filter((row) => !markerPolicies.includes(row)).map((row) => row.cmd)).toEqual([
       'INSERT',
       'SELECT',
       'SELECT',
