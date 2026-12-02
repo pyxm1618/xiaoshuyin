@@ -1055,6 +1055,31 @@ describe('Slice 24 current Case admission', () => {
           outsideRerankPermission = undefined;
           rerankExpiry = expiry;
 
+          // Advance the monotonic clock during a retryable response. The real
+          // production port must refuse its second POST under the DB-derived deadline.
+          const monotonicNow = performance.now.bind(performance);
+          let clockOffset = 0;
+          const clock = vi.spyOn(performance, 'now').mockImplementation(() => monotonicNow() + clockOffset);
+          outsideRerankPermission = async tx => {
+            const { rows: [row] } = await tx.query<{ cutoff: Date }>(
+              "SELECT clock_timestamp() + interval '22 seconds' AS cutoff",
+            );
+            rerankExpiry = row.cutoff;
+          };
+          const beforeRetry = rerankHttp.mock.calls.length;
+          rerankHttp.mockImplementationOnce(async () => {
+            clockOffset = 11_100;
+            return Response.json({ code: 'Throttling' }, { status: 429 });
+          });
+          try {
+            await expect(retrieve()).rejects.toMatchObject({ code: 'DENIED', message: 'RERANK_PERMISSION_WINDOW_EXPIRED' });
+            expect(rerankHttp).toHaveBeenCalledTimes(beforeRetry + 1);
+          } finally {
+            clock.mockRestore();
+            outsideRerankPermission = undefined;
+            rerankExpiry = expiry;
+          }
+
           const strictJieba = process.env['S24_SAME_ROUND_JIEBA_VERIFY'] === '1';
           const strictDigest = process.env['S24_SAME_ROUND_JIEBA_DICTIONARY_SHA256'];
           const preparedDictionary = strictJieba ? 'jieba_user,xiaoshuyin_022_test' : 'TEST_ONLY_PGVECTOR_CONTROL';
