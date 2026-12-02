@@ -1,0 +1,440 @@
+{
+  "schemaVersion": 1,
+  "status": "PASS",
+  "subject": "d7717c36fbb6f68ffbb050b1a59ed76f14c48f00",
+  "manifestSha256": "59616c5b4c434719396d78af00e272024bd363a3ffe772bd90e12d55cd993893",
+  "attemptId": "6a7e2ddd-fac9-4b70-a334-39948702b49f",
+  "startedAt": "2026-12-01T12:11:25.311Z",
+  "logical": [
+    "document",
+    "query",
+    "rerank"
+  ],
+  "physical": [
+    {
+      "stage": "document",
+      "attempt": 1,
+      "elapsedMs": 2,
+      "disposition": "FORWARDED"
+    },
+    {
+      "stage": "query",
+      "attempt": 1,
+      "elapsedMs": 1,
+      "disposition": "FORWARDED"
+    },
+    {
+      "stage": "rerank",
+      "attempt": 1,
+      "elapsedMs": 1,
+      "disposition": "FORWARDED"
+    }
+  ],
+  "httpStatuses": [
+    {
+      "stage": "document",
+      "attempt": 1,
+      "status": 200
+    },
+    {
+      "stage": "query",
+      "attempt": 1,
+      "status": 200
+    },
+    {
+      "stage": "rerank",
+      "attempt": 1,
+      "status": 200
+    }
+  ],
+  "cutoff": "2026-12-01T12:14:25.098Z",
+  "approvalRef": "owner:call_80babbb4b27b4986b58bf08d932c6cd1",
+  "purpose": "NONPERSONAL_SYNTHETIC_CANDIDATE_A",
+  "pinnedImage": "pgvector/pgvector:0.8.7-pg18-trixie@sha256:5895949dfcdf308eb0cd31c950c93c14895c77f33fbedfecf1fa511ab1d4bcd2",
+  "querySha256": "66f2ab2585c8ebc88fe5951c874dafd4dad63c2634db94725202cf285990dbab",
+  "approvedExpenseScope": {
+    "kind": "OWNER_APPROVED_CONSTRAINED_ONE_TIME_ATTEMPT",
+    "attemptCount": 1,
+    "logicalStages": [
+      "document",
+      "query",
+      "rerank"
+    ],
+    "maxPhysicalSends": 6,
+    "policy": "ONE_DOCUMENT_6_ONE_QUERY_ONE_RERANK_AT_MOST_4_TWO_SAME_BYTES_PER_STAGE",
+    "maxEmbeddingTokensPerCall": 4096,
+    "maxEmbeddingTokensPerProcess": 4096,
+    "actualCharge": "UNKNOWN"
+  },
+  "gold": "NOT_EVALUATED",
+  "production": "NOT_EVALUATED",
+  "container": {
+    "ref": "pgvector/pgvector:0.8.7-pg18-trixie@sha256:5895949dfcdf308eb0cd31c950c93c14895c77f33fbedfecf1fa511ab1d4bcd2",
+    "installedImageId": "sha256:5895949dfcdf308eb0cd31c950c93c14895c77f33fbedfecf1fa511ab1d4bcd2",
+    "digestSource": "LOCAL_DOCKER_INSPECT",
+    "cleanupOwner": "OPERATOR",
+    "containerAndVolumeCleanup": "PASS"
+  },
+  "cleanup": {
+    "fixture": "PASS",
+    "app": "PASS",
+    "migrator": "PASS",
+    "admin": "PASS",
+    "runtime": "PASS",
+    "scratch": "PASS",
+    "control": "PASS"
+  },
+  "database": {
+    "role": "xiaoshuyin_app",
+    "server": "PostgreSQL 18.6 (Debian 18.6-1.pgdg13+2) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit",
+    "version_num": "180006",
+    "rolsuper": false,
+    "rolbypassrls": false,
+    "public_create": false,
+    "extversion": "0.8.7",
+    "dense_type": "vector",
+    "sparse_type": "sparsevec"
+  },
+  "corpusDigest": "0260f72bb584aa20c151ae37f33eee7b8b6abd722c9ac4e393e31d400a7dd925",
+  "authorityFingerprint": "8eeeadfcacb3295b2f285f0fb06519c10173b054f8f28658469886bbdb8b5a1f",
+  "corpus": [
+    {
+      "id": "08526e89e686b6bde8cc94b2eb56f7db3cd266f634d3bb0c498eb237ef2a6103",
+      "versionId": "01a23184-5a12-7759-bcd5-48898f26c121",
+      "knowledgeId": "a59d5e98-96fd-4ba7-9e95-8cfbe7868100",
+      "semanticVersion": "1.0.0",
+      "revision": 2,
+      "sourceKey": "61d8e0dbc4470de3caff361b17239b69193023e4154435413daf49647ca7f2f4",
+      "contentHash": "892f18fbd0df2043034cbc3289d86831ffddfd2d921cf68c5f6ebe1a77a82cc6",
+      "sourceSetHash": "6b062bb40b33a56e6b113bfdb6ffb77a522d6260309bdf3e75211ccfd806b7b1",
+      "chunkHash": "f82ad285c1b6c70b08d5f128e94627974cc3645758628effb7c6c1e92339e292"
+    },
+    {
+      "id": "46c005b91a9a9bec7dd4303238df286d8156d81495e8731f70ec2202682938bd",
+      "versionId": "01a23184-5a37-777f-a340-43a3db77805f",
+      "knowledgeId": "a4ec2b8a-5bea-4832-bb37-5eaf1c36f6aa",
+      "semanticVersion": "1.0.0",
+      "revision": 2,
+      "sourceKey": "18c7c7f7572d597a0614ee397466782a934fc2e4822e556ee535bbe888d834a5",
+      "contentHash": "bee88613eb4a940e7a12b7775e1784e00526bbff1c488e584523068d2f5899db",
+      "sourceSetHash": "462dcc55f4d0ef5b841d2b53b999c6421d714e831f6bfa91b8026a1b136358ed",
+      "chunkHash": "5c1477baa27b9134554b64faa1eb5d99f26a25359d2c659e3ecbeeff8c6d42e4"
+    },
+    {
+      "id": "79ab702cc68f6cd704f67d22849c0d5f2b39f099fcb166de2e159c0fadeba79a",
+      "versionId": "01a23184-59f5-7ec7-ab11-7f2d5ea9ca81",
+      "knowledgeId": "ad6c3462-8f44-4b19-abfd-67d0fe6acac9",
+      "semanticVersion": "1.0.0",
+      "revision": 2,
+      "sourceKey": "65a826186a90a479eb406413b7b6e92ef49d76a0131abb68abad6551624d327c",
+      "contentHash": "3d4043aec2a9832c2300942e21783ab4fea82455c5005f26ab6a02fc10962e94",
+      "sourceSetHash": "2f3e8cbad94b1d9de588631e2029e65aa1f9fc6a964b94aea70a6a5a82492baa",
+      "chunkHash": "b113a40da80710d3f45abebf32957cf42218281d8a59f01a0ec35854d72bbfce"
+    },
+    {
+      "id": "80e2a9fb3342ff757f490e57bf33be8a9cd30e5a0ee0d86dc584777004daa022",
+      "versionId": "01a23184-5987-79d8-8c19-33867fd196da",
+      "knowledgeId": "ae082a17-7c03-4295-85e2-0241eafbfb14",
+      "semanticVersion": "1.0.0",
+      "revision": 2,
+      "sourceKey": "82eb0554a0ea7f37d69940e350dc6175244d72c230cfb129baf45711197a7de4",
+      "contentHash": "4b7159da298da1cb7af6328631dd6130694477ba23a4ba14b9849a5cc50a753e",
+      "sourceSetHash": "8ad5ef9e813fa3dc8c9cdad08b8a2ddd7c030fbace00c67ab3732f596aa81aea",
+      "chunkHash": "174dfe225f7f772b6f8a5f36b076f47559871c4115ab62dd109d2d70f40dfaf7"
+    },
+    {
+      "id": "81aa9120982902450fcad71fa459b0cb034b84169ab9b39bd3733fa173931534",
+      "versionId": "01a23184-5930-7fce-ab48-02071530bd3d",
+      "knowledgeId": "a4524da8-d329-4248-a19b-7a91fc86a86e",
+      "semanticVersion": "1.0.0",
+      "revision": 2,
+      "sourceKey": "520d0de327dbeb5b68c6f32fa3e98524ee5b07eb9e7a0594cd74cb7233551d9c",
+      "contentHash": "21dac664ad0c5356530e11dd3ef72c29e004887d7e0b4b9fe08edcce4bb086b6",
+      "sourceSetHash": "1a269f46340c60ee76334edc62766e1dde2b6dd3df7d236270f98f98aca7166b",
+      "chunkHash": "5ead084cbfc400c9f75dd6c2c1ec150a5ec677fe1153b8a8d804f33f8608f17b"
+    },
+    {
+      "id": "e3d1520d903ace0403916467d77d98757ae1977029bb983d441594636cf1ba8a",
+      "versionId": "01a23184-59c2-795a-9ad5-6315ffee61e9",
+      "knowledgeId": "a8d49d10-ed0c-48df-8cb0-c5a782409df7",
+      "semanticVersion": "1.0.0",
+      "revision": 2,
+      "sourceKey": "ed934113af1e59a2ae00b08f4259fb57de876ac57a4672c75722e7cfa3c627b6",
+      "contentHash": "eb206b326694837fef16f0f2eb0e16831ac8c78524bbd871f6230f524d8b87c2",
+      "sourceSetHash": "6caa54d19d2a4783eb752a85c1bbf86550accf6b777943cd8d0437bab82238ed",
+      "chunkHash": "d82fd2cdb0cfa56f61efd32c14bcb166e6750639280acd852a510aa556f835fb"
+    }
+  ],
+  "embeddingConfig": {
+    "representation": "d7be785e70e703eed661c70f465aad28da1fec76b658ba943f1cecaee2ceb148",
+    "model": "qwen3.7-text-embedding",
+    "configuredRevision": "S26-STAGE-A-UNPINNED-OBSERVATION",
+    "observedRevision": "UNKNOWN",
+    "dimension": 1024,
+    "sparseDimension": 1000000000,
+    "configuredSparseCap": 20000,
+    "pgSparseNnzCap": 16000,
+    "sparseVocabulary": "UNKNOWN",
+    "endpointHash": "562eb73a54bbbaa38a7153abce6a12dfb08252154eda20bd744864e9a34b09a1"
+  },
+  "rerankConfig": {
+    "model": "qwen3-rerank",
+    "installedRevision": "UNKNOWN",
+    "endpointHash": "eec50e929e5c5c4048f1c7d6e93e1e73ca289e7c12a7c436cf3eb936756ae62b"
+  },
+  "embeddingRequests": {
+    "document": {
+      "requestId": "6a7e2ddd-fac9-4b70-a334-39948702b49f:document",
+      "providerRequestId": "f4e96cfb-9720-9039-9f97-293028d56dc5",
+      "configuredModelId": "qwen3.7-text-embedding",
+      "configuredRevision": "S26-STAGE-A-UNPINNED-OBSERVATION",
+      "observedRevision": "UNKNOWN",
+      "observedModelEcho": "PROVIDER_MODEL_ECHO_NOT_AVAILABLE",
+      "envelope": "HTTP_OUTPUT_WRAPPED",
+      "outputType": "dense+sparse",
+      "totalTokens": 231,
+      "chargedCost": "UNKNOWN",
+      "items": [
+        {
+          "index": 0,
+          "nnz": 501,
+          "maxCoordinate": 108989,
+          "pairHash": "ad451a70c7314d55737a38b278789ee7d160788c2f8ba878bb7998685dd0c5f4"
+        },
+        {
+          "index": 1,
+          "nnz": 444,
+          "maxCoordinate": 108837,
+          "pairHash": "efbf8fa1b69387ba3ccd866ec625608165f6be4f3c959bb84aa2727c6283fe56"
+        },
+        {
+          "index": 2,
+          "nnz": 511,
+          "maxCoordinate": 110255,
+          "pairHash": "e08733eb006414bf4f6d725d2adbe999d7e2063ec2f07eda86dffbbc73a58b92"
+        },
+        {
+          "index": 3,
+          "nnz": 460,
+          "maxCoordinate": 110255,
+          "pairHash": "693e4956df8157c6c2e2c7678d81fad735f5324f7e14b49fab3cffbf5f3aeec1"
+        },
+        {
+          "index": 4,
+          "nnz": 482,
+          "maxCoordinate": 110255,
+          "pairHash": "cf45798475469b0fd91aff4ac59773774ceacc12db02952e6b393c06da682dd4"
+        },
+        {
+          "index": 5,
+          "nnz": 388,
+          "maxCoordinate": 112996,
+          "pairHash": "a50abb1934be47f7809eada7ebe82f5d24c16c581ea0f37c74bce5eff99693a0"
+        }
+      ]
+    },
+    "query": {
+      "requestId": "6a7e2ddd-fac9-4b70-a334-39948702b49f:query",
+      "providerRequestId": "6ca6abb9-6771-9b23-a5de-f98bc43b4a9c",
+      "configuredModelId": "qwen3.7-text-embedding",
+      "configuredRevision": "S26-STAGE-A-UNPINNED-OBSERVATION",
+      "observedRevision": "UNKNOWN",
+      "observedModelEcho": "PROVIDER_MODEL_ECHO_NOT_AVAILABLE",
+      "envelope": "HTTP_OUTPUT_WRAPPED",
+      "outputType": "dense+sparse",
+      "totalTokens": 33,
+      "chargedCost": "UNKNOWN",
+      "items": [
+        {
+          "index": 0,
+          "nnz": 347,
+          "maxCoordinate": 108837,
+          "pairHash": "c3762ce4a8eba3a63420e60806223171d4115f20dbeb2fff15caa75785bfda7c"
+        }
+      ]
+    }
+  },
+  "oracle": {
+    "dense": [
+      {
+        "id": "81aa9120982902450fcad71fa459b0cb034b84169ab9b39bd3733fa173931534",
+        "score": 0.8653063057582371
+      },
+      {
+        "id": "80e2a9fb3342ff757f490e57bf33be8a9cd30e5a0ee0d86dc584777004daa022",
+        "score": 0.668211043372755
+      },
+      {
+        "id": "79ab702cc68f6cd704f67d22849c0d5f2b39f099fcb166de2e159c0fadeba79a",
+        "score": 0.5666737487321255
+      }
+    ],
+    "sparse": [
+      {
+        "id": "81aa9120982902450fcad71fa459b0cb034b84169ab9b39bd3733fa173931534",
+        "score": 409.14395924401384
+      },
+      {
+        "id": "80e2a9fb3342ff757f490e57bf33be8a9cd30e5a0ee0d86dc584777004daa022",
+        "score": 260.53829683300245
+      },
+      {
+        "id": "08526e89e686b6bde8cc94b2eb56f7db3cd266f634d3bb0c498eb237ef2a6103",
+        "score": 178.18417257073293
+      }
+    ],
+    "fused": [
+      {
+        "id": "81aa9120982902450fcad71fa459b0cb034b84169ab9b39bd3733fa173931534",
+        "score": 1
+      },
+      {
+        "id": "80e2a9fb3342ff757f490e57bf33be8a9cd30e5a0ee0d86dc584777004daa022",
+        "score": 0.34829044276191856
+      },
+      {
+        "id": "08526e89e686b6bde8cc94b2eb56f7db3cd266f634d3bb0c498eb237ef2a6103",
+        "score": 0
+      },
+      {
+        "id": "79ab702cc68f6cd704f67d22849c0d5f2b39f099fcb166de2e159c0fadeba79a",
+        "score": 0
+      }
+    ],
+    "readbackDigest": "429702803c4a011608d4c07069f645f16800846998d7434e7e9d2a3cf89450e3",
+    "runtimeInputDigest": "6f6a2cd341cedb595b3c29f5edae2649025fc67e415b1d3aaced3930a0f8cb6b"
+  },
+  "outcome": "OK",
+  "wireDigests": [
+    {
+      "stage": "document",
+      "payloadSha256": "b32cac2465255dc36b0d2df0d2291f953c26cbc597dee33a344075c047e62b73",
+      "policy": [
+        2,
+        21000,
+        10000,
+        250,
+        true,
+        false
+      ]
+    },
+    {
+      "stage": "query",
+      "payloadSha256": "0fa135bed164e01f4e3787029f2c5fae81c34e372f5adc5acd3c029f2c939cb4",
+      "policy": [
+        2,
+        21000,
+        10000,
+        250,
+        true,
+        false
+      ]
+    },
+    {
+      "stage": "rerank",
+      "payloadSha256": "41cdbd0ba8bfbb4a178ca3c99c14626ce7d60ebb57ac123335875b31028b6e86",
+      "policy": [
+        2,
+        21000,
+        10000,
+        1000,
+        true,
+        false
+      ]
+    }
+  ],
+  "rerank": {
+    "providerRequestId": "4414e157-2757-9bab-aa9f-05993aca4dca",
+    "totalTokens": 208,
+    "chargedCost": "UNKNOWN",
+    "orderedCandidates": [
+      "81aa9120982902450fcad71fa459b0cb034b84169ab9b39bd3733fa173931534",
+      "80e2a9fb3342ff757f490e57bf33be8a9cd30e5a0ee0d86dc584777004daa022",
+      "08526e89e686b6bde8cc94b2eb56f7db3cd266f634d3bb0c498eb237ef2a6103",
+      "79ab702cc68f6cd704f67d22849c0d5f2b39f099fcb166de2e159c0fadeba79a"
+    ],
+    "results": [
+      {
+        "position": 1,
+        "id": "80e2a9fb3342ff757f490e57bf33be8a9cd30e5a0ee0d86dc584777004daa022",
+        "rank": 1,
+        "score": 0.846626264916565
+      },
+      {
+        "position": 0,
+        "id": "81aa9120982902450fcad71fa459b0cb034b84169ab9b39bd3733fa173931534",
+        "rank": 2,
+        "score": 0.78086389818924
+      },
+      {
+        "position": 2,
+        "id": "08526e89e686b6bde8cc94b2eb56f7db3cd266f634d3bb0c498eb237ef2a6103",
+        "rank": 3,
+        "score": 0.7572095095231626
+      },
+      {
+        "position": 3,
+        "id": "79ab702cc68f6cd704f67d22849c0d5f2b39f099fcb166de2e159c0fadeba79a",
+        "rank": 4,
+        "score": 0.6193706071182814
+      }
+    ]
+  },
+  "released": [
+    {
+      "id": "80e2a9fb3342ff757f490e57bf33be8a9cd30e5a0ee0d86dc584777004daa022",
+      "rank": 1,
+      "score": 0.846626264916565
+    },
+    {
+      "id": "81aa9120982902450fcad71fa459b0cb034b84169ab9b39bd3733fa173931534",
+      "rank": 2,
+      "score": 0.78086389818924
+    }
+  ],
+  "fetchRestored": true,
+  "inProcessChain": "PASS",
+  "remainingEvidence": [],
+  "finishedAt": "2026-12-01T12:11:28.760Z",
+  "promotion": {
+    "scope": "T2606_REAL_STAGE_A_TECHNICAL_VERIFICATION",
+    "executionSubject": "d7717c36fbb6f68ffbb050b1a59ed76f14c48f00",
+    "executionTree": "a0e4029e8eb16ca9e87d2061e4c795e36224055c",
+    "operatorArtifactSha256": {
+      "staged-evidence.json": "d3688c882033490e1dd95ba4040f0b197b57381ee391bae9c7bba44cec8a1e49",
+      "vitest.log": "d53aaa555fab7b8bbe19ab155cee1382b08c6823029edcf618686f7ca7e63548",
+      "operator-run-result.json": "da09c49ec480842c8cb2d97a139923f4ce6a0e1ec61a40c05d2a5f1c5eded7d2",
+      "operator-cleanup.json": "6e914b024388ab8063c055ac6c8c9be3375f856e9bcb0d45ce4ec4bf74b05d38"
+    },
+    "originalStagedStatus": "NOT_VERIFIED",
+    "operatorRun": {
+      "exitCode": 0,
+      "signal": null,
+      "runtimeMs": 8812,
+      "oneTimeClaimPresent": true
+    },
+    "operatorCleanup": {
+      "status": "PASS",
+      "checkedAt": "2026-12-01T12:12:06.768410+00:00",
+      "scratchAbsent": true,
+      "containerAbsent": true,
+      "volumeAbsent": true,
+      "syntheticEnvRemoved": true,
+      "currentAndPreviousClaimsPreserved": true
+    },
+    "independentPromotion": {
+      "reference": "T2606_INDEPENDENT_EXACT_SUBJECT_AND_EVIDENCE_REVIEW",
+      "status": "PASS",
+      "executionSubject": "d7717c36fbb6f68ffbb050b1a59ed76f14c48f00",
+      "executionTree": "a0e4029e8eb16ca9e87d2061e4c795e36224055c",
+      "stagedEvidenceSha256": "d3688c882033490e1dd95ba4040f0b197b57381ee391bae9c7bba44cec8a1e49",
+      "attemptId": "6a7e2ddd-fac9-4b70-a334-39948702b49f"
+    },
+    "actualSendCounts": {
+      "logical": 3,
+      "physicalForwarded": 3,
+      "http200": 3,
+      "retries": 0
+    }
+  }
+}

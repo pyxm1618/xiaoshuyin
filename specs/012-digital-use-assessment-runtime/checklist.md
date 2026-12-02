@@ -440,3 +440,10 @@ Production Code Mutation: 0
 Audit 1: FINAL PASS — PRESERVED
 Final Development-Start Gate: PASS
 Implement Gate: OPEN — READY FOR SLICE 12 DEVELOPMENT
+
+
+### A2001 conversational continuation
+
+- Confirmed against the A2001 table: the first unclear intent triggers one repeat. Only persistent ambiguity after the repeat triggers the three ordered choices.
+- Confirmed against V1-D02: the dialogue consumes an already established A2001 outcome. Clarification cannot create integrated triage Evidence.
+- Pending before implementation freeze: current ordinary-message Safety status handoff, authoritative intent decision contract, release/response correlation contract, and exact path ownership. The current raw-message and Scene-read APIs cannot supply these facts.
