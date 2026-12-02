@@ -5,6 +5,7 @@ import {
   expectPhase4DraftPolicyInventory,
   expectPhase4BoundaryInventory,
   expectPhase4ExecutionInventory,
+  expectPhase4GatewayDefinitionPolicy,
   phase4StorageTables,
 } from './phase4-migration-inventory.js';
 
@@ -111,6 +112,7 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   await expectPhase4DraftPolicyInventory(client);
   await expectPhase4ExecutionInventory(client);
   await expectPhase4BoundaryInventory(client);
+  const gatewayApplied = await expectPhase4GatewayDefinitionPolicy(client);
   const phase4Tables = new Set<string>(phase4StorageTables);
   const consumptionApplied = appliedMigrations.some(({ filename }) => filename === consumptionMigration);
   const projectionApplied = appliedMigrations.some(({ filename }) => filename === projectionMigration);
@@ -119,7 +121,7 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   const expectedAuditCount = expectedAuditPolicies.filter(([filename]) =>
     appliedMigrations.some((migration) => migration.filename === filename)).length;
   expect(policies.filter(({ tablename }) => !phase4Tables.has(tablename))).toHaveLength(
-    113 + expectedAuditCount +
+    113 + expectedAuditCount + Number(gatewayApplied) +
     (projectionApplied ? expectedProjectionPolicies.length : 0) +
     (consumptionApplied ? expectedConsumptionPolicies.length : 0) +
     (goalResponsibilityApplied ? goalResponsibilityAssertionPolicies.length : 0) +

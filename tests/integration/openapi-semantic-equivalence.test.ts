@@ -157,6 +157,31 @@ describe('OpenAPI semantic normalizer (T097)', () => {
     );
   });
 });
+const caregiverProposalPath = '/api/v1/cases/{id}/plans/propose';
+const timestampSpec = JSON.parse(
+  readFileSync(join(ROOT, 'packages/generated/openapi.json'), 'utf-8')
+);
+const proposalReviewAt = timestampSpec.paths[caregiverProposalPath]
+  ?.post?.requestBody?.content?.['application/json']?.schema?.properties?.reviewAt;
+
+describe('Caregiver proposal reviewAt timestamp pattern', () => {
+  it('preserves the frozen offset-aware pattern only for the proposal request field', () => {
+    const contract = readFileSync(join(
+      ROOT, 'specs/phase4-caregiver-action-plan/contracts/caregiver-draft-commands.openapi.yaml'
+    ), 'utf-8');
+    const proposal = contract.split(`  "${caregiverProposalPath}":\n`)[1];
+    const request = proposal?.split('      responses:')[0];
+    const frozenPattern = request?.match(/reviewAt:\n[ \t]+type: string\n[ \t]+format: date-time\n[ \t]+pattern: ("[^\n]+")/)?.[1];
+    expect(frozenPattern).toBeDefined();
+    expect(proposalReviewAt).toMatchObject({ format: 'date-time', pattern: JSON.parse(frozenPattern!) });
+    const pattern = new RegExp(proposalReviewAt.pattern);
+    expect(pattern.test('2026-11-07T08:45:02.000Z')).toBe(true);
+    expect(pattern.test('2026-11-07T08:45:02+08:00')).toBe(true);
+    expect(pattern.test('2026-11-07T08:45:02z')).toBe(false);
+    expect(pattern.test('2026-02-30T08:45:02+08:00')).toBe(false);
+  });
+});
+
 describe('007 timestamp pattern integrity (S7-II-M02)', () => {
   const yaml = readFileSync(
     join(
@@ -168,13 +193,14 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
   const frozenPatterns = [...yaml.matchAll(/pattern: '([^']+)'/g)]
     .map((match) => match[1])
     .filter((pattern) => pattern.includes('T(?:'));
-  const generated = JSON.parse(
-    readFileSync(join(ROOT, 'packages/generated/openapi.json'), 'utf-8')
-  ) as { paths: Record<string, unknown> };
+  const generated = timestampSpec as { paths: Record<string, unknown> };
 
   function collectPatterns(node: unknown, acc = new Set<string>()): Set<string> {
     if (!node || typeof node !== 'object') return acc;
-    if (typeof (node as any).pattern === 'string') acc.add((node as any).pattern);
+    // This exact field has its own frozen offset-aware integrity assertion.
+    if (node !== proposalReviewAt && typeof (node as any).pattern === 'string') {
+      acc.add((node as any).pattern);
+    }
     for (const value of Object.values(node as Record<string, unknown>)) {
       collectPatterns(value, acc);
     }
