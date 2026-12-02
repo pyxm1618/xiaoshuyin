@@ -371,6 +371,144 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     return scene;
   }
 
+  it.each([
+    ['FURTHER_ASSESSMENT', '愿意做进一步评估', '01004'],
+    ['OTHER_CONTENT', '希望了解一些其他内容', 'MAIN'],
+    ['CONTINUE_DIGITAL_USE', '坚持认为孩子使用手机有问题', 'A2003'],
+  ])('serves and accepts the A2002 choice %s after ordinary triage', async (choice, label, next) => {
+    const f = await fixture(`read-a2002-${choice}`);
+    const scene = await triage(f, false, 'B', 'A');
+    expectCurrent(scene, 'A2002');
+    const detail = await app.inject({
+      method: 'GET', url: `/api/v1/cases/${f.caseId}/scene/nodes/A2002`,
+      headers: auth(f.manager.token),
+    });
+    expect(detail.statusCode, detail.body).toBe(200);
+    const content = detail.json().content;
+    expect(content).toMatchObject({
+      availability: 'AVAILABLE', authorityKind: 'PRODUCT_FROZEN', missing: [],
+      question: { selection: 'SINGLE', submissionKind: 'CHOICE', minSelections: 1, maxSelections: 1 },
+    });
+    expect(content.question.options).toHaveLength(3);
+    const option = content.question.options.find((item: { label: string }) => item.label === label);
+    expect(option?.value).toBe(choice);
+    const after = await respond(f, scene, 'A2002', { choice: option.value }, 'submit-read-choice');
+    if (next === 'MAIN') {
+      expect(after.routeReasonCode).toBe('USER_WANTS_OTHER_CONTENT');
+      return;
+    }
+    expectCurrent(after, next);
+    if (next === 'A2003') {
+      const prompts = await app.inject({
+        method: 'GET', url: `/api/v1/cases/${f.caseId}/scene/nodes/A2003`,
+        headers: auth(f.manager.token),
+      });
+      expect(prompts.statusCode, prompts.body).toBe(200);
+      const interview = prompts.json().content.interview;
+      expect(interview.fields.map((field: { key: string }) => field.key)).toEqual([
+        'expectedDuration', 'reason', 'priorMethods', 'observedEffect', 'difficulties',
+      ]);
+      expect(interview.unresolvedStates).toEqual(['UNKNOWN', 'NOT_COLLECTED', 'DECLINED', 'NOT_APPLICABLE']);
+      const answers = Object.fromEntries(interview.fields.map((field: { key: string; kind: string; label: string }) => {
+        if (field.kind === 'DURATION_MINUTES_PER_DAY') {
+          return [field.key, { state: 'KNOWN', minutesPerDay: 60, certainty: 'ESTIMATE' }];
+        }
+        if (field.label === '效果') return [field.key, { state: 'KNOWN', text: '晚饭时放下了手机' }];
+        return [field.key, { state: 'DECLINED' }];
+      }));
+      const recorded = await respond(f, after, 'A2003', answers, 'submit-five-read-fields');
+      expectCurrent(recorded, 'A2004');
+      const effect = await admin.query<{ id: string; content: string }>(
+        `SELECT id, content FROM assertions
+          WHERE case_id=$1 AND family_id=$2 AND source_person_id=$3 AND subject_person_id=$4
+            AND content LIKE 'DUA:v1:a2003.observed_effect:%'`,
+        [f.caseId, f.familyId, f.manager.personId, f.targetPersonId]
+      );
+      expect(effect.rows).toHaveLength(1);
+      const savedEffect = effect.rows[0]!;
+      expect(JSON.parse(savedEffect.content.slice('DUA:v1:a2003.observed_effect:'.length))).toEqual({
+        state: 'KNOWN', text: '晚饭时放下了手机',
+      });
+      expect(recorded.nodes.find((node: { nodeCode: string }) => node.nodeCode === 'A2003')?.outputRefs)
+        .toContainEqual(expect.objectContaining({
+          type: 'RECORD_MARKER', markerCode: 'A200401',
+          evidenceRefs: expect.arrayContaining([{ type: 'ASSERTION', id: savedEffect.id }]),
+        }));
+    }
+  });
+
+  it.each([
+    ['GENERAL_ADVICE', 'A1000'],
+    ['CONTINUE_DIGITAL_USE', 'A2003'],
+    ['OTHER_CONTENT', 'MAIN'],
+  ])('accepts the A2001 explicit intent %s from the read contract', async (intent, destination) => {
+    const f = await fixture(`read-a2001-${intent}`);
+    const scene = await triage(f, false, 'A', 'A');
+    expectCurrent(scene, 'A2001');
+    const detail = await app.inject({
+      method: 'GET', url: `/api/v1/cases/${f.caseId}/scene/nodes/A2001`,
+      headers: auth(f.manager.token),
+    });
+    expect(detail.statusCode, detail.body).toBe(200);
+    const { question, explicitIntentSubmission, missing } = detail.json().content;
+    expect(question.options.map((item: { value: string }) => item.value)).toEqual(['GENERAL_ADVICE']);
+    expect(missing.map((item: { contentKind: string }) => item.contentKind)).toContain('CLARIFICATION_STATE_UNAVAILABLE');
+    expect(explicitIntentSubmission).toEqual({
+      when: 'USER_EXPLICITLY_STATES_INTENT', field: 'choice',
+      acceptedValues: ['GENERAL_ADVICE', 'CONTINUE_DIGITAL_USE', 'OTHER_CONTENT'],
+    });
+    const value = explicitIntentSubmission.acceptedValues.find((item: string) => item === intent);
+    const response = { [explicitIntentSubmission.field]: value };
+    const after = await respond(f, scene, 'A2001', response, 'submit-clear-intent');
+    if (destination === 'MAIN') expect(after.routeReasonCode).toBe('USER_WANTS_OTHER_CONTENT');
+    else expectCurrent(after, destination);
+  });
+
+  it('keeps the A2001 fallback hidden when no validated intent decision or repeat release is supplied', async () => {
+    // The suite disables model access. This fixture supplies no trusted intent
+    // decision or repeat release, so these writes exercise raw capture only.
+    const f = await fixture('a2001-raw-dialogue');
+    const scene = await triage(f, false, 'A', 'A');
+    expectCurrent(scene, 'A2001');
+
+    const readNode = () => app.inject({
+      method: 'GET', url: `/api/v1/cases/${f.caseId}/scene/nodes/A2001`,
+      headers: auth(f.manager.token),
+    });
+    async function expectInitialInvitation() {
+      const detail = await readNode();
+      expect(detail.statusCode, detail.body).toBe(200);
+      expect(detail.json().content.question.options.map((option: { value: string }) => option.value))
+        .toEqual(['GENERAL_ADVICE']);
+    }
+
+    await expectInitialInvitation();
+    for (const content of ['嗯，让我再想想', '我也说不清楚']) {
+      const command = {
+        method: 'POST' as const,
+        url: `/api/v1/cases/${f.caseId}/messages`,
+        headers: commandHeaders(f.manager.token),
+        payload: { content },
+      };
+      const receipt = await app.inject(command);
+      expect(receipt.statusCode, receipt.body).toBe(201);
+      expect(receipt.json()).toMatchObject({
+        id: expect.any(String), caseId: f.caseId, recordedAt: expect.any(String),
+      });
+      const replay = await app.inject(command);
+      expect(replay.statusCode, replay.body).toBe(201);
+      expect(replay.json()).toEqual(receipt.json());
+
+      const stored = await admin.query(
+        'SELECT id, content FROM dialogue_messages WHERE case_id = $1 AND content = $2',
+        [f.caseId, content]
+      );
+      expect(stored.rows).toEqual([{ id: receipt.json().id, content }]);
+      await expectInitialInvitation();
+      await expectInitialInvitation();
+    }
+  });
+
   it('runs the full canonical Slice 12 production orchestration without LLM, RAG, or network route truth', async () => {
     visitedNodes.clear();
     networkRouteTruthCalls = 0;
@@ -379,7 +517,23 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     let f = await fixture('a2001');
     let scene = await triage(f, false, 'A', 'A');
     expectCurrent(scene, 'A2001');
-    scene = await respond(f, scene, 'A2001', { choice: 'GENERAL_ADVICE' }, 'a2001-general');
+    const entry = await app.inject({
+      method: 'GET', url: `/api/v1/cases/${f.caseId}/scene/nodes/A2001`,
+      headers: auth(f.manager.token),
+    });
+    expect(entry.statusCode, entry.body).toBe(200);
+    const invitation = entry.json().content;
+    expect(invitation).toMatchObject({
+      availability: 'AVAILABLE', authorityKind: 'PRODUCT_FROZEN',
+      provenance: { sourceBlob: '139cbe39153fcc5303b46a9d0f2b77e37a547030', sectionHeading: '原始需求正文镜像 / A2001' },
+      question: { text: '您想了解更多数字使用建议吗？', selection: 'SINGLE', submissionKind: 'CHOICE' },
+      missing: [{ contentKind: 'CLARIFICATION_STATE_UNAVAILABLE' }],
+    });
+    for (const basis of ['用途', '时长', '功能影响', '睡眠', '情绪', '家庭关系', '冲突', '暂未发现', '仍然可以返回']) {
+      expect(invitation.body).toContain(basis);
+    }
+    expect(invitation.question.options).toEqual([{ value: 'GENERAL_ADVICE', label: '愿意去获得更多建议' }]);
+    scene = await respond(f, scene, 'A2001', { choice: invitation.question.options[0].value }, 'a2001-general');
     expectCurrent(scene, 'A1000');
     scene = await respond(f, scene, 'A1000', { action: 'RETURN_MAIN' }, 'a1000-return');
     expect(scene.routeReasonCode).toBe('RETURN_MAIN');
@@ -784,6 +938,60 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     }
   );
 
+  it.each([
+    ['A2004', 'UNKNOWN', 'A2004_DISCUSS_WITH_CHILD', '先问问孩子希望怎么安排'],
+    ['A2004', 'DECLINED', 'ASSESSMENT_RESPONSE_DECLINED', '已记录这次暂不回答'],
+    ['A2005', 'UNKNOWN', 'A2005_LEARN_DURING_PRACTICE', '过程中再了解'],
+    ['A2005', 'DECLINED', 'ASSESSMENT_RESPONSE_DECLINED', '已记录这次暂不回答'],
+  ] as const)(
+    'R07 guidance: ordinary %s %s response persists the hold and returns matching node content',
+    async (nodeCode, decision, reason, guidance) => {
+      const f = await fixture('guidance-' + nodeCode.toLowerCase() + '-' + decision.toLowerCase());
+      let scene = await enterA2004(f);
+      if (nodeCode === 'A2005') {
+        scene = await respond(f, scene, 'A2004', { decision: 'YES' }, 'guidance-enter-a2005');
+      }
+      scene = await respond(f, scene, nodeCode, { decision }, 'guidance-hold');
+      expect(scene.currentNode).toMatchObject({
+        nodeCode,
+        status: 'IN_PROGRESS',
+        branchReasonCodes: [reason],
+      });
+
+      const persisted = await admin.query(
+        `SELECT status, branch_reason_codes, completed_at
+           FROM scene_node_states
+          WHERE family_id=$1 AND case_id=$2 AND node_code=$3`,
+        [f.familyId, f.caseId, nodeCode]
+      );
+      expect(persisted.rows).toEqual([{
+        status: 'IN_PROGRESS',
+        branch_reason_codes: [reason],
+        completed_at: null,
+      }]);
+
+      const read = await app.inject({
+        method: 'GET',
+        url: `/api/v1/cases/${f.caseId}/scene/nodes/${nodeCode}`,
+        headers: auth(f.manager.token),
+      });
+      expect(read.statusCode, read.body).toBe(200);
+      expect(read.json().node).toMatchObject({
+        nodeCode,
+        revision: scene.currentNode.revision,
+        status: 'IN_PROGRESS',
+        branchReasonCodes: [reason],
+      });
+      expect(read.json().content).toMatchObject({
+        nodeCode,
+        availability: 'AVAILABLE',
+        authorityKind: 'PRODUCT_FROZEN',
+        body: expect.stringContaining(guidance),
+        missing: [],
+      });
+    }
+  );
+
   it('proves A200401 is marker-only across GET, POST, and A2003 recording', async () => {
     const f = await fixture('a200401');
     let scene = await triage(f, true, 'A', 'A');
@@ -834,6 +1042,77 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     );
     expect(persistedNode.rows[0].n).toBe(0);
     expect(networkRouteTruthCalls).toBe(0);
+  });
+
+  it.each([
+    ['A2008', 'AGREE', 'FAMILY_ALLIANCE_AGREED', 'A2007'],
+    ['A2008', 'DISAGREE', 'FAMILY_ALLIANCE_DECLINED', null],
+    ['A2009', 'AGREE', 'RELATIONSHIP_ASSESSMENT_AGREED', '01004'],
+    ['A2009', 'DISAGREE', 'RELATIONSHIP_ASSESSMENT_DECLINED', null],
+  ] as const)('reads %s guidance before routing %s', async (nodeCode, decision, reason, next) => {
+    const f = await fixture(`guidance-${nodeCode.toLowerCase()}-${decision.toLowerCase()}`);
+    let scene = await enterA2004(f);
+    const isAllianceExplanation = nodeCode === 'A2008';
+    scene = await respond(f, scene, 'A2004', {
+      decision: isAllianceExplanation ? 'YES' : 'NO',
+    }, 'guidance-a2004');
+    scene = await respond(f, scene, isAllianceExplanation ? 'A2005' : 'A2006', {
+      decision: 'UNWILLING',
+    }, 'guidance-predecessor');
+    expectCurrent(scene, nodeCode);
+    if (isAllianceExplanation) {
+      expect(scene.currentNode.inputRefs).toEqual(expect.arrayContaining([
+        expect.objectContaining({ type: 'RECORD_MARKER', markerCode: 'A200401' }),
+      ]));
+    }
+
+    const read = await app.inject({
+      method: 'GET',
+      url: `/api/v1/cases/${f.caseId}/scene/nodes/${nodeCode}`,
+      headers: auth(f.manager.token),
+    });
+    expect(read.statusCode, read.body).toBe(200);
+    expect(read.json().node.revision).toBe(scene.currentNode.revision);
+    const content = read.json().content;
+    expect(content).toMatchObject({
+      availability: 'AVAILABLE',
+      authorityKind: 'PRODUCT_FROZEN',
+      provenance: {
+        authorityDocument: 'Docs/V1产品需求.md',
+        sectionHeading: isAllianceExplanation ? '## 原始需求正文镜像' : '## 亲子关系潜在问题',
+      },
+      question: null,
+      missing: [],
+    });
+    if (isAllianceExplanation) {
+      expect(content.body).toContain('Transitions are difficult.');
+      expect(content.body).toContain('支持');
+      expect(content.body).toContain('愿意继续');
+    } else {
+      expect(content.body).toContain('可能');
+      expect(content.body).toContain('愿意');
+      expect(content.body).toContain('亲子关系评估');
+      expect(content.body).not.toContain('Transitions are difficult.');
+    }
+
+    scene = await respond(f, scene, nodeCode, { decision }, 'guidance-decision');
+    const route = await admin.query(
+      `SELECT metadata->>'nextNodeCode' AS next,
+              metadata->>'terminalCode' AS terminal,
+              metadata->>'routeReasonCode' AS reason
+         FROM case_events
+        WHERE case_id=$1 AND event_type='CASE_DIGITAL_USE_NODE_COMPLETED'
+          AND metadata->>'nodeCode'=$2`,
+      [f.caseId, nodeCode]
+    );
+    expect(route.rows).toEqual([{ next, terminal: next === null ? 'MAIN' : null, reason }]);
+    if (next === null) {
+      expect(scene.activeNodes).toHaveLength(0);
+      expect(scene.nodes.some((node: any) => ['A2007', '01004'].includes(node.nodeCode))).toBe(false);
+    } else {
+      expectCurrent(scene, next);
+      expect(scene.currentNode.status).toBe('AVAILABLE');
+    }
   });
 
   async function finishA2010ForGoal(f: Fixture) {

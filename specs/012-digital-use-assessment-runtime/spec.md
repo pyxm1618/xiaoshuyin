@@ -407,6 +407,12 @@ It is legal only when all of the following are mechanically proven from the auth
 
 A2001 MUST NOT be inferred from absence of A2002/A2003, total duration, historical duration band, missing Evidence, model judgment, RAG content or a hidden/default branch.
 
+The initial A2001 read explains the integrated basis and invites the parent to request advice. The command accepts a separate explicit intent to continue the concern or return to other content. The table reserves the three clarification options for an intent that is still unclear after one repeat. The read identifies the unavailable clarification state while no such repeat is recorded.
+
+The conversational requirement starts only within the current A2001 visit of the authorized caregiver. A successfully evaluated first unclear answer results in exactly one repeat of the advice question. Its release must be attributable to the validated decision for that answer. A distinct subsequent answer to the released repeat must separately be evaluated as unclear before the three choices become available, in the order fixed by A2001: other content, continue the phone concern, advice. A resolved intent uses its existing route without requiring a repeat or fallback. This is downstream of the integrated triage conclusion, per V1-D02.
+
+The server must distinguish an unclear intent from a missing decision, rejected candidate, Safety hold, invalidated version, failed invocation or blocked/unreleased repeat. Read access and raw message persistence provide no evidence of an evaluated intent or actual release. A saved repeat can be offered again through the authorized resume path as the same response; it does not count as a further question. The repeat and fallback are scoped to the current visit and caregiver and do not affect eligibility, Evidence truth, or another caregiver's dialogue. See V1 Technical Design §§15, 18 and Phase 2 / Phase 3.
+
 Approved downstream outcomes remain:
 
 - general Digital Use advice → A1000;
@@ -749,7 +755,7 @@ Rules:
 6. No extra public route is added merely to simplify tests.
 7. A200401 is never addressable as a node endpoint.
 8. (R07, final bounded remediation) GET node additively returns `content` and `targetCatalog`; no new public route is added.
-   - `content` is the backend-owned content projection for the requested node. It is `AVAILABLE` only for content that already exists in the frozen product Authority (the A3002 target-selection question, the A3000/A30x3 help content, and the A30x0 target pages). Professional questionnaire content without an approved version (A1001 / 01002 / 01003) and unregistered nodes return `UNAVAILABLE` with the exact `missing` list; the runtime never fabricates questions, options, dimensions or provenance.
+   - `content` is the backend-owned content projection for the requested node. It is `AVAILABLE` only for content that already exists in the frozen product Authority (the initial A2001 explanation and invitation in §8.5, the A2002 explanation and three choices in §8.6, the five A2003 family interview fields in §8.9, the A3002 target-selection question, the A3000/A30x3 help content, and the A30x0 target pages). Professional questionnaire content without an approved version (A1001 / 01002 / 01003) and unregistered nodes return `UNAVAILABLE` with the exact `missing` list; the runtime never fabricates questions, options, dimensions or provenance.
    - `targetCatalog` is non-null only for A3002 and lists the ten canonical target codes with display names, mandatory basis, the Case-specific mandatory judgment, current selection state, target revisions, `catalogVersion`, Authority provenance and structured `MANDATORY_TARGETS_UNSELECTED` guidance. When the 01002 / 01003 integrated triage evidence is unavailable the catalog reports `mandatoryStatus: UNAVAILABLE` with an `INTEGRATED_TRIAGE_EVIDENCE` missing item; a normal empty selection is never treated as a defect.
    - The mandatory judgment reuses the same rule that enforces target submission; an unselected mandatory target still fails A3002 with `TARGET_SELECTION_INVALID`.
 
@@ -1053,7 +1059,7 @@ No Docs, frozen Slice 1–11 spec, or historical migration is modified to make t
 
 ### FR-023 — Backend-owned node content and mandatory target delivery
 
-The node read delivers `content` for the requested node and `targetCatalog` for A3002, both derived from registered Scene Package sources with version and provenance. Content that does not exist in the frozen product Authority fails closed with an exact `missing` list instead of being reconstructed. The Case-specific mandatory target judgment is computed only by the backend; the frontend renders it and never re-derives or invents it.
+The node read delivers `content` for the requested node and `targetCatalog` for A3002, both derived from registered Scene Package sources with version and provenance. Content that does not exist in the frozen product Authority fails closed with an exact `missing` list instead of being reconstructed. The reached A4001 read also presents the frozen preparation section and alerts the parent to the upcoming five-question test, then projects the ordered question IDs and statements from the versioned Phone Contract quiz with its two Boolean choices (V1 product §E). Correct answers and explanations stay in the existing scoring path; the existing attempt artifact carries feedback. The Case-specific mandatory target judgment is computed only by the backend; the frontend renders it and never re-derives or invents it.
 
 ---
 

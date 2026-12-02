@@ -147,6 +147,19 @@
       }
     },
     {
+      "id": "intervention-definition-candidate-insert-migration-063",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/063_intervention_definition_candidate_insert.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "016-psychological-behavioral-intervention-contract-authority-reconciliation"
+        ]
+      }
+    },
+    {
       "id": "intervention-service",
       "match": {
         "kind": "PREFIX",
@@ -284,6 +297,19 @@
       }
     },
     {
+      "id": "case-start-provenance-migration-064",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/064_case_start_provenance.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "002-case-core"
+        ]
+      }
+    },
+    {
       "id": "case-primary-switch-domain",
       "match": {
         "kind": "EXACT",
@@ -379,7 +405,8 @@
           "phase5-c3-staff-assignment-control-plane",
           "012-digital-use-assessment-runtime",
           "fe002-upstream-integration-readiness",
-          "phase4-caregiver-action-plan"
+          "phase4-caregiver-action-plan",
+          "030-dialogue-run-ingress"
         ]
       }
     },
@@ -401,7 +428,8 @@
           "phase5-c3-staff-assignment-control-plane",
           "012-digital-use-assessment-runtime",
           "fe002-upstream-integration-readiness",
-          "phase4-caregiver-action-plan"
+          "phase4-caregiver-action-plan",
+          "030-dialogue-run-ingress"
         ]
       }
     },
@@ -423,7 +451,8 @@
           "phase5-c3-staff-assignment-control-plane",
           "012-digital-use-assessment-runtime",
           "fe002-upstream-integration-readiness",
-          "phase4-caregiver-action-plan"
+          "phase4-caregiver-action-plan",
+          "030-dialogue-run-ingress"
         ]
       }
     },
@@ -828,6 +857,19 @@
         "features": [
           "012-digital-use-assessment-runtime",
           "013-digital-use-family-alliance-runtime"
+        ]
+      }
+    },
+    {
+      "id": "digital-use-review-professional-content-consumer",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/services/digital-use-review-professional-content.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "015-digital-use-review-runtime-authority-reconciliation"
         ]
       }
     },
@@ -1243,7 +1285,8 @@
           "004-case-participant-core",
           "008-problem-formulation-core",
           "009-safety-hold-control-foundation",
-          "fe002-upstream-integration-readiness"
+          "fe002-upstream-integration-readiness",
+          "030-dialogue-run-ingress"
         ]
       }
     },
@@ -1409,7 +1452,8 @@
           "010-compliance-feature-policy-foundation",
           "012-digital-use-assessment-runtime",
           "016-psychological-behavioral-intervention-contract-authority-reconciliation",
-          "024-dense-only-retrieval-foundation"
+          "024-dense-only-retrieval-foundation",
+          "030-dialogue-run-ingress"
         ]
       }
     },
@@ -1600,6 +1644,19 @@
       }
     },
     {
+      "id": "lexical-hybrid-integration-025",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/lexical-hybrid-retrieval/index.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "025-lexical-hybrid-retrieval-foundation"
+        ]
+      }
+    },
+    {
       "id": "fe002-apps-server-api-src-auth-wechat-provider-ts",
       "match": {
         "kind": "EXACT",
@@ -1661,9 +1718,10 @@
         "path": "apps/server/api/src/routes/messages.ts"
       },
       "ownership": {
-        "kind": "FEATURE",
+        "kind": "SHARED",
         "features": [
-          "003-evidence-core"
+          "003-evidence-core",
+          "030-dialogue-run-ingress"
         ]
       }
     },
@@ -2004,6 +2062,71 @@
         "kind": "FEATURE",
         "features": [
           "026-dense-sparse-hybrid-retrieval-foundation"
+        ]
+      }
+    },
+    {
+      "id": "task-model-registry-contracts-028",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/task-model-registry/contracts.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "028-task-model-registry-foundation"
+        ]
+      }
+    },
+    {
+      "id": "task-model-registry-resolve-028",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/task-model-registry/resolve.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "028-task-model-registry-foundation"
+        ]
+      }
+    },
+    {
+      "id": "task-model-registry-index-028",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/task-model-registry/index.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "028-task-model-registry-foundation"
+        ]
+      }
+    },
+    {
+      "id": "dialogue-run-ingress-service",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/services/dialogue-run-ingress.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "030-dialogue-run-ingress"
+        ]
+      }
+    },
+    {
+      "id": "dialogue-run-ingress-migration-070",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/070_dialogue_run_ingress.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "030-dialogue-run-ingress"
         ]
       }
     }
