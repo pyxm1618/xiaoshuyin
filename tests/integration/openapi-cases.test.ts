@@ -158,7 +158,7 @@ function literalCodes(schema: any): string[] {
 }
 
 describe('Generated OpenAPI — Case operations (T078)', () => {
-  it('contains the real Case paths and exactly 31 Case business operations including the two caregiver draft commands', () => {
+  it('contains the real Case paths and exactly 32 Case business operations including the two caregiver draft commands', () => {
     const casePaths = Object.keys(spec.paths).filter(
       (p) => p === CASE_PATH_PREFIX || p.startsWith(`${CASE_PATH_PREFIX}/`)
     );
@@ -184,6 +184,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       '/api/v1/cases/{id}/digital-use/contract/template',
       '/api/v1/cases/{id}/digital-use/contract/examples',
       '/api/v1/cases/{id}/digital-use/contract/current',
+      '/api/v1/cases/{id}/digital-use/contract/current/versions',
       '/api/v1/cases/{id}/digital-use/contract/drafts',
       '/api/v1/cases/{id}/digital-use/contract/drafts/{version}',
       '/api/v1/cases/{id}/digital-use/contract/{version}/confirm',
@@ -231,6 +232,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'GET /api/v1/cases/{id}/digital-use/contract/template',
       'GET /api/v1/cases/{id}/digital-use/contract/examples',
       'GET /api/v1/cases/{id}/digital-use/contract/current',
+      'GET /api/v1/cases/{id}/digital-use/contract/current/versions',
       'POST /api/v1/cases/{id}/digital-use/contract/drafts',
       'PATCH /api/v1/cases/{id}/digital-use/contract/drafts/{version}',
       'POST /api/v1/cases/{id}/digital-use/contract/{version}/confirm',
@@ -242,7 +244,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/rate',
       'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/select',
     ].sort());
-    expect(operations).toHaveLength(31);
+    expect(operations).toHaveLength(32);
   });
 
   it('每个 operation 声明 frozen operationId 与 bearerAuth', () => {
@@ -268,6 +270,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'get /api/v1/cases/{id}/digital-use/contract/template': { op: 'getPhoneUseContractTemplate', tag: 'digital-use-phone-contract' },
       'get /api/v1/cases/{id}/digital-use/contract/examples': { op: 'getPhoneUseContractExamples', tag: 'digital-use-phone-contract' },
       'get /api/v1/cases/{id}/digital-use/contract/current': { op: 'getCurrentPhoneUseContract', tag: 'digital-use-phone-contract' },
+      'get /api/v1/cases/{id}/digital-use/contract/current/versions': { op: 'getCurrentPhoneUseContractVersions', tag: 'digital-use-phone-contract' },
       'post /api/v1/cases/{id}/digital-use/contract/drafts': { op: 'createPhoneUseContractDraft', tag: 'digital-use-phone-contract' },
       'patch /api/v1/cases/{id}/digital-use/contract/drafts/{version}': { op: 'updatePhoneUseContractDraft', tag: 'digital-use-phone-contract' },
       'post /api/v1/cases/{id}/digital-use/contract/{version}/confirm': { op: 'confirmPhoneUseContractVersion', tag: 'digital-use-phone-contract' },
