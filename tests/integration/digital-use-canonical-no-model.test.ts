@@ -2265,9 +2265,11 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: 'DRAFT_FIRST', sourceOrder: null },
     { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: 'CORRECT_FIRST' },
     { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: 'DRAFT_FIRST' },
-    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, sqlExpiry: 'SESSION' },
-    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, sqlExpiry: 'RELEASE' },
-  ] as const)('selects and proposes a caregiver draft over HTTP ($guardianEvidence, fixed day=$fixedReviewDay, Safety=$safetyOrder, key=$keyOrder, Consent=$consentOrder, source=$sourceOrder, SQL expiry=$sqlExpiry)', async (scenario) => {
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, commitExpiry: 'SESSION_IN_SQL' },
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, commitExpiry: 'RELEASE_IN_SQL' },
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, commitExpiry: 'SESSION_BEFORE_SQL' },
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, commitExpiry: 'RELEASE_BEFORE_SQL' },
+  ] as const)('selects and proposes a caregiver draft over HTTP ($guardianEvidence, fixed day=$fixedReviewDay, Safety=$safetyOrder, key=$keyOrder, Consent=$consentOrder, source=$sourceOrder, commit expiry=$commitExpiry)', async (scenario) => {
     const { fixedReviewDay, guardianEvidence, safetyOrder, keyOrder, consentOrder, sourceOrder } = scenario;
     const signInCode = `draft-command-${crypto.randomUUID()}`;
     const f = await prepareCatalogCase('caregiver-draft-command',
@@ -2384,12 +2386,12 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         [f.caseId, f.familyId, f.manager.accountId],
       )).rows[0];
 
-      if ('sqlExpiry' in scenario) {
+      if ('commitExpiry' in scenario) {
         const { rows: [clock] } = await admin.query<{ expires_at: Date }>(
           "SELECT date_trunc('second', clock_timestamp()) + interval '5 seconds' AS expires_at",
         );
         const deadline = clock!.expires_at;
-        const sessionExpires = scenario.sqlExpiry === 'SESSION';
+        const sessionExpires = scenario.commitExpiry.startsWith('SESSION_');
         if (sessionExpires) {
           expect(Date.parse(proof.effectiveTo!)).toBeGreaterThan(deadline.getTime());
           const issuanceClock = vi.spyOn(Date, 'now').mockReturnValue(deadline.getTime() - 86_400_000);
@@ -2405,6 +2407,36 @@ describe('Slice 12 canonical no-model production orchestration', () => {
           owner.verifyCaregiverCatalogReleaseSet(scope, decisions, currentAuthority);
 
         const before = await readDraftEffects();
+        const expectExpired = async (response: Awaited<ReturnType<typeof selectIntervention>>) => {
+          expect(await readDraftEffects()).toEqual(before);
+          expect(response.statusCode, response.body).toBe(sessionExpires ? 401 : 409);
+          expect(response.json()).toMatchObject({
+            code: sessionExpires ? 'UNAUTHENTICATED' : 'ELIGIBILITY_UNVERIFIED',
+          });
+        };
+        if (scenario.commitExpiry.endsWith('_BEFORE_SQL')) {
+          const verifyRelease = catalogFixture.verifyReleaseSet;
+          let verified = false;
+          catalogFixture.verifyReleaseSet = async (scope, decisions) => {
+            const verifiedBasis = await verifyRelease(scope, decisions);
+            expect(verifiedBasis).toBe(true);
+            const { rows: [timing] } = await admin.query<{ current: boolean }>(
+              'SELECT clock_timestamp() < $1::timestamptz AS current', [deadline],
+            );
+            expect(timing?.current).toBe(true);
+            await admin.query(
+              'SELECT pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM ($1::timestamptz - clock_timestamp()))) + 0.02)',
+              [deadline],
+            );
+            verified = true;
+            return verifiedBasis;
+          };
+          const response = await selectIntervention();
+          expect(verified, response.body).toBe(true);
+          await expectExpired(response);
+          return;
+        }
+
         // The sequence survives rollback, so we can prove the real INSERT was
         // reached while authority was current and waited past the deadline.
         await admin.query(`
@@ -2434,11 +2466,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
               'SELECT is_called FROM phase4_test_sql_expiry_observed',
             );
             expect(observation?.is_called, response.body).toBe(true);
-            expect(await readDraftEffects()).toEqual(before);
-            expect(response.statusCode, response.body).toBe(sessionExpires ? 401 : 409);
-            expect(response.json()).toMatchObject({
-              code: sessionExpires ? 'UNAUTHENTICATED' : 'ELIGIBILITY_UNVERIFIED',
-            });
+            await expectExpired(response);
           } finally {
             await admin.query('DROP TRIGGER phase4_test_cross_sql_expiry ON intervention_instances');
           }

@@ -414,7 +414,15 @@ function releaseDeadline(basis: DraftBasis): number {
 }
 
 function draftExpiry(basis: DraftBasis, sessionExpiresAt: Date, issuedAt: Date): Date {
-  const expiresAt = new Date(Math.min(issuedAt.getTime() + 30_000, sessionExpiresAt.getTime(), releaseDeadline(basis)));
+  const issuedAtMs = issuedAt.getTime();
+  const sessionDeadline = sessionExpiresAt.getTime();
+  if (issuedAtMs >= sessionDeadline) {
+    throw Object.assign(new Error('UNAUTHENTICATED'), { code: 'UNAUTHENTICATED', statusCode: 401 });
+  }
+  const approvalDeadline = releaseDeadline(basis);
+  if (issuedAtMs >= approvalDeadline) draftConflict('ELIGIBILITY_UNVERIFIED');
+
+  const expiresAt = new Date(Math.min(issuedAtMs + 30_000, sessionDeadline, approvalDeadline));
   if (!(expiresAt > issuedAt)) invalidDraftCommit('INVALID');
   return expiresAt;
 }
