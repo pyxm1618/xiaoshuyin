@@ -37,7 +37,10 @@ import {
   validateAndPrepareMigrationSql,
 } from '../../scripts/db-migrate.mjs';
 
-import { phase4DraftStorageApplied } from '../setup/phase4-migration-inventory.js';
+import {
+  phase4DraftGatewayApplied,
+  phase4DraftStorageApplied,
+} from '../setup/phase4-migration-inventory.js';
 
 const ROOT = new URL('../..', import.meta.url).pathname;
 const MIGRATIONS_DIR = join(ROOT, 'db', 'migrations');
@@ -188,10 +191,27 @@ async function assertFinding15SecurityDefinerPosture(
   `, [unauthorizedRole]);
 
   const phase4Applied = await phase4DraftStorageApplied(client);
+  const gatewayApplied = await phase4DraftGatewayApplied(client);
+  const { rows: [{ applied: trustedCommitApplied }] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    ['057_phase4_caregiver_draft_trusted_commit.sql'],
+  );
   const expectedDefiners = { ...FINDING15_EXPECTED_DEFINERS };
   if (phase4Applied) {
     expectedDefiners['app.caregiver_draft_reader'] = {
       searchPath: 'pg_catalog, public, pg_temp',
+      appExecute: true,
+    };
+  }
+  if (gatewayApplied) {
+    expectedDefiners['app.write_caregiver_draft'] = {
+      searchPath: 'pg_catalog, public, pg_temp',
+      appExecute: !trustedCommitApplied,
+    };
+  }
+  if (trustedCommitApplied) {
+    expectedDefiners['app.commit_caregiver_draft'] = {
+      searchPath: 'pg_catalog, pg_temp',
       appExecute: true,
     };
   }
@@ -251,6 +271,12 @@ async function assertFinding15SecurityDefinerPosture(
     }
     if (key === 'app.caregiver_draft_reader') {
       expect(row).toMatchObject({ signature: 'uuid, uuid', result_type: 'boolean', volatility: 's' });
+    }
+    if (key === 'app.write_caregiver_draft') {
+      expect(row).toMatchObject({ signature: 'jsonb', result_type: 'uuid', volatility: 'v' });
+    }
+    if (key === 'app.commit_caregiver_draft') {
+      expect(row).toMatchObject({ signature: 'text, text, bytea', result_type: 'uuid', volatility: 'v' });
     }
     if (key === 'app.verify_professional_knowledge_publication_binding') {
       expect(row).toMatchObject({

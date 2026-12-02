@@ -231,8 +231,6 @@ paths:
                           minLength: 1
                         requiredCollaboratorPersonIds:
                           type: array
-                          prefixItems: []
-                          items: false
                           maxItems: 0
                       required:
                       - ownerPersonId

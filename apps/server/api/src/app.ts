@@ -981,7 +981,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
   registerMessageRoutes(app, pool);
   registerProblemFormulationRoutes(app, pool);
   registerGoalRoutes(app, pool);
-  registerCaregiverActionPlanRoutes(app, pool);
+  registerCaregiverActionPlanRoutes(app, pool, runtime.sessionSecret);
   registerDigitalUseAssessmentRoutes(app, pool, {
     evidencePepper: runtime.evidencePepper,
     ...(options.digitalUseReview?.professionalContent === undefined

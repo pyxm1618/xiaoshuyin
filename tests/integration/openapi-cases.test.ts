@@ -7,7 +7,7 @@
  * Slice 7 delta = exactly 1: switchPrimaryCase
  * Slice 8 delta = exactly 4 Problem Formulation operations.
  * Slice 12 delta = exactly 4 Digital Use Assessment / Scene operations.
- * Current total = 14 Case-scoped business operations including Common Core Goal runtime.
+ * Case paths include Goal, Phone Contract, Roleplay and the read-only Intervention options.
  * `createParticipationInvite` stays a real Case path operation and is excluded
  * from the business-operation count by operationId (approved Slice 4 Scope).
  */
@@ -16,7 +16,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CompleteDigitalUseNodeRequest } from '../../packages/contracts/src/digital-use-assessment-schemas.js';
-import { CaregiverInterventionOptionsResponse } from '../../packages/contracts/src/caregiver-action-plan-schemas.js';
+import { CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse } from '../../packages/contracts/src/caregiver-action-plan-schemas.js';
 
 const spec = JSON.parse(
   readFileSync(join(process.cwd(), 'packages/generated/openapi.json'), 'utf-8')
@@ -125,6 +125,26 @@ describe('Caregiver intervention catalog options', () => {
   });
 });
 
+describe('Caregiver draft task collaborators', () => {
+  const collaboratorId = '45079d23-9719-4f44-a190-1edb935561a2';
+  const collaborators = CaregiverDraftVersionResponse.shape.tasks.element.shape.requiredCollaboratorPersonIds;
+
+  it('accepts only an empty array in the runtime response', () => {
+    expect(collaborators.safeParse([]).success).toBe(true);
+    expect(collaborators.safeParse([collaboratorId]).success).toBe(false);
+    expect(collaborators.safeParse(null).success).toBe(false);
+  });
+
+  it.each([
+    ['/api/v1/cases/{id}/plans/propose', 'post', '201'],
+    ['/api/v1/plans/{id}', 'get', '200'],
+  ])('publishes a zero-length array for %s %s %s', (path, method, status) => {
+    const schema = schemaOf(spec.paths[path][method], status);
+    expect(schema.properties.tasks.items.properties.requiredCollaboratorPersonIds)
+      .toEqual({ type: 'array', maxItems: 0 });
+  });
+});
+
 function literalCodes(schema: any): string[] {
   const resolved = resolveRef(schema);
   if (!resolved) return [];
@@ -138,7 +158,7 @@ function literalCodes(schema: any): string[] {
 }
 
 describe('Generated OpenAPI — Case operations (T078)', () => {
-  it('contains the real Case paths and exactly twenty-nine Case business operations including Goal, W2 receipt and Intervention options', () => {
+  it('contains the real Case paths and exactly 31 Case business operations including the two caregiver draft commands', () => {
     const casePaths = Object.keys(spec.paths).filter(
       (p) => p === CASE_PATH_PREFIX || p.startsWith(`${CASE_PATH_PREFIX}/`)
     );
@@ -149,6 +169,8 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       '/api/v1/cases/{id}/messages/initial-statement-receipt',
       '/api/v1/cases/{id}/goals',
       '/api/v1/cases/{id}/interventions',
+      '/api/v1/cases/{id}/interventions/{code}/select',
+      '/api/v1/cases/{id}/plans/propose',
       '/api/v1/cases/{id}/assessments',
       '/api/v1/cases/{id}/scene',
       '/api/v1/cases/{id}/scene/nodes/{nodeCode}',
@@ -193,6 +215,8 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'POST /api/v1/cases',
       'POST /api/v1/cases/{id}/goals',
       'GET /api/v1/cases/{id}/interventions',
+      'POST /api/v1/cases/{id}/interventions/{code}/select',
+      'POST /api/v1/cases/{id}/plans/propose',
       'POST /api/v1/cases/{id}/messages',
       'GET /api/v1/cases/{id}/messages/initial-statement-receipt',
       'POST /api/v1/cases/{id}/assessments',
@@ -218,7 +242,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/rate',
       'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/select',
     ].sort());
-    expect(operations).toHaveLength(29);
+    expect(operations).toHaveLength(31);
   });
 
   it('每个 operation 声明 frozen operationId 与 bearerAuth', () => {
@@ -230,6 +254,8 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'get /api/v1/cases/{id}/messages/initial-statement-receipt': { op: 'getInitialProblemStatementReceipt' },
       'post /api/v1/cases/{id}/goals': { op: 'mutateGoal' },
       'get /api/v1/cases/{id}/interventions': { op: 'listCaregiverInterventionOptions' },
+      'post /api/v1/cases/{id}/interventions/{code}/select': { op: 'selectCaregiverIntervention' },
+      'post /api/v1/cases/{id}/plans/propose': { op: 'proposeCaregiverActionPlan' },
       'post /api/v1/cases/{id}/assessments': { op: 'startDigitalUseAssessment', tag: 'digital-use-assessment' },
       'get /api/v1/cases/{id}/scene': { op: 'getDigitalUseScene', tag: 'digital-use-assessment' },
       'get /api/v1/cases/{id}/scene/nodes/{nodeCode}': { op: 'getDigitalUseSceneNode', tag: 'digital-use-assessment' },
