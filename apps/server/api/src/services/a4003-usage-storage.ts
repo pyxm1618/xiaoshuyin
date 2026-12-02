@@ -20,32 +20,53 @@ interface CertifiedUsageObservation extends UsageEpisodeScope {
   readonly endMs: number;
 }
 
-type EpisodeKey = [personId: string, policyApplicabilityContext: string, episodeId: string];
+type UsageScopeKey = [personId: string, policyApplicabilityContext: string];
+type EpisodeKey = [...UsageScopeKey, episodeId: string];
 
-async function lockUsageEpisode(
+async function lockUsageScope(
   tx: PoolClient,
   actor: UsageActor,
-  scope: UsageEpisodeScope,
-): Promise<EpisodeKey> {
+  policyApplicabilityContext: string,
+): Promise<UsageScopeKey> {
   await assertIdentityContextMatches(tx, { ...actor, purpose: 'FAMILY_MANAGEMENT' });
-  if (scope.policyApplicabilityContext.trim() === '') {
+  if (policyApplicabilityContext.trim() === '') {
     throw new Error('A4003_POLICY_APPLICABILITY_CONTEXT_REQUIRED');
   }
-  // Reads following the lock must see the last committing writer's observations.
+  // Reads after either lock must see the last committing writer's state.
   const { rows: [isolation] } = await tx.query<{ transaction_isolation: string }>(
     'SHOW transaction_isolation',
   );
   if (isolation?.transaction_isolation !== 'read committed') {
     throw new Error('A4003_USAGE_REQUIRES_READ_COMMITTED');
   }
-  const key: EpisodeKey = [actor.personId, scope.policyApplicabilityContext, scope.episodeId];
+
+  const key: UsageScopeKey = [actor.personId, policyApplicabilityContext];
+  await tx.query(
+    `SELECT pg_advisory_xact_lock(hashtextextended(
+       jsonb_build_array('a4003-usage-scope', $1::uuid, $2::text)::text, 0
+     ))`,
+    key,
+  );
+  return key;
+}
+
+// Acquire the Person/applicability lock before the 046 accounting lock.
+async function lockUsageEpisode(tx: PoolClient, key: EpisodeKey): Promise<void> {
   await tx.query(
     `SELECT pg_advisory_xact_lock(hashtextextended(
        jsonb_build_array('a4003-usage', $1::uuid, $2::text, $3::uuid)::text, 0
      ))`,
     key,
   );
-  return key;
+}
+
+async function findOpenUsageEpisode(tx: PoolClient, key: UsageScopeKey) {
+  const { rows: [episode] } = await tx.query<{ episode_id: string }>(
+    `SELECT episode_id FROM app.a4003_usage_episodes
+      WHERE person_id = $1 AND policy_applicability_context = $2 AND ended_at IS NULL`,
+    key,
+  );
+  return episode?.episode_id;
 }
 
 async function measureStoredUsage(tx: PoolClient, key: EpisodeKey) {
@@ -69,15 +90,85 @@ async function readPendingMilestones(tx: PoolClient, key: EpisodeKey): Promise<n
   return rows.map(({ milestone }) => milestone);
 }
 
-/** Call within the authenticated identity transaction. */
+async function readEpisodeUsage(tx: PoolClient, key: EpisodeKey) {
+  const usage = await measureStoredUsage(tx, key);
+  return { ...usage, pendingMilestones: await readPendingMilestones(tx, key) };
+}
+
+/** Call in the authenticated identity transaction with a server-resolved applicability context. */
+export async function enterA4003UsageEpisode(
+  tx: PoolClient,
+  actor: UsageActor,
+  policyApplicabilityContext: string,
+) {
+  const scope = await lockUsageScope(tx, actor, policyApplicabilityContext);
+  let episodeId = await findOpenUsageEpisode(tx, scope);
+  if (episodeId === undefined) {
+    const { rows: [opened] } = await tx.query<{ episode_id: string }>(
+      `INSERT INTO app.a4003_usage_episodes (person_id, policy_applicability_context)
+       VALUES ($1, $2) RETURNING episode_id`,
+      scope,
+    );
+    if (!opened) throw new Error('A4003_USAGE_EPISODE_CREATE_FAILED');
+    episodeId = opened.episode_id;
+  }
+
+  const key: EpisodeKey = [...scope, episodeId];
+  await lockUsageEpisode(tx, key);
+  return { episodeId, ...await readEpisodeUsage(tx, key) };
+}
+
+/** Read the existing open episode without creating one. */
+export async function readOpenA4003UsageEpisode(
+  tx: PoolClient,
+  actor: UsageActor,
+  policyApplicabilityContext: string,
+) {
+  const scope = await lockUsageScope(tx, actor, policyApplicabilityContext);
+  const episodeId = await findOpenUsageEpisode(tx, scope);
+  if (episodeId === undefined) return null;
+
+  const key: EpisodeKey = [...scope, episodeId];
+  await lockUsageEpisode(tx, key);
+  return { episodeId, ...await readEpisodeUsage(tx, key) };
+}
+
+/** Close only the exact episode explicitly ended by the authenticated Person. */
+export async function endA4003UsageEpisode(
+  tx: PoolClient,
+  actor: UsageActor,
+  scope: UsageEpisodeScope,
+) {
+  const key: EpisodeKey = [...await lockUsageScope(tx, actor, scope.policyApplicabilityContext), scope.episodeId];
+  await lockUsageEpisode(tx, key);
+  const { rows: [ended] } = await tx.query<{ episode_id: string; ended_at: Date }>(
+    `UPDATE app.a4003_usage_episodes SET ended_at = clock_timestamp()
+      WHERE person_id = $1 AND policy_applicability_context = $2 AND episode_id = $3
+        AND ended_at IS NULL
+      RETURNING episode_id, ended_at`,
+    key,
+  );
+  if (ended) return { episodeId: ended.episode_id, endedAt: ended.ended_at };
+
+  const { rows: [prior] } = await tx.query<{ episode_id: string; ended_at: Date }>(
+    `SELECT episode_id, ended_at FROM app.a4003_usage_episodes
+      WHERE person_id = $1 AND policy_applicability_context = $2 AND episode_id = $3
+        AND ended_at IS NOT NULL`,
+    key,
+  );
+  if (!prior) throw new Error('A4003_USAGE_EPISODE_NOT_FOUND');
+  return { episodeId: prior.episode_id, endedAt: prior.ended_at };
+}
+
+/** Call within the authenticated identity transaction. Closed and pre-061 usage remains readable. */
 export async function readA4003Usage(
   tx: PoolClient,
   actor: UsageActor,
   scope: UsageEpisodeScope,
 ) {
-  const key = await lockUsageEpisode(tx, actor, scope);
-  const usage = await measureStoredUsage(tx, key);
-  return { ...usage, pendingMilestones: await readPendingMilestones(tx, key) };
+  const key: EpisodeKey = [...await lockUsageScope(tx, actor, scope.policyApplicabilityContext), scope.episodeId];
+  await lockUsageEpisode(tx, key);
+  return readEpisodeUsage(tx, key);
 }
 
 /** Call within the authenticated identity transaction using a server-certified observation. */
@@ -91,7 +182,21 @@ export async function recordCertifiedA4003Observation(
   }
   measureContinuousUsage([observation]);
 
-  const key = await lockUsageEpisode(tx, actor, observation);
+  const scope = await lockUsageScope(tx, actor, observation.policyApplicabilityContext);
+  const key: EpisodeKey = [...scope, observation.episodeId];
+  await lockUsageEpisode(tx, key);
+  // An existing managed episode must match its assigned scope and still be open.
+  // Legacy certified observations have no managed episode row to adopt.
+  const { rows: [episode] } = await tx.query<{ policy_applicability_context: string; ended_at: Date | null }>(
+    `SELECT policy_applicability_context, ended_at FROM app.a4003_usage_episodes
+      WHERE person_id = $1 AND episode_id = $2`,
+    [actor.personId, observation.episodeId],
+  );
+  if (episode && episode.policy_applicability_context !== observation.policyApplicabilityContext) {
+    throw new Error('A4003_USAGE_EPISODE_SCOPE_MISMATCH');
+  }
+  if (episode?.ended_at) throw new Error('A4003_USAGE_EPISODE_CLOSED');
+
   const observationKey = [...key, observation.observationId];
   const inserted = await tx.query(
     `INSERT INTO app.a4003_usage_observations

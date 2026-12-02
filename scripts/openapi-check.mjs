@@ -123,6 +123,14 @@ const FROZEN_DOCS = [
     path: join(ROOT, 'specs', 'phase4-caregiver-action-plan', 'contracts', 'caregiver-intervention-options.openapi.yaml'),
   },
   {
+    label: 'phase4-caregiver-draft-commands',
+    path: join(ROOT, 'specs', 'phase4-caregiver-action-plan', 'contracts', 'caregiver-draft-commands.openapi.yaml'),
+  },
+  {
+    label: 'phase4-caregiver-plan-history',
+    path: join(ROOT, 'specs', 'phase4-caregiver-action-plan', 'contracts', 'caregiver-plan-history.openapi.yaml'),
+  },
+  {
     label: 'phase5-c3-staff-assignment-control-plane',
     path: join(ROOT, 'specs', 'phase5-c3-staff-assignment-control-plane', 'contracts', 'staff-authority-api.openapi.yaml'),
   },

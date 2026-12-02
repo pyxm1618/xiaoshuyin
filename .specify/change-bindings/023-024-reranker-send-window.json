@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 2,
+  "changeId": "023-024-reranker-send-window",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "023-reranker-provider-adapter-foundation",
+      "specPath": "specs/023-reranker-provider-adapter-foundation",
+      "implementationPaths": [
+        "apps/server/api/src/ai/reranker/rerank.ts",
+        "apps/server/api/src/ai/reranker/transport.ts"
+      ]
+    },
+    {
+      "feature": "024-dense-only-retrieval-foundation",
+      "specPath": "specs/024-dense-only-retrieval-foundation",
+      "implementationPaths": [
+        "apps/server/api/src/ai/dense-retrieval/index.ts"
+      ]
+    }
+  ]
+}

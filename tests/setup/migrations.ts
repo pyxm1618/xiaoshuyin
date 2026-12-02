@@ -5,6 +5,7 @@ import {
   expectPhase4DraftPolicyInventory,
   expectPhase4BoundaryInventory,
   expectPhase4ExecutionInventory,
+  expectPhase4GatewayDefinitionPolicy,
   phase4StorageTables,
 } from './phase4-migration-inventory.js';
 
@@ -26,6 +27,58 @@ export const goalResponsibilityAssertionPolicies = [
   ['assertions_responsibility_marker_read', 'SELECT', 'RESTRICTIVE', 'xiaoshuyin_app'],
   ['assertions_responsibility_marker_update', 'UPDATE', 'RESTRICTIVE', 'xiaoshuyin_app'],
 ] as const;
+
+export async function expectDialogueRunMigrationInventory(
+  client: Pick<Client, 'query'>
+): Promise<boolean> {
+  const { rows: [state] } = await client.query<{
+    applied: boolean;
+    table_exists: boolean;
+    rls_enabled: boolean;
+    rls_forced: boolean;
+  }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM schema_migrations WHERE filename = '070_dialogue_run_ingress.sql'
+     ) AS applied,
+     relation.oid IS NOT NULL AS table_exists,
+     COALESCE(relation.relrowsecurity, false) AS rls_enabled,
+     COALESCE(relation.relforcerowsecurity, false) AS rls_forced
+     FROM (SELECT to_regclass('public.ai_runs') AS oid) AS lookup
+     LEFT JOIN pg_class AS relation ON relation.oid = lookup.oid`
+  );
+  expect(state).toEqual({
+    applied: state.applied, table_exists: state.applied, rls_enabled: state.applied, rls_forced: state.applied,
+  });
+
+  const { rows: policies } = await client.query(
+    `SELECT policyname, roles::text[] AS roles, permissive, cmd
+       FROM pg_policies WHERE schemaname = 'public' AND tablename = 'ai_runs' ORDER BY policyname`
+  );
+  expect(policies).toEqual(state.applied ? [
+    { policyname: 'ai_runs_insert_own', roles: ['xiaoshuyin_app'], permissive: 'PERMISSIVE', cmd: 'INSERT' },
+    { policyname: 'ai_runs_read_own', roles: ['xiaoshuyin_app'], permissive: 'PERMISSIVE', cmd: 'SELECT' },
+  ] : []);
+  if (state.applied) {
+    const { rows: [grants] } = await client.query(
+      `SELECT
+         has_table_privilege('xiaoshuyin_app', 'public.ai_runs', 'SELECT') AS can_read,
+         has_column_privilege('xiaoshuyin_app', 'public.ai_runs', 'case_version', 'INSERT') AS can_insert_source,
+         has_column_privilege('xiaoshuyin_app', 'public.ai_runs', 'id', 'INSERT') AS can_insert_id,
+         has_column_privilege('xiaoshuyin_app', 'public.ai_runs', 'completed_at', 'INSERT') AS can_insert_completed_at,
+         has_any_column_privilege('xiaoshuyin_app', 'public.ai_runs', 'UPDATE') AS can_update,
+         has_table_privilege('xiaoshuyin_app', 'public.ai_runs', 'DELETE') AS can_delete`
+    );
+    expect(grants).toEqual({
+      can_read: true,
+      can_insert_source: true,
+      can_insert_id: false,
+      can_insert_completed_at: false,
+      can_update: false,
+      can_delete: false,
+    });
+  }
+  return state.applied;
+}
 
 export async function expectPublicRlsPolicyInventory(client: Client): Promise<void> {
   const expectedAuditPolicies = [
@@ -55,9 +108,11 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
       WHERE schemaname = 'public'`
   );
 
+  const dialogueRunApplied = await expectDialogueRunMigrationInventory(client);
   await expectPhase4DraftPolicyInventory(client);
   await expectPhase4ExecutionInventory(client);
   await expectPhase4BoundaryInventory(client);
+  const gatewayApplied = await expectPhase4GatewayDefinitionPolicy(client);
   const phase4Tables = new Set<string>(phase4StorageTables);
   const consumptionApplied = appliedMigrations.some(({ filename }) => filename === consumptionMigration);
   const projectionApplied = appliedMigrations.some(({ filename }) => filename === projectionMigration);
@@ -66,11 +121,12 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   const expectedAuditCount = expectedAuditPolicies.filter(([filename]) =>
     appliedMigrations.some((migration) => migration.filename === filename)).length;
   expect(policies.filter(({ tablename }) => !phase4Tables.has(tablename))).toHaveLength(
-    113 + expectedAuditCount +
+    113 + expectedAuditCount + Number(gatewayApplied) +
     (projectionApplied ? expectedProjectionPolicies.length : 0) +
     (consumptionApplied ? expectedConsumptionPolicies.length : 0) +
     (goalResponsibilityApplied ? goalResponsibilityAssertionPolicies.length : 0) +
-    (candidateInsertApplied ? 1 : 0)
+    (candidateInsertApplied ? 1 : 0) +
+    (dialogueRunApplied ? 2 : 0)
   );
   expect(policies.filter(({ policyname }) => policyname === 'intervention_definitions_candidate_insert'))
     .toEqual(candidateInsertApplied ? [{

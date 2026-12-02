@@ -177,6 +177,21 @@ jobs:
           } >> "$GITHUB_ENV"
         env:
           PROFESSIONAL_KNOWLEDGE_COMMIT_PROVISIONING_DATABASE_URL: postgres://postgres:postgres@localhost:5432/xiaoshuyin_test
+      - name: Provision isolated caregiver draft commit test key
+        shell: bash
+        run: |
+          set -euo pipefail
+          key="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')"
+          echo "::add-mask::$key"
+          export CAREGIVER_DRAFT_COMMIT_KEY_ID=ci-caregiver-draft
+          export CAREGIVER_DRAFT_COMMIT_KEY="$key"
+          node db/operations/provision-caregiver-draft-commit-key.mjs install
+          {
+            echo "CAREGIVER_DRAFT_COMMIT_KEY_ID=$CAREGIVER_DRAFT_COMMIT_KEY_ID"
+            echo "CAREGIVER_DRAFT_COMMIT_KEY=$key"
+          } >> "$GITHUB_ENV"
+        env:
+          CAREGIVER_DRAFT_COMMIT_PROVISIONING_DATABASE_URL: postgres://postgres:postgres@localhost:5432/xiaoshuyin_test
       # MEDIUM-04: the canonical verify-all runs on the exact checked-out Head
       # and writes its complete provenance/output to an Actions artifact.
       - name: Run canonical verify-all

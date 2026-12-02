@@ -59,6 +59,7 @@ const FROZEN_SCHEMAS = [
   'ConsentRecord',
   'ConsentRequestResponse',
   'CreateCaseMessageRequest',
+  'CreateCaseMessageResponse',
   'InitialProblemStatementConflictError',
   'InitialProblemStatementReceiptResponse',
   'CreateCaseRequest',
@@ -76,6 +77,7 @@ const FROZEN_SCHEMAS = [
   'ProblemFormulationStatus',
   'ProblemFormulationReviewState',
   'DialogueMessageRef',
+  'DialogueRunReceiptResponse',
   'AssertionRef',
   'ObservationRef',
   'EvidenceRef',
@@ -184,7 +186,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
     }
   });
 
-  it('publishes exactly the frozen business operations, including FE002 entry, W2 receipts and participation replies', () => {
+  it('publishes exactly the frozen operations, including FE002 entry, W2 receipts, participation replies and caregiver drafts', () => {
     const spec = JSON.parse(readFileSync(SPEC_PATH, 'utf-8'));
     const operations: string[] = [];
     for (const [path, methods] of Object.entries<any>(spec.paths)) {
@@ -195,6 +197,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       }
     }
     expect(operations.sort()).toEqual([
+      'GET /api/v1/ai-runs/{id}',
       'GET /api/v1/cases',
       'GET /api/v1/cases/{id}',
       'GET /api/v1/cases/{id}/interventions',
@@ -209,14 +212,17 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       'GET /api/v1/staff/me',
       'GET /api/v1/participation-invites/{token}',
       'GET /api/v1/participations/{id}',
+      'GET /api/v1/plans/{id}',
       'PATCH /api/v1/families/{id}/members/{personId}',
       'POST /api/v1/auth/logout',
       'POST /api/v1/auth/wechat',
       'POST /api/v1/cases',
       'POST /api/v1/cases/{id}/goals',
+      'POST /api/v1/cases/{id}/interventions/{code}/select',
       'POST /api/v1/cases/{id}/messages',
       'GET /api/v1/cases/{id}/messages/initial-statement-receipt',
       'POST /api/v1/cases/{id}/participation-invites',
+      'POST /api/v1/cases/{id}/plans/propose',
       'POST /api/v1/cases/{id}/switch-primary',
       'GET /api/v1/cases/{id}/scene',
       'GET /api/v1/cases/{id}/scene/nodes/{nodeCode}',
@@ -272,6 +278,8 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       ['post', '/api/v1/staff/capability-grants'],
       ['post', '/api/v1/staff/capability-grants/{grantId}/revoke'],
       ['post', '/api/v1/cases/{id}/switch-primary'],
+      ['post', '/api/v1/cases/{id}/interventions/{code}/select'],
+      ['post', '/api/v1/cases/{id}/plans/propose'],
       ['post', '/api/v1/cases/{id}/assessments'],
       ['post', '/api/v1/cases/{id}/scene/nodes/{nodeCode}/responses'],
       ['post', '/api/v1/cases/{id}/digital-use/contract/drafts'],
@@ -298,6 +306,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
     const spec = JSON.parse(readFileSync(SPEC_PATH, 'utf-8'));
     const allowedPaths = new Set([
       '/healthz',
+      '/api/v1/ai-runs/{id}',
       // FE002 plan Task 2: only the versioned unavailable entry projection.
       '/api/v1/service-entry',
       '/api/v1/auth/wechat',
@@ -331,7 +340,11 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       '/api/v1/cases/{id}/messages/initial-statement-receipt',
       // Common Core Goal runtime — single SAVE / CONFIRM surface.
       '/api/v1/cases/{id}/goals',
+      // Phase 4 caregiver Intervention options, draft commands and exact draft read.
       '/api/v1/cases/{id}/interventions',
+      '/api/v1/cases/{id}/interventions/{code}/select',
+      '/api/v1/cases/{id}/plans/propose',
+      '/api/v1/plans/{id}',
       // Slice 4 — exactly six participation surfaces.
       '/api/v1/cases/{id}/participation-invites',
       '/api/v1/participation-invites/{token}',
