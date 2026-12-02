@@ -953,5 +953,260 @@
       }
     },
     "finalExactHostedStatus": "PENDING"
+  },
+  "boundedRemediation": {
+    "schemaVersion": 1,
+    "recordedAt": "2026-12-02",
+    "status": "LOCAL_CORRECTIONS_VERIFIED_FINAL_EXACT_HEAD_HOSTED_PENDING",
+    "role": "DEVELOPMENT_REMEDIATION_NOT_INDEPENDENT_AUDIT_2",
+    "historicalEvidencePolicy": "All pre-existing fields above are retained as historical evidence, not new remediation or production approval. Current bounded-remediation facts are in this block; final evidence-bearing Head and its hosted results must be bound externally to avoid self-reference.",
+    "models": {
+      "requestedLead": "GPT-6.2 SOL Max",
+      "actualLead": "anyrouter/gpt-6.1-sol",
+      "requestedExecutor": "GPT-6.2 SOL Middle",
+      "actualExecutor": "anyrouter/gpt-6.1-sol#medium",
+      "requestedModelsAvailable": false,
+      "disclosedBeforeExecution": true
+    },
+    "originalCandidate": {
+      "pullRequest": 322,
+      "branch": "codex/s28-task-model-registry-foundation",
+      "head": "6bab90d62a776f7772786d235bc8e73d10eb18d3",
+      "tree": "213e3d497fcce4e6696ae7319b52fe6230e0b9a6",
+      "evidenceBlob": "deaf8dbcefebe8bd684d1753a1b61899fca904d2",
+      "handoff": "https://github.com/pyxm1618/xiaoshuyin/pull/322#issuecomment-7319410938",
+      "coordination": "https://github.com/pyxm1618/xiaoshuyin/pull/322#issuecomment-7337811931"
+    },
+    "sourceCandidate": {
+      "correctionCommit": "5a9be6e8db7e43c4319518f04f94ac23f0bfd62a",
+      "synchronizedSourceHead": "2bbd6688e6316d7e7148360ca2bc2cc19ea52ac5",
+      "synchronizedSourceTree": "56a20fc4a91bb58070b20bed29f214c06a130306",
+      "qualifiedMain": "497492e98552bd49e94722ea53200e23b371bcef",
+      "qualifiedMainTree": "142d70d93d56e73fb787db3864540ad13265cf4f",
+      "mergeBase": "497492e98552bd49e94722ea53200e23b371bcef",
+      "synchronization": "Non-destructive merge of the independently qualified Main into the original implementation branch. Original Head and Main are both ancestors; no rebase, force push, history rewrite, duplicate PR or merge into Main.",
+      "sourceCorrectionPaths": [
+        "apps/server/api/src/ai/task-model-registry/resolve.ts",
+        "tests/ai/task-model-registry.test.ts"
+      ],
+      "sourceBlobs": {
+        "apps/server/api/src/ai/task-model-registry/resolve.ts": "b64fa66b029430031ecc41a2501184d9975b114b",
+        "tests/ai/task-model-registry.test.ts": "f5b5275f696f5ca10128ff7f094e5edd069aad32"
+      },
+      "unchangedOriginalBlobs": {
+        "apps/server/api/src/ai/task-model-registry/contracts.ts": "9b4917266a6eb08ddea532aa9573bfe334274223",
+        "apps/server/api/src/ai/task-model-registry/index.ts": "74b64dbead715ea09aa43e9420a52583962f1d5a",
+        "tests/architecture/task-model-registry-boundary.test.ts": "50f98a351e3571ca97a42119d6a4660903667826",
+        ".specify/change-bindings/028-task-model-registry-foundation.json": "887b77d219e4d504bea0b3fa2ce6d93331b72434"
+      }
+    },
+    "inheritedConclusions": {
+      "audit1AndPlanningFreeze": "HISTORICAL_PASS_RETAINED_NOT_REOPENED",
+      "audit1AndPlanningFreezeReceipt": "https://github.com/pyxm1618/xiaoshuyin/pull/285#issuecomment-7315368898",
+      "ownershipAdmission": "PR296_HISTORICAL_PASS_THREE_EXACT_GRANTS_RETAINED",
+      "prospectiveT2801": "HISTORICAL_PASS_RETAINED_NOT_REDEVELOPED",
+      "prospectiveT2801Receipt": "https://github.com/pyxm1618/xiaoshuyin/pull/296#issuecomment-7316913397",
+      "originalFullHostedEvidence": "Historical original-Head CI and canonical execution are retained, but do not prove the remediation. New exact-Head hosted verification remains required.",
+      "frozenBlobsRef": "admission.frozenBlobs",
+      "authorityBlobsRef": "admission.authorityBlobs"
+    },
+    "findings": {
+      "MAJOR-01": {
+        "status": "CORRECTED_LOCAL_GREEN_PENDING_INDEPENDENT_RECHECK",
+        "requirements": ["FR-005", "FR-007", "FR-008", "AS-05", "AS-07", "SC-002", "SC-003"],
+        "tasks": ["T2804", "T2805", "T2807"],
+        "rootCause": "Bound external-policy scope was checked only inside the optional request policy-version condition, allowing omission to bypass applicable purpose, data-class, minimum-field and external-processing constraints.",
+        "minimalCorrection": "Always apply the bound policy's use restrictions. An explicit request version only adds exact policy identity matching; missing required policy and existing evidence failure categories are retained.",
+        "negativeCasesReproducedBeforeCorrection": 8,
+        "controls": "Legal primary/alternate scopes with and without explicit version; legal synthetic use without an applicable policy; explicit missing/wrong version; missing/stale/denied/invalid bound policy; real family and child data always refused."
+      },
+      "MAJOR-02": {
+        "status": "CORRECTED_LOCAL_GREEN_PENDING_INDEPENDENT_RECHECK",
+        "requirements": ["FR-005", "FR-006", "FR-007", "FR-009", "AS-06", "AS-07", "AS-08", "SC-002", "SC-003"],
+        "tasks": ["T2804", "T2805", "T2807"],
+        "rootCause": "Alternate-route internal consistency and retained evidence kinds did not preserve the requested primary's bound Gold/RAG lineage and actual retrieval pins.",
+        "minimalCorrection": "Retain a private frozen context from each route's existing exact evidence validation and compare GoldDatasetVersion, RAGRouteVersion and applicable actual Embedding/Reranker modelId plus immutable revision. Do not re-read raw scopes for the cross-route check.",
+        "negativeCasesReproducedBeforeCorrection": 7,
+        "controls": "Each changed alternate independently MATCHes as its own primary before fallback refusal. Different generation provider/model/revision/Eval and independent retrieval proof IDs/versions remain legal when actual context agrees. No-RAG, no-reranker and missing/invalid prerequisite classifications are retained.",
+        "publicShape": "Private context is not exported. Both comparison entry points still return only the original MATCH route or fixed refusal shape."
+      },
+      "MINOR-01": {
+        "factStatus": "CONTEMPORANEOUS_PREPARATION_EVIDENCE_FOUND",
+        "disposition": "NOT_VERIFIED_PENDING_OWNER_AND_INDEPENDENT_REVIEW",
+        "scope": "Binding preparation timing only; prospective T2801 and prior three-path ownership admission are not reopened.",
+        "preparationRequestUtc": "2026-12-01T16:10:55.377Z",
+        "preparationExecutionUtc": "2026-12-01T16:10:56.343Z",
+        "preparationResultUtc": "2026-12-01T16:10:56.388Z",
+        "prewriteHead": "d610035050bc0e739adb767e61b40b2075bd4d2e",
+        "bindingPath": ".specify/change-bindings/028-task-model-registry-foundation.json",
+        "bindingBlob": "887b77d219e4d504bea0b3fa2ce6d93331b72434",
+        "bindingSha256": "08b473bf330919ab843cd064b90fd024b701e960fbf8fa20629c48fb5bad18c2",
+        "preparedBytes": 513,
+        "preparedBytesEqualLaterCommittedBlob": true,
+        "preparationExitCode": 0,
+        "matchingPreparationCallIds": true,
+        "prewriteStateUtc": "2026-12-01T16:12:02.622Z",
+        "prewriteState": "Only the prepared Binding was untracked; production source directory was absent.",
+        "firstVisibleProductionWriteRequestUtc": "2026-12-01T16:15:55.802Z",
+        "firstVisibleProductionWriteExecutionEndedUtc": "2026-12-01T16:15:56.554Z",
+        "firstProductionCommit": "6a41fa8c1d592d88d571ce4113badb1aeee8f275",
+        "bindingLaterCommit": "f3563b421e452f4d6b43d5d8e3d1ac6357242fd8",
+        "bindingLaterCommitTime": "2026-12-02T00:29:01+08:00",
+        "primarySource": {
+          "path": "~/.codex/archived_sessions/rollout-2026-12-01T20-06-14-01a2317f-95e7-7843-be40-569163add237.jsonl",
+          "sha256": "f0e29e51c84b36b5f0166d0ffc3327b1976512f10d6ba9aa8ba0313673789aa6",
+          "preparationLines": [3671, 3673, 3674],
+          "preparationCallId": "call_d35e37bf08934aa2aaf13dcc0581337f"
+        },
+        "corroboratingSource": {
+          "path": "~/.codex/archived_sessions/rollout-2026-12-02T00-11-16-01a2325f-e76e-77e0-90da-b6de77433c5a.jsonl",
+          "sha256": "7a69d4d4adcbb227e5e609928a46ceaa52d15a314e16b7ff638b3d3e9e079cc8",
+          "prewriteStateLines": [23, 27],
+          "firstVisibleProductionWriteLines": [84, 86]
+        },
+        "primaryDevelopmentVerification": "Readable original commands, execution envelopes, matching call IDs, exit 0, corroborating prewrite state, original/copy byte identities and prepared-versus-committed bytes were personally rechecked.",
+        "trustLimitation": "Local historical logs are not independently signed timestamps. Hashes bind bytes read in this takeover, not historical clock authenticity or an immutable remote log chain. First production write means first visible write in the accessible records; no unrecorded operation is asserted impossible.",
+        "preservation": "Originals and complete read-only copies were not modified, reordered, overwritten or timestamp-adjusted. Ledger/stat/late commit time alone is not used as preparation proof. Development does not close this finding or impersonate Independent Audit 2."
+      }
+    },
+    "testFirstEvidence": {
+      "command": "bunx vitest run tests/ai/task-model-registry.test.ts tests/architecture/task-model-registry-boundary.test.ts",
+      "scope": "BOTH_COMPLETE_TARGET_SUITES_NO_SELECTOR",
+      "originalCases": 143,
+      "newCases": 38,
+      "registryCases": 177,
+      "architectureCases": 4,
+      "newTestLines": 250,
+      "oldTestBytesRetainedAfterRemovingOnlyInsertion": true,
+      "testBlobThroughoutRedAndGreen": "f5b5275f696f5ca10128ff7f094e5edd069aad32",
+      "red": {
+        "sourceHead": "6bab90d62a776f7772786d235bc8e73d10eb18d3",
+        "productionResolveBlob": "11be6621dff02e5e0f575fb756a3bc7b6181512f",
+        "state": "Original production code; only the reviewed test insertion was dirty.",
+        "passed": 166, "failed": 15, "skipped": 0, "exitCode": 1,
+        "major01Failures": 8, "major02Failures": 7,
+        "expected": "REFUSED / CONSTRAINT_MISMATCH for the fifteen isolated constraint violations.",
+        "actual": "All fifteen returned incorrect MATCH; original cases and lawful controls passed. No import, tool or environment failure counted as RED.",
+        "executorLog": "executor-red-target.log",
+        "executorLogSha256": "dfd7dc99d776638db0344b13dd68109a232555f2d64665fd282b30a494baf2df",
+        "primaryRerunLog": "primary-reviewed-red-target.log",
+        "primaryRerunLogSha256": "29652f82562289d4901eed27b46160379223b2c580e4de157a46d5700b9493d7"
+      },
+      "afterMajor01Only": {
+        "passed": 174, "failed": 7, "skipped": 0, "exitCode": 1,
+        "remainingFailures": "Only the seven independently valid MAJOR-02 context substitutions.",
+        "log": "executor-major01-target.log",
+        "logSha256": "3f0e0bac55261c0d5349bdb98b4f3ea3308deaaa00c9de273cc7a8bafeb7ec6e",
+        "productionDeltaLog": "executor-major01-diff.log",
+        "productionDeltaSha256": "2967aa55097385caaf68677e2b10df0827bee1e3c7536ef5517044a0ace76004"
+      },
+      "green": {
+        "productionResolveBlob": "b64fa66b029430031ecc41a2501184d9975b114b",
+        "passed": 181, "failed": 0, "skipped": 0, "exitCode": 0,
+        "executorLog": "executor-green-target.log",
+        "executorLogSha256": "d053f93307046f92732517d7c3cab2fc7a3041be38a6677a84c959d33e6ccdbf",
+        "primaryRerunLog": "primary-green-target.log",
+        "primaryRerunLogSha256": "bfc692129f04d397bd13f82766d40e604d2703d46336baa5e581659cd8d09f90"
+      },
+      "originalAuditProbeReplay": {
+        "scriptSha256": "e75cb3ab9b3e1788a98a56b459205e12bbc1a0884af5148bbe63aa82a158eaf6",
+        "fixtureSha256": "aa91e7cd9d4036329f59e8bb9e5ac00d8872033aafc8d44a482512596d3686db",
+        "originalScriptAndFixturesUnchanged": true,
+        "before": {"checks": 81, "agreed": 78, "disagreements": 3, "exitCode": 1, "log": "baseline-probes-replay.log", "logSha256": "41357933540bf78a326fa4a5d3a9d894c0d59e724e4d1dd194843167e93d327e"},
+        "after": {"checks": 81, "agreed": 81, "disagreements": 0, "exitCode": 0, "log": "synchronized-probes.log", "logSha256": "e6f0b92343692b68a65d047f16684a63bfbb6debb958f26cec84473395782597"},
+        "role": "Development replay of preserved independent probes, not a new independent audit verdict."
+      }
+    },
+    "synchronizedLocalVerification": {
+      "subjectHead": "2bbd6688e6316d7e7148360ca2bc2cc19ea52ac5",
+      "subjectTree": "56a20fc4a91bb58070b20bed29f214c06a130306",
+      "base": "497492e98552bd49e94722ea53200e23b371bcef",
+      "node": "26.13.0", "bun": "1.4.4",
+      "worktreeBeforeAndAfterCommands": "CLEAN",
+      "target": {
+        "command": "bunx vitest run tests/ai/task-model-registry.test.ts tests/architecture/task-model-registry-boundary.test.ts",
+        "passed": 181, "failed": 0, "skipped": 0, "exitCode": 0,
+        "log": "synchronized-target.log", "logSha256": "9580cf10cdbc07e9b0791440628dfa95b5ea092579e2e5dd5d923130292f05b6"
+      },
+      "regression": {
+        "command": "bunx vitest run tests/ai/embedding-provider-contract.test.ts tests/ai/reranker-provider-contract.test.ts tests/ai/dense-retrieval-contract.test.ts tests/architecture/dense-retrieval-boundary.test.ts tests/ai/dense-sparse-hybrid-fusion.test.ts",
+        "passed": 166, "failed": 0, "skipped": 0, "exitCode": 0,
+        "suites": {"embedding": 37, "reranker": 107, "denseContract": 10, "denseArchitecture": 2, "mainDriftHybridFusion": 10},
+        "log": "synchronized-regression.log", "logSha256": "d255b6d780696ec4c3c89d82643b69f44d48ffbd85ca93b8027b061b610c64d3"
+      },
+      "typecheck": {"command": "bun run typecheck", "projects": 7, "exitCode": 0, "log": "synchronized-typecheck.log", "logSha256": "faed7c16247fed53f111b920d32acf784823f80ea2187e033421e77068de3290"},
+      "staticGuard": {"command": "bun run guard:static", "violations": 0, "exitCode": 0, "log": "synchronized-static.log", "logSha256": "ec5506dd267ff5888538d075beafa27da5f6aec2522bd93c3222abf52d0eccb9"},
+      "specGovernance": {"command": "node .specify/scripts/validate-governance.mjs", "exitCode": 0, "log": "synchronized-spec.log", "logSha256": "ccef26903e4770d00f912e75a31e6c5d1cf7b0c8ee4887d795f468ac75093be4"},
+      "changeGovernance": {"command": "node .specify/scripts/validate-change-governance.mjs --base 497492e98552bd49e94722ea53200e23b371bcef --head HEAD", "changedPaths": 7, "productionPaths": 3, "authorityChanges": 0, "exitCode": 0, "log": "synchronized-change.log", "logSha256": "7c883b6be7baf9302341ef22a0f352f626a29d88c5cff7db9f04678da2342aaa"},
+      "scopeAndIdentity": {"command": "python3 ../verify-slice28-scope.py 497492e98552bd49e94722ea53200e23b371bcef SOURCE", "exitCode": 0, "log": "synchronized-scope.log", "logSha256": "283ce67f4fbe833fed8a8724a570926a66e5a60847dc20bf82e7800427adf980"},
+      "frozenInstall": {"command": "bun install --frozen-lockfile", "exitCode": 0, "log": "synchronized-frozen-install.log", "logSha256": "7bfb002f97d18df75d5b0129f36564206eb146fe306aa50b126752970dc778f0"},
+      "governanceSelfTests": {
+        "spec": {"command": "node .specify/scripts/tests/run-governance-tests.mjs", "passed": 19, "failed": 0, "exitCode": 0, "log": "synchronized-spec-selftests.log", "logSha256": "92a36bb84910e7bb72759cb01c88789f7465ed931e8d31f0ccc22c50c3e45858"},
+        "change": {"command": "node .specify/scripts/tests/run-change-governance-tests.mjs", "passed": 87, "failed": 0, "exitCode": 0, "log": "synchronized-change-selftests.log", "logSha256": "6c3ae7ea38fc3f647f54f05e1437264e24a5a96a2376d473fb6d37a92f9fce10"},
+        "ruleset": {"command": "node .specify/scripts/tests/run-ruleset-governance-tests.mjs", "passed": 10, "failed": 0, "exitCode": 0, "log": "synchronized-ruleset-selftests.log", "logSha256": "a17563d5455cb224d0b08bbee86a2f0ed2081d5ec5c34611f03270fa3a85ba1f"},
+        "remoteTaskEvidence": {"command": "node .specify/scripts/tests/run-remote-task-evidence-tests.mjs", "passed": 49, "failed": 0, "exitCode": 0, "log": "synchronized-remote-provenance-selftests-configured.log", "logSha256": "50a9f77fd93ef3530944483794c1aea45c3dd8bd2f9c3dd21db3de37108790ce"}
+      },
+      "remoteTaskEvidence": {"command": "node .specify/scripts/validate-task-evidence-remote.mjs", "manifests": 8, "exitCode": 0, "log": "synchronized-remote-provenance-configured.log", "logSha256": "a80c75b1ae475387911c6b71c5183972fd35c7e5f73ce246526e6f39bab6aec8", "environment": "Actual GITHUB_REPOSITORY=pyxm1618/xiaoshuyin and local authenticated GitHub read token; no token values or invented hosted run identity recorded."},
+      "nativeRuleset": {"command": "node .specify/scripts/validate-repository-ruleset.mjs", "exitCode": 0, "log": "synchronized-native-ruleset.log", "logSha256": "27e6d1538b025165f46dae0b7b726f54c9176783d5f6f0d35d7b5b290b3531ca", "requiredHumanApprovals": 0, "requireLastPushApproval": false, "interpretation": "Human approval is not a merge gate; exact automated protections and Independent AI audit remain required."},
+      "canonicalVerifyAll": "NOT_RUN_LOCALLY. The unchanged final hosted Integration Tests job must run node scripts/verify-all.mjs with its real isolated pgvector/PostgreSQL service and authentic GitHub provenance. No other local workline database is borrowed, and no hosted environment identity is fabricated."
+    },
+    "internalDevelopmentReview": {
+      "status": "PASS_BOUNDED_SOURCE_AND_LOCAL_VERIFICATION",
+      "role": "PRIMARY_DEVELOPMENT_REVIEW_NOT_INDEPENDENT_AUDIT_2",
+      "sourceHead": "2bbd6688e6316d7e7148360ca2bc2cc19ea52ac5",
+      "scope": "Frozen Phase 3 T2804/T2805 correction plus T2807 evidence; no replanning or other slice implementation.",
+      "productionDiff": {"insertions": 49, "deletions": 17, "files": 1},
+      "testDiff": {"insertions": 250, "deletions": 0, "files": 1},
+      "singleResolveWriter": true,
+      "necessaryPrivateRefactor": "The former boolean RAG validator could not carry the validated context into fallback. Private frozen primitive context preserves the same exact validation without a second raw scope read; it does not add an upstream contract, approval source or public injection seam.",
+      "rechecked": "Root causes, complete new diff, unchanged original assertions, legitimate positive controls, applicable refusal precedence, exact retrieval lineage/pins, tighter budgets, no chaining, private/public result projection and all frozen FR/AS/SC boundaries.",
+      "authorityConvergence": "Applicable passages in all four unchanged Authority Docs and the four frozen artifacts were re-read; no new product or architecture ambiguity identified.",
+      "minor01": "Evidence facts personally rechecked, but finding remains NOT VERIFIED pending Owner and independent adjudication.",
+      "finalExactHeadHostedAndAudit": "PENDING_EXTERNAL_VERIFICATION_AND_RECHECK"
+    },
+    "governanceAndScope": {
+      "sameOriginalPullRequest": 322,
+      "draftMaintained": true,
+      "fourAuthorityBlobsUnchanged": true,
+      "fourFrozenPlanningBlobsUnchanged": true,
+      "threeOriginalExactOwnershipGrantsUnchanged": true,
+      "sevenTaskFlags": "ALL_UNCHECKED",
+      "bindingUnchanged": true,
+      "pullRequestChangedPathsRelativeToQualifiedMain": 7,
+      "productionPaths": 3,
+      "remediationPathsAfterEvidenceAppend": ["apps/server/api/src/ai/task-model-registry/resolve.ts", "tests/ai/task-model-registry.test.ts", "tests/evidence/task-model-registry-foundation.json"],
+      "governanceRegistriesValidatorsAndCIChangedByThisFeature": false,
+      "productionRegistry": "EMPTY_UNCHANGED",
+      "publicProductionQueries": "REFUSAL_ONLY_UNCHANGED",
+      "providerCallsOrRealFamilyChildProcessing": "NONE",
+      "runtimeContextBuilderOtherSlicesOrReleaseActivation": "NONE",
+      "presyncRemoteSnapshotUtc": "2026-12-02T07:22:44.909208Z",
+      "presyncMainSixChecks": "ALL_SUCCESS_FOR_497492e98552bd49e94722ea53200e23b371bcef",
+      "presyncOpenPRsInspected": 11,
+      "presyncDirectPathAuthorityOrFrozenConflicts": 0,
+      "presyncUnresolvedReviewThreads": 0,
+      "finalRemoteRecheck": "REQUIRED_BEFORE_HANDOFF"
+    },
+    "nonProductExecutionFailures": [
+      {"event": "Initial relocated original-probe copy had an incorrect relative fixture path.", "handling": "Originals retained. Corrected copy layout and reran to reproduce 81 checks with three real business disagreements; ENOENT was not counted as RED."},
+      {"event": "An exploratory startswith assertion assumed additions were after EOF.", "handling": "The 250-line block was inserted before unchanged T2806. Exact block-removal reconstruction proved old bytes retained; no old test was weakened."},
+      {"event": "Initial optional local remote-provenance commands omitted required repository/authentication environment.", "handling": "Both failures remain in original logs and are not business RED or PASS evidence. Correct actual repository/read-auth configuration then passed 8 manifests and 49 adversarial cases without changing repository code or tests."}
+    ],
+    "finalCandidateContract": {
+      "status": "PENDING_EXTERNAL_EXACT_HEAD_BINDING",
+      "expectedBase": "497492e98552bd49e94722ea53200e23b371bcef",
+      "evidenceCommitScope": ["tests/evidence/task-model-registry-foundation.json"],
+      "requiredFinalChecks": ["Static Checks", "Unit Tests", "Contract", "DB Migration", "Integration Tests", "Spec Governance"],
+      "requiredContinuation": [
+        "Run complete targets, retained probe replay, applicable regressions, typecheck, static and current-base governance on the final evidence-bearing Head; preserve exact output and source/test identities externally.",
+        "Ordinary push to the original Draft branch only. Verify exact final Head's six hosted jobs; inspect actual canonical verify-all log, provenance, tested checkout/tree, full Vitest reporter, both target suites and applicable regressions, not merely a green check label.",
+        "Recheck remote Main/head/threads/scope and externally bind final Head, Tree, evidence Blob, hosted run/job IDs and canonical artifact to the same candidate."
+      ],
+      "independentAudit2": "PENDING_RECHECK_BY_NEW_INDEPENDENT_AI",
+      "minor01Adjudication": "OWNER_AND_INDEPENDENT_AI_PENDING",
+      "ownerMerge": "NOT_AUTHORIZED",
+      "productionModelApproval": "NOT_AUTHORIZED",
+      "governedTaskCloseout": "PENDING_AFTER_INDEPENDENT_AUDIT_AND_OWNER_MERGE"
+    }
   }
 }
