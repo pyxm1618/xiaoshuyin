@@ -3078,6 +3078,40 @@
                   ]
                 }
               ]
+            },
+            {
+              "feature": "001-family-identity-core",
+              "specPath": "specs/001-family-identity-core",
+              "requirements": [
+                {
+                  "id": "Requirements",
+                  "selector": {
+                    "kind": "MARKDOWN_SECTION",
+                    "heading": "## Requirements"
+                  },
+                  "requiredArtifacts": [
+                    "tests/integration/consent-grant-authz.test.ts",
+                    "tests/integration/consent-revoke.test.ts",
+                    "tests/integration/consent-first.test.ts"
+                  ]
+                }
+              ]
+            },
+            {
+              "feature": "006-identity-binding-runtime",
+              "specPath": "specs/006-identity-binding-runtime",
+              "requirements": [
+                {
+                  "id": "Requirements",
+                  "selector": {
+                    "kind": "MARKDOWN_SECTION",
+                    "heading": "## Requirements"
+                  },
+                  "requiredArtifacts": [
+                    "tests/integration/identity-binding-candidate-eligibility.test.ts"
+                  ]
+                }
+              ]
             }
           ]
         },
@@ -5117,7 +5151,91 @@
                     "heading": "## Requirements"
                   },
                   "requiredArtifacts": [
-                    "tests/integration/participations-authorization.test.ts"
+                    "tests/integration/participations-authorization.test.ts",
+                    "tests/integration/participations-responses.test.ts"
+                  ]
+                }
+              ]
+            },
+            {
+              "feature": "001-family-identity-core",
+              "specPath": "specs/001-family-identity-core",
+              "requirements": [
+                {
+                  "id": "Requirements",
+                  "selector": {
+                    "kind": "MARKDOWN_SECTION",
+                    "heading": "## Requirements"
+                  },
+                  "requiredArtifacts": [
+                    "tests/integration/consent-grant-authz.test.ts",
+                    "tests/integration/consent-revoke.test.ts"
+                  ]
+                }
+              ]
+            },
+            {
+              "feature": "003-evidence-core",
+              "specPath": "specs/003-evidence-core",
+              "requirements": [
+                {
+                  "id": "Requirements",
+                  "selector": {
+                    "kind": "MARKDOWN_SECTION",
+                    "heading": "## Requirements"
+                  },
+                  "requiredArtifacts": [
+                    "tests/integration/evidence-person-processing-gate.test.ts",
+                    "tests/integration/evidence-writer-authorization.test.ts"
+                  ]
+                }
+              ]
+            },
+            {
+              "feature": "008-problem-formulation-core",
+              "specPath": "specs/008-problem-formulation-core",
+              "requirements": [
+                {
+                  "id": "11. Evidence Dependency（保真规则）",
+                  "selector": {
+                    "kind": "MARKDOWN_SECTION",
+                    "heading": "## 11. Evidence Dependency（保真规则）"
+                  },
+                  "requiredArtifacts": [
+                    "tests/integration/problem-formulation-review-state-authority.test.ts"
+                  ]
+                }
+              ]
+            },
+            {
+              "feature": "common-core-goal-confirmgoal-runtime",
+              "specPath": "specs/common-core-goal-confirmgoal-runtime",
+              "requirements": [
+                {
+                  "id": "Requirements",
+                  "selector": {
+                    "kind": "MARKDOWN_SECTION",
+                    "heading": "## Requirements"
+                  },
+                  "requiredArtifacts": [
+                    "tests/integration/digital-use-canonical-no-model.test.ts"
+                  ]
+                }
+              ]
+            },
+            {
+              "feature": "006-identity-binding-runtime",
+              "specPath": "specs/006-identity-binding-runtime",
+              "requirements": [
+                {
+                  "id": "Requirements",
+                  "selector": {
+                    "kind": "MARKDOWN_SECTION",
+                    "heading": "## Requirements"
+                  },
+                  "requiredArtifacts": [
+                    "tests/integration/identity-binding-candidate-eligibility.test.ts",
+                    "tests/integration/identity-binding-authorization-surfaces.test.ts"
                   ]
                 }
               ]
