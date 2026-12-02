@@ -26,7 +26,7 @@ Scope 为本目录 [Spec](spec.md) S18-O01–05。历史冻结 575495386d52f58a6
 
 ### Contract boundary
 
-- 四文件名沿用历史 Plan，`manifest.json`、`corpus-manifest.json`、`cases.json`、`review-bindings.json`。schema 沿用原计划核心字段与有限词汇。这个有界合成工件的 `manifest.json` 须带精确字面量 `fixture_kind: "SYNTHETIC"`，纳入 `manifest_hash` 并通过既有摘要关系绑定整组四文件。该字段只用于物理隔离的合成输入。017 精确引用增加来源摘要和分立知识状态，保留现行语义版本及 Scene 包 identity。保留历史 Gold 的独立 lifecycle 和 review/validity 字段。
+- 四文件名沿用历史 Plan，`manifest.json`、`corpus-manifest.json`、`cases.json`、`review-bindings.json`。schema 沿用原计划核心字段与有限词汇。这个有界合成工件的 `manifest.json` 须带精确字面量 `fixture_kind: "SYNTHETIC"`，纳入 `manifest_hash` 并通过既有摘要关系绑定整组四文件。该字段只用于物理隔离的合成输入。017 精确引用增加来源摘要和分立知识状态，保留现行语义版本及 Scene 包 identity。保留历史 Gold 的独立 lifecycle 和 review/validity 字段。正例成员必须同时满足 `PUBLISHED/CURRENT/VALID`、`fixture_role=PRODUCTION_MEMBER` 和 `production_eligible_at_snapshot=true`，`NEGATIVE_FILTER_FIXTURE` 不进入正例。标签只编码 `RESOLVED/UNRESOLVED`，UNKNOWN 是未解析语义。仅当标签 RESOLVED 且正例列表为空时允许 `expected_empty=true`；拟发布形状的 case 要求 RESOLVED。
 - 哈希按历史 canonicalJsonV1，以 UTF-8、递归排序对象键、保留数组顺序、排除相应自哈希、SHA-256 小写 `sha256:<hex>`。检查 manifest 到 corpus、case、review bindings 的版本/摘要，case 精确引用按 ID/语义版本解析到唯一成员，成员的内容/来源摘要纳入 corpus 哈希。审批结构引用与现有工件及版本摘要相关联。哈希结构字段不验证来自真实源。
 - 本地读取解析完整 commit OID 并确认对象类型为 commit，不解引用可变 refs。dataset_version 允许单一安全路径段（字母数字开头，后续只含字母数字、点、下划线和连字符），保留精确匹配，忽略大小写拒绝 latest/current。只读取 OID 下预定相对路径的普通 blob。关闭 replace refs 和惰性对象抓取；缺少本地对象即失败。使用固定参数数组调用 Git，避免解释输入。读取器先读取预定路径上的 manifest 并检查合成标记，缺失或错误时在加载其余文件前给出 `STRUCTURE_INVALID`。纯结构入口也通过 schema 强制同一字面量，摘要重算不得绕过标记验证。读取结果保留提交 OID、版本和四组摘要。
 - CLI 的结构成功输出只含 `STRUCTURE_ONLY`、`UNAVAILABLE` 和上述身份摘要，退出码 0 表示结构检查通过。结构失败输出 `STRUCTURE_INVALID` 与确定错误类别，退出非 0，避免打印输入正文。未知状态不得向成功收敛。
@@ -35,7 +35,7 @@ Scope 为本目录 [Spec](spec.md) S18-O01–05。历史冻结 575495386d52f58a6
 
 | 验收 | 执行及观察 |
 | --- | --- |
-| V01 · S18-A01、A04、A05 | `bun run test --run tests/eval/professional-retrieval-gold-contract.test.ts`。覆盖纯结构、规范哈希、版本身份、分立状态、显式排除、来源/审批绑定、重复和矛盾。对合成标记的缺失和错误分别重算全部摘要，仍须被纯结构校验拒绝。 |
+| V01 · S18-A01、A02、A04、A05 | `bun run test --run tests/eval/professional-retrieval-gold-contract.test.ts`。覆盖纯结构、规范哈希、版本身份、分立状态、显式排除、来源/审批绑定、重复和矛盾。分别重算全部摘要，仍要拒绝缺标、错标、状态均合格但角色为 NEGATIVE_FILTER_FIXTURE 的正例、快照资格为 false 的正例、序列化 UNKNOWN，以及 UNRESOLVED 或正例列表非空且 expected_empty=true。 |
 | V02 · S18-A01–03 | `bun run test --run tests/eval/professional-retrieval-gold-validator.test.ts`。临时仓库保存两个提交与未提交覆盖，验证固定读回、同输入同结果、恶意路径与错误对象、缺件和无权威结果。提交两组分别缺标和错标且重算摘要的夹具，读取器须在取其余文件前拒绝。真实 Git 执行，合成工件。 |
 | V03 · S18-A02、A05 | 用 PR 1 的生效决定核对准确旧、新四 Blob、边界、任务 ID、唯一 EXACT 产品路径及独立 Audit 1。回读 PR 1 正式检查、合入提交和 Main 六项检查、已生效归属与 Owner 专项实施授权。精确 diff 只出现上述路径，检查无 DB、服务、真实文件、生产链路、构建或 Authority 差异；`bun run typecheck`、`bun run guard:static`。 |
 | V04 · S18-A01–05 | 交付时运行 Spec Governance、实际 Base/Head 的 Change Governance、要求的六项正式 CI；回读 exact candidate、测试及合成身份。再交独立 Audit 2，Owner merge 后回读 Main。 |

@@ -24,8 +24,8 @@
 | --- | --- | --- |
 | S18-O01 | Contract boundary、V01/V04 | T1823、T1825。对四种形状做正反验证，Gold 自身 lifecycle 与 review/validity 分离。 |
 | S18-O02 | Contract boundary、V02/V04 | T1824、T1825。冻结提交读回，文件路径、对象、版本失败，工作区变化不改结果。 |
-| S18-O03 | Contract boundary、V01/V02/V04 | T1823–T1825。确定性摘要、重复与矛盾拒绝、精确跨文件引用，权威未知维持 UNAVAILABLE。 |
-| S18-O04 | Constitution Check、Contract boundary、V01/V04 | T1823、T1825。实际 017 lifecycle/review/validity 映射和正反结构。 |
+| S18-O03 | Contract boundary、V01/V02/V04 | T1823–T1825。确定性摘要、重复与矛盾拒绝、精确跨文件引用。只接受 RESOLVED/UNRESOLVED 作为标签枚举，预期为空需 RESOLVED 且无正例。权威状态维持 UNAVAILABLE。 |
+| S18-O04 | Constitution Check、Contract boundary、V01/V04 | T1823、T1825。实际 017 lifecycle/review/validity，加正例角色及快照资格。V01 验证负例角色、资格为 false、无效 label_state 与空列表矛盾重算摘要仍失败。 |
 | S18-O05 | Implementation and paths、V02–V04 | Read-only preflight、T1823–T1825。临时本地 Git 合成结构、限路径、无真实发布与运行。V01/V02 都须拒绝缺标及错标的重算摘要工件，先验标记再读其余文件。 |
 
 历史四件只存在于 018 冻结分支，基线 Main 尚无本目录。本候选沿同一 feature ID 落下有界规划四件，历史任务不重新编排，不引入另一套适用范围重叠的规格。继续使用历史正向发布验收语义。具体用语修正覆盖历史 Spec §§10、11.3、C18-13 对 017 流程状态的旧示例以及 T1801 对当前 Authority 的再读，不更改生产资格条件。
