@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "changeId": "compliance-age-provenance-remediation",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "010-compliance-feature-policy-foundation",
+      "specPath": "specs/010-compliance-feature-policy-foundation",
+      "implementationPaths": [
+        "packages/compliance/src/age-gate.ts",
+        "packages/compliance/src/feature-policy.ts"
+      ]
+    }
+  ]
+}

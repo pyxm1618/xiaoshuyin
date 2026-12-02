@@ -15,7 +15,7 @@
  *   - the existing public commands keep their exact external behavior.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import { createAdminPool } from '../setup/db.js';
@@ -703,17 +703,49 @@ describe('Slice 8 same-transaction composition seam', () => {
         personId: p.actor.personId,
         familyId: p.familyId,
       });
-      const result = await startAssessmentInTransaction(client, {
+      await client.query('SAVEPOINT caller_boundary');
+      const input = {
         actor: p.actor,
         familyId: p.familyId,
         caseId: p.caseId,
         expectedCaseVersion: p.caseVersion,
         idempotencyKey: `${PREFIX}s_${Date.now()}_${seq++}`,
-      });
-      expect(result.status).toBe(422);
-      expect(result.body).toMatchObject({
-        code: 'TRACEABLE_PROBLEM_STATEMENT_REQUIRED',
-      });
+      };
+      const trace = vi.spyOn(client, 'query');
+      try {
+        const result = await startAssessmentInTransaction(client, input);
+        expect(result.status).toBe(422);
+        expect(result.body).toMatchObject({
+          code: 'TRACEABLE_PROBLEM_STATEMENT_REQUIRED',
+        });
+
+        const statements = trace.mock.calls.map(([query]) =>
+          typeof query === 'string' ? query : query.text
+        );
+        const checkout = statements.findIndex(sql => /^INSERT INTO idempotency_keys\b/i.test(sql));
+        const save = statements.findIndex(sql => /^SAVEPOINT pf_business_\d+$/.test(sql));
+        const family = statements.findIndex(sql => /FROM families\b[\s\S]*FOR UPDATE/i.test(sql));
+        const caseLock = statements.findIndex(sql => /FROM cases\b[\s\S]*FOR UPDATE/i.test(sql));
+        const name = statements[save]?.slice('SAVEPOINT '.length);
+        expect(checkout).toBeGreaterThanOrEqual(0);
+        expect(save).toBeGreaterThan(checkout);
+        expect(family).toBeGreaterThan(save);
+        expect(caseLock).toBeGreaterThan(family);
+        expect(statements.slice(-3)).toEqual([
+          `ROLLBACK TO SAVEPOINT ${name}`,
+          `RELEASE SAVEPOINT ${name}`,
+          expect.stringMatching(/^UPDATE idempotency_keys\b/i),
+        ]);
+
+        trace.mockClear();
+        expect(await startAssessmentInTransaction(client, input)).toEqual(result);
+        expect(trace.mock.calls.some(([query]) =>
+          typeof query === 'string' && /^SAVEPOINT\b/.test(query)
+        )).toBe(false);
+      } finally {
+        trace.mockRestore();
+      }
+      await client.query('RELEASE SAVEPOINT caller_boundary');
 
       // The caller's transaction is NOT aborted: the seam rolled back to its
       // own savepoint, never the caller transaction.

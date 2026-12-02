@@ -42,12 +42,12 @@ describe('Age Gate (T031/T032)', () => {
   });
 
   it('ADULT → ALLOW', () => {
-    const r = assertMinorProcessingAllowed('p1', 'GUARDIAN_CONSENT_ADMINISTRATION', makeDeps({ ageBand: 'ADULT' }));
+    const r = assertMinorProcessingAllowed('p1', 'GUARDIAN_CONSENT_ADMINISTRATION', makeDeps({ ageBand: 'ADULT', verifiedSource: 'SELF_STATEMENT' }));
     expect(r).toEqual({ decision: 'ALLOW', minorMode: false });
   });
 
   it('MINOR_14_17 → ALLOW with minorMode', () => {
-    const r = assertMinorProcessingAllowed('p1', 'GUARDIAN_CONSENT_ADMINISTRATION', makeDeps({ ageBand: 'MINOR_14_17' }));
+    const r = assertMinorProcessingAllowed('p1', 'GUARDIAN_CONSENT_ADMINISTRATION', makeDeps({ ageBand: 'MINOR_14_17', verifiedSource: 'OTHER_MEMBER_RELAY' }));
     expect(r).toEqual({ decision: 'ALLOW', minorMode: true });
   });
 
@@ -55,6 +55,7 @@ describe('Age Gate (T031/T032)', () => {
     const r = assertMinorProcessingAllowed('p1', 'GUARDIAN_CONSENT_ADMINISTRATION', makeDeps(
       {
         ageBand: 'UNDER_14',
+        verifiedSource: 'GUARDIAN_RELAY',
         guardianPersonId: 'g1',
         guardianConsentRecordId: 'cr1',
         guardianConsentVersion: 1,
@@ -67,6 +68,7 @@ describe('Age Gate (T031/T032)', () => {
   it('UNDER_14 without current consent → BLOCK', () => {
     const r = assertMinorProcessingAllowed('p1', 'GUARDIAN_CONSENT_ADMINISTRATION', makeDeps({
       ageBand: 'UNDER_14',
+      verifiedSource: 'GUARDIAN_OBSERVATION',
       guardianPersonId: 'g1',
       guardianConsentRecordId: null,
       guardianConsentVersion: null,
@@ -78,6 +80,7 @@ describe('Age Gate (T031/T032)', () => {
     const r = assertMinorProcessingAllowed('p1', 'GUARDIAN_CONSENT_ADMINISTRATION', makeDeps(
       {
         ageBand: 'UNDER_14',
+        verifiedSource: 'GUARDIAN_RELAY',
         guardianPersonId: 'g1',
         guardianConsentRecordId: 'cr1',
         guardianConsentVersion: 1,
@@ -85,6 +88,13 @@ describe('Age Gate (T031/T032)', () => {
       validConsent({ decision: 'REVOKED' })
     ));
     expect(r).toEqual({ decision: 'BLOCK', reason: 'GUARDIAN_CONSENT_REVOKED' });
+  });
+
+  it('known age without provenance → BLOCK', () => {
+    const r = assertMinorProcessingAllowed('p1', 'GUARDIAN_CONSENT_ADMINISTRATION', makeDeps({
+      ageBand: 'ADULT',
+    }));
+    expect(r).toEqual({ decision: 'BLOCK', reason: 'AGE_BAND_UNKNOWN' });
   });
 
   it('NOT_COLLECTED is not a valid age band (falls through to UNKNOWN)', () => {
