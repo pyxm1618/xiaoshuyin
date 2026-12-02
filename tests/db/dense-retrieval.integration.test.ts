@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { Client, Pool, type PoolClient } from 'pg';
 import { describe, expect, it, vi } from 'vitest';
 import { withProfessionalKnowledgeAdminTransaction, withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
@@ -27,6 +27,8 @@ import {
 } from '@xiaoshuyin/domain';
 
 const runtimeUrl = process.env['DATABASE_URL'];
+const sha256 = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
+type DenseRankRow = { id: string; distance: number; eligibleCount: number };
 
 describe('Slice 24 projection schema', () => {
   it('exposes only the two scoped policies on a forced-RLS table', async () => {
@@ -236,6 +238,7 @@ describe('Slice 24 current Case admission', () => {
     const database = 'xsy_s24_admission_' + crypto.randomUUID().replaceAll('-', '');
     const control = createAdminPool();
     let created = false;
+    let candidateCReceipt: object | undefined;
     let app: Awaited<ReturnType<typeof buildApp>> | undefined;
     let admin: Pool | undefined;
     let migrator: Client | undefined;
@@ -496,7 +499,9 @@ describe('Slice 24 current Case admission', () => {
       }
       let expiringStaff: { id: string; staffReads: number; delayClockResponse?: boolean; clockDelayed?: boolean } | undefined;
       let onProjectionRead: (() => Promise<void>) | undefined;
-      let onCandidateBRank: ((tx: PoolClient) => Promise<void>) | undefined;
+      let onDenseRank: ((tx: PoolClient, values: unknown[], rows: DenseRankRow[]) => Promise<void>) | undefined;
+      const denseTransactions = new WeakMap<PoolClient, number>();
+      let denseTransactionSequence = 0;
       let afterDocumentCommit: (() => void) | undefined;
       let afterFinalStaffDecision: (() => void) | undefined;
       let staffDecisions = 0;
@@ -540,6 +545,7 @@ describe('Slice 24 current Case admission', () => {
             }
             const decision = afterOwnerDecision;
             const statement = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string })?.text;
+            if (/^begin(?: |$)/i.test(statement ?? '')) denseTransactions.set(client, ++denseTransactionSequence);
             if (decision && statement?.toLowerCase() === 'commit' && ++decision.commits === 2) {
               return Promise.resolve(result).then(async rows => {
                 await decision.complete();
@@ -553,10 +559,10 @@ describe('Slice 24 current Case admission', () => {
                 return rows;
               });
             }
-            if (onCandidateBRank && typeof args[0] === 'string' && args[0].includes('WITH eligible AS MATERIALIZED')) {
-              const observeRank = onCandidateBRank;
+            if (onDenseRank && typeof args[0] === 'string' && args[0].includes('WITH eligible AS MATERIALIZED')) {
+              const observeRank = onDenseRank;
               return Promise.resolve(result).then(async rows => {
-                await observeRank(client);
+                await observeRank(client, args[1], rows.rows);
                 return rows;
               });
             }
@@ -1264,13 +1270,13 @@ describe('Slice 24 current Case admission', () => {
           };
           const retrieveB = async (operations = candidateB, actor = bScope.actor) => {
             rerankRequest = undefined;
-            onCandidateBRank = async tx => { expect(await identity(tx)).toEqual(queryAuthorityTx); };
+            onDenseRank = async tx => { expect(await identity(tx)).toEqual(queryAuthorityTx); };
             try {
               return await retrieveCandidateBContext({ ...bScope, actor, candidateB: operations, dependencies: {
                 ...contextDeps, readQueryPermission: bQueryPermission, readRerankPermission: bRerankPermission,
               } });
             } finally {
-              onCandidateBRank = undefined;
+              onDenseRank = undefined;
             }
           };
           refs = [first.ref, second.ref];
@@ -1461,6 +1467,202 @@ describe('Slice 24 current Case admission', () => {
           expect(afterRerank.versions).toEqual(after.versions);
           expect(afterRerank.validUntil).toEqual(after.validUntil);
           expect(afterRerank.authorityFingerprint).not.toBe(after.authorityFingerprint);
+
+          // T2406 witness. Each scenario observes one C invocation through the real owner,
+          // PostgreSQL rank and public 023 port. Only the provider transport is local.
+          const admissionModule = await import('../../apps/server/api/src/ai/dense-retrieval/admission.js');
+          const rerankerModule = await import('../../apps/server/api/src/ai/reranker/index.js');
+          const originalAdmission = admissionModule.withDenseRetrievalAdmission;
+          const originalReranker = rerankerModule.createReranker;
+          type RerankPermissionRequest = Omit<Parameters<ContextDeps['readRerankPermission']>[1], 'candidateB'>;
+
+          async function observeC(
+            scenario: 'eligible' | 'query-drift' | 'rerank-drift' | 'expired-window' | 'partial-response' | 'trusted-empty',
+            status: 'OK' | 'STALE' | 'DENIED' | 'INVALID' | 'EMPTY',
+            rankCount: number,
+            sendCount: number,
+            returnCount: number,
+          ) {
+            const attemptId = crypto.randomUUID();
+            const queryHash = sha256(queryText);
+            const queryCalls = queryTransport.mock.calls.length;
+            const ownerDecisions: {
+              transaction: number | null;
+              versions: { id: string; revision: number; semanticVersion: string; contentHash: string; sourceSetHash: string }[];
+              fingerprint: string;
+              validUntil: string | null;
+            }[] = [];
+            const ranks: { transaction: number | null; admittedIds: string[]; rows: DenseRankRow[] }[] = [];
+            const permissions: { transaction: number | null; request: RerankPermissionRequest; expiresAt: string | null }[] = [];
+            const portRequests: { queryHash: string; candidates: { id: string; chunkHash: string }[] }[] = [];
+            const physicalRequests: { queryHash: string; chunkHashes: string[] }[] = [];
+            const normalizedReturns: { requestId: string; results: readonly { candidateId: string; score: number; rank: number }[] }[] = [];
+            let release: { status: string; candidateIds: string[]; corpusFingerprint: string | null };
+            let deadline: Awaited<ReturnType<typeof setDelayedWindow>> | undefined;
+
+            const admission = vi.spyOn(admissionModule, 'withDenseRetrievalAdmission').mockImplementation(
+              (input, decide) => originalAdmission(input, (tx, snapshot) => {
+                ownerDecisions.push({
+                  transaction: denseTransactions.get(tx) ?? null,
+                  versions: snapshot.versions.map(({ id, revision, semanticVersion, contentHash, sourceSetHash }) =>
+                    ({ id, revision, semanticVersion, contentHash, sourceSetHash })),
+                  fingerprint: snapshot.authorityFingerprint,
+                  validUntil: snapshot.validUntil?.toISOString() ?? null,
+                });
+                return decide(tx, snapshot);
+              }),
+            );
+            const reranker = vi.spyOn(rerankerModule, 'createReranker').mockImplementation(options => {
+              const port = originalReranker(options);
+              return {
+                async rerank(request, assertSendWindow) {
+                  portRequests.push({ queryHash: sha256(request.query),
+                    candidates: request.candidates.map(({ candidateId, candidateText }) =>
+                      ({ id: candidateId, chunkHash: sha256(candidateText) })) });
+                  const result = await port.rerank(request, assertSendWindow);
+                  normalizedReturns.push({
+                    requestId: result.providerRequestId,
+                    results: result.results.map(({ candidateId, rank, score }) => ({ candidateId, rank, score })),
+                  });
+                  return result;
+                },
+              };
+            });
+            onDenseRank = async (tx, values, rows) => {
+              expect(values[1]).toBe('[0,0]');
+              expect(values.slice(2, 4)).toEqual([20, fingerprint]);
+              ranks.push({
+                transaction: denseTransactions.get(tx) ?? null,
+                admittedIds: [...values[0] as string[]],
+                rows: rows.map(({ id, distance, eligibleCount }) => ({ id, distance, eligibleCount })),
+              });
+            };
+            if (scenario === 'query-drift') duringQuery = () => changeOnlyExcludedWindow(6);
+            vi.stubGlobal('fetch', async (url: RequestInfo | URL, init?: RequestInit) => {
+              expect(String(url)).toBe(rerankerOptions.baseUrl + '/services/rerank/text-rerank/text-rerank');
+              const request = JSON.parse(String(init?.body)) as { model: string; input: { query: string; documents: string[] } };
+              expect(request.model).toBe('qwen3-rerank');
+              physicalRequests.push({ queryHash: sha256(request.input.query), chunkHashes: request.input.documents.map(sha256) });
+              if (scenario === 'rerank-drift') await changeOnlyExcludedWindow(5);
+              const count = request.input.documents.length;
+              const results = request.input.documents.map((_, index) =>
+                ({ index: count - index - 1, relevance_score: (count - index) / 100 }));
+              return Response.json({ request_id: attemptId, usage: { total_tokens: 17 },
+                output: { results: scenario === 'partial-response' ? results.slice(1) : results } });
+            });
+            try {
+              const result = await retrieveDenseContext({ ...retrievalScope, pool: generationPool, query: queryText, dependencies: {
+                ...digestDeps,
+                async readRerankPermission(tx, request) {
+                  const decision = await digestDeps.readRerankPermission(tx, request);
+                  if (scenario === 'expired-window') deadline = await setDelayedWindow(tx, request.totalBudgetMs, 3);
+                  const expiresAt = deadline?.expiresAt ?? (decision.status === 'ALLOWED' ? decision.expiresAt : null);
+                  const { purpose, queryHash, corpusFingerprint, rerankerConfigFingerprint, totalBudgetMs, candidates } = request;
+                  permissions.push({
+                    transaction: denseTransactions.get(tx) ?? null,
+                    expiresAt: expiresAt?.toISOString() ?? null,
+                    request: { purpose, queryHash, corpusFingerprint, rerankerConfigFingerprint, totalBudgetMs,
+                      candidates: candidates.map(({ id, versionId, revision, semanticVersion, contentHash, sourceSetHash, pointerHash, chunkHash }) =>
+                        ({ id, versionId, revision, semanticVersion, contentHash, sourceSetHash, pointerHash, chunkHash })),
+                    },
+                  });
+                  return deadline && decision.status === 'ALLOWED' ? { ...decision, expiresAt: deadline.expiresAt } : decision;
+                },
+              } });
+              release = result.status === 'OK'
+                ? { status: result.status, candidateIds: result.candidates.map(row => row.id), corpusFingerprint: result.provenance.embedding.corpusFingerprint }
+                : { status: result.status, candidateIds: [], corpusFingerprint: null };
+            } catch (error) {
+              if (!(error instanceof Error) || !('code' in error) || typeof error.code !== 'string') throw error;
+              if (scenario === 'expired-window') expect(error.message).toBe('RERANK_PERMISSION_WINDOW_EXPIRED');
+              if (scenario === 'query-drift' || scenario === 'rerank-drift') {
+                expect(error.message).toBe('DENSE_QUERY_AUTHORITY_CHANGED');
+              }
+              if (scenario === 'partial-response') expect(error).toMatchObject({ providerFailure: { code: 'PARTIAL_RESPONSE' } });
+              release = { status: error.code, candidateIds: [], corpusFingerprint: null };
+            } finally {
+              duringQuery = undefined;
+              delayedProcessingClock = undefined;
+              onDenseRank = undefined;
+              reranker.mockRestore();
+              admission.mockRestore();
+              vi.stubGlobal('fetch', rerankHttp);
+            }
+
+            const querySends = queryTransport.mock.calls.length - queryCalls;
+            expect(querySends, scenario).toBe(status === 'EMPTY' ? 0 : 1);
+            expect(release.status, scenario).toBe(status);
+            expect(ownerDecisions.length, scenario).toBeGreaterThan(0);
+            for (const decision of ownerDecisions) {
+              expect(decision.versions.map(version => version.id)).toEqual(status === 'EMPTY' ? [] : [second.versionId]);
+              expect(decision.fingerprint).toMatch(/^[a-f0-9]{64}$/);
+              expect(decision.validUntil).toEqual(expect.any(String));
+            }
+            expect(ranks, scenario).toHaveLength(rankCount);
+            expect(permissions, scenario).toHaveLength(status === 'OK' ? 2 : rankCount);
+            expect(physicalRequests, scenario).toHaveLength(sendCount);
+            expect(normalizedReturns, scenario).toHaveLength(returnCount);
+            if (scenario === 'query-drift' || scenario === 'rerank-drift') {
+              expect(new Set(ownerDecisions.map(decision => decision.fingerprint)).size).toBe(2);
+              expect(new Set(ownerDecisions.map(decision => decision.validUntil)).size).toBe(1);
+            }
+            if (scenario === 'expired-window') expect(deadline?.probe.verified).toBe(true);
+
+            const [rank] = ranks;
+            const [send] = physicalRequests;
+            const [returned] = normalizedReturns;
+            const [approved, rechecked] = permissions;
+            if (rank) {
+              expect([...rank.admittedIds].sort()).toEqual(oracle.map(row => row.id).sort());
+              expect(rank.rows.map(row => row.id)).toEqual(oracle.slice(0, 20).map(row => row.id));
+              rank.rows.forEach(({ distance, eligibleCount }, index) => {
+                expect(distance).toBeCloseTo(oracle[index]!.distance, 6);
+                expect(eligibleCount).toBe(25);
+              });
+              expect(stored.every(({ id }) => !rank.admittedIds.includes(id))).toBe(true);
+              expect(rank.transaction).toEqual(expect.any(Number));
+              expect(ownerDecisions.map(({ transaction }) => transaction)).toContain(rank.transaction);
+              expect(approved?.transaction).toBe(rank.transaction);
+              expect(approved?.request.candidates.map(({ id }) => id)).toEqual(rank.rows.map(({ id }) => id));
+            }
+            if (send) {
+              expect(portRequests).toEqual([{ queryHash, candidates: approved?.request.candidates.map(({ id, chunkHash }) => ({ id, chunkHash })) }]);
+              expect(send).toEqual({ queryHash, chunkHashes: approved?.request.candidates.map(({ chunkHash }) => chunkHash) });
+              expect(approved?.request.queryHash).toBe(queryHash);
+              expect(approved?.request.corpusFingerprint).toMatch(/^[a-f0-9]{64}$/);
+            }
+            if (returned) {
+              expect(returned.requestId).toBe(attemptId);
+              expect(returned.results.map(({ candidateId, rank, score }) => [candidateId, rank, score])).toEqual(
+                [...portRequests[0]!.candidates].reverse().map(({ id }, index) => [id, index + 1, (20 - index) / 100]),
+              );
+            }
+            if (status === 'OK') {
+              expect(rechecked?.request).toEqual(approved?.request);
+              expect(rechecked?.transaction).toBe(ownerDecisions.at(-1)?.transaction);
+              expect(rechecked?.transaction).not.toBe(rank?.transaction);
+              expect(release.corpusFingerprint).toBe(approved?.request.corpusFingerprint);
+              expect(release.candidateIds).toEqual(returned?.results.slice(0, 5).map(({ candidateId }) => candidateId));
+            }
+            return { attemptId, scenario, queryHash, querySends, ownerDecisions, ranks, permissions, portRequests,
+              physicalRequests, normalizedReturns, release };
+          }
+
+          const candidateCAttempts = [
+            await observeC('eligible', 'OK', 1, 1, 1),
+            await observeC('query-drift', 'STALE', 0, 0, 0),
+            await observeC('rerank-drift', 'STALE', 1, 1, 1),
+            await observeC('expired-window', 'DENIED', 1, 0, 0),
+            await observeC('partial-response', 'INVALID', 1, 1, 0),
+          ];
+          refs = [proofBackedExclusion.ref];
+          candidateCAttempts.push(await observeC('trusted-empty', 'EMPTY', 0, 0, 0));
+          candidateCReceipt = {
+            schemaVersion: 1,
+            fixture: { kind: 'SYNTHETIC_MECHANICS', scenePackageVersion },
+            testSourceSha256: sha256(readFileSync(new URL(import.meta.url))),
+            attempts: candidateCAttempts,
+          };
 
           // This valid exclusion still bounds the empty decision's lifetime.
           refs = [proofBackedExclusion.ref];
@@ -1686,6 +1888,13 @@ describe('Slice 24 current Case admission', () => {
       } finally {
         await control.end();
       }
+    }
+
+    const receiptPath = process.env['S24_C_OBSERVATION_RECEIPT'];
+    if (receiptPath) {
+      // Opt-in artifact for local synthetic verification, after fixture cleanup.
+      expect(candidateCReceipt).toBeDefined();
+      writeFileSync(receiptPath, JSON.stringify(candidateCReceipt, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
     }
   }, 90_000);
 });
