@@ -23,7 +23,7 @@ const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8'
 const read = p => fs.readFileSync(path.join(root, p), 'utf8');
 const write = (p,v) => { fs.mkdirSync(path.dirname(path.join(root,p)),{recursive:true}); fs.writeFileSync(path.join(root,p),typeof v==='string'?v:JSON.stringify(v,null,2)+'\n'); };
 const parse = p => JSON.parse(read(p));
-const save = message => { git('add','-A'); git('commit','-qm',message); return git('rev-parse','HEAD'); };
+const save = message => { git('add','-A'); git('commit','--allow-empty','-qm',message); return git('rev-parse','HEAD'); };
 const blob = value => { const data=Buffer.from(value); return crypto.createHash('sha1').update(Buffer.from('blob '+data.length+'\0')).update(data).digest('hex'); };
 function selected(text, heading, shallow=false) {
   const lines=text.split('\n'), start=lines.indexOf(heading); if(start<0)throw new Error('fixture selector absent');
