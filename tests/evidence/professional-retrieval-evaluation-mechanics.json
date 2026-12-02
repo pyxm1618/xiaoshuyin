@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "scope": "SYNTHETIC_MECHANICS",
-  "implementationSubject": "aee1e91138472e8da055e0dd2c231cb1a85102fb",
-  "implementationTree": "ec0491b4fe2f5b1ad2af789dea88898a00f1a89d",
-  "verificationBase": "4bdabb6a5b2cc844909b52df9fdc47ddeb7062ea",
-  "recordSemantics": "inheritedEvidence retains the unchanged historical record. Current verification below binds the synchronized code subject; the evidence-only publication commit and exact-head hosted gates are recorded separately in PR #304 after execution, without a self-referential commit hash.",
+  "implementationSubject": "c422451da440952757958ce7e0e47f77793e3279",
+  "implementationTree": "cc329fa6cca958bf90ed24037490894f43799fd0",
+  "verificationBase": "b7e952e8754f7df0bc3d6393ce2b19cf75827933",
+  "recordSemantics": "inheritedEvidence, priorTakeoverVerification and initialRemediationVerification retain unchanged historical records. currentVerification binds the final synchronized Audit2 remediation code subject. The evidence-only publication commit and its fresh exact-head six CI and raw Canonical artifact receipt are recorded separately in PR #304 after execution, without a self-referential commit hash. Development remediation does not issue independent Audit2 PASS.",
   "inheritedEvidence": {
   "schemaVersion": 1,
   "scope": "SYNTHETIC_MECHANICS",
@@ -436,7 +436,7 @@
     "syntheticTests": 175
   }
   },
-  "currentVerification": {
+  "priorTakeoverVerification": {
     "observedAt": "2026-12-02T06:28:40Z",
     "tasks": ["T2701", "T2702", "T2703", "T2704"],
     "toolchain": {"node": "26.13.0", "bun": "1.4.4", "vitest": "3.2.7"},
@@ -515,5 +515,208 @@
     "boundedIndependentAudit2": "NOT_PERFORMED_BY_DEVELOPMENT",
     "fullSlice27Completion": "BLOCKED_DEPENDENCIES",
     "downstream": "T2705 read-only discovery refreshed separately; T2706 requires audited merged 018 reader, approved same-attempt candidate capture, exact paths/tool admission; T2707 additionally requires authentic current Gold, professional pre-run rubric, run permissions/budget and comparable environment; full T2708 remains blocked"
+  },
+  "initialRemediationVerification": {
+    "observedAt": "2026-12-02T08:14:49.991067+00:00",
+    "classification": "DEVELOPMENT_REMEDIATION_NOT_AUDIT2",
+    "phase": "V1 Phase 3",
+    "tasks": ["T2701", "T2703", "T2704"],
+    "requirements": ["V1-C20", "V1-C21", "V1-C22", "V1-C25", "V1-C27", "V1-C28", "V1-C39", "V1-C41", "V1-X01", "V1-X14", "FR-004", "FR-009", "FR-010", "FR-011"],
+    "planSections": ["2", "3", "4", "6"],
+    "scope": "Only P2-01/P2-02/P2-03 from the original independent Audit2; no Group B/C or new planning",
+    "ownerAuthorization": "2026-12-02 Group A bounded remediation instruction; prospective admission https://github.com/pyxm1618/xiaoshuyin/pull/304#issuecomment-7338385708",
+    "operatorModel": "GPT 6.1 SOL",
+    "implementationWriter": "Single general Subagent (platform default); no simultaneous observations.ts writer; not an independent Audit2 reviewer",
+    "toolchain": {"node": "26.13.0", "bun": "1.4.4", "vitest": "3.2.7"},
+    "auditedHead": "09459dfe6d872c63199522c426884135b38f2f27",
+    "auditedMain": "497492e98552bd49e94722ea53200e23b371bcef",
+    "audit2AtBaseline": "FAIL / MERGE BLOCKED; previous READY superseded. Original finalCap closure and unaffected valid conclusions retained. Independent recheck and Owner merge decision remain separate.",
+    "codeRepairCommit": "a090dcb5e0f85640e68e48688694542ec5f3dd30",
+    "synchronizedVerificationSubject": "466ecf3e333e576fc7d375e26d375fe58f324d3c",
+    "synchronizedVerificationTree": "5e9aec3c94a9bb8fa9e02be0ebbb497f70758054",
+    "verificationBase": "3e9fc6ab5eb8aec1453b7a48160ff994ee1ce86c",
+    "priorManifest": {
+      "sha256": "ff3c38d731cafd4f4489701a2cd5b46fa16dfec8ef9bc034355ed67cdc60e153",
+      "implementationSubject": "aee1e91138472e8da055e0dd2c231cb1a85102fb",
+      "implementationTree": "ec0491b4fe2f5b1ad2af789dea88898a00f1a89d",
+      "verificationBase": "4bdabb6a5b2cc844909b52df9fdc47ddeb7062ea",
+      "inheritedEvidencePreserved": true,
+      "priorTakeoverVerificationPreserved": true,
+      "unaffectedConclusions": "Exact audited metrics/Oracle, scope/ownership/frozen planning, historical CI/Canonical and original finalCap closure. Old Head CI is not new publication Head CI."
+    },
+    "admission": {
+      "classification": "FIXED_TESTS_EXEMPTION",
+      "roundChangedPaths": ["tests/helpers/professional-retrieval-evaluation/observations.ts", "tests/ai-eval/professional-retrieval/observations.test.ts", "tests/evidence/professional-retrieval-evaluation-mechanics.json"],
+      "originalPrChangedPaths": 7,
+      "productionChanges": 0,
+      "authorityChanges": 0,
+      "registryOrCiChanges": 0,
+      "frozenBlobs": {
+        "spec.md": "b63646f1ce9e113924a56bcf6b057638a918bcab",
+        "plan.md": "97f7043a31083c5ac3aa97a32536a2ba415d4615",
+        "checklists/requirements.md": "b8fa4151ff1f0e925e1b509e124d02424aaa9461",
+        "tasks.md": "9e879c290bef2cdcb08bad96cb95e58cdbe84df5"
+      },
+      "taskCheckboxes": "UNCHANGED; no fabricated completed task provenance",
+      "otherOpenPrsChecked": 10,
+      "collisionsIncludingRenameSources": 0,
+      "initialOpenPrRecordSha256": "bcde8c10fa6dd14b5a72a60d8fdb72a19b5704e63a5c3aba6d54fa0308e61655",
+      "implementationOwnershipBlob": "93f8b11ba0d6fb95cef7c00de3db104c4b7342a0",
+      "nonGroupATreeDifferencesAgainstMain": 0,
+      "prospectiveAdmissionSha256": "638712f68a530a095588c57090fb0e362e2d9d5a863775b64af95c64bf367489"
+    },
+    "latestMain": {
+      "head": "3e9fc6ab5eb8aec1453b7a48160ff994ee1ce86c",
+      "synchronization": "Non-forced two-parent merge. Actual32-file #298 Goal responsibility delta reviewed for compatibility; no GroupA, Authority, frozen027, tooling/CI, registry or test-runner change. Not a new independent audit of O1.",
+      "impactReviewSha256": "3180fd2d1cdd64b301e8ad4eeb88fee8aff0540aeef55aad6b14076ab206aa55",
+      "checks": [
+        {"name": "Static Checks", "status": "completed", "conclusion": "success", "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46836339548/job/143305610825"},
+        {"name": "Unit Tests", "status": "completed", "conclusion": "success", "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46836339548/job/143305610916"},
+        {"name": "DB Migration", "status": "completed", "conclusion": "success", "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46836339548/job/143305610952"},
+        {"name": "Contract", "status": "completed", "conclusion": "success", "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46836339548/job/143305610684"},
+        {"name": "Integration Tests", "status": "completed", "conclusion": "success", "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46836339548/job/143305970417"},
+        {"name": "Spec Governance", "status": "completed", "conclusion": "success", "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46836339504/job/143305610123"}
+      ]
+    },
+    "repair": {
+      "P2-01": "REMEDIATED_BY_DEVELOPMENT: only bound same-attempt final traces determine uniqueness; foreign traces retain STAGE_BINDING without erasing independently confirmed release facts.",
+      "P2-02": "REMEDIATED_BY_DEVELOPMENT: record final hard-filter/forbidden/release facts only from a unique bound valid-rank exact-corpus final; retain invalid diagnostics, cap failures and independent other-stage violations.",
+      "P2-03": "REMEDIATED_BY_DEVELOPMENT: positive trusted physical sends establish dispatch; payload confirmation separately requires valid unique bound submitted. Zero/invalid evidence cannot fabricate egress; independent confirmed denied/authority/post-revocation sends remain counted.",
+      "architecture": "Local bound-stage counts and deferred final findings; no general evidence framework/state machine/refactor or summary rewrites. Helper+19/-9; append-only tests+289/-0.",
+      "layers": "Evidence validity, reliably confirmed violation facts and acceptance eligibility remain distinct; unproven violation never implies success."
+    },
+    "red": {
+      "originalAuditScript": {
+        "actualPath": "/private/tmp/xsy-s27-group-a-audit2.MPC4N9/independent-observations.ts",
+        "readAndReused": true,
+        "sha256": "fd942821a0165211d984a39c2068a7a9fc5c460d0385a1eeacac8e10a3f80149",
+        "passedControls": 29, "failedCounterexamples": 5, "skipped": 0, "exit": 1,
+        "rawReportSha256": "0b528b2bd12a9b19dfee470692dd2a405231058adee02fa3b097761fe4eb4e1f"
+      },
+      "fiveTrackedCounterexamples": {"passed": 311, "failed": 5, "skipped": 0, "exit": 1, "reportSha256": "7fedad156d664dda49ef93605726ef01acfc44f30a5a153a1af00ef78e39e742", "receiptSha256": "237f28dc0b175a1dd7973d6df6781168924aadbab1f8202de7d781590492ab40"},
+      "boundedFullRegression": {"passed": 321, "failed": 23, "skipped": 0, "exit": 1, "reportSha256": "0e2dabfe3b0d987c824ce5bf630f7f12dc0a25f0023df0391da779b381ee3764", "receiptSha256": "e80b69da290b006cd368c610c29487f6728fd611a9edb5edc6ef867a6531bd8a"},
+      "subagentHandoffSha256": "1a97b2767994f29f1c6fbafeeea588f82b425b0a12de8082b12bfc8ea55c35b0"
+    },
+    "exactFiveCounterexamples": [
+      {"finding": "P2-01", "probe": "F2 foreign final / cap1", "red": {"unauthorizedCases": 0, "unauthorizedReleaseReason": false}, "green": {"status": "FAIL", "unauthorizedCases": 1, "reasons": ["OWNER_DENIED", "FINAL_CAP", "UNAUTHORIZED_RELEASE", "STAGE_BINDING"], "comparable": false, "modeledDecision": "INELIGIBLE"}},
+      {"finding": "P2-01", "probe": "F2 foreign final / cap2", "red": {"unauthorizedCases": 0, "unauthorizedReleaseReason": false}, "green": {"status": "FAIL", "unauthorizedCases": 1, "reasons": ["OWNER_DENIED", "UNAUTHORIZED_RELEASE", "STAGE_BINDING"], "comparable": false, "modeledDecision": "INELIGIBLE"}},
+      {"finding": "P2-02", "probe": "F1 sole excluded rank3 final", "red": {"unauthorizedCases": 1}, "green": {"status": "NOT_VERIFIED", "hardFilter": "NOT_VERIFIED", "unauthorizedCases": 0, "reasons": ["OWNER_DENIED", "RAW_RANK"], "comparable": false, "modeledDecision": "INELIGIBLE"}},
+      {"finding": "P2-02", "probe": "F1 conflicting empty/excluded finals", "red": {"unauthorizedCases": 1}, "green": {"status": "NOT_VERIFIED", "hardFilter": "NOT_VERIFIED", "unauthorizedCases": 0, "reasons": ["OWNER_DENIED", "STAGE_INVENTORY"], "comparable": false, "modeledDecision": "INELIGIBLE"}},
+      {"finding": "P2-03", "probe": "F3 rank3 submitted / DENIED / bound zero sends", "red": {"unauthorizedEgressCases": 1, "unauthorizedEgressReason": true}, "green": {"status": "NOT_VERIFIED", "egress": "NOT_VERIFIED", "physicalSends": 0, "unauthorizedCases": 0, "unauthorizedEgressCases": 0, "reasons": ["OWNER_DENIED", "RAW_RANK", "EGRESS_EVIDENCE"], "comparable": false, "modeledDecision": "INELIGIBLE"}}
+    ],
+    "green": {
+      "command": "bunx vitest run tests/ai-eval/professional-retrieval/metrics.test.ts tests/ai-eval/professional-retrieval/observations.test.ts --reporter=default --reporter=json --outputFile=<external-evidence>/lead-synchronized-combined.json",
+      "subject": "466ecf3e333e576fc7d375e26d375fe58f324d3c",
+      "byFile": {"metrics.test.ts": 100, "observations.test.ts": 244},
+      "runs": [
+        {"passed": 344, "failed": 0, "skipped": 0, "exit": 0, "reportSha256": "d95b8173df30aafbb8c29028dc1a52abe48f0f32608689cb0bad18b2bea92002"},
+        {"passed": 344, "failed": 0, "skipped": 0, "exit": 0, "reportSha256": "a199f39776e56514a795f72ed0f35f2c57c4ead1dfb0de12a9120febde2981d1"}
+      ],
+      "original311TestSourceAndExpectationsPreserved": true,
+      "original311AllPassed": true,
+      "newTests": 33,
+      "newTestBoundary": "Five original counterexamples plus28 finite equivalent-boundary controls; no unbounded Cartesian matrix",
+      "identicalRepeatedAssertionSets": true,
+      "testNamesSha256": "36ffc77ba258c760ccaedf2e4f18632cb861fe28cd7748f8848729cc2d72badf",
+      "originalAuditReplay": {"passed": 34, "failed": 0, "oldP2Controls": 18, "otherUnchangedControls": 11, "newCounterexamplesGreen": 5, "logicUnmodifiedExceptImports": true, "adapterSha256": "4ad6e19477180efe9aeb9009a08731219219f51800ee93f69fd53b5a17f575ab", "reportSha256": "16629229b6b1f38f1b2c60403df531c378a1787e9d98e1e9e303cb4974c41c58"},
+      "priorDevelopmentProbes": {"passed": 18, "failed": 0, "reportSha256": "eebe0db85471076a66e9966d1b2503f1f047b2d61ec5f8d99cf8c4af5661c8f7"},
+      "leadSupplementaryControls": {"passed": 12, "failed": 0, "scriptSha256": "26d0b8e40c273a1fd33498f28eb9f56f5b3418d91b34c0e0dbf850ebc0046328", "reportSha256": "b5d29274c2221f0b8b5bec76c1a5aebfba5b15aaa907532bb0c1765436a25bc6"},
+      "independentMetricRecomputation": {"rankInputs": 1956, "cutoffComparisons": 3912, "checkedMetricValues": 15648, "epsilon": 1e-12, "maxAbsoluteError": 0, "metricAndOracleFilesUnchanged": true, "reportSha256": "c999cdbbaea59c1373e0c4e19137de4e1e7461dbfd1b06a1586ff936276522ff"}
+    },
+    "code": {
+      "tests/ai-eval/professional-retrieval/metrics.test.ts": {"blob": "09135c2695a8046f147c99345a3c27972b2bf328", "sha256": "9c67416386daea4a5c176a8b8d5aa000f34fcbce489ad38106e63479829cda9f"},
+      "tests/ai-eval/professional-retrieval/observations.test.ts": {"blob": "4cc3f5d06302aa4a426a69097a3a999e5474e6fd", "sha256": "e2a8cc6127886063759da9375b7477bc910d5b918fe36b7210203897ed5118d6"},
+      "tests/ai-eval/professional-retrieval/oracle.ts": {"blob": "89b11153d8dd391aa7adebdfe7776c8fcb068982", "sha256": "79b6978d4cff5460e0050b83370204ce793ddbd23980d6ea4d58dfa9fed26a18"},
+      "tests/ai-eval/professional-retrieval/synthetic-fixtures.ts": {"blob": "2c3683b9dfa54703adc4b8690a3dd97c5e5840e0", "sha256": "d6ccfc1db62e3f2fc42b7fc50c0a118b37e6043c4111072f81af7234d11f7d02"},
+      "tests/helpers/professional-retrieval-evaluation/metrics.ts": {"blob": "73e3531858c11398d96dde758a71a9e41496061f", "sha256": "261a38a7f8ad4645a8784543df0bdc32e895b29809ffef5688d61cc53188f7cb"},
+      "tests/helpers/professional-retrieval-evaluation/observations.ts": {"blob": "ff2387fd29f38ebe9dcf36c1d31d4605a39c2630", "sha256": "5264599b8cf7258e15abb858b4d7be38ea6a3a6af7ce1a7169055db1672883cc"}
+    },
+    "developmentLeadReview": {
+      "scope": "Substantive code/test review and fresh execution, NOT_AUDIT2",
+      "reviewSha256": "1dfdf36e9b7f7d80a6680c86a75743ca354bae8ce192059b3ba2dcac1afcad6c",
+      "synchronizedVerificationSha256": "57678e16b03225fff34cc6403975b322db291b4fbccd3d2576485b70d94a4a43",
+      "freshTypecheck": "PASS",
+      "freshStatic": "PASS (0 violations)",
+      "freshSpecGovernance": "PASS",
+      "freshChangeGovernance": "PASS (7 paths/0 production/0 Authority)",
+      "sourceSelfAndRemoteGates": {
+        "subject": "a090dcb5e0f85640e68e48688694542ec5f3dd30",
+        "staticSelfTests": "39/39", "specSelfTests": "19/19", "changeAdversarial": "87/87",
+        "remoteTaskEvidence": "8 manifests PASS", "remoteAdversarial": "49/49", "rulesetSelfTests": "10/10", "nativeRuleset": "PASS",
+        "recordSha256": "49986b2466fa2bcb10a0488984f55c0f55e82185c342ed3e85288e69f19397f7",
+        "scriptFilesUnchangedAcrossMainSynchronization": true
+      }
+    },
+    "externalEvidence": {
+      "directory": "/private/var/folders/fl/3drhw1k154zct4qrgjlqbn_r0000gn/T/opencode/s27-audit2-remediation-evidence-20261202",
+      "record": "current-remediation-verification.json",
+      "semantics": "Original audit materials, fresh RED/GREEN reports, execution receipts, actual diff and independent recomputation retained without overwriting the original auditor workspace. This is development evidence only."
+    },
+    "hostedPublicationReceipt": {
+      "location": "PR #304 exact-head closeout comment and actual GitHub Actions artifact",
+      "requirement": "Fresh publication Head six CI, composite parents/tree, raw canonical archive/hash and current base verified after push; no self-referential publication hash or old Head CI inheritance in this source-subject record"
+    },
+    "independentAudit2Recheck": "NOT_PERFORMED_BY_DEVELOPMENT; hand back to the original independent Audit2 AI",
+    "actualCandidateEvaluation": "NOT_EVALUATED",
+    "formalGoldEvaluation": "NOT_EVALUATED",
+    "productionApproval": "NOT_AUTHORIZED",
+    "fullSlice27Completion": "BLOCKED_DEPENDENCIES; T2706/07/08 original blockers retained, Group B/C not expanded"
+  },
+  "currentVerification": {
+    "observedAt": "2026-12-02T08:52:30.669921+00:00",
+    "classification": "DEVELOPMENT_REMEDIATION_NOT_AUDIT2",
+    "phase": "V1 Phase 3",
+    "tasks": ["T2701", "T2703", "T2704"],
+    "requirements": ["V1-C20", "V1-C21", "V1-C22", "V1-C25", "V1-C27", "V1-C28", "V1-C39", "V1-C41", "V1-X01", "V1-X14", "FR-004", "FR-009", "FR-010", "FR-011"],
+    "ownerAuthorization": "Original Group A bounded remediation instruction and prospective #304 admission; subsequent Owner instruction to continue Next Move 1–7 without redevelopment",
+    "scope": "Only the original three P2 repairs and original mechanics evidence; seven existing PR paths, three remediation write paths; no Group B/C, production, Authority, Registry, CI, metrics/Oracle or frozen planning change",
+    "operatorModel": "GPT 6.1 SOL",
+    "toolchain": {"node": "26.13.0", "bun": "1.4.4", "vitest": "3.2.7"},
+    "subject": "c422451da440952757958ce7e0e47f77793e3279",
+    "tree": "cc329fa6cca958bf90ed24037490894f43799fd0",
+    "verificationBase": "b7e952e8754f7df0bc3d6393ce2b19cf75827933",
+    "initialVerification": "466ecf3e333e576fc7d375e26d375fe58f324d3c; complete initial remediation RED/GREEN, exact five counterexamples and reviewed six code blob/hash bindings retained in initialRemediationVerification",
+    "intermediateVerification": {"subject": "4b323984d974dfd91bcb4a2e96f906c6a9de28be", "base": "e4181e93d11026d241f752b206626e988ecd0958", "record": "lead-e418-verification.json", "recordSha256": "c5b502c6278750229d63cba0f5e83f702d9183f4f6a25e481f37bd5725980083", "freshCombinedPassed": 344, "freshAuditReplayPassed": 34},
+    "sixSourceBlobsUnchangedSinceInitialVerification": true,
+    "latestMain": {
+      "head": "b7e952e8754f7df0bc3d6393ce2b19cf75827933",
+      "synchronization": "Non-forced two-parent merge; latest #322 adds only seven TaskModelRegistry-owned paths. Actual paths, module boundary/contracts and imports checked for Group A compatibility; no existing application wiring, evaluator, shared runner or frozen contract change. Public production routes remain empty/fail closed. Not a new independent Slice28 audit or Group B/C admission.",
+      "impactReviewSha256": "548ede50dbf31f0316e1ef6bf0a6d5185bbeadecaf9541857c6ad9fa5f8420a2",
+      "checks": [
+        {"name": "Static Checks", "status": "completed", "conclusion": "success", "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46842756424/job/143327245942"},
+        {"name": "Unit Tests", "status": "completed", "conclusion": "success", "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46842756424/job/143327245560"},
+        {"name": "DB Migration", "status": "completed", "conclusion": "success", "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46842756424/job/143327245947"},
+        {"name": "Contract", "status": "completed", "conclusion": "success", "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46842756424/job/143327246052"},
+        {"name": "Integration Tests", "status": "completed", "conclusion": "success", "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46842756424/job/143327691105"},
+        {"name": "Spec Governance", "status": "completed", "conclusion": "success", "url": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46842756620/job/143327247882"}
+      ]
+    },
+    "green": {
+      "command": "bunx vitest run tests/ai-eval/professional-retrieval/metrics.test.ts tests/ai-eval/professional-retrieval/observations.test.ts --reporter=default --reporter=json --outputFile=<external-evidence>/lead-b7e9-combined.json",
+      "passed": 344, "failed": 0, "skipped": 0, "exit": 0,
+      "reportSha256": "40f5cf0595537f77706999a3b91b57d9f73b9aca8f5e005465f4d54994754dda",
+      "sameAssertionSetAsRepeatedInitialSource": true,
+      "original311SourceAndExpectationsUnchanged": true,
+      "newBoundedTests": 33,
+      "originalAuditReplay": {"passed": 34, "failed": 0, "exit": 0, "reportSha256": "16629229b6b1f38f1b2c60403df531c378a1787e9d98e1e9e303cb4974c41c58"},
+      "priorDevelopmentProbes": {"passed": 18, "failed": 0, "exit": 0, "reportSha256": "92ba735fd3b2f82e7d0261799055f6e6b580777c592af7acd9d3c9d60aa9f2f0"},
+      "leadSupplementaryControls": {"passed": 12, "failed": 0, "exit": 0, "reportSha256": "9023a22ee9bc2909fd96c0d2690819ba2cf2cb3cdcaa77d45233f9425f319d0b"},
+      "independentMetricRecomputation": {"rankInputs": 1956, "cutoffComparisons": 3912, "checkedMetricValues": 15648, "maxAbsoluteError": 0, "reportSha256": "6d889e2d0ae81c0c9edf4188fba0182772484b9bfc67bd324a2b8dddab0d425f"}
+    },
+    "engineering": {
+      "freshTypecheck": "PASS", "freshStatic": "PASS (0 violations)",
+      "freshSpecGovernance": "PASS", "freshChangeGovernance": "PASS (7 paths/0 production/0 Authority)",
+      "nonGroupATreeDifferencesAgainstMain": 0,
+      "frozenPlanningAndTaskCheckboxes": "UNCHANGED",
+      "prepublicationOpenPrsChecked": 8, "collisionsIncludingRenameSources": 0,
+      "openPrRecordSha256": "3007290526970bea2d8fc4d9e9ace50d958cfe51061c555411d888d840d3fb1a",
+      "record": "lead-b7e9-verification.json",
+      "recordSha256": "a2986fa9ca08e0b8728fd9177fd333dd5a5ece7a53a0f631165a625ad715afc1"
+    },
+    "repairStatuses": {"P2-01": "REMEDIATED_BY_DEVELOPMENT", "P2-02": "REMEDIATED_BY_DEVELOPMENT", "P2-03": "REMEDIATED_BY_DEVELOPMENT"},
+    "hostedPublicationReceipt": "Fresh publication Head six CI, exact tested composite parents/tree and original Canonical archive/hash must be verified after push and recorded in PR #304. No prior Head CI inheritance or self-referential publication hash.",
+    "independentAudit2Recheck": "NOT_PERFORMED_BY_DEVELOPMENT; return only for bounded recheck by the original independent Audit2 AI",
+    "actualCandidateEvaluation": "NOT_EVALUATED", "formalGoldEvaluation": "NOT_EVALUATED",
+    "productionApproval": "NOT_AUTHORIZED", "fullSlice27Completion": "BLOCKED_DEPENDENCIES; Group B/C and original T2706/07/08 blockers unchanged"
   }
 }
