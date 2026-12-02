@@ -93,6 +93,30 @@ export const CaregiverInterventionSelectionResponse = z.strictObject({
   reviewState: z.literal('NEEDS_REVIEW'),
 });
 
+const caregiverFeasibilityAnswer = z.enum(['CAN_EXECUTE', 'NEEDS_ADJUSTMENT', 'UNSURE']);
+const exactPlan = { version, contentHash };
+const constraintNote = z.string().min(1).max(2000).regex(/\S/).optional();
+
+export const CaregiverPlanFeasibilityRequest = z.strictObject({
+  ...exactPlan,
+  answer: caregiverFeasibilityAnswer,
+  constraintNote,
+});
+
+export const CaregiverPlanFeasibilityResponse = CaregiverPlanFeasibilityRequest.extend({
+  outcome: z.enum(['READY_TO_CONFIRM', 'NEEDS_ADJUSTMENT', 'UNVERIFIED']),
+  reasonCodes: z.array(z.enum([
+    'CAREGIVER_ADJUSTMENT_REQUIRED', 'CAREGIVER_UNSURE',
+    'PROTECTIVE_CONDITION_FAILED', 'PROTECTIVE_CONDITION_UNVERIFIED',
+  ])),
+  checkedAt: z.iso.datetime(),
+});
+
+export const CaregiverPlanConfirmationRequest = z.strictObject({
+  ...exactPlan,
+  decision: z.literal('CONFIRM'),
+});
+
 export const CaregiverDraftVersionResponse = z.strictObject({
   ...base,
   id: z.string().uuid(),
@@ -137,3 +161,25 @@ export const CaregiverDraftVersionResponse = z.strictObject({
 });
 
 export type CaregiverDraftVersion = z.infer<typeof CaregiverDraftVersionResponse>;
+
+export const CaregiverPlanVersionResponse = CaregiverDraftVersionResponse.extend({
+  intervention: CaregiverDraftVersionResponse.shape.intervention.extend({
+    reviewState: z.enum(['CURRENT', 'NEEDS_REVIEW']),
+  }),
+  status: z.enum(['DRAFT', 'PENDING_CONFIRMATION', 'ACTIVE', 'SUPERSEDED', 'PAUSED']),
+  reviewState: z.enum(['CURRENT', 'NEEDS_REVIEW']),
+  feasibility: CaregiverPlanFeasibilityResponse.optional(),
+  followup: z.strictObject({
+    id: z.string().uuid(),
+    planVersionId: z.string().uuid(),
+    revision: version,
+    reviewAt: z.iso.datetime(),
+    trackingMode: z.literal('USER_INITIATED_RETURN'),
+  }).nullable(),
+  confirmation: z.strictObject({
+    actorPersonId: z.string().uuid(),
+    confirmedAt: z.iso.datetime(),
+  }).nullable(),
+});
+
+export type CaregiverPlanVersion = z.infer<typeof CaregiverPlanVersionResponse>;
