@@ -278,11 +278,24 @@ async function withCandidateBFixture(stage?: 'captive' | 'live') {
       const expiry = new Date(Date.now() + 120_000);
       type Input = Parameters<typeof retrieveLexicalHybridContext>[0];
       type Dependencies = NonNullable<Input['dependencies']>;
-      let queryPermission: 'ALLOW' | 'DENY' | 'REPLAY' | 'EXPIRE' | 'SINGLE_SEND_ONLY' = 'ALLOW';
+      type RestrictedGrant = 'SINGLE_SEND_ONLY' | 'RECHECK_EACH_SEND';
+      const restrictedGrants: readonly RestrictedGrant[] = ['SINGLE_SEND_ONLY', 'RECHECK_EACH_SEND'];
+      // The owner reader has exact payload rights, but the requested bounded-retry
+      // operation cannot honor these narrower grants with its current public port.
+      const unavailableForGrant = (grant: RestrictedGrant, attempts: number) => {
+        const maximumWithoutRecheck = grant === 'SINGLE_SEND_ONLY' ? 1 : 0;
+        expect(attempts).toBeGreaterThan(maximumWithoutRecheck);
+        return { status: 'UNAVAILABLE' as const };
+      };
+      let queryPermission: 'ALLOW' | 'DENY' | 'REPLAY' | 'EXPIRE' | RestrictedGrant = 'ALLOW';
       let capturedQuery: Parameters<Dependencies['readQueryPermission']>[1] | undefined;
       const readQueryPermission = vi.fn<Dependencies['readQueryPermission']>(async (tx, request) => {
-        if (queryPermission === 'DENY' || (queryPermission === 'SINGLE_SEND_ONLY' && request.maxAttempts !== 1)) {
-          return { status: 'DENIED' };
+        if (queryPermission === 'DENY') return { status: 'DENIED' };
+        if (queryPermission === 'SINGLE_SEND_ONLY' || queryPermission === 'RECHECK_EACH_SEND') {
+          expect(request).toEqual({ ...capturedQuery!, candidateB: {
+            ...capturedQuery!.candidateB, attemptId: expect.any(String),
+          } });
+          return unavailableForGrant(queryPermission, request.maxAttempts);
         }
         return {
           status: 'ALLOWED',
@@ -294,9 +307,18 @@ async function withCandidateBFixture(stage?: 'captive' | 'live') {
       let drift = false;
       let refs = [published.ref];
       let rerankMode: 'COMPLETE' | 'MISSING' | 'EXTRA' | 'DUPLICATE' = 'COMPLETE';
-      let rerankPermission: 'ALLOW' | 'DENY' | 'FOREIGN' | 'EXPIRE' = 'ALLOW';
+      let rerankPermission: 'ALLOW' | 'DENY' | 'FOREIGN' | 'EXPIRE' | RestrictedGrant = 'ALLOW';
+      let allowedRerankRequest: Parameters<Dependencies['readRerankPermission']>[1] | undefined;
       const readRerankPermission = vi.fn<Dependencies['readRerankPermission']>(async (tx, request) => {
         if (rerankPermission === 'DENY') return { status: 'DENIED' };
+        if (rerankPermission === 'SINGLE_SEND_ONLY' || rerankPermission === 'RECHECK_EACH_SEND') {
+          expect(request).toEqual({ ...allowedRerankRequest!, totalBudgetMs: 21_000, candidateB: {
+            ...allowedRerankRequest!.candidateB, attemptId: expect.any(String),
+          } });
+          // The 023 public port always reserves two 10 s attempts plus backoff.
+          return unavailableForGrant(rerankPermission, 2);
+        }
+        if (rerankPermission === 'ALLOW') allowedRerankRequest ??= request;
         return {
           status: 'ALLOWED',
           request: rerankPermission === 'FOREIGN' ? {
@@ -320,9 +342,14 @@ async function withCandidateBFixture(stage?: 'captive' | 'live') {
         } };
       });
       let driftAfterResponse = false;
+      let retryRerankOnce = false;
       const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
         const body = JSON.parse(String(init?.body));
         expect(body.input.documents).toEqual(expectedTexts);
+        if (retryRerankOnce) {
+          retryRerankOnce = false;
+          return Response.json({ code: 'Throttling' }, { status: 429 });
+        }
         if (driftAfterResponse) drift = true;
         const results = expectedTexts.map((_, index) => ({ index, relevance_score: 0.8 }));
         if (rerankMode === 'DUPLICATE') results[0]!.index = 1;
@@ -338,7 +365,8 @@ async function withCandidateBFixture(stage?: 'captive' | 'live') {
         applicabilityFacts: ['technical-match'], exclusionFacts: [], riskLevel: 'LOW',
       } as const;
       let facts: Awaited<ReturnType<Dependencies['resolveEligibilityFacts']>> = eligibleFacts;
-      const queryEnv = { ...env, EMBEDDING_TEXT_TYPE: 'query' };
+      const queryEnv = { ...env, EMBEDDING_TEXT_TYPE: 'query',
+        EMBEDDING_MAX_ATTEMPTS: '2', EMBEDDING_TOTAL_BUDGET_MS: '21000' };
       const deps: Dependencies = {
         resolveSceneBinding: packageVersion => ({
           status: 'RESOLVED', sceneCode: 'DIGITAL_USE', scenePackageVersion: packageVersion, refs,
@@ -355,8 +383,8 @@ async function withCandidateBFixture(stage?: 'captive' | 'live') {
       };
       const dictionarySha256 = '8e46659d808a38fec075eafcaf0b16d049e0b8fe474208f44b6be2222f9f0343';
       const retrieve = (actor = scope.actor, query = term, dictionarySetting = 'jieba_user,xiaoshuyin_022_test',
-        targetPersonId = scope.targetPersonId) => retrieveLexicalHybridContext({
-        ...scope, pool: retrievalPool!, actor, query, targetPersonId, dependencies: deps,
+        targetPersonId = scope.targetPersonId, activeCaseId = scope.caseId) => retrieveLexicalHybridContext({
+        ...scope, pool: retrievalPool!, actor, query, targetPersonId, caseId: activeCaseId, dependencies: deps,
         lexicalBinding: { dictionarySetting, dictionarySha256 },
       });
       vi.stubGlobal('fetch', fetch);
@@ -402,11 +430,95 @@ async function withCandidateBFixture(stage?: 'captive' | 'live') {
           vector: '0.8.7', version: '180007',
         });
         console.info('S25 strict substrate verified', { ...probe, dictionarySha256, ordinaryRole: role.role });
+        await fixture.createFamily(outsider, 'wrong-case');
+        const wrongCase = await fixture.createCase(outsider);
+        await expect(retrieve(scope.actor, term, undefined, scope.targetPersonId, wrongCase.id))
+          .rejects.toMatchObject({ code: 'DENIED', message: 'DENSE_RETRIEVAL_AUTHORITY_REJECTED' });
+        const resolveSceneBinding = deps.resolveSceneBinding;
+        try {
+          deps.resolveSceneBinding = packageVersion => ({
+            status: 'RESOLVED', sceneCode: 'WRONG_SCENE', scenePackageVersion: packageVersion, refs,
+          });
+          await expect(retrieve()).rejects.toMatchObject({
+            code: 'BLOCKED', message: 'DENSE_RETRIEVAL_AUTHORITY_REJECTED',
+            upstreamFailure: { code: 'DEPENDENCY_UNAVAILABLE' },
+          });
+        } finally {
+          deps.resolveSceneBinding = resolveSceneBinding;
+        }
+        expect(readQueryPermission).not.toHaveBeenCalled();
+        expect(readRerankPermission).not.toHaveBeenCalled();
+        expect(request).not.toHaveBeenCalled();
+        expect(fetch).not.toHaveBeenCalled();
+
+        const documentEnv = { ...env, EMBEDDING_MODEL_VERSION_OR_REVISION: 'fixture-document-retry',
+          EMBEDDING_MAX_ATTEMPTS: '2', EMBEDDING_TOTAL_BUDGET_MS: '21000' };
+        const documentConfig = loadEmbeddingRuntimeConfig(documentEnv);
+        const documentChunks = deriveKnowledgeChunks(published.body, documentConfig.maxInputChars);
+        type DocumentDependencies = NonNullable<Parameters<typeof generateDenseKnowledgeProjection>[0]['dependencies']>;
+        type DocumentRequest = NonNullable<DocumentDependencies['embedding']['transport']>['request'];
+        let documentGrant: RestrictedGrant | 'ALLOW' | 'DENY' = 'ALLOW';
+        let documentRetry = false;
+        let afterDocumentResponse: (() => void) | undefined;
+        const documentSend = vi.fn<DocumentRequest>(async ({ body }) => {
+          if (documentRetry) {
+            documentRetry = false;
+            return { status: 429, retryAfter: null, body: {} };
+          }
+          afterDocumentResponse?.();
+          const texts = (body as { input: { texts: string[] } }).input.texts;
+          return { status: 200, retryAfter: null, body: {
+            request_id: 's25-local-document', usage: { total_tokens: 1 },
+            output: { embeddings: texts.map((_, text_index) => ({ text_index, embedding: [0, 0] })) },
+          } };
+        });
+        const readProcessingPermission = vi.fn<DocumentDependencies['readProcessingPermission']>(async (_tx, request) => {
+          expect(request).toEqual({
+            purpose: 'NONPERSONAL_TECHNICAL_DOCUMENT_EMBEDDING', versionId: published.versionId,
+            contentHash: published.ref.contentHash, sourceSetHash: published.ref.sourceSetHash,
+            configFingerprint: denseConfigFingerprint(documentConfig),
+            chunks: documentChunks.map(({ pointer, chunkHash }) => ({ pointer, chunkHash })),
+            maxAttempts: 2, totalBudgetMs: 21_000, requestTimeoutMs: 10_000, retryBaseDelayMs: 250,
+          });
+          if (documentGrant === 'DENY') return { status: 'DENIED' };
+          if (documentGrant !== 'ALLOW') return unavailableForGrant(documentGrant, request.maxAttempts);
+          return { status: 'ALLOWED', request, sourceRightsRef: 'synthetic-local-rights',
+            externalPermissionRef: 's25-local-document', expiresAt: expiry };
+        });
+        const generate = () => generateDenseKnowledgeProjection({
+          pool: fixture!.pool, actor: writer, versionId: published.versionId,
+          dependencies: { ...deps, embedding: { env: documentEnv, transport: { request: documentSend } },
+            readProcessingPermission },
+        });
+        for (const grant of restrictedGrants) {
+          documentGrant = grant;
+          await expect(generate()).rejects.toMatchObject({ code: 'BLOCKED', message: 'DOCUMENT_PROCESSING_PERMISSION_UNAVAILABLE' });
+          expect(documentSend).not.toHaveBeenCalled();
+        }
+        expect(readProcessingPermission).toHaveBeenCalledTimes(2);
+        documentGrant = 'ALLOW';
+        afterDocumentResponse = () => { documentGrant = 'DENY'; };
+        await expect(generate()).rejects.toMatchObject({ code: 'DENIED', message: 'DOCUMENT_PROCESSING_PERMISSION_INVALID' });
+        expect(documentSend).toHaveBeenCalledTimes(1);
+        const documentFingerprint = denseConfigFingerprint(documentConfig);
+        const { rows: [uncommitted] } = await admin!.query(
+          'SELECT count(*)::int AS count FROM knowledge_embeddings WHERE knowledge_version_id=$1 AND config_fingerprint=$2',
+          [published.versionId, documentFingerprint],
+        );
+        expect(uncommitted.count).toBe(0);
+        afterDocumentResponse = undefined;
+        documentGrant = 'ALLOW';
+        documentRetry = true;
+        const documentBatchCount = Math.ceil(documentChunks.length / documentConfig.maxBatchSize);
+        await expect(generate()).resolves.toHaveLength(documentChunks.length);
+        expect(documentSend).toHaveBeenCalledTimes(2 + documentBatchCount);
+        expect(documentSend.mock.calls[1]![0].body).toEqual(documentSend.mock.calls[2]![0].body);
+
         const chunks = new Map(deriveKnowledgeChunks(published.body, config.maxInputChars).map(chunk => [chunk.chunkHash, chunk.text]));
         const { rows } = await admin.query<{ id: string; versionId: string; hash: string; vector: string }>(`
           SELECT id, knowledge_version_id AS "versionId", chunk_hash AS hash, embedding::text AS vector
-          FROM knowledge_embeddings WHERE knowledge_version_id = ANY($1::uuid[])
-        `, [[published.versionId, denied.versionId]]);
+          FROM knowledge_embeddings WHERE knowledge_version_id = ANY($1::uuid[]) AND config_fingerprint=$2
+        `, [[published.versionId, denied.versionId], denseConfigFingerprint(config)]);
         const distance = (vector: string) => Math.hypot(...JSON.parse(vector));
         const eligible = rows.filter(row => row.versionId === published.versionId);
         expect(eligible.length).toBeGreaterThan(20);
@@ -457,10 +569,10 @@ async function withCandidateBFixture(stage?: 'captive' | 'live') {
         if (denseOnly.status !== 'OK') throw new Error('Expected proven lexical zero-match result');
         expect(denseOnly.candidates.map(row => row.id)).toEqual(dense.slice(0, 5).map(row => row.id));
         expectedTexts = expectedIds.map(id => chunks.get(eligible.find(row => row.id === id)!.hash)!);
-        async function expectBlockedDispatch(message: string, querySends: number) {
+        async function expectBlockedDispatch(message: string, querySends: number, code?: 'BLOCKED') {
           const queryCount = request.mock.calls.length;
           const rerankCount = fetch.mock.calls.length;
-          await expect(retrieve()).rejects.toMatchObject({ message });
+          await expect(retrieve()).rejects.toMatchObject({ message, ...(code ? { code } : {}) });
           expect(request).toHaveBeenCalledTimes(queryCount + querySends);
           expect(fetch).toHaveBeenCalledTimes(rerankCount);
         }
@@ -469,8 +581,10 @@ async function withCandidateBFixture(stage?: 'captive' | 'live') {
         expect(capturedQuery?.candidateB?.attemptId).toBeTruthy();
         queryPermission = 'DENY';
         await expectBlockedDispatch('QUERY_PROCESSING_PERMISSION_INVALID', 0);
-        queryPermission = 'SINGLE_SEND_ONLY';
-        await expectBlockedDispatch('QUERY_PROCESSING_PERMISSION_INVALID', 0);
+        for (const grant of restrictedGrants) {
+          queryPermission = grant;
+          await expectBlockedDispatch('QUERY_PROCESSING_PERMISSION_UNAVAILABLE', 0, 'BLOCKED');
+        }
         queryPermission = 'REPLAY';
         await expectBlockedDispatch('QUERY_PROCESSING_PERMISSION_INVALID', 0);
         expect(readQueryPermission.mock.calls.at(-1)?.[1].candidateB?.attemptId).not.toBe(capturedQuery?.candidateB?.attemptId);
@@ -481,6 +595,10 @@ async function withCandidateBFixture(stage?: 'captive' | 'live') {
 
         rerankPermission = 'DENY';
         await expectBlockedDispatch('RERANK_PROCESSING_PERMISSION_INVALID', 1);
+        for (const grant of restrictedGrants) {
+          rerankPermission = grant;
+          await expectBlockedDispatch('RERANK_PROCESSING_PERMISSION_UNAVAILABLE', 1, 'BLOCKED');
+        }
         rerankPermission = 'FOREIGN';
         await expectBlockedDispatch('RERANK_PROCESSING_PERMISSION_INVALID', 1);
         rerankPermission = 'EXPIRE';
@@ -507,6 +625,11 @@ async function withCandidateBFixture(stage?: 'captive' | 'live') {
         expect(request).toHaveBeenCalledTimes(beforeRetry + 2);
         expect(request.mock.calls[beforeRetry]?.[0].body).toEqual(request.mock.calls[beforeRetry + 1]?.[0].body);
         expect(fetch).toHaveBeenCalledTimes(beforeRetryRerank + 1);
+        const beforeRerankRetry = fetch.mock.calls.length;
+        retryRerankOnce = true;
+        await expect(retrieve()).resolves.toMatchObject({ status: 'OK' });
+        expect(fetch).toHaveBeenCalledTimes(beforeRerankRetry + 2);
+        expect(fetch.mock.calls[beforeRerankRetry]?.[1]?.body).toEqual(fetch.mock.calls[beforeRerankRetry + 1]?.[1]?.body);
 
         // Alter only a known row in this run's isolated database, then restore it.
         const fingerprint = denseConfigFingerprint(config);
@@ -581,6 +704,114 @@ const bSha = (value: string | Buffer) => createHash('sha256').update(value).dige
 const bDictionary = '8e46659d808a38fec075eafcaf0b16d049e0b8fe474208f44b6be2222f9f0343';
 const bInstruction = 'Rank candidates by relevance to the query.';
 const bStages = ['document', 'document', 'query', 'rerank'] as const;
+
+it('runs the offline outbound canary through both default provider ports', async () => {
+  const origin = 'https://synthetic.cn-test.maas.aliyuncs.com';
+  const apiKey = 's25-offline-only';
+  const model = 'qwen3.7-text-embedding';
+  const revision = 's25-offline';
+  const query = '合成查询';
+  const document = '合成文档';
+  const redirect = () => new Response(null, { status: 302, headers: { location: 'https://never-forward.invalid' } });
+  const originalFetch = globalThis.fetch;
+  const scenarios = ['success', 'retry', 'unapproved-retry', 'redirect', 'expired',
+    'phase', 'body', 'endpoint', 'method', 'policy', 'aborted', 'rejection'] as const;
+  vi.stubEnv('DASHSCOPE_API_KEY', apiKey);
+  try {
+    for (const stage of ['document', 'query', 'rerank'] as const) {
+      const rerank = stage === 'rerank';
+      const url = origin + (rerank ? '/api/v1/services/rerank/text-rerank/text-rerank'
+        : '/api/v1/services/embeddings/text-embedding/text-embedding');
+      const policy = rerank ? 'manual' : 'error';
+      const text = stage === 'document' ? document : query;
+      const body = rerank
+        ? JSON.stringify({ model: 'qwen3-rerank', input: { query, documents: [document] },
+            parameters: { top_n: 1, return_documents: false, instruct: bInstruction } })
+        : JSON.stringify({ model, input: { texts: [text] },
+            parameters: { dimension: 2, output_type: 'dense', text_type: stage } });
+      for (const scenario of scenarios) {
+        if (scenario === 'rejection' && rerank) continue;
+        const forwarded = vi.fn<typeof fetch>(async () => {
+          if (scenario === 'rejection') throw new TypeError('offline fetch rejection');
+          if (scenario === 'redirect') return redirect();
+          if ((scenario === 'retry' || scenario === 'unapproved-retry') && forwarded.mock.calls.length === 1) {
+            return Response.json({ code: 'Throttling' }, { status: 429 });
+          }
+          return Response.json({ request_id: 's25-offline', usage: { total_tokens: 1 },
+            output: rerank ? { results: [{ index: 0, relevance_score: 1 }] }
+              : { embeddings: [{ text_index: 0, embedding: [0, 1] }] } });
+        });
+        let terminal = false;
+        let approvedRetry = false;
+        const activeStage = scenario === 'phase' ? 'unarmed' : stage;
+        const deadline = performance.now() + (scenario === 'expired' ? 9_000 : 21_000);
+        const observations: { input: Parameters<typeof fetch>[0]; init: RequestInit }[] = [];
+        const wrap: typeof fetch = async (input, init) => {
+          if (terminal || !init?.signal || init.signal.aborted ||
+              activeStage !== stage || deadline - performance.now() < 10_000 ||
+              input !== (scenario === 'endpoint' ? url + '?bad=1' : url) ||
+              init.method !== (scenario === 'method' ? 'GET' : 'POST') ||
+              init.redirect !== (scenario === 'policy' ? 'follow' : policy) ||
+              init.body !== (scenario === 'body' ? body + ' ' : body) ||
+              (observations.length > 0 && !approvedRetry) || observations.length >= 2) {
+            terminal = true;
+            throw new Error('S25_CANARY_EGRESS_BLOCKED');
+          }
+          observations.push({ input, init });
+          approvedRetry = false;
+          try {
+            const response = await forwarded(input, init);
+            if (response.status >= 300 && response.status < 400) terminal = true;
+            approvedRetry = scenario === 'retry' && response.status === 429;
+            return response;
+          } catch (error) {
+            terminal = true;
+            throw error;
+          }
+        };
+        globalThis.fetch = scenario === 'aborted' ? (input, init) =>
+          wrap(input, { ...init, signal: AbortSignal.abort() }) : wrap;
+        const ok = scenario === 'success' || scenario === 'retry';
+        if (rerank) {
+          const adapter = createReranker({ baseUrl: origin + '/api/v1' });
+          const outcome = adapter.rerank({ query, candidates: [{ candidateId: 'canary', candidateText: document }],
+            options: { instruct: bInstruction } });
+          if (ok) await expect(outcome).resolves.toMatchObject({ results: [{ candidateId: 'canary', score: 1 }] });
+          else await expect(outcome).rejects.toBeDefined();
+        } else {
+          const adapter = createEmbeddingProvider({ env: {
+            DASHSCOPE_API_KEY: apiKey, DASHSCOPE_EMBEDDING_BASE_URL: origin,
+            EMBEDDING_MODEL_ID: model, EMBEDDING_MODEL_VERSION_OR_REVISION: revision,
+            EMBEDDING_DENSE_DIMENSION: '2', EMBEDDING_OUTPUT_TYPE_DENSE_PARAM: 'dense', EMBEDDING_TEXT_TYPE: stage,
+            EMBEDDING_MAX_ATTEMPTS: '2', EMBEDDING_TOTAL_BUDGET_MS: '21000',
+          } });
+          const outcome = await adapter.embed({ requestId: 's25-offline', configuredModelId: model,
+            configuredModelVersionOrRevision: revision, outputType: 'dense', denseDimension: 2, items: [text] });
+          expect(outcome.kind).toBe(ok ? 'OK' : 'FAILED');
+        }
+        const expected = scenario === 'retry' ? 2 : ['success', 'unapproved-retry', 'redirect', 'rejection'].includes(scenario) ? 1 : 0;
+        expect(forwarded, stage + ' ' + scenario).toHaveBeenCalledTimes(expected);
+        for (const [index, observed] of observations.entries()) {
+          expect(forwarded.mock.calls[index]![0]).toBe(observed.input);
+          expect(forwarded.mock.calls[index]![1]).toBe(observed.init);
+          expect(forwarded.mock.calls[index]![1]?.signal).toBe(observed.init.signal);
+        }
+        if (!ok) {
+          const first = observations[0];
+          if (first) {
+            await expect(wrap(first.input, first.init)).rejects.toThrow('S25_CANARY_EGRESS_BLOCKED');
+          }
+          await expect(wrap('https://never-forward.invalid')).rejects.toThrow('S25_CANARY_EGRESS_BLOCKED');
+          expect(forwarded).toHaveBeenCalledTimes(expected);
+        }
+      }
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    vi.unstubAllEnvs();
+  }
+}, 60_000);
+
 
 function bRequire(condition: unknown, code: string): asserts condition {
   if (!condition) throw new Error(code);
