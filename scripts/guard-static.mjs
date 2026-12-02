@@ -389,6 +389,9 @@ const PHASE4_BOUNDARY_TABLE = /^CREATE\s+TABLE\s+plan_version_interventions\s*\(
 const PHASE4_EXECUTION_TABLE = /^CREATE\s+TABLE\s+(?:tasks|case_followup_schedules)\s*\(/i;
 const PHASE4_CHECKIN_MIGRATION = 'db/migrations/054_phase4_caregiver_checkin.sql';
 const PHASE4_CHECKIN_TABLE = /^CREATE\s+TABLE\s+checkins\s*\(/i;
+const DIALOGUE_RUN_MIGRATION = 'db/migrations/070_dialogue_run_ingress.sql';
+const DIALOGUE_RUN_TABLE = /^CREATE\s+TABLE\s+public\s*\.\s*ai_runs\s*\(/i;
+const DIALOGUE_RUN_SCHEMA = 'db/schema/index.ts';
 
 scanDir(join(ROOT, 'db'), (file) => {
   const relPath = getRelPath(file);
@@ -401,12 +404,14 @@ scanDir(join(ROOT, 'db'), (file) => {
     if (relPath === PHASE4_EXECUTION_MIGRATION && PHASE4_EXECUTION_TABLE.test(normalized.slice(offset))) continue;
     if (relPath === PHASE4_BOUNDARY_MIGRATION && PHASE4_BOUNDARY_TABLE.test(normalized.slice(offset))) continue;
     if (relPath === PHASE4_CHECKIN_MIGRATION && PHASE4_CHECKIN_TABLE.test(normalized.slice(offset))) continue;
+    if (relPath === DIALOGUE_RUN_MIGRATION && DIALOGUE_RUN_TABLE.test(normalized.slice(offset))) continue;
     addViolation('R6-scope-guard', relPath, lineOf(normalized, offset),
       `Forbidden out-of-scope table definition: ${match[1]}`);
   }
   // pgTable() takes the table name as a string literal, which the normalizer
   // intentionally blanks for DDL matching; scan the raw text for it instead.
   for (const match of raw.matchAll(FORBIDDEN_PGTABLE)) {
+    if (relPath === DIALOGUE_RUN_SCHEMA && match[1].toLowerCase() === 'ai_runs') continue;
     addViolation('R6-scope-guard', relPath, lineOf(raw, match.index ?? 0),
       `Forbidden out-of-scope table declared via pgTable: ${match[1]}`);
   }

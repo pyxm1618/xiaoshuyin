@@ -63,9 +63,10 @@ describe('Generated OpenAPI — Message operation (T028)', () => {
     expect(header.schema).toMatchObject({ type: 'string', minLength: 8, maxLength: 128 });
   });
 
-  it('keeps the strict legacy request and advertises the strict explicit W2 mode', () => {
+  it('keeps the strict legacy and W2 requests and adds explicit dialogue only', () => {
     const schema = resolveRef(spec.paths[PATH].post.requestBody.content['application/json'].schema);
-    const [legacy, initial] = schema.anyOf;
+    expect(schema.anyOf).toHaveLength(3);
+    const [legacy, initial, dialogue] = schema.anyOf;
     expect(legacy.additionalProperties).toBe(false);
     expect(Object.keys(legacy.properties)).toEqual(['content']);
     expect(legacy.required).toEqual(['content']);
@@ -73,6 +74,9 @@ describe('Generated OpenAPI — Message operation (T028)', () => {
     expect(initial.required).toEqual(['content', 'mode', 'expectedCaseVersion', 'source', 'submission']);
     expect(initial.properties.mode.const).toBe('INITIAL_PROBLEM_STATEMENT');
     expect(initial.properties.submission.anyOf).toHaveLength(2);
+    expect(dialogue.additionalProperties).toBe(false);
+    expect(dialogue.required).toEqual(['mode', 'content']);
+    expect(dialogue.properties.mode.const).toBe('DIALOGUE');
   });
 
   it('provides exactly a read-only authenticated receipt projection and requires the original key', () => {
@@ -91,15 +95,26 @@ describe('Generated OpenAPI — Message operation (T028)', () => {
     expect(Object.keys(schema.properties.receipt.anyOf[0].properties).sort()).toEqual(['caseId', 'id', 'recordedAt']);
   });
 
-  it('response 201 exposes only id/caseId/recordedAt (never content)', () => {
-    const schema = schemaOf(spec.paths[PATH].post, '201');
-    expect(schema.additionalProperties).toBe(false);
-    expect(Object.keys(schema.properties ?? {}).sort()).toEqual([
-      'caseId',
-      'id',
-      'recordedAt',
+  it('preserves the exact legacy receipt and exposes a strict terminal dialogue receipt without content', () => {
+    const operation = spec.paths[PATH].post;
+    const schema = schemaOf(operation, '201');
+    expect(schema.anyOf).toHaveLength(2);
+    const [legacy, dialogue] = schema.anyOf.map(resolveRef);
+    expect(legacy.additionalProperties).toBe(false);
+    expect(Object.keys(legacy.properties ?? {}).sort()).toEqual(['caseId', 'id', 'recordedAt']);
+    expect(dialogue.additionalProperties).toBe(false);
+    expect(Object.keys(dialogue.properties ?? {}).sort()).toEqual([
+      'error_code', 'message_id', 'persisted', 'run_id', 'state',
     ]);
+    expect(dialogue.properties.state.const).toBe('FAILED');
+    expect(dialogue.properties.error_code.const).toBe('DIALOGUE_RUNTIME_UNAVAILABLE');
     expect(JSON.stringify(schema)).not.toContain('content');
+    expect(operation.responses['201'].headers.Location.schema.format).toBe('uri-reference');
+
+    const runPath = spec.paths['/api/v1/ai-runs/{id}'];
+    expect(Object.keys(runPath)).toEqual(['get']);
+    expect(runPath.get.security).toEqual([{ bearerAuth: [] }]);
+    expect(schemaOf(runPath.get, '200')).toEqual(dialogue);
   });
 
   it('mechanically fixes the error codes and the 404 / 409 oneOf sets', () => {
