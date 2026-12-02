@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import fs from "node:fs";
+import { caseTaskEvidenceSuffix } from "./case-task-legacy-prefix.mjs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 
@@ -446,9 +447,17 @@ for (const name of files) {
   } catch {
     errors.push(rel + ": cannot read taskFile " + String(evidence.taskFile) + ".");
   }
-  const tasks = parseCompletedTasks(taskContent);
+  let tasks = parseCompletedTasks(taskContent);
   if (evidence.provenanceKind === "POST_MERGE_CLOSEOUT") {
     await validateRemoteCloseout(evidence, tasks, registry, rel, errors);
+    continue;
+  }
+  try {
+    const suffix = caseTaskEvidenceSuffix({ root, base: process.env.GOVERNANCE_BASE || "origin/main",
+      taskPath: evidence.taskFile, content: taskContent });
+    if (suffix !== null) tasks = parseCompletedTasks(suffix);
+  } catch (error) {
+    errors.push(rel + ": " + error.message);
     continue;
   }
   const taskIds = tasks.map((task) => task.id);

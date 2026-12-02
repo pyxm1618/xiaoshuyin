@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { caseTaskEvidenceSuffix } from "./case-task-legacy-prefix.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -1318,7 +1319,7 @@ function validateTaskCompletionEvidence(changed, opts, errors) {
     const taskAbs = path.join(root, taskRel);
     if (!fs.existsSync(taskAbs)) continue;
     const content = fs.readFileSync(taskAbs, "utf8");
-    const records = parseTaskRecords(content, true);
+    let records = parseTaskRecords(content, true);
     const checkedIds = records.map((r) => r.id);
     if (checkedIds.length === 0) {
       const candidate = ".specify/task-evidence/" + entry.name + ".json";
@@ -1333,6 +1334,20 @@ function validateTaskCompletionEvidence(changed, opts, errors) {
       if (!fs.existsSync(path.join(root, evidenceRel))) continue;
       const candidate = readJson(evidenceRel, errors, "Task evidence");
       if (candidate?.provenanceKind !== "POST_MERGE_CLOSEOUT") continue;
+    }
+    const existingEvidence = fs.existsSync(path.join(root, evidenceRel))
+      ? readJson(evidenceRel, errors, "Task evidence") : null;
+    if (existingEvidence?.provenanceKind !== "POST_MERGE_CLOSEOUT") {
+      try {
+        const suffix = caseTaskEvidenceSuffix({ root, base: opts.base, taskPath: taskRel, content });
+        if (suffix !== null) {
+          records = parseTaskRecords(suffix, true);
+          if (records.length === 0 && !existingEvidence) continue;
+        }
+      } catch (error) {
+        errors.push(taskRel + ": " + error.message);
+        continue;
+      }
     }
     if (!fs.existsSync(path.join(root, evidenceRel))) {
       errors.push(taskRel + ": completed tasks require " + evidenceRel + " unless the task file matches the finite legacy baseline.");
