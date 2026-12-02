@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "task": "T2504",
+  "baseline": "a570d745dc8037510bf6614fb1bb74f53f53a075",
+  "baselineVerification": {
+    "canonicalRun": 46669191320,
+    "specGovernanceRun": 46669191430,
+    "archive": 15501615319,
+    "archiveSha256": "9a2fd4a689e728c4ff1ff41fc571f147747d2098c421b2867348dc70b28806a0"
+  },
+  "upstream": {
+    "pullRequest": 287,
+    "head": "fb6b3b06b3553bf37b6d0afdd0d46723340ff5ff",
+    "merge": "a9ea436d756568c0bfa526a8b1629e0a30d3b3e9",
+    "tree": "a385aa22635574462b6f0ba74c6259b53109240f",
+    "independentAudit2": "PASS",
+    "canonicalRun": 46627007478,
+    "specGovernanceRun": 46627007453,
+    "archive": 15479470931,
+    "verifiedInterfaceBlob": "aae4dac4ae09404a34a56b8a572fbe048467c607"
+  },
+  "planning": {
+    "originalPullRequest": 187,
+    "integrationPullRequest": 295,
+    "integrationMerge": "a91c78c1bb53f64db045c6a9bd09e685b5bc9df4",
+    "specBlob": "4f8c8d3631403f4138d5d5e62e5b1e5fd24cac35"
+  },
+  "ownership": {
+    "mechanismPullRequest": 188,
+    "integrationPullRequest": 305,
+    "integrationMerge": "9e4069ada962b77e499e9f8c0befd4bd45d7665b",
+    "caller": "apps/server/api/src/ai/lexical-hybrid-retrieval/index.ts"
+  },
+  "driftRecheck": {
+    "verifiedMainHead": "bb50389c693054acc25da98f7c299522215cdb8b",
+    "seamBlob": "aae4dac4ae09404a34a56b8a572fbe048467c607",
+    "seamChangedSinceBaseline": false,
+    "migrationsAddedSinceBaseline": 0,
+    "outcome": "ADMISSION_HOLDS"
+  },
+  "contract": {
+    "scopeOwner": "024 verified 017 consumption under runtime RLS",
+    "selection": "Same-transaction complete authorized original corpus and pre-rerank dense window; scoped awaited read-only SQL; ordered in-attempt IDs only",
+    "permission": "024 owns exact B query/rerank permissions, freshness and advancing clock checks, and bounded restricted release",
+    "stageA": "Outside this execution scope; independent authorization required"
+  }
+}

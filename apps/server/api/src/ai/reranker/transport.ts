@@ -40,7 +40,7 @@ export type RerankerTransportResponse = {
 export interface RerankerTransport {
   readonly provider: typeof RERANKER_PROVIDER;
   readonly modelId: typeof RERANKER_MODEL_ID;
-  send(request: RerankerTransportRequest): Promise<RerankerTransportResponse>;
+  send(request: RerankerTransportRequest, assertSendWindow?: (attemptTimeoutMs: number) => void): Promise<RerankerTransportResponse>;
 }
 
 const NON_RETRYABLE_ERROR_CODES = new Set<RerankerErrorCode>([
@@ -261,7 +261,9 @@ export function createRerankerTransport(
     provider: config.provider,
     modelId: config.modelId,
 
-    async send(request: RerankerTransportRequest): Promise<RerankerTransportResponse> {
+    async send(request, assertSendWindow): Promise<RerankerTransportResponse> {
+      const deadline = performance.now() +
+        config.maxAttempts * config.attemptTimeoutMs + (config.maxAttempts - 1) * config.retryBackoffMs;
       const endpointUrl = buildValidatedEndpointUrl(config.baseUrl, request.path);
       // Secret is read lazily and Authorization header is constructed only at send time.
       const apiKey = resolveDashScopeApiKey(envReader);
@@ -278,19 +280,25 @@ export function createRerankerTransport(
         }, config.attemptTimeoutMs);
 
         try {
+          const init: RequestInit = {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${apiKey}`,
+            },
+            body: serializedBody,
+            signal: controller.signal,
+            // Never silently follow a redirect to a different endpoint/host.
+            redirect: 'manual',
+          };
+          // Check after setup and after each backoff, outside network error classification.
+          assertSendWindow?.(config.attemptTimeoutMs);
+          if (controller.signal.aborted || performance.now() + config.attemptTimeoutMs > deadline) {
+            throw lastError ?? new RerankerTechnicalError({ code: 'TIMEOUT', retryable: false });
+          }
           let response: Response | undefined;
           try {
-            response = await fetchFn(endpointUrl, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${apiKey}`,
-              },
-              body: serializedBody,
-              signal: controller.signal,
-              // Never silently follow a redirect to a different endpoint/host.
-              redirect: 'manual',
-            });
+            response = await fetchFn(endpointUrl, init);
           } catch (error) {
             if (timedOut || isAbortError(error)) {
               lastError = new RerankerTechnicalError({
@@ -659,9 +667,10 @@ function snapshotRerankRequest(request: RerankRequest): RerankRequest {
 export async function executeDashScopeRerank(
   request: RerankRequest,
   transport: RerankerTransport,
+  assertSendWindow?: (attemptTimeoutMs: number) => void,
 ): Promise<DashScopeParsedRerankResponse> {
   const snapshot = snapshotRerankRequest(request);
   const transportRequest = buildDashScopeRerankTransportRequest(snapshot);
-  const response = await transport.send(transportRequest);
+  const response = await transport.send(transportRequest, assertSendWindow);
   return parseDashScopeRerankResponse(response.bodyText, snapshot.candidates);
 }

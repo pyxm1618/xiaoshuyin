@@ -45,11 +45,11 @@ A task without `REQ` or `VERIFY` is invalid.
 
 ## Completion Contract
 
-A task is complete only when:
+Technical completion requires all of the following.
 1. its required implementation exists;
 2. its stated verification was actually run;
 3. observed output matches the expected result;
 4. no test/fixture/requirement was weakened to achieve green;
 5. deviations are recorded and reconciled upstream if they change intent.
 
-The feature is not complete until Spec Kit convergence reports no remaining gap and required CI/acceptance evidence passes.
+Record technical delivery after Spec Kit convergence and all required CI and acceptance evidence pass. Check a repository task box only when the existing machine provenance contract supports it. Record technical delivery, deferred task registration, and production approval independently in the delivery PR. Follow the [task registration policy](../../.specify/README.md#delivery-task-registration-and-release).

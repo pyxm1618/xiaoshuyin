@@ -33,7 +33,7 @@ export interface FamilyActionRequest {
   action: Action;
   purpose: Purpose;
   resource: Resource;
-  /** Present only for CASE_READ; the Case increment (plan D-6). */
+  /** Exact Case ID for a Case-scoped action. */
   caseId?: string;
   /** Verified participation row resolved in this same transaction. */
   participation?: {
@@ -74,7 +74,11 @@ async function readFacts(
   }
 
   const needsAgeBand =
-    req.action === 'GUARDIAN_CONSENT_REQUEST' || req.action === 'GUARDIAN_CONSENT_GRANT';
+    req.action === 'GUARDIAN_CONSENT_REQUEST' ||
+    req.action === 'GUARDIAN_CONSENT_GRANT' ||
+    req.action === 'CASE_SELECT_INTERVENTION' ||
+    req.action === 'CASE_PROPOSE_PLAN' ||
+    req.action === 'CASE_CONFIRM_PLAN';
 
   const family = await getFamilyById(tx, req.familyId);
   const membership = await isFamilyMember(tx, req.familyId, req.personId);

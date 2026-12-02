@@ -3,7 +3,7 @@
  *
  * The POST records raw Case messages and explicit initial statements. The
  * receipt GET reads only committed metadata in the authorized current Case.
- * Neither creates an Assertion / Observation / case_event / AI job.
+ * Explicit dialogue submission records an input and its terminal run admission.
  *
  * Frozen order (plan.md D-7/D-8, contracts/security-idempotency.md §6–§7):
  *   authenticate → strict body parse → Idempotency-Key header → current Family
@@ -21,6 +21,8 @@ import type pg from 'pg';
 import { z } from 'zod';
 import {
   CreateCaseMessageRequest,
+  CreateCaseMessageResponse,
+  DialogueRunReceiptResponse,
   CaseMessageResponse,
   CaseResponse,
   InitialProblemStatementReceiptResponse,
@@ -33,6 +35,7 @@ import {
   caseIdempotencyKeyBytes,
   getAccountById,
   getCaseById,
+  getCaseForUpdate,
   getCurrentPrimaryForUpdate,
   getIdempotencyKey,
   getReservedIdempotency,
@@ -69,6 +72,7 @@ import {
 } from '../idempotency.js';
 import { isKnownAuthorizationDenial, requireFamilyAction } from '../authz.js';
 import { toHttpError } from '../plugins/error-handler.js';
+import { readDialogueRun, recordFailedDialogueRun } from '../services/dialogue-run-ingress.js';
 
 const PURPOSE = 'FAMILY_MANAGEMENT' as const;
 const COMMAND = 'CASE_MESSAGE_CREATE' as const;
@@ -154,7 +158,7 @@ function acceptsInitialStatement(kase: { is_primary: boolean; status: string; ph
   return kase.is_primary && kase.status === 'OPEN' && kase.phase === 'INTAKE';
 }
 
-function authenticatedStatementSession(authorization: string | undefined, accountId: string): TokenPayload {
+function authenticatedMessageSession(authorization: string | undefined, accountId: string): TokenPayload {
   // onRequest authenticate already verified the signature of this exact header.
   // Reading its claims here lets the transaction recheck that same session.
   const parts = authorization?.startsWith('Bearer ') ? authorization.slice(7).split('.') : [];
@@ -173,9 +177,9 @@ function authenticatedStatementSession(authorization: string | undefined, accoun
   return claims;
 }
 
-async function requireCurrentStatementAccount(
+async function requireCurrentMessageAccount(
   tx: pg.PoolClient,
-  ctx: CaseContext,
+  ctx: Pick<CaseContext, 'accountId' | 'personId' | 'familyId'>,
   session: TokenPayload,
   lock: boolean
 ) {
@@ -219,6 +223,8 @@ async function readCurrentStatementReceipt(
   status: number,
   body: unknown
 ): Promise<CaseMessageResponseType | null> {
+  // A valid conversational receipt in the shared key namespace is not a statement.
+  if (status === 201 && DialogueRunReceiptResponse.safeParse(body).success) return null;
   const receipt = CaseMessageResponse.safeParse(body);
   if (status !== 201 || !receipt.success) throw new Error('Invalid committed Case message receipt');
   if (receipt.data.caseId !== ctx.caseId) return null;
@@ -259,7 +265,7 @@ async function recordInitialProblemStatement(
     const primaries = await getCurrentPrimaryForUpdate(tx, ctx.familyId);
     if (primaries.length > 1) throw new Error('Multiple current primary Cases');
     const [primary] = primaries;
-    await requireCurrentStatementAccount(tx, ctx, session, true);
+    await requireCurrentMessageAccount(tx, ctx, session, true);
     if (await requireCurrentFamily(tx, ctx.personId) !== ctx.familyId) throw caseNotFound();
     await requireAuthorizedCase(tx, ctx);
     if (
@@ -301,6 +307,49 @@ async function recordInitialProblemStatement(
   });
 }
 
+async function recordDialogueAdmission(
+  pool: pg.Pool,
+  ctx: CaseContext,
+  session: TokenPayload,
+  idempotencyKey: string,
+  content: string
+) {
+  const config = {
+    accountId: ctx.accountId,
+    personId: ctx.personId,
+    purpose: PURPOSE,
+    commandType: COMMAND,
+    idempotencyKey,
+    requestHash: hashPayload({ ...ctx, purpose: PURPOSE, body: { mode: 'DIALOGUE', content } }),
+  };
+
+  return withRlsTransaction(pool, { ...ctx, purpose: PURPOSE }, async (tx) => {
+    await lockIdempotentCommandInTransaction(tx, config);
+    await requireAuthorizedCase(tx, ctx);
+    if (!(await lockFamilyForPrimaryDecision(tx, ctx.familyId))) throw caseNotFound();
+    const currentCase = await getCaseForUpdate(tx, ctx.caseId);
+    if (!currentCase) throw caseNotFound();
+    await requireCurrentMessageAccount(tx, ctx, session, true);
+    if (await requireCurrentFamily(tx, ctx.personId) !== ctx.familyId) throw caseNotFound();
+    await requireAuthorizedCase(tx, ctx);
+
+    return runLockedIdempotentCommandInTransaction(tx, config, async (commandTx) => {
+      const message = await recordDialogueMessage(commandTx, {
+        ...ctx,
+        actorAccountId: ctx.accountId,
+        actorPersonId: ctx.personId,
+        purpose: PURPOSE,
+      }, content);
+      const receipt = await recordFailedDialogueRun(commandTx, {
+        ...ctx,
+        messageId: message.id,
+        caseVersion: currentCase.version,
+      });
+      return { status: 201, body: receipt };
+    });
+  });
+}
+
 export function registerMessageRoutes(app: FastifyInstance, pool: pg.Pool) {
   app.post(
     '/api/v1/cases/:id/messages',
@@ -316,7 +365,7 @@ export function registerMessageRoutes(app: FastifyInstance, pool: pg.Pool) {
         params: CaseIdParams,
         body: CreateCaseMessageRequest,
         response: {
-          201: CaseMessageResponse,
+          201: CreateCaseMessageResponse,
           401: ErrorSchema,
           404: ErrorSchema,
           409: ErrorSchema,
@@ -335,7 +384,7 @@ export function registerMessageRoutes(app: FastifyInstance, pool: pg.Pool) {
       const personId = actor.personId;
       const caseId = (req.params as { id: string }).id;
 
-      // Both request modes are strict; whitespace-only is not a message.
+      // All request modes are strict; whitespace-only is not a message.
       const parsed = CreateCaseMessageRequest.safeParse(req.body ?? {});
       if (!parsed.success || parsed.data.content.trim().length === 0) {
         const err = validationError();
@@ -356,7 +405,16 @@ export function registerMessageRoutes(app: FastifyInstance, pool: pg.Pool) {
       const ctx: CaseContext = { accountId, personId, familyId, caseId };
       try {
         if ('mode' in parsed.data) {
-          const session = authenticatedStatementSession(req.headers.authorization, accountId);
+          const session = authenticatedMessageSession(req.headers.authorization, accountId);
+          if (parsed.data.mode === 'DIALOGUE') {
+            const outcome = await recordDialogueAdmission(pool, ctx, session, idempotencyKey, content);
+            if (outcome.action !== 'MISMATCH') {
+              if (outcome.status !== 201) throw new Error('Invalid committed dialogue admission status');
+              const receipt = DialogueRunReceiptResponse.parse(outcome.body);
+              reply.header('Location', `/api/v1/ai-runs/${receipt.run_id}`);
+            }
+            return sendCommandOutcome(reply, outcome);
+          }
           const outcome = await recordInitialProblemStatement(pool, ctx, session, idempotencyKey, parsed.data);
           return sendCommandOutcome(reply, outcome);
         }
@@ -429,6 +487,52 @@ export function registerMessageRoutes(app: FastifyInstance, pool: pg.Pool) {
     }
   );
   app.get(
+    '/api/v1/ai-runs/:id',
+    {
+      exposeHeadRoute: false,
+      onRequest: app.authenticate,
+      schema: {
+        operationId: 'getDialogueRun',
+        summary: 'Recover the current status of an authorized dialogue run',
+        tags: ['case'],
+        security: BEARER_SECURITY,
+        params: CaseIdParams,
+        response: {
+          200: DialogueRunReceiptResponse,
+          401: ErrorSchema,
+          404: ErrorSchema,
+          409: ErrorSchema,
+          500: ErrorSchema,
+        },
+      },
+    },
+    async (req, reply) => {
+      const actor = req.actor;
+      if (!actor?.accountId || !actor.personId) throw toHttpError('UNAUTHENTICATED');
+      const { accountId, personId } = actor;
+      const runId = (req.params as { id: string }).id;
+      if (!UUID_PATTERN.test(runId)) throw caseNotFound();
+      const session = authenticatedMessageSession(req.headers.authorization, accountId);
+      const familyId = await withIdentityTransaction(
+        pool, { accountId, purpose: PURPOSE }, (tx) => requireCurrentFamily(tx, personId)
+      );
+      const context = { accountId, personId, familyId, purpose: PURPOSE };
+      const receipt = await withRlsTransaction(
+        pool,
+        { ...context, isolationLevel: 'REPEATABLE READ' },
+        async (tx) => {
+          await requireCurrentMessageAccount(tx, context, session, false);
+          if (await requireCurrentFamily(tx, personId) !== familyId) throw caseNotFound();
+          const run = await readDialogueRun(tx, runId);
+          if (!run) throw caseNotFound();
+          await requireAuthorizedCase(tx, { ...context, caseId: run.caseId });
+          return run.receipt;
+        }
+      );
+      return reply.status(200).send(receipt);
+    }
+  );
+  app.get(
     '/api/v1/cases/:id/messages/initial-statement-receipt',
     {
       exposeHeadRoute: false,
@@ -464,12 +568,12 @@ export function registerMessageRoutes(app: FastifyInstance, pool: pg.Pool) {
         (tx) => requireCurrentFamily(tx, personId)
       );
       const ctx = { accountId, personId, familyId, caseId };
-      const session = authenticatedStatementSession(req.headers.authorization, accountId);
+      const session = authenticatedMessageSession(req.headers.authorization, accountId);
       const receipt = await withRlsTransaction(
         pool,
         { ...ctx, purpose: PURPOSE, isolationLevel: 'REPEATABLE READ' },
         async (tx) => {
-          await requireCurrentStatementAccount(tx, ctx, session, false);
+          await requireCurrentMessageAccount(tx, ctx, session, false);
           if (await requireCurrentFamily(tx, personId) !== familyId) throw caseNotFound();
           const kase = await requireAuthorizedCase(tx, ctx);
           if (!acceptsInitialStatement(kase)) return null;

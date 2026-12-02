@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "changeId": "dialogue-run-ingress",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "030-dialogue-run-ingress",
+      "specPath": "specs/030-dialogue-run-ingress",
+      "implementationPaths": [
+        "apps/server/api/src/openapi-spec.ts",
+        "apps/server/api/src/routes/messages.ts",
+        "apps/server/api/src/services/dialogue-run-ingress.ts",
+        "db/migrations/070_dialogue_run_ingress.sql",
+        "db/schema/index.ts",
+        "packages/contracts/src/schemas.ts",
+        "packages/generated/openapi.d.ts",
+        "packages/generated/openapi.json"
+      ]
+    }
+  ]
+}

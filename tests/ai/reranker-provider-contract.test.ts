@@ -2046,3 +2046,34 @@ describe('Slice 23 T008 cross-module and adversarial offline test matrix', () =>
     }
   });
 });
+
+describe('Slice 23 physical rerank send window', () => {
+  it.each([
+    { label: 'late first dispatch', elapsed: 11_001, expectedSends: 0 },
+    { label: 'overslept retry backoff', elapsed: 0, expectedSends: 1 },
+  ])('honors the upstream deadline after $label through the public default port', async ({ elapsed, expectedSends }) => {
+    const fetch = vi.fn(async () => Response.json({ code: 'Throttling' }, { status: 429 }));
+    vi.stubGlobal('fetch', fetch);
+    vi.stubEnv('DASHSCOPE_API_KEY', 'offline-test-key');
+    vi.useFakeTimers();
+    try {
+      const port = createReranker({ baseUrl: T007_BASE_URL });
+      const answer = port.rerank(makeValidRequest(), (attemptTimeoutMs: number) => {
+        if (elapsed + attemptTimeoutMs > 21_000) throw new Error('UPSTREAM_SEND_WINDOW_EXPIRED');
+      });
+      const outcome = answer.catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(0);
+      // Simulate an event loop that resumes the scheduled backoff beyond the window.
+      elapsed = 11_001;
+      await vi.runAllTimersAsync();
+      expect(fetch).toHaveBeenCalledTimes(expectedSends);
+      expect(await outcome).toMatchObject({ message: 'UPSTREAM_SEND_WINDOW_EXPIRED' });
+      await vi.runAllTimersAsync();
+      expect(fetch).toHaveBeenCalledTimes(expectedSends);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
+  });
+});

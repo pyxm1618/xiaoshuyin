@@ -7,6 +7,7 @@
  */
 
 import { predecessorTableNames } from '../setup/phase4-migration-inventory.js';
+import { expectDialogueRunMigrationInventory } from '../setup/migrations.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
@@ -142,7 +143,9 @@ describe('Case scope guard (T031)', () => {
       `SELECT tablename FROM pg_tables WHERE schemaname = 'public'`
     );
     const names = await predecessorTableNames(verifyPool, rows.map(row => row.tablename));
+    const dialogueRunApplied = await expectDialogueRunMigrationInventory(verifyPool);
     for (const table of FORBIDDEN_TABLES) {
+      if (dialogueRunApplied && table === 'ai_runs') continue;
       expect(names, `forbidden table ${table}`).not.toContain(table);
     }
   });

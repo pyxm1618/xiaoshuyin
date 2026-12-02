@@ -307,6 +307,16 @@ Flow:
 
 A StartAssessment success with failed A1001 initialization is forbidden; fault injection must prove rollback of the whole business result.
 
+Owner-approved FE-004 W3 source binding (U05, V1-D01, FR-004 and Slice 8 FR-030):
+
+- The existing Assessment POST accepts the historical strict body and a distinct strict `INITIAL_PROBLEM_STATEMENT` mode with required `initialStatementId` from the current W2 receipt. The mode is required for the new FE-004 flow. It accepts only the current marked W2 on the same Case for its authorized actor and Person. Payloads missing mode or a valid ID fail validation if they contain any W3 field.
+- The owner resolves one source under the existing Family and Case locks. Any marked initial statement takes precedence for a new start in either mode. A stale or unusable mark cannot be replaced by ordinary dialogue or an assertion. The same validated Evidence ref feeds Compliance and A1001, whose initialization commits with the owner outcome.
+- Historical callers retain the approved unmarked dialogue or STATEMENT assertion compatibility where a Case has no W2 mark. This remains a legacy caller contract. FE-004 adoption of the W3-specific request and migration or retirement of unmarked callers are separate Owner decisions.
+- Only the explicit mode and ID change the successful or rejected initial-start idempotency payload. Exact authorized replay preserves the original start. A new initial-statement-mode key on an already started Case must use the ordinary GET Scene recovery flow. Invalid or unavailable source returns the Assessment POST's `TRACEABLE_PROBLEM_STATEMENT_REQUIRED` 422. No route or permission is introduced.
+
+
+For a Case created by a new W1 `START_PRIMARY` 201, the first Assessment start requires the explicit `INITIAL_PROBLEM_STATEMENT` body. This rule uses the Case's immutable internal creation mark under the existing Family and Case locks, independent of the caller or message history. A legacy first-start body on such a Case returns the existing 422 and saves only its idempotent failure receipt. An unmarked Case retains the historical behavior. Existing start replays and authorized recovery of an already started Assessment retain their prior semantics.
+
 ### 8.2 Scene/node reads
 
 GET scene and GET node:
@@ -866,3 +876,9 @@ The Slice 12 consumer needs server-verified references to the current Case and A
 Register any necessary production path before implementation. A possible Slice 12 surface consists of a Scene-local dialogue service, one migration for the minimal visit/turn references, and the existing Scene read/contract. The generic runtime owns message intake, Safety, decision and response persistence, version checks and release, so defer physical foreign keys and the exact public correlation shape until those contracts are approved. Reuse the authorized release / resume transport if it can prove correlation. Use the existing A2001 scene routing command after the explicitly chosen fallback action. Verify the generated OpenAPI and mini-program transport if the public shapes change.
 
 The planning prerequisites are a current Safety result for the ordinary-message ingress, an approved intent-decision schema and assessment route, and a supported repeat release/retrieval path with a durable, scoped receipt. No existing Case message receipt or node-read count meets any of these. Phase 2 can exercise the entire deterministic sequence using a trusted no-model decision fixture through the real storage and delivery path. Runtime behavior for open-ended replies requires the approved Phase 3 path with actual task execution, decision validation, release and relevant eval evidence.
+
+## FE-012 current phone-use agreement versions
+
+1. Use the existing contract Route, domain repository and RLS policies. Read the unique ACTIVE and unique DRAFT/PENDING_CONFIRMATION slots in the authorized Case snapshot. Exclude PAUSED and SUPERSEDED from both slots.
+2. Use the current caregiver scene-read and exact child party/participation checks for visibility. Derive execution eligibility from the existing A4011 lifecycle, review, scope, Compliance, dependency and child-participation rules. Use the authorized child contract scope for server-side checks. Keep historical write paths and professional support checks in their existing owners.
+3. Publish the typed `GET /api/v1/cases/{id}/digital-use/contract/current/versions` read in the existing phone contract OpenAPI artifacts. A companion route keeps the legacy `GET /contract/current` operation, single DTO response and generated client type compatible. Both slots use the same repeatable read transaction and the existing scoped manager or exact child party read. The active slot adds a distinct execution result. A read with neither authorized slot returns the existing not-found outcome. Verify against real HTTP on PostgreSQL 18 with the application role, including pending, atomic activation, review, Safety Hold, withdrawal and cross-household denial.

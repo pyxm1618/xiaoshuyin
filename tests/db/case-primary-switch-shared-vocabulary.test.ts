@@ -8,6 +8,10 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import pg from 'pg';
 import { createAdminPool } from '../setup/db.js';
 import { goalResponsibilityMigration } from '../setup/migrations.js';
+import {
+  phase4DraftGatewayApplied, phase4PlanActivationApplied, phase4PlanActivationAuditEvents,
+  phase4PlanActivationCaseEvents, phase4PlanActivationCommands,
+} from '../setup/phase4-migration-inventory.js';
 
 const EXPECTED_AUDIT_EVENTS = [
   'FAMILY_CREATED',
@@ -168,9 +172,12 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
     return rows[0].definition as string;
   }
 
-  it('business_audit_events.event_type preserves the exact reviewed vocabulary through Phase 5 C3', async () => {
+  it('business_audit_events.event_type preserves the exact reviewed vocabulary of the applied migrations', async () => {
     const values = literalsOf(await definition('business_audit_events_event_type_check'));
-    expect(new Set(values)).toEqual(new Set(EXPECTED_AUDIT_EVENTS));
+    const planActivation = await phase4PlanActivationApplied(admin);
+    expect(new Set(values)).toEqual(new Set([
+      ...EXPECTED_AUDIT_EVENTS, ...(planActivation ? phase4PlanActivationAuditEvents : []),
+    ]));
   });
 
   it('business_audit_events.resource_type preserves the exact reviewed vocabulary through Phase 5 C3', async () => {
@@ -180,6 +187,8 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
 
   it('idempotency_keys.command_type preserves the exact vocabulary of the applied migrations', async () => {
     const values = literalsOf(await definition('idempotency_keys_command_type_check'));
+    const gatewayApplied = await phase4DraftGatewayApplied(admin);
+    const planActivation = await phase4PlanActivationApplied(admin);
     const { rows: [migration] } = await admin.query<{ applied: boolean }>(
       'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
       [goalResponsibilityMigration],
@@ -187,11 +196,14 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
     expect(new Set(values)).toEqual(new Set([
       ...EXPECTED_COMMANDS,
       ...(migration?.applied ? ['GOAL_RESPONSIBILITY_CONFIRM', 'GOAL_RESPONSIBILITY_RETRACT'] : []),
+      ...(gatewayApplied ? ['CASE_SELECT_INTERVENTION', 'CASE_PROPOSE_PLAN'] : []),
+      ...(planActivation ? phase4PlanActivationCommands : []),
     ]));
   });
 
-  it('case_events.event_type is the exact reviewed vocabulary through Slice 12', async () => {
+  it('case_events.event_type is the exact reviewed vocabulary of the applied migrations', async () => {
     const values = literalsOf(await definition('case_events_event_type_check'));
+    const planActivation = await phase4PlanActivationApplied(admin);
     expect(new Set(values)).toEqual(
       new Set([
         'CASE_CREATED',
@@ -207,6 +219,7 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
         'CASE_RISK_RESOLVED',
         'CASE_DIGITAL_USE_NODE_COMPLETED',
         'CASE_GOAL_CONFIRMED',
+        ...(planActivation ? phase4PlanActivationCaseEvents : []),
       ])
     );
   });
