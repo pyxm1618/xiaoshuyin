@@ -18,6 +18,35 @@ import { listCurrentSceneEvidenceStatements, readDigitalUseAssessmentTarget } fr
 
 type Tx = PoolClient;
 
+// Names are allocated here, never supplied by callers. Distinct invocations
+// can share a transaction without releasing or rolling back another savepoint.
+let savepointSequence = 0;
+
+interface FormulationBusinessSavepoint {
+  release(): Promise<void>;
+  rollback(): Promise<void>;
+}
+
+export async function openFormulationBusinessSavepoint(
+  tx: Tx
+): Promise<FormulationBusinessSavepoint> {
+  savepointSequence += 1;
+  const name = `pf_business_${savepointSequence}`;
+  await tx.query(`SAVEPOINT ${name}`);
+
+  async function release(): Promise<void> {
+    await tx.query(`RELEASE SAVEPOINT ${name}`);
+  }
+
+  return {
+    release,
+    async rollback() {
+      await tx.query(`ROLLBACK TO SAVEPOINT ${name}`);
+      await release();
+    },
+  };
+}
+
 export const PROBLEM_FORMULATION_STATUSES = [
   'DRAFT',
   'PRESENTED',
