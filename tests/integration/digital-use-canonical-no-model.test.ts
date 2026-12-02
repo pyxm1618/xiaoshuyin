@@ -1,14 +1,21 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
+import { verifyToken } from '../../apps/server/api/src/auth/session-token.js';
+import { selectCaregiverIntervention } from '../../apps/server/api/src/services/caregiver-action-plan.js';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
 import { createAdminPool } from '../setup/db.js';
 import {
   auth,
   commandHeaders,
+  createConsentRequest,
   createFamily,
   createMember,
+  grantConsent,
+  login,
   loginWithLabel,
   revokeConsent,
   type LoginResult,
@@ -19,6 +26,8 @@ import { getCurrentNoticeHash } from '@xiaoshuyin/compliance';
 import {
   insertGoalVersion,
   runSafetyPrecheck,
+  recordObservation,
+  recordStatement,
   type ApprovedPolicyIdentity,
 } from '@xiaoshuyin/domain';
 import { enterSafetyHold } from '../../apps/server/api/src/safety/enter-safety-hold.js';
@@ -36,9 +45,13 @@ import {
 
 type EligibilityPreview = typeof import('../../apps/server/api/src/services/intervention-eligibility.js').previewCurrentInterventionEligibilityInTransaction;
 
+type ReleaseSetVerifier = typeof import('../../apps/server/api/src/services/intervention-eligibility.js').verifyCaregiverCatalogReleaseSet;
+
 const catalogFixture = vi.hoisted(() => ({
   releases: [] as { scenePackageVersion: string; definitionId: string; definitionVersion: number; contentHash: string }[],
   evaluate: undefined as EligibilityPreview | undefined,
+  evaluateCommand: undefined as EligibilityPreview | undefined,
+  verifyReleaseSet: undefined as ReleaseSetVerifier | undefined,
 }));
 
 vi.mock('@xiaoshuyin/scenes/digital-use', async (importOriginal) => {
@@ -57,7 +70,11 @@ vi.mock('../../apps/server/api/src/services/intervention-eligibility.js', async 
   const owner = await importOriginal<typeof import('../../apps/server/api/src/services/intervention-eligibility.js')>();
   const preview: EligibilityPreview = (...args) =>
     (catalogFixture.evaluate ?? owner.previewCurrentInterventionEligibilityInTransaction)(...args);
-  return { ...owner, previewCurrentInterventionEligibilityInTransaction: preview };
+  const evaluate: EligibilityPreview = (...args) =>
+    (catalogFixture.evaluateCommand ?? owner.evaluateCurrentInterventionEligibilityInTransaction)(...args);
+  const verifyReleaseSet: ReleaseSetVerifier = (...args) =>
+    (catalogFixture.verifyReleaseSet ?? owner.verifyCaregiverCatalogReleaseSet)(...args);
+  return { ...owner, previewCurrentInterventionEligibilityInTransaction: preview, evaluateCurrentInterventionEligibilityInTransaction: evaluate, verifyCaregiverCatalogReleaseSet: verifyReleaseSet };
 });
 
 interface Fixture {
@@ -170,8 +187,8 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     fetchSpy.mockRestore();
   });
 
-  async function fixture(label: string): Promise<Fixture> {
-    const manager = await loginWithLabel(app, `du-canonical-${label}`);
+  async function fixture(label: string, signInCode?: string): Promise<Fixture> {
+    const manager = signInCode ? await login(app, signInCode) : await loginWithLabel(app, `du-canonical-${label}`);
     const family = await createFamily(app, manager.token, `du-canonical-${label}`);
     expect(family.statusCode, family.body).toBe(201);
     const familyId = family.json().id as string;
@@ -1727,16 +1744,189 @@ describe('Slice 12 canonical no-model production orchestration', () => {
 
   });
 
-  async function prepareCatalogCase(label: string) {
-    const f = await fixture(label);
-    const scene = await finishA2010ForGoal(f);
+  async function runInObservedLockOrder<First, Second>(
+    takeFixtureLock: (tx: pg.PoolClient) => Promise<unknown>,
+    startFirst: () => Promise<First>,
+    startSecond: () => Promise<Second>,
+  ): Promise<[First, Second]> {
+    const barrier = await admin.connect();
+    let first: Promise<First> | undefined;
+    let second: Promise<Second> | undefined;
+    try {
+      await barrier.query('BEGIN');
+      await takeFixtureLock(barrier);
+      const { rows: [gate] } = await barrier.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+      const waitingBackend = (blockers: number[], earlierWaiter?: number) => vi.waitFor(async () => {
+        const { rows } = await admin.query<{ pid: number }>(
+          `SELECT pid FROM pg_stat_activity
+            WHERE $1::int[] && pg_blocking_pids(pid)
+              AND pid IS DISTINCT FROM $2::int`,
+          [blockers, earlierWaiter ?? null],
+        );
+        expect(rows).toHaveLength(1);
+        return rows[0]!.pid;
+      }, { interval: 20, timeout: 3000 });
+
+      first = startFirst();
+      const firstWaiter = await Promise.race([
+        waitingBackend([gate!.pid]),
+        first.then(() => { throw new Error('First transaction finished before waiting for the fixture lock'); }),
+      ]);
+      second = startSecond();
+      await Promise.race([
+        waitingBackend([gate!.pid, firstWaiter], firstWaiter),
+        second.then(() => { throw new Error('Second transaction finished before waiting for the fixture lock'); }),
+      ]);
+      await barrier.query('COMMIT');
+      return await Promise.all([first, second]);
+    } finally {
+      await barrier.query('ROLLBACK').finally(() => barrier.release());
+      await Promise.allSettled([first, second]);
+    }
+  }
+
+  function answerParentAssessment(f: Fixture, answer: 'YES' | 'NO', caseVersion: number, nodeRevision: number) {
+    return app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${f.caseId}/scene/nodes/A3000/responses`,
+      headers: commandHeaders(f.manager.token, `goal-source-${answer}-${crypto.randomUUID()}`),
+      payload: {
+        targetPersonId: f.targetPersonId,
+        expectedCaseVersion: caseVersion,
+        expectedNodeRevision: nodeRevision,
+        expectedScenePackageVersion: 'v1',
+        response: {
+          kind: 'SELF_ASSESSMENT',
+          answers: {
+            emotionAttention: answer,
+            negotiatedAgreement: 'YES',
+            trustsAgreement: 'YES',
+            familyCoordination: 'YES',
+            parentEmotionFluctuation: 'YES',
+            keepsPromises: 'YES',
+          },
+        },
+      },
+    });
+  }
+
+  async function prepareCatalogCase(label: string, caregiverMessage?: string, signInCode?: string, guardianEvidence: 'OBSERVATION' | 'RELAY' | 'CHILD_SELF_STATEMENT' | null = null, pinUnboundConsent = false, useAssessmentBaseline = false) {
+    const f = await fixture(label, signInCode);
+    let caregiverMessageId: string | undefined;
+    if (caregiverMessage !== undefined) {
+      const message = await app.inject({
+        method: 'POST', url: `/api/v1/cases/${f.caseId}/messages`,
+        headers: commandHeaders(f.manager.token, crypto.randomUUID()),
+        payload: { content: caregiverMessage },
+      });
+      expect(message.statusCode, message.body).toBe(201);
+      caregiverMessageId = message.json().id as string;
+    }
+    let scene = await finishA2010ForGoal(f);
     const formulation = await currentGoalFormulation(f);
-    const saved = await saveGoalFor(f, scene.caseVersion, formulation, 'goal-catalog-save-' + crypto.randomUUID());
+    let guardianBaseline: { type: 'ASSERTION' | 'OBSERVATION'; id: string } | undefined;
+    if (guardianEvidence === 'CHILD_SELF_STATEMENT') {
+      const { rows: [childStatement] } = await admin.query(
+        `INSERT INTO assertions (family_id,case_id,subject_person_id,source_kind,source_person_id,
+          occurred_time_state,confirmation_status,kind,content)
+         VALUES ($1,$2,$3,'SELF_STATEMENT',$3,'UNKNOWN','UNCONFIRMED','STATEMENT',
+          'This statement is mine, not a caregiver observation.') RETURNING id`,
+        [f.familyId, f.caseId, f.targetPersonId],
+      );
+      guardianBaseline = { type: 'ASSERTION', id: childStatement.id };
+    } else if (guardianEvidence) {
+      await admin.query('UPDATE person_compliance_profiles SET guardian_person_id=$1 WHERE person_id=$2',
+        [f.manager.personId, f.targetPersonId]);
+      const evidence = await withRlsTransaction(appPool, {
+        ...f.manager, familyId: f.familyId, purpose: 'FAMILY_MANAGEMENT',
+      }, tx => {
+        const context = {
+          familyId: f.familyId, caseId: f.caseId, actorAccountId: f.manager.accountId,
+          actorPersonId: f.manager.personId, purpose: 'FAMILY_MANAGEMENT' as const,
+        };
+        const provenance = {
+          subjectPersonId: f.targetPersonId, sourcePersonId: f.manager.personId,
+          occurredTimeState: 'UNKNOWN' as const, confirmationStatus: 'UNCONFIRMED' as const,
+        };
+        return guardianEvidence === 'OBSERVATION'
+          ? recordObservation(tx, context, {
+              ...provenance, sourceKind: 'GUARDIAN_OBSERVATION', observationCode: 'family.transitions',
+              value: { state: 'UNKNOWN' }, content: 'I observed a difficult transition.',
+            })
+          : recordStatement(tx, context, {
+              ...provenance, sourceKind: 'GUARDIAN_RELAY',
+              content: 'I am relaying what my child told me about a difficult transition.',
+            });
+      });
+      guardianBaseline = { type: guardianEvidence === 'OBSERVATION' ? 'OBSERVATION' : 'ASSERTION', id: evidence.id };
+    }
+    let assessmentRevision: number | undefined;
+    let assessmentBaseline: { type: 'ASSERTION'; id: string } | undefined;
+    if (useAssessmentBaseline) {
+      const node = scene.nodes.find((entry: { nodeCode: string }) => entry.nodeCode === 'A3000');
+      const result = await answerParentAssessment(f, 'YES', scene.caseVersion, node?.revision ?? 0);
+      expect(result.statusCode, result.body).toBe(200);
+      scene = result.json();
+      assessmentRevision = scene.nodes.find((entry: { nodeCode: string }) => entry.nodeCode === 'A3000').revision;
+      const { rows: [assertion] } = await admin.query<{ id: string }>(
+        "SELECT id FROM assertions WHERE case_id=$1 AND source_person_id=$2 AND content LIKE 'DUFA:v1:a3000.emotionAttention:%'",
+        [f.caseId, f.manager.personId],
+      );
+      assessmentBaseline = { type: 'ASSERTION', id: assertion!.id };
+    }
+    const baseline = assessmentBaseline ?? guardianBaseline ??
+      (caregiverMessageId ? { type: 'DIALOGUE_MESSAGE', id: caregiverMessageId } : undefined);
+    let consentId: string | undefined;
+    if (pinUnboundConsent) {
+      // Exercise a real Goal dependency without claiming CASE processing
+      // authority. The v1 grant remains unbound and no child profile changes.
+      const label = crypto.randomUUID();
+      const request = await createConsentRequest(app, f.manager.token, label);
+      expect(request.statusCode, request.body).toBe(201);
+      const grant = await grantConsent(app, f.manager.token, label, request.json().requestId);
+      expect(grant.statusCode, grant.body).toBe(201);
+      consentId = grant.json().id as string;
+    }
+    const saved = await saveGoalFor(f, scene.caseVersion, formulation, 'goal-catalog-save-' + crypto.randomUUID(), {
+      ...(baseline ? { baselineRefs: [baseline] } : {}),
+      ...(consentId ? { dependencyRefs: [...formulation.dependencyRefs, { type: 'CONSENT', id: consentId, version: 1 }] } : {}),
+      ...(assessmentBaseline ? { dependencyRefs: [...formulation.dependencyRefs, { type: 'EVIDENCE', evidence: assessmentBaseline }] } : {}),
+    });
     expect(saved.statusCode, saved.body).toBe(201);
     const { caseVersion, goalId, goalVersion } = saved.json();
     const confirmed = await confirmGoalFor(f, caseVersion, goalId, goalVersion, 'goal-catalog-confirm-' + crypto.randomUUID());
     expect(confirmed.statusCode, confirmed.body).toBe(200);
-    return f;
+    return { ...f, caregiverMessageId, consentId, assessmentRevision };
+  }
+
+  async function bindUnder14ConsentForDraft(f: Fixture): Promise<string> {
+    const { rows: [grant] } = await admin.query(
+      `WITH request AS (
+         INSERT INTO guardian_consent_requests
+           (family_id,guardian_person_id,subject_person_id,declared_age_band,
+            notice_version,notice_hash,status,expires_at,completed_at)
+         VALUES ($1,$2,$4,'UNDER_14','v1',$5,'GRANTED',now()+interval '1 hour',now())
+         RETURNING id
+       )
+       INSERT INTO consent_records
+         (family_id,guardian_person_id,guardian_account_id,purpose,decision,
+          version,onboarding_request_id,bound_person_id,bound_at,
+          notice_version,notice_hash,policy_version,evidence)
+       SELECT $1,$2,$3,'UNDER_14_GUARDIAN_CONSENT','GRANTED',1,id,$4,now(),'v1',$5,'v1',$6::jsonb
+       FROM request RETURNING id`,
+      [f.familyId, f.manager.personId, f.manager.accountId, f.targetPersonId, getCurrentNoticeHash(),
+        JSON.stringify({
+          channel: 'TEST', accepted_text_hash: 'b'.repeat(64), declared_age_band: 'UNDER_14',
+          client_ip_hash: 'c'.repeat(64), user_agent_hash: 'd'.repeat(64),
+        })],
+    );
+    await admin.query(
+      `UPDATE person_compliance_profiles SET age_band='UNDER_14',minor_mode=true,
+          guardian_consent_record_id=$2,guardian_consent_version=1,verified_source='GUARDIAN_RELAY'
+        WHERE person_id=$1 AND guardian_person_id=$3`,
+      [f.targetPersonId, grant.id, f.manager.personId],
+    );
+    return grant.id;
   }
 
   async function createCatalogReviewer() {
@@ -1750,6 +1940,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
 
   async function createCatalogDefinition(
     actor: { accountId: string; personId: string },
+    fixedReviewDay = false,
     requiredParticipation: readonly string[] = [],
   ) {
     const definition = await createInterventionDefinitionCandidate(appPool, {
@@ -1757,6 +1948,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       sceneId: 'DIGITAL_USE',
       interventionCode: 'TEST_CATALOG_' + crypto.randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase(),
       semantic: interventionSemantic({
+        ...(fixedReviewDay ? { review_window_and_criteria: { min_days: 7, max_days: 7, criteria: ['Review actual effort'] } } : {}),
         formulation_dependencies: [],
         supporting_evidence_requirements: [],
         applicable_conditions: [],
@@ -1874,7 +2066,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     const f = await prepareCatalogCase('goal-catalog-participation');
     const actor = await createCatalogReviewer();
     const participant = 'CASE_PARTICIPANT:' + crypto.randomUUID();
-    const { exactDefinition } = await createCatalogDefinition(actor, [participant]);
+    const { exactDefinition } = await createCatalogDefinition(actor, false, [participant]);
     const { previewCurrentInterventionEligibilityInTransaction: preview } = await vi.importActual<
       typeof import('../../apps/server/api/src/services/intervention-eligibility.js')
     >('../../apps/server/api/src/services/intervention-eligibility.js');
@@ -1904,6 +2096,116 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       });
     } finally {
       catalogFixture.evaluate = undefined;
+      catalogFixture.releases.length = 0;
+    }
+  });
+
+  it.each([true, false])('lists independently approved alternatives when the second approval is known=%s', async (secondApproved) => {
+    const f = await prepareCatalogCase('goal-catalog-independent-alternatives');
+    const actor = await createCatalogReviewer();
+    const releases = [
+      (await createCatalogDefinition(actor)).exactDefinition,
+      (await createCatalogDefinition(actor)).exactDefinition,
+    ];
+    const proofs = new Map(releases.slice(0, secondApproved ? 2 : 1).map((release, index) => [
+      release.definitionId,
+      professionalProof({
+        ...release,
+        approvalProofRef: 'TEST_ALTERNATIVE_APPROVAL:' + index,
+        artifactIdentity: 'TEST_ALTERNATIVE_ARTIFACT:' + index,
+      }),
+    ]));
+    const { previewCurrentInterventionEligibilityInTransaction: preview, verifyCaregiverCatalogReleaseSet } = await vi.importActual<
+      typeof import('../../apps/server/api/src/services/intervention-eligibility.js')
+    >('../../apps/server/api/src/services/intervention-eligibility.js');
+    catalogFixture.evaluate = (tx, input, adapters) =>
+      preview(tx, input, {
+        ...adapters,
+        async evaluateCompliance() { return 'PASS'; },
+      }, {
+        async resolve({ definitionId }) { return proofs.get(definitionId) ?? null; },
+        async revalidate({ definitionId }) { return proofs.get(definitionId) ?? null; },
+      }, {
+        async resolve(inclusion) { return { status: 'INCLUDED', inclusion }; },
+      });
+
+    catalogFixture.verifyReleaseSet = (scope, decisions) =>
+      verifyCaregiverCatalogReleaseSet(scope, decisions, {
+        ...professionalProvider(null),
+        async verifyCaregiverReleaseSet(_scope, proposed) {
+          return proposed.length === proofs.size && proposed.every(decision => {
+            const proof = proofs.get(decision.definitionId);
+            return !!proof && proof.approvalProofRef === decision.approvalProofRef &&
+              proof.artifactIdentity === decision.approvalArtifactIdentity &&
+              proof.definitionVersion === decision.definitionVersion &&
+              proof.contentHash === decision.definitionContentHash;
+          });
+        },
+      });
+    try {
+      const fetchOptions = () => app.inject({
+        method: 'GET',
+        url: '/api/v1/cases/' + f.caseId + '/interventions',
+        headers: auth(f.manager.token),
+      });
+      const inclusions = releases.map(release => ({ ...release, scenePackageVersion: 'v1' }));
+      for (const inclusion of inclusions.filter(({ definitionId }) => proofs.has(definitionId))) {
+        catalogFixture.releases.splice(0, catalogFixture.releases.length, inclusion);
+        const standalone = await fetchOptions();
+        expect(standalone.statusCode, standalone.body).toBe(200);
+        expect(standalone.json()).toMatchObject({ availability: 'AVAILABLE', options: [{ definitionId: inclusion.definitionId }] });
+      }
+
+      catalogFixture.releases.splice(0, catalogFixture.releases.length, ...inclusions);
+      const response = await fetchOptions();
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toMatchObject({ availability: 'AVAILABLE', reasonCode: null });
+      expect(response.json().options.map((option: { definitionId: string }) => option.definitionId).sort())
+        .toEqual([...proofs.keys()].sort());
+
+      if (secondApproved) {
+        const accepted = catalogFixture.verifyReleaseSet!;
+        for (const invalidation of ['rotated', 'revoked', 'package invalidated', 'expired'] as const) {
+          let ownerCalled = false;
+          catalogFixture.verifyReleaseSet = (scope, decisions) => {
+            if (invalidation === 'expired') {
+              const expiresAt = Math.max(...decisions.map(({ approvalProvenance }) =>
+                Date.parse(approvalProvenance!.effectiveTo!)));
+              const now = vi.spyOn(Date, 'now').mockReturnValue(expiresAt);
+              return accepted(scope, decisions).finally(() => {
+                ownerCalled = true;
+                now.mockRestore();
+              });
+            }
+            return verifyCaregiverCatalogReleaseSet(scope, decisions, {
+              ...professionalProvider(null),
+              async verifyCaregiverReleaseSet(sharedScope, proposed) {
+                ownerCalled = true;
+                const live = new Map(proofs);
+                let livePackage = 'v1';
+                if (invalidation === 'rotated') {
+                  const first = live.get(releases[0]!.definitionId)!;
+                  live.set(first.definitionId, { ...first, artifactIdentity: 'TEST_ROTATED_ARTIFACT' });
+                }
+                if (invalidation === 'revoked') live.delete(releases[0]!.definitionId);
+                if (invalidation === 'package invalidated') livePackage = 'retired';
+                return sharedScope.scenePackageVersion === livePackage && proposed.every(decision =>
+                  live.get(decision.definitionId)?.artifactIdentity === decision.approvalArtifactIdentity);
+              },
+            });
+          };
+          const unavailable = await fetchOptions();
+          expect(ownerCalled, invalidation).toBe(true);
+          expect(unavailable.statusCode, unavailable.body).toBe(200);
+          expect(unavailable.json(), invalidation).toMatchObject({
+            availability: 'UNAVAILABLE', reasonCode: 'ELIGIBILITY_UNVERIFIED', options: [],
+          });
+        }
+      }
+
+    } finally {
+      catalogFixture.evaluate = undefined;
+      catalogFixture.verifyReleaseSet = undefined;
       catalogFixture.releases.length = 0;
     }
   });
@@ -1944,11 +2246,1087 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         reasonCode: 'ELIGIBILITY_UNVERIFIED',
         options: [],
       });
-      expect(evaluated).toBe(0);
+      expect(evaluated).toBe(2);
     } finally {
       catalogFixture.evaluate = undefined;
       catalogFixture.releases.length = 0;
     }
+  });
+
+  it.each([
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null },
+    { fixedReviewDay: true, guardianEvidence: 'OBSERVATION', safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null },
+    { fixedReviewDay: true, guardianEvidence: 'RELAY', safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null },
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: 'HOLD_FIRST', keyOrder: null, consentOrder: null, sourceOrder: null },
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: 'DRAFT_FIRST', keyOrder: null, consentOrder: null, sourceOrder: null },
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: 'RETIRE_FIRST', consentOrder: null, sourceOrder: null },
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: 'DRAFT_FIRST', consentOrder: null, sourceOrder: null },
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: 'REVOKE_FIRST', sourceOrder: null },
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: 'DRAFT_FIRST', sourceOrder: null },
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: 'CORRECT_FIRST' },
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: 'DRAFT_FIRST' },
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, commitExpiry: 'SESSION_IN_SQL' },
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, commitExpiry: 'RELEASE_IN_SQL' },
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, commitExpiry: 'SESSION_BEFORE_SQL' },
+    { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, commitExpiry: 'RELEASE_BEFORE_SQL' },
+  ] as const)('selects and proposes a caregiver draft over HTTP ($guardianEvidence, fixed day=$fixedReviewDay, Safety=$safetyOrder, key=$keyOrder, Consent=$consentOrder, source=$sourceOrder, commit expiry=$commitExpiry)', async (scenario) => {
+    const { fixedReviewDay, guardianEvidence, safetyOrder, keyOrder, consentOrder, sourceOrder } = scenario;
+    const signInCode = `draft-command-${crypto.randomUUID()}`;
+    const f = await prepareCatalogCase('caregiver-draft-command',
+      fixedReviewDay ? undefined : 'My child refused to sign. I am willing to change my own response.', signInCode, guardianEvidence, consentOrder !== null, sourceOrder !== null);
+    const reviewer = await createCatalogReviewer();
+    const { definition, exactDefinition } = await createCatalogDefinition(reviewer, fixedReviewDay);
+    const owner = await vi.importActual<
+      typeof import('../../apps/server/api/src/services/intervention-eligibility.js')
+    >('../../apps/server/api/src/services/intervention-eligibility.js');
+    const proof = professionalProof(exactDefinition);
+    const authority = {
+      ...professionalProvider(proof),
+      async verifyCaregiverReleaseSet(
+        scope: Parameters<ReleaseSetVerifier>[0],
+        decisions: Parameters<ReleaseSetVerifier>[1],
+      ) {
+        const [decision] = decisions;
+        return scope.familyId === f.familyId && scope.caseId === f.caseId &&
+          scope.scenePackageVersion === 'v1' && decisions.length === 1 &&
+          decision?.definitionId === exactDefinition.definitionId &&
+          decision.definitionVersion === exactDefinition.definitionVersion &&
+          decision.definitionContentHash === exactDefinition.contentHash &&
+          decision.approvalProofRef === proof.approvalProofRef &&
+          decision.approvalArtifactIdentity === proof.artifactIdentity;
+      },
+    };
+    catalogFixture.verifyReleaseSet = (scope, decisions) =>
+      owner.verifyCaregiverCatalogReleaseSet(scope, decisions, authority);
+    catalogFixture.releases.push({ ...exactDefinition, scenePackageVersion: 'v1' });
+    const withFixtureAuthority = (evaluate: EligibilityPreview, releaseAuthority = authority): EligibilityPreview =>
+      (tx, input, adapters) =>
+        evaluate(tx, input, { ...adapters, async evaluateCompliance() { return 'PASS'; } }, releaseAuthority, {
+          async resolve(inclusion) { return { status: 'INCLUDED', inclusion }; },
+        });
+    catalogFixture.evaluate = withFixtureAuthority(owner.previewCurrentInterventionEligibilityInTransaction);
+    const evaluateCommand = withFixtureAuthority(owner.evaluateCurrentInterventionEligibilityInTransaction);
+
+    try {
+      const options = await app.inject({
+        method: 'GET', url: `/api/v1/cases/${f.caseId}/interventions`, headers: auth(f.manager.token),
+      });
+      expect(options.statusCode, options.body).toBe(200);
+      expect(options.json()).toMatchObject({ availability: 'AVAILABLE', options: [exactDefinition] });
+      const otherRelease = (await createCatalogDefinition(reviewer)).exactDefinition;
+      const otherInclusion = { ...otherRelease, scenePackageVersion: 'v1' };
+      if (fixedReviewDay) catalogFixture.releases.unshift(otherInclusion);
+      else catalogFixture.releases.push(otherInclusion);
+      const { caseVersion, goal } = options.json();
+      const selectionHeaders = { ...commandHeaders(f.manager.token), 'if-match': `"case-v${caseVersion}"` };
+      const selectIntervention = (uppercase = false) => app.inject({
+        method: 'POST', url: `/api/v1/cases/${f.caseId}/interventions/${definition.interventionCode}/select`,
+        headers: selectionHeaders,
+        payload: {
+          release: { ...exactDefinition, definitionId: uppercase ? exactDefinition.definitionId.toUpperCase() : exactDefinition.definitionId },
+          goal: { ...goal, id: uppercase ? goal.id.toUpperCase() : goal.id },
+        },
+      });
+      if (safetyOrder !== null) {
+        catalogFixture.evaluateCommand = evaluateCommand;
+        const trustedPolicyIdentity: ApprovedPolicyIdentity = {
+          policyRef: 'policy.draft-safety-order-fixture', policyVersion: '1',
+          ruleRef: 'rule.draft-safety-order-fixture', ruleVersion: '1',
+        };
+        const hold = () => enterSafetyHold(appPool, {
+          accountId: f.manager.accountId, personId: f.manager.personId, caseId: f.caseId,
+          idempotencyKey: crypto.randomUUID(), expectedCaseVersion: caseVersion,
+          trustedPolicyIdentity,
+          decision: runSafetyPrecheck({
+            case: { caseId: f.caseId, status: 'OPEN', version: caseVersion },
+            trustedPolicyIdentity,
+            approvedEvaluation: {
+              outcome: 'HOLD_REQUIRED', ...trustedPolicyIdentity,
+              riskCategoryRef: 'DRAFT_SAFETY_ORDER',
+              evidenceRefs: [{ kind: 'EVIDENCE', ref: 'draft-safety-order-fixture' }],
+            },
+          }),
+        });
+
+        const familyLock = (tx: pg.PoolClient) => tx.query(
+          'SELECT id FROM families WHERE id=$1 FOR UPDATE', [f.familyId],
+        );
+        const [held, selected] = safetyOrder === 'HOLD_FIRST'
+          ? await runInObservedLockOrder(familyLock, hold, () => selectIntervention())
+          : await runInObservedLockOrder(familyLock, () => selectIntervention(), hold).then(([draft, safety]) => [safety, draft] as const);
+
+        expect(held).toMatchObject({ status: 200, body: { status: 'SAFETY_HOLD' } });
+        expect(selected.statusCode, selected.body).toBe(safetyOrder === 'HOLD_FIRST' ? 409 : 201);
+        if (safetyOrder === 'HOLD_FIRST') {
+          expect(selected.json()).toMatchObject({ code: 'SAFETY_HOLD_BLOCKED' });
+        }
+        const { rows: [effects] } = await admin.query(
+          `SELECT
+             (SELECT count(*)::int FROM intervention_instances WHERE case_id=$1) AS selections,
+             (SELECT count(*)::int FROM idempotency_keys WHERE actor_account_id=$2
+              AND command_type='CASE_SELECT_INTERVENTION' AND idempotency_key=$3) AS receipts,
+             (SELECT count(*)::int FROM business_audit_events WHERE family_id=$4
+              AND event_type='INTERVENTION_ELIGIBILITY_EVALUATED') AS eligibility_audits`,
+          [f.caseId, f.manager.accountId, selectionHeaders['idempotency-key'], f.familyId],
+        );
+        const committed = safetyOrder === 'DRAFT_FIRST' ? 1 : 0;
+        expect(effects).toEqual({ selections: committed, receipts: committed, eligibility_audits: committed });
+        expect((await selectIntervention()).statusCode).toBe(409);
+        return;
+      }
+      const readDraftEffects = async () => (await admin.query(
+        `SELECT
+           ARRAY(SELECT to_jsonb(i) FROM intervention_instances i WHERE i.case_id=$1 ORDER BY i.id) AS selections,
+           ARRAY(SELECT to_jsonb(p) FROM plan_versions p WHERE p.case_id=$1 ORDER BY p.id) AS drafts,
+           ARRAY(SELECT to_jsonb(l) FROM plan_version_interventions l WHERE l.case_id=$1
+                 ORDER BY l.plan_version_id, l.position) AS links,
+           ARRAY(SELECT to_jsonb(a) FROM business_audit_events a WHERE a.family_id=$2 ORDER BY a.id) AS audits,
+           ARRAY(SELECT to_jsonb(k) FROM idempotency_keys k WHERE k.actor_account_id=$3
+                 AND k.command_type IN ('CASE_SELECT_INTERVENTION', 'CASE_PROPOSE_PLAN') ORDER BY k.id) AS receipts`,
+        [f.caseId, f.familyId, f.manager.accountId],
+      )).rows[0];
+
+      if ('commitExpiry' in scenario) {
+        const { rows: [clock] } = await admin.query<{ expires_at: Date }>(
+          "SELECT date_trunc('second', clock_timestamp()) + interval '5 seconds' AS expires_at",
+        );
+        const deadline = clock!.expires_at;
+        const sessionExpires = scenario.commitExpiry.startsWith('SESSION_');
+        if (sessionExpires) {
+          expect(Date.parse(proof.effectiveTo!)).toBeGreaterThan(deadline.getTime());
+          const issuanceClock = vi.spyOn(Date, 'now').mockReturnValue(deadline.getTime() - 86_400_000);
+          const session = await login(app, signInCode).finally(() => issuanceClock.mockRestore());
+          Object.assign(selectionHeaders, auth(session.token));
+        }
+        const currentAuthority = sessionExpires ? authority : {
+          ...authority, ...professionalProvider({ ...proof, effectiveTo: deadline.toISOString() }),
+        };
+        catalogFixture.evaluate = withFixtureAuthority(owner.previewCurrentInterventionEligibilityInTransaction, currentAuthority);
+        catalogFixture.evaluateCommand = withFixtureAuthority(owner.evaluateCurrentInterventionEligibilityInTransaction, currentAuthority);
+        catalogFixture.verifyReleaseSet = (scope, decisions) =>
+          owner.verifyCaregiverCatalogReleaseSet(scope, decisions, currentAuthority);
+
+        const before = await readDraftEffects();
+        const expectExpired = async (response: Awaited<ReturnType<typeof selectIntervention>>) => {
+          expect(await readDraftEffects()).toEqual(before);
+          expect(response.statusCode, response.body).toBe(sessionExpires ? 401 : 409);
+          expect(response.json()).toMatchObject({
+            code: sessionExpires ? 'UNAUTHENTICATED' : 'ELIGIBILITY_UNVERIFIED',
+          });
+        };
+        if (scenario.commitExpiry.endsWith('_BEFORE_SQL')) {
+          const verifyRelease = catalogFixture.verifyReleaseSet;
+          let verified = false;
+          catalogFixture.verifyReleaseSet = async (scope, decisions) => {
+            const verifiedBasis = await verifyRelease(scope, decisions);
+            expect(verifiedBasis).toBe(true);
+            const { rows: [timing] } = await admin.query<{ current: boolean }>(
+              'SELECT clock_timestamp() < $1::timestamptz AS current', [deadline],
+            );
+            expect(timing?.current).toBe(true);
+            await admin.query(
+              'SELECT pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM ($1::timestamptz - clock_timestamp()))) + 0.02)',
+              [deadline],
+            );
+            verified = true;
+            return verifiedBasis;
+          };
+          const response = await selectIntervention();
+          expect(verified, response.body).toBe(true);
+          await expectExpired(response);
+          return;
+        }
+
+        // The sequence survives rollback, so we can prove the real INSERT was
+        // reached while authority was current and waited past the deadline.
+        await admin.query(`
+          CREATE SEQUENCE phase4_test_sql_expiry_observed;
+          GRANT USAGE ON SEQUENCE phase4_test_sql_expiry_observed TO xiaoshuyin_migrator;
+          CREATE FUNCTION phase4_test_cross_sql_expiry() RETURNS trigger LANGUAGE plpgsql AS $$
+          DECLARE deadline timestamptz := TG_ARGV[0]::timestamptz;
+          BEGIN
+            IF clock_timestamp() >= deadline THEN
+              RAISE EXCEPTION 'Fixture deadline reached before INSERT';
+            END IF;
+            PERFORM pg_sleep(EXTRACT(EPOCH FROM (deadline - clock_timestamp())) + 0.02);
+            PERFORM nextval('phase4_test_sql_expiry_observed');
+            RETURN NEW;
+          END;
+          $$;
+        `);
+        try {
+          await admin.query(`
+            CREATE TRIGGER phase4_test_cross_sql_expiry AFTER INSERT ON intervention_instances
+            FOR EACH ROW WHEN (NEW.case_id = '${f.caseId}')
+            EXECUTE FUNCTION phase4_test_cross_sql_expiry('${deadline.toISOString()}');
+          `);
+          try {
+            const response = await selectIntervention();
+            const { rows: [observation] } = await admin.query(
+              'SELECT is_called FROM phase4_test_sql_expiry_observed',
+            );
+            expect(observation?.is_called, response.body).toBe(true);
+            await expectExpired(response);
+          } finally {
+            await admin.query('DROP TRIGGER phase4_test_cross_sql_expiry ON intervention_instances');
+          }
+        } finally {
+          await admin.query('DROP FUNCTION phase4_test_cross_sql_expiry(); DROP SEQUENCE phase4_test_sql_expiry_observed');
+        }
+        return;
+      }
+
+      if (sourceOrder !== null) {
+        catalogFixture.evaluateCommand = evaluateCommand;
+        const correct = () => answerParentAssessment(f, 'NO', caseVersion, f.assessmentRevision!);
+        const familyLock = (tx: pg.PoolClient) => tx.query(
+          'SELECT id FROM families WHERE id=$1 FOR UPDATE', [f.familyId],
+        );
+        const [corrected, selected] = sourceOrder === 'CORRECT_FIRST'
+          ? await runInObservedLockOrder(familyLock, correct, () => selectIntervention())
+          : await runInObservedLockOrder(familyLock, () => selectIntervention(), correct)
+              .then(([draft, correction]) => [correction, draft] as const);
+
+        expect(corrected.statusCode, corrected.body).toBe(200);
+        expect(selected.statusCode, selected.body).toBe(sourceOrder === 'CORRECT_FIRST' ? 409 : 201);
+        const { rows: [activeGoal] } = await admin.query(
+          'SELECT review_state, confirmation_state FROM goals WHERE case_id=$1 AND goal_id=$2 AND version=$3',
+          [f.caseId, goal.id, goal.version],
+        );
+        expect(activeGoal).toEqual({ review_state: 'NEEDS_REVIEW', confirmation_state: 'CONFIRMED' });
+        const effects = await readDraftEffects();
+        const committed = sourceOrder === 'DRAFT_FIRST' ? 1 : 0;
+        expect(effects.selections).toHaveLength(committed);
+        expect(effects.receipts).toHaveLength(committed);
+        expect(effects.audits.filter((event: { event_type: string }) =>
+          event.event_type === 'INTERVENTION_ELIGIBILITY_EVALUATED')).toHaveLength(committed);
+        const replay = await selectIntervention();
+        expect(replay.statusCode, replay.body).toBe(409);
+        selectionHeaders['idempotency-key'] = crypto.randomUUID();
+        selectionHeaders['if-match'] = `"case-v${corrected.json().caseVersion}"`;
+        const next = await selectIntervention();
+        expect(next.statusCode, next.body).toBe(409);
+        expect(next.json()).toMatchObject({ code: 'GOAL_NOT_CURRENT' });
+        expect(await readDraftEffects()).toEqual(effects);
+        return;
+      }
+
+      if (consentOrder !== null) {
+        catalogFixture.evaluateCommand = evaluateCommand;
+        const revoke = () => revokeConsent(app, f.manager.token, crypto.randomUUID(), f.consentId!);
+        const goalLock = (tx: pg.PoolClient) => tx.query(
+          'SELECT goal_id FROM goals WHERE case_id=$1 AND goal_id=$2 AND version=$3 FOR UPDATE',
+          [f.caseId, goal.id, goal.version],
+        );
+        const [revoked, selected] = consentOrder === 'REVOKE_FIRST'
+          ? await runInObservedLockOrder(goalLock, revoke, () => selectIntervention())
+          : await runInObservedLockOrder(goalLock, () => selectIntervention(), revoke)
+              .then(([draft, revocation]) => [revocation, draft] as const);
+
+        expect(revoked.statusCode, revoked.body).toBe(200);
+        expect(revoked.json()).toMatchObject({ decision: 'REVOKED', version: 2 });
+        expect(selected.statusCode, selected.body).toBe(consentOrder === 'REVOKE_FIRST' ? 409 : 201);
+        if (consentOrder === 'REVOKE_FIRST') expect(selected.json()).toMatchObject({ code: 'GOAL_NOT_CURRENT' });
+        const { rows: [activeGoal] } = await admin.query(
+          'SELECT review_state, confirmation_state FROM goals WHERE case_id=$1 AND goal_id=$2 AND version=$3',
+          [f.caseId, goal.id, goal.version],
+        );
+        expect(activeGoal).toEqual({ review_state: 'NEEDS_REVIEW', confirmation_state: 'CONFIRMED' });
+        const effects = await readDraftEffects();
+        const committed = consentOrder === 'DRAFT_FIRST' ? 1 : 0;
+        expect(effects.selections).toHaveLength(committed);
+        expect(effects.receipts).toHaveLength(committed);
+        expect(effects.audits.filter((event: { event_type: string }) =>
+          event.event_type === 'INTERVENTION_ELIGIBILITY_EVALUATED')).toHaveLength(committed);
+        const replay = await selectIntervention();
+        expect(replay.statusCode, replay.body).toBe(409);
+        expect(replay.json()).toMatchObject({ code: 'GOAL_NOT_CURRENT' });
+        expect(await readDraftEffects()).toEqual(effects);
+        return;
+      }
+
+      if (keyOrder !== null) {
+        const keyId = 'tc09-' + crypto.randomUUID();
+        const secret = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('hex');
+        const provisioningUrl = new URL(process.env.TEST_ADMIN_DATABASE_URL!);
+        provisioningUrl.searchParams.set('application_name', keyId);
+        const provision = (action: 'install' | 'retire') => promisify(execFile)(
+          process.execPath, ['db/operations/provision-caregiver-draft-commit-key.mjs', action], {
+            env: {
+              ...process.env,
+              CAREGIVER_DRAFT_COMMIT_PROVISIONING_DATABASE_URL: provisioningUrl.href,
+              CAREGIVER_DRAFT_COMMIT_KEY_ID: keyId,
+              CAREGIVER_DRAFT_COMMIT_KEY: secret,
+              CAREGIVER_DRAFT_COMMIT_ACCEPT_UNTIL: new Date(Date.now() - 60_000).toISOString(),
+            },
+          },
+        );
+        await provision('install');
+        vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY_ID', keyId);
+        vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY', secret);
+
+        catalogFixture.evaluateCommand = evaluateCommand;
+        const before = await readDraftEffects();
+        const atBoundary = Promise.withResolvers<void>();
+        const resumeDraft = Promise.withResolvers<void>();
+        const verifyRelease = catalogFixture.verifyReleaseSet!;
+        let releaseChecks = 0;
+        catalogFixture.verifyReleaseSet = async (...args) => {
+          if (++releaseChecks === (keyOrder === 'RETIRE_FIRST' ? 1 : 2)) {
+            atBoundary.resolve();
+            await resumeDraft.promise;
+          }
+          return verifyRelease(...args);
+        };
+
+        const selection = selectIntervention();
+        let retirement: ReturnType<typeof provision> | undefined;
+        try {
+          await Promise.race([
+            atBoundary.promise,
+            selection.then((response) => {
+              throw new Error(`Selection completed before reaching the key ordering boundary: ${response.statusCode}`);
+            }),
+          ]);
+          retirement = provision('retire');
+          if (keyOrder === 'RETIRE_FIRST') {
+            // Retirement commits before the verifier can lock the key.
+            await retirement;
+            resumeDraft.resolve();
+            const denied = await selection;
+            expect(denied.statusCode, denied.body).toBe(500);
+            expect(denied.json()).toEqual({ code: 'INTERNAL_ERROR', message: 'An internal error occurred' });
+            expect(await readDraftEffects()).toEqual(before);
+          } else {
+            await Promise.race([
+              retirement.then(() => { throw new Error('Retirement finished while the verifier held the key lock'); }),
+              vi.waitFor(async () => {
+                const { rowCount } = await admin.query(
+                  `SELECT 1 FROM pg_stat_activity
+                   WHERE application_name=$1 AND cardinality(pg_blocking_pids(pid)) > 0`,
+                  [keyId],
+                );
+                expect(rowCount).toBe(1);
+              }, { interval: 20, timeout: 3000 }),
+            ]);
+            resumeDraft.resolve();
+            const accepted = await selection;
+            expect(accepted.statusCode, accepted.body).toBe(201);
+            await retirement;
+            const committed = await readDraftEffects();
+            expect(committed.selections).toHaveLength(1);
+            expect(committed.receipts).toHaveLength(1);
+            const replay = await selectIntervention();
+            expect(replay.statusCode, replay.body).toBe(201);
+            expect(replay.json()).toEqual(accepted.json());
+            selectionHeaders['idempotency-key'] = crypto.randomUUID();
+            const denied = await selectIntervention();
+            expect(denied.statusCode, denied.body).toBe(500);
+            expect(await readDraftEffects()).toEqual(committed);
+          }
+        } finally {
+          resumeDraft.resolve();
+          await Promise.allSettled([selection, retirement]);
+          vi.unstubAllEnvs();
+        }
+        return;
+      }
+
+      const expectDraftRollback = async (
+        table: string, rowScope: string, request: () => ReturnType<typeof selectIntervention>,
+      ) => {
+        const before = await readDraftEffects();
+        await admin.query(`
+          CREATE FUNCTION phase4_test_fail_draft_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN
+            RAISE EXCEPTION 'Phase 4 rollback fixture: %', TG_TABLE_NAME;
+          END;
+          $$`);
+        try {
+          await admin.query(`
+            CREATE TRIGGER phase4_test_fail_draft_insert AFTER INSERT ON ${table}
+            FOR EACH ROW WHEN (${rowScope}) EXECUTE FUNCTION phase4_test_fail_draft_insert()`);
+          try {
+            const failed = await request();
+            expect(failed.statusCode, `${table}: ${failed.body}`).toBe(500);
+            expect(failed.json()).toEqual({ code: 'INTERNAL_ERROR', message: 'An internal error occurred' });
+            expect(await readDraftEffects(), table).toEqual(before);
+          } finally {
+            await admin.query(`DROP TRIGGER phase4_test_fail_draft_insert ON ${table}`);
+          }
+        } finally {
+          await admin.query('DROP FUNCTION phase4_test_fail_draft_insert()');
+        }
+      };
+
+      const defaultSelect = await selectIntervention();
+      expect(defaultSelect.statusCode, defaultSelect.body).toBe(409);
+      expect(defaultSelect.json()).toMatchObject({ code: 'ELIGIBILITY_UNVERIFIED' });
+      catalogFixture.evaluateCommand = evaluateCommand;
+      catalogFixture.releases.push({ ...exactDefinition, scenePackageVersion: 'v1' });
+      const ambiguous = await selectIntervention();
+      expect(ambiguous.statusCode, ambiguous.body).toBe(409);
+      expect(ambiguous.json()).toMatchObject({ code: 'ELIGIBILITY_UNVERIFIED' });
+      catalogFixture.releases.pop();
+      vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY_ID', '');
+      vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY', '');
+      try {
+        const missingCredential = await selectIntervention();
+        expect(missingCredential.statusCode, missingCredential.body).toBe(500);
+        expect(missingCredential.json()).toEqual({ code: 'INTERNAL_ERROR', message: 'An internal error occurred' });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+      const writesWithoutCredential = await admin.query(
+        'SELECT 1 FROM intervention_instances WHERE case_id=$1', [f.caseId],
+      );
+      expect(writesWithoutCredential.rowCount).toBe(0);
+      if (!fixedReviewDay) {
+        const observedWrites = async () => (await admin.query(
+          `SELECT
+             (SELECT count(*)::int FROM intervention_instances WHERE case_id=$1) AS selections,
+             (SELECT count(*)::int FROM plan_versions WHERE case_id=$1) AS drafts,
+             (SELECT count(*)::int FROM business_audit_events WHERE family_id=$2) AS audits,
+             (SELECT count(*)::int FROM idempotency_keys WHERE actor_account_id=$3
+               AND command_type='CASE_SELECT_INTERVENTION' AND idempotency_key=$4) AS receipts`,
+          [f.caseId, f.familyId, f.manager.accountId, selectionHeaders['idempotency-key']],
+        )).rows[0];
+        const beforeDenied = await observedWrites();
+        const expiringKeyId = 'test-expiring-' + crypto.randomUUID();
+        const expiringKey = Buffer.from(crypto.getRandomValues(new Uint8Array(32)));
+        await admin.query(
+          "INSERT INTO app.caregiver_draft_commit_keys (key_id,secret,accept_until) " +
+          "VALUES ($1,$2,clock_timestamp() + interval '10 seconds')",
+          [expiringKeyId, expiringKey],
+        );
+        vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY_ID', expiringKeyId);
+        vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY', expiringKey.toString('hex'));
+        try {
+          const beyondKeyCutoff = await selectIntervention();
+          expect(beyondKeyCutoff.statusCode, beyondKeyCutoff.body).toBe(500);
+          expect(beyondKeyCutoff.json()).toMatchObject({ code: 'INTERNAL_ERROR' });
+        } finally {
+          vi.unstubAllEnvs();
+        }
+        expect(await observedWrites()).toEqual(beforeDenied);
+
+        const verifyRelease = catalogFixture.verifyReleaseSet!;
+        let releaseChecks = 0;
+        catalogFixture.verifyReleaseSet = (...args) =>
+          ++releaseChecks === 1 ? verifyRelease(...args) : Promise.resolve(false);
+        try {
+          const withdrawalDuringWrite = await selectIntervention();
+          expect(withdrawalDuringWrite.statusCode, withdrawalDuringWrite.body).toBe(409);
+          expect(withdrawalDuringWrite.json()).toMatchObject({ code: 'ELIGIBILITY_UNVERIFIED' });
+        } finally {
+          catalogFixture.verifyReleaseSet = verifyRelease;
+        }
+        expect(releaseChecks).toBe(2);
+        expect(await observedWrites()).toEqual(beforeDenied);
+
+        const { rows: [deadline] } = await admin.query<{ expiry: Date }>(
+          "SELECT clock_timestamp() + interval '3 seconds' AS expiry",
+        );
+        const expiry = deadline!.expiry.toISOString();
+        const expiringAuthority = { ...authority, ...professionalProvider({ ...proof, effectiveTo: expiry }) };
+        const expiringPreview = withFixtureAuthority(owner.previewCurrentInterventionEligibilityInTransaction, expiringAuthority);
+        let provisionalSelectionSeen = false;
+        let expiringReleaseChecks = 0;
+        catalogFixture.evaluate = async (tx, input, adapters) => {
+          if (expiringReleaseChecks === 1) {
+            const provisional = await tx.query('SELECT id FROM intervention_instances WHERE case_id=$1', [f.caseId]);
+            provisionalSelectionSeen = provisional.rowCount === 1;
+          }
+          return expiringPreview(tx, input, adapters);
+        };
+        catalogFixture.evaluateCommand = withFixtureAuthority(owner.evaluateCurrentInterventionEligibilityInTransaction, expiringAuthority);
+        catalogFixture.verifyReleaseSet = async (scope, decisions) => {
+          if (++expiringReleaseChecks === 2) {
+            expect(decisions[0]?.approvalProvenance?.effectiveTo).toBe(expiry);
+            // Cross the actual release boundary during final revalidation,
+            // after the first check allowed the in-transaction write.
+            await admin.query(
+              "SELECT pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM ($1::timestamptz - clock_timestamp()))) + 0.02)",
+              [expiry],
+            );
+            // Reproduce a process clock trailing PostgreSQL only while the
+            // real release owner compares the same fixture deadline.
+            const processClock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(expiry) - 1);
+            try {
+              return await owner.verifyCaregiverCatalogReleaseSet(scope, decisions, expiringAuthority);
+            } finally {
+              processClock.mockRestore();
+            }
+          }
+          return owner.verifyCaregiverCatalogReleaseSet(scope, decisions, expiringAuthority);
+        };
+        try {
+          const expiredWhileRevalidating = await selectIntervention();
+          expect(expiredWhileRevalidating.statusCode, expiredWhileRevalidating.body).toBe(409);
+          expect(expiredWhileRevalidating.json()).toMatchObject({ code: 'ELIGIBILITY_UNVERIFIED' });
+        } finally {
+          catalogFixture.evaluate = withFixtureAuthority(owner.previewCurrentInterventionEligibilityInTransaction);
+          catalogFixture.evaluateCommand = evaluateCommand;
+          catalogFixture.verifyReleaseSet = verifyRelease;
+        }
+        expect(expiringReleaseChecks).toBe(2);
+        expect(provisionalSelectionSeen).toBe(true);
+        expect(await observedWrites()).toEqual(beforeDenied);
+      }
+      if (!fixedReviewDay) {
+        const beforeSessionExpiry = await readDraftEffects();
+        const { rows: [clock] } = await admin.query<{ expires_at: Date }>(
+          "SELECT date_trunc('second', clock_timestamp()) + interval '6 seconds' AS expires_at",
+        );
+        const sessionDeadline = clock!.expires_at;
+        expect(Date.parse(proof.effectiveTo!)).toBeGreaterThan(sessionDeadline.getTime());
+        // Only issuance time is synthetic. The ordinary login route creates
+        // its own session, then all requests and deadline checks use real clocks.
+        const issueClock = vi.spyOn(Date, 'now').mockReturnValue(sessionDeadline.getTime() - 86_400_000);
+        const shortLogin = await app.inject({
+          method: 'POST', url: '/api/v1/auth/wechat', payload: { code: signInCode },
+        }).finally(() => issueClock.mockRestore());
+        expect(shortLogin.statusCode).toBe(200);
+        const shortSession = shortLogin.json();
+        expect(shortSession).toMatchObject({
+          accountId: f.manager.accountId, person: { id: f.manager.personId },
+          expiresAt: sessionDeadline.toISOString(),
+        });
+        Object.assign(selectionHeaders, auth(shortSession.sessionToken));
+        const verifyRelease = catalogFixture.verifyReleaseSet!;
+        let releaseChecks = 0;
+        let provisionalSelectionSeen = false;
+        catalogFixture.evaluate = async (tx, input, adapters) => {
+          if (releaseChecks === 1) {
+            const { rows: [observed] } = await tx.query(
+              `SELECT count(*)::int AS selections, clock_timestamp() < $2::timestamptz AS session_live
+               FROM intervention_instances WHERE case_id=$1`, [f.caseId, sessionDeadline],
+            );
+            expect(observed).toEqual({ selections: 1, session_live: true });
+            provisionalSelectionSeen = true;
+          }
+          return withFixtureAuthority(owner.previewCurrentInterventionEligibilityInTransaction)(tx, input, adapters);
+        };
+        catalogFixture.verifyReleaseSet = async (scope, decisions) => {
+          if (++releaseChecks === 2) {
+            expect(decisions[0]?.approvalProvenance?.effectiveTo).toBe(proof.effectiveTo);
+            await admin.query(
+              "SELECT pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM ($1::timestamptz - clock_timestamp()))) + 0.02)",
+              [sessionDeadline],
+            );
+          }
+          return verifyRelease(scope, decisions);
+        };
+        try {
+          const expired = await selectIntervention();
+          expect(expired.statusCode, expired.body).toBe(401);
+          expect(expired.json()).toMatchObject({ code: 'UNAUTHENTICATED' });
+        } finally {
+          catalogFixture.evaluate = withFixtureAuthority(owner.previewCurrentInterventionEligibilityInTransaction);
+          catalogFixture.verifyReleaseSet = verifyRelease;
+        }
+        expect(releaseChecks).toBe(2);
+        expect(provisionalSelectionSeen).toBe(true);
+        expect(await readDraftEffects()).toEqual(beforeSessionExpiry);
+        f.manager = await login(app, signInCode);
+        Object.assign(selectionHeaders, auth(f.manager.token));
+      }
+      if (!fixedReviewDay) {
+        await expectDraftRollback('intervention_instances', 'TRUE', selectIntervention);
+      }
+      const [select, doubleSelection] = await Promise.all([selectIntervention(), selectIntervention()]);
+      for (const result of [select, doubleSelection]) expect(result.statusCode, result.body).toBe(201);
+      expect(doubleSelection.json()).toEqual(select.json());
+      const uppercaseSelectionReplay = await selectIntervention(true);
+      expect(uppercaseSelectionReplay.statusCode, uppercaseSelectionReplay.body).toBe(201);
+      expect(uppercaseSelectionReplay.json()).toEqual(select.json());
+
+      const proposalVersion = select.json().caseVersion as number;
+      const reviewAt = new Date(Date.now() + (fixedReviewDay ? 7.5 : 8) * 86400000).toISOString();
+      const proposalHeaders = { ...commandHeaders(f.manager.token), 'if-match': `"case-v${proposalVersion}"` };
+      const propose = (payloadReviewAt: string, headers = proposalHeaders, exactGoal = goal, predecessorPlanVersionId?: string, uppercase = false) => app.inject({
+        method: 'POST', url: `/api/v1/cases/${f.caseId}/plans/propose`, headers,
+        payload: {
+          interventionInstanceId: uppercase ? select.json().interventionInstanceId.toUpperCase() : select.json().interventionInstanceId,
+          goal: exactGoal,
+          caregiverExecution: { triggerOrCadence: 'Every evening', burden: 'One minute', barrierPlan: 'Use a written cue' },
+          reviewAt: payloadReviewAt,
+          predecessorPlanVersionId,
+        },
+      });
+      catalogFixture.evaluateCommand = undefined;
+      const defaultProposal = await propose(reviewAt);
+      expect(defaultProposal.statusCode, defaultProposal.body).toBe(409);
+      expect(defaultProposal.json()).toMatchObject({ code: 'ELIGIBILITY_UNVERIFIED' });
+      catalogFixture.evaluateCommand = evaluateCommand;
+      const [draft, doubleProposal] = await Promise.all([propose(reviewAt), propose(reviewAt)]);
+      for (const result of [draft, doubleProposal]) expect(result.statusCode, result.body).toBe(201);
+      expect(doubleProposal.json()).toEqual(draft.json());
+      const { rows: [uniqueWrites] } = await admin.query(
+        `SELECT
+           (SELECT array_agg(id) FROM intervention_instances WHERE case_id=$1) AS selected_ids,
+           (SELECT array_agg(id) FROM plan_versions WHERE case_id=$1) AS draft_ids,
+           (SELECT count(*)::int FROM idempotency_keys WHERE actor_account_id=$2
+             AND command_type='CASE_SELECT_INTERVENTION' AND idempotency_key=$3) AS selection_receipts,
+           (SELECT count(*)::int FROM idempotency_keys WHERE actor_account_id=$2
+             AND command_type='CASE_PROPOSE_PLAN' AND idempotency_key=$4) AS draft_receipts`,
+        [f.caseId, f.manager.accountId, selectionHeaders['idempotency-key'], proposalHeaders['idempotency-key']],
+      );
+      expect(uniqueWrites).toEqual({
+        selected_ids: [select.json().interventionInstanceId], draft_ids: [draft.json().id],
+        selection_receipts: 1, draft_receipts: 1,
+      });
+      expect(draft.json()).toMatchObject({
+        status: 'DRAFT', planFormat: 'ACTION_PLAN', ownerPersonId: f.manager.personId,
+        reviewAt, rationale: expect.any(String), confirmation: null, followup: null,
+        tasks: [expect.objectContaining({ ownerPersonId: f.manager.personId, requiredCollaboratorPersonIds: [] })],
+      });
+      const replay = await propose(reviewAt, proposalHeaders, { ...goal, id: goal.id.toUpperCase() }, undefined, true);
+      expect(replay.statusCode, replay.body).toBe(201);
+      expect(replay.json()).toEqual(draft.json());
+      expect((await propose(new Date(Date.now() + 9 * 86400000).toISOString())).statusCode).toBe(409);
+
+      const newProposalHeaders = () => ({ ...proposalHeaders, 'idempotency-key': crypto.randomUUID() });
+      if (fixedReviewDay) {
+        const outOfWindow = await propose(new Date(Date.now() + 8.1 * 86400000).toISOString(), newProposalHeaders(), goal, draft.json().id);
+        expect(outOfWindow.statusCode, outOfWindow.body).toBe(409);
+        expect(outOfWindow.json().code).toBe('PLAN_REVIEW_WINDOW_INVALID');
+      }
+
+      const other = await createCase(app, f.manager.token, 'draft-primary-other');
+      expect(other.statusCode, other.body).toBe(201);
+      const switchPrimary = (id: string, previousId: string, previousVersion: number) => app.inject({
+        method: 'POST', url: `/api/v1/cases/${id}/switch-primary`,
+        headers: commandHeaders(f.manager.token),
+        payload: { reason: 'Verify current draft authority', expectedPrimaryCaseId: previousId, expectedPrimaryVersion: previousVersion },
+      });
+      const otherId = other.json().id as string;
+      const away = await switchPrimary(otherId, f.caseId, proposalVersion);
+      expect(away.statusCode, away.body).toBe(200);
+      expect((await propose(reviewAt)).statusCode).toBe(409);
+      const restored = await switchPrimary(f.caseId, otherId, away.json().primary.version);
+      expect(restored.statusCode, restored.body).toBe(200);
+      const restoredVersion = restored.json().primary.version as number;
+      expect(restoredVersion).toBeGreaterThan(proposalVersion);
+      const restoredSelection = await selectIntervention();
+      expect(restoredSelection.statusCode, restoredSelection.body).toBe(201);
+      expect(restoredSelection.json()).toEqual(select.json());
+      const restoredReplay = await propose(reviewAt);
+      expect(restoredReplay.statusCode, restoredReplay.body).toBe(201);
+      expect(restoredReplay.json()).toEqual(draft.json());
+      expect(restoredReplay.headers.etag).toBe(draft.headers.etag);
+      const latestHeaders = () => ({ ...newProposalHeaders(), 'if-match': `"case-v${restoredVersion}"` });
+
+      const staleGoal = await propose(reviewAt, latestHeaders(), { ...goal, version: goal.version + 1 });
+      expect(staleGoal.statusCode, staleGoal.body).toBe(409);
+      expect(staleGoal.json()).toMatchObject({ code: 'GOAL_NOT_CURRENT' });
+
+      if (f.caregiverMessageId) {
+        // Model a historical reference whose source scope has drifted. The
+        // Account, release, consent and original request headers stay fixed.
+        const moved = await admin.query(
+          'UPDATE dialogue_messages SET case_id=$2 WHERE id=$1 AND case_id=$3 AND family_id=$4',
+          [f.caregiverMessageId, otherId, f.caseId, f.familyId],
+        );
+        expect(moved.rowCount).toBe(1);
+        try {
+          const deniedSelect = await selectIntervention();
+          expect(deniedSelect.statusCode, deniedSelect.body).toBe(404);
+          expect(deniedSelect.json()).toMatchObject({ code: 'CASE_NOT_FOUND' });
+          const deniedDraft = await propose(reviewAt);
+          expect(deniedDraft.statusCode, deniedDraft.body).toBe(404);
+          expect(deniedDraft.json()).toMatchObject({ code: 'CASE_NOT_FOUND' });
+        } finally {
+          const restoredSource = await admin.query(
+            'UPDATE dialogue_messages SET case_id=$2 WHERE id=$1 AND case_id=$3 AND family_id=$4',
+            [f.caregiverMessageId, f.caseId, otherId, f.familyId],
+          );
+          expect(restoredSource.rowCount).toBe(1);
+        }
+        const allowed = await propose(reviewAt);
+        expect(allowed.statusCode, allowed.body).toBe(201);
+        expect(allowed.json()).toEqual(draft.json());
+      }
+
+      if (guardianEvidence === 'OBSERVATION') {
+        await admin.query('UPDATE person_compliance_profiles SET guardian_person_id=NULL WHERE person_id=$1',
+          [f.targetPersonId]);
+        const deniedSelection = await selectIntervention();
+        expect(deniedSelection.statusCode, deniedSelection.body).toBe(404);
+        const deniedProposal = await propose(reviewAt);
+        expect(deniedProposal.statusCode, deniedProposal.body).toBe(404);
+        await admin.query('UPDATE person_compliance_profiles SET guardian_person_id=$2 WHERE person_id=$1',
+          [f.targetPersonId, f.manager.personId]);
+      }
+
+      if (!fixedReviewDay) {
+        const accountEpoch = async () => (await admin.query<{ session_epoch: number }>(
+          'SELECT session_epoch FROM accounts WHERE id=$1', [f.manager.accountId],
+        )).rows[0]!.session_epoch;
+        const epochBeforeLogout = await accountEpoch();
+        const session = verifyToken(f.manager.token, process.env['SESSION_SECRET']!, epochBeforeLogout);
+        expect(session?.accountId).toBe(f.manager.accountId);
+        expect(session?.epoch).toBe(epochBeforeLogout);
+        const actor = { accountId: f.manager.accountId, personId: f.manager.personId };
+        const inFlightKey = crypto.randomUUID();
+        const records = async () => (await admin.query(
+          `SELECT
+             (SELECT count(*)::int FROM intervention_instances WHERE case_id=$1) AS selections,
+             (SELECT count(*)::int FROM plan_versions WHERE case_id=$1) AS drafts,
+             (SELECT count(*)::int FROM business_audit_events WHERE family_id=$2) AS audits,
+             (SELECT count(*)::int FROM idempotency_keys WHERE actor_account_id=$3
+               AND command_type='CASE_SELECT_INTERVENTION' AND idempotency_key=$4) AS receipts`,
+          [f.caseId, f.familyId, actor.accountId, inFlightKey],
+        )).rows[0];
+        const revokedSession = await app.inject({
+          method: 'POST', url: '/api/v1/auth/logout', headers: auth(f.manager.token),
+        });
+        expect(revokedSession.statusCode).toBe(204);
+        expect(await accountEpoch()).toBe(epochBeforeLogout + 1);
+        const beforeInFlight = await records();
+        // The route had already verified this session before logout. Enter
+        // at the existing service boundary to exercise its account lock.
+        await expect(selectCaregiverIntervention(appPool, {
+          actor, session: { epoch: session!.epoch, exp: session!.exp },
+          caseId: f.caseId, expectedCaseVersion: restoredVersion, idempotencyKey: inFlightKey,
+        }, definition.interventionCode, { release: exactDefinition, goal }))
+          .rejects.toMatchObject({ statusCode: 401, code: 'UNAUTHENTICATED' });
+        expect(await records()).toEqual(beforeInFlight);
+        const resumed = await login(app, signInCode);
+        expect({ accountId: resumed.accountId, personId: resumed.personId }).toEqual(actor);
+        f.manager = resumed;
+        Object.assign(selectionHeaders, auth(resumed.token));
+        Object.assign(proposalHeaders, auth(resumed.token));
+      }
+
+      const retire = () => retireInterventionDefinition(appPool, {
+        actor: reviewer,
+        definition: { id: definition.id, version: definition.version, contentHash: definition.contentHash, expectedRevision: definition.revision },
+        approvalScope: 'DIGITAL_USE', idempotencyKey: 'phase4-retire-' + crypto.randomUUID(),
+      }, TEST_ONLY_QUALIFICATION_PROVIDER);
+      const successorHeaders = latestHeaders();
+      const proposeSuccessor = () => propose(reviewAt, successorHeaders, goal, draft.json().id);
+      let retired;
+      if (!fixedReviewDay) {
+        const observer = await login(app, signInCode);
+        expect({ accountId: observer.accountId, personId: observer.personId }).toEqual({
+          accountId: f.manager.accountId, personId: f.manager.personId,
+        });
+        // Normal login advances the account's session epoch. Keep the
+        // mutation requests current while history runs in its own HTTP read.
+        f.manager = observer;
+        Object.assign(selectionHeaders, auth(observer.token));
+        Object.assign(proposalHeaders, auth(observer.token));
+        Object.assign(successorHeaders, auth(observer.token));
+        const readOriginalDraft = async () => {
+          const history = await app.inject({
+            method: 'GET', url: `/api/v1/plans/${draft.json().id}`, headers: auth(observer.token),
+          });
+          expect(history.statusCode, history.body).toBe(200);
+          expect(history.json()).toMatchObject({
+            id: draft.json().id,
+            version: draft.json().version,
+            contentHash: draft.json().contentHash,
+            predecessorPlanVersionId: draft.json().predecessorPlanVersionId,
+            intervention: { interventionInstanceId: draft.json().intervention.interventionInstanceId },
+          });
+          // The history GET has no public ETag. The original command replay
+          // does, so check its actual version header alongside the exact GET.
+          const original = await propose(reviewAt, { ...proposalHeaders, ...auth(observer.token) });
+          expect(original.statusCode, original.body).toBe(201);
+          expect(original.body).toBe(draft.body);
+          expect(original.headers.etag).toBe(draft.headers.etag);
+          expect(original.headers.etag).toEqual(expect.any(String));
+          return {
+            history: history.body, historyEtag: history.headers.etag,
+            originalEtag: original.headers.etag,
+          };
+        };
+        for (const [table, rowScope] of [
+          ['business_audit_events', "NEW.event_type = 'INTERVENTION_ELIGIBILITY_EVALUATED'"],
+          ['plan_version_interventions', 'TRUE'],
+          ['idempotency_keys', "NEW.command_type = 'CASE_PROPOSE_PLAN'"],
+        ]) {
+          const before = await readOriginalDraft();
+          await expectDraftRollback(table, rowScope, proposeSuccessor);
+          expect(await readOriginalDraft(), table).toEqual(before);
+        }
+
+        // The second release check runs after the provisional write while the
+        // definition owner lock is held. Wait for the real retirement command
+        // to queue on that exact lock before either transaction can continue.
+        const beforeRetirement = Promise.withResolvers<void>();
+        const allowCommit = Promise.withResolvers<void>();
+        const verifyRelease = catalogFixture.verifyReleaseSet!;
+        let releaseChecks = 0;
+        catalogFixture.verifyReleaseSet = async (scope, decisions) => {
+          if (++releaseChecks === 2) {
+            beforeRetirement.resolve();
+            await allowCommit.promise;
+          }
+          return verifyRelease(scope, decisions);
+        };
+        const successor = proposeSuccessor();
+        let retirement: ReturnType<typeof retire> | undefined;
+        try {
+          await Promise.race([
+            beforeRetirement.promise,
+            successor.then((response) => {
+              throw new Error(`Proposal finished before reaching the post-write check: ${response.statusCode}`);
+            }),
+          ]);
+          retirement = retire();
+          const retirementOutcome = retirement.then(
+            () => { throw new Error('Retirement finished before the caregiver command released the lock'); },
+            (error: unknown) => { throw error; },
+          );
+          await Promise.race([retirementOutcome, vi.waitFor(async () => {
+            const { rows: [lock] } = await admin.query(
+              `SELECT EXISTS (
+                 SELECT 1 FROM pg_locks
+                  WHERE locktype='advisory' AND NOT granted AND objsubid=1
+                    AND classid::bigint=(hashtextextended($1, 0) >> 32 & 4294967295)
+                    AND objid::bigint=(hashtextextended($1, 0) & 4294967295)
+               ) AS waiting`,
+              ['INTERVENTION_DEFINITION:DIGITAL_USE:' + definition.interventionCode],
+            );
+            expect(lock.waiting).toBe(true);
+          }, { timeout: 3000, interval: 20 })]);
+          allowCommit.resolve();
+          const committed = await successor;
+          expect(committed.statusCode, committed.body).toBe(201);
+          expect(committed.json()).toMatchObject({ predecessorPlanVersionId: draft.json().id, version: 2 });
+          retired = await retirement;
+        } finally {
+          allowCommit.resolve();
+          catalogFixture.verifyReleaseSet = verifyRelease;
+          await Promise.allSettled([successor, retirement]);
+        }
+        const retryAfterRetire = await proposeSuccessor();
+        expect(retryAfterRetire.statusCode, retryAfterRetire.body).toBe(409);
+        expect(retryAfterRetire.json()).toMatchObject({ code: 'ELIGIBILITY_BLOCKED' });
+      } else if (guardianEvidence === 'OBSERVATION') {
+        const atEligibility = Promise.withResolvers<void>();
+        const resumeEligibility = Promise.withResolvers<void>();
+        const beforeRetirement = await readDraftEffects();
+        catalogFixture.evaluateCommand = async (...args) => {
+          atEligibility.resolve();
+          await resumeEligibility.promise;
+          return evaluateCommand(...args);
+        };
+        const proposal = proposeSuccessor();
+        try {
+          await Promise.race([
+            atEligibility.promise,
+            proposal.then((response) => {
+              throw new Error(`Proposal completed before reaching Eligibility: ${response.statusCode}`);
+            }),
+          ]);
+          retired = await retire();
+          resumeEligibility.resolve();
+          const denied = await proposal;
+          expect(denied.statusCode, denied.body).toBe(409);
+          expect(denied.json()).toMatchObject({ code: 'ELIGIBILITY_BLOCKED' });
+          expect(await readDraftEffects()).toEqual(beforeRetirement);
+        } finally {
+          resumeEligibility.resolve();
+          catalogFixture.evaluateCommand = evaluateCommand;
+          await Promise.allSettled([proposal]);
+        }
+      } else {
+        retired = await retire();
+      }
+      expect(retired.state).toBe('RETIRED');
+      const staleReplay = await propose(reviewAt);
+      expect(staleReplay.statusCode, staleReplay.body).toBe(409);
+      const newAfterRetirement = await propose(reviewAt, latestHeaders());
+      expect(newAfterRetirement.statusCode, newAfterRetirement.body).toBe(409);
+      expect(newAfterRetirement.json()).toMatchObject({ code: 'ELIGIBILITY_BLOCKED' });
+
+      const logout = await app.inject({
+        method: 'POST', url: '/api/v1/auth/logout', headers: auth(f.manager.token),
+      });
+      expect(logout.statusCode).toBe(204);
+      expect((await selectIntervention()).statusCode).toBe(401);
+      const reopened = await login(app, signInCode);
+      expect(reopened.personId).toBe(f.manager.personId);
+      const read = await app.inject({
+        method: 'GET', url: `/api/v1/plans/${draft.json().id}`, headers: auth(reopened.token),
+      });
+      expect(read.statusCode, read.body).toBe(200);
+      expect(read.json()).toEqual({
+        ...draft.json(), caseVersion: restoredVersion,
+        intervention: { ...draft.json().intervention, caseVersion: restoredVersion },
+      });
+
+      if (guardianEvidence === 'OBSERVATION') {
+        await admin.query('UPDATE person_compliance_profiles SET guardian_person_id=NULL WHERE person_id=$1',
+          [f.targetPersonId]);
+        const hidden = await app.inject({
+          method: 'GET', url: `/api/v1/plans/${draft.json().id}`, headers: auth(reopened.token),
+        });
+        expect(hidden.statusCode, hidden.body).toBe(404);
+      }
+
+      if (guardianEvidence === 'RELAY') {
+        const grantId = await bindUnder14ConsentForDraft(f);
+        const readDraft = () => app.inject({
+          method: 'GET', url: `/api/v1/plans/${draft.json().id}`, headers: auth(reopened.token),
+        });
+        // The current v1 grant covers consent administration only. A valid
+        // grant therefore cannot authorize disclosure for Case processing.
+        const missingScope = await readDraft();
+        expect(missingScope.statusCode, missingScope.body).toBe(404);
+        expect(missingScope.json()).toMatchObject({ code: 'CASE_NOT_FOUND' });
+        const revoked = await revokeConsent(app, reopened.token, crypto.randomUUID(), grantId);
+        expect(revoked.statusCode, revoked.body).toBe(200);
+        const hidden = await readDraft();
+        expect(hidden.statusCode, hidden.body).toBe(404);
+        expect(hidden.json()).toMatchObject({ code: 'CASE_NOT_FOUND' });
+      }
+
+      const { rows } = await admin.query(
+        `SELECT phase,
+           (SELECT count(*)::int FROM plan_versions WHERE case_id=$1) AS drafts,
+           (SELECT count(*)::int FROM intervention_instances WHERE case_id=$1) AS selected,
+           (SELECT count(*)::int FROM digital_use_contract_versions WHERE case_id=$1) AS contracts
+         FROM cases WHERE id=$1`, [f.caseId],
+      );
+      expect(rows).toEqual([{ phase: 'PLANNING', drafts: fixedReviewDay ? 1 : 2, selected: 1, contracts: 0 }]);
+    } finally {
+      catalogFixture.evaluate = undefined;
+      catalogFixture.evaluateCommand = undefined;
+      catalogFixture.verifyReleaseSet = undefined;
+      catalogFixture.releases.length = 0;
+    }
+  });
+
+  it('rejects a child-sourced baseline at the caregiver selection endpoint', async () => {
+    const f = await prepareCatalogCase('caregiver-private-child-baseline', undefined, undefined, 'CHILD_SELF_STATEMENT');
+    const reviewer = await createCatalogReviewer();
+    const { definition, exactDefinition } = await createCatalogDefinition(reviewer);
+    const { rows: [basis] } = await admin.query(
+      `SELECT c.version,g.goal_id,g.version AS goal_version FROM cases c
+       JOIN goals g ON g.case_id=c.id AND g.confirmation_state='CONFIRMED' WHERE c.id=$1`, [f.caseId]);
+    catalogFixture.releases.push({ ...exactDefinition, scenePackageVersion: 'v1' });
+    try {
+      const result = await app.inject({
+        method: 'POST',
+        url: `/api/v1/cases/${f.caseId}/interventions/${definition.interventionCode}/select`,
+        headers: { ...commandHeaders(f.manager.token), 'if-match': `"case-v${basis.version}"` },
+        payload: { release: exactDefinition, goal: { id: basis.goal_id, version: basis.goal_version } },
+      });
+      expect(result.statusCode, result.body).toBe(404);
+      expect(result.json()).toMatchObject({ code: 'CASE_NOT_FOUND' });
+      const absence = await admin.query(
+        'SELECT 1 FROM intervention_instances WHERE case_id=$1', [f.caseId]);
+      expect(absence.rows).toEqual([]);
+    } finally {
+      catalogFixture.releases.length = 0;
+    }
+  });
+
+  it('reads only the exact caregiver draft after a recorded refusal and real Goal confirmation', async () => {
+    const signInCode = `draft-caregiver-${crypto.randomUUID()}`;
+    const f = await prepareCatalogCase('caregiver-draft-history',
+      'My child refused to sign. I am willing to change my own response.', signInCode);
+    const { rows: [goal] } = await admin.query(
+      "SELECT * FROM goals WHERE case_id=$1 AND confirmation_state='CONFIRMED'", [f.caseId],
+    );
+    expect(goal.confirmed_by_person_id).toBe(f.manager.personId);
+    const reviewer = await createCatalogReviewer();
+    const { definition } = await createCatalogDefinition(reviewer);
+    const tasks = [{
+      ownerPersonId: f.manager.personId, requiredCollaboratorPersonIds: [],
+      action: 'Offer one calm transition prompt.',
+      triggerOrCadence: 'At the evening transition.',
+      observationMethod: 'Record if the prompt was given.',
+      supportOrBarrierPlan: 'Use a written cue.',
+    }];
+    // The schema-owner fixtures exercise the historical GET while the
+    // application-role selection and proposal writers are still unavailable.
+    await migrator.query('BEGIN');
+    let firstId: string;
+    let firstReviewAt: string;
+    let firstHash: string;
+    let secondId: string;
+    try {
+      await migrator.query("SELECT app.set_identity_context($1,'FAMILY_MANAGEMENT')", [f.manager.accountId]);
+      await migrator.query("SELECT app.set_family_context($1,$2,'FAMILY_MANAGEMENT')", [f.familyId, f.manager.personId]);
+      const bind = [f.familyId,f.caseId,f.manager.personId,goal.goal_id,goal.version,
+        goal.problem_formulation_id,goal.problem_formulation_version];
+      const { rows: [selection] } = await migrator.query(
+        `INSERT INTO intervention_instances (
+          family_id,case_id,owner_person_id,goal_id,goal_version,problem_formulation_id,problem_formulation_version,
+          scene_id,stream_code,scene_package_version,intervention_code,intervention_definition_id,
+          intervention_definition_version,intervention_definition_hash,rationale,eligibility_result,dependency_refs)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,'DIGITAL_USE','FAMILY_ALLIANCE','v1',$8,$9,$10,$11,
+          'Synthetic reviewed rationale','{"allowed":true}',$12) RETURNING id`,
+        [...bind,definition.interventionCode,definition.id,definition.version,definition.contentHash,JSON.stringify(goal.dependency_refs)],
+      );
+      const insert = (version: number, predecessor: string | null, instruction: string) => migrator.query(
+        `INSERT INTO plan_versions (
+          family_id,case_id,owner_person_id,goal_id,goal_version,problem_formulation_id,problem_formulation_version,
+          intervention_instance_id,version,predecessor_plan_version_id,rationale,tasks,review_at,
+          review_conditions,adjust_conditions,pause_conditions,safety_conditions,dependency_refs)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'Caregiver draft ' || $9::int::text,$11,clock_timestamp()+make_interval(days => $9::int + 7),
+          '["Review actual effort"]','["Adjust when burdensome"]','["Pause on distress"]',
+          '["Use the Safety owner"]',$12) RETURNING id,content_hash,review_at`,
+        [...bind,selection.id,version,predecessor,JSON.stringify([{ ...tasks[0], action: instruction }]),JSON.stringify(goal.dependency_refs)],
+      );
+      const { rows: [first] } = await insert(1, null, tasks[0]!.action);
+      const { rows: [second] } = await insert(2, first.id, 'Offer the prompt earlier.');
+      secondId = second.id;
+      firstId = first.id;
+      firstHash = first.content_hash;
+      firstReviewAt = first.review_at.toISOString();
+      await migrator.query('COMMIT');
+    } catch (error) {
+      await migrator.query('ROLLBACK');
+      throw error;
+    }
+    const read = (token: string, id = firstId) => app.inject({
+      method: 'GET', url: `/api/v1/plans/${id}`, headers: auth(token),
+    });
+    const historical = await read(f.manager.token);
+    expect(historical.statusCode, historical.body).toBe(200);
+    expect(historical.json()).toMatchObject({
+      id: firstId, version: 1, contentHash: firstHash, caseId: f.caseId,
+      goal: { goal: { id: goal.goal_id, version: goal.version } },
+      ownerPersonId: f.manager.personId, status: 'DRAFT',
+      reviewState: 'NEEDS_REVIEW', planFormat: 'ACTION_PLAN', tasks,
+      rationale: 'Caregiver draft 1', reviewAt: firstReviewAt,
+      followup: null, confirmation: null,
+    });
+    expect(historical.headers['cache-control']).toBe('no-store');
+    const logout = await app.inject({
+      method: 'POST', url: '/api/v1/auth/logout', headers: auth(f.manager.token),
+    });
+    expect(logout.statusCode).toBe(204);
+    expect((await read(f.manager.token)).statusCode).toBe(401);
+    const reopened = await login(app, signInCode);
+    expect(reopened.personId).toBe(f.manager.personId);
+    const reopenedDraft = await read(reopened.token);
+    expect(reopenedDraft.statusCode, reopenedDraft.body).toBe(200);
+    expect(reopenedDraft.json()).toEqual(historical.json());
+    const successor = await read(reopened.token, secondId);
+    expect(successor.statusCode, successor.body).toBe(200);
+    expect(successor.json()).toMatchObject({ version: 2, predecessorPlanVersionId: firstId });
+    const outsider = await fixture('caregiver-draft-outsider');
+    expect((await read(outsider.manager.token)).statusCode).toBe(404);
+    const { rows } = await admin.query(
+      `SELECT phase,
+        (SELECT count(*)::int FROM digital_use_contract_versions WHERE case_id=$1) AS contracts,
+        (SELECT count(*)::int FROM dialogue_messages WHERE id=$2 AND actor_account_id=$3) AS caregiver_reports
+        FROM cases WHERE id=$1`, [f.caseId, f.caregiverMessageId, f.manager.accountId],
+    );
+    expect(rows).toEqual([{ phase: 'PLANNING', contracts: 0, caregiver_reports: 1 }]);
+    const removedSource = await admin.query(
+      'DELETE FROM dialogue_messages WHERE id=$1 AND case_id=$2 AND actor_account_id=$3',
+      [f.caregiverMessageId, f.caseId, f.manager.accountId],
+    );
+    expect(removedSource.rowCount).toBe(1);
+    expect((await read(reopened.token)).statusCode).toBe(404);
   });
 
   it('keeps a Goal unconfirmed when its completed legacy timeline has no time', async () => {
@@ -2665,32 +4043,8 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     const f = await fixture('goal-source-correction');
     const prepared = await finishA2010ForGoal(f);
     const formulation = await currentGoalFormulation(f);
-    const assessment = (answer: 'YES' | 'NO', caseVersion: number, nodeRevision: number) =>
-      app.inject({
-        method: 'POST',
-        url: `/api/v1/cases/${f.caseId}/scene/nodes/A3000/responses`,
-        headers: commandHeaders(f.manager.token, `goal-source-${answer}-${crypto.randomUUID()}`),
-        payload: {
-          targetPersonId: f.targetPersonId,
-          expectedCaseVersion: caseVersion,
-          expectedNodeRevision: nodeRevision,
-          expectedScenePackageVersion: 'v1',
-          response: {
-            kind: 'SELF_ASSESSMENT',
-            answers: {
-              emotionAttention: answer,
-              negotiatedAgreement: 'YES',
-              trustsAgreement: 'YES',
-              familyCoordination: 'YES',
-              parentEmotionFluctuation: 'YES',
-              keepsPromises: 'YES',
-            },
-          },
-        },
-      });
-
     const availableNode = prepared.nodes.find((node: { nodeCode: string }) => node.nodeCode === 'A3000');
-    const originalResponse = await assessment('YES', prepared.caseVersion, availableNode?.revision ?? 0);
+    const originalResponse = await answerParentAssessment(f, 'YES', prepared.caseVersion, availableNode?.revision ?? 0);
     expect(originalResponse.statusCode, originalResponse.body).toBe(200);
     const originalScene = originalResponse.json();
     const originalNode = originalScene.nodes.find((node: { nodeCode: string }) => node.nodeCode === 'A3000');
@@ -2729,7 +4083,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       },
     });
 
-    const correction = await assessment('NO', confirmed.json().caseVersion, originalNode.revision);
+    const correction = await answerParentAssessment(f, 'NO', confirmed.json().caseVersion, originalNode.revision);
     expect(correction.statusCode, correction.body).toBe(200);
     const { rows: evidenceHistory } = await admin.query(
       `SELECT id, content, source_person_id, supersedes_id

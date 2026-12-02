@@ -38,6 +38,8 @@ export const IDEMPOTENCY_COMMAND_TYPES = [
   'GOAL_CONFIRM',
   'GOAL_RESPONSIBILITY_CONFIRM',
   'GOAL_RESPONSIBILITY_RETRACT',
+  'CASE_SELECT_INTERVENTION',
+  'CASE_PROPOSE_PLAN',
   // Slice 9 — Safety control foundation. Same store, same canonical hashing and
   // the modern bytea exact-key representation; no second idempotency system.
   'CASE_ENTER_SAFETY_HOLD',
