@@ -77,7 +77,8 @@ async function readFacts(
     req.action === 'GUARDIAN_CONSENT_REQUEST' ||
     req.action === 'GUARDIAN_CONSENT_GRANT' ||
     req.action === 'CASE_SELECT_INTERVENTION' ||
-    req.action === 'CASE_PROPOSE_PLAN';
+    req.action === 'CASE_PROPOSE_PLAN' ||
+    req.action === 'CASE_CONFIRM_PLAN';
 
   const family = await getFamilyById(tx, req.familyId);
   const membership = await isFamilyMember(tx, req.familyId, req.personId);

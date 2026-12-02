@@ -43,6 +43,8 @@ const FROZEN_SCHEMAS = [
   'BindingPendingListResponse',
   'BindingSessionCommittedResponse',
   'BindingStatusResponse',
+  'CaregiverPlanFeasibility',
+  'CaregiverPlanVersion',
   'CaseAccessDeniedError',
   'CaseParticipationState',
   'CaseListResponse',
@@ -187,7 +189,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
     }
   });
 
-  it('publishes exactly the frozen operations, including FE002 entry, W2 receipts, participation replies and caregiver drafts', () => {
+  it('publishes exactly the frozen operations, including FE002 entry, W2 receipts, participation replies and caregiver Plan commands', () => {
     const spec = JSON.parse(readFileSync(SPEC_PATH, 'utf-8'));
     const operations: string[] = [];
     for (const [path, methods] of Object.entries<any>(spec.paths)) {
@@ -214,6 +216,8 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       'GET /api/v1/participation-invites/{token}',
       'GET /api/v1/participations/{id}',
       'GET /api/v1/plans/{id}',
+      'POST /api/v1/plans/{id}/feasibility',
+      'POST /api/v1/plans/{id}/confirm',
       'PATCH /api/v1/families/{id}/members/{personId}',
       'POST /api/v1/auth/logout',
       'POST /api/v1/auth/wechat',
@@ -322,6 +326,8 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       ['post', '/api/v1/cases/{id}/switch-primary'],
       ['post', '/api/v1/cases/{id}/interventions/{code}/select'],
       ['post', '/api/v1/cases/{id}/plans/propose'],
+      ['post', '/api/v1/plans/{id}/feasibility'],
+      ['post', '/api/v1/plans/{id}/confirm'],
       ['post', '/api/v1/cases/{id}/assessments'],
       ['post', '/api/v1/cases/{id}/scene/nodes/{nodeCode}/responses'],
       ['post', '/api/v1/cases/{id}/digital-use/contract/drafts'],
@@ -382,11 +388,13 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       '/api/v1/cases/{id}/messages/initial-statement-receipt',
       // Common Core Goal runtime — single SAVE / CONFIRM surface.
       '/api/v1/cases/{id}/goals',
-      // Phase 4 caregiver Intervention options, draft commands and exact draft read.
+      // Phase 4 caregiver Intervention options, draft and Plan version operations.
       '/api/v1/cases/{id}/interventions',
       '/api/v1/cases/{id}/interventions/{code}/select',
       '/api/v1/cases/{id}/plans/propose',
       '/api/v1/plans/{id}',
+      '/api/v1/plans/{id}/feasibility',
+      '/api/v1/plans/{id}/confirm',
       // Slice 4 — exactly six participation surfaces.
       '/api/v1/cases/{id}/participation-invites',
       '/api/v1/participation-invites/{token}',

@@ -117,6 +117,28 @@ function checkCurrentCase(caseBasis: CaseBasis, phase: 'PLANNING' | 'REVIEW'): C
   return null;
 }
 
+type CaregiverFeasibilityAnswer = 'CAN_EXECUTE' | 'NEEDS_ADJUSTMENT' | 'UNSURE';
+type CaregiverFeasibilityReason =
+  | 'CAREGIVER_ADJUSTMENT_REQUIRED'
+  | 'CAREGIVER_UNSURE'
+  | 'PROTECTIVE_CONDITION_FAILED'
+  | 'PROTECTIVE_CONDITION_UNVERIFIED';
+
+export function decideCaregiverPlanFeasibility(
+  answer: CaregiverFeasibilityAnswer, conditions: readonly InterventionGateState[],
+): { outcome: 'READY_TO_CONFIRM' | 'NEEDS_ADJUSTMENT' | 'UNVERIFIED'; reasonCodes: CaregiverFeasibilityReason[] } {
+  const reasonCodes: CaregiverFeasibilityReason[] = [];
+  const failed = conditions.includes('BLOCK');
+  const unverified = conditions.length === 0 || conditions.includes('UNKNOWN');
+  if (answer === 'NEEDS_ADJUSTMENT') reasonCodes.push('CAREGIVER_ADJUSTMENT_REQUIRED');
+  if (answer === 'UNSURE') reasonCodes.push('CAREGIVER_UNSURE');
+  if (failed) reasonCodes.push('PROTECTIVE_CONDITION_FAILED');
+  if (unverified) reasonCodes.push('PROTECTIVE_CONDITION_UNVERIFIED');
+  const outcome = answer === 'NEEDS_ADJUSTMENT' || failed ? 'NEEDS_ADJUSTMENT'
+    : answer === 'UNSURE' || unverified ? 'UNVERIFIED' : 'READY_TO_CONFIRM';
+  return { outcome, reasonCodes };
+}
+
 /** Check the frozen version and parent-owned responsibility before an activation command. */
 export function checkCaregiverPlanConfirmation(input: CaregiverPlanConfirmationInput): PlanConfirmationCheck {
   const { plan, confirmation, currentGoal } = input;
@@ -172,6 +194,8 @@ interface StoredCaregiverDraft {
   version: number;
   content_hash: string;
   predecessor_plan_version_id: string | null;
+  status: PlanBasis['status'];
+  review_state: GoalReviewState;
   case_id: string;
   family_id: string;
   owner_person_id: string;
@@ -184,6 +208,7 @@ interface StoredCaregiverDraft {
   intervention_definition_version: number;
   intervention_definition_hash: string;
   intervention_rationale: string;
+  intervention_review_state: GoalReviewState;
   rationale: string;
   review_at: Date;
   tasks: CaregiverDraftTask[];
@@ -209,10 +234,10 @@ export async function readExactCaregiverDraft(tx: PoolClient, input: {
   ownerPersonId: string;
 }): Promise<StoredCaregiverDraft | null> {
   const { rows } = await tx.query<StoredCaregiverDraft>(
-    `SELECT p.id,p.version,p.content_hash,p.predecessor_plan_version_id,p.case_id,p.family_id,p.owner_person_id,
+    `SELECT p.id,p.version,p.content_hash,p.predecessor_plan_version_id,p.status,p.review_state,p.case_id,p.family_id,p.owner_person_id,
             p.goal_id,p.goal_version,p.problem_formulation_id,p.problem_formulation_version,link.intervention_instance_id,
             i.intervention_definition_id,i.intervention_definition_version,i.intervention_definition_hash,
-            i.rationale AS intervention_rationale,p.rationale,p.review_at,p.tasks,p.review_conditions,p.adjust_conditions,
+            i.rationale AS intervention_rationale,i.review_state AS intervention_review_state,p.rationale,p.review_at,p.tasks,p.review_conditions,p.adjust_conditions,
             p.pause_conditions,p.safety_conditions
        FROM plan_versions p
        JOIN plan_version_interventions link ON link.plan_version_id=p.id AND link.position=1
@@ -222,7 +247,7 @@ export async function readExactCaregiverDraft(tx: PoolClient, input: {
       WHERE p.id=$1 AND p.family_id=$2 AND p.owner_person_id=$3
         AND NOT EXISTS (SELECT 1 FROM plan_version_interventions extra
           WHERE extra.plan_version_id=p.id AND extra.position<>1)
-        AND p.plan_format='ACTION_PLAN' AND p.status='DRAFT' AND p.review_state='NEEDS_REVIEW'`,
+        AND p.plan_format='ACTION_PLAN'`,
     [input.id, input.familyId, input.ownerPersonId],
   );
   return rows[0] ?? null;

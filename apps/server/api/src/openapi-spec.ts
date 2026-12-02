@@ -13,6 +13,7 @@ import { CompleteDigitalUseNodeRequest } from '../../../../packages/contracts/sr
 import {
   CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse,
   CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, CaregiverPlanProposalRequest,
+  CaregiverPlanConfirmationRequest, CaregiverPlanFeasibilityRequest, CaregiverPlanFeasibilityResponse, CaregiverPlanVersionResponse,
 } from '../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
 import {
   staffGrantRequest, staffMeResponse, staffMutationResponse,
@@ -1609,10 +1610,56 @@ export function buildOpenApiDocument() {
         security: [{ bearerAuth: [] }],
         parameters: [{ name: 'id', in: 'path', required: true, schema: toJsonSchema(z.string().uuid()) }],
         responses: {
-          '200': jsonResponse('Exact authorized caregiver Plan draft version', toJsonSchema(CaregiverDraftVersionResponse)),
+          '200': refResponse('Exact authorized caregiver Plan version', 'CaregiverPlanVersion'),
           '401': refResponse('`UNAUTHENTICATED`', 'UnauthenticatedError'),
           '404': refResponse('Current Family, Case or Plan version unavailable', 'Error'),
           '409': refResponse('Current Family is ambiguous', 'Error'),
+          '422': refResponse('Strict request validation failure', 'Error'),
+          '500': refResponse('`INTERNAL_ERROR`', 'InternalError'),
+        },
+      },
+    },
+    '/api/v1/plans/{id}/feasibility': {
+      post: {
+        tags: ['case'],
+        operationId: 'recordCaregiverPlanFeasibility',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: toJsonSchema(z.string().uuid()) },
+          paramRef('IfMatchCaseVersionHeader'), paramRef('IdempotencyKeyHeader'),
+        ],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: toJsonSchema(CaregiverPlanFeasibilityRequest) } },
+        },
+        responses: {
+          '200': refResponse('Exact caregiver answer and current feasibility', 'CaregiverPlanFeasibility'),
+          '401': refResponse('`UNAUTHENTICATED`', 'UnauthenticatedError'),
+          '404': refResponse('Current Family, Case or Plan version unavailable', 'Error'),
+          '409': refResponse('Current authority, exact Plan version or feasibility conflict', 'Error'),
+          '422': refResponse('Strict request validation failure', 'Error'),
+          '500': refResponse('`INTERNAL_ERROR`', 'InternalError'),
+        },
+      },
+    },
+    '/api/v1/plans/{id}/confirm': {
+      post: {
+        tags: ['case'],
+        operationId: 'confirmCaregiverActionPlan',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: toJsonSchema(z.string().uuid()) },
+          paramRef('IfMatchCaseVersionHeader'), paramRef('IdempotencyKeyHeader'),
+        ],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: toJsonSchema(CaregiverPlanConfirmationRequest) } },
+        },
+        responses: {
+          '200': refResponse('Exact activated caregiver Plan version', 'CaregiverPlanVersion'),
+          '401': refResponse('`UNAUTHENTICATED`', 'UnauthenticatedError'),
+          '404': refResponse('Current Family, Case or Plan version unavailable', 'Error'),
+          '409': refResponse('Current authority, exact Plan version or feasibility conflict', 'Error'),
           '422': refResponse('Strict request validation failure', 'Error'),
           '500': refResponse('`INTERNAL_ERROR`', 'InternalError'),
         },
@@ -1859,6 +1906,8 @@ export function buildOpenApiDocument() {
 
       },
       schemas: {
+        CaregiverPlanVersion: toJsonSchema(CaregiverPlanVersionResponse),
+        CaregiverPlanFeasibility: toJsonSchema(CaregiverPlanFeasibilityResponse),
 
         ...schemas,
         ProblemFormulationStatus: {

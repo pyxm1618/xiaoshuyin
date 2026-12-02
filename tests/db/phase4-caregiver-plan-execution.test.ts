@@ -23,6 +23,23 @@ describe('Phase 4 Plan execution storage', () => {
     await expect(app.query('INSERT INTO public.case_followup_schedules DEFAULT VALUES')).rejects.toMatchObject({ code: '42501' });
   });
 
+  it('keeps 062 validation private and requires the same transaction job at commit', async () => {
+    const { rows } = await admin.query(
+      `SELECT v.relrowsecurity, v.relforcerowsecurity,
+              has_table_privilege('xiaoshuyin_app',v.oid,'SELECT') AS direct_read,
+              has_any_column_privilege('xiaoshuyin_app',v.oid,'INSERT,UPDATE') AS direct_write,
+              has_table_privilege('xiaoshuyin_app',v.oid,'DELETE') AS direct_delete,
+              t.tgdeferrable, t.tginitdeferred
+         FROM pg_class v
+         JOIN pg_trigger t ON t.tgrelid=v.oid
+        WHERE v.oid='app.caregiver_plan_version_validation'::regclass
+          AND t.tgname='caregiver_plan_activation_requires_job'`,
+    );
+    expect(rows).toEqual([{ relrowsecurity: true, relforcerowsecurity: true, direct_read: false,
+      direct_write: false, direct_delete: false, tgdeferrable: true, tginitdeferred: true }]);
+    expect((await app.query('SELECT * FROM app.read_caregiver_plan_validation(uuidv7())')).rows).toEqual([]);
+  });
+
   it('rejects partial materialization when the execution basis is absent', async () => {
     await expect(admin.query(
       `INSERT INTO public.tasks (
