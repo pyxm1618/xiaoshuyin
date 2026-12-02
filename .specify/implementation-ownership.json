@@ -2155,6 +2155,19 @@
           "030-dialogue-run-ingress"
         ]
       }
+    },
+    {
+      "id": "context-builder-selection-029",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/context-builder/selection.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "029-context-builder-foundation"
+        ]
+      }
     }
   ]
 }
