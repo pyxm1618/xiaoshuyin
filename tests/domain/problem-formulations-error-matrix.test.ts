@@ -1,0 +1,80 @@
+import { describe, expect, it } from 'vitest';
+import { toHttpError } from '../../apps/server/api/src/plugins/error-handler.js';
+
+// The 48 public statuses in the Slice 8 implementation merge base.
+const EXISTING_MAPPINGS = [
+  ['UNAUTHENTICATED', 401],
+  ['FORBIDDEN', 403],
+  ['NOT_FAMILY_MEMBER', 403],
+  ['NOT_FAMILY_MANAGER', 403],
+  ['FAMILY_MANAGER_MUST_BE_ADULT', 403],
+  ['AGE_BAND_UNKNOWN', 403],
+  ['GUARDIAN_CONSENT_REQUIRED', 403],
+  ['GUARDIAN_CONSENT_REVOKED', 403],
+  ['NOT_GUARDIAN', 403],
+  ['GUARDIAN_CONSENT_ALREADY_BOUND', 403],
+  ['GUARDIAN_CONSENT_EXPIRED', 403],
+  ['GUARDIAN_CONSENT_NOTICE_MISMATCH', 403],
+  ['PROFILE_MISSING', 403],
+  ['GUARDIAN_MISSING', 403],
+  ['GUARDIAN_MISMATCH', 403],
+  ['CONSENT_SUBJECT_MISMATCH', 403],
+  ['NOTICE_VERSION_MISMATCH', 403],
+  ['CURRENT_FAMILY_NOT_FOUND', 404],
+  ['CURRENT_FAMILY_AMBIGUOUS', 409],
+  ['CASE_NOT_FOUND', 404],
+  ['CASE_ACCESS_DENIED', 403],
+  ['CASE_ALREADY_PRIMARY', 409],
+  ['CASE_CLOSED', 409],
+  ['SAFETY_HOLD_BLOCKED', 409],
+  ['STALE_PRIMARY_VIEW', 409],
+  ['SAFETY_HOLD_ALREADY_ACTIVE', 409],
+  ['STALE_CASE_VERSION', 409],
+  ['SAFETY_PRECHECK_STALE', 409],
+  ['SAFETY_PRECHECK_INVALID', 422],
+  ['SAFETY_REVIEW_EVIDENCE_INVALID', 422],
+  ['SAFETY_RESOLUTION_AUTHORITY_DENIED', 403],
+  ['SAFETY_RESOLUTION_AUTHORITY_UNAVAILABLE', 403],
+  ['SAFETY_HOLD_REQUIRED', 409],
+  ['PARTICIPATION_ALREADY_EXISTS', 409],
+  ['PARTICIPATION_TARGET_INELIGIBLE', 403],
+  ['INVITATION_NOT_AVAILABLE', 404],
+  ['PARTICIPATION_NOT_FOUND', 404],
+  ['PARTICIPATION_STATE_CONFLICT', 409],
+  ['WECHAT_AUTH_FAILED', 401],
+  ['BINDING_CONTEXT_INVALID', 401],
+  ['BINDING_NOT_FOUND', 404],
+  ['BINDING_STATE_CONFLICT', 409],
+  ['VALIDATION_ERROR', 422],
+  ['AGE_BAND_SOURCE_NOT_ALLOWED', 422],
+  ['IDEMPOTENCY_PAYLOAD_MISMATCH', 409],
+  ['FAMILY_ALREADY_OWNED', 409],
+  ['MEMBER_ALREADY_EXISTS', 409],
+  ['GUARDIAN_CONSENT_ALREADY_GRANTED', 409],
+] as const;
+
+// The eight mappings listed in the frozen Slice 8 plan.
+const FORMULATION_MAPPINGS = [
+  ['STALE_CASE_VERSION', 409],
+  ['CASE_NOT_PRIMARY', 409],
+  ['CASE_PHASE_CONFLICT', 409],
+  ['PROBLEM_FORMULATION_VERSION_CONFLICT', 409],
+  ['PROBLEM_FORMULATION_STATE_CONFLICT', 409],
+  ['PROBLEM_FORMULATION_DEPENDENCY_INVALID', 409],
+  ['PROBLEM_FORMULATION_EVIDENCE_INVALID', 422],
+  ['TRACEABLE_PROBLEM_STATEMENT_REQUIRED', 422],
+] as const;
+
+describe('T825 formulation error mapping', () => {
+  it.each(EXISTING_MAPPINGS)('preserves the existing %s status (%i)', (code, status) => {
+    expect(toHttpError(code).statusCode).toBe(status);
+  });
+
+  it.each(FORMULATION_MAPPINGS)('maps the planned %s status (%i)', (code, status) => {
+    expect(toHttpError(code).statusCode).toBe(status);
+  });
+
+  it('maps an unknown internal failure to 500', () => {
+    expect(toHttpError('UNRECOGNIZED_INTERNAL_TEST_CODE').statusCode).toBe(500);
+  });
+});
