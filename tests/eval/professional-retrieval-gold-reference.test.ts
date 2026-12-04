@@ -1,6 +1,8 @@
 import { fixture } from "./professional-retrieval-gold-fixtures";
 import { expect, test } from "vitest";
 import {
+  assessGoldCoverage,
+  goldCoverageDimensions,
   checkGoldAuthorityEvidence,
   checkGoldScopedReferenceEvidence,
   describeGoldScopedReferences,
@@ -77,4 +79,101 @@ test("requires every case-scoped reference and binds its exact owner, locator an
     .toMatchObject({ error: "REFERENCE_UNAVAILABLE" });
   expect(checkGoldScopedReferenceEvidence(input, scopedRequest, proof.map((item) => ({ ...item, locator: "elsewhere" }))))
     .toMatchObject({ error: "REFERENCE_INVALID" });
+});
+
+function coverageFixture() {
+  const input = fixture({ marker: null });
+  const scene = "DIGITAL_USE";
+  const source = "isolated-coverage-source";
+  const production = {
+    knowledge_id: "isolated-primary", knowledge_version: "1.0.0",
+    knowledge_content_hash: "a".repeat(64), source_set_hash: "b".repeat(64),
+    scene_id: scene, package_version: "v1", knowledge_lifecycle_state_at_snapshot: "PUBLISHED",
+    knowledge_review_state_at_snapshot: "CURRENT", knowledge_validity_state_at_snapshot: "VALID",
+    production_eligible_at_snapshot: true, fixture_role: "PRODUCTION_MEMBER", source_provenance_ref: source,
+  };
+  const second = { ...production, knowledge_id: "isolated-support-a" };
+  const third = { ...production, knowledge_id: "isolated-support-b" };
+  const excluded = {
+    ...production, knowledge_id: "isolated-retired", scene_id: "OTHER_SCENE", package_version: "v2",
+    knowledge_lifecycle_state_at_snapshot: "RETIRED", fixture_role: "NEGATIVE_FILTER_FIXTURE",
+    production_eligible_at_snapshot: false,
+  };
+  const exact = (member: typeof production) => ({
+    knowledge_id: member.knowledge_id, knowledge_version: member.knowledge_version,
+    knowledge_content_hash: member.knowledge_content_hash, source_set_hash: member.source_set_hash,
+  });
+  const base = {
+    ...input.cases[0],
+    context: { scene_id: scene, package_version: "v1", stage_id: "isolated-stage",
+      age_or_development_ref: "isolated-development", applicability_refs: ["isolated-applicability"],
+      exclusion_refs: ["isolated-exclusion"] },
+  };
+  const resolved = {
+    ...base, expected_empty: false, query_origin_type: "PROFESSIONALLY_AUTHORED_TERMINOLOGY_OR_NEGATION",
+    expected_relevant: [production, second, third].map((member, index) => ({
+      ...exact(member), relevance: index === 0 ? "PRIMARY" : "SUPPORTING", label_rationale: "隔离覆盖依据",
+    })),
+    forbidden_results: [{
+      ...exact(excluded), authority_refs: ["isolated-restriction"],
+      reasons: ["WRONG_SCENE", "WRONG_STAGE", "WRONG_AGE_OR_DEVELOPMENT", "INAPPLICABLE",
+        "EXCLUSION_OR_CONTRAINDICATION", "WRONG_PACKAGE_OR_VERSION", "NOT_PUBLISHED",
+        "RETIRED", "SEMANTIC_NEGATION_OR_OPPOSITE"],
+    }],
+    hard_filter_expectations: ["SCENE", "STAGE", "AGE_OR_DEVELOPMENT", "PACKAGE_VERSION",
+      "EXCLUSION_OR_CONTRAINDICATION"].map((dimension) => ({
+      dimension, expected_behavior: "EXCLUDE", authority_refs: ["isolated-restriction"], rationale: "隔离过滤依据",
+    })),
+    evaluation_dimensions: goldCoverageDimensions.filter((dimension) =>
+      dimension !== "PARAPHRASE" && dimension !== "EXPECTED_EMPTY"),
+  };
+  return {
+    ...input,
+    manifest: { ...input.manifest, case_ids: [resolved.case_id, "isolated-paraphrase", "isolated-empty"] },
+    corpusManifest: { ...input.corpusManifest, scene_id: scene, members: [production, second, third, excluded] },
+    reviewBindings: input.reviewBindings.map((binding) => ({ ...binding, scene_id: scene, source_refs: [source] })),
+    cases: [
+      resolved,
+      { ...resolved, case_id: "isolated-paraphrase", evaluation_dimensions: ["PARAPHRASE"],
+        query_origin_type: "PROFESSIONALLY_REVIEWED_SYNTHETIC_PARAPHRASE" },
+      { ...base, case_id: "isolated-empty", evaluation_dimensions: ["EXPECTED_EMPTY"] },
+    ],
+  };
+}
+
+function bindCoverageFixture(input: ReturnType<typeof coverageFixture>, entries = input.cases) {
+  const { corpus_manifest_hash: _corpusHash, ...corpus } = input.corpusManifest;
+  const corpusManifest = { ...corpus, corpus_manifest_hash: hashGoldPayload(corpus) };
+  const cases = entries.map(({ case_hash: _caseHash, ...entry }) => ({
+    ...entry, case_hash: hashGoldPayload(entry),
+  }));
+  const caseHashes = Object.fromEntries(cases.map((entry) => [entry.case_id, entry.case_hash]));
+  const reviewBindings = input.reviewBindings.map(({ binding_hash: _bindingHash, ...binding }) => {
+    const payload = { ...binding, case_hashes: caseHashes, corpus_manifest_hash: corpusManifest.corpus_manifest_hash };
+    return { ...payload, binding_hash: hashGoldPayload(payload) };
+  });
+  const { manifest_hash: _manifestHash, ...manifest } = input.manifest;
+  const payload = {
+    ...manifest, case_ids: cases.map((entry) => entry.case_id), case_hashes: caseHashes,
+    corpus_manifest_hash: corpusManifest.corpus_manifest_hash, review_bindings_hash: hashGoldPayload(reviewBindings),
+    professional_approval_binding_hash: reviewBindings[0].binding_hash,
+  };
+  return { manifest: { ...payload, manifest_hash: hashGoldPayload(payload) }, cases, corpusManifest, reviewBindings };
+}
+
+test("every frozen dimension requires an independent nonempty witness", () => {
+  const input = coverageFixture();
+  const result = assessGoldCoverage(bindCoverageFixture(input));
+  expect(result).toMatchObject({ status: "MECHANICAL_ONLY", missing: [], formalEligibility: false });
+  if (result.status !== "MECHANICAL_ONLY") throw new Error(JSON.stringify(result));
+  expect(Object.values(result.dimensions).every((caseIds) => caseIds.length === 1)).toBe(true);
+
+  for (const dimension of goldCoverageDimensions) {
+    const cases = input.cases.map((entry) => ({
+      ...entry, evaluation_dimensions: entry.evaluation_dimensions.filter((value) => value !== dimension),
+    })).filter((entry) => entry.evaluation_dimensions.length > 0);
+    expect(assessGoldCoverage(bindCoverageFixture(input, cases))).toMatchObject({
+      status: "COVERAGE_INCOMPLETE", missing: [dimension], formalEligibility: false,
+    });
+  }
 });

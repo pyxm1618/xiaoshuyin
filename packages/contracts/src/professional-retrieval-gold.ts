@@ -785,6 +785,8 @@ export type GoldCoverageDimension = keyof typeof coverageWitnesses;
 export const goldCoverageDimensions = Object.freeze(Object.keys(coverageWitnesses) as GoldCoverageDimension[]);
 
 export function assessGoldCoverage(input: unknown) {
+  const structure = validateFormalGoldCandidate(input);
+  if (structure.status !== "STRUCTURE_ONLY") return structure;
   const parsed = formalArtifactsSchema.safeParse(input);
   if (!parsed.success) return invalid("INVALID_ARTIFACT_SCHEMA");
   const { cases, corpusManifest, manifest, reviewBindings } = parsed.data;
