@@ -199,7 +199,7 @@ I = #346 可继承的已交付机械子集（不是历史完整 task PASS）；N
 | T1820 | 本 97 ID 矩阵，T1833 实际证据逐项；完整历史真实项不勾 |
 | T1821–T1822 | T1833 本批实际 full regression/Audit 2 handoff；完整历史验收须真实 gate |
 | T1823–T1825 | #346 已交付；仅必要兼容回归，原任务、审计及授权范围保留 |
- 
+
 ## Audit 1 / freeze readiness
 
 重点反证检查：是否允许 public caller 伪造当前 Gold authority；是否把 Knowledge proof 或 fixture status 当 Gold；是否仅比较最终 tree 而漏中间改动/父链；是否允许缺证据推出无影响；是否把机械 coverage 当专业代表性；是否在 scripts 隐藏业务 runtime；是否新增 production path/依赖/真实 eval 文件；是否宣称 027 route/formal 全完成；是否保持 T1801 原门禁。任一未解决不得签发 Audit 1 FINAL PASS。当前候选仍须实际验证。
