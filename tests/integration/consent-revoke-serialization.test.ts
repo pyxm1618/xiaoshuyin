@@ -175,6 +175,28 @@ describe('T074 lawful Consent revocation serialization', () => {
     }, { interval: 20, timeout: 3000 });
   }
 
+  async function observeCompletion(
+    first: ReturnType<typeof app.inject>,
+    second: ReturnType<typeof app.inject>,
+    firstWaiter: Waiter,
+    secondWaiter: Waiter,
+  ) {
+    let settled = false;
+    const completed = Promise.all([first, second]).finally(() => { settled = true; });
+    const cycle = await vi.waitFor(async () => {
+      if (settled) return [];
+      const { rows } = await admin.query<Waiter>(
+        `SELECT pid,usename,wait_event,query,pg_blocking_pids(pid) AS blockers
+           FROM pg_stat_activity WHERE pid=ANY($1::int[])`,
+        [[firstWaiter.pid, secondWaiter.pid]],
+      );
+      if (rows.length === 2 && rows.every(row =>
+        row.blockers.includes(row.pid === firstWaiter.pid ? secondWaiter.pid : firstWaiter.pid))) return rows;
+      throw new Error('Waiting for completion or a real PostgreSQL wait cycle');
+    }, { interval: 20, timeout: 3000 });
+    return { results: await completed, cycle };
+  }
+
   async function runInObservedOrder(f: Awaited<ReturnType<typeof fixture>>, winner: Winner) {
     const barrier = await admin.connect();
     let first: ReturnType<typeof app.inject> | undefined;
@@ -193,27 +215,15 @@ describe('T074 lawful Consent revocation serialization', () => {
       const secondWaiter = await waitForBackend([gate!.pid, firstWaiter.pid], firstWaiter.pid);
       await barrier.query('COMMIT');
 
-      let settled = false;
-      const completed = Promise.all([first, second]).finally(() => { settled = true; });
-      const cycle = await vi.waitFor(async () => {
-        if (settled) return [];
-        const { rows } = await admin.query<Waiter>(
-          `SELECT pid,usename,wait_event,query,pg_blocking_pids(pid) AS blockers
-             FROM pg_stat_activity WHERE pid=ANY($1::int[])`,
-          [[firstWaiter.pid, secondWaiter.pid]],
-        );
-        if (rows.length === 2 && rows.every(row =>
-          row.blockers.includes(row.pid === firstWaiter.pid ? secondWaiter.pid : firstWaiter.pid))) return rows;
-        throw new Error('Waiting for completion or a real PostgreSQL wait cycle');
-      }, { interval: 20, timeout: 3000 });
-      const results = await completed;
+      const { results, cycle } = await observeCompletion(first, second, firstWaiter, secondWaiter);
       console.info('T074_LOCK_TRACE', JSON.stringify({
         winner, bound: f.childId !== null, firstWaiter, secondWaiter, cycle,
         statuses: results.map(result => result.statusCode),
       }));
       expect(cycle).toEqual([]);
       expect(secondWaiter.query).toMatch(/FROM families.*FOR UPDATE/s);
-      return winner === 'GOAL_FIRST' ? [results[1]!, results[0]!] as const : results as readonly [typeof results[0], typeof results[1]];
+      return winner === 'GOAL_FIRST'
+        ? [results[1]!, results[0]!] as const : [results[0]!, results[1]!] as const;
     } finally {
       await barrier.query('ROLLBACK').finally(() => barrier.release());
       await Promise.allSettled([first, second]);
@@ -277,5 +287,52 @@ describe('T074 lawful Consent revocation serialization', () => {
     });
     expect(current.statusCode, current.body).toBe(200);
     expect(current.json().current === null).toBe(dependencyOwner === 'FORMULATION');
+  });
+
+  it('does not deadlock against lawful first binding of the same unbound consent', async () => {
+    const f = await fixture('GOAL', false);
+    const pause = `t074_binding_${crypto.randomUUID().replaceAll('-', '')}`;
+    const barrier = await admin.connect();
+    let binding: ReturnType<typeof app.inject> | undefined;
+    let revocation: ReturnType<typeof app.inject> | undefined;
+    await admin.query(`
+      CREATE FUNCTION ${pause}() RETURNS trigger LANGUAGE plpgsql AS $pause$
+      BEGIN
+        IF NEW.family_id='${f.familyId}'::uuid AND NEW.person_id<>'${f.manager.personId}'::uuid THEN
+          PERFORM pg_advisory_xact_lock(hashtextextended('${pause}',0));
+        END IF;
+        RETURN NEW;
+      END $pause$;
+      CREATE TRIGGER ${pause} BEFORE INSERT ON family_members
+        FOR EACH ROW EXECUTE FUNCTION ${pause}();
+    `);
+    try {
+      await barrier.query('BEGIN');
+      await barrier.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [pause]);
+      const { rows: [gate] } = await barrier.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+      binding = createMember(app, f.manager.token, f.familyId, 't074-binding-race', {
+        ageBand: 'UNDER_14', ageBandSource: 'GUARDIAN_RELAY', guardianConsentId: f.consentId,
+      });
+      const firstWaiter = await waitForBackend([gate!.pid]);
+      revocation = app.inject(f.revokeRequest);
+      const secondWaiter = await waitForBackend([firstWaiter.pid]);
+      await barrier.query('COMMIT');
+      const { results, cycle } = await observeCompletion(binding, revocation, firstWaiter, secondWaiter);
+      console.info('T074_BINDING_LOCK_TRACE', JSON.stringify({
+        firstWaiter, secondWaiter, cycle, statuses: results.map(result => result.statusCode),
+      }));
+      expect(cycle).toEqual([]);
+      expect(results[0]!.statusCode, results[0]!.body).toBe(201);
+      expect(results[1]!.statusCode, results[1]!.body).toBe(200);
+      const { rows: [profile] } = await admin.query(
+        'SELECT guardian_consent_record_id,guardian_consent_version FROM person_compliance_profiles WHERE person_id=$1',
+        [results[0]!.json().personId],
+      );
+      expect(profile).toEqual({ guardian_consent_record_id: results[1]!.json().id, guardian_consent_version: 2 });
+    } finally {
+      await barrier.query('ROLLBACK').finally(() => barrier.release());
+      await Promise.allSettled([binding, revocation]);
+      await admin.query(`DROP TRIGGER ${pause} ON family_members; DROP FUNCTION ${pause}()`);
+    }
   });
 });
