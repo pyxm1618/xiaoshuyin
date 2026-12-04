@@ -8,6 +8,7 @@ import {
   assessGoldDependencyImpact,
   canonicalJsonV1,
   checkGoldPrivacy,
+  describeGoldScopedReferences,
   goldDatasetVersion,
   goldFixtureKind,
   validateGoldDataset,
@@ -405,6 +406,7 @@ export function projectGoldEvaluationInput(readResult) {
   if (privacy.status === "STRUCTURE_INVALID") return privacy;
   const { manifest, corpusManifest, cases, reviewBindings } = artifacts;
   const coverage = scope === "HISTORICAL" ? assessGoldCoverage(artifacts) : undefined;
+  const referenceInventory = scope === "HISTORICAL" ? describeGoldScopedReferences(artifacts) : undefined;
   const indexed = new Map(cases.map((entry) => [entry.case_id, entry]));
   return structuredClone({
     status: "PROJECTED",
@@ -426,6 +428,7 @@ export function projectGoldEvaluationInput(readResult) {
       };
     }),
     coverage,
+    referenceInventory,
     professionalApprovalBindingHash: manifest.professional_approval_binding_hash,
     approvalBindings: reviewBindings.map((binding) => ({
       bindingId: binding.binding_id, bindingHash: binding.binding_hash,

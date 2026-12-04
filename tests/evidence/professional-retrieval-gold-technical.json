@@ -8,7 +8,7 @@
       "complete": false
     },
     "RV02": {
-      "covered": "privacy scan and technical authority evidence binding",
+      "covered": "privacy scan and technical authority evidence binding, complete case-scoped reference sets and locator binding to exact request",
       "complete": false
     },
     "RV03": {
@@ -32,7 +32,7 @@
     {
       "command": "bun run test --run tests/eval/professional-retrieval-gold-*.test.ts",
       "filesPassed": 7,
-      "testsPassed": 61,
+      "testsPassed": 62,
       "testsFailed": 0
     },
     {

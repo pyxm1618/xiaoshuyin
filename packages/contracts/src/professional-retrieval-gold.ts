@@ -862,6 +862,7 @@ export type GoldEvaluationProjection = {
     expected_relevant: readonly (Case["expected_relevant"][number] & { gain: 1 | 2 })[];
   })[];
   coverage: ReturnType<typeof assessGoldCoverage> | undefined;
+  referenceInventory: ReturnType<typeof describeGoldScopedReferences> | undefined;
   professionalApprovalBindingHash: string;
   approvalBindings: readonly { bindingId: string; bindingHash: string }[];
 };
@@ -869,3 +870,96 @@ export type GoldRevalidationRequest = GoldReleaseReadRequest & {
   observation: GoldHistoryObservation;
   technicalComparison?: { before: GoldImpactObservation; observed: GoldImpactObservation };
 };
+
+const scopedReference = z.strictObject({
+  owner: authorityDependency.shape.owner,
+  type: exactId,
+  id: exactId,
+  caseId: exactId.nullable(),
+});
+type GoldScopedReference = z.infer<typeof scopedReference>;
+
+const referenceEvidence = scopedReference.extend({
+  version: exactId,
+  contentHash: digest,
+  locator: text,
+  bindingHash: digest,
+});
+
+export function describeGoldScopedReferences(input: unknown) {
+  const validated = validateFormalGoldCandidate(input);
+  if (validated.status !== "STRUCTURE_ONLY") return validated;
+  const { manifest, corpusManifest, cases, reviewBindings } = formalArtifactsSchema.parse(input);
+  const references = new Map<string, GoldScopedReference>();
+  const add = (owner: GoldScopedReference["owner"], type: string, id: string, caseId: string | null) => {
+    const ref = { owner, type, id, caseId };
+    references.set(canonicalJsonV1(ref), ref);
+  };
+  add("SCENE", "package", corpusManifest.scene_id + "/" + corpusManifest.package_version, null);
+  add("PRIVACY", "attestation", manifest.dataset_name, null);
+  add("POLICY", "source-use", manifest.dataset_name, null);
+
+  const members = new Map(corpusManifest.members.map((member) => [knowledgeKey(member), member]));
+  for (const member of corpusManifest.members) {
+    add("KNOWLEDGE", "snapshot", member.knowledge_id + "@" + member.knowledge_version, null);
+    if (member.source_provenance_ref) add("SOURCE", "locator", member.source_provenance_ref, null);
+  }
+  for (const binding of reviewBindings) {
+    add("STAFF", "assignment", binding.real_staff_assignment_ref, null);
+    add("STAFF", "reviewer", binding.reviewer_identity_ref, null);
+    add("QUALIFICATION", "scope", binding.qualification_ref, null);
+    add("GOLD", "approval", binding.binding_id, null);
+    for (const source of binding.source_refs) add("SOURCE", "locator", source, null);
+  }
+  for (const entry of cases) {
+    const caseId = entry.case_id;
+    add("GOLD", "approval", entry.professional_approval_binding_id, caseId);
+    for (const ref of entry.requirement_refs) add("POLICY", "requirement", ref, caseId);
+    for (const ref of [...entry.hard_filter_expectations, ...entry.forbidden_results]) {
+      for (const id of ref.authority_refs) add("POLICY", "authority", id, caseId);
+    }
+    const { context } = entry;
+    if (context.stage_id) add("POLICY", "stage", context.stage_id, caseId);
+    if (context.age_or_development_ref) add("POLICY", "development", context.age_or_development_ref, caseId);
+    for (const id of context.applicability_refs ?? []) add("POLICY", "applicability", id, caseId);
+    for (const id of context.exclusion_refs ?? []) add("POLICY", "exclusion", id, caseId);
+    for (const ref of [...entry.expected_relevant, ...entry.forbidden_results]) {
+      add("KNOWLEDGE", "snapshot", ref.knowledge_id + "@" + ref.knowledge_version, caseId);
+      const member = exactMember(ref, members);
+      if (member?.source_provenance_ref) add("SOURCE", "locator", member.source_provenance_ref, caseId);
+    }
+  }
+  return { status: "MECHANICAL_ONLY", references: [...references.values()], formalEligibility: false } as const;
+}
+
+export function checkGoldScopedReferenceEvidence(input: unknown, authorityInput: unknown, evidence: unknown) {
+  const scoped = describeGoldScopedReferences(input);
+  if (scoped.status !== "MECHANICAL_ONLY") return scoped;
+  const request = authorityRequest.safeParse(authorityInput);
+  const proof = z.array(referenceEvidence).safeParse(evidence);
+  const structure = formalArtifactsSchema.parse(input);
+  const { manifest, corpusManifest } = structure;
+  if (!request.success || !proof.success || request.data.datasetName !== manifest.dataset_name ||
+      request.data.datasetVersion !== manifest.dataset_version || request.data.manifestHash !== manifest.manifest_hash ||
+      request.data.corpusManifestHash !== manifest.corpus_manifest_hash ||
+      request.data.sceneId !== corpusManifest.scene_id || request.data.packageVersion !== corpusManifest.package_version ||
+      request.data.inventoryHash !== hashGoldPayload(corpusManifest.members) ||
+      request.data.reviewBindingsHash !== manifest.review_bindings_hash ||
+      canonicalJsonV1(request.data.caseHashes) !== canonicalJsonV1(manifest.case_hashes)) {
+    return invalid("REFERENCE_INVALID");
+  }
+  const expected = new Set(scoped.references.map((ref) => canonicalJsonV1(ref)));
+  const dependencies = new Map(request.data.dependencies.map((dependency) => [authorityKey(dependency), dependency]));
+  if (dependencies.size !== request.data.dependencies.length) return invalid("REFERENCE_INVALID");
+  const requestHash = hashGoldPayload(request.data);
+  for (const fact of proof.data) {
+    const { version, contentHash, locator, bindingHash, ...ref } = fact;
+    const linked = dependencies.get(authorityKey({ ...ref, version, hash: contentHash, scopeHash: bindingHash }));
+    if (!linked || linked.hash !== contentHash || !expected.delete(canonicalJsonV1(ref)) ||
+        bindingHash !== hashGoldPayload({ requestHash, ref, version, contentHash, locator })) {
+      return invalid("REFERENCE_INVALID");
+    }
+  }
+  if (expected.size) return invalid("REFERENCE_UNAVAILABLE");
+  return scoped;
+}

@@ -1,6 +1,9 @@
+import { fixture } from "./professional-retrieval-gold-fixtures";
 import { expect, test } from "vitest";
 import {
   checkGoldAuthorityEvidence,
+  checkGoldScopedReferenceEvidence,
+  describeGoldScopedReferences,
   hashGoldPayload,
   type GoldAuthorityResolutionRequest,
 } from "../../packages/contracts/src/professional-retrieval-gold";
@@ -44,4 +47,34 @@ test.each([
   expect(checkGoldAuthorityEvidence(request, [{ ...facts[0], ...mutation }, ...facts.slice(1)])).toEqual({
     status: "BLOCKED", formalEligibility: false, error,
   });
+});
+
+test("requires every case-scoped reference and binds its exact owner, locator and request", () => {
+  const input = fixture({ marker: null });
+  const scoped = describeGoldScopedReferences(input);
+  if (scoped.status !== "MECHANICAL_ONLY") throw new Error(scoped.error);
+  expect(scoped.references).toContainEqual({
+    owner: "POLICY", type: "requirement", id: "S18-A03", caseId: "git-case",
+  });
+  const dependencies = [...new Map(scoped.references.map(({ owner, type, id }) => [
+    JSON.stringify([owner, type, id]), { owner, type, id, version: "1", hash, scopeHash: hash },
+  ])).values()];
+  const scopedRequest = {
+    ...request, datasetName: input.manifest.dataset_name, datasetVersion: input.manifest.dataset_version,
+    manifestHash: input.manifest.manifest_hash, corpusManifestHash: input.manifest.corpus_manifest_hash,
+    inventoryHash: hashGoldPayload(input.corpusManifest.members), sceneId: input.corpusManifest.scene_id,
+    packageVersion: input.corpusManifest.package_version, caseHashes: input.manifest.case_hashes,
+    reviewBindingsHash: input.manifest.review_bindings_hash, dependencies,
+  };
+  const proof = scoped.references.map((ref) => {
+    const payload = { ref, version: "1", contentHash: hash, locator: "isolated-source-locator" };
+    return { ...ref, version: payload.version, contentHash: payload.contentHash, locator: payload.locator,
+      bindingHash: hashGoldPayload({ requestHash: hashGoldPayload(scopedRequest), ...payload }) };
+  });
+  expect(checkGoldScopedReferenceEvidence(input, scopedRequest, proof))
+    .toMatchObject({ status: "MECHANICAL_ONLY", formalEligibility: false });
+  expect(checkGoldScopedReferenceEvidence(input, scopedRequest, proof.slice(1)))
+    .toMatchObject({ error: "REFERENCE_UNAVAILABLE" });
+  expect(checkGoldScopedReferenceEvidence(input, scopedRequest, proof.map((item) => ({ ...item, locator: "elsewhere" }))))
+    .toMatchObject({ error: "REFERENCE_INVALID" });
 });
