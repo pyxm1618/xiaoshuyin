@@ -4,11 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import {
+  inspectGoldReleaseHistory,
   projectGoldEvaluationInput,
   readGoldRelease,
   readSyntheticGoldForTechnicalTest,
   revalidateGoldRelease,
 } from "../../scripts/validate-professional-retrieval-gold.mjs";
+import { hashGoldPayload, type GoldImpactObservation } from "../../packages/contracts/src/professional-retrieval-gold.ts";
 import { fixture, version } from "./professional-retrieval-gold-fixtures.ts";
 
 test("imports the owner interface and projects only results created by the reader", () => {
@@ -57,6 +59,45 @@ test("imports the owner interface and projects only results created by the reade
       .toMatchObject({ error: "RELEASE_IDENTITY_MISMATCH" });
     expect(revalidateGoldRelease({ ...request, observation: { commitOid: releaseCommitOid, historyStartOid } }, read))
       .toMatchObject({ status: "BLOCKED", formalEligibility: false, error: "CURRENT_OBSERVATION_UNAVAILABLE" });
+    const historical = inspectGoldReleaseHistory(request, { commitOid: releaseCommitOid, historyStartOid });
+    if (historical.status !== "STRUCTURE_ONLY") throw new Error(historical.error);
+    writeFileSync(join(repository, "README"), "new technical observation");
+    const observationCommitOid = commit();
+    const before: GoldImpactObservation = {
+      identity: {
+        dataset_name: request.datasetName, dataset_version: request.datasetVersion,
+        release_commit_oid: releaseCommitOid, manifest_hash: request.manifestHash,
+      },
+      observation_id: releaseCommitOid, observed_at: "2026-01-01T00:00:00Z",
+      environment: "isolated", purpose: "technical", case_ids: manifest.case_ids,
+      dependencies: [{
+        dependency: {
+          owner: "PRIVACY", type: "attestation", id: "synthetic-privacy", version: "1",
+          hash: hashGoldPayload("technical-before"), scopeHash: hashGoldPayload("technical-scope"),
+          status: "VALID", effective_until: null,
+        },
+        release_level: true, case_ids: [],
+      }],
+    };
+    const observed: GoldImpactObservation = {
+      ...before, observation_id: observationCommitOid, observed_at: "2026-01-02T00:00:00Z",
+      dependencies: before.dependencies.map((entry) => ({
+        ...entry, dependency: { ...entry.dependency, status: "INVALID" },
+      })),
+    };
+    const comparison = {
+      ...request, observation: { commitOid: observationCommitOid, historyStartOid },
+      technicalComparison: { before, observed },
+    };
+    expect(revalidateGoldRelease(comparison, historical)).toMatchObject({
+      status: "BLOCKED", formalEligibility: false,
+      impact: {
+        status: "INVALID", error: "DEPENDENCY_INVALID", releaseLevelImpact: true,
+        affectedCaseIds: manifest.case_ids, unchangedCaseIds: [],
+      },
+    });
+    expect(revalidateGoldRelease(comparison, { ...historical }))
+      .toMatchObject({ error: "RELEASE_IDENTITY_MISMATCH" });
   } finally {
     rmSync(repository, { recursive: true, force: true });
   }
