@@ -334,4 +334,43 @@ test("accepts only a unique successor of an earlier exact release", () => {
   git("reset", "--hard", valid);
   expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid: successor("s18-test.3", "s18-test.2", timestamp) }))
     .toEqual({ status: "STRUCTURE_INVALID", error: "SUCCESSOR_INVALID" });
+  git("reset", "--hard", valid);
+  const exactSuccessor = fixture({ marker: null, datasetVersion: "s18-test.2",
+    predecessorVersion: version, releasedAt: "2026-01-02T00:00:00Z" }).manifest;
+  const before = {
+    owner: "KNOWLEDGE", type: "snapshot", id: "isolated-dependency", version: "1",
+    hash: hashGoldPayload("before-technical"), scopeHash: hashGoldPayload("isolated-scope"),
+    status: "VALID", effective_until: null,
+  };
+  const observed = { ...before, hash: hashGoldPayload("observed-technical") };
+  const review = {
+    schema_version: "1", dataset_name: request.datasetName, dataset_version: request.datasetVersion,
+    release_commit_oid: releaseCommitOid, manifest_hash: request.manifestHash,
+    event_id: "isolated-material-review", previous_event_hash: null, recorded_at: "2026-01-03T00:00:00Z",
+    changed_dependencies: [{ before, observed }], affected_case_ids: input.manifest.case_ids,
+    release_level_impact: false, before_dependency_set_hash: hashGoldPayload([before]),
+    observed_dependency_set_hash: hashGoldPayload([observed]), decision: "MATERIAL_IMPACT",
+    review_evidence_ref: "isolated-review", approval_binding_ref: "isolated-binding",
+    approval_proof_ref: "isolated-proof", approval_proof_hash: hashGoldPayload("isolated-proof"),
+    successor: {
+      dataset_name: exactSuccessor.dataset_name, dataset_version: exactSuccessor.dataset_version,
+      release_commit_oid: valid, manifest_hash: exactSuccessor.manifest_hash,
+    },
+  };
+  const reviewPath = join(repo, "eval/professional-retrieval/revalidations", version, review.event_id + ".json");
+  const writeReview = (payload: typeof review) => {
+    mkdirSync(join(repo, "eval/professional-retrieval/revalidations", version), { recursive: true });
+    writeFileSync(reviewPath, JSON.stringify({ ...payload, event_hash: hashGoldPayload(payload) }));
+    return commit();
+  };
+  const forgedSuccessor = { ...review, successor: { ...review.successor, manifest_hash: hashGoldPayload("wrong") } };
+  expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid: writeReview(forgedSuccessor) }))
+    .toEqual({ status: "STRUCTURE_INVALID", error: "SUCCESSOR_INVALID" });
+  git("reset", "--hard", valid);
+  const reviewed = writeReview(review);
+  expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid: reviewed })).toMatchObject({
+    historicalEvents: [{ kind: "revalidations", decision: "MATERIAL_IMPACT", commitOid: reviewed }],
+    currentError: "CURRENT_OBSERVATION_UNAVAILABLE", formalEligibility: false,
+  });
+
 });

@@ -12,7 +12,7 @@
       "complete": false
     },
     "RV03": {
-      "covered": "release introduction, restored mutation, retirement mutation, affected-case calculation, actual merge parents, duplicate introduction, deletion and graft detection, review event digest and affected-case binding, successor accepted only with unique earlier canonical predecessor",
+      "covered": "release introduction, restored mutation, retirement mutation, affected-case calculation, actual merge parents, duplicate introduction, deletion and graft detection, review event digest and affected-case binding, successor accepted only with unique earlier canonical predecessor, canonical material-impact event joins exact successor; forged successor hash rejected",
       "complete": false
     },
     "RV04": {
