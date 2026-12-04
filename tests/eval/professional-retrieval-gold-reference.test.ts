@@ -223,3 +223,39 @@ test("Gold approval evidence binds the professional, review scope, cases and use
       .toEqual({ status: "BLOCKED", formalEligibility: false, error });
   }
 });
+
+test("Knowledge evidence must match the exact published content and source set in the inventory", () => {
+  const input = bindCoverageFixture(coverageFixture());
+  const scoped = describeGoldScopedReferences(input);
+  if (scoped.status !== "MECHANICAL_ONLY") throw new Error(scoped.error);
+  const build = (wrongSourceSet: boolean) => {
+    const payloads = scoped.references.map((ref) => {
+      const member = input.corpusManifest.members.find((entry) =>
+        ref.owner === "KNOWLEDGE" && ref.id === entry.knowledge_id + "@" + entry.knowledge_version);
+      return {
+        ref, version: member?.knowledge_version ?? "1",
+        contentHash: member ? "sha256:" + member.knowledge_content_hash : hash,
+        locator: "isolated-locator",
+        ...(member ? { sourceSetHash: wrongSourceSet ? "c".repeat(64) : member.source_set_hash } : {}),
+      };
+    });
+    const dependencies = [...new Map(payloads.map(({ ref, version, contentHash }) => {
+      const { owner, type, id } = ref;
+      return [JSON.stringify([owner, type, id, version]), { owner, type, id, version, hash: contentHash, scopeHash: hash }];
+    })).values()];
+    const scopedRequest = {
+      ...request, datasetName: input.manifest.dataset_name, datasetVersion: input.manifest.dataset_version,
+      manifestHash: input.manifest.manifest_hash, corpusManifestHash: input.manifest.corpus_manifest_hash,
+      inventoryHash: hashGoldPayload(input.corpusManifest.members), sceneId: input.corpusManifest.scene_id,
+      packageVersion: input.corpusManifest.package_version, caseHashes: input.manifest.case_hashes,
+      reviewBindingsHash: input.manifest.review_bindings_hash, dependencies,
+    };
+    const requestHash = hashGoldPayload(scopedRequest);
+    const proofs = payloads.map(({ ref, ...payload }) => ({
+      ...ref, ...payload, bindingHash: hashGoldPayload({ requestHash, ref, ...payload }),
+    }));
+    return checkGoldScopedReferenceEvidence(input, scopedRequest, proofs);
+  };
+  expect(build(false)).toMatchObject({ status: "MECHANICAL_ONLY", formalEligibility: false });
+  expect(build(true)).toMatchObject({ error: "KNOWLEDGE_REFERENCE_MISMATCH" });
+});

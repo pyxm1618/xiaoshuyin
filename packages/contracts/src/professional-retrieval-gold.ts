@@ -887,6 +887,7 @@ const referenceEvidence = scopedReference.extend({
   version: exactId,
   contentHash: digest,
   locator: text,
+  sourceSetHash: knowledgeDigest.optional(),
   bindingHash: digest,
 });
 
@@ -955,12 +956,22 @@ export function checkGoldScopedReferenceEvidence(input: unknown, authorityInput:
   const expected = new Set(scoped.references.map((ref) => canonicalJsonV1(ref)));
   const dependencies = new Map(request.data.dependencies.map((dependency) => [authorityKey(dependency), dependency]));
   if (dependencies.size !== request.data.dependencies.length) return invalid("REFERENCE_INVALID");
+  const knowledge = new Map(corpusManifest.members.map((member) => [
+    member.knowledge_id + "@" + member.knowledge_version, member,
+  ]));
   const requestHash = hashGoldPayload(request.data);
   for (const fact of proof.data) {
-    const { version, contentHash, locator, bindingHash, ...ref } = fact;
+    const { version, contentHash, locator, sourceSetHash, bindingHash, ...ref } = fact;
+    if (ref.owner === "KNOWLEDGE") {
+      const snapshot = knowledge.get(ref.id);
+      if (!snapshot || version !== snapshot.knowledge_version ||
+          contentHash !== "sha256:" + snapshot.knowledge_content_hash ||
+          sourceSetHash !== snapshot.source_set_hash) return invalid("KNOWLEDGE_REFERENCE_MISMATCH");
+    }
     const linked = dependencies.get(authorityKey({ ...ref, version, hash: contentHash, scopeHash: bindingHash }));
     if (!linked || linked.hash !== contentHash || !expected.delete(canonicalJsonV1(ref)) ||
-        bindingHash !== hashGoldPayload({ requestHash, ref, version, contentHash, locator })) {
+        bindingHash !== hashGoldPayload({ requestHash, ref, version, contentHash, locator,
+          ...(sourceSetHash === undefined ? {} : { sourceSetHash }) })) {
       return invalid("REFERENCE_INVALID");
     }
   }
