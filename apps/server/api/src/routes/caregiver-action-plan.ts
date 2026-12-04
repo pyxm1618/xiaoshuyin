@@ -5,14 +5,17 @@ import { ErrorSchema, InternalError, UnauthenticatedError } from '@xiaoshuyin/co
 import { caseVersionEtag } from '@xiaoshuyin/domain';
 import { verifyToken } from '../auth/session-token.js';
 import { readIdempotencyKey } from '../idempotency.js';
-import { toHttpError } from '../plugins/error-handler.js';
+import { errorHandler, toHttpError } from '../plugins/error-handler.js';
 import {
   CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse,
   CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, CaregiverPlanProposalRequest,
   CaregiverPlanConfirmationRequest, CaregiverPlanFeasibilityRequest, CaregiverPlanFeasibilityResponse, CaregiverPlanVersionResponse,
+  CaregiverCheckinRequest, CaregiverCheckinReceipt, CaregiverExecutionTaskCollection, CaregiverExecutionFollowupCollection,
+  CaregiverFeedbackCaseEtag, CaregiverFeedbackError, CaregiverFeedbackUnauthenticated, CaregiverFeedbackInternalError,
 } from '../../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
 import { confirmCaregiverActionPlan, getCaregiverDraftVersion, listCaregiverInterventionOptions, proposeCaregiverActionPlan,
-  recordCaregiverPlanFeasibility, selectCaregiverIntervention, type CaregiverProtectiveFactsResolver } from '../services/caregiver-action-plan.js';
+  recordCaregiverPlanFeasibility, selectCaregiverIntervention, type CaregiverProtectiveFactsResolver,
+  recordCaregiverPlanCheckin, listCaregiverPlanTasks, listCaregiverPlanFollowups } from '../services/caregiver-action-plan.js';
 
 const commandHeaders = z.object({
   'if-match': z.string().regex(/^"case-v[1-9][0-9]{0,9}"$/),
@@ -172,5 +175,52 @@ export function registerCaregiverActionPlanRoutes(
     const planVersionId = (request.params as { id: string }).id.toLowerCase();
     const version = await getCaregiverDraftVersion(pool, { ...identity, planVersionId }, protectiveFacts);
     return reply.header('Cache-Control', 'no-store').send(version);
+  });
+  const feedbackErrors = {
+    401: CaregiverFeedbackUnauthenticated,
+    404: CaregiverFeedbackError,
+    409: CaregiverFeedbackError,
+    422: CaregiverFeedbackError,
+    500: CaregiverFeedbackInternalError,
+  };
+  const executionQuery = z.strictObject({ planVersionId: z.string().uuid().toLowerCase() });
+  app.get('/api/v1/cases/:id/tasks', {
+    onRequest: app.authenticate, exposeHeadRoute: false,
+    schema: { operationId: 'listCaregiverPlanTasks', tags: ['case'], security: [{ bearerAuth: [] }],
+      params: planParams, querystring: executionQuery, response: { 200: CaregiverExecutionTaskCollection, ...feedbackErrors } },
+  }, async (request, reply) => {
+    const { id: caseId } = request.params as z.infer<typeof planParams>;
+    const { planVersionId } = request.query as z.infer<typeof executionQuery>;
+    const result = await listCaregiverPlanTasks(pool, { ...readCaregiverSession(request, sessionSecret), caseId, planVersionId }, protectiveFacts);
+    return reply.header('ETag', caseVersionEtag(result.caseVersion)).header('Cache-Control', 'no-store').send(result.collection);
+  });
+  app.get('/api/v1/cases/:id/followups', {
+    onRequest: app.authenticate, exposeHeadRoute: false,
+    schema: { operationId: 'listCaregiverPlanFollowups', tags: ['case'], security: [{ bearerAuth: [] }],
+      params: planParams, querystring: executionQuery, response: { 200: CaregiverExecutionFollowupCollection, ...feedbackErrors } },
+  }, async (request, reply) => {
+    const { id: caseId } = request.params as z.infer<typeof planParams>;
+    const { planVersionId } = request.query as z.infer<typeof executionQuery>;
+    const result = await listCaregiverPlanFollowups(pool, { ...readCaregiverSession(request, sessionSecret), caseId, planVersionId });
+    return reply.header('ETag', caseVersionEtag(result.caseVersion)).header('Cache-Control', 'no-store').send(result.collection);
+  });
+  app.post('/api/v1/cases/:id/checkins', {
+    onRequest: app.authenticate,
+    // Parser-before-schema normalization belongs only to this admitted route;
+    // unrelated endpoints retain their existing global error semantics.
+    errorHandler(error, request, reply) {
+      if (['FST_ERR_CTP_INVALID_JSON_BODY', 'FST_ERR_CTP_EMPTY_JSON_BODY', 'FST_ERR_CTP_BODY_TOO_LARGE', 'FST_ERR_CTP_INVALID_MEDIA_TYPE'].includes(error.code)) {
+        return reply.code(422).send({ code: 'VALIDATION_ERROR', message: 'Invalid request body' });
+      }
+      return errorHandler(error, request, reply);
+    },
+    schema: { operationId: 'recordCaregiverPlanCheckin', tags: ['case'], security: [{ bearerAuth: [] }],
+      params: planParams, headers: commandHeaders.extend({ 'if-match': CaregiverFeedbackCaseEtag }), querystring: z.strictObject({}), body: CaregiverCheckinRequest,
+      response: { 201: CaregiverCheckinReceipt, ...feedbackErrors } },
+  }, async (request, reply) => {
+    const { id: caseId } = request.params as z.infer<typeof planParams>;
+    const body = request.body as z.infer<typeof CaregiverCheckinRequest>;
+    const result = await recordCaregiverPlanCheckin(pool, { ...readCommand(request, sessionSecret), caseId }, body, protectiveFacts);
+    return reply.code(201).header('ETag', caseVersionEtag(result.caseVersion)).header('Cache-Control', 'no-store').send(result.receipt);
   });
 }

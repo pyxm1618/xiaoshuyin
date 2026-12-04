@@ -34,6 +34,7 @@ export type Action =
   | 'CASE_REASSESS_FROM_FORMULATION'
   | 'CASE_SAVE_GOAL' | 'CASE_CONFIRM_GOAL'
   | 'CASE_SELECT_INTERVENTION' | 'CASE_PROPOSE_PLAN' | 'CASE_CONFIRM_PLAN'
+  | 'CASE_RECORD_EXECUTION'
   // Slice 9 Safety control foundation. Internal domain commands only: neither
   // action has a public route.
   | 'CASE_ENTER_SAFETY_HOLD' | 'CASE_RESOLVE_RISK'
@@ -240,6 +241,7 @@ const REGISTERED_ACTIONS: Action[] = [
   'CASE_CORRECT_PROBLEM_FORMULATION', 'CASE_REASSESS_FROM_FORMULATION',
   'CASE_SAVE_GOAL', 'CASE_CONFIRM_GOAL',
   'CASE_SELECT_INTERVENTION', 'CASE_PROPOSE_PLAN', 'CASE_CONFIRM_PLAN',
+  'CASE_RECORD_EXECUTION',
   'CASE_ENTER_SAFETY_HOLD', 'CASE_RESOLVE_RISK',
   'CASE_READ_ASSESSMENT_SCENE', 'CASE_RESPOND_ASSESSMENT_SCENE',
   'CASE_READ_PROFESSIONAL_KNOWLEDGE',
@@ -284,6 +286,7 @@ const CASE_ACTIONS: Action[] = [
   'CASE_CORRECT_PROBLEM_FORMULATION', 'CASE_REASSESS_FROM_FORMULATION',
   'CASE_SAVE_GOAL', 'CASE_CONFIRM_GOAL',
   'CASE_SELECT_INTERVENTION', 'CASE_PROPOSE_PLAN', 'CASE_CONFIRM_PLAN',
+  'CASE_RECORD_EXECUTION',
   'CASE_ENTER_SAFETY_HOLD', 'CASE_RESOLVE_RISK',
   'CASE_READ_ASSESSMENT_SCENE', 'CASE_RESPOND_ASSESSMENT_SCENE',
   'CASE_READ_PROFESSIONAL_KNOWLEDGE',
@@ -545,7 +548,8 @@ function decideCaseAction(
   // Goal, release eligibility, Safety and lifecycle remain command-owned.
   if (input.action === 'CASE_SELECT_INTERVENTION' ||
       input.action === 'CASE_PROPOSE_PLAN' ||
-      input.action === 'CASE_CONFIRM_PLAN') {
+      input.action === 'CASE_CONFIRM_PLAN' ||
+      input.action === 'CASE_RECORD_EXECUTION') {
     if (facts.familyId !== input.family.familyId) return deny('NOT_FAMILY_MEMBER');
     if (facts.actorAgeBand !== 'ADULT') return deny('AGE_BAND_UNKNOWN');
   }

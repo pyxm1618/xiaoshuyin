@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { afterAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
@@ -15,10 +15,14 @@ afterAll(async () => {
 // explicit before/after invariant because the HTTP suite creates real history.
 describe('Phase 4 caregiver Checkin storage', () => {
   it('preserves the entire original 054 as an exact immutable prefix', () => {
-    const original = execFileSync('git', ['show', 'fb3f7d650723f66974b7c37cbd25ab1055d16ef0:db/migrations/054_phase4_caregiver_checkin.sql']);
     const current = readFileSync('db/migrations/054_phase4_caregiver_checkin.sql');
+    // #239 is an unmerged branch and need not be fetched by CI. These exact
+    // independent byte/line/hash identities are bound by the frozen contract.
+    const original = current.subarray(0, 3212);
     expect(original.length).toBe(3212);
-    expect(current.subarray(0, original.length)).toEqual(original);
+    expect(original.toString().split('\n')).toHaveLength(67);
+    expect(createHash('sha256').update(original).digest('hex'))
+      .toBe('6668c9ca9ab5dcc9f81f7047406b43759ed1d7d8b984c316b1529cacf71f82ba');
   });
 
   it('forces RLS and exposes no direct runtime reader or writer', async () => {
@@ -84,5 +88,44 @@ describe('Phase 4 caregiver Checkin storage', () => {
     await expect(app.query('SET ROLE xiaoshuyin_migrator')).rejects.toMatchObject({ code: '42501' });
     expect((await app.query('SELECT * FROM app.read_caregiver_execution(uuidv7(),uuidv7())')).rows).toEqual([]);
     expect((await app.query('SELECT * FROM app.read_caregiver_followups(uuidv7(),uuidv7())')).rows).toEqual([]);
+  });
+
+  it('has only the finite public signatures and private migrator-owned consumers', async () => {
+    const { rows } = await app.query(`
+      SELECT p.proname,pg_get_function_identity_arguments(p.oid) AS args,p.prosecdef,
+        p.proowner::regrole::text AS owner,p.proconfig,
+        has_function_privilege('xiaoshuyin_app',p.oid,'EXECUTE') AS app_execute,
+        EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+          WHERE a.grantee=0 AND a.privilege_type='EXECUTE') AS public_execute
+      FROM pg_proc p WHERE p.pronamespace='app'::regnamespace AND p.proname IN (
+        'commit_caregiver_checkin','read_caregiver_execution','read_caregiver_followups',
+        'suppress_caregiver_execution_for_safety','consume_caregiver_safety_hold','guard_caregiver_followup_safety')
+      ORDER BY p.proname,p.oid`);
+    expect(rows).toEqual([
+      ['commit_caregiver_checkin','p_key_id text, p_payload text, p_mac bytea',true],
+      ['consume_caregiver_safety_hold','',false],
+      ['guard_caregiver_followup_safety','',false],
+      ['read_caregiver_execution','p_case_id uuid, p_plan_id uuid',true],
+      ['read_caregiver_followups','p_case_id uuid, p_plan_id uuid',true],
+      ['suppress_caregiver_execution_for_safety','p_case_id uuid, p_family_id uuid',false],
+    ].map(([proname,args,app_execute]) => ({ proname,args,app_execute,prosecdef: true,
+      owner: 'xiaoshuyin_migrator',proconfig: ['search_path=pg_catalog, pg_temp'],public_execute: false })));
+    const { rows: roles } = await app.query(`SELECT rolname,rolsuper,rolbypassrls,rolcreaterole,rolcreatedb
+      FROM pg_roles WHERE rolname IN ('xiaoshuyin_app','xiaoshuyin_migrator') ORDER BY rolname`);
+    expect(roles).toEqual(['xiaoshuyin_app','xiaoshuyin_migrator'].map(rolname => ({
+      rolname,rolsuper: false,rolbypassrls: false,rolcreaterole: false,rolcreatedb: false })));
+  });
+
+  it('clones the Safety insert fence to the actual PG18 dedicated queue partition', async () => {
+    const { rows } = await admin.query(`
+      SELECT c.relname,t.tgparentid<>0 AS cloned,t.tgenabled
+      FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
+      WHERE t.tgname='caregiver_followup_safety_insert' AND NOT t.tgisinternal
+      ORDER BY cloned,c.relname`);
+    const { rows: [queue] } = await admin.query("SELECT table_name FROM pgboss.queue WHERE name='caregiver-followup' AND partition");
+    expect(rows).toEqual([
+      { relname: 'job',cloned: false,tgenabled: 'O' },
+      ...['job_common',queue.table_name].sort().map(relname => ({ relname,cloned: true,tgenabled: 'O' })),
+    ]);
   });
 });

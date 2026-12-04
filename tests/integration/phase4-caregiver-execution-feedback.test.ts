@@ -1,12 +1,17 @@
-import { createHmac, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import type { CaregiverProtectiveFactsResolver } from '../../apps/server/api/src/services/caregiver-action-plan.js';
-import { createInterventionDefinitionCandidate, retireInterventionDefinition } from '../../apps/server/api/src/services/intervention-definitions.js';
+import { createInterventionDefinitionCandidate } from '../../apps/server/api/src/services/intervention-definitions.js';
 import { enterSafetyHold } from '../../apps/server/api/src/safety/enter-safety-hold.js';
-import { canonicalJson, hashPayload, recordObservation, recordStatement, runSafetyPrecheck, type ApprovedPolicyIdentity } from '@xiaoshuyin/domain';
+import { resolveRisk } from '../../apps/server/api/src/safety/resolve-risk.js';
+import { signToken } from '../../apps/server/api/src/auth/session-token.js';
+import { recordObservation, recordStatement, assignConflictGroup, runSafetyPrecheck, type ApprovedPolicyIdentity } from '@xiaoshuyin/domain';
+import { enqueueCaregiverFollowup } from '../../apps/server/api/src/db/caregiver-followup-queue.js';
+import { withDrizzleRlsTransaction } from '../../apps/server/api/src/db/drizzle-tx.js';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
 import { createAdminPool } from '../setup/db.js';
 import { auth, commandHeaders, createFamily, createMember, login, type LoginResult } from '../setup/api.js';
@@ -18,7 +23,12 @@ type ProfessionalProvider = NonNullable<Parameters<EligibilityOwner['verifyCareg
 type FixtureAuthority = {
   familyId: string; personId: string; release: { definitionId: string; definitionVersion: number; contentHash: string };
   provider: ProfessionalProvider; protectiveState: 'PASS' | 'BLOCK'; protectiveAvailable: boolean;
-  protectiveExpiry: string | null; waitUntil?: Date; releaseLive: boolean;
+  protectiveExpiry: string | null;
+  beforeProtectiveFacts?: (tx: pg.PoolClient) => Promise<void>;
+  releaseLive: boolean;
+  executionPlan?: { id: string; contentHash: string };
+  isolatedExecutionAuthority: boolean;
+  protectiveTransform?: (facts: any[]) => any[];
 };
 const owners = vi.hoisted(() => ({
   releases: [] as { scenePackageVersion: string; definitionId: string; definitionVersion: number; contentHash: string }[],
@@ -53,16 +63,26 @@ vi.mock('../../apps/server/api/src/routes/caregiver-action-plan.js', async (orig
     const fixture = owners.cases.get(input.caseId);
     if (!fixture?.protectiveAvailable) return [];
     expect(input).toMatchObject({ familyId: fixture.familyId, personId: fixture.personId });
-    if (fixture.waitUntil) await tx.query(
-      'SELECT pg_sleep(GREATEST(0,EXTRACT(EPOCH FROM ($1::timestamptz-clock_timestamp())))+0.03)', [fixture.waitUntil],
-    );
+    await fixture.beforeProtectiveFacts?.(tx);
     const { rows: [goal] } = await tx.query('SELECT version FROM goals WHERE goal_id=$1 AND version=$2', [input.goalId, input.goalVersion]);
     expect(goal?.version).toBe(input.goalVersion);
-    return input.conditions.map((condition, position) => ({ position, condition, state: fixture.protectiveState,
+    const facts = input.conditions.map((condition, position) => ({ position, condition, state: fixture.protectiveState,
       revisionRef: `TEST_ONLY:T007:protection:${position}`, validUntil: fixture.protectiveExpiry }));
+    return fixture.protectiveTransform ? fixture.protectiveTransform(facts) : facts;
   };
+  const authorizedFacts = Object.assign(facts, {
+    async confirmIsolatedExecutionFixture(tx: pg.PoolClient, scope: {
+      familyId: string; caseId: string; personId: string; planVersionId: string; planContentHash: string; transactionId: string;
+    }) {
+      const fixture = owners.cases.get(scope.caseId);
+      if (!fixture?.isolatedExecutionAuthority || scope.familyId !== fixture.familyId || scope.personId !== fixture.personId ||
+          scope.planVersionId !== fixture.executionPlan?.id || scope.planContentHash !== fixture.executionPlan.contentHash) return false;
+      const { rows: [transaction] } = await tx.query<{ transaction_id: string }>('SELECT pg_current_xact_id()::text AS transaction_id');
+      return transaction?.transaction_id === scope.transactionId;
+    },
+  });
   return { ...routes, registerCaregiverActionPlanRoutes: (app: FastifyInstance, pool: pg.Pool, secret: string) =>
-    routes.registerCaregiverActionPlanRoutes(app, pool, secret, facts) };
+    routes.registerCaregiverActionPlanRoutes(app, pool, secret, authorizedFacts) };
 });
 
 type HttpResponse = { statusCode: number; body: string; headers: Record<string, string>; json(): any };
@@ -187,7 +207,7 @@ describe('T007 real network caregiver execution feedback', () => {
       approvalScope: 'DIGITAL_USE', idempotencyKey: `t007-definition-${randomUUID()}` }, TEST_ONLY_QUALIFICATION_PROVIDER);
     const release = { definitionId: definition.id, definitionVersion: definition.version, contentHash: definition.contentHash };
     const proof = professionalProof(release);
-    const authority: FixtureAuthority = { familyId, personId: manager.personId, release, protectiveState: 'PASS', protectiveAvailable: true, protectiveExpiry: null, releaseLive: true,
+    const authority: FixtureAuthority = { familyId, personId: manager.personId, release, protectiveState: 'PASS', protectiveAvailable: true, protectiveExpiry: null, releaseLive: true, isolatedExecutionAuthority: true,
       provider: {
         async resolve() { return authority.releaseLive ? proof : null; },
         async revalidate() { return authority.releaseLive ? proof : null; },
@@ -211,6 +231,7 @@ describe('T007 real network caregiver execution feedback', () => {
     expect(feasible.statusCode, feasible.body).toBe(200); expect(feasible.json().outcome).toBe('READY_TO_CONFIRM');
     const activated = await request({ method: 'POST', url: `/api/v1/plans/${proposed.json().id}/confirm`, headers: headers(), payload: { ...exact, decision: 'CONFIRM' } });
     expect(activated.statusCode, activated.body).toBe(200); expect(activated.json().status).toBe('ACTIVE');
+    authority.executionPlan = { id: activated.json().id, contentHash: activated.json().contentHash };
     return { manager, signInCode, familyId, caseId, childId, messageId: message.json().id, plan: activated.json(), authority, definition };
   }
 
@@ -222,14 +243,62 @@ describe('T007 real network caregiver execution feedback', () => {
   const followups = (f: ActiveFixture) => request({ url: `/api/v1/cases/${f.caseId}/followups?planVersionId=${f.plan.id}`, headers: auth(f.manager.token) });
   const submit = (f: ActiveFixture, payload: unknown, requestHeaders = headers(f)) => request({ method: 'POST', url: `/api/v1/cases/${f.caseId}/checkins`, headers: requestHeaders, payload });
 
-  async function hold(f: ActiveFixture) {
+  async function holdInput(f: ActiveFixture) {
     const { rows: [kase] } = await admin.query('SELECT version,status FROM cases WHERE id=$1', [f.caseId]);
     const identity: ApprovedPolicyIdentity = { policyRef: 'TEST_ONLY:T007:safety', policyVersion: '1', ruleRef: 'TEST_ONLY:T007:safety-rule', ruleVersion: '1' };
-    return enterSafetyHold(pool, { accountId: f.manager.accountId, personId: f.manager.personId, caseId: f.caseId, expectedCaseVersion: kase.version,
+    return { accountId: f.manager.accountId, personId: f.manager.personId, caseId: f.caseId, expectedCaseVersion: kase.version,
       idempotencyKey: `t007-hold-${randomUUID()}`, trustedPolicyIdentity: identity, decision: runSafetyPrecheck({
         case: { caseId: f.caseId, status: kase.status, version: kase.version }, trustedPolicyIdentity: identity,
         approvedEvaluation: { ...identity, outcome: 'HOLD_REQUIRED', riskCategoryRef: 'TEST_ONLY:T007:execution-risk', evidenceRefs: [{ kind: 'EVIDENCE', ref: f.messageId }] },
-      }) });
+      }) };
+  }
+  const hold = async (f: ActiveFixture) => enterSafetyHold(pool, await holdInput(f));
+
+  async function executionSnapshot(f: ActiveFixture) {
+    const { rows: [snapshot] } = await admin.query(`SELECT
+      (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.id) FROM checkins c WHERE c.case_id=$1) AS checkins,
+      (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.id) FROM business_audit_events a
+        WHERE a.resource_id=$1 AND a.event_type='CAREGIVER_CHECKIN_RECORDED') AS audits,
+      (SELECT jsonb_agg(to_jsonb(k) ORDER BY k.idempotency_key) FROM idempotency_keys k
+        WHERE k.actor_account_id=$2 AND k.command_type='CASE_RECORD_EXECUTION') AS receipts,
+      (SELECT jsonb_agg(to_jsonb(k) ORDER BY k.idempotency_key) FROM idempotency_keys k
+        WHERE k.actor_account_id=$2 AND k.command_type<>'CASE_RECORD_EXECUTION') AS earlier_receipts,
+      (SELECT to_jsonb(c) FROM cases c WHERE c.id=$1) AS kase,
+      (SELECT jsonb_agg(to_jsonb(p) ORDER BY p.version) FROM plan_versions p WHERE p.case_id=$1) AS plans,
+      (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.id) FROM tasks t WHERE t.case_id=$1) AS tasks,
+      (SELECT jsonb_agg(to_jsonb(v) ORDER BY v.plan_version_id) FROM app.caregiver_plan_version_validation v WHERE v.case_id=$1) AS validations,
+      (SELECT count(*)::int FROM assertions WHERE case_id=$1) AS assertions,
+      (SELECT count(*)::int FROM observations WHERE case_id=$1) AS observations,
+      (SELECT count(*)::int FROM consent_records WHERE family_id=$3) AS consents,
+      to_regclass('public.outcomes') AS outcomes,
+      (SELECT count(*)::int FROM digital_use_contract_versions WHERE case_id=$1) AS contracts,
+      (SELECT jsonb_agg(to_jsonb(s) ORDER BY s.id) FROM case_followup_schedules s WHERE s.case_id=$1) AS schedules,
+      (SELECT jsonb_agg(to_jsonb(j) ORDER BY j.id) FROM pgboss.job j JOIN case_followup_schedules s
+        ON j.name='caregiver-followup' AND j.data->>'scheduleId'=s.id::text WHERE s.case_id=$1) AS jobs`,
+    [f.caseId,f.manager.accountId,f.familyId]);
+    return snapshot;
+  }
+
+  async function expectDenied(f: ActiveFixture, body: unknown, code: string, status = 404, h = headers(f)) {
+    const before = await executionSnapshot(f);
+    const denied = await submit(f, body, h);
+    expect(denied.statusCode, denied.body).toBe(status);
+    expect(denied.json()).toMatchObject({ code });
+    if (status === 404) expect(Object.keys(denied.json()).sort()).toEqual(['code','message']);
+    expect(await executionSnapshot(f)).toEqual(before);
+    return denied;
+  }
+
+  async function source(f: ActiveFixture, kind: 'SELF_STATEMENT' | 'GUARDIAN_OBSERVATION' | 'GUARDIAN_RELAY', valueState: 'UNKNOWN' | 'DECLINED' = 'UNKNOWN') {
+    return withRlsTransaction(pool, { ...f.manager, familyId: f.familyId, purpose: 'FAMILY_MANAGEMENT' }, tx => {
+      const ctx = { familyId: f.familyId, caseId: f.caseId, actorAccountId: f.manager.accountId,
+        actorPersonId: f.manager.personId, purpose: 'FAMILY_MANAGEMENT' as const };
+      const draft = { subjectPersonId: kind === 'SELF_STATEMENT' ? f.manager.personId : f.childId,
+        sourcePersonId: f.manager.personId, sourceKind: kind, occurredTimeState: 'UNKNOWN' as const,
+        confirmationStatus: 'UNCONFIRMED' as const, content: 'TEST_ONLY 本人观察；不确认效果，也不替孩子表态。' };
+      return kind !== 'GUARDIAN_OBSERVATION' ? recordStatement(tx, ctx, draft)
+        : recordObservation(tx, ctx, { ...draft, observationCode: `test_only.t007.${randomUUID()}`, value: { state: valueState } });
+    });
   }
 
   it('reads actual exact Tasks and follow-up over TCP, with absent feedback UNKNOWN', async () => {
@@ -240,33 +309,51 @@ describe('T007 real network caregiver execution feedback', () => {
     const tracking = await followups(f);
     expect(tracking.statusCode, tracking.body).toBe(200);
     expect(tracking.json()).toMatchObject({ planVersionId: f.plan.id, items: [expect.objectContaining({ status: 'SCHEDULED', cancelledAt: null, trackingMode: 'USER_INITIATED_RETURN' })] });
+    const { rows: actualTasks } = await admin.query('SELECT id FROM tasks WHERE plan_version_id=$1 ORDER BY position,id', [f.plan.id]);
+    expect(result.json().items.map((t: any) => t.id)).toEqual(actualTasks.map(t => t.id));
+    for (const response of [result,tracking]) {
+      expect(response.headers.etag).toBe(`"case-v${f.plan.caseVersion}"`);
+      expect(response.headers['cache-control']).toBe('no-store');
+    }
     expect(networkRequests).toBeGreaterThan(20);
   });
 
   it('commits the same caregiver report once and reads exact original feedback after real relogin', async () => {
     const f = await activeFixture();
-    const body = report(f, { executionState: 'PARTIAL', barriers: ['  本人下班晚，没有完成全部提示。  '], observedChanges: ['睡眠没有变好，冲突更强。'], newConcerns: ['新的担忧尚未确认。'], sourceRefs: [{ type: 'DIALOGUE_MESSAGE', id: f.messageId }] });
+    const taskId = (await tasks(f)).json().items[0].id;
+    const before = await executionSnapshot(f);
+    const body = report(f, { taskId, executionState: 'PARTIAL', barriers: ['  本人下班晚，没有完成全部提示。  '], observedChanges: ['睡眠没有变好，冲突更强。'], newConcerns: ['新的担忧尚未确认。'], sourceRefs: [{ type: 'DIALOGUE_MESSAGE', id: f.messageId }] });
     const key = headers(f);
     const [created, retry] = await Promise.all([submit(f, body, key), submit(f, body, key)]);
     expect(created.statusCode, created.body).toBe(201); expect(retry.statusCode, retry.body).toBe(201);
     expect(retry.json()).toEqual(created.json());
+    expect(created.headers.etag).toBe(`"case-v${f.plan.caseVersion}"`);
+    expect(created.headers['cache-control']).toBe('no-store');
     expect(created.json()).toMatchObject({ caseId: f.caseId, caseVersion: f.plan.caseVersion, planVersionId: f.plan.id, submittedByPersonId: f.manager.personId });
     const reopened = await login(api, f.signInCode); expect(reopened.personId).toBe(f.manager.personId); f.manager = reopened;
+    const replay = await submit(f, body, { ...key, ...auth(reopened.token) });
+    expect(replay.statusCode, replay.body).toBe(201); expect(replay.json()).toEqual(created.json());
     const history = await tasks(f); expect(history.statusCode, history.body).toBe(200);
-    expect(history.json().checkins).toEqual([{ ...body, ...created.json(), taskId: null, caseVersion: undefined }].map(({ caseVersion: _unused, ...view }) => view));
+    const { caseVersion: _version, ...receipt } = created.json();
+    expect(history.json().checkins).toEqual([{ ...body, ...receipt }]);
     const readPlan = await request({ url: `/api/v1/plans/${f.plan.id}`, headers: auth(reopened.token) });
     expect(readPlan.statusCode, readPlan.body).toBe(200); expect(readPlan.json()).toEqual(f.plan);
-    const { rows: [stored] } = await admin.query(
-      `SELECT (SELECT count(*)::int FROM checkins WHERE plan_version_id=$1) AS reports,
-        (SELECT count(*)::int FROM business_audit_events WHERE event_type='CAREGIVER_CHECKIN_RECORDED' AND metadata->>'planVersionId'=$1::text) AS audits,
-        (SELECT version FROM cases WHERE id=$2) AS case_version,
-        (SELECT state FROM tasks WHERE plan_version_id=$1 LIMIT 1) AS task_state`, [f.plan.id, f.caseId],
-    );
-    expect(stored).toEqual({ reports: 1, audits: 1, case_version: f.plan.caseVersion, task_state: 'PENDING' });
+    const after = await executionSnapshot(f);
+    expect(after.checkins).toEqual([expect.objectContaining({
+      id: receipt.id, family_id: f.familyId, case_id: f.caseId, plan_version_id: f.plan.id, task_id: taskId,
+      submitted_by_person_id: f.manager.personId, client_submission_id: body.clientSubmissionId,
+      source_refs: body.sourceRefs,
+    })]);
+    expect(after.audits).toHaveLength(1);
+    expect(after.receipts).toHaveLength(1);
+    expect({ ...after, checkins: before.checkins, audits: before.audits, receipts: before.receipts }).toEqual(before);
   });
 
   it('consumes the existing deterministic Safety command without changing original content', async () => {
     const f = await activeFixture();
+    const unrelated = await activeFixture();
+    const before = await executionSnapshot(f);
+    const unrelatedBefore = await executionSnapshot(unrelated);
     const entered = await hold(f); expect(entered).toMatchObject({ status: 200, body: { status: 'SAFETY_HOLD' } });
     const { rows: [stopped] } = await admin.query(
       `SELECT p.status,p.review_state,p.content_hash,i.review_state AS intervention_review_state,t.state,t.review_state AS task_review_state,
@@ -279,6 +366,13 @@ describe('T007 real network caregiver execution feedback', () => {
       intervention_review_state: 'NEEDS_REVIEW', state: 'PAUSED', task_review_state: 'NEEDS_REVIEW', schedule_status: 'CANCELLED', job_state: 'cancelled' });
     const denied = await submit(f, report(f)); expect(denied.statusCode, denied.body).toBe(409);
     expect(denied.json().code).toBe('SAFETY_HOLD_BLOCKED');
+    expect(await executionSnapshot(unrelated)).toEqual(unrelatedBefore);
+    const after = await executionSnapshot(f);
+    expect(after.jobs).toEqual(before.jobs.map((job: Record<string, unknown>) => ({
+      ...job, state: 'cancelled', completed_on: expect.any(String),
+    })));
+    expect(after.validations).toEqual(before.validations);
+    expect(after.checkins).toEqual(before.checkins);
   });
 
   it('normalizes malformed and empty JSON before schema validation at the real endpoint', async () => {
@@ -287,5 +381,392 @@ describe('T007 real network caregiver execution feedback', () => {
       const response = await request({ method: 'POST', url: `/api/v1/cases/${randomUUID()}/checkins`, headers: { ...commandHeaders(manager.token), 'if-match': '"case-v1"' }, raw });
       expect(response.statusCode, response.body).toBe(422); expect(response.json().code).toBe('VALIDATION_ERROR');
     }
+  });
+
+  it('rejects strict bodies, normalized duplicate sources, query/header and oversized parser inputs', async () => {
+    const f = await activeFixture();
+    const valid = report(f);
+    for (const field of Object.keys(valid)) {
+      const missing = { ...valid } as Record<string, unknown>; delete missing[field];
+      await expectDenied(f, missing, 'VALIDATION_ERROR', 422);
+    }
+    for (const extra of [{ submittedByPersonId: f.childId }, { familyId: f.familyId }, { highRisk: true }, { taskId: null },
+      { barriers: ['\t\n'] }, { sourceRefs: [{ type: 'DIALOGUE_MESSAGE', id: f.messageId }, { type: 'DIALOGUE_MESSAGE', id: f.messageId.toUpperCase() }] },
+      { sourceRefs: [{ type: 'ASSERTION', id: f.messageId, allowed: true }] }, { executionState: 'IMPROVED' }]) {
+      await expectDenied(f, { ...valid, ...extra }, 'VALIDATION_ERROR', 422);
+    }
+    for (const extra of [{ 'if-match': '"case-v0"' }, { 'if-match': '"case-v2147483648"' }, { 'if-match': '"case-v01"' },
+      { 'if-match': '"case-v1", "case-v2"' }, { 'idempotency-key': 'short' }]) {
+      await expectDenied(f, valid, 'VALIDATION_ERROR', 422, { ...headers(f), ...extra });
+    }
+    for (const query of ['', `?planVersionId=${f.plan.id}&other=1`, `?planVersionId=${f.plan.id}&planVersionId=${f.plan.id}`]) {
+      const response = await request({ url: `/api/v1/cases/${f.caseId}/tasks${query}`, headers: auth(f.manager.token) });
+      expect(response.statusCode, response.body).toBe(422);
+    }
+    const oversized = await request({ method: 'POST', url: `/api/v1/cases/${f.caseId}/checkins`, headers: headers(f),
+      raw: JSON.stringify({ ...valid, barriers: ['x'.repeat(1_048_576)] }) });
+    expect(oversized.statusCode, oversized.body).toBe(422); expect(oversized.json().code).toBe('VALIDATION_ERROR');
+    for (const path of ['checkins','reviews']) {
+      const response = await request({ url: `/api/v1/cases/${f.caseId}/${path}`, headers: auth(f.manager.token) });
+      expect(response.statusCode).toBe(404);
+    }
+  });
+
+  it('keeps reported UNKNOWN, not-executed, completion and negative text without changing any other business fact', async () => {
+    const f = await activeFixture();
+    const before = await executionSnapshot(f);
+    const actualTask = (await tasks(f)).json().items[0].id;
+    const reports = [report(f), report(f, { taskId: actualTask, executionState: 'NOT_EXECUTED', barriers: ['不愿回答原因。'] }),
+      report(f, { taskId: actualTask, executionState: 'COMPLETED', observedChanges: ['屏幕时间下降，但睡眠更差。'], newConcerns: ['冲突升级，尚未判断。'] })];
+    const ids: string[] = [];
+    for (const body of reports) {
+      const created = await submit(f, body); expect(created.statusCode, created.body).toBe(201);
+      expect(Object.keys(created.json()).sort()).toEqual(['caseId','caseVersion','id','planVersionId','submittedAt','submittedByPersonId']);
+      ids.push(created.json().id);
+    }
+    const collection = (await tasks(f)).json();
+    expect(collection.checkins.map((c: any) => c.id)).toEqual(ids);
+    expect(collection.checkins.map(({ id: _id, caseId: _case, submittedByPersonId: _author, submittedAt: _time, ...r }: any) => r))
+      .toEqual(reports.map(r => ({ taskId: null, ...r })));
+    const after = await executionSnapshot(f);
+    expect({ ...after, checkins: before.checkins, audits: before.audits, receipts: before.receipts }).toEqual(before);
+    const exact = await request({ url: `/api/v1/plans/${f.plan.id}`, headers: auth(f.manager.token) });
+    expect(exact.statusCode, exact.body).toBe(200); expect(exact.json()).toEqual(f.plan);
+  });
+
+  it('binds every idempotent report field while canonical UUID retry returns the original receipt', async () => {
+    const f = await activeFixture();
+    const taskId = (await tasks(f)).json().items[0].id;
+    const body = report(f, { taskId, barriers: ['先','后'], sourceRefs: [{ type: 'DIALOGUE_MESSAGE', id: f.messageId }] });
+    const h = headers(f);
+    const created = await submit(f, body, h); expect(created.statusCode, created.body).toBe(201);
+    const upper = { ...body, planVersionId: f.plan.id.toUpperCase(), taskId: taskId.toUpperCase(),
+      clientSubmissionId: body.clientSubmissionId.toUpperCase(), sourceRefs: [{ type: 'DIALOGUE_MESSAGE', id: f.messageId.toUpperCase() }] };
+    const retry = await submit(f, upper, h); expect(retry.statusCode, retry.body).toBe(201); expect(retry.json()).toEqual(created.json());
+    for (const delta of [{ clientSubmissionId: randomUUID() }, { planVersionId: randomUUID() }, { taskId: randomUUID() },
+      { executionState: 'NOT_EXECUTED' }, { barriers: ['后','先'] }, { observedChanges: ['未知'] }, { newConcerns: ['新的担忧'] }, { sourceRefs: [] }]) {
+      await expectDenied(f, { ...body, ...delta }, 'IDEMPOTENCY_PAYLOAD_MISMATCH', 409, h);
+    }
+    await expectDenied(f, body, 'CHECKIN_SUBMISSION_CONFLICT', 409);
+    await expectDenied(f, report(f), 'STALE_CASE_VERSION', 409, { ...headers(f), 'if-match': '"case-v1"' });
+    const independent = await Promise.all([submit(f, report(f)), submit(f, report(f))]);
+    expect(independent.map(r => r.statusCode)).toEqual([201,201]);
+    expect((await tasks(f)).json().checkins).toHaveLength(3);
+  });
+
+  it('checks exact Task, Case, Family and authenticated source ownership without disclosing the failing reference', async () => {
+    const f = await activeFixture(); const foreign = await activeFixture();
+    const foreignTask = (await tasks(foreign)).json().items[0].id;
+    for (const delta of [{ planVersionId: foreign.plan.id }, { taskId: foreignTask }, { taskId: randomUUID() },
+      { sourceRefs: [{ type: 'DIALOGUE_MESSAGE', id: foreign.messageId }] },
+      { sourceRefs: [{ type: 'DIALOGUE_MESSAGE', id: randomUUID() }] }, { sourceRefs: [{ type: 'CHECKIN', id: randomUUID() }] }]) {
+      await expectDenied(f, report(f, delta), 'CASE_NOT_FOUND');
+    }
+    const denied = await tasks({ ...f, manager: foreign.manager });
+    expect(denied.statusCode, denied.body).toBe(404); expect(denied.json().code).toBe('CASE_NOT_FOUND');
+    const otherMember = await login(api, `t007-private-${randomUUID()}`);
+    await admin.query('INSERT INTO family_members(family_id,person_id) VALUES($1,$2)', [f.familyId,otherMember.personId]);
+    await admin.query("INSERT INTO person_compliance_profiles(person_id,age_band,minor_mode,verified_source) VALUES($1,'ADULT',false,'SELF_STATEMENT')", [otherMember.personId]);
+    const privateMessage = await request({ method: 'POST', url: `/api/v1/cases/${f.caseId}/messages`, headers: commandHeaders(otherMember.token),
+      payload: { content: 'TEST_ONLY 其他成员的私人陈述。' } });
+    expect([201, 403, 404], privateMessage.body).toContain(privateMessage.statusCode);
+    // When the public producer is unavailable to this member, seed one
+    // ordinary owner row so T007 must still verify actual source identity.
+    const privateId = privateMessage.statusCode === 201 ? privateMessage.json().id : (await admin.query(
+      `INSERT INTO dialogue_messages(family_id,case_id,actor_account_id,source_person_id,content)
+       VALUES($1,$2,$3,$4,'TEST_ONLY private') RETURNING id`,
+      [f.familyId, f.caseId, otherMember.accountId, otherMember.personId],
+    )).rows[0].id;
+    await expectDenied(f, report(f), 'CASE_NOT_FOUND', 404, { ...headers(f), ...auth(otherMember.token) });
+    for (const read of [tasks, followups]) {
+      const concealed = await read({ ...f, manager: otherMember });
+      expect(concealed.statusCode, concealed.body).toBe(404);
+      expect(concealed.json().code).toBe('CASE_NOT_FOUND');
+    }
+    await expectDenied(f, report(f, { sourceRefs: [{ type: 'DIALOGUE_MESSAGE', id: privateId }] }), 'CASE_NOT_FOUND');
+  });
+
+  it('preserves legitimate self, guardian observation/relay and complete Checkin chains; revoke conceals the entire exact collection', async () => {
+    const f = await activeFixture();
+    // Existing 14–17 subject/profile owner; this fixture does not extend UNDER_14 CASE scope.
+    await admin.query('UPDATE person_compliance_profiles SET guardian_person_id=$1 WHERE person_id=$2', [f.manager.personId,f.childId]);
+    const own = await source(f,'SELF_STATEMENT'); const observed = await source(f,'GUARDIAN_OBSERVATION','DECLINED'); const relayed = await source(f,'GUARDIAN_RELAY');
+    const refs = [{ type: 'ASSERTION', id: own.id }, { type: 'OBSERVATION', id: observed.id }, { type: 'ASSERTION', id: relayed.id }];
+    const body = report(f, { sourceRefs: refs, observedChanges: ['本人转述；孩子本人尚未确认。'] });
+    const h = headers(f);
+    const first = await submit(f,body,h); expect(first.statusCode, first.body).toBe(201);
+    const second = await submit(f,report(f,{ sourceRefs: [{ type: 'CHECKIN', id: first.json().id }] }));
+    expect(second.statusCode, second.body).toBe(201);
+    expect((await tasks(f)).json().checkins.map((r: any) => r.sourceRefs)).toEqual([refs,[{ type: 'CHECKIN',id: first.json().id }]]);
+    expect((await admin.query('SELECT value_state,confirmation_status FROM observations WHERE id=$1',[observed.id])).rows)
+      .toEqual([{ value_state: 'DECLINED',confirmation_status: 'UNCONFIRMED' }]);
+    await admin.query('UPDATE person_compliance_profiles SET guardian_person_id=NULL WHERE person_id=$1',[f.childId]);
+    await expectDenied(f,body,'CASE_NOT_FOUND',404,h);
+    await expectDenied(f,report(f,{ sourceRefs: [{ type: 'CHECKIN',id: second.json().id }] }),'CASE_NOT_FOUND');
+    const hidden = await tasks(f); expect(hidden.statusCode, hidden.body).toBe(404); expect(hidden.json().code).toBe('CASE_NOT_FOUND');
+    expect(Object.keys(hidden.json()).sort()).toEqual(['code','message']);
+  });
+
+  it('keeps accessible expired/conflicting source context as history, not a current Fact or an automatic success', async () => {
+    const f = await activeFixture();
+    await admin.query('UPDATE person_compliance_profiles SET guardian_person_id=$1 WHERE person_id=$2',[f.manager.personId,f.childId]);
+    const first = await source(f,'GUARDIAN_OBSERVATION'); const second = await source(f,'GUARDIAN_OBSERVATION','DECLINED');
+    await withRlsTransaction(pool,{ ...f.manager,familyId: f.familyId,purpose: 'FAMILY_MANAGEMENT' },tx => assignConflictGroup(tx,
+      { familyId: f.familyId,caseId: f.caseId,actorAccountId: f.manager.accountId,actorPersonId: f.manager.personId,purpose: 'FAMILY_MANAGEMENT' },
+      [{ kind: 'OBSERVATION',id: first.id },{ kind: 'OBSERVATION',id: second.id }]));
+    await admin.query("UPDATE observations SET valid_until=clock_timestamp()-interval '1 minute' WHERE id=$1",[first.id]);
+    const created = await submit(f,report(f,{ sourceRefs: [{ type: 'OBSERVATION',id: first.id }],newConcerns: ['来源冲突，无法确认。'] }));
+    expect(created.statusCode, created.body).toBe(201);
+    const history = await tasks(f); expect(history.statusCode, history.body).toBe(200);
+    expect(history.json().checkins[0]).toMatchObject({ executionState: 'UNKNOWN',newConcerns: ['来源冲突，无法确认。'],sourceRefs: [{ type: 'OBSERVATION',id: first.id }] });
+    expect((await admin.query('SELECT count(*)::int AS facts FROM assertions WHERE case_id=$1 AND kind=\'FACT\'',[f.caseId])).rows[0].facts).toBe(0);
+  });
+
+  it('denies missing, duplicate, unknown, blocked, altered and expired live proof while leaving authorized history readable', async () => {
+    const f = await activeFixture(); const body = report(f); const h = headers(f);
+    const created = await submit(f,body,h); expect(created.statusCode, created.body).toBe(201);
+    const variants: ((a: FixtureAuthority) => void)[] = [
+      a => { a.protectiveAvailable=false; }, a => { a.protectiveState='BLOCK'; },
+      a => { a.protectiveTransform=facts => [...facts,...facts]; },
+      a => { a.protectiveTransform=facts => facts.map(fact => ({ ...fact,state: 'UNKNOWN' })); },
+      a => { a.protectiveTransform=facts => facts.map(fact => ({ ...fact,revisionRef: 'TEST_ONLY:changed' })); },
+      a => { a.protectiveExpiry=new Date(Date.now()-1000).toISOString(); },
+      a => { a.protectiveTransform=facts => facts.map(fact => ({ ...fact,validUntil: 'infinity' })); },
+    ];
+    for (const change of variants) {
+      f.authority.protectiveAvailable=true; f.authority.protectiveState='PASS'; f.authority.protectiveExpiry=null;
+      delete f.authority.protectiveTransform; change(f.authority);
+      await expectDenied(f,report(f),'PLAN_EXECUTION_BASIS_UNAVAILABLE',409);
+      await expectDenied(f,body,'PLAN_EXECUTION_BASIS_UNAVAILABLE',409,h);
+      const old = await tasks(f); expect(old.statusCode,old.body).toBe(200);
+      expect(old.json().checkins[0].id).toBe(created.json().id); expect(old.json().items[0].reviewState).toBe('NEEDS_REVIEW');
+    }
+    f.authority.protectiveAvailable=true; f.authority.protectiveState='PASS'; f.authority.protectiveExpiry=null; delete f.authority.protectiveTransform;
+    f.authority.releaseLive=false;
+    const denied = await submit(f,report(f)); expect(denied.statusCode,denied.body).toBe(409);
+    expect(['ELIGIBILITY_UNVERIFIED','ELIGIBILITY_BLOCKED']).toContain(denied.json().code);
+    const old = await tasks(f); expect(old.statusCode,old.body).toBe(200); expect(old.json().checkins[0].id).toBe(created.json().id);
+  });
+
+  it('keeps writes and replay closed when test proofs lack explicit transaction-scoped authority', async () => {
+    const f = await activeFixture();
+    const body = report(f);
+    const h = headers(f);
+    const created = await submit(f, body, h);
+    expect(created.statusCode, created.body).toBe(201);
+
+    f.authority.isolatedExecutionAuthority = false;
+    await expectDenied(f, report(f), 'PLAN_EXECUTION_BASIS_UNAVAILABLE', 409);
+    await expectDenied(f, body, 'PLAN_EXECUTION_BASIS_UNAVAILABLE', 409, h);
+    const history = await tasks(f);
+    expect(history.statusCode, history.body).toBe(200);
+    expect(history.json().checkins.map((item: { id: string }) => item.id)).toEqual([created.json().id]);
+    expect(history.json().items[0].reviewState).toBe('NEEDS_REVIEW');
+  });
+
+  it('invalidates logout, disabled/re-enabled and expired credentials, but a new authenticated session can replay its own report', async () => {
+    const f = await activeFixture(); const body = report(f); const h = headers(f);
+    const created = await submit(f,body,h); expect(created.statusCode,created.body).toBe(201);
+    const logout = await request({ method: 'POST',url: '/api/v1/auth/logout',headers: auth(f.manager.token) });
+    expect(logout.statusCode,logout.body).toBe(204);
+    expect(logout.body).toBe('');
+    await expectDenied(f,body,'UNAUTHENTICATED',401,h);
+    f.manager=await login(api,f.signInCode);
+    const replay = await submit(f,body,{ ...h,...auth(f.manager.token) }); expect(replay.statusCode,replay.body).toBe(201); expect(replay.json()).toEqual(created.json());
+    const oldToken=f.manager.token;
+    await admin.query("UPDATE accounts SET status='DISABLED' WHERE id=$1",[f.manager.accountId]);
+    await expectDenied(f,report(f),'UNAUTHENTICATED',401);
+    await admin.query("UPDATE accounts SET status='ACTIVE' WHERE id=$1",[f.manager.accountId]);
+    await expectDenied(f,report(f),'UNAUTHENTICATED',401,{ ...headers(f),...auth(oldToken) });
+    f.manager=await login(api,f.signInCode);
+    const { rows: [account] }=await admin.query('SELECT session_epoch FROM accounts WHERE id=$1',[f.manager.accountId]);
+    const expired=signToken({ accountId: f.manager.accountId,epoch: account.session_epoch,exp: Date.now()/1000-1 },process.env.SESSION_SECRET!);
+    await expectDenied(f,report(f),'UNAUTHENTICATED',401,{ ...headers(f),...auth(expired) });
+  });
+
+  it('keeps v1 original reports after v2 activation, with an explicitly TEST_ONLY Review prerequisite', async () => {
+    const f=await activeFixture(); const originalPlan=f.plan; const body=report(f,{ observedChanges: ['v1 原始记录。'] });
+    const first=await submit(f,body); expect(first.statusCode,first.body).toBe(201);
+    const oldTask=(await tasks(f)).json().items[0].id;
+    // CASE_OVERALL Review storage/transition is not delivered. This isolated
+    // owner precondition is NOT evidence of a real Review or full parent loop.
+    await admin.query("UPDATE cases SET phase='PLANNING',version=version+1 WHERE id=$1",[f.caseId]);
+    const { rows: [kase] }=await admin.query('SELECT version FROM cases WHERE id=$1',[f.caseId]);
+    const h={ ...commandHeaders(f.manager.token),'if-match': `"case-v${kase.version}"` };
+    const proposed=await request({ method:'POST',url:`/api/v1/cases/${f.caseId}/plans/propose`,headers:h,payload:{
+      interventionInstanceId:originalPlan.intervention.interventionInstanceId,goal:originalPlan.goal.goal,
+      predecessorPlanVersionId:originalPlan.id,caregiverExecution:{ triggerOrCadence:'本人在回应前',burden:'两分钟',barrierPlan:'未执行仍留原始反馈' },
+      reviewAt:new Date(Date.now()+9*86400000).toISOString() } });
+    expect(proposed.statusCode,proposed.body).toBe(201);
+    const exact={ version:proposed.json().version,contentHash:proposed.json().contentHash };
+    const feasible=await request({ method:'POST',url:`/api/v1/plans/${proposed.json().id}/feasibility`,headers:{ ...h,...commandHeaders(f.manager.token) },payload:{ ...exact,answer:'CAN_EXECUTE' } });
+    expect(feasible.statusCode,feasible.body).toBe(200);
+    const confirmed=await request({ method:'POST',url:`/api/v1/plans/${proposed.json().id}/confirm`,headers:{ ...h,...commandHeaders(f.manager.token) },payload:{ ...exact,decision:'CONFIRM' } });
+    expect(confirmed.statusCode,confirmed.body).toBe(200); f.plan=confirmed.json();
+    f.authority.executionPlan = { id: f.plan.id, contentHash: f.plan.contentHash };
+    const old={ ...f,plan:originalPlan };
+    const history=await tasks(old); expect(history.statusCode,history.body).toBe(200);
+    expect(history.json().checkins[0]).toMatchObject({ ...body,id:first.json().id });
+    expect(history.json().items[0].reviewState).toBe('NEEDS_REVIEW');
+    const schedules=await followups(old); expect(schedules.statusCode,schedules.body).toBe(200);
+    expect(schedules.json().items[0]).toMatchObject({ id:originalPlan.followup.id,status:'CANCELLED',revision:1,reviewAt:originalPlan.reviewAt });
+    expect(schedules.json().items[0].cancelledAt).toEqual(expect.any(String));
+    expect((await tasks(f)).json().checkins).toEqual([]);
+    await expectDenied(f,report(f,{ taskId:oldTask }),'CASE_NOT_FOUND');
+    await expectDenied(f,report(f,{ sourceRefs:[{ type:'CHECKIN',id:first.json().id }] }),'CASE_NOT_FOUND');
+    await expectDenied(f,{ ...body,clientSubmissionId:randomUUID() },'PLAN_EXECUTION_BASIS_UNAVAILABLE',409);
+    const second=await submit(f,report(f,{ observedChanges:['v2 独立记录。'] })); expect(second.statusCode,second.body).toBe(201);
+    expect((await tasks(old)).json().checkins).toHaveLength(1); expect((await tasks(f)).json().checkins).toHaveLength(1);
+  });
+
+  it.each(['checkins','business_audit_events','idempotency_keys'])('rolls back the entire report when %s insertion fails', async table => {
+    const f=await activeFixture(); const before=await executionSnapshot(f); const name=`t007_fail_${randomUUID().replaceAll('-','')}`;
+    const condition=table==='checkins' ? `NEW.case_id='${f.caseId}'::uuid` : table==='business_audit_events'
+      ? `NEW.event_type='CAREGIVER_CHECKIN_RECORDED' AND NEW.resource_id='${f.caseId}'::uuid`
+      : `NEW.command_type='CASE_RECORD_EXECUTION' AND NEW.actor_account_id='${f.manager.accountId}'::uuid`;
+    await admin.query(`CREATE FUNCTION public.${name}() RETURNS trigger LANGUAGE plpgsql AS $test$
+      BEGIN IF ${condition} THEN RAISE EXCEPTION 'TEST_ONLY T007 insertion failure'; END IF; RETURN NEW; END $test$`);
+    await admin.query(`CREATE TRIGGER ${name} BEFORE INSERT ON public.${table} FOR EACH ROW EXECUTE FUNCTION public.${name}()`);
+    try {
+      const failed=await submit(f,report(f)); expect(failed.statusCode,failed.body).toBe(500); expect(failed.json().code).toBe('INTERNAL_ERROR');
+      expect(await executionSnapshot(f)).toEqual(before);
+    } finally {
+      await admin.query(`DROP TRIGGER ${name} ON public.${table}`); await admin.query(`DROP FUNCTION public.${name}()`);
+    }
+  });
+
+  async function waitForDatabaseWaiter(blockingPid: number) {
+    for (let attempt = 0; attempt < 200; attempt++) {
+      const { rows: [wait] } = await admin.query<{ blocked: boolean }>(
+        `SELECT EXISTS (SELECT FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))) AS blocked`,
+        [blockingPid],
+      );
+      if (wait?.blocked) return;
+      await delay(15);
+    }
+    throw new Error('No command reached the expected PostgreSQL lock');
+  }
+
+  it('rejects a previously valid session that expires while its ordinary report waits for the Case lock', async () => {
+    const f = await activeFixture();
+    const before = await executionSnapshot(f);
+    const lock = await admin.connect();
+    let submitted: Promise<HttpResponse> | undefined;
+    try {
+      await lock.query('BEGIN');
+      await lock.query('SELECT id FROM cases WHERE id=$1 FOR UPDATE', [f.caseId]);
+      const { rows: [session] } = await lock.query<{ session_epoch: number; pid: number; expiry: number }>(
+        'SELECT session_epoch, pg_backend_pid() AS pid, EXTRACT(EPOCH FROM clock_timestamp())::float8 + 2 AS expiry FROM accounts WHERE id=$1',
+        [f.manager.accountId],
+      );
+      const token = signToken({ accountId: f.manager.accountId, epoch: session!.session_epoch, exp: session!.expiry }, process.env.SESSION_SECRET!);
+      submitted = submit(f, report(f), { ...headers(f), ...auth(token) });
+      await waitForDatabaseWaiter(session!.pid);
+      await lock.query('SELECT pg_sleep(GREATEST(0,$1-EXTRACT(EPOCH FROM clock_timestamp()))+0.025)', [session!.expiry]);
+    } finally {
+      await lock.query('ROLLBACK');
+      lock.release();
+    }
+    const denied = await submitted;
+    expect(denied?.statusCode, denied?.body).toBe(401);
+    expect(denied?.json().code).toBe('UNAUTHENTICATED');
+    expect(await executionSnapshot(f)).toEqual(before);
+  });
+
+  it('allows a report already holding the Case lock once before real Safety Hold suppresses later work', async () => {
+    const f = await activeFixture();
+    const input = await holdInput(f);
+    const body = report(f);
+    const h = headers(f);
+    const reached = Promise.withResolvers<number>();
+    const proceed = Promise.withResolvers<void>();
+    f.authority.beforeProtectiveFacts = async tx => {
+      delete f.authority.beforeProtectiveFacts;
+      const { rows: [connection] } = await tx.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+      reached.resolve(connection!.pid);
+      await proceed.promise;
+    };
+    const submitted = submit(f, body, h);
+    const blockingPid = await Promise.race([
+      reached.promise,
+      submitted.then(response => { throw new Error(`Report finished before lock observation: ${response.statusCode} ${response.body}`); }),
+    ]);
+    const entered = enterSafetyHold(pool, input);
+    try {
+      await waitForDatabaseWaiter(blockingPid);
+    } finally {
+      proceed.resolve();
+    }
+    const [created, stopped] = await Promise.all([submitted, entered]);
+    expect(created.statusCode, created.body).toBe(201);
+    expect(stopped).toMatchObject({ status: 200, body: { status: 'SAFETY_HOLD' } });
+    await expectDenied(f, body, 'SAFETY_HOLD_BLOCKED', 409, h);
+    const history = await tasks(f);
+    expect(history.statusCode, history.body).toBe(200);
+    expect(history.json().checkins.map((item: { id: string }) => item.id)).toEqual([created.json().id]);
+    expect(history.json().items[0]).toMatchObject({ state: 'PAUSED', reviewState: 'NEEDS_REVIEW' });
+  });
+
+  it('rolls back the real Safety command when related schedule suppression fails', async () => {
+    const f = await activeFixture();
+    const before = await executionSnapshot(f);
+    const input = await holdInput(f);
+    const name = `t007_hold_failure_${randomUUID().replaceAll('-', '')}`;
+    try {
+      await admin.query(`CREATE FUNCTION public.${name}() RETURNS trigger LANGUAGE plpgsql AS $test$
+        BEGIN
+          IF NEW.case_id='${f.caseId}'::uuid AND NEW.status='CANCELLED' THEN
+            RAISE EXCEPTION 'TEST_ONLY T007 schedule suppression failure';
+          END IF;
+          RETURN NEW;
+        END $test$`);
+      await admin.query(`CREATE TRIGGER ${name} BEFORE UPDATE ON public.case_followup_schedules FOR EACH ROW EXECUTE FUNCTION public.${name}()`);
+      await expect(enterSafetyHold(pool, input)).rejects.toMatchObject({
+        cause: { message: 'TEST_ONLY T007 schedule suppression failure' },
+      });
+      expect(await executionSnapshot(f)).toEqual(before);
+    } finally {
+      await admin.query(`DROP TRIGGER IF EXISTS ${name} ON public.case_followup_schedules`);
+      await admin.query(`DROP FUNCTION IF EXISTS public.${name}()`);
+    }
+    expect(await enterSafetyHold(pool, input)).toMatchObject({ status: 200, body: { status: 'SAFETY_HOLD' } });
+  });
+
+  it('retains feedback under Hold and ResolveRisk→WAITING with no automatic execution or reminder restoration', async () => {
+    const f=await activeFixture(); const body=report(f); const h=headers(f);
+    const created=await submit(f,body,h); expect(created.statusCode,created.body).toBe(201);
+    const input=await holdInput(f); const entered=await enterSafetyHold(pool,input);
+    expect(await enterSafetyHold(pool,input)).toEqual(entered);
+    const historical=await tasks(f); expect(historical.statusCode,historical.body).toBe(200);
+    expect(historical.json().checkins[0].id).toBe(created.json().id); expect(historical.json().items[0]).toMatchObject({ state:'PAUSED',reviewState:'NEEDS_REVIEW' });
+    const cancelled=(await followups(f)).json().items[0]; expect(cancelled.status).toBe('CANCELLED'); expect(cancelled.cancelledAt).toEqual(expect.any(String));
+    await expectDenied(f,body,'SAFETY_HOLD_BLOCKED',409,h);
+    const resolver=await login(api,`t007-resolver-${randomUUID()}`);
+    const { rows: [grant] } = await admin.query(`INSERT INTO staff_assignments
+      (account_id,person_id,capability,scope_type,granted_by_account_id)
+      VALUES($1,$2,'SAFETY_RESOLVE','GLOBAL',$3) RETURNING id`,
+      [resolver.accountId,resolver.personId,f.manager.accountId]);
+    await admin.query(`INSERT INTO staff_assignments
+      (account_id,person_id,capability,scope_type,family_id,case_id,capability_grant_id,granted_by_account_id)
+      VALUES($1,$2,'SAFETY_RESOLVE','CASE',$3,$4,$5,$6)`,
+      [resolver.accountId,resolver.personId,f.familyId,f.caseId,grant.id,f.manager.accountId]);
+    const resolved=await resolveRisk(pool,{ accountId:resolver.accountId,personId:resolver.personId,caseId:f.caseId,
+      expectedCaseVersion:(entered.body as any).version,idempotencyKey:`t007-resolve-${randomUUID()}`,
+      trustedPolicyIdentity:input.trustedPolicyIdentity,
+      reviewEvidenceRefs:[{ kind:'MESSAGE',ref:f.messageId }] });
+    expect(resolved).toMatchObject({ status:200,body:{ status:'WAITING' } });
+    expect((await tasks(f)).json()).toEqual(historical.json()); expect((await followups(f)).json().items[0]).toEqual(cancelled);
+    await expectDenied(f,report(f),'CASE_NOT_CURRENT',409);
+    const { rows: [job] }=await admin.query("SELECT state FROM pgboss.job WHERE name='caregiver-followup' AND data->>'scheduleId'=$1",[cancelled.id]);
+    expect(job.state).toBe('cancelled');
+  });
+
+  it('rejects raw app re-enqueue of the exact cancelled revision without changing other jobs', async () => {
+    const f=await activeFixture(); await hold(f); const cancelled=(await followups(f)).json().items[0];
+    const before=await executionSnapshot(f);
+    await expect(withDrizzleRlsTransaction(pool,{ ...f.manager,familyId:f.familyId,purpose:'FAMILY_MANAGEMENT' },tx =>
+      enqueueCaregiverFollowup(tx,{ scheduleId:cancelled.id,scheduleRevision:cancelled.revision,dueAt:new Date(cancelled.reviewAt) })))
+      .rejects.toMatchObject({ cause: { code:'23514',message:'CAREGIVER_FOLLOWUP_SAFETY_BLOCKED' } });
+    expect(await executionSnapshot(f)).toEqual(before);
   });
 });
