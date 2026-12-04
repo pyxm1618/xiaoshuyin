@@ -21,6 +21,7 @@ import {
 } from './provenance.js';
 import type { Purpose } from '@xiaoshuyin/authorization';
 import { assertEvidenceCaseAuthorized } from './internal/evidence-authorization.js';
+import { lockFamilyForPrimaryDecision } from './cases.js';
 import { markProblemFormulationsForEvidenceReview } from './problem-formulations.js';
 import type { Tx } from './repository.js';
 import {
@@ -832,22 +833,36 @@ export async function assignConflictGroup(
     throw new EvidenceDomainError('EVIDENCE_CONFLICT_INVALID');
   }
 
-  const resolved: ConflictRefInput[] = [];
-  for (const ref of refs) {
-    const row =
-      ref.kind === 'ASSERTION'
-        ? await getAssertionRef(tx, ref.id)
-        : await getObservationRef(tx, ref.id);
-    if (!row) throw new EvidenceDomainError('EVIDENCE_CONFLICT_INVALID');
-    resolved.push({
-      kind: ref.kind,
-      id: row.id,
-      familyId: row.family_id,
-      caseId: row.case_id,
-      conflictGroupId: row.conflict_group_id,
-    });
-  }
+  const readRefs = async (): Promise<ConflictRefInput[]> => {
+    const resolved: ConflictRefInput[] = [];
+    for (const ref of refs) {
+      const row =
+        ref.kind === 'ASSERTION'
+          ? await getAssertionRef(tx, ref.id)
+          : await getObservationRef(tx, ref.id);
+      if (!row) throw new EvidenceDomainError('EVIDENCE_CONFLICT_INVALID');
+      resolved.push({
+        kind: ref.kind,
+        id: row.id,
+        familyId: row.family_id,
+        caseId: row.case_id,
+        conflictGroupId: row.conflict_group_id,
+      });
+    }
+    return resolved;
+  };
 
+  // T074 / MAJOR-01: retain the original no-lock rejection priority, then
+  // serialize with revocation before any Evidence or downstream row lock.
+  const preflight = validateConflictAssignment(await readRefs(), ctx.familyId, ctx.caseId);
+  if (!preflight.ok) throw new EvidenceDomainError(preflight.code);
+  if (!(await lockFamilyForPrimaryDecision(tx, ctx.familyId))) {
+    throw new EvidenceDomainError('EVIDENCE_CASE_NOT_AUTHORIZED');
+  }
+  await assertEvidenceCaseAuthorized(tx, ctx);
+
+  // Both authority and group membership may change while waiting for Family.
+  const resolved = await readRefs();
   const validation = validateConflictAssignment(resolved, ctx.familyId, ctx.caseId);
   if (!validation.ok) throw new EvidenceDomainError(validation.code);
 

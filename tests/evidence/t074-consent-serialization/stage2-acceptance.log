@@ -1,0 +1,85 @@
+# Sanitized actual local output; raw SHA-256: e52774fa9c3373622f3b8a10f26d8c6e667e1293a94723804ea2363936dd246c
+{
+  "verificationKind": "LOCAL_MANUAL_NOT_GITHUB_ACTIONS_NOT_PRODUCTION",
+  "capturedAt": "2026-12-04T02:56:29.526Z",
+  "repository": "<repo>",
+  "head": "138378b39ac7969216d6fc4d1f5bf24179b8c060",
+  "tree": "068eb942ce54685346e7ce609f562ab85b332d1b",
+  "originMain": "0eb3d859d02e66926be0d154498df6f78e200e2a",
+  "mergeBase": "7523457599cdbb32123475e9e9f4eba09b58ad95",
+  "workingTree": "M apps/server/api/src/routes/consents.ts\n M apps/server/api/src/routes/members.ts\n M tests/integration/consent-revoke-serialization.test.ts\n?? .specify/change-bindings/consent-revoke-t074-serialization.json\n?? tests/evidence/t074-consent-serialization/baseline-binding-green.log\n?? tests/evidence/t074-consent-serialization/environment.json",
+  "workingBlobs": {
+    "apps/server/api/src/routes/consents.ts": "afd8ba258bb3771a1facfab8967d868ac1c514d2",
+    "apps/server/api/src/routes/members.ts": "47325fb253e8363134719a7eaf0b335c00ad2300",
+    "tests/integration/consent-revoke-serialization.test.ts": "bb97f1a88fbd20334f63e6f1993d666a39a67476",
+    "specs/001-family-identity-core/contracts/t074-lawful-serialization-supplement.md": "cde7fb5989aa42db1f2cce856b573640533deb9f"
+  },
+  "node": "v26.13.0",
+  "bun": "1.4.4",
+  "command": [
+    "bunx",
+    "vitest",
+    "run",
+    "tests/integration/consent-revoke-serialization.test.ts",
+    "--reporter=default",
+    "--reporter=json",
+    "--outputFile.json=<evidence>/t074-acceptance-green.json"
+  ],
+  "fixtureKeyNames": [
+    "CAREGIVER_DRAFT_COMMIT_KEY",
+    "CAREGIVER_DRAFT_COMMIT_KEY_ID",
+    "PROFESSIONAL_KNOWLEDGE_COMMIT_KEY",
+    "PROFESSIONAL_KNOWLEDGE_COMMIT_KEY_ID"
+  ],
+  "pgvectorImageRef": "pgvector/pgvector:0.8.7-pg18-trixie@sha256:5895949dfcdf308eb0cd31c950c93c14895c77f33fbedfecf1fa511ab1d4bcd2"
+}
+
+ RUN  v3.2.7 <repo>
+
+stdout | tests/integration/consent-revoke-serialization.test.ts > T074 lawful Consent revocation serialization > serializes 'GOAL_FIRST' (dependency='GOAL', bound=false) without a deadlock
+T074_LOCK_TRACE {"winner":"GOAL_FIRST","bound":false,"firstWaiter":{"pid":27087,"usename":"xiaoshuyin_app","wait_event":"transactionid","query":"SELECT id, goal_id, family_id, case_id, version, lifecycle_status, confirmation_state, review_state, problem_formulation_id, problem_formulation_version, baseline_refs, target_description, observation_method, observation_window, protective_conditions, parent_actions, review_point, dependency_refs, participant_responsibilities, saved_by_person_id, confirmed_by_person_id, confirmed_at, supersedes_version, created_at, updated_at FROM goals WHERE case_id=$1 AND lifecycle_status='ACTIVE' FOR UPDATE","blockers":[27088]},"secondWaiter":{"pid":27090,"usename":"xiaoshuyin_app","wait_event":"transactionid","query":"SELECT id FROM families WHERE id = $1 FOR UPDATE","blockers":[27087]},"cycle":[],"statuses":[201,200]}
+
+stdout | tests/integration/consent-revoke-serialization.test.ts > T074 lawful Consent revocation serialization > serializes 'REVOKE_FIRST' (dependency='GOAL', bound=false) without a deadlock
+T074_LOCK_TRACE {"winner":"REVOKE_FIRST","bound":false,"firstWaiter":{"pid":27090,"usename":"xiaoshuyin_app","wait_event":"transactionid","query":"SELECT id, family_id, guardian_person_id, guardian_account_id, purpose,\n  decision, version, onboarding_request_id, bound_person_id, bound_at,\n  case_id, decision_actor_person_id, decision_actor_account_id,\n  disclosure_reference, confirmation_statement_hash,\n  notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id FROM consent_records\n      WHERE id = $1 AND purpose = 'UNDER_14_GUARDIAN_CONSENT' FOR UPDATE","blockers":[27088]},"secondWaiter":{"pid":27087,"usename":"xiaoshuyin_app","wait_event":"transactionid","query":"SELECT id FROM families WHERE id = $1 FOR UPDATE","blockers":[27090]},"cycle":[],"statuses":[200,409]}
+
+stdout | tests/integration/consent-revoke-serialization.test.ts > T074 lawful Consent revocation serialization > serializes 'GOAL_FIRST' (dependency='GOAL', bound=true) without a deadlock
+T074_LOCK_TRACE {"winner":"GOAL_FIRST","bound":true,"firstWaiter":{"pid":27087,"usename":"xiaoshuyin_app","wait_event":"transactionid","query":"SELECT id, goal_id, family_id, case_id, version, lifecycle_status, confirmation_state, review_state, problem_formulation_id, problem_formulation_version, baseline_refs, target_description, observation_method, observation_window, protective_conditions, parent_actions, review_point, dependency_refs, participant_responsibilities, saved_by_person_id, confirmed_by_person_id, confirmed_at, supersedes_version, created_at, updated_at FROM goals WHERE case_id=$1 AND lifecycle_status='ACTIVE' FOR UPDATE","blockers":[27088]},"secondWaiter":{"pid":27090,"usename":"xiaoshuyin_app","wait_event":"transactionid","query":"SELECT id FROM families WHERE id = $1 FOR UPDATE","blockers":[27087]},"cycle":[],"statuses":[201,200]}
+
+stdout | tests/integration/consent-revoke-serialization.test.ts > T074 lawful Consent revocation serialization > serializes 'REVOKE_FIRST' (dependency='GOAL', bound=true) without a deadlock
+T074_LOCK_TRACE {"winner":"REVOKE_FIRST","bound":true,"firstWaiter":{"pid":27090,"usename":"xiaoshuyin_app","wait_event":"transactionid","query":"SELECT id, family_id, guardian_person_id, guardian_account_id, purpose,\n  decision, version, onboarding_request_id, bound_person_id, bound_at,\n  case_id, decision_actor_person_id, decision_actor_account_id,\n  disclosure_reference, confirmation_statement_hash,\n  notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id FROM consent_records\n      WHERE id = $1 AND purpose = 'UNDER_14_GUARDIAN_CONSENT' FOR UPDATE","blockers":[27088]},"secondWaiter":{"pid":27087,"usename":"xiaoshuyin_app","wait_event":"transactionid","query":"SELECT id FROM families WHERE id = $1 FOR UPDATE","blockers":[27090]},"cycle":[],"statuses":[200,409]}
+
+stdout | tests/integration/consent-revoke-serialization.test.ts > T074 lawful Consent revocation serialization > serializes 'GOAL_FIRST' (dependency='FORMULATION', bound=false) without a deadlock
+T074_LOCK_TRACE {"winner":"GOAL_FIRST","bound":false,"firstWaiter":{"pid":27087,"usename":"xiaoshuyin_app","wait_event":"transactionid","query":"SELECT id, goal_id, family_id, case_id, version, lifecycle_status, confirmation_state, review_state, problem_formulation_id, problem_formulation_version, baseline_refs, target_description, observation_method, observation_window, protective_conditions, parent_actions, review_point, dependency_refs, participant_responsibilities, saved_by_person_id, confirmed_by_person_id, confirmed_at, supersedes_version, created_at, updated_at FROM goals WHERE case_id=$1 AND lifecycle_status='ACTIVE' FOR UPDATE","blockers":[27088]},"secondWaiter":{"pid":27090,"usename":"xiaoshuyin_app","wait_event":"transactionid","query":"SELECT id FROM families WHERE id = $1 FOR UPDATE","blockers":[27087]},"cycle":[],"statuses":[201,200]}
+
+stdout | tests/integration/consent-revoke-serialization.test.ts > T074 lawful Consent revocation serialization > serializes 'REVOKE_FIRST' (dependency='FORMULATION', bound=false) without a deadlock
+T074_LOCK_TRACE {"winner":"REVOKE_FIRST","bound":false,"firstWaiter":{"pid":27090,"usename":"xiaoshuyin_app","wait_event":"transactionid","query":"SELECT id, family_id, guardian_person_id, guardian_account_id, purpose,\n  decision, version, onboarding_request_id, bound_person_id, bound_at,\n  case_id, decision_actor_person_id, decision_actor_account_id,\n  disclosure_reference, confirmation_statement_hash,\n  notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id FROM consent_records\n      WHERE id = $1 AND purpose = 'UNDER_14_GUARDIAN_CONSENT' FOR UPDATE","blockers":[27088]},"secondWaiter":{"pid":27087,"usename":"xiaoshuyin_app","wait_event":"transactionid","query":"SELECT id FROM families WHERE id = $1 FOR UPDATE","blockers":[27090]},"cycle":[],"statuses":[200,409]}
+
+stdout | tests/integration/consent-revoke-serialization.test.ts > T074 lawful Consent revocation serialization > serializes 'GOAL_FIRST' (dependency='FORMULATION', bound=true) without a deadlock
+T074_LOCK_TRACE {"winner":"GOAL_FIRST","bound":true,"firstWaiter":{"pid":27087,"usename":"xiaoshuyin_app","wait_event":"transactionid","query":"SELECT id, goal_id, family_id, case_id, version, lifecycle_status, confirmation_state, review_state, problem_formulation_id, problem_formulation_version, baseline_refs, target_description, observation_method, observation_window, protective_conditions, parent_actions, review_point, dependency_refs, participant_responsibilities, saved_by_person_id, confirmed_by_person_id, confirmed_at, supersedes_version, created_at, updated_at FROM goals WHERE case_id=$1 AND lifecycle_status='ACTIVE' FOR UPDATE","blockers":[27088]},"secondWaiter":{"pid":27090,"usename":"xiaoshuyin_app","wait_event":"transactionid","query":"SELECT id FROM families WHERE id = $1 FOR UPDATE","blockers":[27087]},"cycle":[],"statuses":[201,200]}
+
+stdout | tests/integration/consent-revoke-serialization.test.ts > T074 lawful Consent revocation serialization > serializes 'REVOKE_FIRST' (dependency='FORMULATION', bound=true) without a deadlock
+T074_LOCK_TRACE {"winner":"REVOKE_FIRST","bound":true,"firstWaiter":{"pid":27090,"usename":"xiaoshuyin_app","wait_event":"transactionid","query":"SELECT id, family_id, guardian_person_id, guardian_account_id, purpose,\n  decision, version, onboarding_request_id, bound_person_id, bound_at,\n  case_id, decision_actor_person_id, decision_actor_account_id,\n  disclosure_reference, confirmation_statement_hash,\n  notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id FROM consent_records\n      WHERE id = $1 AND purpose = 'UNDER_14_GUARDIAN_CONSENT' FOR UPDATE","blockers":[27088]},"secondWaiter":{"pid":27087,"usename":"xiaoshuyin_app","wait_event":"transactionid","query":"SELECT id FROM families WHERE id = $1 FOR UPDATE","blockers":[27090]},"cycle":[],"statuses":[200,409]}
+
+stdout | tests/integration/consent-revoke-serialization.test.ts > T074 lawful Consent revocation serialization > does not deadlock against lawful first binding of the same unbound consent
+T074_BINDING_LOCK_TRACE {"firstWaiter":{"pid":27087,"usename":"xiaoshuyin_app","wait_event":"advisory","query":"INSERT INTO family_members (family_id, person_id) VALUES ($1, $2)","blockers":[27088]},"secondWaiter":{"pid":27090,"usename":"xiaoshuyin_app","wait_event":"transactionid","query":"SELECT id FROM families WHERE id = $1 FOR UPDATE","blockers":[27087]},"cycle":[],"statuses":[201,200]}
+
+stdout | tests/integration/consent-revoke-serialization.test.ts > T074 lawful Consent revocation serialization > rejects first binding after revoke wins, without a Person, profile, membership or receipt
+T074_BINDING_REVOKE_FIRST_TRACE {"firstWaiter":{"pid":27090,"usename":"xiaoshuyin_app","wait_event":"transactionid","query":"SELECT id, family_id, guardian_person_id, guardian_account_id, purpose,\n  decision, version, onboarding_request_id, bound_person_id, bound_at,\n  case_id, decision_actor_person_id, decision_actor_account_id,\n  disclosure_reference, confirmation_statement_hash,\n  notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id FROM consent_records\n      WHERE id = $1 AND purpose = 'UNDER_14_GUARDIAN_CONSENT' FOR UPDATE","blockers":[27088]},"secondWaiter":{"pid":27087,"usename":"xiaoshuyin_app","wait_event":"transactionid","query":"SELECT id FROM families WHERE id = $1 FOR UPDATE","blockers":[27090]},"cycle":[],"statuses":[200,403]}
+
+{"level":50,"time":1796352993711,"pid":50269,"hostname":"<host>","reqId":"req-44","requestId":"req-44","method":"POST","route":"/api/v1/consents/:id/revoke","sqlstate":"P0001","msg":"unhandled request error"}
+stdout | tests/integration/consent-revoke-serialization.test.ts > T074 lawful Consent revocation serialization > preserves lawful re-consent REQUEST while revoke of its REVOKED predecessor is denied
+T074_RECONSENT_TRACE {"operation":"REQUEST","waiter":{"pid":27087,"usename":"xiaoshuyin_app","wait_event":"transactionid","query":"SELECT age_band, minor_mode, verified_source,\n            guardian_person_id, guardian_consent_record_id, guardian_consent_version\n     FROM person_compliance_profiles WHERE person_id = $1 FOR UPDATE","blockers":[27088]},"deniedStatus":409,"grantVersion":3}
+
+stdout | tests/integration/consent-revoke-serialization.test.ts > T074 lawful Consent revocation serialization > preserves lawful re-consent GRANT while revoke of its REVOKED predecessor is denied
+T074_RECONSENT_TRACE {"operation":"GRANT","waiter":{"pid":27087,"usename":"xiaoshuyin_app","wait_event":"transactionid","query":"SELECT age_band, minor_mode, verified_source,\n            guardian_person_id, guardian_consent_record_id, guardian_consent_version\n     FROM person_compliance_profiles WHERE person_id = $1 FOR UPDATE","blockers":[27088]},"deniedStatus":409,"grantVersion":3}
+
+ ✓ tests/integration/consent-revoke-serialization.test.ts (13 tests) 3267ms
+   ✓ T074 lawful Consent revocation serialization > serializes 'GOAL_FIRST' (dependency='GOAL', bound=false) without a deadlock  339ms
+   ✓ T074 lawful Consent revocation serialization > rolls back propagation, then retries once without altering unrelated consent, source or Family  353ms
+
+ Test Files  1 passed (1)
+      Tests  13 passed (13)
+   Start at  10:56:29
+   Duration  4.32s (transform 441ms, setup 6ms, collect 906ms, tests 3.27s, environment 0ms, prepare 36ms)
+
+JSON report written to <evidence>/t074-acceptance-green.json
