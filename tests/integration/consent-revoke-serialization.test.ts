@@ -197,6 +197,22 @@ describe('T074 lawful Consent revocation serialization', () => {
     return { results: await completed, cycle };
   }
 
+  async function snapshot(f: Awaited<ReturnType<typeof fixture>>) {
+    const { rows: [state] } = await admin.query(
+      `SELECT
+        (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.id) FROM consent_records c WHERE c.family_id=$1) AS consents,
+        (SELECT jsonb_agg(to_jsonb(p) ORDER BY p.person_id) FROM person_compliance_profiles p
+          JOIN family_members m ON m.person_id=p.person_id WHERE m.family_id=$1) AS profiles,
+        (SELECT jsonb_agg(to_jsonb(p) ORDER BY p.id) FROM problem_formulations p WHERE p.family_id=$1) AS formulations,
+        (SELECT jsonb_agg(to_jsonb(g) ORDER BY g.id) FROM goals g WHERE g.family_id=$1) AS goals,
+        (SELECT jsonb_agg(to_jsonb(m) ORDER BY m.id) FROM dialogue_messages m WHERE m.family_id=$1) AS messages,
+        (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.id) FROM business_audit_events a WHERE a.family_id=$1) AS audits,
+        (SELECT jsonb_agg(to_jsonb(k) ORDER BY k.id) FROM idempotency_keys k WHERE k.actor_account_id=$2) AS receipts`,
+      [f.familyId, f.manager.accountId],
+    );
+    return state;
+  }
+
   async function runInObservedOrder(f: Awaited<ReturnType<typeof fixture>>, winner: Winner) {
     const barrier = await admin.connect();
     let first: ReturnType<typeof app.inject> | undefined;
@@ -322,6 +338,7 @@ describe('T074 lawful Consent revocation serialization', () => {
         firstWaiter, secondWaiter, cycle, statuses: results.map(result => result.statusCode),
       }));
       expect(cycle).toEqual([]);
+      expect(secondWaiter.query).toMatch(/FROM families.*FOR UPDATE/s);
       expect(results[0]!.statusCode, results[0]!.body).toBe(201);
       expect(results[1]!.statusCode, results[1]!.body).toBe(200);
       const { rows: [profile] } = await admin.query(
@@ -333,6 +350,173 @@ describe('T074 lawful Consent revocation serialization', () => {
       await barrier.query('ROLLBACK').finally(() => barrier.release());
       await Promise.allSettled([binding, revocation]);
       await admin.query(`DROP TRIGGER ${pause} ON family_members; DROP FUNCTION ${pause}()`);
+    }
+  });
+
+  it('rejects first binding after revoke wins, without a Person, profile, membership or receipt', async () => {
+    const f = await fixture('GOAL', false);
+    const effects = () => admin.query(
+      `SELECT
+        (SELECT count(*)::int FROM persons WHERE created_by_account_id=$1) AS persons,
+        (SELECT count(*)::int FROM family_members WHERE family_id=$2) AS members,
+        (SELECT count(*)::int FROM person_compliance_profiles p JOIN family_members m
+          ON m.person_id=p.person_id WHERE m.family_id=$2) AS profiles,
+        (SELECT count(*)::int FROM business_audit_events WHERE family_id=$2 AND event_type='MEMBER_CREATED') AS member_audits`,
+      [f.manager.accountId, f.familyId],
+    );
+    const before = (await effects()).rows;
+    const bindingRequest = {
+      method: 'POST' as const, url: `/api/v1/families/${f.familyId}/members`,
+      headers: commandHeaders(f.manager.token, 't074-revoke-first-binding'),
+      payload: { ageBand: 'UNDER_14', ageBandSource: 'GUARDIAN_RELAY', guardianConsentId: f.consentId },
+    };
+    const barrier = await admin.connect();
+    let revocation: ReturnType<typeof app.inject> | undefined;
+    let binding: ReturnType<typeof app.inject> | undefined;
+    try {
+      await barrier.query('BEGIN');
+      await barrier.query('SELECT id FROM consent_records WHERE id=$1 FOR UPDATE', [f.consentId]);
+      const { rows: [gate] } = await barrier.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+      revocation = app.inject(f.revokeRequest);
+      const firstWaiter = await waitForBackend([gate!.pid]);
+      binding = app.inject(bindingRequest);
+      const secondWaiter = await waitForBackend([firstWaiter.pid]);
+      await barrier.query('COMMIT');
+      const { results, cycle } = await observeCompletion(revocation, binding, firstWaiter, secondWaiter);
+      console.info('T074_BINDING_REVOKE_FIRST_TRACE', JSON.stringify({
+        firstWaiter, secondWaiter, cycle, statuses: results.map(result => result.statusCode),
+      }));
+      expect(cycle).toEqual([]);
+      expect(secondWaiter.query).toMatch(/FROM families.*FOR UPDATE/s);
+      expect(results[0]!.statusCode, results[0]!.body).toBe(200);
+      expect(results[1]!.statusCode, results[1]!.body).toBe(403);
+      expect(results[1]!.json()).toMatchObject({ code: 'GUARDIAN_CONSENT_REQUIRED' });
+      expect((await effects()).rows).toEqual(before);
+      const { rows: receipts } = await admin.query(
+        'SELECT id FROM idempotency_keys WHERE actor_account_id=$1 AND command_type=$2 AND idempotency_key=$3',
+        [f.manager.accountId, 'MEMBER_CREATE', bindingRequest.headers['idempotency-key']],
+      );
+      expect(receipts).toEqual([]);
+    } finally {
+      await barrier.query('ROLLBACK').finally(() => barrier.release());
+      await Promise.allSettled([revocation, binding]);
+    }
+  });
+
+  it('rolls back propagation, then retries once without altering unrelated consent, source or Family', async () => {
+    const f = await fixture('FORMULATION', true);
+    const otherFamily = await fixture('GOAL', false);
+    const otherRequest = await createConsentRequest(app, f.manager.token, 't074-unrelated-consent');
+    expect(otherRequest.statusCode, otherRequest.body).toBe(201);
+    const otherGrant = await grantConsent(app, f.manager.token, 't074-unrelated-consent', otherRequest.json().requestId);
+    expect(otherGrant.statusCode, otherGrant.body).toBe(201);
+    const readOtherConsent = () => admin.query('SELECT * FROM consent_records WHERE id=$1', [otherGrant.json().id]);
+    const before = await snapshot(f);
+    const otherBefore = await snapshot(otherFamily);
+    const otherConsentBefore = (await readOtherConsent()).rows;
+    const failure = `t074_propagation_${crypto.randomUUID().replaceAll('-', '')}`;
+    await admin.query(`
+      CREATE SEQUENCE ${failure}_seen;
+      GRANT USAGE ON SEQUENCE ${failure}_seen TO xiaoshuyin_app,xiaoshuyin_migrator;
+      CREATE FUNCTION ${failure}() RETURNS trigger LANGUAGE plpgsql AS $failure$
+      BEGIN
+        IF NEW.family_id='${f.familyId}'::uuid AND NEW.event_type='GOAL_REVIEW_STATE_CHANGED' THEN
+          IF EXISTS (SELECT 1 FROM person_compliance_profiles
+              WHERE person_id='${f.childId}'::uuid AND guardian_consent_version=2)
+            AND EXISTS (SELECT 1 FROM problem_formulations
+              WHERE case_id='${f.caseId}'::uuid AND review_state='NEEDS_REVIEW')
+            AND EXISTS (SELECT 1 FROM goals
+              WHERE goal_id='${f.goal.goalId}'::uuid AND review_state='NEEDS_REVIEW') THEN
+            -- A diagnostic sequence is nontransactional: prove the failure
+            -- occurred after all three mutations, never use it as authority.
+            PERFORM nextval('${failure}_seen');
+          END IF;
+          RAISE EXCEPTION 'T074_PROPAGATION_AUDIT_FAILURE';
+        END IF;
+        RETURN NEW;
+      END $failure$;
+      CREATE TRIGGER ${failure} BEFORE INSERT ON business_audit_events
+        FOR EACH ROW EXECUTE FUNCTION ${failure}();
+    `);
+    try {
+      const failed = await app.inject(f.revokeRequest);
+      expect(failed.statusCode, failed.body).toBe(500);
+      const { rows: [observed] } = await admin.query(`SELECT last_value,is_called FROM ${failure}_seen`);
+      expect(observed).toEqual({ last_value: '1', is_called: true });
+      expect(await snapshot(f)).toEqual(before);
+      expect(await snapshot(otherFamily)).toEqual(otherBefore);
+    } finally {
+      await admin.query(`DROP TRIGGER ${failure} ON business_audit_events; DROP FUNCTION ${failure}(); DROP SEQUENCE ${failure}_seen`);
+    }
+    const retried = await app.inject(f.revokeRequest);
+    expect(retried.statusCode, retried.body).toBe(200);
+    const replay = await app.inject(f.revokeRequest);
+    expect(replay.statusCode, replay.body).toBe(200);
+    expect(replay.json()).toEqual(retried.json());
+    const after = await snapshot(f);
+    expect(after.messages).toEqual(before.messages);
+    expect((await readOtherConsent()).rows).toEqual(otherConsentBefore);
+    expect(await snapshot(otherFamily)).toEqual(otherBefore);
+    const { rows: [effects] } = await admin.query(
+      `SELECT
+        (SELECT count(*)::int FROM consent_records WHERE supersedes_id=$1) AS successors,
+        (SELECT count(*)::int FROM business_audit_events WHERE family_id=$2 AND event_type='CONSENT_REVOKED') AS revoke_audits,
+        (SELECT count(*)::int FROM business_audit_events WHERE family_id=$2 AND event_type='GOAL_REVIEW_STATE_CHANGED') AS goal_audits,
+        (SELECT count(*)::int FROM idempotency_keys WHERE actor_account_id=$3
+          AND command_type='GUARDIAN_CONSENT_REVOKE' AND idempotency_key=$4) AS receipts`,
+      [f.consentId, f.familyId, f.manager.accountId, f.revokeRequest.headers['idempotency-key']],
+    );
+    expect(effects).toEqual({ successors: 1, revoke_audits: 1, goal_audits: 1, receipts: 1 });
+    expect(after.formulations).toEqual([expect.objectContaining({ status: 'CONFIRMED', review_state: 'NEEDS_REVIEW' })]);
+    expect(after.goals).toEqual([expect.objectContaining({ lifecycle_status: 'ACTIVE', review_state: 'NEEDS_REVIEW' })]);
+  });
+
+  it.each(['REQUEST', 'GRANT'] as const)('preserves lawful re-consent %s while revoke of its REVOKED predecessor is denied', async operation => {
+    const f = await fixture('GOAL', true);
+    const revoked = await app.inject(f.revokeRequest);
+    expect(revoked.statusCode, revoked.body).toBe(200);
+    const revokedId = revoked.json().id as string;
+    let requestId: string | undefined;
+    if (operation === 'GRANT') {
+      const request = await createConsentRequest(app, f.manager.token, 't074-reconsent-before-lock', {
+        existingSubjectPersonId: f.childId,
+      });
+      expect(request.statusCode, request.body).toBe(201);
+      requestId = request.json().requestId as string;
+    }
+    const barrier = await admin.connect();
+    let command: ReturnType<typeof app.inject> | undefined;
+    try {
+      await barrier.query('BEGIN');
+      await barrier.query('SELECT person_id FROM person_compliance_profiles WHERE person_id=$1 FOR UPDATE', [f.childId]);
+      const { rows: [gate] } = await barrier.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+      command = operation === 'REQUEST'
+        ? createConsentRequest(app, f.manager.token, 't074-reconsent-under-lock', { existingSubjectPersonId: f.childId })
+        : grantConsent(app, f.manager.token, 't074-reconsent-under-lock', requestId!);
+      const waiter = await waitForBackend([gate!.pid]);
+      expect(waiter.query).toMatch(/FROM person_compliance_profiles.*FOR UPDATE/s);
+      const denied = await app.inject({
+        method: 'POST', url: `/api/v1/consents/${revokedId}/revoke`,
+        headers: commandHeaders(f.manager.token, 't074-reconsent-revoke'), payload: {},
+      });
+      expect(denied.statusCode, denied.body).toBe(409);
+      expect(denied.json()).toMatchObject({ code: 'GUARDIAN_CONSENT_ALREADY_GRANTED' });
+      await barrier.query('COMMIT');
+      const completed = await command;
+      expect(completed.statusCode, completed.body).toBe(201);
+      const grant = operation === 'GRANT' ? completed : await grantConsent(
+        app, f.manager.token, 't074-reconsent-after-lock', completed.json().requestId,
+      );
+      expect(grant.statusCode, grant.body).toBe(201);
+      expect(grant.json()).toMatchObject({ decision: 'GRANTED', version: 3, supersedesId: revokedId, boundPersonId: f.childId });
+      const { rows: [profile] } = await admin.query(
+        'SELECT guardian_consent_record_id,guardian_consent_version FROM person_compliance_profiles WHERE person_id=$1', [f.childId],
+      );
+      expect(profile).toEqual({ guardian_consent_record_id: grant.json().id, guardian_consent_version: 3 });
+      console.info('T074_RECONSENT_TRACE', JSON.stringify({ operation, waiter, deniedStatus: denied.statusCode, grantVersion: 3 }));
+    } finally {
+      await barrier.query('ROLLBACK').finally(() => barrier.release());
+      await Promise.allSettled([command]);
     }
   });
 });
