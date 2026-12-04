@@ -372,8 +372,9 @@ describe('T007 real network caregiver execution feedback', () => {
           }
           const payload = mutation.raw?.(canonicalJson(envelope)) ?? canonicalJson(envelope);
           const domain = mutation.domain ?? protocol;
-          const keyId = mutation.keyId ?? values[0];
           const professional = mutation.name === 'Professional domain';
+          const keyId = professional ? process.env.PROFESSIONAL_KNOWLEDGE_COMMIT_KEY_ID!
+            : mutation.keyId ?? values[0];
           const key = professional ? Buffer.from(process.env.PROFESSIONAL_KNOWLEDGE_COMMIT_KEY!,'hex')
             : mutation.name === 'draft domain' ? root
             : createHmac('sha256', root).update(domain+':signing-key').digest();
