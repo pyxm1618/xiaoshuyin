@@ -19,7 +19,7 @@ const implementation = new Set([
 ]);
 const permittedImports = new Map([
   [contracts, new Set(["node:crypto", "zod"])],
-  [reader + ".mjs", new Set(["node:child_process", "node:crypto", "node:path", "node:url",
+  [reader + ".mjs", new Set(["node:child_process", "node:crypto", "node:fs", "node:path", "node:url",
     "../" + contracts])],
   [reader + ".d.mts", new Set(["../" + contracts])],
   ["scripts/check-slice18-scope.mjs", new Set(["node:child_process", "node:path", "node:url", "typescript"])],

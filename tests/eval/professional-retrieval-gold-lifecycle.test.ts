@@ -32,7 +32,7 @@ function observe(index: number, change: Partial<GoldImpactObservation["dependenc
 }
 
 test("a changed relevant dependency selects only referencing cases", () => {
-  expect(assessGoldDependencyImpact(original, observe(0, { hash: hashGoldPayload("changed") })))
+  expect(assessGoldDependencyImpact(original, observe(0, { version: "2", hash: hashGoldPayload("changed") })))
     .toMatchObject({
       status: "NEEDS_REVIEW", error: "REVALIDATION_REQUIRED", affectedCaseIds: ["case-a"],
       unchangedCaseIds: ["case-b"], releaseLevelImpact: false, formalEligibility: false,

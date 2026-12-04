@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { lstatSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 import {
@@ -9,10 +10,14 @@ import {
   assessGoldRevalidationEvent,
   canonicalJsonV1,
   checkGoldPrivacy,
+  checkGoldApprovalEvidence,
+  checkGoldAuthorityEvidence,
+  checkGoldOwnerFacts,
   describeGoldScopedReferences,
   goldDatasetVersion,
   goldFixtureKind,
   hashGoldPayload,
+  matchGoldObservationScope,
   validateGoldDataset,
   parseGoldArtifactJson,
   parseGoldHistoryEvent,
@@ -37,6 +42,7 @@ function git(repo, args, error, input) {
     env: gitEnv,
     input,
     maxBuffer: 32 * 1024 * 1024,
+    timeout: 15000,
   });
   if (result.status !== 0) throw new InvalidStructure(error);
   return result.stdout;
@@ -192,7 +198,7 @@ export function readGoldRelease(request) {
     }
     const read = { ...result, releaseCommitOid: commitOid, artifactIdentities, formalEligibility: false,
       authorityError: "AUTHORITY_UNAVAILABLE" };
-    readArtifacts.set(read, { artifacts, identity: structuredClone(read), scope: "HISTORICAL" });
+    readArtifacts.set(read, { artifacts, identity: structuredClone(read), scope: "STRUCTURE_ONLY" });
     return read;
   } catch (error) {
     return failure(error);
@@ -200,10 +206,11 @@ export function readGoldRelease(request) {
 }
 
 const historyRoot = "eval/professional-retrieval";
+const historyRoots = ["releases", "retirements", "revalidations"].map((root) => historyRoot + "/" + root);
 
 function historyEntries(repo, commitOid, format) {
   const output = git(repo, ["ls-tree", "--full-tree", "-r", "-t", "-z", commitOid, "--",
-    ...["releases", "retirements", "revalidations"].map((root) => historyRoot + "/" + root)], "HISTORY_INCOMPLETE");
+    ...historyRoots], "HISTORY_INCOMPLETE");
   const entries = new Map();
   for (const record of output.toString("utf8").split("\0").filter(Boolean)) {
     const match = /^(040000 tree|100644 blob|100755 blob) ([0-9a-f]+)\t([^\t\r\n]+)$/.exec(record);
@@ -353,12 +360,30 @@ export function inspectGoldReleaseHistory(request, observation) {
       throw new InvalidStructure("HISTORY_INCOMPLETE");
     }
 
+    const graftFile = git(repo, ["rev-parse", "--path-format=absolute", "--git-path", "info/grafts"],
+      "HISTORY_INCOMPLETE").toString().trim();
+    if (!graftFile || lstatSync(graftFile, { throwIfNoEntry: false })) {
+      throw new InvalidStructure("HISTORY_INCOMPLETE");
+    }
+    const priorChanges = git(repo, ["rev-list", "--full-history", "--max-count=1", start, "--", ...historyRoots],
+      "HISTORY_INCOMPLETE").toString().trim();
+    if (priorChanges) throw new InvalidStructure("HISTORY_INCOMPLETE");
+    const priorCommits = new Set(git(repo, ["rev-list", start], "HISTORY_INCOMPLETE")
+      .toString().trim().split("\n"));
+
     const snapshots = new Map();
     const pending = [commitOid];
     while (pending.length) {
       const oid = pending.pop();
       if (snapshots.has(oid)) continue;
       if (snapshots.size >= 2048) throw new InvalidStructure("HISTORY_INCOMPLETE");
+      if (priorCommits.has(oid)) {
+        verifiedObject(repo, format, "commit", oid);
+        const entries = historyEntries(repo, oid, format);
+        if (entries.size) throw new InvalidStructure("HISTORY_INCOMPLETE");
+        snapshots.set(oid, { parents: [], entries });
+        continue;
+      }
       const commit = verifiedObject(repo, format, "commit", oid);
       const header = commit.subarray(0, commit.indexOf("\n\n")).toString("utf8");
       const parents = header.split("\n").filter((line) => line.startsWith("parent "))
@@ -413,7 +438,8 @@ export function inspectGoldReleaseHistory(request, observation) {
       currentError: "CURRENT_OBSERVATION_UNAVAILABLE",
     };
     readArtifacts.set(read, {
-      ...readArtifacts.get(release), identity: structuredClone(read), events: eventsByVersion.get(datasetVersion),
+      ...readArtifacts.get(release), identity: structuredClone(read), scope: "HISTORICAL",
+      events: eventsByVersion.get(datasetVersion),
       ancestry: new Set(snapshots.keys()),
     });
     return read;
@@ -432,6 +458,20 @@ export function readSyntheticGoldForTechnicalTest(request) {
   }
 }
 
+export function checkTechnicalGoldAuthority(readResult, input) {
+  const resolved = readArtifacts.get(readResult);
+  const blocked = (error) => ({ status: "BLOCKED", error, formalEligibility: false });
+  if (!resolved || resolved.scope === "TECHNICAL_ONLY") return blocked("UNVERIFIED_READ_RESULT");
+  if (input?.request?.releaseCommitOid !== resolved.identity.releaseCommitOid) {
+    return blocked("RELEASE_IDENTITY_MISMATCH");
+  }
+  const authority = checkGoldAuthorityEvidence(input.request, input.resolution);
+  if (authority.status !== "TECHNICAL_MATCH") return authority;
+  const owners = checkGoldOwnerFacts(resolved.artifacts, input.request, input.references, input.ownerFacts);
+  if (owners.status !== "TECHNICAL_MATCH") return owners;
+  return checkGoldApprovalEvidence(resolved.artifacts, input.request, input.approvals);
+}
+
 export function projectGoldEvaluationInput(readResult) {
   const resolved = readArtifacts.get(readResult);
   if (!resolved) return failure(new InvalidStructure("UNVERIFIED_READ_RESULT"));
@@ -439,8 +479,8 @@ export function projectGoldEvaluationInput(readResult) {
   const privacy = checkGoldPrivacy(artifacts);
   if (privacy.status === "STRUCTURE_INVALID") return privacy;
   const { manifest, corpusManifest, cases, reviewBindings } = artifacts;
-  const coverage = scope === "HISTORICAL" ? assessGoldCoverage(artifacts) : undefined;
-  const referenceInventory = scope === "HISTORICAL" ? describeGoldScopedReferences(artifacts) : undefined;
+  const coverage = scope !== "TECHNICAL_ONLY" ? assessGoldCoverage(artifacts) : undefined;
+  const referenceInventory = scope !== "TECHNICAL_ONLY" ? describeGoldScopedReferences(artifacts) : undefined;
   const indexed = new Map(cases.map((entry) => [entry.case_id, entry]));
   return structuredClone({
     status: "PROJECTED",
@@ -474,7 +514,7 @@ export function revalidateGoldRelease(request, previousExactIdentity) {
   const read = inspectGoldReleaseHistory(request, request.observation);
   if (read.status !== "STRUCTURE_ONLY") return read;
   const original = readArtifacts.get(previousExactIdentity);
-  if (!original || original.scope !== "HISTORICAL" ||
+  if (!original || original.scope === "TECHNICAL_ONLY" ||
       original.identity.releaseCommitOid !== read.releaseCommitOid ||
       original.identity.manifestHash !== read.manifestHash ||
       original.identity.corpusManifestHash !== read.corpusManifestHash ||
@@ -503,8 +543,12 @@ export function revalidateGoldRelease(request, previousExactIdentity) {
   };
   const comparisonMatches = original.identity.observationCommitOid &&
     matches(before, original.identity.observationCommitOid) && matches(observed, read.observationCommitOid);
-  const impact = comparisonMatches ? assessGoldDependencyImpact(before, observed) : undefined;
-  const comparisonError = request.technicalComparison && !comparisonMatches ? "OBSERVATION_IDENTITY_MISMATCH" : undefined;
+  const scopeMatches = comparisonMatches && matchGoldObservationScope(current.artifacts, before) &&
+    matchGoldObservationScope(current.artifacts, observed);
+  const impact = scopeMatches ? assessGoldDependencyImpact(before, observed) : undefined;
+  let comparisonError;
+  if (request.technicalComparison && !comparisonMatches) comparisonError = "OBSERVATION_IDENTITY_MISMATCH";
+  else if (comparisonMatches && !scopeMatches) comparisonError = "OBSERVATION_DEPENDENCIES_INCOMPLETE";
   const events = current.events;
   const currentEvent = events.at(-1);
   const originalEvents = new Set((original.events ?? []).map((entry) => entry.event.event_hash));

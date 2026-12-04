@@ -374,3 +374,32 @@ test("accepts only a unique successor of an earlier exact release", () => {
   });
 
 });
+
+test("bounds Gold history at a verified empty anchor even with thousands of earlier commits", () => {
+  const actualBase = process.env.GOLD_HISTORY_TEST_BASE;
+  if (actualBase) {
+    git("fetch", process.cwd(), actualBase);
+    git("checkout", "--detach", "FETCH_HEAD");
+    expect(Number(git("rev-list", "--count", "HEAD"))).toBeGreaterThan(2048);
+  } else {
+    const epoch = 1_760_000_000;
+    const commits = Array.from({ length: 2050 }, (_, index) =>
+      "commit refs/heads/main\ncommitter Technical <technical@example.invalid> " + (epoch + index) +
+      " +0000\ndata 4\nbase\n\n").join("");
+    execFileSync("git", ["-C", repo, "fast-import", "--quiet"], { input: commits });
+    git("checkout", "--detach", "refs/heads/main");
+  }
+  const historyStartOid = git("rev-parse", "HEAD");
+  directory = join(repo, "eval/professional-retrieval/releases", version);
+  mkdirSync(directory, { recursive: true });
+  const input = fixture({ marker: null });
+  artifact(input);
+  const releaseCommitOid = commit();
+  const release = {
+    repository: repo, releaseCommitOid, datasetVersion: version, datasetName: input.manifest.dataset_name,
+    manifestHash: input.manifest.manifest_hash, corpusManifestVersion: input.corpusManifest.corpus_manifest_version,
+    corpusManifestHash: input.corpusManifest.corpus_manifest_hash,
+  };
+  expect(inspectGoldReleaseHistory(release, { historyStartOid, commitOid: releaseCommitOid }))
+    .toMatchObject({ historyScope: "HISTORICAL", formalEligibility: false });
+}, 15000);

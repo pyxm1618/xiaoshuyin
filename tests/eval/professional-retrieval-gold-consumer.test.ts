@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import {
+  checkTechnicalGoldAuthority,
   inspectGoldReleaseHistory,
   projectGoldEvaluationInput,
   readGoldRelease,
@@ -45,6 +46,10 @@ test("imports the owner interface and projects only results created by the reade
     const read = readGoldRelease(request);
     expect(read.status).toBe("STRUCTURE_ONLY");
     if (read.status !== "STRUCTURE_ONLY") throw new Error(read.error);
+    expect(checkTechnicalGoldAuthority(read, {
+      request: { releaseCommitOid: "a".repeat(40) },
+      resolution: [], references: [], ownerFacts: {}, approvals: [],
+    })).toMatchObject({ status: "BLOCKED", error: "RELEASE_IDENTITY_MISMATCH", formalEligibility: false });
     let providerCalled = false;
     const injected = {
       ...request, approved: true, formalEligibility: true,
@@ -59,7 +64,7 @@ test("imports the owner interface and projects only results created by the reade
     expect(providerCalled).toBe(false);
     const projection = projectGoldEvaluationInput(read);
     expect(projection).toMatchObject({
-      status: "PROJECTED", scope: "HISTORICAL", formalEligibility: false,
+      status: "PROJECTED", scope: "STRUCTURE_ONLY", formalEligibility: false,
       cases: [{ case_id: "git-case", expected_empty: true }], members: [],
       professionalApprovalBindingHash: manifest.professional_approval_binding_hash,
     });
@@ -73,8 +78,24 @@ test("imports the owner interface and projects only results created by the reade
       .toMatchObject({ status: "BLOCKED", formalEligibility: false, error: "CURRENT_OBSERVATION_UNAVAILABLE" });
     const historical = inspectGoldReleaseHistory(request, { commitOid: releaseCommitOid, historyStartOid });
     if (historical.status !== "STRUCTURE_ONLY") throw new Error(historical.error);
+    expect(projectGoldEvaluationInput(historical)).toMatchObject({ scope: "HISTORICAL", formalEligibility: false });
     writeFileSync(join(repository, "README"), "new technical observation");
     const observationCommitOid = commit();
+    if (projection.status !== "PROJECTED" || projection.referenceInventory?.status !== "MECHANICAL_ONLY") {
+      throw new Error("Expected exact reference inventory");
+    }
+    const dependenciesByReference = new Map<string, GoldImpactObservation["dependencies"][number]>();
+    for (const { owner, type, id, caseId } of projection.referenceInventory.references) {
+      const key = JSON.stringify([owner, type, id]);
+      const dependency = dependenciesByReference.get(key) ?? {
+        dependency: { owner, type, id, version: "1", hash: hashGoldPayload("technical-before"),
+          scopeHash: hashGoldPayload("technical-scope"), status: "VALID", effective_until: null },
+        release_level: false, case_ids: [],
+      };
+      if (caseId === null) dependency.release_level = true;
+      else dependency.case_ids.push(caseId);
+      dependenciesByReference.set(key, dependency);
+    }
     const before: GoldImpactObservation = {
       identity: {
         dataset_name: request.datasetName, dataset_version: request.datasetVersion,
@@ -82,19 +103,12 @@ test("imports the owner interface and projects only results created by the reade
       },
       observation_id: releaseCommitOid, observed_at: "2026-01-01T00:00:00Z",
       environment: "isolated", purpose: "technical", case_ids: manifest.case_ids,
-      dependencies: [{
-        dependency: {
-          owner: "PRIVACY", type: "attestation", id: "synthetic-privacy", version: "1",
-          hash: hashGoldPayload("technical-before"), scopeHash: hashGoldPayload("technical-scope"),
-          status: "VALID", effective_until: null,
-        },
-        release_level: true, case_ids: [],
-      }],
+      dependencies: [...dependenciesByReference.values()],
     };
     const observed: GoldImpactObservation = {
       ...before, observation_id: observationCommitOid, observed_at: "2026-01-02T00:00:00Z",
       dependencies: before.dependencies.map((entry) => ({
-        ...entry, dependency: { ...entry.dependency, status: "INVALID" },
+        ...entry, dependency: { ...entry.dependency, status: entry.dependency.owner === "PRIVACY" ? "INVALID" : "VALID" },
       })),
     };
     const comparison = {
@@ -123,6 +137,20 @@ test("imports the owner interface and projects only results created by the reade
     }, historical)).toMatchObject({
       status: "BLOCKED", formalEligibility: false, impact: { error: "CURRENT_OBSERVATION_STALE" },
     });
+    for (const hideRequired of [true, false]) {
+      const incomplete = (snapshot: GoldImpactObservation): GoldImpactObservation => ({
+        ...snapshot,
+        dependencies: hideRequired ? snapshot.dependencies.filter((entry) => entry.dependency.owner !== "PRIVACY") :
+          snapshot.dependencies.map((entry) => entry.dependency.owner === "PRIVACY" ?
+            { ...entry, release_level: false, case_ids: [] } : entry),
+      });
+      expect(revalidateGoldRelease({
+        ...comparison, technicalComparison: { before: incomplete(before), observed: incomplete(observed) },
+      }, historical)).toMatchObject({
+        status: "BLOCKED", comparisonError: "OBSERVATION_DEPENDENCIES_INCOMPLETE",
+        impact: undefined, formalEligibility: false,
+      });
+    }
     const impact = assessGoldDependencyImpact(before, observed);
     if (impact.status !== "INVALID") throw new Error("Expected isolated dependency failure");
     const event = {

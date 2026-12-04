@@ -5,6 +5,7 @@ import {
   goldCoverageDimensions,
   checkGoldAuthorityEvidence,
   checkGoldApprovalEvidence,
+  checkGoldOwnerFacts,
   checkGoldScopedReferenceEvidence,
   describeGoldScopedReferences,
   hashGoldPayload,
@@ -254,8 +255,35 @@ test("Knowledge evidence must match the exact published content and source set i
     const proofs = payloads.map(({ ref, ...payload }) => ({
       ...ref, ...payload, bindingHash: hashGoldPayload({ requestHash, ref, ...payload }),
     }));
+    return { scopedRequest, proofs };
+  };
+  const verify = (wrong: boolean) => {
+    const { scopedRequest, proofs } = build(wrong);
     return checkGoldScopedReferenceEvidence(input, scopedRequest, proofs);
   };
-  expect(build(false)).toMatchObject({ status: "MECHANICAL_ONLY", formalEligibility: false });
-  expect(build(true)).toMatchObject({ error: "KNOWLEDGE_REFERENCE_MISMATCH" });
+  expect(verify(false)).toMatchObject({ status: "MECHANICAL_ONLY", formalEligibility: false });
+  expect(verify(true)).toMatchObject({ error: "KNOWLEDGE_REFERENCE_MISMATCH" });
+  const { scopedRequest, proofs } = build(false);
+  const ownerFacts = {
+    requestHash: hashGoldPayload(scopedRequest),
+    scene: {
+      scene_id: input.corpusManifest.scene_id, package_version: input.corpusManifest.package_version,
+      productionMembers: input.corpusManifest.members.filter((member) => member.fixture_role === "PRODUCTION_MEMBER")
+        .map(({ knowledge_id, knowledge_version, knowledge_content_hash, source_set_hash }) =>
+          ({ knowledge_id, knowledge_version, knowledge_content_hash, source_set_hash })),
+    },
+    knowledge: input.corpusManifest.members.map(({ fixture_role: _role, ...snapshot }) => snapshot),
+    sources: [...new Map(proofs.filter((proof) => proof.owner === "SOURCE").map((proof) => [
+      proof.id, { ref: proof.id, version: proof.version, contentHash: proof.contentHash, locator: proof.locator },
+    ])).values()],
+  };
+  const check = (facts: unknown) => checkGoldOwnerFacts(input, scopedRequest, proofs, facts);
+  expect(check(ownerFacts)).toEqual({ status: "TECHNICAL_MATCH", formalEligibility: false });
+  expect(check({ ...ownerFacts, scene: { ...ownerFacts.scene, productionMembers: [] } }))
+    .toMatchObject({ error: "CORPUS_MISMATCH" });
+  expect(check({ ...ownerFacts, knowledge: ownerFacts.knowledge.map((snapshot, i) =>
+    i === 0 ? { ...snapshot, knowledge_review_state_at_snapshot: "NEEDS_REVIEW" } : snapshot) }))
+    .toMatchObject({ error: "KNOWLEDGE_REFERENCE_MISMATCH" });
+  expect(check({ ...ownerFacts, sources: ownerFacts.sources.map((source) => ({ ...source, locator: "different" })) }))
+    .toMatchObject({ error: "REFERENCE_INVALID" });
 });

@@ -603,6 +603,10 @@ const revalidationEvent = z.strictObject({
   successor: releaseIdentity.optional(),
 });
 
+function dependencyRelationshipKey(dependency: Pick<z.infer<typeof observedDependency>, "owner" | "type" | "id">) {
+  return canonicalJsonV1([dependency.owner, dependency.type, dependency.id]);
+}
+
 export function parseGoldHistoryEvent(kind: "retirements" | "revalidations", input: unknown) {
   const result = (kind === "retirements" ? retirementEvent : revalidationEvent).safeParse(input);
   if (!result.success || !hasSelfHash(result.data, "event_hash")) return undefined;
@@ -614,8 +618,8 @@ export function parseGoldHistoryEvent(kind: "retirements" | "revalidations", inp
         (event.decision === "MATERIAL_IMPACT") !== (event.successor !== undefined)) return undefined;
     const changed = new Set<string>();
     for (const { before, observed } of event.changed_dependencies) {
-      const key = authorityKey(before);
-      if (changed.has(key) || key !== authorityKey(observed) ||
+      const key = dependencyRelationshipKey(before);
+      if (changed.has(key) || key !== dependencyRelationshipKey(observed) ||
           canonicalJsonV1(before) === canonicalJsonV1(observed) ||
           (event.decision === "NO_MATERIAL_IMPACT" && observed.status !== "VALID")) return undefined;
       changed.add(key);
@@ -647,7 +651,7 @@ function indexDependencyScope(observation: GoldImpactObservation) {
   const cases = new Set(observation.case_ids);
   if (cases.size !== observation.case_ids.length) return undefined;
   for (const entry of observation.dependencies) {
-    const key = authorityKey(entry.dependency);
+    const key = dependencyRelationshipKey(entry.dependency);
     if (index.has(key) || new Set(entry.case_ids).size !== entry.case_ids.length ||
         entry.case_ids.some((id) => !cases.has(id))) return undefined;
     index.set(key, entry);
@@ -854,7 +858,7 @@ export type GoldHistoricalRead = GoldFormalRead & {
 export type GoldHistoryObservation = { commitOid: string; historyStartOid: string };
 export type GoldEvaluationProjection = {
   status: "PROJECTED";
-  scope: "HISTORICAL" | "TECHNICAL_ONLY";
+  scope: "STRUCTURE_ONLY" | "HISTORICAL" | "TECHNICAL_ONLY";
   formalEligibility: false;
   identity: GoldFormalRead | GoldTechnicalRead | GoldHistoricalRead;
   datasetName: string;
@@ -1096,4 +1100,100 @@ export function checkGoldApprovalEvidence(input: unknown, requestInput: unknown,
     expected.delete(proof.bindingId);
   }
   return expected.size === 0 ? { status: "TECHNICAL_MATCH", formalEligibility: false } : blocked("AUTHORITY_UNAVAILABLE");
+}
+
+export function matchGoldObservationScope(artifacts: unknown, observationInput: unknown): boolean {
+  const scoped = describeGoldScopedReferences(artifacts);
+  const observation = impactObservation.safeParse(observationInput);
+  if (scoped.status !== "MECHANICAL_ONLY" || !observation.success) return false;
+  const expected = new Map<string, { releaseLevel: boolean; cases: Set<string> }>();
+  const key = (ref: Pick<GoldScopedReference, "owner" | "type" | "id">) =>
+    canonicalJsonV1([ref.owner, ref.type, ref.id]);
+  for (const ref of scoped.references) {
+    const identity = key(ref);
+    const entry = expected.get(identity) ?? { releaseLevel: false, cases: new Set<string>() };
+    if (ref.caseId === null) entry.releaseLevel = true;
+    else entry.cases.add(ref.caseId);
+    expected.set(identity, entry);
+  }
+  const matched = new Set<string>();
+  for (const entry of observation.data.dependencies) {
+    const identity = key(entry.dependency);
+    const required = expected.get(identity);
+    if (!required) {
+      if (entry.release_level || entry.case_ids.length > 0) return false;
+      continue;
+    }
+    if (matched.has(identity) || entry.release_level !== required.releaseLevel ||
+        entry.case_ids.length !== required.cases.size ||
+        new Set(entry.case_ids).size !== entry.case_ids.length ||
+        entry.case_ids.some((id) => !required.cases.has(id))) return false;
+    matched.add(identity);
+  }
+  return matched.size === expected.size;
+}
+
+const ownerSourceFact = z.strictObject({
+  ref: exactId,
+  version: exactId,
+  contentHash: digest,
+  locator: text,
+});
+
+const goldOwnerFacts = z.strictObject({
+  requestHash: digest,
+  scene: z.strictObject({
+    ...scenePackage,
+    productionMembers: z.array(z.strictObject(knowledgeReference)),
+  }),
+  knowledge: z.array(corpusMember.omit({ fixture_role: true })),
+  sources: z.array(ownerSourceFact),
+});
+
+export type GoldOwnerFacts = z.infer<typeof goldOwnerFacts>;
+
+export function checkGoldOwnerFacts(input: unknown, requestInput: unknown, referencesInput: unknown, factsInput: unknown): GoldAuthorityResolutionResult {
+  const blocked = (error: string): GoldAuthorityResolutionResult => ({
+    status: "BLOCKED", error, formalEligibility: false,
+  });
+  const references = checkGoldScopedReferenceEvidence(input, requestInput, referencesInput);
+  if (references.status !== "MECHANICAL_ONLY") return blocked(references.error);
+  const { corpusManifest } = formalArtifactsSchema.parse(input);
+  const facts = goldOwnerFacts.safeParse(factsInput);
+  if (!facts.success) return blocked("REFERENCE_UNAVAILABLE");
+  const request = authorityRequest.parse(requestInput);
+  if (facts.data.requestHash !== hashGoldPayload(request)) return blocked("REFERENCE_INVALID");
+
+  const identity = ({ knowledge_id, knowledge_version, knowledge_content_hash, source_set_hash }: KnowledgeIdentity) =>
+    ({ knowledge_id, knowledge_version, knowledge_content_hash, source_set_hash });
+  const sorted = (items: readonly unknown[]) => items.map(canonicalJsonV1).sort();
+  const production = corpusManifest.members.filter((member) => member.fixture_role === "PRODUCTION_MEMBER");
+  if (!samePackage(facts.data.scene, corpusManifest) ||
+      canonicalJsonV1(sorted(facts.data.scene.productionMembers)) !== canonicalJsonV1(sorted(production.map(identity)))) {
+    return blocked("CORPUS_MISMATCH");
+  }
+
+  const knowledge = new Map(facts.data.knowledge.map((member) => [knowledgeKey(member), member]));
+  if (knowledge.size !== facts.data.knowledge.length || knowledge.size !== corpusManifest.members.length) {
+    return blocked("REFERENCE_UNAVAILABLE");
+  }
+  for (const { fixture_role: role, ...expected } of corpusManifest.members) {
+    const actual = knowledge.get(knowledgeKey(expected));
+    if (!actual || canonicalJsonV1(actual) !== canonicalJsonV1(expected)) return blocked("KNOWLEDGE_REFERENCE_MISMATCH");
+    if (role === "PRODUCTION_MEMBER" && (!isPublishedAndValid({ ...actual, fixture_role: role }) ||
+      !actual.production_eligible_at_snapshot)) return blocked("DEPENDENCY_INVALID");
+  }
+
+  const sourceEvidence = z.array(referenceEvidence).parse(referencesInput).filter((entry) => entry.owner === "SOURCE");
+  const sources = new Map(facts.data.sources.map((source) => [source.ref, source]));
+  if (sources.size !== facts.data.sources.length ||
+      sources.size !== new Set(sourceEvidence.map((entry) => entry.id)).size) return blocked("REFERENCE_UNAVAILABLE");
+  for (const reference of sourceEvidence) {
+    const source = sources.get(reference.id);
+    if (!source) return blocked("REFERENCE_UNAVAILABLE");
+    if (source.version !== reference.version || source.contentHash !== reference.contentHash ||
+        source.locator !== reference.locator) return blocked("REFERENCE_INVALID");
+  }
+  if (checkGoldPrivacy(facts.data).status === "STRUCTURE_INVALID") return blocked("PRIVACY_GUARD_FAILED");
+  return { status: "TECHNICAL_MATCH", formalEligibility: false };
 }
