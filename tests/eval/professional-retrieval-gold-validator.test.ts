@@ -292,3 +292,37 @@ test("checks every merge parent, rejects alternate introduction and detects graf
   expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid: merge }))
     .toEqual({ status: "STRUCTURE_INVALID", error: "HISTORY_INCOMPLETE" });
 });
+
+test("accepts only a unique successor of an earlier exact release", () => {
+  writeFileSync(join(repo, "README"), "isolated root");
+  const historyStartOid = commit();
+  const roots = join(repo, "eval/professional-retrieval/releases");
+  directory = join(roots, version);
+  mkdirSync(directory, { recursive: true });
+  const input = fixture({ marker: null });
+  artifact(input);
+  const releaseCommitOid = commit();
+  const request = {
+    repository: repo, releaseCommitOid, datasetVersion: version,
+    datasetName: input.manifest.dataset_name, manifestHash: input.manifest.manifest_hash,
+    corpusManifestVersion: input.corpusManifest.corpus_manifest_version,
+    corpusManifestHash: input.corpusManifest.corpus_manifest_hash,
+  };
+  const successor = (datasetVersion: string, predecessorVersion: string, releasedAt = "2026-01-02T00:00:00Z") => {
+    directory = join(roots, datasetVersion);
+    mkdirSync(directory, { recursive: true });
+    artifact(fixture({ marker: null, datasetVersion, predecessorVersion, releasedAt }));
+    return commit();
+  };
+  const valid = successor("s18-test.2", version);
+  expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid: valid }))
+    .toMatchObject({ historyScope: "HISTORICAL", formalEligibility: false });
+  expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid: successor("s18-test.3", version) }))
+    .toEqual({ status: "STRUCTURE_INVALID", error: "SUCCESSOR_INVALID" });
+  git("reset", "--hard", valid);
+  expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid: successor("s18-test.3", "missing.1") }))
+    .toEqual({ status: "STRUCTURE_INVALID", error: "SUCCESSOR_INVALID" });
+  git("reset", "--hard", valid);
+  expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid: successor("s18-test.3", "s18-test.2", timestamp) }))
+    .toEqual({ status: "STRUCTURE_INVALID", error: "SUCCESSOR_INVALID" });
+});

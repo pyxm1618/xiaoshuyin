@@ -12,7 +12,7 @@
       "complete": false
     },
     "RV03": {
-      "covered": "release introduction, restored mutation, retirement mutation, affected-case calculation, actual merge parents, duplicate introduction, deletion and graft detection, review event digest and affected-case binding",
+      "covered": "release introduction, restored mutation, retirement mutation, affected-case calculation, actual merge parents, duplicate introduction, deletion and graft detection, review event digest and affected-case binding, successor accepted only with unique earlier canonical predecessor",
       "complete": false
     },
     "RV04": {
@@ -32,7 +32,7 @@
     {
       "command": "bun run test --run tests/eval/professional-retrieval-gold-*.test.ts",
       "filesPassed": 7,
-      "testsPassed": 64,
+      "testsPassed": 65,
       "testsFailed": 0
     },
     {

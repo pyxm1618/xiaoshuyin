@@ -3,17 +3,23 @@ import { hashGoldPayload } from "../../packages/contracts/src/professional-retri
 export const version = "s18-test.1";
 export const timestamp = "2026-01-01T00:00:00Z";
 
-export function fixture({ marker = "SYNTHETIC", lifecycle = "RELEASED" }: {
+export function fixture({
+  marker = "SYNTHETIC", lifecycle = "RELEASED", datasetVersion = version,
+  predecessorVersion, releasedAt = timestamp,
+}: {
   marker?: string | null;
   lifecycle?: string;
+  datasetVersion?: string;
+  predecessorVersion?: string;
+  releasedAt?: string;
 } = {}) {
-  const identity = { dataset_name: "git-fixture", dataset_version: version };
+  const identity = { dataset_name: "git-fixture", dataset_version: datasetVersion };
   const context = { scene_id: "SYNTHETIC_SCENE", package_version: "v1" };
   const locale = "zh-CN";
   const corpus = { ...context, corpus_manifest_version: "synthetic.1", members: [] };
   const corpusManifest = { ...corpus, corpus_manifest_hash: hashGoldPayload(corpus) };
   const entry = {
-    case_id: "git-case", dataset_version: version, locale, query_text: "合成查询",
+    case_id: "git-case", dataset_version: datasetVersion, locale, query_text: "合成查询",
     query_origin_type: "PROFESSIONALLY_AUTHORED_SYNTHETIC", scenario: "git-structure",
     context, hard_filter_expectations: [], expected_relevant: [], forbidden_results: [],
     label_state: "RESOLVED", expected_empty: true, evaluation_dimensions: ["expected-empty"],
@@ -35,7 +41,8 @@ export function fixture({ marker = "SYNTHETIC", lifecycle = "RELEASED" }: {
     lifecycle_status_at_release: lifecycle, review_state: "CURRENT", validity: "VALID",
     corpus_manifest_version: corpus.corpus_manifest_version, corpus_manifest_hash: corpusManifest.corpus_manifest_hash,
     case_ids: [entry.case_id], case_hashes: caseHashes, review_bindings_hash: hashGoldPayload(reviewBindings),
-    professional_approval_binding_hash: hashGoldPayload(binding), created_at: timestamp, released_at: timestamp,
+    professional_approval_binding_hash: hashGoldPayload(binding), created_at: timestamp, released_at: releasedAt,
+    ...(predecessorVersion ? { predecessor_dataset_version: predecessorVersion } : {}),
   };
   return { manifest: { ...manifest, manifest_hash: hashGoldPayload(manifest) }, corpusManifest, cases, reviewBindings };
 }
