@@ -184,7 +184,7 @@ export function readGoldRelease(request) {
 
 const historyRoot = "eval/professional-retrieval";
 
-function historyEntries(repo, commitOid) {
+function historyEntries(repo, commitOid, format) {
   const output = git(repo, ["ls-tree", "--full-tree", "-r", "-t", "-z", commitOid, "--",
     ...["releases", "retirements", "revalidations"].map((root) => historyRoot + "/" + root)], "HISTORY_INCOMPLETE");
   const entries = new Map();
@@ -192,6 +192,7 @@ function historyEntries(repo, commitOid) {
     const match = /^(040000 tree|100644 blob|100755 blob) ([0-9a-f]+)\t([^\t\r\n]+)$/.exec(record);
     if (!match) throw new InvalidStructure("HISTORY_INCOMPLETE");
     const [root, ...segments] = match[3].slice(historyRoot.length + 1).split("/");
+    if (match[1] === "040000 tree") verifiedObject(repo, format, "tree", match[2]);
     if (segments.length === 0 && match[1] === "040000 tree") continue;
     if (root === "releases") {
       if (segments.length === 1 && match[1] === "040000 tree" &&
@@ -332,7 +333,13 @@ export function inspectGoldReleaseHistory(request, observation) {
       if (!parents.every((parent) => parent.length === oid.length && /^[0-9a-f]+$/.test(parent))) {
         throw new InvalidStructure("HISTORY_INCOMPLETE");
       }
-      snapshots.set(oid, { parents, entries: historyEntries(repo, oid) });
+      const gitParents = git(repo, ["rev-list", "--parents", "-1", oid], "HISTORY_INCOMPLETE")
+        .toString().trim().split(" ");
+      if (gitParents.join(" ") !== [oid, ...parents].join(" ")) throw new InvalidStructure("HISTORY_INCOMPLETE");
+      const rootTreeOid = /^tree ([0-9a-f]+)\n/.exec(header)?.[1];
+      if (!rootTreeOid || rootTreeOid.length !== oid.length) throw new InvalidStructure("HISTORY_INCOMPLETE");
+      verifiedObject(repo, format, "tree", rootTreeOid);
+      snapshots.set(oid, { parents, entries: historyEntries(repo, oid, format) });
       pending.push(...parents);
     }
 

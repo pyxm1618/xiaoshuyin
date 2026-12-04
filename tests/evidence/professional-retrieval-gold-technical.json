@@ -4,7 +4,7 @@
   "scope": "LOCAL_TECHNICAL_EVIDENCE",
   "verification": {
     "RV01": {
-      "covered": "strict raw JSON, fixed Git inventory, raw and semantic identities",
+      "covered": "strict raw JSON, fixed Git inventory, raw and semantic identities, missing artifact, formal marker, unknown schema and duplicate raw keys in real Git",
       "complete": false
     },
     "RV02": {
@@ -32,7 +32,7 @@
     {
       "command": "bun run test --run tests/eval/professional-retrieval-gold-*.test.ts",
       "filesPassed": 7,
-      "testsPassed": 59,
+      "testsPassed": 60,
       "testsFailed": 0
     },
     {

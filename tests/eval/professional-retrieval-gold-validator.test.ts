@@ -224,3 +224,32 @@ test("distinguishes first publication from later observation and detects restore
   expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid: commit() }))
     .toEqual({ status: "STRUCTURE_INVALID", error: "IMMUTABLE_RELEASE_MODIFIED" });
 });
+
+test("formal Git reading rejects missing artifacts, marker, wrong schema version and duplicate keys", () => {
+  directory = join(repo, "eval/professional-retrieval/releases", version);
+  mkdirSync(directory, { recursive: true });
+  const input = fixture({ marker: null });
+  artifact(input);
+  const base = commit();
+  const request = {
+    repository: repo, releaseCommitOid: base, datasetVersion: version,
+    datasetName: input.manifest.dataset_name, manifestHash: input.manifest.manifest_hash,
+    corpusManifestVersion: input.corpusManifest.corpus_manifest_version,
+    corpusManifestHash: input.corpusManifest.corpus_manifest_hash,
+  };
+  const manifestPath = join(directory, "manifest.json");
+  const casesPath = join(directory, "cases.json");
+  const mutations: [() => void, string][] = [
+    [() => rmSync(casesPath), "RELEASE_INVENTORY_MISMATCH"],
+    [() => artifact(), "INVALID_ARTIFACT_SCHEMA"],
+    [() => writeFileSync(manifestPath, JSON.stringify({ ...input.manifest, schema_version: "2" })), "INVALID_ARTIFACT_SCHEMA"],
+    [() => writeFileSync(manifestPath, '{"schema_version":"2",' + JSON.stringify(input.manifest).slice(1)), "INVALID_ARTIFACT_JSON"],
+  ];
+  for (const [mutate, error] of mutations) {
+    mutate();
+    expect(readGoldRelease({ ...request, releaseCommitOid: commit() })).toEqual({
+      status: "STRUCTURE_INVALID", error,
+    });
+    git("reset", "--hard", base);
+  }
+});
