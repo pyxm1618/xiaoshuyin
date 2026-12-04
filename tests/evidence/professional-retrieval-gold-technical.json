@@ -8,15 +8,15 @@
       "complete": false
     },
     "RV02": {
-      "covered": "privacy scan and technical authority evidence binding, complete case-scoped reference sets and locator binding to exact request, complete 18-dimension witness matrix with each dimension independently removed, Gold-only staff reviewer qualification and permitted-use proof binding, Knowledge proof content and source-set hash matches exact corpus member",
+      "covered": "privacy scan and technical authority evidence binding, complete case-scoped reference sets and locator binding to exact request, complete 18-dimension witness matrix with each dimension independently removed, Gold-only staff reviewer qualification and permitted-use proof binding, Knowledge proof content and source-set hash matches exact corpus member, sealed release commit, Scene production inventory and Knowledge/source owner facts",
       "complete": false
     },
     "RV03": {
-      "covered": "release introduction, restored mutation, retirement mutation, affected-case calculation, actual merge parents, duplicate introduction, deletion and graft detection, review event digest and affected-case binding, successor accepted only with unique earlier canonical predecessor, canonical material-impact event joins exact successor; forged successor hash rejected",
+      "covered": "release introduction, restored mutation, retirement mutation, affected-case calculation, actual merge parents, duplicate introduction, deletion and graft detection, review event digest and affected-case binding, successor accepted only with unique earlier canonical predecessor, canonical material-impact event joins exact successor; forged successor hash rejected, verified history anchor tested on inherited actual Main; omitted or mis-scoped dependencies rejected and version drift assessed",
       "complete": false
     },
     "RV04": {
-      "covered": "direct typed import, projection provenance, synthetic isolation and blocked revalidation, real Git permanent-invalidation event read and global affected inventory, explicit observation identity mismatch and stale timestamp rejection",
+      "covered": "direct typed import, projection provenance, synthetic isolation and blocked revalidation, real Git permanent-invalidation event read and global affected inventory, explicit observation identity mismatch and stale timestamp rejection, structure-only projection distinguished from historical projection",
       "complete": false
     },
     "RV05": {
@@ -32,7 +32,7 @@
     {
       "command": "bun run test --run tests/eval/professional-retrieval-gold-*.test.ts",
       "filesPassed": 7,
-      "testsPassed": 67,
+      "testsPassed": 68,
       "testsFailed": 0
     },
     {
@@ -1630,6 +1630,55 @@
       "path": "tests/eval/professional-retrieval-gold-validator.test.ts",
       "testLine": 73,
       "scope": "TECHNICAL_SUBSET"
+    }
+  },
+  "auditedRepairVerification": {
+    "subjectCommit": "e3a4f72c81c4b98a77e2ee367321828d9e9fafd6",
+    "subjectTree": "598dacc5208ae931d96f53b46c7e6e4149f2f613",
+    "baseCommit": "d7ae2d18dfe057afba55e3f16a14035540fe7480",
+    "auditedPreRepairCommit": "724fdea9e48d09b2e086e12d3aa239ccb3d7b954",
+    "localOutputEvidence": [
+      {
+        "commands": [
+          "bun run test --run tests/eval/professional-retrieval-gold-*.test.ts"
+        ],
+        "exitCode": 0,
+        "passed": 68,
+        "sha256": "dec47225c39b50af4862f37b28622c67e274cc0b1e8634c241ed876c96fca28a"
+      },
+      {
+        "commands": [
+          "bun run typecheck",
+          "bunx tsc --noEmit --target ES2024 --module NodeNext --moduleResolution NodeNext --strict --skipLibCheck --allowImportingTsExtensions tests/eval/professional-retrieval-gold-consumer.test.ts",
+          "bun run guard:static"
+        ],
+        "exitCode": 0,
+        "sha256": "848f62c5fd614dbcdbc0a9afb8534383e8165cbe01c385e753f9121f3568087c"
+      },
+      {
+        "commands": [
+          "node .specify/scripts/validate-governance.mjs",
+          "node .specify/scripts/validate-change-governance.mjs --base d7ae2d18dfe057afba55e3f16a14035540fe7480 --head e3a4f72c",
+          "node scripts/check-slice18-scope.mjs d7ae2d18dfe057afba55e3f16a14035540fe7480 e3a4f72c81c4b98a77e2ee367321828d9e9fafd6",
+          "git diff d7ae2d18...e3a4f72c --check"
+        ],
+        "exitCode": 0,
+        "sha256": "d676a3513a43032d9fda6ed00fd1d445f1b7cf972e5766b7ed16bf275ae57854"
+      }
+    ],
+    "redGreen": {
+      "test": "bounds Gold history at a verified empty anchor even with thousands of earlier commits",
+      "red": {
+        "implementation": "724fdea9e48d09b2e086e12d3aa239ccb3d7b954",
+        "expectedFailure": "HISTORY_INCOMPLETE",
+        "outputSha256": "8dc03c91a4a2ab3eca4a3a93d17d12d0864854832ef0c716e9e59b7f0c70693e"
+      },
+      "green": {
+        "implementation": "e3a4f72c81c4b98a77e2ee367321828d9e9fafd6",
+        "result": "HISTORICAL",
+        "includedInFullTargetedRun": true,
+        "alsoVerifiedAgainstActualHistoryBase": "d7ae2d18dfe057afba55e3f16a14035540fe7480"
+      }
     }
   }
 }
