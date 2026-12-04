@@ -38,7 +38,8 @@ export function fixture({
   const entries = caseScopedMember ? [
     { ...entry, expected_empty: false, evaluation_dimensions: ["SHORT_AMBIGUOUS"],
       expected_relevant: [{ ...knowledge, relevance: "PRIMARY", label_rationale: "隔离技术样例" }] },
-    { ...entry, case_id: "git-case-unaffected", evaluation_dimensions: ["EXPECTED_EMPTY"] },
+    { ...entry, case_id: "git-case-unaffected", evaluation_dimensions: ["EXPECTED_EMPTY"],
+      professional_approval_binding_id: "git-binding-second" },
   ] : [entry];
   const cases = entries.map((item) => ({ ...item, case_hash: hashGoldPayload(item) }));
   const caseHashes = Object.fromEntries(cases.map((item) => [item.case_id, item.case_hash]));
@@ -46,17 +47,26 @@ export function fixture({
     ...identity, ...context, binding_id: entry.professional_approval_binding_id,
     real_staff_assignment_ref: "synthetic-staff", capability: "PROFESSIONAL_REVIEW",
     reviewer_identity_ref: "synthetic-reviewer", qualification_ref: "synthetic-qualification",
-    qualification_scope: "synthetic", approval_scope: "synthetic", case_hashes: caseHashes,
+    qualification_scope: "synthetic", approval_scope: "synthetic",
+    case_hashes: caseScopedMember ? Object.fromEntries(Object.entries(caseHashes).slice(0, 1)) : caseHashes,
     corpus_manifest_hash: corpusManifest.corpus_manifest_hash, source_refs: ["synthetic-source"],
     reviewed_at: timestamp, approval_status: "APPROVED", effective_ref: "synthetic-effective",
   };
-  const reviewBindings = [{ ...binding, binding_hash: hashGoldPayload(binding) }];
+  const secondBinding = {
+    ...binding, binding_id: "git-binding-second", real_staff_assignment_ref: "synthetic-staff-second",
+    reviewer_identity_ref: "synthetic-reviewer-second", qualification_ref: "synthetic-qualification-second",
+    case_hashes: Object.fromEntries(Object.entries(caseHashes).slice(1)),
+  };
+  const reviewBindings = (caseScopedMember ? [binding, secondBinding] : [binding])
+    .map((item) => ({ ...item, binding_hash: hashGoldPayload(item) }));
   const manifest = {
     ...identity, ...(marker === null ? {} : { fixture_kind: marker }), locale, schema_version: "1",
     lifecycle_status_at_release: lifecycle, review_state: "CURRENT", validity: "VALID",
     corpus_manifest_version: corpus.corpus_manifest_version, corpus_manifest_hash: corpusManifest.corpus_manifest_hash,
     case_ids: cases.map((item) => item.case_id), case_hashes: caseHashes, review_bindings_hash: hashGoldPayload(reviewBindings),
-    professional_approval_binding_hash: hashGoldPayload(binding), created_at: timestamp, released_at: releasedAt,
+    professional_approval_binding_hash: caseScopedMember ?
+      hashGoldPayload(reviewBindings.map((item) => item.binding_hash)) : hashGoldPayload(binding),
+    created_at: timestamp, released_at: releasedAt,
     ...(predecessorVersion ? { predecessor_dataset_version: predecessorVersion } : {}),
   };
   return { manifest: { ...manifest, manifest_hash: hashGoldPayload(manifest) }, corpusManifest, cases, reviewBindings };

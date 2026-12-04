@@ -134,20 +134,28 @@ test("imports the owner interface and projects only results created by the reade
         affectedCaseIds: manifest.case_ids, unchangedCaseIds: [],
       },
     });
-    const localKnowledgeFailure: GoldImpactObservation = {
-      ...observed,
-      dependencies: before.dependencies.map((entry) => ({
-        ...entry, dependency: { ...entry.dependency,
-          status: entry.dependency.owner === "KNOWLEDGE" ? "INVALID" : "VALID" },
-      })),
-    };
-    expect(revalidateGoldRelease({
-      ...comparison, technicalComparison: { before, observed: localKnowledgeFailure },
-    }, historical)).toMatchObject({
-      status: "BLOCKED", formalEligibility: false,
-      impact: { status: "INVALID", releaseLevelImpact: true,
-        affectedCaseIds: ["git-case"], unchangedCaseIds: ["git-case-unaffected"] },
-    });
+    for (const isAffected of [
+      (dependency: GoldImpactObservation["dependencies"][number]["dependency"]) => dependency.owner === "KNOWLEDGE",
+      (dependency: GoldImpactObservation["dependencies"][number]["dependency"]) =>
+        dependency.owner === "QUALIFICATION" && dependency.id === "synthetic-qualification",
+      (dependency: GoldImpactObservation["dependencies"][number]["dependency"]) =>
+        dependency.owner === "STAFF" && dependency.id === "synthetic-reviewer",
+    ]) {
+      const localFailure: GoldImpactObservation = {
+        ...observed,
+        dependencies: before.dependencies.map((entry) => ({
+          ...entry, dependency: { ...entry.dependency,
+            status: isAffected(entry.dependency) ? "INVALID" : "VALID" },
+        })),
+      };
+      expect(revalidateGoldRelease({
+        ...comparison, technicalComparison: { before, observed: localFailure },
+      }, historical)).toMatchObject({
+        status: "BLOCKED", formalEligibility: false,
+        impact: { status: "INVALID", releaseLevelImpact: true,
+          affectedCaseIds: ["git-case"], unchangedCaseIds: ["git-case-unaffected"] },
+      });
+    }
     expect(revalidateGoldRelease(comparison, { ...historical }))
       .toMatchObject({ error: "RELEASE_IDENTITY_MISMATCH" });
     expect(revalidateGoldRelease({

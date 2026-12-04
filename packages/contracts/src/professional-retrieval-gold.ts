@@ -928,15 +928,17 @@ export function describeGoldScopedReferences(input: unknown) {
     if (member.source_provenance_ref) add("SOURCE", "locator", member.source_provenance_ref, null);
   }
   for (const binding of reviewBindings) {
-    add("STAFF", "assignment", binding.real_staff_assignment_ref, null);
-    add("STAFF", "reviewer", binding.reviewer_identity_ref, null);
-    add("QUALIFICATION", "scope", binding.qualification_ref, null);
-    add("GOLD", "approval", binding.binding_id, null);
-    for (const source of binding.source_refs) add("SOURCE", "locator", source, null);
+    const scopes = [null, ...Object.keys(binding.case_hashes)];
+    for (const caseId of scopes) {
+      add("STAFF", "assignment", binding.real_staff_assignment_ref, caseId);
+      add("STAFF", "reviewer", binding.reviewer_identity_ref, caseId);
+      add("QUALIFICATION", "scope", binding.qualification_ref, caseId);
+      add("GOLD", "approval", binding.binding_id, caseId);
+      for (const source of binding.source_refs) add("SOURCE", "locator", source, caseId);
+    }
   }
   for (const entry of cases) {
     const caseId = entry.case_id;
-    add("GOLD", "approval", entry.professional_approval_binding_id, caseId);
     for (const ref of entry.requirement_refs) add("POLICY", "requirement", ref, caseId);
     for (const ref of [...entry.hard_filter_expectations, ...entry.forbidden_results]) {
       for (const id of ref.authority_refs) add("POLICY", "authority", id, caseId);
