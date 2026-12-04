@@ -1,3 +1,4 @@
+import { fixture, timestamp, version } from "./professional-retrieval-gold-fixtures";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -5,47 +6,9 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { hashGoldPayload } from "../../packages/contracts/src/professional-retrieval-gold";
+import { inspectGoldReleaseHistory, readGoldRelease } from "../../scripts/validate-professional-retrieval-gold.mjs";
 
 const cli = fileURLToPath(new URL("../../scripts/validate-professional-retrieval-gold.mjs", import.meta.url));
-const version = "s18-test.1";
-const timestamp = "2026-01-01T00:00:00Z";
-
-function fixture({ marker = "SYNTHETIC", lifecycle = "RELEASED" }: {
-  marker?: string | null;
-  lifecycle?: string;
-} = {}) {
-  const identity = { dataset_name: "git-fixture", dataset_version: version };
-  const context = { scene_id: "SYNTHETIC_SCENE", package_version: "v1" };
-  const locale = "zh-CN";
-  const corpus = { ...context, corpus_manifest_version: "synthetic.1", members: [] };
-  const corpusManifest = { ...corpus, corpus_manifest_hash: hashGoldPayload(corpus) };
-  const entry = {
-    case_id: "git-case", dataset_version: version, locale, query_text: "合成查询",
-    query_origin_type: "PROFESSIONALLY_AUTHORED_SYNTHETIC", scenario: "git-structure",
-    context, hard_filter_expectations: [], expected_relevant: [], forbidden_results: [],
-    label_state: "RESOLVED", expected_empty: true, evaluation_dimensions: ["expected-empty"],
-    rationale: "合成", requirement_refs: ["S18-A03"], professional_approval_binding_id: "git-binding",
-  };
-  const cases = [{ ...entry, case_hash: hashGoldPayload(entry) }];
-  const caseHashes = { [entry.case_id]: hashGoldPayload(entry) };
-  const binding = {
-    ...identity, ...context, binding_id: entry.professional_approval_binding_id,
-    real_staff_assignment_ref: "synthetic-staff", capability: "PROFESSIONAL_REVIEW",
-    reviewer_identity_ref: "synthetic-reviewer", qualification_ref: "synthetic-qualification",
-    qualification_scope: "synthetic", approval_scope: "synthetic", case_hashes: caseHashes,
-    corpus_manifest_hash: corpusManifest.corpus_manifest_hash, source_refs: ["synthetic-source"],
-    reviewed_at: timestamp, approval_status: "APPROVED", effective_ref: "synthetic-effective",
-  };
-  const reviewBindings = [{ ...binding, binding_hash: hashGoldPayload(binding) }];
-  const manifest = {
-    ...identity, ...(marker === null ? {} : { fixture_kind: marker }), locale, schema_version: "1",
-    lifecycle_status_at_release: lifecycle, review_state: "CURRENT", validity: "VALID",
-    corpus_manifest_version: corpus.corpus_manifest_version, corpus_manifest_hash: corpusManifest.corpus_manifest_hash,
-    case_ids: [entry.case_id], case_hashes: caseHashes, review_bindings_hash: hashGoldPayload(reviewBindings),
-    professional_approval_binding_hash: hashGoldPayload(binding), created_at: timestamp, released_at: timestamp,
-  };
-  return { manifest: { ...manifest, manifest_hash: hashGoldPayload(manifest) }, corpusManifest, cases, reviewBindings };
-}
 
 let repo: string;
 let directory: string;
@@ -182,3 +145,261 @@ test("rejects a tree entry declaring blob mode whose actual object is an annotat
     "commit-tree", newOid, "-p", original, "-m", "Synthetic type mismatch");
   reject(malformedCommit, "ARTIFACT_NOT_REGULAR");
 });
+
+test("reads only the exact four release blobs and distinguishes raw bytes from the manifest hash", () => {
+  directory = join(repo, "eval/professional-retrieval/releases", version);
+  mkdirSync(directory, { recursive: true });
+  const input = fixture({ marker: null });
+  artifact(input);
+  const request = {
+    repository: repo, releaseCommitOid: commit(), datasetVersion: version,
+    datasetName: input.manifest.dataset_name, manifestHash: input.manifest.manifest_hash,
+    corpusManifestVersion: input.corpusManifest.corpus_manifest_version,
+    corpusManifestHash: input.corpusManifest.corpus_manifest_hash,
+  };
+  const initial = readGoldRelease(request);
+  if (initial.status !== "STRUCTURE_ONLY") throw new Error(initial.error);
+  expect(initial).toMatchObject({
+    status: "STRUCTURE_ONLY", authorityStatus: "UNAVAILABLE", formalEligibility: false,
+    manifestHash: request.manifestHash,
+  });
+  writeFileSync(join(directory, "manifest.json"), JSON.stringify(input.manifest, null, 2));
+  const reformatted = readGoldRelease({ ...request, releaseCommitOid: commit() });
+  expect(initial.status).toBe("STRUCTURE_ONLY");
+  expect(reformatted.status).toBe("STRUCTURE_ONLY");
+  if (reformatted.status !== "STRUCTURE_ONLY") throw new Error("Read failed");
+  expect(reformatted.manifestHash).toBe(initial.manifestHash);
+  expect(reformatted.artifactIdentities.manifest.rawHash).not.toBe(initial.artifactIdentities.manifest.rawHash);
+  expect(reformatted.artifactIdentities.manifest.semanticHash).toBe(initial.artifactIdentities.manifest.semanticHash);
+  expect(initial.artifactIdentities.cases.semanticHash).toBe(hashGoldPayload(input.cases));
+  expect(readGoldRelease(request)).toEqual(initial);
+
+  writeFileSync(join(directory, "extra.json"), "{}");
+  expect(readGoldRelease({ ...request, releaseCommitOid: commit() })).toEqual({
+    status: "STRUCTURE_INVALID", error: "RELEASE_INVENTORY_MISMATCH",
+  });
+});
+
+test("distinguishes first publication from later observation and detects restored mutations", () => {
+  writeFileSync(join(repo, "README"), "isolated history");
+  const historyStartOid = commit();
+  directory = join(repo, "eval/professional-retrieval/releases", version);
+  mkdirSync(directory, { recursive: true });
+  const input = fixture({ marker: null });
+  artifact(input);
+  const request = {
+    repository: repo, releaseCommitOid: commit(), datasetVersion: version,
+    datasetName: input.manifest.dataset_name, manifestHash: input.manifest.manifest_hash,
+    corpusManifestVersion: input.corpusManifest.corpus_manifest_version,
+    corpusManifestHash: input.corpusManifest.corpus_manifest_hash,
+  };
+  writeFileSync(join(repo, "README"), "later observation");
+  const commitOid = commit();
+  expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid })).toMatchObject({
+    historyScope: "HISTORICAL", observationCommitOid: commitOid, formalEligibility: false,
+    currentError: "CURRENT_OBSERVATION_UNAVAILABLE",
+  });
+  expect(inspectGoldReleaseHistory({ ...request, releaseCommitOid: commitOid }, { historyStartOid, commitOid }))
+    .toEqual({ status: "STRUCTURE_INVALID", error: "RELEASE_INTRODUCTION_MISMATCH" });
+  const retirementDirectory = join(repo, "eval/professional-retrieval/retirements");
+  mkdirSync(retirementDirectory, { recursive: true });
+  const retirement = {
+    schema_version: "1", dataset_name: request.datasetName, dataset_version: version,
+    release_commit_oid: request.releaseCommitOid, manifest_hash: request.manifestHash,
+    event_id: "technical-retirement", previous_event_hash: null, recorded_at: timestamp,
+    reason: "isolated technical fixture", owner_decision_ref: "synthetic-reference",
+  };
+  const eventPath = join(retirementDirectory, version + ".json");
+  const eventJson = JSON.stringify({ ...retirement, event_hash: hashGoldPayload(retirement) });
+  writeFileSync(join(retirementDirectory, "wrong-version.json"), eventJson);
+  expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid: commit() }))
+    .toEqual({ status: "STRUCTURE_INVALID", error: "EVENT_CONFLICT" });
+  git("reset", "--hard", commitOid);
+  mkdirSync(retirementDirectory, { recursive: true });
+  writeFileSync(eventPath, eventJson);
+  const retirementCommit = commit();
+  expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid: retirementCommit })).toMatchObject({
+    historicalEvents: [{ kind: "retirements", commitOid: retirementCommit }],
+    currentError: "CURRENT_OBSERVATION_UNAVAILABLE", formalEligibility: false,
+  });
+  writeFileSync(eventPath, "{}");
+  expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid: commit() }))
+    .toEqual({ status: "STRUCTURE_INVALID", error: "EVENT_CONFLICT" });
+  git("reset", "--hard", retirementCommit);
+  writeFileSync(join(directory, "manifest.json"), "{}");
+  commit();
+  artifact(input);
+  expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid: commit() }))
+    .toEqual({ status: "STRUCTURE_INVALID", error: "IMMUTABLE_RELEASE_MODIFIED" });
+});
+
+test("formal Git reading rejects missing artifacts, marker, wrong schema version and duplicate keys", () => {
+  directory = join(repo, "eval/professional-retrieval/releases", version);
+  mkdirSync(directory, { recursive: true });
+  const input = fixture({ marker: null });
+  artifact(input);
+  const base = commit();
+  const request = {
+    repository: repo, releaseCommitOid: base, datasetVersion: version,
+    datasetName: input.manifest.dataset_name, manifestHash: input.manifest.manifest_hash,
+    corpusManifestVersion: input.corpusManifest.corpus_manifest_version,
+    corpusManifestHash: input.corpusManifest.corpus_manifest_hash,
+  };
+  const manifestPath = join(directory, "manifest.json");
+  const casesPath = join(directory, "cases.json");
+  const mutations: [() => void, string][] = [
+    [() => rmSync(casesPath), "RELEASE_INVENTORY_MISMATCH"],
+    [() => rmSync(join(directory, "corpus-manifest.json")), "CORPUS_UNAVAILABLE"],
+    [() => artifact(), "INVALID_ARTIFACT_SCHEMA"],
+    [() => writeFileSync(manifestPath, JSON.stringify({ ...input.manifest, schema_version: "2" })), "INVALID_ARTIFACT_SCHEMA"],
+    [() => writeFileSync(manifestPath, '{"schema_version":"2",' + JSON.stringify(input.manifest).slice(1)), "INVALID_ARTIFACT_JSON"],
+  ];
+  for (const [mutate, error] of mutations) {
+    mutate();
+    expect(readGoldRelease({ ...request, releaseCommitOid: commit() })).toEqual({
+      status: "STRUCTURE_INVALID", error,
+    });
+    git("reset", "--hard", base);
+  }
+});
+
+test("checks every merge parent, rejects alternate introduction and detects grafted ancestry", () => {
+  writeFileSync(join(repo, "README"), "isolated root");
+  const historyStartOid = commit();
+  directory = join(repo, "eval/professional-retrieval/releases", version);
+  mkdirSync(directory, { recursive: true });
+  const input = fixture({ marker: null });
+  artifact(input);
+  const releaseCommitOid = commit();
+  const request = {
+    repository: repo, releaseCommitOid, datasetVersion: version,
+    datasetName: input.manifest.dataset_name, manifestHash: input.manifest.manifest_hash,
+    corpusManifestVersion: input.corpusManifest.corpus_manifest_version,
+    corpusManifestHash: input.corpusManifest.corpus_manifest_hash,
+  };
+  const releaseTree = git("rev-parse", releaseCommitOid + "^{tree}");
+  const priorTree = git("rev-parse", historyStartOid + "^{tree}");
+  const historyCommit = (tree: string, description: string, ...parents: string[]) =>
+    git("-c", "user.name=Technical", "-c", "user.email=technical@example.invalid",
+      "commit-tree", tree, ...parents.flatMap((parent) => ["-p", parent]), "-m", description);
+  const unrelated = historyCommit(priorTree, "Unrelated pre-release branch", historyStartOid);
+  const merge = historyCommit(releaseTree, "Merge with unrelated pre-release branch", releaseCommitOid, unrelated);
+  expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid: merge })).toMatchObject({
+    historyScope: "HISTORICAL", observationCommitOid: merge, formalEligibility: false,
+  });
+  const alternate = historyCommit(releaseTree, "Second branch independently introduces same release", historyStartOid);
+  const conflict = historyCommit(releaseTree, "Merge duplicate introduction", releaseCommitOid, alternate);
+  expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid: conflict }))
+    .toEqual({ status: "STRUCTURE_INVALID", error: "EVENT_CONFLICT" });
+
+  const removed = historyCommit(priorTree, "Other parent removes release", releaseCommitOid);
+  const restored = historyCommit(releaseTree, "Merge restores release", releaseCommitOid, removed);
+  expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid: restored }))
+    .toEqual({ status: "STRUCTURE_INVALID", error: "IMMUTABLE_RELEASE_MODIFIED" });
+
+  writeFileSync(join(repo, ".git", "info", "grafts"), merge + " " + releaseCommitOid + "\n");
+  expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid: merge }))
+    .toEqual({ status: "STRUCTURE_INVALID", error: "HISTORY_INCOMPLETE" });
+});
+
+test("accepts only a unique successor of an earlier exact release", () => {
+  writeFileSync(join(repo, "README"), "isolated root");
+  const historyStartOid = commit();
+  const roots = join(repo, "eval/professional-retrieval/releases");
+  directory = join(roots, version);
+  mkdirSync(directory, { recursive: true });
+  const input = fixture({ marker: null });
+  artifact(input);
+  const releaseCommitOid = commit();
+  const request = {
+    repository: repo, releaseCommitOid, datasetVersion: version,
+    datasetName: input.manifest.dataset_name, manifestHash: input.manifest.manifest_hash,
+    corpusManifestVersion: input.corpusManifest.corpus_manifest_version,
+    corpusManifestHash: input.corpusManifest.corpus_manifest_hash,
+  };
+  const successor = (datasetVersion: string, predecessorVersion: string, releasedAt = "2026-01-02T00:00:00Z") => {
+    directory = join(roots, datasetVersion);
+    mkdirSync(directory, { recursive: true });
+    artifact(fixture({ marker: null, datasetVersion, predecessorVersion, releasedAt }));
+    return commit();
+  };
+  const valid = successor("s18-test.2", version);
+  expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid: valid }))
+    .toMatchObject({ historyScope: "HISTORICAL", formalEligibility: false });
+  expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid: successor("s18-test.3", version) }))
+    .toEqual({ status: "STRUCTURE_INVALID", error: "SUCCESSOR_INVALID" });
+  git("reset", "--hard", valid);
+  expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid: successor("s18-test.3", "missing.1") }))
+    .toEqual({ status: "STRUCTURE_INVALID", error: "SUCCESSOR_INVALID" });
+  git("reset", "--hard", valid);
+  expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid: successor("s18-test.3", "s18-test.2", timestamp) }))
+    .toEqual({ status: "STRUCTURE_INVALID", error: "SUCCESSOR_INVALID" });
+  git("reset", "--hard", valid);
+  const exactSuccessor = fixture({ marker: null, datasetVersion: "s18-test.2",
+    predecessorVersion: version, releasedAt: "2026-01-02T00:00:00Z" }).manifest;
+  const before = {
+    owner: "KNOWLEDGE", type: "snapshot", id: "isolated-dependency", version: "1",
+    hash: hashGoldPayload("before-technical"), scopeHash: hashGoldPayload("isolated-scope"),
+    status: "VALID", effective_until: null,
+  };
+  const observed = { ...before, hash: hashGoldPayload("observed-technical") };
+  const review = {
+    schema_version: "1", dataset_name: request.datasetName, dataset_version: request.datasetVersion,
+    release_commit_oid: releaseCommitOid, manifest_hash: request.manifestHash,
+    event_id: "isolated-material-review", previous_event_hash: null, recorded_at: "2026-01-03T00:00:00Z",
+    changed_dependencies: [{ before, observed }], affected_case_ids: input.manifest.case_ids,
+    release_level_impact: false, before_dependency_set_hash: hashGoldPayload([before]),
+    observed_dependency_set_hash: hashGoldPayload([observed]), decision: "MATERIAL_IMPACT",
+    review_evidence_ref: "isolated-review", approval_binding_ref: "isolated-binding",
+    approval_proof_ref: "isolated-proof", approval_proof_hash: hashGoldPayload("isolated-proof"),
+    successor: {
+      dataset_name: exactSuccessor.dataset_name, dataset_version: exactSuccessor.dataset_version,
+      release_commit_oid: valid, manifest_hash: exactSuccessor.manifest_hash,
+    },
+  };
+  const reviewPath = join(repo, "eval/professional-retrieval/revalidations", version, review.event_id + ".json");
+  const writeReview = (payload: typeof review) => {
+    mkdirSync(join(repo, "eval/professional-retrieval/revalidations", version), { recursive: true });
+    writeFileSync(reviewPath, JSON.stringify({ ...payload, event_hash: hashGoldPayload(payload) }));
+    return commit();
+  };
+  const forgedSuccessor = { ...review, successor: { ...review.successor, manifest_hash: hashGoldPayload("wrong") } };
+  expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid: writeReview(forgedSuccessor) }))
+    .toEqual({ status: "STRUCTURE_INVALID", error: "SUCCESSOR_INVALID" });
+  git("reset", "--hard", valid);
+  const reviewed = writeReview(review);
+  expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid: reviewed })).toMatchObject({
+    historicalEvents: [{ kind: "revalidations", decision: "MATERIAL_IMPACT", commitOid: reviewed }],
+    currentError: "CURRENT_OBSERVATION_UNAVAILABLE", formalEligibility: false,
+  });
+
+});
+
+test("bounds Gold history at a verified empty anchor even with thousands of earlier commits", () => {
+  const actualBase = process.env.GOLD_HISTORY_TEST_BASE;
+  if (actualBase) {
+    git("fetch", process.cwd(), actualBase);
+    git("checkout", "--detach", "FETCH_HEAD");
+    expect(Number(git("rev-list", "--count", "HEAD"))).toBeGreaterThan(2048);
+  } else {
+    const epoch = 1_760_000_000;
+    const commits = Array.from({ length: 2050 }, (_, index) =>
+      "commit refs/heads/main\ncommitter Technical <technical@example.invalid> " + (epoch + index) +
+      " +0000\ndata 4\nbase\n\n").join("");
+    execFileSync("git", ["-C", repo, "fast-import", "--quiet"], { input: commits });
+    git("checkout", "--detach", "refs/heads/main");
+  }
+  const historyStartOid = git("rev-parse", "HEAD");
+  directory = join(repo, "eval/professional-retrieval/releases", version);
+  mkdirSync(directory, { recursive: true });
+  const input = fixture({ marker: null });
+  artifact(input);
+  const releaseCommitOid = commit();
+  const release = {
+    repository: repo, releaseCommitOid, datasetVersion: version, datasetName: input.manifest.dataset_name,
+    manifestHash: input.manifest.manifest_hash, corpusManifestVersion: input.corpusManifest.corpus_manifest_version,
+    corpusManifestHash: input.corpusManifest.corpus_manifest_hash,
+  };
+  expect(inspectGoldReleaseHistory(release, { historyStartOid, commitOid: releaseCommitOid }))
+    .toMatchObject({ historyScope: "HISTORICAL", formalEligibility: false });
+}, 15000);
