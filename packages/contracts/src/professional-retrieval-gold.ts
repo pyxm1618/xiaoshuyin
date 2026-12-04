@@ -94,7 +94,11 @@ export const goldCasesSchema = z.array(z.strictObject({
     lifecycle_expectation: corpusMember.shape.knowledge_lifecycle_state_at_snapshot.optional(),
   }),
   hard_filter_expectations: z.array(hardFilterExpectation),
-  expected_relevant: z.array(z.strictObject({ ...knowledgeReference, relevance: z.enum(["PRIMARY", "SUPPORTING"]) })),
+  expected_relevant: z.array(z.strictObject({
+    ...knowledgeReference,
+    relevance: z.enum(["PRIMARY", "SUPPORTING"]),
+    label_rationale: text,
+  })),
   forbidden_results: z.array(z.strictObject({
     ...knowledgeReference, reasons: z.array(forbiddenReason).min(1), authority_refs: refs,
   })),

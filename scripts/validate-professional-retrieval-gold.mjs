@@ -35,7 +35,11 @@ function readArtifact(repo, commit, path) {
   if (listing.length === 0) throw new InvalidStructure("ARTIFACT_NOT_FOUND");
   const entry = /^(100644|100755) blob ([0-9a-f]+)\t([^\0]+)\0$/.exec(listing.toString("utf8"));
   if (!entry || entry[3] !== path) throw new InvalidStructure("ARTIFACT_NOT_REGULAR");
-  const contents = git(repo, ["cat-file", "blob", entry[2]], "BLOB_UNAVAILABLE");
+  const objectOid = entry[2];
+  // The tree mode is a declaration; cat-file blob can peel a tag to a blob.
+  const objectType = git(repo, ["cat-file", "-t", objectOid], "BLOB_UNAVAILABLE").toString().trim();
+  if (objectType !== "blob") throw new InvalidStructure("ARTIFACT_NOT_REGULAR");
+  const contents = git(repo, ["cat-file", "blob", objectOid], "BLOB_UNAVAILABLE");
   try {
     return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(contents));
   } catch (error) {

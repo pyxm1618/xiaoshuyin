@@ -22,7 +22,7 @@ const example = {
   query_text: "合成结构样例", query_origin_type: "PROFESSIONALLY_AUTHORED_SYNTHETIC",
   scenario: "synthetic-scenario", context: { scene_id: identity.scene_id, package_version: identity.package_version },
   hard_filter_expectations: [{ dimension: "SCENE", expected_behavior: "ALLOW", authority_refs: ["synthetic-rule"], rationale: "合成" }],
-  expected_relevant: [{ ...knowledge, relevance: "PRIMARY" }],
+  expected_relevant: [{ ...knowledge, relevance: "PRIMARY", label_rationale: "合成正例依据" }],
   forbidden_results: [{ ...knowledge, knowledge_id: negative.knowledge_id, reasons: ["INAPPLICABLE"], authority_refs: ["synthetic-rule"] }],
   expected_empty: false, label_state: "RESOLVED", evaluation_dimensions: ["terminology"],
   rationale: "合成数据", requirement_refs: ["S18-A04"], professional_approval_binding_id: "synthetic-review",
@@ -31,7 +31,11 @@ const example = {
 function fixture(options: {
   marker?: string | null;
   member?: Partial<typeof member>;
-  cases?: (typeof example)[];
+  cases?: (Omit<typeof example, "expected_relevant"> & {
+    expected_relevant: (Omit<(typeof example.expected_relevant)[number], "label_rationale"> & {
+      label_rationale?: string;
+    })[];
+  })[];
   review?: { case_hashes?: Record<string, string>; source_refs?: string[] };
   lifecycle?: string;
 } = {}) {
@@ -107,6 +111,13 @@ describe("offline Gold structure", () => {
     ["wrong dataset version", () => fixture({ cases: [{ ...example, dataset_version: "s18-test.2" }] })],
   ] as const)("rejects %s even after hashes are recomputed", (_, build) => {
     expect(validateGoldDataset(build()).status).toBe("STRUCTURE_INVALID");
+  });
+
+  test("rejects a positive without its rationale after recomputing the entire hash chain", () => {
+    const input = fixture({
+      cases: [{ ...example, expected_relevant: example.expected_relevant.map(({ label_rationale, ...ref }) => ref) }],
+    });
+    expect(validateGoldDataset(input)).toEqual({ status: "STRUCTURE_INVALID", error: "INVALID_ARTIFACT_SCHEMA" });
   });
 
   test("rejects a stale hash and forged authority status", () => {

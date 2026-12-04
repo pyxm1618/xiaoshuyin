@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { hashGoldPayload } from "../../packages/contracts/src/professional-retrieval-gold";
@@ -151,4 +151,34 @@ test("rejects directory artifacts and missing local blobs", () => {
   writeFileSync(join(path, "member"), "synthetic");
   git("rm", "--cached", "eval/professional-retrieval/synthetic/validator-self-test/" + version + "/cases.json");
   reject(commit(), "ARTIFACT_NOT_REGULAR");
+});
+
+
+test("rejects a tree entry declaring blob mode whose actual object is an annotated tag", () => {
+  artifact();
+  const original = commit();
+  const path = relative(repo, join(directory, "cases.json"));
+  const blob = git("rev-parse", original + ":" + path);
+  git("-c", "user.name=Synthetic", "-c", "user.email=synthetic@example.invalid",
+    "tag", "-am", "Synthetic blob tag", "synthetic-blob-tag", blob);
+  let oldOid = blob;
+  let newOid = git("rev-parse", "synthetic-blob-tag");
+  const parts = path.split("/");
+  parts.pop();
+
+  // Write literal tree bytes because Git's normal tree writer rejects type mismatches.
+  for (let depth = parts.length; depth >= 0; depth--) {
+    const prefix = parts.slice(0, depth).join("/");
+    const tree = git("rev-parse", prefix ? original + ":" + prefix : original + "^{tree}");
+    const bytes = execFileSync("git", ["-C", repo, "cat-file", "tree", tree]);
+    const offset = bytes.indexOf(Buffer.concat([Buffer.from([0]), Buffer.from(oldOid, "hex")]));
+    expect(offset).toBeGreaterThanOrEqual(0);
+    Buffer.from(newOid, "hex").copy(bytes, offset + 1);
+    oldOid = tree;
+    newOid = execFileSync("git", ["-C", repo, "hash-object", "-t", "tree", "--literally", "-w", "--stdin"],
+      { input: bytes, encoding: "utf8" }).trim();
+  }
+  const malformedCommit = git("-c", "user.name=Synthetic", "-c", "user.email=synthetic@example.invalid",
+    "commit-tree", newOid, "-p", original, "-m", "Synthetic type mismatch");
+  reject(malformedCommit, "ARTIFACT_NOT_REGULAR");
 });
