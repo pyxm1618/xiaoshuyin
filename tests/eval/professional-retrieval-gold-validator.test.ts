@@ -253,3 +253,42 @@ test("formal Git reading rejects missing artifacts, marker, wrong schema version
     git("reset", "--hard", base);
   }
 });
+
+test("checks every merge parent, rejects alternate introduction and detects grafted ancestry", () => {
+  writeFileSync(join(repo, "README"), "isolated root");
+  const historyStartOid = commit();
+  directory = join(repo, "eval/professional-retrieval/releases", version);
+  mkdirSync(directory, { recursive: true });
+  const input = fixture({ marker: null });
+  artifact(input);
+  const releaseCommitOid = commit();
+  const request = {
+    repository: repo, releaseCommitOid, datasetVersion: version,
+    datasetName: input.manifest.dataset_name, manifestHash: input.manifest.manifest_hash,
+    corpusManifestVersion: input.corpusManifest.corpus_manifest_version,
+    corpusManifestHash: input.corpusManifest.corpus_manifest_hash,
+  };
+  const releaseTree = git("rev-parse", releaseCommitOid + "^{tree}");
+  const priorTree = git("rev-parse", historyStartOid + "^{tree}");
+  const historyCommit = (tree: string, description: string, ...parents: string[]) =>
+    git("-c", "user.name=Technical", "-c", "user.email=technical@example.invalid",
+      "commit-tree", tree, ...parents.flatMap((parent) => ["-p", parent]), "-m", description);
+  const unrelated = historyCommit(priorTree, "Unrelated pre-release branch", historyStartOid);
+  const merge = historyCommit(releaseTree, "Merge with unrelated pre-release branch", releaseCommitOid, unrelated);
+  expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid: merge })).toMatchObject({
+    historyScope: "HISTORICAL", observationCommitOid: merge, formalEligibility: false,
+  });
+  const alternate = historyCommit(releaseTree, "Second branch independently introduces same release", historyStartOid);
+  const conflict = historyCommit(releaseTree, "Merge duplicate introduction", releaseCommitOid, alternate);
+  expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid: conflict }))
+    .toEqual({ status: "STRUCTURE_INVALID", error: "EVENT_CONFLICT" });
+
+  const removed = historyCommit(priorTree, "Other parent removes release", releaseCommitOid);
+  const restored = historyCommit(releaseTree, "Merge restores release", releaseCommitOid, removed);
+  expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid: restored }))
+    .toEqual({ status: "STRUCTURE_INVALID", error: "IMMUTABLE_RELEASE_MODIFIED" });
+
+  writeFileSync(join(repo, ".git", "info", "grafts"), merge + " " + releaseCommitOid + "\n");
+  expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid: merge }))
+    .toEqual({ status: "STRUCTURE_INVALID", error: "HISTORY_INCOMPLETE" });
+});

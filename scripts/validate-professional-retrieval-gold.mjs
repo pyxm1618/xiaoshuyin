@@ -249,13 +249,14 @@ function readHistoricalReleases(repo, introduction, snapshots) {
   return { releases, successors };
 }
 
-function validateHistoricalEvents(repo, introduction, snapshots, releases, successors) {
+function validateHistoricalEvents(repo, format, introduction, snapshots, releases, successors) {
   const eventIds = new Set();
   const byPredecessor = new Map();
   for (const [path, oid] of introduction) {
     const kind = path.split("/")[2];
     if (kind === "releases") continue;
-    const { contents } = readBlob(repo, oid, path);
+    const { objectOid } = readBlob(repo, oid, path);
+    const contents = verifiedObject(repo, format, "blob", objectOid);
     const event = parseGoldHistoryEvent(kind, parseGoldArtifactJson(contents));
     const release = releases.get(event?.dataset_version);
     if (!event || !release || eventIds.has(event.event_id) || eventIds.has(event.event_hash) ||
@@ -360,6 +361,7 @@ export function inspectGoldReleaseHistory(request, observation) {
       }
       for (const path of entries.keys()) {
         if (inherited.has(path)) continue;
+        if (!isAncestor(snapshots, start, oid)) throw new InvalidStructure("HISTORY_INCOMPLETE");
         if (introduction.has(path)) throw new InvalidStructure("EVENT_CONFLICT");
         introduction.set(path, oid);
       }
@@ -369,7 +371,7 @@ export function inspectGoldReleaseHistory(request, observation) {
       throw new InvalidStructure("RELEASE_INTRODUCTION_MISMATCH");
     }
     const { releases, successors } = readHistoricalReleases(repo, introduction, snapshots);
-    const history = validateHistoricalEvents(repo, introduction, snapshots, releases, successors);
+    const history = validateHistoricalEvents(repo, format, introduction, snapshots, releases, successors);
     const read = {
       ...release,
       historicalEvents: history.get(datasetVersion),
