@@ -31,13 +31,13 @@ test("imports the owner interface and projects only results created by the reade
     for (const [kind, marker] of [["releases", null], ["synthetic/validator-self-test", "SYNTHETIC"]] as const) {
       const directory = join(root, kind, version);
       mkdirSync(directory, { recursive: true });
-      const { manifest, cases, corpusManifest, reviewBindings } = fixture({ marker });
+      const { manifest, cases, corpusManifest, reviewBindings } = fixture({ marker, caseScopedMember: true });
       for (const [name, value] of Object.entries({ manifest, cases, "corpus-manifest": corpusManifest, "review-bindings": reviewBindings })) {
         writeFileSync(join(directory, name + ".json"), JSON.stringify(value));
       }
     }
     const releaseCommitOid = commit();
-    const { manifest } = fixture({ marker: null });
+    const { manifest } = fixture({ marker: null, caseScopedMember: true });
     const request = {
       repository, releaseCommitOid, datasetVersion: version, datasetName: manifest.dataset_name,
       manifestHash: manifest.manifest_hash, corpusManifestVersion: manifest.corpus_manifest_version,
@@ -65,7 +65,11 @@ test("imports the owner interface and projects only results created by the reade
     const projection = projectGoldEvaluationInput(read);
     expect(projection).toMatchObject({
       status: "PROJECTED", scope: "STRUCTURE_ONLY", formalEligibility: false,
-      cases: [{ case_id: "git-case", expected_empty: true }], members: [],
+      cases: [
+        { case_id: "git-case", expected_empty: false, expected_relevant: [{ gain: 2 }] },
+        { case_id: "git-case-unaffected", expected_empty: true },
+      ],
+      members: [{ knowledge_id: "isolated-case-member" }],
       professionalApprovalBindingHash: manifest.professional_approval_binding_hash,
     });
     expect(projectGoldEvaluationInput(read)).toEqual(projection);
@@ -78,7 +82,15 @@ test("imports the owner interface and projects only results created by the reade
       .toMatchObject({ status: "BLOCKED", formalEligibility: false, error: "CURRENT_OBSERVATION_UNAVAILABLE" });
     const historical = inspectGoldReleaseHistory(request, { commitOid: releaseCommitOid, historyStartOid });
     if (historical.status !== "STRUCTURE_ONLY") throw new Error(historical.error);
-    expect(projectGoldEvaluationInput(historical)).toMatchObject({ scope: "HISTORICAL", formalEligibility: false });
+    const state = {
+      release: { lifecycle: "RELEASED", review: "CURRENT", validity: "VALID" },
+      current: { lifecycle: "UNAVAILABLE", review: "UNAVAILABLE", validity: "UNAVAILABLE" },
+    };
+    expect(projectGoldEvaluationInput(historical)).toMatchObject({ scope: "HISTORICAL", formalEligibility: false, state });
+    expect(checkTechnicalGoldAuthority(historical, {
+      request: { releaseCommitOid, observationId: "a".repeat(40) },
+      resolution: [], references: [], ownerFacts: {}, approvals: [],
+    })).toMatchObject({ error: "OBSERVATION_IDENTITY_MISMATCH", formalEligibility: false });
     writeFileSync(join(repository, "README"), "new technical observation");
     const observationCommitOid = commit();
     if (projection.status !== "PROJECTED" || projection.referenceInventory?.status !== "MECHANICAL_ONLY") {
@@ -121,6 +133,20 @@ test("imports the owner interface and projects only results created by the reade
         status: "INVALID", error: "DEPENDENCY_INVALID", releaseLevelImpact: true,
         affectedCaseIds: manifest.case_ids, unchangedCaseIds: [],
       },
+    });
+    const localKnowledgeFailure: GoldImpactObservation = {
+      ...observed,
+      dependencies: before.dependencies.map((entry) => ({
+        ...entry, dependency: { ...entry.dependency,
+          status: entry.dependency.owner === "KNOWLEDGE" ? "INVALID" : "VALID" },
+      })),
+    };
+    expect(revalidateGoldRelease({
+      ...comparison, technicalComparison: { before, observed: localKnowledgeFailure },
+    }, historical)).toMatchObject({
+      status: "BLOCKED", formalEligibility: false,
+      impact: { status: "INVALID", releaseLevelImpact: true,
+        affectedCaseIds: ["git-case"], unchangedCaseIds: ["git-case-unaffected"] },
     });
     expect(revalidateGoldRelease(comparison, { ...historical }))
       .toMatchObject({ error: "RELEASE_IDENTITY_MISMATCH" });
@@ -177,6 +203,7 @@ test("imports the owner interface and projects only results created by the reade
       technicalReview: { eventHash, status: "MECHANICAL_ONLY", lifecycle: "RELEASED",
         review: "NEEDS_REVIEW", validity: "INVALID", formalEligibility: false },
       historicalRead: { releaseCommitOid, observationCommitOid: eventCommit },
+      state,
     });
     expect(reviewResult).not.toHaveProperty("current_revalidation_evidence_hash");
   } finally {

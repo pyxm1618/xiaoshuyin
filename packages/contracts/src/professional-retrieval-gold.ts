@@ -683,6 +683,7 @@ export function assessGoldDependencyImpact(beforeInput: unknown, observedInput: 
 
   const affected = new Set<string>();
   let releaseLevelImpact = false;
+  let allCaseImpact = false;
   let invalid = false;
   const changes: { before: z.infer<typeof observedDependency>; observed: z.infer<typeof observedDependency> }[] = [];
   for (const [key, prior] of expected) {
@@ -699,6 +700,9 @@ export function assessGoldDependencyImpact(beforeInput: unknown, observedInput: 
     if (!unusable && canonicalJsonV1(oldFact) === canonicalJsonV1(newFact)) continue;
     changes.push({ before: oldFact, observed: newFact });
     releaseLevelImpact ||= next.release_level;
+    allCaseImpact ||= next.release_level &&
+      (newFact.owner === "SCENE" || newFact.owner === "PRIVACY" ||
+        (newFact.owner === "POLICY" && newFact.type === "source-use"));
     invalid ||= unusable;
     for (const id of next.case_ids) affected.add(id);
   }
@@ -709,8 +713,8 @@ export function assessGoldDependencyImpact(beforeInput: unknown, observedInput: 
     error: invalid ? "DEPENDENCY_INVALID" : changes.length ? "REVALIDATION_REQUIRED" : undefined,
     formalEligibility: false,
     releaseLevelImpact,
-    affectedCaseIds: right.case_ids.filter((id) => releaseLevelImpact || affected.has(id)),
-    unchangedCaseIds: right.case_ids.filter((id) => !releaseLevelImpact && !affected.has(id)),
+    affectedCaseIds: right.case_ids.filter((id) => allCaseImpact || affected.has(id)),
+    unchangedCaseIds: right.case_ids.filter((id) => !allCaseImpact && !affected.has(id)),
     beforeDependencySetHash: hashGoldPayload(left.dependencies),
     observedDependencySetHash: hashGoldPayload(right.dependencies),
     changes,
@@ -856,12 +860,22 @@ export type GoldHistoricalRead = GoldFormalRead & {
   currentError: "CURRENT_OBSERVATION_UNAVAILABLE";
 };
 export type GoldHistoryObservation = { commitOid: string; historyStartOid: string };
+export type GoldEvaluationState = {
+  release: {
+    lifecycle: z.infer<typeof goldManifestSchema>["lifecycle_status_at_release"];
+    review: z.infer<typeof goldManifestSchema>["review_state"];
+    validity: z.infer<typeof goldManifestSchema>["validity"];
+  };
+  current: { lifecycle: "UNAVAILABLE"; review: "UNAVAILABLE"; validity: "UNAVAILABLE" };
+};
+
 export type GoldEvaluationProjection = {
   status: "PROJECTED";
   scope: "STRUCTURE_ONLY" | "HISTORICAL" | "TECHNICAL_ONLY";
   formalEligibility: false;
   identity: GoldFormalRead | GoldTechnicalRead | GoldHistoricalRead;
   datasetName: string;
+  state: GoldEvaluationState;
   corpusManifestVersion: string;
   sceneId: string;
   packageVersion: string;
@@ -1037,7 +1051,7 @@ const goldApprovalEvidence = z.strictObject({
 
 export type GoldApprovalEvidence = z.infer<typeof goldApprovalEvidence>;
 
-export function checkGoldApprovalEvidence(input: unknown, requestInput: unknown, proofsInput: unknown): GoldAuthorityResolutionResult {
+export function checkGoldApprovalEvidence(input: unknown, requestInput: unknown, proofsInput: unknown, resolutionInput?: unknown): GoldAuthorityResolutionResult {
   const blocked = (error: string): GoldAuthorityResolutionResult => ({
     status: "BLOCKED", error, formalEligibility: false,
   });
@@ -1056,6 +1070,9 @@ export function checkGoldApprovalEvidence(input: unknown, requestInput: unknown,
       canonicalJsonV1(exact.caseHashes) !== canonicalJsonV1(manifest.case_hashes)) {
     return blocked("APPROVAL_BINDING_MISMATCH");
   }
+  const resolution = resolutionInput === undefined ? undefined : z.array(authorityEvidence).safeParse(resolutionInput);
+  if (resolution && !resolution.success) return blocked("PROFESSIONAL_AUTHORITY_INVALID");
+  const resolvedProofs = resolution?.success ? new Map(resolution.data.map((fact) => [authorityKey(fact.dependency), fact])) : undefined;
   const expected = new Map(reviewBindings.map((binding) => [binding.binding_id, binding]));
   const requestHash = hashGoldPayload(exact);
   const observedAt = Date.parse(exact.observedAt);
@@ -1070,6 +1087,10 @@ export function checkGoldApprovalEvidence(input: unknown, requestInput: unknown,
       return blocked("QUALIFICATION_SCOPE_MISMATCH");
     }
     const fact = proof.evidence;
+    if (resolvedProofs) {
+      const confirmed = resolvedProofs.get(authorityKey(fact.dependency));
+      if (!confirmed || canonicalJsonV1(confirmed) !== canonicalJsonV1(fact)) return blocked("APPROVAL_BINDING_MISMATCH");
+    }
     if (fact.dependency.owner !== "GOLD" || fact.dependency.type !== "approval" ||
         fact.dependency.id !== binding.binding_id || fact.dependency.hash !== binding.binding_hash ||
         proof.bindingHash !== binding.binding_hash || proof.publishedApprovalRef !== fact.effectiveRef ||

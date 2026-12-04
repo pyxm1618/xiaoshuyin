@@ -8,15 +8,15 @@
       "complete": false
     },
     "RV02": {
-      "covered": "privacy scan and technical authority evidence binding, complete case-scoped reference sets and locator binding to exact request, complete 18-dimension witness matrix with each dimension independently removed, Gold-only staff reviewer qualification and permitted-use proof binding, Knowledge proof content and source-set hash matches exact corpus member, sealed release commit, Scene production inventory and Knowledge/source owner facts",
+      "covered": "privacy scan and technical authority evidence binding, complete case-scoped reference sets and locator binding to exact request, complete 18-dimension witness matrix with each dimension independently removed, Gold-only staff reviewer qualification and permitted-use proof binding, Knowledge proof content and source-set hash matches exact corpus member, sealed release commit, Scene production inventory and Knowledge/source owner facts, matching resolved Gold proof and approval evidence, matching observation commit",
       "complete": false
     },
     "RV03": {
-      "covered": "release introduction, restored mutation, retirement mutation, affected-case calculation, actual merge parents, duplicate introduction, deletion and graft detection, review event digest and affected-case binding, successor accepted only with unique earlier canonical predecessor, canonical material-impact event joins exact successor; forged successor hash rejected, verified history anchor tested on inherited actual Main; omitted or mis-scoped dependencies rejected and version drift assessed",
+      "covered": "release introduction, restored mutation, retirement mutation, affected-case calculation, actual merge parents, duplicate introduction, deletion and graft detection, review event digest and affected-case binding, successor accepted only with unique earlier canonical predecessor, canonical material-impact event joins exact successor; forged successor hash rejected, verified history anchor tested on inherited actual Main; omitted or mis-scoped dependencies rejected and version drift assessed, two-case consumer revalidation separates corpus viability from affected case IDs",
       "complete": false
     },
     "RV04": {
-      "covered": "direct typed import, projection provenance, synthetic isolation and blocked revalidation, real Git permanent-invalidation event read and global affected inventory, explicit observation identity mismatch and stale timestamp rejection, structure-only projection distinguished from historical projection",
+      "covered": "direct typed import, projection provenance, synthetic isolation and blocked revalidation, real Git permanent-invalidation event read and global affected inventory, explicit observation identity mismatch and stale timestamp rejection, structure-only projection distinguished from historical projection, distinct immutable release and unavailable current lifecycle/review/validity axes",
       "complete": false
     },
     "RV05": {
@@ -32,7 +32,7 @@
     {
       "command": "bun run test --run tests/eval/professional-retrieval-gold-*.test.ts",
       "filesPassed": 7,
-      "testsPassed": 68,
+      "testsPassed": 69,
       "testsFailed": 0
     },
     {

@@ -78,3 +78,19 @@ test("binds append-only review decisions to the complete observed changes withou
       .toEqual({ status: "STRUCTURE_INVALID", error: "EVENT_CONFLICT" });
   }
 });
+
+test("a corpus-wide dependency failure retains case-specific impact", () => {
+  const shared = {
+    ...original, dependencies: original.dependencies.map((entry, index) =>
+      index === 0 ? { ...entry, release_level: true } : entry),
+  };
+  const next = observe(0, { status: "INVALID" });
+  const observed = {
+    ...next, dependencies: next.dependencies.map((entry, index) =>
+      index === 0 ? { ...entry, release_level: true } : entry),
+  };
+  expect(assessGoldDependencyImpact(shared, observed)).toMatchObject({
+    status: "INVALID", releaseLevelImpact: true, formalEligibility: false,
+    affectedCaseIds: ["case-a"], unchangedCaseIds: ["case-b"],
+  });
+});

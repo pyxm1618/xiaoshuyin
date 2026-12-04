@@ -212,6 +212,8 @@ test("Gold approval evidence binds the professional, review scope, cases and use
   };
   expect(checkGoldApprovalEvidence(input, scopedRequest, [proof]))
     .toEqual({ status: "TECHNICAL_MATCH", formalEligibility: false });
+  expect(checkGoldApprovalEvidence(input, scopedRequest, [proof], [{ ...proof.evidence, proofId: "another" }]))
+    .toEqual({ status: "BLOCKED", formalEligibility: false, error: "APPROVAL_BINDING_MISMATCH" });
   for (const [mutation, error] of [
     [{ actorKind: "AI" }, "PROFESSIONAL_AUTHORITY_INVALID"],
     [{ kind: "KNOWLEDGE_APPROVAL" }, "PROFESSIONAL_AUTHORITY_INVALID"],

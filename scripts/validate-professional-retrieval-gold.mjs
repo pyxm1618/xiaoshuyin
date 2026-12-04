@@ -465,11 +465,21 @@ export function checkTechnicalGoldAuthority(readResult, input) {
   if (input?.request?.releaseCommitOid !== resolved.identity.releaseCommitOid) {
     return blocked("RELEASE_IDENTITY_MISMATCH");
   }
+  if (resolved.identity.observationCommitOid && input.request.observationId !== resolved.identity.observationCommitOid) {
+    return blocked("OBSERVATION_IDENTITY_MISMATCH");
+  }
   const authority = checkGoldAuthorityEvidence(input.request, input.resolution);
   if (authority.status !== "TECHNICAL_MATCH") return authority;
   const owners = checkGoldOwnerFacts(resolved.artifacts, input.request, input.references, input.ownerFacts);
   if (owners.status !== "TECHNICAL_MATCH") return owners;
-  return checkGoldApprovalEvidence(resolved.artifacts, input.request, input.approvals);
+  return checkGoldApprovalEvidence(resolved.artifacts, input.request, input.approvals, input.resolution);
+}
+
+function evaluationState(manifest) {
+  return {
+    release: { lifecycle: manifest.lifecycle_status_at_release, review: manifest.review_state, validity: manifest.validity },
+    current: { lifecycle: "UNAVAILABLE", review: "UNAVAILABLE", validity: "UNAVAILABLE" },
+  };
 }
 
 export function projectGoldEvaluationInput(readResult) {
@@ -488,6 +498,7 @@ export function projectGoldEvaluationInput(readResult) {
     formalEligibility: false,
     identity,
     datasetName: manifest.dataset_name,
+    state: evaluationState(manifest),
     corpusManifestVersion: corpusManifest.corpus_manifest_version,
     sceneId: corpusManifest.scene_id,
     packageVersion: corpusManifest.package_version,
@@ -562,6 +573,7 @@ export function revalidateGoldRelease(request, previousExactIdentity) {
     formalEligibility: false,
     error: "CURRENT_OBSERVATION_UNAVAILABLE",
     historicalRead: read,
+    state: evaluationState(current.artifacts.manifest),
     impact,
   };
 }

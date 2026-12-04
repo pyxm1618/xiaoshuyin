@@ -2,6 +2,7 @@ import type {
   assessGoldDependencyImpact,
   assessGoldRevalidationEvent,
   GoldEvaluationProjection,
+  GoldEvaluationState,
   GoldAuthorityResolutionResult,
   GoldFormalRead,
   GoldHistoricalRead,
@@ -41,6 +42,7 @@ export function revalidateGoldRelease(request: GoldRevalidationRequest, previous
     formalEligibility: false;
     error: "CURRENT_OBSERVATION_UNAVAILABLE";
     historicalRead: GoldHistoricalRead;
+    state: GoldEvaluationState;
     comparisonError: "OBSERVATION_IDENTITY_MISMATCH" | "OBSERVATION_DEPENDENCIES_INCOMPLETE" | undefined;
     technicalReview: ReturnType<typeof assessGoldRevalidationEvent> | undefined;
     impact: ReturnType<typeof assessGoldDependencyImpact> | undefined;
