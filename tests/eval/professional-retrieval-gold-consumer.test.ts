@@ -10,7 +10,7 @@ import {
   readSyntheticGoldForTechnicalTest,
   revalidateGoldRelease,
 } from "../../scripts/validate-professional-retrieval-gold.mjs";
-import { hashGoldPayload, type GoldImpactObservation } from "../../packages/contracts/src/professional-retrieval-gold.ts";
+import { assessGoldDependencyImpact, hashGoldPayload, type GoldImpactObservation } from "../../packages/contracts/src/professional-retrieval-gold.ts";
 import { fixture, version } from "./professional-retrieval-gold-fixtures.ts";
 
 test("imports the owner interface and projects only results created by the reader", () => {
@@ -110,6 +110,34 @@ test("imports the owner interface and projects only results created by the reade
     });
     expect(revalidateGoldRelease(comparison, { ...historical }))
       .toMatchObject({ error: "RELEASE_IDENTITY_MISMATCH" });
+    const impact = assessGoldDependencyImpact(before, observed);
+    if (impact.status !== "INVALID") throw new Error("Expected isolated dependency failure");
+    const event = {
+      ...before.identity, schema_version: "1", event_id: "isolated-permanent-invalid",
+      previous_event_hash: null, recorded_at: observed.observed_at, changed_dependencies: impact.changes,
+      affected_case_ids: impact.affectedCaseIds, release_level_impact: impact.releaseLevelImpact,
+      before_dependency_set_hash: impact.beforeDependencySetHash,
+      observed_dependency_set_hash: impact.observedDependencySetHash,
+      decision: "PERMANENT_INVALID", review_evidence_ref: "isolated-review-evidence",
+      approval_binding_ref: "isolated-binding", approval_proof_ref: "isolated-proof",
+      approval_proof_hash: hashGoldPayload("isolated-proof"),
+    };
+    const eventDirectory = join(root, "revalidations", version);
+    mkdirSync(eventDirectory, { recursive: true });
+    const eventHash = hashGoldPayload(event);
+    writeFileSync(join(eventDirectory, event.event_id + ".json"), JSON.stringify({ ...event, event_hash: eventHash }));
+    const eventCommit = commit();
+    const reviewResult = revalidateGoldRelease({
+      ...comparison, observation: { commitOid: eventCommit, historyStartOid },
+      technicalComparison: { before, observed: { ...observed, observation_id: eventCommit } },
+    }, historical);
+    expect(reviewResult).toMatchObject({
+      status: "BLOCKED", formalEligibility: false,
+      technicalReview: { eventHash, status: "MECHANICAL_ONLY", lifecycle: "RELEASED",
+        review: "NEEDS_REVIEW", validity: "INVALID", formalEligibility: false },
+      historicalRead: { releaseCommitOid, observationCommitOid: eventCommit },
+    });
+    expect(reviewResult).not.toHaveProperty("current_revalidation_evidence_hash");
   } finally {
     rmSync(repository, { recursive: true, force: true });
   }
