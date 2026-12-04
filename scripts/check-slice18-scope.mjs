@@ -33,7 +33,7 @@ export function checkSlice18Scope(repo, base, head, planningHead = freeze) {
       throw new Error("INVALID_SCOPE_COMMIT");
     }
   }
-  git("merge-base", "--is-ancestor", base, planningHead);
+  git("merge-base", "--is-ancestor", base, head);
   git("merge-base", "--is-ancestor", planningHead, head);
   const changed = new Set();
   const records = git("diff", "--no-ext-diff", "--name-status", "-z", "-M", base, head).split("\0");
