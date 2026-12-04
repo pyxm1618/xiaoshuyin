@@ -23,6 +23,7 @@ vi.mock('@xiaoshuyin/domain', async (importOriginal) => {
 });
 
 import { applyDigitalUseNodeSemantics } from '../../apps/server/api/src/services/digital-use-node-semantics.js';
+import * as contracts from '@xiaoshuyin/contracts';
 
 function context(nodeCode: string, response: Record<string, unknown>) {
   return {
@@ -112,6 +113,48 @@ describe('T1210 A1001 / 01002 / 01003 Evidence semantics', () => {
       call[2].sourcePersonId === context('A1001', {}).actor.personId &&
       call[2].sourceKind === 'OTHER_MEMBER_RELAY'
     )).toBe(true);
+  });
+
+  it('B04-38-C/D publishes the same strict A1001 input and preserves normalization and unknowns', () => {
+    const input = {
+      devices: ['COMPUTER', 'COMPUTER', 'GAME_CONSOLE_OR_DEVICE'],
+      purposeDurations: {
+        learningResearchHomework: { state: 'KNOWN', minutesPerDay: 0, certainty: 'EXACT' },
+        necessaryContact: { state: 'UNKNOWN' },
+        entertainmentGamingVideoSocialNonLearning: { state: 'DECLINED' },
+      },
+      functionalImpact: {
+        sleep: { state: 'KNOWN', impacted: false },
+        studyOrNecessaryAffairs: { state: 'NOT_COLLECTED' },
+        realWorldActivityDisplacement: { state: 'NOT_APPLICABLE' },
+      },
+    };
+    expect(contracts.A1001Response.parse(input)).toEqual({
+      ...input, devices: ['COMPUTER', 'GAME_CONSOLE_OR_DEVICE'],
+    });
+    for (const response of [
+      { ...input, devices: [] }, { ...input, devices: ['UNKNOWN'] },
+      { ...input, devices: { state: 'UNKNOWN' } },
+      ...['source', 'diagnosis', 'score', 'professionalApproved'].map(key => ({ ...input, [key]: true })),
+      { ...input, historicalDurationBand: 'A' },
+      { ...input, reportedAgeYears: 5, historicalDurationBand: 'A' },
+      { ...input, reportedAgeYears: 19, historicalDurationBand: 'A' },
+      { ...input, purposeDurations: { ...input.purposeDurations, learningResearchHomework: { state: 'KNOWN', minutesPerDay: 1 } } },
+      { ...input, purposeDurations: { ...input.purposeDurations, necessaryContact: { state: 'UNKNOWN', minutesPerDay: 0 } } },
+      { ...input, functionalImpact: { ...input.functionalImpact, sleep: { state: 'KNOWN', impacted: false, certainty: 'EXACT' } } },
+      { ...input, reportedAgeYears: -1 }, { ...input, reportedAgeYears: 151 },
+      { ...input, reportedAgeYears: 1.5 },
+      { ...input, purposeDurations: {} }, { ...input, functionalImpact: {} },
+      ...[-1, 1441, Infinity, NaN].map(minutesPerDay => ({
+        ...input, purposeDurations: { ...input.purposeDurations, learningResearchHomework: { state: 'KNOWN', minutesPerDay, certainty: 'EXACT' } },
+      })),
+    ]) expect(contracts.A1001Response.safeParse(response).success, JSON.stringify(response)).toBe(false);
+    for (const age of [6, 11, 12, 18]) {
+      expect(contracts.A1001Response.safeParse({ ...input, reportedAgeYears: age, historicalDurationBand: 'A' }).success).toBe(true);
+    }
+    expect(contracts.A1001Response.safeParse({
+      ...input, totalDuration: { state: 'KNOWN', minutesPerDay: 1440, certainty: 'ESTIMATE' },
+    }).success).toBe(true);
   });
 
   it('does not invent an under-six Scene eligibility gate', async () => {
