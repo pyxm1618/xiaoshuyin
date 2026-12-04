@@ -10,6 +10,13 @@
         "apps/server/api/src/routes/consents.ts",
         "apps/server/api/src/routes/members.ts"
       ]
+    },
+    {
+      "feature": "003-evidence-core",
+      "specPath": "specs/003-evidence-core",
+      "implementationPaths": [
+        "packages/domain/src/evidence.ts"
+      ]
     }
   ]
 }
