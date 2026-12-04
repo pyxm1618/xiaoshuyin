@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 import {
   assessGoldCoverage,
   assessGoldDependencyImpact,
+  assessGoldRevalidationEvent,
   canonicalJsonV1,
   checkGoldPrivacy,
   describeGoldScopedReferences,
@@ -286,10 +287,12 @@ function validateHistoricalEvents(repo, format, introduction, snapshots, release
   }
 
   const history = new Map();
+  const eventsByVersion = new Map();
   let consumed = 0;
   for (const [version, release] of releases) {
     let prior = { oid: release.oid, time: Date.parse(release.manifest.released_at), hash: null };
     const events = [];
+    const eventPayloads = [];
     while (true) {
       const next = byPredecessor.get(JSON.stringify([version, prior.hash]));
       if (!next) break;
@@ -302,13 +305,15 @@ function validateHistoricalEvents(repo, format, introduction, snapshots, release
         throw new InvalidStructure("EVENT_CONFLICT");
       }
       events.push({ kind, eventHash: event.event_hash, decision: event.decision, commitOid: oid });
+      eventPayloads.push({ kind, event, commitOid: oid });
       prior = { oid, time, hash: event.event_hash };
       consumed += 1;
     }
     history.set(version, events);
+    eventsByVersion.set(version, eventPayloads);
   }
   if (consumed !== byPredecessor.size) throw new InvalidStructure("EVENT_CONFLICT");
-  return history;
+  return { history, eventsByVersion };
 }
 
 export function inspectGoldReleaseHistory(request, observation) {
@@ -372,7 +377,7 @@ export function inspectGoldReleaseHistory(request, observation) {
       throw new InvalidStructure("RELEASE_INTRODUCTION_MISMATCH");
     }
     const { releases, successors } = readHistoricalReleases(repo, introduction, snapshots);
-    const history = validateHistoricalEvents(repo, format, introduction, snapshots, releases, successors);
+    const { history, eventsByVersion } = validateHistoricalEvents(repo, format, introduction, snapshots, releases, successors);
     const read = {
       ...release,
       historicalEvents: history.get(datasetVersion),
@@ -381,7 +386,10 @@ export function inspectGoldReleaseHistory(request, observation) {
       historyStartOid: start,
       currentError: "CURRENT_OBSERVATION_UNAVAILABLE",
     };
-    readArtifacts.set(read, { ...readArtifacts.get(release), identity: structuredClone(read) });
+    readArtifacts.set(read, {
+      ...readArtifacts.get(release), identity: structuredClone(read), events: eventsByVersion.get(datasetVersion),
+      ancestry: new Set(snapshots.keys()),
+    });
     return read;
   } catch (error) {
     return failure(error);
@@ -447,6 +455,12 @@ export function revalidateGoldRelease(request, previousExactIdentity) {
       canonicalJsonV1(original.identity.artifactIdentities) !== canonicalJsonV1(read.artifactIdentities)) {
     return failure(new InvalidStructure("RELEASE_IDENTITY_MISMATCH"));
   }
+  const current = readArtifacts.get(read);
+  if (original.identity.observationCommitOid &&
+      (original.identity.historyStartOid !== read.historyStartOid ||
+        !current.ancestry.has(original.identity.observationCommitOid))) {
+    return failure(new InvalidStructure("HISTORY_INCOMPLETE"));
+  }
   const before = request.technicalComparison?.before;
   const observed = request.technicalComparison?.observed;
   const exact = { dataset_name: request.datasetName, dataset_version: request.datasetVersion,
@@ -455,7 +469,7 @@ export function revalidateGoldRelease(request, previousExactIdentity) {
     try {
       return snapshot?.observation_id === observationId &&
         canonicalJsonV1(snapshot.identity) === canonicalJsonV1(exact) &&
-        canonicalJsonV1(snapshot.case_ids) === canonicalJsonV1(readArtifacts.get(read).artifacts.manifest.case_ids);
+        canonicalJsonV1(snapshot.case_ids) === canonicalJsonV1(current.artifacts.manifest.case_ids);
     } catch (error) {
       if (error instanceof TypeError || error instanceof RangeError) return false;
       throw error;
@@ -463,8 +477,15 @@ export function revalidateGoldRelease(request, previousExactIdentity) {
   };
   const impact = original.identity.observationCommitOid && matches(before, original.identity.observationCommitOid) &&
     matches(observed, read.observationCommitOid) ? assessGoldDependencyImpact(before, observed) : undefined;
+  const events = current.events;
+  const currentEvent = events.at(-1);
+  const originalEvents = new Set((original.events ?? []).map((entry) => entry.event.event_hash));
+  const technicalReview = impact && currentEvent?.kind === "revalidations" &&
+    !originalEvents.has(currentEvent.event.event_hash) ?
+    assessGoldRevalidationEvent(before, observed, currentEvent.event) : undefined;
   return {
     status: "BLOCKED",
+    technicalReview,
     formalEligibility: false,
     error: "CURRENT_OBSERVATION_UNAVAILABLE",
     historicalRead: read,

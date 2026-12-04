@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import {
   assessGoldDependencyImpact,
+  assessGoldRevalidationEvent,
   hashGoldPayload,
   type GoldImpactObservation,
 } from "../../packages/contracts/src/professional-retrieval-gold";
@@ -51,4 +52,29 @@ test("invalid, stale and unavailable observations remain distinct", () => {
     .toMatchObject({ status: "UNAVAILABLE", error: "CURRENT_OBSERVATION_STALE" });
   expect(assessGoldDependencyImpact(original, { ...observe(0, {}), dependencies: original.dependencies.slice(1) }))
     .toMatchObject({ status: "UNAVAILABLE", error: "CURRENT_OBSERVATION_UNAVAILABLE" });
+});
+
+test("binds append-only review decisions to the complete observed changes without conferring currentness", () => {
+  const observed = observe(0, { hash: hashGoldPayload("updated-technical-reference") });
+  const impact = assessGoldDependencyImpact(original, observed);
+  if (impact.status === "UNAVAILABLE") throw new Error(impact.error);
+  const event = {
+    ...original.identity, schema_version: "1", event_id: "technical-revalidation", previous_event_hash: null,
+    recorded_at: observed.observed_at, changed_dependencies: impact.changes,
+    affected_case_ids: impact.affectedCaseIds, release_level_impact: impact.releaseLevelImpact,
+    before_dependency_set_hash: impact.beforeDependencySetHash,
+    observed_dependency_set_hash: impact.observedDependencySetHash,
+    decision: "NO_MATERIAL_IMPACT", review_evidence_ref: "technical-evidence",
+    approval_binding_ref: "technical-binding", approval_proof_ref: "technical-proof",
+    approval_proof_hash: originalHash,
+  };
+  const bind = (payload: typeof event) => ({ ...payload, event_hash: hashGoldPayload(payload) });
+  expect(assessGoldRevalidationEvent(original, observed, bind(event))).toMatchObject({
+    status: "MECHANICAL_ONLY", formalEligibility: false, lifecycle: "RELEASED", review: "NEEDS_REVIEW",
+    validity: "UNAVAILABLE", decision: "NO_MATERIAL_IMPACT",
+  });
+  for (const mutation of [{ affected_case_ids: ["case-b"] }, { observed_dependency_set_hash: originalHash }]) {
+    expect(assessGoldRevalidationEvent(original, observed, bind({ ...event, ...mutation })))
+      .toEqual({ status: "STRUCTURE_INVALID", error: "EVENT_CONFLICT" });
+  }
 });

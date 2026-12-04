@@ -963,3 +963,35 @@ export function checkGoldScopedReferenceEvidence(input: unknown, authorityInput:
   if (expected.size) return invalid("REFERENCE_UNAVAILABLE");
   return scoped;
 }
+
+export function assessGoldRevalidationEvent(beforeInput: unknown, observedInput: unknown, eventInput: unknown) {
+  const impact = assessGoldDependencyImpact(beforeInput, observedInput);
+  if (impact.status === "UNAVAILABLE" || impact.status === "UNCHANGED") return invalid("REVALIDATION_REQUIRED");
+  const event = parseGoldHistoryEvent("revalidations", eventInput);
+  const observed = impactObservation.safeParse(observedInput);
+  if (!event || !("decision" in event) || !observed.success) return invalid("EVENT_CONFLICT");
+  const { identity, observed_at } = observed.data;
+  const sortChanges = (changes: typeof impact.changes) => changes.map(canonicalJsonV1).sort();
+  if (event.release_commit_oid !== identity.release_commit_oid || event.dataset_name !== identity.dataset_name ||
+      event.dataset_version !== identity.dataset_version || event.manifest_hash !== identity.manifest_hash ||
+      Date.parse(event.recorded_at) < Date.parse(observed_at) ||
+      event.before_dependency_set_hash !== impact.beforeDependencySetHash ||
+      event.observed_dependency_set_hash !== impact.observedDependencySetHash ||
+      event.release_level_impact !== impact.releaseLevelImpact ||
+      canonicalJsonV1([...event.affected_case_ids].sort()) !== canonicalJsonV1([...impact.affectedCaseIds].sort()) ||
+      canonicalJsonV1(sortChanges(event.changed_dependencies)) !== canonicalJsonV1(sortChanges(impact.changes)) ||
+      (impact.status === "INVALID" && event.decision === "NO_MATERIAL_IMPACT")) {
+    return invalid("EVENT_CONFLICT");
+  }
+  return {
+    scope: "TECHNICAL_ONLY",
+    status: "MECHANICAL_ONLY",
+    formalEligibility: false,
+    lifecycle: "RELEASED",
+    review: "NEEDS_REVIEW",
+    validity: event.decision === "PERMANENT_INVALID" || impact.status === "INVALID" ? "INVALID" : "UNAVAILABLE",
+    decision: event.decision,
+    eventHash: event.event_hash,
+    impact,
+  } as const;
+}

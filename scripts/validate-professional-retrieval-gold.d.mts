@@ -1,5 +1,6 @@
 import type {
   assessGoldDependencyImpact,
+  assessGoldRevalidationEvent,
   GoldEvaluationProjection,
   GoldFormalRead,
   GoldHistoricalRead,
@@ -31,5 +32,6 @@ export function revalidateGoldRelease(request: GoldRevalidationRequest, previous
     formalEligibility: false;
     error: "CURRENT_OBSERVATION_UNAVAILABLE";
     historicalRead: GoldHistoricalRead;
+    technicalReview: ReturnType<typeof assessGoldRevalidationEvent> | undefined;
     impact: ReturnType<typeof assessGoldDependencyImpact> | undefined;
   };
