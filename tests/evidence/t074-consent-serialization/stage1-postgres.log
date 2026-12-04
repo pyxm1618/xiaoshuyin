@@ -1,0 +1,263 @@
+2026-12-04 02:09:53.998 UTC [5977] ERROR:  deadlock detected
+2026-12-04 02:09:53.998 UTC [5977] DETAIL:  Process 5977 waits for ShareLock on transaction 4191; blocked by process 5973.
+	Process 5973 waits for ShareLock on transaction 4192; blocked by process 5977.
+	Process 5977: INSERT INTO consent_records
+	       (family_id, guardian_person_id, guardian_account_id, purpose, decision,
+	        version, onboarding_request_id, bound_person_id, bound_at,
+	        notice_version, notice_hash, policy_version, evidence, supersedes_id)
+	     VALUES ($1, $2, $3, 'UNDER_14_GUARDIAN_CONSENT', $4, $5, $6, $7, $8,
+	             $9, $10, $11, $12, $13)
+	     RETURNING id, family_id, guardian_person_id, guardian_account_id, purpose,
+	  decision, version, onboarding_request_id, bound_person_id, bound_at,
+	  case_id, decision_actor_person_id, decision_actor_account_id,
+	  disclosure_reference, confirmation_statement_hash,
+	  notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id
+	Process 5973: SELECT id, family_id, guardian_person_id, guardian_account_id, purpose,
+	  decision, version, onboarding_request_id, bound_person_id, bound_at,
+	  case_id, decision_actor_person_id, decision_actor_account_id,
+	  disclosure_reference, confirmation_statement_hash,
+	  notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id FROM consent_records
+	      WHERE id = $1 AND purpose = 'UNDER_14_GUARDIAN_CONSENT' FOR UPDATE
+2026-12-04 02:09:53.998 UTC [5977] HINT:  See server log for query details.
+2026-12-04 02:09:53.998 UTC [5977] CONTEXT:  while locking tuple (3,21) in relation "families"
+	SQL statement "SELECT 1 FROM ONLY "public"."families" x WHERE "id" OPERATOR(pg_catalog.=) $1 FOR KEY SHARE OF x"
+2026-12-04 02:09:53.998 UTC [5977] STATEMENT:  INSERT INTO consent_records
+	       (family_id, guardian_person_id, guardian_account_id, purpose, decision,
+	        version, onboarding_request_id, bound_person_id, bound_at,
+	        notice_version, notice_hash, policy_version, evidence, supersedes_id)
+	     VALUES ($1, $2, $3, 'UNDER_14_GUARDIAN_CONSENT', $4, $5, $6, $7, $8,
+	             $9, $10, $11, $12, $13)
+	     RETURNING id, family_id, guardian_person_id, guardian_account_id, purpose,
+	  decision, version, onboarding_request_id, bound_person_id, bound_at,
+	  case_id, decision_actor_person_id, decision_actor_account_id,
+	  disclosure_reference, confirmation_statement_hash,
+	  notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id
+2026-12-04 02:09:54.009 UTC [5975] WARNING:  there is no transaction in progress
+2026-12-04 02:09:55.120 UTC [5977] ERROR:  deadlock detected
+2026-12-04 02:09:55.120 UTC [5977] DETAIL:  Process 5977 waits for ShareLock on transaction 4208; blocked by process 5973.
+	Process 5973 waits for ShareLock on transaction 4207; blocked by process 5977.
+	Process 5977: SELECT id, family_id, guardian_person_id, guardian_account_id, purpose,
+	  decision, version, onboarding_request_id, bound_person_id, bound_at,
+	  case_id, decision_actor_person_id, decision_actor_account_id,
+	  disclosure_reference, confirmation_statement_hash,
+	  notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id FROM consent_records
+	      WHERE id = $1 AND purpose = 'UNDER_14_GUARDIAN_CONSENT' FOR UPDATE
+	Process 5973: INSERT INTO consent_records
+	       (family_id, guardian_person_id, guardian_account_id, purpose, decision,
+	        version, onboarding_request_id, bound_person_id, bound_at,
+	        notice_version, notice_hash, policy_version, evidence, supersedes_id)
+	     VALUES ($1, $2, $3, 'UNDER_14_GUARDIAN_CONSENT', $4, $5, $6, $7, $8,
+	             $9, $10, $11, $12, $13)
+	     RETURNING id, family_id, guardian_person_id, guardian_account_id, purpose,
+	  decision, version, onboarding_request_id, bound_person_id, bound_at,
+	  case_id, decision_actor_person_id, decision_actor_account_id,
+	  disclosure_reference, confirmation_statement_hash,
+	  notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id
+2026-12-04 02:09:55.120 UTC [5977] HINT:  See server log for query details.
+2026-12-04 02:09:55.120 UTC [5977] CONTEXT:  while locking tuple (4,18) in relation "consent_records"
+2026-12-04 02:09:55.120 UTC [5977] STATEMENT:  SELECT id, family_id, guardian_person_id, guardian_account_id, purpose,
+	  decision, version, onboarding_request_id, bound_person_id, bound_at,
+	  case_id, decision_actor_person_id, decision_actor_account_id,
+	  disclosure_reference, confirmation_statement_hash,
+	  notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id FROM consent_records
+	      WHERE id = $1 AND purpose = 'UNDER_14_GUARDIAN_CONSENT' FOR UPDATE
+2026-12-04 02:09:55.138 UTC [5975] WARNING:  there is no transaction in progress
+2026-12-04 02:09:56.231 UTC [5977] ERROR:  deadlock detected
+2026-12-04 02:09:56.231 UTC [5977] DETAIL:  Process 5977 waits for ShareLock on transaction 4224; blocked by process 5973.
+	Process 5973 waits for ShareLock on transaction 4225; blocked by process 5977.
+	Process 5977: INSERT INTO consent_records
+	       (family_id, guardian_person_id, guardian_account_id, purpose, decision,
+	        version, onboarding_request_id, bound_person_id, bound_at,
+	        notice_version, notice_hash, policy_version, evidence, supersedes_id)
+	     VALUES ($1, $2, $3, 'UNDER_14_GUARDIAN_CONSENT', $4, $5, $6, $7, $8,
+	             $9, $10, $11, $12, $13)
+	     RETURNING id, family_id, guardian_person_id, guardian_account_id, purpose,
+	  decision, version, onboarding_request_id, bound_person_id, bound_at,
+	  case_id, decision_actor_person_id, decision_actor_account_id,
+	  disclosure_reference, confirmation_statement_hash,
+	  notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id
+	Process 5973: SELECT id, family_id, guardian_person_id, guardian_account_id, purpose,
+	  decision, version, onboarding_request_id, bound_person_id, bound_at,
+	  case_id, decision_actor_person_id, decision_actor_account_id,
+	  disclosure_reference, confirmation_statement_hash,
+	  notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id FROM consent_records
+	      WHERE id = $1 AND purpose = 'UNDER_14_GUARDIAN_CONSENT' FOR UPDATE
+2026-12-04 02:09:56.231 UTC [5977] HINT:  See server log for query details.
+2026-12-04 02:09:56.231 UTC [5977] CONTEXT:  while locking tuple (3,23) in relation "families"
+	SQL statement "SELECT 1 FROM ONLY "public"."families" x WHERE "id" OPERATOR(pg_catalog.=) $1 FOR KEY SHARE OF x"
+2026-12-04 02:09:56.231 UTC [5977] STATEMENT:  INSERT INTO consent_records
+	       (family_id, guardian_person_id, guardian_account_id, purpose, decision,
+	        version, onboarding_request_id, bound_person_id, bound_at,
+	        notice_version, notice_hash, policy_version, evidence, supersedes_id)
+	     VALUES ($1, $2, $3, 'UNDER_14_GUARDIAN_CONSENT', $4, $5, $6, $7, $8,
+	             $9, $10, $11, $12, $13)
+	     RETURNING id, family_id, guardian_person_id, guardian_account_id, purpose,
+	  decision, version, onboarding_request_id, bound_person_id, bound_at,
+	  case_id, decision_actor_person_id, decision_actor_account_id,
+	  disclosure_reference, confirmation_statement_hash,
+	  notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id
+2026-12-04 02:09:56.245 UTC [5975] WARNING:  there is no transaction in progress
+2026-12-04 02:09:57.359 UTC [5973] ERROR:  deadlock detected
+2026-12-04 02:09:57.359 UTC [5973] DETAIL:  Process 5973 waits for ShareLock on transaction 4241; blocked by process 5977.
+	Process 5977 waits for ShareLock on transaction 4242; blocked by process 5973.
+	Process 5973: INSERT INTO consent_records
+	       (family_id, guardian_person_id, guardian_account_id, purpose, decision,
+	        version, onboarding_request_id, bound_person_id, bound_at,
+	        notice_version, notice_hash, policy_version, evidence, supersedes_id)
+	     VALUES ($1, $2, $3, 'UNDER_14_GUARDIAN_CONSENT', $4, $5, $6, $7, $8,
+	             $9, $10, $11, $12, $13)
+	     RETURNING id, family_id, guardian_person_id, guardian_account_id, purpose,
+	  decision, version, onboarding_request_id, bound_person_id, bound_at,
+	  case_id, decision_actor_person_id, decision_actor_account_id,
+	  disclosure_reference, confirmation_statement_hash,
+	  notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id
+	Process 5977: SELECT id, family_id, guardian_person_id, guardian_account_id, purpose,
+	  decision, version, onboarding_request_id, bound_person_id, bound_at,
+	  case_id, decision_actor_person_id, decision_actor_account_id,
+	  disclosure_reference, confirmation_statement_hash,
+	  notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id FROM consent_records
+	      WHERE id = $1 AND purpose = 'UNDER_14_GUARDIAN_CONSENT' FOR UPDATE
+2026-12-04 02:09:57.359 UTC [5973] HINT:  See server log for query details.
+2026-12-04 02:09:57.359 UTC [5973] CONTEXT:  while locking tuple (3,24) in relation "families"
+	SQL statement "SELECT 1 FROM ONLY "public"."families" x WHERE "id" OPERATOR(pg_catalog.=) $1 FOR KEY SHARE OF x"
+2026-12-04 02:09:57.359 UTC [5973] STATEMENT:  INSERT INTO consent_records
+	       (family_id, guardian_person_id, guardian_account_id, purpose, decision,
+	        version, onboarding_request_id, bound_person_id, bound_at,
+	        notice_version, notice_hash, policy_version, evidence, supersedes_id)
+	     VALUES ($1, $2, $3, 'UNDER_14_GUARDIAN_CONSENT', $4, $5, $6, $7, $8,
+	             $9, $10, $11, $12, $13)
+	     RETURNING id, family_id, guardian_person_id, guardian_account_id, purpose,
+	  decision, version, onboarding_request_id, bound_person_id, bound_at,
+	  case_id, decision_actor_person_id, decision_actor_account_id,
+	  disclosure_reference, confirmation_statement_hash,
+	  notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id
+2026-12-04 02:09:57.380 UTC [5975] WARNING:  there is no transaction in progress
+2026-12-04 02:09:58.476 UTC [5973] ERROR:  deadlock detected
+2026-12-04 02:09:58.476 UTC [5973] DETAIL:  Process 5973 waits for ShareLock on transaction 4257; blocked by process 5977.
+	Process 5977 waits for ShareLock on transaction 4258; blocked by process 5973.
+	Process 5973: INSERT INTO consent_records
+	       (family_id, guardian_person_id, guardian_account_id, purpose, decision,
+	        version, onboarding_request_id, bound_person_id, bound_at,
+	        notice_version, notice_hash, policy_version, evidence, supersedes_id)
+	     VALUES ($1, $2, $3, 'UNDER_14_GUARDIAN_CONSENT', $4, $5, $6, $7, $8,
+	             $9, $10, $11, $12, $13)
+	     RETURNING id, family_id, guardian_person_id, guardian_account_id, purpose,
+	  decision, version, onboarding_request_id, bound_person_id, bound_at,
+	  case_id, decision_actor_person_id, decision_actor_account_id,
+	  disclosure_reference, confirmation_statement_hash,
+	  notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id
+	Process 5977: SELECT id, family_id, guardian_person_id, guardian_account_id, purpose,
+	  decision, version, onboarding_request_id, bound_person_id, bound_at,
+	  case_id, decision_actor_person_id, decision_actor_account_id,
+	  disclosure_reference, confirmation_statement_hash,
+	  notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id FROM consent_records
+	      WHERE id = $1 AND purpose = 'UNDER_14_GUARDIAN_CONSENT' FOR UPDATE
+2026-12-04 02:09:58.476 UTC [5973] HINT:  See server log for query details.
+2026-12-04 02:09:58.476 UTC [5973] CONTEXT:  while locking tuple (3,25) in relation "families"
+	SQL statement "SELECT 1 FROM ONLY "public"."families" x WHERE "id" OPERATOR(pg_catalog.=) $1 FOR KEY SHARE OF x"
+2026-12-04 02:09:58.476 UTC [5973] STATEMENT:  INSERT INTO consent_records
+	       (family_id, guardian_person_id, guardian_account_id, purpose, decision,
+	        version, onboarding_request_id, bound_person_id, bound_at,
+	        notice_version, notice_hash, policy_version, evidence, supersedes_id)
+	     VALUES ($1, $2, $3, 'UNDER_14_GUARDIAN_CONSENT', $4, $5, $6, $7, $8,
+	             $9, $10, $11, $12, $13)
+	     RETURNING id, family_id, guardian_person_id, guardian_account_id, purpose,
+	  decision, version, onboarding_request_id, bound_person_id, bound_at,
+	  case_id, decision_actor_person_id, decision_actor_account_id,
+	  disclosure_reference, confirmation_statement_hash,
+	  notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id
+2026-12-04 02:09:58.489 UTC [5975] WARNING:  there is no transaction in progress
+2026-12-04 02:09:59.599 UTC [5973] ERROR:  deadlock detected
+2026-12-04 02:09:59.599 UTC [5973] DETAIL:  Process 5973 waits for ShareLock on transaction 4274; blocked by process 5977.
+	Process 5977 waits for ShareLock on transaction 4273; blocked by process 5973.
+	Process 5973: SELECT id, family_id, guardian_person_id, guardian_account_id, purpose,
+	  decision, version, onboarding_request_id, bound_person_id, bound_at,
+	  case_id, decision_actor_person_id, decision_actor_account_id,
+	  disclosure_reference, confirmation_statement_hash,
+	  notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id FROM consent_records
+	      WHERE id = $1 AND purpose = 'UNDER_14_GUARDIAN_CONSENT' FOR UPDATE
+	Process 5977: INSERT INTO consent_records
+	       (family_id, guardian_person_id, guardian_account_id, purpose, decision,
+	        version, onboarding_request_id, bound_person_id, bound_at,
+	        notice_version, notice_hash, policy_version, evidence, supersedes_id)
+	     VALUES ($1, $2, $3, 'UNDER_14_GUARDIAN_CONSENT', $4, $5, $6, $7, $8,
+	             $9, $10, $11, $12, $13)
+	     RETURNING id, family_id, guardian_person_id, guardian_account_id, purpose,
+	  decision, version, onboarding_request_id, bound_person_id, bound_at,
+	  case_id, decision_actor_person_id, decision_actor_account_id,
+	  disclosure_reference, confirmation_statement_hash,
+	  notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id
+2026-12-04 02:09:59.599 UTC [5973] HINT:  See server log for query details.
+2026-12-04 02:09:59.599 UTC [5973] CONTEXT:  while locking tuple (6,3) in relation "consent_records"
+2026-12-04 02:09:59.599 UTC [5973] STATEMENT:  SELECT id, family_id, guardian_person_id, guardian_account_id, purpose,
+	  decision, version, onboarding_request_id, bound_person_id, bound_at,
+	  case_id, decision_actor_person_id, decision_actor_account_id,
+	  disclosure_reference, confirmation_statement_hash,
+	  notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id FROM consent_records
+	      WHERE id = $1 AND purpose = 'UNDER_14_GUARDIAN_CONSENT' FOR UPDATE
+2026-12-04 02:09:59.615 UTC [5975] WARNING:  there is no transaction in progress
+2026-12-04 02:10:00.708 UTC [5973] ERROR:  deadlock detected
+2026-12-04 02:10:00.708 UTC [5973] DETAIL:  Process 5973 waits for ShareLock on transaction 4290; blocked by process 5977.
+	Process 5977 waits for ShareLock on transaction 4291; blocked by process 5973.
+	Process 5973: INSERT INTO consent_records
+	       (family_id, guardian_person_id, guardian_account_id, purpose, decision,
+	        version, onboarding_request_id, bound_person_id, bound_at,
+	        notice_version, notice_hash, policy_version, evidence, supersedes_id)
+	     VALUES ($1, $2, $3, 'UNDER_14_GUARDIAN_CONSENT', $4, $5, $6, $7, $8,
+	             $9, $10, $11, $12, $13)
+	     RETURNING id, family_id, guardian_person_id, guardian_account_id, purpose,
+	  decision, version, onboarding_request_id, bound_person_id, bound_at,
+	  case_id, decision_actor_person_id, decision_actor_account_id,
+	  disclosure_reference, confirmation_statement_hash,
+	  notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id
+	Process 5977: SELECT id, family_id, guardian_person_id, guardian_account_id, purpose,
+	  decision, version, onboarding_request_id, bound_person_id, bound_at,
+	  case_id, decision_actor_person_id, decision_actor_account_id,
+	  disclosure_reference, confirmation_statement_hash,
+	  notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id FROM consent_records
+	      WHERE id = $1 AND purpose = 'UNDER_14_GUARDIAN_CONSENT' FOR UPDATE
+2026-12-04 02:10:00.708 UTC [5973] HINT:  See server log for query details.
+2026-12-04 02:10:00.708 UTC [5973] CONTEXT:  while locking tuple (3,27) in relation "families"
+	SQL statement "SELECT 1 FROM ONLY "public"."families" x WHERE "id" OPERATOR(pg_catalog.=) $1 FOR KEY SHARE OF x"
+2026-12-04 02:10:00.708 UTC [5973] STATEMENT:  INSERT INTO consent_records
+	       (family_id, guardian_person_id, guardian_account_id, purpose, decision,
+	        version, onboarding_request_id, bound_person_id, bound_at,
+	        notice_version, notice_hash, policy_version, evidence, supersedes_id)
+	     VALUES ($1, $2, $3, 'UNDER_14_GUARDIAN_CONSENT', $4, $5, $6, $7, $8,
+	             $9, $10, $11, $12, $13)
+	     RETURNING id, family_id, guardian_person_id, guardian_account_id, purpose,
+	  decision, version, onboarding_request_id, bound_person_id, bound_at,
+	  case_id, decision_actor_person_id, decision_actor_account_id,
+	  disclosure_reference, confirmation_statement_hash,
+	  notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id
+2026-12-04 02:10:00.724 UTC [5975] WARNING:  there is no transaction in progress
+2026-12-04 02:10:00.972 UTC [72] LOG:  checkpoint complete: wrote 638 buffers (3.9%), wrote 2 SLRU buffers; 0 WAL file(s) added, 0 removed, 1 recycled; write=66.890 s, sync=0.013 s, total=66.910 s; sync files=115, longest=0.002 s, average=0.001 s; distance=4513 kB, estimate=22762 kB; lsn=0/4305000, redo lsn=0/41FE218
+2026-12-04 02:10:01.834 UTC [5973] ERROR:  deadlock detected
+2026-12-04 02:10:01.834 UTC [5973] DETAIL:  Process 5973 waits for ShareLock on transaction 4308; blocked by process 5977.
+	Process 5977 waits for ShareLock on transaction 4307; blocked by process 5973.
+	Process 5973: SELECT id, family_id, guardian_person_id, guardian_account_id, purpose,
+	  decision, version, onboarding_request_id, bound_person_id, bound_at,
+	  case_id, decision_actor_person_id, decision_actor_account_id,
+	  disclosure_reference, confirmation_statement_hash,
+	  notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id FROM consent_records
+	      WHERE id = $1 AND purpose = 'UNDER_14_GUARDIAN_CONSENT' FOR UPDATE
+	Process 5977: INSERT INTO consent_records
+	       (family_id, guardian_person_id, guardian_account_id, purpose, decision,
+	        version, onboarding_request_id, bound_person_id, bound_at,
+	        notice_version, notice_hash, policy_version, evidence, supersedes_id)
+	     VALUES ($1, $2, $3, 'UNDER_14_GUARDIAN_CONSENT', $4, $5, $6, $7, $8,
+	             $9, $10, $11, $12, $13)
+	     RETURNING id, family_id, guardian_person_id, guardian_account_id, purpose,
+	  decision, version, onboarding_request_id, bound_person_id, bound_at,
+	  case_id, decision_actor_person_id, decision_actor_account_id,
+	  disclosure_reference, confirmation_statement_hash,
+	  notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id
+2026-12-04 02:10:01.834 UTC [5973] HINT:  See server log for query details.
+2026-12-04 02:10:01.834 UTC [5973] CONTEXT:  while locking tuple (6,8) in relation "consent_records"
+2026-12-04 02:10:01.834 UTC [5973] STATEMENT:  SELECT id, family_id, guardian_person_id, guardian_account_id, purpose,
+	  decision, version, onboarding_request_id, bound_person_id, bound_at,
+	  case_id, decision_actor_person_id, decision_actor_account_id,
+	  disclosure_reference, confirmation_statement_hash,
+	  notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id FROM consent_records
+	      WHERE id = $1 AND purpose = 'UNDER_14_GUARDIAN_CONSENT' FOR UPDATE
+2026-12-04 02:10:01.851 UTC [5975] WARNING:  there is no transaction in progress
