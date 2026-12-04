@@ -1,3 +1,4 @@
+import { fixture, timestamp, version } from "./professional-retrieval-gold-fixtures";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -5,47 +6,9 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { hashGoldPayload } from "../../packages/contracts/src/professional-retrieval-gold";
+import { inspectGoldReleaseHistory, readGoldRelease } from "../../scripts/validate-professional-retrieval-gold.mjs";
 
 const cli = fileURLToPath(new URL("../../scripts/validate-professional-retrieval-gold.mjs", import.meta.url));
-const version = "s18-test.1";
-const timestamp = "2026-01-01T00:00:00Z";
-
-function fixture({ marker = "SYNTHETIC", lifecycle = "RELEASED" }: {
-  marker?: string | null;
-  lifecycle?: string;
-} = {}) {
-  const identity = { dataset_name: "git-fixture", dataset_version: version };
-  const context = { scene_id: "SYNTHETIC_SCENE", package_version: "v1" };
-  const locale = "zh-CN";
-  const corpus = { ...context, corpus_manifest_version: "synthetic.1", members: [] };
-  const corpusManifest = { ...corpus, corpus_manifest_hash: hashGoldPayload(corpus) };
-  const entry = {
-    case_id: "git-case", dataset_version: version, locale, query_text: "合成查询",
-    query_origin_type: "PROFESSIONALLY_AUTHORED_SYNTHETIC", scenario: "git-structure",
-    context, hard_filter_expectations: [], expected_relevant: [], forbidden_results: [],
-    label_state: "RESOLVED", expected_empty: true, evaluation_dimensions: ["expected-empty"],
-    rationale: "合成", requirement_refs: ["S18-A03"], professional_approval_binding_id: "git-binding",
-  };
-  const cases = [{ ...entry, case_hash: hashGoldPayload(entry) }];
-  const caseHashes = { [entry.case_id]: hashGoldPayload(entry) };
-  const binding = {
-    ...identity, ...context, binding_id: entry.professional_approval_binding_id,
-    real_staff_assignment_ref: "synthetic-staff", capability: "PROFESSIONAL_REVIEW",
-    reviewer_identity_ref: "synthetic-reviewer", qualification_ref: "synthetic-qualification",
-    qualification_scope: "synthetic", approval_scope: "synthetic", case_hashes: caseHashes,
-    corpus_manifest_hash: corpusManifest.corpus_manifest_hash, source_refs: ["synthetic-source"],
-    reviewed_at: timestamp, approval_status: "APPROVED", effective_ref: "synthetic-effective",
-  };
-  const reviewBindings = [{ ...binding, binding_hash: hashGoldPayload(binding) }];
-  const manifest = {
-    ...identity, ...(marker === null ? {} : { fixture_kind: marker }), locale, schema_version: "1",
-    lifecycle_status_at_release: lifecycle, review_state: "CURRENT", validity: "VALID",
-    corpus_manifest_version: corpus.corpus_manifest_version, corpus_manifest_hash: corpusManifest.corpus_manifest_hash,
-    case_ids: [entry.case_id], case_hashes: caseHashes, review_bindings_hash: hashGoldPayload(reviewBindings),
-    professional_approval_binding_hash: hashGoldPayload(binding), created_at: timestamp, released_at: timestamp,
-  };
-  return { manifest: { ...manifest, manifest_hash: hashGoldPayload(manifest) }, corpusManifest, cases, reviewBindings };
-}
 
 let repo: string;
 let directory: string;
@@ -181,4 +144,83 @@ test("rejects a tree entry declaring blob mode whose actual object is an annotat
   const malformedCommit = git("-c", "user.name=Synthetic", "-c", "user.email=synthetic@example.invalid",
     "commit-tree", newOid, "-p", original, "-m", "Synthetic type mismatch");
   reject(malformedCommit, "ARTIFACT_NOT_REGULAR");
+});
+
+test("reads only the exact four release blobs and distinguishes raw bytes from the manifest hash", () => {
+  directory = join(repo, "eval/professional-retrieval/releases", version);
+  mkdirSync(directory, { recursive: true });
+  const input = fixture({ marker: null });
+  artifact(input);
+  const request = {
+    repository: repo, releaseCommitOid: commit(), datasetVersion: version,
+    datasetName: input.manifest.dataset_name, manifestHash: input.manifest.manifest_hash,
+    corpusManifestVersion: input.corpusManifest.corpus_manifest_version,
+    corpusManifestHash: input.corpusManifest.corpus_manifest_hash,
+  };
+  const initial = readGoldRelease(request);
+  if (initial.status !== "STRUCTURE_ONLY") throw new Error(initial.error);
+  expect(initial).toMatchObject({
+    status: "STRUCTURE_ONLY", authorityStatus: "UNAVAILABLE", formalEligibility: false,
+    manifestHash: request.manifestHash,
+  });
+  writeFileSync(join(directory, "manifest.json"), JSON.stringify(input.manifest, null, 2));
+  const reformatted = readGoldRelease({ ...request, releaseCommitOid: commit() });
+  expect(initial.status).toBe("STRUCTURE_ONLY");
+  expect(reformatted.status).toBe("STRUCTURE_ONLY");
+  if (reformatted.status !== "STRUCTURE_ONLY") throw new Error("Read failed");
+  expect(reformatted.manifestHash).toBe(initial.manifestHash);
+  expect(reformatted.artifactIdentities.manifest.rawHash).not.toBe(initial.artifactIdentities.manifest.rawHash);
+  expect(readGoldRelease(request)).toEqual(initial);
+
+  writeFileSync(join(directory, "extra.json"), "{}");
+  expect(readGoldRelease({ ...request, releaseCommitOid: commit() })).toEqual({
+    status: "STRUCTURE_INVALID", error: "RELEASE_INVENTORY_MISMATCH",
+  });
+});
+
+test("distinguishes first publication from later observation and detects restored mutations", () => {
+  writeFileSync(join(repo, "README"), "isolated history");
+  const historyStartOid = commit();
+  directory = join(repo, "eval/professional-retrieval/releases", version);
+  mkdirSync(directory, { recursive: true });
+  const input = fixture({ marker: null });
+  artifact(input);
+  const request = {
+    repository: repo, releaseCommitOid: commit(), datasetVersion: version,
+    datasetName: input.manifest.dataset_name, manifestHash: input.manifest.manifest_hash,
+    corpusManifestVersion: input.corpusManifest.corpus_manifest_version,
+    corpusManifestHash: input.corpusManifest.corpus_manifest_hash,
+  };
+  writeFileSync(join(repo, "README"), "later observation");
+  const commitOid = commit();
+  expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid })).toMatchObject({
+    historyScope: "HISTORICAL", observationCommitOid: commitOid, formalEligibility: false,
+    currentError: "CURRENT_OBSERVATION_UNAVAILABLE",
+  });
+  expect(inspectGoldReleaseHistory({ ...request, releaseCommitOid: commitOid }, { historyStartOid, commitOid }))
+    .toEqual({ status: "STRUCTURE_INVALID", error: "RELEASE_INTRODUCTION_MISMATCH" });
+  const retirementDirectory = join(repo, "eval/professional-retrieval/retirements", version);
+  mkdirSync(retirementDirectory, { recursive: true });
+  const retirement = {
+    schema_version: "1", dataset_name: request.datasetName, dataset_version: version,
+    release_commit_oid: request.releaseCommitOid, manifest_hash: request.manifestHash,
+    event_id: "technical-retirement", previous_event_hash: null, recorded_at: timestamp,
+    reason: "isolated technical fixture", owner_decision_ref: "synthetic-reference",
+  };
+  const eventPath = join(retirementDirectory, "retirement.json");
+  writeFileSync(eventPath, JSON.stringify({ ...retirement, event_hash: hashGoldPayload(retirement) }));
+  const retirementCommit = commit();
+  expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid: retirementCommit })).toMatchObject({
+    historicalEvents: [{ kind: "retirements", commitOid: retirementCommit }],
+    currentError: "CURRENT_OBSERVATION_UNAVAILABLE", formalEligibility: false,
+  });
+  writeFileSync(eventPath, "{}");
+  expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid: commit() }))
+    .toEqual({ status: "STRUCTURE_INVALID", error: "EVENT_CONFLICT" });
+  git("reset", "--hard", retirementCommit);
+  writeFileSync(join(directory, "manifest.json"), "{}");
+  commit();
+  artifact(input);
+  expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid: commit() }))
+    .toEqual({ status: "STRUCTURE_INVALID", error: "IMMUTABLE_RELEASE_MODIFIED" });
 });

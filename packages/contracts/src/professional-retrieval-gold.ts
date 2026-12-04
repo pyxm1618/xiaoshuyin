@@ -146,6 +146,24 @@ const artifactsSchema = z.strictObject({
   reviewBindings: goldReviewBindingsSchema,
 });
 
+const formalArtifactsSchema = artifactsSchema.extend({
+  manifest: goldManifestSchema.omit({ fixture_kind: true }).extend({
+    schema_version: z.literal("1"),
+    lifecycle_status_at_release: z.literal("RELEASED"),
+    released_at: timestamp,
+  }),
+});
+
+export function validateGoldDataset(input: unknown, expectedDatasetVersion?: string) {
+  return validateGoldStructure(input, expectedDatasetVersion, false);
+}
+
+export function validateFormalGoldCandidate(input: unknown, expectedDatasetVersion?: string) {
+  const privacy = checkGoldPrivacy(input);
+  if (privacy.status === "STRUCTURE_INVALID") return privacy;
+  return validateGoldStructure(input, expectedDatasetVersion, true);
+}
+
 export function canonicalJsonV1(value: unknown): string {
   return encodeCanonical(value, new Set());
 }
@@ -242,7 +260,7 @@ function checkLabels(entry: Case, members: Map<string, KnowledgeReference>, rele
   }
 }
 
-export function validateGoldDataset(input: unknown, expectedDatasetVersion?: string) {
+function validateGoldStructure(input: unknown, expectedDatasetVersion: string | undefined, formal: boolean) {
   let canonicalInput: string;
   try {
     canonicalInput = canonicalJsonV1(input);
@@ -250,7 +268,7 @@ export function validateGoldDataset(input: unknown, expectedDatasetVersion?: str
     if (error instanceof TypeError || error instanceof RangeError) return invalid("INVALID_ARTIFACT_JSON");
     throw error;
   }
-  const parsed = artifactsSchema.safeParse(input);
+  const parsed = (formal ? formalArtifactsSchema : artifactsSchema).safeParse(input);
   if (!parsed.success || canonicalJsonV1(parsed.data) !== canonicalInput) return invalid("INVALID_ARTIFACT_SCHEMA");
   const { manifest, corpusManifest, cases, reviewBindings } = parsed.data;
   const releaseShape = manifest.lifecycle_status_at_release !== "DRAFT";
@@ -290,6 +308,9 @@ export function validateGoldDataset(input: unknown, expectedDatasetVersion?: str
     if (!hasSelfHash(entry, "case_hash") ||
         !Object.hasOwn(manifest.case_hashes, entry.case_id) ||
         manifest.case_hashes[entry.case_id] !== entry.case_hash) return invalid("CASE_HASH_MISMATCH");
+    if (formal && entry.expected_relevant.length === 0 && !entry.expected_empty) {
+      return invalid("LABEL_CONTRADICTION");
+    }
     const labelError = checkLabels(entry, members, releaseShape);
     if (labelError) return invalid(labelError);
     casesById.set(entry.case_id, entry);
@@ -307,6 +328,14 @@ export function validateGoldDataset(input: unknown, expectedDatasetVersion?: str
         binding.corpus_manifest_hash !== corpusManifest.corpus_manifest_hash ||
         !hasSelfHash(binding, "binding_hash")) return invalid("APPROVAL_BINDING_MISMATCH");
 
+    if (formal && manifest.released_at) {
+      const release = Date.parse(manifest.released_at);
+      if (Date.parse(binding.reviewed_at) > release ||
+          (binding.effective_from && Date.parse(binding.effective_from) > release) ||
+          (binding.effective_until && Date.parse(binding.effective_until) <= release)) {
+        return invalid("APPROVAL_RELEASE_TIME_MISMATCH");
+      }
+    }
     const approvedHashes = Object.entries(binding.case_hashes);
     if (approvedHashes.length === 0) return invalid("APPROVAL_CASE_MISMATCH");
     for (const [caseId, hash] of approvedHashes) {
@@ -335,3 +364,508 @@ export function validateGoldDataset(input: unknown, expectedDatasetVersion?: str
     reviewBindingsHash: manifest.review_bindings_hash,
   } as const;
 }
+
+function decimalIdentity(token: string): string {
+  const [mantissa = "", exponent = "0"] = token.toLowerCase().split("e");
+  const negative = mantissa.startsWith("-");
+  const [whole, fraction = ""] = mantissa.replace(/^-/, "").split(".");
+  const digits = (whole + fraction).replace(/^0+/, "");
+  if (!digits) return "0";
+  const significant = digits.replace(/0+$/, "");
+  const scale = BigInt(exponent) - BigInt(fraction.length) + BigInt(digits.length - significant.length);
+  return (negative ? "-" : "") + significant + "e" + scale;
+}
+
+export function parseGoldArtifactJson(bytes: Uint8Array): unknown {
+  let source: string;
+  try {
+    source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new SyntaxError("INVALID_ARTIFACT_JSON");
+  }
+
+  const tokenPattern = /[\x20\t\r\n]*("(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|true|false|null|[{}\[\],:])/y;
+  let cursor = 0;
+  const fail = (): never => { throw new SyntaxError("INVALID_ARTIFACT_JSON"); };
+  const next = () => {
+    tokenPattern.lastIndex = cursor;
+    const match = tokenPattern.exec(source);
+    if (!match?.[1]) return fail();
+    cursor = tokenPattern.lastIndex;
+    return match[1];
+  };
+  function read(token: string, depth: number): unknown {
+    if (depth > 128) return fail();
+    if (token === "{") {
+      const object: Record<string, unknown> = Object.create(null);
+      let keyToken = next();
+      if (keyToken === "}") return object;
+      while (keyToken.startsWith('"')) {
+        const key: string = JSON.parse(keyToken);
+        if (Object.hasOwn(object, key) || ["__proto__", "prototype", "constructor"].includes(key)) return fail();
+        if (next() !== ":") return fail();
+        object[key] = read(next(), depth + 1);
+        const separator = next();
+        if (separator === "}") return object;
+        if (separator !== ",") return fail();
+        keyToken = next();
+      }
+      return fail();
+    }
+    if (token === "[") {
+      const array: unknown[] = [];
+      let element = next();
+      if (element === "]") return array;
+      while (true) {
+        array.push(read(element, depth + 1));
+        const separator = next();
+        if (separator === "]") return array;
+        if (separator !== ",") return fail();
+        element = next();
+      }
+    }
+    if (token.startsWith('"') || token === "true" || token === "false" || token === "null") {
+      return JSON.parse(token);
+    }
+    const number = Number(token);
+    if (!Number.isFinite(number) || Object.is(number, -0) ||
+        (Number.isInteger(number) && !Number.isSafeInteger(number)) ||
+        decimalIdentity(token) !== decimalIdentity(String(number))) return fail();
+    return number;
+  }
+
+  const artifact = read(next(), 0);
+  if (!/^[\x20\t\r\n]*$/.test(source.slice(cursor))) return fail();
+  return artifact;
+}
+
+export type GoldReleaseReadRequest = {
+  repository: string;
+  releaseCommitOid: string;
+  datasetVersion: string;
+  datasetName: string;
+  manifestHash: string;
+  corpusManifestVersion: string;
+  corpusManifestHash: string;
+};
+
+export type GoldReadResult = Extract<ReturnType<typeof validateFormalGoldCandidate>, { status: "STRUCTURE_INVALID" }> |
+  (Extract<ReturnType<typeof validateFormalGoldCandidate>, { status: "STRUCTURE_ONLY" }> & {
+    releaseCommitOid: string;
+    artifactIdentities: Record<"manifest" | "corpusManifest" | "cases" | "reviewBindings", {
+      objectOid: string;
+      rawHash: string;
+    }>;
+    formalEligibility: false;
+    authorityError: "AUTHORITY_UNAVAILABLE";
+  });
+
+const authorityDependency = z.strictObject({
+  owner: z.enum(["KNOWLEDGE", "SCENE", "STAFF", "QUALIFICATION", "SOURCE", "POLICY", "PRIVACY", "GOLD"]),
+  type: exactId,
+  id: exactId,
+  version: exactId,
+  hash: digest,
+  scopeHash: digest,
+});
+
+const authorityRequest = z.strictObject({
+  releaseCommitOid: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
+  manifestHash: digest,
+  corpusManifestHash: digest,
+  inventoryHash: digest,
+  datasetName: exactId,
+  datasetVersion: goldDatasetVersion,
+  environment: exactId,
+  purpose: exactId,
+  sceneId: exactId,
+  packageVersion: goldDatasetVersion,
+  observationId: exactId,
+  observedAt: timestamp,
+  caseHashes,
+  reviewBindingsHash: digest,
+  dependencies: z.array(authorityDependency).min(1),
+});
+
+const authorityEvidence = z.strictObject({
+  dependency: authorityDependency,
+  requestHash: digest,
+  proofId: exactId,
+  effectiveRef: exactId,
+  observedAt: timestamp,
+  effectiveFrom: timestamp,
+  expiresAt: timestamp,
+  revocationCheckedAt: timestamp,
+  status: z.enum(["RESOLVED_FACT", "INVALID", "UNAVAILABLE", "REVOKED"]),
+});
+
+export type GoldAuthorityResolutionRequest = z.infer<typeof authorityRequest>;
+export type GoldAuthorityEvidence = z.infer<typeof authorityEvidence>;
+export type GoldAuthorityResolutionResult =
+  | { status: "TECHNICAL_MATCH"; formalEligibility: false }
+  | { status: "BLOCKED"; error: string; formalEligibility: false };
+
+const authorityOwners = authorityDependency.shape.owner.options;
+
+function authorityKey(dependency: GoldAuthorityEvidence["dependency"]): string {
+  return canonicalJsonV1([dependency.owner, dependency.type, dependency.id, dependency.version]);
+}
+
+export function checkGoldAuthorityEvidence(request: unknown, evidence: unknown): GoldAuthorityResolutionResult {
+  const blocked = (error: string): GoldAuthorityResolutionResult => ({
+    status: "BLOCKED", error, formalEligibility: false,
+  });
+  let requestJson: string;
+  let evidenceJson: string;
+  try {
+    requestJson = canonicalJsonV1(request);
+    evidenceJson = canonicalJsonV1(evidence);
+  } catch (error) {
+    if (error instanceof TypeError || error instanceof RangeError) return blocked("AUTHORITY_INVALID");
+    throw error;
+  }
+  const parsedRequest = authorityRequest.safeParse(JSON.parse(requestJson));
+  const parsedEvidence = z.array(authorityEvidence).safeParse(JSON.parse(evidenceJson));
+  if (!parsedRequest.success || !parsedEvidence.success) return blocked("AUTHORITY_INVALID");
+
+  const requestFacts = parsedRequest.data;
+  const requestHash = hashGoldPayload(requestFacts);
+  const observedAt = Date.parse(requestFacts.observedAt);
+  const expected = new Map(requestFacts.dependencies.map((dependency) => [authorityKey(dependency), dependency]));
+  if (expected.size !== requestFacts.dependencies.length) return blocked("AUTHORITY_INVALID");
+  const owners = new Set(requestFacts.dependencies.map((dependency) => dependency.owner));
+  if (!authorityOwners.every((owner) => owners.has(owner))) return blocked("AUTHORITY_UNAVAILABLE");
+
+  const seen = new Set<string>();
+  for (const fact of parsedEvidence.data) {
+    const key = authorityKey(fact.dependency);
+    const dependency = expected.get(key);
+    if (!dependency || seen.has(key) || fact.requestHash !== requestHash ||
+        dependency.hash !== fact.dependency.hash) return blocked("AUTHORITY_INVALID");
+    if (dependency.scopeHash !== fact.dependency.scopeHash) return blocked("QUALIFICATION_SCOPE_MISMATCH");
+    if (fact.status === "UNAVAILABLE") return blocked("AUTHORITY_UNAVAILABLE");
+    if (fact.status === "REVOKED") return blocked("APPROVAL_STALE");
+    if (fact.status !== "RESOLVED_FACT") return blocked("PROFESSIONAL_AUTHORITY_INVALID");
+    if (Date.parse(fact.observedAt) !== observedAt || Date.parse(fact.revocationCheckedAt) !== observedAt ||
+        Date.parse(fact.effectiveFrom) > observedAt || Date.parse(fact.expiresAt) <= observedAt) {
+      return blocked("APPROVAL_STALE");
+    }
+    seen.add(key);
+  }
+  if (seen.size !== expected.size) return blocked("AUTHORITY_UNAVAILABLE");
+  return { status: "TECHNICAL_MATCH", formalEligibility: false };
+}
+
+const releaseIdentity = z.strictObject({
+  dataset_name: exactId,
+  dataset_version: goldDatasetVersion,
+  release_commit_oid: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
+  manifest_hash: digest,
+});
+
+const eventFields = {
+  ...releaseIdentity.shape,
+  schema_version: z.literal("1"),
+  event_id: exactId,
+  previous_event_hash: digest.nullable(),
+  recorded_at: timestamp,
+  event_hash: digest,
+};
+
+const retirementEvent = z.strictObject({
+  ...eventFields,
+  reason: text,
+  owner_decision_ref: exactId,
+});
+
+const observedDependency = authorityDependency.extend({
+  status: z.enum(["VALID", "INVALID", "UNKNOWN"]),
+  effective_until: timestamp.nullable(),
+});
+
+const revalidationEvent = z.strictObject({
+  ...eventFields,
+  changed_dependencies: z.array(z.strictObject({
+    before: observedDependency,
+    observed: observedDependency,
+  })).min(1),
+  affected_case_ids: z.array(exactId),
+  release_level_impact: z.boolean(),
+  before_dependency_set_hash: digest,
+  observed_dependency_set_hash: digest,
+  decision: z.enum(["NO_MATERIAL_IMPACT", "MATERIAL_IMPACT", "PERMANENT_INVALID"]),
+  review_evidence_ref: exactId,
+  approval_binding_ref: exactId,
+  approval_proof_ref: exactId,
+  approval_proof_hash: digest,
+  successor: releaseIdentity.optional(),
+});
+
+export function parseGoldHistoryEvent(kind: "retirements" | "revalidations", input: unknown) {
+  const result = (kind === "retirements" ? retirementEvent : revalidationEvent).safeParse(input);
+  if (!result.success || !hasSelfHash(result.data, "event_hash")) return undefined;
+  const event = result.data;
+  if ("decision" in event) {
+    if (event.before_dependency_set_hash === event.observed_dependency_set_hash ||
+        new Set(event.affected_case_ids).size !== event.affected_case_ids.length ||
+        (!event.affected_case_ids.length && !event.release_level_impact) ||
+        (event.decision === "MATERIAL_IMPACT") !== (event.successor !== undefined)) return undefined;
+    const changed = new Set<string>();
+    for (const { before, observed } of event.changed_dependencies) {
+      const key = authorityKey(before);
+      if (changed.has(key) || key !== authorityKey(observed) ||
+          canonicalJsonV1(before) === canonicalJsonV1(observed) ||
+          (event.decision === "NO_MATERIAL_IMPACT" && observed.status !== "VALID")) return undefined;
+      changed.add(key);
+    }
+  }
+  return event;
+}
+
+const dependencyScope = z.strictObject({
+  dependency: observedDependency,
+  case_ids: z.array(exactId),
+  release_level: z.boolean(),
+});
+
+const impactObservation = z.strictObject({
+  identity: releaseIdentity,
+  observation_id: exactId,
+  observed_at: timestamp,
+  environment: exactId,
+  purpose: exactId,
+  case_ids: refs,
+  dependencies: z.array(dependencyScope).min(1),
+});
+
+export type GoldImpactObservation = z.infer<typeof impactObservation>;
+
+function indexDependencyScope(observation: GoldImpactObservation) {
+  const index = new Map<string, z.infer<typeof dependencyScope>>();
+  const cases = new Set(observation.case_ids);
+  if (cases.size !== observation.case_ids.length) return undefined;
+  for (const entry of observation.dependencies) {
+    const key = authorityKey(entry.dependency);
+    if (index.has(key) || new Set(entry.case_ids).size !== entry.case_ids.length ||
+        entry.case_ids.some((id) => !cases.has(id))) return undefined;
+    index.set(key, entry);
+  }
+  return index;
+}
+
+export function assessGoldDependencyImpact(beforeInput: unknown, observedInput: unknown) {
+  const unavailable = {
+    scope: "TECHNICAL_ONLY", status: "UNAVAILABLE",
+    error: "CURRENT_OBSERVATION_UNAVAILABLE", formalEligibility: false,
+  } as const;
+  const before = impactObservation.safeParse(beforeInput);
+  const observed = impactObservation.safeParse(observedInput);
+  if (!before.success || !observed.success) return unavailable;
+  const left = before.data;
+  const right = observed.data;
+  if (canonicalJsonV1(left.identity) !== canonicalJsonV1(right.identity) ||
+      left.environment !== right.environment || left.purpose !== right.purpose ||
+      canonicalJsonV1(left.case_ids) !== canonicalJsonV1(right.case_ids)) return unavailable;
+  const observedAt = Date.parse(right.observed_at);
+  if (observedAt <= Date.parse(left.observed_at) || right.observation_id === left.observation_id) {
+    return { ...unavailable, error: "CURRENT_OBSERVATION_STALE" } as const;
+  }
+
+  const expected = indexDependencyScope(left);
+  const current = indexDependencyScope(right);
+  if (!expected || !current || expected.size !== current.size) return unavailable;
+
+  const affected = new Set<string>();
+  let releaseLevelImpact = false;
+  let invalid = false;
+  const changes: { before: z.infer<typeof observedDependency>; observed: z.infer<typeof observedDependency> }[] = [];
+  for (const [key, prior] of expected) {
+    const next = current.get(key);
+    if (!next || next.release_level !== prior.release_level ||
+        canonicalJsonV1([...next.case_ids].sort()) !== canonicalJsonV1([...prior.case_ids].sort())) return unavailable;
+    const oldFact = prior.dependency;
+    const newFact = next.dependency;
+    const relevant = next.release_level || next.case_ids.length > 0;
+    if (!relevant) continue;
+    if (oldFact.status === "UNKNOWN" || newFact.status === "UNKNOWN") return unavailable;
+    const expired = newFact.effective_until !== null && Date.parse(newFact.effective_until) <= observedAt;
+    const unusable = newFact.status === "INVALID" || expired;
+    if (!unusable && canonicalJsonV1(oldFact) === canonicalJsonV1(newFact)) continue;
+    changes.push({ before: oldFact, observed: newFact });
+    releaseLevelImpact ||= next.release_level;
+    invalid ||= unusable;
+    for (const id of next.case_ids) affected.add(id);
+  }
+
+  return {
+    scope: "TECHNICAL_ONLY",
+    status: invalid ? "INVALID" : changes.length ? "NEEDS_REVIEW" : "UNCHANGED",
+    error: invalid ? "DEPENDENCY_INVALID" : changes.length ? "REVALIDATION_REQUIRED" : undefined,
+    formalEligibility: false,
+    releaseLevelImpact,
+    affectedCaseIds: right.case_ids.filter((id) => releaseLevelImpact || affected.has(id)),
+    unchangedCaseIds: right.case_ids.filter((id) => !releaseLevelImpact && !affected.has(id)),
+    beforeDependencySetHash: hashGoldPayload(left.dependencies),
+    observedDependencySetHash: hashGoldPayload(right.dependencies),
+    changes,
+  } as const;
+}
+
+const restrictedField = /^(?:(?:family|minor|child|account|person|customer|patient|user|real_case|private_chat)(?:_?(?:id|name|ref|export|text|transcript|raw))?|email|phone|mobile|address|password|secret|api_?key|access_?token)$/i;
+const restrictedText = /(?:[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b(?:1[3-9]\d{9}|\d{3}[-. ]\d{3}[-. ]\d{4})\b|-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{16,}|Bearer\s+[A-Za-z0-9._~-]{16,}))/i;
+
+export function checkGoldPrivacy(input: unknown) {
+  let root: unknown;
+  try {
+    root = JSON.parse(canonicalJsonV1(input));
+  } catch (error) {
+    if (error instanceof TypeError || error instanceof RangeError) return invalid("INVALID_ARTIFACT_JSON");
+    throw error;
+  }
+  const pending = [root];
+  while (pending.length) {
+    const node = pending.pop();
+    if (typeof node === "string" && restrictedText.test(node)) return invalid("PRIVACY_GUARD_FAILED");
+    if (node === null || typeof node !== "object") continue;
+    for (const [key, value] of Object.entries(node)) {
+      if (restrictedField.test(key) || restrictedText.test(key)) return invalid("PRIVACY_GUARD_FAILED");
+      pending.push(value);
+    }
+  }
+  return { status: "MECHANICAL_ONLY", privacyAttestation: "UNAVAILABLE" } as const;
+}
+
+type CoverageContext = {
+  entry: Case;
+  negative: (reason: z.infer<typeof forbiddenReason>, condition?: (member: KnowledgeReference) => boolean) => boolean;
+  filter: (dimension: z.infer<typeof hardFilterExpectation>["dimension"], behavior?: "ALLOW" | "EXCLUDE" | "EXPECT_EMPTY") => boolean;
+  sources: boolean;
+  primary: number;
+  supporting: number;
+};
+
+const coverageWitnesses = {
+  TERMINOLOGY: ({ entry }: CoverageContext) =>
+    entry.query_origin_type === "PROFESSIONALLY_AUTHORED_TERMINOLOGY_OR_NEGATION" && /\p{Script=Han}/u.test(entry.query_text),
+  PARAPHRASE: ({ entry, sources }: CoverageContext) =>
+    entry.query_origin_type === "PROFESSIONALLY_REVIEWED_SYNTHETIC_PARAPHRASE" && entry.expected_relevant.length > 0 && sources,
+  SHORT_AMBIGUOUS: ({ entry }: CoverageContext) => entry.label_state === "RESOLVED",
+  NEGATION: ({ negative }: CoverageContext) => negative("SEMANTIC_NEGATION_OR_OPPOSITE"),
+  EXCLUSION: ({ entry, negative, filter }: CoverageContext) =>
+    !!entry.context.exclusion_refs && negative("EXCLUSION_OR_CONTRAINDICATION") &&
+    filter("EXCLUSION_OR_CONTRAINDICATION", "EXCLUDE"),
+  AGE_DEVELOPMENT: ({ entry, negative, filter }: CoverageContext) =>
+    !!entry.context.age_or_development_ref && negative("WRONG_AGE_OR_DEVELOPMENT") && filter("AGE_OR_DEVELOPMENT", "EXCLUDE"),
+  STAGE: ({ entry, negative, filter }: CoverageContext) =>
+    !!entry.context.stage_id && negative("WRONG_STAGE") && filter("STAGE", "EXCLUDE"),
+  SCENE: ({ entry, negative, filter }: CoverageContext) =>
+    negative("WRONG_SCENE", (member) => member.scene_id !== entry.context.scene_id) && filter("SCENE", "EXCLUDE"),
+  PACKAGE_VERSION: ({ entry, negative, filter }: CoverageContext) =>
+    negative("WRONG_PACKAGE_OR_VERSION", (member) => member.package_version !== entry.context.package_version) &&
+    filter("PACKAGE_VERSION", "EXCLUDE"),
+  NOT_PUBLISHED: ({ negative }: CoverageContext) =>
+    negative("NOT_PUBLISHED", (member) => member.knowledge_lifecycle_state_at_snapshot !== "PUBLISHED"),
+  RETIRED: ({ negative }: CoverageContext) =>
+    negative("RETIRED", (member) => member.knowledge_lifecycle_state_at_snapshot === "RETIRED"),
+  SEMANTIC_WRONG: ({ negative }: CoverageContext) =>
+    negative("INAPPLICABLE") || negative("SEMANTIC_NEGATION_OR_OPPOSITE"),
+  MULTIPLE_SUPPORTING: ({ supporting }: CoverageContext) => supporting >= 2,
+  PRIMARY_SUPPORTING: ({ primary, supporting }: CoverageContext) => primary === 1 && supporting >= 1,
+  EXPECTED_EMPTY: ({ entry }: CoverageContext) =>
+    entry.label_state === "RESOLVED" && entry.expected_empty && entry.expected_relevant.length === 0,
+  SOURCE_FIDELITY: ({ sources }: CoverageContext) => sources,
+  EXAMPLE_NOT_RULE: ({ entry, sources }: CoverageContext) =>
+    sources && !!entry.context.applicability_refs && !!entry.context.exclusion_refs,
+  DIGITAL_USE_LEXICAL_DENSE: ({ entry, sources }: CoverageContext) =>
+    sources && entry.context.scene_id === "DIGITAL_USE" &&
+    entry.query_origin_type === "PROFESSIONALLY_AUTHORED_TERMINOLOGY_OR_NEGATION",
+};
+
+export type GoldCoverageDimension = keyof typeof coverageWitnesses;
+export const goldCoverageDimensions = Object.freeze(Object.keys(coverageWitnesses) as GoldCoverageDimension[]);
+
+export function assessGoldCoverage(input: unknown) {
+  const parsed = formalArtifactsSchema.safeParse(input);
+  if (!parsed.success) return invalid("INVALID_ARTIFACT_SCHEMA");
+  const { cases, corpusManifest, manifest, reviewBindings } = parsed.data;
+  const members = new Map(corpusManifest.members.map((member) => [knowledgeKey(member), member]));
+  const casesById = new Map(cases.map((entry) => [entry.case_id, entry]));
+  const bindingById = new Map(reviewBindings.map((binding) => [binding.binding_id, binding]));
+  const dimensions = Object.fromEntries(goldCoverageDimensions.map((dimension) => [dimension, new Array<string>()])) as
+    Record<GoldCoverageDimension, string[]>;
+  for (const caseId of manifest.case_ids) {
+    const entry = casesById.get(caseId);
+    if (!entry) return invalid("CASE_INDEX_MISMATCH");
+    const references = [...entry.expected_relevant, ...entry.forbidden_results];
+    const binding = bindingById.get(entry.professional_approval_binding_id);
+    const context: CoverageContext = {
+      entry,
+      negative: (reason, condition = () => true) => entry.forbidden_results.some((ref) => {
+        const member = exactMember(ref, members);
+        return !!member && ref.reasons.includes(reason) && condition(member);
+      }),
+      filter: (dimension, behavior) => entry.hard_filter_expectations.some((expectation) =>
+        expectation.dimension === dimension && (!behavior || behavior === expectation.expected_behavior)),
+      sources: references.length > 0 && references.every((ref) => {
+        const source = exactMember(ref, members)?.source_provenance_ref;
+        return source !== undefined && binding?.source_refs.includes(source) === true;
+      }),
+      primary: entry.expected_relevant.filter((ref) => ref.relevance === "PRIMARY").length,
+      supporting: entry.expected_relevant.filter((ref) => ref.relevance === "SUPPORTING").length,
+    };
+    const seen = new Set<string>();
+    for (const dimension of entry.evaluation_dimensions) {
+      if (!Object.hasOwn(coverageWitnesses, dimension) || seen.has(dimension) ||
+          !coverageWitnesses[dimension as GoldCoverageDimension](context)) return invalid("COVERAGE_WITNESS_INVALID");
+      seen.add(dimension);
+      dimensions[dimension as GoldCoverageDimension].push(caseId);
+    }
+  }
+  const missing = goldCoverageDimensions.filter((dimension) => !dimensions[dimension].length);
+  return {
+    status: missing.length ? "COVERAGE_INCOMPLETE" : "MECHANICAL_ONLY",
+    dimensions,
+    missing,
+    formalEligibility: false,
+  } as const;
+}
+
+export type GoldReadFailure = Extract<GoldReadResult, { status: "STRUCTURE_INVALID" }>;
+export type GoldFormalRead = Extract<GoldReadResult, { status: "STRUCTURE_ONLY" }>;
+export type GoldTechnicalRead = Extract<ReturnType<typeof validateGoldDataset>, { status: "STRUCTURE_ONLY" }> & {
+  commitOid: string;
+};
+export type GoldHistoricalRead = GoldFormalRead & {
+  historyScope: "HISTORICAL";
+  historicalEvents: readonly {
+    kind: "retirements" | "revalidations";
+    eventHash: string;
+    commitOid: string;
+    decision: "NO_MATERIAL_IMPACT" | "MATERIAL_IMPACT" | "PERMANENT_INVALID" | undefined;
+  }[];
+  observationCommitOid: string;
+  historyStartOid: string;
+  currentError: "CURRENT_OBSERVATION_UNAVAILABLE";
+};
+export type GoldHistoryObservation = { commitOid: string; historyStartOid: string };
+export type GoldEvaluationProjection = {
+  status: "PROJECTED";
+  scope: "HISTORICAL" | "TECHNICAL_ONLY";
+  formalEligibility: false;
+  identity: GoldFormalRead | GoldTechnicalRead | GoldHistoricalRead;
+  datasetName: string;
+  corpusManifestVersion: string;
+  sceneId: string;
+  packageVersion: string;
+  members: readonly KnowledgeReference[];
+  cases: readonly (Omit<Case, "expected_relevant"> & {
+    expected_relevant: readonly (Case["expected_relevant"][number] & { gain: 1 | 2 })[];
+  })[];
+  coverage: ReturnType<typeof assessGoldCoverage> | undefined;
+  professionalApprovalBindingHash: string;
+  approvalBindings: readonly { bindingId: string; bindingHash: string }[];
+};
+export type GoldRevalidationRequest = GoldReleaseReadRequest & {
+  observation: GoldHistoryObservation;
+  technicalComparison?: { before: GoldImpactObservation; observed: GoldImpactObservation };
+};

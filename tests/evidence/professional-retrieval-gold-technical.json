@@ -1,0 +1,1212 @@
+{
+  "frozenPlanningHead": "a6b34a5c08ca370e9897c368ca53a565131a3834",
+  "inheritedStructurePr": 346,
+  "scope": "LOCAL_TECHNICAL_EVIDENCE",
+  "verification": {
+    "RV01": {
+      "covered": "strict raw JSON, fixed Git inventory, raw and semantic identities",
+      "complete": false
+    },
+    "RV02": {
+      "covered": "privacy scan and technical authority evidence binding",
+      "complete": false
+    },
+    "RV03": {
+      "covered": "release introduction, restored mutation, retirement mutation, affected-case calculation",
+      "complete": false
+    },
+    "RV04": {
+      "covered": "direct typed import, projection provenance, synthetic isolation and blocked revalidation",
+      "complete": false
+    },
+    "RV05": {
+      "covered": "temporary Git scope allow and deny cases",
+      "complete": false
+    },
+    "RV06": {
+      "covered": "local typecheck, static guard and spec governance",
+      "complete": false
+    }
+  },
+  "localRuns": [
+    {
+      "command": "bun run test --run tests/eval/professional-retrieval-gold-*.test.ts",
+      "filesPassed": 7,
+      "testsPassed": 59,
+      "testsFailed": 0
+    },
+    {
+      "command": "bun run typecheck",
+      "exitCode": 0
+    },
+    {
+      "command": "bun run guard:static",
+      "exitCode": 0
+    },
+    {
+      "command": "node .specify/scripts/validate-governance.mjs",
+      "exitCode": 0
+    }
+  ],
+  "historicalRequirements": [
+    {
+      "id": "FR-001",
+      "inheritedScope": "I: 单一 018 schema/owner",
+      "implementationTasks": [
+        "T1826",
+        "T1831"
+      ],
+      "technicalCriterion": "同一 canonical owner；无二格式",
+      "localEvidence": "RV04",
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "O:027 不重定义"
+    },
+    {
+      "id": "FR-002",
+      "inheritedScope": "I: 版本/hash",
+      "implementationTasks": [
+        "T1826"
+      ],
+      "technicalCriterion": "固定正式身份及 raw blobs",
+      "localEvidence": "RV01",
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实发布"
+    },
+    {
+      "id": "FR-003",
+      "inheritedScope": "I: corpus hash",
+      "implementationTasks": [
+        "T1826",
+        "T1827"
+      ],
+      "technicalCriterion": "完整 inventory、实际 owner refs",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实 corpus"
+    },
+    {
+      "id": "FR-004",
+      "inheritedScope": "I: exact Knowledge refs",
+      "implementationTasks": [
+        "T1826",
+        "T1827"
+      ],
+      "technicalCriterion": "真实 source/id/version/hash resolution",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:017 真实版本"
+    },
+    {
+      "id": "FR-005",
+      "inheritedScope": "I: 无 Knowledge body store",
+      "implementationTasks": [
+        "T1827",
+        "T1832"
+      ],
+      "technicalCriterion": "引用而非复制",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "O:017"
+    },
+    {
+      "id": "FR-006",
+      "inheritedScope": "I: case id/hash",
+      "implementationTasks": [
+        "T1826"
+      ],
+      "technicalCriterion": "完整 manifest index、原始语义",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:正式 case"
+    },
+    {
+      "id": "FR-007",
+      "inheritedScope": "I: origin enum",
+      "implementationTasks": [
+        "T1830"
+      ],
+      "technicalCriterion": "来源 guard 与引用",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实 source/use"
+    },
+    {
+      "id": "FR-008",
+      "inheritedScope": "—",
+      "implementationTasks": [
+        "T1830"
+      ],
+      "technicalCriterion": "已知 PII/私聊/secret guard",
+      "localEvidence": "RV02",
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:隐私 attestation"
+    },
+    {
+      "id": "FR-009",
+      "inheritedScope": "I: PRIMARY/SUPPORTING、理由",
+      "implementationTasks": [
+        "T1826",
+        "T1831"
+      ],
+      "technicalCriterion": "正式 resolved grades",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实标签"
+    },
+    {
+      "id": "FR-010",
+      "inheritedScope": "I: forbidden reason/ref",
+      "implementationTasks": [
+        "T1826",
+        "T1830"
+      ],
+      "technicalCriterion": "exact 禁项与引用",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:专业标注"
+    },
+    {
+      "id": "FR-011",
+      "inheritedScope": "I: expected_empty 单向约束",
+      "implementationTasks": [
+        "T1826",
+        "T1830"
+      ],
+      "technicalCriterion": "正式 resolved 空/正例双向",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实无结果判断"
+    },
+    {
+      "id": "FR-012",
+      "inheritedScope": "I: RESOLVED/UNRESOLVED",
+      "implementationTasks": [
+        "T1826",
+        "T1831"
+      ],
+      "technicalCriterion": "UNKNOWN 不转非相关",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:专业决断"
+    },
+    {
+      "id": "FR-013",
+      "inheritedScope": "I: context/hard filters shape",
+      "implementationTasks": [
+        "T1827",
+        "T1830"
+      ],
+      "technicalCriterion": "owner 解析与 witness",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E/O:实际规则/027"
+    },
+    {
+      "id": "FR-014",
+      "inheritedScope": "I: 三轴及负成员 role",
+      "implementationTasks": [
+        "T1827",
+        "T1830"
+      ],
+      "technicalCriterion": "非发布/退役维度",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:实际负例"
+    },
+    {
+      "id": "FR-015",
+      "inheritedScope": "I: 禁项结构",
+      "implementationTasks": [
+        "T1830"
+      ],
+      "technicalCriterion": "专业错误近似项 witness",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:实际判断"
+    },
+    {
+      "id": "FR-016",
+      "inheritedScope": "I: reason/dimension",
+      "implementationTasks": [
+        "T1830"
+      ],
+      "technicalCriterion": "否定/排除 witness",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实语义"
+    },
+    {
+      "id": "FR-017",
+      "inheritedScope": "I: origin/dimension 形状",
+      "implementationTasks": [
+        "T1830"
+      ],
+      "technicalCriterion": "术语/改写覆盖",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:专业代表性"
+    },
+    {
+      "id": "FR-018",
+      "inheritedScope": "—",
+      "implementationTasks": [
+        "T1830",
+        "T1831"
+      ],
+      "technicalCriterion": "同一 exact benchmark projection",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "O:027 真实同组运行"
+    },
+    {
+      "id": "FR-019",
+      "inheritedScope": "I: 分级标签",
+      "implementationTasks": [
+        "T1830",
+        "T1831"
+      ],
+      "technicalCriterion": "grade ordinal projection",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "O:027 metrics"
+    },
+    {
+      "id": "FR-020",
+      "inheritedScope": "I: filter/forbidden shapes",
+      "implementationTasks": [
+        "T1830",
+        "T1831"
+      ],
+      "technicalCriterion": "独立禁项投影",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "O:027 leakage"
+    },
+    {
+      "id": "FR-021",
+      "inheritedScope": "I: exact labels",
+      "implementationTasks": [
+        "T1830",
+        "T1831"
+      ],
+      "technicalCriterion": "同一输入可前后对照",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "O:027 rerank"
+    },
+    {
+      "id": "FR-022",
+      "inheritedScope": "I: binding hash/coverage",
+      "implementationTasks": [
+        "T1827"
+      ],
+      "technicalCriterion": "真实 Gold proof binding 合同",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:实际审批"
+    },
+    {
+      "id": "FR-023",
+      "inheritedScope": "I: synthetic no authority",
+      "implementationTasks": [
+        "T1827",
+        "T1831"
+      ],
+      "technicalCriterion": "fake provider/status/跨范围拒绝",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实独立签发"
+    },
+    {
+      "id": "FR-024",
+      "inheritedScope": "—",
+      "implementationTasks": [
+        "T1828",
+        "T1829"
+      ],
+      "technicalCriterion": "不可变 release/history",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:正式历史"
+    },
+    {
+      "id": "FR-025",
+      "inheritedScope": "I: self predecessor 拒绝",
+      "implementationTasks": [
+        "T1828",
+        "T1829"
+      ],
+      "technicalCriterion": "精确 successor/实质变化",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:新版本批准"
+    },
+    {
+      "id": "FR-026",
+      "inheritedScope": "I: Gold lifecycle shape",
+      "implementationTasks": [
+        "T1828",
+        "T1829"
+      ],
+      "technicalCriterion": "intentional retirement、历史可读",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实 retirement"
+    },
+    {
+      "id": "FR-027",
+      "inheritedScope": "I: 无 threshold",
+      "implementationTasks": [
+        "T1830",
+        "T1832"
+      ],
+      "technicalCriterion": "禁止新增阈值",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "O:027 审批"
+    },
+    {
+      "id": "FR-028",
+      "inheritedScope": "I: 无 retrieval",
+      "implementationTasks": [
+        "T1832"
+      ],
+      "technicalCriterion": "精确负范围",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "O:024–027"
+    },
+    {
+      "id": "FR-029",
+      "inheritedScope": "I: 无 DB/migration",
+      "implementationTasks": [
+        "T1832"
+      ],
+      "technicalCriterion": "负范围",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "—"
+    },
+    {
+      "id": "FR-030",
+      "inheritedScope": "I: canonical hash + offline CLI",
+      "implementationTasks": [
+        "T1826",
+        "T1828",
+        "T1833"
+      ],
+      "technicalCriterion": "严格正式/历史可重复及实际验证",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:正式 read-back"
+    },
+    {
+      "id": "FR-031",
+      "inheritedScope": "I: 结构摘要",
+      "implementationTasks": [
+        "T1828",
+        "T1829",
+        "T1831",
+        "T1833"
+      ],
+      "technicalCriterion": "精确 release+current evidence identity",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "O:027 记录实际 run"
+    },
+    {
+      "id": "FR-032",
+      "inheritedScope": "I: 结构不等于批准",
+      "implementationTasks": [
+        "T1827",
+        "T1831",
+        "T1832",
+        "T1833"
+      ],
+      "technicalCriterion": "无业务权限提升",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "O:原各 Authority"
+    },
+    {
+      "id": "FR-033",
+      "inheritedScope": "I: SYNTHETIC 物理/标记隔离",
+      "implementationTasks": [
+        "T1826",
+        "T1831",
+        "T1832",
+        "T1833"
+      ],
+      "technicalCriterion": "formal/technical 不可提升",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "—"
+    },
+    {
+      "id": "FR-034",
+      "inheritedScope": "I: source-set hash",
+      "implementationTasks": [
+        "T1827",
+        "T1829",
+        "T1830",
+        "T1831",
+        "T1833"
+      ],
+      "technicalCriterion": "精确来源与依赖",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实 source records"
+    },
+    {
+      "id": "FR-035",
+      "inheritedScope": "I: 未建平台",
+      "implementationTasks": [
+        "T1832",
+        "T1833"
+      ],
+      "technicalCriterion": "scope guard",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "—"
+    },
+    {
+      "id": "FR-036",
+      "inheritedScope": "I: reviewer 字段 shape",
+      "implementationTasks": [
+        "T1827"
+      ],
+      "technicalCriterion": "真实 assignment/qualification 合同",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实 owner"
+    },
+    {
+      "id": "FR-037",
+      "inheritedScope": "I: 分立轴",
+      "implementationTasks": [
+        "T1826",
+        "T1829"
+      ],
+      "technicalCriterion": "release vs current",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实状态"
+    },
+    {
+      "id": "FR-038",
+      "inheritedScope": "—",
+      "implementationTasks": [
+        "T1829",
+        "T1831"
+      ],
+      "technicalCriterion": "NEEDS_REVIEW 不可 formal",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实 current"
+    },
+    {
+      "id": "FR-039",
+      "inheritedScope": "—",
+      "implementationTasks": [
+        "T1828",
+        "T1829"
+      ],
+      "technicalCriterion": "affected-only exact graph",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实变化"
+    },
+    {
+      "id": "FR-040",
+      "inheritedScope": "I: binding consistency/effective shape",
+      "implementationTasks": [
+        "T1827",
+        "T1829",
+        "T1831"
+      ],
+      "technicalCriterion": "当前/撤销/expiry fail closed",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:实际 proof"
+    },
+    {
+      "id": "FR-041",
+      "inheritedScope": "—",
+      "implementationTasks": [
+        "T1828",
+        "T1829"
+      ],
+      "technicalCriterion": "复核结果/后继/永久失效",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实复核"
+    },
+    {
+      "id": "FR-042",
+      "inheritedScope": "—",
+      "implementationTasks": [
+        "T1828",
+        "T1829"
+      ],
+      "technicalCriterion": "append-only、旧 identity 保留",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实历史"
+    },
+    {
+      "id": "AS-001",
+      "inheritedScope": "I: 正例 shape",
+      "implementationTasks": [
+        "T1826",
+        "T1831"
+      ],
+      "technicalCriterion": "exact PRIMARY 不复制 body",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实案例"
+    },
+    {
+      "id": "AS-002",
+      "inheritedScope": "I: grade enum",
+      "implementationTasks": [
+        "T1826",
+        "T1830",
+        "T1831"
+      ],
+      "technicalCriterion": "PRIMARY+SUPPORTING witness",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实标签"
+    },
+    {
+      "id": "AS-003",
+      "inheritedScope": "I: scene/reason shape",
+      "implementationTasks": [
+        "T1827",
+        "T1830"
+      ],
+      "technicalCriterion": "wrong scene exact witness",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E/O:真实 Scene"
+    },
+    {
+      "id": "AS-004",
+      "inheritedScope": "I: stage shape",
+      "implementationTasks": [
+        "T1827",
+        "T1830"
+      ],
+      "technicalCriterion": "wrong stage witness",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实标签"
+    },
+    {
+      "id": "AS-005",
+      "inheritedScope": "I: age shape",
+      "implementationTasks": [
+        "T1827",
+        "T1830"
+      ],
+      "technicalCriterion": "age/development witness",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实标签"
+    },
+    {
+      "id": "AS-006",
+      "inheritedScope": "I: package identity",
+      "implementationTasks": [
+        "T1827",
+        "T1830"
+      ],
+      "technicalCriterion": "incompatible version witness",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实版本"
+    },
+    {
+      "id": "AS-007",
+      "inheritedScope": "I: CANDIDATE 非正例",
+      "implementationTasks": [
+        "T1827",
+        "T1830"
+      ],
+      "technicalCriterion": "non-PUBLISHED witness",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实成员"
+    },
+    {
+      "id": "AS-008",
+      "inheritedScope": "I: 非发布非正例",
+      "implementationTasks": [
+        "T1827",
+        "T1830"
+      ],
+      "technicalCriterion": "旧 REVIEWED 概念按 017 轴",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实成员"
+    },
+    {
+      "id": "AS-009",
+      "inheritedScope": "I: RETIRED 非正例",
+      "implementationTasks": [
+        "T1827",
+        "T1830"
+      ],
+      "technicalCriterion": "retired witness",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实成员"
+    },
+    {
+      "id": "AS-010",
+      "inheritedScope": "I: negation reason",
+      "implementationTasks": [
+        "T1830"
+      ],
+      "technicalCriterion": "negation witness",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实专业语义"
+    },
+    {
+      "id": "AS-011",
+      "inheritedScope": "I: exclusion reason",
+      "implementationTasks": [
+        "T1830"
+      ],
+      "technicalCriterion": "exclusion witness",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实专业语义"
+    },
+    {
+      "id": "AS-012",
+      "inheritedScope": "I: query origin enum",
+      "implementationTasks": [
+        "T1830"
+      ],
+      "technicalCriterion": "terminology/paraphrase witness",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实等义"
+    },
+    {
+      "id": "AS-013",
+      "inheritedScope": "—",
+      "implementationTasks": [
+        "T1830"
+      ],
+      "technicalCriterion": "Digital Use lexical/dense witness",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E/O:专业/027"
+    },
+    {
+      "id": "AS-014",
+      "inheritedScope": "I: empty constraint",
+      "implementationTasks": [
+        "T1826",
+        "T1830",
+        "T1831"
+      ],
+      "technicalCriterion": "resolved explicit empty",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实无结果"
+    },
+    {
+      "id": "AS-015",
+      "inheritedScope": "I: unresolved release 拒绝",
+      "implementationTasks": [
+        "T1826",
+        "T1831"
+      ],
+      "technicalCriterion": "UNKNOWN 不作负例",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:专业判断"
+    },
+    {
+      "id": "AS-016",
+      "inheritedScope": "I: corpus hash mismatch",
+      "implementationTasks": [
+        "T1828",
+        "T1829"
+      ],
+      "technicalCriterion": "related drift/旧 hash",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实变化"
+    },
+    {
+      "id": "AS-017",
+      "inheritedScope": "—",
+      "implementationTasks": [
+        "T1828",
+        "T1829"
+      ],
+      "technicalCriterion": "immutable successor",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实后继"
+    },
+    {
+      "id": "AS-018",
+      "inheritedScope": "I: 合成无批准",
+      "implementationTasks": [
+        "T1827",
+        "T1830"
+      ],
+      "technicalCriterion": "AI draft 不签发",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实 review"
+    },
+    {
+      "id": "AS-019",
+      "inheritedScope": "I: 无权威结果",
+      "implementationTasks": [
+        "T1827",
+        "T1831"
+      ],
+      "technicalCriterion": "候选自评分拒绝",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E/O:真实 reviewer"
+    },
+    {
+      "id": "AS-020",
+      "inheritedScope": "—",
+      "implementationTasks": [
+        "T1830"
+      ],
+      "technicalCriterion": "private text/identifier guard",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实 attestation"
+    },
+    {
+      "id": "AS-021",
+      "inheritedScope": "I: 版本别名拒绝",
+      "implementationTasks": [
+        "T1826",
+        "T1827"
+      ],
+      "technicalCriterion": "所有浮动 refs 拒绝",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "—"
+    },
+    {
+      "id": "AS-022",
+      "inheritedScope": "I: missing member 拒绝",
+      "implementationTasks": [
+        "T1826",
+        "T1827"
+      ],
+      "technicalCriterion": "实际 owner ref 缺失拒绝",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实读取"
+    },
+    {
+      "id": "AS-023",
+      "inheritedScope": "I: artifact/hash mismatch",
+      "implementationTasks": [
+        "T1826",
+        "T1827"
+      ],
+      "technicalCriterion": "完整 proof hash 关系",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实审批"
+    },
+    {
+      "id": "AS-024",
+      "inheritedScope": "—",
+      "implementationTasks": [
+        "T1831"
+      ],
+      "technicalCriterion": "同一完整 inventory projection",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "O:027 实际比较"
+    },
+    {
+      "id": "AS-025",
+      "inheritedScope": "I: forbidden shape",
+      "implementationTasks": [
+        "T1830",
+        "T1831"
+      ],
+      "technicalCriterion": "禁项与 hard-filter 独立投影",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "O:027 观测泄漏"
+    },
+    {
+      "id": "AS-026",
+      "inheritedScope": "I: 无权威结构",
+      "implementationTasks": [
+        "T1827",
+        "T1831",
+        "T1832"
+      ],
+      "technicalCriterion": "无业务修改/授权",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "O:既有 owner"
+    },
+    {
+      "id": "AS-027",
+      "inheritedScope": "I: synthetic-only",
+      "implementationTasks": [
+        "T1826",
+        "T1831",
+        "T1833"
+      ],
+      "technicalCriterion": "隔离技术/正式",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "—"
+    },
+    {
+      "id": "AS-028",
+      "inheritedScope": "I: exact Git read",
+      "implementationTasks": [
+        "T1826",
+        "T1828",
+        "T1831",
+        "T1833"
+      ],
+      "technicalCriterion": "唯一 introduction/读回",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:实际发布读回"
+    },
+    {
+      "id": "AS-029",
+      "inheritedScope": "I: capability literal",
+      "implementationTasks": [
+        "T1827"
+      ],
+      "technicalCriterion": "wrong capability/Staff 拒绝",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实 Staff"
+    },
+    {
+      "id": "AS-030",
+      "inheritedScope": "I: qualification/scope shape",
+      "implementationTasks": [
+        "T1827"
+      ],
+      "technicalCriterion": "canonical scope mismatch 拒绝",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实资格"
+    },
+    {
+      "id": "AS-031",
+      "inheritedScope": "—",
+      "implementationTasks": [
+        "T1827",
+        "T1829",
+        "T1831"
+      ],
+      "technicalCriterion": "撤销/过期/current 不可证拒绝",
+      "localEvidence": "RV02",
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:实际权威"
+    },
+    {
+      "id": "AS-032",
+      "inheritedScope": "I: binding hash check",
+      "implementationTasks": [
+        "T1827",
+        "T1829"
+      ],
+      "technicalCriterion": "approval hash drift",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实 proof"
+    },
+    {
+      "id": "AS-033",
+      "inheritedScope": "—",
+      "implementationTasks": [
+        "T1828",
+        "T1829",
+        "T1831"
+      ],
+      "technicalCriterion": "RELEASED+NEEDS_REVIEW 阻断",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实复核"
+    },
+    {
+      "id": "AS-034",
+      "inheritedScope": "—",
+      "implementationTasks": [
+        "T1829"
+      ],
+      "technicalCriterion": "unrelated 不误伤",
+      "localEvidence": "RV03",
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实依赖"
+    },
+    {
+      "id": "AS-035",
+      "inheritedScope": "—",
+      "implementationTasks": [
+        "T1828",
+        "T1829"
+      ],
+      "technicalCriterion": "no impact 追加记录/真实证据",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实复核"
+    },
+    {
+      "id": "AS-036",
+      "inheritedScope": "—",
+      "implementationTasks": [
+        "T1828",
+        "T1829"
+      ],
+      "technicalCriterion": "material successor",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实后继审批"
+    },
+    {
+      "id": "AS-037",
+      "inheritedScope": "—",
+      "implementationTasks": [
+        "T1828",
+        "T1829"
+      ],
+      "technicalCriterion": "permanent INVALID/intentional retirement",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "E:真实决定"
+    },
+    {
+      "id": "NS-01",
+      "inheritedScope": "I: #346 scoped delivery did not add forbidden scope",
+      "implementationTasks": [
+        "T1832"
+      ],
+      "technicalCriterion": "pgvector/vector schema — must reject forbidden delta/behavior",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "保持禁止"
+    },
+    {
+      "id": "NS-02",
+      "inheritedScope": "I: #346 scoped delivery did not add forbidden scope",
+      "implementationTasks": [
+        "T1832"
+      ],
+      "technicalCriterion": "sparsevec/DashScope — must reject forbidden delta/behavior",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "保持禁止"
+    },
+    {
+      "id": "NS-03",
+      "inheritedScope": "I: #346 scoped delivery did not add forbidden scope",
+      "implementationTasks": [
+        "T1832"
+      ],
+      "technicalCriterion": "pg_jieba/dictionary — must reject forbidden delta/behavior",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "保持禁止"
+    },
+    {
+      "id": "NS-04",
+      "inheritedScope": "I: #346 scoped delivery did not add forbidden scope",
+      "implementationTasks": [
+        "T1832"
+      ],
+      "technicalCriterion": "retrieval/ranking/reranking/fusion — must reject forbidden delta/behavior",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "保持禁止"
+    },
+    {
+      "id": "NS-05",
+      "inheritedScope": "I: #346 scoped delivery did not add forbidden scope",
+      "implementationTasks": [
+        "T1832"
+      ],
+      "technicalCriterion": "embedding/reranker provider — must reject forbidden delta/behavior",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "保持禁止"
+    },
+    {
+      "id": "NS-06",
+      "inheritedScope": "I: #346 scoped delivery did not add forbidden scope",
+      "implementationTasks": [
+        "T1832"
+      ],
+      "technicalCriterion": "Promptfoo/DeepEval/Phoenix — must reject forbidden delta/behavior",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "保持禁止"
+    },
+    {
+      "id": "NS-07",
+      "inheritedScope": "I: #346 scoped delivery did not add forbidden scope",
+      "implementationTasks": [
+        "T1832"
+      ],
+      "technicalCriterion": "AI runtime/model registry/gateway — must reject forbidden delta/behavior",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "保持禁止"
+    },
+    {
+      "id": "NS-08",
+      "inheritedScope": "I: #346 scoped delivery did not add forbidden scope",
+      "implementationTasks": [
+        "T1832"
+      ],
+      "technicalCriterion": "user-facing AI — must reject forbidden delta/behavior",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "保持禁止"
+    },
+    {
+      "id": "NS-09",
+      "inheritedScope": "I: #346 scoped delivery did not add forbidden scope",
+      "implementationTasks": [
+        "T1832"
+      ],
+      "technicalCriterion": "new Knowledge/Intervention owner — must reject forbidden delta/behavior",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "保持禁止"
+    },
+    {
+      "id": "NS-10",
+      "inheritedScope": "I: #346 scoped delivery did not add forbidden scope",
+      "implementationTasks": [
+        "T1832"
+      ],
+      "technicalCriterion": "new Authorization/Consent/Compliance/Safety owner — must reject forbidden delta/behavior",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "保持禁止"
+    },
+    {
+      "id": "NS-11",
+      "inheritedScope": "I: #346 scoped delivery did not add forbidden scope",
+      "implementationTasks": [
+        "T1830",
+        "T1832"
+      ],
+      "technicalCriterion": "real family/minor dataset — must reject forbidden delta/behavior",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "保持禁止"
+    },
+    {
+      "id": "NS-12",
+      "inheritedScope": "I: #346 scoped delivery did not add forbidden scope",
+      "implementationTasks": [
+        "T1832"
+      ],
+      "technicalCriterion": "generic Staff/RBAC/CMS/workflow/Eval registry — must reject forbidden delta/behavior",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "保持禁止"
+    },
+    {
+      "id": "NS-13",
+      "inheritedScope": "I: #346 scoped delivery did not add forbidden scope",
+      "implementationTasks": [
+        "T1832"
+      ],
+      "technicalCriterion": "production DB migration — must reject forbidden delta/behavior",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "保持禁止"
+    },
+    {
+      "id": "NS-14",
+      "inheritedScope": "I: #346 scoped delivery did not add forbidden scope",
+      "implementationTasks": [
+        "T1832"
+      ],
+      "technicalCriterion": "candidate/threshold selection — must reject forbidden delta/behavior",
+      "localEvidence": null,
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "保持禁止"
+    },
+    {
+      "id": "NS-15",
+      "inheritedScope": "I: #346 scoped delivery did not add forbidden scope",
+      "implementationTasks": [
+        "T1826",
+        "T1827",
+        "T1831",
+        "T1832"
+      ],
+      "technicalCriterion": "floating latest/current — must reject forbidden delta/behavior",
+      "localEvidence": "RV01",
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "保持禁止"
+    },
+    {
+      "id": "NS-16",
+      "inheritedScope": "I: #346 scoped delivery did not add forbidden scope",
+      "implementationTasks": [
+        "T1826",
+        "T1831",
+        "T1832"
+      ],
+      "technicalCriterion": "synthetic as production quality — must reject forbidden delta/behavior",
+      "localEvidence": "RV04",
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "保持禁止"
+    },
+    {
+      "id": "NS-17",
+      "inheritedScope": "I: #346 scoped delivery did not add forbidden scope",
+      "implementationTasks": [
+        "T1828",
+        "T1832"
+      ],
+      "technicalCriterion": "in-place release mutation — must reject forbidden delta/behavior",
+      "localEvidence": "RV03",
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "保持禁止"
+    },
+    {
+      "id": "NS-18",
+      "inheritedScope": "I: #346 scoped delivery did not add forbidden scope",
+      "implementationTasks": [
+        "T1831",
+        "T1832"
+      ],
+      "technicalCriterion": "Gold as business eligibility — must reject forbidden delta/behavior",
+      "localEvidence": "RV04",
+      "fullAcceptance": "NOT_VERIFIED",
+      "retainedConditions": "保持禁止"
+    }
+  ],
+  "externalConditions": [
+    "Real professional content and complete labels",
+    "Sanctioned Gold authority and current observation",
+    "Formal approved Gold release",
+    "Slice 27 formal evaluation and applicable approvals"
+  ]
+}

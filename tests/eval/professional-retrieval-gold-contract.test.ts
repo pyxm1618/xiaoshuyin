@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { canonicalJsonV1, hashGoldPayload, validateGoldDataset } from "../../packages/contracts/src/professional-retrieval-gold";
+import { assessGoldCoverage, goldCoverageDimensions, canonicalJsonV1, hashGoldPayload, parseGoldArtifactJson, validateFormalGoldCandidate, validateGoldDataset } from "../../packages/contracts/src/professional-retrieval-gold";
 
 const identity = { dataset_version: "s18-test.1", scene_id: "DIGITAL_USE", package_version: "v1" };
 const timestamp = "2026-01-01T00:00:00Z";
@@ -129,4 +129,55 @@ describe("offline Gold structure", () => {
     expect(validateGoldDataset(input).status).toBe("STRUCTURE_INVALID");
     expect(validateGoldDataset({ ...fixture(), authorityStatus: "APPROVED" }).status).toBe("STRUCTURE_INVALID");
   });
+});
+
+describe("formal raw JSON", () => {
+  test.each([
+    '{"a": {"x": 1, "x": 2}}',
+    String.raw`{"x": 1, "\u0078": 2}`,
+    '{"constructor": 1}',
+    '{"x": 9007199254740993}',
+    '{"x": 1e400}',
+    '{"x": 0.10000000000000001}',
+    '{"x": [1,]}',
+  ])("rejects ambiguous or invalid JSON %s", (source) => {
+    expect(() => parseGoldArtifactJson(new TextEncoder().encode(source))).toThrow(SyntaxError);
+  });
+
+  test("preserves exact decimal values and decoded keys", () => {
+    expect(parseGoldArtifactJson(new TextEncoder().encode('{"x":[0.1,1e2,true,null]}')))
+      .toEqual({ x: [0.1, 100, true, null] });
+  });
+});
+
+test("formal candidate shape cannot confer authority", () => {
+  expect(validateFormalGoldCandidate(fixture({ marker: null }))).toMatchObject({
+    status: "STRUCTURE_ONLY",
+    authorityStatus: "UNAVAILABLE",
+  });
+  expect(validateFormalGoldCandidate(fixture()).status).toBe("STRUCTURE_INVALID");
+  expect(validateFormalGoldCandidate(fixture({ marker: null, lifecycle: "DRAFT" })).status)
+    .toBe("STRUCTURE_INVALID");
+  expect(validateFormalGoldCandidate(fixture({
+    marker: null, cases: [{ ...example, expected_relevant: [] }],
+  }))).toEqual({ status: "STRUCTURE_INVALID", error: "LABEL_CONTRADICTION" });
+});
+
+test("coverage maps witnessed cases and reports every missing frozen dimension", () => {
+  const covered = {
+    ...example, expected_relevant: [], expected_empty: true, evaluation_dimensions: ["EXPECTED_EMPTY"],
+  };
+  const result = assessGoldCoverage(fixture({ marker: null, cases: [covered] }));
+  expect(goldCoverageDimensions).toHaveLength(18);
+  expect(result).toMatchObject({
+    status: "COVERAGE_INCOMPLETE", formalEligibility: false,
+    dimensions: { EXPECTED_EMPTY: [covered.case_id] },
+    missing: goldCoverageDimensions.filter((dimension) => dimension !== "EXPECTED_EMPTY"),
+  });
+  for (const dimensions of [
+    ["EXPECTED_EMPTY", "EXPECTED_EMPTY"], ["UNKNOWN_DIMENSION"], ["PRIMARY_SUPPORTING"],
+  ]) {
+    expect(assessGoldCoverage(fixture({ marker: null, cases: [{ ...covered, evaluation_dimensions: dimensions }] })))
+      .toEqual({ status: "STRUCTURE_INVALID", error: "COVERAGE_WITNESS_INVALID" });
+  }
 });
