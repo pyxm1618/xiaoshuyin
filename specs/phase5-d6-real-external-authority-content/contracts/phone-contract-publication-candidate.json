@@ -1,0 +1,60 @@
+{
+  "preparationStatus": "PREPARED_NOT_REGISTERED",
+  "productionApproval": false,
+  "checkedMain": "d7ae2d18dfe057afba55e3f16a14035540fe7480",
+  "requirements": ["V1-D38", "V1-D39", "V1-D42", "D6-04"],
+  "source": {
+    "document": "Docs/reference/手机使用合约模版.docx",
+    "documentSha256": "9cfc0dc42e42144f48c3c3a31f27449c3c2d088121db9e22fe23db83a6370129",
+    "transcription": "Docs/reference/手机使用合约模版.md",
+    "transcriptionGitBlob": "97a8db200013746faff64230ab7cbf5f15b41615",
+    "contentModule": "packages/scenes/digital-use/phone-use-contract-content.ts",
+    "contentModuleGitBlob": "deaee824c40e44e7ec7ecdedd2377e59fd446737"
+  },
+  "publicationBindings": [
+    {
+      "asset": "EXAMPLES",
+      "scenePackageVersion": "v1",
+      "contentVersion": "phone-use-contract-v1",
+      "sourceBlob": "97a8db200013746faff64230ab7cbf5f15b41615",
+      "contentHash": "1c97ae71cd9bbbeeadd28fff966f1a9bfb67a0cb70e092e492a46901c990b265"
+    },
+    {
+      "asset": "FAQ",
+      "scenePackageVersion": "v1",
+      "contentVersion": "phone-use-contract-v1",
+      "sourceBlob": "97a8db200013746faff64230ab7cbf5f15b41615",
+      "contentHash": "3796fcf9120c2c8786e29e8925bdc89f9d398a218dd68811b42a94419baac7c0"
+    }
+  ],
+  "approvalRecords": null,
+  "releaseExecution": "NOT_EXECUTED",
+  "contentDispositionDecision": "OWNER_SELECTED_RETAIN_ORIGINAL_HOLD_SPECIFIC_CONFLICTS",
+  "ownerDecisionIsProfessionalApproval": false,
+  "proposedPublicationBindings": [
+    {
+      "asset": "EXAMPLES",
+      "scenePackageVersion": "v1",
+      "contentVersion": "phone-use-contract-v2",
+      "sourceBlob": "97a8db200013746faff64230ab7cbf5f15b41615",
+      "contentHash": "48543026a90ae95e617eb8a7cf0b6a8ed78790ee8bcc134a92edd5ff035d0185"
+    },
+    {
+      "asset": "FAQ",
+      "scenePackageVersion": "v1",
+      "contentVersion": "phone-use-contract-v2",
+      "sourceBlob": "97a8db200013746faff64230ab7cbf5f15b41615",
+      "contentHash": "4395f5230763da15598d72695d08addb6a263adc623dd06c824f576acd84dac8"
+    }
+  ],
+  "dispositionImplementation": "specs/phase5-d6-real-external-authority-content/contracts/prepare-phone-contract-disposition.mjs",
+  "heldFaqAnswers": ["RELAPSE_AFTER_COMPLETION", "PUNISHMENT_RELATIONSHIP_RISK"],
+  "requiredFaqTopicIdentitiesRetained": true,
+  "faqAcceptance": "NOT_COMPLETE_WHILE_ANSWERS_HELD",
+  "constraints": [
+    "These bindings identify existing bytes; they do not approve them.",
+    "Use existing source material without re-reviewing its professional provenance.",
+    "Do not generate packageId, approvalProofRef, reviewer identity or qualification.",
+    "Any current-version correction or exclusion must create a separately decided exact version and hash."
+  ]
+}

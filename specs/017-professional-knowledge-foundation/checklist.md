@@ -1,5 +1,14 @@
 # Slice 17 — Phase 3 Entry Closure Checklist
 
+## Additive Phase 5 protected-use planning checklist
+
+- [x] PKU-01–04 distinguish existing internal lifecycle/witness from independent qualification and professional approval.
+- [x] New RC-only protected entry is additive; old RR/no-Staff-lock consumers and their historical acceptance are not silently rewritten.
+- [x] New locks are NOWAIT/try; the plan covers existing row-mutating paths and the actor/version/reviewer cycle without expanding household writes.
+- [ ] Exact changed-artifact Audit 1 / Planning Freeze and Owner development authorization.
+- [ ] Separate Owner-merged 072 exact ownership, required CI and post-merge verification.
+- [ ] Actual authenticated app-role SQL/RLS and mutation/expiry/crash acceptance; the isolated administrator probe is not this evidence.
+
 Status vocabulary: PASS / OPEN / N/A.
 
 Implementation evidence provenance:

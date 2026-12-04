@@ -1,0 +1,47 @@
+{
+  "evidenceType": "ISOLATED_SQL_MECHANISM_PROBE",
+  "checkedMain": "d7ae2d18dfe057afba55e3f16a14035540fe7480",
+  "nodeVersion": "26.13.0",
+  "postgresVersion": "18.7",
+  "pgvectorVersion": "0.8.7",
+  "repositoryMigrationsApplied": 67,
+  "database": "xsy_d6_probe",
+  "testOnly": true,
+  "productionAuthority": false,
+  "authenticatedBusinessJourneyVerified": false,
+  "runtimeRole": {
+    "name": "xiaoshuyin_app",
+    "superuser": false,
+    "bypassRls": false
+  },
+  "script": "specs/phase5-d6-real-external-authority-content/contracts/internal-release-lock-probe.mjs",
+  "observations": [
+    {
+      "name": "existing repeatable-read snapshot",
+      "verified": true,
+      "result": "Retirement committed but the existing consumer snapshot still reads PUBLISHED"
+    },
+    {
+      "name": "family role cannot obtain a publication row lock",
+      "verified": true,
+      "result": "Ordinary SELECT sees one row; FOR SHARE sees zero under existing UPDATE RLS"
+    },
+    {
+      "name": "protected row-lock feasibility",
+      "verified": true,
+      "result": "pg_blocking_pids proves retirement waits behind SHARE lock held by the isolated database administrator"
+    },
+    {
+      "name": "retire-first rejection",
+      "verified": true,
+      "result": "Fresh family consumption sees no retired publication"
+    }
+  ],
+  "limitations": [
+    "Synthetic test rows and explicit SQL test GUCs; not a legal end-to-end family input path",
+    "Privileged row-lock holder is a feasibility prototype, not a production authorization bypass",
+    "No professional approval, qualification or qualification-revocation guarantee established",
+    "No new protected SQL function or #320 implementation is verified",
+    "Three-file Vitest regression attempts failed: IPC Channel closed; subsequent Node threads execution exited 137"
+  ]
+}
