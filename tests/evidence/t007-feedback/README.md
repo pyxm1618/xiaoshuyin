@@ -19,6 +19,18 @@
 
 ## 原始销项余项
 
+## Audit 2 修补（待精确后继候选复审）
+
+独立 Audit2 对 0af2ac5c 给出 A2-01（正确MAC下重复key/数值digest被接受）、A2-02（T007签名/截止/撤权专属证据不足）、A2-03（Safety状态/非匹配集合证据不足），不判PASS。
+
+已保留新增 EF11 RED：全新库正确签名的 duplicate protocol 实际得到201。仅054追加段增加 raw envelope/requestCanonical `IS JSON OBJECT WITH UNIQUE KEYS` 和嵌套digest string类型检查。未改旧checksum、prefix、ACL、发布/安全gate。随后新实库 GREEN 覆盖：重复key三层、numeric digest、scope/hash/xact矛盾、三域错用、MAC全部32字节、跨连接、退休key、数据库实证阻塞后越过key/release/protective截止与零残留、正常control成功。真实logout两种锁顺序亦实证：report-first最多先提交一次然后撤权，logout-first零写。
+
+Safety追加实库对照：全部7种Task state、created/retry/active和completed/cancelled/failed job、同Case SUPERSEDED旧Plan、错误revision/key/额外payload job不动；原Hold重放不改取消时间。不是通用Task writer或外部通知验收。
+
+最新完整定向回归：8 suites **175/175 passed / 0 failed / 0 skipped**，原始输出 `resume-final-regression.log`。OpenAPI库存按原已冻结三操作/18 schemas显式追加；原不允许Review/GETcheckins的边界保留。
+
+首次完整本地 `verify-all` 真实FAIL：旧OpenAPI库存三断言失败及未提供GitHub run provenance的pgvector probe，不把本地当GitHub运行。需后继候选CI原始canonical输出和精确Audit2复审；不得据定向175项称EF17完成。
+
 - 09：完整 CASE_OVERALL Review open/read/complete、CONTINUE/ADJUST_PLAN/REASSESS 的可信 completion basis 与受保护过渡仍 OPEN；真实 Review storage/forward/static/Case owner/write-action 准入未取得。
 - GOAL-R：原目标与基线/保护条件的真实复核、Review 决策及下一步确认未闭环。历史/反馈不能替代其整项验收。
 - worker 精确 package/entry/role/current-gate/dispatch 未准入、未实现；取消数据库 job 不证明外部提醒已停止。

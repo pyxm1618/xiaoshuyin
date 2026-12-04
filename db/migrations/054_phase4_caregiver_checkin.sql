@@ -268,6 +268,10 @@ BEGIN
   END IF;
 
   BEGIN
+    -- Check the signed bytes before JSONB can discard contradictory keys.
+    IF (p_payload IS JSON OBJECT WITH UNIQUE KEYS) IS NOT TRUE THEN
+      RAISE EXCEPTION 'CAREGIVER_CHECKIN_TRUSTED_COMMIT_INVALID' USING ERRCODE='42501';
+    END IF;
     envelope := p_payload::jsonb;
     basis := envelope->'basis'; intent := envelope->'intent'; report := intent->'report';
     IF jsonb_typeof(envelope) IS DISTINCT FROM 'object' OR NOT (envelope ?& envelope_fields)
@@ -370,6 +374,9 @@ BEGIN
     IF EXISTS (SELECT 1 FROM jsonb_array_elements(report->'sourceRefs') entry GROUP BY entry HAVING count(*)>1) THEN
       RAISE EXCEPTION 'CAREGIVER_CHECKIN_TRUSTED_COMMIT_INVALID' USING ERRCODE='42501';
     END IF;
+    IF ((envelope->>'requestCanonical') IS JSON OBJECT WITH UNIQUE KEYS) IS NOT TRUE THEN
+      RAISE EXCEPTION 'CAREGIVER_CHECKIN_TRUSTED_COMMIT_INVALID' USING ERRCODE='42501';
+    END IF;
     request := (envelope->>'requestCanonical')::jsonb;
     IF encode(sha256(convert_to(envelope->>'requestCanonical','UTF8')),'hex') IS DISTINCT FROM envelope->>'requestHash'
        OR request IS DISTINCT FROM jsonb_build_object('familyId',envelope->'familyId','caseId',envelope->'caseId',
@@ -392,12 +399,16 @@ BEGIN
         RAISE EXCEPTION 'CAREGIVER_CHECKIN_TRUSTED_COMMIT_INVALID' USING ERRCODE='42501';
       END IF;
     END LOOP;
-    IF (basis->'definition'->>'contentHash' ~ '^[a-f0-9]{64}$') IS NOT TRUE
+    IF jsonb_typeof(basis->'definition'->'contentHash') IS DISTINCT FROM 'string'
+       OR (basis->'definition'->>'contentHash' ~ '^[a-f0-9]{64}$') IS NOT TRUE
        OR jsonb_typeof(basis->'scenePackageVersion') IS DISTINCT FROM 'string' OR nullif(btrim(basis->>'scenePackageVersion'),'') IS NULL
+       OR jsonb_typeof(basis->'validationDigest') IS DISTINCT FROM 'string'
+       OR jsonb_typeof(basis->'executionDigest') IS DISTINCT FROM 'string'
        OR (basis->>'validationDigest' ~ '^[a-f0-9]{64}$') IS NOT TRUE OR basis->'executionDigest' IS DISTINCT FROM basis->'validationDigest'
        OR basis->'releaseSetBasis' IS DISTINCT FROM jsonb_build_object('scope',jsonb_build_object('familyId',envelope->'familyId',
            'caseId',envelope->'caseId','scenePackageVersion',basis->'scenePackageVersion'),
          'definitions',jsonb_build_array(basis->'definition'),'eligibilityDigest',basis->'releaseSetBasis'->'eligibilityDigest')
+       OR jsonb_typeof(basis->'releaseSetBasis'->'eligibilityDigest') IS DISTINCT FROM 'string'
        OR (basis->'releaseSetBasis'->>'eligibilityDigest' ~ '^[a-f0-9]{64}$') IS NOT TRUE
        OR jsonb_typeof(basis->'protectiveProofs') IS DISTINCT FROM 'array' OR jsonb_array_length(basis->'protectiveProofs')=0 THEN
       RAISE EXCEPTION 'CAREGIVER_CHECKIN_TRUSTED_COMMIT_INVALID' USING ERRCODE='42501';

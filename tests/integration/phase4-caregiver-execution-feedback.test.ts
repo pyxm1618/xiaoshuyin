@@ -1,4 +1,6 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { canonicalJson } from '../../packages/domain/src/idempotency.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
@@ -301,6 +303,117 @@ describe('T007 real network caregiver execution feedback', () => {
     });
   }
 
+  it('EF11 rejects correctly signed contradictory raw JSON, types, scope, expiry and cross-domain MACs', async () => {
+    const f = await activeFixture();
+    const protocol = 'xiaoshuyin.phase4.caregiver-checkin.commit.v1';
+    const root = Buffer.from(process.env.CAREGIVER_DRAFT_COMMIT_KEY!, 'hex');
+    const retiredKeyId = `t007-retired-${randomUUID()}`;
+    const provisionEnv = { ...process.env,
+      CAREGIVER_DRAFT_COMMIT_PROVISIONING_DATABASE_URL: process.env.TEST_ADMIN_DATABASE_URL!,
+      CAREGIVER_DRAFT_COMMIT_KEY_ID: retiredKeyId,
+      CAREGIVER_DRAFT_COMMIT_ACCEPT_UNTIL: new Date(Date.now()-1000).toISOString() };
+    for (const action of ['install','retire']) execFileSync(process.execPath,
+      ['db/operations/provision-caregiver-draft-commit-key.mjs',action], { env: provisionEnv, stdio:'ignore' });
+    const waitKeyId = `t007-wait-${randomUUID()}`;
+    execFileSync(process.execPath,['db/operations/provision-caregiver-draft-commit-key.mjs','install'],
+      { env:{ ...provisionEnv,CAREGIVER_DRAFT_COMMIT_KEY_ID:waitKeyId },stdio:'ignore' });
+    type Mutation = { name: string; change?: (envelope: any) => void; raw?: (payload: string) => string; domain?: string; flip?: number; keyId?: string; crossConnection?: boolean; wait?: 'key'|'release'|'protective' };
+    const mutations: Mutation[] = [
+      { name: 'duplicate protocol', raw: p => p.replace('{', '{"protocol":"contradiction",') },
+      { name: 'duplicate report state', raw: p => p.replace('"executionState":"UNKNOWN"', '"executionState":"COMPLETED","executionState":"UNKNOWN"') },
+      { name: 'duplicate canonical request', change: e => {
+        e.requestCanonical = e.requestCanonical.replace('{', '{"familyId":"contradiction",');
+      } },
+      { name: 'numeric eligibility digest', raw: p => p.replace(/"eligibilityDigest":"[a-f0-9]{64}"/, '"eligibilityDigest":'+ '1'.repeat(64)) },
+      { name: 'numeric validation digest', change: e => { e.basis.validationDigest = Number('1'.repeat(64)); e.basis.executionDigest = e.basis.validationDigest; } },
+      { name: 'wrong Case', change: e => { e.caseId = randomUUID(); } },
+      { name: 'wrong Plan hash', change: e => { e.planContentHash = 'f'.repeat(64); } },
+      { name: 'wrong transaction', change: e => { e.transactionId = '1'; } },
+      { name: 'cross connection', crossConnection: true },
+      { name: 'retired key', keyId: retiredKeyId },
+      { name: 'key deadline during lock wait',keyId:waitKeyId,wait:'key' },
+      { name: 'release deadline during lock wait',keyId:waitKeyId,wait:'release' },
+      { name: 'protective deadline during lock wait',keyId:waitKeyId,wait:'protective' },
+      { name: 'expired signed window', change: e => {
+        e.issuedAt = new Date(Date.now()-20000).toISOString(); e.intent.submittedAt=e.issuedAt;
+        e.expiresAt = new Date(Date.now()-10000).toISOString();
+      } },
+      { name: 'contradictory nested report', change: e => { e.intent.report.newConcerns=['changed signed report']; } },
+      { name: 'draft domain', domain: 'xiaoshuyin.phase4.caregiver-draft.commit.v1' },
+      { name: 'activation domain', domain: 'xiaoshuyin.phase4.caregiver-plan.commit.v1' },
+      { name: 'Professional domain', domain: 'xiaoshuyin.professional-knowledge.commit.v1' },
+      ...Array.from({ length: 32 }, (_, flip) => ({ name: `MAC byte ${flip}`, flip })),
+    ];
+    for (const mutation of mutations) {
+      const before = await executionSnapshot(f);
+      let denial: { code: string; message: string } | undefined;
+      let intercepted = false;
+      let installed = false;
+      f.authority.beforeProtectiveFacts = async tx => {
+        if (installed) return;
+        installed = true;
+        const original = tx.query.bind(tx);
+        tx.query = ((text: any, values: any) => {
+          if (typeof text !== 'string' || !text.includes('app.commit_caregiver_checkin')) return original(text, values);
+          tx.query = original as typeof tx.query;
+          intercepted = true;
+          const envelope = JSON.parse(values[1]); mutation.change?.(envelope);
+          const deadline = new Date(Date.now()+1000).toISOString();
+          if (mutation.wait) {
+            envelope.expiresAt=deadline;
+            if (mutation.wait==='release') envelope.releaseExpiresAt=deadline;
+            if (mutation.wait==='protective') {
+              envelope.protectiveExpiresAt=deadline;
+              envelope.basis.protectiveProofs=envelope.basis.protectiveProofs.map((p: any)=>({ ...p,validUntil:deadline }));
+            }
+          }
+          if (mutation.name === 'duplicate canonical request') {
+            envelope.requestHash = createHash('sha256').update(envelope.requestCanonical).digest('hex');
+          }
+          const payload = mutation.raw?.(canonicalJson(envelope)) ?? canonicalJson(envelope);
+          const domain = mutation.domain ?? protocol;
+          const keyId = mutation.keyId ?? values[0];
+          const key = createHmac('sha256', root).update(domain+':signing-key').digest();
+          const mac = createHmac('sha256', key).update(domain+':'+keyId+':'+payload).digest();
+          if (mutation.flip !== undefined) mac[mutation.flip] ^= 1;
+          const executed = (async () => {
+            if (mutation.wait) {
+              const blocker=await admin.connect();
+              try {
+                await blocker.query('BEGIN');
+                await blocker.query('UPDATE app.caregiver_draft_commit_keys SET accept_until=$2 WHERE key_id=$1',
+                  [keyId,mutation.wait==='key'?deadline:null]);
+                const { rows:[identity] }=await blocker.query('SELECT pg_backend_pid() AS pid');
+                const pending=original(text,[keyId,payload,mac]);
+                // Observe actual database blocking, not a timing-only race.
+                await waitForDatabaseWaiter(identity.pid);
+                await delay(1200);
+                await blocker.query('COMMIT');
+                return await pending;
+              } finally { await blocker.query('ROLLBACK');blocker.release(); }
+            }
+            return mutation.crossConnection
+              ? withRlsTransaction(pool,{ ...f.manager,familyId:f.familyId,purpose:'FAMILY_MANAGEMENT' },
+                  other => other.query(text,[keyId,payload,mac]))
+              : original(text,[keyId,payload,mac]);
+          })();
+          return executed.catch(error => {
+            denial = { code: error.code, message: error.message }; throw error;
+          });
+        }) as typeof tx.query;
+      };
+      const result = await submit(f, report(f));
+      expect(intercepted, mutation.name).toBe(true);
+      expect(result.statusCode, `${mutation.name}: ${result.body}`).not.toBe(201);
+      expect(denial, mutation.name).toBeDefined();
+      expect(denial!.code, mutation.name).toMatch(/^(42501|P4E0[1-4])$/);
+      expect(await executionSnapshot(f), mutation.name).toEqual(before);
+    }
+    f.authority.beforeProtectiveFacts = undefined;
+    const control = await submit(f, report(f));
+    expect(control.statusCode, control.body).toBe(201);
+  });
+
   it('reads actual exact Tasks and follow-up over TCP, with absent feedback UNKNOWN', async () => {
     const f = await activeFixture();
     const result = await tasks(f);
@@ -564,6 +677,30 @@ describe('T007 real network caregiver execution feedback', () => {
     expect(history.json().items[0].reviewState).toBe('NEEDS_REVIEW');
   });
 
+  it('EF12 serializes real logout before and after an in-flight authenticated report', async () => {
+    const f=await activeFixture();
+    const reached=Promise.withResolvers<number>();
+    const proceed=Promise.withResolvers<void>();
+    let first=true;
+    f.authority.beforeProtectiveFacts=async tx => {
+      if (!first) return;first=false;
+      const { rows:[row] }=await tx.query('SELECT pg_backend_pid() AS pid');
+      reached.resolve(row.pid);await proceed.promise;
+    };
+    const submitted=submit(f,report(f));
+    const pid=await reached.promise;
+    const revoked=request({ method:'POST',url:'/api/v1/auth/logout',headers:auth(f.manager.token) });
+    try { await waitForDatabaseWaiter(pid); } finally { proceed.resolve(); }
+    const [created,logout]=await Promise.all([submitted,revoked]);
+    expect(created.statusCode,created.body).toBe(201);
+    expect(logout.statusCode,logout.body).toBe(204);
+    await expectDenied(f,report(f),'UNAUTHENTICATED',401);
+    const g=await activeFixture();
+    const earlier=await request({ method:'POST',url:'/api/v1/auth/logout',headers:auth(g.manager.token) });
+    expect(earlier.statusCode).toBe(204);
+    await expectDenied(g,report(g),'UNAUTHENTICATED',401);
+  });
+
   it('invalidates logout, disabled/re-enabled and expired credentials, but a new authenticated session can replay its own report', async () => {
     const f = await activeFixture(); const body = report(f); const h = headers(f);
     const created = await submit(f,body,h); expect(created.statusCode,created.body).toBe(201);
@@ -617,6 +754,16 @@ describe('T007 real network caregiver execution feedback', () => {
     await expectDenied(f,{ ...body,clientSubmissionId:randomUUID() },'PLAN_EXECUTION_BASIS_UNAVAILABLE',409);
     const second=await submit(f,report(f,{ observedChanges:['v2 独立记录。'] })); expect(second.statusCode,second.body).toBe(201);
     expect((await tasks(old)).json().checkins).toHaveLength(1); expect((await tasks(f)).json().checkins).toHaveLength(1);
+    const oldSnapshot = async () => (await admin.query(`SELECT
+      (SELECT to_jsonb(p) FROM plan_versions p WHERE p.id=$1) AS plan,
+      (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.id) FROM tasks t WHERE t.plan_version_id=$1) AS tasks,
+      (SELECT jsonb_agg(to_jsonb(s) ORDER BY s.id) FROM case_followup_schedules s WHERE s.plan_version_id=$1) AS schedules,
+      (SELECT jsonb_agg(to_jsonb(j) ORDER BY j.id) FROM pgboss.job j JOIN case_followup_schedules s
+        ON j.data->>'scheduleId'=s.id::text WHERE s.plan_version_id=$1) AS jobs`,[originalPlan.id])).rows[0];
+    const unaffected = await oldSnapshot();
+    await hold(f);
+    expect(await oldSnapshot()).toEqual(unaffected);
+    expect((await tasks(old)).json().checkins).toHaveLength(1);
   });
 
   it.each(['checkins','business_audit_events','idempotency_keys'])('rolls back the entire report when %s insertion fails', async table => {
@@ -705,6 +852,42 @@ describe('T007 real network caregiver execution feedback', () => {
     expect(history.statusCode, history.body).toBe(200);
     expect(history.json().checkins.map((item: { id: string }) => item.id)).toEqual([created.json().id]);
     expect(history.json().items[0]).toMatchObject({ state: 'PAUSED', reviewState: 'NEEDS_REVIEW' });
+  });
+
+  it('EF13–EF15 suppresses every unfinished state while preserving terminal tasks/jobs and mismatched jobs', async () => {
+    const states = ['PENDING','IN_PROGRESS','PARTIAL','NOT_EXECUTED','COMPLETED','CANCELLED','PAUSED'];
+    const jobs = ['created','retry','active','completed','cancelled','failed','created'];
+    for (let index=0; index<states.length; index++) {
+      const f = await activeFixture();
+      // Isolated owner preconditions only: no generic Task writer is delivered.
+      await admin.query('UPDATE tasks SET state=$2 WHERE plan_version_id=$1',[f.plan.id,states[index]]);
+      await admin.query(`UPDATE pgboss.job j SET state=$2 FROM case_followup_schedules s
+        WHERE s.plan_version_id=$1 AND j.data->>'scheduleId'=s.id::text`,[f.plan.id,jobs[index]]);
+      const before = await executionSnapshot(f);
+      const input = await holdInput(f);
+      await enterSafetyHold(pool,input);
+      const after = await executionSnapshot(f);
+      expect(after.tasks[0].state, states[index]).toBe(index<4?'PAUSED':states[index]);
+      expect(after.tasks[0].review_state).toBe('NEEDS_REVIEW');
+      const cancellable = ['created','retry','active'].includes(jobs[index]);
+      expect(after.jobs[0].state, jobs[index]).toBe(cancellable?'cancelled':jobs[index]);
+      if (!cancellable) expect(after.jobs).toEqual(before.jobs);
+      expect(after.plans[0].content_hash).toBe(before.plans[0].content_hash);
+      const held = await executionSnapshot(f);
+      await enterSafetyHold(pool,input);
+      expect(await executionSnapshot(f)).toEqual(held);
+    }
+    for (const mismatch of ['revision','key','payload']) {
+      const f=await activeFixture();
+      const { rows: [schedule] }=await admin.query('SELECT id,schedule_revision FROM case_followup_schedules WHERE plan_version_id=$1',[f.plan.id]);
+      if (mismatch==='revision') await admin.query(`UPDATE pgboss.job SET data=jsonb_set(data,'{scheduleRevision}',to_jsonb($2::int))
+        WHERE data->>'scheduleId'=$1`,[schedule.id,schedule.schedule_revision+1]);
+      if (mismatch==='key') await admin.query(`UPDATE pgboss.job SET singleton_key=$2 WHERE data->>'scheduleId'=$1`,[schedule.id,`wrong:${randomUUID()}`]);
+      if (mismatch==='payload') await admin.query(`UPDATE pgboss.job SET data=data||'{"testOnlyExtra":true}'::jsonb WHERE data->>'scheduleId'=$1`,[schedule.id]);
+      const before=await executionSnapshot(f);
+      await hold(f);
+      expect((await executionSnapshot(f)).jobs,mismatch).toEqual(before.jobs);
+    }
   });
 
   it('rolls back the real Safety command when related schedule suppression fails', async () => {
