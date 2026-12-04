@@ -477,3 +477,13 @@ Implement Gate: OPEN — READY FOR SLICE 12 DEVELOPMENT
 | B04-CHK16 | Planning AI 2完成Analyze/Audit1，不担任Audit2；精确Planning Blobs由父阶段记录绑定，Owner开发授权未取得，merge/生产/任务登记分列。 | PASS |
 
 **Analyze / Audit 1：PASS（16/16规划检查，6/6需求、7/7矩阵）。Planning Freeze成立；IMPLEMENT BLOCKED — Owner development authorization NOT OBTAINED。** 准入须Owner明确授权精确冻结规划及有限合同组件投影、开工依赖/Ownership检查和单writer安排；任何实质Spec冲突回交Planning AI 1。B04真实PG/HTTP、正式生成合同、exact-head六项CI、独立Audit2、微信及生产批准均NOT VERIFIED，不继承历史全范围PASS或开发准入。
+
+### B04-AM1质量检查 — T1235验证路径增量（2026-12-04）
+
+| ID | 检查 | 规划判定 |
+|---|---|---|
+| B04-AM1-CHK01 | hosted [26]失败及当前源码/生成JSON只读差集均仅A1001Response；同源YAML/JSON结构一致，属于FR-FACT-02/06、38C/F、T1235，不变更Spec。 | PASS |
+| B04-AM1-CHK02 | 只增tests/integration/openapi.test.ts的FROZEN_SCHEMAS唯一名单项；其余125项、精确全量toEqual、逐组件检查及其它测试全部保留，不放宽checker或动态生成预期。 | PASS |
+| B04-AM1-CHK03 | 原Planning Freeze及Blobs保留；新修订Blobs由父阶段记录绑定，任务不勾；Owner新增test-path授权未取得，本次不改测试/生产/Docs/registry，不作Audit2或CI修复完成声明。 | PASS |
+
+Analyze/Audit1增量PASS（3/3规划检查）；新增路径执行BLOCKED，等待Owner明确授权。原运行失败保留；修订后单文件8项、canonical [26]/G1与exact-candidate CI须真实重验，目前NOT VERIFIED。独立018 Main差异及父会话报告的合成2-manifest治理阻断不由此名单修订解决或豁免。

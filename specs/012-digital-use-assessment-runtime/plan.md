@@ -1029,3 +1029,17 @@ Owner授权后，在共享生成窗口由一个指定writer基于届时真实Mai
 Analyze：6/6需求、7/7矩阵行有具体实现入口和验证证据合同；无孤儿需求/任务、无额外题面/专业审批、无spec实质冲突、无产品/架构未决；JSON不能表达的refinement有服务端及反例覆盖，checker并集不会靠放宽实现。Audit 1由Planning AI 2按四角色流程进行，是本窄规划审阅，不是Audit 2或GitHub人工APPROVED。
 
 **Audit 1：PASS（仅B04规划质量）。Planning Freeze：成立，父阶段记录须绑定本次实际Spec/Plan/Checklist/Tasks及上述只读合同Blob，不能用本文自引用哈希替代。** 开发准入尚未成立：必须取得Owner针对这些精确Blobs、六项任务及有限合同投影的明确开发授权，并在实际开工时确认依赖未实质变化、适用路径归属和单writer安排；授权/窗口不足如实BLOCKED，不能据旧标题开工。若改变冻结正文/字段合法性/验收/其它合同或出现技术不可表达，停在最小安全点回交Planning AI 1/受影响规划门禁。实施后需新独立AI对精确merge candidate执行Audit 2、自动CI/Governance及Owner merge决定；技术交付、任务登记、生产批准独立记录，微信/生产当前NOT VERIFIED。
+
+### B04-AM1 Planning Amendment — T1235验证名单收敛（2026-12-04）
+
+本增量只扩展B04-P4的必要验证文件：`tests/integration/openapi.test.ts`。归属原FR-FACT-02/06、Scenario38 C的具名同源输入组件及F的既有合同/门禁不变回归、T1235，不增加产品行为、组件、任务或验收，不改Spec。审阅输入Head `a000370cc0b4b74472afb011b789a448cb7dccfe`；Spec仍为`58d1490ceb0ef8151953ff14e67bb17b0319f5de`。原Planning Freeze记录及其Plan `ebfab1c901ca1998bfe611237728fdc1b27e1ba2`、Checklist `9b614f6755aa47c0bc1e5835b4bbeecce88f5974`、Tasks `0af15f2448b2fdcef4bf353063605c36eaff3539`保留，不追写为已审本增量。
+
+根因证据：`/private/var/folders/fl/3drhw1k154zct4qrgjlqbn_r0000gn/T/opencode/b04-hosted-failed.log:606–657`记录hosted canonical [26]为8项中1失败，:180精确名单比较仅多出A1001Response；:594记录组件checker PASS，:760–761记录G1全量FAIL。本次只读源码确认该文件:30–157仍为125项硬编码FROZEN_SCHEMAS，生成JSON为126项，差集严格为extra=[A1001Response]、missing=[]；该组件由openapi-spec.ts同源input登记，现有YAML组件与生成JSON只读结构比较一致。此为验证清单漏同步，不是错误实现通过改预期掩盖，也不撤销已冻产品验收。
+
+**有限修订合同：Owner对新增测试路径授权后，只在上述既有文件FROZEN_SCHEMAS数组加入唯一字符串`A1001Response`，不得删除/替换其余125项；:180的sorted全量toEqual及:181起逐组件存在/结构检查、全部其它用例保持。** 不改成subset/包含判断，不从实际生成JSON动态导出预期，不skip测试，不改checker、schema、YAML、生产、Docs或registry。此路径为非生产验证文件，不改变原六个生产路径归属。若实库或后续diff显示其它缺失/多余组件，应停下另作实际根因审阅，不在本修订中追加名单。
+
+验证合同追加到T1235：修订diff只多该名单项；执行`bunx vitest run tests/integration/openapi.test.ts`（当前8项全部实际运行）、原`bun run openapi:check`、`node scripts/verify-all.mjs`的canonical [26]与G1及exact-candidate六项CI，保留既有38C输入结构/生成类型与38F命令门禁证据。本次没有改测试、没有重跑这些运行检查，修复/CI状态仍NOT VERIFIED；原失败不得重记PASS。
+
+Analyze增量：FR-FACT-02/06 → Scenario38 C/F → T1235 → 唯一新增验证路径及精确名单比较，COVERED；其它6/6需求、7/7矩阵覆盖保留，无Spec/Authority冲突。**Audit 1增量：PASS（仅该必要验证修订的规划质量）；Amended Planning Freeze待父PR阶段记录绑定本次新Plan/Checklist/Tasks Blobs与不变Spec。新增test-path执行准入仍BLOCKED，须Owner明确授权，Planning AI 2不替Owner授权、不承担Audit 2。**
+
+本地origin/main现为`ed63077ca7ba8853f6fdcd914ce0a81577ce45c3`；相对原d7ae2d18只读changed-path检查为独立018 technical Gold合同/验证/规划及其change-binding，不含本B04冻结输入或四份Authority。父会话报告合成治理eventBase导致2 manifests的阻断，由父会话作必要Main同步并重验实际治理，不在本AM1改manifest/registry、扩大测试豁免或宣称治理通过。同步后仍须将精确候选交新的Independent Audit AI审计。

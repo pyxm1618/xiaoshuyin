@@ -695,3 +695,9 @@ Implement Gate: OPEN — READY FOR SLICE 12 DEVELOPMENT
 ### B04 Planning Freeze与交接
 
 Analyze：FR-FACT-01–06六项及Scenario38 A–G七行全覆盖（plan B04-P6覆盖表）；Audit1：PASS（仅规划质量）。父PR阶段记录绑定本次精确Spec/Plan/Checklist/Tasks及只读合同Blob，Owner开发授权目前未取得，IMPLEMENT BLOCKED。任何实质Spec/验收冲突回交Planning AI 1；有限路径、writer、生成不可表达或其它冻结合同行为变更须返回受影响规划门禁，不自行扩任务。任务实跑、独立Audit2、merge和生产均未完成。
+
+### B04-AM1 — T1235追加验证合同（2026-12-04）
+
+本段是现有T1235的必要验证收敛，不新增任务、不勾任务、不追写原Planning Freeze。 [REQ:FR-FACT-02,FR-FACT-06;B04-38-C/F;T1235] Owner明确授权新增测试路径后，仅在既有`tests/integration/openapi.test.ts:30–157`的FROZEN_SCHEMAS数组加入唯一已冻结`A1001Response`；其余125项、:180精确全量sorted toEqual、逐组件存在/结构检查及其它用例不变。禁止减少测试、动态采用实际生成名单、subset比较、skip或放宽checker；Spec/产品验收/生产路径不变。 [VERIFY:测试diff仅该名单项；bunx vitest run tests/integration/openapi.test.ts当前8项实际全部运行，bun run openapi:check及node scripts/verify-all.mjs的canonical [26]/G1和exact-candidate六项CI输出；38C同源输入组件/类型及38F既有合同门禁证据保留，Head/Tree/run-attempt绑定；原hosted失败log606–657保留，未重跑不得声称PASS]
+
+Analyze/Audit1增量PASS（规划质量，原需求内必要验证路径）；父阶段记录绑定修订后Blobs、不变Spec及原Freeze对照。新增test-path实施BLOCKED，Owner授权未取得；本次未改该测试或执行修复，运行结果NOT VERIFIED。必要Main同步/合成治理阻断由父会话处理，不改manifest或豁免；新独立Audit2与Owner merge仍须分别完成。
