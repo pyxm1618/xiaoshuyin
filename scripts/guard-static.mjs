@@ -187,6 +187,7 @@ const FORBIDDEN_TABLE_PATTERNS = [
   'tasks',
   'checkins',
   'reviews',
+  'caregiver_case_review_proofs',
   'case_followup_schedules',
   'notifications',
   'notification_attempts',
@@ -389,6 +390,8 @@ const PHASE4_BOUNDARY_TABLE = /^CREATE\s+TABLE\s+plan_version_interventions\s*\(
 const PHASE4_EXECUTION_TABLE = /^CREATE\s+TABLE\s+(?:tasks|case_followup_schedules)\s*\(/i;
 const PHASE4_CHECKIN_MIGRATION = 'db/migrations/054_phase4_caregiver_checkin.sql';
 const PHASE4_CHECKIN_TABLE = /^CREATE\s+TABLE\s+checkins\s*\(/i;
+const PHASE4_REVIEW_MIGRATION = 'db/migrations/072_phase4_caregiver_case_review.sql';
+const PHASE4_REVIEW_TABLE = /^CREATE\s+TABLE\s+(?:reviews|app\s*\.\s*caregiver_case_review_proofs)\s*\(/i;
 const DIALOGUE_RUN_MIGRATION = 'db/migrations/070_dialogue_run_ingress.sql';
 const DIALOGUE_RUN_TABLE = /^CREATE\s+TABLE\s+public\s*\.\s*ai_runs\s*\(/i;
 const DIALOGUE_RUN_SCHEMA = 'db/schema/index.ts';
@@ -404,6 +407,7 @@ scanDir(join(ROOT, 'db'), (file) => {
     if (relPath === PHASE4_EXECUTION_MIGRATION && PHASE4_EXECUTION_TABLE.test(normalized.slice(offset))) continue;
     if (relPath === PHASE4_BOUNDARY_MIGRATION && PHASE4_BOUNDARY_TABLE.test(normalized.slice(offset))) continue;
     if (relPath === PHASE4_CHECKIN_MIGRATION && PHASE4_CHECKIN_TABLE.test(normalized.slice(offset))) continue;
+    if (relPath === PHASE4_REVIEW_MIGRATION && PHASE4_REVIEW_TABLE.test(normalized.slice(offset))) continue;
     if (relPath === DIALOGUE_RUN_MIGRATION && DIALOGUE_RUN_TABLE.test(normalized.slice(offset))) continue;
     addViolation('R6-scope-guard', relPath, lineOf(normalized, offset),
       `Forbidden out-of-scope table definition: ${match[1]}`);
