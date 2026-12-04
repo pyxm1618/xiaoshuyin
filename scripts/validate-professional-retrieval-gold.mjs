@@ -156,6 +156,9 @@ export function readGoldRelease(request) {
     const listing = git(repo, ["ls-tree", "-z", treeOid], "TREE_UNAVAILABLE")
       .toString("utf8").split("\0").filter(Boolean);
     const expectedPaths = new Set(Object.values(releaseFiles));
+    if (!listing.some((entry) => entry.split("\t")[1] === releaseFiles.corpusManifest)) {
+      throw new InvalidStructure("CORPUS_UNAVAILABLE");
+    }
     if (listing.length !== expectedPaths.size ||
         !listing.every((entry) => expectedPaths.delete(entry.split("\t")[1]))) {
       throw new InvalidStructure("RELEASE_INVENTORY_MISMATCH");
@@ -213,8 +216,17 @@ function historyEntries(repo, commitOid, format) {
           goldDatasetVersion.safeParse(segments[0]).success) entries.set(match[3], match[2]);
       else if (segments.length !== 2 || !Object.values(releaseFiles).includes(segments[1]) ||
           !match[1].endsWith(" blob")) throw new InvalidStructure("RELEASE_INVENTORY_MISMATCH");
-    } else if (match[1].endsWith(" blob") && segments.length > 0) {
+    } else if (root === "retirements" && segments.length === 1 && match[1].endsWith(" blob") &&
+        segments[0].endsWith(".json") && goldDatasetVersion.safeParse(segments[0].slice(0, -5)).success) {
       entries.set(match[3], match[2]);
+    } else if (root === "revalidations" && goldDatasetVersion.safeParse(segments[0]).success) {
+      if (segments.length === 1 && match[1] === "040000 tree") continue;
+      if (segments.length !== 2 || !match[1].endsWith(" blob") || !segments[1].endsWith(".json")) {
+        throw new InvalidStructure("EVENT_CONFLICT");
+      }
+      entries.set(match[3], match[2]);
+    } else {
+      throw new InvalidStructure("EVENT_CONFLICT");
     }
   }
   return entries;
@@ -273,7 +285,9 @@ function validateHistoricalEvents(repo, format, introduction, snapshots, release
     const contents = verifiedObject(repo, format, "blob", objectOid);
     const event = parseGoldHistoryEvent(kind, parseGoldArtifactJson(contents));
     const release = releases.get(event?.dataset_version);
-    if (!event || !release || eventIds.has(event.event_id) || eventIds.has(event.event_hash) ||
+    const expectedPath = event && historyRoot + "/" + kind + "/" + event.dataset_version +
+      (kind === "retirements" ? ".json" : "/" + event.event_id + ".json");
+    if (!event || path !== expectedPath || !release || eventIds.has(event.event_id) || eventIds.has(event.event_hash) ||
         event.release_commit_oid !== release.oid || event.dataset_name !== release.manifest.dataset_name ||
         event.manifest_hash !== release.manifest.manifest_hash || !isAncestor(snapshots, release.oid, oid) ||
         Date.parse(event.recorded_at) < Date.parse(release.manifest.released_at)) {

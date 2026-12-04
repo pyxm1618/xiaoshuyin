@@ -207,8 +207,8 @@ function hasSelfHash<Key extends string>(value: Record<Key, string>, key: Key): 
   return hashGoldPayload(payload) === digest;
 }
 
-function invalid(error: string) {
-  return { status: "STRUCTURE_INVALID", error } as const;
+function invalid(error: string, reason?: string) {
+  return { status: "STRUCTURE_INVALID", error, ...(reason ? { reason } : {}) } as const;
 }
 
 type KnowledgeReference = z.infer<typeof corpusMember>;
@@ -308,8 +308,9 @@ function validateGoldStructure(input: unknown, expectedDatasetVersion: string | 
     if (!hasSelfHash(entry, "case_hash") ||
         !Object.hasOwn(manifest.case_hashes, entry.case_id) ||
         manifest.case_hashes[entry.case_id] !== entry.case_hash) return invalid("CASE_HASH_MISMATCH");
-    if (formal && entry.expected_relevant.length === 0 && !entry.expected_empty) {
-      return invalid("LABEL_CONTRADICTION");
+    if (formal && entry.label_state !== "RESOLVED") return invalid("LABEL_CONTRADICTION", "UNRESOLVED_LABEL");
+    if (formal && (entry.expected_relevant.length === 0) !== entry.expected_empty) {
+      return invalid("LABEL_CONTRADICTION", "EXPECTED_EMPTY_CONFLICT");
     }
     const labelError = checkLabels(entry, members, releaseShape);
     if (labelError) return invalid(labelError);

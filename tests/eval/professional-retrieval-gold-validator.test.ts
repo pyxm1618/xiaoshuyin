@@ -201,7 +201,7 @@ test("distinguishes first publication from later observation and detects restore
   });
   expect(inspectGoldReleaseHistory({ ...request, releaseCommitOid: commitOid }, { historyStartOid, commitOid }))
     .toEqual({ status: "STRUCTURE_INVALID", error: "RELEASE_INTRODUCTION_MISMATCH" });
-  const retirementDirectory = join(repo, "eval/professional-retrieval/retirements", version);
+  const retirementDirectory = join(repo, "eval/professional-retrieval/retirements");
   mkdirSync(retirementDirectory, { recursive: true });
   const retirement = {
     schema_version: "1", dataset_name: request.datasetName, dataset_version: version,
@@ -209,8 +209,14 @@ test("distinguishes first publication from later observation and detects restore
     event_id: "technical-retirement", previous_event_hash: null, recorded_at: timestamp,
     reason: "isolated technical fixture", owner_decision_ref: "synthetic-reference",
   };
-  const eventPath = join(retirementDirectory, "retirement.json");
-  writeFileSync(eventPath, JSON.stringify({ ...retirement, event_hash: hashGoldPayload(retirement) }));
+  const eventPath = join(retirementDirectory, version + ".json");
+  const eventJson = JSON.stringify({ ...retirement, event_hash: hashGoldPayload(retirement) });
+  writeFileSync(join(retirementDirectory, "wrong-version.json"), eventJson);
+  expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid: commit() }))
+    .toEqual({ status: "STRUCTURE_INVALID", error: "EVENT_CONFLICT" });
+  git("reset", "--hard", commitOid);
+  mkdirSync(retirementDirectory, { recursive: true });
+  writeFileSync(eventPath, eventJson);
   const retirementCommit = commit();
   expect(inspectGoldReleaseHistory(request, { historyStartOid, commitOid: retirementCommit })).toMatchObject({
     historicalEvents: [{ kind: "retirements", commitOid: retirementCommit }],
@@ -243,6 +249,7 @@ test("formal Git reading rejects missing artifacts, marker, wrong schema version
   const casesPath = join(directory, "cases.json");
   const mutations: [() => void, string][] = [
     [() => rmSync(casesPath), "RELEASE_INVENTORY_MISMATCH"],
+    [() => rmSync(join(directory, "corpus-manifest.json")), "CORPUS_UNAVAILABLE"],
     [() => artifact(), "INVALID_ARTIFACT_SCHEMA"],
     [() => writeFileSync(manifestPath, JSON.stringify({ ...input.manifest, schema_version: "2" })), "INVALID_ARTIFACT_SCHEMA"],
     [() => writeFileSync(manifestPath, '{"schema_version":"2",' + JSON.stringify(input.manifest).slice(1)), "INVALID_ARTIFACT_JSON"],

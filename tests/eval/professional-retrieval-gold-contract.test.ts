@@ -160,7 +160,10 @@ test("formal candidate shape cannot confer authority", () => {
     .toBe("STRUCTURE_INVALID");
   expect(validateFormalGoldCandidate(fixture({
     marker: null, cases: [{ ...example, expected_relevant: [] }],
-  }))).toEqual({ status: "STRUCTURE_INVALID", error: "LABEL_CONTRADICTION" });
+  }))).toEqual({ status: "STRUCTURE_INVALID", error: "LABEL_CONTRADICTION", reason: "EXPECTED_EMPTY_CONFLICT" });
+  expect(validateFormalGoldCandidate(fixture({
+    marker: null, cases: [{ ...example, label_state: "UNRESOLVED" }],
+  }))).toEqual({ status: "STRUCTURE_INVALID", error: "LABEL_CONTRADICTION", reason: "UNRESOLVED_LABEL" });
 });
 
 test("coverage maps witnessed cases and reports every missing frozen dimension", () => {
