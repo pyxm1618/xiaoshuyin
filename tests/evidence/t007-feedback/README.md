@@ -31,6 +31,8 @@ Safety追加实库对照：全部7种Task state、created/retry/active和complet
 
 首次完整本地 `verify-all` 真实FAIL：旧OpenAPI库存三断言失败及未提供GitHub run provenance的pgvector probe，不把本地当GitHub运行。需后继候选CI原始canonical输出和精确Audit2复审；不得据定向175项称EF17完成。
 
+CI f5e5dca9 的五项成功，Integration canonical FAIL：4729 passed / 7 failed / 29 pending。七项均为旧精确库存未纳入本冻结交付：两条SECURITY DEFINER inventory、两条Case operation inventories及三条migration vocabulary。随后仅按原冻结三操作、六函数/ACL和两词汇追加；历史absence条件按真实054应用记录判断，原精确相等及旧Slice delta不变。定向6 suites **67/67 passed**。跨域MINOR已按真实057 root-key、062 validation协议派生、051 Professional key/message格式修正。此轮不改任何生产文件；最终CI与原独立Audit2须对后继Head复核。
+
 - 09：完整 CASE_OVERALL Review open/read/complete、CONTINUE/ADJUST_PLAN/REASSESS 的可信 completion basis 与受保护过渡仍 OPEN；真实 Review storage/forward/static/Case owner/write-action 准入未取得。
 - GOAL-R：原目标与基线/保护条件的真实复核、Review 决策及下一步确认未闭环。历史/反馈不能替代其整项验收。
 - worker 精确 package/entry/role/current-gate/dispatch 未准入、未实现；取消数据库 job 不证明外部提醒已停止。

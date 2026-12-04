@@ -340,7 +340,7 @@ describe('T007 real network caregiver execution feedback', () => {
       } },
       { name: 'contradictory nested report', change: e => { e.intent.report.newConcerns=['changed signed report']; } },
       { name: 'draft domain', domain: 'xiaoshuyin.phase4.caregiver-draft.commit.v1' },
-      { name: 'activation domain', domain: 'xiaoshuyin.phase4.caregiver-plan.commit.v1' },
+      { name: 'activation domain', domain: 'xiaoshuyin.phase4.caregiver-plan.validation.v1' },
       { name: 'Professional domain', domain: 'xiaoshuyin.professional-knowledge.commit.v1' },
       ...Array.from({ length: 32 }, (_, flip) => ({ name: `MAC byte ${flip}`, flip })),
     ];
@@ -373,8 +373,12 @@ describe('T007 real network caregiver execution feedback', () => {
           const payload = mutation.raw?.(canonicalJson(envelope)) ?? canonicalJson(envelope);
           const domain = mutation.domain ?? protocol;
           const keyId = mutation.keyId ?? values[0];
-          const key = createHmac('sha256', root).update(domain+':signing-key').digest();
-          const mac = createHmac('sha256', key).update(domain+':'+keyId+':'+payload).digest();
+          const professional = mutation.name === 'Professional domain';
+          const key = professional ? Buffer.from(process.env.PROFESSIONAL_KNOWLEDGE_COMMIT_KEY!,'hex')
+            : mutation.name === 'draft domain' ? root
+            : createHmac('sha256', root).update(domain+':signing-key').digest();
+          const mac = createHmac('sha256', key).update(professional
+            ? keyId+':'+payload : domain+':'+keyId+':'+payload).digest();
           if (mutation.flip !== undefined) mac[mutation.flip] ^= 1;
           const executed = (async () => {
             if (mutation.wait) {

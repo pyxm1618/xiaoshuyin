@@ -159,7 +159,7 @@ function literalCodes(schema: any): string[] {
 }
 
 describe('Generated OpenAPI — Case operations (T078)', () => {
-  it('contains the real Case paths and exactly 32 Case business operations including the two caregiver draft commands', () => {
+  it('contains the real Case paths and exactly 35 Case business operations including frozen caregiver feedback', () => {
     const casePaths = Object.keys(spec.paths).filter(
       (p) => p === CASE_PATH_PREFIX || p.startsWith(`${CASE_PATH_PREFIX}/`)
     );
@@ -172,6 +172,9 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       '/api/v1/cases/{id}/interventions',
       '/api/v1/cases/{id}/interventions/{code}/select',
       '/api/v1/cases/{id}/plans/propose',
+      '/api/v1/cases/{id}/tasks',
+      '/api/v1/cases/{id}/checkins',
+      '/api/v1/cases/{id}/followups',
       '/api/v1/cases/{id}/assessments',
       '/api/v1/cases/{id}/scene',
       '/api/v1/cases/{id}/scene/nodes/{nodeCode}',
@@ -219,6 +222,9 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'GET /api/v1/cases/{id}/interventions',
       'POST /api/v1/cases/{id}/interventions/{code}/select',
       'POST /api/v1/cases/{id}/plans/propose',
+      'GET /api/v1/cases/{id}/tasks',
+      'POST /api/v1/cases/{id}/checkins',
+      'GET /api/v1/cases/{id}/followups',
       'POST /api/v1/cases/{id}/messages',
       'GET /api/v1/cases/{id}/messages/initial-statement-receipt',
       'POST /api/v1/cases/{id}/assessments',
@@ -245,7 +251,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/rate',
       'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/select',
     ].sort());
-    expect(operations).toHaveLength(32);
+    expect(operations).toHaveLength(35);
   });
 
   it('每个 operation 声明 frozen operationId 与 bearerAuth', () => {

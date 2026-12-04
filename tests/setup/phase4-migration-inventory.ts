@@ -21,6 +21,15 @@ export async function phase4PlanActivationApplied(client: CatalogReader): Promis
 
 export const phase4ExecutionTables = ['case_followup_schedules', 'tasks'] as const;
 export const phase4CheckinMigrationFile = '054_phase4_caregiver_checkin.sql';
+export const phase4CheckinAuditEvents = ['CAREGIVER_CHECKIN_RECORDED'] as const;
+export const phase4CheckinCommands = ['CASE_RECORD_EXECUTION'] as const;
+export async function phase4CheckinApplied(client: CatalogReader): Promise<boolean> {
+  const { rows: [migration] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    [phase4CheckinMigrationFile],
+  );
+  return migration!.applied;
+}
 const phase4CheckinTable = 'checkins';
 const phase4BoundaryMigrationFile = '056_phase4_caregiver_plan_boundary.sql';
 const phase4BoundaryTable = 'plan_version_interventions';
