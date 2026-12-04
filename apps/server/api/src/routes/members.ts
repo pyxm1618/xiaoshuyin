@@ -26,6 +26,7 @@ import {
   isFamilyMember,
   generateUuidv7,
   getPersonById,
+  lockFamilyForPrimaryDecision,
 } from '@xiaoshuyin/domain';
 import { requireFamilyAction } from '../authz.js';
 import {
@@ -278,6 +279,22 @@ export function registerMemberRoutes(app: FastifyInstance, pool: pg.Pool) {
             if (!guardianConsentId) {
               throw Object.assign(new Error('Consent required'), { statusCode: 403, code: 'GUARDIAN_CONSENT_REQUIRED' });
             }
+            // T074: first binding must share revoke/consumer Family -> Consent
+            // order. Its membership INSERT needs the Family FK lock as well;
+            // taking Consent first would introduce the reverse wait again.
+            if (!(await lockFamilyForPrimaryDecision(tx, familyId))) {
+              const err = toHttpError('NOT_FAMILY_MEMBER');
+              throw Object.assign(new Error(err.message), err);
+            }
+            await requireFamilyAction(tx, {
+              accountId,
+              personId,
+              familyId,
+              action: 'MEMBER_CREATE',
+              purpose: 'FAMILY_MANAGEMENT',
+              resource: { type: 'FAMILY', familyId },
+            });
+
             const consent = await getConsentRecordById(tx, guardianConsentId);
             if (!consent) {
               throw Object.assign(new Error('Invalid consent'), { statusCode: 403, code: 'GUARDIAN_CONSENT_REQUIRED' });
