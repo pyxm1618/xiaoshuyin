@@ -884,7 +884,9 @@ The planning prerequisites are a current Safety result for the ordinary-message 
 3. Publish the typed `GET /api/v1/cases/{id}/digital-use/contract/current/versions` read in the existing phone contract OpenAPI artifacts. A companion route keeps the legacy `GET /contract/current` operation, single DTO response and generated client type compatible. Both slots use the same repeatable read transaction and the existing scoped manager or exact child party read. The active slot adds a distinct execution result. A read with neither authorized slot returns the existing not-found outcome. Verify against real HTTP on PostgreSQL 18 with the application role, including pending, atomic activation, review, Safety Hold, withdrawal and cross-household denial.
 
 
-## FE004 product facts planning — PROPOSED（2026-12-02）
+## FE004 product facts planning — 历史 PROPOSED 输入（2026-12-02）
+
+> 以下2026-12-02草稿及隔离实验原文仅供追溯，不再裁定B04准入、文案、验收或待决项。B04的唯一有效增量计划是本文末尾2026-12-04 Planning AI 2区段；历史实验没有在本次重新执行。
 
 原012的FR-FACT-01–06增量；承接Base正式Main 25d7c753933861bf37f06c15ace2fea7d3a43aee（保留#332手机合约、#333照护计划、#299规划/归属及历史台账；复用已审f7ba183e三文件Proposed）。未正式Freeze/实施，现有R07断言不因本计划自动失效。Node26.13.0/ESM/Fastify、Zod4、生成OpenAPI、PostgreSQL及确定性Scene规则保持；不加依赖、迁移、诊断/评分/专业阈值或UI。
 
@@ -943,3 +945,87 @@ The planning prerequisites are a current Safety result for the ordinary-message 
 验收必须覆盖：家长body无内部指令或诊断；原字段与共用schema/生成type一致，输入schema不退any；非法diagnosis/professionalApproved/source/score等字段被拒且零写；三用途、UNKNOWN/DECLINED/ESTIMATE、设备去重、旧band与under6负例保持；无权/跨案/错误target/包版本/node revision/Safety/Consent/Compliance拒绝；事实读不授权提交；旧幂等/重放/Scene路由/双F优先与不足冲突不变；真正专业问卷无批准仍不可用。JSON类型不能单独证明来源或专业批准。
 
 真实PG/HTTP测试与官方静态/类型/合同/全量CI由获准实施线运行并绑定准确Head，独立Audit2与Owner merge仍分离。前端正式合同、宿主/设计/微信验收在后续获准同步线做，不用本规划或旧13项替代。当前至少等待A1001最终文案/单源组件方案的独审及Freeze、共享writer窗口与正式下游准入；01002/01003继续各自现行受审范围，不在本线新增裁决；不得据旧“IMPLEMENT GATE OPEN”标题声称本增量可实施。
+
+## FE004 / B04 A1001 — Planning AI 2（2026-12-04）
+
+**范围：原PR #339 / codex/fe004-a1001-facts-planning / Scope012 / Phase 2。Planning Freeze；Owner开发授权 NOT OBTAINED，IMPLEMENT BLOCKED。** 本区段覆盖FR-FACT-01–06，不继承本文旧范围的IMPLEMENT GATE OPEN，不另开重复规划、Ownership或实施线。
+
+### B04-P1 冻结输入与工程事实
+
+- 审阅输入Head：`5f921700834bb7b59ce9603b02a8277d06500797`；本地origin/main及已含Main基线：`d7ae2d18dfe057afba55e3f16a14035540fe7480`。本次不宣称重新查询远端或重新验证Main CI。
+- 精确Spec Blob：`58d1490ceb0ef8151953ff14e67bb17b0319f5de`；Planning AI 1 Spec Freeze：<https://github.com/pyxm1618/xiaoshuyin/pull/339#issuecomment-7409359661>。本次spec.md零修改；唯一验收为Scenario38 B04-38-A–G，§12 API item 8及FE004段落引用同一矩阵。
+- 四份Authority沿用冻结Spec中的精确Blobs：总产品`97c69bb8d9c7c42070f5763fe81a3ab1ae2ecf29`，总体架构`f2e1589e3f87d1970f5ce342887fc7d3bf95dee4`，V1产品`139cbe39153fcc5303b46a9d0f2b77e37a547030`，V1技术`f84ed89710bf040500f520e5b6e82362c2cd5a26`。产品§文档使用规则5–7、A1001:858–885、01002/01003:889–940及技术§7.2/§12.2–12.3/§27–28/§38为本增量依据。
+- 按#341直接采用Owner咨询师Word原稿：`Docs/reference/沉迷手机_需求文档.docx` blob `bdddb923344b1ded34f846ab30333f53b34c580f`，word/document.xml段落66–108及镜像92–125；两题原稿出处沿Spec保留。已有题目不是素材缺口；原稿旧设备排除及总时长路由不能覆盖产品修订。无新增专业判断、评分、阈值、发布、法务或授权记录。
+- 继承#164/#185/#290/#294/#307/#308的既有runtime、来源、路由、读策略及合同，不以规划重做它们。保留#332手机合约双槽/执行资格/旧接口及#333照护计划operations与组件；#299只作为其真实规划/归属成果，不称Context Builder交付。
+- 已核实`digital-use-node-semantics.ts:87–147`私有schema与:319–401写入映射、`digital-use-assessment-schemas.ts:128–198/280–288`公开DTO、`digital-use-node-content.ts:316–336/413–465`静态resolver、`digital-use-assessment.ts:877–928/1002–1100`读投影。事实读不必新增服务分支或DTO字段。
+
+### B04-P2 最小内容注册与可执行来源负例
+
+1. 只在既有`packages/scenes/digital-use/digital-use-node-content.ts`登记A1001产品事实，采用独立`contentVersion = digital-use-a1001-product-facts-v1`；不得重指向全局`DIGITAL_USE_PRODUCT_AUTHORITY`或升级其它内容版本。
+2. provenance固定为`Docs/V1产品需求.md`、`v3.9`、`139cbe39153fcc5303b46a9d0f2b77e37a547030`、`sectionHeading = 原始需求正文镜像 / A1001`（精确定位该表行858–885）、与定义一致的独立contentVersion。正文逐字采用冻结Spec FR-FACT-01家长说明，`question = null`、无interview/quiz/form元数据；AVAILABLE返回`missing = []`，A1001 `targetCatalog = null`。
+3. 注册绑定与内容定义分开为同文件的有限常量；在现有resolver的A1001分支实际执行小型纯TS校验，验证绑定存在、结构及精确document/version/blob/section/contentVersion，并验证定义与绑定contentVersion一致。Scene包未依赖Zod；不为该校验新增依赖、注册框架、远程加载器、数据库或通用资产平台。校验只接受已登记的产品事实用途，不接受客户端专业批准/替换正文。
+4. 可验证入口：现有`resolveDigitalUseNodeContent(nodeCode)`保持旧调用兼容；可增加仅供服务端模块调用的可选A1001注册绑定参数（`unknown`，默认同文件注册常量，显式null表示缺失，不能用null合并恢复默认）。HTTP不暴露该参数。所有A1001调用，包括测试传入的坏绑定，都走同一校验分支；其它节点不受参数影响。
+5. 失败使用现有UNAVAILABLE形状，不抛造成功：body/question/authority/provenance均null。缺失/结构错误/来源不匹配采用现有`NODE_CONTENT_NOT_REGISTERED`；版本缺失/不匹配采用现有`APPROVED_CONTENT_VERSION`，reason明确是“A1001产品事实内容版本”，不是专业批准。两类同时出现时按注册、版本顺序列出实际缺项；只有版本错时不捏造来源缺项。测试逐项比对完整missing对象，不只断言length或truthy。该映射是Scenario38 B的工程细化，不新增验收。
+6. 先写RED：缺绑定、畸形对象、错document/version/blob/section、空/错contentVersion、定义/绑定版本不同；正例检查精确body及来源。后续实库HTTP负例可按现有Vitest模块spy/mock模式将注册绑定参数送入**实际resolver**，不mock成预造AVAILABLE/UNAVAILABLE、不替换授权/数据库/响应投影。集成测试证明其真实read投影为UNAVAILABLE/null来源且零业务写；无绑定注入公共路由，不依赖改冻结常量来假测拒绝。
+7. 01002/01003/01000及未注册节点完整原missing投影、旧可用性和版本保持；不能把A1001失败继续归因为咨询师作者/资质缺失。专业扩展请求在原严格输入校验被拒，不给专业维度、评分或建议新增产品许可。
+
+### B04-P3 A1001请求输入单源与生成投影
+
+- 在既有`packages/contracts/src/digital-use-assessment-schemas.ts`导出`A1001Response`及`A1001ResponseInput = z.input<typeof A1001Response>`；必要的Duration/Impact/Unresolved依赖同文件复用。`packages/contracts/src/index.ts`已有export-star，不需改入口。服务只import同一A1001Response，保留原safeParse、devices transform和年龄/band superRefine。若搬移共享依赖，原01002/01003/A2003等消费者必须继续使用等义schema，禁止顺便改语义。
+- 单源的字段、标签、单位及支持状态逐项遵从冻结Spec“真实字段限制”表；不新增请求source、impact certainty、设备未知state、历史band控件、总和约束或最低年龄门禁。请求输入与parsed output分别核验：重复设备输入合法且输出去重；来源仍由recordTargetStatement产生，未采集/拒答不补值，reportedAge不覆盖Profile。
+- `apps/server/api/src/openapi-spec.ts`登记唯一`components.schemas.A1001Response`。原helper默认`io=output`继续用于旧组件；仅该组件调用同一Zod转换器时用`io: input`、`unrepresentable: throw`，去除`$schema`，保留strict/additionalProperties、联合、枚举和数值边界。不要全局改输出IO，不手写JSON schema，不用any掩盖transform。superRefine不能靠JSON/TS表达的年龄-band关联在原服务端schema继续执行，测试必须证明。
+- 正式原入口`scripts/openapi-generate.mjs`生成`packages/generated/openapi.json`及`openapi.d.ts`，后续前端消费`components['schemas']['A1001Response']`；保留CompleteDigitalUseNodeRequest的generic response外层、所有paths/operations/status、旧客户端合法调用，不把专用组件伪称新的公共路由。
+- 同步既有`specs/012-digital-use-assessment-runtime/contracts/digital-use-assessment-api.openapi.yaml`：只新增同源生成的A1001Response组件（可用JSON-as-YAML序列化，不手写另一套约束），其余组件/operations不改。现有checker的冻结并集要求此投影；不得编辑checker、扩大豁免或删除比较。该合同目前blob `e8800a2073df838e084461b162c9bd6a1ac4a58b`，本次只读，不直接修改。父阶段记录将其列为未来授权的有限合同增量；实施中改变其余冻结合同时退回规划。
+- 在已有domain测试验证生成JSON组件与同源`z.toJSONSchema(...io=input...)`结构一致、非空object/非any；已有类型检查配合测试文件的编译正/反例（`@ts-expect-error`）验证生成组件输入可用，运行schema反例验证缺certainty、非法source/score/diagnosis/professionalApproved及cross-field限制。类型检查不能替代服务校验或实库来源验证。
+
+### B04-P4 有限路径与单writer
+
+Ownership只读快照blob `76a75edcfc986e1da1525fd6f47f00afa30a5dfd`；最长匹配已在Main授予012如下路径，采用README Mode A，同一PR #339继续规划后等待Owner授权。不改注册表自授权。
+
+| 未来实现路径（全部既有文件） | 精确registry rule / 责任 |
+|---|---|
+| packages/contracts/src/digital-use-assessment-schemas.ts | digital-use-assessment-contract / FEATURE 012 |
+| apps/server/api/src/services/digital-use-node-semantics.ts | digital-use-node-semantics / FEATURE 012 |
+| packages/scenes/digital-use/digital-use-node-content.ts | digital-use-scene-package / SHARED，含012 |
+| apps/server/api/src/openapi-spec.ts | shared-openapi-composition / SHARED，含012 |
+| packages/generated/openapi.json | shared-generated-openapi-json / SHARED，含012 |
+| packages/generated/openapi.d.ts | shared-generated-openapi-types / SHARED，含012 |
+
+未来非生产增量有限为上述012合同YAML、既有`tests/domain/digital-use-assessment-evidence-semantics.test.ts`、`tests/scenes/digital-use/digital-use-node-content.test.ts`、`tests/integration/digital-use-content-contract.test.ts`、`tests/integration/digital-use-runtime-hardening.test.ts`及`tests/integration/openapi-runtime-drift.test.ts`中的B04验证。triage两文件只跑回归，默认不改；不得为让旧实现过关删除断言。现有read service、routes、index、manifest/routing、migrations、依赖、Docs、registry、checker及workflow均不在预计写集。新路径需求须停下回交，不扩本表。
+
+Owner授权后，在共享生成窗口由一个指定writer基于届时真实Main和该分支源再生两件产物，同时同步该单组件YAML。记录writer、生成输入Head/Tree及差异，验证所有现存operations/schema/ref和#332/#333产物；不得拷贝历史实验生成件。注册归属不等于写锁；无窗口时只阻断共享写入，不另开重复PR。必要Main同步遵从README changed dependency/conflict/final merge window规则，不作行政性反复同步。
+
+### B04-P5 任务顺序、验证命令与证据边界
+
+顺序：T1231（冻结输入/范围复核，无实施声明）→ T1232（原schema拒绝/normalization先测，单源搬移）→ T1233（内容来源/版本先测，有限注册）→ T1234（真实PG/HTTP读写与门禁）→ T1235（共享writer与正式生成合同、R07同步）→ T1236（精确候选收敛/新独立Audit2交接）。生成组件检查所需的T1232验证在T1235再生后闭合；T1232不可提前勾完成。所有任务保持未勾。
+
+| 未来验证命令 / 入口 | 必须观察的输出 |
+|---|---|
+| `bun run vitest run tests/domain/digital-use-assessment-evidence-semantics.test.ts tests/scenes/digital-use/digital-use-node-content.test.ts` | B04-38-A–E/G新增正反例、schema等义/去重/来源映射，无模型 |
+| `bun run vitest run tests/scenes/digital-use/integrated-triage.test.ts tests/scenes/digital-use/integrated-triage-recovery.test.ts` | 原44+4用例及当前新增回归实际全跑；01002 A+F/双F/不足/冲突/无default不变 |
+| `bun run vitest run tests/integration/digital-use-content-contract.test.ts tests/integration/digital-use-runtime-hardening.test.ts tests/integration/openapi-runtime-drift.test.ts` | PostgreSQL18真实应用角色/RLS + Fastify HTTP；正常start/read/submit，来源持久化、零业务写read、拒绝零部分副作用、重放/竞争及旧status一致 |
+| `bun run openapi:generate`，`bun run openapi:check` | 同源输入具名组件、冻结YAML并集等价；check会再生文件，只能授权后在writer窗口执行 |
+| `bun run typecheck`，`bun run guard:static` | 类型正反例、原架构边界；生成schema和TS不能替代superRefine |
+| `node .specify/scripts/validate-governance.mjs`及正式Spec Governance workflow | 有限归属/绑定、Authority/历史task provenance及治理自测按原门禁 |
+| `node scripts/verify-all.mjs`及六项exact-candidate CI | Static Checks / Unit Tests / DB Migration / Integration Tests / Contract / Spec Governance均核实真实输出与候选身份 |
+
+实库用现有DB bootstrap/迁移及测试setup，不新增迁移或测试平台。区分业务零写与已有命令拒绝幂等receipt：拒绝不能产生assertions/Scene状态/Case变更/成功audit/result，既有拒绝receipt按原规则允许。read比较实际业务表前后快照，不以只检查返回值代替。集成正例必须经当前合法Case/问题陈述/Assessment入口取得A1001，不只用旧GOALS种子夹具冒充真实流程；保留旧夹具用于其原范围。跨Family/nonmember/撤权/错target/跨Case、旧Case/node/package期望、Safety/Consent/Compliance、并发与回放按现有锁序测试；不把mutation-only门禁加到GET。原稿题面存在与发布状态分别记录。
+
+本次Planning AI 2新鲜只读测试：在输入Head运行上述domain+content+triage+recovery四文件，Vitest3.2.7实际`4 files / 66 tests PASS`（11+7+44+4）；这是**未实施B04的现有行为基线**，包括原A1001整节点UNAVAILABLE断言通过，不是B04验收完成。当前Node `v26.7.0` / Bun `1.4.2`不等于冻结Node26.13.0/Bun1.4.4；正式runtime/CI必须使用冻结版本。此次未跑PG/HTTP、OpenAPI生成/check、全量verify-all或远端CI，均NOT VERIFIED。历史隔离13项、19/20及checker红绿、patch哈希保持在上文历史段落，不伪称本次新跑或正式发布。
+
+本次另作只读工程预检：从当前私有schema原文提取recipe并求值，`z.toJSONSchema(io=input,target=draft-2020-12,unrepresentable=throw)`成功返回strict object、必需devices/purposeDurations/functionalImpact、设备枚举/非空数组及Duration/Impact联合；未写源码、生成件或合同YAML。首次从仓库根执行因根包不声明zod而失败，改在既有contracts包上下文解析其已安装依赖后成功，无新增依赖。这证明当前转换器可表达输入结构，不等于正式生成链或生成类型验收。本次`node .specify/scripts/validate-governance.mjs`实际PASS；`git diff --check`通过，历史tasks前缀字节一致SHA256 `f0bf5ccc86402f824d37896f0cafd95ce6a0a03659c115d50ee0c9470ee16ab2`，四份Authority与Spec工作树Blob等于冻结输入。该本地结构治理检查不替代正式Ownership/provenance/保护规则及六项CI。
+
+### B04-P6 Analyze覆盖与Audit 1
+
+| 冻结需求 / Scenario38 | Plan工程覆盖 | Checklist / Task | 判定（规划覆盖，不是运行交付） |
+|---|---|---|---|
+| FR-FACT-01 / A、B、G | P2精确正文/独立版本/来源校验/专业隔离 | B04-CHK02–05 / T1231,T1233 | COVERED |
+| FR-FACT-02 / C、D、E | P3原schema单源、input投影、服务校验、generic兼容 | B04-CHK06–08 / T1232,T1235 | COVERED |
+| FR-FACT-03 / A、C、D、E | P3与冻结字段表逐项映射、真实Evidence、设备未知不提交 | B04-CHK07–09 / T1232,T1234 | COVERED |
+| FR-FACT-04 / G | P1/P2保留两题用途/原选项/priority及原稿来源 | B04-CHK10 / T1233,T1234 | COVERED |
+| FR-FACT-05 / B、F、G | P2坏绑定实际分支、P5原读策略/业务零写与命令重验 | B04-CHK09,11 / T1233,T1234 | COVERED |
+| FR-FACT-06 / A–G | P1唯一冻结矩阵、P4有限writer、P5旧证据分列 | B04-CHK01,12–16 / T1231,T1235,T1236 | COVERED |
+
+Analyze：6/6需求、7/7矩阵行有具体实现入口和验证证据合同；无孤儿需求/任务、无额外题面/专业审批、无spec实质冲突、无产品/架构未决；JSON不能表达的refinement有服务端及反例覆盖，checker并集不会靠放宽实现。Audit 1由Planning AI 2按四角色流程进行，是本窄规划审阅，不是Audit 2或GitHub人工APPROVED。
+
+**Audit 1：PASS（仅B04规划质量）。Planning Freeze：成立，父阶段记录须绑定本次实际Spec/Plan/Checklist/Tasks及上述只读合同Blob，不能用本文自引用哈希替代。** 开发准入尚未成立：必须取得Owner针对这些精确Blobs、六项任务及有限合同投影的明确开发授权，并在实际开工时确认依赖未实质变化、适用路径归属和单writer安排；授权/窗口不足如实BLOCKED，不能据旧标题开工。若改变冻结正文/字段合法性/验收/其它合同或出现技术不可表达，停在最小安全点回交Planning AI 1/受影响规划门禁。实施后需新独立AI对精确merge candidate执行Audit 2、自动CI/Governance及Owner merge决定；技术交付、任务登记、生产批准独立记录，微信/生产当前NOT VERIFIED。
