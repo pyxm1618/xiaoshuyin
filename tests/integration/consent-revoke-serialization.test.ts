@@ -11,6 +11,13 @@ import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../../apps/server/api/src/app.js';
+import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
+import {
+  assignConflictGroup,
+  lockFamilyForPrimaryDecision,
+  recordStatement,
+  type ConflictGroupRef,
+} from '../../packages/domain/src/index.js';
 import {
   presentProblemFormulation,
   startAssessment,
@@ -62,7 +69,28 @@ describe('T074 lawful Consent revocation serialization', () => {
     await admin.end();
   });
 
-  async function fixture(dependencyOwner: DependencyOwner, bound: boolean) {
+  async function recordAdultSource(
+    manager: { accountId: string; personId: string },
+    familyId: string,
+    caseId: string,
+    messageId: string,
+    content: string,
+  ): Promise<ConflictGroupRef> {
+    const context = {
+      familyId, caseId, actorAccountId: manager.accountId,
+      actorPersonId: manager.personId, purpose: 'FAMILY_MANAGEMENT' as const,
+    };
+    const recorded = await withRlsTransaction(pool, {
+      familyId, accountId: manager.accountId, personId: manager.personId, purpose: context.purpose,
+    }, tx => recordStatement(tx, context, {
+      subjectPersonId: manager.personId, sourceKind: 'SELF_STATEMENT', sourcePersonId: manager.personId,
+      sourceMessageId: messageId, occurredTimeState: 'UNKNOWN', occurredAt: null,
+      validFrom: null, validUntil: null, confirmationStatus: 'UNCONFIRMED', supersedesId: null, content,
+    }));
+    return { kind: 'ASSERTION', id: recorded.id };
+  }
+
+  async function fixture(dependencyOwner: DependencyOwner, bound: boolean, conflictSource = false) {
     const label = `t074-${crypto.randomUUID()}`;
     const manager = await loginWithLabel(app, label);
     const family = await createFamily(app, manager.token, label);
@@ -77,6 +105,15 @@ describe('T074 lawful Consent revocation serialization', () => {
       payload: { content: 'T074 adult-owned transaction fixture.' },
     });
     expect(message.statusCode, message.body).toBe(201);
+    const conflictRefs: ConflictGroupRef[] = [];
+    if (conflictSource) {
+      for (const suffix of ['one', 'two']) {
+        conflictRefs.push(await recordAdultSource(
+          manager, familyId, caseId, message.json().id,
+          `T074 adult-owned conflict scheduling source ${suffix}.`,
+        ));
+      }
+    }
 
     const request = await createConsentRequest(app, manager.token, label);
     expect(request.statusCode, request.body).toBe(201);
@@ -98,7 +135,9 @@ describe('T074 lawful Consent revocation serialization', () => {
       idempotencyKey: `t074-start-${crypto.randomUUID()}`,
     });
     expect(started.status).toBe(200);
-    const evidence = { type: 'DIALOGUE_MESSAGE' as const, id: message.json().id as string };
+    const evidence = conflictSource
+      ? { type: 'ASSERTION' as const, id: conflictRefs[0]!.id }
+      : { type: 'DIALOGUE_MESSAGE' as const, id: message.json().id as string };
     const consent = { type: 'CONSENT' as const, id: consentId, version: 1 };
     const presented = await presentProblemFormulation(pool, {
       actor, familyId, caseId, expectedCaseVersion: started.body.caseVersion,
@@ -158,7 +197,38 @@ describe('T074 lawful Consent revocation serialization', () => {
       method: 'POST' as const, url: `/api/v1/consents/${consentId}/revoke`,
       headers: commandHeaders(manager.token, label), payload: {},
     };
-    return { manager, familyId, caseId, consentId, childId, formulation, goal, goalRequest, revokeRequest };
+    return {
+      manager, familyId, caseId, consentId, childId, formulation, goal, goalRequest, revokeRequest,
+      conflictRefs, messageId: message.json().id as string,
+    };
+  }
+
+  type LawfulFixture = Awaited<ReturnType<typeof fixture>>;
+
+  function conflictContext(f: LawfulFixture) {
+    return {
+      familyId: f.familyId, caseId: f.caseId, actorAccountId: f.manager.accountId,
+      actorPersonId: f.manager.personId, purpose: 'FAMILY_MANAGEMENT' as const,
+    };
+  }
+
+  function conflictTransactionContext(f: LawfulFixture) {
+    return {
+      familyId: f.familyId, accountId: f.manager.accountId,
+      personId: f.manager.personId, purpose: 'FAMILY_MANAGEMENT',
+    };
+  }
+
+  function conflictCall(f: LawfulFixture, refs = f.conflictRefs, context = conflictContext(f)) {
+    return withRlsTransaction(pool, conflictTransactionContext(f), tx => assignConflictGroup(tx, context, refs));
+  }
+
+  async function conflictSnapshot(f: LawfulFixture) {
+    return {
+      state: await snapshot(f),
+      assertions: (await admin.query('SELECT * FROM assertions WHERE case_id=$1 ORDER BY id', [f.caseId])).rows,
+      cases: (await admin.query('SELECT * FROM cases WHERE id=$1', [f.caseId])).rows,
+    };
   }
 
   async function waitForBackend(blockers: number[], exclude?: number): Promise<Waiter> {
@@ -517,6 +587,247 @@ describe('T074 lawful Consent revocation serialization', () => {
     } finally {
       await barrier.query('ROLLBACK').finally(() => barrier.release());
       await Promise.allSettled([command]);
+    }
+  });
+
+  type ConflictOutcome =
+    | { kind: 'CONFLICT'; ok: true; result: Awaited<ReturnType<typeof assignConflictGroup>> }
+    | { kind: 'CONFLICT'; ok: false; code: string | undefined; message: string };
+  type RevokeOutcome = { kind: 'REVOKE'; status: number; body: Record<string, unknown> };
+  type SerializedOutcome = ConflictOutcome | RevokeOutcome;
+
+  async function observeConflictCommands(
+    first: Promise<SerializedOutcome>, second: Promise<SerializedOutcome>,
+    firstWaiter: Waiter, secondWaiter: Waiter,
+  ) {
+    let settled = false;
+    const completed = Promise.all([first, second]).finally(() => { settled = true; });
+    const cycle = await vi.waitFor(async () => {
+      if (settled) return [];
+      const { rows } = await admin.query<Waiter>(
+        `SELECT pid,usename,wait_event,query,pg_blocking_pids(pid) AS blockers
+           FROM pg_stat_activity WHERE pid=ANY($1::int[])`,
+        [[firstWaiter.pid, secondWaiter.pid]],
+      );
+      if (rows.length === 2 && rows.every(row => row.blockers.includes(
+        row.pid === firstWaiter.pid ? secondWaiter.pid : firstWaiter.pid))) return rows;
+      throw new Error('Waiting for completion or a real PostgreSQL wait cycle');
+    }, { interval: 20, timeout: 3000 });
+    return { results: await completed, cycle };
+  }
+
+  it.each(['CONFLICT_FIRST', 'REVOKE_FIRST'] as const)(
+    'MAJOR-01 serializes %s with lawful adult sources and no additional Consent gate', async winner => {
+      const f = await fixture('FORMULATION', false, true);
+      const beforeSources = (await admin.query(
+        'SELECT * FROM assertions WHERE id=ANY($1::uuid[]) ORDER BY id', [f.conflictRefs.map(ref => ref.id)],
+      )).rows;
+      const beginConflict = (): Promise<ConflictOutcome> => conflictCall(f).then(
+        result => ({ kind: 'CONFLICT' as const, ok: true as const, result }),
+        error => ({ kind: 'CONFLICT' as const, ok: false as const, code: error.code, message: error.message }),
+      );
+      const beginRevoke = (): Promise<RevokeOutcome> => Promise.resolve(app.inject(f.revokeRequest)).then(
+        response => ({ kind: 'REVOKE' as const, status: response.statusCode, body: response.json<Record<string, unknown>>() }),
+      );
+      const barrier = await admin.connect();
+      let first: Promise<SerializedOutcome> | undefined;
+      let second: Promise<SerializedOutcome> | undefined;
+      try {
+        await barrier.query('BEGIN');
+        if (winner === 'CONFLICT_FIRST') {
+          await barrier.query('SELECT id FROM goals WHERE goal_id=$1 AND version=1 FOR UPDATE', [f.goal.goalId]);
+        } else {
+          await barrier.query('SELECT id FROM consent_records WHERE id=$1 FOR UPDATE', [f.consentId]);
+        }
+        const gate = (await barrier.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!;
+        first = winner === 'CONFLICT_FIRST' ? beginConflict() : beginRevoke();
+        const firstWaiter = await waitForBackend([gate.pid]);
+        second = winner === 'CONFLICT_FIRST' ? beginRevoke() : beginConflict();
+        const secondWaiter = await waitForBackend([gate.pid, firstWaiter.pid], firstWaiter.pid);
+        await barrier.query('COMMIT');
+        const { results, cycle } = await observeConflictCommands(first, second, firstWaiter, secondWaiter);
+        console.info('T074_CONFLICT_SERIALIZATION_TRACE', JSON.stringify({ winner, firstWaiter, secondWaiter, cycle, results }));
+        expect(cycle).toEqual([]);
+        expect(secondWaiter.query).toMatch(/FROM families.*FOR UPDATE/s);
+        const assigned = results.find((result): result is ConflictOutcome => result.kind === 'CONFLICT')!;
+        const revoked = results.find((result): result is RevokeOutcome => result.kind === 'REVOKE')!;
+        expect(assigned.ok).toBe(true);
+        if (!assigned.ok) throw new Error(`${assigned.code}: ${assigned.message}`);
+        expect(revoked.status, JSON.stringify(revoked.body)).toBe(200);
+        expect(revoked.body).toMatchObject({ decision: 'REVOKED', version: 2, supersedesId: f.consentId });
+        const afterSources = (await admin.query(
+          'SELECT * FROM assertions WHERE id=ANY($1::uuid[]) ORDER BY id', [f.conflictRefs.map(ref => ref.id)],
+        )).rows;
+        expect(afterSources).toEqual(beforeSources.map(source => ({ ...source, conflict_group_id: assigned.result.conflictGroupId })));
+        expect((await admin.query('SELECT status,review_state FROM problem_formulations WHERE id=$1', [f.formulation.id])).rows)
+          .toEqual([{ status: 'CONFIRMED', review_state: 'NEEDS_REVIEW' }]);
+        expect((await admin.query(
+          'SELECT lifecycle_status,confirmation_state,review_state FROM goals WHERE goal_id=$1', [f.goal.goalId],
+        )).rows).toEqual([{ lifecycle_status: 'ACTIVE', confirmation_state: 'UNCONFIRMED', review_state: 'NEEDS_REVIEW' }]);
+        const beforeReplay = await conflictSnapshot(f);
+        expect(await conflictCall(f)).toEqual(assigned.result);
+        const replay = await app.inject(f.revokeRequest);
+        expect(replay.statusCode, replay.body).toBe(200);
+        expect(replay.json()).toEqual(revoked.body);
+        expect(await conflictSnapshot(f)).toEqual(beforeReplay);
+      } finally {
+        await barrier.query('ROLLBACK').finally(() => barrier.release());
+        await Promise.allSettled([first, second]);
+      }
+    },
+  );
+
+  it('MAJOR-01 rolls back conflict propagation and retries the same refs without new receipts or unrelated changes', async () => {
+    const f = await fixture('FORMULATION', false, true);
+    const otherFamily = await fixture('GOAL', false);
+    const otherRequest = await createConsentRequest(app, f.manager.token, 't074-conflict-unrelated-consent');
+    expect(otherRequest.statusCode, otherRequest.body).toBe(201);
+    const otherGrant = await grantConsent(app, f.manager.token, 't074-conflict-unrelated-consent', otherRequest.json().requestId);
+    expect(otherGrant.statusCode, otherGrant.body).toBe(201);
+    const before = await conflictSnapshot(f);
+    const otherBefore = await conflictSnapshot(otherFamily);
+    const failure = `t074_conflict_${crypto.randomUUID().replaceAll('-', '')}`;
+    await admin.query(`
+      CREATE SEQUENCE ${failure}_seen;
+      GRANT USAGE ON SEQUENCE ${failure}_seen TO xiaoshuyin_app,xiaoshuyin_migrator;
+      CREATE FUNCTION ${failure}() RETURNS trigger LANGUAGE plpgsql AS $failure$
+      BEGIN
+        IF NEW.family_id='${f.familyId}'::uuid AND NEW.event_type='GOAL_REVIEW_STATE_CHANGED' THEN
+          IF EXISTS (SELECT 1 FROM assertions WHERE id='${f.conflictRefs[0]!.id}'::uuid AND conflict_group_id IS NOT NULL)
+            AND EXISTS (SELECT 1 FROM problem_formulations WHERE id='${f.formulation.id}'::uuid AND review_state='NEEDS_REVIEW')
+            AND EXISTS (SELECT 1 FROM goals WHERE goal_id='${f.goal.goalId}'::uuid AND review_state='NEEDS_REVIEW') THEN
+            PERFORM nextval('${failure}_seen');
+          END IF;
+          RAISE EXCEPTION 'T074_CONFLICT_PROPAGATION_AUDIT_FAILURE';
+        END IF;
+        RETURN NEW;
+      END $failure$;
+      CREATE TRIGGER ${failure} BEFORE INSERT ON business_audit_events
+        FOR EACH ROW EXECUTE FUNCTION ${failure}();
+    `);
+    try {
+      await expect(conflictCall(f)).rejects.toMatchObject({ message: 'T074_CONFLICT_PROPAGATION_AUDIT_FAILURE' });
+      expect((await admin.query(`SELECT last_value,is_called FROM ${failure}_seen`)).rows)
+        .toEqual([{ last_value: '1', is_called: true }]);
+      expect(await conflictSnapshot(f)).toEqual(before);
+      expect(await conflictSnapshot(otherFamily)).toEqual(otherBefore);
+    } finally {
+      await admin.query(`DROP TRIGGER ${failure} ON business_audit_events; DROP FUNCTION ${failure}(); DROP SEQUENCE ${failure}_seen`);
+    }
+    const retried = await conflictCall(f);
+    expect(await conflictCall(f)).toEqual(retried);
+    const after = await conflictSnapshot(f);
+    expect(after.state.consents).toEqual(before.state.consents);
+    expect(after.state.receipts).toEqual(before.state.receipts);
+    expect(after.state.messages).toEqual(before.state.messages);
+    expect(after.cases).toEqual(before.cases);
+    expect(after.assertions).toEqual(before.assertions.map(source => ({ ...source, conflict_group_id: retried.conflictGroupId })));
+    expect(await conflictSnapshot(otherFamily)).toEqual(otherBefore);
+    expect((await admin.query(
+      `SELECT count(*)::int AS count FROM business_audit_events
+        WHERE family_id=$1 AND event_type='GOAL_REVIEW_STATE_CHANGED'`, [f.familyId],
+    )).rows).toEqual([{ count: 1 }]);
+    expect(after.state.formulations).toEqual([expect.objectContaining({ status: 'CONFIRMED', review_state: 'NEEDS_REVIEW' })]);
+    expect(after.state.goals).toEqual([expect.objectContaining({ lifecycle_status: 'ACTIVE', review_state: 'NEEDS_REVIEW' })]);
+  });
+
+  it('MAJOR-01 preserves unauthorized and invalid-ref denials before a held Family fence', async () => {
+    const f = await fixture('FORMULATION', false, true);
+    const extra = await Promise.all(['three', 'four'].map(suffix => recordAdultSource(
+      f.manager, f.familyId, f.caseId, f.messageId, `T074 adult-owned denial source ${suffix}.`,
+    )));
+    await conflictCall(f, [f.conflictRefs[0]!, extra[0]!]);
+    await conflictCall(f, [f.conflictRefs[1]!, extra[1]!]);
+    const before = await conflictSnapshot(f);
+    const barrier = await admin.connect();
+    const pending: Promise<{ code: string | undefined }>[] = [];
+    try {
+      await barrier.query('BEGIN');
+      await barrier.query('SELECT id FROM families WHERE id=$1 FOR UPDATE', [f.familyId]);
+      const gate = (await barrier.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!;
+      const checks = [
+        { context: { ...conflictContext(f), actorPersonId: crypto.randomUUID() }, refs: f.conflictRefs, code: 'EVIDENCE_CASE_NOT_AUTHORIZED' },
+        { context: conflictContext(f), refs: [], code: 'EVIDENCE_CONFLICT_INVALID' },
+        { context: conflictContext(f), refs: [f.conflictRefs[0]!, { kind: 'ASSERTION' as const, id: crypto.randomUUID() }], code: 'EVIDENCE_CONFLICT_INVALID' },
+        { context: conflictContext(f), refs: f.conflictRefs, code: 'EVIDENCE_CONFLICT_GROUP_IMMUTABLE' },
+      ];
+      for (const check of checks) {
+        let settled = false;
+        const command = conflictCall(f, check.refs, check.context).then(
+          () => ({ code: undefined }), error => ({ code: error.code as string | undefined }),
+        ).finally(() => { settled = true; });
+        pending.push(command);
+        await vi.waitFor(() => { expect(settled).toBe(true); }, { interval: 20, timeout: 1500 });
+        expect(await command).toEqual({ code: check.code });
+      }
+      expect(await conflictSnapshot(f)).toEqual(before);
+      expect((await admin.query(
+        `SELECT pid FROM pg_stat_activity WHERE usename='xiaoshuyin_app' AND $1=ANY(pg_blocking_pids(pid))`, [gate.pid],
+      )).rows).toEqual([]);
+    } finally {
+      await barrier.query('ROLLBACK').finally(() => barrier.release());
+      await Promise.allSettled(pending);
+    }
+  });
+
+  it('MAJOR-01 refreshes current refs after the Family wait and never migrates an existing group', async () => {
+    const f = await fixture('FORMULATION', false, true);
+    const extra = await Promise.all(['three', 'four'].map(suffix => recordAdultSource(
+      f.manager, f.familyId, f.caseId, f.messageId, `T074 adult-owned current-group source ${suffix}.`,
+    )));
+    const groupA = await conflictCall(f, [f.conflictRefs[0]!, extra[0]!]);
+    let releaseMutation = () => {};
+    const mutationGate = new Promise<void>(resolve => { releaseMutation = resolve; });
+    let holderPid: number | undefined;
+    let queryTrace: string[] = [];
+    const holder = withRlsTransaction(pool, conflictTransactionContext(f), async tx => {
+      expect(await lockFamilyForPrimaryDecision(tx, f.familyId)).toBe(true);
+      holderPid = (await tx.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
+      await mutationGate;
+      return assignConflictGroup(tx, conflictContext(f), [f.conflictRefs[1]!, extra[1]!]);
+    }).then(result => ({ ok: true as const, result }), error => ({ ok: false as const, code: error.code }));
+    let competing: Promise<{ ok: boolean; code?: string }> | undefined;
+    try {
+      await vi.waitFor(() => { expect(holderPid).toBeDefined(); }, { interval: 20, timeout: 3000 });
+      competing = withRlsTransaction(pool, conflictTransactionContext(f), async tx => {
+        // Observe real queries only: spyOn retains the original pg implementation.
+        const queries = vi.spyOn(tx, 'query');
+        try {
+          return await assignConflictGroup(tx, conflictContext(f), f.conflictRefs);
+        } finally {
+          queryTrace = queries.mock.calls.map(call => typeof call[0] === 'string' ? call[0] : '');
+          queries.mockRestore();
+        }
+      }).then(() => ({ ok: true }), error => ({ ok: false, code: error.code as string }));
+      const waiter = await waitForBackend([holderPid!]);
+      expect(waiter.query).toMatch(/FROM families.*FOR UPDATE/s);
+      releaseMutation();
+      const holderResult = await holder;
+      expect(holderResult.ok).toBe(true);
+      if (!holderResult.ok) throw new Error(holderResult.code);
+      expect(holderResult.result.conflictGroupId).not.toBe(groupA.conflictGroupId);
+      expect(await competing).toEqual({ ok: false, code: 'EVIDENCE_CONFLICT_GROUP_IMMUTABLE' });
+      const fence = queryTrace.findIndex(query => /FROM families.*FOR UPDATE/s.test(query));
+      expect(fence).toBeGreaterThan(-1);
+      expect(queryTrace.slice(0, fence).filter(query => /FROM assertions/s.test(query))).toHaveLength(2);
+      expect(queryTrace.slice(fence + 1).filter(query => /FROM assertions/s.test(query))).toHaveLength(2);
+      const identityRead = (query: string) => query.includes('app_account_id()') && query.includes('app_person_id()');
+      expect(queryTrace.slice(0, fence).filter(identityRead)).toHaveLength(1);
+      expect(queryTrace.slice(fence + 1).filter(identityRead)).toHaveLength(1);
+      const rows = (await admin.query(
+        'SELECT id,conflict_group_id FROM assertions WHERE id=ANY($1::uuid[])',
+        [[...f.conflictRefs, ...extra].map(ref => ref.id)],
+      )).rows;
+      for (const ref of [f.conflictRefs[0]!, extra[0]!]) {
+        expect(rows.find(row => row.id === ref.id)?.conflict_group_id).toBe(groupA.conflictGroupId);
+      }
+      for (const ref of [f.conflictRefs[1]!, extra[1]!]) {
+        expect(rows.find(row => row.id === ref.id)?.conflict_group_id).toBe(holderResult.result.conflictGroupId);
+      }
+      console.info('T074_CONFLICT_CURRENT_REFS_TRACE', JSON.stringify({ waiter, queryTrace, rows }));
+    } finally {
+      releaseMutation();
+      await Promise.allSettled([holder, competing]);
     }
   });
 });
