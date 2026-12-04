@@ -12,6 +12,7 @@ import {
   describeGoldScopedReferences,
   goldDatasetVersion,
   goldFixtureKind,
+  hashGoldPayload,
   validateGoldDataset,
   parseGoldArtifactJson,
   parseGoldHistoryEvent,
@@ -129,19 +130,29 @@ function verifiedObject(repo, format, type, oid) {
   return contents;
 }
 
+function releaseTree(repo, format, commitOid, directory) {
+  const commit = verifiedObject(repo, format, "commit", commitOid);
+  let oid = /^tree ([0-9a-f]+)\n/.exec(commit.toString("utf8"))?.[1];
+  for (const segment of directory.split("/")) {
+    if (!oid || oid.length !== commitOid.length) throw new InvalidStructure("TREE_UNAVAILABLE");
+    verifiedObject(repo, format, "tree", oid);
+    const entry = git(repo, ["ls-tree", "-z", oid, "--", segment], "TREE_UNAVAILABLE").toString("utf8");
+    const match = /^040000 tree ([0-9a-f]+)\t([^\0]+)\0$/.exec(entry);
+    if (!match || match[2] !== segment) throw new InvalidStructure("RELEASE_INVENTORY_MISMATCH");
+    oid = match[1];
+  }
+  if (oid.length !== commitOid.length) throw new InvalidStructure("TREE_UNAVAILABLE");
+  verifiedObject(repo, format, "tree", oid);
+  return oid;
+}
+
 export function readGoldRelease(request) {
   try {
     const { repository, releaseCommitOid, datasetVersion, datasetName, manifestHash,
       corpusManifestVersion, corpusManifestHash } = request;
     const { repo, commitOid, format } = exactCommit(repository, releaseCommitOid, datasetVersion);
-    verifiedObject(repo, format, "commit", commitOid);
     const directory = "eval/professional-retrieval/releases/" + datasetVersion;
-    const treeOid = git(repo, ["rev-parse", "--verify", commitOid + ":" + directory],
-      "RELEASE_INVENTORY_MISMATCH").toString().trim();
-    if (git(repo, ["cat-file", "-t", treeOid], "TREE_UNAVAILABLE").toString().trim() !== "tree") {
-      throw new InvalidStructure("RELEASE_INVENTORY_MISMATCH");
-    }
-    verifiedObject(repo, format, "tree", treeOid);
+    const treeOid = releaseTree(repo, format, commitOid, directory);
     const listing = git(repo, ["ls-tree", "-z", treeOid], "TREE_UNAVAILABLE")
       .toString("utf8").split("\0").filter(Boolean);
     const expectedPaths = new Set(Object.values(releaseFiles));
@@ -165,6 +176,7 @@ export function readGoldRelease(request) {
       artifactIdentities[key] = {
         objectOid,
         rawHash: "sha256:" + createHash("sha256").update(contents).digest("hex"),
+        semanticHash: hashGoldPayload(artifacts[key]),
       };
     }
 

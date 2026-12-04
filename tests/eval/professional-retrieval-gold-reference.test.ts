@@ -4,6 +4,7 @@ import {
   assessGoldCoverage,
   goldCoverageDimensions,
   checkGoldAuthorityEvidence,
+  checkGoldApprovalEvidence,
   checkGoldScopedReferenceEvidence,
   describeGoldScopedReferences,
   hashGoldPayload,
@@ -175,5 +176,50 @@ test("every frozen dimension requires an independent nonempty witness", () => {
     expect(assessGoldCoverage(bindCoverageFixture(input, cases))).toMatchObject({
       status: "COVERAGE_INCOMPLETE", missing: [dimension], formalEligibility: false,
     });
+  }
+});
+
+test("Gold approval evidence binds the professional, review scope, cases and use receipts", () => {
+  const input = fixture({ marker: null });
+  const binding = input.reviewBindings[0];
+  const dependency = (owner: GoldAuthorityResolutionRequest["dependencies"][number]["owner"], type: string, id: string, contentHash = hash) =>
+    ({ owner, type, id, version: "1", hash: contentHash, scopeHash: hash });
+  const gold = dependency("GOLD", "approval", binding.binding_id, binding.binding_hash);
+  const scopedRequest = {
+    ...request, datasetName: input.manifest.dataset_name, datasetVersion: input.manifest.dataset_version,
+    manifestHash: input.manifest.manifest_hash, corpusManifestHash: input.manifest.corpus_manifest_hash,
+    inventoryHash: hashGoldPayload(input.corpusManifest.members), sceneId: input.corpusManifest.scene_id,
+    packageVersion: input.corpusManifest.package_version, caseHashes: input.manifest.case_hashes,
+    reviewBindingsHash: input.manifest.review_bindings_hash,
+    dependencies: [
+      gold, dependency("STAFF", "assignment", binding.real_staff_assignment_ref),
+      dependency("STAFF", "reviewer", binding.reviewer_identity_ref),
+      dependency("QUALIFICATION", "scope", binding.qualification_ref),
+      dependency("PRIVACY", "attestation", "technical-privacy"),
+      dependency("POLICY", "source-use", "technical-use"),
+    ],
+  };
+  const requestHash = hashGoldPayload(scopedRequest);
+  const proof = {
+    kind: "GOLD_APPROVAL", requestHash, bindingId: binding.binding_id, bindingHash: binding.binding_hash,
+    staffAssignmentRef: binding.real_staff_assignment_ref, reviewerIdentityRef: binding.reviewer_identity_ref,
+    qualificationRef: binding.qualification_ref, qualificationScope: binding.qualification_scope,
+    approvalScope: binding.approval_scope, actorKind: "PROFESSIONAL_STAFF", capability: "PROFESSIONAL_REVIEW",
+    caseHashes: binding.case_hashes, sourceRefs: binding.source_refs, privacyAttestationRef: "technical-privacy",
+    permittedUseRef: "technical-use", publishedApprovalRef: binding.effective_ref,
+    evidence: { ...facts[0], dependency: gold, requestHash, effectiveRef: binding.effective_ref },
+  };
+  expect(checkGoldApprovalEvidence(input, scopedRequest, [proof]))
+    .toEqual({ status: "TECHNICAL_MATCH", formalEligibility: false });
+  for (const [mutation, error] of [
+    [{ actorKind: "AI" }, "PROFESSIONAL_AUTHORITY_INVALID"],
+    [{ kind: "KNOWLEDGE_APPROVAL" }, "PROFESSIONAL_AUTHORITY_INVALID"],
+    [{ qualificationScope: "wrong" }, "QUALIFICATION_SCOPE_MISMATCH"],
+    [{ permittedUseRef: "wrong" }, "AUTHORITY_UNAVAILABLE"],
+    [{ sourceRefs: ["wrong"] }, "APPROVAL_BINDING_MISMATCH"],
+    [{ evidence: { ...proof.evidence, expiresAt: observedAt } }, "APPROVAL_STALE"],
+  ] as const) {
+    expect(checkGoldApprovalEvidence(input, scopedRequest, [{ ...proof, ...mutation }]))
+      .toEqual({ status: "BLOCKED", formalEligibility: false, error });
   }
 });

@@ -170,6 +170,8 @@ test("reads only the exact four release blobs and distinguishes raw bytes from t
   if (reformatted.status !== "STRUCTURE_ONLY") throw new Error("Read failed");
   expect(reformatted.manifestHash).toBe(initial.manifestHash);
   expect(reformatted.artifactIdentities.manifest.rawHash).not.toBe(initial.artifactIdentities.manifest.rawHash);
+  expect(reformatted.artifactIdentities.manifest.semanticHash).toBe(initial.artifactIdentities.manifest.semanticHash);
+  expect(initial.artifactIdentities.cases.semanticHash).toBe(hashGoldPayload(input.cases));
   expect(readGoldRelease(request)).toEqual(initial);
 
   writeFileSync(join(directory, "extra.json"), "{}");

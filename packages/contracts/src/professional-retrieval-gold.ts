@@ -455,6 +455,7 @@ export type GoldReadResult = Extract<ReturnType<typeof validateFormalGoldCandida
     artifactIdentities: Record<"manifest" | "corpusManifest" | "cases" | "reviewBindings", {
       objectOid: string;
       rawHash: string;
+      semanticHash: string;
     }>;
     formalEligibility: false;
     authorityError: "AUTHORITY_UNAVAILABLE";
@@ -996,4 +997,91 @@ export function assessGoldRevalidationEvent(beforeInput: unknown, observedInput:
     eventHash: event.event_hash,
     impact,
   } as const;
+}
+
+const goldApprovalEvidence = z.strictObject({
+  kind: z.literal("GOLD_APPROVAL"),
+  requestHash: digest,
+  bindingId: exactId,
+  bindingHash: digest,
+  staffAssignmentRef: exactId,
+  reviewerIdentityRef: exactId,
+  qualificationRef: exactId,
+  qualificationScope: text,
+  approvalScope: text,
+  actorKind: z.enum(["PROFESSIONAL_STAFF", "AI", "DEVELOPER", "FAMILY", "ADMIN", "FIXTURE"]),
+  capability: z.literal("PROFESSIONAL_REVIEW"),
+  caseHashes,
+  sourceRefs: refs,
+  privacyAttestationRef: exactId,
+  permittedUseRef: exactId,
+  publishedApprovalRef: exactId,
+  evidence: authorityEvidence,
+});
+
+export type GoldApprovalEvidence = z.infer<typeof goldApprovalEvidence>;
+
+export function checkGoldApprovalEvidence(input: unknown, requestInput: unknown, proofsInput: unknown): GoldAuthorityResolutionResult {
+  const blocked = (error: string): GoldAuthorityResolutionResult => ({
+    status: "BLOCKED", error, formalEligibility: false,
+  });
+  const structure = validateFormalGoldCandidate(input);
+  if (structure.status !== "STRUCTURE_ONLY") return blocked(structure.error);
+  const { manifest, corpusManifest, reviewBindings } = formalArtifactsSchema.parse(input);
+  const request = authorityRequest.safeParse(requestInput);
+  const proofs = z.array(goldApprovalEvidence).safeParse(proofsInput);
+  if (!request.success || !proofs.success) return blocked("PROFESSIONAL_AUTHORITY_INVALID");
+  const exact = request.data;
+  if (exact.datasetName !== manifest.dataset_name || exact.datasetVersion !== manifest.dataset_version ||
+      exact.manifestHash !== manifest.manifest_hash || exact.corpusManifestHash !== manifest.corpus_manifest_hash ||
+      exact.inventoryHash !== hashGoldPayload(corpusManifest.members) ||
+      exact.sceneId !== corpusManifest.scene_id || exact.packageVersion !== corpusManifest.package_version ||
+      exact.reviewBindingsHash !== manifest.review_bindings_hash ||
+      canonicalJsonV1(exact.caseHashes) !== canonicalJsonV1(manifest.case_hashes)) {
+    return blocked("APPROVAL_BINDING_MISMATCH");
+  }
+  const expected = new Map(reviewBindings.map((binding) => [binding.binding_id, binding]));
+  const requestHash = hashGoldPayload(exact);
+  const observedAt = Date.parse(exact.observedAt);
+  for (const proof of proofs.data) {
+    const binding = expected.get(proof.bindingId);
+    if (!binding || proof.requestHash !== requestHash || proof.evidence.requestHash !== requestHash ||
+        proof.actorKind !== "PROFESSIONAL_STAFF" || proof.staffAssignmentRef !== binding.real_staff_assignment_ref ||
+        proof.reviewerIdentityRef !== binding.reviewer_identity_ref || proof.qualificationRef !== binding.qualification_ref) {
+      return blocked("PROFESSIONAL_AUTHORITY_INVALID");
+    }
+    if (proof.qualificationScope !== binding.qualification_scope || proof.approvalScope !== binding.approval_scope) {
+      return blocked("QUALIFICATION_SCOPE_MISMATCH");
+    }
+    const fact = proof.evidence;
+    if (fact.dependency.owner !== "GOLD" || fact.dependency.type !== "approval" ||
+        fact.dependency.id !== binding.binding_id || fact.dependency.hash !== binding.binding_hash ||
+        proof.bindingHash !== binding.binding_hash || proof.publishedApprovalRef !== fact.effectiveRef ||
+        (binding.effective_ref !== undefined && binding.effective_ref !== fact.effectiveRef) ||
+        canonicalJsonV1(proof.caseHashes) !== canonicalJsonV1(binding.case_hashes) ||
+        canonicalJsonV1(proof.sourceRefs) !== canonicalJsonV1(binding.source_refs)) {
+      return blocked("APPROVAL_BINDING_MISMATCH");
+    }
+    const dependencies = exact.dependencies;
+    const scopedReference = (owner: string, type: string, id: string) =>
+      dependencies.some((dependency) => dependency.owner === owner && dependency.type === type && dependency.id === id);
+    if (!scopedReference("STAFF", "assignment", proof.staffAssignmentRef) ||
+        !scopedReference("STAFF", "reviewer", proof.reviewerIdentityRef) ||
+        !scopedReference("QUALIFICATION", "scope", proof.qualificationRef) ||
+        !scopedReference("PRIVACY", "attestation", proof.privacyAttestationRef) ||
+        !scopedReference("POLICY", "source-use", proof.permittedUseRef) ||
+        !dependencies.some((dependency) => canonicalJsonV1(dependency) === canonicalJsonV1(fact.dependency))) {
+      return blocked("AUTHORITY_UNAVAILABLE");
+    }
+    if (fact.status === "UNAVAILABLE") return blocked("AUTHORITY_UNAVAILABLE");
+    if (fact.status === "REVOKED") return blocked("APPROVAL_STALE");
+    if (fact.status !== "RESOLVED_FACT") return blocked("PROFESSIONAL_AUTHORITY_INVALID");
+    if (Date.parse(fact.observedAt) !== observedAt || Date.parse(fact.revocationCheckedAt) !== observedAt ||
+        Date.parse(fact.effectiveFrom) > observedAt || Date.parse(fact.expiresAt) <= observedAt ||
+        (binding.effective_until && Date.parse(binding.effective_until) <= observedAt)) {
+      return blocked("APPROVAL_STALE");
+    }
+    expected.delete(proof.bindingId);
+  }
+  return expected.size === 0 ? { status: "TECHNICAL_MATCH", formalEligibility: false } : blocked("AUTHORITY_UNAVAILABLE");
 }
