@@ -110,6 +110,19 @@ test("imports the owner interface and projects only results created by the reade
     });
     expect(revalidateGoldRelease(comparison, { ...historical }))
       .toMatchObject({ error: "RELEASE_IDENTITY_MISMATCH" });
+    expect(revalidateGoldRelease({
+      ...comparison,
+      technicalComparison: { before, observed: { ...observed, case_ids: ["wrong-case"] } },
+    }, historical)).toMatchObject({
+      status: "BLOCKED", formalEligibility: false, comparisonError: "OBSERVATION_IDENTITY_MISMATCH",
+      impact: undefined,
+    });
+    expect(revalidateGoldRelease({
+      ...comparison,
+      technicalComparison: { before, observed: { ...observed, observed_at: before.observed_at } },
+    }, historical)).toMatchObject({
+      status: "BLOCKED", formalEligibility: false, impact: { error: "CURRENT_OBSERVATION_STALE" },
+    });
     const impact = assessGoldDependencyImpact(before, observed);
     if (impact.status !== "INVALID") throw new Error("Expected isolated dependency failure");
     const event = {

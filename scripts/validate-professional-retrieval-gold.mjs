@@ -501,8 +501,10 @@ export function revalidateGoldRelease(request, previousExactIdentity) {
       throw error;
     }
   };
-  const impact = original.identity.observationCommitOid && matches(before, original.identity.observationCommitOid) &&
-    matches(observed, read.observationCommitOid) ? assessGoldDependencyImpact(before, observed) : undefined;
+  const comparisonMatches = original.identity.observationCommitOid &&
+    matches(before, original.identity.observationCommitOid) && matches(observed, read.observationCommitOid);
+  const impact = comparisonMatches ? assessGoldDependencyImpact(before, observed) : undefined;
+  const comparisonError = request.technicalComparison && !comparisonMatches ? "OBSERVATION_IDENTITY_MISMATCH" : undefined;
   const events = current.events;
   const currentEvent = events.at(-1);
   const originalEvents = new Set((original.events ?? []).map((entry) => entry.event.event_hash));
@@ -512,6 +514,7 @@ export function revalidateGoldRelease(request, previousExactIdentity) {
   return {
     status: "BLOCKED",
     technicalReview,
+    comparisonError,
     formalEligibility: false,
     error: "CURRENT_OBSERVATION_UNAVAILABLE",
     historicalRead: read,

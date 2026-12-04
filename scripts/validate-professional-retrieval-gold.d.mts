@@ -32,6 +32,7 @@ export function revalidateGoldRelease(request: GoldRevalidationRequest, previous
     formalEligibility: false;
     error: "CURRENT_OBSERVATION_UNAVAILABLE";
     historicalRead: GoldHistoricalRead;
+    comparisonError: "OBSERVATION_IDENTITY_MISMATCH" | undefined;
     technicalReview: ReturnType<typeof assessGoldRevalidationEvent> | undefined;
     impact: ReturnType<typeof assessGoldDependencyImpact> | undefined;
   };
