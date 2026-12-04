@@ -28,6 +28,8 @@ test("enforces exact additions, immutable planning and rejection of out-of-scope
     git("init", "-q");
     write(ownership, readFileSync(ownership, "utf8"));
     for (const name of ["spec", "plan", "checklist", "tasks"]) write(specRoot + "/" + name + ".md", "base");
+    const originalContract = "// original contract";
+    write(contracts, originalContract);
     const base = commit();
     const planPath = specRoot + "/plan.md";
     const plan = readFileSync(planPath, "utf8");
@@ -43,14 +45,20 @@ test("enforces exact additions, immutable planning and rejection of out-of-scope
     write(contracts, 'import "node:fs";');
     expect(() => checkSlice18Scope(repo, base, commit(), freeze)).toThrow("UNAPPROVED_DEPENDENCY");
     git("checkout", "--detach", accepted);
+    write(contracts, 'fetch("https://example.invalid");');
+    expect(() => checkSlice18Scope(repo, base, commit(), freeze)).toThrow("UNAPPROVED_RUNTIME_ENTRY");
+    git("checkout", "--detach", accepted);
+    write(contracts, originalContract);
     renameSync(join(repo, contracts), join(repo, "out-of-scope.ts"));
-    expect(() => checkSlice18Scope(repo, base, commit(), freeze)).toThrow("OUT_OF_SCOPE_CHANGE");
+    const renamed = commit();
+    expect(git("diff", "--name-status", "-M", base, renamed)).toContain("R100\t" + contracts + "\tout-of-scope.ts");
+    expect(() => checkSlice18Scope(repo, base, renamed, freeze)).toThrow("OUT_OF_SCOPE_CHANGE");
     git("checkout", "--detach", accepted);
     write(planPath, "changed");
     expect(() => checkSlice18Scope(repo, base, commit(), freeze)).toThrow("FROZEN_PLANNING_CHANGED");
     git("checkout", "--detach", accepted);
     rmSync(join(repo, contracts));
-    expect(() => checkSlice18Scope(repo, base, commit(), freeze)).toThrow("IMPLEMENTATION_PATH_MISSING");
+    expect(() => checkSlice18Scope(repo, base, commit(), freeze)).toThrow("OUT_OF_SCOPE_CHANGE");
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }

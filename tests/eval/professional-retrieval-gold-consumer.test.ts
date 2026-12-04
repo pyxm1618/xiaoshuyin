@@ -45,6 +45,18 @@ test("imports the owner interface and projects only results created by the reade
     const read = readGoldRelease(request);
     expect(read.status).toBe("STRUCTURE_ONLY");
     if (read.status !== "STRUCTURE_ONLY") throw new Error(read.error);
+    let providerCalled = false;
+    const injected = {
+      ...request, approved: true, formalEligibility: true,
+      resolver: () => {
+        providerCalled = true;
+        return { status: "RESOLVED_FACT", approved: true };
+      },
+    };
+    expect(readGoldRelease(injected)).toMatchObject({
+      formalEligibility: false, authorityError: "AUTHORITY_UNAVAILABLE",
+    });
+    expect(providerCalled).toBe(false);
     const projection = projectGoldEvaluationInput(read);
     expect(projection).toMatchObject({
       status: "PROJECTED", scope: "HISTORICAL", formalEligibility: false,
