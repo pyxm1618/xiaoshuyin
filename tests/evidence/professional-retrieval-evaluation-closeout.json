@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "task": "T2708",
+  "scope": "BOUNDED_TECHNICAL_ONLY",
+  "technicalVerification": {
+    "strictLocalPassed": 352,
+    "stockPostgresPassed": 357,
+    "targetedSkips": 0,
+    "actualIsolatedAttempts": {
+      "A": 8,
+      "B": 9,
+      "C": 7
+    },
+    "groupAFusionCoverageRegression": "VERIFIED_FIXED",
+    "promptfoo": {
+      "evidenceScope": "C_V06_TECHNICAL_PROJECTION",
+      "positiveExit": 0,
+      "negativeExit": 100,
+      "externalModelCalls": 0
+    }
+  },
+  "hostedEvidenceRegistration": {
+    "pullRequest": 352,
+    "binding": "Verify and register six jobs and the canonical original archive against the final PR candidate Head and actual tested commit and Tree on this PR."
+  },
+  "reviewBoundary": "Independent Audit 2 is a separate review of the bounded technical candidate.",
+  "formalGold": "BLOCKED_EXTERNAL",
+  "production": "NOT_AUTHORIZED",
+  "boundedRemediation": {
+    "auditHead": "24908140fdc53c79f4ac04d40ee7012dba7af991",
+    "localVerification": "PASS",
+    "strictLocalPassed": 372,
+    "stockPostgresPassed": 377,
+    "auditReplay": {
+      "major01Rejected": 6,
+      "inheritedRejected": 21,
+      "major02Rejected": 14
+    },
+    "reviewRegistration": "Original Audit 2 AI and verified Exact Head hosted evidence remain bound in PR #352."
+  }
+}
