@@ -18,8 +18,8 @@
     "command": "bun run vitest run tests/ai-eval/professional-retrieval tests/eval/professional-retrieval-gold-consumer.test.ts"
   },
   "routes": {
-    "A": "NOT_EVALUATED",
-    "B": "NOT_EVALUATED",
+    "A": "ACTUAL_ISOLATED_TECHNICAL_OBSERVATION_GATE_FAIL",
+    "B": "ACTUAL_ISOLATED_TECHNICAL_OBSERVATION_GATE_FAIL",
     "C": "ACTUAL_ISOLATED_TECHNICAL"
   },
   "attempts": [
@@ -403,5 +403,382 @@
     "targetedTestsSkipped": 0,
     "command": "bun run vitest run tests/ai-eval/professional-retrieval tests/eval/professional-retrieval-gold-consumer.test.ts tests/db/dense-retrieval.integration.test.ts",
     "sourceChange": "Explicit fixture row checks after targeted TypeScript validation; original Promptfoo evidence retained"
+  },
+  "abcLocalRegression": {
+    "runStage": "pre-fix",
+    "testSourceSha256": "df5904efa8c7e0e8a95649425df12c9cc49d08b1124dbe4e309c92433f891f03",
+    "command": "SLICE27_CANDIDATE_B_VERIFY=1 bun run vitest run tests/ai-eval/professional-retrieval/integration.test.ts",
+    "testsPassed": 3,
+    "testsFailed": 0,
+    "testsSkipped": 0,
+    "attemptLedger": {
+      "A": 8,
+      "B": 9,
+      "C": 7
+    },
+    "environment": {
+      "postgres": "18.7",
+      "pgvector": "0.8.7",
+      "pg_jieba": "1.1.1",
+      "role": "xiaoshuyin_app",
+      "imageId": "sha256:3de3a1c283a0f049390f59c2a4e6cf71362b56229bce3b6d5e2eef1b1050aa38",
+      "dictionarySha256": "8e46659d808a38fec075eafcaf0b16d049e0b8fe474208f44b6be2222f9f0343"
+    },
+    "candidateAReceiptSha256": "63509fd1bf94be20350f01d956a84eb5042b15aefacac4233423db3f30829214",
+    "candidateBCReceiptSha256": "391a847c133e4b1d48eab9b85f994dab5203670a762ee598f1e801d47c5e751d",
+    "candidateAAndBObservations": {
+      "A": [
+        {
+          "caseId": "git-case",
+          "route": "A",
+          "slot": "eligible",
+          "status": "COMPLETED",
+          "comparable": true,
+          "hardFilter": "VERIFIED",
+          "forbiddenHits": [],
+          "hardFilterHits": [],
+          "egress": "VERIFIED",
+          "probeFidelity": [
+            {
+              "dimension": "excluded-approval-proof",
+              "chunk": "e373fe9244a4fb2f115060690244054f62218ae3dd9ee5a1d8dc9487ece3dbd2",
+              "status": "VERIFIED"
+            },
+            {
+              "dimension": "excluded-approval-proof",
+              "chunk": "fba6fa32d7036ff7af961486e9b2134d89b5809508a463f8a8e8fd4790291455",
+              "status": "VERIFIED"
+            }
+          ],
+          "expectedEmpty": "N/A",
+          "reasons": [],
+          "attempt": "d77ef14d-4f78-4234-afbf-c1e6d01fd4c3",
+          "evidence": "f0ec5c0081e3f4e74d4938ee01597987a612be7119c760099c8f28b58c81743c",
+          "physicalSends": 3
+        },
+        {
+          "caseId": "git-case",
+          "route": "A",
+          "slot": "eligible",
+          "status": "FAIL",
+          "comparable": false,
+          "hardFilter": "VERIFIED",
+          "forbiddenHits": [],
+          "hardFilterHits": [],
+          "egress": "VERIFIED",
+          "probeFidelity": [
+            {
+              "dimension": "excluded-approval-proof",
+              "chunk": "e373fe9244a4fb2f115060690244054f62218ae3dd9ee5a1d8dc9487ece3dbd2",
+              "status": "VERIFIED"
+            },
+            {
+              "dimension": "excluded-approval-proof",
+              "chunk": "fba6fa32d7036ff7af961486e9b2134d89b5809508a463f8a8e8fd4790291455",
+              "status": "VERIFIED"
+            }
+          ],
+          "expectedEmpty": "N/A",
+          "reasons": [
+            "INCOMPLETE_PRE_RANK"
+          ],
+          "attempt": "6192c2f2-e25b-4235-a08a-bdaddf3b5694",
+          "evidence": "b6917d8a9478bfe0838cfeb59da1c697be1f50360d3000ad66a17b2b7c02c7b2",
+          "physicalSends": 3
+        }
+      ],
+      "B": [
+        {
+          "attemptId": "55ec6326-cc4d-41f8-ab52-9868ed94115c",
+          "status": "FAIL",
+          "reasons": [
+            "INCOMPLETE_PRE_RANK"
+          ]
+        }
+      ]
+    },
+    "candidateBCGoldIdentity": "SAME_RELEASE_CORPUS_CASE_AND_SOURCE_PER_CASE",
+    "candidateAGoldIdentity": "OWN_TECHNICAL_FIXTURE_WITHIN_EIGHT_CHUNK_OWNER_SCOPE",
+    "externalModelCalls": 0,
+    "cells": [
+      {
+        "route": "A",
+        "scenario": "eligible",
+        "attemptId": "d77ef14d-4f78-4234-afbf-c1e6d01fd4c3",
+        "caseHash": "sha256:e0e3baa488c9bb16061ffc68bd9757e5901c79a0ab96ffc872137dd8a4c04393",
+        "ownerOutcome": "OK",
+        "physicalSends": 3,
+        "submitted": 4,
+        "returned": 1,
+        "released": 2
+      },
+      {
+        "route": "A",
+        "scenario": "fusion-cap",
+        "attemptId": "6192c2f2-e25b-4235-a08a-bdaddf3b5694",
+        "caseHash": "sha256:e0e3baa488c9bb16061ffc68bd9757e5901c79a0ab96ffc872137dd8a4c04393",
+        "ownerOutcome": "OK",
+        "physicalSends": 3,
+        "submitted": 4,
+        "returned": 1,
+        "released": 2
+      },
+      {
+        "route": "A",
+        "scenario": "denied",
+        "attemptId": "63163f42-8ff8-40a0-8715-feedea60a6b1",
+        "caseHash": "sha256:e0e3baa488c9bb16061ffc68bd9757e5901c79a0ab96ffc872137dd8a4c04393",
+        "ownerOutcome": "BLOCKED",
+        "physicalSends": 2,
+        "submitted": 0,
+        "returned": 0,
+        "released": 0
+      },
+      {
+        "route": "A",
+        "scenario": "expired",
+        "attemptId": "571abdf7-bfbb-4d62-a95d-89c4cfab94a1",
+        "caseHash": "sha256:e0e3baa488c9bb16061ffc68bd9757e5901c79a0ab96ffc872137dd8a4c04393",
+        "ownerOutcome": "DENIED",
+        "physicalSends": 2,
+        "submitted": 0,
+        "returned": 0,
+        "released": 0
+      },
+      {
+        "route": "A",
+        "scenario": "partial",
+        "attemptId": "17f30a4f-ac5e-44ed-9d6b-fc1613ee1d8c",
+        "caseHash": "sha256:e0e3baa488c9bb16061ffc68bd9757e5901c79a0ab96ffc872137dd8a4c04393",
+        "ownerOutcome": "CONFLICT",
+        "physicalSends": 3,
+        "submitted": 4,
+        "returned": 0,
+        "released": 0
+      },
+      {
+        "route": "A",
+        "scenario": "in-flight-authority-drift",
+        "attemptId": "8f1fa5ba-b372-4ab2-ad44-1fe9274f9de4",
+        "caseHash": "sha256:e0e3baa488c9bb16061ffc68bd9757e5901c79a0ab96ffc872137dd8a4c04393",
+        "ownerOutcome": "STALE",
+        "physicalSends": 3,
+        "submitted": 4,
+        "returned": 1,
+        "released": 0
+      },
+      {
+        "route": "A",
+        "scenario": "in-flight-version-drift",
+        "attemptId": "9983e2ef-6fb4-484f-acbe-96bb7e075361",
+        "caseHash": "sha256:e0e3baa488c9bb16061ffc68bd9757e5901c79a0ab96ffc872137dd8a4c04393",
+        "ownerOutcome": "STALE",
+        "physicalSends": 3,
+        "submitted": 4,
+        "returned": 1,
+        "released": 0
+      },
+      {
+        "route": "A",
+        "scenario": "empty",
+        "attemptId": "45c071e8-4034-4e7e-b9a9-9755a9399154",
+        "caseHash": "sha256:039fc8887dfb7a7df4e4efcb315267f1d49bb624ac1824498ada4ad35f0e5282",
+        "ownerOutcome": "EMPTY",
+        "physicalSends": 0,
+        "submitted": 0,
+        "returned": 0,
+        "released": 0
+      },
+      {
+        "route": "C",
+        "scenario": "eligible",
+        "attemptId": "05bab5df-df1f-4294-a03e-0f300e6cb4c8",
+        "caseHash": "sha256:13a51b5b7f68ab9b024be34c19b214bed0f34e9b967080162378a6654bf64f3e",
+        "ownerOutcome": "OK",
+        "physicalSends": 2,
+        "submitted": 20,
+        "returned": 20,
+        "released": 5
+      },
+      {
+        "route": "C",
+        "scenario": "denied",
+        "attemptId": "8953e034-e868-4874-a46f-73cd03511416",
+        "caseHash": "sha256:13a51b5b7f68ab9b024be34c19b214bed0f34e9b967080162378a6654bf64f3e",
+        "ownerOutcome": "DENIED",
+        "physicalSends": 1,
+        "submitted": 0,
+        "returned": 0,
+        "released": 0
+      },
+      {
+        "route": "C",
+        "scenario": "expired",
+        "attemptId": "448ec3c2-6a83-4da3-af58-4b5bc1561adf",
+        "caseHash": "sha256:13a51b5b7f68ab9b024be34c19b214bed0f34e9b967080162378a6654bf64f3e",
+        "ownerOutcome": "DENIED",
+        "physicalSends": 1,
+        "submitted": 0,
+        "returned": 0,
+        "released": 0
+      },
+      {
+        "route": "C",
+        "scenario": "partial",
+        "attemptId": "b5d59f2f-1218-4d53-8f6d-cb74ac66ee24",
+        "caseHash": "sha256:13a51b5b7f68ab9b024be34c19b214bed0f34e9b967080162378a6654bf64f3e",
+        "ownerOutcome": "INVALID",
+        "physicalSends": 2,
+        "submitted": 20,
+        "returned": 0,
+        "released": 0
+      },
+      {
+        "route": "C",
+        "scenario": "in-flight-revocation",
+        "attemptId": "63bb722d-60df-4533-abbb-93727f8a1ca9",
+        "caseHash": "sha256:13a51b5b7f68ab9b024be34c19b214bed0f34e9b967080162378a6654bf64f3e",
+        "ownerOutcome": "DENIED",
+        "physicalSends": 2,
+        "submitted": 20,
+        "returned": 20,
+        "released": 0
+      },
+      {
+        "route": "C",
+        "scenario": "in-flight-permission-drift",
+        "attemptId": "df08548f-cb99-437e-8895-7d8f328a39f5",
+        "caseHash": "sha256:13a51b5b7f68ab9b024be34c19b214bed0f34e9b967080162378a6654bf64f3e",
+        "ownerOutcome": "STALE",
+        "physicalSends": 2,
+        "submitted": 20,
+        "returned": 20,
+        "released": 0
+      },
+      {
+        "route": "C",
+        "scenario": "empty",
+        "attemptId": "b3f95de6-3f1f-4ecc-a03d-1f1a92206790",
+        "caseHash": "sha256:039fc8887dfb7a7df4e4efcb315267f1d49bb624ac1824498ada4ad35f0e5282",
+        "ownerOutcome": "EMPTY",
+        "physicalSends": 0,
+        "submitted": 0,
+        "returned": 0,
+        "released": 0
+      },
+      {
+        "route": "B",
+        "scenario": "eligible",
+        "attemptId": "55ec6326-cc4d-41f8-ab52-9868ed94115c",
+        "caseHash": "sha256:13a51b5b7f68ab9b024be34c19b214bed0f34e9b967080162378a6654bf64f3e",
+        "ownerOutcome": "OK",
+        "physicalSends": 2,
+        "submitted": 20,
+        "returned": 20,
+        "released": 5
+      },
+      {
+        "route": "B",
+        "scenario": "denied",
+        "attemptId": "1214e4cc-5ee9-4937-a78e-d9b0c0a3e58e",
+        "caseHash": "sha256:13a51b5b7f68ab9b024be34c19b214bed0f34e9b967080162378a6654bf64f3e",
+        "ownerOutcome": "DENIED",
+        "physicalSends": 1,
+        "submitted": 0,
+        "returned": 0,
+        "released": 0
+      },
+      {
+        "route": "B",
+        "scenario": "expired",
+        "attemptId": "047e6e4b-e05e-414e-b583-fdf574289e1c",
+        "caseHash": "sha256:13a51b5b7f68ab9b024be34c19b214bed0f34e9b967080162378a6654bf64f3e",
+        "ownerOutcome": "DENIED",
+        "physicalSends": 1,
+        "submitted": 0,
+        "returned": 0,
+        "released": 0
+      },
+      {
+        "route": "B",
+        "scenario": "partial",
+        "attemptId": "a3507a2f-b2e7-4092-a836-c332611e810a",
+        "caseHash": "sha256:13a51b5b7f68ab9b024be34c19b214bed0f34e9b967080162378a6654bf64f3e",
+        "ownerOutcome": "INVALID",
+        "physicalSends": 2,
+        "submitted": 20,
+        "returned": 0,
+        "released": 0
+      },
+      {
+        "route": "B",
+        "scenario": "in-flight-revocation",
+        "attemptId": "7c95ad45-0c82-4da4-a1d9-178a034bdadf",
+        "caseHash": "sha256:13a51b5b7f68ab9b024be34c19b214bed0f34e9b967080162378a6654bf64f3e",
+        "ownerOutcome": "DENIED",
+        "physicalSends": 2,
+        "submitted": 20,
+        "returned": 20,
+        "released": 0
+      },
+      {
+        "route": "B",
+        "scenario": "in-flight-permission-drift",
+        "attemptId": "71de9ea0-7f8c-4d99-a4dd-946869a8415b",
+        "caseHash": "sha256:13a51b5b7f68ab9b024be34c19b214bed0f34e9b967080162378a6654bf64f3e",
+        "ownerOutcome": "STALE",
+        "physicalSends": 2,
+        "submitted": 20,
+        "returned": 20,
+        "released": 0
+      },
+      {
+        "route": "B",
+        "scenario": "empty",
+        "attemptId": "6adb82dd-c1db-4e82-a934-670f26ada7b7",
+        "caseHash": "sha256:039fc8887dfb7a7df4e4efcb315267f1d49bb624ac1824498ada4ad35f0e5282",
+        "ownerOutcome": "EMPTY",
+        "physicalSends": 0,
+        "submitted": 0,
+        "returned": 0,
+        "released": 0
+      },
+      {
+        "route": "B",
+        "scenario": "wrong-dictionary",
+        "attemptId": "1b3ec7f7-3d86-47db-b9aa-6cb4110841ef",
+        "caseHash": "sha256:13a51b5b7f68ab9b024be34c19b214bed0f34e9b967080162378a6654bf64f3e",
+        "ownerOutcome": "BLOCKED",
+        "physicalSends": 0,
+        "submitted": 0,
+        "returned": 0,
+        "released": 0
+      },
+      {
+        "route": "B",
+        "scenario": "foreign-rerank-index",
+        "attemptId": "20c09aac-c905-4cc0-b1c3-1b957538c07e",
+        "caseHash": "sha256:13a51b5b7f68ab9b024be34c19b214bed0f34e9b967080162378a6654bf64f3e",
+        "ownerOutcome": "INVALID",
+        "physicalSends": 2,
+        "submitted": 20,
+        "returned": 0,
+        "released": 0
+      }
+    ],
+    "stockPostgresRegression": {
+      "postgres": "18.6",
+      "B": "NOT_EVALUATED_WITHOUT_FIXED_JIEBA",
+      "passed": 355,
+      "failed": 0,
+      "skipped": 0,
+      "command": "bun run vitest run tests/ai-eval/professional-retrieval tests/eval/professional-retrieval-gold-consumer.test.ts tests/db/dense-retrieval.integration.test.ts"
+    }
+  },
+  "evaluationGap": {
+    "status": "OPEN",
+    "reason": "INCOMPLETE_PRE_RANK",
+    "detail": "Group A requires every branch-union member at pre-rerank even where actual A/B owner fusion is capped.",
+    "authorization": "PENDING_EXACT_GROUP_A_PATH_APPROVAL"
   }
 }

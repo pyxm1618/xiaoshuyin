@@ -17,17 +17,30 @@
     "passed": 6
   },
   "routes": {
-    "A": "PARTIALLY_ADMITTED",
-    "B": "PARTIALLY_ADMITTED",
+    "A": "ADMITTED_FOR_NONPERSONAL_TECHNICAL",
+    "B": "ADMITTED_FOR_NONPERSONAL_TECHNICAL",
     "C": "ADMITTED_FOR_NONPERSONAL_TECHNICAL"
   },
-  "ownerAuthorization": "2026-12-05 Slice 27 Group B exact-path authorization",
+  "ownerAuthorization": "2026-12-05 Slice 27 Group B exact-path authorization for C+Gold, followed by explicit A and B authorization in the same implementation PR",
   "dependencies": {
     "mechanicsPr": 304,
-    "candidateCOwnerPrs": [274, 342],
-    "goldOwnerPrs": [346, 348, 349],
-    "candidateBOwnerPrs": [287, 213],
-    "candidateAOwnerPrs": [263, 327]
+    "candidateCOwnerPrs": [
+      274,
+      342
+    ],
+    "goldOwnerPrs": [
+      346,
+      348,
+      349
+    ],
+    "candidateBOwnerPrs": [
+      287,
+      213
+    ],
+    "candidateAOwnerPrs": [
+      263,
+      327
+    ]
   },
   "technicalCommand": "bun run vitest run tests/ai-eval/professional-retrieval/integration.test.ts",
   "tool": {
@@ -43,5 +56,41 @@
     "approvedLocalEvaluations": 2,
     "approvedExternalModelCalls": 0
   },
-  "formalGold": "BLOCKED_EXTERNAL"
+  "formalGold": "BLOCKED_EXTERNAL",
+  "candidateAAdmission": {
+    "ownerEntry": "apps/server/api/src/ai/dense-sparse-hybrid-retrieval/retrieval.ts#retrieveDenseSparseHybrid",
+    "boundedAuditRegistrationPr": 328,
+    "originalIndependentAuditText": "NOT_LOCATED; OWNER_HANDOFF_AND_INDEPENDENT_BOUNDED_RECHECK_RECORDED",
+    "offlineOwnerVerification": {
+      "passed": 3,
+      "skipped": 0,
+      "vitestReceiptSha256": "e30f43d6ca136c61c1e15642d41dbf1a8d41ddda05c34aacf992c79993c18ee1"
+    },
+    "maximumAdmittedChunks": 8,
+    "nativeBranchCaps": [
+      3,
+      3
+    ],
+    "submitCap": 4,
+    "releaseCap": 2
+  },
+  "candidateBAdmission": {
+    "ownerEntry": "apps/server/api/src/ai/lexical-hybrid-retrieval/index.ts#retrieveLexicalHybridContext",
+    "ownerSeam": "apps/server/api/src/ai/dense-retrieval/index.ts#retrieveCandidateBContext",
+    "offlineOwnerVerification": {
+      "passed": 3,
+      "liveStageASkipped": 1,
+      "receiptSha256": "f2653efe5a35642729a7fd59463a89cedbb3cf757a4264881c54820818fbd164"
+    },
+    "localOptIn": {
+      "SLICE27_CANDIDATE_B_VERIFY": "1",
+      "SLICE27_CANDIDATE_B_DICTIONARY_SHA256": "8e46659d808a38fec075eafcaf0b16d049e0b8fe474208f44b6be2222f9f0343"
+    },
+    "nativeBranchCaps": [
+      20,
+      20
+    ],
+    "submitCap": 20,
+    "releaseCap": 5
+  }
 }
