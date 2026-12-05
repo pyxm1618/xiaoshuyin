@@ -2282,6 +2282,19 @@
       }
     },
     {
+      "id": "ai-task-runtime-remediation-migration-074-031",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/074_ai_task_runtime_execution_evidence.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "031-ai-task-runtime-foundation"
+        ]
+      }
+    },
+    {
       "id": "professional-publication-use-guard-migration-072",
       "match": {
         "kind": "EXACT",
