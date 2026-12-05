@@ -437,23 +437,6 @@ for (const scenario of [
     write(root, "apps/server/api/package.json", serialize(baseApi));
     write(root, "bun.lock", serialize(baseLock));
     const baseLockBlob = blobSha(serialize(baseLock));
-    if (withAdmission) {
-      write(root, admissionPath, serialize({
-        schemaVersion: 1,
-        admissions: [{
-          id: "G-SDK-031-ai-sdk7",
-          feature: sdkFeature,
-          manifest: "apps/server/api/package.json",
-          lockfile: "bun.lock",
-          previousLockBlobSha: baseLockBlob,
-          addDependencies: { ai: aiVersion },
-          addDevDependencies: {},
-          ...admissionOverrides,
-        }],
-      }));
-    }
-    const base = commit(root, "base");
-
     const state = {
       root,
       api: clone(baseApi),
@@ -475,6 +458,26 @@ for (const scenario of [
     state.lock.workspaces["apps/server/api"].dependencies.ai = aiVersion;
     state.lock.packages["ai"] = clone(aiPackageEntry);
     state.lock.packages["@ai-sdk/provider"] = clone(providerPackageEntry);
+    // The admission binds the exact Bun-generated head lockfile artifact, not a shape description.
+    const admittedLockBlob = blobSha(serialize(state.lock));
+    if (withAdmission) {
+      write(root, admissionPath, serialize({
+        schemaVersion: 1,
+        admissions: [{
+          id: "G-SDK-031-ai-sdk7",
+          feature: sdkFeature,
+          manifest: "apps/server/api/package.json",
+          lockfile: "bun.lock",
+          previousLockBlobSha: baseLockBlob,
+          admittedLockBlobSha: admittedLockBlob,
+          addDependencies: { ai: aiVersion },
+          addDevDependencies: {},
+          ...admissionOverrides,
+        }],
+      }));
+    }
+    const base = commit(root, "base");
+
     if (mutate) mutate(state);
 
     write(root, "apps/server/api/package.json", serialize(state.api));
@@ -483,6 +486,8 @@ for (const scenario of [
     commit(root, "sdk adoption");
     return { root, base };
   }
+
+  const blobMarker = "does not match approved admission admittedLockBlobSha";
 
   const scenarios = [
     { name: "exact approved AI SDK 7 package and lock admission", expected: 0 },
@@ -535,7 +540,31 @@ for (const scenario of [
         s.lock.packages.zod[3] = "sha512-tampered";
       },
       expected: 1,
-      marker: "cannot modify or remove the existing bun.lock entry zod",
+      marker: blobMarker,
+    },
+    {
+      name: "arbitrary additional lockfile entry beside the SDK resolution is rejected",
+      mutate: (s) => {
+        s.lock.packages["left-pad"] = ["left-pad@1.3.0", "https://registry.npmmirror.com/left-pad/-/left-pad-1.3.0.tgz", {}, "sha512-leftpad"];
+      },
+      expected: 1,
+      marker: blobMarker,
+    },
+    {
+      name: "pg-boss indirect dependency resolution addition is rejected",
+      mutate: (s) => {
+        s.lock.packages.pg = ["pg@8.23.2", "https://registry.npmmirror.com/pg/-/pg-8.23.2.tgz", {}, "sha512-pg"];
+      },
+      expected: 1,
+      marker: blobMarker,
+    },
+    {
+      name: "pg-boss lock entry tamper is still rejected by the historical queue gate",
+      mutate: (s) => {
+        s.lock.packages["pg-boss"][3] = "sha512-pgboss-tampered";
+      },
+      expected: 1,
+      marker: "Phase 4 queue dependency requires both the Phase 4-owned API package and bun.lock",
     },
     {
       name: "admitted package without sha512 integrity is rejected",
@@ -543,7 +572,27 @@ for (const scenario of [
         s.lock.packages.ai[3] = "not-an-integrity";
       },
       expected: 1,
-      marker: "must carry sha512 integrity",
+      marker: blobMarker,
+    },
+    {
+      name: "lockfile resolving an unapproved version is rejected",
+      mutate: (s) => {
+        s.lock.packages["ai"][0] = "ai@7.3.0";
+      },
+      expected: 1,
+      marker: blobMarker,
+    },
+    {
+      name: "admission bound to a different admitted lock blob is rejected",
+      admissionOverrides: { admittedLockBlobSha: "1".repeat(40) },
+      expected: 1,
+      marker: "does not match approved admission admittedLockBlobSha",
+    },
+    {
+      name: "admission cannot bind the same blob as both previous and admitted",
+      admissionOverrides: { admittedLockBlobSha: blobSha(JSON.stringify(baseLock, null, 2) + "\n") },
+      expected: 1,
+      marker: "must differ from previousLockBlobSha",
     },
     {
       name: "admission bound to a different base lock blob is rejected",
@@ -623,6 +672,9 @@ for (const scenario of [
         admission.manifest === "apps/server/api/package.json" &&
         admission.lockfile === "bun.lock" &&
         /^[0-9a-f]{40}$/.test(admission.previousLockBlobSha) &&
+        admission.previousLockBlobSha === "a7fe9749bb6ab6acf2c6bf8ad9e7cff77af57c06" &&
+        /^[0-9a-f]{40}$/.test(admission.admittedLockBlobSha) &&
+        admission.admittedLockBlobSha === "e214408511318adb097d9ebaca0eb2c0ed6981d3" &&
         Object.keys(admission.addDependencies ?? {}).length === 1 &&
         /^7\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(admission.addDependencies.ai) &&
         Object.keys(admission.addDevDependencies ?? {}).length === 0;

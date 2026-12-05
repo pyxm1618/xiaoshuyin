@@ -269,6 +269,11 @@ function loadDependencyAdmissions(base, errors) {
     if (typeof admission?.previousLockBlobSha !== "string" || !/^[0-9a-f]{40}$/.test(admission.previousLockBlobSha)) {
       errors.push(label + ".previousLockBlobSha must be an exact 40-character Git blob SHA.");
     }
+    if (typeof admission?.admittedLockBlobSha !== "string" || !/^[0-9a-f]{40}$/.test(admission.admittedLockBlobSha)) {
+      errors.push(label + ".admittedLockBlobSha must be an exact 40-character Git blob SHA.");
+    } else if (admission.admittedLockBlobSha === admission.previousLockBlobSha) {
+      errors.push(label + ".admittedLockBlobSha must differ from previousLockBlobSha.");
+    }
     validateExactDependencySet(admission?.addDependencies, label + ".addDependencies", errors);
     validateExactDependencySet(admission?.addDevDependencies, label + ".addDevDependencies", errors);
     const addDependencies = admission?.addDependencies ?? {};
@@ -287,13 +292,6 @@ function loadDependencyAdmissions(base, errors) {
 
 function mergeExactDependencyPins(target, additions) {
   return { ...(target ?? {}), ...(additions ?? {}) };
-}
-
-function resolvedPackageEntry(lockfile, name, version) {
-  // Bun keys a single resolved version by package name and multiple versions by name@version.
-  const expected = name + "@" + version;
-  return [lockfile.packages?.[expected], lockfile.packages?.[name]]
-    .find((entry) => Array.isArray(entry) && entry[0] === expected) ?? null;
 }
 
 function validateApprovedDependencyAdmission({ base, head, before, after, apiOwner, manifest, errors }) {
@@ -337,50 +335,11 @@ function validateApprovedDependencyAdmission({ base, head, before, after, apiOwn
     return;
   }
 
-  const beforeLock = readBunLockfile(base);
-  const afterLock = readBunLockfile(head);
-  if (afterLock.lockfileVersion !== beforeLock.lockfileVersion || afterLock.configVersion !== beforeLock.configVersion) {
-    errors.push("Approved dependency admission cannot change the Bun lockfile format version.");
-  }
-  if (gitBlobSha(blobAt(head, BUN_LOCKFILE)) === baseLockBlob) {
-    errors.push("Approved dependency admission requires a genuine bun.lock update.");
-  }
-
-  const beforeWorkspaces = beforeLock.workspaces ?? {};
-  const afterWorkspaces = afterLock.workspaces ?? {};
-  for (const key of new Set([...Object.keys(beforeWorkspaces), ...Object.keys(afterWorkspaces)])) {
-    if (key === "apps/server/api") continue;
-    if (!isDeepStrictEqual(beforeWorkspaces[key], afterWorkspaces[key])) {
-      errors.push("Approved dependency admission cannot change the " + (key || "<root>") + " workspace in bun.lock.");
-    }
-  }
-
-  const beforeApiWorkspace = beforeWorkspaces["apps/server/api"] ?? {};
-  const expectedApiWorkspace = { ...beforeApiWorkspace };
-  if (Object.keys(addDependencies).length > 0) {
-    expectedApiWorkspace.dependencies = mergeExactDependencyPins(beforeApiWorkspace.dependencies, addDependencies);
-  }
-  if (Object.keys(addDevDependencies).length > 0) {
-    expectedApiWorkspace.devDependencies = mergeExactDependencyPins(beforeApiWorkspace.devDependencies, addDevDependencies);
-  }
-  if (!isDeepStrictEqual(afterWorkspaces["apps/server/api"], expectedApiWorkspace)) {
-    errors.push("bun.lock apps/server/api workspace must add exactly the pins in approved dependency admission " + admission.id + ".");
-  }
-
-  for (const key of Object.keys(beforeLock.packages ?? {})) {
-    if (!isDeepStrictEqual(beforeLock.packages[key], afterLock.packages?.[key])) {
-      errors.push("Approved dependency admission cannot modify or remove the existing bun.lock entry " + key + ".");
-    }
-  }
-
-  for (const [name, version] of Object.entries({ ...addDependencies, ...addDevDependencies })) {
-    const key = name + "@" + version;
-    const entry = resolvedPackageEntry(afterLock, name, version);
-    if (!entry) {
-      errors.push("bun.lock must contain the exact resolved entry " + key + " for approved dependency admission " + admission.id + ".");
-    } else if (typeof entry[3] !== "string" || !entry[3].startsWith("sha512-")) {
-      errors.push("bun.lock entry " + key + " must carry sha512 integrity for approved dependency admission " + admission.id + ".");
-    }
+  // The admitted lockfile is an exact repository-reviewed artifact: any extra, missing,
+  // re-resolved or re-integrity entry produces a different blob and fails closed.
+  const headLockBlob = gitBlobSha(blobAt(head, BUN_LOCKFILE));
+  if (headLockBlob !== admission.admittedLockBlobSha) {
+    errors.push("bun.lock head blob " + headLockBlob + " does not match approved admission admittedLockBlobSha " + admission.admittedLockBlobSha + "; the admitted lockfile must be reproduced exactly.");
   }
 }
 
