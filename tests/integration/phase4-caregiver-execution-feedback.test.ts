@@ -261,9 +261,9 @@ describe('T007 real network caregiver execution feedback', () => {
       (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.id) FROM checkins c WHERE c.case_id=$1) AS checkins,
       (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.id) FROM business_audit_events a
         WHERE a.resource_id=$1 AND a.event_type='CAREGIVER_CHECKIN_RECORDED') AS audits,
-      (SELECT jsonb_agg(to_jsonb(k) ORDER BY k.idempotency_key) FROM idempotency_keys k
+      (SELECT jsonb_agg(to_jsonb(k) ORDER BY k.idempotency_key,k.id) FROM idempotency_keys k
         WHERE k.actor_account_id=$2 AND k.command_type='CASE_RECORD_EXECUTION') AS receipts,
-      (SELECT jsonb_agg(to_jsonb(k) ORDER BY k.idempotency_key) FROM idempotency_keys k
+      (SELECT jsonb_agg(to_jsonb(k) ORDER BY k.idempotency_key,k.id) FROM idempotency_keys k
         WHERE k.actor_account_id=$2 AND k.command_type<>'CASE_RECORD_EXECUTION') AS earlier_receipts,
       (SELECT to_jsonb(c) FROM cases c WHERE c.id=$1) AS kase,
       (SELECT jsonb_agg(to_jsonb(p) ORDER BY p.version) FROM plan_versions p WHERE p.case_id=$1) AS plans,
