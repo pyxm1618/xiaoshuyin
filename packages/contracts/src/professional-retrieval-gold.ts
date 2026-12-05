@@ -595,6 +595,12 @@ const revalidationEvent = z.strictObject({
   release_level_impact: z.boolean(),
   before_dependency_set_hash: digest,
   observed_dependency_set_hash: digest,
+  // Optional for existing field-change events; required to prove elapsed-time-only expiry.
+  // These times are bound to the actual comparison by assessGoldRevalidationEvent.
+  observation_window: z.strictObject({
+    before_observed_at: timestamp,
+    observed_at: timestamp,
+  }).optional(),
   decision: z.enum(["NO_MATERIAL_IMPACT", "MATERIAL_IMPACT", "PERMANENT_INVALID"]),
   review_evidence_ref: exactId,
   approval_binding_ref: exactId,
@@ -612,16 +618,28 @@ export function parseGoldHistoryEvent(kind: "retirements" | "revalidations", inp
   if (!result.success || !hasSelfHash(result.data, "event_hash")) return undefined;
   const event = result.data;
   if ("decision" in event) {
-    if (event.before_dependency_set_hash === event.observed_dependency_set_hash ||
-        new Set(event.affected_case_ids).size !== event.affected_case_ids.length ||
+    const window = event.observation_window;
+    if (window && (Date.parse(window.before_observed_at) >= Date.parse(window.observed_at) ||
+        Date.parse(window.observed_at) > Date.parse(event.recorded_at))) return undefined;
+    const sameSet = event.before_dependency_set_hash === event.observed_dependency_set_hash;
+    if (new Set(event.affected_case_ids).size !== event.affected_case_ids.length ||
         (!event.affected_case_ids.length && !event.release_level_impact) ||
         (event.decision === "MATERIAL_IMPACT") !== (event.successor !== undefined)) return undefined;
     const changed = new Set<string>();
     for (const { before, observed } of event.changed_dependencies) {
       const key = dependencyRelationshipKey(before);
+      const sameFact = canonicalJsonV1(before) === canonicalJsonV1(observed);
+      // A no-op becomes a change only when a previously valid fact crosses its
+      // existing exclusive expiry boundary. recorded_at alone is not observation evidence.
+      const elapsedExpiry = sameFact && window !== undefined && before.status === "VALID" &&
+        before.effective_until !== null &&
+        Date.parse(window.before_observed_at) < Date.parse(before.effective_until) &&
+        Date.parse(before.effective_until) <= Date.parse(window.observed_at);
       if (changed.has(key) || key !== dependencyRelationshipKey(observed) ||
-          canonicalJsonV1(before) === canonicalJsonV1(observed) ||
-          (event.decision === "NO_MATERIAL_IMPACT" && observed.status !== "VALID")) return undefined;
+          (sameSet && !sameFact) || (sameFact && !elapsedExpiry) ||
+          (event.decision === "NO_MATERIAL_IMPACT" && (observed.status !== "VALID" ||
+            (window && observed.effective_until !== null &&
+              Date.parse(observed.effective_until) <= Date.parse(window.observed_at))))) return undefined;
       changed.add(key);
     }
   }
@@ -1006,10 +1024,14 @@ export function assessGoldRevalidationEvent(beforeInput: unknown, observedInput:
   const observed = impactObservation.safeParse(observedInput);
   if (!event || !("decision" in event) || !observed.success) return invalid("EVENT_CONFLICT");
   const { identity, observed_at } = observed.data;
+  const before = impactObservation.parse(beforeInput);
+  const window = event.observation_window;
   const sortChanges = (changes: typeof impact.changes) => changes.map(canonicalJsonV1).sort();
   if (event.release_commit_oid !== identity.release_commit_oid || event.dataset_name !== identity.dataset_name ||
       event.dataset_version !== identity.dataset_version || event.manifest_hash !== identity.manifest_hash ||
       Date.parse(event.recorded_at) < Date.parse(observed_at) ||
+      (window && (Date.parse(window.before_observed_at) !== Date.parse(before.observed_at) ||
+        Date.parse(window.observed_at) !== Date.parse(observed_at))) ||
       event.before_dependency_set_hash !== impact.beforeDependencySetHash ||
       event.observed_dependency_set_hash !== impact.observedDependencySetHash ||
       event.release_level_impact !== impact.releaseLevelImpact ||
