@@ -51,6 +51,9 @@ export const aiRuns = pgTable('ai_runs', {
   reservedEstimatedCost: numeric('reserved_estimated_cost'),
   attemptCount: smallint('attempt_count'),
   attemptState: text('attempt_state'),
+  sendState: text('send_state'),
+  measuredInputTokens: integer('measured_input_tokens'),
+  measuredOutputTokens: integer('measured_output_tokens'),
   reservedAt: timestamp('reserved_at', { withTimezone: true }),
   outcomeReason: text('outcome_reason'),
 }, (table) => [
@@ -65,6 +68,7 @@ export const aiRuns = pgTable('ai_runs', {
       AND input_token_limit IS NULL AND output_token_limit IS NULL AND estimated_cost_limit IS NULL
       AND cost_currency IS NULL AND cost_unit IS NULL AND reserved_input_tokens IS NULL
       AND reserved_output_tokens IS NULL AND reserved_estimated_cost IS NULL
+      AND send_state IS NULL AND measured_input_tokens IS NULL AND measured_output_tokens IS NULL
       AND reserved_at IS NULL AND outcome_reason IS NULL
       AND status = 'FAILED' AND error_code = 'DIALOGUE_RUNTIME_UNAVAILABLE'
       AND completed_at IS NOT NULL
@@ -86,16 +90,23 @@ export const aiRuns = pgTable('ai_runs', {
       AND (claim_token IS NULL) = (claim_until IS NULL)
       AND (claim_until IS NULL OR (claim_until <= deadline_at AND claim_generation > 0))
       AND CASE WHEN attempt_count = 0 THEN
-        attempt_state IS NULL AND reserved_at IS NULL AND started_at IS NULL
+        attempt_state IS NULL AND send_state IS NULL AND reserved_at IS NULL AND started_at IS NULL
         AND reserved_input_tokens = 0 AND reserved_output_tokens = 0 AND reserved_estimated_cost = 0
       ELSE
         attempt_state IN ('RESERVED', 'NOT_SENT', 'RESPONSE', 'UNKNOWN')
         AND reserved_input_tokens > 0 AND reserved_output_tokens > 0
         AND reserved_at >= accepted_at AND reserved_at < deadline_at
-        AND CASE WHEN attempt_state = 'RESPONSE' THEN
-          started_at >= reserved_at AND started_at <= completed_at
-        ELSE started_at IS NULL END
+        AND send_state IN ('UNKNOWN', 'CONFIRMED', 'NOT_SENT')
+        AND (attempt_state = 'NOT_SENT') = (send_state = 'NOT_SENT')
+        AND (send_state <> 'CONFIRMED' OR started_at IS NOT NULL)
+        AND (started_at IS NULL OR (isfinite(started_at) AND started_at >= reserved_at
+          AND (completed_at IS NULL OR started_at <= completed_at)))
+        AND (attempt_state <> 'RESPONSE' OR send_state = 'CONFIRMED')
       END
+      AND (
+        (measured_input_tokens IS NULL AND measured_output_tokens IS NULL)
+        OR (attempt_state = 'RESPONSE' AND measured_input_tokens >= 0 AND measured_output_tokens >= 0)
+      )
       AND CASE status
         WHEN 'PROCESSING' THEN completed_at IS NULL AND error_code IS NULL AND outcome_reason IS NULL
           AND (attempt_state IS NULL OR attempt_state IN ('RESERVED', 'NOT_SENT'))

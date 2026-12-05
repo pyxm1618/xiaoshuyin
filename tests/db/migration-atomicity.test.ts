@@ -289,7 +289,7 @@ async function assertFinding15SecurityDefinerPosture(
     const expected = expectedDefiners[key]!;
     if (key === 'app.transition_ai_task_run') {
       expect(row).toMatchObject({
-        signature: 'uuid, uuid, uuid, text, integer, uuid, integer, text, text, timestamp with time zone, integer, integer, numeric, text, text',
+        signature: 'uuid, uuid, uuid, text, integer, uuid, integer, text, text, timestamp with time zone, integer, integer, numeric, text, text, integer, boolean, integer, integer',
         result_type: 'TABLE(state text, generation integer, token uuid, expires_at timestamp with time zone, attempts smallint)',
         volatility: 'v',
       });

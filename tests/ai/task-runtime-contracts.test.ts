@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { bindTaskRequest, compareTaskRequest } from '../../apps/server/api/src/ai/task-runtime/contracts.js';
 
+import { isPinnedModelIdentifier } from '../../apps/server/api/src/ai/task-model-registry/contracts.js';
+
 const request = {
   runId: randomUUID(),
   messageId: randomUUID(),
@@ -62,5 +64,18 @@ describe('internal AI task binding', () => {
       .toEqual({ status: 'UNKNOWN' });
     expect(bindTaskRequest({ ...request, sources: [{ ...request.sources[0], body: 'PRIVATE' }] }, request, now))
       .toEqual({ status: 'UNKNOWN' });
+  });
+
+  it.each([
+    ['synthetic-model@r1', true], ['Provider:model/build@R2', true], ['r'.repeat(160), true],
+    ['https:model-v1', false], ['provider:model/latest', false], ['provider:model@CURRENT', false],
+    ['unversioned', false], ['unpinned', false], ['model//v1', false], ['model@', false], ['model\n', false],
+  ] as const)('preserves Slice 28 pin %j acceptance (%s)', (pin, accepted) => {
+    expect(isPinnedModelIdentifier(pin)).toBe(accepted);
+    for (const field of ['modelId', 'modelRevision'] as const) {
+      const exact = { ...request, [field]: pin };
+      expect(bindTaskRequest(exact, exact, now))
+        .toEqual(accepted ? { status: 'CURRENT', request: exact } : { status: 'UNKNOWN' });
+    }
   });
 });

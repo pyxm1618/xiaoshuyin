@@ -9,6 +9,12 @@ const taskRoles = {
 
 const authorityId = z.string().max(128).regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/)
   .refine(value => !['UNKNOWN', 'UNAVAILABLE', 'NOT_APPLICABLE'].includes(value.toUpperCase()));
+// Mirrors Slice 28's pinned model identifier contract. Preserve the exact pin.
+const modelPin = z.string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*(?:[:/@][A-Za-z0-9][A-Za-z0-9._-]*)*$/)
+  .refine(value => !/^(?:https?|wss?|ftp|file|data|ssh):/i.test(value) &&
+    !/(?:^|[._:/@-])(?:latest|default|current|auto)$/i.test(value) &&
+    !/^(?:unknown|unversioned|unpinned)$/i.test(value));
 const revision = z.int().min(1).max(2_147_483_647);
 
 export const taskSourceRef = z.strictObject({ id: authorityId, version: authorityId }).readonly();
@@ -45,8 +51,8 @@ const taskRequest = z.strictObject({
   safetyVersion: authorityId,
   complianceVersion: authorityId,
   provider: authorityId,
-  modelId: authorityId,
-  modelRevision: authorityId,
+  modelId: modelPin,
+  modelRevision: modelPin,
   sources,
 }).readonly();
 

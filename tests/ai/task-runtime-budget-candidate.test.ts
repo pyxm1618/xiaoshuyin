@@ -30,6 +30,23 @@ describe('bounded task mechanics', () => {
     ]) expect(assessAttemptBudget({ ...request, ...changes }).status).toBe('REFUSED');
   });
 
+  it.each([
+    [0.8, 0.2, 1, 'ALLOWED'],
+    [0.7, 0.30000000000000004, 1, 'REFUSED'],
+    [1, Number.MIN_VALUE, 1, 'REFUSED'],
+    [Number.MIN_VALUE, 0, Number.MIN_VALUE, 'ALLOWED'],
+    [0, Number.NaN, 1, 'REFUSED'],
+    [0, Infinity, 1, 'REFUSED'],
+    [0, -0, 1, 'REFUSED'],
+  ])('compares decimal spend %s plus %s against cap %s', (spent, estimate, cap, expected) => {
+    const limit = { ...route.estimated_cost_limit, amount: cap };
+    expect(assessAttemptBudget({
+      ...request, route: { ...route, estimated_cost_limit: limit },
+      chain: { ...chain, estimated_cost_limit: limit }, spent: { ...limit, amount: spent },
+      estimate: { ...limit, amount: estimate },
+    }).status).toBe(expected);
+  });
+
   it('only retries a proven no-send transient failure, once', () => {
     const retry = { ...request, taskAttempts: 1 };
     expect(assessAttemptBudget({ ...retry, priorFailure: 'UNKNOWN' }).status).toBe('REFUSED');
