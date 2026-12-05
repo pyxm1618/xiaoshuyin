@@ -2,6 +2,16 @@
 
 FR-004/005/006；U13/U15；V1-C03/C09/C10/C20/C25/C27/C28/C32；技术§§6.7/7.3/9/25/28.4。只新增附件，不改原总MD/YAML/Spec/Plan/Checklist/Tasks。机器合同：`caregiver-review-open-read.openapi.yaml`，两操作且仅OPENinput；不是完整Review合同。细节/SQL/准入/锁序以 `../plan-review-open-read.md` 同tuple为准。
 
+## Generic storage修正与命令边界（FR-007；技术§7.3/§8.4）
+
+原附件把public.reviews表级scope缩为CASE_OVERALL，是独立审查确认的真实下游规划冲突；本次纠正，不修改Authority。表级controlledenum必须支持 `FAMILY_ALLIANCE_TARGET_LIST / PHONE_USE_CONTRACT / CASE_OVERALL`，generic plan_version_id按7.3可null。caregiver/selfowner/version1/NOT_ASSESSED/nullnextaction/basis与要求exactGoal/Formulation/Plan的snapshot列只在本机械CASE_OVERALL命令/typedpayload支路生效，不施于其他genericrow；本公共API/私有OPEN/READ/proof仍只CASE_OVERALL，不新增S15writer/route或迁移，不授Complete/worker。
+
+scope-specific真实subject与数据库约束冻结在Plan的“纠正generic storage”段：A5001是existingS15 selfAssessmentArtifactId/revision+targetSelectionNodeRevision+selectionRevision+sorted `{targetId,targetCode,targetRevision}` 集；A5002是existingS15 Contract UUID/version/draft_revision，保已有terms/template/lineage snapshot；CASE_OVERALL为Case+nullableexactPlan。不得造targetListUUID/用Plan替代Contract/建立万能polymorphicworkflow。review logicalid/version与subjectrevision分开，unique含family/case/scope/完整subjectfingerprint/reviewid/version；同logicalReview的scope/subjectimmutable。唯一未决CaseReviewpartialindex只CASE_OVERALL/completed_atnull，不能挡A5001/A5002。FK保真实source identity/scope，INSERT锁后验证revision并存snapshot，不对mutablelive revision建FK毁历史；sourceowner表不改。
+
+common nullable next_action/outcome_candidate/可选completion事实能表达合法其他scope历史，不把generic所有row限制NOT_ASSESSED/empty分类/null。真实专业内容/ownerrelease仍独立门禁，不因generic可表达自动专业批准。公共ReviewOpenView继续固定CASE_OVERALL/version1/NOT_ASSESSED/nullnext/basis；其reader只能返合法本机械payload，不从三scope库存漏出其他subject。其他scope与伪造nested scope在本接口/SQL verifier拒绝；bareappDML三scope均拒绝。
+
+准入候选绑定更新（2026-12-05）：当前为 `db/migrations/073_phase4_caregiver_case_review.sql` / rule `phase4-caregiver-case-review-migration-073`。独立audit发现旧072与#350冲突；Owner选择Review改073、#350保留072。仅metadata/path绑定更新，不改下述SQL/API/专业边界/验收；不是预约/消费/开发/merge授权。协调人2026-12-05T00:48:16Z的425refs/79RegistryBlobs扫描未发现073实体/登记，本角色未重跑。Complete/worker仍BLOCKED；旧072验证为历史，当前073有限重审与tuple见Audit。
+
 ## A1 exact Formulation 缺口关闭方式
 
 旧ReviewView与actualPlanprojection只有Goal.formulation版本ref，没有正文，不能声称原合同已覆盖。新required `formulationSnapshot` 用既有 `packages/contracts/src/schemas.ts` 的 `ProblemFormulation` **全部21字段**及原nestedPrimaryProblem/KeyFactor/UnknownItem/ConflictItem/EvidenceRef/DependencyRef/UserResponse/TextCondition。YAML自包含复制其语义到3.1，nullable用anyOf/null，不引用3.0nullable默认为3.1合法。CASE_OVERALL源refs可CHECKIN，但FormulationEvidenceRef仍仅原三type；不能扩其定义。ConflictItem无group时至少两个distinctrefs的superRefine不能只靠genericJSON校验，未来直接复用原Zod与existingownerresolution，再加DTOsource权限。YAML保留anyOf条件与uniqueItems，UUID大小写重复还要原refKey验证。
@@ -42,5 +52,9 @@ authority-firstreplay、samekey/hash、newkeyalreadyopen、clock/lock/fault、Ca
 | RO10 | actualFastifylisten+networkTCP/ETag/body/path/queryerrors；COMPLETE及目标phase/PASS/unknownextra422零effects；GETitems=[]不造record |
 | RO11 | 原T007四suite、T006/feedback/Hold/A5001/A5002独立/GoalGOALS-only回归，fixture只mechanism非正式临床答案/productionapproval |
 | RO12 | fulltypecheck/static/OpenAPI/gov/全部六checks/testedHeadTree/base/CIcheckout/runattempt、newIndependentAudit2、Ownermerge/postmerge；technical/taskprovenance/production分别 |
+| RO13（新增存储表达） | 隔离fixture/migrationowner使用真实既有A5001 anchor/selectedtarget identity及A5002 Contract identity：同Case三scope rows并存，A5001/A5002无Plan可存、Reviewversion>1与合法历史专业字段可表达；不同subjectrevision/Reviewrevision不覆盖，同subject不同Review事件可保留。CASE_OVERALL无机械payload可表达nullablePlan；机械payload则requiredexactPlan。wrongscope/subject/FK/version/targetselection/跨Case/重复同Review/version键拒绝；真实PGbefore/after/history验证，不以本规划schema检查当SQL实现PASS |
+| RO14（新增命令负例） | 同上合法generic库存存在时，本caregiverOPEN/READ/proof不能访问/写A5001/A5002或无机械payload的genericCASE_OVERALL；输入scope/伪造metadata/otheractor/裸SQL均拒绝，仍仅一个CASE_OVERALL未决。A5001/A5002可同时未决/完成不碰机械uniqueindex，不动S15artifact/sourceowner/Casephase；拒绝zeroeffects |
+
+RO13/14新增的是FR007已批准通用存储边界的验证，不是其他stream运行/临床能力。其他scope真subject来自S15已存在契约，fixture仅机械表达，不作正式评测答案/生产批准；需要新增运行owner时必须另外规划准入，不能本073path顺便启用。
 
 适用真实source/legal/Consent范围缺失即对应processing拒绝；机械OPEN不判断clinicalReviewcriteria、不要求咨询师姓名证照或自建评分阈值。Complete的真实criteria发布/producer/fence/nextnode/affectedconsumer仍原Review余项BLOCKED，不以RO01–12机械证据替代。

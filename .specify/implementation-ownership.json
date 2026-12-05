@@ -1969,10 +1969,10 @@
       }
     },
     {
-      "id": "phase4-caregiver-case-review-migration-072",
+      "id": "phase4-caregiver-case-review-migration-073",
       "match": {
         "kind": "EXACT",
-        "path": "db/migrations/072_phase4_caregiver_case_review.sql"
+        "path": "db/migrations/073_phase4_caregiver_case_review.sql"
       },
       "ownership": {
         "kind": "FEATURE",

@@ -5,6 +5,20 @@ info:
   description: Limited projection; no Complete command, clinical classification, next-action or production approval.
 x-scope: T007_MECHANICAL_OPEN_READ_ONLY
 x-source-schema: packages/contracts/src/schemas.ts@22989b000d632503fe843a1289a2448de478b5ae
+x-admission-candidate-path: db/migrations/073_phase4_caregiver_case_review.sql
+x-admission-candidate-rule: phase4-caregiver-case-review-migration-073
+x-generic-storage-controlled-scopes: [FAMILY_ALLIANCE_TARGET_LIST, PHONE_USE_CONTRACT, CASE_OVERALL]
+x-generic-storage-boundary:
+  authority: 'V1 Technical 7.3 lines 922-946 / 8.4 lines 1286-1296; original Spec FR-007.'
+  subject-contract: 'Plan/MD bind A5001 existing S15 anchor and selected-target revisions; A5002 exact Contract/version/draft_revision; CASE_OVERALL Case with nullable generic Plan.'
+  command-scope: 'This API, signed OPEN/READ and proof remain CASE_OVERALL only. Other storage scopes create no writer/route/runtime admission.'
+  conditional-payload: 'Version 1, caregiver identity, NOT_ASSESSED and null nextAction/completionBasis constrain only this mechanical payload/command, not all generic rows.'
+  identity: 'Scope plus exact subject identity/revisions plus logical Review/version; unresolved Case uniqueness applies only to CASE_OVERALL.'
+x-admission-number-history:
+  previous-review-candidate: db/migrations/072_phase4_caregiver_case_review.sql
+  conflict: '#350 retains 072; independent admission audit found the real collision.'
+  owner-decision: Review changes to 073; candidate update only, no reservation, consumption, development or merge authorization.
+  inventory-input: 'Coordinator fresh fetch: 2026-12-05T00:48:16Z, 425 refs / 79 Registry Blobs; no 073 entity or registration found. Not re-scanned by Planning AI2.'
 security: [{ bearerAuth: [] }]
 paths:
   /api/v1/cases/{id}/reviews:

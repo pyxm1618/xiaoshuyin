@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-const migration = 'db/migrations/072_phase4_caregiver_case_review.sql';
+const migration = 'db/migrations/073_phase4_caregiver_case_review.sql';
 
 function probe(path: string, source: string) {
   const root = mkdtempSync(join(tmpdir(), 'xsy-review-admission-'));
@@ -33,8 +33,8 @@ describe('T007 mechanical Review finite static admission', () => {
   });
 
   it.each([
-    ['db/migrations/072_phase4_caregiver_case_review_copy.sql', 'CREATE TABLE reviews (id uuid);'],
-    ['db/migrations/073_phase4_caregiver_case_review.sql', 'CREATE TABLE reviews (id uuid);'],
+    ['db/migrations/073_phase4_caregiver_case_review_copy.sql', 'CREATE TABLE reviews (id uuid);'],
+    ['db/migrations/072_phase4_caregiver_case_review.sql', 'CREATE TABLE reviews (id uuid);'],
     ['db/migrations/054_phase4_caregiver_checkin.sql', 'CREATE TABLE reviews (id uuid);'],
     [migration, 'CREATE TABLE public.reviews (id uuid);'],
     [migration, 'CREATE TABLE "reviews" (id uuid);'],
