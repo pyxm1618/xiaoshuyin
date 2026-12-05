@@ -304,6 +304,17 @@ async function assertFinding15SecurityDefinerPosture(
     });
   }
 
+  const { rows: [{ applied: executionEvidenceApplied }] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    ['074_ai_task_runtime_execution_evidence.sql'],
+  );
+  if (executionEvidenceApplied) {
+    Object.assign(expectedDefiners, {
+      'app.check_ai_task_execution': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+      'app.transition_ai_task_run_evidence': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+    });
+  }
+
   await expectPhase4ReviewInventory(client);
   if (await phase4ReviewApplied(client)) {
     for (const [name, { appExecute }] of Object.entries(REVIEW_DEFINERS)) {

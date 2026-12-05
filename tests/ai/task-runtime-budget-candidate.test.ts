@@ -48,7 +48,10 @@ describe('bounded task mechanics', () => {
   });
 
   it('only retries a proven no-send transient failure, once', () => {
-    const retry = { ...request, taskAttempts: 1 };
+    const retry = { ...request, taskAttempts: 1, spent: { ...request.spent, amount: 20 } };
+    expect(assessAttemptBudget({
+      ...retry, spent: { ...retry.spent, amount: 21 }, priorFailure: 'TRANSIENT_NOT_SENT',
+    }).status).toBe('REFUSED');
     expect(assessAttemptBudget({ ...retry, priorFailure: 'UNKNOWN' }).status).toBe('REFUSED');
     expect(assessAttemptBudget({ ...retry, priorFailure: 'TRANSIENT_NOT_SENT' }).status).toBe('ALLOWED');
     expect(assessAttemptBudget({
