@@ -33,7 +33,50 @@ export async function phase4CheckinApplied(client: CatalogReader): Promise<boole
 const phase4CheckinTable = 'checkins';
 const phase4BoundaryMigrationFile = '056_phase4_caregiver_plan_boundary.sql';
 const phase4BoundaryTable = 'plan_version_interventions';
-export const phase4StorageTables = [...phase4DraftTables, ...phase4ExecutionTables, phase4BoundaryTable, phase4CheckinTable] as const;
+export const phase4ReviewMigrationFile = '073_phase4_caregiver_case_review.sql';
+export const phase4ReviewAuditEvents = ['CAREGIVER_REVIEW_OPENED'] as const;
+export const phase4ReviewCommands = ['CASE_OPEN_REVIEW'] as const;
+export async function phase4ReviewApplied(client: CatalogReader): Promise<boolean> {
+  const { rows: [migration] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename=$1) AS applied', [phase4ReviewMigrationFile],
+  );
+  return migration!.applied;
+}
+export const phase4StorageTables = [...phase4DraftTables, ...phase4ExecutionTables, phase4BoundaryTable, phase4CheckinTable, 'reviews'] as const;
+
+// OR2/RO09: enumerate the exact independently admitted additions. Never
+// weaken the pre-existing owner's exact table/policy inventory or FORCE RLS.
+export async function expectPhase4ReviewInventory(client: CatalogReader): Promise<void> {
+  const applied = await phase4ReviewApplied(client);
+  const { rows: tables } = await client.query(`
+    SELECT n.nspname AS schema, c.relname, c.relkind, c.relrowsecurity, c.relforcerowsecurity,
+           c.relowner::regrole::text AS owner,
+           EXISTS (SELECT 1 FROM aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) acl
+                   WHERE acl.grantee = 0) AS public_access,
+           has_table_privilege('xiaoshuyin_app', c.oid,
+             'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN') AS app_access
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE (n.nspname,c.relname) IN (('public','reviews'),('app','caregiver_case_review_proofs'))
+     ORDER BY n.nspname,c.relname`);
+  const reviewTables = [
+    { schema: 'app', relname: 'caregiver_case_review_proofs', policy: 'caregiver_case_review_proof_owner' },
+    { schema: 'public', relname: 'reviews', policy: 'reviews_owner' },
+  ];
+  expect(tables).toEqual(applied ? reviewTables.map(({ schema, relname }) => ({
+    schema, relname, relkind: 'r', relrowsecurity: true, relforcerowsecurity: true,
+    owner: 'xiaoshuyin_migrator', public_access: false, app_access: false,
+  })) : []);
+
+  const { rows: policies } = await client.query(`
+    SELECT schemaname, tablename, policyname, permissive, roles::text[] AS roles, cmd, qual, with_check
+      FROM pg_policies
+     WHERE (schemaname,tablename) IN (('public','reviews'),('app','caregiver_case_review_proofs'))
+     ORDER BY schemaname,tablename,policyname`);
+  expect(policies).toEqual(applied ? reviewTables.map(({ schema, relname, policy }) => ({
+    schemaname: schema, tablename: relname, policyname: policy, permissive: 'PERMISSIVE',
+    roles: ['xiaoshuyin_migrator'], cmd: 'ALL', qual: 'true', with_check: 'true',
+  })) : []);
+}
 
 export async function phase4DraftStorageApplied(client: CatalogReader): Promise<boolean> {
   const { rows: [migration] } = await client.query<{ applied: boolean }>(
@@ -171,6 +214,7 @@ export async function predecessorTableNames(
   await expectPhase4DraftTableInventory(client);
   await expectPhase4ExecutionInventory(client);
   await expectPhase4BoundaryInventory(client);
+  await expectPhase4ReviewInventory(client);
   const storageTables = new Set<string>(phase4StorageTables);
   return tableNames.filter(tableName => !storageTables.has(tableName));
 }

@@ -14,7 +14,7 @@ import {
   CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse,
   CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, CaregiverPlanProposalRequest,
   CaregiverPlanConfirmationRequest, CaregiverPlanFeasibilityRequest, CaregiverPlanFeasibilityResponse, CaregiverPlanVersionResponse,
-  CaregiverFeedbackCaseEtag, caregiverExecutionFeedbackSchemas,
+  CaregiverFeedbackCaseEtag, caregiverExecutionFeedbackSchemas, caregiverReviewSchemas,
 } from '../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
 import {
   staffGrantRequest, staffMeResponse, staffMutationResponse,
@@ -256,6 +256,7 @@ export function buildOpenApiDocument() {
     SwitchPrimaryCaseResponse: toJsonSchema(SwitchPrimaryCaseResponse),
     UnauthenticatedError: toJsonSchema(UnauthenticatedError),
     ...Object.fromEntries(Object.entries(caregiverExecutionFeedbackSchemas).map(([name, schema]) => [name, toJsonSchema(schema)])),
+    ...Object.fromEntries(Object.entries(caregiverReviewSchemas).map(([name, schema]) => [name, toJsonSchema(schema)])),
     IdempotencyPayloadMismatchError: toJsonSchema(IdempotencyPayloadMismatchError),
     ValidationError: toJsonSchema(ValidationError),
     InternalError: toJsonSchema(InternalError),
@@ -1706,6 +1707,21 @@ export function buildOpenApiDocument() {
       get: { operationId: 'listCaregiverPlanFollowups', tags: ['case'], security: [{ bearerAuth: [] }],
         responses: { '200': { ...refResponse('Exact schedule history including cancellations', 'CaregiverExecutionFollowupCollection'),
           headers: feedbackSuccessHeaders }, ...feedbackErrors } },
+    },
+    '/api/v1/cases/{id}/reviews': {
+      parameters: [{ name: 'id', in: 'path', required: true, schema: ref('CaregiverFeedbackId') }],
+      get: { operationId: 'listCaregiverPlanReviews', tags: ['case'], security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'planVersionId', in: 'query', required: true, schema: ref('CaregiverFeedbackId') }],
+        responses: { '200': { ...refResponse('Exact immutable mechanical Open history', 'CaregiverReviewCollection'), headers: feedbackSuccessHeaders },
+          '401': refResponse('Unauthenticated','CaregiverReviewUnauthenticated'), '404': refResponse('Not found','CaregiverReviewNotFound'),
+          '409': refResponse('Conflict','CaregiverReviewConflict'), '422': refResponse('Invalid','CaregiverReviewInvalid'),
+          '500': refResponse('Internal error','CaregiverReviewInternalError') } },
+      post: { operationId: 'mutateCaregiverPlanReview', tags: ['case'], security: [{ bearerAuth: [] }],
+        parameters: [paramRef('CaseVersion'),paramRef('IdempotencyKey')], requestBody: refBody('CaregiverOpenReviewRequest'),
+        responses: { '200': { ...refResponse('Mechanical Open or exact receipt replay','CaregiverReviewOpenView'), headers: feedbackSuccessHeaders },
+          '401': refResponse('Unauthenticated','CaregiverReviewUnauthenticated'), '404': refResponse('Not found','CaregiverReviewNotFound'),
+          '409': refResponse('Conflict','CaregiverReviewConflict'), '422': refResponse('Invalid','CaregiverReviewInvalid'),
+          '500': refResponse('Internal error','CaregiverReviewInternalError') } },
     },
     '/api/v1/cases/{id}/problem-formulations/current': {
       get: {

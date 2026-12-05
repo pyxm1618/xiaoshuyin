@@ -71,7 +71,10 @@ describe('Slice 15 authority-reconciled Scene Artifact migration', () => {
          to_regclass('public.scheduled_reviews')::text AS scheduled_reviews`
     );
     expect(rows[0]).toEqual({
-      reviews: null,
+      // 023 still adds no table (DDL assertion above). The independently
+      // admitted T007 forward 073 now owns generic Review storage; it does
+      // not replace or migrate the S15 Scene Artifact owner.
+      reviews: 'reviews',
       professional_packages: null,
       reviewers: null,
       scheduled_reviews: null,

@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 import type pg from 'pg';
 import { z } from 'zod';
 import { sql } from 'drizzle-orm';
-import { getComplianceProfileForUpdate } from '@xiaoshuyin/compliance';
+import { getComplianceProfileForUpdate, getConsentRecordForGate } from '@xiaoshuyin/compliance';
 import {
   type CaregiverDraftVersion, CaregiverDraftVersionResponse, type CaregiverInterventionOptions,
   type CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, type CaregiverPlanProposalRequest,
@@ -10,6 +10,8 @@ import {
   type CaregiverPlanVersion, CaregiverPlanVersionResponse,
   type CaregiverCheckin, CaregiverCheckinRequest, CaregiverCheckinReceipt,
   CaregiverExecutionTaskCollection, CaregiverExecutionFollowupCollection,
+  CaregiverOpenReviewRequest, CaregiverReviewOpenView, CaregiverReviewCollection, CaregiverReviewSourceIndexEntry,
+  CaregiverReviewPlanSnapshot, type CaregiverReviewSnapshot,
 } from '../../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
 import {
   canonicalJson,
@@ -27,7 +29,12 @@ import {
   type InterventionGateState,
 } from '@xiaoshuyin/domain';
 import { checkCaregiverPlanConfirmation, decideCaregiverPlanFeasibility, caregiverOwnsDraftBaseline, readExactCaregiverDraft, readCaregiverDraftSelection, latestCaregiverDraftVersion, writeCaregiverDraft,
-  readCaregiverExecution, readCaregiverFollowups, resolveCaregiverFeedbackSources, writeCaregiverCheckin } from '../../../../../packages/domain/src/caregiver-action-plan.js';
+  readCaregiverExecution, readCaregiverFollowups, resolveCaregiverFeedbackSources, writeCaregiverCheckin,
+  readCaregiverReviewSourceIndex, readCaregiverCaseReviews, writeCaregiverCaseReview,
+  type CaregiverFeedbackSourceRef } from '../../../../../packages/domain/src/caregiver-action-plan.js';
+import { getProblemFormulationByVersion, toProblemFormulationDto, resolveConflictGroup, resolveEvidenceRefs,
+  listFormulationAccessibleEvidenceRefs, type EvidenceRef } from '../../../../../packages/domain/src/problem-formulations.js';
+import { ProblemFormulation } from '@xiaoshuyin/contracts';
 import { PRODUCTION_DIGITAL_USE_INTERVENTION_INCLUSIONS } from '@xiaoshuyin/scenes/digital-use';
 import { getExactInterventionDefinition, lockInterventionDefinitionChain } from '../../../../../packages/domain/src/intervention-definition-repository.js';
 import { isKnownAuthorizationDenial, requireFamilyAction } from '../authz.js';
@@ -1121,7 +1128,7 @@ const protectiveProof = z.strictObject({
 
 async function withCaregiverExecutionScope<T>(
   pool: pg.Pool, input: Pick<CaregiverCommandInput, 'actor' | 'session' | 'caseId'>,
-  action: 'CASE_READ' | 'CASE_RECORD_EXECUTION',
+  action: 'CASE_READ' | 'CASE_RECORD_EXECUTION' | 'CASE_OPEN_REVIEW',
   run: (client: pg.PoolClient, scope: DraftScope, kase: CaseRow, sessionExpiresAt: Date) => Promise<T>,
 ): Promise<T> {
   return withDrizzleIdentityTransaction(pool, { ...input.actor, purpose: 'SELF_IDENTITY' }, async (tx, client) => {
@@ -1368,5 +1375,201 @@ export function recordCaregiverPlanCheckin(
       draftConflict('PLAN_EXECUTION_BASIS_UNAVAILABLE');
     }
     return { caseVersion: kase.version, receipt };
+  });
+}
+
+const REVIEW_COMMIT_PROTOCOL = 'xiaoshuyin.phase4.caregiver-case-review.commit.v1';
+const REVIEW_READ_PROTOCOL = 'xiaoshuyin.phase4.caregiver-case-review.read.v1';
+
+async function reviewEnvelope(
+  client: pg.PoolClient, scope: DraftScope, input: ExecutionReadInput, caseVersion: number,
+  sessionExpiresAt: Date, operation: 'CASE_READ' | 'CASE_OPEN_REVIEW', request: unknown,
+  snapshot: unknown = null, idempotencyKey = '',
+) {
+  const { rows: [clock] } = await client.query<{ transaction_id: string; issued_at: Date; result_id: string }>(
+    'SELECT pg_current_xact_id()::text AS transaction_id,clock_timestamp() AS issued_at,uuidv7() AS result_id',
+  );
+  if (!clock) throw new Error('REVIEW_CLOCK_UNAVAILABLE');
+  const expiresAt = new Date(Math.min(clock.issued_at.getTime()+30_000,sessionExpiresAt.getTime()));
+  if (expiresAt<=clock.issued_at) throwUnauthenticated();
+  const protocol = operation === 'CASE_OPEN_REVIEW' ? REVIEW_COMMIT_PROTOCOL : REVIEW_READ_PROTOCOL;
+  // PostgreSQL hashes its own JSONB representation on both sides of the
+  // signature. The signed envelope stays bounded as persisted history grows.
+  const snapshotDigest = snapshot === null ? null : (await client.query<{ digest: string }>(
+    "SELECT encode(sha256(convert_to($1::jsonb::text,'UTF8')),'hex') AS digest", [JSON.stringify(snapshot)],
+  )).rows[0]!.digest;
+  const payload = canonicalJson({ protocol, operation, transactionId: clock.transaction_id, ...scope,
+    purpose: 'FAMILY_MANAGEMENT', sessionEpoch: input.session.epoch, sessionExpiresAt: sessionExpiresAt.toISOString(),
+    expectedCaseVersion: caseVersion, planVersionId: input.planVersionId, requestCanonical: canonicalJson(request),
+    requestHash: hashPayload(request), idempotencyKeyHash: hashPayload(idempotencyKey),
+    issuedAt: clock.issued_at.toISOString(), expiresAt: expiresAt.toISOString(), resultId: clock.result_id, snapshot: snapshotDigest });
+  return { commit: { ...signCaregiverDraftCommit(payload, protocol), payload }, expiresAt };
+}
+
+async function originalReviewFormulation(client: pg.PoolClient, scope: DraftScope, plan: ExactCaregiverPlan) {
+  await client.query('SELECT id FROM problem_formulations WHERE id=$1 AND case_id=$2 AND family_id=$3 AND version=$4 FOR SHARE',
+    [plan.problem_formulation_id,scope.caseId,scope.familyId,plan.problem_formulation_version]);
+  const row = await getProblemFormulationByVersion(client, scope.caseId, plan.problem_formulation_version);
+  if (!row || row.id !== plan.problem_formulation_id || row.family_id !== scope.familyId) caseNotFound();
+  return ProblemFormulation.parse(toProblemFormulationDto(row));
+}
+
+async function reviewFormulationSources(client: pg.PoolClient, scope: DraftScope, formulation: CaregiverReviewSnapshot['formulationSnapshot']) {
+  const refs: EvidenceRef[] = [ ...formulation.evidenceRefs, ...formulation.primaryProblem.evidenceRefs,
+    ...formulation.keyFactors.flatMap(k => k.evidenceRefs), ...formulation.unknowns.flatMap(u => u.evidenceRefs),
+    ...formulation.conflicts.flatMap(c => c.evidenceRefs ?? []),
+    ...formulation.dependencyRefs.flatMap(d => d.type === 'EVIDENCE' ? [d.evidence] : []) ];
+  const groupIds = new Set<string>();
+  for (const conflict of formulation.conflicts) {
+    if (conflict.conflictGroupId) {
+      groupIds.add(conflict.conflictGroupId);
+      continue;
+    }
+    const pair = await resolveEvidenceRefs(client, scope.caseId, conflict.evidenceRefs ?? []);
+    if (pair.missing.length) caseNotFound();
+    for (const member of pair.members.values()) {
+      if (member.conflictGroupId) groupIds.add(member.conflictGroupId);
+    }
+  }
+  for (const groupId of groupIds) {
+    const group = await resolveConflictGroup(client, scope.caseId, groupId);
+    if (group.refs.length < 2) caseNotFound();
+    refs.push(...group.refs);
+  }
+  const unique = [...new Map(refs.map(ref => [`${ref.type}:${ref.id.toLowerCase()}`, ref])).values()];
+  if ((await listFormulationAccessibleEvidenceRefs(client, scope.caseId, unique)).length !== unique.length) caseNotFound();
+  return unique;
+}
+
+async function reviewConsentDisclosure(client: pg.PoolClient, dependencies: { type: string; id?: string | undefined; version?: number | string | undefined }[]) {
+  for (const dep of dependencies) {
+    if (dep.type !== 'CONSENT' || !dep.id) continue;
+    const consent = await getConsentRecordForGate(client, dep.id);
+    if (!consent || consent.decision !== 'GRANTED' || !consent.is_chain_head || consent.evidence_valid !== true ||
+      (dep.version !== undefined && consent.version !== dep.version)) caseNotFound();
+  }
+}
+
+async function reviewSnapshotSources(client: pg.PoolClient, scope: DraftScope,
+  plan: ExactCaregiverPlan, formulation: CaregiverReviewSnapshot['formulationSnapshot'],
+  execution: ExecutionTasks, extra: readonly CaregiverFeedbackSourceRef[] = [],
+) {
+  const goal = await readAuthorizedDraftGoal(client, scope, { goalId: plan.goal_id, goalVersion: plan.goal_version });
+  if (!goal) caseNotFound();
+  await reviewConsentDisclosure(client, [...formulation.dependencyRefs,...goal.dependency_refs]);
+  const formulationRefs = await reviewFormulationSources(client, scope, formulation);
+  const refs = [ ...goal.baseline_refs, ...formulationRefs,
+    ...goal.dependency_refs.flatMap(d => d.type === 'EVIDENCE' ? [d.evidence] : []),
+    ...execution.checkins.map(report => ({ type: 'CHECKIN' as const, id: report.id })),
+    ...execution.checkins.flatMap(report => report.sourceRefs), ...extra ];
+  return z.array(CaregiverReviewSourceIndexEntry).parse(
+    await readCaregiverReviewSourceIndex(client, { ...scope, planVersionId: plan.id }, refs, execution.checkins),
+  );
+}
+
+async function authorizeStoredReview(client: pg.PoolClient, scope: DraftScope, snapshot: CaregiverReviewSnapshot) {
+  if (snapshot.caseId !== scope.caseId || snapshot.reviewerSource !== scope.personId) caseNotFound();
+  const plan = await readExactCaregiverDraft(client, { id: snapshot.planVersionId, familyId: scope.familyId, ownerPersonId: scope.personId });
+  if (!plan || plan.case_id !== scope.caseId || plan.content_hash !== snapshot.planSnapshot.contentHash ||
+    plan.version !== snapshot.planSnapshot.version || plan.problem_formulation_id !== snapshot.formulationSnapshot.id ||
+    plan.problem_formulation_version !== snapshot.formulationSnapshot.version) caseNotFound();
+  const currentSources = await reviewSnapshotSources(client, scope, plan, snapshot.formulationSnapshot,
+    snapshot.executionSnapshot, snapshot.sourceIndex.map(entry => entry.ref));
+  const storedKeys = new Set(snapshot.sourceIndex.map(entry => `${entry.ref.type}:${entry.ref.id}`));
+  // A later conflict peer must neither disappear nor silently enter old free text.
+  if (currentSources.some(entry => !storedKeys.has(`${entry.ref.type}:${entry.ref.id}`))) caseNotFound();
+}
+
+function translateReviewError(error: unknown): never {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (code === 'P4R01') throwUnauthenticated();
+  if (code === 'P4R04') caseNotFound();
+  const errors: Record<string,string> = { P4R02: 'REVIEW_BASIS_MISMATCH', P4R03: 'REVIEW_ALREADY_OPEN',
+    P4R05: 'SAFETY_HOLD_BLOCKED', P4R06: 'CASE_NOT_CURRENT', P4R07: 'STALE_CASE_VERSION' };
+  if (typeof code === 'string' && errors[code]) draftConflict(errors[code]);
+  throw error;
+}
+
+async function signedReviewHistory(client: pg.PoolClient, scope: DraftScope, input: ExecutionReadInput,
+  kase: CaseRow, sessionExpiresAt: Date,
+) {
+  const request = { familyId: scope.familyId, caseId: scope.caseId, operation: 'READ', planVersionId: input.planVersionId };
+  const signed = await reviewEnvelope(client, scope, input, kase.version, sessionExpiresAt, 'CASE_READ', request);
+  const collection = CaregiverReviewCollection.parse(await readCaregiverCaseReviews(client, signed.commit).catch(translateReviewError));
+  if (collection.planVersionId !== input.planVersionId) caseNotFound();
+  for (const snapshot of collection.items) await authorizeStoredReview(client, scope, snapshot);
+  // Even an empty history needs current access to the exact original basis.
+  if (!collection.items.length) {
+    const plan = await readExactCaregiverDraft(client, { id: input.planVersionId, familyId: scope.familyId, ownerPersonId: scope.personId });
+    if (!plan || plan.case_id !== scope.caseId) caseNotFound();
+    await reviewSnapshotSources(client, scope, plan, await originalReviewFormulation(client, scope, plan),
+      await readFeedbackCollection(client, scope, plan.id));
+  }
+  if (!await draftDeadlineIsCurrent(client, signed.expiresAt)) draftConflict('REVIEW_BASIS_MISMATCH');
+  return collection;
+}
+
+export function listCaregiverPlanReviews(pool: pg.Pool, input: ExecutionReadInput) {
+  return withCaregiverExecutionScope(pool, input, 'CASE_READ', async (client, scope, kase, sessionExpiresAt) => ({
+    caseVersion: kase.version, collection: await signedReviewHistory(client, scope, input, kase, sessionExpiresAt),
+  }));
+}
+
+export function openCaregiverPlanReview(pool: pg.Pool, input: CaregiverCommandInput,
+  body: z.infer<typeof CaregiverOpenReviewRequest>,
+) {
+  const requestBody = CaregiverOpenReviewRequest.parse(body);
+  return withCaregiverExecutionScope(pool, input, 'CASE_OPEN_REVIEW', async (client, scope, kase, sessionExpiresAt) => {
+    const readInput = { ...input, planVersionId: requestBody.planVersionId };
+    const request = { familyId: scope.familyId, caseId: scope.caseId, expectedCaseVersion: input.expectedCaseVersion,
+      command: { action: 'CASE_OPEN_REVIEW', body: requestBody } };
+    const idempotency = { ...input.actor, purpose: 'FAMILY_MANAGEMENT', commandType: 'CASE_OPEN_REVIEW' as const,
+      idempotencyKey: input.idempotencyKey, requestHash: hashPayload(request) };
+    await lockIdempotentCommandInTransaction(client, idempotency);
+    const history = await signedReviewHistory(client, scope, readInput, kase, sessionExpiresAt);
+    const prior = await peekIdempotentCommandInTransaction(client, idempotency);
+    if (prior?.action === 'MISMATCH') draftConflict('IDEMPOTENCY_CONFLICT');
+    if (prior?.action === 'REPLAY') {
+      const receipt = CaregiverReviewOpenView.parse(prior.body);
+      const persisted = history.items.find(item => item.id === receipt.id);
+      if (!persisted || hashPayload(persisted)!==hashPayload(receipt)) caseNotFound();
+      return { caseVersion: kase.version, receipt };
+    }
+    const progression = decideOrdinaryProgression(kase.status);
+    if (!progression.allowed) draftConflict(progression.code === 'SAFETY_HOLD_BLOCKED' ? progression.code : 'CASE_NOT_CURRENT');
+    if (!kase.is_primary || kase.status !== 'OPEN') draftConflict('CASE_NOT_CURRENT');
+    if (kase.phase === 'REVIEW' || history.items.length) draftConflict('REVIEW_ALREADY_OPEN');
+    if (kase.phase !== 'EXECUTION') draftConflict('CASE_NOT_CURRENT');
+    if (kase.version !== input.expectedCaseVersion) draftConflict('STALE_CASE_VERSION');
+    const plan = await readExactCaregiverDraft(client, { id: requestBody.planVersionId, familyId: scope.familyId, ownerPersonId: scope.personId });
+    if (!plan || plan.case_id !== scope.caseId) caseNotFound();
+    const goal = await readAuthorizedDraftGoal(client, scope, { goalId: plan.goal_id, goalVersion: plan.goal_version });
+    const validation = await readPlanValidation(client, plan.id);
+    if (!goal || !validation?.parent_confirmation || !['ACTIVE','PAUSED'].includes(plan.status)) draftConflict('REVIEW_BASIS_MISMATCH');
+    const formulationSnapshot = await originalReviewFormulation(client, scope, plan);
+    const executionSnapshot = await readFeedbackCollection(client, scope, plan.id);
+    const sourceIndex = await reviewSnapshotSources(client, scope, plan, formulationSnapshot, executionSnapshot);
+    const snapshot = { formulationSnapshot, executionSnapshot, sourceIndex, goalParentActions: goal.parent_actions,
+      goal: { goal: { id: plan.goal_id, version: plan.goal_version },
+        formulation: { id: plan.problem_formulation_id, version: plan.problem_formulation_version },
+        baselineRefs: goal.baseline_refs, targetDescription: goal.target_description, observationMethod: goal.observation_method,
+        observationWindow: goal.observation_window, protectiveConditions: goal.protective_conditions,
+        reviewPoint: goal.review_point, reviewState: goal.review_state },
+      planSnapshot: CaregiverReviewPlanSnapshot.parse({ id: plan.id, version: plan.version, contentHash: plan.content_hash,
+        caseId: scope.caseId, ownerPersonId: plan.owner_person_id, planFormat: 'ACTION_PLAN', rationale: plan.rationale,
+        tasks: plan.tasks, reviewAt: plan.review_at.toISOString(), reviewConditions: plan.review_conditions,
+        adjustConditions: plan.adjust_conditions, pauseConditions: plan.pause_conditions, safetyConditions: plan.safety_conditions,
+        release: { definitionId: plan.intervention_definition_id, definitionVersion: plan.intervention_definition_version,
+          contentHash: plan.intervention_definition_hash }, interventionInstanceId: plan.intervention_instance_id,
+        interventionRationale: plan.intervention_rationale, confirmation: validation.parent_confirmation }) };
+    const signed = await reviewEnvelope(client, scope, readInput, kase.version, sessionExpiresAt,
+      'CASE_OPEN_REVIEW', request, snapshot, input.idempotencyKey);
+    const outcome = await runLockedIdempotentCommandInTransaction(client, idempotency, async () => ({ status: 200,
+      body: CaregiverReviewOpenView.parse(await writeCaregiverCaseReview(client, signed.commit).catch(translateReviewError)) }));
+    if (outcome.action === 'MISMATCH') draftConflict('IDEMPOTENCY_CONFLICT');
+    const receipt = CaregiverReviewOpenView.parse(outcome.body);
+    await authorizeStoredReview(client, scope, receipt);
+    if (!await draftDeadlineIsCurrent(client, signed.expiresAt)) draftConflict('REVIEW_BASIS_MISMATCH');
+    return { caseVersion: receipt.caseVersion, receipt };
   });
 }
