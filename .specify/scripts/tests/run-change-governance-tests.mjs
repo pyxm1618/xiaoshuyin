@@ -379,6 +379,321 @@ for (const scenario of [
   cleanup(root);
 }
 
+// G1-SDK: finite AI SDK 7 dependency admission for Slice 31, preserving pg-boss protection.
+{
+  const sdkFeature = "031-ai-task-runtime-foundation";
+  const queueFeature = "phase4-caregiver-action-plan";
+  const admissionPath = ".specify/dependency-admission-registry.json";
+  const aiVersion = "7.1.1";
+
+  const baseLock = {
+    lockfileVersion: 2,
+    configVersion: 1,
+    workspaces: {
+      "": { name: "xiaoshuyin", dependencies: { "drizzle-orm": "^0.45.0" } },
+      "apps/server/api": {
+        name: "@xiaoshuyin/server",
+        version: "0.0.0",
+        dependencies: { fastify: "5.12.8", pg: "^8.16.0", "pg-boss": "12.40.0", zod: "^4.2.0" },
+        devDependencies: { typescript: "^5.9.0", vitest: "^3.2.0" },
+      },
+    },
+    packages: {
+      fastify: ["fastify@5.12.8", "https://registry.npmmirror.com/fastify/-/fastify-5.12.8.tgz", {}, "sha512-fastify"],
+      "pg-boss": ["pg-boss@12.40.0", "https://registry.npmmirror.com/pg-boss/-/pg-boss-12.40.0.tgz", { dependencies: { pg: "^8.23.1" } }, "sha512-pgboss"],
+      zod: ["zod@4.2.0", "https://registry.npmmirror.com/zod/-/zod-4.2.0.tgz", {}, "sha512-zod"],
+    },
+  };
+  const aiPackageEntry = [
+    "ai@7.1.1",
+    "https://registry.npmmirror.com/ai/-/ai-7.1.1.tgz",
+    { dependencies: { "@ai-sdk/provider": "4.0.40" } },
+    "sha512-aisdk7",
+  ];
+  const providerPackageEntry = [
+    "@ai-sdk/provider@4.0.40",
+    "https://registry.npmmirror.com/@ai-sdk/provider/-/provider-4.0.40.tgz",
+    {},
+    "sha512-aiprovider",
+  ];
+
+  const serialize = (value) => JSON.stringify(value, null, 2) + "\n";
+  const clone = (value) => JSON.parse(JSON.stringify(value));
+  const baseApi = {
+    name: "@xiaoshuyin/server",
+    scripts: { dev: "bun run src/server.ts" },
+    dependencies: { fastify: "5.12.8", pg: "^8.16.0", "pg-boss": "12.40.0", zod: "^4.2.0" },
+    devDependencies: { typescript: "^5.9.0", vitest: "^3.2.0" },
+  };
+
+  function setupSdk({ withAdmission = true, admissionOverrides = {}, mutate = null } = {}) {
+    const root = project();
+    addFeature(root, sdkFeature, "# 031\n");
+    addFeature(root, queueFeature, "# phase4\n");
+    addOwnership(root, [
+      ownershipRule("sdk-api-package", "EXACT", "apps/server/api/package.json", "SHARED", [queueFeature, sdkFeature]),
+      ownershipRule("sdk-execute", "EXACT", "apps/server/api/src/ai/task-runtime/execute.ts", "FEATURE", [sdkFeature]),
+    ]);
+    write(root, "apps/server/api/package.json", serialize(baseApi));
+    write(root, "bun.lock", serialize(baseLock));
+    const baseLockBlob = blobSha(serialize(baseLock));
+    const state = {
+      root,
+      api: clone(baseApi),
+      lock: clone(baseLock),
+      manifest: {
+        schemaVersion: 2,
+        changeId: "g-sdk-ai-sdk7",
+        classification: "FEATURE_IMPLEMENTATION",
+        featureBindings: [{
+          feature: sdkFeature,
+          specPath: "specs/" + sdkFeature,
+          implementationPaths: ["apps/server/api/package.json"],
+        }],
+        exemptionClass: "BUILD_TOOLING",
+        paths: ["bun.lock"],
+      },
+    };
+    state.api.dependencies.ai = aiVersion;
+    state.lock.workspaces["apps/server/api"].dependencies.ai = aiVersion;
+    state.lock.packages["ai"] = clone(aiPackageEntry);
+    state.lock.packages["@ai-sdk/provider"] = clone(providerPackageEntry);
+    // The admission binds the exact Bun-generated head lockfile artifact, not a shape description.
+    const admittedLockBlob = blobSha(serialize(state.lock));
+    if (withAdmission) {
+      write(root, admissionPath, serialize({
+        schemaVersion: 1,
+        admissions: [{
+          id: "G-SDK-031-ai-sdk7",
+          feature: sdkFeature,
+          manifest: "apps/server/api/package.json",
+          lockfile: "bun.lock",
+          previousLockBlobSha: baseLockBlob,
+          admittedLockBlobSha: admittedLockBlob,
+          addDependencies: { ai: aiVersion },
+          addDevDependencies: {},
+          ...admissionOverrides,
+        }],
+      }));
+    }
+    const base = commit(root, "base");
+
+    if (mutate) mutate(state);
+
+    write(root, "apps/server/api/package.json", serialize(state.api));
+    write(root, "bun.lock", serialize(state.lock));
+    write(root, ".specify/change-bindings/g-sdk.json", serialize(state.manifest));
+    commit(root, "sdk adoption");
+    return { root, base };
+  }
+
+  const blobMarker = "does not match approved admission admittedLockBlobSha";
+
+  const scenarios = [
+    { name: "exact approved AI SDK 7 package and lock admission", expected: 0 },
+    { name: "SDK adoption without any admission fails closed", withAdmission: false, expected: 1, marker: "No approved dependency admission" },
+    {
+      name: "unapproved SDK patch version is rejected",
+      mutate: (s) => {
+        s.api.dependencies.ai = "7.0.0";
+        s.lock.workspaces["apps/server/api"].dependencies.ai = "7.0.0";
+        s.lock.packages["ai"] = clone(aiPackageEntry);
+        s.lock.packages["ai"][0] = "ai@7.0.0";
+      },
+      expected: 1,
+      marker: "must add only the exact pins",
+    },
+    {
+      name: "extra unapproved dependency beside the SDK pin is rejected",
+      mutate: (s) => { s.api.dependencies["left-pad"] = "1.0.0"; },
+      expected: 1,
+      marker: "must add only the exact pins",
+    },
+    {
+      name: "non-owning feature cannot consume the admission",
+      mutate: (s) => {
+        s.manifest.featureBindings[0].feature = queueFeature;
+        s.manifest.featureBindings[0].specPath = "specs/" + queueFeature;
+      },
+      expected: 1,
+      marker: "No approved dependency admission for " + queueFeature,
+    },
+    {
+      name: "dependency change without bun.lock is rejected",
+      mutate: (s) => { s.lock = clone(baseLock); },
+      expected: 1,
+      marker: "require the exact approved dependency admission and bun.lock",
+    },
+    {
+      name: "lock change without an admitted dependency change is rejected",
+      mutate: (s) => {
+        s.api = clone(baseApi);
+        s.api.scripts.test = "vitest run";
+        s.lock.packages.extra = ["extra@1.0.0", "https://registry.npmmirror.com/extra/-/extra-1.0.0.tgz", {}, "sha512-extra"];
+      },
+      expected: 1,
+      marker: "Non-pg-boss API dependency changes require",
+    },
+    {
+      name: "tampered pre-existing lock entry is rejected",
+      mutate: (s) => {
+        s.lock.packages.zod[3] = "sha512-tampered";
+      },
+      expected: 1,
+      marker: blobMarker,
+    },
+    {
+      name: "arbitrary additional lockfile entry beside the SDK resolution is rejected",
+      mutate: (s) => {
+        s.lock.packages["left-pad"] = ["left-pad@1.3.0", "https://registry.npmmirror.com/left-pad/-/left-pad-1.3.0.tgz", {}, "sha512-leftpad"];
+      },
+      expected: 1,
+      marker: blobMarker,
+    },
+    {
+      name: "pg-boss indirect dependency resolution addition is rejected",
+      mutate: (s) => {
+        s.lock.packages.pg = ["pg@8.23.2", "https://registry.npmmirror.com/pg/-/pg-8.23.2.tgz", {}, "sha512-pg"];
+      },
+      expected: 1,
+      marker: blobMarker,
+    },
+    {
+      name: "pg-boss lock entry tamper is still rejected by the historical queue gate",
+      mutate: (s) => {
+        s.lock.packages["pg-boss"][3] = "sha512-pgboss-tampered";
+      },
+      expected: 1,
+      marker: "Phase 4 queue dependency requires both the Phase 4-owned API package and bun.lock",
+    },
+    {
+      name: "admitted package without sha512 integrity is rejected",
+      mutate: (s) => {
+        s.lock.packages.ai[3] = "not-an-integrity";
+      },
+      expected: 1,
+      marker: blobMarker,
+    },
+    {
+      name: "lockfile resolving an unapproved version is rejected",
+      mutate: (s) => {
+        s.lock.packages["ai"][0] = "ai@7.3.0";
+      },
+      expected: 1,
+      marker: blobMarker,
+    },
+    {
+      name: "admission bound to a different admitted lock blob is rejected",
+      admissionOverrides: { admittedLockBlobSha: "1".repeat(40) },
+      expected: 1,
+      marker: "does not match approved admission admittedLockBlobSha",
+    },
+    {
+      name: "admission cannot bind the same blob as both previous and admitted",
+      admissionOverrides: { admittedLockBlobSha: blobSha(JSON.stringify(baseLock, null, 2) + "\n") },
+      expected: 1,
+      marker: "must differ from previousLockBlobSha",
+    },
+    {
+      name: "admission bound to a different base lock blob is rejected",
+      admissionOverrides: { previousLockBlobSha: "0".repeat(40) },
+      expected: 1,
+      marker: "does not match approved admission previousLockBlobSha",
+    },
+    {
+      name: "admission must declare an exact version, not a range",
+      admissionOverrides: { addDependencies: { ai: "^7.1.1" } },
+      expected: 1,
+      marker: "must pin ai to one exact released version",
+    },
+    {
+      name: "admission cannot re-pin an already declared dependency",
+      admissionOverrides: { addDependencies: { ai: aiVersion, zod: "4.3.0" } },
+      expected: 1,
+      marker: "cannot re-pin an already declared dependency: zod",
+    },
+    {
+      name: "admission still requires an explicit BUILD_TOOLING lock declaration",
+      mutate: (s) => {
+        delete s.manifest.exemptionClass;
+        delete s.manifest.paths;
+      },
+      expected: 1,
+      marker: "requires an exact BUILD_TOOLING declaration for bun.lock",
+    },
+    {
+      name: "pg-boss change cannot be smuggled through the AI SDK admission",
+      mutate: (s) => { s.api.dependencies["pg-boss"] = "12.41.0"; },
+      expected: 1,
+      marker: "Phase 4 queue dependency requires both the Phase 4-owned API package and bun.lock",
+    },
+    {
+      name: "admission registry cannot be widened in the consuming change",
+      mutate: (s) => {
+        write(s.root, admissionPath, serialize({
+          schemaVersion: 1,
+          admissions: [{
+            id: "G-SDK-031-ai-sdk7",
+            feature: sdkFeature,
+            manifest: "apps/server/api/package.json",
+            lockfile: "bun.lock",
+            previousLockBlobSha: blobSha(serialize(baseLock)),
+            addDependencies: { ai: aiVersion, "left-pad": "1.0.0" },
+            addDevDependencies: {},
+          }],
+        }));
+      },
+      expected: 1,
+      marker: "Dependency admission registry changes cannot coexist with product implementation",
+    },
+  ];
+
+  for (const scenario of scenarios) {
+    const { root, base } = setupSdk(scenario);
+    const result = run(root, base);
+    record("G1-SDK dependency admission: " + scenario.name, scenario.expected, result, scenario.marker ?? "");
+    cleanup(root);
+  }
+
+  // The production grant stays finite: one feature, one manifest, one exact SDK 7 pin, no ranges.
+  {
+    const repoRoot = path.resolve(here, "..", "..", "..");
+    let productionOk = true;
+    let detail = "";
+    try {
+      const registry = JSON.parse(fs.readFileSync(path.join(repoRoot, admissionPath), "utf8"));
+      const [admission] = registry.admissions ?? [];
+      productionOk =
+        registry.schemaVersion === 1 &&
+        Array.isArray(registry.admissions) &&
+        registry.admissions.length === 1 &&
+        admission.id === "G-SDK-031-ai-sdk7" &&
+        admission.feature === sdkFeature &&
+        admission.manifest === "apps/server/api/package.json" &&
+        admission.lockfile === "bun.lock" &&
+        /^[0-9a-f]{40}$/.test(admission.previousLockBlobSha) &&
+        admission.previousLockBlobSha === "a7fe9749bb6ab6acf2c6bf8ad9e7cff77af57c06" &&
+        /^[0-9a-f]{40}$/.test(admission.admittedLockBlobSha) &&
+        admission.admittedLockBlobSha === "e214408511318adb097d9ebaca0eb2c0ed6981d3" &&
+        Object.keys(admission.addDependencies ?? {}).length === 1 &&
+        /^7\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(admission.addDependencies.ai) &&
+        Object.keys(admission.addDevDependencies ?? {}).length === 0;
+      if (!productionOk) detail = JSON.stringify(registry);
+    } catch (error) {
+      productionOk = false;
+      detail = error instanceof Error ? error.message : String(error);
+    }
+    results.push({
+      name: "G1-SDK production admission is finite and pins an exact AI SDK 7 version",
+      expected: "finite grant",
+      actual: productionOk ? "finite grant" : "invalid",
+      marker: "",
+      pass: productionOk,
+      out: detail,
+    });
+  }
+}
+
 // G2 fixtures.
 function setupG2() {
   const root = project();
