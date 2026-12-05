@@ -367,9 +367,15 @@ it('rejects with 55P03 for the actor, version and reviewer conflicts without wai
           ]);
         }
         await expect(withRlsTransaction(fixture.pool, binding, async (tx) => {
-          await tx.query("SET LOCAL statement_timeout = '750ms'");
+          await tx.query("SET LOCAL statement_timeout = '10s'");
+          await tx.query("SET LOCAL lock_timeout = '750ms'");
           return withInternalPublicationUse(tx, binding, callback);
-        })).rejects.toMatchObject({ code: '55P03' });
+        })).rejects.toMatchObject({
+          code: '55P03',
+          message: resource === 'version'
+            ? 'could not obtain lock on row in relation "professional_knowledge_versions"'
+            : `Professional publication ${resource} lock unavailable`,
+        });
       } finally {
         await blocker.query('ROLLBACK');
       }
@@ -411,9 +417,12 @@ it('breaks the three-session actor, version, reviewer wait chain at SHARE NOWAIT
       void thirdWaiting.catch(() => {});
       await observeBlockedBy(readerBackend.pid, 'advisory');
 
-      await tx.query("SET LOCAL statement_timeout = '750ms'");
+      await tx.query("SET LOCAL statement_timeout = '10s'");
+      await tx.query("SET LOCAL lock_timeout = '750ms'");
       return withInternalPublicationUse(tx, binding, callback);
-    })).rejects.toMatchObject({ code: '55P03' });
+    })).rejects.toMatchObject({
+      code: '55P03', message: 'could not obtain lock on row in relation "professional_knowledge_versions"',
+    });
     expect(callback).not.toHaveBeenCalled();
     await thirdWaiting;
   } finally {
@@ -554,9 +563,10 @@ it('does not add a waiting edge when two family actors are each the other public
     const blocked = vi.fn(async () => {});
     await use(first, async () => {
       await expect(withRlsTransaction(fixture.pool, second, async (tx) => {
-        await tx.query("SET LOCAL statement_timeout = '750ms'");
+        await tx.query("SET LOCAL statement_timeout = '10s'");
+        await tx.query("SET LOCAL lock_timeout = '750ms'");
         return withInternalPublicationUse(tx, second, blocked);
-      })).rejects.toMatchObject({ code: '55P03' });
+      })).rejects.toMatchObject({ code: '55P03', message: 'Professional publication actor lock unavailable' });
     });
     expect(blocked).not.toHaveBeenCalled();
     await expect(use(second, blocked)).resolves.toBeUndefined();
@@ -568,13 +578,18 @@ it('does not add a waiting edge when two family actors are each the other public
     await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', ['AUTH_ACCOUNT:' + binding.accountId]);
     if (++count === 2) arrived.resolve();
     await arrived.promise;
-    await tx.query("SET LOCAL statement_timeout = '750ms'");
+    // One side can win after the opposing transaction rolls back. Bound lock
+    // waits independently of query execution on that winner's validation.
+    await tx.query("SET LOCAL statement_timeout = '10s'");
+    await tx.query("SET LOCAL lock_timeout = '750ms'");
     return withInternalPublicationUse(tx, binding, async () => 'used');
   });
   const crossed = await Promise.allSettled([cross(bindingA), cross(bindingB)]);
   const rejected = crossed.filter((outcome) => outcome.status === 'rejected');
   expect(rejected.length).toBeGreaterThan(0);
-  for (const rejection of rejected) expect(rejection.reason).toMatchObject({ code: '55P03' });
+  for (const rejection of rejected) expect(rejection.reason).toMatchObject({
+    code: '55P03', message: 'Professional publication reviewer lock unavailable',
+  });
 });
 
 it('denies a publication with ambiguous internal approval evidence', async () => {
