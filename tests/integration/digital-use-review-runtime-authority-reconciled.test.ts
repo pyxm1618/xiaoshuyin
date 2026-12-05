@@ -452,7 +452,8 @@ describe('Slice 15 authority-reconciled A5001/A5002 runtime', () => {
 
   async function prepareA5001(
     targetApp: FastifyInstance,
-    label: string
+    label: string,
+    selectedTargetCodes = ['SLEEP'],
   ): Promise<{ f: BaseFixture; scene: any; payload: Record<string, unknown> }> {
     const f = await createBase(targetApp, label, 'GOALS');
     const a1001 = resolveDigitalUseRuntimeNode('A1001');
@@ -478,14 +479,14 @@ describe('Slice 15 authority-reconciled A5001/A5002 runtime', () => {
       {
         kind: 'TARGET_SELECTION',
         confirmed: true,
-        selectedTargets: ['SLEEP'],
+        selectedTargets: selectedTargetCodes,
       },
       { expectedSelectionRevision: 0 }
     );
     expect(selection.statusCode, selection.body).toBe(200);
     const scene = selection.json();
     const selected = scene.targets.filter((target: any) => target.selected);
-    expect(selected).toHaveLength(1);
+    expect(selected).toHaveLength(selectedTargetCodes.length);
 
     const payload = {
       kind: 'FAMILY_ALLIANCE_REVIEW',
@@ -889,7 +890,7 @@ describe('Slice 15 authority-reconciled A5001/A5002 runtime', () => {
   });
 
   it('RO13 stores three real subject scopes and independent Review versions without admitting another runtime writer',async()=>{
-    const {f,scene}=await prepareA5001(app,`t007-generic-${crypto.randomUUID()}`);
+    const {f,scene}=await prepareA5001(app, `t007-generic-${crypto.randomUUID()}`, ['SLEEP', 'EXERCISE']);
     const tx=await admin.connect();
     try {
       await tx.query('BEGIN');
@@ -910,7 +911,7 @@ describe('Slice 15 authority-reconciled A5001/A5002 runtime', () => {
           breach_responsibilities,source_template_version,created_by_person_id)
         VALUES($1,$2,1,$3,$4,$5,'{}','{}','{}','{}','{}','{}','{}','TEST_ONLY_STORAGE',$3) RETURNING id,version,draft_revision`,
         [f.familyId,f.caseId,f.manager.personId,f.targetPersonId,participation.id]);
-      const insert=async(scope:string,version:number,reviewId:string,completed:boolean)=>{
+      const insert=async(scope:string,version:number,reviewId:string,completed:boolean, selectedTargets=targets)=>{
         return (await tx.query(`INSERT INTO reviews
           (review_id,version,family_id,case_id,review_scope,scene_package_version,self_assessment_artifact_id,
             self_assessment_revision,target_selection_node_revision,selection_revision,selected_targets,
@@ -921,7 +922,7 @@ describe('Slice 15 authority-reconciled A5001/A5002 runtime', () => {
           [reviewId,version,f.familyId,f.caseId,scope,scope==='CASE_OVERALL'?null:'v1',
             scope==='FAMILY_ALLIANCE_TARGET_LIST'?anchor.id:null,scope==='FAMILY_ALLIANCE_TARGET_LIST'?anchor.revision:null,
             scope==='FAMILY_ALLIANCE_TARGET_LIST'?node.revision:null,scope==='FAMILY_ALLIANCE_TARGET_LIST'?scene.targetSelectionRevision:null,
-            scope==='FAMILY_ALLIANCE_TARGET_LIST'?JSON.stringify(targets):null,
+            scope==='FAMILY_ALLIANCE_TARGET_LIST'?JSON.stringify(selectedTargets):null,
             scope==='PHONE_USE_CONTRACT'?contract.id:null,scope==='PHONE_USE_CONTRACT'?contract.version:null,
             scope==='PHONE_USE_CONTRACT'?contract.draft_revision:null,f.manager.personId,completed])).rows[0];
       };
@@ -937,6 +938,15 @@ describe('Slice 15 authority-reconciled A5001/A5002 runtime', () => {
       await tx.query('ROLLBACK TO SAVEPOINT invalid');
       await expect(insert('PHONE_USE_CONTRACT',3,familyReview,true)).rejects.toMatchObject({code:'23514'});
       await tx.query('ROLLBACK TO SAVEPOINT invalid');
+      for (const invalidTargets of [
+        targets.slice(0, 1),
+        [...targets, targets[0]],
+        targets.map(target => ({ ...target, targetRevision: target.targetRevision + 1 })),
+      ]) {
+        await expect(insert('FAMILY_ALLIANCE_TARGET_LIST', 1, crypto.randomUUID(), true, invalidTargets))
+          .rejects.toMatchObject({ code: '23514' });
+        await tx.query('ROLLBACK TO SAVEPOINT invalid');
+      }
       const {rows:[count]}=await tx.query('SELECT count(*)::integer AS total FROM reviews WHERE case_id=$1',[f.caseId]);
       expect(count.total).toBe(5);
       for(const original of originals) {

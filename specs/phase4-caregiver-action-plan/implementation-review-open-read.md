@@ -38,3 +38,14 @@ FR-004/005/006/007；U13/U15；V1-C03/C09/C20/C25/C27/C28/C30/C32；V1-D29；技
 09 / GOAL-R：Complete、CONTINUE、ADJUST_PLAN、REASSESS、next-node / affected consumer 仍 BLOCKED，未在本 PR 实施；无提醒 worker、外部通知或专业判断 producer。
 
 TASK PROVENANCE REGISTRATION：NOT REGISTERED；PROFESSIONAL / LEGAL / PRODUCTION APPROVAL：未声明，本技术实现不代替这些门禁。PR 保持 Draft，不请求合并。
+
+## 接管候选验证记录
+
+接管基线为 PR Head `4805dda94318e5ba966fb901a95e89091311abf2`。原工作树有四份未提交测试改动，快进后完整继承。最终以精确候选、正式 CI 制品和独立 Audit 2 为交付依据。
+
+- 失败来源为 [正式 CI 47503091430](https://github.com/pyxm1618/xiaoshuyin/actions/runs/47503091430)。全量制品有 20 项失败、12 个文件。旧清单缺 073 的 7 个 SECURITY DEFINER 签名、2 张强制 RLS 表及对应策略、1 个事件及 1 个命令、2 个 API 操作及 10 个公开 Schema。历史数据库负测仍要求 073 应用之前无 Review 表和私有 proof，ACL 逐对象核验。
+- RO13 在真实双选目标上复现旧 073 接受不完整集合。修复后，按锁定的当前选择核对完整集合和 revision，拒绝遗漏、重复和错误 revision。只修改现行 073，未修改历史迁移和冻结附件。
+- PostgreSQL 18.7 上验证 clean install、包含正式 054 的 pre-073 实际迁移、整份历史 ledger 原样保留及 NOOP。隔离数据库实际应用 #239 的旧 054 后，正式 runner 以 `MIGRATION_CHECKSUM_MISMATCH 054_phase4_caregiver_checkin.sql` 拒绝，ledger 字节一致，Review 表未出现。此旧 checksum 仍没有升级桥。
+- 新增真实 TCP 验收包含已到期 / 缺日程、NEEDS_REVIEW、未确认草稿、完成或错配 job 保留、同键并发原 receipt、来源有效期及 DECLINED 原值、通用 Case Review 隔离、会话在 Case 锁等待期间过期、真实 Safety Hold 已生效时拒绝，以及包括 pg-boss job 在内的提交点回滚。
+
+原业务 09 / GOAL-R、专业、法务和生产批准维持前文记录。此记录不替代逐项验收、正式六检查、全新独立 Audit 2 或 Owner 的合并决定。

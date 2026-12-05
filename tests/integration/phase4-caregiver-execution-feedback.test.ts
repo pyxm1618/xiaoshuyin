@@ -145,7 +145,7 @@ describe('T007 real network caregiver execution feedback', () => {
     owners.cases.clear(); owners.releases.length = 0;
   });
 
-  async function activeFixture(): Promise<ActiveFixture> {
+  async function activeFixture(activate = true): Promise<ActiveFixture> {
     const signInCode = `t007-network-${randomUUID()}`;
     const manager = await login(api, signInCode);
     const family = await createFamily(api, manager.token, signInCode);
@@ -228,6 +228,10 @@ describe('T007 real network caregiver execution feedback', () => {
       reviewAt: new Date(Date.now() + 8 * 86400000).toISOString(),
     } });
     expect(proposed.statusCode, proposed.body).toBe(201);
+    if (!activate) {
+      return { manager, signInCode, familyId, caseId, childId, messageId: message.json().id,
+        plan: { ...proposed.json(), caseVersion: goalConfirmed.json().caseVersion }, authority, definition };
+    }
     const exact = { version: proposed.json().version, contentHash: proposed.json().contentHash };
     const feasible = await request({ method: 'POST', url: `/api/v1/plans/${proposed.json().id}/feasibility`, headers: headers(), payload: { ...exact, answer: 'CAN_EXECUTE' } });
     expect(feasible.statusCode, feasible.body).toBe(200); expect(feasible.json().outcome).toBe('READY_TO_CONFIRM');
@@ -306,6 +310,106 @@ describe('T007 real network caregiver execution feedback', () => {
         WHERE a.family_id=$2 AND a.event_type='CAREGIVER_REVIEW_OPENED') AS review_audits`,[f.caseId,f.familyId])).rows[0]) };
   }
 
+  it.each(['DUE', 'MISSING'] as const)('RO02 opens an eligible Plan with a %s Review schedule', async scheduleState => {
+    const f = await activeFixture();
+    const unrelated = await activeFixture();
+    const unrelatedBefore = await reviewEffects(unrelated);
+    if (scheduleState === 'DUE') {
+      await admin.query(
+        "UPDATE case_followup_schedules SET due_at=clock_timestamp()-interval '1 second' WHERE plan_version_id=$1",
+        [f.plan.id],
+      );
+    } else {
+      await admin.query('DELETE FROM case_followup_schedules WHERE plan_version_id=$1 AND case_id=$2', [f.plan.id, f.caseId]);
+      await migrator.query("UPDATE plan_versions SET review_state='NEEDS_REVIEW' WHERE id=$1", [f.plan.id]);
+    }
+    const before = await reviewEffects(f);
+    const opened = await openReview(f);
+    expect(opened.statusCode, opened.body).toBe(200);
+    expect(opened.json()).toMatchObject({
+      trigger: scheduleState === 'DUE' ? 'DUE' : 'MANUAL',
+      assessmentStatus: 'NOT_ASSESSED',
+      executionState: 'UNKNOWN',
+    });
+    expect(opened.json().uncertainty.includes('REVIEW_SCHEDULE_MISSING')).toBe(scheduleState === 'MISSING');
+    const after = await reviewEffects(f);
+    for (const field of ['plans', 'validations', 'tasks', 'checkins', 'contracts']) {
+      expect(after.execution[field], field).toEqual(before.execution[field]);
+    }
+    expect(after.execution.schedules?.[0]?.status ?? null).toBe(scheduleState === 'DUE' ? 'CANCELLED' : null);
+    expect(after.execution.jobs?.[0]?.state ?? null).toBe(scheduleState === 'DUE' ? 'cancelled' : null);
+    expect(await reviewEffects(unrelated)).toEqual(unrelatedBefore);
+  });
+
+  it('RO02 rejects an exact draft lacking confirmation and materialized execution', async () => {
+    const f = await activeFixture(false);
+    const before = await reviewEffects(f);
+    expect(before.execution.kase.phase).toBe('PLANNING');
+    expect(before.execution.plans[0].status).toBe('DRAFT');
+    expect(before.execution.tasks).toBeNull();
+    const rejected = await openReview(f);
+    expect(rejected.statusCode, rejected.body).toBe(409);
+    expect(rejected.json().code).toBe('CASE_NOT_CURRENT');
+    expect(await reviewEffects(f)).toEqual(before);
+  });
+
+  it.each(['completed', 'mismatched-revision', 'mismatched-payload'] as const)(
+    'RO07 cancels the schedule while preserving a %s job',
+    async jobState => {
+      const f = await activeFixture();
+      const { rows: [schedule] } = await admin.query(
+        'SELECT id,schedule_revision FROM case_followup_schedules WHERE plan_version_id=$1', [f.plan.id],
+      );
+      if (jobState === 'completed') {
+        await admin.query("UPDATE pgboss.job SET state='completed',completed_on=clock_timestamp() WHERE data->>'scheduleId'=$1", [schedule.id]);
+      } else if (jobState === 'mismatched-revision') {
+        await admin.query(`UPDATE pgboss.job SET data=jsonb_set(data,'{scheduleRevision}',to_jsonb($2::int))
+          WHERE data->>'scheduleId'=$1`, [schedule.id, schedule.schedule_revision + 1]);
+      } else {
+        await admin.query(`UPDATE pgboss.job SET data=data||'{"testOnlyExtra":true}'::jsonb
+          WHERE data->>'scheduleId'=$1`, [schedule.id]);
+      }
+      const before = await executionSnapshot(f);
+      const opened = await openReview(f);
+      expect(opened.statusCode, opened.body).toBe(200);
+      const after = await executionSnapshot(f);
+      expect(after.schedules[0]).toMatchObject({ id: schedule.id, status: 'CANCELLED' });
+      expect(after.jobs).toEqual(before.jobs);
+      expect(after.tasks).toEqual(before.tasks);
+      expect(after.plans).toEqual(before.plans);
+      expect(after.validations).toEqual(before.validations);
+    },
+  );
+
+  it('RO14 excludes a generic Case Review from HTTP history and preserves its unresolved reservation', async () => {
+    const f = await activeFixture();
+    await admin.query(`INSERT INTO reviews
+      (review_id,version,family_id,case_id,review_scope,plan_version_id,plan_version,plan_content_hash,
+       uncertainty,reviewer_source,opened_at)
+      VALUES ($1,1,$2,$3,'CASE_OVERALL',$4,$5,$6,'[]',$7,clock_timestamp())`,
+      [randomUUID(), f.familyId, f.caseId, f.plan.id, f.plan.version, f.plan.contentHash, f.manager.personId],
+    );
+    const before = await reviewEffects(f);
+    const history = await reviewHistory(f);
+    expect(history.statusCode, history.body).toBe(200);
+    expect(history.json()).toEqual({ planVersionId: f.plan.id, items: [] });
+    const rejected = await openReview(f);
+    expect(rejected.statusCode, rejected.body).toBe(409);
+    expect(rejected.json().code).toBe('REVIEW_ALREADY_OPEN');
+    expect(await reviewEffects(f)).toEqual(before);
+  });
+
+  it('RO08 rejects Review after a real Safety Hold wins without changing the held state', async () => {
+    const f = await activeFixture();
+    await hold(f);
+    const before = await reviewEffects(f);
+    expect(before.execution.kase.status).toBe('SAFETY_HOLD');
+    const rejected = await openReview(f);
+    expect(rejected.statusCode, rejected.body).toBe(409);
+    expect(rejected.json().code).toBe('SAFETY_HOLD_BLOCKED');
+    expect(await reviewEffects(f)).toEqual(before);
+  });
+
   it('RO05 serializes two real concurrent Open requests into one Review and one Case increment', async () => {
     const f = await activeFixture();
     const results = await Promise.all([openReview(f),openReview(f)]);
@@ -315,6 +419,22 @@ describe('T007 real network caregiver execution feedback', () => {
     expect(state.reviews).toHaveLength(1); expect(state.proofs).toHaveLength(1); expect(state.proofs[0].consumed).toBe(true);
     expect(state.review_audits).toHaveLength(1);
     expect(state.execution.kase).toMatchObject({ phase:'REVIEW',version:f.plan.caseVersion+1 });
+  });
+
+  it('RO05 replays simultaneous same-key Open requests from one committed receipt', async () => {
+    const f = await activeFixture();
+    const h = headers(f);
+    const [first, second] = await Promise.all([openReview(f, h), openReview(f, h)]);
+    expect(first.statusCode, first.body).toBe(200);
+    expect(second.statusCode, second.body).toBe(200);
+    expect(second.json()).toEqual(first.json());
+    const after = await reviewEffects(f);
+    expect(after.reviews).toHaveLength(1);
+    expect(after.proofs).toHaveLength(1);
+    expect(after.review_audits).toHaveLength(1);
+    expect(after.execution.earlier_receipts.filter((receipt: { command_type: string }) =>
+      receipt.command_type === 'CASE_OPEN_REVIEW')).toHaveLength(1);
+    expect(after.execution.kase.version).toBe(f.plan.caseVersion + 1);
   });
 
   it('RO05 distinguishes changed canonical body from duplicate Open and replays only under a fresh current session', async () => {
@@ -362,6 +482,37 @@ describe('T007 real network caregiver execution feedback', () => {
     expect((await reviewHistory(f)).json().items).toEqual([opened.json()]);
   });
 
+  it('RO04 retains expired and declined source metadata without promoting it to a fact', async () => {
+    const f = await activeFixture();
+    await admin.query('UPDATE person_compliance_profiles SET guardian_person_id=$1 WHERE person_id=$2', [f.manager.personId, f.childId]);
+    const expired = await source(f, 'GUARDIAN_OBSERVATION');
+    const declined = await source(f, 'GUARDIAN_OBSERVATION', 'DECLINED');
+    await withRlsTransaction(pool, { ...f.manager, familyId: f.familyId, purpose: 'FAMILY_MANAGEMENT' }, tx =>
+      assignConflictGroup(tx, { familyId: f.familyId, caseId: f.caseId, actorAccountId: f.manager.accountId,
+        actorPersonId: f.manager.personId, purpose: 'FAMILY_MANAGEMENT' },
+      [{ kind: 'OBSERVATION', id: expired.id }, { kind: 'OBSERVATION', id: declined.id }]));
+    await admin.query("UPDATE observations SET valid_until=clock_timestamp()-interval '1 minute' WHERE id=$1", [expired.id]);
+    const observed = (await admin.query('SELECT id,valid_until,conflict_group_id FROM observations WHERE id=ANY($1::uuid[])',
+      [[expired.id, declined.id]])).rows;
+    const recorded = await submit(f, report(f, { sourceRefs: [expired, declined].map(item => ({ type: 'OBSERVATION', id: item.id })) }));
+    expect(recorded.statusCode, recorded.body).toBe(201);
+    const opened = await openReview(f);
+    expect(opened.statusCode, opened.body).toBe(200);
+    const review = opened.json();
+    for (const [sourceRow, observationValueState] of [[expired, 'UNKNOWN'], [declined, 'DECLINED']] as const) {
+      const original = observed.find(row => row.id === sourceRow.id);
+      expect(review.sourceIndex).toContainEqual(expect.objectContaining({
+        ref: { type: 'OBSERVATION', id: sourceRow.id },
+        observationValueState,
+        conflictGroupId: original.conflict_group_id,
+        validUntil: original.valid_until?.toISOString() ?? null,
+        assertionKind: null,
+      }));
+    }
+    expect(review.assessmentStatus).toBe('NOT_ASSESSED');
+    expect((await reviewHistory(f)).json().items).toEqual([review]);
+  });
+
   it('RO10 requires exact history query and rejects all Complete/authority/parser inputs with zero effects', async () => {
     const f = await activeFixture(); const before=await reviewEffects(f);
     const empty=await reviewHistory(f); expect(empty.statusCode,empty.body).toBe(200); expect(empty.json()).toEqual({ planVersionId:f.plan.id,items:[] });
@@ -398,18 +549,20 @@ describe('T007 real network caregiver execution feedback', () => {
     expect(await reviewEffects(f)).toEqual(persisted);
   });
 
-  it.each(['reviews','cases','case_followup_schedules','business_audit_events','idempotency_keys'])
+  it.each(['reviews','cases','case_followup_schedules','business_audit_events','idempotency_keys','pgboss.job'])
     ('RO08 rolls back Review, proof, Case, schedules, jobs, audit and receipt when %s fails',async table=>{
       const f=await activeFixture();const before=await reviewEffects(f);const name=`t007_review_fault_${randomUUID().replaceAll('-','')}`;
       await admin.query(`CREATE FUNCTION public.${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
         RAISE EXCEPTION 'TEST_ONLY review rollback fault'; END $$`);
-      await admin.query(`CREATE TRIGGER ${name} BEFORE ${['cases','case_followup_schedules'].includes(table)?'UPDATE':'INSERT'}
-        ON public.${table} FOR EACH ROW EXECUTE FUNCTION public.${name}()`);
+      const relation = table === 'pgboss.job' ? table : `public.${table}`;
+      const operation = ['cases', 'case_followup_schedules', 'pgboss.job'].includes(table) ? 'UPDATE' : 'INSERT';
+      await admin.query(`CREATE TRIGGER ${name} BEFORE ${operation}
+        ON ${relation} FOR EACH ROW EXECUTE FUNCTION public.${name}()`);
       try {
         const failed=await openReview(f);expect(failed.statusCode,failed.body).toBe(500);expect(failed.json().code).toBe('INTERNAL_ERROR');
         expect(await reviewEffects(f)).toEqual(before);
       } finally {
-        await admin.query(`DROP TRIGGER ${name} ON public.${table}`);await admin.query(`DROP FUNCTION public.${name}()`);
+        await admin.query(`DROP TRIGGER ${name} ON ${relation}`);await admin.query(`DROP FUNCTION public.${name}()`);
       }
       const retry=await openReview(f);expect(retry.statusCode,retry.body).toBe(200);
     });
@@ -1060,6 +1213,32 @@ describe('T007 real network caregiver execution feedback', () => {
     }
     throw new Error('No command reached the expected PostgreSQL lock');
   }
+
+  it('RO08 rejects Review when an authenticated session expires while waiting for the Case lock', async () => {
+    const f = await activeFixture();
+    const before = await reviewEffects(f);
+    const lock = await admin.connect();
+    let pending: Promise<HttpResponse> | undefined;
+    try {
+      await lock.query('BEGIN');
+      await lock.query('SELECT id FROM cases WHERE id=$1 FOR UPDATE', [f.caseId]);
+      const { rows: [session] } = await lock.query<{ session_epoch: number; pid: number; expiry: number }>(
+        'SELECT session_epoch, pg_backend_pid() AS pid, EXTRACT(EPOCH FROM clock_timestamp())::float8 + 2 AS expiry FROM accounts WHERE id=$1',
+        [f.manager.accountId],
+      );
+      const token = signToken({ accountId: f.manager.accountId, epoch: session!.session_epoch, exp: session!.expiry }, process.env.SESSION_SECRET!);
+      pending = openReview(f, { ...headers(f), ...auth(token) });
+      await waitForDatabaseWaiter(session!.pid);
+      await lock.query('SELECT pg_sleep(GREATEST(0,$1-EXTRACT(EPOCH FROM clock_timestamp()))+0.025)', [session!.expiry]);
+    } finally {
+      await lock.query('ROLLBACK');
+      lock.release();
+    }
+    const denied = await pending;
+    expect(denied?.statusCode, denied?.body).toBe(401);
+    expect(denied?.json().code).toBe('UNAUTHENTICATED');
+    expect(await reviewEffects(f)).toEqual(before);
+  });
 
   it('rejects a previously valid session that expires while its ordinary report waits for the Case lock', async () => {
     const f = await activeFixture();

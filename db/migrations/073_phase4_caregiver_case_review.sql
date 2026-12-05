@@ -110,6 +110,8 @@ DECLARE
   item jsonb;
   binding jsonb;
   targets jsonb := '[]';
+  selected_target_count integer;
+  selection_is_coherent boolean;
   fingerprint text;
   previous record;
 BEGIN
@@ -130,6 +132,19 @@ BEGIN
     -- obtains the identity KEY SHARE lock; FOR SHARE would add an unavailable
     -- UPDATE-policy requirement and incorrectly hide a legitimate anchor.
     IF NOT FOUND THEN RAISE EXCEPTION 'REVIEW_SUBJECT_MISMATCH' USING ERRCODE='23514'; END IF;
+    -- Lock the full live selection in the existing A5001 order. A list of
+    -- genuine individual targets is insufficient if it omits a selected peer.
+    SELECT count(*) FILTER (WHERE t.selected), bool_and(t.selection_revision=NEW.selection_revision)
+      INTO selected_target_count, selection_is_coherent
+    FROM (
+      SELECT t.selected,t.selection_revision FROM public.digital_use_target_items t
+      WHERE t.case_id=NEW.case_id AND t.family_id=NEW.family_id
+        AND t.scene_package_version=NEW.scene_package_version AND t.superseded_at IS NULL
+      ORDER BY t.target_code FOR SHARE
+    ) t;
+    IF selection_is_coherent IS NOT TRUE OR selected_target_count<>jsonb_array_length(NEW.selected_targets) THEN
+      RAISE EXCEPTION 'REVIEW_SUBJECT_MISMATCH' USING ERRCODE='23514';
+    END IF;
     FOR item IN SELECT value FROM jsonb_array_elements(NEW.selected_targets) ORDER BY value->>'targetCode',value->>'targetId' LOOP
       IF jsonb_typeof(item)<>'object' OR NOT item ?& ARRAY['targetId','targetCode','targetRevision']
         OR item-ARRAY['targetId','targetCode','targetRevision']<>'{}'::jsonb
@@ -141,7 +156,7 @@ BEGIN
       SELECT t.* INTO target FROM public.digital_use_target_items t WHERE t.id=(item->>'targetId')::uuid
         AND t.case_id=NEW.case_id AND t.family_id=NEW.family_id AND t.target_code=item->>'targetCode'
         AND t.revision=(item->>'targetRevision')::integer AND t.selection_revision=NEW.selection_revision
-        AND t.scene_package_version=NEW.scene_package_version AND t.selected FOR SHARE;
+        AND t.scene_package_version=NEW.scene_package_version AND t.selected AND t.superseded_at IS NULL;
       IF NOT FOUND THEN RAISE EXCEPTION 'REVIEW_SUBJECT_MISMATCH' USING ERRCODE='23514'; END IF;
       targets := targets || jsonb_build_array(item);
     END LOOP;
