@@ -288,4 +288,92 @@ describe('persistent task run transitions', () => {
       }
     }
   });
+  it.each([
+    [20, 10, 'SUCCESS'], [40, 20, 'SUCCESS'], [21, 10, 'FAILED'], [20, 11, 'FAILED'],
+    [41, 21, 'FAILED'], [null, null, 'SUCCESS'],
+  ] as const)('checks persisted token bounds even through direct SQL (%s/%s)', async (input, output, state) => {
+    const run = await seedRun();
+    const fence = (await transitionTaskRun(runtimeA, run, { kind: 'CLAIM', claimMs: 10_000 }))!;
+    const fullReservation = input === 40 ? { inputTokens: 40, outputTokens: 20 } : {};
+    await transitionTaskRun(runtimeA, run, { ...reservation, ...fullReservation, fence });
+    const startedAt = new Date();
+    const attemptFinish = (observedInput: number | null, observedOutput: number | null) =>
+      withRlsTransaction(runtimeB, run, tx => tx.query(
+        `SELECT state FROM app.transition_ai_task_run(
+           $1,$2,$3,'FINISH',$4,$5,NULL,'SUCCESS',NULL,$6,NULL,NULL,NULL,NULL,NULL,1,true,$7,$8)`,
+        [run.runId, run.messageId, run.caseId, fence.generation, fence.token, startedAt, observedInput, observedOutput],
+      ));
+    expect((await attemptFinish(20, null)).rowCount).toBe(0);
+    expect((await attemptFinish(-1, 0)).rowCount).toBe(0);
+
+    if (input === 41) {
+      expect(await transitionTaskRun(runtimeB, run, {
+        kind: 'FINISH', fence, attempt: 1, status: 'SUCCESS',
+        evidence: { responseObserved: true, startedAt, measuredTokens: { input, output: 21 } },
+      })).toMatchObject({ state });
+    } else {
+      expect((await attemptFinish(input, output)).rows).toEqual([{ state }]);
+    }
+    expect((await admin.query(
+      'SELECT error_code, measured_input_tokens, measured_output_tokens FROM ai_runs WHERE id = $1', [run.runId],
+    )).rows).toEqual([{
+      error_code: state === 'FAILED' ? 'BUDGET_EXHAUSTED' : null,
+      measured_input_tokens: input, measured_output_tokens: output,
+    }]);
+  });
+
+  it('applies the second reservation rather than the cumulative budget to measured retry usage', async () => {
+    const run = await seedRun();
+    const fence = (await transitionTaskRun(runtimeA, run, { kind: 'CLAIM', claimMs: 10_000 }))!;
+    await transitionTaskRun(runtimeA, run, { ...reservation, fence });
+    await transitionTaskRun(runtimeA, run, { kind: 'NOT_SENT', attempt: 1, fence });
+    await transitionTaskRun(runtimeB, run, { ...reservation, attempt: 2, outputTokens: 5, fence });
+    expect(await transitionTaskRun(runtimeA, run, {
+      kind: 'FINISH', status: 'SUCCESS', fence, attempt: 2,
+      evidence: { responseObserved: true, startedAt: new Date(), measuredTokens: { input: 20, output: 6 } },
+    })).toMatchObject({ state: 'FAILED' });
+    expect((await admin.query(
+      'SELECT error_code, reserved_output_tokens, measured_output_tokens FROM ai_runs WHERE id = $1', [run.runId],
+    )).rows).toEqual([{ error_code: 'BUDGET_EXHAUSTED', reserved_output_tokens: 15, measured_output_tokens: 6 }]);
+  });
+
+  it.each(['SENT', 'FINISH'] as const)('records the reservation millisecond in %s without relaxing fencing', async kind => {
+    const run = await seedRun();
+    const fence = (await transitionTaskRun(runtimeA, run, { kind: 'CLAIM', claimMs: 10_000 }))!;
+    await transitionTaskRun(runtimeA, run, { ...reservation, fence });
+    const { rows: [clock] } = await admin.query(
+      "SELECT date_trunc('milliseconds', reserved_at) AS millisecond FROM ai_runs WHERE id = $1", [run.runId],
+    );
+    const timestamp = clock.millisecond as Date;
+    const transitionAt = (startedAt: Date, attempt = 1, generation = fence.generation) => {
+      const scope = { attempt, fence: { ...fence, generation } };
+      return kind === 'SENT'
+        ? transitionTaskRun(runtimeB, run, { ...scope, kind, startedAt })
+        : transitionTaskRun(runtimeB, run, {
+            ...scope, kind, status: 'FAILED', reason: 'TIMEOUT',
+            evidence: { responseObserved: false, startedAt },
+          });
+    };
+    expect(await transitionAt(new Date(timestamp.valueOf() - 1))).toBeNull();
+    expect(await transitionAt(new Date(Date.now() + 60_000))).toBeNull();
+    expect(await transitionAt(timestamp, 2)).toBeNull();
+    expect(await transitionAt(timestamp, 1, fence.generation + 1)).toBeNull();
+    expect(await transitionAt(timestamp)).toMatchObject({ state: kind === 'SENT' ? 'PROCESSING' : 'FAILED' });
+    expect((await inspectRun(run.runId)).rows[0].started_at).toEqual(timestamp);
+  });
+
+  it('checks the exact pin size boundary in PG for either field', async () => {
+    const pin = 'vendor:model@' + 'r'.repeat(499);
+    expect(pin).toHaveLength(512);
+    for (const target of ['modelId', 'modelRevision']) {
+      for (const [value, expected] of [[pin, true], [pin + 'r', false]] as const) {
+        const proposed = { ...binding, [target]: value };
+        const { rows } = await runtimeA.query(
+          'SELECT app.ai_task_binding_valid($1) AS valid, $1::jsonb->>$2 AS pin', [proposed, target],
+        );
+        expect(rows).toEqual([{ valid: expected, pin: value }]);
+      }
+    }
+  });
+
 });

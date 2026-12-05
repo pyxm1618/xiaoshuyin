@@ -78,4 +78,16 @@ describe('internal AI task binding', () => {
         .toEqual(accepted ? { status: 'CURRENT', request: exact } : { status: 'UNKNOWN' });
     }
   });
+  it('sets a local pin size ceiling independently of Slice 28 syntax', () => {
+    const boundaryPin = 'vendor:model@' + 'r'.repeat(499);
+    expect(boundaryPin).toHaveLength(512);
+    for (const field of ['modelId', 'modelRevision'] as const) {
+      const bounded = { ...request, [field]: boundaryPin };
+      const oversized = { ...request, [field]: boundaryPin + 'r' };
+      expect(isPinnedModelIdentifier(oversized[field])).toBe(true);
+      expect(bindTaskRequest(bounded, bounded, now)).toEqual({ status: 'CURRENT', request: bounded });
+      expect(bindTaskRequest(oversized, oversized, now)).toEqual({ status: 'UNKNOWN' });
+    }
+  });
+
 });

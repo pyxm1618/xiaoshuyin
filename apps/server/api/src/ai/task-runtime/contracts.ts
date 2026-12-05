@@ -9,8 +9,9 @@ const taskRoles = {
 
 const authorityId = z.string().max(128).regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/)
   .refine(value => !['UNKNOWN', 'UNAVAILABLE', 'NOT_APPLICABLE'].includes(value.toUpperCase()));
-// Mirrors Slice 28's pinned model identifier contract. Preserve the exact pin.
-const modelPin = z.string()
+// A1 bounds stored pin metadata at 512 ASCII characters. Slice 28 defines the
+// grammar without a length ceiling. Never rewrite a pin to fit.
+const modelPin = z.string().max(512)
   .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*(?:[:/@][A-Za-z0-9][A-Za-z0-9._-]*)*$/)
   .refine(value => !/^(?:https?|wss?|ftp|file|data|ssh):/i.test(value) &&
     !/(?:^|[._:/@-])(?:latest|default|current|auto)$/i.test(value) &&

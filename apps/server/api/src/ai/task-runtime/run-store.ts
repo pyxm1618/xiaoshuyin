@@ -95,6 +95,8 @@ export async function transitionTaskRun(
       ],
     );
     if (rows.length === 0) return null;
+    // The row-locked budget is authoritative. FINISH can return FAILED for a
+    // received result whose measured usage exceeds the reserved attempt.
     return returnedTransition.parse(rows[0]);
   });
 }

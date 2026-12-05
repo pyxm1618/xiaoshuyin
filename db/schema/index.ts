@@ -51,6 +51,8 @@ export const aiRuns = pgTable('ai_runs', {
   reservedEstimatedCost: numeric('reserved_estimated_cost'),
   attemptCount: smallint('attempt_count'),
   attemptState: text('attempt_state'),
+  attemptInputTokens: integer('attempt_input_tokens'),
+  attemptOutputTokens: integer('attempt_output_tokens'),
   sendState: text('send_state'),
   measuredInputTokens: integer('measured_input_tokens'),
   measuredOutputTokens: integer('measured_output_tokens'),
@@ -68,6 +70,7 @@ export const aiRuns = pgTable('ai_runs', {
       AND input_token_limit IS NULL AND output_token_limit IS NULL AND estimated_cost_limit IS NULL
       AND cost_currency IS NULL AND cost_unit IS NULL AND reserved_input_tokens IS NULL
       AND reserved_output_tokens IS NULL AND reserved_estimated_cost IS NULL
+      AND attempt_input_tokens IS NULL AND attempt_output_tokens IS NULL
       AND send_state IS NULL AND measured_input_tokens IS NULL AND measured_output_tokens IS NULL
       AND reserved_at IS NULL AND outcome_reason IS NULL
       AND status = 'FAILED' AND error_code = 'DIALOGUE_RUNTIME_UNAVAILABLE'
@@ -91,15 +94,18 @@ export const aiRuns = pgTable('ai_runs', {
       AND (claim_until IS NULL OR (claim_until <= deadline_at AND claim_generation > 0))
       AND CASE WHEN attempt_count = 0 THEN
         attempt_state IS NULL AND send_state IS NULL AND reserved_at IS NULL AND started_at IS NULL
+        AND attempt_input_tokens IS NULL AND attempt_output_tokens IS NULL
         AND reserved_input_tokens = 0 AND reserved_output_tokens = 0 AND reserved_estimated_cost = 0
       ELSE
         attempt_state IN ('RESERVED', 'NOT_SENT', 'RESPONSE', 'UNKNOWN')
-        AND reserved_input_tokens > 0 AND reserved_output_tokens > 0
+        AND attempt_input_tokens BETWEEN 1 AND reserved_input_tokens
+        AND attempt_output_tokens BETWEEN 1 AND reserved_output_tokens
         AND reserved_at >= accepted_at AND reserved_at < deadline_at
         AND send_state IN ('UNKNOWN', 'CONFIRMED', 'NOT_SENT')
         AND (attempt_state = 'NOT_SENT') = (send_state = 'NOT_SENT')
         AND (send_state <> 'CONFIRMED' OR started_at IS NOT NULL)
-        AND (started_at IS NULL OR (isfinite(started_at) AND started_at >= reserved_at
+        AND (started_at IS NULL OR (isfinite(started_at) AND started_at = date_trunc('milliseconds', started_at)
+          AND started_at >= date_trunc('milliseconds', reserved_at)
           AND (completed_at IS NULL OR started_at <= completed_at)))
         AND (attempt_state <> 'RESPONSE' OR send_state = 'CONFIRMED')
       END
@@ -112,6 +118,8 @@ export const aiRuns = pgTable('ai_runs', {
           AND (attempt_state IS NULL OR attempt_state IN ('RESERVED', 'NOT_SENT'))
           AND (attempt_state IS DISTINCT FROM 'RESERVED' OR claim_token IS NOT NULL)
         WHEN 'SUCCESS' THEN error_code IS NULL AND outcome_reason IS NULL AND attempt_state = 'RESPONSE'
+          AND (measured_input_tokens IS NULL OR measured_input_tokens <= attempt_input_tokens)
+          AND (measured_output_tokens IS NULL OR measured_output_tokens <= attempt_output_tokens)
         WHEN 'FAILED' THEN error_code IN ('TIMEOUT', 'BUDGET_EXHAUSTED', 'INVALID_CANDIDATE', 'EXECUTION_FAILED')
           AND outcome_reason IS NULL
         WHEN 'STALE' THEN error_code IS NULL AND outcome_reason = 'BINDING_STALE'

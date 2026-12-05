@@ -35,6 +35,7 @@ BEGIN
   FOREACH key IN ARRAY ARRAY['modelId', 'modelRevision'] LOOP
     pin := binding->>key;
     IF jsonb_typeof(binding->key) IS DISTINCT FROM 'string'
+       OR char_length(pin) > 512
        OR pin COLLATE "C" !~ '^[A-Za-z0-9][A-Za-z0-9._-]*([:/@][A-Za-z0-9][A-Za-z0-9._-]*)*$'
        OR pin COLLATE "C" ~* '^(https?|wss?|ftp|file|data|ssh):'
        OR pin COLLATE "C" ~* '(^|[._:/@-])(latest|default|current|auto)$'
@@ -87,6 +88,8 @@ ALTER TABLE public.ai_runs
   ADD COLUMN reserved_estimated_cost numeric,
   ADD COLUMN attempt_count smallint,
   ADD COLUMN attempt_state text,
+  ADD COLUMN attempt_input_tokens integer,
+  ADD COLUMN attempt_output_tokens integer,
   ADD COLUMN send_state text,
   ADD COLUMN measured_input_tokens integer,
   ADD COLUMN measured_output_tokens integer,
@@ -101,6 +104,7 @@ ALTER TABLE public.ai_runs
       AND input_token_limit IS NULL AND output_token_limit IS NULL AND estimated_cost_limit IS NULL
       AND cost_currency IS NULL AND cost_unit IS NULL AND reserved_input_tokens IS NULL
       AND reserved_output_tokens IS NULL AND reserved_estimated_cost IS NULL
+      AND attempt_input_tokens IS NULL AND attempt_output_tokens IS NULL
       AND send_state IS NULL AND measured_input_tokens IS NULL AND measured_output_tokens IS NULL
       AND reserved_at IS NULL AND outcome_reason IS NULL
       AND status = 'FAILED' AND error_code = 'DIALOGUE_RUNTIME_UNAVAILABLE'
@@ -124,15 +128,18 @@ ALTER TABLE public.ai_runs
       AND (claim_until IS NULL OR (claim_until <= deadline_at AND claim_generation > 0))
       AND CASE WHEN attempt_count = 0 THEN
         attempt_state IS NULL AND send_state IS NULL AND reserved_at IS NULL AND started_at IS NULL
+        AND attempt_input_tokens IS NULL AND attempt_output_tokens IS NULL
         AND reserved_input_tokens = 0 AND reserved_output_tokens = 0 AND reserved_estimated_cost = 0
       ELSE
         attempt_state IN ('RESERVED', 'NOT_SENT', 'RESPONSE', 'UNKNOWN')
-        AND reserved_input_tokens > 0 AND reserved_output_tokens > 0
+        AND attempt_input_tokens BETWEEN 1 AND reserved_input_tokens
+        AND attempt_output_tokens BETWEEN 1 AND reserved_output_tokens
         AND reserved_at >= accepted_at AND reserved_at < deadline_at
         AND send_state IN ('UNKNOWN', 'CONFIRMED', 'NOT_SENT')
         AND (attempt_state = 'NOT_SENT') = (send_state = 'NOT_SENT')
         AND (send_state <> 'CONFIRMED' OR started_at IS NOT NULL)
-        AND (started_at IS NULL OR (isfinite(started_at) AND started_at >= reserved_at
+        AND (started_at IS NULL OR (isfinite(started_at) AND started_at = date_trunc('milliseconds', started_at)
+          AND started_at >= date_trunc('milliseconds', reserved_at)
           AND (completed_at IS NULL OR started_at <= completed_at)))
         AND (attempt_state <> 'RESPONSE' OR send_state = 'CONFIRMED')
       END
@@ -145,6 +152,8 @@ ALTER TABLE public.ai_runs
           AND (attempt_state IS NULL OR attempt_state IN ('RESERVED', 'NOT_SENT'))
           AND (attempt_state IS DISTINCT FROM 'RESERVED' OR claim_token IS NOT NULL)
         WHEN 'SUCCESS' THEN error_code IS NULL AND outcome_reason IS NULL AND attempt_state = 'RESPONSE'
+          AND (measured_input_tokens IS NULL OR measured_input_tokens <= attempt_input_tokens)
+          AND (measured_output_tokens IS NULL OR measured_output_tokens <= attempt_output_tokens)
         WHEN 'FAILED' THEN error_code IN ('TIMEOUT', 'BUDGET_EXHAUSTED', 'INVALID_CANDIDATE', 'EXECUTION_FAILED')
           AND outcome_reason IS NULL
         WHEN 'STALE' THEN error_code IS NULL AND outcome_reason = 'BINDING_STALE'
@@ -219,6 +228,14 @@ BEGIN
       AND status = 'PROCESSING' FOR UPDATE;
   IF NOT FOUND THEN RETURN; END IF;
   now_at := clock_timestamp();
+  -- JavaScript Date observations have millisecond precision. Compare to the
+  -- reservation bucket, while retaining exact clocks for ownership and expiry.
+  IF dispatch_started_at IS NOT NULL AND (
+    NOT isfinite(dispatch_started_at)
+    OR dispatch_started_at <> date_trunc('milliseconds', dispatch_started_at)
+    OR dispatch_started_at < date_trunc('milliseconds', run.reserved_at)
+    OR dispatch_started_at > now_at
+  ) THEN RETURN; END IF;
 
   IF operation = 'EXPIRE' THEN
     IF run.deadline_at > now_at AND NOT (
@@ -254,6 +271,8 @@ BEGIN
         run.reserved_estimated_cost := run.reserved_estimated_cost + estimated_cost;
         run.attempt_count := run.attempt_count + 1;
         run.attempt_state := 'RESERVED';
+        run.attempt_input_tokens := input_tokens;
+        run.attempt_output_tokens := output_tokens;
         run.send_state := 'UNKNOWN';
         run.started_at := NULL;
         run.reserved_at := now_at;
@@ -265,7 +284,7 @@ BEGIN
       WHEN 'SENT' THEN
         IF attempt_number IS DISTINCT FROM run.attempt_count OR run.attempt_state IS DISTINCT FROM 'RESERVED'
            OR run.send_state <> 'UNKNOWN' OR dispatch_started_at IS NULL
-           OR dispatch_started_at < run.reserved_at OR dispatch_started_at > now_at THEN RETURN; END IF;
+           THEN RETURN; END IF;
         run.started_at := dispatch_started_at;
         run.send_state := 'CONFIRMED';
       WHEN 'FINISH' THEN
@@ -273,8 +292,8 @@ BEGIN
            OR terminal_status NOT IN ('SUCCESS', 'FAILED', 'STALE', 'INTERRUPTED')
            OR terminal_status IS NULL THEN RETURN; END IF;
         IF dispatch_started_at IS NOT NULL THEN
-          IF run.attempt_state IS DISTINCT FROM 'RESERVED' OR dispatch_started_at < run.reserved_at
-             OR dispatch_started_at > now_at OR (run.started_at IS NOT NULL AND run.started_at <> dispatch_started_at)
+          IF run.attempt_state IS DISTINCT FROM 'RESERVED'
+             OR (run.started_at IS NOT NULL AND run.started_at <> dispatch_started_at)
           THEN RETURN; END IF;
           run.started_at := dispatch_started_at;
         END IF;
@@ -289,7 +308,14 @@ BEGIN
           run.measured_input_tokens := observed_input_tokens;
           run.measured_output_tokens := observed_output_tokens;
         END IF;
-        IF terminal_status = 'SUCCESS' AND run.attempt_state IS DISTINCT FROM 'RESPONSE' THEN RETURN; END IF;
+        IF terminal_status = 'SUCCESS' THEN
+          IF run.attempt_state IS DISTINCT FROM 'RESPONSE' THEN RETURN; END IF;
+          IF run.measured_input_tokens > run.attempt_input_tokens
+             OR run.measured_output_tokens > run.attempt_output_tokens THEN
+            terminal_status := 'FAILED';
+            terminal_reason := 'BUDGET_EXHAUSTED';
+          END IF;
+        END IF;
         run.status := terminal_status;
         run.error_code := CASE WHEN terminal_status = 'FAILED' THEN terminal_reason END;
         run.outcome_reason := CASE WHEN terminal_status IN ('STALE', 'INTERRUPTED') THEN terminal_reason END;
@@ -309,6 +335,7 @@ BEGIN
       claim_until = run.claim_until, attempt_count = run.attempt_count, attempt_state = run.attempt_state,
       reserved_at = run.reserved_at, started_at = run.started_at, reserved_input_tokens = run.reserved_input_tokens,
       reserved_output_tokens = run.reserved_output_tokens, reserved_estimated_cost = run.reserved_estimated_cost,
+      attempt_input_tokens = run.attempt_input_tokens, attempt_output_tokens = run.attempt_output_tokens,
       send_state = run.send_state, measured_input_tokens = run.measured_input_tokens,
       measured_output_tokens = run.measured_output_tokens
     WHERE id = run.id AND status = 'PROCESSING'
