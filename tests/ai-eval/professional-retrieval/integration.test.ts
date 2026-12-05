@@ -21,7 +21,7 @@ import { createSafetyFixture } from '../../setup/safety.js';
 import { hashGoldPayload, type GoldImpactObservation } from '../../../packages/contracts/src/professional-retrieval-gold.ts';
 import { compareStages, scoreStage, summarizeStage, type CaseLabels, type RawChunk } from '../../helpers/professional-retrieval-evaluation/metrics.js';
 import { assessSyntheticObservations } from '../../helpers/professional-retrieval-evaluation/observations.js';
-import { referenceMetrics } from './oracle.js';
+import { referenceHybridFusion, referenceMetrics } from './oracle.js';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -170,31 +170,55 @@ type CandidateBOperations = Parameters<typeof denseRetrieval.retrieveCandidateBC
 type CandidateBSelectionView = Parameters<CandidateBOperations['select']>[1];
 type LexicalRank = { chunk_id: string; score: number };
 type QueryTransport = NonNullable<NonNullable<Parameters<typeof embedding.createEmbeddingProvider>[1]>['transport']>;
+type DenseReleaseCandidate = Extract<Awaited<ReturnType<typeof retrieveDenseContext>>, { status: 'OK' }>['candidates'][number];
+type DenseReleaseIdentity = Pick<DenseReleaseCandidate, 'id' | 'knowledgeId' | 'versionId' | 'semanticVersion' |
+  'revision' | 'sourceSetHash' | 'sources' | 'contentHash' | 'pointerHash' | 'chunkHash'>;
+type DenseReleaseRow = DenseReleaseIdentity & { rank: number; score: number };
+type DenseReleaseCandidateEvidence = DenseReleaseIdentity & Pick<DenseReleaseCandidate, 'rerankRank' | 'rerankScore'>;
+
+function captureDenseRelease(
+  candidates: readonly DenseReleaseCandidateEvidence[],
+  expected: readonly DenseReleaseRow[],
+) {
+  const rows = candidates.map(({
+    id, knowledgeId, versionId, semanticVersion, revision, sourceSetHash, sources, contentHash, pointerHash, chunkHash,
+    rerankRank, rerankScore,
+  }) => ({
+    id, knowledgeId, versionId, semanticVersion, revision, sourceSetHash, sources, contentHash, pointerHash, chunkHash,
+    rank: rerankRank, score: rerankScore,
+  }));
+  expect(rows).toEqual(expected);
+  return rows;
+}
+
+const releaseIdentityFixture = {
+  id: 'chunk', knowledgeId: 'knowledge', versionId: 'version-id', semanticVersion: '1.0.0',
+  revision: 2, sourceSetHash: 'source-set', contentHash: 'content', pointerHash: 'pointer', chunkHash: 'chunk-hash',
+  sources: [{ sourceRef: 'source', sourceVersion: '1', sourceHash: 'source-hash', locator: null }],
+} satisfies DenseReleaseIdentity;
+const finalIdentityMutations = [
+  ['Knowledge ID', { knowledgeId: 'other-knowledge' }],
+  ['version ID', { versionId: 'other-version-id' }],
+  ['semantic version', { semanticVersion: '2.0.0' }],
+  ['source-set hash', { sourceSetHash: 'other-source-set' }],
+  ['source lineage', { sources: [{ ...releaseIdentityFixture.sources[0]!, sourceHash: 'other-source' }] }],
+  ['content hash', { contentHash: 'other-content' }],
+  ['chunk hash', { chunkHash: 'other-chunk-hash' }],
+] satisfies readonly (readonly [string, Partial<DenseReleaseIdentity>])[];
+
+test.each((['B', 'C'] as const).flatMap(route =>
+  finalIdentityMutations.map(([field, mutation]) => ({ route, field, mutation })),
+))('rejects $route final release with changed $field and unchanged rank, score and ID', ({ mutation }) => {
+  const expected = { ...releaseIdentityFixture, rank: 1, score: 0.9 };
+  const candidate = { ...releaseIdentityFixture, rerankRank: 1, rerankScore: 0.9 };
+  expect(() => captureDenseRelease([candidate], [expected])).not.toThrow();
+  expect(() => captureDenseRelease([{ ...candidate, ...mutation }], [expected])).toThrow();
+});
+
 const candidateBDictionary = {
   dictionarySetting: 'jieba_user,xiaoshuyin_022_test',
   dictionarySha256: '8e46659d808a38fec075eafcaf0b16d049e0b8fe474208f44b6be2222f9f0343',
 } as const;
-
-function referenceReciprocalRankFusion(dense: readonly { id: string }[], lexical: readonly LexicalRank[]) {
-  const densePositions = new Map(dense.map(({ id }, index) => [id, index + 1]));
-  const lexicalPositions = new Map(lexical.map(({ chunk_id }, index) => [chunk_id, index + 1]));
-  const ids = new Set([...densePositions.keys(), ...lexicalPositions.keys()]);
-  return [...ids].map(id => {
-    const densePosition = densePositions.get(id);
-    const lexicalPosition = lexicalPositions.get(id);
-    const denseTerm = densePosition === undefined ? 0 : 1 / (60 + densePosition);
-    const lexicalTerm = lexicalPosition === undefined ? 0 : 1 / (60 + lexicalPosition);
-    const denseDenominator = densePosition === undefined ? 1 : 60 + densePosition;
-    const lexicalDenominator = lexicalPosition === undefined ? 1 : 60 + lexicalPosition;
-    return {
-      id, score: denseTerm + lexicalTerm,
-      numerator: (densePosition === undefined ? 0 : lexicalDenominator) + (lexicalPosition === undefined ? 0 : denseDenominator),
-      denominator: denseDenominator * lexicalDenominator,
-    };
-  }).sort((left, right) => right.numerator * left.denominator - left.numerator * right.denominator ||
-    Buffer.compare(Buffer.from(left.id), Buffer.from(right.id)))
-    .slice(0, 20).map(({ id, score }) => ({ id, score }));
-}
 
 function candidateGold(ref: { knowledgeId: string; semanticVersion: string; contentHash: string; sourceSetHash: string }) {
   const template = goldFixture({ caseScopedMember: true });
@@ -494,13 +518,12 @@ test.each([{ route: 'C', title: 'C and opt-in B' }, { route: 'A', title: 'A' }] 
             const route = scenario.route;
             const attemptId = randomUUID();
             const decisions: { fingerprint: string; versions: string[] }[] = [];
-            type ProjectedChunk = { id: string; chunkHash: string; pointerHash: string; versionId: string };
-            const ranks: { transaction: number; admittedIds: string[]; projection: ProjectedChunk[]; rows: Ranked[] }[] = [];
+            const ranks: { transaction: number; admittedIds: string[]; projection: DenseReleaseIdentity[]; rows: Ranked[] }[] = [];
             const submitted: { id: string; hash: string }[][] = [];
             const returned: Awaited<ReturnType<ReturnType<typeof reranker.createReranker>['rerank']>>[] = [];
             const observedMetrics: object[] = [];
             const oracleMetrics: object[] = [];
-            let finalRows: { id: string; rank: number; score: number }[] = [];
+            let finalRows: DenseReleaseRow[] = [];
             const readPermissions: Parameters<RetrievalDependencies['readRerankPermission']>[1][] = [];
             const permissionReceipts: object[] = [];
             const queryPermissionRequests: Parameters<RetrievalDependencies['readQueryPermission']>[1][] = [];
@@ -510,7 +533,7 @@ test.each([{ route: 'C', title: 'C and opt-in B' }, { route: 'A', title: 'A' }] 
               denseRanks: CandidateBSelectionView['denseRanking'];
               fusedIds: readonly string[];
             }[] = [];
-            const lexicalRanks: { transaction: number; admittedIds: string[]; rows: LexicalRank[] }[] = [];
+            const lexicalRanks: { transaction: number; admittedIds: string[]; matchingCount: number; rows: LexicalRank[] }[] = [];
             const queryWire: { endpointHash: string; bodyHash: string }[] = [];
             const rerankWire: { endpointHash: string; bodyHash: string }[] = [];
             let preRanks: { id: string; score: number }[] = [];
@@ -580,25 +603,42 @@ test.each([{ route: 'C', title: 'C and opt-in B' }, { route: 'A', title: 'A' }] 
                 expect(identity).toEqual(scenario.scenario === 'empty' ? [] : expected);
                 const transaction = decisions.length + 1;
                 decisions.push({ fingerprint: snapshot.authorityFingerprint, versions: snapshot.versions.map(item => item.id) });
-                const projection: ProjectedChunk[] = [];
+                const projection: DenseReleaseIdentity[] = [];
                 const actualQuery = tx.query;
                 tx.query = new Proxy(actualQuery, { apply(target, client, args) {
                   const result = Reflect.apply(target, client, args);
                   const sql = typeof args[0] === 'string' ? args[0] : '';
                   if (sql.startsWith('SELECT id, chunk_pointer AS pointer,')) {
                     return Promise.resolve(result).then(result => {
-                      expect(args[1]).toEqual([eligible.versionId, eligible.ref.contentHash, eligible.ref.sourceSetHash, fingerprint]);
+                      const [versionId, contentHash, sourceSetHash, embeddingFingerprint] = args[1];
+                      const version = snapshot.versions.find(item => item.id === versionId);
+                      if (!version) throw new Error('Projection read lacks its same-transaction owner version');
+                      expect([contentHash, sourceSetHash, embeddingFingerprint])
+                        .toEqual([version.contentHash, version.sourceSetHash, fingerprint]);
+                      const { knowledgeId, semanticVersion, revision } = version;
+                      const sources = version.sources.map(({ sourceRef, sourceVersion, sourceHash, locator }) =>
+                        ({ sourceRef, sourceVersion, sourceHash, locator }));
                       for (const { id, chunkHash, pointerHash } of result.rows) {
-                        projection.push({ id, chunkHash, pointerHash, versionId: eligible.versionId });
+                        projection.push({ id, chunkHash, pointerHash, versionId, knowledgeId, semanticVersion, revision,
+                          contentHash, sourceSetHash, sources });
                       }
                       return result;
                     });
                   }
                   if (route === 'B' && sql.includes('WITH admitted AS MATERIALIZED') && sql.includes('ts_rank_cd(document, query, 0)')) {
-                    return Promise.resolve(result).then(result => {
-                      expect(args[1][2]).toBe(scenario.goldCase.query_text);
-                      expect(args[1][3]).toBe(20);
-                      lexicalRanks.push({ transaction, admittedIds: [...args[1][0]], rows: result.rows });
+                    return Promise.resolve(result).then(async result => {
+                      const [admittedIds, admittedTexts, lexicalQuery, cap] = args[1];
+                      expect(lexicalQuery).toBe(scenario.goldCase.query_text);
+                      expect(cap).toBe(20);
+                      const { rows: [count] } = await Reflect.apply(target, client, [
+                        `SELECT count(*)::int AS "matchingCount" FROM unnest($1::text[]) AS admitted(chunk_text)
+                          WHERE to_tsvector('public.jiebacfg'::regconfig, chunk_text) @@
+                            plainto_tsquery('public.jiebacfg'::regconfig, $2)`,
+                        [admittedTexts, lexicalQuery],
+                      ]);
+                      if (!count || !Number.isInteger(count.matchingCount)) throw new Error('Missing lexical match count');
+                      expect(result.rows).toHaveLength(Math.min(cap, count.matchingCount));
+                      lexicalRanks.push({ transaction, admittedIds: [...admittedIds], matchingCount: count.matchingCount, rows: result.rows });
                       return result;
                     });
                   }
@@ -695,7 +735,6 @@ test.each([{ route: 'C', title: 'C and opt-in B' }, { route: 'A', title: 'A' }] 
                 expect(returnValue!.providerRequestId).toBe(attemptId);
                 expect(readPermissions).toEqual([permission, permission]);
                 expect(ranks).toHaveLength(1);
-                finalRows = result.candidates.map(row => ({ id: row.id, rank: row.rerankRank, score: row.rerankScore }));
                 expect(rank!.admittedIds).toHaveLength(deriveKnowledgeChunks(eligible.body, config.maxInputChars).length);
                 expect(rank!.admittedIds).toEqual(expect.arrayContaining(rank!.rows.map(row => row.id)));
                 expect(rank!.rows.every(row => row.distance > 0.125)).toBe(true);
@@ -727,7 +766,9 @@ test.each([{ route: 'C', title: 'C and opt-in B' }, { route: 'A', title: 'A' }] 
                   expect(lexical!.rows).toEqual([...lexical!.rows].sort((left, right) =>
                     right.score - left.score || Buffer.compare(Buffer.from(left.chunk_id), Buffer.from(right.chunk_id))));
                   expect(lexical!.rows.every(row => row.score < lexicalSubstrate!.excludedScore)).toBe(true);
-                  const reference = referenceReciprocalRankFusion(rank!.rows, lexical!.rows);
+                  const reference = referenceHybridFusion('B',
+                    rank!.rows.map(({ id, distance: score }) => ({ id, score })),
+                    lexical!.rows.map(({ chunk_id: id, score }) => ({ id, score })), 20);
                   expect(selection!.fusedIds).toEqual(reference.map(row => row.id));
                   expect(lexical!.rows.some(row => selection!.fusedIds.includes(row.chunk_id) &&
                     !rank!.rows.some(denseRow => denseRow.id === row.chunk_id))).toBe(true);
@@ -736,27 +777,35 @@ test.each([{ route: 'C', title: 'C and opt-in B' }, { route: 'A', title: 'A' }] 
                   preRanks = rank!.rows.map(row => ({ id: row.id, score: row.distance }));
                 }
                 expect(permission!.candidates.map(row => row.id)).toEqual(preRanks.map(row => row.id));
+                const rankedProjection = new Map(rank!.projection.map(item => [item.id, item]));
                 for (const candidate of permission!.candidates) {
-                  expect(candidate).toMatchObject({ versionId: eligible.versionId, semanticVersion: eligible.ref.semanticVersion,
-                    sourceSetHash: eligible.ref.sourceSetHash, contentHash: eligible.ref.contentHash });
+                  const projected = rankedProjection.get(candidate.id);
+                  if (!projected) throw new Error('Authorized chunk is missing from the same-round projection');
+                  expect(projected).toMatchObject(candidate);
                   expect(submitted[0]!.find(item => item.id === candidate.id)?.hash).toBe(candidate.chunkHash);
                 }
                 expect(submitted[0]!.map(row => row.id)).toEqual(preRanks.map(row => row.id));
                 expect(returnValue!.results).toHaveLength(submitted[0]!.length);
-                expect(result.candidates.map(row => row.id)).toEqual(returnValue!.results.slice(0, 5).map(row => row.candidateId));
+                finalRows = captureDenseRelease(result.candidates, returnValue!.results.slice(0, 5).map(({ candidateId, rank, score }) => {
+                  const projected = rankedProjection.get(candidateId);
+                  if (!projected || !gold.members.some(member =>
+                    member.knowledge_id === projected.knowledgeId && member.knowledge_version === projected.semanticVersion &&
+                    member.knowledge_content_hash === projected.contentHash && member.source_set_hash === projected.sourceSetHash)) {
+                    throw new Error('Released chunk is missing its exact Gold member binding');
+                  }
+                  return { ...projected, rank, score };
+                }));
                 const positives = positive.expected_relevant.map(label => ({
                   knowledgeId: label.knowledge_id, version: label.knowledge_version, grade: label.gain,
                 }));
                 const labels: CaseLabels = { kind: 'POSITIVE', caseId: positive.case_id, dimensions: positive.evaluation_dimensions,
                   judgedCorpus: gold.members.map(item => ({ knowledgeId: item.knowledge_id, version: item.knowledge_version })), positives };
-                const row = (chunkId: string, rank: number, score: number): RawChunk => {
-                  expect(permission!.candidates.find(item => item.id === chunkId)?.versionId).toBe(eligible.versionId);
-                  return { chunkId, rank, score, knowledgeId: eligible.ref.knowledgeId, version: eligible.ref.semanticVersion };
-                };
-                const pre = preRanks.map((item, index) => row(item.id, index + 1, item.score));
-                const final = result.candidates.map(item => row(item.id, item.rerankRank, item.rerankScore));
-                expect(final.map(item => [item.chunkId, item.rank, item.score])).toEqual(
-                  returnValue!.results.slice(0, 5).map(item => [item.candidateId, item.rank, item.score]));
+                const pre: RawChunk[] = preRanks.map(({ id, score }, index) => {
+                  const { knowledgeId, semanticVersion } = rankedProjection.get(id)!;
+                  return { chunkId: id, rank: index + 1, score, knowledgeId, version: semanticVersion };
+                });
+                const final: RawChunk[] = finalRows.map(({ id, rank, score, knowledgeId, semanticVersion }) =>
+                  ({ chunkId: id, rank, score, knowledgeId, version: semanticVersion }));
                 for (const cutoff of [1, 2] as const) {
                   const common = { status: 'OBSERVED', attemptId, complete: true, eligibleCoverage: 'VERIFIED' } as const;
                   const before = scoreStage(labels, { ...common, stage: 'PRE', rawCap: 20, chunks: pre }, cutoff);
@@ -825,8 +874,8 @@ test.each([{ route: 'C', title: 'C and opt-in B' }, { route: 'A', title: 'A' }] 
               if (scenario.status === 'OK') {
                 const identityRows = ranks[0]!.projection;
                 const identities = new Map(identityRows.map(item => [item.id, {
-                  chunk: item.id, knowledge: eligible.ref.knowledgeId, version: eligible.ref.semanticVersion,
-                  source: eligible.ref.sourceSetHash, content: eligible.ref.contentHash,
+                  chunk: item.id, knowledge: item.knowledgeId, version: item.semanticVersion,
+                  source: item.sourceSetHash, content: item.contentHash,
                 }]));
                 const pre = preRanks.map((item, index) => ({
                   identity: identities.get(item.id)!, score: item.score, rank: index + 1,
@@ -885,14 +934,21 @@ test.each([{ route: 'C', title: 'C and opt-in B' }, { route: 'A', title: 'A' }] 
                     ...attempt, observedAt: time, status: 'COMPLETED', eligibilityCoverage: 'VERIFIED', feasibility: undefined,
                     branches: [
                       { ...attempt, name: 'dense', admitted, probes, rows: dense },
-                      ...(route === 'B' ? [{ ...attempt, name: 'lexical' as const, admitted, probes: lexicalProbes, rows: lexical }] : []),
+                      ...(route === 'B' ? [{
+                        ...attempt, name: 'lexical' as const, admitted, probes: lexicalProbes, rows: lexical,
+                        matchingCount: lexicalRanks[0]!.matchingCount,
+                      }] : []),
                     ],
                     stages: [
                       { ...attempt, name: 'pre', rows: pre }, { ...attempt, name: 'submitted', rows: submitted[0]!.map((item, index) => ({
                         identity: identities.get(item.id)!, rank: index + 1, score: preRanks[index]!.score,
                       })) },
                       { ...attempt, name: 'returned', rows: fullResponse },
-                      { ...attempt, name: 'final', rows: finalRows.map(item => ({ identity: identities.get(item.id)!, rank: item.rank, score: item.score })) },
+                      { ...attempt, name: 'final', rows: finalRows.map(item => ({
+                        identity: { chunk: item.id, knowledge: item.knowledgeId, version: item.semanticVersion,
+                          source: item.sourceSetHash, content: item.contentHash },
+                        rank: item.rank, score: item.score,
+                      })) },
                     ],
                     egress: { ...attempt, permission: 'VERIFIED', submittedUnder: binding.authority, returnedUnder: binding.authority,
                       physicalSends: queryTransport.mock.calls.length + send.mock.calls.length, sendsAfterRevocation: 0 },

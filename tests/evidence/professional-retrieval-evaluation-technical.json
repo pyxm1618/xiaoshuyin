@@ -851,5 +851,62 @@
     "redTestsFailedAsExpected": 2,
     "greenObservationTestsPassed": 249,
     "observationSourceSha256": "f43dec3eeeef30521abc13223e40f9ff0baa8e9c2e864e8f48442847624b401a"
+  },
+  "majorRemediation": {
+    "auditedHead": "24908140fdc53c79f4ac04d40ee7012dba7af991",
+    "auditRef": "https://github.com/pyxm1618/xiaoshuyin/pull/352#issuecomment-7429943453",
+    "stage": "BOUNDED_DEVELOPMENT_REMEDIATION",
+    "major01": {
+      "reproducedFalseAccepts": 6,
+      "nowRejected": 6,
+      "inheritedAuditControlsRejected": 21,
+      "legalOwnerWindowsVerified": {
+        "A": [
+          6,
+          4
+        ],
+        "B": [
+          23,
+          20
+        ]
+      }
+    },
+    "major02": {
+      "reproducedErasedFinalFields": 14,
+      "nowRejected": 14,
+      "actualFinalIdentityCaptured": [
+        "B",
+        "C"
+      ]
+    },
+    "strictJiebaPassed": 372,
+    "stockPassed": 377,
+    "targetedFailed": 0,
+    "targetedSkipped": 0,
+    "attempts": {
+      "A": 8,
+      "B": 9,
+      "C": 7
+    },
+    "candidateAReceiptSha256": "c1544d61c25362d47051861d1fe7096ea09fcfce6640a828284b7b584a866af1",
+    "candidateBCReceiptSha256": "779844537427e5e19174876e862d5328a83a45709d7b5bb1caa510ea1efdc9ed",
+    "strictVitestSha256": "ae9f98b9ee72271a84554812fc9f1d4e76d12554a969f6e197e0eae8286f1192",
+    "stockVitestSha256": "f21d09624d2508d0fd38638ec668dd4a8ce04565aef91dbd553bcadd3acd1089",
+    "redGreenLogSha256": {
+      "original-audit-fusion-red": "f4426e7023172af2f67b67baaebca42d9f54aaa7013d050f5c7076f5dd07e809",
+      "original-audit-release-red": "8e06a9b663a0617f0b2a555b7400fe787fbb08e619661c110f24f002242f6339",
+      "exact-audit-fusion-green": "c4bc9ade98db93058d36097ca20cf3222cd9614270a0d7ed103dbeac6f225789",
+      "exact-audit-release-green": "17b8c7214f4a63e9141e25e48f072fc60c7b7b0617c5d030692fc7f078dc7b92"
+    },
+    "technicalArchiveSha256": "7b3b946970569cfb8407cb1c99e84191ac1dfc4ff6298ea902a00860c01d6436",
+    "testPathSha256": {
+      "tests/ai-eval/professional-retrieval/integration.test.ts": "4949634c2c5f18686f62bc33f7d9d37ee18ab990d66b0a185cff01a2bc2832ed",
+      "tests/ai-eval/professional-retrieval/observations.test.ts": "9703371563c366f46c1dea72b592e98e286c1c7022de425477a9fa8766c598b5",
+      "tests/ai-eval/professional-retrieval/oracle.ts": "057dfa8c2c3eed64ecac6d22b443d36e40969ffbddb0481c8b6c2dc237dd46c3",
+      "tests/helpers/professional-retrieval-evaluation/observations.ts": "e6422628e47250806a5d1c77066dfd3befde1f67e085ef9dd90ffc6afe580d60"
+    },
+    "promptfoo": "INHERITED_EXACT_HISTORICAL_C_V06",
+    "additionalPromptfooExecutions": 0,
+    "additionalExternalModelCalls": 0
   }
 }

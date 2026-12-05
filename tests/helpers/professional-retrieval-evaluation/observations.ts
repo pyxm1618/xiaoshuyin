@@ -1,3 +1,5 @@
+import { referenceHybridFusion } from '../../ai-eval/professional-retrieval/oracle.js';
+
 const routes = ['A', 'B', 'C'] as const;
 const stageNames = ['pre', 'submitted', 'returned', 'final'] as const;
 const routeBranches = { A: ['dense', 'sparse'], B: ['dense', 'lexical'], C: ['dense'] } as const;
@@ -29,6 +31,7 @@ type Row = { identity: Chunk; rank: number; score: number };
 type Rows = { rows: readonly Row[]; evidence: string };
 type BranchTrace = Attempt & Rows & {
   name: Branch;
+  matchingCount?: number;
   admitted: readonly Chunk[];
   probes: readonly { identity: Chunk; dimension: string; outranksBoundary: boolean; evidence: string }[];
 };
@@ -292,11 +295,30 @@ function inspectTrace(
         failures.add('DENSE_PRE_RANK');
       }
     } else {
-      // Hybrid owners cap the fused list before the rerank dispatch boundary.
-      const branchUnionSize = new Set(branchRanked.map(identity => identity.chunk)).size;
-      const expectedFusedSize = Math.min(branchUnionSize, config.submitCap);
-      if (preRanked.length < expectedFusedSize) failures.add('INCOMPLETE_PRE_RANK');
-      if (preRanked.length > expectedFusedSize) failures.add('FUSED_PRE_CAP');
+      const native = routeBranches[observation.route].map(name => branches.get(name)!);
+      if (complete) {
+        for (const lane of native) {
+          const eligible = lane.name === 'lexical' ? lane.matchingCount : lane.admitted.length;
+          if (eligible === undefined || !count(eligible) || eligible > lane.admitted.length) {
+            unresolved.add('NATIVE_WINDOW_COUNT');
+          } else if (lane.rows.length !== Math.min(eligible, config.branches[lane.name]!)) {
+            failures.add('INCOMPLETE_NATIVE_WINDOW');
+          }
+          const direction = observation.route === 'B' && lane.name === 'dense' ? 1 : -1;
+          if (lane.rows.some((row, index) => {
+            const prior = lane.rows[index - 1];
+            return prior && (direction * (row.score - prior.score) < 0
+              || (prior.score === row.score && Buffer.compare(Buffer.from(prior.identity.chunk), Buffer.from(row.identity.chunk)) >= 0));
+          })) failures.add('NATIVE_RANK_ORDER');
+        }
+      }
+      const [dense, other] = native.map(lane => lane.rows.map(row => ({ id: row.identity.chunk, score: row.score })));
+      const expected = referenceHybridFusion(observation.route, dense!, other!, config.submitCap);
+      if (preRanked.length < expected.length) failures.add('INCOMPLETE_PRE_RANK');
+      if (preRanked.length > expected.length) failures.add('FUSED_PRE_CAP');
+      if (preRanked.length === expected.length && preRanked.some((row, index) => row.chunk !== expected[index]!.id)) {
+        failures.add('FUSED_PRE_ORDER');
+      }
     }
   }
   const resolved = (left: StageTrace, right: StageTrace) =>

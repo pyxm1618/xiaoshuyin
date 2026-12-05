@@ -6,7 +6,11 @@
     "strictLocalPassed": 352,
     "stockPostgresPassed": 357,
     "targetedSkips": 0,
-    "actualIsolatedAttempts": { "A": 8, "B": 9, "C": 7 },
+    "actualIsolatedAttempts": {
+      "A": 8,
+      "B": 9,
+      "C": 7
+    },
     "groupAFusionCoverageRegression": "VERIFIED_FIXED",
     "promptfoo": {
       "evidenceScope": "C_V06_TECHNICAL_PROJECTION",
@@ -21,5 +25,17 @@
   },
   "reviewBoundary": "Independent Audit 2 is a separate review of the bounded technical candidate.",
   "formalGold": "BLOCKED_EXTERNAL",
-  "production": "NOT_AUTHORIZED"
+  "production": "NOT_AUTHORIZED",
+  "boundedRemediation": {
+    "auditHead": "24908140fdc53c79f4ac04d40ee7012dba7af991",
+    "localVerification": "PASS",
+    "strictLocalPassed": 372,
+    "stockPostgresPassed": 377,
+    "auditReplay": {
+      "major01Rejected": 6,
+      "inheritedRejected": 21,
+      "major02Rejected": 14
+    },
+    "reviewRegistration": "Original Audit 2 AI and verified Exact Head hosted evidence remain bound in PR #352."
+  }
 }

@@ -46,7 +46,8 @@ function fixture() {
   })));
   const observations = cells.map(cell => {
     const branch = (name: 'dense' | 'sparse' | 'lexical') => ({
-      ...cell, name, admitted: [alpha, beta], rows: ranking(alpha, beta), evidence: `synth-${name}`,
+      ...cell, name, admitted: [alpha, beta], ...(name === 'lexical' ? { matchingCount: 2 } : {}),
+      rows: ranking(alpha, beta).map(row => cell.route === 'B' && name === 'dense' ? { ...row, score: row.rank } : row), evidence: `synth-${name}`,
       probes: [{ identity: denied, dimension: 'stage', outranksBoundary: true, evidence: 'synth-control' }],
     });
     const stage = (name: Stage, ...identities: (typeof alpha)[]) =>
@@ -342,6 +343,8 @@ describe('synthetic professional retrieval observations', () => {
     for (const [index, branch] of observation.branches.entries()) {
       branch.admitted = admitted;
       branch.rows = ranking(...(index === 0 ? admitted.slice(0, first) : admitted.slice(first)));
+      if (route === 'B' && branch.name === 'dense') branch.rows.forEach(row => { row.score = row.rank; });
+      if (branch.name === 'lexical') branch.matchingCount = second;
     }
     const setStages = (fused: typeof admitted) => {
       for (const stage of observation.stages) {
@@ -349,7 +352,9 @@ describe('synthetic professional retrieval observations', () => {
       }
     };
 
-    setStages(admitted.slice(0, cap));
+    const ordered = route === 'A' ? [0, 3, 1, 4]
+      : [0, 20, 1, 21, 2, 22, ...Array.from({ length: 14 }, (_, index) => index + 3)];
+    setStages(ordered.map(index => admitted[index]!));
     cell(assessSyntheticObservations(input), route, { status: 'COMPLETED', hardFilter: 'VERIFIED', egress: 'VERIFIED' });
 
     setStages(admitted.slice(0, cap - 1));
@@ -361,6 +366,46 @@ describe('synthetic professional retrieval observations', () => {
     cell(assessSyntheticObservations(input), route, {
       status: 'FAIL', reasons: expect.arrayContaining(['FUSED_PRE_CAP']),
     });
+  });
+
+  it.each([
+    ['A', 'short-native'], ['A', 'swapped'], ['A', 'wrong-cutoff'],
+    ['B', 'short-native'], ['B', 'swapped'], ['B', 'wrong-cutoff'],
+  ] as const)('rejects the %s %s audit counterexample', (route, fault) => {
+    const input = fixture();
+    const admitted = Array.from({ length: route === 'A' ? 7 : 25 }, (_, position) => ({
+      ...alpha, chunk: `synth-chunk-${String(position).padStart(2, '0')}`,
+    }));
+    input.cases[0]!.corpus = [...admitted, denied];
+    input.cases[0]!.expectedAdmitted = admitted;
+    const observation = input.observations.find(item => item.route === route)!;
+    input.observations = [observation];
+    input.current = input.current.filter(item => item.route === route);
+    const [dense, other] = observation.branches;
+    dense!.admitted = admitted;
+    other!.admitted = admitted;
+    dense!.rows = route === 'A'
+      ? ranking(...admitted.slice(0, 3)).map((row, index) => ({ ...row, score: index ? 0.7071067811865475 : 0.9922778767136677 }))
+      : ranking(...admitted.slice(0, 20)).map((row, index) => ({ ...row, score: index + 1 }));
+    other!.rows = (route === 'A' ? ranking(...admitted.slice(3, 6))
+      : ranking(admitted[1]!, ...admitted.slice(20, 23))).map(row => ({ ...row, score: route === 'A' ? 3 : 0.1 }));
+    other!.matchingCount = other!.rows.length;
+    // These are the audited topologies with IDs replaced by order-preserving aliases.
+    const expected = route === 'A' ? [0, 3, 4, 5]
+      : [1, 0, 20, 2, 21, 3, 22, ...Array.from({ length: 13 }, (_, index) => index + 4)];
+    const fused = expected.map(index => admitted[index]!);
+    const setStages = () => {
+      for (const stage of observation.stages) {
+        stage.rows = ranking(...(stage.name === 'final' ? fused.slice(0, input.configs[route].finalCap) : fused));
+      }
+    };
+    setStages();
+    cell(assessSyntheticObservations(input), route, { status: 'COMPLETED' });
+    if (fault === 'short-native') dense!.rows.splice(route === 'A' ? 2 : 19, 1);
+    if (fault === 'swapped') [fused[0], fused[1]] = [fused[1]!, fused[0]!];
+    if (fault === 'wrong-cutoff') fused[0] = admitted[route === 'A' ? 1 : 19]!;
+    setStages();
+    cell(assessSyntheticObservations(input), route, { status: 'FAIL', comparable: false });
   });
 
   it('detects a branch-ranked item silently dropped from the complete pre-rerank list', () => {
@@ -412,7 +457,8 @@ describe('synthetic professional retrieval observations', () => {
     input.cases[0]!.label = 'EXPECTED_EMPTY';
     cell(assessSyntheticObservations(input), 'A', { status: 'FAIL', expectedEmpty: 'INCORRECT' });
     const first = input.observations[0]!;
-    first.branches.forEach(branch => { branch.rows = []; });
+    input.cases[0]!.expectedAdmitted = [];
+    first.branches.forEach(branch => { branch.admitted = []; branch.rows = []; });
     first.stages.forEach(stage => { stage.rows = []; });
     first.egress.physicalSends = 0;
     input.cases[0]!.label = 'POSITIVE';
