@@ -1982,6 +1982,19 @@
       }
     },
     {
+      "id": "phase4-caregiver-protected-write-locks-migration-074",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/074_phase4_caregiver_protected_write_locks.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
       "id": "phase4-caregiver-plan-execution-migration-053",
       "match": {
         "kind": "EXACT",
