@@ -13,15 +13,18 @@ import {
   type InterventionEligibilityOwnerAdapters,
 } from '../../apps/server/api/src/services/intervention-eligibility.js';
 import { createInterventionDefinitionCandidate } from '../../apps/server/api/src/services/intervention-definitions.js';
+import { withDrizzleRlsTransaction } from '../../apps/server/api/src/db/drizzle-tx.js';
 import {
   composeInterventionProtectedUseLedger,
+  createProtectedInterventionUseAttempt,
   runProtectedInterventionUse,
+  withProtectedInterventionUse,
   ProtectedInterventionUseDenied,
   type ProtectedInterventionApprovalGuarantee,
   type ProtectedInterventionQualificationGuarantee,
   type ProtectedInterventionUseLedger,
   type ProtectedInterventionUseRequest,
-} from '../../apps/server/api/src/services/intervention-protected-use.js';
+} from '../../apps/server/api/src/services/intervention-professional-authority.js';
 import type { DigitalUseInterventionInclusionProvider } from '../../packages/scenes/digital-use/index.js';
 import { getProfessionalKnowledgeVersion } from '../../packages/domain/src/professional-knowledge-repository.js';
 import {
@@ -52,6 +55,8 @@ let qualification: ProtectedInterventionQualificationGuarantee;
 let approval: ProtectedInterventionApprovalGuarantee;
 let request: ProtectedInterventionUseRequest;
 let sourceRefs: string[];
+let requiredFactRefs: string[];
+let caseVersion: number;
 
 const scope = {
   product: 'V1' as const,
@@ -116,7 +121,7 @@ async function publishExactKnowledge(
     reviewerPersonId: reviewer.personId,
     scope,
     validFrom: new Date(now - 60_000).toISOString(),
-    validTo: new Date(now + 300_000).toISOString(),
+    validTo: null,
   };
   const qualificationProvider = { async resolve() { return qualificationResult; } };
   await recordKnowledgeReview({
@@ -154,7 +159,7 @@ async function publishExactKnowledge(
     publicationStatus: 'EFFECTIVE',
     reviewedAt: new Date(now - 1000).toISOString(),
     effectiveFrom: new Date(now - 1000).toISOString(),
-    effectiveTo: new Date(now + 300_000).toISOString(),
+    effectiveTo: null,
   };
   expect(matchesCurrentProfessionalApprovalProof(snapshot!, builtProof, new Date())).toBe(true);
   const release = await releaseKnowledgeVersion({
@@ -319,6 +324,13 @@ beforeAll(async () => {
     },
   });
   sourceRefs = [...definitionSemantic.professional_source_refs];
+  requiredFactRefs = [...new Set([
+    ...definitionSemantic.applicable_conditions,
+    ...definitionSemantic.exclusion_or_contraindication_conditions,
+  ].map(({ fact_ref }) => fact_ref))];
+  caseVersion = (await admin.query<{ version: number }>(
+    'SELECT version FROM cases WHERE id=$1', [caseId]
+  )).rows[0]!.version;
   await admin.query(
     `INSERT INTO staff_assignments (account_id,person_id,capability,scope_type,granted_by_account_id)
      VALUES ($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1)`,
@@ -391,6 +403,7 @@ beforeAll(async () => {
     actor: { accountId: family.accountId, personId: family.personId },
     familyId: family.familyId,
     caseId,
+    caseVersion,
     scenePackageVersion: 'v1',
     definition: {
       definitionId: definition.id,
@@ -401,6 +414,7 @@ beforeAll(async () => {
     },
     sourceRefs,
     approvalScope: 'DIGITAL_USE',
+    requiredFactRefs,
   };
 }, 60_000);
 
@@ -478,12 +492,56 @@ describe('G2 protected InterventionDefinition use', () => {
     ['qualification reviewer', () => ledger({ qualification: { ...qualification, reviewerPersonId: crypto.randomUUID() } }), 'PROTECTED_USE_QUALIFICATION_MISMATCH'],
     ['withdrawn approval', () => ledger({ approval: { ...approval, publicationStatus: 'WITHDRAWN' as const } }), 'PROTECTED_USE_APPROVAL_MISMATCH'],
     ['retired approval lifecycle', () => ledger({ approval: { ...approval, lifecycleStatus: 'RETIRED' as const } }), 'PROTECTED_USE_APPROVAL_MISMATCH'],
-    ['expired approval time', () => ledger({ now: () => Date.now() + 10_000_000 }), 'PROTECTED_USE_APPROVAL_MISMATCH'],
+    ['expired approval time', () => ledger({ approval: { ...approval, effectiveTo: new Date(Date.now() - 1_000).toISOString() } }), 'PROTECTED_USE_APPROVAL_MISMATCH'],
   ] as const)('denies %s with zero protected callback', async (_label, makeLedger, reason) => {
     const callback = vi.fn(async () => 'never');
     await expect(run(request, makeLedger(), callback))
       .rejects.toMatchObject({ code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE', reason });
     expect(callback).not.toHaveBeenCalled();
+  });
+
+  it('denies a finite qualification window on the committing root before the callback', async () => {
+    const callback = vi.fn(async () => 'never');
+    await expect(run(request, ledger({
+      qualification: { ...qualification, validTo: new Date(Date.now() + 60_000).toISOString() },
+    }), callback)).rejects.toMatchObject({
+      code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE',
+      reason: 'PROTECTED_USE_FINITE_BOUND_UNSUPPORTED',
+    });
+    expect(callback).not.toHaveBeenCalled();
+  });
+
+  it('permits a finite rollback-only probe and aborts at expiry before a positive', async () => {
+    const callback = vi.fn(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1_800));
+      return 'positive';
+    });
+    await expect(withDrizzleRlsTransaction(
+      fixture.pool,
+      {
+        familyId: family.familyId,
+        accountId: family.accountId,
+        personId: family.personId,
+        purpose: 'FAMILY_MANAGEMENT',
+      },
+      async (_tx, client) => {
+        const attempt = createProtectedInterventionUseAttempt(
+          client,
+          ledger({ qualification: { ...qualification, validTo: new Date(Date.now() + 1_200).toISOString() } }),
+          false
+        );
+        try {
+          const result = await withProtectedInterventionUse(client, request, attempt, callback);
+          throw new Error('ROLLBACK_ONLY_SENTINEL:' + result);
+        } finally {
+          await attempt.releaseAfterSettlement();
+        }
+      }
+    )).rejects.toMatchObject({
+      code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE',
+      reason: 'PROTECTED_USE_TIME_INVALID',
+    });
+    expect(callback).toHaveBeenCalledTimes(1);
   });
 
   it('denies when either independent source is unavailable, with zero callback', async () => {

@@ -1,3 +1,15 @@
+import type pg from 'pg';
+import {
+  matchesCurrentProfessionalApprovalProof,
+  type ProfessionalApprovalProof,
+  type ProfessionalKnowledgeVersionSnapshot,
+} from '../../../../../packages/domain/src/professional-knowledge.js';
+import type {
+  InternalPublicationUseBinding,
+} from '../../../../../packages/domain/src/professional-knowledge-repository.js';
+import { withDrizzleRlsTransaction } from '../db/drizzle-tx.js';
+import { withInternalPublicationUse } from './professional-knowledge.js';
+
 export type InterventionApprovalStatus = 'APPROVED' | 'DRAFT' | 'REJECTED' | 'REVOKED';
 export type InterventionPublicationStatus = 'PUBLISHED' | 'UNPUBLISHED';
 export type InterventionApprovalLifecycle = 'CURRENT' | 'RETIRED' | 'SUPERSEDED' | 'EXPIRED';
@@ -240,4 +252,637 @@ export async function requireInterventionProfessionalQualification(
     });
   }
   return { qualificationRef: proof.qualificationRef, scopeRef: proof.scopeRef };
+}
+
+/* ---------------------------------------------------------------------------
+ * G2 protected-use port (IPU-T05 / IPU-T08).
+ *
+ * The owner supplies the exact Definition/Knowledge/approval mapping, both
+ * independent guarantees and their lifetime. Production has no such source
+ * composition yet, so the default is UNAVAILABLE and can never authorize work.
+ * ------------------------------------------------------------------------- */
+
+export interface ProtectedInterventionDefinitionRef {
+  readonly definitionId: string;
+  readonly definitionVersion: number;
+  readonly contentHash: string;
+  readonly sceneId: string;
+  readonly interventionCode: string;
+}
+
+export interface ProtectedInterventionUseRequest {
+  readonly actor: { readonly accountId: string; readonly personId: string };
+  readonly familyId: string;
+  readonly caseId: string;
+  readonly caseVersion: number;
+  readonly scenePackageVersion: string;
+  readonly definition: ProtectedInterventionDefinitionRef;
+  readonly sourceRefs: readonly string[];
+  readonly approvalScope: string;
+  readonly requiredFactRefs: readonly string[];
+}
+
+export interface ProtectedInterventionQualificationGuarantee {
+  readonly qualificationRef: string;
+  readonly scopeRef: string;
+  readonly reviewerIdentityRef: string;
+  readonly reviewerAccountId: string;
+  readonly reviewerPersonId: string;
+  readonly staffAssignmentRef: string;
+  readonly status: 'VALID' | 'REVOKED' | 'EXPIRED' | 'UNVERIFIABLE';
+  readonly validFrom: string;
+  readonly validTo: string | null;
+}
+
+export interface ProtectedInterventionApprovalGuarantee {
+  readonly proofId: string;
+  readonly artifactIdentity: string;
+  readonly status: 'APPROVED' | 'REJECTED' | 'REVOKED';
+  readonly publicationStatus: 'EFFECTIVE' | 'WITHDRAWN';
+  readonly lifecycleStatus: 'CURRENT' | 'RETIRED' | 'SUPERSEDED' | 'EXPIRED';
+  readonly reviewedAt: string;
+  readonly effectiveFrom: string;
+  readonly effectiveTo: string | null;
+}
+
+export interface ProtectedInterventionUseWitness {
+  readonly publication: InternalPublicationUseBinding;
+  readonly version: ProfessionalKnowledgeVersionSnapshot;
+  readonly proof: ProfessionalApprovalProof;
+  readonly artifactIdentity: string;
+  readonly request: ProtectedInterventionUseRequest;
+}
+
+export type ProtectedInterventionUseDenialReason =
+  | 'PROTECTED_USE_MAPPING_MISSING'
+  | 'PROTECTED_USE_DEFINITION_MISMATCH'
+  | 'PROTECTED_USE_SCENE_MISMATCH'
+  | 'PROTECTED_USE_SOURCE_MISMATCH'
+  | 'PROTECTED_USE_APPROVAL_MISMATCH'
+  | 'PROTECTED_USE_QUALIFICATION_MISMATCH'
+  | 'PROTECTED_USE_QUALIFICATION_UNAVAILABLE'
+  | 'PROTECTED_USE_APPROVAL_UNAVAILABLE'
+  | 'PROTECTED_USE_SCENE_BINDING_MISMATCH'
+  | 'PROTECTED_USE_TIME_INVALID'
+  | 'PROTECTED_USE_FINITE_BOUND_UNSUPPORTED'
+  | 'PROTECTED_USE_ARTIFACT_IDENTITY_MISSING';
+
+export interface ProtectedInterventionUseLedger {
+  acquire(
+    tx: pg.PoolClient,
+    request: ProtectedInterventionUseRequest
+  ): Promise<
+    | {
+        readonly status: 'ACQUIRED';
+        readonly witness: ProtectedInterventionUseWitness;
+        readonly authorityProvider: InterventionProfessionalAuthorityProvider;
+        readonly finiteDeadline: string | null;
+        releaseAfterSettlement(): Promise<void>;
+      }
+    | { readonly status: 'UNAVAILABLE'; readonly reason: ProtectedInterventionUseDenialReason }
+  >;
+}
+
+/** Independent authority source. A missing or revoked source never authorizes. */
+export interface ProtectedInterventionUseDependency<T> {
+  acquire(
+    request: ProtectedInterventionUseRequest,
+    tx: pg.PoolClient
+  ): Promise<
+    | { readonly status: 'ACQUIRED'; readonly value: T; release(): Promise<void> }
+    | { readonly status: 'UNAVAILABLE' }
+  >;
+}
+
+export const unavailableProductionInterventionProtectedUseLedger: ProtectedInterventionUseLedger =
+  Object.freeze({
+    async acquire() {
+      return { status: 'UNAVAILABLE', reason: 'PROTECTED_USE_MAPPING_MISSING' } as const;
+    },
+  });
+
+function nonEmpty(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function instant(value: unknown): number | null {
+  if (typeof value !== 'string' || value.trim().length === 0) return null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function normalizedRefs(values: readonly string[]): string[] {
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))].sort();
+}
+
+function sameRefs(a: readonly string[], b: readonly string[]): boolean {
+  const left = normalizedRefs(a);
+  const right = normalizedRefs(b);
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+
+function earliestInstant(values: readonly (string | null)[]): string | null {
+  let earliest: { raw: string; at: number } | null = null;
+  for (const value of values) {
+    if (value === null) continue;
+    const at = instant(value);
+    if (at === null) return value;
+    if (earliest === null || at < earliest.at) earliest = { raw: value, at };
+  }
+  return earliest?.raw ?? null;
+}
+
+function earlierDeadline(a: string | null, b: string | null): string | null {
+  if (a === null) return b;
+  if (b === null) return a;
+  const left = instant(a);
+  const right = instant(b);
+  if (left === null) return a;
+  if (right === null) return b;
+  return left <= right ? a : b;
+}
+
+function withinWindow(from: string, to: string | null, now: number): boolean {
+  const startsAt = instant(from);
+  const endsAt = to === null ? null : instant(to);
+  return startsAt !== null && startsAt <= now && (to === null || (endsAt !== null && endsAt > now));
+}
+
+/**
+ * Exact mapping verification across Definition, Knowledge semantics/sources,
+ * Scene/package, approval proof, reviewer/Staff, qualification and time.
+ * Every ambiguity or unrepresentable value denies the use.
+ */
+export function verifyProtectedInterventionUseMapping(input: {
+  readonly request: ProtectedInterventionUseRequest;
+  readonly version: ProfessionalKnowledgeVersionSnapshot;
+  readonly proof: ProfessionalApprovalProof;
+  readonly artifactIdentity: string;
+  readonly qualification: ProtectedInterventionQualificationGuarantee;
+  readonly approval: ProtectedInterventionApprovalGuarantee;
+  readonly now: number;
+}): ProtectedInterventionUseDenialReason | null {
+  const { request, version, proof, qualification, approval, now } = input;
+
+  if (!nonEmpty(input.artifactIdentity)) return 'PROTECTED_USE_ARTIFACT_IDENTITY_MISSING';
+
+  const exactDefinition = version.scope.interventionDefinitionRef ?? null;
+  if (
+    exactDefinition === null ||
+    exactDefinition.definitionId !== request.definition.definitionId ||
+    exactDefinition.definitionVersion !== request.definition.definitionVersion ||
+    exactDefinition.contentHash !== request.definition.contentHash
+  ) {
+    return 'PROTECTED_USE_DEFINITION_MISMATCH';
+  }
+
+  if (
+    version.scope.sceneCode !== request.definition.sceneId ||
+    version.scope.scenePackageVersion !== request.scenePackageVersion ||
+    proof.scope.sceneCode !== request.definition.sceneId ||
+    proof.scope.scenePackageVersion !== request.scenePackageVersion
+  ) {
+    return 'PROTECTED_USE_SCENE_MISMATCH';
+  }
+
+  if (!sameRefs(version.sources.map((source) => source.sourceRef), request.sourceRefs)) {
+    return 'PROTECTED_USE_SOURCE_MISMATCH';
+  }
+
+  if (
+    version.lifecycleStatus !== 'PUBLISHED' ||
+    version.reviewState !== 'CURRENT' ||
+    version.validityState !== 'VALID' ||
+    version.releasedAt === null ||
+    !matchesCurrentProfessionalApprovalProof(version, proof, new Date(now))
+  ) {
+    return 'PROTECTED_USE_APPROVAL_MISMATCH';
+  }
+
+  if (
+    approval.proofId !== proof.proofId ||
+    approval.artifactIdentity !== input.artifactIdentity ||
+    approval.status !== 'APPROVED' ||
+    approval.publicationStatus !== 'EFFECTIVE' ||
+    approval.lifecycleStatus !== 'CURRENT' ||
+    approval.reviewedAt !== proof.reviewedAt ||
+    approval.effectiveFrom !== proof.effectiveFrom ||
+    approval.effectiveTo !== proof.effectiveTo ||
+    !withinWindow(approval.effectiveFrom, approval.effectiveTo, now)
+  ) {
+    return 'PROTECTED_USE_APPROVAL_MISMATCH';
+  }
+
+  if (
+    qualification.qualificationRef !== proof.qualificationRef ||
+    qualification.reviewerIdentityRef !== proof.reviewerIdentity ||
+    qualification.reviewerAccountId !== proof.reviewerAccountId ||
+    qualification.reviewerPersonId !== proof.reviewerPersonId ||
+    qualification.staffAssignmentRef !== proof.staffAssignmentRef ||
+    qualification.scopeRef !== request.approvalScope
+  ) {
+    return 'PROTECTED_USE_QUALIFICATION_MISMATCH';
+  }
+  if (qualification.status !== 'VALID') return 'PROTECTED_USE_QUALIFICATION_UNAVAILABLE';
+  if (!withinWindow(qualification.validFrom, qualification.validTo, now)) {
+    return 'PROTECTED_USE_TIME_INVALID';
+  }
+
+  const sceneBinding = version as {
+    readonly knowledgeId?: string;
+    readonly semanticVersion?: string;
+    readonly contentHash?: string;
+    readonly sourceSetHash?: string;
+  };
+  if (
+    sceneBinding.knowledgeId !== proof.knowledgeId ||
+    sceneBinding.semanticVersion !== proof.semanticVersion ||
+    sceneBinding.contentHash !== proof.contentHash ||
+    sceneBinding.sourceSetHash !== proof.sourceSetHash
+  ) {
+    return 'PROTECTED_USE_SCENE_BINDING_MISMATCH';
+  }
+
+  return null;
+}
+
+function matchesAuthorityRequest(
+  left: InterventionProfessionalAuthorityRequest,
+  right: ProtectedInterventionUseRequest
+): boolean {
+  return (
+    left.definitionId === right.definition.definitionId &&
+    left.definitionVersion === right.definition.definitionVersion &&
+    left.contentHash === right.definition.contentHash &&
+    left.sceneId === right.definition.sceneId &&
+    left.approvalScope === right.approvalScope &&
+    sameRefs(left.sourceRefs, right.sourceRefs)
+  );
+}
+
+function authorityProof(
+  request: ProtectedInterventionUseRequest,
+  witness: {
+    readonly proof: ProfessionalApprovalProof;
+    readonly artifactIdentity: string;
+    readonly version: ProfessionalKnowledgeVersionSnapshot;
+    readonly qualification: ProtectedInterventionQualificationGuarantee;
+    readonly approval: ProtectedInterventionApprovalGuarantee;
+  }
+): InterventionProfessionalAuthorityProof {
+  const { proof, qualification, approval, version, artifactIdentity } = witness;
+  return {
+    approvalProofRef: proof.proofId,
+    artifactIdentity,
+    definitionId: request.definition.definitionId,
+    definitionVersion: request.definition.definitionVersion,
+    contentHash: request.definition.contentHash,
+    sourceRefs: [...request.sourceRefs],
+    approvalScope: request.approvalScope,
+    reviewerIdentityRef: qualification.reviewerIdentityRef,
+    staffAuthority: {
+      assignmentRef: qualification.staffAssignmentRef,
+      capability: 'PROFESSIONAL_REVIEW',
+      scopeRef: 'GLOBAL',
+      status: qualification.status,
+    },
+    professionalQualification: {
+      qualificationRef: qualification.qualificationRef,
+      scopeRef: request.approvalScope,
+      status: qualification.status,
+    },
+    reviewStatus: approval.status,
+    publicationStatus: 'PUBLISHED',
+    lifecycleStatus: approval.lifecycleStatus,
+    reviewedAt: proof.reviewedAt,
+    effectiveFrom: proof.effectiveFrom,
+    effectiveTo: proof.effectiveTo,
+    publishedAt: version.releasedAt ?? proof.effectiveFrom,
+  };
+}
+
+function authorityProvider(
+  request: ProtectedInterventionUseRequest,
+  witness: {
+    readonly proof: ProfessionalApprovalProof;
+    readonly artifactIdentity: string;
+    readonly version: ProfessionalKnowledgeVersionSnapshot;
+    readonly qualification: ProtectedInterventionQualificationGuarantee;
+    readonly approval: ProtectedInterventionApprovalGuarantee;
+  }
+): InterventionProfessionalAuthorityProvider {
+  return {
+    async resolve(input) {
+      return matchesAuthorityRequest(input, request)
+        ? authorityProof(request, witness)
+        : null;
+    },
+    async revalidate(input) {
+      return matchesAuthorityRequest(input, request) &&
+        input.approvalProofRef === witness.proof.proofId &&
+        input.artifactIdentity === witness.artifactIdentity
+        ? authorityProof(request, witness)
+        : null;
+    },
+  };
+}
+
+/**
+ * Compose the exact mapping with two independent, revocable authority sources.
+ * Both guarantees must agree with the persisted Knowledge/approval facts, and
+ * both are released only after the owning transaction has settled.
+ */
+export function composeInterventionProtectedUseLedger(input: {
+  readonly version: ProfessionalKnowledgeVersionSnapshot;
+  readonly proof: ProfessionalApprovalProof;
+  readonly artifactIdentity: string;
+  readonly qualification: ProtectedInterventionUseDependency<ProtectedInterventionQualificationGuarantee>;
+  readonly approval: ProtectedInterventionUseDependency<ProtectedInterventionApprovalGuarantee>;
+  readonly now?: () => number;
+}): ProtectedInterventionUseLedger {
+  return {
+    async acquire(tx, request) {
+      const now = (input.now ?? Date.now)();
+      const qualification = await input.qualification.acquire(request, tx);
+      if (qualification.status !== 'ACQUIRED') {
+        return { status: 'UNAVAILABLE', reason: 'PROTECTED_USE_QUALIFICATION_UNAVAILABLE' } as const;
+      }
+      const approval = await input.approval.acquire(request, tx);
+      if (approval.status !== 'ACQUIRED') {
+        await qualification.release();
+        return { status: 'UNAVAILABLE', reason: 'PROTECTED_USE_APPROVAL_UNAVAILABLE' } as const;
+      }
+      const denial = verifyProtectedInterventionUseMapping({
+        request,
+        version: input.version,
+        proof: input.proof,
+        artifactIdentity: input.artifactIdentity,
+        qualification: qualification.value,
+        approval: approval.value,
+        now,
+      });
+      if (denial !== null) {
+        await approval.release();
+        await qualification.release();
+        return { status: 'UNAVAILABLE', reason: denial } as const;
+      }
+      const witness: ProtectedInterventionUseWitness = {
+        publication: {
+          accountId: request.actor.accountId,
+          personId: request.actor.personId,
+          familyId: request.familyId,
+          caseId: request.caseId,
+          purpose: 'FAMILY_MANAGEMENT',
+          versionId: input.version.id,
+          revision: input.version.revision,
+          proof: {
+            proofId: input.proof.proofId,
+            knowledgeId: input.proof.knowledgeId,
+            semanticVersion: input.proof.semanticVersion,
+            contentHash: input.proof.contentHash,
+            sourceSetHash: input.proof.sourceSetHash,
+            semanticBindingHash: input.proof.semanticBindingHash!,
+            scope: input.proof.scope,
+            reviewerIdentity: input.proof.reviewerIdentity,
+            reviewerAccountId: input.proof.reviewerAccountId,
+            reviewerPersonId: input.proof.reviewerPersonId,
+            staffAssignmentRef: input.proof.staffAssignmentRef,
+            qualificationRef: input.proof.qualificationRef,
+            qualificationScope: input.proof.qualificationScope,
+            reviewedAt: input.proof.reviewedAt,
+            effectiveFrom: input.proof.effectiveFrom,
+            effectiveTo: input.proof.effectiveTo,
+            professionalContentPackageRef: input.proof.professionalContentPackageRef ?? null,
+          },
+        },
+        version: input.version,
+        proof: input.proof,
+        artifactIdentity: input.artifactIdentity,
+        request,
+      };
+      return {
+        status: 'ACQUIRED',
+        witness,
+        authorityProvider: authorityProvider(request, {
+          proof: input.proof,
+          artifactIdentity: input.artifactIdentity,
+          version: input.version,
+          qualification: qualification.value,
+          approval: approval.value,
+        }),
+        finiteDeadline: earliestInstant([
+          input.proof.effectiveTo,
+          qualification.value.validTo,
+          approval.value.effectiveTo,
+        ]),
+        async releaseAfterSettlement() {
+          await approval.release();
+          await qualification.release();
+        },
+      } as const;
+    },
+  };
+}
+
+export class ProtectedInterventionUseDenied extends Error {
+  readonly code = 'INTERVENTION_PROTECTED_USE_UNAVAILABLE';
+  readonly statusCode = 409;
+  constructor(readonly reason: ProtectedInterventionUseDenialReason) {
+    super(reason);
+  }
+}
+
+const liveAttempts = new WeakSet<ProtectedInterventionUseAttempt>();
+
+/**
+ * Owning-transaction-private attempt scope. Only the transaction root creates
+ * it, it is bound to one checked-out client, and it is single-use.
+ */
+export class ProtectedInterventionUseAttempt {
+  readonly #client: pg.PoolClient;
+  readonly #ledger: ProtectedInterventionUseLedger;
+  readonly #requireUnbounded: boolean;
+  #release: (() => Promise<void>) | null = null;
+  #used = false;
+  #released = false;
+
+  constructor(
+    client: pg.PoolClient,
+    ledger: ProtectedInterventionUseLedger,
+    requireUnbounded: boolean
+  ) {
+    this.#client = client;
+    this.#ledger = ledger;
+    this.#requireUnbounded = requireUnbounded;
+    liveAttempts.add(this);
+  }
+
+  get client(): pg.PoolClient { return this.#client; }
+  get ledger(): ProtectedInterventionUseLedger { return this.#ledger; }
+  get requireUnbounded(): boolean { return this.#requireUnbounded; }
+
+  bindRelease(release: () => Promise<void>): void {
+    if (this.#release !== null) throw new ProtectedInterventionUseDenied('PROTECTED_USE_MAPPING_MISSING');
+    this.#release = release;
+  }
+
+  take(): boolean {
+    if (this.#used || this.#released) return false;
+    this.#used = true;
+    return true;
+  }
+
+  async releaseAfterSettlement(): Promise<void> {
+    if (this.#released) return;
+    this.#released = true;
+    liveAttempts.delete(this);
+    if (this.#release !== null) await this.#release();
+  }
+}
+
+export function createProtectedInterventionUseAttempt(
+  client: pg.PoolClient,
+  ledger: ProtectedInterventionUseLedger,
+  requireUnbounded = true
+): ProtectedInterventionUseAttempt {
+  return new ProtectedInterventionUseAttempt(client, ledger, requireUnbounded);
+}
+
+function isLiveAttempt(value: unknown): value is ProtectedInterventionUseAttempt {
+  return value instanceof ProtectedInterventionUseAttempt && liveAttempts.has(value);
+}
+
+interface PublicationDeadline {
+  readonly valid: boolean;
+  readonly validUntil: string | null;
+}
+
+async function readPublicationDeadline(
+  tx: pg.PoolClient,
+  binding: InternalPublicationUseBinding,
+  startedAt: Date
+): Promise<PublicationDeadline & { readonly remainingMs: number | null }> {
+  const { accountId, personId, familyId, caseId, purpose, versionId, revision, proof } = binding;
+  const witness = JSON.stringify({ accountId, personId, familyId, caseId, purpose, versionId, revision, proof });
+  const { rows: [decision] } = await tx.query<{
+    valid: boolean;
+    valid_until: Date | null;
+    remaining_ms: number | null;
+  }>(
+    `SELECT valid, valid_until,
+            CASE WHEN valid_until IS NULL THEN NULL
+                 ELSE extract(epoch FROM valid_until - $2::timestamptz)::double precision * 1000
+            END AS remaining_ms
+       FROM app.validate_professional_publication_use($1)`,
+    [witness, startedAt]
+  );
+  return {
+    valid: decision?.valid === true,
+    validUntil: decision?.valid_until ? decision.valid_until.toISOString() : null,
+    remainingMs: decision?.remaining_ms ?? null,
+  };
+}
+
+async function fenceDeadline(tx: pg.PoolClient, validUntil: string | null): Promise<void> {
+  if (validUntil === null) return;
+  const { rows: [fence] } = await tx.query<{ valid: boolean }>(
+    'SELECT clock_timestamp() < $1::timestamptz AS valid',
+    [validUntil]
+  );
+  if (fence?.valid !== true) throw new ProtectedInterventionUseDenied('PROTECTED_USE_TIME_INVALID');
+}
+
+export type ProtectedInterventionBoundaryCheck = () => Promise<void>;
+
+/**
+ * Narrow operation on the caller's exact checked-out transaction. Independent
+ * sources are acquired before G1; G1 supplies the internal publication/Staff
+ * interval; the DB-clock deadline is obtained from the existing 072 entry point
+ * on the already-locked transaction and enforced before/after protected work.
+ */
+export async function withProtectedInterventionUse<T>(
+  tx: pg.PoolClient,
+  request: ProtectedInterventionUseRequest,
+  attempt: ProtectedInterventionUseAttempt,
+  localUse: (
+    tx: pg.PoolClient,
+    witness: ProtectedInterventionUseWitness,
+    authority: InterventionProfessionalAuthorityProvider,
+    checkBoundary: ProtectedInterventionBoundaryCheck
+  ) => Promise<T>
+): Promise<T> {
+  if (!isLiveAttempt(attempt) || attempt.client !== tx || !attempt.take()) {
+    throw new ProtectedInterventionUseDenied('PROTECTED_USE_MAPPING_MISSING');
+  }
+
+  const { rows: [start] } = await tx.query<{ started_at: Date }>(
+    'SELECT clock_timestamp() AS started_at'
+  );
+  const acquired = await attempt.ledger.acquire(tx, request);
+  if (acquired.status !== 'ACQUIRED') throw new ProtectedInterventionUseDenied(acquired.reason);
+  attempt.bindRelease(acquired.releaseAfterSettlement);
+
+  return withInternalPublicationUse(tx, acquired.witness.publication, async (protectedTx) => {
+    if (protectedTx !== tx) throw new ProtectedInterventionUseDenied('PROTECTED_USE_MAPPING_MISSING');
+
+    const deadline = await readPublicationDeadline(tx, acquired.witness.publication, start!.started_at);
+    if (!deadline.valid || (deadline.remainingMs !== null && deadline.remainingMs <= 0)) {
+      throw new ProtectedInterventionUseDenied('PROTECTED_USE_TIME_INVALID');
+    }
+    const effectiveDeadline = earlierDeadline(deadline.validUntil, acquired.finiteDeadline);
+    if (attempt.requireUnbounded && effectiveDeadline !== null) {
+      throw new ProtectedInterventionUseDenied('PROTECTED_USE_FINITE_BOUND_UNSUPPORTED');
+    }
+
+    const checkBoundary = () => fenceDeadline(tx, effectiveDeadline);
+    await checkBoundary();
+    const result = await localUse(protectedTx, acquired.witness, acquired.authorityProvider, checkBoundary);
+    await checkBoundary();
+    return result;
+  });
+}
+
+/**
+ * Root-owned committing interval. The owning READ COMMITTED transaction is
+ * created here; the exact request is prepared inside it, the independent
+ * guarantees are acquired before G1, protected work runs inside the callback,
+ * and guarantees are released only after the transaction has actually settled.
+ * A normal committing positive is bounded to fully unbounded owner windows.
+ */
+export async function runProtectedInterventionUse<T>(input: {
+  readonly pool: pg.Pool;
+  readonly scope: {
+    readonly familyId: string;
+    readonly accountId: string;
+    readonly personId: string;
+  };
+  readonly prepare: (tx: pg.PoolClient) => Promise<ProtectedInterventionUseRequest>;
+  readonly ledger: ProtectedInterventionUseLedger;
+  readonly localUse: (
+    tx: pg.PoolClient,
+    witness: ProtectedInterventionUseWitness,
+    authority: InterventionProfessionalAuthorityProvider,
+    checkBoundary: ProtectedInterventionBoundaryCheck
+  ) => Promise<T>;
+}): Promise<T> {
+  const state: { attempt: ProtectedInterventionUseAttempt | null } = { attempt: null };
+  try {
+    return await withDrizzleRlsTransaction(
+      input.pool,
+      {
+        familyId: input.scope.familyId,
+        accountId: input.scope.accountId,
+        personId: input.scope.personId,
+        purpose: 'FAMILY_MANAGEMENT',
+      },
+      async (_tx, client) => {
+        const request = await input.prepare(client);
+        state.attempt = createProtectedInterventionUseAttempt(client, input.ledger, true);
+        return withProtectedInterventionUse(client, request, state.attempt, input.localUse);
+      }
+    );
+  } finally {
+    const pending = state.attempt;
+    if (pending !== null) await pending.releaseAfterSettlement();
+  }
 }
