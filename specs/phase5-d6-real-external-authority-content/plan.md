@@ -1,5 +1,9 @@
 # Phase 5 / D6 — Implementation Plan
 
+## Additive D6-09 dependency plan
+
+Use [internal-publication-use-plan.md](contracts/internal-publication-use-plan.md), 017 PKU-01–04 and 017 T1707–T1709 for the internal publication/Staff protected interval. New acquisition is RC-only SHARE NOWAIT / AUTH_ACCOUNT try, not the originally underspecified blocking version→reviewer order. D6 coordinates existing sources and adapters only; 017 owns the exact 072 migration/repository/helper and 016 owns its later consumer port. No production source is enabled by candidate preparation, the historical #107 delivery or this planning delta. Owner authorization in this session covers preparation only; exact changed-artifact Audit 1, Planning Freeze and the separate effective admission precede mechanism development.
+
 ## Upstream Traceability
 
 Project V1-C24, V1-C25, V1-C34, V1-C35, V1-C37, V1-X01, V1-X14, V1-C40, Digital Use A4003/A5001/A5002/01000, and V1 Technical Design §6.6, §27, §27B.1, §28.10, §32.9A, and §40 through requirements D6-01 to D6-08 in [spec.md](spec.md). Preserve the existing C2 Safety production entry, C3 Staff Assignment authority graph, Slice 16 intervention contract reconciliation, and Slice 17 professional knowledge lifecycle.
