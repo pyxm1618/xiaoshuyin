@@ -1149,3 +1149,40 @@ node .specify/scripts/tests/run-governance-tests.mjs
 ```
 
 **禁止**：rebase、force push、为通过测试删除 Final 断言、回退 header / runtime-env / semantic equivalence、修改 `Docs/**` 或 Slice 1。
+
+## FE003 R2 窄读取规划 — PROPOSED（2026-12-02）
+
+Goal：当前有权管理Case的账号能读取可披露变化、下一步或等待、获准现实支持；来源不明时明确待核实。Spec：本目录FR-R2-01–06。保持冻结Node26.13.0/ESM/Fastify、PostgreSQL/RLS、Zod/OpenAPI类型链；不加依赖、迁移、后台平台或UI。本节只规划，不触原W1创建来源段或其实现。
+
+### 传输候选与最小语义形状（待根审核，不冻结协议）
+
+推荐先审已有GET /api/v1/cases/:id上的显式独立R2语义：复用Case解析/授权，保持普通CaseResponse七字段；需根审核如何显式选择及采用严格独立DTO，不能直接向旧strict消费者追加字段。若现有GET约束不能容纳，再交根裁决最小只读入口，不由开发者新增路由。禁止用listCases扩展全家庭敏感摘要或新建/cases/current。
+
+最小语义只含：①当前Case/version与本次投影的来源身份；②基准是否真实可核验、比较是否可作；③确有来源且当前可披露的变化；④逐动作资格、公开等待条件或待核实；⑤可披露Safety状态及真实支持出口或不可用。以上是概念字段组，不是已发布JSON。无法比较不得通过changes=[]暗示无变化；当前事实与比较结果分开。未获准披露的内容不返回原文/隐私来源详情。不得新建回访历史或把GET记录当基准；跨设备基准必须已有真实owner来源才能启用。
+
+### 源合同与边界
+
+| 源owner | 实际可复用能力 | 尚须签回的最小输入；缺失行为 |
+|---|---|---|
+| 002 / Authorization | current Family、CASE_READ、Case metadata、统一详情404 | 真实基准来源、viewer/Case/purpose/version验证与失效；未提供则比较不可核实 |
+| 008 Formulation | current读取与历史依赖语义 | 首页用途/披露权限、CURRENT/NEEDS_REVIEW/替代/撤回处理、引用版本；未交则不展示结论原文 |
+| 012 Scene | 同案Scene/节点/确定性命令gate | 各候选动作同源正向资格、公开原因/等待与重入目标、一致性边界；未交则动作尚未核实，不推断可提交 |
+| Safety（009既有范围及实际公开投影owner） | HOLD状态与内部风险控制 | 当前可披露原因许可/版本；内部RiskEvent回执不公开，缺许可则原因不可用 |
+| Referral / 支持资源实际发布owner | 归属与真实可用源尚未交 | 有效资源、受众/地域/用途、发布/撤销身份、真实联系能力；缺则出口不可用，009不代建Referral |
+
+未交源是实施阻断或精确分项unknown输入，不是创建虚假provider/default成功的许可。各owner提供具名签回后冻结最小DTO和错误/不可用语义；依现有purposes授权，不发明新的用途值。冻结前只做源合同/验收准备，不能据本计划写生产代码。
+
+### 最小文件和执行次序
+
+1. 当前规划仅改002 spec/plan及独立[r2-tasks.md](r2-tasks.md)；原tasks.md受finite legacy baseline保护，保持字节不变，沿W1独立任务清单先例接续；不改Docs、registry、正式contracts/generated、代码或历史完成勾选。规划Freeze/Audit1前，核对FR-017无内容约束的窄例外和来源表，任何未解决项保留BLOCKED。
+2. 获实施授权后，由002按真实source contracts最小改动Case route及必要聚合函数；共享Zod/OpenAPI源、两份生成件与既有Case API YAML须单写入人串行。具体文件准入依现有ownership及同级AUTH-V1T-139结果，不在本PR自授权。只读聚合不应复制008/012命令或Risk原始表。
+3. 测试先行：沿现有tests/integration/cases-read.test.ts、cases-authorization.test.ts、cases-scope.test.ts及当前OpenAPI合同测试扩展R2；真实PG验证RLS/授权及读取无任何Case/event/audit/Receipt/Referral写入。精确最终文件和命令在传输/源冻结后登记，不以目前不存在的接口做假RED或PASS。
+4. 测试逐项通过后，按既有机制生成/检查合同及完整规定检查，独立Audit2绑定准确候选；Owner决定merge。前端#33合同同步、Step4、匹配部署及微信观察另行验收，不属于本Proposed已完成状态。
+
+### 并行文件与集成
+
+规划已接入正式Main 499cf1bfef3a9ee5156975c2fe5e542ba2691f50（#308已合入，Tree与原候选63d01c55一致）。原Proposal Base为ceab3a8ff9ea2e0a21df49fc68708aa1f5559c36；#308在本目录仅于plan前部加W1创建来源段。R2只在spec/plan末尾追加独立章节并新增r2-tasks.md，不编辑该段或任何旧内容。预先验证同一patch可应用于两者；本次已按先#308合入、再以真实merged Main复核并应用R2执行。原tasks.md不重写，历史完成证据和当前Proposed任务分离。若同期有人改末尾或源合同，重新三方对照，不用旧文件整体覆盖。该顺序不授权推送或合并#308。
+
+### 最小验收矩阵（当前未执行）
+
+同账号同案可读／跨案跨家庭及已撤权不能泄漏；无基准、过期/错viewer/错purpose基准均比较未知；只有updatedAt/version变化不能报进展；合法且可披露来源变化才报告；私密/被替代/撤回/争议/NEEDS_REVIEW不伪装当前；WAITING/HOLD/LOST/CLOSED按真实状态与真实动作gate表达；有两个合法并行路径不能强行单选；无原因/无资源如实不可用；读取后资格失效由命令重新拒绝；所有读取零业务写及源漂移不混版。每项由T101–T105承接，不把规划自检当HTTP/PG或用户验收。

@@ -412,3 +412,25 @@ Slice 1 当前仍在独立分支 Implement。开始 Slice 2 实现前 MUST 验�
 - 不得依赖 Slice 1 尚未实现的 Participant、Visibility、Case 角色或 Case 权限矩阵。
 - 不得依赖未来 Slice 的 Evidence、Assessment、Problem Formulation、Safety、Plan、Task、Notification、AI。
 - 不得在 Slice 2 分支修改 Slice 1 文件、重新设计其冻结基线或修改正式 Docs。
+
+
+## FE003 R2 窄读取增量 — PROPOSED（2026-12-02）
+
+本节为 Owner 已授权的技术规划候选，不是接口冻结或实施准入。适用 Phase 1 Case read aggregation；消费已存在 Phase 2 Scene 和各域事实，不另建路线。上游：V1产品需求 §2.4、§20–22、U03（既有家庭/人物与来源前置）、U04、U19；V1技术设计 §9/§9.1、§28.3、§28.11、§38。总产品需求的长期服务和真实状态原则及总体技术架构的单一事实源/权限用途约束仍有效，不引入 V2–V5。
+
+### Proposed 范围与对旧约束的窄例外
+
+原 FR-015–025、D2/D4/D6/D7、W1 和冻结 CaseResponse 保持；尤其默认 Case 详情仍只有现有七字段，不为首页增加 Case title/summary 或复制私密原文。R2 仅提出独立的、按当前查看者授权过滤的只读语义。原 FR-017 的无内容字段约束不能被本提案默默撤销；如最终选择在已有 GET 上显式请求 R2 投影，须在独审中明确通过该窄例外及严格联合/独立响应合同，普通请求和已有消费者不变。新路由、query/header 参数、DTO 字段名均未批准，本节不新增正式协议。
+
+- FR-R2-01 [UPSTREAM:U03,U04,V1-C21;技术§9/§9.1] 首版只服务当前有权管理目标 Case 的账号，复用 current Family、CASE_READ 与 RLS，不扩大到一般成员、监护关系或参与者。Case 读取授权不自动授予 008/012/Safety/Referral 内容的首页用途；各源还须按同一当前 viewer/purpose 过滤。跨案、跨家庭和无权详情沿原统一404及Family解析语义；真实基础设施失败不得伪装成无案。
+- FR-R2-02 [UPSTREAM:U04,V1-C02,V1-C03;技术§28.11] 读取可披露的当前事实与相对于真实回访基准的变化是两种语义。基准必须具有真实来源及 viewer/Case/purpose/版本约束；无基准、失效、无权或无法核实均明确“无法核实自上次变化”，不得返回“没有变化/首次来访”。updatedAt、version增大、页面打开和节点可达均不证明阅读、进展或变化。GET不创建基准/已读回执；客户端时间戳不能自证基准。
+- FR-R2-03 [UPSTREAM:U04,V1-C02,V1-C21;技术§28.11] 仅消费008/012等owner交付的当前、有效、可披露投影及其版本/来源；不直接拼接私密陈述、Risk Event、旧Formulation或Audit日志。被替代、撤回、争议、NEEDS_REVIEW事实不得当作当前确定结论；可披露的未知/冲突应保留。源未交、用途未批准或取数不可用时明确待核实/不可用，不猜当前问题标题或AI摘要。
+- FR-R2-04 [UPSTREAM:U04;产品§22.1;技术§28.11] 下一步按每个真实候选动作、当前actor/Case/版本及该动作现有命令gate的同源只读结果表达允许/不允许/尚未核实。只有正向获准才返回可执行目标；节点AVAILABLE、phase或可读不能代替动作资格。等待原因及重入条件只能来自owner允许披露的真实事实；源缺失时不编造“正在处理/等专家”。最终写命令仍重验，R2不是写入授权凭证。
+- FR-R2-05 [UPSTREAM:U19;产品§20/§21;技术§28.11] SAFETY_HOLD与公开原因分离。仅返回Safety明确允许此viewer/purpose看到的原因或其不可用状态；现实支持只引用由有权来源签发、适用受众/地域且当前有效的真实出口。资源未知/缺失明确不可用，不拼热线、不承诺真人即时响应、不把点击/显示变成CONTACTED/CONNECTED。009只交既有Safety状态，不能因R2被隐含扩大为support_resources/referrals实现owner。
+- FR-R2-06 [UPSTREAM:U04,V1-C27;技术§9.1;FR-025] R2读取零业务写、零已读/提醒/Referral推进，不调用Start/Resume/Confirm等命令，不建立第二状态机或缓存真相；保持Case与来源身份一致，来源在读取中漂移时不返回跨版本确定结论。数据库/源失败保留真实失败或经批准的分项不可用语义，不把空数组当成功。
+
+### 进入实施前必须交齐
+
+Scope002牵头；008交首页可披露当前理解的用途、来源/版本及待复核限制；012交当前节点与逐动作同源资格/公开等待条件；Safety交公开原因许可；Referral归属线交真实支持资源的发布/适用/撤销读取依据。具名承接人、基准真实来源及精确验证方式、最终传输选择和严格DTO、各源权限/失败/一致性合同均尚未核实，列为BLOCKED，不交给开发者猜。AUTH-V1T-139真实拓扑由同级处理；本补丁不触Docs/registry或声明已获该准入。
+
+Proposed任务见[r2-tasks.md](r2-tasks.md)；历史tasks.md逐字节保留，不重写旧完成状态或伪造Task Provenance Registration。
