@@ -39,6 +39,12 @@ import {
   type InterventionProfessionalAuthorityProvider,
   type InterventionProfessionalAuthorityResult,
 } from './intervention-professional-authority.js';
+import {
+  runProtectedInterventionUse,
+  unavailableProductionInterventionProtectedUseLedger,
+  type ProtectedInterventionUseLedger,
+  type ProtectedInterventionUseRequest,
+} from './intervention-protected-use.js';
 import { isUsableProblemFormulationExecutionBasis } from './problem-formulations.js';
 
 const UUID_REF =
@@ -701,4 +707,136 @@ export function evaluateCurrentInterventionEligibility(
         packageInclusionProvider
       )
   );
+}
+
+function protectedUseUnavailable(): never {
+  throw Object.assign(new Error('INTERVENTION_PROTECTED_USE_UNAVAILABLE'), {
+    code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE',
+    statusCode: 409,
+  });
+}
+
+/**
+ * Pre-entry owner lock acquisition in the frozen order. These locks are held
+ * until transaction settlement and are re-entered by the deterministic reader
+ * inside the protected interval.
+ */
+async function prepareProtectedInterventionUseRequest(
+  tx: pg.PoolClient,
+  input: Parameters<typeof evaluateCurrentInterventionEligibilityInTransaction>[1]
+): Promise<ProtectedInterventionUseRequest> {
+  await requireFamilyAction(tx, {
+    accountId: input.actor.accountId,
+    personId: input.actor.personId,
+    familyId: input.familyId,
+    caseId: input.caseId,
+    action: 'CASE_READ',
+    purpose: 'FAMILY_MANAGEMENT',
+    resource: { type: 'CASE', familyId: input.familyId, caseId: input.caseId },
+  } satisfies FamilyActionRequest);
+
+  const caseRow = await getCaseForUpdate(tx, input.caseId);
+  if (caseRow === null || caseRow.family_id !== input.familyId) {
+    throw Object.assign(new Error('CASE_NOT_FOUND'), {
+      code: 'CASE_NOT_FOUND',
+      statusCode: 404,
+    });
+  }
+
+  const definition = await getExactInterventionDefinition(tx, input.definition);
+  if (definition === null) protectedUseUnavailable();
+
+  await lockCurrentProblemFormulation(tx, input.caseId);
+  const scenePackageEntry = await getSceneNodeState(tx, input.caseId, 'A1001', true);
+  const scenePackageVersion = scenePackageEntry?.scene_package_version ?? null;
+  if (scenePackageVersion === null) protectedUseUnavailable();
+
+  await lockInterventionDefinitionChain(
+    tx,
+    definition.sceneId,
+    definition.interventionCode
+  );
+
+  return {
+    actor: input.actor,
+    familyId: input.familyId,
+    caseId: input.caseId,
+    scenePackageVersion,
+    definition: {
+      definitionId: definition.id,
+      definitionVersion: definition.version,
+      contentHash: definition.contentHash,
+      sceneId: definition.sceneId,
+      interventionCode: definition.interventionCode,
+    },
+    sourceRefs: definition.semantic.professional_source_refs,
+    approvalScope: definition.sceneId,
+  };
+}
+
+/**
+ * Protected command decision. The exact owner mapping and independent
+ * qualification/approval guarantees are acquired before the G1 publication
+ * locks, facts/evaluator/command audit run inside the protected callback, and
+ * the result is returned only after the owning transaction commits.
+ */
+export function evaluateCurrentInterventionEligibilityProtected(
+  pool: pg.Pool,
+  input: Parameters<typeof evaluateCurrentInterventionEligibilityInTransaction>[1],
+  adapters: InterventionEligibilityOwnerAdapters =
+    productionInterventionOwnerAdapters,
+  ledger: ProtectedInterventionUseLedger =
+    unavailableProductionInterventionProtectedUseLedger,
+  packageInclusionProvider: DigitalUseInterventionInclusionProvider =
+    productionDigitalUseInterventionInclusionProvider
+): Promise<InterventionEligibilityResult> {
+  return runProtectedInterventionUse({
+    pool,
+    scope: {
+      familyId: input.familyId,
+      accountId: input.actor.accountId,
+      personId: input.actor.personId,
+    },
+    prepare: (tx) => prepareProtectedInterventionUseRequest(tx, input),
+    ledger,
+    localUse: (tx, _witness, authority) =>
+      evaluateCurrentInterventionEligibilityInTransaction(
+        tx,
+        input,
+        adapters,
+        authority,
+        packageInclusionProvider
+      ),
+  });
+}
+
+/** Protected preview. No command audit is recorded. */
+export function previewCurrentInterventionEligibilityProtected(
+  pool: pg.Pool,
+  input: Parameters<typeof evaluateCurrentInterventionEligibilityInTransaction>[1],
+  adapters: InterventionEligibilityOwnerAdapters =
+    productionInterventionOwnerAdapters,
+  ledger: ProtectedInterventionUseLedger =
+    unavailableProductionInterventionProtectedUseLedger,
+  packageInclusionProvider: DigitalUseInterventionInclusionProvider =
+    productionDigitalUseInterventionInclusionProvider
+): Promise<InterventionEligibilityResult> {
+  return runProtectedInterventionUse({
+    pool,
+    scope: {
+      familyId: input.familyId,
+      accountId: input.actor.accountId,
+      personId: input.actor.personId,
+    },
+    prepare: (tx) => prepareProtectedInterventionUseRequest(tx, input),
+    ledger,
+    localUse: (tx, _witness, authority) =>
+      previewCurrentInterventionEligibilityInTransaction(
+        tx,
+        input,
+        adapters,
+        authority,
+        packageInclusionProvider
+      ),
+  });
 }
