@@ -185,10 +185,18 @@ describe('Slice 15 authority-reconciled A5001/A5002 runtime', () => {
     messageId: string,
     phase: 'GOALS' | 'REVIEW'
   ): Promise<void> {
-    await admin.query('BEGIN');
+    const fixture = await admin.connect();
     try {
-      await admin.query('UPDATE cases SET phase=$2 WHERE id=$1', [f.caseId, phase]);
-      await admin.query(
+      await fixture.query('BEGIN');
+      const guard = phase === 'REVIEW' && (await fixture.query(
+        "SELECT to_regprocedure('app.guard_case_review_edge()') IS NOT NULL AS exists",
+      )).rows[0].exists;
+      // S15 uses a historical REVIEW-phase fixture, with no caregiver writer.
+      // Hold the test table lock and restore only this guard before committing.
+      if (guard) await fixture.query('ALTER TABLE cases DISABLE TRIGGER cases_review_edge_guard');
+      await fixture.query('UPDATE cases SET phase=$2 WHERE id=$1', [f.caseId, phase]);
+      if (guard) await fixture.query('ALTER TABLE cases ENABLE TRIGGER cases_review_edge_guard');
+      await fixture.query(
         `INSERT INTO problem_formulations
            (family_id,case_id,version,status,primary_problem,key_factors,
             evidence_refs,unknowns,conflicts,scene_fit,alternative_explanations,
@@ -211,10 +219,12 @@ describe('Slice 15 authority-reconciled A5001/A5002 runtime', () => {
           f.manager.personId,
         ]
       );
-      await admin.query('COMMIT');
+      await fixture.query('COMMIT');
     } catch (error) {
-      await admin.query('ROLLBACK');
+      await fixture.query('ROLLBACK');
       throw error;
+    } finally {
+      fixture.release();
     }
   }
 

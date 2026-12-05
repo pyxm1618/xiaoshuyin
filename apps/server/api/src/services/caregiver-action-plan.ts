@@ -32,7 +32,7 @@ import { checkCaregiverPlanConfirmation, decideCaregiverPlanFeasibility, caregiv
   readCaregiverExecution, readCaregiverFollowups, resolveCaregiverFeedbackSources, writeCaregiverCheckin,
   readCaregiverReviewSourceIndex, readCaregiverCaseReviews, writeCaregiverCaseReview,
   type CaregiverFeedbackSourceRef } from '../../../../../packages/domain/src/caregiver-action-plan.js';
-import { getProblemFormulationByVersion, toProblemFormulationDto, resolveConflictGroup,
+import { getProblemFormulationByVersion, toProblemFormulationDto, resolveConflictGroup, resolveEvidenceRefs,
   listFormulationAccessibleEvidenceRefs, type EvidenceRef } from '../../../../../packages/domain/src/problem-formulations.js';
 import { ProblemFormulation } from '@xiaoshuyin/contracts';
 import { PRODUCTION_DIGITAL_USE_INTERVENTION_INCLUSIONS } from '@xiaoshuyin/scenes/digital-use';
@@ -1393,11 +1393,16 @@ async function reviewEnvelope(
   const expiresAt = new Date(Math.min(clock.issued_at.getTime()+30_000,sessionExpiresAt.getTime()));
   if (expiresAt<=clock.issued_at) throwUnauthenticated();
   const protocol = operation === 'CASE_OPEN_REVIEW' ? REVIEW_COMMIT_PROTOCOL : REVIEW_READ_PROTOCOL;
+  // PostgreSQL hashes its own JSONB representation on both sides of the
+  // signature. The signed envelope stays bounded as persisted history grows.
+  const snapshotDigest = snapshot === null ? null : (await client.query<{ digest: string }>(
+    "SELECT encode(sha256(convert_to($1::jsonb::text,'UTF8')),'hex') AS digest", [JSON.stringify(snapshot)],
+  )).rows[0]!.digest;
   const payload = canonicalJson({ protocol, operation, transactionId: clock.transaction_id, ...scope,
     purpose: 'FAMILY_MANAGEMENT', sessionEpoch: input.session.epoch, sessionExpiresAt: sessionExpiresAt.toISOString(),
     expectedCaseVersion: caseVersion, planVersionId: input.planVersionId, requestCanonical: canonicalJson(request),
     requestHash: hashPayload(request), idempotencyKeyHash: hashPayload(idempotencyKey),
-    issuedAt: clock.issued_at.toISOString(), expiresAt: expiresAt.toISOString(), resultId: clock.result_id, snapshot });
+    issuedAt: clock.issued_at.toISOString(), expiresAt: expiresAt.toISOString(), resultId: clock.result_id, snapshot: snapshotDigest });
   return { commit: { ...signCaregiverDraftCommit(payload, protocol), payload }, expiresAt };
 }
 
@@ -1414,10 +1419,21 @@ async function reviewFormulationSources(client: pg.PoolClient, scope: DraftScope
     ...formulation.keyFactors.flatMap(k => k.evidenceRefs), ...formulation.unknowns.flatMap(u => u.evidenceRefs),
     ...formulation.conflicts.flatMap(c => c.evidenceRefs ?? []),
     ...formulation.dependencyRefs.flatMap(d => d.type === 'EVIDENCE' ? [d.evidence] : []) ];
+  const groupIds = new Set<string>();
   for (const conflict of formulation.conflicts) {
-    if (!conflict.conflictGroupId) continue;
-    const group = await resolveConflictGroup(client, scope.caseId, conflict.conflictGroupId);
-    if (group.refs.length<2) caseNotFound();
+    if (conflict.conflictGroupId) {
+      groupIds.add(conflict.conflictGroupId);
+      continue;
+    }
+    const pair = await resolveEvidenceRefs(client, scope.caseId, conflict.evidenceRefs ?? []);
+    if (pair.missing.length) caseNotFound();
+    for (const member of pair.members.values()) {
+      if (member.conflictGroupId) groupIds.add(member.conflictGroupId);
+    }
+  }
+  for (const groupId of groupIds) {
+    const group = await resolveConflictGroup(client, scope.caseId, groupId);
+    if (group.refs.length < 2) caseNotFound();
     refs.push(...group.refs);
   }
   const unique = [...new Map(refs.map(ref => [`${ref.type}:${ref.id.toLowerCase()}`, ref])).values()];
@@ -1520,7 +1536,7 @@ export function openCaregiverPlanReview(pool: pg.Pool, input: CaregiverCommandIn
       return { caseVersion: kase.version, receipt };
     }
     const progression = decideOrdinaryProgression(kase.status);
-    if (!progression.allowed) draftConflict(progression.code);
+    if (!progression.allowed) draftConflict(progression.code === 'SAFETY_HOLD_BLOCKED' ? progression.code : 'CASE_NOT_CURRENT');
     if (!kase.is_primary || kase.status !== 'OPEN') draftConflict('CASE_NOT_CURRENT');
     if (kase.phase === 'REVIEW' || history.items.length) draftConflict('REVIEW_ALREADY_OPEN');
     if (kase.phase !== 'EXECUTION') draftConflict('CASE_NOT_CURRENT');

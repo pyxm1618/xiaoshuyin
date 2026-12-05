@@ -410,6 +410,53 @@ describe('T007 real network caregiver execution feedback', () => {
     expect(await reviewEffects(f)).toEqual(before);
   });
 
+  it('RO03 opens and replays an accepted Checkin history larger than the signed envelope limit', async () => {
+    const f = await activeFixture();
+    const originals = [];
+    for (let index = 0; index < 8; index++) {
+      const saved = await submit(f, report(f, { observedChanges: [`${index}-${'记录'.repeat(25_000)}`] }));
+      expect(saved.statusCode, saved.body.slice(0, 400)).toBe(201);
+      originals.push(saved.json());
+    }
+    const execution = await tasks(f);
+    expect(execution.statusCode, execution.body.slice(0, 400)).toBe(200);
+    expect(Buffer.byteLength(execution.body, 'utf8')).toBeGreaterThan(1_048_576);
+    expect(execution.json().checkins.map((row: { id: string }) => row.id)).toEqual(originals.map(row => row.id));
+
+    const h = headers(f);
+    const opened = await openReview(f, h);
+    expect(opened.statusCode, opened.body.slice(0, 400)).toBe(200);
+    const digest = (value: unknown) => createHash('sha256').update(canonicalJson(value)).digest('hex');
+    expect(digest(opened.json().executionSnapshot)).toBe(digest(execution.json()));
+    expect(digest((await openReview(f, h)).json())).toBe(digest(opened.json()));
+    const history = await reviewHistory(f);
+    expect(history.statusCode, history.body.slice(0, 400)).toBe(200);
+    expect(digest(history.json().items)).toBe(digest([opened.json()]));
+  });
+
+  it.each(['ADVANCE', 'INSERT'] as const)('RO06 rejects direct Case Review %s under a valid app Family context', async operation => {
+    const f = await activeFixture(false);
+    const before = await reviewEffects(f);
+    expect(before.execution.kase.phase).toBe('PLANNING');
+    const { sql, args } = operation === 'ADVANCE'
+      ? { sql: "UPDATE cases SET phase='REVIEW',version=version+1 WHERE id=$1", args: [f.caseId] }
+      : { sql: "INSERT INTO cases (family_id,created_by_person_id,status,phase,is_primary,version) VALUES ($1,$2,'OPEN','REVIEW',false,1)",
+        args: [f.familyId, f.manager.personId] };
+    await expect(withRlsTransaction(pool, { ...f.manager, familyId: f.familyId, purpose: 'FAMILY_MANAGEMENT' },
+      client => client.query(sql, args))).rejects.toMatchObject({ code: '23514', message: 'REVIEW_REQUIRES_EXECUTION' });
+    expect(await reviewEffects(f)).toEqual(before);
+  });
+
+  it.each(['CLOSED', 'LOST_CONTACT'] as const)('RO10 returns a frozen conflict for a previously executed %s Case', async status => {
+    const f = await activeFixture();
+    await admin.query("UPDATE cases SET status=$2,is_primary=$3,version=version+1 WHERE id=$1", [f.caseId, status, status !== 'CLOSED']);
+    const before = await reviewEffects(f);
+    const result = await openReview(f);
+    expect(result.statusCode, result.body).toBe(409);
+    expect(result.json()).toMatchObject({ code: 'CASE_NOT_CURRENT' });
+    expect(await reviewEffects(f)).toEqual(before);
+  });
+
   it('RO05 serializes two real concurrent Open requests into one Review and one Case increment', async () => {
     const f = await activeFixture();
     const results = await Promise.all([openReview(f),openReview(f)]);
@@ -511,6 +558,37 @@ describe('T007 real network caregiver execution feedback', () => {
     }
     expect(review.assessmentStatus).toBe('NOT_ASSESSED');
     expect((await reviewHistory(f)).json().items).toEqual([review]);
+  });
+
+  it('RO04 resolves explicit conflict pairs against all current Evidence owner peers', async () => {
+    const f = await activeFixture();
+    const h = headers(f);
+    await admin.query('UPDATE person_compliance_profiles SET guardian_person_id=$1 WHERE person_id=$2', [f.manager.personId, f.childId]);
+    const observations = [];
+    for (let index = 0; index < 4; index++) observations.push(await source(f, 'GUARDIAN_OBSERVATION'));
+    const refs = observations.map(item => ({ type: 'OBSERVATION' as const, id: item.id }));
+    const assign = (members: typeof refs) => withRlsTransaction(pool,
+      { ...f.manager, familyId: f.familyId, purpose: 'FAMILY_MANAGEMENT' }, client => assignConflictGroup(client,
+        { familyId: f.familyId, caseId: f.caseId, actorAccountId: f.manager.accountId,
+          actorPersonId: f.manager.personId, purpose: 'FAMILY_MANAGEMENT' },
+        members.map(ref => ({ kind: ref.type, id: ref.id }))));
+    await assign(refs.slice(0, 2));
+    await admin.query('UPDATE problem_formulations SET conflicts=$1::jsonb WHERE id=$2 AND case_id=$3',
+      [JSON.stringify([{ topic: '来源存在分歧', evidenceRefs: refs.slice(0, 2) }]), f.plan.goal.formulation.id, f.caseId]);
+    await assign([refs[0]!, refs[2]!]);
+
+    const opened = await openReview(f, h);
+    expect(opened.statusCode, opened.body).toBe(200);
+    expect(opened.json().formulationSnapshot.conflicts).toEqual([{ topic: '来源存在分歧', evidenceRefs: refs.slice(0, 2) }]);
+    expect(opened.json().sourceIndex.map((entry: { ref: unknown }) => entry.ref)).toEqual(expect.arrayContaining(refs.slice(0, 3)));
+
+    await assign([refs[0]!, refs[3]!]);
+    const persisted = await reviewEffects(f);
+    for (const denied of [await reviewHistory(f), await openReview(f, h)]) {
+      expect(denied.statusCode, denied.body).toBe(404);
+      expect(denied.json()).toEqual({ code: 'CASE_NOT_FOUND', message: 'Case not found' });
+    }
+    expect(await reviewEffects(f)).toEqual(persisted);
   });
 
   it('RO10 requires exact history query and rejects all Complete/authority/parser inputs with zero effects', async () => {
@@ -1384,6 +1462,11 @@ describe('T007 real network caregiver execution feedback', () => {
       trustedPolicyIdentity:input.trustedPolicyIdentity,
       reviewEvidenceRefs:[{ kind:'MESSAGE',ref:f.messageId }] });
     expect(resolved).toMatchObject({ status:200,body:{ status:'WAITING' } });
+    const waiting = await reviewEffects(f);
+    const reviewDenied = await openReview(f);
+    expect(reviewDenied.statusCode, reviewDenied.body).toBe(409);
+    expect(reviewDenied.json()).toMatchObject({ code: 'CASE_NOT_CURRENT' });
+    expect(await reviewEffects(f)).toEqual(waiting);
     expect((await tasks(f)).json()).toEqual(historical.json()); expect((await followups(f)).json().items[0]).toEqual(cancelled);
     await expectDenied(f,report(f),'CASE_NOT_CURRENT',409);
     const { rows: [job] }=await admin.query("SELECT state FROM pgboss.job WHERE name='caregiver-followup' AND data->>'scheduleId'=$1",[cancelled.id]);

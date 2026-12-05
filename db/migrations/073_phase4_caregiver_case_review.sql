@@ -360,7 +360,8 @@ BEGIN
       IF request IS DISTINCT FROM jsonb_build_object('familyId',envelope->'familyId','caseId',envelope->'caseId',
         'expectedCaseVersion',envelope->'expectedCaseVersion','command',jsonb_build_object('action','CASE_OPEN_REVIEW',
         'body',jsonb_build_object('operation','OPEN','planVersionId',envelope->'planVersionId')))
-        OR jsonb_typeof(envelope->'snapshot') IS DISTINCT FROM 'object' THEN
+        OR jsonb_typeof(envelope->'snapshot') IS DISTINCT FROM 'string'
+        OR envelope->>'snapshot' !~ '^[a-f0-9]{64}$' THEN
         RAISE EXCEPTION 'REVIEW_TRUSTED_ENVELOPE_INVALID' USING ERRCODE='42501';
       END IF;
     ELSIF request IS DISTINCT FROM jsonb_build_object('familyId',envelope->'familyId','caseId',envelope->'caseId',
@@ -392,10 +393,15 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $function$
 DECLARE proof record;
 BEGIN
+  IF TG_OP='INSERT' THEN
+    IF NEW.phase='REVIEW' THEN RAISE EXCEPTION 'REVIEW_REQUIRES_EXECUTION' USING ERRCODE='23514'; END IF;
+    RETURN NEW;
+  END IF;
   IF OLD.phase='REVIEW' AND NEW.phase IN ('EXECUTION','PLANNING','ASSESSMENT') THEN
     RAISE EXCEPTION 'REVIEW_COMPLETE_NOT_ADMITTED' USING ERRCODE='23514';
   END IF;
-  IF OLD.phase<>'EXECUTION' OR NEW.phase<>'REVIEW' THEN RETURN NEW; END IF;
+  IF NEW.phase<>'REVIEW' OR OLD.phase='REVIEW' THEN RETURN NEW; END IF;
+  IF OLD.phase<>'EXECUTION' THEN RAISE EXCEPTION 'REVIEW_REQUIRES_EXECUTION' USING ERRCODE='23514'; END IF;
   SELECT p.* INTO proof FROM app.caregiver_case_review_proofs p JOIN public.reviews r
     ON r.review_id=p.review_id AND r.version=p.review_version AND r.case_id=p.case_id AND r.family_id=p.family_id
     AND r.review_scope='CASE_OVERALL' AND r.plan_version_id=p.plan_version_id AND r.plan_version=p.plan_version
@@ -418,7 +424,7 @@ BEGIN
   RETURN NEW;
 END $function$;
 REVOKE ALL ON FUNCTION app.guard_case_review_edge() FROM PUBLIC,xiaoshuyin_app;
-CREATE TRIGGER cases_review_edge_guard BEFORE UPDATE OF phase ON public.cases FOR EACH ROW EXECUTE FUNCTION app.guard_case_review_edge();
+CREATE TRIGGER cases_review_edge_guard BEFORE INSERT OR UPDATE OF phase ON public.cases FOR EACH ROW EXECUTE FUNCTION app.guard_case_review_edge();
 
 CREATE FUNCTION app.transition_case_for_review(p_case_id uuid,p_family_id uuid,p_old_version integer)
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
@@ -505,15 +511,13 @@ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg
 AS $function$
 DECLARE
   envelope jsonb; snapshot jsonb; plan record; goal record; formulation record; validation record; kase record;
-  execution jsonb; source_refs jsonb; form_snapshot jsonb; plan_snapshot jsonb; goal_snapshot jsonb;
+  execution jsonb; source_refs jsonb; source_index jsonb; basis_snapshot jsonb;
+  form_snapshot jsonb; plan_snapshot jsonb; goal_snapshot jsonb;
   schedules uuid[]; review_uuid uuid; issued timestamptz; trigger_kind text := 'MANUAL'; uncertain jsonb;
 BEGIN
   envelope := app.verify_caregiver_case_review_envelope(p_key_id,p_payload,p_mac,'CASE_OPEN_REVIEW');
-  snapshot := envelope->'snapshot'; review_uuid := (envelope->>'resultId')::uuid; issued := (envelope->>'issuedAt')::timestamptz;
-  IF NOT snapshot ?& ARRAY['formulationSnapshot','goal','goalParentActions','planSnapshot','executionSnapshot','sourceIndex']
-    OR snapshot-ARRAY['formulationSnapshot','goal','goalParentActions','planSnapshot','executionSnapshot','sourceIndex']<>'{}'::jsonb THEN
-    RAISE EXCEPTION 'REVIEW_TRUSTED_ENVELOPE_INVALID' USING ERRCODE='42501';
-  END IF;
+  review_uuid := (envelope->>'resultId')::uuid;
+  issued := (envelope->>'issuedAt')::timestamptz;
   SELECT c.* INTO STRICT kase FROM public.cases c WHERE c.id=(envelope->>'caseId')::uuid AND c.family_id=public.app_family_id() FOR UPDATE;
   IF kase.status='SAFETY_HOLD' THEN RAISE EXCEPTION 'REVIEW_SAFETY_HOLD' USING ERRCODE='P4R05'; END IF;
   IF kase.status<>'OPEN' OR NOT kase.is_primary OR kase.phase NOT IN ('EXECUTION','REVIEW') THEN
@@ -576,13 +580,25 @@ BEGIN
     WHERE i.id=plan.intervention_instance_id AND i.family_id=kase.family_id AND i.case_id=kase.id
       AND i.owner_person_id=public.app_person_id() AND i.scene_id='DIGITAL_USE' AND i.stream_code='FAMILY_ALLIANCE'
       AND NOT EXISTS (SELECT 1 FROM public.plan_version_interventions extra WHERE extra.plan_version_id=plan.id AND extra.position<>1) FOR SHARE OF i,l;
-  IF NOT FOUND OR snapshot->'formulationSnapshot' IS DISTINCT FROM form_snapshot OR snapshot->'goal' IS DISTINCT FROM goal_snapshot
-    OR snapshot->'goalParentActions' IS DISTINCT FROM goal.parent_actions OR snapshot->'planSnapshot' IS DISTINCT FROM plan_snapshot
-    OR snapshot->'executionSnapshot' IS DISTINCT FROM execution THEN
-    RAISE EXCEPTION 'REVIEW_BASIS_CHANGED' USING ERRCODE='P4R02';
-  END IF;
+  IF NOT FOUND THEN RAISE EXCEPTION 'REVIEW_BASIS_CHANGED' USING ERRCODE='P4R02'; END IF;
   -- Derive the complete referenced source set, including every stored report
   -- and all conflict-group members. Missing peers may never become redaction.
+  WITH explicit_conflict_refs AS (
+    SELECT r.value AS ref FROM jsonb_array_elements(formulation.conflicts) c
+    CROSS JOIN LATERAL jsonb_array_elements(coalesce(c->'evidenceRefs','[]')) r
+    WHERE NOT c ? 'conflictGroupId'
+  ), conflict_group_ids AS (
+    SELECT (c->>'conflictGroupId')::uuid AS id
+    FROM jsonb_array_elements(formulation.conflicts) c WHERE c ? 'conflictGroupId'
+    UNION
+    SELECT a.conflict_group_id FROM public.assertions a JOIN explicit_conflict_refs r
+      ON r.ref->>'type'='ASSERTION' AND a.id=(r.ref->>'id')::uuid
+    WHERE a.case_id=kase.id AND a.family_id=kase.family_id
+    UNION
+    SELECT o.conflict_group_id FROM public.observations o JOIN explicit_conflict_refs r
+      ON r.ref->>'type'='OBSERVATION' AND o.id=(r.ref->>'id')::uuid
+    WHERE o.case_id=kase.id AND o.family_id=kase.family_id
+  )
   SELECT coalesce(jsonb_agg(ref ORDER BY ref->>'type',ref->>'id'),'[]') INTO source_refs FROM (
     SELECT DISTINCT ref FROM (
       SELECT value AS ref FROM jsonb_array_elements(goal.baseline_refs)
@@ -593,18 +609,20 @@ BEGIN
       UNION ALL SELECT r.value FROM jsonb_array_elements(formulation.conflicts) k CROSS JOIN LATERAL jsonb_array_elements(coalesce(k->'evidenceRefs','[]')) r
       UNION ALL SELECT d->'evidence' FROM jsonb_array_elements(formulation.dependency_refs||goal.dependency_refs) d WHERE d->>'type'='EVIDENCE'
       UNION ALL SELECT jsonb_build_object('type','ASSERTION','id',a.id) FROM public.assertions a
-        WHERE a.case_id=kase.id AND a.family_id=kase.family_id AND a.conflict_group_id IN (
-          SELECT (c->>'conflictGroupId')::uuid FROM jsonb_array_elements(formulation.conflicts) c WHERE c ? 'conflictGroupId')
+        WHERE a.case_id=kase.id AND a.family_id=kase.family_id AND a.conflict_group_id IN (SELECT id FROM conflict_group_ids)
       UNION ALL SELECT jsonb_build_object('type','OBSERVATION','id',o.id) FROM public.observations o
-        WHERE o.case_id=kase.id AND o.family_id=kase.family_id AND o.conflict_group_id IN (
-          SELECT (c->>'conflictGroupId')::uuid FROM jsonb_array_elements(formulation.conflicts) c WHERE c ? 'conflictGroupId')
+        WHERE o.case_id=kase.id AND o.family_id=kase.family_id AND o.conflict_group_id IN (SELECT id FROM conflict_group_ids)
       UNION ALL SELECT jsonb_build_object('type','CHECKIN','id',c.id) FROM public.checkins c WHERE c.plan_version_id=plan.id AND c.case_id=kase.id AND c.family_id=kase.family_id
       UNION ALL SELECT r.value FROM public.checkins c CROSS JOIN LATERAL jsonb_array_elements(c.source_refs) r
         WHERE c.plan_version_id=plan.id AND c.case_id=kase.id AND c.family_id=kase.family_id
     ) all_refs
   ) distinct_refs;
-  IF snapshot->'sourceIndex' IS DISTINCT FROM app.caregiver_review_source_index(kase.id,plan.id,source_refs) THEN
-    RAISE EXCEPTION 'REVIEW_SCOPE_UNAVAILABLE' USING ERRCODE='P4R04';
+  source_index := app.caregiver_review_source_index(kase.id,plan.id,source_refs);
+  basis_snapshot := jsonb_build_object('formulationSnapshot',form_snapshot,'goal',goal_snapshot,
+    'goalParentActions',goal.parent_actions,'planSnapshot',plan_snapshot,
+    'executionSnapshot',execution,'sourceIndex',source_index);
+  IF encode(sha256(convert_to(basis_snapshot::text,'UTF8')),'hex') IS DISTINCT FROM envelope->>'snapshot' THEN
+    RAISE EXCEPTION 'REVIEW_BASIS_CHANGED' USING ERRCODE='P4R02';
   END IF;
   SELECT array_agg(s.id ORDER BY s.schedule_revision,s.id) INTO schedules FROM (
     SELECT s.id,s.schedule_revision FROM public.case_followup_schedules s WHERE s.plan_version_id=plan.id
@@ -616,7 +634,7 @@ BEGIN
   IF schedules IS NULL THEN uncertain := uncertain || '["REVIEW_SCHEDULE_MISSING"]'::jsonb; END IF;
   snapshot := jsonb_build_object('id',review_uuid,'version',1,'caseId',kase.id,'caseVersion',kase.version+1,
     'planVersionId',plan.id,'review_scope','CASE_OVERALL','goal',goal_snapshot,'goalParentActions',goal.parent_actions,
-    'formulationSnapshot',form_snapshot,'planSnapshot',plan_snapshot,'executionSnapshot',execution,'sourceIndex',snapshot->'sourceIndex',
+    'formulationSnapshot',form_snapshot,'planSnapshot',plan_snapshot,'executionSnapshot',execution,'sourceIndex',source_index,
     'checkinRefs',coalesce((SELECT jsonb_agg(jsonb_build_object('type','CHECKIN','id',c->>'id')) FROM jsonb_array_elements(execution->'checkins') c),'[]'),
     'executionState',coalesce(execution->'checkins'->-1->>'executionState','UNKNOWN'),
     'benefits','[]'::jsonb,'adverseObservations','[]'::jsonb,'protectiveConditionObservations','[]'::jsonb,

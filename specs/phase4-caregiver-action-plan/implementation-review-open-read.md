@@ -49,3 +49,14 @@ TASK PROVENANCE REGISTRATION：NOT REGISTERED；PROFESSIONAL / LEGAL / PRODUCTIO
 - 新增真实 TCP 验收包含已到期 / 缺日程、NEEDS_REVIEW、未确认草稿、完成或错配 job 保留、同键并发原 receipt、来源有效期及 DECLINED 原值、通用 Case Review 隔离、会话在 Case 锁等待期间过期、真实 Safety Hold 已生效时拒绝，以及包括 pg-boss job 在内的提交点回滚。
 
 原业务 09 / GOAL-R、专业、法务和生产批准维持前文记录。此记录不替代逐项验收、正式六检查、全新独立 Audit 2 或 Owner 的合并决定。
+
+## 独立 Audit 2 首轮整改
+
+独立审计在候选 `12081ba0681501c0494445a71394b3058d752eee` 发现四项阻塞。该候选六项正式 CI 成功，审计发现仍阻止交付。
+
+1. WAITING/CLOSED 使未列于冻结 409 Schema 的错误码进入严格序列化。Open 现在把除 Safety Hold 外的非 OPEN 状态映射为 CASE_NOT_CURRENT。
+2. 合法 Checkin 历史可超过内部签名包上限。Open 的签名只携带 PostgreSQL 正规化完整依据的摘要，073 在同一事务独立重建、核对摘要并存原始全量快照。真实 TCP 回归覆盖超过 1 MiB 的合法历史及原样重放。
+3. 073 只守住了 EXECUTION→REVIEW 的一条边。现已拒绝直接 INSERT REVIEW 与从其他前置 phase 跳入 REVIEW，同时保留原 EXECUTION proof 和既有同 phase 操作。
+4. Formulation 以显式引用对标记冲突时也需要解析其当前组成员。服务和 073 均核对完整成员。回归覆盖 Evidence owner 加入的第三成员和开立后增加成员时的整条历史拒绝。
+
+整改候选需要同轮完整正式检查和独立复核。冻结合同、历史迁移和 Main 合并授权不变。
