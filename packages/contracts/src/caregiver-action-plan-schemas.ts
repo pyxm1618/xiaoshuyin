@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ErrorSchema, InternalError, UnauthenticatedError } from './schemas.js';
+import { ErrorSchema, InternalError, UnauthenticatedError, ProblemFormulation } from './schemas.js';
 
 const version = z.number().int().min(1).max(2147483647);
 const goalRef = z.strictObject({ id: z.string().uuid(), version });
@@ -277,4 +277,69 @@ export const caregiverExecutionFeedbackSchemas = {
   CaregiverFeedbackError,
   CaregiverFeedbackUnauthenticated,
   CaregiverFeedbackInternalError,
+};
+
+// T007 mechanical Open/Read: preserve existing UUID/UTC patterns and nested
+// Formulation validation. No Complete or other-scope command is accepted.
+export const CaregiverOpenReviewRequest = z.strictObject({
+  operation: z.literal('OPEN'), planVersionId: commandUuid,
+});
+const reviewGoal = CaregiverDraftVersionResponse.shape.goal.extend({
+  targetDescription: z.string().min(1), observationMethod: z.string().min(1),
+  observationWindow: z.string().min(1), reviewPoint: z.string().min(1),
+  baselineRefs: feedbackSourceRefs,
+});
+export const CaregiverReviewPlanSnapshot = z.strictObject({
+  id: commandUuid, version, contentHash, caseId: commandUuid, ownerPersonId: commandUuid,
+  planFormat: z.literal('ACTION_PLAN'), rationale: z.string(), tasks: z.array(caregiverDraftTask),
+  reviewAt: feedbackTime, reviewConditions: textList, adjustConditions: textList,
+  pauseConditions: textList, safetyConditions: textList, release: exactRelease,
+  interventionInstanceId: commandUuid, interventionRationale: z.string(),
+  confirmation: z.strictObject({ actorPersonId: commandUuid, confirmedAt: feedbackTime }),
+});
+export const CaregiverReviewSourceIndexEntry = z.strictObject({
+  ref: feedbackSourceRef, sourcePersonId: commandUuid.nullable(), subjectPersonId: commandUuid.nullable(),
+  sourceKind: z.enum(['SELF_STATEMENT','GUARDIAN_OBSERVATION','GUARDIAN_RELAY','OTHER_MEMBER_RELAY',
+    'MANUAL_DEVICE_DATA','STAFF_RECORD','AI_HYPOTHESIS','SOURCE_CONFIRMED']).nullable(),
+  occurredTimeState: z.enum(['KNOWN','UNKNOWN']).nullable(), occurredAt: feedbackTime.nullable(),
+  recordedAt: feedbackTime, validFrom: feedbackTime.nullable(), validUntil: feedbackTime.nullable(),
+  confirmationStatus: z.enum(['UNCONFIRMED','SOURCE_CONFIRMED','DISPUTED']).nullable(),
+  conflictGroupId: commandUuid.nullable(), assertionKind: z.enum(['STATEMENT','FACT','HYPOTHESIS']).nullable(),
+  observationValueState: z.enum(['KNOWN','UNKNOWN','NOT_COLLECTED','DECLINED','NOT_APPLICABLE']).nullable(),
+});
+const reviewUncertainty = textList.min(1).superRefine((values, context) => {
+  if (!values.includes('NOT_ASSESSED')) context.addIssue({ code: 'custom', message: 'NOT_ASSESSED is required' });
+}).meta({ contains: { const: 'NOT_ASSESSED' } });
+export const CaregiverReviewOpenView = z.strictObject({
+  id: commandUuid, version: z.literal(1), caseId: commandUuid, caseVersion: version,
+  planVersionId: commandUuid, review_scope: z.literal('CASE_OVERALL'),
+  goal: reviewGoal, goalParentActions: textList, formulationSnapshot: ProblemFormulation.safeExtend({
+    // Preserve the original runtime refinements and project their frozen JSON
+    // constraints; do not change the shared Formulation schema or source owner.
+    conflicts: z.array(ProblemFormulation.shape.conflicts.element.safeExtend({
+      evidenceRefs: ProblemFormulation.shape.conflicts.element.shape.evidenceRefs.unwrap().meta({ uniqueItems: true }).optional(),
+    }).meta({ anyOf: [{ required: ['conflictGroupId'] },
+      { required: ['evidenceRefs'], properties: { evidenceRefs: { minItems: 2 } } }] })),
+  }),
+  planSnapshot: CaregiverReviewPlanSnapshot, executionSnapshot: CaregiverExecutionTaskCollection,
+  sourceIndex: z.array(CaregiverReviewSourceIndexEntry), checkinRefs: feedbackSourceRefs,
+  executionState: caregiverReportedExecution,
+  benefits: z.array(feedbackSourceRef).max(0), adverseObservations: z.array(feedbackSourceRef).max(0),
+  protectiveConditionObservations: z.array(feedbackSourceRef).max(0), uncertainty: reviewUncertainty,
+  nextAction: z.null(), completionBasis: z.null(), reviewerSource: commandUuid, openedAt: feedbackTime,
+  trigger: z.enum(['DUE','MANUAL']), assessmentStatus: z.literal('NOT_ASSESSED'),
+});
+export const CaregiverReviewCollection = z.strictObject({ planVersionId: commandUuid, items: z.array(CaregiverReviewOpenView) });
+export const CaregiverReviewNotFound = CaregiverFeedbackError.extend({ code: z.literal('CASE_NOT_FOUND') });
+export const CaregiverReviewUnauthenticated = CaregiverFeedbackError.extend({ code: z.literal('UNAUTHENTICATED') });
+export const CaregiverReviewInternalError = CaregiverFeedbackError.extend({ code: z.literal('INTERNAL_ERROR') });
+export const CaregiverReviewInvalid = CaregiverFeedbackError.extend({ code: z.literal('VALIDATION_ERROR') });
+export const CaregiverReviewConflict = CaregiverFeedbackError.extend({ code: z.enum(['STALE_CASE_VERSION','REVIEW_ALREADY_OPEN',
+  'REVIEW_BASIS_MISMATCH','CASE_NOT_CURRENT','SAFETY_HOLD_BLOCKED','IDEMPOTENCY_CONFLICT']) });
+export type CaregiverReviewSnapshot = z.infer<typeof CaregiverReviewOpenView>;
+export const caregiverReviewSchemas = {
+  CaregiverOpenReviewRequest, CaregiverReviewOpenView, CaregiverReviewCollection,
+  CaregiverReviewPlanSnapshot, CaregiverReviewSourceIndexEntry,
+  CaregiverReviewNotFound, CaregiverReviewInvalid, CaregiverReviewConflict,
+  CaregiverReviewUnauthenticated, CaregiverReviewInternalError,
 };

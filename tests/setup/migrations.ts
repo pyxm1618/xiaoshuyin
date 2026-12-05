@@ -7,6 +7,7 @@ import {
   expectPhase4ExecutionInventory,
   expectPhase4GatewayDefinitionPolicy,
   phase4StorageTables,
+  expectPhase4ReviewInventory,
 } from './phase4-migration-inventory.js';
 
 // Independently enumerate the inputs. Tests compare these with runner reports
@@ -131,6 +132,7 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   await expectPhase4DraftPolicyInventory(client);
   await expectPhase4ExecutionInventory(client);
   await expectPhase4BoundaryInventory(client);
+  await expectPhase4ReviewInventory(client);
   const gatewayApplied = await expectPhase4GatewayDefinitionPolicy(client);
   const phase4Tables = new Set<string>(phase4StorageTables);
   const consumptionApplied = appliedMigrations.some(({ filename }) => filename === consumptionMigration);

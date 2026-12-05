@@ -505,3 +505,89 @@ export async function writeCaregiverCheckin(tx: PoolClient, commit: { keyId: str
   if (!row) throw new Error('CAREGIVER_CHECKIN_WRITE_WITHOUT_ID');
   return row;
 }
+
+/** Review sources retain original metadata; this is disclosure, not usability
+ * or clinical classification. History may legitimately be expired/disputed. */
+export async function readCaregiverReviewSourceIndex(
+  tx: PoolClient, scope: FeedbackScope, refs: readonly CaregiverFeedbackSourceRef[],
+  history: readonly FeedbackSourceHistory[],
+) {
+  const reports = new Map(history.map(report => [report.id, report]));
+  const unique = new Map(refs.map(ref => [`${ref.type}:${ref.id.toLowerCase()}`, { ...ref, id: ref.id.toLowerCase() }]));
+  const sorted = [...unique.values()].sort((a, b) => `${a.type}:${a.id}`.localeCompare(`${b.type}:${b.id}`));
+  const reportRefs = sorted.filter(ref => ref.type === 'CHECKIN');
+  await resolveCaregiverFeedbackSources(tx, scope, reportRefs, history);
+  const index = [];
+  const iso = (value: unknown) => value === null || value === undefined ? null
+    : value instanceof Date ? value.toISOString() : new Date(String(value)).toISOString();
+  for (const ref of sorted) {
+    const empty = { ref, sourcePersonId: null as string | null, subjectPersonId: null as string | null,
+      sourceKind: null as string | null, occurredTimeState: null as string | null, occurredAt: null as string | null,
+      recordedAt: '', validFrom: null as string | null, validUntil: null as string | null,
+      confirmationStatus: null as string | null, conflictGroupId: null as string | null,
+      assertionKind: null as string | null, observationValueState: null as string | null };
+    if (ref.type === 'CHECKIN') {
+      const report = reports.get(ref.id);
+      if (!report) feedbackSourceDenied();
+      index.push({ ...empty, sourcePersonId: report.submittedByPersonId, recordedAt: report.submittedAt });
+      continue;
+    }
+    if ((await listFormulationAccessibleEvidenceRefs(tx, scope.caseId, [ref])).length !== 1) feedbackSourceDenied();
+    if (ref.type === 'DIALOGUE_MESSAGE') {
+      const { rows: [message] } = await tx.query<{ source_person_id: string; actor_account_id: string; recorded_at: Date }>(
+        'SELECT source_person_id,actor_account_id,recorded_at FROM dialogue_messages WHERE id=$1 AND case_id=$2 AND family_id=$3',
+        [ref.id,scope.caseId,scope.familyId],
+      );
+      if (!message || message.source_person_id !== scope.personId || message.actor_account_id !== scope.accountId) feedbackSourceDenied();
+      index.push({ ...empty, sourcePersonId: message.source_person_id, recordedAt: message.recorded_at.toISOString() });
+      continue;
+    }
+    const { rows: [row] } = await tx.query<Record<string, unknown>>(
+      `SELECT * FROM ${ref.type === 'ASSERTION' ? 'assertions' : 'observations'} WHERE id=$1 AND case_id=$2 AND family_id=$3 FOR SHARE`,
+      [ref.id,scope.caseId,scope.familyId],
+    );
+    if (!row || row['source_person_id'] !== scope.personId) feedbackSourceDenied();
+    // Formulation disclosure uses its Evidence owner, not the narrower
+    // Checkin report admission rule. Reuse the CASE processing age gate;
+    // UNDER_14 remains blocked even with a consent-administration record.
+    for (const personId of [...new Set([row['source_person_id'],row['subject_person_id']])].filter((id): id is string => typeof id === 'string').sort()) {
+      const profile = await getComplianceProfileForUpdate(tx, personId);
+      const consent = profile?.guardian_consent_record_id
+        ? await getConsentRecordForGate(tx, profile.guardian_consent_record_id) : null;
+      if (assertMinorProcessingAllowed(personId, 'CASE', {
+        getProfile: () => profile ? { ageBand: profile.age_band as AgeBand, minorMode: profile.minor_mode,
+          guardianPersonId: profile.guardian_person_id, guardianConsentRecordId: profile.guardian_consent_record_id,
+          guardianConsentVersion: profile.guardian_consent_version, verifiedSource: profile.verified_source } : null,
+        getConsentRecord: () => consent ? { id: consent.id, version: consent.version, decision: consent.decision as 'GRANTED' | 'REVOKED',
+          boundPersonId: consent.bound_person_id, noticeHash: consent.notice_hash, noticeVersion: consent.notice_version,
+          policyVersion: consent.policy_version, guardianPersonId: consent.guardian_person_id, purpose: consent.purpose,
+          isChainHead: consent.is_chain_head === true, evidenceValid: consent.evidence_valid === true } : null,
+        getCurrentNoticeHash, getCurrentNoticeVersion,
+        getCurrentPolicyVersion: () => CURRENT_GUARDIAN_CONSENT_POLICY_VERSION,
+      }).decision !== 'ALLOW') feedbackSourceDenied();
+    }
+    if ((await listFormulationAccessibleEvidenceRefs(tx, scope.caseId, [ref])).length !== 1) feedbackSourceDenied();
+    index.push({ ...empty, sourcePersonId: row['source_person_id'] as string, subjectPersonId: row['subject_person_id'] as string | null,
+      sourceKind: row['source_kind'] as string, occurredTimeState: row['occurred_time_state'] as string,
+      occurredAt: iso(row['occurred_at']), recordedAt: iso(row['recorded_at'])!, validFrom: iso(row['valid_from']), validUntil: iso(row['valid_until']),
+      confirmationStatus: row['confirmation_status'] as string, conflictGroupId: row['conflict_group_id'] as string | null,
+      assertionKind: ref.type === 'ASSERTION' ? row['kind'] as string : null,
+      observationValueState: ref.type === 'OBSERVATION' ? row['value_state'] as string : null });
+  }
+  return index;
+}
+
+export async function writeCaregiverCaseReview(tx: PoolClient, commit: { keyId: string; payload: string; mac: Buffer }) {
+  const { rows: [row] } = await tx.query<{ snapshot: unknown }>(
+    'SELECT app.commit_caregiver_case_review($1,$2,$3) AS snapshot', [commit.keyId,commit.payload,commit.mac],
+  );
+  if (!row) throw new Error('REVIEW_WRITE_WITHOUT_SNAPSHOT');
+  return row.snapshot;
+}
+export async function readCaregiverCaseReviews(tx: PoolClient, commit: { keyId: string; payload: string; mac: Buffer }) {
+  const { rows: [row] } = await tx.query<{ collection: unknown }>(
+    'SELECT app.read_caregiver_case_reviews($1,$2,$3) AS collection', [commit.keyId,commit.payload,commit.mac],
+  );
+  if (!row) throw new Error('REVIEW_READ_WITHOUT_COLLECTION');
+  return row.collection;
+}

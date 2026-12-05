@@ -47,9 +47,9 @@ function productionSources(directory: string): string[] {
   });
 }
 
-it('T2902 exposes only the admitted internal selection file and has no dependency or I/O edge', () => {
+it('T2902 admits exactly the two owned files and keeps selection free of dependency or I/O edges', () => {
   expect(existsSync(internalDirectory), 'Missing the admitted selection module').toBe(true);
-  expect(readdirSync(internalDirectory).sort()).toEqual(['selection.ts']);
+  expect(readdirSync(internalDirectory).sort()).toEqual(['build.ts', 'selection.ts']);
   expect(inspect(join(internalDirectory, 'selection.ts')).dependencyAndIo).toEqual([]);
 });
 
@@ -60,4 +60,44 @@ it('T2902 leaves all production apps and packages free of Context Builder wiring
     ),
   );
   expect(imports).toEqual([]);
+});
+
+it('T2906-B1 build depends only on the admitted owners and has no direct SQL, I/O, writes or fixture seam', () => {
+  const path = join(internalDirectory, 'build.ts');
+  const source = parse(path);
+  const allowedImports = new Map([
+    ['pg', ['Pool']],
+    ['@xiaoshuyin/authorization', ['Purpose']],
+    ['fastify', ['FastifyRequest']],
+    ['@xiaoshuyin/domain', [
+      'assertOrdinaryProgressionAllowedRaw', 'getCaseById', 'getScenePackageBinding',
+      'CaseRow', 'SafetyError',
+    ]],
+    ['../../authz.js', ['isKnownAuthorizationDenial', 'requireFamilyAction']],
+    ['../../db/tx.js', ['assertIdentityContextMatches', 'withRlsTransaction']],
+  ]);
+  for (const node of source.statements) {
+    if (!ts.isImportDeclaration(node)) continue;
+    const target = (node.moduleSpecifier as ts.StringLiteral).text;
+    const allowed = allowedImports.get(target);
+    expect(allowed, target).toBeDefined();
+    const bindings = node.importClause?.namedBindings;
+    expect(node.importClause?.name).toBeUndefined();
+    expect(bindings && ts.isNamedImports(bindings), target).toBe(true);
+    for (const binding of (bindings as ts.NamedImports).elements) {
+      expect(allowed).toContain((binding.propertyName ?? binding.name).text);
+    }
+    if (target === 'pg' || target === 'fastify' || target === '@xiaoshuyin/authorization') expect(node.importClause?.isTypeOnly).toBe(true);
+  }
+  expect(inspect(path).dependencyAndIo.filter((edge) =>
+    !source.statements.some((node) => ts.isImportDeclaration(node) && node.getText(source) === edge),
+  )).toEqual([]);
+  function verifyBoundary(node: ts.Node) {
+    if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) {
+      expect(node.text).not.toMatch(/^(?:query|execute|connect|end|write|insert|update|delete|dispatch|send|log)$/i);
+      expect(node.text).not.toMatch(/\b(?:select\s|insert\s+into|update\s+\w+\s+set|delete\s+from)/i);
+    }
+    ts.forEachChild(node, verifyBoundary);
+  }
+  verifyBoundary(source);
 });
