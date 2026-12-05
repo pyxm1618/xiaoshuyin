@@ -9,7 +9,7 @@
  */
 
 import { sql } from 'drizzle-orm';
-import { check, integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { check, integer, jsonb, numeric, pgTable, smallint, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 
 export * from '../../packages/domain/src/safety/schema.js';export * from '../../packages/domain/src/compliance/schema.js';
 export * from '../../packages/domain/src/scene-runtime-schema.js';
@@ -29,11 +29,88 @@ export const aiRuns = pgTable('ai_runs', {
   caseVersion: integer('case_version').notNull(),
   purpose: text('purpose').notNull(),
   status: text('status').notNull(),
-  errorCode: text('error_code').notNull(),
-  completedAt: timestamp('completed_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  errorCode: text('error_code'),
+  completedAt: timestamp('completed_at', { withTimezone: true }).default(sql`clock_timestamp()`),
+  taskName: text('task_name'),
+  taskRole: text('task_role'),
+  taskBinding: jsonb('task_binding'),
+  acceptedAt: timestamp('accepted_at', { withTimezone: true }),
+  deadlineAt: timestamp('deadline_at', { withTimezone: true }),
+  startedAt: timestamp('started_at', { withTimezone: true }),
+  claimGeneration: integer('claim_generation'),
+  claimToken: uuid('claim_token'),
+  claimUntil: timestamp('claim_until', { withTimezone: true }),
+  maxAttempts: smallint('max_attempts'),
+  inputTokenLimit: integer('input_token_limit'),
+  outputTokenLimit: integer('output_token_limit'),
+  estimatedCostLimit: numeric('estimated_cost_limit'),
+  costCurrency: text('cost_currency'),
+  costUnit: text('cost_unit'),
+  reservedInputTokens: integer('reserved_input_tokens'),
+  reservedOutputTokens: integer('reserved_output_tokens'),
+  reservedEstimatedCost: numeric('reserved_estimated_cost'),
+  attemptCount: smallint('attempt_count'),
+  attemptState: text('attempt_state'),
+  reservedAt: timestamp('reserved_at', { withTimezone: true }),
+  outcomeReason: text('outcome_reason'),
 }, (table) => [
   check('ai_runs_case_version_positive', sql`${table.caseVersion} > 0`),
   check('ai_runs_ingress_purpose', sql`${table.purpose} = 'FAMILY_MANAGEMENT'`),
-  check('ai_runs_ingress_status', sql`${table.status} = 'FAILED'`),
-  check('ai_runs_ingress_error', sql`${table.errorCode} = 'DIALOGUE_RUNTIME_UNAVAILABLE'`),
+  check('ai_runs_lifecycle_shape', sql`
+    (
+      task_name IS NULL AND task_role IS NULL AND task_binding IS NULL
+      AND accepted_at IS NULL AND deadline_at IS NULL AND started_at IS NULL
+      AND claim_generation IS NULL AND claim_token IS NULL AND claim_until IS NULL
+      AND max_attempts IS NULL AND attempt_count IS NULL AND attempt_state IS NULL
+      AND input_token_limit IS NULL AND output_token_limit IS NULL AND estimated_cost_limit IS NULL
+      AND cost_currency IS NULL AND cost_unit IS NULL AND reserved_input_tokens IS NULL
+      AND reserved_output_tokens IS NULL AND reserved_estimated_cost IS NULL
+      AND reserved_at IS NULL AND outcome_reason IS NULL
+      AND status = 'FAILED' AND error_code = 'DIALOGUE_RUNTIME_UNAVAILABLE'
+      AND completed_at IS NOT NULL
+    ) IS TRUE OR (
+      task_name IN ('extract_evidence', 'draft_problem_formulation', 'explain_formulation',
+        'propose_plan', 'roleplay_child', 'support_execution_obstacle', 'review_execution',
+        'extract_memory_candidate', 'risk_review', 'generate_response')
+      AND task_role IN ('consultation_high_impact', 'consultation_normal', 'bounded_decision',
+        'background_extract', 'memory_extract', 'risk_review', 'rag_query')
+      AND app.ai_task_binding_valid(task_binding)
+      AND isfinite(accepted_at) AND isfinite(deadline_at) AND deadline_at > accepted_at
+      AND claim_generation >= 0 AND max_attempts IN (1, 2) AND attempt_count BETWEEN 0 AND max_attempts
+      AND input_token_limit > 0 AND output_token_limit > 0
+      AND estimated_cost_limit BETWEEN 0 AND 9007199254740991
+      AND cost_currency ~ '^[A-Z]{3}$' AND cost_unit ~ '^[A-Za-z][A-Za-z0-9_-]{0,31}$'
+      AND reserved_input_tokens BETWEEN 0 AND input_token_limit
+      AND reserved_output_tokens BETWEEN 0 AND output_token_limit
+      AND reserved_estimated_cost BETWEEN 0 AND estimated_cost_limit
+      AND (claim_token IS NULL) = (claim_until IS NULL)
+      AND (claim_until IS NULL OR (claim_until <= deadline_at AND claim_generation > 0))
+      AND CASE WHEN attempt_count = 0 THEN
+        attempt_state IS NULL AND reserved_at IS NULL AND started_at IS NULL
+        AND reserved_input_tokens = 0 AND reserved_output_tokens = 0 AND reserved_estimated_cost = 0
+      ELSE
+        attempt_state IN ('RESERVED', 'NOT_SENT', 'RESPONSE', 'UNKNOWN')
+        AND reserved_input_tokens > 0 AND reserved_output_tokens > 0
+        AND reserved_at >= accepted_at AND reserved_at < deadline_at
+        AND CASE WHEN attempt_state = 'RESPONSE' THEN
+          started_at >= reserved_at AND started_at <= completed_at
+        ELSE started_at IS NULL END
+      END
+      AND CASE status
+        WHEN 'PROCESSING' THEN completed_at IS NULL AND error_code IS NULL AND outcome_reason IS NULL
+          AND (attempt_state IS NULL OR attempt_state IN ('RESERVED', 'NOT_SENT'))
+          AND (attempt_state IS DISTINCT FROM 'RESERVED' OR claim_token IS NOT NULL)
+        WHEN 'SUCCESS' THEN error_code IS NULL AND outcome_reason IS NULL AND attempt_state = 'RESPONSE'
+        WHEN 'FAILED' THEN error_code IN ('TIMEOUT', 'BUDGET_EXHAUSTED', 'INVALID_CANDIDATE', 'EXECUTION_FAILED')
+          AND outcome_reason IS NULL
+        WHEN 'STALE' THEN error_code IS NULL AND outcome_reason = 'BINDING_STALE'
+        WHEN 'INTERRUPTED' THEN error_code IS NULL AND outcome_reason IN ('CANCELLED', 'SAFETY_PREEMPTED', 'ABANDONED')
+        ELSE false
+      END
+      AND (status = 'PROCESSING' OR (
+        isfinite(completed_at) AND completed_at >= accepted_at AND claim_token IS NULL
+        AND attempt_state IS DISTINCT FROM 'RESERVED'
+      ))
+    ) IS TRUE
+  `),
 ]).enableRLS();
