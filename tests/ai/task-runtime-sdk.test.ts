@@ -117,6 +117,10 @@ describe('A2 real AI SDK bounded execution', () => {
       expect(await executeBoundedTaskCandidate(options(seeded, model)))
         .toEqual({ status: 'FAILED', reason: 'INVALID_CANDIDATE' });
       expect(model.doGenerateCalls).toHaveLength(1);
+      expect((await h.inspectRun(seeded.run.runId)).rows[0]).toMatchObject({
+        status: 'FAILED', error_code: 'INVALID_CANDIDATE',
+        attempt_state: 'RESPONSE', send_state: 'CONFIRMED',
+      });
     }
   });
 
@@ -164,6 +168,30 @@ describe('A2 real AI SDK bounded execution', () => {
       status: 'SUCCESS', attempt_count: 2, attempt_state: 'RESPONSE', send_state: 'CONFIRMED',
       reserved_input_tokens: 40, reserved_output_tokens: 20,
       measured_input_tokens: 12, measured_output_tokens: 5, messages: 1,
+    });
+  });
+
+  it('rechecks revoked consent after a proven no-send failure and never reserves a retry', async () => {
+    const seeded = await h.seedRun();
+    let consentVersion = 'consent-v1';
+    const model = makeModel(async () => {
+      consentVersion = 'consent-v2';
+      throw new APICallError({
+        message: 'synthetic transient DNS failure',
+        url: 'https://synthetic.invalid/v1/generate',
+        requestBodyValues: {},
+        cause: Object.assign(new Error('DNS failure'), { code: 'EAI_AGAIN' }),
+      });
+    });
+    const result = await executeBoundedTaskCandidate(options(seeded, model, {
+      currentOwnerBinding: async () => makeRequest(seeded.run, { consentVersion }),
+    }));
+
+    expect(result).toEqual({ status: 'STALE' });
+    expect(model.doGenerateCalls).toHaveLength(1);
+    expect((await h.inspectRun(seeded.run.runId)).rows[0]).toMatchObject({
+      status: 'STALE', attempt_count: 1, attempt_state: 'NOT_SENT',
+      send_state: 'NOT_SENT', outcome_reason: 'BINDING_STALE',
     });
   });
 
