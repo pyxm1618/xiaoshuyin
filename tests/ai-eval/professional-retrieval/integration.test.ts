@@ -243,13 +243,15 @@ test('binds one owner-authorized C retrieval to the actual technical Gold case a
         ageBands: ['ADULT'], applicability: ['technical-match'], exclusions: ['technical-exclusion'],
         riskLevels: ['LOW'], locale: 'zh-CN',
       };
-      const { rows: [{ id: versionId }] } = await admin.query<{ id: string }>(
+      const { rows: [versionRow] } = await admin.query<{ id: string }>(
         `INSERT INTO professional_knowledge_versions
            (knowledge_id, semantic_version, lifecycle_status, review_state, validity_state, content, content_hash,
             source_set_hash, scope_metadata, locale, created_by_account_id, created_by_person_id)
           VALUES ($1,$2,'CANDIDATE','CURRENT','VALID',$3,$4,$5,$6,'zh-CN',$7,$8) RETURNING id`,
         [knowledgeId, ref.semanticVersion, body, ref.contentHash, ref.sourceSetHash, scope, actor.accountId, actor.personId],
       );
+      if (!versionRow) throw new Error('Fixture did not create a Knowledge version');
+      const versionId = versionRow.id;
       await admin.query(
         `INSERT INTO professional_knowledge_sources
            (knowledge_version_id,knowledge_revision,ordinal,source_ref,source_version,source_hash,snapshot_metadata)
@@ -260,10 +262,10 @@ test('binds one owner-authorized C retrieval to the actual technical Gold case a
         fixture.pool, { accountId: actor.accountId, assignmentId },
         (tx) => getProfessionalKnowledgeVersion(tx, versionId),
       );
-      expect(version).not.toBeNull();
+      if (!version) throw new Error('Fixture Knowledge version is unavailable to its owner');
       const reviewedScope = {
-        product: version!.scope.product, sceneCode: version!.scope.sceneCode,
-        scenePackageVersion, stages: version!.scope.stages, ageBands: version!.scope.ageBands, locale: version!.scope.locale,
+        product: version.scope.product, sceneCode: version.scope.sceneCode,
+        scenePackageVersion, stages: version.scope.stages, ageBands: version.scope.ageBands, locale: version.scope.locale,
       };
       const now = Date.now();
       const qualification = {
@@ -272,7 +274,7 @@ test('binds one owner-authorized C retrieval to the actual technical Gold case a
         scope: reviewedScope, validFrom: new Date(now - 120_000).toISOString(), validTo: new Date(now + 300_000).toISOString(),
       };
       const proof: ProfessionalApprovalProof = {
-        ...ref, proofId: 's27-proof-' + crypto.randomUUID(), semanticBindingHash: hashProfessionalKnowledgeApprovalBinding(version!),
+        ...ref, proofId: 's27-proof-' + crypto.randomUUID(), semanticBindingHash: hashProfessionalKnowledgeApprovalBinding(version),
         sourceRefs: [source.sourceRef], scope: reviewedScope,
         reviewerIdentity: qualification.reviewerIdentity,
         reviewerAccountId: actor.accountId, reviewerPersonId: actor.personId,
@@ -284,7 +286,7 @@ test('binds one owner-authorized C retrieval to the actual technical Gold case a
       };
       const release = await releaseKnowledgeVersion({
         pool: fixture.pool, accountId: actor.accountId, personId: actor.personId, assignmentId,
-        idempotencyKey: 'release-' + proof.proofId, versionId, expectedRevision: version!.revision, approvalProofId: proof.proofId,
+        idempotencyKey: 'release-' + proof.proofId, versionId, expectedRevision: version.revision, approvalProofId: proof.proofId,
         approvalProvider: {
           async resolve() { return { status: 'RESOLVED', proof }; },
           async revalidate() { return { status: 'RESOLVED', proof }; },
@@ -348,11 +350,13 @@ test('binds one owner-authorized C retrieval to the actual technical Gold case a
         [familyId, caseId, scenePackageVersion],
       );
 
-      const { rows: [{ id: assignmentId }] } = await admin.query<{ id: string }>(
+      const { rows: [assignment] } = await admin.query<{ id: string }>(
         `INSERT INTO staff_assignments (account_id,person_id,capability,scope_type,granted_by_account_id,valid_from)
          VALUES ($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1,clock_timestamp()-interval '1 minute') RETURNING id`,
         [reviewer.accountId, reviewer.personId],
       );
+      if (!assignment) throw new Error('Fixture did not create a Reviewer assignment');
+      const assignmentId = assignment.id;
       const eligible = await publishControl(reviewer, assignmentId, 'Synthetic admitted member', Array.from({ length: 23 }, (_, index) => '合成段落 ' + index));
       const excluded = await publishControl(reviewer, assignmentId, 'Synthetic excluded closer member');
       const writer = { accountId: reviewer.accountId, assignmentId };

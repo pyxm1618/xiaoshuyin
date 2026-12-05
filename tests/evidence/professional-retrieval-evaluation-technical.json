@@ -394,5 +394,14 @@
   },
   "formalGold": "BLOCKED_EXTERNAL",
   "comparison": "INCOMPLETE",
-  "production": "NOT_AUTHORIZED"
+  "production": "NOT_AUTHORIZED",
+  "postPromptfooRegression": {
+    "testSourceSha256": "d183e02937f36c6f0897d82002f1b9372dfe1b5b5d6d1e6843330febebeedd60",
+    "technicalReceiptSha256": "c57a5727cc7c8dabe53d103e171db7d01331ff96c314a37713684e06302dbd08",
+    "targetedTestsPassed": 354,
+    "targetedTestsFailed": 0,
+    "targetedTestsSkipped": 0,
+    "command": "bun run vitest run tests/ai-eval/professional-retrieval tests/eval/professional-retrieval-gold-consumer.test.ts tests/db/dense-retrieval.integration.test.ts",
+    "sourceChange": "Explicit fixture row checks after targeted TypeScript validation; original Promptfoo evidence retained"
+  }
 }
