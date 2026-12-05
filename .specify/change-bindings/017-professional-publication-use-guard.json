@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 2,
+  "changeId": "017-professional-publication-use-guard",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "017-professional-knowledge-foundation",
+      "specPath": "specs/017-professional-knowledge-foundation",
+      "implementationPaths": [
+        "apps/server/api/src/services/professional-knowledge.ts",
+        "db/migrations/072_professional_publication_use_guard.sql",
+        "packages/domain/src/professional-knowledge-repository.ts"
+      ]
+    }
+  ]
+}
