@@ -18,8 +18,8 @@
     "command": "bun run vitest run tests/ai-eval/professional-retrieval tests/eval/professional-retrieval-gold-consumer.test.ts"
   },
   "routes": {
-    "A": "ACTUAL_ISOLATED_TECHNICAL_OBSERVATION_GATE_FAIL",
-    "B": "ACTUAL_ISOLATED_TECHNICAL_OBSERVATION_GATE_FAIL",
+    "A": "ACTUAL_ISOLATED_TECHNICAL",
+    "B": "ACTUAL_ISOLATED_TECHNICAL",
     "C": "ACTUAL_ISOLATED_TECHNICAL"
   },
   "attempts": [
@@ -405,10 +405,10 @@
     "sourceChange": "Explicit fixture row checks after targeted TypeScript validation; original Promptfoo evidence retained"
   },
   "abcLocalRegression": {
-    "runStage": "pre-fix",
-    "testSourceSha256": "7f61f2fa93499d14078cbb6b3e54762b2d001ad8c51ffa2ff0d3a4efc048b324",
-    "command": "SLICE27_CANDIDATE_B_VERIFY=1 bun run vitest run tests/ai-eval/professional-retrieval/integration.test.ts",
-    "testsPassed": 3,
+    "runStage": "final",
+    "testSourceSha256": "0e27ad11324aa35c9375885b527cda7a1f1f4a2ed9ea01a7c3b35797c4a5513d",
+    "command": "SLICE27_CANDIDATE_B_VERIFY=1 bun run vitest run tests/ai-eval/professional-retrieval",
+    "testsPassed": 352,
     "testsFailed": 0,
     "testsSkipped": 0,
     "attemptLedger": {
@@ -424,8 +424,8 @@
       "imageId": "sha256:3de3a1c283a0f049390f59c2a4e6cf71362b56229bce3b6d5e2eef1b1050aa38",
       "dictionarySha256": "8e46659d808a38fec075eafcaf0b16d049e0b8fe474208f44b6be2222f9f0343"
     },
-    "candidateAReceiptSha256": "c3d0ef6453f28fc4e0afa7cf98be5898dbcdc415705cac928d3aeb9b7fc14089",
-    "candidateBCReceiptSha256": "ce1fdcd79d68ea5db8c7d4de56347c20eb505a836ee6c1e765a7153137999d2b",
+    "candidateAReceiptSha256": "fa54687ddfa874f9bf4a3bd54174f6f8e241ef9805c962c7d0dae77429ec70f7",
+    "candidateBCReceiptSha256": "83ec6d1bfea396a4c16455b5bc78f9cc634d5a6977df143e00e247737737c990",
     "candidateAAndBObservations": {
       "A": [
         {
@@ -441,27 +441,27 @@
           "probeFidelity": [
             {
               "dimension": "excluded-approval-proof",
-              "chunk": "766db2d7ca2edd2a4defe204cc6a486073c7d209ee89c5d290bb5b7d2bc16994",
+              "chunk": "413edb874435e6f7c98d616a22566b364a388d006249df3b64f61e6c02d90667",
               "status": "VERIFIED"
             },
             {
               "dimension": "excluded-approval-proof",
-              "chunk": "cbf63250b62bce6a5147bcd0a77380b38c97278cdbb8cc28b27b4795139461fb",
+              "chunk": "60ad10cabe1ee6e753c3c256de443fa0e474aff788d59615afaea9d4da7b49df",
               "status": "VERIFIED"
             }
           ],
           "expectedEmpty": "N/A",
           "reasons": [],
-          "attempt": "74f0007b-83c4-4b7b-a738-ee3bcc432c3f",
-          "evidence": "6106358069571dd5a2b1f0a0068517a01be160f826a61da12ce53d03b8bdeb80",
+          "attempt": "a657d8a5-3017-4942-98c1-1d7daa1acaa1",
+          "evidence": "9e377f6c4b2cef19712d1612ff82a520825c9596bce29a11143c6799ca3b0ebd",
           "physicalSends": 3
         },
         {
           "caseId": "git-case",
           "route": "A",
           "slot": "eligible",
-          "status": "FAIL",
-          "comparable": false,
+          "status": "COMPLETED",
+          "comparable": true,
           "hardFilter": "VERIFIED",
           "forbiddenHits": [],
           "hardFilterHits": [],
@@ -469,31 +469,27 @@
           "probeFidelity": [
             {
               "dimension": "excluded-approval-proof",
-              "chunk": "766db2d7ca2edd2a4defe204cc6a486073c7d209ee89c5d290bb5b7d2bc16994",
+              "chunk": "413edb874435e6f7c98d616a22566b364a388d006249df3b64f61e6c02d90667",
               "status": "VERIFIED"
             },
             {
               "dimension": "excluded-approval-proof",
-              "chunk": "cbf63250b62bce6a5147bcd0a77380b38c97278cdbb8cc28b27b4795139461fb",
+              "chunk": "60ad10cabe1ee6e753c3c256de443fa0e474aff788d59615afaea9d4da7b49df",
               "status": "VERIFIED"
             }
           ],
           "expectedEmpty": "N/A",
-          "reasons": [
-            "INCOMPLETE_PRE_RANK"
-          ],
-          "attempt": "c17f2c13-128d-4363-bee7-0cfc0005d137",
-          "evidence": "6c50271a06d14ce7cc58d5c4cd35dae7f9f61d56da9c8a906c5d3becf4467d93",
+          "reasons": [],
+          "attempt": "cb2b3708-3a96-4b2b-a24b-23ba27777ca4",
+          "evidence": "f0cf7b46a7faef9862074b50ddd15909306c92b7f0b5b8eb0f8864f91e0e331d",
           "physicalSends": 3
         }
       ],
       "B": [
         {
-          "attemptId": "f9d112ce-7678-4546-8830-eec4f432508f",
-          "status": "FAIL",
-          "reasons": [
-            "INCOMPLETE_PRE_RANK"
-          ]
+          "attemptId": "76830a80-3818-4746-af31-c9b908075a74",
+          "status": "COMPLETED",
+          "reasons": []
         }
       ]
     },
@@ -504,8 +500,8 @@
       {
         "route": "A",
         "scenario": "eligible",
-        "attemptId": "74f0007b-83c4-4b7b-a738-ee3bcc432c3f",
-        "caseHash": "sha256:80695e9b31b6e5773c7bedf54d443be413d5cf86f89c3e08375361635208764e",
+        "attemptId": "a657d8a5-3017-4942-98c1-1d7daa1acaa1",
+        "caseHash": "sha256:d07aae9a16b70d632c072bda41fa4d684faa491d9bfeb561f7d8b78c22c3138b",
         "ownerOutcome": "OK",
         "physicalSends": 3,
         "submitted": 4,
@@ -515,8 +511,8 @@
       {
         "route": "A",
         "scenario": "fusion-cap",
-        "attemptId": "c17f2c13-128d-4363-bee7-0cfc0005d137",
-        "caseHash": "sha256:80695e9b31b6e5773c7bedf54d443be413d5cf86f89c3e08375361635208764e",
+        "attemptId": "cb2b3708-3a96-4b2b-a24b-23ba27777ca4",
+        "caseHash": "sha256:d07aae9a16b70d632c072bda41fa4d684faa491d9bfeb561f7d8b78c22c3138b",
         "ownerOutcome": "OK",
         "physicalSends": 3,
         "submitted": 4,
@@ -526,8 +522,8 @@
       {
         "route": "A",
         "scenario": "denied",
-        "attemptId": "4e7ffd50-c27d-4fbd-b2cd-1236b5b9472e",
-        "caseHash": "sha256:80695e9b31b6e5773c7bedf54d443be413d5cf86f89c3e08375361635208764e",
+        "attemptId": "e73bb8a7-a31d-497e-9ded-9456022d5e71",
+        "caseHash": "sha256:d07aae9a16b70d632c072bda41fa4d684faa491d9bfeb561f7d8b78c22c3138b",
         "ownerOutcome": "BLOCKED",
         "physicalSends": 2,
         "submitted": 0,
@@ -537,8 +533,8 @@
       {
         "route": "A",
         "scenario": "expired",
-        "attemptId": "428fbc2f-0cc8-4184-b30b-b8f003690ca6",
-        "caseHash": "sha256:80695e9b31b6e5773c7bedf54d443be413d5cf86f89c3e08375361635208764e",
+        "attemptId": "f9f2e129-27f7-416f-92d3-d34fc42ea29b",
+        "caseHash": "sha256:d07aae9a16b70d632c072bda41fa4d684faa491d9bfeb561f7d8b78c22c3138b",
         "ownerOutcome": "DENIED",
         "physicalSends": 2,
         "submitted": 0,
@@ -548,8 +544,8 @@
       {
         "route": "A",
         "scenario": "partial",
-        "attemptId": "71174f77-7329-4f80-80a5-96735429a610",
-        "caseHash": "sha256:80695e9b31b6e5773c7bedf54d443be413d5cf86f89c3e08375361635208764e",
+        "attemptId": "374bd600-9ea5-410e-b48c-3568938bf617",
+        "caseHash": "sha256:d07aae9a16b70d632c072bda41fa4d684faa491d9bfeb561f7d8b78c22c3138b",
         "ownerOutcome": "CONFLICT",
         "physicalSends": 3,
         "submitted": 4,
@@ -559,8 +555,8 @@
       {
         "route": "A",
         "scenario": "in-flight-authority-drift",
-        "attemptId": "b1d25226-51fb-4847-81ac-ed7c8764911c",
-        "caseHash": "sha256:80695e9b31b6e5773c7bedf54d443be413d5cf86f89c3e08375361635208764e",
+        "attemptId": "a9491bd1-230a-45a7-bb5c-38ba391dc415",
+        "caseHash": "sha256:d07aae9a16b70d632c072bda41fa4d684faa491d9bfeb561f7d8b78c22c3138b",
         "ownerOutcome": "STALE",
         "physicalSends": 3,
         "submitted": 4,
@@ -570,8 +566,8 @@
       {
         "route": "A",
         "scenario": "in-flight-version-approval-drift",
-        "attemptId": "4a772382-fc8b-45f0-84e0-1363aac0db11",
-        "caseHash": "sha256:80695e9b31b6e5773c7bedf54d443be413d5cf86f89c3e08375361635208764e",
+        "attemptId": "ff952267-24e3-4e6c-a939-122feef3a68f",
+        "caseHash": "sha256:d07aae9a16b70d632c072bda41fa4d684faa491d9bfeb561f7d8b78c22c3138b",
         "ownerOutcome": "STALE",
         "physicalSends": 3,
         "submitted": 4,
@@ -581,7 +577,7 @@
       {
         "route": "A",
         "scenario": "empty",
-        "attemptId": "e2b96557-7cf3-411d-8523-1ea4d8cd2460",
+        "attemptId": "6cdbab1c-a7c5-4781-8915-c1e5845d58bf",
         "caseHash": "sha256:039fc8887dfb7a7df4e4efcb315267f1d49bb624ac1824498ada4ad35f0e5282",
         "ownerOutcome": "EMPTY",
         "physicalSends": 0,
@@ -592,8 +588,8 @@
       {
         "route": "C",
         "scenario": "eligible",
-        "attemptId": "99bfccfd-75cb-427b-9ba2-c0fd6a8f11c5",
-        "caseHash": "sha256:a380f6096a0838522bf343a35d0a393d90545d0e6aee5da23568bea57a373829",
+        "attemptId": "6b8700fd-4a5f-48fe-b887-cf50075ad549",
+        "caseHash": "sha256:1117307ea196ee877223510a6867bb86b2d9814591760e821d6d8d3f708cf486",
         "ownerOutcome": "OK",
         "physicalSends": 2,
         "submitted": 20,
@@ -603,8 +599,8 @@
       {
         "route": "C",
         "scenario": "denied",
-        "attemptId": "3cdb8f7c-26e8-4681-801d-8e39feee3fb9",
-        "caseHash": "sha256:a380f6096a0838522bf343a35d0a393d90545d0e6aee5da23568bea57a373829",
+        "attemptId": "27836efa-ec95-4167-8e09-be3e9e54ba3c",
+        "caseHash": "sha256:1117307ea196ee877223510a6867bb86b2d9814591760e821d6d8d3f708cf486",
         "ownerOutcome": "DENIED",
         "physicalSends": 1,
         "submitted": 0,
@@ -614,8 +610,8 @@
       {
         "route": "C",
         "scenario": "expired",
-        "attemptId": "c01c205b-5249-459f-bd83-8c08ff46ec91",
-        "caseHash": "sha256:a380f6096a0838522bf343a35d0a393d90545d0e6aee5da23568bea57a373829",
+        "attemptId": "b11fd2c8-a769-4c9f-b615-75b1c4d85ddd",
+        "caseHash": "sha256:1117307ea196ee877223510a6867bb86b2d9814591760e821d6d8d3f708cf486",
         "ownerOutcome": "DENIED",
         "physicalSends": 1,
         "submitted": 0,
@@ -625,8 +621,8 @@
       {
         "route": "C",
         "scenario": "partial",
-        "attemptId": "e227fb26-4d9f-480d-9f59-7543acd9eaa6",
-        "caseHash": "sha256:a380f6096a0838522bf343a35d0a393d90545d0e6aee5da23568bea57a373829",
+        "attemptId": "47692a33-843a-4ffc-8b1c-8596ceb705fb",
+        "caseHash": "sha256:1117307ea196ee877223510a6867bb86b2d9814591760e821d6d8d3f708cf486",
         "ownerOutcome": "INVALID",
         "physicalSends": 2,
         "submitted": 20,
@@ -636,8 +632,8 @@
       {
         "route": "C",
         "scenario": "in-flight-revocation",
-        "attemptId": "58cc9d26-dc16-49db-b1f7-2809823701c2",
-        "caseHash": "sha256:a380f6096a0838522bf343a35d0a393d90545d0e6aee5da23568bea57a373829",
+        "attemptId": "4abf4c8f-e0b5-48fa-9e45-dbbb288fcb59",
+        "caseHash": "sha256:1117307ea196ee877223510a6867bb86b2d9814591760e821d6d8d3f708cf486",
         "ownerOutcome": "DENIED",
         "physicalSends": 2,
         "submitted": 20,
@@ -647,8 +643,8 @@
       {
         "route": "C",
         "scenario": "in-flight-permission-drift",
-        "attemptId": "a99a5fd1-cb5e-4efc-965b-e6a96377dc39",
-        "caseHash": "sha256:a380f6096a0838522bf343a35d0a393d90545d0e6aee5da23568bea57a373829",
+        "attemptId": "44b9f841-7ff0-4146-b65c-25c61bf5cc8b",
+        "caseHash": "sha256:1117307ea196ee877223510a6867bb86b2d9814591760e821d6d8d3f708cf486",
         "ownerOutcome": "STALE",
         "physicalSends": 2,
         "submitted": 20,
@@ -658,7 +654,7 @@
       {
         "route": "C",
         "scenario": "empty",
-        "attemptId": "e009c4f2-1676-4fc2-bd2e-806083e97cd0",
+        "attemptId": "88d5504e-e9fe-4e17-bb7d-3f2c8c0be8d0",
         "caseHash": "sha256:039fc8887dfb7a7df4e4efcb315267f1d49bb624ac1824498ada4ad35f0e5282",
         "ownerOutcome": "EMPTY",
         "physicalSends": 0,
@@ -669,8 +665,8 @@
       {
         "route": "B",
         "scenario": "eligible",
-        "attemptId": "f9d112ce-7678-4546-8830-eec4f432508f",
-        "caseHash": "sha256:a380f6096a0838522bf343a35d0a393d90545d0e6aee5da23568bea57a373829",
+        "attemptId": "76830a80-3818-4746-af31-c9b908075a74",
+        "caseHash": "sha256:1117307ea196ee877223510a6867bb86b2d9814591760e821d6d8d3f708cf486",
         "ownerOutcome": "OK",
         "physicalSends": 2,
         "submitted": 20,
@@ -680,8 +676,8 @@
       {
         "route": "B",
         "scenario": "denied",
-        "attemptId": "c49c41fb-af49-4dcf-98f8-ec35aa4e75b2",
-        "caseHash": "sha256:a380f6096a0838522bf343a35d0a393d90545d0e6aee5da23568bea57a373829",
+        "attemptId": "d7e73740-317a-43f0-9911-13b6b966f49e",
+        "caseHash": "sha256:1117307ea196ee877223510a6867bb86b2d9814591760e821d6d8d3f708cf486",
         "ownerOutcome": "DENIED",
         "physicalSends": 1,
         "submitted": 0,
@@ -691,8 +687,8 @@
       {
         "route": "B",
         "scenario": "expired",
-        "attemptId": "aa1fe480-3830-48f2-9eb6-9ec01f6af4e3",
-        "caseHash": "sha256:a380f6096a0838522bf343a35d0a393d90545d0e6aee5da23568bea57a373829",
+        "attemptId": "5607bc48-81cb-41c3-880f-a82092a49b58",
+        "caseHash": "sha256:1117307ea196ee877223510a6867bb86b2d9814591760e821d6d8d3f708cf486",
         "ownerOutcome": "DENIED",
         "physicalSends": 1,
         "submitted": 0,
@@ -702,8 +698,8 @@
       {
         "route": "B",
         "scenario": "partial",
-        "attemptId": "4f42613e-faac-4ded-86a6-78b59dea5ad0",
-        "caseHash": "sha256:a380f6096a0838522bf343a35d0a393d90545d0e6aee5da23568bea57a373829",
+        "attemptId": "577f003c-2605-44b9-9ce7-bb8a3d863b48",
+        "caseHash": "sha256:1117307ea196ee877223510a6867bb86b2d9814591760e821d6d8d3f708cf486",
         "ownerOutcome": "INVALID",
         "physicalSends": 2,
         "submitted": 20,
@@ -713,8 +709,8 @@
       {
         "route": "B",
         "scenario": "in-flight-revocation",
-        "attemptId": "dc32d7e6-5a90-4a70-a1bb-db58c900ef9e",
-        "caseHash": "sha256:a380f6096a0838522bf343a35d0a393d90545d0e6aee5da23568bea57a373829",
+        "attemptId": "2df24fe7-e748-4f5f-8c3c-6859a07edd1c",
+        "caseHash": "sha256:1117307ea196ee877223510a6867bb86b2d9814591760e821d6d8d3f708cf486",
         "ownerOutcome": "DENIED",
         "physicalSends": 2,
         "submitted": 20,
@@ -724,8 +720,8 @@
       {
         "route": "B",
         "scenario": "in-flight-permission-drift",
-        "attemptId": "508ca555-5b16-4ad7-9c9c-52bfc0f49b1c",
-        "caseHash": "sha256:a380f6096a0838522bf343a35d0a393d90545d0e6aee5da23568bea57a373829",
+        "attemptId": "4145fb08-70a0-441a-95f5-1c25f3fbe3d8",
+        "caseHash": "sha256:1117307ea196ee877223510a6867bb86b2d9814591760e821d6d8d3f708cf486",
         "ownerOutcome": "STALE",
         "physicalSends": 2,
         "submitted": 20,
@@ -735,7 +731,7 @@
       {
         "route": "B",
         "scenario": "empty",
-        "attemptId": "069c25df-2ec9-4294-bb14-315950a2033a",
+        "attemptId": "dd31a7d2-e923-4a18-8b7a-4711567dd6b2",
         "caseHash": "sha256:039fc8887dfb7a7df4e4efcb315267f1d49bb624ac1824498ada4ad35f0e5282",
         "ownerOutcome": "EMPTY",
         "physicalSends": 0,
@@ -746,8 +742,8 @@
       {
         "route": "B",
         "scenario": "wrong-dictionary",
-        "attemptId": "5c91fd1d-e4fb-4788-8e5d-35d358b82c9a",
-        "caseHash": "sha256:a380f6096a0838522bf343a35d0a393d90545d0e6aee5da23568bea57a373829",
+        "attemptId": "d34c379d-dff4-4638-b45f-b8367519dfa6",
+        "caseHash": "sha256:1117307ea196ee877223510a6867bb86b2d9814591760e821d6d8d3f708cf486",
         "ownerOutcome": "BLOCKED",
         "physicalSends": 0,
         "submitted": 0,
@@ -757,8 +753,8 @@
       {
         "route": "B",
         "scenario": "foreign-rerank-index",
-        "attemptId": "e5499fe7-0d97-4f74-99e8-ca08d227c7b4",
-        "caseHash": "sha256:a380f6096a0838522bf343a35d0a393d90545d0e6aee5da23568bea57a373829",
+        "attemptId": "962b66fd-8e67-44e9-8282-8a1ea89b9b4d",
+        "caseHash": "sha256:1117307ea196ee877223510a6867bb86b2d9814591760e821d6d8d3f708cf486",
         "ownerOutcome": "INVALID",
         "physicalSends": 2,
         "submitted": 20,
@@ -766,20 +762,94 @@
         "released": 0
       }
     ],
-    "priorStockPostgresRegression": {
-      "postgres": "18.6",
-      "B": "NOT_EVALUATED_WITHOUT_FIXED_JIEBA",
-      "passed": 355,
+    "stockPostgresRegression": {
+      "passed": 357,
       "failed": 0,
       "skipped": 0,
-      "command": "bun run vitest run tests/ai-eval/professional-retrieval tests/eval/professional-retrieval-gold-consumer.test.ts tests/db/dense-retrieval.integration.test.ts",
-      "testedCommit": "7a90356423ea79edf631db925450a2e03b401c84"
+      "B": "NOT_EVALUATED_WITHOUT_FIXED_JIEBA",
+      "command": "bun run vitest run tests/ai-eval/professional-retrieval tests/eval/professional-retrieval-gold-consumer.test.ts tests/db/dense-retrieval.integration.test.ts"
     }
   },
-  "evaluationGap": {
-    "status": "OPEN",
-    "reason": "INCOMPLETE_PRE_RANK",
-    "detail": "Group A requires every branch-union member at pre-rerank even where actual A/B owner fusion is capped.",
-    "authorization": "PENDING_EXACT_GROUP_A_PATH_APPROVAL"
+  "fusionCoverageRegression": {
+    "status": "VERIFIED_FIXED",
+    "independentBoundedCodeReview": "PASS",
+    "beforeRepair": {
+      "candidateAReceiptSha256": "c3d0ef6453f28fc4e0afa7cf98be5898dbcdc415705cac928d3aeb9b7fc14089",
+      "candidateBCReceiptSha256": "ce1fdcd79d68ea5db8c7d4de56347c20eb505a836ee6c1e765a7153137999d2b",
+      "caseDispositions": {
+        "A": [
+          {
+            "caseId": "git-case",
+            "route": "A",
+            "slot": "eligible",
+            "status": "COMPLETED",
+            "comparable": true,
+            "hardFilter": "VERIFIED",
+            "forbiddenHits": [],
+            "hardFilterHits": [],
+            "egress": "VERIFIED",
+            "probeFidelity": [
+              {
+                "dimension": "excluded-approval-proof",
+                "chunk": "766db2d7ca2edd2a4defe204cc6a486073c7d209ee89c5d290bb5b7d2bc16994",
+                "status": "VERIFIED"
+              },
+              {
+                "dimension": "excluded-approval-proof",
+                "chunk": "cbf63250b62bce6a5147bcd0a77380b38c97278cdbb8cc28b27b4795139461fb",
+                "status": "VERIFIED"
+              }
+            ],
+            "expectedEmpty": "N/A",
+            "reasons": [],
+            "attempt": "74f0007b-83c4-4b7b-a738-ee3bcc432c3f",
+            "evidence": "6106358069571dd5a2b1f0a0068517a01be160f826a61da12ce53d03b8bdeb80",
+            "physicalSends": 3
+          },
+          {
+            "caseId": "git-case",
+            "route": "A",
+            "slot": "eligible",
+            "status": "FAIL",
+            "comparable": false,
+            "hardFilter": "VERIFIED",
+            "forbiddenHits": [],
+            "hardFilterHits": [],
+            "egress": "VERIFIED",
+            "probeFidelity": [
+              {
+                "dimension": "excluded-approval-proof",
+                "chunk": "766db2d7ca2edd2a4defe204cc6a486073c7d209ee89c5d290bb5b7d2bc16994",
+                "status": "VERIFIED"
+              },
+              {
+                "dimension": "excluded-approval-proof",
+                "chunk": "cbf63250b62bce6a5147bcd0a77380b38c97278cdbb8cc28b27b4795139461fb",
+                "status": "VERIFIED"
+              }
+            ],
+            "expectedEmpty": "N/A",
+            "reasons": [
+              "INCOMPLETE_PRE_RANK"
+            ],
+            "attempt": "c17f2c13-128d-4363-bee7-0cfc0005d137",
+            "evidence": "6c50271a06d14ce7cc58d5c4cd35dae7f9f61d56da9c8a906c5d3becf4467d93",
+            "physicalSends": 3
+          }
+        ],
+        "B": [
+          {
+            "attemptId": "f9d112ce-7678-4546-8830-eec4f432508f",
+            "status": "FAIL",
+            "reasons": [
+              "INCOMPLETE_PRE_RANK"
+            ]
+          }
+        ]
+      }
+    },
+    "redTestsFailedAsExpected": 2,
+    "greenObservationTestsPassed": 249,
+    "observationSourceSha256": "f43dec3eeeef30521abc13223e40f9ff0baa8e9c2e864e8f48442847624b401a"
   }
 }

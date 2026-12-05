@@ -284,13 +284,19 @@ function inspectTrace(
     && routeBranches[observation.route].every(branch => !tracesWithUnknownIdentities.has(branch))) {
     const preRanked = pre.rows.map(row => row.identity);
     if (preRanked.some(identity => !inChunks(identity, branchRanked))) failures.add('NOT_BRANCH_RANKED');
-    if (branchRanked.some(identity => !inChunks(identity, preRanked))) failures.add('INCOMPLETE_PRE_RANK');
     if (observation.route === 'C') {
+      if (branchRanked.some(identity => !inChunks(identity, preRanked))) failures.add('INCOMPLETE_PRE_RANK');
       const dense = branches.get('dense')!;
       if (!samePrefix(dense.rows, pre.rows, dense.rows.length)
         || pre.rows.some((row, index) => row.score !== dense.rows[index]!.score)) {
         failures.add('DENSE_PRE_RANK');
       }
+    } else {
+      // Hybrid owners cap the fused list before the rerank dispatch boundary.
+      const branchUnionSize = new Set(branchRanked.map(identity => identity.chunk)).size;
+      const expectedFusedSize = Math.min(branchUnionSize, config.submitCap);
+      if (preRanked.length < expectedFusedSize) failures.add('INCOMPLETE_PRE_RANK');
+      if (preRanked.length > expectedFusedSize) failures.add('FUSED_PRE_CAP');
     }
   }
   const resolved = (left: StageTrace, right: StageTrace) =>

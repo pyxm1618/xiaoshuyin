@@ -93,5 +93,17 @@
     ],
     "submitCap": 20,
     "releaseCap": 5
+  },
+  "boundedGroupARepair": {
+    "ownerAuthorization": "2026-12-05 exact two-path approval for observed hybrid fusion coverage defect",
+    "paths": [
+      "tests/helpers/professional-retrieval-evaluation/observations.ts",
+      "tests/ai-eval/professional-retrieval/observations.test.ts"
+    ],
+    "independentCodeReview": "PASS",
+    "dispositions": [
+      "A owner union 6 to pre-rerank 4",
+      "B owner union 23 to pre-rerank 20"
+    ]
   }
 }

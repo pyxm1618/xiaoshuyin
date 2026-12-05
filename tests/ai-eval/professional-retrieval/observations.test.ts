@@ -325,6 +325,44 @@ describe('synthetic professional retrieval observations', () => {
     });
   });
 
+  it.each([
+    ['A', 3, 3, 4, 2],
+    ['B', 20, 3, 20, 5],
+  ] as const)('validates the actual %s fusion cap across complete native windows', (route, first, second, cap, finalCap) => {
+    const input = fixture();
+    const admitted = Array.from({ length: first + second }, (_, index) => ({
+      ...alpha, chunk: `synth-fused-chunk-${index}`,
+    }));
+    const testCase = input.cases[0]!;
+    testCase.corpus = [...admitted, denied];
+    testCase.expectedAdmitted = admitted;
+    const observation = input.observations.find(item => item.route === route)!;
+    input.observations = [observation];
+    input.current = input.current.filter(item => item.route === route);
+    for (const [index, branch] of observation.branches.entries()) {
+      branch.admitted = admitted;
+      branch.rows = ranking(...(index === 0 ? admitted.slice(0, first) : admitted.slice(first)));
+    }
+    const setStages = (fused: typeof admitted) => {
+      for (const stage of observation.stages) {
+        stage.rows = ranking(...(stage.name === 'final' ? fused.slice(0, finalCap) : fused));
+      }
+    };
+
+    setStages(admitted.slice(0, cap));
+    cell(assessSyntheticObservations(input), route, { status: 'COMPLETED', hardFilter: 'VERIFIED', egress: 'VERIFIED' });
+
+    setStages(admitted.slice(0, cap - 1));
+    cell(assessSyntheticObservations(input), route, {
+      status: 'FAIL', reasons: expect.arrayContaining(['INCOMPLETE_PRE_RANK']),
+    });
+
+    setStages(admitted.slice(0, cap + 1));
+    cell(assessSyntheticObservations(input), route, {
+      status: 'FAIL', reasons: expect.arrayContaining(['FUSED_PRE_CAP']),
+    });
+  });
+
   it('detects a branch-ranked item silently dropped from the complete pre-rerank list', () => {
     const input = fixture();
     const actual = input.observations[0]!;

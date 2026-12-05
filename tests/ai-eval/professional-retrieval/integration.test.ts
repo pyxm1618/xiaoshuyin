@@ -901,7 +901,7 @@ test.each([{ route: 'C', title: 'C and opt-in B' }, { route: 'A', title: 'A' }] 
                 expect(observation).toMatchObject({ inventory: 'VALID', comparison: 'INCOMPLETE' });
                 const assessedCell = observation.cells.find(item => item.route === route);
                 if (route === 'B') {
-                  expect(assessedCell).toMatchObject({ status: 'FAIL', attempt: attemptId, reasons: ['INCOMPLETE_PRE_RANK'] });
+                  expect(assessedCell).toMatchObject({ status: 'COMPLETED', attempt: attemptId, reasons: [] });
                   assessedCandidateB.push({ attemptId, status: assessedCell?.status, reasons: assessedCell?.reasons });
                 } else {
                   expect(assessedCell).toMatchObject({ status: 'COMPLETED', attempt: attemptId });
@@ -1319,9 +1319,8 @@ async function observeCandidateA(
           expect(observation).toMatchObject({ inventory: 'VALID', comparison: 'INCOMPLETE' });
           observationGate = observation.cells.find(item => item.route === 'A');
           expect(observationGate).toMatchObject({
-            status: hitsFusionCap ? 'FAIL' : 'COMPLETED', attempt: attemptId, hardFilter: 'VERIFIED', egress: 'VERIFIED',
+            status: 'COMPLETED', attempt: attemptId, hardFilter: 'VERIFIED', egress: 'VERIFIED',
           });
-          if (hitsFusionCap) expect(observationGate?.reasons).toContain('INCOMPLETE_PRE_RANK');
         } else if (outcome.status === 'EMPTY') {
           expect(scoreStage({ kind: 'EXPECTED_EMPTY', caseId: empty.case_id, dimensions: empty.evaluation_dimensions,
             judgedCorpus: gold.members.map(item => ({ knowledgeId: item.knowledge_id, version: item.knowledge_version })),
