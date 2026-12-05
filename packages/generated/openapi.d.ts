@@ -983,6 +983,64 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cases/{id}/tasks": {
+        parameters: {
+            query: {
+                planVersionId: components["schemas"]["CaregiverFeedbackId"];
+            };
+            header?: never;
+            path: {
+                id: components["schemas"]["CaregiverFeedbackId"];
+            };
+            cookie?: never;
+        };
+        get: operations["listCaregiverPlanTasks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cases/{id}/checkins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["schemas"]["CaregiverFeedbackId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["recordCaregiverPlanCheckin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cases/{id}/followups": {
+        parameters: {
+            query: {
+                planVersionId: components["schemas"]["CaregiverFeedbackId"];
+            };
+            header?: never;
+            path: {
+                id: components["schemas"]["CaregiverFeedbackId"];
+            };
+            cookie?: never;
+        };
+        get: operations["listCaregiverPlanFollowups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cases/{id}/problem-formulations/current": {
         parameters: {
             query?: never;
@@ -1800,6 +1858,196 @@ export interface components {
         UnauthenticatedError: {
             /** @enum {string} */
             code: "UNAUTHENTICATED";
+            message: string;
+        };
+        /** Format: uuid */
+        CaregiverFeedbackId: string;
+        CaregiverFeedbackVersion: number;
+        /** Format: date-time */
+        CaregiverFeedbackTime: string;
+        CaregiverFeedbackText: string;
+        CaregiverFeedbackTextList: string[];
+        CaregiverFeedbackSourceRef: {
+            /** @enum {string} */
+            type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
+            /** Format: uuid */
+            id: string;
+        };
+        CaregiverFeedbackSourceRefs: {
+            /** @enum {string} */
+            type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
+            /** Format: uuid */
+            id: string;
+        }[];
+        /** @enum {string} */
+        CaregiverReportedExecution: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+        CaregiverCheckinRequest: {
+            /** Format: uuid */
+            clientSubmissionId: string;
+            /** Format: uuid */
+            planVersionId: string;
+            /** Format: uuid */
+            taskId?: string;
+            /** @enum {string} */
+            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+            barriers: string[];
+            observedChanges: string[];
+            newConcerns: string[];
+            sourceRefs: {
+                /** @enum {string} */
+                type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
+                /** Format: uuid */
+                id: string;
+            }[];
+        };
+        CaregiverCheckinReceipt: {
+            /** Format: uuid */
+            caseId: string;
+            caseVersion: number;
+            /** Format: uuid */
+            planVersionId: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            submittedByPersonId: string;
+            /** Format: date-time */
+            submittedAt: string;
+        };
+        CaregiverCheckinView: {
+            /** Format: uuid */
+            clientSubmissionId: string;
+            /** Format: uuid */
+            planVersionId: string;
+            taskId: string | null;
+            /** @enum {string} */
+            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+            barriers: string[];
+            observedChanges: string[];
+            newConcerns: string[];
+            sourceRefs: {
+                /** @enum {string} */
+                type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
+                /** Format: uuid */
+                id: string;
+            }[];
+            /** Format: uuid */
+            caseId: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            submittedByPersonId: string;
+            /** Format: date-time */
+            submittedAt: string;
+        };
+        CaregiverExecutionTaskView: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            ownerPersonId: string;
+            action: string;
+            triggerOrCadence: string;
+            observationMethod: string;
+            supportOrBarrierPlan: string;
+            /** @enum {string} */
+            state: "PENDING" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "PAUSED" | "CANCELLED";
+            /** @enum {string} */
+            reviewState: "CURRENT" | "NEEDS_REVIEW";
+            /** Format: date-time */
+            dueAt?: string;
+        };
+        CaregiverExecutionTaskCollection: {
+            /** Format: uuid */
+            planVersionId: string;
+            items: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                ownerPersonId: string;
+                action: string;
+                triggerOrCadence: string;
+                observationMethod: string;
+                supportOrBarrierPlan: string;
+                /** @enum {string} */
+                state: "PENDING" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "PAUSED" | "CANCELLED";
+                /** @enum {string} */
+                reviewState: "CURRENT" | "NEEDS_REVIEW";
+                /** Format: date-time */
+                dueAt?: string;
+            }[];
+            checkins: {
+                /** Format: uuid */
+                clientSubmissionId: string;
+                /** Format: uuid */
+                planVersionId: string;
+                taskId: string | null;
+                /** @enum {string} */
+                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                barriers: string[];
+                observedChanges: string[];
+                newConcerns: string[];
+                sourceRefs: {
+                    /** @enum {string} */
+                    type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
+                    /** Format: uuid */
+                    id: string;
+                }[];
+                /** Format: uuid */
+                caseId: string;
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                submittedByPersonId: string;
+                /** Format: date-time */
+                submittedAt: string;
+            }[];
+        };
+        CaregiverExecutionFollowupView: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            planVersionId: string;
+            revision: number;
+            /** Format: date-time */
+            reviewAt: string;
+            /** @constant */
+            trackingMode: "USER_INITIATED_RETURN";
+            /** @enum {string} */
+            status: "SCHEDULED" | "CANCELLED";
+            cancelledAt: string | null;
+        };
+        CaregiverExecutionFollowupCollection: {
+            /** Format: uuid */
+            planVersionId: string;
+            items: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                planVersionId: string;
+                revision: number;
+                /** Format: date-time */
+                reviewAt: string;
+                /** @constant */
+                trackingMode: "USER_INITIATED_RETURN";
+                /** @enum {string} */
+                status: "SCHEDULED" | "CANCELLED";
+                cancelledAt: string | null;
+            }[];
+        };
+        CaregiverFeedbackError: {
+            code: string;
+            message: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+        CaregiverFeedbackUnauthenticated: {
+            /** @constant */
+            code: "UNAUTHENTICATED";
+            message: string;
+        };
+        CaregiverFeedbackInternalError: {
+            /** @constant */
+            code: "INTERNAL_ERROR";
             message: string;
         };
         IdempotencyPayloadMismatchError: {
@@ -2961,6 +3209,7 @@ export interface components {
         CaseId: string;
         NodeCode: string;
         FormulationVersion: number;
+        CaseVersion: string;
         /** @description Transport representation of the existing cases.version optimistic-concurrency token. It is not a second business version. Runtime must parse the decimal payload and reject values outside 1..2147483647 before repository/SQL access; the regex is only a lexical gate. */
         IfMatchCaseVersionHeader: string;
     };
@@ -11388,6 +11637,225 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InternalError"];
+                };
+            };
+        };
+    };
+    listCaregiverPlanTasks: {
+        parameters: {
+            query: {
+                planVersionId: components["schemas"]["CaregiverFeedbackId"];
+            };
+            header?: never;
+            path: {
+                id: components["schemas"]["CaregiverFeedbackId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Exact materialized Tasks and original caregiver feedback */
+            200: {
+                headers: {
+                    ETag?: string;
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaregiverExecutionTaskCollection"];
+                };
+            };
+            /** @description Missing or invalid current session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaregiverFeedbackUnauthenticated"];
+                };
+            };
+            /** @description Absent or unauthorized exact Case, Plan, Task or source */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaregiverFeedbackError"];
+                };
+            };
+            /** @description Current authority, version, idempotency or Safety conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaregiverFeedbackError"];
+                };
+            };
+            /** @description Strict request validation failure */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaregiverFeedbackError"];
+                };
+            };
+            /** @description Unexpected infrastructure failure */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaregiverFeedbackInternalError"];
+                };
+            };
+        };
+    };
+    recordCaregiverPlanCheckin: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": components["parameters"]["CaseVersion"];
+                /** @description 关键命令幂等键（§8.5）。同 key 不同 payload → 409。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["schemas"]["CaregiverFeedbackId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaregiverCheckinRequest"];
+            };
+        };
+        responses: {
+            /** @description Authenticated caregiver report committed once with audit and receipt */
+            201: {
+                headers: {
+                    ETag?: string;
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaregiverCheckinReceipt"];
+                };
+            };
+            /** @description Missing or invalid current session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaregiverFeedbackUnauthenticated"];
+                };
+            };
+            /** @description Absent or unauthorized exact Case, Plan, Task or source */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaregiverFeedbackError"];
+                };
+            };
+            /** @description Current authority, version, idempotency or Safety conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaregiverFeedbackError"];
+                };
+            };
+            /** @description Strict request validation failure */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaregiverFeedbackError"];
+                };
+            };
+            /** @description Unexpected infrastructure failure */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaregiverFeedbackInternalError"];
+                };
+            };
+        };
+    };
+    listCaregiverPlanFollowups: {
+        parameters: {
+            query: {
+                planVersionId: components["schemas"]["CaregiverFeedbackId"];
+            };
+            header?: never;
+            path: {
+                id: components["schemas"]["CaregiverFeedbackId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Exact schedule history including cancellations */
+            200: {
+                headers: {
+                    ETag?: string;
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaregiverExecutionFollowupCollection"];
+                };
+            };
+            /** @description Missing or invalid current session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaregiverFeedbackUnauthenticated"];
+                };
+            };
+            /** @description Absent or unauthorized exact Case, Plan, Task or source */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaregiverFeedbackError"];
+                };
+            };
+            /** @description Current authority, version, idempotency or Safety conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaregiverFeedbackError"];
+                };
+            };
+            /** @description Strict request validation failure */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaregiverFeedbackError"];
+                };
+            };
+            /** @description Unexpected infrastructure failure */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaregiverFeedbackInternalError"];
                 };
             };
         };

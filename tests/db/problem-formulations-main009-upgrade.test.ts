@@ -21,6 +21,7 @@ import { repoMigrationFiles } from '../setup/migrations.js';
 import {
   phase4DraftGatewayApplied, phase4PlanActivationApplied, phase4PlanActivationAuditEvents,
   phase4PlanActivationCaseEvents, phase4PlanActivationCommands,
+  phase4CheckinApplied, phase4CheckinAuditEvents, phase4CheckinCommands,
 } from '../setup/phase4-migration-inventory.js';
 
 const ADMIN_URL = process.env['TEST_ADMIN_DATABASE_URL']!;
@@ -504,6 +505,7 @@ async function assertUnionConstraints(
       : []),
     ...(includeGoalRuntime ? ['GOAL_SAVED', 'GOAL_CONFIRMED'] : []),
     ...(planActivation ? phase4PlanActivationAuditEvents : []),
+    ...(await phase4CheckinApplied(client) ? phase4CheckinAuditEvents : []),
     ...(includeSlice17
       ? [
           'PROFESSIONAL_KNOWLEDGE_AUTHORITY_DENIED',
@@ -590,6 +592,7 @@ async function assertUnionConstraints(
       : []),
     ...(includeGoalRuntime ? ['GOAL_SAVE', 'GOAL_CONFIRM'] : []),
     ...(planActivation ? phase4PlanActivationCommands : []),
+    ...(await phase4CheckinApplied(client) ? phase4CheckinCommands : []),
     ...(includeSlice17
       ? [
           'PROFESSIONAL_KNOWLEDGE_CANDIDATE_CREATE',

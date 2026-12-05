@@ -41,6 +41,7 @@ import {
   phase4DraftGatewayApplied,
   phase4DraftStorageApplied,
   phase4PlanActivationApplied,
+  phase4CheckinApplied,
 } from '../setup/phase4-migration-inventory.js';
 
 const ROOT = new URL('../..', import.meta.url).pathname;
@@ -222,6 +223,17 @@ async function assertFinding15SecurityDefinerPosture(
       'app.commit_caregiver_plan_validation': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
       'app.read_caregiver_plan_validation': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
       'app.require_caregiver_activation_job': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
+    });
+  }
+  if (await phase4CheckinApplied(client)) {
+    // T007 contract §3: exact verifier/readers, no runtime helper permission.
+    Object.assign(expectedDefiners, {
+      'app.commit_caregiver_checkin': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+      'app.read_caregiver_execution': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+      'app.read_caregiver_followups': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+      'app.suppress_caregiver_execution_for_safety': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
+      'app.consume_caregiver_safety_hold': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
+      'app.guard_caregiver_followup_safety': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
     });
   }
 
