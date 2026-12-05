@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "admissions": [
+    {
+      "id": "G-SDK-031-ai-sdk7",
+      "feature": "031-ai-task-runtime-foundation",
+      "manifest": "apps/server/api/package.json",
+      "lockfile": "bun.lock",
+      "previousLockBlobSha": "a7fe9749bb6ab6acf2c6bf8ad9e7cff77af57c06",
+      "addDependencies": {
+        "ai": "7.1.1"
+      },
+      "addDevDependencies": {}
+    }
+  ]
+}

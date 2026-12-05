@@ -34,6 +34,10 @@ const OWNERSHIP_REGISTRY = ".specify/implementation-ownership.json";
 const AUTHORITY_UNIT_REGISTRY = ".specify/authority-unit-registry.json";
 const TECHNICAL_AUTHORITY_DOCS = new Set(["Docs/总体技术架构.md", "Docs/V1技术设计.md"]);
 const TASK_PROVENANCE_REGISTRY = ".specify/task-provenance-registry.json";
+// Finite, repository-controlled grants for non-pg-boss API dependency adoptions.
+// A feature implementation may consume an entry, but cannot create or widen one in the same change.
+const DEPENDENCY_ADMISSION_REGISTRY = ".specify/dependency-admission-registry.json";
+const EXACT_DEPENDENCY_VERSION = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 
 function parseArgs(argv) {
   const opts = {
@@ -216,6 +220,163 @@ function queueLockIdentity(lockfile) {
   ];
 }
 
+function readJsonAt(ref, rel, errors, label) {
+  try {
+    return JSON.parse(textAt(ref, rel));
+  } catch (error) {
+    errors.push(label + ": invalid or unreadable JSON at " + ref + " (" + (error instanceof Error ? error.message : String(error)) + ")");
+    return null;
+  }
+}
+
+function validateExactDependencySet(value, label, errors) {
+  if (value === undefined) return;
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    errors.push(label + " must be an object of exact dependency pins.");
+    return;
+  }
+  for (const [name, version] of Object.entries(value)) {
+    if (!/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name)) {
+      errors.push(label + " contains an invalid dependency name: " + String(name));
+    }
+    if (typeof version !== "string" || !EXACT_DEPENDENCY_VERSION.test(version)) {
+      errors.push(label + " must pin " + name + " to one exact released version, not a range.");
+    }
+  }
+}
+
+function loadDependencyAdmissions(base, errors) {
+  if (!gitOk(["cat-file", "-e", base + ":" + DEPENDENCY_ADMISSION_REGISTRY])) {
+    return { schemaVersion: 1, admissions: [] };
+  }
+  const registry = readJsonAt(base, DEPENDENCY_ADMISSION_REGISTRY, errors, "Dependency admission registry");
+  if (!registry) return { schemaVersion: 1, admissions: [] };
+  if (registry.schemaVersion !== 1) errors.push("Dependency admission registry schemaVersion must be 1.");
+  if (!Array.isArray(registry.admissions)) {
+    errors.push("Dependency admission registry admissions must be an array.");
+    return { schemaVersion: 1, admissions: [] };
+  }
+  for (const [index, admission] of registry.admissions.entries()) {
+    const label = "Dependency admission registry admissions[" + index + "]";
+    if (typeof admission?.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{2,80}$/.test(admission.id)) {
+      errors.push(label + ".id is missing or invalid.");
+    }
+    if (typeof admission?.feature !== "string" || !/^[a-z0-9][a-z0-9._-]*$/.test(admission.feature)) {
+      errors.push(label + ".feature is missing or invalid.");
+    }
+    if (admission?.manifest !== API_PACKAGE) errors.push(label + ".manifest must be " + API_PACKAGE + ".");
+    if (admission?.lockfile !== BUN_LOCKFILE) errors.push(label + ".lockfile must be " + BUN_LOCKFILE + ".");
+    if (typeof admission?.previousLockBlobSha !== "string" || !/^[0-9a-f]{40}$/.test(admission.previousLockBlobSha)) {
+      errors.push(label + ".previousLockBlobSha must be an exact 40-character Git blob SHA.");
+    }
+    validateExactDependencySet(admission?.addDependencies, label + ".addDependencies", errors);
+    validateExactDependencySet(admission?.addDevDependencies, label + ".addDevDependencies", errors);
+    const addDependencies = admission?.addDependencies ?? {};
+    const addDevDependencies = admission?.addDevDependencies ?? {};
+    if (Object.keys(addDependencies).length + Object.keys(addDevDependencies).length === 0) {
+      errors.push(label + " must add at least one exact dependency pin.");
+    }
+    for (const name of Object.keys(addDependencies)) {
+      if (Object.hasOwn(addDevDependencies, name)) {
+        errors.push(label + " declares " + name + " as both a dependency and a devDependency.");
+      }
+    }
+  }
+  return registry;
+}
+
+function mergeExactDependencyPins(target, additions) {
+  return { ...(target ?? {}), ...(additions ?? {}) };
+}
+
+function validateApprovedDependencyAdmission({ base, head, before, after, apiOwner, manifest, errors }) {
+  if (manifest.exemptionClass !== "BUILD_TOOLING" || !isDeepStrictEqual(manifest.paths, [BUN_LOCKFILE])) {
+    errors.push("Approved dependency admission requires an exact BUILD_TOOLING declaration for bun.lock.");
+    return;
+  }
+  const registry = loadDependencyAdmissions(base, errors);
+  const admission = registry.admissions.find((entry) =>
+    entry?.feature === apiOwner.feature && entry?.manifest === API_PACKAGE && entry?.lockfile === BUN_LOCKFILE
+  );
+  if (!admission) {
+    errors.push("No approved dependency admission for " + apiOwner.feature + " on " + API_PACKAGE + " + " + BUN_LOCKFILE + ".");
+    return;
+  }
+  const addDependencies = admission.addDependencies ?? {};
+  const addDevDependencies = admission.addDevDependencies ?? {};
+  const addNames = [...Object.keys(addDependencies), ...Object.keys(addDevDependencies)];
+
+  for (const name of addNames) {
+    if (Object.hasOwn(before?.dependencies ?? {}, name) || Object.hasOwn(before?.devDependencies ?? {}, name)) {
+      errors.push("Approved dependency admission " + admission.id + " cannot re-pin an already declared dependency: " + name + ".");
+    }
+  }
+
+  const expectedManifest = { ...before };
+  if (Object.keys(addDependencies).length > 0) {
+    expectedManifest.dependencies = mergeExactDependencyPins(before?.dependencies, addDependencies);
+  }
+  if (Object.keys(addDevDependencies).length > 0) {
+    expectedManifest.devDependencies = mergeExactDependencyPins(before?.devDependencies, addDevDependencies);
+  }
+  if (!isDeepStrictEqual(after, expectedManifest)) {
+    errors.push("API package delta must add only the exact pins in approved dependency admission " + admission.id + ".");
+    return;
+  }
+
+  const baseLockBlob = gitBlobSha(blobAt(base, BUN_LOCKFILE));
+  if (baseLockBlob !== admission.previousLockBlobSha) {
+    errors.push("bun.lock base blob " + baseLockBlob + " does not match approved admission previousLockBlobSha " + admission.previousLockBlobSha + ".");
+    return;
+  }
+
+  const beforeLock = readBunLockfile(base);
+  const afterLock = readBunLockfile(head);
+  if (afterLock.lockfileVersion !== beforeLock.lockfileVersion || afterLock.configVersion !== beforeLock.configVersion) {
+    errors.push("Approved dependency admission cannot change the Bun lockfile format version.");
+  }
+  if (gitBlobSha(blobAt(head, BUN_LOCKFILE)) === baseLockBlob) {
+    errors.push("Approved dependency admission requires a genuine bun.lock update.");
+  }
+
+  const beforeWorkspaces = beforeLock.workspaces ?? {};
+  const afterWorkspaces = afterLock.workspaces ?? {};
+  for (const key of new Set([...Object.keys(beforeWorkspaces), ...Object.keys(afterWorkspaces)])) {
+    if (key === "apps/server/api") continue;
+    if (!isDeepStrictEqual(beforeWorkspaces[key], afterWorkspaces[key])) {
+      errors.push("Approved dependency admission cannot change the " + (key || "<root>") + " workspace in bun.lock.");
+    }
+  }
+
+  const beforeApiWorkspace = beforeWorkspaces["apps/server/api"] ?? {};
+  const expectedApiWorkspace = { ...beforeApiWorkspace };
+  if (Object.keys(addDependencies).length > 0) {
+    expectedApiWorkspace.dependencies = mergeExactDependencyPins(beforeApiWorkspace.dependencies, addDependencies);
+  }
+  if (Object.keys(addDevDependencies).length > 0) {
+    expectedApiWorkspace.devDependencies = mergeExactDependencyPins(beforeApiWorkspace.devDependencies, addDevDependencies);
+  }
+  if (!isDeepStrictEqual(afterWorkspaces["apps/server/api"], expectedApiWorkspace)) {
+    errors.push("bun.lock apps/server/api workspace must add exactly the pins in approved dependency admission " + admission.id + ".");
+  }
+
+  for (const key of Object.keys(beforeLock.packages ?? {})) {
+    if (!isDeepStrictEqual(beforeLock.packages[key], afterLock.packages?.[key])) {
+      errors.push("Approved dependency admission cannot modify or remove the existing bun.lock entry " + key + ".");
+    }
+  }
+
+  for (const [name, version] of Object.entries({ ...addDependencies, ...addDevDependencies })) {
+    const key = name + "@" + version;
+    const entry = afterLock.packages?.[key];
+    if (!Array.isArray(entry) || entry[0] !== key) {
+      errors.push("bun.lock must contain the exact resolved entry " + key + " for approved dependency admission " + admission.id + ".");
+    } else if (typeof entry[3] !== "string" || !entry[3].startsWith("sha512-")) {
+      errors.push("bun.lock entry " + key + " must carry sha512 integrity for approved dependency admission " + admission.id + ".");
+    }
+  }
+}
+
 function validatePhase4QueuePackage(changed, manifest, opts, errors) {
   const apiOwner = manifest.featureBindings.find((binding) =>
     Array.isArray(binding?.implementationPaths) && binding.implementationPaths.includes(API_PACKAGE)
@@ -227,27 +388,53 @@ function validatePhase4QueuePackage(changed, manifest, opts, errors) {
     const base = git(["merge-base", opts.base, opts.head]).trim();
     const before = apiChanged ? JSON.parse(textAt(base, API_PACKAGE)) : null;
     const after = apiChanged ? JSON.parse(textAt(opts.head, API_PACKAGE)) : null;
-    if (!lockChanged && before?.dependencies?.["pg-boss"] === after?.dependencies?.["pg-boss"]) return;
-    if (!apiChanged || apiOwner?.feature !== PHASE4_QUEUE_FEATURE || !lockChanged) {
-      errors.push("Phase 4 queue dependency requires both the Phase 4-owned API package and bun.lock in the same change.");
+
+    const baseQueueIdentity = queueLockIdentity(readBunLockfile(base));
+    const headQueueIdentity = lockChanged ? queueLockIdentity(readBunLockfile(opts.head)) : baseQueueIdentity;
+    const queueChanged =
+      (apiChanged && before?.dependencies?.["pg-boss"] !== after?.dependencies?.["pg-boss"]) ||
+      !isDeepStrictEqual(baseQueueIdentity, headQueueIdentity);
+
+    // Historical Phase 4 pg-boss admission protection: semantics and evidence are unchanged.
+    if (queueChanged) {
+      if (!apiChanged || apiOwner?.feature !== PHASE4_QUEUE_FEATURE || !lockChanged) {
+        errors.push("Phase 4 queue dependency requires both the Phase 4-owned API package and bun.lock in the same change.");
+        return;
+      }
+      if (manifest.exemptionClass !== "BUILD_TOOLING" ||
+          !isDeepStrictEqual(manifest.paths, [BUN_LOCKFILE])) {
+        errors.push("Phase 4 queue dependency requires an exact BUILD_TOOLING declaration for bun.lock.");
+        return;
+      }
+      if (!before.dependencies || Object.hasOwn(before.dependencies, "pg-boss") ||
+          !isDeepStrictEqual(after, {
+            ...before,
+            dependencies: { ...before.dependencies, "pg-boss": PG_BOSS_VERSION },
+          })) {
+        errors.push("Phase 4 API package delta must add only the runtime pg-boss@" + PG_BOSS_VERSION + " pin.");
+      }
+      if (gitBlobSha(blobAt(base, BUN_LOCKFILE)) !== PG_BOSS_LOCK_BASE ||
+          gitBlobSha(blobAt(opts.head, BUN_LOCKFILE)) !== PG_BOSS_LOCK_ADOPTED) {
+        errors.push("bun.lock must match the complete approved Bun 1.4.4 Phase 4 queue lockfile transition.");
+      }
       return;
     }
-    if (manifest.exemptionClass !== "BUILD_TOOLING" ||
-        !isDeepStrictEqual(manifest.paths, [BUN_LOCKFILE])) {
-      errors.push("Phase 4 queue dependency requires an exact BUILD_TOOLING declaration for bun.lock.");
+
+    // Any other API dependency change is admitted only by an exact, pre-approved admission.
+    const dependencyChanged = apiChanged && (
+      !isDeepStrictEqual(before?.dependencies ?? {}, after?.dependencies ?? {}) ||
+      !isDeepStrictEqual(before?.devDependencies ?? {}, after?.devDependencies ?? {})
+    );
+    if (!dependencyChanged && !lockChanged) return;
+    if (!apiChanged || !lockChanged || !dependencyChanged) {
+      errors.push("Non-pg-boss API dependency changes require the exact approved dependency admission and bun.lock in the same change.");
       return;
     }
-    if (!before.dependencies || Object.hasOwn(before.dependencies, "pg-boss") ||
-        !isDeepStrictEqual(after, {
-          ...before,
-          dependencies: { ...before.dependencies, "pg-boss": PG_BOSS_VERSION },
-        })) {
-      errors.push("Phase 4 API package delta must add only the runtime pg-boss@" + PG_BOSS_VERSION + " pin.");
+    if (!apiOwner) {
+      errors.push("Dependency admission requires a feature binding that owns " + API_PACKAGE + ".");
+      return;
     }
-    if (gitBlobSha(blobAt(base, BUN_LOCKFILE)) !== PG_BOSS_LOCK_BASE ||
-        gitBlobSha(blobAt(opts.head, BUN_LOCKFILE)) !== PG_BOSS_LOCK_ADOPTED) {
-      errors.push("bun.lock must match the complete approved Bun 1.4.4 Phase 4 queue lockfile transition.");
-    }
+    validateApprovedDependencyAdmission({ base, head: opts.head, before, after, apiOwner, manifest, errors });
   } catch (error) {
     errors.push("Cannot verify the Phase 4 API package and bun.lock delta: " + error.message);
   }
@@ -258,9 +445,13 @@ function validateChangeBinding(changed, opts, errors) {
   const unknownChanged = changed.filter((file) => !isProductPath(file) && !isFixedExemptPath(file)).sort();
   const bindingFiles = changed.filter((file) => /^\.specify\/change-bindings\/[^/]+\.json$/.test(file));
   const registryChanged = changed.includes(OWNERSHIP_REGISTRY);
+  const admissionRegistryChanged = changed.includes(DEPENDENCY_ADMISSION_REGISTRY);
 
   if (registryChanged && (productChanged.length > 0 || bindingFiles.length > 0)) {
     errors.push("Implementation ownership registry changes cannot coexist with product implementation/change-binding changes; registry governance must land separately.");
+  }
+  if (admissionRegistryChanged && (productChanged.length > 0 || bindingFiles.length > 0)) {
+    errors.push("Dependency admission registry changes cannot coexist with product implementation/change-binding changes; admission governance must land separately.");
   }
 
   let registry = null;
