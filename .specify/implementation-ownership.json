@@ -2295,6 +2295,19 @@
       }
     },
     {
+      "id": "phase4-caregiver-review-complete-migration-076",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/076_phase4_caregiver_review_complete.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
       "id": "professional-publication-use-guard-migration-072",
       "match": {
         "kind": "EXACT",
