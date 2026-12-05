@@ -2191,6 +2191,19 @@
       }
     },
     {
+      "id": "context-builder-build-029",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/context-builder/build.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "029-context-builder-foundation"
+        ]
+      }
+    },
+    {
       "id": "ai-task-runtime-contracts-031",
       "match": {
         "kind": "EXACT",
