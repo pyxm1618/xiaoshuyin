@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 2,
+  "changeId": "018-gold-expiry-revalidation-remediation",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "018-professional-retrieval-gold-dataset",
+      "specPath": "specs/018-professional-retrieval-gold-dataset",
+      "implementationPaths": [
+        "packages/contracts/src/professional-retrieval-gold.ts"
+      ]
+    }
+  ]
+}

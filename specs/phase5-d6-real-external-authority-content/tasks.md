@@ -1,5 +1,11 @@
 # Phase 5 / D6 — Implementation Tasks
 
+## Additive internal publication dependency (not implemented)
+
+- [ ] T011 Coordinate the 017 PKU-01–04 guarded-use technical delivery, then compose only real independently verified providers under existing D6 ownership; leave #320 eligibility integration to its original 016 writer after explicit handoff. [REQ:D6-03,D6-04,D6-05,D6-09,V1-D42] [VERIFY:ARTIFACT 017 exact-head guard delivery/Audit 2 and original-writer handoff; TEST qualified/unavailable provider composition with same transaction and zero callback on missing authority; separate technical/real-source/production statuses]
+
+Source-first conditions below remain production gates; they do not prohibit separately admitted synthetic technical mechanism development under 017 T1707–T1709. Historical seam delivery is inherited, not reimplemented merely because the old checklist remains pending.
+
 All tasks are pending implementation. Execution proceeds in dependency order after this governance prerequisite lands. Requirement IDs map to the frozen specifications in [spec.md](spec.md).
 
 > **Real Authority Semantic Contract**:
