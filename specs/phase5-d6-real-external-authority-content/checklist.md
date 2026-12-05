@@ -1,5 +1,13 @@
 # Requirements Quality Checklist: Phase 5 / D6 — Real External Authority / Content
 
+## D6-09 additive preparation checks
+
+- [x] Existing internal publication/retirement/Staff identified separately from real qualification and professional approval.
+- [x] Guard technical development separated from real source availability; no new platform/ledger/qualification registry and no #320 writer takeover.
+- [x] D42 original provenance retained; Owner-selected conflict disposition is a new unapproved candidate version, not professional approval; all required FAQ topic identities remain.
+- [ ] Exact changed-artifact Audit 1/Planning Freeze, effective 072 ownership and subsequent Owner mechanism development authorization.
+- [ ] Real input channels and exact approval/publication mappings; no production source is enabled by this preparation.
+
 **Feature**: [Phase 5 / D6 Spec](spec.md)  
 **Created**: 2026-11-21
 

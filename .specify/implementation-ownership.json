@@ -2269,6 +2269,19 @@
       }
     },
     {
+      "id": "professional-publication-use-guard-migration-072",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/072_professional_publication_use_guard.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "017-professional-knowledge-foundation"
+        ]
+      }
+    },
+    {
       "id": "professional-retrieval-gold-contract-018",
       "match": {
         "kind": "EXACT",
