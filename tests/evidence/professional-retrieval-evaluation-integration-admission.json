@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "task": "T2705",
+  "scope": "C_AND_GOLD_NONPERSONAL_TECHNICAL",
+  "base": "322c117a69862b293957f37c063725ac66c9fc3f",
+  "baseTree": "8fe7bb57ad4af754aa2826b6265b450328f0a2e7",
+  "planningPr": 272,
+  "frozenBlobs": {
+    "spec": "b63646f1ce9e113924a56bcf6b057638a918bcab",
+    "plan": "97f7043a31083c5ac3aa97a32536a2ba415d4615",
+    "checklist": "b8fa4151ff1f0e925e1b509e124d02424aaa9461",
+    "tasks": "9e879c290bef2cdcb08bad96cb95e58cdbe84df5"
+  },
+  "mainChecks": {
+    "ciRun": 47456846957,
+    "specGovernanceRun": 47456846837,
+    "passed": 6
+  },
+  "routes": {
+    "A": "PARTIALLY_ADMITTED",
+    "B": "PARTIALLY_ADMITTED",
+    "C": "ADMITTED_FOR_NONPERSONAL_TECHNICAL"
+  },
+  "ownerAuthorization": "2026-12-05 Slice 27 Group B exact-path authorization",
+  "dependencies": {
+    "mechanicsPr": 304,
+    "candidateCOwnerPrs": [274, 342],
+    "goldOwnerPrs": [346, 348, 349],
+    "candidateBOwnerPrs": [287, 213],
+    "candidateAOwnerPrs": [263, 327]
+  },
+  "technicalCommand": "bun run vitest run tests/ai-eval/professional-retrieval/integration.test.ts",
+  "tool": {
+    "name": "Promptfoo",
+    "version": "0.126.0",
+    "platform": "darwin-arm64",
+    "node": "26.7.0",
+    "bundleSha256": "2eaa742956c671493989b16b825fb370ef43a070f259087098d6fdb992641224",
+    "packageLockSha256": "2b935197954b67be042cb36a2bb1d3645817953aabfe5650ec2644570b9f6520",
+    "entrySha256": "c935fe4f1dfadc1d575d0a676a594cf48a97fbba91e6c6f5b040089ee345f818",
+    "isolationProfileSha256": "bbaf01e4df1b7b2e99ec12c8bbd84855dd640352bdeb611fb9dcec87af5946ac",
+    "independentReadOnlyReview": "PASS",
+    "approvedLocalEvaluations": 2,
+    "approvedExternalModelCalls": 0
+  },
+  "formalGold": "BLOCKED_EXTERNAL"
+}

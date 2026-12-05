@@ -1,0 +1,398 @@
+{
+  "schemaVersion": 1,
+  "task": "T2706",
+  "scope": "NONPERSONAL_TECHNICAL",
+  "base": "322c117a69862b293957f37c063725ac66c9fc3f",
+  "testSourceSha256": "bb20e2c88ee4bd3ea30bdda357261111e4aeec7c57cc99aafa24448a0b29c8ea",
+  "environment": {
+    "postgres": "18.6",
+    "pgvector": "0.8.7",
+    "role": "xiaoshuyin_app",
+    "forcedRls": true,
+    "imageDigest": "sha256:5895949dfcdf308eb0cd31c950c93c14895c77f33fbedfecf1fa511ab1d4bcd2"
+  },
+  "verification": {
+    "targetedTestsPassed": 350,
+    "targetedTestsFailed": 0,
+    "targetedTestsSkipped": 0,
+    "command": "bun run vitest run tests/ai-eval/professional-retrieval tests/eval/professional-retrieval-gold-consumer.test.ts"
+  },
+  "routes": {
+    "A": "NOT_EVALUATED",
+    "B": "NOT_EVALUATED",
+    "C": "ACTUAL_ISOLATED_TECHNICAL"
+  },
+  "attempts": [
+    {
+      "scenario": "eligible",
+      "route": "C",
+      "caseId": "git-case",
+      "caseHash": "sha256:1c99f4e554cf4991c525628718668c4584c43c40036a1e037d797e71f465e6e5",
+      "attemptId": "f7055aae-a9a4-4656-bf6e-c85cacc9c798",
+      "releaseCommitOid": "4c42d4b597d3cbd9f290702e369b1c0e3e503774",
+      "datasetVersion": "s18-test.1",
+      "manifestHash": "sha256:5d3059803a7dcecf68b4375dce971a975d91369a657d9b2a3e79132cb3fc9e12",
+      "corpusManifestHash": "sha256:4a7a89d2a879046f1568908e6c44fa68c3f8c3415942552529cb3a964edee35d",
+      "status": "OK",
+      "querySends": 1,
+      "rerankSends": 1,
+      "queryPermissionReads": 3,
+      "permissionReceipts": [
+        {
+          "status": "ALLOWED",
+          "sourceRightsRef": "synthetic-source",
+          "permissionRef": "synthetic-rerank",
+          "expiresAt": "2026-12-05T01:12:28.659Z"
+        },
+        {
+          "status": "ALLOWED",
+          "sourceRightsRef": "synthetic-source",
+          "permissionRef": "synthetic-rerank",
+          "expiresAt": "2026-12-05T01:12:28.659Z"
+        }
+      ],
+      "finalRows": [
+        {
+          "id": "01a243c1-1a8a-7307-bdcb-be4afba0314a",
+          "rank": 1,
+          "score": 1
+        },
+        {
+          "id": "01a243c1-1a88-77d2-b708-f54747561e9a",
+          "rank": 2,
+          "score": 0.96
+        },
+        {
+          "id": "01a243c1-1a86-7cee-9291-0f55305b98d1",
+          "rank": 3,
+          "score": 0.92
+        },
+        {
+          "id": "01a243c1-1a85-71ae-b78d-2e2c719121d5",
+          "rank": 4,
+          "score": 0.88
+        },
+        {
+          "id": "01a243c1-1a83-758a-ae91-a77156b65b8d",
+          "rank": 5,
+          "score": 0.84
+        }
+      ],
+      "admittedChunkCount": 25,
+      "nativeRankCount": 20,
+      "excludedCloserCount": 2,
+      "submittedCount": 20,
+      "normalizedReturnCount": 20,
+      "traceSha256": "0411751fcc12757015debb955eb18ec1ca4f045d597277797eee41549ddc7bbc"
+    },
+    {
+      "scenario": "denied",
+      "route": "C",
+      "caseId": "git-case",
+      "caseHash": "sha256:1c99f4e554cf4991c525628718668c4584c43c40036a1e037d797e71f465e6e5",
+      "attemptId": "93d83941-2d73-47c3-ba5a-4a9cd1628955",
+      "releaseCommitOid": "4c42d4b597d3cbd9f290702e369b1c0e3e503774",
+      "datasetVersion": "s18-test.1",
+      "manifestHash": "sha256:5d3059803a7dcecf68b4375dce971a975d91369a657d9b2a3e79132cb3fc9e12",
+      "corpusManifestHash": "sha256:4a7a89d2a879046f1568908e6c44fa68c3f8c3415942552529cb3a964edee35d",
+      "status": "DENIED",
+      "querySends": 1,
+      "rerankSends": 0,
+      "queryPermissionReads": 2,
+      "permissionReceipts": [
+        {
+          "status": "DENIED"
+        }
+      ],
+      "finalRows": [],
+      "reason": "RERANK_PROCESSING_PERMISSION_INVALID",
+      "admittedChunkCount": 25,
+      "nativeRankCount": 20,
+      "excludedCloserCount": 2,
+      "submittedCount": 0,
+      "normalizedReturnCount": 0,
+      "traceSha256": "d3fe083197494226e22871d25a80089732fd73033b35d2c7df4fb98e68aae03e"
+    },
+    {
+      "scenario": "expired",
+      "route": "C",
+      "caseId": "git-case",
+      "caseHash": "sha256:1c99f4e554cf4991c525628718668c4584c43c40036a1e037d797e71f465e6e5",
+      "attemptId": "856116ea-06b7-45c7-a793-5af50a8053e0",
+      "releaseCommitOid": "4c42d4b597d3cbd9f290702e369b1c0e3e503774",
+      "datasetVersion": "s18-test.1",
+      "manifestHash": "sha256:5d3059803a7dcecf68b4375dce971a975d91369a657d9b2a3e79132cb3fc9e12",
+      "corpusManifestHash": "sha256:4a7a89d2a879046f1568908e6c44fa68c3f8c3415942552529cb3a964edee35d",
+      "status": "DENIED",
+      "querySends": 1,
+      "rerankSends": 0,
+      "queryPermissionReads": 2,
+      "permissionReceipts": [
+        {
+          "status": "ALLOWED",
+          "sourceRightsRef": "synthetic-source",
+          "permissionRef": "synthetic-rerank",
+          "expiresAt": "1970-01-01T00:00:00.000Z"
+        }
+      ],
+      "finalRows": [],
+      "reason": "RERANK_PERMISSION_WINDOW_EXPIRED",
+      "admittedChunkCount": 25,
+      "nativeRankCount": 20,
+      "excludedCloserCount": 2,
+      "submittedCount": 0,
+      "normalizedReturnCount": 0,
+      "traceSha256": "7aa63aa10a19664b4ab23b7b786b7296cea06147220531cb322eb848a4bdcccf"
+    },
+    {
+      "scenario": "partial",
+      "route": "C",
+      "caseId": "git-case",
+      "caseHash": "sha256:1c99f4e554cf4991c525628718668c4584c43c40036a1e037d797e71f465e6e5",
+      "attemptId": "82e48753-6da1-4c14-921d-3e9dfe7188e1",
+      "releaseCommitOid": "4c42d4b597d3cbd9f290702e369b1c0e3e503774",
+      "datasetVersion": "s18-test.1",
+      "manifestHash": "sha256:5d3059803a7dcecf68b4375dce971a975d91369a657d9b2a3e79132cb3fc9e12",
+      "corpusManifestHash": "sha256:4a7a89d2a879046f1568908e6c44fa68c3f8c3415942552529cb3a964edee35d",
+      "status": "INVALID",
+      "querySends": 1,
+      "rerankSends": 1,
+      "queryPermissionReads": 2,
+      "permissionReceipts": [
+        {
+          "status": "ALLOWED",
+          "sourceRightsRef": "synthetic-source",
+          "permissionRef": "synthetic-rerank",
+          "expiresAt": "2026-12-05T01:12:28.840Z"
+        }
+      ],
+      "finalRows": [],
+      "reason": "DENSE_RERANK_FAILED",
+      "admittedChunkCount": 25,
+      "nativeRankCount": 20,
+      "excludedCloserCount": 2,
+      "submittedCount": 20,
+      "normalizedReturnCount": 0,
+      "traceSha256": "aab1f96cfc7ee87b6d70c1fc38f8cefe5f53d4c43a4b2d015511cf743a851979"
+    },
+    {
+      "scenario": "in-flight-revocation",
+      "route": "C",
+      "caseId": "git-case",
+      "caseHash": "sha256:1c99f4e554cf4991c525628718668c4584c43c40036a1e037d797e71f465e6e5",
+      "attemptId": "5f3ea2ab-dd82-427d-a5d9-51d0441538ca",
+      "releaseCommitOid": "4c42d4b597d3cbd9f290702e369b1c0e3e503774",
+      "datasetVersion": "s18-test.1",
+      "manifestHash": "sha256:5d3059803a7dcecf68b4375dce971a975d91369a657d9b2a3e79132cb3fc9e12",
+      "corpusManifestHash": "sha256:4a7a89d2a879046f1568908e6c44fa68c3f8c3415942552529cb3a964edee35d",
+      "status": "DENIED",
+      "querySends": 1,
+      "rerankSends": 1,
+      "queryPermissionReads": 3,
+      "permissionReceipts": [
+        {
+          "status": "ALLOWED",
+          "sourceRightsRef": "synthetic-source",
+          "permissionRef": "synthetic-rerank",
+          "expiresAt": "2026-12-05T01:12:28.878Z"
+        },
+        {
+          "status": "DENIED"
+        }
+      ],
+      "finalRows": [],
+      "reason": "RERANK_PROCESSING_PERMISSION_INVALID",
+      "admittedChunkCount": 25,
+      "nativeRankCount": 20,
+      "excludedCloserCount": 2,
+      "submittedCount": 20,
+      "normalizedReturnCount": 20,
+      "traceSha256": "4be3def216585dff963272e533119755ca34c8b337cf3ea2e0eba2a16401a179"
+    },
+    {
+      "scenario": "in-flight-permission-drift",
+      "route": "C",
+      "caseId": "git-case",
+      "caseHash": "sha256:1c99f4e554cf4991c525628718668c4584c43c40036a1e037d797e71f465e6e5",
+      "attemptId": "41dfffef-f26e-4ed0-af96-cc2a542540ba",
+      "releaseCommitOid": "4c42d4b597d3cbd9f290702e369b1c0e3e503774",
+      "datasetVersion": "s18-test.1",
+      "manifestHash": "sha256:5d3059803a7dcecf68b4375dce971a975d91369a657d9b2a3e79132cb3fc9e12",
+      "corpusManifestHash": "sha256:4a7a89d2a879046f1568908e6c44fa68c3f8c3415942552529cb3a964edee35d",
+      "status": "STALE",
+      "querySends": 1,
+      "rerankSends": 1,
+      "queryPermissionReads": 3,
+      "permissionReceipts": [
+        {
+          "status": "ALLOWED",
+          "sourceRightsRef": "synthetic-source",
+          "permissionRef": "synthetic-rerank",
+          "expiresAt": "2026-12-05T01:12:28.931Z"
+        },
+        {
+          "status": "ALLOWED",
+          "sourceRightsRef": "synthetic-changed-source-rights",
+          "permissionRef": "synthetic-rerank",
+          "expiresAt": "2026-12-05T01:12:28.931Z"
+        }
+      ],
+      "finalRows": [],
+      "reason": "RERANK_PROCESSING_PERMISSION_CHANGED",
+      "admittedChunkCount": 25,
+      "nativeRankCount": 20,
+      "excludedCloserCount": 2,
+      "submittedCount": 20,
+      "normalizedReturnCount": 20,
+      "traceSha256": "d82b40b2609bf6909644e2701936a81146f97bb029c0eefe4977ab213ec0a8b8"
+    },
+    {
+      "scenario": "empty",
+      "route": "C",
+      "caseId": "git-case-unaffected",
+      "caseHash": "sha256:039fc8887dfb7a7df4e4efcb315267f1d49bb624ac1824498ada4ad35f0e5282",
+      "attemptId": "83ee06a7-6414-49bd-9d3e-277b3ca1e4e0",
+      "releaseCommitOid": "4c42d4b597d3cbd9f290702e369b1c0e3e503774",
+      "datasetVersion": "s18-test.1",
+      "manifestHash": "sha256:5d3059803a7dcecf68b4375dce971a975d91369a657d9b2a3e79132cb3fc9e12",
+      "corpusManifestHash": "sha256:4a7a89d2a879046f1568908e6c44fa68c3f8c3415942552529cb3a964edee35d",
+      "status": "EMPTY",
+      "querySends": 0,
+      "rerankSends": 0,
+      "queryPermissionReads": 0,
+      "permissionReceipts": [],
+      "finalRows": [],
+      "admittedChunkCount": 0,
+      "nativeRankCount": 0,
+      "excludedCloserCount": 2,
+      "submittedCount": 0,
+      "normalizedReturnCount": 0,
+      "traceSha256": "5cb71c223bcb8a8e28684a446c7b32071d5813247b585740efe120225a5eb804"
+    }
+  ],
+  "metricProjection": {
+    "actual": {
+      "caseId": "git-case",
+      "route": "C",
+      "attemptId": "f7055aae-a9a4-4656-bf6e-c85cacc9c798",
+      "evidence": "sha256:0411751fcc12757015debb955eb18ec1ca4f045d597277797eee41549ddc7bbc",
+      "metrics": [
+        {
+          "stage": "PRE",
+          "cutoff": 1,
+          "recall": 1,
+          "ndcg": 1,
+          "reciprocalRank": 1
+        },
+        {
+          "stage": "FINAL",
+          "cutoff": 1,
+          "recall": 1,
+          "ndcg": 1,
+          "reciprocalRank": 1
+        },
+        {
+          "stage": "PRE",
+          "cutoff": 2,
+          "recall": 1,
+          "ndcg": 1,
+          "reciprocalRank": 1
+        },
+        {
+          "stage": "FINAL",
+          "cutoff": 2,
+          "recall": 1,
+          "ndcg": 1,
+          "reciprocalRank": 1
+        }
+      ]
+    },
+    "expected": {
+      "caseId": "git-case",
+      "route": "C",
+      "attemptId": "f7055aae-a9a4-4656-bf6e-c85cacc9c798",
+      "evidence": "sha256:0411751fcc12757015debb955eb18ec1ca4f045d597277797eee41549ddc7bbc",
+      "metrics": [
+        {
+          "stage": "PRE",
+          "cutoff": 1,
+          "recall": 1,
+          "ndcg": 1,
+          "reciprocalRank": 1
+        },
+        {
+          "stage": "FINAL",
+          "cutoff": 1,
+          "recall": 1,
+          "ndcg": 1,
+          "reciprocalRank": 1
+        },
+        {
+          "stage": "PRE",
+          "cutoff": 2,
+          "recall": 1,
+          "ndcg": 1,
+          "reciprocalRank": 1
+        },
+        {
+          "stage": "FINAL",
+          "cutoff": 2,
+          "recall": 1,
+          "ndcg": 1,
+          "reciprocalRank": 1
+        }
+      ]
+    }
+  },
+  "promptfoo": {
+    "version": "0.126.0",
+    "externalModelCalls": 0,
+    "technicalReceiptSha256": "988131c344bb785d2a6a4f46ccb4c17b57c24ce2a00405bf0491aa4c6a9b4399",
+    "configSha256": "03dcaf7ce6681b1af5631b0a5369984dbb3f02d9c31cee9552c34d77c8f928c1",
+    "runs": [
+      {
+        "mode": "positive",
+        "exit": 0,
+        "resultSha256": "de707d12eefcb2f24e2cc6d497309e96eda6701ca1a0d7c532c0cc925c49654a",
+        "assertions": [
+          [
+            "is-json",
+            true
+          ],
+          [
+            "equals",
+            true
+          ]
+        ],
+        "stats": {
+          "successes": 1,
+          "failures": 0,
+          "errors": 0
+        }
+      },
+      {
+        "mode": "negative",
+        "exit": 100,
+        "resultSha256": "87873e85cdcb96ff70fc0fe7f3b1327f33e05f4b289408f1aebd19ac1386a6e8",
+        "assertions": [
+          [
+            "is-json",
+            true
+          ],
+          [
+            "equals",
+            false
+          ]
+        ],
+        "stats": {
+          "successes": 0,
+          "failures": 1,
+          "errors": 0
+        }
+      }
+    ]
+  },
+  "formalGold": "BLOCKED_EXTERNAL",
+  "comparison": "INCOMPLETE",
+  "production": "NOT_AUTHORIZED"
+}
