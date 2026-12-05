@@ -133,6 +133,7 @@ type AttemptObservation =
       physicalCalls: number;
       finishReason: string;
       steps: number;
+      hasToolCalls: boolean;
       rawOutput: unknown;
       inputTokens: number | undefined;
       outputTokens: number | undefined;
@@ -293,6 +294,7 @@ async function dispatchOnce(opts: BoundedTaskExecution, timeoutMs: number): Prom
   const external = opts.signal;
   const onExternalAbort = () => controller.abort();
   external?.addEventListener('abort', onExternalAbort, { once: true });
+  if (external?.aborted) onExternalAbort();
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let rejectTimeout: ((reason: unknown) => void) | undefined;
@@ -333,6 +335,7 @@ async function dispatchOnce(opts: BoundedTaskExecution, timeoutMs: number): Prom
       physicalCalls,
       finishReason: String(result.finishReason),
       steps: result.steps.length,
+      hasToolCalls: result.steps.some(step => step.toolCalls.length > 0),
       rawOutput,
       inputTokens: result.usage.inputTokens,
       outputTokens: result.usage.outputTokens,
@@ -387,7 +390,9 @@ export async function executeBoundedTaskCandidate(
   }
 
   // Fresh authoritative gate at the real outbound boundary.
-  if ((await freshBindingStatus(opts)) !== 'CURRENT') {
+  const initialBinding = await freshBindingStatus(opts);
+  if (opts.signal?.aborted) return finishInterrupted(opts, scope, fence, 0, 'CANCELLED');
+  if (initialBinding !== 'CURRENT') {
     return finishStale(opts, scope, fence, 0);
   }
 
@@ -432,6 +437,7 @@ export async function executeBoundedTaskCandidate(
 
   let attempt = 1;
   let startedAt = await readDispatchClock(opts.pool, scope);
+  if (opts.signal?.aborted) return finishInterrupted(opts, scope, fence, attempt, 'CANCELLED');
   let observation = await dispatchOnce(opts, firstBudget.timeoutMs);
 
   // One safe retry, only for a proven no-send failure, at most two attempts total.
@@ -443,10 +449,19 @@ export async function executeBoundedTaskCandidate(
     const notSent = await transitionTaskRun(opts.pool, scope, { kind: 'NOT_SENT', fence, attempt: 1 });
     if (!notSent) return { status: 'LOST' };
 
+    const retryBinding = await freshBindingStatus(opts);
+    if (opts.signal?.aborted) return finishInterrupted(opts, scope, fence, attempt, 'CANCELLED');
+    if (retryBinding !== 'CURRENT') return finishStale(opts, scope, fence, attempt);
+    if (!routeModelConsistent(opts.request, opts.route, opts.model)) {
+      return finishFailure(opts, scope, fence, attempt, 'EXECUTION_FAILED');
+    }
+
     const retryBudget = assessAttemptBudget({
       ...baseBudget,
       nowMs: opts.nowMs(),
       priorChainCalls: opts.budget.priorChainCalls + 1,
+      priorChainInputTokens: baseBudget.priorChainInputTokens + baseBudget.inputTokens,
+      priorChainOutputTokens: baseBudget.priorChainOutputTokens + baseBudget.outputTokens,
       taskAttempts: 1,
       priorFailure: 'TRANSIENT_NOT_SENT',
     });
@@ -468,6 +483,7 @@ export async function executeBoundedTaskCandidate(
 
     attempt = 2;
     startedAt = await readDispatchClock(opts.pool, scope);
+    if (opts.signal?.aborted) return finishInterrupted(opts, scope, fence, attempt, 'CANCELLED');
     observation = await dispatchOnce(opts, retryBudget.timeoutMs);
   }
 
@@ -508,7 +524,7 @@ export async function executeBoundedTaskCandidate(
     });
   }
 
-  if (observation.steps !== 1 || observation.finishReason !== 'stop' || observation.rawOutput === undefined) {
+  if (observation.steps !== 1 || observation.hasToolCalls || observation.finishReason !== 'stop' || observation.rawOutput === undefined) {
     const measured = measuredFromUsage(observation.inputTokens, observation.outputTokens);
     return finishFailure(opts, scope, fence, attempt, 'INVALID_CANDIDATE', {
       responseObserved: true,
@@ -533,7 +549,16 @@ export async function executeBoundedTaskCandidate(
   }
 
   // Fresh authoritative post-return comparison; a concurrent invalidation discards the candidate.
-  if ((await freshBindingStatus(opts)) !== 'CURRENT') {
+  const terminalBinding = await freshBindingStatus(opts);
+  if (opts.signal?.aborted) {
+    const measured = measuredFromUsage(observation.inputTokens, observation.outputTokens);
+    return finishInterrupted(opts, scope, fence, attempt, 'CANCELLED', {
+      responseObserved: true,
+      startedAt,
+      ...(measured ? { measuredTokens: measured } : {}),
+    });
+  }
+  if (terminalBinding !== 'CURRENT') {
     const measured = measuredFromUsage(observation.inputTokens, observation.outputTokens);
     return finishStale(opts, scope, fence, attempt, {
       responseObserved: true,

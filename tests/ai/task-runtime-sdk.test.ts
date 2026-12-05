@@ -108,6 +108,10 @@ describe('A2 real AI SDK bounded execution', () => {
   it('refuses a tool-call result and a non-stop finish reason', async () => {
     for (const result of [
       toolCallResult(),
+      {
+        ...textResult(validCandidateText()),
+        content: [...textResult(validCandidateText()).content, ...toolCallResult().content],
+      },
       textResult(validCandidateText(), { input: 12, output: 5 }, 'length'),
     ]) {
       const seeded = await h.seedRun();
@@ -236,6 +240,26 @@ describe('A2 real AI SDK bounded execution', () => {
     expect(model.doGenerateCalls).toHaveLength(0);
     expect((await h.inspectRun(seeded.run.runId)).rows[0]).toMatchObject({
       status: 'INTERRUPTED', outcome_reason: 'CANCELLED', attempt_count: 0, started_at: null, messages: 1,
+    });
+  });
+
+  it.each([1, 2])('honors cancellation during owner read %i', async (abortOnRead) => {
+    const seeded = await h.seedRun();
+    const model = makeModel(async () => textResult(validCandidateText()));
+    const controller = new AbortController();
+    let reads = 0;
+    const result = await executeBoundedTaskCandidate(options(seeded, model, {
+      signal: controller.signal,
+      currentOwnerBinding: async () => {
+        if (++reads === abortOnRead) controller.abort();
+        return makeRequest(seeded.run);
+      },
+    }));
+
+    expect(result).toEqual({ status: 'INTERRUPTED', reason: 'CANCELLED' });
+    expect(model.doGenerateCalls).toHaveLength(abortOnRead - 1);
+    expect((await h.inspectRun(seeded.run.runId)).rows[0]).toMatchObject({
+      status: 'INTERRUPTED', outcome_reason: 'CANCELLED',
     });
   });
 
