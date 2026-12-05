@@ -17,7 +17,7 @@ export const repoMigrationFiles = readdirSync(new URL('../../db/migrations/', im
 
 export const aiTaskLifecycleMigration = '071_ai_task_runtime_lifecycle.sql';
 
-const goalResponsibilityMigration = '059_goal_self_responsibility.sql';
+export const goalResponsibilityMigration = '059_goal_self_responsibility.sql';
 export const goalResponsibilityAssertionPolicies = [
   ['assertions_goal_responsibility_insert', 'INSERT', 'PERMISSIVE', 'xiaoshuyin_migrator'],
   ['assertions_goal_responsibility_insert_fence', 'INSERT', 'RESTRICTIVE', 'xiaoshuyin_migrator'],

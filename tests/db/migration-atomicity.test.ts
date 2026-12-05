@@ -28,7 +28,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from 'pg';
-import { repoMigrationFiles } from '../setup/migrations.js';
+import { aiTaskLifecycleMigration, repoMigrationFiles } from '../setup/migrations.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   LEGACY_TRANSACTION_WRAPPED_MIGRATIONS,
@@ -260,6 +260,14 @@ async function assertFinding15SecurityDefinerPosture(
     });
   }
 
+  const { rows: [{ applied: aiTaskLifecycleApplied }] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    [aiTaskLifecycleMigration],
+  );
+  if (aiTaskLifecycleApplied) {
+    expectedDefiners['app.transition_ai_task_run'] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
+  }
+
   const actualKeys = rows
     .map((row) => `${row.schema_name}.${row.proname}`)
     .sort();
@@ -268,6 +276,13 @@ async function assertFinding15SecurityDefinerPosture(
   for (const row of rows) {
     const key = `${row.schema_name}.${row.proname}`;
     const expected = expectedDefiners[key]!;
+    if (key === 'app.transition_ai_task_run') {
+      expect(row).toMatchObject({
+        signature: 'uuid, uuid, uuid, text, integer, uuid, integer, text, text, timestamp with time zone, integer, integer, numeric, text, text',
+        result_type: 'TABLE(state text, generation integer, token uuid, expires_at timestamp with time zone, attempts smallint)',
+        volatility: 'v',
+      });
+    }
     if (key === 'app.commit_goal_responsibility') {
       expect(row).toMatchObject({
         signature: 'text, text, bytea',
