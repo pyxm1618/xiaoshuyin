@@ -6,6 +6,7 @@ import { buildApp } from '../apps/server/api/src/app.js';
 import { withProfessionalKnowledgeAdminTransaction, withRlsTransaction } from '../apps/server/api/src/db/tx.js';
 import {
   createKnowledgeCandidate,
+  editKnowledgeCandidate,
   createKnowledgeSuccessor,
   propagateKnowledgeDependencyImpact,
   retireKnowledgeVersion,
@@ -13,6 +14,7 @@ import {
   releaseKnowledgeVersion,
   withInternalPublicationUse,
 } from '../apps/server/api/src/services/professional-knowledge.js';
+import { insertAuditEvent } from '../packages/domain/src/repository.js';
 import { getProfessionalKnowledgeVersion } from '../packages/domain/src/professional-knowledge-repository.js';
 import {
   hashProfessionalKnowledgeApprovalBinding,
@@ -61,6 +63,10 @@ type Reviewer = Awaited<ReturnType<typeof staff>>;
 async function preparePublication(options: {
   reviewer?: Reviewer;
   predecessor?: { versionId: string; revision: number; knowledgeId: string };
+  editBeforeReview?: boolean;
+  inspectCandidate?: (versionId: string, revision: number) => Promise<void>;
+  approvalWindowMs?: number;
+  bindContentPackage?: boolean;
 } = {}) {
   const author = await staff('author');
   const reviewer = options.reviewer ?? await staff('reviewer');
@@ -73,10 +79,15 @@ async function preparePublication(options: {
     product: 'V1' as const, sceneCode: 'DIGITAL_USE', scenePackageVersion: 'ipu-fixture',
     stages: ['ASSESSMENT' as const], ageBands: ['ADULT' as const], locale: 'zh-CN',
   };
+  const professionalContentPackageRef = options.bindContentPackage
+    ? { packageId: 'ipu-content', packageVersion: '1.0.0', contentHash: hashProfessionalKnowledgeContent(content) }
+    : null;
   const candidate = {
     knowledgeKey: 'ipu-' + crypto.randomUUID(), semanticVersion: options.predecessor ? '2.0.0' : '1.0.0', content, sources,
     contentHash: hashProfessionalKnowledgeContent(content), sourceSetHash: hashProfessionalKnowledgeSourceSet(sources),
-    scope: { ...scope, applicability: [], exclusions: [], riskLevels: ['LOW' as const] },
+    scope: {
+      ...scope, applicability: [], exclusions: [], riskLevels: ['LOW' as const], professionalContentPackageRef,
+    },
   };
   const createInput = { pool: fixture.pool, ...author, idempotencyKey: crypto.randomUUID(), candidate };
   const predecessor = options.predecessor;
@@ -86,6 +97,12 @@ async function preparePublication(options: {
       expectedPredecessorRevision: predecessor.revision,
     }), knowledgeId: predecessor.knowledgeId }
     : await createKnowledgeCandidate(createInput);
+  await options.inspectCandidate?.(created.versionId, created.revision);
+  const reviewTarget = options.editBeforeReview ? await editKnowledgeCandidate({
+    pool: fixture.pool, ...author, idempotencyKey: crypto.randomUUID(),
+    versionId: created.versionId, expectedRevision: created.revision, ...candidate,
+  }) : created;
+  if (options.editBeforeReview) await options.inspectCandidate?.(created.versionId, reviewTarget.revision);
   const now = Date.now();
   const qualification = {
     status: 'RESOLVED' as const, qualificationRef: 'ipu-fixture', reviewerIdentity: 'ipu-fixture-reviewer',
@@ -95,7 +112,7 @@ async function preparePublication(options: {
   const qualificationProvider = { async resolve() { return qualification; } };
   await recordKnowledgeReview({
     pool: fixture.pool, ...reviewer, idempotencyKey: crypto.randomUUID(), versionId: created.versionId,
-    expectedRevision: created.revision, outcome: 'REVIEWED', qualificationProvider,
+    expectedRevision: reviewTarget.revision, outcome: 'REVIEWED', qualificationProvider,
     reviewerIdentity: qualification.reviewerIdentity, qualificationRef: qualification.qualificationRef,
   });
   const version = await withProfessionalKnowledgeAdminTransaction(fixture.pool, reviewer,
@@ -106,16 +123,17 @@ async function preparePublication(options: {
     proofId: 'ipu-proof-' + crypto.randomUUID(), knowledgeId: created.knowledgeId,
     semanticVersion: candidate.semanticVersion, contentHash: candidate.contentHash, sourceSetHash: candidate.sourceSetHash,
     semanticBindingHash: hashProfessionalKnowledgeApprovalBinding(version!), sourceRefs: sources.map(({ sourceRef }) => sourceRef),
-    scope, reviewerIdentity: qualification.reviewerIdentity, reviewerAccountId: reviewer.accountId,
+    scope, professionalContentPackageRef, reviewerIdentity: qualification.reviewerIdentity, reviewerAccountId: reviewer.accountId,
     reviewerPersonId: reviewer.personId, staffAssignmentRef: reviewer.assignmentId, staffCapability: 'PROFESSIONAL_REVIEW',
     qualificationRef: qualification.qualificationRef, qualificationScope: scope,
     approvalStatus: 'APPROVED', publicationStatus: 'EFFECTIVE',
     reviewedAt: new Date(now - 1000).toISOString(), effectiveFrom: new Date(now - 1000).toISOString(),
-    effectiveTo: new Date(now + 300_000).toISOString(),
+    effectiveTo: new Date(now + (options.approvalWindowMs ?? 300_000)).toISOString(),
   };
   expect(matchesCurrentProfessionalApprovalProof(version!, proof, new Date())).toBe(true);
+  const releaseKey = crypto.randomUUID();
   const release = () => releaseKnowledgeVersion({
-    pool: fixture.pool, ...reviewer, idempotencyKey: crypto.randomUUID(), versionId: created.versionId,
+    pool: fixture.pool, ...reviewer, idempotencyKey: releaseKey, versionId: created.versionId,
     expectedRevision: version!.revision, approvalProofId: proof.proofId, qualificationProvider,
     approvalProvider: {
       async resolve() { return { status: 'RESOLVED', proof }; },
@@ -128,7 +146,7 @@ async function preparePublication(options: {
       }] };
     },
   });
-  return { reviewer, release, proof };
+  return { reviewer, release, proof, qualificationProvider, candidateVersionId: created.versionId, candidateRevision: version!.revision };
 }
 
 async function publish(reviewer?: Reviewer) {
@@ -249,7 +267,7 @@ it('fails closed for RR and mismatched exact proof, scope, actor, Case, and vers
     .resolves.toBe('used');
 });
 
-it.each(['retirement', 'dependency withdrawal', 'successor reservation', 'successor release'] as const)(
+it.each(['retirement', 'dependency withdrawal', 'dependency correction', 'successor reservation', 'successor release'] as const)(
   'serializes %s at the publication row and denies the original witness after commit',
   async (kind) => {
     const publication = await publish();
@@ -263,8 +281,11 @@ it.each(['retirement', 'dependency withdrawal', 'successor reservation', 'succes
     let binding = witness(publication);
     if (kind === 'retirement') {
       mutation = () => retireKnowledgeVersion(command);
-    } else if (kind === 'dependency withdrawal') {
-      mutation = () => propagateKnowledgeDependencyImpact({ ...command, impact: 'SOURCE_WITHDRAWAL', exactDependent: true });
+    } else if (kind === 'dependency withdrawal' || kind === 'dependency correction') {
+      mutation = () => propagateKnowledgeDependencyImpact({
+        ...command, impact: kind === 'dependency withdrawal' ? 'SOURCE_WITHDRAWAL' : 'SOURCE_CORRECTION',
+        exactDependent: true,
+      });
     } else if (kind === 'successor reservation') {
       mutation = () => preparePublication({ predecessor: { ...release, knowledgeId: proof.knowledgeId } });
     } else {
@@ -276,6 +297,11 @@ it.each(['retirement', 'dependency withdrawal', 'successor reservation', 'succes
       mutation = successor.release;
     }
     await readerFirst(binding, mutation, 'transactionid');
+    if (kind !== 'successor reservation') {
+      const beforeReplay = await observePublication(release.versionId);
+      await mutation();
+      expect(await observePublication(release.versionId)).toEqual(beforeReplay);
+    }
     const callback = vi.fn(async () => {});
     await expect(use(binding, callback)).rejects.toThrow('PROFESSIONAL_PUBLICATION_USE_DENIED');
     expect(callback).not.toHaveBeenCalled();
@@ -427,17 +453,28 @@ it.each(['expiry', 'callback error', 'SQL error', 'backend termination'] as cons
   async (failure) => {
     const publication = await publish();
     const binding = witness(publication);
-    const { rows: [before] } = await admin.query('SELECT updated_at FROM cases WHERE id=$1', [caseId]);
+    const observeCase = async () => (await admin.query(
+      `SELECT updated_at, (SELECT count(*)::int FROM business_audit_events
+         WHERE resource_id=$1 AND metadata->>'fixture'=$2) AS audits FROM cases WHERE id=$1`,
+      [caseId, publication.proof.proofId],
+    )).rows;
+    const before = await observeCase();
     let expiry: Date | undefined;
     if (failure === 'expiry') {
       const { rows: [assignment] } = await admin.query<{ valid_until: Date }>(
-        "UPDATE staff_assignments SET valid_until=clock_timestamp()+interval '1 second' WHERE id=$1 RETURNING valid_until",
+        "UPDATE staff_assignments SET valid_until=clock_timestamp()+interval '3 seconds' WHERE id=$1 RETURNING valid_until",
         [publication.reviewer.assignmentId],
       );
       expiry = assignment!.valid_until;
     }
+    let auditInserted = false;
     const callback = vi.fn(async (tx: pg.PoolClient) => {
-      await tx.query("UPDATE cases SET updated_at=clock_timestamp() + interval '1 day' WHERE id=$1", [caseId]);
+      const update = await tx.query("UPDATE cases SET updated_at=clock_timestamp() + interval '1 day' WHERE id=$1", [caseId]);
+      expect(update.rowCount).toBe(1);
+      await insertAuditEvent(tx, family.familyId, family.accountId, 'CASE_CREATED', 'CASE', caseId, {
+        fixture: publication.proof.proofId,
+      });
+      auditInserted = true;
       if (failure === 'expiry') await tx.query('SELECT pg_sleep_until($1::timestamptz)', [expiry]);
       if (failure === 'callback error') throw new Error('Injected local failure');
       if (failure === 'SQL error') await tx.query('SELECT 1/0');
@@ -455,7 +492,8 @@ it.each(['expiry', 'callback error', 'SQL error', 'backend termination'] as cons
     if (failure === 'expiry') await expect(result).rejects.toThrow('PROFESSIONAL_PUBLICATION_USE_EXPIRED');
     else await expect(result).rejects.toBeDefined();
     expect(callback).toHaveBeenCalledTimes(1);
-    expect((await admin.query('SELECT updated_at FROM cases WHERE id=$1', [caseId])).rows).toEqual([before]);
+    expect(auditInserted).toBe(true);
+    expect(await observeCase()).toEqual(before);
     if (failure === 'expiry') {
       const reuse = vi.fn(async () => 'replayed');
       await expect(use(binding, reuse)).rejects.toThrow('PROFESSIONAL_PUBLICATION_USE_DENIED');
@@ -512,15 +550,31 @@ it('does not add a waiting edge when two family actors are each the other public
     accountId: actorB.accountId, personId: actorB.personId, familyId: await fixture.createFamily(actorB, 'cross-b'),
     caseId: (await fixture.createCase(actorB, 'cross-b')).id,
   });
-  const callbackB = vi.fn(async () => {});
-  await use(bindingA, async () => {
-    await expect(withRlsTransaction(fixture.pool, bindingB, async (tx) => {
-      await tx.query("SET LOCAL statement_timeout = '750ms'");
-      return withInternalPublicationUse(tx, bindingB, callbackB);
-    })).rejects.toMatchObject({ code: '55P03' });
+  for (const [first, second] of [[bindingA, bindingB], [bindingB, bindingA]] as const) {
+    const blocked = vi.fn(async () => {});
+    await use(first, async () => {
+      await expect(withRlsTransaction(fixture.pool, second, async (tx) => {
+        await tx.query("SET LOCAL statement_timeout = '750ms'");
+        return withInternalPublicationUse(tx, second, blocked);
+      })).rejects.toMatchObject({ code: '55P03' });
+    });
+    expect(blocked).not.toHaveBeenCalled();
+    await expect(use(second, blocked)).resolves.toBeUndefined();
+  }
+
+  const arrived = Promise.withResolvers<void>();
+  let count = 0;
+  const cross = (binding: Witness) => withRlsTransaction(fixture.pool, binding, async (tx) => {
+    await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', ['AUTH_ACCOUNT:' + binding.accountId]);
+    if (++count === 2) arrived.resolve();
+    await arrived.promise;
+    await tx.query("SET LOCAL statement_timeout = '750ms'");
+    return withInternalPublicationUse(tx, binding, async () => 'used');
   });
-  expect(callbackB).not.toHaveBeenCalled();
-  await expect(use(bindingB, callbackB)).resolves.toBeUndefined();
+  const crossed = await Promise.allSettled([cross(bindingA), cross(bindingB)]);
+  const rejected = crossed.filter((outcome) => outcome.status === 'rejected');
+  expect(rejected.length).toBeGreaterThan(0);
+  for (const rejection of rejected) expect(rejection.reason).toMatchObject({ code: '55P03' });
 });
 
 it('denies a publication with ambiguous internal approval evidence', async () => {
@@ -576,4 +630,223 @@ it('preserves the existing RR verifier and reproduces its lack of a protected St
   });
   await expect(use(binding, async () => { throw new Error('callback ran'); }))
     .rejects.toThrow('PROFESSIONAL_PUBLICATION_USE_DENIED');
+});
+
+it('denies before the callback if a successful validation response arrives after the deadline', async () => {
+  const publication = await publish();
+  const binding = witness(publication);
+  const { rows: [staffWindow] } = await admin.query<{ valid_until: Date }>(
+    "UPDATE staff_assignments SET valid_until=clock_timestamp()+interval '3 seconds' WHERE id=$1 RETURNING valid_until",
+    [publication.reviewer.assignmentId],
+  );
+  const callback = vi.fn(async () => {});
+  let sampledValid = false;
+  await expect(withRlsTransaction(fixture.pool, binding, async (tx) => {
+    const original = tx.query.bind(tx);
+    const query = vi.spyOn(tx, 'query').mockImplementation((async (sql: string, values: unknown[]) => {
+      const response = await original(sql, values);
+      if (sql.includes('app.validate_professional_publication_use')) {
+        sampledValid = response.rows[0]?.valid === true;
+        await admin.query("SELECT pg_sleep_until($1::timestamptz + interval '10 milliseconds')", [staffWindow!.valid_until]);
+      }
+      return response;
+    }) as typeof tx.query);
+    try {
+      return await withInternalPublicationUse(tx, binding, callback);
+    } finally {
+      query.mockRestore();
+    }
+  })).rejects.toThrow('PROFESSIONAL_PUBLICATION_USE_EXPIRED');
+  expect(sampledValid).toBe(true);
+  expect(callback.mock.calls.length).toBe(0);
+});
+
+async function observePublication(versionId: string) {
+  return (await admin.query(`
+    SELECT revision, lifecycle_status, review_state, validity_state,
+      (SELECT count(*)::int FROM professional_knowledge_approval_evidence WHERE knowledge_version_id=$1) AS proofs,
+      (SELECT count(*)::int FROM business_audit_events WHERE resource_id=$1) AS audits
+    FROM professional_knowledge_versions WHERE id=$1
+  `, [versionId])).rows;
+}
+
+it('admits neither candidate editing nor review as publication and serializes trusted release at its target', async () => {
+  const reviewedCandidate = await preparePublication({ editBeforeReview: true, inspectCandidate: async (id, revision) => {
+    const { rows: [candidate] } = await admin.query(
+      'SELECT revision, lifecycle_status FROM professional_knowledge_versions WHERE id=$1', [id],
+    );
+    expect(candidate).toEqual({ revision, lifecycle_status: 'CANDIDATE' });
+  } });
+  const { candidateVersionId: versionId, candidateRevision: revision, proof } = reviewedCandidate;
+  const binding = { ...family, caseId, purpose: 'FAMILY_MANAGEMENT' as const, versionId, revision, proof };
+  const callback = vi.fn(async () => 'used');
+  const blocker = await admin.connect();
+  let release: ReturnType<typeof reviewedCandidate.release> | undefined;
+  const before = await observePublication(versionId);
+  expect(before).toMatchObject([{ lifecycle_status: 'CANDIDATE', review_state: 'CURRENT', proofs: 0 }]);
+  try {
+    await blocker.query('BEGIN');
+    const { rows: [backend] } = await blocker.query('SELECT pg_backend_pid() AS pid');
+    await blocker.query('SELECT id FROM professional_knowledge_versions WHERE id=$1 FOR UPDATE', [versionId]);
+    release = reviewedCandidate.release();
+    void release.catch(() => {});
+    await observeBlockedBy(backend.pid, 'transactionid');
+    expect(await observePublication(versionId)).toEqual(before);
+    await expect(use(binding, callback)).rejects.toThrow('PROFESSIONAL_PUBLICATION_USE_DENIED');
+    expect(callback).not.toHaveBeenCalled();
+  } finally {
+    await blocker.query('ROLLBACK');
+    blocker.release();
+  }
+  const result = await release!;
+  const after = await observePublication(versionId);
+  expect(after).toMatchObject([{ lifecycle_status: 'PUBLISHED', revision: revision + 1, proofs: 1 }]);
+  expect(await reviewedCandidate.release()).toEqual(result);
+  expect(await observePublication(versionId)).toEqual(after);
+  await expect(use({ ...binding, revision: result.revision }, callback)).resolves.toBe('used');
+});
+
+it('preserves the current publication and its audit count on a nonmaterial dependency change', async () => {
+  const publication = await publish();
+  const binding = witness(publication);
+  const operator = await staff('dependency-operator');
+  const before = await observePublication(binding.versionId);
+  const input = {
+    pool: fixture.pool, ...operator, idempotencyKey: crypto.randomUUID(),
+    versionId: binding.versionId, expectedRevision: binding.revision,
+    impact: 'SOURCE_CORRECTION' as const, exactDependent: true, materialImpact: false,
+  };
+  const change = () => propagateKnowledgeDependencyImpact(input);
+  await readerFirst(binding, async () => {
+    expect(await change()).toMatchObject({ changed: false, revision: binding.revision });
+  }, 'transactionid');
+  expect(await change()).toMatchObject({ changed: false, revision: binding.revision });
+  expect(await observePublication(binding.versionId)).toEqual(before);
+  await expect(use(binding, async () => 'used')).resolves.toBe('used');
+});
+
+it('serializes direct Staff INSERT and DELETE and preserves the exact assignment binding', async () => {
+  const publication = await publish();
+  const { reviewer } = publication;
+  const binding = witness(publication);
+  let otherAssignmentId: string | undefined;
+  await readerFirst(binding, async () => {
+    const { rows: [assignment] } = await admin.query<{ id: string }>(
+      `INSERT INTO staff_assignments
+        (account_id, person_id, capability, scope_type, granted_by_account_id, valid_from)
+        VALUES ($1,$2,'SAFETY_REVIEW','GLOBAL',$1,clock_timestamp()) RETURNING id`,
+      [reviewer.accountId, reviewer.personId],
+    );
+    otherAssignmentId = assignment!.id;
+  }, 'advisory');
+  expect(otherAssignmentId).toBeDefined();
+  await readerFirst(binding, async () => {
+    expect((await admin.query('DELETE FROM staff_assignments WHERE id=$1', [otherAssignmentId])).rowCount).toBe(1);
+  }, 'advisory');
+  await expect(use(binding, async () => 'used')).resolves.toBe('used');
+});
+
+it('serializes Staff control when the family actor is the operator and separately when the reviewer is the actor', async () => {
+  const actor = await staff('same-actor');
+  const scope = {
+    accountId: actor.accountId, personId: actor.personId,
+    familyId: await fixture.createFamily(actor, 'same-actor'),
+    caseId: (await fixture.createCase(actor, 'same-actor')).id,
+  };
+  await admin.query(`INSERT INTO staff_assignments
+    (account_id, person_id, capability, scope_type, granted_by_account_id, valid_from)
+    VALUES ($1,$2,'SERVICE_CONTROL','GLOBAL',$1,clock_timestamp() - interval '1 second')`,
+    [actor.accountId, actor.personId]);
+  const other = await publish();
+  const operatorBinding = witness(other, 'FAMILY_MANAGEMENT', scope);
+  const commands = createStaffAuthorityCommands(fixture.pool, process.env['SESSION_SECRET']!);
+  await readerFirst(operatorBinding, () => commands.grant(actor.token, crypto.randomUUID(), {
+    accountId: other.reviewer.accountId,
+    personId: other.reviewer.personId,
+    scope: 'GLOBAL',
+    capability: 'SAFETY_REVIEW',
+    validFrom: new Date(Date.now() - 60_000).toISOString(),
+    validUntil: null,
+  }), 'advisory');
+
+  const own = await publish(actor);
+  const ownBinding = witness(own, 'FAMILY_MANAGEMENT', scope);
+  await readerFirst(ownBinding, () => admin.query("UPDATE accounts SET status='ACTIVE' WHERE id=$1",
+    [actor.accountId]), 'advisory');
+  await admin.query("UPDATE accounts SET status='DISABLED' WHERE id=$1", [actor.accountId]);
+  const callback = vi.fn(async () => 'used');
+  await expect(use(ownBinding, callback)).rejects.toBeDefined();
+  expect(callback).not.toHaveBeenCalled();
+  await admin.query("UPDATE accounts SET status='ACTIVE' WHERE id=$1", [actor.accountId]);
+  await expect(use(ownBinding, callback)).resolves.toBe('used');
+});
+
+it('checks a previously successful witness again in a new transaction after committed revocation', async () => {
+  const publication = await publish();
+  const binding = witness(publication);
+  const callback = vi.fn(async () => 'used in first transaction');
+  await expect(use(binding, callback)).resolves.toBe('used in first transaction');
+  await admin.query("UPDATE accounts SET status='DISABLED' WHERE id=$1", [publication.reviewer.accountId]);
+  await expect(use(binding, callback)).rejects.toThrow('PROFESSIONAL_PUBLICATION_USE_DENIED');
+  expect(callback).toHaveBeenCalledTimes(1);
+});
+
+it('enforces the approval deadline even though the Staff assignment remains live', async () => {
+  const publication = await preparePublication({ approvalWindowMs: 3500 });
+  const release = await publication.release();
+  const binding = witness({ ...publication, release });
+  const callback = vi.fn(async (tx: pg.PoolClient) => {
+    await tx.query("SELECT pg_sleep_until($1::timestamptz + interval '10 milliseconds')", [publication.proof.effectiveTo]);
+  });
+  await expect(use(binding, callback)).rejects.toThrow('PROFESSIONAL_PUBLICATION_USE_EXPIRED');
+  expect(callback.mock.calls.length).toBe(1);
+});
+
+it.each(['formal review invalidation', 'lifecycle EXPIRED'] as const)(
+  'blocks %s at the same locked publication and rejects the result',
+  async (kind) => {
+    const publication = await publish();
+    const binding = witness(publication);
+    const reviewer = await staff('follow-up-reviewer');
+    const followUpQualification = {
+      ...await publication.qualificationProvider.resolve(),
+      reviewerIdentity: 'ipu-follow-up-reviewer', qualificationRef: 'ipu-follow-up-qualification',
+      reviewerAccountId: reviewer.accountId, reviewerPersonId: reviewer.personId,
+    };
+    const mutation = kind === 'formal review invalidation'
+      ? () => recordKnowledgeReview({
+        pool: fixture.pool, ...reviewer, idempotencyKey: crypto.randomUUID(),
+        versionId: binding.versionId, expectedRevision: binding.revision,
+        reviewerIdentity: followUpQualification.reviewerIdentity,
+        qualificationRef: followUpQualification.qualificationRef,
+        qualificationProvider: { async resolve() { return followUpQualification; } }, outcome: 'NEEDS_REVIEW',
+      })
+      : () => admin.query(
+        "UPDATE professional_knowledge_versions SET lifecycle_status='EXPIRED', revision=revision+1 WHERE id=$1",
+        [binding.versionId],
+      );
+    await readerFirst(binding, mutation, 'transactionid');
+    expect(await observePublication(binding.versionId)).toMatchObject([
+      kind === 'formal review invalidation'
+        ? { review_state: 'NEEDS_REVIEW', validity_state: 'UNKNOWN' }
+        : { lifecycle_status: 'EXPIRED' },
+    ]);
+    const callback = vi.fn(async () => {});
+    await expect(use({ ...binding, revision: binding.revision + 1 }, callback))
+      .rejects.toThrow('PROFESSIONAL_PUBLICATION_USE_DENIED');
+    expect(callback).not.toHaveBeenCalled();
+  },
+);
+
+it('resolves an exact materialized content package and rejects a changed package witness', async () => {
+  const publication = await preparePublication({ bindContentPackage: true });
+  const binding = witness({ ...publication, release: await publication.release() });
+  const ref = binding.proof.professionalContentPackageRef!;
+  const callback = vi.fn(async () => 'used');
+  await expect(use(binding, callback)).resolves.toBe('used');
+  await expect(use({
+    ...binding,
+    proof: { ...binding.proof, professionalContentPackageRef: { ...ref, packageVersion: '2.0.0' } },
+  }, callback)).rejects.toThrow('PROFESSIONAL_PUBLICATION_USE_DENIED');
+  expect(callback.mock.calls.length).toBe(1);
 });

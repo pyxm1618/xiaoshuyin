@@ -1001,11 +1001,23 @@ export async function runInternalPublicationUse<T>(
 
   // This separate top-level statement gets a new READ COMMITTED snapshot
   // after all acquisition has completed. Keep it separate from the lock query.
-  const validation = await tx.query<{ valid: boolean; valid_until: Date | null }>(
-    'SELECT valid, valid_until FROM app.validate_professional_publication_use($1)', [witness],
+  const validationStarted = performance.now();
+  const validation = await tx.query<{ valid: boolean; valid_until: Date | null; remaining_ms: number | null }>(
+    `SELECT valid, valid_until,
+            extract(epoch FROM valid_until - clock_timestamp())::double precision * 1000 AS remaining_ms
+       FROM app.validate_professional_publication_use($1)`, [witness],
   );
   const decision = validation.rows[0];
   if (decision?.valid !== true) throw new Error('PROFESSIONAL_PUBLICATION_USE_DENIED');
+  // Anchor the database's remaining duration at request start, conservatively
+  // charging the round trip and scheduling delay before entering the callback.
+  if (decision.valid_until !== null && (
+    decision.remaining_ms === null ||
+    !Number.isFinite(decision.remaining_ms) ||
+    performance.now() - validationStarted >= decision.remaining_ms
+  )) {
+    throw new Error('PROFESSIONAL_PUBLICATION_USE_EXPIRED');
+  }
   const result = await localUse();
   const { rows: [fence] } = await tx.query<{ valid: boolean }>(
     'SELECT $1::timestamptz IS NULL OR clock_timestamp() < $1::timestamptz AS valid',
