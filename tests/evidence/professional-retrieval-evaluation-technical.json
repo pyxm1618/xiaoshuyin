@@ -1,0 +1,912 @@
+{
+  "schemaVersion": 1,
+  "task": "T2706",
+  "scope": "NONPERSONAL_TECHNICAL",
+  "base": "322c117a69862b293957f37c063725ac66c9fc3f",
+  "testSourceSha256": "bb20e2c88ee4bd3ea30bdda357261111e4aeec7c57cc99aafa24448a0b29c8ea",
+  "environment": {
+    "postgres": "18.6",
+    "pgvector": "0.8.7",
+    "role": "xiaoshuyin_app",
+    "forcedRls": true,
+    "imageDigest": "sha256:5895949dfcdf308eb0cd31c950c93c14895c77f33fbedfecf1fa511ab1d4bcd2"
+  },
+  "verification": {
+    "targetedTestsPassed": 350,
+    "targetedTestsFailed": 0,
+    "targetedTestsSkipped": 0,
+    "command": "bun run vitest run tests/ai-eval/professional-retrieval tests/eval/professional-retrieval-gold-consumer.test.ts"
+  },
+  "routes": {
+    "A": "ACTUAL_ISOLATED_TECHNICAL",
+    "B": "ACTUAL_ISOLATED_TECHNICAL",
+    "C": "ACTUAL_ISOLATED_TECHNICAL"
+  },
+  "attempts": [
+    {
+      "scenario": "eligible",
+      "route": "C",
+      "caseId": "git-case",
+      "caseHash": "sha256:1c99f4e554cf4991c525628718668c4584c43c40036a1e037d797e71f465e6e5",
+      "attemptId": "f7055aae-a9a4-4656-bf6e-c85cacc9c798",
+      "releaseCommitOid": "4c42d4b597d3cbd9f290702e369b1c0e3e503774",
+      "datasetVersion": "s18-test.1",
+      "manifestHash": "sha256:5d3059803a7dcecf68b4375dce971a975d91369a657d9b2a3e79132cb3fc9e12",
+      "corpusManifestHash": "sha256:4a7a89d2a879046f1568908e6c44fa68c3f8c3415942552529cb3a964edee35d",
+      "status": "OK",
+      "querySends": 1,
+      "rerankSends": 1,
+      "queryPermissionReads": 3,
+      "permissionReceipts": [
+        {
+          "status": "ALLOWED",
+          "sourceRightsRef": "synthetic-source",
+          "permissionRef": "synthetic-rerank",
+          "expiresAt": "2026-12-05T01:12:28.659Z"
+        },
+        {
+          "status": "ALLOWED",
+          "sourceRightsRef": "synthetic-source",
+          "permissionRef": "synthetic-rerank",
+          "expiresAt": "2026-12-05T01:12:28.659Z"
+        }
+      ],
+      "finalRows": [
+        {
+          "id": "01a243c1-1a8a-7307-bdcb-be4afba0314a",
+          "rank": 1,
+          "score": 1
+        },
+        {
+          "id": "01a243c1-1a88-77d2-b708-f54747561e9a",
+          "rank": 2,
+          "score": 0.96
+        },
+        {
+          "id": "01a243c1-1a86-7cee-9291-0f55305b98d1",
+          "rank": 3,
+          "score": 0.92
+        },
+        {
+          "id": "01a243c1-1a85-71ae-b78d-2e2c719121d5",
+          "rank": 4,
+          "score": 0.88
+        },
+        {
+          "id": "01a243c1-1a83-758a-ae91-a77156b65b8d",
+          "rank": 5,
+          "score": 0.84
+        }
+      ],
+      "admittedChunkCount": 25,
+      "nativeRankCount": 20,
+      "excludedCloserCount": 2,
+      "submittedCount": 20,
+      "normalizedReturnCount": 20,
+      "traceSha256": "0411751fcc12757015debb955eb18ec1ca4f045d597277797eee41549ddc7bbc"
+    },
+    {
+      "scenario": "denied",
+      "route": "C",
+      "caseId": "git-case",
+      "caseHash": "sha256:1c99f4e554cf4991c525628718668c4584c43c40036a1e037d797e71f465e6e5",
+      "attemptId": "93d83941-2d73-47c3-ba5a-4a9cd1628955",
+      "releaseCommitOid": "4c42d4b597d3cbd9f290702e369b1c0e3e503774",
+      "datasetVersion": "s18-test.1",
+      "manifestHash": "sha256:5d3059803a7dcecf68b4375dce971a975d91369a657d9b2a3e79132cb3fc9e12",
+      "corpusManifestHash": "sha256:4a7a89d2a879046f1568908e6c44fa68c3f8c3415942552529cb3a964edee35d",
+      "status": "DENIED",
+      "querySends": 1,
+      "rerankSends": 0,
+      "queryPermissionReads": 2,
+      "permissionReceipts": [
+        {
+          "status": "DENIED"
+        }
+      ],
+      "finalRows": [],
+      "reason": "RERANK_PROCESSING_PERMISSION_INVALID",
+      "admittedChunkCount": 25,
+      "nativeRankCount": 20,
+      "excludedCloserCount": 2,
+      "submittedCount": 0,
+      "normalizedReturnCount": 0,
+      "traceSha256": "d3fe083197494226e22871d25a80089732fd73033b35d2c7df4fb98e68aae03e"
+    },
+    {
+      "scenario": "expired",
+      "route": "C",
+      "caseId": "git-case",
+      "caseHash": "sha256:1c99f4e554cf4991c525628718668c4584c43c40036a1e037d797e71f465e6e5",
+      "attemptId": "856116ea-06b7-45c7-a793-5af50a8053e0",
+      "releaseCommitOid": "4c42d4b597d3cbd9f290702e369b1c0e3e503774",
+      "datasetVersion": "s18-test.1",
+      "manifestHash": "sha256:5d3059803a7dcecf68b4375dce971a975d91369a657d9b2a3e79132cb3fc9e12",
+      "corpusManifestHash": "sha256:4a7a89d2a879046f1568908e6c44fa68c3f8c3415942552529cb3a964edee35d",
+      "status": "DENIED",
+      "querySends": 1,
+      "rerankSends": 0,
+      "queryPermissionReads": 2,
+      "permissionReceipts": [
+        {
+          "status": "ALLOWED",
+          "sourceRightsRef": "synthetic-source",
+          "permissionRef": "synthetic-rerank",
+          "expiresAt": "1970-01-01T00:00:00.000Z"
+        }
+      ],
+      "finalRows": [],
+      "reason": "RERANK_PERMISSION_WINDOW_EXPIRED",
+      "admittedChunkCount": 25,
+      "nativeRankCount": 20,
+      "excludedCloserCount": 2,
+      "submittedCount": 0,
+      "normalizedReturnCount": 0,
+      "traceSha256": "7aa63aa10a19664b4ab23b7b786b7296cea06147220531cb322eb848a4bdcccf"
+    },
+    {
+      "scenario": "partial",
+      "route": "C",
+      "caseId": "git-case",
+      "caseHash": "sha256:1c99f4e554cf4991c525628718668c4584c43c40036a1e037d797e71f465e6e5",
+      "attemptId": "82e48753-6da1-4c14-921d-3e9dfe7188e1",
+      "releaseCommitOid": "4c42d4b597d3cbd9f290702e369b1c0e3e503774",
+      "datasetVersion": "s18-test.1",
+      "manifestHash": "sha256:5d3059803a7dcecf68b4375dce971a975d91369a657d9b2a3e79132cb3fc9e12",
+      "corpusManifestHash": "sha256:4a7a89d2a879046f1568908e6c44fa68c3f8c3415942552529cb3a964edee35d",
+      "status": "INVALID",
+      "querySends": 1,
+      "rerankSends": 1,
+      "queryPermissionReads": 2,
+      "permissionReceipts": [
+        {
+          "status": "ALLOWED",
+          "sourceRightsRef": "synthetic-source",
+          "permissionRef": "synthetic-rerank",
+          "expiresAt": "2026-12-05T01:12:28.840Z"
+        }
+      ],
+      "finalRows": [],
+      "reason": "DENSE_RERANK_FAILED",
+      "admittedChunkCount": 25,
+      "nativeRankCount": 20,
+      "excludedCloserCount": 2,
+      "submittedCount": 20,
+      "normalizedReturnCount": 0,
+      "traceSha256": "aab1f96cfc7ee87b6d70c1fc38f8cefe5f53d4c43a4b2d015511cf743a851979"
+    },
+    {
+      "scenario": "in-flight-revocation",
+      "route": "C",
+      "caseId": "git-case",
+      "caseHash": "sha256:1c99f4e554cf4991c525628718668c4584c43c40036a1e037d797e71f465e6e5",
+      "attemptId": "5f3ea2ab-dd82-427d-a5d9-51d0441538ca",
+      "releaseCommitOid": "4c42d4b597d3cbd9f290702e369b1c0e3e503774",
+      "datasetVersion": "s18-test.1",
+      "manifestHash": "sha256:5d3059803a7dcecf68b4375dce971a975d91369a657d9b2a3e79132cb3fc9e12",
+      "corpusManifestHash": "sha256:4a7a89d2a879046f1568908e6c44fa68c3f8c3415942552529cb3a964edee35d",
+      "status": "DENIED",
+      "querySends": 1,
+      "rerankSends": 1,
+      "queryPermissionReads": 3,
+      "permissionReceipts": [
+        {
+          "status": "ALLOWED",
+          "sourceRightsRef": "synthetic-source",
+          "permissionRef": "synthetic-rerank",
+          "expiresAt": "2026-12-05T01:12:28.878Z"
+        },
+        {
+          "status": "DENIED"
+        }
+      ],
+      "finalRows": [],
+      "reason": "RERANK_PROCESSING_PERMISSION_INVALID",
+      "admittedChunkCount": 25,
+      "nativeRankCount": 20,
+      "excludedCloserCount": 2,
+      "submittedCount": 20,
+      "normalizedReturnCount": 20,
+      "traceSha256": "4be3def216585dff963272e533119755ca34c8b337cf3ea2e0eba2a16401a179"
+    },
+    {
+      "scenario": "in-flight-permission-drift",
+      "route": "C",
+      "caseId": "git-case",
+      "caseHash": "sha256:1c99f4e554cf4991c525628718668c4584c43c40036a1e037d797e71f465e6e5",
+      "attemptId": "41dfffef-f26e-4ed0-af96-cc2a542540ba",
+      "releaseCommitOid": "4c42d4b597d3cbd9f290702e369b1c0e3e503774",
+      "datasetVersion": "s18-test.1",
+      "manifestHash": "sha256:5d3059803a7dcecf68b4375dce971a975d91369a657d9b2a3e79132cb3fc9e12",
+      "corpusManifestHash": "sha256:4a7a89d2a879046f1568908e6c44fa68c3f8c3415942552529cb3a964edee35d",
+      "status": "STALE",
+      "querySends": 1,
+      "rerankSends": 1,
+      "queryPermissionReads": 3,
+      "permissionReceipts": [
+        {
+          "status": "ALLOWED",
+          "sourceRightsRef": "synthetic-source",
+          "permissionRef": "synthetic-rerank",
+          "expiresAt": "2026-12-05T01:12:28.931Z"
+        },
+        {
+          "status": "ALLOWED",
+          "sourceRightsRef": "synthetic-changed-source-rights",
+          "permissionRef": "synthetic-rerank",
+          "expiresAt": "2026-12-05T01:12:28.931Z"
+        }
+      ],
+      "finalRows": [],
+      "reason": "RERANK_PROCESSING_PERMISSION_CHANGED",
+      "admittedChunkCount": 25,
+      "nativeRankCount": 20,
+      "excludedCloserCount": 2,
+      "submittedCount": 20,
+      "normalizedReturnCount": 20,
+      "traceSha256": "d82b40b2609bf6909644e2701936a81146f97bb029c0eefe4977ab213ec0a8b8"
+    },
+    {
+      "scenario": "empty",
+      "route": "C",
+      "caseId": "git-case-unaffected",
+      "caseHash": "sha256:039fc8887dfb7a7df4e4efcb315267f1d49bb624ac1824498ada4ad35f0e5282",
+      "attemptId": "83ee06a7-6414-49bd-9d3e-277b3ca1e4e0",
+      "releaseCommitOid": "4c42d4b597d3cbd9f290702e369b1c0e3e503774",
+      "datasetVersion": "s18-test.1",
+      "manifestHash": "sha256:5d3059803a7dcecf68b4375dce971a975d91369a657d9b2a3e79132cb3fc9e12",
+      "corpusManifestHash": "sha256:4a7a89d2a879046f1568908e6c44fa68c3f8c3415942552529cb3a964edee35d",
+      "status": "EMPTY",
+      "querySends": 0,
+      "rerankSends": 0,
+      "queryPermissionReads": 0,
+      "permissionReceipts": [],
+      "finalRows": [],
+      "admittedChunkCount": 0,
+      "nativeRankCount": 0,
+      "excludedCloserCount": 2,
+      "submittedCount": 0,
+      "normalizedReturnCount": 0,
+      "traceSha256": "5cb71c223bcb8a8e28684a446c7b32071d5813247b585740efe120225a5eb804"
+    }
+  ],
+  "metricProjection": {
+    "actual": {
+      "caseId": "git-case",
+      "route": "C",
+      "attemptId": "f7055aae-a9a4-4656-bf6e-c85cacc9c798",
+      "evidence": "sha256:0411751fcc12757015debb955eb18ec1ca4f045d597277797eee41549ddc7bbc",
+      "metrics": [
+        {
+          "stage": "PRE",
+          "cutoff": 1,
+          "recall": 1,
+          "ndcg": 1,
+          "reciprocalRank": 1
+        },
+        {
+          "stage": "FINAL",
+          "cutoff": 1,
+          "recall": 1,
+          "ndcg": 1,
+          "reciprocalRank": 1
+        },
+        {
+          "stage": "PRE",
+          "cutoff": 2,
+          "recall": 1,
+          "ndcg": 1,
+          "reciprocalRank": 1
+        },
+        {
+          "stage": "FINAL",
+          "cutoff": 2,
+          "recall": 1,
+          "ndcg": 1,
+          "reciprocalRank": 1
+        }
+      ]
+    },
+    "expected": {
+      "caseId": "git-case",
+      "route": "C",
+      "attemptId": "f7055aae-a9a4-4656-bf6e-c85cacc9c798",
+      "evidence": "sha256:0411751fcc12757015debb955eb18ec1ca4f045d597277797eee41549ddc7bbc",
+      "metrics": [
+        {
+          "stage": "PRE",
+          "cutoff": 1,
+          "recall": 1,
+          "ndcg": 1,
+          "reciprocalRank": 1
+        },
+        {
+          "stage": "FINAL",
+          "cutoff": 1,
+          "recall": 1,
+          "ndcg": 1,
+          "reciprocalRank": 1
+        },
+        {
+          "stage": "PRE",
+          "cutoff": 2,
+          "recall": 1,
+          "ndcg": 1,
+          "reciprocalRank": 1
+        },
+        {
+          "stage": "FINAL",
+          "cutoff": 2,
+          "recall": 1,
+          "ndcg": 1,
+          "reciprocalRank": 1
+        }
+      ]
+    }
+  },
+  "promptfoo": {
+    "version": "0.126.0",
+    "externalModelCalls": 0,
+    "technicalReceiptSha256": "988131c344bb785d2a6a4f46ccb4c17b57c24ce2a00405bf0491aa4c6a9b4399",
+    "configSha256": "03dcaf7ce6681b1af5631b0a5369984dbb3f02d9c31cee9552c34d77c8f928c1",
+    "runs": [
+      {
+        "mode": "positive",
+        "exit": 0,
+        "resultSha256": "de707d12eefcb2f24e2cc6d497309e96eda6701ca1a0d7c532c0cc925c49654a",
+        "assertions": [
+          [
+            "is-json",
+            true
+          ],
+          [
+            "equals",
+            true
+          ]
+        ],
+        "stats": {
+          "successes": 1,
+          "failures": 0,
+          "errors": 0
+        }
+      },
+      {
+        "mode": "negative",
+        "exit": 100,
+        "resultSha256": "87873e85cdcb96ff70fc0fe7f3b1327f33e05f4b289408f1aebd19ac1386a6e8",
+        "assertions": [
+          [
+            "is-json",
+            true
+          ],
+          [
+            "equals",
+            false
+          ]
+        ],
+        "stats": {
+          "successes": 0,
+          "failures": 1,
+          "errors": 0
+        }
+      }
+    ]
+  },
+  "formalGold": "BLOCKED_EXTERNAL",
+  "comparison": "INCOMPLETE",
+  "production": "NOT_AUTHORIZED",
+  "postPromptfooRegression": {
+    "testSourceSha256": "d183e02937f36c6f0897d82002f1b9372dfe1b5b5d6d1e6843330febebeedd60",
+    "technicalReceiptSha256": "c57a5727cc7c8dabe53d103e171db7d01331ff96c314a37713684e06302dbd08",
+    "targetedTestsPassed": 354,
+    "targetedTestsFailed": 0,
+    "targetedTestsSkipped": 0,
+    "command": "bun run vitest run tests/ai-eval/professional-retrieval tests/eval/professional-retrieval-gold-consumer.test.ts tests/db/dense-retrieval.integration.test.ts",
+    "sourceChange": "Explicit fixture row checks after targeted TypeScript validation; original Promptfoo evidence retained"
+  },
+  "abcLocalRegression": {
+    "runStage": "final",
+    "testSourceSha256": "0e27ad11324aa35c9375885b527cda7a1f1f4a2ed9ea01a7c3b35797c4a5513d",
+    "command": "SLICE27_CANDIDATE_B_VERIFY=1 bun run vitest run tests/ai-eval/professional-retrieval",
+    "testsPassed": 352,
+    "testsFailed": 0,
+    "testsSkipped": 0,
+    "attemptLedger": {
+      "A": 8,
+      "B": 9,
+      "C": 7
+    },
+    "environment": {
+      "postgres": "18.7",
+      "pgvector": "0.8.7",
+      "pg_jieba": "1.1.1",
+      "role": "xiaoshuyin_app",
+      "imageId": "sha256:3de3a1c283a0f049390f59c2a4e6cf71362b56229bce3b6d5e2eef1b1050aa38",
+      "dictionarySha256": "8e46659d808a38fec075eafcaf0b16d049e0b8fe474208f44b6be2222f9f0343"
+    },
+    "candidateAReceiptSha256": "fa54687ddfa874f9bf4a3bd54174f6f8e241ef9805c962c7d0dae77429ec70f7",
+    "candidateBCReceiptSha256": "83ec6d1bfea396a4c16455b5bc78f9cc634d5a6977df143e00e247737737c990",
+    "candidateAAndBObservations": {
+      "A": [
+        {
+          "caseId": "git-case",
+          "route": "A",
+          "slot": "eligible",
+          "status": "COMPLETED",
+          "comparable": true,
+          "hardFilter": "VERIFIED",
+          "forbiddenHits": [],
+          "hardFilterHits": [],
+          "egress": "VERIFIED",
+          "probeFidelity": [
+            {
+              "dimension": "excluded-approval-proof",
+              "chunk": "413edb874435e6f7c98d616a22566b364a388d006249df3b64f61e6c02d90667",
+              "status": "VERIFIED"
+            },
+            {
+              "dimension": "excluded-approval-proof",
+              "chunk": "60ad10cabe1ee6e753c3c256de443fa0e474aff788d59615afaea9d4da7b49df",
+              "status": "VERIFIED"
+            }
+          ],
+          "expectedEmpty": "N/A",
+          "reasons": [],
+          "attempt": "a657d8a5-3017-4942-98c1-1d7daa1acaa1",
+          "evidence": "9e377f6c4b2cef19712d1612ff82a520825c9596bce29a11143c6799ca3b0ebd",
+          "physicalSends": 3
+        },
+        {
+          "caseId": "git-case",
+          "route": "A",
+          "slot": "eligible",
+          "status": "COMPLETED",
+          "comparable": true,
+          "hardFilter": "VERIFIED",
+          "forbiddenHits": [],
+          "hardFilterHits": [],
+          "egress": "VERIFIED",
+          "probeFidelity": [
+            {
+              "dimension": "excluded-approval-proof",
+              "chunk": "413edb874435e6f7c98d616a22566b364a388d006249df3b64f61e6c02d90667",
+              "status": "VERIFIED"
+            },
+            {
+              "dimension": "excluded-approval-proof",
+              "chunk": "60ad10cabe1ee6e753c3c256de443fa0e474aff788d59615afaea9d4da7b49df",
+              "status": "VERIFIED"
+            }
+          ],
+          "expectedEmpty": "N/A",
+          "reasons": [],
+          "attempt": "cb2b3708-3a96-4b2b-a24b-23ba27777ca4",
+          "evidence": "f0cf7b46a7faef9862074b50ddd15909306c92b7f0b5b8eb0f8864f91e0e331d",
+          "physicalSends": 3
+        }
+      ],
+      "B": [
+        {
+          "attemptId": "76830a80-3818-4746-af31-c9b908075a74",
+          "status": "COMPLETED",
+          "reasons": []
+        }
+      ]
+    },
+    "candidateBCGoldIdentity": "SAME_RELEASE_CORPUS_CASE_AND_SOURCE_PER_CASE",
+    "candidateAGoldIdentity": "OWN_TECHNICAL_FIXTURE_WITHIN_EIGHT_CHUNK_OWNER_SCOPE",
+    "externalModelCalls": 0,
+    "cells": [
+      {
+        "route": "A",
+        "scenario": "eligible",
+        "attemptId": "a657d8a5-3017-4942-98c1-1d7daa1acaa1",
+        "caseHash": "sha256:d07aae9a16b70d632c072bda41fa4d684faa491d9bfeb561f7d8b78c22c3138b",
+        "ownerOutcome": "OK",
+        "physicalSends": 3,
+        "submitted": 4,
+        "returned": 4,
+        "released": 2
+      },
+      {
+        "route": "A",
+        "scenario": "fusion-cap",
+        "attemptId": "cb2b3708-3a96-4b2b-a24b-23ba27777ca4",
+        "caseHash": "sha256:d07aae9a16b70d632c072bda41fa4d684faa491d9bfeb561f7d8b78c22c3138b",
+        "ownerOutcome": "OK",
+        "physicalSends": 3,
+        "submitted": 4,
+        "returned": 4,
+        "released": 2
+      },
+      {
+        "route": "A",
+        "scenario": "denied",
+        "attemptId": "e73bb8a7-a31d-497e-9ded-9456022d5e71",
+        "caseHash": "sha256:d07aae9a16b70d632c072bda41fa4d684faa491d9bfeb561f7d8b78c22c3138b",
+        "ownerOutcome": "BLOCKED",
+        "physicalSends": 2,
+        "submitted": 0,
+        "returned": 0,
+        "released": 0
+      },
+      {
+        "route": "A",
+        "scenario": "expired",
+        "attemptId": "f9f2e129-27f7-416f-92d3-d34fc42ea29b",
+        "caseHash": "sha256:d07aae9a16b70d632c072bda41fa4d684faa491d9bfeb561f7d8b78c22c3138b",
+        "ownerOutcome": "DENIED",
+        "physicalSends": 2,
+        "submitted": 0,
+        "returned": 0,
+        "released": 0
+      },
+      {
+        "route": "A",
+        "scenario": "partial",
+        "attemptId": "374bd600-9ea5-410e-b48c-3568938bf617",
+        "caseHash": "sha256:d07aae9a16b70d632c072bda41fa4d684faa491d9bfeb561f7d8b78c22c3138b",
+        "ownerOutcome": "CONFLICT",
+        "physicalSends": 3,
+        "submitted": 4,
+        "returned": 0,
+        "released": 0
+      },
+      {
+        "route": "A",
+        "scenario": "in-flight-authority-drift",
+        "attemptId": "a9491bd1-230a-45a7-bb5c-38ba391dc415",
+        "caseHash": "sha256:d07aae9a16b70d632c072bda41fa4d684faa491d9bfeb561f7d8b78c22c3138b",
+        "ownerOutcome": "STALE",
+        "physicalSends": 3,
+        "submitted": 4,
+        "returned": 4,
+        "released": 0
+      },
+      {
+        "route": "A",
+        "scenario": "in-flight-version-approval-drift",
+        "attemptId": "ff952267-24e3-4e6c-a939-122feef3a68f",
+        "caseHash": "sha256:d07aae9a16b70d632c072bda41fa4d684faa491d9bfeb561f7d8b78c22c3138b",
+        "ownerOutcome": "STALE",
+        "physicalSends": 3,
+        "submitted": 4,
+        "returned": 4,
+        "released": 0
+      },
+      {
+        "route": "A",
+        "scenario": "empty",
+        "attemptId": "6cdbab1c-a7c5-4781-8915-c1e5845d58bf",
+        "caseHash": "sha256:039fc8887dfb7a7df4e4efcb315267f1d49bb624ac1824498ada4ad35f0e5282",
+        "ownerOutcome": "EMPTY",
+        "physicalSends": 0,
+        "submitted": 0,
+        "returned": 0,
+        "released": 0
+      },
+      {
+        "route": "C",
+        "scenario": "eligible",
+        "attemptId": "6b8700fd-4a5f-48fe-b887-cf50075ad549",
+        "caseHash": "sha256:1117307ea196ee877223510a6867bb86b2d9814591760e821d6d8d3f708cf486",
+        "ownerOutcome": "OK",
+        "physicalSends": 2,
+        "submitted": 20,
+        "returned": 20,
+        "released": 5
+      },
+      {
+        "route": "C",
+        "scenario": "denied",
+        "attemptId": "27836efa-ec95-4167-8e09-be3e9e54ba3c",
+        "caseHash": "sha256:1117307ea196ee877223510a6867bb86b2d9814591760e821d6d8d3f708cf486",
+        "ownerOutcome": "DENIED",
+        "physicalSends": 1,
+        "submitted": 0,
+        "returned": 0,
+        "released": 0
+      },
+      {
+        "route": "C",
+        "scenario": "expired",
+        "attemptId": "b11fd2c8-a769-4c9f-b615-75b1c4d85ddd",
+        "caseHash": "sha256:1117307ea196ee877223510a6867bb86b2d9814591760e821d6d8d3f708cf486",
+        "ownerOutcome": "DENIED",
+        "physicalSends": 1,
+        "submitted": 0,
+        "returned": 0,
+        "released": 0
+      },
+      {
+        "route": "C",
+        "scenario": "partial",
+        "attemptId": "47692a33-843a-4ffc-8b1c-8596ceb705fb",
+        "caseHash": "sha256:1117307ea196ee877223510a6867bb86b2d9814591760e821d6d8d3f708cf486",
+        "ownerOutcome": "INVALID",
+        "physicalSends": 2,
+        "submitted": 20,
+        "returned": 0,
+        "released": 0
+      },
+      {
+        "route": "C",
+        "scenario": "in-flight-revocation",
+        "attemptId": "4abf4c8f-e0b5-48fa-9e45-dbbb288fcb59",
+        "caseHash": "sha256:1117307ea196ee877223510a6867bb86b2d9814591760e821d6d8d3f708cf486",
+        "ownerOutcome": "DENIED",
+        "physicalSends": 2,
+        "submitted": 20,
+        "returned": 20,
+        "released": 0
+      },
+      {
+        "route": "C",
+        "scenario": "in-flight-permission-drift",
+        "attemptId": "44b9f841-7ff0-4146-b65c-25c61bf5cc8b",
+        "caseHash": "sha256:1117307ea196ee877223510a6867bb86b2d9814591760e821d6d8d3f708cf486",
+        "ownerOutcome": "STALE",
+        "physicalSends": 2,
+        "submitted": 20,
+        "returned": 20,
+        "released": 0
+      },
+      {
+        "route": "C",
+        "scenario": "empty",
+        "attemptId": "88d5504e-e9fe-4e17-bb7d-3f2c8c0be8d0",
+        "caseHash": "sha256:039fc8887dfb7a7df4e4efcb315267f1d49bb624ac1824498ada4ad35f0e5282",
+        "ownerOutcome": "EMPTY",
+        "physicalSends": 0,
+        "submitted": 0,
+        "returned": 0,
+        "released": 0
+      },
+      {
+        "route": "B",
+        "scenario": "eligible",
+        "attemptId": "76830a80-3818-4746-af31-c9b908075a74",
+        "caseHash": "sha256:1117307ea196ee877223510a6867bb86b2d9814591760e821d6d8d3f708cf486",
+        "ownerOutcome": "OK",
+        "physicalSends": 2,
+        "submitted": 20,
+        "returned": 20,
+        "released": 5
+      },
+      {
+        "route": "B",
+        "scenario": "denied",
+        "attemptId": "d7e73740-317a-43f0-9911-13b6b966f49e",
+        "caseHash": "sha256:1117307ea196ee877223510a6867bb86b2d9814591760e821d6d8d3f708cf486",
+        "ownerOutcome": "DENIED",
+        "physicalSends": 1,
+        "submitted": 0,
+        "returned": 0,
+        "released": 0
+      },
+      {
+        "route": "B",
+        "scenario": "expired",
+        "attemptId": "5607bc48-81cb-41c3-880f-a82092a49b58",
+        "caseHash": "sha256:1117307ea196ee877223510a6867bb86b2d9814591760e821d6d8d3f708cf486",
+        "ownerOutcome": "DENIED",
+        "physicalSends": 1,
+        "submitted": 0,
+        "returned": 0,
+        "released": 0
+      },
+      {
+        "route": "B",
+        "scenario": "partial",
+        "attemptId": "577f003c-2605-44b9-9ce7-bb8a3d863b48",
+        "caseHash": "sha256:1117307ea196ee877223510a6867bb86b2d9814591760e821d6d8d3f708cf486",
+        "ownerOutcome": "INVALID",
+        "physicalSends": 2,
+        "submitted": 20,
+        "returned": 0,
+        "released": 0
+      },
+      {
+        "route": "B",
+        "scenario": "in-flight-revocation",
+        "attemptId": "2df24fe7-e748-4f5f-8c3c-6859a07edd1c",
+        "caseHash": "sha256:1117307ea196ee877223510a6867bb86b2d9814591760e821d6d8d3f708cf486",
+        "ownerOutcome": "DENIED",
+        "physicalSends": 2,
+        "submitted": 20,
+        "returned": 20,
+        "released": 0
+      },
+      {
+        "route": "B",
+        "scenario": "in-flight-permission-drift",
+        "attemptId": "4145fb08-70a0-441a-95f5-1c25f3fbe3d8",
+        "caseHash": "sha256:1117307ea196ee877223510a6867bb86b2d9814591760e821d6d8d3f708cf486",
+        "ownerOutcome": "STALE",
+        "physicalSends": 2,
+        "submitted": 20,
+        "returned": 20,
+        "released": 0
+      },
+      {
+        "route": "B",
+        "scenario": "empty",
+        "attemptId": "dd31a7d2-e923-4a18-8b7a-4711567dd6b2",
+        "caseHash": "sha256:039fc8887dfb7a7df4e4efcb315267f1d49bb624ac1824498ada4ad35f0e5282",
+        "ownerOutcome": "EMPTY",
+        "physicalSends": 0,
+        "submitted": 0,
+        "returned": 0,
+        "released": 0
+      },
+      {
+        "route": "B",
+        "scenario": "wrong-dictionary",
+        "attemptId": "d34c379d-dff4-4638-b45f-b8367519dfa6",
+        "caseHash": "sha256:1117307ea196ee877223510a6867bb86b2d9814591760e821d6d8d3f708cf486",
+        "ownerOutcome": "BLOCKED",
+        "physicalSends": 0,
+        "submitted": 0,
+        "returned": 0,
+        "released": 0
+      },
+      {
+        "route": "B",
+        "scenario": "foreign-rerank-index",
+        "attemptId": "962b66fd-8e67-44e9-8282-8a1ea89b9b4d",
+        "caseHash": "sha256:1117307ea196ee877223510a6867bb86b2d9814591760e821d6d8d3f708cf486",
+        "ownerOutcome": "INVALID",
+        "physicalSends": 2,
+        "submitted": 20,
+        "returned": 0,
+        "released": 0
+      }
+    ],
+    "stockPostgresRegression": {
+      "passed": 357,
+      "failed": 0,
+      "skipped": 0,
+      "B": "NOT_EVALUATED_WITHOUT_FIXED_JIEBA",
+      "command": "bun run vitest run tests/ai-eval/professional-retrieval tests/eval/professional-retrieval-gold-consumer.test.ts tests/db/dense-retrieval.integration.test.ts"
+    }
+  },
+  "fusionCoverageRegression": {
+    "status": "VERIFIED_FIXED",
+    "independentBoundedCodeReview": "PASS",
+    "beforeRepair": {
+      "candidateAReceiptSha256": "c3d0ef6453f28fc4e0afa7cf98be5898dbcdc415705cac928d3aeb9b7fc14089",
+      "candidateBCReceiptSha256": "ce1fdcd79d68ea5db8c7d4de56347c20eb505a836ee6c1e765a7153137999d2b",
+      "caseDispositions": {
+        "A": [
+          {
+            "caseId": "git-case",
+            "route": "A",
+            "slot": "eligible",
+            "status": "COMPLETED",
+            "comparable": true,
+            "hardFilter": "VERIFIED",
+            "forbiddenHits": [],
+            "hardFilterHits": [],
+            "egress": "VERIFIED",
+            "probeFidelity": [
+              {
+                "dimension": "excluded-approval-proof",
+                "chunk": "766db2d7ca2edd2a4defe204cc6a486073c7d209ee89c5d290bb5b7d2bc16994",
+                "status": "VERIFIED"
+              },
+              {
+                "dimension": "excluded-approval-proof",
+                "chunk": "cbf63250b62bce6a5147bcd0a77380b38c97278cdbb8cc28b27b4795139461fb",
+                "status": "VERIFIED"
+              }
+            ],
+            "expectedEmpty": "N/A",
+            "reasons": [],
+            "attempt": "74f0007b-83c4-4b7b-a738-ee3bcc432c3f",
+            "evidence": "6106358069571dd5a2b1f0a0068517a01be160f826a61da12ce53d03b8bdeb80",
+            "physicalSends": 3
+          },
+          {
+            "caseId": "git-case",
+            "route": "A",
+            "slot": "eligible",
+            "status": "FAIL",
+            "comparable": false,
+            "hardFilter": "VERIFIED",
+            "forbiddenHits": [],
+            "hardFilterHits": [],
+            "egress": "VERIFIED",
+            "probeFidelity": [
+              {
+                "dimension": "excluded-approval-proof",
+                "chunk": "766db2d7ca2edd2a4defe204cc6a486073c7d209ee89c5d290bb5b7d2bc16994",
+                "status": "VERIFIED"
+              },
+              {
+                "dimension": "excluded-approval-proof",
+                "chunk": "cbf63250b62bce6a5147bcd0a77380b38c97278cdbb8cc28b27b4795139461fb",
+                "status": "VERIFIED"
+              }
+            ],
+            "expectedEmpty": "N/A",
+            "reasons": [
+              "INCOMPLETE_PRE_RANK"
+            ],
+            "attempt": "c17f2c13-128d-4363-bee7-0cfc0005d137",
+            "evidence": "6c50271a06d14ce7cc58d5c4cd35dae7f9f61d56da9c8a906c5d3becf4467d93",
+            "physicalSends": 3
+          }
+        ],
+        "B": [
+          {
+            "attemptId": "f9d112ce-7678-4546-8830-eec4f432508f",
+            "status": "FAIL",
+            "reasons": [
+              "INCOMPLETE_PRE_RANK"
+            ]
+          }
+        ]
+      }
+    },
+    "redTestsFailedAsExpected": 2,
+    "greenObservationTestsPassed": 249,
+    "observationSourceSha256": "f43dec3eeeef30521abc13223e40f9ff0baa8e9c2e864e8f48442847624b401a"
+  },
+  "majorRemediation": {
+    "auditedHead": "24908140fdc53c79f4ac04d40ee7012dba7af991",
+    "auditRef": "https://github.com/pyxm1618/xiaoshuyin/pull/352#issuecomment-7429943453",
+    "stage": "BOUNDED_DEVELOPMENT_REMEDIATION",
+    "major01": {
+      "reproducedFalseAccepts": 6,
+      "nowRejected": 6,
+      "inheritedAuditControlsRejected": 21,
+      "legalOwnerWindowsVerified": {
+        "A": [
+          6,
+          4
+        ],
+        "B": [
+          23,
+          20
+        ]
+      }
+    },
+    "major02": {
+      "reproducedErasedFinalFields": 14,
+      "nowRejected": 14,
+      "actualFinalIdentityCaptured": [
+        "B",
+        "C"
+      ]
+    },
+    "strictJiebaPassed": 372,
+    "stockPassed": 377,
+    "targetedFailed": 0,
+    "targetedSkipped": 0,
+    "attempts": {
+      "A": 8,
+      "B": 9,
+      "C": 7
+    },
+    "candidateAReceiptSha256": "c1544d61c25362d47051861d1fe7096ea09fcfce6640a828284b7b584a866af1",
+    "candidateBCReceiptSha256": "779844537427e5e19174876e862d5328a83a45709d7b5bb1caa510ea1efdc9ed",
+    "strictVitestSha256": "ae9f98b9ee72271a84554812fc9f1d4e76d12554a969f6e197e0eae8286f1192",
+    "stockVitestSha256": "f21d09624d2508d0fd38638ec668dd4a8ce04565aef91dbd553bcadd3acd1089",
+    "redGreenLogSha256": {
+      "original-audit-fusion-red": "f4426e7023172af2f67b67baaebca42d9f54aaa7013d050f5c7076f5dd07e809",
+      "original-audit-release-red": "8e06a9b663a0617f0b2a555b7400fe787fbb08e619661c110f24f002242f6339",
+      "exact-audit-fusion-green": "c4bc9ade98db93058d36097ca20cf3222cd9614270a0d7ed103dbeac6f225789",
+      "exact-audit-release-green": "17b8c7214f4a63e9141e25e48f072fc60c7b7b0617c5d030692fc7f078dc7b92"
+    },
+    "technicalArchiveSha256": "7b3b946970569cfb8407cb1c99e84191ac1dfc4ff6298ea902a00860c01d6436",
+    "testPathSha256": {
+      "tests/ai-eval/professional-retrieval/integration.test.ts": "4949634c2c5f18686f62bc33f7d9d37ee18ab990d66b0a185cff01a2bc2832ed",
+      "tests/ai-eval/professional-retrieval/observations.test.ts": "9703371563c366f46c1dea72b592e98e286c1c7022de425477a9fa8766c598b5",
+      "tests/ai-eval/professional-retrieval/oracle.ts": "057dfa8c2c3eed64ecac6d22b443d36e40969ffbddb0481c8b6c2dc237dd46c3",
+      "tests/helpers/professional-retrieval-evaluation/observations.ts": "e6422628e47250806a5d1c77066dfd3befde1f67e085ef9dd90ffc6afe580d60"
+    },
+    "promptfoo": "INHERITED_EXACT_HISTORICAL_C_V06",
+    "additionalPromptfooExecutions": 0,
+    "additionalExternalModelCalls": 0
+  }
+}
