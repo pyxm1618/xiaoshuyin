@@ -12,6 +12,7 @@ import {
   expectPhase4DraftTableInventory,
   expectPhase4BoundaryInventory,
   phase4StorageTables,
+  expectPhase4ReviewInventory,
 } from '../setup/phase4-migration-inventory.js';
 
 const MIGRATION_URL = process.env['MIGRATION_DATABASE_URL'] ?? process.env['DATABASE_URL']!;
@@ -45,6 +46,7 @@ describe('RLS', () => {
     await expectPhase4DraftTableInventory(client);
     await expectPhase4ExecutionInventory(client);
     await expectPhase4BoundaryInventory(client);
+    await expectPhase4ReviewInventory(client);
     const dialogueRunApplied = await expectDialogueRunMigrationInventory(client);
     expect(rlsTables.filter(row => !(phase4StorageTables as readonly string[]).includes(row.relname)))
       .toHaveLength(40 + (dialogueRunApplied ? 1 : 0));
@@ -57,6 +59,7 @@ describe('RLS', () => {
   });
 
   it('preserves RLS on all 33 baseline owner tables outside Slice 17 and R3', async () => {
+    await expectPhase4ReviewInventory(client);
     const { rows } = await client.query<{ relname: string }>(`
       SELECT relname
       FROM pg_class
