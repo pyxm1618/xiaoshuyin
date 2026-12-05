@@ -1,5 +1,9 @@
 # Implementation Plan — Slice 17 Current-Main Reconciliation and Final Closure
 
+## Additive Phase 5 protected-use admission plan
+
+Implement PKU-01–04 only after the independent 072 ownership admission, exact-artifact Planning Freeze and Owner development authorization. The [bounded technical plan](../phase5-d6-real-external-authority-content/contracts/internal-publication-use-plan.md) §3 defines the new RC-only SHARE NOWAIT / AUTH_ACCOUNT try-lock entry, fixed narrow SQL/RLS policy composition, same-Tx callback and local mutation verification. It does not change the existing RR/no-mutation-lock consumption plan below. No new tables, approval ledger, qualification registry, platform or family UPDATE grants are permitted. 017 is the sole writer for the database/repository/helper group; D6 composition and the original 016/#320 consumer handoff remain separate, sequential groups.
+
 ## Upstream Traceability
 
 This plan implements only the current formalized `017-professional-knowledge-foundation` contract. Upstream anchors are `V1-D27`, `V1-D28`, `V1-D29`, `V1-C34`, `A5001`, `A5002`, and the Professional Content gate for `01000`. Historical provenance remains the Frozen Spec at commit `9763bfd796aca9dbac20a94137dc330ef2b15971` and Planning Freeze `62020e02c908b870ff4aa445d068d6b09c19405a`.

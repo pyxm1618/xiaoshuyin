@@ -9,7 +9,7 @@
  */
 
 import { z } from 'zod';
-import { CompleteDigitalUseNodeRequest } from '../../../../packages/contracts/src/digital-use-assessment-schemas.js';
+import { A1001Response, CompleteDigitalUseNodeRequest } from '../../../../packages/contracts/src/digital-use-assessment-schemas.js';
 import {
   CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse,
   CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, CaregiverPlanProposalRequest,
@@ -126,11 +126,12 @@ type JsonSchema = Record<string, unknown>;
 function toJsonSchema(
   schema: z.ZodTypeAny,
   componentRefs?: z.core.$ZodRegistry<{ id: string }>,
+  io: 'input' | 'output' = 'output',
 ): JsonSchema {
   const json = z.toJSONSchema(schema, {
-    io: 'output',
+    io,
     target: 'draft-2020-12',
-    unrepresentable: 'any',
+    unrepresentable: io === 'input' ? 'throw' : 'any',
     ...(componentRefs ? {
       external: { registry: componentRefs, uri: (id: string) => `#/components/schemas/${id}`, defs: {} },
     } : {}),
@@ -212,6 +213,7 @@ export function buildOpenApiDocument() {
     .add(PhoneUseContractDto, { id: 'PhoneUseContractDto' })
     .add(PhoneUseContractCurrentVersionsResponse, { id: 'PhoneUseContractCurrentVersionsResponse' });
   const schemas: Record<string, JsonSchema> = {
+    A1001Response: toJsonSchema(A1001Response, undefined, 'input'),
     Error: toJsonSchema(ErrorSchema),
     ErrorResponse: toJsonSchema(ErrorSchema),
     AgeBand: toJsonSchema(AgeBand),

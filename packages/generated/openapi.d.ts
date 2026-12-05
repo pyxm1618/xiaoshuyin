@@ -1230,6 +1230,80 @@ export interface components {
             /** Format: date-time */
             checkedAt: string;
         };
+        A1001Response: {
+            reportedAgeYears?: number;
+            devices: ("PHONE" | "TABLET" | "COMPUTER" | "GAME_CONSOLE_OR_DEVICE" | "OTHER_RELATED_DIGITAL_DEVICE")[];
+            purposeDurations: {
+                learningResearchHomework: {
+                    /** @constant */
+                    state: "KNOWN";
+                    minutesPerDay: number;
+                    /** @enum {string} */
+                    certainty: "EXACT" | "ESTIMATE";
+                } | {
+                    /** @enum {string} */
+                    state: "UNKNOWN" | "NOT_COLLECTED" | "DECLINED" | "NOT_APPLICABLE";
+                };
+                necessaryContact: {
+                    /** @constant */
+                    state: "KNOWN";
+                    minutesPerDay: number;
+                    /** @enum {string} */
+                    certainty: "EXACT" | "ESTIMATE";
+                } | {
+                    /** @enum {string} */
+                    state: "UNKNOWN" | "NOT_COLLECTED" | "DECLINED" | "NOT_APPLICABLE";
+                };
+                entertainmentGamingVideoSocialNonLearning: {
+                    /** @constant */
+                    state: "KNOWN";
+                    minutesPerDay: number;
+                    /** @enum {string} */
+                    certainty: "EXACT" | "ESTIMATE";
+                } | {
+                    /** @enum {string} */
+                    state: "UNKNOWN" | "NOT_COLLECTED" | "DECLINED" | "NOT_APPLICABLE";
+                };
+            };
+            totalDuration?: {
+                /** @constant */
+                state: "KNOWN";
+                minutesPerDay: number;
+                /** @enum {string} */
+                certainty: "EXACT" | "ESTIMATE";
+            } | {
+                /** @enum {string} */
+                state: "UNKNOWN" | "NOT_COLLECTED" | "DECLINED" | "NOT_APPLICABLE";
+            };
+            /** @enum {string} */
+            historicalDurationBand?: "A" | "B" | "C" | "D";
+            functionalImpact: {
+                sleep: {
+                    /** @constant */
+                    state: "KNOWN";
+                    impacted: boolean;
+                } | {
+                    /** @enum {string} */
+                    state: "UNKNOWN" | "NOT_COLLECTED" | "DECLINED" | "NOT_APPLICABLE";
+                };
+                studyOrNecessaryAffairs: {
+                    /** @constant */
+                    state: "KNOWN";
+                    impacted: boolean;
+                } | {
+                    /** @enum {string} */
+                    state: "UNKNOWN" | "NOT_COLLECTED" | "DECLINED" | "NOT_APPLICABLE";
+                };
+                realWorldActivityDisplacement: {
+                    /** @constant */
+                    state: "KNOWN";
+                    impacted: boolean;
+                } | {
+                    /** @enum {string} */
+                    state: "UNKNOWN" | "NOT_COLLECTED" | "DECLINED" | "NOT_APPLICABLE";
+                };
+            };
+        };
         Error: {
             code: string;
             message: string;

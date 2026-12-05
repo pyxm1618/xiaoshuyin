@@ -28,6 +28,7 @@ const ROOT = join(import.meta.dirname, '..', '..');
 const SPEC_PATH = join(ROOT, 'packages', 'generated', 'openapi.json');
 
 const FROZEN_SCHEMAS = [
+  'A1001Response',
   'AgeBand',
   'BindingBootstrapCommittedResponse',
   'BindingBootstrapGenericResponse',

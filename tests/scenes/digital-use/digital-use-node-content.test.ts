@@ -115,8 +115,8 @@ describe('R07 Digital Use node content registry', () => {
     }
   });
 
-  it('R07-REG-04 professional questionnaire nodes fail closed without fabricated content', () => {
-    for (const nodeCode of ['A1001', '01002', '01003', '01000']) {
+  it('R07-REG-04 professional questionnaire nodes fail closed without fabricated content (B04-38-G)', () => {
+    for (const nodeCode of ['01002', '01003', '01000']) {
       const content = resolveDigitalUseNodeContent(nodeCode);
       if (content === null || content.availability !== 'UNAVAILABLE') {
         throw new Error(`${nodeCode} must be UNAVAILABLE`);
@@ -128,6 +128,64 @@ describe('R07 Digital Use node content registry', () => {
         'APPROVED_CONTENT_VERSION',
       ]);
     }
+  });
+
+  it('B04-38-A serves only the frozen A1001 product facts with exact provenance', () => {
+    const content = resolveDigitalUseNodeContent('A1001');
+    expect(content).toMatchObject({
+      nodeCode: 'A1001', availability: 'AVAILABLE', authorityKind: 'PRODUCT_FROZEN',
+      contentVersion: 'digital-use-a1001-product-facts-v1', question: null, missing: [],
+      provenance: {
+        authorityDocument: 'Docs/V1产品需求.md', authorityDocumentVersion: 'v3.9',
+        sourceBlob: '139cbe39153fcc5303b46a9d0f2b77e37a547030',
+        sectionHeading: '原始需求正文镜像 / A1001',
+        contentVersion: 'digital-use-a1001-product-facts-v1',
+      },
+    });
+    expect(content?.body).toBe('你好，我们先了解一下孩子的数字设备使用情况。请告诉我们孩子现在用哪些数字设备；也可以填写你了解的孩子年龄。请分别填写最近两周平均每天用于学习、查资料或作业，必要联系，以及娱乐、游戏、视频或社交等非学习活动的时间，并说明是否影响睡眠、学习或必要事务、日常线下活动。时长可以填估计值；不清楚或暂时不想回答的时长、影响项目，可以如实标明。若还不清楚用了哪些设备，可以先不提交，不必猜测。');
+    expect(content?.body).not.toMatch(/Evidence|schema|阈值|诊断|评分|approved|purposeDurations/);
+    expect(content).not.toHaveProperty('interview');
+    expect(content).not.toHaveProperty('quiz');
+    const source = authorityText().split('<td>A1001</td>')[1]!.split('<td>01002</td>')[0]!;
+    for (const text of ['电脑', '游戏机', '最近两周', '平均每天', '必要联系', '功能影响', '估计']) {
+      expect(source).toContain(text);
+    }
+  });
+
+  const a1001Binding = {
+    authorityDocument: 'Docs/V1产品需求.md', authorityDocumentVersion: 'v3.9',
+    sourceBlob: '139cbe39153fcc5303b46a9d0f2b77e37a547030',
+    sectionHeading: '原始需求正文镜像 / A1001',
+    contentVersion: 'digital-use-a1001-product-facts-v1',
+  };
+  const registrationMissing = {
+    contentKind: 'NODE_CONTENT_NOT_REGISTERED',
+    authorityRef: 'Docs/V1产品需求.md 原始需求正文镜像 / A1001',
+    reason: 'A1001产品事实的来源登记缺失、格式错误或与冻结出处不匹配。',
+  };
+  const versionMissing = {
+    contentKind: 'APPROVED_CONTENT_VERSION',
+    authorityRef: 'Docs/V1产品需求.md 原始需求正文镜像 / A1001',
+    reason: 'A1001产品事实内容版本缺失或与登记版本不匹配；这不是专业发布记录。',
+  };
+  it.each([
+    [null, [registrationMissing, versionMissing]],
+    [{}, [registrationMissing, versionMissing]],
+    ['bad', [registrationMissing, versionMissing]],
+    [{ ...a1001Binding, authorityDocument: 'fake' }, [registrationMissing]],
+    [{ ...a1001Binding, authorityDocumentVersion: 'fake' }, [registrationMissing]],
+    [{ ...a1001Binding, sourceBlob: '0'.repeat(40) }, [registrationMissing]],
+    [{ ...a1001Binding, sourceBlob: 'bad' }, [registrationMissing]],
+    [{ ...a1001Binding, sectionHeading: '01002' }, [registrationMissing]],
+    [{ ...a1001Binding, contentVersion: '' }, [versionMissing]],
+    [{ ...a1001Binding, contentVersion: 'other' }, [versionMissing]],
+    [{ ...a1001Binding, professionalApproved: true }, [registrationMissing]],
+  ])('B04-38-B rejects invalid A1001 registration %j', (binding, missing) => {
+    expect(resolveDigitalUseNodeContent('A1001', binding)).toEqual({
+      nodeCode: 'A1001', contentVersion: 'digital-use-a1001-product-facts-v1',
+      availability: 'UNAVAILABLE', authorityKind: null, provenance: null,
+      body: null, question: null, missing,
+    });
   });
 
   it('delivers the versioned A4001 product statements in the order accepted by the response', () => {
