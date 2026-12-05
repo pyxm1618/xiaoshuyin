@@ -1,0 +1,109 @@
+{
+  "schemaVersion": 1,
+  "task": "T2705",
+  "scope": "ABC_AND_GOLD_NONPERSONAL_TECHNICAL",
+  "base": "322c117a69862b293957f37c063725ac66c9fc3f",
+  "baseTree": "8fe7bb57ad4af754aa2826b6265b450328f0a2e7",
+  "planningPr": 272,
+  "frozenBlobs": {
+    "spec": "b63646f1ce9e113924a56bcf6b057638a918bcab",
+    "plan": "97f7043a31083c5ac3aa97a32536a2ba415d4615",
+    "checklist": "b8fa4151ff1f0e925e1b509e124d02424aaa9461",
+    "tasks": "9e879c290bef2cdcb08bad96cb95e58cdbe84df5"
+  },
+  "mainChecks": {
+    "ciRun": 47456846957,
+    "specGovernanceRun": 47456846837,
+    "passed": 6
+  },
+  "routes": {
+    "A": "ADMITTED_FOR_NONPERSONAL_TECHNICAL",
+    "B": "ADMITTED_FOR_NONPERSONAL_TECHNICAL",
+    "C": "ADMITTED_FOR_NONPERSONAL_TECHNICAL"
+  },
+  "ownerAuthorization": "2026-12-05 Slice 27 Group B exact-path authorization for C+Gold, followed by explicit A and B authorization in the same implementation PR",
+  "dependencies": {
+    "mechanicsPr": 304,
+    "candidateCOwnerPrs": [
+      274,
+      342
+    ],
+    "goldOwnerPrs": [
+      346,
+      348,
+      349
+    ],
+    "candidateBOwnerPrs": [
+      287,
+      213
+    ],
+    "candidateAOwnerPrs": [
+      263,
+      327
+    ]
+  },
+  "technicalCommand": "bun run vitest run tests/ai-eval/professional-retrieval/integration.test.ts",
+  "tool": {
+    "name": "Promptfoo",
+    "version": "0.126.0",
+    "platform": "darwin-arm64",
+    "node": "26.7.0",
+    "bundleSha256": "2eaa742956c671493989b16b825fb370ef43a070f259087098d6fdb992641224",
+    "packageLockSha256": "2b935197954b67be042cb36a2bb1d3645817953aabfe5650ec2644570b9f6520",
+    "entrySha256": "c935fe4f1dfadc1d575d0a676a594cf48a97fbba91e6c6f5b040089ee345f818",
+    "isolationProfileSha256": "bbaf01e4df1b7b2e99ec12c8bbd84855dd640352bdeb611fb9dcec87af5946ac",
+    "independentReadOnlyReview": "PASS",
+    "approvedLocalEvaluations": 2,
+    "approvedExternalModelCalls": 0,
+    "executedScope": "C_V06_TECHNICAL_PROJECTION"
+  },
+  "formalGold": "BLOCKED_EXTERNAL",
+  "candidateAAdmission": {
+    "ownerEntry": "apps/server/api/src/ai/dense-sparse-hybrid-retrieval/retrieval.ts#retrieveDenseSparseHybrid",
+    "boundedAuditRegistrationPr": 328,
+    "originalIndependentAuditText": "NOT_LOCATED; OWNER_HANDOFF_AND_INDEPENDENT_BOUNDED_RECHECK_RECORDED",
+    "offlineOwnerVerification": {
+      "passed": 3,
+      "skipped": 0,
+      "vitestReceiptSha256": "e30f43d6ca136c61c1e15642d41dbf1a8d41ddda05c34aacf992c79993c18ee1"
+    },
+    "maximumAdmittedChunks": 8,
+    "nativeBranchCaps": [
+      3,
+      3
+    ],
+    "submitCap": 4,
+    "releaseCap": 2
+  },
+  "candidateBAdmission": {
+    "ownerEntry": "apps/server/api/src/ai/lexical-hybrid-retrieval/index.ts#retrieveLexicalHybridContext",
+    "ownerSeam": "apps/server/api/src/ai/dense-retrieval/index.ts#retrieveCandidateBContext",
+    "offlineOwnerVerification": {
+      "passed": 3,
+      "liveStageASkipped": 1,
+      "receiptSha256": "f2653efe5a35642729a7fd59463a89cedbb3cf757a4264881c54820818fbd164"
+    },
+    "localOptIn": {
+      "SLICE27_CANDIDATE_B_VERIFY": "1",
+      "SLICE27_CANDIDATE_B_DICTIONARY_SHA256": "8e46659d808a38fec075eafcaf0b16d049e0b8fe474208f44b6be2222f9f0343"
+    },
+    "nativeBranchCaps": [
+      20,
+      20
+    ],
+    "submitCap": 20,
+    "releaseCap": 5
+  },
+  "boundedGroupARepair": {
+    "ownerAuthorization": "2026-12-05 exact two-path approval for observed hybrid fusion coverage defect",
+    "paths": [
+      "tests/helpers/professional-retrieval-evaluation/observations.ts",
+      "tests/ai-eval/professional-retrieval/observations.test.ts"
+    ],
+    "independentCodeReview": "PASS",
+    "dispositions": [
+      "A owner union 6 to pre-rerank 4",
+      "B owner union 23 to pre-rerank 20"
+    ]
+  }
+}
