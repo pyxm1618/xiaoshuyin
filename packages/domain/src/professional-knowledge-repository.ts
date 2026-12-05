@@ -968,3 +968,49 @@ export async function readProfessionalKnowledgeAuditHistory(
   );
   return rows;
 }
+
+/** Exact internal publication witness from an already authorized server caller. */
+export interface InternalPublicationUseBinding {
+  readonly accountId: string;
+  readonly personId: string;
+  readonly familyId: string;
+  readonly caseId: string;
+  readonly purpose: 'FAMILY_MANAGEMENT' | 'PROFESSIONAL_KNOWLEDGE_CONSUMPTION';
+  readonly versionId: string;
+  readonly revision: number;
+  readonly proof: Pick<ProfessionalApprovalProof,
+    | 'proofId' | 'knowledgeId' | 'semanticVersion' | 'contentHash' | 'sourceSetHash' | 'semanticBindingHash'
+    | 'scope' | 'reviewerIdentity' | 'reviewerAccountId' | 'reviewerPersonId' | 'staffAssignmentRef'
+    | 'qualificationRef' | 'qualificationScope' | 'reviewedAt' | 'effectiveFrom' | 'effectiveTo'
+    | 'professionalContentPackageRef'
+  >;
+}
+
+/** Locks and the decision exist only within this checked-out transaction. */
+export async function runInternalPublicationUse<T>(
+  tx: Tx,
+  binding: InternalPublicationUseBinding,
+  localUse: () => Promise<T>,
+): Promise<T> {
+  const { accountId, personId, familyId, caseId, purpose, versionId, revision, proof } = binding;
+  const witness = JSON.stringify({ accountId, personId, familyId, caseId, purpose, versionId, revision, proof });
+  const lock = await tx.query<{ locked: boolean }>(
+    'SELECT app.lock_professional_publication_use($1) AS locked', [witness],
+  );
+  if (lock.rows[0]?.locked !== true) throw new Error('PROFESSIONAL_PUBLICATION_USE_DENIED');
+
+  // This separate top-level statement gets a new READ COMMITTED snapshot
+  // after all acquisition has completed. Keep it separate from the lock query.
+  const validation = await tx.query<{ valid: boolean; valid_until: Date | null }>(
+    'SELECT valid, valid_until FROM app.validate_professional_publication_use($1)', [witness],
+  );
+  const decision = validation.rows[0];
+  if (decision?.valid !== true) throw new Error('PROFESSIONAL_PUBLICATION_USE_DENIED');
+  const result = await localUse();
+  const { rows: [fence] } = await tx.query<{ valid: boolean }>(
+    'SELECT $1::timestamptz IS NULL OR clock_timestamp() < $1::timestamptz AS valid',
+    [decision.valid_until],
+  );
+  if (fence?.valid !== true) throw new Error('PROFESSIONAL_PUBLICATION_USE_EXPIRED');
+  return result;
+}
