@@ -1,5 +1,53 @@
 import { z } from 'zod';
 import { FamilyAllianceReachableNode, FamilyAllianceTargetItemProjection } from './family-alliance-schemas.js';
+
+export const UnresolvedState = z.enum([
+  'UNKNOWN', 'NOT_COLLECTED', 'DECLINED', 'NOT_APPLICABLE',
+]);
+
+export const DurationAnswer = z.union([
+  z.strictObject({
+    state: z.literal('KNOWN'),
+    minutesPerDay: z.number().finite().min(0).max(1440),
+    certainty: z.enum(['EXACT', 'ESTIMATE']),
+  }),
+  z.strictObject({ state: UnresolvedState }),
+]);
+
+const ImpactAnswer = z.union([
+  z.strictObject({ state: z.literal('KNOWN'), impacted: z.boolean() }),
+  z.strictObject({ state: UnresolvedState }),
+]);
+
+/** Existing A1001 input contract; user reports do not confer fact/approval authority. */
+export const A1001Response = z.strictObject({
+  reportedAgeYears: z.number().int().min(0).max(150).optional(),
+  devices: z.array(z.enum([
+    'PHONE', 'TABLET', 'COMPUTER', 'GAME_CONSOLE_OR_DEVICE', 'OTHER_RELATED_DIGITAL_DEVICE',
+  ])).min(1).transform((values) => [...new Set(values)]),
+  purposeDurations: z.strictObject({
+    learningResearchHomework: DurationAnswer,
+    necessaryContact: DurationAnswer,
+    entertainmentGamingVideoSocialNonLearning: DurationAnswer,
+  }),
+  totalDuration: DurationAnswer.optional(),
+  historicalDurationBand: z.enum(['A', 'B', 'C', 'D']).optional(),
+  functionalImpact: z.strictObject({
+    sleep: ImpactAnswer,
+    studyOrNecessaryAffairs: ImpactAnswer,
+    realWorldActivityDisplacement: ImpactAnswer,
+  }),
+}).superRefine((value, ctx) => {
+  if (value.historicalDurationBand !== undefined && (
+    value.reportedAgeYears === undefined || value.reportedAgeYears < 6 || value.reportedAgeYears > 18
+  )) {
+    ctx.addIssue({
+      code: 'custom', path: ['historicalDurationBand'],
+      message: 'historical duration band is only approved for reported ages 6–18',
+    });
+  }
+});
+export type A1001ResponseInput = z.input<typeof A1001Response>;
 import {
   PG_INTEGER_MAX,
   CurrentFamilyAmbiguousError,
