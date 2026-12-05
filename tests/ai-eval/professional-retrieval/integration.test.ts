@@ -895,7 +895,7 @@ test.each([{ route: 'C', title: 'C and opt-in B' }, { route: 'A', title: 'A' }] 
                       { ...attempt, name: 'final', rows: finalRows.map(item => ({ identity: identities.get(item.id)!, rank: item.rank, score: item.score })) },
                     ],
                     egress: { ...attempt, permission: 'VERIFIED', submittedUnder: binding.authority, returnedUnder: binding.authority,
-                      physicalSends: send.mock.calls.length, sendsAfterRevocation: 0 },
+                      physicalSends: queryTransport.mock.calls.length + send.mock.calls.length, sendsAfterRevocation: 0 },
                   }],
                 });
                 expect(observation).toMatchObject({ inventory: 'VALID', comparison: 'INCOMPLETE' });
@@ -1022,7 +1022,7 @@ async function observeCandidateA(
     const [positive, empty] = gold.cases;
     if (!positive || !empty) throw new Error('Candidate A Gold case inventory is incomplete');
     const attempts: object[] = [];
-    for (const scenario of ['eligible', 'fusion-cap', 'denied', 'expired', 'partial', 'in-flight-authority-drift', 'in-flight-version-drift', 'empty'] as const) {
+    for (const scenario of ['eligible', 'fusion-cap', 'denied', 'expired', 'partial', 'in-flight-authority-drift', 'in-flight-version-approval-drift', 'empty'] as const) {
       const attemptId = randomUUID();
       const goldCase = scenario === 'empty' ? empty : positive;
       const hitsFusionCap = scenario === 'fusion-cap';
@@ -1123,7 +1123,7 @@ async function observeCandidateA(
           if (scenario === 'in-flight-authority-drift') {
             await admin.query("UPDATE staff_assignments SET valid_until=clock_timestamp() + interval '240 seconds' WHERE id=$1", [assignmentId]);
           }
-          if (scenario === 'in-flight-version-drift') versionEligible = false;
+          if (scenario === 'in-flight-version-approval-drift') versionEligible = false;
           const rows = fusion.map((_, index) => ({ index: fusion.length - 1 - index, relevance_score: 1 - index / 10 }));
           return Response.json({ request_id: attemptId + '-rerank', usage: { total_tokens: 17 },
             output: { results: scenario === 'partial' ? rows.slice(1) : rows } });
@@ -1198,7 +1198,7 @@ async function observeCandidateA(
         }
         const outcome = await retrieve();
         const expectedStatus = { eligible: 'OK', 'fusion-cap': 'OK', denied: 'BLOCKED', expired: 'DENIED', partial: 'CONFLICT',
-          'in-flight-authority-drift': 'STALE', 'in-flight-version-drift': 'STALE', empty: 'EMPTY' } as const;
+          'in-flight-authority-drift': 'STALE', 'in-flight-version-approval-drift': 'STALE', empty: 'EMPTY' } as const;
         expect(outcome, scenario + ' ' + JSON.stringify({ outcome, decisions, logical, physical, rankings })).toMatchObject({ status: expectedStatus[scenario] });
         const sent = scenario === 'empty' ? [] : scenario === 'denied' || scenario === 'expired'
           ? ['document', 'query'] : ['document', 'query', 'rerank'];
@@ -1219,7 +1219,7 @@ async function observeCandidateA(
         }
         expect(normalized).toHaveLength(scenario === 'eligible' || hitsFusionCap || scenario.startsWith('in-flight-') ? 1 : 0);
         if (scenario.startsWith('in-flight-')) {
-          const expectedVersions = scenario === 'in-flight-version-drift' ? [] : [admitted.versionId];
+          const expectedVersions = scenario === 'in-flight-version-approval-drift' ? [] : [admitted.versionId];
           expect(decisions.at(-1)?.versions).toEqual(expectedVersions);
           expect(decisions.at(-1)?.fingerprint).not.toBe(decisions[0]?.fingerprint);
         }
@@ -1335,7 +1335,8 @@ async function observeCandidateA(
           corpusManifestHash: artifacts.corpusManifest.corpus_manifest_hash, databaseRuntime: runtime,
           decisions, rankings, logical, physical, permissions, submitted,
           returned: normalized.map(result => result.results), final: outcome.status === 'OK' ? outcome.candidates : [],
-          admitted: chunks.map(({ text: _text, ...chunk }) => chunk), source: admitted.source,
+          fixtureEligibleChunkInventory: chunks.map(({ text: _text, ...chunk }) => chunk),
+          admittedChunkIdsAtRank: rankings.map(ranking => ranking.input.map(item => item.id)), source: admitted.source,
           excludedProbe: { ids: excluded.map(chunk => chunk.id), ...deniedVector },
           observedMetrics: metrics, oracleMetrics, fusionScoreSource: 'FIXTURE_ORACLE', observationGate,
         });

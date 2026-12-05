@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "task": "T2705",
-  "scope": "C_AND_GOLD_NONPERSONAL_TECHNICAL",
+  "scope": "ABC_AND_GOLD_NONPERSONAL_TECHNICAL",
   "base": "322c117a69862b293957f37c063725ac66c9fc3f",
   "baseTree": "8fe7bb57ad4af754aa2826b6265b450328f0a2e7",
   "planningPr": 272,
@@ -54,7 +54,8 @@
     "isolationProfileSha256": "bbaf01e4df1b7b2e99ec12c8bbd84855dd640352bdeb611fb9dcec87af5946ac",
     "independentReadOnlyReview": "PASS",
     "approvedLocalEvaluations": 2,
-    "approvedExternalModelCalls": 0
+    "approvedExternalModelCalls": 0,
+    "executedScope": "C_V06_TECHNICAL_PROJECTION"
   },
   "formalGold": "BLOCKED_EXTERNAL",
   "candidateAAdmission": {
