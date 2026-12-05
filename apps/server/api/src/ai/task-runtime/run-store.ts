@@ -26,7 +26,7 @@ const responseEvidence = z.union([
     responseObserved: z.literal(true), startedAt: z.date().optional(), measuredTokens: measuredTokens.optional(),
   }),
 ]);
-const completion = { kind: z.literal('FINISH'), fence: claimFence, attempt: attempt.min(0) };
+const completion = { kind: z.literal('FINISH'), fence: claimFence, attempt: z.int().min(0).max(2) };
 const transition = z.union([
   z.strictObject({ kind: z.literal('CLAIM'), claimMs: z.int().min(1).max(2_147_483_647) }),
   z.strictObject({ kind: z.literal('EXPIRE') }),

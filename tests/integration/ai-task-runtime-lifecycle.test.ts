@@ -152,6 +152,17 @@ describe('persistent task run transitions', () => {
     });
   });
 
+  it('can terminalize an unstarted run using attempt zero without fabricating dispatch evidence', async () => {
+    const run = await seedRun();
+    const fence = (await transitionTaskRun(runtimeA, run, { kind: 'CLAIM', claimMs: 10_000 }))!;
+    expect(await transitionTaskRun(runtimeB, run, {
+      kind: 'FINISH', fence, attempt: 0, status: 'FAILED', reason: 'BUDGET_EXHAUSTED',
+    })).toMatchObject({ state: 'FAILED', attempts: 0 });
+    expect((await inspectRun(run.runId)).rows[0]).toMatchObject({
+      error_code: 'BUDGET_EXHAUSTED', attempt_state: null, started_at: null,
+    });
+  });
+
   it('keeps terminal 070 admission outside the execution transition path', async () => {
     const response = await app.inject({
       method: 'POST', url: `/api/v1/cases/${caseId}/messages`,
