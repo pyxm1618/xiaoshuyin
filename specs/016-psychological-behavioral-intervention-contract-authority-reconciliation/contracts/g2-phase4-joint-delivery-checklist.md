@@ -9,7 +9,7 @@
 | JA03 / J03 / G2-AS01/06/07 | 当前布尔 verifier 的候选丢失、单项 072 语义与家庭 RLS 已审视。单一 scope 完整 Owner 包含未来生效边。各 exact G1 重叠。 | 单项、两项各自持久发布、第二项确无批准、未知、多 proof、轮换、包版本、退役/撤回/到期和未来定时生效。普通 app 角色、实际 Phase4 scope、零命令 audit、RR 先拒绝。 |
 | JA04 / J04 / G2-AS04/05/07 | 真实 057、062、054 正向路径和已识别等待边有 plan。 | Select/Proposal、Feasibility/Activation 的前置或后置故障时看实际原代码边界。双顺序和精确锁模式。真实写入、一次 receipt 和同事务 enqueue，作用全回滚。 |
 | JA05 / J05 / G2-AS07 | 历史和现行依据的授权边界已核对。D24/D25 的已知回滚后读取可以保持原披露结果。 | 新会话/原权限的 replay，失效、历史身份/来源、逐条件、跨 Family 非枚举、旧 Plan 保留。真实 T007、独立 Safety 路径使用已有权限和原断言，保持 D24/D25/D29 的不同现行状态与错误。 |
-| JA06 / J06–07 / G2-AS04/05/08 | 已确认 4 条 016 路径和 2 条 Phase 4 TS 受最长匹配支配。计划中的 074 尚未准入。精确 binding 文件在范围内。 | actual Main grant、同一 manifest 两 owner、全生产 import/exports 扫描、普通 role FORCE RLS 和 exact pins。拒绝/到期/异常被捕获仍回滚，跨 client、同连接新 XID、结算后 stale Attempt 全拒。真实关系与行锁、签名 key/调用者边界，代码内无可选生产旁路。 |
+| JA06 / J06–07 / G2-AS04/05/08 | 已确认 4 条 016 路径和 2 条 Phase 4 TS 受最长匹配支配。计划中的 075 尚未准入。精确 binding 文件在范围内。 | actual Main grant、同一 manifest 两 owner、全生产 import/exports 扫描、普通 role FORCE RLS 和 exact pins。拒绝/到期/异常被捕获仍回滚，跨 client、同连接新 XID、结算后 stale Attempt 全拒。真实关系与行锁、签名 key/调用者边界，代码内无可选生产旁路。 |
 | JA07 / G2-AS01–08 | 29+26 已逐项对账。现行 G1 和原 016 证据可继承，旧 mock 的点授权正向不能作联合验收。 | 55 原用例保留身份和原业务行，普通 app + 真实 051/G1 + 独立 Owner，全部真正到达原业务成功或拒绝点。正式 canonical verify-all、6 项实际正式检查和 Audit 2。 |
 
 ### 精确验收范围
@@ -102,4 +102,4 @@
 
 ## Analyze 与 Audit 1
 
-Analyze 完成四项交叉核对。已逐项验证J01–J07/JA01–JA07 与 Tasks/SQL 消费行，AS01–AS08 与获准继承的证据，实际生产文件与 Registry，同名回归与原业务拒绝位置。根、完整目录、真实期限位置、结算未知以及钥匙/队列的影响职责有具体实现方案和可证验收。Audit 1 本阶段唯一未通过门禁为 Main Registry 对拟议 074 的精确 Phase 4 DB Owner 准入。Planning Freeze 待该门禁关闭后按 #330 登记完成。#358 共用范围在接管时按当前 Head 复读。技术实施、实际来源、专业批准和发布各依实际证据推进。#320 评论记录本次精确 Blobs、Analyze 与门禁状态。
+Analyze 完成四项交叉核对。已逐项验证J01–J07/JA01–JA07 与 Tasks/SQL 消费行，AS01–AS08 与获准继承的证据，实际生产文件与 Registry，同名回归与原业务拒绝位置。根、完整目录、真实期限位置、结算未知以及钥匙/队列的影响职责有具体实现方案和可证验收。Audit 1 本阶段唯一未通过门禁为 Main Registry 对拟议 075 的精确 Phase 4 DB Owner 准入。Planning Freeze 待该门禁关闭后按 #330 登记完成。#358 共用范围在接管时按当前 Head 复读。技术实施、实际来源、专业批准和发布各依实际证据推进。#320 评论记录本次精确 Blobs、Analyze 与门禁状态。

@@ -4,7 +4,7 @@
 
 ### 实施准入
 
-在实际保护 Main 核对唯一新增生产路径 `db/migrations/074_phase4_caregiver_protected_write_locks.sql` 的 exact Phase 4 grant 和 #330 门禁后，核对本次 Gate 记录并取得 Owner 给原唯一 Development AI 的明确授权。当前获准路径与候选迁移边界见 Plan §5。取得实际 #320 Main、Head、Objects 和 #358 相邻 baseline，有限核对同名文件及 073 相关 writer。确认原专用工作树 clean/ancestor 后仅 fast-forward，原 #320 的 manifest 随实际开发差异收敛。
+在实际保护 Main 核对唯一新增生产路径 `db/migrations/075_phase4_caregiver_protected_write_locks.sql` 的 exact Phase 4 grant 和 #330 门禁后，核对本次 Gate 记录并取得 Owner 给原唯一 Development AI 的明确授权。当前获准路径与候选迁移边界见 Plan §5。取得实际 #320 Main、Head、Objects 和 #358 相邻 baseline，有限核对同名文件及 073 相关 writer。确认原专用工作树 clean/ancestor 后仅 fast-forward，原 #320 的 manifest 随实际开发差异收敛。
 
 ### JT01 事务根、精确 Owner 保护与受信 SQL 边界
 
