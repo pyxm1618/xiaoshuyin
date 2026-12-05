@@ -1,4 +1,7 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { APICallError } from '../../apps/server/api/node_modules/ai/dist/index.js';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { executeBoundedTaskCandidate, type BoundedTaskExecution } from '../../apps/server/api/src/ai/task-runtime/execute.js';
 import { transitionTaskRun } from '../../apps/server/api/src/ai/task-runtime/run-store.js';
 import {
@@ -30,12 +33,12 @@ const budget = {
   priorChainRetries: 0,
 } as const;
 
-function options(seeded: SeededRun, model: BoundedTaskExecution['model'], overrides: Partial<BoundedTaskExecution> = {}): BoundedTaskExecution {
+function options(seeded: SeededRun, model: ReturnType<BoundedTaskExecution['createModel']>, overrides: Partial<BoundedTaskExecution> = {}): BoundedTaskExecution {
   return {
     pool: h.runtime,
     request: makeRequest(seeded.run),
     route: makeRoute(),
-    model,
+    createModel: () => model,
     prompt: 'Return the closed bounded decision candidate.',
     currentOwnerBinding: async () => makeRequest(seeded.run),
     vocabulary: candidateVocabulary,
@@ -43,8 +46,6 @@ function options(seeded: SeededRun, model: BoundedTaskExecution['model'], overri
     chain: makeChain(),
     impact: 'ordinary',
     claimMs: 10_000,
-    acceptedAtMs: seeded.acceptedAtMs,
-    nowMs: () => seeded.acceptedAtMs + 5,
     budget,
     spent: { amount: 0, currency: 'CNY', unit: 'MICRO' },
     estimate: { amount: 0.25, currency: 'CNY', unit: 'MICRO' },
@@ -76,13 +77,172 @@ function slowModel(delayMs: number) {
 }
 
 describe('A2 SDK + PostgreSQL E2E lifecycle', () => {
+  it('never sends a second physical POST after a redirect', async () => {
+    const seeded = await h.seedRun();
+    const posts: string[] = [];
+    const server = createServer((request, response) => {
+      if (request.method === 'POST') posts.push(request.url ?? '');
+      request.resume();
+      if (request.url === '/generate') response.writeHead(307, { location: '/redirected' });
+      response.end();
+    });
+    server.listen(0, '127.0.0.1');
+    try {
+      await once(server, 'listening');
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('Expected loopback TCP address');
+      let model: ReturnType<typeof makeModel>;
+      const createModel: BoundedTaskExecution['createModel'] = transport => model = makeModel(async ({ abortSignal }) => {
+        await transport(`http://127.0.0.1:${address.port}/generate`, {
+          method: 'POST', body: '{}', signal: abortSignal,
+        });
+        return textResult(validCandidateText());
+      });
+
+      const result = await executeBoundedTaskCandidate(options(seeded, makeModel([]), { createModel }));
+      expect(result).toEqual({ status: 'FAILED', reason: 'EXECUTION_FAILED' });
+      expect(model!.doGenerateCalls).toHaveLength(1);
+      expect(posts).toEqual(['/generate']);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    }
+  });
+
+  it('retains persisted provenance when the proposed and current bindings have drifted together', async () => {
+    const seeded = await h.seedRun();
+    const model = makeModel(async () => textResult(validCandidateText()));
+    const request = makeRequest(seeded.run, { inputRevision: 2, sources: [{ id: 'source-1', version: 'v2' }] });
+    const result = await executeBoundedTaskCandidate(options(seeded, model, {
+      request, currentOwnerBinding: async () => request,
+    }));
+    expect(result).toEqual({ status: 'STALE' });
+    expect(model.doGenerateCalls).toHaveLength(0);
+    const { rows: [row] } = await h.admin.query('SELECT status, task_binding FROM ai_runs WHERE id = $1', [request.runId]);
+    expect(row).toMatchObject({ status: 'STALE', task_binding: { inputRevision: 1, sources: requiredSourceRefs } });
+  });
+
+  it('does not dispatch a reserved attempt after PostgreSQL terminalizes it', async () => {
+    const seeded = await h.seedRun({ deadlineMs: 300 });
+    const model = makeModel(async () => textResult(validCandidateText()));
+    let reads = 0;
+    const result = await executeBoundedTaskCandidate(options(seeded, model, {
+      currentOwnerBinding: async () => {
+        if (++reads === 2) {
+          await h.admin.query('SELECT pg_sleep(0.32)');
+          expect(await transitionTaskRun(h.runtime, seeded.run, { kind: 'EXPIRE' }))
+            .toMatchObject({ state: 'FAILED', reason: 'TIMEOUT' });
+        }
+        return makeRequest(seeded.run);
+      },
+    }));
+    expect(result).toEqual({ status: 'LOST' });
+    expect(model.doGenerateCalls).toHaveLength(0);
+    expect((await h.inspectRun(seeded.run.runId)).rows[0]).toMatchObject({
+      status: 'FAILED', attempt_count: 1, error_code: 'TIMEOUT', started_at: null,
+    });
+  });
+
+  it('retains partial measured usage and fails the known overflowing dimension', async () => {
+    const seeded = await h.seedRun();
+    const model = makeModel(async () => {
+      const response = textResult(validCandidateText(), { input: 21, output: 0 });
+      return { ...response, usage: { ...response.usage, outputTokens: {
+        total: undefined, text: undefined, reasoning: undefined,
+      } } };
+    });
+    expect(await executeBoundedTaskCandidate(options(seeded, model)))
+      .toEqual({ status: 'FAILED', reason: 'BUDGET_EXHAUSTED' });
+    expect(model.doGenerateCalls).toHaveLength(1);
+    expect((await h.inspectRun(seeded.run.runId)).rows[0]).toMatchObject({
+      status: 'FAILED', attempt_state: 'RESPONSE', send_state: 'CONFIRMED',
+      measured_input_tokens: 21, measured_output_tokens: null,
+    });
+  });
+
+  it('does not retry after a physical POST followed by a DNS-shaped adapter error', async () => {
+    const seeded = await h.seedRun();
+    let posts = 0;
+    const server = createServer((request, response) => {
+      if (request.method === 'POST') posts += 1;
+      request.resume();
+      response.end('{}');
+    });
+    server.listen(0, '127.0.0.1');
+    try {
+      await once(server, 'listening');
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('Expected loopback TCP address');
+      const url = `http://127.0.0.1:${address.port}/generate`;
+      const createModel: BoundedTaskExecution['createModel'] = transport => makeModel(async () => {
+        const response = await transport(url, { method: 'POST', body: '{}' });
+        await response.text();
+        throw new APICallError({
+          message: 'synthetic subsequent adapter error', url, requestBodyValues: {},
+          cause: Object.assign(new Error('DNS failure'), { code: 'ENOTFOUND' }),
+        });
+      });
+      expect(await executeBoundedTaskCandidate(options(seeded, makeModel([]), { createModel })))
+        .toEqual({ status: 'FAILED', reason: 'EXECUTION_FAILED' });
+      expect(posts).toBe(1);
+      expect((await h.inspectRun(seeded.run.runId)).rows[0]).toMatchObject({
+        status: 'FAILED', attempt_count: 1, attempt_state: 'UNKNOWN', send_state: 'CONFIRMED',
+      });
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    }
+  });
+
+  it('uses the PostgreSQL acceptance clock when the application wall clock is behind', async () => {
+    const seeded = await h.seedRun();
+    const model = makeModel(async () => textResult(validCandidateText()));
+    const realNow = Date.now;
+    const now = vi.spyOn(Date, 'now').mockImplementation(() => realNow() - 70);
+    try {
+      expect((await executeBoundedTaskCandidate(options(seeded, model))).status).toBe('SUCCESS');
+    } finally {
+      now.mockRestore();
+    }
+    expect(model.doGenerateCalls).toHaveLength(1);
+    expect((await h.inspectRun(seeded.run.runId)).rows[0]).toMatchObject({ status: 'SUCCESS' });
+  });
+
+  it.each([
+    ['input tokens', makeChain({ max_input_tokens: 30 }), 0],
+    ['output tokens', makeChain({ max_output_tokens: 15 }), 0],
+    ['estimated cost', makeChain(), 0.7],
+  ] as const)('counts the first reservation against retry %s', async (_dimension, chain, amount) => {
+    const seeded = await h.seedRun({ costLimit: 1 });
+    const model = makeModel(async () => {
+      throw new APICallError({
+        message: 'synthetic transient pre-transport failure',
+        url: 'http://localhost/generate', requestBodyValues: {},
+        cause: Object.assign(new Error('DNS failure'), { code: 'EAI_AGAIN' }),
+      });
+    });
+    const result = await executeBoundedTaskCandidate(options(seeded, model, {
+      chain, spent: { currency: 'CNY', unit: 'MICRO', amount },
+      estimate: { currency: 'CNY', unit: 'MICRO', amount: 0.2 },
+    }));
+    expect(result).toEqual({ status: 'FAILED', reason: 'BUDGET_EXHAUSTED' });
+    expect(model.doGenerateCalls).toHaveLength(1);
+    expect((await h.inspectRun(seeded.run.runId)).rows[0]).toMatchObject({
+      status: 'FAILED', attempt_count: 1, send_state: 'NOT_SENT',
+      reserved_input_tokens: 20, reserved_output_tokens: 10,
+    });
+  });
+
   it('commits a real SUCCESS with transport and database evidence matching, without domain mutation', async () => {
     const seeded = await h.seedRun();
     const before = await h.admin.query(
       'SELECT content FROM public.dialogue_messages WHERE id = $1', [seeded.run.messageId],
     );
     const caseBefore = await h.admin.query('SELECT version FROM public.cases WHERE id = $1', [seeded.run.caseId]);
-    const model = makeModel(async () => textResult(validCandidateText()));
+    const model = makeModel(async () => {
+      await h.admin.query('SELECT pg_sleep(0.025)');
+      return textResult(validCandidateText());
+    });
     const result = await executeBoundedTaskCandidate(options(seeded, model));
 
     expect(result.status).toBe('SUCCESS');
@@ -97,6 +257,10 @@ describe('A2 SDK + PostgreSQL E2E lifecycle', () => {
       'SELECT content FROM public.dialogue_messages WHERE id = $1', [seeded.run.messageId],
     );
     expect(after.rows).toEqual(before.rows);
+    if (result.status !== 'SUCCESS') throw new Error('Expected a committed candidate');
+    const { rows: [stored] } = await h.inspectRun(seeded.run.runId);
+    expect(result.completedAt).toBe(stored.completed_at.toISOString());
+    expect(Date.parse(result.completedAt)).toBeGreaterThan(Date.parse(result.startedAt));
     const caseAfter = await h.admin.query('SELECT version FROM public.cases WHERE id = $1', [seeded.run.caseId]);
     expect(caseAfter.rows).toEqual(caseBefore.rows);
   });
@@ -142,12 +306,9 @@ describe('A2 SDK + PostgreSQL E2E lifecycle', () => {
   it('discards a valid response when the authority binding is invalidated after return', async () => {
     const seeded = await h.seedRun();
     const model = makeModel(async () => textResult(validCandidateText()));
-    let reads = 0;
     const result = await executeBoundedTaskCandidate(options(seeded, model, {
-      currentOwnerBinding: async () => {
-        reads += 1;
-        return reads === 1 ? makeRequest(seeded.run) : makeRequest(seeded.run, { safetyVersion: 'safety-v2' });
-      },
+      currentOwnerBinding: async () => model.doGenerateCalls.length === 0
+        ? makeRequest(seeded.run) : makeRequest(seeded.run, { safetyVersion: 'safety-v2' }),
     }));
 
     expect(result).toEqual({ status: 'STALE' });

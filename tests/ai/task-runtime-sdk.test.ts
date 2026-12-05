@@ -32,12 +32,12 @@ const budget = {
   priorChainRetries: 0,
 } as const;
 
-function options(seeded: SeededRun, model: BoundedTaskExecution['model'], overrides: Partial<BoundedTaskExecution> = {}) {
+function options(seeded: SeededRun, model: ReturnType<BoundedTaskExecution['createModel']>, overrides: Partial<BoundedTaskExecution> = {}) {
   return {
     pool: h.runtime,
     request: makeRequest(seeded.run),
     route: makeRoute(),
-    model,
+    createModel: () => model,
     prompt: 'Return the closed bounded decision candidate.',
     currentOwnerBinding: async () => makeRequest(seeded.run),
     vocabulary: candidateVocabulary,
@@ -45,8 +45,6 @@ function options(seeded: SeededRun, model: BoundedTaskExecution['model'], overri
     chain: makeChain(),
     impact: 'ordinary',
     claimMs: 10_000,
-    acceptedAtMs: seeded.acceptedAtMs,
-    nowMs: () => seeded.acceptedAtMs + 5,
     budget,
     spent: { amount: 0, currency: 'CNY', unit: 'MICRO' },
     estimate: { amount: 0.25, currency: 'CNY', unit: 'MICRO' },
@@ -243,7 +241,7 @@ describe('A2 real AI SDK bounded execution', () => {
     });
   });
 
-  it.each([1, 2])('honors cancellation during owner read %i', async (abortOnRead) => {
+  it.each([[1, 0], [2, 0], [3, 1]])('honors cancellation during owner read %i', async (abortOnRead, calls) => {
     const seeded = await h.seedRun();
     const model = makeModel(async () => textResult(validCandidateText()));
     const controller = new AbortController();
@@ -257,7 +255,7 @@ describe('A2 real AI SDK bounded execution', () => {
     }));
 
     expect(result).toEqual({ status: 'INTERRUPTED', reason: 'CANCELLED' });
-    expect(model.doGenerateCalls).toHaveLength(abortOnRead - 1);
+    expect(model.doGenerateCalls).toHaveLength(calls);
     expect((await h.inspectRun(seeded.run.runId)).rows[0]).toMatchObject({
       status: 'INTERRUPTED', outcome_reason: 'CANCELLED',
     });

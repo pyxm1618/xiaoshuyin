@@ -1,5 +1,6 @@
 import type pg from 'pg';
 import { z } from 'zod';
+import type { AiTaskRequest } from './contracts.js';
 import { withRlsTransaction } from '../../db/tx.js';
 
 const runScope = z.strictObject({
@@ -14,11 +15,13 @@ const returnedTransition = z.strictObject({
   token: z.uuid().nullable(),
   expires_at: z.date().nullable(),
   attempts: z.int().min(0).max(2),
+  completed_at: z.date().nullable(),
+  reason: z.string().nullable(),
 });
 const attempt = z.int().min(1).max(2);
 const measuredTokens = z.strictObject({
-  input: z.int().min(0).max(2_147_483_647),
-  output: z.int().min(0).max(2_147_483_647),
+  input: z.int().min(0).max(2_147_483_647).optional(),
+  output: z.int().min(0).max(2_147_483_647).optional(),
 });
 const responseEvidence = z.union([
   z.strictObject({ responseObserved: z.literal(false), startedAt: z.date().optional() }),
@@ -67,6 +70,7 @@ export async function transitionTaskRun(
   pool: pg.Pool,
   scope: z.input<typeof runScope>,
   requested: z.input<typeof transition>,
+  signal?: AbortSignal,
 ) {
   const checkedScope = runScope.safeParse(scope);
   const checkedOperation = transition.safeParse(requested);
@@ -80,13 +84,23 @@ export async function transitionTaskRun(
   const startedAt = operation.kind === 'SENT' ? operation.startedAt : evidence?.startedAt;
   const usage = evidence?.responseObserved ? evidence.measuredTokens : undefined;
   return withRlsTransaction(pool, checkedScope.data, async tx => {
+    // Acquire the row lock before checking cancellation on the success path.
+    // A wait on another transaction must not hide an already-arrived abort.
+    if (operation.kind === 'FINISH' && operation.status === 'SUCCESS' && signal) {
+      const locked = await tx.query(
+        "SELECT * FROM app.transition_ai_task_run_evidence($1, $2, $3, 'CHECK_FINISH', $4, $5, NULL, NULL, NULL, NULL, attempt_number => $6)",
+        [runId, messageId, caseId, fence?.generation, fence?.token, operation.attempt],
+      );
+      if (locked.rows.length === 0) return null;
+    }
+    const cancelled = operation.kind === 'FINISH' && operation.status === 'SUCCESS' && signal?.aborted;
     const { rows } = await tx.query(
-      `SELECT * FROM app.transition_ai_task_run($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
+      `SELECT * FROM app.transition_ai_task_run_evidence($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
       [
         runId, messageId, caseId, operation.kind, fence?.generation ?? null, fence?.token ?? null,
         operation.kind === 'CLAIM' ? operation.claimMs : null,
-        operation.kind === 'FINISH' ? operation.status : null,
-        'reason' in operation ? operation.reason : null,
+        cancelled ? 'INTERRUPTED' : operation.kind === 'FINISH' ? operation.status : null,
+        cancelled ? 'CANCELLED' : 'reason' in operation ? operation.reason : null,
         startedAt ?? null,
         reservation?.inputTokens ?? null, reservation?.outputTokens ?? null,
         reservation?.estimate.amount ?? null, reservation?.estimate.currency ?? null, reservation?.estimate.unit ?? null,
@@ -98,5 +112,35 @@ export async function transitionTaskRun(
     // The row-locked budget is authoritative. FINISH can return FAILED for a
     // received result whose measured usage exceeds the reserved attempt.
     return returnedTransition.parse(rows[0]);
+  });
+}
+
+const executionCheck = z.strictObject({
+  binding_matches: z.boolean(),
+  accepted_ms: z.coerce.number().int(),
+  checked_ms: z.coerce.number().int(),
+  remaining_ms: z.int().nonnegative(),
+});
+
+export async function checkTaskExecution(
+  pool: pg.Pool,
+  request: AiTaskRequest,
+  fence: z.input<typeof claimFence>,
+  attempt: number,
+) {
+  const {
+    runId, messageId, caseId, familyId, actorAccountId, actorPersonId, purpose,
+    taskName, taskRole, caseVersion, sessionEpoch: _sessionEpoch, sessionExpiresAt: _sessionExpiresAt,
+    ...binding
+  } = request;
+  const scope = runScope.parse({ runId, messageId, caseId, familyId, accountId: actorAccountId,
+    personId: actorPersonId, purpose });
+  return withRlsTransaction(pool, scope, async tx => {
+    const { rows } = await tx.query(
+      'SELECT * FROM app.check_ai_task_execution($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)',
+      [runId, messageId, caseId, fence.generation, fence.token, attempt,
+        taskName, taskRole, caseVersion, binding],
+    );
+    return rows.length === 0 ? null : executionCheck.parse(rows[0]);
   });
 }

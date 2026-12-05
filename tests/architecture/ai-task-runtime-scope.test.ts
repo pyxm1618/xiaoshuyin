@@ -58,7 +58,8 @@ describe('A2 task-runtime SDK scope', () => {
 
     const source = readFileSync(executeFile, 'utf8');
     expect(source).toContain('maxRetries: 0');
-    expect(source).toContain('onLanguageModelCallStart');
+    expect(source).toContain('model.doGenerate(options)');
+    expect(source).toContain("redirect: 'manual'");
     expect(source).toContain("fallbackPolicy === 'NONE'");
     expect(source).not.toContain('streamText(');
     expect(source).not.toContain('generateObject(');
