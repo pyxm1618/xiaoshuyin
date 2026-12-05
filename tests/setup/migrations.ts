@@ -15,6 +15,8 @@ export const repoMigrationFiles = readdirSync(new URL('../../db/migrations/', im
   .filter((filename) => filename.endsWith('.sql'))
   .sort();
 
+export const aiTaskLifecycleMigration = '071_ai_task_runtime_lifecycle.sql';
+
 export const goalResponsibilityMigration = '059_goal_self_responsibility.sql';
 export const goalResponsibilityAssertionPolicies = [
   ['assertions_goal_responsibility_insert', 'INSERT', 'PERMISSIVE', 'xiaoshuyin_migrator'],
@@ -33,6 +35,7 @@ export async function expectDialogueRunMigrationInventory(
 ): Promise<boolean> {
   const { rows: [state] } = await client.query<{
     applied: boolean;
+    lifecycle_applied: boolean;
     table_exists: boolean;
     rls_enabled: boolean;
     rls_forced: boolean;
@@ -40,14 +43,16 @@ export async function expectDialogueRunMigrationInventory(
     `SELECT EXISTS (
        SELECT 1 FROM schema_migrations WHERE filename = '070_dialogue_run_ingress.sql'
      ) AS applied,
+     EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS lifecycle_applied,
      relation.oid IS NOT NULL AS table_exists,
      COALESCE(relation.relrowsecurity, false) AS rls_enabled,
      COALESCE(relation.relforcerowsecurity, false) AS rls_forced
      FROM (SELECT to_regclass('public.ai_runs') AS oid) AS lookup
-     LEFT JOIN pg_class AS relation ON relation.oid = lookup.oid`
+     LEFT JOIN pg_class AS relation ON relation.oid = lookup.oid`,
+    [aiTaskLifecycleMigration]
   );
   expect(state).toEqual({
-    applied: state.applied, table_exists: state.applied, rls_enabled: state.applied, rls_forced: state.applied,
+    applied: state.applied, lifecycle_applied: state.lifecycle_applied, table_exists: state.applied, rls_enabled: state.applied, rls_forced: state.applied,
   });
 
   const { rows: policies } = await client.query(
@@ -55,6 +60,10 @@ export async function expectDialogueRunMigrationInventory(
        FROM pg_policies WHERE schemaname = 'public' AND tablename = 'ai_runs' ORDER BY policyname`
   );
   expect(policies).toEqual(state.applied ? [
+    ...(state.lifecycle_applied ? [
+      { policyname: 'ai_runs_execution_read', roles: ['xiaoshuyin_migrator'], permissive: 'PERMISSIVE', cmd: 'SELECT' },
+      { policyname: 'ai_runs_execution_update', roles: ['xiaoshuyin_migrator'], permissive: 'PERMISSIVE', cmd: 'UPDATE' },
+    ] : []),
     { policyname: 'ai_runs_insert_own', roles: ['xiaoshuyin_app'], permissive: 'PERMISSIVE', cmd: 'INSERT' },
     { policyname: 'ai_runs_read_own', roles: ['xiaoshuyin_app'], permissive: 'PERMISSIVE', cmd: 'SELECT' },
   ] : []);
@@ -62,6 +71,7 @@ export async function expectDialogueRunMigrationInventory(
     const { rows: [grants] } = await client.query(
       `SELECT
          has_table_privilege('xiaoshuyin_app', 'public.ai_runs', 'SELECT') AS can_read,
+         has_column_privilege('xiaoshuyin_app', 'public.ai_runs', 'id', 'SELECT') AS can_read_receipt,
          has_column_privilege('xiaoshuyin_app', 'public.ai_runs', 'case_version', 'INSERT') AS can_insert_source,
          has_column_privilege('xiaoshuyin_app', 'public.ai_runs', 'id', 'INSERT') AS can_insert_id,
          has_column_privilege('xiaoshuyin_app', 'public.ai_runs', 'completed_at', 'INSERT') AS can_insert_completed_at,
@@ -69,7 +79,8 @@ export async function expectDialogueRunMigrationInventory(
          has_table_privilege('xiaoshuyin_app', 'public.ai_runs', 'DELETE') AS can_delete`
     );
     expect(grants).toEqual({
-      can_read: true,
+      can_read: !state.lifecycle_applied,
+      can_read_receipt: true,
       can_insert_source: true,
       can_insert_id: false,
       can_insert_completed_at: false,
@@ -108,7 +119,7 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   const { rows: appliedMigrations } = await client.query<{ filename: string }>(
     `SELECT filename FROM schema_migrations WHERE filename = ANY($1::text[])`,
     [[...expectedAuditPolicies.map(([filename]) => filename), projectionMigration, consumptionMigration,
-      goalResponsibilityMigration, candidateInsertMigration, publicationUseMigration]]
+      goalResponsibilityMigration, candidateInsertMigration, aiTaskLifecycleMigration, publicationUseMigration]]
   );
   const { rows: policies } = await client.query(
     `SELECT policyname, tablename, permissive, roles::text[] AS roles, cmd
@@ -136,6 +147,7 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
     (goalResponsibilityApplied ? goalResponsibilityAssertionPolicies.length : 0) +
     (candidateInsertApplied ? 1 : 0) +
     (dialogueRunApplied ? 2 : 0) +
+    (appliedMigrations.some(({ filename }) => filename === aiTaskLifecycleMigration) ? 2 : 0) +
     (publicationUseApplied ? expectedPublicationUsePolicies.length : 0)
   );
   expect(policies.filter(({ policyname }) => policyname === 'intervention_definitions_candidate_insert'))

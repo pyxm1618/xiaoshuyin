@@ -21,7 +21,7 @@ function parseSource(path: string) {
   return ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true);
 }
 
-function inspect(source: ts.SourceFile) {
+function inspect(source: ts.SourceFile, isAdmittedMetadataImport: (node: ts.Node) => boolean = () => false) {
   const references: string[] = [];
   const externalLoads: string[] = [];
   const ioNames = new Set(['fetch', 'WebSocket', 'XMLHttpRequest', 'process', 'Bun', 'Deno', 'eval', 'Function']);
@@ -29,7 +29,7 @@ function inspect(source: ts.SourceFile) {
   function visit(node: ts.Node) {
     if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
       node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier)) {
-      references.push(node.moduleSpecifier.text);
+      if (!isAdmittedMetadataImport(node)) references.push(node.moduleSpecifier.text);
     }
     if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) && ts.isStringLiteralLike(node.argument.literal)) {
       references.push(node.argument.literal.text);
@@ -65,6 +65,22 @@ function sourceFiles(directory: string): string[] {
   });
 }
 
+const a1MetadataImports = new Map([
+  ['ai/task-runtime/contracts.ts', ['TaskRole']],
+  ['ai/task-runtime/budget.ts', ['EstimatedCostLimit', 'OperationalBudget']],
+]);
+
+function isAdmittedA1MetadataImport(path: string, node: ts.Node): boolean {
+  const allowed = a1MetadataImports.get(path);
+  if (!allowed || !ts.isImportDeclaration(node) || !ts.isStringLiteralLike(node.moduleSpecifier) ||
+      node.moduleSpecifier.text !== '../task-model-registry/index.js') return false;
+  const clause = node.importClause;
+  const named = clause?.namedBindings;
+  return !!clause?.isTypeOnly && !clause.name && !!named && ts.isNamedImports(named) &&
+    named.elements.length > 0 && named.elements.every(element =>
+      allowed.includes((element.propertyName ?? element.name).text));
+}
+
 describe('T2806 task-model registry architecture boundary', () => {
   it('contains exactly the three admitted source files', () => {
     expect(registryFiles(), 'Missing admitted TaskModelRegistry source files').toEqual(expectedFiles);
@@ -92,13 +108,31 @@ describe('T2806 task-model registry architecture boundary', () => {
     expect(wildcards.map(statement => statement.getText(source))).toEqual([]);
   });
 
-  it('leaves all other server modules free of registry wiring', () => {
+  it('permits only admitted A1 type bindings and bars all registry runtime wiring', () => {
     const wired = sourceFiles(server).flatMap(path => {
-      const { references, externalLoads } = inspect(parseSource(path));
+      const modulePath = relative(server, path);
+      const { references, externalLoads } = inspect(
+        parseSource(path), node => isAdmittedA1MetadataImport(modulePath, node),
+      );
       return [...references, ...externalLoads]
         .filter(reference => reference.includes('task-model-registry'))
         .map(reference => `${relative(server, path)} -> ${reference}`);
     });
     expect(wired).toEqual([]);
+  });
+
+  it('rejects registry runtime loading, internal types and unadmitted type bindings', () => {
+    const allowedFile = 'ai/task-runtime/contracts.ts';
+    for (const [path, code] of [
+      [allowedFile, "import { resolveTaskModelRoute } from '../task-model-registry/index.js'"],
+      [allowedFile, "import type { TaskRole } from '../task-model-registry/contracts.js'"],
+      [allowedFile, "import type { ModelRoute } from '../task-model-registry/index.js'"],
+      [allowedFile, "import('../task-model-registry/index.js')"],
+      ['routes/messages.ts', "import type { TaskRole } from '../task-model-registry/index.js'"],
+    ] as const) {
+      const source = ts.createSourceFile(path, code, ts.ScriptTarget.Latest, true);
+      const { references } = inspect(source, node => isAdmittedA1MetadataImport(path, node));
+      expect(references).toHaveLength(1);
+    }
   });
 });
