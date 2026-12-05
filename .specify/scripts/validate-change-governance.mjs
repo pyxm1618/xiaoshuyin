@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { CASE_TASK_PATH, caseTaskEvidenceSuffix } from "./case-task-legacy-prefix.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -1248,6 +1249,14 @@ function validateTaskVerificationMapping(evidence, records, evidenceRel, errors)
 }
 
 function validateTaskCompletionEvidence(changed, opts, errors) {
+  let caseTaskBytes = null;
+  let caseTaskSuffix = null;
+  try {
+    if (fs.existsSync(path.join(root, CASE_TASK_PATH))) caseTaskBytes = fs.readFileSync(path.join(root, CASE_TASK_PATH));
+    caseTaskSuffix = caseTaskEvidenceSuffix({ root, base: opts.base, taskPath: CASE_TASK_PATH, content: caseTaskBytes });
+  } catch (error) {
+    errors.push(CASE_TASK_PATH + ": " + error.message);
+  }
   const specsRoot = path.join(root, "specs");
   if (!fs.existsSync(specsRoot)) return;
 
@@ -1317,28 +1326,22 @@ function validateTaskCompletionEvidence(changed, opts, errors) {
     const taskRel = "specs/" + entry.name + "/tasks.md";
     const taskAbs = path.join(root, taskRel);
     if (!fs.existsSync(taskAbs)) continue;
-    const content = fs.readFileSync(taskAbs, "utf8");
-    const records = parseTaskRecords(content, true);
-    const checkedIds = records.map((r) => r.id);
-    if (checkedIds.length === 0) {
-      const candidate = ".specify/task-evidence/" + entry.name + ".json";
-      if (!fs.existsSync(path.join(root, candidate))) continue;
-      const value = readJson(candidate, errors, "Task evidence");
-      if (value?.provenanceKind !== "POST_MERGE_CLOSEOUT") continue;
-    }
-
+    const content = (taskRel === CASE_TASK_PATH ? caseTaskBytes : fs.readFileSync(taskAbs)).toString("utf8");
+    let records = parseTaskRecords(content, true);
     const evidenceRel = ".specify/task-evidence/" + entry.name + ".json";
+    const evidenceExists = fs.existsSync(path.join(root, evidenceRel));
+    const evidence = evidenceExists ? readJson(evidenceRel, errors, "Task evidence for " + entry.name) : null;
+    if (records.length === 0 && evidence?.provenanceKind !== "POST_MERGE_CLOSEOUT") continue;
     const baselineSha = baselineByPath.get(taskRel);
-    if (baselineSha && currentBlobSha(taskRel) === baselineSha) {
-      if (!fs.existsSync(path.join(root, evidenceRel))) continue;
-      const candidate = readJson(evidenceRel, errors, "Task evidence");
-      if (candidate?.provenanceKind !== "POST_MERGE_CLOSEOUT") continue;
+    if (baselineSha && currentBlobSha(taskRel) === baselineSha && evidence?.provenanceKind !== "POST_MERGE_CLOSEOUT") continue;
+    if (taskRel === CASE_TASK_PATH && caseTaskSuffix !== null && evidence?.provenanceKind !== "POST_MERGE_CLOSEOUT") {
+      records = parseTaskRecords(caseTaskSuffix, true);
+      if (records.length === 0 && !evidenceExists) continue;
     }
-    if (!fs.existsSync(path.join(root, evidenceRel))) {
+    if (!evidenceExists) {
       errors.push(taskRel + ": completed tasks require " + evidenceRel + " unless the task file matches the finite legacy baseline.");
       continue;
     }
-    const evidence = readJson(evidenceRel, errors, "Task evidence for " + entry.name);
     if (!evidence) continue;
 
     if (evidence.provenanceKind === "POST_MERGE_CLOSEOUT") {
