@@ -473,8 +473,8 @@ for (const scenario of [
     };
     state.api.dependencies.ai = aiVersion;
     state.lock.workspaces["apps/server/api"].dependencies.ai = aiVersion;
-    state.lock.packages["ai@7.1.1"] = clone(aiPackageEntry);
-    state.lock.packages["@ai-sdk/provider@4.0.40"] = clone(providerPackageEntry);
+    state.lock.packages["ai"] = clone(aiPackageEntry);
+    state.lock.packages["@ai-sdk/provider"] = clone(providerPackageEntry);
     if (mutate) mutate(state);
 
     write(root, "apps/server/api/package.json", serialize(state.api));
@@ -492,9 +492,8 @@ for (const scenario of [
       mutate: (s) => {
         s.api.dependencies.ai = "7.0.0";
         s.lock.workspaces["apps/server/api"].dependencies.ai = "7.0.0";
-        delete s.lock.packages["ai@7.1.1"];
-        s.lock.packages["ai@7.0.0"] = clone(aiPackageEntry);
-        s.lock.packages["ai@7.0.0"][0] = "ai@7.0.0";
+        s.lock.packages["ai"] = clone(aiPackageEntry);
+        s.lock.packages["ai"][0] = "ai@7.0.0";
       },
       expected: 1,
       marker: "must add only the exact pins",
@@ -541,7 +540,7 @@ for (const scenario of [
     {
       name: "admitted package without sha512 integrity is rejected",
       mutate: (s) => {
-        s.lock.packages["ai@7.1.1"][3] = "not-an-integrity";
+        s.lock.packages.ai[3] = "not-an-integrity";
       },
       expected: 1,
       marker: "must carry sha512 integrity",

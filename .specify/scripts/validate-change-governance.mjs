@@ -289,6 +289,13 @@ function mergeExactDependencyPins(target, additions) {
   return { ...(target ?? {}), ...(additions ?? {}) };
 }
 
+function resolvedPackageEntry(lockfile, name, version) {
+  // Bun keys a single resolved version by package name and multiple versions by name@version.
+  const expected = name + "@" + version;
+  return [lockfile.packages?.[expected], lockfile.packages?.[name]]
+    .find((entry) => Array.isArray(entry) && entry[0] === expected) ?? null;
+}
+
 function validateApprovedDependencyAdmission({ base, head, before, after, apiOwner, manifest, errors }) {
   if (manifest.exemptionClass !== "BUILD_TOOLING" || !isDeepStrictEqual(manifest.paths, [BUN_LOCKFILE])) {
     errors.push("Approved dependency admission requires an exact BUILD_TOOLING declaration for bun.lock.");
@@ -368,8 +375,8 @@ function validateApprovedDependencyAdmission({ base, head, before, after, apiOwn
 
   for (const [name, version] of Object.entries({ ...addDependencies, ...addDevDependencies })) {
     const key = name + "@" + version;
-    const entry = afterLock.packages?.[key];
-    if (!Array.isArray(entry) || entry[0] !== key) {
+    const entry = resolvedPackageEntry(afterLock, name, version);
+    if (!entry) {
       errors.push("bun.lock must contain the exact resolved entry " + key + " for approved dependency admission " + admission.id + ".");
     } else if (typeof entry[3] !== "string" || !entry[3].startsWith("sha512-")) {
       errors.push("bun.lock entry " + key + " must carry sha512 integrity for approved dependency admission " + admission.id + ".");
