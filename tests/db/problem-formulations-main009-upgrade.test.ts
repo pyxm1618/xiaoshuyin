@@ -22,6 +22,7 @@ import {
   phase4DraftGatewayApplied, phase4PlanActivationApplied, phase4PlanActivationAuditEvents,
   phase4PlanActivationCaseEvents, phase4PlanActivationCommands,
   phase4CheckinApplied, phase4CheckinAuditEvents, phase4CheckinCommands,
+  phase4ReviewApplied, phase4ReviewAuditEvents, phase4ReviewCommands,
 } from '../setup/phase4-migration-inventory.js';
 
 const ADMIN_URL = process.env['TEST_ADMIN_DATABASE_URL']!;
@@ -451,6 +452,7 @@ async function assertUnionConstraints(
     expect(metadataShape).toContain(marker);
   }
 
+  const reviewApplied = await phase4ReviewApplied(client);
   const auditEventSet = new Set([
     'FAMILY_CREATED',
     'MEMBER_CREATED',
@@ -506,6 +508,7 @@ async function assertUnionConstraints(
     ...(includeGoalRuntime ? ['GOAL_SAVED', 'GOAL_CONFIRMED'] : []),
     ...(planActivation ? phase4PlanActivationAuditEvents : []),
     ...(await phase4CheckinApplied(client) ? phase4CheckinAuditEvents : []),
+    ...(reviewApplied ? phase4ReviewAuditEvents : []),
     ...(includeSlice17
       ? [
           'PROFESSIONAL_KNOWLEDGE_AUTHORITY_DENIED',
@@ -593,6 +596,7 @@ async function assertUnionConstraints(
     ...(includeGoalRuntime ? ['GOAL_SAVE', 'GOAL_CONFIRM'] : []),
     ...(planActivation ? phase4PlanActivationCommands : []),
     ...(await phase4CheckinApplied(client) ? phase4CheckinCommands : []),
+    ...(reviewApplied ? phase4ReviewCommands : []),
     ...(includeSlice17
       ? [
           'PROFESSIONAL_KNOWLEDGE_CANDIDATE_CREATE',
