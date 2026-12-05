@@ -1096,6 +1096,13 @@ for (const rel of ["db/init/unknown.sh", "db/migrations/999_slice19_forbidden.sq
   }
 }
 
+const authority139 = spawnSync(process.execPath,
+  [path.join(here, "run-authority-139-compatibility-tests.mjs")],
+  { encoding: "utf8", env: process.env });
+record("AUTH139 finite Node-only compatibility self-tests", 0,
+  { code: authority139.status, out: (authority139.stdout ?? "") + (authority139.stderr ?? "") });
+if (authority139.status === 0) process.stdout.write(authority139.stdout);
+
 let failed = 0;
 for (const item of results) {
   if (!item.pass) failed += 1;

@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg';
-import type { EvidenceRef } from './problem-formulations.js';
+import { listFormulationAccessibleEvidenceRefs, type EvidenceRef } from './problem-formulations.js';
+import { hashPayload } from './idempotency.js';
 import { getAssertionSupersedeTarget, getDialogueMessageById, getObservationSupersedeTarget, isFamilyMember } from './repository.js';
 import {
   assertMinorProcessingAllowed, CURRENT_GUARDIAN_CONSENT_POLICY_VERSION,
@@ -371,4 +372,136 @@ export async function latestCaregiverDraftVersion(tx: PoolClient, scope: {
     [scope.caseId, scope.familyId, scope.personId],
   );
   return rows[0] ?? null;
+}
+
+export type CaregiverFeedbackSourceRef = EvidenceRef | Readonly<{ type: 'CHECKIN'; id: string }>;
+export interface CaregiverFeedbackSourceAuthority {
+  ref: CaregiverFeedbackSourceRef;
+  sourcePersonId: string;
+  subjectPersonId: string | null;
+  disclosureDecision: 'ALLOW';
+  processingDecision: 'ALLOW' | 'NOT_APPLICABLE';
+  scopeDigest: string;
+}
+type FeedbackScope = {
+  accountId: string; personId: string; familyId: string; caseId: string; planVersionId: string;
+};
+type FeedbackSourceHistory = Readonly<{
+  id: string; caseId: string; planVersionId: string; submittedByPersonId: string;
+  submittedAt: string; sourceRefs: readonly CaregiverFeedbackSourceRef[];
+}>;
+
+function feedbackSourceDenied(): never {
+  // Absence, private sources, invalid chains and revoked processing are
+  // indistinguishable. No denied ref or position is returned to the caller.
+  throw Object.assign(new Error('CASE_NOT_FOUND'), { code: 'CASE_NOT_FOUND', statusCode: 404 });
+}
+
+async function readFeedbackEvidenceAuthority(
+  tx: PoolClient, scope: FeedbackScope, ref: EvidenceRef,
+): Promise<CaregiverFeedbackSourceAuthority> {
+  // Evidence has its own source/visibility boundary; Family RLS is not enough.
+  if ((await listFormulationAccessibleEvidenceRefs(tx, scope.caseId, [ref])).length !== 1) feedbackSourceDenied();
+  if (ref.type === 'DIALOGUE_MESSAGE') {
+    const row = await getDialogueMessageById(tx, ref.id);
+    if (!row || row.family_id !== scope.familyId || row.case_id !== scope.caseId ||
+        row.actor_account_id !== scope.accountId || row.source_person_id !== scope.personId) feedbackSourceDenied();
+    return { ref, sourcePersonId: scope.personId, subjectPersonId: null, disclosureDecision: 'ALLOW',
+      processingDecision: 'NOT_APPLICABLE', scopeDigest: hashPayload({ scope, ref, source: row }) };
+  }
+
+  // The shared Evidence owner permits these row locks. Freeze provenance and
+  // conflict membership, without turning an expired/declined report into Fact.
+  const statement = ref.type === 'ASSERTION';
+  const { rows: [row] } = await tx.query<{
+    id: string; family_id: string; case_id: string; source_person_id: string | null;
+    subject_person_id: string | null; source_kind: string; source_message_id: string | null;
+    kind?: string; [column: string]: unknown;
+  }>(`SELECT * FROM ${statement ? 'assertions' : 'observations'} WHERE id=$1 FOR SHARE`, [ref.id]);
+  if (!row || row.family_id !== scope.familyId || row.case_id !== scope.caseId ||
+      row.source_person_id !== scope.personId || (statement && row.kind !== 'STATEMENT')) feedbackSourceDenied();
+
+  let processing: unknown = { purpose: 'CASE', personId: scope.personId };
+  if (row.source_kind === 'SELF_STATEMENT') {
+    if (row.subject_person_id !== scope.personId) feedbackSourceDenied();
+  } else {
+    const guardianSource = statement ? row.source_kind === 'GUARDIAN_RELAY' : row.source_kind === 'GUARDIAN_OBSERVATION';
+    if (!guardianSource || !row.subject_person_id || row.subject_person_id === scope.personId ||
+        !(await mayUseGuardianBaseline(tx, scope, row.subject_person_id))) feedbackSourceDenied();
+    const profile = await getComplianceProfileForUpdate(tx, row.subject_person_id);
+    const consent = profile?.guardian_consent_record_id
+      ? await getConsentRecordForGate(tx, profile.guardian_consent_record_id) : null;
+    processing = { purpose: 'CASE', personId: row.subject_person_id, profile, consent,
+      noticeVersion: getCurrentNoticeVersion(), noticeHash: getCurrentNoticeHash(),
+      policyVersion: CURRENT_GUARDIAN_CONSENT_POLICY_VERSION };
+  }
+  // Re-evaluate the owner's whole conflict group after waiting for row/profile
+  // locks. A newly inaccessible peer cannot be silently dropped from history.
+  if ((await listFormulationAccessibleEvidenceRefs(tx, scope.caseId, [ref])).length !== 1) feedbackSourceDenied();
+  return { ref, sourcePersonId: scope.personId, subjectPersonId: row.subject_person_id,
+    disclosureDecision: 'ALLOW', processingDecision: 'ALLOW', scopeDigest: hashPayload({ scope, ref, source: row, processing }) };
+}
+
+/** Current per-source disclosure/processing, including the complete Checkin chain. */
+export async function resolveCaregiverFeedbackSources(
+  tx: PoolClient, scope: FeedbackScope, refs: readonly CaregiverFeedbackSourceRef[],
+  history: readonly FeedbackSourceHistory[],
+): Promise<CaregiverFeedbackSourceAuthority[]> {
+  const reports = new Map(history.map(row => [row.id, row]));
+  const authorities = new Map<string, CaregiverFeedbackSourceAuthority>();
+  const visiting = new Set<string>();
+  // Iterative post-order traversal avoids a stack overflow for long legitimate
+  // history. Memoization is transaction-local only, never an authorization cache.
+  const pending = refs.toReversed().map(ref => ({ ref, entered: false }));
+  while (pending.length) {
+    const entry = pending[pending.length - 1]!;
+    const key = `${entry.ref.type}:${entry.ref.id}`;
+    if (authorities.has(key)) { pending.pop(); continue; }
+    if (entry.ref.type !== 'CHECKIN') {
+      authorities.set(key, await readFeedbackEvidenceAuthority(tx, scope, entry.ref));
+      pending.pop(); continue;
+    }
+    const report = reports.get(entry.ref.id);
+    if (!report || report.caseId !== scope.caseId || report.planVersionId !== scope.planVersionId ||
+        report.submittedByPersonId !== scope.personId || !Number.isFinite(Date.parse(report.submittedAt))) feedbackSourceDenied();
+    if (!entry.entered) {
+      if (visiting.has(key)) feedbackSourceDenied();
+      visiting.add(key); entry.entered = true;
+      for (const ref of report.sourceRefs.toReversed()) {
+        if (ref.type === 'CHECKIN') {
+          const previous = reports.get(ref.id);
+          if (!previous || Date.parse(previous.submittedAt) > Date.parse(report.submittedAt)) feedbackSourceDenied();
+        }
+        pending.push({ ref, entered: false });
+      }
+      continue;
+    }
+    const sources = report.sourceRefs.map(ref => authorities.get(`${ref.type}:${ref.id}`));
+    if (sources.some(source => !source)) feedbackSourceDenied();
+    authorities.set(key, { ref: entry.ref, sourcePersonId: scope.personId, subjectPersonId: null,
+      disclosureDecision: 'ALLOW', processingDecision: 'NOT_APPLICABLE', scopeDigest: hashPayload({ scope, report, sources }) });
+    visiting.delete(key); pending.pop();
+  }
+  return refs.map(ref => authorities.get(`${ref.type}:${ref.id}`)!);
+}
+
+/** Narrow SQL seams: execution tables remain unavailable for direct app reads. */
+export async function readCaregiverExecution(tx: PoolClient, caseId: string, planVersionId: string): Promise<unknown | null> {
+  const { rows: [row] } = await tx.query<{ collection: unknown }>(
+    'SELECT * FROM app.read_caregiver_execution($1,$2)', [caseId, planVersionId],
+  );
+  return row?.collection ?? null;
+}
+export async function readCaregiverFollowups(tx: PoolClient, caseId: string, planVersionId: string): Promise<unknown | null> {
+  const { rows: [row] } = await tx.query<{ collection: unknown }>(
+    'SELECT * FROM app.read_caregiver_followups($1,$2)', [caseId, planVersionId],
+  );
+  return row?.collection ?? null;
+}
+export async function writeCaregiverCheckin(tx: PoolClient, commit: { keyId: string; payload: string; mac: Buffer }) {
+  const { rows: [row] } = await tx.query<{ id: string; submitted_at: Date }>(
+    'SELECT * FROM app.commit_caregiver_checkin($1,$2,$3)', [commit.keyId, commit.payload, commit.mac],
+  );
+  if (!row) throw new Error('CAREGIVER_CHECKIN_WRITE_WITHOUT_ID');
+  return row;
 }

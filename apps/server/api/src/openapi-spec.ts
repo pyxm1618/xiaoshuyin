@@ -9,11 +9,12 @@
  */
 
 import { z } from 'zod';
-import { CompleteDigitalUseNodeRequest } from '../../../../packages/contracts/src/digital-use-assessment-schemas.js';
+import { A1001Response, CompleteDigitalUseNodeRequest } from '../../../../packages/contracts/src/digital-use-assessment-schemas.js';
 import {
   CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse,
   CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, CaregiverPlanProposalRequest,
   CaregiverPlanConfirmationRequest, CaregiverPlanFeasibilityRequest, CaregiverPlanFeasibilityResponse, CaregiverPlanVersionResponse,
+  CaregiverFeedbackCaseEtag, caregiverExecutionFeedbackSchemas,
 } from '../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
 import {
   staffGrantRequest, staffMeResponse, staffMutationResponse,
@@ -125,11 +126,12 @@ type JsonSchema = Record<string, unknown>;
 function toJsonSchema(
   schema: z.ZodTypeAny,
   componentRefs?: z.core.$ZodRegistry<{ id: string }>,
+  io: 'input' | 'output' = 'output',
 ): JsonSchema {
   const json = z.toJSONSchema(schema, {
-    io: 'output',
+    io,
     target: 'draft-2020-12',
-    unrepresentable: 'any',
+    unrepresentable: io === 'input' ? 'throw' : 'any',
     ...(componentRefs ? {
       external: { registry: componentRefs, uri: (id: string) => `#/components/schemas/${id}`, defs: {} },
     } : {}),
@@ -175,6 +177,18 @@ const consentIdPath = {
 
 const errorResponse = (description: string) => refResponse(description, 'Error');
 
+const feedbackSuccessHeaders = {
+  ETag: { schema: toJsonSchema(CaregiverFeedbackCaseEtag) },
+  'Cache-Control': { schema: toJsonSchema(z.literal('no-store')) },
+};
+const feedbackErrors = {
+  '401': refResponse('Missing or invalid current session', 'CaregiverFeedbackUnauthenticated'),
+  '404': refResponse('Absent or unauthorized exact Case, Plan, Task or source', 'CaregiverFeedbackError'),
+  '409': refResponse('Current authority, version, idempotency or Safety conflict', 'CaregiverFeedbackError'),
+  '422': refResponse('Strict request validation failure', 'CaregiverFeedbackError'),
+  '500': refResponse('Unexpected infrastructure failure', 'CaregiverFeedbackInternalError'),
+};
+
 // Case-specific error bodies are structurally fixed to one code (frozen
 // cases-api.openapi.yaml §components.schemas).
 const CaseAccessDeniedErrorSchema = z.strictObject({
@@ -199,6 +213,7 @@ export function buildOpenApiDocument() {
     .add(PhoneUseContractDto, { id: 'PhoneUseContractDto' })
     .add(PhoneUseContractCurrentVersionsResponse, { id: 'PhoneUseContractCurrentVersionsResponse' });
   const schemas: Record<string, JsonSchema> = {
+    A1001Response: toJsonSchema(A1001Response, undefined, 'input'),
     Error: toJsonSchema(ErrorSchema),
     ErrorResponse: toJsonSchema(ErrorSchema),
     AgeBand: toJsonSchema(AgeBand),
@@ -240,6 +255,7 @@ export function buildOpenApiDocument() {
     SwitchPrimaryCaseRequest: toJsonSchema(SwitchPrimaryCaseRequest),
     SwitchPrimaryCaseResponse: toJsonSchema(SwitchPrimaryCaseResponse),
     UnauthenticatedError: toJsonSchema(UnauthenticatedError),
+    ...Object.fromEntries(Object.entries(caregiverExecutionFeedbackSchemas).map(([name, schema]) => [name, toJsonSchema(schema)])),
     IdempotencyPayloadMismatchError: toJsonSchema(IdempotencyPayloadMismatchError),
     ValidationError: toJsonSchema(ValidationError),
     InternalError: toJsonSchema(InternalError),
@@ -1665,6 +1681,32 @@ export function buildOpenApiDocument() {
         },
       },
     },
+    '/api/v1/cases/{id}/tasks': {
+      parameters: [
+        { name: 'id', in: 'path', required: true, schema: ref('CaregiverFeedbackId') },
+        { name: 'planVersionId', in: 'query', required: true, schema: ref('CaregiverFeedbackId') },
+      ],
+      get: { operationId: 'listCaregiverPlanTasks', tags: ['case'], security: [{ bearerAuth: [] }],
+        responses: { '200': { ...refResponse('Exact materialized Tasks and original caregiver feedback', 'CaregiverExecutionTaskCollection'),
+          headers: feedbackSuccessHeaders }, ...feedbackErrors } },
+    },
+    '/api/v1/cases/{id}/checkins': {
+      parameters: [{ name: 'id', in: 'path', required: true, schema: ref('CaregiverFeedbackId') }],
+      post: { operationId: 'recordCaregiverPlanCheckin', tags: ['case'], security: [{ bearerAuth: [] }],
+        parameters: [paramRef('CaseVersion'), paramRef('IdempotencyKey')],
+        requestBody: refBody('CaregiverCheckinRequest'),
+        responses: { '201': { ...refResponse('Authenticated caregiver report committed once with audit and receipt', 'CaregiverCheckinReceipt'),
+          headers: feedbackSuccessHeaders }, ...feedbackErrors } },
+    },
+    '/api/v1/cases/{id}/followups': {
+      parameters: [
+        { name: 'id', in: 'path', required: true, schema: ref('CaregiverFeedbackId') },
+        { name: 'planVersionId', in: 'query', required: true, schema: ref('CaregiverFeedbackId') },
+      ],
+      get: { operationId: 'listCaregiverPlanFollowups', tags: ['case'], security: [{ bearerAuth: [] }],
+        responses: { '200': { ...refResponse('Exact schedule history including cancellations', 'CaregiverExecutionFollowupCollection'),
+          headers: feedbackSuccessHeaders }, ...feedbackErrors } },
+    },
     '/api/v1/cases/{id}/problem-formulations/current': {
       get: {
         tags: ['case'],
@@ -1890,6 +1932,10 @@ export function buildOpenApiDocument() {
           in: 'path',
           required: true,
           schema: { type: 'integer', minimum: 1, maximum: 2147483647 },
+        },
+        CaseVersion: {
+          name: 'If-Match', in: 'header', required: true,
+          schema: toJsonSchema(CaregiverFeedbackCaseEtag),
         },
         IfMatchCaseVersionHeader: {
           name: 'If-Match',

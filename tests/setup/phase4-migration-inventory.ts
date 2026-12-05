@@ -20,9 +20,20 @@ export async function phase4PlanActivationApplied(client: CatalogReader): Promis
 }
 
 export const phase4ExecutionTables = ['case_followup_schedules', 'tasks'] as const;
+export const phase4CheckinMigrationFile = '054_phase4_caregiver_checkin.sql';
+export const phase4CheckinAuditEvents = ['CAREGIVER_CHECKIN_RECORDED'] as const;
+export const phase4CheckinCommands = ['CASE_RECORD_EXECUTION'] as const;
+export async function phase4CheckinApplied(client: CatalogReader): Promise<boolean> {
+  const { rows: [migration] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    [phase4CheckinMigrationFile],
+  );
+  return migration!.applied;
+}
+const phase4CheckinTable = 'checkins';
 const phase4BoundaryMigrationFile = '056_phase4_caregiver_plan_boundary.sql';
 const phase4BoundaryTable = 'plan_version_interventions';
-export const phase4StorageTables = [...phase4DraftTables, ...phase4ExecutionTables, phase4BoundaryTable] as const;
+export const phase4StorageTables = [...phase4DraftTables, ...phase4ExecutionTables, phase4BoundaryTable, phase4CheckinTable] as const;
 
 export async function phase4DraftStorageApplied(client: CatalogReader): Promise<boolean> {
   const { rows: [migration] } = await client.query<{ applied: boolean }>(
@@ -98,29 +109,32 @@ export async function expectPhase4GatewayDefinitionPolicy(client: CatalogReader)
 }
 
 export async function expectPhase4ExecutionInventory(client: CatalogReader): Promise<void> {
-  const { rows: [migration] } = await client.query<{ applied: boolean }>(
-    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
-    [phase4ExecutionMigrationFile],
+  const { rows: applied } = await client.query<{ filename: string }>(
+    'SELECT filename FROM schema_migrations WHERE filename=ANY($1::text[])',
+    [[phase4ExecutionMigrationFile, phase4CheckinMigrationFile]],
   );
+  const expectedTables = applied.flatMap(({ filename }) => filename === phase4ExecutionMigrationFile
+    ? [...phase4ExecutionTables] : [phase4CheckinTable]).sort();
+  const inventory = [...phase4ExecutionTables, phase4CheckinTable];
   const { rows: tables } = await client.query(
     `SELECT relname, relrowsecurity, relforcerowsecurity
        FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r'
         AND relname = ANY($1::text[]) ORDER BY relname`,
-    [phase4ExecutionTables],
+    [inventory],
   );
-  expect(tables).toEqual(migration!.applied
-    ? phase4ExecutionTables.map(relname => ({ relname, relrowsecurity: true, relforcerowsecurity: true }))
-    : []);
+  expect(tables).toEqual(expectedTables.map(relname => ({
+    relname, relrowsecurity: true, relforcerowsecurity: true,
+  })));
   const { rows: policies } = await client.query(
     `SELECT tablename, policyname, permissive, roles::text[] AS roles, cmd, qual, with_check
        FROM pg_policies WHERE schemaname = 'public' AND tablename = ANY($1::text[])
        ORDER BY tablename`,
-    [phase4ExecutionTables],
+    [inventory],
   );
-  expect(policies).toEqual(migration!.applied ? phase4ExecutionTables.map(tablename => ({
+  expect(policies).toEqual(expectedTables.map(tablename => ({
     tablename, policyname: tablename + '_execution_owner', permissive: 'PERMISSIVE',
     roles: ['xiaoshuyin_migrator'], cmd: 'ALL', qual: 'true', with_check: 'true',
-  })) : []);
+  })));
 }
 
 export async function expectPhase4BoundaryInventory(client: CatalogReader): Promise<void> {

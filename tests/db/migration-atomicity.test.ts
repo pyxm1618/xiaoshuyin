@@ -41,6 +41,7 @@ import {
   phase4DraftGatewayApplied,
   phase4DraftStorageApplied,
   phase4PlanActivationApplied,
+  phase4CheckinApplied,
 } from '../setup/phase4-migration-inventory.js';
 
 const ROOT = new URL('../..', import.meta.url).pathname;
@@ -224,6 +225,17 @@ async function assertFinding15SecurityDefinerPosture(
       'app.require_caregiver_activation_job': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
     });
   }
+  if (await phase4CheckinApplied(client)) {
+    // T007 contract §3: exact verifier/readers, no runtime helper permission.
+    Object.assign(expectedDefiners, {
+      'app.commit_caregiver_checkin': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+      'app.read_caregiver_execution': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+      'app.read_caregiver_followups': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+      'app.suppress_caregiver_execution_for_safety': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
+      'app.consume_caregiver_safety_hold': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
+      'app.guard_caregiver_followup_safety': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
+    });
+  }
 
   const { rows: [responsibilityMigration] } = await client.query(
     "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = '059_goal_self_responsibility.sql') AS applied"
@@ -257,6 +269,17 @@ async function assertFinding15SecurityDefinerPosture(
       'app.invalidate_withdrawn_goal_responsibilities': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
       'app.lock_goal_responsibility_family': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
       'app.validate_goal_self_responsibility_delta': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
+    });
+  }
+
+  const { rows: [{ applied: publicationUseApplied }] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    ['072_professional_publication_use_guard.sql'],
+  );
+  if (publicationUseApplied) {
+    Object.assign(expectedDefiners, {
+      'app.lock_professional_publication_use': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+      'app.validate_professional_publication_use': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
     });
   }
 
@@ -307,6 +330,16 @@ async function assertFinding15SecurityDefinerPosture(
     if (key === 'app.verify_professional_knowledge_publication_binding') {
       expect(row).toMatchObject({
         signature: 'uuid, uuid, integer, text, text, uuid, uuid, text, uuid, text, jsonb, jsonb',
+        result_type: 'TABLE(valid boolean, valid_until timestamp with time zone)',
+        volatility: 'v',
+      });
+    }
+    if (key === 'app.lock_professional_publication_use') {
+      expect(row).toMatchObject({ signature: 'jsonb', result_type: 'boolean', volatility: 'v' });
+    }
+    if (key === 'app.validate_professional_publication_use') {
+      expect(row).toMatchObject({
+        signature: 'jsonb',
         result_type: 'TABLE(valid boolean, valid_until timestamp with time zone)',
         volatility: 'v',
       });

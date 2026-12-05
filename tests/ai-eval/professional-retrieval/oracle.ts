@@ -49,3 +49,34 @@ export function referenceMetrics(
     nativeReciprocalRank,
   };
 }
+
+type NativeRank = Readonly<{ id: string; score: number }>;
+
+export function referenceHybridFusion(
+  route: 'A' | 'B', dense: readonly NativeRank[], other: readonly NativeRank[], cap: number,
+) {
+  const ids = new Set([...dense, ...other].map(row => row.id));
+  const branches = [dense, other].map(rows => {
+    const low = rows.at(-1)?.score ?? 0;
+    const span = (rows[0]?.score ?? 0) - low;
+    return new Map(rows.map(({ id, score }, index) => [id, {
+      weight: span === 0 ? 0.5 : (score - low) / span * 0.5,
+      denominator: 61 + index,
+    }]));
+  });
+  return [...ids].map(id => {
+    const [left, right] = branches.map(branch => branch.get(id));
+    const a = left?.denominator ?? 1;
+    const b = right?.denominator ?? 1;
+    return {
+      id,
+      score: route === 'A' ? (left?.weight ?? 0) + (right?.weight ?? 0)
+        : (left ? 1 / a : 0) + (right ? 1 / b : 0),
+      numerator: (left ? b : 0) + (right ? a : 0),
+      denominator: a * b,
+    };
+  }).sort((left, right) => (route === 'A' ? right.score - left.score
+    : right.numerator * left.denominator - left.numerator * right.denominator)
+    || Buffer.compare(Buffer.from(left.id), Buffer.from(right.id)))
+    .slice(0, cap).map(({ id, score }) => ({ id, score }));
+}

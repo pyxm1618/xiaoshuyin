@@ -28,6 +28,7 @@ const ROOT = join(import.meta.dirname, '..', '..');
 const SPEC_PATH = join(ROOT, 'packages', 'generated', 'openapi.json');
 
 const FROZEN_SCHEMAS = [
+  'A1001Response',
   'AgeBand',
   'BindingBootstrapCommittedResponse',
   'BindingBootstrapGenericResponse',
@@ -45,6 +46,25 @@ const FROZEN_SCHEMAS = [
   'BindingStatusResponse',
   'CaregiverPlanFeasibility',
   'CaregiverPlanVersion',
+  // T007/F3 EF16: exactly the independently frozen three-operation contract.
+  'CaregiverFeedbackId',
+  'CaregiverFeedbackVersion',
+  'CaregiverFeedbackTime',
+  'CaregiverFeedbackText',
+  'CaregiverFeedbackTextList',
+  'CaregiverFeedbackSourceRef',
+  'CaregiverFeedbackSourceRefs',
+  'CaregiverReportedExecution',
+  'CaregiverCheckinRequest',
+  'CaregiverCheckinReceipt',
+  'CaregiverCheckinView',
+  'CaregiverExecutionTaskView',
+  'CaregiverExecutionTaskCollection',
+  'CaregiverExecutionFollowupView',
+  'CaregiverExecutionFollowupCollection',
+  'CaregiverFeedbackError',
+  'CaregiverFeedbackUnauthenticated',
+  'CaregiverFeedbackInternalError',
   'CaseAccessDeniedError',
   'CaseParticipationState',
   'CaseListResponse',
@@ -204,6 +224,9 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       'GET /api/v1/cases',
       'GET /api/v1/cases/{id}',
       'GET /api/v1/cases/{id}/interventions',
+      'GET /api/v1/cases/{id}/tasks',
+      'GET /api/v1/cases/{id}/followups',
+      'POST /api/v1/cases/{id}/checkins',
       'GET /api/v1/compliance/notices',
       'GET /api/v1/compliance/profile',
       'GET /api/v1/consents',
@@ -376,6 +399,10 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       // Slice 2 (002-case-core) — three Case operations.
       '/api/v1/cases',
       '/api/v1/cases/{id}',
+      // T007 frozen feedback contract, not Review or GET checkins.
+      '/api/v1/cases/{id}/tasks',
+      '/api/v1/cases/{id}/followups',
+      '/api/v1/cases/{id}/checkins',
       // Business Slice 5 (repo feature 006) — exactly six binding surfaces.
       '/api/v1/identity-bindings/bootstrap',
       '/api/v1/identity-bindings/candidate-decision',
