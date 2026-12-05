@@ -23,6 +23,7 @@ import {
   insertInterventionDefinitionAudit,
   lockInterventionDefinitionChain,
 } from '../../../../../packages/domain/src/intervention-definition-repository.js';
+import { pinInterventionProtectedActorBinding } from '../../../../../packages/domain/src/intervention-protected-binding.js';
 import {
   DIGITAL_USE_SUPPLEMENTAL_ASSESSMENT,
   getCurrentPurposeScopedConsentDecision,
@@ -33,6 +34,7 @@ import {
 } from '@xiaoshuyin/scenes/digital-use';
 import { requireFamilyAction, type FamilyActionRequest } from '../authz.js';
 import {
+  ProtectedInterventionUseDenied,
   resolveInterventionProfessionalAuthority,
   runProtectedInterventionUse,
   unavailableProductionInterventionProfessionalAuthorityProvider,
@@ -749,6 +751,11 @@ export function evaluateCurrentInterventionEligibility(
   packageInclusionProvider: DigitalUseInterventionInclusionProvider =
     productionDigitalUseInterventionInclusionProvider
 ): Promise<InterventionEligibilityResult> {
+  // A missing/production-default ledger denies before any owner read: no
+  // transaction, no participation/consent/compliance read, no protected fact.
+  if (!isProtectedUseLedger(ledger) || ledger === unavailableProductionInterventionProtectedUseLedger) {
+    return Promise.reject(new ProtectedInterventionUseDenied('PROTECTED_USE_SOURCE_UNAVAILABLE'));
+  }
   return runProtectedInterventionUse({
     pool,
     scope: {
@@ -774,10 +781,7 @@ export function evaluateCurrentInterventionEligibility(
 }
 
 function protectedUseUnavailable(): never {
-  throw Object.assign(new Error('INTERVENTION_PROTECTED_USE_UNAVAILABLE'), {
-    code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE',
-    statusCode: 409,
-  });
+  throw new ProtectedInterventionUseDenied('PROTECTED_USE_MAPPING_MISSING');
 }
 
 /**
@@ -841,6 +845,26 @@ async function prepareProtectedInterventionUseRequest(
     definition.interventionCode
   );
 
+  // Pin the exact authorized actor binding without introducing a wait edge.
+  // authz.ts reads Family/member rows without a lock; a committed membership
+  // change must not cross the protected decision. These narrow same-context
+  // reads use rows the existing app role can already see.
+  const bindingPinned = await pinInterventionProtectedActorBinding(tx, {
+    accountId: input.actor.accountId,
+    personId: input.actor.personId,
+    familyId: input.familyId,
+  });
+  if (!bindingPinned) protectedUseUnavailable();
+  await requireFamilyAction(tx, {
+    accountId: input.actor.accountId,
+    personId: input.actor.personId,
+    familyId: input.familyId,
+    caseId: input.caseId,
+    action: 'CASE_READ',
+    purpose: 'FAMILY_MANAGEMENT',
+    resource: { type: 'CASE', familyId: input.familyId, caseId: input.caseId },
+  } satisfies FamilyActionRequest);
+
   const requiredFactRefs = [
     ...new Set(
       [
@@ -863,6 +887,7 @@ async function prepareProtectedInterventionUseRequest(
       sceneId: definition.sceneId,
       interventionCode: definition.interventionCode,
     },
+    definitionSemantic: definition.semantic,
     sourceRefs: definition.semantic.professional_source_refs,
     approvalScope: definition.sceneId,
     requiredFactRefs,
@@ -889,6 +914,10 @@ export function previewCurrentInterventionEligibilityProtected(
   packageInclusionProvider: DigitalUseInterventionInclusionProvider =
     productionDigitalUseInterventionInclusionProvider
 ): Promise<InterventionEligibilityResult> {
+  // Preview obeys the same fail-closed default as the command path.
+  if (!isProtectedUseLedger(ledger) || ledger === unavailableProductionInterventionProtectedUseLedger) {
+    return Promise.reject(new ProtectedInterventionUseDenied('PROTECTED_USE_SOURCE_UNAVAILABLE'));
+  }
   return runProtectedInterventionUse({
     pool,
     scope: {

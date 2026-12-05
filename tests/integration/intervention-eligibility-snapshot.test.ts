@@ -11,10 +11,15 @@ import {
 } from '../../apps/server/api/src/services/intervention-definitions.js';
 import {
   evaluateCurrentInterventionEligibility,
-  previewCurrentInterventionEligibilityInTransaction,
+  previewCurrentInterventionEligibilityProtected,
   productionInterventionOwnerAdapters,
   type InterventionEligibilityOwnerAdapters,
 } from '../../apps/server/api/src/services/intervention-eligibility.js';
+import {
+  createProtectedInterventionUseAttempt,
+  withProtectedInterventionUse,
+  type ProtectedInterventionUseLedger,
+} from '../../apps/server/api/src/services/intervention-professional-authority.js';
 import {
   confirmProblemFormulation,
   presentProblemFormulation,
@@ -26,6 +31,7 @@ import {
   insertDigitalUseAssessmentTarget,
   recordStatement,
   withdrawParticipation as withdrawParticipationOwner,
+  type InterventionDefinitionSemanticPayload,
 } from '../../packages/domain/src/index.js';
 import { createAdminPool } from '../setup/db.js';
 import {
@@ -38,9 +44,11 @@ import { createCase } from '../setup/participation.js';
 import {
   TEST_ONLY_QUALIFICATION_PROVIDER,
   interventionSemantic,
-  professionalProof,
-  professionalProvider,
 } from '../support/intervention.js';
+import {
+  publishProtectedIntervention,
+  type ProtectedPublication,
+} from '../support/protected-publication.js';
 
 import { withDrizzleRlsTransaction } from '../../apps/server/api/src/db/drizzle-tx.js';
 
@@ -51,6 +59,8 @@ interface Fixture {
   definitionId: string;
   version: number;
   contentHash: string;
+  semantic: InterventionDefinitionSemanticPayload;
+  publication: ProtectedPublication;
   evidenceAssertionId: string | null;
   participationId: string | null;
 }
@@ -154,7 +164,6 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
       nonStaffFamilyActor?: boolean;
       requiredParticipation?: boolean;
       requiredConsentPurposes?: readonly string[];
-      historicalCurrent?: boolean;
       applicableConditions?: ReturnType<typeof interventionSemantic>['applicable_conditions'];
       exclusionConditions?: ReturnType<typeof interventionSemantic>['exclusion_or_contraindication_conditions'];
     } = {}
@@ -324,21 +333,33 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
       },
       TEST_ONLY_QUALIFICATION_PROVIDER
     );
-    const definitionId = options.historicalCurrent
-      // Model a retained legacy CURRENT row under the test admin role;
-      // current application-role writes are still CANDIDATE-only.
-      ? (await admin.query<{ id: string }>(
-          `INSERT INTO intervention_definitions
-           SELECT (jsonb_populate_record(NULL::intervention_definitions,
-             to_jsonb(candidate) || jsonb_build_object(
-               'id', uuidv7(), 'intervention_code', candidate.intervention_code || '_LEGACY',
-               'definition_state', 'CURRENT'
-             ))).*
-           FROM intervention_definitions candidate WHERE candidate.id = $1
-           RETURNING id`,
-          [created.id]
-        )).rows[0]!.id
-      : created.id;
+    // A real professional publication can only reference a retained CURRENT
+    // definition; current application-role writes remain CANDIDATE-only, so the
+    // retained chain head is modelled under the test admin role.
+    const definitionId = (await admin.query<{ id: string }>(
+      `INSERT INTO intervention_definitions
+       SELECT (jsonb_populate_record(NULL::intervention_definitions,
+         to_jsonb(candidate) || jsonb_build_object(
+           'id', uuidv7(), 'intervention_code', candidate.intervention_code || '_CURRENT',
+           'definition_state', 'CURRENT'
+         ))).*
+       FROM intervention_definitions candidate WHERE candidate.id = $1
+       RETURNING id`,
+      [created.id]
+    )).rows[0]!.id;
+    const definitionIdentity = {
+      definitionId,
+      definitionVersion: created.version,
+      contentHash: created.contentHash,
+    };
+    const publication = await publishProtectedIntervention(
+      {
+        admin,
+        pool: appDb,
+        login: (label) => loginWithLabel(app, label),
+      },
+      { definition: definitionIdentity, semantic }
+    );
     return {
       manager,
       familyId,
@@ -346,6 +367,8 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
       definitionId,
       version: created.version,
       contentHash: created.contentHash,
+      semantic,
+      publication,
       evidenceAssertionId,
       participationId,
     };
@@ -365,14 +388,8 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
     },
   };
 
-  function authorityFor(f: Fixture) {
-    return professionalProvider(
-      professionalProof({
-        definitionId: f.definitionId,
-        definitionVersion: f.version,
-        contentHash: f.contentHash,
-      })
-    );
+  function ledgerFor(f: Fixture): ProtectedInterventionUseLedger {
+    return f.publication.createLedger();
   }
 
   async function expectEligibilityStillWaiting(
@@ -385,11 +402,10 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
     expect(settled).toBe(false);
   }
 
-  it.each(['CANDIDATE', 'CURRENT'] as const)(
-    'reads exactly the approved condition keys once for a %s definition in the authorized Case transaction',
-    async (definitionState) => {
+  it(
+    'reads exactly the approved condition keys once for a retained CURRENT definition in the authorized Case transaction',
+    async () => {
       const f = await fixture('scoped-facts-' + crypto.randomUUID(), {
-        historicalCurrent: definitionState === 'CURRENT',
         applicableConditions: [
           { fact_ref: 'test.sourceA', operator: 'EQUALS', value: 0 },
           { fact_ref: 'test.sourceA', operator: 'EXISTS' },
@@ -415,7 +431,7 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
         appDb,
         { actor, definition, familyId: f.familyId, caseId: f.caseId },
         { ...passAdapters, resolveFacts },
-        authorityFor(f),
+        ledgerFor(f),
         exactPackage
       );
 
@@ -447,7 +463,7 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
       async () => ({ 'test.source': true })
     );
     const adapters = { ...passAdapters, resolveFacts };
-    const approved = authorityFor(f);
+    const ledger = ledgerFor(f);
     const excluded: DigitalUseInterventionInclusionProvider = {
       async resolve() { return { status: 'NOT_INCLUDED' }; },
     };
@@ -456,24 +472,33 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
         return { status: 'INCLUDED', inclusion: { ...inclusion, contentHash: 'different' } };
       },
     };
-    const withdrawn = {
-      resolve: approved.resolve,
-      async revalidate() { return null; },
-    };
 
-    for (const [ownerAdapters, authority, inclusion] of [
-      [adapters, professionalProvider(), exactPackage],
-      [adapters, approved, excluded],
-      [adapters, approved, differentContent],
-      [adapters, withdrawn, exactPackage],
-      [{ ...adapters, async evaluateCompliance() { return 'UNKNOWN' as const; } }, approved, exactPackage],
-    ] as const) {
+    for (const inclusion of [excluded, differentContent] as const) {
       const result = await evaluateCurrentInterventionEligibility(
-        appDb, input, ownerAdapters, authority, inclusion
+        appDb, input, adapters, ledger, inclusion
       );
       expect(result.allowed).toBe(false);
       expect(resolveFacts.mock.calls.length).toBe(0);
     }
+
+    // A withdrawn approval guarantee denies before any protected owner read.
+    const withdrawnApproval = f.publication.createLedger({
+      approval: { ...f.publication.approval, publicationStatus: 'WITHDRAWN' },
+    });
+    await expect(evaluateCurrentInterventionEligibility(
+      appDb, input, adapters, withdrawnApproval, exactPackage
+    )).rejects.toMatchObject({ code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE' });
+    expect(resolveFacts.mock.calls.length).toBe(0);
+
+    const unknownCompliance = await evaluateCurrentInterventionEligibility(
+      appDb,
+      input,
+      { ...adapters, async evaluateCompliance() { return 'UNKNOWN' as const; } },
+      ledger,
+      exactPackage
+    );
+    expect(unknownCompliance.allowed).toBe(false);
+    expect(resolveFacts.mock.calls.length).toBe(0);
 
     let policyWithdrawn = false;
     const blockedBeforeRead = await evaluateCurrentInterventionEligibility(
@@ -483,7 +508,7 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
         ...adapters,
         async evaluateCompliance() { return policyWithdrawn ? 'BLOCK' : 'PASS'; },
       },
-      approved,
+      ledger,
       {
         async resolve(inclusion) {
           policyWithdrawn = true;
@@ -499,14 +524,14 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
       appDb,
       { ...input, actor: { accountId: outsider.accountId, personId: outsider.personId } },
       adapters,
-      approved,
+      ledger,
       exactPackage
     )).rejects.toBeTruthy();
     expect(resolveFacts.mock.calls.length).toBe(0);
 
     await admin.query("UPDATE cases SET phase = 'ASSESSMENT' WHERE id = $1", [f.caseId]);
     expect((await evaluateCurrentInterventionEligibility(
-      appDb, input, adapters, approved, exactPackage
+      appDb, input, adapters, ledger, exactPackage
     )).reasonCodes).toContain('CASE_NOT_CURRENT');
     expect(resolveFacts.mock.calls.length).toBe(0);
 
@@ -520,45 +545,69 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
         definition: { id: noConditions.definitionId, version: noConditions.version, contentHash: noConditions.contentHash },
       },
       adapters,
-      authorityFor(noConditions),
+      ledgerFor(noConditions),
       exactPackage
     );
     expect(noConditionsResult.allowed).toBe(true);
     expect(resolveFacts.mock.calls.length).toBe(0);
   });
 
-  it('discards facts when the release is withdrawn while reading them', async () => {
+  it('freezes an in-flight read against withdrawal: the independent source waits for settlement and every later attempt denies', async () => {
     const factRef = 'test.withdrawn';
     const f = await fixture('withdrawn-facts-' + crypto.randomUUID(), {
       applicableConditions: [{ fact_ref: factRef, operator: 'EXISTS' }],
     });
-    const approved = authorityFor(f);
-    let withdrawn = false;
+    let entered!: () => void;
+    let release!: () => void;
+    const enteredRead = new Promise<void>((resolve) => { entered = resolve; });
+    const releaseRead = new Promise<void>((resolve) => { release = resolve; });
     const resolveFacts = vi.fn<InterventionEligibilityOwnerAdapters['resolveFacts']>(
       async () => {
-        withdrawn = true;
-        return { [factRef]: false };
+        entered();
+        await releaseRead;
+        return { [factRef]: true };
       }
     );
-    const result = await evaluateCurrentInterventionEligibility(
+    const input = {
+      actor: { accountId: f.manager.accountId, personId: f.manager.personId },
+      familyId: f.familyId,
+      caseId: f.caseId,
+      definition: { id: f.definitionId, version: f.version, contentHash: f.contentHash },
+    };
+
+    const pending = evaluateCurrentInterventionEligibility(
       appDb,
-      {
-        actor: { accountId: f.manager.accountId, personId: f.manager.personId },
-        familyId: f.familyId,
-        caseId: f.caseId,
-        definition: { id: f.definitionId, version: f.version, contentHash: f.contentHash },
-      },
+      input,
       { ...passAdapters, resolveFacts },
-      {
-        resolve: approved.resolve,
-        async revalidate(input) { return withdrawn ? null : approved.revalidate(input); },
-      },
+      f.publication.createLedger(),
       exactPackage
     );
+    await enteredRead;
+
+    let withdrawSettled = false;
+    const withdrawal = f.publication.revokeApproval().finally(() => { withdrawSettled = true; });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(withdrawSettled).toBe(false);
+    expect(f.publication.activeLeases()).toBeGreaterThan(0);
+
+    release();
+    const result = await pending;
+    expect(result.allowed).toBe(true);
+    expect(result.approvalStatus).toBe('VALID');
+    await withdrawal;
+    expect(withdrawSettled).toBe(true);
+
+    await expect(evaluateCurrentInterventionEligibility(
+      appDb, input, { ...passAdapters, resolveFacts }, f.publication.createLedger(), exactPackage
+    )).rejects.toMatchObject({ code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE' });
     expect(resolveFacts).toHaveBeenCalledTimes(1);
-    expect(result.allowed).toBe(false);
-    expect(result.approvalStatus).toBe('UNAVAILABLE');
-    expect(result.applicableConditionResult).toBe('UNKNOWN');
+
+    f.publication.restoreApproval();
+    const restored = await evaluateCurrentInterventionEligibility(
+      appDb, input, { ...passAdapters, resolveFacts }, f.publication.createLedger(), exactPackage
+    );
+    expect(restored.allowed).toBe(true);
+    expect(resolveFacts).toHaveBeenCalledTimes(2);
   });
 
   it.each(['consent', 'compliance'] as const)(
@@ -595,7 +644,7 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
             return revoked && withdrawnGate === 'compliance' ? 'BLOCK' : 'PASS';
           },
         },
-        authorityFor(f),
+        ledgerFor(f),
         exactPackage
       );
       expect(resolveFacts).toHaveBeenCalledTimes(1);
@@ -627,7 +676,7 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
           return { [factRef]: value } as Awaited<ReturnType<InterventionEligibilityOwnerAdapters['resolveFacts']>>;
         },
       },
-      authorityFor(f),
+      ledgerFor(f),
       exactPackage
     );
 
@@ -667,7 +716,7 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
         consideredDefinitions: [],
       },
       passAdapters,
-      authorityFor(f),
+      ledgerFor(f),
       exactPackage
     );
 
@@ -724,13 +773,14 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
       caseId: f.caseId,
       definition: { id: f.definitionId, version: f.version, contentHash: f.contentHash },
     };
-    const authority = authorityFor(f);
 
     for (let read = 0; read < 100; read++) {
-      const result = await withDrizzleRlsTransaction(
+      const result = await previewCurrentInterventionEligibilityProtected(
         appDb,
-        { ...actor, familyId: f.familyId, purpose: 'FAMILY_MANAGEMENT' },
-        (_drizzle, tx) => previewCurrentInterventionEligibilityInTransaction(tx, input, passAdapters, authority, exactPackage),
+        input,
+        passAdapters,
+        f.publication.createLedger(),
+        exactPackage
       );
       expect(result.allowed).toBe(true);
       expect(result.definitionId).toBe(f.definitionId);
@@ -742,17 +792,11 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
       [f.familyId, f.definitionId],
     );
     expect(history.rows).toEqual([{ n: 0 }]);
-  });
+  }, 180_000);
 
   it('reads one current snapshot and audits exact provenance without writing Case phase', async () => {
     const f = await fixture('exact-' + crypto.randomUUID());
-    const provider = professionalProvider(
-      professionalProof({
-        definitionId: f.definitionId,
-        definitionVersion: f.version,
-        contentHash: f.contentHash,
-      })
-    );
+    const proof = f.publication.proof;
     const before = await admin.query<{ phase: string; version: number }>(
       'SELECT phase,version FROM cases WHERE id=$1',
       [f.caseId]
@@ -768,7 +812,7 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
         consideredDefinitions: [],
       },
       passAdapters,
-      provider
+      f.publication.createLedger()
     );
 
     expect(result.allowed).toBe(false);
@@ -779,15 +823,15 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
     expect(result.definitionId).toBe(f.definitionId);
     expect(result.definitionVersion).toBe(f.version);
     expect(result.definitionContentHash).toBe(f.contentHash);
-    expect(result.approvalProofRef).toBe('TEST_APPROVAL:1');
-    expect(result.approvalArtifactIdentity).toBe('TEST_APPROVAL_ARTIFACT:1');
+    expect(result.approvalProofRef).toBe(proof.proofId);
+    expect(result.approvalArtifactIdentity).toBe(f.publication.artifactIdentity);
     expect(result.approvalProvenance).toMatchObject({
-      approvalProofRef: 'TEST_APPROVAL:1',
-      artifactIdentity: 'TEST_APPROVAL_ARTIFACT:1',
-      reviewerIdentityRef: 'TEST_REVIEWER:1',
-      staffAssignmentRef: 'TEST_STAFF_ASSIGNMENT:1',
-      qualificationRef: 'TEST_QUALIFICATION:1',
-      sourceRefs: ['TEST_SOURCE:v1'],
+      approvalProofRef: proof.proofId,
+      artifactIdentity: f.publication.artifactIdentity,
+      reviewerIdentityRef: proof.reviewerIdentity,
+      staffAssignmentRef: proof.staffAssignmentRef,
+      qualificationRef: proof.qualificationRef,
+      sourceRefs: [...f.publication.sourceRefs],
       approvalScope: 'DIGITAL_USE',
       publicationStatus: 'PUBLISHED',
     });
@@ -820,23 +864,23 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
       contentHash: f.contentHash,
       sceneId: 'DIGITAL_USE',
       scenePackageVersion: 'v1',
-      approvalProofRef: 'TEST_APPROVAL:1',
-      approvalArtifactIdentity: 'TEST_APPROVAL_ARTIFACT:1',
+      approvalProofRef: proof.proofId,
+      approvalArtifactIdentity: f.publication.artifactIdentity,
       approvalProvenance: {
-        approvalProofRef: 'TEST_APPROVAL:1',
-        artifactIdentity: 'TEST_APPROVAL_ARTIFACT:1',
-        reviewerIdentityRef: 'TEST_REVIEWER:1',
-        staffAssignmentRef: 'TEST_STAFF_ASSIGNMENT:1',
+        approvalProofRef: proof.proofId,
+        artifactIdentity: f.publication.artifactIdentity,
+        reviewerIdentityRef: proof.reviewerIdentity,
+        staffAssignmentRef: proof.staffAssignmentRef,
         staffAuthorityScopeRef: 'GLOBAL',
-        qualificationRef: 'TEST_QUALIFICATION:1',
+        qualificationRef: proof.qualificationRef,
         qualificationScopeRef: 'DIGITAL_USE',
-        sourceRefs: ['TEST_SOURCE:v1'],
+        sourceRefs: [...f.publication.sourceRefs],
         approvalScope: 'DIGITAL_USE',
-        reviewedAt: '2026-01-01T00:00:00.000Z',
-        effectiveFrom: '2026-01-01T00:00:00.000Z',
-        effectiveTo: '2027-01-01T00:00:00.000Z',
+        reviewedAt: proof.reviewedAt,
+        effectiveFrom: proof.effectiveFrom,
+        effectiveTo: proof.effectiveTo,
         publicationStatus: 'PUBLISHED',
-        publishedAt: '2026-01-02T00:00:00.000Z',
+        publishedAt: f.publication.snapshot.releasedAt ?? proof.effectiveFrom,
       },
       approvalStatus: 'VALID',
       allowed: false,
@@ -864,7 +908,7 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
           consideredDefinitions: [],
         },
         passAdapters,
-        professionalProvider()
+        f.publication.createLedger()
       )
     ).rejects.toBeTruthy();
     const after = await admin.query<{ count: string }>(
@@ -875,31 +919,17 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
     expect(after.rows[0]!.count).toBe(before.rows[0]!.count);
   });
 
-  it('preserves final Staff-authority invalidity when reviewer authority is revoked before decision', async () => {
+  it('denies a real reviewer Staff-assignment revocation before the protected decision with zero facts', async () => {
     const f = await fixture('proof-drift-' + crypto.randomUUID());
-    const exactPackage: DigitalUseInterventionInclusionProvider = {
-      async resolve(input) {
-        return { status: 'INCLUDED', inclusion: input };
-      },
-    };
-    const valid = professionalProof({
-      definitionId: f.definitionId,
-      definitionVersion: f.version,
-      contentHash: f.contentHash,
-    });
-    const revoked = professionalProof({
-      definitionId: f.definitionId,
-      definitionVersion: f.version,
-      contentHash: f.contentHash,
-      staffAuthority: {
-        assignmentRef: 'TEST_STAFF_ASSIGNMENT:1',
-        capability: 'PROFESSIONAL_REVIEW',
-        scopeRef: 'GLOBAL',
-        status: 'REVOKED',
-      },
-    });
+    const facts = vi.fn<InterventionEligibilityOwnerAdapters['resolveFacts']>(
+      async () => ({ 'test.ready': true })
+    );
+    await admin.query(
+      'UPDATE staff_assignments SET revoked_at = clock_timestamp(), revoked_by_account_id = $2 WHERE id = $1',
+      [f.publication.reviewer.assignmentId, f.publication.reviewer.accountId]
+    );
 
-    const result = await evaluateCurrentInterventionEligibility(
+    await expect(evaluateCurrentInterventionEligibility(
       appDb,
       {
         actor: { accountId: f.manager.accountId, personId: f.manager.personId },
@@ -912,36 +942,34 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
         },
         consideredDefinitions: [],
       },
-      passAdapters,
-      professionalProvider(valid, revoked),
+      { ...passAdapters, resolveFacts: facts },
+      f.publication.createLedger(),
       exactPackage
-    );
+    )).rejects.toThrow('PROFESSIONAL_PUBLICATION_USE_DENIED');
+    expect(facts).not.toHaveBeenCalled();
 
-    expect(result.allowed).toBe(false);
-    expect(result.approvalStatus).toBe('INVALID');
-    expect(result.professionalAuthorityBlockers).toContain(
-      'STAFF_AUTHORITY_INVALID'
+    const positiveAudit = await admin.query<{ count: string }>(
+      "SELECT count(*)::text AS count FROM business_audit_events " +
+        "WHERE family_id=$1 AND resource_type='INTERVENTION_DEFINITION' " +
+        "AND resource_id=$2 AND metadata->>'allowed'='true'",
+      [f.familyId, f.definitionId]
     );
+    expect(positiveAudit.rows[0]!.count).toBe('0');
   });
 
-  it('blocks same proof identity when final reviewer Staff binding changes', async () => {
+  it('blocks the same proof identity under a different final reviewer Staff binding', async () => {
     const f = await fixture('staff-binding-drift-' + crypto.randomUUID());
-    const original = professionalProof({
-      definitionId: f.definitionId,
-      definitionVersion: f.version,
-      contentHash: f.contentHash,
-    });
-    const rebound = professionalProof({
-      definitionId: f.definitionId,
-      definitionVersion: f.version,
-      contentHash: f.contentHash,
-      staffAuthority: {
-        ...original.staffAuthority,
-        assignmentRef: 'TEST_STAFF_ASSIGNMENT:DIFFERENT',
+    const facts = vi.fn<InterventionEligibilityOwnerAdapters['resolveFacts']>(
+      async () => ({ 'test.ready': true })
+    );
+    const rebound = f.publication.createLedger({
+      qualification: {
+        ...f.publication.qualification,
+        staffAssignmentRef: crypto.randomUUID(),
       },
     });
 
-    const result = await evaluateCurrentInterventionEligibility(
+    await expect(evaluateCurrentInterventionEligibility(
       appDb,
       {
         actor: { accountId: f.manager.accountId, personId: f.manager.personId },
@@ -954,16 +982,14 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
         },
         consideredDefinitions: [],
       },
-      passAdapters,
-      professionalProvider(original, rebound),
+      { ...passAdapters, resolveFacts: facts },
+      rebound,
       exactPackage
-    );
-
-    expect(result.allowed).toBe(false);
-    expect(result.approvalStatus).toBe('INVALID');
-    expect(result.professionalAuthorityBlockers).toContain(
-      'APPROVAL_PROOF_CHANGED'
-    );
+    )).rejects.toMatchObject({
+      code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE',
+      reason: 'PROTECTED_USE_QUALIFICATION_MISMATCH',
+    });
+    expect(facts).not.toHaveBeenCalled();
   });
 
   it('FR-049 blocks Case -> SAFETY_HOLD committed while eligibility is waiting on current Case authority', async () => {
@@ -990,7 +1016,7 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
           consideredDefinitions: [],
         },
         passAdapters,
-        authorityFor(f),
+        ledgerFor(f),
         exactPackage
       );
       await expectEligibilityStillWaiting(eligibility);
@@ -1051,7 +1077,7 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
           consideredDefinitions: [],
         },
         passAdapters,
-        authorityFor(f),
+        ledgerFor(f),
         exactPackage
       );
       await expectEligibilityStillWaiting(eligibility);
@@ -1087,7 +1113,7 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
         consideredDefinitions: [],
       },
       passAdapters,
-      authorityFor(f),
+      ledgerFor(f),
       exactPackage
     );
     expect(result.reasonCodes).not.toContain('FORMULATION_MISSING_OR_STALE');
@@ -1144,7 +1170,7 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
           consideredDefinitions: [],
         },
         passAdapters,
-        authorityFor(f),
+        ledgerFor(f),
         exactPackage
       );
       await expectEligibilityStillWaiting(eligibility);
@@ -1192,7 +1218,7 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
           consideredDefinitions: [],
         },
         passAdapters,
-        authorityFor(f),
+        ledgerFor(f),
         exactPackage
       );
       await expectEligibilityStillWaiting(eligibility);
@@ -1239,7 +1265,7 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
         consideredDefinitions: [],
       },
       passAdapters,
-      authorityFor(f),
+      ledgerFor(f),
       blockingPackage
     );
 
@@ -1289,7 +1315,7 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
         consideredDefinitions: [],
       },
       passAdapters,
-      authorityFor(f),
+      ledgerFor(f),
       exactPackage
     );
     expect(afterSupersede.allowed).toBe(false);
@@ -1314,13 +1340,7 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
         return { status: 'INCLUDED', inclusion: input };
       },
     };
-    const authority = professionalProvider(
-      professionalProof({
-        definitionId: f.definitionId,
-        definitionVersion: f.version,
-        contentHash: f.contentHash,
-      })
-    );
+    const authority = f.publication.createLedger();
 
     const eligibilityPromise = evaluateCurrentInterventionEligibility(
       appDb,
@@ -1394,42 +1414,17 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
   });
 
 
-  it('blocks when exact Approval expires during package await before the final decision boundary', async () => {
+  it('never commits a finite authorization window and aborts a rollback-only probe at expiry before a positive', async () => {
     const f = await fixture('approval-expiry-race-' + crypto.randomUUID(), {
       applicableConditions: [{ fact_ref: 'test.expired', operator: 'EXISTS' }],
     });
     const resolveFacts = vi.fn<InterventionEligibilityOwnerAdapters['resolveFacts']>(
       async () => ({ 'test.expired': true })
     );
-    let proof: ReturnType<typeof professionalProof> | null = null;
-    const provider = {
-      async resolve() {
-        proof = professionalProof({
-          definitionId: f.definitionId,
-          definitionVersion: f.version,
-          contentHash: f.contentHash,
-          effectiveTo: new Date(Date.now() + 180).toISOString(),
-        });
-        return proof;
-      },
-      async revalidate() {
-        return proof;
-      },
-    };
+    const finiteWindow = () => new Date(Date.now() + 4_000).toISOString();
 
-    let enteredPackage!: () => void;
-    let releasePackage!: () => void;
-    const packageEntered = new Promise<void>((resolve) => { enteredPackage = resolve; });
-    const packageRelease = new Promise<void>((resolve) => { releasePackage = resolve; });
-    const blockingPackage: DigitalUseInterventionInclusionProvider = {
-      async resolve(input) {
-        enteredPackage();
-        await packageRelease;
-        return { status: 'INCLUDED', inclusion: input };
-      },
-    };
-
-    const eligibility = evaluateCurrentInterventionEligibility(
+    // Committing path: a finite independent window can never authorize work.
+    await expect(evaluateCurrentInterventionEligibility(
       appDb,
       {
         actor: { accountId: f.manager.accountId, personId: f.manager.personId },
@@ -1443,22 +1438,69 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
         consideredDefinitions: [],
       },
       { ...passAdapters, resolveFacts },
-      provider,
-      blockingPackage
+      f.publication.createLedger({
+        qualification: { ...f.publication.qualification, validTo: finiteWindow() },
+      }),
+      exactPackage
+    )).rejects.toMatchObject({
+      code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE',
+      reason: 'PROTECTED_USE_FINITE_BOUND_UNSUPPORTED',
+    });
+    expect(resolveFacts).not.toHaveBeenCalled();
+
+    // Rollback-only probe: crossing the window during an awaited owner step is
+    // caught by the tail fence before any positive value can be returned.
+    const { rows: [caseRow] } = await admin.query<{ version: number }>(
+      'SELECT version FROM cases WHERE id = $1',
+      [f.caseId]
     );
+    let entered!: () => void;
+    const enteredAwait = new Promise<void>((resolve) => { entered = resolve; });
+    const rollbackProbe = vi.fn(async () => {
+      entered();
+      await new Promise((resolve) => setTimeout(resolve, 5_000));
+      return 'positive';
+    });
 
-    await packageEntered;
-    expect(proof).not.toBeNull();
-    const expiry = Date.parse(proof!.effectiveTo!);
-    const remaining = Math.max(0, expiry - Date.now() + 30);
-    await new Promise((resolve) => setTimeout(resolve, remaining));
-    releasePackage();
-
-    const result = await eligibility;
-    expect(resolveFacts.mock.calls.length).toBe(0);
-    expect(result.allowed).toBe(false);
-    expect(result.approvalStatus).toBe('INVALID');
-    expect(result.professionalAuthorityBlockers).toContain('APPROVAL_EXPIRED');
+    await expect(withDrizzleRlsTransaction(
+      appDb,
+      {
+        familyId: f.familyId,
+        accountId: f.manager.accountId,
+        personId: f.manager.personId,
+        purpose: 'FAMILY_MANAGEMENT',
+      },
+      async (_drizzle, client) => {
+        const attempt = createProtectedInterventionUseAttempt(
+          client,
+          f.publication.createLedger({
+            qualification: { ...f.publication.qualification, validTo: finiteWindow() },
+          }),
+          false
+        );
+        try {
+          const value = await withProtectedInterventionUse(
+            client,
+            f.publication.request(
+              { accountId: f.manager.accountId, personId: f.manager.personId },
+              f.familyId,
+              f.caseId,
+              caseRow!.version
+            ),
+            attempt,
+            rollbackProbe
+          );
+          throw new Error('ROLLBACK_ONLY_SENTINEL:' + value);
+        } finally {
+          await attempt.releaseAfterSettlement();
+        }
+      }
+    )).rejects.toMatchObject({
+      code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE',
+      reason: 'PROTECTED_USE_TIME_INVALID',
+    });
+    await enteredAwait;
+    expect(rollbackProbe).toHaveBeenCalledTimes(1);
 
     const positiveAudit = await admin.query<{ count: string }>(
       "SELECT count(*)::text AS count FROM business_audit_events " +
@@ -1467,7 +1509,7 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
       [f.familyId, f.definitionId]
     );
     expect(positiveAudit.rows[0]!.count).toBe('0');
-  });
+  }, 30_000);
 
   it('waits for the existing Participation owner withdrawal and never emits a stale-positive eligibility audit', async () => {
     const f = await fixture('participation-withdraw-race-' + crypto.randomUUID(), {
@@ -1501,7 +1543,7 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
           consideredDefinitions: [],
         },
         ownerAwareAdapters,
-        authorityFor(f),
+        ledgerFor(f),
         exactPackage
       );
 

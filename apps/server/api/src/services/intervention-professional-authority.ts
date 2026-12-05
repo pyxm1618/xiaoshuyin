@@ -7,6 +7,17 @@ import {
 import type {
   InternalPublicationUseBinding,
 } from '../../../../../packages/domain/src/professional-knowledge-repository.js';
+import {
+  canonicalInterventionDefinitionJson,
+  interventionDefinitionContentHash,
+  parseInterventionDefinitionSemanticPayload,
+  type InterventionDefinitionSemanticPayload,
+} from '../../../../../packages/domain/src/intervention-definition-schema.js';
+import {
+  hashProfessionalKnowledgeContent,
+  hashProfessionalKnowledgeSourceSet,
+  validateProfessionalKnowledgeVersionContract,
+} from '../../../../../packages/domain/src/professional-knowledge.js';
 import { withDrizzleRlsTransaction } from '../db/drizzle-tx.js';
 import { withInternalPublicationUse } from './professional-knowledge.js';
 
@@ -277,6 +288,7 @@ export interface ProtectedInterventionUseRequest {
   readonly caseVersion: number;
   readonly scenePackageVersion: string;
   readonly definition: ProtectedInterventionDefinitionRef;
+  readonly definitionSemantic: InterventionDefinitionSemanticPayload;
   readonly sourceRefs: readonly string[];
   readonly approvalScope: string;
   readonly requiredFactRefs: readonly string[];
@@ -322,6 +334,7 @@ export type ProtectedInterventionUseDenialReason =
   | 'PROTECTED_USE_QUALIFICATION_MISMATCH'
   | 'PROTECTED_USE_QUALIFICATION_UNAVAILABLE'
   | 'PROTECTED_USE_APPROVAL_UNAVAILABLE'
+  | 'PROTECTED_USE_SOURCE_UNAVAILABLE'
   | 'PROTECTED_USE_SCENE_BINDING_MISMATCH'
   | 'PROTECTED_USE_TIME_INVALID'
   | 'PROTECTED_USE_FINITE_BOUND_UNSUPPORTED'
@@ -435,6 +448,28 @@ export function verifyProtectedInterventionUseMapping(input: {
   ) {
     return 'PROTECTED_USE_DEFINITION_MISMATCH';
   }
+  // The reviewed asset must embed the exact canonical definition payload, not
+  // merely point at the same definition identity.
+  if (
+    interventionDefinitionContentHash(request.definitionSemantic) !==
+    request.definition.contentHash
+  ) {
+    return 'PROTECTED_USE_DEFINITION_MISMATCH';
+  }
+  const embeddedDefinition = (version.content as { interventionDefinition?: unknown })
+    .interventionDefinition;
+  if (embeddedDefinition === undefined) return 'PROTECTED_USE_DEFINITION_MISMATCH';
+  try {
+    if (
+      canonicalInterventionDefinitionJson(
+        parseInterventionDefinitionSemanticPayload(embeddedDefinition)
+      ) !== canonicalInterventionDefinitionJson(request.definitionSemantic)
+    ) {
+      return 'PROTECTED_USE_DEFINITION_MISMATCH';
+    }
+  } catch {
+    return 'PROTECTED_USE_DEFINITION_MISMATCH';
+  }
 
   if (
     version.scope.sceneCode !== request.definition.sceneId ||
@@ -445,7 +480,12 @@ export function verifyProtectedInterventionUseMapping(input: {
     return 'PROTECTED_USE_SCENE_MISMATCH';
   }
 
-  if (!sameRefs(version.sources.map((source) => source.sourceRef), request.sourceRefs)) {
+  if (
+    !sameRefs(version.sources.map((source) => source.sourceRef), request.sourceRefs) ||
+    validateProfessionalKnowledgeVersionContract(version).length > 0 ||
+    version.contentHash !== hashProfessionalKnowledgeContent(version.content) ||
+    version.sourceSetHash !== hashProfessionalKnowledgeSourceSet(version.sources)
+  ) {
     return 'PROTECTED_USE_SOURCE_MISMATCH';
   }
 
@@ -838,6 +878,12 @@ export async function withProtectedInterventionUse<T>(
     await checkBoundary();
     const result = await localUse(protectedTx, acquired.witness, acquired.authorityProvider, checkBoundary);
     await checkBoundary();
+    // A non-unbounded attempt exists only as a caller-created rollback-only
+    // probe; it must never hand a positive value back to a transaction root
+    // that could commit a finite authorization window.
+    if (!attempt.requireUnbounded) {
+      throw new ProtectedInterventionUseDenied('PROTECTED_USE_FINITE_BOUND_UNSUPPORTED');
+    }
     return result;
   });
 }

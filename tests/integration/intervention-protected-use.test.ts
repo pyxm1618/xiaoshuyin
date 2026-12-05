@@ -78,18 +78,19 @@ async function staff(label: string) {
 }
 
 async function publishExactKnowledge(
-  definitionRef: NonNullable<ProfessionalKnowledgeVersionSnapshot['scope']['interventionDefinitionRef']>
+  definitionRef: NonNullable<ProfessionalKnowledgeVersionSnapshot['scope']['interventionDefinitionRef']>,
+  definitionSemantic: ReturnType<typeof interventionSemantic>
 ) {
   const author = await staff('author');
   const reviewer = await staff('reviewer');
-  const content = { body: 'G2 protected-use fixture' };
-  const sources = [{
-    sourceRef: sourceRefs[0]!,
-    sourceVersion: '1',
-    sourceHash: 'a'.repeat(64),
+  const content = { interventionDefinition: definitionSemantic };
+  const sources = sourceRefs.map((sourceRef, index) => ({
+    sourceRef,
+    sourceVersion: String(index + 1),
+    sourceHash: String(index + 1).padStart(64, '0'),
     locator: null,
     metadata: {},
-  }];
+  }));
   const candidate = {
     knowledgeKey: 'g2-' + crypto.randomUUID(),
     semanticVersion: '1.0.0',
@@ -373,7 +374,7 @@ beforeAll(async () => {
     definitionId: definition.id,
     definitionVersion: definition.version,
     contentHash: definition.contentHash,
-  });
+  }, definitionSemantic);
   version = published.snapshot;
   proof = published.proof;
   artifactIdentity = 'g2-artifact:' + proof.proofId;
@@ -412,6 +413,7 @@ beforeAll(async () => {
       sceneId: definition.sceneId,
       interventionCode: definition.interventionCode,
     },
+    definitionSemantic,
     sourceRefs,
     approvalScope: 'DIGITAL_USE',
     requiredFactRefs,
@@ -513,7 +515,7 @@ describe('G2 protected InterventionDefinition use', () => {
 
   it('permits a finite rollback-only probe and aborts at expiry before a positive', async () => {
     const callback = vi.fn(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 1_800));
+      await new Promise((resolve) => setTimeout(resolve, 5_000));
       return 'positive';
     });
     await expect(withDrizzleRlsTransaction(
@@ -527,7 +529,7 @@ describe('G2 protected InterventionDefinition use', () => {
       async (_tx, client) => {
         const attempt = createProtectedInterventionUseAttempt(
           client,
-          ledger({ qualification: { ...qualification, validTo: new Date(Date.now() + 1_200).toISOString() } }),
+          ledger({ qualification: { ...qualification, validTo: new Date(Date.now() + 4_000).toISOString() } }),
           false
         );
         try {

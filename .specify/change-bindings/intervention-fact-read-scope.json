@@ -9,7 +9,8 @@
       "implementationPaths": [
         "apps/server/api/src/services/intervention-eligibility.ts",
         "apps/server/api/src/services/intervention-professional-authority.ts",
-        "packages/domain/src/intervention-eligibility.ts"
+        "packages/domain/src/intervention-eligibility.ts",
+        "packages/domain/src/intervention-protected-binding.ts"
       ]
     }
   ]
