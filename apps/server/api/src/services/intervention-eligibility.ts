@@ -8,11 +8,14 @@ import {
   effectiveParticipationState,
   evaluateInterventionEligibility,
   getCaseForUpdate,
+  isCurrentInterventionCase,
   lockParticipationById,
   getSceneNodeState,
   lockCurrentProblemFormulation,
   type InterventionDefinitionExactRef,
+  type InterventionEligibilityInput,
   type InterventionEligibilityResult,
+  type InterventionDefinitionRecord,
   type InterventionGateState,
 } from '@xiaoshuyin/domain';
 import {
@@ -20,6 +23,7 @@ import {
   insertInterventionDefinitionAudit,
   lockInterventionDefinitionChain,
 } from '../../../../../packages/domain/src/intervention-definition-repository.js';
+import { pinInterventionProtectedActorBinding } from '../../../../../packages/domain/src/intervention-protected-binding.js';
 import {
   DIGITAL_USE_SUPPLEMENTAL_ASSESSMENT,
   getCurrentPurposeScopedConsentDecision,
@@ -28,12 +32,18 @@ import {
   productionDigitalUseInterventionInclusionProvider,
   type DigitalUseInterventionInclusionProvider,
 } from '@xiaoshuyin/scenes/digital-use';
-import { requireFamilyAction } from '../authz.js';
-import { withDrizzleRlsTransaction } from '../db/drizzle-tx.js';
+import { requireFamilyAction, type FamilyActionRequest } from '../authz.js';
 import {
+  ProtectedInterventionUseDenied,
   resolveInterventionProfessionalAuthority,
+  runProtectedInterventionUse,
   unavailableProductionInterventionProfessionalAuthorityProvider,
+  unavailableProductionInterventionProtectedUseLedger,
   type InterventionProfessionalAuthorityProvider,
+  type InterventionProfessionalAuthorityResult,
+  type ProtectedInterventionBoundaryCheck,
+  type ProtectedInterventionUseLedger,
+  type ProtectedInterventionUseRequest,
 } from './intervention-professional-authority.js';
 import { isUsableProblemFormulationExecutionBasis } from './problem-formulations.js';
 
@@ -49,21 +59,19 @@ export interface InterventionEligibilityOwnerAdapters {
       actor: { accountId: string; personId: string };
     }
   ) => Promise<{ ageYears: number | null; developmentStages: readonly string[] }>;
+  /** The owner adapter validates the actual subject, purpose and evidence provenance. */
   readonly resolveFacts: (
     tx: pg.PoolClient,
     input: {
       familyId: string;
       caseId: string;
+      caseVersion: number;
       actor: { accountId: string; personId: string };
+      definition: InterventionDefinitionExactRef;
+      scenePackageVersion: string;
+      requiredFactRefs: readonly string[];
     }
-  ) => Promise<
-    Readonly<
-      Record<
-        string,
-        string | number | boolean | readonly (string | number | boolean)[]
-      >
-    >
-  >;
+  ) => Promise<InterventionEligibilityInput['facts']>;
   readonly resolveParticipation: (
     tx: pg.PoolClient,
     input: {
@@ -191,6 +199,50 @@ export const productionInterventionOwnerAdapters:
     },
   });
 
+async function revalidateExactInterventionApproval(
+  professionalProvider: InterventionProfessionalAuthorityProvider,
+  definition: InterventionDefinitionRecord,
+  professional: Extract<InterventionProfessionalAuthorityResult, { status: 'VALID' }>,
+  now: () => number
+): Promise<InterventionProfessionalAuthorityResult> {
+  const revalidated = await resolveInterventionProfessionalAuthority(
+    professionalProvider,
+    {
+      definitionId: definition.id,
+      definitionVersion: definition.version,
+      contentHash: definition.contentHash,
+      sceneId: definition.sceneId,
+      sourceRefs: definition.semantic.professional_source_refs,
+      approvalScope: definition.sceneId,
+    },
+    'REVALIDATE',
+    now,
+    {
+      approvalProofRef: professional.approvalProofRef,
+      artifactIdentity: professional.artifactIdentity,
+    }
+  );
+  if (revalidated.status !== 'VALID') return revalidated;
+  return (
+    revalidated.approvalProofRef === professional.approvalProofRef &&
+    revalidated.artifactIdentity === professional.artifactIdentity &&
+    revalidated.reviewerIdentityRef === professional.reviewerIdentityRef &&
+    revalidated.qualificationRef === professional.qualificationRef &&
+    revalidated.proof.staffAuthority.assignmentRef ===
+      professional.proof.staffAuthority.assignmentRef &&
+    revalidated.proof.staffAuthority.scopeRef ===
+      professional.proof.staffAuthority.scopeRef &&
+    revalidated.proof.professionalQualification.scopeRef ===
+      professional.proof.professionalQualification.scopeRef &&
+    revalidated.proof.reviewedAt === professional.proof.reviewedAt &&
+    revalidated.proof.effectiveFrom === professional.proof.effectiveFrom &&
+    revalidated.proof.effectiveTo === professional.proof.effectiveTo &&
+    revalidated.proof.publishedAt === professional.proof.publishedAt
+      ? revalidated
+      : ({ status: 'INVALID', reason: 'APPROVAL_PROOF_CHANGED' } as const)
+  );
+}
+
 async function readCurrentInterventionEligibilityInTransaction(
   tx: pg.PoolClient,
   input: {
@@ -204,12 +256,13 @@ async function readCurrentInterventionEligibilityInTransaction(
   professionalProvider: InterventionProfessionalAuthorityProvider =
     unavailableProductionInterventionProfessionalAuthorityProvider,
   packageInclusionProvider: DigitalUseInterventionInclusionProvider =
-    productionDigitalUseInterventionInclusionProvider
+    productionDigitalUseInterventionInclusionProvider,
+  boundaryCheck?: ProtectedInterventionBoundaryCheck
 ): Promise<{ result: InterventionEligibilityResult; decisionTimestamp: number }> {
   // Authorization is first and uses the frozen CASE_READ + FAMILY_MANAGEMENT
   // composition. No protected professional/package/family details are read
   // before this succeeds.
-  await requireFamilyAction(tx, {
+  const authorization = {
     accountId: input.actor.accountId,
     personId: input.actor.personId,
     familyId: input.familyId,
@@ -217,7 +270,8 @@ async function readCurrentInterventionEligibilityInTransaction(
     action: 'CASE_READ',
     purpose: 'FAMILY_MANAGEMENT',
     resource: { type: 'CASE', familyId: input.familyId, caseId: input.caseId },
-  });
+  } satisfies FamilyActionRequest;
+  await requireFamilyAction(tx, authorization);
 
   // Decision-boundary authority pin: use the existing Case owner row lock.
   // Under READ COMMITTED this sees the latest committed authority and prevents
@@ -317,36 +371,39 @@ async function readCurrentInterventionEligibilityInTransaction(
     definition?.semantic.participation_and_consent_requirements
       .required_consent_purposes ?? [];
 
-  const [ageDevelopment, facts, participation, consent, compliance] =
+  const caseSnapshot = {
+    id: caseRow.id,
+    familyId: caseRow.family_id,
+    status: caseRow.status,
+    phase: caseRow.phase,
+    version: caseRow.version,
+    isPrimary: caseRow.is_primary,
+  };
+  const ownerContext = {
+    actor: input.actor,
+    familyId: caseSnapshot.familyId,
+    caseId: caseSnapshot.id,
+  };
+  const consentContext = { ...ownerContext, requiredPurposes: requiredConsent };
+  const [ageDevelopment, participation, initialConsent, initialCompliance] =
     await Promise.all([
-      adapters.resolveAgeDevelopment(tx, {
-        familyId: input.familyId,
-        caseId: input.caseId,
-        actor: input.actor,
-      }),
-      adapters.resolveFacts(tx, {
-        familyId: input.familyId,
-        caseId: input.caseId,
-        actor: input.actor,
-      }),
-      adapters.resolveParticipation(tx, {
-        familyId: input.familyId,
-        caseId: input.caseId,
-        actor: input.actor,
-        requiredRefs: requiredParticipation,
-      }),
-      adapters.resolveConsent(tx, {
-        familyId: input.familyId,
-        caseId: input.caseId,
-        actor: input.actor,
-        requiredPurposes: requiredConsent,
-      }),
-      adapters.evaluateCompliance(tx, {
-        familyId: input.familyId,
-        caseId: input.caseId,
-        actor: input.actor,
-      }),
+      adapters.resolveAgeDevelopment(tx, ownerContext),
+      adapters.resolveParticipation(tx, { ...ownerContext, requiredRefs: requiredParticipation }),
+      adapters.resolveConsent(tx, consentContext),
+      adapters.evaluateCompliance(tx, ownerContext),
     ]);
+  let consent = initialConsent;
+  let compliance = initialCompliance;
+  const controlsAllowFactRead = () =>
+    compliance === 'PASS' &&
+    requiredConsent.every((purpose) => consent[purpose] === 'PASS');
+  const refreshFactReadControls = async () => {
+    // The existing production Consent owner pins the scoped decision through
+    // commit. Check again for authorities that can expire during consumption.
+    if (requiredConsent.length > 0) consent = await adapters.resolveConsent(tx, consentContext);
+    compliance = await adapters.evaluateCompliance(tx, ownerContext);
+    return controlsAllowFactRead();
+  };
 
   // Safety consumes the existing single ordinary-progression rule. It remains
   // independent from Professional Approval and Compliance.
@@ -379,73 +436,88 @@ async function readCurrentInterventionEligibilityInTransaction(
         definitionVersion: finalDefinition.version,
         contentHash: finalDefinition.contentHash,
       });
-      packageInclusion = inclusion.status === 'INCLUDED' ? 'PASS' : 'BLOCK';
+      if (inclusion.status === 'NOT_INCLUDED') {
+        packageInclusion = 'BLOCK';
+      } else if (
+        inclusion.status === 'INCLUDED' &&
+        inclusion.inclusion.scenePackageVersion === scenePackageVersion &&
+        inclusion.inclusion.definitionId === finalDefinition.id &&
+        inclusion.inclusion.definitionVersion === finalDefinition.version &&
+        inclusion.inclusion.contentHash === finalDefinition.contentHash
+      ) {
+        packageInclusion = 'PASS';
+      }
     } catch {
       // Technical package-owner failure is not equivalent to "not included".
       packageInclusion = 'UNKNOWN';
     }
   }
 
-  // All other async authority dependencies are now complete. Re-establish the
-  // exact original Professional Approval proof last, and capture the timestamp
-  // used by the synchronous lifecycle/effective-period validation. No external
-  // authority await occurs between this point and deterministic eligibility.
+  let facts: InterventionEligibilityInput['facts'] = {};
   let finalProfessional = professional;
   let decisionTimestamp = Date.now();
   if (professional.status === 'VALID' && finalDefinition !== null) {
-    const revalidated = await resolveInterventionProfessionalAuthority(
-      professionalProvider,
-      {
-        definitionId: finalDefinition.id,
-        definitionVersion: finalDefinition.version,
-        contentHash: finalDefinition.contentHash,
-        sceneId: finalDefinition.sceneId,
-        sourceRefs: finalDefinition.semantic.professional_source_refs,
-        approvalScope: finalDefinition.sceneId,
-      },
-      'REVALIDATE',
-      () => {
+    const conditions = [
+      ...finalDefinition.semantic.applicable_conditions,
+      ...finalDefinition.semantic.exclusion_or_contraindication_conditions,
+    ];
+    const requiredFactRefs = [...new Set(conditions.map(({ fact_ref }) => fact_ref))];
+    const revalidate = () => revalidateExactInterventionApproval(
+      professionalProvider, finalDefinition, professional, () => {
         decisionTimestamp = Date.now();
         return decisionTimestamp;
-      },
-      {
-        approvalProofRef: professional.approvalProofRef,
-        artifactIdentity: professional.artifactIdentity,
       }
     );
-    if (revalidated.status !== 'VALID') {
-      finalProfessional = revalidated;
-    } else {
-      finalProfessional =
-        revalidated.approvalProofRef === professional.approvalProofRef &&
-        revalidated.artifactIdentity === professional.artifactIdentity &&
-        revalidated.reviewerIdentityRef === professional.reviewerIdentityRef &&
-        revalidated.qualificationRef === professional.qualificationRef &&
-        revalidated.proof.staffAuthority.assignmentRef ===
-          professional.proof.staffAuthority.assignmentRef &&
-        revalidated.proof.staffAuthority.scopeRef ===
-          professional.proof.staffAuthority.scopeRef &&
-        revalidated.proof.professionalQualification.scopeRef ===
-          professional.proof.professionalQualification.scopeRef &&
-        revalidated.proof.reviewedAt === professional.proof.reviewedAt &&
-        revalidated.proof.effectiveFrom === professional.proof.effectiveFrom &&
-        revalidated.proof.effectiveTo === professional.proof.effectiveTo &&
-        revalidated.proof.publishedAt === professional.proof.publishedAt
-          ? revalidated
-          : ({ status: 'INVALID', reason: 'APPROVAL_PROOF_CHANGED' } as const);
-    }
-  }
 
+    if (
+      requiredFactRefs.length > 0 &&
+      packageInclusion === 'PASS' &&
+      scenePackageVersion !== null &&
+      // The definition row tracks retirement/supersession. Approval and
+      // publication are proven by the independent provider.
+      finalDefinition.state !== 'RETIRED' &&
+      finalDefinition.state !== 'SUPERSEDED' &&
+      isCurrentInterventionCase(caseSnapshot) &&
+      authoritativeFormulation !== null &&
+      requiredParticipation.every((ref) => participation[ref] === 'PASS') &&
+      controlsAllowFactRead()
+    ) {
+      // Recheck the current proof before the owner reads family evidence and
+      // again at the decision boundary if facts were read.
+      finalProfessional = await revalidate();
+      if (finalProfessional.status === 'VALID') {
+        await requireFamilyAction(tx, authorization);
+        const controlsCurrent = await refreshFactReadControls();
+        const approvalEndsAt = finalProfessional.proof.effectiveTo;
+        if (controlsCurrent && (approvalEndsAt === null || Date.parse(approvalEndsAt) > Date.now())) {
+          await boundaryCheck?.();
+          const requestedFacts = await adapters.resolveFacts(tx, {
+            ...ownerContext,
+            caseVersion: caseSnapshot.version,
+            definition: {
+              id: finalDefinition.id,
+              version: finalDefinition.version,
+              contentHash: finalDefinition.contentHash,
+              sceneId: finalDefinition.sceneId,
+              interventionCode: finalDefinition.interventionCode,
+            },
+            scenePackageVersion,
+            requiredFactRefs,
+          });
+          await boundaryCheck?.();
+          await requireFamilyAction(tx, authorization);
+          if (await refreshFactReadControls()) facts = requestedFacts;
+        }
+      }
+    }
+    if (finalProfessional.status === 'VALID') finalProfessional = await revalidate();
+  }
+  if (finalProfessional.status !== 'VALID') facts = {};
+
+  await boundaryCheck?.();
   const result = evaluateInterventionEligibility({
     authorization: 'PASS',
-    case: {
-      id: caseRow.id,
-      familyId: caseRow.family_id,
-      status: caseRow.status,
-      phase: caseRow.phase,
-      version: caseRow.version,
-      isPrimary: caseRow.is_primary,
-    },
+    case: caseSnapshot,
     formulation:
       authoritativeFormulation === null
         ? null
@@ -543,7 +615,16 @@ type EligibilityInputs = Parameters<typeof readCurrentInterventionEligibilityInT
 export async function previewCurrentInterventionEligibilityInTransaction(
   ...inputs: EligibilityInputs
 ): Promise<InterventionEligibilityResult> {
-  return (await readCurrentInterventionEligibilityInTransaction(...inputs)).result;
+  const [tx, input, adapters, , packageInclusion] = inputs;
+  // A caller-owned transaction without an owning protected attempt cannot
+  // authorize a positive decision, even when a legacy point provider is passed.
+  return (await readCurrentInterventionEligibilityInTransaction(
+    tx,
+    input,
+    adapters,
+    unavailableProductionInterventionProfessionalAuthorityProvider,
+    packageInclusion
+  )).result;
 }
 
 /**
@@ -577,11 +658,12 @@ export async function verifyCaregiverCatalogReleaseSet(
   });
 }
 
-export async function evaluateCurrentInterventionEligibilityInTransaction(
-  ...inputs: EligibilityInputs
-): Promise<InterventionEligibilityResult> {
-  const [tx, input] = inputs;
-  const { result, decisionTimestamp } = await readCurrentInterventionEligibilityInTransaction(...inputs);
+async function insertEligibilityDecisionAudit(
+  tx: pg.PoolClient,
+  input: EligibilityInputs[1],
+  result: InterventionEligibilityResult,
+  decisionTimestamp: number
+): Promise<void> {
   await insertInterventionDefinitionAudit(tx, {
     familyId: input.familyId,
     actorAccountId: input.actor.accountId,
@@ -606,10 +688,57 @@ export async function evaluateCurrentInterventionEligibilityInTransaction(
       decisionAt: new Date(decisionTimestamp).toISOString(),
     },
   });
+}
 
+export async function evaluateCurrentInterventionEligibilityInTransaction(
+  ...inputs: EligibilityInputs
+): Promise<InterventionEligibilityResult> {
+  const [tx, input, adapters, , packageInclusion] = inputs;
+  // Same fail-closed rule as preview: no owning protected attempt, no positive.
+  const { result, decisionTimestamp } = await readCurrentInterventionEligibilityInTransaction(
+    tx,
+    input,
+    adapters,
+    unavailableProductionInterventionProfessionalAuthorityProvider,
+    packageInclusion
+  );
+  await insertEligibilityDecisionAudit(tx, input, result, decisionTimestamp);
   return result;
 }
 
+async function evaluateInProtectedTransaction(
+  tx: pg.PoolClient,
+  input: EligibilityInputs[1],
+  adapters: EligibilityInputs[2],
+  authority: InterventionProfessionalAuthorityProvider,
+  packageInclusion: EligibilityInputs[4],
+  boundaryCheck: ProtectedInterventionBoundaryCheck,
+  audit: boolean
+): Promise<InterventionEligibilityResult> {
+  const { result, decisionTimestamp } = await readCurrentInterventionEligibilityInTransaction(
+    tx,
+    input,
+    adapters,
+    authority,
+    packageInclusion,
+    boundaryCheck
+  );
+  if (audit) {
+    await insertEligibilityDecisionAudit(tx, input, result, decisionTimestamp);
+    await boundaryCheck();
+  }
+  return result;
+}
+
+function isProtectedUseLedger(value: unknown): value is ProtectedInterventionUseLedger {
+  return typeof (value as { acquire?: unknown } | null)?.acquire === 'function';
+}
+
+/**
+ * Root-owned protected command decision. A legacy point provider is not a
+ * protected-use source and cannot authorize; only an owner-supplied ledger is
+ * accepted, and production defaults to UNAVAILABLE.
+ */
 export function evaluateCurrentInterventionEligibility(
   pool: pg.Pool,
   input: Parameters<
@@ -617,26 +746,196 @@ export function evaluateCurrentInterventionEligibility(
   >[1],
   adapters: InterventionEligibilityOwnerAdapters =
     productionInterventionOwnerAdapters,
-  professionalProvider: InterventionProfessionalAuthorityProvider =
-    unavailableProductionInterventionProfessionalAuthorityProvider,
+  ledger: ProtectedInterventionUseLedger | InterventionProfessionalAuthorityProvider =
+    unavailableProductionInterventionProtectedUseLedger,
   packageInclusionProvider: DigitalUseInterventionInclusionProvider =
     productionDigitalUseInterventionInclusionProvider
 ): Promise<InterventionEligibilityResult> {
-  return withDrizzleRlsTransaction(
+  // A missing/production-default ledger denies before any owner read: no
+  // transaction, no participation/consent/compliance read, no protected fact.
+  if (!isProtectedUseLedger(ledger) || ledger === unavailableProductionInterventionProtectedUseLedger) {
+    return Promise.reject(new ProtectedInterventionUseDenied('PROTECTED_USE_SOURCE_UNAVAILABLE'));
+  }
+  return runProtectedInterventionUse({
     pool,
-    {
+    scope: {
       familyId: input.familyId,
       accountId: input.actor.accountId,
       personId: input.actor.personId,
-      purpose: 'FAMILY_MANAGEMENT',
     },
-    (_tx, client) =>
-      evaluateCurrentInterventionEligibilityInTransaction(
-        client,
+    prepare: (tx) => prepareProtectedInterventionUseRequest(tx, input, adapters),
+    ledger: isProtectedUseLedger(ledger)
+      ? ledger
+      : unavailableProductionInterventionProtectedUseLedger,
+    localUse: (tx, _witness, authority, checkBoundary) =>
+      evaluateInProtectedTransaction(
+        tx,
         input,
         adapters,
-        professionalProvider,
-        packageInclusionProvider
-      )
+        authority,
+        packageInclusionProvider,
+        checkBoundary,
+        true
+      ),
+  });
+}
+
+function protectedUseUnavailable(): never {
+  throw new ProtectedInterventionUseDenied('PROTECTED_USE_MAPPING_MISSING');
+}
+
+/**
+ * Pre-entry owner lock acquisition in the frozen order. These locks are held
+ * until transaction settlement and are re-entered by the deterministic reader
+ * inside the protected interval.
+ */
+async function prepareProtectedInterventionUseRequest(
+  tx: pg.PoolClient,
+  input: Parameters<typeof evaluateCurrentInterventionEligibilityInTransaction>[1],
+  adapters: InterventionEligibilityOwnerAdapters
+): Promise<ProtectedInterventionUseRequest> {
+  await requireFamilyAction(tx, {
+    accountId: input.actor.accountId,
+    personId: input.actor.personId,
+    familyId: input.familyId,
+    caseId: input.caseId,
+    action: 'CASE_READ',
+    purpose: 'FAMILY_MANAGEMENT',
+    resource: { type: 'CASE', familyId: input.familyId, caseId: input.caseId },
+  } satisfies FamilyActionRequest);
+
+  const caseRow = await getCaseForUpdate(tx, input.caseId);
+  if (caseRow === null || caseRow.family_id !== input.familyId) {
+    throw Object.assign(new Error('CASE_NOT_FOUND'), {
+      code: 'CASE_NOT_FOUND',
+      statusCode: 404,
+    });
+  }
+
+  const definition = await getExactInterventionDefinition(tx, input.definition);
+  if (definition === null) protectedUseUnavailable();
+
+  await lockCurrentProblemFormulation(tx, input.caseId);
+  const scenePackageEntry = await getSceneNodeState(tx, input.caseId, 'A1001', true);
+  const scenePackageVersion = scenePackageEntry?.scene_package_version ?? null;
+  if (scenePackageVersion === null) protectedUseUnavailable();
+
+  // Complete the applicable owner locks before G1. The reader re-enters the
+  // same owner operations inside the interval, where every row lock is already
+  // held by this same client and therefore acquires without a new wait edge.
+  const requirement = definition.semantic.participation_and_consent_requirements;
+  const requiredParticipation = [...new Set(requirement.required_participation_refs)].sort();
+  const requiredConsent = requirement.required_consent_purposes;
+  const ownerContext = {
+    actor: input.actor,
+    familyId: input.familyId,
+    caseId: input.caseId,
+  };
+  for (const ref of requiredParticipation) await lockParticipationById(tx, ref);
+  await adapters.resolveAgeDevelopment(tx, ownerContext);
+  await adapters.resolveParticipation(tx, { ...ownerContext, requiredRefs: requiredParticipation });
+  if (requiredConsent.length > 0) {
+    await adapters.resolveConsent(tx, { ...ownerContext, requiredPurposes: requiredConsent });
+  }
+  await adapters.evaluateCompliance(tx, ownerContext);
+
+  await lockInterventionDefinitionChain(
+    tx,
+    definition.sceneId,
+    definition.interventionCode
   );
+
+  // Pin the exact authorized actor binding without introducing a wait edge.
+  // authz.ts reads Family/member rows without a lock; a committed membership
+  // change must not cross the protected decision. These narrow same-context
+  // reads use rows the existing app role can already see.
+  const bindingPinned = await pinInterventionProtectedActorBinding(tx, {
+    accountId: input.actor.accountId,
+    personId: input.actor.personId,
+    familyId: input.familyId,
+  });
+  if (!bindingPinned) protectedUseUnavailable();
+  await requireFamilyAction(tx, {
+    accountId: input.actor.accountId,
+    personId: input.actor.personId,
+    familyId: input.familyId,
+    caseId: input.caseId,
+    action: 'CASE_READ',
+    purpose: 'FAMILY_MANAGEMENT',
+    resource: { type: 'CASE', familyId: input.familyId, caseId: input.caseId },
+  } satisfies FamilyActionRequest);
+
+  const requiredFactRefs = [
+    ...new Set(
+      [
+        ...definition.semantic.applicable_conditions,
+        ...definition.semantic.exclusion_or_contraindication_conditions,
+      ].map(({ fact_ref }) => fact_ref)
+    ),
+  ];
+
+  return {
+    actor: input.actor,
+    familyId: input.familyId,
+    caseId: input.caseId,
+    caseVersion: caseRow.version,
+    scenePackageVersion,
+    definition: {
+      definitionId: definition.id,
+      definitionVersion: definition.version,
+      contentHash: definition.contentHash,
+      sceneId: definition.sceneId,
+      interventionCode: definition.interventionCode,
+    },
+    definitionSemantic: definition.semantic,
+    sourceRefs: definition.semantic.professional_source_refs,
+    approvalScope: definition.sceneId,
+    requiredFactRefs,
+  };
+}
+
+/**
+ * Protected command decision. The exact owner mapping and independent
+ * qualification/approval guarantees are acquired before the G1 publication
+ * locks, facts/evaluator/command audit run inside the protected callback, and
+ * the result is returned only after the owning transaction commits.
+ */
+export const evaluateCurrentInterventionEligibilityProtected =
+  evaluateCurrentInterventionEligibility;
+
+/** Protected preview. No command audit is recorded. */
+export function previewCurrentInterventionEligibilityProtected(
+  pool: pg.Pool,
+  input: Parameters<typeof evaluateCurrentInterventionEligibilityInTransaction>[1],
+  adapters: InterventionEligibilityOwnerAdapters =
+    productionInterventionOwnerAdapters,
+  ledger: ProtectedInterventionUseLedger | InterventionProfessionalAuthorityProvider =
+    unavailableProductionInterventionProtectedUseLedger,
+  packageInclusionProvider: DigitalUseInterventionInclusionProvider =
+    productionDigitalUseInterventionInclusionProvider
+): Promise<InterventionEligibilityResult> {
+  // Preview obeys the same fail-closed default as the command path.
+  if (!isProtectedUseLedger(ledger) || ledger === unavailableProductionInterventionProtectedUseLedger) {
+    return Promise.reject(new ProtectedInterventionUseDenied('PROTECTED_USE_SOURCE_UNAVAILABLE'));
+  }
+  return runProtectedInterventionUse({
+    pool,
+    scope: {
+      familyId: input.familyId,
+      accountId: input.actor.accountId,
+      personId: input.actor.personId,
+    },
+    prepare: (tx) => prepareProtectedInterventionUseRequest(tx, input, adapters),
+    ledger: isProtectedUseLedger(ledger) ? ledger : unavailableProductionInterventionProtectedUseLedger,
+    localUse: (tx, _witness, authority, checkBoundary) =>
+      evaluateInProtectedTransaction(
+        tx,
+        input,
+        adapters,
+        authority,
+        packageInclusionProvider,
+        checkBoundary,
+        false
+      ),
+  });
 }
