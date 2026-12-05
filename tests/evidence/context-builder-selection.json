@@ -1,0 +1,198 @@
+{
+  "schemaVersion": 1,
+  "feature": "029-context-builder-foundation",
+  "repository": "pyxm1618/xiaoshuyin",
+  "phase": "V1 Phase 3",
+  "group": "A",
+  "evidenceKind": "SYNTHETIC_MECHANICS_DEVELOPMENT_VERIFICATION",
+  "admission": {
+    "task": "T2901",
+    "result": "PASS",
+    "recordedBeforeDevelopmentWriteAt": "2026-12-02T21:57:47Z",
+    "main": "25d7c753933861bf37f06c15ace2fea7d3a43aee",
+    "headBeforeDevelopment": "25d7c753933861bf37f06c15ace2fea7d3a43aee",
+    "mergeBase": "25d7c753933861bf37f06c15ace2fea7d3a43aee",
+    "tree": "6114ae8842015fee6285a291ef6679711cbeb79a",
+    "cleanDetachedMainCheckoutBeforeBranchCreation": true,
+    "successfulChecks": {
+      "Static Checks": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46974226658/job/143797080397",
+      "Unit Tests": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46974226658/job/143797080711",
+      "Contract": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46974226658/job/143797080833",
+      "DB Migration": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46974226658/job/143797080939",
+      "Integration Tests": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46974226658/job/143797507857",
+      "Spec Governance": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/46974226665/job/143797080118"
+    },
+    "ownerDevelopmentAuthorization": {
+      "quote": "你安排，继续推进下去",
+      "context": "Owner replied to the coordinator’s recommendation that independent Slice 29 Group A proceed only with explicit authorization while Group B remains read-only and Slice 27 waits for dependencies.",
+      "scope": [
+        "T2901",
+        "T2902",
+        "T2903",
+        "T2904"
+      ],
+      "sourceTurnId": "01a238c0-cebd-7dd0-b72a-0ef24b853df4",
+      "sourceTurnStartedAt": "2026-12-02T21:54:49Z",
+      "sourceMessageId": "01a238c0-cf29-7b42-8130-0ecf002aea2d"
+    },
+    "planningAndOwnership": {
+      "pullRequest": 299,
+      "audit1AndPlanningFreeze": "https://github.com/pyxm1618/xiaoshuyin/pull/299#issuecomment-7339325879",
+      "auditedPlanningHead": "7d85dcadfe5b2949a5a680cbebc65616f4b0f72c",
+      "mergedHead": "5657db9cc5cac88b6f5a2eb644a76e0633216477",
+      "mergeCommit": "dc955ee9ebed771ff0a3701e43b1c82697360aa9",
+      "delivery": "https://github.com/pyxm1618/xiaoshuyin/pull/299#issuecomment-7346609800",
+      "effectiveRegistry": "4d4e0127d43fbaea818d4ea2f5fb5a3018fe53e9",
+      "effectiveExactRule": "context-builder-selection-029",
+      "effectiveProductionPath": "apps/server/api/src/ai/context-builder/selection.ts",
+      "mergedPlanningIsMainAncestor": true
+    },
+    "frozenBlobs": {
+      "spec.md": "14aed054b2cb43c375be8cc88adfb0689e5c004b",
+      "plan.md": "e3d06a5d55add2058e7b4648bd92a260cda866f6",
+      "checklist.md": "8bcedb6a2830aa96d89847344499764831f3b286",
+      "tasks.md": "a81462b28ad575a9ea66f173f22622ab3220a034"
+    },
+    "authorityBlobs": {
+      "Docs/总产品需求.md": "97c69bb8d9c7c42070f5763fe81a3ab1ae2ecf29",
+      "Docs/总体技术架构.md": "f2e1589e3f87d1970f5ce342887fc7d3bf95dee4",
+      "Docs/V1产品需求.md": "139cbe39153fcc5303b46a9d0f2b77e37a547030",
+      "Docs/V1技术设计.md": "f84ed89710bf040500f520e5b6e82362c2cd5a26",
+      ".specify/authority-inputs.json": "9b3766c615e793cc244b06c8486a26471ee4b807"
+    },
+    "openPullRequestsInspected": [
+      239,
+      320,
+      334,
+      335,
+      336,
+      337,
+      339,
+      340,
+      341,
+      342
+    ],
+    "targetPathOverlap": [],
+    "existingImplementationPaths": [],
+    "concurrentRegistryPullRequests": [
+      337,
+      340
+    ]
+  },
+  "verification": {
+    "toolchain": {
+      "node": "26.13.0",
+      "bun": "1.4.4",
+      "vitest": "3.2.7"
+    },
+    "red": {
+      "task": "T2902",
+      "command": "bunx vitest run tests/ai/context-builder-selection.test.ts tests/architecture/context-builder-boundary.test.ts",
+      "exitCode": 1,
+      "testsPassed": 1,
+      "testsFailed": 12,
+      "testsSkipped": 0,
+      "observedFailure": "Assertions reported the missing internal selection mechanism and the missing admitted module. The independent no-wiring check passed.",
+      "outputSha256": "d22ec6edbbfebd39a886c0b747fb5634334080e3995cae55fa6d2486ff12b333"
+    },
+    "green": {
+      "task": "T2903",
+      "command": "bunx vitest run tests/ai/context-builder-selection.test.ts tests/architecture/context-builder-boundary.test.ts",
+      "exitCode": 0,
+      "testsPassed": 13,
+      "testsFailed": 0,
+      "testsSkipped": 0,
+      "outputSha256": "d7c3bf19bddf62c4084429946830ed6830aa8a3f5f7944f17913b335520bbe9d",
+      "coverage": {
+        "V01": "Source precedence, version conflicts, state and necessary or optional source handling.",
+        "V02": "Finite class/removal order, explicit duplicates, component scopes and protected minimums.",
+        "V03": "Selected reference projection after each removal; sanitized non-success.",
+        "V04": "Only admitted production module, no dependency or I/O edges and no production caller."
+      },
+      "outputArtifact": "green-evidence-repair.log"
+    },
+    "v08": {
+      "command": "bunx vitest run tests/integration/authorization-dimensions.test.ts tests/integration/app-runtime-consent-isolation.test.ts tests/integration/consent-revoke.test.ts tests/integration/evidence-scope.test.ts tests/db/safety-concurrency.test.ts tests/ai/dense-retrieval-contract.test.ts",
+      "exitCode": 0,
+      "filesPassed": 6,
+      "testsPassed": 40,
+      "testsFailed": 0,
+      "testsSkipped": 0,
+      "environment": "Isolated local PostgreSQL 18.6, existing pgvector 0.8.2, 67 migrations, NOBYPASSRLS app role and synthetic fixtures.",
+      "outputSha256": "3e9346b2fe43eabc86cd52b96b6db573b9f9bcbf1b3d0f417521cf0f2925639a",
+      "vitestJsonSha256": "9e5c5ed5cbd19304b2764f5b506847b168bb1a003aeabaae51393d3fb4cc89bc",
+      "executedSourceHead": "5f07a00ad9b528d54a8740511d1cc6e60758b66f",
+      "baseline": "25d7c753933861bf37f06c15ace2fea7d3a43aee",
+      "reporters": [
+        "default",
+        "json"
+      ],
+      "outputArtifact": "v08-final-source.log",
+      "vitestJsonArtifact": "v08-final-source-results.json"
+    },
+    "otherLocalChecks": [
+      {
+        "command": "bun run typecheck",
+        "result": "PASS"
+      },
+      {
+        "command": "bun run guard:static",
+        "result": "PASS",
+        "violations": 0
+      },
+      {
+        "command": "node .specify/scripts/validate-governance.mjs",
+        "result": "PASS"
+      },
+      {
+        "command": "node .specify/scripts/tests/run-governance-tests.mjs",
+        "result": "PASS",
+        "cases": 19
+      },
+      {
+        "command": "node .specify/scripts/tests/run-change-governance-tests.mjs",
+        "result": "PASS",
+        "cases": 88
+      },
+      {
+        "command": "node .specify/scripts/tests/run-ruleset-governance-tests.mjs",
+        "result": "PASS",
+        "cases": 10
+      },
+      {
+        "command": "TypeScript strict no-emit on the two Group A test files using installed Node/Vite types",
+        "result": "PASS"
+      }
+    ],
+    "candidateIdentityAndChangeGovernance": "Read the implementation PR and its exact candidate verification receipt. The evidence file is included in the candidate tree.",
+    "hostedSixChecksAndCanonicalEvidence": "PENDING_AT_DEVELOPMENT_RECORD",
+    "independentAudit2": "PENDING_AT_DEVELOPMENT_RECORD"
+  },
+  "developmentConvergence": {
+    "task": "T2904",
+    "changedPaths": [
+      ".specify/change-bindings/029-context-builder-selection.json",
+      "apps/server/api/src/ai/context-builder/selection.ts",
+      "tests/ai/context-builder-selection.test.ts",
+      "tests/architecture/context-builder-boundary.test.ts",
+      "tests/evidence/context-builder-selection.json"
+    ],
+    "contentSha256": {
+      ".specify/change-bindings/029-context-builder-selection.json": "21141dfb0a9fbe1aae5794cf3a4e7d8e93415072333a77f560007770f9ec106a",
+      "apps/server/api/src/ai/context-builder/selection.ts": "badb2222bf046bee11e7181d1f17ff4866710bf97b020bf99dd12a74d067e83f",
+      "tests/ai/context-builder-selection.test.ts": "e1aac82560b147b39bac3c65bae8f59c250d805e78cb57d190effe2a0d4eafa1",
+      "tests/architecture/context-builder-boundary.test.ts": "c23e062dffbc0d738a2037deade7fb5a5d2116819353d0a159dec21d14a8e9c8"
+    },
+    "mainMovementObserved": {
+      "main": "9aa91fc00c3949d6874cdcbf607221c78363b4bc",
+      "pullRequest": 341,
+      "changedPaths": [
+        "AGENTS.md"
+      ],
+      "assessment": "The professional source reuse rule does not affect descriptor-only mechanics, which consume no professional content and make no professional judgment."
+    },
+    "groupB": "OUTSIDE_DEVELOPMENT_AUTHORIZATION",
+    "taskProvenanceRegistration": "DEFERRED",
+    "productionApproval": "NOT_AUTHORIZED"
+  }
+}

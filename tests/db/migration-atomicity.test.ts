@@ -268,6 +268,17 @@ async function assertFinding15SecurityDefinerPosture(
     expectedDefiners['app.transition_ai_task_run'] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
   }
 
+  const { rows: [{ applied: publicationUseApplied }] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    ['072_professional_publication_use_guard.sql'],
+  );
+  if (publicationUseApplied) {
+    Object.assign(expectedDefiners, {
+      'app.lock_professional_publication_use': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+      'app.validate_professional_publication_use': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+    });
+  }
+
   const actualKeys = rows
     .map((row) => `${row.schema_name}.${row.proname}`)
     .sort();
@@ -322,6 +333,16 @@ async function assertFinding15SecurityDefinerPosture(
     if (key === 'app.verify_professional_knowledge_publication_binding') {
       expect(row).toMatchObject({
         signature: 'uuid, uuid, integer, text, text, uuid, uuid, text, uuid, text, jsonb, jsonb',
+        result_type: 'TABLE(valid boolean, valid_until timestamp with time zone)',
+        volatility: 'v',
+      });
+    }
+    if (key === 'app.lock_professional_publication_use') {
+      expect(row).toMatchObject({ signature: 'jsonb', result_type: 'boolean', volatility: 'v' });
+    }
+    if (key === 'app.validate_professional_publication_use') {
+      expect(row).toMatchObject({
+        signature: 'jsonb',
         result_type: 'TABLE(valid boolean, valid_until timestamp with time zone)',
         volatility: 'v',
       });
