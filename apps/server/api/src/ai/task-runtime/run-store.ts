@@ -75,27 +75,66 @@ export async function transitionTaskRun(
   const checkedScope = runScope.safeParse(scope);
   const checkedOperation = transition.safeParse(requested);
   if (!checkedScope.success || !checkedOperation.success) throw new Error('Invalid AI task run transition');
-
-  const { runId, messageId, caseId } = checkedScope.data;
   const operation = checkedOperation.data;
+
+  if (operation.kind === 'FINISH' && operation.status === 'SUCCESS' && signal) {
+    const written: { state?: ReturnedTransition['state'] } = {};
+    // The scoped transaction helper performs the durable COMMIT after this
+    // callback returns. Cancellation must therefore be re-evaluated at that
+    // boundary: an abort that arrives while the terminal write is in flight, or
+    // after it returned but before COMMIT, must not commit SUCCESS.
+    const gated = commitGatedPool(pool, () => signal.aborted && written.state === 'SUCCESS');
+    try {
+      return await applyTransition(gated, checkedScope.data, operation, signal, state => {
+        written.state = state;
+      });
+    } catch (error) {
+      if (!(error instanceof PreCommitCancellationError)) throw error;
+      // The SUCCESS write was rolled back before commit. Terminalize the already
+      // observed response as an interruption so no candidate can be returned,
+      // while retaining the real response and measured-usage evidence.
+      const interrupted = transition.parse({
+        kind: 'FINISH', fence: operation.fence, attempt: operation.attempt,
+        status: 'INTERRUPTED', reason: 'CANCELLED', evidence: operation.evidence,
+      });
+      return applyTransition(pool, checkedScope.data, interrupted, undefined);
+    }
+  }
+  return applyTransition(pool, checkedScope.data, operation, signal);
+}
+
+type Scope = z.output<typeof runScope>;
+type Operation = z.output<typeof transition>;
+type ReturnedTransition = z.output<typeof returnedTransition>;
+
+const CHECK_FINISH = "SELECT * FROM app.transition_ai_task_run_evidence($1, $2, $3, 'CHECK_FINISH', $4, $5, NULL, NULL, NULL, NULL, attempt_number => $6)";
+const APPLY_TRANSITION = `SELECT * FROM app.transition_ai_task_run_evidence($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`;
+
+async function applyTransition(
+  pool: pg.Pool,
+  scope: Scope,
+  operation: Operation,
+  signal: AbortSignal | undefined,
+  onWritten?: (state: ReturnedTransition['state']) => void,
+): Promise<ReturnedTransition | null> {
+  const { runId, messageId, caseId } = scope;
   const fence = 'fence' in operation ? operation.fence : null;
   const reservation = operation.kind === 'RESERVE' ? operation : null;
   const evidence = operation.kind === 'FINISH' ? operation.evidence : undefined;
   const startedAt = operation.kind === 'SENT' ? operation.startedAt : evidence?.startedAt;
   const usage = evidence?.responseObserved ? evidence.measuredTokens : undefined;
-  return withRlsTransaction(pool, checkedScope.data, async tx => {
+  return withRlsTransaction(pool, scope, async tx => {
     // Acquire the row lock before checking cancellation on the success path.
     // A wait on another transaction must not hide an already-arrived abort.
     if (operation.kind === 'FINISH' && operation.status === 'SUCCESS' && signal) {
-      const locked = await tx.query(
-        "SELECT * FROM app.transition_ai_task_run_evidence($1, $2, $3, 'CHECK_FINISH', $4, $5, NULL, NULL, NULL, NULL, attempt_number => $6)",
-        [runId, messageId, caseId, fence?.generation, fence?.token, operation.attempt],
-      );
+      const locked = await tx.query(CHECK_FINISH, [
+        runId, messageId, caseId, fence?.generation, fence?.token, operation.attempt,
+      ]);
       if (locked.rows.length === 0) return null;
     }
     const cancelled = operation.kind === 'FINISH' && operation.status === 'SUCCESS' && signal?.aborted;
     const { rows } = await tx.query(
-      `SELECT * FROM app.transition_ai_task_run_evidence($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
+      APPLY_TRANSITION,
       [
         runId, messageId, caseId, operation.kind, fence?.generation ?? null, fence?.token ?? null,
         operation.kind === 'CLAIM' ? operation.claimMs : null,
@@ -109,10 +148,54 @@ export async function transitionTaskRun(
       ],
     );
     if (rows.length === 0) return null;
+    const parsed = returnedTransition.parse(rows[0]);
+    onWritten?.(parsed.state);
     // The row-locked budget is authoritative. FINISH can return FAILED for a
     // received result whose measured usage exceeds the reserved attempt.
-    return returnedTransition.parse(rows[0]);
+    return parsed;
   });
+}
+
+/**
+ * Cancellation that became effective at the commit boundary of a terminal
+ * SUCCESS write. The transaction is rolled back, so no SUCCESS is persisted.
+ */
+class PreCommitCancellationError extends Error {
+  constructor() {
+    super('AI task SUCCESS finish cancelled before commit');
+    this.name = 'AbortError';
+  }
+}
+
+function cancelledBeforeCommit(): never {
+  throw new PreCommitCancellationError();
+}
+
+/**
+ * Reuse the shared scoped transaction helper (BEGIN/ROLLBACK/release semantics
+ * are unchanged) while gating only its final COMMIT. If cancellation is
+ * effective when COMMIT would be issued, the commit is refused and the shared
+ * helper's existing rollback path is taken.
+ */
+function commitGatedPool(pool: pg.Pool, abortCommit: () => boolean): pg.Pool {
+  return {
+    connect: async () => {
+      const client = await pool.connect();
+      return new Proxy(client, {
+        get(target, property) {
+          if (property === 'query') {
+            return (text: unknown, ...rest: unknown[]) => {
+              const statement = typeof text === 'string' ? text : String((text as { text?: unknown })?.text ?? '');
+              if (statement.trim().toUpperCase() === 'COMMIT' && abortCommit()) cancelledBeforeCommit();
+              return (target.query as (...args: unknown[]) => unknown).apply(target, [text, ...rest]);
+            };
+          }
+          const value = Reflect.get(target, property, target);
+          return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+        },
+      });
+    },
+  } as unknown as pg.Pool;
 }
 
 const executionCheck = z.strictObject({

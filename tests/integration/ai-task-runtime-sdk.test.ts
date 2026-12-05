@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
+import type pg from 'pg';
 import { APICallError } from '../../apps/server/api/node_modules/ai/dist/index.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { executeBoundedTaskCandidate, type BoundedTaskExecution } from '../../apps/server/api/src/ai/task-runtime/execute.js';
@@ -59,6 +60,68 @@ async function waitFor(condition: () => boolean, timeoutMs = 2_000): Promise<voi
     if (Date.now() - started > timeoutMs) throw new Error('condition not reached');
     await new Promise(resolve => setTimeout(resolve, 5));
   }
+}
+
+type QueryInvocation = () => Promise<unknown>;
+type QueryControl = (statement: string, values: readonly unknown[], invoke: QueryInvocation) => Promise<unknown> | undefined;
+
+/**
+ * Test-only transaction client boundary. It exposes the exact moments a
+ * cancellation can become effective relative to the terminal PostgreSQL work:
+ * before the write is issued, while the write is in flight, and after the
+ * write has returned but before the transaction commits.
+ */
+function controlledPool(base: pg.Pool, onQuery: QueryControl): pg.Pool {
+  return {
+    connect: async () => {
+      const client = await base.connect();
+      return new Proxy(client, {
+        get(target, property) {
+          if (property === 'query') {
+            return async (text: unknown, ...rest: unknown[]) => {
+              const statement = typeof text === 'string' ? text : String((text as { text?: unknown })?.text ?? '');
+              const values = Array.isArray(rest[0]) ? (rest[0] as unknown[]) : [];
+              const invoke: QueryInvocation = () =>
+                Promise.resolve((target.query as (...args: unknown[]) => unknown).apply(target, [text, ...rest]));
+              const override = onQuery(statement, values, invoke);
+              return override === undefined ? invoke() : override;
+            };
+          }
+          const value = Reflect.get(target, property, target);
+          return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+        },
+      });
+    },
+  } as unknown as pg.Pool;
+}
+
+const isSuccessFinish = (statement: string, values: readonly unknown[]) =>
+  statement.includes('app.transition_ai_task_run_evidence') && values[3] === 'FINISH' && values[7] === 'SUCCESS';
+
+/** Wait until the executor is actually blocked on a database lock for the given statement. */
+async function waitForBlockedQuery(admin: pg.Pool, needle: string, timeoutMs = 5_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const { rows } = await admin.query(
+      `SELECT count(*)::int AS waiting FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%' || $1 || '%'`,
+      [needle],
+    );
+    if (rows[0].waiting > 0) return;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  throw new Error(`executor never blocked on ${needle}`);
+}
+
+async function expectCancelledWithResponseEvidence(seeded: SeededRun, result: unknown, model: ReturnType<typeof makeModel>) {
+  expect(result).toEqual({ status: 'INTERRUPTED', reason: 'CANCELLED' });
+  expect(model.doGenerateCalls).toHaveLength(1);
+  expect((await h.inspectRun(seeded.run.runId)).rows[0]).toMatchObject({
+    status: 'INTERRUPTED', outcome_reason: 'CANCELLED', error_code: null,
+    attempt_state: 'RESPONSE', send_state: 'CONFIRMED', attempt_count: 1,
+    measured_input_tokens: 12, measured_output_tokens: 5, messages: 1,
+    started_at: expect.any(Date), completed_at: expect.any(Date),
+  });
 }
 
 function slowModel(delayMs: number) {
@@ -395,5 +458,114 @@ describe('A2 SDK + PostgreSQL E2E lifecycle', () => {
     expect((await h.inspectRun(seeded.run.runId)).rows[0]).toEqual(before);
     expect(await executeBoundedTaskCandidate(options(seeded, model))).toEqual({ status: 'NOT_CLAIMED' });
     expect(model.doGenerateCalls).toHaveLength(1);
+  });
+
+  // The three windows between the application's cancellation decision and the
+  // durable COMMIT are exercised through the real scoped transaction helper.
+  // A pre-commit cancellation must never commit SUCCESS or return a candidate.
+  describe('pre-commit cancellation of the terminal success commit', () => {
+    it.each([
+      ['before the final terminal SQL is issued', (abort: () => void): QueryControl =>
+        (statement, values, invoke) => {
+          if (!isSuccessFinish(statement, values)) return undefined;
+          abort();
+          return invoke();
+        }],
+      ['while the terminal write is in flight', (abort: () => void): QueryControl =>
+        (statement, values, invoke) => {
+          if (!isSuccessFinish(statement, values)) return undefined;
+          const pending = invoke();
+          abort();
+          return pending;
+        }],
+      ['after the terminal write returned but before COMMIT', (abort: () => void): QueryControl =>
+        (statement, values, invoke) => {
+          if (!isSuccessFinish(statement, values)) return undefined;
+          return invoke().then(result => { abort(); return result; });
+        }],
+    ])('honours cancellation %s', async (_window, controlFor) => {
+      const seeded = await h.seedRun();
+      const model = makeModel(async () => textResult(validCandidateText()));
+      const controller = new AbortController();
+      const pool = controlledPool(h.runtime, controlFor(() => controller.abort()));
+
+      const result = await executeBoundedTaskCandidate(options(seeded, model, {
+        pool, signal: controller.signal,
+      }));
+
+      await expectCancelledWithResponseEvidence(seeded, result, model);
+      expect(controller.signal.aborted).toBe(true);
+      // The committed interruption is terminal: a replay cannot re-claim or revive it.
+      const replayModel = makeModel(async () => textResult(validCandidateText()));
+      expect(await executeBoundedTaskCandidate(options(seeded, replayModel))).toEqual({ status: 'NOT_CLAIMED' });
+      expect(replayModel.doGenerateCalls).toHaveLength(0);
+    });
+
+    it('honours cancellation that arrives while the terminal write waits on a real row lock', async () => {
+      const seeded = await h.seedRun();
+      const controller = new AbortController();
+      const blocker = await h.admin.connect();
+      let released = false;
+      const releaseRowLock = async () => {
+        if (released) return;
+        released = true;
+        try {
+          await blocker.query('ROLLBACK');
+        } finally {
+          blocker.release();
+        }
+      };
+      // Take the row lock after the response is observed but before the terminal
+      // transaction starts, so its CHECK_FINISH must wait on the database.
+      const model = makeModel(async () => {
+        await blocker.query('BEGIN');
+        await blocker.query('SELECT id FROM public.ai_runs WHERE id = $1 FOR UPDATE', [seeded.run.runId]);
+        return textResult(validCandidateText());
+      });
+      try {
+        const pending = executeBoundedTaskCandidate(options(seeded, model, { signal: controller.signal }));
+        await waitForBlockedQuery(h.admin, 'transition_ai_task_run_evidence');
+        controller.abort();
+        await releaseRowLock();
+        const result = await pending;
+
+        await expectCancelledWithResponseEvidence(seeded, result, model);
+      } finally {
+        await releaseRowLock();
+      }
+    });
+
+    it('does not fabricate success for an authoritative over-budget failure when cancellation arrives', async () => {
+      const seeded = await h.seedRun();
+      const model = makeModel(async () => textResult(validCandidateText(), { input: 21, output: 5 }));
+      const controller = new AbortController();
+      const pool = controlledPool(h.runtime, (statement, values, invoke) => {
+        if (!isSuccessFinish(statement, values)) return undefined;
+        return invoke().then(result => { controller.abort(); return result; });
+      });
+
+      const result = await executeBoundedTaskCandidate(options(seeded, model, {
+        pool, signal: controller.signal,
+      }));
+
+      // The row-locked budget decision is authoritative: no SUCCESS and no candidate.
+      expect(result).toEqual({ status: 'FAILED', reason: 'BUDGET_EXHAUSTED' });
+      expect((await h.inspectRun(seeded.run.runId)).rows[0]).toMatchObject({
+        status: 'FAILED', error_code: 'BUDGET_EXHAUSTED', outcome_reason: null,
+        attempt_state: 'RESPONSE', measured_input_tokens: 21,
+      });
+    });
+
+    it('leaves a success commit untouched when cancellation arrives after it completed', async () => {
+      const seeded = await h.seedRun();
+      const model = makeModel(async () => textResult(validCandidateText()));
+      const controller = new AbortController();
+
+      const result = await executeBoundedTaskCandidate(options(seeded, model, { signal: controller.signal }));
+      controller.abort();
+
+      expect(result.status).toBe('SUCCESS');
+      expect((await h.inspectRun(seeded.run.runId)).rows[0]).toMatchObject({ status: 'SUCCESS' });
+    });
   });
 });
