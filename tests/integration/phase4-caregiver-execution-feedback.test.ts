@@ -625,6 +625,94 @@ describe('T007 real network caregiver execution feedback', () => {
     expect(Object.keys(hidden.json()).sort()).toEqual(['code','message']);
   });
 
+  async function seedCheckin(f: ActiveFixture, id: string, refs: { type: string; id: string }[], offset: number) {
+    await admin.query(
+      `INSERT INTO checkins (id,client_submission_id,plan_version_id,case_id,family_id,
+          submitted_by_person_id,execution_state,barriers,observed_changes,new_concerns,source_refs,submitted_at)
+        VALUES ($1,$2,$3,$4,$5,$6,'UNKNOWN','[]','[]','[]',$7,
+          timestamptz '2026-01-01T00:00:00Z'+$8::int*interval '1 millisecond')`,
+      [id, randomUUID(), f.plan.id, f.caseId, f.familyId, f.manager.personId, JSON.stringify(refs), offset],
+    );
+  }
+
+  const checkinRef = (id: string) => ({ type: 'CHECKIN', id });
+
+  it('commits a legal Checkin history with shared ancestors within a bounded database statement', async () => {
+    const f = await activeFixture();
+    const checkinIds = Array.from({ length: 23 }, () => randomUUID());
+    // More than four million paths through 23 nodes, including a valid edge
+    // between reports with the same timestamp.
+    for (const [index, id] of checkinIds.entries()) {
+      await seedCheckin(f, id, checkinIds.slice(0, index).map(checkinRef), Math.max(0, index - 1));
+    }
+    let writerReached = false;
+    let writerError: string | undefined;
+    f.authority.beforeProtectiveFacts = async tx => {
+      f.authority.beforeProtectiveFacts = undefined;
+      const query = tx.query.bind(tx);
+      tx.query = ((sql: string, values: unknown[]) => {
+        if (typeof sql !== 'string' || !sql.includes('app.commit_caregiver_checkin')) return query(sql, values);
+        tx.query = query as typeof tx.query;
+        writerReached = true;
+        return query("SET LOCAL statement_timeout = '3s'")
+          .then(() => query(sql, values))
+          .catch(error => { writerError = error.code; throw error; });
+      }) as typeof tx.query;
+    };
+    const refs = [checkinRef(checkinIds.at(-1)!)];
+    const created = await submit(f, report(f, { sourceRefs: refs }));
+    expect(writerReached).toBe(true);
+    expect(writerError).toBeUndefined();
+    expect(created.statusCode, created.body).toBe(201);
+    const stored = await admin.query('SELECT source_refs FROM checkins WHERE id=$1', [created.json().id]);
+    expect(stored.rows).toEqual([{ source_refs: refs }]);
+  });
+
+  it('rejects invalid stored Checkin edges inside the trusted writer without side effects', async () => {
+    const f = await activeFixture();
+    const foreign = await activeFixture();
+    const valid = randomUUID(), older = randomUUID(), unordered = randomUUID(), cycle = randomUUID();
+    const foreignCheckin = randomUUID(), foreignEdge = randomUUID(), foreignEvidence = randomUUID(), missing = randomUUID();
+    await seedCheckin(f, valid, [], 1);
+    await seedCheckin(f, older, [checkinRef(valid)], 0);
+    // Visit valid first. Its already-completed state must not suppress the
+    // ordering check on the later edge from older.
+    await seedCheckin(f, unordered, [checkinRef(valid), checkinRef(older)], 2);
+    await seedCheckin(f, cycle, [checkinRef(cycle)], 0);
+    await seedCheckin(foreign, foreignCheckin, [], 0);
+    await seedCheckin(f, foreignEdge, [checkinRef(foreignCheckin)], 2);
+    await seedCheckin(f, foreignEvidence, [{ type: 'DIALOGUE_MESSAGE', id: foreign.messageId }], 2);
+    await seedCheckin(f, missing, [checkinRef(randomUUID())], 2);
+    const before = await executionSnapshot(f);
+    for (const [name, invalid] of Object.entries({ unordered, cycle, foreignEdge, foreignEvidence, missing })) {
+      let writerDenial: string | undefined;
+      f.authority.beforeProtectiveFacts = async tx => {
+        f.authority.beforeProtectiveFacts = undefined;
+        const query = tx.query.bind(tx);
+        tx.query = ((sql: string, values: [string, string, Buffer]) => {
+          if (typeof sql !== 'string' || !sql.includes('app.commit_caregiver_checkin')) return query(sql, values);
+          tx.query = query as typeof tx.query;
+          // Test-only signing, after the service resolves a valid source, to
+          // exercise the independent database backstop with each stored graph.
+          const [keyId, original] = values;
+          const envelope = JSON.parse(original.replaceAll(valid, invalid));
+          envelope.requestHash = createHash('sha256').update(envelope.requestCanonical).digest('hex');
+          const payload = canonicalJson(envelope);
+          const protocol = 'xiaoshuyin.phase4.caregiver-checkin.commit.v1';
+          const key = createHmac('sha256', Buffer.from(process.env.CAREGIVER_DRAFT_COMMIT_KEY!, 'hex'))
+            .update(protocol + ':signing-key').digest();
+          const mac = createHmac('sha256', key).update(protocol + ':' + keyId + ':' + payload).digest();
+          return query(sql, [keyId, payload, mac]).catch(error => { writerDenial = error.code; throw error; });
+        }) as typeof tx.query;
+      };
+      const denied = await submit(f, report(f, { sourceRefs: [checkinRef(valid)] }));
+      expect(writerDenial, name).toBe('P4E04');
+      expect(denied.statusCode, name).toBe(404);
+      expect(denied.json().code, name).toBe('CASE_NOT_FOUND');
+      expect(await executionSnapshot(f), name).toEqual(before);
+    }
+  });
+
   it('keeps accessible expired/conflicting source context as history, not a current Fact or an automatic success', async () => {
     const f = await activeFixture();
     await admin.query('UPDATE person_compliance_profiles SET guardian_person_id=$1 WHERE person_id=$2',[f.manager.personId,f.childId]);

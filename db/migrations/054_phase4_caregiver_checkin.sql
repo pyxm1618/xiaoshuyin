@@ -243,7 +243,13 @@ DECLARE
   goal record;
   validation record;
   evidence record;
-  chain_ref record;
+  chain_depth integer := 1;
+  chain_refs jsonb[];
+  chain_positions integer[] := ARRAY[0];
+  chain_times timestamptz[];
+  chain_ids uuid[];
+  checkin_states jsonb := '{}'::jsonb;
+  source_checkin record;
 BEGIN
   IF session_user<>'xiaoshuyin_app' OR p_key_id IS NULL OR p_key_id !~ '^[a-zA-Z0-9_-]{1,64}$'
      OR p_payload IS NULL OR octet_length(convert_to(p_payload,'UTF8'))>1048576
@@ -528,23 +534,39 @@ BEGIN
   -- Check all source-chain owner rows locally as well as the signed, strict
   -- per-root disclosure provenance. External professional/processing decisions
   -- still come only from the private service and its existing owner interfaces.
-  FOR chain_ref IN
-    WITH RECURSIVE refs(ref,path,cycle,parent_time) AS (
-      SELECT value,ARRAY[]::uuid[],false,issued_at FROM jsonb_array_elements(report->'sourceRefs')
-      UNION ALL
-      SELECT child.value,r.path || c.id,c.id=ANY(r.path),c.submitted_at
-        FROM refs r JOIN public.checkins c ON r.ref->>'type'='CHECKIN' AND c.id=(r.ref->>'id')::uuid
-        CROSS JOIN LATERAL jsonb_array_elements(c.source_refs) child WHERE NOT r.cycle
-    ) SELECT * FROM refs
-  LOOP
-    ref := chain_ref.ref;
-    IF chain_ref.cycle OR jsonb_typeof(ref) IS DISTINCT FROM 'object' OR NOT (ref ?& ARRAY['type','id'])
+  -- Depth-first traversal. Only a reference to an active ancestor is a cycle.
+  -- Even when a Checkin is already complete, validate its incoming edge using
+  -- the current parent's timestamp and scope before skipping its children.
+  chain_refs := ARRAY[report->'sourceRefs'];
+  chain_times := ARRAY[issued_at];
+  WHILE chain_depth > 0 LOOP
+    ref := chain_refs[chain_depth]->chain_positions[chain_depth];
+    IF ref IS NULL THEN
+      IF chain_depth > 1 THEN
+        checkin_states := jsonb_set(checkin_states, ARRAY[chain_ids[chain_depth]::text], '"complete"');
+      END IF;
+      chain_depth := chain_depth - 1;
+      CONTINUE;
+    END IF;
+    chain_positions[chain_depth] := chain_positions[chain_depth] + 1;
+    IF jsonb_typeof(ref) IS DISTINCT FROM 'object' OR NOT (ref ?& ARRAY['type','id'])
        OR ref-ARRAY['type','id']<>'{}'::jsonb THEN RAISE EXCEPTION 'CAREGIVER_CHECKIN_SCOPE_UNAVAILABLE' USING ERRCODE='P4E04'; END IF;
     IF ref->>'type'='CHECKIN' THEN
-      PERFORM 1 FROM public.checkins c WHERE c.id=(ref->>'id')::uuid AND c.id<>(intent->>'resultId')::uuid
+      SELECT c.id,c.source_refs,c.submitted_at INTO source_checkin FROM public.checkins c
+        WHERE c.id=(ref->>'id')::uuid AND c.id<>(intent->>'resultId')::uuid
         AND c.case_id=plan.case_id AND c.family_id=family AND c.plan_version_id=plan.id AND c.submitted_by_person_id=person
-        AND c.submitted_at<=chain_ref.parent_time FOR SHARE;
-      IF NOT FOUND THEN RAISE EXCEPTION 'CAREGIVER_CHECKIN_SCOPE_UNAVAILABLE' USING ERRCODE='P4E04'; END IF;
+        AND c.submitted_at<=chain_times[chain_depth] FOR SHARE;
+      IF NOT FOUND OR checkin_states->>source_checkin.id::text='active' THEN
+        RAISE EXCEPTION 'CAREGIVER_CHECKIN_SCOPE_UNAVAILABLE' USING ERRCODE='P4E04';
+      END IF;
+      IF NOT (checkin_states ? source_checkin.id::text) THEN
+        checkin_states := jsonb_set(checkin_states, ARRAY[source_checkin.id::text], '"active"');
+        chain_depth := chain_depth + 1;
+        chain_refs[chain_depth] := source_checkin.source_refs;
+        chain_positions[chain_depth] := 0;
+        chain_times[chain_depth] := source_checkin.submitted_at;
+        chain_ids[chain_depth] := source_checkin.id;
+      END IF;
     ELSIF ref->>'type'='DIALOGUE_MESSAGE' THEN
       PERFORM 1 FROM public.dialogue_messages m WHERE m.id=(ref->>'id')::uuid AND m.case_id=plan.case_id AND m.family_id=family
         AND m.actor_account_id=account AND m.source_person_id=person;
