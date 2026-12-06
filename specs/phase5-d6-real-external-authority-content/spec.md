@@ -1,5 +1,11 @@
 # Phase 5 / D6 — Real External Authority / Content
 
+## Internal publication dependency clarification — 2026-12-05
+
+The Owner authorized bounded admission preparation, not implementation or release. D6 distinguishes the existing internal Knowledge publication/retirement module from the independent qualification/professional approval sources; "external" does not establish the existence or necessity of an external SaaS. Source material is reused under #341, without repeating provenance review.
+
+**D6-09 — Consume the existing internal protected-use dependency.** Project V1-C34/C35/C37/D42/X01 and Technical §§12.6/13.1/28.10/32.9A/40 through 017 PKU-01–04 and the [bounded plan](contracts/internal-publication-use-plan.md). D6 may compose only actually admitted providers and the 017-delivered same-transaction RC guard; it cannot invent qualification/approval, widen family authority, or change existing RR consumption. Missing real inputs block production callback execution, but not separately authorized synthetic mechanism development. SQL/repository ownership remains 017; the original 016/#320 writer alone performs later eligibility integration after explicit handoff. The existing unavailable defaults and #320 merge gate remain in force.
+
 ## Upstream Traceability
 
 - [V1 Product Requirements V1-C24 and V1-C25](../../Docs/V1产品需求.md) define the strict boundary that AI only provides candidate suggestions and cannot confirm facts or become a final high-risk Safety authority; high-risk Safety decisions must come from approved, versioned, deterministic, professionally governed Safety Policy / Rule Assets, with EnterSafetyHold and ResolveRisk authority separated.

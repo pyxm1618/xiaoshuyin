@@ -1,0 +1,15 @@
+TESTED_COMMIT=138378b39ac7969216d6fc4d1f5bf24179b8c060
+
+ RUN  v3.2.7 /verify-repo
+
+stdout | tests/integration/consent-revoke-serialization.test.ts > T074 lawful Consent revocation serialization > does not deadlock against lawful first binding of the same unbound consent
+T074_BINDING_LOCK_TRACE {"firstWaiter":{"pid":15917,"usename":"xiaoshuyin_app","wait_event":"advisory","query":"INSERT INTO family_members (family_id, person_id) VALUES ($1, $2)","blockers":[15918]},"secondWaiter":{"pid":15920,"usename":"xiaoshuyin_app","wait_event":"transactionid","query":"SELECT id, family_id, guardian_person_id, guardian_account_id, purpose,\n  decision, version, onboarding_request_id, bound_person_id, bound_at,\n  case_id, decision_actor_person_id, decision_actor_account_id,\n  disclosure_reference, confirmation_statement_hash,\n  notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id FROM consent_records\n      WHERE id = $1 AND purpose = 'UNDER_14_GUARDIAN_CONSENT' FOR UPDATE","blockers":[15917]},"cycle":[],"statuses":[201,200]}
+
+ ✓ tests/integration/consent-revoke-serialization.test.ts (9 tests | 8 skipped) 304ms
+
+ Test Files  1 passed (1)
+      Tests  1 passed | 8 skipped (9)
+   Start at  02:31:41
+   Duration  1.80s (transform 683ms, setup 14ms, collect 1.32s, tests 304ms, environment 0ms, prepare 45ms)
+
+JSON report written to /evidence/t074-baseline-binding.json

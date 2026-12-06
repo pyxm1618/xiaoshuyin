@@ -419,7 +419,8 @@
           "012-digital-use-assessment-runtime",
           "fe002-upstream-integration-readiness",
           "phase4-caregiver-action-plan",
-          "030-dialogue-run-ingress"
+          "030-dialogue-run-ingress",
+          "031-ai-task-runtime-foundation"
         ]
       }
     },
@@ -442,7 +443,8 @@
           "012-digital-use-assessment-runtime",
           "fe002-upstream-integration-readiness",
           "phase4-caregiver-action-plan",
-          "030-dialogue-run-ingress"
+          "030-dialogue-run-ingress",
+          "031-ai-task-runtime-foundation"
         ]
       }
     },
@@ -465,7 +467,8 @@
           "012-digital-use-assessment-runtime",
           "fe002-upstream-integration-readiness",
           "phase4-caregiver-action-plan",
-          "030-dialogue-run-ingress"
+          "030-dialogue-run-ingress",
+          "031-ai-task-runtime-foundation"
         ]
       }
     },
@@ -1299,7 +1302,8 @@
           "008-problem-formulation-core",
           "009-safety-hold-control-foundation",
           "fe002-upstream-integration-readiness",
-          "030-dialogue-run-ingress"
+          "030-dialogue-run-ingress",
+          "031-ai-task-runtime-foundation"
         ]
       }
     },
@@ -1466,7 +1470,8 @@
           "012-digital-use-assessment-runtime",
           "016-psychological-behavioral-intervention-contract-authority-reconciliation",
           "024-dense-only-retrieval-foundation",
-          "030-dialogue-run-ingress"
+          "030-dialogue-run-ingress",
+          "031-ai-task-runtime-foundation"
         ]
       }
     },
@@ -1734,7 +1739,8 @@
         "kind": "SHARED",
         "features": [
           "003-evidence-core",
-          "030-dialogue-run-ingress"
+          "030-dialogue-run-ingress",
+          "031-ai-task-runtime-foundation"
         ]
       }
     },
@@ -1786,9 +1792,10 @@
         "path": "apps/server/api/package.json"
       },
       "ownership": {
-        "kind": "FEATURE",
+        "kind": "SHARED",
         "features": [
-          "phase4-caregiver-action-plan"
+          "phase4-caregiver-action-plan",
+          "031-ai-task-runtime-foundation"
         ]
       }
     },
@@ -1953,6 +1960,32 @@
       "match": {
         "kind": "EXACT",
         "path": "db/migrations/054_phase4_caregiver_checkin.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-case-review-migration-073",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/073_phase4_caregiver_case_review.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-protected-write-locks-migration-075",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/075_phase4_caregiver_protected_write_locks.sql"
       },
       "ownership": {
         "kind": "FEATURE",
@@ -2137,9 +2170,10 @@
         "path": "apps/server/api/src/services/dialogue-run-ingress.ts"
       },
       "ownership": {
-        "kind": "FEATURE",
+        "kind": "SHARED",
         "features": [
-          "030-dialogue-run-ingress"
+          "030-dialogue-run-ingress",
+          "031-ai-task-runtime-foundation"
         ]
       }
     },
@@ -2166,6 +2200,175 @@
         "kind": "FEATURE",
         "features": [
           "029-context-builder-foundation"
+        ]
+      }
+    },
+    {
+      "id": "context-builder-build-029",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/context-builder/build.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "029-context-builder-foundation"
+        ]
+      }
+    },
+    {
+      "id": "ai-task-runtime-contracts-031",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/task-runtime/contracts.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "031-ai-task-runtime-foundation"
+        ]
+      }
+    },
+    {
+      "id": "ai-task-runtime-budget-031",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/task-runtime/budget.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "031-ai-task-runtime-foundation"
+        ]
+      }
+    },
+    {
+      "id": "ai-task-runtime-candidate-031",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/task-runtime/candidate.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "031-ai-task-runtime-foundation"
+        ]
+      }
+    },
+    {
+      "id": "ai-task-runtime-run-store-031",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/task-runtime/run-store.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "031-ai-task-runtime-foundation"
+        ]
+      }
+    },
+    {
+      "id": "ai-task-runtime-execute-031",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/task-runtime/execute.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "031-ai-task-runtime-foundation"
+        ]
+      }
+    },
+    {
+      "id": "ai-task-runtime-migration-071-031",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/071_ai_task_runtime_lifecycle.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "031-ai-task-runtime-foundation"
+        ]
+      }
+    },
+    {
+      "id": "ai-task-runtime-remediation-migration-074-031",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/074_ai_task_runtime_execution_evidence.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "031-ai-task-runtime-foundation"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-review-complete-migration-076",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/076_phase4_caregiver_review_complete.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "professional-publication-use-guard-migration-072",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/072_professional_publication_use_guard.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "017-professional-knowledge-foundation"
+        ]
+      }
+    },
+    {
+      "id": "professional-retrieval-gold-contract-018",
+      "match": {
+        "kind": "EXACT",
+        "path": "packages/contracts/src/professional-retrieval-gold.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "018-professional-retrieval-gold-dataset"
+        ]
+      }
+    },
+    {
+      "id": "decision-response-validation-032",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/decision-response-release/decision.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "032-decision-response-release-foundation"
+        ]
+      }
+    },
+    {
+      "id": "response-release-validation-032",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/decision-response-release/release.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "032-decision-response-release-foundation"
         ]
       }
     }

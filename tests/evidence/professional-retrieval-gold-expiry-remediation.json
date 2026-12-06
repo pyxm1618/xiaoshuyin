@@ -1,0 +1,60 @@
+{
+  "scope": "SYNTHETIC_TECHNICAL_ONLY",
+  "feature": "018-professional-retrieval-gold-dataset",
+  "requirements": ["S18-R03", "S18-R04", "S18-RA03", "S18-RA04", "V1-C22", "V1-X01"],
+  "tasks": ["T1828", "T1829", "T1831", "T1833"],
+  "finding": "https://github.com/pyxm1618/xiaoshuyin/pull/348#discussion_r4800073261",
+  "baseCommit": "ed63077ca7ba8853f6fdcd914ce0a81577ce45c3",
+  "sourceBlobs": {
+    "packages/contracts/src/professional-retrieval-gold.ts": "3324dc93d348a9432cebc759848b6b5b3d7dbd25",
+    "tests/eval/professional-retrieval-gold-lifecycle.test.ts": "60d68f34b425f5127d30d577b5b58ac722e00881"
+  },
+  "rootCause": "Impact checks effective_until against observed_at; event validation previously required both stored dependency content and dependency-set hashes to change, so elapsed-time-only expiry was unrepresentable.",
+  "repair": "Add optional hash-bound observation_window to revalidation records. Unchanged facts require VALID prior status and before_observed_at < existing effective_until <= observed_at <= recorded_at. Exact revalidation binds window instants to actual before/observed inputs and retains full identity/hash/change/scope matching. Legacy field-change records need no new field. No hash algorithm, dependency field or release mutation.",
+  "baselineReproduction": {
+    "result": { "impact": "INVALID", "sameSetHash": true, "sameDependencyBytes": true, "parsed": null, "revalidationError": "EVENT_CONFLICT" },
+    "outputSha256": "0abc75535660a9a3a8aa55507cc25efb2eeec9c4030708303bbf3ac4cd693e3b"
+  },
+  "red": {
+    "command": "bun run test --run tests/eval/professional-retrieval-gold-lifecycle.test.ts",
+    "runtime": { "node": "26.7.0", "bun": "1.4.2" },
+    "exitCode": 1,
+    "tests": { "passed": 6, "failed": 1 },
+    "failedTest": "unchanged dependency bytes and set hash can record a proven validity-to-expiry crossing",
+    "outputSha256": "cc94e7da7f4978527026d6c9ea9a4e84ab4df52e3cd5d40392a9c789fce9694e"
+  },
+  "green": {
+    "command": "bun run test --run tests/eval/professional-retrieval-gold-*.test.ts",
+    "runtime": { "node": "26.13.0", "bun": "1.4.4" },
+    "exitCode": 0,
+    "files": 7,
+    "tests": { "passed": 75, "failed": 0, "skipped": 0 },
+    "outputSha256": "34c6fbb9f6580060814ae5dbdc7e4785e7e74e86c072299793e06731d05e4011"
+  },
+  "localVerification": [
+    { "command": "bun run typecheck", "exitCode": 0 },
+    { "command": "bun run guard:static", "exitCode": 0, "violations": 0 },
+    { "command": "bunx tsc --noEmit --target ES2024 --module NodeNext --moduleResolution NodeNext --strict --skipLibCheck --allowImportingTsExtensions tests/eval/professional-retrieval-gold-consumer.test.ts", "exitCode": 0 },
+    { "command": "node .specify/scripts/validate-governance.mjs", "exitCode": 0 },
+    { "command": "node .specify/scripts/tests/run-governance-tests.mjs", "exitCode": 0, "cases": 19 },
+    { "command": "node .specify/scripts/tests/run-change-governance-tests.mjs", "exitCode": 0, "cases": 88, "authorityCompatibilityCases": 30 },
+    { "command": "node .specify/scripts/tests/run-ruleset-governance-tests.mjs", "exitCode": 0, "cases": 10 },
+    { "command": "git diff --check", "exitCode": 0 }
+  ],
+  "regressions": [
+    "Unchanged dependencies and equal set hashes across exclusive expiry, including timezone-equivalent instants",
+    "Mixed field-change and expiry events retain complete change and case scope matching",
+    "No-op, missing window, already-expired prior observation, invalid/unknown prior status, fabricated time, wrong hash/dependency/scope, and NO_MATERIAL_IMPACT remain rejected",
+    "Actual temporary Git history: exact release blobs, append-only expiry, typed owner revalidation, unaffected case, permanent invalid restoration rejection, dirty-worktree isolation and event tampering rejection",
+    "Existing #346/#348 contract, validator, reference, privacy, scope and consumer tests retain their original expectations"
+  ],
+  "boundaries": {
+    "formalEligibility": false,
+    "authorityChanges": false,
+    "ownershipExpansion": false,
+    "frozenPlanningChanges": false,
+    "taskRegistration": "NOT_REGISTERED",
+    "realProfessionalReleaseAndEvaluation": "NOT_VERIFIED",
+    "officialCIAndIndependentAudit": "Exact candidate results recorded on the remediation PR; not self-certified here"
+  }
+}

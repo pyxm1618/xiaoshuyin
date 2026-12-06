@@ -1,0 +1,289 @@
+openapi: 3.1.0
+info:
+  title: Xiaoshuyin T007 bounded caregiver execution feedback
+  version: 1.0.0
+  description: Three existing Authority operations only. Review remains open; T006 schemas and receipts are unchanged.
+security:
+  - bearerAuth: []
+paths:
+  /api/v1/cases/{id}/tasks:
+    parameters:
+      - $ref: '#/components/parameters/CaseId'
+      - $ref: '#/components/parameters/PlanVersionId'
+    get:
+      operationId: listCaregiverPlanTasks
+      tags: [case]
+      responses:
+        '200':
+          description: Exact authorized materialized Tasks and immutable caregiver reports. Empty checkins means UNKNOWN, not failure or improvement.
+          headers:
+            ETag: { $ref: '#/components/headers/CaseEtag' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CaregiverExecutionTaskCollection' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/OutOfScope' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/v1/cases/{id}/checkins:
+    parameters:
+      - $ref: '#/components/parameters/CaseId'
+    post:
+      operationId: recordCaregiverPlanCheckin
+      tags: [case]
+      parameters:
+        - $ref: '#/components/parameters/CaseVersion'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CaregiverCheckinRequest' }
+      responses:
+        '201':
+          description: Actual authenticated caregiver report committed with audit and receipt. Does not advance Case version, Task state, Review or Outcome.
+          headers:
+            ETag: { $ref: '#/components/headers/CaseEtag' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CaregiverCheckinReceipt' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/OutOfScope' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/v1/cases/{id}/followups:
+    parameters:
+      - $ref: '#/components/parameters/CaseId'
+      - $ref: '#/components/parameters/PlanVersionId'
+    get:
+      operationId: listCaregiverPlanFollowups
+      tags: [case]
+      responses:
+        '200':
+          description: Exact authorized schedule history, including CANCELLED rows. No claim of outbound contact or delivery.
+          headers:
+            ETag: { $ref: '#/components/headers/CaseEtag' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CaregiverExecutionFollowupCollection' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/OutOfScope' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '500': { $ref: '#/components/responses/InternalError' }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer }
+  parameters:
+    CaseId:
+      name: id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/CaregiverFeedbackId' }
+    PlanVersionId:
+      name: planVersionId
+      in: query
+      required: true
+      schema: { $ref: '#/components/schemas/CaregiverFeedbackId' }
+    CaseVersion:
+      name: If-Match
+      in: header
+      required: true
+      description: Canonical case-v ETag; parsed numeric version must be 1 through 2147483647.
+      schema: { type: string, pattern: '^"case-v[1-9][0-9]{0,9}"$' }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, minLength: 8, maxLength: 128 }
+  headers:
+    CaseEtag:
+      description: Current locked Case version. Checkin does not increment it.
+      schema: { type: string, pattern: '^"case-v[1-9][0-9]{0,9}"$' }
+    NoStore:
+      schema: { type: string, const: no-store }
+  schemas:
+    CaregiverFeedbackId:
+      type: string
+      format: uuid
+      pattern: '^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$'
+    CaregiverFeedbackVersion:
+      type: integer
+      minimum: 1
+      maximum: 2147483647
+    CaregiverFeedbackTime:
+      type: string
+      format: date-time
+      pattern: '^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z))$'
+    CaregiverFeedbackText:
+      type: string
+      minLength: 1
+      pattern: '\S'
+    CaregiverFeedbackTextList:
+      type: array
+      items: { $ref: '#/components/schemas/CaregiverFeedbackText' }
+    CaregiverFeedbackSourceRef:
+      type: object
+      additionalProperties: false
+      required: [type, id]
+      properties:
+        type: { type: string, enum: [ASSERTION, OBSERVATION, DIALOGUE_MESSAGE, CHECKIN] }
+        id: { $ref: '#/components/schemas/CaregiverFeedbackId' }
+    CaregiverFeedbackSourceRefs:
+      type: array
+      uniqueItems: true
+      description: Preserve order and exact owner identity. Uniqueness is also enforced after UUID normalization; each ref is authorized individually.
+      items: { $ref: '#/components/schemas/CaregiverFeedbackSourceRef' }
+    CaregiverReportedExecution:
+      type: string
+      enum: [UNKNOWN, IN_PROGRESS, PARTIAL, COMPLETED, NOT_EXECUTED]
+    CaregiverCheckinRequest:
+      type: object
+      additionalProperties: false
+      required: [clientSubmissionId, planVersionId, executionState, barriers, observedChanges, newConcerns, sourceRefs]
+      properties:
+        clientSubmissionId: { $ref: '#/components/schemas/CaregiverFeedbackId' }
+        planVersionId: { $ref: '#/components/schemas/CaregiverFeedbackId' }
+        taskId: { $ref: '#/components/schemas/CaregiverFeedbackId' }
+        executionState: { $ref: '#/components/schemas/CaregiverReportedExecution' }
+        barriers: { $ref: '#/components/schemas/CaregiverFeedbackTextList' }
+        observedChanges: { $ref: '#/components/schemas/CaregiverFeedbackTextList' }
+        newConcerns: { $ref: '#/components/schemas/CaregiverFeedbackTextList' }
+        sourceRefs: { $ref: '#/components/schemas/CaregiverFeedbackSourceRefs' }
+    CaregiverCheckinReceipt:
+      type: object
+      additionalProperties: false
+      required: [caseId, caseVersion, planVersionId, id, submittedByPersonId, submittedAt]
+      properties:
+        caseId: { $ref: '#/components/schemas/CaregiverFeedbackId' }
+        caseVersion: { $ref: '#/components/schemas/CaregiverFeedbackVersion' }
+        planVersionId: { $ref: '#/components/schemas/CaregiverFeedbackId' }
+        id: { $ref: '#/components/schemas/CaregiverFeedbackId' }
+        submittedByPersonId: { $ref: '#/components/schemas/CaregiverFeedbackId' }
+        submittedAt: { $ref: '#/components/schemas/CaregiverFeedbackTime' }
+    CaregiverCheckinView:
+      type: object
+      additionalProperties: false
+      required: [id, clientSubmissionId, caseId, planVersionId, taskId, submittedByPersonId, submittedAt, executionState, barriers, observedChanges, newConcerns, sourceRefs]
+      properties:
+        id: { $ref: '#/components/schemas/CaregiverFeedbackId' }
+        clientSubmissionId: { $ref: '#/components/schemas/CaregiverFeedbackId' }
+        caseId: { $ref: '#/components/schemas/CaregiverFeedbackId' }
+        planVersionId: { $ref: '#/components/schemas/CaregiverFeedbackId' }
+        taskId:
+          anyOf:
+            - $ref: '#/components/schemas/CaregiverFeedbackId'
+            - type: 'null'
+        submittedByPersonId: { $ref: '#/components/schemas/CaregiverFeedbackId' }
+        submittedAt: { $ref: '#/components/schemas/CaregiverFeedbackTime' }
+        executionState: { $ref: '#/components/schemas/CaregiverReportedExecution' }
+        barriers: { $ref: '#/components/schemas/CaregiverFeedbackTextList' }
+        observedChanges: { $ref: '#/components/schemas/CaregiverFeedbackTextList' }
+        newConcerns: { $ref: '#/components/schemas/CaregiverFeedbackTextList' }
+        sourceRefs: { $ref: '#/components/schemas/CaregiverFeedbackSourceRefs' }
+    CaregiverExecutionTaskView:
+      type: object
+      additionalProperties: false
+      required: [id, ownerPersonId, action, triggerOrCadence, observationMethod, supportOrBarrierPlan, state, reviewState]
+      properties:
+        id: { $ref: '#/components/schemas/CaregiverFeedbackId' }
+        ownerPersonId: { $ref: '#/components/schemas/CaregiverFeedbackId' }
+        action: { $ref: '#/components/schemas/CaregiverFeedbackText' }
+        triggerOrCadence: { $ref: '#/components/schemas/CaregiverFeedbackText' }
+        observationMethod: { $ref: '#/components/schemas/CaregiverFeedbackText' }
+        supportOrBarrierPlan: { $ref: '#/components/schemas/CaregiverFeedbackText' }
+        state: { type: string, enum: [PENDING, IN_PROGRESS, PARTIAL, COMPLETED, NOT_EXECUTED, PAUSED, CANCELLED] }
+        reviewState: { type: string, enum: [CURRENT, NEEDS_REVIEW] }
+        dueAt: { $ref: '#/components/schemas/CaregiverFeedbackTime' }
+    CaregiverExecutionTaskCollection:
+      type: object
+      additionalProperties: false
+      required: [planVersionId, items, checkins]
+      properties:
+        planVersionId: { $ref: '#/components/schemas/CaregiverFeedbackId' }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/CaregiverExecutionTaskView' }
+        checkins:
+          type: array
+          description: Full authorized history for this exact PlanVersion, submittedAt/id ascending. Empty is UNKNOWN, not a negative response.
+          items: { $ref: '#/components/schemas/CaregiverCheckinView' }
+    CaregiverExecutionFollowupView:
+      type: object
+      additionalProperties: false
+      required: [id, planVersionId, revision, reviewAt, trackingMode, status, cancelledAt]
+      properties:
+        id: { $ref: '#/components/schemas/CaregiverFeedbackId' }
+        planVersionId: { $ref: '#/components/schemas/CaregiverFeedbackId' }
+        revision: { $ref: '#/components/schemas/CaregiverFeedbackVersion' }
+        reviewAt: { $ref: '#/components/schemas/CaregiverFeedbackTime' }
+        trackingMode: { type: string, const: USER_INITIATED_RETURN }
+        status: { type: string, enum: [SCHEDULED, CANCELLED] }
+        cancelledAt:
+          anyOf:
+            - $ref: '#/components/schemas/CaregiverFeedbackTime'
+            - type: 'null'
+    CaregiverExecutionFollowupCollection:
+      type: object
+      additionalProperties: false
+      required: [planVersionId, items]
+      properties:
+        planVersionId: { $ref: '#/components/schemas/CaregiverFeedbackId' }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/CaregiverExecutionFollowupView' }
+    CaregiverFeedbackError:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        details:
+          type: object
+          additionalProperties: {}
+    CaregiverFeedbackUnauthenticated:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code: { type: string, const: UNAUTHENTICATED }
+        message: { type: string }
+    CaregiverFeedbackInternalError:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code: { type: string, const: INTERNAL_ERROR }
+        message: { type: string }
+  responses:
+    Unauthenticated:
+      description: Missing, expired, disabled or superseded authenticated session.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/CaregiverFeedbackUnauthenticated' }
+    OutOfScope:
+      description: CASE_NOT_FOUND or existing CURRENT_FAMILY_NOT_FOUND. Collapse absent and unauthorized exact Case/Plan/Task/source; disclose no target or source index.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/CaregiverFeedbackError' }
+    Conflict:
+      description: Current-family, stale-version, idempotency/submission, current-basis/eligibility or Safety conflict; finite mappings are frozen in the Markdown contract.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/CaregiverFeedbackError' }
+    Invalid:
+      description: Existing structural validation error envelope; no business write.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/CaregiverFeedbackError' }
+    InternalError:
+      description: Unexpected infrastructure failure; complete transaction rollback and no sensitive details.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/CaregiverFeedbackInternalError' }

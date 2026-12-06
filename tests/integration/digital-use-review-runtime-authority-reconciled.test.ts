@@ -185,10 +185,18 @@ describe('Slice 15 authority-reconciled A5001/A5002 runtime', () => {
     messageId: string,
     phase: 'GOALS' | 'REVIEW'
   ): Promise<void> {
-    await admin.query('BEGIN');
+    const fixture = await admin.connect();
     try {
-      await admin.query('UPDATE cases SET phase=$2 WHERE id=$1', [f.caseId, phase]);
-      await admin.query(
+      await fixture.query('BEGIN');
+      const guard = phase === 'REVIEW' && (await fixture.query(
+        "SELECT to_regprocedure('app.guard_case_review_edge()') IS NOT NULL AS exists",
+      )).rows[0].exists;
+      // S15 uses a historical REVIEW-phase fixture, with no caregiver writer.
+      // Hold the test table lock and restore only this guard before committing.
+      if (guard) await fixture.query('ALTER TABLE cases DISABLE TRIGGER cases_review_edge_guard');
+      await fixture.query('UPDATE cases SET phase=$2 WHERE id=$1', [f.caseId, phase]);
+      if (guard) await fixture.query('ALTER TABLE cases ENABLE TRIGGER cases_review_edge_guard');
+      await fixture.query(
         `INSERT INTO problem_formulations
            (family_id,case_id,version,status,primary_problem,key_factors,
             evidence_refs,unknowns,conflicts,scene_fit,alternative_explanations,
@@ -211,10 +219,12 @@ describe('Slice 15 authority-reconciled A5001/A5002 runtime', () => {
           f.manager.personId,
         ]
       );
-      await admin.query('COMMIT');
+      await fixture.query('COMMIT');
     } catch (error) {
-      await admin.query('ROLLBACK');
+      await fixture.query('ROLLBACK');
       throw error;
+    } finally {
+      fixture.release();
     }
   }
 
@@ -452,7 +462,8 @@ describe('Slice 15 authority-reconciled A5001/A5002 runtime', () => {
 
   async function prepareA5001(
     targetApp: FastifyInstance,
-    label: string
+    label: string,
+    selectedTargetCodes = ['SLEEP'],
   ): Promise<{ f: BaseFixture; scene: any; payload: Record<string, unknown> }> {
     const f = await createBase(targetApp, label, 'GOALS');
     const a1001 = resolveDigitalUseRuntimeNode('A1001');
@@ -478,14 +489,14 @@ describe('Slice 15 authority-reconciled A5001/A5002 runtime', () => {
       {
         kind: 'TARGET_SELECTION',
         confirmed: true,
-        selectedTargets: ['SLEEP'],
+        selectedTargets: selectedTargetCodes,
       },
       { expectedSelectionRevision: 0 }
     );
     expect(selection.statusCode, selection.body).toBe(200);
     const scene = selection.json();
     const selected = scene.targets.filter((target: any) => target.selected);
-    expect(selected).toHaveLength(1);
+    expect(selected).toHaveLength(selectedTargetCodes.length);
 
     const payload = {
       kind: 'FAMILY_ALLIANCE_REVIEW',
@@ -886,6 +897,74 @@ describe('Slice 15 authority-reconciled A5001/A5002 runtime', () => {
       expect(response.json()).toMatchObject({ childPartyPersonId: f.targetPersonId, status: 'ACTIVE' });
     }
     expect(await snapshot()).toEqual(before);
+  });
+
+  it('RO13 stores three real subject scopes and independent Review versions without admitting another runtime writer',async()=>{
+    const {f,scene}=await prepareA5001(app, `t007-generic-${crypto.randomUUID()}`, ['SLEEP', 'EXERCISE']);
+    const tx=await admin.connect();
+    try {
+      await tx.query('BEGIN');
+      await tx.query('SELECT app.set_identity_context($1,$2)',[f.manager.accountId,'FAMILY_MANAGEMENT']);
+      await tx.query('SELECT app.set_family_context($1,$2,$3)',[f.familyId,f.manager.personId,'FAMILY_MANAGEMENT']);
+      const {rows:[anchor]}=await tx.query("SELECT id,revision FROM scene_artifacts WHERE case_id=$1 AND artifact_type='FAMILY_ALLIANCE_SELF_ASSESSMENT' ORDER BY revision DESC LIMIT 1",[f.caseId]);
+      const node=scene.nodes.find((node:any)=>node.nodeCode==='A3002');
+      const targets=scene.targets.filter((target:any)=>target.selected).map((target:any)=>({targetId:target.id,targetCode:target.targetCode,targetRevision:target.revision}));
+      // An isolated storage-only Contract fixture uses the existing typed
+      // Contract/participation identities. It is not an ACTIVE legal agreement.
+      const {rows:[participation]}=await tx.query(`INSERT INTO case_participants
+        (family_id,case_id,person_id,state,invite_token_hash,invite_expires_at,created_by_person_id)
+        VALUES($1,$2,$3,'PENDING',$4,now()+interval '1 day',$5) RETURNING id`,
+        [f.familyId,f.caseId,f.targetPersonId,crypto.randomUUID().replaceAll('-','').repeat(2),f.manager.personId]);
+      const {rows:[contract]}=await tx.query(`INSERT INTO digital_use_contract_versions
+        (family_id,case_id,version,adult_party_person_id,child_party_person_id,child_participation_id,
+          contract_purpose,phone_use_rules,execution_period,parent_support_measures,supervision_measures,incentives,
+          breach_responsibilities,source_template_version,created_by_person_id)
+        VALUES($1,$2,1,$3,$4,$5,'{}','{}','{}','{}','{}','{}','{}','TEST_ONLY_STORAGE',$3) RETURNING id,version,draft_revision`,
+        [f.familyId,f.caseId,f.manager.personId,f.targetPersonId,participation.id]);
+      const insert=async(scope:string,version:number,reviewId:string,completed:boolean, selectedTargets=targets)=>{
+        return (await tx.query(`INSERT INTO reviews
+          (review_id,version,family_id,case_id,review_scope,scene_package_version,self_assessment_artifact_id,
+            self_assessment_revision,target_selection_node_revision,selection_revision,selected_targets,
+            contract_id,contract_version,contract_revision,uncertainty,reviewer_source,opened_at,completed_at,next_action,outcome_candidate)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'[]',$15,now(),
+            CASE WHEN $16::boolean THEN now() ELSE NULL END,CASE WHEN $16::boolean THEN 'WAIT' ELSE NULL END,
+            CASE WHEN $16::boolean THEN 'UNKNOWN' ELSE NULL END) RETURNING *`,
+          [reviewId,version,f.familyId,f.caseId,scope,scope==='CASE_OVERALL'?null:'v1',
+            scope==='FAMILY_ALLIANCE_TARGET_LIST'?anchor.id:null,scope==='FAMILY_ALLIANCE_TARGET_LIST'?anchor.revision:null,
+            scope==='FAMILY_ALLIANCE_TARGET_LIST'?node.revision:null,scope==='FAMILY_ALLIANCE_TARGET_LIST'?scene.targetSelectionRevision:null,
+            scope==='FAMILY_ALLIANCE_TARGET_LIST'?JSON.stringify(selectedTargets):null,
+            scope==='PHONE_USE_CONTRACT'?contract.id:null,scope==='PHONE_USE_CONTRACT'?contract.version:null,
+            scope==='PHONE_USE_CONTRACT'?contract.draft_revision:null,f.manager.personId,completed])).rows[0];
+      };
+      const familyReview=crypto.randomUUID(),phoneReview=crypto.randomUUID(),caseReview=crypto.randomUUID();
+      const originals=[await insert('FAMILY_ALLIANCE_TARGET_LIST',1,familyReview,false),
+        await insert('PHONE_USE_CONTRACT',1,phoneReview,false),await insert('CASE_OVERALL',1,caseReview,false)];
+      expect(originals.every(row=>row.plan_version_id===null && row.case_overall_open_snapshot===null)).toBe(true);
+      expect(new Set(originals.map(row=>row.subject_identity)).size).toBe(3);
+      const revisions=[await insert('FAMILY_ALLIANCE_TARGET_LIST',2,familyReview,true),await insert('PHONE_USE_CONTRACT',2,phoneReview,true)];
+      expect(revisions.every(row=>row.version===2 && row.next_action==='WAIT' && row.outcome_candidate==='UNKNOWN')).toBe(true);
+      await tx.query('SAVEPOINT invalid');
+      await expect(insert('PHONE_USE_CONTRACT',1,phoneReview,false)).rejects.toMatchObject({code:'23505'});
+      await tx.query('ROLLBACK TO SAVEPOINT invalid');
+      await expect(insert('PHONE_USE_CONTRACT',3,familyReview,true)).rejects.toMatchObject({code:'23514'});
+      await tx.query('ROLLBACK TO SAVEPOINT invalid');
+      for (const invalidTargets of [
+        targets.slice(0, 1),
+        [...targets, targets[0]],
+        targets.map(target => ({ ...target, targetRevision: target.targetRevision + 1 })),
+      ]) {
+        await expect(insert('FAMILY_ALLIANCE_TARGET_LIST', 1, crypto.randomUUID(), true, invalidTargets))
+          .rejects.toMatchObject({ code: '23514' });
+        await tx.query('ROLLBACK TO SAVEPOINT invalid');
+      }
+      const {rows:[count]}=await tx.query('SELECT count(*)::integer AS total FROM reviews WHERE case_id=$1',[f.caseId]);
+      expect(count.total).toBe(5);
+      for(const original of originals) {
+        const {rows:[retained]}=await tx.query('SELECT * FROM reviews WHERE id=$1',[original.id]);expect(retained).toEqual(original);
+      }
+      // Roll back every storage fixture, including its real typed subject rows.
+      await tx.query('ROLLBACK');
+    } finally {await tx.query('ROLLBACK');tx.release();}
   });
 
   it('R3 rejects A5002 review of a legacy ACTIVE Contract for a different child', async () => {
