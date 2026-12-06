@@ -177,6 +177,19 @@
       "productionRelease": "NOT_CLAIMED",
       "wholeSlice32": "NOT_COMPLETE"
     },
+    "mainMovementObserved": {
+      "main": "dfb1606370b57324d0f894f42bfb7da0c027872e",
+      "pullRequest": 336,
+      "changedPaths": [
+        ".specify/authority-unit-registry.json",
+        ".specify/scripts/tests/run-authority-139-compatibility-tests.mjs"
+      ],
+      "successfulChecks": {
+        "CI": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/47596406315",
+        "Spec Governance": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/47596406316"
+      },
+      "assessment": "Synchronized branch with qualified Main dfb1606370b57324d0f894f42bfb7da0c027872e (PR #336 registering Technical Authority section 28.3 consumers) so Spec Governance evaluates the exact 6-file Slice 32 Group A delta; zero impact on Slice 32 Group A mechanics, ownership, or frozen artifacts."
+    },
     "taskProvenanceRegistration": "DEFERRED",
     "productionApproval": "NOT_AUTHORIZED"
   }
