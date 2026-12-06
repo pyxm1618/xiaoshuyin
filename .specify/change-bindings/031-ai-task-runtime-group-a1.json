@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "changeId": "031-ai-task-runtime-group-a1",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "031-ai-task-runtime-foundation",
+      "specPath": "specs/031-ai-task-runtime-foundation",
+      "implementationPaths": [
+        "apps/server/api/src/ai/task-runtime/budget.ts",
+        "apps/server/api/src/ai/task-runtime/candidate.ts",
+        "apps/server/api/src/ai/task-runtime/contracts.ts",
+        "apps/server/api/src/ai/task-runtime/run-store.ts",
+        "db/migrations/071_ai_task_runtime_lifecycle.sql",
+        "db/schema/index.ts"
+      ]
+    }
+  ]
+}

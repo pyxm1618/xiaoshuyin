@@ -6,6 +6,7 @@ import { createHmac } from 'node:crypto';
  * but no environment flag/configuration can select synthetic authority.
  */
 import type pg from 'pg';
+import { requireFamilyAction } from '../authz.js';
 import {
   appendConsumedProfessionalApprovalEvidence,
   appendProfessionalKnowledgeAudit,
@@ -21,6 +22,8 @@ import {
   getProfessionalKnowledgePredecessorId,
   getProfessionalKnowledgeCreatorIdentity,
   lockProfessionalKnowledgeVersion,
+  runInternalPublicationUse,
+  type InternalPublicationUseBinding,
   markProfessionalKnowledgeVersionSuperseded,
   readProfessionalKnowledgeAuditHistory,
   releaseProfessionalKnowledgeVersionWithApprovalEvidence,
@@ -1292,4 +1295,31 @@ export async function readProfessionalKnowledgeMutationOutcome(input: {
       };
     }
   );
+}
+
+/**
+ * Run local protected work on the caller's authenticated RC transaction.
+ * Acquire existing owner locks before entry. The callback may use only this
+ * client and must not acquire new blocking locks, cross a network boundary,
+ * change identity, or control the transaction. Propagate every error to the
+ * transaction owner for full rollback. Publish the result only after COMMIT.
+ *
+ * This protects internal publication and Staff authority. Qualification and
+ * independent approval-source use guarantees belong to their respective owners.
+ */
+export async function withInternalPublicationUse<T>(
+  tx: pg.PoolClient,
+  binding: InternalPublicationUseBinding,
+  localUse: (tx: pg.PoolClient) => Promise<T>,
+): Promise<T> {
+  await requireFamilyAction(tx, {
+    accountId: binding.accountId,
+    personId: binding.personId,
+    familyId: binding.familyId,
+    caseId: binding.caseId,
+    purpose: binding.purpose,
+    action: binding.purpose === 'FAMILY_MANAGEMENT' ? 'CASE_READ' : 'CASE_READ_PROFESSIONAL_KNOWLEDGE',
+    resource: { type: 'CASE', familyId: binding.familyId, caseId: binding.caseId },
+  });
+  return runInternalPublicationUse(tx, binding, () => localUse(tx));
 }

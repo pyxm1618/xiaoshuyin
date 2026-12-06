@@ -1,4 +1,18 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { components } from '../../packages/generated/openapi.js';
+
+const { registrationOverride } = vi.hoisted(() => ({
+  registrationOverride: { enabled: false, value: null as unknown },
+}));
+vi.mock('@xiaoshuyin/scenes/digital-use', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@xiaoshuyin/scenes/digital-use')>();
+  return {
+    ...actual,
+    resolveDigitalUseNodeContent: (code: string) => registrationOverride.enabled && code === 'A1001'
+      ? actual.resolveDigitalUseNodeContent(code, registrationOverride.value)
+      : actual.resolveDigitalUseNodeContent(code),
+  };
+});
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
@@ -33,6 +47,7 @@ describe('R07 Digital Use node content & mandatory target delivery', () => {
   let admin: pg.Pool;
   let appDb: pg.Pool;
   let migrator: pg.Client;
+  let baseUrl: string;
 
   async function ensurePolicy(featureCode: string, reviewEvidenceRef: string): Promise<void> {
     // Suites share one test database and several publish the same feature codes.
@@ -72,6 +87,7 @@ describe('R07 Digital Use node content & mandatory target delivery', () => {
   beforeAll(async () => {
     app = await buildApp();
     await app.ready();
+    baseUrl = await app.listen({ port: 0, host: '127.0.0.1' });
     admin = createAdminPool();
     appDb = new pg.Pool({ connectionString: process.env['DATABASE_URL']! });
     migrator = new pg.Client({
@@ -531,18 +547,209 @@ describe('R07 Digital Use node content & mandatory target delivery', () => {
     }
   });
 
-  it('R07-CONTENT-03 fails closed for professional questionnaire nodes with an exact missing list', async () => {
-    const f = await fixture('content-professional');
-    const content = await contentOf(f, 'A1001');
-    expect(content.availability).toBe('UNAVAILABLE');
-    expect(content.authorityKind).toBeNull();
-    expect(content.provenance).toBeNull();
-    expect(content.body).toBeNull();
-    expect(content.question).toBeNull();
-    expect(content.missing.map((item: any) => item.contentKind)).toEqual([
-      'PROFESSIONAL_APPROVED_CONTENT',
-      'APPROVED_CONTENT_VERSION',
-    ]);
+  it('R07-CONTENT-03 retains the exact professional missing list outside A1001 facts (B04-38-G)', async () => {
+    const f = await fixture('content-professional', { seedNodes: ['01002', '01003', '01000'] });
+    for (const node of ['01002', '01003', '01000']) {
+      const content = await contentOf(f, node);
+      expect(content.availability).toBe('UNAVAILABLE');
+      expect(content.authorityKind).toBeNull();
+      expect(content.provenance).toBeNull();
+      expect(content.body).toBeNull();
+      expect(content.question).toBeNull();
+      expect(content.missing.map((item: any) => item.contentKind)).toEqual([
+        'PROFESSIONAL_APPROVED_CONTENT',
+        'APPROVED_CONTENT_VERSION',
+      ]);
+    }
+  });
+
+  async function factsFixture(label: string): Promise<Fixture> {
+    const manager = await loginWithLabel(app, `b04-${label}`);
+    const family = await createFamily(app, manager.token, `b04-${label}`);
+    expect(family.statusCode, family.body).toBe(201);
+    const familyId = family.json().id;
+    const child = await createMember(app, manager.token, familyId, label, {
+      ageBand: 'MINOR_14_17', ageBandSource: 'OTHER_MEMBER_RELAY',
+    });
+    expect(child.statusCode, child.body).toBe(201);
+    const startHeaders = commandHeaders(manager.token, `b04-w1-${label}`);
+    const created = await app.inject({
+      method: 'POST', url: '/api/v1/cases', headers: startHeaders, payload: { mode: 'START_PRIMARY' },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const caseId = created.json().id;
+    const statement = await app.inject({
+      method: 'POST', url: `/api/v1/cases/${caseId}/messages`,
+      headers: commandHeaders(manager.token, `b04-w2-${label}`),
+      payload: {
+        mode: 'INITIAL_PROBLEM_STATEMENT', content: '想了解孩子的电脑和游戏设备使用情况。',
+        expectedCaseVersion: created.json().version, source: 'RELAYED_BY_SUBMITTER',
+        submission: { kind: 'W1_CREATED', startIdempotencyKey: startHeaders['idempotency-key'] },
+      },
+    });
+    expect(statement.statusCode, statement.body).toBe(201);
+    const targetPersonId = child.json().personId;
+    const start = await app.inject({
+      method: 'POST', url: `/api/v1/cases/${caseId}/assessments`,
+      headers: commandHeaders(manager.token, `b04-w3-${label}`),
+      payload: {
+        mode: 'INITIAL_PROBLEM_STATEMENT', initialStatementId: statement.json().id,
+        expectedCaseVersion: created.json().version, targetPersonId,
+      },
+    });
+    expect(start.statusCode, start.body).toBe(200);
+    expect(start.json().currentNode.nodeCode).toBe('A1001');
+    return { manager, familyId, caseId, targetPersonId, caseVersion: start.json().caseVersion };
+  }
+
+  const factInput: components['schemas']['A1001Response'] = {
+    reportedAgeYears: 5,
+    devices: ['COMPUTER', 'COMPUTER', 'GAME_CONSOLE_OR_DEVICE'],
+    purposeDurations: {
+      learningResearchHomework: { state: 'KNOWN', minutesPerDay: 75, certainty: 'ESTIMATE' },
+      necessaryContact: { state: 'UNKNOWN' },
+      entertainmentGamingVideoSocialNonLearning: { state: 'DECLINED' },
+    },
+    functionalImpact: {
+      sleep: { state: 'KNOWN', impacted: false },
+      studyOrNecessaryAffairs: { state: 'NOT_COLLECTED' },
+      realWorldActivityDisplacement: { state: 'NOT_APPLICABLE' },
+    },
+  };
+
+  // Compile-time contract checks accompany the runtime strict-union checks.
+  type DurationInput = components['schemas']['A1001Response']['purposeDurations']['necessaryContact'];
+  // @ts-expect-error A known duration needs certainty.
+  const incompleteKnown: DurationInput = { state: 'KNOWN', minutesPerDay: 1 };
+  // @ts-expect-error Unknown is not an invented known-zero payload.
+  const filledUnknown: DurationInput = { state: 'UNKNOWN', minutesPerDay: 0 };
+  void incompleteKnown;
+  void filledUnknown;
+
+  async function businessSnapshot(f: Fixture) {
+    return (await admin.query(
+      `SELECT
+        (SELECT to_jsonb(c) FROM cases c WHERE id=$1) AS case_row,
+        (SELECT jsonb_agg(to_jsonb(n) ORDER BY id) FROM scene_node_states n WHERE case_id=$1) AS nodes,
+        (SELECT jsonb_agg(to_jsonb(a) ORDER BY id) FROM assertions a WHERE case_id=$1) AS assertions,
+        (SELECT jsonb_agg(to_jsonb(a) ORDER BY id) FROM scene_artifacts a WHERE case_id=$1) AS artifacts,
+        (SELECT count(*) FROM case_events WHERE case_id=$1) AS events,
+        (SELECT count(*) FROM business_audit_events WHERE resource_id=$1) AS audits`, [f.caseId],
+    )).rows[0];
+  }
+
+  it('B04-38-A/D/F reads and submits generated A1001 facts over real TCP, retaining source and replay', async () => {
+    const f = await factsFixture('tcp-facts');
+    const before = await businessSnapshot(f);
+    const read = await fetch(`${baseUrl}/api/v1/cases/${f.caseId}/scene/nodes/A1001`, {
+      headers: auth(f.manager.token),
+    });
+    expect(read.status).toBe(200);
+    const node = await read.json() as any;
+    expect(node.content).toMatchObject({
+      availability: 'AVAILABLE', authorityKind: 'PRODUCT_FROZEN', question: null, missing: [],
+      contentVersion: 'digital-use-a1001-product-facts-v1',
+      provenance: { sourceBlob: '139cbe39153fcc5303b46a9d0f2b77e37a547030', sectionHeading: '原始需求正文镜像 / A1001' },
+    });
+    expect(node.content.body).toContain('最近两周平均每天');
+    expect(node.targetCatalog).toBeNull();
+    expect(await businessSnapshot(f)).toEqual(before);
+    const headers = { ...commandHeaders(f.manager.token, 'b04-facts'), 'content-type': 'application/json' };
+    const body = JSON.stringify({
+      targetPersonId: f.targetPersonId, expectedCaseVersion: node.caseVersion,
+      expectedNodeRevision: node.node.revision, expectedScenePackageVersion: node.scenePackageVersion,
+      response: factInput,
+    });
+    const submit = () => fetch(`${baseUrl}/api/v1/cases/${f.caseId}/scene/nodes/A1001/responses`, {
+      method: 'POST', headers, body,
+    });
+    const response = await submit();
+    expect(response.status).toBe(200);
+    const result = await response.json();
+    const saved = await businessSnapshot(f);
+    const replay = await submit();
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toEqual(result);
+    expect(await businessSnapshot(f)).toEqual(saved);
+    const rows = (await admin.query(
+      `SELECT * FROM assertions WHERE case_id=$1 AND content LIKE 'DUA:v1:a1001.%' ORDER BY content`, [f.caseId],
+    )).rows;
+    expect(rows).toHaveLength(8);
+    for (const row of rows) expect(row).toMatchObject({
+      subject_person_id: f.targetPersonId, source_person_id: f.manager.personId,
+      source_kind: 'OTHER_MEMBER_RELAY', confirmation_status: 'UNCONFIRMED',
+    });
+    const values = Object.fromEntries(rows.map(row => {
+      const split = row.content.indexOf(':', 'DUA:v1:'.length);
+      return [row.content.slice('DUA:v1:'.length, split), JSON.parse(row.content.slice(split + 1))];
+    }));
+    expect(values['a1001.devices']).toEqual(['COMPUTER', 'GAME_CONSOLE_OR_DEVICE']);
+    expect(values['a1001.duration.learning_research_homework']).toEqual(factInput.purposeDurations.learningResearchHomework);
+    expect(values['a1001.duration.necessary_contact']).toEqual({ state: 'UNKNOWN' });
+    expect(values['a1001.duration.entertainment_gaming_video_social_non_learning']).toEqual({ state: 'DECLINED' });
+    expect(values['a1001.impact.sleep']).toEqual({ state: 'KNOWN', impacted: false });
+    expect(values['a1001.impact.study_or_necessary_affairs']).toEqual({ state: 'NOT_COLLECTED' });
+    expect(values['a1001.impact.real_world_activity_displacement']).toEqual({ state: 'NOT_APPLICABLE' });
+    expect((result as any).currentNode.nodeCode).toBe('01002');
+    expect((await admin.query('SELECT age_band FROM person_compliance_profiles WHERE person_id=$1', [f.targetPersonId])).rows[0].age_band).toBe('MINOR_14_17');
+  });
+
+  it('B04-38-F content availability does not bypass current Case, node, package or target mutation checks', async () => {
+    const f = await factsFixture('stale-facts');
+    const node = (await getNode(f, 'A1001')).json();
+    const outsiderCase = await factsFixture('other-case');
+    for (const [extra, code] of [
+      [{ expectedCaseVersion: node.caseVersion + 1 }, 'STALE_CASE_VERSION'],
+      [{ expectedNodeRevision: node.node.revision + 1 }, 'STALE_NODE_REVISION'],
+      [{ expectedScenePackageVersion: 'bad' }, 'VALIDATION_ERROR'],
+      [{ targetPersonId: outsiderCase.targetPersonId }, 'TARGET_SCOPE_INVALID'],
+    ] as const) {
+      const before = await businessSnapshot(f);
+      const denied = await respond(f, 'A1001', factInput, extra);
+      expect(denied.json().code, denied.body).toBe(code);
+      expect(denied.statusCode).not.toBe(200);
+      expect(await businessSnapshot(f)).toEqual(before);
+    }
+  });
+
+  it('B04-38-E/F rejects invented professional answers and unknown devices without partial writes', async () => {
+    const f = await factsFixture('invalid-facts');
+    for (const response of [
+      ...['source', 'diagnosis', 'score', 'professionalApproved'].map(key => ({ ...factInput, [key]: true })),
+      { ...factInput, devices: [] }, { ...factInput, devices: ['UNKNOWN'] },
+      { ...factInput, historicalDurationBand: 'A' },
+    ]) {
+      const before = await businessSnapshot(f);
+      const rejected = await respond(f, 'A1001', response);
+      expect(rejected.statusCode, rejected.body).toBe(422);
+      expect(rejected.json().code).toBe('SCENE_RESPONSE_INVALID');
+      expect(await businessSnapshot(f)).toEqual(before);
+    }
+    const other = await loginWithLabel(app, 'b04-outsider');
+    const before = await businessSnapshot(f);
+    expect((await getNode(f, 'A1001', other.token)).statusCode).toBe(404);
+    expect(await businessSnapshot(f)).toEqual(before);
+  });
+
+  it.each([null, {}, {
+    authorityDocument: 'Docs/V1产品需求.md', authorityDocumentVersion: 'v3.9',
+    sourceBlob: '139cbe39153fcc5303b46a9d0f2b77e37a547030',
+    sectionHeading: '原始需求正文镜像 / A1001', contentVersion: 'mismatch',
+  }])('B04-38-B actual resolver rejects registration %j through the PG-backed HTTP read', async binding => {
+    const f = await factsFixture('bad-binding');
+    const before = await businessSnapshot(f);
+    registrationOverride.enabled = true;
+    registrationOverride.value = binding;
+    try {
+      const content = await contentOf(f, 'A1001');
+      expect(content).toMatchObject({ availability: 'UNAVAILABLE', authorityKind: null, provenance: null, body: null, question: null });
+      expect(content.missing.map((entry: any) => entry.contentKind)).toEqual(binding && 'contentVersion' in binding
+        ? ['APPROVED_CONTENT_VERSION'] : ['NODE_CONTENT_NOT_REGISTERED', 'APPROVED_CONTENT_VERSION']);
+      expect(await businessSnapshot(f)).toEqual(before);
+    } finally {
+      registrationOverride.enabled = false;
+      registrationOverride.value = null;
+    }
   });
 
   it('R07-CONTENT-04 fails closed for unregistered structured nodes and rejects unknown nodes', async () => {

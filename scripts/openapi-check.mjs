@@ -14,6 +14,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { execSync } from 'node:child_process';
 import { normalize } from './lib/openapi-normalize.mjs';
+import { compareReviewOpenApi } from './lib/review-openapi-equivalence.mjs';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const GENERATED = join(ROOT, 'packages', 'generated', 'openapi.json');
@@ -129,6 +130,14 @@ const FROZEN_DOCS = [
   {
     label: 'phase4-caregiver-plan-history',
     path: join(ROOT, 'specs', 'phase4-caregiver-action-plan', 'contracts', 'caregiver-plan-history.openapi.yaml'),
+  },
+  {
+    label: 'phase4-caregiver-execution-feedback',
+    path: join(ROOT, 'specs', 'phase4-caregiver-action-plan', 'contracts', 'caregiver-execution-feedback.openapi.yaml'),
+  },
+  {
+    label: 'phase4-caregiver-review-open-read',
+    path: join(ROOT, 'specs', 'phase4-caregiver-action-plan', 'contracts', 'caregiver-review-open-read.openapi.yaml'),
   },
   {
     label: 'phase5-c3-staff-assignment-control-plane',
@@ -391,6 +400,14 @@ function main() {
   const unionOps = new Set();
   const unionSchemas = new Set();
   for (const doc of frozenDocs) {
+    if (doc.label === 'phase4-caregiver-review-open-read') {
+      let result;
+      try { result = compareReviewOpenApi(doc.spec, generated); } catch (error) { fail(error.message); }
+      for (const op of result.operations) unionOps.add(op);
+      for (const name of result.schemas) unionSchemas.add(name);
+      console.log('Review Audit 1 acknowledged UUID/UTC pattern differences:', JSON.stringify(result.acknowledgedPatterns));
+      continue;
+    }
     const result = compareSubset(
       doc.spec,
       generated,

@@ -11,6 +11,8 @@ import { goalResponsibilityMigration } from '../setup/migrations.js';
 import {
   phase4DraftGatewayApplied, phase4PlanActivationApplied, phase4PlanActivationAuditEvents,
   phase4PlanActivationCaseEvents, phase4PlanActivationCommands,
+  phase4CheckinApplied, phase4CheckinAuditEvents, phase4CheckinCommands,
+  phase4ReviewApplied, phase4ReviewAuditEvents, phase4ReviewCommands,
 } from '../setup/phase4-migration-inventory.js';
 
 const EXPECTED_AUDIT_EVENTS = [
@@ -177,6 +179,8 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
     const planActivation = await phase4PlanActivationApplied(admin);
     expect(new Set(values)).toEqual(new Set([
       ...EXPECTED_AUDIT_EVENTS, ...(planActivation ? phase4PlanActivationAuditEvents : []),
+      ...(await phase4CheckinApplied(admin) ? phase4CheckinAuditEvents : []),
+      ...(await phase4ReviewApplied(admin) ? phase4ReviewAuditEvents : []),
     ]));
   });
 
@@ -198,6 +202,8 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
       ...(migration?.applied ? ['GOAL_RESPONSIBILITY_CONFIRM', 'GOAL_RESPONSIBILITY_RETRACT'] : []),
       ...(gatewayApplied ? ['CASE_SELECT_INTERVENTION', 'CASE_PROPOSE_PLAN'] : []),
       ...(planActivation ? phase4PlanActivationCommands : []),
+      ...(await phase4CheckinApplied(admin) ? phase4CheckinCommands : []),
+      ...(await phase4ReviewApplied(admin) ? phase4ReviewCommands : []),
     ]));
   });
 

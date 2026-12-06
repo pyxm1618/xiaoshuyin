@@ -11,6 +11,8 @@ import { createHash } from 'node:crypto';
  * registry drifting from the type.
  */
 export const IDEMPOTENCY_COMMAND_TYPES = [
+  'CASE_RECORD_EXECUTION',
+  'CASE_OPEN_REVIEW',
   'FAMILY_CREATE',
   'MEMBER_CREATE',
   'MEMBER_UPDATE',
