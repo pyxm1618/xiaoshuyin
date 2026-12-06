@@ -116,6 +116,24 @@
       "observedFailure": "All 4 Audit 2 behavioral regression blocks failed on audited head 88cf3aba: fabricated AUTHENTIC_031_EXECUTION accepted, substituted STREAM_SAFE binding emitted, tampered evaluation.policyVersion=99 emitted, and revoked RAG fallback via disclosedSourceRefs emitted.",
       "outputSha256": "93bac43ead6f206ed04e7411acd6a30647cac5ade117116675e40f29a507adf1"
     },
+    "audit2BoundedReauditRedOnHeadA0c24119": {
+      "auditedHead": "a0c24119eb0f0b4fc7ffa1448bde66455f8bc203",
+      "auditComment": "https://github.com/pyxm1618/xiaoshuyin/pull/364#issuecomment-7450626120",
+      "residualFindings": [
+        "MAJOR-02",
+        "MAJOR-03",
+        "MAJOR-04"
+      ],
+      "command": "bunx vitest run tests/ai/decision-response-release.test.ts tests/architecture/decision-response-release-scope.test.ts",
+      "exitCode": 1,
+      "filesFailed": 1,
+      "filesPassed": 1,
+      "testsPassed": 19,
+      "testsFailed": 4,
+      "testsSkipped": 0,
+      "observedFailure": "All 4 residual cases failed on head a0c24119: substituted STREAM_SAFE with omitted policy/channel streaming fields emitted, missing responseModel allowed arbitrary pinned label model, missing generatedContentLabelRecord.responseId emitted, and v1->v2 Decision source drift emitted via disclosedSourceRefs.",
+      "outputSha256": "645a054fefa7331e13f277d2a44d8326614919591600c30a25f70393ee7e0a44"
+    },
     "green": {
       "tasks": [
         "T3202",
@@ -125,14 +143,14 @@
       "command": "bunx vitest run tests/ai/decision-response-release.test.ts tests/architecture/decision-response-release-scope.test.ts tests/ai/task-runtime-contracts.test.ts tests/ai/task-runtime-budget-candidate.test.ts tests/ai/task-model-registry.test.ts tests/ai/context-builder.test.ts tests/architecture/dialogue-run-ingress-scope.test.ts tests/architecture/task-model-registry-boundary.test.ts tests/architecture/context-builder-boundary.test.ts tests/architecture/ai-task-runtime-scope.test.ts",
       "exitCode": 0,
       "filesPassed": 10,
-      "testsPassed": 243,
+      "testsPassed": 248,
       "testsFailed": 0,
       "testsSkipped": 0,
-      "outputSha256": "fa4716231f4990537e2f06fe7d9422a915cdfcbcbfc0b46b67c209bff51d02d2",
+      "outputSha256": "c2710bcdd1b3ced6421b53cd1d2007d2d76ef8027e76f2cea5114fabdff6b37c",
       "coverage": {
-        "T3202_and_MAJOR_01": "Dual-schema validation (JSON Schema + 031 validateTaskCandidate), bindTaskRequest consumption, rejection of unauthenticated AUTHENTIC_031_EXECUTION claims in Group A, bound proofBinding verification against request/candidate/revisions, consent subject/purpose matching, boundRequest.sources consistency with authorizedSourceRefs/requiredSourceRefs, scoped Decision-level response intents (preventing BOUNDED_CLARIFICATION intent expansion while preserving valid alternate owner scopes).",
-        "T3203_and_MAJOR_02_03_04": "§18.3 13-field release binding derivation + in-gate integrity re-derivation preventing substituted STREAM_SAFE, expanded intents/audience, lowered obligations, synchronized stale versions, mode/stage mismatch, and drifted sessionEpoch; full binding of ComplianceEvaluationResult policyVersion/featureCode/contractRevision/effective window, separate/guardian/minor/disclosure/label/reminder obligations, distinct Response model label provenance, A4003 adult-only SIMULATION; removal of historical decision scope fallback for RAG disclosures while preserving explicit current non-RAG disclosures; sequential priorEmittedUnits runId/responseId/unitId/index/sha256 parity and full independent review binding to decisionId/intent/audience. Deterministic releaseId replay equivalence is noted as stateless check parity only, not Group B durable idempotent delivery.",
-        "T3204": "Shared chain budget via actual 031 assessAttemptBudget (acceptedAtMs anchoring, carried prior calls/tokens/cost, 2/3 call caps, single safe TRANSIENT_NOT_SENT retry, UNKNOWN cost/failure refusal), architecture scope isolation (only 2 admitted modules, zero production callers, zero forbidden I/O/DB/SDK/registry/builder edges, Slice 30 status-only ingress preserved), 028/029/031 regressions."
+        "T3202_and_MAJOR_01": "Closed in bounded re-audit; dual-schema validation, bindTaskRequest consumption, rejection of unauthenticated AUTHENTIC_031_EXECUTION claims in Group A, bound proofBinding verification, consent subject/purpose matching, boundRequest.sources consistency, and Decision-scoped response intents.",
+        "T3203_and_MAJOR_02_03_04": "§18.3 13-field release binding + explicit streaming/impact/scope authority required (omitted fields fail closed); required responseModel & generatedContentLabelRecord.responseId binding for labeled outputs while supporting distinct Response vs Decision models; unified source currentness & Decision version drift enforcement across both referencedSourceIds and disclosedSourceRefs (RAG & non-RAG); sequential priorEmittedUnits and full review binding.",
+        "T3204": "Shared chain budget via actual 031 assessAttemptBudget, architecture scope isolation (only 2 admitted modules, zero production callers), 028/029/031 regressions."
       }
     },
     "otherLocalChecks": [
@@ -166,8 +184,8 @@
     "contentSha256": {
       ".specify/change-bindings/032-decision-response-release-mechanics.json": "df5ecfe163f46ef2a830ae748f66249a1feea641da0a936a981c516847e70e7b",
       "apps/server/api/src/ai/decision-response-release/decision.ts": "926a9e4e56d8711b293d2ef052c2bed9443bb81ef356e839a57b4e8421cf8d9b",
-      "apps/server/api/src/ai/decision-response-release/release.ts": "ba1a2f3a96fe31d6509a907def622883a42b7b07ac1c2cb3e97181a0faddff31",
-      "tests/ai/decision-response-release.test.ts": "b628ae3e1654012d97ef3aedc9468bd5ececdab940d33e5b3fa28316fb9586f9",
+      "apps/server/api/src/ai/decision-response-release/release.ts": "3557e7f5b71dd188a35de8971c3506186b2f94b64c90a3c3879c9c14483a002d",
+      "tests/ai/decision-response-release.test.ts": "de6cc2a8fd05516c9d8368076eecded1a95c17cf2729974bc97a239bbe4f9097",
       "tests/architecture/decision-response-release-scope.test.ts": "609123f6281c312cb102b1db96407609e9b914b48489de800faa698bd0e17450"
     },
     "scopeLimits": {

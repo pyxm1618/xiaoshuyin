@@ -405,6 +405,12 @@ function makeReleaseInput(
       responseId,
       runId: decision.runId,
       decisionId: decision.decisionId,
+      responseModel: {
+        provider: 'controlled-provider',
+        modelId: 'controlled-model',
+        modelRevision: 'model-r1',
+        modelRouteVersion: 'route-v1',
+      },
       stage: overrides.stage ?? (bindingOutcome.binding.release_mode === 'BUFFERED_REVIEW' ? 'FULL_BUFFER_FINAL' : 'STREAM_UNIT'),
       completeness: overrides.completeness ?? (bindingOutcome.binding.release_mode === 'BUFFERED_REVIEW' ? 'FULL_RESPONSE' : 'COMPLETE_SEMANTIC_UNIT'),
       unitId: `unit-${overrides.priorEmittedUnits?.length ?? 0}`,
@@ -439,6 +445,12 @@ function makeReleaseInput(
       policyVersion: 'policy-v1',
       packageVersion: 'scene-pkg-v1',
       policyActive: true,
+      policyImpactLevel: overrides.policyOverrides?.impactLevel ?? decision.impactLevel,
+      policyStreamingAllowed: overrides.policyOverrides?.streamingAllowed ?? true,
+      policyAllowedResponseIntents:
+        overrides.policyOverrides?.allowedResponseIntents ?? ['explain_approved_knowledge', 'ask_one_question'],
+      policyAllowedAudience: overrides.policyOverrides?.allowedAudience ?? ['GUARDIAN'],
+      channelSupportsStreaming: overrides.bindingChannelSupportsStreaming ?? true,
       modelRouteVersion: 'route-v1',
       compliance: {
         compliancePolicyVersion: '1',
@@ -455,6 +467,7 @@ function makeReleaseInput(
           recorded: true,
           labelId: 'label-1',
           runId: decision.runId,
+          responseId,
           contentDigest,
           modelId: 'controlled-model',
           modelRevision: 'model-r1',
@@ -1765,17 +1778,27 @@ describe('Audit 2 behavioral regressions (MAJOR-01 to MAJOR-04)', () => {
     expect(expiredCompliance.outcome).not.toBe('EMIT_ALLOWED');
     expect(sinkEmit).not.toHaveBeenCalled();
 
-    // 4. 正向边界：Response 独立模型不同于 Decision 模型时，标签 provenance 绑定 Response 模型即可合法放行
+    // 4. 正向边界：Response 独立模型不同于 Decision 模型时，双方均具备有效身份与标签绑定即可合法放行
     const distinctResponseModelInput = makeReleaseInput(decision);
     const distinctOutcome = releaseUnitToTestSink(
       {
         ...distinctResponseModelInput,
+        response: {
+          ...distinctResponseModelInput.response,
+          responseModel: {
+            provider: 'controlled-provider-2',
+            modelId: 'controlled-response-model',
+            modelRevision: 'resp-model-r2',
+            modelRouteVersion: 'route-v1',
+          },
+        },
         currentAuthority: {
           ...distinctResponseModelInput.currentAuthority,
           compliance: {
             ...distinctResponseModelInput.currentAuthority.compliance!,
             generatedContentLabelRecord: {
               ...distinctResponseModelInput.currentAuthority.compliance!.generatedContentLabelRecord!,
+              responseId: distinctResponseModelInput.response.responseId,
               modelId: 'controlled-response-model',
               modelRevision: 'resp-model-r2',
             },
@@ -2160,5 +2183,305 @@ describe('Audit 2 behavioral regressions (MAJOR-01 to MAJOR-04)', () => {
       emitted: false,
     });
     expect(sinkEmit).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('Bounded re-audit residual failures (MAJOR-02, MAJOR-03, MAJOR-04)', () => {
+  it('Residual MAJOR-02: blocks STREAM_SAFE when currentAuthority omits explicit streaming/impact/channel authorization after buffered derivation', () => {
+    const decision = getEligibleDecision();
+    const sinkEmit = vi.fn();
+
+    const bufferedBinding = deriveReleaseBinding({
+      decision,
+      authorizationDecision: 'ALLOW',
+      safetyDecision: makeSafetyAllow(3),
+      safetyStatus: 'OPEN',
+      policy: {
+        active: true,
+        policyVersion: 'policy-v1',
+        packageVersion: 'scene-pkg-v1',
+        impactLevel: 'ordinary',
+        streamingAllowed: true,
+        allowedResponseIntents: ['explain_approved_knowledge'],
+        allowedAudience: ['GUARDIAN'],
+      },
+      compliance: {
+        compliancePolicyVersion: '1',
+        evaluation: makeComplianceEvaluation(),
+        supportedObligations: DEFAULT_SUPPORTED_OBLIGATIONS,
+        ageBand: 'ADULT',
+        minorMode: false,
+      },
+      caseVersion: 3,
+      contextRevision: 'context-v2',
+      consentVersion: 'consent-v1',
+      channelSupportsStreaming: false,
+    });
+    expect(bufferedBinding.status).toBe('BOUND');
+    if (bufferedBinding.status !== 'BOUND') return;
+    expect(bufferedBinding.binding.release_mode).toBe('BUFFERED_REVIEW');
+
+    const base = makeReleaseInput(decision);
+    const {
+      policyImpactLevel: _omitImpact,
+      policyStreamingAllowed: _omitPolicyStream,
+      channelSupportsStreaming: _omitChannelStream,
+      ...authorityWithoutExplicitStreamProof
+    } = base.currentAuthority as typeof base.currentAuthority & {
+      policyImpactLevel?: 'ordinary' | 'high_impact';
+      policyStreamingAllowed?: boolean;
+      channelSupportsStreaming?: boolean;
+    };
+
+    const substitutedStream = releaseUnitToTestSink(
+      {
+        ...base,
+        binding: { ...bufferedBinding.binding, release_mode: 'STREAM_SAFE' },
+        response: {
+          ...base.response,
+          stage: 'STREAM_UNIT',
+          completeness: 'COMPLETE_SEMANTIC_UNIT',
+        },
+        currentAuthority: authorityWithoutExplicitStreamProof,
+      },
+      { emit: sinkEmit },
+    );
+    expect(substitutedStream.outcome).toBe('BLOCKED');
+    expect(substitutedStream.emitted).toBe(false);
+    expect(sinkEmit).not.toHaveBeenCalled();
+  });
+
+  it('Residual MAJOR-03 (case 1): blocks required label when response.responseModel is missing even if label uses arbitrary pinned model', () => {
+    const decision = getEligibleDecision();
+    const sinkEmit = vi.fn();
+    const base = makeReleaseInput(decision);
+    const { responseModel: _omitResponseModel, ...responseWithoutModel } = base.response;
+
+    const missingResponseModel = releaseUnitToTestSink(
+      {
+        ...base,
+        response: responseWithoutModel,
+        currentAuthority: {
+          ...base.currentAuthority,
+          compliance: {
+            ...base.currentAuthority.compliance!,
+            generatedContentLabelRecord: {
+              ...base.currentAuthority.compliance!.generatedContentLabelRecord!,
+              responseId: base.response.responseId,
+              modelId: 'other-model',
+              modelRevision: 'r99',
+            },
+          },
+        },
+      },
+      { emit: sinkEmit },
+    );
+    expect(missingResponseModel.outcome).toBe('BLOCKED');
+    expect(missingResponseModel.emitted).toBe(false);
+    expect(sinkEmit).not.toHaveBeenCalled();
+  });
+
+  it('Residual MAJOR-03 (case 2): blocks required label when generatedContentLabelRecord.responseId is omitted', () => {
+    const decision = getEligibleDecision();
+    const sinkEmit = vi.fn();
+    const base = makeReleaseInput(decision);
+    const { responseId: _omitLabelResponseId, ...labelWithoutResponseId } =
+      base.currentAuthority.compliance!.generatedContentLabelRecord!;
+
+    const missingLabelResponseId = releaseUnitToTestSink(
+      {
+        ...base,
+        response: {
+          ...base.response,
+          responseModel: {
+            provider: 'controlled-provider',
+            modelId: 'controlled-response-model',
+            modelRevision: 'resp-model-r2',
+            modelRouteVersion: 'route-v1',
+          },
+        },
+        currentAuthority: {
+          ...base.currentAuthority,
+          compliance: {
+            ...base.currentAuthority.compliance!,
+            generatedContentLabelRecord: {
+              ...labelWithoutResponseId,
+              modelId: 'controlled-response-model',
+              modelRevision: 'resp-model-r2',
+            },
+          },
+        },
+      },
+      { emit: sinkEmit },
+    );
+    expect(missingLabelResponseId.outcome).toBe('BLOCKED');
+    expect(missingLabelResponseId.emitted).toBe(false);
+    expect(sinkEmit).not.toHaveBeenCalled();
+  });
+
+  it('Residual MAJOR-04: rejects v1->v2 Decision source version drift even when disclosed via disclosedSourceRefs with v2', () => {
+    const decision = getEligibleDecision();
+    const sinkEmit = vi.fn();
+    const base = makeReleaseInput(decision);
+
+    const driftedDisclosed = releaseUnitToTestSink(
+      {
+        ...base,
+        response: {
+          ...base.response,
+          referencedSourceIds: [],
+          disclosedSourceRefs: [{ id: SOURCE_ID, version: 'source-v2', reason: 'PARAPHRASE' }],
+        },
+        currentAuthority: {
+          ...base.currentAuthority,
+          currentRagAllowSet: [
+            {
+              id: SOURCE_ID,
+              version: 'source-v2',
+              state: 'CURRENT',
+              ageAndStageApplicable: true,
+              allowedUse: 'PROCESS_AND_DISCLOSE',
+              disclosableToAudiences: ['GUARDIAN'],
+            },
+          ],
+        },
+      },
+      { emit: sinkEmit },
+    );
+    expect(driftedDisclosed.outcome).toBe('STALE');
+    expect(driftedDisclosed.reasonCode).toBe('SOURCE_VERSION_DRIFT');
+    expect(driftedDisclosed.emitted).toBe(false);
+    expect(sinkEmit).not.toHaveBeenCalled();
+  });
+
+  it('Additional invariant guards: missing scope authority, floating/mismatched responseModel route, and consistent non-RAG drift', () => {
+    const decision = getEligibleDecision();
+    const sinkEmit = vi.fn();
+    const base = makeReleaseInput(decision);
+
+    // 1. 缺失 policyAllowedResponseIntents / policyAllowedAudience 时不得放行
+    const { policyAllowedResponseIntents: _omitIntents, ...withoutScopeIntents } = base.currentAuthority;
+    expect(
+      releaseUnitToTestSink(
+        { ...base, currentAuthority: withoutScopeIntents },
+        { emit: sinkEmit },
+      ),
+    ).toMatchObject({ outcome: 'BLOCKED', reasonCode: 'RELEASE_SCOPE_AUTHORITY_MISSING', emitted: false });
+
+    // 2. responseModel 使用浮动版本 (latest) 或 route 版本不匹配时不得放行
+    expect(
+      releaseUnitToTestSink(
+        {
+          ...base,
+          response: {
+            ...base.response,
+            responseModel: {
+              provider: 'controlled-provider',
+              modelId: 'controlled-model:latest',
+              modelRevision: 'model-r1',
+              modelRouteVersion: 'route-v1',
+            },
+          },
+        },
+        { emit: sinkEmit },
+      ),
+    ).toMatchObject({ outcome: 'BLOCKED', reasonCode: 'RESPONSE_MODEL_IDENTITY_MISSING', emitted: false });
+
+    expect(
+      releaseUnitToTestSink(
+        {
+          ...base,
+          response: {
+            ...base.response,
+            responseModel: {
+              provider: 'controlled-provider',
+              modelId: 'controlled-model',
+              modelRevision: 'model-r1',
+              modelRouteVersion: 'route-v99',
+            },
+          },
+        },
+        { emit: sinkEmit },
+      ),
+    ).toMatchObject({ outcome: 'STALE', reasonCode: 'RESPONSE_MODEL_ROUTE_MISMATCH', emitted: false });
+
+    // 3. 正向控制：非 RAG 来源与 Decision 绑定的非 RAG 同版本披露合法放行；若非 RAG 发生 v1->v2 漂移同样 STALE
+    const nonRagDecision = getEligibleDecision({
+      evidenceContext: {
+        hasSourceConflict: false,
+        unknownEvidenceCodes: [],
+        conflictingSourceIds: [],
+        sourcePolicies: [
+          {
+            id: SOURCE_ID,
+            version: 'source-v1',
+            sourceKind: 'DOMAIN_NON_RAG',
+            state: 'CURRENT',
+            allowedUse: 'PROCESS_AND_DISCLOSE',
+            disclosableToAudiences: ['GUARDIAN'],
+            ageAndStageApplicable: true,
+            derivedFromCrossMember: false,
+            factStatus: 'CONFIRMED_FACT',
+          },
+        ],
+      },
+    });
+    const nonRagBase = makeReleaseInput(nonRagDecision, {
+      referencedSourceIds: [],
+      disclosedSourceRefs: [{ id: SOURCE_ID, version: 'source-v1', reason: 'PARAPHRASE' }],
+    });
+    const nonRagSameVersionAllowed = releaseUnitToTestSink(
+      {
+        ...nonRagBase,
+        currentAuthority: {
+          ...nonRagBase.currentAuthority,
+          currentRagAllowSet: [],
+          currentNonRagSources: [
+            {
+              id: SOURCE_ID,
+              version: 'source-v1',
+              state: 'CURRENT',
+              ageAndStageApplicable: true,
+              allowedUse: 'PROCESS_AND_DISCLOSE',
+              disclosableToAudiences: ['GUARDIAN'],
+            },
+          ],
+        },
+      },
+      { emit: sinkEmit },
+    );
+    expect(nonRagSameVersionAllowed).toMatchObject({ outcome: 'EMIT_ALLOWED', emitted: true });
+    expect(sinkEmit).toHaveBeenCalledTimes(1);
+
+    const nonRagDrifted = releaseUnitToTestSink(
+      {
+        ...nonRagBase,
+        response: {
+          ...nonRagBase.response,
+          disclosedSourceRefs: [{ id: SOURCE_ID, version: 'source-v2', reason: 'PARAPHRASE' }],
+        },
+        currentAuthority: {
+          ...nonRagBase.currentAuthority,
+          currentRagAllowSet: [],
+          currentNonRagSources: [
+            {
+              id: SOURCE_ID,
+              version: 'source-v2',
+              state: 'CURRENT',
+              ageAndStageApplicable: true,
+              allowedUse: 'PROCESS_AND_DISCLOSE',
+              disclosableToAudiences: ['GUARDIAN'],
+            },
+          ],
+        },
+      },
+      { emit: sinkEmit },
+    );
+    expect(nonRagDrifted).toMatchObject({
+      outcome: 'STALE',
+      reasonCode: 'SOURCE_VERSION_DRIFT',
+      emitted: false,
+    });
+    expect(sinkEmit).toHaveBeenCalledTimes(1);
   });
 });
