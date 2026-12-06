@@ -400,7 +400,7 @@ async function assertFinding15SecurityDefinerPosture(
       });
     }
     if (key === 'app.lock_caregiver_protected_write_key') {
-      expect(row).toMatchObject({ signature: 'text, text, uuid, uuid', result_type: 'timestamp with time zone', volatility: 'v' });
+      expect(row).toMatchObject({ signature: 'text, text, uuid, uuid, bytea', result_type: 'timestamp with time zone', volatility: 'v' });
     }
     if (key === 'app.lock_professional_publication_use') {
       expect(row).toMatchObject({ signature: 'jsonb', result_type: 'boolean', volatility: 'v' });
