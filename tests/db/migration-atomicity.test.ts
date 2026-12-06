@@ -315,6 +315,17 @@ async function assertFinding15SecurityDefinerPosture(
     });
   }
 
+  const { rows: [{ applied: protectedWriteLocksApplied }] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    ['075_phase4_caregiver_protected_write_locks.sql'],
+  );
+  if (protectedWriteLocksApplied) {
+    expectedDefiners['app.lock_caregiver_protected_write_key'] = {
+      searchPath: 'pg_catalog, public, pg_temp',
+      appExecute: true,
+    };
+  }
+
   await expectPhase4ReviewInventory(client);
   if (await phase4ReviewApplied(client)) {
     for (const [name, { appExecute }] of Object.entries(REVIEW_DEFINERS)) {
@@ -387,6 +398,9 @@ async function assertFinding15SecurityDefinerPosture(
         result_type: 'TABLE(valid boolean, valid_until timestamp with time zone)',
         volatility: 'v',
       });
+    }
+    if (key === 'app.lock_caregiver_protected_write_key') {
+      expect(row).toMatchObject({ signature: 'text, text, uuid, uuid, bytea', result_type: 'timestamp with time zone', volatility: 'v' });
     }
     if (key === 'app.lock_professional_publication_use') {
       expect(row).toMatchObject({ signature: 'jsonb', result_type: 'boolean', volatility: 'v' });

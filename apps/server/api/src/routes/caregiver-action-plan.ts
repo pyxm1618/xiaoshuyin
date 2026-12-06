@@ -20,6 +20,7 @@ import { confirmCaregiverActionPlan, getCaregiverDraftVersion, listCaregiverInte
   recordCaregiverPlanFeasibility, selectCaregiverIntervention, type CaregiverProtectiveFactsResolver,
   recordCaregiverPlanCheckin, listCaregiverPlanTasks, listCaregiverPlanFollowups,
   openCaregiverPlanReview, listCaregiverPlanReviews } from '../services/caregiver-action-plan.js';
+import type { ProtectedInterventionUseLedger } from '../services/intervention-professional-authority.js';
 
 const commandHeaders = z.object({
   'if-match': z.string().regex(/^"case-v[1-9][0-9]{0,9}"$/),
@@ -56,6 +57,7 @@ function readCommand(request: FastifyRequest, sessionSecret: string) {
 
 export function registerCaregiverActionPlanRoutes(
   app: FastifyInstance, pool: pg.Pool, sessionSecret: string, protectiveFacts?: CaregiverProtectiveFactsResolver,
+  protectedUseLedger?: ProtectedInterventionUseLedger,
 ): void {
   app.get('/api/v1/cases/:id/interventions', {
     onRequest: app.authenticate,
@@ -76,14 +78,10 @@ export function registerCaregiverActionPlanRoutes(
       },
     },
   }, async (request, reply) => {
-    const actor = request.actor;
-    if (!actor?.accountId || !actor.personId) {
-      throw Object.assign(new Error('UNAUTHENTICATED'), { code: 'UNAUTHENTICATED', statusCode: 401 });
-    }
-    const { accountId, personId } = actor;
+    const identity = readCaregiverSession(request, sessionSecret);
     const caseId = (request.params as { id: string }).id.toLowerCase();
     const result = await listCaregiverInterventionOptions(
-      pool, { actor: { accountId, personId }, caseId },
+      pool, { ...identity, caseId }, protectedUseLedger,
     );
     return reply.header('Cache-Control', 'no-store').send(result);
   });
@@ -102,7 +100,7 @@ export function registerCaregiverActionPlanRoutes(
   }, async (request, reply) => {
     const { id, code } = request.params as { id: string; code: string };
     const body = request.body as z.infer<typeof CaregiverInterventionSelectionRequest>;
-    const selection = await selectCaregiverIntervention(pool, { ...readCommand(request, sessionSecret), caseId: id.toLowerCase() }, code, body);
+    const selection = await selectCaregiverIntervention(pool, { ...readCommand(request, sessionSecret), caseId: id.toLowerCase() }, code, body, protectedUseLedger);
     return reply.code(201).header('ETag', caseVersionEtag(selection.caseVersion))
       .header('Cache-Control', 'no-store').send(selection);
   });
@@ -121,7 +119,7 @@ export function registerCaregiverActionPlanRoutes(
   }, async (request, reply) => {
     const { id } = request.params as { id: string };
     const body = request.body as z.infer<typeof CaregiverPlanProposalRequest>;
-    const draft = await proposeCaregiverActionPlan(pool, { ...readCommand(request, sessionSecret), caseId: id.toLowerCase() }, body);
+    const draft = await proposeCaregiverActionPlan(pool, { ...readCommand(request, sessionSecret), caseId: id.toLowerCase() }, body, protectedUseLedger);
     return reply.code(201).header('ETag', caseVersionEtag(draft.caseVersion))
       .header('Cache-Control', 'no-store').send(draft);
   });
@@ -141,7 +139,7 @@ export function registerCaregiverActionPlanRoutes(
     const { id } = request.params as z.infer<typeof planParams>;
     const command = readCommand(request, sessionSecret);
     const body = request.body as z.infer<typeof CaregiverPlanFeasibilityRequest>;
-    const result = await recordCaregiverPlanFeasibility(pool, { ...command, planVersionId: id }, body, protectiveFacts);
+    const result = await recordCaregiverPlanFeasibility(pool, { ...command, planVersionId: id }, body, protectiveFacts, protectedUseLedger);
     return reply.header('ETag', caseVersionEtag(command.expectedCaseVersion))
       .header('Cache-Control', 'no-store').send(result);
   });
@@ -158,7 +156,7 @@ export function registerCaregiverActionPlanRoutes(
     const { id } = request.params as z.infer<typeof planParams>;
     const command = readCommand(request, sessionSecret);
     const body = request.body as z.infer<typeof CaregiverPlanConfirmationRequest>;
-    const active = await confirmCaregiverActionPlan(pool, { ...command, planVersionId: id }, body, protectiveFacts);
+    const active = await confirmCaregiverActionPlan(pool, { ...command, planVersionId: id }, body, protectiveFacts, protectedUseLedger);
     return reply.header('ETag', caseVersionEtag(active.caseVersion))
       .header('Cache-Control', 'no-store').send(active);
   });
@@ -177,7 +175,7 @@ export function registerCaregiverActionPlanRoutes(
   }, async (request, reply) => {
     const identity = readCaregiverSession(request, sessionSecret);
     const planVersionId = (request.params as { id: string }).id.toLowerCase();
-    const version = await getCaregiverDraftVersion(pool, { ...identity, planVersionId }, protectiveFacts);
+    const version = await getCaregiverDraftVersion(pool, { ...identity, planVersionId }, protectiveFacts, protectedUseLedger);
     return reply.header('Cache-Control', 'no-store').send(version);
   });
   const feedbackErrors = {
@@ -195,7 +193,7 @@ export function registerCaregiverActionPlanRoutes(
   }, async (request, reply) => {
     const { id: caseId } = request.params as z.infer<typeof planParams>;
     const { planVersionId } = request.query as z.infer<typeof executionQuery>;
-    const result = await listCaregiverPlanTasks(pool, { ...readCaregiverSession(request, sessionSecret), caseId, planVersionId }, protectiveFacts);
+    const result = await listCaregiverPlanTasks(pool, { ...readCaregiverSession(request, sessionSecret), caseId, planVersionId }, protectiveFacts, protectedUseLedger);
     return reply.header('ETag', caseVersionEtag(result.caseVersion)).header('Cache-Control', 'no-store').send(result.collection);
   });
   app.get('/api/v1/cases/:id/followups', {
@@ -205,7 +203,7 @@ export function registerCaregiverActionPlanRoutes(
   }, async (request, reply) => {
     const { id: caseId } = request.params as z.infer<typeof planParams>;
     const { planVersionId } = request.query as z.infer<typeof executionQuery>;
-    const result = await listCaregiverPlanFollowups(pool, { ...readCaregiverSession(request, sessionSecret), caseId, planVersionId });
+    const result = await listCaregiverPlanFollowups(pool, { ...readCaregiverSession(request, sessionSecret), caseId, planVersionId }, protectedUseLedger);
     return reply.header('ETag', caseVersionEtag(result.caseVersion)).header('Cache-Control', 'no-store').send(result.collection);
   });
   app.post('/api/v1/cases/:id/checkins', {
@@ -224,7 +222,7 @@ export function registerCaregiverActionPlanRoutes(
   }, async (request, reply) => {
     const { id: caseId } = request.params as z.infer<typeof planParams>;
     const body = request.body as z.infer<typeof CaregiverCheckinRequest>;
-    const result = await recordCaregiverPlanCheckin(pool, { ...readCommand(request, sessionSecret), caseId }, body, protectiveFacts);
+    const result = await recordCaregiverPlanCheckin(pool, { ...readCommand(request, sessionSecret), caseId }, body, protectiveFacts, protectedUseLedger);
     return reply.code(201).header('ETag', caseVersionEtag(result.caseVersion)).header('Cache-Control', 'no-store').send(result.receipt);
   });
   const reviewErrors = { 401: CaregiverReviewUnauthenticated, 404: CaregiverReviewNotFound,

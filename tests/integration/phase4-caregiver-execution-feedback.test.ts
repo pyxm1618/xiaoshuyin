@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
-import type { CaregiverProtectiveFactsResolver } from '../../apps/server/api/src/services/caregiver-action-plan.js';
+import type { ReadProtectedCaregiverGoalFacts } from '../../apps/server/api/src/services/caregiver-action-plan.js';
 import { createInterventionDefinitionCandidate } from '../../apps/server/api/src/services/intervention-definitions.js';
 import { enterSafetyHold } from '../../apps/server/api/src/safety/enter-safety-hold.js';
 import { resolveRisk } from '../../apps/server/api/src/safety/resolve-risk.js';
@@ -18,20 +18,26 @@ import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
 import { createAdminPool } from '../setup/db.js';
 import { auth, commandHeaders, createFamily, createMember, login, type LoginResult } from '../setup/api.js';
 import { createCase } from '../setup/participation.js';
-import { interventionSemantic, professionalProof, TEST_ONLY_QUALIFICATION_PROVIDER } from '../support/intervention.js';
+import { interventionSemantic, TEST_ONLY_QUALIFICATION_PROVIDER } from '../support/intervention.js';
+import {
+  createPublicationRegistryLedger,
+  publishProtectedIntervention,
+  type ProtectedPublication,
+  readIsolatedProtectedGoal,
+} from '../support/protected-publication.js';
 
 type EligibilityOwner = typeof import('../../apps/server/api/src/services/intervention-eligibility.js');
-type ProfessionalProvider = NonNullable<Parameters<EligibilityOwner['verifyCaregiverCatalogReleaseSet']>[2]>;
 type FixtureAuthority = {
   familyId: string; personId: string; release: { definitionId: string; definitionVersion: number; contentHash: string };
-  provider: ProfessionalProvider; protectiveState: 'PASS' | 'BLOCK'; protectiveAvailable: boolean;
+  publication: ProtectedPublication | null;
+  protectiveState: 'PASS' | 'BLOCK'; protectiveAvailable: boolean;
   protectiveExpiry: string | null;
   beforeProtectiveFacts?: (tx: pg.PoolClient) => Promise<void>;
-  releaseLive: boolean;
   executionPlan?: { id: string; contentHash: string };
   isolatedExecutionAuthority: boolean;
   protectiveTransform?: (facts: any[]) => any[];
 };
+const publications = createPublicationRegistryLedger();
 const owners = vi.hoisted(() => ({
   releases: [] as { scenePackageVersion: string; definitionId: string; definitionVersion: number; contentHash: string }[],
   cases: new Map<string, FixtureAuthority>(),
@@ -44,35 +50,56 @@ vi.mock('@xiaoshuyin/scenes/digital-use', async (original) => {
 vi.mock('../../apps/server/api/src/services/intervention-eligibility.js', async (original) => {
   const owner = await original<EligibilityOwner>();
   const wrap = (evaluate: EligibilityOwner['evaluateCurrentInterventionEligibilityInTransaction']) =>
-    (tx: pg.PoolClient, input: Parameters<typeof evaluate>[1], adapters: Parameters<typeof evaluate>[2]) => {
+    (
+      tx: pg.PoolClient,
+      input: Parameters<typeof evaluate>[1],
+      adapters: Parameters<typeof evaluate>[2],
+      authority: Parameters<typeof evaluate>[3],
+      inclusion: Parameters<typeof evaluate>[4],
+      boundary: Parameters<typeof evaluate>[5],
+      protectedScope: Parameters<typeof evaluate>[6],
+    ) => {
       const fixture = owners.cases.get(input.caseId);
-      if (!fixture) return evaluate(tx, input, adapters);
-      // Test-only publication/applicability owners, all other real gates retained.
-      return evaluate(tx, input, { ...adapters, async evaluateCompliance() { return 'PASS' as const; } }, fixture.provider, {
-        async resolve(inclusion) { return { status: 'INCLUDED' as const, inclusion }; },
-      });
+      if (!fixture) return evaluate(tx, input, adapters, authority, inclusion, boundary, protectedScope);
+      // Test-only compliance/admission owners; the acquired G1 publication
+      // authority and boundary fence stay exactly as the service handed them.
+      return evaluate(tx, input, { ...adapters, async evaluateCompliance() { return 'PASS' as const; },
+        async resolveFactReadWindow() { return { validUntil: null }; } },
+        authority, { async resolve(release) { return { status: 'INCLUDED' as const, inclusion: release }; } },
+        boundary, protectedScope);
     };
   return { ...owner,
     evaluateCurrentInterventionEligibilityInTransaction: wrap(owner.evaluateCurrentInterventionEligibilityInTransaction),
     previewCurrentInterventionEligibilityInTransaction: wrap(owner.previewCurrentInterventionEligibilityInTransaction),
-    verifyCaregiverCatalogReleaseSet: (scope: Parameters<EligibilityOwner['verifyCaregiverCatalogReleaseSet']>[0], decisions: Parameters<EligibilityOwner['verifyCaregiverCatalogReleaseSet']>[1]) =>
-      owner.verifyCaregiverCatalogReleaseSet(scope, decisions, owners.cases.get(scope.caseId)?.provider),
+    prepareProtectedInterventionUseRequest: (
+      tx: pg.PoolClient,
+      input: Parameters<EligibilityOwner['prepareProtectedInterventionUseRequest']>[1],
+      adapters: Parameters<EligibilityOwner['prepareProtectedInterventionUseRequest']>[2],
+    ) => owner.prepareProtectedInterventionUseRequest(tx, input, {
+      ...adapters,
+    async resolveAgeDevelopment() { return { ageYears: 25, developmentStages: [], locale: 'zh-CN' }; }, async evaluateCompliance() { return 'PASS' as const; },
+    }),
+    verifyCaregiverCatalogReleaseSet: (
+      scope: Parameters<EligibilityOwner['verifyCaregiverCatalogReleaseSet']>[0],
+      decisions: Parameters<EligibilityOwner['verifyCaregiverCatalogReleaseSet']>[1],
+      professionalOwner: Parameters<EligibilityOwner['verifyCaregiverCatalogReleaseSet']>[2],
+    ) => owner.verifyCaregiverCatalogReleaseSet(scope, decisions, professionalOwner),
   };
 });
 vi.mock('../../apps/server/api/src/routes/caregiver-action-plan.js', async (original) => {
   const routes = await original<typeof import('../../apps/server/api/src/routes/caregiver-action-plan.js')>();
-  const facts: CaregiverProtectiveFactsResolver = async (tx, input) => {
+  const facts: ReadProtectedCaregiverGoalFacts = async (tx, input) => {
     const fixture = owners.cases.get(input.caseId);
     if (!fixture?.protectiveAvailable) return [];
     expect(input).toMatchObject({ familyId: fixture.familyId, personId: fixture.personId });
     await fixture.beforeProtectiveFacts?.(tx);
-    const { rows: [goal] } = await tx.query('SELECT version FROM goals WHERE goal_id=$1 AND version=$2', [input.goalId, input.goalVersion]);
-    expect(goal?.version).toBe(input.goalVersion);
+    if (!await readIsolatedProtectedGoal(tx, input, fixture.protectiveExpiry)) return null;
     const facts = input.conditions.map((condition, position) => ({ position, condition, state: fixture.protectiveState,
       revisionRef: `TEST_ONLY:T007:protection:${position}`, validUntil: fixture.protectiveExpiry }));
     return fixture.protectiveTransform ? fixture.protectiveTransform(facts) : facts;
   };
-  const authorizedFacts = Object.assign(facts, {
+  const authorizedFacts = {
+    readProtected: facts,
     async confirmIsolatedExecutionFixture(tx: pg.PoolClient, scope: {
       familyId: string; caseId: string; personId: string; planVersionId: string; planContentHash: string; transactionId: string;
     }) {
@@ -82,9 +109,9 @@ vi.mock('../../apps/server/api/src/routes/caregiver-action-plan.js', async (orig
       const { rows: [transaction] } = await tx.query<{ transaction_id: string }>('SELECT pg_current_xact_id()::text AS transaction_id');
       return transaction?.transaction_id === scope.transactionId;
     },
-  });
+  };
   return { ...routes, registerCaregiverActionPlanRoutes: (app: FastifyInstance, pool: pg.Pool, secret: string) =>
-    routes.registerCaregiverActionPlanRoutes(app, pool, secret, authorizedFacts) };
+    routes.registerCaregiverActionPlanRoutes(app, pool, secret, authorizedFacts, publications.ledger) };
 });
 
 type HttpResponse = { statusCode: number; body: string; headers: Record<string, string>; json(): any };
@@ -142,10 +169,43 @@ describe('T007 real network caregiver execution feedback', () => {
       await admin.query('DELETE FROM compliance_feature_policies WHERE id=ANY($1::uuid[])', [policyIds]);
     }
     await Promise.all([app?.close(), pool?.end(), admin?.end(), migrator?.end()]);
-    owners.cases.clear(); owners.releases.length = 0;
+    owners.cases.clear(); owners.releases.length = 0; publications.clear();
   });
 
-  async function activeFixture(activate = true): Promise<ActiveFixture> {
+  async function publishFixtureRelease() {
+    const reviewer = await login(api, `t007-reviewer-${randomUUID()}`);
+    await admin.query("INSERT INTO staff_assignments(account_id,person_id,capability,scope_type,granted_by_account_id) VALUES($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1)", [reviewer.accountId, reviewer.personId]);
+    const semantic = interventionSemantic({ formulation_dependencies: [], supporting_evidence_requirements: [], applicable_conditions: [], exclusion_or_contraindication_conditions: [],
+      age_and_development_scope: { min_age_years: null, max_age_years: null, development_stages: [] }, participation_and_consent_requirements: { required_participation_refs: [], required_consent_purposes: [] } });
+    const definition = await createInterventionDefinitionCandidate(pool, { actor: reviewer, sceneId: 'DIGITAL_USE', interventionCode: `TEST_T007_${randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase()}`,
+      semantic, approvalScope: 'DIGITAL_USE', idempotencyKey: `t007-definition-${randomUUID()}` }, TEST_ONLY_QUALIFICATION_PROVIDER);
+    // A real professional publication can only reference a retained CURRENT
+    // definition; current application-role writes remain CANDIDATE-only.
+    const currentDefinition = (await admin.query<{ id: string; intervention_code: string }>(
+      `INSERT INTO intervention_definitions
+       SELECT (jsonb_populate_record(NULL::intervention_definitions,
+         to_jsonb(candidate) || jsonb_build_object(
+           'id', uuidv7(), 'intervention_code', candidate.intervention_code || '_CURRENT',
+           'definition_state', 'CURRENT'
+         ))).*
+       FROM intervention_definitions candidate WHERE candidate.id = $1
+       RETURNING id, intervention_code`,
+      [definition.id]
+    )).rows[0]!;
+    const release = { definitionId: currentDefinition.id, definitionVersion: definition.version, contentHash: definition.contentHash };
+    const publication = await publishProtectedIntervention({ admin, pool, login: (label) => login(api, label) }, {
+      definition: release, semantic, scenePackageVersion: 'v1',
+    });
+    owners.releases.push({ ...release, scenePackageVersion: 'v1' });
+    publications.add(publication);
+    return { release, publication, definition, interventionCode: currentDefinition.intervention_code };
+  }
+
+  // Ordinary cases share one real 051 publication. Each still creates its
+  // own Case, Goal, Plan and Task through the same TCP entry points.
+  let ordinaryPublication: ReturnType<typeof publishFixtureRelease> | undefined;
+
+  async function activeFixture(activate = true, isolatedPublication = false): Promise<ActiveFixture> {
     const signInCode = `t007-network-${randomUUID()}`;
     const manager = await login(api, signInCode);
     const family = await createFamily(api, manager.token, signInCode);
@@ -201,27 +261,14 @@ describe('T007 real network caregiver execution feedback', () => {
       payload: { operation: 'CONFIRM', goalId: goal.id, goalVersion: goal.version } });
     expect(goalConfirmed.statusCode, goalConfirmed.body).toBe(200);
 
-    const reviewer = await login(api, `t007-reviewer-${randomUUID()}`);
-    await admin.query("INSERT INTO staff_assignments(account_id,person_id,capability,scope_type,granted_by_account_id) VALUES($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1)", [reviewer.accountId, reviewer.personId]);
-    const definition = await createInterventionDefinitionCandidate(pool, { actor: reviewer, sceneId: 'DIGITAL_USE', interventionCode: `TEST_T007_${randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase()}`,
-      semantic: interventionSemantic({ formulation_dependencies: [], supporting_evidence_requirements: [], applicable_conditions: [], exclusion_or_contraindication_conditions: [],
-        age_and_development_scope: { min_age_years: null, max_age_years: null, development_stages: [] }, participation_and_consent_requirements: { required_participation_refs: [], required_consent_purposes: [] } }),
-      approvalScope: 'DIGITAL_USE', idempotencyKey: `t007-definition-${randomUUID()}` }, TEST_ONLY_QUALIFICATION_PROVIDER);
-    const release = { definitionId: definition.id, definitionVersion: definition.version, contentHash: definition.contentHash };
-    const proof = professionalProof(release);
-    const authority: FixtureAuthority = { familyId, personId: manager.personId, release, protectiveState: 'PASS', protectiveAvailable: true, protectiveExpiry: null, releaseLive: true, isolatedExecutionAuthority: true,
-      provider: {
-        async resolve() { return authority.releaseLive ? proof : null; },
-        async revalidate() { return authority.releaseLive ? proof : null; },
-        async verifyCaregiverReleaseSet(scope, decisions) {
-          return authority.releaseLive && scope.familyId === familyId && scope.caseId === caseId && decisions.length === 1 &&
-            decisions[0]?.definitionId === release.definitionId && decisions[0].definitionVersion === release.definitionVersion &&
-            decisions[0].definitionContentHash === release.contentHash && decisions[0].approvalProofRef === proof.approvalProofRef;
-        },
-      } };
-    owners.cases.set(caseId, authority); owners.releases.push({ ...release, scenePackageVersion: 'v1' });
+    const { release, publication, definition, interventionCode } = isolatedPublication
+      ? await publishFixtureRelease()
+      : await (ordinaryPublication ??= publishFixtureRelease());
+    const authority: FixtureAuthority = { familyId, personId: manager.personId, release, publication,
+      protectiveState: 'PASS', protectiveAvailable: true, protectiveExpiry: null, isolatedExecutionAuthority: true };
+    owners.cases.set(caseId, authority);
     const headers = () => ({ ...commandHeaders(manager.token), 'if-match': `"case-v${goalConfirmed.json().caseVersion}"` });
-    const selected = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/interventions/${definition.interventionCode}/select`, headers: headers(), payload: { release, goal } });
+    const selected = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/interventions/${interventionCode}/select`, headers: headers(), payload: { release, goal } });
     expect(selected.statusCode, selected.body).toBe(201);
     const proposed = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/plans/propose`, headers: headers(), payload: {
       interventionInstanceId: selected.json().interventionInstanceId, goal, caregiverExecution: { triggerOrCadence: '每晚本人回应前', burden: '一分钟', barrierPlan: '困难时先留记录' },
@@ -703,7 +750,7 @@ describe('T007 real network caregiver execution feedback', () => {
     });
   }
 
-  it('EF11 rejects correctly signed contradictory raw JSON, types, scope, expiry and cross-domain MACs', async () => {
+  async function assertRejectedCheckinCredentials(testPart: "scope" | "expiry" | "mac-first" | "mac-second" | "mac-third" | "mac-fourth") {
     const f = await activeFixture();
     const protocol = 'xiaoshuyin.phase4.caregiver-checkin.commit.v1';
     const root = Buffer.from(process.env.CAREGIVER_DRAFT_COMMIT_KEY!, 'hex');
@@ -744,7 +791,15 @@ describe('T007 real network caregiver execution feedback', () => {
       { name: 'Professional domain', domain: 'xiaoshuyin.professional-knowledge.commit.v1' },
       ...Array.from({ length: 32 }, (_, flip) => ({ name: `MAC byte ${flip}`, flip })),
     ];
-    for (const mutation of mutations) {
+    const credentialTests = {
+      scope: mutations.slice(0, 10),
+      expiry: mutations.slice(10, 18),
+      'mac-first': mutations.slice(18, 26),
+      'mac-second': mutations.slice(26, 34),
+      'mac-third': mutations.slice(34, 42),
+      'mac-fourth': mutations.slice(42),
+    };
+    for (const mutation of credentialTests[testPart]) {
       const before = await executionSnapshot(f);
       let denial: { code: string; message: string } | undefined;
       let intercepted = false;
@@ -789,12 +844,17 @@ describe('T007 real network caregiver execution feedback', () => {
                 await blocker.query('UPDATE app.caregiver_draft_commit_keys SET accept_until=$2 WHERE key_id=$1',
                   [keyId,mutation.wait==='key'?deadline:null]);
                 const { rows:[identity] }=await blocker.query('SELECT pg_backend_pid() AS pid');
-                const pending=original(text,[keyId,payload,mac]);
+                const pending = original(text, [keyId, payload, mac]).then(
+                  value => ({ ok: true as const, value }),
+                  error => ({ ok: false as const, error }),
+                );
                 // Observe actual database blocking, not a timing-only race.
                 await waitForDatabaseWaiter(identity.pid);
                 await delay(1200);
                 await blocker.query('COMMIT');
-                return await pending;
+                const outcome = await pending;
+                if (!outcome.ok) throw outcome.error;
+                return outcome.value;
               } finally { await blocker.query('ROLLBACK');blocker.release(); }
             }
             return mutation.crossConnection
@@ -817,7 +877,18 @@ describe('T007 real network caregiver execution feedback', () => {
     f.authority.beforeProtectiveFacts = undefined;
     const control = await submit(f, report(f));
     expect(control.statusCode, control.body).toBe(201);
-  });
+  }
+
+  it('EF11 rejects correctly signed contradictory raw JSON, types, scope, expiry and cross-domain MACs',
+    () => assertRejectedCheckinCredentials('scope'));
+
+  it('EF11 rejects expiry during the real SQL lock wait and rejects signatures from other domains',
+    () => assertRejectedCheckinCredentials('expiry'));
+
+  it.each(['mac-first', 'mac-second', 'mac-third', 'mac-fourth'] as const)(
+    'EF11 rejects each modified MAC byte over real HTTP (%s)',
+    part => assertRejectedCheckinCredentials(part),
+  );
 
   it('reads actual exact Tasks and follow-up over TCP, with absent feedback UNKNOWN', async () => {
     const f = await activeFixture();
@@ -1134,7 +1205,7 @@ describe('T007 real network caregiver execution feedback', () => {
   });
 
   it('denies missing, duplicate, unknown, blocked, altered and expired live proof while leaving authorized history readable', async () => {
-    const f = await activeFixture(); const body = report(f); const h = headers(f);
+    const f = await activeFixture(true, true); const body = report(f); const h = headers(f);
     const created = await submit(f,body,h); expect(created.statusCode, created.body).toBe(201);
     const variants: ((a: FixtureAuthority) => void)[] = [
       a => { a.protectiveAvailable=false; }, a => { a.protectiveState='BLOCK'; },
@@ -1153,10 +1224,11 @@ describe('T007 real network caregiver execution feedback', () => {
       expect(old.json().checkins[0].id).toBe(created.json().id); expect(old.json().items[0].reviewState).toBe('NEEDS_REVIEW');
     }
     f.authority.protectiveAvailable=true; f.authority.protectiveState='PASS'; f.authority.protectiveExpiry=null; delete f.authority.protectiveTransform;
-    f.authority.releaseLive=false;
+    await f.authority.publication!.revokeApproval();
     const denied = await submit(f,report(f)); expect(denied.statusCode,denied.body).toBe(409);
     expect(['ELIGIBILITY_UNVERIFIED','ELIGIBILITY_BLOCKED']).toContain(denied.json().code);
     const old = await tasks(f); expect(old.statusCode,old.body).toBe(200); expect(old.json().checkins[0].id).toBe(created.json().id);
+    expect(old.json().items[0].reviewState).toBe('NEEDS_REVIEW');
   });
 
   it('keeps writes and replay closed when test proofs lack explicit transaction-scoped authority', async () => {
@@ -1378,10 +1450,10 @@ describe('T007 real network caregiver execution feedback', () => {
     expect(history.json().items[0]).toMatchObject({ state: 'PAUSED', reviewState: 'NEEDS_REVIEW' });
   });
 
-  it('EF13–EF15 suppresses every unfinished state while preserving terminal tasks/jobs and mismatched jobs', async () => {
+  async function assertSafetySuppression(indices: readonly number[]) {
     const states = ['PENDING','IN_PROGRESS','PARTIAL','NOT_EXECUTED','COMPLETED','CANCELLED','PAUSED'];
     const jobs = ['created','retry','active','completed','cancelled','failed','created'];
-    for (let index=0; index<states.length; index++) {
+    for (const index of indices) {
       const f = await activeFixture();
       // Isolated owner preconditions only: no generic Task writer is delivered.
       await admin.query('UPDATE tasks SET state=$2 WHERE plan_version_id=$1',[f.plan.id,states[index]]);
@@ -1401,6 +1473,15 @@ describe('T007 real network caregiver execution feedback', () => {
       await enterSafetyHold(pool,input);
       expect(await executionSnapshot(f)).toEqual(held);
     }
+  }
+
+  it('EF13–EF15 suppresses every unfinished state while preserving terminal tasks/jobs and mismatched jobs',
+    () => assertSafetySuppression([0, 1, 2, 3]));
+
+  it('EF13–EF15 retains terminal and previously paused Task state under real Safety Hold',
+    () => assertSafetySuppression([4, 5, 6]));
+
+  it('EF13–EF15 preserves jobs whose revision, key or payload is mismatched', async () => {
     for (const mismatch of ['revision','key','payload']) {
       const f=await activeFixture();
       const { rows: [schedule] }=await admin.query('SELECT id,schedule_revision FROM case_followup_schedules WHERE plan_version_id=$1',[f.plan.id]);
