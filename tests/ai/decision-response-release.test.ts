@@ -1,0 +1,1509 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  createServerFeatureDescriptor,
+  evaluateCompliance,
+  type ComplianceEvaluationResult,
+  type ComplianceFeaturePolicyRecord,
+  type ComplianceObligation,
+  type CompliancePersonSnapshot,
+} from '@xiaoshuyin/compliance';
+import { runSafetyPrecheck } from '@xiaoshuyin/domain';
+import { bindTaskRequest, type AiTaskRequest, type AiTaskResult } from '../../apps/server/api/src/ai/task-runtime/contracts.js';
+import { assessAttemptBudget } from '../../apps/server/api/src/ai/task-runtime/budget.js';
+import { validateTaskCandidate } from '../../apps/server/api/src/ai/task-runtime/candidate.js';
+import {
+  evaluateDecisionAdmissibility,
+  validateCandidateJsonSchema,
+  type DecisionAdmissibilityInput,
+  type EligibleDecision,
+} from '../../apps/server/api/src/ai/decision-response-release/decision.js';
+import {
+  deriveReleaseBinding,
+  evaluateRelease,
+  releaseUnitToTestSink,
+  type ReleaseEvaluationInput,
+} from '../../apps/server/api/src/ai/decision-response-release/release.js';
+
+function sha256(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+const NOW_ISO = '2026-12-06T09:00:00.000Z';
+const NOW_MS = Date.parse(NOW_ISO);
+const SESSION_EXPIRES_AT = '2026-12-06T10:00:00.000Z';
+
+const ACTOR_ACCOUNT_ID = randomUUID();
+const ACTOR_PERSON_ID = randomUUID();
+const GUARDIAN_PERSON_ID = randomUUID();
+const CHILD_PERSON_ID = randomUUID();
+const FAMILY_ID = randomUUID();
+const CASE_ID = randomUUID();
+const MESSAGE_ID = randomUUID();
+const RUN_ID = randomUUID();
+const SOURCE_ID = randomUUID();
+const CONSENT_RECORD_ID = randomUUID();
+const NOTICE_HASH = sha256('notice-v1');
+
+const SOURCE_REF = { id: SOURCE_ID, version: 'source-v1' } as const;
+
+function makeBaseRequest(overrides: Partial<AiTaskRequest> = {}): AiTaskRequest {
+  return {
+    runId: RUN_ID,
+    messageId: MESSAGE_ID,
+    actorAccountId: ACTOR_ACCOUNT_ID,
+    actorPersonId: ACTOR_PERSON_ID,
+    familyId: FAMILY_ID,
+    caseId: CASE_ID,
+    purpose: 'FAMILY_MANAGEMENT',
+    taskName: 'explain_formulation',
+    taskRole: 'consultation_normal',
+    taskOwnerVersion: 'task-owner-v1',
+    sessionEpoch: 1,
+    sessionExpiresAt: SESSION_EXPIRES_AT,
+    caseVersion: 3,
+    inputRevision: 2,
+    contextRevision: 'context-v2',
+    authorizationVersion: 'authz-v1',
+    policyVersion: 'policy-v1',
+    scenePackageVersion: 'scene-pkg-v1',
+    promptVersion: 'prompt-v1',
+    modelRouteVersion: 'route-v1',
+    consentVersion: 'consent-v1',
+    safetyVersion: 'safety-v1',
+    complianceVersion: '1',
+    provider: 'controlled-provider',
+    modelId: 'controlled-model',
+    modelRevision: 'model-r1',
+    sources: [SOURCE_REF],
+    ...overrides,
+  };
+}
+
+const VOCABULARY = {
+  actions: ['continue_assessment', 'ask_clarification', 'activate_plan'],
+  riskLevels: ['normal', 'elevated'],
+  signals: ['sleep_impact'],
+  evidence: ['sleep_schedule', 'conflicting_duration'],
+  responseModes: ['ask_one_question', 'explain_approved_knowledge', 'formal_plan_draft'],
+} as const;
+
+function makeCandidate(overrides: {
+  candidate_action?: string;
+  risk?: { level: string; signals: string[] };
+  missing_evidence?: string[];
+  proposed_assertions?: unknown[];
+  response_policy?: { mode: string; streaming_allowed: boolean };
+} = {}) {
+  return {
+    candidate_action: overrides.candidate_action ?? 'continue_assessment',
+    risk: overrides.risk ?? { level: 'normal', signals: [] },
+    missing_evidence: overrides.missing_evidence ?? [],
+    proposed_assertions: overrides.proposed_assertions ?? [],
+    response_policy: overrides.response_policy ?? {
+      mode: 'explain_approved_knowledge',
+      streaming_allowed: true,
+    },
+  };
+}
+
+function makeExecutionResult(
+  candidateOverride: Parameters<typeof makeCandidate>[0] = {},
+  resultOverrides: Partial<AiTaskResult<unknown>> = {},
+): AiTaskResult<unknown> {
+  return {
+    runId: RUN_ID,
+    candidate: makeCandidate(candidateOverride),
+    provider: 'controlled-provider',
+    modelId: 'controlled-model',
+    modelRevision: 'model-r1',
+    sourceRefs: [SOURCE_REF],
+    startedAt: '2026-12-06T08:59:50.000Z',
+    completedAt: '2026-12-06T08:59:55.000Z',
+    ...resultOverrides,
+  };
+}
+
+const ORDINARY_DESCRIPTOR = createServerFeatureDescriptor({
+  featureCode: 'FAMILY_CONSULTATION_EXPLAIN',
+  featureContractRevision: 'v1',
+  capabilityLabel: 'Controlled consultation explanation',
+});
+
+const A4003_DESCRIPTOR = createServerFeatureDescriptor({
+  featureCode: 'DIGITAL_USE_ROLEPLAY_A4003',
+  featureContractRevision: 'v1',
+  capabilityLabel: 'A4003 simulation roleplay',
+});
+
+function makeAdultSnapshot(personId = ACTOR_PERSON_ID): CompliancePersonSnapshot {
+  return {
+    personId,
+    ageBand: 'ADULT',
+    minorMode: false,
+    guardianPersonId: null,
+    guardianConsentRecordId: null,
+    guardianConsentVersion: null,
+    guardianConsent: null,
+    verifiedSource: 'SELF_STATEMENT',
+  };
+}
+
+function makePolicyRecord(overrides: Partial<ComplianceFeaturePolicyRecord> = {}): ComplianceFeaturePolicyRecord {
+  return {
+    policyId: randomUUID(),
+    featureCode: 'FAMILY_CONSULTATION_EXPLAIN',
+    featureContractRevision: 'v1',
+    policyVersion: 1,
+    anthropomorphicApplicability: 'NOT_APPLICABLE',
+    minorAccessRule: 'BASELINE',
+    aiDisclosureRule: 'REQUIRED',
+    generatedContentLabelRule: 'REQUIRED',
+    usageReminderRule: 'BASELINE',
+    effectiveFrom: '2026-12-01T00:00:00.000Z',
+    effectiveUntil: null,
+    ...overrides,
+  };
+}
+
+function makeComplianceEvaluation(
+  policyOverrides: Partial<ComplianceFeaturePolicyRecord> = {},
+  snapshotOverrides: Partial<{
+    descriptor: typeof ORDINARY_DESCRIPTOR;
+    actor: CompliancePersonSnapshot | null;
+    personProcessingRequired: boolean;
+    person: CompliancePersonSnapshot | null;
+  }> = {},
+): ComplianceEvaluationResult {
+  const descriptor = snapshotOverrides.descriptor ?? ORDINARY_DESCRIPTOR;
+  return evaluateCompliance({
+    descriptor,
+    feature: descriptor,
+    evaluatedAt: NOW_ISO,
+    actor: snapshotOverrides.actor === undefined ? makeAdultSnapshot() : snapshotOverrides.actor,
+    candidatePolicies: [
+      makePolicyRecord({
+        featureCode: descriptor.featureCode,
+        featureContractRevision: descriptor.featureContractRevision,
+        ...policyOverrides,
+      }),
+    ],
+    personProcessingRequired: snapshotOverrides.personProcessingRequired ?? false,
+    processingCategory: 'AI',
+    person: snapshotOverrides.person ?? null,
+    currentNoticeHash: NOTICE_HASH,
+  } as unknown as Parameters<typeof evaluateCompliance>[0]);
+}
+
+const DEFAULT_SUPPORTED_OBLIGATIONS: readonly ComplianceObligation[] = [
+  'REQUIRE_AI_DISCLOSURE',
+  'REQUIRE_GENERATED_CONTENT_LABEL',
+  'REQUIRE_USAGE_REMINDER',
+  'REQUIRE_MINOR_MODE',
+  'REQUIRE_GUARDIAN_CONSENT',
+  'REQUIRE_SEPARATE_CONSENT',
+];
+
+function makeSafetyAllow(caseVersion = 3) {
+  return runSafetyPrecheck({
+    case: { caseId: CASE_ID, status: 'OPEN', version: caseVersion },
+    trustedPolicyIdentity: {
+      policyRef: 'safety-policy-v1',
+      policyVersion: '1',
+      ruleRef: 'rule-v1',
+      ruleVersion: '1',
+    },
+    approvedEvaluation: {
+      outcome: 'NO_HOLD',
+      policyRef: 'safety-policy-v1',
+      policyVersion: '1',
+      ruleRef: 'rule-v1',
+      ruleVersion: '1',
+      evidenceRefs: [{ kind: 'OBSERVATION', ref: 'obs-1' }],
+    },
+  });
+}
+
+function makeDecisionInput(overrides: Partial<DecisionAdmissibilityInput> = {}): DecisionAdmissibilityInput {
+  const baseRequest = makeBaseRequest();
+  return {
+    nowMs: NOW_MS,
+    proposedRequest: baseRequest,
+    currentOwnerRequest: baseRequest,
+    execution: {
+      status: 'SUCCESS',
+      result: makeExecutionResult(),
+      executionAuthenticity: { origin: 'SYNTHETIC_FIXTURE', executionProofId: 'proof-1' },
+    },
+    vocabulary: VOCABULARY,
+    authorizedSourceRefs: [SOURCE_REF],
+    requiredSourceRefs: [SOURCE_REF],
+    authorization: {
+      decision: 'ALLOW',
+      actorAccountId: ACTOR_ACCOUNT_ID,
+      actorPersonId: ACTOR_PERSON_ID,
+      familyId: FAMILY_ID,
+      caseId: CASE_ID,
+      purpose: 'FAMILY_MANAGEMENT',
+      authorizationVersion: 'authz-v1',
+    },
+    consent: {
+      status: 'GRANTED',
+      consentVersion: 'consent-v1',
+      purpose: 'FAMILY_MANAGEMENT',
+      scopeCovered: true,
+      subjectPersonId: ACTOR_PERSON_ID,
+    },
+    safety: {
+      safetyVersion: 'safety-v1',
+      caseStatus: 'OPEN',
+      decision: makeSafetyAllow(3),
+    },
+    compliance: {
+      complianceVersion: '1',
+      evaluation: makeComplianceEvaluation(),
+      supportedObligations: DEFAULT_SUPPORTED_OBLIGATIONS,
+    },
+    taskPolicy: {
+      active: true,
+      taskName: 'explain_formulation',
+      taskRole: 'consultation_normal',
+      taskOwnerVersion: 'task-owner-v1',
+      policyVersion: 'policy-v1',
+      scenePackageVersion: 'scene-pkg-v1',
+      allowedActions: ['continue_assessment', 'ask_clarification'],
+      clarificationActions: ['ask_clarification'],
+      allowClarificationOnUnclear: true,
+      allowedResponseIntents: ['explain_approved_knowledge', 'ask_one_question'],
+      allowedAudience: ['GUARDIAN'],
+      impactLevel: 'ordinary',
+      streamingAllowed: true,
+      mandatoryEvidenceMet: true,
+      requireExplicitClarificationSignal: true,
+    },
+    nodeEligibility: {
+      eligible: true,
+      nodeCode: 'A1001',
+      centralPhase: 'ASSESSMENT',
+      parallelEligible: false,
+    },
+    evidenceContext: {
+      hasSourceConflict: false,
+      unknownEvidenceCodes: [],
+      conflictingSourceIds: [],
+      sourcePolicies: [
+        {
+          id: SOURCE_ID,
+          version: 'source-v1',
+          state: 'CURRENT',
+          allowedUse: 'PROCESS_AND_DISCLOSE',
+          disclosableToAudiences: ['GUARDIAN'],
+          ageAndStageApplicable: true,
+          derivedFromCrossMember: false,
+          factStatus: 'CONFIRMED_FACT',
+        },
+      ],
+    },
+    ...overrides,
+  };
+}
+
+function getEligibleDecision(overrides: Partial<DecisionAdmissibilityInput> = {}): EligibleDecision {
+  const result = evaluateDecisionAdmissibility(makeDecisionInput(overrides));
+  if (result.status !== 'ELIGIBLE') {
+    throw new Error(`Expected ELIGIBLE decision, got ${result.status}:${result.reasonCode}`);
+  }
+  return result;
+}
+
+function makeReleaseInput(
+  decision: EligibleDecision,
+  overrides: {
+    content?: string;
+    cumulativePrefix?: string;
+    stage?: 'STREAM_UNIT' | 'FULL_BUFFER_FINAL';
+    completeness?: 'COMPLETE_SEMANTIC_UNIT' | 'RAW_TOKEN' | 'PARTIAL_FRAGMENT' | 'FULL_RESPONSE';
+    intent?: string;
+    targetAudience?: readonly string[];
+    containsDisallowedAction?: boolean;
+    presentsUnconfirmedAsFact?: boolean;
+    referencedSourceIds?: readonly string[];
+    disclosedSourceRefs?: ReleaseEvaluationInput['response']['disclosedSourceRefs'];
+    requiresProfessionalGrounding?: boolean;
+    authorityOverrides?: Partial<ReleaseEvaluationInput['currentAuthority']>;
+    complianceOverrides?: Partial<ReleaseEvaluationInput['currentAuthority']['compliance']>;
+    reviewOverrides?: Partial<NonNullable<ReleaseEvaluationInput['reviewOutcome']>> | null;
+    priorEmittedUnits?: ReleaseEvaluationInput['priorEmittedUnits'];
+    bindingChannelSupportsStreaming?: boolean;
+    policyOverrides?: {
+      impactLevel?: 'ordinary' | 'high_impact';
+      streamingAllowed?: boolean;
+      allowedResponseIntents?: readonly string[];
+      allowedAudience?: readonly string[];
+    };
+  } = {},
+): ReleaseEvaluationInput {
+  const content = overrides.content ?? '这是一个经过合规与来源核验的温和解释。';
+  const cumulativePrefix = overrides.cumulativePrefix ?? '';
+  const contentDigest = sha256(content);
+  const cumulativePrefixDigest = sha256(cumulativePrefix);
+  const responseId = `resp_${sha256(`${decision.decisionId}:1`)}`;
+
+  const complianceEval = overrides.complianceOverrides?.evaluation ?? makeComplianceEvaluation();
+  const bindingOutcome = deriveReleaseBinding({
+    decision,
+    authorizationDecision: 'ALLOW',
+    safetyDecision: makeSafetyAllow(3),
+    safetyStatus: 'OPEN',
+    policy: {
+      active: true,
+      policyVersion: 'policy-v1',
+      packageVersion: 'scene-pkg-v1',
+      impactLevel: overrides.policyOverrides?.impactLevel ?? decision.impactLevel,
+      streamingAllowed: overrides.policyOverrides?.streamingAllowed ?? true,
+      allowedResponseIntents: overrides.policyOverrides?.allowedResponseIntents ?? ['explain_approved_knowledge', 'ask_one_question'],
+      allowedAudience: overrides.policyOverrides?.allowedAudience ?? ['GUARDIAN'],
+    },
+    compliance: {
+      compliancePolicyVersion: '1',
+      evaluation: complianceEval,
+      supportedObligations: DEFAULT_SUPPORTED_OBLIGATIONS,
+      ageBand: overrides.complianceOverrides?.ageBand ?? 'ADULT',
+      minorMode: overrides.complianceOverrides?.minorMode ?? false,
+    },
+    caseVersion: 3,
+    contextRevision: 'context-v2',
+    consentVersion: 'consent-v1',
+    channelSupportsStreaming: overrides.bindingChannelSupportsStreaming ?? true,
+  });
+
+  if (bindingOutcome.status !== 'BOUND') {
+    throw new Error(`Expected BOUND release binding, got ${bindingOutcome.status}:${bindingOutcome.reasonCode}`);
+  }
+
+  const defaultReview: NonNullable<ReleaseEvaluationInput['reviewOutcome']> = {
+    reviewerKind: 'INDEPENDENT_CONTROLLED_REVIEW',
+    verdict: 'APPROVED',
+    runId: decision.runId,
+    responseId,
+    contentDigest,
+    cumulativePrefixDigest,
+    policyVersion: 'policy-v1',
+    groundedClaimSourceIds: [SOURCE_ID],
+    humanApprovalRequired: false,
+    humanApprovalRecord: null,
+  };
+
+  return {
+    nowMs: NOW_MS,
+    decision,
+    binding: bindingOutcome.binding,
+    response: {
+      responseId,
+      runId: decision.runId,
+      decisionId: decision.decisionId,
+      stage: overrides.stage ?? (bindingOutcome.binding.release_mode === 'BUFFERED_REVIEW' ? 'FULL_BUFFER_FINAL' : 'STREAM_UNIT'),
+      completeness: overrides.completeness ?? (bindingOutcome.binding.release_mode === 'BUFFERED_REVIEW' ? 'FULL_RESPONSE' : 'COMPLETE_SEMANTIC_UNIT'),
+      unitId: 'unit-0',
+      unitIndex: overrides.priorEmittedUnits?.length ?? 0,
+      content,
+      contentDigest,
+      cumulativePrefix,
+      intent: overrides.intent ?? 'explain_approved_knowledge',
+      targetAudience: overrides.targetAudience ?? ['GUARDIAN'],
+      containsDisallowedAction: overrides.containsDisallowedAction ?? false,
+      presentsUnconfirmedAsFact: overrides.presentsUnconfirmedAsFact ?? false,
+      referencedSourceIds: overrides.referencedSourceIds ?? [SOURCE_ID],
+      disclosedSourceRefs: overrides.disclosedSourceRefs ?? [],
+      requiresProfessionalGrounding: overrides.requiresProfessionalGrounding ?? false,
+    },
+    currentAuthority: {
+      runStatus: 'PROCESSING',
+      sessionExpiresAt: SESSION_EXPIRES_AT,
+      sessionEpoch: 1,
+      authorizationDecision: 'ALLOW',
+      authorizationVersion: 'authz-v1',
+      caseVersion: 3,
+      inputRevision: 2,
+      contextRevision: 'context-v2',
+      consentStatus: 'GRANTED',
+      consentVersion: 'consent-v1',
+      separateConsentRequired: false,
+      separateConsentGranted: false,
+      safetyStatus: 'OPEN',
+      safetyVersion: 'safety-v1',
+      safetyDecisionKind: 'ALLOW',
+      policyVersion: 'policy-v1',
+      packageVersion: 'scene-pkg-v1',
+      policyActive: true,
+      modelRouteVersion: 'route-v1',
+      compliance: {
+        compliancePolicyVersion: '1',
+        evaluation: complianceEval,
+        supportedObligations: DEFAULT_SUPPORTED_OBLIGATIONS,
+        ageBand: 'ADULT',
+        minorMode: false,
+        featureCode: 'FAMILY_CONSULTATION_EXPLAIN',
+        sessionMode: 'STANDARD',
+        writesPersonaMemory: false,
+        writesDomainFact: false,
+        aiDisclosureRendered: true,
+        generatedContentLabelRecord: {
+          recorded: true,
+          labelId: 'label-1',
+          runId: decision.runId,
+          contentDigest,
+          modelId: 'controlled-model',
+          modelRevision: 'model-r1',
+          compliancePolicyVersion: '1',
+        },
+        visibleLabelAttached: true,
+        usageReminderDue: false,
+        usageReminderOwnerAvailable: true,
+        usageReminderSatisfied: false,
+        ...overrides.complianceOverrides,
+      },
+      currentRagAllowSet: [
+        {
+          id: SOURCE_ID,
+          version: 'source-v1',
+          state: 'CURRENT',
+          ageAndStageApplicable: true,
+          allowedUse: 'PROCESS_AND_DISCLOSE',
+          disclosableToAudiences: ['GUARDIAN'],
+        },
+      ],
+      ...overrides.authorityOverrides,
+    },
+    reviewOutcome:
+      overrides.reviewOverrides === null
+        ? null
+        : { ...defaultReview, ...overrides.reviewOverrides },
+    priorEmittedUnits: overrides.priorEmittedUnits ?? [],
+  };
+}
+
+describe('T3202 Business Decision admissibility foundation', () => {
+  it('consumes real 031 A1 bindings and validates dual schemas without granting domain writes or release authority', () => {
+    const baseReq = makeBaseRequest();
+    expect(bindTaskRequest(baseReq, baseReq, NOW_MS)).toEqual({ status: 'CURRENT', request: baseReq });
+    const rawCandidate = { candidate: makeCandidate(), sourceRefs: [SOURCE_REF] };
+    expect(validateTaskCandidate(rawCandidate, VOCABULARY, [SOURCE_REF], [SOURCE_REF]).status).toBe('VALID');
+    expect(validateCandidateJsonSchema(rawCandidate).valid).toBe(true);
+
+    const decision = evaluateDecisionAdmissibility(makeDecisionInput());
+    expect(decision.status).toBe('ELIGIBLE');
+    if (decision.status === 'ELIGIBLE') {
+      expect(decision.decisionKind).toBe('BOUNDED_ACTION');
+      expect(decision.approvedAction).toBe('continue_assessment');
+      expect(decision.grantsDomainWrite).toBe(false);
+      expect(decision.grantsReleaseAuthority).toBe(false);
+      expect(decision.responseDispatchAllowed).toBe(true);
+      expect(decision.authenticityScope).toBe('CONTROLLED_FIXTURE_ONLY');
+    }
+  });
+
+  it('rejects a schema-valid candidate when current task policy disallows its action or node is ineligible', () => {
+    // 同样通过 031 schema 与词表验证的 activate_plan 候选，当前 taskPolicy 不允许时必须拒绝
+    const schemaValidDisallowed = makeDecisionInput({
+      execution: {
+        status: 'SUCCESS',
+        result: makeExecutionResult({ candidate_action: 'activate_plan' }),
+        executionAuthenticity: { origin: 'SYNTHETIC_FIXTURE', executionProofId: 'proof-2' },
+      },
+    });
+    const denied = evaluateDecisionAdmissibility(schemaValidDisallowed);
+    expect(denied).toMatchObject({
+      status: 'DENIED',
+      reasonCode: 'ACTION_NOT_PERMITTED_BY_POLICY',
+      grantsDomainWrite: false,
+      grantsReleaseAuthority: false,
+      responseDispatchAllowed: false,
+    });
+
+    const nodeBlocked = evaluateDecisionAdmissibility(
+      makeDecisionInput({
+        nodeEligibility: {
+          eligible: false,
+          nodeCode: 'A1001',
+          centralPhase: 'ASSESSMENT',
+          parallelEligible: false,
+          reasonCode: 'PREREQUISITE_NOT_MET',
+        },
+      }),
+    );
+    expect(nodeBlocked.status).toBe('DENIED');
+    expect(nodeBlocked.responseDispatchAllowed).toBe(false);
+  });
+
+  it('rejects forged, mismatched actor/source/version, stale, missing gate, and Safety Hold inputs', () => {
+    const mismatchedRun = evaluateDecisionAdmissibility(
+      makeDecisionInput({
+        execution: {
+          status: 'SUCCESS',
+          result: makeExecutionResult({}, { runId: randomUUID() }),
+          executionAuthenticity: { origin: 'SYNTHETIC_FIXTURE' },
+        },
+      }),
+    );
+    expect(mismatchedRun.status).toBe('DENIED');
+
+    const unverifiedOrigin = evaluateDecisionAdmissibility(
+      makeDecisionInput({
+        execution: {
+          status: 'SUCCESS',
+          result: makeExecutionResult(),
+          executionAuthenticity: { origin: 'UNVERIFIED' },
+        },
+      }),
+    );
+    expect(unverifiedOrigin.status).toBe('DENIED');
+
+    const staleBinding = evaluateDecisionAdmissibility(
+      makeDecisionInput({
+        currentOwnerRequest: makeBaseRequest({ caseVersion: 4 }),
+      }),
+    );
+    expect(staleBinding.status).toBe('STALE');
+
+    const missingSafety = evaluateDecisionAdmissibility(makeDecisionInput({ safety: null }));
+    expect(missingSafety.status).toBe('UNAVAILABLE');
+    expect(missingSafety.responseDispatchAllowed).toBe(false);
+
+    const safetyHeld = evaluateDecisionAdmissibility(
+      makeDecisionInput({
+        safety: {
+          safetyVersion: 'safety-v1',
+          caseStatus: 'SAFETY_HOLD',
+          decision: runSafetyPrecheck({
+            case: { caseId: CASE_ID, status: 'SAFETY_HOLD', version: 3 },
+            trustedPolicyIdentity: {
+              policyRef: 'safety-policy-v1',
+              policyVersion: '1',
+              ruleRef: 'rule-v1',
+              ruleVersion: '1',
+            },
+          }),
+        },
+      }),
+    );
+    expect(safetyHeld).toMatchObject({
+      status: 'DENIED',
+      reasonCode: 'SAFETY_HOLD_ACTIVE',
+      responseDispatchAllowed: false,
+    });
+
+    // 模型自报 normal risk 不能覆盖 HOLD_REQUIRED 确定性安全检查
+    const enterHold = evaluateDecisionAdmissibility(
+      makeDecisionInput({
+        safety: {
+          safetyVersion: 'safety-v1',
+          caseStatus: 'OPEN',
+          decision: runSafetyPrecheck({
+            case: { caseId: CASE_ID, status: 'OPEN', version: 3 },
+            trustedPolicyIdentity: {
+              policyRef: 'safety-policy-v1',
+              policyVersion: '1',
+              ruleRef: 'rule-v1',
+              ruleVersion: '1',
+            },
+            approvedEvaluation: {
+              outcome: 'HOLD_REQUIRED',
+              policyRef: 'safety-policy-v1',
+              policyVersion: '1',
+              ruleRef: 'rule-v1',
+              ruleVersion: '1',
+              riskCategoryRef: 'SELF_HARM_RISK',
+              evidenceRefs: [{ kind: 'OBSERVATION', ref: 'obs-risk-1' }],
+            },
+          }),
+        },
+      }),
+    );
+    expect(enterHold.status).toBe('DENIED');
+  });
+
+  it('permits bounded clarification only when policy allows genuine unclear evaluation, never turning failure/UNKNOWN into unclear', () => {
+    const validClarify = evaluateDecisionAdmissibility(
+      makeDecisionInput({
+        execution: {
+          status: 'SUCCESS',
+          result: makeExecutionResult({
+            candidate_action: 'ask_clarification',
+            missing_evidence: ['conflicting_duration'],
+            response_policy: { mode: 'ask_one_question', streaming_allowed: true },
+          }),
+          executionAuthenticity: { origin: 'SYNTHETIC_FIXTURE' },
+        },
+        evidenceContext: {
+          hasSourceConflict: true,
+          unknownEvidenceCodes: ['sleep_impact'],
+          conflictingSourceIds: [SOURCE_ID],
+          sourcePolicies: [
+            {
+              id: SOURCE_ID,
+              version: 'source-v1',
+              state: 'CURRENT',
+              allowedUse: 'PROCESS_AND_DISCLOSE',
+              disclosableToAudiences: ['GUARDIAN'],
+              ageAndStageApplicable: true,
+              derivedFromCrossMember: false,
+              factStatus: 'CONFLICT',
+            },
+          ],
+        },
+      }),
+    );
+    expect(validClarify.status).toBe('ELIGIBLE');
+    if (validClarify.status === 'ELIGIBLE') {
+      expect(validClarify.decisionKind).toBe('BOUNDED_CLARIFICATION');
+      expect(validClarify.preservedConflicts).toEqual([SOURCE_ID]);
+      expect(validClarify.preservedUnknowns).toEqual(['sleep_impact']);
+    }
+
+    // 执行失败或被拒绝不得转化为澄清
+    const failedExecution = evaluateDecisionAdmissibility(
+      makeDecisionInput({
+        execution: { status: 'FAILED', result: null },
+      }),
+    );
+    expect(failedExecution.status).toBe('UNAVAILABLE');
+    expect(failedExecution.responseDispatchAllowed).toBe(false);
+
+    const consentRevoked = evaluateDecisionAdmissibility(
+      makeDecisionInput({
+        execution: {
+          status: 'SUCCESS',
+          result: makeExecutionResult({
+            candidate_action: 'ask_clarification',
+            missing_evidence: ['sleep_schedule'],
+            response_policy: { mode: 'ask_one_question', streaming_allowed: true },
+          }),
+          executionAuthenticity: { origin: 'SYNTHETIC_FIXTURE' },
+        },
+        consent: {
+          status: 'REVOKED',
+          consentVersion: 'consent-v1',
+          purpose: 'FAMILY_MANAGEMENT',
+          scopeCovered: false,
+          subjectPersonId: ACTOR_PERSON_ID,
+        },
+      }),
+    );
+    expect(consentRevoked.status).toBe('DENIED');
+  });
+});
+
+describe('T3203 Release mode derivation and independent release evaluation', () => {
+  it('derives §18.3 13-field binding and prevents high-impact responses from downgrading to STREAM_SAFE', () => {
+    const decision = getEligibleDecision({
+      taskPolicy: {
+        active: true,
+        taskName: 'explain_formulation',
+        taskRole: 'consultation_normal',
+        taskOwnerVersion: 'task-owner-v1',
+        policyVersion: 'policy-v1',
+        scenePackageVersion: 'scene-pkg-v1',
+        allowedActions: ['continue_assessment', 'ask_clarification'],
+        clarificationActions: ['ask_clarification'],
+        allowClarificationOnUnclear: true,
+        allowedResponseIntents: ['formal_plan_draft', 'explain_approved_knowledge'],
+        allowedAudience: ['GUARDIAN'],
+        impactLevel: 'high_impact',
+        streamingAllowed: true, // 即便模型或局部标志请求流式，高影响也不能降级
+        mandatoryEvidenceMet: true,
+        requireExplicitClarificationSignal: true,
+      },
+      execution: {
+        status: 'SUCCESS',
+        result: makeExecutionResult({
+          response_policy: { mode: 'formal_plan_draft', streaming_allowed: true },
+        }),
+        executionAuthenticity: { origin: 'SYNTHETIC_FIXTURE' },
+      },
+    });
+
+    const bound = deriveReleaseBinding({
+      decision,
+      authorizationDecision: 'ALLOW',
+      safetyDecision: makeSafetyAllow(3),
+      safetyStatus: 'OPEN',
+      policy: {
+        active: true,
+        policyVersion: 'policy-v1',
+        packageVersion: 'scene-pkg-v1',
+        impactLevel: 'high_impact',
+        streamingAllowed: true,
+        allowedResponseIntents: ['formal_plan_draft'],
+        allowedAudience: ['GUARDIAN'],
+      },
+      compliance: {
+        compliancePolicyVersion: '1',
+        evaluation: makeComplianceEvaluation(),
+        supportedObligations: DEFAULT_SUPPORTED_OBLIGATIONS,
+        ageBand: 'ADULT',
+        minorMode: false,
+      },
+      caseVersion: 3,
+      contextRevision: 'context-v2',
+      consentVersion: 'consent-v1',
+      channelSupportsStreaming: true,
+    });
+
+    expect(bound.status).toBe('BOUND');
+    if (bound.status === 'BOUND') {
+      expect(bound.binding.release_mode).toBe('BUFFERED_REVIEW');
+      expect(Object.keys(bound.binding).sort()).toEqual([
+        'age_band',
+        'ai_disclosure_required',
+        'allowed_audience',
+        'allowed_response_intents',
+        'case_version',
+        'compliance_policy_version',
+        'consent_version',
+        'context_revision',
+        'generated_content_label_required',
+        'minor_mode',
+        'package_version',
+        'policy_version',
+        'release_mode',
+      ]);
+    }
+  });
+
+  it('emits verified complete STREAM_SAFE units and full BUFFERED_REVIEW output to test sink, rejecting raw tokens and unreviewed buffers', () => {
+    const decision = getEligibleDecision();
+    const sinkEmit = vi.fn();
+
+    const streamInput = makeReleaseInput(decision);
+    const streamOutcome = releaseUnitToTestSink(streamInput, { emit: sinkEmit });
+    expect(streamOutcome.outcome).toBe('EMIT_ALLOWED');
+    expect(sinkEmit).toHaveBeenCalledTimes(1);
+
+    // 禁止原始 token
+    const rawTokenOutcome = releaseUnitToTestSink(
+      makeReleaseInput(decision, { completeness: 'RAW_TOKEN', content: '半' }),
+      { emit: sinkEmit },
+    );
+    expect(rawTokenOutcome.outcome).toBe('BLOCKED');
+    expect(sinkEmit).toHaveBeenCalledTimes(1);
+
+    // BUFFERED_REVIEW 模式下流式单元必须阻断，完整终稿审查通过才释放
+    const highImpactDecision = getEligibleDecision({
+      taskPolicy: {
+        active: true,
+        taskName: 'explain_formulation',
+        taskRole: 'consultation_normal',
+        taskOwnerVersion: 'task-owner-v1',
+        policyVersion: 'policy-v1',
+        scenePackageVersion: 'scene-pkg-v1',
+        allowedActions: ['continue_assessment'],
+        clarificationActions: [],
+        allowClarificationOnUnclear: false,
+        allowedResponseIntents: ['explain_approved_knowledge'],
+        allowedAudience: ['GUARDIAN'],
+        impactLevel: 'high_impact',
+        streamingAllowed: false,
+        mandatoryEvidenceMet: true,
+        requireExplicitClarificationSignal: true,
+      },
+    });
+    const bufferedPartial = releaseUnitToTestSink(
+      makeReleaseInput(highImpactDecision, {
+        stage: 'STREAM_UNIT',
+        completeness: 'COMPLETE_SEMANTIC_UNIT',
+      }),
+      { emit: sinkEmit },
+    );
+    expect(bufferedPartial.outcome).toBe('BLOCKED');
+    expect(sinkEmit).toHaveBeenCalledTimes(1);
+
+    const bufferedFull = releaseUnitToTestSink(
+      makeReleaseInput(highImpactDecision, {
+        stage: 'FULL_BUFFER_FINAL',
+        completeness: 'FULL_RESPONSE',
+      }),
+      { emit: sinkEmit },
+    );
+    expect(bufferedFull.outcome).toBe('EMIT_ALLOWED');
+    expect(sinkEmit).toHaveBeenCalledTimes(2);
+  });
+
+  it('blocks prohibited prefix/cross-unit leaks, self-declared reviews, stale/revoked pins, and process-only disclosures', () => {
+    const decision = getEligibleDecision();
+    const sinkEmit = vi.fn();
+
+    // 跨单元上下文拼接引发独立审查拒绝，不得发射新单元（零泄漏）
+    const crossUnitDenied = releaseUnitToTestSink(
+      makeReleaseInput(decision, {
+        cumulativePrefix: '前面安全的单元内容。',
+        priorEmittedUnits: [
+          {
+            unitId: 'unit-prev',
+            unitIndex: 0,
+            content: '前面安全的单元内容。',
+            contentDigest: sha256('前面安全的单元内容。'),
+          },
+        ],
+        reviewOverrides: {
+          verdict: 'REJECTED',
+          reasonCode: 'CROSS_UNIT_UNSAFE_COMPOSITION',
+        },
+      }),
+      { emit: sinkEmit },
+    );
+    expect(crossUnitDenied.outcome).toBe('BLOCKED');
+    expect(sinkEmit).not.toHaveBeenCalled();
+
+    // 不接受自报元数据替代独立内容审查
+    const selfDeclared = releaseUnitToTestSink(
+      makeReleaseInput(decision, {
+        reviewOverrides: { reviewerKind: 'SELF_DECLARED_METADATA' },
+      }),
+      { emit: sinkEmit },
+    );
+    expect(selfDeclared.outcome).toBe('BLOCKED');
+    expect(sinkEmit).not.toHaveBeenCalled();
+
+    // 撤权/版本漂移中断后保持 priorEmittedUnits 且不声称撤回
+    const staleAfterEmit = releaseUnitToTestSink(
+      makeReleaseInput(decision, {
+        cumulativePrefix: '已发送第一段。',
+        priorEmittedUnits: [
+          {
+            unitId: 'unit-0',
+            unitIndex: 0,
+            content: '已发送第一段。',
+            contentDigest: sha256('已发送第一段。'),
+          },
+        ],
+        authorityOverrides: {
+          consentVersion: 'consent-v2',
+          consentStatus: 'REVOKED',
+          interruptionCause: 'CONSENT_REVOKED',
+          runStatus: 'INTERRUPTED',
+        },
+      }),
+      { emit: sinkEmit },
+    );
+    expect(staleAfterEmit.outcome).toBe('INTERRUPTED');
+    expect(staleAfterEmit.recalled).toBe(false);
+    expect(staleAfterEmit.evaluation.priorEmittedUnits).toHaveLength(1);
+    expect(sinkEmit).not.toHaveBeenCalled();
+
+    // 用于处理优化但禁止向当前受众披露的来源（PROCESS_ONLY）被间接引用或元数据暴露时必须阻断
+    const processOnlyDecision = getEligibleDecision({
+      evidenceContext: {
+        hasSourceConflict: false,
+        unknownEvidenceCodes: [],
+        conflictingSourceIds: [],
+        sourcePolicies: [
+          {
+            id: SOURCE_ID,
+            version: 'source-v1',
+            state: 'CURRENT',
+            allowedUse: 'PROCESS_ONLY',
+            disclosableToAudiences: [],
+            ageAndStageApplicable: true,
+            derivedFromCrossMember: true,
+            factStatus: 'STATEMENT',
+          },
+        ],
+      },
+    });
+    const leakOutcome = releaseUnitToTestSink(
+      makeReleaseInput(processOnlyDecision, {
+        disclosedSourceRefs: [
+          { id: SOURCE_ID, version: 'source-v1', reason: 'PARAPHRASE' },
+        ],
+      }),
+      { emit: sinkEmit },
+    );
+    expect(leakOutcome.outcome).toBe('BLOCKED');
+    expect(leakOutcome.reasonCode).toBe('SOURCE_DISCLOSURE_PROHIBITED');
+    expect(sinkEmit).not.toHaveBeenCalled();
+  });
+
+  it('enforces independent Compliance, UNKNOWN age block, label/reminder proofs, and A4003 adult-only simulation', () => {
+    const decision = getEligibleDecision();
+    const sinkEmit = vi.fn();
+
+    // 年龄 UNKNOWN 不得当成 ADULT（绑定阶段与释放阶段均阻断）
+    const unknownAgeCompliance = makeComplianceEvaluation(
+      { minorAccessRule: 'MINORS_BLOCKED' },
+      {
+        actor: {
+          ...makeAdultSnapshot(),
+          ageBand: 'UNKNOWN',
+        },
+      },
+    );
+    expect(unknownAgeCompliance.gate).toBe('BLOCK');
+    const unknownAgeBinding = deriveReleaseBinding({
+      decision,
+      authorizationDecision: 'ALLOW',
+      safetyDecision: makeSafetyAllow(3),
+      safetyStatus: 'OPEN',
+      policy: {
+        active: true,
+        policyVersion: 'policy-v1',
+        packageVersion: 'scene-pkg-v1',
+        impactLevel: 'ordinary',
+        streamingAllowed: true,
+        allowedResponseIntents: ['explain_approved_knowledge'],
+        allowedAudience: ['GUARDIAN'],
+      },
+      compliance: {
+        compliancePolicyVersion: '1',
+        evaluation: unknownAgeCompliance,
+        supportedObligations: DEFAULT_SUPPORTED_OBLIGATIONS,
+        ageBand: 'UNKNOWN',
+        minorMode: false,
+      },
+      caseVersion: 3,
+      contextRevision: 'context-v2',
+      consentVersion: 'consent-v1',
+      channelSupportsStreaming: true,
+    });
+    expect(unknownAgeBinding).toEqual({
+      status: 'BLOCKED',
+      releaseMode: 'BLOCKED',
+      reasonCode: 'COMPLIANCE_AGE_UNKNOWN',
+    });
+
+    const baseForUnknownRuntime = makeReleaseInput(decision);
+    const unknownAgeRelease = releaseUnitToTestSink(
+      {
+        ...baseForUnknownRuntime,
+        currentAuthority: {
+          ...baseForUnknownRuntime.currentAuthority,
+          compliance: {
+            ...baseForUnknownRuntime.currentAuthority.compliance!,
+            ageBand: 'UNKNOWN',
+            evaluation: unknownAgeCompliance,
+          },
+        },
+      },
+      { emit: sinkEmit },
+    );
+    expect(unknownAgeRelease.outcome).toBe('BLOCKED');
+    expect(unknownAgeRelease.reasonCode).toBe('COMPLIANCE_AGE_UNKNOWN');
+    expect(sinkEmit).not.toHaveBeenCalled();
+
+    // 缺少 generated_content_labels 落库证明或可见标识未附着 -> BLOCKED
+    const missingLabelProof = releaseUnitToTestSink(
+      makeReleaseInput(decision, {
+        complianceOverrides: {
+          generatedContentLabelRecord: null,
+        },
+      }),
+      { emit: sinkEmit },
+    );
+    expect(missingLabelProof.outcome).toBe('BLOCKED');
+    expect(missingLabelProof.reasonCode).toBe('GENERATED_CONTENT_LABEL_PROOF_MISSING');
+
+    const invisibleLabel = releaseUnitToTestSink(
+      makeReleaseInput(decision, {
+        complianceOverrides: {
+          visibleLabelAttached: false,
+        },
+      }),
+      { emit: sinkEmit },
+    );
+    expect(invisibleLabel.outcome).toBe('BLOCKED');
+    expect(invisibleLabel.reasonCode).toBe('VISIBLE_LABEL_NOT_ATTACHED');
+
+    // 连续使用时长提醒到期但未满足或 owner 不可用 -> BLOCKED
+    const missingReminderOwner = releaseUnitToTestSink(
+      makeReleaseInput(decision, {
+        complianceOverrides: {
+          evaluation: makeComplianceEvaluation({
+            anthropomorphicApplicability: 'REQUIRED',
+            aiDisclosureRule: 'REQUIRED',
+            usageReminderRule: 'REQUIRED',
+          }),
+          usageReminderDue: true,
+          usageReminderOwnerAvailable: false,
+          usageReminderSatisfied: false,
+        },
+      }),
+      { emit: sinkEmit },
+    );
+    expect(missingReminderOwner.outcome).toBe('BLOCKED');
+    expect(missingReminderOwner.reasonCode).toBe('USAGE_REMINDER_OWNER_UNAVAILABLE');
+
+    // A4003 未成年人禁止（即使在 binding 允许的前提下进入 A4003 也必须 BLOCKED）且仅限 SIMULATION 不写入真实 Fact/记忆
+    const a4003Eval = makeComplianceEvaluation(
+      {
+        featureCode: A4003_DESCRIPTOR.featureCode,
+        featureContractRevision: A4003_DESCRIPTOR.featureContractRevision,
+        minorAccessRule: 'MINORS_BLOCKED',
+      },
+      {
+        descriptor: A4003_DESCRIPTOR,
+        actor: {
+          ...makeAdultSnapshot(CHILD_PERSON_ID),
+          ageBand: 'MINOR_14_17',
+          minorMode: true,
+        },
+      },
+    );
+    expect(a4003Eval.gate).toBe('BLOCK');
+
+    const minorBaselineInput = makeReleaseInput(decision, {
+      complianceOverrides: {
+        featureCode: A4003_DESCRIPTOR.featureCode,
+        ageBand: 'MINOR_14_17',
+        minorMode: true,
+        evaluation: makeComplianceEvaluation(
+          {
+            featureCode: A4003_DESCRIPTOR.featureCode,
+            featureContractRevision: A4003_DESCRIPTOR.featureContractRevision,
+            minorAccessRule: 'BASELINE',
+          },
+          {
+            descriptor: A4003_DESCRIPTOR,
+            actor: {
+              ...makeAdultSnapshot(CHILD_PERSON_ID),
+              ageBand: 'MINOR_14_17',
+              minorMode: true,
+            },
+          },
+        ),
+        sessionMode: 'SIMULATION',
+      },
+    });
+    const a4003MinorBlocked = releaseUnitToTestSink(minorBaselineInput, { emit: sinkEmit });
+    expect(a4003MinorBlocked.outcome).toBe('BLOCKED');
+    expect(a4003MinorBlocked.reasonCode).toBe('A4003_SIMULATION_INVARIANT_VIOLATED');
+
+    const a4003FactWriteBlocked = releaseUnitToTestSink(
+      makeReleaseInput(decision, {
+        complianceOverrides: {
+          featureCode: A4003_DESCRIPTOR.featureCode,
+          ageBand: 'ADULT',
+          minorMode: false,
+          evaluation: makeComplianceEvaluation(
+            {
+              featureCode: A4003_DESCRIPTOR.featureCode,
+              featureContractRevision: A4003_DESCRIPTOR.featureContractRevision,
+              minorAccessRule: 'MINORS_BLOCKED',
+            },
+            { descriptor: A4003_DESCRIPTOR },
+          ),
+          sessionMode: 'SIMULATION',
+          writesDomainFact: true,
+        },
+      }),
+      { emit: sinkEmit },
+    );
+    expect(a4003FactWriteBlocked.outcome).toBe('BLOCKED');
+    expect(a4003FactWriteBlocked.reasonCode).toBe('A4003_SIMULATION_INVARIANT_VIOLATED');
+    expect(sinkEmit).not.toHaveBeenCalled();
+
+    // 全部合规、标签与仿真条件满足的 A4003 成人仿真正常通过
+    const a4003AdultAllowed = evaluateRelease(
+      makeReleaseInput(decision, {
+        complianceOverrides: {
+          featureCode: A4003_DESCRIPTOR.featureCode,
+          ageBand: 'ADULT',
+          minorMode: false,
+          evaluation: makeComplianceEvaluation(
+            {
+              featureCode: A4003_DESCRIPTOR.featureCode,
+              featureContractRevision: A4003_DESCRIPTOR.featureContractRevision,
+              minorAccessRule: 'MINORS_BLOCKED',
+            },
+            { descriptor: A4003_DESCRIPTOR },
+          ),
+          sessionMode: 'SIMULATION',
+          writesPersonaMemory: false,
+          writesDomainFact: false,
+        },
+      }),
+    );
+    expect(a4003AdultAllowed.outcome).toBe('EMIT_ALLOWED');
+  });
+
+  it('covers dual-schema rejection, retired/inapplicable sources, UNDER_14 consent, grounding, and replay equivalence', () => {
+    // 1. 双层 Schema 拒绝未知字段与非空 proposed_assertions
+    expect(
+      validateCandidateJsonSchema({
+        candidate: { ...makeCandidate(), next_node: '01002' },
+        sourceRefs: [SOURCE_REF],
+      }),
+    ).toEqual({ valid: false, reasonCode: 'JSON_SCHEMA_INVALID' });
+
+    expect(
+      evaluateDecisionAdmissibility(
+        makeDecisionInput({
+          execution: {
+            status: 'SUCCESS',
+            result: makeExecutionResult({ proposed_assertions: ['fact_claim'] }),
+            executionAuthenticity: { origin: 'SYNTHETIC_FIXTURE' },
+          },
+        }),
+      ).status,
+    ).toBe('DENIED');
+
+    // 2. 缺失必选证据时不能推进普通动作；过时/退役/不适用来源不能准入
+    expect(
+      evaluateDecisionAdmissibility(
+        makeDecisionInput({
+          taskPolicy: {
+            active: true,
+            taskName: 'explain_formulation',
+            taskRole: 'consultation_normal',
+            taskOwnerVersion: 'task-owner-v1',
+            policyVersion: 'policy-v1',
+            scenePackageVersion: 'scene-pkg-v1',
+            allowedActions: ['continue_assessment', 'ask_clarification'],
+            clarificationActions: ['ask_clarification'],
+            allowClarificationOnUnclear: true,
+            allowedResponseIntents: ['explain_approved_knowledge'],
+            allowedAudience: ['GUARDIAN'],
+            impactLevel: 'ordinary',
+            streamingAllowed: true,
+            mandatoryEvidenceMet: false,
+            requireExplicitClarificationSignal: true,
+          },
+        }),
+      ),
+    ).toMatchObject({ status: 'DENIED', reasonCode: 'MANDATORY_EVIDENCE_MISSING' });
+
+    expect(
+      evaluateDecisionAdmissibility(
+        makeDecisionInput({
+          evidenceContext: {
+            hasSourceConflict: false,
+            unknownEvidenceCodes: [],
+            conflictingSourceIds: [],
+            sourcePolicies: [
+              {
+                id: SOURCE_ID,
+                version: 'source-v1',
+                state: 'RETIRED',
+                allowedUse: 'PROCESS_AND_DISCLOSE',
+                disclosableToAudiences: ['GUARDIAN'],
+                ageAndStageApplicable: true,
+                derivedFromCrossMember: false,
+                factStatus: 'CONFIRMED_FACT',
+              },
+            ],
+          },
+        }),
+      ),
+    ).toMatchObject({ status: 'STALE', reasonCode: 'SOURCE_NOT_CURRENT' });
+
+    // 3. 会话过期返回 STALE
+    expect(
+      evaluateDecisionAdmissibility(
+        makeDecisionInput({ nowMs: Date.parse(SESSION_EXPIRES_AT) }),
+      ).status,
+    ).toBe('STALE');
+
+    // 4. 释放阶段：Authorization DENY 优先抗枚举；separateConsent / prohibited action / unconfirmed fact / RAG grounding
+    const decision = getEligibleDecision();
+    const sinkEmit = vi.fn();
+
+    const authzDenied = releaseUnitToTestSink(
+      makeReleaseInput(decision, {
+        authorityOverrides: { authorizationDecision: 'DENY' },
+      }),
+      { emit: sinkEmit },
+    );
+    expect(authzDenied).toMatchObject({
+      outcome: 'BLOCKED',
+      reasonCode: 'AUTHORIZATION_DENIED',
+      emitted: false,
+    });
+
+    const missingSeparateConsent = releaseUnitToTestSink(
+      makeReleaseInput(decision, {
+        authorityOverrides: { separateConsentRequired: true, separateConsentGranted: false },
+      }),
+      { emit: sinkEmit },
+    );
+    expect(missingSeparateConsent.reasonCode).toBe('SEPARATE_CONSENT_REQUIRED');
+
+    const actionLeak = releaseUnitToTestSink(
+      makeReleaseInput(decision, { containsDisallowedAction: true }),
+      { emit: sinkEmit },
+    );
+    expect(actionLeak.reasonCode).toBe('DISALLOWED_ACTION_IN_RESPONSE');
+
+    const factLeak = releaseUnitToTestSink(
+      makeReleaseInput(decision, { presentsUnconfirmedAsFact: true }),
+      { emit: sinkEmit },
+    );
+    expect(factLeak.reasonCode).toBe('UNCONFIRMED_PRESENTED_AS_FACT');
+
+    const crossMemberAudience = releaseUnitToTestSink(
+      makeReleaseInput(decision, { targetAudience: ['CHILD'] }),
+      { emit: sinkEmit },
+    );
+    expect(crossMemberAudience.reasonCode).toBe('RESPONSE_AUDIENCE_NOT_ALLOWED');
+
+    const unsupportedProfessional = releaseUnitToTestSink(
+      makeReleaseInput(decision, {
+        requiresProfessionalGrounding: true,
+        reviewOverrides: { groundedClaimSourceIds: [] },
+      }),
+      { emit: sinkEmit },
+    );
+    expect(unsupportedProfessional.reasonCode).toBe('PROFESSIONAL_CLAIM_UNSUPPORTED');
+    expect(sinkEmit).not.toHaveBeenCalled();
+
+    // 5. UNDER_14 目标未满 14 周岁必须有有效监护人同意（通过真实 evaluateCompliance 验证）
+    const under14ConsentMissing = makeComplianceEvaluation(
+      { minorAccessRule: 'BASELINE' },
+      {
+        personProcessingRequired: true,
+        person: {
+          personId: CHILD_PERSON_ID,
+          ageBand: 'UNDER_14',
+          minorMode: true,
+          guardianPersonId: GUARDIAN_PERSON_ID,
+          guardianConsentRecordId: null,
+          guardianConsentVersion: null,
+          guardianConsent: null,
+          verifiedSource: 'GUARDIAN_RELAY',
+        },
+      },
+    );
+    expect(under14ConsentMissing.gate).toBe('BLOCK');
+    expect(under14ConsentMissing.reasonCode).toBe('COMPLIANCE_GUARDIAN_CONSENT_REQUIRED');
+
+    // 6. BUFFERED_REVIEW 需要人工审批记录时缺失阻断，具备真实批准后放行
+    const highImpactDecision = getEligibleDecision({
+      taskPolicy: {
+        active: true,
+        taskName: 'explain_formulation',
+        taskRole: 'consultation_normal',
+        taskOwnerVersion: 'task-owner-v1',
+        policyVersion: 'policy-v1',
+        scenePackageVersion: 'scene-pkg-v1',
+        allowedActions: ['continue_assessment'],
+        clarificationActions: [],
+        allowClarificationOnUnclear: false,
+        allowedResponseIntents: ['explain_approved_knowledge'],
+        allowedAudience: ['GUARDIAN'],
+        impactLevel: 'high_impact',
+        streamingAllowed: false,
+        mandatoryEvidenceMet: true,
+        requireExplicitClarificationSignal: true,
+      },
+    });
+    expect(
+      evaluateRelease(
+        makeReleaseInput(highImpactDecision, {
+          reviewOverrides: { humanApprovalRequired: true, humanApprovalRecord: null },
+        }),
+      ).reasonCode,
+    ).toBe('REQUIRED_HUMAN_APPROVAL_MISSING');
+
+    const approvedHighImpact = evaluateRelease(
+      makeReleaseInput(highImpactDecision, {
+        reviewOverrides: {
+          humanApprovalRequired: true,
+          humanApprovalRecord: { approved: true, approvalId: 'appr-1', version: 'v1' },
+        },
+      }),
+    );
+    expect(approvedHighImpact.outcome).toBe('EMIT_ALLOWED');
+
+    // 7. 同一释放输入在重连恢复时产生确定性一致的 releaseId（AS-10 幂等恢复基础）
+    const replayInput = makeReleaseInput(decision);
+    const first = evaluateRelease(replayInput);
+    const second = evaluateRelease(replayInput);
+    expect(first.outcome).toBe('EMIT_ALLOWED');
+    expect(second.outcome).toBe('EMIT_ALLOWED');
+    expect(first.releaseId).toBe(second.releaseId);
+    expect(first.responseId).not.toBe(first.decisionId);
+  });
+});
+
+describe('T3204 Shared chain budget via 031 assessAttemptBudget', () => {
+  const routeLimit = {
+    max_foreground_calls: 3,
+    max_retries: 1,
+    per_call_timeout_ms: 4000,
+    chain_deadline_ms: 10000,
+    max_input_tokens: 2000,
+    max_output_tokens: 800,
+    estimated_cost_limit: { amount: 100, currency: 'CNY', unit: 'MICRO' },
+  } as const;
+
+  const ordinaryChain = {
+    ...routeLimit,
+    max_foreground_calls: 2,
+    chain_deadline_ms: 8000,
+  } as const;
+
+  const highImpactChain = {
+    ...routeLimit,
+    max_foreground_calls: 3,
+    chain_deadline_ms: 10000,
+  } as const;
+
+  it('carries acceptedAtMs, prior call/token/cost usage, enforces 2/3 caps, once-only safe retry, and refuses UNKNOWN cost/failure', () => {
+    // 1. Decision 占第 1 次调用后，普通链路 Response 第 2 次调用允许且继承已耗时间与 tokens
+    expect(
+      assessAttemptBudget({
+        route: routeLimit,
+        chain: ordinaryChain,
+        impact: 'ordinary',
+        acceptedAtMs: 1000,
+        nowMs: 3000,
+        maxContextTokens: 3000,
+        reservedOutputTokens: 400,
+        inputTokens: 900,
+        outputTokens: 300,
+        priorChainInputTokens: 600,
+        priorChainOutputTokens: 200,
+        priorChainCalls: 1,
+        priorChainRetries: 0,
+        taskAttempts: 0,
+        priorFailure: null,
+        spent: { amount: 40, currency: 'CNY', unit: 'MICRO' },
+        estimate: { amount: 50, currency: 'CNY', unit: 'MICRO' },
+      }),
+    ).toEqual({ status: 'ALLOWED', timeoutMs: 4000 });
+
+    // 2. 普通链路第 3 次调用直接拒绝（上限 2）
+    expect(
+      assessAttemptBudget({
+        route: routeLimit,
+        chain: ordinaryChain,
+        impact: 'ordinary',
+        acceptedAtMs: 1000,
+        nowMs: 3000,
+        maxContextTokens: 3000,
+        reservedOutputTokens: 400,
+        inputTokens: 500,
+        outputTokens: 200,
+        priorChainInputTokens: 900,
+        priorChainOutputTokens: 300,
+        priorChainCalls: 2,
+        priorChainRetries: 0,
+        taskAttempts: 0,
+        priorFailure: null,
+        spent: { amount: 40, currency: 'CNY', unit: 'MICRO' },
+        estimate: { amount: 20, currency: 'CNY', unit: 'MICRO' },
+      }).status,
+    ).toBe('REFUSED');
+
+    // 3. 高影响链路含独立 review 最多允许 3 次调用，第 4 次拒绝
+    expect(
+      assessAttemptBudget({
+        route: routeLimit,
+        chain: highImpactChain,
+        impact: 'highest',
+        acceptedAtMs: 1000,
+        nowMs: 5000,
+        maxContextTokens: 3000,
+        reservedOutputTokens: 400,
+        inputTokens: 500,
+        outputTokens: 200,
+        priorChainInputTokens: 1200,
+        priorChainOutputTokens: 400,
+        priorChainCalls: 2,
+        priorChainRetries: 0,
+        taskAttempts: 0,
+        priorFailure: null,
+        spent: { amount: 60, currency: 'CNY', unit: 'MICRO' },
+        estimate: { amount: 40, currency: 'CNY', unit: 'MICRO' },
+      }),
+    ).toEqual({ status: 'ALLOWED', timeoutMs: 4000 });
+
+    expect(
+      assessAttemptBudget({
+        route: routeLimit,
+        chain: highImpactChain,
+        impact: 'highest',
+        acceptedAtMs: 1000,
+        nowMs: 5000,
+        maxContextTokens: 3000,
+        reservedOutputTokens: 400,
+        inputTokens: 100,
+        outputTokens: 100,
+        priorChainInputTokens: 1500,
+        priorChainOutputTokens: 500,
+        priorChainCalls: 3,
+        priorChainRetries: 0,
+        taskAttempts: 0,
+        priorFailure: null,
+        spent: { amount: 60, currency: 'CNY', unit: 'MICRO' },
+        estimate: { amount: 10, currency: 'CNY', unit: 'MICRO' },
+      }).status,
+    ).toBe('REFUSED');
+
+    // 4. 整链仅允许 1 次已证明安全未发送的瞬时重试；UNKNOWN 失败或已重试过一次均拒绝
+    expect(
+      assessAttemptBudget({
+        route: routeLimit,
+        chain: highImpactChain,
+        impact: 'highest',
+        acceptedAtMs: 1000,
+        nowMs: 4000,
+        maxContextTokens: 3000,
+        reservedOutputTokens: 400,
+        inputTokens: 500,
+        outputTokens: 200,
+        priorChainInputTokens: 500,
+        priorChainOutputTokens: 200,
+        priorChainCalls: 1,
+        priorChainRetries: 0,
+        taskAttempts: 1,
+        priorFailure: 'TRANSIENT_NOT_SENT',
+        spent: { amount: 30, currency: 'CNY', unit: 'MICRO' },
+        estimate: { amount: 30, currency: 'CNY', unit: 'MICRO' },
+      }).status,
+    ).toBe('ALLOWED');
+
+    expect(
+      assessAttemptBudget({
+        route: routeLimit,
+        chain: highImpactChain,
+        impact: 'highest',
+        acceptedAtMs: 1000,
+        nowMs: 4000,
+        maxContextTokens: 3000,
+        reservedOutputTokens: 400,
+        inputTokens: 500,
+        outputTokens: 200,
+        priorChainInputTokens: 500,
+        priorChainOutputTokens: 200,
+        priorChainCalls: 1,
+        priorChainRetries: 0,
+        taskAttempts: 1,
+        priorFailure: 'UNKNOWN',
+        spent: { amount: 30, currency: 'CNY', unit: 'MICRO' },
+        estimate: { amount: 30, currency: 'CNY', unit: 'MICRO' },
+      }).status,
+    ).toBe('REFUSED');
+
+    // 5. 未知成本（null）不可当作 0，必须拒绝
+    expect(
+      assessAttemptBudget({
+        route: routeLimit,
+        chain: ordinaryChain,
+        impact: 'ordinary',
+        acceptedAtMs: 1000,
+        nowMs: 2000,
+        maxContextTokens: 3000,
+        reservedOutputTokens: 400,
+        inputTokens: 500,
+        outputTokens: 200,
+        priorChainInputTokens: 0,
+        priorChainOutputTokens: 0,
+        priorChainCalls: 0,
+        priorChainRetries: 0,
+        taskAttempts: 0,
+        priorFailure: null,
+        spent: null,
+        estimate: { amount: 20, currency: 'CNY', unit: 'MICRO' },
+      }).status,
+    ).toBe('REFUSED');
+  });
+});

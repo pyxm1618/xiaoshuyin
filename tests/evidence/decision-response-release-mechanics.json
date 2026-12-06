@@ -1,0 +1,164 @@
+{
+  "schemaVersion": 1,
+  "feature": "032-decision-response-release-foundation",
+  "repository": "pyxm1618/xiaoshuyin",
+  "phase": "V1 Phase 3",
+  "group": "A",
+  "evidenceKind": "SYNTHETIC_MECHANICS_DEVELOPMENT_VERIFICATION",
+  "admission": {
+    "task": "T3201",
+    "result": "PASS",
+    "main": "7bd4b9d59004bbf4bda4984a323a59e35126e186",
+    "headBeforeDevelopment": "7bd4b9d59004bbf4bda4984a323a59e35126e186",
+    "mergeBase": "7bd4b9d59004bbf4bda4984a323a59e35126e186",
+    "tree": "8ac7c585cd7e2d2c006d644bd1be6c112b4b2de0",
+    "cleanWorktreeFromMain": true,
+    "successfulChecks": {
+      "Static Checks": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/47591955091/job/145900146588",
+      "Unit Tests": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/47591955091/job/145900146445",
+      "Contract": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/47591955091/job/145900146573",
+      "DB Migration": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/47591955091/job/145900146700",
+      "Integration Tests": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/47591955091/job/145900367357",
+      "Spec Governance": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/47591955123/job/145900146455"
+    },
+    "ownerDevelopmentAuthorization": {
+      "scope": [
+        "T3201",
+        "T3202",
+        "T3203",
+        "T3204",
+        "T3205"
+      ],
+      "authorizedProductionPaths": [
+        "apps/server/api/src/ai/decision-response-release/decision.ts",
+        "apps/server/api/src/ai/decision-response-release/release.ts"
+      ],
+      "groupBAndCAuthorized": false
+    },
+    "planningAndOwnership": {
+      "pullRequest": 363,
+      "pullRequestUrl": "https://github.com/pyxm1618/xiaoshuyin/pull/363",
+      "audit1AndPlanningFreeze": "https://github.com/pyxm1618/xiaoshuyin/pull/363#issuecomment-7448626626",
+      "mergedHead": "ef84d45d7f77d88c4e1be36fbfdbc449a0bab749",
+      "mergeCommit": "7bd4b9d59004bbf4bda4984a323a59e35126e186",
+      "effectiveRegistry": "8c5bb5dfc9a26b18162dfa4872d60325276c726d",
+      "effectiveExactRules": [
+        "decision-response-validation-032",
+        "response-release-validation-032"
+      ],
+      "effectiveProductionPaths": [
+        "apps/server/api/src/ai/decision-response-release/decision.ts",
+        "apps/server/api/src/ai/decision-response-release/release.ts"
+      ],
+      "mergedPlanningIsMainAncestor": true
+    },
+    "frozenBlobs": {
+      "spec.md": "51a6b2b5ccf30582cc4793f434e4189bda30be10",
+      "plan.md": "c678ea11a33918a068011a1eebec67f37e020959",
+      "checklist.md": "8eb6ae27b6d8230f03acb1c7117677a9dc8d945b",
+      "tasks.md": "aa53e67db34c2a97ea64d86211591cd796b53f14"
+    },
+    "authorityBlobs": {
+      "Docs/总产品需求.md": "97c69bb8d9c7c42070f5763fe81a3ab1ae2ecf29",
+      "Docs/总体技术架构.md": "f2e1589e3f87d1970f5ce342887fc7d3bf95dee4",
+      "Docs/V1产品需求.md": "139cbe39153fcc5303b46a9d0f2b77e37a547030",
+      "Docs/V1技术设计.md": "f84ed89710bf040500f520e5b6e82362c2cd5a26",
+      ".specify/authority-inputs.json": "9b3766c615e793cc244b06c8486a26471ee4b807"
+    },
+    "openPullRequestsInspected": [
+      343,
+      336,
+      335,
+      334,
+      320,
+      239
+    ],
+    "targetPathOverlap": [],
+    "existingImplementationPaths": []
+  },
+  "verification": {
+    "toolchain": {
+      "node": "26.13.0",
+      "bun": "1.4.2",
+      "vitest": "3.2.7"
+    },
+    "red": {
+      "tasks": [
+        "T3202",
+        "T3203",
+        "T3204"
+      ],
+      "command": "bunx vitest run tests/ai/decision-response-release.test.ts tests/architecture/decision-response-release-scope.test.ts",
+      "exitCode": 1,
+      "filesFailed": 2,
+      "testsPassed": 2,
+      "testsFailed": 2,
+      "testsSkipped": 0,
+      "observedFailure": "tests/ai/decision-response-release.test.ts failed to import missing decision.js; tests/architecture/decision-response-release-scope.test.ts failed 2 checks on missing directory/modules while passing the 2 unwired/030-preservation checks.",
+      "outputSha256": "7833ac0ad6fc99c550102e08d1d3f3170661b8e2564832f9fb9fa2414a277ebb"
+    },
+    "green": {
+      "tasks": [
+        "T3202",
+        "T3203",
+        "T3204"
+      ],
+      "command": "bunx vitest run tests/ai/decision-response-release.test.ts tests/architecture/decision-response-release-scope.test.ts tests/ai/task-runtime-contracts.test.ts tests/ai/task-runtime-budget-candidate.test.ts tests/ai/task-model-registry.test.ts tests/ai/context-builder.test.ts tests/architecture/dialogue-run-ingress-scope.test.ts tests/architecture/task-model-registry-boundary.test.ts tests/architecture/context-builder-boundary.test.ts tests/architecture/ai-task-runtime-scope.test.ts",
+      "exitCode": 0,
+      "filesPassed": 10,
+      "testsPassed": 238,
+      "testsFailed": 0,
+      "testsSkipped": 0,
+      "outputSha256": "44121348c4d7bd4fbcb6ea058b760af43208f294219ef7764051295645736321",
+      "coverage": {
+        "T3202": "Dual-schema validation (JSON Schema + 031 validateTaskCandidate), bindTaskRequest consumption, allowed/disallowed schema-valid actions, node/phase eligibility, authorization/consent/safety/compliance gates, genuine unclear clarification vs execution/refusal non-unclear, source currentness/use checks, zero domain writes.",
+        "T3203": "§18.3 13-field release binding derivation, high-impact BUFFERED_REVIEW enforcement, independent Compliance gate first (UNKNOWN age, UNDER_14 guardian consent, separate consent, AI disclosure, generated_content_labels proof + visible label, usage reminder owner availability, A4003 adult-only SIMULATION), STREAM_SAFE complete unit vs raw token rejection, independent controlled review + cumulative prefix parity, process-only vs disclose & RAG allow-set grounding, currentness/interruption without fake recall, replay releaseId determinism, zero prohibited test sink emissions.",
+        "T3204": "Shared chain budget via actual 031 assessAttemptBudget (acceptedAtMs anchoring, carried prior calls/tokens/cost, 2/3 call caps, single safe TRANSIENT_NOT_SENT retry, UNKNOWN cost/failure refusal), architecture scope isolation (only 2 admitted modules, zero production callers, zero forbidden I/O/DB/SDK/registry/builder edges, Slice 30 status-only ingress preserved), 028/029/031 regressions."
+      }
+    },
+    "otherLocalChecks": [
+      {
+        "command": "bun run typecheck",
+        "result": "PASS"
+      },
+      {
+        "command": "bun run guard:static",
+        "result": "PASS",
+        "violations": 0
+      },
+      {
+        "command": "node .specify/scripts/validate-governance.mjs",
+        "result": "PASS"
+      }
+    ],
+    "hostedSixChecksAndCanonicalEvidence": "PENDING_PR_CI_VERIFICATION",
+    "independentAudit2": "PENDING_AT_DEVELOPMENT_RECORD"
+  },
+  "developmentConvergence": {
+    "task": "T3205",
+    "changedPaths": [
+      ".specify/change-bindings/032-decision-response-release-mechanics.json",
+      "apps/server/api/src/ai/decision-response-release/decision.ts",
+      "apps/server/api/src/ai/decision-response-release/release.ts",
+      "tests/ai/decision-response-release.test.ts",
+      "tests/architecture/decision-response-release-scope.test.ts",
+      "tests/evidence/decision-response-release-mechanics.json"
+    ],
+    "contentSha256": {
+      ".specify/change-bindings/032-decision-response-release-mechanics.json": "df5ecfe163f46ef2a830ae748f66249a1feea641da0a936a981c516847e70e7b",
+      "apps/server/api/src/ai/decision-response-release/decision.ts": "b435906fc71865b62ba13f740787b82781fb70faae48c4420d472512befc5f98",
+      "apps/server/api/src/ai/decision-response-release/release.ts": "5fba1948858d251059ae6bf184431e89ee67a215ecac6e304e7b83873fbeccc4",
+      "tests/ai/decision-response-release.test.ts": "cf44fb8947e7a8d65751b2ea32aa6cc1f85f3dab01cd641fa8a9e6cf58ecb789",
+      "tests/architecture/decision-response-release-scope.test.ts": "609123f6281c312cb102b1db96407609e9b914b48489de800faa698bd0e17450"
+    },
+    "scopeLimits": {
+      "groupB": "OUTSIDE_DEVELOPMENT_AUTHORIZATION",
+      "groupC": "OUTSIDE_DEVELOPMENT_AUTHORIZATION",
+      "realBusinessIntegration": "NOT_CLAIMED",
+      "productionRelease": "NOT_CLAIMED",
+      "wholeSlice32": "NOT_COMPLETE"
+    },
+    "taskProvenanceRegistration": "DEFERRED",
+    "productionApproval": "NOT_AUTHORIZED"
+  }
+}

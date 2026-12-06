@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 2,
+  "changeId": "032-decision-response-release-mechanics",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "032-decision-response-release-foundation",
+      "specPath": "specs/032-decision-response-release-foundation",
+      "implementationPaths": [
+        "apps/server/api/src/ai/decision-response-release/decision.ts",
+        "apps/server/api/src/ai/decision-response-release/release.ts"
+      ]
+    }
+  ]
+}
