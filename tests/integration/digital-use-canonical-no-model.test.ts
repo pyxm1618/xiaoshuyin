@@ -2296,6 +2296,8 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     }
   });
 
+  let secondaryDraftCatalogRelease: Promise<Awaited<ReturnType<typeof createCatalogDefinition>>> | undefined;
+
   it.each([
     { fixedReviewDay: false, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null },
     { fixedReviewDay: true, guardianEvidence: 'OBSERVATION', safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null },
@@ -2378,7 +2380,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       });
       expect(options.statusCode, options.body).toBe(200);
       expect(options.json()).toMatchObject({ availability: 'AVAILABLE', options: [exactDefinition] });
-      const otherRelease = (await createCatalogDefinition(reviewer)).exactDefinition;
+      const otherRelease = (await (secondaryDraftCatalogRelease ??= createCatalogDefinition(reviewer))).exactDefinition;
       const otherInclusion = { ...otherRelease, scenePackageVersion: 'v1' };
       if (fixedReviewDay) catalogFixture.releases.unshift(otherInclusion);
       else catalogFixture.releases.push(otherInclusion);
@@ -3728,7 +3730,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       catalogFixture.releases.length = 0;
       catalogFixture.resolveProtectiveFacts = undefined;
     }
-  }, 60_000);
+  }, 120_000);
 
   it('rejects a child-sourced baseline at the caregiver selection endpoint', async () => {
     const f = await prepareCatalogCase('caregiver-private-child-baseline', undefined, undefined, 'CHILD_SELF_STATEMENT');

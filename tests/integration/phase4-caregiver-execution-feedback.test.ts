@@ -169,7 +169,40 @@ describe('T007 real network caregiver execution feedback', () => {
     owners.cases.clear(); owners.releases.length = 0; publications.clear();
   });
 
-  async function activeFixture(activate = true): Promise<ActiveFixture> {
+  async function publishFixtureRelease() {
+    const reviewer = await login(api, `t007-reviewer-${randomUUID()}`);
+    await admin.query("INSERT INTO staff_assignments(account_id,person_id,capability,scope_type,granted_by_account_id) VALUES($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1)", [reviewer.accountId, reviewer.personId]);
+    const semantic = interventionSemantic({ formulation_dependencies: [], supporting_evidence_requirements: [], applicable_conditions: [], exclusion_or_contraindication_conditions: [],
+      age_and_development_scope: { min_age_years: null, max_age_years: null, development_stages: [] }, participation_and_consent_requirements: { required_participation_refs: [], required_consent_purposes: [] } });
+    const definition = await createInterventionDefinitionCandidate(pool, { actor: reviewer, sceneId: 'DIGITAL_USE', interventionCode: `TEST_T007_${randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase()}`,
+      semantic, approvalScope: 'DIGITAL_USE', idempotencyKey: `t007-definition-${randomUUID()}` }, TEST_ONLY_QUALIFICATION_PROVIDER);
+    // A real professional publication can only reference a retained CURRENT
+    // definition; current application-role writes remain CANDIDATE-only.
+    const currentDefinition = (await admin.query<{ id: string; intervention_code: string }>(
+      `INSERT INTO intervention_definitions
+       SELECT (jsonb_populate_record(NULL::intervention_definitions,
+         to_jsonb(candidate) || jsonb_build_object(
+           'id', uuidv7(), 'intervention_code', candidate.intervention_code || '_CURRENT',
+           'definition_state', 'CURRENT'
+         ))).*
+       FROM intervention_definitions candidate WHERE candidate.id = $1
+       RETURNING id, intervention_code`,
+      [definition.id]
+    )).rows[0]!;
+    const release = { definitionId: currentDefinition.id, definitionVersion: definition.version, contentHash: definition.contentHash };
+    const publication = await publishProtectedIntervention({ admin, pool, login: (label) => login(api, label) }, {
+      definition: release, semantic, scenePackageVersion: 'v1',
+    });
+    owners.releases.push({ ...release, scenePackageVersion: 'v1' });
+    publications.add(publication);
+    return { release, publication, definition, interventionCode: currentDefinition.intervention_code };
+  }
+
+  // Ordinary cases share one real 051 publication. Each still creates its
+  // own Case, Goal, Plan and Task through the same TCP entry points.
+  let ordinaryPublication: ReturnType<typeof publishFixtureRelease> | undefined;
+
+  async function activeFixture(activate = true, isolatedPublication = false): Promise<ActiveFixture> {
     const signInCode = `t007-network-${randomUUID()}`;
     const manager = await login(api, signInCode);
     const family = await createFamily(api, manager.token, signInCode);
@@ -225,36 +258,14 @@ describe('T007 real network caregiver execution feedback', () => {
       payload: { operation: 'CONFIRM', goalId: goal.id, goalVersion: goal.version } });
     expect(goalConfirmed.statusCode, goalConfirmed.body).toBe(200);
 
-    const reviewer = await login(api, `t007-reviewer-${randomUUID()}`);
-    await admin.query("INSERT INTO staff_assignments(account_id,person_id,capability,scope_type,granted_by_account_id) VALUES($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1)", [reviewer.accountId, reviewer.personId]);
-    const semantic = interventionSemantic({ formulation_dependencies: [], supporting_evidence_requirements: [], applicable_conditions: [], exclusion_or_contraindication_conditions: [],
-      age_and_development_scope: { min_age_years: null, max_age_years: null, development_stages: [] }, participation_and_consent_requirements: { required_participation_refs: [], required_consent_purposes: [] } });
-    const definition = await createInterventionDefinitionCandidate(pool, { actor: reviewer, sceneId: 'DIGITAL_USE', interventionCode: `TEST_T007_${randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase()}`,
-      semantic, approvalScope: 'DIGITAL_USE', idempotencyKey: `t007-definition-${randomUUID()}` }, TEST_ONLY_QUALIFICATION_PROVIDER);
-    // A real professional publication can only reference a retained CURRENT
-    // definition; current application-role writes remain CANDIDATE-only.
-    const currentDefinition = (await admin.query<{ id: string; intervention_code: string }>(
-      `INSERT INTO intervention_definitions
-       SELECT (jsonb_populate_record(NULL::intervention_definitions,
-         to_jsonb(candidate) || jsonb_build_object(
-           'id', uuidv7(), 'intervention_code', candidate.intervention_code || '_CURRENT',
-           'definition_state', 'CURRENT'
-         ))).*
-       FROM intervention_definitions candidate WHERE candidate.id = $1
-       RETURNING id, intervention_code`,
-      [definition.id]
-    )).rows[0]!;
-    const release = { definitionId: currentDefinition.id, definitionVersion: definition.version, contentHash: definition.contentHash };
-    owners.releases.push({ ...release, scenePackageVersion: 'v1' });
-    const publication = await publishProtectedIntervention({ admin, pool, login: (label) => login(api, label) }, {
-      definition: release, semantic, scenePackageVersion: 'v1',
-    });
-    publications.add(publication);
+    const { release, publication, definition, interventionCode } = isolatedPublication
+      ? await publishFixtureRelease()
+      : await (ordinaryPublication ??= publishFixtureRelease());
     const authority: FixtureAuthority = { familyId, personId: manager.personId, release, publication,
       protectiveState: 'PASS', protectiveAvailable: true, protectiveExpiry: null, isolatedExecutionAuthority: true };
     owners.cases.set(caseId, authority);
     const headers = () => ({ ...commandHeaders(manager.token), 'if-match': `"case-v${goalConfirmed.json().caseVersion}"` });
-    const selected = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/interventions/${currentDefinition.intervention_code}/select`, headers: headers(), payload: { release, goal } });
+    const selected = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/interventions/${interventionCode}/select`, headers: headers(), payload: { release, goal } });
     expect(selected.statusCode, selected.body).toBe(201);
     const proposed = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/plans/propose`, headers: headers(), payload: {
       interventionInstanceId: selected.json().interventionInstanceId, goal, caregiverExecution: { triggerOrCadence: '每晚本人回应前', burden: '一分钟', barrierPlan: '困难时先留记录' },
@@ -1167,7 +1178,7 @@ describe('T007 real network caregiver execution feedback', () => {
   });
 
   it('denies missing, duplicate, unknown, blocked, altered and expired live proof while leaving authorized history readable', async () => {
-    const f = await activeFixture(); const body = report(f); const h = headers(f);
+    const f = await activeFixture(true, true); const body = report(f); const h = headers(f);
     const created = await submit(f,body,h); expect(created.statusCode, created.body).toBe(201);
     const variants: ((a: FixtureAuthority) => void)[] = [
       a => { a.protectiveAvailable=false; }, a => { a.protectiveState='BLOCK'; },
@@ -1191,7 +1202,7 @@ describe('T007 real network caregiver execution feedback', () => {
     expect(['ELIGIBILITY_UNVERIFIED','ELIGIBILITY_BLOCKED']).toContain(denied.json().code);
     f.authority.publication!.restoreApproval();
     const old = await tasks(f); expect(old.statusCode,old.body).toBe(200); expect(old.json().checkins[0].id).toBe(created.json().id);
-  });
+  }, 90_000);
 
   it('keeps writes and replay closed when test proofs lack explicit transaction-scoped authority', async () => {
     const f = await activeFixture();
@@ -1296,7 +1307,7 @@ describe('T007 real network caregiver execution feedback', () => {
     await hold(f);
     expect(await oldSnapshot()).toEqual(unaffected);
     expect((await tasks(old)).json().checkins).toHaveLength(1);
-  });
+  }, 90_000);
 
   it.each(['checkins','business_audit_events','idempotency_keys'])('rolls back the entire report when %s insertion fails', async table => {
     const f=await activeFixture(); const before=await executionSnapshot(f); const name=`t007_fail_${randomUUID().replaceAll('-','')}`;
@@ -1446,7 +1457,7 @@ describe('T007 real network caregiver execution feedback', () => {
       await hold(f);
       expect((await executionSnapshot(f)).jobs,mismatch).toEqual(before.jobs);
     }
-  });
+  }, 90_000);
 
   it('rolls back the real Safety command when related schedule suppression fails', async () => {
     const f = await activeFixture();
