@@ -227,6 +227,10 @@ export async function listCaregiverInterventionOptions(
               ) {
                 return catalogDecisions.length > 0 && catalogDecisions.every((decision) =>
                   items.some((item) => item.status === 'ACQUIRED' && item.witness !== null &&
+                    decision.definitionId === item.request.definition.definitionId &&
+                    decision.definitionVersion === item.request.definition.definitionVersion &&
+                    decision.definitionContentHash === item.request.definition.contentHash &&
+                    decision.scenePackageVersion === item.request.scenePackageVersion &&
                     decision.approvalProofRef === item.witness.proof.proofId &&
                     decision.approvalArtifactIdentity === item.witness.artifactIdentity));
               },
