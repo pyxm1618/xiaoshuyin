@@ -770,35 +770,40 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
     ).rejects.toMatchObject({ code: 'INTERVENTION_STAFF_AUTHORITY_INVALID' });
   });
 
-  it('allows 100 read previews of eligible released content without adding eligibility history', async () => {
-    const f = await fixture('catalog-preview-' + crypto.randomUUID(), { nonStaffFamilyActor: true });
-    const actor = { accountId: f.manager.accountId, personId: f.manager.personId };
-    const input = {
-      actor,
-      familyId: f.familyId,
-      caseId: f.caseId,
-      definition: { id: f.definitionId, version: f.version, contentHash: f.contentHash },
-    };
+  let previewFixture: Promise<Fixture> | undefined;
+  it.each([1, 21, 41, 61, 81])(
+    'allows repeated read previews of eligible released content without adding eligibility history (first read %s of 100)',
+    async firstRead => {
+      // Every batch exercises the same retained release and checks its cumulative history.
+      const f = await (previewFixture ??= fixture('catalog-preview-' + crypto.randomUUID(), { nonStaffFamilyActor: true }));
+      const actor = { accountId: f.manager.accountId, personId: f.manager.personId };
+      const input = {
+        actor,
+        familyId: f.familyId,
+        caseId: f.caseId,
+        definition: { id: f.definitionId, version: f.version, contentHash: f.contentHash },
+      };
 
-    for (let read = 0; read < 100; read++) {
-      const result = await previewCurrentInterventionEligibilityProtected(
-        appDb,
-        input,
-        passAdapters,
-        f.publication.createLedger(),
-        exactPackage
+      for (let read = firstRead; read < firstRead + 20; read++) {
+        const result = await previewCurrentInterventionEligibilityProtected(
+          appDb,
+          input,
+          passAdapters,
+          f.publication.createLedger(),
+          exactPackage
+        );
+        expect(result.allowed, `read ${read}`).toBe(true);
+        expect(result.definitionId).toBe(f.definitionId);
+      }
+      const history = await admin.query(
+        `SELECT count(*)::int AS n FROM business_audit_events
+          WHERE family_id=$1 AND resource_id=$2
+            AND event_type IN ('INTERVENTION_ELIGIBILITY_EVALUATED','INTERVENTION_ELIGIBILITY_BLOCKED')`,
+        [f.familyId, f.definitionId],
       );
-      expect(result.allowed).toBe(true);
-      expect(result.definitionId).toBe(f.definitionId);
-    }
-    const history = await admin.query(
-      `SELECT count(*)::int AS n FROM business_audit_events
-        WHERE family_id=$1 AND resource_id=$2
-          AND event_type IN ('INTERVENTION_ELIGIBILITY_EVALUATED','INTERVENTION_ELIGIBILITY_BLOCKED')`,
-      [f.familyId, f.definitionId],
-    );
-    expect(history.rows).toEqual([{ n: 0 }]);
-  });
+      expect(history.rows).toEqual([{ n: 0 }]);
+    },
+  );
 
   it('reads one current snapshot and audits exact provenance without writing Case phase', async () => {
     const f = await fixture('exact-' + crypto.randomUUID());
