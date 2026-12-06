@@ -65,6 +65,8 @@ const CONTRACTS = {
     },
 };
 const FIELDS = ['id', 'status', 'phase', 'primary', 'version', 'createdAt', 'updatedAt'];
+const CASE_READ_ENDPOINT = 'GET /api/v1/cases/:id/return-summary';
+const CASE_READ_OPERATION = 'getCaseReturnSummary';
 const assert = (ok, message) => {
     if (!ok)
         throw new Error('AUTH139: ' + message);
@@ -218,8 +220,11 @@ export function checkContracts(root, ref = 'HEAD') {
         'default CaseResponse seven fields changed'
     );
     for (const [kind, c] of Object.entries(CONTRACTS)) {
-        const data = json(root, ref, c.path), extra = kind === 'CASE_RETURN_READ' ? ['defaultFields'] : ['mutationEndpoint', 'saveAndConfirmSeparate'];
+        const data = json(root, ref, c.path);
         const auth = data.phase === 'AUTHORITY_ONLY';
+        const extra = kind === 'CASE_RETURN_READ'
+            ? ['defaultFields', ...(auth ? ['readEndpoint', 'readOperationId'] : [])]
+            : ['mutationEndpoint', 'saveAndConfirmSeparate'];
         keys(data, ['schemaVersion', 'kind', 'phase', 'managerOnly', 'sourceDisclosureRequired', 'zeroBusinessWrites', ...extra, ...(auth ? ['authorityUnitSha256', 'requirementSha256'] : [])], 'fixed contract ' + kind);
         assert(
             data.schemaVersion === 1 &&
@@ -236,9 +241,25 @@ export function checkContracts(root, ref = 'HEAD') {
         const req = section(text(root, ref, 'specs/' + c.feature + '/spec.md'), '## Requirements').value;
         if (kind === 'CASE_RETURN_READ') {
             assert(sameSet(data.defaultFields, FIELDS), 'default read changed');
-            assert(doc.includes('GET  /api/v1/cases/:id'), 'Case GET Authority absent');
-            if (auth)
+            // Compare complete entries in the actual §28.3 route table, not path prefixes
+            // or prose. The fixed new read binding is required only in AUTHORITY_ONLY.
+            const routeTable = doc.match(/^~~~text\n([\s\S]*?)\n~~~$/m);
+            const routes = routeTable ? routeTable[1].split('\n') : [];
+            const exactRoute = line => routes.filter(route => route === line).length;
+            assert(exactRoute('GET  /api/v1/cases/:id') === 1, 'Case GET Authority absent or ambiguous');
+            assert(api.paths['/api/v1/cases/{id}']?.get?.operationId === 'getCase', 'published default Case GET binding changed');
+            if (auth) {
+                assert(data.readEndpoint === CASE_READ_ENDPOINT && data.readOperationId === CASE_READ_OPERATION,
+                    'Case return read fixed contract binding changed');
+                assert(exactRoute('GET  /api/v1/cases/:id/return-summary') === 1,
+                    'independent Case return GET Authority absent or ambiguous');
                 assert(req.includes('FR-R2-01') && req.includes('FR-R2-06'), 'R2 requirements outside registered selector');
+                const binding = req.split('\n').filter(line => /^FR-R2-01 — /.test(line));
+                assert(binding.length === 1 &&
+                    binding[0].includes('`' + CASE_READ_ENDPOINT + '`') &&
+                    binding[0].includes('独立 operationId `' + CASE_READ_OPERATION + '`'),
+                    'FR-R2-01 independent Case return endpoint/operationId binding changed');
+            }
         }
         else {
             assert(
