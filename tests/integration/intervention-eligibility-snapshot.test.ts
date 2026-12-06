@@ -1476,7 +1476,7 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
     expect(await positiveAuditCount()).toBe('1');
   }, 30_000);
 
-  it('rolls the executing decision back when exact Approval expires during package await', async () => {
+  it('blocks when exact Approval expires during package await before the final decision boundary', async () => {
     // A real persisted approval validity window (evidence effective_to) is
     // finite: it authorizes work while live, and expiry during an awaited
     // owner step rolls the entire transaction back before a positive commits.
