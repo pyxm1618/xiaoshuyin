@@ -2,6 +2,8 @@ import type pg from 'pg';
 import {
   matchesCurrentProfessionalApprovalProof,
   type ProfessionalApprovalProof,
+  type ProfessionalApprovalScope,
+  type ProfessionalKnowledgeAgeBand,
   type ProfessionalKnowledgeVersionSnapshot,
 } from '../../../../../packages/domain/src/professional-knowledge.js';
 import type {
@@ -291,12 +293,18 @@ export interface ProtectedInterventionUseRequest {
   readonly definitionSemantic: InterventionDefinitionSemanticPayload;
   readonly sourceRefs: readonly string[];
   readonly approvalScope: string;
+  readonly actualUse: {
+    readonly stage: string;
+    readonly ageBand: ProfessionalKnowledgeAgeBand | null;
+    readonly locale: string | null;
+  };
   readonly requiredFactRefs: readonly string[];
 }
 
 export interface ProtectedInterventionQualificationGuarantee {
   readonly qualificationRef: string;
   readonly scopeRef: string;
+  readonly scope: ProfessionalApprovalScope;
   readonly reviewerIdentityRef: string;
   readonly reviewerAccountId: string;
   readonly reviewerPersonId: string;
@@ -339,28 +347,35 @@ export type ProtectedInterventionUseDenialReason =
   | 'PROTECTED_USE_TIME_INVALID'
   | 'PROTECTED_USE_ARTIFACT_IDENTITY_MISSING';
 
+export interface ProtectedInterventionUseAcquisition {
+  readonly status: 'ACQUIRED';
+  readonly witness: ProtectedInterventionUseWitness;
+  readonly authorityProvider: InterventionProfessionalAuthorityProvider;
+  readonly finiteDeadline: string | null;
+  releaseAfterSettlement?(): Promise<void>;
+}
+
+type UnavailableInterventionUse = { readonly status: 'UNAVAILABLE'; readonly reason: ProtectedInterventionUseDenialReason };
+type RegisterProtectionRelease = (release: () => Promise<void>) => void;
+
+export type ProtectedCatalogMember =
+  | { readonly request: ProtectedInterventionUseRequest; readonly status: 'WITHOUT_APPROVAL' }
+  | { readonly request: ProtectedInterventionUseRequest; readonly status: 'ACQUIRED'; readonly acquisition: ProtectedInterventionUseAcquisition };
+
 export interface ProtectedInterventionUseLedger {
   protectCatalogSet?(
     tx: pg.PoolClient,
     requests: readonly ProtectedInterventionUseRequest[],
+    bindRelease: RegisterProtectionRelease,
   ): Promise<{
-    readonly withoutApproval: ReadonlySet<string>;
+    readonly members: readonly ProtectedCatalogMember[];
     readonly validUntil: string | null;
-    releaseAfterSettlement(): Promise<void>;
   } | null>;
   acquire(
     tx: pg.PoolClient,
-    request: ProtectedInterventionUseRequest
-  ): Promise<
-    | {
-        readonly status: 'ACQUIRED';
-        readonly witness: ProtectedInterventionUseWitness;
-        readonly authorityProvider: InterventionProfessionalAuthorityProvider;
-        readonly finiteDeadline: string | null;
-        releaseAfterSettlement(): Promise<void>;
-      }
-    | { readonly status: 'UNAVAILABLE'; readonly reason: ProtectedInterventionUseDenialReason }
-  >;
+    request: ProtectedInterventionUseRequest,
+    bindRelease: RegisterProtectionRelease,
+  ): Promise<ProtectedInterventionUseAcquisition | UnavailableInterventionUse>;
 }
 
 /** Independent authority source. A missing or revoked source never authorizes. */
@@ -433,6 +448,18 @@ function withinWindow(from: string, to: string | null, now: number): boolean {
  * Scene/package, approval proof, reviewer/Staff, qualification and time.
  * Every ambiguity or unrepresentable value denies the use.
  */
+function coversApprovalScope(
+  qualification: ProfessionalApprovalScope,
+  approval: ProfessionalApprovalScope,
+): boolean {
+  return qualification.product === approval.product &&
+    qualification.sceneCode === approval.sceneCode &&
+    qualification.scenePackageVersion === approval.scenePackageVersion &&
+    qualification.locale === approval.locale &&
+    approval.stages.every(stage => qualification.stages.includes(stage)) &&
+    approval.ageBands.every(ageBand => qualification.ageBands.includes(ageBand));
+}
+
 export function verifyProtectedInterventionUseMapping(input: {
   readonly request: ProtectedInterventionUseRequest;
   readonly version: ProfessionalKnowledgeVersionSnapshot;
@@ -507,6 +534,10 @@ export function verifyProtectedInterventionUseMapping(input: {
   }
 
   if (
+    !proof.scope.stages.includes(request.actualUse.stage) ||
+    request.actualUse.ageBand === null ||
+    !proof.scope.ageBands.includes(request.actualUse.ageBand) ||
+    request.actualUse.locale !== proof.scope.locale ||
     approval.proofId !== proof.proofId ||
     approval.artifactIdentity !== input.artifactIdentity ||
     approval.status !== 'APPROVED' ||
@@ -526,6 +557,7 @@ export function verifyProtectedInterventionUseMapping(input: {
     qualification.reviewerAccountId !== proof.reviewerAccountId ||
     qualification.reviewerPersonId !== proof.reviewerPersonId ||
     qualification.staffAssignmentRef !== proof.staffAssignmentRef ||
+    !qualification.scope || !coversApprovalScope(qualification.scope, proof.scope) ||
     qualification.scopeRef !== request.approvalScope
   ) {
     return 'PROTECTED_USE_QUALIFICATION_MISMATCH';
@@ -648,17 +680,18 @@ export function composeInterventionProtectedUseLedger(input: {
   readonly now?: () => number;
 }): ProtectedInterventionUseLedger {
   return {
-    async acquire(tx, request) {
+    async acquire(tx, request, bindRelease) {
       const now = (input.now ?? Date.now)();
       const qualification = await input.qualification.acquire(request, tx);
       if (qualification.status !== 'ACQUIRED') {
         return { status: 'UNAVAILABLE', reason: 'PROTECTED_USE_QUALIFICATION_UNAVAILABLE' } as const;
       }
+      bindRelease(() => qualification.release());
       const approval = await input.approval.acquire(request, tx);
       if (approval.status !== 'ACQUIRED') {
-        await qualification.release();
         return { status: 'UNAVAILABLE', reason: 'PROTECTED_USE_APPROVAL_UNAVAILABLE' } as const;
       }
+      bindRelease(() => approval.release());
       const denial = verifyProtectedInterventionUseMapping({
         request,
         version: input.version,
@@ -669,8 +702,6 @@ export function composeInterventionProtectedUseLedger(input: {
         now,
       });
       if (denial !== null) {
-        await approval.release();
-        await qualification.release();
         return { status: 'UNAVAILABLE', reason: denial } as const;
       }
       const witness: ProtectedInterventionUseWitness = {
@@ -722,10 +753,6 @@ export function composeInterventionProtectedUseLedger(input: {
           qualification.value.validTo,
           approval.value.effectiveTo,
         ]),
-        async releaseAfterSettlement() {
-          await approval.release();
-          await qualification.release();
-        },
       } as const;
     },
   };
@@ -734,8 +761,34 @@ export function composeInterventionProtectedUseLedger(input: {
 export class ProtectedInterventionUseDenied extends Error {
   readonly code = 'INTERVENTION_PROTECTED_USE_UNAVAILABLE';
   readonly statusCode = 409;
-  constructor(readonly reason: ProtectedInterventionUseDenialReason) {
-    super(reason);
+  constructor(readonly reason: ProtectedInterventionUseDenialReason, cause?: Error) {
+    super(cause?.message ?? reason, { cause });
+  }
+}
+
+export class ProtectedCommitAcknowledgmentLost extends Error {
+  constructor(cause: unknown) {
+    super('PROTECTED_COMMIT_ACKNOWLEDGMENT_LOST', { cause });
+  }
+}
+
+const confirmedProtectedRollbacks = new WeakSet<Error>();
+
+export function hasConfirmedProtectedRollback(error: unknown): boolean {
+  return error instanceof Error && confirmedProtectedRollbacks.delete(error);
+}
+
+async function withKnownPublicationDenials<T>(operation: () => Promise<T>): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    if (error instanceof Error && error.message === 'PROFESSIONAL_PUBLICATION_USE_DENIED') {
+      throw new ProtectedInterventionUseDenied('PROTECTED_USE_APPROVAL_UNAVAILABLE', error);
+    }
+    if (error instanceof Error && error.message === 'PROFESSIONAL_PUBLICATION_USE_EXPIRED') {
+      throw new ProtectedInterventionUseDenied('PROTECTED_USE_TIME_INVALID', error);
+    }
+    throw error;
   }
 }
 
@@ -804,23 +857,29 @@ class ProtectedInterventionUseAttempt {
     liveAttempts.delete(this);
   }
 
-  async releaseAfterSettlement(pool: pg.Pool, committed: boolean): Promise<void> {
-    if (this.#released) return;
+  async readSettlement(pool: pg.Pool): Promise<'committed' | 'aborted' | null> {
+    try {
+      const { rows } = await pool.query<{ status: string | null }>(
+        'SELECT pg_xact_status($1::xid8) AS status', [this.#xactId],
+      );
+      const status = rows[0]?.status;
+      return status === 'committed' || status === 'aborted' ? status : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async releaseAfterSettlement(pool: pg.Pool, committed: boolean, failure?: unknown): Promise<'committed' | 'aborted' | null> {
+    if (this.#released) return null;
     this.#released = true;
     this.invalidate();
-    if (!this.holdsProtection) return;
-    if (!committed) {
-      // A failed client acknowledgement cannot distinguish rollback from a
-      // committed transaction. Keep independent protection if status is unknown.
-      const status = await Promise.resolve().then(async () => {
-        const { rows } = await pool.query<{ status: string | null }>(
-          'SELECT pg_xact_status($1::xid8) AS status', [this.#xactId],
-        );
-        return rows[0]?.status;
-      }).catch(() => null);
-      if (status !== 'committed' && status !== 'aborted') return;
-    }
-    for (const release of this.#releases) await release();
+    const status = committed ? 'committed' : await this.readSettlement(pool);
+    if (status === null) return null;
+    const releases = await Promise.allSettled(this.#releases.map(async release => release()));
+    const failures = releases.flatMap(result => result.status === 'rejected' ? [result.reason] : []);
+    if (failures.length > 0) throw new AggregateError(failures, 'PROTECTED_USE_RELEASE_FAILED');
+    if (status === 'aborted' && failure instanceof Error) confirmedProtectedRollbacks.add(failure);
+    return status;
   }
 
 }
@@ -922,6 +981,7 @@ function scopeInterventionAuthority(
 
 export type ProtectedInterventionBoundaryCheck = (() => Promise<void>) & {
   readonly validUntil?: string | null;
+  restrictTo(validUntil: string | null): void;
 };
 
 export type ProtectedInterventionLocalUse<T> = (
@@ -954,20 +1014,22 @@ async function withProtectedInterval<T>(
   const { rows: [start] } = await tx.query<{ started_at: Date }>(
     'SELECT clock_timestamp() AS started_at'
   );
-  const acquired = await attempt.ledger.acquire(tx, request);
+  const acquired = await attempt.ledger.acquire(tx, request, release => attempt.bindRelease(release));
   if (acquired.status !== 'ACQUIRED') throw new ProtectedInterventionUseDenied(acquired.reason);
-  attempt.bindRelease(acquired.releaseAfterSettlement);
+  if (acquired.releaseAfterSettlement) attempt.bindRelease(acquired.releaseAfterSettlement);
 
-  return withInternalPublicationUse(tx, acquired.witness.publication, async (protectedTx) => {
+  return withKnownPublicationDenials(() => withInternalPublicationUse(tx, acquired.witness.publication, async (protectedTx) => {
     if (protectedTx !== tx) throw protectedUseDenied();
 
     const deadline = await readPublicationDeadline(tx, acquired.witness.publication, start!.started_at);
     if (!deadline.valid || (deadline.remainingMs !== null && deadline.remainingMs <= 0)) {
       throw new ProtectedInterventionUseDenied('PROTECTED_USE_TIME_INVALID');
     }
-    const effectiveDeadline = earlierDeadline(deadline.validUntil, acquired.finiteDeadline);
-
-    const checkBoundary = Object.assign(() => fenceDeadline(tx, effectiveDeadline), { validUntil: effectiveDeadline });
+    let effectiveDeadline = earlierDeadline(deadline.validUntil, acquired.finiteDeadline);
+    const checkBoundary = Object.assign(() => fenceDeadline(tx, effectiveDeadline), {
+      restrictTo(validUntil: string | null) { effectiveDeadline = earlierDeadline(effectiveDeadline, validUntil); },
+    });
+    Object.defineProperty(checkBoundary, 'validUntil', { get: () => effectiveDeadline });
     await checkBoundary();
     const authority = scopeInterventionAuthority(attempt, request, acquired.authorityProvider);
     try {
@@ -977,7 +1039,7 @@ async function withProtectedInterval<T>(
     } finally {
       scopedAuthorities.delete(authority);
     }
-  });
+  }));
 }
 
 export interface CaregiverProtectedActor {
@@ -1026,38 +1088,46 @@ async function withProtectedSet(
   const { rows: [start] } = await tx.query<{ started_at: Date }>(
     'SELECT clock_timestamp() AS started_at'
   );
-  const unique = [...new Map(requests.map((request) => [protectedDefinitionKey(request), request])).values()]
-    .sort((left, right) => protectedDefinitionKey(left).localeCompare(protectedDefinitionKey(right)));
-
-  const completeSet = await attempt.ledger.protectCatalogSet?.(tx, unique);
-  if (!completeSet) throw protectedUseDenied();
-  attempt.bindRelease(completeSet.releaseAfterSettlement);
+  const ordered = [...requests].sort((left, right) => protectedDefinitionKey(left).localeCompare(protectedDefinitionKey(right)));
+  if (new Set(ordered.map(request => request.definition.definitionId)).size !== ordered.length) {
+    throw protectedUseDenied();
+  }
+  const bindRelease = (release: () => Promise<void>) => attempt.bindRelease(release);
+  const completeSet = await attempt.ledger.protectCatalogSet?.(tx, ordered, bindRelease);
+  if (!completeSet || completeSet.members.length !== ordered.length) throw protectedUseDenied();
   let deadline = completeSet.validUntil;
   const items: CaregiverProtectedUseSetItem[] = [];
   const acquired: Array<{
     readonly witness: ProtectedInterventionUseWitness;
     readonly authority: InterventionProfessionalAuthorityProvider;
   }> = [];
-  for (const request of unique) {
-    if (completeSet.withoutApproval.has(request.definition.definitionId)) {
+  const proofIds = new Set<string>();
+  for (const [index, request] of ordered.entries()) {
+    const member = completeSet.members[index];
+    if (member?.request !== request) throw protectedUseDenied();
+    if (member.status === 'WITHOUT_APPROVAL') {
       items.push({ request, status: 'UNAVAILABLE', reason: 'PROTECTED_USE_APPROVAL_UNAVAILABLE', witness: null, authority: null });
       continue;
     }
-    const result = await attempt.ledger.acquire(tx, request);
-    if (result.status !== 'ACQUIRED') throw new ProtectedInterventionUseDenied(result.reason);
+    const result = member.acquisition;
+    if (result.releaseAfterSettlement) bindRelease(result.releaseAfterSettlement);
+    if (result.witness.request !== request || proofIds.has(result.witness.proof.proofId)) {
+      throw protectedUseDenied('PROTECTED_USE_APPROVAL_MISMATCH');
+    }
+    proofIds.add(result.witness.proof.proofId);
     deadline = earlierDeadline(deadline, result.finiteDeadline);
     const authority = scopeInterventionAuthority(attempt, request, result.authorityProvider);
     acquired.push({ witness: result.witness, authority });
-    attempt.bindRelease(result.releaseAfterSettlement);
     items.push({
       request, status: 'ACQUIRED', reason: null,
       witness: result.witness, authority,
     });
   }
 
-  const checkBoundary: ProtectedInterventionBoundaryCheck = Object.defineProperty(
-    () => fenceDeadline(tx, deadline), 'validUntil', { get: () => deadline },
-  );
+  const checkBoundary: ProtectedInterventionBoundaryCheck = Object.assign(() => fenceDeadline(tx, deadline), {
+    restrictTo(validUntil: string | null) { deadline = earlierDeadline(deadline, validUntil); },
+  });
+  Object.defineProperty(checkBoundary, 'validUntil', { get: () => deadline });
   const nest = async (index: number): Promise<void> => {
     if (index >= acquired.length) {
       await checkBoundary();
@@ -1066,7 +1136,7 @@ async function withProtectedSet(
       return;
     }
     const current = acquired[index]!;
-    await withInternalPublicationUse(tx, current.witness.publication, async (protectedTx) => {
+    await withKnownPublicationDenials(() => withInternalPublicationUse(tx, current.witness.publication, async (protectedTx) => {
       if (protectedTx !== tx) throw protectedUseDenied();
       const publication = await readPublicationDeadline(tx, current.witness.publication, start!.started_at);
       if (!publication.valid || (publication.remainingMs !== null && publication.remainingMs <= 0)) {
@@ -1074,7 +1144,7 @@ async function withProtectedSet(
       }
       deadline = earlierDeadline(deadline, publication.validUntil);
       await nest(index + 1);
-    });
+    }));
   };
   try {
     await nest(0);
@@ -1116,6 +1186,7 @@ export async function withCaregiverProtectedUseTransaction<T>(
 ): Promise<T> {
   const state: { attempt?: ProtectedInterventionUseAttempt } = {};
   let committed = false;
+  let failure: unknown;
   try {
     const result = await withDrizzleIdentityTransaction(
       pool,
@@ -1148,8 +1219,13 @@ export async function withCaregiverProtectedUseTransaction<T>(
     );
     committed = true;
     return result;
+  } catch (error) {
+    failure = error;
+    if (error instanceof Error) confirmedProtectedRollbacks.delete(error);
+    throw error;
   } finally {
-    await state.attempt?.releaseAfterSettlement(pool, committed);
+    const status = await state.attempt?.releaseAfterSettlement(pool, committed, failure);
+    if (!committed && status === 'committed') throw new ProtectedCommitAcknowledgmentLost(failure);
   }
 
 }

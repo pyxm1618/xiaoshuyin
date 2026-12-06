@@ -8,7 +8,7 @@
 -- deadline (NULL means no configured expiry). Never returns key material,
 -- table rows, or table read rights.
 CREATE FUNCTION app.lock_caregiver_protected_write_key(
-  p_key_id text, p_operation text, p_case_id uuid, p_plan_id uuid
+  p_key_id text, p_operation text, p_case_id uuid, p_plan_id uuid, p_mac bytea
 )
 RETURNS timestamptz
 LANGUAGE plpgsql SECURITY DEFINER
@@ -16,10 +16,16 @@ SET search_path = pg_catalog, public, pg_temp
 AS $function$
 DECLARE
   v_accept_until timestamptz;
+  v_signing_key bytea;
+  v_locked_key bytea;
+  v_expected_mac bytea;
+  v_crypto_schema text;
+  v_difference integer := 0;
 BEGIN
   IF session_user <> 'xiaoshuyin_app'
      OR p_key_id IS NULL
      OR p_key_id !~ '^[a-zA-Z0-9_-]{1,64}$'
+     OR octet_length(p_mac) IS DISTINCT FROM 32
      OR current_setting('transaction_isolation') <> 'read committed'
      OR app_current_purpose() IS DISTINCT FROM 'FAMILY_MANAGEMENT'
      OR app_account_id() IS NULL
@@ -28,6 +34,8 @@ BEGIN
      OR NOT EXISTS (
        SELECT 1 FROM public.cases c
         WHERE c.id = p_case_id AND c.family_id = app_family_id()
+          AND c.is_primary AND c.status = 'OPEN'
+          AND c.phase = (CASE WHEN p_operation = 'CASE_RECORD_EXECUTION' THEN 'EXECUTION' ELSE 'PLANNING' END)::public.case_phase
      )
      OR (CASE
        WHEN p_operation IN ('CASE_SELECT_INTERVENTION', 'CASE_PROPOSE_PLAN') THEN p_plan_id IS NULL
@@ -38,12 +46,16 @@ BEGIN
        )
        ELSE false
      END) IS NOT TRUE
+     OR app.caregiver_draft_reader(app_family_id(), app_person_id()) IS NOT TRUE
      OR NOT EXISTS (
        SELECT 1
-         FROM public.family_members m
+         FROM public.families f
+         JOIN public.family_members m ON m.family_id = f.id
          JOIN public.persons p ON p.id = m.person_id AND p.account_id = app_account_id()
          JOIN public.accounts a ON a.id = p.account_id AND a.status = 'ACTIVE'
-        WHERE m.family_id = app_family_id() AND m.person_id = app_person_id()
+         JOIN public.person_compliance_profiles cp ON cp.person_id = p.id AND cp.age_band = 'ADULT'
+        WHERE f.id = app_family_id() AND f.created_by_person_id = app_person_id()
+          AND m.person_id = app_person_id()
      ) THEN
     RAISE EXCEPTION 'CAREGIVER_PROTECTED_WRITE_LOCK_UNAVAILABLE' USING ERRCODE = '42501';
   END IF;
@@ -52,20 +64,38 @@ BEGIN
   -- conflict instead of a wait inside the protected interval.
   LOCK TABLE app.caregiver_draft_commit_keys IN ROW SHARE MODE NOWAIT;
 
-  SELECT k.accept_until INTO v_accept_until
+  SELECT k.secret INTO v_signing_key FROM app.caregiver_draft_commit_keys k WHERE k.key_id = p_key_id;
+  SELECT n.nspname INTO v_crypto_schema
+    FROM pg_extension e JOIN pg_namespace n ON n.oid=e.extnamespace
+   WHERE e.extname='pgcrypto' AND NOT has_schema_privilege(session_user,n.oid,'CREATE');
+  IF v_signing_key IS NULL OR v_crypto_schema IS NULL THEN
+    RAISE EXCEPTION 'CAREGIVER_PROTECTED_WRITE_LOCK_UNAVAILABLE' USING ERRCODE = '42501';
+  END IF;
+  EXECUTE format('SELECT %I.hmac($1, $2, $3)', v_crypto_schema)
+    INTO v_expected_mac USING convert_to(concat_ws(':', 'xiaoshuyin.phase4.caregiver-key-prelock.v1',
+      p_key_id, p_operation, pg_current_xact_id(), app_account_id(), app_person_id(), app_family_id(),
+      p_case_id, COALESCE(p_plan_id::text, '')), 'UTF8'), v_signing_key, 'sha256'::text;
+  FOR byte_index IN 0..31 LOOP
+    v_difference := v_difference | (get_byte(v_expected_mac, byte_index) # get_byte(p_mac, byte_index));
+  END LOOP;
+  IF v_difference IS DISTINCT FROM 0 THEN
+    RAISE EXCEPTION 'CAREGIVER_PROTECTED_WRITE_LOCK_UNAVAILABLE' USING ERRCODE = '42501';
+  END IF;
+
+  SELECT k.accept_until,k.secret INTO v_accept_until,v_locked_key
     FROM app.caregiver_draft_commit_keys k
    WHERE k.key_id = p_key_id
    FOR SHARE NOWAIT;
 
-  IF NOT FOUND OR (v_accept_until IS NOT NULL AND v_accept_until <= clock_timestamp()) THEN
+  IF NOT FOUND OR v_locked_key IS DISTINCT FROM v_signing_key OR (v_accept_until IS NOT NULL AND v_accept_until <= clock_timestamp()) THEN
     RAISE EXCEPTION 'CAREGIVER_PROTECTED_WRITE_LOCK_UNAVAILABLE' USING ERRCODE = '42501';
   END IF;
 
   RETURN v_accept_until;
 END
 $function$;
-REVOKE ALL ON FUNCTION app.lock_caregiver_protected_write_key(text, text, uuid, uuid) FROM PUBLIC, xiaoshuyin_app;
-GRANT EXECUTE ON FUNCTION app.lock_caregiver_protected_write_key(text, text, uuid, uuid) TO xiaoshuyin_app;
+REVOKE ALL ON FUNCTION app.lock_caregiver_protected_write_key(text, text, uuid, uuid, bytea) FROM PUBLIC, xiaoshuyin_app;
+GRANT EXECUTE ON FUNCTION app.lock_caregiver_protected_write_key(text, text, uuid, uuid, bytea) TO xiaoshuyin_app;
 
 -- ── 2. Activation enqueue deadline ───────────────────────────
 ALTER TABLE app.caregiver_plan_version_validation
@@ -555,6 +585,14 @@ BEGIN
            (result->>'answer' IS DISTINCT FROM 'CAN_EXECUTE' OR result->'reasonCodes' IS DISTINCT FROM '[]'::jsonb)) THEN
       RAISE EXCEPTION 'CAREGIVER_PLAN_TRUSTED_COMMIT_INVALID' USING ERRCODE='42501';
     END IF;
+    PERFORM 1 FROM app.caregiver_plan_version_validation v WHERE v.plan_version_id=plan.id FOR UPDATE;
+    now_at := clock_timestamp();
+    IF session_deadline <= now_at THEN
+      RAISE EXCEPTION 'CAREGIVER_PLAN_SESSION_EXPIRED' USING ERRCODE='P4D01';
+    END IF;
+    IF expires_at <= now_at OR key_cutoff <= now_at OR plan.review_at <= now_at THEN
+      RAISE EXCEPTION 'CAREGIVER_PLAN_AUTHORITY_EXPIRED' USING ERRCODE='P4D02';
+    END IF;
     INSERT INTO app.caregiver_plan_version_validation
       (plan_version_id,case_id,family_id,owner_person_id,validation_id,validation_result,validation_basis)
     VALUES (plan.id,plan.case_id,plan.family_id,plan.owner_person_id,(envelope->>'validationId')::uuid,result,proof_basis)
@@ -592,9 +630,23 @@ BEGIN
       RAISE EXCEPTION 'CAREGIVER_PLAN_REPLACEMENT_SCOPE_INVALID' USING ERRCODE='P4D02';
     END IF;
 
+    PERFORM 1 FROM public.intervention_instances i WHERE i.id=plan.intervention_instance_id FOR UPDATE;
+    IF previous_active.id IS NOT NULL THEN
+      PERFORM 1 FROM public.case_followup_schedules s
+       WHERE s.plan_version_id=previous_active.id AND s.case_id=plan.case_id AND s.family_id=plan.family_id
+         AND s.status='SCHEDULED'
+       ORDER BY s.id FOR UPDATE;
+    END IF;
+    now_at := clock_timestamp();
+    IF session_deadline <= now_at THEN
+      RAISE EXCEPTION 'CAREGIVER_PLAN_SESSION_EXPIRED' USING ERRCODE='P4D01';
+    END IF;
+    IF expires_at <= now_at OR key_cutoff <= now_at OR plan.review_at <= now_at THEN
+      RAISE EXCEPTION 'CAREGIVER_PLAN_AUTHORITY_EXPIRED' USING ERRCODE='P4D02';
+    END IF;
     UPDATE app.caregiver_plan_version_validation v
        SET parent_confirmation=jsonb_build_object('actorPersonId',plan.owner_person_id,'confirmedAt',envelope->'issuedAt'),
-           activation_use_until=LEAST(session_deadline,release_deadline)
+           activation_use_until=LEAST(expires_at,session_deadline,release_deadline)
      WHERE v.plan_version_id=plan.id;
     UPDATE public.intervention_instances AS selected SET review_state='CURRENT'
      WHERE selected.id=plan.intervention_instance_id AND selected.case_id=plan.case_id
@@ -1163,10 +1215,11 @@ BEGIN
   SELECT v.activation_use_until,(v.xmin=pg_current_xact_id()::xid) INTO activation_deadline,activation_is_current
     FROM app.caregiver_plan_version_validation v WHERE v.plan_version_id=plan.id FOR SHARE;
   IF activation_is_current THEN
-    IF schedule_is_current IS DISTINCT FROM true
-       OR activation_deadline IS NULL
-       OR clock_timestamp()>=activation_deadline THEN
+    IF schedule_is_current IS DISTINCT FROM true OR activation_deadline IS NULL THEN
       RAISE EXCEPTION 'CAREGIVER_FOLLOWUP_SAFETY_BLOCKED' USING ERRCODE='23514';
+    END IF;
+    IF clock_timestamp()>=activation_deadline THEN
+      RAISE EXCEPTION 'CAREGIVER_FOLLOWUP_AUTHORITY_EXPIRED' USING ERRCODE='P4D02';
     END IF;
   END IF;
   PERFORM set_config('app.family_id',original_family,true);

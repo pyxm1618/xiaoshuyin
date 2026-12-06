@@ -24,6 +24,7 @@ import {
   type ProtectedInterventionQualificationGuarantee,
   type ProtectedInterventionUseDependency,
   type ProtectedInterventionUseLedger,
+  type ProtectedCatalogMember,
   type ProtectedInterventionUseRequest,
 } from '../../apps/server/api/src/services/intervention-professional-authority.js';
 
@@ -178,7 +179,7 @@ export async function publishProtectedIntervention(
     product: 'V1' as const,
     sceneCode,
     scenePackageVersion,
-    stages: ['ASSESSMENT' as const],
+    stages: ['ASSESSMENT', 'GOALS', 'PLANNING', 'EXECUTION'],
     ageBands: ['ADULT' as const],
     locale: 'zh-CN',
   };
@@ -326,6 +327,7 @@ export async function publishProtectedIntervention(
   const qualification: ProtectedInterventionQualificationGuarantee = {
     qualificationRef: proof.qualificationRef,
     scopeRef: sceneCode,
+    scope: qualificationResult.scope,
     reviewerIdentityRef: proof.reviewerIdentity,
     reviewerAccountId: proof.reviewerAccountId,
     reviewerPersonId: proof.reviewerPersonId,
@@ -422,6 +424,7 @@ export async function publishProtectedIntervention(
         definitionSemantic: input.semantic,
         sourceRefs,
         approvalScope: sceneCode,
+        actualUse: { stage: 'GOALS', ageBand: 'ADULT', locale: scope.locale },
         requiredFactRefs: [
           ...new Set([
             ...input.semantic.applicable_conditions,
@@ -460,7 +463,8 @@ export function createPublicationRegistryLedger(): {
   readonly ledger: ProtectedInterventionUseLedger;
   add(
     publication: ProtectedPublication,
-    overrides?: Parameters<ProtectedPublication['createLedger']>[0]
+    overrides?: Parameters<ProtectedPublication['createLedger']>[0],
+    scheduledFrom?: string,
   ): () => void;
   /** Fail this exact definition closed without deleting the publication. */
   suspend(definitionId: string): void;
@@ -472,19 +476,45 @@ export function createPublicationRegistryLedger(): {
     ledger: ProtectedInterventionUseLedger;
     suspended: boolean;
     withoutApproval: boolean;
+    effectiveFrom: string;
   }> = [];
+  let activeCatalogReads = 0;
+  function requireUnpinnedCatalog() {
+    if (activeCatalogReads > 0) throw new Error('TEST_CATALOG_SET_PINNED');
+  }
   return {
     ledger: {
-      async protectCatalogSet(_tx, requests) {
-        const withoutApproval = new Set<string>();
-        for (const { definition } of requests) {
-          const entry = entries.findLast(entry => entry.definitionId === definition.definitionId);
-          if (entry?.suspended) return null;
-          if (entry?.withoutApproval) withoutApproval.add(definition.definitionId);
+      async protectCatalogSet(tx, requests, bindRelease) {
+        activeCatalogReads += 1;
+        bindRelease(async () => { activeCatalogReads -= 1; });
+        const { rows: [clock] } = await tx.query<{ now_at: Date }>('SELECT clock_timestamp() AS now_at');
+        if (!clock) return null;
+        const members: ProtectedCatalogMember[] = [];
+        let nextEffectiveAt = Infinity;
+        for (const request of requests) {
+          const candidates = entries.filter(entry => entry.definitionId === request.definition.definitionId);
+          if (!candidates.length || candidates.some(entry => entry.suspended)) return null;
+          for (const candidate of candidates) {
+            const effectiveAt = Date.parse(candidate.effectiveFrom);
+            if (effectiveAt > clock.now_at.getTime()) nextEffectiveAt = Math.min(nextEffectiveAt, effectiveAt);
+          }
+          const current = candidates
+            .filter(entry => Date.parse(entry.effectiveFrom) <= clock.now_at.getTime())
+            .sort((left, right) => Date.parse(right.effectiveFrom) - Date.parse(left.effectiveFrom));
+          if (current.length > 1 && current[0]!.effectiveFrom === current[1]!.effectiveFrom) return null;
+          const entry = current[0];
+          if (!entry || entry.withoutApproval) {
+            members.push({ status: 'WITHOUT_APPROVAL', request });
+            continue;
+          }
+          const acquisition = await entry.ledger.acquire(tx, request, bindRelease);
+          if (acquisition.status !== 'ACQUIRED') return null;
+          if (acquisition.releaseAfterSettlement) bindRelease(acquisition.releaseAfterSettlement);
+          members.push({ status: 'ACQUIRED', request, acquisition: { ...acquisition, releaseAfterSettlement: undefined } });
         }
-        return { withoutApproval, validUntil: null, async releaseAfterSettlement() {} };
+        return { members, validUntil: nextEffectiveAt === Infinity ? null : new Date(nextEffectiveAt).toISOString() };
       },
-      async acquire(tx, request): Promise<Acquisition> {
+      async acquire(tx, request, bindRelease): Promise<Acquisition> {
         // Later registrations shadow earlier ones for the same definition, so
         // an expiring re-publication can be staged and then withdrawn.
         let entry: (typeof entries)[number] | undefined;
@@ -497,28 +527,77 @@ export function createPublicationRegistryLedger(): {
         if (entry === undefined || entry.suspended) {
           return { status: 'UNAVAILABLE', reason: 'PROTECTED_USE_MAPPING_MISSING' } as const;
         }
-        return entry.ledger.acquire(tx, request);
+        return entry.ledger.acquire(tx, request, bindRelease);
       },
     },
-    add(publication, overrides) {
+    add(publication, overrides, scheduledFrom) {
+      requireUnpinnedCatalog();
       const definitionId = publication.snapshot.scope.interventionDefinitionRef?.definitionId;
       if (definitionId === undefined) throw new Error('PROTECTED_PUBLICATION_FIXTURE_DEFINITION_MISSING');
       const ledger = publication.createLedger(overrides);
-      const entry = { definitionId, ledger, suspended: false, withoutApproval: overrides?.approvalAvailable === false };
+      const effectiveFrom = scheduledFrom ?? publication.proof.effectiveFrom;
+      if (!Number.isFinite(Date.parse(effectiveFrom)) || Date.parse(effectiveFrom) < Date.parse(publication.proof.effectiveFrom)) {
+        throw new Error('TEST_CATALOG_INVALID_EFFECTIVE_FROM');
+      }
+      const entry = {
+        definitionId, ledger, suspended: false, effectiveFrom,
+        withoutApproval: overrides?.approvalAvailable === false,
+      };
       entries.push(entry);
       return () => {
+        requireUnpinnedCatalog();
         const index = entries.indexOf(entry);
         if (index >= 0) entries.splice(index, 1);
       };
     },
     suspend(definitionId) {
+      requireUnpinnedCatalog();
       for (const entry of entries) if (entry.definitionId === definitionId) entry.suspended = true;
     },
     resume(definitionId) {
+      requireUnpinnedCatalog();
       for (const entry of entries) if (entry.definitionId === definitionId) entry.suspended = false;
     },
     clear() {
+      requireUnpinnedCatalog();
       entries.length = 0;
     },
   };
+}
+
+/** Isolated Goal Owner read. The exact lookup is nested under a materialized DB-clock fence. */
+export async function readIsolatedProtectedGoal(
+  tx: pg.PoolClient,
+  input: Parameters<import('../../apps/server/api/src/services/caregiver-action-plan.js').ReadProtectedCaregiverGoalFacts>[1],
+  ownerValidUntil: string | null,
+  assertNoLookup?: (plan: unknown) => void,
+): Promise<boolean> {
+  const lookup = `WITH live_use AS MATERIALIZED (
+       SELECT $3::uuid AS goal_id, $4::integer AS version, $5::uuid AS case_id,
+              $6::uuid AS family_id, $7::uuid AS person_id
+       WHERE clock_timestamp() < LEAST($1::timestamptz, $2::timestamptz)
+         AND app_current_purpose() = $8
+         AND app_person_id() = $7
+         AND app_family_id() = $6
+     )
+     SELECT exact_goal.version FROM live_use
+     CROSS JOIN LATERAL (
+       SELECT g.version FROM goals g
+       JOIN plan_versions p ON p.id=$9 AND p.content_hash=$10
+         AND p.case_id=g.case_id AND p.family_id=g.family_id
+         AND p.goal_id=g.goal_id AND p.goal_version=g.version
+         AND p.owner_person_id=live_use.person_id
+       WHERE g.goal_id=live_use.goal_id AND g.version=live_use.version
+         AND g.case_id=live_use.case_id AND g.family_id=live_use.family_id
+         AND g.saved_by_person_id=live_use.person_id
+       OFFSET 0
+     ) exact_goal`;
+  const bindings = [input.validUntil, ownerValidUntil, input.goalId, input.goalVersion,
+    input.caseId, input.familyId, input.personId, input.purpose, input.planVersionId, input.planContentHash];
+  if (assertNoLookup) {
+    const { rows: [plan] } = await tx.query('EXPLAIN (ANALYZE, FORMAT JSON) ' + lookup, bindings);
+    assertNoLookup(plan?.['QUERY PLAN']);
+  }
+  const { rowCount } = await tx.query(lookup, bindings);
+  return rowCount === 1;
 }

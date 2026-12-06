@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
-import type { CaregiverProtectiveFactsResolver } from '../../apps/server/api/src/services/caregiver-action-plan.js';
+import type { ReadProtectedCaregiverGoalFacts } from '../../apps/server/api/src/services/caregiver-action-plan.js';
 import { createInterventionDefinitionCandidate } from '../../apps/server/api/src/services/intervention-definitions.js';
 import { enterSafetyHold } from '../../apps/server/api/src/safety/enter-safety-hold.js';
 import { resolveRisk } from '../../apps/server/api/src/safety/resolve-risk.js';
@@ -23,6 +23,7 @@ import {
   createPublicationRegistryLedger,
   publishProtectedIntervention,
   type ProtectedPublication,
+  readIsolatedProtectedGoal,
 } from '../support/protected-publication.js';
 
 type EligibilityOwner = typeof import('../../apps/server/api/src/services/intervention-eligibility.js');
@@ -74,7 +75,8 @@ vi.mock('../../apps/server/api/src/services/intervention-eligibility.js', async 
       input: Parameters<EligibilityOwner['prepareProtectedInterventionUseRequest']>[1],
       adapters: Parameters<EligibilityOwner['prepareProtectedInterventionUseRequest']>[2],
     ) => owner.prepareProtectedInterventionUseRequest(tx, input, {
-      ...adapters, async evaluateCompliance() { return 'PASS' as const; },
+      ...adapters,
+    async resolveAgeDevelopment() { return { ageYears: 25, developmentStages: [], locale: 'zh-CN' }; }, async evaluateCompliance() { return 'PASS' as const; },
     }),
     verifyCaregiverCatalogReleaseSet: (
       scope: Parameters<EligibilityOwner['verifyCaregiverCatalogReleaseSet']>[0],
@@ -85,18 +87,18 @@ vi.mock('../../apps/server/api/src/services/intervention-eligibility.js', async 
 });
 vi.mock('../../apps/server/api/src/routes/caregiver-action-plan.js', async (original) => {
   const routes = await original<typeof import('../../apps/server/api/src/routes/caregiver-action-plan.js')>();
-  const facts: CaregiverProtectiveFactsResolver = async (tx, input) => {
+  const facts: ReadProtectedCaregiverGoalFacts = async (tx, input) => {
     const fixture = owners.cases.get(input.caseId);
     if (!fixture?.protectiveAvailable) return [];
     expect(input).toMatchObject({ familyId: fixture.familyId, personId: fixture.personId });
     await fixture.beforeProtectiveFacts?.(tx);
-    const { rows: [goal] } = await tx.query('SELECT version FROM goals WHERE goal_id=$1 AND version=$2', [input.goalId, input.goalVersion]);
-    expect(goal?.version).toBe(input.goalVersion);
+    if (!await readIsolatedProtectedGoal(tx, input, fixture.protectiveExpiry)) return null;
     const facts = input.conditions.map((condition, position) => ({ position, condition, state: fixture.protectiveState,
       revisionRef: `TEST_ONLY:T007:protection:${position}`, validUntil: fixture.protectiveExpiry }));
     return fixture.protectiveTransform ? fixture.protectiveTransform(facts) : facts;
   };
-  const authorizedFacts = Object.assign(facts, {
+  const authorizedFacts = {
+    readProtected: facts,
     async confirmIsolatedExecutionFixture(tx: pg.PoolClient, scope: {
       familyId: string; caseId: string; personId: string; planVersionId: string; planContentHash: string; transactionId: string;
     }) {
@@ -106,7 +108,7 @@ vi.mock('../../apps/server/api/src/routes/caregiver-action-plan.js', async (orig
       const { rows: [transaction] } = await tx.query<{ transaction_id: string }>('SELECT pg_current_xact_id()::text AS transaction_id');
       return transaction?.transaction_id === scope.transactionId;
     },
-  });
+  };
   return { ...routes, registerCaregiverActionPlanRoutes: (app: FastifyInstance, pool: pg.Pool, secret: string) =>
     routes.registerCaregiverActionPlanRoutes(app, pool, secret, authorizedFacts, publications.ledger) };
 });
@@ -747,7 +749,7 @@ describe('T007 real network caregiver execution feedback', () => {
     });
   }
 
-  it('EF11 rejects correctly signed contradictory raw JSON, types, scope, expiry and cross-domain MACs', async () => {
+  async function assertRejectedCheckinCredentials(testPart: "scope" | "expiry" | "mac-first" | "mac-second" | "mac-third" | "mac-fourth") {
     const f = await activeFixture();
     const protocol = 'xiaoshuyin.phase4.caregiver-checkin.commit.v1';
     const root = Buffer.from(process.env.CAREGIVER_DRAFT_COMMIT_KEY!, 'hex');
@@ -788,7 +790,15 @@ describe('T007 real network caregiver execution feedback', () => {
       { name: 'Professional domain', domain: 'xiaoshuyin.professional-knowledge.commit.v1' },
       ...Array.from({ length: 32 }, (_, flip) => ({ name: `MAC byte ${flip}`, flip })),
     ];
-    for (const mutation of mutations) {
+    const credentialTests = {
+      scope: mutations.slice(0, 10),
+      expiry: mutations.slice(10, 18),
+      'mac-first': mutations.slice(18, 26),
+      'mac-second': mutations.slice(26, 34),
+      'mac-third': mutations.slice(34, 42),
+      'mac-fourth': mutations.slice(42),
+    };
+    for (const mutation of credentialTests[testPart]) {
       const before = await executionSnapshot(f);
       let denial: { code: string; message: string } | undefined;
       let intercepted = false;
@@ -833,12 +843,17 @@ describe('T007 real network caregiver execution feedback', () => {
                 await blocker.query('UPDATE app.caregiver_draft_commit_keys SET accept_until=$2 WHERE key_id=$1',
                   [keyId,mutation.wait==='key'?deadline:null]);
                 const { rows:[identity] }=await blocker.query('SELECT pg_backend_pid() AS pid');
-                const pending=original(text,[keyId,payload,mac]);
+                const pending = original(text, [keyId, payload, mac]).then(
+                  value => ({ ok: true as const, value }),
+                  error => ({ ok: false as const, error }),
+                );
                 // Observe actual database blocking, not a timing-only race.
                 await waitForDatabaseWaiter(identity.pid);
                 await delay(1200);
                 await blocker.query('COMMIT');
-                return await pending;
+                const outcome = await pending;
+                if (!outcome.ok) throw outcome.error;
+                return outcome.value;
               } finally { await blocker.query('ROLLBACK');blocker.release(); }
             }
             return mutation.crossConnection
@@ -861,7 +876,18 @@ describe('T007 real network caregiver execution feedback', () => {
     f.authority.beforeProtectiveFacts = undefined;
     const control = await submit(f, report(f));
     expect(control.statusCode, control.body).toBe(201);
-  });
+  }
+
+  it('EF11 rejects correctly signed contradictory raw JSON, types, scope, expiry and cross-domain MACs',
+    () => assertRejectedCheckinCredentials('scope'));
+
+  it('EF11 rejects expiry during the real SQL lock wait and rejects signatures from other domains',
+    () => assertRejectedCheckinCredentials('expiry'));
+
+  it.each(['mac-first', 'mac-second', 'mac-third', 'mac-fourth'] as const)(
+    'EF11 rejects each modified MAC byte over real HTTP (%s)',
+    part => assertRejectedCheckinCredentials(part),
+  );
 
   it('reads actual exact Tasks and follow-up over TCP, with absent feedback UNKNOWN', async () => {
     const f = await activeFixture();
@@ -1200,9 +1226,9 @@ describe('T007 real network caregiver execution feedback', () => {
     await f.authority.publication!.revokeApproval();
     const denied = await submit(f,report(f)); expect(denied.statusCode,denied.body).toBe(409);
     expect(['ELIGIBILITY_UNVERIFIED','ELIGIBILITY_BLOCKED']).toContain(denied.json().code);
-    f.authority.publication!.restoreApproval();
     const old = await tasks(f); expect(old.statusCode,old.body).toBe(200); expect(old.json().checkins[0].id).toBe(created.json().id);
-  }, 90_000);
+    expect(old.json().items[0].reviewState).toBe('NEEDS_REVIEW');
+  });
 
   it('keeps writes and replay closed when test proofs lack explicit transaction-scoped authority', async () => {
     const f = await activeFixture();
@@ -1307,7 +1333,7 @@ describe('T007 real network caregiver execution feedback', () => {
     await hold(f);
     expect(await oldSnapshot()).toEqual(unaffected);
     expect((await tasks(old)).json().checkins).toHaveLength(1);
-  }, 90_000);
+  });
 
   it.each(['checkins','business_audit_events','idempotency_keys'])('rolls back the entire report when %s insertion fails', async table => {
     const f=await activeFixture(); const before=await executionSnapshot(f); const name=`t007_fail_${randomUUID().replaceAll('-','')}`;
@@ -1423,10 +1449,10 @@ describe('T007 real network caregiver execution feedback', () => {
     expect(history.json().items[0]).toMatchObject({ state: 'PAUSED', reviewState: 'NEEDS_REVIEW' });
   });
 
-  it('EF13–EF15 suppresses every unfinished state while preserving terminal tasks/jobs and mismatched jobs', async () => {
+  async function assertSafetySuppression(indices: readonly number[]) {
     const states = ['PENDING','IN_PROGRESS','PARTIAL','NOT_EXECUTED','COMPLETED','CANCELLED','PAUSED'];
     const jobs = ['created','retry','active','completed','cancelled','failed','created'];
-    for (let index=0; index<states.length; index++) {
+    for (const index of indices) {
       const f = await activeFixture();
       // Isolated owner preconditions only: no generic Task writer is delivered.
       await admin.query('UPDATE tasks SET state=$2 WHERE plan_version_id=$1',[f.plan.id,states[index]]);
@@ -1446,6 +1472,15 @@ describe('T007 real network caregiver execution feedback', () => {
       await enterSafetyHold(pool,input);
       expect(await executionSnapshot(f)).toEqual(held);
     }
+  }
+
+  it('EF13–EF15 suppresses every unfinished state while preserving terminal tasks/jobs and mismatched jobs',
+    () => assertSafetySuppression([0, 1, 2, 3]));
+
+  it('EF13–EF15 retains terminal and previously paused Task state under real Safety Hold',
+    () => assertSafetySuppression([4, 5, 6]));
+
+  it('EF13–EF15 preserves jobs whose revision, key or payload is mismatched', async () => {
     for (const mismatch of ['revision','key','payload']) {
       const f=await activeFixture();
       const { rows: [schedule] }=await admin.query('SELECT id,schedule_revision FROM case_followup_schedules WHERE plan_version_id=$1',[f.plan.id]);
@@ -1457,7 +1492,7 @@ describe('T007 real network caregiver execution feedback', () => {
       await hold(f);
       expect((await executionSnapshot(f)).jobs,mismatch).toEqual(before.jobs);
     }
-  }, 90_000);
+  });
 
   it('rolls back the real Safety command when related schedule suppression fails', async () => {
     const f = await activeFixture();

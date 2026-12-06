@@ -59,7 +59,7 @@ const scope = {
   product: 'V1' as const,
   sceneCode: 'DIGITAL_USE',
   scenePackageVersion: 'v1',
-  stages: ['ASSESSMENT' as const],
+  stages: ['GOALS' as const],
   ageBands: ['ADULT' as const],
   locale: 'zh-CN',
 };
@@ -234,8 +234,9 @@ const exactPackage: DigitalUseInterventionInclusionProvider = {
 };
 
 const passAdapters: InterventionEligibilityOwnerAdapters = {
-  async resolveAgeDevelopment() { return { ageYears: null, developmentStages: [] }; },
-  async resolveFacts() { return {}; },
+  async resolveAgeDevelopment() { return { ageYears: 25, developmentStages: [], locale: 'zh-CN' }; },
+  async resolveProtectedFacts() { return {}; },
+  async resolveFactReadWindow() { return { validUntil: null }; },
   async resolveParticipation() { return {}; },
   async resolveConsent() { return {}; },
   async evaluateCompliance() { return 'PASS'; },
@@ -379,6 +380,7 @@ beforeAll(async () => {
   qualification = {
     qualificationRef: q.qualificationRef,
     scopeRef: 'DIGITAL_USE',
+    scope: proof.qualificationScope,
     reviewerIdentityRef: q.reviewerIdentity,
     reviewerAccountId: q.reviewerAccountId,
     reviewerPersonId: q.reviewerPersonId,
@@ -413,6 +415,7 @@ beforeAll(async () => {
     definitionSemantic,
     sourceRefs,
     approvalScope: 'DIGITAL_USE',
+    actualUse: { stage: 'GOALS', ageBand: 'ADULT', locale: 'zh-CN' },
     requiredFactRefs,
   };
 }, 60_000);
@@ -471,11 +474,42 @@ describe('G2 protected InterventionDefinition use', () => {
     expect(a.released).toBe(true);
   });
 
+  it('releases an acquired qualification when approval acquisition throws', async () => {
+    const q = dependency(qualification);
+    const failure = new Error('approval source failure');
+    const chosen = composeInterventionProtectedUseLedger({
+      version, proof, artifactIdentity, qualification: q,
+      approval: { async acquire() { throw failure; } },
+    });
+    const callback = vi.fn(async () => 'never');
+    await expect(run(request, chosen, callback)).rejects.toBe(failure);
+    expect(q.released).toBe(true);
+    expect(callback).not.toHaveBeenCalled();
+  });
+
+  it('releases qualification even if releasing approval fails', async () => {
+    const q = dependency(qualification);
+    const chosen = composeInterventionProtectedUseLedger({
+      version, proof, artifactIdentity, qualification: q,
+      approval: {
+        async acquire() {
+          return { status: 'ACQUIRED', value: approval, async release() { throw new Error('release failed'); } };
+        },
+      },
+    });
+    await expect(run(request, chosen)).rejects.toThrow('PROTECTED_USE_RELEASE_FAILED');
+    expect(q.released).toBe(true);
+  });
+
   it.each([
     ['definition hash', (r: ProtectedInterventionUseRequest) => ({ ...r, definition: { ...r.definition, contentHash: 'b'.repeat(64) } }), 'PROTECTED_USE_DEFINITION_MISMATCH'],
     ['scene package', (r: ProtectedInterventionUseRequest) => ({ ...r, scenePackageVersion: 'other' }), 'PROTECTED_USE_SCENE_MISMATCH'],
     ['scene code', (r: ProtectedInterventionUseRequest) => ({ ...r, definition: { ...r.definition, sceneId: 'OTHER' } }), 'PROTECTED_USE_SCENE_MISMATCH'],
     ['source refs', (r: ProtectedInterventionUseRequest) => ({ ...r, sourceRefs: ['other:ref'] }), 'PROTECTED_USE_SOURCE_MISMATCH'],
+    ['unapproved planning stage', (r: ProtectedInterventionUseRequest) => ({ ...r, actualUse: { ...r.actualUse, stage: 'PLANNING' } }), 'PROTECTED_USE_APPROVAL_MISMATCH'],
+    ['unapproved execution stage', (r: ProtectedInterventionUseRequest) => ({ ...r, actualUse: { ...r.actualUse, stage: 'EXECUTION' } }), 'PROTECTED_USE_APPROVAL_MISMATCH'],
+    ['unapproved age band', (r: ProtectedInterventionUseRequest) => ({ ...r, actualUse: { ...r.actualUse, ageBand: 'UNDER_14' as const } }), 'PROTECTED_USE_APPROVAL_MISMATCH'],
+    ['unapproved locale', (r: ProtectedInterventionUseRequest) => ({ ...r, actualUse: { ...r.actualUse, locale: 'en-US' } }), 'PROTECTED_USE_APPROVAL_MISMATCH'],
     ['approval scope', (r: ProtectedInterventionUseRequest) => ({ ...r, approvalScope: 'OTHER' }), 'PROTECTED_USE_QUALIFICATION_MISMATCH'],
   ] as const)('denies %s with zero protected callback', async (_label, patch, reason) => {
     const callback = vi.fn(async () => 'never');
@@ -488,6 +522,10 @@ describe('G2 protected InterventionDefinition use', () => {
     ['proof content hash', () => ledger({ proof: { ...proof, contentHash: 'b'.repeat(64) } }), 'PROTECTED_USE_APPROVAL_MISMATCH'],
     ['empty artifact identity', () => ledger({ artifact: '' }), 'PROTECTED_USE_ARTIFACT_IDENTITY_MISSING'],
     ['revoked qualification', () => ledger({ qualification: { ...qualification, status: 'REVOKED' as const } }), 'PROTECTED_USE_QUALIFICATION_UNAVAILABLE'],
+    ['qualification package', () => ledger({ qualification: { ...qualification, scope: { ...qualification.scope, scenePackageVersion: 'v2' } } }), 'PROTECTED_USE_QUALIFICATION_MISMATCH'],
+    ['qualification stage', () => ledger({ qualification: { ...qualification, scope: { ...qualification.scope, stages: ['PLANNING'] } } }), 'PROTECTED_USE_QUALIFICATION_MISMATCH'],
+    ['qualification age', () => ledger({ qualification: { ...qualification, scope: { ...qualification.scope, ageBands: ['UNDER_14'] } } }), 'PROTECTED_USE_QUALIFICATION_MISMATCH'],
+    ['qualification locale', () => ledger({ qualification: { ...qualification, scope: { ...qualification.scope, locale: 'en-US' } } }), 'PROTECTED_USE_QUALIFICATION_MISMATCH'],
     ['qualification reviewer', () => ledger({ qualification: { ...qualification, reviewerPersonId: crypto.randomUUID() } }), 'PROTECTED_USE_QUALIFICATION_MISMATCH'],
     ['withdrawn approval', () => ledger({ approval: { ...approval, publicationStatus: 'WITHDRAWN' as const } }), 'PROTECTED_USE_APPROVAL_MISMATCH'],
     ['retired approval lifecycle', () => ledger({ approval: { ...approval, lifecycleStatus: 'RETIRED' as const } }), 'PROTECTED_USE_APPROVAL_MISMATCH'],
@@ -527,7 +565,7 @@ describe('G2 protected InterventionDefinition use', () => {
       },
       {
         ...passAdapters,
-        resolveFacts: async () => {
+        resolveProtectedFacts: async () => {
           await new Promise((resolve) => setTimeout(resolve, 5_000));
           return { 'test.ready': true };
         },
@@ -555,8 +593,8 @@ describe('G2 protected InterventionDefinition use', () => {
 
   it('denies an expired publication witness through G1, with zero callback', async () => {
     const tampered: ProtectedInterventionUseLedger = {
-      async acquire() {
-        const acquired = await ledger().acquire(fixture.pool as never, request);
+      async acquire(tx, requested, bindRelease) {
+        const acquired = await ledger().acquire(tx, requested, bindRelease);
         if (acquired.status !== 'ACQUIRED') return acquired;
         return {
           ...acquired,
@@ -573,7 +611,7 @@ describe('G2 protected InterventionDefinition use', () => {
   });
 
   it('reads facts and writes the command audit inside the protected interval', async () => {
-    const facts = vi.fn<InterventionEligibilityOwnerAdapters['resolveFacts']>(async (tx) => {
+    const facts = vi.fn<NonNullable<InterventionEligibilityOwnerAdapters['resolveProtectedFacts']>>(async (tx) => {
       const { rows: [locked] } = await protectedLockHeld(tx);
       expect(locked!.held).toBeGreaterThan(0);
       return { 'test.ready': true };
@@ -590,7 +628,7 @@ describe('G2 protected InterventionDefinition use', () => {
         caseId,
         definition: { id: definition.id, version: definition.version, contentHash: definition.contentHash },
       },
-      { ...passAdapters, resolveFacts: facts },
+      { ...passAdapters, resolveProtectedFacts: facts },
       ledger(),
       exactPackage
     );
@@ -603,8 +641,48 @@ describe('G2 protected InterventionDefinition use', () => {
     expect(definitionsAfter.rows[0]!.n).toBe(definitionsBefore.rows[0]!.n + 1);
   });
 
+  it('never starts the exact fact lookup when the independent control deadline has elapsed', async () => {
+    const { rows: [clock] } = await admin.query<{ expired_at: Date }>(
+      "SELECT clock_timestamp() - interval '1 second' AS expired_at",
+    );
+    const cutoff = clock!.expired_at.toISOString();
+    const readProtectedFacts = vi.fn<NonNullable<InterventionEligibilityOwnerAdapters['resolveProtectedFacts']>>(
+      async (tx, input) => {
+        expect(input).toMatchObject({ purpose: 'FAMILY_MANAGEMENT', caseId, caseVersion, validUntil: cutoff,
+          definition: { id: definition.id, version: definition.version, contentHash: definition.contentHash },
+          requiredFactRefs: ['test.ready'] });
+        const { rows: [plan] } = await tx.query(
+          `EXPLAIN (ANALYZE, FORMAT JSON) WITH authorized AS MATERIALIZED (
+             SELECT $2::uuid AS case_id, $3::uuid AS family_id
+              WHERE clock_timestamp() < $1::timestamptz
+                AND app_current_purpose() = $4 AND app_family_id() = $3
+           )
+           SELECT exact_case.ready FROM authorized
+           CROSS JOIN LATERAL (
+             SELECT c.status='OPEN' AS ready FROM cases c
+             WHERE c.id=authorized.case_id AND c.family_id=authorized.family_id AND c.version=$5
+             OFFSET 0
+           ) exact_case`,
+          [input.validUntil, input.caseId, input.familyId, input.purpose, input.caseVersion],
+        );
+        expect(JSON.stringify(plan?.['QUERY PLAN'])).toMatch(/"Relation Name":"cases"[^}]*"Actual Loops":0/);
+        return {};
+      },
+    );
+    const result = await previewCurrentInterventionEligibilityProtected(
+      fixture.pool,
+      { actor: request.actor, familyId: request.familyId, caseId,
+        definition: { id: definition.id, version: definition.version, contentHash: definition.contentHash } },
+      { ...passAdapters, resolveProtectedFacts: readProtectedFacts,
+        async resolveFactReadWindow() { return { validUntil: cutoff }; } },
+      ledger(), exactPackage,
+    );
+    expect(readProtectedFacts).toHaveBeenCalledTimes(1);
+    expect(result.allowed).toBe(false);
+  });
+
   it('preview reads facts inside protection without a command audit', async () => {
-    const facts = vi.fn<InterventionEligibilityOwnerAdapters['resolveFacts']>(async (tx) => {
+    const facts = vi.fn<NonNullable<InterventionEligibilityOwnerAdapters['resolveProtectedFacts']>>(async (tx) => {
       const { rows: [locked] } = await protectedLockHeld(tx);
       expect(locked!.held).toBeGreaterThan(0);
       return { 'test.ready': true };
@@ -621,7 +699,7 @@ describe('G2 protected InterventionDefinition use', () => {
         caseId,
         definition: { id: definition.id, version: definition.version, contentHash: definition.contentHash },
       },
-      { ...passAdapters, resolveFacts: facts },
+      { ...passAdapters, resolveProtectedFacts: facts },
       ledger(),
       exactPackage
     );
@@ -635,7 +713,7 @@ describe('G2 protected InterventionDefinition use', () => {
   });
 
   it('fails closed by default: no production ledger and no protected facts read', async () => {
-    const facts = vi.fn<InterventionEligibilityOwnerAdapters['resolveFacts']>(async () => ({ 'test.ready': true }));
+    const facts = vi.fn<NonNullable<InterventionEligibilityOwnerAdapters['resolveProtectedFacts']>>(async () => ({ 'test.ready': true }));
     await expect(evaluateCurrentInterventionEligibilityProtected(
       fixture.pool,
       {
@@ -644,7 +722,7 @@ describe('G2 protected InterventionDefinition use', () => {
         caseId,
         definition: { id: definition.id, version: definition.version, contentHash: definition.contentHash },
       },
-      { ...passAdapters, resolveFacts: facts },
+      { ...passAdapters, resolveProtectedFacts: facts },
       undefined,
       exactPackage
     )).rejects.toBeInstanceOf(ProtectedInterventionUseDenied);

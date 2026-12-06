@@ -60,21 +60,38 @@ export interface InterventionEligibilityOwnerAdapters {
       caseId: string;
       actor: { accountId: string; personId: string };
     }
-  ) => Promise<{ ageYears: number | null; developmentStages: readonly string[] }>;
-  /** The owner adapter validates the actual subject, purpose and evidence provenance. */
-  readonly resolveFacts: (
+  ) => Promise<{ ageYears: number | null; developmentStages: readonly string[]; locale?: string }>;
+  /**
+   * The fact Owner checks these exact references, purpose and the earliest
+   * deadline inside the actual read. No generic fact resolver grants access.
+   */
+  readonly resolveProtectedFacts?: (
     tx: pg.PoolClient,
     input: {
       familyId: string;
       caseId: string;
       caseVersion: number;
       actor: { accountId: string; personId: string };
+      purpose: 'FAMILY_MANAGEMENT';
       definition: InterventionDefinitionExactRef;
       scenePackageVersion: string;
       requiredFactRefs: readonly string[];
       validUntil: string | null;
     }
   ) => Promise<InterventionEligibilityInput['facts']>;
+  /**
+   * The independent authorities attest their complete current read window.
+   * A null result means a necessary owner window cannot be proven.
+   */
+  readonly resolveFactReadWindow?: (
+    tx: pg.PoolClient,
+    input: {
+      familyId: string;
+      caseId: string;
+      actor: { accountId: string; personId: string };
+      requiredPurposes: readonly string[];
+    },
+  ) => Promise<{ validUntil: string | null } | null>;
   readonly resolveParticipation: (
     tx: pg.PoolClient,
     input: {
@@ -119,9 +136,6 @@ export const productionInterventionOwnerAdapters:
   InterventionEligibilityOwnerAdapters = Object.freeze({
     async resolveAgeDevelopment() {
       return { ageYears: null, developmentStages: [] };
-    },
-    async resolveFacts() {
-      return {};
     },
     async resolveParticipation(
       tx: pg.PoolClient,
@@ -493,10 +507,16 @@ async function readCurrentInterventionEligibilityInTransaction(
         await requireFamilyAction(tx, authorization);
         const controlsCurrent = await refreshFactReadControls();
         const approvalEndsAt = finalProfessional.proof.effectiveTo;
-        if (controlsCurrent && (approvalEndsAt === null || Date.parse(approvalEndsAt) > Date.now())) {
-          await boundaryCheck?.();
-          const requestedFacts = await adapters.resolveFacts(tx, {
+        const controlsWindow = controlsCurrent && boundaryCheck && adapters.resolveProtectedFacts
+          ? await adapters.resolveFactReadWindow?.(tx, consentContext) : null;
+        if (controlsWindow && boundaryCheck?.validUntil !== undefined && adapters.resolveProtectedFacts) {
+          const deadlines = [approvalEndsAt, boundaryCheck.validUntil, controlsWindow.validUntil]
+            .flatMap(expiry => expiry === null ? [] : [Date.parse(expiry)]);
+          if (deadlines.some(deadline => !Number.isFinite(deadline))) protectedUseUnavailable();
+          const validUntil = deadlines.length ? new Date(Math.min(...deadlines)).toISOString() : null;
+          const requestedFacts = await adapters.resolveProtectedFacts(tx, {
             ...ownerContext,
+            purpose: 'FAMILY_MANAGEMENT',
             caseVersion: caseSnapshot.version,
             definition: {
               id: finalDefinition.id,
@@ -507,11 +527,17 @@ async function readCurrentInterventionEligibilityInTransaction(
             },
             scenePackageVersion,
             requiredFactRefs,
-            validUntil: boundaryCheck?.validUntil ?? null,
+            validUntil,
           });
           await boundaryCheck?.();
           await requireFamilyAction(tx, authorization);
-          if (await refreshFactReadControls()) facts = requestedFacts;
+          if (await refreshFactReadControls()) {
+            if (Object.keys(requestedFacts).length > 0) {
+              boundaryCheck.restrictTo(validUntil);
+              await boundaryCheck();
+            }
+            facts = requestedFacts;
+          }
         }
       }
     }
@@ -883,7 +909,7 @@ export async function prepareProtectedInterventionUseRequest(
   for (const ref of requiredParticipation) {
     if (UUID_REF.test(ref)) await lockParticipationById(tx, ref);
   }
-  await adapters.resolveAgeDevelopment(tx, ownerContext);
+  const { ageYears, locale } = await adapters.resolveAgeDevelopment(tx, ownerContext);
   await adapters.resolveParticipation(tx, { ...ownerContext, requiredRefs: requiredParticipation });
   if (requiredConsent.length > 0) {
     await adapters.resolveConsent(tx, { ...ownerContext, requiredPurposes: requiredConsent });
@@ -935,6 +961,12 @@ export async function prepareProtectedInterventionUseRequest(
     definitionSemantic: definition.semantic,
     sourceRefs: definition.semantic.professional_source_refs,
     approvalScope: definition.sceneId,
+    actualUse: {
+      stage: caseRow.phase,
+      ageBand: ageYears === null || !Number.isFinite(ageYears) || ageYears < 0 ? null
+        : ageYears < 14 ? 'UNDER_14' : ageYears < 18 ? 'MINOR_14_17' : 'ADULT',
+      locale: locale ?? null,
+    },
     requiredFactRefs,
   };
 }

@@ -48,8 +48,9 @@ interface Fixture {
 }
 
 const passAdapters: InterventionEligibilityOwnerAdapters = {
-  async resolveAgeDevelopment() { return { ageYears: null, developmentStages: [] }; },
-  async resolveFacts() { return {}; },
+  async resolveAgeDevelopment() { return { ageYears: 25, developmentStages: [], locale: 'zh-CN' }; },
+  async resolveProtectedFacts() { return {}; },
+  async resolveFactReadWindow() { return { validUntil: null }; },
   async resolveParticipation() { return {}; },
   async resolveConsent() { return {}; },
   async evaluateCompliance() { return 'PASS'; },
@@ -266,19 +267,19 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
     denial: string
   ): Promise<void> {
     const positivesBefore = await positiveAuditCount(f);
-    const resolveFacts = vi.fn<InterventionEligibilityOwnerAdapters['resolveFacts']>(
+    const resolveProtectedFacts = vi.fn<NonNullable<InterventionEligibilityOwnerAdapters['resolveProtectedFacts']>>(
       async () => ({})
     );
     await expect(
       evaluateCurrentInterventionEligibility(
         appDb,
         eligibilityInput(f),
-        { ...passAdapters, resolveFacts },
+        { ...passAdapters, resolveProtectedFacts },
         f.publication.createLedger(),
         exactPackage
       )
     ).rejects.toThrow(denial);
-    expect(resolveFacts).not.toHaveBeenCalled();
+    expect(resolveProtectedFacts).not.toHaveBeenCalled();
     // A denial never adds a positive audit; an earlier legitimate positive in
     // the same fixture is preserved rather than rewritten.
     expect(await positiveAuditCount(f)).toBe(positivesBefore);
@@ -312,14 +313,14 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
     reader: Awaited<ReturnType<typeof evaluateCurrentInterventionEligibility>>;
     writerResult: unknown;
     evidence: { writerPid: number; readerPid: number; blockers: number[] };
-    resolveFacts: ReturnType<typeof vi.fn>;
+    resolveProtectedFacts: ReturnType<typeof vi.fn>;
   }> {
     let entered!: () => void;
     const enteredRead = new Promise<void>((resolve) => { entered = resolve; });
     let releaseRead!: () => void;
     const holdRead = new Promise<void>((resolve) => { releaseRead = resolve; });
     let readerPid = 0;
-    const resolveFacts = vi.fn<InterventionEligibilityOwnerAdapters['resolveFacts']>(
+    const resolveProtectedFacts = vi.fn<NonNullable<InterventionEligibilityOwnerAdapters['resolveProtectedFacts']>>(
       async (tx) => {
         const { rows } = await tx.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
         readerPid = rows[0]!.pid;
@@ -332,7 +333,7 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
     const readerPromise = evaluateCurrentInterventionEligibility(
       appDb,
       eligibilityInput(f),
-      { ...passAdapters, resolveFacts },
+      { ...passAdapters, resolveProtectedFacts },
       f.publication.createLedger(),
       exactPackage
     );
@@ -403,7 +404,7 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
           readerPid,
           blockers: blocked.blockers,
         },
-        resolveFacts,
+        resolveProtectedFacts,
       };
     } catch (error) {
       await admin.query(
@@ -603,7 +604,7 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
           evaluateCurrentInterventionEligibility(
             appDb,
             eligibilityInput(f),
-            { ...passAdapters, resolveFacts: vi.fn(async () => ({})) },
+            { ...passAdapters, resolveProtectedFacts: vi.fn(async () => ({})) },
             f.publication.createLedger(),
             exactPackage
           )
@@ -620,7 +621,7 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
           evaluateCurrentInterventionEligibility(
             appDb,
             eligibilityInput(f),
-            { ...passAdapters, resolveFacts: vi.fn(async () => ({})) },
+            { ...passAdapters, resolveProtectedFacts: vi.fn(async () => ({})) },
             f.publication.createLedger(),
             exactPackage
           )
@@ -639,7 +640,7 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
     'reader-first protected use makes a real retirement wait for root settlement with pg_blocking_pids evidence',
     async () => {
       const f = await fixture('retire-reader-' + crypto.randomUUID());
-      const { reader, writerResult, evidence, resolveFacts } = await readerFirst(
+      const { reader, writerResult, evidence, resolveProtectedFacts } = await readerFirst(
         f,
         'as03-retire-reader',
         (pool) => retireKnowledgeVersion({
@@ -652,7 +653,7 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
           expectedRevision: f.publication.snapshot.revision,
         })
       );
-      expect(resolveFacts).toHaveBeenCalledTimes(1);
+      expect(resolveProtectedFacts).toHaveBeenCalledTimes(1);
       expect(reader.allowed).toBe(true);
       expect(evidence.blockers).toContain(evidence.readerPid);
       expect(evidence.writerPid).toBeGreaterThan(0);
@@ -756,7 +757,7 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
         eligibilityInput(f),
         {
           ...passAdapters,
-          resolveFacts: async () => {
+          resolveProtectedFacts: async () => {
             enteredRead();
             await holdRead;
             return { 'test.source': true };
@@ -918,7 +919,7 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
       // An authenticated outsider with no membership in the target family.
       const outsiderFamily = await fixture('as04-outsider-' + crypto.randomUUID());
       const outsider = await loginWithLabel(app, 'as04-outsider-actor-' + crypto.randomUUID());
-      const outsiderFacts = vi.fn<InterventionEligibilityOwnerAdapters['resolveFacts']>(
+      const outsiderFacts = vi.fn<NonNullable<InterventionEligibilityOwnerAdapters['resolveProtectedFacts']>>(
         async () => ({ 'test.source': true })
       );
       await expect(
@@ -934,7 +935,7 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
               contentHash: outsiderFamily.contentHash,
             },
           },
-          { ...passAdapters, resolveFacts: outsiderFacts },
+          { ...passAdapters, resolveProtectedFacts: outsiderFacts },
           outsiderFamily.publication.createLedger(),
           exactPackage
         )
@@ -954,7 +955,7 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
         'DELETE FROM family_members WHERE family_id = $1 AND person_id = $2',
         [removedFamily.familyId, departed.personId]
       );
-      const removedFacts = vi.fn<InterventionEligibilityOwnerAdapters['resolveFacts']>(
+      const removedFacts = vi.fn<NonNullable<InterventionEligibilityOwnerAdapters['resolveProtectedFacts']>>(
         async () => ({ 'test.source': true })
       );
       await expect(
@@ -964,7 +965,7 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
             ...eligibilityInput(removedFamily),
             actor: { accountId: departed.accountId, personId: departed.personId },
           },
-          { ...passAdapters, resolveFacts: removedFacts },
+          { ...passAdapters, resolveProtectedFacts: removedFacts },
           removedFamily.publication.createLedger(),
           exactPackage
         )
@@ -978,13 +979,13 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
       await admin.query("UPDATE cases SET status='CLOSED' WHERE id=$1", [
         closedFamily.caseId,
       ]);
-      const closedFacts = vi.fn<InterventionEligibilityOwnerAdapters['resolveFacts']>(
+      const closedFacts = vi.fn<NonNullable<InterventionEligibilityOwnerAdapters['resolveProtectedFacts']>>(
         async () => ({ 'test.source': true })
       );
       const closed = await evaluateCurrentInterventionEligibility(
         appDb,
         eligibilityInput(closedFamily),
-        { ...passAdapters, resolveFacts: closedFacts },
+        { ...passAdapters, resolveProtectedFacts: closedFacts },
         closedFamily.publication.createLedger(),
         exactPackage
       );
@@ -1005,14 +1006,14 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
         { ...f.publication.qualification, validFrom: new Date(Date.now() + 60_000).toISOString() },
       ];
       for (const qualification of windows) {
-        const resolveFacts = vi.fn<InterventionEligibilityOwnerAdapters['resolveFacts']>(
+        const resolveProtectedFacts = vi.fn<NonNullable<InterventionEligibilityOwnerAdapters['resolveProtectedFacts']>>(
           async () => ({ 'test.source': true })
         );
         await expect(
           evaluateCurrentInterventionEligibility(
             appDb,
             eligibilityInput(f),
-            { ...passAdapters, resolveFacts },
+            { ...passAdapters, resolveProtectedFacts },
             f.publication.createLedger({ qualification }),
             exactPackage
           )
@@ -1020,7 +1021,7 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
           code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE',
           reason: 'PROTECTED_USE_TIME_INVALID',
         });
-        expect(resolveFacts).not.toHaveBeenCalled();
+        expect(resolveProtectedFacts).not.toHaveBeenCalled();
       }
       expect(await positiveAuditCount(f)).toBe('0');
     },
@@ -1060,13 +1061,13 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
           },
         },
       });
-      const resolveFacts = vi.fn<InterventionEligibilityOwnerAdapters['resolveFacts']>(
+      const resolveProtectedFacts = vi.fn<NonNullable<InterventionEligibilityOwnerAdapters['resolveProtectedFacts']>>(
         async () => ({ 'test.source': true })
       );
       const evaluation = evaluateCurrentInterventionEligibility(
         appDb,
         eligibilityInput(f),
-        { ...passAdapters, resolveFacts },
+        { ...passAdapters, resolveProtectedFacts },
         ledger,
         exactPackage
       );
@@ -1078,7 +1079,7 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
       );
       releaseAcquire();
       await expect(evaluation).rejects.toThrow('PROFESSIONAL_PUBLICATION_USE_DENIED');
-      expect(resolveFacts).not.toHaveBeenCalled();
+      expect(resolveProtectedFacts).not.toHaveBeenCalled();
       expect(await positiveAuditCount(f)).toBe('0');
     },
     30_000
@@ -1095,18 +1096,18 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
           "SELECT pg_advisory_xact_lock(hashtextextended('AUTH_ACCOUNT:' || $1::text, 0))",
           [f.manager.accountId]
         );
-        const resolveFacts = vi.fn<InterventionEligibilityOwnerAdapters['resolveFacts']>(
+        const resolveProtectedFacts = vi.fn<NonNullable<InterventionEligibilityOwnerAdapters['resolveProtectedFacts']>>(
           async () => ({ 'test.source': true })
         );
         const error = await evaluateCurrentInterventionEligibility(
           appDb,
           eligibilityInput(f),
-          { ...passAdapters, resolveFacts },
+          { ...passAdapters, resolveProtectedFacts },
           f.publication.createLedger(),
           exactPackage
         ).catch((caught: unknown) => caught);
         expect(errorCode(error)).toBe('55P03');
-        expect(resolveFacts).not.toHaveBeenCalled();
+        expect(resolveProtectedFacts).not.toHaveBeenCalled();
         expect(await positiveAuditCount(f)).toBe('0');
       } finally {
         await blocker.query('ROLLBACK').catch(() => undefined);
@@ -1157,7 +1158,7 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
       const next = await evaluateCurrentInterventionEligibility(
         appDb,
         eligibilityInput(f),
-        { ...passAdapters, resolveFacts: async () => ({ 'test.source': true }) },
+        { ...passAdapters, resolveProtectedFacts: async () => ({ 'test.source': true }) },
         f.publication.createLedger(),
         exactPackage
       );
@@ -1200,7 +1201,7 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
       const next = await evaluateCurrentInterventionEligibility(
         appDb,
         eligibilityInput(f),
-        { ...passAdapters, resolveFacts: async () => ({ 'test.source': true }) },
+        { ...passAdapters, resolveProtectedFacts: async () => ({ 'test.source': true }) },
         f.publication.createLedger(),
         exactPackage
       );
