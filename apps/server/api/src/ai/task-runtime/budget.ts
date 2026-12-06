@@ -76,7 +76,7 @@ export function assessAttemptBudget(input: AttemptBudget): BudgetDecision {
   if (!validCost(spent) || !validCost(estimate) || costs.some(cost => !validCost(cost) ||
       cost.currency !== estimate.currency || cost.unit !== estimate.unit)) return refused;
   const costLimit = Math.min(route.estimated_cost_limit.amount, chain.estimated_cost_limit.amount);
-  if (decimalCost(spent.amount) + decimalCost(estimate.amount) > decimalCost(costLimit)) return refused;
+  if (decimalCost(spent.amount) + BigInt(taskAttempts + 1) * decimalCost(estimate.amount) > decimalCost(costLimit)) return refused;
 
   const deadlineMs = Math.min(route.chain_deadline_ms, chain.chain_deadline_ms);
   const timeoutMs = Math.min(route.per_call_timeout_ms, chain.per_call_timeout_ms, deadlineMs - (nowMs - acceptedAtMs));

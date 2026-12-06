@@ -509,7 +509,9 @@ async function main() {
     mkdirSync(join(ROOT, 'tests', 'evidence'), { recursive: true });
     writeFileSync(join(ROOT, 'tests', 'evidence', 'verify-all.log'), lines.join('\n') + '\n');
   }
-  if (!finalOk || (!ARCHIVE && !endClean)) process.exit(1);
+  // CI pipes stdout through tee to the canonical artifact. Setting the code
+  // lets Node flush the child diagnostics and summary before shutdown.
+  if (!finalOk || (!ARCHIVE && !endClean)) process.exitCode = 1;
 }
 
 
@@ -520,5 +522,5 @@ main().catch((err) => {
     writeFileSync(join(ROOT, 'tests', 'evidence', 'verify-all.log'), lines.join('\n') + '\n');
   }
   console.error(err);
-  process.exit(1);
+  process.exitCode = 1;
 });
