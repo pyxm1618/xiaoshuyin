@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 2,
+  "changeId": "031-ai-task-runtime-group-a2",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "exemptionClass": "BUILD_TOOLING",
+  "paths": ["bun.lock"],
+  "featureBindings": [
+    {
+      "feature": "031-ai-task-runtime-foundation",
+      "specPath": "specs/031-ai-task-runtime-foundation",
+      "implementationPaths": [
+        "apps/server/api/package.json",
+        "apps/server/api/src/ai/task-runtime/budget.ts",
+        "apps/server/api/src/ai/task-runtime/execute.ts",
+        "apps/server/api/src/ai/task-runtime/run-store.ts",
+        "db/migrations/074_ai_task_runtime_execution_evidence.sql"
+      ]
+    }
+  ]
+}
