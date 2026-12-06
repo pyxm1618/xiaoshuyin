@@ -880,25 +880,43 @@ async function fenceDeadline(tx: pg.PoolClient, validUntil: string | null): Prom
   if (fence?.valid !== true) throw new ProtectedInterventionUseDenied('PROTECTED_USE_TIME_INVALID');
 }
 
-const scopedAuthorities = new WeakMap<InterventionProfessionalAuthorityProvider, ProtectedInterventionUseAttempt>();
+const scopedAuthorities = new WeakMap<InterventionProfessionalAuthorityProvider, {
+  attempt: ProtectedInterventionUseAttempt;
+  request: ProtectedInterventionUseRequest;
+}>();
 
 export async function requireScopedInterventionAuthority(
   tx: pg.PoolClient, authority: InterventionProfessionalAuthorityProvider,
+  expected: {
+    actor: CaregiverProtectedActor;
+    familyId: string;
+    caseId: string;
+    definition: { id: string; version: number; contentHash: string };
+  },
 ): Promise<void> {
   if (authority === unavailableProductionInterventionProfessionalAuthorityProvider) return;
-  const attempt = scopedAuthorities.get(authority);
-  if (!attempt || !isLiveAttempt(attempt)) throw protectedUseDenied();
+  const scoped = scopedAuthorities.get(authority);
+  if (!scoped || !isLiveAttempt(scoped.attempt)) throw protectedUseDenied();
+  const { attempt, request } = scoped;
+  if (request.actor.accountId !== expected.actor.accountId ||
+      request.actor.personId !== expected.actor.personId ||
+      request.familyId !== expected.familyId || request.caseId !== expected.caseId ||
+      request.definition.definitionId !== expected.definition.id ||
+      request.definition.definitionVersion !== expected.definition.version ||
+      request.definition.contentHash !== expected.definition.contentHash) throw protectedUseDenied();
   await attempt.assertSamePhysicalTransaction(tx);
 }
 
 function scopeInterventionAuthority(
-  attempt: ProtectedInterventionUseAttempt, provider: InterventionProfessionalAuthorityProvider,
+  attempt: ProtectedInterventionUseAttempt,
+  request: ProtectedInterventionUseRequest,
+  provider: InterventionProfessionalAuthorityProvider,
 ): InterventionProfessionalAuthorityProvider {
   const authority = {
     resolve: provider.resolve.bind(provider),
-    revalidate: provider.revalidate?.bind(provider),
+    revalidate: provider.revalidate.bind(provider),
   };
-  scopedAuthorities.set(authority, attempt);
+  scopedAuthorities.set(authority, { attempt, request });
   return authority;
 }
 
@@ -951,9 +969,14 @@ async function withProtectedInterval<T>(
 
     const checkBoundary = Object.assign(() => fenceDeadline(tx, effectiveDeadline), { validUntil: effectiveDeadline });
     await checkBoundary();
-    const result = await localUse(protectedTx, acquired.witness, scopeInterventionAuthority(attempt, acquired.authorityProvider), checkBoundary, effectiveDeadline);
-    await checkBoundary();
-    return result;
+    const authority = scopeInterventionAuthority(attempt, request, acquired.authorityProvider);
+    try {
+      const result = await localUse(protectedTx, acquired.witness, authority, checkBoundary, effectiveDeadline);
+      await checkBoundary();
+      return result;
+    } finally {
+      scopedAuthorities.delete(authority);
+    }
   });
 }
 
@@ -1023,7 +1046,7 @@ async function withProtectedSet(
     const result = await attempt.ledger.acquire(tx, request);
     if (result.status !== 'ACQUIRED') throw new ProtectedInterventionUseDenied(result.reason);
     deadline = earlierDeadline(deadline, result.finiteDeadline);
-    const authority = scopeInterventionAuthority(attempt, result.authorityProvider);
+    const authority = scopeInterventionAuthority(attempt, request, result.authorityProvider);
     acquired.push({ witness: result.witness, authority });
     attempt.bindRelease(result.releaseAfterSettlement);
     items.push({
@@ -1053,8 +1076,12 @@ async function withProtectedSet(
       await nest(index + 1);
     });
   };
-  await nest(0);
-  return { items, checkBoundary };
+  try {
+    await nest(0);
+    return { items, checkBoundary };
+  } finally {
+    for (const { authority } of acquired) scopedAuthorities.delete(authority);
+  }
 }
 
 /**

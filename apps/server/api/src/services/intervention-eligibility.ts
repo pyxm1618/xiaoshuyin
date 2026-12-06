@@ -275,7 +275,7 @@ async function readCurrentInterventionEligibilityInTransaction(
     resource: { type: 'CASE', familyId: input.familyId, caseId: input.caseId },
   } satisfies FamilyActionRequest;
   await requireFamilyAction(tx, authorization);
-  await requireScopedInterventionAuthority(tx, professionalProvider);
+  await requireScopedInterventionAuthority(tx, professionalProvider, input);
 
   // Decision-boundary authority pin: use the existing Case owner row lock.
   // Under READ COMMITTED this sees the latest committed authority and prevents

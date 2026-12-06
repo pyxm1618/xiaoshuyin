@@ -816,10 +816,27 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
             'FAMILY_MANAGEMENT',
           ]);
           captured = scope;
-          await expect(scope.protect(request, async (tx) => {
+          const protectedAuthority = await scope.protect(request, async (tx, _witness, acquired) => {
+            const exact = {
+              actor: request.actor,
+              familyId: request.familyId,
+              caseId: request.caseId,
+              definition: {
+                id: request.definition.definitionId,
+                version: request.definition.definitionVersion,
+                contentHash: request.definition.contentHash,
+              },
+            };
+            await expect(authority.requireScopedInterventionAuthority(tx, acquired, exact)).resolves.toBeUndefined();
+            await expect(authority.requireScopedInterventionAuthority(tx, acquired, {
+              ...exact, caseId: crypto.randomUUID(),
+            })).rejects.toMatchObject({ code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE' });
             await insertMarker(tx, f, marker);
-            return 'first';
-          })).resolves.toBe('first');
+            return { acquired, exact };
+          });
+          await expect(authority.requireScopedInterventionAuthority(
+            client, protectedAuthority.acquired, protectedAuthority.exact,
+          )).rejects.toMatchObject({ code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE' });
           const secondCallback = vi.fn(async () => 'second');
           await expect(scope.protect(request, secondCallback)).rejects.toMatchObject({
             code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE',
