@@ -1411,6 +1411,12 @@ for (const rel of ["db/init/unknown.sh", "db/migrations/999_slice19_forbidden.sq
   }
 }
 
+const casePrefix = spawnSync(process.execPath,
+  [path.join(here, "run-case-task-prefix-tests.mjs")], { encoding: "utf8", env: process.env });
+record("Case exact historical-prefix task evidence tests", 0,
+  { code: casePrefix.status, out: (casePrefix.stdout ?? "") + (casePrefix.stderr ?? "") });
+if (casePrefix.status === 0) process.stdout.write(casePrefix.stdout);
+
 const authority139 = spawnSync(process.execPath,
   [path.join(here, "run-authority-139-compatibility-tests.mjs")],
   { encoding: "utf8", env: process.env });
