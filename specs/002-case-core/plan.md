@@ -1186,3 +1186,22 @@ Goal：当前有权管理Case的账号能读取可披露变化、下一步或等
 ### 最小验收矩阵（当前未执行）
 
 同账号同案可读／跨案跨家庭及已撤权不能泄漏；无基准、过期/错viewer/错purpose基准均比较未知；只有updatedAt/version变化不能报进展；合法且可披露来源变化才报告；私密/被替代/撤回/争议/NEEDS_REVIEW不伪装当前；WAITING/HOLD/LOST/CLOSED按真实状态与真实动作gate表达；有两个合法并行路径不能强行单选；无原因/无资源如实不可用；读取后资格失效由命令重新拒绝；所有读取零业务写及源漂移不混版。每项由T101–T105承接，不把规划自检当HTTP/PG或用户验收。
+
+### 2026-12-06 接管后的有界规划收敛（PROPOSED / 未冻结）
+
+Current Main 07aa584f491cbed2214a05575403417a2bc5b2dc。#336/#343 已合并并正式验收；不重启治理任务，不改变历史 tasks.md 或 W1 记录。根据真实代码进一步区分现成接口与尚未交付的读取合同：
+
+| 来源/责任域 | 已核实可复用事实 | 待签回的最小合同（不能从现成路由推断） |
+| --- | --- | --- |
+| Scope002 | apps/server/api/src/routes/cases.ts 的 getCase / packages/domain/src/cases.ts 的 getCaseById；CASE_READ + FAMILY_MANAGEMENT，严格 CaseResponse 七字段 | R2 只读投影的独立传输与公开字段；不得改变 getCase/listCases 的既有类型和语义；真实 viewer/Case/purpose/version 回访基准仍待来源签回 |
+| Scope008 | getCurrentProblemFormulationView 读取当前 F 并 projectFormulationEnvelope；isUsableProblemFormulationExecutionBasis 单独判断执行依据 | 确认可直接复用的最小家庭管理披露投影、确切 F 版本、source/撤回与 NEEDS_REVIEW 表达；执行依据 true 不等于原始内容可披露 |
+| Scope012 | getDigitalUseScene/getDigitalUseNode 与 currentSceneEnvelope/buildSceneEnvelope 形成已有只读 Scene 投影 | 逐动作同源资格、公开阻断/等待理由、重入目标、当前版本；reachable/available/downstream.available 不是命令授权。并行合法路径不能被 R2 强行单选 |
+| Scope009 | Case.status = SAFETY_HOLD 是真实 hold 状态；内部 Risk Event/审计是私有控制记录 | 公开 Safety 原因的允许字段和依据、当前性/撤回；没有批准公开原因只展示已授权 Case 状态，不暴露内部事件 |
+| Referral/Support 实际 Owner（待具名） | 最高 Authority §28.11 规定真实 resource/assignment/evidence 不足时必须 blocked/unavailable；Scope009 明确不拥有 referral/support_resources | 真实可披露资源、受众/地域/用途、版本/撤销和实际可用性；未交则明确不可用，不创建资源或宣称联系 |
+| Authentication / Consent / Evidence 原 Owner | 现有 requireFamilyAction、withRlsTransaction 与原授权/来源机制 | 与 #334 共享 response-boundary 释放及撤回 winner-order 合同；RR 自身不是撤回当前性证明，不创建第二授权系统或新 purpose |
+
+**传输裁决候选**：旧 getCase 的 OpenAPI 200 响应是严格单一 CaseResponse，直接添字段或改成联合类型会改变既有消费者的类型合同。优先评估独立只读投影（不改变 listCases/getCase 合同）；现 GET 显式选择若不能在生成类型、运行时 schema 和既有调用方全部保持兼容，则由 Authority 协调方裁决最小独立 GET 候选。此处不擅自发布新 route/DTO、不修改 FR-017；待精确 path 与 Authority 收敛再冻结。新投影候选语义仅包括：Case identity/version 与现态、可披露来源的版本化当前事实、独立比较状态（可比较/UNKNOWN），逐动作允许/阻断/未核实和允许的重入目标、Safety 可披露状态及资源可用性。比较无真实授权基准不得用空 changes 表示无变化；缺源时不推断原因。公开字段、理由代码、空态/掩蔽合同待签回，不把本段当作正式 JSON 协议。
+
+**最小并行安排**：源责任域各自提供具名可定位代码/合同行为及验证回执，002 负责聚合、Case 授权和默认接口兼容。AUTH-V1T-139 当前为 IMPLEMENTED 且有真实下游；共享 Authority 及 OpenAPI 只由统一协调方完成一次正常 convergence，禁止 #334/#335 各自变更同一 Authority 或自授 Registry。现有 cases route/domain/shared OpenAPI 已有 002 归属；如仅用已授权路径且 owner 合同已有效则候选 Mode A；如必须新建未授权有限路径则 Mode B。没有确定具体新路径/授权前不臆造迁移或预留。
+
+**状态**：Scope 与现有接口约束继承；本段仅为待审核技术澄清及验收准备。Spec Freeze、正式 Planning AI 2 Checklist/Analyze/Audit 1/Planning Freeze、Owner development authorization 均未取得；r2-tasks 仍全未执行。实际合并后验收不替代新增 API/域合同；无源的正向结果继续阻断。
