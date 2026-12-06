@@ -13,12 +13,9 @@ import {
   type InterventionEligibilityOwnerAdapters,
 } from '../../apps/server/api/src/services/intervention-eligibility.js';
 import { createInterventionDefinitionCandidate } from '../../apps/server/api/src/services/intervention-definitions.js';
-import { withDrizzleRlsTransaction } from '../../apps/server/api/src/db/drizzle-tx.js';
 import {
   composeInterventionProtectedUseLedger,
-  createProtectedInterventionUseAttempt,
   runProtectedInterventionUse,
-  withProtectedInterventionUse,
   ProtectedInterventionUseDenied,
   type ProtectedInterventionApprovalGuarantee,
   type ProtectedInterventionQualificationGuarantee,
@@ -502,48 +499,46 @@ describe('G2 protected InterventionDefinition use', () => {
     expect(callback).not.toHaveBeenCalled();
   });
 
-  it('denies a finite qualification window on the committing root before the callback', async () => {
-    const callback = vi.fn(async () => 'never');
-    await expect(run(request, ledger({
+  it('commits a finite qualification window and keeps it live through protected work', async () => {
+    const callback = vi.fn(async () => 'positive');
+    const { result } = await run(request, ledger({
       qualification: { ...qualification, validTo: new Date(Date.now() + 60_000).toISOString() },
-    }), callback)).rejects.toMatchObject({
-      code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE',
-      reason: 'PROTECTED_USE_FINITE_BOUND_UNSUPPORTED',
-    });
-    expect(callback).not.toHaveBeenCalled();
+    }), callback);
+    expect(result).toBe('positive');
+    expect(callback).toHaveBeenCalledTimes(1);
   });
 
-  it('permits a finite rollback-only probe and aborts at expiry before a positive', async () => {
-    const callback = vi.fn(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 5_000));
-      return 'positive';
-    });
-    await expect(withDrizzleRlsTransaction(
+  it('rolls the whole protected transaction back when a finite window expires during work', async () => {
+    const auditCount = async () => {
+      const { rows: [row] } = await admin.query<{ n: number }>(
+        "SELECT count(*)::int AS n FROM business_audit_events WHERE resource_id=$1 AND event_type='INTERVENTION_ELIGIBILITY_EVALUATED'",
+        [definition.id]
+      );
+      return row!.n;
+    };
+    const before = await auditCount();
+    await expect(evaluateCurrentInterventionEligibilityProtected(
       fixture.pool,
       {
+        actor: { accountId: family.accountId, personId: family.personId },
         familyId: family.familyId,
-        accountId: family.accountId,
-        personId: family.personId,
-        purpose: 'FAMILY_MANAGEMENT',
+        caseId,
+        definition: { id: definition.id, version: definition.version, contentHash: definition.contentHash },
       },
-      async (_tx, client) => {
-        const attempt = createProtectedInterventionUseAttempt(
-          client,
-          ledger({ qualification: { ...qualification, validTo: new Date(Date.now() + 4_000).toISOString() } }),
-          false
-        );
-        try {
-          const result = await withProtectedInterventionUse(client, request, attempt, callback);
-          throw new Error('ROLLBACK_ONLY_SENTINEL:' + result);
-        } finally {
-          await attempt.releaseAfterSettlement();
-        }
-      }
+      {
+        ...passAdapters,
+        resolveFacts: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 5_000));
+          return { 'test.ready': true };
+        },
+      },
+      ledger({ qualification: { ...qualification, validTo: new Date(Date.now() + 4_000).toISOString() } }),
+      exactPackage
     )).rejects.toMatchObject({
       code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE',
       reason: 'PROTECTED_USE_TIME_INVALID',
     });
-    expect(callback).toHaveBeenCalledTimes(1);
+    expect(await auditCount()).toBe(before);
   });
 
   it('denies when either independent source is unavailable, with zero callback', async () => {

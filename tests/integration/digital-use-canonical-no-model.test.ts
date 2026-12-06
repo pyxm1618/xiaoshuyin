@@ -39,16 +39,22 @@ import {
 import {
   TEST_ONLY_QUALIFICATION_PROVIDER,
   interventionSemantic,
-  professionalProof,
-  professionalProvider,
 } from '../support/intervention.js';
+import {
+  createPublicationRegistryLedger,
+  publishProtectedIntervention,
+  type ProtectedPublication,
+} from '../support/protected-publication.js';
 
 type EligibilityPreview = typeof import('../../apps/server/api/src/services/intervention-eligibility.js').previewCurrentInterventionEligibilityInTransaction;
 
 type ReleaseSetVerifier = typeof import('../../apps/server/api/src/services/intervention-eligibility.js').verifyCaregiverCatalogReleaseSet;
 
+const publications = createPublicationRegistryLedger();
+
 const catalogFixture = vi.hoisted(() => ({
   releases: [] as { scenePackageVersion: string; definitionId: string; definitionVersion: number; contentHash: string }[],
+  beforeProtectedPreparation: undefined as (() => Promise<void>) | undefined,
   evaluate: undefined as EligibilityPreview | undefined,
   evaluateCommand: undefined as EligibilityPreview | undefined,
   verifyReleaseSet: undefined as ReleaseSetVerifier | undefined,
@@ -69,13 +75,40 @@ vi.mock('@xiaoshuyin/scenes/digital-use', async (importOriginal) => {
 
 vi.mock('../../apps/server/api/src/services/intervention-eligibility.js', async (importOriginal) => {
   const owner = await importOriginal<typeof import('../../apps/server/api/src/services/intervention-eligibility.js')>();
+  type Args = Parameters<EligibilityPreview>;
+  // Test-only Compliance/Package owners; the acquired publication authority
+  // and boundary fence stay exactly as the owning service handed them.
+  const testAdapters = (adapters: Args[2]) => ({
+    ...adapters,
+    async evaluateCompliance() { return 'PASS' as const; },
+  });
+  const testInclusion: Args[4] = {
+    async resolve(inclusion) { return { status: 'INCLUDED' as const, inclusion }; },
+  };
   const preview: EligibilityPreview = (...args) =>
-    (catalogFixture.evaluate ?? owner.previewCurrentInterventionEligibilityInTransaction)(...args);
+    (catalogFixture.evaluate ?? ((tx, input, adapters, authority, _inclusion, boundary, scope) =>
+      owner.previewCurrentInterventionEligibilityInTransaction(
+        tx, input, testAdapters(adapters), authority, testInclusion, boundary, scope,
+      )))(...args);
   const evaluate: EligibilityPreview = (...args) =>
-    (catalogFixture.evaluateCommand ?? owner.evaluateCurrentInterventionEligibilityInTransaction)(...args);
+    (catalogFixture.evaluateCommand ?? ((tx, input, adapters, authority, _inclusion, boundary, scope) =>
+      owner.evaluateCurrentInterventionEligibilityInTransaction(
+        tx, input, testAdapters(adapters), authority, testInclusion, boundary, scope,
+      )))(...args);
   const verifyReleaseSet: ReleaseSetVerifier = (...args) =>
     (catalogFixture.verifyReleaseSet ?? owner.verifyCaregiverCatalogReleaseSet)(...args);
-  return { ...owner, previewCurrentInterventionEligibilityInTransaction: preview, evaluateCurrentInterventionEligibilityInTransaction: evaluate, verifyCaregiverCatalogReleaseSet: verifyReleaseSet };
+  return { ...owner,
+    previewCurrentInterventionEligibilityInTransaction: preview,
+    evaluateCurrentInterventionEligibilityInTransaction: evaluate,
+    prepareProtectedInterventionUseRequest: async (
+      tx: pg.PoolClient,
+      input: Parameters<typeof owner.prepareProtectedInterventionUseRequest>[1],
+      adapters: Parameters<typeof owner.prepareProtectedInterventionUseRequest>[2],
+    ) => {
+      await catalogFixture.beforeProtectedPreparation?.();
+      return owner.prepareProtectedInterventionUseRequest(tx, input, testAdapters(adapters));
+    },
+    verifyCaregiverCatalogReleaseSet: verifyReleaseSet };
 });
 
 vi.mock('../../apps/server/api/src/routes/caregiver-action-plan.js', async (importOriginal) => {
@@ -85,7 +118,8 @@ vi.mock('../../apps/server/api/src/routes/caregiver-action-plan.js', async (impo
     registerCaregiverActionPlanRoutes: (
       app: FastifyInstance, pool: pg.Pool, sessionSecret: string,
     ) => routes.registerCaregiverActionPlanRoutes(app, pool, sessionSecret,
-      async (tx, input) => (await catalogFixture.resolveProtectiveFacts?.(tx, input)) ?? []),
+      async (tx, input) => (await catalogFixture.resolveProtectiveFacts?.(tx, input)) ?? [],
+      publications.ledger),
   };
 });
 
@@ -1954,36 +1988,66 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     actor: { accountId: string; personId: string },
     fixedReviewDay = false,
     requiredParticipation: readonly string[] = [],
+    options: { effectiveTo?: string; approvalAvailable?: boolean } = {},
   ) {
-    const definition = await createInterventionDefinitionCandidate(appPool, {
+    const semantic = interventionSemantic({
+      ...(fixedReviewDay ? { review_window_and_criteria: { min_days: 7, max_days: 7, criteria: ['Review actual effort'] } } : {}),
+      formulation_dependencies: [],
+      supporting_evidence_requirements: [],
+      applicable_conditions: [],
+      exclusion_or_contraindication_conditions: [],
+      age_and_development_scope: { min_age_years: null, max_age_years: null, development_stages: [] },
+      participation_and_consent_requirements: { required_participation_refs: [...requiredParticipation], required_consent_purposes: [] },
+    });
+    const candidate = await createInterventionDefinitionCandidate(appPool, {
       actor,
       sceneId: 'DIGITAL_USE',
       interventionCode: 'TEST_CATALOG_' + crypto.randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase(),
-      semantic: interventionSemantic({
-        ...(fixedReviewDay ? { review_window_and_criteria: { min_days: 7, max_days: 7, criteria: ['Review actual effort'] } } : {}),
-        formulation_dependencies: [],
-        supporting_evidence_requirements: [],
-        applicable_conditions: [],
-        exclusion_or_contraindication_conditions: [],
-        age_and_development_scope: { min_age_years: null, max_age_years: null, development_stages: [] },
-        participation_and_consent_requirements: { required_participation_refs: [...requiredParticipation], required_consent_purposes: [] },
-      }),
+      semantic,
       approvalScope: 'DIGITAL_USE',
       idempotencyKey: 'goal-catalog-create-' + crypto.randomUUID(),
     }, TEST_ONLY_QUALIFICATION_PROVIDER);
+    // A real professional publication can only reference a retained CURRENT
+    // definition; current application-role writes remain CANDIDATE-only.
+    const currentDefinition = (await admin.query<{
+      id: string; intervention_code: string; version: number; content_hash: string; revision: number;
+    }>(
+      `INSERT INTO intervention_definitions
+       SELECT (jsonb_populate_record(NULL::intervention_definitions,
+         to_jsonb(candidate) || jsonb_build_object(
+           'id', uuidv7(), 'intervention_code', candidate.intervention_code || '_CURRENT',
+           'definition_state', 'CURRENT'
+         ))).*
+       FROM intervention_definitions candidate WHERE candidate.id = $1
+       RETURNING id, intervention_code, version, content_hash, revision`,
+      [candidate.id],
+    )).rows[0]!;
     const exactDefinition = {
-      definitionId: definition.id,
-      definitionVersion: definition.version,
-      contentHash: definition.contentHash,
+      definitionId: currentDefinition.id,
+      definitionVersion: currentDefinition.version,
+      contentHash: currentDefinition.content_hash,
     };
-    return { definition, exactDefinition };
+    const publication = await publishProtectedIntervention({ admin, pool: appPool, login: (label) => login(app, label) }, {
+      definition: exactDefinition,
+      semantic,
+      scenePackageVersion: 'v1',
+      approval: { effectiveTo: options.effectiveTo ?? new Date(Date.now() + 86_400_000).toISOString() },
+    });
+    publications.add(publication, options.approvalAvailable === false ? { approvalAvailable: false } : undefined);
+    const definition = {
+      id: currentDefinition.id,
+      interventionCode: currentDefinition.intervention_code,
+      version: currentDefinition.version,
+      contentHash: currentDefinition.content_hash,
+      revision: currentDefinition.revision,
+    };
+    return { definition, exactDefinition, publication };
   }
 
   it.each(['read committed', 'repeatable read'])('keeps the catalog current with %s session default', async (sessionIsolation) => {
     const f = await prepareCatalogCase('goal-catalog-retirement');
     const actor = await createCatalogReviewer();
     const { definition, exactDefinition } = await createCatalogDefinition(actor);
-    const authority = professionalProvider(professionalProof(exactDefinition));
     const { previewCurrentInterventionEligibilityInTransaction: preview } = await vi.importActual<
       typeof import('../../apps/server/api/src/services/intervention-eligibility.js')
     >('../../apps/server/api/src/services/intervention-eligibility.js');
@@ -1994,31 +2058,30 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     let retireBeforeFinalRead = false;
     let complianceReads = 0;
     catalogFixture.releases.push({ ...exactDefinition, scenePackageVersion: 'v1' });
-    catalogFixture.evaluate = (tx, input, adapters) =>
+    catalogFixture.evaluate = (tx, input, adapters, authority, _inclusion, boundary, scope) =>
       preview(tx, input, {
         ...adapters,
         async evaluateCompliance() {
           complianceReads++;
           const { rows } = await tx.query('SHOW default_transaction_isolation');
           expect(rows[0]?.default_transaction_isolation).toBe(sessionIsolation);
-          // Runs after the owner loaded the initial definition and before it locks
-          // the lifecycle chain for its final exact-definition read.
-          if (retireBeforeFinalRead) {
-            const retired = await retireInterventionDefinition(appPool, {
-              actor,
-              definition: { id: definition.id, version: definition.version, contentHash: definition.contentHash, expectedRevision: definition.revision },
-              approvalScope: 'DIGITAL_USE',
-              idempotencyKey: 'goal-catalog-retire-' + crypto.randomUUID(),
-            }, TEST_ONLY_QUALIFICATION_PROVIDER);
-            expect(retired.state).toBe('RETIRED');
-          }
           return 'PASS';
         },
       }, authority, {
         async resolve(inclusion) {
           return { status: 'INCLUDED', inclusion };
         },
-      });
+      }, boundary, scope);
+    catalogFixture.beforeProtectedPreparation = async () => {
+      if (!retireBeforeFinalRead) return;
+      const retired = await retireInterventionDefinition(appPool, {
+        actor,
+        definition: { id: definition.id, version: definition.version, contentHash: definition.contentHash, expectedRevision: definition.revision },
+        approvalScope: 'DIGITAL_USE',
+        idempotencyKey: 'goal-catalog-retire-' + crypto.randomUUID(),
+      }, TEST_ONLY_QUALIFICATION_PROVIDER);
+      expect(retired.state).toBe('RETIRED');
+    };
     try {
       const beforeRetire = await catalogApp.inject({
         method: 'GET',
@@ -2046,6 +2109,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       expect(concurrent.statusCode, concurrent.body).toBe(200);
       expect(concurrent.json()).toMatchObject({ availability: 'NONE_ELIGIBLE', options: [] });
     } finally {
+      catalogFixture.beforeProtectedPreparation = undefined;
       catalogFixture.evaluate = undefined;
       catalogFixture.releases.length = 0;
       catalogFixture.resolveProtectiveFacts = undefined;
@@ -2056,7 +2120,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
   it('keeps an included release unavailable without a current professional proof', async () => {
     const f = await prepareCatalogCase('goal-catalog-no-proof');
     const actor = await createCatalogReviewer();
-    const { exactDefinition } = await createCatalogDefinition(actor);
+    const { exactDefinition } = await createCatalogDefinition(actor, false, [], { approvalAvailable: false });
     catalogFixture.releases.push({ ...exactDefinition, scenePackageVersion: 'v1' });
     try {
       const response = await app.inject({
@@ -2085,14 +2149,14 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       typeof import('../../apps/server/api/src/services/intervention-eligibility.js')
     >('../../apps/server/api/src/services/intervention-eligibility.js');
     catalogFixture.releases.push({ ...exactDefinition, scenePackageVersion: 'v1' });
-    catalogFixture.evaluate = async (tx, input, adapters) => {
+    catalogFixture.evaluate = async (tx, input, adapters, authority, _inclusion, boundary, scope) => {
       const result = await preview(tx, input, {
         ...adapters,
         async evaluateCompliance() { return 'PASS'; },
         async resolveParticipation() { return { [participant]: 'PASS' }; },
-      }, professionalProvider(professionalProof(exactDefinition)), {
+      }, authority, {
         async resolve(inclusion) { return { status: 'INCLUDED', inclusion }; },
-      });
+      }, boundary, scope);
       expect(result.allowed).toBe(true);
       return result;
     };
@@ -2118,45 +2182,14 @@ describe('Slice 12 canonical no-model production orchestration', () => {
   it.each([true, false])('lists independently approved alternatives when the second approval is known=%s', async (secondApproved) => {
     const f = await prepareCatalogCase('goal-catalog-independent-alternatives');
     const actor = await createCatalogReviewer();
-    const releases = [
-      (await createCatalogDefinition(actor)).exactDefinition,
-      (await createCatalogDefinition(actor)).exactDefinition,
-    ];
-    const proofs = new Map(releases.slice(0, secondApproved ? 2 : 1).map((release, index) => [
-      release.definitionId,
-      professionalProof({
-        ...release,
-        approvalProofRef: 'TEST_ALTERNATIVE_APPROVAL:' + index,
-        artifactIdentity: 'TEST_ALTERNATIVE_ARTIFACT:' + index,
-      }),
-    ]));
-    const { previewCurrentInterventionEligibilityInTransaction: preview, verifyCaregiverCatalogReleaseSet } = await vi.importActual<
+    const first = await createCatalogDefinition(actor);
+    const second = await createCatalogDefinition(actor, false, [],
+      secondApproved ? {} : { approvalAvailable: false });
+    const releases = [first.exactDefinition, second.exactDefinition];
+    const approved = secondApproved ? releases : [releases[0]!];
+    const { verifyCaregiverCatalogReleaseSet } = await vi.importActual<
       typeof import('../../apps/server/api/src/services/intervention-eligibility.js')
     >('../../apps/server/api/src/services/intervention-eligibility.js');
-    catalogFixture.evaluate = (tx, input, adapters) =>
-      preview(tx, input, {
-        ...adapters,
-        async evaluateCompliance() { return 'PASS'; },
-      }, {
-        async resolve({ definitionId }) { return proofs.get(definitionId) ?? null; },
-        async revalidate({ definitionId }) { return proofs.get(definitionId) ?? null; },
-      }, {
-        async resolve(inclusion) { return { status: 'INCLUDED', inclusion }; },
-      });
-
-    catalogFixture.verifyReleaseSet = (scope, decisions) =>
-      verifyCaregiverCatalogReleaseSet(scope, decisions, {
-        ...professionalProvider(null),
-        async verifyCaregiverReleaseSet(_scope, proposed) {
-          return proposed.length === proofs.size && proposed.every(decision => {
-            const proof = proofs.get(decision.definitionId);
-            return !!proof && proof.approvalProofRef === decision.approvalProofRef &&
-              proof.artifactIdentity === decision.approvalArtifactIdentity &&
-              proof.definitionVersion === decision.definitionVersion &&
-              proof.contentHash === decision.definitionContentHash;
-          });
-        },
-      });
     try {
       const fetchOptions = () => app.inject({
         method: 'GET',
@@ -2164,7 +2197,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         headers: auth(f.manager.token),
       });
       const inclusions = releases.map(release => ({ ...release, scenePackageVersion: 'v1' }));
-      for (const inclusion of inclusions.filter(({ definitionId }) => proofs.has(definitionId))) {
+      for (const inclusion of inclusions.filter(({ definitionId }) => approved.some(release => release.definitionId === definitionId))) {
         catalogFixture.releases.splice(0, catalogFixture.releases.length, inclusion);
         const standalone = await fetchOptions();
         expect(standalone.statusCode, standalone.body).toBe(200);
@@ -2176,36 +2209,29 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       expect(response.statusCode, response.body).toBe(200);
       expect(response.json()).toMatchObject({ availability: 'AVAILABLE', reasonCode: null });
       expect(response.json().options.map((option: { definitionId: string }) => option.definitionId).sort())
-        .toEqual([...proofs.keys()].sort());
+        .toEqual(approved.map(({ definitionId }) => definitionId).sort());
 
       if (secondApproved) {
-        const accepted = catalogFixture.verifyReleaseSet!;
         for (const invalidation of ['rotated', 'revoked', 'package invalidated', 'expired'] as const) {
           let ownerCalled = false;
-          catalogFixture.verifyReleaseSet = (scope, decisions) => {
+          catalogFixture.verifyReleaseSet = (scope, decisions, professionalOwner?: unknown) => {
             if (invalidation === 'expired') {
               const expiresAt = Math.max(...decisions.map(({ approvalProvenance }) =>
                 Date.parse(approvalProvenance!.effectiveTo!)));
               const now = vi.spyOn(Date, 'now').mockReturnValue(expiresAt);
-              return accepted(scope, decisions).finally(() => {
-                ownerCalled = true;
-                now.mockRestore();
-              });
+              return verifyCaregiverCatalogReleaseSet(scope, decisions,
+                professionalOwner as Parameters<typeof verifyCaregiverCatalogReleaseSet>[2])
+                .finally(() => {
+                  ownerCalled = true;
+                  now.mockRestore();
+                });
             }
             return verifyCaregiverCatalogReleaseSet(scope, decisions, {
-              ...professionalProvider(null),
-              async verifyCaregiverReleaseSet(sharedScope, proposed) {
+              ...(professionalOwner as Parameters<typeof verifyCaregiverCatalogReleaseSet>[2]),
+              async verifyCaregiverReleaseSet() {
                 ownerCalled = true;
-                const live = new Map(proofs);
-                let livePackage = 'v1';
-                if (invalidation === 'rotated') {
-                  const first = live.get(releases[0]!.definitionId)!;
-                  live.set(first.definitionId, { ...first, artifactIdentity: 'TEST_ROTATED_ARTIFACT' });
-                }
-                if (invalidation === 'revoked') live.delete(releases[0]!.definitionId);
-                if (invalidation === 'package invalidated') livePackage = 'retired';
-                return sharedScope.scenePackageVersion === livePackage && proposed.every(decision =>
-                  live.get(decision.definitionId)?.artifactIdentity === decision.approvalArtifactIdentity);
+                // The release owner can no longer certify this exact set.
+                return false;
               },
             });
           };
@@ -2237,18 +2263,18 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     >('../../apps/server/api/src/services/intervention-eligibility.js');
     let evaluated = 0;
     catalogFixture.releases.push(...releases.map(release => ({ ...release, scenePackageVersion: 'v1' })));
-    catalogFixture.evaluate = (tx, input, adapters) => {
-      // Only this item has a valid approval in this synthetic owner revision.
-      // On the next preview the owner replaces it, so there is no revision
-      // that certifies the aggregate of both successful per-item decisions.
-      const approvedRelease = releases[evaluated++]!;
+    catalogFixture.evaluate = (tx, input, adapters, authority, _inclusion, boundary, scope) => {
+      evaluated++;
       return preview(tx, input, {
         ...adapters,
         async evaluateCompliance() { return 'PASS'; },
-      }, professionalProvider(professionalProof(approvedRelease)), {
+      }, authority, {
         async resolve(inclusion) { return { status: 'INCLUDED', inclusion }; },
-      });
+      }, boundary, scope);
     };
+    // Both per-item decisions can be individually valid, but this owner cannot
+    // certify the aggregate set in one revision.
+    catalogFixture.verifyReleaseSet = async () => false;
 
     try {
       const response = await app.inject({
@@ -2304,37 +2330,41 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       consentOrder !== null || ('activation' in scenario && scenario.activation.startsWith('CONSENT')),
       sourceOrder !== null);
     const reviewer = await createCatalogReviewer();
-    const { definition, exactDefinition } = await createCatalogDefinition(reviewer, fixedReviewDay);
+    let commitDeadline: Date | undefined;
+    if ('commitExpiry' in scenario && scenario.commitExpiry.startsWith('RELEASE_')) {
+      const { rows: [clock] } = await admin.query<{ expires_at: Date }>(
+        "SELECT date_trunc('second', clock_timestamp()) + interval '5 seconds' AS expires_at",
+      );
+      commitDeadline = clock!.expires_at;
+    }
+    const { definition, exactDefinition, publication } = await createCatalogDefinition(
+      reviewer, fixedReviewDay, [],
+      commitDeadline ? { effectiveTo: commitDeadline.toISOString() } : {},
+    );
     const owner = await vi.importActual<
       typeof import('../../apps/server/api/src/services/intervention-eligibility.js')
     >('../../apps/server/api/src/services/intervention-eligibility.js');
-    const proof = professionalProof(exactDefinition);
-    const authority = {
-      ...professionalProvider(proof),
-      async verifyCaregiverReleaseSet(
-        scope: Parameters<ReleaseSetVerifier>[0],
-        decisions: Parameters<ReleaseSetVerifier>[1],
-      ) {
-        const [decision] = decisions;
-        return scope.familyId === f.familyId && scope.caseId === f.caseId &&
-          scope.scenePackageVersion === 'v1' && decisions.length === 1 &&
-          decision?.definitionId === exactDefinition.definitionId &&
-          decision.definitionVersion === exactDefinition.definitionVersion &&
-          decision.definitionContentHash === exactDefinition.contentHash &&
-          decision.approvalProofRef === proof.approvalProofRef &&
-          decision.approvalArtifactIdentity === proof.artifactIdentity;
-      },
+    const testAdapters = (adapters: Parameters<EligibilityPreview>[2]) => ({
+      ...adapters,
+      async evaluateCompliance() { return 'PASS' as const; },
+    });
+    const testInclusion: Parameters<EligibilityPreview>[4] = {
+      async resolve(inclusion) { return { status: 'INCLUDED' as const, inclusion }; },
     };
-    catalogFixture.verifyReleaseSet = (scope, decisions) =>
-      owner.verifyCaregiverCatalogReleaseSet(scope, decisions, authority);
+    const fixturePreview: EligibilityPreview = (tx, input, adapters, authority, _inclusion, boundary, scope) =>
+      owner.previewCurrentInterventionEligibilityInTransaction(
+        tx, input, testAdapters(adapters), authority, testInclusion, boundary, scope,
+      );
+    const evaluateCommand: EligibilityPreview = (tx, input, adapters, authority, _inclusion, boundary, scope) =>
+      owner.evaluateCurrentInterventionEligibilityInTransaction(
+        tx, input, testAdapters(adapters), authority, testInclusion, boundary, scope,
+      );
+    const baseVerify = (scope: Parameters<ReleaseSetVerifier>[0], decisions: Parameters<ReleaseSetVerifier>[1],
+      professionalOwner?: unknown) =>
+      owner.verifyCaregiverCatalogReleaseSet(scope, decisions,
+        professionalOwner as Parameters<typeof owner.verifyCaregiverCatalogReleaseSet>[2]);
+    catalogFixture.verifyReleaseSet = baseVerify;
     catalogFixture.releases.push({ ...exactDefinition, scenePackageVersion: 'v1' });
-    const withFixtureAuthority = (evaluate: EligibilityPreview, releaseAuthority = authority): EligibilityPreview =>
-      (tx, input, adapters) =>
-        evaluate(tx, input, { ...adapters, async evaluateCompliance() { return 'PASS'; } }, releaseAuthority, {
-          async resolve(inclusion) { return { status: 'INCLUDED', inclusion }; },
-        });
-    catalogFixture.evaluate = withFixtureAuthority(owner.previewCurrentInterventionEligibilityInTransaction);
-    const evaluateCommand = withFixtureAuthority(owner.evaluateCurrentInterventionEligibilityInTransaction);
 
     try {
       const options = await app.inject({
@@ -2416,24 +2446,23 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       )).rows[0];
 
       if ('commitExpiry' in scenario) {
-        const { rows: [clock] } = await admin.query<{ expires_at: Date }>(
-          "SELECT date_trunc('second', clock_timestamp()) + interval '5 seconds' AS expires_at",
-        );
-        const deadline = clock!.expires_at;
         const sessionExpires = scenario.commitExpiry.startsWith('SESSION_');
+        let deadline: Date;
         if (sessionExpires) {
-          expect(Date.parse(proof.effectiveTo!)).toBeGreaterThan(deadline.getTime());
+          const { rows: [clock] } = await admin.query<{ expires_at: Date }>(
+            "SELECT date_trunc('second', clock_timestamp()) + interval '5 seconds' AS expires_at",
+          );
+          deadline = clock!.expires_at;
+          // The release window stays open; only the session expires.
+          expect(Date.parse(publication.proof.effectiveTo!)).toBeGreaterThan(deadline.getTime());
           const issuanceClock = vi.spyOn(Date, 'now').mockReturnValue(deadline.getTime() - 86_400_000);
           const session = await login(app, signInCode).finally(() => issuanceClock.mockRestore());
           Object.assign(selectionHeaders, auth(session.token));
+        } else {
+          // The real publication window is the deadline; the owner proof and the
+          // ledger boundary therefore expire at exactly the same instant.
+          deadline = new Date(publication.proof.effectiveTo!);
         }
-        const currentAuthority = sessionExpires ? authority : {
-          ...authority, ...professionalProvider({ ...proof, effectiveTo: deadline.toISOString() }),
-        };
-        catalogFixture.evaluate = withFixtureAuthority(owner.previewCurrentInterventionEligibilityInTransaction, currentAuthority);
-        catalogFixture.evaluateCommand = withFixtureAuthority(owner.evaluateCurrentInterventionEligibilityInTransaction, currentAuthority);
-        catalogFixture.verifyReleaseSet = (scope, decisions) =>
-          owner.verifyCaregiverCatalogReleaseSet(scope, decisions, currentAuthority);
 
         const before = await readDraftEffects();
         const expectExpired = async (response: Awaited<ReturnType<typeof selectIntervention>>) => {
@@ -2596,12 +2625,44 @@ describe('Slice 12 canonical no-model production orchestration', () => {
 
         catalogFixture.evaluateCommand = evaluateCommand;
         const before = await readDraftEffects();
+        if (keyOrder === 'RETIRE_FIRST') {
+          const barrier = await admin.connect();
+          let selection: ReturnType<typeof selectIntervention> | undefined;
+          try {
+            await barrier.query('BEGIN');
+            await barrier.query('SELECT id FROM cases WHERE id=$1 FOR UPDATE', [f.caseId]);
+            const { rows: [backend] } = await barrier.query('SELECT pg_backend_pid() AS pid');
+            selection = selectIntervention();
+            await Promise.race([
+              selection.then(result => { throw new Error(`Selection bypassed the Case lock: ${result.statusCode}`); }),
+              vi.waitFor(async () => {
+                const { rowCount } = await admin.query(
+                  'SELECT 1 FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))',
+                  [backend.pid],
+                );
+                expect(rowCount).toBe(1);
+              }, { interval: 20, timeout: 3000 }),
+            ]);
+            await provision('retire');
+            await barrier.query('COMMIT');
+            const denied = await selection;
+            expect(denied.statusCode, denied.body).toBe(500);
+            expect(denied.json()).toEqual({ code: 'INTERNAL_ERROR', message: 'An internal error occurred' });
+            expect(await readDraftEffects()).toEqual(before);
+          } finally {
+            await barrier.query('ROLLBACK');
+            barrier.release();
+            await Promise.allSettled([selection]);
+            vi.unstubAllEnvs();
+          }
+          return;
+        }
         const atBoundary = Promise.withResolvers<void>();
         const resumeDraft = Promise.withResolvers<void>();
         const verifyRelease = catalogFixture.verifyReleaseSet!;
         let releaseChecks = 0;
         catalogFixture.verifyReleaseSet = async (...args) => {
-          if (++releaseChecks === (keyOrder === 'RETIRE_FIRST' ? 1 : 2)) {
+          if (++releaseChecks === 2) {
             atBoundary.resolve();
             await resumeDraft.promise;
           }
@@ -2618,41 +2679,31 @@ describe('Slice 12 canonical no-model production orchestration', () => {
             }),
           ]);
           retirement = provision('retire');
-          if (keyOrder === 'RETIRE_FIRST') {
-            // Retirement commits before the verifier can lock the key.
-            await retirement;
-            resumeDraft.resolve();
-            const denied = await selection;
-            expect(denied.statusCode, denied.body).toBe(500);
-            expect(denied.json()).toEqual({ code: 'INTERNAL_ERROR', message: 'An internal error occurred' });
-            expect(await readDraftEffects()).toEqual(before);
-          } else {
-            await Promise.race([
-              retirement.then(() => { throw new Error('Retirement finished while the verifier held the key lock'); }),
-              vi.waitFor(async () => {
-                const { rowCount } = await admin.query(
-                  `SELECT 1 FROM pg_stat_activity
-                   WHERE application_name=$1 AND cardinality(pg_blocking_pids(pid)) > 0`,
-                  [keyId],
-                );
-                expect(rowCount).toBe(1);
-              }, { interval: 20, timeout: 3000 }),
-            ]);
-            resumeDraft.resolve();
-            const accepted = await selection;
-            expect(accepted.statusCode, accepted.body).toBe(201);
-            await retirement;
-            const committed = await readDraftEffects();
-            expect(committed.selections).toHaveLength(1);
-            expect(committed.receipts).toHaveLength(1);
-            const replay = await selectIntervention();
-            expect(replay.statusCode, replay.body).toBe(201);
-            expect(replay.json()).toEqual(accepted.json());
-            selectionHeaders['idempotency-key'] = crypto.randomUUID();
-            const denied = await selectIntervention();
-            expect(denied.statusCode, denied.body).toBe(500);
-            expect(await readDraftEffects()).toEqual(committed);
-          }
+          await Promise.race([
+            retirement.then(() => { throw new Error('Retirement finished while the verifier held the key lock'); }),
+            vi.waitFor(async () => {
+              const { rowCount } = await admin.query(
+                `SELECT 1 FROM pg_stat_activity
+                 WHERE application_name=$1 AND cardinality(pg_blocking_pids(pid)) > 0`,
+                [keyId],
+              );
+              expect(rowCount).toBe(1);
+            }, { interval: 20, timeout: 3000 }),
+          ]);
+          resumeDraft.resolve();
+          const accepted = await selection;
+          expect(accepted.statusCode, accepted.body).toBe(201);
+          await retirement;
+          const committed = await readDraftEffects();
+          expect(committed.selections).toHaveLength(1);
+          expect(committed.receipts).toHaveLength(1);
+          const replay = await selectIntervention();
+          expect(replay.statusCode, replay.body).toBe(201);
+          expect(replay.json()).toEqual(accepted.json());
+          selectionHeaders['idempotency-key'] = crypto.randomUUID();
+          const denied = await selectIntervention();
+          expect(denied.statusCode, denied.body).toBe(500);
+          expect(await readDraftEffects()).toEqual(committed);
         } finally {
           resumeDraft.resolve();
           await Promise.allSettled([selection, retirement]);
@@ -2754,22 +2805,33 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         expect(await observedWrites()).toEqual(beforeDenied);
 
         const { rows: [deadline] } = await admin.query<{ expiry: Date }>(
-          "SELECT clock_timestamp() + interval '3 seconds' AS expiry",
+          "SELECT date_trunc('second', clock_timestamp()) + interval '3 seconds' AS expiry",
         );
         const expiry = deadline!.expiry.toISOString();
-        const expiringAuthority = { ...authority, ...professionalProvider({ ...proof, effectiveTo: expiry }) };
-        const expiringPreview = withFixtureAuthority(owner.previewCurrentInterventionEligibilityInTransaction, expiringAuthority);
+        // A real short-window republication of the same definition shadows the
+        // earlier approval in the ledger, so both the witness proof and the
+        // ledger boundary carry the same near deadline.
+        const expiringPublication = await publishProtectedIntervention(
+          { admin, pool: appPool, login: (label) => login(app, label) },
+          {
+            definition: exactDefinition,
+            semantic: publication.semantic,
+            scenePackageVersion: 'v1',
+            approval: { effectiveTo: expiry },
+          },
+        );
+        const removeExpiringPublication = publications.add(expiringPublication);
         let provisionalSelectionSeen = false;
         let expiringReleaseChecks = 0;
-        catalogFixture.evaluate = async (tx, input, adapters) => {
+        catalogFixture.evaluate = async (tx, input, adapters, authority, inclusion, boundary, scope) => {
           if (expiringReleaseChecks === 1) {
             const provisional = await tx.query('SELECT id FROM intervention_instances WHERE case_id=$1', [f.caseId]);
             provisionalSelectionSeen = provisional.rowCount === 1;
           }
-          return expiringPreview(tx, input, adapters);
+          return fixturePreview(tx, input, adapters, authority, inclusion, boundary, scope);
         };
-        catalogFixture.evaluateCommand = withFixtureAuthority(owner.evaluateCurrentInterventionEligibilityInTransaction, expiringAuthority);
-        catalogFixture.verifyReleaseSet = async (scope, decisions) => {
+        catalogFixture.evaluateCommand = evaluateCommand;
+        catalogFixture.verifyReleaseSet = async (scope, decisions, professionalOwner?: unknown) => {
           if (++expiringReleaseChecks === 2) {
             expect(decisions[0]?.approvalProvenance?.effectiveTo).toBe(expiry);
             // Cross the actual release boundary during final revalidation,
@@ -2782,21 +2844,22 @@ describe('Slice 12 canonical no-model production orchestration', () => {
             // real release owner compares the same fixture deadline.
             const processClock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(expiry) - 1);
             try {
-              return await owner.verifyCaregiverCatalogReleaseSet(scope, decisions, expiringAuthority);
+              return await baseVerify(scope, decisions, professionalOwner);
             } finally {
               processClock.mockRestore();
             }
           }
-          return owner.verifyCaregiverCatalogReleaseSet(scope, decisions, expiringAuthority);
+          return baseVerify(scope, decisions, professionalOwner);
         };
         try {
           const expiredWhileRevalidating = await selectIntervention();
           expect(expiredWhileRevalidating.statusCode, expiredWhileRevalidating.body).toBe(409);
           expect(expiredWhileRevalidating.json()).toMatchObject({ code: 'ELIGIBILITY_UNVERIFIED' });
         } finally {
-          catalogFixture.evaluate = withFixtureAuthority(owner.previewCurrentInterventionEligibilityInTransaction);
+          catalogFixture.evaluate = fixturePreview;
           catalogFixture.evaluateCommand = evaluateCommand;
           catalogFixture.verifyReleaseSet = verifyRelease;
+          removeExpiringPublication();
         }
         expect(expiringReleaseChecks).toBe(2);
         expect(provisionalSelectionSeen).toBe(true);
@@ -2808,7 +2871,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
           "SELECT date_trunc('second', clock_timestamp()) + interval '6 seconds' AS expires_at",
         );
         const sessionDeadline = clock!.expires_at;
-        expect(Date.parse(proof.effectiveTo!)).toBeGreaterThan(sessionDeadline.getTime());
+        expect(Date.parse(publication.proof.effectiveTo!)).toBeGreaterThan(sessionDeadline.getTime());
         // Only issuance time is synthetic. The ordinary login route creates
         // its own session, then all requests and deadline checks use real clocks.
         const issueClock = vi.spyOn(Date, 'now').mockReturnValue(sessionDeadline.getTime() - 86_400_000);
@@ -2825,7 +2888,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         const verifyRelease = catalogFixture.verifyReleaseSet!;
         let releaseChecks = 0;
         let provisionalSelectionSeen = false;
-        catalogFixture.evaluate = async (tx, input, adapters) => {
+        catalogFixture.evaluate = async (tx, input, adapters, authority, inclusion, boundary, scope) => {
           if (releaseChecks === 1) {
             const { rows: [observed] } = await tx.query(
               `SELECT count(*)::int AS selections, clock_timestamp() < $2::timestamptz AS session_live
@@ -2834,24 +2897,24 @@ describe('Slice 12 canonical no-model production orchestration', () => {
             expect(observed).toEqual({ selections: 1, session_live: true });
             provisionalSelectionSeen = true;
           }
-          return withFixtureAuthority(owner.previewCurrentInterventionEligibilityInTransaction)(tx, input, adapters);
+          return fixturePreview(tx, input, adapters, authority, inclusion, boundary, scope);
         };
-        catalogFixture.verifyReleaseSet = async (scope, decisions) => {
+        catalogFixture.verifyReleaseSet = async (scope, decisions, professionalOwner?: unknown) => {
           if (++releaseChecks === 2) {
-            expect(decisions[0]?.approvalProvenance?.effectiveTo).toBe(proof.effectiveTo);
+            expect(decisions[0]?.approvalProvenance?.effectiveTo).toBe(publication.proof.effectiveTo);
             await admin.query(
               "SELECT pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM ($1::timestamptz - clock_timestamp()))) + 0.02)",
               [sessionDeadline],
             );
           }
-          return verifyRelease(scope, decisions);
+          return verifyRelease(scope, decisions, professionalOwner);
         };
         try {
           const expired = await selectIntervention();
           expect(expired.statusCode, expired.body).toBe(401);
           expect(expired.json()).toMatchObject({ code: 'UNAUTHENTICATED' });
         } finally {
-          catalogFixture.evaluate = withFixtureAuthority(owner.previewCurrentInterventionEligibilityInTransaction);
+          catalogFixture.evaluate = fixturePreview;
           catalogFixture.verifyReleaseSet = verifyRelease;
         }
         expect(releaseChecks).toBe(2);
@@ -3002,11 +3065,18 @@ describe('Slice 12 canonical no-model production orchestration', () => {
           );
           expiry = clock!.expires_at;
           if (isReleaseExpiry) {
-            const expiringAuthority = {
-              ...authority, ...professionalProvider({ ...proof, effectiveTo: expiry.toISOString() }),
-            };
-            catalogFixture.evaluate = withFixtureAuthority(owner.previewCurrentInterventionEligibilityInTransaction, expiringAuthority);
-            catalogFixture.verifyReleaseSet = (scope, decisions) => owner.verifyCaregiverCatalogReleaseSet(scope, decisions, expiringAuthority);
+            // A real republication of the same definition with a near deadline
+            // shadows the original approval in the ledger for every later read.
+            const expiringPublication = await publishProtectedIntervention(
+              { admin, pool: appPool, login: (label) => login(app, label) },
+              {
+                definition: exactDefinition,
+                semantic: publication.semantic,
+                scenePackageVersion: 'v1',
+                approval: { effectiveTo: expiry.toISOString() },
+              },
+            );
+            publications.add(expiringPublication);
           } else {
             protectiveExpiry = expiry;
           }
@@ -3562,10 +3632,9 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         const atEligibility = Promise.withResolvers<void>();
         const resumeEligibility = Promise.withResolvers<void>();
         const beforeRetirement = await readDraftEffects();
-        catalogFixture.evaluateCommand = async (...args) => {
+        catalogFixture.beforeProtectedPreparation = async () => {
           atEligibility.resolve();
           await resumeEligibility.promise;
-          return evaluateCommand(...args);
         };
         const proposal = proposeSuccessor();
         try {
@@ -3583,7 +3652,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
           expect(await readDraftEffects()).toEqual(beforeRetirement);
         } finally {
           resumeEligibility.resolve();
-          catalogFixture.evaluateCommand = evaluateCommand;
+          catalogFixture.beforeProtectedPreparation = undefined;
           await Promise.allSettled([proposal]);
         }
       } else {

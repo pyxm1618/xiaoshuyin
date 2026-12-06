@@ -448,3 +448,77 @@ function unavailableDependency<T>(): ProtectedInterventionUseDependency<T> {
     },
   };
 }
+
+type Acquisition = Awaited<ReturnType<ProtectedInterventionUseLedger['acquire']>>;
+
+/**
+ * Route-level ledger for fixtures that each publish their own version. The
+ * owning service hands over an exact request, so routing by definition
+ * identity keeps every fixture independent without a caller-injected provider.
+ */
+export function createPublicationRegistryLedger(): {
+  readonly ledger: ProtectedInterventionUseLedger;
+  add(
+    publication: ProtectedPublication,
+    overrides?: Parameters<ProtectedPublication['createLedger']>[0]
+  ): () => void;
+  /** Fail this exact definition closed without deleting the publication. */
+  suspend(definitionId: string): void;
+  resume(definitionId: string): void;
+  clear(): void;
+} {
+  const entries: Array<{
+    definitionId: string;
+    ledger: ProtectedInterventionUseLedger;
+    suspended: boolean;
+    withoutApproval: boolean;
+  }> = [];
+  return {
+    ledger: {
+      async protectCatalogSet(_tx, requests) {
+        const withoutApproval = new Set<string>();
+        for (const { definition } of requests) {
+          const entry = entries.findLast(entry => entry.definitionId === definition.definitionId);
+          if (entry?.suspended) return null;
+          if (entry?.withoutApproval) withoutApproval.add(definition.definitionId);
+        }
+        return { withoutApproval, validUntil: null, async releaseAfterSettlement() {} };
+      },
+      async acquire(tx, request): Promise<Acquisition> {
+        // Later registrations shadow earlier ones for the same definition, so
+        // an expiring re-publication can be staged and then withdrawn.
+        let entry: (typeof entries)[number] | undefined;
+        for (let index = entries.length - 1; index >= 0; index -= 1) {
+          if (entries[index]!.definitionId === request.definition.definitionId) {
+            entry = entries[index]!;
+            break;
+          }
+        }
+        if (entry === undefined || entry.suspended) {
+          return { status: 'UNAVAILABLE', reason: 'PROTECTED_USE_MAPPING_MISSING' } as const;
+        }
+        return entry.ledger.acquire(tx, request);
+      },
+    },
+    add(publication, overrides) {
+      const definitionId = publication.snapshot.scope.interventionDefinitionRef?.definitionId;
+      if (definitionId === undefined) throw new Error('PROTECTED_PUBLICATION_FIXTURE_DEFINITION_MISSING');
+      const ledger = publication.createLedger(overrides);
+      const entry = { definitionId, ledger, suspended: false, withoutApproval: overrides?.approvalAvailable === false };
+      entries.push(entry);
+      return () => {
+        const index = entries.indexOf(entry);
+        if (index >= 0) entries.splice(index, 1);
+      };
+    },
+    suspend(definitionId) {
+      for (const entry of entries) if (entry.definitionId === definitionId) entry.suspended = true;
+    },
+    resume(definitionId) {
+      for (const entry of entries) if (entry.definitionId === definitionId) entry.suspended = false;
+    },
+    clear() {
+      entries.length = 0;
+    },
+  };
+}

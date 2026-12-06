@@ -39,6 +39,7 @@ import {
   runProtectedInterventionUse,
   unavailableProductionInterventionProfessionalAuthorityProvider,
   unavailableProductionInterventionProtectedUseLedger,
+  type CaregiverProtectedUseScope,
   type InterventionProfessionalAuthorityProvider,
   type InterventionProfessionalAuthorityResult,
   type ProtectedInterventionBoundaryCheck,
@@ -613,17 +614,30 @@ type EligibilityInputs = Parameters<typeof readCurrentInterventionEligibilityInT
  * Call under READ COMMITTED so that the post-chain-lock read sees earlier retirements.
  */
 export async function previewCurrentInterventionEligibilityInTransaction(
-  ...inputs: EligibilityInputs
+  tx: pg.PoolClient,
+  input: EligibilityInputs[1],
+  adapters: EligibilityInputs[2],
+  authority?: EligibilityInputs[3],
+  packageInclusion?: EligibilityInputs[4],
+  boundaryCheck?: EligibilityInputs[5],
+  protectedScope?: Pick<CaregiverProtectedUseScope, 'protect'>,
 ): Promise<InterventionEligibilityResult> {
-  const [tx, input, adapters, , packageInclusion] = inputs;
-  // A caller-owned transaction without an owning protected attempt cannot
-  // authorize a positive decision, even when a legacy point provider is passed.
+  // Internal seam: the caller is the owning protected continuation and supplies
+  // its already-acquired authority. Omitting it stays fail-closed.
+  if (protectedScope) {
+    const request = await prepareProtectedInterventionUseRequest(tx, input, adapters);
+    return protectedScope.protect(request, async (_protectedTx, _witness, acquiredAuthority, checkBoundary) =>
+      (await readCurrentInterventionEligibilityInTransaction(
+        tx, input, adapters, acquiredAuthority, packageInclusion, checkBoundary,
+      )).result);
+  }
   return (await readCurrentInterventionEligibilityInTransaction(
     tx,
     input,
     adapters,
-    unavailableProductionInterventionProfessionalAuthorityProvider,
-    packageInclusion
+    authority ?? unavailableProductionInterventionProfessionalAuthorityProvider,
+    packageInclusion,
+    boundaryCheck
   )).result;
 }
 
@@ -691,16 +705,30 @@ async function insertEligibilityDecisionAudit(
 }
 
 export async function evaluateCurrentInterventionEligibilityInTransaction(
-  ...inputs: EligibilityInputs
+  tx: pg.PoolClient,
+  input: EligibilityInputs[1],
+  adapters: EligibilityInputs[2],
+  authority?: EligibilityInputs[3],
+  packageInclusion?: EligibilityInputs[4],
+  boundaryCheck?: EligibilityInputs[5],
+  protectedScope?: Pick<CaregiverProtectedUseScope, 'protect'>,
 ): Promise<InterventionEligibilityResult> {
-  const [tx, input, adapters, , packageInclusion] = inputs;
-  // Same fail-closed rule as preview: no owning protected attempt, no positive.
+  // Internal seam: the caller is the owning protected continuation and supplies
+  // its already-acquired authority. Omitting it stays fail-closed.
+  if (protectedScope) {
+    const request = await prepareProtectedInterventionUseRequest(tx, input, adapters);
+    return protectedScope.protect(request, async (_protectedTx, _witness, acquiredAuthority, checkBoundary) =>
+      evaluateInProtectedTransaction(
+        tx, input, adapters, acquiredAuthority, packageInclusion, checkBoundary, true,
+      ));
+  }
   const { result, decisionTimestamp } = await readCurrentInterventionEligibilityInTransaction(
     tx,
     input,
     adapters,
-    unavailableProductionInterventionProfessionalAuthorityProvider,
-    packageInclusion
+    authority ?? unavailableProductionInterventionProfessionalAuthorityProvider,
+    packageInclusion,
+    boundaryCheck
   );
   await insertEligibilityDecisionAudit(tx, input, result, decisionTimestamp);
   return result;
@@ -789,7 +817,12 @@ function protectedUseUnavailable(): never {
  * until transaction settlement and are re-entered by the deterministic reader
  * inside the protected interval.
  */
-async function prepareProtectedInterventionUseRequest(
+/**
+ * Exact owner locks and request construction for an owning protected
+ * continuation. Must run inside the same READ COMMITTED transaction that will
+ * call `scope.protect`; it reads no protected fact value.
+ */
+export async function prepareProtectedInterventionUseRequest(
   tx: pg.PoolClient,
   input: Parameters<typeof evaluateCurrentInterventionEligibilityInTransaction>[1],
   adapters: InterventionEligibilityOwnerAdapters
@@ -820,9 +853,16 @@ async function prepareProtectedInterventionUseRequest(
   const scenePackageVersion = scenePackageEntry?.scene_package_version ?? null;
   if (scenePackageVersion === null) protectedUseUnavailable();
 
-  // Complete the applicable owner locks before G1. The reader re-enters the
-  // same owner operations inside the interval, where every row lock is already
+  // Frozen lock order: Formulation → Scene → Definition chain → the required
+  // Consent/Compliance/Participation owners. The reader re-enters the same
+  // owner operations inside the interval, where every row lock is already
   // held by this same client and therefore acquires without a new wait edge.
+  await lockInterventionDefinitionChain(
+    tx,
+    definition.sceneId,
+    definition.interventionCode
+  );
+
   const requirement = definition.semantic.participation_and_consent_requirements;
   const requiredParticipation = [...new Set(requirement.required_participation_refs)].sort();
   const requiredConsent = requirement.required_consent_purposes;
@@ -831,19 +871,15 @@ async function prepareProtectedInterventionUseRequest(
     familyId: input.familyId,
     caseId: input.caseId,
   };
-  for (const ref of requiredParticipation) await lockParticipationById(tx, ref);
+  for (const ref of requiredParticipation) {
+    if (UUID_REF.test(ref)) await lockParticipationById(tx, ref);
+  }
   await adapters.resolveAgeDevelopment(tx, ownerContext);
   await adapters.resolveParticipation(tx, { ...ownerContext, requiredRefs: requiredParticipation });
   if (requiredConsent.length > 0) {
     await adapters.resolveConsent(tx, { ...ownerContext, requiredPurposes: requiredConsent });
   }
   await adapters.evaluateCompliance(tx, ownerContext);
-
-  await lockInterventionDefinitionChain(
-    tx,
-    definition.sceneId,
-    definition.interventionCode
-  );
 
   // Pin the exact authorized actor binding without introducing a wait edge.
   // authz.ts reads Family/member rows without a lock; a committed membership

@@ -18,20 +18,25 @@ import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
 import { createAdminPool } from '../setup/db.js';
 import { auth, commandHeaders, createFamily, createMember, login, type LoginResult } from '../setup/api.js';
 import { createCase } from '../setup/participation.js';
-import { interventionSemantic, professionalProof, TEST_ONLY_QUALIFICATION_PROVIDER } from '../support/intervention.js';
+import { interventionSemantic, TEST_ONLY_QUALIFICATION_PROVIDER } from '../support/intervention.js';
+import {
+  createPublicationRegistryLedger,
+  publishProtectedIntervention,
+  type ProtectedPublication,
+} from '../support/protected-publication.js';
 
 type EligibilityOwner = typeof import('../../apps/server/api/src/services/intervention-eligibility.js');
-type ProfessionalProvider = NonNullable<Parameters<EligibilityOwner['verifyCaregiverCatalogReleaseSet']>[2]>;
 type FixtureAuthority = {
   familyId: string; personId: string; release: { definitionId: string; definitionVersion: number; contentHash: string };
-  provider: ProfessionalProvider; protectiveState: 'PASS' | 'BLOCK'; protectiveAvailable: boolean;
+  publication: ProtectedPublication | null;
+  protectiveState: 'PASS' | 'BLOCK'; protectiveAvailable: boolean;
   protectiveExpiry: string | null;
   beforeProtectiveFacts?: (tx: pg.PoolClient) => Promise<void>;
-  releaseLive: boolean;
   executionPlan?: { id: string; contentHash: string };
   isolatedExecutionAuthority: boolean;
   protectiveTransform?: (facts: any[]) => any[];
 };
+const publications = createPublicationRegistryLedger();
 const owners = vi.hoisted(() => ({
   releases: [] as { scenePackageVersion: string; definitionId: string; definitionVersion: number; contentHash: string }[],
   cases: new Map<string, FixtureAuthority>(),
@@ -44,19 +49,38 @@ vi.mock('@xiaoshuyin/scenes/digital-use', async (original) => {
 vi.mock('../../apps/server/api/src/services/intervention-eligibility.js', async (original) => {
   const owner = await original<EligibilityOwner>();
   const wrap = (evaluate: EligibilityOwner['evaluateCurrentInterventionEligibilityInTransaction']) =>
-    (tx: pg.PoolClient, input: Parameters<typeof evaluate>[1], adapters: Parameters<typeof evaluate>[2]) => {
+    (
+      tx: pg.PoolClient,
+      input: Parameters<typeof evaluate>[1],
+      adapters: Parameters<typeof evaluate>[2],
+      authority: Parameters<typeof evaluate>[3],
+      inclusion: Parameters<typeof evaluate>[4],
+      boundary: Parameters<typeof evaluate>[5],
+      protectedScope: Parameters<typeof evaluate>[6],
+    ) => {
       const fixture = owners.cases.get(input.caseId);
-      if (!fixture) return evaluate(tx, input, adapters);
-      // Test-only publication/applicability owners, all other real gates retained.
-      return evaluate(tx, input, { ...adapters, async evaluateCompliance() { return 'PASS' as const; } }, fixture.provider, {
-        async resolve(inclusion) { return { status: 'INCLUDED' as const, inclusion }; },
-      });
+      if (!fixture) return evaluate(tx, input, adapters, authority, inclusion, boundary, protectedScope);
+      // Test-only compliance/admission owners; the acquired G1 publication
+      // authority and boundary fence stay exactly as the service handed them.
+      return evaluate(tx, input, { ...adapters, async evaluateCompliance() { return 'PASS' as const; } },
+        authority, { async resolve(release) { return { status: 'INCLUDED' as const, inclusion: release }; } },
+        boundary, protectedScope);
     };
   return { ...owner,
     evaluateCurrentInterventionEligibilityInTransaction: wrap(owner.evaluateCurrentInterventionEligibilityInTransaction),
     previewCurrentInterventionEligibilityInTransaction: wrap(owner.previewCurrentInterventionEligibilityInTransaction),
-    verifyCaregiverCatalogReleaseSet: (scope: Parameters<EligibilityOwner['verifyCaregiverCatalogReleaseSet']>[0], decisions: Parameters<EligibilityOwner['verifyCaregiverCatalogReleaseSet']>[1]) =>
-      owner.verifyCaregiverCatalogReleaseSet(scope, decisions, owners.cases.get(scope.caseId)?.provider),
+    prepareProtectedInterventionUseRequest: (
+      tx: pg.PoolClient,
+      input: Parameters<EligibilityOwner['prepareProtectedInterventionUseRequest']>[1],
+      adapters: Parameters<EligibilityOwner['prepareProtectedInterventionUseRequest']>[2],
+    ) => owner.prepareProtectedInterventionUseRequest(tx, input, {
+      ...adapters, async evaluateCompliance() { return 'PASS' as const; },
+    }),
+    verifyCaregiverCatalogReleaseSet: (
+      scope: Parameters<EligibilityOwner['verifyCaregiverCatalogReleaseSet']>[0],
+      decisions: Parameters<EligibilityOwner['verifyCaregiverCatalogReleaseSet']>[1],
+      professionalOwner: Parameters<EligibilityOwner['verifyCaregiverCatalogReleaseSet']>[2],
+    ) => owner.verifyCaregiverCatalogReleaseSet(scope, decisions, professionalOwner),
   };
 });
 vi.mock('../../apps/server/api/src/routes/caregiver-action-plan.js', async (original) => {
@@ -84,7 +108,7 @@ vi.mock('../../apps/server/api/src/routes/caregiver-action-plan.js', async (orig
     },
   });
   return { ...routes, registerCaregiverActionPlanRoutes: (app: FastifyInstance, pool: pg.Pool, secret: string) =>
-    routes.registerCaregiverActionPlanRoutes(app, pool, secret, authorizedFacts) };
+    routes.registerCaregiverActionPlanRoutes(app, pool, secret, authorizedFacts, publications.ledger) };
 });
 
 type HttpResponse = { statusCode: number; body: string; headers: Record<string, string>; json(): any };
@@ -142,7 +166,7 @@ describe('T007 real network caregiver execution feedback', () => {
       await admin.query('DELETE FROM compliance_feature_policies WHERE id=ANY($1::uuid[])', [policyIds]);
     }
     await Promise.all([app?.close(), pool?.end(), admin?.end(), migrator?.end()]);
-    owners.cases.clear(); owners.releases.length = 0;
+    owners.cases.clear(); owners.releases.length = 0; publications.clear();
   });
 
   async function activeFixture(activate = true): Promise<ActiveFixture> {
@@ -203,25 +227,34 @@ describe('T007 real network caregiver execution feedback', () => {
 
     const reviewer = await login(api, `t007-reviewer-${randomUUID()}`);
     await admin.query("INSERT INTO staff_assignments(account_id,person_id,capability,scope_type,granted_by_account_id) VALUES($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1)", [reviewer.accountId, reviewer.personId]);
+    const semantic = interventionSemantic({ formulation_dependencies: [], supporting_evidence_requirements: [], applicable_conditions: [], exclusion_or_contraindication_conditions: [],
+      age_and_development_scope: { min_age_years: null, max_age_years: null, development_stages: [] }, participation_and_consent_requirements: { required_participation_refs: [], required_consent_purposes: [] } });
     const definition = await createInterventionDefinitionCandidate(pool, { actor: reviewer, sceneId: 'DIGITAL_USE', interventionCode: `TEST_T007_${randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase()}`,
-      semantic: interventionSemantic({ formulation_dependencies: [], supporting_evidence_requirements: [], applicable_conditions: [], exclusion_or_contraindication_conditions: [],
-        age_and_development_scope: { min_age_years: null, max_age_years: null, development_stages: [] }, participation_and_consent_requirements: { required_participation_refs: [], required_consent_purposes: [] } }),
-      approvalScope: 'DIGITAL_USE', idempotencyKey: `t007-definition-${randomUUID()}` }, TEST_ONLY_QUALIFICATION_PROVIDER);
-    const release = { definitionId: definition.id, definitionVersion: definition.version, contentHash: definition.contentHash };
-    const proof = professionalProof(release);
-    const authority: FixtureAuthority = { familyId, personId: manager.personId, release, protectiveState: 'PASS', protectiveAvailable: true, protectiveExpiry: null, releaseLive: true, isolatedExecutionAuthority: true,
-      provider: {
-        async resolve() { return authority.releaseLive ? proof : null; },
-        async revalidate() { return authority.releaseLive ? proof : null; },
-        async verifyCaregiverReleaseSet(scope, decisions) {
-          return authority.releaseLive && scope.familyId === familyId && scope.caseId === caseId && decisions.length === 1 &&
-            decisions[0]?.definitionId === release.definitionId && decisions[0].definitionVersion === release.definitionVersion &&
-            decisions[0].definitionContentHash === release.contentHash && decisions[0].approvalProofRef === proof.approvalProofRef;
-        },
-      } };
-    owners.cases.set(caseId, authority); owners.releases.push({ ...release, scenePackageVersion: 'v1' });
+      semantic, approvalScope: 'DIGITAL_USE', idempotencyKey: `t007-definition-${randomUUID()}` }, TEST_ONLY_QUALIFICATION_PROVIDER);
+    // A real professional publication can only reference a retained CURRENT
+    // definition; current application-role writes remain CANDIDATE-only.
+    const currentDefinition = (await admin.query<{ id: string; intervention_code: string }>(
+      `INSERT INTO intervention_definitions
+       SELECT (jsonb_populate_record(NULL::intervention_definitions,
+         to_jsonb(candidate) || jsonb_build_object(
+           'id', uuidv7(), 'intervention_code', candidate.intervention_code || '_CURRENT',
+           'definition_state', 'CURRENT'
+         ))).*
+       FROM intervention_definitions candidate WHERE candidate.id = $1
+       RETURNING id, intervention_code`,
+      [definition.id]
+    )).rows[0]!;
+    const release = { definitionId: currentDefinition.id, definitionVersion: definition.version, contentHash: definition.contentHash };
+    owners.releases.push({ ...release, scenePackageVersion: 'v1' });
+    const publication = await publishProtectedIntervention({ admin, pool, login: (label) => login(api, label) }, {
+      definition: release, semantic, scenePackageVersion: 'v1',
+    });
+    publications.add(publication);
+    const authority: FixtureAuthority = { familyId, personId: manager.personId, release, publication,
+      protectiveState: 'PASS', protectiveAvailable: true, protectiveExpiry: null, isolatedExecutionAuthority: true };
+    owners.cases.set(caseId, authority);
     const headers = () => ({ ...commandHeaders(manager.token), 'if-match': `"case-v${goalConfirmed.json().caseVersion}"` });
-    const selected = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/interventions/${definition.interventionCode}/select`, headers: headers(), payload: { release, goal } });
+    const selected = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/interventions/${currentDefinition.intervention_code}/select`, headers: headers(), payload: { release, goal } });
     expect(selected.statusCode, selected.body).toBe(201);
     const proposed = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/plans/propose`, headers: headers(), payload: {
       interventionInstanceId: selected.json().interventionInstanceId, goal, caregiverExecution: { triggerOrCadence: '每晚本人回应前', burden: '一分钟', barrierPlan: '困难时先留记录' },
@@ -1153,9 +1186,10 @@ describe('T007 real network caregiver execution feedback', () => {
       expect(old.json().checkins[0].id).toBe(created.json().id); expect(old.json().items[0].reviewState).toBe('NEEDS_REVIEW');
     }
     f.authority.protectiveAvailable=true; f.authority.protectiveState='PASS'; f.authority.protectiveExpiry=null; delete f.authority.protectiveTransform;
-    f.authority.releaseLive=false;
+    await f.authority.publication!.revokeApproval();
     const denied = await submit(f,report(f)); expect(denied.statusCode,denied.body).toBe(409);
     expect(['ELIGIBILITY_UNVERIFIED','ELIGIBILITY_BLOCKED']).toContain(denied.json().code);
+    f.authority.publication!.restoreApproval();
     const old = await tasks(f); expect(old.statusCode,old.body).toBe(200); expect(old.json().checkins[0].id).toBe(created.json().id);
   });
 

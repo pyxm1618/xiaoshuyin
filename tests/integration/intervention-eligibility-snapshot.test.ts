@@ -16,8 +16,6 @@ import {
   type InterventionEligibilityOwnerAdapters,
 } from '../../apps/server/api/src/services/intervention-eligibility.js';
 import {
-  createProtectedInterventionUseAttempt,
-  withProtectedInterventionUse,
   type ProtectedInterventionUseLedger,
 } from '../../apps/server/api/src/services/intervention-professional-authority.js';
 import {
@@ -49,8 +47,6 @@ import {
   publishProtectedIntervention,
   type ProtectedPublication,
 } from '../support/protected-publication.js';
-
-import { withDrizzleRlsTransaction } from '../../apps/server/api/src/db/drizzle-tx.js';
 
 interface Fixture {
   manager: LoginResult;
@@ -1423,107 +1419,67 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
   });
 
 
-  it('never commits a finite authorization window and aborts a rollback-only probe at expiry before a positive', async () => {
+  it('commits a finite authorization window and rolls it back entirely when it expires during owner work', async () => {
     const f = await fixture('approval-expiry-race-' + crypto.randomUUID(), {
       applicableConditions: [{ fact_ref: 'test.expired', operator: 'EXISTS' }],
     });
+    const positiveAuditCount = async () => {
+      const { rows: [row] } = await admin.query<{ count: string }>(
+        "SELECT count(*)::text AS count FROM business_audit_events " +
+          "WHERE family_id=$1 AND resource_type='INTERVENTION_DEFINITION' " +
+          "AND resource_id=$2 AND metadata->>'allowed'='true'",
+        [f.familyId, f.definitionId]
+      );
+      return row!.count;
+    };
+    const input = {
+      actor: { accountId: f.manager.accountId, personId: f.manager.personId },
+      familyId: f.familyId,
+      caseId: f.caseId,
+      definition: { id: f.definitionId, version: f.version, contentHash: f.contentHash },
+      consideredDefinitions: [],
+    };
+
     const resolveFacts = vi.fn<InterventionEligibilityOwnerAdapters['resolveFacts']>(
       async () => ({ 'test.expired': true })
     );
-    const finiteWindow = () => new Date(Date.now() + 4_000).toISOString();
-
-    // Committing path: a finite independent window can never authorize work.
-    await expect(evaluateCurrentInterventionEligibility(
+    const committed = await evaluateCurrentInterventionEligibility(
       appDb,
-      {
-        actor: { accountId: f.manager.accountId, personId: f.manager.personId },
-        familyId: f.familyId,
-        caseId: f.caseId,
-        definition: {
-          id: f.definitionId,
-          version: f.version,
-          contentHash: f.contentHash,
-        },
-        consideredDefinitions: [],
-      },
+      input,
       { ...passAdapters, resolveFacts },
       f.publication.createLedger({
-        qualification: { ...f.publication.qualification, validTo: finiteWindow() },
+        qualification: { ...f.publication.qualification, validTo: new Date(Date.now() + 60_000).toISOString() },
+      }),
+      exactPackage
+    );
+    expect(committed.allowed).toBe(true);
+    expect(resolveFacts).toHaveBeenCalledTimes(1);
+    expect(await positiveAuditCount()).toBe('1');
+
+    const expiredFacts = vi.fn<InterventionEligibilityOwnerAdapters['resolveFacts']>(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5_000));
+      return { 'test.expired': true };
+    });
+    await expect(evaluateCurrentInterventionEligibility(
+      appDb,
+      input,
+      { ...passAdapters, resolveFacts: expiredFacts },
+      f.publication.createLedger({
+        qualification: { ...f.publication.qualification, validTo: new Date(Date.now() + 4_000).toISOString() },
       }),
       exactPackage
     )).rejects.toMatchObject({
       code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE',
-      reason: 'PROTECTED_USE_FINITE_BOUND_UNSUPPORTED',
-    });
-    expect(resolveFacts).not.toHaveBeenCalled();
-
-    // Rollback-only probe: crossing the window during an awaited owner step is
-    // caught by the tail fence before any positive value can be returned.
-    const { rows: [caseRow] } = await admin.query<{ version: number }>(
-      'SELECT version FROM cases WHERE id = $1',
-      [f.caseId]
-    );
-    let entered!: () => void;
-    const enteredAwait = new Promise<void>((resolve) => { entered = resolve; });
-    const rollbackProbe = vi.fn(async () => {
-      entered();
-      await new Promise((resolve) => setTimeout(resolve, 5_000));
-      return 'positive';
-    });
-
-    await expect(withDrizzleRlsTransaction(
-      appDb,
-      {
-        familyId: f.familyId,
-        accountId: f.manager.accountId,
-        personId: f.manager.personId,
-        purpose: 'FAMILY_MANAGEMENT',
-      },
-      async (_drizzle, client) => {
-        const attempt = createProtectedInterventionUseAttempt(
-          client,
-          f.publication.createLedger({
-            qualification: { ...f.publication.qualification, validTo: finiteWindow() },
-          }),
-          false
-        );
-        try {
-          const value = await withProtectedInterventionUse(
-            client,
-            f.publication.request(
-              { accountId: f.manager.accountId, personId: f.manager.personId },
-              f.familyId,
-              f.caseId,
-              caseRow!.version
-            ),
-            attempt,
-            rollbackProbe
-          );
-          throw new Error('ROLLBACK_ONLY_SENTINEL:' + value);
-        } finally {
-          await attempt.releaseAfterSettlement();
-        }
-      }
-    )).rejects.toMatchObject({
-      code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE',
       reason: 'PROTECTED_USE_TIME_INVALID',
     });
-    await enteredAwait;
-    expect(rollbackProbe).toHaveBeenCalledTimes(1);
-
-    const positiveAudit = await admin.query<{ count: string }>(
-      "SELECT count(*)::text AS count FROM business_audit_events " +
-        "WHERE family_id=$1 AND resource_type='INTERVENTION_DEFINITION' " +
-        "AND resource_id=$2 AND metadata->>'allowed'='true'",
-      [f.familyId, f.definitionId]
-    );
-    expect(positiveAudit.rows[0]!.count).toBe('0');
+    expect(expiredFacts).toHaveBeenCalledTimes(1);
+    expect(await positiveAuditCount()).toBe('1');
   }, 30_000);
 
-  it('blocks when exact Approval expires during package await before the final decision boundary', async () => {
+  it('rolls the executing decision back when exact Approval expires during package await', async () => {
     // A real persisted approval validity window (evidence effective_to) is
-    // finite, so a committing root refuses to start and a rollback-only probe
-    // catches the actual expiry after the awaited package inclusion step.
+    // finite: it authorizes work while live, and expiry during an awaited
+    // owner step rolls the entire transaction back before a positive commits.
     const f = await fixture('approval-finish-' + crypto.randomUUID(), {
       applicableConditions: [{ fact_ref: 'test.approval', operator: 'EXISTS' }],
       approvalEffectiveToMs: 6_000,
@@ -1531,7 +1487,7 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
     const resolveFacts = vi.fn<InterventionEligibilityOwnerAdapters['resolveFacts']>(
       async () => ({ 'test.approval': true })
     );
-    await expect(evaluateCurrentInterventionEligibility(
+    const committed = await evaluateCurrentInterventionEligibility(
       appDb,
       {
         actor: { accountId: f.manager.accountId, personId: f.manager.personId },
@@ -1543,70 +1499,42 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
       { ...passAdapters, resolveFacts },
       f.publication.createLedger(),
       exactPackage
-    )).rejects.toMatchObject({
-      code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE',
-      reason: 'PROTECTED_USE_FINITE_BOUND_UNSUPPORTED',
-    });
-    expect(resolveFacts).not.toHaveBeenCalled();
+    );
+    expect(committed.allowed).toBe(true);
+    expect(resolveFacts).toHaveBeenCalledTimes(1);
 
     const expiring = await fixture('approval-expire-' + crypto.randomUUID(), {
       applicableConditions: [{ fact_ref: 'test.approval', operator: 'EXISTS' }],
       approvalEffectiveToMs: 3_000,
     });
-    const { rows: [caseRow] } = await admin.query<{ version: number }>(
-      'SELECT version FROM cases WHERE id = $1',
-      [expiring.caseId]
+    const expiringFacts = vi.fn<InterventionEligibilityOwnerAdapters['resolveFacts']>(
+      async () => ({ 'test.approval': true })
     );
-    let entered!: () => void;
-    const enteredAwait = new Promise<void>((resolve) => { entered = resolve; });
-    const packageAwait = vi.fn(async () => {
-      entered();
+    const packageAwait = vi.fn<DigitalUseInterventionInclusionProvider['resolve']>(async (query) => {
       await new Promise((resolve) => setTimeout(resolve, 5_000));
-      const inclusion = await exactPackage.resolve({
-        scenePackageVersion: expiring.publication.scenePackageVersion,
-        definitionId: expiring.definitionId,
-        definitionVersion: expiring.version,
-        contentHash: expiring.contentHash,
-      });
-      return inclusion.status;
+      return exactPackage.resolve(query);
     });
 
-    await expect(withDrizzleRlsTransaction(
+    await expect(evaluateCurrentInterventionEligibility(
       appDb,
       {
+        actor: { accountId: expiring.manager.accountId, personId: expiring.manager.personId },
         familyId: expiring.familyId,
-        accountId: expiring.manager.accountId,
-        personId: expiring.manager.personId,
-        purpose: 'FAMILY_MANAGEMENT',
+        caseId: expiring.caseId,
+        definition: {
+          id: expiring.definitionId,
+          version: expiring.version,
+          contentHash: expiring.contentHash,
+        },
+        consideredDefinitions: [],
       },
-      async (_drizzle, client) => {
-        const attempt = createProtectedInterventionUseAttempt(
-          client,
-          expiring.publication.createLedger(),
-          false
-        );
-        try {
-          const value = await withProtectedInterventionUse(
-            client,
-            expiring.publication.request(
-              { accountId: expiring.manager.accountId, personId: expiring.manager.personId },
-              expiring.familyId,
-              expiring.caseId,
-              caseRow!.version
-            ),
-            attempt,
-            packageAwait
-          );
-          throw new Error('ROLLBACK_ONLY_SENTINEL:' + value);
-        } finally {
-          await attempt.releaseAfterSettlement();
-        }
-      }
+      { ...passAdapters, resolveFacts: expiringFacts },
+      expiring.publication.createLedger(),
+      { resolve: packageAwait }
     )).rejects.toMatchObject({
       code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE',
       reason: 'PROTECTED_USE_TIME_INVALID',
     });
-    await enteredAwait;
     expect(packageAwait).toHaveBeenCalledTimes(1);
 
     const positiveAudit = await admin.query<{ count: string }>(

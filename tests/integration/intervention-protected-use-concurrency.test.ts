@@ -16,15 +16,14 @@ import {
 } from '../../apps/server/api/src/services/professional-knowledge.js';
 import {
   composeInterventionProtectedUseLedger,
-  createProtectedInterventionUseAttempt,
   runProtectedInterventionUse,
-  withProtectedInterventionUse,
+  withCaregiverProtectedUseTransaction,
+  type CaregiverProtectedUseScope,
 } from '../../apps/server/api/src/services/intervention-professional-authority.js';
 import type { DigitalUseInterventionInclusionProvider } from '../../packages/scenes/digital-use/index.js';
 import {
   type InterventionDefinitionSemanticPayload,
 } from '../../packages/domain/src/index.js';
-import { withDrizzleRlsTransaction } from '../../apps/server/api/src/db/drizzle-tx.js';
 import { createAdminPool } from '../setup/db.js';
 import { createFamily, commandHeaders, loginWithLabel, type LoginResult } from '../setup/api.js';
 import { createCase } from '../setup/participation.js';
@@ -787,7 +786,7 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
   );
 
   it(
-    'AS01 attempt is bound to one checked-out client and is single-use',
+    'AS01 the protected scope is transaction-owned, single-use and not publicly constructible',
     async () => {
       const f = await fixture('as01-attempt-' + crypto.randomUUID());
       const caseVersion = await currentCaseVersion(f);
@@ -797,105 +796,93 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
         f.caseId,
         caseVersion
       );
-      const foreignClient = await appDb.connect();
-      const owningClient = await appDb.connect();
-      try {
-        const staged = createProtectedInterventionUseAttempt(
-          owningClient,
-          f.publication.createLedger(),
-          true
-        );
-        const foreignCallback = vi.fn(async () => 'foreign');
-        await expect(
-          withProtectedInterventionUse(foreignClient, request, staged, foreignCallback)
-        ).rejects.toMatchObject({
-          code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE',
-          reason: 'PROTECTED_USE_MAPPING_MISSING',
-        });
-        expect(foreignCallback).not.toHaveBeenCalled();
-        await staged.releaseAfterSettlement();
-      } finally {
-        owningClient.release();
-        foreignClient.release();
-      }
 
-      await withDrizzleRlsTransaction(
-        appDb,
-        {
-          familyId: f.familyId,
-          accountId: f.manager.accountId,
-          personId: f.manager.personId,
-          purpose: 'FAMILY_MANAGEMENT',
-        },
-        async (_drizzle, client) => {
-          const attempt = createProtectedInterventionUseAttempt(
-            client,
-            f.publication.createLedger(),
-            true
-          );
-          try {
-            await expect(
-              withProtectedInterventionUse(client, request, attempt, async () => 'first')
-            ).resolves.toBe('first');
-            const secondCallback = vi.fn(async () => 'second');
-            await expect(
-              withProtectedInterventionUse(client, request, attempt, secondCallback)
-            ).rejects.toMatchObject({
-              code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE',
-              reason: 'PROTECTED_USE_MAPPING_MISSING',
-            });
-            expect(secondCallback).not.toHaveBeenCalled();
-          } finally {
-            await attempt.releaseAfterSettlement();
-          }
-        }
+      const authority = await import(
+        '../../apps/server/api/src/services/intervention-professional-authority.js'
       );
+      expect('createProtectedInterventionUseAttempt' in authority).toBe(false);
+      expect('withProtectedInterventionUse' in authority).toBe(false);
+
+      let captured: CaregiverProtectedUseScope | null = null;
+      await withCaregiverProtectedUseTransaction(
+        appDb,
+        { accountId: f.manager.accountId, personId: f.manager.personId },
+        async (_tx, client, scope) => {
+          await client.query('SELECT app.set_family_context($1,$2,$3)', [
+            f.familyId,
+            f.manager.personId,
+            'FAMILY_MANAGEMENT',
+          ]);
+          captured = scope;
+          await expect(scope.protect(request, async () => 'first')).resolves.toBe('first');
+          const secondCallback = vi.fn(async () => 'second');
+          await expect(scope.protect(request, secondCallback)).rejects.toMatchObject({
+            code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE',
+            reason: 'PROTECTED_USE_MAPPING_MISSING',
+          });
+          expect(secondCallback).not.toHaveBeenCalled();
+        },
+        f.publication.createLedger()
+      );
+
+      const lateCallback = vi.fn(async () => 'late');
+      await expect(captured!.protect(request, lateCallback)).rejects.toMatchObject({
+        code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE',
+        reason: 'PROTECTED_USE_MAPPING_MISSING',
+      });
+      expect(lateCallback).not.toHaveBeenCalled();
     },
     30_000
   );
 
   it(
-    'AS08 REPEATABLE READ cannot satisfy the protected-use helper and never reaches the callback',
+    'AS08 REPEATABLE READ cannot satisfy the protected scope and never reaches the callback',
     async () => {
       const f = await fixture('as08-rr-' + crypto.randomUUID());
       const caseVersion = await currentCaseVersion(f);
+      const request = f.publication.request(
+        { accountId: f.manager.accountId, personId: f.manager.personId },
+        f.familyId,
+        f.caseId,
+        caseVersion
+      );
+      const rrPool = new pg.Pool({
+        connectionString: process.env['DATABASE_URL']!,
+        max: 1,
+        options: '-c default_transaction_isolation=repeatable\\ read',
+      });
+      writerPools.push(rrPool);
+      const probe = await rrPool.connect();
+      try {
+        const { rows } = await probe.query<{ iso: string }>(
+          "SELECT current_setting('transaction_isolation') AS iso"
+        );
+        expect(rows[0]!.iso).toBe('repeatable read');
+      } finally {
+        probe.release();
+      }
+
       const callback = vi.fn(async () => 'positive');
-      const error = await withDrizzleRlsTransaction(
-        appDb,
-        {
-          familyId: f.familyId,
-          accountId: f.manager.accountId,
-          personId: f.manager.personId,
-          purpose: 'FAMILY_MANAGEMENT',
-          isolationLevel: 'REPEATABLE READ',
+      const error = await withCaregiverProtectedUseTransaction(
+        rrPool,
+        { accountId: f.manager.accountId, personId: f.manager.personId },
+        async (_tx, client, scope) => {
+          await client.query('SELECT app.set_family_context($1,$2,$3)', [
+            f.familyId,
+            f.manager.personId,
+            'FAMILY_MANAGEMENT',
+          ]);
+          return scope.protect(request, callback);
         },
-        async (_drizzle, client) => {
-          const attempt = createProtectedInterventionUseAttempt(
-            client,
-            f.publication.createLedger(),
-            true
-          );
-          try {
-            return await withProtectedInterventionUse(
-              client,
-              f.publication.request(
-                { accountId: f.manager.accountId, personId: f.manager.personId },
-                f.familyId,
-                f.caseId,
-                caseVersion
-              ),
-              attempt,
-              callback
-            );
-          } finally {
-            await attempt.releaseAfterSettlement();
-          }
-        }
+        f.publication.createLedger()
       ).catch((caught: unknown) => caught);
+      // The root proves the physical transaction is ordinary READ COMMITTED
+      // before any owner read; a REPEATABLE READ session is denied up front.
       expect(error).toBeInstanceOf(Error);
-      // G1's context predicate requires READ COMMITTED; in REPEATABLE READ the
-      // lock entry point returns false and the helper must deny.
-      expect((error as Error).message).toBe('PROFESSIONAL_PUBLICATION_USE_DENIED');
+      expect(error).toMatchObject({
+        code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE',
+        reason: 'PROTECTED_USE_MAPPING_MISSING',
+      });
       expect(callback).not.toHaveBeenCalled();
       expect(await positiveAuditCount(f)).toBe('0');
     },
@@ -1200,7 +1187,7 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
   );
 
   it(
-    'AS05 a rollback-only deadline discards protected writes and never commits a finite window',
+    'AS05 a finite window carries no rollback bypass: expiry during protected work discards every write',
     async () => {
       const f = await fixture('as05-rollback-write-' + crypto.randomUUID());
       const caseVersion = await currentCaseVersion(f);
@@ -1214,47 +1201,33 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
         });
 
       await expect(
-        withDrizzleRlsTransaction(
-          appDb,
-          {
+        runProtectedInterventionUse({
+          pool: appDb,
+          scope: {
             familyId: f.familyId,
             accountId: f.manager.accountId,
             personId: f.manager.personId,
-            purpose: 'FAMILY_MANAGEMENT',
           },
-          async (_drizzle, client) => {
-            const attempt = createProtectedInterventionUseAttempt(
-              client,
-              finiteLedger(),
-              false
-            );
-            try {
-              const value = await withProtectedInterventionUse(
-                client,
-                f.publication.request(
-                  { accountId: f.manager.accountId, personId: f.manager.personId },
-                  f.familyId,
-                  f.caseId,
-                  caseVersion
-                ),
-                attempt,
-                async (tx) => {
-                  await insertMarker(tx, f, marker);
-                  await sleep(5_000);
-                  return 'positive';
-                }
-              );
-              throw new Error('ROLLBACK_ONLY_SENTINEL:' + value);
-            } finally {
-              await attempt.releaseAfterSettlement();
-            }
-          }
-        )
+          prepare: async () =>
+            f.publication.request(
+              { accountId: f.manager.accountId, personId: f.manager.personId },
+              f.familyId,
+              f.caseId,
+              caseVersion
+            ),
+          ledger: finiteLedger(),
+          localUse: async (tx) => {
+            await insertMarker(tx, f, marker);
+            await sleep(5_000);
+            return 'positive';
+          },
+        })
       ).rejects.toMatchObject({
         code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE',
         reason: 'PROTECTED_USE_TIME_INVALID',
       });
       expect(await markerCount(f, marker)).toBe('0');
+      expect(await positiveAuditCount(f)).toBe('0');
     },
     30_000
   );

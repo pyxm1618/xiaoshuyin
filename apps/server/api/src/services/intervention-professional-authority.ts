@@ -18,7 +18,7 @@ import {
   hashProfessionalKnowledgeSourceSet,
   validateProfessionalKnowledgeVersionContract,
 } from '../../../../../packages/domain/src/professional-knowledge.js';
-import { withDrizzleRlsTransaction } from '../db/drizzle-tx.js';
+import { withDrizzleIdentityTransaction, withDrizzleRlsTransaction, type SafetyDrizzleTx } from '../db/drizzle-tx.js';
 import { withInternalPublicationUse } from './professional-knowledge.js';
 
 export type InterventionApprovalStatus = 'APPROVED' | 'DRAFT' | 'REJECTED' | 'REVOKED';
@@ -337,10 +337,17 @@ export type ProtectedInterventionUseDenialReason =
   | 'PROTECTED_USE_SOURCE_UNAVAILABLE'
   | 'PROTECTED_USE_SCENE_BINDING_MISMATCH'
   | 'PROTECTED_USE_TIME_INVALID'
-  | 'PROTECTED_USE_FINITE_BOUND_UNSUPPORTED'
   | 'PROTECTED_USE_ARTIFACT_IDENTITY_MISSING';
 
 export interface ProtectedInterventionUseLedger {
+  protectCatalogSet?(
+    tx: pg.PoolClient,
+    requests: readonly ProtectedInterventionUseRequest[],
+  ): Promise<{
+    readonly withoutApproval: ReadonlySet<string>;
+    readonly validUntil: string | null;
+    releaseAfterSettlement(): Promise<void>;
+  } | null>;
   acquire(
     tx: pg.PoolClient,
     request: ProtectedInterventionUseRequest
@@ -734,36 +741,53 @@ export class ProtectedInterventionUseDenied extends Error {
 
 const liveAttempts = new WeakSet<ProtectedInterventionUseAttempt>();
 
+function protectedUseDenied(
+  reason: ProtectedInterventionUseDenialReason = 'PROTECTED_USE_MAPPING_MISSING'
+): ProtectedInterventionUseDenied {
+  return new ProtectedInterventionUseDenied(reason);
+}
+
 /**
- * Owning-transaction-private attempt scope. Only the transaction root creates
- * it, it is bound to one checked-out client, and it is single-use.
+ * Transaction-owned, single-use protected interval. Only a root in this module
+ * constructs one; it is bound to the exact checked-out client and the physical
+ * READ COMMITTED transaction (`pg_current_xact_id`) that was open at creation.
+ * No request, environment or test mode can select a weaker settlement.
  */
-export class ProtectedInterventionUseAttempt {
+class ProtectedInterventionUseAttempt {
   readonly #client: pg.PoolClient;
   readonly #ledger: ProtectedInterventionUseLedger;
-  readonly #requireUnbounded: boolean;
-  #release: (() => Promise<void>) | null = null;
+  readonly #xactId: string;
+  readonly #releases: Array<() => Promise<void>> = [];
   #used = false;
   #released = false;
+  #failure: unknown = null;
 
-  constructor(
-    client: pg.PoolClient,
-    ledger: ProtectedInterventionUseLedger,
-    requireUnbounded: boolean
-  ) {
+  constructor(client: pg.PoolClient, ledger: ProtectedInterventionUseLedger, xactId: string) {
     this.#client = client;
     this.#ledger = ledger;
-    this.#requireUnbounded = requireUnbounded;
+    this.#xactId = xactId;
     liveAttempts.add(this);
   }
 
   get client(): pg.PoolClient { return this.#client; }
   get ledger(): ProtectedInterventionUseLedger { return this.#ledger; }
-  get requireUnbounded(): boolean { return this.#requireUnbounded; }
+  get failure(): unknown { return this.#failure; }
+  get holdsProtection(): boolean { return this.#releases.length > 0; }
+
+  /** Re-prove the same client, physical transaction and ordinary RC isolation. */
+  async assertSamePhysicalTransaction(tx: pg.PoolClient): Promise<void> {
+    if (tx !== this.#client || this.#released) throw protectedUseDenied();
+    const { rows: [state] } = await tx.query<{ transaction_id: string; isolation: string }>(
+      `SELECT pg_current_xact_id()::text AS transaction_id,
+              current_setting('transaction_isolation') AS isolation`
+    );
+    if (state?.transaction_id !== this.#xactId || state.isolation !== 'read committed') {
+      throw protectedUseDenied();
+    }
+  }
 
   bindRelease(release: () => Promise<void>): void {
-    if (this.#release !== null) throw new ProtectedInterventionUseDenied('PROTECTED_USE_MAPPING_MISSING');
-    this.#release = release;
+    this.#releases.push(release);
   }
 
   take(): boolean {
@@ -772,20 +796,41 @@ export class ProtectedInterventionUseAttempt {
     return true;
   }
 
-  async releaseAfterSettlement(): Promise<void> {
+  fail(error: unknown): void {
+    if (this.#failure === null) this.#failure = error;
+  }
+
+  invalidate(): void {
+    liveAttempts.delete(this);
+  }
+
+  async releaseAfterSettlement(pool: pg.Pool, committed: boolean): Promise<void> {
     if (this.#released) return;
     this.#released = true;
-    liveAttempts.delete(this);
-    if (this.#release !== null) await this.#release();
+    this.invalidate();
+    if (!this.holdsProtection) return;
+    if (!committed) {
+      // A failed client acknowledgement cannot distinguish rollback from a
+      // committed transaction. Keep independent protection if status is unknown.
+      const status = await pool.query<{ status: string | null }>(
+        'SELECT pg_xact_status($1::xid8) AS status', [this.#xactId],
+      ).then(({ rows }) => rows[0]?.status, () => null);
+      if (status !== 'committed' && status !== 'aborted') return;
+    }
+    for (const release of this.#releases) await release();
   }
+
 }
 
-export function createProtectedInterventionUseAttempt(
+async function openProtectedInterventionUseAttempt(
   client: pg.PoolClient,
-  ledger: ProtectedInterventionUseLedger,
-  requireUnbounded = true
-): ProtectedInterventionUseAttempt {
-  return new ProtectedInterventionUseAttempt(client, ledger, requireUnbounded);
+  ledger: ProtectedInterventionUseLedger
+): Promise<ProtectedInterventionUseAttempt> {
+  const { rows: [state] } = await client.query<{ transaction_id: string }>(
+    'SELECT pg_current_xact_id()::text AS transaction_id'
+  );
+  if (!state?.transaction_id) throw protectedUseDenied();
+  return new ProtectedInterventionUseAttempt(client, ledger, state.transaction_id);
 }
 
 function isLiveAttempt(value: unknown): value is ProtectedInterventionUseAttempt {
@@ -834,26 +879,32 @@ async function fenceDeadline(tx: pg.PoolClient, validUntil: string | null): Prom
 
 export type ProtectedInterventionBoundaryCheck = () => Promise<void>;
 
+export type ProtectedInterventionLocalUse<T> = (
+  tx: pg.PoolClient,
+  witness: ProtectedInterventionUseWitness,
+  authority: InterventionProfessionalAuthorityProvider,
+  checkBoundary: ProtectedInterventionBoundaryCheck,
+  validUntil: string | null,
+) => Promise<T>;
+
 /**
- * Narrow operation on the caller's exact checked-out transaction. Independent
- * sources are acquired before G1; G1 supplies the internal publication/Staff
- * interval; the DB-clock deadline is obtained from the existing 072 entry point
- * on the already-locked transaction and enforced before/after protected work.
+ * Narrow operation on the exact checked-out transaction that the root opened.
+ * The attempt is private to that root: it proves the same physical READ
+ * COMMITTED transaction, is single-use, and is released by the root only after
+ * physical settlement. Independent sources are acquired before G1; G1 supplies
+ * the internal publication/Staff interval; the DB-clock deadline comes from the
+ * existing 072 entry point and is enforced before and after protected work,
+ * including over finite owner windows.
  */
-export async function withProtectedInterventionUse<T>(
+async function withProtectedInterval<T>(
   tx: pg.PoolClient,
   request: ProtectedInterventionUseRequest,
   attempt: ProtectedInterventionUseAttempt,
-  localUse: (
-    tx: pg.PoolClient,
-    witness: ProtectedInterventionUseWitness,
-    authority: InterventionProfessionalAuthorityProvider,
-    checkBoundary: ProtectedInterventionBoundaryCheck
-  ) => Promise<T>
+  localUse: ProtectedInterventionLocalUse<T>
 ): Promise<T> {
-  if (!isLiveAttempt(attempt) || attempt.client !== tx || !attempt.take()) {
-    throw new ProtectedInterventionUseDenied('PROTECTED_USE_MAPPING_MISSING');
-  }
+  if (!isLiveAttempt(attempt) || attempt.client !== tx) throw protectedUseDenied();
+  await attempt.assertSamePhysicalTransaction(tx);
+  if (!attempt.take()) throw protectedUseDenied();
 
   const { rows: [start] } = await tx.query<{ started_at: Date }>(
     'SELECT clock_timestamp() AS started_at'
@@ -863,37 +914,194 @@ export async function withProtectedInterventionUse<T>(
   attempt.bindRelease(acquired.releaseAfterSettlement);
 
   return withInternalPublicationUse(tx, acquired.witness.publication, async (protectedTx) => {
-    if (protectedTx !== tx) throw new ProtectedInterventionUseDenied('PROTECTED_USE_MAPPING_MISSING');
+    if (protectedTx !== tx) throw protectedUseDenied();
 
     const deadline = await readPublicationDeadline(tx, acquired.witness.publication, start!.started_at);
     if (!deadline.valid || (deadline.remainingMs !== null && deadline.remainingMs <= 0)) {
       throw new ProtectedInterventionUseDenied('PROTECTED_USE_TIME_INVALID');
     }
     const effectiveDeadline = earlierDeadline(deadline.validUntil, acquired.finiteDeadline);
-    if (attempt.requireUnbounded && effectiveDeadline !== null) {
-      throw new ProtectedInterventionUseDenied('PROTECTED_USE_FINITE_BOUND_UNSUPPORTED');
-    }
 
     const checkBoundary = () => fenceDeadline(tx, effectiveDeadline);
     await checkBoundary();
-    const result = await localUse(protectedTx, acquired.witness, acquired.authorityProvider, checkBoundary);
+    const result = await localUse(protectedTx, acquired.witness, acquired.authorityProvider, checkBoundary, effectiveDeadline);
     await checkBoundary();
-    // A non-unbounded attempt exists only as a caller-created rollback-only
-    // probe; it must never hand a positive value back to a transaction root
-    // that could commit a finite authorization window.
-    if (!attempt.requireUnbounded) {
-      throw new ProtectedInterventionUseDenied('PROTECTED_USE_FINITE_BOUND_UNSUPPORTED');
-    }
     return result;
   });
 }
 
+export interface CaregiverProtectedActor {
+  readonly accountId: string;
+  readonly personId: string;
+}
+
 /**
- * Root-owned committing interval. The owning READ COMMITTED transaction is
- * created here; the exact request is prepared inside it, the independent
- * guarantees are acquired before G1, protected work runs inside the callback,
- * and guarantees are released only after the transaction has actually settled.
- * A normal committing positive is bounded to fully unbounded owner windows.
+ * One exact catalog candidate in a complete-set acquisition. `UNAVAILABLE`
+ * records the owner's current conclusion (including a definite missing
+ * approval); it is not a fallback grant.
+ */
+export interface CaregiverProtectedUseSetItem {
+  readonly request: ProtectedInterventionUseRequest;
+  readonly status: 'ACQUIRED' | 'UNAVAILABLE';
+  readonly reason: ProtectedInterventionUseDenialReason | null;
+  readonly witness: ProtectedInterventionUseWitness | null;
+  readonly authority: InterventionProfessionalAuthorityProvider | null;
+}
+
+export interface CaregiverProtectedUseSet {
+  readonly items: readonly CaregiverProtectedUseSetItem[];
+  readonly checkBoundary: ProtectedInterventionBoundaryCheck;
+}
+
+function protectedDefinitionKey(request: ProtectedInterventionUseRequest): string {
+  return `${request.definition.definitionId}:${request.definition.definitionVersion}:${request.definition.contentHash}`;
+}
+
+/**
+ * Acquire every considered exact candidate under one attempt in stable order,
+ * nesting the existing G1 interval for each acquired publication, and run the
+ * complete-set continuation inside the combined protected interval. A missing
+ * approval is a recorded per-item conclusion; an invalid G1 fails the root.
+ */
+async function withProtectedSet(
+  tx: pg.PoolClient,
+  requests: readonly ProtectedInterventionUseRequest[],
+  attempt: ProtectedInterventionUseAttempt,
+  localUse: (set: CaregiverProtectedUseSet) => Promise<void>
+): Promise<CaregiverProtectedUseSet> {
+  if (!isLiveAttempt(attempt) || attempt.client !== tx) throw protectedUseDenied();
+  await attempt.assertSamePhysicalTransaction(tx);
+  if (!attempt.take()) throw protectedUseDenied();
+
+  const { rows: [start] } = await tx.query<{ started_at: Date }>(
+    'SELECT clock_timestamp() AS started_at'
+  );
+  const unique = [...new Map(requests.map((request) => [protectedDefinitionKey(request), request])).values()]
+    .sort((left, right) => protectedDefinitionKey(left).localeCompare(protectedDefinitionKey(right)));
+
+  const completeSet = await attempt.ledger.protectCatalogSet?.(tx, unique);
+  if (!completeSet) throw protectedUseDenied();
+  attempt.bindRelease(completeSet.releaseAfterSettlement);
+  let deadline = completeSet.validUntil;
+  const items: CaregiverProtectedUseSetItem[] = [];
+  const acquired: Array<{
+    readonly witness: ProtectedInterventionUseWitness;
+    readonly authority: InterventionProfessionalAuthorityProvider;
+  }> = [];
+  for (const request of unique) {
+    if (completeSet.withoutApproval.has(request.definition.definitionId)) {
+      items.push({ request, status: 'UNAVAILABLE', reason: 'PROTECTED_USE_APPROVAL_UNAVAILABLE', witness: null, authority: null });
+      continue;
+    }
+    const result = await attempt.ledger.acquire(tx, request);
+    if (result.status !== 'ACQUIRED') throw new ProtectedInterventionUseDenied(result.reason);
+    deadline = earlierDeadline(deadline, result.finiteDeadline);
+    acquired.push({ witness: result.witness, authority: result.authorityProvider });
+    attempt.bindRelease(result.releaseAfterSettlement);
+    items.push({
+      request, status: 'ACQUIRED', reason: null,
+      witness: result.witness, authority: result.authorityProvider,
+    });
+  }
+
+  const checkBoundary = () => fenceDeadline(tx, deadline);
+  const nest = async (index: number): Promise<void> => {
+    if (index >= acquired.length) {
+      await checkBoundary();
+      await localUse({ items, checkBoundary });
+      await checkBoundary();
+      return;
+    }
+    const current = acquired[index]!;
+    await withInternalPublicationUse(tx, current.witness.publication, async (protectedTx) => {
+      if (protectedTx !== tx) throw protectedUseDenied();
+      const publication = await readPublicationDeadline(tx, current.witness.publication, start!.started_at);
+      if (!publication.valid || (publication.remainingMs !== null && publication.remainingMs <= 0)) {
+        throw new ProtectedInterventionUseDenied('PROTECTED_USE_TIME_INVALID');
+      }
+      deadline = earlierDeadline(deadline, publication.validUntil);
+      await nest(index + 1);
+    });
+  };
+  await nest(0);
+  return { items, checkBoundary };
+}
+
+/**
+ * Root-scoped handle. It carries no client and cannot be constructed by a
+ * caller; the only instance is handed to the owning `run` callback and dies
+ * with its transaction.
+ */
+export interface CaregiverProtectedUseScope {
+  protect<T>(
+    request: ProtectedInterventionUseRequest,
+    localUse: ProtectedInterventionLocalUse<T>
+  ): Promise<T>;
+  acquireSet(
+    requests: readonly ProtectedInterventionUseRequest[],
+    localUse: (set: CaregiverProtectedUseSet) => Promise<void>
+  ): Promise<CaregiverProtectedUseSet>;
+}
+
+/**
+ * Sole Phase 4 protected-write transaction root. Fixes the trusted
+ * `SELF_IDENTITY` identity context on the existing WithDrizzle owner, creates
+ * one private attempt bound to this physical transaction, and releases the
+ * acquired protections only after that transaction has settled. Callers get
+ * the same `(tx, client, scope)` triple; there is no public attempt factory,
+ * no caller-chosen client and no rollback-only mode.
+ */
+export async function withCaregiverProtectedUseTransaction<T>(
+  pool: pg.Pool,
+  actor: CaregiverProtectedActor,
+  run: (tx: SafetyDrizzleTx, client: pg.PoolClient, scope: CaregiverProtectedUseScope) => Promise<T>,
+  ledger: ProtectedInterventionUseLedger = unavailableProductionInterventionProtectedUseLedger
+): Promise<T> {
+  const state: { attempt?: ProtectedInterventionUseAttempt } = {};
+  let committed = false;
+  try {
+    const result = await withDrizzleIdentityTransaction(
+      pool,
+      { accountId: actor.accountId, personId: actor.personId, purpose: 'SELF_IDENTITY' },
+      async (tx, client) => {
+        const attempt = await openProtectedInterventionUseAttempt(client, ledger);
+        state.attempt = attempt;
+        const preserveFailure = async <Result>(operation: () => Promise<Result>): Promise<Result> => {
+          try {
+            return await operation();
+          } catch (error) {
+            if (attempt.holdsProtection) attempt.fail(error);
+            throw error;
+          }
+        };
+        try {
+          const reply = await run(tx, client, {
+            protect: (request, localUse) =>
+              preserveFailure(() => withProtectedInterval(client, request, attempt, localUse)),
+            acquireSet: (requests, localUse) =>
+              preserveFailure(() => withProtectedSet(client, requests, attempt, localUse)),
+          });
+          if (attempt.failure !== null) throw attempt.failure;
+          await client.query('SELECT 1');
+          return reply;
+        } finally {
+          attempt.invalidate();
+        }
+      }
+    );
+    committed = true;
+    return result;
+  } finally {
+    await state.attempt?.releaseAfterSettlement(pool, committed);
+  }
+
+}
+
+/**
+ * Standalone 016 root that prepares its own exact request inside the owning
+ * READ COMMITTED transaction. It uses the same private attempt and falls back
+ * to the explicit-unavailable production ledger when none is supplied, so it
+ * remains fail-closed by default.
  */
 export async function runProtectedInterventionUse<T>(input: {
   readonly pool: pg.Pool;
@@ -904,16 +1112,12 @@ export async function runProtectedInterventionUse<T>(input: {
   };
   readonly prepare: (tx: pg.PoolClient) => Promise<ProtectedInterventionUseRequest>;
   readonly ledger: ProtectedInterventionUseLedger;
-  readonly localUse: (
-    tx: pg.PoolClient,
-    witness: ProtectedInterventionUseWitness,
-    authority: InterventionProfessionalAuthorityProvider,
-    checkBoundary: ProtectedInterventionBoundaryCheck
-  ) => Promise<T>;
+  readonly localUse: ProtectedInterventionLocalUse<T>;
 }): Promise<T> {
   const state: { attempt: ProtectedInterventionUseAttempt | null } = { attempt: null };
+  let committed = false;
   try {
-    return await withDrizzleRlsTransaction(
+    const result = await withDrizzleRlsTransaction(
       input.pool,
       {
         familyId: input.scope.familyId,
@@ -923,12 +1127,17 @@ export async function runProtectedInterventionUse<T>(input: {
       },
       async (_tx, client) => {
         const request = await input.prepare(client);
-        state.attempt = createProtectedInterventionUseAttempt(client, input.ledger, true);
-        return withProtectedInterventionUse(client, request, state.attempt, input.localUse);
+        state.attempt = await openProtectedInterventionUseAttempt(client, input.ledger);
+        const result = await withProtectedInterval(client, request, state.attempt, input.localUse);
+        await client.query('SELECT 1');
+        if (state.attempt.failure !== null) throw state.attempt.failure;
+        return result;
       }
     );
+    committed = true;
+    return result;
   } finally {
     const pending = state.attempt;
-    if (pending !== null) await pending.releaseAfterSettlement();
+    if (pending !== null) await pending.releaseAfterSettlement(input.pool, committed);
   }
 }
