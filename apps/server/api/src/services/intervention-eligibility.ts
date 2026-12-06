@@ -8,6 +8,7 @@ import {
   effectiveParticipationState,
   evaluateInterventionEligibility,
   getCaseForUpdate,
+  insertInterventionEligibilityAuditBefore,
   isCurrentInterventionCase,
   lockParticipationById,
   getSceneNodeState,
@@ -698,17 +699,15 @@ async function insertEligibilityDecisionAudit(
     dependencyRevisionRefs: result.dependencyRevisionRefs,
     decisionAt: new Date(decisionTimestamp).toISOString(),
   };
-  const { rowCount } = await tx.query(
-    `WITH current_clock AS MATERIALIZED (SELECT clock_timestamp() AS checked_at)
-     INSERT INTO business_audit_events
-       (family_id,actor_account_id,event_type,resource_type,resource_id,metadata)
-     SELECT $1,$2,$3,'INTERVENTION_DEFINITION',$4,$5::jsonb FROM current_clock
-      WHERE $6::timestamptz IS NULL OR checked_at < $6::timestamptz`,
-    [input.familyId, input.actor.accountId,
-      result.allowed ? 'INTERVENTION_ELIGIBILITY_EVALUATED' : 'INTERVENTION_ELIGIBILITY_BLOCKED',
-      input.definition.id, JSON.stringify(metadata), boundaryCheck?.validUntil ?? null],
-  );
-  if (rowCount !== 1) {
+  const inserted = await insertInterventionEligibilityAuditBefore(tx, {
+    familyId: input.familyId,
+    accountId: input.actor.accountId,
+    definitionId: input.definition.id,
+    allowed: result.allowed,
+    metadata,
+    validUntil: boundaryCheck?.validUntil ?? null,
+  });
+  if (!inserted) {
     await boundaryCheck?.();
     throw new ProtectedInterventionUseDenied('PROTECTED_USE_TIME_INVALID');
   }
