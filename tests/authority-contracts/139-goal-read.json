@@ -1,10 +1,12 @@
 {
   "schemaVersion": 1,
-  "phase": "BASELINE",
+  "phase": "AUTHORITY_ONLY",
   "managerOnly": true,
   "sourceDisclosureRequired": true,
   "zeroBusinessWrites": true,
   "kind": "GOAL_CURRENT_READ",
   "mutationEndpoint": "POST /api/v1/cases/:id/goals",
-  "saveAndConfirmSeparate": true
+  "saveAndConfirmSeparate": true,
+  "authorityUnitSha256": "627a2197b656b0b0e6101bb18eb9adb3525381f0b2a17b6d357d17cde0ffe0ec",
+  "requirementSha256": "6f904bed30e174c0e5c3795e72fac3ddc84f3689c5f53a46f61bfe999b1503d2"
 }
