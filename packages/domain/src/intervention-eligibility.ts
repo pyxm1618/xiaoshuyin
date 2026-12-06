@@ -1,3 +1,4 @@
+import type { Tx } from './repository.js';
 import type {
   InterventionDefinitionExactRef,
   InterventionDefinitionRecord,
@@ -150,6 +151,16 @@ const PHASE_ORDER = [
   'CLOSED',
 ] as const;
 
+export function isCurrentInterventionCase(
+  snapshot: Pick<InterventionEligibilityInput['case'], 'status' | 'phase' | 'isPrimary'>
+): boolean {
+  const phaseIndex = PHASE_ORDER.indexOf(snapshot.phase as (typeof PHASE_ORDER)[number]);
+  return snapshot.status === 'OPEN' &&
+    snapshot.isPrimary &&
+    phaseIndex >= PHASE_ORDER.indexOf('GOALS') &&
+    snapshot.phase !== 'CLOSED';
+}
+
 function isFactScalar(value: unknown): value is string | number | boolean {
   return typeof value === 'string' ||
     (typeof value === 'number' && Number.isFinite(value)) ||
@@ -230,15 +241,7 @@ export function evaluateInterventionEligibility(
 
   // 2. Current primary/open Case. Later legal phases are valid; no Scene-node
   // phase equality is introduced.
-  const phaseIndex = PHASE_ORDER.indexOf(
-    input.case.phase as (typeof PHASE_ORDER)[number]
-  );
-  if (
-    input.case.status !== 'OPEN' ||
-    !input.case.isPrimary ||
-    phaseIndex < PHASE_ORDER.indexOf('GOALS') ||
-    input.case.phase === 'CLOSED'
-  ) {
+  if (!isCurrentInterventionCase(input.case)) {
     block('case', 'BLOCK', 'CASE_NOT_CURRENT');
   }
 
@@ -528,4 +531,28 @@ export function evaluateInterventionEligibility(
     dependencyRevisionRefs: [...input.dependencyRevisionRefs],
     definitionRef: input.expectedDefinition,
   };
+}
+
+export async function insertInterventionEligibilityAuditBefore(
+  tx: Tx,
+  audit: {
+    familyId: string;
+    accountId: string;
+    definitionId: string;
+    allowed: boolean;
+    metadata: Readonly<Record<string, unknown>>;
+    validUntil: string | null;
+  },
+): Promise<boolean> {
+  const { rowCount } = await tx.query(
+    `WITH current_clock AS MATERIALIZED (SELECT clock_timestamp() AS checked_at)
+     INSERT INTO business_audit_events
+       (family_id,actor_account_id,event_type,resource_type,resource_id,metadata)
+     SELECT $1,$2,$3,'INTERVENTION_DEFINITION',$4,$5::jsonb FROM current_clock
+      WHERE $6::timestamptz IS NULL OR checked_at < $6::timestamptz`,
+    [audit.familyId, audit.accountId,
+      audit.allowed ? 'INTERVENTION_ELIGIBILITY_EVALUATED' : 'INTERVENTION_ELIGIBILITY_BLOCKED',
+      audit.definitionId, JSON.stringify(audit.metadata), audit.validUntil],
+  );
+  return rowCount === 1;
 }
