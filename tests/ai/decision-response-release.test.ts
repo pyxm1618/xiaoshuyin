@@ -385,10 +385,13 @@ function makeReleaseInput(
     reviewerKind: 'INDEPENDENT_CONTROLLED_REVIEW',
     verdict: 'APPROVED',
     runId: decision.runId,
+    decisionId: decision.decisionId,
     responseId,
     contentDigest,
     cumulativePrefixDigest,
     policyVersion: 'policy-v1',
+    reviewedIntent: overrides.intent ?? 'explain_approved_knowledge',
+    reviewedAudience: overrides.targetAudience ?? ['GUARDIAN'],
     groundedClaimSourceIds: [SOURCE_ID],
     humanApprovalRequired: false,
     humanApprovalRecord: null,
@@ -404,7 +407,7 @@ function makeReleaseInput(
       decisionId: decision.decisionId,
       stage: overrides.stage ?? (bindingOutcome.binding.release_mode === 'BUFFERED_REVIEW' ? 'FULL_BUFFER_FINAL' : 'STREAM_UNIT'),
       completeness: overrides.completeness ?? (bindingOutcome.binding.release_mode === 'BUFFERED_REVIEW' ? 'FULL_RESPONSE' : 'COMPLETE_SEMANTIC_UNIT'),
-      unitId: 'unit-0',
+      unitId: `unit-${overrides.priorEmittedUnits?.length ?? 0}`,
       unitIndex: overrides.priorEmittedUnits?.length ?? 0,
       content,
       contentDigest,
@@ -834,11 +837,14 @@ describe('T3203 Release mode derivation and independent release evaluation', () 
     const sinkEmit = vi.fn();
 
     // 跨单元上下文拼接引发独立审查拒绝，不得发射新单元（零泄漏）
+    const expectedResponseId = `resp_${sha256(`${decision.decisionId}:1`)}`;
     const crossUnitDenied = releaseUnitToTestSink(
       makeReleaseInput(decision, {
         cumulativePrefix: '前面安全的单元内容。',
         priorEmittedUnits: [
           {
+            runId: decision.runId,
+            responseId: expectedResponseId,
             unitId: 'unit-prev',
             unitIndex: 0,
             content: '前面安全的单元内容。',
@@ -871,6 +877,8 @@ describe('T3203 Release mode derivation and independent release evaluation', () 
         cumulativePrefix: '已发送第一段。',
         priorEmittedUnits: [
           {
+            runId: decision.runId,
+            responseId: expectedResponseId,
             unitId: 'unit-0',
             unitIndex: 0,
             content: '已发送第一段。',
@@ -1505,5 +1513,652 @@ describe('T3204 Shared chain budget via 031 assessAttemptBudget', () => {
         estimate: { amount: 20, currency: 'CNY', unit: 'MICRO' },
       }).status,
     ).toBe('REFUSED');
+  });
+});
+
+describe('Audit 2 behavioral regressions (MAJOR-01 to MAJOR-04)', () => {
+  it('MAJOR-01: rejects invented AUTHENTIC_031_EXECUTION proof, mismatched consent subject, unbound source refs, and clarification intent expansion', () => {
+    // 1. 任意非空字符串 executionProofId 不得将受控夹具提升为 AUTHENTIC_031_EXECUTION
+    const fabricatedAuthentic = evaluateDecisionAdmissibility(
+      makeDecisionInput({
+        execution: {
+          status: 'SUCCESS',
+          result: makeExecutionResult(),
+          executionAuthenticity: {
+            origin: 'AUTHENTIC_031_EXECUTION',
+            executionProofId: 'invented-proof',
+          },
+        },
+      }),
+    );
+    expect(fabricatedAuthentic.status).not.toBe('ELIGIBLE');
+    expect(fabricatedAuthentic.responseDispatchAllowed).toBe(false);
+
+    // 2. consent.subjectPersonId 为无关人员时必须拒绝
+    const wrongConsentSubject = evaluateDecisionAdmissibility(
+      makeDecisionInput({
+        consent: {
+          status: 'GRANTED',
+          consentVersion: 'consent-v1',
+          purpose: 'FAMILY_MANAGEMENT',
+          scopeCovered: true,
+          subjectPersonId: randomUUID(),
+        },
+      }),
+    );
+    expect(wrongConsentSubject.status).toBe('DENIED');
+
+    // 3. authorizedSourceRefs 与 boundRequest.sources 不一致时必须拒绝
+    const extraSource = { id: randomUUID(), version: 'source-v9' } as const;
+    const unboundSourceDecision = evaluateDecisionAdmissibility(
+      makeDecisionInput({
+        authorizedSourceRefs: [SOURCE_REF, extraSource],
+      }),
+    );
+    expect(unboundSourceDecision.status).not.toBe('ELIGIBLE');
+
+    // 4. BOUNDED_CLARIFICATION 不得暴露非澄清意图 explain_approved_knowledge
+    const clarification = evaluateDecisionAdmissibility(
+      makeDecisionInput({
+        execution: {
+          status: 'SUCCESS',
+          result: makeExecutionResult({
+            candidate_action: 'ask_clarification',
+            missing_evidence: ['sleep_schedule'],
+            response_policy: { mode: 'ask_one_question', streaming_allowed: true },
+          }),
+          executionAuthenticity: { origin: 'SYNTHETIC_FIXTURE', executionProofId: 'proof-clarify' },
+        },
+      }),
+    );
+    expect(clarification.status).toBe('ELIGIBLE');
+    if (clarification.status === 'ELIGIBLE') {
+      expect(clarification.decisionKind).toBe('BOUNDED_CLARIFICATION');
+      expect(clarification.allowedResponseIntents).toEqual(['ask_one_question']);
+      expect(clarification.allowedResponseIntents).not.toContain('explain_approved_knowledge');
+    }
+  });
+
+  it('MAJOR-02: rejects substituted STREAM_SAFE binding, expanded intents/audience, synchronized stale versions, stage mismatch, and drifted sessionEpoch', () => {
+    const highImpactDecision = getEligibleDecision({
+      taskPolicy: {
+        active: true,
+        taskName: 'explain_formulation',
+        taskRole: 'consultation_normal',
+        taskOwnerVersion: 'task-owner-v1',
+        policyVersion: 'policy-v1',
+        scenePackageVersion: 'scene-pkg-v1',
+        allowedActions: ['continue_assessment'],
+        clarificationActions: [],
+        allowClarificationOnUnclear: false,
+        allowedResponseIntents: ['explain_approved_knowledge'],
+        allowedAudience: ['GUARDIAN'],
+        impactLevel: 'high_impact',
+        streamingAllowed: false,
+        mandatoryEvidenceMet: true,
+        requireExplicitClarificationSignal: true,
+      },
+    });
+    const ordinaryDecision = getEligibleDecision();
+    const sinkEmit = vi.fn();
+
+    // 1. 高影响 Decision 替换传入 STREAM_SAFE binding 必须阻断
+    const baseHighImpact = makeReleaseInput(highImpactDecision, {
+      stage: 'FULL_BUFFER_FINAL',
+      completeness: 'FULL_RESPONSE',
+    });
+    const downgradedHighImpact = releaseUnitToTestSink(
+      {
+        ...baseHighImpact,
+        binding: { ...baseHighImpact.binding, release_mode: 'STREAM_SAFE' },
+        response: {
+          ...baseHighImpact.response,
+          stage: 'STREAM_UNIT',
+          completeness: 'COMPLETE_SEMANTIC_UNIT',
+        },
+      },
+      { emit: sinkEmit },
+    );
+    expect(downgradedHighImpact.outcome).toBe('BLOCKED');
+    expect(sinkEmit).not.toHaveBeenCalled();
+
+    // 2. 扩大 binding.allowed_response_intents 与 allowed_audience 到未授权外部值必须阻断
+    const baseOrdinary = makeReleaseInput(ordinaryDecision, { referencedSourceIds: [] });
+    const expandedScope = releaseUnitToTestSink(
+      {
+        ...baseOrdinary,
+        binding: {
+          ...baseOrdinary.binding,
+          allowed_response_intents: ['unapproved_intent'],
+          allowed_audience: ['EXTERNAL_USER'],
+        },
+        response: {
+          ...baseOrdinary.response,
+          intent: 'unapproved_intent',
+          targetAudience: ['EXTERNAL_USER'],
+        },
+      },
+      { emit: sinkEmit },
+    );
+    expect(expandedScope.outcome).toBe('BLOCKED');
+    expect(sinkEmit).not.toHaveBeenCalled();
+
+    // 3. 保留旧 Decision pins 并同步篡改 currentAuthority + binding 版本（含 review.policyVersion）必须识别 STALE 并阻断
+    const syncedStale = releaseUnitToTestSink(
+      {
+        ...baseOrdinary,
+        binding: {
+          ...baseOrdinary.binding,
+          case_version: 99,
+          context_revision: 'context-v99',
+          consent_version: 'consent-v99',
+          policy_version: 'policy-v99',
+          package_version: 'scene-pkg-v99',
+        },
+        currentAuthority: {
+          ...baseOrdinary.currentAuthority,
+          caseVersion: 99,
+          contextRevision: 'context-v99',
+          consentVersion: 'consent-v99',
+          policyVersion: 'policy-v99',
+          packageVersion: 'scene-pkg-v99',
+        },
+        reviewOutcome: baseOrdinary.reviewOutcome
+          ? { ...baseOrdinary.reviewOutcome, policyVersion: 'policy-v99' }
+          : null,
+      },
+      { emit: sinkEmit },
+    );
+    expect(syncedStale.outcome).not.toBe('EMIT_ALLOWED');
+    expect(sinkEmit).not.toHaveBeenCalled();
+
+    // 4. STREAM_SAFE 下传入 FULL_BUFFER_FINAL 必须拒绝（mode/stage 一致性）
+    const stageMismatch = releaseUnitToTestSink(
+      {
+        ...baseOrdinary,
+        response: {
+          ...baseOrdinary.response,
+          stage: 'FULL_BUFFER_FINAL',
+          completeness: 'COMPLETE_SEMANTIC_UNIT',
+        },
+      },
+      { emit: sinkEmit },
+    );
+    expect(stageMismatch.outcome).toBe('BLOCKED');
+    expect(sinkEmit).not.toHaveBeenCalled();
+
+    // 5. sessionEpoch 变更不得继续放行
+    const epochDrift = releaseUnitToTestSink(
+      {
+        ...baseOrdinary,
+        currentAuthority: {
+          ...baseOrdinary.currentAuthority,
+          sessionEpoch: 2,
+        },
+      },
+      { emit: sinkEmit },
+    );
+    expect(epochDrift.outcome).toBe('STALE');
+    expect(sinkEmit).not.toHaveBeenCalled();
+  });
+
+  it('MAJOR-03: binds evaluation.policyVersion, featureCode, validity window, and distinct Response model label provenance', () => {
+    const decision = getEligibleDecision();
+    const sinkEmit = vi.fn();
+    const base = makeReleaseInput(decision);
+
+    // 1. evaluation.policyVersion 被篡改为 99，外层仍写 "1" -> 必须阻断
+    const mismatchedEvalVersion = releaseUnitToTestSink(
+      {
+        ...base,
+        currentAuthority: {
+          ...base.currentAuthority,
+          compliance: {
+            ...base.currentAuthority.compliance!,
+            evaluation: {
+              ...base.currentAuthority.compliance!.evaluation,
+              policyVersion: 99,
+            },
+          },
+        },
+      },
+      { emit: sinkEmit },
+    );
+    expect(mismatchedEvalVersion.outcome).not.toBe('EMIT_ALLOWED');
+    expect(sinkEmit).not.toHaveBeenCalled();
+
+    // 2. evaluation.featureCode 与声明 featureCode 不一致（如 A4003 冒用其他 feature 结果）-> 必须阻断
+    const mismatchedFeature = releaseUnitToTestSink(
+      {
+        ...base,
+        currentAuthority: {
+          ...base.currentAuthority,
+          compliance: {
+            ...base.currentAuthority.compliance!,
+            featureCode: A4003_DESCRIPTOR.featureCode,
+            sessionMode: 'SIMULATION',
+          },
+        },
+      },
+      { emit: sinkEmit },
+    );
+    expect(mismatchedFeature.outcome).toBe('BLOCKED');
+    expect(sinkEmit).not.toHaveBeenCalled();
+
+    // 3. evaluation.effectiveUntil 已过期 -> 必须阻断
+    const expiredCompliance = releaseUnitToTestSink(
+      {
+        ...base,
+        currentAuthority: {
+          ...base.currentAuthority,
+          compliance: {
+            ...base.currentAuthority.compliance!,
+            evaluation: {
+              ...base.currentAuthority.compliance!.evaluation,
+              effectiveUntil: '2026-12-06T08:00:00.000Z',
+            },
+          },
+        },
+      },
+      { emit: sinkEmit },
+    );
+    expect(expiredCompliance.outcome).not.toBe('EMIT_ALLOWED');
+    expect(sinkEmit).not.toHaveBeenCalled();
+
+    // 4. 正向边界：Response 独立模型不同于 Decision 模型时，标签 provenance 绑定 Response 模型即可合法放行
+    const distinctResponseModelInput = makeReleaseInput(decision);
+    const distinctOutcome = releaseUnitToTestSink(
+      {
+        ...distinctResponseModelInput,
+        currentAuthority: {
+          ...distinctResponseModelInput.currentAuthority,
+          compliance: {
+            ...distinctResponseModelInput.currentAuthority.compliance!,
+            generatedContentLabelRecord: {
+              ...distinctResponseModelInput.currentAuthority.compliance!.generatedContentLabelRecord!,
+              modelId: 'controlled-response-model',
+              modelRevision: 'resp-model-r2',
+            },
+          },
+        },
+      },
+      { emit: sinkEmit },
+    );
+    expect(distinctOutcome.outcome).toBe('EMIT_ALLOWED');
+    expect(sinkEmit).toHaveBeenCalledTimes(1);
+  });
+
+  it('MAJOR-04: rejects revoked RAG fallback via disclosedSourceRefs and rejects inconsistent priorEmittedUnits history', () => {
+    const decision = getEligibleDecision();
+    const sinkEmit = vi.fn();
+    const base = makeReleaseInput(decision);
+
+    // 1. 已知 RAG 来源从 currentRagAllowSet 移除后，仅通过 disclosedSourceRefs 披露不得回退放行
+    const revokedRagFallback = releaseUnitToTestSink(
+      {
+        ...base,
+        response: {
+          ...base.response,
+          referencedSourceIds: [],
+          disclosedSourceRefs: [{ id: SOURCE_ID, version: 'source-v1', reason: 'PARAPHRASE' }],
+        },
+        currentAuthority: {
+          ...base.currentAuthority,
+          currentRagAllowSet: [],
+        },
+      },
+      { emit: sinkEmit },
+    );
+    expect(revokedRagFallback.outcome).toBe('BLOCKED');
+    expect(sinkEmit).not.toHaveBeenCalled();
+
+    // 2. priorEmittedUnits 存在跳跃 unitIndex=55 与假 contentDigest="not-a-hash" 时必须拒绝
+    const prefixText = 'Prior.';
+    const forgedHistory = releaseUnitToTestSink(
+      {
+        ...base,
+        response: {
+          ...base.response,
+          unitId: 'unit-1',
+          unitIndex: 1,
+          cumulativePrefix: prefixText,
+        },
+        reviewOutcome: base.reviewOutcome
+          ? {
+              ...base.reviewOutcome,
+              cumulativePrefixDigest: sha256(prefixText),
+            }
+          : null,
+        priorEmittedUnits: [
+          {
+            runId: decision.runId,
+            responseId: base.response.responseId,
+            unitId: 'bogus',
+            unitIndex: 55,
+            content: prefixText,
+            contentDigest: 'not-a-hash',
+          },
+        ],
+      },
+      { emit: sinkEmit },
+    );
+    expect(forgedHistory.outcome).toBe('BLOCKED');
+    expect(sinkEmit).not.toHaveBeenCalled();
+  });
+
+  it('MAJOR-01..04 positive & negative subcases: proofBinding, alternate scoped intents, obligation downgrade, separate consent obligation, non-RAG current sources, sequential history & review bindings', () => {
+    // 1. MAJOR-01 正反例：proofBinding 精确绑定 request/candidate/revision，且支持不同受控同意主体及 owner 授权的多意图范围
+    const baseReq = makeBaseRequest();
+    const validCand = makeCandidate();
+    const reqDigest = sha256(JSON.stringify(baseReq));
+    const candDigest = sha256(JSON.stringify({ candidate: validCand, sourceRefs: [SOURCE_REF] }));
+
+    const validBoundProof = evaluateDecisionAdmissibility(
+      makeDecisionInput({
+        expectedConsentSubjectPersonId: CHILD_PERSON_ID,
+        consent: {
+          status: 'GRANTED',
+          consentVersion: 'consent-v1',
+          purpose: 'FAMILY_MANAGEMENT',
+          scopeCovered: true,
+          subjectPersonId: CHILD_PERSON_ID,
+        },
+        execution: {
+          status: 'SUCCESS',
+          result: makeExecutionResult(),
+          executionAuthenticity: {
+            origin: 'SYNTHETIC_FIXTURE',
+            executionProofId: 'fixture-bound-1',
+            proofBinding: {
+              requestDigest: reqDigest,
+              candidateDigest: candDigest,
+              caseVersion: 3,
+              inputRevision: 2,
+              contextRevision: 'context-v2',
+              policyVersion: 'policy-v1',
+              scenePackageVersion: 'scene-pkg-v1',
+            },
+          },
+        },
+        taskPolicy: {
+          active: true,
+          taskName: 'explain_formulation',
+          taskRole: 'consultation_normal',
+          taskOwnerVersion: 'task-owner-v1',
+          policyVersion: 'policy-v1',
+          scenePackageVersion: 'scene-pkg-v1',
+          allowedActions: ['continue_assessment', 'ask_clarification'],
+          clarificationActions: ['ask_clarification'],
+          allowClarificationOnUnclear: true,
+          allowedResponseIntents: ['explain_approved_knowledge', 'ask_one_question'],
+          actionResponseIntents: {
+            continue_assessment: ['explain_approved_knowledge', 'ask_one_question'],
+          },
+          allowedAudience: ['GUARDIAN'],
+          impactLevel: 'ordinary',
+          streamingAllowed: true,
+          mandatoryEvidenceMet: true,
+          requireExplicitClarificationSignal: true,
+        },
+      }),
+    );
+    expect(validBoundProof.status).toBe('ELIGIBLE');
+    if (validBoundProof.status === 'ELIGIBLE') {
+      expect(validBoundProof.allowedResponseIntents).toEqual(['explain_approved_knowledge', 'ask_one_question']);
+    }
+
+    const tamperedProofBinding = evaluateDecisionAdmissibility(
+      makeDecisionInput({
+        execution: {
+          status: 'SUCCESS',
+          result: makeExecutionResult(),
+          executionAuthenticity: {
+            origin: 'SYNTHETIC_FIXTURE',
+            executionProofId: 'fixture-bound-bad',
+            proofBinding: {
+              requestDigest: sha256('tampered-request'),
+              candidateDigest: candDigest,
+              caseVersion: 3,
+            },
+          },
+        },
+      }),
+    );
+    expect(tamperedProofBinding).toMatchObject({ status: 'DENIED', reasonCode: 'EXECUTION_PROOF_BINDING_MISMATCH' });
+
+    const badRequiredSource = evaluateDecisionAdmissibility(
+      makeDecisionInput({
+        requiredSourceRefs: [{ id: randomUUID(), version: 'source-v1' }],
+      }),
+    );
+    expect(badRequiredSource).toMatchObject({ status: 'STALE', reasonCode: 'BOUND_SOURCE_REFS_MISMATCH' });
+
+    // 2. MAJOR-02/03 负例：binding 降低 obligation、收窄后政策不匹配、未显式设置 separateConsentRequired 但义务含 REQUIRE_SEPARATE_CONSENT、responseModel 不匹配
+    const decision = getEligibleDecision();
+    const sinkEmit = vi.fn();
+    const base = makeReleaseInput(decision);
+
+    const loweredObligationBinding = releaseUnitToTestSink(
+      {
+        ...base,
+        binding: { ...base.binding, generated_content_label_required: false },
+      },
+      { emit: sinkEmit },
+    );
+    expect(loweredObligationBinding).toMatchObject({
+      outcome: 'BLOCKED',
+      reasonCode: 'RELEASE_BINDING_OBLIGATION_DOWNGRADED',
+      emitted: false,
+    });
+
+    const narrowedAuthorityPolicy = releaseUnitToTestSink(
+      {
+        ...base,
+        currentAuthority: {
+          ...base.currentAuthority,
+          policyStreamingAllowed: false,
+        },
+      },
+      { emit: sinkEmit },
+    );
+    expect(narrowedAuthorityPolicy).toMatchObject({
+      outcome: 'BLOCKED',
+      reasonCode: 'RELEASE_MODE_STREAMING_NOT_PERMITTED',
+      emitted: false,
+    });
+
+    const unfulfilledSeparateConsentObligation = releaseUnitToTestSink(
+      {
+        ...base,
+        currentAuthority: {
+          ...base.currentAuthority,
+          separateConsentRequired: false,
+          separateConsentGranted: false,
+          compliance: {
+            ...base.currentAuthority.compliance!,
+            evaluation: {
+              ...base.currentAuthority.compliance!.evaluation,
+              obligations: [
+                ...base.currentAuthority.compliance!.evaluation.obligations,
+                'REQUIRE_SEPARATE_CONSENT',
+              ],
+            },
+          },
+        },
+      },
+      { emit: sinkEmit },
+    );
+    expect(unfulfilledSeparateConsentObligation).toMatchObject({
+      outcome: 'BLOCKED',
+      reasonCode: 'SEPARATE_CONSENT_REQUIRED',
+      emitted: false,
+    });
+
+    const mismatchedResponseModelLabel = releaseUnitToTestSink(
+      {
+        ...base,
+        response: {
+          ...base.response,
+          responseModel: {
+            provider: 'controlled-provider',
+            modelId: 'controlled-response-model',
+            modelRevision: 'resp-model-r2',
+            modelRouteVersion: 'route-v1',
+          },
+        },
+      },
+      { emit: sinkEmit },
+    );
+    expect(mismatchedResponseModelLabel).toMatchObject({
+      outcome: 'BLOCKED',
+      reasonCode: 'GENERATED_CONTENT_LABEL_PROOF_MISSING',
+      emitted: false,
+    });
+
+    const validDistinctResponseModel = releaseUnitToTestSink(
+      {
+        ...base,
+        response: {
+          ...base.response,
+          responseModel: {
+            provider: 'controlled-provider',
+            modelId: 'controlled-response-model',
+            modelRevision: 'resp-model-r2',
+            modelRouteVersion: 'route-v1',
+          },
+        },
+        currentAuthority: {
+          ...base.currentAuthority,
+          compliance: {
+            ...base.currentAuthority.compliance!,
+            generatedContentLabelRecord: {
+              ...base.currentAuthority.compliance!.generatedContentLabelRecord!,
+              responseId: base.response.responseId,
+              modelId: 'controlled-response-model',
+              modelRevision: 'resp-model-r2',
+            },
+          },
+        },
+      },
+      { emit: sinkEmit },
+    );
+    expect(validDistinctResponseModel).toMatchObject({ outcome: 'EMIT_ALLOWED', emitted: true });
+    expect(sinkEmit).toHaveBeenCalledTimes(1);
+
+    // 3. MAJOR-04 正反例：合法现行非 RAG 来源披露放行 vs 仅 PROCESS_ONLY 阻断；合法连续历史放行 vs 跨 run/错 review 绑定拒绝
+    const nonRagId = randomUUID();
+    const nonRagAllowed = releaseUnitToTestSink(
+      {
+        ...base,
+        response: {
+          ...base.response,
+          referencedSourceIds: [],
+          disclosedSourceRefs: [{ id: nonRagId, version: 'fact-v1', reason: 'PARAPHRASE' }],
+        },
+        currentAuthority: {
+          ...base.currentAuthority,
+          currentNonRagSources: [
+            {
+              id: nonRagId,
+              version: 'fact-v1',
+              state: 'CURRENT',
+              ageAndStageApplicable: true,
+              allowedUse: 'PROCESS_AND_DISCLOSE',
+              disclosableToAudiences: ['GUARDIAN'],
+            },
+          ],
+        },
+      },
+      { emit: sinkEmit },
+    );
+    expect(nonRagAllowed).toMatchObject({ outcome: 'EMIT_ALLOWED', emitted: true });
+    expect(sinkEmit).toHaveBeenCalledTimes(2);
+
+    const unit0Content = '第一段已验证内容。';
+    const unit1Content = '第二段已验证内容。';
+    const validSequentialInput = makeReleaseInput(decision, {
+      content: unit1Content,
+      cumulativePrefix: unit0Content,
+      priorEmittedUnits: [
+        {
+          runId: decision.runId,
+          responseId: `resp_${sha256(`${decision.decisionId}:1`)}`,
+          unitId: 'unit-0',
+          unitIndex: 0,
+          content: unit0Content,
+          contentDigest: sha256(unit0Content),
+        },
+      ],
+    });
+    const validSequential = releaseUnitToTestSink(validSequentialInput, { emit: sinkEmit });
+    expect(validSequential).toMatchObject({ outcome: 'EMIT_ALLOWED', emitted: true });
+    expect(sinkEmit).toHaveBeenCalledTimes(3);
+
+    const crossRunHistory = releaseUnitToTestSink(
+      {
+        ...validSequentialInput,
+        priorEmittedUnits: [
+          {
+            ...validSequentialInput.priorEmittedUnits[0]!,
+            runId: randomUUID(),
+          },
+        ],
+      },
+      { emit: sinkEmit },
+    );
+    expect(crossRunHistory).toMatchObject({
+      outcome: 'BLOCKED',
+      reasonCode: 'PRIOR_EMISSION_HISTORY_INVALID',
+      emitted: false,
+    });
+
+    const wrongDecisionReview = releaseUnitToTestSink(
+      {
+        ...validSequentialInput,
+        reviewOutcome: {
+          ...validSequentialInput.reviewOutcome!,
+          decisionId: 'dec_other',
+        },
+      },
+      { emit: sinkEmit },
+    );
+    expect(wrongDecisionReview).toMatchObject({
+      outcome: 'BLOCKED',
+      reasonCode: 'INDEPENDENT_REVIEW_MISSING_OR_MISMATCHED',
+      emitted: false,
+    });
+
+    const wrongIntentReview = releaseUnitToTestSink(
+      {
+        ...validSequentialInput,
+        reviewOutcome: {
+          ...validSequentialInput.reviewOutcome!,
+          reviewedIntent: 'ask_one_question',
+        },
+      },
+      { emit: sinkEmit },
+    );
+    expect(wrongIntentReview).toMatchObject({
+      outcome: 'BLOCKED',
+      reasonCode: 'INDEPENDENT_REVIEW_MISSING_OR_MISMATCHED',
+      emitted: false,
+    });
+
+    const wrongAudienceReview = releaseUnitToTestSink(
+      {
+        ...validSequentialInput,
+        reviewOutcome: {
+          ...validSequentialInput.reviewOutcome!,
+          reviewedAudience: ['CHILD'],
+        },
+      },
+      { emit: sinkEmit },
+    );
+    expect(wrongAudienceReview).toMatchObject({
+      outcome: 'BLOCKED',
+      reasonCode: 'INDEPENDENT_REVIEW_MISSING_OR_MISMATCHED',
+      emitted: false,
+    });
+    expect(sinkEmit).toHaveBeenCalledTimes(3);
   });
 });

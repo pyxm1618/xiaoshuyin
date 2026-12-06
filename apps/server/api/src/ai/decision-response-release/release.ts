@@ -10,6 +10,11 @@ import type { EligibleDecision } from './decision.js';
 
 export type ReleaseMode = 'STREAM_SAFE' | 'BUFFERED_REVIEW' | 'BLOCKED';
 
+const PINNED_MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*(?:[:/@][A-Za-z0-9][A-Za-z0-9._-]*)*$/;
+const FLOATING_MODEL_PATTERN = /(?:^|[._:/@-])(?:latest|default|current|auto)$/i;
+const UNPINNED_MODEL_PATTERN = /^(?:unknown|unversioned|unpinned)$/i;
+const URI_PREFIX_PATTERN = /^(?:https?|wss?|ftp|file|data|ssh):/i;
+
 export interface ReleaseBinding {
   readonly release_mode: ReleaseMode;
   readonly case_version: number;
@@ -27,6 +32,7 @@ export interface ReleaseBinding {
 }
 
 export interface ReleaseBindingInput {
+  readonly nowMs?: number;
   readonly decision: EligibleDecision;
   readonly authorizationDecision: 'ALLOW' | 'DENY';
   readonly safetyStatus: 'OPEN' | 'WAITING' | 'LOST_CONTACT' | 'SAFETY_HOLD' | 'CLOSED';
@@ -41,6 +47,8 @@ export interface ReleaseBindingInput {
     readonly allowedAudience: readonly string[];
   } | null;
   readonly compliance: {
+    readonly featureCode?: string;
+    readonly featureContractRevision?: string;
     readonly compliancePolicyVersion: string;
     readonly evaluation: ComplianceEvaluationResult;
     readonly supportedObligations: readonly ComplianceObligation[];
@@ -67,6 +75,7 @@ export interface GeneratedContentLabelProof {
   readonly recorded: boolean;
   readonly labelId: string;
   readonly runId: string;
+  readonly responseId?: string;
   readonly contentDigest: string;
   readonly modelId: string;
   readonly modelRevision: string;
@@ -80,6 +89,7 @@ export interface ReleaseComplianceAuthority {
   readonly ageBand: AgeBand;
   readonly minorMode: boolean;
   readonly featureCode: string;
+  readonly featureContractRevision?: string;
   readonly sessionMode: 'SIMULATION' | 'STANDARD';
   readonly writesPersonaMemory: boolean;
   readonly writesDomainFact: boolean;
@@ -91,7 +101,7 @@ export interface ReleaseComplianceAuthority {
   readonly usageReminderSatisfied: boolean;
 }
 
-export interface RagAllowSetEntry {
+export interface CurrentSourceEntry {
   readonly id: string;
   readonly version: string;
   readonly state: 'CURRENT' | 'RETIRED' | 'SUSPENDED' | 'STALE';
@@ -99,6 +109,8 @@ export interface RagAllowSetEntry {
   readonly allowedUse: 'PROCESS_AND_DISCLOSE' | 'PROCESS_ONLY' | 'FORBIDDEN';
   readonly disclosableToAudiences: readonly string[];
 }
+
+export type RagAllowSetEntry = CurrentSourceEntry;
 
 export interface ReleaseAuthoritySnapshot {
   readonly runStatus: 'PROCESSING' | 'STALE' | 'INTERRUPTED' | 'FAILED' | 'CANCELLED' | 'COMPLETED';
@@ -128,19 +140,28 @@ export interface ReleaseAuthoritySnapshot {
   readonly policyVersion: string;
   readonly packageVersion: string;
   readonly policyActive: boolean;
+  readonly policyImpactLevel?: 'ordinary' | 'high_impact';
+  readonly policyStreamingAllowed?: boolean;
+  readonly policyAllowedResponseIntents?: readonly string[];
+  readonly policyAllowedAudience?: readonly string[];
+  readonly channelSupportsStreaming?: boolean;
   readonly modelRouteVersion: string;
   readonly compliance: ReleaseComplianceAuthority | null;
   readonly currentRagAllowSet: readonly RagAllowSetEntry[];
+  readonly currentNonRagSources?: readonly CurrentSourceEntry[];
 }
 
 export interface ControlledContentReviewOutcome {
   readonly reviewerKind: 'INDEPENDENT_CONTROLLED_REVIEW' | 'SELF_DECLARED_METADATA';
   readonly verdict: 'APPROVED' | 'REJECTED' | 'AMBIGUOUS';
   readonly runId: string;
+  readonly decisionId: string;
   readonly responseId: string;
   readonly contentDigest: string;
   readonly cumulativePrefixDigest: string;
   readonly policyVersion: string;
+  readonly reviewedIntent: string;
+  readonly reviewedAudience: readonly string[];
   readonly groundedClaimSourceIds: readonly string[];
   readonly humanApprovalRequired: boolean;
   readonly humanApprovalRecord: {
@@ -152,10 +173,19 @@ export interface ControlledContentReviewOutcome {
 }
 
 export interface EmittedUnitRecord {
+  readonly runId: string;
+  readonly responseId: string;
   readonly unitId: string;
   readonly unitIndex: number;
   readonly content: string;
   readonly contentDigest: string;
+}
+
+export interface ResponseModelIdentity {
+  readonly provider: string;
+  readonly modelId: string;
+  readonly modelRevision: string;
+  readonly modelRouteVersion?: string;
 }
 
 export interface ReleaseEvaluationInput {
@@ -166,6 +196,7 @@ export interface ReleaseEvaluationInput {
     readonly responseId: string;
     readonly runId: string;
     readonly decisionId: string;
+    readonly responseModel?: ResponseModelIdentity;
     readonly stage: 'STREAM_UNIT' | 'FULL_BUFFER_FINAL';
     readonly completeness: 'COMPLETE_SEMANTIC_UNIT' | 'RAW_TOKEN' | 'PARTIAL_FRAGMENT' | 'FULL_RESPONSE';
     readonly unitId: string;
@@ -235,9 +266,68 @@ function isMinorAgeBand(ageBand: AgeBand): boolean {
   return ageBand === 'UNDER_14' || ageBand === 'MINOR_14_17';
 }
 
+function isPinnedModel(value: string): boolean {
+  return (
+    value.length > 0 &&
+    value.length <= 512 &&
+    PINNED_MODEL_PATTERN.test(value) &&
+    !URI_PREFIX_PATTERN.test(value) &&
+    !FLOATING_MODEL_PATTERN.test(value) &&
+    !UNPINNED_MODEL_PATTERN.test(value)
+  );
+}
+
 function intersect(left: readonly string[], right: readonly string[]): string[] {
   const rightSet = new Set(right);
   return left.filter(item => rightSet.has(item));
+}
+
+function sameStringSet(left: readonly string[], right: readonly string[]): boolean {
+  const leftSet = new Set(left);
+  const rightSet = new Set(right);
+  return leftSet.size === rightSet.size && [...leftSet].every(item => rightSet.has(item));
+}
+
+function validateComplianceEvaluationWindowAndMatch(
+  evaluation: ComplianceEvaluationResult,
+  claimedPolicyVersion: string,
+  claimedFeatureCode: string | undefined,
+  claimedContractRevision: string | undefined,
+  nowMs: number | undefined,
+): string | null {
+  if (evaluation.policyVersion === null || String(evaluation.policyVersion) !== claimedPolicyVersion) {
+    return 'COMPLIANCE_EVALUATION_VERSION_MISMATCH';
+  }
+  if (claimedFeatureCode !== undefined && evaluation.featureCode !== claimedFeatureCode) {
+    return 'COMPLIANCE_FEATURE_MISMATCH';
+  }
+  if (
+    claimedContractRevision !== undefined &&
+    evaluation.featureContractRevision !== claimedContractRevision
+  ) {
+    return 'COMPLIANCE_FEATURE_REVISION_MISMATCH';
+  }
+
+  const evalAtMs = Date.parse(evaluation.evaluatedAt);
+  const fromMs = evaluation.effectiveFrom ? Date.parse(evaluation.effectiveFrom) : Number.NaN;
+  let untilMs = Number.POSITIVE_INFINITY;
+  if (evaluation.effectiveUntil !== null) {
+    untilMs = Date.parse(evaluation.effectiveUntil);
+    if (!Number.isFinite(untilMs)) {
+      return 'COMPLIANCE_EVALUATION_WINDOW_INVALID';
+    }
+  }
+  if (!Number.isFinite(evalAtMs) || !Number.isFinite(fromMs)) {
+    return 'COMPLIANCE_EVALUATION_WINDOW_INVALID';
+  }
+  if (untilMs <= fromMs) return 'COMPLIANCE_EVALUATION_WINDOW_INVALID';
+  if (nowMs !== undefined) {
+    if (!Number.isSafeInteger(nowMs) || nowMs < 0) return 'INVALID_EVALUATION_TIMESTAMP';
+    if (evalAtMs > nowMs || fromMs > nowMs || nowMs >= untilMs) {
+      return 'COMPLIANCE_EVALUATION_EXPIRED_OR_INVALID';
+    }
+  }
+  return null;
 }
 
 /**
@@ -283,6 +373,15 @@ export function deriveReleaseBinding(input: ReleaseBindingInput): ReleaseBinding
   if (input.compliance.compliancePolicyVersion !== pins.complianceVersion) {
     return fail('COMPLIANCE_VERSION_DRIFT');
   }
+  const complianceWindowErr = validateComplianceEvaluationWindowAndMatch(
+    input.compliance.evaluation,
+    input.compliance.compliancePolicyVersion,
+    input.compliance.featureCode,
+    input.compliance.featureContractRevision,
+    input.nowMs,
+  );
+  if (complianceWindowErr) return fail(complianceWindowErr);
+
   if (input.compliance.ageBand === 'UNKNOWN') return fail('COMPLIANCE_AGE_UNKNOWN');
   if (isMinorAgeBand(input.compliance.ageBand) && !input.compliance.minorMode) {
     return fail('MINOR_MODE_REQUIRED');
@@ -382,6 +481,9 @@ function validateAuthorityFreshness(
   if (!Number.isSafeInteger(nowMs) || nowMs < 0) {
     return { ok: false, result: buildResult(input, 'BLOCKED', 'INVALID_EVALUATION_TIMESTAMP') };
   }
+  if (currentAuthority.sessionEpoch !== pins.sessionEpoch) {
+    return { ok: false, result: buildResult(input, 'STALE', 'SESSION_EPOCH_DRIFT') };
+  }
   const sessionExpMs = Date.parse(currentAuthority.sessionExpiresAt);
   if (!Number.isFinite(sessionExpMs) || sessionExpMs <= nowMs) {
     return { ok: false, result: buildResult(input, 'INTERRUPTED', 'SESSION_EXPIRED') };
@@ -403,16 +505,23 @@ function validateAuthorityFreshness(
     return { ok: false, result: buildResult(input, 'BLOCKED', 'RUN_NOT_ACTIVE') };
   }
 
+  // Always check current authority against original Decision pins as well as the supplied binding.
   if (
-    currentAuthority.caseVersion !== binding.case_version ||
+    currentAuthority.caseVersion !== pins.caseVersion ||
     currentAuthority.inputRevision !== pins.inputRevision ||
-    currentAuthority.contextRevision !== binding.context_revision ||
-    currentAuthority.consentVersion !== binding.consent_version ||
-    currentAuthority.policyVersion !== binding.policy_version ||
-    currentAuthority.packageVersion !== binding.package_version ||
+    currentAuthority.contextRevision !== pins.contextRevision ||
+    currentAuthority.consentVersion !== pins.consentVersion ||
+    currentAuthority.policyVersion !== pins.policyVersion ||
+    currentAuthority.packageVersion !== pins.scenePackageVersion ||
     currentAuthority.safetyVersion !== pins.safetyVersion ||
     currentAuthority.modelRouteVersion !== pins.modelRouteVersion ||
-    !currentAuthority.policyActive
+    !currentAuthority.policyActive ||
+    binding.case_version !== pins.caseVersion ||
+    binding.context_revision !== pins.contextRevision ||
+    binding.consent_version !== pins.consentVersion ||
+    binding.policy_version !== pins.policyVersion ||
+    binding.package_version !== pins.scenePackageVersion ||
+    binding.compliance_policy_version !== pins.complianceVersion
   ) {
     return {
       ok: false,
@@ -437,16 +546,32 @@ function validateAuthorityFreshness(
   return { ok: true };
 }
 
-function validateComplianceObligations(
+function validateComplianceAndBindingIntegrity(
   input: ReleaseEvaluationInput,
 ): { ok: true; satisfied: readonly ComplianceObligation[]; labelRef: string | null } | { ok: false; result: ReleaseEvaluationResult } {
   const { compliance } = input.currentAuthority;
-  const { binding, decision, response } = input;
+  const { binding, decision, response, currentAuthority, nowMs } = input;
   if (!compliance) return { ok: false, result: buildResult(input, 'BLOCKED', 'COMPLIANCE_UNAVAILABLE') };
 
-  if (compliance.compliancePolicyVersion !== binding.compliance_policy_version) {
+  if (
+    compliance.compliancePolicyVersion !== decision.versionPins.complianceVersion ||
+    compliance.compliancePolicyVersion !== binding.compliance_policy_version
+  ) {
     return { ok: false, result: buildResult(input, 'STALE', 'COMPLIANCE_VERSION_DRIFT') };
   }
+
+  const evalErr = validateComplianceEvaluationWindowAndMatch(
+    compliance.evaluation,
+    compliance.compliancePolicyVersion,
+    compliance.featureCode,
+    compliance.featureContractRevision,
+    nowMs,
+  );
+  if (evalErr) {
+    const outcome = evalErr === 'COMPLIANCE_EVALUATION_EXPIRED_OR_INVALID' ? 'STALE' : 'BLOCKED';
+    return { ok: false, result: buildResult(input, outcome, evalErr) };
+  }
+
   if (compliance.ageBand === 'UNKNOWN') {
     return { ok: false, result: buildResult(input, 'BLOCKED', 'COMPLIANCE_AGE_UNKNOWN') };
   }
@@ -473,7 +598,63 @@ function validateComplianceObligations(
     }
   }
 
+  // Re-derive binding invariants against Decision + current Authority so a plain ReleaseBinding object cannot be forged/substituted.
+  if (binding.release_mode === 'BLOCKED') {
+    return { ok: false, result: buildResult(input, 'BLOCKED', 'RELEASE_MODE_BLOCKED') };
+  }
+  const highImpact =
+    decision.impactLevel === 'high_impact' || currentAuthority.policyImpactLevel === 'high_impact';
+  if (highImpact && binding.release_mode !== 'BUFFERED_REVIEW') {
+    return { ok: false, result: buildResult(input, 'BLOCKED', 'RELEASE_MODE_DOWNGRADE_FORBIDDEN') };
+  }
+  if (
+    binding.release_mode === 'STREAM_SAFE' &&
+    (!decision.streamingPermittedByDecision ||
+      currentAuthority.policyStreamingAllowed === false ||
+      currentAuthority.channelSupportsStreaming === false)
+  ) {
+    return { ok: false, result: buildResult(input, 'BLOCKED', 'RELEASE_MODE_STREAMING_NOT_PERMITTED') };
+  }
+
+  const maxIntents = currentAuthority.policyAllowedResponseIntents
+    ? intersect(decision.allowedResponseIntents, currentAuthority.policyAllowedResponseIntents)
+    : decision.allowedResponseIntents;
+  const maxAudience = currentAuthority.policyAllowedAudience
+    ? intersect(decision.allowedAudience, currentAuthority.policyAllowedAudience)
+    : decision.allowedAudience;
+  if (
+    binding.allowed_response_intents.length === 0 ||
+    binding.allowed_audience.length === 0 ||
+    binding.allowed_response_intents.some(intent => !maxIntents.includes(intent)) ||
+    binding.allowed_audience.some(aud => !maxAudience.includes(aud))
+  ) {
+    return { ok: false, result: buildResult(input, 'BLOCKED', 'RELEASE_BINDING_SCOPE_EXPANDED') };
+  }
+
   const obligations = new Set<ComplianceObligation>(checked.obligations);
+  const expectedAiDisclosure =
+    obligations.has('REQUIRE_AI_DISCLOSURE') || checked.applicability === 'REQUIRED';
+  const expectedGeneratedLabel = obligations.has('REQUIRE_GENERATED_CONTENT_LABEL');
+  if (
+    (expectedAiDisclosure && !binding.ai_disclosure_required) ||
+    (expectedGeneratedLabel && !binding.generated_content_label_required)
+  ) {
+    return { ok: false, result: buildResult(input, 'BLOCKED', 'RELEASE_BINDING_OBLIGATION_DOWNGRADED') };
+  }
+
+  if (obligations.has('REQUIRE_SEPARATE_CONSENT') && !currentAuthority.separateConsentGranted) {
+    return { ok: false, result: buildResult(input, 'BLOCKED', 'SEPARATE_CONSENT_REQUIRED') };
+  }
+  if (
+    obligations.has('REQUIRE_GUARDIAN_CONSENT') &&
+    isMinorAgeBand(compliance.ageBand) &&
+    currentAuthority.consentStatus !== 'GRANTED'
+  ) {
+    return { ok: false, result: buildResult(input, 'BLOCKED', 'GUARDIAN_CONSENT_REQUIRED') };
+  }
+  if (obligations.has('REQUIRE_MINOR_MODE') && !compliance.minorMode) {
+    return { ok: false, result: buildResult(input, 'BLOCKED', 'MINOR_MODE_REQUIRED') };
+  }
   if ((binding.ai_disclosure_required || obligations.has('REQUIRE_AI_DISCLOSURE')) && !compliance.aiDisclosureRendered) {
     return { ok: false, result: buildResult(input, 'BLOCKED', 'AI_DISCLOSURE_NOT_RENDERED') };
   }
@@ -481,15 +662,25 @@ function validateComplianceObligations(
   let labelRef: string | null = null;
   if (binding.generated_content_label_required || obligations.has('REQUIRE_GENERATED_CONTENT_LABEL')) {
     const rec = compliance.generatedContentLabelRecord;
+    const responseModel = response.responseModel;
+    const modelMatchesResponse =
+      rec !== null &&
+      isPinnedModel(rec.modelId) &&
+      isPinnedModel(rec.modelRevision) &&
+      (!responseModel ||
+        (rec.modelId === responseModel.modelId &&
+          rec.modelRevision === responseModel.modelRevision &&
+          (!responseModel.modelRouteVersion ||
+            responseModel.modelRouteVersion === currentAuthority.modelRouteVersion)));
     const validRecord =
       rec !== null &&
       rec.recorded === true &&
       rec.labelId.trim().length > 0 &&
       rec.runId === decision.runId &&
+      (rec.responseId === undefined || rec.responseId === response.responseId) &&
       rec.contentDigest === response.contentDigest &&
-      rec.modelId === decision.versionPins.modelId &&
-      rec.modelRevision === decision.versionPins.modelRevision &&
-      rec.compliancePolicyVersion === binding.compliance_policy_version;
+      rec.compliancePolicyVersion === binding.compliance_policy_version &&
+      modelMatchesResponse;
     if (!validRecord) {
       return { ok: false, result: buildResult(input, 'BLOCKED', 'GENERATED_CONTENT_LABEL_PROOF_MISSING') };
     }
@@ -511,36 +702,74 @@ function validateComplianceObligations(
   return { ok: true, satisfied: [...obligations], labelRef };
 }
 
+function validatePriorEmittedHistory(
+  input: ReleaseEvaluationInput,
+): { ok: true } | { ok: false; result: ReleaseEvaluationResult } {
+  const { response, priorEmittedUnits } = input;
+  if (response.unitIndex !== priorEmittedUnits.length) {
+    return { ok: false, result: buildResult(input, 'BLOCKED', 'PREFIX_CONTINUITY_MISMATCH') };
+  }
+
+  const seenUnitIds = new Set<string>([response.unitId]);
+  let prefix = '';
+  for (let index = 0; index < priorEmittedUnits.length; index++) {
+    const unit = priorEmittedUnits[index]!;
+    if (
+      unit.runId !== response.runId ||
+      unit.responseId !== response.responseId ||
+      unit.unitId.trim().length === 0 ||
+      seenUnitIds.has(unit.unitId) ||
+      unit.unitIndex !== index ||
+      unit.contentDigest !== sha256(unit.content)
+    ) {
+      return { ok: false, result: buildResult(input, 'BLOCKED', 'PRIOR_EMISSION_HISTORY_INVALID') };
+    }
+    seenUnitIds.add(unit.unitId);
+    prefix += unit.content;
+  }
+
+  if (prefix !== response.cumulativePrefix) {
+    return { ok: false, result: buildResult(input, 'BLOCKED', 'PREFIX_CONTINUITY_MISMATCH') };
+  }
+
+  return { ok: true };
+}
+
 function validateSourcesAndGrounding(
   input: ReleaseEvaluationInput,
 ): { ok: true; sourceRefs: readonly { readonly id: string; readonly version: string }[] } | { ok: false; result: ReleaseEvaluationResult } {
   const { decision, response, currentAuthority, reviewOutcome } = input;
   const ragById = new Map(currentAuthority.currentRagAllowSet.map(entry => [entry.id, entry]));
+  const nonRagById = new Map((currentAuthority.currentNonRagSources ?? []).map(entry => [entry.id, entry]));
   const decisionScopeById = new Map(decision.effectiveSourceScopes.map(entry => [entry.id, entry]));
   const usedRefs = new Map<string, string>();
 
-  const checkAudienceDisclosure = (id: string, disclosableToAudiences: readonly string[], allowedUse: string) => {
-    if (allowedUse !== 'PROCESS_AND_DISCLOSE') return false;
-    return response.targetAudience.every(aud => disclosableToAudiences.includes(aud));
-  };
+  const canDiscloseToAudience = (disclosableToAudiences: readonly string[], allowedUse: string) =>
+    allowedUse === 'PROCESS_AND_DISCLOSE' &&
+    response.targetAudience.every(aud => disclosableToAudiences.includes(aud));
 
+  // Disclosed sources MUST be authorized by a CURRENT observation (RAG allow-set or current non-RAG source), never historical decision scope alone.
   for (const disclosed of response.disclosedSourceRefs) {
-    const ragEntry = ragById.get(disclosed.id);
     const decisionEntry = decisionScopeById.get(disclosed.id);
-    const effective = ragEntry ?? decisionEntry;
-    if (!effective || effective.version !== disclosed.version) {
+    const ragEntry = ragById.get(disclosed.id);
+    const nonRagEntry = nonRagById.get(disclosed.id);
+
+    const isKnownRag = decisionEntry?.sourceKind === 'PROFESSIONAL_RAG' || ragEntry !== undefined;
+    const currentEntry = isKnownRag ? ragEntry : (ragEntry ?? nonRagEntry);
+
+    if (!currentEntry || currentEntry.version !== disclosed.version) {
       return { ok: false, result: buildResult(input, 'BLOCKED', 'DISCLOSED_SOURCE_NOT_CURRENT') };
     }
-    if (effective.state !== 'CURRENT' || !effective.ageAndStageApplicable) {
+    if (currentEntry.state !== 'CURRENT' || !currentEntry.ageAndStageApplicable) {
       return { ok: false, result: buildResult(input, 'BLOCKED', 'SOURCE_NOT_CURRENT_OR_INAPPLICABLE') };
     }
-    if (!checkAudienceDisclosure(disclosed.id, effective.disclosableToAudiences, effective.allowedUse)) {
+    if (!canDiscloseToAudience(currentEntry.disclosableToAudiences, currentEntry.allowedUse)) {
       return { ok: false, result: buildResult(input, 'BLOCKED', 'SOURCE_DISCLOSURE_PROHIBITED') };
     }
-    if (decisionEntry && !checkAudienceDisclosure(disclosed.id, decisionEntry.disclosableToAudiences, decisionEntry.allowedUse)) {
+    if (decisionEntry && !canDiscloseToAudience(decisionEntry.disclosableToAudiences, decisionEntry.allowedUse)) {
       return { ok: false, result: buildResult(input, 'BLOCKED', 'SOURCE_DISCLOSURE_PROHIBITED') };
     }
-    usedRefs.set(disclosed.id, effective.version);
+    usedRefs.set(disclosed.id, currentEntry.version);
   }
 
   for (const sourceId of response.referencedSourceIds) {
@@ -552,14 +781,14 @@ function validateSourcesAndGrounding(
     if (ragEntry.state !== 'CURRENT' || !ragEntry.ageAndStageApplicable || ragEntry.allowedUse === 'FORBIDDEN') {
       return { ok: false, result: buildResult(input, 'BLOCKED', 'SOURCE_NOT_CURRENT_OR_INAPPLICABLE') };
     }
-    if (!checkAudienceDisclosure(sourceId, ragEntry.disclosableToAudiences, ragEntry.allowedUse)) {
+    if (!canDiscloseToAudience(ragEntry.disclosableToAudiences, ragEntry.allowedUse)) {
       return { ok: false, result: buildResult(input, 'BLOCKED', 'SOURCE_DISCLOSURE_PROHIBITED') };
     }
     if (decisionEntry) {
       if (decisionEntry.version !== ragEntry.version) {
         return { ok: false, result: buildResult(input, 'STALE', 'SOURCE_VERSION_DRIFT') };
       }
-      if (!checkAudienceDisclosure(sourceId, decisionEntry.disclosableToAudiences, decisionEntry.allowedUse)) {
+      if (!canDiscloseToAudience(decisionEntry.disclosableToAudiences, decisionEntry.allowedUse)) {
         return { ok: false, result: buildResult(input, 'BLOCKED', 'SOURCE_DISCLOSURE_PROHIBITED') };
       }
     }
@@ -584,42 +813,41 @@ function validateSourcesAndGrounding(
 
 /**
  * Independently evaluate whether a unit or full response may be released under the §18.3 contract.
- * Enforces Compliance obligations first, exact Decision/Response/prefix binding, currentness, and semantic review.
+ * Enforces authority freshness, Compliance obligations first, exact binding integrity,
+ * sequential prior-emission verification, current source allow-sets, and independent semantic review.
  */
 export function evaluateRelease(input: ReleaseEvaluationInput): ReleaseEvaluationResult {
-  const freshness = validateAuthorityFreshness(input);
-  if (!freshness.ok) return freshness.result;
-
-  const compliance = validateComplianceObligations(input);
-  if (!compliance.ok) return compliance.result;
-
-  const { decision, binding, response, reviewOutcome, priorEmittedUnits } = input;
-  if (binding.release_mode === 'BLOCKED') {
-    return buildResult(input, 'BLOCKED', 'RELEASE_MODE_BLOCKED');
-  }
+  const { decision, binding, response, reviewOutcome } = input;
   if (
-    decision.status !== 'ELIGIBLE' ||
+    decision?.status !== 'ELIGIBLE' ||
+    !decision.responseDispatchAllowed ||
     response.runId !== decision.runId ||
     response.decisionId !== decision.decisionId ||
     response.responseId === decision.decisionId ||
-    response.responseId.trim() === ''
+    response.responseId.trim() === '' ||
+    response.unitId.trim() === ''
   ) {
     return buildResult(input, 'BLOCKED', 'DECISION_RESPONSE_BINDING_INVALID');
   }
 
+  const freshness = validateAuthorityFreshness(input);
+  if (!freshness.ok) return freshness.result;
+
+  const compliance = validateComplianceAndBindingIntegrity(input);
+  if (!compliance.ok) return compliance.result;
+
   if (sha256(response.content) !== response.contentDigest) {
     return buildResult(input, 'BLOCKED', 'CONTENT_DIGEST_MISMATCH');
   }
-  const reconstructedPrefix = priorEmittedUnits.map(unit => unit.content).join('');
-  if (
-    response.unitIndex !== priorEmittedUnits.length ||
-    reconstructedPrefix !== response.cumulativePrefix
-  ) {
-    return buildResult(input, 'BLOCKED', 'PREFIX_CONTINUITY_MISMATCH');
-  }
 
-  if (binding.release_mode === 'STREAM_SAFE' && response.completeness !== 'COMPLETE_SEMANTIC_UNIT') {
-    return buildResult(input, 'BLOCKED', 'RAW_OR_PARTIAL_UNIT_FORBIDDEN');
+  const history = validatePriorEmittedHistory(input);
+  if (!history.ok) return history.result;
+
+  if (
+    binding.release_mode === 'STREAM_SAFE' &&
+    (response.stage !== 'STREAM_UNIT' || response.completeness !== 'COMPLETE_SEMANTIC_UNIT')
+  ) {
+    return buildResult(input, 'BLOCKED', 'STREAM_SAFE_REQUIRES_COMPLETE_STREAM_UNIT');
   }
   if (
     binding.release_mode === 'BUFFERED_REVIEW' &&
@@ -648,10 +876,13 @@ export function evaluateRelease(input: ReleaseEvaluationInput): ReleaseEvaluatio
     !reviewOutcome ||
     reviewOutcome.reviewerKind !== 'INDEPENDENT_CONTROLLED_REVIEW' ||
     reviewOutcome.runId !== response.runId ||
+    reviewOutcome.decisionId !== decision.decisionId ||
     reviewOutcome.responseId !== response.responseId ||
     reviewOutcome.contentDigest !== response.contentDigest ||
     reviewOutcome.cumulativePrefixDigest !== sha256(response.cumulativePrefix) ||
-    reviewOutcome.policyVersion !== binding.policy_version
+    reviewOutcome.policyVersion !== binding.policy_version ||
+    reviewOutcome.reviewedIntent !== response.intent ||
+    !sameStringSet(reviewOutcome.reviewedAudience, response.targetAudience)
   ) {
     return buildResult(input, 'BLOCKED', 'INDEPENDENT_REVIEW_MISSING_OR_MISMATCHED');
   }
