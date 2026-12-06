@@ -84,6 +84,7 @@ vi.mock('../../apps/server/api/src/services/intervention-eligibility.js', async 
     ...adapters,
     async resolveAgeDevelopment() { return { ageYears: 25, developmentStages: [], locale: 'zh-CN' }; },
     async evaluateCompliance() { return 'PASS' as const; },
+    async resolveFactReadWindow() { return { validUntil: null }; },
   });
   const testInclusion: Args[4] = {
     async resolve(inclusion) { return { status: 'INCLUDED' as const, inclusion }; },
@@ -2073,6 +2074,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
           expect(rows[0]?.default_transaction_isolation).toBe(sessionIsolation);
           return 'PASS';
         },
+        async resolveFactReadWindow() { return { validUntil: null }; },
       }, authority, {
         async resolve(inclusion) {
           return { status: 'INCLUDED', inclusion };
@@ -2165,6 +2167,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       const result = await preview(tx, input, {
         ...adapters,
         async evaluateCompliance() { return 'PASS'; },
+        async resolveFactReadWindow() { return { validUntil: null }; },
       }, authority, {
         async resolve(inclusion) { return { status: 'INCLUDED', inclusion }; },
       }, boundary, scope);
@@ -2325,6 +2328,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         crossed = true;
         return owner.previewCurrentInterventionEligibilityInTransaction(tx, input, {
           ...adapters, async evaluateCompliance() { return 'PASS'; },
+          async resolveFactReadWindow() { return { validUntil: null }; },
         }, authority, { async resolve(inclusion) { return { status: 'INCLUDED', inclusion }; } }, boundary, scope);
       };
       const stale = await fetchOptions();
@@ -2375,6 +2379,18 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       const single = await fetchOptions();
       expect(single.statusCode, single.body).toBe(200);
       expect(single.json()).toMatchObject({ availability: 'AVAILABLE', options: [exactDefinition] });
+      const otherPackage = await publishProtectedIntervention(deps, {
+        definition: exactDefinition, semantic: publication.semantic, scenePackageVersion: 'v2',
+      });
+      expect((await otherPackage.refresh()).lifecycleStatus).toBe('PUBLISHED');
+      const removeOtherPackage = publications.add(otherPackage);
+      try {
+        const scoped = await fetchOptions();
+        expect(scoped.statusCode, scoped.body).toBe(200);
+        expect(scoped.json()).toMatchObject({ availability: 'AVAILABLE', options: [exactDefinition] });
+      } finally {
+        removeOtherPackage();
+      }
       const removeIndependent = publications.add(independent);
       try {
         const ambiguous = await fetchOptions();
@@ -2418,6 +2434,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       return preview(tx, input, {
         ...adapters,
         async evaluateCompliance() { return 'PASS'; },
+        async resolveFactReadWindow() { return { validUntil: null }; },
       }, authority, {
         async resolve(inclusion) { return { status: 'INCLUDED', inclusion }; },
       }, boundary, scope);
@@ -2512,9 +2529,11 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     const owner = await vi.importActual<
       typeof import('../../apps/server/api/src/services/intervention-eligibility.js')
     >('../../apps/server/api/src/services/intervention-eligibility.js');
+    let attestControlWindow = true;
     const testAdapters = (adapters: Parameters<EligibilityPreview>[2]) => ({
       ...adapters,
       async evaluateCompliance() { return 'PASS' as const; },
+      resolveFactReadWindow: attestControlWindow ? async () => ({ validUntil: null }) : undefined,
     });
     const testInclusion: Parameters<EligibilityPreview>[4] = {
       async resolve(inclusion) { return { status: 'INCLUDED' as const, inclusion }; },
@@ -2616,6 +2635,20 @@ describe('Slice 12 canonical no-model production orchestration', () => {
                  AND k.command_type IN ('CASE_SELECT_INTERVENTION', 'CASE_PROPOSE_PLAN') ORDER BY k.id) AS receipts`,
         [f.caseId, f.familyId, f.manager.accountId],
       )).rows[0];
+
+      if (scenario === draftScenarios[0] && segment === 'FULL') {
+        const before = await readDraftEffects();
+        catalogFixture.evaluateCommand = evaluateCommand;
+        attestControlWindow = false;
+        try {
+          const denied = await selectIntervention();
+          expect(denied.statusCode, denied.body).toBe(409);
+          expect(denied.json()).toMatchObject({ code: 'ELIGIBILITY_UNVERIFIED' });
+          expect(await readDraftEffects()).toEqual(before);
+        } finally {
+          attestControlWindow = true;
+        }
+      }
 
       if ('commitExpiry' in scenario) {
         const sessionExpires = scenario.commitExpiry.startsWith('SESSION_');

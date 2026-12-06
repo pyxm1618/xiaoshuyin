@@ -63,7 +63,8 @@ vi.mock('../../apps/server/api/src/services/intervention-eligibility.js', async 
       if (!fixture) return evaluate(tx, input, adapters, authority, inclusion, boundary, protectedScope);
       // Test-only compliance/admission owners; the acquired G1 publication
       // authority and boundary fence stay exactly as the service handed them.
-      return evaluate(tx, input, { ...adapters, async evaluateCompliance() { return 'PASS' as const; } },
+      return evaluate(tx, input, { ...adapters, async evaluateCompliance() { return 'PASS' as const; },
+        async resolveFactReadWindow() { return { validUntil: null }; } },
         authority, { async resolve(release) { return { status: 'INCLUDED' as const, inclusion: release }; } },
         boundary, protectedScope);
     };

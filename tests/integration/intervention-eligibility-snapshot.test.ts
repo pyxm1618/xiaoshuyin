@@ -1515,6 +1515,21 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
     await expect(evaluate(clock!.expired)).rejects.toMatchObject({ reason: 'PROTECTED_USE_TIME_INVALID' });
     expect(await countAudit()).toBe(1);
     expect(readFacts).toHaveBeenCalledTimes(hasRefs ? 2 : 0);
+    if (!hasRefs) {
+      const evaluateWindow = (resolveFactReadWindow: InterventionEligibilityOwnerAdapters['resolveFactReadWindow']) =>
+        evaluateCurrentInterventionEligibility(
+          appDb, input, { ...passAdapters, resolveProtectedFacts: readFacts, resolveFactReadWindow },
+          f.publication.createLedger(), exactPackage,
+        );
+      expect((await evaluateWindow(async () => ({ validUntil: null }))).allowed).toBe(true);
+      expect(await countAudit()).toBe(2);
+      await expect(evaluateWindow(undefined)).rejects.toMatchObject({ reason: 'PROTECTED_USE_SOURCE_UNAVAILABLE' });
+      await expect(evaluateWindow(async () => null)).rejects.toMatchObject({ reason: 'PROTECTED_USE_SOURCE_UNAVAILABLE' });
+      await expect(evaluateWindow(async () => ({ validUntil: 'invalid' })))
+        .rejects.toMatchObject({ reason: 'PROTECTED_USE_TIME_INVALID' });
+      expect(await countAudit()).toBe(2);
+      expect(readFacts).not.toHaveBeenCalled();
+    }
   });
 
   it('blocks when exact Approval expires during package await before the final decision boundary', async () => {

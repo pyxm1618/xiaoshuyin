@@ -80,8 +80,9 @@ export interface InterventionEligibilityOwnerAdapters {
     }
   ) => Promise<InterventionEligibilityInput['facts']>;
   /**
-   * The independent authorities attest their complete current read window.
-   * A null result means a necessary owner window cannot be proven.
+   * The independent authorities attest the window for facts and any positive decision.
+   * A returned null means proof is unavailable. Only a proof with validUntil: null
+   * attests that these owners impose no additional deadline.
    */
   readonly resolveFactReadWindow?: (
     tx: pg.PoolClient,
@@ -642,6 +643,12 @@ async function readCurrentInterventionEligibilityInTransaction(
         : []),
     ],
   });
+
+  if (result.allowed && !controlWindowProven) {
+    const error = new ProtectedInterventionUseDenied('PROTECTED_USE_SOURCE_UNAVAILABLE');
+    if (boundaryCheck) return boundaryCheck.reject(error);
+    throw error;
+  }
 
   return { result, decisionTimestamp };
 }

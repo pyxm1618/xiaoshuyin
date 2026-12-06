@@ -493,10 +493,18 @@ export function createPublicationRegistryLedger(): {
         const members: ProtectedCatalogMember[] = [];
         let nextEffectiveAt = Infinity;
         for (const request of requests) {
-          const candidates = entries.filter(({ definition }) =>
-            definition.definitionId === request.definition.definitionId &&
-            definition.definitionVersion === request.definition.definitionVersion &&
-            definition.contentHash === request.definition.contentHash);
+          const candidates = entries.filter(({ definition, publication }) => {
+            const scope = publication.proof.scope;
+            const { stage, ageBand, locale } = request.actualUse;
+            return definition.definitionId === request.definition.definitionId &&
+              definition.definitionVersion === request.definition.definitionVersion &&
+              definition.contentHash === request.definition.contentHash &&
+              scope.sceneCode === request.definition.sceneId &&
+              scope.scenePackageVersion === request.scenePackageVersion &&
+              scope.stages.includes(stage) &&
+              ageBand !== null && scope.ageBands.includes(ageBand) &&
+              scope.locale === locale;
+          });
 
           if (!candidates.length || candidates.some(entry => entry.suspended)) return null;
           for (const candidate of candidates) {
