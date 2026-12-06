@@ -108,3 +108,55 @@ This prerequisite branch intentionally contains no production/runtime implementa
 
 ### Acceptance
 GCR-014–018 use the finite internal/HTTP contract in [participant-goal-responsibility.md](contracts/participant-goal-responsibility.md), supplemented by the existing 004 and 003 projections. Explicit confirmation binds only one child action. A parent may save/confirm a Goal containing only their own responsibility or no child undertaking without new child participation. The existing legal adult positive and arbitrary private response negative must stay green. Any authority conflict or inability to isolate this narrow source at database and consumer boundaries stops the candidate before implementation.
+
+## Current Goal read projection — approval candidate, NOT ADMITTED
+
+This bounded addition continues the existing Phase 4 feature. Requirements GRR-001–009 below carry the earlier 2026-12-02 Goal read proposal; they are proposed downstream requirements, not API/Authority approval. Serve only the existing authenticated current management actor through CASE_READ/FAMILY_MANAGEMENT, with source/purpose disclosure checked separately. No other member or child gains full-Goal access.
+
+Prior to implementation: independently register real downstream topology for AUTH-V1T-139 and necessary finite read-proof production/migration paths; separately converge the Technical Authority API addition, the original POST-only spec/plan restriction and all declared artifacts through normal impact governance. No unimplemented-unit exemption, private predicate grant, new confirmation endpoint, client rule or borrowed caregiver eligibility is authorized by this candidate. Existing tasks, completion flags and #298 behavior remain unchanged.
+
+
+- **GRR-001**：已认证且获准的同案读取返回精确 Case identity/version 与当前 ACTIVE Goal 的稳定 `goal_id + version`。`goals.id` 是内部 version-row PK，不替代 public Goal identity。不得筛掉 NEEDS_REVIEW 后谎报无目标。没有可披露目标时保持批准的中性掩蔽，不曝光存在、数量、来源和原因。
+- **GRR-002**：只有获准正文可返回；正文至少承接现有 GoalContractInput 的目标、观察方法/窗口、保护条件、家长行动、复盘点、精确绑定。baseline/dependency/responsibility refs 和文字需要独立披露/用途证据；没有“Family 内全可见”默认。与当前 Formulation 的区别必须可表达，不能把旧 binding 改写为当前 F。
+- **GRR-003**：lifecycle、confirmation、persisted review_state 三维原样投影；既有确认 actor/time 只在受众允许时返回。确认历史不证明当前 execution basis，也不证明客户端上一命令成功。
+- **GRR-004**：READ、SAVE、CONFIRM 分别计算。READ 是访问授权，不依赖 GOALS/primary/A2010 等写前置；SAVE 资格绑定当前 confirmed/current、可用于目标的 exact Formulation，表示本次可尝试提交，未知用户内容仍由原 POST 验证；CONFIRM 资格绑定已经持久化且完整、当前、未确认的 exact Goal/version，并核对全部现行写前置。不得从 A2010 完成、Scene downstream.available、phase、旧回执或 GET 权限推出写许可。
+- **GRR-005**：读与写使用同一 server-owned predicate/owner facts，不复制规则。SAVE 不要求一般 A2010 完成；CONFIRM 独立核对绑定包、A2010 COMPLETED 和当前时间线/总结 READY。读不能执行 mutation 作为探测；受保护责任必须经过原私有 source predicate 的获批有限只读接缝。
+- **GRR-006**：一次一致授权快照内组合 Case、当前 F、Goal、公开资格。读不创建 Session、ai_run、Goal/version、Case event、业务 audit、idempotency slot、Scene node/artifact、Plan/Task/Reminder，不推进或重写状态。现有身份认证沿用，不为了跨设备再造领域状态机。
+- **GRR-007**：无效会话 401，资源不存在与已知无权同形 404，未知 DB/服务错误真实失败，不伪装空/权限拒绝。authorized empty 只在批准可披露无目标且实际证明时表达；掩蔽 null 不能被标成“你还没有目标”。动作失败或 unknown 不压成允许。
+- **GRR-008**：后续原 POST 不改变严格 SAVE/CONFIRM discriminator、If-Match、独立幂等命名和精确版本。GET 资格不是 capability token，POST 必须重新验证。更正/撤回/权限变化/并发后的最新读只能证明现状；请求归因仍需原命令回执，GET 不自动重放、不另造 receipt read API。
+- **GRR-009**：真实 HTTP/PG 验证无目标、保存、后继版本、确认、待复核、掩蔽与读取失败；正常 FE005 同案确认进入，模拟两个客户端/重登恢复，后续在批准环境完成真实设备与 #298 本人责任串验。未经新证据不得宣称完整 U07 或可上线。
+
+### Proposed increment decision ledger
+
+Planning-only candidate on `ceab3a8ff9ea2e0a21df49fc68708aa1f5559c36`. #330 changed delivery process and CI configuration, not the Goal business baseline. Spec Freeze: NOT RECORDED for this increment. Planning Freeze / Audit 1: NOT PERFORMED. Owner development authorization: NOT GIVEN. Audit 2 / implementation / technical delivery / production approval: NOT PERFORMED or NOT GRANTED. The appended plan and tasks are provisional review material, not permission to start implementation or completed Spec Kit stages.
+
+Existing approved facts below are constraints to carry forward, not new questions for the Owner. A new GET, its audience/content contract and public decision shapes remain Proposed even when their underlying gate already exists.
+
+| Proposed requirement | Existing authority/fact; no new decision needed | Increment still requiring approval or verification |
+| --- | --- | --- |
+| GRR-001 | Same-Case identity, public goal_id/version and current ACTIVE row are existing persistence facts. | Publish a current-Goal read operation and choose authorized empty versus neutral masking. |
+| GRR-002 | Existing Goal contract fields and original source/purpose boundaries remain authoritative. | Approve the exact public read shape and content scope for the existing management actor; no child/member grant is proposed. |
+| GRR-003 | Lifecycle, confirmation and review_state are separate; persisted history is not execution permission. | Freeze which actor/time and dependency details may be disclosed in the new response. |
+| GRR-004 | CASE_READ, CASE_SAVE_GOAL and CASE_CONFIRM_GOAL are existing distinct actions. SAVE and CONFIRM are distinct operations. | Approve the new read-side action result shape, including unavailable/unknown and attempt-only SAVE meaning. |
+| GRR-005 | Existing Goal/Formulation/Evidence/Consent/Safety/Compliance/A2010 owners retain their rules; no client eligibility. | Independently admit a finite protected-source proof bridge and verify same-truth behavior; no private EXECUTE grant. |
+| GRR-006 | Read/navigation must not change business state or create a command intent. | Verify the chosen snapshot and expiry/withdrawal protocol; distinguish private transient guard writes from business writes. |
+| GRR-007 | Authorization and infrastructure failure remain distinct; unknown cannot become success or no Goal. | Approve public masking/error/blocked reason disclosure using existing error contracts where applicable. |
+| GRR-008 | Original POST discriminator, If-Match, exact Goal/version, idempotency and write-time rechecks remain binding. | Verify new read projection preserves them; no new receipt or confirmation route is requested. |
+| GRR-009 | Actual PG/HTTP, contract and eventual real-platform evidence remain separate obligations. | Execute only after actual dependency admission; planned examples are not evidence. |
+
+Decision coverage: 9 requirements reviewed = 9 Proposed increments with explicit existing constraints + 0 rejected + 0 unreviewed. No requirement is admitted by this ledger. The smallest requested Owner choice is the management-only current Goal read and server action projection; existing write rules and roles require no re-approval. Normal Authority/API convergence and necessary independent registry admission still precede implementation.
+
+### Owner scope approval record — 2026-12-02, relayed by the coordinating work line
+
+The Owner replied “批准按这个范围推进” to the two bounded read projections: first audience is only the account already authorized to manage the Case; FE-003 may receive disclosable changes, next action or waiting, and approved help; FE-006 may receive the current Goal/version and separate SAVE/CONFIRM judgments. The coordinating work line relayed authorization to prepare and submit backend technical-document and development planning changes; merge remains a separate Owner decision. This records actual scope approval, not a new role, source-disclosure bypass, approved API schema, Spec Freeze, Planning Freeze, Audit 1, implementation authorization or merge authorization. The earlier Proposed decision ledger is preserved as the historical pre-reply state; its open public shape, proof and formal Authority-chain prerequisites remain open unless explicitly resolved by this approval.
+
+### Current read decision matrix — proposed clarification, not Spec Freeze (2026-12-06)
+
+The original management-only audience and product scope are inherited. The following are a bounded clarification of GRR-001–009, not an approved public DTO or a new permission. U18 is used only for existing disclosure/revocation/correction boundaries; this increment does not implement the data-rights system.
+
+- READ returns current authorized facts independently of write eligibility. The stable public Goal identity is goal_id + version; preserve the persisted exact F binding and current F as distinct facts. Internal row PK, protected raw refs and reasons that reveal hidden existence are not public fields. A proven and disclosable absence may be explicitly empty; absence of visibility is a neutral mask, not a claim of no Goal. 401 / uniform 404 / actual infrastructure failure retain separate meanings.
+- SAVE: even with no Goal, a current exact CONFIRMED/CURRENT F, legal GOALS/primary Case, actor-specific command authority and current required dependency/purpose/Consent/Compliance/Safety basis must be established. An existing unconfirmed Goal tied to an old F does not authorize use of that F; a new SAVE attempt can be evaluated only against the separately proven current F, without treating old refs as current. An active confirmed Goal blocks replacement. A necessary but restricted, missing or unverified dependency makes the affected decision UNKNOWN or BLOCKED, never ALLOWED. A positive SAVE decision is attempt-only against this basis, not validation of proposed content or its future evidence. Final POST revalidates all content, version and current gates.
+- CONFIRM: requires the exact persisted active unconfirmed Goal version, complete contract, same current F, current sources/dependencies, current command authority, A2010 COMPLETED on the current package and solution-stage READY. Any known blocking gate is BLOCKED; unresolved proof is UNKNOWN. If authorized disclosure of the reason itself is absent, release only the approved neutral decision, never a hidden source identifier or existence clue. A historical confirmation remains history, not a new CONFIRM action or execution permission.
+- Both reads share the existing Identity/Authz, Consent and Evidence owners; a response is eligible for release only at a defined owner-approved authorization/source boundary. For both winner orders, require: invalidation that wins before the boundary (Hard Disable/session epoch, token expiry, membership/participation/Consent revocation, source withdrawal/retraction) cannot expose the invalidated fact or positive action; a read that wins may only release what was authorized at its recorded boundary, and no subsequent POST gains authority from that GET. Exact serialization, clock/expiry check, public denial shape and owner-approved safe decision vocabulary remain pending. REPEATABLE READ alone is not proof of this contract.
+
+Public path/strict DTO/empty-mask/error reason allowlist and protected proof bridge still need actual Authority/owner convergence. The above matrix does not grant new database access, introduce a new source purpose, or permit protected proof from the existing caregiver reader. No task is commenced.
