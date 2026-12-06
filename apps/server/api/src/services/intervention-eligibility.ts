@@ -20,7 +20,6 @@ import {
 } from '@xiaoshuyin/domain';
 import {
   getExactInterventionDefinition,
-  insertInterventionDefinitionAudit,
   lockInterventionDefinitionChain,
 } from '../../../../../packages/domain/src/intervention-definition-repository.js';
 import { pinInterventionProtectedActorBinding } from '../../../../../packages/domain/src/intervention-protected-binding.js';
@@ -72,6 +71,7 @@ export interface InterventionEligibilityOwnerAdapters {
       definition: InterventionDefinitionExactRef;
       scenePackageVersion: string;
       requiredFactRefs: readonly string[];
+      validUntil: string | null;
     }
   ) => Promise<InterventionEligibilityInput['facts']>;
   readonly resolveParticipation: (
@@ -506,6 +506,7 @@ async function readCurrentInterventionEligibilityInTransaction(
             },
             scenePackageVersion,
             requiredFactRefs,
+            validUntil: boundaryCheck?.validUntil ?? null,
           });
           await boundaryCheck?.();
           await requireFamilyAction(tx, authorization);
@@ -678,32 +679,39 @@ async function insertEligibilityDecisionAudit(
   tx: pg.PoolClient,
   input: EligibilityInputs[1],
   result: InterventionEligibilityResult,
-  decisionTimestamp: number
+  decisionTimestamp: number,
+  boundaryCheck?: ProtectedInterventionBoundaryCheck,
 ): Promise<void> {
-  await insertInterventionDefinitionAudit(tx, {
-    familyId: input.familyId,
-    actorAccountId: input.actor.accountId,
-    eventType: result.allowed
-      ? 'INTERVENTION_ELIGIBILITY_EVALUATED'
-      : 'INTERVENTION_ELIGIBILITY_BLOCKED',
-    definitionId: input.definition.id,
-    metadata: {
-      definitionVersion: input.definition.version,
-      contentHash: input.definition.contentHash,
-      sceneId: result.sceneId,
-      scenePackageVersion: result.scenePackageVersion,
-      approvalProofRef: result.approvalProofRef,
-      approvalArtifactIdentity: result.approvalArtifactIdentity,
-      approvalProvenance: result.approvalProvenance,
-      approvalStatus: result.approvalStatus,
-      allowed: result.allowed,
-      reasonCodes: result.reasonCodes,
-      caseRevision: result.caseRevision,
-      formulationVersion: result.formulationVersion,
-      dependencyRevisionRefs: result.dependencyRevisionRefs,
-      decisionAt: new Date(decisionTimestamp).toISOString(),
-    },
-  });
+  const metadata = {
+    definitionVersion: input.definition.version,
+    contentHash: input.definition.contentHash,
+    sceneId: result.sceneId,
+    scenePackageVersion: result.scenePackageVersion,
+    approvalProofRef: result.approvalProofRef,
+    approvalArtifactIdentity: result.approvalArtifactIdentity,
+    approvalProvenance: result.approvalProvenance,
+    approvalStatus: result.approvalStatus,
+    allowed: result.allowed,
+    reasonCodes: result.reasonCodes,
+    caseRevision: result.caseRevision,
+    formulationVersion: result.formulationVersion,
+    dependencyRevisionRefs: result.dependencyRevisionRefs,
+    decisionAt: new Date(decisionTimestamp).toISOString(),
+  };
+  const { rowCount } = await tx.query(
+    `WITH current_clock AS MATERIALIZED (SELECT clock_timestamp() AS checked_at)
+     INSERT INTO business_audit_events
+       (family_id,actor_account_id,event_type,resource_type,resource_id,metadata)
+     SELECT $1,$2,$3,'INTERVENTION_DEFINITION',$4,$5::jsonb FROM current_clock
+      WHERE $6::timestamptz IS NULL OR checked_at < $6::timestamptz`,
+    [input.familyId, input.actor.accountId,
+      result.allowed ? 'INTERVENTION_ELIGIBILITY_EVALUATED' : 'INTERVENTION_ELIGIBILITY_BLOCKED',
+      input.definition.id, JSON.stringify(metadata), boundaryCheck?.validUntil ?? null],
+  );
+  if (rowCount !== 1) {
+    await boundaryCheck?.();
+    throw new ProtectedInterventionUseDenied('PROTECTED_USE_TIME_INVALID');
+  }
 }
 
 export async function evaluateCurrentInterventionEligibilityInTransaction(
@@ -732,7 +740,7 @@ export async function evaluateCurrentInterventionEligibilityInTransaction(
     packageInclusion,
     boundaryCheck
   );
-  await insertEligibilityDecisionAudit(tx, input, result, decisionTimestamp);
+  await insertEligibilityDecisionAudit(tx, input, result, decisionTimestamp, boundaryCheck);
   return result;
 }
 
@@ -754,7 +762,7 @@ async function evaluateInProtectedTransaction(
     boundaryCheck
   );
   if (audit) {
-    await insertEligibilityDecisionAudit(tx, input, result, decisionTimestamp);
+    await insertEligibilityDecisionAudit(tx, input, result, decisionTimestamp, boundaryCheck);
     await boundaryCheck();
   }
   return result;

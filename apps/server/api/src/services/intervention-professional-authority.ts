@@ -902,7 +902,9 @@ function scopeInterventionAuthority(
   return authority;
 }
 
-export type ProtectedInterventionBoundaryCheck = () => Promise<void>;
+export type ProtectedInterventionBoundaryCheck = (() => Promise<void>) & {
+  readonly validUntil?: string | null;
+};
 
 export type ProtectedInterventionLocalUse<T> = (
   tx: pg.PoolClient,
@@ -947,7 +949,7 @@ async function withProtectedInterval<T>(
     }
     const effectiveDeadline = earlierDeadline(deadline.validUntil, acquired.finiteDeadline);
 
-    const checkBoundary = () => fenceDeadline(tx, effectiveDeadline);
+    const checkBoundary = Object.assign(() => fenceDeadline(tx, effectiveDeadline), { validUntil: effectiveDeadline });
     await checkBoundary();
     const result = await localUse(protectedTx, acquired.witness, scopeInterventionAuthority(attempt, acquired.authorityProvider), checkBoundary, effectiveDeadline);
     await checkBoundary();
@@ -1030,7 +1032,9 @@ async function withProtectedSet(
     });
   }
 
-  const checkBoundary = () => fenceDeadline(tx, deadline);
+  const checkBoundary: ProtectedInterventionBoundaryCheck = Object.defineProperty(
+    () => fenceDeadline(tx, deadline), 'validUntil', { get: () => deadline },
+  );
   const nest = async (index: number): Promise<void> => {
     if (index >= acquired.length) {
       await checkBoundary();

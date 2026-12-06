@@ -174,10 +174,10 @@ export async function listCaregiverInterventionOptions(
           ));
         }
         await protectedScope.acquireSet(requests, async ({ items, checkBoundary: checkProfessionalBoundary }) => {
-          const checkBoundary = async () => {
+          const checkBoundary = Object.assign(async () => {
             if (!await draftDeadlineIsCurrent(client, sessionExpiresAt)) throwUnauthenticated();
             return checkProfessionalBoundary();
-          };
+          }, { validUntil: cutoffAt(sessionExpiresAt, checkProfessionalBoundary.validUntil) });
           await checkBoundary();
           const acquiredByDefinition = new Map(items
             .filter((item) => item.status === 'ACQUIRED' && item.authority !== null && item.witness !== null)
@@ -306,7 +306,7 @@ export function getCaregiverDraftVersion(
         protectiveFacts: undefined, sessionExpiresAt,
       });
       return withProtectedUse(client, protectedScope, {
-        actor: scope, familyId, caseId, definition: planRelease(plan),
+        actor: scope, familyId, caseId, sessionExpiresAt, definition: planRelease(plan),
       }, async (protectedUse) => projectCaregiverPlan(client, scope, caseRow, plan, {
         protectiveFacts, sessionExpiresAt, protectedUse,
       }));
@@ -416,6 +416,10 @@ async function persistProtectedCommand(
   return { action: 'EXECUTED', ...response };
 }
 
+function cutoffAt(sessionExpiresAt: Date, ownerExpiry: string | null | undefined): string {
+  return new Date(Math.min(sessionExpiresAt.getTime(), ownerExpiry ? Date.parse(ownerExpiry) : Infinity)).toISOString();
+}
+
 type ProtectedUseContext = {
   readonly authority: InterventionProfessionalAuthorityProvider;
   readonly boundary: ProtectedInterventionBoundaryCheck;
@@ -436,13 +440,19 @@ async function withProtectedUse<T>(
     actor: { accountId: string; personId: string };
     familyId: string;
     caseId: string;
+    sessionExpiresAt: Date;
     definition: { id: string; version: number; contentHash: string };
   },
   run: (use: ProtectedUseContext) => Promise<T>,
 ): Promise<T> {
   const request = await prepareProtectedInterventionUseRequest(client, input, productionInterventionOwnerAdapters);
-  return scope.protect(request, async (_tx, witness, authority, checkBoundary, validUntil) =>
-    run({ authority, boundary: checkBoundary, witness, deadline: validUntil === null ? Infinity : Date.parse(validUntil) }));
+  return scope.protect(request, async (_tx, witness, authority, checkBoundary, validUntil) => {
+    const boundary = Object.assign(async () => {
+      if (!await draftDeadlineIsCurrent(client, input.sessionExpiresAt)) throwUnauthenticated();
+      await checkBoundary();
+    }, { validUntil: cutoffAt(input.sessionExpiresAt, validUntil) });
+    return run({ authority, boundary, witness, deadline: validUntil === null ? Infinity : Date.parse(validUntil) });
+  });
 }
 
 /**
@@ -762,7 +772,7 @@ async function executeCaregiverDraft(
     const keyDeadline = prior ? Infinity
       : await lockConfiguredCaregiverProtectedWriteKey(client, command.action, scope.caseId, null);
     return guardedProtectedUse(client, protectedScope, {
-      actor: scope, familyId, caseId: input.caseId,
+      actor: scope, familyId, caseId: input.caseId, sessionExpiresAt,
       definition: {
         id: exactRelease.definitionId,
         version: exactRelease.definitionVersion,
@@ -1272,7 +1282,7 @@ async function executeCaregiverPlan(
     const keyDeadline = receipt ? Infinity
       : await lockConfiguredCaregiverProtectedWriteKey(client, command.action, scope.caseId, plan.id);
     return guardedProtectedUse(client, protectedScope, {
-      actor: scope, familyId, caseId: scope.caseId,
+      actor: scope, familyId, caseId: scope.caseId, sessionExpiresAt,
       definition: {
         id: plan.intervention_definition_id,
         version: plan.intervention_definition_version,
@@ -1524,7 +1534,7 @@ export function listCaregiverPlanTasks(
     let current = false;
     if (!historical) {
       current = await withProtectedUse(client, protectedScope, {
-        actor: scope, familyId: scope.familyId, caseId: scope.caseId, definition: planRelease(plan),
+        actor: scope, familyId: scope.familyId, caseId: scope.caseId, sessionExpiresAt, definition: planRelease(plan),
       }, async (use) => {
         const basis = await resolveExecutionFeedbackBasis(client, scope, kase, plan, protectiveFacts, use);
         const { rows: [transaction] } = await client.query<{ transaction_id: string }>(
@@ -1583,7 +1593,7 @@ export function recordCaregiverPlanCheckin(
     const keyDeadline = prior ? Infinity
       : await lockConfiguredCaregiverProtectedWriteKey(client, command.action, scope.caseId, plan.id);
     return guardedProtectedUse(client, protectedScope, {
-      actor: scope, familyId: scope.familyId, caseId: scope.caseId, definition: planRelease(plan),
+      actor: scope, familyId: scope.familyId, caseId: scope.caseId, sessionExpiresAt, definition: planRelease(plan),
     }, async (use) => {
     let history = await readFeedbackCollection(client, scope, plan.id);
     await requireFeedbackGoalDisclosure(client, scope, plan);
