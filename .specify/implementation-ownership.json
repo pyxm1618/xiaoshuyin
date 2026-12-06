@@ -2345,6 +2345,32 @@
           "018-professional-retrieval-gold-dataset"
         ]
       }
+    },
+    {
+      "id": "decision-response-validation-032",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/decision-response-release/decision.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "032-decision-response-release-foundation"
+        ]
+      }
+    },
+    {
+      "id": "response-release-validation-032",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/decision-response-release/release.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "032-decision-response-release-foundation"
+        ]
+      }
     }
   ]
 }
