@@ -755,7 +755,8 @@ Rules:
 6. No extra public route is added merely to simplify tests.
 7. A200401 is never addressable as a node endpoint.
 8. (R07, final bounded remediation) GET node additively returns `content` and `targetCatalog`; no new public route is added.
-   - `content` is the backend-owned content projection for the requested node. It is `AVAILABLE` only for content that already exists in the frozen product Authority (the initial A2001 explanation and invitation in §8.5, the A2002 explanation and three choices in §8.6, the five A2003 family interview fields in §8.9, the A3002 target-selection question, the A3000/A30x3 help content, and the A30x0 target pages). Professional questionnaire content without an approved version (A1001 / 01002 / 01003) and unregistered nodes return `UNAVAILABLE` with the exact `missing` list; the runtime never fabricates questions, options, dimensions or provenance.
+    - **Current R07 runtime baseline (historical implementation truth, not the B04 acceptance target):** `content` is the backend-owned content projection for the requested node. The existing A2001/A2002/A2003, A3002, A3000/A30x3 and A30x0 content remains unchanged. At the B04 planning baseline, A1001 / 01002 / 01003 / 01000 still return `UNAVAILABLE` with their current exact `missing` list. This records actual code behavior, not a professional-material finding or permission to broaden unavailable nodes.
+    - **Frozen B04 A1001-only acceptance contract:** the sole normative matrix for this increment is Scenario 38 below. A1001 product-fact explanation and shared input contract are distinct from professional questionnaires/scoring/diagnostic interpretations. A valid registered A1001 product-source/content-version binding SHALL yield the readable product-fact content specified there; absent, malformed or mismatched binding SHALL NOT yield available content or invented provenance. 01002/01003/01000 keep their current availability and gates, without new content publication. Read availability grants no write or automatic progression. Existing authorization, package, mutation/version, Safety, Consent, Compliance, Evidence and routing contracts remain unchanged. Spec Freeze is not Planning Freeze, Audit 1, development authorization or runtime delivery.
    - `targetCatalog` is non-null only for A3002 and lists the ten canonical target codes with display names, mandatory basis, the Case-specific mandatory judgment, current selection state, target revisions, `catalogVersion`, Authority provenance and structured `MANDATORY_TARGETS_UNSELECTED` guidance. When the 01002 / 01003 integrated triage evidence is unavailable the catalog reports `mandatoryStatus: UNAVAILABLE` with an `INTEGRATED_TRIAGE_EVIDENCE` missing item; a normal empty selection is never treated as a defect.
    - The mandatory judgment reuses the same rule that enforces target submission; an unselected mandatory target still fails A3002 with `TARGET_SELECTION_INVALID`.
 
@@ -1102,7 +1103,19 @@ The node read delivers `content` for the requested node and `targetCatalog` for 
 35. **No-model regression**: the full canonical Assessment fixture reaches all intended Slice 12 branches without model/network routing.
 36. **Scope negative**: changed-file review proves no A3000+, Goal/Plan, AI/RAG, notification runtime, second Scene, second manifest or second idempotency store was added.
 37. **R07 content delivery**: the A3002 node read returns the frozen ten-option target-selection question and a catalog whose mandatory set matches the 01002/01003 rule; an unselected mandatory target is rejected on submission while a normal empty selection is not an error.
-38. **R07 fail-closed content**: A1001 / 01002 / 01003 and unregistered structured nodes return `UNAVAILABLE` with the exact `missing` list; no professional content is fabricated.
+38. **R07 fail-closed content and frozen B04 A1001 facts:** the following is the sole normative acceptance matrix for FR-FACT-01–06 and §12 API item 8. It replaces only the prior blanket A1001-unavailable acceptance; it does not alter unrelated historical acceptance or claim current implementation delivery.
+
+    | ID | Input / condition | Required outcome / evidence |
+    |---|---|---|
+    | B04-38-A | Authorized current A1001 node read with a registered product-fact definition bound to the actual product source, section and content version | `content.availability = AVAILABLE`, `authorityKind = PRODUCT_FROZEN`, non-empty family-readable `body`, `question = null`, `missing = []`; provenance identifies `Docs/V1产品需求.md`, v3.9, blob `139cbe39153fcc5303b46a9d0f2b77e37a547030`, its A1001 table row and the definition's own content version. A1001 has no target catalog. The explanation covers broad devices, optional reported age, three separate purposes, recent-two-week average daily duration, the three functional impacts and supported estimate/unresolved inputs. No score, threshold, diagnosis, recommendation, invented approval or internal developer instructions appear. |
+    | B04-38-B | A1001 definition/source binding absent, malformed, mismatched, or content version absent/mismatched | No positive content result. For an otherwise legal read returning content, `UNAVAILABLE`, null body/question/authority/provenance and an exact truthful `missing` list; existing request/scope/package errors remain errors. No fabricated source, fallback text, client reconstruction or automatic node completion. Missing product registration/version is not reported as missing consultant authorship or professional qualification. |
+    | B04-38-C | Publish the existing A1001 input contract through the established Zod/OpenAPI generation chain | One shared schema and derived request-input type, consumed by the service and projected as a named generated component, with no `any`/empty-schema substitute. Preserve strict objects, devices normalization, unions, bounds, age/band refinement and all old legal payloads; keep generic response outer shape and public routes. Generation and contract checks must verify the same input shape; server-only cross-field refinement stays enforced. No frontend implementation or generic form metadata is introduced. |
+    | B04-38-D | Existing valid devices, purpose durations, impacts and optional fields; estimated, zero and unresolved answers | Exact mappings in the FE004 field-limit table below; three purposes and impacts stay independent. Duration zero is a known value; estimates retain ESTIMATE; unresolved answers carry no substituted number/Boolean/certainty. Device duplicates retain existing deduplication. Evidence uses the bound target and authenticated source, remains unconfirmed user/relay statement and is not a verified Fact. Existing legal A1001 completion/routing is preserved; unresolved downstream required Evidence is not a normal triage outcome. |
+    | B04-38-E | Empty/unknown devices, bad enum, extra keys, missing required purpose/impact, invalid union, out-of-bound value, or band with absent/out-of-range reported age | Existing `SCENE_RESPONSE_INVALID` rejection with no partial business effects. Devices have no unresolved-state representation: unknown devices cannot be sent as OTHER, an empty list, a new state or fabricated known device; the incomplete answer remains unsubmitted. Do not pretend it was persisted. No under-six band or universal age rejection is added. |
+    | B04-38-F | Authorized reads/retries plus rejected mutation, cross-family/nonmember, cross-Case/target substitution, stale mutation expectations or package, Safety/Consent/Compliance denial | GET has zero business writes and preserves its existing read policy/current version projection; it does not gain mutation-only expected-version or progression guards. Mutations retain their existing applicable authorization, primary Case, target, node reachability, revision/package, Safety/Consent/Compliance, idempotency and atomicity behavior. Content visibility does not authorize submission; rejected commands have no partial business outcomes. |
+    | B04-38-G | 01002, 01003, 01000, unregistered content, or proposed professional extension of A1001 | Existing unavailable content and exact current missing projection remain for 01002/01003/01000 and unregistered content; no publication, new professional dimension, score, cutoff, clinical explanation or approval is introduced. Existing 01002 max-two/A-plus-F, 01003 single-choice, both-F priority, Evidence history, integrated triage and no-default rules remain unchanged. Original consultant material is reused as source, not questioned for credentials and not converted into a publication record. |
+
+    Required evidence after development authorization: deterministic content/source-negative and schema/mapping tests; real PostgreSQL/HTTP authorized-read and rejected-write side-effect verification; generated OpenAPI/type/contract checks and the relevant existing routing/gate regressions. Planning experiments, old 13-case isolated checks and unrelated CI are not delivery evidence. R07-REG-04/R07-CONTENT-03 may be reconciled to this matrix only in the subsequently authorized implementation with stronger positive/negative coverage, not merely edited to turn the old expected failure green.
 
 > Scenarios 37–38 were added by the final bounded remediation R07 and are additive to Scenarios 1–36.
 
@@ -1337,3 +1350,64 @@ V1-D42 and V1 Technical Design §12.6 and §40 require current exact Professiona
 After resolving external approval, the server protects the current Case and locks the exact Staff assignment in the final release transaction. It resolves the same publication again under those locks and withholds the asset if the authority withdraws or changes the proof before the release decision. Current validity uses the database clock at the release decision. FAQ also requires the same active Contract version as the first authorized read. A4002's product-frozen template remains governed by its existing route and content rules.
 
 V1-C43 and V1 Technical Design §18.3 and §27B.3 require current Compliance evaluation before A4003 simulation responses are released, including responses saved by settled commands. The adult-only audience in V1-C40 applies to live training and any saved simulation text even if the current feature policy uses baseline minor access. Missing or unresolved applicability blocks release of saved simulation text. The server retains the settled result without running the command again. When a policy requires a usage reminder, the feature remains blocked until reminder enforcement exists.
+
+## FE-012 current phone-use agreement versions
+
+Phase 2, PHONE_USE_CONTRACT. A4010, A4011 and A4012 (V1-C07, V1-D24, V1-D26 and V1-D41; Technical Design §§12.6, 28.6, 29.3).
+
+- The authorized current read must distinguish the family's ACTIVE agreement from the independent open DRAFT or PENDING_CONFIRMATION in the same Case. Each visible version retains its identifier, version, draft revision and review state. One signature does not replace the ACTIVE agreement. The second valid signature atomically replaces it and closes the open revision.
+- Stored ACTIVE status alone does not establish current execution eligibility. The read must distinguish a valid execution basis from ACTIVE status under review, Safety Hold, loss of applicable Case or Scene eligibility, invalid upstream dependencies, or loss of child participation or applicable consent. Current read authorization still governs disclosure to each viewer. Previously confirmed versions and confirmation provenance remain historical facts.
+- Preserve the existing single-version current response for clients using that contract. This read changes no command, release decision, eligibility rule, execution period interpretation, professional content or historical artifact.
+
+
+## FE004 product fact collection — B04 A1001 SPEC FREEZE（2026-12-04）
+
+本节是原Scope012/Phase2、原PR #339的A1001-only增量。Planning AI 1已完成Specify/Clarify，冻结本节FR-FACT-01–06、真实字段限制和Scenario38唯一窄矩阵；§12 API第8项引用同一矩阵，不另设验收源。核实基线HEAD为53438c2e4a2d34346952be3ff48fb9877ce35734，已包含origin/main d7ae2d18dfe057afba55e3f16a14035540fe7480及#341原稿规则。原2026-12-02/03 Draft与Owner继续规划授权为历史输入，不是开发授权；精确编辑后Spec Blob由Spec Freeze阶段记录绑定。
+
+上游为U05、V1-C02/C03/C21、V1-D01、当前产品A1001/01002/01003及文档使用规则5–7，技术§7.2、§12.2/§12.3、§27/§28、§38。产品blob为139cbe39153fcc5303b46a9d0f2b77e37a547030，V1技术设计blob为f84ed89710bf040500f520e5b6e82362c2cd5a26，总产品blob为97c69bb8d9c7c42070f5763fe81a3ab1ae2ecf29，总体技术架构blob为f2e1589e3f87d1970f5ce342887fc7d3bf95dee4。四份Authority不变，不改Docs、注册表、生产/测试代码或历史无关内容。原T1210 Evidence语义保留，仅收敛A1001事实呈现和单源输入合同。
+
+这次仅Spec Freeze；未完成Planning AI 2的Plan/Checklist/Tasks/Analyze/Audit 1/Planning Freeze，未获新增实施准入。原§24–27的历史Audit 1及Implement Gate不适用于FR-FACT新增量，也不替代独立Audit 2、Owner merge或生产批准。
+
+### 用途判定和当前可直行证据
+
+A1001现行产品正文（Docs/V1产品需求.md:858–885）明确要求设备、三用途、最近两周分用途时长、睡眠/学习必要事务/现实活动影响及用户来源/估计。咨询师Word原稿Docs/reference/沉迷手机_需求文档.docx（blob bdddb923344b1ded34f846ab30333f53b34c580f，word/document.xml段落66–108）给出行为评估、年龄、最近两周、用途解释及不清楚时长可估计；对应镜像Docs/reference/legacy-digital-use-requirements.md:92–125。原稿“不包括电脑”及总时长标签匹配已被产品正文显式修订，不能回退。原稿段落71的“平均zh每天”只作原文追溯，不照搬病句；无须追问作者、机构或证照。01002原稿段落113–144及01003段落149起对应产品正文889–940；本增量不改变两题。
+
+现有FR-005、§8.2及私有A1001Response支持这些记录语义，但不是每个字段都支持未知/来源/估计。冻结采用下表的真实限制，不增加schema状态；A1001事实记录/等义说明不是新量表或专业判断，不制造专业发布记录。当前代码仍整节点不可用；Scenario38现在只将A1001事实范围改为明确验收目标，实施与测试调整须后续准入。
+
+01002/01003分别有原题/原A–F选项及用户报告、选择数、分流的产品来源；准确转录不自动批准任何专业用途。两节点保持各自现行受审范围和门禁，本A1001增量不另作用途裁决、改变可用性或发布题面。真正专业问卷/维度、评分、cutoff、临床/诊断解释、干预建议或Safety专业规则仍受使用规则5真实批准版本门禁，不能以PRODUCT_FROZEN一概放开。01000与其它专业包保持原门禁。
+
+- FR-FACT-01 [UPSTREAM:U05,V1-D01;A1001;原FR-005] A1001只给家长简明事实说明和真实字段映射；正文不照搬“记录/至少/向用户说明”等开发指令，也不出现Evidence、专业阈值、schema/字段路径等内部字样。保留真实产品来源与独立产品事实内容版本，question为null；不得赋予虚构专业provenance、approved或诊断含义。家长说明冻结为：“你好，我们先了解一下孩子的数字设备使用情况。请告诉我们孩子现在用哪些数字设备；也可以填写你了解的孩子年龄。请分别填写最近两周平均每天用于学习、查资料或作业，必要联系，以及娱乐、游戏、视频或社交等非学习活动的时间，并说明是否影响睡眠、学习或必要事务、日常线下活动。时长可以填估计值；不清楚或暂时不想回答的时长、影响项目，可以如实标明。若还不清楚用了哪些设备，可以先不提交，不必猜测。”设备/用途/影响标签按真实字段表展示，不添加专业建议。
+- FR-FACT-02 [UPSTREAM:V1-C02/C03;A1001;原FR-003/005] 既有私有A1001Response需沿现有contracts schema单源发布，服务消费同一schema；导出请求输入推导类型并经正式生成链投影命名组件，供后续前端专用事实控制消费。本增量不实现前端。保持当前合法payload、dedup/校验和持久来源语义。保留generic response外层旧用法，不新增路由或通用表单框架，不复用A2003 interview。不能用手写第二套字段类型、空schema或untyped any替代单源强类型。
+- FR-FACT-03 [UPSTREAM:A1001;原FR-005] 设备、三用途、分用途时长、三项影响必须逐字段按下表映射，state/certainty仅在现有支持字段使用；不以总时长/历史band给出判断。不知道/未采集/拒绝/不适用不补值；用户报告年龄不覆盖合规年龄。设备未知保持未提交，不伪造OTHER或新增未知payload；首批不新增历史band控件，旧band仅按既有reportedAgeYears 6–18校验继续接受，不新增档位边界数值计算或创造6岁以下band/统一最低年龄。
+- FR-FACT-04 [UPSTREAM:01002/01003;原FR-006/007/008] 保留两节点现有内容可用性、原文/原选项及既有使用后果，依据上述原稿与产品正文；本增量不另行审定、索取材料、放开题面或声称已有专业发布。保留原始用户选择和未知/拒答等真实状态。01002最多两项、A不排他且可与F并选、含F既有01005优先；01003单项、其F在01002非F后保持01006路由；双F仍01005优先且不丢01003来源。不得把F视为临床确诊、重写标签或新增评分/阈值/专业解释。
+- FR-FACT-05 [UPSTREAM:使用规则5–7,V1-C21;原FR-015/016/019] 事实内容可见性不改变actor/Family/Case/target/当前版本、node可达性、Safety/Consent/Compliance、幂等及原子门禁；GET无业务写并保持现有读策略，提交在既有入口重验。不把写门禁扩成新增读拒绝，不把可读当可写。PRODUCT_FROZEN不是专业资格；01002/01003/01000保持当前可用性和门禁，真实专业判断/用途仍受其真实版本发布记录约束，不制造批准、全局跳过专业门禁或把发布问题列为专业素材缺口。
+- FR-FACT-06 [UPSTREAM:U05;原Scenario38/R07] Scenario38为唯一已冻结窄矩阵，§12 API第8项与本节只引用它；只替换A1001整节点不可用的历史验收，不删除保护或改变其它节点。原R07-REG-04/R07-CONTENT-03测试在代码未实施前仍是实际历史行为证据；未来仅依本矩阵、后续Planning Freeze/Audit 1及Owner开发授权同步实现和更强反例。既有13项隔离schema检查不是官方PG/HTTP/CI或正式前端验收。
+
+### Acceptance traceability（只引用Scenario38，不是第二验收源）
+
+| 历史范围 | 已冻结窄目标 / Scenario38 | 保留/新增防护 |
+|---|---|---|
+| R07-REG-04 / A1001整体不可用 | A、B、G：仅A1001产品事实说明可用 | 产品来源/版本正反例；01002/01003/01000及专业扩展保持不可用 |
+| R07-CONTENT-03 / A1001 body=null | A、B、F：授权实库读事实内容；非法绑定不发布 | 原读策略、零业务写、命令门禁和失败零部分副作用 |
+| 私有A1001Response / generic responses.response | C、D、E：单源请求输入schema与生成组件 | 旧合法payload、严格校验/去重、现有状态与真实Evidence来源；不新增设备未知状态 |
+
+### 真实字段限制（FR-FACT-02/03，Scenario38 C–E引用）
+
+核实源码apps/server/api/src/services/digital-use-node-semantics.ts:87–147（blob 60e512ab63f2ece1e634ac12c9a15db93daf5f50）及:264–401；packages/contracts/src/digital-use-assessment-schemas.ts:128–198、280–288（blob d906945bef7557c86e649882bf6e2efb36b87d99）。当前公开response仍为record<string, unknown>，未发布A1001专用输入组件；content只有既有body/question/provenance等，不存在A1001表单元数据，不能复用A2003 interview。当前内容不可用来源packages/scenes/digital-use/digital-use-node-content.ts:316–336、442–453（blob f2e9d6165a35b57e69364b49de35906416bc5bc2）。
+
+| 现有输入 | 冻结的事实映射 / 真正支持范围 |
+|---|---|
+| reportedAgeYears? | 可选整数0–150；用户了解的年龄，无state/来源请求字段，不覆盖合规年龄；写入USER_REPORTED_EVIDENCE_ONLY。 |
+| devices | 必需非空枚举数组PHONE/TABLET/COMPUTER/GAME_CONSOLE_OR_DEVICE/OTHER_RELATED_DIGITAL_DEVICE，去重；标签为手机/平板/电脑/游戏机或游戏设备/其它相关数字设备。没有state、certainty或未知设备值；OTHER只表示已知相关设备，未知设备不提交。 |
+| purposeDurations | 必需三个独立键learningResearchHomework / necessaryContact / entertainmentGamingVideoSocialNonLearning；标签为学习、查资料或作业 / 必要联系 / 娱乐、游戏、视频或社交等非学习活动；均为最近两周平均每日时长。KNOWN必须有finite minutesPerDay 0–1440和certainty EXACT或ESTIMATE；这些数值界限是现有输入约束，不是专业时长阈值。 |
+| functionalImpact | 必需sleep / studyOrNecessaryAffairs / realWorldActivityDisplacement三键；标签为睡眠 / 学习或必要事务 / 日常线下活动；KNOWN只有impacted布尔，没有certainty字段。记录家长报告而非模型判断。 |
+| DurationAnswer / ImpactAnswer unresolved | UNKNOWN/NOT_COLLECTED/DECLINED/NOT_APPLICABLE时严格只有state；不能同时带数值、impacted或certainty。不把NOT_APPLICABLE自动解释成无影响。 |
+| totalDuration? | 可选同一DurationAnswer，仅辅助总时长；不要求等于三用途之和，不自动合成或增加跨用途总和校验。 |
+| historicalDurationBand? | 可选A–D，当前仅验证reportedAgeYears存在且6–18；不按分钟自动推导band，不新增控件、边界算分或新年龄阈值。旧合法payload继续接受。 |
+| 来源 / actor / target / Case | A1001Response没有source请求字段；后端既有recordTargetStatement从绑定target及actor产生GUARDIAN_RELAY或OTHER_MEMBER_RELAY，sourcePersonId为actor、UNCONFIRMED、occurredTimeState UNKNOWN；各事实分别引用assertions，非并行事实JSON/已确认Fact。 |
+
+### Spec Freeze结论与后续门禁
+
+本窄范围产品/架构未决歧义为0：现有字段的表达限制已通过保留原合同、未知设备不提交而非新增状态明确关闭；没有必须新增且缺咨询师依据的专业判断，不索取素材，不伪造专业发布。Plan须由Planning AI 2根据此精确Spec Blob继续，选择并验证实际内容版本/生成组件工程投影；若生成链无法无损表达请求输入，应报告技术阻断，不退化为any或改变本验收。相关Plan/Checklist/Tasks/Analyze/Audit 1/Planning Freeze和Owner开发授权尚未在本增量完成，实施、真实PG/HTTP/CI及生产/微信验收均NOT VERIFIED。
+
+规范任务入口仍为[tasks.md 的 FE004 A1001 product fact collection 区段](tasks.md#fe004-a1001-product-fact-collection)；这里只交接冻结Spec，不修改任务、勾选历史任务或替Planning AI 2/Audit 2记录结论。PR阶段记录由父会话发布，绑定编辑后Spec Blob与本基线Head；不以本文中的历史准入或Spec Freeze本身授权开发。

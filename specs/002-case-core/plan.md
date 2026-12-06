@@ -1205,3 +1205,11 @@ Current Main 07aa584f491cbed2214a05575403417a2bc5b2dc。#336/#343 已合并并�
 **最小并行安排**：源责任域各自提供具名可定位代码/合同行为及验证回执，002 负责聚合、Case 授权和默认接口兼容。AUTH-V1T-139 当前为 IMPLEMENTED 且有真实下游；共享 Authority 及 OpenAPI 只由统一协调方完成一次正常 convergence，禁止 #334/#335 各自变更同一 Authority 或自授 Registry。现有 cases route/domain/shared OpenAPI 已有 002 归属；如仅用已授权路径且 owner 合同已有效则候选 Mode A；如必须新建未授权有限路径则 Mode B。没有确定具体新路径/授权前不臆造迁移或预留。
 
 **状态**：Scope 与现有接口约束继承；本段仅为待审核技术澄清及验收准备。Spec Freeze、正式 Planning AI 2 Checklist/Analyze/Audit 1/Planning Freeze、Owner development authorization 均未取得；r2-tasks 仍全未执行。实际合并后验收不替代新增 API/域合同；无源的正向结果继续阻断。
+
+
+### R2 2026-12-06 Main 治理核实补充（承接原规划，非批准/冻结）
+
+- Main 已含 #336（真实 AUTH-V1T-139 消费拓扑）及 #338（有限 Authority-only 兼容机制）；`AUTHORITY_ONLY_COMPATIBILITY_V1` 是本工作线与 #334 的共同真实前置。当前 `.specify/authority-139-compatibility.json` 的 transitions 为空，未授权具体转换。
+- 应由共同 Authority 协调工作一次形成精确技术文档转换、002 Case 与 Goal 的实际 Requirements selector 变更、两个固定 normative contract test subjects、旧/新 blob 与受影响 selector 摘要和 11 个不变消费者的实际兼容证据。使用 #338 已存在的解释器，不要求 11 个无影响消费者作空洞修改。仅在 Owner 批准精确转换后，按现行 machine gate 独立完成 policy-only 登记与后续 Authority-only 候选；不在本 PR 自我授权，不生成未实现接口，不修改运行时代码。
+- R2 现有追加条款尚未进入 `## Requirements` 注册 selector；正式 Authority 候选必须将实际获批需求纳入该 selector，保持旧要求/历史任务。显式 opt-in 回访视图必须保留默认 CaseResponse 七字段及严格既有 GET 兼容性；此前讨论的独立 return-summary 路径只是未批准候选，不作为既定接口，优先以 #338 的明确兼容约束协调正式传输合同。来源用途与真实基准、撤回时序、具体 action eligibility 及公开 Safety/Referral 依据均须具名责任方验证。
+- 本次 Main 同步仅因实际 Spec Governance run 47629428221 使用旧 Base 对最新合成树计算差异，误包含 Main 已合并的生产与 Registry 变更而失败；最新合格 Main 已核实六项通过。以 Main 树为底仅覆盖本 PR 三份规划文件，保持历史 tasks.md 与 W1 不变。新 CI 需独立核实，不沿用旧结果。本次不是 Spec Freeze、Planning Freeze、Audit 1 或开发授权。

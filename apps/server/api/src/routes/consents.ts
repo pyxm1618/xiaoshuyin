@@ -31,6 +31,7 @@ import {
   insertAuditEvent,
   markProblemFormulationsForConsentReview,
   isFamilyMember,
+  lockFamilyForPrimaryDecision,
 } from '@xiaoshuyin/domain';
 import { resolveCurrentFamily, requireCurrentFamily } from '../family-context.js';
 import { requireFamilyAction, requireSelfAction } from '../authz.js';
@@ -186,6 +187,49 @@ export function registerConsentRoutes(
 
           await setFamilyContext(tx, familyId, personId, 'GUARDIAN_CONSENT');
 
+          // T074: authorize the exact target without taking a Consent/profile
+          // lock. Reuse the existing guardian-only, family-scoped repository
+          // read so malformed historical evidence remains revocable as before.
+          const preliminary = (await getConsentsByFamily(tx, familyId)).find(
+            (record) => record.id === consentId.toLowerCase()
+          );
+          if (!preliminary) {
+            const err = toHttpError('FORBIDDEN', 'Consent not found');
+            throw Object.assign(new Error(err.message), err);
+          }
+          await requireFamilyAction(tx, {
+            accountId,
+            personId,
+            familyId,
+            action: 'GUARDIAN_CONSENT_REVOKE',
+            purpose: 'GUARDIAN_CONSENT',
+            resource: { type: 'CONSENT', familyId, consentId },
+            guardianPersonId: preliminary.guardian_person_id,
+          });
+
+          // Goal/Plan consumers already acquire Family before downstream rows
+          // and Consent. The successor INSERT also needs a Family FK lock;
+          // holding Consent before this fence creates a real reverse wait.
+          if (!await lockFamilyForPrimaryDecision(tx, familyId)) {
+            const err = toHttpError('FORBIDDEN', 'Consent not found');
+            throw Object.assign(new Error(err.message), err);
+          }
+          if (await requireCurrentFamily(tx, personId) !== familyId) {
+            throw Object.assign(new Error('Not in family'), {
+              statusCode: 403, code: 'NOT_FAMILY_MEMBER',
+            });
+          }
+          await requireFamilyAction(tx, {
+            accountId,
+            personId,
+            familyId,
+            action: 'FAMILY_READ',
+            purpose: 'GUARDIAN_CONSENT',
+            resource: { type: 'FAMILY', familyId },
+          });
+
+          // Re-read scope, guardian and the exact current chain under the same
+          // fence. The preliminary read is not mutation or stale-state authority.
           const lockedChain = await lockGuardianConsentChainHead(tx, consentId);
           if (!lockedChain) {
             // Frozen OpenAPI declares no 404 for this endpoint.

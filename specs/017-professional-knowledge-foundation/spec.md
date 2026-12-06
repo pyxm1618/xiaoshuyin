@@ -1,5 +1,16 @@
 # Slice 17 — Professional Knowledge Foundation — Current-Main Formalization
 
+## Phase 5 D6 dependency supplement — protected internal publication use
+
+This additive technical scope projects V1-C34/C35/C37, V1-D42, V1-X01 and Technical §§12.6/13.1/28.10/32.9A/40. It does not change the historical RR consumption contract, create professional approval/qualification, or authorize #320 branch edits. The Owner approved bounded admission preparation on 2026-12-05, not implementation or production release.
+
+- **PKU-01 — Exact internal witness.** Resolve only a unique existing published Knowledge version and immutable approval evidence whose body/source/semantic/package/definition bindings actually cover the requested asset. Missing, ambiguous or inexpressible bindings fail closed. Recorded evidence is not a new approval issuer or qualification authority.
+- **PKU-02 — Protected local interval.** A new RC-only local entry pins the exact publication version and current reviewer Account/Staff authority through a single authorized transaction containing the approved facts read and final decision. It rejects RR/SERIALIZABLE, stale revisions, expired authority and all lock failures; no new blocking acquisition is added. Use SHARE NOWAIT and AUTH_ACCOUNT try-locks, then a fresh separate RC statement. Existing RR consumers and 058/060 remain unchanged and gain no new guarantee by implication.
+- **PKU-03 — Finite database authority.** Implement the guard only through a narrowly scoped fixed owner-controlled SQL function with FORCE RLS, fixed search_path and exact tuple checks. Family UPDATE/Staff inventory/ADMIN/role-switch privileges remain absent. The candidate migration path is `072_professional_publication_use_guard.sql`, solely owned by 017 only after the separate Owner-merged admission takes effect.
+- **PKU-04 — Independent external facts and verification.** Qualification/proof-source current/revoke/use authority remains independently validated; internal locks do not serialize an unconnected external issuer. Synthetic mechanism tests may proceed after technical admission without real approval, but real provider absence never executes the production callback. Prove each local mutation ordering, cross actor/reviewer races, wall-clock expiry and rollback; production qualification/approval status is separate from technical delivery.
+
+The bounded [Plan/Checklist/Tasks/Analyze](../phase5-d6-real-external-authority-content/contracts/internal-publication-use-plan.md) details IPU-01–08, mutation coverage and verification. PKU-01 maps IPU-01/02, PKU-02 maps IPU-03/04/06, PKU-03 maps IPU-05, PKU-04 maps IPU-07/08. Planning Freeze remains pending the exact changed-artifact Audit 1; no implementation is admitted by this supplement alone.
+
 > Repository: `pyxm1618/xiaoshuyin`  
 > Feature: `017-professional-knowledge-foundation`  
 > Phase: Phase 3 Entry / current-main reconciliation  

@@ -1,10 +1,17 @@
 import { createHmac } from 'node:crypto';
 import type pg from 'pg';
-import type { z } from 'zod';
+import { z } from 'zod';
 import { sql } from 'drizzle-orm';
+import { getComplianceProfileForUpdate, getConsentRecordForGate } from '@xiaoshuyin/compliance';
 import {
   type CaregiverDraftVersion, CaregiverDraftVersionResponse, type CaregiverInterventionOptions,
   type CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, type CaregiverPlanProposalRequest,
+  type CaregiverPlanConfirmationRequest, type CaregiverPlanFeasibilityRequest, CaregiverPlanFeasibilityResponse,
+  type CaregiverPlanVersion, CaregiverPlanVersionResponse,
+  type CaregiverCheckin, CaregiverCheckinRequest, CaregiverCheckinReceipt,
+  CaregiverExecutionTaskCollection, CaregiverExecutionFollowupCollection,
+  CaregiverOpenReviewRequest, CaregiverReviewOpenView, CaregiverReviewCollection, CaregiverReviewSourceIndexEntry,
+  CaregiverReviewPlanSnapshot, type CaregiverReviewSnapshot,
 } from '../../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
 import {
   canonicalJson,
@@ -17,16 +24,28 @@ import {
   lockCurrentProblemFormulation,
   lockFamilyForPrimaryDecision,
   hashPayload,
+  type CaseRow,
   type InterventionEligibilityResult,
+  type InterventionGateState,
 } from '@xiaoshuyin/domain';
-import { caregiverOwnsDraftBaseline, readExactCaregiverDraft, readCaregiverDraftSelection, latestCaregiverDraftVersion, writeCaregiverDraft } from '../../../../../packages/domain/src/caregiver-action-plan.js';
+import { checkCaregiverPlanConfirmation, decideCaregiverPlanFeasibility, caregiverOwnsDraftBaseline, readExactCaregiverDraft, readCaregiverDraftSelection, latestCaregiverDraftVersion, writeCaregiverDraft,
+  readCaregiverExecution, readCaregiverFollowups, resolveCaregiverFeedbackSources, writeCaregiverCheckin,
+  readCaregiverReviewSourceIndex, readCaregiverCaseReviews, writeCaregiverCaseReview,
+  type CaregiverFeedbackSourceRef } from '../../../../../packages/domain/src/caregiver-action-plan.js';
+import { getProblemFormulationByVersion, toProblemFormulationDto, resolveConflictGroup, resolveEvidenceRefs,
+  listFormulationAccessibleEvidenceRefs, type EvidenceRef } from '../../../../../packages/domain/src/problem-formulations.js';
+import { ProblemFormulation } from '@xiaoshuyin/contracts';
 import { PRODUCTION_DIGITAL_USE_INTERVENTION_INCLUSIONS } from '@xiaoshuyin/scenes/digital-use';
 import { getExactInterventionDefinition, lockInterventionDefinitionChain } from '../../../../../packages/domain/src/intervention-definition-repository.js';
 import { isKnownAuthorizationDenial, requireFamilyAction } from '../authz.js';
-import { withDrizzleIdentityTransaction } from '../db/drizzle-tx.js';
+import { type SafetyDrizzleTx, withDrizzleIdentityTransaction } from '../db/drizzle-tx.js';
 import { requireCurrentFamily } from '../family-context.js';
-import { runIdempotentCommandInTransaction } from '../idempotency.js';
+import { runtimeMode } from '../runtime-env.js';
+import { lockIdempotentCommandInTransaction, peekIdempotentCommandInTransaction,
+  runIdempotentCommandInTransaction, runLockedIdempotentCommandInTransaction } from '../idempotency.js';
 import { evaluateCurrentInterventionEligibilityInTransaction, previewCurrentInterventionEligibilityInTransaction, productionInterventionOwnerAdapters, verifyCaregiverCatalogReleaseSet } from './intervention-eligibility.js';
+
+import { enqueueCaregiverFollowup } from '../db/caregiver-followup-queue.js';
 
 function caseNotFound(): never {
   throw Object.assign(new Error('CASE_NOT_FOUND'), { code: 'CASE_NOT_FOUND', statusCode: 404 });
@@ -185,18 +204,20 @@ async function readAuthorizedDraftGoal(
 
 export function getCaregiverDraftVersion(
   pool: pg.Pool,
-  input: { actor: { accountId: string; personId: string }; planVersionId: string },
-): Promise<CaregiverDraftVersion> {
-  return withDrizzleIdentityTransaction<CaregiverDraftVersion>(
+  input: Pick<PlanCommandInput, 'actor' | 'session' | 'planVersionId'>,
+  protectiveFacts?: CaregiverProtectiveFactsResolver,
+): Promise<CaregiverPlanVersion> {
+  return withDrizzleIdentityTransaction<CaregiverPlanVersion>(
     pool, { ...input.actor, purpose: 'SELF_IDENTITY' }, async (tx, client) => {
-      const account = await client.query<{ status: string }>(
-        'SELECT status FROM accounts WHERE id=$1 FOR SHARE', [input.actor.accountId],
+      const sessionExpiresAt = new Date(input.session.exp * 1000);
+      const { rows: [account] } = await client.query<{ status: string; session_epoch: number }>(
+        'SELECT status,session_epoch FROM accounts WHERE id=$1 FOR SHARE', [input.actor.accountId],
       );
-      if (account.rows[0]?.status !== 'ACTIVE') {
-        throw Object.assign(new Error('UNAUTHENTICATED'), { code: 'UNAUTHENTICATED', statusCode: 401 });
-      }
+      if (account?.status !== 'ACTIVE' || account.session_epoch !== input.session.epoch ||
+          !(await draftDeadlineIsCurrent(client, sessionExpiresAt))) throwUnauthenticated();
       const familyId = await requireCurrentFamily(client, input.actor.personId);
       await tx.execute(sql`SELECT app.set_family_context(${familyId}, ${input.actor.personId}, 'FAMILY_MANAGEMENT')`);
+      if (!(await lockFamilyForPrimaryDecision(client, familyId))) caseNotFound();
       const plan = await readExactCaregiverDraft(client, {
         id: input.planVersionId, familyId, ownerPersonId: input.actor.personId,
       });
@@ -213,7 +234,9 @@ export function getCaregiverDraftVersion(
       }
       const caseRow = await getCaseForUpdate(client, caseId);
       if (caseRow === null || caseRow.family_id !== familyId) caseNotFound();
-      return projectCaregiverDraft(client, { ...input.actor, familyId, caseId }, caseRow.version, plan);
+      return projectCaregiverPlan(client, { ...input.actor, familyId, caseId }, caseRow, plan, {
+        protectiveFacts, sessionExpiresAt,
+      });
     },
   );
 }
@@ -372,14 +395,17 @@ function invalidDraftCommit(reason: 'REQUIRED' | 'INVALID'): never {
   throw Object.assign(new Error('CAREGIVER_DRAFT_TRUSTED_COMMIT_' + reason), { code: '42501' });
 }
 
-function signCaregiverDraftCommit(payload: string) {
+function signCaregiverDraftCommit(payload: string, protocol = DRAFT_COMMIT_PROTOCOL) {
   const keyId = process.env['CAREGIVER_DRAFT_COMMIT_KEY_ID'];
   const key = process.env['CAREGIVER_DRAFT_COMMIT_KEY'];
   if (!keyId || !key) invalidDraftCommit('REQUIRED');
   if (!/^[a-zA-Z0-9_-]{1,64}$/.test(keyId) || !/^[a-f0-9]{64}$/.test(key) ||
       Buffer.byteLength(payload, 'utf8') > 1_048_576) invalidDraftCommit('INVALID');
-  const mac = createHmac('sha256', Buffer.from(key, 'hex'))
-    .update(`${DRAFT_COMMIT_PROTOCOL}:${keyId}:${payload}`, 'utf8').digest();
+  const rootKey = Buffer.from(key, 'hex');
+  const signingKey = protocol === DRAFT_COMMIT_PROTOCOL ? rootKey
+    : createHmac('sha256', rootKey).update(`${protocol}:signing-key`, 'utf8').digest();
+  const mac = createHmac('sha256', signingKey)
+    .update(`${protocol}:${keyId}:${payload}`, 'utf8').digest();
   return { keyId, mac };
 }
 
@@ -667,4 +693,883 @@ export function proposeCaregiverActionPlan(
   pool: pg.Pool, input: CaregiverCommandInput, body: ProposalRequest,
 ) {
   return executeCaregiverDraft(pool, input, { action: 'CASE_PROPOSE_PLAN', body });
+}
+
+type ExactCaregiverPlan = NonNullable<Awaited<ReturnType<typeof readExactCaregiverDraft>>>;
+type FeasibilityAnswer = z.infer<typeof CaregiverPlanFeasibilityRequest>;
+type FeasibilityResult = z.infer<typeof CaregiverPlanFeasibilityResponse>;
+type ConfirmationRequest = z.infer<typeof CaregiverPlanConfirmationRequest>;
+const feasibilityReceipt = z.strictObject({
+  validationId: z.string().uuid(), result: CaregiverPlanFeasibilityResponse,
+});
+type PlanCommand =
+  | { action: 'CASE_PLAN_FEASIBILITY'; body: FeasibilityAnswer }
+  | { action: 'CASE_CONFIRM_PLAN'; body: ConfirmationRequest };
+
+type ExecutionFixtureScope = Readonly<DraftScope & {
+  planVersionId: string;
+  planContentHash: string;
+  transactionId: string;
+}>;
+
+export type CaregiverProtectiveFactsResolver = ((
+  tx: pg.PoolClient,
+  input: Readonly<{
+    familyId: string;
+    caseId: string;
+    personId: string;
+    goalId: string;
+    goalVersion: number;
+    planVersionId: string;
+    planContentHash: string;
+    conditions: readonly string[];
+  }>,
+) => Promise<readonly Readonly<{
+  position: number;
+  condition: string;
+  state: 'PASS' | 'BLOCK';
+  revisionRef: string;
+  validUntil: string | null;
+}>[]>) & {
+  /** Test harness only. Production has no owner fence in this composition. */
+  confirmIsolatedExecutionFixture?: (tx: pg.PoolClient, scope: ExecutionFixtureScope) => Promise<boolean>;
+};
+
+interface ValidationBasis {
+  caseVersion: number;
+  digest: string;
+}
+
+interface StoredValidation {
+  validation_id: string;
+  validation_result: FeasibilityResult;
+  validation_basis: ValidationBasis;
+  parent_confirmation: CaregiverPlanVersion['confirmation'];
+  followup: CaregiverPlanVersion['followup'];
+}
+
+async function readPlanValidation(client: pg.PoolClient, planId: string) {
+  const { rows: [validation] } = await client.query<StoredValidation>(
+    'SELECT * FROM app.read_caregiver_plan_validation($1)', [planId],
+  );
+  return validation ?? null;
+}
+
+async function authorizePlanCommand(client: pg.PoolClient, scope: DraftScope) {
+  // Hold the verified adult profile through the same-transaction mutation.
+  const profile = await getComplianceProfileForUpdate(client, scope.personId);
+  if (profile?.age_band !== 'ADULT') caseNotFound();
+  try {
+    await requireFamilyAction(client, {
+      ...scope, purpose: 'FAMILY_MANAGEMENT', action: 'CASE_CONFIRM_PLAN',
+      resource: { type: 'CASE', familyId: scope.familyId, caseId: scope.caseId },
+    });
+  } catch (error) {
+    if (isKnownAuthorizationDenial(error)) caseNotFound();
+    throw error;
+  }
+}
+
+async function resolveCurrentPlanBasis(
+  client: pg.PoolClient, scope: DraftScope, kase: CaseRow, plan: ExactCaregiverPlan,
+  protectiveFacts?: CaregiverProtectiveFactsResolver,
+) {
+  const selection = await readCaregiverDraftSelection(client, scope, plan.intervention_instance_id);
+  if (!selection) caseNotFound();
+  const goalRef = { id: plan.goal_id, version: plan.goal_version };
+  const release = {
+    definitionId: plan.intervention_definition_id,
+    definitionVersion: plan.intervention_definition_version,
+    contentHash: plan.intervention_definition_hash,
+  };
+  const { intent, goal } = await prepareCaregiverDraftIntent(
+    client, scope, kase.version, goalRef, release, selection.intervention_code, false,
+  );
+  if (plan.problem_formulation_id !== intent.formulationId ||
+      plan.problem_formulation_version !== intent.formulationVersion ||
+      selection.scene_package_version !== intent.scenePackageVersion ||
+      selection.approval_proof_ref !== intent.eligibilityResult.approvalProofRef ||
+      selection.approval_artifact_identity !== intent.eligibilityResult.approvalArtifactIdentity) {
+    draftConflict('PLAN_EXECUTION_BASIS_UNAVAILABLE');
+  }
+  const releaseSetBasis = await verifyDraftRelease(scope, intent);
+
+  const conditions = goal.protective_conditions;
+  // The live Goal currently exposes descriptions only. A trusted operational
+  // owner must attest current facts under this transaction before they can pass.
+  const facts = (await protectiveFacts?.(client, {
+    familyId: scope.familyId, caseId: scope.caseId, personId: scope.personId,
+    goalId: goalRef.id, goalVersion: goalRef.version, planVersionId: plan.id,
+    planContentHash: plan.content_hash, conditions,
+  })) ?? [];
+  const { rows: [clock] } = await client.query<{ now_at: Date }>('SELECT clock_timestamp() AS now_at');
+  if (!clock) draftConflict('PLAN_EXECUTION_BASIS_UNAVAILABLE');
+  const interventionDeadline = releaseDeadline(intent);
+  if (Number.isNaN(interventionDeadline)) draftConflict('ELIGIBILITY_UNVERIFIED');
+  let proofDeadline = interventionDeadline;
+  const states: InterventionGateState[] = [];
+  const conditionBasis = conditions.map((condition, position) => {
+    const matching = facts.filter(fact => fact.position === position);
+    const [fact] = matching;
+    const expiry = fact?.validUntil === null ? Infinity : Date.parse(fact?.validUntil ?? '');
+    if (matching.length !== 1 || !fact || fact.condition !== condition || !fact.revisionRef.trim() ||
+        !(expiry > clock.now_at.getTime()) || (fact.state !== 'PASS' && fact.state !== 'BLOCK')) {
+      states.push('UNKNOWN');
+      return null;
+    }
+    states.push(fact.state);
+    proofDeadline = Math.min(proofDeadline, expiry);
+    return fact;
+  });
+
+  // Confirmation itself increments Case version. Keep that revision as a
+  // separate fence and digest all other owner facts without that self-change.
+  const { caseRevision: _caseRevision, dependencyRevisionRefs, ...eligibility } = intent.eligibilityResult;
+  const evidenceBasis = dependencyRevisionRefs.filter(ref => ref !== `CASE:${kase.id}:v${kase.version}`);
+  const digest = hashPayload({
+    plan: { id: plan.id, version: plan.version, contentHash: plan.content_hash },
+    goal: goalRef, conditions: conditionBasis, eligibility, evidenceBasis, goalDependencies: intent.dependencyRefs,
+  });
+  const basis: ValidationBasis = { caseVersion: kase.version, digest };
+  return { basis, states, goal, interventionDeadline, proofDeadline, intent, releaseSetBasis,
+    protectiveProofs: facts, conditionBasis };
+}
+
+/** Fence independently expiring owner proofs against one authoritative DB clock. */
+async function readPlanAuthorityLiveness(
+  client: pg.PoolClient,
+  current: { interventionDeadline: number; proofDeadline: number } | undefined,
+  sessionExpiresAt?: Date,
+) {
+  const asTimestamp = (deadline: number) => deadline === Infinity ? null : new Date(deadline);
+  const { rows: [live] } = await client.query<{
+    session_live: boolean; release_live: boolean; proof_live: boolean;
+  }>(
+    `WITH current_clock AS MATERIALIZED (SELECT clock_timestamp() AS checked_at)
+     SELECT ($1::timestamptz IS NULL OR checked_at < $1) AS session_live,
+            ($2::timestamptz IS NULL OR checked_at < $2) AS release_live,
+            ($3::timestamptz IS NULL OR checked_at < $3) AS proof_live
+       FROM current_clock`,
+    [sessionExpiresAt ?? null, current ? asTimestamp(current.interventionDeadline) : null,
+      current ? asTimestamp(current.proofDeadline) : null],
+  );
+  if (!live) throw new Error('CAREGIVER_PLAN_CLOCK_UNAVAILABLE');
+  return live;
+}
+
+function matchesCurrentValidation(
+  validation: StoredValidation | null, basis: ValidationBasis, kase: CaseRow, plan: ExactCaregiverPlan,
+) {
+  if (!validation || validation.validation_basis.digest !== basis.digest) return false;
+  const caseVersion = validation.validation_basis.caseVersion;
+  return plan.status === 'ACTIVE'
+    ? kase.phase === 'EXECUTION' && kase.version === caseVersion + 1
+    : kase.phase === 'PLANNING' && kase.version === caseVersion;
+}
+
+function requireOrdinaryPlanCase(kase: CaseRow) {
+  const progression = decideOrdinaryProgression(kase.status);
+  if (!progression.allowed) draftConflict(progression.code);
+  if (!kase.is_primary || kase.status !== 'OPEN') draftConflict('CASE_NOT_CURRENT');
+}
+
+async function projectCaregiverPlan(
+  client: pg.PoolClient, scope: DraftScope, kase: CaseRow, plan: ExactCaregiverPlan,
+  { protectiveFacts, checkedValidation, sessionExpiresAt }: {
+    protectiveFacts: CaregiverProtectiveFactsResolver | undefined;
+    checkedValidation?: StoredValidation;
+    sessionExpiresAt?: Date;
+  },
+): Promise<CaregiverPlanVersion> {
+  const snapshot = await projectCaregiverDraft(client, scope, kase.version, plan);
+  const validation = checkedValidation ?? await readPlanValidation(client, plan.id);
+  let feasibility = checkedValidation?.validation_result;
+  let interventionReviewState: CaregiverPlanVersion['intervention']['reviewState'] =
+    checkedValidation ? plan.intervention_review_state : 'NEEDS_REVIEW';
+  const mayDiscloseFeasibility = validation && (plan.status === 'DRAFT' || plan.review_state === 'CURRENT');
+  let isLatest = false;
+  let current: Awaited<ReturnType<typeof resolveCurrentPlanBasis>> | undefined;
+  if (!checkedValidation && (mayDiscloseFeasibility || plan.intervention_review_state === 'CURRENT') &&
+      kase.is_primary && kase.status === 'OPEN' && (kase.phase === 'PLANNING' || kase.phase === 'EXECUTION')) {
+    const latest = mayDiscloseFeasibility ? await latestCaregiverDraftVersion(client, scope) : null;
+    isLatest = latest?.id === plan.id;
+    if (isLatest || plan.intervention_review_state === 'CURRENT') {
+      try {
+        await authorizePlanCommand(client, scope);
+        current = await resolveCurrentPlanBasis(client, scope, kase, plan, protectiveFacts);
+      } catch (error) {
+        const status = (error as { statusCode?: unknown } | null)?.statusCode;
+        if (status !== 404 && status !== 409) throw error;
+      }
+    }
+  }
+  if (current || sessionExpiresAt) {
+    // This is the final database await even for a historical-only read.
+    const live = await readPlanAuthorityLiveness(client, current, sessionExpiresAt);
+    if (!live.session_live) throwUnauthenticated();
+    if (current && live.release_live) interventionReviewState = plan.intervention_review_state;
+    if (current && live.proof_live && isLatest && validation &&
+        matchesCurrentValidation(validation, current.basis, kase, plan) &&
+        (plan.status !== 'ACTIVE' || interventionReviewState === 'CURRENT')) {
+      feasibility = validation.validation_result;
+    }
+  }
+  return {
+    ...snapshot, status: plan.status,
+    intervention: { ...snapshot.intervention, reviewState: interventionReviewState },
+    reviewState: plan.review_state === 'CURRENT' && !feasibility ? 'NEEDS_REVIEW' : plan.review_state,
+    followup: validation?.followup ?? null, confirmation: validation?.parent_confirmation ?? null,
+    ...(feasibility ? { feasibility } : {}),
+  };
+}
+
+const PLAN_VALIDATION_PROTOCOL = 'xiaoshuyin.phase4.caregiver-plan.validation.v1';
+
+async function commitPlanValidation(
+  tx: SafetyDrizzleTx, client: pg.PoolClient, scope: DraftScope, input: PlanCommandInput,
+  kase: CaseRow, command: PlanCommand, current: Awaited<ReturnType<typeof resolveCurrentPlanBasis>>,
+  validation: StoredValidation | null,
+) {
+  const { rows: [clock] } = await client.query<{ transaction_id: string; issued_at: Date; validation_id: string }>(
+    'SELECT pg_current_xact_id()::text AS transaction_id, clock_timestamp() AS issued_at, uuidv7() AS validation_id',
+  );
+  if (!clock) invalidDraftCommit('INVALID');
+  const { issued_at: issuedAt } = clock;
+  const sessionExpiresAt = new Date(input.session.exp * 1000);
+  const expiresAt = new Date(Math.min(issuedAt.getTime() + 30_000, sessionExpiresAt.getTime(), current.proofDeadline));
+  if (!(expiresAt > issuedAt)) {
+    if (sessionExpiresAt <= issuedAt) throwUnauthenticated();
+    draftConflict('PLAN_EXECUTION_BASIS_UNAVAILABLE');
+  }
+
+  let result: FeasibilityResult | null = null;
+  if (command.action === 'CASE_PLAN_FEASIBILITY') {
+    const decision = decideCaregiverPlanFeasibility(command.body.answer, current.states);
+    result = { ...command.body, ...decision, checkedAt: issuedAt.toISOString() };
+  }
+  const payload = canonicalJson({
+    protocol: PLAN_VALIDATION_PROTOCOL, operation: command.action, transactionId: clock.transaction_id,
+    accountId: scope.accountId, personId: scope.personId, familyId: scope.familyId, caseId: scope.caseId,
+    caseVersion: kase.version, planId: input.planVersionId, version: command.body.version,
+    contentHash: command.body.contentHash, sessionEpoch: input.session.epoch,
+    sessionExpiresAt: sessionExpiresAt.toISOString(),
+    releaseExpiresAt: Number.isFinite(current.proofDeadline) ? new Date(current.proofDeadline).toISOString() : null,
+    issuedAt: issuedAt.toISOString(), expiresAt: expiresAt.toISOString(), basis: current.basis,
+    validationId: validation?.validation_id && !result ? validation.validation_id : clock.validation_id, result,
+  });
+  const signature = signCaregiverDraftCommit(payload, PLAN_VALIDATION_PROTOCOL);
+  const { rows: [write] } = await client.query<{ schedule_id: string; schedule_revision: number; due_at: Date }>(
+    'SELECT * FROM app.commit_caregiver_plan_validation($1,$2,$3)', [signature.keyId, payload, signature.mac],
+  ).catch((error: unknown) => {
+    const code = (error as { code?: unknown } | null)?.code;
+    if (code === 'P4D01') throwUnauthenticated();
+    if (code === 'P4D02') draftConflict('PLAN_EXECUTION_BASIS_UNAVAILABLE');
+    throw error;
+  });
+  if (result) return { validationId: clock.validation_id, result };
+
+  if (!write?.schedule_id) invalidDraftCommit('INVALID');
+  const job = await enqueueCaregiverFollowup(tx, {
+    scheduleId: write.schedule_id, scheduleRevision: write.schedule_revision, dueAt: write.due_at,
+  });
+  if (!job) throw new Error('CAREGIVER_PLAN_FOLLOWUP_JOB_MISSING');
+  return null;
+}
+
+type PlanCommandInput = Omit<CaregiverCommandInput, 'caseId'> & { planVersionId: string };
+
+function throwUnauthenticated(): never {
+  throw Object.assign(new Error('UNAUTHENTICATED'), { code: 'UNAUTHENTICATED', statusCode: 401 });
+}
+
+async function executeCaregiverPlan(
+  pool: pg.Pool, input: PlanCommandInput, command: PlanCommand,
+  protectiveFacts?: CaregiverProtectiveFactsResolver,
+) {
+  return withDrizzleIdentityTransaction(pool, { ...input.actor, purpose: 'SELF_IDENTITY' }, async (tx, client) => {
+    const sessionExpiresAt = new Date(input.session.exp * 1000);
+    const { rows: [account] } = await client.query<{ status: string; session_epoch: number }>(
+      'SELECT status,session_epoch FROM accounts WHERE id=$1 FOR SHARE', [input.actor.accountId],
+    );
+    if (account?.status !== 'ACTIVE' || account.session_epoch !== input.session.epoch ||
+        !(await draftDeadlineIsCurrent(client, sessionExpiresAt))) throwUnauthenticated();
+
+    const familyId = await requireCurrentFamily(client, input.actor.personId);
+    await tx.execute(sql`SELECT app.set_family_context(${familyId}, ${input.actor.personId}, 'FAMILY_MANAGEMENT')`);
+    if (!(await lockFamilyForPrimaryDecision(client, familyId))) caseNotFound();
+    const locator = { id: input.planVersionId, familyId, ownerPersonId: input.actor.personId };
+    const plan = await readExactCaregiverDraft(client, locator);
+    if (!plan) caseNotFound();
+    const scope = { ...input.actor, familyId, caseId: plan.case_id };
+    const kase = await getCaseForUpdate(client, scope.caseId);
+    if (!kase || kase.family_id !== familyId) caseNotFound();
+    await authorizePlanCommand(client, scope);
+    requireOrdinaryPlanCase(kase);
+
+    const requestHash = hashPayload({
+      familyId, caseId: kase.id, planVersionId: plan.id, caseVersion: input.expectedCaseVersion, command,
+    });
+    const idempotency = { ...input.actor, purpose: 'FAMILY_MANAGEMENT', commandType: command.action,
+      idempotencyKey: input.idempotencyKey, requestHash };
+    await lockIdempotentCommandInTransaction(client, idempotency);
+    const receipt = await peekIdempotentCommandInTransaction(client, idempotency);
+    if (receipt?.action === 'MISMATCH') draftConflict('IDEMPOTENCY_PAYLOAD_MISMATCH');
+    const latest = await latestCaregiverDraftVersion(client, scope);
+    if (latest?.id !== plan.id || command.body.version !== plan.version ||
+        command.body.contentHash !== plan.content_hash) draftConflict('PLAN_VERSION_MISMATCH');
+
+    const replayingActivation = receipt?.action === 'REPLAY' && command.action === 'CASE_CONFIRM_PLAN';
+    if (replayingActivation ? kase.phase !== 'EXECUTION' || plan.status !== 'ACTIVE' ||
+        plan.review_state !== 'CURRENT' || plan.intervention_review_state !== 'CURRENT'
+      : kase.phase !== 'PLANNING' || (plan.status !== 'DRAFT' && plan.status !== 'PENDING_CONFIRMATION') ||
+        (plan.status === 'PENDING_CONFIRMATION' && plan.review_state !== 'CURRENT')) {
+      draftConflict('PLAN_NOT_CONFIRMABLE');
+    }
+    if (!replayingActivation && input.expectedCaseVersion !== kase.version) draftConflict('STALE_CASE_VERSION');
+    const validation = await readPlanValidation(client, plan.id);
+    const current = await resolveCurrentPlanBasis(client, scope, kase, plan, protectiveFacts).catch(async (error: unknown) => {
+      const status = (error as { statusCode?: unknown } | null)?.statusCode;
+      if (receipt?.action === 'REPLAY' && (status === 404 || status === 409) &&
+          !await draftDeadlineIsCurrent(client, sessionExpiresAt)) throwUnauthenticated();
+      throw error;
+    });
+
+    if (receipt?.action === 'REPLAY') {
+      let replay: FeasibilityResult | CaregiverPlanVersion | undefined;
+      if (validation && matchesCurrentValidation(validation, current.basis, kase, plan)) {
+        if (command.action === 'CASE_PLAN_FEASIBILITY') {
+          const answer = feasibilityReceipt.parse(receipt.body);
+          if (answer.validationId === validation.validation_id &&
+              hashPayload(answer.result) === hashPayload(validation.validation_result)) replay = answer.result;
+        } else {
+          const activation = CaregiverPlanVersionResponse.parse(receipt.body);
+          const refreshed = await projectCaregiverPlan(client, scope, kase, plan, { protectiveFacts, checkedValidation: validation });
+          if (hashPayload(activation) === hashPayload(refreshed)) replay = activation;
+        }
+      }
+      const live = await readPlanAuthorityLiveness(client, current, sessionExpiresAt);
+      if (!live.session_live) throwUnauthenticated();
+      if (!live.proof_live || !replay) draftConflict('PLAN_VALIDATION_STALE');
+      return replay;
+    }
+
+    if (command.action === 'CASE_CONFIRM_PLAN') {
+      const allowed = checkCaregiverPlanConfirmation({
+        case: { id: kase.id, status: kase.status, phase: kase.phase, isPrimary: kase.is_primary },
+        currentGoal: { ref: { id: current.goal.goal_id, version: current.goal.version },
+          confirmationState: current.goal.confirmation_state, reviewState: current.goal.review_state },
+        plan: { ref: { id: plan.id, version: plan.version, contentHash: plan.content_hash },
+          caseId: plan.case_id, goal: { id: plan.goal_id, version: plan.goal_version },
+          format: 'ACTION_PLAN', status: plan.status, reviewState: plan.review_state,
+          ownerPersonId: plan.owner_person_id, tasks: plan.tasks },
+        confirmation: { actorPersonId: scope.personId, plan: { id: plan.id, ...command.body } },
+      });
+      if (!allowed.allowed) draftConflict(allowed.code);
+      if (validation?.validation_result.answer !== 'CAN_EXECUTE' ||
+          validation.validation_result.outcome !== 'READY_TO_CONFIRM' ||
+          !matchesCurrentValidation(validation, current.basis, kase, plan) ||
+          decideCaregiverPlanFeasibility('CAN_EXECUTE', current.states).outcome !== 'READY_TO_CONFIRM') {
+        draftConflict('PLAN_VALIDATION_STALE');
+      }
+    }
+
+    const outcome = await runLockedIdempotentCommandInTransaction(client, idempotency, async () => {
+      const result = await commitPlanValidation(tx, client, scope, input, kase, command, current, validation);
+      if (result) {
+        const rechecked = await resolveCurrentPlanBasis(client, scope, kase, plan, protectiveFacts);
+        if (rechecked.basis.digest !== current.basis.digest) draftConflict('PLAN_VALIDATION_STALE');
+        return { status: 200, body: result };
+      }
+      const active = await readExactCaregiverDraft(client, locator);
+      const activeCase = await getCaseForUpdate(client, kase.id);
+      const committed = await readPlanValidation(client, plan.id);
+      if (!active || active.intervention_review_state !== 'CURRENT' || !activeCase ||
+          !committed?.followup || !committed.parent_confirmation) {
+        invalidDraftCommit('INVALID');
+      }
+      const rechecked = await resolveCurrentPlanBasis(client, scope, activeCase, active, protectiveFacts);
+      if (!matchesCurrentValidation(committed, rechecked.basis, activeCase, active)) draftConflict('PLAN_VALIDATION_STALE');
+      const body = await projectCaregiverPlan(client, scope, activeCase, active, { protectiveFacts, checkedValidation: committed });
+      return { status: 200, body };
+    });
+    if (outcome.action !== 'EXECUTED') invalidDraftCommit('INVALID');
+    const live = await readPlanAuthorityLiveness(client, current, sessionExpiresAt);
+    if (!live.session_live) throwUnauthenticated();
+    if (!live.proof_live) draftConflict('PLAN_VALIDATION_STALE');
+    return command.action === 'CASE_PLAN_FEASIBILITY'
+      ? feasibilityReceipt.parse(outcome.body).result : CaregiverPlanVersionResponse.parse(outcome.body);
+  }).catch((error: unknown) => {
+    if ((error as { code?: unknown } | null)?.code === '40001') draftConflict('STALE_CASE_VERSION');
+    throw error;
+  });
+}
+
+export async function recordCaregiverPlanFeasibility(
+  pool: pg.Pool, input: PlanCommandInput, body: FeasibilityAnswer, protectiveFacts?: CaregiverProtectiveFactsResolver,
+) {
+  return CaregiverPlanFeasibilityResponse.parse(await executeCaregiverPlan(pool, input,
+    { action: 'CASE_PLAN_FEASIBILITY', body }, protectiveFacts));
+}
+
+export async function confirmCaregiverActionPlan(
+  pool: pg.Pool, input: PlanCommandInput, body: ConfirmationRequest, protectiveFacts?: CaregiverProtectiveFactsResolver,
+) {
+  return CaregiverPlanVersionResponse.parse(await executeCaregiverPlan(pool, input,
+    { action: 'CASE_CONFIRM_PLAN', body }, protectiveFacts));
+}
+
+type ExecutionReadInput = Pick<CaregiverCommandInput, 'actor' | 'session' | 'caseId'> & { planVersionId: string };
+type ExecutionTasks = z.infer<typeof CaregiverExecutionTaskCollection>;
+const CHECKIN_COMMIT_PROTOCOL = 'xiaoshuyin.phase4.caregiver-checkin.commit.v1';
+const protectiveProof = z.strictObject({
+  position: z.number().int().nonnegative(), condition: z.string().min(1).regex(/\S/),
+  state: z.literal('PASS'), revisionRef: z.string().min(1).regex(/\S/), validUntil: z.iso.datetime().nullable(),
+});
+
+async function withCaregiverExecutionScope<T>(
+  pool: pg.Pool, input: Pick<CaregiverCommandInput, 'actor' | 'session' | 'caseId'>,
+  action: 'CASE_READ' | 'CASE_RECORD_EXECUTION' | 'CASE_OPEN_REVIEW',
+  run: (client: pg.PoolClient, scope: DraftScope, kase: CaseRow, sessionExpiresAt: Date) => Promise<T>,
+): Promise<T> {
+  return withDrizzleIdentityTransaction(pool, { ...input.actor, purpose: 'SELF_IDENTITY' }, async (tx, client) => {
+    const sessionExpiresAt = new Date(input.session.exp * 1000);
+    const { rows: [account] } = await client.query<{ status: string; session_epoch: number }>(
+      'SELECT status,session_epoch FROM accounts WHERE id=$1 FOR SHARE', [input.actor.accountId],
+    );
+    if (account?.status !== 'ACTIVE' || account.session_epoch !== input.session.epoch ||
+        !await draftDeadlineIsCurrent(client, sessionExpiresAt)) throwUnauthenticated();
+    const familyId = await requireCurrentFamily(client, input.actor.personId);
+    await tx.execute(sql`SELECT app.set_family_context(${familyId}, ${input.actor.personId}, 'FAMILY_MANAGEMENT')`);
+    if (!await lockFamilyForPrimaryDecision(client, familyId) ||
+        await requireCurrentFamily(client, input.actor.personId) !== familyId) caseNotFound();
+    const scope = { ...input.actor, familyId, caseId: input.caseId };
+    try {
+      await requireFamilyAction(client, { ...scope, action, purpose: 'FAMILY_MANAGEMENT',
+        resource: { type: 'CASE', familyId, caseId: input.caseId } });
+    } catch (error) {
+      if (isKnownAuthorizationDenial(error)) caseNotFound();
+      throw error;
+    }
+    const kase = await getCaseForUpdate(client, input.caseId);
+    if (!await draftDeadlineIsCurrent(client, sessionExpiresAt)) throwUnauthenticated();
+    if (!kase || kase.family_id !== familyId) caseNotFound();
+    // The SQL reader/writer independently repeats the verified adult perimeter.
+    const profile = await getComplianceProfileForUpdate(client, scope.personId);
+    if (profile?.age_band !== 'ADULT') caseNotFound();
+    const result = await run(client, scope, kase, sessionExpiresAt);
+    if (!await draftDeadlineIsCurrent(client, sessionExpiresAt)) throwUnauthenticated();
+    return result;
+  }).catch((error: unknown) => {
+    if ((error as { code?: unknown } | null)?.code === '40001') draftConflict('STALE_CASE_VERSION');
+    throw error;
+  });
+}
+
+async function readFeedbackCollection(client: pg.PoolClient, scope: DraftScope, planVersionId: string): Promise<ExecutionTasks> {
+  const rows = await readCaregiverExecution(client, scope.caseId, planVersionId);
+  if (rows === null) caseNotFound();
+  const collection = CaregiverExecutionTaskCollection.parse(rows);
+  if (collection.planVersionId !== planVersionId ||
+      collection.items.some(task => task.ownerPersonId !== scope.personId) ||
+      collection.checkins.some(report => report.caseId !== scope.caseId || report.planVersionId !== planVersionId ||
+        report.submittedByPersonId !== scope.personId)) caseNotFound();
+  return collection;
+}
+
+async function requireFeedbackGoalDisclosure(client: pg.PoolClient, scope: DraftScope, plan: ExactCaregiverPlan) {
+  const goal = await readAuthorizedDraftGoal(client, scope, { goalId: plan.goal_id, goalVersion: plan.goal_version });
+  if (!goal) caseNotFound();
+  await resolveCaregiverFeedbackSources(client, { ...scope, planVersionId: plan.id }, goal.baseline_refs, []);
+}
+
+function requireCurrentExecutionCase(kase: CaseRow) {
+  const progression = decideOrdinaryProgression(kase.status);
+  if (!progression.allowed && progression.code === 'SAFETY_HOLD_BLOCKED') {
+    draftConflict('SAFETY_HOLD_BLOCKED');
+  }
+  if (kase.status !== 'OPEN' || kase.phase !== 'EXECUTION' || !kase.is_primary) draftConflict('CASE_NOT_CURRENT');
+}
+
+async function requireIsolatedExecutionFixture(
+  client: pg.PoolClient, scope: DraftScope, plan: ExactCaregiverPlan, transactionId: string,
+  protectiveFacts?: CaregiverProtectiveFactsResolver,
+) {
+  // A live read plus a short deadline cannot fence an external withdrawal.
+  // Only the explicitly injected transaction-scoped test fixture can run
+  // the write mechanism until the real owners provide that guarantee.
+  if (runtimeMode() !== 'test' ||
+      await protectiveFacts?.confirmIsolatedExecutionFixture?.(client, {
+        ...scope, planVersionId: plan.id, planContentHash: plan.content_hash, transactionId,
+      }) !== true) draftConflict('PLAN_EXECUTION_BASIS_UNAVAILABLE');
+}
+
+async function resolveExecutionFeedbackBasis(
+  client: pg.PoolClient, scope: DraftScope, kase: CaseRow, plan: ExactCaregiverPlan,
+  protectiveFacts?: CaregiverProtectiveFactsResolver,
+) {
+  requireCurrentExecutionCase(kase);
+  const latest = await latestCaregiverDraftVersion(client, scope);
+  if (latest?.id !== plan.id || plan.status !== 'ACTIVE' || plan.review_state !== 'CURRENT' ||
+      plan.intervention_review_state !== 'CURRENT' || plan.tasks.length === 0 ||
+      plan.tasks.some(task => task.ownerPersonId !== scope.personId || task.requiredCollaboratorPersonIds.length !== 0)) {
+    draftConflict('PLAN_EXECUTION_BASIS_UNAVAILABLE');
+  }
+  const validation = await readPlanValidation(client, plan.id);
+  if (!validation || validation.validation_result.answer !== 'CAN_EXECUTE' ||
+      validation.validation_result.outcome !== 'READY_TO_CONFIRM' ||
+      validation.validation_result.version !== plan.version || validation.validation_result.contentHash !== plan.content_hash ||
+      validation.parent_confirmation?.actorPersonId !== scope.personId) draftConflict('PLAN_EXECUTION_BASIS_UNAVAILABLE');
+  const current = await resolveCurrentPlanBasis(client, scope, kase, plan, protectiveFacts).catch((error: unknown) => {
+    const code = (error as { code?: unknown } | null)?.code;
+    if (code === 'FORMULATION_NOT_CURRENT' || code === 'GOAL_NOT_CURRENT' || code === 'SCENE_PACKAGE_UNAVAILABLE') {
+      draftConflict('PLAN_EXECUTION_BASIS_UNAVAILABLE');
+    }
+    throw error;
+  });
+  const proofs = z.array(protectiveProof).safeParse(current.protectiveProofs);
+  if (!proofs.success || proofs.data.length !== current.goal.protective_conditions.length || proofs.data.length === 0 ||
+      current.states.some(state => state !== 'PASS') || current.basis.digest !== validation.validation_basis.digest) {
+    draftConflict('PLAN_EXECUTION_BASIS_UNAVAILABLE');
+  }
+  const orderedProofs = current.conditionBasis.map(proof => protectiveProof.parse(proof));
+  return { current, basis: {
+    goal: { id: plan.goal_id, version: plan.goal_version },
+    formulation: { id: plan.problem_formulation_id, version: plan.problem_formulation_version },
+    interventionInstanceId: plan.intervention_instance_id,
+    definition: { id: plan.intervention_definition_id, version: plan.intervention_definition_version, contentHash: plan.intervention_definition_hash },
+    scenePackageVersion: current.intent.scenePackageVersion,
+    validationId: validation.validation_id, validationDigest: validation.validation_basis.digest,
+    executionDigest: current.basis.digest, releaseSetBasis: current.releaseSetBasis, protectiveProofs: orderedProofs,
+  } };
+}
+
+export function listCaregiverPlanTasks(pool: pg.Pool, input: ExecutionReadInput, protectiveFacts?: CaregiverProtectiveFactsResolver) {
+  return withCaregiverExecutionScope(pool, input, 'CASE_READ', async (client, scope, kase, sessionExpiresAt) => {
+    const plan = await readExactCaregiverDraft(client, { id: input.planVersionId, familyId: scope.familyId, ownerPersonId: scope.personId });
+    if (!plan || plan.case_id !== scope.caseId) caseNotFound();
+    const collection = await readFeedbackCollection(client, scope, plan.id);
+    await requireFeedbackGoalDisclosure(client, scope, plan);
+    const refs = collection.checkins.flatMap(report => report.sourceRefs);
+    await resolveCaregiverFeedbackSources(client, { ...scope, planVersionId: plan.id }, refs, collection.checkins);
+    let current = false;
+    try {
+      const basis = await resolveExecutionFeedbackBasis(client, scope, kase, plan, protectiveFacts);
+      const { rows: [transaction] } = await client.query<{ transaction_id: string }>(
+        'SELECT pg_current_xact_id()::text AS transaction_id',
+      );
+      if (!transaction) throw new Error('CAREGIVER_EXECUTION_TRANSACTION_UNAVAILABLE');
+      await requireIsolatedExecutionFixture(client, scope, plan, transaction.transaction_id, protectiveFacts);
+      const live = await readPlanAuthorityLiveness(client, basis.current, sessionExpiresAt);
+      if (!live.session_live) throwUnauthenticated();
+      current = live.release_live && live.proof_live;
+    } catch (error) {
+      const status = (error as { statusCode?: unknown } | null)?.statusCode;
+      if (status !== 404 && status !== 409) throw error;
+    }
+    return { caseVersion: kase.version, collection: CaregiverExecutionTaskCollection.parse({ ...collection,
+      items: collection.items.map(task => ({ ...task, reviewState: current ? task.reviewState : 'NEEDS_REVIEW' })) }) };
+  });
+}
+
+export function listCaregiverPlanFollowups(pool: pg.Pool, input: ExecutionReadInput) {
+  return withCaregiverExecutionScope(pool, input, 'CASE_READ', async (client, scope, kase) => {
+    const plan = await readExactCaregiverDraft(client, { id: input.planVersionId, familyId: scope.familyId, ownerPersonId: scope.personId });
+    if (!plan || plan.case_id !== scope.caseId) caseNotFound();
+    await requireFeedbackGoalDisclosure(client, scope, plan);
+    const rows = await readCaregiverFollowups(client, scope.caseId, plan.id);
+    if (rows === null) caseNotFound();
+    const collection = CaregiverExecutionFollowupCollection.parse(rows);
+    if (collection.planVersionId !== plan.id || collection.items.some(item => item.planVersionId !== plan.id)) caseNotFound();
+    return { caseVersion: kase.version, collection };
+  });
+}
+
+/** Append one authenticated report; never advance Task state, Case, or Outcome. */
+export function recordCaregiverPlanCheckin(
+  pool: pg.Pool, input: CaregiverCommandInput, body: CaregiverCheckin, protectiveFacts?: CaregiverProtectiveFactsResolver,
+) {
+  const report = CaregiverCheckinRequest.parse(body);
+  return withCaregiverExecutionScope(pool, input, 'CASE_RECORD_EXECUTION', async (client, scope, kase, sessionExpiresAt) => {
+    requireCurrentExecutionCase(kase);
+    const command = { action: 'CASE_RECORD_EXECUTION' as const, body: report };
+    const request = { familyId: scope.familyId, caseId: scope.caseId, expectedCaseVersion: input.expectedCaseVersion, command };
+    const idempotency = { ...input.actor, purpose: 'FAMILY_MANAGEMENT', commandType: command.action,
+      idempotencyKey: input.idempotencyKey, requestHash: hashPayload(request) };
+    await lockIdempotentCommandInTransaction(client, idempotency);
+    const prior = await peekIdempotentCommandInTransaction(client, idempotency);
+    if (prior?.action === 'MISMATCH') draftConflict('IDEMPOTENCY_PAYLOAD_MISMATCH');
+    const plan = await readExactCaregiverDraft(client, { id: report.planVersionId, familyId: scope.familyId, ownerPersonId: scope.personId });
+    if (!plan || plan.case_id !== scope.caseId) caseNotFound();
+    let history = await readFeedbackCollection(client, scope, plan.id);
+    await requireFeedbackGoalDisclosure(client, scope, plan);
+    if (report.taskId) {
+      const task = history.items.find(task => task.id === report.taskId);
+      if (!task || task.ownerPersonId !== scope.personId) caseNotFound();
+      if (task.reviewState !== 'CURRENT' || task.state === 'PAUSED' || task.state === 'CANCELLED') draftConflict('PLAN_EXECUTION_BASIS_UNAVAILABLE');
+    }
+    const checked = await resolveExecutionFeedbackBasis(client, scope, kase, plan, protectiveFacts);
+    const sourceScope = { ...scope, planVersionId: plan.id };
+    const sourceAuthority = await resolveCaregiverFeedbackSources(client, sourceScope, report.sourceRefs, history.checkins);
+    if (!prior && input.expectedCaseVersion !== kase.version) draftConflict('STALE_CASE_VERSION');
+    if (!prior && history.checkins.some(previous => previous.clientSubmissionId === report.clientSubmissionId)) draftConflict('CHECKIN_SUBMISSION_CONFLICT');
+    const { rows: [transaction] } = await client.query<{ id: string }>('SELECT pg_current_xact_id()::text AS id');
+    if (!transaction) invalidDraftCommit('INVALID');
+    await requireIsolatedExecutionFixture(client, scope, plan, transaction.id, protectiveFacts);
+
+    let expiresAt: Date | undefined;
+    const outcome = await runLockedIdempotentCommandInTransaction(client, idempotency, async () => {
+      const rechecked = await resolveExecutionFeedbackBasis(client, scope, kase, plan, protectiveFacts);
+      if (hashPayload(rechecked.basis) !== hashPayload(checked.basis)) draftConflict('PLAN_EXECUTION_BASIS_UNAVAILABLE');
+      const { rows: [clock] } = await client.query<{ issued_at: Date; result_id: string }>(
+        'SELECT clock_timestamp() AS issued_at,uuidv7() AS result_id',
+      );
+      if (!clock) invalidDraftCommit('INVALID');
+      expiresAt = new Date(Math.min(clock.issued_at.getTime() + 30_000, sessionExpiresAt.getTime(), rechecked.current.proofDeadline));
+      if (!await draftDeadlineIsCurrent(client, sessionExpiresAt)) throwUnauthenticated();
+      if (!(expiresAt > clock.issued_at)) draftConflict('PLAN_EXECUTION_BASIS_UNAVAILABLE');
+      const protectiveDeadline = Math.min(...rechecked.basis.protectiveProofs.map(proof => proof.validUntil === null ? Infinity : Date.parse(proof.validUntil)));
+      const payload = canonicalJson({
+        protocol: CHECKIN_COMMIT_PROTOCOL, operation: command.action, transactionId: transaction.id,
+        ...scope, purpose: 'FAMILY_MANAGEMENT', sessionEpoch: input.session.epoch, sessionExpiresAt: sessionExpiresAt.toISOString(),
+        expectedCaseVersion: kase.version, planVersionId: plan.id, planVersion: plan.version, planContentHash: plan.content_hash,
+        requestCanonical: canonicalJson(request), requestHash: idempotency.requestHash, idempotencyKeyHash: hashPayload(input.idempotencyKey),
+        issuedAt: clock.issued_at.toISOString(), expiresAt: expiresAt.toISOString(),
+        releaseExpiresAt: rechecked.current.interventionDeadline === Infinity ? null : new Date(rechecked.current.interventionDeadline).toISOString(),
+        protectiveExpiresAt: protectiveDeadline === Infinity ? null : new Date(protectiveDeadline).toISOString(),
+        basis: rechecked.basis, sourceAuthority, intent: { resultId: clock.result_id, submittedAt: clock.issued_at.toISOString(), report },
+      });
+      const written = await writeCaregiverCheckin(client, { ...signCaregiverDraftCommit(payload, CHECKIN_COMMIT_PROTOCOL), payload }).catch((error: unknown) => {
+        const code = (error as { code?: unknown } | null)?.code;
+        if (code === 'P4E01') throwUnauthenticated();
+        if (code === 'P4E02') draftConflict('PLAN_EXECUTION_BASIS_UNAVAILABLE');
+        if (code === 'P4E03') draftConflict('CHECKIN_SUBMISSION_CONFLICT');
+        if (code === 'P4E04') caseNotFound();
+        if (code === 'P4E05') draftConflict('SAFETY_HOLD_BLOCKED');
+        throw error;
+      });
+      if (written.id !== clock.result_id || written.submitted_at.getTime() !== clock.issued_at.getTime()) invalidDraftCommit('INVALID');
+      return { status: 201, body: { caseId: scope.caseId, caseVersion: kase.version, planVersionId: plan.id,
+        id: written.id, submittedByPersonId: scope.personId, submittedAt: written.submitted_at.toISOString() } };
+    });
+    if (outcome.action === 'MISMATCH') draftConflict('IDEMPOTENCY_PAYLOAD_MISMATCH');
+    const receipt = CaregiverCheckinReceipt.parse(outcome.body);
+    history = await readFeedbackCollection(client, scope, plan.id);
+    const stored = history.checkins.find(previous => previous.id === receipt.id);
+    if (!stored || receipt.caseId !== scope.caseId || receipt.planVersionId !== plan.id || receipt.submittedByPersonId !== scope.personId ||
+        receipt.submittedAt !== stored.submittedAt || receipt.caseVersion !== input.expectedCaseVersion) caseNotFound();
+    const storedReport = { clientSubmissionId: stored.clientSubmissionId, planVersionId: stored.planVersionId,
+      ...(stored.taskId ? { taskId: stored.taskId } : {}), executionState: stored.executionState,
+      barriers: stored.barriers, observedChanges: stored.observedChanges, newConcerns: stored.newConcerns, sourceRefs: stored.sourceRefs };
+    if (hashPayload(storedReport) !== hashPayload(report)) caseNotFound();
+    await requireFeedbackGoalDisclosure(client, scope, plan);
+    const rechecked = await resolveExecutionFeedbackBasis(client, scope, kase, plan, protectiveFacts);
+    if (hashPayload(rechecked.basis) !== hashPayload(checked.basis) ||
+        hashPayload(await resolveCaregiverFeedbackSources(client, sourceScope, report.sourceRefs, history.checkins)) !== hashPayload(sourceAuthority)) {
+      draftConflict('PLAN_EXECUTION_BASIS_UNAVAILABLE');
+    }
+    await requireIsolatedExecutionFixture(client, scope, plan, transaction.id, protectiveFacts);
+    const live = await readPlanAuthorityLiveness(client, rechecked.current, sessionExpiresAt);
+    if (!live.session_live) throwUnauthenticated();
+    // SQL binds this exact signed deadline to the locked key cutoff.
+    if (!live.release_live || !live.proof_live || (expiresAt && !await draftDeadlineIsCurrent(client, expiresAt))) {
+      draftConflict('PLAN_EXECUTION_BASIS_UNAVAILABLE');
+    }
+    return { caseVersion: kase.version, receipt };
+  });
+}
+
+const REVIEW_COMMIT_PROTOCOL = 'xiaoshuyin.phase4.caregiver-case-review.commit.v1';
+const REVIEW_READ_PROTOCOL = 'xiaoshuyin.phase4.caregiver-case-review.read.v1';
+
+async function reviewEnvelope(
+  client: pg.PoolClient, scope: DraftScope, input: ExecutionReadInput, caseVersion: number,
+  sessionExpiresAt: Date, operation: 'CASE_READ' | 'CASE_OPEN_REVIEW', request: unknown,
+  snapshot: unknown = null, idempotencyKey = '',
+) {
+  const { rows: [clock] } = await client.query<{ transaction_id: string; issued_at: Date; result_id: string }>(
+    'SELECT pg_current_xact_id()::text AS transaction_id,clock_timestamp() AS issued_at,uuidv7() AS result_id',
+  );
+  if (!clock) throw new Error('REVIEW_CLOCK_UNAVAILABLE');
+  const expiresAt = new Date(Math.min(clock.issued_at.getTime()+30_000,sessionExpiresAt.getTime()));
+  if (expiresAt<=clock.issued_at) throwUnauthenticated();
+  const protocol = operation === 'CASE_OPEN_REVIEW' ? REVIEW_COMMIT_PROTOCOL : REVIEW_READ_PROTOCOL;
+  // PostgreSQL hashes its own JSONB representation on both sides of the
+  // signature. The signed envelope stays bounded as persisted history grows.
+  const snapshotDigest = snapshot === null ? null : (await client.query<{ digest: string }>(
+    "SELECT encode(sha256(convert_to($1::jsonb::text,'UTF8')),'hex') AS digest", [JSON.stringify(snapshot)],
+  )).rows[0]!.digest;
+  const payload = canonicalJson({ protocol, operation, transactionId: clock.transaction_id, ...scope,
+    purpose: 'FAMILY_MANAGEMENT', sessionEpoch: input.session.epoch, sessionExpiresAt: sessionExpiresAt.toISOString(),
+    expectedCaseVersion: caseVersion, planVersionId: input.planVersionId, requestCanonical: canonicalJson(request),
+    requestHash: hashPayload(request), idempotencyKeyHash: hashPayload(idempotencyKey),
+    issuedAt: clock.issued_at.toISOString(), expiresAt: expiresAt.toISOString(), resultId: clock.result_id, snapshot: snapshotDigest });
+  return { commit: { ...signCaregiverDraftCommit(payload, protocol), payload }, expiresAt };
+}
+
+async function originalReviewFormulation(client: pg.PoolClient, scope: DraftScope, plan: ExactCaregiverPlan) {
+  await client.query('SELECT id FROM problem_formulations WHERE id=$1 AND case_id=$2 AND family_id=$3 AND version=$4 FOR SHARE',
+    [plan.problem_formulation_id,scope.caseId,scope.familyId,plan.problem_formulation_version]);
+  const row = await getProblemFormulationByVersion(client, scope.caseId, plan.problem_formulation_version);
+  if (!row || row.id !== plan.problem_formulation_id || row.family_id !== scope.familyId) caseNotFound();
+  return ProblemFormulation.parse(toProblemFormulationDto(row));
+}
+
+async function reviewFormulationSources(client: pg.PoolClient, scope: DraftScope, formulation: CaregiverReviewSnapshot['formulationSnapshot']) {
+  const refs: EvidenceRef[] = [ ...formulation.evidenceRefs, ...formulation.primaryProblem.evidenceRefs,
+    ...formulation.keyFactors.flatMap(k => k.evidenceRefs), ...formulation.unknowns.flatMap(u => u.evidenceRefs),
+    ...formulation.conflicts.flatMap(c => c.evidenceRefs ?? []),
+    ...formulation.dependencyRefs.flatMap(d => d.type === 'EVIDENCE' ? [d.evidence] : []) ];
+  const groupIds = new Set<string>();
+  for (const conflict of formulation.conflicts) {
+    if (conflict.conflictGroupId) {
+      groupIds.add(conflict.conflictGroupId);
+      continue;
+    }
+    const pair = await resolveEvidenceRefs(client, scope.caseId, conflict.evidenceRefs ?? []);
+    if (pair.missing.length) caseNotFound();
+    for (const member of pair.members.values()) {
+      if (member.conflictGroupId) groupIds.add(member.conflictGroupId);
+    }
+  }
+  for (const groupId of groupIds) {
+    const group = await resolveConflictGroup(client, scope.caseId, groupId);
+    if (group.refs.length < 2) caseNotFound();
+    refs.push(...group.refs);
+  }
+  const unique = [...new Map(refs.map(ref => [`${ref.type}:${ref.id.toLowerCase()}`, ref])).values()];
+  if ((await listFormulationAccessibleEvidenceRefs(client, scope.caseId, unique)).length !== unique.length) caseNotFound();
+  return unique;
+}
+
+async function reviewConsentDisclosure(client: pg.PoolClient, dependencies: { type: string; id?: string | undefined; version?: number | string | undefined }[]) {
+  for (const dep of dependencies) {
+    if (dep.type !== 'CONSENT' || !dep.id) continue;
+    const consent = await getConsentRecordForGate(client, dep.id);
+    if (!consent || consent.decision !== 'GRANTED' || !consent.is_chain_head || consent.evidence_valid !== true ||
+      (dep.version !== undefined && consent.version !== dep.version)) caseNotFound();
+  }
+}
+
+async function reviewSnapshotSources(client: pg.PoolClient, scope: DraftScope,
+  plan: ExactCaregiverPlan, formulation: CaregiverReviewSnapshot['formulationSnapshot'],
+  execution: ExecutionTasks, extra: readonly CaregiverFeedbackSourceRef[] = [],
+) {
+  const goal = await readAuthorizedDraftGoal(client, scope, { goalId: plan.goal_id, goalVersion: plan.goal_version });
+  if (!goal) caseNotFound();
+  await reviewConsentDisclosure(client, [...formulation.dependencyRefs,...goal.dependency_refs]);
+  const formulationRefs = await reviewFormulationSources(client, scope, formulation);
+  const refs = [ ...goal.baseline_refs, ...formulationRefs,
+    ...goal.dependency_refs.flatMap(d => d.type === 'EVIDENCE' ? [d.evidence] : []),
+    ...execution.checkins.map(report => ({ type: 'CHECKIN' as const, id: report.id })),
+    ...execution.checkins.flatMap(report => report.sourceRefs), ...extra ];
+  return z.array(CaregiverReviewSourceIndexEntry).parse(
+    await readCaregiverReviewSourceIndex(client, { ...scope, planVersionId: plan.id }, refs, execution.checkins),
+  );
+}
+
+async function authorizeStoredReview(client: pg.PoolClient, scope: DraftScope, snapshot: CaregiverReviewSnapshot) {
+  if (snapshot.caseId !== scope.caseId || snapshot.reviewerSource !== scope.personId) caseNotFound();
+  const plan = await readExactCaregiverDraft(client, { id: snapshot.planVersionId, familyId: scope.familyId, ownerPersonId: scope.personId });
+  if (!plan || plan.case_id !== scope.caseId || plan.content_hash !== snapshot.planSnapshot.contentHash ||
+    plan.version !== snapshot.planSnapshot.version || plan.problem_formulation_id !== snapshot.formulationSnapshot.id ||
+    plan.problem_formulation_version !== snapshot.formulationSnapshot.version) caseNotFound();
+  const currentSources = await reviewSnapshotSources(client, scope, plan, snapshot.formulationSnapshot,
+    snapshot.executionSnapshot, snapshot.sourceIndex.map(entry => entry.ref));
+  const storedKeys = new Set(snapshot.sourceIndex.map(entry => `${entry.ref.type}:${entry.ref.id}`));
+  // A later conflict peer must neither disappear nor silently enter old free text.
+  if (currentSources.some(entry => !storedKeys.has(`${entry.ref.type}:${entry.ref.id}`))) caseNotFound();
+}
+
+function translateReviewError(error: unknown): never {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (code === 'P4R01') throwUnauthenticated();
+  if (code === 'P4R04') caseNotFound();
+  const errors: Record<string,string> = { P4R02: 'REVIEW_BASIS_MISMATCH', P4R03: 'REVIEW_ALREADY_OPEN',
+    P4R05: 'SAFETY_HOLD_BLOCKED', P4R06: 'CASE_NOT_CURRENT', P4R07: 'STALE_CASE_VERSION' };
+  if (typeof code === 'string' && errors[code]) draftConflict(errors[code]);
+  throw error;
+}
+
+async function signedReviewHistory(client: pg.PoolClient, scope: DraftScope, input: ExecutionReadInput,
+  kase: CaseRow, sessionExpiresAt: Date,
+) {
+  const request = { familyId: scope.familyId, caseId: scope.caseId, operation: 'READ', planVersionId: input.planVersionId };
+  const signed = await reviewEnvelope(client, scope, input, kase.version, sessionExpiresAt, 'CASE_READ', request);
+  const collection = CaregiverReviewCollection.parse(await readCaregiverCaseReviews(client, signed.commit).catch(translateReviewError));
+  if (collection.planVersionId !== input.planVersionId) caseNotFound();
+  for (const snapshot of collection.items) await authorizeStoredReview(client, scope, snapshot);
+  // Even an empty history needs current access to the exact original basis.
+  if (!collection.items.length) {
+    const plan = await readExactCaregiverDraft(client, { id: input.planVersionId, familyId: scope.familyId, ownerPersonId: scope.personId });
+    if (!plan || plan.case_id !== scope.caseId) caseNotFound();
+    await reviewSnapshotSources(client, scope, plan, await originalReviewFormulation(client, scope, plan),
+      await readFeedbackCollection(client, scope, plan.id));
+  }
+  if (!await draftDeadlineIsCurrent(client, signed.expiresAt)) draftConflict('REVIEW_BASIS_MISMATCH');
+  return collection;
+}
+
+export function listCaregiverPlanReviews(pool: pg.Pool, input: ExecutionReadInput) {
+  return withCaregiverExecutionScope(pool, input, 'CASE_READ', async (client, scope, kase, sessionExpiresAt) => ({
+    caseVersion: kase.version, collection: await signedReviewHistory(client, scope, input, kase, sessionExpiresAt),
+  }));
+}
+
+export function openCaregiverPlanReview(pool: pg.Pool, input: CaregiverCommandInput,
+  body: z.infer<typeof CaregiverOpenReviewRequest>,
+) {
+  const requestBody = CaregiverOpenReviewRequest.parse(body);
+  return withCaregiverExecutionScope(pool, input, 'CASE_OPEN_REVIEW', async (client, scope, kase, sessionExpiresAt) => {
+    const readInput = { ...input, planVersionId: requestBody.planVersionId };
+    const request = { familyId: scope.familyId, caseId: scope.caseId, expectedCaseVersion: input.expectedCaseVersion,
+      command: { action: 'CASE_OPEN_REVIEW', body: requestBody } };
+    const idempotency = { ...input.actor, purpose: 'FAMILY_MANAGEMENT', commandType: 'CASE_OPEN_REVIEW' as const,
+      idempotencyKey: input.idempotencyKey, requestHash: hashPayload(request) };
+    await lockIdempotentCommandInTransaction(client, idempotency);
+    const history = await signedReviewHistory(client, scope, readInput, kase, sessionExpiresAt);
+    const prior = await peekIdempotentCommandInTransaction(client, idempotency);
+    if (prior?.action === 'MISMATCH') draftConflict('IDEMPOTENCY_CONFLICT');
+    if (prior?.action === 'REPLAY') {
+      const receipt = CaregiverReviewOpenView.parse(prior.body);
+      const persisted = history.items.find(item => item.id === receipt.id);
+      if (!persisted || hashPayload(persisted)!==hashPayload(receipt)) caseNotFound();
+      return { caseVersion: kase.version, receipt };
+    }
+    const progression = decideOrdinaryProgression(kase.status);
+    if (!progression.allowed) draftConflict(progression.code === 'SAFETY_HOLD_BLOCKED' ? progression.code : 'CASE_NOT_CURRENT');
+    if (!kase.is_primary || kase.status !== 'OPEN') draftConflict('CASE_NOT_CURRENT');
+    if (kase.phase === 'REVIEW' || history.items.length) draftConflict('REVIEW_ALREADY_OPEN');
+    if (kase.phase !== 'EXECUTION') draftConflict('CASE_NOT_CURRENT');
+    if (kase.version !== input.expectedCaseVersion) draftConflict('STALE_CASE_VERSION');
+    const plan = await readExactCaregiverDraft(client, { id: requestBody.planVersionId, familyId: scope.familyId, ownerPersonId: scope.personId });
+    if (!plan || plan.case_id !== scope.caseId) caseNotFound();
+    const goal = await readAuthorizedDraftGoal(client, scope, { goalId: plan.goal_id, goalVersion: plan.goal_version });
+    const validation = await readPlanValidation(client, plan.id);
+    if (!goal || !validation?.parent_confirmation || !['ACTIVE','PAUSED'].includes(plan.status)) draftConflict('REVIEW_BASIS_MISMATCH');
+    const formulationSnapshot = await originalReviewFormulation(client, scope, plan);
+    const executionSnapshot = await readFeedbackCollection(client, scope, plan.id);
+    const sourceIndex = await reviewSnapshotSources(client, scope, plan, formulationSnapshot, executionSnapshot);
+    const snapshot = { formulationSnapshot, executionSnapshot, sourceIndex, goalParentActions: goal.parent_actions,
+      goal: { goal: { id: plan.goal_id, version: plan.goal_version },
+        formulation: { id: plan.problem_formulation_id, version: plan.problem_formulation_version },
+        baselineRefs: goal.baseline_refs, targetDescription: goal.target_description, observationMethod: goal.observation_method,
+        observationWindow: goal.observation_window, protectiveConditions: goal.protective_conditions,
+        reviewPoint: goal.review_point, reviewState: goal.review_state },
+      planSnapshot: CaregiverReviewPlanSnapshot.parse({ id: plan.id, version: plan.version, contentHash: plan.content_hash,
+        caseId: scope.caseId, ownerPersonId: plan.owner_person_id, planFormat: 'ACTION_PLAN', rationale: plan.rationale,
+        tasks: plan.tasks, reviewAt: plan.review_at.toISOString(), reviewConditions: plan.review_conditions,
+        adjustConditions: plan.adjust_conditions, pauseConditions: plan.pause_conditions, safetyConditions: plan.safety_conditions,
+        release: { definitionId: plan.intervention_definition_id, definitionVersion: plan.intervention_definition_version,
+          contentHash: plan.intervention_definition_hash }, interventionInstanceId: plan.intervention_instance_id,
+        interventionRationale: plan.intervention_rationale, confirmation: validation.parent_confirmation }) };
+    const signed = await reviewEnvelope(client, scope, readInput, kase.version, sessionExpiresAt,
+      'CASE_OPEN_REVIEW', request, snapshot, input.idempotencyKey);
+    const outcome = await runLockedIdempotentCommandInTransaction(client, idempotency, async () => ({ status: 200,
+      body: CaregiverReviewOpenView.parse(await writeCaregiverCaseReview(client, signed.commit).catch(translateReviewError)) }));
+    if (outcome.action === 'MISMATCH') draftConflict('IDEMPOTENCY_CONFLICT');
+    const receipt = CaregiverReviewOpenView.parse(outcome.body);
+    await authorizeStoredReview(client, scope, receipt);
+    if (!await draftDeadlineIsCurrent(client, signed.expiresAt)) draftConflict('REVIEW_BASIS_MISMATCH');
+    return { caseVersion: receipt.caseVersion, receipt };
+  });
 }

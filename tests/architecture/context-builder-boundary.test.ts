@@ -1,0 +1,103 @@
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
+import { expect, it } from 'vitest';
+
+const repository = fileURLToPath(new URL('../../', import.meta.url));
+const internalDirectory = join(repository, 'apps/server/api/src/ai/context-builder');
+const forbiddenIo = new Set([
+  'fetch', 'WebSocket', 'XMLHttpRequest', 'process', 'Bun', 'Deno', 'eval', 'Function',
+  'Date', 'performance', 'crypto', 'globalThis', 'console',
+]);
+
+function parse(path: string) {
+  return ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true);
+}
+
+function inspect(path: string) {
+  const source = parse(path);
+  const moduleTargets: string[] = [];
+  const dependencyAndIo: string[] = [];
+  function visit(node: ts.Node) {
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node) || ts.isImportEqualsDeclaration(node) ||
+      ts.isImportTypeNode(node) || (ts.isPropertyAccessExpression(node) && node.getText(source) === 'Math.random')) {
+      dependencyAndIo.push(node.getText(source));
+    }
+    if (ts.isCallExpression(node) &&
+      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(node.expression) && node.expression.text === 'require'))) {
+      dependencyAndIo.push(node.getText(source));
+    }
+    // Includes static re-exports, dynamic loading and path strings used in aliased imports.
+    if (ts.isStringLiteralLike(node) && node.text.includes('context-builder')) moduleTargets.push(node.text);
+    if (ts.isIdentifier(node) && forbiddenIo.has(node.text)) dependencyAndIo.push(node.text);
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  return { moduleTargets, dependencyAndIo };
+}
+
+function productionSources(directory: string): string[] {
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(directory, entry.name);
+    if (path === internalDirectory || ['node_modules', 'dist', 'tests'].includes(entry.name)) return [];
+    if (entry.isDirectory()) return productionSources(path);
+    return /\.(?:[cm]?[jt]s|[jt]sx)$/.test(path) && !path.endsWith('.test.ts') ? [path] : [];
+  });
+}
+
+it('T2902 admits exactly the two owned files and keeps selection free of dependency or I/O edges', () => {
+  expect(existsSync(internalDirectory), 'Missing the admitted selection module').toBe(true);
+  expect(readdirSync(internalDirectory).sort()).toEqual(['build.ts', 'selection.ts']);
+  expect(inspect(join(internalDirectory, 'selection.ts')).dependencyAndIo).toEqual([]);
+});
+
+it('T2902 leaves all production apps and packages free of Context Builder wiring', () => {
+  const imports = ['apps', 'packages'].flatMap((root) =>
+    productionSources(join(repository, root)).flatMap((path) =>
+      inspect(path).moduleTargets.map((target) => `${relative(repository, path)} -> ${target}`),
+    ),
+  );
+  expect(imports).toEqual([]);
+});
+
+it('T2906-B1 build depends only on the admitted owners and has no direct SQL, I/O, writes or fixture seam', () => {
+  const path = join(internalDirectory, 'build.ts');
+  const source = parse(path);
+  const allowedImports = new Map([
+    ['pg', ['Pool']],
+    ['@xiaoshuyin/authorization', ['Purpose']],
+    ['fastify', ['FastifyRequest']],
+    ['@xiaoshuyin/domain', [
+      'assertOrdinaryProgressionAllowedRaw', 'getCaseById', 'getScenePackageBinding',
+      'CaseRow', 'SafetyError',
+    ]],
+    ['../../authz.js', ['isKnownAuthorizationDenial', 'requireFamilyAction']],
+    ['../../db/tx.js', ['assertIdentityContextMatches', 'withRlsTransaction']],
+  ]);
+  for (const node of source.statements) {
+    if (!ts.isImportDeclaration(node)) continue;
+    const target = (node.moduleSpecifier as ts.StringLiteral).text;
+    const allowed = allowedImports.get(target);
+    expect(allowed, target).toBeDefined();
+    const bindings = node.importClause?.namedBindings;
+    expect(node.importClause?.name).toBeUndefined();
+    expect(bindings && ts.isNamedImports(bindings), target).toBe(true);
+    for (const binding of (bindings as ts.NamedImports).elements) {
+      expect(allowed).toContain((binding.propertyName ?? binding.name).text);
+    }
+    if (target === 'pg' || target === 'fastify' || target === '@xiaoshuyin/authorization') expect(node.importClause?.isTypeOnly).toBe(true);
+  }
+  expect(inspect(path).dependencyAndIo.filter((edge) =>
+    !source.statements.some((node) => ts.isImportDeclaration(node) && node.getText(source) === edge),
+  )).toEqual([]);
+  function verifyBoundary(node: ts.Node) {
+    if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) {
+      expect(node.text).not.toMatch(/^(?:query|execute|connect|end|write|insert|update|delete|dispatch|send|log)$/i);
+      expect(node.text).not.toMatch(/\b(?:select\s|insert\s+into|update\s+\w+\s+set|delete\s+from)/i);
+    }
+    ts.forEachChild(node, verifyBoundary);
+  }
+  verifyBoundary(source);
+});

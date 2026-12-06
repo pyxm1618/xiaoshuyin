@@ -1,0 +1,100 @@
+{
+  "feature": "029-context-builder-foundation",
+  "scope": "Group B1 ordinary-control acquisition and independent re-observation",
+  "baseline": {
+    "main": "5f92ddfe05f9ce6a5f86c577f4c1d0ed71d4d618",
+    "mainTree": "fc40ca38e5ea86f6ff535370efe80f419f8505a7",
+    "admissionPr": 357,
+    "audit1AndPlanningFreezeComment": 7435445306,
+    "mainRuns": { "ci": 47502976627, "specGovernance": 47502976640 },
+    "inheritedGroupA": { "pr": 344, "deliveryComment": 7430131321 },
+    "ownerAuthorization": "Explicit B1 implementation authorization in the development handoff",
+    "frozenBlobs": {
+      "spec": "14aed054b2cb43c375be8cc88adfb0689e5c004b",
+      "plan": "630ac018178a77773eb29d13fda51ecc4b637410",
+      "checklist": "00276c3d81b964f8f1f98c9311378bd4cc82a04b",
+      "tasks": "7227fc71ed74e2fd692aea80fea11fa807be10b2",
+      "ownership": "cd8aa148ac7f98be0fc86b19b3c3be7179383889"
+    }
+  },
+  "tasks": {
+    "T2905-B1": {
+      "status": "CHECKED",
+      "owners": [
+        "plugins/auth.ts createAuthenticate: signed current Account session and bound Person",
+        "db/tx.ts withRlsTransaction and assertIdentityContextMatches: identity and FAMILY_MANAGEMENT RLS",
+        "authz.ts requireFamilyAction: CASE_READ and explicit CASE_READ_ASSESSMENT_SCENE for the exact CASE resource",
+        "domain safety/guard.ts assertOrdinaryProgressionAllowedRaw: persisted ordinary progression blocker",
+        "domain cases.ts getCaseById and scene-runtime-repository.ts getScenePackageBinding: control-only projections"
+      ]
+    },
+    "T2906-B1": {
+      "status": "LOCALLY_VERIFIED",
+      "acceptance": [
+        "Real ordinary Case and assessment binding reads, strictly projected",
+        "Wrong actor and non-manager, Family, cross-Family or missing Case, wrong purpose",
+        "Expired, old epoch and disabled credentials refused at fresh authentication entry",
+        "Case-only mode makes no assessment binding query. Authorized missing binding returns DEPENDENCY_UNAVAILABLE"
+      ]
+    },
+    "T2908-B1": {
+      "status": "LOCALLY_VERIFIED",
+      "acceptance": [
+        "Independent committed REPEATABLE READ transactions with fresh auth entry; real StartAssessment commits before second observation and changes phase and version",
+        "Committed fixture changes exercise isolated status, phase and version comparison, persisted HOLD/WAITING/CLOSED and loss of manager authority",
+        "Second transaction outage discards old controls; crossed actors, concurrent independent attempts and one-shot recheck isolation",
+        "Failure responses contain status only; matching controls are the second ordinary snapshot"
+      ]
+    },
+    "T2909-B1": {
+      "status": "LOCAL_CHECKS_PASSED",
+      "candidateEvidenceLocation": "Implementation PR conversation: bind formal CI and the canonical ZIP to the tested candidate by commit/tree/run identity without embedding the commit in its own changed file",
+      "independentAudit2": "Independent reviewer required",
+      "taskRegistration": "Deferred; no original full-task checkbox changed"
+    }
+  },
+  "verification": {
+    "environment": {
+      "postgresql": "18.7",
+      "pgvector": "0.8.7",
+      "migrationsApplied": 70,
+      "role": "xiaoshuyin_app",
+      "superuser": false,
+      "bypassRls": false,
+      "forceRlsObserved": ["cases", "scene_node_states"],
+      "fixtures": "Isolated nonproduction households. The A1001 package binding and status/revocation cases use committed test fixtures. No favorable Compliance, Safety or AI-processing decision is installed. Phase plus version transition uses the real ordinary StartAssessment owner."
+    },
+    "red": {
+      "original": "Vitest exit 1 on the two new suites importing the absent build module and the two updated architecture assertions expecting the admitted file. Selection suite passed (11).",
+      "comparisonMutation": "Disabling the comparison caused four expected PostgreSQL failures: legal assessment transition, version-only, status-only and phase-only drift. Ten other integration cases still passed. Restored original source before final verification."
+    },
+    "green": {
+      "command": "bun run vitest run tests/ai/context-builder.test.ts tests/integration/context-builder-authority.test.ts tests/architecture/context-builder-boundary.test.ts tests/ai/context-builder-selection.test.ts",
+      "files": 4,
+      "passed": 30,
+      "failed": 0,
+      "skipped": 0
+    },
+    "v08Regression": {
+      "command": "bun run vitest run tests/integration/authorization-dimensions.test.ts tests/integration/app-runtime-consent-isolation.test.ts tests/integration/consent-revoke.test.ts tests/integration/evidence-scope.test.ts tests/db/safety-concurrency.test.ts tests/ai/dense-retrieval-contract.test.ts",
+      "files": 6,
+      "passed": 40,
+      "failed": 0
+    },
+    "trace": {
+      "traceScope": "Driver pool: authentication, transaction/RLS setup, owner authorization, blocker read, Case control read and explicit assessment package read",
+      "forbiddenStatements": 0,
+      "businessWrites": 0,
+      "egressCallsInSpiedObservation": 0,
+      "modelAndToolEdges": 0,
+      "constraints": "SQL allowlist, authorization-before-Safety/Scene ordering, independently committed transaction trace, exact projection and import/wiring assertions. Fixture creation and deliberate mutation happen outside the traced observer."
+    }
+  },
+  "remainingB2": [
+    "Actual task authority and reusable live session binding; task/data purpose, Consent, Compliance and task-specific Safety evaluation",
+    "Lawful task-scoped facts, current Scene node/Domain Policy and source readers, currentness and requiredness for Memory/recent conversation",
+    "Applicable professional publication, exact retrieval consumption, outbound authorization and formal evaluation evidence",
+    "Eligible Model Route, prompt/tool/response policy, exact serialization and model-specific accounting",
+    "Full provenance, Runtime handoff and pre-dispatch/result rechecks, and separate release gates"
+  ]
+}

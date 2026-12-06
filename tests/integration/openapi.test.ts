@@ -28,6 +28,7 @@ const ROOT = join(import.meta.dirname, '..', '..');
 const SPEC_PATH = join(ROOT, 'packages', 'generated', 'openapi.json');
 
 const FROZEN_SCHEMAS = [
+  'A1001Response',
   'AgeBand',
   'BindingBootstrapCommittedResponse',
   'BindingBootstrapGenericResponse',
@@ -43,6 +44,38 @@ const FROZEN_SCHEMAS = [
   'BindingPendingListResponse',
   'BindingSessionCommittedResponse',
   'BindingStatusResponse',
+  'CaregiverPlanFeasibility',
+  'CaregiverPlanVersion',
+  // T007/F3 EF16: exactly the independently frozen three-operation contract.
+  'CaregiverFeedbackId',
+  'CaregiverFeedbackVersion',
+  'CaregiverFeedbackTime',
+  'CaregiverFeedbackText',
+  'CaregiverFeedbackTextList',
+  'CaregiverFeedbackSourceRef',
+  'CaregiverFeedbackSourceRefs',
+  'CaregiverReportedExecution',
+  // T007/OR3: the independently frozen Review Open/Read projection.
+  'CaregiverOpenReviewRequest',
+  'CaregiverReviewCollection',
+  'CaregiverReviewConflict',
+  'CaregiverReviewInternalError',
+  'CaregiverReviewInvalid',
+  'CaregiverReviewNotFound',
+  'CaregiverReviewOpenView',
+  'CaregiverReviewPlanSnapshot',
+  'CaregiverReviewSourceIndexEntry',
+  'CaregiverReviewUnauthenticated',
+  'CaregiverCheckinRequest',
+  'CaregiverCheckinReceipt',
+  'CaregiverCheckinView',
+  'CaregiverExecutionTaskView',
+  'CaregiverExecutionTaskCollection',
+  'CaregiverExecutionFollowupView',
+  'CaregiverExecutionFollowupCollection',
+  'CaregiverFeedbackError',
+  'CaregiverFeedbackUnauthenticated',
+  'CaregiverFeedbackInternalError',
   'CaseAccessDeniedError',
   'CaseParticipationState',
   'CaseListResponse',
@@ -134,6 +167,7 @@ const FROZEN_SCHEMAS = [
   'AcceptParticipationRequest',
   'WritableSource',
   'PhoneUseContractDto',
+  'PhoneUseContractCurrentVersionsResponse',
   'SavePhoneUseContractDraftRequest',
   'UpdatePhoneUseContractDraftRequest',
   'ConfirmPhoneUseContractRequest',
@@ -186,7 +220,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
     }
   });
 
-  it('publishes exactly the frozen operations, including FE002 entry, W2 receipts, participation replies and caregiver drafts', () => {
+  it('publishes exactly the frozen operations, including FE002 entry, W2 receipts, participation replies and caregiver Plan commands', () => {
     const spec = JSON.parse(readFileSync(SPEC_PATH, 'utf-8'));
     const operations: string[] = [];
     for (const [path, methods] of Object.entries<any>(spec.paths)) {
@@ -201,6 +235,11 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       'GET /api/v1/cases',
       'GET /api/v1/cases/{id}',
       'GET /api/v1/cases/{id}/interventions',
+      'GET /api/v1/cases/{id}/tasks',
+      'GET /api/v1/cases/{id}/followups',
+      'GET /api/v1/cases/{id}/reviews',
+      'POST /api/v1/cases/{id}/reviews',
+      'POST /api/v1/cases/{id}/checkins',
       'GET /api/v1/compliance/notices',
       'GET /api/v1/compliance/profile',
       'GET /api/v1/consents',
@@ -213,6 +252,8 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       'GET /api/v1/participation-invites/{token}',
       'GET /api/v1/participations/{id}',
       'GET /api/v1/plans/{id}',
+      'POST /api/v1/plans/{id}/feasibility',
+      'POST /api/v1/plans/{id}/confirm',
       'PATCH /api/v1/families/{id}/members/{personId}',
       'POST /api/v1/auth/logout',
       'POST /api/v1/auth/wechat',
@@ -235,6 +276,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       'GET /api/v1/cases/{id}/digital-use/contract/template',
       'GET /api/v1/cases/{id}/digital-use/contract/examples',
       'GET /api/v1/cases/{id}/digital-use/contract/current',
+      'GET /api/v1/cases/{id}/digital-use/contract/current/versions',
       'POST /api/v1/cases/{id}/digital-use/contract/drafts',
       'PATCH /api/v1/cases/{id}/digital-use/contract/drafts/{version}',
       'POST /api/v1/cases/{id}/digital-use/contract/{version}/confirm',
@@ -263,6 +305,46 @@ describe('OpenAPI Contract (T066 / F5)', () => {
     ].sort());
   });
 
+  it('publishes the phone agreement versions in a strict separate read contract', () => {
+    const spec = JSON.parse(readFileSync(SPEC_PATH, 'utf-8'));
+    const current = '/api/v1/cases/{id}/digital-use/contract/current';
+    const responseType = (path: string) =>
+      spec.paths[path].get.responses['200'].content['application/json'].schema;
+    const dto = { $ref: '#/components/schemas/PhoneUseContractDto' };
+    expect(responseType(current)).toEqual(dto);
+    expect(spec.paths[`${current}/versions`].get).toMatchObject({
+      operationId: 'getCurrentPhoneUseContractVersions',
+      parameters: [{ $ref: '#/components/parameters/CaseId' }],
+      security: [{ bearerAuth: [] }],
+    });
+    expect(responseType(`${current}/versions`)).toEqual({
+      $ref: '#/components/schemas/PhoneUseContractCurrentVersionsResponse',
+    });
+    const schema = spec.components.schemas.PhoneUseContractCurrentVersionsResponse;
+    expect(schema.required).toEqual(['activeVersion', 'openRevision']);
+    expect(schema.additionalProperties).toBe(false);
+    expect(schema.properties.openRevision).toEqual({ anyOf: [dto, { type: 'null' }] });
+    const [active, absent] = schema.properties.activeVersion.anyOf;
+    expect(absent).toEqual({ type: 'null' });
+    expect(active.required).toEqual(['contract', 'execution']);
+    expect(active.additionalProperties).toBe(false);
+    expect(active.properties.contract).toEqual(dto);
+    const [executable, blocked] = active.properties.execution.oneOf;
+    expect(executable).toMatchObject({
+      properties: { status: { const: 'EXECUTABLE' } },
+      required: ['status'],
+      additionalProperties: false,
+    });
+    expect(blocked).toMatchObject({
+      properties: {
+        status: { const: 'BLOCKED' },
+        reasonCode: { enum: expect.arrayContaining(['SAFETY_HOLD_BLOCKED', 'PHONE_USE_CONTRACT_STALE_REVISION']) },
+      },
+      required: ['status', 'reasonCode'],
+      additionalProperties: false,
+    });
+  });
+
   it('every mutating command declares the Idempotency-Key header parameter', () => {
     const spec = JSON.parse(readFileSync(SPEC_PATH, 'utf-8'));
     const commands = [
@@ -280,6 +362,8 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       ['post', '/api/v1/cases/{id}/switch-primary'],
       ['post', '/api/v1/cases/{id}/interventions/{code}/select'],
       ['post', '/api/v1/cases/{id}/plans/propose'],
+      ['post', '/api/v1/plans/{id}/feasibility'],
+      ['post', '/api/v1/plans/{id}/confirm'],
       ['post', '/api/v1/cases/{id}/assessments'],
       ['post', '/api/v1/cases/{id}/scene/nodes/{nodeCode}/responses'],
       ['post', '/api/v1/cases/{id}/digital-use/contract/drafts'],
@@ -328,6 +412,11 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       // Slice 2 (002-case-core) — three Case operations.
       '/api/v1/cases',
       '/api/v1/cases/{id}',
+      // T007 frozen feedback contract, not Review or GET checkins.
+      '/api/v1/cases/{id}/tasks',
+      '/api/v1/cases/{id}/followups',
+      '/api/v1/cases/{id}/reviews',
+      '/api/v1/cases/{id}/checkins',
       // Business Slice 5 (repo feature 006) — exactly six binding surfaces.
       '/api/v1/identity-bindings/bootstrap',
       '/api/v1/identity-bindings/candidate-decision',
@@ -340,11 +429,13 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       '/api/v1/cases/{id}/messages/initial-statement-receipt',
       // Common Core Goal runtime — single SAVE / CONFIRM surface.
       '/api/v1/cases/{id}/goals',
-      // Phase 4 caregiver Intervention options, draft commands and exact draft read.
+      // Phase 4 caregiver Intervention options, draft and Plan version operations.
       '/api/v1/cases/{id}/interventions',
       '/api/v1/cases/{id}/interventions/{code}/select',
       '/api/v1/cases/{id}/plans/propose',
       '/api/v1/plans/{id}',
+      '/api/v1/plans/{id}/feasibility',
+      '/api/v1/plans/{id}/confirm',
       // Slice 4 — exactly six participation surfaces.
       '/api/v1/cases/{id}/participation-invites',
       '/api/v1/participation-invites/{token}',
@@ -370,6 +461,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       '/api/v1/cases/{id}/digital-use/contract/template',
       '/api/v1/cases/{id}/digital-use/contract/examples',
       '/api/v1/cases/{id}/digital-use/contract/current',
+      '/api/v1/cases/{id}/digital-use/contract/current/versions',
       '/api/v1/cases/{id}/digital-use/contract/drafts',
       '/api/v1/cases/{id}/digital-use/contract/drafts/{version}',
       '/api/v1/cases/{id}/digital-use/contract/{version}/confirm',

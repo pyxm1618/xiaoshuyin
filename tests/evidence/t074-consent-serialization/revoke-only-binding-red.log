@@ -1,0 +1,71 @@
+
+ RUN  v3.2.7 /workspace
+
+{"level":50,"time":1796350709714,"pid":733,"hostname":"636d84867628","reqId":"req-a","requestId":"req-a","method":"POST","route":"/api/v1/consents/:id/revoke","sqlstate":"40P01","msg":"unhandled request error"}
+stdout | tests/integration/consent-revoke-serialization.test.ts > T074 lawful Consent revocation serialization > does not deadlock against lawful first binding of the same unbound consent
+T074_BINDING_LOCK_TRACE {"firstWaiter":{"pid":9898,"usename":"xiaoshuyin_app","wait_event":"advisory","query":"INSERT INTO family_members (family_id, person_id) VALUES ($1, $2)","blockers":[9899]},"secondWaiter":{"pid":9901,"usename":"xiaoshuyin_app","wait_event":"transactionid","query":"SELECT id, family_id, guardian_person_id, guardian_account_id, purpose,\n  decision, version, onboarding_request_id, bound_person_id, bound_at,\n  case_id, decision_actor_person_id, decision_actor_account_id,\n  disclosure_reference, confirmation_statement_hash,\n  notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id FROM consent_records\n      WHERE id = $1 AND purpose = 'UNDER_14_GUARDIAN_CONSENT' FOR UPDATE","blockers":[9898]},"cycle":[{"pid":9901,"usename":"xiaoshuyin_app","wait_event":"transactionid","query":"SELECT id, family_id, guardian_person_id, guardian_account_id, purpose,\n  decision, version, onboarding_request_id, bound_person_id, bound_at,\n  case_id, decision_actor_person_id, decision_actor_account_id,\n  disclosure_reference, confirmation_statement_hash,\n  notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id FROM consent_records\n      WHERE id = $1 AND purpose = 'UNDER_14_GUARDIAN_CONSENT' FOR UPDATE","blockers":[9898]},{"pid":9898,"usename":"xiaoshuyin_app","wait_event":"transactionid","query":"INSERT INTO family_members (family_id, person_id) VALUES ($1, $2)","blockers":[9901]}],"statuses":[201,500]}
+
+ ❯ tests/integration/consent-revoke-serialization.test.ts (9 tests | 1 failed | 8 skipped) 1319ms
+   ↓ T074 lawful Consent revocation serialization > serializes 'GOAL_FIRST' (dependency='GOAL', bound=false) without a deadlock
+   ↓ T074 lawful Consent revocation serialization > serializes 'REVOKE_FIRST' (dependency='GOAL', bound=false) without a deadlock
+   ↓ T074 lawful Consent revocation serialization > serializes 'GOAL_FIRST' (dependency='GOAL', bound=true) without a deadlock
+   ↓ T074 lawful Consent revocation serialization > serializes 'REVOKE_FIRST' (dependency='GOAL', bound=true) without a deadlock
+   ↓ T074 lawful Consent revocation serialization > serializes 'GOAL_FIRST' (dependency='FORMULATION', bound=false) without a deadlock
+   ↓ T074 lawful Consent revocation serialization > serializes 'REVOKE_FIRST' (dependency='FORMULATION', bound=false) without a deadlock
+   ↓ T074 lawful Consent revocation serialization > serializes 'GOAL_FIRST' (dependency='FORMULATION', bound=true) without a deadlock
+   ↓ T074 lawful Consent revocation serialization > serializes 'REVOKE_FIRST' (dependency='FORMULATION', bound=true) without a deadlock
+   × T074 lawful Consent revocation serialization > does not deadlock against lawful first binding of the same unbound consent 1250ms
+     → expected [ { pid: 9901, …(4) }, …(1) ] to deeply equal []
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 8 skipped (9)
+   Start at  02:18:27
+   Duration  2.69s (transform 675ms, setup 15ms, collect 1.22s, tests 1.32s, environment 0ms, prepare 44ms)
+
+JSON report written to /evidence/t074-adjacent-binding.json
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/integration/consent-revoke-serialization.test.ts > T074 lawful Consent revocation serialization > does not deadlock against lawful first binding of the same unbound consent
+AssertionError: expected [ { pid: 9901, …(4) }, …(1) ] to deeply equal []
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- [][39m
+[31m+ [[39m
+[31m+   {[39m
+[31m+     "blockers": [[39m
+[31m+       9898,[39m
+[31m+     ],[39m
+[31m+     "pid": 9901,[39m
+[31m+     "query": "SELECT id, family_id, guardian_person_id, guardian_account_id, purpose,[39m
+[31m+   decision, version, onboarding_request_id, bound_person_id, bound_at,[39m
+[31m+   case_id, decision_actor_person_id, decision_actor_account_id,[39m
+[31m+   disclosure_reference, confirmation_statement_hash,[39m
+[31m+   notice_version, notice_hash, policy_version, evidence, decided_at, supersedes_id FROM consent_records[39m
+[31m+       WHERE id = $1 AND purpose = 'UNDER_14_GUARDIAN_CONSENT' FOR UPDATE",[39m
+[31m+     "usename": "xiaoshuyin_app",[39m
+[31m+     "wait_event": "transactionid",[39m
+[31m+   },[39m
+[31m+   {[39m
+[31m+     "blockers": [[39m
+[31m+       9901,[39m
+[31m+     ],[39m
+[31m+     "pid": 9898,[39m
+[31m+     "query": "INSERT INTO family_members (family_id, person_id) VALUES ($1, $2)",[39m
+[31m+     "usename": "xiaoshuyin_app",[39m
+[31m+     "wait_event": "transactionid",[39m
+[31m+   },[39m
+[31m+ ][39m
+
+ ❯ tests/integration/consent-revoke-serialization.test.ts:324:21
+    322|         firstWaiter, secondWaiter, cycle, statuses: results.map(result…
+    323|       }));
+    324|       expect(cycle).toEqual([]);
+       |                     ^
+    325|       expect(results[0]!.statusCode, results[0]!.body).toBe(201);
+    326|       expect(results[1]!.statusCode, results[1]!.body).toBe(200);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+

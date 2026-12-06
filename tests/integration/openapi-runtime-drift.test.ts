@@ -11,6 +11,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildApp } from '../../apps/server/api/src/app.js';
+import { buildOpenApiDocument } from '../../apps/server/api/src/openapi-spec.js';
 
 const spec = JSON.parse(
   readFileSync(join(process.cwd(), 'packages/generated/openapi.json'), 'utf-8')
@@ -23,11 +24,40 @@ const CASE_OPERATIONS: Record<string, string> = {
   'POST /api/v1/cases/:id/messages': '/api/v1/cases/{id}/messages',
   'POST /api/v1/cases/:id/goals': '/api/v1/cases/{id}/goals',
   'POST /api/v1/cases/:id/switch-primary': '/api/v1/cases/{id}/switch-primary',
+  'GET /api/v1/cases/:id/digital-use/contract/current':
+    '/api/v1/cases/{id}/digital-use/contract/current',
+  'GET /api/v1/cases/:id/digital-use/contract/current/versions':
+    '/api/v1/cases/{id}/digital-use/contract/current/versions',
   'POST /api/v1/cases/:id/scene/nodes/:nodeCode/responses':
     '/api/v1/cases/{id}/scene/nodes/{nodeCode}/responses',
 };
 
 describe('Runtime route status == generated OpenAPI status (MEDIUM-01)', () => {
+  it('B04-38-C publishes a non-any A1001 input component without narrowing generic responses', () => {
+    const current = buildOpenApiDocument();
+    const schema = current.components.schemas['A1001Response'] as any;
+    expect(schema).toBeDefined();
+    expect(schema).toEqual(spec.components.schemas.A1001Response);
+    expect(schema.type).toBe('object');
+    expect(schema.additionalProperties).toBe(false);
+    expect(schema.required).toEqual(['devices', 'purposeDurations', 'functionalImpact']);
+    expect(schema.properties.devices).toMatchObject({ type: 'array', minItems: 1 });
+    expect(schema.properties.devices.items.enum).toEqual([
+      'PHONE', 'TABLET', 'COMPUTER', 'GAME_CONSOLE_OR_DEVICE', 'OTHER_RELATED_DIGITAL_DEVICE',
+    ]);
+    const duration = schema.properties.purposeDurations.properties.learningResearchHomework;
+    expect(duration.anyOf[0]).toMatchObject({
+      required: ['state', 'minutesPerDay', 'certainty'], additionalProperties: false,
+      properties: { minutesPerDay: { minimum: 0, maximum: 1440 }, certainty: { enum: ['EXACT', 'ESTIMATE'] } },
+    });
+    expect(duration.anyOf[1]).toMatchObject({
+      required: ['state'], additionalProperties: false,
+      properties: { state: { enum: ['UNKNOWN', 'NOT_COLLECTED', 'DECLINED', 'NOT_APPLICABLE'] } },
+    });
+    const generic = (current.paths as any)['/api/v1/cases/{id}/scene/nodes/{nodeCode}/responses']
+      .post.requestBody.content['application/json'].schema.properties.response;
+    expect(generic).toEqual({ type: 'object', propertyNames: { type: 'string' }, additionalProperties: {} });
+  });
   it('Case operations stay mechanically aligned', async () => {
     const captured = new Map<string, string[]>();
 

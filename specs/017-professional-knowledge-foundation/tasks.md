@@ -1,5 +1,13 @@
 # Tasks — Slice 17 Current-Main Reconciliation and Final Closure
 
+## Phase 5 D6 dependency — internal publication use (not implemented)
+
+These additive tasks implement PKU-01–04 and V1-C34/C35/C37/D42/X01. They do not mark any historical task complete and do not authorize #320 writes. Detailed verification contracts and ordering are IPU-T01–T09 in the [bounded plan](../phase5-d6-real-external-authority-content/contracts/internal-publication-use-plan.md).
+
+- [ ] T1707 Freeze the additive exact spec/plan/checklist/tasks and Mode B admission; Owner merges exact 072→017 registration before implementation and then explicitly authorizes mechanism development. [REQ:PKU-01,PKU-02,PKU-03,PKU-04,V1-D42] [VERIFY:ARTIFACT exact planning blobs and independent Audit 1/Planning Freeze; REGISTRY merged 072 longest-match owner; Owner authorization and post-merge CI]
+- [ ] T1708 Establish RED and implement the RC-only fixed SQL use guard/repository/helper, narrow FORCE RLS lock visibility and restrictive no-write policies; reject RR, stale/ambiguous bindings and all NOWAIT/try-lock failures. [REQ:PKU-01,PKU-02,PKU-03,V1-C34,V1-C35] [VERIFY:TEST tests/professional-publication-use-guard.integration.test.ts ordinary app authenticated positive/negative and RED/GREEN; catalog ACL/RLS/no-family-UPDATE evidence; unchanged RR consumers]
+- [ ] T1709 Prove exact mutation, cross actor/reviewer, time, crash/rollback and non-portable-result boundaries, then hand off the verified upstream guard to D6/016 without changing their branches. [REQ:PKU-02,PKU-04,V1-X01] [VERIFY:TEST tests/professional-publication-use-guard.integration.test.ts barrier-controlled dual-order and three-party races with pg_blocking_pids; zero partial writes/audits; separate real-source status; exact-head Audit 2/CI and original-writer handoff]
+
 ## Execution Rules
 
 These are current closure/audit tasks, not a redesign backlog. No task authorizes RAG, later Slice work, Production Enablement, or merge.

@@ -51,6 +51,14 @@ function runCase(manifests, options = {}) {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, value, "utf8");
     }
+    // Partial fixtures for other slices still retain the real protected Case history.
+    // An explicitly supplied Case candidate must never be overwritten or repaired.
+    const caseTask = "specs/002-case-core/tasks.md";
+    if (!Object.hasOwn(options.taskFiles, caseTask)) {
+      const target = path.join(taskRoot, caseTask);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, fs.readFileSync(path.join(root, caseTask)));
+    }
     env.TASK_SOURCE_ROOT = taskRoot;
   }
   const result = spawnSync(process.execPath, [validator], {
