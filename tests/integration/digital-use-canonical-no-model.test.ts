@@ -2193,13 +2193,8 @@ describe('Slice 12 canonical no-model production orchestration', () => {
   it.each([true, false])('lists independently approved alternatives when the second approval is known=%s', async (secondApproved) => {
     const f = await prepareCatalogCase('goal-catalog-independent-alternatives');
     const actor = await createCatalogReviewer();
-    const { rows: [clock] } = await admin.query<{ expires_at: Date }>(
-      "SELECT clock_timestamp() + interval '12 seconds' AS expires_at",
-    );
-    const expiry = clock!.expires_at.toISOString();
-    const first = await createCatalogDefinition(actor, false, [], { effectiveTo: expiry });
-    const second = await createCatalogDefinition(actor, false, [],
-      { effectiveTo: expiry, approvalAvailable: secondApproved });
+    const first = await createCatalogDefinition(actor);
+    const second = await createCatalogDefinition(actor, false, [], { approvalAvailable: secondApproved });
     const releases = [first.exactDefinition, second.exactDefinition];
     const approved = secondApproved ? releases : [releases[0]!];
     const { verifyCaregiverCatalogReleaseSet } = await vi.importActual<
@@ -2252,16 +2247,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
             availability: 'UNAVAILABLE', reasonCode: 'ELIGIBILITY_UNVERIFIED', options: [],
           });
         }
-        catalogFixture.verifyReleaseSet = undefined;
-        await admin.query(
-          "SELECT pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM ($1::timestamptz - clock_timestamp()))) + .02)",
-          [expiry],
-        );
-        const expired = await fetchOptions();
-        expect(expired.statusCode, expired.body).toBe(200);
-        expect(expired.json()).toMatchObject({
-          availability: 'UNAVAILABLE', reasonCode: 'ELIGIBILITY_UNVERIFIED', options: [],
-        });
+
       }
 
     } finally {
@@ -2269,6 +2255,41 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       catalogFixture.verifyReleaseSet = undefined;
       catalogFixture.releases.length = 0;
       catalogFixture.resolveProtectiveFacts = undefined;
+    }
+  });
+
+  it('D03 fences independently approved alternatives after actual PostgreSQL expiry', async () => {
+    const f = await prepareCatalogCase('goal-catalog-real-expiry');
+    const actor = await createCatalogReviewer();
+    const { rows: [clock] } = await admin.query<{ expires_at: Date }>(
+      "SELECT clock_timestamp() + interval '8 seconds' AS expires_at",
+    );
+    const expiry = clock!.expires_at.toISOString();
+    const releases = [
+      await createCatalogDefinition(actor, false, [], { effectiveTo: expiry }),
+      await createCatalogDefinition(actor, false, [], { effectiveTo: expiry }),
+    ].map(({ exactDefinition }) => ({ ...exactDefinition, scenePackageVersion: 'v1' }));
+    catalogFixture.releases.push(...releases);
+    const fetchOptions = () => app.inject({
+      method: 'GET', url: `/api/v1/cases/${f.caseId}/interventions`, headers: auth(f.manager.token),
+    });
+    try {
+      const live = await fetchOptions();
+      expect(live.statusCode, live.body).toBe(200);
+      expect(live.json().availability).toBe('AVAILABLE');
+      expect(live.json().options.map((option: { definitionId: string }) => option.definitionId).sort())
+        .toEqual(releases.map(release => release.definitionId).sort());
+      await admin.query(
+        "SELECT pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM ($1::timestamptz - clock_timestamp()))) + .02)",
+        [expiry],
+      );
+      const expired = await fetchOptions();
+      expect(expired.statusCode, expired.body).toBe(200);
+      expect(expired.json()).toMatchObject({
+        availability: 'UNAVAILABLE', reasonCode: 'ELIGIBILITY_UNVERIFIED', options: [],
+      });
+    } finally {
+      catalogFixture.releases.length = 0;
     }
   });
 
