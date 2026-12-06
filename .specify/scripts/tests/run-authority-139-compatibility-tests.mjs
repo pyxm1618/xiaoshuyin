@@ -55,11 +55,16 @@ try {
   git('read-tree',sourceHead);git('checkout-index','-a');git('update-ref','HEAD',sourceHead);
   // Copy only engineering files under test; never alter Source repository refs/files.
   for(const p of [helperPath,'.specify/scripts/validate-change-governance.mjs',policyPath,wrapperPath,...contractPaths])write(p,fs.readFileSync(path.join(source,p),'utf8'));
+  const registry=parse(registryPath), unit=registry.documents.flatMap(d=>d.units).find(u=>u.id==='AUTH-V1T-139');
+  // The missing-topology fixture must stay unregistered after the real unit is registered.
+  unit.lifecycle='FUTURE_UNIMPLEMENTED';
+  unit.downstreamBindings=[];
+  unit.futureReason='Fixture intentionally omits the real topology.';
+  write(registryPath,registry);
   const toolingBase=save('fixture: dormant tooling only; not an approved transition');
   test('actual baseline contracts run with Node only',()=>{if(checkContracts(root).length!==2)throw new Error('missing checks');});
   test('empty grants remain dormant without topology',()=>{try{evaluate(root,{base:toolingBase,head:toolingBase,impact:{}});}catch(error){if(error.message.includes('no separately reviewed'))return;throw error;}throw new Error('empty registry activated');});
-  const registry=parse(registryPath), unit=registry.documents.flatMap(d=>d.units).find(u=>u.id==='AUTH-V1T-139');
-  unit.lifecycle='IMPLEMENTED';delete unit.futureReason;unit.downstreamBindings=[];
+  unit.lifecycle='IMPLEMENTED';delete unit.futureReason;
   for(const [feature,id,heading] of TARGETS){let binding=unit.downstreamBindings.find(b=>b.feature===feature);if(!binding){binding={feature,specPath:'specs/'+feature,requirements:[]};unit.downstreamBindings.push(binding);}binding.requirements.push({id,selector:{kind:'MARKDOWN_SECTION',heading},requiredArtifacts:['packages/generated/openapi.json']});}
   write(registryPath,registry);const topologyBase=save('fixture only: full registered topology');
   const oldDoc=read(docPath), newDoc=oldDoc.replace('POST /api/v1/cases/:id/goals\nGET  /api/v1/cases/:id/interventions','POST /api/v1/cases/:id/goals\nGET  /api/v1/cases/:id/goals/current\nGET  /api/v1/cases/:id/interventions').replace('### 28.4 Plan / Execution / Review','两项投影首批仅服务当前已获目标Case管理权的账号；Case读取权限不自动授予各来源的内容、用途或披露许可；投影不写业务状态；后续所有写命令仍由原业务owner独立重验。默认请求保持既有七字段Case基本信息合同；显式请求获准的回访视图。分别针对当前基础的SAVE尝试和精确已保存版本CONFIRM的服务端当前判定；SAVE尝试不证明尚未提交的正文有效。\n\n### 28.4 Plan / Execution / Review');
