@@ -812,9 +812,12 @@ class ProtectedInterventionUseAttempt {
     if (!committed) {
       // A failed client acknowledgement cannot distinguish rollback from a
       // committed transaction. Keep independent protection if status is unknown.
-      const status = await pool.query<{ status: string | null }>(
-        'SELECT pg_xact_status($1::xid8) AS status', [this.#xactId],
-      ).then(({ rows }) => rows[0]?.status, () => null);
+      const status = await Promise.resolve().then(async () => {
+        const { rows } = await pool.query<{ status: string | null }>(
+          'SELECT pg_xact_status($1::xid8) AS status', [this.#xactId],
+        );
+        return rows[0]?.status;
+      }).catch(() => null);
       if (status !== 'committed' && status !== 'aborted') return;
     }
     for (const release of this.#releases) await release();
@@ -877,6 +880,28 @@ async function fenceDeadline(tx: pg.PoolClient, validUntil: string | null): Prom
   if (fence?.valid !== true) throw new ProtectedInterventionUseDenied('PROTECTED_USE_TIME_INVALID');
 }
 
+const scopedAuthorities = new WeakMap<InterventionProfessionalAuthorityProvider, ProtectedInterventionUseAttempt>();
+
+export async function requireScopedInterventionAuthority(
+  tx: pg.PoolClient, authority: InterventionProfessionalAuthorityProvider,
+): Promise<void> {
+  if (authority === unavailableProductionInterventionProfessionalAuthorityProvider) return;
+  const attempt = scopedAuthorities.get(authority);
+  if (!attempt || !isLiveAttempt(attempt)) throw protectedUseDenied();
+  await attempt.assertSamePhysicalTransaction(tx);
+}
+
+function scopeInterventionAuthority(
+  attempt: ProtectedInterventionUseAttempt, provider: InterventionProfessionalAuthorityProvider,
+): InterventionProfessionalAuthorityProvider {
+  const authority = {
+    resolve: provider.resolve.bind(provider),
+    revalidate: provider.revalidate?.bind(provider),
+  };
+  scopedAuthorities.set(authority, attempt);
+  return authority;
+}
+
 export type ProtectedInterventionBoundaryCheck = () => Promise<void>;
 
 export type ProtectedInterventionLocalUse<T> = (
@@ -924,7 +949,7 @@ async function withProtectedInterval<T>(
 
     const checkBoundary = () => fenceDeadline(tx, effectiveDeadline);
     await checkBoundary();
-    const result = await localUse(protectedTx, acquired.witness, acquired.authorityProvider, checkBoundary, effectiveDeadline);
+    const result = await localUse(protectedTx, acquired.witness, scopeInterventionAuthority(attempt, acquired.authorityProvider), checkBoundary, effectiveDeadline);
     await checkBoundary();
     return result;
   });
@@ -996,11 +1021,12 @@ async function withProtectedSet(
     const result = await attempt.ledger.acquire(tx, request);
     if (result.status !== 'ACQUIRED') throw new ProtectedInterventionUseDenied(result.reason);
     deadline = earlierDeadline(deadline, result.finiteDeadline);
-    acquired.push({ witness: result.witness, authority: result.authorityProvider });
+    const authority = scopeInterventionAuthority(attempt, result.authorityProvider);
+    acquired.push({ witness: result.witness, authority });
     attempt.bindRelease(result.releaseAfterSettlement);
     items.push({
       request, status: 'ACQUIRED', reason: null,
-      witness: result.witness, authority: result.authorityProvider,
+      witness: result.witness, authority,
     });
   }
 

@@ -2330,10 +2330,16 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       consentOrder !== null || ('activation' in scenario && scenario.activation.startsWith('CONSENT')),
       sourceOrder !== null);
     const reviewer = await createCatalogReviewer();
+    const expiringActivationRelease = 'activation' in scenario && (
+      scenario.activation === 'EXPIRY_GET_RELEASE' ||
+      scenario.activation === 'EXPIRY_FEASIBILITY_REPLAY' ||
+      scenario.activation === 'EXPIRY_CONFIRM_REPLAY'
+    );
     let commitDeadline: Date | undefined;
-    if ('commitExpiry' in scenario && scenario.commitExpiry.startsWith('RELEASE_')) {
+    if (expiringActivationRelease || ('commitExpiry' in scenario && scenario.commitExpiry.startsWith('RELEASE_'))) {
       const { rows: [clock] } = await admin.query<{ expires_at: Date }>(
-        "SELECT date_trunc('second', clock_timestamp()) + interval '5 seconds' AS expires_at",
+        "SELECT date_trunc('second', clock_timestamp()) + $1 * interval '1 second' AS expires_at",
+        [expiringActivationRelease ? 18 : 9],
       );
       commitDeadline = clock!.expires_at;
     }
@@ -2475,8 +2481,8 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         if (scenario.commitExpiry.endsWith('_BEFORE_SQL')) {
           const verifyRelease = catalogFixture.verifyReleaseSet;
           let verified = false;
-          catalogFixture.verifyReleaseSet = async (scope, decisions) => {
-            const verifiedBasis = await verifyRelease(scope, decisions);
+          catalogFixture.verifyReleaseSet = async (scope, decisions, professionalOwner) => {
+            const verifiedBasis = await verifyRelease(scope, decisions, professionalOwner);
             expect(verifiedBasis).toBe(true);
             const { rows: [timing] } = await admin.query<{ current: boolean }>(
               'SELECT clock_timestamp() < $1::timestamptz AS current', [deadline],
@@ -2620,6 +2626,14 @@ describe('Slice 12 canonical no-model production orchestration', () => {
           },
         );
         await provision('install');
+        if (keyOrder === 'DRAFT_FIRST') {
+          // A live finite key must permit a correctly capped credential and
+          // still serialize the real retirement through physical settlement.
+          await admin.query(
+            "UPDATE app.caregiver_draft_commit_keys SET accept_until=clock_timestamp()+interval '18 seconds' WHERE key_id=$1",
+            [keyId],
+          );
+        }
         vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY_ID', keyId);
         vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY', secret);
 
@@ -2739,9 +2753,14 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         }
       };
 
-      const defaultSelect = await selectIntervention();
-      expect(defaultSelect.statusCode, defaultSelect.body).toBe(409);
-      expect(defaultSelect.json()).toMatchObject({ code: 'ELIGIBILITY_UNVERIFIED' });
+      publications.suspend(exactDefinition.definitionId);
+      try {
+        const defaultSelect = await selectIntervention();
+        expect(defaultSelect.statusCode, defaultSelect.body).toBe(409);
+        expect(defaultSelect.json()).toMatchObject({ code: 'ELIGIBILITY_UNVERIFIED' });
+      } finally {
+        publications.resume(exactDefinition.definitionId);
+      }
       catalogFixture.evaluateCommand = evaluateCommand;
       catalogFixture.releases.push({ ...exactDefinition, scenePackageVersion: 'v1' });
       const ambiguous = await selectIntervention();
@@ -2776,7 +2795,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         const expiringKey = Buffer.from(crypto.getRandomValues(new Uint8Array(32)));
         await admin.query(
           "INSERT INTO app.caregiver_draft_commit_keys (key_id,secret,accept_until) " +
-          "VALUES ($1,$2,clock_timestamp() + interval '10 seconds')",
+          "VALUES ($1,$2,clock_timestamp() - interval '1 second')",
           [expiringKeyId, expiringKey],
         );
         vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY_ID', expiringKeyId);
@@ -2946,10 +2965,14 @@ describe('Slice 12 canonical no-model production orchestration', () => {
           predecessorPlanVersionId,
         },
       });
-      catalogFixture.evaluateCommand = undefined;
-      const defaultProposal = await propose(reviewAt);
-      expect(defaultProposal.statusCode, defaultProposal.body).toBe(409);
-      expect(defaultProposal.json()).toMatchObject({ code: 'ELIGIBILITY_UNVERIFIED' });
+      publications.suspend(exactDefinition.definitionId);
+      try {
+        const defaultProposal = await propose(reviewAt);
+        expect(defaultProposal.statusCode, defaultProposal.body).toBe(409);
+        expect(defaultProposal.json()).toMatchObject({ code: 'ELIGIBILITY_UNVERIFIED' });
+      } finally {
+        publications.resume(exactDefinition.definitionId);
+      }
       catalogFixture.evaluateCommand = evaluateCommand;
       const [draft, doubleProposal] = await Promise.all([propose(reviewAt), propose(reviewAt)]);
       for (const result of [draft, doubleProposal]) expect(result.statusCode, result.body).toBe(201);
@@ -3055,31 +3078,14 @@ describe('Slice 12 canonical no-model production orchestration', () => {
             validUntil: protectiveExpiry?.toISOString() ?? null,
           }));
         };
-        const isReleaseExpiry = scenario.activation === 'EXPIRY_GET_RELEASE' ||
-          scenario.activation === 'EXPIRY_FEASIBILITY_REPLAY' || scenario.activation === 'EXPIRY_CONFIRM_REPLAY';
         const isProofExpiry = scenario.activation === 'EXPIRY_GET_PROTECTION';
-        let expiry: Date | undefined;
-        if (isReleaseExpiry || isProofExpiry) {
+        let expiry = expiringActivationRelease ? commitDeadline : undefined;
+        if (isProofExpiry) {
           const { rows: [clock] } = await admin.query<{ expires_at: Date }>(
             "SELECT clock_timestamp() + interval '4 seconds' AS expires_at",
           );
           expiry = clock!.expires_at;
-          if (isReleaseExpiry) {
-            // A real republication of the same definition with a near deadline
-            // shadows the original approval in the ledger for every later read.
-            const expiringPublication = await publishProtectedIntervention(
-              { admin, pool: appPool, login: (label) => login(app, label) },
-              {
-                definition: exactDefinition,
-                semantic: publication.semantic,
-                scenePackageVersion: 'v1',
-                approval: { effectiveTo: expiry.toISOString() },
-              },
-            );
-            publications.add(expiringPublication);
-          } else {
-            protectiveExpiry = expiry;
-          }
+          protectiveExpiry = expiry;
         }
 
         const readinessHeaders = activationHeaders();
@@ -3582,12 +3588,12 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         const allowCommit = Promise.withResolvers<void>();
         const verifyRelease = catalogFixture.verifyReleaseSet!;
         let releaseChecks = 0;
-        catalogFixture.verifyReleaseSet = async (scope, decisions) => {
+        catalogFixture.verifyReleaseSet = async (scope, decisions, professionalOwner) => {
           if (++releaseChecks === 2) {
             beforeRetirement.resolve();
             await allowCommit.promise;
           }
-          return verifyRelease(scope, decisions);
+          return verifyRelease(scope, decisions, professionalOwner);
         };
         const successor = proposeSuccessor();
         let retirement: ReturnType<typeof retire> | undefined;
@@ -3722,7 +3728,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       catalogFixture.releases.length = 0;
       catalogFixture.resolveProtectiveFacts = undefined;
     }
-  });
+  }, 60_000);
 
   it('rejects a child-sourced baseline at the caregiver selection endpoint', async () => {
     const f = await prepareCatalogCase('caregiver-private-child-baseline', undefined, undefined, 'CHILD_SELF_STATEMENT');

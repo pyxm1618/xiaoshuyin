@@ -460,6 +460,7 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
   /** Proxy the seeded app pool to simulate a commit acknowledgement failure. */
   function commitProxyPool(mode: 'fail' | 'ambiguous'): pg.Pool {
     return {
+      query: appDb.query.bind(appDb),
       async connect() {
         const client = await appDb.connect();
         return new Proxy(client, {
@@ -804,7 +805,8 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
       expect('withProtectedInterventionUse' in authority).toBe(false);
 
       let captured: CaregiverProtectedUseScope | null = null;
-      await withCaregiverProtectedUseTransaction(
+      const marker = 'as01-caught-rejection-' + crypto.randomUUID();
+      await expect(withCaregiverProtectedUseTransaction(
         appDb,
         { accountId: f.manager.accountId, personId: f.manager.personId },
         async (_tx, client, scope) => {
@@ -814,7 +816,10 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
             'FAMILY_MANAGEMENT',
           ]);
           captured = scope;
-          await expect(scope.protect(request, async () => 'first')).resolves.toBe('first');
+          await expect(scope.protect(request, async (tx) => {
+            await insertMarker(tx, f, marker);
+            return 'first';
+          })).resolves.toBe('first');
           const secondCallback = vi.fn(async () => 'second');
           await expect(scope.protect(request, secondCallback)).rejects.toMatchObject({
             code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE',
@@ -823,7 +828,8 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
           expect(secondCallback).not.toHaveBeenCalled();
         },
         f.publication.createLedger()
-      );
+      )).rejects.toMatchObject({ code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE' });
+      expect(await markerCount(f, marker)).toBe('0');
 
       const lateCallback = vi.fn(async () => 'late');
       await expect(captured!.protect(request, lateCallback)).rejects.toMatchObject({

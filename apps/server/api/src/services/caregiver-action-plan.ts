@@ -185,6 +185,7 @@ export async function listCaregiverInterventionOptions(
           for (const ref of refs) {
             const item = acquiredByDefinition.get(ref.id);
             if (!item?.authority || !item.witness) {
+              unresolved = true;
               continue;
             }
             const decision = await previewCurrentInterventionEligibilityInTransaction(
@@ -1513,7 +1514,7 @@ export function listCaregiverPlanTasks(
   pool: pg.Pool, input: ExecutionReadInput, protectiveFacts?: CaregiverProtectiveFactsResolver,
   protectedUseLedger?: ProtectedInterventionUseLedger,
 ) {
-  return withCaregiverExecutionScope(pool, input, 'CASE_READ', async (client, scope, kase, sessionExpiresAt, protectedScope) => {
+  const read = (historical: boolean) => withCaregiverExecutionScope(pool, input, 'CASE_READ', async (client, scope, kase, sessionExpiresAt, protectedScope) => {
     const plan = await readExactCaregiverDraft(client, { id: input.planVersionId, familyId: scope.familyId, ownerPersonId: scope.personId });
     if (!plan || plan.case_id !== scope.caseId) caseNotFound();
     const collection = await readFeedbackCollection(client, scope, plan.id);
@@ -1521,26 +1522,30 @@ export function listCaregiverPlanTasks(
     const refs = collection.checkins.flatMap(report => report.sourceRefs);
     await resolveCaregiverFeedbackSources(client, { ...scope, planVersionId: plan.id }, refs, collection.checkins);
     let current = false;
-    try {
-      const use = await withProtectedUse(client, protectedScope, {
+    if (!historical) {
+      current = await withProtectedUse(client, protectedScope, {
         actor: scope, familyId: scope.familyId, caseId: scope.caseId, definition: planRelease(plan),
-      }, async (ctx) => ctx);
-      const basis = await resolveExecutionFeedbackBasis(client, scope, kase, plan, protectiveFacts, use);
-      const { rows: [transaction] } = await client.query<{ transaction_id: string }>(
-        'SELECT pg_current_xact_id()::text AS transaction_id',
-      );
-      if (!transaction) throw new Error('CAREGIVER_EXECUTION_TRANSACTION_UNAVAILABLE');
-      await requireIsolatedExecutionFixture(client, scope, plan, transaction.transaction_id, protectiveFacts);
-      const live = await readPlanAuthorityLiveness(client, basis.current, sessionExpiresAt);
-      if (!live.session_live) throwUnauthenticated();
-      current = live.release_live && live.proof_live;
-    } catch (error) {
-      const status = (error as { statusCode?: unknown } | null)?.statusCode;
-      if (status !== 404 && status !== 409) throw error;
+      }, async (use) => {
+        const basis = await resolveExecutionFeedbackBasis(client, scope, kase, plan, protectiveFacts, use);
+        const { rows: [transaction] } = await client.query<{ transaction_id: string }>(
+          'SELECT pg_current_xact_id()::text AS transaction_id',
+        );
+        if (!transaction) throw new Error('CAREGIVER_EXECUTION_TRANSACTION_UNAVAILABLE');
+        await requireIsolatedExecutionFixture(client, scope, plan, transaction.transaction_id, protectiveFacts);
+        const live = await readPlanAuthorityLiveness(client, basis.current, sessionExpiresAt);
+        if (!live.session_live) throwUnauthenticated();
+        return live.release_live && live.proof_live;
+      });
     }
+    if (!await draftDeadlineIsCurrent(client, sessionExpiresAt)) throwUnauthenticated();
     return { caseVersion: kase.version, collection: CaregiverExecutionTaskCollection.parse({ ...collection,
       items: collection.items.map(task => ({ ...task, reviewState: current ? task.reviewState : 'NEEDS_REVIEW' })) }) };
   }, protectedUseLedger);
+  return read(false).catch((error: unknown) => {
+    const status = (error as { statusCode?: unknown } | null)?.statusCode;
+    if (status === 404 || status === 409) return read(true);
+    throw error;
+  });
 }
 
 export function listCaregiverPlanFollowups(pool: pg.Pool, input: ExecutionReadInput,
