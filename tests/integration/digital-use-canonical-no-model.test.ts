@@ -2356,6 +2356,52 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     }
   });
 
+  it('requires one live publishing lineage for an exact Catalog Definition', async () => {
+    const f = await prepareCatalogCase('goal-catalog-unique-live-publication');
+    const actor = await createCatalogReviewer();
+    const { exactDefinition, publication } = await createCatalogDefinition(actor);
+    const deps = { admin, pool: appPool, login: (label: string) => login(app, label) };
+    const independent = await publishProtectedIntervention(deps, {
+      definition: exactDefinition, semantic: publication.semantic,
+    });
+    expect(Date.parse(independent.proof.effectiveFrom)).toBeGreaterThan(Date.parse(publication.proof.effectiveFrom));
+    const livePublications = await Promise.all([publication.refresh(), independent.refresh()]);
+    expect(livePublications.map(version => version.lifecycleStatus)).toEqual(['PUBLISHED', 'PUBLISHED']);
+    const fetchOptions = () => app.inject({
+      method: 'GET', url: `/api/v1/cases/${f.caseId}/interventions`, headers: auth(f.manager.token),
+    });
+    catalogFixture.releases.push({ ...exactDefinition, scenePackageVersion: 'v1' });
+    try {
+      const single = await fetchOptions();
+      expect(single.statusCode, single.body).toBe(200);
+      expect(single.json()).toMatchObject({ availability: 'AVAILABLE', options: [exactDefinition] });
+      const removeIndependent = publications.add(independent);
+      try {
+        const ambiguous = await fetchOptions();
+        expect(ambiguous.statusCode, ambiguous.body).toBe(200);
+        expect(ambiguous.json()).toMatchObject({ availability: 'UNAVAILABLE', options: [] });
+      } finally {
+        removeIndependent();
+      }
+
+      const successor = await publishProtectedIntervention(deps, {
+        definition: exactDefinition, semantic: publication.semantic,
+        predecessor: { versionId: publication.versionId, expectedRevision: publication.snapshot.revision },
+      });
+      expect((await publication.refresh()).lifecycleStatus).toBe('SUPERSEDED');
+      const removeSuccessor = publications.add(successor);
+      try {
+        const replaced = await fetchOptions();
+        expect(replaced.statusCode, replaced.body).toBe(200);
+        expect(replaced.json()).toMatchObject({ availability: 'AVAILABLE', options: [exactDefinition] });
+      } finally {
+        removeSuccessor();
+      }
+    } finally {
+      catalogFixture.releases.length = 0;
+    }
+  });
+
   it('withholds a multi-candidate catalog when its release source can certify only one item at a time', async () => {
     const f = await prepareCatalogCase('goal-catalog-batch-freshness');
     const actor = await createCatalogReviewer();
@@ -2425,6 +2471,8 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     { fixedReviewDay: true, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, activation: 'EXPIRY_GET_RELEASE' },
     { fixedReviewDay: true, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, activation: 'EXPIRY_GET_PROTECTION' },
     { fixedReviewDay: true, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, activation: 'EXPIRY_QUEUE' },
+    { fixedReviewDay: true, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, activation: 'EXPIRY_QUEUE_SIGNATURE_ONLY' },
+    { fixedReviewDay: true, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, activation: 'EXPIRY_GET_PROTECTION_AFTER_READ' },
     { fixedReviewDay: true, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, activation: 'EXPIRY_VALIDATION_LOCK' },
     { fixedReviewDay: true, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, activation: 'COMMIT_ACK_LOST' },
     { fixedReviewDay: true, guardianEvidence: null, safetyOrder: null, keyOrder: null, consentOrder: null, sourceOrder: null, activation: 'EXPIRY_FEASIBILITY_REPLAY' },
@@ -3217,8 +3265,10 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         let protectiveExpiry: Date | undefined;
         let waitForExpiry: Date | undefined;
         let reachedExpiryFixture = false;
+        let readThenExpiredXid: string | undefined;
+        const expiresAfterRead = scenario.activation === 'EXPIRY_GET_PROTECTION_AFTER_READ';
         catalogFixture.resolveProtectiveFacts = async (tx, input) => {
-          if (waitForExpiry) {
+          if (waitForExpiry && !expiresAfterRead) {
             const { rows: [clock] } = await tx.query<{ still_current: boolean }>(
               'SELECT clock_timestamp() < $1::timestamptz AS still_current', [waitForExpiry],
             );
@@ -3233,17 +3283,26 @@ describe('Slice 12 canonical no-model production orchestration', () => {
             familyId: f.familyId, caseId: f.caseId, personId: f.manager.personId, goalId: goal.id,
           });
           const sourceAvailable = await readIsolatedProtectedGoal(tx, input, protectiveExpiry?.toISOString() ?? null,
-            waitForExpiry ? plan => expect(JSON.stringify(plan)).toMatch(
+            waitForExpiry && !expiresAfterRead ? plan => expect(JSON.stringify(plan)).toMatch(
               /"Relation Name":"goals"[^}]*"Actual Loops":0/,
             ) : undefined);
-          if (waitForExpiry) expect(sourceAvailable).toBe(false);
+          if (waitForExpiry && expiresAfterRead) {
+            expect(sourceAvailable).toBe(true);
+            const { rows: [transaction] } = await tx.query<{ xid: string }>('SELECT pg_current_xact_id()::text AS xid');
+            readThenExpiredXid = transaction!.xid;
+            await tx.query(
+              "SELECT pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM ($1::timestamptz - clock_timestamp()))) + .03)",
+              [waitForExpiry],
+            );
+            reachedExpiryFixture = true;
+          } else if (waitForExpiry) expect(sourceAvailable).toBe(false);
           if (!sourceAvailable) return null;
           return input.conditions.map((condition, position) => ({
             position, condition, state: conditionState, revisionRef: `fixture:current-goal-protection:${proofVersion}:${position}`,
             validUntil: protectiveExpiry?.toISOString() ?? null,
           }));
         };
-        const isProofExpiry = scenario.activation === 'EXPIRY_GET_PROTECTION' || scenario.activation === 'EXPIRY_QUEUE' ||
+        const isProofExpiry = scenario.activation === 'EXPIRY_GET_PROTECTION' || expiresAfterRead || scenario.activation === 'EXPIRY_QUEUE' ||
           scenario.activation === 'EXPIRY_VALIDATION_LOCK';
         let expiry = expiringActivationRelease ? commitDeadline : undefined;
         if (isProofExpiry) {
@@ -3299,7 +3358,9 @@ describe('Slice 12 canonical no-model production orchestration', () => {
           return;
         }
 
-        if (scenario.activation === 'EXPIRY_QUEUE') {
+        if (scenario.activation === 'EXPIRY_QUEUE' || scenario.activation === 'EXPIRY_QUEUE_SIGNATURE_ONLY') {
+          const signatureOnly = scenario.activation === 'EXPIRY_QUEUE_SIGNATURE_ONLY';
+          const shortKeyId = signatureOnly ? 'test-queue-key-' + crypto.randomUUID() : '';
           const { rows: [queue] } = await admin.query<{ table_name: string }>(
             "SELECT table_name FROM pgboss.queue WHERE name='caregiver-followup'",
           );
@@ -3315,17 +3376,30 @@ describe('Slice 12 canonical no-model production orchestration', () => {
                 FROM public.case_followup_schedules s
                 JOIN app.caregiver_plan_version_validation v ON v.plan_version_id=s.plan_version_id
                WHERE s.id::text=NEW.data->>'scheduleId' AND s.plan_version_id=TG_ARGV[0]::uuid;
+              IF TG_ARGV[1] <> '' THEN
+                SELECT accept_until INTO STRICT deadline
+                  FROM app.caregiver_draft_commit_keys WHERE key_id=TG_ARGV[1];
+              END IF;
               IF clock_timestamp() >= deadline THEN RAISE EXCEPTION 'queue reached too late'; END IF;
               PERFORM nextval('public.${probe}_entered');
               PERFORM pg_sleep(EXTRACT(EPOCH FROM deadline-clock_timestamp()) + .025);
               RETURN NEW;
             END $fixture$;
             CREATE TRIGGER ${probe} BEFORE INSERT ON pgboss.${queue!.table_name}
-              FOR EACH ROW EXECUTE FUNCTION public.${probe}('${exactDraft.id}');
+              FOR EACH ROW EXECUTE FUNCTION public.${probe}('${exactDraft.id}', '${shortKeyId}');
           `);
           try {
             const launch = activationHeaders();
             const before = await effects();
+            if (signatureOnly) {
+              const key = Buffer.from(crypto.getRandomValues(new Uint8Array(32)));
+              await admin.query(
+                "INSERT INTO app.caregiver_draft_commit_keys (key_id,secret,accept_until) VALUES ($1,$2,clock_timestamp()+interval '5 seconds')",
+                [shortKeyId, key],
+              );
+              vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY_ID', shortKeyId);
+              vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY', key.toString('hex'));
+            }
             const query = pg.Client.prototype.query;
             let queueRejection: unknown;
             const observeQueue = vi.spyOn(pg.Client.prototype, 'query').mockImplementation(function (
@@ -3341,15 +3415,23 @@ describe('Slice 12 canonical no-model production orchestration', () => {
               }) as never;
             } as typeof query);
             const result = await confirm(launch).finally(() => observeQueue.mockRestore());
-            expect(result.statusCode, result.body).toBe(500);
-            expect(queueRejection).toMatchObject({ code: 'P4D02', message: 'CAREGIVER_FOLLOWUP_AUTHORITY_EXPIRED' });
             expect((await admin.query(`SELECT is_called FROM public.${probe}_entered`)).rows[0]?.is_called).toBe(true);
-            expect(await effects()).toEqual(before);
-            expect((await admin.query(
-              "SELECT 1 FROM idempotency_keys WHERE actor_account_id=$1 AND command_type='CASE_CONFIRM_PLAN' AND idempotency_key=$2",
-              [f.manager.accountId, launch['idempotency-key']],
-            )).rowCount).toBe(0);
+            if (signatureOnly) {
+              expect(result.statusCode, result.body).toBe(200);
+              expect(result.json()).toMatchObject({ status: 'ACTIVE' });
+              expect(await effects()).toMatchObject({ phase: 'EXECUTION', schedules: 1, jobs: 1, audits: 1, events: 1 });
+              expect((await confirm(launch)).json()).toEqual(result.json());
+            } else {
+              expect(result.statusCode, result.body).toBe(500);
+              expect(queueRejection).toMatchObject({ code: 'P4D02', message: 'CAREGIVER_FOLLOWUP_AUTHORITY_EXPIRED' });
+              expect(await effects()).toEqual(before);
+              expect((await admin.query(
+                "SELECT 1 FROM idempotency_keys WHERE actor_account_id=$1 AND command_type='CASE_CONFIRM_PLAN' AND idempotency_key=$2",
+                [f.manager.accountId, launch['idempotency-key']],
+              )).rowCount).toBe(0);
+            }
           } finally {
+            if (signatureOnly) vi.unstubAllEnvs();
             await admin.query(`DROP TRIGGER ${probe} ON pgboss.${queue!.table_name};
               DROP FUNCTION public.${probe}(); DROP SEQUENCE public.${probe}_entered;`);
           }
@@ -3442,6 +3524,11 @@ describe('Slice 12 canonical no-model production orchestration', () => {
           waitForExpiry = expiry;
           const readback = scenario.activation === 'EXPIRY_CONFIRM_REPLAY' ? await confirm(confirmHeaders) : await read();
           expect(reachedExpiryFixture).toBe(true);
+          if (expiresAfterRead) {
+            expect(readThenExpiredXid).toBeDefined();
+            expect((await admin.query('SELECT pg_xact_status($1::xid8) AS status', [readThenExpiredXid])).rows)
+              .toEqual([{ status: 'aborted' }]);
+          }
           if (scenario.activation === 'EXPIRY_CONFIRM_REPLAY') {
             expect(readback.statusCode, readback.body).toBe(409);
           } else {

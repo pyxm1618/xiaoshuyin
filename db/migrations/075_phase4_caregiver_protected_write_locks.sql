@@ -644,9 +644,11 @@ BEGIN
     IF expires_at <= now_at OR key_cutoff <= now_at OR plan.review_at <= now_at THEN
       RAISE EXCEPTION 'CAREGIVER_PLAN_AUTHORITY_EXPIRED' USING ERRCODE='P4D02';
     END IF;
+    -- The signature and key expire at the end of the trusted 062 write.
+    -- The subsequent queue insert still needs live session and business authority.
     UPDATE app.caregiver_plan_version_validation v
        SET parent_confirmation=jsonb_build_object('actorPersonId',plan.owner_person_id,'confirmedAt',envelope->'issuedAt'),
-           activation_use_until=LEAST(expires_at,session_deadline,release_deadline)
+           activation_use_until=LEAST(session_deadline,release_deadline)
      WHERE v.plan_version_id=plan.id;
     UPDATE public.intervention_instances AS selected SET review_state='CURRENT'
      WHERE selected.id=plan.intervention_instance_id AND selected.case_id=plan.case_id

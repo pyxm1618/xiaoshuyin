@@ -805,6 +805,16 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
       expect('createProtectedInterventionUseAttempt' in authority).toBe(false);
       expect('withProtectedInterventionUse' in authority).toBe(false);
 
+      const exact = {
+        actor: request.actor,
+        familyId: request.familyId,
+        caseId: request.caseId,
+        definition: {
+          id: request.definition.definitionId,
+          version: request.definition.definitionVersion,
+          contentHash: request.definition.contentHash,
+        },
+      };
       let captured: CaregiverProtectedUseScope | null = null;
       const marker = 'as01-caught-rejection-' + crypto.randomUUID();
       await expect(withCaregiverProtectedUseTransaction(
@@ -817,27 +827,28 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
             'FAMILY_MANAGEMENT',
           ]);
           captured = scope;
-          const protectedAuthority = await scope.protect(request, async (tx, _witness, acquired) => {
-            const exact = {
-              actor: request.actor,
-              familyId: request.familyId,
-              caseId: request.caseId,
-              definition: {
-                id: request.definition.definitionId,
-                version: request.definition.definitionVersion,
-                contentHash: request.definition.contentHash,
-              },
-            };
+          await scope.protect(request, async (tx, _witness, acquired) => {
             await expect(authority.requireScopedInterventionAuthority(tx, acquired, exact)).resolves.toBeUndefined();
             await expect(authority.requireScopedInterventionAuthority(tx, acquired, {
               ...exact, caseId: crypto.randomUUID(),
             })).rejects.toMatchObject({ code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE' });
             await insertMarker(tx, f, marker);
-            return { acquired, exact };
           });
-          await expect(authority.requireScopedInterventionAuthority(
-            client, protectedAuthority.acquired, protectedAuthority.exact,
-          )).rejects.toMatchObject({ code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE' });
+        },
+        f.publication.createLedger()
+      )).rejects.toMatchObject({ code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE' });
+      expect(await markerCount(f, marker)).toBe('0');
+
+      await expect(withCaregiverProtectedUseTransaction(
+        appDb,
+        request.actor,
+        async (_tx, client, scope) => {
+          await client.query('SELECT app.set_family_context($1,$2,$3)', [
+            f.familyId, f.manager.personId, 'FAMILY_MANAGEMENT',
+          ]);
+          const scoped = await scope.protect(request, async (_tx, _witness, acquired) => acquired);
+          await expect(authority.requireScopedInterventionAuthority(client, scoped, exact))
+            .rejects.toMatchObject({ code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE' });
           const secondCallback = vi.fn(async () => 'second');
           await expect(scope.protect(request, secondCallback)).rejects.toMatchObject({
             code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE',
@@ -847,7 +858,6 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
         },
         f.publication.createLedger()
       )).rejects.toMatchObject({ code: 'INTERVENTION_PROTECTED_USE_UNAVAILABLE' });
-      expect(await markerCount(f, marker)).toBe('0');
 
       const lateCallback = vi.fn(async () => 'late');
       await expect(captured!.protect(request, lateCallback)).rejects.toMatchObject({

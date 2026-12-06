@@ -850,7 +850,21 @@ class ProtectedInterventionUseAttempt {
   }
 
   fail(error: unknown): void {
-    if (this.#failure === null) this.#failure = error;
+    if (this.#failure === null) this.#failure = error ?? protectedUseDenied();
+  }
+
+  reject(error: unknown): never {
+    this.fail(error);
+    throw error;
+  }
+
+  async guard<T>(operation: () => Promise<T>): Promise<T> {
+    if (this.#failure !== null) throw this.#failure;
+    try {
+      return await operation();
+    } catch (error) {
+      return this.reject(error);
+    }
   }
 
   invalidate(): void {
@@ -962,8 +976,8 @@ export async function requireScopedInterventionAuthority(
       request.familyId !== expected.familyId || request.caseId !== expected.caseId ||
       request.definition.definitionId !== expected.definition.id ||
       request.definition.definitionVersion !== expected.definition.version ||
-      request.definition.contentHash !== expected.definition.contentHash) throw protectedUseDenied();
-  await attempt.assertSamePhysicalTransaction(tx);
+      request.definition.contentHash !== expected.definition.contentHash) return attempt.reject(protectedUseDenied());
+  await attempt.guard(() => attempt.assertSamePhysicalTransaction(tx));
 }
 
 function scopeInterventionAuthority(
@@ -972,8 +986,8 @@ function scopeInterventionAuthority(
   provider: InterventionProfessionalAuthorityProvider,
 ): InterventionProfessionalAuthorityProvider {
   const authority = {
-    resolve: provider.resolve.bind(provider),
-    revalidate: provider.revalidate.bind(provider),
+    resolve: (input: Parameters<typeof provider.resolve>[0]) => attempt.guard(() => provider.resolve(input)),
+    revalidate: (input: Parameters<typeof provider.revalidate>[0]) => attempt.guard(() => provider.revalidate(input)),
   };
   scopedAuthorities.set(authority, { attempt, request });
   return authority;
@@ -982,6 +996,7 @@ function scopeInterventionAuthority(
 export type ProtectedInterventionBoundaryCheck = (() => Promise<void>) & {
   readonly validUntil?: string | null;
   restrictTo(validUntil: string | null): void;
+  reject(error: Error): never;
 };
 
 export type ProtectedInterventionLocalUse<T> = (
@@ -1026,7 +1041,8 @@ async function withProtectedInterval<T>(
       throw new ProtectedInterventionUseDenied('PROTECTED_USE_TIME_INVALID');
     }
     let effectiveDeadline = earlierDeadline(deadline.validUntil, acquired.finiteDeadline);
-    const checkBoundary = Object.assign(() => fenceDeadline(tx, effectiveDeadline), {
+    const checkBoundary = Object.assign(() => attempt.guard(() => fenceDeadline(tx, effectiveDeadline)), {
+      reject: (error: Error) => attempt.reject(error),
       restrictTo(validUntil: string | null) { effectiveDeadline = earlierDeadline(effectiveDeadline, validUntil); },
     });
     Object.defineProperty(checkBoundary, 'validUntil', { get: () => effectiveDeadline });
@@ -1034,6 +1050,7 @@ async function withProtectedInterval<T>(
     const authority = scopeInterventionAuthority(attempt, request, acquired.authorityProvider);
     try {
       const result = await localUse(protectedTx, acquired.witness, authority, checkBoundary, effectiveDeadline);
+      if (attempt.failure !== null) throw attempt.failure;
       await checkBoundary();
       return result;
     } finally {
@@ -1124,7 +1141,8 @@ async function withProtectedSet(
     });
   }
 
-  const checkBoundary: ProtectedInterventionBoundaryCheck = Object.assign(() => fenceDeadline(tx, deadline), {
+  const checkBoundary: ProtectedInterventionBoundaryCheck = Object.assign(() => attempt.guard(() => fenceDeadline(tx, deadline)), {
+    reject: (error: Error) => attempt.reject(error),
     restrictTo(validUntil: string | null) { deadline = earlierDeadline(deadline, validUntil); },
   });
   Object.defineProperty(checkBoundary, 'validUntil', { get: () => deadline });
@@ -1132,6 +1150,7 @@ async function withProtectedSet(
     if (index >= acquired.length) {
       await checkBoundary();
       await localUse({ items, checkBoundary });
+      if (attempt.failure !== null) throw attempt.failure;
       await checkBoundary();
       return;
     }

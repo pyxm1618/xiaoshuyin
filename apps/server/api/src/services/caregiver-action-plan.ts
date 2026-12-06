@@ -177,9 +177,11 @@ export async function listCaregiverInterventionOptions(
         }
         await protectedScope.acquireSet(requests, async ({ items, checkBoundary: checkProfessionalBoundary }) => {
           const checkBoundary = Object.assign(async () => {
-            if (!await draftDeadlineIsCurrent(client, sessionExpiresAt)) throwUnauthenticated();
+            if (!await draftDeadlineIsCurrent(client, sessionExpiresAt)) {
+              return checkProfessionalBoundary.reject(unauthenticated());
+            }
             return checkProfessionalBoundary();
-          }, { restrictTo: checkProfessionalBoundary.restrictTo });
+          }, { restrictTo: checkProfessionalBoundary.restrictTo, reject: checkProfessionalBoundary.reject });
           Object.defineProperty(checkBoundary, 'validUntil', {
             get: () => cutoffAt(sessionExpiresAt, checkProfessionalBoundary.validUntil),
           });
@@ -479,9 +481,11 @@ async function withProtectedUse<T>(
   const request = await prepareProtectedInterventionUseRequest(client, input, productionInterventionOwnerAdapters);
   return scope.protect(request, async (_tx, witness, authority, checkBoundary) => {
     const boundary = Object.assign(async () => {
-      if (!await draftDeadlineIsCurrent(client, input.sessionExpiresAt)) throwUnauthenticated();
+      if (!await draftDeadlineIsCurrent(client, input.sessionExpiresAt)) {
+        return checkBoundary.reject(unauthenticated());
+      }
       await checkBoundary();
-    }, { restrictTo: checkBoundary.restrictTo });
+    }, { restrictTo: checkBoundary.restrictTo, reject: checkBoundary.reject });
     Object.defineProperty(boundary, 'validUntil', {
       get: () => cutoffAt(input.sessionExpiresAt, checkBoundary.validUntil),
     });
@@ -1128,7 +1132,7 @@ async function resolveCurrentPlanBasis(
   }) : [];
   if (facts === null) {
     await protectedUse?.boundary();
-    throw new CaregiverGoalFactWindowClosed();
+    return protectedUse!.boundary.reject(new CaregiverGoalFactWindowClosed());
   }
   const { rows: [clock] } = await client.query<{ now_at: Date }>('SELECT clock_timestamp() AS now_at');
   if (!clock) draftConflict('PLAN_EXECUTION_BASIS_UNAVAILABLE');
@@ -1141,10 +1145,11 @@ async function resolveCurrentPlanBasis(
     const [fact] = matching;
     const expiry = fact?.validUntil === null ? Infinity : Date.parse(fact?.validUntil ?? '');
     if (matching.length !== 1 || !fact || fact.condition !== condition || !fact.revisionRef.trim() ||
-        !(expiry > clock.now_at.getTime()) || (fact.state !== 'PASS' && fact.state !== 'BLOCK')) {
+        (expiry !== Infinity && !Number.isFinite(expiry)) || (fact.state !== 'PASS' && fact.state !== 'BLOCK')) {
       states.push('UNKNOWN');
       return null;
     }
+    if (expiry <= clock.now_at.getTime()) return protectedUse!.boundary.reject(new CaregiverGoalFactWindowClosed());
     states.push(fact.state);
     proofDeadline = Math.min(proofDeadline, expiry);
     return fact;
@@ -1238,7 +1243,9 @@ async function projectCaregiverPlan(
     // This is the final database await even for a historical-only read.
     const live = await readPlanAuthorityLiveness(client, current, sessionExpiresAt);
     if (!live.session_live) throwUnauthenticated();
-    if (current && !releaseOnly && (!live.release_live || !live.proof_live)) throw new CaregiverGoalFactWindowClosed();
+    if (current && !releaseOnly && (!live.release_live || !live.proof_live)) {
+      return protectedUse!.boundary.reject(new CaregiverGoalFactWindowClosed());
+    }
     if (current && live.release_live) interventionReviewState = plan.intervention_review_state;
     if (current && !releaseOnly && live.proof_live && isLatest && validation &&
         matchesCurrentValidation(validation, current.basis, kase, plan) &&
@@ -1310,8 +1317,12 @@ async function commitPlanValidation(
 
 type PlanCommandInput = Omit<CaregiverCommandInput, 'caseId'> & { planVersionId: string };
 
+function unauthenticated() {
+  return Object.assign(new Error('UNAUTHENTICATED'), { code: 'UNAUTHENTICATED', statusCode: 401 });
+}
+
 function throwUnauthenticated(): never {
-  throw Object.assign(new Error('UNAUTHENTICATED'), { code: 'UNAUTHENTICATED', statusCode: 401 });
+  throw unauthenticated();
 }
 
 async function executeCaregiverPlan(

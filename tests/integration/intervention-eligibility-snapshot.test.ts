@@ -1482,6 +1482,41 @@ describe('Slice 16 current eligibility snapshot / audit integration', () => {
     expect(await positiveAuditCount()).toBe('1');
   }, 30_000);
 
+  it.each([true, false])('binds empty or unneeded facts to the control Owner window (refs=%s)', async hasRefs => {
+    const f = await fixture('control-window-' + crypto.randomUUID(), {
+      applicableConditions: hasRefs ? [{ fact_ref: 'test.missing', operator: 'EXISTS' }] : [],
+    });
+    const input = {
+      actor: { accountId: f.manager.accountId, personId: f.manager.personId },
+      familyId: f.familyId,
+      caseId: f.caseId,
+      definition: { id: f.definitionId, version: f.version, contentHash: f.contentHash },
+    };
+    const countAudit = async () => (await admin.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM business_audit_events
+        WHERE family_id=$1 AND resource_id=$2
+          AND event_type IN ('INTERVENTION_ELIGIBILITY_EVALUATED', 'INTERVENTION_ELIGIBILITY_BLOCKED')`,
+      [f.familyId, f.definitionId],
+    )).rows[0]!.n;
+    const { rows: [clock] } = await admin.query<{ live: Date; expired: Date }>(
+      "SELECT clock_timestamp()+interval '60 seconds' AS live, clock_timestamp()-interval '1 second' AS expired",
+    );
+    const readFacts = vi.fn(async () => ({}));
+    const evaluate = (deadline: Date) => evaluateCurrentInterventionEligibility(
+      appDb, input,
+      { ...passAdapters, resolveProtectedFacts: readFacts,
+        async resolveFactReadWindow() { return { validUntil: deadline.toISOString() }; } },
+      f.publication.createLedger(), exactPackage,
+    );
+    expect(await countAudit()).toBe(0);
+    expect((await evaluate(clock!.live)).allowed).toBe(!hasRefs);
+    expect(await countAudit()).toBe(1);
+    expect(readFacts).toHaveBeenCalledTimes(hasRefs ? 1 : 0);
+    await expect(evaluate(clock!.expired)).rejects.toMatchObject({ reason: 'PROTECTED_USE_TIME_INVALID' });
+    expect(await countAudit()).toBe(1);
+    expect(readFacts).toHaveBeenCalledTimes(hasRefs ? 2 : 0);
+  });
+
   it('blocks when exact Approval expires during package await before the final decision boundary', async () => {
     // A real persisted approval validity window (evidence effective_to) is
     // finite: it authorizes work while live, and expiry during an awaited

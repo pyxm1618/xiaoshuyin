@@ -474,6 +474,20 @@ async function readCurrentInterventionEligibilityInTransaction(
   let facts: InterventionEligibilityInput['facts'] = {};
   let finalProfessional = professional;
   let decisionTimestamp = Date.now();
+  let controlWindowProven = false;
+  if (controlsAllowFactRead() && boundaryCheck && adapters.resolveFactReadWindow) {
+    const window = await adapters.resolveFactReadWindow(tx, consentContext);
+    if (window === null) {
+      return boundaryCheck.reject(new ProtectedInterventionUseDenied('PROTECTED_USE_SOURCE_UNAVAILABLE'));
+    }
+    if (window.validUntil !== null && !Number.isFinite(Date.parse(window.validUntil))) {
+      return boundaryCheck.reject(new ProtectedInterventionUseDenied('PROTECTED_USE_TIME_INVALID'));
+    }
+    // The final decision relies on these controls even when no facts are read.
+    boundaryCheck.restrictTo(window.validUntil);
+    controlWindowProven = true;
+  }
+
   if (professional.status === 'VALID' && finalDefinition !== null) {
     const conditions = [
       ...finalDefinition.semantic.applicable_conditions,
@@ -507,13 +521,12 @@ async function readCurrentInterventionEligibilityInTransaction(
         await requireFamilyAction(tx, authorization);
         const controlsCurrent = await refreshFactReadControls();
         const approvalEndsAt = finalProfessional.proof.effectiveTo;
-        const controlsWindow = controlsCurrent && boundaryCheck && adapters.resolveProtectedFacts
-          ? await adapters.resolveFactReadWindow?.(tx, consentContext) : null;
-        if (controlsWindow && boundaryCheck?.validUntil !== undefined && adapters.resolveProtectedFacts) {
-          const deadlines = [approvalEndsAt, boundaryCheck.validUntil, controlsWindow.validUntil]
-            .flatMap(expiry => expiry === null ? [] : [Date.parse(expiry)]);
-          if (deadlines.some(deadline => !Number.isFinite(deadline))) protectedUseUnavailable();
-          const validUntil = deadlines.length ? new Date(Math.min(...deadlines)).toISOString() : null;
+        if (controlsCurrent && controlWindowProven && boundaryCheck && adapters.resolveProtectedFacts) {
+          boundaryCheck.restrictTo(approvalEndsAt);
+          const validUntil = boundaryCheck.validUntil;
+          if (validUntil === undefined) {
+            return boundaryCheck.reject(new ProtectedInterventionUseDenied('PROTECTED_USE_SOURCE_UNAVAILABLE'));
+          }
           const requestedFacts = await adapters.resolveProtectedFacts(tx, {
             ...ownerContext,
             purpose: 'FAMILY_MANAGEMENT',
@@ -529,13 +542,9 @@ async function readCurrentInterventionEligibilityInTransaction(
             requiredFactRefs,
             validUntil,
           });
-          await boundaryCheck?.();
+          await boundaryCheck();
           await requireFamilyAction(tx, authorization);
           if (await refreshFactReadControls()) {
-            if (Object.keys(requestedFacts).length > 0) {
-              boundaryCheck.restrictTo(validUntil);
-              await boundaryCheck();
-            }
             facts = requestedFacts;
           }
         }
@@ -735,7 +744,9 @@ async function insertEligibilityDecisionAudit(
   });
   if (!inserted) {
     await boundaryCheck?.();
-    throw new ProtectedInterventionUseDenied('PROTECTED_USE_TIME_INVALID');
+    const error = new ProtectedInterventionUseDenied('PROTECTED_USE_TIME_INVALID');
+    if (boundaryCheck) return boundaryCheck.reject(error);
+    throw error;
   }
 }
 

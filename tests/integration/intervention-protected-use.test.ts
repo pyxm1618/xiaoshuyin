@@ -669,16 +669,15 @@ describe('G2 protected InterventionDefinition use', () => {
         return {};
       },
     );
-    const result = await previewCurrentInterventionEligibilityProtected(
+    await expect(previewCurrentInterventionEligibilityProtected(
       fixture.pool,
       { actor: request.actor, familyId: request.familyId, caseId,
         definition: { id: definition.id, version: definition.version, contentHash: definition.contentHash } },
       { ...passAdapters, resolveProtectedFacts: readProtectedFacts,
         async resolveFactReadWindow() { return { validUntil: cutoff }; } },
       ledger(), exactPackage,
-    );
+    )).rejects.toMatchObject({ reason: 'PROTECTED_USE_TIME_INVALID' });
     expect(readProtectedFacts).toHaveBeenCalledTimes(1);
-    expect(result.allowed).toBe(false);
   });
 
   it('preview reads facts inside protection without a command audit', async () => {

@@ -472,7 +472,8 @@ export function createPublicationRegistryLedger(): {
   clear(): void;
 } {
   const entries: Array<{
-    definitionId: string;
+    definition: NonNullable<ProfessionalKnowledgeVersionSnapshot['scope']['interventionDefinitionRef']>;
+    publication: ProtectedPublication;
     ledger: ProtectedInterventionUseLedger;
     suspended: boolean;
     withoutApproval: boolean;
@@ -492,17 +493,30 @@ export function createPublicationRegistryLedger(): {
         const members: ProtectedCatalogMember[] = [];
         let nextEffectiveAt = Infinity;
         for (const request of requests) {
-          const candidates = entries.filter(entry => entry.definitionId === request.definition.definitionId);
+          const candidates = entries.filter(({ definition }) =>
+            definition.definitionId === request.definition.definitionId &&
+            definition.definitionVersion === request.definition.definitionVersion &&
+            definition.contentHash === request.definition.contentHash);
+
           if (!candidates.length || candidates.some(entry => entry.suspended)) return null;
           for (const candidate of candidates) {
             const effectiveAt = Date.parse(candidate.effectiveFrom);
             if (effectiveAt > clock.now_at.getTime()) nextEffectiveAt = Math.min(nextEffectiveAt, effectiveAt);
           }
-          const current = candidates
-            .filter(entry => Date.parse(entry.effectiveFrom) <= clock.now_at.getTime())
-            .sort((left, right) => Date.parse(right.effectiveFrom) - Date.parse(left.effectiveFrom));
-          if (current.length > 1 && current[0]!.effectiveFrom === current[1]!.effectiveFrom) return null;
-          const entry = current[0];
+          const now = clock.now_at.getTime();
+          const current = candidates.filter(entry => {
+            const until = entry.publication.proof.effectiveTo;
+            return Date.parse(entry.effectiveFrom) <= now && (until === null || Date.parse(until) > now);
+          });
+          const eligible = current.length <= 1 ? current : (await Promise.all(current.map(async entry => {
+            const snapshot = await entry.publication.refresh();
+            // An overlap can only be resolved using positive evidence that an
+            // older publication is no longer live. A query error fails the root.
+            return snapshot.lifecycleStatus === 'SUPERSEDED' || snapshot.lifecycleStatus === 'RETIRED'
+              ? null : entry;
+          }))).filter(entry => entry !== null);
+          if (eligible.length > 1) return null;
+          const entry = eligible[0];
           if (!entry || entry.withoutApproval) {
             members.push({ status: 'WITHOUT_APPROVAL', request });
             continue;
@@ -519,7 +533,7 @@ export function createPublicationRegistryLedger(): {
         // an expiring re-publication can be staged and then withdrawn.
         let entry: (typeof entries)[number] | undefined;
         for (let index = entries.length - 1; index >= 0; index -= 1) {
-          if (entries[index]!.definitionId === request.definition.definitionId) {
+          if (entries[index]!.definition.definitionId === request.definition.definitionId) {
             entry = entries[index]!;
             break;
           }
@@ -532,15 +546,15 @@ export function createPublicationRegistryLedger(): {
     },
     add(publication, overrides, scheduledFrom) {
       requireUnpinnedCatalog();
-      const definitionId = publication.snapshot.scope.interventionDefinitionRef?.definitionId;
-      if (definitionId === undefined) throw new Error('PROTECTED_PUBLICATION_FIXTURE_DEFINITION_MISSING');
+      const definition = publication.snapshot.scope.interventionDefinitionRef;
+      if (definition == null) throw new Error('PROTECTED_PUBLICATION_FIXTURE_DEFINITION_MISSING');
       const ledger = publication.createLedger(overrides);
       const effectiveFrom = scheduledFrom ?? publication.proof.effectiveFrom;
       if (!Number.isFinite(Date.parse(effectiveFrom)) || Date.parse(effectiveFrom) < Date.parse(publication.proof.effectiveFrom)) {
         throw new Error('TEST_CATALOG_INVALID_EFFECTIVE_FROM');
       }
       const entry = {
-        definitionId, ledger, suspended: false, effectiveFrom,
+        definition, publication, ledger, suspended: false, effectiveFrom,
         withoutApproval: overrides?.approvalAvailable === false,
       };
       entries.push(entry);
@@ -552,11 +566,11 @@ export function createPublicationRegistryLedger(): {
     },
     suspend(definitionId) {
       requireUnpinnedCatalog();
-      for (const entry of entries) if (entry.definitionId === definitionId) entry.suspended = true;
+      for (const entry of entries) if (entry.definition.definitionId === definitionId) entry.suspended = true;
     },
     resume(definitionId) {
       requireUnpinnedCatalog();
-      for (const entry of entries) if (entry.definitionId === definitionId) entry.suspended = false;
+      for (const entry of entries) if (entry.definition.definitionId === definitionId) entry.suspended = false;
     },
     clear() {
       requireUnpinnedCatalog();
