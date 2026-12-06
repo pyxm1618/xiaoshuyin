@@ -842,6 +842,23 @@ function loadAuthorityRegistry(errors) {
           if (typeof req?.id !== "string" || !req.id) errors.push(rLabel + ": id is required.");
           if (!req?.selector || !["WHOLE_DOCUMENT", "MARKDOWN_SECTION"].includes(req.selector.kind)) errors.push(rLabel + ": selector is invalid.");
           if (!Array.isArray(req?.requiredArtifacts) || req.requiredArtifacts.length === 0) errors.push(rLabel + ": requiredArtifacts[] must be non-empty.");
+          if (Object.hasOwn(req ?? {}, "authorityOnlyCompatibilityArtifacts")) {
+            // No general alternate artifact escape hatch: only the existing finite AUTH139
+            // document-only mode may register the two exact requirement-specific contracts.
+            const alternate = unit.id === "AUTH-V1T-139" && unit.lifecycle === "IMPLEMENTED" &&
+              unit.normative && req.id === "Requirements" &&
+              req.selector?.kind === "MARKDOWN_SECTION" && req.selector.heading === "## Requirements"
+              ? ({
+                "002-case-core": "tests/authority-contracts/139-case-read.json",
+                "common-core-goal-confirmgoal-runtime": "tests/authority-contracts/139-goal-read.json",
+              })[binding.feature] : undefined;
+            if (!alternate || !Array.isArray(req.authorityOnlyCompatibilityArtifacts) ||
+                req.authorityOnlyCompatibilityArtifacts.length !== 1 ||
+                req.authorityOnlyCompatibilityArtifacts[0] !== alternate ||
+                !fs.existsSync(path.join(root, alternate))) {
+              errors.push(rLabel + ": invalid finite AUTH139 Authority-only artifact registration.");
+            }
+          }
           const specFile = binding.specPath + "/spec.md";
           if (fs.existsSync(path.join(root, specFile))) {
             const specText = fs.readFileSync(path.join(root, specFile), "utf8");

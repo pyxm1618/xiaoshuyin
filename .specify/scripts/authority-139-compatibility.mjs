@@ -85,6 +85,15 @@ function sameSet(a, b) { return Array.isArray(a) && a.length === b.length && new
 function keys(value, names, label) { assert(value && sameSet(Object.keys(value), names), label + ' has missing/extra fields'); }
 function sha(value, label) { assert(/^[a-f0-9]{40}$/.test(value), label + ' must be an exact Git blob'); }
 function hash(value, label) { assert(/^[a-f0-9]{64}$/.test(value), label + ' must be an exact SHA256'); }
+// The normal implementation artifacts remain registered for the ordinary gate.
+// The two fixed alternate contracts are valid only in this finite document-only mode,
+// and must be explicitly registered on the protected base requirement.
+function authorityOnlyArtifactsMatch(target, feature, id) {
+    const key = feature + '\0' + id;
+    if (!CHANGED.includes(key)) return target.compatibilityArtifacts === undefined;
+    const contract = Object.values(CONTRACTS).find(c => c.feature === feature);
+    return Boolean(contract && sameSet(target.compatibilityArtifacts, [contract.path]));
+}
 function section(content, heading, shallow = false) {
     const lines = content.split('\n');
     const hits = lines.flatMap((x, i) => x === heading ? [i] : []);
@@ -166,7 +175,7 @@ export function validateAdmission(root, base, policy) {
         'admission requires implemented base topology'
     );
     const targets = unit.downstreamBindings.flatMap(b => b.requirements.map(q => ({
-        key: b.feature + '\0' + q.id, spec: b.specPath + '/spec.md', selector: q.selector, artifacts: q.requiredArtifacts
+        key: b.feature + '\0' + q.id, spec: b.specPath + '/spec.md', selector: q.selector, artifacts: q.requiredArtifacts, compatibilityArtifacts: q.authorityOnlyCompatibilityArtifacts
     })));
     assert(
         unit.downstreamBindings.length === 8 &&
@@ -179,8 +188,8 @@ export function validateAdmission(root, base, policy) {
             t.spec === 'specs/' + feature + '/spec.md' &&
             t.selector.kind === 'MARKDOWN_SECTION' &&
             t.selector.heading === heading &&
-            sameSet(t.artifacts, [OPENAPI]),
-            'admission topology selector/artifact mismatch'
+            sameSet(t.artifacts, [OPENAPI]) && authorityOnlyArtifactsMatch(t, feature, id),
+            'admission topology selector/artifact mismatch (including registered Authority-only artifacts)'
         );
     }
     for (const grant of policy.transitions) {
@@ -286,7 +295,8 @@ function verifyRequirementConvergence({ root, base, head, impact, registered, gr
             const review = grant.requirements.find(x => x.feature + '\0' + x.requirementId === r.key), c = Object.values(CONTRACTS).find(c => c.feature === r.feature);
             assert(
                 t.convergenceDisposition === 'CHANGED' &&
-                sameSet(t.requiredArtifacts, [c.path]),
+                sameSet(r.compatibilityArtifacts, [c.path]) &&
+                sameSet(t.requiredArtifacts, r.compatibilityArtifacts),
                 'real change relabeled or artifact substituted'
             );
             assert(
@@ -305,7 +315,7 @@ function verifyRequirementConvergence({ root, base, head, impact, registered, gr
         else {
             assert(
                 t.convergenceDisposition === 'VERIFIED_COMPATIBLE' &&
-                sameSet(t.requiredArtifacts, [OPENAPI]) &&
+                sameSet(t.requiredArtifacts, r.artifacts) &&
                 before === after,
                 'compatible requirement actually changed or reclassified'
             );
@@ -342,7 +352,7 @@ export function evaluate(root, input, makeEvidence = false) {
         'base lacks implemented finite AUTH139 topology'
     );
     const registered = unit.downstreamBindings.flatMap(b => b.requirements.map(q => ({
-        key: b.feature + '\0' + q.id, feature: b.feature, id: q.id, spec: b.specPath + '/spec.md', selector: q.selector, artifacts: q.requiredArtifacts
+        key: b.feature + '\0' + q.id, feature: b.feature, id: q.id, spec: b.specPath + '/spec.md', selector: q.selector, artifacts: q.requiredArtifacts, compatibilityArtifacts: q.authorityOnlyCompatibilityArtifacts
     })));
     assert(
         sameSet(registered.map(r => r.key), TARGETS.map(t => t[0] + '\0' + t[1])) &&
@@ -355,8 +365,8 @@ export function evaluate(root, input, makeEvidence = false) {
             r.spec === 'specs/' + feature + '/spec.md' &&
             r.selector.kind === 'MARKDOWN_SECTION' &&
             r.selector.heading === heading &&
-            sameSet(r.artifacts, [OPENAPI]),
-            'topology selector/artifact alias or drift'
+            sameSet(r.artifacts, [OPENAPI]) && authorityOnlyArtifactsMatch(r, feature, id),
+            'topology selector/artifact alias or drift (including registered Authority-only artifacts)'
         );
     }
     assert(digest(unit.downstreamBindings) === grant.topologySha256, 'reviewed topology changed');
