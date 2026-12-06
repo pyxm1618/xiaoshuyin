@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { CASE_TASK_PATH, caseTaskEvidenceSuffix } from "./case-task-legacy-prefix.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -34,6 +35,10 @@ const OWNERSHIP_REGISTRY = ".specify/implementation-ownership.json";
 const AUTHORITY_UNIT_REGISTRY = ".specify/authority-unit-registry.json";
 const TECHNICAL_AUTHORITY_DOCS = new Set(["Docs/总体技术架构.md", "Docs/V1技术设计.md"]);
 const TASK_PROVENANCE_REGISTRY = ".specify/task-provenance-registry.json";
+// Finite, repository-controlled grants for non-pg-boss API dependency adoptions.
+// A feature implementation may consume an entry, but cannot create or widen one in the same change.
+const DEPENDENCY_ADMISSION_REGISTRY = ".specify/dependency-admission-registry.json";
+const EXACT_DEPENDENCY_VERSION = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 
 function parseArgs(argv) {
   const opts = {
@@ -216,6 +221,129 @@ function queueLockIdentity(lockfile) {
   ];
 }
 
+function readJsonAt(ref, rel, errors, label) {
+  try {
+    return JSON.parse(textAt(ref, rel));
+  } catch (error) {
+    errors.push(label + ": invalid or unreadable JSON at " + ref + " (" + (error instanceof Error ? error.message : String(error)) + ")");
+    return null;
+  }
+}
+
+function validateExactDependencySet(value, label, errors) {
+  if (value === undefined) return;
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    errors.push(label + " must be an object of exact dependency pins.");
+    return;
+  }
+  for (const [name, version] of Object.entries(value)) {
+    if (!/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name)) {
+      errors.push(label + " contains an invalid dependency name: " + String(name));
+    }
+    if (typeof version !== "string" || !EXACT_DEPENDENCY_VERSION.test(version)) {
+      errors.push(label + " must pin " + name + " to one exact released version, not a range.");
+    }
+  }
+}
+
+function loadDependencyAdmissions(base, errors) {
+  if (!gitOk(["cat-file", "-e", base + ":" + DEPENDENCY_ADMISSION_REGISTRY])) {
+    return { schemaVersion: 1, admissions: [] };
+  }
+  const registry = readJsonAt(base, DEPENDENCY_ADMISSION_REGISTRY, errors, "Dependency admission registry");
+  if (!registry) return { schemaVersion: 1, admissions: [] };
+  if (registry.schemaVersion !== 1) errors.push("Dependency admission registry schemaVersion must be 1.");
+  if (!Array.isArray(registry.admissions)) {
+    errors.push("Dependency admission registry admissions must be an array.");
+    return { schemaVersion: 1, admissions: [] };
+  }
+  for (const [index, admission] of registry.admissions.entries()) {
+    const label = "Dependency admission registry admissions[" + index + "]";
+    if (typeof admission?.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{2,80}$/.test(admission.id)) {
+      errors.push(label + ".id is missing or invalid.");
+    }
+    if (typeof admission?.feature !== "string" || !/^[a-z0-9][a-z0-9._-]*$/.test(admission.feature)) {
+      errors.push(label + ".feature is missing or invalid.");
+    }
+    if (admission?.manifest !== API_PACKAGE) errors.push(label + ".manifest must be " + API_PACKAGE + ".");
+    if (admission?.lockfile !== BUN_LOCKFILE) errors.push(label + ".lockfile must be " + BUN_LOCKFILE + ".");
+    if (typeof admission?.previousLockBlobSha !== "string" || !/^[0-9a-f]{40}$/.test(admission.previousLockBlobSha)) {
+      errors.push(label + ".previousLockBlobSha must be an exact 40-character Git blob SHA.");
+    }
+    if (typeof admission?.admittedLockBlobSha !== "string" || !/^[0-9a-f]{40}$/.test(admission.admittedLockBlobSha)) {
+      errors.push(label + ".admittedLockBlobSha must be an exact 40-character Git blob SHA.");
+    } else if (admission.admittedLockBlobSha === admission.previousLockBlobSha) {
+      errors.push(label + ".admittedLockBlobSha must differ from previousLockBlobSha.");
+    }
+    validateExactDependencySet(admission?.addDependencies, label + ".addDependencies", errors);
+    validateExactDependencySet(admission?.addDevDependencies, label + ".addDevDependencies", errors);
+    const addDependencies = admission?.addDependencies ?? {};
+    const addDevDependencies = admission?.addDevDependencies ?? {};
+    if (Object.keys(addDependencies).length + Object.keys(addDevDependencies).length === 0) {
+      errors.push(label + " must add at least one exact dependency pin.");
+    }
+    for (const name of Object.keys(addDependencies)) {
+      if (Object.hasOwn(addDevDependencies, name)) {
+        errors.push(label + " declares " + name + " as both a dependency and a devDependency.");
+      }
+    }
+  }
+  return registry;
+}
+
+function mergeExactDependencyPins(target, additions) {
+  return { ...(target ?? {}), ...(additions ?? {}) };
+}
+
+function validateApprovedDependencyAdmission({ base, head, before, after, apiOwner, manifest, errors }) {
+  if (manifest.exemptionClass !== "BUILD_TOOLING" || !isDeepStrictEqual(manifest.paths, [BUN_LOCKFILE])) {
+    errors.push("Approved dependency admission requires an exact BUILD_TOOLING declaration for bun.lock.");
+    return;
+  }
+  const registry = loadDependencyAdmissions(base, errors);
+  const admission = registry.admissions.find((entry) =>
+    entry?.feature === apiOwner.feature && entry?.manifest === API_PACKAGE && entry?.lockfile === BUN_LOCKFILE
+  );
+  if (!admission) {
+    errors.push("No approved dependency admission for " + apiOwner.feature + " on " + API_PACKAGE + " + " + BUN_LOCKFILE + ".");
+    return;
+  }
+  const addDependencies = admission.addDependencies ?? {};
+  const addDevDependencies = admission.addDevDependencies ?? {};
+  const addNames = [...Object.keys(addDependencies), ...Object.keys(addDevDependencies)];
+
+  for (const name of addNames) {
+    if (Object.hasOwn(before?.dependencies ?? {}, name) || Object.hasOwn(before?.devDependencies ?? {}, name)) {
+      errors.push("Approved dependency admission " + admission.id + " cannot re-pin an already declared dependency: " + name + ".");
+    }
+  }
+
+  const expectedManifest = { ...before };
+  if (Object.keys(addDependencies).length > 0) {
+    expectedManifest.dependencies = mergeExactDependencyPins(before?.dependencies, addDependencies);
+  }
+  if (Object.keys(addDevDependencies).length > 0) {
+    expectedManifest.devDependencies = mergeExactDependencyPins(before?.devDependencies, addDevDependencies);
+  }
+  if (!isDeepStrictEqual(after, expectedManifest)) {
+    errors.push("API package delta must add only the exact pins in approved dependency admission " + admission.id + ".");
+    return;
+  }
+
+  const baseLockBlob = gitBlobSha(blobAt(base, BUN_LOCKFILE));
+  if (baseLockBlob !== admission.previousLockBlobSha) {
+    errors.push("bun.lock base blob " + baseLockBlob + " does not match approved admission previousLockBlobSha " + admission.previousLockBlobSha + ".");
+    return;
+  }
+
+  // The admitted lockfile is an exact repository-reviewed artifact: any extra, missing,
+  // re-resolved or re-integrity entry produces a different blob and fails closed.
+  const headLockBlob = gitBlobSha(blobAt(head, BUN_LOCKFILE));
+  if (headLockBlob !== admission.admittedLockBlobSha) {
+    errors.push("bun.lock head blob " + headLockBlob + " does not match approved admission admittedLockBlobSha " + admission.admittedLockBlobSha + "; the admitted lockfile must be reproduced exactly.");
+  }
+}
+
 function validatePhase4QueuePackage(changed, manifest, opts, errors) {
   const apiOwner = manifest.featureBindings.find((binding) =>
     Array.isArray(binding?.implementationPaths) && binding.implementationPaths.includes(API_PACKAGE)
@@ -227,27 +355,53 @@ function validatePhase4QueuePackage(changed, manifest, opts, errors) {
     const base = git(["merge-base", opts.base, opts.head]).trim();
     const before = apiChanged ? JSON.parse(textAt(base, API_PACKAGE)) : null;
     const after = apiChanged ? JSON.parse(textAt(opts.head, API_PACKAGE)) : null;
-    if (!lockChanged && before?.dependencies?.["pg-boss"] === after?.dependencies?.["pg-boss"]) return;
-    if (!apiChanged || apiOwner?.feature !== PHASE4_QUEUE_FEATURE || !lockChanged) {
-      errors.push("Phase 4 queue dependency requires both the Phase 4-owned API package and bun.lock in the same change.");
+
+    const baseQueueIdentity = queueLockIdentity(readBunLockfile(base));
+    const headQueueIdentity = lockChanged ? queueLockIdentity(readBunLockfile(opts.head)) : baseQueueIdentity;
+    const queueChanged =
+      (apiChanged && before?.dependencies?.["pg-boss"] !== after?.dependencies?.["pg-boss"]) ||
+      !isDeepStrictEqual(baseQueueIdentity, headQueueIdentity);
+
+    // Historical Phase 4 pg-boss admission protection: semantics and evidence are unchanged.
+    if (queueChanged) {
+      if (!apiChanged || apiOwner?.feature !== PHASE4_QUEUE_FEATURE || !lockChanged) {
+        errors.push("Phase 4 queue dependency requires both the Phase 4-owned API package and bun.lock in the same change.");
+        return;
+      }
+      if (manifest.exemptionClass !== "BUILD_TOOLING" ||
+          !isDeepStrictEqual(manifest.paths, [BUN_LOCKFILE])) {
+        errors.push("Phase 4 queue dependency requires an exact BUILD_TOOLING declaration for bun.lock.");
+        return;
+      }
+      if (!before.dependencies || Object.hasOwn(before.dependencies, "pg-boss") ||
+          !isDeepStrictEqual(after, {
+            ...before,
+            dependencies: { ...before.dependencies, "pg-boss": PG_BOSS_VERSION },
+          })) {
+        errors.push("Phase 4 API package delta must add only the runtime pg-boss@" + PG_BOSS_VERSION + " pin.");
+      }
+      if (gitBlobSha(blobAt(base, BUN_LOCKFILE)) !== PG_BOSS_LOCK_BASE ||
+          gitBlobSha(blobAt(opts.head, BUN_LOCKFILE)) !== PG_BOSS_LOCK_ADOPTED) {
+        errors.push("bun.lock must match the complete approved Bun 1.4.4 Phase 4 queue lockfile transition.");
+      }
       return;
     }
-    if (manifest.exemptionClass !== "BUILD_TOOLING" ||
-        !isDeepStrictEqual(manifest.paths, [BUN_LOCKFILE])) {
-      errors.push("Phase 4 queue dependency requires an exact BUILD_TOOLING declaration for bun.lock.");
+
+    // Any other API dependency change is admitted only by an exact, pre-approved admission.
+    const dependencyChanged = apiChanged && (
+      !isDeepStrictEqual(before?.dependencies ?? {}, after?.dependencies ?? {}) ||
+      !isDeepStrictEqual(before?.devDependencies ?? {}, after?.devDependencies ?? {})
+    );
+    if (!dependencyChanged && !lockChanged) return;
+    if (!apiChanged || !lockChanged || !dependencyChanged) {
+      errors.push("Non-pg-boss API dependency changes require the exact approved dependency admission and bun.lock in the same change.");
       return;
     }
-    if (!before.dependencies || Object.hasOwn(before.dependencies, "pg-boss") ||
-        !isDeepStrictEqual(after, {
-          ...before,
-          dependencies: { ...before.dependencies, "pg-boss": PG_BOSS_VERSION },
-        })) {
-      errors.push("Phase 4 API package delta must add only the runtime pg-boss@" + PG_BOSS_VERSION + " pin.");
+    if (!apiOwner) {
+      errors.push("Dependency admission requires a feature binding that owns " + API_PACKAGE + ".");
+      return;
     }
-    if (gitBlobSha(blobAt(base, BUN_LOCKFILE)) !== PG_BOSS_LOCK_BASE ||
-        gitBlobSha(blobAt(opts.head, BUN_LOCKFILE)) !== PG_BOSS_LOCK_ADOPTED) {
-      errors.push("bun.lock must match the complete approved Bun 1.4.4 Phase 4 queue lockfile transition.");
-    }
+    validateApprovedDependencyAdmission({ base, head: opts.head, before, after, apiOwner, manifest, errors });
   } catch (error) {
     errors.push("Cannot verify the Phase 4 API package and bun.lock delta: " + error.message);
   }
@@ -258,9 +412,13 @@ function validateChangeBinding(changed, opts, errors) {
   const unknownChanged = changed.filter((file) => !isProductPath(file) && !isFixedExemptPath(file)).sort();
   const bindingFiles = changed.filter((file) => /^\.specify\/change-bindings\/[^/]+\.json$/.test(file));
   const registryChanged = changed.includes(OWNERSHIP_REGISTRY);
+  const admissionRegistryChanged = changed.includes(DEPENDENCY_ADMISSION_REGISTRY);
 
   if (registryChanged && (productChanged.length > 0 || bindingFiles.length > 0)) {
     errors.push("Implementation ownership registry changes cannot coexist with product implementation/change-binding changes; registry governance must land separately.");
+  }
+  if (admissionRegistryChanged && (productChanged.length > 0 || bindingFiles.length > 0)) {
+    errors.push("Dependency admission registry changes cannot coexist with product implementation/change-binding changes; admission governance must land separately.");
   }
 
   let registry = null;
@@ -708,6 +866,60 @@ function unitMap(registry) {
   return map;
 }
 
+const AUTH139_POLICY = ".specify/authority-139-compatibility.json";
+const AUTH139_HELPER = ".specify/scripts/authority-139-compatibility.mjs";
+function trustedAuthority139(opts, flag, request, errors) {
+    let source;
+    try {
+        source = textAt(opts.base, AUTH139_HELPER);
+    }
+    catch {
+        errors.push("AUTH139: trusted base interpreter is missing; consumer cannot introduce it.");
+        return null;
+    }
+    const result = spawnSync(process.execPath, ["--input-type=module", "--eval", source, "--", flag], {
+        cwd: root, encoding: "utf8", input: JSON.stringify(request), maxBuffer: 16 * 1024 * 1024,
+    });
+    let response;
+    try {
+        response = JSON.parse(result.stdout);
+    }
+    catch {
+        errors.push("AUTH139: invalid trusted interpreter result.");
+        return null;
+    }
+    if (result.status !== 0 || response.ok !== true) {
+        errors.push(response.error || "AUTH139: trusted check failed.");
+        return null;
+    }
+    return response.result ?? response;
+}
+function validateAuthority139PolicyChange(changed, opts, errors) {
+    if (!changed.includes(AUTH139_POLICY))
+        return;
+    const forbidden = changed.filter((file) => AUTHORITY_DOCS.includes(file) || file.startsWith("specs/") ||
+        isProductPath(file) || file.startsWith(".specify/authority-impacts/"));
+    if (forbidden.length)
+        errors.push("AUTH139 policy admission must be separate from Authority/spec/product/impact changes: " + forbidden.join(", "));
+    let policy;
+    try {
+        policy = JSON.parse(textAt(opts.head, AUTH139_POLICY));
+    } catch (error) {
+        errors.push("AUTH139: cannot read exact head transition registry: " + error.message);
+        return;
+    }
+    if (!policy || policy.schemaVersion !== 1 || policy.authorityUnitId !== "AUTH-V1T-139" ||
+        JSON.stringify(Object.keys(policy).sort()) !== JSON.stringify(["authorityUnitId", "schemaVersion", "transitions"]) || !Array.isArray(policy.transitions)) {
+        errors.push("AUTH139: invalid finite transition registry.");
+        return;
+    }
+    if (policy.transitions.length === 0)
+        return; // Bootstrap tooling grants no transition.
+    if (changed.length !== 1)
+        errors.push("AUTH139 exact transition grants require a separate policy-only change.");
+    trustedAuthority139(opts, "--policy", { base: opts.base, policy }, errors);
+}
+
 function validateAuthorityImpact(changed, opts, errors) {
   const authorityChanged = changed.filter((file) => AUTHORITY_DOCS.includes(file)).sort();
   const impactFiles = changed.filter((file) => /^\.specify\/authority-impacts\/[^/]+\.json$/.test(file));
@@ -836,6 +1048,12 @@ function validateAuthorityImpact(changed, opts, errors) {
     }
     const unit = registered.unit;
     const downstream = Array.isArray(impact?.downstream) ? impact.downstream : [];
+    if (impact.convergenceMode !== undefined &&
+        (unit.id !== "AUTH-V1T-139" || unit.lifecycle !== "IMPLEMENTED" ||
+         impact.convergenceMode !== "AUTHORITY_ONLY_COMPATIBILITY_V1")) {
+      errors.push("Unsupported finite Authority convergence mode/unit/lifecycle.");
+      continue;
+    }
 
     if (!unit.normative) {
       if (impact.classification !== "NO_DOWNSTREAM_IMPACT") {
@@ -902,6 +1120,11 @@ function validateAuthorityImpact(changed, opts, errors) {
     }
     if (downstream.length === 0) {
       errors.push("Substantive Authority Unit " + unit.id + " requires non-empty downstream convergence.");
+      continue;
+    }
+
+    if (impact.convergenceMode !== undefined) {
+      trustedAuthority139(opts, "--request", { base: opts.base, head: opts.head, impact }, errors);
       continue;
     }
 
@@ -1183,6 +1406,14 @@ function validateTaskVerificationMapping(evidence, records, evidenceRel, errors)
 }
 
 function validateTaskCompletionEvidence(changed, opts, errors) {
+  let caseTaskBytes = null;
+  let caseTaskSuffix = null;
+  try {
+    if (fs.existsSync(path.join(root, CASE_TASK_PATH))) caseTaskBytes = fs.readFileSync(path.join(root, CASE_TASK_PATH));
+    caseTaskSuffix = caseTaskEvidenceSuffix({ root, base: opts.base, taskPath: CASE_TASK_PATH, content: caseTaskBytes });
+  } catch (error) {
+    errors.push(CASE_TASK_PATH + ": " + error.message);
+  }
   const specsRoot = path.join(root, "specs");
   if (!fs.existsSync(specsRoot)) return;
 
@@ -1252,28 +1483,22 @@ function validateTaskCompletionEvidence(changed, opts, errors) {
     const taskRel = "specs/" + entry.name + "/tasks.md";
     const taskAbs = path.join(root, taskRel);
     if (!fs.existsSync(taskAbs)) continue;
-    const content = fs.readFileSync(taskAbs, "utf8");
-    const records = parseTaskRecords(content, true);
-    const checkedIds = records.map((r) => r.id);
-    if (checkedIds.length === 0) {
-      const candidate = ".specify/task-evidence/" + entry.name + ".json";
-      if (!fs.existsSync(path.join(root, candidate))) continue;
-      const value = readJson(candidate, errors, "Task evidence");
-      if (value?.provenanceKind !== "POST_MERGE_CLOSEOUT") continue;
-    }
-
+    const content = (taskRel === CASE_TASK_PATH ? caseTaskBytes : fs.readFileSync(taskAbs)).toString("utf8");
+    let records = parseTaskRecords(content, true);
     const evidenceRel = ".specify/task-evidence/" + entry.name + ".json";
+    const evidenceExists = fs.existsSync(path.join(root, evidenceRel));
+    const evidence = evidenceExists ? readJson(evidenceRel, errors, "Task evidence for " + entry.name) : null;
+    if (records.length === 0 && evidence?.provenanceKind !== "POST_MERGE_CLOSEOUT") continue;
     const baselineSha = baselineByPath.get(taskRel);
-    if (baselineSha && currentBlobSha(taskRel) === baselineSha) {
-      if (!fs.existsSync(path.join(root, evidenceRel))) continue;
-      const candidate = readJson(evidenceRel, errors, "Task evidence");
-      if (candidate?.provenanceKind !== "POST_MERGE_CLOSEOUT") continue;
+    if (baselineSha && currentBlobSha(taskRel) === baselineSha && evidence?.provenanceKind !== "POST_MERGE_CLOSEOUT") continue;
+    if (taskRel === CASE_TASK_PATH && caseTaskSuffix !== null && evidence?.provenanceKind !== "POST_MERGE_CLOSEOUT") {
+      records = parseTaskRecords(caseTaskSuffix, true);
+      if (records.length === 0 && !evidenceExists) continue;
     }
-    if (!fs.existsSync(path.join(root, evidenceRel))) {
+    if (!evidenceExists) {
       errors.push(taskRel + ": completed tasks require " + evidenceRel + " unless the task file matches the finite legacy baseline.");
       continue;
     }
-    const evidence = readJson(evidenceRel, errors, "Task evidence for " + entry.name);
     if (!evidence) continue;
 
     if (evidence.provenanceKind === "POST_MERGE_CLOSEOUT") {
@@ -1401,6 +1626,7 @@ console.log("  product implementation files: " + changed.filter(isProductPath).l
 console.log("  authority docs changed: " + changed.filter((file) => AUTHORITY_DOCS.includes(file)).length);
 
 validateChangeBinding(changed, opts, errors);
+validateAuthority139PolicyChange(changed, opts, errors);
 validateAuthorityImpact(changed, opts, errors);
 validateTaskCompletionEvidence(changed, opts, errors);
 

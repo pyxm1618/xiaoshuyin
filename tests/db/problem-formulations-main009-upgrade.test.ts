@@ -18,7 +18,12 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from 'pg';
 import { repoMigrationFiles } from '../setup/migrations.js';
-import { phase4DraftGatewayApplied } from '../setup/phase4-migration-inventory.js';
+import {
+  phase4DraftGatewayApplied, phase4PlanActivationApplied, phase4PlanActivationAuditEvents,
+  phase4PlanActivationCaseEvents, phase4PlanActivationCommands,
+  phase4CheckinApplied, phase4CheckinAuditEvents, phase4CheckinCommands,
+  phase4ReviewApplied, phase4ReviewAuditEvents, phase4ReviewCommands,
+} from '../setup/phase4-migration-inventory.js';
 
 const ADMIN_URL = process.env['TEST_ADMIN_DATABASE_URL']!;
 const MIGRATION_URL = process.env['MIGRATION_DATABASE_URL']!;
@@ -421,6 +426,7 @@ async function assertUnionConstraints(
   // Union means both sides are present *and* the pre-existing main side never
   // disappears. The exact Slice 8 + Slice 9 sets below are asserted as sets so
   // an accidental extra literal is also caught.
+  const planActivation = await phase4PlanActivationApplied(client);
   const caseEventSet = new Set([
     'CASE_CREATED',
     'CASE_PRIMARY_ASSIGNED',
@@ -429,6 +435,7 @@ async function assertUnionConstraints(
     ...SLICE9_CASE_EVENT_TYPES,
     ...(includeSlice12 ? ['CASE_DIGITAL_USE_NODE_COMPLETED'] : []),
     ...(includeGoalRuntime ? ['CASE_GOAL_CONFIRMED'] : []),
+    ...(planActivation ? phase4PlanActivationCaseEvents : []),
   ]);
   const caseEventLiterals = literalsOf(definitions.get('case_events_event_type_check')!);
   expect(new Set(caseEventLiterals)).toEqual(caseEventSet);
@@ -438,12 +445,14 @@ async function assertUnionConstraints(
     ...SLICE9_CASE_EVENT_TYPES,
     ...(includeSlice12 ? ['CASE_DIGITAL_USE_NODE_COMPLETED'] : []),
     ...(includeGoalRuntime ? ['CASE_GOAL_CONFIRMED'] : []),
+    ...(planActivation ? phase4PlanActivationCaseEvents : []),
   ]);
   const metadataShape = definitions.get('case_events_metadata_shape_check')!;
   for (const marker of ['riskEventId', 'fromVersion', 'toVersion', 'fromStatus', 'toStatus']) {
     expect(metadataShape).toContain(marker);
   }
 
+  const reviewApplied = await phase4ReviewApplied(client);
   const auditEventSet = new Set([
     'FAMILY_CREATED',
     'MEMBER_CREATED',
@@ -497,6 +506,9 @@ async function assertUnionConstraints(
         ]
       : []),
     ...(includeGoalRuntime ? ['GOAL_SAVED', 'GOAL_CONFIRMED'] : []),
+    ...(planActivation ? phase4PlanActivationAuditEvents : []),
+    ...(await phase4CheckinApplied(client) ? phase4CheckinAuditEvents : []),
+    ...(reviewApplied ? phase4ReviewAuditEvents : []),
     ...(includeSlice17
       ? [
           'PROFESSIONAL_KNOWLEDGE_AUTHORITY_DENIED',
@@ -582,6 +594,9 @@ async function assertUnionConstraints(
         ]
       : []),
     ...(includeGoalRuntime ? ['GOAL_SAVE', 'GOAL_CONFIRM'] : []),
+    ...(planActivation ? phase4PlanActivationCommands : []),
+    ...(await phase4CheckinApplied(client) ? phase4CheckinCommands : []),
+    ...(reviewApplied ? phase4ReviewCommands : []),
     ...(includeSlice17
       ? [
           'PROFESSIONAL_KNOWLEDGE_CANDIDATE_CREATE',

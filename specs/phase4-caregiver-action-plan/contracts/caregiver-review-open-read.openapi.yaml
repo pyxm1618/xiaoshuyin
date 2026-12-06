@@ -1,0 +1,378 @@
+openapi: 3.1.0
+info:
+  title: Phase4 T007 CASE_OVERALL mechanical Open and Read
+  version: '0.1.0-open-read'
+  description: Limited projection; no Complete command, clinical classification, next-action or production approval.
+x-scope: T007_MECHANICAL_OPEN_READ_ONLY
+x-source-schema: packages/contracts/src/schemas.ts@22989b000d632503fe843a1289a2448de478b5ae
+x-admission-candidate-path: db/migrations/073_phase4_caregiver_case_review.sql
+x-admission-candidate-rule: phase4-caregiver-case-review-migration-073
+x-generic-storage-controlled-scopes: [FAMILY_ALLIANCE_TARGET_LIST, PHONE_USE_CONTRACT, CASE_OVERALL]
+x-generic-storage-boundary:
+  authority: 'V1 Technical 7.3 lines 922-946 / 8.4 lines 1286-1296; original Spec FR-007.'
+  subject-contract: 'Plan/MD bind A5001 existing S15 anchor and selected-target revisions; A5002 exact Contract/version/draft_revision; CASE_OVERALL Case with nullable generic Plan.'
+  command-scope: 'This API, signed OPEN/READ and proof remain CASE_OVERALL only. Other storage scopes create no writer/route/runtime admission.'
+  conditional-payload: 'Version 1, caregiver identity, NOT_ASSESSED and null nextAction/completionBasis constrain only this mechanical payload/command, not all generic rows.'
+  identity: 'Scope plus exact subject identity/revisions plus logical Review/version; unresolved Case uniqueness applies only to CASE_OVERALL.'
+x-admission-number-history:
+  previous-review-candidate: db/migrations/072_phase4_caregiver_case_review.sql
+  conflict: '#350 retains 072; independent admission audit found the real collision.'
+  owner-decision: Review changes to 073; candidate update only, no reservation, consumption, development or merge authorization.
+  inventory-input: 'Coordinator fresh fetch: 2026-12-05T00:48:16Z, 425 refs / 79 Registry Blobs; no 073 entity or registration found. Not re-scanned by Planning AI2.'
+security: [{ bearerAuth: [] }]
+paths:
+  /api/v1/cases/{id}/reviews:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      operationId: listCaregiverPlanReviews
+      parameters: [{ $ref: '#/components/parameters/PlanVersionId' }]
+      responses:
+        '200':
+          description: Exact authorized Open snapshots, not current execution or completed Review decisions.
+          headers: { ETag: { $ref: '#/components/headers/CurrentCaseVersion' } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/ReviewCollection' } } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    post:
+      operationId: mutateCaregiverPlanReview
+      parameters: [{ $ref: '#/components/parameters/CaseVersion' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/OpenReviewRequest' } } }
+      responses:
+        '200':
+          description: One immutable Open snapshot or authority-first exact receipt replay.
+          headers: { ETag: { $ref: '#/components/headers/CurrentCaseVersion' } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/ReviewOpenView' } } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '500': { $ref: '#/components/responses/InternalError' }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer }
+  parameters:
+    Id: { in: path, name: id, required: true, schema: { $ref: '#/components/schemas/Id' } }
+    PlanVersionId: { in: query, name: planVersionId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+    CaseVersion:
+      in: header
+      name: If-Match
+      required: true
+      description: Parse decimal N and reject outside 1..2147483647 after the lexical gate.
+      schema: { type: string, pattern: '^"case-v[1-9][0-9]{0,9}"$' }
+    IdempotencyKey: { in: header, name: Idempotency-Key, required: true, schema: { type: string, minLength: 8, maxLength: 128 } }
+  headers:
+    CurrentCaseVersion:
+      description: Current Case version; a stored snapshot caseVersion stays the original Open commit version.
+      schema: { type: string, pattern: '^"case-v[1-9][0-9]{0,9}"$' }
+  responses:
+    Unauthenticated:
+      description: Missing, expired, disabled or revoked session authority.
+      content: { application/json: { schema: { $ref: '#/components/schemas/UnauthenticatedError' } } }
+    NotFound:
+      description: CASE_NOT_FOUND; absent and unauthorized target/source are indistinguishable.
+      content: { application/json: { schema: { $ref: '#/components/schemas/NotFoundError' } } }
+    Conflict:
+      description: Authorized-scope version, basis, primary, Safety, duplicate Open or idempotency conflict.
+      content: { application/json: { schema: { $ref: '#/components/schemas/ConflictError' } } }
+    Invalid:
+      description: Strict request/header/query validation; COMPLETE is not admitted by this schema.
+      content: { application/json: { schema: { $ref: '#/components/schemas/ValidationError' } } }
+    InternalError:
+      description: INTERNAL_ERROR; the complete business transaction rolls back.
+      content: { application/json: { schema: { $ref: '#/components/schemas/InternalError' } } }
+  schemas:
+    Id: { type: string, format: uuid }
+    Version: { type: integer, minimum: 1, maximum: 2147483647 }
+    Text: { type: string, minLength: 1, pattern: '\S' }
+    OriginalText: { type: string, minLength: 1 }
+    Time: { type: string, format: date-time }
+    NullId: { anyOf: [{ $ref: '#/components/schemas/Id' }, { type: 'null' }] }
+    NullTime: { anyOf: [{ $ref: '#/components/schemas/Time' }, { type: 'null' }] }
+    TextList: { type: array, items: { type: string } }
+    VersionRef:
+      type: object
+      additionalProperties: false
+      required: [id, version]
+      properties: { id: { $ref: '#/components/schemas/Id' }, version: { $ref: '#/components/schemas/Version' } }
+    SourceRef:
+      type: object
+      additionalProperties: false
+      required: [type, id]
+      properties: { type: { type: string, enum: [ASSERTION, OBSERVATION, DIALOGUE_MESSAGE, CHECKIN] }, id: { $ref: '#/components/schemas/Id' } }
+    RefList: { type: array, uniqueItems: true, items: { $ref: '#/components/schemas/SourceRef' } }
+    EvidenceRef:
+      oneOf:
+        - { $ref: '#/components/schemas/DialogueMessageRef' }
+        - { $ref: '#/components/schemas/AssertionRef' }
+        - { $ref: '#/components/schemas/ObservationRef' }
+    DialogueMessageRef:
+      type: object
+      additionalProperties: false
+      required: [type, id]
+      properties: { type: { type: string, enum: [DIALOGUE_MESSAGE] }, id: { $ref: '#/components/schemas/Id' } }
+    AssertionRef:
+      type: object
+      additionalProperties: false
+      required: [type, id]
+      properties: { type: { type: string, enum: [ASSERTION] }, id: { $ref: '#/components/schemas/Id' } }
+    ObservationRef:
+      type: object
+      additionalProperties: false
+      required: [type, id]
+      properties: { type: { type: string, enum: [OBSERVATION] }, id: { $ref: '#/components/schemas/Id' } }
+    PrimaryProblem:
+      type: object
+      additionalProperties: false
+      required: [text, evidenceRefs]
+      properties: { text: { $ref: '#/components/schemas/OriginalText' }, evidenceRefs: { type: array, minItems: 1, items: { $ref: '#/components/schemas/EvidenceRef' } } }
+    KeyFactor: { $ref: '#/components/schemas/PrimaryProblem' }
+    UnknownItem:
+      type: object
+      additionalProperties: false
+      required: [topic, state, evidenceRefs]
+      properties:
+        topic: { $ref: '#/components/schemas/OriginalText' }
+        state: { type: string, enum: [UNKNOWN, NOT_COLLECTED, DECLINED, NOT_APPLICABLE] }
+        evidenceRefs: { type: array, items: { $ref: '#/components/schemas/EvidenceRef' } }
+    ConflictItem:
+      type: object
+      additionalProperties: false
+      required: [topic]
+      properties:
+        topic: { $ref: '#/components/schemas/OriginalText' }
+        conflictGroupId: { $ref: '#/components/schemas/Id' }
+        evidenceRefs: { type: array, uniqueItems: true, items: { $ref: '#/components/schemas/EvidenceRef' } }
+      anyOf:
+        - { required: [conflictGroupId] }
+        - { required: [evidenceRefs], properties: { evidenceRefs: { minItems: 2 } } }
+    TextCondition:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties: { text: { $ref: '#/components/schemas/OriginalText' } }
+    UserResponse:
+      type: object
+      additionalProperties: false
+      required: [kind, actorPersonId, respondedAt]
+      properties:
+        kind: { type: string, enum: [CONFIRM, DISPUTE, CORRECTION] }
+        actorPersonId: { $ref: '#/components/schemas/Id' }
+        respondedAt: { $ref: '#/components/schemas/Time' }
+        note: { $ref: '#/components/schemas/OriginalText' }
+    DependencyRef:
+      oneOf:
+        - { $ref: '#/components/schemas/EvidenceDependencyRef' }
+        - { $ref: '#/components/schemas/ConsentDependencyRef' }
+        - { $ref: '#/components/schemas/VersionedKeyDependencyRef' }
+    EvidenceDependencyRef:
+      type: object
+      additionalProperties: false
+      required: [type, evidence]
+      properties: { type: { type: string, enum: [EVIDENCE] }, evidence: { $ref: '#/components/schemas/EvidenceRef' } }
+    ConsentDependencyRef:
+      type: object
+      additionalProperties: false
+      required: [type, id]
+      properties: { type: { type: string, enum: [CONSENT] }, id: { $ref: '#/components/schemas/Id' }, version: { $ref: '#/components/schemas/Version' } }
+    VersionedKeyDependencyRef:
+      type: object
+      additionalProperties: false
+      required: [type, key, version]
+      properties: { type: { type: string, enum: [POLICY, PACKAGE, CONTENT_VERSION] }, key: { $ref: '#/components/schemas/OriginalText' }, version: { $ref: '#/components/schemas/OriginalText' } }
+    ProblemFormulation:
+      type: object
+      additionalProperties: false
+      required: [id, caseId, version, status, reviewState, primaryProblem, keyFactors, evidenceRefs, unknowns, conflicts, sceneFit, alternativeExplanations, reassessmentConditions, exitConditions, userResponse, confirmedBy, confirmedAt, dependencyRefs, supersedesVersion, createdAt, updatedAt]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        caseId: { $ref: '#/components/schemas/Id' }
+        version: { $ref: '#/components/schemas/Version' }
+        status: { type: string, enum: [DRAFT, PRESENTED, CONFIRMED, DISPUTED, SUPERSEDED] }
+        reviewState: { type: string, enum: [CURRENT, NEEDS_REVIEW] }
+        primaryProblem: { $ref: '#/components/schemas/PrimaryProblem' }
+        keyFactors: { type: array, items: { $ref: '#/components/schemas/KeyFactor' } }
+        evidenceRefs: { type: array, minItems: 1, items: { $ref: '#/components/schemas/EvidenceRef' } }
+        unknowns: { type: array, items: { $ref: '#/components/schemas/UnknownItem' } }
+        conflicts: { type: array, items: { $ref: '#/components/schemas/ConflictItem' } }
+        sceneFit: { $ref: '#/components/schemas/OriginalText' }
+        alternativeExplanations: { type: array, items: { $ref: '#/components/schemas/TextCondition' } }
+        reassessmentConditions: { type: array, items: { $ref: '#/components/schemas/TextCondition' } }
+        exitConditions: { type: array, items: { $ref: '#/components/schemas/TextCondition' } }
+        userResponse: { anyOf: [{ $ref: '#/components/schemas/UserResponse' }, { type: 'null' }] }
+        confirmedBy: { $ref: '#/components/schemas/NullId' }
+        confirmedAt: { $ref: '#/components/schemas/NullTime' }
+        dependencyRefs: { type: array, items: { $ref: '#/components/schemas/DependencyRef' } }
+        supersedesVersion: { anyOf: [{ $ref: '#/components/schemas/Version' }, { type: 'null' }] }
+        createdAt: { $ref: '#/components/schemas/Time' }
+        updatedAt: { $ref: '#/components/schemas/Time' }
+    GoalView:
+      type: object
+      additionalProperties: false
+      required: [goal, formulation, baselineRefs, targetDescription, observationMethod, observationWindow, protectiveConditions, reviewPoint, reviewState]
+      properties:
+        goal: { $ref: '#/components/schemas/VersionRef' }
+        formulation: { $ref: '#/components/schemas/VersionRef' }
+        baselineRefs: { $ref: '#/components/schemas/RefList' }
+        targetDescription: { $ref: '#/components/schemas/OriginalText' }
+        observationMethod: { $ref: '#/components/schemas/OriginalText' }
+        observationWindow: { $ref: '#/components/schemas/OriginalText' }
+        protectiveConditions: { $ref: '#/components/schemas/TextList' }
+        reviewPoint: { $ref: '#/components/schemas/OriginalText' }
+        reviewState: { type: string, enum: [CURRENT, NEEDS_REVIEW] }
+    TaskSnapshot:
+      type: object
+      additionalProperties: false
+      required: [ownerPersonId, action, triggerOrCadence, observationMethod, supportOrBarrierPlan, requiredCollaboratorPersonIds]
+      properties:
+        ownerPersonId: { $ref: '#/components/schemas/Id' }
+        action: { $ref: '#/components/schemas/OriginalText' }
+        triggerOrCadence: { $ref: '#/components/schemas/OriginalText' }
+        observationMethod: { $ref: '#/components/schemas/OriginalText' }
+        supportOrBarrierPlan: { $ref: '#/components/schemas/OriginalText' }
+        requiredCollaboratorPersonIds: { type: array, maxItems: 0 }
+    ExactRelease:
+      type: object
+      additionalProperties: false
+      required: [definitionId, definitionVersion, contentHash]
+      properties: { definitionId: { $ref: '#/components/schemas/Id' }, definitionVersion: { $ref: '#/components/schemas/Version' }, contentHash: { type: string, pattern: '^[a-f0-9]{64}$' } }
+    PlanSnapshot:
+      type: object
+      additionalProperties: false
+      required: [id, version, contentHash, caseId, ownerPersonId, planFormat, rationale, tasks, reviewAt, reviewConditions, adjustConditions, pauseConditions, safetyConditions, release, interventionInstanceId, interventionRationale, confirmation]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        version: { $ref: '#/components/schemas/Version' }
+        contentHash: { type: string, pattern: '^[a-f0-9]{64}$' }
+        caseId: { $ref: '#/components/schemas/Id' }
+        ownerPersonId: { $ref: '#/components/schemas/Id' }
+        planFormat: { type: string, enum: [ACTION_PLAN] }
+        rationale: { type: string }
+        tasks: { type: array, items: { $ref: '#/components/schemas/TaskSnapshot' } }
+        reviewAt: { $ref: '#/components/schemas/Time' }
+        reviewConditions: { $ref: '#/components/schemas/TextList' }
+        adjustConditions: { $ref: '#/components/schemas/TextList' }
+        pauseConditions: { $ref: '#/components/schemas/TextList' }
+        safetyConditions: { $ref: '#/components/schemas/TextList' }
+        release: { $ref: '#/components/schemas/ExactRelease' }
+        interventionInstanceId: { $ref: '#/components/schemas/Id' }
+        interventionRationale: { type: string }
+        confirmation:
+          type: object
+          additionalProperties: false
+          required: [actorPersonId, confirmedAt]
+          properties: { actorPersonId: { $ref: '#/components/schemas/Id' }, confirmedAt: { $ref: '#/components/schemas/Time' } }
+    ReportedExecution: { type: string, enum: [UNKNOWN, IN_PROGRESS, PARTIAL, COMPLETED, NOT_EXECUTED] }
+    CheckinView:
+      type: object
+      additionalProperties: false
+      required: [clientSubmissionId, planVersionId, taskId, executionState, barriers, observedChanges, newConcerns, sourceRefs, caseId, id, submittedByPersonId, submittedAt]
+      properties:
+        clientSubmissionId: { $ref: '#/components/schemas/Id' }
+        planVersionId: { $ref: '#/components/schemas/Id' }
+        taskId: { $ref: '#/components/schemas/NullId' }
+        executionState: { $ref: '#/components/schemas/ReportedExecution' }
+        barriers: { type: array, items: { $ref: '#/components/schemas/Text' } }
+        observedChanges: { type: array, items: { $ref: '#/components/schemas/Text' } }
+        newConcerns: { type: array, items: { $ref: '#/components/schemas/Text' } }
+        sourceRefs: { $ref: '#/components/schemas/RefList' }
+        caseId: { $ref: '#/components/schemas/Id' }
+        id: { $ref: '#/components/schemas/Id' }
+        submittedByPersonId: { $ref: '#/components/schemas/Id' }
+        submittedAt: { $ref: '#/components/schemas/Time' }
+    ExecutionTask:
+      type: object
+      additionalProperties: false
+      required: [id, ownerPersonId, action, triggerOrCadence, observationMethod, supportOrBarrierPlan, state, reviewState]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        ownerPersonId: { $ref: '#/components/schemas/Id' }
+        action: { $ref: '#/components/schemas/Text' }
+        triggerOrCadence: { $ref: '#/components/schemas/Text' }
+        observationMethod: { $ref: '#/components/schemas/Text' }
+        supportOrBarrierPlan: { $ref: '#/components/schemas/Text' }
+        state: { type: string, enum: [PENDING, IN_PROGRESS, PARTIAL, COMPLETED, NOT_EXECUTED, PAUSED, CANCELLED] }
+        reviewState: { type: string, enum: [CURRENT, NEEDS_REVIEW] }
+        dueAt: { $ref: '#/components/schemas/Time' }
+    ExecutionSnapshot:
+      type: object
+      additionalProperties: false
+      required: [planVersionId, items, checkins]
+      properties:
+        planVersionId: { $ref: '#/components/schemas/Id' }
+        items: { type: array, items: { $ref: '#/components/schemas/ExecutionTask' } }
+        checkins: { type: array, items: { $ref: '#/components/schemas/CheckinView' } }
+    SourceIndexEntry:
+      type: object
+      additionalProperties: false
+      required: [ref, sourcePersonId, subjectPersonId, sourceKind, occurredTimeState, occurredAt, recordedAt, validFrom, validUntil, confirmationStatus, conflictGroupId, assertionKind, observationValueState]
+      properties:
+        ref: { $ref: '#/components/schemas/SourceRef' }
+        sourcePersonId: { $ref: '#/components/schemas/NullId' }
+        subjectPersonId: { $ref: '#/components/schemas/NullId' }
+        sourceKind: { enum: [SELF_STATEMENT, GUARDIAN_OBSERVATION, GUARDIAN_RELAY, OTHER_MEMBER_RELAY, MANUAL_DEVICE_DATA, STAFF_RECORD, AI_HYPOTHESIS, SOURCE_CONFIRMED, null] }
+        occurredTimeState: { enum: [KNOWN, UNKNOWN, null] }
+        occurredAt: { $ref: '#/components/schemas/NullTime' }
+        recordedAt: { $ref: '#/components/schemas/Time' }
+        validFrom: { $ref: '#/components/schemas/NullTime' }
+        validUntil: { $ref: '#/components/schemas/NullTime' }
+        confirmationStatus: { enum: [UNCONFIRMED, SOURCE_CONFIRMED, DISPUTED, null] }
+        conflictGroupId: { $ref: '#/components/schemas/NullId' }
+        assertionKind: { enum: [STATEMENT, FACT, HYPOTHESIS, null] }
+        observationValueState: { enum: [KNOWN, UNKNOWN, NOT_COLLECTED, DECLINED, NOT_APPLICABLE, null] }
+    OpenReviewRequest:
+      type: object
+      additionalProperties: false
+      required: [operation, planVersionId]
+      properties: { operation: { type: string, enum: [OPEN] }, planVersionId: { $ref: '#/components/schemas/Id' } }
+    ReviewOpenView:
+      type: object
+      additionalProperties: false
+      required: [id, version, caseId, caseVersion, planVersionId, review_scope, goal, goalParentActions, formulationSnapshot, planSnapshot, executionSnapshot, sourceIndex, checkinRefs, executionState, benefits, adverseObservations, protectiveConditionObservations, uncertainty, nextAction, completionBasis, reviewerSource, openedAt, trigger, assessmentStatus]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        version: { type: integer, enum: [1] }
+        caseId: { $ref: '#/components/schemas/Id' }
+        caseVersion: { $ref: '#/components/schemas/Version' }
+        planVersionId: { $ref: '#/components/schemas/Id' }
+        review_scope: { type: string, enum: [CASE_OVERALL] }
+        goal: { $ref: '#/components/schemas/GoalView' }
+        goalParentActions: { $ref: '#/components/schemas/TextList' }
+        formulationSnapshot: { $ref: '#/components/schemas/ProblemFormulation' }
+        planSnapshot: { $ref: '#/components/schemas/PlanSnapshot' }
+        executionSnapshot: { $ref: '#/components/schemas/ExecutionSnapshot' }
+        sourceIndex: { type: array, items: { $ref: '#/components/schemas/SourceIndexEntry' } }
+        checkinRefs: { $ref: '#/components/schemas/RefList' }
+        executionState: { $ref: '#/components/schemas/ReportedExecution' }
+        benefits: { type: array, maxItems: 0, items: { $ref: '#/components/schemas/SourceRef' } }
+        adverseObservations: { type: array, maxItems: 0, items: { $ref: '#/components/schemas/SourceRef' } }
+        protectiveConditionObservations: { type: array, maxItems: 0, items: { $ref: '#/components/schemas/SourceRef' } }
+        uncertainty: { type: array, minItems: 1, items: { type: string }, contains: { const: NOT_ASSESSED } }
+        nextAction: { type: 'null' }
+        completionBasis: { type: 'null' }
+        reviewerSource: { $ref: '#/components/schemas/Id' }
+        openedAt: { $ref: '#/components/schemas/Time' }
+        trigger: { type: string, enum: [DUE, MANUAL] }
+        assessmentStatus: { type: string, enum: [NOT_ASSESSED] }
+    ReviewCollection:
+      type: object
+      additionalProperties: false
+      required: [planVersionId, items]
+      properties: { planVersionId: { $ref: '#/components/schemas/Id' }, items: { type: array, items: { $ref: '#/components/schemas/ReviewOpenView' } } }
+    Error:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties: { code: { type: string }, message: { type: string }, details: { type: object, additionalProperties: true } }
+    UnauthenticatedError: { allOf: [{ $ref: '#/components/schemas/Error' }, { properties: { code: { const: UNAUTHENTICATED } } }] }
+    NotFoundError: { allOf: [{ $ref: '#/components/schemas/Error' }, { properties: { code: { const: CASE_NOT_FOUND } } }] }
+    ValidationError: { allOf: [{ $ref: '#/components/schemas/Error' }, { properties: { code: { const: VALIDATION_ERROR } } }] }
+    InternalError: { allOf: [{ $ref: '#/components/schemas/Error' }, { properties: { code: { const: INTERNAL_ERROR } } }] }
+    ConflictError:
+      allOf:
+        - { $ref: '#/components/schemas/Error' }
+        - { properties: { code: { enum: [STALE_CASE_VERSION, REVIEW_ALREADY_OPEN, REVIEW_BASIS_MISMATCH, CASE_NOT_CURRENT, SAFETY_HOLD_BLOCKED, IDEMPOTENCY_CONFLICT] } } }

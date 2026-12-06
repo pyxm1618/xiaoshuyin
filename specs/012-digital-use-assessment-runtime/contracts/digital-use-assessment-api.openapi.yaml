@@ -14,25 +14,27 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              properties:
-                targetPersonId:
-                  type: string
-                  format: uuid
-                expectedCaseVersion:
-                  type: integer
-                  minimum: 1
-                  maximum: 2147483647
-              required:
-                - targetPersonId
-                - expectedCaseVersion
-              additionalProperties: false
+              anyOf:
+                - type: object
+                  properties:
+                    targetPersonId: { type: string, format: uuid }
+                    expectedCaseVersion: { type: integer, minimum: 1, maximum: 2147483647 }
+                  required: [targetPersonId, expectedCaseVersion]
+                  additionalProperties: false
+                - type: object
+                  properties:
+                    targetPersonId: { type: string, format: uuid }
+                    expectedCaseVersion: { type: integer, minimum: 1, maximum: 2147483647 }
+                    mode: { type: string, const: INITIAL_PROBLEM_STATEMENT }
+                    initialStatementId: { type: string, format: uuid }
+                  required: [targetPersonId, expectedCaseVersion, mode, initialStatementId]
+                  additionalProperties: false
       responses:
         '200': { description: Current Digital Use Assessment Scene projection }
         '401': { description: Unauthenticated }
         '404': { description: Case or current Family unavailable }
         '409': { description: Scene or business gate conflict }
-        '422': { description: Validation failure }
+        '422': { description: Strict request validation or TRACEABLE_PROBLEM_STATEMENT_REQUIRED }
         '500': { description: Internal error }
 
   /api/v1/cases/{id}/scene:
@@ -119,6 +121,9 @@ paths:
         '500': { description: Internal error }
 
 components:
+  schemas:
+    # Generated from A1001Response with io=input; age/band refinement remains server-enforced.
+    A1001Response: {"type":"object","properties":{"reportedAgeYears":{"type":"integer","minimum":0,"maximum":150},"devices":{"minItems":1,"type":"array","items":{"type":"string","enum":["PHONE","TABLET","COMPUTER","GAME_CONSOLE_OR_DEVICE","OTHER_RELATED_DIGITAL_DEVICE"]}},"purposeDurations":{"type":"object","properties":{"learningResearchHomework":{"anyOf":[{"type":"object","properties":{"state":{"type":"string","const":"KNOWN"},"minutesPerDay":{"type":"number","minimum":0,"maximum":1440},"certainty":{"type":"string","enum":["EXACT","ESTIMATE"]}},"required":["state","minutesPerDay","certainty"],"additionalProperties":false},{"type":"object","properties":{"state":{"type":"string","enum":["UNKNOWN","NOT_COLLECTED","DECLINED","NOT_APPLICABLE"]}},"required":["state"],"additionalProperties":false}]},"necessaryContact":{"anyOf":[{"type":"object","properties":{"state":{"type":"string","const":"KNOWN"},"minutesPerDay":{"type":"number","minimum":0,"maximum":1440},"certainty":{"type":"string","enum":["EXACT","ESTIMATE"]}},"required":["state","minutesPerDay","certainty"],"additionalProperties":false},{"type":"object","properties":{"state":{"type":"string","enum":["UNKNOWN","NOT_COLLECTED","DECLINED","NOT_APPLICABLE"]}},"required":["state"],"additionalProperties":false}]},"entertainmentGamingVideoSocialNonLearning":{"anyOf":[{"type":"object","properties":{"state":{"type":"string","const":"KNOWN"},"minutesPerDay":{"type":"number","minimum":0,"maximum":1440},"certainty":{"type":"string","enum":["EXACT","ESTIMATE"]}},"required":["state","minutesPerDay","certainty"],"additionalProperties":false},{"type":"object","properties":{"state":{"type":"string","enum":["UNKNOWN","NOT_COLLECTED","DECLINED","NOT_APPLICABLE"]}},"required":["state"],"additionalProperties":false}]}},"required":["learningResearchHomework","necessaryContact","entertainmentGamingVideoSocialNonLearning"],"additionalProperties":false},"totalDuration":{"anyOf":[{"type":"object","properties":{"state":{"type":"string","const":"KNOWN"},"minutesPerDay":{"type":"number","minimum":0,"maximum":1440},"certainty":{"type":"string","enum":["EXACT","ESTIMATE"]}},"required":["state","minutesPerDay","certainty"],"additionalProperties":false},{"type":"object","properties":{"state":{"type":"string","enum":["UNKNOWN","NOT_COLLECTED","DECLINED","NOT_APPLICABLE"]}},"required":["state"],"additionalProperties":false}]},"historicalDurationBand":{"type":"string","enum":["A","B","C","D"]},"functionalImpact":{"type":"object","properties":{"sleep":{"anyOf":[{"type":"object","properties":{"state":{"type":"string","const":"KNOWN"},"impacted":{"type":"boolean"}},"required":["state","impacted"],"additionalProperties":false},{"type":"object","properties":{"state":{"type":"string","enum":["UNKNOWN","NOT_COLLECTED","DECLINED","NOT_APPLICABLE"]}},"required":["state"],"additionalProperties":false}]},"studyOrNecessaryAffairs":{"anyOf":[{"type":"object","properties":{"state":{"type":"string","const":"KNOWN"},"impacted":{"type":"boolean"}},"required":["state","impacted"],"additionalProperties":false},{"type":"object","properties":{"state":{"type":"string","enum":["UNKNOWN","NOT_COLLECTED","DECLINED","NOT_APPLICABLE"]}},"required":["state"],"additionalProperties":false}]},"realWorldActivityDisplacement":{"anyOf":[{"type":"object","properties":{"state":{"type":"string","const":"KNOWN"},"impacted":{"type":"boolean"}},"required":["state","impacted"],"additionalProperties":false},{"type":"object","properties":{"state":{"type":"string","enum":["UNKNOWN","NOT_COLLECTED","DECLINED","NOT_APPLICABLE"]}},"required":["state"],"additionalProperties":false}]}},"required":["sleep","studyOrNecessaryAffairs","realWorldActivityDisplacement"],"additionalProperties":false}},"required":["devices","purposeDurations","functionalImpact"],"additionalProperties":false}
   parameters:
     CaseId:
       name: id

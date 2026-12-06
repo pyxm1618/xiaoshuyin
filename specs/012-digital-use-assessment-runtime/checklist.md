@@ -447,3 +447,43 @@ Implement Gate: OPEN — READY FOR SLICE 12 DEVELOPMENT
 - Confirmed against the A2001 table: the first unclear intent triggers one repeat. Only persistent ambiguity after the repeat triggers the three ordered choices.
 - Confirmed against V1-D02: the dialogue consumes an already established A2001 outcome. Clarification cannot create integrated triage Evidence.
 - Pending before implementation freeze: current ordinary-message Safety status handoff, authoritative intent decision contract, release/response correlation contract, and exact path ownership. The current raw-message and Scene-read APIs cannot supply these facts.
+
+## FE-012 current phone-use agreement versions
+
+- Requirements quality reviewed against V1-C07, V1-D24, V1-D26, V1-D41 and Technical Design §§12.6, 28.6, 29.3. ACTIVE, executable and open revision have independent meanings and testable transitions.
+- The plan and T1225 cover truthful empty and blocked states, exact read authorization, version retention, legacy compatibility and the generated contract. Existing database uniqueness for ACTIVE and open revision is sufficient. Authority, migrations and action permissions are outside the change.
+
+## FE004 / B04 A1001 — Planning AI 2质量检查（2026-12-04）
+
+仅审阅原PR #339 / Scope012 Phase2的FR-FACT-01–06；本段优先于旧范围IMPLEMENT GATE OPEN及历史Proposed状态。PASS表示冻结需求有具体计划、任务及验证合同，不表示实现/专业发布完成。
+
+| ID | 检查及实际依据 | 结果 |
+|---|---|---|
+| B04-CHK01 | Spec Blob 58d1490ceb0ef8151953ff14e67bb17b0319f5de及Planning AI 1阶段记录已绑定；只用Scenario38 A–G，不改spec或另造验收。 | PASS |
+| B04-CHK02 | 家长body逐字采用冻结FR-FACT-01，无内部指令/诊断/建议；question=null、无interview/表单元数据、A1001无targetCatalog。 | PASS |
+| B04-CHK03 | 独立digital-use-a1001-product-facts-v1，实际产品document/v3.9/blob/A1001表行定位及定义/绑定版本一致，不重指向其它资产。 | PASS |
+| B04-CHK04 | plan P2明确同一resolver的绑定校验入口，缺失/畸形/错source/version负例可执行；HTTP不接绑定，失败不fallback，不mock预造结果。 | PASS |
+| B04-CHK05 | 缺注册用NODE_CONTENT_NOT_REGISTERED，缺版本用APPROVED_CONTENT_VERSION并明确产品事实用途；完整missing逐项测试，不谎称咨询师资质/专业素材缺口。 | PASS |
+| B04-CHK06 | 现有contracts文件单源A1001Response，服务消费；z.input类型、devices transform及superRefine保留，入口export-star不需改。 | PASS |
+| B04-CHK07 | 具名A1001Response用同源io=input/不可表达throw；生成JSON/TS及同源YAML单组件，旧generic包络、operations/status不改，checker不放宽。 | PASS |
+| B04-CHK08 | 严格对象、三个独立purpose/impact、0–1440/finite/certainty、未解决只state、旧optional/band条件、重复设备去重均有正反测试；静态类型不代替跨字段校验。 | PASS |
+| B04-CHK09 | 未知设备不提交，无新state/OTHER代填/impact certainty/source字段/年龄覆盖；实库验证target/actor/relay/UNCONFIRMED来源，read零业务写，拒绝零部分业务结果。 | PASS |
+| B04-CHK10 | #341原稿直接复用；01002/01003/01000现有可用性/完整missing不变，原选择数、A+F/双F/不足/冲突不变，不新增题面或专业发布裁决。 | PASS |
+| B04-CHK11 | 现有GET策略与mutation重验分开，既有Family/Case/target/version/可达性/Authorization/Safety/Consent/Compliance/幂等/原子性与锁序回归，不扩大读拒绝。 | PASS |
+| B04-CHK12 | Main d7ae2d18已含、Ownership blob76a75edc只读；六个既有生产路径精确rule授权012，合同/测试有限写集，不改Docs/registry/依赖/迁移/路由/框架。 | PASS |
+| B04-CHK13 | README Mode A沿原PR #339；共享OpenAPI单writer与届时真实Main再生，保留#332/#333，不搬历史生成件，不另起重复线。 | PASS |
+| B04-CHK14 | T1231–T1236未勾、旧tasks前缀逐字保留；6/6需求及7/7矩阵可追溯，生成依赖在T1235闭合，不提前报完成。 | PASS |
+| B04-CHK15 | 历史13项/19–20/实验checker红绿只作旧证据；本次新鲜4文件66项PASS仅现有基线，私有schema只读input/throw投影成功、本地结构治理PASS且diff/prefix通过；Node26.7/Bun1.4.2版本差异及首次根包zod解析失败明确，PG/HTTP/正式生成/full CI未跑不声称通过。 | PASS |
+| B04-CHK16 | Planning AI 2完成Analyze/Audit1，不担任Audit2；精确Planning Blobs由父阶段记录绑定，Owner开发授权未取得，merge/生产/任务登记分列。 | PASS |
+
+**Analyze / Audit 1：PASS（16/16规划检查，6/6需求、7/7矩阵）。Planning Freeze成立；IMPLEMENT BLOCKED — Owner development authorization NOT OBTAINED。** 准入须Owner明确授权精确冻结规划及有限合同组件投影、开工依赖/Ownership检查和单writer安排；任何实质Spec冲突回交Planning AI 1。B04真实PG/HTTP、正式生成合同、exact-head六项CI、独立Audit2、微信及生产批准均NOT VERIFIED，不继承历史全范围PASS或开发准入。
+
+### B04-AM1质量检查 — T1235验证路径增量（2026-12-04）
+
+| ID | 检查 | 规划判定 |
+|---|---|---|
+| B04-AM1-CHK01 | hosted [26]失败及当前源码/生成JSON只读差集均仅A1001Response；同源YAML/JSON结构一致，属于FR-FACT-02/06、38C/F、T1235，不变更Spec。 | PASS |
+| B04-AM1-CHK02 | 只增tests/integration/openapi.test.ts的FROZEN_SCHEMAS唯一名单项；其余125项、精确全量toEqual、逐组件检查及其它测试全部保留，不放宽checker或动态生成预期。 | PASS |
+| B04-AM1-CHK03 | 原Planning Freeze及Blobs保留；新修订Blobs由父阶段记录绑定，任务不勾；Owner新增test-path授权未取得，本次不改测试/生产/Docs/registry，不作Audit2或CI修复完成声明。 | PASS |
+
+Analyze/Audit1增量PASS（3/3规划检查）；新增路径执行BLOCKED，等待Owner明确授权。原运行失败保留；修订后单文件8项、canonical [26]/G1与exact-candidate CI须真实重验，目前NOT VERIFIED。独立018 Main差异及父会话报告的合成2-manifest治理阻断不由此名单修订解决或豁免。

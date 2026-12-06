@@ -28,7 +28,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from 'pg';
-import { repoMigrationFiles } from '../setup/migrations.js';
+import { aiTaskLifecycleMigration, repoMigrationFiles } from '../setup/migrations.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   LEGACY_TRANSACTION_WRAPPED_MIGRATIONS,
@@ -40,6 +40,11 @@ import {
 import {
   phase4DraftGatewayApplied,
   phase4DraftStorageApplied,
+  phase4PlanActivationApplied,
+  phase4CheckinApplied,
+  expectPhase4ReviewInventory,
+  phase4ReviewApplied,
+  phase4ReviewMigrationFile,
 } from '../setup/phase4-migration-inventory.js';
 
 const ROOT = new URL('../..', import.meta.url).pathname;
@@ -156,6 +161,16 @@ const FINDING15_EXPECTED_DEFINERS: Record<
   },
 };
 
+const REVIEW_DEFINERS: Record<string, { signature: string; result_type: string; appExecute: boolean }> = {
+  'app.bind_review_subject': { signature: '', result_type: 'trigger', appExecute: false },
+  'app.guard_case_review_edge': { signature: '', result_type: 'trigger', appExecute: false },
+  'app.transition_case_for_review': { signature: 'uuid, uuid, integer', result_type: 'void', appExecute: false },
+  'app.verify_caregiver_case_review_envelope': { signature: 'text, text, bytea, text', result_type: 'jsonb', appExecute: false },
+  'app.caregiver_review_source_index': { signature: 'uuid, uuid, jsonb', result_type: 'jsonb', appExecute: false },
+  'app.commit_caregiver_case_review': { signature: 'text, text, bytea', result_type: 'jsonb', appExecute: true },
+  'app.read_caregiver_case_reviews': { signature: 'text, text, bytea', result_type: 'jsonb', appExecute: true },
+};
+
 function finding15SearchPath(row: SecurityDefinerRow): string | undefined {
   const entry = (row.proconfig ?? []).find((value) => value.startsWith('search_path='));
   return entry?.slice('search_path='.length).replace(/\s+/g, ' ').trim();
@@ -216,6 +231,25 @@ async function assertFinding15SecurityDefinerPosture(
     };
   }
 
+  if (await phase4PlanActivationApplied(client)) {
+    Object.assign(expectedDefiners, {
+      'app.commit_caregiver_plan_validation': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+      'app.read_caregiver_plan_validation': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+      'app.require_caregiver_activation_job': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
+    });
+  }
+  if (await phase4CheckinApplied(client)) {
+    // T007 contract §3: exact verifier/readers, no runtime helper permission.
+    Object.assign(expectedDefiners, {
+      'app.commit_caregiver_checkin': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+      'app.read_caregiver_execution': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+      'app.read_caregiver_followups': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+      'app.suppress_caregiver_execution_for_safety': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
+      'app.consume_caregiver_safety_hold': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
+      'app.guard_caregiver_followup_safety': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
+    });
+  }
+
   const { rows: [responsibilityMigration] } = await client.query(
     "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = '059_goal_self_responsibility.sql') AS applied"
   );
@@ -251,6 +285,43 @@ async function assertFinding15SecurityDefinerPosture(
     });
   }
 
+  const { rows: [{ applied: aiTaskLifecycleApplied }] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    [aiTaskLifecycleMigration],
+  );
+  if (aiTaskLifecycleApplied) {
+    expectedDefiners['app.transition_ai_task_run'] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
+  }
+
+  const { rows: [{ applied: publicationUseApplied }] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    ['072_professional_publication_use_guard.sql'],
+  );
+  if (publicationUseApplied) {
+    Object.assign(expectedDefiners, {
+      'app.lock_professional_publication_use': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+      'app.validate_professional_publication_use': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+    });
+  }
+
+  const { rows: [{ applied: executionEvidenceApplied }] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    ['074_ai_task_runtime_execution_evidence.sql'],
+  );
+  if (executionEvidenceApplied) {
+    Object.assign(expectedDefiners, {
+      'app.check_ai_task_execution': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+      'app.transition_ai_task_run_evidence': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+    });
+  }
+
+  await expectPhase4ReviewInventory(client);
+  if (await phase4ReviewApplied(client)) {
+    for (const [name, { appExecute }] of Object.entries(REVIEW_DEFINERS)) {
+      expectedDefiners[name] = { searchPath: 'pg_catalog, pg_temp', appExecute };
+    }
+  }
+
   const actualKeys = rows
     .map((row) => `${row.schema_name}.${row.proname}`)
     .sort();
@@ -259,6 +330,21 @@ async function assertFinding15SecurityDefinerPosture(
   for (const row of rows) {
     const key = `${row.schema_name}.${row.proname}`;
     const expected = expectedDefiners[key]!;
+    const review = REVIEW_DEFINERS[key];
+    if (review) {
+      expect(row).toMatchObject({
+        signature: review.signature,
+        result_type: review.result_type,
+        volatility: 'v',
+      });
+    }
+    if (key === 'app.transition_ai_task_run') {
+      expect(row).toMatchObject({
+        signature: 'uuid, uuid, uuid, text, integer, uuid, integer, text, text, timestamp with time zone, integer, integer, numeric, text, text, integer, boolean, integer, integer',
+        result_type: 'TABLE(state text, generation integer, token uuid, expires_at timestamp with time zone, attempts smallint)',
+        volatility: 'v',
+      });
+    }
     if (key === 'app.commit_goal_responsibility') {
       expect(row).toMatchObject({
         signature: 'text, text, bytea',
@@ -278,9 +364,36 @@ async function assertFinding15SecurityDefinerPosture(
     if (key === 'app.commit_caregiver_draft') {
       expect(row).toMatchObject({ signature: 'text, text, bytea', result_type: 'uuid', volatility: 'v' });
     }
+    if (key === 'app.commit_caregiver_plan_validation') {
+      expect(row).toMatchObject({
+        signature: 'text, text, bytea',
+        result_type: 'TABLE(schedule_id uuid, schedule_revision integer, due_at timestamp with time zone)',
+        volatility: 'v',
+      });
+    }
+    if (key === 'app.read_caregiver_plan_validation') {
+      expect(row).toMatchObject({
+        signature: 'uuid',
+        result_type: 'TABLE(validation_id uuid, validation_result jsonb, validation_basis jsonb, parent_confirmation jsonb, followup jsonb)',
+        volatility: 's',
+      });
+    }
+    if (key === 'app.require_caregiver_activation_job') {
+      expect(row).toMatchObject({ signature: '', result_type: 'trigger', volatility: 'v' });
+    }
     if (key === 'app.verify_professional_knowledge_publication_binding') {
       expect(row).toMatchObject({
         signature: 'uuid, uuid, integer, text, text, uuid, uuid, text, uuid, text, jsonb, jsonb',
+        result_type: 'TABLE(valid boolean, valid_until timestamp with time zone)',
+        volatility: 'v',
+      });
+    }
+    if (key === 'app.lock_professional_publication_use') {
+      expect(row).toMatchObject({ signature: 'jsonb', result_type: 'boolean', volatility: 'v' });
+    }
+    if (key === 'app.validate_professional_publication_use') {
+      expect(row).toMatchObject({
+        signature: 'jsonb',
         result_type: 'TABLE(valid boolean, valid_until timestamp with time zone)',
         volatility: 'v',
       });
@@ -441,6 +554,46 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
         env: { ...process.env, MIGRATION_DATABASE_URL: dbUrl },
       });
       expect(secondRun).toContain(`Migration complete: 0 new, ${repoMigrationFiles.length} previously applied.`);
+    } finally {
+      await client.end();
+    }
+  });
+
+  it('upgrades the exact pre-073 migration history without changing earlier ledger rows', async () => {
+    const { dbUrl } = await createTempDatabase('xsy_atom_review_073');
+    const predecessor = createTempMigrationDir();
+    for (const filename of repoMigrationFiles.filter(filename => filename !== phase4ReviewMigrationFile)) {
+      copyFileSync(join(MIGRATIONS_DIR, filename), join(predecessor, filename));
+    }
+    const migrate = (directory: string) => execFileSync('node', ['scripts/db-migrate.mjs'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+      env: { ...process.env, MIGRATION_DATABASE_URL: dbUrl, MIGRATIONS_DIR: directory },
+    });
+    expect(migrate(predecessor)).toContain(
+      `Migration complete: ${repoMigrationFiles.length - 1} new, 0 previously applied.`,
+    );
+
+    const client = new Client({ connectionString: dbUrl });
+    await client.connect();
+    try {
+      const ledger = async () => (await client.query('SELECT * FROM schema_migrations ORDER BY filename')).rows;
+      const before = await ledger();
+      expect(before.some(row => row.filename === '054_phase4_caregiver_checkin.sql')).toBe(true);
+      await assertFinding15SecurityDefinerPosture(client, getMigratorRole(dbUrl), finding15UnauthorizedRole);
+
+      expect(migrate(MIGRATIONS_DIR)).toContain(`APPLY ${phase4ReviewMigrationFile}`);
+      const after = await ledger();
+      expect(after.filter(row => row.filename !== phase4ReviewMigrationFile)).toEqual(before);
+      expect(after.find(row => row.filename === phase4ReviewMigrationFile)).toMatchObject({
+        content_checksum: sha256(readFileSync(join(MIGRATIONS_DIR, phase4ReviewMigrationFile), 'utf8')),
+        checksum_origin: 'APPLIED',
+      });
+      await assertFinding15SecurityDefinerPosture(client, getMigratorRole(dbUrl), finding15UnauthorizedRole);
+      expect(migrate(MIGRATIONS_DIR)).toContain(
+        `Migration complete: 0 new, ${repoMigrationFiles.length} previously applied.`,
+      );
+      expect(await ledger()).toEqual(after);
     } finally {
       await client.end();
     }

@@ -129,6 +129,53 @@ const TRIAGE_PROVENANCE = Object.freeze({
   contentVersion: TRIAGE_CONTENT_VERSION,
 });
 
+const A1001_CONTENT_VERSION = 'digital-use-a1001-product-facts-v1';
+const A1001_PRODUCT_BINDING = Object.freeze({
+  authorityDocument: 'Docs/V1产品需求.md',
+  authorityDocumentVersion: 'v3.9',
+  sourceBlob: '139cbe39153fcc5303b46a9d0f2b77e37a547030',
+  sectionHeading: '原始需求正文镜像 / A1001',
+  contentVersion: A1001_CONTENT_VERSION,
+});
+const A1001_PRODUCT_FACTS: DigitalUseAvailableNodeContent = Object.freeze({
+  nodeCode: 'A1001',
+  contentVersion: A1001_CONTENT_VERSION,
+  availability: 'AVAILABLE',
+  authorityKind: 'PRODUCT_FROZEN',
+  provenance: A1001_PRODUCT_BINDING,
+  body: '你好，我们先了解一下孩子的数字设备使用情况。请告诉我们孩子现在用哪些数字设备；也可以填写你了解的孩子年龄。请分别填写最近两周平均每天用于学习、查资料或作业，必要联系，以及娱乐、游戏、视频或社交等非学习活动的时间，并说明是否影响睡眠、学习或必要事务、日常线下活动。时长可以填估计值；不清楚或暂时不想回答的时长、影响项目，可以如实标明。若还不清楚用了哪些设备，可以先不提交，不必猜测。',
+  question: null,
+  missing: Object.freeze([]),
+});
+
+/** A finite product-source check, not a professional publication mechanism. */
+function resolveA1001ProductFacts(binding: unknown): DigitalUseNodeContentDefinition {
+  const value = typeof binding === 'object' && binding !== null && !Array.isArray(binding)
+    ? binding as Record<string, unknown> : null;
+  const keys = Object.keys(A1001_PRODUCT_BINDING);
+  const sourceValid = value !== null && Object.keys(value).every(key => keys.includes(key)) &&
+    keys.filter(key => key !== 'contentVersion').every(key =>
+      value[key] === A1001_PRODUCT_BINDING[key as keyof typeof A1001_PRODUCT_BINDING]);
+  const versionValid = value?.['contentVersion'] === A1001_CONTENT_VERSION &&
+    A1001_PRODUCT_FACTS.contentVersion === A1001_CONTENT_VERSION;
+  if (sourceValid && versionValid) return A1001_PRODUCT_FACTS;
+  const authorityRef = 'Docs/V1产品需求.md 原始需求正文镜像 / A1001';
+  const missing: DigitalUseMissingContentItem[] = [];
+  if (!sourceValid) missing.push({
+    contentKind: 'NODE_CONTENT_NOT_REGISTERED', authorityRef,
+    reason: 'A1001产品事实的来源登记缺失、格式错误或与冻结出处不匹配。',
+  });
+  if (!versionValid) missing.push({
+    contentKind: 'APPROVED_CONTENT_VERSION', authorityRef,
+    reason: 'A1001产品事实内容版本缺失或与登记版本不匹配；这不是专业发布记录。',
+  });
+  return Object.freeze({
+    nodeCode: 'A1001', contentVersion: A1001_CONTENT_VERSION,
+    availability: 'UNAVAILABLE', authorityKind: null, provenance: null,
+    body: null, question: null, missing: Object.freeze(missing),
+  });
+}
+
 const GENERAL_ADVICE_INVITATION: DigitalUseAvailableNodeContent = Object.freeze({
   nodeCode: 'A2001',
   contentVersion: TRIAGE_CONTENT_VERSION,
@@ -329,7 +376,6 @@ const PROFESSIONAL_CONTENT_MISSING: readonly DigitalUseMissingContentItem[] = Ob
 
 const UNAVAILABLE_CONTENT: Readonly<Record<string, readonly DigitalUseMissingContentItem[]>> =
   Object.freeze({
-    A1001: PROFESSIONAL_CONTENT_MISSING,
     '01002': PROFESSIONAL_CONTENT_MISSING,
     '01003': PROFESSIONAL_CONTENT_MISSING,
     '01000': PROFESSIONAL_CONTENT_MISSING,
@@ -411,8 +457,10 @@ function helpContent(
  * explicit `UNAVAILABLE` projection instead.
  */
 export function resolveDigitalUseNodeContent(
-  nodeCode: string
+  nodeCode: string,
+  a1001Binding: unknown = A1001_PRODUCT_BINDING
 ): DigitalUseNodeContentDefinition | null {
+  if (nodeCode === 'A1001') return resolveA1001ProductFacts(a1001Binding);
   if (nodeCode === 'A4001') return CONTRACT_COMPREHENSION_CONTENT;
   if (nodeCode === 'A3002') return DIGITAL_USE_TARGET_SELECTION_CONTENT;
   if (nodeCode === 'A2001') return GENERAL_ADVICE_INVITATION;

@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 2,
+  "changeId": "consent-revoke-t074-serialization",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "001-family-identity-core",
+      "specPath": "specs/001-family-identity-core",
+      "implementationPaths": [
+        "apps/server/api/src/routes/consents.ts",
+        "apps/server/api/src/routes/members.ts"
+      ]
+    },
+    {
+      "feature": "003-evidence-core",
+      "specPath": "specs/003-evidence-core",
+      "implementationPaths": [
+        "packages/domain/src/evidence.ts"
+      ]
+    }
+  ]
+}

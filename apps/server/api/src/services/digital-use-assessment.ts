@@ -35,7 +35,7 @@ import {
   listSceneArtifacts,
   listCurrentSceneEvidenceStatements,
   listSceneNodeStates,
-  resolveTraceableStatement,
+  type EvidenceRef,
   ensureSceneNodeAvailable,
   type SceneArtifactRow,
   type SceneCaseRow,
@@ -97,6 +97,7 @@ export interface StartDigitalUseAssessmentInput {
   readonly caseId: string;
   readonly expectedCaseVersion: number;
   readonly idempotencyKey: string;
+  readonly initialStatementId?: string;
 }
 
 const DIGITAL_USE_ASSESSMENT_FEATURE = createServerFeatureDescriptor({
@@ -576,20 +577,23 @@ export async function currentSceneEnvelope(
 
 async function ensureA1001(
   tx: pg.PoolClient,
-  input: Pick<StartDigitalUseAssessmentInput, 'familyId' | 'caseId'>
-): Promise<SceneNodeStateRow> {
+  input: Pick<StartDigitalUseAssessmentInput, 'familyId' | 'caseId'>,
+  carrier: EvidenceRef,
+): Promise<void> {
   const initial = initialA1001Projection();
-  const carrier = await resolveTraceableStatement(tx, input.caseId);
-  if (!carrier) throw sceneError('TRACEABLE_PROBLEM_STATEMENT_REQUIRED');
-  return ensureSceneNodeAvailable(tx, {
+  const row = await ensureSceneNodeAvailable(tx, {
     familyId: input.familyId,
     caseId: input.caseId,
     scenePackageVersion: initial.scenePackageVersion,
     nodeCode: initial.nodeCode,
     sourceNodeCode: initial.sourceNodeCode,
     branchReasonCodes: ['LEGAL_DIGITAL_USE_SCENE_ENTRY'],
-    inputRefs: [{ type: carrier.type, id: carrier.id }],
+    inputRefs: [carrier],
   });
+  const [source] = row.input_refs;
+  if (row.input_refs.length !== 1 || !source || source.type !== carrier.type || source.id !== carrier.id) {
+    throw sceneError('SCENE_PACKAGE_MISMATCH');
+  }
 }
 
 function ownerCaseVersion(result: { status: number; body: unknown }): number {
@@ -698,6 +702,8 @@ export async function startOrResumeDigitalUseAssessment(
 
       const digitalUse = {
         targetPersonId: input.targetPersonId,
+        ...(input.initialStatementId === undefined ? {} : { initialStatementId: input.initialStatementId }),
+        initializeScene: (client: pg.PoolClient, carrier: EvidenceRef) => ensureA1001(client, input, carrier),
         bindTarget: async (client: pg.PoolClient) => {
           if (
             !(await isFamilyMember(client, input.familyId, input.targetPersonId)) ||
@@ -760,11 +766,12 @@ export async function startOrResumeDigitalUseAssessment(
           return ownerResult;
         }
 
-        const a1001 = await ensureA1001(tx, input);
+        const a1001 = await requireExistingA1001(tx, input.caseId);
         return stableInitialSceneEnvelope(a1001, ownerCaseVersion(ownerResult),
           await requireDigitalUseAssessmentTarget(tx, input.caseId, input.targetPersonId));
       }
 
+      if (input.initialStatementId !== undefined) throw sceneError('CASE_PHASE_CONFLICT');
       await assertBoundAssessmentCompliance(tx, input);
       const decision = decideAssessmentEntry(visibleCase, input.expectedCaseVersion);
       if (decision !== 'RESUME') {

@@ -11,6 +11,8 @@ import { createHash } from 'node:crypto';
  * registry drifting from the type.
  */
 export const IDEMPOTENCY_COMMAND_TYPES = [
+  'CASE_RECORD_EXECUTION',
+  'CASE_OPEN_REVIEW',
   'FAMILY_CREATE',
   'MEMBER_CREATE',
   'MEMBER_UPDATE',
@@ -40,6 +42,8 @@ export const IDEMPOTENCY_COMMAND_TYPES = [
   'GOAL_RESPONSIBILITY_RETRACT',
   'CASE_SELECT_INTERVENTION',
   'CASE_PROPOSE_PLAN',
+  'CASE_PLAN_FEASIBILITY',
+  'CASE_CONFIRM_PLAN',
   // Slice 9 — Safety control foundation. Same store, same canonical hashing and
   // the modern bytea exact-key representation; no second idempotency system.
   'CASE_ENTER_SAFETY_HOLD',

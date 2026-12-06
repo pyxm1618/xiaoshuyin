@@ -25,7 +25,7 @@ describe('Phase 4 caregiver command authorization', () => {
     await app.close();
   });
 
-  it.each(['CASE_SELECT_INTERVENTION', 'CASE_PROPOSE_PLAN'] as const)(
+  it.each(['CASE_SELECT_INTERVENTION', 'CASE_PROPOSE_PLAN', 'CASE_CONFIRM_PLAN', 'CASE_RECORD_EXECUTION'] as const)(
     '%s reads the authenticated manager’s current compliance profile',
     async (action) => {
       const actor = await loginWithLabel(app, action.toLowerCase());
