@@ -68,6 +68,7 @@ function sourceFiles(directory: string): string[] {
 const a1MetadataImports = new Map([
   ['ai/task-runtime/contracts.ts', ['TaskRole']],
   ['ai/task-runtime/budget.ts', ['EstimatedCostLimit', 'OperationalBudget']],
+  ['ai/task-runtime/execute.ts', ['EstimatedCostLimit', 'ModelRoute', 'OperationalBudget']],
 ]);
 
 function isAdmittedA1MetadataImport(path: string, node: ts.Node): boolean {
