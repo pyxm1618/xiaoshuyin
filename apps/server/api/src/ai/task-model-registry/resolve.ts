@@ -46,7 +46,13 @@ export type TaskModelRouteRequest = Readonly<{ taskRole: TaskRole; expectedRoute
 export type TaskModelFallbackRequest = TaskModelRouteRequest & Readonly<{ alternateRouteVersion: string }>;
 type RequestValidation<Request> = Readonly<{ status: 'VALID'; request: Request }> | RouteRefusal;
 export type RouteComparison = Readonly<{ status: 'MATCH'; route: ModelRoute }> | RouteRefusal;
-type RegistrySnapshot = Readonly<Record<'primaryRoutes' | 'alternateRoutes' | 'evidence', unknown>>;
+type EvidenceSource = 'SYNTHETIC' | 'ACTUAL';
+type RegistrySnapshot = Readonly<{
+  primaryRoutes: unknown;
+  alternateRoutes: unknown;
+  evidence: unknown;
+  evidenceSource: EvidenceSource;
+}>;
 type DataScope = Readonly<{
   purposes: readonly string[];
   dataClasses: readonly DataClass[];
@@ -135,7 +141,14 @@ export function validateRouteRequest(input: unknown, fallback = false): RequestV
 }
 
 function readRegistrySnapshot(input: unknown): RegistrySnapshot | undefined {
-  return readExactRecord(input, ['primaryRoutes', 'alternateRoutes', 'evidence']);
+  const snapshot = readExactRecord(input, ['primaryRoutes', 'alternateRoutes', 'evidence', 'evidenceSource']);
+  if (!snapshot || (snapshot.evidenceSource !== 'SYNTHETIC' && snapshot.evidenceSource !== 'ACTUAL')) return undefined;
+  return {
+    primaryRoutes: snapshot.primaryRoutes,
+    alternateRoutes: snapshot.alternateRoutes,
+    evidence: snapshot.evidence,
+    evidenceSource: snapshot.evidenceSource,
+  };
 }
 
 function selectOwnValue(input: unknown, key: string): unknown {
@@ -197,7 +210,7 @@ function isEpochMillisecond(value: unknown): value is number {
 }
 
 function readEvidenceScopes(
-  input: unknown, route: ModelRoute, now: number,
+  input: unknown, route: ModelRoute, now: number, evidenceSource: EvidenceSource,
 ): Readonly<{ status: 'CURRENT'; scopes: EvidenceScopes }> | RouteRefusal {
   const evidence = readDenseArray(input);
   if (!evidence || !isEpochMillisecond(now)) return refuseRoute('EVIDENCE_INVALID');
@@ -212,7 +225,7 @@ function readEvidenceScopes(
 
     const fact = readExactRecord(matching[0], factKeys);
     if (!fact || !sameRef(ref, normalizeEvidenceRef({ kind: fact.kind, id: fact.id, version: fact.version })) ||
-      fact.source !== 'SYNTHETIC' || fact.routeVersion !== route.routeVersion || fact.taskRole !== route.taskRole ||
+      fact.source !== evidenceSource || fact.routeVersion !== route.routeVersion || fact.taskRole !== route.taskRole ||
       fact.provider !== route.provider || fact.modelId !== route.modelId ||
       fact.modelVersionOrRevision !== route.modelVersionOrRevision || fact.region !== route.region ||
       !isEpochMillisecond(fact.validFrom) || !isEpochMillisecond(fact.validUntil) || fact.validFrom >= fact.validUntil) {
@@ -369,7 +382,9 @@ function isContextWithin(budget: ContextBudget, cap: ContextBudget): boolean {
     budget.recent_conversation_budget <= cap.recent_conversation_budget;
 }
 
-function compareRouteEvidence(route: ModelRoute, use: IntendedUse, evidence: unknown, now: number): ComparedRoute {
+function compareRouteEvidence(
+  route: ModelRoute, use: IntendedUse, evidence: unknown, now: number, evidenceSource: EvidenceSource,
+): ComparedRoute {
   const declaredKinds = new Set(route.evidenceRefs.map(ref => ref.kind));
   if (declaredKinds.size !== route.evidenceRefs.length) return refuseRoute('EVIDENCE_INVALID');
   const requiresRag = route.taskRole === 'rag_query' || ragEvidenceKinds.some(kind => declaredKinds.has(kind));
@@ -378,7 +393,7 @@ function compareRouteEvidence(route: ModelRoute, use: IntendedUse, evidence: unk
   if (route.alternateRouteVersions.length > 0) requiredKinds.push('FALLBACK_POLICY');
   if (requiredKinds.some(kind => !declaredKinds.has(kind))) return refuseRoute('EVIDENCE_MISSING');
 
-  const current = readEvidenceScopes(evidence, route, now);
+  const current = readEvidenceScopes(evidence, route, now, evidenceSource);
   if (current.status === 'REFUSED') return current;
 
   const { scopes } = current;
@@ -417,7 +432,7 @@ function comparePrimaryRoute(request: TaskModelRouteRequest, registry: RegistryS
   if (primary.status === 'REFUSED') return primary;
   const { route } = primary;
   if (route.fallbackPolicy === 'NONE' && route.alternateRouteVersions.length > 0) return refuseRoute('ROUTE_INVALID');
-  return compareRouteEvidence(route, request.intendedUse, registry.evidence, now);
+  return compareRouteEvidence(route, request.intendedUse, registry.evidence, now, registry.evidenceSource);
 }
 
 export function compareTaskModelRoute(request: unknown, snapshot: unknown, now: number): RouteComparison {
@@ -453,7 +468,7 @@ export function compareTaskModelFallback(request: unknown, snapshot: unknown, no
     primary.route.evidenceRefs.some(ref => ref.kind === kind) && !route.evidenceRefs.some(ref => ref.kind === kind));
   if (missingRagEvidence) return refuseRoute('EVIDENCE_MISSING');
 
-  const comparison = compareRouteEvidence(route, intendedUse, registry.evidence, now);
+  const comparison = compareRouteEvidence(route, intendedUse, registry.evidence, now, registry.evidenceSource);
   if (comparison.status === 'REFUSED') return comparison;
   if (!preservesRagContext(primary.ragContext, comparison.ragContext) ||
     !isContextWithin(route.contextBudget, primary.route.contextBudget) ||

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 
 type RegistryResult = { status: string; route?: unknown; reason?: string };
@@ -184,7 +184,10 @@ function facts(route: Route) {
 type Fact = ReturnType<typeof facts>[number];
 
 function snapshot(primary: Route, alternateRoutes: Route[] = []) {
-  return { primaryRoutes: [primary], alternateRoutes, evidence: [primary, ...alternateRoutes].flatMap(facts) };
+  return {
+    primaryRoutes: [primary], alternateRoutes, evidence: [primary, ...alternateRoutes].flatMap(facts),
+    evidenceSource: 'SYNTHETIC' as const,
+  };
 }
 
 function editFact(evidence: Fact[], route: Route, kind: EvidenceKind, patch: Partial<Fact>) {
@@ -376,7 +379,7 @@ describe('T2804 exact lookup, evidence and use constraints', () => {
     const compare = await registry('resolve', 'compareTaskModelRoute');
     const route = seal(baseRoute);
     const request = requireRoute(route);
-    const empty = { primaryRoutes: [], alternateRoutes: [], evidence: [] };
+    const empty = { primaryRoutes: [], alternateRoutes: [], evidence: [], evidenceSource: 'SYNTHETIC' };
     expectRefusal(compare({ ...request, expectedRouteVersion: undefined }, empty, now), 'INVALID_REQUEST');
     expectRefusal(compare({ ...request, taskRole: 'extract_evidence' }, empty, now), 'UNKNOWN_ROLE');
   });
@@ -431,6 +434,20 @@ describe('T2804 exact lookup, evidence and use constraints', () => {
     expectRefusal(compare(requireRoute(route), {
       ...current, evidence: editFact(current.evidence, route, kind, patch),
     }, now), 'EVIDENCE_INVALID');
+  });
+
+  it('requires the snapshot provenance to match every evidence fact', async () => {
+    const compare = await registry('resolve', 'compareTaskModelRoute');
+    const route = seal(baseRoute);
+    const request = requireRoute(route);
+    const current = snapshot(route);
+    expectRefusal(compare(request, { ...current, evidenceSource: 'ACTUAL' }, now), 'EVIDENCE_INVALID');
+    expectRefusal(compare(request, {
+      ...current, evidenceSource: 'CALLER_ASSERTED' as unknown as 'SYNTHETIC',
+    }, now), 'ROUTE_INVALID');
+    const actual = current.evidence.map(fact => ({ ...fact, source: 'ACTUAL' }));
+    expect(compare(request, { ...current, evidenceSource: 'ACTUAL', evidence: actual }, now))
+      .toMatchObject({ status: 'MATCH' });
   });
 
   it('requires the exact evidence ID and version and refuses conflicting facts per reference', async () => {
@@ -902,7 +919,10 @@ function retrievalFallback(options: RetrievalFixtureOptions = {}, primaryOptions
   const primary = retrievalFixture('retrieval-primary', primaryOptions, alternate.route.routeVersion);
   return {
     primary, alternate,
-    current: { primaryRoutes: [primary.route], alternateRoutes: [alternate.route], evidence: [...primary.evidence, ...alternate.evidence] },
+    current: {
+      primaryRoutes: [primary.route], alternateRoutes: [alternate.route],
+      evidence: [...primary.evidence, ...alternate.evidence], evidenceSource: 'SYNTHETIC' as const,
+    },
     request: { ...requireRoute(primary.route), alternateRouteVersion: alternate.route.routeVersion },
   };
 }
@@ -986,17 +1006,18 @@ describe('MAJOR-02 fallback preserves primary Gold, RAG and actual retrieval pin
 });
 
 describe('T2806 public production boundary', () => {
-  it.each(roles)('returns an honest missing production route for %s', async taskRole => {
+  it.each(roles)('returns an honest public result for %s', async taskRole => {
     const resolve = await registry('index', 'resolveTaskModelRoute');
     const route = seal(unsignedRoute('production-probe', taskRole));
     const request = requireRoute(route);
-    expectRefusal(resolve(request), 'ROUTE_MISSING');
-    expectRefusal(resolve(request), 'ROUTE_MISSING');
+    const expected = taskRole === 'bounded_decision' ? 'VERSION_MISMATCH' : 'ROUTE_MISSING';
+    expectRefusal(resolve(request, now), expected);
+    expectRefusal(resolve(request, now), expected);
   });
 
   it('returns no production fallback for an exact synthetic alternative request', async () => {
     const fallback = await registry('index', 'resolveTaskModelFallback');
-    expectRefusal(fallback(fallbackPair().request), 'ROUTE_MISSING');
+    expectRefusal(fallback(fallbackPair().request, now), 'ROUTE_MISSING');
   });
 
   it('classifies malformed and unsupported public requests without echoing raw fields', async () => {
@@ -1004,10 +1025,10 @@ describe('T2806 public production boundary', () => {
     const route = seal(baseRoute);
     const request = requireRoute(route);
     const marker = 'synthetic-raw-request-marker';
-    const result = resolve({ ...request, intendedUse: { ...intendedUse, prompt: marker } });
+    const result = resolve({ ...request, intendedUse: { ...intendedUse, prompt: marker } }, now);
     expectRefusal(result, 'INVALID_REQUEST');
-    expectRefusal(resolve({ ...request, taskRole: marker }), 'UNKNOWN_ROLE');
-    expectRefusal(resolve({ ...request, expectedRouteVersion: 'not-an-exact-version' }), 'INVALID_REQUEST');
+    expectRefusal(resolve({ ...request, taskRole: marker }, now), 'UNKNOWN_ROLE');
+    expectRefusal(resolve({ ...request, expectedRouteVersion: 'not-an-exact-version' }, now), 'INVALID_REQUEST');
     expect(JSON.stringify(result)).not.toContain(marker);
   });
 
@@ -1024,8 +1045,8 @@ describe('T2806 public production boundary', () => {
     vi.stubEnv('TASK_MODEL_REGISTRY_TEST_MODE', 'true');
     vi.stubEnv('TASK_MODEL_REGISTRY_ALLOW_SYNTHETIC', 'true');
     try {
-      expectRefusal(resolve({ ...requireRoute(primary), ...injection }), 'INVALID_REQUEST');
-      expectRefusal(fallback({ ...request, ...injection }), 'INVALID_REQUEST');
+      expectRefusal(resolve({ ...requireRoute(primary), ...injection }, now), 'INVALID_REQUEST');
+      expectRefusal(fallback({ ...request, ...injection }, now), 'INVALID_REQUEST');
       expectRefusal(resolve(requireRoute(primary), current, now), 'ROUTE_MISSING');
       expectRefusal(fallback(request, current, now), 'ROUTE_MISSING');
     } finally {
@@ -1036,5 +1057,202 @@ describe('T2806 public production boundary', () => {
   it('exports only the two consumer-facing runtime functions', async () => {
     const exports = await loadRegistryModule('index', 'consumer exports');
     expect(Object.keys(exports).sort()).toEqual(['resolveTaskModelFallback', 'resolveTaskModelRoute']);
+  });
+});
+
+const a2001RouteInput = {
+  taskRole: 'bounded_decision', provider: 'bailian', modelId: 'deepseek-v4.1-flash-1017',
+  modelVersionOrRevision: 'deepseek-v4.1-flash-1017', region: 'cn-beijing',
+  structuredOutput: true, streaming: false, toolCalling: false, timeoutMs: 60000, maxTokens: 512,
+  priceVersion: 'a2001-bailian-price-2026-12-02', evalVersion: 'a2001-reply-intent-task-content-v3',
+  fallbackPolicy: 'NONE' as 'NONE' | 'APPROVED_MODEL_ONLY',
+  contextBudget: {
+    max_context_tokens: 4608, reserved_output_tokens: 512,
+    memory_budget: 0, rag_budget: 0, recent_conversation_budget: 0,
+  },
+  operationalBudget: {
+    max_foreground_calls: 1, max_retries: 0, per_call_timeout_ms: 60000, chain_deadline_ms: 1800000,
+    max_input_tokens: 4096, max_output_tokens: 512,
+    estimated_cost_limit: { amount: 0.013, currency: 'CNY', unit: 'per_call' },
+  },
+  evidenceRefs: [
+    { kind: 'CAPABILITIES', id: 'a2001-bailian-capabilities-20261207', version: 'v1' },
+    { kind: 'PIN', id: 'a2001-bailian-pin-20261207', version: 'v1' },
+    { kind: 'PRICE', id: 'a2001-bailian-price-20261207', version: 'a2001-bailian-price-2026-12-02' },
+    { kind: 'REGION', id: 'a2001-bailian-region-20261207', version: 'v1' },
+    { kind: 'TASK_EVAL', id: 'a2001-bailian-task-eval-20261207', version: 'v1' },
+    { kind: 'TERMS', id: 'a2001-bailian-terms-20261207', version: 'a2001-bailian-terms-2026-12-02' },
+    { kind: 'USE_POLICY', id: 'a2001-controlled-eval-use-policy-20261207', version: 'a2001-controlled-eval-policy-v1' },
+  ] as EvidenceRef[],
+  alternateRouteVersions: [] as string[],
+};
+
+const sealedA2001 = seal(a2001RouteInput);
+const a2001ValidFrom = Date.parse('2026-12-07T00:00:00Z');
+const a2001ValidUntil = Date.parse('2027-03-07T00:00:00Z');
+const a2001Now = Date.parse('2026-12-07T12:00:00Z');
+
+const a2001Use = {
+  purpose: 'a2001_reply_intent', dataClass: 'SYNTHETIC', externalProcessing: true,
+  requiredCapabilities: { structuredOutput: true, streaming: false, toolCalling: false },
+  permittedRegions: ['cn-beijing'], policyVersion: 'a2001-controlled-eval-policy-v1', fieldIds: [] as string[],
+  chainConstraints: {
+    ...a2001RouteInput.operationalBudget,
+    estimated_cost_limit: { ...a2001RouteInput.operationalBudget.estimated_cost_limit },
+  },
+};
+
+function a2001Request(use: Record<string, unknown> = a2001Use) {
+  return { taskRole: 'bounded_decision', expectedRouteVersion: sealedA2001.routeVersion, intendedUse: use };
+}
+
+function a2001Scope(kind: EvidenceKind): Record<string, unknown> {
+  switch (kind) {
+    case 'PIN': return { immutable: true };
+    case 'CAPABILITIES': return { measured: true, structuredOutput: true, streaming: false, toolCalling: false };
+    case 'TASK_EVAL':
+      return { evalVersion: a2001RouteInput.evalVersion, evaluation: 'XIAOSHUYIN_TASK', passed: true };
+    case 'REGION': return { permitted: true };
+    case 'PRICE':
+      return {
+        priceVersion: a2001RouteInput.priceVersion,
+        estimatedCostLimit: { ...a2001RouteInput.operationalBudget.estimated_cost_limit },
+      };
+    case 'TERMS':
+      return {
+        purposes: ['a2001_reply_intent'], dataClasses: ['SYNTHETIC'], allowedFieldIds: [],
+        externalProcessing: true, termsVersion: 'a2001-bailian-terms-2026-12-02',
+      };
+    case 'USE_POLICY':
+      return {
+        purposes: ['a2001_reply_intent'], dataClasses: ['SYNTHETIC'], allowedFieldIds: [],
+        externalProcessing: true, policyVersion: 'a2001-controlled-eval-policy-v1',
+      };
+    default: throw new Error(`Unsupported A2001 evidence kind ${kind}`);
+  }
+}
+
+function a2001Facts(route: Route, source: 'SYNTHETIC' | 'ACTUAL' = 'ACTUAL') {
+  return route.evidenceRefs.map(ref => ({
+    ...ref, source, status: 'CURRENT', validFrom: a2001ValidFrom, validUntil: a2001ValidUntil,
+    routeVersion: route.routeVersion, taskRole: route.taskRole, provider: route.provider,
+    modelId: route.modelId, modelVersionOrRevision: route.modelVersionOrRevision, region: route.region,
+    scope: a2001Scope(ref.kind),
+  }));
+}
+
+function a2001Snapshot(route: Route, source: 'SYNTHETIC' | 'ACTUAL' = 'ACTUAL') {
+  return {
+    primaryRoutes: [route], alternateRoutes: [], evidence: a2001Facts(route, source),
+    evidenceSource: source,
+  };
+}
+
+describe('T2808 A2001 controlled real-route admission', () => {
+  it('seals the admitted route with the independent oracle', () => {
+    expect(sealedA2001.routeVersion)
+      .toBe('sha256:603267baa58ced225304cf6fb7a3da37dfe586d0c88113d4b3e3e2c9c28ea8e9');
+  });
+
+  it('resolves the admitted route ELIGIBLE only for controlled synthetic use', async () => {
+    const resolve = await registry('index', 'resolveTaskModelRoute');
+    const result = resolve(a2001Request(), a2001Now);
+    expect(result).toEqual({ status: 'ELIGIBLE', route: sealedA2001 });
+    expect(Object.isFrozen(result.route)).toBe(true);
+    expect(resolve(a2001Request(), a2001Now)).toEqual(result);
+  });
+
+  it.each(['REAL_FAMILY', 'REAL_CHILD'])('denies %s data for the admitted route', async dataClass => {
+    const resolve = await registry('index', 'resolveTaskModelRoute');
+    expectRefusal(resolve(
+      a2001Request({ ...a2001Use, dataClass }), a2001Now,
+    ), 'EVIDENCE_DENIED');
+  });
+
+  const a2001ConstraintViolations: [string, Partial<typeof a2001Use>][] = [
+    ['purpose', { purpose: 'other-purpose' }],
+    ['data class', { dataClass: 'APPROVED_NON_SENSITIVE' }],
+    ['field scope', { fieldIds: ['family_name'] }],
+    ['region scope', { permittedRegions: ['cn-shanghai'] }],
+    ['policy version', { policyVersion: 'a2001-controlled-eval-policy-v2' }],
+    ['capability', { requiredCapabilities: { structuredOutput: true, streaming: true, toolCalling: false } }],
+    ['budget', {
+      chainConstraints: {
+        ...a2001Use.chainConstraints,
+        estimated_cost_limit: { ...a2001Use.chainConstraints.estimated_cost_limit, amount: 0.012 },
+      },
+    }],
+  ];
+
+  it.each(a2001ConstraintViolations)('refuses an unpermitted %s', async (_name, patch) => {
+    const resolve = await registry('index', 'resolveTaskModelRoute');
+    expectRefusal(resolve(a2001Request({ ...a2001Use, ...patch }), a2001Now), 'CONSTRAINT_MISMATCH');
+  });
+
+  it('matches at validFrom, expires at validUntil and rejects a malformed clock', async () => {
+    const resolve = await registry('index', 'resolveTaskModelRoute');
+    expect(resolve(a2001Request(), a2001ValidFrom)).toMatchObject({ status: 'ELIGIBLE' });
+    expectRefusal(resolve(a2001Request(), a2001ValidFrom - 1), 'EVIDENCE_STALE');
+    expect(resolve(a2001Request(), a2001ValidUntil - 1)).toMatchObject({ status: 'ELIGIBLE' });
+    expectRefusal(resolve(a2001Request(), a2001ValidUntil), 'EVIDENCE_STALE');
+    expectRefusal(resolve(a2001Request(), Number.NaN), 'EVIDENCE_INVALID');
+  });
+
+  it('does not admit an external real-data policy version on the synthetic-only route', async () => {
+    const resolve = await registry('index', 'resolveTaskModelRoute');
+    expectRefusal(resolve(a2001Request({
+      ...a2001Use, externalAiDataPolicyVersion: 'a2001-real-data-policy-v1',
+    }), a2001Now), 'EVIDENCE_MISSING');
+  });
+
+  it('refuses the admitted fallback request because the route declares NONE', async () => {
+    const fallback = await registry('index', 'resolveTaskModelFallback');
+    expectRefusal(fallback(
+      { ...a2001Request(), alternateRouteVersion: sealedA2001.routeVersion }, a2001Now,
+    ), 'FALLBACK_FORBIDDEN');
+  });
+
+  it('cannot inject the internal snapshot or elevate a synthetic route through public arguments', async () => {
+    const resolve = await registry('index', 'resolveTaskModelRoute');
+    const compare = await registry('resolve', 'compareTaskModelRoute');
+    const actual = a2001Snapshot(sealedA2001, 'ACTUAL');
+    const synthetic = a2001Snapshot(sealedA2001, 'SYNTHETIC');
+    expect(compare(a2001Request(), actual, a2001Now)).toMatchObject({ status: 'MATCH' });
+    expect(compare(a2001Request(), synthetic, a2001Now)).toMatchObject({ status: 'MATCH' });
+    expectRefusal(compare(
+      a2001Request(), { ...actual, evidence: a2001Facts(sealedA2001, 'SYNTHETIC') }, a2001Now,
+    ), 'EVIDENCE_INVALID');
+
+    expectRefusal(resolve(a2001Request(), { snapshot: actual }), 'EVIDENCE_INVALID');
+    expectRefusal(resolve({ ...a2001Request(), snapshot: actual }, a2001Now), 'INVALID_REQUEST');
+    expect(resolve(a2001Request(), a2001Now, actual)).toEqual({ status: 'ELIGIBLE', route: sealedA2001 });
+
+    const syntheticRoute = seal(unsignedRoute('a2001-synthetic-bounded', 'bounded_decision'));
+    expectRefusal(resolve(requireRoute(syntheticRoute), a2001Now), 'VERSION_MISMATCH');
+  });
+
+  it('binds the route to the sanitized controlled-eval receipt', () => {
+    const evidence = JSON.parse(readFileSync(
+      new URL('../evidence/a2001-real-route-admission.json', import.meta.url), 'utf8',
+    ));
+    expect(evidence.admission.routeVersion).toBe(sealedA2001.routeVersion);
+    expect(evidence.admission.evalVersion).toBe(a2001RouteInput.evalVersion);
+    expect(evidence.admission.purpose).toBe(a2001Use.purpose);
+    expect(evidence.admission.dataClass).toBe('SYNTHETIC');
+    expect(evidence.admission.externalProcessing).toBe(true);
+    expect(evidence.admission.allowedFieldIds).toEqual([]);
+    expect(evidence.admission.realFamilyDenied).toBe(true);
+    expect(evidence.admission.productionActivation).toBe(false);
+    expect(evidence.counts).toMatchObject({
+      attempts: 30, mainPass: 24, repeatPass: 4, probePass: 2, schemaPass: 30, usagePass: 30,
+    });
+    expect(evidence.budget.actualInvoice).toBe('UNVERIFIED');
+    expect(evidence.authorization)
+      .toMatch(/^https:\/\/github\.com\/pyxm1618\/xiaoshuyin\/pull\/322#issuecomment-\d+$/);
+    expect(evidence.slots).toHaveLength(30);
+    expect(evidence.slots.every((slot: { requestIdSha256: string }) =>
+      /^[a-f0-9]{64}$/.test(slot.requestIdSha256))).toBe(true);
+    expect(evidence.rawRequestBodiesIncluded).toBe(false);
+    expect(evidence.rawResponsesIncluded).toBe(false);
   });
 });

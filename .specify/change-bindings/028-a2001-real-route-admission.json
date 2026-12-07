@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 2,
+  "changeId": "028-a2001-real-route-admission",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "028-task-model-registry-foundation",
+      "specPath": "specs/028-task-model-registry-foundation",
+      "implementationPaths": [
+        "apps/server/api/src/ai/task-model-registry/resolve.ts",
+        "apps/server/api/src/ai/task-model-registry/index.ts"
+      ]
+    }
+  ]
+}
