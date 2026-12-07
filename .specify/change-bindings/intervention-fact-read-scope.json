@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "changeId": "intervention-fact-read-scope",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "016-psychological-behavioral-intervention-contract-authority-reconciliation",
+      "specPath": "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation",
+      "implementationPaths": [
+        "apps/server/api/src/services/intervention-eligibility.ts",
+        "apps/server/api/src/services/intervention-professional-authority.ts",
+        "packages/domain/src/intervention-eligibility.ts",
+        "packages/domain/src/intervention-protected-binding.ts"
+      ]
+    },
+    {
+      "feature": "phase4-caregiver-action-plan",
+      "specPath": "specs/phase4-caregiver-action-plan",
+      "implementationPaths": [
+        "apps/server/api/src/routes/caregiver-action-plan.ts",
+        "apps/server/api/src/services/caregiver-action-plan.ts",
+        "db/migrations/075_phase4_caregiver_protected_write_locks.sql"
+      ]
+    }
+  ]
+}
