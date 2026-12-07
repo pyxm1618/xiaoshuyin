@@ -57,7 +57,7 @@ function complete(identity: Identity) {
     });
 }
 
-export function assessEvidence(claims: readonly Receipt[], trusted: Evidence | undefined, current: readonly Identity[]) {
+function assessReceiptHistory(claims: readonly Receipt[], trusted: Evidence | undefined, current: readonly Identity[]) {
   if (!trusted || current.length === 0) return 'UNVERIFIED';
   let rows: unknown;
   try {
@@ -193,7 +193,7 @@ type PromptfooCase = {
   gradingResult: { componentResults: { pass: boolean; assertion: { type: string } }[] };
 };
 
-export function assessPromptfooEvidence(bytes: Uint8Array, digest: string, mode: 'positive' | 'negative') {
+function assessPromptfooEvidence(bytes: Uint8Array, digest: string, mode: 'positive' | 'negative') {
   if (sha256(bytes) !== digest) throw new Error('Promptfoo artifact digest mismatch');
   const raw = JSON.parse(Buffer.from(bytes).toString('utf8'));
   if (raw.shareableUrl || typeof raw.evalId !== 'string' || !raw.evalId.startsWith('eval-')) {
@@ -227,4 +227,16 @@ export function assessPromptfooEvidence(bytes: Uint8Array, digest: string, mode:
     return { caseId: observation.case_id, components };
   });
   return { runId: raw.evalId as string, resultSha256: digest, stats, assertions, scope: 'TECHNICAL' as const };
+}
+
+
+type RawPromptfooEvidence = { bytes: Uint8Array; digest: string; mode: 'positive' | 'negative' };
+export function assessEvidence(raw: RawPromptfooEvidence): ReturnType<typeof assessPromptfooEvidence>;
+export function assessEvidence(claims: readonly Receipt[], trusted: Evidence | undefined, current: readonly Identity[]): ReturnType<typeof assessReceiptHistory>;
+export function assessEvidence(
+  input: RawPromptfooEvidence | readonly Receipt[], trusted?: Evidence, current: readonly Identity[] = [],
+) {
+  return 'mode' in input
+    ? assessPromptfooEvidence(input.bytes, input.digest, input.mode)
+    : assessReceiptHistory(input, trusted, current);
 }

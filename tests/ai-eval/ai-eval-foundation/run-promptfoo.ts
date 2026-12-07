@@ -4,7 +4,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import suite from './suite.json';
-import { observeCandidateFixtures, sha256, outstandingReleaseEvidence, externalDataApproval, evaluateReleaseObservations, assessPromptfooEvidence } from './contract.js';
+import { observeCandidateFixtures, sha256, outstandingReleaseEvidence, externalDataApproval, evaluateReleaseObservations, assessEvidence } from './contract.js';
 
 const profile = '(version 1) (allow default) (deny network*)';
 const sandbox = '/usr/bin/sandbox-exec';
@@ -135,7 +135,7 @@ export async function run(toolDir: string, request = { dataClass: 'FIXED_SYNTHET
       const negative = mode === 'negative';
       if (result.status !== (negative ? 100 : 0)) throw new Error(`Unexpected ${mode} Promptfoo exit ${result.status}: ${result.error?.name ?? 'exit'}`);
       const bytes = readFileSync(resultPath);
-      const verified = assessPromptfooEvidence(bytes, sha256(bytes), mode);
+      const verified = assessEvidence({ bytes, digest: sha256(bytes), mode });
       if (results.some(previous => previous.runId === verified.runId)) throw new Error('Repeated Promptfoo run ID');
       results.push({ ...verified, mode, attempt: 1, exit: result.status, configSha256: sha256(configBytes),
         testsSha256: sha256(testsBytes), rawArtifactBase64: bytes.toString('base64'), command: [sandbox, ...args] });
