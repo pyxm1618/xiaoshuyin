@@ -1150,6 +1150,37 @@ node .specify/scripts/tests/run-governance-tests.mjs
 
 **禁止**：rebase、force push、为通过测试删除 Final 断言、回退 header / runtime-env / semantic equivalence、修改 `Docs/**` 或 Slice 1。
 
+## FE-003 R2 正式技术计划（Planning AI 2，2026-12-07）
+
+基线 Main `b091479141ac2943fddaf813189c0972190b7b55`，冻结 Spec `8acfdea5bdf920d8d87c9ee1fb5feeac874d6531`。本段取代后附旧候选对接口、Authority 状态及准入的论述。已有 W1、FR-015–025、历史 100 项及 R2 T101–T105 延续。U04、U19、V1-C02/C03/C21/C27/C29，技术 §9–11、§27、§28.3/§28.11、§29.5–29.6。
+
+### 技术方案与范围
+
+新增管理者 `GET /api/v1/cases/:id/return-summary` / `getCaseReturnSummary`，只接收现有 Case 参数。保留原 `getCase`、`listCases`、严格七字段 `CaseResponse`。新 API 按冻结矩阵构造 strict `CaseReturnSummaryResponse`；七个 required 字段，无混合版本、无 Task/Audit/receipt/Referral/新权限或后续写。使用 #334 的共同释放合同，由该线先提供公共接缝。[精确合同（Blob `7c1261dfa1182d480ef41e27b0e2f8e4b42f585e`）](https://github.com/pyxm1618/xiaoshuyin/blob/90b8f34d55cc327c0259644833ac95cd41eb88ec/specs/common-core-goal-confirmgoal-runtime/contracts/case-read-release.md)本线无迁移。
+
+| 冻结要求 | 可落地的开发路径 | 正向验收依赖 |
+| --- | --- | --- |
+| FR-R2-01 / 06 | 新 GET 从共同事务得到当前 CaseRow，重用 `toCaseResponse`、CASE_READ/FAMILY_MANAGEMENT、RLS、统一 Case 404；认证到期 401，后端真实错误沿既有处理。严格新 schema，回归旧路由、生成类型、Cache-Control 及零写。 | 公共契约有效、共同接缝 PR 2 已合 Main、有 T102 的 RED/GREEN。 |
+| FR-R2-03，008 | 008 在 `services/problem-formulations.ts` 提供 `readCurrentFormulationDisclosure(tx, scope, releaseAt)`，把已存在的授权、current F、`accessibleFormulationSources`、`hasCurrentFormulationConsent`、`projectFormulationEnvelope` 放回同一调用流，消费版本化 metadata。共用读取者不消费正文、证据 refs。008 domain helper 保留现有调用默认语义，只允许查询传入共同 DB 时点。边界或来源不能确证整组 UNAVAILABLE。 | 原 008 投影、源及 Consent 当前性规则已有，新增同事务接缝须原域核对用途与 writer。历史 F 不冒充当前；可披露的 NEEDS_REVIEW 使用原枚举。 |
+| FR-R2-03，012 | 提取 `readAuthorizedSceneInTransaction(tx, input)`，由原 GET 按相同 `authorizeSceneRead` 和 `currentSceneEnvelope` 调用。将当前场景/包/节点元数据投影为白名单，禁止 targetPersonId / 原始 artifacts。确证无当前节点才为 null；包、源或权限未知返回 UNAVAILABLE，SQL 错误传播。 | 012 owner 定向确认派生节点的逐项可披露性和会改变已选正向结果的节点/package writers。 |
+| FR-R2-04，动作与等待 | 候选集合、actionCode、逐动作资格、目标 route 参数及必要 Case version 来自同事务真实命令 owner。公用函数只消费 owner 提供的纯读取判定；可将实际命令原有 gate 提成同源只读函数，写端仍重验。没有候选集合证明，整个 actions=UNKNOWN；有集合，按 ALLOWED/BLOCKED/UNKNOWN 返回，后两者无 target。多条允许同时呈现，仅保留 owner 已批准的公开等待原因。 | 当前核到的是 Scene 可读、可达及节点状态。尚无可核实的完整公开候选集合及逐行动同源门禁合同，不能发布动作目标或完整 U04。若来源 owner 首次提供的实际动作需要命令文件改动，追加精确路径，重审该分支后才能开发。 |
+| FR-R2-02，比较 | 首次交付 comparison={state:"UNKNOWN"}，真实基准出现后才消费同 viewer/Case/purpose/version 的 owner 事实。可证明全部比较源获准且完整时 VERIFIED，真实无变化才允许空 changes。禁止由 updatedAt/version、客户端时间、页面打开或节点可达推导。 | 现行表、服务和前序合同没有定位到可消费的合法真实基准以及对应公开变化说明；不阻断其他已授权组。 |
+| FR-R2-05，Safety/支持 | 已授权 Case 的 SAFETY_HOLD 状态保留。Safety 原因与资源分别 UNAVAILABLE，直到实际 Safety owner 的可公开原因或真实支持资源发布源按适用受众、地域、用途、版本和期限提供合同。禁止风险事件或联系状态泄露、显示即联系、虚构热线和真人承诺。 | 当前只核到 009 hold/resolve 及内部事实，未核到获准 publicReason；009 spec 明确排除 Referral/support。代码/迁移扫描至 075（073 的 REFERRAL 为 review outcome），没有找到可用发布路径。完整 U19 保留缺口。 |
+
+### 可修改路径与 Mode B
+
+优先查 Mode A。002 的 `apps/server/api/src/routes/cases.ts`、`packages/contracts/src/schemas.ts`、`apps/server/api/src/openapi-spec.ts`、`packages/generated/openapi.json`、`packages/generated/openapi.d.ts` 已具备归属。该集合无法完成同事务安全读取：`apps/server/api/src/app.ts` 不含 002，公共事务入口是新路径，008 与 012 服务的核心 gate 不在 002 许可且不能复制。结论为 **Mode B**。路径准入完整清单与共同验收见 #334 Plan。本 PR 不另建 Registry 变更，等双方正式 Audit 1 后，可在原 #334 一次合并具体且无冲突的有限准入。002 的新增测试路径为 `tests/integration/case-return-read.test.ts`、`tests/db/case-return-read.test.ts`，既有兼容测试仅运行。不存在目前可放行的额外动作、Safety 或 Referral/比较实现路径。
+
+### 验证与交接
+
+[T101–T105](r2-tasks.md) 管理阶段、HTTP、底层并发与完整功能缺口。RED 缺路由或明确断言失败，GREEN 实际路径、严格 DTO、每个获准的正向/失效分支与该组所依赖的真实 writer。明确校验所有组独立降级，以及 confirmed unavailable/UNKNOWN 响应不含实际不存在或无动作的断言。既有 Case tests、默认 OpenAPI 与历史任务字节指纹必须回归。对尚无来源的正向验收只记录缺口，测试局部降级；合成正例只能验证合同分支，不能关闭真实来源待交项。
+
+开发在 Audit 1、Planning Freeze、Owner 路径准入与单独开发授权后进行。#334 实施 PR 先交公共 Auth/Case/008 接缝，#335 的 PR 2 从有效 Main 开始消费；若并行准备 #335 专属 012/DTO，须在该公共依赖的真实合并后才跑集成和请求合并窗口。分开记录 backend 验收、U04/U19 真实正向、微信验收与生产批准。
+
+## R2 历史候选
+
+以下保留接管前的候选及当时的决策背景。共同前置已由 #367 正式验收，Spec Freeze 已由 #335 原记录完成。
+
 ## FE003 R2 窄读取规划 — PROPOSED（2026-12-02）
 
 Goal：当前有权管理Case的账号能读取可披露变化、下一步或等待、获准现实支持；来源不明时明确待核实。Spec：本目录FR-R2-01–06。保持冻结Node26.13.0/ESM/Fastify、PostgreSQL/RLS、Zod/OpenAPI类型链；不加依赖、迁移、后台平台或UI。本节只规划，不触原W1创建来源段或其实现。
