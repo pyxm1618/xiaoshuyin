@@ -1225,7 +1225,16 @@ describe('T2808 A2001 controlled real-route admission', () => {
 
     expectRefusal(resolve(a2001Request(), { snapshot: actual }), 'EVIDENCE_INVALID');
     expectRefusal(resolve({ ...a2001Request(), snapshot: actual }, a2001Now), 'INVALID_REQUEST');
-    expect(resolve(a2001Request(), a2001Now, actual)).toEqual({ status: 'ELIGIBLE', route: sealedA2001 });
+    let untrustedReads = 0;
+    const untrustedArgument = new Proxy({}, {
+      get() {
+        untrustedReads++;
+        throw new Error('untrusted trailing argument must not be read');
+      },
+    });
+    expect(resolve(a2001Request(), a2001Now, untrustedArgument))
+      .toEqual({ status: 'ELIGIBLE', route: sealedA2001 });
+    expect(untrustedReads).toBe(0);
 
     const syntheticRoute = seal(unsignedRoute('a2001-synthetic-bounded', 'bounded_decision'));
     expectRefusal(resolve(requireRoute(syntheticRoute), a2001Now), 'VERSION_MISMATCH');
