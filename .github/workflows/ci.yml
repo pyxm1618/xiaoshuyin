@@ -9,6 +9,7 @@ on:
 env:
   NODE_VERSION: '26.13.0'
   BUN_VERSION: '1.4.4'
+  G1_SHARD_COUNT: '2'
 
 jobs:
   static:
@@ -23,10 +24,15 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
       - run: bun install --frozen-lockfile
+        id: static-install
       - name: Typecheck
         run: bun run typecheck
       - name: Static guard
+        if: ${{ !cancelled() && steps.static-install.outcome == 'success' }}
         run: bun run guard:static
+      - name: G1 evidence gate self-tests
+        if: ${{ !cancelled() && steps.static-install.outcome == 'success' }}
+        run: node --test scripts/tests/g1-evidence.test.mjs
 
   unit:
     name: Unit Tests
@@ -107,11 +113,30 @@ jobs:
           POSTGRES_MIGRATOR_PASSWORD: ci_migrator_pw
           POSTGRES_APP_PASSWORD: ci_app_pw
 
-  integration:
-    name: Integration Tests
+  g1:
+    name: G1 shard ${{ matrix.shard }}
     runs-on: ubuntu-latest
     needs: [static, db-migrate]
-    services:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    env: &integration-environment
+      DATABASE_URL: postgres://xiaoshuyin_app:ci_app_pw@localhost:5432/xiaoshuyin_test
+      MIGRATION_DATABASE_URL: postgres://xiaoshuyin_migrator:ci_migrator_pw@localhost:5432/xiaoshuyin_test
+      TEST_ADMIN_DATABASE_URL: postgres://postgres:postgres@localhost:5432/xiaoshuyin_test
+      IDENTITY_BINDING_SECRET: ci-identity-binding-secret-fixture-32chars
+      IDENTITY_BINDING_CONTEXT_TTL_SECONDS: '600'
+      IDENTITY_BINDING_ATTEMPT_TTL_SECONDS: '900'
+      IDENTITY_BINDING_PAIRING_TTL_SECONDS: '300'
+      PARTICIPATION_INVITE_TTL_SECONDS: '86400'
+      PARTICIPATION_INVITE_TOKEN_SECRET: ci-participation-invite-secret-32chars
+      PGVECTOR_STAGE: STAGE_A
+      PGVECTOR_ENVIRONMENT_KIND: CI_INTEGRATION
+      PGVECTOR_REPOSITORY_COMMIT: ${{ github.sha }}
+      PGVECTOR_IMAGE_REF: pgvector/pgvector:0.8.7-pg18-trixie@sha256:5895949dfcdf308eb0cd31c950c93c14895c77f33fbedfecf1fa511ab1d4bcd2
+      PGVECTOR_EXPECTED_VERSION: '0.8.7'
+    services: &integration-services
       postgres:
         image: pgvector/pgvector:0.8.7-pg18-trixie@sha256:5895949dfcdf308eb0cd31c950c93c14895c77f33fbedfecf1fa511ab1d4bcd2
         env:
@@ -128,99 +153,84 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # exact-final-head provenance needs origin/main (not a depth-1 clone).
+          # Required to verify the event's exact base, PR Head and merge base.
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/prepare-integration-db
         with:
           node-version: ${{ env.NODE_VERSION }}
-      - uses: oven-sh/setup-bun@v2
-        with:
           bun-version: ${{ env.BUN_VERSION }}
-      - run: bun install --frozen-lockfile
-      - name: Bootstrap roles
-        run: bash db/init/01-roles.sh
+      - name: Run isolated G1 shard
         env:
-          PGHOST: localhost
-          PGUSER: postgres
-          PGPASSWORD: postgres
-          POSTGRES_USER: postgres
-          POSTGRES_DB: xiaoshuyin_test
-          POSTGRES_MIGRATOR_PASSWORD: ci_migrator_pw
-          POSTGRES_APP_PASSWORD: ci_app_pw
-      - name: Bootstrap pgvector
+          G1_SHARD: ${{ matrix.shard }}
+          PGVECTOR_ENVIRONMENT_ID: 'github:${{ github.repository }}:${{ github.run_id }}:${{ github.run_attempt }}:g1-${{ matrix.shard }}'
+          PGVECTOR_READINESS_EVIDENCE: ${{ runner.temp }}/pgvector-readiness.json
         run: |
-          bash db/init/02-pgvector.sh
-          # Canonical verification creates scratch databases from template1.
-          POSTGRES_DB=template1 bash db/init/02-pgvector.sh
-        env:
-          PGHOST: localhost
-          PGUSER: postgres
-          PGPASSWORD: postgres
-          POSTGRES_USER: postgres
-          POSTGRES_DB: xiaoshuyin_test
-      - name: Run migrations
-        run: bun run db:migrate
-        env:
-          MIGRATION_DATABASE_URL: postgres://xiaoshuyin_migrator:ci_migrator_pw@localhost:5432/xiaoshuyin_test
-      - name: Provision isolated professional commit test key
-        shell: bash
+          set -o pipefail
+          status=0
+          node scripts/g1-shard.mjs "$G1_SHARD" "$G1_SHARD_COUNT" "$RUNNER_TEMP/g1" 2>&1 | tee "$RUNNER_TEMP/g1.log" || status=$?
+          mkdir -p "$RUNNER_TEMP/g1"
+          mv "$RUNNER_TEMP/g1.log" "$RUNNER_TEMP/g1/run.log"
+          exit "$status"
+      - name: Diagnose PostgreSQL sessions
+        if: failure()
         run: |
-          set -euo pipefail
-          key="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')"
-          echo "::add-mask::$key"
-          export PROFESSIONAL_KNOWLEDGE_COMMIT_KEY_ID=ci-integration
-          export PROFESSIONAL_KNOWLEDGE_COMMIT_KEY="$key"
-          node db/operations/provision-professional-knowledge-commit-key.mjs install
-          {
-            echo "PROFESSIONAL_KNOWLEDGE_COMMIT_KEY_ID=$PROFESSIONAL_KNOWLEDGE_COMMIT_KEY_ID"
-            echo "PROFESSIONAL_KNOWLEDGE_COMMIT_KEY=$key"
-          } >> "$GITHUB_ENV"
+          psql "$TEST_ADMIN_DATABASE_URL" -P pager=off -c "
+            SELECT state, wait_event_type, wait_event, count(*)
+            FROM pg_stat_activity WHERE datname=current_database()
+            GROUP BY 1,2,3 ORDER BY 4 DESC"
+      - name: Upload raw G1 results and identity
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: g1-shard-${{ github.run_attempt }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/g1/
+          if-no-files-found: error
+          retention-days: 90
+
+  integration:
+    name: Integration Tests
+    runs-on: ubuntu-latest
+    needs: [static, db-migrate, g1]
+    if: always()
+    env: *integration-environment
+    services: *integration-services
+    steps:
+      - name: Require independent prerequisites
         env:
-          PROFESSIONAL_KNOWLEDGE_COMMIT_PROVISIONING_DATABASE_URL: postgres://postgres:postgres@localhost:5432/xiaoshuyin_test
-      - name: Provision isolated caregiver draft commit test key
-        shell: bash
+          STATIC_RESULT: ${{ needs.static.result }}
+          MIGRATION_RESULT: ${{ needs.db-migrate.result }}
         run: |
-          set -euo pipefail
-          key="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')"
-          echo "::add-mask::$key"
-          export CAREGIVER_DRAFT_COMMIT_KEY_ID=ci-caregiver-draft
-          export CAREGIVER_DRAFT_COMMIT_KEY="$key"
-          node db/operations/provision-caregiver-draft-commit-key.mjs install
-          {
-            echo "CAREGIVER_DRAFT_COMMIT_KEY_ID=$CAREGIVER_DRAFT_COMMIT_KEY_ID"
-            echo "CAREGIVER_DRAFT_COMMIT_KEY=$key"
-          } >> "$GITHUB_ENV"
-        env:
-          CAREGIVER_DRAFT_COMMIT_PROVISIONING_DATABASE_URL: postgres://postgres:postgres@localhost:5432/xiaoshuyin_test
-      # MEDIUM-04: the canonical verify-all runs on the exact checked-out Head
-      # and writes its complete provenance/output to an Actions artifact.
+          if [[ "$STATIC_RESULT" != success || "$MIGRATION_RESULT" != success ]]; then
+            echo "::error::Integration prerequisites failed (Static Checks: $STATIC_RESULT; DB Migration: $MIGRATION_RESULT)"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          # Required to verify the event's exact base, PR Head and merge base.
+          fetch-depth: 0
+      - uses: ./.github/actions/prepare-integration-db
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: Download current-attempt G1 artifacts
+        id: g1-artifacts
+        # Canonical still runs independent verification rows when G1 evidence is unavailable.
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: g1-shard-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/g1-artifacts
       - name: Run canonical verify-all
+        env:
+          G1_MATRIX_RESULT: ${{ needs.g1.result }}
+          G1_DOWNLOAD_RESULT: ${{ steps.g1-artifacts.outcome }}
+          G1_ARTIFACT_DIRECTORY: ${{ runner.temp }}/g1-artifacts
+          COVERAGE_EXECUTION_EVIDENCE: ${{ runner.temp }}/vitest-results.json
+          PGVECTOR_ENVIRONMENT_ID: 'github:${{ github.repository }}:${{ github.run_id }}:${{ github.run_attempt }}:integration'
+          PGVECTOR_READINESS_EVIDENCE: ${{ runner.temp }}/pgvector-readiness.json
         run: |
           set -o pipefail
           node scripts/verify-all.mjs 2>&1 | tee "$RUNNER_TEMP/verify-all.log"
-        env:
-          DATABASE_URL: postgres://xiaoshuyin_app:ci_app_pw@localhost:5432/xiaoshuyin_test
-          MIGRATION_DATABASE_URL: postgres://xiaoshuyin_migrator:ci_migrator_pw@localhost:5432/xiaoshuyin_test
-          TEST_ADMIN_DATABASE_URL: postgres://postgres:postgres@localhost:5432/xiaoshuyin_test
-          IDENTITY_BINDING_SECRET: ci-identity-binding-secret-fixture-32chars
-          IDENTITY_BINDING_CONTEXT_TTL_SECONDS: '600'
-          IDENTITY_BINDING_ATTEMPT_TTL_SECONDS: '900'
-          IDENTITY_BINDING_PAIRING_TTL_SECONDS: '300'
-          PARTICIPATION_INVITE_TTL_SECONDS: '86400'
-          PARTICIPATION_INVITE_TOKEN_SECRET: ci-participation-invite-secret-32chars
-          PGVECTOR_STAGE: STAGE_A
-          PGVECTOR_ENVIRONMENT_KIND: CI_INTEGRATION
-          PGVECTOR_ENVIRONMENT_ID: 'github:${{ github.repository }}:${{ github.run_id }}:${{ github.run_attempt }}:integration'
-          PGVECTOR_REPOSITORY_COMMIT: ${{ github.sha }}
-          PGVECTOR_IMAGE_REF: pgvector/pgvector:0.8.7-pg18-trixie@sha256:5895949dfcdf308eb0cd31c950c93c14895c77f33fbedfecf1fa511ab1d4bcd2
-          PGVECTOR_EXPECTED_VERSION: '0.8.7'
-          PGVECTOR_READINESS_EVIDENCE: ${{ runner.temp }}/pgvector-readiness.json
-          GITHUB_SHA: ${{ github.sha }}
-          GITHUB_RUN_ID: ${{ github.run_id }}
-          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
-          COVERAGE_EXECUTION_EVIDENCE: ${{ runner.temp }}/vitest-results.json
-      - name: Slice 17 semantic evidence gate
-        run: node scripts/professional-knowledge-semantic-evidence.mjs --execution-evidence "${{ runner.temp }}/vitest-results.json"
       - name: Upload verify-all provenance
         if: always()
         uses: actions/upload-artifact@v4

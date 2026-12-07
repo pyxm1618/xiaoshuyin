@@ -1,0 +1,183 @@
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
+import { isAbsolute, join, relative } from 'node:path';
+
+// Rounded slow-file timings (seconds) from the successful main run 47771225508/2.
+// Unlisted and newly added files still run, with the default weight.
+const FILE_WEIGHTS = new Map([
+  ['tests/integration/digital-use-canonical-no-model.test.ts', 283],
+  ['tests/integration/phase4-caregiver-execution-feedback.test.ts', 224],
+  ['tests/integration/intervention-eligibility-snapshot.test.ts', 46],
+  ['tests/professional-publication-use-guard.integration.test.ts', 41],
+  ['tests/integration/dense-sparse-hybrid-retrieval.test.ts', 34],
+  ['tests/integration/digital-use-vertical-convergence.test.ts', 31],
+  ['tests/integration/digital-use-review-runtime-authority-reconciled.test.ts', 29],
+  ['tests/integration/intervention-protected-use-concurrency.test.ts', 29],
+  ['tests/integration/digital-use-family-alliance-runtime.test.ts', 18],
+  ['tests/db/dense-retrieval.integration.test.ts', 18],
+  ['tests/integration/lexical-hybrid-retrieval.test.ts', 15],
+  ['tests/integration/intervention-protected-use.test.ts', 15],
+  ['tests/integration/digital-use-runtime-hardening.test.ts', 14],
+  ['tests/integration/guard-scope.test.ts', 14],
+]);
+const weight = (file) => FILE_WEIGHTS.get(file) ?? 1;
+
+export function partitionTests(files, count) {
+  if (!Number.isInteger(count) || count < 1 || count > files.size) {
+    throw new Error(`Invalid G1 shard count: ${count}`);
+  }
+  const shards = Array.from({ length: count }, () => ({ files: new Set(), weight: 0 }));
+  const ordered = [...files].sort().sort((a, b) => weight(b) - weight(a));
+  for (const file of ordered) {
+    const shard = shards.reduce((lightest, next) => next.weight < lightest.weight ? next : lightest);
+    shard.files.add(file);
+    shard.weight += weight(file);
+  }
+  return shards.map((shard) => shard.files);
+}
+
+export function trackedTestFiles(root) {
+  const listing = execFileSync('git', ['ls-files', '-z', '--', 'tests/'], { cwd: root, encoding: 'utf8' });
+  return new Set(listing.split('\0').filter((file) => file.endsWith('.test.ts')));
+}
+
+export function readConditionalSkips() {
+  // Exact assertion identities from the reviewed main CI run
+  // 47771225508 (attempt 2). Opt-in suites retain their dedicated execution paths.
+  const skips = JSON.parse(readFileSync(new URL('./g1-conditional-skips.json', import.meta.url), 'utf8'));
+  return new Set(skips.map((entry) => JSON.stringify(entry)));
+}
+
+export function validateReport(report, root, expectedFiles, allowedSkips) {
+  if (report?.success !== true || report.numFailedTests !== 0 || report.numTodoTests !== 0) {
+    throw new Error('Vitest did not succeed');
+  }
+  if (!Array.isArray(report.testResults) || expectedFiles.size === 0) {
+    throw new Error('Missing test report results or empty expected test inventory');
+  }
+  const seen = new Set();
+  const seenSkips = new Set();
+  let passed = 0;
+  let skipped = 0;
+  for (const file of report.testResults) {
+    const path = typeof file?.name === 'string' && isAbsolute(file.name) ? relative(root, file.name) : '';
+    if (!expectedFiles.has(path)) throw new Error(`unexpected test file: ${file?.name}`);
+    if (seen.has(path)) throw new Error(`duplicate test file: ${path}`);
+    seen.add(path);
+    if (file.status !== 'passed') throw new Error(`unexpected file status ${file.status}: ${path}`);
+    if (!Array.isArray(file.assertionResults) || file.assertionResults.length === 0) {
+      throw new Error(`no assertions in test file: ${path}`);
+    }
+    for (const assertion of file.assertionResults) {
+      const label = `${path}: ${assertion.fullName}`;
+      if (typeof assertion.fullName !== 'string' || !assertion.fullName) {
+        throw new Error(`missing assertion identity: ${path}`);
+      }
+      if (assertion.retryCount > 0) throw new Error(`retried assertion: ${label}`);
+      if (assertion.status === 'passed') {
+        passed++;
+      } else if (assertion.status === 'skipped') {
+        const identity = JSON.stringify([path, assertion.fullName]);
+        if (!allowedSkips.has(identity) || seenSkips.has(identity)) {
+          throw new Error(`unexpected skip: ${label}`);
+        }
+        seenSkips.add(identity);
+        skipped++;
+      } else {
+        throw new Error(`unexpected status ${assertion.status}: ${label}`);
+      }
+    }
+  }
+  const missing = [...expectedFiles].filter((file) => !seen.has(file));
+  if (missing.length) throw new Error(`missing test files: ${missing.join(', ')}`);
+  if (report.numTotalTests !== passed + skipped || report.numPassedTests !== passed ||
+      report.numPendingTests !== skipped) {
+    throw new Error('inconsistent assertion totals');
+  }
+  return { passed, skipped };
+}
+
+export function sha256(contents) {
+  return createHash('sha256').update(contents).digest('hex');
+}
+
+export function readShardReports(directory, root, shards, allowedSkips, identity) {
+  const artifactNames = shards.map((_, index) => shardArtifactName(identity.runAttempt, index + 1));
+  const actualNames = new Set(readdirSync(directory));
+  const missing = artifactNames.filter((name) => !actualNames.delete(name));
+  if (missing.length || actualNames.size) {
+    throw new Error(`G1 artifact set mismatch (missing: ${missing.join(', ')}; unexpected: ${[...actualNames].join(', ')})`);
+  }
+  const testResults = [];
+  let numPassedTests = 0;
+  let numPendingTests = 0;
+  for (const [index, name] of artifactNames.entries()) {
+    const shardDir = join(directory, name);
+    const manifest = JSON.parse(readFileSync(join(shardDir, 'identity.json'), 'utf8'));
+    validateIdentity(manifest.identity, identity);
+    if (manifest.shard !== index + 1 || manifest.count !== shards.length ||
+        !isAbsolute(manifest.workspace ?? '')) {
+      throw new Error(`Invalid G1 shard manifest: ${name}`);
+    }
+    const raw = readFileSync(join(shardDir, 'vitest-results.json'));
+    if (sha256(raw) !== manifest.reportSha256) throw new Error(`G1 report digest mismatch: ${name}`);
+    const report = JSON.parse(raw);
+    const { passed, skipped } = validateReport(report, manifest.workspace, shards[index], allowedSkips);
+    numPassedTests += passed;
+    numPendingTests += skipped;
+    for (const file of report.testResults) {
+      testResults.push({ ...file, name: join(root, relative(manifest.workspace, file.name)) });
+    }
+  }
+  return {
+    success: true, testResults, numPassedTests, numPendingTests,
+    numTotalTests: numPassedTests + numPendingTests, numFailedTests: 0, numTodoTests: 0,
+  };
+}
+
+export function shardArtifactName(attempt, shard) {
+  return `g1-shard-${attempt}-${shard}`;
+}
+
+export function validateIdentity(actual, expected) {
+  if (!actual || typeof actual !== 'object') throw new Error('missing execution identity');
+  for (const [field, value] of Object.entries(expected)) {
+    if (!value || actual[field] !== value) throw new Error(`execution identity mismatch: ${field}`);
+  }
+}
+
+export function checkoutIdentity(root, env = process.env) {
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+  const checkout = git('rev-parse', 'HEAD');
+  const tree = git('rev-parse', 'HEAD^{tree}');
+  const { GITHUB_ACTIONS, GITHUB_EVENT_NAME, GITHUB_EVENT_PATH, GITHUB_REF, GITHUB_REPOSITORY,
+    GITHUB_RUN_ATTEMPT, GITHUB_RUN_ID, GITHUB_SHA } = env;
+  if (GITHUB_ACTIONS !== 'true') {
+    const base = git('rev-parse', 'origin/main');
+    return {
+      repository: 'local', event: 'local', ref: git('rev-parse', '--abbrev-ref', 'HEAD'),
+      head: checkout, base, checkout, tree, mergeBase: git('merge-base', base, checkout),
+      runId: GITHUB_RUN_ID || `local-${process.pid}`, runAttempt: GITHUB_RUN_ATTEMPT || '1',
+    };
+  }
+  const payload = JSON.parse(readFileSync(GITHUB_EVENT_PATH, 'utf8'));
+  if (!['pull_request', 'push'].includes(GITHUB_EVENT_NAME) || checkout !== GITHUB_SHA ||
+      GITHUB_REPOSITORY !== payload.repository?.full_name ||
+      !GITHUB_RUN_ID || !GITHUB_RUN_ATTEMPT || !GITHUB_REF) {
+    throw new Error('Invalid Actions checkout or run identity');
+  }
+  const head = GITHUB_EVENT_NAME === 'pull_request' ? payload.pull_request.head.sha : payload.after;
+  const base = GITHUB_EVENT_NAME === 'pull_request' ? payload.pull_request.base.sha : payload.before;
+  if (GITHUB_EVENT_NAME === 'pull_request') {
+    const parents = git('show', '-s', '--format=%P', 'HEAD');
+    if (parents !== `${base} ${head}`) throw new Error('PR merge checkout does not match event base and head');
+  } else if (head !== checkout || payload.ref !== GITHUB_REF) {
+    throw new Error('Main checkout does not match push event');
+  }
+  return {
+    repository: GITHUB_REPOSITORY, event: GITHUB_EVENT_NAME, ref: GITHUB_REF, head, base,
+    mergeBase: git('merge-base', base, head), checkout, tree,
+    runId: GITHUB_RUN_ID, runAttempt: GITHUB_RUN_ATTEMPT,
+  };
+}
