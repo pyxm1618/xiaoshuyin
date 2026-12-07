@@ -8,20 +8,21 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@xiaoshuyin/contracts": "workspace:*",
-    "@xiaoshuyin/domain": "workspace:*",
+    "@ai-sdk/openai-compatible": "3.0.100",
+    "@fastify/helmet": "13.2.0",
+    "@fastify/swagger": "^9.0.0",
     "@xiaoshuyin/authorization": "workspace:*",
     "@xiaoshuyin/compliance": "workspace:*",
+    "@xiaoshuyin/contracts": "workspace:*",
+    "@xiaoshuyin/domain": "workspace:*",
+    "@xiaoshuyin/scenes": "workspace:*",
     "ai": "7.1.1",
+    "drizzle-orm": "^0.45.0",
     "fastify": "5.12.8",
     "fastify-type-provider-zod": "^7.0.0",
-    "zod": "^4.2.0",
-    "drizzle-orm": "^0.45.0",
     "pg": "^8.16.0",
     "pg-boss": "12.40.0",
-    "@fastify/swagger": "^9.0.0",
-    "@xiaoshuyin/scenes": "workspace:*",
-    "@fastify/helmet": "13.2.0"
+    "zod": "^4.2.0"
   },
   "devDependencies": {
     "@types/pg": "^8.15.0",

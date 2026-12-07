@@ -16,8 +16,11 @@
  * Provider entry and controlled fetch are counted independently.
  */
 
+import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type pg from 'pg';
-import { APICallError, NoObjectGeneratedError, Output, generateText, zodSchema } from 'ai';
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
+import { APICallError, NoObjectGeneratedError, Output, generateText, jsonSchema, zodSchema } from 'ai';
 import type { LanguageModel } from 'ai';
 import { z } from 'zod';
 import type {
@@ -25,9 +28,22 @@ import type {
   ModelRoute,
   OperationalBudget,
 } from '../task-model-registry/index.js';
-import { assessAttemptBudget } from './budget.js';
-import { validateTaskCandidate } from './candidate.js';
-import { bindTaskRequest, type AiTaskRequest, type TaskSourceRef } from './contracts.js';
+import { assessAttemptBudget, verifyA2001BudgetParameters } from './budget.js';
+import { A2001_GENERATION_SCHEMA, validateA2001Candidate, validateTaskCandidate } from './candidate.js';
+import {
+  A2001_BUDGET_CONSTRAINTS,
+  A2001_SEAM_VERSIONS,
+  bindTaskRequest,
+  isA2001Task,
+  validateA2001OrderedSources,
+  verifyA2001ExactMeasurement,
+  verifyA2001RouteAndRequest,
+  type A2001ExactMeasurement,
+  type A2001ModelSource,
+  type AiTaskRequest,
+  type PreparedA2001Request,
+  type TaskSourceRef,
+} from './contracts.js';
 import { checkTaskExecution, transitionTaskRun } from './run-store.js';
 
 type CandidateVocabulary = Parameters<typeof validateTaskCandidate>[1];
@@ -78,6 +94,15 @@ export type TaskExecutionResult =
   | { status: 'NOT_CLAIMED' }
   | { status: 'LOST' };
 
+export type A2001DispatchSeam = Readonly<{
+  prepared: PreparedA2001Request;
+  measurement: A2001ExactMeasurement;
+  /** Required for production HTTPS egress; omitted only in controlled loopback tests. */
+  apiKey?: string;
+  /** Optional controlled fetch double for loopback integration testing; production omits it. */
+  fetchTransport?: typeof fetch;
+}>;
+
 export type BoundedTaskExecution = Readonly<{
   pool: pg.Pool;
   request: AiTaskRequest;
@@ -107,7 +132,39 @@ export type BoundedTaskExecution = Readonly<{
   spent: EstimatedCostLimit | null;
   estimate: EstimatedCostLimit | null;
   signal?: AbortSignal;
+  a2001?: A2001DispatchSeam;
 }>;
+
+export type A2001BoundedTaskExecution = Readonly<{
+  pool: pg.Pool;
+  request: AiTaskRequest;
+  route: ModelRoute;
+  currentOwnerBinding: () => Promise<unknown>;
+  requiredSourceRefs: readonly TaskSourceRef[];
+  chain: OperationalBudget;
+  impact: 'ordinary' | 'highest';
+  claimMs: number;
+  budget: BoundedTaskExecution['budget'];
+  spent: EstimatedCostLimit | null;
+  estimate: EstimatedCostLimit | null;
+  signal?: AbortSignal;
+  a2001: A2001DispatchSeam;
+}>;
+
+export type PrepareA2001RequestInput = Readonly<{
+  request: AiTaskRequest;
+  route: ModelRoute;
+  orderedSources: readonly A2001ModelSource[];
+  systemPrompt: string;
+  endpointBaseUrl: string;
+  nowMs: number;
+  /** Explicit opt-in for controlled loopback HTTP testing only. */
+  allowControlledLoopback?: boolean;
+}>;
+
+export type PrepareA2001RequestResult =
+  | Readonly<{ status: 'PREPARED'; prepared: PreparedA2001Request }>
+  | Readonly<{ status: 'REFUSED'; reason: string }>;
 
 // Structural mirror of candidate.ts' closed envelope. It is only the SDK's
 // first-pass parser; validateTaskCandidate() remains the authoritative check.
@@ -133,6 +190,7 @@ type AttemptObservation =
       steps: number;
       hasToolCalls: boolean;
       rawOutput: unknown;
+      rawResponseText: string | undefined;
       inputTokens: number | undefined;
       outputTokens: number | undefined;
     }
@@ -146,6 +204,196 @@ type AttemptObservation =
       timedOut: boolean;
       cancelled: boolean;
     };
+
+type PreparedSeamToken = {
+  readonly systemPrompt: string;
+  readonly prompt: string;
+  readonly endpointBaseUrl: string;
+  readonly allowControlledLoopback: boolean;
+  consumed: boolean;
+};
+
+const preparedSeamTokens = new WeakMap<PreparedA2001Request, PreparedSeamToken>();
+
+function sha256Hex(raw: string | Buffer): string {
+  return createHash('sha256').update(raw).digest('hex');
+}
+
+function validateA2001EndpointBaseUrl(rawUrl: string, allowControlledLoopback: boolean): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) return false;
+  if (parsed.pathname !== '/compatible-mode/v1') return false;
+  if (allowControlledLoopback) {
+    return parsed.protocol === 'http:' && parsed.hostname === '127.0.0.1' && parsed.port !== '';
+  }
+  return (
+    parsed.protocol === 'https:' &&
+    parsed.port === '' &&
+    /^[a-z0-9-]+\.cn-beijing\.maas\.aliyuncs\.com$/.test(parsed.hostname)
+  );
+}
+
+function a2001TransformRequestBody(body: Record<string, unknown>): Record<string, unknown> {
+  const { max_tokens, ...rest } = body;
+  if (max_tokens !== A2001_BUDGET_CONSTRAINTS.reservedOutputTokens) {
+    throw new Error('A2001 adapter requires exact 512 output reservation before mapping to 502');
+  }
+  return {
+    ...rest,
+    max_completion_tokens: A2001_BUDGET_CONSTRAINTS.wireMaxCompletionTokens,
+    enable_thinking: false,
+  };
+}
+
+function verifySerializedA2001Body(
+  bodyText: string,
+  expectedSystem: string,
+  expectedPrompt: string,
+): boolean {
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(bodyText) as Record<string, unknown>;
+  } catch {
+    return false;
+  }
+  const responseFormat = parsed.response_format as
+    | { type?: unknown; json_schema?: { strict?: unknown; schema?: unknown; name?: unknown } }
+    | undefined;
+  return (
+    parsed.model === A2001_SEAM_VERSIONS.modelId &&
+    parsed.enable_thinking === false &&
+    parsed.max_tokens === undefined &&
+    parsed.max_completion_tokens === A2001_BUDGET_CONSTRAINTS.wireMaxCompletionTokens &&
+    parsed.tools === undefined &&
+    responseFormat?.type === 'json_schema' &&
+    responseFormat.json_schema?.strict === true &&
+    responseFormat.json_schema?.name === 'bounded_task_candidate' &&
+    isDeepStrictEqual(responseFormat.json_schema?.schema, A2001_GENERATION_SCHEMA) &&
+    isDeepStrictEqual(parsed.messages, [
+      { role: 'system', content: expectedSystem },
+      { role: 'user', content: expectedPrompt },
+    ])
+  );
+}
+
+/**
+ * S1: Serialize the final A2001 request using the pinned AI SDK + OpenAI-compatible
+ * adapter without any outbound network call, returning an immutable UTF-8 snapshot.
+ */
+export async function prepareA2001Request(
+  input: PrepareA2001RequestInput,
+): Promise<PrepareA2001RequestResult> {
+  if (bindTaskRequest(input.request, input.request, input.nowMs).status !== 'CURRENT') {
+    return { status: 'REFUSED', reason: 'A2001_REQUEST_BINDING_INVALID' };
+  }
+  if (!verifyA2001RouteAndRequest(input.request, input.route)) {
+    return { status: 'REFUSED', reason: 'A2001_ROUTE_OR_REQUEST_MISMATCH' };
+  }
+  if (sha256Hex(input.systemPrompt) !== A2001_SEAM_VERSIONS.promptSha256) {
+    return { status: 'REFUSED', reason: 'A2001_SYSTEM_PROMPT_MISMATCH' };
+  }
+  const allowControlledLoopback = input.allowControlledLoopback === true;
+  if (!validateA2001EndpointBaseUrl(input.endpointBaseUrl, allowControlledLoopback)) {
+    return { status: 'REFUSED', reason: 'A2001_ENDPOINT_REFUSED' };
+  }
+  const validatedSources = validateA2001OrderedSources(input.orderedSources, input.request.sources);
+  if (validatedSources.status !== 'VALID') {
+    return { status: 'REFUSED', reason: 'A2001_SOURCES_INVALID' };
+  }
+
+  const prompt = JSON.stringify(
+    validatedSources.sources.map(({ role, id, version, body }) => ({ role, id, version, body })),
+  );
+  const expectedEndpoint = `${input.endpointBaseUrl}/chat/completions`;
+  const preflightStop = new Error('A2001_PREFLIGHT_CAPTURE_STOP');
+  let capturedBody: string | undefined;
+
+  const provider = createOpenAICompatible({
+    name: A2001_SEAM_VERSIONS.provider,
+    baseURL: input.endpointBaseUrl,
+    apiKey: 'offline-preflight-placeholder',
+    supportsStructuredOutputs: true,
+    transformRequestBody: a2001TransformRequestBody,
+    fetch: async (url, init) => {
+      if (capturedBody !== undefined) throw new Error('A2001 preflight captured more than once');
+      if (String(url) !== expectedEndpoint || init?.method !== 'POST' || typeof init.body !== 'string') {
+        throw new Error('A2001 preflight observed malformed transport input');
+      }
+      if (!verifySerializedA2001Body(init.body, input.systemPrompt, prompt)) {
+        throw new Error('A2001 preflight serialized body failed contract check');
+      }
+      capturedBody = init.body;
+      throw preflightStop;
+    },
+  });
+
+  try {
+    await generateText({
+      model: provider(input.route.modelId),
+      system: input.systemPrompt,
+      prompt,
+      maxRetries: 0,
+      maxOutputTokens: A2001_BUDGET_CONSTRAINTS.reservedOutputTokens,
+      output: Output.object({
+        schema: jsonSchema(A2001_GENERATION_SCHEMA),
+        name: 'bounded_task_candidate',
+      }),
+    });
+    return { status: 'REFUSED', reason: 'A2001_PREFLIGHT_DID_NOT_CAPTURE' };
+  } catch (error) {
+    const cause = error && typeof error === 'object' ? (error as { cause?: unknown }).cause : undefined;
+    if (error !== preflightStop && cause !== preflightStop) {
+      return { status: 'REFUSED', reason: 'A2001_PREFLIGHT_SERIALIZATION_FAILED' };
+    }
+  }
+
+  if (typeof capturedBody !== 'string') {
+    return { status: 'REFUSED', reason: 'A2001_PREFLIGHT_MISSING_BODY' };
+  }
+
+  const prepared: PreparedA2001Request = Object.freeze({
+    seamVersion: A2001_SEAM_VERSIONS.seamVersion,
+    serializerIdentity: A2001_SEAM_VERSIONS.serializerIdentity,
+    requestBody: capturedBody,
+    byteLength: Buffer.byteLength(capturedBody, 'utf8'),
+    bodySha256: sha256Hex(capturedBody),
+    endpoint: expectedEndpoint,
+    wireOutputCap: A2001_BUDGET_CONSTRAINTS.wireMaxCompletionTokens,
+    reservedOutputTokens: A2001_BUDGET_CONSTRAINTS.reservedOutputTokens,
+    sourceAttribution: validatedSources.attribution,
+    bindings: Object.freeze({
+      provider: input.route.provider,
+      region: input.route.region,
+      modelId: input.route.modelId,
+      modelRevision: input.route.modelVersionOrRevision,
+      routeVersion: input.route.routeVersion,
+      taskContractVersion: A2001_SEAM_VERSIONS.taskContractVersion,
+      sourcePolicyVersion: A2001_SEAM_VERSIONS.sourcePolicyVersion,
+      promptVersion: input.request.promptVersion,
+      promptSha256: A2001_SEAM_VERSIONS.promptSha256,
+      generationSchemaSha256: A2001_SEAM_VERSIONS.generationSchemaSha256,
+      acceptanceSchemaSha256: A2001_SEAM_VERSIONS.acceptanceSchemaSha256,
+      sessionExpiresAt: input.request.sessionExpiresAt,
+      caseVersion: input.request.caseVersion,
+      inputRevision: input.request.inputRevision,
+      contextRevision: input.request.contextRevision,
+      sources: input.request.sources,
+    }),
+  });
+  preparedSeamTokens.set(prepared, {
+    systemPrompt: input.systemPrompt,
+    prompt,
+    endpointBaseUrl: input.endpointBaseUrl,
+    allowControlledLoopback,
+    consumed: false,
+  });
+  return { status: 'PREPARED', prepared };
+}
 
 const TIMEOUT = Symbol('task-runtime-timeout');
 
@@ -182,10 +430,12 @@ function routeModelConsistent(
   request: AiTaskRequest,
   route: ModelRoute,
   model: LanguageModel,
+  isA2001Adapter = false,
 ): boolean {
   // Reject opaque provider-string model ids: only an explicit model object with a
   // verifiable identity may be dispatched here.
   if (typeof model !== 'object' || model === null) return false;
+  const expectedProvider = isA2001Adapter ? `${route.provider}.chat` : route.provider;
   return (
     route.taskRole === request.taskRole &&
     route.routeVersion === request.modelRouteVersion &&
@@ -196,7 +446,7 @@ function routeModelConsistent(
     route.streaming === false &&
     route.toolCalling === false &&
     route.fallbackPolicy === 'NONE' &&
-    model.provider === route.provider &&
+    model.provider === expectedProvider &&
     model.modelId === route.modelId
   );
 }
@@ -259,6 +509,8 @@ async function finishInterrupted(
 async function dispatchOnce(
   opts: BoundedTaskExecution,
   timeoutMs: number,
+  nowMs: () => number,
+  a2001Token?: PreparedSeamToken,
 ): Promise<AttemptObservation> {
   const controller = new AbortController();
   const external = opts.signal;
@@ -267,6 +519,7 @@ async function dispatchOnce(
   let transportResponded = false;
   let rejectedToolResponse: AttemptObservation | undefined;
   let timedOut = false;
+  let rawResponseText: string | undefined;
   const deadline = performance.now() + timeoutMs;
 
   const ensureLive = () => {
@@ -279,12 +532,50 @@ async function dispatchOnce(
   const transport: typeof fetch = async (input, init) => {
     ensureLive();
     if (transportCalls !== 0) throw new Error('AI task transport already used for this attempt');
+    let outgoingInit: RequestInit = { ...init, redirect: 'manual', signal: controller.signal };
+    let underlyingFetch: typeof fetch = fetch;
+    if (opts.a2001 && a2001Token) {
+      const { prepared, fetchTransport } = opts.a2001;
+      if (String(input) !== prepared.endpoint || init?.method !== 'POST' || typeof init.body !== 'string') {
+        throw new Error('A2001 transport endpoint, method or body type drifted before dispatch');
+      }
+      const bodySnapshot = init.body;
+      if (
+        bodySnapshot !== prepared.requestBody ||
+        Buffer.byteLength(bodySnapshot, 'utf8') !== prepared.byteLength ||
+        sha256Hex(bodySnapshot) !== prepared.bodySha256 ||
+        !verifySerializedA2001Body(bodySnapshot, a2001Token.systemPrompt, a2001Token.prompt)
+      ) {
+        throw new Error('A2001 request bytes drifted from prepared snapshot before dispatch');
+      }
+      if (a2001Token.allowControlledLoopback) {
+        if (!fetchTransport) throw new Error('A2001 loopback endpoint requires controlled fetchTransport');
+        underlyingFetch = fetchTransport;
+      } else if (fetchTransport) {
+        underlyingFetch = fetchTransport;
+      }
+      if ((await freshBindingStatus(opts, nowMs)) !== 'CURRENT') {
+        throw new Error('A2001 owner binding became stale before dispatch');
+      }
+      ensureLive();
+      outgoingInit = { ...init, body: bodySnapshot, redirect: 'manual', signal: controller.signal };
+    }
     transportCalls += 1;
-    const response = await fetch(input, { ...init, redirect: 'manual', signal: controller.signal });
+    const response = await underlyingFetch(input, outgoingInit);
     transportResponded = true;
     if (response.status >= 300 && response.status < 400) {
       await response.body?.cancel();
       throw new Error('Redirect refused by bounded AI task transport');
+    }
+    if (opts.a2001) {
+      try {
+        const cloned = response.clone();
+        const bodyJson = await cloned.json() as { choices?: Array<{ message?: { content?: unknown } }> };
+        const content = bodyJson?.choices?.[0]?.message?.content;
+        if (typeof content === 'string') rawResponseText = content;
+      } catch {
+        // Non-JSON or malformed error body is handled by the SDK / validator path.
+      }
     }
     return response;
   };
@@ -296,8 +587,18 @@ async function dispatchOnce(
 
   try {
     ensureLive();
-    const model = opts.createModel(transport);
-    if (!routeModelConsistent(opts.request, opts.route, model) ||
+    const isA2001 = Boolean(opts.a2001 && a2001Token);
+    const model = isA2001
+      ? createOpenAICompatible({
+          name: A2001_SEAM_VERSIONS.provider,
+          baseURL: a2001Token!.endpointBaseUrl,
+          apiKey: opts.a2001!.apiKey ?? (a2001Token!.allowControlledLoopback ? 'offline-local-key' : ''),
+          supportsStructuredOutputs: true,
+          transformRequestBody: a2001TransformRequestBody,
+          fetch: transport,
+        })(opts.route.modelId)
+      : opts.createModel(transport);
+    if (!routeModelConsistent(opts.request, opts.route, model, isA2001) ||
         typeof model !== 'object' || model.specificationVersion !== 'v4') {
       throw new Error('AI task model does not match its admitted route');
     }
@@ -317,18 +618,22 @@ async function dispatchOnce(
             rejectedToolResponse = {
               outcome: 'RESPONSE', dispatched: true, providerCalls, transportCalls,
               finishReason: response.finishReason.unified, steps: 1, hasToolCalls: true,
-              rawOutput: undefined, inputTokens: response.usage.inputTokens.total,
+              rawOutput: undefined, rawResponseText, inputTokens: response.usage.inputTokens.total,
               outputTokens: response.usage.outputTokens.total,
             };
           }
           return response;
         },
       },
-      output: Output.object({ schema: zodSchema(sdkCandidateEnvelope), name: 'bounded_task_candidate' }),
-      prompt: opts.prompt,
-      ...(opts.system ? { system: opts.system } : {}),
+      output: isA2001
+        ? Output.object({ schema: jsonSchema(A2001_GENERATION_SCHEMA), name: 'bounded_task_candidate' })
+        : Output.object({ schema: zodSchema(sdkCandidateEnvelope), name: 'bounded_task_candidate' }),
+      prompt: isA2001 ? a2001Token!.prompt : opts.prompt,
+      ...(isA2001 ? { system: a2001Token!.systemPrompt } : opts.system ? { system: opts.system } : {}),
       maxRetries: 0,
-      maxOutputTokens: Math.min(opts.route.maxTokens, opts.budget.outputTokens),
+      maxOutputTokens: isA2001
+        ? A2001_BUDGET_CONSTRAINTS.reservedOutputTokens
+        : Math.min(opts.route.maxTokens, opts.budget.outputTokens),
       abortSignal: controller.signal,
     });
     const timeout = new Promise<never>((_, reject) => {
@@ -354,6 +659,7 @@ async function dispatchOnce(
       steps: result.steps.length,
       hasToolCalls: rejectedToolResponse !== undefined,
       rawOutput,
+      rawResponseText,
       inputTokens: result.usage.inputTokens,
       outputTokens: result.usage.outputTokens,
     };
@@ -401,6 +707,7 @@ async function dispatchReservedAttempt(
   nowMs: () => number,
   timeoutMs: number,
   acceptedMs: number,
+  a2001Token?: PreparedSeamToken,
 ): Promise<TaskExecutionResult | { startedAt: Date; observation: AttemptObservation }> {
   const binding = await freshBindingStatus(opts, nowMs);
   if (opts.signal?.aborted) return finishInterrupted(opts, scope, fence, attempt, 'CANCELLED');
@@ -423,7 +730,7 @@ async function dispatchReservedAttempt(
   const remaining = Math.min(attemptRemaining, fenceRemaining);
   if (remaining <= 0) return finishFailure(opts, scope, fence, attempt, 'TIMEOUT');
   const startedAt = new Date(gate.checked_ms);
-  const observation = await dispatchOnce(opts, remaining);
+  const observation = await dispatchOnce(opts, remaining, nowMs, a2001Token);
   if (observation.outcome === 'ERROR' && observation.timedOut && !observation.cancelled &&
       fenceRemaining <= attemptRemaining) {
     return { status: 'LOST' };
@@ -445,15 +752,61 @@ export async function executeBoundedTaskCandidate(
     return finishInterrupted(opts, scope, fence, 0, 'CANCELLED');
   }
 
-  const preflightTransport: typeof fetch = async () => {
-    throw new Error('AI task model preflight cannot send');
-  };
-  try {
-    if (!routeModelConsistent(opts.request, opts.route, opts.createModel(preflightTransport))) {
+  const isA2001 = isA2001Task(opts.request, opts.route);
+  if (isA2001 && !opts.a2001) {
+    // A2001 never accepts caller-supplied token counts or generic envelope alone.
+    return finishFailure(opts, scope, fence, 0, 'EXECUTION_FAILED');
+  }
+  if (!isA2001 && opts.a2001) {
+    return finishFailure(opts, scope, fence, 0, 'EXECUTION_FAILED');
+  }
+
+  let a2001Token: PreparedSeamToken | undefined;
+  if (isA2001 && opts.a2001) {
+    const token = preparedSeamTokens.get(opts.a2001.prepared);
+    if (!token || token.consumed) {
       return finishFailure(opts, scope, fence, 0, 'EXECUTION_FAILED');
     }
-  } catch {
-    return finishFailure(opts, scope, fence, 0, 'EXECUTION_FAILED');
+    token.consumed = true;
+    if (!token.allowControlledLoopback && !opts.a2001.apiKey?.trim()) {
+      return finishFailure(opts, scope, fence, 0, 'EXECUTION_FAILED');
+    }
+    if (token.allowControlledLoopback && !opts.a2001.fetchTransport) {
+      return finishFailure(opts, scope, fence, 0, 'EXECUTION_FAILED');
+    }
+    const measuredCheck = verifyA2001ExactMeasurement(
+      opts.a2001.prepared,
+      opts.a2001.measurement,
+      opts.request,
+      opts.route,
+    );
+    if (measuredCheck.status !== 'VALID') {
+      const reason = measuredCheck.reason === 'A2001_CAP_EXCEEDED' ? 'BUDGET_EXHAUSTED' : 'EXECUTION_FAILED';
+      return finishFailure(opts, scope, fence, 0, reason);
+    }
+    const budgetCheck = verifyA2001BudgetParameters({
+      route: opts.route,
+      chain: opts.chain,
+      measurement: measuredCheck.measurement,
+      budget: opts.budget,
+      spent: opts.spent,
+      estimate: opts.estimate,
+    });
+    if (budgetCheck.status !== 'VALID') {
+      return finishFailure(opts, scope, fence, 0, 'BUDGET_EXHAUSTED');
+    }
+    a2001Token = token;
+  } else {
+    const preflightTransport: typeof fetch = async () => {
+      throw new Error('AI task model preflight cannot send');
+    };
+    try {
+      if (!routeModelConsistent(opts.request, opts.route, opts.createModel(preflightTransport))) {
+        return finishFailure(opts, scope, fence, 0, 'EXECUTION_FAILED');
+      }
+    } catch {
+      return finishFailure(opts, scope, fence, 0, 'EXECUTION_FAILED');
+    }
   }
 
   const initial = await checkTaskExecution(opts.pool, opts.request, fence, 0);
@@ -509,12 +862,13 @@ export async function executeBoundedTaskCandidate(
   }
 
   let attempt = 1;
-  let dispatch = await dispatchReservedAttempt(opts, scope, fence, attempt, nowMs, firstBudget.timeoutMs, initial.accepted_ms);
+  let dispatch = await dispatchReservedAttempt(opts, scope, fence, attempt, nowMs, firstBudget.timeoutMs, initial.accepted_ms, a2001Token);
   if ('status' in dispatch) return dispatch;
   let { startedAt, observation } = dispatch;
 
   // One safe retry, only for a proven no-send failure, at most two attempts total.
   if (
+    !a2001Token &&
     observation.outcome === 'ERROR' &&
     !observation.cancelled && !observation.timedOut &&
     observation.transportCalls === 0 &&
@@ -526,6 +880,9 @@ export async function executeBoundedTaskCandidate(
     const retryBinding = await freshBindingStatus(opts, nowMs);
     if (opts.signal?.aborted) return finishInterrupted(opts, scope, fence, attempt, 'CANCELLED');
     if (retryBinding !== 'CURRENT') return finishStale(opts, scope, fence, attempt);
+    const preflightTransport: typeof fetch = async () => {
+      throw new Error('AI task model preflight cannot send');
+    };
     try {
       if (!routeModelConsistent(opts.request, opts.route, opts.createModel(preflightTransport))) {
         return finishFailure(opts, scope, fence, attempt, 'EXECUTION_FAILED');
@@ -615,12 +972,29 @@ export async function executeBoundedTaskCandidate(
     });
   }
 
-  const validation = validateTaskCandidate(
-    observation.rawOutput,
-    opts.vocabulary,
-    opts.request.sources,
-    opts.requiredSourceRefs,
-  );
+  if (a2001Token && opts.a2001 && observation.inputTokens !== undefined &&
+      observation.inputTokens !== opts.a2001.measurement.inputTokens) {
+    const measured = measuredFromUsage(observation.inputTokens, observation.outputTokens);
+    return finishFailure(opts, scope, fence, attempt, 'INVALID_CANDIDATE', {
+      responseObserved: true,
+      startedAt,
+      ...(measured ? { measuredTokens: measured } : {}),
+    });
+  }
+
+  const validation = a2001Token
+    ? validateA2001Candidate(
+        observation.rawOutput,
+        opts.request.sources,
+        opts.requiredSourceRefs,
+        observation.rawResponseText,
+      )
+    : validateTaskCandidate(
+        observation.rawOutput,
+        opts.vocabulary,
+        opts.request.sources,
+        opts.requiredSourceRefs,
+      );
   if (validation.status !== 'VALID') {
     const measured = measuredFromUsage(observation.inputTokens, observation.outputTokens);
     return finishFailure(opts, scope, fence, attempt, 'INVALID_CANDIDATE', {
@@ -677,4 +1051,24 @@ export async function executeBoundedTaskCandidate(
     startedAt: startedAt.toISOString(),
     completedAt: finished.completed_at.toISOString(),
   };
+}
+
+/** Named A2001 entry requiring S1 Prepared + S2 ExactMeasurement (never raw caller token counts). */
+export async function executeA2001TaskCandidate(
+  opts: A2001BoundedTaskExecution,
+): Promise<TaskExecutionResult> {
+  return executeBoundedTaskCandidate({
+    ...opts,
+    createModel: () => {
+      throw new Error('A2001 seam uses its pinned OpenAI-compatible adapter exclusively');
+    },
+    prompt: '',
+    vocabulary: {
+      actions: [],
+      riskLevels: [],
+      signals: [],
+      evidence: [],
+      responseModes: [],
+    },
+  });
 }
