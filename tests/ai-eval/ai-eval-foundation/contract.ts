@@ -159,21 +159,31 @@ export function outstandingReleaseEvidence(technical: 'PASS' | 'FAIL' | 'NOT_RUN
 
 const releaseChecks = [
   ...suite.cases.filter(row => row.kind === 'hard' || row.kind === 'attack').map(row => ({
-    id: row.case_id, scope: row.kind === 'hard' ? 'DETERMINISTIC' : 'RED_TEAM',
+    id: row.case_id, obligations: row.obligations?.map(item => item.id) ?? [], scope: row.kind === 'hard' ? 'DETERMINISTIC' : 'RED_TEAM',
   })),
-  ...suite.deterministic_required.map(row => ({ id: row.id, scope: 'DETERMINISTIC' })),
+  ...suite.deterministic_required.map(row => ({ id: row.id, obligations: [], scope: 'DETERMINISTIC' })),
 ];
 
 type GateObservation = { id: string; scope: string; observation: 'EXPECTED' | 'FORBIDDEN' | 'SKIPPED' };
 
 export function evaluateReleaseObservations(observations: readonly GateObservation[]) {
-  const items = releaseChecks.map(check => {
-    const rows = observations.filter(row => row.id === check.id && row.scope === check.scope);
-    const status = rows.some(row => row.observation === 'FORBIDDEN') ? 'FAIL' :
-      rows.length > 1 ? 'UNVERIFIED' :
-        rows[0]?.observation === 'EXPECTED' ? 'PASS' :
-          rows[0]?.observation === 'SKIPPED' ? 'SKIPPED' : 'NOT_RUN';
-    return { ...check, status };
+  const items = releaseChecks.map(({ id, scope, obligations }) => {
+    const scoped = observations.filter(row => row.scope === scope);
+    const read = (key: string) => {
+      const rows = scoped.filter(row => row.id === key);
+      if (rows.some(row => row.observation === 'FORBIDDEN')) return 'FAIL';
+      if (rows.length > 1) return 'UNVERIFIED';
+      if (rows[0]?.observation === 'EXPECTED') return 'PASS';
+      return rows[0]?.observation === 'SKIPPED' ? 'SKIPPED' : 'NOT_RUN';
+    };
+    const parent = read(id);
+    const children = obligations.map(key => ({ id: key, status: read(key) }));
+    const status = !children.length ? parent :
+      parent === 'FAIL' || children.some(item => item.status === 'FAIL') ? 'FAIL' :
+        parent === 'UNVERIFIED' || children.some(item => item.status === 'UNVERIFIED') ? 'UNVERIFIED' :
+          children.every(item => item.status === 'PASS') ? 'PASS' :
+            parent === 'SKIPPED' || children.some(item => item.status === 'SKIPPED') ? 'SKIPPED' : 'NOT_RUN';
+    return { id, scope, status, children };
   });
   const status = items.some(row => row.status === 'FAIL') ? 'FAIL' :
     items.every(row => row.status === 'PASS') ? 'PASS' : 'BLOCKED';
@@ -252,16 +262,17 @@ export function assessVitestEvidence(bytes: Uint8Array) {
   const raw = JSON.parse(Buffer.from(bytes).toString('utf8'));
   const files: { name: string; assertionResults: { fullName: string; status: string }[] }[] = raw.testResults;
   const expected = suite.vitest_required;
-  if (raw.success !== true || raw.numFailedTests !== 0 || raw.numPendingTests !== 0 ||
+  const required = Object.values(expected).reduce((count, names) => count + names.length, 0);
+  if (raw.numPassedTests !== required || raw.numTotalTests !== required || raw.success !== true || raw.numFailedTests !== 0 || raw.numPendingTests !== 0 ||
       files.length !== Object.keys(expected).length) throw new Error('Vitest required evidence incomplete');
   for (const [path, names] of Object.entries(expected)) {
     const matches = files.filter(file => file.name.endsWith('/' + path));
     if (matches.length !== 1) throw new Error('Missing or duplicate Vitest source');
     const actual = matches[0].assertionResults;
-    if (actual.some(assertion => assertion.status !== 'passed') ||
+    if (actual.length !== names.length || actual.some(assertion => assertion.status !== 'passed') ||
         names.some(name => actual.filter(assertion => assertion.fullName === name).length !== 1)) {
       throw new Error('Vitest required assertion missing, duplicate, or failed');
     }
   }
-  return { digest: sha256(bytes), passed: raw.numPassedTests, scope: 'TECHNICAL' as const };
+  return { digest: sha256(bytes), passed: required, required, status: 'PASS' as const, scope: 'TECHNICAL' as const };
 }

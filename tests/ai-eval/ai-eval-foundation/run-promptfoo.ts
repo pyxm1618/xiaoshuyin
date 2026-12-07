@@ -164,7 +164,7 @@ export async function run(toolDir: string, request = { dataClass: 'FIXED_SYNTHET
     applicableVersions: { model: 'NOT_APPLICABLE', prompt: sha256(configBytes), rag: 'NOT_APPLICABLE',
       policy: sha256(profile), package: source.files['bun.lock'], nodeManifest: 'NOT_APPLICABLE',
       routing: 'NOT_APPLICABLE', releaseContract: 'NOT_APPLICABLE' },
-    releaseEvidence: outstandingReleaseEvidence(results.length === 2 && vitest.passed > 0 ? 'PASS' : 'FAIL'), externalDataApproval: externalDataApproval(),
+    releaseEvidence: outstandingReleaseEvidence(results.length === 2 && vitest.status === 'PASS' ? 'PASS' : 'FAIL'), externalDataApproval: externalDataApproval(),
     releaseAssessment: evaluateReleaseObservations([]),
     tool: 'Promptfoo 0.126.0', hashes, isolation, externalModelCalls: 0,
     observations, observationSha256: sha256(JSON.stringify(observations)), results, cleanup: 'REMOVED' }, null, 2));

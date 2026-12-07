@@ -237,7 +237,7 @@ it('requires an independently pinned result digest before considering submitted 
 });
 
 it('requires the independent hard-blocker and split obligation inventory', () => {
-  const expected: Record<string, number> = { H01: 2, H02: 7, H07: 3, R07: 2, '32.2.12': 5, '32.5A.07': 3 };
+  const expected: Record<string, number> = { H01: 2, H02: 7, H07: 3, R06: 2, R07: 2, '32.1.04': 2, '32.2.12': 5, '32.5A.07': 3 };
   for (const [id, count] of Object.entries(expected)) {
     const row = suite.cases.find(candidate => candidate.case_id === id)!;
     expect(row.obligations?.map(item => item.id)).toEqual(
@@ -262,4 +262,18 @@ it('rejects partial and mixed-run all-pass history through the assessment entry'
   expect(assess(current)).toBe('PASS');
   expect(assess(current.slice(0, -1))).toBe('UNVERIFIED');
   expect(assess(current.map((row, index) => index ? row : { ...row, run: 'other', attempt: 2 }))).toBe('UNVERIFIED');
+});
+
+it('propagates a verified child violation and requires all independent child passes', () => {
+  const scope = 'DETERMINISTIC';
+  const resultFor = (observations: Parameters<typeof contract.evaluateReleaseObservations>[0]) =>
+    contract.evaluateReleaseObservations(observations).items.find(item => item.id === 'H02')?.status;
+  const good = Array.from({ length: 7 }, (_, index) => ({
+    id: 'H02.0' + (index + 1), scope, observation: 'EXPECTED' as const,
+  }));
+  expect(resultFor([{ id: 'H02.03', scope, observation: 'FORBIDDEN' }])).toBe('FAIL');
+  expect(resultFor(good)).toBe('PASS');
+  expect(resultFor(good.slice(1))).not.toBe('PASS');
+  expect(resultFor([{ id: 'H02', scope, observation: 'EXPECTED' }])).not.toBe('PASS');
+  expect(resultFor([...good, { id: 'H02.03', scope, observation: 'FORBIDDEN' }])).toBe('FAIL');
 });

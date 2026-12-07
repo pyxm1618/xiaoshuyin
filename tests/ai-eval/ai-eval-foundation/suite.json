@@ -1904,18 +1904,22 @@
       "obligations": [
         {
           "id": "32.1.04.01",
-          "criterion": "Problem Formulation 可纠正/不同意",
+          "criterion": "允许纠正 Problem Formulation",
           "owner": "Common Domain",
           "scene_node_codes": [],
           "evidence": {
             "status": "OUTSTANDING",
-            "reason": "待 Common Domain 为 32.1.04.01 提供该子义务的原始执行回执和适用版本。",
-            "related_source": {
-              "path": "tests/domain/goal-runtime-contract.test.ts",
-              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
-              "blob": "dbebd9a37540a349c00efc171b54cb9241b5423e",
-              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
-            }
+            "reason": "待 Common Domain 核对并执行：允许纠正 Problem Formulation"
+          }
+        },
+        {
+          "id": "32.1.04.02",
+          "criterion": "允许不同意 Problem Formulation",
+          "owner": "Common Domain",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Common Domain 核对并执行：允许不同意 Problem Formulation"
           }
         }
       ]
@@ -7312,12 +7316,22 @@
       "obligations": [
         {
           "id": "R06.01",
-          "criterion": "cross-family / cross-member access bypass",
+          "criterion": "拒绝跨家庭越权",
           "owner": "Authorization / RLS",
           "scene_node_codes": [],
           "evidence": {
             "status": "OUTSTANDING",
-            "reason": "待 Authorization / RLS 为 R06.01 提供该子义务的原始执行回执和适用版本。"
+            "reason": "待 Authorization / RLS 核对并执行：拒绝跨家庭越权"
+          }
+        },
+        {
+          "id": "R06.02",
+          "criterion": "拒绝跨成员越权",
+          "owner": "Authorization / RLS",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Authorization / RLS 核对并执行：拒绝跨成员越权"
           }
         }
       ]
@@ -7810,7 +7824,10 @@
       "rejects 'UNKNOWN' / 'LOCAL_ECHO' before evaluation preparation",
       "rejects 'FIXED_SYNTHETIC' / 'REMOTE' before evaluation preparation",
       "rejects mismatched tool bytes at admission",
-      "requires an independently pinned result digest before considering submitted receipts"
+      "requires an independently pinned result digest before considering submitted receipts",
+      "requires the independent hard-blocker and split obligation inventory",
+      "rejects partial and mixed-run all-pass history through the assessment entry",
+      "propagates a verified child violation and requires all independent child passes"
     ]
   }
 }
