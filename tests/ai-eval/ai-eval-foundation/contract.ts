@@ -194,7 +194,6 @@ export function externalDataApproval() {
 
 type PromptfooCase = {
   testCase: { description: string };
-  vars: { slice33Binding?: string };
   provider: { id: string };
   response: { output: string };
   gradingResult: { componentResults: { pass: boolean; assertion: { type: string } }[] };
@@ -218,10 +217,10 @@ function assessPromptfooEvidence(bytes: Uint8Array, digest: string, mode: 'posit
   }
   const assertions = observations.map(observation => {
     const fixture = fixed.get(observation.case_id);
-    const matches = rows.filter(row => row.testCase.description === observation.case_id);
+    const matches = rows.filter(row => row.testCase.description === observation.case_id + '@' + binding);
     const row = matches[0];
     if (!fixture || fixture.digest !== observation.fixture_sha256 || fixture.expected !== observation.status ||
-        matches.length !== 1 || row.vars?.slice33Binding !== binding || row.provider.id !== 'echo' || row.response.output !== JSON.stringify(observation)) {
+        matches.length !== 1 || row.provider.id !== 'echo' || row.response.output !== JSON.stringify(observation)) {
       throw new Error('Promptfoo observation does not match the fixed technical case');
     }
     const components = row.gradingResult.componentResults.map(component => ({
