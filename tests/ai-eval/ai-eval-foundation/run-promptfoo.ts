@@ -138,7 +138,7 @@ export async function run(toolDir: string, request = { dataClass: 'FIXED_SYNTHET
       const resultPath = join(dir, 'result.json');
       const binding = sha256(JSON.stringify({ batch, attempt: 1, mode, source, versions, vitestDigest: vitest.digest }));
       const testsBytes = JSON.stringify(makeTests(observations, mode).map(row => ({
-        ...row, metadata: { slice33Binding: binding },
+        ...row, vars: { ...row.vars, slice33Binding: binding },
       })));
       writeFileSync(testsPath, testsBytes);
       const args = ['-p', profile, node, entry, 'eval', '-c', configPath, '-t', testsPath, '--no-cache', '-o', resultPath];
