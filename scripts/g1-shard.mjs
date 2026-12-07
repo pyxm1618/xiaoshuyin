@@ -19,10 +19,11 @@ async function main() {
   mkdirSync(directory);
   const reportPath = join(directory, 'vitest-results.json');
   console.log(`G1 shard ${shard}/${count}, ${files.size} files, identity=${JSON.stringify(identity)}`);
-  const code = await runVerificationCommand('G1 ' + shard + '/' + count, 'bunx', [
+  const code = await runVerificationCommand('bunx', [
     'vitest', 'run', '--allowOnly=false', '--retry=0', '--maxWorkers=1',
     '--reporter=verbose', '--reporter=json', `--outputFile.json=${reportPath}`, ...files,
   ], {
+    label: `G1 ${shard}/${count}`,
     cwd: root,
     env: { ...process.env, COVERAGE_EXECUTION_EVIDENCE: reportPath },
     timeout: 1_800_000,
