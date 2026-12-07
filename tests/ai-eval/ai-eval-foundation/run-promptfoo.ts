@@ -1,10 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import suite from './suite.json';
-import { observeCandidateFixtures, sha256, outstandingReleaseEvidence, externalDataApproval, evaluateReleaseObservations, assessEvidence } from './contract.js';
+import { observeCandidateFixtures, sha256, outstandingReleaseEvidence, externalDataApproval, evaluateReleaseObservations, assessEvidence, assessVitestEvidence } from './contract.js';
 
 const profile = '(version 1) (allow default) (deny network*)';
 const sandbox = '/usr/bin/sandbox-exec';
@@ -114,7 +115,20 @@ export async function run(toolDir: string, request = { dataClass: 'FIXED_SYNTHET
   }
   const root = mkdtempSync(join(tmpdir(), 'xsy-s33-'));
   const results = [];
+  const batch = randomUUID();
+  const versions = { node: hashes.node, prompt: sha256(configBytes), policy: sha256(profile),
+    package: source.files['bun.lock'], promptfooLock: hashes.lock, promptfooEntry: hashes.entry };
+  let vitest: ReturnType<typeof assessVitestEvidence>;
+  let vitestRawBase64: string;
   try {
+    const vitestPath = join(root, 'vitest.json');
+    const vitestProcess = spawnSync(process.execPath, ['run', 'vitest', 'run',
+      'tests/ai-eval/ai-eval-foundation/foundation.test.ts', 'tests/ai/task-runtime-budget-candidate.test.ts',
+      '--reporter=json', '--outputFile=' + vitestPath], { timeout: 120000, stdio: 'pipe' });
+    if (vitestProcess.status !== 0) throw new Error('Required bounded Vitest execution failed');
+    const vitestBytes = readFileSync(vitestPath);
+    vitest = assessVitestEvidence(vitestBytes);
+    vitestRawBase64 = vitestBytes.toString('base64');
     const configPath = join(root, 'promptfoo.yaml');
     writeFileSync(configPath, configBytes);
     for (const mode of ['positive', 'negative'] as const) {
@@ -122,7 +136,10 @@ export async function run(toolDir: string, request = { dataClass: 'FIXED_SYNTHET
       mkdirSync(dir);
       const testsPath = join(dir, 'tests.json');
       const resultPath = join(dir, 'result.json');
-      const testsBytes = JSON.stringify(makeTests(observations, mode));
+      const binding = sha256(JSON.stringify({ batch, attempt: 1, mode, source, versions, vitestDigest: vitest.digest }));
+      const testsBytes = JSON.stringify(makeTests(observations, mode).map(row => ({
+        ...row, metadata: { slice33Binding: binding },
+      })));
       writeFileSync(testsPath, testsBytes);
       const args = ['-p', profile, node, entry, 'eval', '-c', configPath, '-t', testsPath, '--no-cache', '-o', resultPath];
       const result = spawnSync(sandbox, args, {
@@ -135,19 +152,19 @@ export async function run(toolDir: string, request = { dataClass: 'FIXED_SYNTHET
       const negative = mode === 'negative';
       if (result.status !== (negative ? 100 : 0)) throw new Error(`Unexpected ${mode} Promptfoo exit ${result.status}: ${result.error?.name ?? 'exit'}`);
       const bytes = readFileSync(resultPath);
-      const verified = assessEvidence({ bytes, digest: sha256(bytes), mode });
+      const verified = assessEvidence({ bytes, digest: sha256(bytes), mode, binding });
       if (results.some(previous => previous.runId === verified.runId)) throw new Error('Repeated Promptfoo run ID');
-      results.push({ ...verified, mode, attempt: 1, exit: result.status, configSha256: sha256(configBytes),
+      results.push({ ...verified, mode, binding, attempt: 1, exit: result.status, configSha256: sha256(configBytes),
         testsSha256: sha256(testsBytes), rawArtifactBase64: bytes.toString('base64'), command: [sandbox, ...args] });
     }
   } finally {
     rmSync(root, { recursive: true });
   }
-  console.log(JSON.stringify({ source,
+  console.log(JSON.stringify({ source, batch, versions, vitest, vitestRawBase64,
     applicableVersions: { model: 'NOT_APPLICABLE', prompt: sha256(configBytes), rag: 'NOT_APPLICABLE',
       policy: sha256(profile), package: source.files['bun.lock'], nodeManifest: 'NOT_APPLICABLE',
       routing: 'NOT_APPLICABLE', releaseContract: 'NOT_APPLICABLE' },
-    releaseEvidence: outstandingReleaseEvidence('PASS'), externalDataApproval: externalDataApproval(),
+    releaseEvidence: outstandingReleaseEvidence(results.length === 2 && vitest.passed > 0 ? 'PASS' : 'FAIL'), externalDataApproval: externalDataApproval(),
     releaseAssessment: evaluateReleaseObservations([]),
     tool: 'Promptfoo 0.126.0', hashes, isolation, externalModelCalls: 0,
     observations, observationSha256: sha256(JSON.stringify(observations)), results, cleanup: 'REMOVED' }, null, 2));

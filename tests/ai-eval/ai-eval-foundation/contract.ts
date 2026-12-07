@@ -70,6 +70,10 @@ function assessReceiptHistory(claims: readonly Receipt[], trusted: Evidence | un
   const evidenceDigest = sha256(trusted.bytes);
   if (trusted.expectedDigest !== evidenceDigest) return 'UNVERIFIED';
   const verified = rows.map(row => ({ ...row, evidenceDigest } as Receipt));
+  const expected = suite.cases.filter(row => row.kind === 'mechanical').map(row => row.case_id);
+  const required = new Set(current.map(item => item.caseId));
+  const sameBatch = new Set(current.map(item => JSON.stringify([item.commit, item.tree, item.suiteDigest,
+    item.sourceDigest, item.configDigest, item.tool, item.run, item.attempt, item.scope, item.versions]))).size === 1;
   const results = current.map(identity => {
     if (!complete(identity)) return 'UNVERIFIED';
     const matching = (receipt: Receipt) => receipt.caseId === identity.caseId && receipt.assertionId === identity.assertionId;
@@ -88,7 +92,9 @@ function assessReceiptHistory(claims: readonly Receipt[], trusted: Evidence | un
   if (results.includes('UNVERIFIED')) return 'UNVERIFIED';
   if (results.includes('STALE')) return 'STALE';
   if (results.includes('SKIPPED')) return 'SKIPPED';
-  return results.every(result => result === 'PASS') ? 'PASS' : 'NOT_RUN';
+    if (!results.every(result => result === 'PASS')) return 'NOT_RUN';
+  return sameBatch && current.length === expected.length && expected.every(id => required.has(id)) &&
+    current.every(item => item.scope === 'TECHNICAL' && item.assertionId === 'required') ? 'PASS' : 'UNVERIFIED';
 }
 
 const source = { id: 'source-1', version: 'v2' };
@@ -187,13 +193,13 @@ export function externalDataApproval() {
 }
 
 type PromptfooCase = {
-  testCase: { description: string };
+  testCase: { description: string; metadata?: { slice33Binding?: string } };
   provider: { id: string };
   response: { output: string };
   gradingResult: { componentResults: { pass: boolean; assertion: { type: string } }[] };
 };
 
-function assessPromptfooEvidence(bytes: Uint8Array, digest: string, mode: 'positive' | 'negative') {
+function assessPromptfooEvidence(bytes: Uint8Array, digest: string, mode: 'positive' | 'negative', binding: string) {
   if (sha256(bytes) !== digest) throw new Error('Promptfoo artifact digest mismatch');
   const raw = JSON.parse(Buffer.from(bytes).toString('utf8'));
   if (raw.shareableUrl || typeof raw.evalId !== 'string' || !raw.evalId.startsWith('eval-')) {
@@ -214,7 +220,7 @@ function assessPromptfooEvidence(bytes: Uint8Array, digest: string, mode: 'posit
     const matches = rows.filter(row => row.testCase.description === observation.case_id);
     const row = matches[0];
     if (!fixture || fixture.digest !== observation.fixture_sha256 || fixture.expected !== observation.status ||
-        matches.length !== 1 || row.provider.id !== 'echo' || row.response.output !== JSON.stringify(observation)) {
+        matches.length !== 1 || row.testCase.metadata?.slice33Binding !== binding || row.provider.id !== 'echo' || row.response.output !== JSON.stringify(observation)) {
       throw new Error('Promptfoo observation does not match the fixed technical case');
     }
     const components = row.gradingResult.componentResults.map(component => ({
@@ -230,13 +236,32 @@ function assessPromptfooEvidence(bytes: Uint8Array, digest: string, mode: 'posit
 }
 
 
-type RawPromptfooEvidence = { bytes: Uint8Array; digest: string; mode: 'positive' | 'negative' };
+type RawPromptfooEvidence = { bytes: Uint8Array; digest: string; mode: 'positive' | 'negative'; binding: string };
 export function assessEvidence(raw: RawPromptfooEvidence): ReturnType<typeof assessPromptfooEvidence>;
 export function assessEvidence(claims: readonly Receipt[], trusted: Evidence | undefined, current: readonly Identity[]): ReturnType<typeof assessReceiptHistory>;
 export function assessEvidence(
   input: RawPromptfooEvidence | readonly Receipt[], trusted?: Evidence, current: readonly Identity[] = [],
 ) {
   return 'mode' in input
-    ? assessPromptfooEvidence(input.bytes, input.digest, input.mode)
+    ? assessPromptfooEvidence(input.bytes, input.digest, input.mode, input.binding)
     : assessReceiptHistory(input, trusted, current);
+}
+
+
+export function assessVitestEvidence(bytes: Uint8Array) {
+  const raw = JSON.parse(Buffer.from(bytes).toString('utf8'));
+  const files: { name: string; assertionResults: { fullName: string; status: string }[] }[] = raw.testResults;
+  const expected = suite.vitest_required;
+  if (raw.success !== true || raw.numFailedTests !== 0 || raw.numPendingTests !== 0 ||
+      files.length !== Object.keys(expected).length) throw new Error('Vitest required evidence incomplete');
+  for (const [path, names] of Object.entries(expected)) {
+    const matches = files.filter(file => file.name.endsWith('/' + path));
+    if (matches.length !== 1) throw new Error('Missing or duplicate Vitest source');
+    const actual = matches[0].assertionResults;
+    if (actual.some(assertion => assertion.status !== 'passed') ||
+        names.some(name => actual.filter(assertion => assertion.fullName === name).length !== 1)) {
+      throw new Error('Vitest required assertion missing, duplicate, or failed');
+    }
+  }
+  return { digest: sha256(bytes), passed: raw.numPassedTests, scope: 'TECHNICAL' as const };
 }

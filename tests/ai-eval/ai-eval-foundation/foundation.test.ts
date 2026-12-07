@@ -102,7 +102,7 @@ describe('evidence gate', () => {
     const observed = [receipt(original, 'PASS')];
     const current = { ...original, versions: { ...original.versions, [dimension]: { identity: 'new' } } };
     expect(contract.assessEvidence(observed, pinnedEvidence(observed), [current])).toBe('STALE');
-    expect(contract.assessEvidence(observed, pinnedEvidence(observed), [original])).toBe('PASS');
+    expect(contract.assessEvidence(observed, pinnedEvidence(observed), [original])).toBe('UNVERIFIED');
   });
 
   it('refuses missing, forged, unrelated and conflicting evidence', () => {
@@ -234,4 +234,32 @@ it('requires an independently pinned result digest before considering submitted 
   const current = identity('M-valid');
   const row = receipt(current, 'PASS');
   expect(contract.assessEvidence([row], { bytes: evidenceBytes([row]) }, [current])).toBe('UNVERIFIED');
+});
+
+it('requires the independent hard-blocker and split obligation inventory', () => {
+  const expected: Record<string, number> = { H01: 2, H02: 7, H07: 3, R07: 2, '32.2.12': 5, '32.5A.07': 3 };
+  for (const [id, count] of Object.entries(expected)) {
+    const row = suite.cases.find(candidate => candidate.case_id === id)!;
+    expect(row.obligations?.map(item => item.id)).toEqual(
+      Array.from({ length: count }, (_, index) => id + '.' + String(index + 1).padStart(2, '0')));
+    const removed = structuredClone(suite);
+    removed.cases.find(candidate => candidate.case_id === id)!.obligations!.pop();
+    expect(contract.validateSuite(removed)).toBe(false);
+  }
+  expect(suite.cases.find(row => row.case_id === '32.2.12')!.obligations!.map(item => item.scene_node_codes))
+    .toEqual([['A4005'], ['A4006'], ['A4007'], ['A4008'], ['A4009']]);
+});
+
+it('rejects partial and mixed-run all-pass history through the assessment entry', () => {
+  const current = Object.keys(expected).map(id => identity(id));
+  function assess(identities: typeof current) {
+    const observed = identities.map(item => ({ ...item, result: 'PASS' as const }));
+    const bytes = evidenceBytes(observed);
+    const expectedDigest = contract.sha256(bytes);
+    return contract.assessEvidence(observed.map(row => ({ ...row, evidenceDigest: expectedDigest })),
+      { bytes, expectedDigest }, identities);
+  }
+  expect(assess(current)).toBe('PASS');
+  expect(assess(current.slice(0, -1))).toBe('UNVERIFIED');
+  expect(assess(current.map((row, index) => index ? row : { ...row, run: 'other', attempt: 2 }))).toBe('UNVERIFIED');
 });

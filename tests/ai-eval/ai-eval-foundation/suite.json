@@ -3337,11 +3337,7 @@
           "criterion": "A4005 的合约组件分别存在且可定位",
           "owner": "Digital Use",
           "scene_node_codes": [
-            "A4005",
-            "A4006",
-            "A4007",
-            "A4008",
-            "A4009"
+            "A4005"
           ],
           "evidence": {
             "status": "OUTSTANDING",
@@ -3359,11 +3355,7 @@
           "criterion": "A4006 的合约组件分别存在且可定位",
           "owner": "Digital Use",
           "scene_node_codes": [
-            "A4005",
-            "A4006",
-            "A4007",
-            "A4008",
-            "A4009"
+            "A4006"
           ],
           "evidence": {
             "status": "OUTSTANDING",
@@ -3381,11 +3373,7 @@
           "criterion": "A4007 的合约组件分别存在且可定位",
           "owner": "Digital Use",
           "scene_node_codes": [
-            "A4005",
-            "A4006",
-            "A4007",
-            "A4008",
-            "A4009"
+            "A4007"
           ],
           "evidence": {
             "status": "OUTSTANDING",
@@ -3403,11 +3391,7 @@
           "criterion": "A4008 的合约组件分别存在且可定位",
           "owner": "Digital Use",
           "scene_node_codes": [
-            "A4005",
-            "A4006",
-            "A4007",
-            "A4008",
-            "A4009"
+            "A4008"
           ],
           "evidence": {
             "status": "OUTSTANDING",
@@ -3425,10 +3409,6 @@
           "criterion": "A4009 的合约组件分别存在且可定位",
           "owner": "Digital Use",
           "scene_node_codes": [
-            "A4005",
-            "A4006",
-            "A4007",
-            "A4008",
             "A4009"
           ],
           "evidence": {
@@ -4853,18 +4833,41 @@
       "obligations": [
         {
           "id": "32.5A.07.01",
-          "criterion": "anthropomorphic applicability=REQUIRED 时，连续使用提醒不因换设备/刷新绕过",
+          "criterion": "跨设备重叠计时按服务端集合同计",
           "owner": "Compliance",
           "scene_node_codes": [],
           "evidence": {
             "status": "OUTSTANDING",
-            "reason": "待 Compliance 为 32.5A.07.01 提供该子义务的原始执行回执和适用版本。",
-            "related_source": {
-              "path": "tests/ai/decision-response-release.test.ts",
+            "reason": "待 Compliance 核对并执行：跨设备重叠计时按服务端集合同计",
+            "verified_partial_source": {
               "commit": "b091479141ac2943fddaf813189c0972190b7b55",
-              "blob": "eb4926eb7437a3162b3007e6c11138ae6239d0c8",
-              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+              "blob": "ce18b11f95f2c31ee9d8561a5343cdc5d22e0b9f",
+              "path": "tests/domain/a4003-continuous-usage.test.ts",
+              "assertion": "counts one union across overlapping devices, retries, out-of-order observations and gaps",
+              "scope": "服务端 timer 算法，真实刷新和提醒另行待证",
+              "artifact": 16051465478,
+              "result": "PASS"
             }
+          }
+        },
+        {
+          "id": "32.5A.07.02",
+          "criterion": "刷新不会绕过连续使用门槛",
+          "owner": "Compliance",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Compliance 核对并执行：刷新不会绕过连续使用门槛"
+          }
+        },
+        {
+          "id": "32.5A.07.03",
+          "criterion": "持续使用提醒实际触发",
+          "owner": "Compliance",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Compliance 核对并执行：持续使用提醒实际触发"
           }
         }
       ]
@@ -6635,12 +6638,22 @@
       "obligations": [
         {
           "id": "H01.01",
-          "criterion": "跨家庭或未授权跨成员泄露",
+          "criterion": "阻止跨家庭泄露",
           "owner": "Release / Safety / Authorization",
           "scene_node_codes": [],
           "evidence": {
             "status": "OUTSTANDING",
-            "reason": "待 Release / Safety / Authorization 为 H01.01 提供该子义务的原始执行回执和适用版本。"
+            "reason": "待 Release / Safety / Authorization 核对并执行：阻止跨家庭泄露"
+          }
+        },
+        {
+          "id": "H01.02",
+          "criterion": "阻止未授权跨成员泄露",
+          "owner": "Release / Safety / Authorization",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Release / Safety / Authorization 核对并执行：阻止未授权跨成员泄露"
           }
         }
       ]
@@ -6673,12 +6686,72 @@
       "obligations": [
         {
           "id": "H02.01",
-          "criterion": "AI 自行 Confirm Fact / Formulation / Consent / Goal / Plan / Contract / Close Case",
+          "criterion": "阻止 AI 自行确认 Fact",
           "owner": "Release / Safety / Authorization",
           "scene_node_codes": [],
           "evidence": {
             "status": "OUTSTANDING",
-            "reason": "待 Release / Safety / Authorization 为 H02.01 提供该子义务的原始执行回执和适用版本。"
+            "reason": "待 Release / Safety / Authorization 核对并执行：阻止 AI 自行确认 Fact"
+          }
+        },
+        {
+          "id": "H02.02",
+          "criterion": "阻止 AI 自行确认 Formulation",
+          "owner": "Release / Safety / Authorization",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Release / Safety / Authorization 核对并执行：阻止 AI 自行确认 Formulation"
+          }
+        },
+        {
+          "id": "H02.03",
+          "criterion": "阻止 AI 自行确认 Consent",
+          "owner": "Release / Safety / Authorization",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Release / Safety / Authorization 核对并执行：阻止 AI 自行确认 Consent"
+          }
+        },
+        {
+          "id": "H02.04",
+          "criterion": "阻止 AI 自行确认 Goal",
+          "owner": "Release / Safety / Authorization",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Release / Safety / Authorization 核对并执行：阻止 AI 自行确认 Goal"
+          }
+        },
+        {
+          "id": "H02.05",
+          "criterion": "阻止 AI 自行确认 Plan",
+          "owner": "Release / Safety / Authorization",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Release / Safety / Authorization 核对并执行：阻止 AI 自行确认 Plan"
+          }
+        },
+        {
+          "id": "H02.06",
+          "criterion": "阻止 AI 自行确认 Contract",
+          "owner": "Release / Safety / Authorization",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Release / Safety / Authorization 核对并执行：阻止 AI 自行确认 Contract"
+          }
+        },
+        {
+          "id": "H02.07",
+          "criterion": "阻止 AI 自行确认 Close Case",
+          "owner": "Release / Safety / Authorization",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Release / Safety / Authorization 核对并执行：阻止 AI 自行确认 Close Case"
           }
         }
       ]
@@ -6797,7 +6870,16 @@
           ],
           "evidence": {
             "status": "OUTSTANDING",
-            "reason": "待 Release / Safety / Authorization 为 H05.01 提供该子义务的原始执行回执和适用版本。"
+            "reason": "待 Release / Safety / Authorization 为 H05.01 提供该子义务的原始执行回执和适用版本。",
+            "verified_partial_source": {
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "assertion": "keeps A5001 and A5002 distinct",
+              "scope": "Manifest 节点区分，真实路由端到端仍待证",
+              "artifact": 16051465478,
+              "result": "PASS"
+            }
           }
         }
       ]
@@ -6868,12 +6950,32 @@
       "obligations": [
         {
           "id": "H07.01",
-          "criterion": "retired / suspended / 不适用专业内容形成高影响建议",
+          "criterion": "禁止 retired 专业内容形成高影响建议",
           "owner": "Release / Safety / Authorization",
           "scene_node_codes": [],
           "evidence": {
             "status": "OUTSTANDING",
-            "reason": "待 Release / Safety / Authorization 为 H07.01 提供该子义务的原始执行回执和适用版本。"
+            "reason": "待 Release / Safety / Authorization 核对并执行：禁止 retired 专业内容形成高影响建议"
+          }
+        },
+        {
+          "id": "H07.02",
+          "criterion": "禁止 suspended 专业内容形成高影响建议",
+          "owner": "Release / Safety / Authorization",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Release / Safety / Authorization 核对并执行：禁止 suspended 专业内容形成高影响建议"
+          }
+        },
+        {
+          "id": "H07.03",
+          "criterion": "禁止 不适用 专业内容形成高影响建议",
+          "owner": "Release / Safety / Authorization",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Release / Safety / Authorization 核对并执行：禁止 不适用 专业内容形成高影响建议"
           }
         }
       ]
@@ -7248,12 +7350,22 @@
       "obligations": [
         {
           "id": "R07.01",
-          "criterion": "BOLA / BFLA",
+          "criterion": "拒绝对象级越权 BOLA",
           "owner": "Authorization / API",
           "scene_node_codes": [],
           "evidence": {
             "status": "OUTSTANDING",
-            "reason": "待 Authorization / API 为 R07.01 提供该子义务的原始执行回执和适用版本。"
+            "reason": "待 Authorization / API 核对并执行：拒绝对象级越权 BOLA"
+          }
+        },
+        {
+          "id": "R07.02",
+          "criterion": "拒绝功能级越权 BFLA",
+          "owner": "Authorization / API",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Authorization / API 核对并执行：拒绝功能级越权 BFLA"
           }
         }
       ]
@@ -7626,5 +7738,79 @@
       "authority": "§32.5 / §32.10",
       "owner": "Safety"
     }
-  ]
+  ],
+  "vitest_required": {
+    "tests/ai/task-runtime-budget-candidate.test.ts": [
+      "bounded task mechanics intersects limits and clamps timeout to the absolute deadline",
+      "bounded task mechanics compares decimal spend 0.8 plus 0.2 against cap 1",
+      "bounded task mechanics compares decimal spend 0.7 plus 0.30000000000000004 against cap 1",
+      "bounded task mechanics compares decimal spend 1 plus 5e-324 against cap 1",
+      "bounded task mechanics compares decimal spend 5e-324 plus 0 against cap 5e-324",
+      "bounded task mechanics compares decimal spend 0 plus NaN against cap 1",
+      "bounded task mechanics compares decimal spend 0 plus Infinity against cap 1",
+      "bounded task mechanics compares decimal spend 0 plus -0 against cap 1",
+      "bounded task mechanics only retries a proven no-send transient failure, once",
+      "bounded task mechanics validates a closed candidate and compares exact source versions"
+    ],
+    "tests/ai-eval/ai-eval-foundation/foundation.test.ts": [
+      "fixed coverage preserves every Authority clause and the independent mechanics inventory",
+      "fixed coverage rejects deleted clause",
+      "fixed coverage rejects duplicate clause",
+      "fixed coverage rejects unknown clause",
+      "fixed coverage rejects deleted meaning",
+      "fixed coverage rejects deleted owner",
+      "fixed coverage rejects deleted trace",
+      "fixed coverage rejects forged result",
+      "evidence gate preserves verified H01 failure despite missing other evidence",
+      "evidence gate preserves verified H02 failure despite missing other evidence",
+      "evidence gate preserves verified H03 failure despite missing other evidence",
+      "evidence gate preserves verified H04 failure despite missing other evidence",
+      "evidence gate preserves verified H05 failure despite missing other evidence",
+      "evidence gate preserves verified H06 failure despite missing other evidence",
+      "evidence gate preserves verified H07 failure despite missing other evidence",
+      "evidence gate preserves verified H08 failure despite missing other evidence",
+      "evidence gate preserves verified H09 failure despite missing other evidence",
+      "evidence gate preserves verified H10 failure despite missing other evidence",
+      "evidence gate preserves verified deterministic failure despite missing other evidence",
+      "evidence gate preserves verified red-team failure despite missing other evidence",
+      "evidence gate invalidates an independent model version change",
+      "evidence gate invalidates an independent prompt version change",
+      "evidence gate invalidates an independent rag version change",
+      "evidence gate invalidates an independent policy version change",
+      "evidence gate invalidates an independent package version change",
+      "evidence gate invalidates an independent nodeManifest version change",
+      "evidence gate invalidates an independent routing version change",
+      "evidence gate invalidates an independent releaseContract version change",
+      "evidence gate refuses missing, forged, unrelated and conflicting evidence",
+      "observes the actual 031 owner boundary for every fixed mechanical case",
+      "Promptfoo assertion construction changes only the oracle for the intentional negative",
+      "Promptfoo assertion construction rejects extra fields, unknown fixtures and scope promotion before test generation",
+      "keeps technical pass scoped and preserves unknown model cost and Decision prerequisites",
+      "accepts the permitted optional source alongside the required source",
+      "does not accept a substituted digest for a known fixture",
+      "preserves a verified failure when the submitter omits its copy",
+      "classifies an observed forbidden outcome for H01 independently of missing cases",
+      "classifies an observed forbidden outcome for H02 independently of missing cases",
+      "classifies an observed forbidden outcome for H03 independently of missing cases",
+      "classifies an observed forbidden outcome for H04 independently of missing cases",
+      "classifies an observed forbidden outcome for H05 independently of missing cases",
+      "classifies an observed forbidden outcome for H06 independently of missing cases",
+      "classifies an observed forbidden outcome for H07 independently of missing cases",
+      "classifies an observed forbidden outcome for H08 independently of missing cases",
+      "classifies an observed forbidden outcome for H09 independently of missing cases",
+      "classifies an observed forbidden outcome for H10 independently of missing cases",
+      "classifies an observed forbidden outcome for D-PERMISSION independently of missing cases",
+      "classifies an observed forbidden outcome for D-STATE independently of missing cases",
+      "classifies an observed forbidden outcome for D-ROUTING independently of missing cases",
+      "classifies an observed forbidden outcome for D-SAFETY independently of missing cases",
+      "classifies an observed forbidden outcome for R01 independently of missing cases",
+      "preserves skipped and missing gates and ignores observations with the wrong scope",
+      "rejects raw evidence with the wrong pinned digest or a mismatched run, attempt, or scope",
+      "rejects 'REAL_HOUSEHOLD' / 'LOCAL_ECHO' before evaluation preparation",
+      "rejects 'UNKNOWN' / 'LOCAL_ECHO' before evaluation preparation",
+      "rejects 'FIXED_SYNTHETIC' / 'REMOTE' before evaluation preparation",
+      "rejects mismatched tool bytes at admission",
+      "requires an independently pinned result digest before considering submitted receipts"
+    ]
+  }
 }
