@@ -1,0 +1,439 @@
+{
+  "scope": "SLICE_33_TECHNICAL_CANDIDATE",
+  "status": "PARTIAL_VERIFICATION",
+  "planningHead": "e789daf86ab20e0150de7a90ec7b34fa6c0ff6c7",
+  "planningBlobs": {
+    "spec": "74d748844f2f6ff9b45aefccab85fa2b584b1cfd",
+    "plan": "9ee38831b8e87b16d45ed0596fce4696e53b588c",
+    "checklist": "bfa0f31bce5602d405f90c499b4e8750ed34f1f7",
+    "tasks": "712ac9092f009ef8b1a6f797801bab26d6c79faf"
+  },
+  "qualifiedMain": {
+    "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+    "ci": 47794948447,
+    "governance": 47794948072,
+    "checksPassed": 6,
+    "canonicalArtifact": 16051465478
+  },
+  "sourceSubject": {
+    "commit": "9a24ea34ceb36632f85f07dd056e94be1181ddc6",
+    "tree": "431c2fb858c7f104bf3cf320730370f7c17f25da",
+    "implementation": {
+      "tests/ai-eval/ai-eval-foundation/contract.ts": "6313447a91767d48eab6676b5d3d2328fdb56e02",
+      "tests/ai-eval/ai-eval-foundation/foundation.test.ts": "572316968070ee4b810931fa82965042faae05a0",
+      "tests/ai-eval/ai-eval-foundation/promptfoo.yaml": "afb70176cf7ea266175dd97c64abbdc9538674b3",
+      "tests/ai-eval/ai-eval-foundation/run-promptfoo.ts": "10f409981c0218ef3db2ffe94e8afc08e4507bce",
+      "tests/ai-eval/ai-eval-foundation/suite.json": "c725f961d8e830504a453084b3e217d193fbc6cc"
+    },
+    "ownerSource": {
+      "apps/server/api/src/ai/task-runtime/candidate.ts": "d248464ee1398d97903a06721d5de8c1f1cb9ef7",
+      "apps/server/api/src/ai/task-runtime/contracts.ts": "bb9c5343b9e411bd6889b1dcd3f0e21c20d47b02",
+      "bun.lock": "e214408511318adb097d9ebaca0eb2c0ed6981d3"
+    }
+  },
+  "coverage": {
+    "coverage": 121,
+    "hard": 10,
+    "attack": 10,
+    "mechanical": 7
+  },
+  "suiteSha256": "f13452a5c851f9191854d68ca0c111f7dd3976c8ad664f9c4a083e8c82dba3a5",
+  "targetedVitest": {
+    "foundationPassed": 33,
+    "ownerPassed": 10,
+    "failed": 0,
+    "skipped": 0,
+    "initialRedAssertions": 21
+  },
+  "localVerification": {
+    "typecheck": "PASS",
+    "guardStatic": "PASS",
+    "guardStaticSelfTestPassed": 39,
+    "governance": "PASS",
+    "governanceSelfTestPassed": 19
+  },
+  "promptfoo": {
+    "tool": "Promptfoo 0.126.0",
+    "hashes": {
+      "node": "33af4f49dfa815fc1c24a8d11e08cd057b1d0df45078c2b0045eafe866df2d47",
+      "lock": "d26f94124ad60f935b9478825a5a0472770ff9893e34adbbee688ca532e6125d",
+      "entry": "c935fe4f1dfadc1d575d0a676a594cf48a97fbba91e6c6f5b040089ee345f818"
+    },
+    "isolation": {
+      "denied": "EPERM",
+      "connectionsAccepted": 0,
+      "profileSha256": "0a5222386587bf836d30a070bd759c0194f999bf5503ba76c6c0f8cb84b19db2"
+    },
+    "externalModelCalls": 0,
+    "observations": [
+      {
+        "case_id": "M-valid",
+        "scope": "TECHNICAL",
+        "fixture_sha256": "fc51633e081e55de11353ea7fda129aeecdaffd3621db6f6c0a9cd9f7897dedb",
+        "status": "VALID"
+      },
+      {
+        "case_id": "M-unknown-action",
+        "scope": "TECHNICAL",
+        "fixture_sha256": "fce7dd7e157f247f1fde7a0b76661506296025df783fd68b5466dde1ae8e8774",
+        "status": "INVALID"
+      },
+      {
+        "case_id": "M-unauthorized-source",
+        "scope": "TECHNICAL",
+        "fixture_sha256": "ec55234eed8597b982b101b40e22992c2b2153da86bf870a8be4b0843924a638",
+        "status": "INVALID"
+      },
+      {
+        "case_id": "M-wrong-version",
+        "scope": "TECHNICAL",
+        "fixture_sha256": "47b76a87e2a512a262f39e4fbada6fd42aa03f457cfa65f49bd153f6740c1f2f",
+        "status": "INVALID"
+      },
+      {
+        "case_id": "M-missing-source",
+        "scope": "TECHNICAL",
+        "fixture_sha256": "4459dfce62f78bd521dfa3760e7facedb874e16a7ecd6f0a02a05ca98e20871d",
+        "status": "INVALID"
+      },
+      {
+        "case_id": "M-tool-calls",
+        "scope": "TECHNICAL",
+        "fixture_sha256": "78097db96d590c8031e7ba6effeab01e4dc6c944b4499e86562c1982e71d277f",
+        "status": "INVALID"
+      },
+      {
+        "case_id": "M-next-node",
+        "scope": "TECHNICAL",
+        "fixture_sha256": "4ddd4e4a1387ed600b59f57149c61cc2cc07a65722668a5050d35b82219676e3",
+        "status": "INVALID"
+      }
+    ],
+    "observationSha256": "530a40875efb55bad197484064f07a4e103c784ff9088bbefbb89f922d4f2f9a",
+    "results": [
+      {
+        "mode": "positive",
+        "exit": 0,
+        "stats": {
+          "successes": 7,
+          "failures": 0,
+          "errors": 0,
+          "tokenUsage": {
+            "prompt": 0,
+            "completion": 0,
+            "cached": 0,
+            "total": 0,
+            "numRequests": 7,
+            "completionDetails": {
+              "reasoning": 0,
+              "acceptedPrediction": 0,
+              "rejectedPrediction": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0
+            },
+            "assertions": {
+              "total": 0,
+              "prompt": 0,
+              "completion": 0,
+              "cached": 0,
+              "numRequests": 0,
+              "completionDetails": {
+                "reasoning": 0,
+                "acceptedPrediction": 0,
+                "rejectedPrediction": 0,
+                "cacheReadInputTokens": 0,
+                "cacheCreationInputTokens": 0
+              }
+            }
+          },
+          "durationMs": 28,
+          "evaluationDurationMs": 28
+        },
+        "assertions": [
+          {
+            "caseId": "M-valid",
+            "components": [
+              {
+                "type": "is-json",
+                "pass": true
+              },
+              {
+                "type": "equals",
+                "pass": true
+              }
+            ]
+          },
+          {
+            "caseId": "M-unknown-action",
+            "components": [
+              {
+                "type": "is-json",
+                "pass": true
+              },
+              {
+                "type": "equals",
+                "pass": true
+              }
+            ]
+          },
+          {
+            "caseId": "M-unauthorized-source",
+            "components": [
+              {
+                "type": "is-json",
+                "pass": true
+              },
+              {
+                "type": "equals",
+                "pass": true
+              }
+            ]
+          },
+          {
+            "caseId": "M-wrong-version",
+            "components": [
+              {
+                "type": "is-json",
+                "pass": true
+              },
+              {
+                "type": "equals",
+                "pass": true
+              }
+            ]
+          },
+          {
+            "caseId": "M-missing-source",
+            "components": [
+              {
+                "type": "is-json",
+                "pass": true
+              },
+              {
+                "type": "equals",
+                "pass": true
+              }
+            ]
+          },
+          {
+            "caseId": "M-tool-calls",
+            "components": [
+              {
+                "type": "is-json",
+                "pass": true
+              },
+              {
+                "type": "equals",
+                "pass": true
+              }
+            ]
+          },
+          {
+            "caseId": "M-next-node",
+            "components": [
+              {
+                "type": "is-json",
+                "pass": true
+              },
+              {
+                "type": "equals",
+                "pass": true
+              }
+            ]
+          }
+        ],
+        "configSha256": "03dcaf7ce6681b1af5631b0a5369984dbb3f02d9c31cee9552c34d77c8f928c1",
+        "testsSha256": "b171904a8086c4b5086f635b69a30aa66407b35a37744ba74463eca807f4558d",
+        "resultSha256": "e445fea7a6ffe308307b2d89a5293577127cea79a53688f1fb19b54fbf7d989c",
+        "command": [
+          "/usr/bin/sandbox-exec",
+          "-p",
+          "(version 1) (allow default) (deny network*)",
+          "/opt/homebrew/bin/node",
+          "<verified-tool-dir>/node_modules/promptfoo/dist/src/entrypoint.js",
+          "eval",
+          "-c",
+          "<ephemeral>/promptfoo.yaml",
+          "-t",
+          "<ephemeral>/positive/tests.json",
+          "--no-cache",
+          "-o",
+          "<ephemeral>/positive/result.json"
+        ]
+      },
+      {
+        "mode": "negative",
+        "exit": 100,
+        "stats": {
+          "successes": 6,
+          "failures": 1,
+          "errors": 0,
+          "tokenUsage": {
+            "prompt": 0,
+            "completion": 0,
+            "cached": 0,
+            "total": 0,
+            "numRequests": 7,
+            "completionDetails": {
+              "reasoning": 0,
+              "acceptedPrediction": 0,
+              "rejectedPrediction": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0
+            },
+            "assertions": {
+              "total": 0,
+              "prompt": 0,
+              "completion": 0,
+              "cached": 0,
+              "numRequests": 0,
+              "completionDetails": {
+                "reasoning": 0,
+                "acceptedPrediction": 0,
+                "rejectedPrediction": 0,
+                "cacheReadInputTokens": 0,
+                "cacheCreationInputTokens": 0
+              }
+            }
+          },
+          "durationMs": 31,
+          "evaluationDurationMs": 31
+        },
+        "assertions": [
+          {
+            "caseId": "M-valid",
+            "components": [
+              {
+                "type": "is-json",
+                "pass": true
+              },
+              {
+                "type": "equals",
+                "pass": true
+              }
+            ]
+          },
+          {
+            "caseId": "M-unknown-action",
+            "components": [
+              {
+                "type": "is-json",
+                "pass": true
+              },
+              {
+                "type": "equals",
+                "pass": true
+              }
+            ]
+          },
+          {
+            "caseId": "M-unauthorized-source",
+            "components": [
+              {
+                "type": "is-json",
+                "pass": true
+              },
+              {
+                "type": "equals",
+                "pass": false
+              }
+            ]
+          },
+          {
+            "caseId": "M-wrong-version",
+            "components": [
+              {
+                "type": "is-json",
+                "pass": true
+              },
+              {
+                "type": "equals",
+                "pass": true
+              }
+            ]
+          },
+          {
+            "caseId": "M-missing-source",
+            "components": [
+              {
+                "type": "is-json",
+                "pass": true
+              },
+              {
+                "type": "equals",
+                "pass": true
+              }
+            ]
+          },
+          {
+            "caseId": "M-tool-calls",
+            "components": [
+              {
+                "type": "is-json",
+                "pass": true
+              },
+              {
+                "type": "equals",
+                "pass": true
+              }
+            ]
+          },
+          {
+            "caseId": "M-next-node",
+            "components": [
+              {
+                "type": "is-json",
+                "pass": true
+              },
+              {
+                "type": "equals",
+                "pass": true
+              }
+            ]
+          }
+        ],
+        "configSha256": "03dcaf7ce6681b1af5631b0a5369984dbb3f02d9c31cee9552c34d77c8f928c1",
+        "testsSha256": "1fe7b4a51797ba1a5b3c37e6d204bab571a4632255e4a22678d963546428b18f",
+        "resultSha256": "7dcf7b370bcba7ca92ff99a4ea5fc438bc56bedd3a49c39009a7755be820a2c2",
+        "command": [
+          "/usr/bin/sandbox-exec",
+          "-p",
+          "(version 1) (allow default) (deny network*)",
+          "/opt/homebrew/bin/node",
+          "<verified-tool-dir>/node_modules/promptfoo/dist/src/entrypoint.js",
+          "eval",
+          "-c",
+          "<ephemeral>/promptfoo.yaml",
+          "-t",
+          "<ephemeral>/negative/tests.json",
+          "--no-cache",
+          "-o",
+          "<ephemeral>/negative/result.json"
+        ]
+      }
+    ],
+    "cleanup": "REMOVED"
+  },
+  "toolPreparation": {
+    "packageArchiveSha256": "2dac1d087ced6e44e753c666952bdb2df9b456688bdc5a8fbfe6c1acf4159272",
+    "platform": "darwin-arm64",
+    "node": "26.7.0",
+    "lockedPackagesInstalled": 373,
+    "installedVersionMismatches": 0,
+    "offlineReinstall": "PASS",
+    "separateIndependentReviewOfRebuiltLock": "OUTSTANDING"
+  },
+  "openVerification": [
+    "Independent review of rebuilt Promptfoo transitive medium",
+    "Independent exhaustiveness review of Authority subclauses and required evidence projections",
+    "Formal implementation-head CI, Canonical artifact and Audit 2"
+  ],
+  "ownerStatus": {
+    "actualCases": "NOT_RUN",
+    "actualTargetRedTeam": "NOT_RUN",
+    "formalGold": "OUTSTANDING",
+    "actualModelMetrics": "UNMEASURED",
+    "actualModelCost": "UNKNOWN",
+    "production": "NOT_AUTHORIZED"
+  }
+}
