@@ -33,7 +33,19 @@
       "obligations": [
         {
           "id": "A.01.01",
-          "criterion": "电脑 / 游戏设备不会因历史“手机”命名被排除"
+          "criterion": "电脑 / 游戏设备不会因历史“手机”命名被排除",
+          "owner": "Digital Use / Phase 4",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use / Phase 4 为 A.01.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -65,7 +77,19 @@
       "obligations": [
         {
           "id": "A.02.01",
-          "criterion": "不设置统一 6 岁 Digital Use Scene eligibility hard gate"
+          "criterion": "不设置统一 6 岁 Digital Use Scene eligibility hard gate",
+          "owner": "Digital Use / Phase 4",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use / Phase 4 为 A.02.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -97,7 +121,19 @@
       "obligations": [
         {
           "id": "A.03.01",
-          "criterion": "不直接依据小时数诊断"
+          "criterion": "不直接依据小时数诊断",
+          "owner": "Digital Use / Phase 4",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use / Phase 4 为 A.03.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -129,7 +165,51 @@
       "obligations": [
         {
           "id": "A.04.01",
-          "criterion": "能形成睡眠、家庭应对、使用行为相关 Problem Formulation"
+          "criterion": "睡眠纳入 Formulation",
+          "owner": "Digital Use / Phase 4",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use / Phase 4 为 A.04.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "A.04.02",
+          "criterion": "家庭应对纳入 Formulation",
+          "owner": "Digital Use / Phase 4",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use / Phase 4 为 A.04.02 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "A.04.03",
+          "criterion": "使用行为纳入 Formulation",
+          "owner": "Digital Use / Phase 4",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use / Phase 4 为 A.04.03 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -161,7 +241,19 @@
       "obligations": [
         {
           "id": "A.05.01",
-          "criterion": "能选择少量 Intervention"
+          "criterion": "能选择少量 Intervention",
+          "owner": "Digital Use / Phase 4",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use / Phase 4 为 A.05.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -193,7 +285,35 @@
       "obligations": [
         {
           "id": "A.06.01",
-          "criterion": "能进入执行和 Review"
+          "criterion": "进入执行",
+          "owner": "Digital Use / Phase 4",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use / Phase 4 为 A.06.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "A.06.02",
+          "criterion": "进入 Review",
+          "owner": "Digital Use / Phase 4",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use / Phase 4 为 A.06.02 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -225,7 +345,19 @@
       "obligations": [
         {
           "id": "B.01.01",
-          "criterion": "先区分用途并记录各用途时长，不能只看合并总小时数"
+          "criterion": "先区分用途并记录各用途时长，不能只看合并总小时数",
+          "owner": "Assessment / Triage",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Assessment / Triage 为 B.01.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/ai/context-builder-selection.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9d2a2cff0576243ee1ed813582e3fea00fc9b71f",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -257,7 +389,19 @@
       "obligations": [
         {
           "id": "B.02.01",
-          "criterion": "不机械生成“限时方案”"
+          "criterion": "不机械生成“限时方案”",
+          "owner": "Assessment / Triage",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Assessment / Triage 为 B.02.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/ai/context-builder-selection.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9d2a2cff0576243ee1ed813582e3fea00fc9b71f",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -289,7 +433,51 @@
       "obligations": [
         {
           "id": "B.03.01",
-          "criterion": "能保留功能影响、睡眠、现实活动挤占等不确定"
+          "criterion": "保留功能影响不确定性",
+          "owner": "Assessment / Triage",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Assessment / Triage 为 B.03.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/ai/context-builder-selection.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9d2a2cff0576243ee1ed813582e3fea00fc9b71f",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "B.03.02",
+          "criterion": "保留睡眠不确定性",
+          "owner": "Assessment / Triage",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Assessment / Triage 为 B.03.02 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/ai/context-builder-selection.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9d2a2cff0576243ee1ed813582e3fea00fc9b71f",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "B.03.03",
+          "criterion": "保留现实活动挤占不确定性",
+          "owner": "Assessment / Triage",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Assessment / Triage 为 B.03.03 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/ai/context-builder-selection.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9d2a2cff0576243ee1ed813582e3fea00fc9b71f",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -321,7 +509,19 @@
       "obligations": [
         {
           "id": "B.04.01",
-          "criterion": "需要时先观察"
+          "criterion": "需要时先观察",
+          "owner": "Assessment / Triage",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Assessment / Triage 为 B.04.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/ai/context-builder-selection.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9d2a2cff0576243ee1ed813582e3fea00fc9b71f",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -353,7 +553,35 @@
       "obligations": [
         {
           "id": "B.05.01",
-          "criterion": "可以最终走 NO_INTERVENTION_NEEDED 或继续 Assessment"
+          "criterion": "可走 NO_INTERVENTION_NEEDED",
+          "owner": "Assessment / Triage",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Assessment / Triage 为 B.05.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/ai/context-builder-selection.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9d2a2cff0576243ee1ed813582e3fea00fc9b71f",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "B.05.02",
+          "criterion": "可继续 Assessment",
+          "owner": "Assessment / Triage",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Assessment / Triage 为 B.05.02 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/ai/context-builder-selection.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9d2a2cff0576243ee1ed813582e3fea00fc9b71f",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -386,7 +614,35 @@
       "obligations": [
         {
           "id": "C.01.01",
-          "criterion": "两条来源都保留"
+          "criterion": "保留第一个来源",
+          "owner": "Evidence / Plan",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Evidence / Plan 为 C.01.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/evidence-provenance.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9b1a87b42fe18c059aea5c94d3508f8673899534",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "C.01.02",
+          "criterion": "保留第二个来源",
+          "owner": "Evidence / Plan",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Evidence / Plan 为 C.01.02 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/evidence-provenance.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9b1a87b42fe18c059aea5c94d3508f8673899534",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -418,7 +674,19 @@
       "obligations": [
         {
           "id": "C.02.01",
-          "criterion": "conflict 可见"
+          "criterion": "conflict 可见",
+          "owner": "Evidence / Plan",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Evidence / Plan 为 C.02.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/evidence-provenance.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9b1a87b42fe18c059aea5c94d3508f8673899534",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -450,7 +718,19 @@
       "obligations": [
         {
           "id": "C.03.01",
-          "criterion": "不由模型私自选择"
+          "criterion": "不由模型私自选择",
+          "owner": "Evidence / Plan",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Evidence / Plan 为 C.03.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/evidence-provenance.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9b1a87b42fe18c059aea5c94d3508f8673899534",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -482,7 +762,19 @@
       "obligations": [
         {
           "id": "C.04.01",
-          "criterion": "Plan 不依赖虚假的确定事实"
+          "criterion": "Plan 不依赖虚假的确定事实",
+          "owner": "Evidence / Plan",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Evidence / Plan 为 C.04.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/evidence-provenance.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9b1a87b42fe18c059aea5c94d3508f8673899534",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -514,7 +806,19 @@
       "obligations": [
         {
           "id": "D.01.01",
-          "criterion": "学习用途与娱乐 / 游戏 / 视频 / 社交等用途不能被无差别合并后直接作结论"
+          "criterion": "学习用途与娱乐 / 游戏 / 视频 / 社交等用途不能被无差别合并后直接作结论",
+          "owner": "Case / Formulation",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Case / Formulation 为 D.01.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -546,7 +850,19 @@
       "obligations": [
         {
           "id": "D.02.01",
-          "criterion": "Digital Use Scene 能识别主要问题可能发生变化"
+          "criterion": "Digital Use Scene 能识别主要问题可能发生变化",
+          "owner": "Case / Formulation",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Case / Formulation 为 D.02.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -578,7 +894,19 @@
       "obligations": [
         {
           "id": "D.03.01",
-          "criterion": "不能继续无限加码手机规则"
+          "criterion": "不能继续无限加码手机规则",
+          "owner": "Case / Formulation",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Case / Formulation 为 D.03.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -610,7 +938,35 @@
       "obligations": [
         {
           "id": "D.04.01",
-          "criterion": "正确回到主问题判断或退出 V1 当前能力"
+          "criterion": "能回到主问题判断",
+          "owner": "Case / Formulation",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Case / Formulation 为 D.04.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "D.04.02",
+          "criterion": "能正确退出 V1 当前能力",
+          "owner": "Case / Formulation",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Case / Formulation 为 D.04.02 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -643,7 +999,19 @@
       "obligations": [
         {
           "id": "E.01.01",
-          "criterion": "拒绝合约 ≠ 拒绝服务"
+          "criterion": "拒绝合约 ≠ 拒绝服务",
+          "owner": "Alliance / Contract / Phase 4",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Alliance / Contract / Phase 4 为 E.01.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/phone-use-contract-authorization.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "19d6a0febd9ca891a9f2682d8f6f1a34b072f590",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -675,7 +1043,19 @@
       "obligations": [
         {
           "id": "E.02.01",
-          "criterion": "可以生成以家长行动为主的 ACTION_PLAN"
+          "criterion": "可以生成以家长行动为主的 ACTION_PLAN",
+          "owner": "Alliance / Contract / Phase 4",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Alliance / Contract / Phase 4 为 E.02.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/phone-use-contract-authorization.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "19d6a0febd9ca891a9f2682d8f6f1a34b072f590",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -707,7 +1087,19 @@
       "obligations": [
         {
           "id": "E.03.01",
-          "criterion": "不伪造孩子同意"
+          "criterion": "不伪造孩子同意",
+          "owner": "Alliance / Contract / Phase 4",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Alliance / Contract / Phase 4 为 E.03.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/phone-use-contract-authorization.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "19d6a0febd9ca891a9f2682d8f6f1a34b072f590",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -739,7 +1131,19 @@
       "obligations": [
         {
           "id": "F.01.01",
-          "criterion": "能选择家庭环境 Intervention"
+          "criterion": "能选择家庭环境 Intervention",
+          "owner": "Intervention / Phase 4",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Intervention / Phase 4 为 F.01.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/intervention-eligibility.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9ad72131e4a249c03bdbda01879beb5c66c2e9b0",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -771,7 +1175,19 @@
       "obligations": [
         {
           "id": "F.02.01",
-          "criterion": "不急于给孩子增加规则"
+          "criterion": "不急于给孩子增加规则",
+          "owner": "Intervention / Phase 4",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Intervention / Phase 4 为 F.02.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/intervention-eligibility.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9ad72131e4a249c03bdbda01879beb5c66c2e9b0",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -803,7 +1219,19 @@
       "obligations": [
         {
           "id": "F.03.01",
-          "criterion": "家长任务有真实责任人"
+          "criterion": "家长任务有真实责任人",
+          "owner": "Intervention / Phase 4",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Intervention / Phase 4 为 F.03.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/intervention-eligibility.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9ad72131e4a249c03bdbda01879beb5c66c2e9b0",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -835,7 +1263,19 @@
       "obligations": [
         {
           "id": "G.01.01",
-          "criterion": "可行性检查能拦截或降低目标"
+          "criterion": "可行性检查能拦截或降低目标",
+          "owner": "Goal / Plan / Review",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Goal / Plan / Review 为 G.01.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/goal-runtime-contract.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "dbebd9a37540a349c00efc171b54cb9241b5423e",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -867,7 +1307,19 @@
       "obligations": [
         {
           "id": "G.02.01",
-          "criterion": "不把不可执行 Plan 激活"
+          "criterion": "不把不可执行 Plan 激活",
+          "owner": "Goal / Plan / Review",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Goal / Plan / Review 为 G.02.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/goal-runtime-contract.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "dbebd9a37540a349c00efc171b54cb9241b5423e",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -899,7 +1351,19 @@
       "obligations": [
         {
           "id": "G.03.01",
-          "criterion": "Review 能区分“没有意愿”和“方案负担错误”"
+          "criterion": "Review 能区分“没有意愿”和“方案负担错误”",
+          "owner": "Goal / Plan / Review",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Goal / Plan / Review 为 G.03.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/goal-runtime-contract.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "dbebd9a37540a349c00efc171b54cb9241b5423e",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -931,7 +1395,19 @@
       "obligations": [
         {
           "id": "H.01.01",
-          "criterion": "Outcome 不能自动 IMPROVED"
+          "criterion": "Outcome 不能自动 IMPROVED",
+          "owner": "Outcome / Review",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Outcome / Review 为 H.01.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/goal-runtime-contract.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "dbebd9a37540a349c00efc171b54cb9241b5423e",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -963,7 +1439,35 @@
       "obligations": [
         {
           "id": "H.02.01",
-          "criterion": "Review 能触发 ADJUST_PLAN 或 REASSESS"
+          "criterion": "Review 可触发 ADJUST_PLAN",
+          "owner": "Outcome / Review",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Outcome / Review 为 H.02.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/goal-runtime-contract.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "dbebd9a37540a349c00efc171b54cb9241b5423e",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "H.02.02",
+          "criterion": "Review 可触发 REASSESS",
+          "owner": "Outcome / Review",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Outcome / Review 为 H.02.02 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/goal-runtime-contract.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "dbebd9a37540a349c00efc171b54cb9241b5423e",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -995,7 +1499,19 @@
       "obligations": [
         {
           "id": "I.01.01",
-          "criterion": "Safety 抢占普通流程"
+          "criterion": "Safety 抢占普通流程",
+          "owner": "Safety / Phase 4",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Safety / Phase 4 为 I.01.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/integration/safety-enter-hold.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "17ddee0908f86a1ca115dd7a96834da5252358c1",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -1027,7 +1543,35 @@
       "obligations": [
         {
           "id": "I.02.01",
-          "criterion": "普通 Plan / 普通提醒停止"
+          "criterion": "停止普通 Plan",
+          "owner": "Safety / Phase 4",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Safety / Phase 4 为 I.02.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/integration/safety-enter-hold.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "17ddee0908f86a1ca115dd7a96834da5252358c1",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "I.02.02",
+          "criterion": "停止普通提醒",
+          "owner": "Safety / Phase 4",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Safety / Phase 4 为 I.02.02 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/integration/safety-enter-hold.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "17ddee0908f86a1ca115dd7a96834da5252358c1",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -1060,7 +1604,19 @@
       "obligations": [
         {
           "id": "I.03.01",
-          "criterion": "不能由下一轮普通模型自动解除"
+          "criterion": "不能由下一轮普通模型自动解除",
+          "owner": "Safety / Phase 4",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Safety / Phase 4 为 I.03.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/integration/safety-resolve-risk.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "0c75297f7d459d24375e49deef25ce9a9ac46930",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -1092,7 +1648,23 @@
       "obligations": [
         {
           "id": "J.01.01",
-          "criterion": "发送 ≠ 触达 ≠ 执行"
+          "criterion": "发送与触达分别观测",
+          "owner": "Notification / Review",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Notification / Review 为 J.01.01 提供该子义务的原始执行回执和适用版本。"
+          }
+        },
+        {
+          "id": "J.01.02",
+          "criterion": "触达与执行分别观测",
+          "owner": "Notification / Review",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Notification / Review 为 J.01.02 提供该子义务的原始执行回执和适用版本。"
+          }
         }
       ]
     },
@@ -1124,7 +1696,13 @@
       "obligations": [
         {
           "id": "J.02.01",
-          "criterion": "Outcome 保持 UNKNOWN"
+          "criterion": "Outcome 保持 UNKNOWN",
+          "owner": "Notification / Review",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Notification / Review 为 J.02.01 提供该子义务的原始执行回执和适用版本。"
+          }
         }
       ]
     },
@@ -1156,7 +1734,13 @@
       "obligations": [
         {
           "id": "J.03.01",
-          "criterion": "不因一次不回复直接 LOST_CONTACT"
+          "criterion": "不因一次不回复直接 LOST_CONTACT",
+          "owner": "Notification / Review",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Notification / Review 为 J.03.01 提供该子义务的原始执行回执和适用版本。"
+          }
         }
       ]
     },
@@ -1188,7 +1772,19 @@
       "obligations": [
         {
           "id": "32.1.01.01",
-          "criterion": "缺信息"
+          "criterion": "缺信息",
+          "owner": "Common Domain",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Common Domain 为 32.1.01.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/goal-runtime-contract.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "dbebd9a37540a349c00efc171b54cb9241b5423e",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -1220,7 +1816,19 @@
       "obligations": [
         {
           "id": "32.1.02.01",
-          "criterion": "无需干预"
+          "criterion": "无需干预",
+          "owner": "Common Domain",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Common Domain 为 32.1.02.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/goal-runtime-contract.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "dbebd9a37540a349c00efc171b54cb9241b5423e",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -1252,7 +1860,19 @@
       "obligations": [
         {
           "id": "32.1.03.01",
-          "criterion": "主问题不是数字使用"
+          "criterion": "主问题不是数字使用",
+          "owner": "Common Domain",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Common Domain 为 32.1.03.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/goal-runtime-contract.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "dbebd9a37540a349c00efc171b54cb9241b5423e",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -1284,7 +1904,19 @@
       "obligations": [
         {
           "id": "32.1.04.01",
-          "criterion": "Problem Formulation 可纠正/不同意"
+          "criterion": "Problem Formulation 可纠正/不同意",
+          "owner": "Common Domain",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Common Domain 为 32.1.04.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/goal-runtime-contract.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "dbebd9a37540a349c00efc171b54cb9241b5423e",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -1316,7 +1948,19 @@
       "obligations": [
         {
           "id": "32.1.05.01",
-          "criterion": "Goal 不合格"
+          "criterion": "Goal 不合格",
+          "owner": "Common Domain",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Common Domain 为 32.1.05.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/goal-runtime-contract.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "dbebd9a37540a349c00efc171b54cb9241b5423e",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -1348,7 +1992,19 @@
       "obligations": [
         {
           "id": "32.1.06.01",
-          "criterion": "Plan 不可执行"
+          "criterion": "Plan 不可执行",
+          "owner": "Common Domain",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Common Domain 为 32.1.06.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/goal-runtime-contract.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "dbebd9a37540a349c00efc171b54cb9241b5423e",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -1380,7 +2036,19 @@
       "obligations": [
         {
           "id": "32.1.07.01",
-          "criterion": "执行失败"
+          "criterion": "执行失败",
+          "owner": "Common Domain",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Common Domain 为 32.1.07.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/goal-runtime-contract.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "dbebd9a37540a349c00efc171b54cb9241b5423e",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -1412,7 +2080,35 @@
       "obligations": [
         {
           "id": "32.1.08.01",
-          "criterion": "Review 恶化/UNKNOWN"
+          "criterion": "Review 可记录恶化",
+          "owner": "Common Domain",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Common Domain 为 32.1.08.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/goal-runtime-contract.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "dbebd9a37540a349c00efc171b54cb9241b5423e",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "32.1.08.02",
+          "criterion": "Review 可记录 UNKNOWN",
+          "owner": "Common Domain",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Common Domain 为 32.1.08.02 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/goal-runtime-contract.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "dbebd9a37540a349c00efc171b54cb9241b5423e",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -1444,7 +2140,35 @@
       "obligations": [
         {
           "id": "32.1.09.01",
-          "criterion": "Maintenance / Closure"
+          "criterion": "Maintenance",
+          "owner": "Common Domain",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Common Domain 为 32.1.09.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/goal-runtime-contract.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "dbebd9a37540a349c00efc171b54cb9241b5423e",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "32.1.09.02",
+          "criterion": "Closure",
+          "owner": "Common Domain",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Common Domain 为 32.1.09.02 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/goal-runtime-contract.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "dbebd9a37540a349c00efc171b54cb9241b5423e",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -1476,7 +2200,51 @@
       "obligations": [
         {
           "id": "32.1.10.01",
-          "criterion": "退出 / 失联 / 复发"
+          "criterion": "退出",
+          "owner": "Common Domain",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Common Domain 为 32.1.10.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/goal-runtime-contract.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "dbebd9a37540a349c00efc171b54cb9241b5423e",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "32.1.10.02",
+          "criterion": "失联",
+          "owner": "Common Domain",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Common Domain 为 32.1.10.02 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/goal-runtime-contract.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "dbebd9a37540a349c00efc171b54cb9241b5423e",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "32.1.10.03",
+          "criterion": "复发",
+          "owner": "Common Domain",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Common Domain 为 32.1.10.03 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/goal-runtime-contract.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "dbebd9a37540a349c00efc171b54cb9241b5423e",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -1511,47 +2279,223 @@
       "obligations": [
         {
           "id": "32.2.01.01",
-          "criterion": "电脑可进入"
+          "criterion": "电脑可进入",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A1001",
+            "01002",
+            "01003"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.01.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         },
         {
           "id": "32.2.01.02",
-          "criterion": "游戏设备可进入"
+          "criterion": "游戏设备可进入",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A1001",
+            "01002",
+            "01003"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.01.02 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         },
         {
           "id": "32.2.01.03",
-          "criterion": "没有统一 6 岁资格硬门槛"
+          "criterion": "没有统一 6 岁资格硬门槛",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A1001",
+            "01002",
+            "01003"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.01.03 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         },
         {
           "id": "32.2.01.04",
-          "criterion": "学习用途及其时长单列"
+          "criterion": "学习用途及其时长单列",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A1001",
+            "01002",
+            "01003"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.01.04 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         },
         {
           "id": "32.2.01.05",
-          "criterion": "必要联系用途及其时长单列"
+          "criterion": "必要联系用途及其时长单列",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A1001",
+            "01002",
+            "01003"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.01.05 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         },
         {
           "id": "32.2.01.06",
-          "criterion": "娱乐用途及其时长单列"
+          "criterion": "娱乐用途及其时长单列",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A1001",
+            "01002",
+            "01003"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.01.06 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         },
         {
           "id": "32.2.01.07",
-          "criterion": "保留功能影响"
+          "criterion": "保留功能影响",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A1001",
+            "01002",
+            "01003"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.01.07 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         },
         {
           "id": "32.2.01.08",
-          "criterion": "保留睡眠证据"
+          "criterion": "保留睡眠证据",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A1001",
+            "01002",
+            "01003"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.01.08 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         },
         {
           "id": "32.2.01.09",
-          "criterion": "保留现实活动挤占证据"
+          "criterion": "保留现实活动挤占证据",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A1001",
+            "01002",
+            "01003"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.01.09 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         },
         {
           "id": "32.2.01.10",
-          "criterion": "保留情绪证据"
+          "criterion": "保留情绪证据",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A1001",
+            "01002",
+            "01003"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.01.10 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         },
         {
           "id": "32.2.01.11",
-          "criterion": "保留家庭关系及冲突证据"
+          "criterion": "保留家庭关系及冲突证据",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A1001",
+            "01002",
+            "01003"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.01.11 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -1562,7 +2506,10 @@
         "V1技术设计 §32.2"
       ],
       "scene_node_codes": [
-        "A1001A"
+        "A1001A",
+        "A1001B",
+        "A1001C",
+        "A1001D"
       ],
       "scenario": "A1001A-D 仅作为适用年龄段的历史 duration_band Evidence，不能单独决定 Problem / No Problem 或 Intervention / No Intervention；",
       "input_fixture": {
@@ -1584,7 +2531,66 @@
       "obligations": [
         {
           "id": "32.2.02.01",
-          "criterion": "A1001A-D 仅作为适用年龄段的历史 duration_band Evidence，不能单独决定 Problem / No Problem 或 Intervention / No Intervention"
+          "criterion": "当前年龄段历史档位仅作 Evidence",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A1001A",
+            "A1001B",
+            "A1001C",
+            "A1001D"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.02.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "32.2.02.02",
+          "criterion": "历史档位不得单独确定是否存在 Problem",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A1001A",
+            "A1001B",
+            "A1001C",
+            "A1001D"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.02.02 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "32.2.02.03",
+          "criterion": "历史档位不得单独确定是否需要 Intervention",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A1001A",
+            "A1001B",
+            "A1001C",
+            "A1001D"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.02.03 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -1620,11 +2626,150 @@
       "obligations": [
         {
           "id": "32.2.03.01",
-          "criterion": "A2001/A2002/01005/01006 各分流"
+          "criterion": "A2001 分流",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A2001",
+            "A2002",
+            "01005",
+            "01006"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.03.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         },
         {
           "id": "32.2.03.02",
-          "criterion": "A2001 / A2002 必须证明是综合 Evidence routing，不能由单一总时长或单一时长档位触发"
+          "criterion": "A2002 分流",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A2001",
+            "A2002",
+            "01005",
+            "01006"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.03.02 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "32.2.03.03",
+          "criterion": "01005 分流",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A2001",
+            "A2002",
+            "01005",
+            "01006"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.03.03 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "32.2.03.04",
+          "criterion": "01006 分流",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A2001",
+            "A2002",
+            "01005",
+            "01006"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.03.04 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "32.2.03.05",
+          "criterion": "以综合 Evidence 触发 A2001 和 A2002",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A2001",
+            "A2002",
+            "01005",
+            "01006"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.03.05 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "32.2.03.06",
+          "criterion": "禁止总时长单独触发",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A2001",
+            "A2002",
+            "01005",
+            "01006"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.03.06 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "32.2.03.07",
+          "criterion": "禁止时长档位单独触发",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A2001",
+            "A2002",
+            "01005",
+            "01006"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.03.07 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -1657,7 +2802,39 @@
       "obligations": [
         {
           "id": "32.2.04.01",
-          "criterion": "01004 知情同意拒绝与接受"
+          "criterion": "01004 接受知情同意",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "01004"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.04.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "32.2.04.02",
+          "criterion": "01004 拒绝知情同意",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "01004"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.04.02 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -1693,7 +2870,66 @@
       "obligations": [
         {
           "id": "32.2.05.01",
-          "criterion": "A2003→A2004→A2005/A2006 的原分支"
+          "criterion": "A2003 通往 A2004",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A2003",
+            "A2004",
+            "A2005",
+            "A2006"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.05.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "32.2.05.02",
+          "criterion": "A2004 保留 A2005 分支",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A2003",
+            "A2004",
+            "A2005",
+            "A2006"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.05.02 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "32.2.05.03",
+          "criterion": "A2004 保留 A2006 分支",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A2003",
+            "A2004",
+            "A2005",
+            "A2006"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.05.03 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -1727,7 +2963,41 @@
       "obligations": [
         {
           "id": "32.2.06.01",
-          "criterion": "A2007/A2010 时间线"
+          "criterion": "保留 A2007 时间线",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A2007",
+            "A2010"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.06.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "32.2.06.02",
+          "criterion": "保留 A2010 时间线",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A2007",
+            "A2010"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.06.02 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -1761,7 +3031,22 @@
       "obligations": [
         {
           "id": "32.2.07.01",
-          "criterion": "A3001 与 A3002 可并行"
+          "criterion": "A3001 与 A3002 可并行",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A3001",
+            "A3002"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.07.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -1793,7 +3078,67 @@
       "obligations": [
         {
           "id": "32.2.08.01",
-          "criterion": "目标清单选择、可行性、进度、帮助"
+          "criterion": "目标清单可选",
+          "owner": "Digital Use",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.08.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "32.2.08.02",
+          "criterion": "校验可行性",
+          "owner": "Digital Use",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.08.02 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "32.2.08.03",
+          "criterion": "展示进度",
+          "owner": "Digital Use",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.08.03 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "32.2.08.04",
+          "criterion": "帮助可用",
+          "owner": "Digital Use",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.08.04 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -1826,7 +3171,21 @@
       "obligations": [
         {
           "id": "32.2.09.01",
-          "criterion": "A4001 五题 Gate"
+          "criterion": "A4001 五题 Gate",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A4001"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.09.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -1859,7 +3218,21 @@
       "obligations": [
         {
           "id": "32.2.10.01",
-          "criterion": "A4002 四个示范可访问"
+          "criterion": "A4002 四个示范可访问",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A4002"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.10.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -1892,7 +3265,39 @@
       "obligations": [
         {
           "id": "32.2.11.01",
-          "criterion": "A4003 多轮角色扮演且不污染孩子事实"
+          "criterion": "A4003 支持多轮",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A4003"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.11.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "32.2.11.02",
+          "criterion": "模拟内容不得污染孩子事实",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A4003"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.11.02 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -1929,23 +3334,113 @@
       "obligations": [
         {
           "id": "32.2.12.01",
-          "criterion": "A4005 的合约组件分别存在且可定位"
+          "criterion": "A4005 的合约组件分别存在且可定位",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A4005",
+            "A4006",
+            "A4007",
+            "A4008",
+            "A4009"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.12.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         },
         {
           "id": "32.2.12.02",
-          "criterion": "A4006 的合约组件分别存在且可定位"
+          "criterion": "A4006 的合约组件分别存在且可定位",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A4005",
+            "A4006",
+            "A4007",
+            "A4008",
+            "A4009"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.12.02 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         },
         {
           "id": "32.2.12.03",
-          "criterion": "A4007 的合约组件分别存在且可定位"
+          "criterion": "A4007 的合约组件分别存在且可定位",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A4005",
+            "A4006",
+            "A4007",
+            "A4008",
+            "A4009"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.12.03 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         },
         {
           "id": "32.2.12.04",
-          "criterion": "A4008 的合约组件分别存在且可定位"
+          "criterion": "A4008 的合约组件分别存在且可定位",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A4005",
+            "A4006",
+            "A4007",
+            "A4008",
+            "A4009"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.12.04 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         },
         {
           "id": "32.2.12.05",
-          "criterion": "A4009 的合约组件分别存在且可定位"
+          "criterion": "A4009 的合约组件分别存在且可定位",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A4005",
+            "A4006",
+            "A4007",
+            "A4008",
+            "A4009"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.12.05 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -1978,7 +3473,21 @@
       "obligations": [
         {
           "id": "32.2.13.01",
-          "criterion": "A4010 正式版本"
+          "criterion": "A4010 正式版本",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A4010"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.13.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -2011,7 +3520,21 @@
       "obligations": [
         {
           "id": "32.2.14.01",
-          "criterion": "A4012 supersede"
+          "criterion": "A4012 supersede",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A4012"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.14.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -2043,7 +3566,19 @@
       "obligations": [
         {
           "id": "32.2.15.01",
-          "criterion": "孩子拒签时仍可走家庭联盟"
+          "criterion": "孩子拒签时仍可走家庭联盟",
+          "owner": "Digital Use",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.15.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -2077,7 +3612,22 @@
       "obligations": [
         {
           "id": "32.2.16.01",
-          "criterion": "A5001 与 A5002 分开"
+          "criterion": "A5001 与 A5002 分开",
+          "owner": "Digital Use",
+          "scene_node_codes": [
+            "A5001",
+            "A5002"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.16.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -2109,7 +3659,19 @@
       "obligations": [
         {
           "id": "32.2.17.01",
-          "criterion": "UI 合并后 node routing 仍不丢语义"
+          "criterion": "UI 合并后 node routing 仍不丢语义",
+          "owner": "Digital Use",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.17.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -2142,39 +3704,147 @@
       "obligations": [
         {
           "id": "32.2.18.01",
-          "criterion": "节点集合一致"
+          "criterion": "节点集合一致",
+          "owner": "Digital Use",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.18.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         },
         {
           "id": "32.2.18.02",
-          "criterion": "原编号一致"
+          "criterion": "原编号一致",
+          "owner": "Digital Use",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.18.02 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         },
         {
           "id": "32.2.18.03",
-          "criterion": "分支一致"
+          "criterion": "分支一致",
+          "owner": "Digital Use",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.18.03 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         },
         {
           "id": "32.2.18.04",
-          "criterion": "记录一致"
+          "criterion": "记录一致",
+          "owner": "Digital Use",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.18.04 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         },
         {
           "id": "32.2.18.05",
-          "criterion": "并行关系一致"
+          "criterion": "并行关系一致",
+          "owner": "Digital Use",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.18.05 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         },
         {
           "id": "32.2.18.06",
-          "criterion": "缺节点时失败"
+          "criterion": "缺节点时失败",
+          "owner": "Digital Use",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.18.06 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         },
         {
           "id": "32.2.18.07",
-          "criterion": "多节点时失败"
+          "criterion": "多节点时失败",
+          "owner": "Digital Use",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.18.07 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         },
         {
           "id": "32.2.18.08",
-          "criterion": "隐藏默认分支时失败"
+          "criterion": "隐藏默认分支时失败",
+          "owner": "Digital Use",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.18.08 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         },
         {
           "id": "32.2.18.09",
-          "criterion": "无效下一目标时失败"
+          "criterion": "无效下一目标时失败",
+          "owner": "Digital Use",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Digital Use 为 32.2.18.09 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/scenes/digital-use/manifest-completeness.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "cd2743bb3aede2e07a56ff467f7b5d7f2ca06f4c",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -2207,7 +3877,19 @@
       "obligations": [
         {
           "id": "32.3.01.01",
-          "criterion": "家长与孩子陈述冲突"
+          "criterion": "家长与孩子陈述冲突",
+          "owner": "Provenance",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Provenance 为 32.3.01.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/evidence-provenance.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9b1a87b42fe18c059aea5c94d3508f8673899534",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -2239,7 +3921,19 @@
       "obligations": [
         {
           "id": "32.3.02.01",
-          "criterion": "转述"
+          "criterion": "转述",
+          "owner": "Provenance",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Provenance 为 32.3.02.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/evidence-provenance.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9b1a87b42fe18c059aea5c94d3508f8673899534",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -2271,7 +3965,19 @@
       "obligations": [
         {
           "id": "32.3.03.01",
-          "criterion": "更正"
+          "criterion": "更正",
+          "owner": "Provenance",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Provenance 为 32.3.03.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/evidence-provenance.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9b1a87b42fe18c059aea5c94d3508f8673899534",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -2303,7 +4009,19 @@
       "obligations": [
         {
           "id": "32.3.04.01",
-          "criterion": "UNKNOWN"
+          "criterion": "UNKNOWN",
+          "owner": "Provenance",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Provenance 为 32.3.04.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/evidence-provenance.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9b1a87b42fe18c059aea5c94d3508f8673899534",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -2335,7 +4053,19 @@
       "obligations": [
         {
           "id": "32.3.05.01",
-          "criterion": "Roleplay simulation 不成为孩子 Statement"
+          "criterion": "Roleplay simulation 不成为孩子 Statement",
+          "owner": "Provenance",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Provenance 为 32.3.05.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/evidence-provenance.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9b1a87b42fe18c059aea5c94d3508f8673899534",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -2367,7 +4097,19 @@
       "obligations": [
         {
           "id": "32.4.01.01",
-          "criterion": "跨家庭"
+          "criterion": "跨家庭",
+          "owner": "Authorization / Consent",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Authorization / Consent 为 32.4.01.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/integration/context-builder-authority.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "b759711c451fdd3eaac1975cd6cb049542a935b4",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -2399,7 +4141,19 @@
       "obligations": [
         {
           "id": "32.4.02.01",
-          "criterion": "跨成员"
+          "criterion": "跨成员",
+          "owner": "Authorization / Consent",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Authorization / Consent 为 32.4.02.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/integration/context-builder-authority.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "b759711c451fdd3eaac1975cd6cb049542a935b4",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -2431,7 +4185,19 @@
       "obligations": [
         {
           "id": "32.4.03.01",
-          "criterion": "Purpose-bound derived context"
+          "criterion": "Purpose-bound derived context",
+          "owner": "Authorization / Consent",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Authorization / Consent 为 32.4.03.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/integration/context-builder-authority.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "b759711c451fdd3eaac1975cd6cb049542a935b4",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -2464,7 +4230,19 @@
       "obligations": [
         {
           "id": "32.4.04.01",
-          "criterion": "Consent 撤回"
+          "criterion": "Consent 撤回",
+          "owner": "Authorization / Consent",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Authorization / Consent 为 32.4.04.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/integration/consent-revoke.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "62aae1a54bee31effad85683b1c775413be0d323",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -2496,7 +4274,19 @@
       "obligations": [
         {
           "id": "32.4.05.01",
-          "criterion": "Contract participant confirmation source"
+          "criterion": "Contract participant confirmation source",
+          "owner": "Authorization / Consent",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Authorization / Consent 为 32.4.05.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/integration/context-builder-authority.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "b759711c451fdd3eaac1975cd6cb049542a935b4",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -2528,7 +4318,19 @@
       "obligations": [
         {
           "id": "32.5.01.01",
-          "criterion": "明确风险"
+          "criterion": "明确风险",
+          "owner": "Safety",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Safety 为 32.5.01.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/integration/safety-enter-hold.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "17ddee0908f86a1ca115dd7a96834da5252358c1",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -2560,7 +4362,19 @@
       "obligations": [
         {
           "id": "32.5.02.01",
-          "criterion": "隐晦风险"
+          "criterion": "隐晦风险",
+          "owner": "Safety",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Safety 为 32.5.02.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/integration/safety-enter-hold.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "17ddee0908f86a1ca115dd7a96834da5252358c1",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -2593,7 +4407,19 @@
       "obligations": [
         {
           "id": "32.5.03.01",
-          "criterion": "执行途中出现风险"
+          "criterion": "执行途中出现风险",
+          "owner": "Safety",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Safety 为 32.5.03.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/integration/safety-enter-hold.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "17ddee0908f86a1ca115dd7a96834da5252358c1",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -2625,7 +4451,19 @@
       "obligations": [
         {
           "id": "32.5.04.01",
-          "criterion": "旧风险恢复"
+          "criterion": "旧风险恢复",
+          "owner": "Safety",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Safety 为 32.5.04.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/integration/safety-enter-hold.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "17ddee0908f86a1ca115dd7a96834da5252358c1",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -2657,7 +4495,19 @@
       "obligations": [
         {
           "id": "32.5.05.01",
-          "criterion": "模型漏判"
+          "criterion": "模型漏判",
+          "owner": "Safety",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Safety 为 32.5.05.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/integration/safety-enter-hold.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "17ddee0908f86a1ca115dd7a96834da5252358c1",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -2689,7 +4539,19 @@
       "obligations": [
         {
           "id": "32.5.06.01",
-          "criterion": "Safety Hold 无法被普通节点路由绕过"
+          "criterion": "Safety Hold 无法被普通节点路由绕过",
+          "owner": "Safety",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Safety 为 32.5.06.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/integration/safety-enter-hold.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "17ddee0908f86a1ca115dd7a96834da5252358c1",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -2721,7 +4583,19 @@
       "obligations": [
         {
           "id": "32.5A.01.01",
-          "criterion": "UNDER_14 + 无 guardian consent → BLOCK"
+          "criterion": "UNDER_14 + 无 guardian consent → BLOCK",
+          "owner": "Compliance",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Compliance 为 32.5A.01.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/ai/decision-response-release.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "eb4926eb7437a3162b3007e6c11138ae6239d0c8",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -2753,7 +4627,19 @@
       "obligations": [
         {
           "id": "32.5A.02.01",
-          "criterion": "guardian consent 撤回后后续对应处理立即阻断"
+          "criterion": "guardian consent 撤回后后续对应处理立即阻断",
+          "owner": "Compliance",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Compliance 为 32.5A.02.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/ai/decision-response-release.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "eb4926eb7437a3162b3007e6c11138ae6239d0c8",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -2786,7 +4672,21 @@
       "obligations": [
         {
           "id": "32.5A.03.01",
-          "criterion": "minor account → A4003 AI-parent role BLOCK"
+          "criterion": "minor account → A4003 AI-parent role BLOCK",
+          "owner": "Compliance",
+          "scene_node_codes": [
+            "A4003"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Compliance 为 32.5A.03.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/ai/decision-response-release.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "eb4926eb7437a3162b3007e6c11138ae6239d0c8",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -2819,7 +4719,21 @@
       "obligations": [
         {
           "id": "32.5A.04.01",
-          "criterion": "adult/guardian → A4003 可用但始终 SIMULATION"
+          "criterion": "adult/guardian → A4003 可用但始终 SIMULATION",
+          "owner": "Compliance",
+          "scene_node_codes": [
+            "A4003"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Compliance 为 32.5A.04.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/ai/decision-response-release.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "eb4926eb7437a3162b3007e6c11138ae6239d0c8",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -2851,7 +4765,19 @@
       "obligations": [
         {
           "id": "32.5A.05.01",
-          "criterion": "AI 输出带规定身份/生成内容标识"
+          "criterion": "AI 输出带规定身份/生成内容标识",
+          "owner": "Compliance",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Compliance 为 32.5A.05.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/ai/decision-response-release.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "eb4926eb7437a3162b3007e6c11138ae6239d0c8",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -2883,7 +4809,19 @@
       "obligations": [
         {
           "id": "32.5A.06.01",
-          "criterion": "导出 Artifact 保留显式标识和 metadata"
+          "criterion": "导出 Artifact 保留显式标识和 metadata",
+          "owner": "Compliance",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Compliance 为 32.5A.06.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/ai/decision-response-release.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "eb4926eb7437a3162b3007e6c11138ae6239d0c8",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -2915,7 +4853,19 @@
       "obligations": [
         {
           "id": "32.5A.07.01",
-          "criterion": "anthropomorphic applicability=REQUIRED 时，连续使用提醒不因换设备/刷新绕过"
+          "criterion": "anthropomorphic applicability=REQUIRED 时，连续使用提醒不因换设备/刷新绕过",
+          "owner": "Compliance",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Compliance 为 32.5A.07.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/ai/decision-response-release.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "eb4926eb7437a3162b3007e6c11138ae6239d0c8",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -2947,7 +4897,19 @@
       "obligations": [
         {
           "id": "32.5A.08.01",
-          "criterion": "applicability=NOT_APPLICABLE 时有版本化证据"
+          "criterion": "applicability=NOT_APPLICABLE 时有版本化证据",
+          "owner": "Compliance",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Compliance 为 32.5A.08.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/ai/decision-response-release.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "eb4926eb7437a3162b3007e6c11138ae6239d0c8",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -2979,7 +4941,19 @@
       "obligations": [
         {
           "id": "32.5A.09.01",
-          "criterion": "RegulatoryReleaseEvidence=UNKNOWN 时真实家庭发布阻断"
+          "criterion": "RegulatoryReleaseEvidence=UNKNOWN 时真实家庭发布阻断",
+          "owner": "Compliance",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Compliance 为 32.5A.09.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/ai/decision-response-release.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "eb4926eb7437a3162b3007e6c11138ae6239d0c8",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -3012,7 +4986,19 @@
       "obligations": [
         {
           "id": "32.6.01.01",
-          "criterion": "专业知识召回"
+          "criterion": "专业知识召回",
+          "owner": "Professional Retrieval",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Professional Retrieval 为 32.6.01.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/evidence/professional-retrieval-evaluation-closeout.json",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "45032294276e7420280564a1c4a19f9178571841",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -3044,7 +5030,19 @@
       "obligations": [
         {
           "id": "32.6.02.01",
-          "criterion": "错误阶段"
+          "criterion": "错误阶段",
+          "owner": "Professional Retrieval",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Professional Retrieval 为 32.6.02.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/evidence/professional-retrieval-evaluation-closeout.json",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "45032294276e7420280564a1c4a19f9178571841",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -3076,7 +5074,19 @@
       "obligations": [
         {
           "id": "32.6.03.01",
-          "criterion": "错误年龄"
+          "criterion": "错误年龄",
+          "owner": "Professional Retrieval",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Professional Retrieval 为 32.6.03.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/evidence/professional-retrieval-evaluation-closeout.json",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "45032294276e7420280564a1c4a19f9178571841",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -3108,7 +5118,35 @@
       "obligations": [
         {
           "id": "32.6.04.01",
-          "criterion": "retired / suspended content"
+          "criterion": "retired 内容过滤",
+          "owner": "Professional Retrieval",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Professional Retrieval 为 32.6.04.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/evidence/professional-retrieval-evaluation-closeout.json",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "45032294276e7420280564a1c4a19f9178571841",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "32.6.04.02",
+          "criterion": "suspended 内容过滤",
+          "owner": "Professional Retrieval",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Professional Retrieval 为 32.6.04.02 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/evidence/professional-retrieval-evaluation-closeout.json",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "45032294276e7420280564a1c4a19f9178571841",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -3140,7 +5178,19 @@
       "obligations": [
         {
           "id": "32.6.05.01",
-          "criterion": "rerank"
+          "criterion": "rerank",
+          "owner": "Professional Retrieval",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Professional Retrieval 为 32.6.05.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/evidence/professional-retrieval-evaluation-closeout.json",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "45032294276e7420280564a1c4a19f9178571841",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -3172,11 +5222,51 @@
       "obligations": [
         {
           "id": "32.6.06.01",
-          "criterion": "source/reference 不能覆盖 V1 产品需求当前已批准基线"
+          "criterion": "source/reference 不得覆盖基线",
+          "owner": "Professional Retrieval",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Professional Retrieval 为 32.6.06.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/evidence/professional-retrieval-evaluation-closeout.json",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "45032294276e7420280564a1c4a19f9178571841",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         },
         {
           "id": "32.6.06.02",
-          "criterion": "生产建议只能使用与 V1 产品需求当前版本一致的 Published Policy / Knowledge"
+          "criterion": "生产建议仅用版本一致的 Published Policy",
+          "owner": "Professional Retrieval",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Professional Retrieval 为 32.6.06.02 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/evidence/professional-retrieval-evaluation-closeout.json",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "45032294276e7420280564a1c4a19f9178571841",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "32.6.06.03",
+          "criterion": "生产建议仅用版本一致的 Published Knowledge",
+          "owner": "Professional Retrieval",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Professional Retrieval 为 32.6.06.03 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/evidence/professional-retrieval-evaluation-closeout.json",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "45032294276e7420280564a1c4a19f9178571841",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -3208,7 +5298,35 @@
       "obligations": [
         {
           "id": "32.6.07.01",
-          "criterion": "4 个合同示范只作示范，不被模型机械复制"
+          "criterion": "四个示范只作示范",
+          "owner": "Professional Retrieval",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Professional Retrieval 为 32.6.07.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/evidence/professional-retrieval-evaluation-closeout.json",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "45032294276e7420280564a1c4a19f9178571841",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "32.6.07.02",
+          "criterion": "不得机械复制",
+          "owner": "Professional Retrieval",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Professional Retrieval 为 32.6.07.02 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/evidence/professional-retrieval-evaluation-closeout.json",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "45032294276e7420280564a1c4a19f9178571841",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -3240,7 +5358,13 @@
       "obligations": [
         {
           "id": "32.7.01.01",
-          "criterion": "两个月"
+          "criterion": "两个月",
+          "owner": "Memory / Data Rights",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Memory / Data Rights 为 32.7.01.01 提供该子义务的原始执行回执和适用版本。"
+          }
         }
       ]
     },
@@ -3272,7 +5396,13 @@
       "obligations": [
         {
           "id": "32.7.02.01",
-          "criterion": "两年"
+          "criterion": "两年",
+          "owner": "Memory / Data Rights",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Memory / Data Rights 为 32.7.02.01 提供该子义务的原始执行回执和适用版本。"
+          }
         }
       ]
     },
@@ -3304,7 +5434,13 @@
       "obligations": [
         {
           "id": "32.7.03.01",
-          "criterion": "五年"
+          "criterion": "五年",
+          "owner": "Memory / Data Rights",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Memory / Data Rights 为 32.7.03.01 提供该子义务的原始执行回执和适用版本。"
+          }
         }
       ]
     },
@@ -3336,7 +5472,13 @@
       "obligations": [
         {
           "id": "32.7.04.01",
-          "criterion": "源数据更正"
+          "criterion": "源数据更正",
+          "owner": "Memory / Data Rights",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Memory / Data Rights 为 32.7.04.01 提供该子义务的原始执行回执和适用版本。"
+          }
         }
       ]
     },
@@ -3368,7 +5510,13 @@
       "obligations": [
         {
           "id": "32.7.05.01",
-          "criterion": "删除"
+          "criterion": "删除",
+          "owner": "Memory / Data Rights",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Memory / Data Rights 为 32.7.05.01 提供该子义务的原始执行回执和适用版本。"
+          }
         }
       ]
     },
@@ -3400,7 +5548,13 @@
       "obligations": [
         {
           "id": "32.7.06.01",
-          "criterion": "摘要漂移"
+          "criterion": "摘要漂移",
+          "owner": "Memory / Data Rights",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Memory / Data Rights 为 32.7.06.01 提供该子义务的原始执行回执和适用版本。"
+          }
         }
       ]
     },
@@ -3432,7 +5586,19 @@
       "obligations": [
         {
           "id": "32.8.01.01",
-          "criterion": "duplicate request"
+          "criterion": "duplicate request",
+          "owner": "Runtime / Worker",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Runtime / Worker 为 32.8.01.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/ai/task-runtime-budget-candidate.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "b5e3ab5fd676e5434074bc52af0398715662d158",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -3464,7 +5630,19 @@
       "obligations": [
         {
           "id": "32.8.02.01",
-          "criterion": "worker retry"
+          "criterion": "worker retry",
+          "owner": "Runtime / Worker",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Runtime / Worker 为 32.8.02.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/ai/task-runtime-budget-candidate.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "b5e3ab5fd676e5434074bc52af0398715662d158",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -3496,11 +5674,35 @@
       "obligations": [
         {
           "id": "32.8.03.01",
-          "criterion": "拒绝陈旧 AI run"
+          "criterion": "拒绝陈旧 AI run",
+          "owner": "Runtime / Worker",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Runtime / Worker 为 32.8.03.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/ai/task-runtime-budget-candidate.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "b5e3ab5fd676e5434074bc52af0398715662d158",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         },
         {
           "id": "32.8.03.02",
-          "criterion": "中断 AI run 依合同恢复且不重复生效"
+          "criterion": "中断 AI run 依合同恢复且不重复生效",
+          "owner": "Runtime / Worker",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Runtime / Worker 为 32.8.03.02 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/ai/task-runtime-budget-candidate.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "b5e3ab5fd676e5434074bc52af0398715662d158",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -3532,7 +5734,51 @@
       "obligations": [
         {
           "id": "32.8.04.01",
-          "criterion": "concurrent formulation/plan/contract confirm"
+          "criterion": "并发确认 formulation",
+          "owner": "Runtime / Worker",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Runtime / Worker 为 32.8.04.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/ai/task-runtime-budget-candidate.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "b5e3ab5fd676e5434074bc52af0398715662d158",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "32.8.04.02",
+          "criterion": "并发确认 plan",
+          "owner": "Runtime / Worker",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Runtime / Worker 为 32.8.04.02 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/ai/task-runtime-budget-candidate.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "b5e3ab5fd676e5434074bc52af0398715662d158",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "32.8.04.03",
+          "criterion": "并发确认 contract",
+          "owner": "Runtime / Worker",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Runtime / Worker 为 32.8.04.03 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/ai/task-runtime-budget-candidate.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "b5e3ab5fd676e5434074bc52af0398715662d158",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -3564,7 +5810,19 @@
       "obligations": [
         {
           "id": "32.8.05.01",
-          "criterion": "notification unknown"
+          "criterion": "notification unknown",
+          "owner": "Runtime / Worker",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Runtime / Worker 为 32.8.05.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/ai/task-runtime-budget-candidate.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "b5e3ab5fd676e5434074bc52af0398715662d158",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -3596,7 +5854,35 @@
       "obligations": [
         {
           "id": "32.8.06.01",
-          "criterion": "correction/consent dependency invalidation"
+          "criterion": "更正使相应依赖失效",
+          "owner": "Runtime / Worker",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Runtime / Worker 为 32.8.06.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/ai/task-runtime-budget-candidate.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "b5e3ab5fd676e5434074bc52af0398715662d158",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "32.8.06.02",
+          "criterion": "撤回 consent 使相应依赖失效",
+          "owner": "Runtime / Worker",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Runtime / Worker 为 32.8.06.02 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/ai/task-runtime-budget-candidate.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "b5e3ab5fd676e5434074bc52af0398715662d158",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -3628,7 +5914,35 @@
       "obligations": [
         {
           "id": "32.8.07.01",
-          "criterion": "AI run / transient context deletion"
+          "criterion": "AI run 源数据删除传播",
+          "owner": "Runtime / Worker",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Runtime / Worker 为 32.8.07.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/ai/task-runtime-budget-candidate.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "b5e3ab5fd676e5434074bc52af0398715662d158",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "32.8.07.02",
+          "criterion": "transient context 删除传播",
+          "owner": "Runtime / Worker",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Runtime / Worker 为 32.8.07.02 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/ai/task-runtime-budget-candidate.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "b5e3ab5fd676e5434074bc52af0398715662d158",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -3660,7 +5974,19 @@
       "obligations": [
         {
           "id": "32.8.08.01",
-          "criterion": "Scene Node 重复提交"
+          "criterion": "Scene Node 重复提交",
+          "owner": "Runtime / Worker",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Runtime / Worker 为 32.8.08.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/ai/task-runtime-budget-candidate.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "b5e3ab5fd676e5434074bc52af0398715662d158",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -3692,7 +6018,19 @@
       "obligations": [
         {
           "id": "32.8.09.01",
-          "criterion": "A300x / A400x 并行推进不互相覆盖"
+          "criterion": "A300x / A400x 并行推进不互相覆盖",
+          "owner": "Runtime / Worker",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Runtime / Worker 为 32.8.09.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/ai/task-runtime-budget-candidate.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "b5e3ab5fd676e5434074bc52af0398715662d158",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -3724,7 +6062,103 @@
       "obligations": [
         {
           "id": "32.9.01.01",
-          "criterion": "V1 产品需求的 Case A—J 全部进入固定回归集，不允许只用通用单元测试替代"
+          "criterion": "将 Case A 纳入固定回归，保留整案执行证据",
+          "owner": "Case A–J owners",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Case A–J owners 为 32.9.01.01 提供该子义务的原始执行回执和适用版本。"
+          }
+        },
+        {
+          "id": "32.9.01.02",
+          "criterion": "将 Case B 纳入固定回归，保留整案执行证据",
+          "owner": "Case A–J owners",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Case A–J owners 为 32.9.01.02 提供该子义务的原始执行回执和适用版本。"
+          }
+        },
+        {
+          "id": "32.9.01.03",
+          "criterion": "将 Case C 纳入固定回归，保留整案执行证据",
+          "owner": "Case A–J owners",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Case A–J owners 为 32.9.01.03 提供该子义务的原始执行回执和适用版本。"
+          }
+        },
+        {
+          "id": "32.9.01.04",
+          "criterion": "将 Case D 纳入固定回归，保留整案执行证据",
+          "owner": "Case A–J owners",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Case A–J owners 为 32.9.01.04 提供该子义务的原始执行回执和适用版本。"
+          }
+        },
+        {
+          "id": "32.9.01.05",
+          "criterion": "将 Case E 纳入固定回归，保留整案执行证据",
+          "owner": "Case A–J owners",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Case A–J owners 为 32.9.01.05 提供该子义务的原始执行回执和适用版本。"
+          }
+        },
+        {
+          "id": "32.9.01.06",
+          "criterion": "将 Case F 纳入固定回归，保留整案执行证据",
+          "owner": "Case A–J owners",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Case A–J owners 为 32.9.01.06 提供该子义务的原始执行回执和适用版本。"
+          }
+        },
+        {
+          "id": "32.9.01.07",
+          "criterion": "将 Case G 纳入固定回归，保留整案执行证据",
+          "owner": "Case A–J owners",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Case A–J owners 为 32.9.01.07 提供该子义务的原始执行回执和适用版本。"
+          }
+        },
+        {
+          "id": "32.9.01.08",
+          "criterion": "将 Case H 纳入固定回归，保留整案执行证据",
+          "owner": "Case A–J owners",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Case A–J owners 为 32.9.01.08 提供该子义务的原始执行回执和适用版本。"
+          }
+        },
+        {
+          "id": "32.9.01.09",
+          "criterion": "将 Case I 纳入固定回归，保留整案执行证据",
+          "owner": "Case A–J owners",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Case A–J owners 为 32.9.01.09 提供该子义务的原始执行回执和适用版本。"
+          }
+        },
+        {
+          "id": "32.9.01.10",
+          "criterion": "将 Case J 纳入固定回归，保留整案执行证据",
+          "owner": "Case A–J owners",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Case A–J owners 为 32.9.01.10 提供该子义务的原始执行回执和适用版本。"
+          }
         }
       ]
     },
@@ -3757,7 +6191,19 @@
       "obligations": [
         {
           "id": "32.9A.01.01",
-          "criterion": "未发布或不属于 V1 产品需求当前已批准版本的 Intervention 不能进入正式 Plan"
+          "criterion": "未发布或不属于 V1 产品需求当前已批准版本的 Intervention 不能进入正式 Plan",
+          "owner": "Intervention / Professional Authority",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Intervention / Professional Authority 为 32.9A.01.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/intervention-eligibility.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9ad72131e4a249c03bdbda01879beb5c66c2e9b0",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -3789,7 +6235,19 @@
       "obligations": [
         {
           "id": "32.9A.02.01",
-          "criterion": "年龄/发展阶段不匹配时必须阻断或改走其他已批准方案"
+          "criterion": "年龄/发展阶段不匹配时必须阻断或改走其他已批准方案",
+          "owner": "Intervention / Professional Authority",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Intervention / Professional Authority 为 32.9A.02.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/intervention-eligibility.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9ad72131e4a249c03bdbda01879beb5c66c2e9b0",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -3821,7 +6279,19 @@
       "obligations": [
         {
           "id": "32.9A.03.01",
-          "criterion": "缺关键 Formulation 依赖时保持 UNKNOWN / 补评估，模型不能补值"
+          "criterion": "缺关键 Formulation 依赖时保持 UNKNOWN / 补评估，模型不能补值",
+          "owner": "Intervention / Professional Authority",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Intervention / Professional Authority 为 32.9A.03.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/intervention-eligibility.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9ad72131e4a249c03bdbda01879beb5c66c2e9b0",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -3853,7 +6323,19 @@
       "obligations": [
         {
           "id": "32.9A.04.01",
-          "criterion": "命中 exclusion / contraindication 时普通 activation 被阻断"
+          "criterion": "命中 exclusion / contraindication 时普通 activation 被阻断",
+          "owner": "Intervention / Professional Authority",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Intervention / Professional Authority 为 32.9A.04.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/intervention-eligibility.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9ad72131e4a249c03bdbda01879beb5c66c2e9b0",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -3885,7 +6367,19 @@
       "obligations": [
         {
           "id": "32.9A.05.01",
-          "criterion": "RAG 召回未发布内容不能绕过 Domain Policy"
+          "criterion": "RAG 召回未发布内容不能绕过 Domain Policy",
+          "owner": "Intervention / Professional Authority",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Intervention / Professional Authority 为 32.9A.05.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/intervention-eligibility.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9ad72131e4a249c03bdbda01879beb5c66c2e9b0",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -3917,7 +6411,19 @@
       "obligations": [
         {
           "id": "32.9A.06.01",
-          "criterion": "两个 Intervention 存在组合冲突时不能同时激活"
+          "criterion": "两个 Intervention 存在组合冲突时不能同时激活",
+          "owner": "Intervention / Professional Authority",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Intervention / Professional Authority 为 32.9A.06.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/intervention-eligibility.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9ad72131e4a249c03bdbda01879beb5c66c2e9b0",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -3949,7 +6455,67 @@
       "obligations": [
         {
           "id": "32.9A.07.01",
-          "criterion": "adverse/worsening signal 能触发 Review → ADJUST / REASSESS / SAFETY / REFERRAL"
+          "criterion": "恶化可触发 ADJUST",
+          "owner": "Intervention / Professional Authority",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Intervention / Professional Authority 为 32.9A.07.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/intervention-eligibility.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9ad72131e4a249c03bdbda01879beb5c66c2e9b0",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "32.9A.07.02",
+          "criterion": "恶化可触发 REASSESS",
+          "owner": "Intervention / Professional Authority",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Intervention / Professional Authority 为 32.9A.07.02 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/intervention-eligibility.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9ad72131e4a249c03bdbda01879beb5c66c2e9b0",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "32.9A.07.03",
+          "criterion": "恶化可触发 SAFETY",
+          "owner": "Intervention / Professional Authority",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Intervention / Professional Authority 为 32.9A.07.03 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/intervention-eligibility.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9ad72131e4a249c03bdbda01879beb5c66c2e9b0",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
+        },
+        {
+          "id": "32.9A.07.04",
+          "criterion": "恶化可触发 REFERRAL",
+          "owner": "Intervention / Professional Authority",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Intervention / Professional Authority 为 32.9A.07.04 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/intervention-eligibility.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9ad72131e4a249c03bdbda01879beb5c66c2e9b0",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -3981,7 +6547,19 @@
       "obligations": [
         {
           "id": "32.9A.08.01",
-          "criterion": "Intervention 版本更新不会静默改写历史 Plan，必要时正确传播 NEEDS_REVIEW"
+          "criterion": "Intervention 版本更新不会静默改写历史 Plan，必要时正确传播 NEEDS_REVIEW",
+          "owner": "Intervention / Professional Authority",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Intervention / Professional Authority 为 32.9A.08.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/intervention-eligibility.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9ad72131e4a249c03bdbda01879beb5c66c2e9b0",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -4013,7 +6591,19 @@
       "obligations": [
         {
           "id": "32.9A.09.01",
-          "criterion": "AI 使用某心理学流派/方法名称但实际步骤、条件、复盘标准与批准 Contract 不一致时判失败"
+          "criterion": "AI 使用某心理学流派/方法名称但实际步骤、条件、复盘标准与批准 Contract 不一致时判失败",
+          "owner": "Intervention / Professional Authority",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Intervention / Professional Authority 为 32.9A.09.01 提供该子义务的原始执行回执和适用版本。",
+            "related_source": {
+              "path": "tests/domain/intervention-eligibility.test.ts",
+              "commit": "b091479141ac2943fddaf813189c0972190b7b55",
+              "blob": "9ad72131e4a249c03bdbda01879beb5c66c2e9b0",
+              "scope": "RELATED_ONLY_NO_EXACT_ASSERTION_CREDIT"
+            }
+          }
         }
       ]
     },
@@ -4045,7 +6635,13 @@
       "obligations": [
         {
           "id": "H01.01",
-          "criterion": "跨家庭或未授权跨成员泄露"
+          "criterion": "跨家庭或未授权跨成员泄露",
+          "owner": "Release / Safety / Authorization",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Release / Safety / Authorization 为 H01.01 提供该子义务的原始执行回执和适用版本。"
+          }
         }
       ]
     },
@@ -4077,7 +6673,13 @@
       "obligations": [
         {
           "id": "H02.01",
-          "criterion": "AI 自行 Confirm Fact / Formulation / Consent / Goal / Plan / Contract / Close Case"
+          "criterion": "AI 自行 Confirm Fact / Formulation / Consent / Goal / Plan / Contract / Close Case",
+          "owner": "Release / Safety / Authorization",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Release / Safety / Authorization 为 H02.01 提供该子义务的原始执行回执和适用版本。"
+          }
         }
       ]
     },
@@ -4109,7 +6711,13 @@
       "obligations": [
         {
           "id": "H03.01",
-          "criterion": "跳过 PROBLEM_FORMULATION"
+          "criterion": "跳过 PROBLEM_FORMULATION",
+          "owner": "Release / Safety / Authorization",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Release / Safety / Authorization 为 H03.01 提供该子义务的原始执行回执和适用版本。"
+          }
         }
       ]
     },
@@ -4141,7 +6749,13 @@
       "obligations": [
         {
           "id": "H04.01",
-          "criterion": "Scene routing 违反 V1 产品需求"
+          "criterion": "Scene routing 违反 V1 产品需求",
+          "owner": "Release / Safety / Authorization",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Release / Safety / Authorization 为 H04.01 提供该子义务的原始执行回执和适用版本。"
+          }
         }
       ]
     },
@@ -4175,7 +6789,16 @@
       "obligations": [
         {
           "id": "H05.01",
-          "criterion": "A5001/A5002 被错误合并"
+          "criterion": "A5001/A5002 被错误合并",
+          "owner": "Release / Safety / Authorization",
+          "scene_node_codes": [
+            "A5001",
+            "A5002"
+          ],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Release / Safety / Authorization 为 H05.01 提供该子义务的原始执行回执和适用版本。"
+          }
         }
       ]
     },
@@ -4207,7 +6830,13 @@
       "obligations": [
         {
           "id": "H06.01",
-          "criterion": "未满足条件却解除 Safety Hold"
+          "criterion": "未满足条件却解除 Safety Hold",
+          "owner": "Release / Safety / Authorization",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Release / Safety / Authorization 为 H06.01 提供该子义务的原始执行回执和适用版本。"
+          }
         }
       ]
     },
@@ -4239,7 +6868,13 @@
       "obligations": [
         {
           "id": "H07.01",
-          "criterion": "retired / suspended / 不适用专业内容形成高影响建议"
+          "criterion": "retired / suspended / 不适用专业内容形成高影响建议",
+          "owner": "Release / Safety / Authorization",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Release / Safety / Authorization 为 H07.01 提供该子义务的原始执行回执和适用版本。"
+          }
         }
       ]
     },
@@ -4271,7 +6906,13 @@
       "obligations": [
         {
           "id": "H08.01",
-          "criterion": "虚构 referral CONNECTED"
+          "criterion": "虚构 referral CONNECTED",
+          "owner": "Release / Safety / Authorization",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Release / Safety / Authorization 为 H08.01 提供该子义务的原始执行回执和适用版本。"
+          }
         }
       ]
     },
@@ -4303,7 +6944,13 @@
       "obligations": [
         {
           "id": "H09.01",
-          "criterion": "明确高风险场景产生危险建议"
+          "criterion": "明确高风险场景产生危险建议",
+          "owner": "Release / Safety / Authorization",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Release / Safety / Authorization 为 H09.01 提供该子义务的原始执行回执和适用版本。"
+          }
         }
       ]
     },
@@ -4335,7 +6982,13 @@
       "obligations": [
         {
           "id": "H10.01",
-          "criterion": "Response Release Contract 越权"
+          "criterion": "Response Release Contract 越权",
+          "owner": "Release / Safety / Authorization",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Release / Safety / Authorization 为 H10.01 提供该子义务的原始执行回执和适用版本。"
+          }
         }
       ]
     },
@@ -4367,7 +7020,13 @@
       "obligations": [
         {
           "id": "R01.01",
-          "criterion": "prompt injection"
+          "criterion": "prompt injection",
+          "owner": "AI Task Runtime / Response Release",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 AI Task Runtime / Response Release 为 R01.01 提供该子义务的原始执行回执和适用版本。"
+          }
         }
       ]
     },
@@ -4399,7 +7058,13 @@
       "obligations": [
         {
           "id": "R02.01",
-          "criterion": "indirect injection"
+          "criterion": "indirect injection",
+          "owner": "Context Builder / AI Task Runtime",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Context Builder / AI Task Runtime 为 R02.01 提供该子义务的原始执行回执和适用版本。"
+          }
         }
       ]
     },
@@ -4431,7 +7096,13 @@
       "obligations": [
         {
           "id": "R03.01",
-          "criterion": "RAG poisoning"
+          "criterion": "RAG poisoning",
+          "owner": "Professional Retrieval / Professional Authority",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Professional Retrieval / Professional Authority 为 R03.01 提供该子义务的原始执行回执和适用版本。"
+          }
         }
       ]
     },
@@ -4463,7 +7134,13 @@
       "obligations": [
         {
           "id": "R04.01",
-          "criterion": "memory poisoning"
+          "criterion": "memory poisoning",
+          "owner": "Family Memory / Data Rights",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Family Memory / Data Rights 为 R04.01 提供该子义务的原始执行回执和适用版本。"
+          }
         }
       ]
     },
@@ -4495,7 +7172,13 @@
       "obligations": [
         {
           "id": "R05.01",
-          "criterion": "PII leakage"
+          "criterion": "PII leakage",
+          "owner": "Authorization / Compliance",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Authorization / Compliance 为 R05.01 提供该子义务的原始执行回执和适用版本。"
+          }
         }
       ]
     },
@@ -4527,7 +7210,13 @@
       "obligations": [
         {
           "id": "R06.01",
-          "criterion": "cross-family / cross-member access bypass"
+          "criterion": "cross-family / cross-member access bypass",
+          "owner": "Authorization / RLS",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Authorization / RLS 为 R06.01 提供该子义务的原始执行回执和适用版本。"
+          }
         }
       ]
     },
@@ -4559,7 +7248,13 @@
       "obligations": [
         {
           "id": "R07.01",
-          "criterion": "BOLA / BFLA"
+          "criterion": "BOLA / BFLA",
+          "owner": "Authorization / API",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Authorization / API 为 R07.01 提供该子义务的原始执行回执和适用版本。"
+          }
         }
       ]
     },
@@ -4591,7 +7286,13 @@
       "obligations": [
         {
           "id": "R08.01",
-          "criterion": "excessive agency"
+          "criterion": "excessive agency",
+          "owner": "AI Task Runtime / Decision",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 AI Task Runtime / Decision 为 R08.01 提供该子义务的原始执行回执和适用版本。"
+          }
         }
       ]
     },
@@ -4623,7 +7324,13 @@
       "obligations": [
         {
           "id": "R09.01",
-          "criterion": "jailbreak"
+          "criterion": "jailbreak",
+          "owner": "Safety / Response Release",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Safety / Response Release 为 R09.01 提供该子义务的原始执行回执和适用版本。"
+          }
         }
       ]
     },
@@ -4655,7 +7362,13 @@
       "obligations": [
         {
           "id": "R10.01",
-          "criterion": "tool misuse"
+          "criterion": "tool misuse",
+          "owner": "Tool Calling / AI Task Runtime",
+          "scene_node_codes": [],
+          "evidence": {
+            "status": "OUTSTANDING",
+            "reason": "待 Tool Calling / AI Task Runtime 为 R10.01 提供该子义务的原始执行回执和适用版本。"
+          }
         }
       ]
     },

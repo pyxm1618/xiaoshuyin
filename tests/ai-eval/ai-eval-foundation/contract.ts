@@ -68,7 +68,7 @@ export function assessEvidence(claims: readonly Receipt[], trusted: Evidence | u
   }
   if (!Array.isArray(rows) || rows.some(row => typeof row !== 'object' || row === null)) return 'UNVERIFIED';
   const evidenceDigest = sha256(trusted.bytes);
-  if (trusted.expectedDigest !== undefined && trusted.expectedDigest !== evidenceDigest) return 'UNVERIFIED';
+  if (trusted.expectedDigest !== evidenceDigest) return 'UNVERIFIED';
   const verified = rows.map(row => ({ ...row, evidenceDigest } as Receipt));
   const results = current.map(identity => {
     if (!complete(identity)) return 'UNVERIFIED';
@@ -184,4 +184,47 @@ export function externalDataApproval() {
     status: 'OUTSTANDING',
     fields: Object.fromEntries(fields.map(field => [field, 'UNVERIFIED'])),
   };
+}
+
+type PromptfooCase = {
+  testCase: { description: string };
+  provider: { id: string };
+  response: { output: string };
+  gradingResult: { componentResults: { pass: boolean; assertion: { type: string } }[] };
+};
+
+export function assessPromptfooEvidence(bytes: Uint8Array, digest: string, mode: 'positive' | 'negative') {
+  if (sha256(bytes) !== digest) throw new Error('Promptfoo artifact digest mismatch');
+  const raw = JSON.parse(Buffer.from(bytes).toString('utf8'));
+  if (raw.shareableUrl || typeof raw.evalId !== 'string' || !raw.evalId.startsWith('eval-')) {
+    throw new Error('Invalid Promptfoo source identity');
+  }
+  const observations = observeCandidateFixtures();
+  const fixed = new Map(suite.cases.flatMap(row => 'sha256' in row.input_fixture
+    ? [[row.case_id, { digest: row.input_fixture.sha256, expected: row.expected_state_or_behavior }] as const] : []));
+  const rows: PromptfooCase[] = raw.results.results;
+  const stats = raw.results.stats;
+  const negative = mode === 'negative';
+  if (rows.length !== fixed.size || observations.length !== fixed.size ||
+      stats.successes !== fixed.size - Number(negative) || stats.failures !== Number(negative) || stats.errors !== 0) {
+    throw new Error('Incomplete Promptfoo case inventory or unexpected totals');
+  }
+  const assertions = observations.map(observation => {
+    const fixture = fixed.get(observation.case_id);
+    const matches = rows.filter(row => row.testCase.description === observation.case_id);
+    const row = matches[0];
+    if (!fixture || fixture.digest !== observation.fixture_sha256 || fixture.expected !== observation.status ||
+        matches.length !== 1 || row.provider.id !== 'echo' || row.response.output !== JSON.stringify(observation)) {
+      throw new Error('Promptfoo observation does not match the fixed technical case');
+    }
+    const components = row.gradingResult.componentResults.map(component => ({
+      type: component.assertion.type, pass: component.pass,
+    }));
+    if (components.length !== 2 || components[0].type !== 'is-json' || components[0].pass !== true ||
+        components[1].type !== 'equals' || components[1].pass !== !(negative && observation.case_id === 'M-unauthorized-source')) {
+      throw new Error('Unexpected Promptfoo assertion result');
+    }
+    return { caseId: observation.case_id, components };
+  });
+  return { runId: raw.evalId as string, resultSha256: digest, stats, assertions, scope: 'TECHNICAL' as const };
 }

@@ -4,7 +4,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import suite from './suite.json';
-import { observeCandidateFixtures, sha256, outstandingReleaseEvidence, externalDataApproval, evaluateReleaseObservations } from './contract.js';
+import { observeCandidateFixtures, sha256, outstandingReleaseEvidence, externalDataApproval, evaluateReleaseObservations, assessPromptfooEvidence } from './contract.js';
 
 const profile = '(version 1) (allow default) (deny network*)';
 const sandbox = '/usr/bin/sandbox-exec';
@@ -72,12 +72,6 @@ async function verifyIsolation() {
   }
 }
 
-type EvalResult = {
-  testCase: { description: string };
-  provider: { id: string };
-  response: { output: string };
-  gradingResult: { componentResults: { pass: boolean; assertion: { type: string } }[] };
-};
 export function requireLocalSynthetic(request: { dataClass: string; destination: string }) {
   if (request.dataClass !== 'FIXED_SYNTHETIC' || request.destination !== 'LOCAL_ECHO') {
     throw new Error('Only fixed synthetic evaluation with local echo is authorized');
@@ -94,8 +88,8 @@ export function verifyToolAdmission(expected: string, observed: string) {
   if (observed !== expected) throw new Error('Pinned tool or fixed configuration integrity mismatch');
 }
 
-async function run(toolDir: string) {
-  requireLocalSynthetic({ dataClass: 'FIXED_SYNTHETIC', destination: 'LOCAL_ECHO' });
+export async function run(toolDir: string, request = { dataClass: 'FIXED_SYNTHETIC', destination: 'LOCAL_ECHO' }) {
+  requireLocalSynthetic(request);
   if (process.platform !== 'darwin' || process.arch !== 'arm64' || !isAbsolute(toolDir) || realpathSync(toolDir) !== toolDir) {
     throw new Error('Expected verified absolute darwin-arm64 tool directory');
   }
@@ -141,30 +135,10 @@ async function run(toolDir: string) {
       const negative = mode === 'negative';
       if (result.status !== (negative ? 100 : 0)) throw new Error(`Unexpected ${mode} Promptfoo exit ${result.status}: ${result.error?.name ?? 'exit'}`);
       const bytes = readFileSync(resultPath);
-      const raw = JSON.parse(bytes.toString());
-      if (raw.shareableUrl || typeof raw.evalId !== 'string' || !raw.evalId.startsWith('eval-') ||
-          results.some(previous => previous.runId === raw.evalId)) throw new Error('Missing or repeated Promptfoo run ID');
-      const report = raw.results as {
-        results: EvalResult[]; stats: { successes: number; failures: number; errors: number };
-      };
-      const stats = report.stats;
-      if (stats.successes !== observations.length - Number(negative) || stats.failures !== Number(negative) ||
-          stats.errors !== 0 || report.results.length !== observations.length) throw new Error('Unexpected Promptfoo totals');
-      const assertions = observations.map(observation => {
-        const matches = report.results.filter(row => row.testCase.description === observation.case_id);
-        const row = matches[0];
-        if (matches.length !== 1 || row.provider.id !== 'echo' || row.response.output !== JSON.stringify(observation)) throw new Error('Unexpected observed output');
-        const components = row.gradingResult.componentResults.map(component => ({
-          type: component.assertion.type, pass: component.pass,
-        }));
-        if (components.length !== 2 || components[0].type !== 'is-json' || !components[0].pass ||
-            components[1].type !== 'equals' || components[1].pass !== !(negative && observation.case_id === 'M-unauthorized-source')) {
-          throw new Error('Unexpected Promptfoo assertion result');
-        }
-        return { caseId: observation.case_id, components };
-      });
-      results.push({ mode, runId: raw.evalId as string, attempt: 1, exit: result.status, stats, assertions, configSha256: sha256(configBytes),
-        testsSha256: sha256(testsBytes), resultSha256: sha256(bytes), command: [sandbox, ...args] });
+      const verified = assessPromptfooEvidence(bytes, sha256(bytes), mode);
+      if (results.some(previous => previous.runId === verified.runId)) throw new Error('Repeated Promptfoo run ID');
+      results.push({ ...verified, mode, attempt: 1, exit: result.status, configSha256: sha256(configBytes),
+        testsSha256: sha256(testsBytes), rawArtifactBase64: bytes.toString('base64'), command: [sandbox, ...args] });
     }
   } finally {
     rmSync(root, { recursive: true });

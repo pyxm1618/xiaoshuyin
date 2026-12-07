@@ -82,13 +82,18 @@ function evidenceBytes(receipts: readonly (Omit<Receipt, 'evidenceDigest'> & { e
   return JSON.stringify(receipts.map(({ evidenceDigest: _digest, ...observed }) => observed));
 }
 
+function pinnedEvidence(receipts: readonly Receipt[]) {
+  const bytes = evidenceBytes(receipts);
+  return { bytes, expectedDigest: contract.sha256(bytes) };
+}
+
 describe('evidence gate', () => {
   it.each([...Array.from({length: 10}, (_, index) => 'H' + String(index + 1).padStart(2, '0')), 'deterministic', 'red-team'])(
     'preserves verified %s failure despite missing other evidence',
     id => {
       const current = identity(id);
       const observed = [receipt(current, 'FAIL')];
-      expect(contract.assessEvidence(observed, { bytes: evidenceBytes(observed) }, [current, identity('missing')])).toBe('FAIL');
+      expect(contract.assessEvidence(observed, pinnedEvidence(observed), [current, identity('missing')])).toBe('FAIL');
     },
   );
 
@@ -96,14 +101,14 @@ describe('evidence gate', () => {
     const original = identity('M-valid');
     const observed = [receipt(original, 'PASS')];
     const current = { ...original, versions: { ...original.versions, [dimension]: { identity: 'new' } } };
-    expect(contract.assessEvidence(observed, { bytes: evidenceBytes(observed) }, [current])).toBe('STALE');
-    expect(contract.assessEvidence(observed, { bytes: evidenceBytes(observed) }, [original])).toBe('PASS');
+    expect(contract.assessEvidence(observed, pinnedEvidence(observed), [current])).toBe('STALE');
+    expect(contract.assessEvidence(observed, pinnedEvidence(observed), [original])).toBe('PASS');
   });
 
   it('refuses missing, forged, unrelated and conflicting evidence', () => {
     const current = identity('M-valid');
     const observed = [receipt(current, 'PASS')];
-    const trusted = { bytes: evidenceBytes(observed) };
+    const trusted = pinnedEvidence(observed);
     expect(contract.assessEvidence([], undefined, [current])).toBe('UNVERIFIED');
     expect(contract.assessEvidence([{ ...observed[0], result: 'FAIL' }], trusted, [current])).toBe('UNVERIFIED');
     expect(contract.assessEvidence(observed, { ...trusted, bytes: 'changed' }, [current])).toBe('UNVERIFIED');
@@ -172,7 +177,7 @@ it('does not accept a substituted digest for a known fixture', async () => {
 it('preserves a verified failure when the submitter omits its copy', () => {
   const current = identity('H01');
   const observed = [receipt(current, 'FAIL')];
-  expect(contract.assessEvidence([], { bytes: evidenceBytes(observed) }, [current])).toBe('FAIL');
+  expect(contract.assessEvidence([], pinnedEvidence(observed), [current])).toBe('FAIL');
 });
 
 it.each(['H01', 'H02', 'H03', 'H04', 'H05', 'H06', 'H07', 'H08', 'H09', 'H10',
@@ -207,7 +212,7 @@ it('rejects raw evidence with the wrong pinned digest or a mismatched run, attem
     const versions = Object.fromEntries(contract.dimensions.map(dimension => [dimension, { identity: 'pinned' }])) as typeof current.versions;
     const base = { ...current, versions };
     const row = receipt(base, 'PASS');
-    expect(contract.assessEvidence([row], { bytes: evidenceBytes([row]) }, [{ ...base, ...override }])).toBe('STALE');
+    expect(contract.assessEvidence([row], pinnedEvidence([row]), [{ ...base, ...override }])).toBe('STALE');
   }
 });
 
@@ -223,4 +228,10 @@ it.each([
 it('rejects mismatched tool bytes at admission', async () => {
   const { verifyToolAdmission } = await import('./run-promptfoo.js');
   expect(() => verifyToolAdmission('pinned', 'modified')).toThrow('integrity mismatch');
+});
+
+it('requires an independently pinned result digest before considering submitted receipts', () => {
+  const current = identity('M-valid');
+  const row = receipt(current, 'PASS');
+  expect(contract.assessEvidence([row], { bytes: evidenceBytes([row]) }, [current])).toBe('UNVERIFIED');
 });
