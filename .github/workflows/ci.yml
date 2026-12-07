@@ -215,7 +215,8 @@ jobs:
         with:
           # Required to verify the event's exact base, PR Head and merge base.
           fetch-depth: 0
-      - uses: ./.github/actions/prepare-integration-db
+      - name: Bootstrap pgvector and prepare the integration database
+        uses: ./.github/actions/prepare-integration-db
         with:
           node-version: ${{ env.NODE_VERSION }}
           bun-version: ${{ env.BUN_VERSION }}
