@@ -254,7 +254,7 @@ const gates = [
   {
     label: 'G1 全量测试套件',
     // The bounded-worker full suite can exceed ten minutes on hosted runners.
-    timeout: 1_200_000,
+    timeout: 1_800_000,
     exec: 'bunx',
     args: [
       'vitest',

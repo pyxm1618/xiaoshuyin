@@ -65,18 +65,18 @@ try {
   test('actual baseline contracts run with Node only',()=>{if(checkContracts(root).length!==2)throw new Error('missing checks');});
   test('empty grants remain dormant without topology',()=>{try{evaluate(root,{base:toolingBase,head:toolingBase,impact:{}});}catch(error){if(error.message.includes('no separately reviewed'))return;throw error;}throw new Error('empty registry activated');});
   unit.lifecycle='IMPLEMENTED';delete unit.futureReason;
-  for(const [feature,id,heading] of TARGETS){let binding=unit.downstreamBindings.find(b=>b.feature===feature);if(!binding){binding={feature,specPath:'specs/'+feature,requirements:[]};unit.downstreamBindings.push(binding);}binding.requirements.push({id,selector:{kind:'MARKDOWN_SECTION',heading},requiredArtifacts:['packages/generated/openapi.json']});}
+  for(const [feature,id,heading] of TARGETS){let binding=unit.downstreamBindings.find(b=>b.feature===feature);if(!binding){binding={feature,specPath:'specs/'+feature,requirements:[]};unit.downstreamBindings.push(binding);}const req={id,selector:{kind:'MARKDOWN_SECTION',heading},requiredArtifacts:['packages/generated/openapi.json']};if(id==='Requirements'&&['002-case-core','common-core-goal-confirmgoal-runtime'].includes(feature))req.authorityOnlyCompatibilityArtifacts=[contractPaths[feature==='002-case-core'?0:1]];binding.requirements.push(req);}
   write(registryPath,registry);const topologyBase=save('fixture only: full registered topology');
-  const oldDoc=read(docPath), newDoc=oldDoc.replace('POST /api/v1/cases/:id/goals\nGET  /api/v1/cases/:id/interventions','POST /api/v1/cases/:id/goals\nGET  /api/v1/cases/:id/goals/current\nGET  /api/v1/cases/:id/interventions').replace('### 28.4 Plan / Execution / Review','两项投影首批仅服务当前已获目标Case管理权的账号；Case读取权限不自动授予各来源的内容、用途或披露许可；投影不写业务状态；后续所有写命令仍由原业务owner独立重验。默认请求保持既有七字段Case基本信息合同；显式请求获准的回访视图。分别针对当前基础的SAVE尝试和精确已保存版本CONFIRM的服务端当前判定；SAVE尝试不证明尚未提交的正文有效。\n\n### 28.4 Plan / Execution / Review');
+  const oldDoc=read(docPath), newDoc=oldDoc.replace('GET  /api/v1/cases/:id\nPOST /api/v1/cases/:id/messages','GET  /api/v1/cases/:id\nGET  /api/v1/cases/:id/return-summary\nPOST /api/v1/cases/:id/messages').replace('POST /api/v1/cases/:id/goals\nGET  /api/v1/cases/:id/interventions','POST /api/v1/cases/:id/goals\nGET  /api/v1/cases/:id/goals/current\nGET  /api/v1/cases/:id/interventions').replace('### 28.4 Plan / Execution / Review','两项投影首批仅服务当前已获目标Case管理权的账号；Case读取权限不自动授予各来源的内容、用途或披露许可；投影不写业务状态；后续所有写命令仍由原业务owner独立重验。默认请求保持既有七字段Case基本信息合同；显式请求获准的回访视图使用独立 GET /api/v1/cases/:id/return-summary。分别针对当前基础的SAVE尝试和精确已保存版本CONFIRM的服务端当前判定；SAVE尝试不证明尚未提交的正文有效。\n\n### 28.4 Plan / Execution / Review');
   const specs=['specs/002-case-core/spec.md','specs/common-core-goal-confirmgoal-runtime/spec.md'];
-  const newSpecs=[appendRequirement(read(specs[0]),'- **FR-R2-01** The explicit manager-only read checks source disclosure.\n- **FR-R2-06** The default seven-field view stays unchanged; no read writes.'),appendRequirement(read(specs[1]),'- **GRR-001** Read the current exact Goal/version only with source disclosure.\n- **GRR-009** SAVE attempt and exact CONFIRM remain independently guarded; no runtime or release claim.')];
+  const newSpecs=[appendRequirement(read(specs[0]),'FR-R2-01 — 仅已获准管理者可调用 `GET /api/v1/cases/:id/return-summary`，采用独立 operationId `getCaseReturnSummary`，checks source disclosure.\nFR-R2-06 — The default seven-field view stays unchanged; no read writes.'),appendRequirement(read(specs[1]),'- **GRR-001** Read the current exact Goal/version only with source disclosure.\n- **GRR-009** SAVE attempt and exact CONFIRM remain independently guarded; no runtime or release claim.')];
   const docDigest=digest(selected(newDoc,'### 28.3 Case / Scene / Problem Formulation',true));
-  const newContracts=contractPaths.map((p,i)=>JSON.stringify({...parse(p),phase:'AUTHORITY_ONLY',authorityUnitSha256:docDigest,requirementSha256:digest(selected(newSpecs[i],'## Requirements'))},null,2)+'\n');
+  const newContracts=contractPaths.map((p,i)=>JSON.stringify({...parse(p),phase:'AUTHORITY_ONLY',...(i===0?{readEndpoint:'GET /api/v1/cases/:id/return-summary',readOperationId:'getCaseReturnSummary'}:{}),authorityUnitSha256:docDigest,requirementSha256:digest(selected(newSpecs[i],'## Requirements'))},null,2)+'\n');
   const grant={id:'fixture-finite-reads',previousDocBlobSha:git('rev-parse',topologyBase+':'+docPath),newDocBlobSha:blob(newDoc),topologySha256:digest(unit.downstreamBindings),ownerDecision:'Synthetic independently trusted fixture ONLY; no real Owner grant is created.',requirements:specs.map((p,i)=>({feature:i===0?'002-case-core':'common-core-goal-confirmgoal-runtime',requirementId:'Requirements',beforeSpecBlob:git('rev-parse',topologyBase+':'+p),afterSpecBlob:blob(newSpecs[i]),beforeRequirementSha256:digest(selected(read(p),'## Requirements')),afterRequirementSha256:digest(selected(newSpecs[i],'## Requirements'))})),reviewedTestBlobs:Object.fromEntries([helperPath,wrapperPath].map(p=>[p,git('rev-parse',topologyBase+':'+p)])),contractBlobs:Object.fromEntries(contractPaths.map((p,i)=>[p,blob(newContracts[i])]))};
   const policy={schemaVersion:1,authorityUnitId:'AUTH-V1T-139',transitions:[grant]};
   write(policyPath,policy);const base=save('fixture only: exact reviewed transition');
   test('separate nonempty transition admission validates real base',()=>run(topologyBase,0));
-  const impact={authorityUnitId:'AUTH-V1T-139',classification:'AFFECTS_EXISTING_FEATURES',convergenceMode:'AUTHORITY_ONLY_COMPATIBILITY_V1',downstream:unit.downstreamBindings.flatMap(b=>b.requirements.map(q=>{const changed=grant.requirements.some(r=>r.feature===b.feature&&r.requirementId===q.id);return{feature:b.feature,specPath:b.specPath,requirementId:q.id,convergenceDisposition:changed?'CHANGED':'VERIFIED_COMPATIBLE',requiredArtifacts:changed?[contractPaths[b.feature==='002-case-core'?0:1]]:q.requiredArtifacts};}))};
+  const impact={authorityUnitId:'AUTH-V1T-139',classification:'AFFECTS_EXISTING_FEATURES',convergenceMode:'AUTHORITY_ONLY_COMPATIBILITY_V1',downstream:unit.downstreamBindings.flatMap(b=>b.requirements.map(q=>{const changed=grant.requirements.some(r=>r.feature===b.feature&&r.requirementId===q.id);return{feature:b.feature,specPath:b.specPath,requirementId:q.id,convergenceDisposition:changed?'CHANGED':'VERIFIED_COMPATIBLE',requiredArtifacts:changed?q.authorityOnlyCompatibilityArtifacts:q.requiredArtifacts};}))};
   write(docPath,newDoc);specs.forEach((p,i)=>write(p,newSpecs[i]));contractPaths.forEach((p,i)=>write(p,newContracts[i]));
   execFileSync(process.execPath,['.specify/scripts/refresh-authority-inputs.mjs'],{cwd:root,stdio:'pipe'});
   const manifest={schemaVersion:2,changeId:'auth139-fixture',status:'CONVERGED',authorityChanges:[{path:docPath,previousBlobSha:grant.previousDocBlobSha,newBlobSha:grant.newDocBlobSha}],unitImpacts:[impact]};
@@ -116,6 +116,46 @@ try {
     try{checkContracts(root);}catch(error){if(error.message.includes('missing finite read Authority clause'))return;throw error;}
     throw new Error('scope weakening accepted by normative test');
   });
+  // MAJOR-01: exercise the actual fixed normative checks with freshly recomputed
+  // subject digests. Rejections must be semantic, not an outdated hash or grant.
+  const exactOldCaseLine = 'GET  /api/v1/cases/:id\n';
+  const exactReturnCaseLine = 'GET  /api/v1/cases/:id/return-summary\n';
+  for(const [name, mutate, marker] of [
+    ['delete independent Case route and substitute original GET',()=>{
+      write(docPath,read(docPath).replace(exactReturnCaseLine,'').replace('使用独立 GET /api/v1/cases/:id/return-summary','使用原 GET /api/v1/cases/:id 的可选视图'));
+      write(specs[0],read(specs[0]).replace('`GET /api/v1/cases/:id/return-summary`','`GET /api/v1/cases/:id`').replace('独立 operationId `getCaseReturnSummary`','operationId `getCase`'));
+    },'independent Case return GET Authority absent or ambiguous'],
+    ['remove exact default route while retaining return prefix',()=>{
+      write(docPath,read(docPath).replace(exactOldCaseLine,''));
+    },'Case GET Authority absent or ambiguous'],
+    ['substitute longer independent route prefix',()=>{
+      write(docPath,read(docPath).replace(exactReturnCaseLine,'GET  /api/v1/cases/:id/return-summary-extra\n'));
+    },'independent Case return GET Authority absent or ambiguous'],
+    ['substitute Spec endpoint only',()=>{
+      write(specs[0],read(specs[0]).replace('`GET /api/v1/cases/:id/return-summary`','`GET /api/v1/cases/:id`'));
+    },'FR-R2-01 independent Case return endpoint/operationId binding changed'],
+    ['substitute Spec operationId only',()=>{
+      write(specs[0],read(specs[0]).replace('独立 operationId `getCaseReturnSummary`','独立 operationId `getCase`'));
+    },'FR-R2-01 independent Case return endpoint/operationId binding changed'],
+    ['substitute fixed contract endpoint',()=>{
+      const data=parse(contractPaths[0]);data.readEndpoint='GET /api/v1/cases/:id';write(contractPaths[0],data);
+    },'Case return read fixed contract binding changed'],
+    ['substitute fixed contract operationId',()=>{
+      const data=parse(contractPaths[0]);data.readOperationId='getCase';write(contractPaths[0],data);
+    },'Case return read fixed contract binding changed'],
+  ])test('normative checks reject '+name+' with recomputed subject hashes',()=>{
+    git('reset','--hard',positive);
+    mutate();
+    for(let i=0;i<contractPaths.length;i++){
+      const data=parse(contractPaths[i]);
+      data.authorityUnitSha256=digest(selected(read(docPath),'### 28.3 Case / Scene / Problem Formulation',true));
+      data.requirementSha256=digest(selected(read(specs[i]),'## Requirements'));
+      write(contractPaths[i],data);
+    }
+    save('fixture MAJOR-01: '+name);
+    try{checkContracts(root);}catch(error){if(error.message.includes(marker))return;throw error;}
+    throw new Error('fixed normative check accepted '+name);
+  });
   test('reject dirty caller impact that differs from head manifest',()=>{git('reset','--hard',positive);const altered=structuredClone(impact);altered.downstream.pop();try{evaluate(root,{base,head:positive,impact:altered});}catch(error){if(error.message.includes('request differs'))return;throw error;}throw new Error('dirty impact accepted');});
   for(const [name,modify] of [
     ['bad old Doc grant',g=>{g.previousDocBlobSha='1'.repeat(40);} ],
@@ -130,6 +170,26 @@ try {
     save('fixture: cannot grant against unregistered topology');
     run(toolingBase,1);
   });
+  // Regression for #338 discussion_r4776313752. Recompute the topology digest so
+  // the negative is a real missing/misbound artifact registration, not stale hash.
+  for(const [name, mutate] of [
+    ['missing Authority-only artifact registration',q=>{delete q.authorityOnlyCompatibilityArtifacts;}],
+    ['cross-feature Authority-only artifact registration',q=>{q.authorityOnlyCompatibilityArtifacts=[contractPaths[1]];}],
+    ['ordinary artifact substituted as Authority-only',q=>{q.authorityOnlyCompatibilityArtifacts=['packages/generated/openapi.json'];}],
+  ])test('admission and consumer reject '+name+' even with exact topology digest',()=>{
+    git('reset','--hard',topologyBase);
+    const reg=parse(registryPath),u=reg.documents.flatMap(d=>d.units).find(x=>x.id==='AUTH-V1T-139');
+    const q=u.downstreamBindings.find(b=>b.feature==='002-case-core').requirements.find(x=>x.id==='Requirements');
+    mutate(q);write(registryPath,reg);const badTopology=save('fixture invalid alternate registration');
+    const p=structuredClone(policy);p.transitions[0].topologySha256=digest(u.downstreamBindings);
+    write(policyPath,p);const badBase=save('fixture exact digest over invalid alternate registration');
+    run(badTopology,1,'admission topology selector/artifact mismatch');
+    git('cherry-pick',subject);
+    try{evaluate(root,{base:badBase,head:git('rev-parse','HEAD'),impact},true);}
+    catch(error){if(error.message.includes('topology selector/artifact alias or drift'))return;throw error;}
+    throw new Error('consumer accepted unregistered/incorrect Authority-only artifact');
+  });
+  negative('reject consumer substitute for registered Authority-only artifact',()=>{const m=parse(manifestPath);m.unitImpacts[0].downstream.find(t=>t.feature==='002-case-core'&&t.requirementId==='Requirements').requiredArtifacts=['packages/generated/openapi.json'];write(manifestPath,m);},'real change relabeled or artifact substituted');
   test('ordinary unchanged repository remains on default gate',()=>{git('reset','--hard',topologyBase);write('.specify/README.md',read('.specify/README.md')+'\nfixture metadata\n');save('fixture default path');run(topologyBase,0);});
   test('ordinary substantive Authority change still requires all original convergence',()=>{git('reset','--hard',topologyBase);write(docPath,read(docPath).replace('### 28.4 Plan / Execution / Review','Substantive test change.\n\n### 28.4 Plan / Execution / Review'));execFileSync(process.execPath,['.specify/scripts/refresh-authority-inputs.mjs'],{cwd:root,stdio:'pipe'});write(manifestPath,{...manifest,authorityChanges:[{path:docPath,previousBlobSha:git('rev-parse',topologyBase+':'+docPath),newBlobSha:blob(read(docPath))}],unitImpacts:[{...impact,convergenceMode:undefined}]});save('fixture ordinary strict convergence');run(topologyBase,1,'linked downstream requirement did not change');});
 } finally {

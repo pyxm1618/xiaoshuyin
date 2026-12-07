@@ -1,5 +1,39 @@
 {
   "schemaVersion": 1,
   "authorityUnitId": "AUTH-V1T-139",
-  "transitions": []
+  "transitions": [
+    {
+      "id": "fe003-fe006-shared-read-20261206",
+      "previousDocBlobSha": "f84ed89710bf040500f520e5b6e82362c2cd5a26",
+      "newDocBlobSha": "669230cca52262ed88f9442dadd8ef8f6539077d",
+      "topologySha256": "6c8963f1de5bae00998e9fad3daa977fe15c16f52057d098b65d6fa0732e1628",
+      "ownerDecision": "2026-12-06 Owner approved preparation and separate admission of shared FE-003 / FE-006 Authority conversion and MAJOR-01 minimal remediation in #365 (coordination comment 7455579174). Exact subject 44619ef4a03cb89220c631fd196e5815b04f716d. Candidate only: requires limited independent re-review and Owner merge after #365 is effective; this branch does not grant authority.",
+      "requirements": [
+        {
+          "feature": "002-case-core",
+          "requirementId": "Requirements",
+          "beforeSpecBlob": "5303f60eb4f309fbd42b8b0325cc330d7d4a593a",
+          "afterSpecBlob": "8acfdea5bdf920d8d87c9ee1fb5feeac874d6531",
+          "beforeRequirementSha256": "2fa7d3b6c7ec0b45a2c1ee38ad771f7c9ca5d591cb6c35ae6d2f1d7a4cd18048",
+          "afterRequirementSha256": "77c21df9121dda3132f9c36118accaa4662ef7a01e71ae44c7eb1b1cd79e3ee5"
+        },
+        {
+          "feature": "common-core-goal-confirmgoal-runtime",
+          "requirementId": "Requirements",
+          "beforeSpecBlob": "e58ff0241cc7b849f689382e5cd0898fbb1efd70",
+          "afterSpecBlob": "a103e946371b058f763a1b20eb0f2e4aaa984c27",
+          "beforeRequirementSha256": "56d83cfbbda9ffee8edcc819d77a0cb3eabc832bcc30ef5f315e678d633fb446",
+          "afterRequirementSha256": "6f904bed30e174c0e5c3795e72fac3ddc84f3689c5f53a46f61bfe999b1503d2"
+        }
+      ],
+      "reviewedTestBlobs": {
+        ".specify/scripts/authority-139-compatibility.mjs": "23032d9efe506b79aa96d7c757b0cc43046f7b97",
+        "tests/domain/authority-139-contracts.test.ts": "e5083adbee246126537f33eeea778b9ea6c72ca3"
+      },
+      "contractBlobs": {
+        "tests/authority-contracts/139-case-read.json": "f5db2c93b69aaf4833a67ad43f0aef662d31cfe1",
+        "tests/authority-contracts/139-goal-read.json": "9b2dcd713335463dbb20f3ba3d983e39d0dca29b"
+      }
+    }
+  ]
 }
