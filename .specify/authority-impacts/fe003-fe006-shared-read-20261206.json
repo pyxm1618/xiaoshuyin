@@ -1,0 +1,138 @@
+{
+  "schemaVersion": 2,
+  "changeId": "fe003-fe006-shared-read-20261206",
+  "status": "CONVERGED",
+  "authorityChanges": [
+    {
+      "path": "Docs/V1技术设计.md",
+      "previousBlobSha": "f84ed89710bf040500f520e5b6e82362c2cd5a26",
+      "newBlobSha": "669230cca52262ed88f9442dadd8ef8f6539077d"
+    }
+  ],
+  "unitImpacts": [
+    {
+      "authorityUnitId": "AUTH-V1T-139",
+      "classification": "AFFECTS_EXISTING_FEATURES",
+      "convergenceMode": "AUTHORITY_ONLY_COMPATIBILITY_V1",
+      "downstream": [
+        {
+          "feature": "002-case-core",
+          "specPath": "specs/002-case-core",
+          "requirementId": "Requirements",
+          "requiredArtifacts": [
+            "tests/authority-contracts/139-case-read.json"
+          ],
+          "convergenceDisposition": "CHANGED"
+        },
+        {
+          "feature": "002-case-core",
+          "specPath": "specs/002-case-core",
+          "requirementId": "W1 普通开始（2026-11-30）",
+          "requiredArtifacts": [
+            "packages/generated/openapi.json"
+          ],
+          "convergenceDisposition": "VERIFIED_COMPATIBLE"
+        },
+        {
+          "feature": "003-evidence-core",
+          "specPath": "specs/003-evidence-core",
+          "requirementId": "Requirements",
+          "requiredArtifacts": [
+            "packages/generated/openapi.json"
+          ],
+          "convergenceDisposition": "VERIFIED_COMPATIBLE"
+        },
+        {
+          "feature": "003-evidence-core",
+          "specPath": "specs/003-evidence-core",
+          "requirementId": "W2 首份问题陈述与恢复",
+          "requiredArtifacts": [
+            "packages/generated/openapi.json"
+          ],
+          "convergenceDisposition": "VERIFIED_COMPATIBLE"
+        },
+        {
+          "feature": "007-case-primary-switch",
+          "specPath": "specs/007-case-primary-switch",
+          "requirementId": "12. Requirements",
+          "requiredArtifacts": [
+            "packages/generated/openapi.json"
+          ],
+          "convergenceDisposition": "VERIFIED_COMPATIBLE"
+        },
+        {
+          "feature": "008-problem-formulation-core",
+          "specPath": "specs/008-problem-formulation-core",
+          "requirementId": "15. Requirements",
+          "requiredArtifacts": [
+            "packages/generated/openapi.json"
+          ],
+          "convergenceDisposition": "VERIFIED_COMPATIBLE"
+        },
+        {
+          "feature": "008-problem-formulation-core",
+          "specPath": "specs/008-problem-formulation-core",
+          "requirementId": "9.7 读取当前 formulation（public）",
+          "requiredArtifacts": [
+            "packages/generated/openapi.json"
+          ],
+          "convergenceDisposition": "VERIFIED_COMPATIBLE"
+        },
+        {
+          "feature": "012-digital-use-assessment-runtime",
+          "specPath": "specs/012-digital-use-assessment-runtime",
+          "requirementId": "12. API Contract Surface",
+          "requiredArtifacts": [
+            "packages/generated/openapi.json"
+          ],
+          "convergenceDisposition": "VERIFIED_COMPATIBLE"
+        },
+        {
+          "feature": "012-digital-use-assessment-runtime",
+          "specPath": "specs/012-digital-use-assessment-runtime",
+          "requirementId": "21. Functional Requirements",
+          "requiredArtifacts": [
+            "packages/generated/openapi.json"
+          ],
+          "convergenceDisposition": "VERIFIED_COMPATIBLE"
+        },
+        {
+          "feature": "030-dialogue-run-ingress",
+          "specPath": "specs/030-dialogue-run-ingress",
+          "requirementId": "Scope",
+          "requiredArtifacts": [
+            "packages/generated/openapi.json"
+          ],
+          "convergenceDisposition": "VERIFIED_COMPATIBLE"
+        },
+        {
+          "feature": "030-dialogue-run-ingress",
+          "specPath": "specs/030-dialogue-run-ingress",
+          "requirementId": "Public message and run contract",
+          "requiredArtifacts": [
+            "packages/generated/openapi.json"
+          ],
+          "convergenceDisposition": "VERIFIED_COMPATIBLE"
+        },
+        {
+          "feature": "common-core-goal-confirmgoal-runtime",
+          "specPath": "specs/common-core-goal-confirmgoal-runtime",
+          "requirementId": "Requirements",
+          "requiredArtifacts": [
+            "tests/authority-contracts/139-goal-read.json"
+          ],
+          "convergenceDisposition": "CHANGED"
+        },
+        {
+          "feature": "phase4-caregiver-action-plan",
+          "specPath": "specs/phase4-caregiver-action-plan",
+          "requirementId": "Requirements",
+          "requiredArtifacts": [
+            "packages/generated/openapi.json"
+          ],
+          "convergenceDisposition": "VERIFIED_COMPATIBLE"
+        }
+      ]
+    }
+  ]
+}
