@@ -8,6 +8,7 @@
       "specPath": "specs/phase4-caregiver-action-plan",
       "implementationPaths": [
         "apps/server/api/src/authz.ts",
+        "apps/server/api/src/db/caregiver-followup-queue.ts",
         "apps/server/api/src/openapi-spec.ts",
         "apps/server/api/src/routes/caregiver-action-plan.ts",
         "apps/server/api/src/services/caregiver-action-plan.ts",

@@ -101,4 +101,42 @@ describe('Phase 4 pg-boss producer installation', () => {
       await app.end();
     }
   });
+
+  it('preserves a database UTC microsecond instant through enqueue, deduplication and caller rollback', async () => {
+    const app = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 1, connectionTimeoutMillis: 2000 });
+    try {
+      const { rows: [account] } = await admin.query("INSERT INTO accounts (wechat_openid) VALUES ('queue-microsecond-' || uuidv7()) RETURNING id");
+      const { rows: [person] } = await admin.query('INSERT INTO persons (account_id,created_by_account_id) VALUES ($1,$1) RETURNING id', [account.id]);
+      const { rows: [family] } = await admin.query('INSERT INTO families (created_by_person_id) VALUES ($1) RETURNING id', [person.id]);
+      await admin.query('INSERT INTO family_members (family_id,person_id) VALUES ($1,$2)', [family.id, person.id]);
+      const scope = { accountId: account.id, personId: person.id, familyId: family.id, purpose: 'FAMILY_MANAGEMENT' };
+      const { rows: [clock] } = await admin.query(`SELECT to_char((date_trunc('second',clock_timestamp())
+        + interval '1 day 0.106456 seconds') AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS due_at`);
+      const scheduled = { scheduleId: randomUUID(), scheduleRevision: 1, dueAt: clock.due_at as string };
+      const rolledBack = { ...scheduled, scheduleId: randomUUID() };
+      const jobId = await withDrizzleRlsTransaction(app, scope, tx => enqueueCaregiverFollowup(tx, scheduled));
+      expect(jobId).toBeTruthy();
+      await expect(withDrizzleRlsTransaction(app, scope, tx => enqueueCaregiverFollowup(tx, scheduled))).resolves.toBeNull();
+      await expect(withDrizzleRlsTransaction(app, scope, async tx => {
+        expect(await enqueueCaregiverFollowup(tx, rolledBack)).toBeTruthy();
+        throw new Error('Force precise producer rollback');
+      })).rejects.toThrow('Force precise producer rollback');
+      const { rows } = await admin.query(`SELECT id,data,singleton_key,start_after=$3::timestamptz AS exact_instant,
+        to_char(start_after AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS exact_utc
+        FROM pgboss.job WHERE name=$1 AND data->>'scheduleId'=ANY($2::text[])`,
+      [queue, [scheduled.scheduleId, rolledBack.scheduleId], scheduled.dueAt]);
+      expect(rows).toEqual([{ id: jobId, data: { scheduleId: scheduled.scheduleId, scheduleRevision: 1 },
+        singleton_key: scheduled.scheduleId + ':1', exact_instant: true, exact_utc: scheduled.dueAt }]);
+    } finally {
+      await app.end();
+    }
+  });
+
+  it.each(['', '1 day', '2026-02-30T09:37:59.106456Z', '2026-12-15T09:37:60.106456Z', '2026-12-15T09:37:59.106456z',
+    '2026-12-15T09:37:59.106456+00:00', '2026-12-15T09:37:59.106456Z '])(
+    'rejects a noncanonical or invalid internal UTC producer instant before opening a queue adapter: %s', async dueAt => {
+      const tx = {} as Parameters<typeof enqueueCaregiverFollowup>[0];
+      await expect(enqueueCaregiverFollowup(tx, { scheduleId: randomUUID(), scheduleRevision: 1, dueAt }))
+        .rejects.toThrow(RangeError);
+    });
 });

@@ -85,6 +85,60 @@ ALTER TABLE public.case_followup_schedules
     OR (review_id IS NOT NULL AND review_version=2 AND created_reason='CAREGIVER_REVIEW_CONTINUED')
   );
 
+-- Preserve the original reader's predicates, locks, signature and ACL. Only a
+-- Review-created node with real sub-millisecond precision needs six digits;
+-- every original node and millisecond-exact response keeps its old JSON bytes.
+CREATE OR REPLACE FUNCTION app.read_caregiver_followups(p_case_id uuid,p_plan_id uuid)
+RETURNS TABLE (collection jsonb)
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $function$
+DECLARE
+  family uuid := public.app_family_id();
+  person uuid := public.app_person_id();
+  plan record;
+BEGIN
+  IF session_user<>'xiaoshuyin_app' OR public.app_current_purpose() IS DISTINCT FROM 'FAMILY_MANAGEMENT'
+     OR app.caregiver_draft_reader(family,person) IS NOT TRUE THEN RETURN; END IF;
+  PERFORM 1 FROM public.accounts a JOIN public.persons p ON p.account_id=a.id
+    JOIN public.family_members m ON m.person_id=p.id
+    JOIN public.families f ON f.id=m.family_id AND f.created_by_person_id=p.id
+    JOIN public.person_compliance_profiles cp ON cp.person_id=p.id
+   WHERE a.id=public.app_account_id() AND a.status='ACTIVE' AND p.id=person AND f.id=family
+     AND cp.age_band='ADULT' AND NOT cp.minor_mode AND nullif(btrim(cp.verified_source::text),'') IS NOT NULL
+   FOR SHARE OF a,p,m,f,cp;
+  IF NOT FOUND THEN RETURN; END IF;
+  PERFORM 1 FROM public.cases c WHERE c.id=p_case_id AND c.family_id=family FOR SHARE;
+  IF NOT FOUND THEN RETURN; END IF;
+  SELECT p.* INTO plan FROM public.plan_versions p
+    JOIN public.plan_version_interventions link ON link.plan_version_id=p.id AND link.position=1
+      AND link.intervention_instance_id=p.intervention_instance_id
+    JOIN public.intervention_instances i ON i.id=link.intervention_instance_id
+      AND i.case_id=p.case_id AND i.family_id=p.family_id AND i.owner_person_id=p.owner_person_id
+   WHERE p.id=p_plan_id AND p.case_id=p_case_id AND p.family_id=family AND p.owner_person_id=person
+     AND p.plan_format='ACTION_PLAN' AND i.scene_id='DIGITAL_USE' AND i.stream_code='FAMILY_ALLIANCE'
+     AND NOT EXISTS (SELECT 1 FROM public.plan_version_interventions extra WHERE extra.plan_version_id=p.id AND extra.position<>1)
+     AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(p.tasks) task
+       WHERE task->>'ownerPersonId' IS DISTINCT FROM person::text OR task->'requiredCollaboratorPersonIds' IS DISTINCT FROM '[]'::jsonb)
+   FOR SHARE OF p,link,i;
+  IF NOT FOUND THEN RETURN; END IF;
+  collection := jsonb_build_object('planVersionId',plan.id,'items',coalesce((
+    SELECT jsonb_agg(jsonb_build_object('id',s.id,'planVersionId',s.plan_version_id,'revision',s.schedule_revision,
+      'reviewAt',to_char(s.due_at AT TIME ZONE 'UTC',CASE
+        WHEN s.review_id IS NOT NULL AND date_trunc('milliseconds',s.due_at)<>s.due_at THEN 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'
+        ELSE 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"' END),
+      'trackingMode',s.tracking_mode,'status',s.status,'cancelledAt',
+      CASE WHEN s.cancelled_at IS NOT NULL THEN to_char(s.cancelled_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END)
+      ORDER BY s.schedule_revision,s.id)
+    FROM public.case_followup_schedules s
+    WHERE s.plan_version_id=plan.id AND s.case_id=p_case_id AND s.family_id=family AND s.owner_person_id=person
+  ),'[]'::jsonb));
+  RETURN NEXT;
+END
+$function$;
+REVOKE ALL ON FUNCTION app.read_caregiver_followups(uuid,uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app.read_caregiver_followups(uuid,uuid) TO xiaoshuyin_app;
+
 DO $vocabulary$
 DECLARE target record; prior text;
 BEGIN
@@ -929,8 +983,8 @@ BEGIN
       INSERT INTO public.case_followup_schedules(case_id,family_id,plan_version_id,owner_person_id,schedule_revision,node_type,due_at,timezone,
         tracking_mode,status,created_reason,review_id,review_version)
         VALUES(kase.id,kase.family_id,plan.id,plan.owner_person_id,next_revision,'REVIEW',next_due,body->'nextReview'->>'timezone',
-          'USER_INITIATED_RETURN','SCHEDULED','CAREGIVER_REVIEW_CONTINUED',opened.review_id,2) RETURNING id INTO next_id;
-      schedule:=jsonb_build_object('id',next_id,'revision',next_revision,'dueAt',to_char(next_due AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'));
+          'USER_INITIATED_RETURN','SCHEDULED','CAREGIVER_REVIEW_CONTINUED',opened.review_id,2) RETURNING id,due_at INTO next_id,next_due;
+      schedule:=jsonb_build_object('id',next_id,'revision',next_revision,'dueAt',to_char(next_due AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'));
       effects:=jsonb_build_array(jsonb_build_object('type','FOLLOWUP','id',next_id,'revision',next_revision,'effect','CREATED'));
     WHEN 'ADJUST_PLAN' THEN
       IF plan.status='ACTIVE' THEN UPDATE public.plan_versions SET status='PAUSED' WHERE id=plan.id AND status='ACTIVE';

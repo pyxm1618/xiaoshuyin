@@ -2279,11 +2279,14 @@ export function completeCaregiverPlanReview(pool: pg.Pool, input: CaregiverComma
         throw new Error('REVIEW_COMPLETION_RESULT_MISMATCH');
       }
       if (requestBody.requestedNextAction === 'CONTINUE') {
-        if (!written.schedule || Date.parse(written.schedule.dueAt) !== Date.parse(requestBody.nextReview.dueAt)) {
-          throw new Error('REVIEW_CONTINUE_NODE_MISSING');
-        }
+        if (!written.schedule) throw new Error('REVIEW_CONTINUE_NODE_MISSING');
+        // Compare the exact persisted PostgreSQL instant, including microseconds
+        // and the confirmed offset, without passing either time through Date.
+        const { rows: [node] } = await client.query<{ matches: boolean }>(
+          'SELECT $1::timestamptz=$2::timestamptz AS matches', [written.schedule.dueAt, requestBody.nextReview.dueAt]);
+        if (node?.matches !== true) throw new Error('REVIEW_CONTINUE_NODE_MISSING');
         const jobId = await enqueueCaregiverFollowup(tx, { scheduleId: written.schedule.id,
-          scheduleRevision: written.schedule.revision, dueAt: new Date(written.schedule.dueAt) });
+          scheduleRevision: written.schedule.revision, dueAt: written.schedule.dueAt });
         if (!jobId) throw new Error('REVIEW_CONTINUE_JOB_MISSING');
       } else if (written.schedule !== null || written.effects.length === 0) throw new Error('REVIEW_ACTION_EFFECTS_MISSING');
       await use.boundary();

@@ -510,6 +510,55 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
     expect(job).toMatchObject({ state: 'created', data: { scheduleId: read.json().items[1].id, scheduleRevision: 2 } });
   });
 
+  it.each([
+    ['000001', 'Asia/Shanghai'], ['106456', 'America/New_York'], ['999999', 'Asia/Shanghai'],
+  ] as const)('TC-AS02 preserves confirmed microseconds .%s through the same-transaction schedule, job and replay (%s)', async (fraction, timezone) => {
+    const f = await activeFixture(); const original = await open(f);
+    // Explicit TEST_ONLY user choices, not a production cadence/default. The
+    // extra day keeps every fractional boundary after the original Plan date.
+    const utc = new Date(Date.now() + 9 * 86400000).toISOString().replace(/\.\d{3}Z$/, `.${fraction}Z`);
+    const dueAt = timezone === 'America/New_York'
+      ? Temporal.Instant.from(utc).toZonedDateTimeISO(timezone).toString({ timeZoneName: 'never' }) : utc;
+    const payload = { ...completeBody(f, original.review, 'CONTINUE'), nextReview: { dueAt, timezone } };
+    const h = headers(f, original.review.caseVersion); const before = await effects(f);
+    const completed = await mutate(f, payload, h);
+    if (completed.statusCode !== 200) expect(await effects(f)).toEqual(before);
+    expect(completed.statusCode, completed.body).toBe(200);
+    const receipt = completed.json();
+    expect(receipt).toMatchObject({ id: original.review.id, version: 2, nextAction: 'CONTINUE',
+      caseVersion: original.review.caseVersion + 1, planSnapshot: original.review.planSnapshot });
+    const { rows } = await admin.query(`SELECT s.schedule_revision, s.timezone, s.review_id, s.review_version,
+      to_char(s.due_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS exact_due,
+      s.due_at=$2::timestamptz AS confirmed_instant, j.start_after=s.due_at AS exact_job_instant,
+      j.state, j.data, proof.history_settled, proof.consumed,
+      (proof.decision->>'bindingCanonical')::jsonb->'request'->'nextReview' AS confirmation
+      FROM case_followup_schedules s JOIN pgboss.job j ON j.name='caregiver-followup'
+        AND j.singleton_key=s.id::text||':'||s.schedule_revision::text
+      JOIN app.caregiver_case_review_proofs proof ON proof.review_id=s.review_id
+        AND proof.review_version=s.review_version AND proof.operation='CASE_COMPLETE_REVIEW'
+      WHERE s.case_id=$1 AND s.review_id=$3`, [f.caseId, dueAt, receipt.id]);
+    expect(rows).toEqual([{ schedule_revision: 2, timezone, review_id: receipt.id, review_version: 2,
+      exact_due: utc, confirmed_instant: true, exact_job_instant: true, state: 'created',
+      data: { scheduleId: expect.any(String), scheduleRevision: 2 }, history_settled: true, consumed: true,
+      confirmation: payload.nextReview }]);
+    const read = await followups(f); expect(read.statusCode, read.body).toBe(200);
+    expect(read.json().items[1]).toMatchObject({ id: rows[0].data.scheduleId, revision: 2, reviewAt: utc, status: 'SCHEDULED' });
+    const after = await effects(f);
+    expect(after.kase).toMatchObject({ phase: 'EXECUTION', version: receipt.caseVersion });
+    expect(after.plans).toEqual(before.plans); expect(after.tasks).toEqual(before.tasks);
+    expect(after.schedules[0]).toEqual(before.schedules[0]);
+    expect(after.jobs.find((job: any) => job.id === before.jobs[0].id)).toEqual(before.jobs[0]);
+    expect(after.reviews[0].case_overall_open_snapshot).toEqual(before.reviews[0].case_overall_open_snapshot);
+    expect(after.receipts.filter((r: any) => r.command_type === 'CASE_COMPLETE_REVIEW')).toHaveLength(1);
+    expect(after.audits.filter((a: any) => a.event_type === 'CAREGIVER_REVIEW_COMPLETED')).toHaveLength(1);
+    const replay = await mutate(f, payload, h); expect(replay.statusCode, replay.body).toBe(200);
+    expect(replay.json()).toEqual(receipt);
+    const openReplay = await mutate(f, original.payload, original.headers); expect(openReplay.statusCode, openReplay.body).toBe(200);
+    expect(openReplay.json()).toEqual(original.review);
+    expect((await history(f, true)).json().items).toEqual([original.review, receipt]);
+    expect(await effects(f)).toEqual(after);
+  });
+
   it('TC-AS03 follows ADJUST through an exact successor proposal, fresh feasibility and new confirmation', async () => {
     const f = await activeFixture(); const original = await open(f);
     const before = await effects(f);
