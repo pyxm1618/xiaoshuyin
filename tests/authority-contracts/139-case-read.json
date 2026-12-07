@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "phase": "BASELINE",
+  "phase": "AUTHORITY_ONLY",
   "managerOnly": true,
   "sourceDisclosureRequired": true,
   "zeroBusinessWrites": true,
@@ -13,5 +13,9 @@
     "version",
     "createdAt",
     "updatedAt"
-  ]
+  ],
+  "authorityUnitSha256": "627a2197b656b0b0e6101bb18eb9adb3525381f0b2a17b6d357d17cde0ffe0ec",
+  "requirementSha256": "77c21df9121dda3132f9c36118accaa4662ef7a01e71ae44c7eb1b1cd79e3ee5",
+  "readEndpoint": "GET /api/v1/cases/:id/return-summary",
+  "readOperationId": "getCaseReturnSummary"
 }
