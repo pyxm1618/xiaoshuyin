@@ -97,7 +97,8 @@
         "kind": "SHARED",
         "features": [
           "008-problem-formulation-core",
-          "foundation-remaining-remediation"
+          "foundation-remaining-remediation",
+          "common-core-goal-confirmgoal-runtime"
         ]
       }
     },
@@ -396,7 +397,8 @@
           "phase5-d6-real-external-authority-content",
           "phase5-production-readiness-e",
           "fe002-upstream-integration-readiness",
-          "phase4-caregiver-action-plan"
+          "phase4-caregiver-action-plan",
+          "002-case-core"
         ]
       }
     },
@@ -954,7 +956,8 @@
         "features": [
           "008-problem-formulation-core",
           "012-digital-use-assessment-runtime",
-          "foundation-remaining-remediation"
+          "foundation-remaining-remediation",
+          "common-core-goal-confirmgoal-runtime"
         ]
       }
     },
@@ -1006,9 +1009,10 @@
         "path": "apps/server/api/src/services/digital-use-assessment.ts"
       },
       "ownership": {
-        "kind": "FEATURE",
+        "kind": "SHARED",
         "features": [
-          "012-digital-use-assessment-runtime"
+          "012-digital-use-assessment-runtime",
+          "002-case-core"
         ]
       }
     },
@@ -1182,7 +1186,8 @@
         "features": [
           "001-family-identity-core",
           "003-evidence-core",
-          "006-identity-binding-runtime"
+          "006-identity-binding-runtime",
+          "common-core-goal-confirmgoal-runtime"
         ]
       }
     },
@@ -2369,6 +2374,33 @@
         "kind": "FEATURE",
         "features": [
           "032-decision-response-release-foundation"
+        ]
+      }
+    },
+    {
+      "id": "shared-case-read-release",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/auth/case-read-release.ts"
+      },
+      "ownership": {
+        "kind": "SHARED",
+        "features": [
+          "002-case-core",
+          "common-core-goal-confirmgoal-runtime"
+        ]
+      }
+    },
+    {
+      "id": "goal-current-read-proof-migration-077",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/077_goal_current_read_proof.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "common-core-goal-confirmgoal-runtime"
         ]
       }
     }
