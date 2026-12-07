@@ -9,6 +9,7 @@ import { TARGETS, digest, evaluate, checkContracts } from '../authority-139-comp
 
 const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const validator = path.join(source, '.specify/scripts/validate-change-governance.mjs');
+const fixtureBaseline = '474839a08fec7f9be7d487a2d1943459ba6bf238';
 const helperPath = '.specify/scripts/authority-139-compatibility.mjs';
 const policyPath = '.specify/authority-139-compatibility.json';
 const registryPath = '.specify/authority-unit-registry.json';
@@ -51,10 +52,10 @@ try {
   const common=execFileSync('git',['rev-parse','--git-common-dir'],{cwd:source,encoding:'utf8'}).trim();
   const objects=path.resolve(source,common,'objects');
   fs.writeFileSync(path.join(root,'.git/objects/info/alternates'),objects+'\n');
-  const sourceHead=execFileSync('git',['rev-parse','HEAD'],{cwd:source,encoding:'utf8'}).trim();
-  git('read-tree',sourceHead);git('checkout-index','-a');git('update-ref','HEAD',sourceHead);
+  // Seed the synthetic transition from the audited tree before AUTH139 was consumed.
+  git('read-tree',fixtureBaseline);git('checkout-index','-a');git('update-ref','HEAD',fixtureBaseline);
   // Copy only engineering files under test; never alter Source repository refs/files.
-  for(const p of [helperPath,'.specify/scripts/validate-change-governance.mjs',policyPath,wrapperPath,...contractPaths])write(p,fs.readFileSync(path.join(source,p),'utf8'));
+  for(const p of [helperPath,'.specify/scripts/validate-change-governance.mjs',wrapperPath])write(p,fs.readFileSync(path.join(source,p),'utf8'));
   const registry=parse(registryPath), unit=registry.documents.flatMap(d=>d.units).find(u=>u.id==='AUTH-V1T-139');
   // The missing-topology fixture must stay unregistered after the real unit is registered.
   unit.lifecycle='FUTURE_UNIMPLEMENTED';
@@ -63,6 +64,7 @@ try {
   write(registryPath,registry);
   const toolingBase=save('fixture: dormant tooling only; not an approved transition');
   test('actual baseline contracts run with Node only',()=>{if(checkContracts(root).length!==2)throw new Error('missing checks');});
+  test('current checkout contracts run with Node only',()=>{if(checkContracts(source).length!==2)throw new Error('missing checks');});
   test('empty grants remain dormant without topology',()=>{try{evaluate(root,{base:toolingBase,head:toolingBase,impact:{}});}catch(error){if(error.message.includes('no separately reviewed'))return;throw error;}throw new Error('empty registry activated');});
   unit.lifecycle='IMPLEMENTED';delete unit.futureReason;
   for(const [feature,id,heading] of TARGETS){let binding=unit.downstreamBindings.find(b=>b.feature===feature);if(!binding){binding={feature,specPath:'specs/'+feature,requirements:[]};unit.downstreamBindings.push(binding);}const req={id,selector:{kind:'MARKDOWN_SECTION',heading},requiredArtifacts:['packages/generated/openapi.json']};if(id==='Requirements'&&['002-case-core','common-core-goal-confirmgoal-runtime'].includes(feature))req.authorityOnlyCompatibilityArtifacts=[contractPaths[feature==='002-case-core'?0:1]];binding.requirements.push(req);}
