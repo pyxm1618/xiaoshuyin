@@ -253,8 +253,12 @@ const rows = [
 const gates = [
   {
     label: 'G1 全量测试套件',
-    // The bounded-worker full suite can exceed ten minutes on hosted runners.
-    timeout: 1_800_000,
+    // All suites still run with the repository's single-worker isolation.
+    // Main's 493-file suite hit its former 30-minute command budget; T007 adds
+    // 54 real PostgreSQL/TCP cases (about ten minutes in the observed local run).
+    // Bound the full command at one hour without changing test assertions,
+    // individual test/request limits, coverage evidence or failure propagation.
+    timeout: 3_600_000,
     exec: 'bunx',
     args: [
       'vitest',

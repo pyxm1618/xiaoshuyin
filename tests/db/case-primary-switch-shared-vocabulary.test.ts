@@ -13,6 +13,7 @@ import {
   phase4PlanActivationCaseEvents, phase4PlanActivationCommands,
   phase4CheckinApplied, phase4CheckinAuditEvents, phase4CheckinCommands,
   phase4ReviewApplied, phase4ReviewAuditEvents, phase4ReviewCommands,
+  phase4ReviewCompletionApplied, phase4ReviewCompletionAuditEvents, phase4ReviewCompletionCommands,
 } from '../setup/phase4-migration-inventory.js';
 
 const EXPECTED_AUDIT_EVENTS = [
@@ -181,6 +182,7 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
       ...EXPECTED_AUDIT_EVENTS, ...(planActivation ? phase4PlanActivationAuditEvents : []),
       ...(await phase4CheckinApplied(admin) ? phase4CheckinAuditEvents : []),
       ...(await phase4ReviewApplied(admin) ? phase4ReviewAuditEvents : []),
+      ...(await phase4ReviewCompletionApplied(admin) ? phase4ReviewCompletionAuditEvents : []),
     ]));
   });
 
@@ -204,6 +206,7 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
       ...(planActivation ? phase4PlanActivationCommands : []),
       ...(await phase4CheckinApplied(admin) ? phase4CheckinCommands : []),
       ...(await phase4ReviewApplied(admin) ? phase4ReviewCommands : []),
+      ...(await phase4ReviewCompletionApplied(admin) ? phase4ReviewCompletionCommands : []),
     ]));
   });
 

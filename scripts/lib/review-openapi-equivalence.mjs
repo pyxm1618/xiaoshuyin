@@ -94,3 +94,77 @@ export function compareReviewOpenApi(frozen,generated) {
   return {operations:[`GET ${path}`,`POST ${path}`],schemas:REVIEW_GENERATED_SCHEMAS,
     acknowledgedPatterns:[...new Map(differences.map(value=>[value.format,value])).values()]};
 }
+
+// T007/RC3: finite projection of the two original YAMLs plus the exact delta
+// frozen in caregiver-review-complete-http.md. This does not relax OPEN, the
+// general normalizer, arbitrary patterns, status sets or unowned operations.
+const REVIEW_COMPLETION_ACTIONS = ['CONTINUE','ADJUST_PLAN','REASSESS'];
+const RFC3339_INSTANT_PATTERN = UTC_PATTERN.replace('(?:Z))$', '(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$');
+const REVIEW_COMPLETION_SCHEMAS = ['CaregiverCompleteReviewRequest','CaregiverReviewMutationRequest',
+  'CaregiverReviewHistoryQuery','CaregiverReviewCompletionBasis','CaregiverReviewCompletedView',
+  'CaregiverReviewVersionView','CaregiverReviewFullHistoryCollection'];
+
+export function compareReviewCompleteOpenApi(opened,total,generated) {
+  const original=opened.components?.schemas, shared=total.components?.schemas;
+  if(!original || !shared?.CompleteReviewRequest || !shared.ReviewCompletionBasis) throw new Error('Missing original Review contracts');
+  const fromOpen=name=>canonicalReviewSchema(original[name],opened);
+  const complete=canonicalReviewSchema(shared.CompleteReviewRequest,total);
+  if(!isDeepStrictEqual(complete.required,sorted(['operation','planVersionId','review','requestedNextAction','rationale','sourceRefs'])) ||
+    !isDeepStrictEqual(complete.properties.requestedNextAction.enum,sorted(REVIEW_COMPLETION_ACTIONS))) {
+    throw new Error('Original Complete request changed outside the frozen transport delta');
+  }
+  const basis=canonicalReviewSchema(shared.ReviewCompletionBasis,total);
+  const exactBasis={...basis,properties:{...basis.properties,rationale:fromOpen('Text'),sourceRefs:fromOpen('RefList')}};
+  const common={...complete,properties:{...complete.properties,planVersionId:fromOpen('Id'),review:fromOpen('VersionRef'),
+    rationale:fromOpen('Text'),sourceRefs:fromOpen('RefList')}};
+  const nextReview={type:'object',additionalProperties:false,required:['dueAt','timezone'],properties:{
+    dueAt:{type:'string',format:'date-time',pattern:RFC3339_INSTANT_PATTERN},timezone:fromOpen('Text')}};
+  const completeRequest={oneOf:REVIEW_COMPLETION_ACTIONS.map(action=>({ ...common,
+    required:[...common.required,...(action==='CONTINUE'?['nextReview']:[])],
+    properties:{...common.properties,requestedNextAction:{enum:[action]},...(action==='CONTINUE'?{nextReview}:{})},
+  }))};
+  const openView=fromOpen('ReviewOpenView');
+  const {assessmentStatus: _assessmentStatus,...retained}=openView.properties;
+  const completed={...openView,required:[...openView.required.filter(name=>name!=='assessmentStatus'),'completedAt'],properties:{
+    ...retained,version:{enum:[2]},nextAction:{enum:REVIEW_COMPLETION_ACTIONS},completedAt:fromOpen('Time'),
+    completionBasis:{anyOf:[exactBasis,{type:'null'}]},benefits:fromOpen('RefList'),adverseObservations:fromOpen('RefList'),
+    protectiveConditionObservations:fromOpen('RefList'),uncertainty:fromOpen('TextList'),
+  }};
+  const versionView={oneOf:[openView,completed]};
+  const collection=fromOpen('ReviewCollection');
+  const fullHistory={...collection,properties:{...collection.properties,items:{...collection.properties.items,items:versionView}}};
+  const conflict=fromOpen('ConflictError');
+  const extendedConflict={...conflict,properties:{...conflict.properties,code:{...conflict.properties.code,enum:[
+    ...conflict.properties.code.enum,'REVIEW_EVIDENCE_UNVERIFIED','REVIEW_EVIDENCE_BLOCKED','PLAN_NOT_CURRENT','REVIEW_ALREADY_COMPLETE',
+  ]}}};
+  const expectedSchemas={
+    CaregiverOpenReviewRequest:fromOpen('OpenReviewRequest'),CaregiverReviewOpenView:openView,CaregiverReviewCollection:collection,
+    CaregiverReviewPlanSnapshot:fromOpen('PlanSnapshot'),CaregiverReviewSourceIndexEntry:fromOpen('SourceIndexEntry'),
+    CaregiverReviewNotFound:fromOpen('NotFoundError'),CaregiverReviewInvalid:fromOpen('ValidationError'),
+    CaregiverReviewUnauthenticated:fromOpen('UnauthenticatedError'),CaregiverReviewInternalError:fromOpen('InternalError'),
+    CaregiverReviewConflict:extendedConflict,CaregiverCompleteReviewRequest:completeRequest,
+    CaregiverReviewMutationRequest:{anyOf:[fromOpen('OpenReviewRequest'),completeRequest]},
+    CaregiverReviewHistoryQuery:{type:'object',additionalProperties:false,required:['planVersionId'],properties:{
+      planVersionId:fromOpen('Id'),view:{enum:['FULL_HISTORY']}}},
+    CaregiverReviewCompletionBasis:exactBasis,CaregiverReviewCompletedView:completed,
+    CaregiverReviewVersionView:versionView,CaregiverReviewFullHistoryCollection:fullHistory,
+  };
+  const expected=structuredClone(opened);
+  Object.assign(expected.components.schemas,expectedSchemas);
+  const path='/api/v1/cases/{id}/reviews', operation=expected.paths[path];
+  operation.get.parameters.push({name:'view',in:'query',required:false,schema:{enum:['FULL_HISTORY']}});
+  operation.get.responses['200'].content['application/json'].schema={$ref:'#/components/schemas/CaregiverReviewFullHistoryCollection'};
+  operation.post.requestBody.content['application/json'].schema={$ref:'#/components/schemas/CaregiverReviewMutationRequest'};
+  operation.post.responses['200'].content['application/json'].schema={$ref:'#/components/schemas/CaregiverReviewVersionView'};
+  expected.components.schemas.ConflictError=extendedConflict;
+  const result=compareReviewOpenApi(expected,generated);
+  for(const [name,schema] of Object.entries(expectedSchemas)) {
+    const actual=generated.components?.schemas?.[name];
+    if(!actual || !isDeepStrictEqual(canonicalReviewSchema(schema,expected),canonicalReviewSchema(actual,generated))) {
+      throw new Error(`Review completion component ${name} differs`);
+    }
+  }
+  const methods=Object.keys(generated.paths[path]).filter(key=>['get','post','put','patch','delete','head','options','trace'].includes(key)).sort();
+  if(!isDeepStrictEqual(methods,['get','post'])) throw new Error('Review has an unapproved operation');
+  return {...result,schemas:[...REVIEW_GENERATED_SCHEMAS,...REVIEW_COMPLETION_SCHEMAS]};
+}
