@@ -23,7 +23,8 @@ import os from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  checkoutIdentity, partitionTests, readConditionalSkips, readShardReports, trackedTestFiles, validateReport,
+  checkoutIdentity, partitionTests, readCaseInventory, readConditionalSkips, readShardReports,
+  trackedTestFiles, validateReport,
 } from './g1-evidence.mjs';
 import { runVerificationCommand } from './verification-command.mjs';
 
@@ -69,13 +70,14 @@ async function executeG1(identity) {
   if (!identity) throw new Error('Canonical checkout identity unavailable');
   const files = trackedTestFiles(ROOT);
   const skips = readConditionalSkips();
+  const casesByFile = readCaseInventory(ROOT, files);
   if (process.env['G1_ARTIFACT_DIRECTORY']) {
     if (process.env['G1_MATRIX_RESULT'] !== 'success' || process.env['G1_DOWNLOAD_RESULT'] !== 'success') {
       throw new Error('G1 shard matrix or current-attempt artifact download did not succeed');
     }
     const shards = partitionTests(files, Number(process.env['G1_SHARD_COUNT']));
-    const report = readShardReports(process.env['G1_ARTIFACT_DIRECTORY'], ROOT, shards, skips, identity);
-    const counts = validateReport(report, ROOT, files, skips);
+    const report = readShardReports(process.env['G1_ARTIFACT_DIRECTORY'], ROOT, shards, skips, identity, casesByFile);
+    const counts = validateReport(report, ROOT, files, skips, casesByFile);
     writeFileSync(EXECUTION_EVIDENCE, JSON.stringify(report), { flag: 'wx' });
     log(`[G1 全量测试套件] reconciled ${shards.length} shards, ${files.size} files, ${counts.passed} passed, ${counts.skipped} conditional skips`);
     return 0;
@@ -90,7 +92,7 @@ async function executeG1(identity) {
     '--reporter=verbose', '--reporter=json', `--outputFile.json=${rawReport}`,
   ], { timeout: 1_800_000, env: { COVERAGE_EXECUTION_EVIDENCE: rawReport } });
   if (code !== 0) return code;
-  const counts = validateReport(JSON.parse(readFileSync(rawReport, 'utf8')), ROOT, files, skips);
+  const counts = validateReport(JSON.parse(readFileSync(rawReport, 'utf8')), ROOT, files, skips, casesByFile);
   log(`[G1 全量测试套件] reconciled ${counts.passed} passed, ${counts.skipped} conditional skips`);
   copyFileSync(rawReport, EXECUTION_EVIDENCE, constants.COPYFILE_EXCL);
   return 0;

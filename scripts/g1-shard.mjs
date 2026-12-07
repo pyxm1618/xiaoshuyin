@@ -2,7 +2,8 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  checkoutIdentity, partitionTests, readConditionalSkips, sha256, trackedTestFiles, validateReport,
+  assertShardCheckout, checkoutIdentity, partitionTests, readCaseInventory, readConditionalSkips,
+  sha256, trackedTestFiles, validateReport,
 } from './g1-evidence.mjs';
 import { runVerificationCommand } from './verification-command.mjs';
 
@@ -15,7 +16,11 @@ async function main() {
     throw new Error('Expected G1 shard index, shard count and a fresh report directory');
   }
   const identity = checkoutIdentity(root);
-  const files = partitionTests(trackedTestFiles(root), count)[shard - 1];
+  const trackedFiles = trackedTestFiles(root);
+  const files = partitionTests(trackedFiles, count)[shard - 1];
+  assertShardCheckout(root, identity, 'before tests');
+  const casesByFile = readCaseInventory(root, trackedFiles);
+  const skips = readConditionalSkips();
   mkdirSync(directory);
   const reportPath = join(directory, 'vitest-results.json');
   console.log(`G1 shard ${shard}/${count}, ${files.size} files, identity=${JSON.stringify(identity)}`);
@@ -33,11 +38,12 @@ async function main() {
     return;
   }
   const raw = readFileSync(reportPath);
-  const { passed, skipped } = validateReport(JSON.parse(raw), root, files, readConditionalSkips());
-  console.log(`G1 shard ${shard}/${count}: ${passed} passed, ${skipped} conditional skips`);
+  const { passed, skipped } = validateReport(JSON.parse(raw), root, files, skips, casesByFile);
+  assertShardCheckout(root, identity, 'before evidence');
   writeFileSync(join(directory, 'identity.json'), JSON.stringify({
     identity, shard, count, workspace: root, reportSha256: sha256(raw),
   }, null, 2) + '\n', { flag: 'wx' });
+  console.log(`G1 shard ${shard}/${count}: ${passed} passed, ${skipped} conditional skips, tracked checkout verified before tests and evidence`);
 }
 
 main().catch((error) => {

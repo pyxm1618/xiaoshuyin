@@ -49,12 +49,45 @@ export function readConditionalSkips() {
   return new Set(skips.map((entry) => JSON.stringify(entry)));
 }
 
-export function validateReport(report, root, expectedFiles, allowedSkips) {
-  if (report?.success !== true || report.numFailedTests !== 0 || report.numTodoTests !== 0) {
+export function readCaseInventory(root, files) {
+  const inventory = JSON.parse(readFileSync(join(root, 'scripts/g1-case-inventory.json'), 'utf8'));
+  const missing = [...files].filter((file) => !Object.hasOwn(inventory, file));
+  const obsolete = Object.keys(inventory).filter((file) => !files.has(file));
+  if (missing.length || obsolete.length) {
+    throw new Error(`G1 case inventory file mismatch (missing: ${missing.join(', ')}; obsolete: ${obsolete.join(', ')})`);
+  }
+  const casesByFile = new Map();
+  for (const file of files) {
+    const { sourceSha256, cases } = inventory[file];
+    if (sha256(readFileSync(join(root, file))) !== sourceSha256) {
+      throw new Error(`Stale G1 case inventory for ${file}. Run node scripts/update-g1-case-inventory.mjs and review the diff.`);
+    }
+    if (!Array.isArray(cases) || !cases.length || cases.some((parts) =>
+      !Array.isArray(parts) || !parts.length || parts.some((part) => typeof part !== 'string'))) {
+      throw new Error(`Invalid G1 case inventory for ${file}`);
+    }
+    const counts = new Map();
+    for (const parts of cases) {
+      const key = JSON.stringify(parts);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    casesByFile.set(file, counts);
+  }
+  return casesByFile;
+}
+
+export function validateReport(report, root, expectedFiles, allowedSkips, casesByFile) {
+  if (report?.success !== true || report.numFailedTests !== 0 || report.numTodoTests !== 0 ||
+      report.numFailedTestSuites !== 0 || report.snapshot?.failure !== false) {
     throw new Error('Vitest did not succeed');
   }
   if (!Array.isArray(report.testResults) || expectedFiles.size === 0) {
     throw new Error('Missing test report results or empty expected test inventory');
+  }
+  const suiteCounts = [report.numTotalTestSuites, report.numPassedTestSuites, report.numPendingTestSuites];
+  if (suiteCounts.some((count) => !Number.isSafeInteger(count) || count < 0) ||
+      report.numTotalTestSuites !== report.numPassedTestSuites + report.numPendingTestSuites) {
+    throw new Error('inconsistent suite totals');
   }
   const seen = new Set();
   const seenSkips = new Set();
@@ -69,11 +102,26 @@ export function validateReport(report, root, expectedFiles, allowedSkips) {
     if (!Array.isArray(file.assertionResults) || file.assertionResults.length === 0) {
       throw new Error(`no assertions in test file: ${path}`);
     }
+    const expectedCases = casesByFile.get(path);
+    if (!expectedCases?.size) throw new Error(`missing expected test cases: ${path}`);
+    const remaining = new Map(expectedCases);
     for (const assertion of file.assertionResults) {
       const label = `${path}: ${assertion.fullName}`;
       if (typeof assertion.fullName !== 'string' || !assertion.fullName) {
         throw new Error(`missing assertion identity: ${path}`);
       }
+      if (!Array.isArray(assertion.ancestorTitles) ||
+          assertion.ancestorTitles.some((title) => typeof title !== 'string') ||
+          typeof assertion.title !== 'string') {
+        throw new Error(`missing structured test case identity: ${label}`);
+      }
+      const parts = [...assertion.ancestorTitles, assertion.title];
+      if (parts.join(' ') !== assertion.fullName) throw new Error(`inconsistent test case identity: ${label}`);
+      const key = JSON.stringify(parts);
+      const count = remaining.get(key);
+      if (!count) throw new Error(`unexpected or excess test case: ${path}: ${key}`);
+      if (count === 1) remaining.delete(key);
+      else remaining.set(key, count - 1);
       if (assertion.retryCount > 0) throw new Error(`retried assertion: ${label}`);
       if (assertion.status === 'passed') {
         passed++;
@@ -88,9 +136,14 @@ export function validateReport(report, root, expectedFiles, allowedSkips) {
         throw new Error(`unexpected status ${assertion.status}: ${label}`);
       }
     }
+    if (remaining.size) {
+      const omissions = [...remaining].map(([key, count]) => `${key} × ${count}`);
+      throw new Error(`missing test case: ${path}: ${omissions.join(', ')}`);
+    }
   }
   const missing = [...expectedFiles].filter((file) => !seen.has(file));
   if (missing.length) throw new Error(`missing test files: ${missing.join(', ')}`);
+  if (report.numTotalTestSuites < seen.size) throw new Error('inconsistent suite totals');
   if (report.numTotalTests !== passed + skipped || report.numPassedTests !== passed ||
       report.numPendingTests !== skipped) {
     throw new Error('inconsistent assertion totals');
@@ -102,7 +155,7 @@ export function sha256(contents) {
   return createHash('sha256').update(contents).digest('hex');
 }
 
-export function readShardReports(directory, root, shards, allowedSkips, identity) {
+export function readShardReports(directory, root, shards, allowedSkips, identity, casesByFile) {
   const artifactNames = shards.map((_, index) => shardArtifactName(identity.runAttempt, index + 1));
   const actualNames = new Set(readdirSync(directory));
   const missing = artifactNames.filter((name) => !actualNames.delete(name));
@@ -112,6 +165,8 @@ export function readShardReports(directory, root, shards, allowedSkips, identity
   const testResults = [];
   let numPassedTests = 0;
   let numPendingTests = 0;
+  let numPassedTestSuites = 0;
+  let numPendingTestSuites = 0;
   for (const [index, name] of artifactNames.entries()) {
     const shardDir = join(directory, name);
     const manifest = JSON.parse(readFileSync(join(shardDir, 'identity.json'), 'utf8'));
@@ -123,9 +178,11 @@ export function readShardReports(directory, root, shards, allowedSkips, identity
     const raw = readFileSync(join(shardDir, 'vitest-results.json'));
     if (sha256(raw) !== manifest.reportSha256) throw new Error(`G1 report digest mismatch: ${name}`);
     const report = JSON.parse(raw);
-    const { passed, skipped } = validateReport(report, manifest.workspace, shards[index], allowedSkips);
+    const { passed, skipped } = validateReport(report, manifest.workspace, shards[index], allowedSkips, casesByFile);
     numPassedTests += passed;
     numPendingTests += skipped;
+    numPassedTestSuites += report.numPassedTestSuites;
+    numPendingTestSuites += report.numPendingTestSuites;
     for (const file of report.testResults) {
       testResults.push({ ...file, name: join(root, relative(manifest.workspace, file.name)) });
     }
@@ -133,6 +190,8 @@ export function readShardReports(directory, root, shards, allowedSkips, identity
   return {
     success: true, testResults, numPassedTests, numPendingTests,
     numTotalTests: numPassedTests + numPendingTests, numFailedTests: 0, numTodoTests: 0,
+    numTotalTestSuites: numPassedTestSuites + numPendingTestSuites,
+    numPassedTestSuites, numPendingTestSuites, numFailedTestSuites: 0, snapshot: { failure: false },
   };
 }
 
@@ -180,4 +239,14 @@ export function checkoutIdentity(root, env = process.env) {
     mergeBase: git('merge-base', base, head), checkout, tree,
     runId: GITHUB_RUN_ID, runAttempt: GITHUB_RUN_ATTEMPT,
   };
+}
+
+export function assertShardCheckout(root, identity, phase) {
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+  const status = git('status', '--porcelain', '--untracked-files=no', '--ignore-submodules=none');
+  if (status) throw new Error(`${phase}: dirty tracked working tree\n${status}`);
+  const [checkout, tree] = git('rev-parse', 'HEAD', 'HEAD^{tree}').split('\n');
+  if (checkout !== identity.checkout || tree !== identity.tree) {
+    throw new Error(`${phase}: checkout or tree changed (HEAD ${checkout}, Tree ${tree}; expected ${identity.checkout}, ${identity.tree})`);
+  }
 }

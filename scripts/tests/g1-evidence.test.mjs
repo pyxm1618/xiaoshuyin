@@ -1,32 +1,39 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import {
-  partitionTests, readShardReports, sha256, validateReport, validateIdentity,
+  partitionTests, readCaseInventory, readShardReports, sha256, validateReport, validateIdentity,
 } from '../g1-evidence.mjs';
 import { runVerificationCommand } from '../verification-command.mjs';
 
 const root = '/checkout';
 const files = new Set(['tests/case.test.ts', 'tests/special.test.ts']);
+const expected = new Map([
+  ['tests/case.test.ts', new Map([[JSON.stringify(['case']), 1]])],
+  ['tests/special.test.ts', new Map([[JSON.stringify(['special']), 1]])],
+]);
 const skips = new Set([JSON.stringify(['tests/special.test.ts', 'special'])]);
 
 function report() {
   return {
     success: true, numTotalTests: 2, numPassedTests: 1, numPendingTests: 1,
-    numFailedTests: 0, numTodoTests: 0,
+    numFailedTests: 0, numTodoTests: 0, numFailedTestSuites: 0, snapshot: { failure: false },
+    numTotalTestSuites: 2, numPassedTestSuites: 2, numPendingTestSuites: 0,
     testResults: [
       { name: '/checkout/tests/case.test.ts', status: 'passed',
-        assertionResults: [{ fullName: 'case', status: 'passed' }] },
+        assertionResults: [{ fullName: 'case', title: 'case', ancestorTitles: [], status: 'passed' }] },
       { name: '/checkout/tests/special.test.ts', status: 'passed',
-        assertionResults: [{ fullName: 'special', status: 'skipped' }] },
+        assertionResults: [{ fullName: 'special', title: 'special', ancestorTitles: [], status: 'skipped' }] },
     ],
   };
 }
 
 test('reconciles each expected file, test result and known conditional skip', () => {
-  assert.deepEqual(validateReport(report(), root, files, skips), { passed: 1, skipped: 1 });
+  assert.deepEqual(validateReport(report(), root, files, skips, expected), { passed: 1, skipped: 1 });
 });
 
 for (const [name, change, error] of [
@@ -43,7 +50,7 @@ for (const [name, change, error] of [
   test(`rejects ${name}`, () => {
     const result = report();
     change(result);
-    assert.throws(() => validateReport(result, root, files, skips), error);
+    assert.throws(() => validateReport(result, root, files, skips, expected), error);
   });
 }
 
@@ -72,6 +79,7 @@ test('reconciles independent reports and rejects missing, replaced or stale evid
     const shardReport = report();
     shardReport.testResults = [file];
     shardReport.numTotalTests = 1;
+    shardReport.numTotalTestSuites = shardReport.numPassedTestSuites = 1;
     shardReport.numPassedTests = index === 0 ? 1 : 0;
     shardReport.numPendingTests = 1 - shardReport.numPassedTests;
     const raw = JSON.stringify(shardReport);
@@ -81,9 +89,10 @@ test('reconciles independent reports and rejects missing, replaced or stale evid
     }));
   }
 
-  const reconcile = (expected = identity) => readShardReports(directory, '/consumer', shards, skips, expected);
+  const caseInventory = expected;
+  const reconcile = (expected = identity) => readShardReports(directory, '/consumer', shards, skips, expected, caseInventory);
   const merged = reconcile();
-  assert.deepEqual(validateReport(merged, '/consumer', files, skips), { passed: 1, skipped: 1 });
+  assert.deepEqual(validateReport(merged, '/consumer', files, skips, expected), { passed: 1, skipped: 1 });
   assert.throws(() => reconcile({ ...identity, head: 'new-candidate' }), /identity mismatch: head/);
   assert.throws(() => reconcile({ ...identity, runId: 'previous' }), /identity mismatch: runId/);
   assert.throws(() => reconcile({ ...identity, runAttempt: '4' }), /artifact set mismatch/);
@@ -104,4 +113,117 @@ test('streams live output and treats a timeout as a failure', async () => {
   assert.equal(code, 124);
   const output = lines.indexOf('[test] | started');
   assert.ok(output >= 0 && output < lines.findIndex((line) => line.includes('TIMEOUT')));
+});
+
+test('rejects omissions and same-count replacement while allowing duplicate display identities', () => {
+  const inventory = new Map(expected);
+  inventory.set('tests/case.test.ts', new Map([
+    [JSON.stringify(['case']), 2], [JSON.stringify(['another case']), 1],
+  ]));
+  const result = report();
+  const cases = result.testResults[0].assertionResults;
+  cases.push({ ...cases[0] }, { ...cases[0], title: 'another case', fullName: 'another case' });
+  result.numTotalTests = 4;
+  result.numPassedTests = 3;
+  assert.deepEqual(validateReport(result, root, files, skips, inventory), { passed: 3, skipped: 1 });
+  cases[2] = { ...cases[0] };
+  assert.throws(() => validateReport(result, root, files, skips, inventory), /unexpected or excess test case/);
+  cases.pop();
+  result.numTotalTests--;
+  result.numPassedTests--;
+  assert.throws(() => validateReport(result, root, files, skips, inventory), /missing test case/);
+});
+
+for (const [name, change] of [
+  ['failed suite', (r) => { r.numFailedTestSuites = 1; }],
+  ['failed snapshot', (r) => { r.snapshot.failure = true; }],
+  ['missing snapshot status', (r) => { delete r.snapshot; }],
+]) {
+  test(`rejects contradictory ${name} summary`, () => {
+    const result = report();
+    change(result);
+    assert.throws(() => validateReport(result, root, files, skips, expected), /Vitest did not succeed/);
+  });
+}
+
+const repo = fileURLToPath(new URL('../..', import.meta.url));
+const fixturePath = 'tests/a.test.ts';
+const fixtureSource = `import { it } from 'vitest';
+it('always runs', () => {});
+if (process.env.G1_REGISTER_EXTRA === '1') it('sometimes omitted', () => {});
+`;
+
+for (const [name, source, dirtyBefore, error] of [
+  ['conditional registration omission', fixtureSource, false, /missing test case/],
+  ['dirty before launch', fixtureSource, true, /before tests.*tracked working tree/],
+  ['clean run', fixtureSource, false, null],
+  ['dirty during execution',
+    `import { it } from 'vitest'; import { appendFileSync } from 'node:fs';
+    it('always runs', () => appendFileSync('${fixturePath}', '\\n// drift'));
+`,
+    false, /before evidence.*tracked working tree/],
+  ['same-tree HEAD drift during execution',
+    `import { it } from 'vitest'; import { execFileSync } from 'node:child_process';
+    it('always runs', () => execFileSync('git', ['commit', '--allow-empty', '-qm', 'changed HEAD']));
+`,
+    false, /before evidence.*checkout/],
+]) {
+  test(`shard evidence for ${name}`, (t) => {
+    const fixture = mkdtempSync(join(tmpdir(), 'g1-shard-fixture-'));
+    t.after(() => rmSync(fixture, { recursive: true }));
+    const git = (...args) => execFileSync('git', args, { cwd: fixture, env, stdio: 'pipe' });
+    const env = { ...process.env, GITHUB_ACTIONS: 'false', G1_REGISTER_EXTRA: '0' };
+    for (const file of ['g1-shard.mjs', 'g1-evidence.mjs', 'g1-conditional-skips.json', 'verification-command.mjs']) {
+      mkdirSync(join(fixture, 'scripts'), { recursive: true });
+      copyFileSync(join(repo, 'scripts', file), join(fixture, 'scripts', file));
+    }
+    symlinkSync(join(repo, 'node_modules'), join(fixture, 'node_modules'), 'dir');
+    mkdirSync(dirname(join(fixture, fixturePath)));
+    writeFileSync(join(fixture, fixturePath), source);
+    const names = name === 'conditional registration omission' ? ['always runs', 'sometimes omitted'] : ['always runs'];
+    writeFileSync(join(fixture, 'scripts/g1-case-inventory.json'), JSON.stringify({
+      [fixturePath]: { sourceSha256: sha256(source), cases: names.map((title) => [title]) },
+    }));
+    git('init', '-q');
+    git('config', 'user.name', 'G1 fixture');
+    git('config', 'user.email', 'g1@example.invalid');
+    git('add', 'scripts', 'tests');
+    git('commit', '-qm', 'fixture');
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    if (dirtyBefore) {
+      writeFileSync(join(fixture, fixturePath), source + '\n// tracked worktree drift\n');
+    }
+    const directory = join(fixture, 'evidence');
+    const run = spawnSync(process.execPath, ['scripts/g1-shard.mjs', '1', '1', directory], {
+      cwd: fixture, env, encoding: 'utf8', timeout: 30_000,
+    });
+    assert.ifError(run.error);
+    const output = run.stdout + run.stderr;
+    assert.equal(run.status, error ? 1 : 0, output);
+    if (error) assert.match(output, error);
+    assert.equal(existsSync(join(directory, 'identity.json')), !error);
+  });
+}
+
+test('requires a reviewed inventory for additions, edits and deletions of test files', (t) => {
+  const fixture = mkdtempSync(join(tmpdir(), 'g1-inventory-fixture-'));
+  t.after(() => rmSync(fixture, { recursive: true }));
+  const file = 'tests/a.test.ts';
+  const path = join(fixture, file);
+  const list = join(fixture, 'scripts/g1-case-inventory.json');
+  mkdirSync(dirname(path));
+  mkdirSync(dirname(list));
+  writeFileSync(path, 'initial source');
+  writeFileSync(list, JSON.stringify({
+    [file]: { sourceSha256: sha256('initial source'), cases: [['case']] },
+  }));
+  assert.equal(readCaseInventory(fixture, new Set([file])).size, 1);
+  assert.throws(() => readCaseInventory(fixture, new Set([file, 'tests/new.test.ts'])), /missing: tests\/new.test.ts/);
+  assert.throws(() => readCaseInventory(fixture, new Set()), /obsolete: tests\/a.test.ts/);
+  writeFileSync(path, 'edited source');
+  assert.throws(() => readCaseInventory(fixture, new Set([file])), /Stale G1 case inventory/);
+  writeFileSync(list, JSON.stringify({
+    [file]: { sourceSha256: sha256('edited source'), cases: [['renamed case']] },
+  }));
+  assert.equal(readCaseInventory(fixture, new Set([file])).get(file).get('["renamed case"]'), 1);
 });
