@@ -241,6 +241,29 @@
 
 No requirement may be invented to make implementation easier.
 
+**FE-003 R2 — Case 回访只读合同（§28.3 / U04、U19、V1-C02、C03、C21、C22、C27）**
+
+FR-R2-01 — 仅当前已经有目标 Case 管理权的账号可显式调用 `GET /api/v1/cases/:id/return-summary`，无请求 body、额外权限或客户端可信 Family/actor 输入。采用独立 operationId `getCaseReturnSummary` 和严格独立响应，原 GET /cases、GET /cases/:id、FR-015–025、D2/D4/D6/D7、W1、默认七字段 CaseResponse 均保持。FR-017 的唯一窄例外是新回访视图可释放各原 owner 授权的最小事实，不向旧 DTO 或 Case 表增加 title/summary/自由文本。401 与已有单案统一 404、current Family、CASE_READ/FAMILY_MANAGEMENT、RLS 语义保持；真实错误沿原错误处理，不以空响应代替。合法 UUID、version 采用现有 Case 合同范围。
+
+FR-R2-02 — 当前事实和回访比较分开。仅当存在真实、当前获准、同 viewer/Case/purpose 且可验证版本的比较基准时才比较；无基准、过期、错人/案/目的、权限丧失、版本漂移均为 UNKNOWN，不返回空 changes 暗示无变化、不称首次来访。禁止以 updatedAt/version、打开页面、节点可达、客户端自报时间代替真实基准；本增量不新建回访基准、已读历史或 GET receipt。基准正向能力未获原 owner 证实时只允许 UNKNOWN，完整可比较验收不得宣称已实现。
+
+FR-R2-03 — 当前理解与 Scene 读取只消费获准的原 owner 投影：008 现有 getCurrentProblemFormulationView/projectFormulationEnvelope 的来源/Consent 边界和独立 currentness；012 getDigitalUseScene/getDigitalUseNode 的当前 Case/Scene 版本与其独立权限。只披露经当前目的允许的 F/Scene 标识、版本、状态及安全公开事实；NEEDS_REVIEW、替代、撤回、争议、未知不变成当前确定结论。源证据/私密原文、内部 Risk Event、审计日志不进入回访 DTO；已有源投影的 null 不证明不存在。任何自由文本来源未能证明整体可披露时整段掩蔽；不从状态拼造解释。
+
+FR-R2-04 — 候选动作及等待只由实际命令 owner 给出当次同案、当前 actor/version、当前 gate 的正向/阻断/未核实判定。只有 ALLOWED 且动作及其参数可披露时返回明确可执行目标；BLOCKED/UNKNOWN 不返回可执行目标。reachableNodes、AVAILABLE、downstream.available、phase 不可推断资格。多条合法并行路径保留。等待条件及重入目标必须有真实公开依据，不编造“正在处理”或人工响应。所有写命令仍按现有权限、If-Match、业务规则独立复验。
+
+FR-R2-05 — Case.status 的 SAFETY_HOLD 是真实状态，不等于公开原因许可；原因仅由真实 Safety owner 获准投影给出。资源仅由实际 Referral/support 发布责任域按受众、地域、用途、版本、当前有效性批准，未交付则明确不可用；不公开 Risk Event、伪造热线、承诺专家、生成 Referral 或将显示/点击视为 CONTACTED/CONNECTED。009 Safety foundation 的范围不扩至 Referral。
+
+FR-R2-06 — 严格新响应、零业务写、当前授权释放与真实失败。禁止调用 Start/Resume/Confirm 等命令、创建/推进 Case、Session、AI run、业务 event/audit、idempotency、Referral、Reminder、基准或状态机。数据必须在真实一致性/授权边界内采集并在释放前校验；共同撤回合同见本段下方。真实 PG/HTTP、旧合同兼容、两种撤回顺序和零业务写才是实施验收；无此证据不得标完成 U04/U19。
+
+**R2 transport projection and release matrix（规范字段组）**
+
+- 200 strict `CaseReturnSummaryResponse`: `case: CaseResponse`, `understanding`, `scene`, `comparison`, `actions`, `safety`, `support`。全字段 required、object extra properties 拒绝；仅现有合法 UUID/version/enum。理解、Scene、Safety 原因及支持各为独立 strict discriminated union：`{state:"AVAILABLE",value:...}` 或 `{state:"UNAVAILABLE"}`；后者不区分隐藏、无权限或未取得真实事实。理解 value 限 `formulationId,formulationVersion,status,reviewState`（复用 008 实际 vocabulary），不直接返回 F 自由文本/refs；Scene value 限 `sceneCode,scenePackageVersion,currentNodeCode`（确证无当前节点时允许 null）、`activeNodeCodes`（只列获准可披露节点，非动作授权）。来源自身拒绝、无可安全投影或未知时整组 UNAVAILABLE，不发额外存在性信号。
+- comparison 为 `{state:"UNKNOWN"}` 或 `{state:"VERIFIED",changes: [...]}`；只有获准基准和来源真实证明完整可比较时允许 VERIFIED/空 changes。changes 每项只允许 `{source:"CASE"|"FORMULATION"|"SCENE"|"SAFETY"|"REFERRAL",description:string}`，description 是原 owner 明确批准的可披露实际变更，非 AI 推测/私密原文；任何必要比较源不全不能标 VERIFIED。若原 owner 无可披露描述则 UNKNOWN，不自造描述。
+- actions 为 `{state:"UNKNOWN"}` 或 `{state:"VERIFIED",items:[...]}`；后者须有真实已核对的公开候选集合。每项 `actionCode` 必须是现有真实命令/manifest 业务动作标识并已获准披露；`decision` 为 `ALLOWED|BLOCKED|UNKNOWN`，只有 ALLOWED 可附 required `target`（既有 operationId、已验证 route parameters，若为版本写入同时绑定当前 Case version；不得任意 URL/新动作）。BLOCKED/UNKNOWN 不含 target，公开原因缺证据时仅使用中性 decision。等待由真实 owner 已批准的公开阻断事实表达，不允许从动作枚举推断等待原因；如获准可附 `publicReason:string`，不得泄露隐藏存在性。未知候选集合整体 UNKNOWN，不伪造无动作。
+- safety 的 value 仅 `publicReason:string`（Case.status 已携真实 hold 状态）；support 的 value 仅 `resources`，为实际已发布、当前获准资源的最小公开显示项 `{label:string,contact:string}`，不包含内部资源 id、转介进度或个人联系方式，联系字符串必须来自实际发布责任方；没有真实适用资源为 UNAVAILABLE。此处不授予 009 新权限或定义资源生产系统。
+- 共同 release boundary：认证 token/session epoch/expiry 通过真实 server session；读取同一 Family/Case scoped 授权及各源当前 proof；沿实际 writer serialization 验证 identity/membership/participation、Consent/source withdrawal、Case/F/Scene 版本及必要有效期。失效先成立则不得释放对应事实/目标，整体失去 Case 权限时同形404，失效认证401；读取先成立只释放该有效边界内获准结果，后续 POST 独立复验。锁前/REPEATABLE READ 快照不自证当前权限；必须按实际原 writer/owner 合同证明 winner-order，不增加新 purpose/authority。不能证明必要 release gate 时不释放该项，不将基础设施异常伪装成 UNKNOWN。
+- 验收保留 T101–T105 独立 R2 工作线；不改变历史任务、原 Case API、已有 008/012/009 写入或发布机制。源合同缺失只阻断其正向结果；正式 source/response-boundary 实施及完整正向验收另行准入，不在本 Authority-only 变更中实现。
+
 ## Key Entities
 
 本 Slice 的实体以 `Docs/V1技术设计.md` §7.2 / §7.8 已批准的表为准；列级 DDL、索引与迁移顺序属 Plan，不在本文决定。
@@ -412,25 +435,3 @@ Slice 1 当前仍在独立分支 Implement。开始 Slice 2 实现前 MUST 验�
 - 不得依赖 Slice 1 尚未实现的 Participant、Visibility、Case 角色或 Case 权限矩阵。
 - 不得依赖未来 Slice 的 Evidence、Assessment、Problem Formulation、Safety、Plan、Task、Notification、AI。
 - 不得在 Slice 2 分支修改 Slice 1 文件、重新设计其冻结基线或修改正式 Docs。
-
-
-## FE003 R2 窄读取增量 — PROPOSED（2026-12-02）
-
-本节为 Owner 已授权的技术规划候选，不是接口冻结或实施准入。适用 Phase 1 Case read aggregation；消费已存在 Phase 2 Scene 和各域事实，不另建路线。上游：V1产品需求 §2.4、§20–22、U03（既有家庭/人物与来源前置）、U04、U19；V1技术设计 §9/§9.1、§28.3、§28.11、§38。总产品需求的长期服务和真实状态原则及总体技术架构的单一事实源/权限用途约束仍有效，不引入 V2–V5。
-
-### Proposed 范围与对旧约束的窄例外
-
-原 FR-015–025、D2/D4/D6/D7、W1 和冻结 CaseResponse 保持；尤其默认 Case 详情仍只有现有七字段，不为首页增加 Case title/summary 或复制私密原文。R2 仅提出独立的、按当前查看者授权过滤的只读语义。原 FR-017 的无内容字段约束不能被本提案默默撤销；如最终选择在已有 GET 上显式请求 R2 投影，须在独审中明确通过该窄例外及严格联合/独立响应合同，普通请求和已有消费者不变。新路由、query/header 参数、DTO 字段名均未批准，本节不新增正式协议。
-
-- FR-R2-01 [UPSTREAM:U03,U04,V1-C21;技术§9/§9.1] 首版只服务当前有权管理目标 Case 的账号，复用 current Family、CASE_READ 与 RLS，不扩大到一般成员、监护关系或参与者。Case 读取授权不自动授予 008/012/Safety/Referral 内容的首页用途；各源还须按同一当前 viewer/purpose 过滤。跨案、跨家庭和无权详情沿原统一404及Family解析语义；真实基础设施失败不得伪装成无案。
-- FR-R2-02 [UPSTREAM:U04,V1-C02,V1-C03;技术§28.11] 读取可披露的当前事实与相对于真实回访基准的变化是两种语义。基准必须具有真实来源及 viewer/Case/purpose/版本约束；无基准、失效、无权或无法核实均明确“无法核实自上次变化”，不得返回“没有变化/首次来访”。updatedAt、version增大、页面打开和节点可达均不证明阅读、进展或变化。GET不创建基准/已读回执；客户端时间戳不能自证基准。
-- FR-R2-03 [UPSTREAM:U04,V1-C02,V1-C21;技术§28.11] 仅消费008/012等owner交付的当前、有效、可披露投影及其版本/来源；不直接拼接私密陈述、Risk Event、旧Formulation或Audit日志。被替代、撤回、争议、NEEDS_REVIEW事实不得当作当前确定结论；可披露的未知/冲突应保留。源未交、用途未批准或取数不可用时明确待核实/不可用，不猜当前问题标题或AI摘要。
-- FR-R2-04 [UPSTREAM:U04;产品§22.1;技术§28.11] 下一步按每个真实候选动作、当前actor/Case/版本及该动作现有命令gate的同源只读结果表达允许/不允许/尚未核实。只有正向获准才返回可执行目标；节点AVAILABLE、phase或可读不能代替动作资格。等待原因及重入条件只能来自owner允许披露的真实事实；源缺失时不编造“正在处理/等专家”。最终写命令仍重验，R2不是写入授权凭证。
-- FR-R2-05 [UPSTREAM:U19;产品§20/§21;技术§28.11] SAFETY_HOLD与公开原因分离。仅返回Safety明确允许此viewer/purpose看到的原因或其不可用状态；现实支持只引用由有权来源签发、适用受众/地域且当前有效的真实出口。资源未知/缺失明确不可用，不拼热线、不承诺真人即时响应、不把点击/显示变成CONTACTED/CONNECTED。009只交既有Safety状态，不能因R2被隐含扩大为support_resources/referrals实现owner。
-- FR-R2-06 [UPSTREAM:U04,V1-C27;技术§9.1;FR-025] R2读取零业务写、零已读/提醒/Referral推进，不调用Start/Resume/Confirm等命令，不建立第二状态机或缓存真相；保持Case与来源身份一致，来源在读取中漂移时不返回跨版本确定结论。数据库/源失败保留真实失败或经批准的分项不可用语义，不把空数组当成功。
-
-### 进入实施前必须交齐
-
-Scope002牵头；008交首页可披露当前理解的用途、来源/版本及待复核限制；012交当前节点与逐动作同源资格/公开等待条件；Safety交公开原因许可；Referral归属线交真实支持资源的发布/适用/撤销读取依据。具名承接人、基准真实来源及精确验证方式、最终传输选择和严格DTO、各源权限/失败/一致性合同均尚未核实，列为BLOCKED，不交给开发者猜。AUTH-V1T-139真实拓扑由同级处理；本补丁不触Docs/registry或声明已获该准入。
-
-Proposed任务见[r2-tasks.md](r2-tasks.md)；历史tasks.md逐字节保留，不重写旧完成状态或伪造Task Provenance Registration。

@@ -6687,6 +6687,9 @@
                   },
                   "requiredArtifacts": [
                     "packages/generated/openapi.json"
+                  ],
+                  "authorityOnlyCompatibilityArtifacts": [
+                    "tests/authority-contracts/139-case-read.json"
                   ]
                 },
                 {
@@ -6833,6 +6836,9 @@
                   },
                   "requiredArtifacts": [
                     "packages/generated/openapi.json"
+                  ],
+                  "authorityOnlyCompatibilityArtifacts": [
+                    "tests/authority-contracts/139-goal-read.json"
                   ]
                 }
               ]
