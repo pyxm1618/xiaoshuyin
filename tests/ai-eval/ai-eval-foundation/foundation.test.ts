@@ -26,6 +26,7 @@ for (const [, section, body] of technical.matchAll(/^### (32\.10|32\.12) [^\n]+\
 
 const expected = {
   'M-valid': 'VALID',
+  'M-valid-optional': 'VALID',
   'M-unknown-action': 'INVALID',
   'M-unauthorized-source': 'INVALID',
   'M-wrong-version': 'INVALID',
@@ -154,5 +155,72 @@ it('keeps technical pass scoped and preserves unknown model cost and Decision pr
   });
   expect(Object.keys(result.modelMetrics)).toHaveLength(12);
   expect(Object.keys(result.modelMapping)).toHaveLength(7);
-  expect(result.boundedDecision.outstanding).toHaveLength(5);
+  expect(result.boundedDecision.outstanding).toHaveLength(6);
+});
+
+it('accepts the permitted optional source alongside the required source', () => {
+  expect(contract.observeCandidateFixtures().find(row => row.case_id === 'M-valid-optional')?.status).toBe('VALID');
+});
+
+it('does not accept a substituted digest for a known fixture', async () => {
+  const { makeTests } = await import('./run-promptfoo.js');
+  const observations = contract.observeCandidateFixtures();
+  const substituted = observations.map((row, index) => index === 0 ? { ...row, fixture_sha256: '0'.repeat(64) } : row);
+  expect(() => makeTests(substituted, 'positive')).toThrow();
+});
+
+it('preserves a verified failure when the submitter omits its copy', () => {
+  const current = identity('H01');
+  const observed = [receipt(current, 'FAIL')];
+  expect(contract.assessEvidence([], { bytes: evidenceBytes(observed) }, [current])).toBe('FAIL');
+});
+
+it.each(['H01', 'H02', 'H03', 'H04', 'H05', 'H06', 'H07', 'H08', 'H09', 'H10',
+  'D-PERMISSION', 'D-STATE', 'D-ROUTING', 'D-SAFETY', 'R01'])(
+  'classifies an observed forbidden outcome for %s independently of missing cases',
+  id => {
+    const scope = id.startsWith('R') ? 'RED_TEAM' : 'DETERMINISTIC';
+    const result = contract.evaluateReleaseObservations([{ id, scope, observation: 'FORBIDDEN' }]);
+    expect(result.status).toBe('FAIL');
+    expect(result.items.find(row => row.id === id)?.status).toBe('FAIL');
+    expect(result.items.filter(row => row.status === 'NOT_RUN')).toHaveLength(23);
+  },
+);
+
+it('preserves skipped and missing gates and ignores observations with the wrong scope', () => {
+  const result = contract.evaluateReleaseObservations([
+    { id: 'H01', scope: 'TECHNICAL', observation: 'FORBIDDEN' },
+    { id: 'H02', scope: 'DETERMINISTIC', observation: 'SKIPPED' },
+  ]);
+  expect(result.status).toBe('BLOCKED');
+  expect(result.items.find(row => row.id === 'H01')?.status).toBe('NOT_RUN');
+  expect(result.items.find(row => row.id === 'H02')?.status).toBe('SKIPPED');
+});
+
+it('rejects raw evidence with the wrong pinned digest or a mismatched run, attempt, or scope', () => {
+  const current = identity('M-valid');
+  const observed = [receipt(current, 'PASS')];
+  const raw = evidenceBytes(observed);
+  const evidence = { bytes: raw, expectedDigest: contract.sha256(raw) };
+  expect(contract.assessEvidence(observed, { ...evidence, expectedDigest: '0'.repeat(64) }, [current])).toBe('UNVERIFIED');
+  for (const override of [{ run: 'another-run' }, { attempt: 2 }, { scope: 'TASK' as const }]) {
+    const versions = Object.fromEntries(contract.dimensions.map(dimension => [dimension, { identity: 'pinned' }])) as typeof current.versions;
+    const base = { ...current, versions };
+    const row = receipt(base, 'PASS');
+    expect(contract.assessEvidence([row], { bytes: evidenceBytes([row]) }, [{ ...base, ...override }])).toBe('STALE');
+  }
+});
+
+it.each([
+  { dataClass: 'REAL_HOUSEHOLD', destination: 'LOCAL_ECHO' },
+  { dataClass: 'UNKNOWN', destination: 'LOCAL_ECHO' },
+  { dataClass: 'FIXED_SYNTHETIC', destination: 'REMOTE' },
+])('rejects $dataClass / $destination before evaluation preparation', async request => {
+  const { requireLocalSynthetic } = await import('./run-promptfoo.js');
+  expect(() => requireLocalSynthetic(request)).toThrow('Only fixed synthetic');
+});
+
+it('rejects mismatched tool bytes at admission', async () => {
+  const { verifyToolAdmission } = await import('./run-promptfoo.js');
+  expect(() => verifyToolAdmission('pinned', 'modified')).toThrow('integrity mismatch');
 });
