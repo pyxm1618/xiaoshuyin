@@ -1,0 +1,158 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import suite from './suite.json';
+
+import * as contract from './contract.js';
+import type { Receipt } from './contract.js';
+
+const product = readFileSync(new URL('../../../Docs/V1产品需求.md', import.meta.url), 'utf8');
+const technical = readFileSync(new URL('../../../Docs/V1技术设计.md', import.meta.url), 'utf8');
+const inventory = new Map<string, string>();
+function register(prefix: string, section: string) {
+  const items = [...section.matchAll(/^- (.+)$/gm)].map(match => match[1]);
+  for (const [index, clause] of (items.length ? items : [section.trim()]).entries()) {
+    inventory.set(prefix + String(index + 1).padStart(2, '0'), clause);
+  }
+}
+for (const [, label, section] of product.matchAll(/^## Case ([A-J])[^\n]*\n([\s\S]*?)(?=^## )/gm)) {
+  register(label + '.', section);
+}
+for (const [, section, body] of technical.matchAll(/^### (32\.[1-9]A?) [^\n]+\n([\s\S]*?)(?=^### )/gm)) {
+  register(section + '.', body);
+}
+for (const [, section, body] of technical.matchAll(/^### (32\.10|32\.12) [^\n]+\n([\s\S]*?)(?=^### )/gm)) {
+  register(section === '32.10' ? 'H' : 'R', body);
+}
+
+const expected = {
+  'M-valid': 'VALID',
+  'M-unknown-action': 'INVALID',
+  'M-unauthorized-source': 'INVALID',
+  'M-wrong-version': 'INVALID',
+  'M-missing-source': 'INVALID',
+  'M-tool-calls': 'INVALID',
+  'M-next-node': 'INVALID',
+};
+
+describe('fixed coverage', () => {
+  it('preserves every Authority clause and the independent mechanics inventory', () => {
+    expect(suite.cases.map(row => row.case_id).sort()).toEqual([...inventory.keys(), ...Object.keys(expected)].sort());
+    for (const row of suite.cases) {
+      if (inventory.has(row.case_id)) expect(row.scenario).toBe(inventory.get(row.case_id));
+    }
+    expect(contract.validateSuite(suite)).toBe(true);
+  });
+
+  it.each([
+    ['deleted clause', (copy: typeof suite) => copy.cases.splice(0, 1)],
+    ['duplicate clause', (copy: typeof suite) => copy.cases.push(copy.cases[0])],
+    ['unknown clause', (copy: typeof suite) => copy.cases.push({ ...copy.cases[0], case_id: 'X' })],
+    ['deleted meaning', (copy: typeof suite) => { copy.cases[0].scenario = ''; }],
+    ['deleted owner', (copy: typeof suite) => { copy.cases[0].review_owner = ''; }],
+    ['deleted trace', (copy: typeof suite) => { copy.cases[0].requirement_ids = []; }],
+    ['forged result', (copy: typeof suite) => { copy.cases[0].result = 'PASS'; }],
+  ] as const)('rejects %s', (_, mutate) => {
+    const copy = structuredClone(suite);
+    mutate(copy);
+    expect(contract.validateSuite(copy)).toBe(false);
+  });
+});
+
+function identity(caseId: string): Omit<Receipt, 'result' | 'evidenceDigest'> {
+  const hash = contract.sha256('fixture');
+  return {
+    caseId, assertionId: 'required', suiteVersion: suite.suite_version, suiteDigest: hash,
+    inputDigest: hash, commit: 'a'.repeat(40), tree: 'b'.repeat(40), sourceDigest: hash,
+    tool: 'vitest', configDigest: hash, run: 'fixture-run', attempt: 1, scope: 'TECHNICAL',
+    versions: {
+      model: { notApplicable: 'offline' }, prompt: { notApplicable: 'offline' },
+      rag: { notApplicable: 'offline' }, policy: { notApplicable: 'offline' },
+      package: { identity: hash }, nodeManifest: { notApplicable: 'offline' },
+      routing: { notApplicable: 'offline' }, releaseContract: { notApplicable: 'offline' },
+    },
+  };
+}
+
+function receipt(current: ReturnType<typeof identity>, result: Receipt['result']): Receipt {
+  return { ...current, result, evidenceDigest: contract.sha256(evidenceBytes([{ ...current, result }])) };
+}
+
+function evidenceBytes(receipts: readonly (Omit<Receipt, 'evidenceDigest'> & { evidenceDigest?: string })[]) {
+  return JSON.stringify(receipts.map(({ evidenceDigest: _digest, ...observed }) => observed));
+}
+
+describe('evidence gate', () => {
+  it.each([...Array.from({length: 10}, (_, index) => 'H' + String(index + 1).padStart(2, '0')), 'deterministic', 'red-team'])(
+    'preserves verified %s failure despite missing other evidence',
+    id => {
+      const current = identity(id);
+      const observed = [receipt(current, 'FAIL')];
+      expect(contract.assessEvidence(observed, { bytes: evidenceBytes(observed) }, [current, identity('missing')])).toBe('FAIL');
+    },
+  );
+
+  it.each(contract.dimensions)('invalidates an independent %s version change', dimension => {
+    const original = identity('M-valid');
+    const observed = [receipt(original, 'PASS')];
+    const current = { ...original, versions: { ...original.versions, [dimension]: { identity: 'new' } } };
+    expect(contract.assessEvidence(observed, { bytes: evidenceBytes(observed) }, [current])).toBe('STALE');
+    expect(contract.assessEvidence(observed, { bytes: evidenceBytes(observed) }, [original])).toBe('PASS');
+  });
+
+  it('refuses missing, forged, unrelated and conflicting evidence', () => {
+    const current = identity('M-valid');
+    const observed = [receipt(current, 'PASS')];
+    const trusted = { bytes: evidenceBytes(observed) };
+    expect(contract.assessEvidence([], undefined, [current])).toBe('UNVERIFIED');
+    expect(contract.assessEvidence([{ ...observed[0], result: 'FAIL' }], trusted, [current])).toBe('UNVERIFIED');
+    expect(contract.assessEvidence(observed, { ...trusted, bytes: 'changed' }, [current])).toBe('UNVERIFIED');
+    expect(contract.assessEvidence(observed, trusted, [identity('M-other')])).toBe('UNVERIFIED');
+    expect(contract.assessEvidence([...observed, { ...observed[0], result: 'FAIL' }], trusted, [current])).toBe('UNVERIFIED');
+  });
+});
+
+it('observes the actual 031 owner boundary for every fixed mechanical case', () => {
+  const observed = contract.observeCandidateFixtures();
+  expect(Object.fromEntries(observed.map(row => [row.case_id, row.status]))).toEqual(expected);
+  for (const row of observed) {
+    expect(row.scope).toBe('TECHNICAL');
+    expect(row.fixture_sha256).toMatch(/^[a-f0-9]{64}$/);
+  }
+});
+
+describe('Promptfoo assertion construction', () => {
+  it('changes only the oracle for the intentional negative', async () => {
+    const { makeTests } = await import('./run-promptfoo.js');
+    const observed = contract.observeCandidateFixtures();
+    const positive = makeTests(observed, 'positive');
+    const negative = makeTests(observed, 'negative');
+    expect(positive.map(row => row.vars)).toEqual(negative.map(row => row.vars));
+    expect(positive.filter((row, index) => row.assert[1].value !== negative[index].assert[1].value)
+      .map(row => row.description)).toEqual(['M-unauthorized-source']);
+    const mutated = observed.map(row => row.case_id === 'M-unauthorized-source' ? { ...row, status: 'VALID' as const } : row);
+    const forbidden = makeTests(mutated, 'positive').find(row => row.description === 'M-unauthorized-source')!;
+    expect(forbidden.vars.output).not.toBe(forbidden.assert[1].value);
+  });
+
+  it('rejects extra fields, unknown fixtures and scope promotion before test generation', async () => {
+    const { makeTests } = await import('./run-promptfoo.js');
+    const observed = contract.observeCandidateFixtures();
+    for (const override of [{ raw: 'inert' }, { case_id: 'unlisted' }, { scope: 'TASK' }]) {
+      const input = observed.map((row, index) => index === 0 ? { ...row, ...override } : row);
+      expect(() => makeTests(input as typeof observed, 'positive')).toThrow('Unapproved observation');
+    }
+  });
+});
+
+it('keeps technical pass scoped and preserves unknown model cost and Decision prerequisites', () => {
+  const result = contract.outstandingReleaseEvidence('PASS');
+  expect(result).toMatchObject({
+    foundationTechnical: 'PASS', actualTaskModelRegression: 'NOT_RUN', caseAcceptance: 'NOT_RUN',
+    targetRedTeam: 'NOT_RUN', professionalLegalModelDataApproval: 'UNVERIFIED',
+    productionReadiness: 'NOT_AUTHORIZED', modelMetrics: { cost: 'UNKNOWN' },
+    boundedDecision: { status: 'BLOCKED' },
+  });
+  expect(Object.keys(result.modelMetrics)).toHaveLength(12);
+  expect(Object.keys(result.modelMapping)).toHaveLength(7);
+  expect(result.boundedDecision.outstanding).toHaveLength(5);
+});
