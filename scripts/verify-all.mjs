@@ -24,7 +24,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   checkoutIdentity, partitionTests, readCaseInventory, readConditionalSkips, readShardReports,
-  trackedTestFiles, validateReport,
+  trackedTestFiles, validateReport, verifyInventoryBaseline,
 } from './g1-evidence.mjs';
 import { runVerificationCommand } from './verification-command.mjs';
 
@@ -71,6 +71,8 @@ async function executeG1(identity) {
   const files = trackedTestFiles(ROOT);
   const skips = readConditionalSkips();
   const casesByFile = readCaseInventory(ROOT, files);
+  const baseline = verifyInventoryBaseline(ROOT, identity, casesByFile);
+  log(`[G1 全量测试套件] inventory baseline: ${baseline}`);
   if (process.env['G1_ARTIFACT_DIRECTORY']) {
     if (process.env['G1_MATRIX_RESULT'] !== 'success' || process.env['G1_DOWNLOAD_RESULT'] !== 'success') {
       throw new Error('G1 shard matrix or current-attempt artifact download did not succeed');

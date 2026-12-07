@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   assertShardCheckout, checkoutIdentity, partitionTests, readCaseInventory, readConditionalSkips,
-  sha256, trackedTestFiles, validateReport,
+  sha256, trackedTestFiles, validateReport, verifyInventoryBaseline,
 } from './g1-evidence.mjs';
 import { runVerificationCommand } from './verification-command.mjs';
 
@@ -20,10 +20,11 @@ async function main() {
   const files = partitionTests(trackedFiles, count)[shard - 1];
   assertShardCheckout(root, identity, 'before tests');
   const casesByFile = readCaseInventory(root, trackedFiles);
+  const baseline = verifyInventoryBaseline(root, identity, casesByFile);
   const skips = readConditionalSkips();
   mkdirSync(directory);
   const reportPath = join(directory, 'vitest-results.json');
-  console.log(`G1 shard ${shard}/${count}, ${files.size} files, identity=${JSON.stringify(identity)}`);
+  console.log(`G1 shard ${shard}/${count}, ${files.size} files, inventory baseline=${baseline}, identity=${JSON.stringify(identity)}`);
   const code = await runVerificationCommand('bunx', [
     'vitest', 'run', '--allowOnly=false', '--retry=0', '--maxWorkers=1',
     '--reporter=verbose', '--reporter=json', `--outputFile.json=${reportPath}`, ...files,

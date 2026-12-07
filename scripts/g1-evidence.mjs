@@ -49,8 +49,25 @@ export function readConditionalSkips() {
   return new Set(skips.map((entry) => JSON.stringify(entry)));
 }
 
+const CASE_INVENTORY = 'scripts/g1-case-inventory.json';
+// Independently reviewed first-admission inventory, before Main contains one.
+const FIRST_REVIEWED_INVENTORY = '907dd714f9696b126e092dc6b7466c0666e122f4';
+
+function countCaseIdentities(cases, file) {
+  if (!Array.isArray(cases) || !cases.length || cases.some((parts) =>
+    !Array.isArray(parts) || !parts.length || parts.some((part) => typeof part !== 'string'))) {
+    throw new Error(`Invalid G1 case inventory for ${file}`);
+  }
+  const counts = new Map();
+  for (const parts of cases) {
+    const key = JSON.stringify(parts);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+}
+
 export function readCaseInventory(root, files) {
-  const inventory = JSON.parse(readFileSync(join(root, 'scripts/g1-case-inventory.json'), 'utf8'));
+  const inventory = JSON.parse(readFileSync(join(root, CASE_INVENTORY), 'utf8'));
   const missing = [...files].filter((file) => !Object.hasOwn(inventory, file));
   const obsolete = Object.keys(inventory).filter((file) => !files.has(file));
   if (missing.length || obsolete.length) {
@@ -62,18 +79,52 @@ export function readCaseInventory(root, files) {
     if (sha256(readFileSync(join(root, file))) !== sourceSha256) {
       throw new Error(`Stale G1 case inventory for ${file}. Run node scripts/update-g1-case-inventory.mjs and review the diff.`);
     }
-    if (!Array.isArray(cases) || !cases.length || cases.some((parts) =>
-      !Array.isArray(parts) || !parts.length || parts.some((part) => typeof part !== 'string'))) {
-      throw new Error(`Invalid G1 case inventory for ${file}`);
-    }
-    const counts = new Map();
-    for (const parts of cases) {
-      const key = JSON.stringify(parts);
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-    }
-    casesByFile.set(file, counts);
+    casesByFile.set(file, countCaseIdentities(cases, file));
   }
   return casesByFile;
+}
+
+export function verifyInventoryBaseline(root, identity, casesByFile) {
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
+  const baseline = git('ls-tree', identity.base, '--', CASE_INVENTORY).trim()
+    ? identity.base : FIRST_REVIEWED_INVENTORY;
+  const reviewed = JSON.parse(git('show', `${baseline}:${CASE_INVENTORY}`));
+  const testBlobs = (revision) => {
+    const byPath = new Map();
+    for (const entry of git('ls-tree', '-r', '-z', revision, '--', 'tests/').split('\0')) {
+      const separator = entry.indexOf('\t');
+      const path = entry.slice(separator + 1);
+      if (path.endsWith('.test.ts')) byPath.set(path, entry.slice(0, separator).split(' ')[2]);
+    }
+    return byPath;
+  };
+  const oldBlobs = testBlobs(baseline);
+  const newBlobs = testBlobs(identity.checkout);
+  const removedByBlob = new Map();
+  for (const [file, blob] of oldBlobs) {
+    if (!Object.hasOwn(reviewed, file)) throw new Error(`Missing reviewed G1 inventory for ${file} at ${baseline}`);
+    if (!newBlobs.has(file)) {
+      const paths = removedByBlob.get(blob) ?? [];
+      paths.push(file);
+      removedByBlob.set(blob, paths);
+    }
+  }
+  for (const [file, cases] of casesByFile) {
+    const blob = newBlobs.get(file);
+    if (!blob) throw new Error(`G1 inventory test file is absent from checkout: ${file}`);
+    let oldFiles = [];
+    if (oldBlobs.get(file) === blob) oldFiles = [file];
+    // Preserve coverage across byte-identical moves as well as unchanged paths.
+    else if (!oldBlobs.has(file)) oldFiles = removedByBlob.get(blob) ?? [];
+    for (const oldFile of oldFiles) {
+      for (const [key, count] of countCaseIdentities(reviewed[oldFile].cases, oldFile)) {
+        if ((cases.get(key) ?? 0) < count) {
+          throw new Error(`G1 inventory lost a reviewed case in unchanged test source ${file}: ${key} (reviewed at ${baseline})`);
+        }
+      }
+    }
+  }
+  return baseline;
 }
 
 export function validateReport(report, root, expectedFiles, allowedSkips, casesByFile) {
@@ -89,7 +140,11 @@ export function validateReport(report, root, expectedFiles, allowedSkips, casesB
       report.numTotalTestSuites !== report.numPassedTestSuites + report.numPendingTestSuites) {
     throw new Error('inconsistent suite totals');
   }
+  // Vitest 3.2.7 counts file roots and nested suites. Skip is terminal and
+  // contributes to its residual passed-suite count; run, queued and todo do not.
+  if (report.numPendingTestSuites !== 0) throw new Error('inconsistent suite terminal states: pending suites in completed G1');
   const seen = new Set();
+  let minimumSuites = 0;
   const seenSkips = new Set();
   let passed = 0;
   let skipped = 0;
@@ -105,6 +160,7 @@ export function validateReport(report, root, expectedFiles, allowedSkips, casesB
     const expectedCases = casesByFile.get(path);
     if (!expectedCases?.size) throw new Error(`missing expected test cases: ${path}`);
     const remaining = new Map(expectedCases);
+    const suitePaths = new Set();
     for (const assertion of file.assertionResults) {
       const label = `${path}: ${assertion.fullName}`;
       if (typeof assertion.fullName !== 'string' || !assertion.fullName) {
@@ -114,6 +170,9 @@ export function validateReport(report, root, expectedFiles, allowedSkips, casesB
           assertion.ancestorTitles.some((title) => typeof title !== 'string') ||
           typeof assertion.title !== 'string') {
         throw new Error(`missing structured test case identity: ${label}`);
+      }
+      for (let depth = 1; depth <= assertion.ancestorTitles.length; depth++) {
+        suitePaths.add(JSON.stringify(assertion.ancestorTitles.slice(0, depth)));
       }
       const parts = [...assertion.ancestorTitles, assertion.title];
       if (parts.join(' ') !== assertion.fullName) throw new Error(`inconsistent test case identity: ${label}`);
@@ -136,6 +195,7 @@ export function validateReport(report, root, expectedFiles, allowedSkips, casesB
         throw new Error(`unexpected status ${assertion.status}: ${label}`);
       }
     }
+    minimumSuites += 1 + suitePaths.size;
     if (remaining.size) {
       const omissions = [...remaining].map(([key, count]) => `${key} × ${count}`);
       throw new Error(`missing test case: ${path}: ${omissions.join(', ')}`);
@@ -143,7 +203,7 @@ export function validateReport(report, root, expectedFiles, allowedSkips, casesB
   }
   const missing = [...expectedFiles].filter((file) => !seen.has(file));
   if (missing.length) throw new Error(`missing test files: ${missing.join(', ')}`);
-  if (report.numTotalTestSuites < seen.size) throw new Error('inconsistent suite totals');
+  if (report.numTotalTestSuites < minimumSuites) throw new Error('inconsistent suite totals');
   if (report.numTotalTests !== passed + skipped || report.numPassedTests !== passed ||
       report.numPendingTests !== skipped) {
     throw new Error('inconsistent assertion totals');

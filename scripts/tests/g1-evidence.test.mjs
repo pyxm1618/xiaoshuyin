@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import {
-  partitionTests, readCaseInventory, readShardReports, sha256, validateReport, validateIdentity,
+  partitionTests, readCaseInventory, readShardReports, sha256, validateReport, validateIdentity, verifyInventoryBaseline,
 } from '../g1-evidence.mjs';
 import { runVerificationCommand } from '../verification-command.mjs';
 
@@ -135,6 +135,7 @@ test('rejects omissions and same-count replacement while allowing duplicate disp
 });
 
 for (const [name, change] of [
+  ['all suites pending', (r) => { r.numPendingTestSuites = r.numTotalTestSuites; r.numPassedTestSuites = 0; }],
   ['failed suite', (r) => { r.numFailedTestSuites = 1; }],
   ['failed snapshot', (r) => { r.snapshot.failure = true; }],
   ['missing snapshot status', (r) => { delete r.snapshot; }],
@@ -142,7 +143,7 @@ for (const [name, change] of [
   test(`rejects contradictory ${name} summary`, () => {
     const result = report();
     change(result);
-    assert.throws(() => validateReport(result, root, files, skips, expected), /Vitest did not succeed/);
+    assert.throws(() => validateReport(result, root, files, skips, expected), /Vitest did not succeed|inconsistent suite terminal states/);
   });
 }
 
@@ -226,4 +227,80 @@ test('requires a reviewed inventory for additions, edits and deletions of test f
     [file]: { sourceSha256: sha256('edited source'), cases: [['renamed case']] },
   }));
   assert.equal(readCaseInventory(fixture, new Set([file])).get(file).get('["renamed case"]'), 1);
+});
+
+test('rejects a real incomplete shard after a shared registration change and inventory refresh', (t) => {
+  const fixture = mkdtempSync(join(tmpdir(), 'g1-baseline-fixture-'));
+  t.after(() => rmSync(fixture, { recursive: true }));
+  const env = { ...process.env, GITHUB_ACTIONS: 'false' };
+  const git = (...args) => execFileSync('git', args, { cwd: fixture, env, encoding: 'utf8' }).trim();
+  const write = (path, contents) => writeFileSync(join(fixture, path), contents);
+  mkdirSync(join(fixture, 'scripts'));
+  mkdirSync(join(fixture, 'tests/helpers'), { recursive: true });
+  for (const file of ['g1-evidence.mjs', 'g1-shard.mjs', 'g1-conditional-skips.json',
+    'verification-command.mjs', 'update-g1-case-inventory.mjs']) {
+    copyFileSync(join(repo, 'scripts', file), join(fixture, 'scripts', file));
+  }
+  copyFileSync(join(repo, 'tests/helpers/sparsevec-readiness.ts'),
+    join(fixture, 'tests/helpers/sparsevec-readiness.ts'));
+  symlinkSync(join(repo, 'node_modules'), join(fixture, 'node_modules'), 'dir');
+  write(fixturePath, `import { it } from 'vitest';
+import { includeRequiredCase } from './registration-profile.mjs';
+it('control', () => {});
+if (includeRequiredCase) it('required case', () => {});
+`);
+  write('tests/registration-profile.mjs', 'export const includeRequiredCase = true;\n');
+  git('init', '-q');
+  git('config', 'user.name', 'G1 fixture');
+  git('config', 'user.email', 'g1@example.invalid');
+  git('add', 'scripts', 'tests');
+  const collect = (...args) => execFileSync(process.execPath, ['scripts/update-g1-case-inventory.mjs', ...args],
+    { cwd: fixture, env, encoding: 'utf8' });
+  collect();
+  git('add', 'scripts/g1-case-inventory.json');
+  git('commit', '-qm', 'previously reviewed inventory');
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const originalSource = git('rev-parse', 'HEAD:' + fixturePath);
+  write('tests/registration-profile.mjs', 'export const includeRequiredCase = false;\n');
+  assert.match(collect(), /Collected 0 of 1 tracked test files/);
+  collect('--full');
+  git('add', 'tests/registration-profile.mjs', 'scripts/g1-case-inventory.json');
+  git('commit', '-qm', 'shared profile change and refreshed inventory');
+  assert.equal(git('rev-parse', 'HEAD:' + fixturePath), originalSource);
+  const inventory = readCaseInventory(fixture, new Set([fixturePath]));
+  assert.equal(inventory.get(fixturePath).size, 1);
+  const evidence = join(fixture, 'evidence');
+  const run = spawnSync(process.execPath, ['scripts/g1-shard.mjs', '1', '1', evidence], {
+    cwd: fixture, env, encoding: 'utf8', timeout: 30_000,
+  });
+  assert.ifError(run.error);
+  const output = run.stdout + run.stderr;
+  assert.equal(run.status, 1, output + '\nmanifest=' + existsSync(join(evidence, 'identity.json')));
+  assert.match(output, /G1 inventory lost a reviewed case in unchanged test source.*required case/);
+  assert.equal(existsSync(join(evidence, 'identity.json')), false);
+
+  const verify = () => {
+    const files = new Set(git('ls-files', 'tests/*.test.ts').split('\n'));
+    const identity = { base: git('rev-parse', 'origin/main'), checkout: git('rev-parse', 'HEAD') };
+    return verifyInventoryBaseline(fixture, identity, readCaseInventory(fixture, files));
+  };
+  git('mv', fixturePath, 'tests/renamed.test.ts');
+  assert.match(collect(), /Collected 1 of 1 tracked test files/);
+  git('add', 'scripts/g1-case-inventory.json');
+  git('commit', '-qm', 'byte-identical rename');
+  assert.throws(verify, /unchanged test source tests\/renamed.test.ts/);
+
+  write('tests/renamed.test.ts', "import { it } from 'vitest'; it('replacement for the explicitly revised test file', () => {});");
+  write('tests/new.test.ts', "import { it } from 'vitest'; it('new test file', () => {});");
+  git('add', 'tests');
+  assert.match(collect(), /Collected 2 of 2 tracked test files/);
+  git('add', 'scripts/g1-case-inventory.json');
+  git('commit', '-qm', 'explicit test replacement and addition');
+  assert.equal(verify(), git('rev-parse', 'origin/main'));
+
+  git('rm', 'tests/renamed.test.ts');
+  assert.match(collect(), /Collected 0 of 1 tracked test files/);
+  git('add', 'scripts/g1-case-inventory.json');
+  git('commit', '-qm', 'remove obsolete test file');
+  assert.equal(verify(), git('rev-parse', 'origin/main'));
 });
