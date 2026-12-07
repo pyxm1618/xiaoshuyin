@@ -159,6 +159,13 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           bun-version: ${{ env.BUN_VERSION }}
+      - name: Disable JIT compilation for the G1 test database
+        run: |
+          psql "$TEST_ADMIN_DATABASE_URL" -X -v ON_ERROR_STOP=1 -c "ALTER DATABASE xiaoshuyin_test SET jit TO off"
+          if [[ "$(psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -Atc 'SHOW jit')" != off ]]; then
+            echo "::error::G1 application connection did not receive jit=off"
+            exit 1
+          fi
       - name: Run isolated G1 shard
         env:
           G1_SHARD: ${{ matrix.shard }}
