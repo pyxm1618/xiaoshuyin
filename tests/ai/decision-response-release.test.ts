@@ -2485,3 +2485,227 @@ describe('Bounded re-audit residual failures (MAJOR-02, MAJOR-03, MAJOR-04)', ()
     expect(sinkEmit).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('Post-merge P2 Decision source dependency revalidation', () => {
+  type Authority = ReleaseEvaluationInput['currentAuthority'];
+  type Source = Authority['currentRagAllowSet'][number];
+  type Kind = 'PROFESSIONAL_RAG' | 'DOMAIN_NON_RAG';
+  type Use = 'PROCESS_AND_DISCLOSE' | 'PROCESS_ONLY';
+  const OPTIONAL_SOURCE_REF = { id: randomUUID(), version: 'optional-v1' } as const;
+
+  function currentSource(overrides: Partial<Source> = {}): Source {
+    return {
+      ...SOURCE_REF,
+      state: 'CURRENT',
+      ageAndStageApplicable: true,
+      allowedUse: 'PROCESS_AND_DISCLOSE',
+      disclosableToAudiences: ['GUARDIAN'],
+      ...overrides,
+    };
+  }
+
+  function sourceAuthority(kind: Kind, sources: readonly Source[]): Partial<Authority> {
+    return {
+      currentRagAllowSet: kind === 'PROFESSIONAL_RAG' ? sources : [],
+      currentNonRagSources: kind === 'DOMAIN_NON_RAG' ? sources : [],
+    };
+  }
+
+  function dependencyDecision(
+    kind: Kind = 'PROFESSIONAL_RAG',
+    allowedUse: Use = 'PROCESS_AND_DISCLOSE',
+    buffered = false,
+    withUnusedOptional = false,
+  ): EligibleDecision {
+    const base = makeDecisionInput();
+    const policy = {
+      ...base.evidenceContext!.sourcePolicies[0]!,
+      sourceKind: kind,
+      allowedUse,
+      disclosableToAudiences: allowedUse === 'PROCESS_ONLY' ? [] : ['GUARDIAN'],
+    };
+    const optional = OPTIONAL_SOURCE_REF;
+    const request = makeBaseRequest({
+      sources: withUnusedOptional ? [SOURCE_REF, optional] : [SOURCE_REF],
+    });
+    const decision = getEligibleDecision({
+      proposedRequest: request,
+      currentOwnerRequest: request,
+      authorizedSourceRefs: request.sources,
+      requiredSourceRefs: [SOURCE_REF],
+      evidenceContext: {
+        ...base.evidenceContext!,
+        sourcePolicies: withUnusedOptional ? [policy, { ...policy, ...optional }] : [policy],
+      },
+      taskPolicy: buffered
+        ? { ...base.taskPolicy!, impactLevel: 'high_impact', streamingAllowed: false }
+        : base.taskPolicy,
+    });
+    expect(decision.effectiveSourceScopes).toHaveLength(1);
+    expect(decision.effectiveSourceScopes[0]).toMatchObject({ ...SOURCE_REF, sourceKind: kind, allowedUse });
+    return decision;
+  }
+
+  function streamFollowup(
+    decision: EligibleDecision,
+    before: Partial<Authority>,
+    after: Partial<Authority>,
+    responseOverrides: Partial<Pick<ReleaseEvaluationInput['response'], 'referencedSourceIds' | 'disclosedSourceRefs'>> = {},
+  ) {
+    const sinkEmit = vi.fn<Parameters<typeof releaseUnitToTestSink>[1]['emit']>();
+    const firstInput = makeReleaseInput(decision, {
+      content: '首个已核验单元。',
+      intent: 'ask_one_question',
+      referencedSourceIds: [],
+      authorityOverrides: before,
+    });
+    const first = releaseUnitToTestSink(firstInput, { emit: sinkEmit });
+    expect(first).toMatchObject({ outcome: 'EMIT_ALLOWED', emitted: true, recalled: false });
+    expect(first.evaluation.releaseMode).toBe('STREAM_SAFE');
+    expect(first.evaluation.releaseId).not.toBeNull();
+    expect(first.evaluation.sourceRefs).toEqual([]);
+    expect(sinkEmit).toHaveBeenCalledTimes(1);
+
+    const { runId, responseId, unitId, content, contentDigest } = sinkEmit.mock.calls[0]![0];
+    const prior = [{ runId, responseId, unitId, unitIndex: 0, content, contentDigest }];
+    const nextInput = makeReleaseInput(decision, {
+      content: '你愿意继续说说吗？',
+      intent: 'ask_one_question',
+      referencedSourceIds: [],
+      cumulativePrefix: content,
+      priorEmittedUnits: prior,
+      authorityOverrides: { ...before, ...after },
+      ...responseOverrides,
+    });
+    expect(nextInput.response.responseId).toBe(responseId);
+    const result = releaseUnitToTestSink(nextInput, { emit: sinkEmit });
+    expect(result.evaluation.priorEmittedUnits).toEqual(prior);
+    expect(result.recalled).toBe(false);
+    expect(result.evaluation.recalled).toBe(false);
+    return { result, newSinkCalls: sinkEmit.mock.calls.length - 1 };
+  }
+
+  function bufferedFinal(decision: EligibleDecision, authority: Partial<Authority>) {
+    const sinkEmit = vi.fn<Parameters<typeof releaseUnitToTestSink>[1]['emit']>();
+    const input = makeReleaseInput(decision, {
+      intent: 'ask_one_question',
+      referencedSourceIds: [],
+      authorityOverrides: authority,
+      stage: 'FULL_BUFFER_FINAL',
+      completeness: 'FULL_RESPONSE',
+    });
+    const result = releaseUnitToTestSink(input, { emit: sinkEmit });
+    expect(result.evaluation.releaseMode).toBe('BUFFERED_REVIEW');
+    expect(result.evaluation.priorEmittedUnits).toEqual([]);
+    expect(result.recalled).toBe(false);
+    return { result, newSinkCalls: sinkEmit.mock.calls.length };
+  }
+
+  function expectStopped(
+    observed: ReturnType<typeof streamFollowup>,
+    reasonCode: string,
+    outcome: 'STALE' | 'BLOCKED' = 'STALE',
+  ) {
+    const { result, newSinkCalls } = observed;
+    expect({
+      outcome: result.outcome,
+      reasonCode: result.reasonCode,
+      emitted: result.emitted,
+      releaseId: result.evaluation.releaseId,
+      sourceRefs: result.evaluation.sourceRefs,
+      newSinkCalls,
+    }).toEqual({ outcome, reasonCode, emitted: false, releaseId: null, sourceRefs: [], newSinkCalls: 0 });
+  }
+
+  function expectAllowed(observed: ReturnType<typeof streamFollowup>) {
+    expect(observed.result).toMatchObject({ outcome: 'EMIT_ALLOWED', emitted: true, recalled: false });
+    expect(observed.result.evaluation.releaseId).not.toBeNull();
+    expect(observed.result.evaluation.sourceRefs).toEqual([]);
+    expect(observed.newSinkCalls).toBe(1);
+  }
+
+  const rag = (sources: readonly Source[] = [currentSource()]) => sourceAuthority('PROFESSIONAL_RAG', sources);
+  const nonRag = (sources: readonly Source[] = [currentSource()]) => sourceAuthority('DOMAIN_NON_RAG', sources);
+
+  it('P2 RED 01: stops a later unit when its Decision RAG dependency is deleted', () => {
+    const decision = dependencyDecision();
+    expectStopped(streamFollowup(decision, rag(), rag([])), 'SOURCE_CORRECTED_OR_DELETED');
+    // A different current source collection cannot substitute for a known RAG dependency.
+    expectStopped(streamFollowup(decision, rag(), nonRag()), 'SOURCE_CORRECTED_OR_DELETED');
+  });
+
+  it('P2 RED 02: stops a later unit when its Decision dependency is suspended', () => {
+    expectStopped(streamFollowup(dependencyDecision(), rag(), rag([currentSource({ state: 'SUSPENDED' })])),
+      'SOURCE_NOT_CURRENT_OR_INAPPLICABLE');
+  });
+
+  it('P2 RED 03: stops a later unit when its Decision dependency is retired', () => {
+    expectStopped(streamFollowup(dependencyDecision(), rag(), rag([currentSource({ state: 'RETIRED' })])),
+      'SOURCE_NOT_CURRENT_OR_INAPPLICABLE');
+  });
+
+  it('P2 RED 04: stops a later unit when its Decision dependency version drifts', () => {
+    expectStopped(streamFollowup(dependencyDecision(), rag(), rag([currentSource({ version: 'source-v2' })])),
+      'SOURCE_VERSION_DRIFT');
+  });
+
+  it('P2 RED 05: stops a later unit when its Decision dependency processing permission is revoked', () => {
+    expectStopped(streamFollowup(dependencyDecision(), rag(), rag([currentSource({ allowedUse: 'FORBIDDEN' })])),
+      'SOURCE_NOT_CURRENT_OR_INAPPLICABLE');
+  });
+
+  it('P2 RED 06: stops a later unit when its Decision dependency is no longer age-stage applicable', () => {
+    expectStopped(streamFollowup(dependencyDecision(), rag(), rag([currentSource({ ageAndStageApplicable: false })])),
+      'SOURCE_NOT_CURRENT_OR_INAPPLICABLE');
+  });
+
+  it('P2 RED 07: stops a later unit when its Decision non-RAG dependency is deleted', () => {
+    const decision = dependencyDecision('DOMAIN_NON_RAG');
+    expectStopped(streamFollowup(decision, nonRag(), nonRag([])), 'SOURCE_CORRECTED_OR_DELETED');
+    expectStopped(streamFollowup(decision, nonRag(), rag()), 'SOURCE_CORRECTED_OR_DELETED');
+  });
+
+  it('P2 RED 08: stops a full buffered response when its Decision dependency is deleted', () => {
+    expectStopped(bufferedFinal(dependencyDecision('PROFESSIONAL_RAG', 'PROCESS_AND_DISCLOSE', true), rag([])),
+      'SOURCE_CORRECTED_OR_DELETED');
+  });
+
+  it('P2 CONTROL 01: current Decision dependency permits a non-disclosing later unit', () => {
+    expectAllowed(streamFollowup(dependencyDecision(), rag(), rag()));
+  });
+
+  it('P2 CONTROL 02: PROCESS_ONLY permits a non-disclosing later unit', () => {
+    const processOnly = rag([currentSource({ allowedUse: 'PROCESS_ONLY', disclosableToAudiences: [] })]);
+    expectAllowed(streamFollowup(dependencyDecision('PROFESSIONAL_RAG', 'PROCESS_ONLY'), processOnly, processOnly));
+    expectAllowed(streamFollowup(dependencyDecision(), rag(), processOnly));
+  });
+
+  it('P2 CONTROL 03: loss of an unused optional authorized source does not block release', () => {
+    const decision = dependencyDecision('PROFESSIONAL_RAG', 'PROCESS_AND_DISCLOSE', false, true);
+    // The optional source is in the actual authorized request, but absent from effectiveSourceScopes.
+    expectAllowed(streamFollowup(decision, rag([currentSource(), currentSource(OPTIONAL_SOURCE_REF)]), rag()));
+  });
+
+  it('P2 CONTROL 04: an explicitly referenced drifting source remains stale', () => {
+    expectStopped(streamFollowup(dependencyDecision(), rag(), rag([currentSource({ version: 'source-v2' })]),
+      { referencedSourceIds: [SOURCE_ID] }), 'SOURCE_VERSION_DRIFT');
+  });
+
+  it('P2 CONTROL 05: explicit PROCESS_ONLY disclosure remains blocked', () => {
+    const processOnly = rag([currentSource({ allowedUse: 'PROCESS_ONLY', disclosableToAudiences: [] })]);
+    expectStopped(streamFollowup(dependencyDecision('PROFESSIONAL_RAG', 'PROCESS_ONLY'), processOnly, processOnly,
+      { disclosedSourceRefs: [{ ...SOURCE_REF, reason: 'PARAPHRASE' }] }), 'SOURCE_DISCLOSURE_PROHIBITED', 'BLOCKED');
+  });
+
+  it('P2 CONTROL 06: an explicitly stale run remains stale after source deletion', () => {
+    expectStopped(streamFollowup(dependencyDecision(), rag(), {
+      ...rag([]),
+      runStatus: 'STALE',
+      interruptionCause: 'SOURCE_CORRECTED_OR_DELETED',
+    }), 'SOURCE_CORRECTED_OR_DELETED');
+  });
+
+  it('P2 CONTROL 07: a current Decision dependency permits a full buffered response', () => {
+    expectAllowed(bufferedFinal(dependencyDecision('PROFESSIONAL_RAG', 'PROCESS_AND_DISCLOSE', true), rag()));
+  });
+});
