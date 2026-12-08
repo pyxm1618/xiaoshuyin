@@ -713,4 +713,65 @@ it('rejects retracted protected assertions, conflicted protected assertions, and
   } finally {
     retractReader.release();
   }
+
+  // 4. Preflight lock command never returns true, writes 0 guard rows, raises 55P03 on account contention,
+  // and holds FOR SHARE lock on protected assertion row within the transaction.
+  const f3 = await seedGoalReadProofFixture();
+  const runPreflight = async (client: pg.PoolClient) => {
+    await client.query(`SELECT app.set_identity_context($1, 'FAMILY_MANAGEMENT')`, [f3.mgrAccId]);
+    await client.query(`SELECT app.set_family_context($1, $2, 'FAMILY_MANAGEMENT')`, [
+      f3.familyId,
+      f3.mgrPersonId,
+    ]);
+    const { rows: [clk] } = await client.query<{ transaction_id: string; release_at: Date }>(
+      'SELECT pg_current_xact_id()::text AS transaction_id, clock_timestamp() AS release_at'
+    );
+    const payload = JSON.stringify({
+      protocol: READ_PROOF_PROTOCOL,
+      command: 'PREFLIGHT_CURRENT_GOAL_READ_PROOF_LOCKS',
+      accountId: f3.mgrAccId,
+      personId: f3.mgrPersonId,
+      sessionEpoch: 1,
+      sessionExp: Math.floor(clk.release_at.getTime() / 1000) + 600,
+      familyId: f3.familyId,
+      caseId: f3.caseId,
+      caseVersion: f3.caseVersion,
+      goalId: f3.goalId,
+      goalVersion: f3.goalVersion,
+      transactionId: clk.transaction_id,
+      releaseAt: clk.release_at.toISOString(),
+      issuedAt: clk.release_at.toISOString(),
+      expiresAt: new Date(clk.release_at.getTime() + 15_000).toISOString(),
+    });
+    const mac = signProofEnvelope(READ_PROOF_PROTOCOL, f3.keyId, f3.secretHex, payload);
+    return client.query<{ ok: boolean }>(
+      'SELECT app.verify_goal_current_read_protected_proof($1::text, $2::text, $3::bytea) AS ok',
+      [f3.keyId, payload, mac]
+    );
+  };
+
+  const preflightReader = await appPool.connect();
+  const lockObserver = await adminPool.connect();
+  try {
+    await preflightReader.query('BEGIN');
+    const pfRes = await runPreflight(preflightReader);
+    expect(pfRes.rows[0]?.ok).toBe(false);
+    const { rows: [guardCount] } = await adminPool.query<{ cnt: string }>(
+      'SELECT count(*)::text AS cnt FROM app.goal_responsibility_access'
+    );
+    expect(guardCount.cnt).toBe('0');
+
+    // Concurrent exclusive lock NOWAIT against the protected assertion MUST fail 55P03 while preflightReader holds FOR SHARE
+    await lockObserver.query('BEGIN');
+    await expect(
+      lockObserver.query('SELECT id FROM assertions WHERE id = $1 FOR UPDATE NOWAIT', [f3.assertionId])
+    ).rejects.toMatchObject({ code: '55P03' });
+    await lockObserver.query('ROLLBACK');
+    await preflightReader.query('COMMIT');
+  } finally {
+    await preflightReader.query('ROLLBACK').catch(() => {});
+    await lockObserver.query('ROLLBACK').catch(() => {});
+    preflightReader.release();
+    lockObserver.release();
+  }
 });

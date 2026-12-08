@@ -298,6 +298,13 @@ DECLARE
     'transactionId','releaseAt','issuedAt','expiresAt'
   ];
   signed_request jsonb;
+  request_command text;
+  resp_row jsonb;
+  ref_row jsonb;
+  preflight_person uuid;
+  preflight_assertion uuid;
+  preflight_participation uuid;
+  preflight_pid integer := pg_backend_pid();
   actor_account uuid;
   actor_person uuid;
   family_scope uuid;
@@ -372,9 +379,13 @@ BEGIN
 
   BEGIN
     signed_request := p_payload::jsonb;
+    request_command := signed_request->>'command';
     IF jsonb_typeof(signed_request) IS DISTINCT FROM 'object'
        OR signed_request->>'protocol' IS DISTINCT FROM protocol
-       OR signed_request->>'command' IS DISTINCT FROM 'VERIFY_CURRENT_GOAL_READ_PROOF'
+       OR request_command NOT IN (
+         'PREFLIGHT_CURRENT_GOAL_READ_PROOF_LOCKS',
+         'VERIFY_CURRENT_GOAL_READ_PROOF'
+       )
        OR signed_request->>'transactionId' IS DISTINCT FROM current_xid::text
        OR NOT (signed_request ?& expected_fields)
        OR (signed_request - expected_fields) <> '{}'::jsonb
@@ -490,6 +501,66 @@ BEGIN
     FROM jsonb_array_elements(goal_basis.participant_responsibilities) r
    WHERE lower(r->>'personId') <> actor_person::text;
   IF protected_count < 1 THEN
+    RETURN false;
+  END IF;
+
+  IF request_command = 'PREFLIGHT_CURRENT_GOAL_READ_PROOF_LOCKS' THEN
+    -- Preflight phase: lock all protected participant/account/assertion rows in the
+    -- same transaction BEFORE unified releaseAt sampling, without writing guards or
+    -- returning any positive proof result.
+    FOR resp_row IN
+      SELECT r
+        FROM jsonb_array_elements(goal_basis.participant_responsibilities) r
+       WHERE lower(r->>'personId') <> actor_person::text
+    LOOP
+      IF (resp_row->>'personId') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+         AND jsonb_typeof(resp_row->'evidenceRefs') = 'array' THEN
+        preflight_person := (resp_row->>'personId')::uuid;
+        SELECT cp.id INTO preflight_participation
+          FROM public.case_participants cp
+          JOIN public.family_members m ON m.family_id = cp.family_id AND m.person_id = cp.person_id
+          JOIN public.person_compliance_profiles p ON p.person_id = cp.person_id
+          JOIN public.persons s ON s.id = cp.person_id
+          JOIN public.accounts a ON a.id = s.account_id
+         WHERE cp.family_id = family_scope
+           AND cp.case_id = case_scope
+           AND cp.person_id = preflight_person
+           FOR SHARE OF cp, p, m, s, a NOWAIT;
+
+        IF FOUND THEN
+          FOR ref_row IN
+            SELECT e
+              FROM jsonb_array_elements(resp_row->'evidenceRefs') e
+          LOOP
+            IF ref_row->>'type' = 'ASSERTION'
+               AND (ref_row->>'id') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
+              preflight_assertion := (ref_row->>'id')::uuid;
+              INSERT INTO app.goal_responsibility_access VALUES
+                (preflight_pid, current_xid, preflight_assertion, 'READ_ORIGIN', family_scope, case_scope, preflight_participation, preflight_person),
+                (preflight_pid, current_xid, preflight_assertion, 'LINEAGE_EXISTS', family_scope, case_scope, preflight_participation, preflight_person);
+              BEGIN
+                PERFORM 1
+                  FROM public.assertions a
+                 WHERE a.id = preflight_assertion
+                   AND a.family_id = family_scope
+                   AND a.case_id = case_scope
+                   FOR SHARE;
+              EXCEPTION WHEN OTHERS THEN
+                DELETE FROM app.goal_responsibility_access g
+                 WHERE g.backend_pid = preflight_pid
+                   AND g.transaction_id = current_xid
+                   AND g.original_assertion_id = preflight_assertion;
+                RAISE;
+              END;
+              DELETE FROM app.goal_responsibility_access g
+               WHERE g.backend_pid = preflight_pid
+                 AND g.transaction_id = current_xid
+                 AND g.original_assertion_id = preflight_assertion;
+            END IF;
+          END LOOP;
+        END IF;
+      END IF;
+    END LOOP;
     RETURN false;
   END IF;
 

@@ -1639,7 +1639,7 @@
     ["Database Constraints","same (actor, command, key) second insert rejected"],
     ["Database Constraints","same person cannot create second family (UNIQUE created_by_person_id)"]
   ] },
-  "tests/db/current-goal-read.test.ts": { "sourceSha256": "cb5fb083051eacffcbac3128360ad5667bde204b8e86f8ddaa9a80c90853c39a", "cases": [
+  "tests/db/current-goal-read.test.ts": { "sourceSha256": "fdc67e09d4c6d9927dedb1a41bd79ec1f3664456c841e82f3ad8a61917f18af7", "cases": [
     ["enforces private ACLs on 059/077 predicates and exposes only the finite proof bridge to xiaoshuyin_app"],
     ["rejects retracted protected assertions, conflicted protected assertions, and recovers 42501 via SAVEPOINT without rolling back COMMIT"],
     ["verifies exact proof envelope, cleans up transient guards on pass/fail/NOWAIT conflict, and rejects forged/replayed/cross-scope inputs"]
@@ -4052,7 +4052,7 @@
     ["Current Family Determinism (G11)","guardian consent grant → 409 on ambiguity"],
     ["Current Family Determinism (G11)","guardian consent request → 409 on ambiguity"]
   ] },
-  "tests/integration/current-goal-read.test.ts": { "sourceSha256": "630e693db5f2d54f4655c25f1d710dac2c2300c815f1515c3fda51831b2f5474", "cases": [
+  "tests/integration/current-goal-read.test.ts": { "sourceSha256": "f7c24cacb54b6dba7ee47b8c035eafccc72f485d77337b2cf5918cf9f3c7566b", "cases": [
     ["B-1 / 55P03 / post-commit: recovers DB 42501 via SAVEPOINT without silent ROLLBACK, retries 55P03 once and 500s on exhaustion, and enforces post-commit expiry short-circuit"],
     ["B-2 / Concurrency matrix: samples releaseAt after downstream compliance/consent/scene locks and proves two-winner serialization for hard disable/re-enable and real HTTP writers"],
     ["B-3 Negative matrix: enforces 404/409 boundaries, SAVE/CONFIRM negative gates, MASKED content/boundFormulation, and dual-client stale confirm rejection"],

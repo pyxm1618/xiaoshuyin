@@ -21,6 +21,7 @@ const TEST_SESSION_SECRET = 'cgr-integration-test-session-secret-32c!';
 
 let closeDatabase: (() => Promise<void>) | undefined;
 let policiesPublished = false;
+let isTearingDown = false;
 
 beforeAll(async () => {
   process.env['SESSION_SECRET'] = TEST_SESSION_SECRET;
@@ -28,6 +29,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  isTearingDown = true;
   await closeDatabase?.();
 });
 
@@ -35,11 +37,19 @@ async function buildGoalTestApp() {
   process.env['SESSION_SECRET'] = TEST_SESSION_SECRET;
   const app = await buildApp();
   await app.ready();
-  const adminPool = new pg.Pool({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] });
+  let closingAdminPool = false;
+  const adminPool = new pg.Pool({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] }).on(
+    'error',
+    (err: Error & { code?: string }) => {
+      if ((isTearingDown || closingAdminPool) && err?.code === '57P01') return;
+      throw err;
+    }
+  );
   return {
     app,
     adminPool,
     close: async () => {
+      closingAdminPool = true;
       await app.close();
       await adminPool.end();
     },
@@ -1176,46 +1186,7 @@ it('B-2 / Concurrency matrix: samples releaseAt after downstream compliance/cons
       revokeCompBlocker.release();
     }
 
-    // Writer 2 Order A (fresh consent): Consent revoke locks consent_records first while GET waits on it -> GET wakes and sees BLOCKED immediately!
-    const req2 = await createConsentRequest(app, currentToken, `b2-con2-${randomUUID()}`);
-    expect(req2.statusCode, req2.body).toBe(201);
-    const g2Consent = await grantConsent(app, currentToken, `b2-grant2-${randomUUID()}`, req2.json().requestId);
-    expect(g2Consent.statusCode, g2Consent.body).toBe(201);
-    const consentId2 = g2Consent.json().id as string;
-    const saveConsent2Goal = await app.inject({
-      method: 'POST',
-      url: `${casePath}/goals`,
-      headers: { ...commandHeaders(currentToken, 'b2-save-c2'), 'if-match': `"case-v${scene.caseVersion}"` },
-      payload: {
-        operation: 'SAVE',
-        problemFormulationId: pfId,
-        problemFormulationVersion: pfVersion,
-        baselineRefs: [formulation.evidenceRefs[0]],
-        targetDescription: 'Order A consent revoke target',
-        observationMethod: 'Daily check',
-        observationWindow: '7 days',
-        protectiveConditions: ['Respectful'],
-        parentActions: ['Check'],
-        reviewPoint: 'Day 7',
-        dependencyRefs: [...formulation.dependencyRefs, { type: 'CONSENT', id: consentId2, version: 1 }],
-        participantResponsibilities: [],
-      },
-    });
-    expect(saveConsent2Goal.statusCode, saveConsent2Goal.body).toBe(201);
-    const consentOrderAGoal = saveConsent2Goal.json();
-
-    // Order A via consentBlocker pausing GET behind revokeConsent? Even simpler:
-    // Give revokeConsent a head start paused on families FOR UPDATE? Revoke doesn't lock families; revoke locks consent_records -> updates chain.
-    // Let revokeConsent run inside a wrapper? Better: lock accounts FOR UPDATE with blocker? No, both use same accountId if same user!
-    // Use an admin lock on consent_records via consentBlocker, wait: if consentBlocker simulates an active writer holding consent_records?
-    // Even better: have a SECOND family member or check revokeConsent directly: revokeConsent runs `lockGuardianConsentChainHead` (`consent_records FOR UPDATE`).
-    // Wait: why not block `revokeConsent` on `families`? No, revoke locks `accounts`/`persons`/`consent_records`!
-    // If `blocker` locks `consent_records` on `consentId2`, both wait on blocker, OR we use `POST /api/v1/cases/:id/problem-formulations/:version/dispute` (Writer 3) + `withdrawParticipation` (Writer 1) on `families`/`cases` in BOTH orders!
-    const { rows: [cHead] } = await adminPool.query<{ id: string }>(
-      `SELECT id FROM consent_records WHERE id = $1`,
-      [consentId2]
-    );
-    expect(cHead.id).toBe(consentId2);
+    // (Removed incomplete placeholder; Consent revoke Order B above + Dispute & Withdraw Order A/B below verify two-winner serialization.)
 
     // Writer 3 (POST /problem-formulations/:version/dispute) Order A & Order B while Case is in PROBLEM_FORMULATION phase
     const ctxDispB = await setupDigitalUseConfirmedFormulationScenario({ confirmFormulation: false, completeA2010: false });
@@ -1329,9 +1300,74 @@ it('B-2 / Concurrency matrix: samples releaseAt after downstream compliance/cons
         await ctxWA.cleanup();
       }
 
-      // Re-apply protW signing key before Order B
+      // Re-apply protW signing key before Protected Preflight order check & Order B
       vi.stubEnv('GOAL_RESPONSIBILITY_COMMIT_KEY_ID', protW.keyId);
       vi.stubEnv('GOAL_RESPONSIBILITY_COMMIT_KEY', protW.secret.toString('hex'));
+
+      // Codex P1 verification: PREFLIGHT protected-source lock runs strictly BEFORE unified releaseAt clock sampling,
+      // which runs strictly BEFORE VERIFY_CURRENT_GOAL_READ_PROOF; and blocking on the protected assertion pauses BEFORE releaseAt.
+      const seqEvents: string[] = [];
+      const origQ = pg.Client.prototype.query as (...args: unknown[]) => unknown;
+      const orderSpy = vi.spyOn(pg.Client.prototype, 'query').mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+        const sqlText = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string } | undefined)?.text;
+        const params = Array.isArray(args[1]) ? args[1] : undefined;
+        if (typeof sqlText === 'string') {
+          if (sqlText.includes('verify_goal_current_read_protected_proof') && typeof params?.[1] === 'string') {
+            if (params[1].includes('PREFLIGHT_CURRENT_GOAL_READ_PROOF_LOCKS')) seqEvents.push('PREFLIGHT');
+            else if (params[1].includes('VERIFY_CURRENT_GOAL_READ_PROOF')) seqEvents.push('VERIFY');
+          } else if (sqlText.includes('pg_current_xact_id()::text AS transaction_id')) {
+            seqEvents.push('CLOCK');
+          }
+        }
+        return origQ.apply(this, args);
+      });
+      try {
+        const rSeq = await ctxW.app.inject({ method: 'GET', url: `${ctxW.casePath}/goals/current`, headers: auth(ctxW.manager.token) });
+        expect(rSeq.statusCode, rSeq.body).toBe(200);
+        expect(rSeq.json().confirm.decision).toBe('ALLOWED');
+        expect(seqEvents).toEqual(['CLOCK', 'PREFLIGHT', 'CLOCK', 'VERIFY']);
+      } finally {
+        orderSpy.mockRestore();
+      }
+
+      // Hold protected assertion row FOR UPDATE -> GET blocks inside PREFLIGHT (via pg_blocking_pids) BEFORE sampleReleaseClock().
+      // Wait for real DB clock_timestamp() to cross shortToken.exp before releasing assertionBlocker ->
+      // GET wakes from PREFLIGHT, THEN calls sampleReleaseClock(), detects expiry at post-lock releaseAt, and returns 401!
+      const { rows: [preflightClockNow] } = await ctxW.adminPool.query<{ sec: number }>(
+        'SELECT floor(extract(epoch FROM clock_timestamp()))::int AS sec'
+      );
+      const shortExpSec = preflightClockNow.sec + 2;
+      const shortPreflightToken = signToken(
+        { accountId: ctxW.manager.accountId, epoch: 0, exp: shortExpSec },
+        TEST_SESSION_SECRET
+      );
+      const assertionBlocker = await ctxW.adminPool.connect();
+      try {
+        await assertionBlocker.query('BEGIN');
+        const { rows: [abPid] } = await assertionBlocker.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+        await assertionBlocker.query('SELECT id FROM assertions WHERE id = $1 FOR UPDATE', [protW.committedAssertionId]);
+        const getBlockedInPreflight = ctxW.app.inject({
+          method: 'GET',
+          url: `${ctxW.casePath}/goals/current`,
+          headers: auth(shortPreflightToken),
+        });
+        await waitForBlockingPid(ctxW.adminPool, abPid.pid);
+        // Wait until real DB clock reaches >= shortExpSec while GET is stalled inside PREFLIGHT on assertions lock
+        for (let i = 0; i < 60; i += 1) {
+          const { rows: [chk] } = await ctxW.adminPool.query<{ expired: boolean }>(
+            'SELECT clock_timestamp() >= to_timestamp($1) AS expired',
+            [shortExpSec]
+          );
+          if (chk.expired) break;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        await assertionBlocker.query('COMMIT');
+        const rExpiredAfterPreflight = await getBlockedInPreflight;
+        expect(rExpiredAfterPreflight.statusCode).toBe(401);
+      } finally {
+        await assertionBlocker.query('ROLLBACK').catch(() => {});
+        assertionBlocker.release();
+      }
 
       // Order B: GET locks Family/Case before withdrawParticipation (paused on person_compliance_profiles), withdraw blocks on GET -> GET commits ALLOWED, then withdraw commits -> BLOCKED!
       const famWithdrawB = await adminPool.connect();

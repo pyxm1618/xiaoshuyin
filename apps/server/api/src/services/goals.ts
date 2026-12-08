@@ -34,6 +34,7 @@ import {
   resolveActiveCaseParticipantPersonIds,
   resolveEvidenceRefs,
   revalidateStoredEvidenceDependencies,
+  sampleDatabaseReleaseClock,
   supersedeGoalVersion,
   validateGoalContract,
   type DependencyRef,
@@ -986,6 +987,73 @@ function isProofInvalidError(error: unknown): boolean {
   );
 }
 
+type GoalReadProofBridgeOutcome =
+  | { kind: 'OK'; verified: boolean }
+  | { kind: 'UNKNOWN' };
+
+async function invokeGoalCurrentReadProofBridge(
+  tx: pg.PoolClient,
+  input: {
+    command: 'PREFLIGHT_CURRENT_GOAL_READ_PROOF_LOCKS' | 'VERIFY_CURRENT_GOAL_READ_PROOF';
+    actor: { accountId: string; personId: string };
+    tokenPayload: { epoch: number; exp: number };
+    familyId: string;
+    caseRow: { id: string; version: number };
+    goal: { goal_id: string; version: number };
+    transactionId: string;
+    clockAt: Date;
+  }
+): Promise<GoalReadProofBridgeOutcome> {
+  const payload = JSON.stringify({
+    protocol: GOAL_CURRENT_READ_PROOF_PROTOCOL,
+    command: input.command,
+    accountId: input.actor.accountId,
+    personId: input.actor.personId,
+    sessionEpoch: input.tokenPayload.epoch,
+    sessionExp: input.tokenPayload.exp,
+    familyId: input.familyId,
+    caseId: input.caseRow.id,
+    caseVersion: input.caseRow.version,
+    goalId: input.goal.goal_id,
+    goalVersion: input.goal.version,
+    transactionId: input.transactionId,
+    releaseAt: input.clockAt.toISOString(),
+    issuedAt: input.clockAt.toISOString(),
+    expiresAt: new Date(
+      Math.min(input.clockAt.getTime() + 30_000, input.tokenPayload.exp * 1000)
+    ).toISOString(),
+  });
+  const signed = signGoalCurrentReadProof(payload);
+  if (!signed) {
+    return { kind: 'UNKNOWN' };
+  }
+
+  // Run 077 inside a SAVEPOINT so a 42501 proof-rejection never leaves
+  // the outer read transaction aborted (25P02) and silently rolled back on COMMIT.
+  await tx.query('SAVEPOINT goal_current_read_proof');
+  try {
+    const { rows } = await tx.query<{ ok: boolean }>(
+      'SELECT app.verify_goal_current_read_protected_proof($1::text, $2::text, $3::bytea) AS ok',
+      [signed.keyId, payload, signed.mac]
+    );
+    await tx.query('RELEASE SAVEPOINT goal_current_read_proof');
+    return { kind: 'OK', verified: rows[0]?.ok === true };
+  } catch (err) {
+    if (isProofInvalidError(err)) {
+      await tx.query('ROLLBACK TO SAVEPOINT goal_current_read_proof');
+      await tx.query('RELEASE SAVEPOINT goal_current_read_proof');
+      if (
+        input.clockAt.getTime() >= input.tokenPayload.exp * 1000 ||
+        Date.now() >= input.tokenPayload.exp * 1000
+      ) {
+        throw httpError('UNAUTHENTICATED');
+      }
+      return { kind: 'UNKNOWN' };
+    }
+    throw err;
+  }
+}
+
 async function isFamilyGoalActionAllowed(
   tx: pg.PoolClient,
   input: {
@@ -1026,14 +1094,13 @@ async function isConsentDependencyDisclosable(
 async function buildGoalContentDisclosure(
   tx: pg.PoolClient,
   input: {
-    familyId: string;
     caseId: string;
     actorPersonId: string;
     goal: GoalRow;
     boundFormulationDisclosable: boolean;
   }
 ): Promise<{ state: 'AVAILABLE'; value: GoalReadContent } | { state: 'MASKED' }> {
-  const { goal, actorPersonId, caseId, familyId, boundFormulationDisclosable } = input;
+  const { goal, actorPersonId, caseId, boundFormulationDisclosable } = input;
   if (!boundFormulationDisclosable || goal.saved_by_person_id !== actorPersonId) {
     return { state: 'MASKED' };
   }
@@ -1201,7 +1268,33 @@ export async function getCurrentGoalView(
         }
       }
 
-      // Sample releaseAt only after every blocking row lock above is held.
+      const hasProtected =
+        activeGoal !== null &&
+        activeGoal.participant_responsibilities.some(
+          (item) => item.personId.toLowerCase() !== actor.personId.toLowerCase()
+        );
+      let preflightNeedsUnknown = false;
+      if (confirmEligibleStructure && confirmStaticOk && complianceAllowed && hasProtected) {
+        const preflightClock = await sampleDatabaseReleaseClock(tx);
+        if (preflightClock.releaseAt.getTime() >= tokenPayload.exp * 1000) {
+          throw httpError('UNAUTHENTICATED');
+        }
+        const preflightOutcome = await invokeGoalCurrentReadProofBridge(tx, {
+          command: 'PREFLIGHT_CURRENT_GOAL_READ_PROOF_LOCKS',
+          actor,
+          tokenPayload,
+          familyId,
+          caseRow,
+          goal: activeGoal,
+          transactionId: preflightClock.transactionId,
+          clockAt: preflightClock.releaseAt,
+        });
+        if (preflightOutcome.kind === 'UNKNOWN') {
+          preflightNeedsUnknown = true;
+        }
+      }
+
+      // Sample releaseAt only after every blocking row lock above (including protected 059 locks) is held.
       const { transactionId, releaseAt } = await ctx.sampleReleaseClock();
 
       const currentFormulationResult = await readCurrentFormulationDisclosure(tx, {
@@ -1246,7 +1339,6 @@ export async function getCurrentGoalView(
         goalSummary = { state: 'MASKED' };
       } else {
         const content = await buildGoalContentDisclosure(tx, {
-          familyId,
           caseId: caseRow.id,
           actorPersonId: actor.personId,
           goal: activeGoal,
@@ -1328,61 +1420,24 @@ export async function getCurrentGoalView(
           }
         }
 
-        if (gatesOk) {
-          const hasProtected = activeGoal.participant_responsibilities.some(
-            (item) => item.personId.toLowerCase() !== actor.personId.toLowerCase()
-          );
-          if (hasProtected) {
-            const payload = JSON.stringify({
-              protocol: GOAL_CURRENT_READ_PROOF_PROTOCOL,
+        if (gatesOk && hasProtected) {
+          if (preflightNeedsUnknown) {
+            needsUnknown = true;
+          } else {
+            const verifyOutcome = await invokeGoalCurrentReadProofBridge(tx, {
               command: 'VERIFY_CURRENT_GOAL_READ_PROOF',
-              accountId: actor.accountId,
-              personId: actor.personId,
-              sessionEpoch: tokenPayload.epoch,
-              sessionExp: tokenPayload.exp,
+              actor,
+              tokenPayload,
               familyId,
-              caseId: caseRow.id,
-              caseVersion: caseRow.version,
-              goalId: activeGoal.goal_id,
-              goalVersion: activeGoal.version,
+              caseRow,
+              goal: activeGoal,
               transactionId,
-              releaseAt: releaseAt.toISOString(),
-              issuedAt: releaseAt.toISOString(),
-              expiresAt: new Date(
-                Math.min(releaseAt.getTime() + 30_000, tokenPayload.exp * 1000)
-              ).toISOString(),
+              clockAt: releaseAt,
             });
-            const signed = signGoalCurrentReadProof(payload);
-            if (!signed) {
+            if (verifyOutcome.kind === 'UNKNOWN') {
               needsUnknown = true;
-            } else {
-              // Run 077 inside a SAVEPOINT so a 42501 proof-rejection never leaves
-              // the outer read transaction aborted (25P02) and silently rolled back on COMMIT.
-              await tx.query('SAVEPOINT goal_current_read_proof');
-              try {
-                const { rows } = await tx.query<{ ok: boolean }>(
-                  'SELECT app.verify_goal_current_read_protected_proof($1::text, $2::text, $3::bytea) AS ok',
-                  [signed.keyId, payload, signed.mac]
-                );
-                await tx.query('RELEASE SAVEPOINT goal_current_read_proof');
-                if (rows[0]?.ok !== true) {
-                  gatesOk = false;
-                }
-              } catch (err) {
-                if (isProofInvalidError(err)) {
-                  await tx.query('ROLLBACK TO SAVEPOINT goal_current_read_proof');
-                  await tx.query('RELEASE SAVEPOINT goal_current_read_proof');
-                  if (
-                    releaseAt.getTime() >= tokenPayload.exp * 1000 ||
-                    Date.now() >= tokenPayload.exp * 1000
-                  ) {
-                    throw httpError('UNAUTHENTICATED');
-                  }
-                  needsUnknown = true;
-                } else {
-                  throw err;
-                }
-              }
+            } else if (!verifyOutcome.verified) {
+              gatesOk = false;
             }
           }
         }
