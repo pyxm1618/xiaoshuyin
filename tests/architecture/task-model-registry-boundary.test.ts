@@ -65,14 +65,14 @@ function sourceFiles(directory: string): string[] {
   });
 }
 
-const a1MetadataImports = new Map([
-  ['ai/task-runtime/contracts.ts', ['TaskRole']],
-  ['ai/task-runtime/budget.ts', ['EstimatedCostLimit', 'OperationalBudget']],
+const runtimeMetadataImports = new Map([
+  ['ai/task-runtime/contracts.ts', ['ModelRoute', 'TaskRole']],
+  ['ai/task-runtime/budget.ts', ['EstimatedCostLimit', 'ModelRoute', 'OperationalBudget']],
   ['ai/task-runtime/execute.ts', ['EstimatedCostLimit', 'ModelRoute', 'OperationalBudget']],
 ]);
 
-function isAdmittedA1MetadataImport(path: string, node: ts.Node): boolean {
-  const allowed = a1MetadataImports.get(path);
+function isAdmittedRuntimeMetadataImport(path: string, node: ts.Node): boolean {
+  const allowed = runtimeMetadataImports.get(path);
   if (!allowed || !ts.isImportDeclaration(node) || !ts.isStringLiteralLike(node.moduleSpecifier) ||
       node.moduleSpecifier.text !== '../task-model-registry/index.js') return false;
   const clause = node.importClause;
@@ -121,11 +121,11 @@ describe('T2806 task-model registry architecture boundary', () => {
     expect(wildcards.map(statement => statement.getText(source))).toEqual([]);
   });
 
-  it('permits A1 type bindings and the exact P1 public resolver import only', () => {
+  it('permits task runtime type bindings and the exact P1 public resolver import only', () => {
     const wired = sourceFiles(server).flatMap(path => {
       const modulePath = relative(server, path);
       const { references, externalLoads } = inspect(
-        parseSource(path), node => isAdmittedA1MetadataImport(modulePath, node) ||
+        parseSource(path), node => isAdmittedRuntimeMetadataImport(modulePath, node) ||
           isAdmittedRegistryConsumerImport(modulePath, node),
       );
       return [...references, ...externalLoads]
@@ -141,7 +141,8 @@ describe('T2806 task-model registry architecture boundary', () => {
     for (const [path, code] of [
       [allowedFile, "import { resolveTaskModelRoute } from '../task-model-registry/index.js'"],
       [allowedFile, "import type { TaskRole } from '../task-model-registry/contracts.js'"],
-      [allowedFile, "import type { ModelRoute } from '../task-model-registry/index.js'"],
+      [allowedFile, "import type { OperationalBudget } from '../task-model-registry/index.js'"],
+      [allowedFile, "import { ModelRoute } from '../task-model-registry/index.js'"],
       [allowedFile, "import('../task-model-registry/index.js')"],
       ['routes/messages.ts', "import type { TaskRole } from '../task-model-registry/index.js'"],
       [join('ai', 'context-builder', 'selection.ts'), "import { resolveTaskModelRoute } from '../task-model-registry/index.js'"],
@@ -152,7 +153,7 @@ describe('T2806 task-model registry architecture boundary', () => {
       [builder, "import('../task-model-registry/index.js')"],
     ] as const) {
       const source = ts.createSourceFile(path, code, ts.ScriptTarget.Latest, true);
-      const { references } = inspect(source, node => isAdmittedA1MetadataImport(path, node) ||
+      const { references } = inspect(source, node => isAdmittedRuntimeMetadataImport(path, node) ||
         isAdmittedRegistryConsumerImport(path, node));
       expect(references).toHaveLength(1);
     }

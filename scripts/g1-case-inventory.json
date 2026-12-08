@@ -1425,10 +1425,10 @@
     ["Slice 21 bounded Audit 2 evidence regression","S21-A2-06 rejects invalid index 0.5"],
     ["Slice 21 bounded Audit 2 evidence regression","S21-A2-06 rejects invalid index 9007199254740992"]
   ] },
-  "tests/architecture/task-model-registry-boundary.test.ts": { "sourceSha256": "ff22f479f3a60181a238b0971c81e485afb14615fc5b3db7faea18c4058475f2", "cases": [
+  "tests/architecture/task-model-registry-boundary.test.ts": { "sourceSha256": "bfaf3239c4bdf505c24f16b6a07a69382bc711bea7e4e3de450487033ff1435c", "cases": [
     ["T2806 task-model registry architecture boundary","contains exactly the three admitted source files"],
     ["T2806 task-model registry architecture boundary","keeps public exports explicit so internal comparison types cannot leak through a barrel"],
-    ["T2806 task-model registry architecture boundary","permits A1 type bindings and the exact P1 public resolver import only"],
+    ["T2806 task-model registry architecture boundary","permits task runtime type bindings and the exact P1 public resolver import only"],
     ["T2806 task-model registry architecture boundary","rejects registry runtime loading, internal types and unadmitted type bindings"],
     ["T2806 task-model registry architecture boundary","restricts dependency edges to registry metadata and SHA-256 and forbids runtime loading or I/O"]
   ] },
@@ -5555,14 +5555,14 @@
     ["AUTH-007/AUTH-008 production Safety resolver staff authority","serializes a concurrent reviewer Account disable after final authority validation"],
     ["AUTH-007/AUTH-008 production Safety resolver staff authority","uses wall-clock authority validity at the actual ResolveRisk transition"]
   ] },
-  "tests/integration/safety-scope-negative.test.ts": { "sourceSha256": "9c919e86d516046028678bfd60c8d138f6fd626217127c873175bd02ec53fa63", "cases": [
+  "tests/integration/safety-scope-negative.test.ts": { "sourceSha256": "99679d4e0b0a935fd494bf1ae626725f9fe4bbd82e0792d4c1eb1ae759adda80", "cases": [
     ["T918 executable scope negatives","adds no forbidden database object"],
     ["T918 executable scope negatives","has no Safety current-state column on risk_events (cases.status stays the only truth)"],
-    ["T918 executable scope negatives","imports no AI/RAG/Guardrails/referral dependency in production code"],
     ["T918 executable scope negatives","keeps exactly one formal entry and one formal exit in production code"],
     ["T918 executable scope negatives","keeps the controlled resolver out of the production export graph"],
     ["T918 executable scope negatives","keeps the generic Case status writer out of the production package surface (S9-H01)"],
     ["T918 executable scope negatives","registers no public Safety mutation route or OpenAPI path"],
+    ["T918 executable scope negatives","rejects forbidden provider and safety-scope imports outside the admitted Slice 31 SDK edge"],
     ["T918 executable scope negatives","touches no forbidden path in the audited Slice 9 range 8e393c99..7b4f5796 or the working tree"]
   ] },
   "tests/integration/scene-artifact-owner-currentness.test.ts": { "sourceSha256": "471ee1793462a2eaf342026137737dbe403ecf1402a904e0010af67b4ec155ab", "cases": [
