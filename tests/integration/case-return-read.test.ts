@@ -3,7 +3,15 @@ import pg from 'pg';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import { signToken } from '../../apps/server/api/src/auth/session-token.js';
-import { auth, commandHeaders, createFamily, createMember, loginWithLabel } from '../setup/api.js';
+import * as sceneReadService from '../../apps/server/api/src/services/digital-use-assessment.js';
+import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
+import { enterSafetyHold } from '../../apps/server/api/src/safety/enter-safety-hold.js';
+import { assignConflictGroup, recordStatement } from '../../packages/domain/src/evidence.js';
+import { runSafetyPrecheck } from '../../packages/domain/src/safety/index.js';
+import {
+  auth, commandHeaders, createConsentRequest, createFamily, createMember,
+  grantConsent, login, loginWithLabel, revokeConsent,
+} from '../setup/api.js';
 import { createCase } from '../setup/participation.js';
 import { createGoalResponsibilityTestDatabase } from '../setup/goal-responsibility-database.js';
 
@@ -52,6 +60,61 @@ async function waitForBlockingPid(adminPool: pg.Pool, blockerPid: number): Promi
     await new Promise((r) => setTimeout(r, 15));
   }
   throw new Error(`Timed out waiting for query blocked on PID ${blockerPid}`);
+}
+
+async function snapshotReturnBusinessRows(adminPool: pg.Pool) {
+  const tables = [
+    'cases', 'case_events', 'business_audit_events', 'idempotency_keys',
+    'dialogue_messages', 'assertions', 'observations', 'problem_formulations',
+    'scene_node_states', 'scene_artifacts', 'case_participants', 'goals', 'risk_events',
+  ];
+  const { rows } = await adminPool.query<{ state: unknown }>(
+    `SELECT jsonb_build_object(${tables.map((table) =>
+      `'${table}', (SELECT jsonb_agg(to_jsonb(row) ORDER BY to_jsonb(row)::text) FROM ${table} row)`
+    ).join(',')}) AS state`
+  );
+  return rows[0]!.state;
+}
+
+async function raceReturnReadWithWriter<W>(input: {
+  app: Awaited<ReturnType<typeof buildApp>>;
+  adminPool: pg.Pool;
+  casePath: string;
+  token: string;
+  readerFirst: boolean;
+  label: string;
+  blockerSql: string;
+  blockerValues: unknown[];
+  writer: () => Promise<W>;
+}) {
+  const gate = await input.adminPool.connect();
+  const read = async () => input.app.inject({
+    method: 'GET', url: `${input.casePath}/return-summary`, headers: auth(input.token),
+  });
+  let readPromise: ReturnType<typeof read> | undefined;
+  let writerPromise: Promise<W> | undefined;
+  try {
+    await gate.query('BEGIN');
+    const { rows: [gatePid] } = await gate.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+    await gate.query(input.blockerSql, input.blockerValues);
+    if (input.readerFirst) readPromise = read();
+    else writerPromise = input.writer();
+    const firstPid = await waitForBlockingPid(input.adminPool, gatePid!.pid);
+    if (input.readerFirst) writerPromise = input.writer();
+    else readPromise = read();
+    const secondPid = await waitForBlockingPid(input.adminPool, firstPid);
+    await gate.query('COMMIT');
+    const [readResult, writerResult] = await Promise.all([readPromise!, writerPromise!]);
+    console.info('R2 verified writer ordering', JSON.stringify({
+      writer: input.label, order: input.readerFirst ? 'READ_FIRST' : 'WRITER_FIRST',
+      gatePid: gatePid!.pid, firstPid, secondPid, readStatus: readResult.statusCode,
+    }));
+    return { read: readResult, write: writerResult };
+  } finally {
+    await gate.query('ROLLBACK').catch(() => {});
+    gate.release();
+    await Promise.allSettled([readPromise, writerPromise].filter((promise) => promise !== undefined));
+  }
 }
 
 it('serves GET /api/v1/cases/:id/return-summary with strict DTO, independent 008/012 disclosure, anti-enumeration 404, no HEAD, and zero writes', async () => {
@@ -104,6 +167,22 @@ it('serves GET /api/v1/cases/:id/return-summary with strict DTO, independent 008
     const crossFamily = await app.inject({ method: 'GET', url: `${casePath}/return-summary`, headers: auth(otherUser.token) });
     expect(crossFamily.statusCode).toBe(404);
     expect(crossFamily.json().code).toBe('CASE_NOT_FOUND');
+    expect(crossFamily.json()).toEqual(missing.json());
+    expect(badUuid.json()).toEqual(missing.json());
+    const member = await loginWithLabel(app, `crr-member-${label}`);
+    await adminPool.query('INSERT INTO family_members (family_id, person_id) VALUES ($1, $2)', [familyId, member.personId]);
+    const deniedMember = await app.inject({ method: 'GET', url: `${casePath}/return-summary`, headers: auth(member.token) });
+    expect(deniedMember.statusCode).toBe(404);
+    expect(deniedMember.json()).toEqual(missing.json());
+    await adminPool.query('UPDATE person_compliance_profiles SET guardian_person_id = $2 WHERE person_id = $1', [targetPersonId, member.personId]);
+    const deniedGuardian = await app.inject({ method: 'GET', url: `${casePath}/return-summary`, headers: auth(member.token) });
+    expect(deniedGuardian.statusCode).toBe(404);
+    expect(deniedGuardian.json()).toEqual(missing.json());
+    await adminPool.query('UPDATE person_compliance_profiles SET guardian_person_id = NULL WHERE person_id = $1', [targetPersonId]);
+    const noFamily = await loginWithLabel(app, `crr-no-family-${label}`);
+    const unresolved = await app.inject({ method: 'GET', url: `${casePath}/return-summary`, headers: auth(noFamily.token) });
+    expect(unresolved.statusCode).toBe(404);
+    expect(unresolved.json().code).toBe('CURRENT_FAMILY_NOT_FOUND');
 
     // 2. Initial Case state: no understanding, no scene -> both UNAVAILABLE; unknown comparison/actions; unavailable safety/support
     const r0 = await app.inject({ method: 'GET', url: `${casePath}/return-summary`, headers: auth(manager.token) });
@@ -621,6 +700,7 @@ it('supports multi-family 409, independent 012 unavailability, real HTTP PF disp
     }
 
     await adminPool.query(`UPDATE accounts SET status = 'ACTIVE' WHERE id = $1`, [manager.accountId]);
+    expect((await app.inject({ method: 'GET', url: `${casePath}/return-summary`, headers: auth(manager.token) })).statusCode).toBe(401);
     const { rows: [reEnabledAcc] } = await adminPool.query<{ session_epoch: number }>(
       'SELECT session_epoch FROM accounts WHERE id = $1',
       [manager.accountId]
@@ -695,6 +775,492 @@ it('supports multi-family 409, independent 012 unavailability, real HTTP PF disp
     await app.close();
   }
 }, 60_000);
+
+it('serializes real HTTP Consent revoke, PF dispute and PF replacement with return reads in both winner orders and across two clients', async () => {
+  process.env['SESSION_SECRET'] = TEST_SESSION_SECRET;
+  const app = await buildApp();
+  const secondClient = await buildApp();
+  await Promise.all([app.ready(), secondClient.ready()]);
+  const adminPool = new pg.Pool({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] });
+  try {
+    for (const kind of ['CONSENT', 'DISPUTE', 'CORRECTION'] as const) {
+      for (const readerFirst of [false, true]) {
+        const ctx = await setupReturnScenario(app, `${kind}-${readerFirst}`, kind === 'CONSENT');
+        let consentId: string | undefined;
+        if (kind === 'CONSENT') {
+          const request = await createConsentRequest(app, ctx.manager.token, ctx.label);
+          expect(request.statusCode, request.body).toBe(201);
+          const granted = await grantConsent(app, ctx.manager.token, ctx.label, request.json().requestId);
+          expect(granted.statusCode, granted.body).toBe(201);
+          consentId = granted.json().id as string;
+          // This is an exact dependency fixture, not expanded child-processing authority.
+          await adminPool.query(
+            `UPDATE problem_formulations SET dependency_refs = dependency_refs || $2::jsonb WHERE id = $1`,
+            [ctx.pfId, JSON.stringify([{ type: 'CONSENT', id: consentId, version: 1 }])]
+          );
+        }
+        const before = await app.inject({
+          method: 'GET', url: `${ctx.casePath}/return-summary`, headers: auth(ctx.manager.token),
+        });
+        expect(before.statusCode, before.body).toBe(200);
+        expect(before.json().understanding.state).toBe('AVAILABLE');
+        const formulation = (await app.inject({
+          method: 'GET', url: `${ctx.casePath}/problem-formulations/current`, headers: auth(ctx.manager.token),
+        })).json().current;
+        const writer = async () => kind === 'CONSENT'
+          ? revokeConsent(secondClient, ctx.manager.token, ctx.label, consentId!)
+          : secondClient.inject({
+              method: 'POST',
+              url: `${ctx.casePath}/problem-formulations/${ctx.pfVersion}/${kind === 'DISPUTE' ? 'dispute' : 'corrections'}`,
+              headers: {
+                ...commandHeaders(ctx.manager.token, ctx.label),
+                'if-match': `"case-v${ctx.caseVersion}"`,
+              },
+              payload: kind === 'DISPUTE'
+                ? { note: 'Transport concurrency fixture: wording disputed' }
+                : {
+                    changes: {
+                      primaryProblem: {
+                        ...formulation.primaryProblem,
+                        text: `${formulation.primaryProblem.text} [transport correction fixture]`,
+                      },
+                    },
+                    note: 'Transport fixture only; not professional publication',
+                  },
+            });
+        const result = await raceReturnReadWithWriter({
+          app, adminPool, casePath: ctx.casePath, token: ctx.manager.token, readerFirst, label: kind,
+          blockerSql: kind === 'CONSENT' && !readerFirst
+            ? 'SELECT id FROM consent_records WHERE id = $1 FOR UPDATE'
+            : 'SELECT id FROM problem_formulations WHERE id = $1 FOR UPDATE',
+          blockerValues: [kind === 'CONSENT' && !readerFirst ? consentId : ctx.pfId],
+          writer,
+        });
+        expect(result.write.statusCode, result.write.body).toBe(kind === 'CORRECTION' ? 201 : 200);
+        expect(result.read.statusCode, result.read.body).toBe(200);
+        const current = result.write.json().current;
+        const afterUnderstanding = kind === 'CONSENT'
+          ? { state: 'UNAVAILABLE' }
+          : {
+              state: 'AVAILABLE',
+              value: {
+                formulationId: current.id, formulationVersion: current.version,
+                status: current.status, reviewState: current.reviewState,
+              },
+            };
+        expect(result.read.json().understanding).toEqual(readerFirst ? before.json().understanding : afterUnderstanding);
+        expect(result.read.json().scene).toEqual(before.json().scene);
+        expect(result.read.json().case.version).toBe(
+          readerFirst || kind === 'CONSENT' ? before.json().case.version : result.write.json().caseVersion
+        );
+        expect(result.read.json().actions).toEqual({ state: 'UNKNOWN' });
+        expect(result.read.json().comparison).toEqual({ state: 'UNKNOWN' });
+        expect(result.read.body).not.toContain('transport correction fixture');
+        if (kind === 'CORRECTION') {
+          expect(current.id).not.toBe(ctx.pfId);
+          expect(current.version).toBe(ctx.pfVersion + 1);
+          expect((await adminPool.query('SELECT status FROM problem_formulations WHERE id = $1', [ctx.pfId])).rows[0].status)
+            .toBe('SUPERSEDED');
+        }
+        if (kind === 'CONSENT') {
+          expect(result.write.json()).toMatchObject({ decision: 'REVOKED', version: 2 });
+        }
+        const rowsBeforeReads = await snapshotReturnBusinessRows(adminPool);
+        for (const client of [app, secondClient]) {
+          const after = await client.inject({
+            method: 'GET', url: `${ctx.casePath}/return-summary`, headers: auth(ctx.manager.token),
+          });
+          expect(after.statusCode, after.body).toBe(200);
+          expect(after.json().understanding).toEqual(afterUnderstanding);
+          if (kind === 'CONSENT') expect(after.json().case.version).toBe(before.json().case.version);
+        }
+        expect(await snapshotReturnBusinessRows(adminPool)).toEqual(rowsBeforeReads);
+      }
+    }
+  } finally {
+    await Promise.all([app.close(), secondClient.close()]);
+    await adminPool.end();
+  }
+}, 60_000);
+
+it('serializes the real A2010 writer in both orders, preserves both published Scene lanes, and never treats reachable nodes as action authority', async () => {
+  process.env['SESSION_SECRET'] = TEST_SESSION_SECRET;
+  const app = await buildApp();
+  await app.ready();
+  const adminPool = new pg.Pool({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] });
+  try {
+    for (const readerFirst of [false, true]) {
+      const ctx = await setupReturnScenario(app, `A2010-${readerFirst}`);
+      let scene = (await app.inject({ method: 'GET', url: `${ctx.casePath}/scene`, headers: auth(ctx.manager.token) })).json();
+      const advance = async (nodeCode: string, response: Record<string, unknown>) => {
+        expect(scene.currentNode.nodeCode).toBe(nodeCode);
+        const result = await app.inject({
+          method: 'POST', url: `${ctx.casePath}/scene/nodes/${nodeCode}/responses`,
+          headers: commandHeaders(ctx.manager.token, ctx.label),
+          payload: {
+            targetPersonId: ctx.targetPersonId, expectedCaseVersion: scene.caseVersion,
+            expectedNodeRevision: scene.currentNode.revision, response,
+          },
+        });
+        expect(result.statusCode, result.body).toBe(200);
+        scene = result.json();
+      };
+      await advance('A2003', {
+        expectedDuration: { state: 'KNOWN', minutesPerDay: 90, certainty: 'ESTIMATE' },
+        reason: { state: 'KNOWN', text: 'Improve sleep.' },
+        priorMethods: { state: 'UNKNOWN' }, observedEffect: { state: 'UNKNOWN' },
+        difficulties: { state: 'UNKNOWN' },
+      });
+      await advance('A2004', { decision: 'YES' });
+      await advance('A2005', { decision: 'WILLING' });
+      await advance('A2007', { timeline: { reviewDate: '2026-12-15', cadence: 'weekly' } });
+      expect(scene.currentNode.nodeCode).toBe('A2010');
+      const before = (await app.inject({
+        method: 'GET', url: `${ctx.casePath}/return-summary`, headers: auth(ctx.manager.token),
+      })).json();
+      const result = await raceReturnReadWithWriter({
+        app, adminPool, casePath: ctx.casePath, token: ctx.manager.token, readerFirst, label: 'A2010',
+        blockerSql: 'SELECT id FROM problem_formulations WHERE id = $1 FOR UPDATE', blockerValues: [ctx.pfId],
+        writer: async () => app.inject({
+          method: 'POST', url: `${ctx.casePath}/scene/nodes/A2010/responses`,
+          headers: commandHeaders(ctx.manager.token, ctx.label),
+          payload: {
+            targetPersonId: ctx.targetPersonId, expectedCaseVersion: scene.caseVersion,
+            expectedNodeRevision: scene.currentNode.revision, response: { action: 'GENERATE_SUMMARY' },
+          },
+        }),
+      });
+      expect(result.write.statusCode, result.write.body).toBe(200);
+      expect(result.read.statusCode, result.read.body).toBe(200);
+      const written = result.write.json();
+      const afterScene = {
+        state: 'AVAILABLE',
+        value: {
+          sceneCode: written.sceneCode, scenePackageVersion: written.scenePackageVersion,
+          currentNodeCode: written.currentNode?.nodeCode ?? null,
+          activeNodeCodes: written.activeNodes.map((node: { nodeCode: string }) => node.nodeCode),
+        },
+      };
+      expect(result.read.json().scene).toEqual(readerFirst ? before.scene : afterScene);
+      expect(result.read.json().understanding).toEqual(before.understanding);
+      expect(result.read.json().case.version).toBe(readerFirst ? before.case.version : written.caseVersion);
+      const rowsBeforeReads = await snapshotReturnBusinessRows(adminPool);
+      const after = await app.inject({
+        method: 'GET', url: `${ctx.casePath}/return-summary`, headers: auth(ctx.manager.token),
+      });
+      expect(after.statusCode, after.body).toBe(200);
+      expect(after.json().scene).toEqual(afterScene);
+      expect(after.json().scene.value.activeNodeCodes).toEqual(expect.arrayContaining(['A3000', 'A4001']));
+      expect(after.json().actions).toEqual({ state: 'UNKNOWN' });
+      expect(await snapshotReturnBusinessRows(adminPool)).toEqual(rowsBeforeReads);
+    }
+  } finally {
+    await app.close();
+    await adminPool.end();
+  }
+}, 60_000);
+
+it('serializes the actual Evidence correction and conflict owners in both orders without hiding NEEDS_REVIEW or inventing current conclusions', async () => {
+  process.env['SESSION_SECRET'] = TEST_SESSION_SECRET;
+  const app = await buildApp();
+  await app.ready();
+  const adminPool = new pg.Pool({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] });
+  const runtimePool = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
+  try {
+    for (const kind of ['CORRECTION', 'CONFLICT'] as const) {
+      for (const readerFirst of [false, true]) {
+        const ctx = await setupReturnScenario(app, `E-${kind[0]}-${readerFirst ? 'R' : 'W'}`);
+        const rls = { accountId: ctx.manager.accountId, personId: ctx.manager.personId, familyId: ctx.familyId, purpose: 'FAMILY_MANAGEMENT' };
+        const evidenceContext = {
+          actorAccountId: ctx.manager.accountId, actorPersonId: ctx.manager.personId,
+          familyId: ctx.familyId, caseId: ctx.caseId, purpose: 'FAMILY_MANAGEMENT' as const,
+        };
+        const sourceDraft = {
+          subjectPersonId: ctx.manager.personId, sourceKind: 'SELF_STATEMENT' as const,
+          sourcePersonId: ctx.manager.personId, occurredTimeState: 'UNKNOWN' as const,
+          confirmationStatus: 'SOURCE_CONFIRMED' as const, content: 'R2 transport source-version fixture',
+        };
+        const source = await withRlsTransaction(runtimePool, rls, (tx) => recordStatement(tx, evidenceContext, sourceDraft));
+        const peer = kind === 'CONFLICT'
+          ? await withRlsTransaction(runtimePool, rls, (tx) => recordStatement(tx, evidenceContext, {
+              ...sourceDraft, content: 'R2 independent transport source fixture',
+            }))
+          : null;
+        await adminPool.query(
+          `UPDATE problem_formulations
+              SET evidence_refs = evidence_refs || $2::jsonb,
+                  dependency_refs = dependency_refs || $3::jsonb
+            WHERE id = $1`,
+          [ctx.pfId, JSON.stringify([{ type: 'ASSERTION', id: source.id }]),
+            JSON.stringify([{ type: 'EVIDENCE', evidence: { type: 'ASSERTION', id: source.id } }])]
+        );
+        const before = (await app.inject({
+          method: 'GET', url: `${ctx.casePath}/return-summary`, headers: auth(ctx.manager.token),
+        })).json();
+        expect(before.understanding.value.reviewState).toBe('CURRENT');
+        const result = await raceReturnReadWithWriter({
+          app, adminPool, casePath: ctx.casePath, token: ctx.manager.token, readerFirst, label: `EVIDENCE_${kind}`,
+          blockerSql: 'SELECT id FROM problem_formulations WHERE id = $1 FOR UPDATE', blockerValues: [ctx.pfId],
+          writer: () => withRlsTransaction(runtimePool, rls, async (tx) => {
+            if (kind === 'CORRECTION') {
+              return recordStatement(tx, evidenceContext, { ...sourceDraft, supersedesId: source.id, content: 'R2 corrected transport source fixture' });
+            }
+            return assignConflictGroup(tx, evidenceContext, [
+              { kind: 'ASSERTION', id: source.id }, { kind: 'ASSERTION', id: peer!.id },
+            ]);
+          }),
+        });
+        expect(result.read.statusCode, result.read.body).toBe(200);
+        expect(result.read.json().understanding).toEqual({
+          state: 'AVAILABLE',
+          value: { ...before.understanding.value, reviewState: readerFirst ? 'CURRENT' : 'NEEDS_REVIEW' },
+        });
+        expect(result.read.json().scene).toEqual(before.scene);
+        expect(result.read.json().actions).toEqual({ state: 'UNKNOWN' });
+        expect(result.read.body).not.toContain(source.id);
+        expect(result.read.body).not.toContain('transport source fixture');
+        const persisted = (await adminPool.query('SELECT status, review_state FROM problem_formulations WHERE id = $1', [ctx.pfId])).rows[0];
+        expect(persisted).toEqual({ status: 'CONFIRMED', review_state: 'NEEDS_REVIEW' });
+        const rowsBeforeReads = await snapshotReturnBusinessRows(adminPool);
+        const after = await app.inject({ method: 'GET', url: `${ctx.casePath}/return-summary`, headers: auth(ctx.manager.token) });
+        expect(after.json().understanding.value.reviewState).toBe('NEEDS_REVIEW');
+        expect(await snapshotReturnBusinessRows(adminPool)).toEqual(rowsBeforeReads);
+      }
+    }
+  } finally {
+    await Promise.all([app.close(), runtimePool.end(), adminPool.end()]);
+  }
+}, 60_000);
+
+it('validates the strict return DTO while Case locks are held and rolls back malformed owner projections before COMMIT', async () => {
+  process.env['SESSION_SECRET'] = TEST_SESSION_SECRET;
+  const app = await buildApp();
+  await app.ready();
+  try {
+    const label = randomUUID();
+    const manager = await loginWithLabel(app, `crr-schema-${label}`);
+    expect((await createFamily(app, manager.token, label)).statusCode).toBe(201);
+    const created = await createCase(app, manager.token, label);
+    expect(created.statusCode, created.body).toBe(201);
+
+    // Fault injection is only a malformed transport projection, not source approval.
+    let readClient: pg.PoolClient | undefined;
+    const outcomes: string[] = [];
+    const sceneSpy = vi.spyOn(sceneReadService, 'readAuthorizedSceneInTransaction').mockImplementation(async (tx) => {
+      readClient = tx;
+      return {
+        state: 'AVAILABLE',
+        sceneCode: 'DIGITAL_USE',
+        scenePackageVersion: 'v1',
+        currentNodeCode: '',
+        activeNodeCodes: [],
+      };
+    });
+    const originalQuery = pg.Client.prototype.query as (...args: unknown[]) => unknown;
+    const querySpy = vi.spyOn(pg.Client.prototype, 'query').mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+      const sql = typeof args[0] === 'string' ? args[0].trim().toUpperCase() : '';
+      if (this === readClient && (sql === 'COMMIT' || sql === 'ROLLBACK')) outcomes.push(sql);
+      return originalQuery.apply(this, args);
+    });
+    try {
+      const response = await app.inject({
+        method: 'GET',
+        url: `/api/v1/cases/${created.json().id}/return-summary`,
+        headers: auth(manager.token),
+      });
+      expect(response.statusCode, response.body).toBe(500);
+      expect(response.json()).toEqual({ code: 'INTERNAL_ERROR', message: 'An internal error occurred' });
+      expect(readClient).toBeDefined();
+      expect(outcomes).toEqual(['ROLLBACK']);
+    } finally {
+      querySpy.mockRestore();
+      sceneSpy.mockRestore();
+    }
+  } finally {
+    await app.close();
+  }
+});
+
+it('rejects session and source expiry during response serialization before releasing any 200 bytes', async () => {
+  process.env['SESSION_SECRET'] = TEST_SESSION_SECRET;
+  const app = await buildApp();
+  await app.ready();
+  const adminPool = new pg.Pool({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] });
+  try {
+    const ctx = await setupReturnScenario(app, 'serialize-expiry');
+    const { rows: [clock] } = await adminPool.query<{ sec: number }>('SELECT floor(extract(epoch FROM clock_timestamp()))::int AS sec');
+    const { rows: [observation] } = await adminPool.query<{ id: string }>(
+      `INSERT INTO observations
+        (family_id, case_id, subject_person_id, source_kind, source_person_id,
+         occurred_time_state, valid_until, confirmation_status, observation_code,
+         value_state, value_type, value_text)
+       VALUES ($1, $2, $3, 'SELF_STATEMENT', $3, 'UNKNOWN', to_timestamp($4),
+         'SOURCE_CONFIRMED', 'crr_serialization_expiry', 'KNOWN', 'TEXT', 'transport fixture')
+       RETURNING id`,
+      [ctx.familyId, ctx.caseId, ctx.manager.personId, clock!.sec + 60]
+    );
+    await adminPool.query(
+      'UPDATE problem_formulations SET evidence_refs = evidence_refs || $2::jsonb WHERE id = $1',
+      [ctx.pfId, JSON.stringify([{ type: 'OBSERVATION', id: observation!.id }])]
+    );
+    const rowsBeforeReads = await snapshotReturnBusinessRows(adminPool);
+    for (const kind of ['SESSION', 'SOURCE'] as const) {
+      const deadline = kind === 'SESSION' ? clock!.sec + 10 : clock!.sec + 60;
+      const token = signToken({ accountId: ctx.manager.accountId, epoch: 0, exp: kind === 'SESSION' ? deadline : clock!.sec + 600 }, TEST_SESSION_SECRET);
+      let serialized = false;
+      let committed = false;
+      let readClient: pg.PoolClient | undefined;
+      const originalSceneRead = sceneReadService.readAuthorizedSceneInTransaction;
+      const sceneSpy = vi.spyOn(sceneReadService, 'readAuthorizedSceneInTransaction').mockImplementation(async (tx, input) => {
+        readClient = tx;
+        return originalSceneRead(tx, input);
+      });
+      const originalQuery = pg.Client.prototype.query as (...args: unknown[]) => unknown;
+      const commitSpy = vi.spyOn(pg.Client.prototype, 'query').mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+        const sql = typeof args[0] === 'string' ? args[0].trim().toUpperCase() : '';
+        const result = originalQuery.apply(this, args);
+        if (this === readClient && sql === 'COMMIT') {
+          return Promise.resolve(result).then((value) => { committed = true; return value; });
+        }
+        return result;
+      });
+      const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => (serialized ? deadline : clock!.sec + 1) * 1000);
+      const originalStringify = JSON.stringify;
+      const serializerSpy = vi.spyOn(JSON, 'stringify').mockImplementation((...args) => {
+        const result = originalStringify(...args);
+        const data = args[0] as { case?: { id?: string } } | null;
+        if (committed && data?.case?.id === ctx.caseId) serialized = true;
+        return result;
+      });
+      try {
+        const response = await app.inject({ method: 'GET', url: `${ctx.casePath}/return-summary`, headers: auth(token) });
+        expect(committed).toBe(true);
+        expect(serialized).toBe(true);
+        expect(response.statusCode, response.body).toBe(kind === 'SESSION' ? 401 : 409);
+        expect(response.json().code).toBe(kind === 'SESSION' ? 'UNAUTHENTICATED' : 'CASE_PHASE_CONFLICT');
+      } finally {
+        serializerSpy.mockRestore();
+        nowSpy.mockRestore();
+        commitSpy.mockRestore();
+        sceneSpy.mockRestore();
+      }
+    }
+    expect(await snapshotReturnBusinessRows(adminPool)).toEqual(rowsBeforeReads);
+  } finally {
+    await Promise.all([app.close(), adminPool.end()]);
+  }
+});
+
+it('preserves Case states and zero business writes for two HTTP clients and superseded sessions, and fails closed on COMMIT faults', async () => {
+  process.env['SESSION_SECRET'] = TEST_SESSION_SECRET;
+  const app = await buildApp();
+  const secondClient = await buildApp();
+  await Promise.all([app.ready(), secondClient.ready()]);
+  const adminPool = new pg.Pool({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] });
+  const runtimePool = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
+  try {
+    const label = randomUUID();
+    const code = `t_crr-two-clients-${label}`;
+    const manager = await login(app, code);
+    expect((await createFamily(app, manager.token, label)).statusCode).toBe(201);
+    const primary = await createCase(app, manager.token, label);
+    expect(primary.statusCode, primary.body).toBe(201);
+    const primaryCase = primary.json();
+    const otherSession = await login(secondClient, code);
+    expect(otherSession.accountId).toBe(manager.accountId);
+    expect(otherSession.personId).toBe(manager.personId);
+    const currentToken = otherSession.token;
+    const superseded = await app.inject({
+      method: 'GET', url: `/api/v1/cases/${primaryCase.id}/return-summary`, headers: auth(manager.token),
+    });
+    expect(superseded.statusCode).toBe(401);
+    const cases = [primaryCase];
+    for (const status of ['WAITING', 'LOST_CONTACT', 'CLOSED']) {
+      const created = await createCase(app, currentToken, `state-${label}`);
+      expect(created.statusCode, created.body).toBe(201);
+      // Transport state fixtures only: not acceptance of any status-changing command.
+      await adminPool.query('UPDATE cases SET status = $2, phase = $3 WHERE id = $1', [
+        created.json().id, status, status === 'CLOSED' ? 'CLOSED' : 'INTAKE',
+      ]);
+      const legacy = await app.inject({ method: 'GET', url: `/api/v1/cases/${created.json().id}`, headers: auth(currentToken) });
+      expect(legacy.statusCode, legacy.body).toBe(200);
+      expect(legacy.json().status).toBe(status);
+      cases.push(legacy.json());
+    }
+    // Exercise the real Safety owner with a controlled synthetic precheck;
+    // this does not claim a professional Safety rule has been published.
+    const identity = { policyRef: 'policy.t907', policyVersion: '1', ruleRef: 'rule.t907', ruleVersion: '1' };
+    const decision = runSafetyPrecheck({
+      case: { caseId: primaryCase.id, status: 'OPEN', version: primaryCase.version },
+      trustedPolicyIdentity: identity,
+      approvedEvaluation: {
+        outcome: 'HOLD_REQUIRED', ...identity, riskCategoryRef: 'CATEGORY_T907',
+        evidenceRefs: [{ kind: 'EVIDENCE', ref: 'ref-t907' }],
+      },
+    });
+    const held = await enterSafetyHold(runtimePool, {
+      accountId: manager.accountId, personId: manager.personId, caseId: primaryCase.id,
+      expectedCaseVersion: primaryCase.version, idempotencyKey: `crr-hold-${label}`,
+      decision, trustedPolicyIdentity: identity,
+    });
+    expect(held.status).toBe(200);
+    const heldBody = held.body as { riskEventId: string; version: number };
+    const heldLegacy = await app.inject({ method: 'GET', url: `/api/v1/cases/${primaryCase.id}`, headers: auth(currentToken) });
+    expect(heldLegacy.statusCode, heldLegacy.body).toBe(200);
+    expect(heldLegacy.json()).toMatchObject({ status: 'SAFETY_HOLD', version: heldBody.version });
+    cases[0] = heldLegacy.json();
+    const rowsBeforeReads = await snapshotReturnBusinessRows(adminPool);
+    for (const client of [app, secondClient]) {
+      for (const expected of cases) {
+        const response = await client.inject({
+          method: 'GET', url: `/api/v1/cases/${expected.id}/return-summary`, headers: auth(currentToken),
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        expect(response.json().case).toEqual(expected);
+        expect(response.json().safety).toEqual({ state: 'UNAVAILABLE' });
+        expect(response.json().support).toEqual({ state: 'UNAVAILABLE' });
+        expect(response.json().actions).toEqual({ state: 'UNKNOWN' });
+        expect(response.json().comparison).toEqual({ state: 'UNKNOWN' });
+        for (const privateValue of [heldBody.riskEventId, 'CATEGORY_T907', 'ref-t907']) {
+          expect(response.body).not.toContain(privateValue);
+        }
+      }
+    }
+    expect(await snapshotReturnBusinessRows(adminPool)).toEqual(rowsBeforeReads);
+
+    const originalSceneRead = sceneReadService.readAuthorizedSceneInTransaction;
+    let readClient: pg.PoolClient | undefined;
+    const sceneSpy = vi.spyOn(sceneReadService, 'readAuthorizedSceneInTransaction').mockImplementation(async (tx, input) => {
+      readClient = tx;
+      return originalSceneRead(tx, input);
+    });
+    const originalQuery = pg.Client.prototype.query as (...args: unknown[]) => unknown;
+    const outcomes: string[] = [];
+    const querySpy = vi.spyOn(pg.Client.prototype, 'query').mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+      const sql = typeof args[0] === 'string' ? args[0].trim().toUpperCase() : '';
+      if (this === readClient && sql === 'COMMIT') {
+        outcomes.push('COMMIT_FAILURE');
+        return Promise.reject(Object.assign(new Error('commit connection failure fixture'), { code: '08006' }));
+      }
+      if (this === readClient && sql === 'ROLLBACK') outcomes.push('ROLLBACK');
+      return originalQuery.apply(this, args);
+    });
+    try {
+      const failure = await secondClient.inject({
+        method: 'GET', url: `/api/v1/cases/${primaryCase.id}/return-summary`, headers: auth(otherSession.token),
+      });
+      expect(failure.statusCode, failure.body).toBe(500);
+      expect(failure.json()).toEqual({ code: 'INTERNAL_ERROR', message: 'An internal error occurred' });
+      expect(outcomes).toEqual(['COMMIT_FAILURE', 'ROLLBACK']);
+      expect(await snapshotReturnBusinessRows(adminPool)).toEqual(rowsBeforeReads);
+    } finally {
+      querySpy.mockRestore();
+      sceneSpy.mockRestore();
+    }
+  } finally {
+    await Promise.all([app.close(), secondClient.close(), runtimePool.end(), adminPool.end()]);
+  }
+});
 
 it('enforces real DB 55P03 retry & exhaustion 500, post-commit exp (401) & non-protected valid_until (409) short-circuit, and lock-wait releaseAt sampling', async () => {
   process.env['SESSION_SECRET'] = TEST_SESSION_SECRET;

@@ -3700,10 +3700,16 @@
     ["Finding #6 SwitchPrimary status semantics","promotes a WAITING Case to primary without touching status or phase"],
     ["Finding #6 SwitchPrimary status semantics","still denies SAFETY_HOLD and CLOSED targets"]
   ] },
-  "tests/integration/case-return-read.test.ts": { "sourceSha256": "c3c0ab1c827a44142dc96aefeafc2166e60430525370dff645861f47eb161677", "cases": [
+  "tests/integration/case-return-read.test.ts": { "sourceSha256": "759a73ba7ff7b2263947b5b7e79181f2e09be0a58258aed78a537943fb9cb130", "cases": [
     ["enforces real DB 55P03 retry & exhaustion 500, post-commit exp (401) & non-protected valid_until (409) short-circuit, and lock-wait releaseAt sampling"],
+    ["preserves Case states and zero business writes for two HTTP clients and superseded sessions, and fails closed on COMMIT faults"],
+    ["rejects session and source expiry during response serialization before releasing any 200 bytes"],
+    ["serializes real HTTP Consent revoke, PF dispute and PF replacement with return reads in both winner orders and across two clients"],
+    ["serializes the actual Evidence correction and conflict owners in both orders without hiding NEEDS_REVIEW or inventing current conclusions"],
+    ["serializes the real A2010 writer in both orders, preserves both published Scene lanes, and never treats reachable nodes as action authority"],
     ["serves GET /api/v1/cases/:id/return-summary with strict DTO, independent 008/012 disclosure, anti-enumeration 404, no HEAD, and zero writes"],
-    ["supports multi-family 409, independent 012 unavailability, real HTTP PF dispute writer, and hard disable / re-enable concurrency"]
+    ["supports multi-family 409, independent 012 unavailability, real HTTP PF dispute writer, and hard disable / re-enable concurrency"],
+    ["validates the strict return DTO while Case locks are held and rolls back malformed owner projections before COMMIT"]
   ] },
   "tests/integration/cases-audit.test.ts": { "sourceSha256": "b9ca8a5c368b20452c80cc0bebb0d1400dcc995db2d7db806e91c3743dc5eb16", "cases": [
     ["Case event + audit (T069)","a failing event write rolls the Case back (no partial persistence)"],

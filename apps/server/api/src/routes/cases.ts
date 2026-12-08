@@ -133,6 +133,12 @@ export function registerCaseRoutes(
   pool: pg.Pool,
   sessionSecret: string
 ) {
+  // Request-local release deadlines only; no source data, receipt or reusable
+  // authorization is cached. The final send check also covers serialization.
+  const returnSummaryDeadlines = new WeakMap<FastifyReply, {
+    sessionExpiresAt: number;
+    sourceExpiresAt: number | null;
+  }>();
   // ── POST /api/v1/cases ───────────────────────────────────
   app.post(
     '/api/v1/cases',
@@ -554,6 +560,18 @@ export function registerCaseRoutes(
     {
       exposeHeadRoute: false,
       onRequest: app.authenticate,
+      onSend: async (_req, reply, payload) => {
+        if (reply.statusCode !== 200) return payload;
+        const deadlines = returnSummaryDeadlines.get(reply);
+        returnSummaryDeadlines.delete(reply);
+        if (!deadlines) throw httpError('INTERNAL_ERROR', 'Missing Case return release deadlines');
+        const sendAt = Date.now();
+        if (sendAt >= deadlines.sessionExpiresAt) throw httpError('UNAUTHENTICATED');
+        if (deadlines.sourceExpiresAt !== null && sendAt >= deadlines.sourceExpiresAt) {
+          throw httpError('CASE_PHASE_CONFLICT', 'Disclosed source expired before response release');
+        }
+        return payload;
+      },
       schema: {
         operationId: 'getCaseReturnSummary',
         summary: 'Read strict Case return summary',
@@ -572,7 +590,7 @@ export function registerCaseRoutes(
     async (req, reply: FastifyReply) => {
       const caseId = (req.params as { id: string }).id;
       try {
-        const body = await withAuthorizedCaseRead({
+        const released = await withAuthorizedCaseRead({
           pool,
           actor: req.actor,
           authorizationHeader: req.headers.authorization,
@@ -601,7 +619,9 @@ export function registerCaseRoutes(
               ctx.registerNonProtectedExpiry(formulationDisclosure.earliestEvidenceExpiry);
             }
 
-            return {
+            // Validate the complete allowlist while the release transaction still
+            // holds its locks. Fastify's later serializer is not the release gate.
+            const body = CaseReturnSummaryResponse.parse({
               case: toCaseResponse(caseRow),
               understanding:
                 formulationDisclosure.state === 'AVAILABLE'
@@ -631,11 +651,22 @@ export function registerCaseRoutes(
               actions: { state: 'UNKNOWN' as const },
               safety: { state: 'UNAVAILABLE' as const },
               support: { state: 'UNAVAILABLE' as const },
+            });
+            return {
+              body,
+              sessionExpiresAt: ctx.tokenPayload.exp * 1000,
+              sourceExpiresAt: formulationDisclosure.state === 'AVAILABLE'
+                ? formulationDisclosure.earliestEvidenceExpiry?.getTime() ?? null
+                : null,
             };
           },
         });
+        returnSummaryDeadlines.set(reply, {
+          sessionExpiresAt: released.sessionExpiresAt,
+          sourceExpiresAt: released.sourceExpiresAt,
+        });
         reply.header('Cache-Control', 'no-store');
-        return reply.status(200).send(body);
+        return reply.status(200).send(released.body);
       } catch (err: any) {
         if (err?.statusCode && err.statusCode < 500) {
           return reply.status(err.statusCode).send({ code: err.code, message: err.message });
