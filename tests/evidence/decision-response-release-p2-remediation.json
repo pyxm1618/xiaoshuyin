@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "feature": "032-decision-response-release-foundation",
+  "repository": "pyxm1618/xiaoshuyin",
+  "phase": "V1 Phase 3",
+  "group": "A",
+  "finding": "P2 Decision actual source dependency revalidation",
+  "scope": [
+    "FR-008",
+    "FR-010",
+    "AS-09",
+    "T3203"
+  ],
+  "originalFinding": "https://github.com/pyxm1618/xiaoshuyin/pull/364#discussion_r4815875906",
+  "independentConfirmation": "https://github.com/pyxm1618/xiaoshuyin/pull/364#issuecomment-7503157777",
+  "implementationPr": "https://github.com/pyxm1618/xiaoshuyin/pull/377",
+  "red": {
+    "head": "8539c55c39f94aae765987e7fa7f099946ea5651",
+    "headTree": "48093b5029aca416f9becc9899f753b254550c6c",
+    "base": "93beefe13131c6fdfdb4f5899028bb098275bbd5",
+    "mergeBase": "6066948d8c179f715458d9f65cbc1755e08e4869",
+    "checkout": "0fac3d4fc9f04ec7ab948901e109a974be44c5b0",
+    "checkoutTree": "477c00c027b0efd2896964014d8ee976cd6fe3e4",
+    "productionBlob": "0c91ef830f22a3fa0f3b18ef78caa77c415d9548",
+    "testBlob": "1271b114a0c763a76c2f096e2a202b21ee75fd90",
+    "testSha256": "c227796c951474e0481738f687c8f25b86339d63f22b0aa63e1ab27638049a11",
+    "runId": 47972665657,
+    "runAttempt": 1,
+    "jobId": 147162732713,
+    "log": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/47972665657/job/147162732713",
+    "command": "bun/Vitest in existing G1 shard 2",
+    "observedFailedCases": [
+      "01 deletion",
+      "02 suspension",
+      "03 retirement",
+      "04 version drift",
+      "05 processing permission revoked",
+      "06 age-stage applicability lost",
+      "07 non-RAG deletion",
+      "08 buffered deletion"
+    ],
+    "eachFailure": {
+      "outcome": "EMIT_ALLOWED",
+      "emitted": true,
+      "newSinkCalls": 1,
+      "reasonCode": null,
+      "nonNullReleaseId": true,
+      "sourceRefs": []
+    },
+    "controlsPassed": 7,
+    "originalTestsPassed": 20,
+    "shard2": {
+      "passed": 3011,
+      "failed": 8,
+      "skipped": 13
+    },
+    "status": "EXPECTED_BEHAVIOR_RED_CONFIRMED"
+  },
+  "green": {
+    "status": "PENDING_AT_COMMIT",
+    "evidenceLocation": "Exact candidate workflow runs and PR #377 final developer verification comment; do not infer PASS from this file."
+  }
+}

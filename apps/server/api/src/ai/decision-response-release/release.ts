@@ -840,6 +840,33 @@ function validateSourcesAndGrounding(
     usedRefs.set(sourceId, check.version);
   }
 
+  // A Decision can depend on sources that this particular unit does not cite or
+  // disclose. Revalidate those dependencies independently before any release.
+  // Keep the existing per-unit denials above, and do not turn processing permission
+  // into disclosure permission or expose hidden dependencies in usedRefs.
+  for (const dependency of decision.effectiveSourceScopes) {
+    const currentEntry =
+      dependency.sourceKind === 'PROFESSIONAL_RAG'
+        ? ragById.get(dependency.id)
+        : dependency.sourceKind === 'DOMAIN_NON_RAG'
+          ? nonRagById.get(dependency.id)
+          : ragById.get(dependency.id) ?? nonRagById.get(dependency.id);
+
+    if (!currentEntry) {
+      return { ok: false, result: buildResult(input, 'STALE', 'SOURCE_CORRECTED_OR_DELETED') };
+    }
+    if (currentEntry.version !== dependency.version) {
+      return { ok: false, result: buildResult(input, 'STALE', 'SOURCE_VERSION_DRIFT') };
+    }
+    if (
+      currentEntry.state !== 'CURRENT' ||
+      currentEntry.ageAndStageApplicable !== true ||
+      (currentEntry.allowedUse !== 'PROCESS_ONLY' && currentEntry.allowedUse !== 'PROCESS_AND_DISCLOSE')
+    ) {
+      return { ok: false, result: buildResult(input, 'STALE', 'SOURCE_NOT_CURRENT_OR_INAPPLICABLE') };
+    }
+  }
+
   if (response.requiresProfessionalGrounding) {
     if (response.referencedSourceIds.length === 0) {
       return { ok: false, result: buildResult(input, 'BLOCKED', 'PROFESSIONAL_GROUNDING_MISSING') };
