@@ -5,7 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened]
 
 permissions:
   contents: read
@@ -39,7 +39,11 @@ jobs:
         run: |
           set -euo pipefail
           decision='{"route":"full","reason":"No eligible protected base policy","files":[]}'
-          if [[ "$GITHUB_EVENT_NAME" == pull_request && "$EVENT_BASE" =~ ^[0-9a-f]{40}$ ]] &&
+          # An explicit full re-run of the original candidate is formal verification,
+          # even if the original pull_request payload still says Draft.
+          if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
+            decision='{"route":"full","reason":"Explicit verification re-run","files":[]}'
+          elif [[ "$GITHUB_EVENT_NAME" == pull_request && "$EVENT_BASE" =~ ^[0-9a-f]{40}$ ]] &&
              git show "$EVENT_BASE:scripts/ci-route.mjs" > "$RUNNER_TEMP/ci-route.mjs" &&
              candidate="$(node "$RUNNER_TEMP/ci-route.mjs")" &&
              jq -e '.route == "notes" or .route == "targeted" or .route == "full"' <<< "$candidate" > /dev/null; then
@@ -368,7 +372,7 @@ jobs:
       - name: Require a passing formal job
         run: |
           if [[ "$ROUTE" == notes || "$ROUTE" == targeted ]]; then
-            echo "::error::Draft feedback only. Mark Ready to request formal verification."
+            echo "::error::Draft feedback only. On this exact current CI run, select Re-run all jobs for formal verification; Ready alone does not trigger CI."
             exit 1
           fi
           if [[ "$FORMAL_RESULT" != success ]]; then
