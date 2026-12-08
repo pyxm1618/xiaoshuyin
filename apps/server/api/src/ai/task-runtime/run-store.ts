@@ -220,7 +220,10 @@ export async function withTaskExecutionCheck<T>(
   request: AiTaskRequest,
   fence: z.input<typeof claimFence>,
   attempt: number,
-  useGate: (gate: z.output<typeof executionCheck> | null) => Promise<T>,
+  useGate: (
+    gate: z.output<typeof executionCheck> | null,
+    confirmSent: (startedAt: Date) => Promise<boolean>,
+  ) => Promise<T>,
 ): Promise<T> {
   const {
     runId, messageId, caseId, familyId, actorAccountId, actorPersonId, purpose,
@@ -235,6 +238,12 @@ export async function withTaskExecutionCheck<T>(
       [runId, messageId, caseId, fence.generation, fence.token, attempt,
         taskName, taskRole, caseVersion, binding],
     );
-    return useGate(rows.length === 0 ? null : executionCheck.parse(rows[0]));
+    return useGate(rows.length === 0 ? null : executionCheck.parse(rows[0]), async startedAt => {
+      const sent = await tx.query(APPLY_TRANSITION, [
+        runId, messageId, caseId, 'SENT', fence.generation, fence.token, null, null, null,
+        startedAt, null, null, null, null, null, attempt, null, null, null,
+      ]);
+      return sent.rows.length === 1 && returnedTransition.parse(sent.rows[0]).state === 'PROCESSING';
+    });
   });
 }

@@ -191,6 +191,7 @@ type AttemptObservation =
       inputTokens: number | undefined;
       outputTokens: number | undefined;
       a2001UsageTotal?: number | undefined;
+      a2001UsageDetailsValid?: boolean;
     }
   | {
       outcome: 'ERROR';
@@ -512,7 +513,7 @@ async function dispatchOnce(
   opts: BoundedTaskExecution,
   timeoutMs: number,
   nowMs: () => number,
-  a2001Dispatch?: { token: PreparedSeamToken; fence: ClaimFence; attempt: number },
+  a2001Dispatch?: { token: PreparedSeamToken; fence: ClaimFence; attempt: number; startedAt: Date },
 ): Promise<AttemptObservation> {
   const a2001Token = a2001Dispatch?.token;
   const controller = new AbortController();
@@ -523,6 +524,7 @@ async function dispatchOnce(
   let rejectedToolResponse: AttemptObservation | undefined;
   let timedOut = false;
   let rawResponseText: string | undefined;
+  let a2001UsageDetailsValid = false;
   let rawUsage: Readonly<{ input?: number | undefined; output?: number | undefined; total?: number | undefined }> = {};
   const deadline = performance.now() + timeoutMs;
 
@@ -561,12 +563,18 @@ async function dispatchOnce(
       if ((await freshBindingStatus(opts, nowMs)) !== 'CURRENT') {
         throw new Error('A2001 owner binding became stale before dispatch');
       }
-      response = await withTaskExecutionCheck(opts.pool, token.request, fence, attempt, async gate => {
+      response = await withTaskExecutionCheck(opts.pool, token.request, fence, attempt, async (gate, confirmSent) => {
         if (!gate?.binding_matches || gate.remaining_ms <= 0) {
           throw new Error('A2001 run is no longer eligible for dispatch');
         }
-        // Keep cancellation ordered against the physical request through response headers.
-        return send({ ...outgoingInit, body: bodySnapshot });
+        a2001Dispatch.startedAt = new Date(gate.checked_ms);
+        const dispatchedResponse = await send({ ...outgoingInit, body: bodySnapshot });
+        // Record the observed send while cancellation is still ordered behind this lock.
+        if (!await confirmSent(a2001Dispatch.startedAt)) {
+          await dispatchedResponse.body?.cancel();
+          throw new Error('A2001 dispatch could not confirm the send under its current fence');
+        }
+        return dispatchedResponse;
       });
     } else {
       response = await send(outgoingInit);
@@ -589,6 +597,7 @@ async function dispatchOnce(
           output: observationTokenCount(bodyJson?.usage?.completion_tokens),
           total: observationTokenCount(bodyJson?.usage?.total_tokens),
         };
+        a2001UsageDetailsValid = verifiedA2001UsageDetails(bodyJson?.usage);
       } catch {
         // Non-JSON or malformed error body is handled by the SDK / validator path.
       }
@@ -680,6 +689,7 @@ async function dispatchOnce(
       inputTokens: isA2001 ? rawUsage.input : result.usage.inputTokens,
       outputTokens: isA2001 ? rawUsage.output : result.usage.outputTokens,
       a2001UsageTotal: rawUsage.total,
+      a2001UsageDetailsValid,
     };
   } catch (error) {
     if (rejectedToolResponse) return rejectedToolResponse;
@@ -699,6 +709,39 @@ async function dispatchOnce(
     controller.abort();
     external?.removeEventListener('abort', onExternalAbort);
   }
+}
+
+const receiptCount = z.int().min(0).max(2_147_483_647);
+const a2001Usage = z.strictObject({
+  prompt_tokens: receiptCount,
+  completion_tokens: receiptCount,
+  total_tokens: receiptCount,
+  prompt_tokens_details: z.strictObject({
+    text_tokens: receiptCount.optional(),
+    cached_tokens: receiptCount.optional(),
+    image_tokens: z.literal(0).optional(),
+    audio_tokens: z.literal(0).optional(),
+  }).nullish(),
+  completion_tokens_details: z.strictObject({
+    text_tokens: receiptCount.optional(),
+    reasoning_tokens: z.literal(0).optional(),
+    image_tokens: z.literal(0).optional(),
+    audio_tokens: z.literal(0).optional(),
+  }).nullish(),
+  prompt_cache_hit_tokens: receiptCount.nullish(),
+  prompt_cache_miss_tokens: receiptCount.nullish(),
+});
+
+function verifiedA2001UsageDetails(raw: unknown): boolean {
+  const result = a2001Usage.safeParse(raw);
+  if (!result.success) return false;
+  const usage = result.data;
+  const cacheHits = usage.prompt_cache_hit_tokens;
+  const cacheMisses = usage.prompt_cache_miss_tokens;
+  return Object.values(usage.prompt_tokens_details ?? {}).every(count => count === undefined || count <= usage.prompt_tokens) &&
+    Object.values(usage.completion_tokens_details ?? {}).every(count => count === undefined || count <= usage.completion_tokens) &&
+    ((cacheHits == null && cacheMisses == null) ||
+      (cacheHits != null && cacheMisses != null && cacheHits + cacheMisses === usage.prompt_tokens));
 }
 
 function observationTokenCount(value: unknown): number | undefined {
@@ -754,13 +797,13 @@ async function dispatchReservedAttempt(
   const remaining = Math.min(attemptRemaining, fenceRemaining);
   if (remaining <= 0) return finishFailure(opts, scope, fence, attempt, 'TIMEOUT');
   const startedAt = new Date(gate.checked_ms);
-  const observation = await dispatchOnce(opts, remaining, nowMs,
-    a2001Token ? { token: a2001Token, fence, attempt } : undefined);
+  const a2001Dispatch = a2001Token ? { token: a2001Token, fence, attempt, startedAt } : undefined;
+  const observation = await dispatchOnce(opts, remaining, nowMs, a2001Dispatch);
   if (observation.outcome === 'ERROR' && observation.timedOut && !observation.cancelled &&
       fenceRemaining <= attemptRemaining) {
     return { status: 'LOST' };
   }
-  return { startedAt, observation };
+  return { startedAt: a2001Dispatch?.startedAt ?? startedAt, observation };
 }
 
 export async function executeBoundedTaskCandidate(
@@ -1016,6 +1059,7 @@ export async function executeBoundedTaskCandidate(
   }
 
   if (a2001Token && (
+    !observation.a2001UsageDetailsValid ||
     observation.inputTokens === undefined || observation.outputTokens === undefined ||
     observation.inputTokens !== a2001InputTokens ||
     observation.a2001UsageTotal !== observation.inputTokens + observation.outputTokens ||

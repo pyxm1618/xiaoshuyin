@@ -152,7 +152,8 @@ let h: Awaited<ReturnType<typeof buildHarness>>;
 let httpServer: Server;
 let localEndpointBase: string;
 let capturedRequests: Array<{ method: string | undefined; url: string | undefined; body: string; sha256: string }> = [];
-let responder: (reqBody: string) => { status: number; body: string };
+type LocalReply = { status: number; body: string };
+let responder: (reqBody: string) => LocalReply | Promise<LocalReply>;
 
 beforeAll(async () => {
   h = await buildHarness('s31-a2001-seam');
@@ -162,9 +163,10 @@ beforeAll(async () => {
     req.on('end', () => {
       const raw = Buffer.concat(chunks).toString('utf8');
       capturedRequests.push({ method: req.method, url: req.url, body: raw, sha256: sha256(raw) });
-      const reply = responder(raw);
-      res.writeHead(reply.status, { 'content-type': 'application/json' });
-      res.end(reply.body);
+      Promise.resolve().then(() => responder(raw)).then(reply => {
+        res.writeHead(reply.status, { 'content-type': 'application/json' });
+        res.end(reply.body);
+      }, error => res.destroy(error));
     });
   });
   httpServer.listen(0, '127.0.0.1');
@@ -907,5 +909,129 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
       }
       expect(capturedRequests).toHaveLength(1);
     }
+  });
+});
+
+function syntheticCandidate(request: AiTaskRequest): string {
+  return JSON.stringify({
+    candidate: {
+      candidate_action: 'general_advice', risk: { level: 'not_assessed', signals: [] },
+      missing_evidence: [], proposed_assertions: [],
+      response_policy: { mode: 'candidate_only', streaming_allowed: false },
+    },
+    sourceRefs: request.sources,
+  });
+}
+
+async function executeSyntheticA01(request: AiTaskRequest) {
+  const result = await prepareA2001Request({
+    request, route: A2001_ROUTE, orderedSources: A01_SOURCES, systemPrompt: A2001_SYSTEM_PROMPT,
+    endpointBaseUrl: localEndpointBase, nowMs: NOW_MS, allowControlledLoopback: true,
+  });
+  if (result.status !== 'PREPARED') throw new Error(result.reason);
+  const inputTokens = 1050;
+  const measurement = makeMeasurement(result.prepared, inputTokens,
+    { system: 971, framing: 6, crossBoundary: 2, current_question: 35, current_answer: 36, reply_to_repeat: 0 },
+    { current_question: 36, current_answer: 37, reply_to_repeat: 0 });
+  return executeA2001TaskCandidate({
+    pool: h.runtime, request, route: A2001_ROUTE, requiredSourceRefs: request.sources,
+    currentOwnerBinding: async () => request, chain: A2001_ROUTE.operationalBudget,
+    impact: 'ordinary', claimMs: 10_000,
+    budget: { inputTokens, outputTokens: 512, reservedOutputTokens: 512, maxContextTokens: 4608,
+      priorChainInputTokens: 0, priorChainOutputTokens: 0, priorChainCalls: 0, priorChainRetries: 0 },
+    spent: { amount: 0, currency: 'CNY', unit: 'per_call' },
+    estimate: computeA2001ConservativeEstimate(inputTokens)!.estimate,
+    a2001: { prepared: result.prepared, measurement },
+  });
+}
+
+describe('A2001 original usage and durable send evidence', () => {
+  it.each([
+    { label: 'compatible text details', usage: {
+      prompt_cache_hit_tokens: 50, prompt_cache_miss_tokens: 1000,
+      prompt_tokens_details: { text_tokens: 1050, cached_tokens: 50, image_tokens: 0 },
+      completion_tokens_details: { text_tokens: 104, reasoning_tokens: 0 },
+    }, valid: true },
+    { label: 'reasoning tokens', usage: {
+      completion_tokens_details: { text_tokens: 103, reasoning_tokens: 1 },
+    }, valid: false },
+    { label: 'unrecognized billing dimension', usage: {
+      extra_billable_tokens: 1,
+    }, valid: false },
+    { label: 'cache breakdown mismatch', usage: {
+      prompt_cache_hit_tokens: 50, prompt_cache_miss_tokens: 999,
+    }, valid: false },
+    { label: 'detail exceeding its total', usage: {
+      prompt_tokens_details: { cached_tokens: 1051 },
+    }, valid: false },
+  ])('checks $label against the admitted non-thinking format', async ({ usage, valid }) => {
+    const request = await seedA2001Run(A01_SOURCES);
+    const response = JSON.parse(completionJson(syntheticCandidate(request), 1050, 104));
+    Object.assign(response.usage, usage);
+    capturedRequests = [];
+    responder = () => ({ status: 200, body: JSON.stringify(response) });
+    const result = await executeSyntheticA01(request);
+    const { rows: [row] } = await h.inspectRun(request.runId);
+    expect(capturedRequests).toHaveLength(1);
+    if (valid) expect(result.status).toBe('SUCCESS');
+    else expect(result).toEqual({ status: 'FAILED', reason: 'INVALID_CANDIDATE' });
+    expect(row).toMatchObject({
+      status: valid ? 'SUCCESS' : 'FAILED', send_state: 'CONFIRMED', attempt_state: 'RESPONSE',
+      measured_input_tokens: 1050, measured_output_tokens: 104,
+    });
+  });
+
+  it('orders a lawful cancellation after the POST starts and records its observed send', async () => {
+    const request = await seedA2001Run(A01_SOURCES);
+    const postArrived = Promise.withResolvers<void>();
+    const sendHeaders = Promise.withResolvers<void>();
+    const body = completionJson(syntheticCandidate(request), 1050, 104);
+    capturedRequests = [];
+    responder = async () => {
+      postArrived.resolve();
+      await sendHeaders.promise;
+      return { status: 200, body };
+    };
+    let cancellation: ReturnType<typeof transitionTaskRun> | undefined;
+    const execution = executeSyntheticA01(request);
+    let blockedOnDispatch = false;
+    try {
+      await Promise.race([postArrived.promise, execution.then(() => { throw new Error('ended before local POST'); })]);
+      const { rows: [claim] } = await h.admin.query(
+        'SELECT claim_generation, claim_token FROM public.ai_runs WHERE id = $1', [request.runId],
+      );
+      cancellation = transitionTaskRun(h.runtime, {
+        runId: request.runId, messageId: request.messageId, caseId: request.caseId,
+        familyId: request.familyId, accountId: request.actorAccountId, personId: request.actorPersonId,
+        purpose: request.purpose,
+      }, {
+        kind: 'FINISH', attempt: 1, status: 'INTERRUPTED', reason: 'CANCELLED',
+        fence: { generation: claim.claim_generation, token: claim.claim_token },
+      });
+      const deadline = performance.now() + 2_000;
+      while (!blockedOnDispatch && performance.now() < deadline) {
+        const { rows: [observation] } = await h.admin.query(`
+          SELECT EXISTS (
+            SELECT 1 FROM pg_stat_activity
+            WHERE usename = 'xiaoshuyin_app' AND query LIKE '%app.transition_ai_task_run%' AND wait_event_type = 'Lock'
+              AND cardinality(pg_blocking_pids(pid)) > 0
+          ) AS waiting
+        `);
+        blockedOnDispatch = observation.waiting;
+        if (!blockedOnDispatch) await new Promise(resolve => setTimeout(resolve, 10));
+      }
+    } finally {
+      sendHeaders.resolve();
+    }
+    const [result, cancelled] = await Promise.all([execution, cancellation]);
+    const { rows: [row] } = await h.inspectRun(request.runId);
+    expect(blockedOnDispatch).toBe(true);
+    expect(capturedRequests).toHaveLength(1);
+    expect(result.status).toBe('LOST');
+    expect(cancelled?.state).toBe('INTERRUPTED');
+    expect(row).toMatchObject({
+      status: 'INTERRUPTED', outcome_reason: 'CANCELLED', send_state: 'CONFIRMED',
+      attempt_state: 'UNKNOWN', started_at: expect.any(Date),
+    });
   });
 });

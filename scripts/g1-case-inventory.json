@@ -3561,7 +3561,7 @@
     ["Provenance Provider Validation (T051)","member relay + valid family provider → 201"],
     ["Provenance Provider Validation (T051)","no-account ADULT SELF_STATEMENT about self → 201"]
   ] },
-  "tests/integration/ai-task-runtime-a2001-seam.test.ts": { "sourceSha256": "7b5fd47527996b7d7ff93ff9009c394fcf17de85fbcd97acd41116e1439bf7b0", "cases": [
+  "tests/integration/ai-task-runtime-a2001-seam.test.ts": { "sourceSha256": "78eaa86a9a0a36f66d108ee915b780ba2cb3bce14b01aa0a4aeea0a26a0a4c3f", "cases": [
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks caller mutation after measurement at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks database cancellation at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks foreign first use at the A2001 boundary"],
@@ -3576,7 +3576,13 @@
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","executes P02 (4094 exact cap boundary) with exact byte match, single local HTTP POST and real PG evidence"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","refuses P02 next-K (4113), honors pre-dispatch cancellation and validates unclear/reply_declined candidates"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","refuses caller-only token counts, prepared replay, body drift and cap overflow with 0 HTTP POSTs"],
-    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","rejects duplicate sourceRefs, duplicate JSON keys, input usage mismatch and output overflow after response without returning a candidate"]
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","rejects duplicate sourceRefs, duplicate JSON keys, input usage mismatch and output overflow after response without returning a candidate"],
+    ["A2001 original usage and durable send evidence","checks 'cache breakdown mismatch' against the admitted non-thinking format"],
+    ["A2001 original usage and durable send evidence","checks 'compatible text details' against the admitted non-thinking format"],
+    ["A2001 original usage and durable send evidence","checks 'detail exceeding its total' against the admitted non-thinking format"],
+    ["A2001 original usage and durable send evidence","checks 'reasoning tokens' against the admitted non-thinking format"],
+    ["A2001 original usage and durable send evidence","checks 'unrecognized billing dimension' against the admitted non-thinking format"],
+    ["A2001 original usage and durable send evidence","orders a lawful cancellation after the POST starts and records its observed send"]
   ] },
   "tests/integration/ai-task-runtime-lifecycle.test.ts": { "sourceSha256": "95c4b6a6315263d0cffe7661c5ae44f2608bdb8f92ee95f552dfd33241dd3656", "cases": [
     ["persistent task run transitions","accepts and preserves exact pins and rejects invalid pins in the database"],
