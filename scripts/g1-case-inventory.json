@@ -1539,6 +1539,10 @@
     ["Database Constraints","same (actor, command, key) second insert rejected"],
     ["Database Constraints","same person cannot create second family (UNIQUE created_by_person_id)"]
   ] },
+  "tests/db/current-goal-read.test.ts": { "sourceSha256": "5f73c0320e8b2ffcc605199595c32b1253b140812a40f141771fb0e6e78a3405", "cases": [
+    ["enforces private ACLs on 059/077 predicates and exposes only the finite proof bridge to xiaoshuyin_app"],
+    ["verifies exact proof envelope, cleans up transient guards on pass/fail/NOWAIT conflict, and rejects forged/replayed/cross-scope inputs"]
+  ] },
   "tests/db/dense-retrieval.integration.test.ts": { "sourceSha256": "faeccc6e6c3a43996579831646c7e9028eb78e3fa8dd1d718a8e15195d896ef2", "cases": [
     ["Slice 24 current Case admission","admits the exact visible cohort under 017 authority and rejects drift and missing facts"],
     ["Slice 24 projection schema","binds the applied SQL bytes and rejects an unknown version and malformed projection rows"],
@@ -1907,7 +1911,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "3c46707b3e2fddcb4d150f245fd5a4b00d069df6dd83288d3ffc98e45f63c8d4", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "43b8644832764a652e49a26d0286b362143f1ab137068cb10b97de8ddb687e6f", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
     ["Migration Execution Atomicity (E1 Finding #16)","deterministic metadata registration failure through real production runner rolls back DDL completely"],
     ["Migration Execution Atomicity (E1 Finding #16)","existing database upgrade preserves 001-003 applied timestamps and transitions legacy rows to LEGACY_BASELINE"],
@@ -3947,6 +3951,10 @@
     ["Current Family Determinism (G11)","guardian consent grant → 409 on ambiguity"],
     ["Current Family Determinism (G11)","guardian consent request → 409 on ambiguity"]
   ] },
+  "tests/integration/current-goal-read.test.ts": { "sourceSha256": "32434dec82b85003cace2c04ad04d712c506e88adc02b4114c428f865396996d", "cases": [
+    ["gates protected 059 confirmation behind the finite bridge, checks expiry & DB clock skew, and proves two-winner concurrency with zero writes"],
+    ["serves GET /api/v1/cases/:id/goals/current with strict disclosure, NEEDS_REVIEW preservation, old-F binding separation, no HEAD, and zero business writes"]
+  ] },
   "tests/integration/dense-sparse-hybrid-retrieval.test.ts": { "sourceSha256": "41877e728cce593c6d211c88fe4caae226b0748bf2a1afccd42dde2fad2dccfe", "cases": [
     ["Slice 26 actual owner seam and processing","uses current permission and hard filters for a paired round, exact rerank and later revocation"],
     ["Slice 26 transaction-local paired ranking","rejects malformed or mismatched normalized provider items before ranking"],
@@ -4955,7 +4963,7 @@
     ["Generated OpenAPI — Slice 4 participation surface","keeps the frozen state enum"],
     ["Generated OpenAPI — Slice 4 participation surface","public invite projection excludes private identifiers"]
   ] },
-  "tests/integration/openapi-runtime-drift.test.ts": { "sourceSha256": "ab7d2616df5a3556f5b51001b6290bff0346a00d4c0205461a9b2876219bb55a", "cases": [
+  "tests/integration/openapi-runtime-drift.test.ts": { "sourceSha256": "21db79cd5172e129497389ef008a4330137af988ca8b516b3075d9e1da428910", "cases": [
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","B04-38-C publishes a non-any A1001 input component without narrowing generic responses"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Case operations stay mechanically aligned"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"]
@@ -4976,7 +4984,7 @@
     ["OpenAPI semantic normalizer (T097)","keeps const-only, nullable+const and a true null union pairwise distinct"],
     ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "3b3bd169ace0bcbbc3d815911224a0969cc191c052ceaf5556e0b26462f0c165", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "4c284c8ebd2555676a96e530934c707370e18a4c961cfa48fcf3bf98806eb6ea", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],

@@ -12,6 +12,7 @@ import {
   assertGoalDependenciesCoverProblemFormulation,
   bumpCaseVersionWithoutPhaseChange,
   assertGoalResponsibilityEvidence,
+  canonicalEvidenceRefs,
   caseVersionEtag,
   confirmGoalTransition,
   getSceneNodeState,
@@ -20,6 +21,8 @@ import {
   hashPayload,
   insertGoalAudit,
   insertGoalVersion,
+  isProblemFormulationAuthoritativeExecutionBasis,
+  listFormulationAccessibleEvidenceRefs,
   lockActiveGoal,
   lockCaseForProblemFormulation,
   lockCurrentProblemFormulation,
@@ -33,9 +36,16 @@ import {
   supersedeGoalVersion,
   validateGoalContract,
   type DependencyRef,
+  type EvidenceRef,
+  type GoalConfirmationState,
   type GoalContractInput,
   type GoalDependencyRef,
+  type GoalLifecycleStatus,
+  type GoalParticipantResponsibility,
+  type GoalReviewState,
   type GoalRow,
+  type ProblemFormulationReviewState,
+  type ProblemFormulationStatus,
 } from '@xiaoshuyin/domain';
 import {
   assertMinorProcessingAllowed,
@@ -47,15 +57,26 @@ import {
   lockGuardianConsentChainHead,
   type AgeBand,
 } from '@xiaoshuyin/compliance';
+import { withAuthorizedCaseRead } from '../auth/case-read-release.js';
 import { withRlsTransaction } from '../db/tx.js';
-import { isKnownAuthorizationDenial, requireFamilyAction } from '../authz.js';
+import { decideFamilyAction, isKnownAuthorizationDenial, requireFamilyAction } from '../authz.js';
 import {
   runIdempotentCommandInTransaction,
   type CommandOutcome,
 } from '../idempotency.js';
 import { toHttpError } from '../plugins/error-handler.js';
 import { readDigitalUseSolutionStageBasis } from './digital-use-case-lifecycle.js';
-import { isUsableProblemFormulationExecutionBasis } from './problem-formulations.js';
+import {
+  GOAL_CURRENT_READ_PROOF_PROTOCOL,
+  signGoalCurrentReadProof,
+} from './goal-responsibility.js';
+import {
+  isUsableProblemFormulationExecutionBasis,
+  lockCurrentProblemFormulationForRead,
+  lockExactProblemFormulationForRead,
+  readCurrentFormulationDisclosure,
+  readExactFormulationDisclosure,
+} from './problem-formulations.js';
 
 export interface GoalServiceActor {
   accountId: string;
@@ -335,9 +356,10 @@ async function assertGoalEvidence(
     actorPersonId: string;
     contract: GoalContractInput;
     formulationDependencies: readonly DependencyRef[];
+    asOf?: Date;
   }
-): Promise<void> {
-  const { caseId, contract } = input;
+): Promise<Date | null> {
+  const { caseId, contract, asOf } = input;
   const actorPersonId = input.actorPersonId.toLowerCase();
   const ownResponsibilities = contract.participantResponsibilities.filter(
     (responsibility) => responsibility.personId.toLowerCase() === actorPersonId
@@ -367,24 +389,36 @@ async function assertGoalEvidence(
   // This is only a shape check. 059 validates the persisted row on SAVE and
   // the existing 037/044 transition validates it on CONFIRM. Marked sources
   // remain inaccessible to the generic Evidence readers below.
-  await revalidateStoredEvidenceDependencies(tx, caseId, contract.dependencyRefs.filter(
+  const nonProtectedDependencyRefs = contract.dependencyRefs.filter(
     (dependency) => dependency.type !== 'EVIDENCE' ||
       dependency.evidence.type !== 'ASSERTION' ||
       !protectedCandidates.has(dependency.evidence.id.toLowerCase())
-  ));
+  );
+  await revalidateStoredEvidenceDependencies(tx, caseId, nonProtectedDependencyRefs, asOf);
 
-  const resolved = await resolveEvidenceRefs(tx, caseId, contract.baselineRefs);
+  const nonProtectedEvidenceRefs = canonicalEvidenceRefs([
+    ...contract.baselineRefs,
+    ...nonProtectedDependencyRefs.flatMap((dep) => (dep.type === 'EVIDENCE' ? [dep.evidence] : [])),
+  ]);
+  const resolved = await resolveEvidenceRefs(tx, caseId, nonProtectedEvidenceRefs, asOf);
   if (resolved.missing.length > 0) {
     throw httpError(
       'VALIDATION_ERROR',
       'Goal Evidence reference is missing or cross-Case'
     );
   }
+  let earliestExpiry: Date | null = null;
   for (const member of resolved.members.values()) {
     if (!member.usable) {
       throw httpError('CASE_PHASE_CONFLICT', 'Goal Evidence is stale');
     }
+    if (member.validUntil !== null) {
+      if (earliestExpiry === null || member.validUntil.getTime() < earliestExpiry.getTime()) {
+        earliestExpiry = member.validUntil;
+      }
+    }
   }
+  return earliestExpiry;
 }
 
 async function assertGoalPackageDependencies(
@@ -426,8 +460,9 @@ async function assertStoredGoalCurrent(
       version: number;
       dependency_refs: DependencyRef[];
     };
+    asOf?: Date;
   }
-): Promise<GoalContractInput> {
+): Promise<{ contract: GoalContractInput; earliestExpiry: Date | null }> {
   if (
     input.goal.lifecycle_status !== 'ACTIVE' ||
     input.goal.confirmation_state !== 'UNCONFIRMED'
@@ -438,11 +473,12 @@ async function assertStoredGoalCurrent(
   const contract = goalContractFromRow(input.goal);
   validateGoalContract(contract);
   assertExactFormulation(input.formulation, contract);
-  await assertGoalEvidence(tx, {
+  const earliestExpiry = await assertGoalEvidence(tx, {
     caseId: input.caseId,
     actorPersonId: input.actorPersonId,
     contract,
     formulationDependencies: input.formulation.dependency_refs,
+    ...(input.asOf !== undefined ? { asOf: input.asOf } : {}),
   });
   await assertGoalDependencyConsents(tx, contract.dependencyRefs);
   await assertGoalPackageDependencies(tx, input.caseId, contract.dependencyRefs);
@@ -451,7 +487,7 @@ async function assertStoredGoalCurrent(
     throw httpError('CASE_PHASE_CONFLICT', 'Goal version is stale');
   }
 
-  return contract;
+  return { contract, earliestExpiry };
 }
 
 async function assertA2010Completed(
@@ -744,4 +780,524 @@ export async function confirmGoal(
   } catch (error) {
     return rethrowKnown(error);
   }
+}
+
+export type CurrentFormulationReadSummary =
+  | {
+      state: 'AVAILABLE';
+      formulationId: string;
+      formulationVersion: number;
+      status: ProblemFormulationStatus;
+      reviewState: ProblemFormulationReviewState;
+    }
+  | { state: 'UNAVAILABLE' };
+
+export type BoundFormulationReadSummary =
+  | {
+      state: 'AVAILABLE';
+      formulationId: string;
+      formulationVersion: number;
+    }
+  | { state: 'UNAVAILABLE' };
+
+export interface GoalReadContent {
+  targetDescription: string;
+  observationMethod: string;
+  observationWindow: string;
+  protectiveConditions: string[];
+  parentActions: string[];
+  reviewPoint: string;
+  baselineRefs:
+    | { state: 'AVAILABLE'; value: EvidenceRef[] }
+    | { state: 'MASKED' };
+  dependencyRefs:
+    | { state: 'AVAILABLE'; value: GoalDependencyRef[] }
+    | { state: 'MASKED' };
+  participantResponsibilities:
+    | { state: 'AVAILABLE'; value: GoalParticipantResponsibility[] }
+    | { state: 'MASKED' };
+}
+
+export type GoalConfirmationReadSummary =
+  | {
+      state: 'AVAILABLE';
+      confirmedBy: string;
+      confirmedAt: string;
+    }
+  | { state: 'UNAVAILABLE' };
+
+export type GoalReadSummary =
+  | { state: 'ABSENT' }
+  | { state: 'MASKED' }
+  | {
+      state: 'PRESENT';
+      goalId: string;
+      goalVersion: number;
+      lifecycleStatus: 'ACTIVE';
+      confirmationState: GoalConfirmationState;
+      reviewState: GoalReviewState;
+      boundFormulation: BoundFormulationReadSummary;
+      content:
+        | { state: 'AVAILABLE'; value: GoalReadContent }
+        | { state: 'MASKED' };
+      confirmation: GoalConfirmationReadSummary;
+    };
+
+export type GoalSaveReadDecision =
+  | {
+      decision: 'ALLOWED';
+      basis: {
+        caseVersion: number;
+        formulationId: string;
+        formulationVersion: number;
+      };
+    }
+  | { decision: 'BLOCKED' }
+  | { decision: 'UNKNOWN' };
+
+export type GoalConfirmReadDecision =
+  | {
+      decision: 'ALLOWED';
+      basis: {
+        caseVersion: number;
+        goalId: string;
+        goalVersion: number;
+      };
+    }
+  | { decision: 'BLOCKED' }
+  | { decision: 'UNKNOWN' };
+
+export interface CurrentGoalReadView {
+  caseId: string;
+  caseVersion: number;
+  currentFormulation: CurrentFormulationReadSummary;
+  goal: GoalReadSummary;
+  save: GoalSaveReadDecision;
+  confirm: GoalConfirmReadDecision;
+}
+
+export interface GetCurrentGoalViewInput {
+  pool: pg.Pool;
+  actor: { accountId: string | null | undefined; personId: string | null | undefined } | null | undefined;
+  authorizationHeader: string | undefined;
+  sessionSecret: string;
+  caseId: string;
+}
+
+function isExpectedBusinessRejection(error: unknown): boolean {
+  if (error instanceof GoalRuntimeError) return true;
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'statusCode' in error &&
+    typeof (error as { statusCode: unknown }).statusCode === 'number'
+  ) {
+    const status = (error as { statusCode: number }).statusCode;
+    return status >= 400 && status < 500 && status !== 401;
+  }
+  return false;
+}
+
+function isProofInvalidError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { code?: unknown }).code === '42501'
+  );
+}
+
+async function isFamilyGoalActionAllowed(
+  tx: pg.PoolClient,
+  input: {
+    accountId: string;
+    personId: string;
+    familyId: string;
+    caseId: string;
+    action: 'CASE_SAVE_GOAL' | 'CASE_CONFIRM_GOAL';
+  }
+): Promise<boolean> {
+  const decision = await decideFamilyAction(tx, {
+    accountId: input.accountId,
+    personId: input.personId,
+    familyId: input.familyId,
+    caseId: input.caseId,
+    action: input.action,
+    purpose: 'FAMILY_MANAGEMENT',
+    resource: { type: 'CASE', familyId: input.familyId, caseId: input.caseId },
+  });
+  return decision.decision === 'ALLOW';
+}
+
+async function isConsentDependencyDisclosable(
+  tx: pg.PoolClient,
+  familyId: string,
+  refs: readonly GoalDependencyRef[]
+): Promise<boolean> {
+  for (const dep of refs) {
+    if (dep.type !== 'CONSENT') continue;
+    const row = await getConsentRecordForGate(tx, dep.id);
+    if (!row || (typeof row.family_id === 'string' && row.family_id !== familyId)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+async function buildGoalContentDisclosure(
+  tx: pg.PoolClient,
+  input: {
+    familyId: string;
+    caseId: string;
+    actorPersonId: string;
+    goal: GoalRow;
+    boundFormulationDisclosable: boolean;
+  }
+): Promise<{ state: 'AVAILABLE'; value: GoalReadContent } | { state: 'MASKED' }> {
+  const { goal, actorPersonId, caseId, familyId, boundFormulationDisclosable } = input;
+  if (!boundFormulationDisclosable || goal.saved_by_person_id !== actorPersonId) {
+    return { state: 'MASKED' };
+  }
+
+  const baselineCanonical = canonicalEvidenceRefs(goal.baseline_refs);
+  const accessibleBaseline = await listFormulationAccessibleEvidenceRefs(
+    tx,
+    caseId,
+    baselineCanonical
+  );
+  if (accessibleBaseline.length !== baselineCanonical.length) {
+    return { state: 'MASKED' };
+  }
+
+  const hasProtectedResponsibility = goal.participant_responsibilities.some(
+    (item) => item.personId.toLowerCase() !== actorPersonId.toLowerCase()
+  );
+
+  const depEvidenceCanonical = canonicalEvidenceRefs(
+    goal.dependency_refs.flatMap((dep) => (dep.type === 'EVIDENCE' ? [dep.evidence] : []))
+  );
+  const accessibleDepEvidence =
+    hasProtectedResponsibility || depEvidenceCanonical.length === 0
+      ? []
+      : await listFormulationAccessibleEvidenceRefs(tx, caseId, depEvidenceCanonical);
+
+  const dependencyRefs: GoalReadContent['dependencyRefs'] =
+    !hasProtectedResponsibility &&
+    accessibleDepEvidence.length === depEvidenceCanonical.length &&
+    (await isConsentDependencyDisclosable(tx, familyId, goal.dependency_refs))
+      ? { state: 'AVAILABLE', value: goal.dependency_refs }
+      : { state: 'MASKED' };
+
+  let participantResponsibilities: GoalReadContent['participantResponsibilities'] = {
+    state: 'MASKED',
+  };
+  if (goal.participant_responsibilities.length === 0) {
+    participantResponsibilities = { state: 'AVAILABLE', value: [] };
+  } else if (!hasProtectedResponsibility) {
+    const respEvidenceCanonical = canonicalEvidenceRefs(
+      goal.participant_responsibilities.flatMap((item) => item.evidenceRefs)
+    );
+    const accessibleRespEvidence = await listFormulationAccessibleEvidenceRefs(
+      tx,
+      caseId,
+      respEvidenceCanonical
+    );
+    if (accessibleRespEvidence.length === respEvidenceCanonical.length) {
+      participantResponsibilities = {
+        state: 'AVAILABLE',
+        value: goal.participant_responsibilities,
+      };
+    }
+  }
+
+  return {
+    state: 'AVAILABLE',
+    value: {
+      targetDescription: goal.target_description,
+      observationMethod: goal.observation_method,
+      observationWindow: goal.observation_window,
+      protectiveConditions: goal.protective_conditions,
+      parentActions: goal.parent_actions,
+      reviewPoint: goal.review_point,
+      baselineRefs: { state: 'AVAILABLE', value: goal.baseline_refs },
+      dependencyRefs,
+      participantResponsibilities,
+    },
+  };
+}
+
+export async function getCurrentGoalView(
+  input: GetCurrentGoalViewInput
+): Promise<CurrentGoalReadView> {
+  return withAuthorizedCaseRead({
+    pool: input.pool,
+    actor: input.actor,
+    authorizationHeader: input.authorizationHeader,
+    sessionSecret: input.sessionSecret,
+    caseId: input.caseId,
+    callback: async (ctx) => {
+      const { tx, actor, familyId, caseRow, tokenPayload } = ctx;
+
+      // Acquire downstream locks in canonical Family -> Case -> F -> Goal order
+      // before sampling the unified DB clock_timestamp().
+      const rawCurrentFormulation = await lockCurrentProblemFormulationForRead(tx, caseRow.id);
+      const activeGoal = await lockActiveGoal(tx, caseRow.id);
+      const rawBoundFormulation =
+        activeGoal === null
+          ? null
+          : rawCurrentFormulation !== null &&
+              activeGoal.problem_formulation_id === rawCurrentFormulation.id &&
+              activeGoal.problem_formulation_version === rawCurrentFormulation.version
+            ? rawCurrentFormulation
+            : await lockExactProblemFormulationForRead(
+                tx,
+                caseRow.id,
+                activeGoal.problem_formulation_id,
+                activeGoal.problem_formulation_version
+              );
+
+      const { transactionId, releaseAt } = await ctx.sampleReleaseClock();
+
+      const currentFormulationResult = await readCurrentFormulationDisclosure(tx, {
+        caseId: caseRow.id,
+        row: rawCurrentFormulation,
+        releaseAt,
+      });
+      const currentFormulation: CurrentFormulationReadSummary =
+        currentFormulationResult.state === 'AVAILABLE'
+          ? {
+              state: 'AVAILABLE',
+              formulationId: currentFormulationResult.formulationId,
+              formulationVersion: currentFormulationResult.formulationVersion,
+              status: currentFormulationResult.status,
+              reviewState: currentFormulationResult.reviewState,
+            }
+          : { state: 'UNAVAILABLE' };
+
+      const boundFormulationResult =
+        activeGoal === null
+          ? null
+          : await readExactFormulationDisclosure(tx, {
+              caseId: caseRow.id,
+              formulationId: activeGoal.problem_formulation_id,
+              formulationVersion: activeGoal.problem_formulation_version,
+              row: rawBoundFormulation,
+              releaseAt,
+            });
+      const boundFormulation: BoundFormulationReadSummary =
+        boundFormulationResult?.state === 'AVAILABLE'
+          ? {
+              state: 'AVAILABLE',
+              formulationId: boundFormulationResult.formulationId,
+              formulationVersion: boundFormulationResult.formulationVersion,
+            }
+          : { state: 'UNAVAILABLE' };
+
+      let goalSummary: GoalReadSummary;
+      if (activeGoal === null) {
+        goalSummary = { state: 'ABSENT' };
+      } else if (activeGoal.lifecycle_status !== 'ACTIVE') {
+        goalSummary = { state: 'MASKED' };
+      } else {
+        const content = await buildGoalContentDisclosure(tx, {
+          familyId,
+          caseId: caseRow.id,
+          actorPersonId: actor.personId,
+          goal: activeGoal,
+          boundFormulationDisclosable: boundFormulation.state === 'AVAILABLE',
+        });
+
+        const confirmation: GoalConfirmationReadSummary =
+          activeGoal.confirmation_state === 'CONFIRMED' &&
+          activeGoal.confirmed_by_person_id === actor.personId &&
+          activeGoal.confirmed_at !== null
+            ? {
+                state: 'AVAILABLE',
+                confirmedBy: activeGoal.confirmed_by_person_id,
+                confirmedAt: activeGoal.confirmed_at.toISOString(),
+              }
+            : { state: 'UNAVAILABLE' };
+
+        goalSummary = {
+          state: 'PRESENT',
+          goalId: activeGoal.goal_id,
+          goalVersion: activeGoal.version,
+          lifecycleStatus: 'ACTIVE',
+          confirmationState: activeGoal.confirmation_state,
+          reviewState: activeGoal.review_state,
+          boundFormulation,
+          content,
+          confirmation,
+        };
+      }
+
+      const canSaveAction = await isFamilyGoalActionAllowed(tx, {
+        accountId: actor.accountId,
+        personId: actor.personId,
+        familyId,
+        caseId: caseRow.id,
+        action: 'CASE_SAVE_GOAL',
+      });
+      const canConfirmAction = await isFamilyGoalActionAllowed(tx, {
+        accountId: actor.accountId,
+        personId: actor.personId,
+        familyId,
+        caseId: caseRow.id,
+        action: 'CASE_CONFIRM_GOAL',
+      });
+
+      const caseEligibleForGoals =
+        caseRow.status === 'OPEN' && caseRow.phase === 'GOALS' && caseRow.is_primary === true;
+      const processingPersonIds = await resolveGoalProcessingPersonIds(tx, {
+        actorPersonId: actor.personId,
+        caseId: caseRow.id,
+        caseCreatorPersonId: caseRow.created_by_person_id,
+      });
+
+      let complianceAllowed = true;
+      try {
+        await assertGoalCompliance(tx, processingPersonIds);
+      } catch (err) {
+        if (!isExpectedBusinessRejection(err)) throw err;
+        complianceAllowed = false;
+      }
+
+      let saveDecision: GoalSaveReadDecision;
+      if (
+        !canSaveAction ||
+        !caseEligibleForGoals ||
+        activeGoal?.confirmation_state === 'CONFIRMED' ||
+        rawCurrentFormulation === null ||
+        !isProblemFormulationAuthoritativeExecutionBasis(rawCurrentFormulation)
+      ) {
+        saveDecision = { decision: 'BLOCKED' };
+      } else if (currentFormulationResult.state !== 'AVAILABLE') {
+        saveDecision = { decision: 'UNKNOWN' };
+      } else if (!currentFormulationResult.executionBasisUsable || !complianceAllowed) {
+        saveDecision = { decision: 'BLOCKED' };
+      } else {
+        ctx.registerNonProtectedExpiry(currentFormulationResult.earliestEvidenceExpiry);
+        saveDecision = {
+          decision: 'ALLOWED',
+          basis: {
+            caseVersion: caseRow.version,
+            formulationId: currentFormulationResult.formulationId,
+            formulationVersion: currentFormulationResult.formulationVersion,
+          },
+        };
+      }
+
+      let confirmDecision: GoalConfirmReadDecision;
+      if (
+        activeGoal === null ||
+        !canConfirmAction ||
+        !caseEligibleForGoals ||
+        activeGoal.lifecycle_status !== 'ACTIVE' ||
+        activeGoal.confirmation_state !== 'UNCONFIRMED' ||
+        activeGoal.review_state !== 'CURRENT' ||
+        rawCurrentFormulation === null ||
+        !isProblemFormulationAuthoritativeExecutionBasis(rawCurrentFormulation)
+      ) {
+        confirmDecision = { decision: 'BLOCKED' };
+      } else if (currentFormulationResult.state !== 'AVAILABLE') {
+        confirmDecision = { decision: 'UNKNOWN' };
+      } else if (!currentFormulationResult.executionBasisUsable || !complianceAllowed) {
+        confirmDecision = { decision: 'BLOCKED' };
+      } else {
+        let nonProtectedGoalExpiry: Date | null = null;
+        let gatesOk = true;
+        let needsUnknown = false;
+
+        try {
+          const { earliestExpiry } = await assertStoredGoalCurrent(tx, {
+            caseId: caseRow.id,
+            actorPersonId: actor.personId,
+            goal: activeGoal,
+            formulation: currentFormulationResult.row,
+            asOf: releaseAt,
+          });
+          nonProtectedGoalExpiry = earliestExpiry;
+          await assertA2010Completed(tx, caseRow.id);
+        } catch (err) {
+          if (!isExpectedBusinessRejection(err)) throw err;
+          gatesOk = false;
+        }
+
+        if (gatesOk) {
+          const hasProtected = activeGoal.participant_responsibilities.some(
+            (item) => item.personId.toLowerCase() !== actor.personId.toLowerCase()
+          );
+          if (hasProtected) {
+            const payload = JSON.stringify({
+              protocol: GOAL_CURRENT_READ_PROOF_PROTOCOL,
+              command: 'VERIFY_CURRENT_GOAL_READ_PROOF',
+              accountId: actor.accountId,
+              personId: actor.personId,
+              sessionEpoch: tokenPayload.epoch,
+              sessionExp: tokenPayload.exp,
+              familyId,
+              caseId: caseRow.id,
+              caseVersion: caseRow.version,
+              goalId: activeGoal.goal_id,
+              goalVersion: activeGoal.version,
+              transactionId,
+              releaseAt: releaseAt.toISOString(),
+              issuedAt: releaseAt.toISOString(),
+              expiresAt: new Date(
+                Math.min(releaseAt.getTime() + 30_000, tokenPayload.exp * 1000)
+              ).toISOString(),
+            });
+            const signed = signGoalCurrentReadProof(payload);
+            if (!signed) {
+              needsUnknown = true;
+            } else {
+              try {
+                const { rows } = await tx.query<{ ok: boolean }>(
+                  'SELECT app.verify_goal_current_read_protected_proof($1::text, $2::text, $3::bytea) AS ok',
+                  [signed.keyId, payload, signed.mac]
+                );
+                if (rows[0]?.ok !== true) {
+                  gatesOk = false;
+                }
+              } catch (err) {
+                if (isProofInvalidError(err)) {
+                  if (Date.now() >= tokenPayload.exp * 1000) {
+                    throw httpError('UNAUTHENTICATED');
+                  }
+                  needsUnknown = true;
+                } else {
+                  throw err;
+                }
+              }
+            }
+          }
+        }
+
+        if (!gatesOk) {
+          confirmDecision = { decision: 'BLOCKED' };
+        } else if (needsUnknown) {
+          confirmDecision = { decision: 'UNKNOWN' };
+        } else {
+          ctx.registerNonProtectedExpiry(currentFormulationResult.earliestEvidenceExpiry);
+          ctx.registerNonProtectedExpiry(nonProtectedGoalExpiry);
+          confirmDecision = {
+            decision: 'ALLOWED',
+            basis: {
+              caseVersion: caseRow.version,
+              goalId: activeGoal.goal_id,
+              goalVersion: activeGoal.version,
+            },
+          };
+        }
+      }
+
+      return {
+        caseId: caseRow.id,
+        caseVersion: caseRow.version,
+        currentFormulation,
+        goal: goalSummary,
+        save: saveDecision,
+        confirm: confirmDecision,
+      };
+    },
+  });
 }
