@@ -1010,6 +1010,13 @@
     ["T2808 A2001 controlled real-route admission","resolves the admitted route ELIGIBLE only for controlled synthetic use"],
     ["T2808 A2001 controlled real-route admission","seals the admitted route with the independent oracle"]
   ] },
+  "tests/ai/task-runtime-a2001-seam.test.ts": { "sourceSha256": "8dd73c3673a55c81cc12d4a6bcfe49a2d2f4775fda71a8a51a548074f9ff840d", "cases": [
+    ["A2001 exact dispatch seam unit checks","enforces strict v3 acceptance including unclear/missing_evidence coupling, duplicate sourceRefs and duplicate JSON keys"],
+    ["A2001 exact dispatch seam unit checks","pins the exact prompt, generation schema and acceptance schema delta"],
+    ["A2001 exact dispatch seam unit checks","refuses prompt drift, arbitrary endpoints, expired sessions and framing marker collisions"],
+    ["A2001 exact dispatch seam unit checks","serializes A01 with zero network calls, exact frozen SHA-256 and max_completion_tokens=502"],
+    ["A2001 exact dispatch seam unit checks","verifies exact measurements, conservative 512-output reservation and cap/format rejections"]
+  ] },
   "tests/ai/task-runtime-budget-candidate.test.ts": { "sourceSha256": "08a72475cb48f984bf4d4db0a3bd895f2443666ddae92e7619af707cf87432a4", "cases": [
     ["bounded task mechanics","compares decimal spend 0 plus -0 against cap 1"],
     ["bounded task mechanics","compares decimal spend 0 plus Infinity against cap 1"],
@@ -1063,10 +1070,10 @@
     ["A2 real AI SDK bounded execution","terminalizes after a second proven no-send failure without a third call"],
     ["A2 real AI SDK bounded execution","treats a fresh authoritative binding mismatch as STALE before dispatch"]
   ] },
-  "tests/architecture/ai-task-runtime-scope.test.ts": { "sourceSha256": "fb99e9012bc42edc6940a573fc8924be4fdf9d18e4e4e66a54bef65f3ce374ca", "cases": [
-    ["A2 task-runtime SDK scope","is the only production module that imports the AI SDK, and never its test transport"],
+  "tests/architecture/ai-task-runtime-scope.test.ts": { "sourceSha256": "ab5eb09bf3336e0ea156661f417ef7f40f299e0c4bcc9d701bf14dbca7f501e7", "cases": [
+    ["A2 task-runtime SDK scope","is the only production module that imports the AI SDK or admitted @ai-sdk/openai-compatible, and never its test transport"],
     ["A2 task-runtime SDK scope","keeps the bounded execution module unwired from any production route or composition root"],
-    ["A2 task-runtime SDK scope","pins exactly one AI SDK dependency and disables SDK autonomy at the call site"]
+    ["A2 task-runtime SDK scope","pins only admitted AI SDK dependencies and disables SDK autonomy at the call site"]
   ] },
   "tests/architecture/authorization-contract-confirmation-owner.test.ts": { "sourceSha256": "5b9209da45ffb958eb9c47d8438953914c07963fc711c510088dc98845025912", "cases": [
     ["Authorization owner narrow Contract-confirmation architecture","does not smuggle Contract confirmation into generic Case or Participation actions"],
@@ -3528,6 +3535,14 @@
     ["Provenance Provider Validation (T051)","member relay + non-family provider → 422"],
     ["Provenance Provider Validation (T051)","member relay + valid family provider → 201"],
     ["Provenance Provider Validation (T051)","no-account ADULT SELF_STATEMENT about self → 201"]
+  ] },
+  "tests/integration/ai-task-runtime-a2001-seam.test.ts": { "sourceSha256": "5b88e8313724532876f44598981c71e822ec853520375e34a86f08c2716e1b3b", "cases": [
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","executes A01 (2 sources) with exact byte match, single local HTTP POST and real PG evidence"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","executes A04 (3 sources) with exact byte match, single local HTTP POST and real PG evidence"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","executes P02 (4094 exact cap boundary) with exact byte match, single local HTTP POST and real PG evidence"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","refuses P02 next-K (4113), honors pre-dispatch cancellation and validates unclear/reply_declined candidates"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","refuses caller-only token counts, prepared replay, body drift and cap overflow with 0 HTTP POSTs"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","rejects duplicate sourceRefs, duplicate JSON keys, input usage mismatch and output overflow after response without returning a candidate"]
   ] },
   "tests/integration/ai-task-runtime-lifecycle.test.ts": { "sourceSha256": "95c4b6a6315263d0cffe7661c5ae44f2608bdb8f92ee95f552dfd33241dd3656", "cases": [
     ["persistent task run transitions","accepts and preserves exact pins and rejects invalid pins in the database"],
