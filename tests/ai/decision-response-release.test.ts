@@ -17,11 +17,13 @@ import {
   validateCandidateJsonSchema,
   type DecisionAdmissibilityInput,
   type EligibleDecision,
+  type SourcePolicyDescriptor,
 } from '../../apps/server/api/src/ai/decision-response-release/decision.js';
 import {
   deriveReleaseBinding,
   evaluateRelease,
   releaseUnitToTestSink,
+  type CurrentSourceEntry,
   type ReleaseEvaluationInput,
 } from '../../apps/server/api/src/ai/decision-response-release/release.js';
 
@@ -498,6 +500,176 @@ function makeReleaseInput(
     priorEmittedUnits: overrides.priorEmittedUnits ?? [],
   };
 }
+
+describe('P2 Decision source revalidation at release', () => {
+  const currentSource: CurrentSourceEntry = {
+    ...SOURCE_REF,
+    state: 'CURRENT',
+    ageAndStageApplicable: true,
+    allowedUse: 'PROCESS_AND_DISCLOSE',
+    disclosableToAudiences: ['GUARDIAN'],
+  };
+  const optionalSource = { ...currentSource, id: randomUUID() };
+
+  function probeRelease(
+    currentAuthority: Partial<ReleaseEvaluationInput['currentAuthority']> = {},
+    options: {
+      sourceKind?: SourcePolicyDescriptor['sourceKind'];
+      initialNonRag?: boolean;
+      buffered?: boolean;
+      withOptionalSource?: boolean;
+      responseSources?: Pick<Partial<ReleaseEvaluationInput['response']>, 'disclosedSourceRefs' | 'referencedSourceIds'>;
+    } = {},
+  ) {
+    const { sourceKind, initialNonRag, buffered, withOptionalSource, responseSources } = options;
+    const { evidenceContext, execution } = makeDecisionInput();
+    const sourcePolicy = evidenceContext?.sourcePolicies[0];
+    if (!evidenceContext || !sourcePolicy) throw new Error('Expected a baseline Decision source policy');
+
+    const optionalRef = { id: optionalSource.id, version: optionalSource.version };
+    const boundSources = withOptionalSource ? [SOURCE_REF, optionalRef] : [SOURCE_REF];
+    const request = makeBaseRequest({ sources: boundSources });
+    const decision = getEligibleDecision({
+      proposedRequest: request,
+      currentOwnerRequest: request,
+      execution: {
+        ...execution,
+        result: makeExecutionResult({ response_policy: { mode: 'ask_one_question', streaming_allowed: true } }),
+      },
+      authorizedSourceRefs: boundSources,
+      evidenceContext: {
+        ...evidenceContext,
+        sourcePolicies: [
+          { ...sourcePolicy, ...(sourceKind === undefined ? {} : { sourceKind }) },
+          ...(withOptionalSource ? [{ ...sourcePolicy, id: optionalSource.id }] : []),
+        ],
+      },
+    });
+    expect(decision.effectiveSourceScopes.map(({ id, version }) => ({ id, version }))).toEqual([SOURCE_REF]);
+
+    const sourceAuthority = {
+      currentRagAllowSet: initialNonRag ? [] : withOptionalSource ? [currentSource, optionalSource] : [currentSource],
+      currentNonRagSources: initialNonRag ? [currentSource] : [],
+    };
+    const emit = vi.fn<Parameters<typeof releaseUnitToTestSink>[1]['emit']>();
+    const sink = { emit };
+    const first = makeReleaseInput(decision, {
+      intent: 'ask_one_question',
+      referencedSourceIds: [],
+      bindingChannelSupportsStreaming: !buffered,
+      authorityOverrides: sourceAuthority,
+    });
+    expect(first.binding.release_mode).toBe(buffered ? 'BUFFERED_REVIEW' : 'STREAM_SAFE');
+
+    const priorEmittedUnits: ReleaseEvaluationInput['priorEmittedUnits'][number][] = [];
+    if (!buffered) {
+      expect(releaseUnitToTestSink(first, sink)).toMatchObject({ outcome: 'EMIT_ALLOWED', reasonCode: null, emitted: true });
+      expect(emit).toHaveBeenCalledTimes(1);
+      const [{ runId, responseId, unitId, contentDigest, content }] = emit.mock.calls[0]!;
+      priorEmittedUnits.push({ runId, responseId, unitId, unitIndex: first.response.unitIndex, contentDigest, content });
+    }
+    const sinkCallsBefore = emit.mock.calls.length;
+
+    const next = makeReleaseInput(decision, {
+      content: '这种情况最近一次发生在什么时候？',
+      intent: 'ask_one_question',
+      referencedSourceIds: [],
+      ...responseSources,
+      bindingChannelSupportsStreaming: !buffered,
+      cumulativePrefix: priorEmittedUnits.map(unit => unit.content).join(''),
+      priorEmittedUnits,
+      authorityOverrides: { ...sourceAuthority, ...currentAuthority },
+    });
+    const { outcome, reasonCode, emitted, recalled, evaluation } = releaseUnitToTestSink(next, sink);
+    expect(recalled).toBe(false);
+    expect(evaluation.recalled).toBe(false);
+    expect(evaluation.priorEmittedUnits).toEqual(priorEmittedUnits);
+    return {
+      outcome,
+      reasonCode,
+      emitted,
+      hasReleaseId: evaluation.releaseId !== null,
+      sinkCalls: emit.mock.calls.length - sinkCallsBefore,
+      sourceRefs: evaluation.sourceRefs,
+    };
+  }
+
+  const allowed = {
+    outcome: 'EMIT_ALLOWED', reasonCode: null, emitted: true, hasReleaseId: true, sinkCalls: 1, sourceRefs: [],
+  };
+  function rejected(outcome: 'STALE' | 'BLOCKED', reasonCode: string) {
+    return { outcome, reasonCode, emitted: false, hasReleaseId: false, sinkCalls: 0, sourceRefs: [] };
+  }
+
+  const staleSource = rejected('STALE', 'SOURCE_NOT_CURRENT_OR_INAPPLICABLE');
+  const removedSource = rejected('STALE', 'SOURCE_CORRECTED_OR_DELETED');
+  const driftedSource = rejected('STALE', 'SOURCE_VERSION_DRIFT');
+  const v2 = { ...currentSource, version: 'source-v2' };
+  const processOnly: CurrentSourceEntry = { ...currentSource, allowedUse: 'PROCESS_ONLY', disclosableToAudiences: [] };
+
+  const reportCounterexamples: {
+    name: string;
+    current: Parameters<typeof probeRelease>[0];
+    expected: ReturnType<typeof rejected>;
+    options?: Parameters<typeof probeRelease>[1];
+  }[] = [
+    { name: 'required source removed', current: { currentRagAllowSet: [] }, expected: removedSource },
+    { name: 'required source suspended', current: { currentRagAllowSet: [{ ...currentSource, state: 'SUSPENDED' }] }, expected: staleSource },
+    { name: 'required source retired', current: { currentRagAllowSet: [{ ...currentSource, state: 'RETIRED' }] }, expected: staleSource },
+    { name: 'required source changed from v1 to v2', current: { currentRagAllowSet: [v2] }, expected: driftedSource },
+    { name: 'required source processing forbidden', current: { currentRagAllowSet: [{ ...currentSource, allowedUse: 'FORBIDDEN' }] }, expected: staleSource },
+    { name: 'required source age/stage mismatch', current: { currentRagAllowSet: [{ ...currentSource, ageAndStageApplicable: false }] }, expected: staleSource },
+    { name: 'required non-RAG source removed', current: { currentNonRagSources: [] }, expected: removedSource, options: { sourceKind: 'DOMAIN_NON_RAG', initialNonRag: true } },
+    { name: 'source removed before buffered final', current: { currentRagAllowSet: [] }, expected: removedSource, options: { buffered: true } },
+  ];
+
+  it.each(reportCounterexamples)(
+    'report counterexample: $name',
+    ({ name, current, options, expected }) => {
+      expect(probeRelease(current, options), name).toEqual(expected);
+    },
+  );
+
+  const reportControls: {
+    name: string;
+    current?: Parameters<typeof probeRelease>[0];
+    options?: Parameters<typeof probeRelease>[1];
+    expected: typeof allowed;
+  }[] = [
+    { name: 'unchanged required source', expected: allowed },
+    { name: 'process-only source without disclosure', current: { currentRagAllowSet: [processOnly] }, expected: allowed },
+    { name: 'unused optional source removed', current: { currentRagAllowSet: [currentSource] }, options: { withOptionalSource: true }, expected: allowed },
+    { name: 'explicit reference to drifted source', current: { currentRagAllowSet: [v2] }, options: { responseSources: { referencedSourceIds: [SOURCE_ID] } }, expected: driftedSource },
+    { name: 'explicit disclosure of process-only', current: { currentRagAllowSet: [processOnly] }, options: { responseSources: { disclosedSourceRefs: [{ ...SOURCE_REF, reason: 'PARAPHRASE' }] } }, expected: rejected('BLOCKED', 'SOURCE_DISCLOSURE_PROHIBITED') },
+    { name: 'source removed on already stale run', current: { currentRagAllowSet: [], runStatus: 'STALE', interruptionCause: 'SOURCE_CORRECTED_OR_DELETED' }, expected: removedSource },
+    { name: 'current source for buffered final', options: { buffered: true }, expected: allowed },
+  ];
+
+  it.each(reportControls)(
+    'report control: $name',
+    ({ current, options, expected }) => {
+      expect(probeRelease(current, options)).toEqual(expected);
+    },
+  );
+
+  it('rejects a known RAG dependency present only in the non-RAG set', () => {
+    expect(probeRelease(
+      { currentRagAllowSet: [], currentNonRagSources: [currentSource] },
+      { sourceKind: 'PROFESSIONAL_RAG' },
+    )).toEqual(removedSource);
+  });
+
+  it('rejects a known non-RAG dependency present only in the RAG set', () => {
+    expect(probeRelease(
+      { currentRagAllowSet: [currentSource], currentNonRagSources: [] },
+      { sourceKind: 'DOMAIN_NON_RAG', initialNonRag: true },
+    )).toEqual(removedSource);
+  });
+
+  it('allows a current non-RAG dependency with legacy unspecified kind', () => {
+    expect(probeRelease({}, { initialNonRag: true })).toEqual(allowed);
+  });
+});
 
 describe('T3202 Business Decision admissibility foundation', () => {
   it('consumes real 031 A1 bindings and validates dual schemas without granting domain writes or release authority', () => {

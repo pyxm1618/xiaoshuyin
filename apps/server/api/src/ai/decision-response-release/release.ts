@@ -850,6 +850,29 @@ function validateSourcesAndGrounding(
     }
   }
 
+  // Decision dependencies must still permit processing even if this unit never cites them.
+  for (const scope of decision.effectiveSourceScopes) {
+    const ragEntry = ragById.get(scope.id);
+    const nonRagEntry = nonRagById.get(scope.id);
+    let currentEntry = ragEntry ?? nonRagEntry;
+    if (scope.sourceKind === 'PROFESSIONAL_RAG') currentEntry = ragEntry;
+    if (scope.sourceKind === 'DOMAIN_NON_RAG') currentEntry = nonRagEntry;
+
+    if (!currentEntry) {
+      return { ok: false, result: buildResult(input, 'STALE', 'SOURCE_CORRECTED_OR_DELETED') };
+    }
+    if (currentEntry.version !== scope.version) {
+      return { ok: false, result: buildResult(input, 'STALE', 'SOURCE_VERSION_DRIFT') };
+    }
+    if (
+      currentEntry.state !== 'CURRENT' ||
+      !currentEntry.ageAndStageApplicable ||
+      (currentEntry.allowedUse !== 'PROCESS_ONLY' && currentEntry.allowedUse !== 'PROCESS_AND_DISCLOSE')
+    ) {
+      return { ok: false, result: buildResult(input, 'STALE', 'SOURCE_NOT_CURRENT_OR_INAPPLICABLE') };
+    }
+  }
+
   return {
     ok: true,
     sourceRefs: [...usedRefs.entries()].map(([id, version]) => ({ id, version })),

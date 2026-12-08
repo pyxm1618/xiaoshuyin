@@ -62,9 +62,22 @@ it('T2902 leaves all production apps and packages free of Context Builder wiring
   expect(imports).toEqual([]);
 });
 
+const buildPath = join(internalDirectory, 'build.ts');
+
+function isAdmittedRegistryImport(path: string, node: ts.Node): boolean {
+  if (path !== buildPath || !ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier) ||
+      node.moduleSpecifier.text !== '../task-model-registry/index.js' || node.attributes) return false;
+  const clause = node.importClause;
+  const named = clause?.namedBindings;
+  if (!clause || clause.isTypeOnly || clause.name || !named || !ts.isNamedImports(named) ||
+      named.elements.length !== 1) return false;
+  const [binding] = named.elements;
+  return !binding.isTypeOnly && !binding.propertyName && binding.name.text === 'resolveTaskModelRoute';
+}
+
 it('T2906-B1 build depends only on the admitted owners and has no direct SQL, I/O, writes or fixture seam', () => {
-  const path = join(internalDirectory, 'build.ts');
-  const source = parse(path);
+  const source = parse(buildPath);
+  expect(source.statements.filter(node => isAdmittedRegistryImport(buildPath, node))).toHaveLength(1);
   const allowedImports = new Map([
     ['pg', ['Pool']],
     ['@xiaoshuyin/authorization', ['Purpose']],
@@ -77,7 +90,7 @@ it('T2906-B1 build depends only on the admitted owners and has no direct SQL, I/
     ['../../db/tx.js', ['assertIdentityContextMatches', 'withRlsTransaction']],
   ]);
   for (const node of source.statements) {
-    if (!ts.isImportDeclaration(node)) continue;
+    if (!ts.isImportDeclaration(node) || isAdmittedRegistryImport(buildPath, node)) continue;
     const target = (node.moduleSpecifier as ts.StringLiteral).text;
     const allowed = allowedImports.get(target);
     expect(allowed, target).toBeDefined();
@@ -89,7 +102,7 @@ it('T2906-B1 build depends only on the admitted owners and has no direct SQL, I/
     }
     if (target === 'pg' || target === 'fastify' || target === '@xiaoshuyin/authorization') expect(node.importClause?.isTypeOnly).toBe(true);
   }
-  expect(inspect(path).dependencyAndIo.filter((edge) =>
+  expect(inspect(buildPath).dependencyAndIo.filter((edge) =>
     !source.statements.some((node) => ts.isImportDeclaration(node) && node.getText(source) === edge),
   )).toEqual([]);
   function verifyBoundary(node: ts.Node) {
@@ -100,4 +113,17 @@ it('T2906-B1 build depends only on the admitted owners and has no direct SQL, I/
     ts.forEachChild(node, verifyBoundary);
   }
   verifyBoundary(source);
+});
+
+
+it.each([
+  [join(internalDirectory, 'selection.ts'), "import { resolveTaskModelRoute } from '../task-model-registry/index.js'"],
+  [buildPath, "import { resolveTaskModelFallback } from '../task-model-registry/index.js'"],
+  [buildPath, "import { resolveTaskModelRoute as resolver } from '../task-model-registry/index.js'"],
+  [buildPath, "import { resolveTaskModelRoute } from '../task-model-registry/resolve.js'"],
+  [buildPath, "import('../task-model-registry/index.js')"],
+].map(([path, code]) => [relative(repository, path), code] as const))('does not admit registry syntax at %s: %s', (relativePath, code) => {
+  const path = join(repository, relativePath);
+  const source = ts.createSourceFile(path, code, ts.ScriptTarget.Latest, true);
+  expect(source.statements.some(node => isAdmittedRegistryImport(path, node))).toBe(false);
 });

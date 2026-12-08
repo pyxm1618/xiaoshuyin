@@ -257,10 +257,16 @@ function loadDependencyAdmissions(base, errors) {
     errors.push("Dependency admission registry admissions must be an array.");
     return { schemaVersion: 1, admissions: [] };
   }
+  const seenIds = new Set();
+  const seenTransitions = new Set();
   for (const [index, admission] of registry.admissions.entries()) {
     const label = "Dependency admission registry admissions[" + index + "]";
     if (typeof admission?.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{2,80}$/.test(admission.id)) {
       errors.push(label + ".id is missing or invalid.");
+    } else if (seenIds.has(admission.id)) {
+      errors.push(label + ".id is duplicated: " + admission.id + ".");
+    } else {
+      seenIds.add(admission.id);
     }
     if (typeof admission?.feature !== "string" || !/^[a-z0-9][a-z0-9._-]*$/.test(admission.feature)) {
       errors.push(label + ".feature is missing or invalid.");
@@ -287,6 +293,12 @@ function loadDependencyAdmissions(base, errors) {
         errors.push(label + " declares " + name + " as both a dependency and a devDependency.");
       }
     }
+    const transitionKey = [admission?.feature, admission?.manifest, admission?.lockfile, admission?.previousLockBlobSha].join("|");
+    if (seenTransitions.has(transitionKey)) {
+      errors.push(label + " duplicates transition key " + transitionKey + ".");
+    } else {
+      seenTransitions.add(transitionKey);
+    }
   }
   return registry;
 }
@@ -301,9 +313,13 @@ function validateApprovedDependencyAdmission({ base, head, before, after, apiOwn
     return;
   }
   const registry = loadDependencyAdmissions(base, errors);
-  const admission = registry.admissions.find((entry) =>
+  const baseLockBlob = gitBlobSha(blobAt(base, BUN_LOCKFILE));
+  const featureAdmissions = registry.admissions.filter((entry) =>
     entry?.feature === apiOwner.feature && entry?.manifest === API_PACKAGE && entry?.lockfile === BUN_LOCKFILE
   );
+  const admission =
+    featureAdmissions.find((entry) => entry?.previousLockBlobSha === baseLockBlob) ??
+    featureAdmissions[featureAdmissions.length - 1];
   if (!admission) {
     errors.push("No approved dependency admission for " + apiOwner.feature + " on " + API_PACKAGE + " + " + BUN_LOCKFILE + ".");
     return;
@@ -330,7 +346,6 @@ function validateApprovedDependencyAdmission({ base, head, before, after, apiOwn
     return;
   }
 
-  const baseLockBlob = gitBlobSha(blobAt(base, BUN_LOCKFILE));
   if (baseLockBlob !== admission.previousLockBlobSha) {
     errors.push("bun.lock base blob " + baseLockBlob + " does not match approved admission previousLockBlobSha " + admission.previousLockBlobSha + ".");
     return;
