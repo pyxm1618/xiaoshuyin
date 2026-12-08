@@ -1412,6 +1412,10 @@
     ["shared CHECK vocabulary (S7-II-H01)","idempotency key representation stays text-only for participation and bytea-only for switch/Safety commands"],
     ["shared CHECK vocabulary (S7-II-H01)","idempotency_keys.command_type preserves the exact vocabulary of the applied migrations"]
   ] },
+  "tests/db/case-return-read.test.ts": { "sourceSha256": "c3746d7cad13f81043863cddc9bc1c63f66198bd8da8a698a203e9078917c72e", "cases": [
+    ["FE-003 R2 DTO contract & 012 intra-transaction seam","downgrades unstarted Scene / non-manager actor cleanly to UNAVAILABLE in readAuthorizedSceneInTransaction while propagating SQL failures"],
+    ["FE-003 R2 DTO contract & 012 intra-transaction seam","enforces strict CaseReturnSummaryResponse validation and rejects extra keys or invalid unknown/verified shortcuts"]
+  ] },
   "tests/db/cases-events-metadata.test.ts": { "sourceSha256": "461aafbd58b41a8b96033c9ae846d130b9312fa0ca5765071ba5aabc4edd3818", "cases": [
     ["case_events metadata shape check (T023)","accepts {primary: boolean, version: integer >= 1}"],
     ["case_events metadata shape check (T023)","declare the metadata shape constraint"],
