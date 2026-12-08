@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, symlinkSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -135,4 +135,94 @@ test('a prospective planning file is protected if an executable baseline consume
   const base = f.commit();
   f.add('specs/999-fixture/spec.md');
   assert.equal(classify(f.root, base, f.commit(), true).route, 'full');
+});
+
+
+const ciWorkflow = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
+const governanceWorkflow = readFileSync(new URL('../../.github/workflows/spec-governance.yml', import.meta.url), 'utf8');
+const protectedPolicy = readFileSync(new URL('../ci-route.mjs', import.meta.url), 'utf8');
+
+function runBlock(workflow, marker) {
+  const tail = workflow.slice(workflow.indexOf(marker));
+  assert.ok(tail.startsWith(marker), 'workflow step missing');
+  const block = tail.match(/^        run: \|\n((?:^          .*\n)+)/m);
+  assert.ok(block, 'workflow shell block missing');
+  return block[1].split('\n').map(line => line.slice(10)).join('\n');
+}
+
+test('status-only transitions cannot start or supersede either formal workflow', () => {
+  for (const workflow of [ciWorkflow, governanceWorkflow]) {
+    const trigger = workflow.match(/^  pull_request:\n    branches: \[main\]\n    types: \[([^\]]+)\]/m);
+    assert.ok(trigger);
+    assert.deepEqual(trigger[1].split(', '), ['opened', 'synchronize', 'reopened']);
+    assert.match(workflow, /^  push:\n    branches: \[main\]/m);
+    assert.match(workflow, /cancel-in-progress:.*github\.event_name == 'pull_request'/);
+  }
+});
+
+function routeFixture(t, change) {
+  const f = fixture(t);
+  f.add('scripts/ci-route.mjs', protectedPolicy);
+  const base = f.commit();
+  f.git('update-ref', 'refs/remotes/origin/main', base);
+  change(f);
+  const head = f.commit();
+  const tree = f.git('rev-parse', 'HEAD^{tree}');
+  const checkout = f.git('commit-tree', tree, '-p', base, '-p', head, '-m', 'synthetic PR merge');
+  f.git('checkout', '--detach', checkout);
+  const event = join(f.root, 'event.json');
+  const output = join(f.root, 'output.txt');
+  return {
+    ...f,
+    route({attempt = '1', draft = true, eventName = 'pull_request', eventBase = base, eventCheckout = checkout} = {}) {
+      writeFileSync(event, JSON.stringify({pull_request: {base: {ref: 'main', sha: eventBase}, head: {sha: head}, draft}}));
+      writeFileSync(output, '');
+      const run = spawnSync('bash', ['-c', runBlock(ciWorkflow, '        id: classify')], {
+        cwd: f.root, encoding: 'utf8', env: {...process.env, GITHUB_EVENT_NAME: eventName,
+          GITHUB_RUN_ATTEMPT: attempt, GITHUB_EVENT_PATH: event, GITHUB_SHA: eventCheckout,
+          EVENT_BASE: eventBase, RUNNER_TEMP: f.root, GITHUB_OUTPUT: output},
+      });
+      assert.equal(run.status, 0, run.stderr || run.error?.message);
+      const fields = Object.fromEntries(readFileSync(output, 'utf8').trim().split('\n').map(line => {
+        const index = line.indexOf('=');
+        return [line.slice(0, index), line.slice(index + 1)];
+      }));
+      const decision = JSON.parse(fields.decision);
+      assert.equal(fields.mode, decision.route);
+      return decision.route;
+    },
+    base,
+    checkout,
+  };
+}
+
+for (const [expected, change] of [
+  ['notes', ({add}) => add('specs/999-new/spec.md', '# Planning')],
+  ['targeted', ({add}) => add('tests/domain/example.test.ts', 'new test source')],
+  ['full', ({add}) => add('packages/domain/src/shared.ts', 'production change')],
+]) {
+  test('actual route step: ' + expected + ' first attempt and explicit formal re-run', (t) => {
+    const f = routeFixture(t, change);
+    assert.equal(f.route(), expected);
+    assert.equal(f.route({attempt: '2'}), 'full');
+    assert.equal(f.route({attempt: '3'}), 'full');
+    assert.equal(f.route({attempt: ''}), 'full');
+    assert.equal(f.route({draft: false}), 'full');
+    assert.equal(f.route({eventName: 'push'}), 'full');
+    assert.equal(f.route({eventBase: '0'.repeat(40)}), 'full');
+    assert.equal(f.route({eventCheckout: '0'.repeat(40)}), 'full');
+    f.git('update-ref', 'refs/remotes/origin/main', f.checkout);
+    assert.equal(f.route(), 'full');
+  });
+}
+
+test('formal required-check wrapper cannot turn feedback-only, failed or skipped work green', () => {
+  const shell = runBlock(ciWorkflow, '      - name: Require a passing formal job');
+  for (const [route, formal, expected] of [
+    ['notes', 'skipped', 1], ['targeted', 'success', 1], ['full', 'failure', 1],
+    ['full', 'cancelled', 1], ['full', 'skipped', 1], ['full', '', 1], ['full', 'success', 0],
+  ]) {
+    const run = spawnSync('bash', ['-c', shell], {encoding: 'utf8', env: {...process.env, ROUTE: route, FORMAL_RESULT: formal}});
+    assert.equal(run.status, expected, route + '/' + formal);
+  }
 });
