@@ -110,43 +110,50 @@ describe('bootstrap orchestration (T049)', () => {
   });
 
   it('candidate Account already bound to P2 is IDENTITY_CONFLICT at Gate 1', async () => {
-    const target = await createTarget(h, 'boot_p2', { ageBand: 'UNDER_14' });
-    const candidate = await loginWithLabel(h.app, 'boot_p2_candidate');
-    // Resolve the openid the ordinary login used, then bootstrap that identity
-    // against P1. The identity already owns another Person (P2).
-    const account = await h.admin.query(
-      'SELECT wechat_openid FROM accounts WHERE id = $1',
-      [candidate.accountId]
-    );
-    const openid = account.rows[0].wechat_openid as string;
-    const code = openid.replace(/^fake_/, '');
+    // UNDER_14 onboarding consent fails the identity-binding consent gate first.
+    // A policy-eligible target reaches the ordinary-login-first conflict check.
+    for (const [ageBand, terminalReason] of [
+      ['UNDER_14', 'GUARDIAN_CONSENT_INVALID'],
+      ['MINOR_14_17', 'IDENTITY_CONFLICT'],
+    ] as const) {
+      const target = await createTarget(h, 'boot_p2', { ageBand });
+      const candidate = await loginWithLabel(h.app, 'boot_p2_candidate');
+      // Bootstrap an ordinary login identity already bound to another Person.
+      const account = await h.admin.query(
+        'SELECT wechat_openid FROM accounts WHERE id = $1',
+        [candidate.accountId]
+      );
+      const openid = account.rows[0].wechat_openid as string;
+      const code = openid.replace(/^fake_/, '');
 
-    const p2Before = await h.admin.query(
-      'SELECT count(*)::int AS n FROM persons WHERE account_id = $1',
-      [candidate.accountId]
-    );
-    expect(p2Before.rows[0].n).toBe(1);
+      const p2Before = await h.admin.query(
+        'SELECT count(*)::int AS n FROM persons WHERE account_id = $1',
+        [candidate.accountId]
+      );
+      expect(p2Before.rows[0].n).toBe(1);
 
-    const res = await bootstrap(h, target.invitationToken, code);
-    expect(res.statusCode).toBe(200);
-    expect(res.json().binding).toBe('NOT_COMPLETED');
+      const res = await bootstrap(h, target.invitationToken, code);
+      expect(res.statusCode).toBe(200);
+      expect(res.json().binding).toBe('NOT_COMPLETED');
 
-    const p2After = await h.admin.query(
-      'SELECT count(*)::int AS n FROM persons WHERE account_id = $1',
-      [candidate.accountId]
-    );
-    expect(p2After.rows[0].n).toBe(1);
-    const attempt = await h.admin.query(
-      'SELECT count(*)::int AS n FROM binding_attempts WHERE target_person_id = $1',
-      [target.targetPersonId]
-    );
-    expect(attempt.rows[0].n).toBe(0);
-    const audit = await h.admin.query(
-      `SELECT terminal_reason FROM identity_binding_audit_events
-        WHERE event_type = 'BINDING_GATE1_BLOCKED' AND terminal_reason = 'IDENTITY_CONFLICT'
-        ORDER BY occurred_at DESC LIMIT 1`
-    );
-    expect(audit.rows[0]?.terminal_reason).toBe('IDENTITY_CONFLICT');
+      const p2After = await h.admin.query(
+        'SELECT count(*)::int AS n FROM persons WHERE account_id = $1',
+        [candidate.accountId]
+      );
+      expect(p2After.rows[0].n).toBe(1);
+      const attempt = await h.admin.query(
+        'SELECT count(*)::int AS n FROM binding_attempts WHERE target_person_id = $1',
+        [target.targetPersonId]
+      );
+      expect(attempt.rows[0].n).toBe(0);
+      const digest = deriveIdentityDigest(process.env['IDENTITY_BINDING_SECRET']!, openid);
+      const audit = await h.admin.query(
+        `SELECT terminal_reason FROM identity_binding_audit_events
+          WHERE event_type = 'BINDING_GATE1_BLOCKED' AND candidate_identity_digest = $1`,
+        [digest]
+      );
+      expect(audit.rows).toEqual([{ terminal_reason: terminalReason }]);
+    }
   });
 
   it('TERMINAL replay stays generic and does not re-create the attempt', async () => {
