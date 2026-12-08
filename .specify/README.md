@@ -103,7 +103,13 @@ The machine formats still have these limits. v3 FEATURE_IMPLEMENTATION requires 
 
 ## Required CI
 
-Both workflows run for PRs to Main and pushes to Main. Open a draft PR for official feedback during development. All changes receive the full six required checks, including planning, Ownership, task evidence, and governance changes. Inspect the actual results and preserve the run identity for audit. The privileged governance read token is selected only for protected Main pushes.
+Both workflows run for PRs to Main and pushes to Main. They also run when a PR moves to Ready or back to Draft. New runs for the same PR supersede its older runs. Main pushes always get full verification. Strict up-to-date protection requires verification against the latest Main before merge; refresh the PR from Main during the existing coordinated merge process.
+
+A Draft can receive **Draft feedback** for edits confined to the non-binding working note (.specify/working-notes.md) or to at most five existing inventoried domain test files. The workflow compares the complete Git delta against the exact Main event base and runs the classifier from that base. Authority, executable verification plans, contracts, governance, shared dependencies, policy changes, and anything unclassified take the formal route. If the base does not yet have the policy, full verification runs. Working notes must remain outside the inputs to tests, builds, governance and policy. Move durable decisions to the existing governed artifacts.
+
+For ordinary local development, run `bunx vitest run --allowOnly=false path/to/focused.test.ts` and the relevant project verification commands before pushing. The hosted targeted check verifies the selected reports against the existing base inventory. If changing test identities or the source digest for a formal candidate, refresh the first-batch inventory using its existing updater.
+
+A successful Draft feedback check carries no merge eligibility. The five formal CI checks report failure on feedback-only candidates, and Spec Governance runs separately. Ready candidates and Main receive all six required checks with fresh formal verification and exact run evidence. A failed, skipped or cancelled formal job cannot satisfy its required check. The privileged governance read token is selected only for protected Main pushes.
 
 ## Docs/** change control
 
