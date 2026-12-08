@@ -3686,11 +3686,11 @@
     ["switch-primary reason persistence (S7-II-M01)","persists a legal Unicode reason unchanged in both events and audit"],
     ["switch-primary reason persistence (S7-II-M01)","rejects U+0000 and isolated surrogates with 422 and zero writes"]
   ] },
-  "tests/integration/case-primary-switch-scope.test.ts": { "sourceSha256": "913013dac3d698c398326ea41a0074853d9728fa9b5fa5b52bea644d0789b925", "cases": [
+  "tests/integration/case-primary-switch-scope.test.ts": { "sourceSha256": "c983d4028b8fe7c6f85381457dd30467bb16b6811d4061275a8b7dfc452002c8", "cases": [
     ["case primary switch scope (T730)","does not create out-of-scope tables or columns"],
     ["case primary switch scope (T730)","does not register any out-of-scope Case path"],
     ["case primary switch scope (T730)","keeps exactly one primary index per Family"],
-    ["case primary switch scope (T730)","keeps the exact 37 approved Case business operations"]
+    ["case primary switch scope (T730)","keeps the exact 38 approved Case business operations"]
   ] },
   "tests/integration/case-primary-switch-waiting.test.ts": { "sourceSha256": "d273234a0db420380147a9e41d66200ffacfbd62c32eb0e8c9b9d8c1ff68298f", "cases": [
     ["Finding #6 SwitchPrimary status semantics","promotes a WAITING Case to primary without touching status or phase"],
