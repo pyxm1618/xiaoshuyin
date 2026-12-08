@@ -49,8 +49,8 @@ const SLICE8_ADDED_OPERATION_IDS = [
   'correctProblemFormulation',
 ] as const;
 
-/** Common Core Goal runtime adds one reviewed Case business operation. */
-const GOAL_RUNTIME_ADDED_OPERATION_IDS = ['mutateGoal'] as const;
+/** Common Core Goal runtime adds two reviewed Case business operations (write + FE-006 current Goal read). */
+const GOAL_RUNTIME_ADDED_OPERATION_IDS = ['getCurrentGoal', 'mutateGoal'] as const;
 const PHASE4_ENTRY_OPERATION_IDS = [
   'listCaregiverInterventionOptions',
   'selectCaregiverIntervention',
@@ -93,6 +93,7 @@ const KNOWN_CASE_PATHS = [
   '/api/v1/cases/{id}/messages',
   '/api/v1/cases/{id}/messages/initial-statement-receipt',
   '/api/v1/cases/{id}/goals',
+  '/api/v1/cases/{id}/goals/current',
   '/api/v1/cases/{id}/interventions',
   '/api/v1/cases/{id}/interventions/{code}/select',
   '/api/v1/cases/{id}/plans/propose',
@@ -167,7 +168,7 @@ describe('case primary switch scope (T730)', () => {
     await admin.end();
   });
 
-  it('keeps the exact 37 approved Case business operations', () => {
+  it('keeps the exact 38 approved Case business operations', () => {
     // Path layer: every real Case path is present, and nothing unexpected was added.
     const paths = casePathKeys();
     expect(paths.sort()).toEqual([...KNOWN_CASE_PATHS].sort());
@@ -182,6 +183,7 @@ describe('case primary switch scope (T730)', () => {
         'GET /api/v1/cases',
         'GET /api/v1/cases/{id}',
         'POST /api/v1/cases',
+        'GET /api/v1/cases/{id}/goals/current',
         'POST /api/v1/cases/{id}/goals',
         'GET /api/v1/cases/{id}/interventions',
         'POST /api/v1/cases/{id}/interventions/{code}/select',
@@ -240,7 +242,7 @@ describe('case primary switch scope (T730)', () => {
     }
     expect(BASE_CASE_OPERATION_IDS).toHaveLength(4);
 
-    // Final = 37, exact equality (contains/>= would hide an extra operation).
+    // Final = 38, exact equality (contains/>= would hide an extra operation).
     expect(businessOperationIds).toEqual(
       [
         ...BASE_CASE_OPERATION_IDS,
@@ -255,7 +257,7 @@ describe('case primary switch scope (T730)', () => {
         ...PHASE4_REVIEW_OPERATION_IDS,
       ].sort()
     );
-    expect(businessOperationIds).toHaveLength(37);
+    expect(businessOperationIds).toHaveLength(38);
 
     // Slice 7 delta = exactly 1.
     const slice7Delta = businessOperationIds.filter(
@@ -314,8 +316,8 @@ describe('case primary switch scope (T730)', () => {
     const goalDelta = businessOperationIds.filter((id) =>
       (GOAL_RUNTIME_ADDED_OPERATION_IDS as readonly string[]).includes(id)
     );
-    expect(goalDelta).toEqual(['mutateGoal']);
-    expect(goalDelta).toHaveLength(1);
+    expect(goalDelta.sort()).toEqual(['getCurrentGoal', 'mutateGoal']);
+    expect(goalDelta).toHaveLength(2);
 
     // Unexpected Case business operations = 0.
     const unexpected = businessOperationIds.filter(

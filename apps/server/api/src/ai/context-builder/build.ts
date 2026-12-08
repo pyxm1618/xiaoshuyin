@@ -10,6 +10,7 @@ import {
 } from '@xiaoshuyin/domain';
 import { isKnownAuthorizationDenial, requireFamilyAction } from '../../authz.js';
 import { assertIdentityContextMatches, withRlsTransaction } from '../../db/tx.js';
+import { resolveTaskModelRoute } from '../task-model-registry/index.js';
 
 type AuthenticatedActor = FastifyRequest['actor'];
 
@@ -115,4 +116,45 @@ export async function beginControlObservation(
       return { status: 'CONTROLS_MATCHED', controls: current };
     },
   };
+}
+
+/**
+ * The trusted task owner supplies the bound request and clock. This entry
+ * resolves budget metadata for controlled A2001 use only.
+ */
+export function resolveControlledRouteBudget(
+  ownerRequest: Parameters<typeof resolveTaskModelRoute>[0],
+  nowEpochMs: number | undefined,
+) {
+  if (nowEpochMs === undefined) return { status: 'REFUSED', reason: 'EVIDENCE_INVALID' } as const;
+  const result = resolveTaskModelRoute(ownerRequest, nowEpochMs);
+  if (result.status === 'REFUSED') return result;
+
+  const use = ownerRequest.intendedUse;
+  const { route } = result;
+  const { contextBudget, operationalBudget } = route;
+  if (route.taskRole !== 'bounded_decision' || use.purpose !== 'a2001_reply_intent' ||
+      use.dataClass !== 'SYNTHETIC' || !use.externalProcessing || !use.requiredCapabilities.structuredOutput ||
+      route.region !== 'cn-beijing' || !route.structuredOutput || route.streaming || route.toolCalling ||
+      route.fallbackPolicy !== 'NONE' ||
+      operationalBudget.max_foreground_calls !== 1 || operationalBudget.max_retries !== 0 ||
+      contextBudget.memory_budget !== 0 || contextBudget.rag_budget !== 0 ||
+      contextBudget.recent_conversation_budget !== 0) {
+    return { status: 'REFUSED', reason: 'CONSTRAINT_MISMATCH' } as const;
+  }
+
+  return {
+    status: 'ELIGIBLE',
+    routeVersion: route.routeVersion,
+    maxContextTokens: contextBudget.max_context_tokens,
+    reservedOutputTokens: contextBudget.reserved_output_tokens,
+    maxInputTokens: Math.min(
+      operationalBudget.max_input_tokens,
+      contextBudget.max_context_tokens - contextBudget.reserved_output_tokens,
+    ),
+    memoryTokens: contextBudget.memory_budget,
+    ragTokens: contextBudget.rag_budget,
+    recentConversationTokens: contextBudget.recent_conversation_budget,
+    operationalBudget,
+  } as const;
 }

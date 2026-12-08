@@ -37,6 +37,11 @@ export {
   insertIdempotencyKey,
   getPersonWithProfile,
   getGuardianPersonId,
+  sampleDatabaseReleaseClock,
+  lockPersonForRead,
+  lockFamilyMemberForRead,
+  lockAccountForReadNowait,
+  lockPersonForReadNowait,
 } from './repository.js';
 export type {
   Tx,

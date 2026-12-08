@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "changeId": "goal-current-read-implementation",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "common-core-goal-confirmgoal-runtime",
+      "specPath": "specs/common-core-goal-confirmgoal-runtime",
+      "implementationPaths": [
+        "apps/server/api/src/app.ts",
+        "apps/server/api/src/auth/case-read-release.ts",
+        "apps/server/api/src/openapi-spec.ts",
+        "apps/server/api/src/routes/goals.ts",
+        "apps/server/api/src/services/goal-responsibility.ts",
+        "apps/server/api/src/services/goals.ts",
+        "apps/server/api/src/services/problem-formulations.ts",
+        "db/migrations/077_goal_current_read_proof.sql",
+        "packages/domain/src/index.ts",
+        "packages/domain/src/problem-formulations.ts",
+        "packages/domain/src/repository.ts",
+        "packages/generated/openapi.d.ts",
+        "packages/generated/openapi.json"
+      ]
+    }
+  ]
+}

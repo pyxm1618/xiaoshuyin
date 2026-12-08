@@ -326,6 +326,18 @@ async function assertFinding15SecurityDefinerPosture(
     };
   }
 
+  const { rows: [{ applied: goalCurrentReadApplied }] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    ['077_goal_current_read_proof.sql'],
+  );
+  if (goalCurrentReadApplied) {
+    Object.assign(expectedDefiners, {
+      'app.goal_self_responsibility_valid_at': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
+      'app.validate_goal_self_responsibility_delta_at': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
+      'app.verify_goal_current_read_protected_proof': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+    });
+  }
+
   await expectPhase4ReviewInventory(client);
   if (await phase4ReviewApplied(client)) {
     for (const [name, { appExecute }] of Object.entries(REVIEW_DEFINERS)) {
