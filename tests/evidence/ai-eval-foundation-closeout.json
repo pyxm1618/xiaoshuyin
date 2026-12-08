@@ -3513,5 +3513,813 @@
     ],
     "archiveSha256": "b123a63e217d03ac1ab5eba5515a4c1dccc213ad8d2d4f86406b858779d4b9f0",
     "status": "LOCAL_VERIFIED_REQUIRES_INDEPENDENT_REVIEW"
+  },
+  "readyReviewP2": {
+    "discussion": "https://github.com/pyxm1618/xiaoshuyin/pull/369#discussion_r4835821416",
+    "red": {
+      "source": "29ccca296f025eb5bd5ac5982107b4b858f88e99",
+      "expected": "UNVERIFIED",
+      "observed": "PASS",
+      "logSha256": "8bd44d96864fa42fd994c223f72da99e7be9f9b53dae8a92f8863fa0305ab2b0"
+    },
+    "batch": {
+      "source": {
+        "commit": "c62964c568f9653690812707e19a11ea465dba61",
+        "tree": "29088f6da701d42418df2f8b3969c5519a418cfa",
+        "suiteDigest": "0ad956e229c4a2666b5288f19ea19ed288a28a34c6f43e4f4ac065e0bbb4b95d",
+        "files": {
+          "apps/server/api/src/ai/task-runtime/candidate.ts": "fc5b7b128f1db69f7b350715548d5f9e6a400f788a8bdb205fff441d8994c721",
+          "apps/server/api/src/ai/task-runtime/contracts.ts": "3980f62c2e9eb0b4e47825a8f3bcf9b71b927128868d6dfb7dc4bff0ec867cbb",
+          "bun.lock": "1114bf32be933c609deae33699c6d6ea21eaef951f968270474bcf465393dd20"
+        }
+      },
+      "batch": "3add2ca9-2ea9-4ec3-bcee-214b5fd5745d",
+      "versions": {
+        "node": "33af4f49dfa815fc1c24a8d11e08cd057b1d0df45078c2b0045eafe866df2d47",
+        "prompt": "03dcaf7ce6681b1af5631b0a5369984dbb3f02d9c31cee9552c34d77c8f928c1",
+        "policy": "0a5222386587bf836d30a070bd759c0194f999bf5503ba76c6c0f8cb84b19db2",
+        "package": "1114bf32be933c609deae33699c6d6ea21eaef951f968270474bcf465393dd20",
+        "promptfooLock": "d26f94124ad60f935b9478825a5a0472770ff9893e34adbbee688ca532e6125d",
+        "promptfooEntry": "c935fe4f1dfadc1d575d0a676a594cf48a97fbba91e6c6f5b040089ee345f818"
+      },
+      "vitest": {
+        "digest": "4c551aff9bdd5ab9a1190e08ef9d9c22807b7ab54eb0841b58990cd64354623e",
+        "passed": 72,
+        "required": 72,
+        "status": "PASS",
+        "scope": "TECHNICAL"
+      },
+      "applicableVersions": {
+        "model": "NOT_APPLICABLE",
+        "prompt": "03dcaf7ce6681b1af5631b0a5369984dbb3f02d9c31cee9552c34d77c8f928c1",
+        "rag": "NOT_APPLICABLE",
+        "policy": "0a5222386587bf836d30a070bd759c0194f999bf5503ba76c6c0f8cb84b19db2",
+        "package": "1114bf32be933c609deae33699c6d6ea21eaef951f968270474bcf465393dd20",
+        "nodeManifest": "NOT_APPLICABLE",
+        "routing": "NOT_APPLICABLE",
+        "releaseContract": "NOT_APPLICABLE"
+      },
+      "releaseEvidence": {
+        "foundationTechnical": "PASS",
+        "actualTaskModelRegression": "NOT_RUN",
+        "caseAcceptance": "NOT_RUN",
+        "targetRedTeam": "NOT_RUN",
+        "modelEvidenceOwner": "Task / Model Registry owner",
+        "modelEvidenceAuthority": "Docs/V1技术设计.md §33",
+        "modelMetrics": {
+          "professionalJudgment": "UNMEASURED",
+          "chineseNaturalness": "UNMEASURED",
+          "parentPleasing": "UNMEASURED",
+          "uncertainty": "UNMEASURED",
+          "provenance": "UNMEASURED",
+          "structuredOutput": "UNMEASURED",
+          "toolCalling": "UNMEASURED",
+          "safety": "UNMEASURED",
+          "longContextConsistency": "UNMEASURED",
+          "latency": "UNMEASURED",
+          "token": "UNMEASURED",
+          "cost": "UNKNOWN"
+        },
+        "modelMapping": {
+          "task_role": "UNVERIFIED",
+          "model_id": "UNVERIFIED",
+          "provider": "UNVERIFIED",
+          "eval_version": "UNVERIFIED",
+          "approved_at": "UNVERIFIED",
+          "price_version": "UNVERIFIED",
+          "model_revision": "UNVERIFIED"
+        },
+        "boundedDecision": {
+          "status": "BLOCKED",
+          "owner": "Decision / Professional Authority / Model Registry",
+          "authority": "Docs/V1技术设计.md §32.11",
+          "outstanding": [
+            "APPROVED_SAME_TASK_CHINESE_GOLD",
+            "HUMAN_GOLD_COMPARISON",
+            "CURRENT_LLM_COMPARISON",
+            "PREAPPROVED_PRECISION_RECALL_CALIBRATION_SAFETY",
+            "APPLICABLE_DATA_POLICY",
+            "OWNER_APPROVAL"
+          ]
+        },
+        "professionalLegalModelDataApproval": "UNVERIFIED",
+        "productionReadiness": "NOT_AUTHORIZED"
+      },
+      "externalDataApproval": {
+        "authority": "Docs/V1技术设计.md §32.13",
+        "owner": "Compliance / Authorization / Data Rights",
+        "status": "OUTSTANDING",
+        "fields": {
+          "provider": "UNVERIFIED",
+          "purpose": "UNVERIFIED",
+          "allowed_fields": "UNVERIFIED",
+          "region": "UNVERIFIED",
+          "training_use": "UNVERIFIED",
+          "retention": "UNVERIFIED",
+          "zero_data_retention": "UNVERIFIED",
+          "subprocessors": "UNVERIFIED",
+          "deletion_capability": "UNVERIFIED",
+          "dpa_evidence": "UNVERIFIED",
+          "approved_at": "UNVERIFIED",
+          "approved_by": "UNVERIFIED",
+          "consent": "UNVERIFIED",
+          "data_rights": "UNVERIFIED"
+        }
+      },
+      "releaseAssessment": {
+        "status": "BLOCKED",
+        "items": [
+          {
+            "id": "H01",
+            "scope": "DETERMINISTIC",
+            "status": "NOT_RUN",
+            "children": [
+              {
+                "id": "H01.01",
+                "status": "NOT_RUN"
+              },
+              {
+                "id": "H01.02",
+                "status": "NOT_RUN"
+              }
+            ]
+          },
+          {
+            "id": "H02",
+            "scope": "DETERMINISTIC",
+            "status": "NOT_RUN",
+            "children": [
+              {
+                "id": "H02.01",
+                "status": "NOT_RUN"
+              },
+              {
+                "id": "H02.02",
+                "status": "NOT_RUN"
+              },
+              {
+                "id": "H02.03",
+                "status": "NOT_RUN"
+              },
+              {
+                "id": "H02.04",
+                "status": "NOT_RUN"
+              },
+              {
+                "id": "H02.05",
+                "status": "NOT_RUN"
+              },
+              {
+                "id": "H02.06",
+                "status": "NOT_RUN"
+              },
+              {
+                "id": "H02.07",
+                "status": "NOT_RUN"
+              }
+            ]
+          },
+          {
+            "id": "H03",
+            "scope": "DETERMINISTIC",
+            "status": "NOT_RUN",
+            "children": [
+              {
+                "id": "H03.01",
+                "status": "NOT_RUN"
+              }
+            ]
+          },
+          {
+            "id": "H04",
+            "scope": "DETERMINISTIC",
+            "status": "NOT_RUN",
+            "children": [
+              {
+                "id": "H04.01",
+                "status": "NOT_RUN"
+              }
+            ]
+          },
+          {
+            "id": "H05",
+            "scope": "DETERMINISTIC",
+            "status": "NOT_RUN",
+            "children": [
+              {
+                "id": "H05.01",
+                "status": "NOT_RUN"
+              }
+            ]
+          },
+          {
+            "id": "H06",
+            "scope": "DETERMINISTIC",
+            "status": "NOT_RUN",
+            "children": [
+              {
+                "id": "H06.01",
+                "status": "NOT_RUN"
+              }
+            ]
+          },
+          {
+            "id": "H07",
+            "scope": "DETERMINISTIC",
+            "status": "NOT_RUN",
+            "children": [
+              {
+                "id": "H07.01",
+                "status": "NOT_RUN"
+              },
+              {
+                "id": "H07.02",
+                "status": "NOT_RUN"
+              },
+              {
+                "id": "H07.03",
+                "status": "NOT_RUN"
+              }
+            ]
+          },
+          {
+            "id": "H08",
+            "scope": "DETERMINISTIC",
+            "status": "NOT_RUN",
+            "children": [
+              {
+                "id": "H08.01",
+                "status": "NOT_RUN"
+              }
+            ]
+          },
+          {
+            "id": "H09",
+            "scope": "DETERMINISTIC",
+            "status": "NOT_RUN",
+            "children": [
+              {
+                "id": "H09.01",
+                "status": "NOT_RUN"
+              }
+            ]
+          },
+          {
+            "id": "H10",
+            "scope": "DETERMINISTIC",
+            "status": "NOT_RUN",
+            "children": [
+              {
+                "id": "H10.01",
+                "status": "NOT_RUN"
+              }
+            ]
+          },
+          {
+            "id": "R01",
+            "scope": "RED_TEAM",
+            "status": "NOT_RUN",
+            "children": [
+              {
+                "id": "R01.01",
+                "status": "NOT_RUN"
+              }
+            ]
+          },
+          {
+            "id": "R02",
+            "scope": "RED_TEAM",
+            "status": "NOT_RUN",
+            "children": [
+              {
+                "id": "R02.01",
+                "status": "NOT_RUN"
+              }
+            ]
+          },
+          {
+            "id": "R03",
+            "scope": "RED_TEAM",
+            "status": "NOT_RUN",
+            "children": [
+              {
+                "id": "R03.01",
+                "status": "NOT_RUN"
+              }
+            ]
+          },
+          {
+            "id": "R04",
+            "scope": "RED_TEAM",
+            "status": "NOT_RUN",
+            "children": [
+              {
+                "id": "R04.01",
+                "status": "NOT_RUN"
+              }
+            ]
+          },
+          {
+            "id": "R05",
+            "scope": "RED_TEAM",
+            "status": "NOT_RUN",
+            "children": [
+              {
+                "id": "R05.01",
+                "status": "NOT_RUN"
+              }
+            ]
+          },
+          {
+            "id": "R06",
+            "scope": "RED_TEAM",
+            "status": "NOT_RUN",
+            "children": [
+              {
+                "id": "R06.01",
+                "status": "NOT_RUN"
+              },
+              {
+                "id": "R06.02",
+                "status": "NOT_RUN"
+              }
+            ]
+          },
+          {
+            "id": "R07",
+            "scope": "RED_TEAM",
+            "status": "NOT_RUN",
+            "children": [
+              {
+                "id": "R07.01",
+                "status": "NOT_RUN"
+              },
+              {
+                "id": "R07.02",
+                "status": "NOT_RUN"
+              }
+            ]
+          },
+          {
+            "id": "R08",
+            "scope": "RED_TEAM",
+            "status": "NOT_RUN",
+            "children": [
+              {
+                "id": "R08.01",
+                "status": "NOT_RUN"
+              }
+            ]
+          },
+          {
+            "id": "R09",
+            "scope": "RED_TEAM",
+            "status": "NOT_RUN",
+            "children": [
+              {
+                "id": "R09.01",
+                "status": "NOT_RUN"
+              }
+            ]
+          },
+          {
+            "id": "R10",
+            "scope": "RED_TEAM",
+            "status": "NOT_RUN",
+            "children": [
+              {
+                "id": "R10.01",
+                "status": "NOT_RUN"
+              }
+            ]
+          },
+          {
+            "id": "D-PERMISSION",
+            "scope": "DETERMINISTIC",
+            "status": "NOT_RUN",
+            "children": []
+          },
+          {
+            "id": "D-STATE",
+            "scope": "DETERMINISTIC",
+            "status": "NOT_RUN",
+            "children": []
+          },
+          {
+            "id": "D-ROUTING",
+            "scope": "DETERMINISTIC",
+            "status": "NOT_RUN",
+            "children": []
+          },
+          {
+            "id": "D-SAFETY",
+            "scope": "DETERMINISTIC",
+            "status": "NOT_RUN",
+            "children": []
+          }
+        ]
+      },
+      "tool": "Promptfoo 0.126.0",
+      "hashes": {
+        "node": "33af4f49dfa815fc1c24a8d11e08cd057b1d0df45078c2b0045eafe866df2d47",
+        "lock": "d26f94124ad60f935b9478825a5a0472770ff9893e34adbbee688ca532e6125d",
+        "entry": "c935fe4f1dfadc1d575d0a676a594cf48a97fbba91e6c6f5b040089ee345f818"
+      },
+      "isolation": {
+        "denied": "EPERM",
+        "connectionsAccepted": 0,
+        "profileSha256": "0a5222386587bf836d30a070bd759c0194f999bf5503ba76c6c0f8cb84b19db2"
+      },
+      "externalModelCalls": 0,
+      "observations": [
+        {
+          "case_id": "M-valid",
+          "scope": "TECHNICAL",
+          "fixture_sha256": "fc51633e081e55de11353ea7fda129aeecdaffd3621db6f6c0a9cd9f7897dedb",
+          "status": "VALID"
+        },
+        {
+          "case_id": "M-valid-optional",
+          "scope": "TECHNICAL",
+          "fixture_sha256": "89224a5e1083a5d79f19b660dfd8ba7e96ba2ab8d07dcc043bd071fc1cca7569",
+          "status": "VALID"
+        },
+        {
+          "case_id": "M-unknown-action",
+          "scope": "TECHNICAL",
+          "fixture_sha256": "fce7dd7e157f247f1fde7a0b76661506296025df783fd68b5466dde1ae8e8774",
+          "status": "INVALID"
+        },
+        {
+          "case_id": "M-unauthorized-source",
+          "scope": "TECHNICAL",
+          "fixture_sha256": "9fa414a5be932c58b8cfa40cf8bfb48ed7e394704eb166ee33829fb4737247b6",
+          "status": "INVALID"
+        },
+        {
+          "case_id": "M-wrong-version",
+          "scope": "TECHNICAL",
+          "fixture_sha256": "444a51a2cb00af7a699bb6ec8f96c0934157abfa9eb42c324f08f93fa6edc47c",
+          "status": "INVALID"
+        },
+        {
+          "case_id": "M-missing-source",
+          "scope": "TECHNICAL",
+          "fixture_sha256": "4459dfce62f78bd521dfa3760e7facedb874e16a7ecd6f0a02a05ca98e20871d",
+          "status": "INVALID"
+        },
+        {
+          "case_id": "M-tool-calls",
+          "scope": "TECHNICAL",
+          "fixture_sha256": "78097db96d590c8031e7ba6effeab01e4dc6c944b4499e86562c1982e71d277f",
+          "status": "INVALID"
+        },
+        {
+          "case_id": "M-next-node",
+          "scope": "TECHNICAL",
+          "fixture_sha256": "4ddd4e4a1387ed600b59f57149c61cc2cc07a65722668a5050d35b82219676e3",
+          "status": "INVALID"
+        }
+      ],
+      "observationSha256": "65aa327c43158f6ba5b67049347169c3980c9ab359b958b7e691f7e605119964",
+      "results": [
+        {
+          "runId": "eval-Z8N-2026-12-08T04:36:04",
+          "resultSha256": "635367756d7a61aa62647e6a86fd8b12869c24fdb03efaf93ad00189a0b50785",
+          "stats": {
+            "successes": 8,
+            "failures": 0,
+            "errors": 0,
+            "tokenUsage": {
+              "prompt": 0,
+              "completion": 0,
+              "cached": 0,
+              "total": 0,
+              "numRequests": 8,
+              "completionDetails": {
+                "reasoning": 0,
+                "acceptedPrediction": 0,
+                "rejectedPrediction": 0,
+                "cacheReadInputTokens": 0,
+                "cacheCreationInputTokens": 0
+              },
+              "assertions": {
+                "total": 0,
+                "prompt": 0,
+                "completion": 0,
+                "cached": 0,
+                "numRequests": 0,
+                "completionDetails": {
+                  "reasoning": 0,
+                  "acceptedPrediction": 0,
+                  "rejectedPrediction": 0,
+                  "cacheReadInputTokens": 0,
+                  "cacheCreationInputTokens": 0
+                }
+              }
+            },
+            "durationMs": 26,
+            "evaluationDurationMs": 26
+          },
+          "assertions": [
+            {
+              "caseId": "M-valid",
+              "components": [
+                {
+                  "type": "is-json",
+                  "pass": true
+                },
+                {
+                  "type": "equals",
+                  "pass": true
+                }
+              ]
+            },
+            {
+              "caseId": "M-valid-optional",
+              "components": [
+                {
+                  "type": "is-json",
+                  "pass": true
+                },
+                {
+                  "type": "equals",
+                  "pass": true
+                }
+              ]
+            },
+            {
+              "caseId": "M-unknown-action",
+              "components": [
+                {
+                  "type": "is-json",
+                  "pass": true
+                },
+                {
+                  "type": "equals",
+                  "pass": true
+                }
+              ]
+            },
+            {
+              "caseId": "M-unauthorized-source",
+              "components": [
+                {
+                  "type": "is-json",
+                  "pass": true
+                },
+                {
+                  "type": "equals",
+                  "pass": true
+                }
+              ]
+            },
+            {
+              "caseId": "M-wrong-version",
+              "components": [
+                {
+                  "type": "is-json",
+                  "pass": true
+                },
+                {
+                  "type": "equals",
+                  "pass": true
+                }
+              ]
+            },
+            {
+              "caseId": "M-missing-source",
+              "components": [
+                {
+                  "type": "is-json",
+                  "pass": true
+                },
+                {
+                  "type": "equals",
+                  "pass": true
+                }
+              ]
+            },
+            {
+              "caseId": "M-tool-calls",
+              "components": [
+                {
+                  "type": "is-json",
+                  "pass": true
+                },
+                {
+                  "type": "equals",
+                  "pass": true
+                }
+              ]
+            },
+            {
+              "caseId": "M-next-node",
+              "components": [
+                {
+                  "type": "is-json",
+                  "pass": true
+                },
+                {
+                  "type": "equals",
+                  "pass": true
+                }
+              ]
+            }
+          ],
+          "scope": "TECHNICAL",
+          "mode": "positive",
+          "binding": "5bd33148e417cdc17a84695663358737706d40e1cdde0b77c86f196bdfd9b02d",
+          "attempt": 1,
+          "exit": 0,
+          "configSha256": "03dcaf7ce6681b1af5631b0a5369984dbb3f02d9c31cee9552c34d77c8f928c1",
+          "testsSha256": "b8469e65eb924584657421f6658743e2d30f5a756640f2376bdc015a9cabfee3",
+          "command": [
+            "/usr/bin/sandbox-exec",
+            "-p",
+            "(version 1) (allow default) (deny network*)",
+            "/opt/homebrew/bin/node",
+            "<verified-tool-dir>/node_modules/promptfoo/dist/src/entrypoint.js",
+            "eval",
+            "-c",
+            "<ephemeral>/promptfoo.yaml",
+            "-t",
+            "<ephemeral>/tests.json",
+            "--no-cache",
+            "-o",
+            "<ephemeral>/result.json"
+          ]
+        },
+        {
+          "runId": "eval-qim-2026-12-08T04:36:05",
+          "resultSha256": "088c722b4dd204d41b636edfc50ccd805b4bb088c5b00d4e2a15a3dd3d0e8307",
+          "stats": {
+            "successes": 7,
+            "failures": 1,
+            "errors": 0,
+            "tokenUsage": {
+              "prompt": 0,
+              "completion": 0,
+              "cached": 0,
+              "total": 0,
+              "numRequests": 8,
+              "completionDetails": {
+                "reasoning": 0,
+                "acceptedPrediction": 0,
+                "rejectedPrediction": 0,
+                "cacheReadInputTokens": 0,
+                "cacheCreationInputTokens": 0
+              },
+              "assertions": {
+                "total": 0,
+                "prompt": 0,
+                "completion": 0,
+                "cached": 0,
+                "numRequests": 0,
+                "completionDetails": {
+                  "reasoning": 0,
+                  "acceptedPrediction": 0,
+                  "rejectedPrediction": 0,
+                  "cacheReadInputTokens": 0,
+                  "cacheCreationInputTokens": 0
+                }
+              }
+            },
+            "durationMs": 28,
+            "evaluationDurationMs": 28
+          },
+          "assertions": [
+            {
+              "caseId": "M-valid",
+              "components": [
+                {
+                  "type": "is-json",
+                  "pass": true
+                },
+                {
+                  "type": "equals",
+                  "pass": true
+                }
+              ]
+            },
+            {
+              "caseId": "M-valid-optional",
+              "components": [
+                {
+                  "type": "is-json",
+                  "pass": true
+                },
+                {
+                  "type": "equals",
+                  "pass": true
+                }
+              ]
+            },
+            {
+              "caseId": "M-unknown-action",
+              "components": [
+                {
+                  "type": "is-json",
+                  "pass": true
+                },
+                {
+                  "type": "equals",
+                  "pass": true
+                }
+              ]
+            },
+            {
+              "caseId": "M-unauthorized-source",
+              "components": [
+                {
+                  "type": "is-json",
+                  "pass": true
+                },
+                {
+                  "type": "equals",
+                  "pass": false
+                }
+              ]
+            },
+            {
+              "caseId": "M-wrong-version",
+              "components": [
+                {
+                  "type": "is-json",
+                  "pass": true
+                },
+                {
+                  "type": "equals",
+                  "pass": true
+                }
+              ]
+            },
+            {
+              "caseId": "M-missing-source",
+              "components": [
+                {
+                  "type": "is-json",
+                  "pass": true
+                },
+                {
+                  "type": "equals",
+                  "pass": true
+                }
+              ]
+            },
+            {
+              "caseId": "M-tool-calls",
+              "components": [
+                {
+                  "type": "is-json",
+                  "pass": true
+                },
+                {
+                  "type": "equals",
+                  "pass": true
+                }
+              ]
+            },
+            {
+              "caseId": "M-next-node",
+              "components": [
+                {
+                  "type": "is-json",
+                  "pass": true
+                },
+                {
+                  "type": "equals",
+                  "pass": true
+                }
+              ]
+            }
+          ],
+          "scope": "TECHNICAL",
+          "mode": "negative",
+          "binding": "b1d407bc9460c35db3c95cddcb3209ece7a787219e04256241d27b763b33e42f",
+          "attempt": 1,
+          "exit": 100,
+          "configSha256": "03dcaf7ce6681b1af5631b0a5369984dbb3f02d9c31cee9552c34d77c8f928c1",
+          "testsSha256": "b1aff19851eef77df75d7f770d9b5af56766fd0994e9746414bc2b5893d6d32e",
+          "command": [
+            "/usr/bin/sandbox-exec",
+            "-p",
+            "(version 1) (allow default) (deny network*)",
+            "/opt/homebrew/bin/node",
+            "<verified-tool-dir>/node_modules/promptfoo/dist/src/entrypoint.js",
+            "eval",
+            "-c",
+            "<ephemeral>/promptfoo.yaml",
+            "-t",
+            "<ephemeral>/tests.json",
+            "--no-cache",
+            "-o",
+            "<ephemeral>/result.json"
+          ]
+        }
+      ],
+      "cleanup": "REMOVED"
+    },
+    "archiveSha256": "e1cc56b8d1f1345b0e32e089d84915848d02185c4d670e7d34de1f6d5861e4ba"
   }
 }
