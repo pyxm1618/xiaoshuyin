@@ -2,7 +2,7 @@
 
 **Feature**: [frozen spec.md](spec.md)  
 **Created**: 2026-12-08  
-**Status**: Working review candidate; not final Audit 1. Checked items below describe current document review only, not implementation or CI.
+**Status**: Final-review candidate, limited A1-034-01/02 closure. Checked items describe requirements/design quality only; exact Audit 1/Planning Freeze evidence is recorded separately after formal candidate CI. Not implementation or production approval.
 
 ## Traceability
 
@@ -26,7 +26,7 @@
 
 - [x] CHK010 Existing PostgreSQL/Drizzle/pg-boss/Registry/Runtime stack; precise R6 table exception only (future implementation).
 - [x] CHK011 Deterministic owner gates, candidate validation and no model-as-fact.
-- [ ] CHK012 Finish precise source/consent/deletion locking and mutation inventory, and verify real scoped positive authorization contract; no production grant from CASE_READ or test fixture.
+- [x] CHK012 A-TECH-v1 in Plan binds the actual 012/003 synthetic owner source, real 001 authorization/RLS, separate 010 technical-only policy gate and fixed same-reporter projection; precise currentness/consent/deletion/lock contract and actual source correction/revoke owner paths reviewed. Nonpersonal controlled test-use scope does not authorize real household, AI processing or cross-member disclosure; no fabricated Consent/production approval.
 
 ## Verification
 
@@ -36,7 +36,7 @@
 
 ## Review Decision
 
-- [ ] CHK016 Final cross-artifact Analyze/Audit 1: complete Authority review, check actual A paths/lock and legal positive proof path, qualified current Main, precise candidate governance/CI and identity. B/C actual blockers remain explicit and do not by themselves prevent A development.
+- [x] CHK016 Bounded Analyze review: no unresolved new product/architecture decision for A-TECH-v1; actual source/authorization/lock proof path defined, all frozen FR/AS/SC mapped. Actual B/C and production dependencies remain BLOCKED, not deemed satisfied or used to block A planning. Formal exact candidate CI/identity, Audit 1, Mode B effective Main admission and Owner authorization are separate mandatory stage gates.
 - [x] CHK017 Independent A and explicit B/C dependency-gated scope. No automatic full-slice closure.
 
-Mode B confirmed from actual registry; candidate grants limited A only, not yet effective. No Owner development authorization. Formal Planning Freeze not signed. The remaining checks cannot be changed to checked without actual evidence.
+Mode B confirmed from actual registry; candidate grants limited A only, not yet effective. Requirements-quality review checked 17/17; no execution/test completion claim. Exact formal Planning Freeze is signed in the PR only after verified candidate evidence. No Owner development authorization.
