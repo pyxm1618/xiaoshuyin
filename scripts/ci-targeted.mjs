@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { readConditionalSkips, validateReport } from './g1-evidence.mjs';
+import { assertShardCheckout, readConditionalSkips, validateReport } from './g1-evidence.mjs';
 import { runVerificationCommand } from './verification-command.mjs';
 
 const root = process.cwd();
@@ -23,16 +23,15 @@ for (const file of files) {
   }
   expected.set(file, counts);
 }
-const report = join(process.env.RUNNER_TEMP, 'draft-targeted-results.json');
+assertShardCheckout(root, { checkout, tree }, 'before targeted tests');
+const directory = mkdtempSync(join(process.env.RUNNER_TEMP, 'draft-targeted-'));
+const report = join(directory, 'vitest-results.json');
 const exit = await runVerificationCommand('bunx', [
   'vitest', 'run', '--allowOnly=false', '--retry=0', '--maxWorkers=1',
   '--reporter=verbose', '--reporter=json', `--outputFile.json=${report}`, ...files,
 ], { cwd: root, label: 'Draft targeted tests', timeout: 180_000 });
 if (exit !== 0) process.exit(exit);
-if (checkout !== git('rev-parse', 'HEAD') || tree !== git('rev-parse', 'HEAD^{tree}') ||
-    git('status', '--porcelain', '--untracked-files=no')) {
-  throw new Error('Targeted test checkout changed during execution');
-}
+assertShardCheckout(root, { checkout, tree }, 'before checking targeted results');
 const { passed, skipped } = validateReport(JSON.parse(readFileSync(report)), root,
   new Set(files), readConditionalSkips(), expected);
 console.log(`Draft results only: ${passed} passed, ${skipped} known conditional skips`);

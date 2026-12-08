@@ -28,6 +28,7 @@ jobs:
       decision: ${{ steps.classify.outputs.decision }}
     steps:
       - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
         with:
           fetch-depth: 0
           persist-credentials: false
