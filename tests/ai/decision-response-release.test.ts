@@ -2533,6 +2533,11 @@ describe('Post-merge P2 Decision source dependency revalidation', () => {
       currentOwnerRequest: request,
       authorizedSourceRefs: request.sources,
       requiredSourceRefs: [SOURCE_REF],
+      execution: {
+        status: 'SUCCESS',
+        result: makeExecutionResult({ response_policy: { mode: 'ask_one_question', streaming_allowed: !buffered } }),
+        executionAuthenticity: { origin: 'SYNTHETIC_FIXTURE', executionProofId: 'proof-1' },
+      },
       evidenceContext: {
         ...base.evidenceContext!,
         sourcePolicies: withUnusedOptional ? [policy, { ...policy, ...optional }] : [policy],

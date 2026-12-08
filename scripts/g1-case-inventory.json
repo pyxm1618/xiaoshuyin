@@ -394,7 +394,7 @@
     ["rejects an absent authenticated actor before opening a transaction"],
     ["sanitizes an unavailable transaction owner without exposing the original error"]
   ] },
-  "tests/ai/decision-response-release.test.ts": { "sourceSha256": "a4a902475992300a6d692ff1f0ef04c64b2cee220d108c05c7f0fac148220215", "cases": [
+  "tests/ai/decision-response-release.test.ts": { "sourceSha256": "c227796c951474e0481738f687c8f25b86339d63f22b0aa63e1ab27638049a11", "cases": [
     ["Audit 2 behavioral regressions (MAJOR-01 to MAJOR-04)","MAJOR-01..04 positive & negative subcases: proofBinding, alternate scoped intents, obligation downgrade, separate consent obligation, non-RAG current sources, sequential history & review bindings"],
     ["Audit 2 behavioral regressions (MAJOR-01 to MAJOR-04)","MAJOR-01: rejects invented AUTHENTIC_031_EXECUTION proof, mismatched consent subject, unbound source refs, and clarification intent expansion"],
     ["Audit 2 behavioral regressions (MAJOR-01 to MAJOR-04)","MAJOR-02: rejects substituted STREAM_SAFE binding, expanded intents/audience, synchronized stale versions, stage mismatch, and drifted sessionEpoch"],
