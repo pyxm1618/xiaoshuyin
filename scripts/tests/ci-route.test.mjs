@@ -90,41 +90,44 @@ test('accepts inventory changes only for the same changed domain test', (t) => {
   assert.equal(classify(f.root, f.base, f.commit(), true).route, 'full');
 });
 
-test('Case R2 can update planning detail while preserving its verification plan', (t) => {
+test('existing Case R2 planning requires full verification', (t) => {
   const f = fixture(t);
   const plan = 'specs/002-case-core/plan.md';
   f.add(plan, '# Plan\n\n## Verification Plan\nOriginal command\n\n## Scope\nOld scope');
   const base = f.commit();
   f.add(plan, '# Plan\n\n## Verification Plan\nOriginal command\n\n## Scope\nNew scope');
-  assert.equal(classify(f.root, base, f.commit(), true).route, 'notes');
+  assert.equal(classify(f.root, base, f.commit(), true).route, 'full');
   f.add(plan, '# Plan\n\n## Verification Plan\nChanged command\n\n## Scope\nNew scope');
   assert.equal(classify(f.root, base, f.commit(), true).route, 'full');
 });
 
-test('Context Builder profile preserves the shared authorization source and rejects extra top-level code', (t) => {
-  const f = fixture(t);
-  const file = 'apps/server/api/src/ai/context-builder/build.ts';
-  const ordinary = 'export function ordinaryAuthorization() { return false; }\n';
-  const routeImport = "import { resolveTaskModelRoute } from '../task-model-registry/index.js';\n";
-  const budget = `/**
+for (const [name, statement] of [
+  ['authorization helper', 'if (nowEpochMs === 0) void observeControls(...([] as unknown as Parameters<typeof observeControls>));'],
+  ['repository helper', 'if (nowEpochMs === 0) void getCaseById(...([] as unknown as Parameters<typeof getCaseById>));'],
+  ['scheduled side effect', 'if (nowEpochMs === 0) setTimeout(() => { throw new Error("unexpected side effect"); }, 0);'],
+]) {
+  test(`production source with ${name} requires full verification`, (t) => {
+    const f = fixture(t);
+    const file = 'apps/server/api/src/ai/context-builder/build.ts';
+    const ordinary = 'export function ordinaryAuthorization() { return false; }\n';
+    f.add(file, ordinary);
+    const base = f.commit();
+    f.add(file, `import { resolveTaskModelRoute } from '../task-model-registry/index.js';
+${ordinary}
+/**
  * The trusted task owner supplies the bound request and clock.
  */
 export function resolveControlledRouteBudget(
   ownerRequest: Parameters<typeof resolveTaskModelRoute>[0],
   nowEpochMs: number | undefined,
 ) {
+  ${statement}
   return resolveTaskModelRoute(ownerRequest, nowEpochMs);
 }
-`;
-  f.add(file, ordinary);
-  const base = f.commit();
-  f.add(file, routeImport + ordinary + '\n' + budget);
-  assert.equal(classify(f.root, base, f.commit(), true).route, 'targeted');
-  f.add(file, routeImport + ordinary.replace('false', 'true') + '\n' + budget);
-  assert.equal(classify(f.root, base, f.commit(), true).route, 'full');
-  f.add(file, routeImport + ordinary + '\n' + budget + 'function extra() {}\n');
-  assert.equal(classify(f.root, base, f.commit(), true).route, 'full');
-});
+`);
+    assert.equal(classify(f.root, base, f.commit(), true).route, 'full');
+  });
+}
 
 test('a prospective planning file is protected if an executable baseline consumer already names it', (t) => {
   const f = fixture(t);

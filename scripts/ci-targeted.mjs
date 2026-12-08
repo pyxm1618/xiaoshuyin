@@ -8,7 +8,7 @@ const root = process.cwd();
 const { base, checkout, tree, files, route } = JSON.parse(process.env.CI_DECISION);
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
 if (route !== 'targeted' || !Array.isArray(files) || files.length < 1 || files.length > 5 ||
-    !files.every((file) => /^tests\/(?:domain|ai|architecture)\/[a-z0-9-]+\.test\.ts$/.test(file)) ||
+    !files.every((file) => /^tests\/domain\/[a-z0-9-]+\.test\.ts$/.test(file)) ||
     !/^[a-f0-9]{40}$/.test(base) || checkout !== git('rev-parse', 'HEAD') ||
     tree !== git('rev-parse', 'HEAD^{tree}')) {
   throw new Error('Invalid targeted CI decision');

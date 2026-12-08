@@ -32,10 +32,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
-        if: github.event_name == 'pull_request'
-        with:
-          node-version: ${{ env.NODE_VERSION }}
       - name: Classify with the exact protected base policy
         id: classify
         env:
