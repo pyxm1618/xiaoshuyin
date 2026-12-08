@@ -83,6 +83,9 @@ const PHONE_CONTRACT_ADDED_OPERATION_IDS = [
   'selectPhoneUseRoleplayTurn',
 ] as const;
 
+/** The reviewed FE-003 R2 strict Case return summary read operation. */
+const FE003_R2_RETURN_OPERATION_IDS = ['getCaseReturnSummary'] as const;
+
 /** Real Case path operations that are not Case business operations. */
 const NON_BUSINESS_OPERATION_IDS = ['createParticipationInvite'] as const;
 
@@ -90,6 +93,7 @@ const NON_BUSINESS_OPERATION_IDS = ['createParticipationInvite'] as const;
 const KNOWN_CASE_PATHS = [
   '/api/v1/cases',
   '/api/v1/cases/{id}',
+  '/api/v1/cases/{id}/return-summary',
   '/api/v1/cases/{id}/messages',
   '/api/v1/cases/{id}/messages/initial-statement-receipt',
   '/api/v1/cases/{id}/goals',
@@ -168,7 +172,7 @@ describe('case primary switch scope (T730)', () => {
     await admin.end();
   });
 
-  it('keeps the exact 38 approved Case business operations', () => {
+  it('keeps the exact 39 approved Case business operations', () => {
     // Path layer: every real Case path is present, and nothing unexpected was added.
     const paths = casePathKeys();
     expect(paths.sort()).toEqual([...KNOWN_CASE_PATHS].sort());
@@ -182,6 +186,7 @@ describe('case primary switch scope (T730)', () => {
       [
         'GET /api/v1/cases',
         'GET /api/v1/cases/{id}',
+        'GET /api/v1/cases/{id}/return-summary',
         'POST /api/v1/cases',
         'GET /api/v1/cases/{id}/goals/current',
         'POST /api/v1/cases/{id}/goals',
@@ -242,10 +247,11 @@ describe('case primary switch scope (T730)', () => {
     }
     expect(BASE_CASE_OPERATION_IDS).toHaveLength(4);
 
-    // Final = 38, exact equality (contains/>= would hide an extra operation).
+    // Final = 39, exact equality (contains/>= would hide an extra operation).
     expect(businessOperationIds).toEqual(
       [
         ...BASE_CASE_OPERATION_IDS,
+        ...FE003_R2_RETURN_OPERATION_IDS,
         ...W2_ADDED_OPERATION_IDS,
         ...SLICE7_ADDED_OPERATION_IDS,
         ...SLICE8_ADDED_OPERATION_IDS,
@@ -257,12 +263,13 @@ describe('case primary switch scope (T730)', () => {
         ...PHASE4_REVIEW_OPERATION_IDS,
       ].sort()
     );
-    expect(businessOperationIds).toHaveLength(38);
+    expect(businessOperationIds).toHaveLength(39);
 
     // Slice 7 delta = exactly 1.
     const slice7Delta = businessOperationIds.filter(
       (id) =>
         !(BASE_CASE_OPERATION_IDS as readonly string[]).includes(id) &&
+        !(FE003_R2_RETURN_OPERATION_IDS as readonly string[]).includes(id) &&
         !(W2_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(SLICE8_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(SLICE12_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
@@ -278,6 +285,7 @@ describe('case primary switch scope (T730)', () => {
     const slice8Delta = businessOperationIds.filter(
       (id) =>
         !(BASE_CASE_OPERATION_IDS as readonly string[]).includes(id) &&
+        !(FE003_R2_RETURN_OPERATION_IDS as readonly string[]).includes(id) &&
         !(W2_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(SLICE7_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(SLICE12_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
@@ -293,6 +301,7 @@ describe('case primary switch scope (T730)', () => {
     const slice12Delta = businessOperationIds.filter(
       (id) =>
         !(BASE_CASE_OPERATION_IDS as readonly string[]).includes(id) &&
+        !(FE003_R2_RETURN_OPERATION_IDS as readonly string[]).includes(id) &&
         !(W2_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(SLICE7_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(SLICE8_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
@@ -323,6 +332,7 @@ describe('case primary switch scope (T730)', () => {
     const unexpected = businessOperationIds.filter(
       (id) =>
         !(BASE_CASE_OPERATION_IDS as readonly string[]).includes(id) &&
+        !(FE003_R2_RETURN_OPERATION_IDS as readonly string[]).includes(id) &&
         !(W2_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(SLICE7_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(SLICE8_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&

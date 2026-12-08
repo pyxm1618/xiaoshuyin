@@ -7,8 +7,13 @@
       "feature": "002-case-core",
       "specPath": "specs/002-case-core",
       "implementationPaths": [
+        "apps/server/api/src/app.ts",
+        "apps/server/api/src/openapi-spec.ts",
+        "apps/server/api/src/routes/cases.ts",
         "apps/server/api/src/services/digital-use-assessment.ts",
-        "packages/contracts/src/schemas.ts"
+        "packages/contracts/src/schemas.ts",
+        "packages/generated/openapi.d.ts",
+        "packages/generated/openapi.json"
       ]
     }
   ]

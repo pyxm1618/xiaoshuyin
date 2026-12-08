@@ -180,6 +180,29 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /api/v1/cases/{id}/return-summary:
+    get:
+      tags: [case]
+      operationId: getCaseReturnSummary
+      summary: 读取受控 Case 回访汇总
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CaseIdPath"
+      responses:
+        "200":
+          description: Case 回访受控汇总
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CaseReturnSummaryResponse" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/CaseNotFound"
+        "409":
+          $ref: "#/components/responses/CaseReturnConflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -331,6 +354,18 @@ components:
         message:
           type: string
 
+    CasePhaseConflictError:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      description: 释放边界前非受保护依赖失效冲突；`code` 由结构固定为 `CASE_PHASE_CONFLICT`。
+      properties:
+        code:
+          type: string
+          enum: [CASE_PHASE_CONFLICT]
+        message:
+          type: string
+
     CaseNotFoundError:
       type: object
       additionalProperties: false
@@ -354,6 +389,185 @@ components:
           enum: [CURRENT_FAMILY_NOT_FOUND]
         message:
           type: string
+
+    CaseReturnSummaryResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - case
+        - understanding
+        - scene
+        - comparison
+        - actions
+        - safety
+        - support
+      properties:
+        case:
+          $ref: "#/components/schemas/CaseResponse"
+        understanding:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [state, value]
+              properties:
+                state: { type: string, const: AVAILABLE }
+                value:
+                  type: object
+                  additionalProperties: false
+                  required: [formulationId, formulationVersion, status, reviewState]
+                  properties:
+                    formulationId: { type: string, format: uuid }
+                    formulationVersion: { type: integer, minimum: 1, maximum: 2147483647 }
+                    status: { type: string, enum: [DRAFT, PRESENTED, CONFIRMED, DISPUTED, SUPERSEDED] }
+                    reviewState: { type: string, enum: [CURRENT, NEEDS_REVIEW] }
+            - type: object
+              additionalProperties: false
+              required: [state]
+              properties:
+                state: { type: string, const: UNAVAILABLE }
+        scene:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [state, value]
+              properties:
+                state: { type: string, const: AVAILABLE }
+                value:
+                  type: object
+                  additionalProperties: false
+                  required: [sceneCode, scenePackageVersion, currentNodeCode, activeNodeCodes]
+                  properties:
+                    sceneCode: { type: string, minLength: 1 }
+                    scenePackageVersion: { type: string, minLength: 1 }
+                    currentNodeCode:
+                      anyOf:
+                        - { type: string, minLength: 1 }
+                        - { type: "null" }
+                    activeNodeCodes:
+                      type: array
+                      items: { type: string, minLength: 1 }
+            - type: object
+              additionalProperties: false
+              required: [state]
+              properties:
+                state: { type: string, const: UNAVAILABLE }
+        comparison:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [state]
+              properties:
+                state: { type: string, const: UNKNOWN }
+            - type: object
+              additionalProperties: false
+              required: [state, changes]
+              properties:
+                state: { type: string, const: VERIFIED }
+                changes:
+                  type: array
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [source, description]
+                    properties:
+                      source: { type: string, enum: [CASE, FORMULATION, SCENE, SAFETY, REFERRAL] }
+                      description: { type: string, minLength: 1 }
+        actions:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [state]
+              properties:
+                state: { type: string, const: UNKNOWN }
+            - type: object
+              additionalProperties: false
+              required: [state, items]
+              properties:
+                state: { type: string, const: VERIFIED }
+                items:
+                  type: array
+                  items:
+                    oneOf:
+                      - type: object
+                        additionalProperties: false
+                        required: [actionCode, decision, target]
+                        properties:
+                          actionCode: { type: string, minLength: 1 }
+                          decision: { type: string, const: ALLOWED }
+                          target:
+                            type: object
+                            additionalProperties: false
+                            required: [operationId, parameters]
+                            properties:
+                              operationId: { type: string, minLength: 1 }
+                              parameters:
+                                type: object
+                                propertyNames: { type: string, minLength: 1 }
+                                additionalProperties:
+                                  anyOf:
+                                    - { type: string, minLength: 1 }
+                                    - { type: integer, minimum: -9007199254740991, maximum: 9007199254740991 }
+                              expectedCaseVersion: { type: integer, minimum: 1, maximum: 2147483647 }
+                          publicReason: { type: string, minLength: 1 }
+                      - type: object
+                        additionalProperties: false
+                        required: [actionCode, decision]
+                        properties:
+                          actionCode: { type: string, minLength: 1 }
+                          decision: { type: string, const: BLOCKED }
+                          publicReason: { type: string, minLength: 1 }
+                      - type: object
+                        additionalProperties: false
+                        required: [actionCode, decision]
+                        properties:
+                          actionCode: { type: string, minLength: 1 }
+                          decision: { type: string, const: UNKNOWN }
+                          publicReason: { type: string, minLength: 1 }
+        safety:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [state, value]
+              properties:
+                state: { type: string, const: AVAILABLE }
+                value:
+                  type: object
+                  additionalProperties: false
+                  required: [publicReason]
+                  properties:
+                    publicReason: { type: string, minLength: 1 }
+            - type: object
+              additionalProperties: false
+              required: [state]
+              properties:
+                state: { type: string, const: UNAVAILABLE }
+        support:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [state, value]
+              properties:
+                state: { type: string, const: AVAILABLE }
+                value:
+                  type: object
+                  additionalProperties: false
+                  required: [resources]
+                  properties:
+                    resources:
+                      type: array
+                      minItems: 1
+                      items:
+                        type: object
+                        additionalProperties: false
+                        required: [label, contact]
+                        properties:
+                          label: { type: string, minLength: 1 }
+                          contact: { type: string, minLength: 1 }
+            - type: object
+              additionalProperties: false
+              required: [state]
+              properties:
+                state: { type: string, const: UNAVAILABLE }
 
   responses:
     Unauthenticated:
@@ -390,6 +604,22 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/CurrentFamilyAmbiguousError" }
           example: { code: CURRENT_FAMILY_AMBIGUOUS, message: Current family is ambiguous }
+
+    CaseReturnConflict:
+      description: |
+        Case 回访汇总的 409：current Family 无法唯一解析或释放边界前非受保护依赖失效冲突；
+        响应不含 Family / Case 字段。
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - $ref: "#/components/schemas/CurrentFamilyAmbiguousError"
+              - $ref: "#/components/schemas/CasePhaseConflictError"
+          examples:
+            currentFamilyAmbiguous:
+              value: { code: CURRENT_FAMILY_AMBIGUOUS, message: Current family is ambiguous }
+            casePhaseConflict:
+              value: { code: CASE_PHASE_CONFLICT, message: Disclosed source expired before response release }
 
     CurrentFamilyNotFound:
       description: |

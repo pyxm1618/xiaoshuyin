@@ -374,6 +374,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cases/{id}/return-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getCaseReturnSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cases/{id}/participation-invites": {
         parameters: {
             query?: never;
@@ -1957,6 +1973,116 @@ export interface components {
                 updatedAt: string;
             }[];
         };
+        CaseReturnSummaryResponse: {
+            case: {
+                /** Format: uuid */
+                id: string;
+                /** @enum {string} */
+                status: "OPEN" | "WAITING" | "LOST_CONTACT" | "SAFETY_HOLD" | "CLOSED";
+                /** @enum {string} */
+                phase: "INTAKE" | "ASSESSMENT" | "PROBLEM_FORMULATION" | "GOALS" | "PLANNING" | "EXECUTION" | "REVIEW" | "MAINTENANCE" | "CLOSED";
+                primary: boolean;
+                version: number;
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                updatedAt: string;
+            };
+            understanding: {
+                /** @constant */
+                state: "AVAILABLE";
+                value: {
+                    /** Format: uuid */
+                    formulationId: string;
+                    formulationVersion: number;
+                    /** @enum {string} */
+                    status: "DRAFT" | "PRESENTED" | "CONFIRMED" | "DISPUTED" | "SUPERSEDED";
+                    /** @enum {string} */
+                    reviewState: "CURRENT" | "NEEDS_REVIEW";
+                };
+            } | {
+                /** @constant */
+                state: "UNAVAILABLE";
+            };
+            scene: {
+                /** @constant */
+                state: "AVAILABLE";
+                value: {
+                    sceneCode: string;
+                    scenePackageVersion: string;
+                    currentNodeCode: string | null;
+                    activeNodeCodes: string[];
+                };
+            } | {
+                /** @constant */
+                state: "UNAVAILABLE";
+            };
+            comparison: {
+                /** @constant */
+                state: "UNKNOWN";
+            } | {
+                /** @constant */
+                state: "VERIFIED";
+                changes: {
+                    /** @enum {string} */
+                    source: "CASE" | "FORMULATION" | "SCENE" | "SAFETY" | "REFERRAL";
+                    description: string;
+                }[];
+            };
+            actions: {
+                /** @constant */
+                state: "UNKNOWN";
+            } | {
+                /** @constant */
+                state: "VERIFIED";
+                items: ({
+                    actionCode: string;
+                    /** @constant */
+                    decision: "ALLOWED";
+                    target: {
+                        operationId: string;
+                        parameters: {
+                            [key: string]: string | number;
+                        };
+                        expectedCaseVersion?: number;
+                    };
+                    publicReason?: string;
+                } | {
+                    actionCode: string;
+                    /** @constant */
+                    decision: "BLOCKED";
+                    publicReason?: string;
+                } | {
+                    actionCode: string;
+                    /** @constant */
+                    decision: "UNKNOWN";
+                    publicReason?: string;
+                })[];
+            };
+            safety: {
+                /** @constant */
+                state: "AVAILABLE";
+                value: {
+                    publicReason: string;
+                };
+            } | {
+                /** @constant */
+                state: "UNAVAILABLE";
+            };
+            support: {
+                /** @constant */
+                state: "AVAILABLE";
+                value: {
+                    resources: {
+                        label: string;
+                        contact: string;
+                    }[];
+                };
+            } | {
+                /** @constant */
+                state: "UNAVAILABLE";
+            };
+        };
         /** @enum {string} */
         CaseStatus: "OPEN" | "WAITING" | "LOST_CONTACT" | "SAFETY_HOLD" | "CLOSED";
         /** @enum {string} */
@@ -3123,6 +3249,11 @@ export interface components {
         CurrentFamilyAmbiguousError: {
             /** @enum {string} */
             code: "CURRENT_FAMILY_AMBIGUOUS";
+            message: string;
+        };
+        CasePhaseConflictError: {
+            /** @enum {string} */
+            code: "CASE_PHASE_CONFLICT";
             message: string;
         };
         BindingBootstrapRequest: {
@@ -5753,6 +5884,65 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CurrentFamilyAmbiguousError"];
+                };
+            };
+            /** @description `INTERNAL_ERROR` */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getCaseReturnSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Case UUID（待验证参数；存在不代表有权访问）。 */
+                id: components["parameters"]["CaseIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Case 回访受控汇总 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseReturnSummaryResponse"];
+                };
+            };
+            /** @description `UNAUTHENTICATED` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `CASE_NOT_FOUND` / `CURRENT_FAMILY_NOT_FOUND` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseNotFoundError"] | components["schemas"]["CurrentFamilyNotFoundError"];
+                };
+            };
+            /** @description `CURRENT_FAMILY_AMBIGUOUS` / `CASE_PHASE_CONFLICT` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CurrentFamilyAmbiguousError"] | components["schemas"]["CasePhaseConflictError"];
                 };
             };
             /** @description `INTERNAL_ERROR` */
