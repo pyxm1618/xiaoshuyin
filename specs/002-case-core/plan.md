@@ -1149,3 +1149,98 @@ node .specify/scripts/tests/run-governance-tests.mjs
 ```
 
 **禁止**：rebase、force push、为通过测试删除 Final 断言、回退 header / runtime-env / semantic equivalence、修改 `Docs/**` 或 Slice 1。
+
+## FE-003 R2 正式技术计划（Planning AI 2，2026-12-07）
+
+基线 Main `b091479141ac2943fddaf813189c0972190b7b55`，冻结 Spec `8acfdea5bdf920d8d87c9ee1fb5feeac874d6531`。本段取代后附旧候选对接口、Authority 状态及准入的论述。已有 W1、FR-015–025、历史 100 项及 R2 T101–T105 延续。U04、U19、V1-C02/C03/C21/C27/C29，技术 §9–11、§27、§28.3/§28.11、§29.5–29.6。
+
+### 技术方案与范围
+
+新增管理者 `GET /api/v1/cases/:id/return-summary` / `getCaseReturnSummary`，只接收现有 Case 参数。保留原 `getCase`、`listCases`、严格七字段 `CaseResponse`。新 API 按冻结矩阵构造 strict `CaseReturnSummaryResponse`；七个 required 字段，无混合版本、无 Task/Audit/receipt/Referral/新权限或后续写。使用 #334 的共同释放合同，由该线先提供公共接缝。[精确合同（Blob `7c1261dfa1182d480ef41e27b0e2f8e4b42f585e`）](https://github.com/pyxm1618/xiaoshuyin/blob/90b8f34d55cc327c0259644833ac95cd41eb88ec/specs/common-core-goal-confirmgoal-runtime/contracts/case-read-release.md)本线无迁移。
+
+| 冻结要求 | 可落地的开发路径 | 正向验收依赖 |
+| --- | --- | --- |
+| FR-R2-01 / 06 | 新 GET 从共同事务得到当前 CaseRow，重用 `toCaseResponse`、CASE_READ/FAMILY_MANAGEMENT、RLS、统一 Case 404；认证到期 401，后端真实错误沿既有处理。严格新 schema，回归旧路由、生成类型、Cache-Control 及零写。 | 公共契约有效、共同接缝 PR 2 已合 Main、有 T102 的 RED/GREEN。 |
+| FR-R2-03，008 | 008 在 `services/problem-formulations.ts` 提供 `readCurrentFormulationDisclosure(tx, scope, releaseAt)`，把已存在的授权、current F、`accessibleFormulationSources`、`hasCurrentFormulationConsent`、`projectFormulationEnvelope` 放回同一调用流，消费版本化 metadata。共用读取者不消费正文、证据 refs。008 domain helper 保留现有调用默认语义，只允许查询传入共同 DB 时点。边界或来源不能确证整组 UNAVAILABLE。 | 原 008 投影、源及 Consent 当前性规则已有，新增同事务接缝须原域核对用途与 writer。历史 F 不冒充当前；可披露的 NEEDS_REVIEW 使用原枚举。 |
+| FR-R2-03，012 | 提取 `readAuthorizedSceneInTransaction(tx, input)`，由原 GET 按相同 `authorizeSceneRead` 和 `currentSceneEnvelope` 调用。将当前场景/包/节点元数据投影为白名单，禁止 targetPersonId / 原始 artifacts。确证无当前节点才为 null；包、源或权限未知返回 UNAVAILABLE，SQL 错误传播。 | 012 owner 定向确认派生节点的逐项可披露性和会改变已选正向结果的节点/package writers。 |
+| FR-R2-04，动作与等待 | 候选集合、actionCode、逐动作资格、目标 route 参数及必要 Case version 来自同事务真实命令 owner。公用函数只消费 owner 提供的纯读取判定；可将实际命令原有 gate 提成同源只读函数，写端仍重验。没有候选集合证明，整个 actions=UNKNOWN；有集合，按 ALLOWED/BLOCKED/UNKNOWN 返回，后两者无 target。多条允许同时呈现，仅保留 owner 已批准的公开等待原因。 | 当前核到的是 Scene 可读、可达及节点状态。尚无可核实的完整公开候选集合及逐行动同源门禁合同，不能发布动作目标或完整 U04。若来源 owner 首次提供的实际动作需要命令文件改动，追加精确路径，重审该分支后才能开发。 |
+| FR-R2-02，比较 | 首次交付 comparison={state:"UNKNOWN"}，真实基准出现后才消费同 viewer/Case/purpose/version 的 owner 事实。可证明全部比较源获准且完整时 VERIFIED，真实无变化才允许空 changes。禁止由 updatedAt/version、客户端时间、页面打开或节点可达推导。 | 现行表、服务和前序合同没有定位到可消费的合法真实基准以及对应公开变化说明；不阻断其他已授权组。 |
+| FR-R2-05，Safety/支持 | 已授权 Case 的 SAFETY_HOLD 状态保留。Safety 原因与资源分别 UNAVAILABLE，直到实际 Safety owner 的可公开原因或真实支持资源发布源按适用受众、地域、用途、版本和期限提供合同。禁止风险事件或联系状态泄露、显示即联系、虚构热线和真人承诺。 | 当前只核到 009 hold/resolve 及内部事实，未核到获准 publicReason；009 spec 明确排除 Referral/support。代码/迁移扫描至 075（073 的 REFERRAL 为 review outcome），没有找到可用发布路径。完整 U19 保留缺口。 |
+
+### 可修改路径与 Mode B
+
+优先查 Mode A。002 的 `apps/server/api/src/routes/cases.ts`、`packages/contracts/src/schemas.ts`、`apps/server/api/src/openapi-spec.ts`、`packages/generated/openapi.json`、`packages/generated/openapi.d.ts` 已具备归属。该集合无法完成同事务安全读取：`apps/server/api/src/app.ts` 不含 002，公共事务入口是新路径，008 与 012 服务的核心 gate 不在 002 许可且不能复制。结论为 **Mode B**。路径准入完整清单与共同验收见 #334 Plan。本 PR 不另建 Registry 变更，等双方正式 Audit 1 后，可在原 #334 一次合并具体且无冲突的有限准入。002 的新增测试路径为 `tests/integration/case-return-read.test.ts`、`tests/db/case-return-read.test.ts`，既有兼容测试仅运行。不存在目前可放行的额外动作、Safety 或 Referral/比较实现路径。
+
+### 验证与交接
+
+[T101–T105](r2-tasks.md) 管理阶段、HTTP、底层并发与完整功能缺口。RED 缺路由或明确断言失败，GREEN 实际路径、严格 DTO、每个获准的正向/失效分支与该组所依赖的真实 writer。明确校验所有组独立降级，以及 confirmed unavailable/UNKNOWN 响应不含实际不存在或无动作的断言。既有 Case tests、默认 OpenAPI 与历史任务字节指纹必须回归。对尚无来源的正向验收只记录缺口，测试局部降级；合成正例只能验证合同分支，不能关闭真实来源待交项。
+
+开发在 Audit 1、Planning Freeze、Owner 路径准入与单独开发授权后进行。#334 实施 PR 先交公共 Auth/Case/008 接缝，#335 的 PR 2 从有效 Main 开始消费；若并行准备 #335 专属 012/DTO，须在该公共依赖的真实合并后才跑集成和请求合并窗口。分开记录 backend 验收、U04/U19 真实正向、微信验收与生产批准。
+
+## R2 历史候选
+
+以下保留接管前的候选及当时的决策背景。共同前置已由 #367 正式验收，Spec Freeze 已由 #335 原记录完成。
+
+## FE003 R2 窄读取规划 — PROPOSED（2026-12-02）
+
+Goal：当前有权管理Case的账号能读取可披露变化、下一步或等待、获准现实支持；来源不明时明确待核实。Spec：本目录FR-R2-01–06。保持冻结Node26.13.0/ESM/Fastify、PostgreSQL/RLS、Zod/OpenAPI类型链；不加依赖、迁移、后台平台或UI。本节只规划，不触原W1创建来源段或其实现。
+
+### 传输候选与最小语义形状（待根审核，不冻结协议）
+
+推荐先审已有GET /api/v1/cases/:id上的显式独立R2语义：复用Case解析/授权，保持普通CaseResponse七字段；需根审核如何显式选择及采用严格独立DTO，不能直接向旧strict消费者追加字段。若现有GET约束不能容纳，再交根裁决最小只读入口，不由开发者新增路由。禁止用listCases扩展全家庭敏感摘要或新建/cases/current。
+
+最小语义只含：①当前Case/version与本次投影的来源身份；②基准是否真实可核验、比较是否可作；③确有来源且当前可披露的变化；④逐动作资格、公开等待条件或待核实；⑤可披露Safety状态及真实支持出口或不可用。以上是概念字段组，不是已发布JSON。无法比较不得通过changes=[]暗示无变化；当前事实与比较结果分开。未获准披露的内容不返回原文/隐私来源详情。不得新建回访历史或把GET记录当基准；跨设备基准必须已有真实owner来源才能启用。
+
+### 源合同与边界
+
+| 源owner | 实际可复用能力 | 尚须签回的最小输入；缺失行为 |
+|---|---|---|
+| 002 / Authorization | current Family、CASE_READ、Case metadata、统一详情404 | 真实基准来源、viewer/Case/purpose/version验证与失效；未提供则比较不可核实 |
+| 008 Formulation | current读取与历史依赖语义 | 首页用途/披露权限、CURRENT/NEEDS_REVIEW/替代/撤回处理、引用版本；未交则不展示结论原文 |
+| 012 Scene | 同案Scene/节点/确定性命令gate | 各候选动作同源正向资格、公开原因/等待与重入目标、一致性边界；未交则动作尚未核实，不推断可提交 |
+| Safety（009既有范围及实际公开投影owner） | HOLD状态与内部风险控制 | 当前可披露原因许可/版本；内部RiskEvent回执不公开，缺许可则原因不可用 |
+| Referral / 支持资源实际发布owner | 归属与真实可用源尚未交 | 有效资源、受众/地域/用途、发布/撤销身份、真实联系能力；缺则出口不可用，009不代建Referral |
+
+未交源是实施阻断或精确分项unknown输入，不是创建虚假provider/default成功的许可。各owner提供具名签回后冻结最小DTO和错误/不可用语义；依现有purposes授权，不发明新的用途值。冻结前只做源合同/验收准备，不能据本计划写生产代码。
+
+### 最小文件和执行次序
+
+1. 当前规划仅改002 spec/plan及独立[r2-tasks.md](r2-tasks.md)；原tasks.md受finite legacy baseline保护，保持字节不变，沿W1独立任务清单先例接续；不改Docs、registry、正式contracts/generated、代码或历史完成勾选。规划Freeze/Audit1前，核对FR-017无内容约束的窄例外和来源表，任何未解决项保留BLOCKED。
+2. 获实施授权后，由002按真实source contracts最小改动Case route及必要聚合函数；共享Zod/OpenAPI源、两份生成件与既有Case API YAML须单写入人串行。具体文件准入依现有ownership及同级AUTH-V1T-139结果，不在本PR自授权。只读聚合不应复制008/012命令或Risk原始表。
+3. 测试先行：沿现有tests/integration/cases-read.test.ts、cases-authorization.test.ts、cases-scope.test.ts及当前OpenAPI合同测试扩展R2；真实PG验证RLS/授权及读取无任何Case/event/audit/Receipt/Referral写入。精确最终文件和命令在传输/源冻结后登记，不以目前不存在的接口做假RED或PASS。
+4. 测试逐项通过后，按既有机制生成/检查合同及完整规定检查，独立Audit2绑定准确候选；Owner决定merge。前端#33合同同步、Step4、匹配部署及微信观察另行验收，不属于本Proposed已完成状态。
+
+### 并行文件与集成
+
+规划已接入正式Main 499cf1bfef3a9ee5156975c2fe5e542ba2691f50（#308已合入，Tree与原候选63d01c55一致）。原Proposal Base为ceab3a8ff9ea2e0a21df49fc68708aa1f5559c36；#308在本目录仅于plan前部加W1创建来源段。R2只在spec/plan末尾追加独立章节并新增r2-tasks.md，不编辑该段或任何旧内容。预先验证同一patch可应用于两者；本次已按先#308合入、再以真实merged Main复核并应用R2执行。原tasks.md不重写，历史完成证据和当前Proposed任务分离。若同期有人改末尾或源合同，重新三方对照，不用旧文件整体覆盖。该顺序不授权推送或合并#308。
+
+### 最小验收矩阵（当前未执行）
+
+同账号同案可读／跨案跨家庭及已撤权不能泄漏；无基准、过期/错viewer/错purpose基准均比较未知；只有updatedAt/version变化不能报进展；合法且可披露来源变化才报告；私密/被替代/撤回/争议/NEEDS_REVIEW不伪装当前；WAITING/HOLD/LOST/CLOSED按真实状态与真实动作gate表达；有两个合法并行路径不能强行单选；无原因/无资源如实不可用；读取后资格失效由命令重新拒绝；所有读取零业务写及源漂移不混版。每项由T101–T105承接，不把规划自检当HTTP/PG或用户验收。
+
+### 2026-12-06 接管后的有界规划收敛（PROPOSED / 未冻结）
+
+Current Main 07aa584f491cbed2214a05575403417a2bc5b2dc。#336/#343 已合并并正式验收；不重启治理任务，不改变历史 tasks.md 或 W1 记录。根据真实代码进一步区分现成接口与尚未交付的读取合同：
+
+| 来源/责任域 | 已核实可复用事实 | 待签回的最小合同（不能从现成路由推断） |
+| --- | --- | --- |
+| Scope002 | apps/server/api/src/routes/cases.ts 的 getCase / packages/domain/src/cases.ts 的 getCaseById；CASE_READ + FAMILY_MANAGEMENT，严格 CaseResponse 七字段 | R2 只读投影的独立传输与公开字段；不得改变 getCase/listCases 的既有类型和语义；真实 viewer/Case/purpose/version 回访基准仍待来源签回 |
+| Scope008 | getCurrentProblemFormulationView 读取当前 F 并 projectFormulationEnvelope；isUsableProblemFormulationExecutionBasis 单独判断执行依据 | 确认可直接复用的最小家庭管理披露投影、确切 F 版本、source/撤回与 NEEDS_REVIEW 表达；执行依据 true 不等于原始内容可披露 |
+| Scope012 | getDigitalUseScene/getDigitalUseNode 与 currentSceneEnvelope/buildSceneEnvelope 形成已有只读 Scene 投影 | 逐动作同源资格、公开阻断/等待理由、重入目标、当前版本；reachable/available/downstream.available 不是命令授权。并行合法路径不能被 R2 强行单选 |
+| Scope009 | Case.status = SAFETY_HOLD 是真实 hold 状态；内部 Risk Event/审计是私有控制记录 | 公开 Safety 原因的允许字段和依据、当前性/撤回；没有批准公开原因只展示已授权 Case 状态，不暴露内部事件 |
+| Referral/Support 实际 Owner（待具名） | 最高 Authority §28.11 规定真实 resource/assignment/evidence 不足时必须 blocked/unavailable；Scope009 明确不拥有 referral/support_resources | 真实可披露资源、受众/地域/用途、版本/撤销和实际可用性；未交则明确不可用，不创建资源或宣称联系 |
+| Authentication / Consent / Evidence 原 Owner | 现有 requireFamilyAction、withRlsTransaction 与原授权/来源机制 | 与 #334 共享 response-boundary 释放及撤回 winner-order 合同；RR 自身不是撤回当前性证明，不创建第二授权系统或新 purpose |
+
+**传输裁决候选**：旧 getCase 的 OpenAPI 200 响应是严格单一 CaseResponse，直接添字段或改成联合类型会改变既有消费者的类型合同。优先评估独立只读投影（不改变 listCases/getCase 合同）；现 GET 显式选择若不能在生成类型、运行时 schema 和既有调用方全部保持兼容，则由 Authority 协调方裁决最小独立 GET 候选。此处不擅自发布新 route/DTO、不修改 FR-017；待精确 path 与 Authority 收敛再冻结。新投影候选语义仅包括：Case identity/version 与现态、可披露来源的版本化当前事实、独立比较状态（可比较/UNKNOWN），逐动作允许/阻断/未核实和允许的重入目标、Safety 可披露状态及资源可用性。比较无真实授权基准不得用空 changes 表示无变化；缺源时不推断原因。公开字段、理由代码、空态/掩蔽合同待签回，不把本段当作正式 JSON 协议。
+
+**最小并行安排**：源责任域各自提供具名可定位代码/合同行为及验证回执，002 负责聚合、Case 授权和默认接口兼容。AUTH-V1T-139 当前为 IMPLEMENTED 且有真实下游；共享 Authority 及 OpenAPI 只由统一协调方完成一次正常 convergence，禁止 #334/#335 各自变更同一 Authority 或自授 Registry。现有 cases route/domain/shared OpenAPI 已有 002 归属；如仅用已授权路径且 owner 合同已有效则候选 Mode A；如必须新建未授权有限路径则 Mode B。没有确定具体新路径/授权前不臆造迁移或预留。
+
+**状态**：Scope 与现有接口约束继承；本段仅为待审核技术澄清及验收准备。Spec Freeze、正式 Planning AI 2 Checklist/Analyze/Audit 1/Planning Freeze、Owner development authorization 均未取得；r2-tasks 仍全未执行。实际合并后验收不替代新增 API/域合同；无源的正向结果继续阻断。
+
+
+### R2 2026-12-06 Main 治理核实补充（承接原规划，非批准/冻结）
+
+- Main 已含 #336（真实 AUTH-V1T-139 消费拓扑）及 #338（有限 Authority-only 兼容机制）；`AUTHORITY_ONLY_COMPATIBILITY_V1` 是本工作线与 #334 的共同真实前置。当前 `.specify/authority-139-compatibility.json` 的 transitions 为空，未授权具体转换。
+- 应由共同 Authority 协调工作一次形成精确技术文档转换、002 Case 与 Goal 的实际 Requirements selector 变更、两个固定 normative contract test subjects、旧/新 blob 与受影响 selector 摘要和 11 个不变消费者的实际兼容证据。使用 #338 已存在的解释器，不要求 11 个无影响消费者作空洞修改。仅在 Owner 批准精确转换后，按现行 machine gate 独立完成 policy-only 登记与后续 Authority-only 候选；不在本 PR 自我授权，不生成未实现接口，不修改运行时代码。
+- R2 现有追加条款尚未进入 `## Requirements` 注册 selector；正式 Authority 候选必须将实际获批需求纳入该 selector，保持旧要求/历史任务。显式 opt-in 回访视图必须保留默认 CaseResponse 七字段及严格既有 GET 兼容性；此前讨论的独立 return-summary 路径只是未批准候选，不作为既定接口，优先以 #338 的明确兼容约束协调正式传输合同。来源用途与真实基准、撤回时序、具体 action eligibility 及公开 Safety/Referral 依据均须具名责任方验证。
+- 本次 Main 同步仅因实际 Spec Governance run 47629428221 使用旧 Base 对最新合成树计算差异，误包含 Main 已合并的生产与 Registry 变更而失败；最新合格 Main 已核实六项通过。以 Main 树为底仅覆盖本 PR 三份规划文件，保持历史 tasks.md 与 W1 不变。新 CI 需独立核实，不沿用旧结果。本次不是 Spec Freeze、Planning Freeze、Audit 1 或开发授权。
