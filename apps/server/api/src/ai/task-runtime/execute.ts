@@ -382,7 +382,7 @@ export async function prepareA2001Request(
       caseVersion: input.request.caseVersion,
       inputRevision: input.request.inputRevision,
       contextRevision: input.request.contextRevision,
-      sources: input.request.sources,
+      sources: Object.freeze(validatedSources.sources.map(({ id, version }) => Object.freeze({ id, version }))),
     }),
   });
   preparedSeamTokens.set(prepared, {

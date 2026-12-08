@@ -1028,8 +1028,9 @@
     ["T2808 A2001 controlled real-route admission","resolves the admitted route ELIGIBLE only for controlled synthetic use"],
     ["T2808 A2001 controlled real-route admission","seals the admitted route with the independent oracle"]
   ] },
-  "tests/ai/task-runtime-a2001-seam.test.ts": { "sourceSha256": "8dd73c3673a55c81cc12d4a6bcfe49a2d2f4775fda71a8a51a548074f9ff840d", "cases": [
+  "tests/ai/task-runtime-a2001-seam.test.ts": { "sourceSha256": "c2c49beb3c184e1b153559c4477a346c2f1907d9160c28cbb15ee2fd7b7604aa", "cases": [
     ["A2001 exact dispatch seam unit checks","enforces strict v3 acceptance including unclear/missing_evidence coupling, duplicate sourceRefs and duplicate JSON keys"],
+    ["A2001 exact dispatch seam unit checks","freezes prepared source references and rejects post-preparation source drift"],
     ["A2001 exact dispatch seam unit checks","pins the exact prompt, generation schema and acceptance schema delta"],
     ["A2001 exact dispatch seam unit checks","refuses prompt drift, arbitrary endpoints, expired sessions and framing marker collisions"],
     ["A2001 exact dispatch seam unit checks","serializes A01 with zero network calls, exact frozen SHA-256 and max_completion_tokens=502"],

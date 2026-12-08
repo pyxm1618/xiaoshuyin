@@ -295,6 +295,60 @@ describe('A2001 exact dispatch seam unit checks', () => {
     }, request, A2001_ROUTE)).toEqual({ status: 'REFUSED', reason: 'A2001_CAP_EXCEEDED' });
   });
 
+  it('freezes prepared source references and rejects post-preparation source drift', async () => {
+    const sourceRefs = A01_SOURCES.map(({ id, version }) => ({ id, version }));
+    const originalRefs = sourceRefs.map(ref => ({ ...ref }));
+    const request = { ...makeA2001Request(), sources: sourceRefs };
+    const preparedRes = await prepareA2001Request({
+      request, route: A2001_ROUTE, orderedSources: A01_SOURCES,
+      systemPrompt: A2001_SYSTEM_PROMPT,
+      endpointBaseUrl: 'https://dashscope.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
+      nowMs: NOW_MS,
+    });
+    if (preparedRes.status !== 'PREPARED') throw new Error('expected PREPARED');
+    const { prepared } = preparedRes;
+
+    const validMeasurement: A2001ExactMeasurement = {
+      seamVersion: A2001_SEAM_VERSIONS.seamVersion,
+      bodySha256: prepared.bodySha256,
+      byteLength: prepared.byteLength,
+      serializerIdentity: A2001_SEAM_VERSIONS.serializerIdentity,
+      counterIdentity: A2001_SEAM_VERSIONS.counterIdentity,
+      tokenizerRevision: A2001_SEAM_VERSIONS.tokenizerRevision,
+      encodingSha256: A2001_SEAM_VERSIONS.encodingSha256,
+      tokenizerSha256: A2001_SEAM_VERSIONS.tokenizerSha256,
+      inputTokens: 1050,
+      partition: { system: 971, framing: 6, crossBoundary: 2, current_question: 35, current_answer: 36, reply_to_repeat: 0 },
+      sourceCapCharges: { current_question: 36, current_answer: 37, reply_to_repeat: 0 },
+      bindings: prepared.bindings,
+    };
+
+    expect(verifyA2001ExactMeasurement(prepared, validMeasurement, request, A2001_ROUTE)).toEqual({
+      status: 'VALID',
+      measurement: validMeasurement,
+    });
+
+    sourceRefs[1]!.version = 'updated-answer-version';
+    expect(verifyA2001ExactMeasurement(prepared, validMeasurement, request, A2001_ROUTE)).toEqual({
+      status: 'REFUSED',
+      reason: 'A2001_OWNER_BINDING_DRIFT',
+    });
+
+    const driftedMeasurement = {
+      ...validMeasurement,
+      bindings: { ...validMeasurement.bindings, sources: sourceRefs },
+    };
+    expect(verifyA2001ExactMeasurement(prepared, driftedMeasurement, request, A2001_ROUTE)).toEqual({
+      status: 'REFUSED',
+      reason: 'A2001_MEASUREMENT_BINDING_MISMATCH',
+    });
+
+    sourceRefs.reverse();
+    expect(prepared.bindings.sources).toEqual(originalRefs);
+    expect(Object.isFrozen(prepared.bindings.sources)).toBe(true);
+    expect(prepared.bindings.sources.every(Object.isFrozen)).toBe(true);
+  });
+
   it('enforces strict v3 acceptance including unclear/missing_evidence coupling, duplicate sourceRefs and duplicate JSON keys', () => {
     const refs = A01_SOURCES.map(({ id, version }) => ({ id, version }));
     const makeCandidate = (action: string, missing: string[], streaming = false) => ({
