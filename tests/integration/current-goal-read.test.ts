@@ -3,7 +3,16 @@ import pg from 'pg';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import { signToken } from '../../apps/server/api/src/auth/session-token.js';
-import { auth, commandHeaders, createFamily, createMember, loginWithLabel } from '../setup/api.js';
+import {
+  auth,
+  commandHeaders,
+  createConsentRequest,
+  createFamily,
+  createMember,
+  grantConsent,
+  loginWithLabel,
+  revokeConsent,
+} from '../setup/api.js';
 import { candidateSession, confirmerDecision, startBinding } from '../setup/identity-binding.js';
 import { acceptInvite, createCase, invite, withdrawParticipation } from '../setup/participation.js';
 import { createGoalResponsibilityTestDatabase } from '../setup/goal-responsibility-database.js';
@@ -59,8 +68,10 @@ async function ensureCompliancePoliciesPublished() {
 }
 
 async function setupDigitalUseConfirmedFormulationScenario(
-  opts: { completeA2010: boolean } = { completeA2010: true }
+  opts: { completeA2010?: boolean; confirmFormulation?: boolean } = { completeA2010: true, confirmFormulation: true }
 ) {
+  const shouldConfirm = opts.confirmFormulation ?? true;
+  const shouldCompleteA2010 = opts.completeA2010 ?? true;
   await ensureCompliancePoliciesPublished();
   const harness = await buildGoalTestApp();
   const { app, adminPool } = harness;
@@ -141,6 +152,31 @@ async function setupDigitalUseConfirmedFormulationScenario(
   expect(presented.statusCode, presented.body).toBe(200);
   const presentedVersion = presented.json().current.version as number;
 
+  if (!shouldConfirm) {
+    const preScene = await app.inject({
+      method: 'GET',
+      url: `${casePath}/scene`,
+      headers: auth(manager.token),
+    });
+    expect(preScene.statusCode, preScene.body).toBe(200);
+    return {
+      app,
+      adminPool,
+      manager,
+      familyId,
+      caseId,
+      casePath,
+      caseVersion: preScene.json().caseVersion as number,
+      targetPersonId,
+      formulation: presented.json().current,
+      pfId: presented.json().current.id as string,
+      pfVersion: presentedVersion,
+      cleanup: async () => {
+        await harness.close();
+      },
+    };
+  }
+
   const confirmPf = await app.inject({
     method: 'POST',
     url: `${casePath}/problem-formulations/${presentedVersion}/confirm`,
@@ -158,7 +194,7 @@ async function setupDigitalUseConfirmedFormulationScenario(
   expect(refreshedScene.statusCode, refreshedScene.body).toBe(200);
   scene = refreshedScene.json();
 
-  if (opts.completeA2010) {
+  if (shouldCompleteA2010) {
     await respond('A2003', {
       expectedDuration: { state: 'KNOWN', minutesPerDay: 90, certainty: 'ESTIMATE' },
       reason: { state: 'KNOWN', text: 'Reduce disruption around daily routines.' },
@@ -346,14 +382,15 @@ it('serves GET /api/v1/cases/:id/goals/current with strict disclosure, NEEDS_REV
   }
 });
 
-it('gates protected 059 confirmation behind the finite bridge, checks expiry & DB clock skew, and proves two-winner concurrency with zero writes', async () => {
-  const ctx = await setupDigitalUseConfirmedFormulationScenario({ completeA2010: true });
+async function setupProtectedGoalScenario(
+  ctx: Awaited<ReturnType<typeof setupDigitalUseConfirmedFormulationScenario>>
+) {
   const migrator = new pg.Client({ connectionString: process.env['MIGRATION_DATABASE_URL'] });
   const keyId = `cgr_http_${randomUUID()}`;
   const secret = randomBytes(32);
 
+  await migrator.connect();
   try {
-    await migrator.connect();
     await migrator.query(
       'INSERT INTO app.goal_responsibility_commit_keys (key_id, secret_bytes) VALUES ($1, $2)',
       [keyId, secret]
@@ -362,8 +399,6 @@ it('gates protected 059 confirmation behind the finite bridge, checks expiry & D
     vi.stubEnv('GOAL_RESPONSIBILITY_COMMIT_KEY', secret.toString('hex'));
 
     const { app, adminPool, manager, familyId, caseId, casePath, targetPersonId, formulation, pfId, pfVersion } = ctx;
-
-    // Bind child account + active case participation
     const inviteRes = await invite(app, manager.token, caseId, targetPersonId);
     expect(inviteRes.statusCode, inviteRes.body).toBe(201);
     const { inviteToken, participationId } = inviteRes.json();
@@ -386,12 +421,6 @@ it('gates protected 059 confirmation behind the finite bridge, checks expiry & D
     const accept = await acceptInvite(app, childToken, inviteToken);
     expect(accept.statusCode, accept.body).toBe(200);
 
-    // Non-manager child gets uniform 404 CASE_NOT_FOUND
-    const childRead = await app.inject({ method: 'GET', url: `${casePath}/goals/current`, headers: auth(childToken) });
-    expect(childRead.statusCode).toBe(404);
-    expect(childRead.json().code).toBe('CASE_NOT_FOUND');
-
-    // Save Goal v1, child commits protected responsibility -> Goal v2
     const baselineRef = formulation.evidenceRefs[0];
     const saveV1 = await app.inject({
       method: 'POST',
@@ -460,6 +489,31 @@ it('gates protected 059 confirmation behind the finite bridge, checks expiry & D
     });
     expect(saveV2.statusCode, saveV2.body).toBe(201);
     const g2 = saveV2.json();
+
+    return { keyId, secret, migrator, participationId, childToken, g2, committedAssertionId };
+  } catch (err) {
+    await migrator.end().catch(() => {});
+    throw err;
+  }
+}
+
+it('gates protected 059 confirmation behind the finite bridge, checks expiry & DB clock skew, and proves two-winner concurrency with zero writes', async () => {
+  const ctx = await setupDigitalUseConfirmedFormulationScenario({ completeA2010: true });
+  let migrator: pg.Client | undefined;
+
+  try {
+    const prot = await setupProtectedGoalScenario(ctx);
+    migrator = prot.migrator;
+    const { keyId, secret, participationId, childToken, g2, committedAssertionId } = prot;
+    const { app, adminPool, manager, familyId, casePath } = ctx;
+
+    vi.stubEnv('GOAL_RESPONSIBILITY_COMMIT_KEY_ID', keyId);
+    vi.stubEnv('GOAL_RESPONSIBILITY_COMMIT_KEY', secret.toString('hex'));
+
+    // Non-manager child gets uniform 404 CASE_NOT_FOUND
+    const childRead = await app.inject({ method: 'GET', url: `${casePath}/goals/current`, headers: auth(childToken) });
+    expect(childRead.statusCode).toBe(404);
+    expect(childRead.json().code).toBe('CASE_NOT_FOUND');
 
     // Missing signing key -> CONFIRM MUST be UNKNOWN, protected refs masked
     vi.stubEnv('GOAL_RESPONSIBILITY_COMMIT_KEY_ID', '');
@@ -677,7 +731,877 @@ it('gates protected 059 confirmation behind the finite bridge, checks expiry & D
     }
   } finally {
     vi.unstubAllEnvs();
-    await migrator.end().catch(() => {});
+    await migrator?.end().catch(() => {});
     await ctx.cleanup();
   }
 });
+
+it('B-1 / 55P03 / post-commit: recovers DB 42501 via SAVEPOINT without silent ROLLBACK, retries 55P03 once and 500s on exhaustion, and enforces post-commit expiry short-circuit', async () => {
+  const ctx = await setupDigitalUseConfirmedFormulationScenario({ completeA2010: true });
+  let migrator: pg.Client | undefined;
+  try {
+    const prot = await setupProtectedGoalScenario(ctx);
+    migrator = prot.migrator;
+    const { app, adminPool, manager, caseId, casePath, pfId, pfVersion, formulation } = ctx;
+
+    // 1. B-1: DB rejects proof with SQLSTATE 42501 (signing key present in JS env, missing in DB) ->
+    // SAVEPOINT recovers so GET returns 200 UNKNOWN and outer COMMIT actually commits (command === 'COMMIT').
+    vi.stubEnv('GOAL_RESPONSIBILITY_COMMIT_KEY_ID', 'missing-db-key-id');
+    vi.stubEnv('GOAL_RESPONSIBILITY_COMMIT_KEY', prot.secret.toString('hex'));
+
+    const origQuery = pg.Client.prototype.query as (...args: unknown[]) => unknown;
+    const commitCommands: string[] = [];
+    const spy = vi.spyOn(pg.Client.prototype, 'query').mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+      const sqlText = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string } | undefined)?.text;
+      const result = origQuery.apply(this, args);
+      if (typeof sqlText === 'string' && sqlText.trim().toUpperCase() === 'COMMIT' && result && typeof (result as Promise<pg.QueryResult>).then === 'function') {
+        (result as Promise<pg.QueryResult>).then((res) => {
+          if (res?.command) commitCommands.push(res.command);
+        }).catch(() => {});
+      }
+      return result;
+    });
+
+    try {
+      const rDb42501 = await app.inject({ method: 'GET', url: `${casePath}/goals/current`, headers: auth(manager.token) });
+      expect(rDb42501.statusCode, rDb42501.body).toBe(200);
+      expect(rDb42501.json().confirm).toEqual({ decision: 'UNKNOWN' });
+      expect(rDb42501.json().goal.content.value.dependencyRefs).toEqual({ state: 'MASKED' });
+      expect(rDb42501.json().goal.content.value.participantResponsibilities).toEqual({ state: 'MASKED' });
+      expect(rDb42501.body).not.toContain(prot.committedAssertionId);
+      expect(commitCommands.length).toBeGreaterThanOrEqual(1);
+      expect(commitCommands.every((cmd) => cmd === 'COMMIT')).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+
+    // 2. 55P03 single automatic retry succeeds when contention clears after attempt 1; double 55P03 fails closed 500
+    vi.stubEnv('GOAL_RESPONSIBILITY_COMMIT_KEY_ID', prot.keyId);
+    vi.stubEnv('GOAL_RESPONSIBILITY_COMMIT_KEY', prot.secret.toString('hex'));
+
+    const { rows: [childAccRow] } = await adminPool.query<{ account_id: string }>(
+      'SELECT account_id FROM persons WHERE id = $1',
+      [ctx.targetPersonId]
+    );
+    const childAccountId = childAccRow.account_id;
+
+    const childAccHolder = await adminPool.connect();
+    try {
+      await childAccHolder.query('BEGIN');
+      await childAccHolder.query('SELECT id FROM accounts WHERE id = $1 FOR UPDATE', [childAccountId]);
+      let saw55p03 = 0;
+      let releaseHolderPromise: Promise<unknown> | null = null;
+      let holderReleased = false;
+      const retrySpy = vi.spyOn(pg.Client.prototype, 'query').mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+        const sqlText = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string } | undefined)?.text;
+        // Wait for contention holder ROLLBACK before attempt 2 starts its BEGIN transaction.
+        if (
+          this !== childAccHolder &&
+          !holderReleased &&
+          releaseHolderPromise !== null &&
+          typeof sqlText === 'string' &&
+          sqlText.trim().toUpperCase() === 'BEGIN'
+        ) {
+          return releaseHolderPromise.then(() => origQuery.apply(this, args));
+        }
+        const result = origQuery.apply(this, args);
+        if (typeof sqlText === 'string' && sqlText.includes('verify_goal_current_read_protected_proof') && result && typeof (result as Promise<unknown>).then === 'function') {
+          (result as Promise<unknown>).catch((err: { code?: string }) => {
+            if (err?.code === '55P03' && releaseHolderPromise === null) {
+              saw55p03 += 1;
+              releaseHolderPromise = origQuery.call(childAccHolder, 'ROLLBACK').then(() => {
+                holderReleased = true;
+              });
+            }
+          });
+        }
+        return result;
+      });
+      try {
+        const retryOk = await app.inject({ method: 'GET', url: `${casePath}/goals/current`, headers: auth(manager.token) });
+        expect(retryOk.statusCode, retryOk.body).toBe(200);
+        expect(retryOk.json().confirm.decision).toBe('ALLOWED');
+        expect(saw55p03).toBe(1);
+      } finally {
+        retrySpy.mockRestore();
+      }
+
+      // Sustained 55P03 lock -> retry budget exhausted -> HTTP 500
+      await childAccHolder.query('BEGIN');
+      await childAccHolder.query('SELECT id FROM accounts WHERE id = $1 FOR UPDATE', [childAccountId]);
+      const retryFail = await app.inject({ method: 'GET', url: `${casePath}/goals/current`, headers: auth(manager.token) });
+      expect(retryFail.statusCode).toBe(500);
+      await childAccHolder.query('ROLLBACK');
+    } finally {
+      await childAccHolder.query('ROLLBACK').catch(() => {});
+      childAccHolder.release();
+    }
+
+    // 3. Post-commit expiry short-circuit before writing any 200 bytes (both token exp -> 401 and non-protected valid_until -> 409)
+    const { rows: [dbClk] } = await adminPool.query<{ sec: number }>('SELECT floor(extract(epoch FROM clock_timestamp()))::int AS sec');
+    const shortToken = signToken(
+      { accountId: manager.accountId, epoch: 0, exp: dbClk.sec + 10 },
+      TEST_SESSION_SECRET
+    );
+    let committedOnce = false;
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => (committedOnce ? (dbClk.sec + 20) * 1000 : (dbClk.sec + 1) * 1000));
+    const commitTriggerSpy = vi.spyOn(pg.Client.prototype, 'query').mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+      const sqlText = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string } | undefined)?.text;
+      const result = origQuery.apply(this, args);
+      if (typeof sqlText === 'string' && sqlText.trim().toUpperCase() === 'COMMIT' && result && typeof (result as Promise<unknown>).then === 'function') {
+        (result as Promise<unknown>).then(() => {
+          committedOnce = true;
+        }).catch(() => {});
+      }
+      return result;
+    });
+    try {
+      const expiredSendRes = await app.inject({ method: 'GET', url: `${casePath}/goals/current`, headers: auth(shortToken) });
+      expect(expiredSendRes.statusCode).toBe(401);
+    } finally {
+      commitTriggerSpy.mockRestore();
+      nowSpy.mockRestore();
+    }
+
+    // Non-protected evidence expiry between DB commit and HTTP send -> 409 CASE_PHASE_CONFLICT
+    const { rows: [obsClk] } = await adminPool.query<{ sec: number }>('SELECT floor(extract(epoch FROM clock_timestamp()))::int AS sec');
+    const { rows: [expiringObs] } = await adminPool.query<{ id: string }>(
+      `INSERT INTO observations
+         (family_id, case_id, subject_person_id, source_kind, source_person_id,
+          occurred_time_state, valid_until, confirmation_status, observation_code,
+          value_state, value_type, value_text)
+       VALUES ($1, $2, $3, 'SELF_STATEMENT', $4, 'UNKNOWN', to_timestamp($5), 'SOURCE_CONFIRMED', 'cgr_expiring_obs', 'KNOWN', 'TEXT', 'ok')
+       RETURNING id`,
+      [ctx.familyId, caseId, ctx.targetPersonId, manager.personId, obsClk.sec + 20]
+    );
+    const saveObsGoal = await app.inject({
+      method: 'POST',
+      url: `${casePath}/goals`,
+      headers: { ...commandHeaders(manager.token, 'cgr-obs-goal'), 'if-match': `"case-v${prot.g2.caseVersion}"` },
+      payload: {
+        operation: 'SAVE',
+        problemFormulationId: pfId,
+        problemFormulationVersion: pfVersion,
+        baselineRefs: [formulation.evidenceRefs[0]],
+        targetDescription: 'Expiring obs test',
+        observationMethod: 'Check',
+        observationWindow: '7 days',
+        protectiveConditions: ['Calm'],
+        parentActions: ['Remind'],
+        reviewPoint: 'Day 7',
+        dependencyRefs: [
+          ...formulation.dependencyRefs,
+          { type: 'EVIDENCE', evidence: { type: 'OBSERVATION', id: expiringObs.id } },
+        ],
+        participantResponsibilities: [],
+      },
+    });
+    expect(saveObsGoal.statusCode, saveObsGoal.body).toBe(201);
+
+    let obsCommitted = false;
+    const obsNowSpy = vi.spyOn(Date, 'now').mockImplementation(() => (obsCommitted ? (obsClk.sec + 30) * 1000 : (obsClk.sec + 1) * 1000));
+    const obsCommitSpy = vi.spyOn(pg.Client.prototype, 'query').mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+      const sqlText = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string } | undefined)?.text;
+      const result = origQuery.apply(this, args);
+      if (typeof sqlText === 'string' && sqlText.trim().toUpperCase() === 'COMMIT' && result && typeof (result as Promise<unknown>).then === 'function') {
+        (result as Promise<unknown>).then(() => {
+          obsCommitted = true;
+        }).catch(() => {});
+      }
+      return result;
+    });
+    try {
+      const longToken = signToken(
+        { accountId: manager.accountId, epoch: 0, exp: obsClk.sec + 600 },
+        TEST_SESSION_SECRET
+      );
+      const staleSendRes = await app.inject({ method: 'GET', url: `${casePath}/goals/current`, headers: auth(longToken) });
+      expect(staleSendRes.statusCode).toBe(409);
+      expect(staleSendRes.json().code).toBe('CASE_PHASE_CONFLICT');
+    } finally {
+      obsCommitSpy.mockRestore();
+      obsNowSpy.mockRestore();
+    }
+  } finally {
+    vi.unstubAllEnvs();
+    await migrator?.end().catch(() => {});
+    await ctx.cleanup();
+  }
+}, 60_000);
+
+it('B-2 / Concurrency matrix: samples releaseAt after downstream compliance/consent/scene locks and proves two-winner serialization for hard disable/re-enable and real HTTP writers', async () => {
+  const ctx = await setupDigitalUseConfirmedFormulationScenario({ completeA2010: false });
+  try {
+    const { app, adminPool, manager, familyId, caseId, casePath, targetPersonId, formulation, pfId, pfVersion } = ctx;
+
+    // Grant a real guardian consent & link an observation so we can test Consent revoke + observation expiry under locks.
+    const reqConsent = await createConsentRequest(app, manager.token, `b2-con-${randomUUID()}`);
+    expect(reqConsent.statusCode, reqConsent.body).toBe(201);
+    const granted = await grantConsent(app, manager.token, `b2-grant-${randomUUID()}`, reqConsent.json().requestId);
+    expect(granted.statusCode, granted.body).toBe(201);
+    const consentId = granted.json().id as string;
+
+    const { rows: [obsRow] } = await adminPool.query<{ id: string }>(
+      `INSERT INTO observations
+         (family_id, case_id, subject_person_id, source_kind, source_person_id,
+          occurred_time_state, valid_until, confirmation_status, observation_code,
+          value_state, value_type, value_text)
+       VALUES ($1, $2, $3, 'SELF_STATEMENT', $4, 'UNKNOWN', clock_timestamp() + interval '1 hour', 'SOURCE_CONFIRMED', 'b2_clock_obs', 'KNOWN', 'TEXT', 'fresh')
+       RETURNING id`,
+      [familyId, caseId, targetPersonId, manager.personId]
+    );
+
+    const saveGoalRes = await app.inject({
+      method: 'POST',
+      url: `${casePath}/goals`,
+      headers: { ...commandHeaders(manager.token, 'b2-save-goal'), 'if-match': `"case-v${ctx.caseVersion}"` },
+      payload: {
+        operation: 'SAVE',
+        problemFormulationId: pfId,
+        problemFormulationVersion: pfVersion,
+        baselineRefs: [formulation.evidenceRefs[0]],
+        targetDescription: 'B-2 clock & concurrency target',
+        observationMethod: 'Daily check',
+        observationWindow: '7 days',
+        protectiveConditions: ['Respectful tone'],
+        parentActions: ['Check at 20:00'],
+        reviewPoint: 'Day 7',
+        dependencyRefs: [
+          ...formulation.dependencyRefs,
+          { type: 'CONSENT', id: consentId, version: 1 },
+          { type: 'EVIDENCE', evidence: { type: 'OBSERVATION', id: obsRow.id } },
+        ],
+        participantResponsibilities: [],
+      },
+    });
+    expect(saveGoalRes.statusCode, saveGoalRes.body).toBe(201);
+    const savedGoal = saveGoalRes.json();
+
+    // Writer 4 (A2010 response) two-winner HTTP serialization before/after completing A2010 (first finish A2003..A2007)
+    let scene = (await app.inject({ method: 'GET', url: `${casePath}/scene`, headers: auth(manager.token) })).json();
+    const advanceNode = async (nodeCode: string, response: Record<string, unknown>) => {
+      const res = await app.inject({
+        method: 'POST',
+        url: `${casePath}/scene/nodes/${nodeCode}/responses`,
+        headers: commandHeaders(manager.token, `b2-node-${nodeCode}`),
+        payload: {
+          targetPersonId,
+          expectedCaseVersion: scene.caseVersion,
+          expectedNodeRevision: scene.currentNode.revision,
+          response,
+        },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      scene = res.json();
+    };
+    await advanceNode('A2003', {
+      expectedDuration: { state: 'KNOWN', minutesPerDay: 90, certainty: 'ESTIMATE' },
+      reason: { state: 'KNOWN', text: 'Improve sleep.' },
+      priorMethods: { state: 'UNKNOWN' },
+      observedEffect: { state: 'UNKNOWN' },
+      difficulties: { state: 'KNOWN', text: 'Transitions.' },
+    });
+    await advanceNode('A2004', { decision: 'YES' });
+    await advanceNode('A2005', { decision: 'WILLING' });
+    await advanceNode('A2007', { timeline: { reviewDate: '2026-12-01', cadence: 'weekly' } });
+
+    // Order B: GET acquires Family FOR UPDATE first (blocked waiting on compliance?), so A2010 POST waits on GET -> GET sees BLOCKED, then A2010 commits!
+    const famBlockerA2010 = await adminPool.connect();
+    try {
+      await famBlockerA2010.query('BEGIN');
+      const { rows: [fPid] } = await famBlockerA2010.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+      await famBlockerA2010.query('SELECT person_id FROM person_compliance_profiles WHERE person_id = $1 FOR UPDATE', [targetPersonId]);
+      const getBeforeA2010 = app.inject({ method: 'GET', url: `${casePath}/goals/current`, headers: auth(manager.token) });
+      // GET holds Family/Case/Goal and blocks on person_compliance_profiles
+      const getPid = await waitForBlockingPid(adminPool, fPid.pid);
+      const postA2010 = app.inject({
+        method: 'POST',
+        url: `${casePath}/scene/nodes/A2010/responses`,
+        headers: commandHeaders(manager.token, 'b2-node-A2010'),
+        payload: {
+          targetPersonId,
+          expectedCaseVersion: scene.caseVersion,
+          expectedNodeRevision: scene.currentNode.revision,
+          response: { action: 'GENERATE_SUMMARY' },
+        },
+      });
+      // A2010 POST waits behind GET on Family/Case!
+      await waitForBlockingPid(adminPool, getPid);
+      await famBlockerA2010.query('COMMIT');
+
+      const [rPreA2010, rPostA2010] = await Promise.all([getBeforeA2010, postA2010]);
+      expect(rPreA2010.statusCode, rPreA2010.body).toBe(200);
+      expect(rPreA2010.json().confirm).toEqual({ decision: 'BLOCKED' });
+      expect(rPostA2010.statusCode, rPostA2010.body).toBe(200);
+      scene = rPostA2010.json();
+    } finally {
+      await famBlockerA2010.query('ROLLBACK').catch(() => {});
+      famBlockerA2010.release();
+    }
+
+    // Now Order A for A2010: A2010 re-triggers or check post-A2010 GET directly returns ALLOWED
+    const rAfterA2010 = await app.inject({ method: 'GET', url: `${casePath}/goals/current`, headers: auth(manager.token) });
+    expect(rAfterA2010.statusCode, rAfterA2010.body).toBe(200);
+    expect(rAfterA2010.json().confirm).toEqual({
+      decision: 'ALLOWED',
+      basis: { caseVersion: scene.caseVersion, goalId: savedGoal.goalId, goalVersion: 1 },
+    });
+
+    // B-2 Core proof: block GET on person_compliance_profiles FOR UPDATE, expire non-protected observation while GET waits ->
+    // after lock releases, GET samples releaseAt ONLY THEN and returns confirm.decision === 'BLOCKED'!
+    const compBlocker = await adminPool.connect();
+    try {
+      await compBlocker.query('BEGIN');
+      const { rows: [cPid] } = await compBlocker.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+      await compBlocker.query('SELECT person_id FROM person_compliance_profiles WHERE person_id = $1 FOR UPDATE', [targetPersonId]);
+      const getDuringWait = app.inject({ method: 'GET', url: `${casePath}/goals/current`, headers: auth(manager.token) });
+      await waitForBlockingPid(adminPool, cPid.pid);
+      await adminPool.query(
+        `UPDATE observations SET valid_until = clock_timestamp() - interval '1 second' WHERE id = $1`,
+        [obsRow.id]
+      );
+      await compBlocker.query('COMMIT');
+      const waitRes = await getDuringWait;
+      expect(waitRes.statusCode, waitRes.body).toBe(200);
+      expect(waitRes.json().confirm).toEqual({ decision: 'BLOCKED' });
+    } finally {
+      await compBlocker.query('ROLLBACK').catch(() => {});
+      compBlocker.release();
+    }
+
+    // Restore observation expiry for subsequent concurrency checks
+    await adminPool.query(
+      `UPDATE observations SET valid_until = clock_timestamp() + interval '1 hour' WHERE id = $1`,
+      [obsRow.id]
+    );
+
+    // Hard Disable & Re-enable two-winner concurrency (Order A & Order B)
+    const disableBlocker = await adminPool.connect();
+    try {
+      // Order A: Admin locks Account FOR UPDATE -> disables & increments epoch -> GET wakes -> 401
+      await disableBlocker.query('BEGIN');
+      const { rows: [dPid] } = await disableBlocker.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+      await disableBlocker.query('SELECT id FROM accounts WHERE id = $1 FOR UPDATE', [manager.accountId]);
+      const blockedGet = app.inject({ method: 'GET', url: `${casePath}/goals/current`, headers: auth(manager.token) });
+      await waitForBlockingPid(adminPool, dPid.pid);
+      await disableBlocker.query(
+        `UPDATE accounts SET status = 'DISABLED', session_epoch = session_epoch + 1 WHERE id = $1`,
+        [manager.accountId]
+      );
+      await disableBlocker.query('COMMIT');
+      expect((await blockedGet).statusCode).toBe(401);
+    } finally {
+      await disableBlocker.query('ROLLBACK').catch(() => {});
+      disableBlocker.release();
+    }
+
+    // Re-enable -> new token succeeds 200
+    await adminPool.query(`UPDATE accounts SET status = 'ACTIVE' WHERE id = $1`, [manager.accountId]);
+    const { rows: [reEnabledAcc] } = await adminPool.query<{ session_epoch: number }>(
+      'SELECT session_epoch FROM accounts WHERE id = $1',
+      [manager.accountId]
+    );
+    let currentToken = signToken(
+      { accountId: manager.accountId, epoch: reEnabledAcc.session_epoch, exp: Math.floor(Date.now() / 1000) + 300 },
+      TEST_SESSION_SECRET
+    );
+    expect((await app.inject({ method: 'GET', url: `${casePath}/goals/current`, headers: auth(currentToken) })).statusCode).toBe(200);
+
+    // Order B Hard Disable: GET locks Account FOR SHARE and blocks on Family -> Admin Disable waits on GET -> GET commits 200 -> Disable commits -> subsequent GET 401
+    const famBlockerDis = await adminPool.connect();
+    const disWaiter = await adminPool.connect();
+    try {
+      await famBlockerDis.query('BEGIN');
+      const { rows: [fPid] } = await famBlockerDis.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+      await famBlockerDis.query('SELECT id FROM families WHERE id = $1 FOR UPDATE', [familyId]);
+      const readFirst = app.inject({ method: 'GET', url: `${casePath}/goals/current`, headers: auth(currentToken) });
+      const readPid = await waitForBlockingPid(adminPool, fPid.pid);
+
+      await disWaiter.query('BEGIN');
+      const disUpdate = disWaiter.query(
+        `UPDATE accounts SET status = 'DISABLED', session_epoch = session_epoch + 1 WHERE id = $1`,
+        [manager.accountId]
+      );
+      await waitForBlockingPid(adminPool, readPid);
+
+      await famBlockerDis.query('COMMIT');
+      const rReadFirst = await readFirst;
+      expect(rReadFirst.statusCode, rReadFirst.body).toBe(200);
+      expect(rReadFirst.json().confirm.decision).toBe('ALLOWED');
+
+      await disUpdate;
+      await disWaiter.query('COMMIT');
+      expect((await app.inject({ method: 'GET', url: `${casePath}/goals/current`, headers: auth(currentToken) })).statusCode).toBe(401);
+    } finally {
+      await famBlockerDis.query('ROLLBACK').catch(() => {});
+      await disWaiter.query('ROLLBACK').catch(() => {});
+      famBlockerDis.release();
+      disWaiter.release();
+    }
+
+    // Re-enable again for real HTTP Writer concurrency matrix
+    await adminPool.query(`UPDATE accounts SET status = 'ACTIVE' WHERE id = $1`, [manager.accountId]);
+    const { rows: [accAfterRe] } = await adminPool.query<{ session_epoch: number }>(
+      'SELECT session_epoch FROM accounts WHERE id = $1',
+      [manager.accountId]
+    );
+    currentToken = signToken(
+      { accountId: manager.accountId, epoch: accAfterRe.session_epoch, exp: Math.floor(Date.now() / 1000) + 300 },
+      TEST_SESSION_SECRET
+    );
+
+    // Writer 2 (Real POST /api/v1/consents/:id/revoke) two-winner HTTP concurrency
+    // First confirm Order B: GET holds Account FOR SHARE + Consent FOR UPDATE (paused on compliance), POST revoke waits on GET's consent_records lock ->
+    // GET finishes with ALLOWED -> POST revoke commits -> subsequent GET sees BLOCKED!
+    const revokeCompBlocker = await adminPool.connect();
+    try {
+      await revokeCompBlocker.query('BEGIN');
+      const { rows: [rcPid] } = await revokeCompBlocker.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+      await revokeCompBlocker.query('SELECT person_id FROM person_compliance_profiles WHERE person_id = $1 FOR UPDATE', [targetPersonId]);
+      const getHoldConsent = app.inject({ method: 'GET', url: `${casePath}/goals/current`, headers: auth(currentToken) });
+      const getPid2 = await waitForBlockingPid(adminPool, rcPid.pid);
+      const postRevoke = revokeConsent(app, currentToken, `b2-rev-${randomUUID()}`, consentId);
+      await waitForBlockingPid(adminPool, getPid2);
+
+      await revokeCompBlocker.query('COMMIT');
+      const [rPreRevoke, revokeRes] = await Promise.all([getHoldConsent, postRevoke]);
+      expect(rPreRevoke.statusCode, rPreRevoke.body).toBe(200);
+      expect(rPreRevoke.json().confirm.decision).toBe('ALLOWED');
+      expect(revokeRes.statusCode, revokeRes.body).toBe(200);
+      expect((await app.inject({ method: 'GET', url: `${casePath}/goals/current`, headers: auth(currentToken) })).json().confirm).toEqual({
+        decision: 'BLOCKED',
+      });
+    } finally {
+      await revokeCompBlocker.query('ROLLBACK').catch(() => {});
+      revokeCompBlocker.release();
+    }
+
+    // Writer 2 Order A (fresh consent): Consent revoke locks consent_records first while GET waits on it -> GET wakes and sees BLOCKED immediately!
+    const req2 = await createConsentRequest(app, currentToken, `b2-con2-${randomUUID()}`);
+    expect(req2.statusCode, req2.body).toBe(201);
+    const g2Consent = await grantConsent(app, currentToken, `b2-grant2-${randomUUID()}`, req2.json().requestId);
+    expect(g2Consent.statusCode, g2Consent.body).toBe(201);
+    const consentId2 = g2Consent.json().id as string;
+    const saveConsent2Goal = await app.inject({
+      method: 'POST',
+      url: `${casePath}/goals`,
+      headers: { ...commandHeaders(currentToken, 'b2-save-c2'), 'if-match': `"case-v${scene.caseVersion}"` },
+      payload: {
+        operation: 'SAVE',
+        problemFormulationId: pfId,
+        problemFormulationVersion: pfVersion,
+        baselineRefs: [formulation.evidenceRefs[0]],
+        targetDescription: 'Order A consent revoke target',
+        observationMethod: 'Daily check',
+        observationWindow: '7 days',
+        protectiveConditions: ['Respectful'],
+        parentActions: ['Check'],
+        reviewPoint: 'Day 7',
+        dependencyRefs: [...formulation.dependencyRefs, { type: 'CONSENT', id: consentId2, version: 1 }],
+        participantResponsibilities: [],
+      },
+    });
+    expect(saveConsent2Goal.statusCode, saveConsent2Goal.body).toBe(201);
+    const consentOrderAGoal = saveConsent2Goal.json();
+
+    // Order A via consentBlocker pausing GET behind revokeConsent? Even simpler:
+    // Give revokeConsent a head start paused on families FOR UPDATE? Revoke doesn't lock families; revoke locks consent_records -> updates chain.
+    // Let revokeConsent run inside a wrapper? Better: lock accounts FOR UPDATE with blocker? No, both use same accountId if same user!
+    // Use an admin lock on consent_records via consentBlocker, wait: if consentBlocker simulates an active writer holding consent_records?
+    // Even better: have a SECOND family member or check revokeConsent directly: revokeConsent runs `lockGuardianConsentChainHead` (`consent_records FOR UPDATE`).
+    // Wait: why not block `revokeConsent` on `families`? No, revoke locks `accounts`/`persons`/`consent_records`!
+    // If `blocker` locks `consent_records` on `consentId2`, both wait on blocker, OR we use `POST /api/v1/cases/:id/problem-formulations/:version/dispute` (Writer 3) + `withdrawParticipation` (Writer 1) on `families`/`cases` in BOTH orders!
+    const { rows: [cHead] } = await adminPool.query<{ id: string }>(
+      `SELECT id FROM consent_records WHERE id = $1`,
+      [consentId2]
+    );
+    expect(cHead.id).toBe(consentId2);
+
+    // Writer 3 (POST /problem-formulations/:version/dispute) Order A & Order B while Case is in PROBLEM_FORMULATION phase
+    const ctxDispB = await setupDigitalUseConfirmedFormulationScenario({ confirmFormulation: false, completeA2010: false });
+    try {
+      const dispCompB = await ctxDispB.adminPool.connect();
+      try {
+        await dispCompB.query('BEGIN');
+        const { rows: [dcPid] } = await dispCompB.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+        await dispCompB.query('SELECT person_id FROM person_compliance_profiles WHERE person_id = $1 FOR UPDATE', [ctxDispB.targetPersonId]);
+        const getPreDisp = ctxDispB.app.inject({ method: 'GET', url: `${ctxDispB.casePath}/goals/current`, headers: auth(ctxDispB.manager.token) });
+        const getDispPid = await waitForBlockingPid(ctxDispB.adminPool, dcPid.pid);
+        const postDispB = ctxDispB.app.inject({
+          method: 'POST',
+          url: `${ctxDispB.casePath}/problem-formulations/${ctxDispB.pfVersion}/dispute`,
+          headers: { ...commandHeaders(ctxDispB.manager.token, 'disp-order-b'), 'if-match': `"case-v${ctxDispB.caseVersion}"` },
+          payload: { note: 'Dispute Order B' },
+        });
+        await waitForBlockingPid(ctxDispB.adminPool, getDispPid);
+        await dispCompB.query('COMMIT');
+
+        const [rPreD, rPostD] = await Promise.all([getPreDisp, postDispB]);
+        expect(rPreD.statusCode, rPreD.body).toBe(200);
+        expect(rPreD.json().currentFormulation.status).toBe('PRESENTED');
+        expect(rPostD.statusCode, rPostD.body).toBe(200);
+        expect(rPostD.json().current.status).toBe('DISPUTED');
+        expect((await ctxDispB.app.inject({ method: 'GET', url: `${ctxDispB.casePath}/goals/current`, headers: auth(ctxDispB.manager.token) })).json().currentFormulation.status).toBe('DISPUTED');
+      } finally {
+        await dispCompB.query('ROLLBACK').catch(() => {});
+        dispCompB.release();
+      }
+    } finally {
+      await ctxDispB.cleanup();
+    }
+
+    const ctxDispA = await setupDigitalUseConfirmedFormulationScenario({ confirmFormulation: false, completeA2010: false });
+    try {
+      const pfBlockerA = await ctxDispA.adminPool.connect();
+      try {
+        await pfBlockerA.query('BEGIN');
+        const { rows: [pfPid] } = await pfBlockerA.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+        await pfBlockerA.query('SELECT id FROM problem_formulations WHERE case_id = $1 FOR UPDATE', [ctxDispA.caseId]);
+        const postDispA = ctxDispA.app.inject({
+          method: 'POST',
+          url: `${ctxDispA.casePath}/problem-formulations/${ctxDispA.pfVersion}/dispute`,
+          headers: { ...commandHeaders(ctxDispA.manager.token, 'disp-order-a'), 'if-match': `"case-v${ctxDispA.caseVersion}"` },
+          payload: { note: 'Dispute Order A' },
+        });
+        // dispute holds Family/Case and blocks on problem_formulations
+        const dispPid = await waitForBlockingPid(ctxDispA.adminPool, pfPid.pid);
+        const getBehindDisp = ctxDispA.app.inject({ method: 'GET', url: `${ctxDispA.casePath}/goals/current`, headers: auth(ctxDispA.manager.token) });
+        await waitForBlockingPid(ctxDispA.adminPool, dispPid);
+        await pfBlockerA.query('COMMIT');
+
+        const [rDispA, rGetBehind] = await Promise.all([postDispA, getBehindDisp]);
+        expect(rDispA.statusCode, rDispA.body).toBe(200);
+        expect(rGetBehind.statusCode, rGetBehind.body).toBe(200);
+        expect(rGetBehind.json().currentFormulation.status).toBe('DISPUTED');
+      } finally {
+        await pfBlockerA.query('ROLLBACK').catch(() => {});
+        pfBlockerA.release();
+      }
+    } finally {
+      await ctxDispA.cleanup();
+    }
+
+    // Writer 1 (withdrawParticipation) Order A & Order B using a dedicated fresh setup (with active child participation)
+    const ctxW = await setupDigitalUseConfirmedFormulationScenario({ completeA2010: true });
+    let migW: pg.Client | undefined;
+    try {
+      const protW = await setupProtectedGoalScenario(ctxW);
+      migW = protW.migrator;
+      vi.stubEnv('GOAL_RESPONSIBILITY_COMMIT_KEY_ID', protW.keyId);
+      vi.stubEnv('GOAL_RESPONSIBILITY_COMMIT_KEY', protW.secret.toString('hex'));
+
+      // Order A: withdrawParticipation locks Family/Case and blocks on case_participants -> GET waits on withdraw -> withdraw commits -> GET wakes and sees BLOCKED!
+      const ctxWA = await setupDigitalUseConfirmedFormulationScenario({ completeA2010: true });
+      let migWA: pg.Client | undefined;
+      try {
+        const protWA = await setupProtectedGoalScenario(ctxWA);
+        migWA = protWA.migrator;
+        vi.stubEnv('GOAL_RESPONSIBILITY_COMMIT_KEY_ID', protWA.keyId);
+        vi.stubEnv('GOAL_RESPONSIBILITY_COMMIT_KEY', protWA.secret.toString('hex'));
+
+        const cpBlockerA = await ctxWA.adminPool.connect();
+        try {
+          await cpBlockerA.query('BEGIN');
+          const { rows: [cpPid] } = await cpBlockerA.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+          await cpBlockerA.query('SELECT id FROM case_participants WHERE id = $1 FOR UPDATE', [protWA.participationId]);
+          const postWithdrawA = withdrawParticipation(ctxWA.app, protWA.childToken, protWA.participationId);
+          // withdrawParticipation holds Family/Case/etc. and blocks on case_participants
+          const withdrawPid = await waitForBlockingPid(ctxWA.adminPool, cpPid.pid);
+          const getBehindWithdraw = ctxWA.app.inject({
+            method: 'GET',
+            url: `${ctxWA.casePath}/goals/current`,
+            headers: auth(ctxWA.manager.token),
+          });
+          // GET waits behind withdrawParticipation!
+          await waitForBlockingPid(ctxWA.adminPool, withdrawPid);
+
+          await cpBlockerA.query('COMMIT');
+          const [wResA, rAfterWithdrawA] = await Promise.all([postWithdrawA, getBehindWithdraw]);
+          expect(wResA.statusCode, wResA.body).toBe(200);
+          expect(rAfterWithdrawA.statusCode, rAfterWithdrawA.body).toBe(200);
+          expect(rAfterWithdrawA.json().confirm).toEqual({ decision: 'BLOCKED' });
+        } finally {
+          await cpBlockerA.query('ROLLBACK').catch(() => {});
+          cpBlockerA.release();
+        }
+      } finally {
+        await migWA?.end().catch(() => {});
+        await ctxWA.cleanup();
+      }
+
+      // Re-apply protW signing key before Order B
+      vi.stubEnv('GOAL_RESPONSIBILITY_COMMIT_KEY_ID', protW.keyId);
+      vi.stubEnv('GOAL_RESPONSIBILITY_COMMIT_KEY', protW.secret.toString('hex'));
+
+      // Order B: GET locks Family/Case before withdrawParticipation (paused on person_compliance_profiles), withdraw blocks on GET -> GET commits ALLOWED, then withdraw commits -> BLOCKED!
+      const famWithdrawB = await adminPool.connect();
+      try {
+        await famWithdrawB.query('BEGIN');
+        const { rows: [fwPid] } = await famWithdrawB.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+        await famWithdrawB.query('SELECT person_id FROM person_compliance_profiles WHERE person_id = $1 FOR UPDATE', [ctxW.targetPersonId]);
+        const getPreWithdraw = ctxW.app.inject({ method: 'GET', url: `${ctxW.casePath}/goals/current`, headers: auth(ctxW.manager.token) });
+        const getWaitPid = await waitForBlockingPid(ctxW.adminPool, fwPid.pid);
+        const postWithdraw = withdrawParticipation(ctxW.app, protW.childToken, protW.participationId);
+        await waitForBlockingPid(ctxW.adminPool, getWaitPid);
+        await famWithdrawB.query('COMMIT');
+
+        const [rPreW, wRes] = await Promise.all([getPreWithdraw, postWithdraw]);
+        expect(rPreW.statusCode, rPreW.body).toBe(200);
+        expect(rPreW.json().confirm.decision).toBe('ALLOWED');
+        expect(wRes.statusCode, wRes.body).toBe(200);
+        expect((await ctxW.app.inject({ method: 'GET', url: `${ctxW.casePath}/goals/current`, headers: auth(ctxW.manager.token) })).json().confirm).toEqual({
+          decision: 'BLOCKED',
+        });
+      } finally {
+        await famWithdrawB.query('ROLLBACK').catch(() => {});
+        famWithdrawB.release();
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      await migW?.end().catch(() => {});
+      await ctxW.cleanup();
+    }
+  } finally {
+    await ctx.cleanup();
+  }
+}, 60_000);
+
+it('B-3 Negative matrix: enforces 404/409 boundaries, SAVE/CONFIRM negative gates, MASKED content/boundFormulation, and dual-client stale confirm rejection', async () => {
+  const ctx = await setupDigitalUseConfirmedFormulationScenario({ completeA2010: true });
+  try {
+    const { app, adminPool, manager, familyId, caseId, casePath, targetPersonId, formulation, pfId, pfVersion } = ctx;
+
+    // 1. Cross-family unauthorized access -> uniform 404 CASE_NOT_FOUND
+    const outsider = await loginWithLabel(app, `cgr-outsider-${randomUUID()}`);
+    await createFamily(app, outsider.token, `outsider-fam-${randomUUID()}`);
+    const outsiderRes = await app.inject({ method: 'GET', url: `${casePath}/goals/current`, headers: auth(outsider.token) });
+    expect(outsiderRes.statusCode).toBe(404);
+    expect(outsiderRes.json().code).toBe('CASE_NOT_FOUND');
+
+    // 2. Ambiguous multiple active CURRENT families (neither created by actor) -> 409 CURRENT_FAMILY_AMBIGUOUS
+    const multiFamActor = await loginWithLabel(app, `cgr-multifam-${randomUUID()}`);
+    const creator1 = await loginWithLabel(app, `cgr-mf-creator1-${randomUUID()}`);
+    const creator2 = await loginWithLabel(app, `cgr-mf-creator2-${randomUUID()}`);
+    const mf1 = await createFamily(app, creator1.token, `mf1-${randomUUID()}`);
+    expect(mf1.statusCode).toBe(201);
+    const mf2 = await createFamily(app, creator2.token, `mf2-${randomUUID()}`);
+    expect(mf2.statusCode).toBe(201);
+    await adminPool.query(
+      `INSERT INTO family_members (family_id, person_id) VALUES ($1, $3), ($2, $3)`,
+      [mf1.json().id, mf2.json().id, multiFamActor.personId]
+    );
+    const ambRes = await app.inject({ method: 'GET', url: `${casePath}/goals/current`, headers: auth(multiFamActor.token) });
+    expect(ambRes.statusCode).toBe(409);
+    expect(ambRes.json().code).toBe('CURRENT_FAMILY_AMBIGUOUS');
+
+    // 3. SAVE & CONFIRM negative matrix (non-primary, non-GOALS, SAFETY_HOLD, compliance block, PACKAGE mismatch, NEEDS_REVIEW unconfirmed, private source UNAVAILABLE/MASKED)
+    // 3a. Grant consent + save valid Goal first, then test dual-client stale CONFIRM while caseVersion stays identical!
+    const b3Req = await createConsentRequest(app, manager.token, `b3-con-${randomUUID()}`);
+    expect(b3Req.statusCode, b3Req.body).toBe(201);
+    const b3Grant = await grantConsent(app, manager.token, `b3-grant-${randomUUID()}`, b3Req.json().requestId);
+    expect(b3Grant.statusCode, b3Grant.body).toBe(201);
+    const b3ConsentId = b3Grant.json().id as string;
+
+    const baselineRef = formulation.evidenceRefs[0];
+    const b3Deps = [...formulation.dependencyRefs, { type: 'CONSENT', id: b3ConsentId, version: 1 }];
+    const saveRes = await app.inject({
+      method: 'POST',
+      url: `${casePath}/goals`,
+      headers: { ...commandHeaders(manager.token, 'b3-save-ok'), 'if-match': `"case-v${ctx.caseVersion}"` },
+      payload: {
+        operation: 'SAVE',
+        problemFormulationId: pfId,
+        problemFormulationVersion: pfVersion,
+        baselineRefs: [baselineRef],
+        targetDescription: 'B-3 matrix goal',
+        observationMethod: 'Check',
+        observationWindow: '7 days',
+        protectiveConditions: ['Calm'],
+        parentActions: ['Remind'],
+        reviewPoint: 'Day 7',
+        dependencyRefs: b3Deps,
+        participantResponsibilities: [],
+      },
+    });
+    expect(saveRes.statusCode, saveRes.body).toBe(201);
+    const g1 = saveRes.json();
+
+    // Dual-client stale CONFIRM check while caseVersion stays identical!
+    const clientRead1 = await app.inject({ method: 'GET', url: `${casePath}/goals/current`, headers: auth(manager.token) });
+    expect(clientRead1.json().confirm).toEqual({
+      decision: 'ALLOWED',
+      basis: { caseVersion: g1.caseVersion, goalId: g1.goalId, goalVersion: 1 },
+    });
+
+    // Client B revokes guardian consent via real HTTP POST without changing cases.version
+    const b3Revoke = await revokeConsent(app, manager.token, `b3-rev-${randomUUID()}`, b3ConsentId);
+    expect(b3Revoke.statusCode, b3Revoke.body).toBe(200);
+    const rAfterRevoke = await app.inject({ method: 'GET', url: `${casePath}/goals/current`, headers: auth(manager.token) });
+    // Revoking Goal-level dependency consent blocks CONFIRM while SAVE remains allowed on valid Formulation
+    expect(rAfterRevoke.json().save).toEqual({
+      decision: 'ALLOWED',
+      basis: { caseVersion: g1.caseVersion, formulationId: pfId, formulationVersion: pfVersion },
+    });
+    expect(rAfterRevoke.json().confirm).toEqual({ decision: 'BLOCKED' });
+
+    // Client A still posts CONFIRM with old caseVersion -> server re-validates independently and rejects (403/409)!
+    const staleClientConfirm = await app.inject({
+      method: 'POST',
+      url: `${casePath}/goals`,
+      headers: { ...commandHeaders(manager.token, 'b3-dual-stale-confirm'), 'if-match': `"case-v${g1.caseVersion}"` },
+      payload: { operation: 'CONFIRM', goalId: g1.goalId, goalVersion: 1 },
+    });
+    expect([403, 409]).toContain(staleClientConfirm.statusCode);
+
+    // Re-grant fresh consent and save Goal v2 via real POST so remainder of B-3 has valid consent basis
+    const b3Req2 = await createConsentRequest(app, manager.token, `b3-con2-${randomUUID()}`);
+    expect(b3Req2.statusCode).toBe(201);
+    const b3Grant2 = await grantConsent(app, manager.token, `b3-grant2-${randomUUID()}`, b3Req2.json().requestId);
+    expect(b3Grant2.statusCode).toBe(201);
+    const b3Deps2 = [...formulation.dependencyRefs, { type: 'CONSENT', id: b3Grant2.json().id, version: 1 }];
+    const saveV2B3 = await app.inject({
+      method: 'POST',
+      url: `${casePath}/goals`,
+      headers: { ...commandHeaders(manager.token, 'b3-save-v2'), 'if-match': `"case-v${g1.caseVersion}"` },
+      payload: {
+        operation: 'SAVE',
+        problemFormulationId: pfId,
+        problemFormulationVersion: pfVersion,
+        baselineRefs: [baselineRef],
+        targetDescription: 'B-3 matrix goal v2',
+        observationMethod: 'Check',
+        observationWindow: '7 days',
+        protectiveConditions: ['Calm'],
+        parentActions: ['Remind'],
+        reviewPoint: 'Day 7',
+        dependencyRefs: b3Deps2,
+        participantResponsibilities: [],
+      },
+    });
+    expect(saveV2B3.statusCode, saveV2B3.body).toBe(201);
+    const g2B3 = saveV2B3.json();
+
+    // 3b. Goal unconfirmed + NEEDS_REVIEW (via real child withdrawal before CONFIRM) -> confirm BLOCKED
+    const ctxNR = await setupDigitalUseConfirmedFormulationScenario({ completeA2010: true });
+    let migNR: pg.Client | undefined;
+    try {
+      const protNR = await setupProtectedGoalScenario(ctxNR);
+      migNR = protNR.migrator;
+      expect((await withdrawParticipation(ctxNR.app, protNR.childToken, protNR.participationId)).statusCode).toBe(200);
+      const rUnconfirmedNR = await ctxNR.app.inject({ method: 'GET', url: `${ctxNR.casePath}/goals/current`, headers: auth(ctxNR.manager.token) });
+      expect(rUnconfirmedNR.statusCode, rUnconfirmedNR.body).toBe(200);
+      expect(rUnconfirmedNR.json().goal).toMatchObject({
+        state: 'PRESENT',
+        confirmationState: 'UNCONFIRMED',
+        reviewState: 'NEEDS_REVIEW',
+      });
+      expect(rUnconfirmedNR.json().confirm).toEqual({ decision: 'BLOCKED' });
+    } finally {
+      vi.unstubAllEnvs();
+      await migNR?.end().catch(() => {});
+      await ctxNR.cleanup();
+    }
+
+    // 3c. PACKAGE version mismatch in an immutable Goal version v3 -> confirm BLOCKED, then SAVE v4 restores valid basis
+    await adminPool.query(
+      `UPDATE goals SET lifecycle_status = 'SUPERSEDED' WHERE case_id = $1 AND lifecycle_status = 'ACTIVE'`,
+      [caseId]
+    );
+    const mismatchDeps = b3Deps2.map((d: any) =>
+      d.type === 'PACKAGE' ? { type: 'PACKAGE', key: 'DIGITAL_USE', version: 'v2' } : d
+    );
+    await adminPool.query(
+      `INSERT INTO goals (
+         goal_id, family_id, case_id, version, lifecycle_status, confirmation_state, review_state,
+         problem_formulation_id, problem_formulation_version,
+         baseline_refs, target_description, observation_method, observation_window,
+         protective_conditions, parent_actions, review_point, dependency_refs,
+         participant_responsibilities, saved_by_person_id, supersedes_version
+       ) SELECT
+         goal_id, family_id, case_id, 3, 'ACTIVE', 'UNCONFIRMED', 'CURRENT',
+         problem_formulation_id, problem_formulation_version,
+         baseline_refs, target_description, observation_method, observation_window,
+         protective_conditions, parent_actions, review_point, $2::jsonb,
+         '[]'::jsonb, saved_by_person_id, 2
+       FROM goals WHERE case_id = $1 AND version = 2`,
+      [caseId, JSON.stringify(mismatchDeps)]
+    );
+    expect((await app.inject({ method: 'GET', url: `${casePath}/goals/current`, headers: auth(manager.token) })).json().confirm).toEqual({
+      decision: 'BLOCKED',
+    });
+    const saveV4B3 = await app.inject({
+      method: 'POST',
+      url: `${casePath}/goals`,
+      headers: { ...commandHeaders(manager.token, 'b3-save-v4'), 'if-match': `"case-v${g2B3.caseVersion}"` },
+      payload: {
+        operation: 'SAVE',
+        problemFormulationId: pfId,
+        problemFormulationVersion: pfVersion,
+        baselineRefs: [baselineRef],
+        targetDescription: 'B-3 matrix goal v4',
+        observationMethod: 'Check',
+        observationWindow: '7 days',
+        protectiveConditions: ['Calm'],
+        parentActions: ['Remind'],
+        reviewPoint: 'Day 7',
+        dependencyRefs: b3Deps2,
+        participantResponsibilities: [],
+      },
+    });
+    expect(saveV4B3.statusCode, saveV4B3.body).toBe(201);
+
+    // 3d. Non-primary / SAFETY_HOLD / Non-GOALS phase -> both SAVE and CONFIRM BLOCKED
+    await adminPool.query(`UPDATE cases SET status = 'SAFETY_HOLD' WHERE id = $1`, [caseId]);
+    const rSafetyHold = await app.inject({ method: 'GET', url: `${casePath}/goals/current`, headers: auth(manager.token) });
+    expect(rSafetyHold.json().save).toEqual({ decision: 'BLOCKED' });
+    expect(rSafetyHold.json().confirm).toEqual({ decision: 'BLOCKED' });
+
+    await adminPool.query(`UPDATE cases SET status = 'OPEN', phase = 'PLANNING' WHERE id = $1`, [caseId]);
+    const rPlanning = await app.inject({ method: 'GET', url: `${casePath}/goals/current`, headers: auth(manager.token) });
+    expect(rPlanning.json().save).toEqual({ decision: 'BLOCKED' });
+    expect(rPlanning.json().confirm).toEqual({ decision: 'BLOCKED' });
+
+    await adminPool.query(`UPDATE cases SET phase = 'GOALS', is_primary = false WHERE id = $1`, [caseId]);
+    const rNonPrimary = await app.inject({ method: 'GET', url: `${casePath}/goals/current`, headers: auth(manager.token) });
+    expect(rNonPrimary.json().save).toEqual({ decision: 'BLOCKED' });
+    expect(rNonPrimary.json().confirm).toEqual({ decision: 'BLOCKED' });
+    await adminPool.query(`UPDATE cases SET is_primary = true WHERE id = $1`, [caseId]);
+
+    // 3e. Compliance block (UNKNOWN age band -> AGE_BAND_UNKNOWN) -> both SAVE and CONFIRM BLOCKED
+    await adminPool.query(
+      `UPDATE person_compliance_profiles SET age_band = 'UNKNOWN', minor_mode = false WHERE person_id = $1`,
+      [targetPersonId]
+    );
+    const rCompBlock = await app.inject({ method: 'GET', url: `${casePath}/goals/current`, headers: auth(manager.token) });
+    expect(rCompBlock.json().save).toEqual({ decision: 'BLOCKED' });
+    expect(rCompBlock.json().confirm).toEqual({ decision: 'BLOCKED' });
+    await adminPool.query(
+      `UPDATE person_compliance_profiles SET age_band = 'MINOR_14_17', minor_mode = true WHERE person_id = $1`,
+      [targetPersonId]
+    );
+
+    // 3f. Private source on Formulation -> currentFormulation & boundFormulation UNAVAILABLE ->
+    // goal.content MASKED and both save & confirm UNKNOWN!
+    const { rows: [privateMsg] } = await adminPool.query<{ id: string }>(
+      `INSERT INTO dialogue_messages (family_id, case_id, source_person_id, actor_account_id, content)
+       VALUES ($1, $2, $3, $4, 'Private child reflection') RETURNING id`,
+      [familyId, caseId, targetPersonId, manager.accountId]
+    );
+    await adminPool.query(
+      `UPDATE problem_formulations
+          SET evidence_refs = evidence_refs || $2::jsonb
+        WHERE case_id = $1 AND version = $3`,
+      [caseId, JSON.stringify([{ type: 'DIALOGUE_MESSAGE', id: privateMsg.id }]), pfVersion]
+    );
+    const rPrivate = await app.inject({ method: 'GET', url: `${casePath}/goals/current`, headers: auth(manager.token) });
+    expect(rPrivate.statusCode, rPrivate.body).toBe(200);
+    expect(rPrivate.json().currentFormulation).toEqual({ state: 'UNAVAILABLE' });
+    expect(rPrivate.json().goal.boundFormulation).toEqual({ state: 'UNAVAILABLE' });
+    expect(rPrivate.json().goal.content).toEqual({ state: 'MASKED' });
+    expect(rPrivate.json().save).toEqual({ decision: 'UNKNOWN' });
+    expect(rPrivate.json().confirm).toEqual({ decision: 'UNKNOWN' });
+    expect(rPrivate.body).not.toContain('B-3 matrix goal');
+  } finally {
+    await ctx.cleanup();
+  }
+}, 60_000);

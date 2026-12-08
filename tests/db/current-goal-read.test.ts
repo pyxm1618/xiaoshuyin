@@ -103,8 +103,8 @@ async function seedGoalReadProofFixture() {
   const { rows: [cp] } = await adminPool.query<{ id: string }>(
     `INSERT INTO case_participants (
        family_id, case_id, person_id, state, invite_token_hash, invite_expires_at, created_by_person_id, accepted_at
-     ) VALUES ($1, $2, $3, 'ACTIVE', repeat('a', 64), now() + interval '1 day', $4, now()) RETURNING id`,
-    [family.id, kase.id, childPerson.id, mgrPerson.id]
+     ) VALUES ($1, $2, $3, 'ACTIVE', $5, now() + interval '1 day', $4, now()) RETURNING id`,
+    [family.id, kase.id, childPerson.id, mgrPerson.id, randomBytes(32).toString('hex')]
   );
 
   // Base formulation (CONFIRMED, CURRENT)
@@ -549,5 +549,168 @@ it('verifies exact proof envelope, cleans up transient guards on pass/fail/NOWAI
     await boundaryTx.query('ROLLBACK');
   } finally {
     boundaryTx.release();
+  }
+});
+
+it('rejects retracted protected assertions, conflicted protected assertions, and recovers 42501 via SAVEPOINT without rolling back COMMIT', async () => {
+  const f = await seedGoalReadProofFixture();
+
+  const buildEnvelope = async (client: pg.PoolClient, keyIdOverride?: string) => {
+    await client.query(`SELECT app.set_identity_context($1, 'FAMILY_MANAGEMENT')`, [f.mgrAccId]);
+    await client.query(`SELECT app.set_family_context($1, $2, 'FAMILY_MANAGEMENT')`, [
+      f.familyId,
+      f.mgrPersonId,
+    ]);
+    const {
+      rows: [clk],
+    } = await client.query<{ transaction_id: string; release_at: Date }>(
+      'SELECT pg_current_xact_id()::text AS transaction_id, clock_timestamp() AS release_at'
+    );
+    const issuedAt = clk.release_at;
+    const keyId = keyIdOverride ?? f.keyId;
+    const payload = JSON.stringify({
+      protocol: READ_PROOF_PROTOCOL,
+      command: 'VERIFY_CURRENT_GOAL_READ_PROOF',
+      accountId: f.mgrAccId,
+      personId: f.mgrPersonId,
+      sessionEpoch: 1,
+      sessionExp: Math.floor(issuedAt.getTime() / 1000) + 600,
+      familyId: f.familyId,
+      caseId: f.caseId,
+      caseVersion: f.caseVersion,
+      goalId: f.goalId,
+      goalVersion: f.goalVersion,
+      transactionId: clk.transaction_id,
+      releaseAt: clk.release_at.toISOString(),
+      issuedAt: issuedAt.toISOString(),
+      expiresAt: new Date(issuedAt.getTime() + 15_000).toISOString(),
+    });
+    const mac = signProofEnvelope(READ_PROOF_PROTOCOL, keyId, f.secretHex, payload);
+    return client.query<{ ok: boolean }>(
+      'SELECT app.verify_goal_current_read_protected_proof($1::text, $2::text, $3::bytea) AS ok',
+      [keyId, payload, mac]
+    );
+  };
+
+  // 1. SAVEPOINT recovers cleanly from DB-level 42501 so outer COMMIT actually commits (command === 'COMMIT')
+  const spClient = await appPool.connect();
+  try {
+    await spClient.query('BEGIN');
+    await spClient.query('SAVEPOINT proof_check');
+    await expect(buildEnvelope(spClient, 'missing-db-key-id')).rejects.toMatchObject({ code: '42501' });
+    await spClient.query('ROLLBACK TO SAVEPOINT proof_check');
+    await spClient.query('RELEASE SAVEPOINT proof_check');
+    const commitRes = await spClient.query('COMMIT');
+    expect(commitRes.command).toBe('COMMIT');
+    const { rows: [guardCount] } = await adminPool.query<{ cnt: string }>(
+      'SELECT count(*)::text AS cnt FROM app.goal_responsibility_access'
+    );
+    expect(guardCount.cnt).toBe('0');
+  } finally {
+    await spClient.query('ROLLBACK').catch(() => {});
+    spClient.release();
+  }
+
+  // 2. Non-empty conflict_group_id causes timed self-responsibility predicate to reject even a CONFIRMED/SOURCE_CONFIRMED statement (guard = 0)
+  const conflictAssertionId = randomUUID();
+  const conflictGroupId = randomUUID();
+  const conflictTx = await adminPool.connect();
+  try {
+    await conflictTx.query('BEGIN');
+    await conflictTx.query(`SELECT app.set_identity_context($1, 'FAMILY_MANAGEMENT')`, [f.mgrAccId]);
+    await conflictTx.query(`SELECT app.set_family_context($1, $2, 'FAMILY_MANAGEMENT')`, [
+      f.familyId,
+      f.mgrPersonId,
+    ]);
+    await conflictTx.query(
+      `INSERT INTO assertions (
+         id, family_id, case_id, subject_person_id, source_kind, source_person_id,
+         occurred_time_state, valid_from, valid_until, confirmation_status, kind, content,
+         conflict_group_id
+       ) VALUES (
+         $1, $2, $3, $4, 'SELF_STATEMENT', $4,
+         'UNKNOWN', NULL, NULL, 'SOURCE_CONFIRMED', 'STATEMENT', $5,
+         $6
+       )`,
+      [
+        conflictAssertionId,
+        f.familyId,
+        f.caseId,
+        f.childPersonId,
+        f.actionText,
+        conflictGroupId,
+      ]
+    );
+    const { rows: [conflictCheck] } = await conflictTx.query<{ ok: boolean }>(
+      `SELECT app.goal_self_responsibility_valid_at($1, $2, $3, $4, clock_timestamp(), true) AS ok`,
+      [f.goalRowV2Id, conflictAssertionId, f.childPersonId, f.actionText]
+    );
+    expect(conflictCheck.ok).toBe(false);
+    await conflictTx.query('ROLLBACK');
+  } finally {
+    conflictTx.release();
+  }
+
+  // 3. Superseding the protected assertion with a RETRACTED successor causes bridge to return false
+  const f2 = await seedGoalReadProofFixture();
+  const retractTx = await adminPool.connect();
+  try {
+    await retractTx.query('BEGIN');
+    await retractTx.query(`SELECT app.set_identity_context($1, 'FAMILY_MANAGEMENT')`, [f2.mgrAccId]);
+    await retractTx.query(`SELECT app.set_family_context($1, $2, 'FAMILY_MANAGEMENT')`, [
+      f2.familyId,
+      f2.mgrPersonId,
+    ]);
+    await retractTx.query(
+      `INSERT INTO assertions (
+         id, family_id, case_id, subject_person_id, source_kind, source_person_id,
+         occurred_time_state, valid_from, valid_until, confirmation_status, kind, content,
+         supersedes_id, responsibility_basis_goal_row_id, responsibility_participation_id, responsibility_event
+       ) VALUES (
+         $1, $2, $3, $4, 'SELF_STATEMENT', $4,
+         'UNKNOWN', NULL, NULL, 'UNCONFIRMED', 'STATEMENT', $5,
+         $6, $7, $8, 'RETRACTED'
+       )`,
+      [
+        randomUUID(),
+        f2.familyId,
+        f2.caseId,
+        f2.childPersonId,
+        f2.actionText,
+        f2.assertionId,
+        f2.goalRowV1Id,
+        f2.participationId,
+      ]
+    );
+    await retractTx.query('COMMIT');
+  } catch (err) {
+    await retractTx.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    retractTx.release();
+  }
+
+  f.keyId = f2.keyId;
+  f.secretHex = f2.secretHex;
+  f.mgrAccId = f2.mgrAccId;
+  f.mgrPersonId = f2.mgrPersonId;
+  f.familyId = f2.familyId;
+  f.caseId = f2.caseId;
+  f.caseVersion = f2.caseVersion;
+  f.goalId = f2.goalId;
+  f.goalVersion = f2.goalVersion;
+
+  const retractReader = await appPool.connect();
+  try {
+    await retractReader.query('BEGIN');
+    const res = await buildEnvelope(retractReader);
+    expect(res.rows[0]?.ok).toBe(false);
+    const { rows: [guardCount] } = await adminPool.query<{ cnt: string }>(
+      'SELECT count(*)::text AS cnt FROM app.goal_responsibility_access'
+    );
+    expect(guardCount.cnt).toBe('0');
+    await retractReader.query('COMMIT');
+  } finally {
+    retractReader.release();
   }
 });

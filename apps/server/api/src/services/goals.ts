@@ -8,6 +8,7 @@
 import type pg from 'pg';
 import {
   GoalRuntimeError,
+  ProblemFormulationError,
   assertCaseGuards,
   assertGoalDependenciesCoverProblemFormulation,
   bumpCaseVersionWithoutPhaseChange,
@@ -349,29 +350,31 @@ function assertExactFormulation(
   );
 }
 
-async function assertGoalEvidence(
-  tx: pg.PoolClient,
-  input: {
-    caseId: string;
-    actorPersonId: string;
-    contract: GoalContractInput;
-    formulationDependencies: readonly DependencyRef[];
-    asOf?: Date;
-  }
-): Promise<Date | null> {
-  const { caseId, contract, asOf } = input;
+interface PartitionedGoalEvidence {
+  ownResponsibilities: GoalContractInput['participantResponsibilities'];
+  nonProtectedDependencyRefs: GoalContractInput['dependencyRefs'];
+  nonProtectedEvidenceRefs: ReturnType<typeof canonicalEvidenceRefs>;
+}
+
+function partitionGoalEvidenceDependencies(input: {
+  actorPersonId: string;
+  contract: GoalContractInput;
+  formulationDependencies: readonly DependencyRef[];
+}): PartitionedGoalEvidence {
+  const { contract } = input;
   const actorPersonId = input.actorPersonId.toLowerCase();
   const ownResponsibilities = contract.participantResponsibilities.filter(
     (responsibility) => responsibility.personId.toLowerCase() === actorPersonId
   );
-  await assertGoalResponsibilityEvidence(tx, caseId, ownResponsibilities);
 
-  const assertionDependencyIds = (dependencies: readonly DependencyRef[]) => new Set(
-    dependencies.flatMap((dependency) =>
-      dependency.type === 'EVIDENCE' && dependency.evidence.type === 'ASSERTION'
-        ? [dependency.evidence.id.toLowerCase()]
-        : [])
-  );
+  const assertionDependencyIds = (dependencies: readonly DependencyRef[]) =>
+    new Set(
+      dependencies.flatMap((dependency) =>
+        dependency.type === 'EVIDENCE' && dependency.evidence.type === 'ASSERTION'
+          ? [dependency.evidence.id.toLowerCase()]
+          : []
+      )
+    );
   const goalAssertions = assertionDependencyIds(contract.dependencyRefs);
   const formulationAssertions = assertionDependencyIds(input.formulationDependencies);
   const protectedCandidates = new Set<string>();
@@ -386,20 +389,37 @@ async function assertGoalEvidence(
     }
   }
 
-  // This is only a shape check. 059 validates the persisted row on SAVE and
-  // the existing 037/044 transition validates it on CONFIRM. Marked sources
-  // remain inaccessible to the generic Evidence readers below.
+  // Marked sources remain inaccessible to the generic Evidence readers below.
   const nonProtectedDependencyRefs = contract.dependencyRefs.filter(
-    (dependency) => dependency.type !== 'EVIDENCE' ||
+    (dependency) =>
+      dependency.type !== 'EVIDENCE' ||
       dependency.evidence.type !== 'ASSERTION' ||
       !protectedCandidates.has(dependency.evidence.id.toLowerCase())
   );
-  await revalidateStoredEvidenceDependencies(tx, caseId, nonProtectedDependencyRefs, asOf);
-
   const nonProtectedEvidenceRefs = canonicalEvidenceRefs([
     ...contract.baselineRefs,
     ...nonProtectedDependencyRefs.flatMap((dep) => (dep.type === 'EVIDENCE' ? [dep.evidence] : [])),
   ]);
+
+  return {
+    ownResponsibilities,
+    nonProtectedDependencyRefs,
+    nonProtectedEvidenceRefs,
+  };
+}
+
+async function assertGoalEvidenceTimeValidity(
+  tx: pg.PoolClient,
+  input: {
+    caseId: string;
+    nonProtectedDependencyRefs: GoalContractInput['dependencyRefs'];
+    nonProtectedEvidenceRefs: ReturnType<typeof canonicalEvidenceRefs>;
+    asOf?: Date;
+  }
+): Promise<Date | null> {
+  const { caseId, nonProtectedDependencyRefs, nonProtectedEvidenceRefs, asOf } = input;
+  await revalidateStoredEvidenceDependencies(tx, caseId, nonProtectedDependencyRefs, asOf);
+
   const resolved = await resolveEvidenceRefs(tx, caseId, nonProtectedEvidenceRefs, asOf);
   if (resolved.missing.length > 0) {
     throw httpError(
@@ -419,6 +439,30 @@ async function assertGoalEvidence(
     }
   }
   return earliestExpiry;
+}
+
+async function assertGoalEvidence(
+  tx: pg.PoolClient,
+  input: {
+    caseId: string;
+    actorPersonId: string;
+    contract: GoalContractInput;
+    formulationDependencies: readonly DependencyRef[];
+    asOf?: Date;
+  }
+): Promise<Date | null> {
+  const partitioned = partitionGoalEvidenceDependencies({
+    actorPersonId: input.actorPersonId,
+    contract: input.contract,
+    formulationDependencies: input.formulationDependencies,
+  });
+  await assertGoalResponsibilityEvidence(tx, input.caseId, partitioned.ownResponsibilities);
+  return assertGoalEvidenceTimeValidity(tx, {
+    caseId: input.caseId,
+    nonProtectedDependencyRefs: partitioned.nonProtectedDependencyRefs,
+    nonProtectedEvidenceRefs: partitioned.nonProtectedEvidenceRefs,
+    ...(input.asOf !== undefined ? { asOf: input.asOf } : {}),
+  });
 }
 
 async function assertGoalPackageDependencies(
@@ -447,6 +491,41 @@ async function assertGoalPackageDependencies(
       );
     }
   }
+}
+
+async function lockGoalConfirmStaticBasis(
+  tx: pg.PoolClient,
+  input: {
+    caseId: string;
+    actorPersonId: string;
+    goal: GoalRow;
+    formulation: {
+      id: string;
+      version: number;
+      dependency_refs: DependencyRef[];
+    };
+  }
+): Promise<PartitionedGoalEvidence> {
+  if (
+    input.goal.lifecycle_status !== 'ACTIVE' ||
+    input.goal.confirmation_state !== 'UNCONFIRMED' ||
+    input.goal.review_state !== 'CURRENT'
+  ) {
+    throw httpError('CASE_PHASE_CONFLICT', 'Goal version is stale');
+  }
+
+  const contract = goalContractFromRow(input.goal);
+  validateGoalContract(contract);
+  assertExactFormulation(input.formulation, contract);
+  const partitioned = partitionGoalEvidenceDependencies({
+    actorPersonId: input.actorPersonId,
+    contract,
+    formulationDependencies: input.formulation.dependency_refs,
+  });
+  await assertGoalResponsibilityEvidence(tx, input.caseId, partitioned.ownResponsibilities);
+  await assertGoalDependencyConsents(tx, contract.dependencyRefs);
+  await assertGoalPackageDependencies(tx, input.caseId, contract.dependencyRefs);
+  return partitioned;
 }
 
 async function assertStoredGoalCurrent(
@@ -886,6 +965,7 @@ export interface GetCurrentGoalViewInput {
 
 function isExpectedBusinessRejection(error: unknown): boolean {
   if (error instanceof GoalRuntimeError) return true;
+  if (error instanceof ProblemFormulationError) return true;
   if (
     typeof error === 'object' &&
     error !== null &&
@@ -930,13 +1010,13 @@ async function isFamilyGoalActionAllowed(
 
 async function isConsentDependencyDisclosable(
   tx: pg.PoolClient,
-  familyId: string,
   refs: readonly GoalDependencyRef[]
 ): Promise<boolean> {
   for (const dep of refs) {
     if (dep.type !== 'CONSENT') continue;
+    // consent_records RLS enforces app_family_id() isolation on this connection.
     const row = await getConsentRecordForGate(tx, dep.id);
-    if (!row || (typeof row.family_id === 'string' && row.family_id !== familyId)) {
+    if (!row) {
       return false;
     }
   }
@@ -983,7 +1063,7 @@ async function buildGoalContentDisclosure(
   const dependencyRefs: GoalReadContent['dependencyRefs'] =
     !hasProtectedResponsibility &&
     accessibleDepEvidence.length === depEvidenceCanonical.length &&
-    (await isConsentDependencyDisclosable(tx, familyId, goal.dependency_refs))
+    (await isConsentDependencyDisclosable(tx, goal.dependency_refs))
       ? { state: 'AVAILABLE', value: goal.dependency_refs }
       : { state: 'MASKED' };
 
@@ -1037,8 +1117,8 @@ export async function getCurrentGoalView(
     callback: async (ctx) => {
       const { tx, actor, familyId, caseRow, tokenPayload } = ctx;
 
-      // Acquire downstream locks in canonical Family -> Case -> F -> Goal order
-      // before sampling the unified DB clock_timestamp().
+      // Acquire ALL blocking downstream locks before sampling the unified DB clock_timestamp(),
+      // following confirmGoal's lock order: F -> Goal -> Participants -> Consents -> Compliance -> A2010.
       const rawCurrentFormulation = await lockCurrentProblemFormulationForRead(tx, caseRow.id);
       const activeGoal = await lockActiveGoal(tx, caseRow.id);
       const rawBoundFormulation =
@@ -1055,6 +1135,73 @@ export async function getCurrentGoalView(
                 activeGoal.problem_formulation_version
               );
 
+      const canSaveAction = await isFamilyGoalActionAllowed(tx, {
+        accountId: actor.accountId,
+        personId: actor.personId,
+        familyId,
+        caseId: caseRow.id,
+        action: 'CASE_SAVE_GOAL',
+      });
+      const canConfirmAction = await isFamilyGoalActionAllowed(tx, {
+        accountId: actor.accountId,
+        personId: actor.personId,
+        familyId,
+        caseId: caseRow.id,
+        action: 'CASE_CONFIRM_GOAL',
+      });
+
+      const caseEligibleForGoals =
+        caseRow.status === 'OPEN' && caseRow.phase === 'GOALS' && caseRow.is_primary === true;
+      const confirmEligibleStructure =
+        activeGoal !== null &&
+        canConfirmAction &&
+        caseEligibleForGoals &&
+        activeGoal.lifecycle_status === 'ACTIVE' &&
+        activeGoal.confirmation_state === 'UNCONFIRMED' &&
+        activeGoal.review_state === 'CURRENT' &&
+        rawCurrentFormulation !== null &&
+        isProblemFormulationAuthoritativeExecutionBasis(rawCurrentFormulation);
+
+      let partitionedConfirmEvidence: PartitionedGoalEvidence | null = null;
+      let confirmStaticOk = confirmEligibleStructure;
+      if (confirmEligibleStructure) {
+        try {
+          partitionedConfirmEvidence = await lockGoalConfirmStaticBasis(tx, {
+            caseId: caseRow.id,
+            actorPersonId: actor.personId,
+            goal: activeGoal,
+            formulation: rawCurrentFormulation,
+          });
+        } catch (err) {
+          if (!isExpectedBusinessRejection(err)) throw err;
+          confirmStaticOk = false;
+        }
+      }
+
+      const processingPersonIds = await resolveGoalProcessingPersonIds(tx, {
+        actorPersonId: actor.personId,
+        caseId: caseRow.id,
+        caseCreatorPersonId: caseRow.created_by_person_id,
+      });
+
+      let complianceAllowed = true;
+      try {
+        await assertGoalCompliance(tx, processingPersonIds);
+      } catch (err) {
+        if (!isExpectedBusinessRejection(err)) throw err;
+        complianceAllowed = false;
+      }
+
+      if (confirmEligibleStructure && confirmStaticOk && complianceAllowed) {
+        try {
+          await assertA2010Completed(tx, caseRow.id);
+        } catch (err) {
+          if (!isExpectedBusinessRejection(err)) throw err;
+          confirmStaticOk = false;
+        }
+      }
+
+      // Sample releaseAt only after every blocking row lock above is held.
       const { transactionId, releaseAt } = await ctx.sampleReleaseClock();
 
       const currentFormulationResult = await readCurrentFormulationDisclosure(tx, {
@@ -1130,37 +1277,6 @@ export async function getCurrentGoalView(
         };
       }
 
-      const canSaveAction = await isFamilyGoalActionAllowed(tx, {
-        accountId: actor.accountId,
-        personId: actor.personId,
-        familyId,
-        caseId: caseRow.id,
-        action: 'CASE_SAVE_GOAL',
-      });
-      const canConfirmAction = await isFamilyGoalActionAllowed(tx, {
-        accountId: actor.accountId,
-        personId: actor.personId,
-        familyId,
-        caseId: caseRow.id,
-        action: 'CASE_CONFIRM_GOAL',
-      });
-
-      const caseEligibleForGoals =
-        caseRow.status === 'OPEN' && caseRow.phase === 'GOALS' && caseRow.is_primary === true;
-      const processingPersonIds = await resolveGoalProcessingPersonIds(tx, {
-        actorPersonId: actor.personId,
-        caseId: caseRow.id,
-        caseCreatorPersonId: caseRow.created_by_person_id,
-      });
-
-      let complianceAllowed = true;
-      try {
-        await assertGoalCompliance(tx, processingPersonIds);
-      } catch (err) {
-        if (!isExpectedBusinessRejection(err)) throw err;
-        complianceAllowed = false;
-      }
-
       let saveDecision: GoalSaveReadDecision;
       if (
         !canSaveAction ||
@@ -1187,16 +1303,7 @@ export async function getCurrentGoalView(
       }
 
       let confirmDecision: GoalConfirmReadDecision;
-      if (
-        activeGoal === null ||
-        !canConfirmAction ||
-        !caseEligibleForGoals ||
-        activeGoal.lifecycle_status !== 'ACTIVE' ||
-        activeGoal.confirmation_state !== 'UNCONFIRMED' ||
-        activeGoal.review_state !== 'CURRENT' ||
-        rawCurrentFormulation === null ||
-        !isProblemFormulationAuthoritativeExecutionBasis(rawCurrentFormulation)
-      ) {
+      if (!confirmEligibleStructure) {
         confirmDecision = { decision: 'BLOCKED' };
       } else if (currentFormulationResult.state !== 'AVAILABLE') {
         confirmDecision = { decision: 'UNKNOWN' };
@@ -1204,22 +1311,21 @@ export async function getCurrentGoalView(
         confirmDecision = { decision: 'BLOCKED' };
       } else {
         let nonProtectedGoalExpiry: Date | null = null;
-        let gatesOk = true;
+        let gatesOk = confirmStaticOk;
         let needsUnknown = false;
 
-        try {
-          const { earliestExpiry } = await assertStoredGoalCurrent(tx, {
-            caseId: caseRow.id,
-            actorPersonId: actor.personId,
-            goal: activeGoal,
-            formulation: currentFormulationResult.row,
-            asOf: releaseAt,
-          });
-          nonProtectedGoalExpiry = earliestExpiry;
-          await assertA2010Completed(tx, caseRow.id);
-        } catch (err) {
-          if (!isExpectedBusinessRejection(err)) throw err;
-          gatesOk = false;
+        if (gatesOk && partitionedConfirmEvidence !== null) {
+          try {
+            nonProtectedGoalExpiry = await assertGoalEvidenceTimeValidity(tx, {
+              caseId: caseRow.id,
+              nonProtectedDependencyRefs: partitionedConfirmEvidence.nonProtectedDependencyRefs,
+              nonProtectedEvidenceRefs: partitionedConfirmEvidence.nonProtectedEvidenceRefs,
+              asOf: releaseAt,
+            });
+          } catch (err) {
+            if (!isExpectedBusinessRejection(err)) throw err;
+            gatesOk = false;
+          }
         }
 
         if (gatesOk) {
@@ -1250,17 +1356,26 @@ export async function getCurrentGoalView(
             if (!signed) {
               needsUnknown = true;
             } else {
+              // Run 077 inside a SAVEPOINT so a 42501 proof-rejection never leaves
+              // the outer read transaction aborted (25P02) and silently rolled back on COMMIT.
+              await tx.query('SAVEPOINT goal_current_read_proof');
               try {
                 const { rows } = await tx.query<{ ok: boolean }>(
                   'SELECT app.verify_goal_current_read_protected_proof($1::text, $2::text, $3::bytea) AS ok',
                   [signed.keyId, payload, signed.mac]
                 );
+                await tx.query('RELEASE SAVEPOINT goal_current_read_proof');
                 if (rows[0]?.ok !== true) {
                   gatesOk = false;
                 }
               } catch (err) {
                 if (isProofInvalidError(err)) {
-                  if (Date.now() >= tokenPayload.exp * 1000) {
+                  await tx.query('ROLLBACK TO SAVEPOINT goal_current_read_proof');
+                  await tx.query('RELEASE SAVEPOINT goal_current_read_proof');
+                  if (
+                    releaseAt.getTime() >= tokenPayload.exp * 1000 ||
+                    Date.now() >= tokenPayload.exp * 1000
+                  ) {
                     throw httpError('UNAUTHENTICATED');
                   }
                   needsUnknown = true;
