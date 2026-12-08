@@ -28,6 +28,7 @@ import {
   readDigitalUseAssessmentTarget,
   getCurrentProblemFormulation,
   getProblemFormulationByVersion,
+  lockProblemFormulationByIdAndVersion,
   insertProblemFormulationAudit,
   insertProblemFormulationCaseEvent,
   insertProblemFormulationVersion,
@@ -324,12 +325,13 @@ async function accessibleFormulationSources(
   caseId: string,
   content: ProblemFormulationContent,
   additionalRefs: readonly EvidenceRef[] = [],
-  confirmedSourceOwner?: string
+  confirmedSourceOwner?: string,
+  asOf?: Date
 ): Promise<EvidenceRef[] | null> {
   const groupRefs: EvidenceRef[] = [];
   for (const conflict of content.conflicts) {
     if (!conflict.conflictGroupId) continue;
-    const group = await resolveConflictGroup(tx, caseId, conflict.conflictGroupId);
+    const group = await resolveConflictGroup(tx, caseId, conflict.conflictGroupId, asOf);
     if (group.refs.length < 2) return null;
     groupRefs.push(...group.refs);
   }
@@ -375,28 +377,216 @@ async function hasCurrentFormulationConsent(
 export async function isUsableProblemFormulationExecutionBasis(
   tx: pg.PoolClient,
   row: ProblemFormulationRow,
-  scope: 'FAMILY_MANAGEMENT' | 'AUTHORIZED_CONTRACT_CONFIRMATION' = 'FAMILY_MANAGEMENT'
+  scope: 'FAMILY_MANAGEMENT' | 'AUTHORIZED_CONTRACT_CONFIRMATION' = 'FAMILY_MANAGEMENT',
+  asOf?: Date
 ): Promise<boolean> {
-  if (!isProblemFormulationAuthoritativeExecutionBasis(row)) return false;
+  const evaluation = await evaluateProblemFormulationExecutionBasis(tx, row, scope, asOf);
+  return evaluation.usable;
+}
+
+async function evaluateProblemFormulationExecutionBasis(
+  tx: pg.PoolClient,
+  row: ProblemFormulationRow,
+  scope: 'FAMILY_MANAGEMENT' | 'AUTHORIZED_CONTRACT_CONFIRMATION' = 'FAMILY_MANAGEMENT',
+  asOf?: Date
+): Promise<{ usable: boolean; earliestEvidenceExpiry: Date | null }> {
+  if (!isProblemFormulationAuthoritativeExecutionBasis(row)) {
+    return { usable: false, earliestEvidenceExpiry: null };
+  }
   const sourceOwner = scope === 'AUTHORIZED_CONTRACT_CONFIRMATION' ? row.confirmed_by_person_id : null;
-  if (scope === 'AUTHORIZED_CONTRACT_CONFIRMATION' && !sourceOwner) return false;
+  if (scope === 'AUTHORIZED_CONTRACT_CONFIRMATION' && !sourceOwner) {
+    return { usable: false, earliestEvidenceExpiry: null };
+  }
 
   const content = contentOf(row);
-  const refs = await accessibleFormulationSources(tx, row.case_id, content, [], sourceOwner ?? undefined);
-  if (!refs?.length || !await hasCurrentFormulationConsent(tx, content.dependencyRefs)) return false;
-  const resolution = await resolveEvidenceRefs(tx, row.case_id, refs);
+  const refs = await accessibleFormulationSources(tx, row.case_id, content, [], sourceOwner ?? undefined, asOf);
+  if (!refs?.length || !await hasCurrentFormulationConsent(tx, content.dependencyRefs)) {
+    return { usable: false, earliestEvidenceExpiry: null };
+  }
+  const resolution = await resolveEvidenceRefs(tx, row.case_id, refs, asOf);
   const members = [...resolution.members.values()];
-  if (resolution.missing.length > 0 || members.some((member) => !member.usable)) return false;
+  if (resolution.missing.length > 0 || members.some((member) => !member.usable)) {
+    return { usable: false, earliestEvidenceExpiry: null };
+  }
 
   try {
-    await validateFormulationConflicts(tx, row.case_id, content, { refs, members }, sourceOwner ?? undefined);
+    await validateFormulationConflicts(tx, row.case_id, content, { refs, members }, sourceOwner ?? undefined, asOf);
   } catch (error) {
     if (!(error instanceof ProblemFormulationError) || error.code !== 'PROBLEM_FORMULATION_EVIDENCE_INVALID') {
       throw error;
     }
-    return false;
+    return { usable: false, earliestEvidenceExpiry: null };
   }
-  return true;
+
+  let earliestEvidenceExpiry: Date | null = null;
+  for (const member of members) {
+    if (member.validUntil === null) continue;
+    if (earliestEvidenceExpiry === null || member.validUntil.getTime() < earliestEvidenceExpiry.getTime()) {
+      earliestEvidenceExpiry = member.validUntil;
+    }
+  }
+  return { usable: true, earliestEvidenceExpiry };
+}
+
+export type FormulationDisclosureResult =
+  | {
+      state: 'UNAVAILABLE';
+      row: null;
+      executionBasisUsable: false;
+      earliestEvidenceExpiry: null;
+    }
+  | {
+      state: 'AVAILABLE';
+      formulationId: string;
+      formulationVersion: number;
+      status: ProblemFormulationRow['status'];
+      reviewState: ProblemFormulationRow['review_state'];
+      row: ProblemFormulationRow;
+      executionBasisUsable: boolean;
+      earliestEvidenceExpiry: Date | null;
+    };
+
+export type ExactFormulationDisclosureResult =
+  | {
+      state: 'UNAVAILABLE';
+      row: null;
+    }
+  | {
+      state: 'AVAILABLE';
+      formulationId: string;
+      formulationVersion: number;
+      status: ProblemFormulationRow['status'];
+      reviewState: ProblemFormulationRow['review_state'];
+      row: ProblemFormulationRow;
+    };
+
+export async function lockCurrentProblemFormulationForRead(
+  tx: pg.PoolClient,
+  caseId: string
+): Promise<ProblemFormulationRow | null> {
+  return lockCurrentProblemFormulation(tx, caseId);
+}
+
+export async function lockExactProblemFormulationForRead(
+  tx: pg.PoolClient,
+  caseId: string,
+  formulationId: string,
+  version: number
+): Promise<ProblemFormulationRow | null> {
+  return lockProblemFormulationByIdAndVersion(tx, caseId, formulationId, version);
+}
+
+async function isFormulationMetadataDisclosable(
+  tx: pg.PoolClient,
+  row: ProblemFormulationRow,
+  releaseAt?: Date
+): Promise<boolean> {
+  const content = contentOf(row);
+  const accessible = await accessibleFormulationSources(tx, row.case_id, content, [], undefined, releaseAt);
+  if (!accessible) return false;
+  return hasCurrentFormulationConsent(tx, content.dependencyRefs);
+}
+
+/**
+ * Shared 008 intra-transaction read disclosure seam for both Goal (`FE-006`)
+ * and Case return (`FE-003 R2`). Preserves 008's source/consent disclosure
+ * boundaries separately from execution-basis usability at the unified `releaseAt`.
+ */
+export async function readCurrentFormulationDisclosure(
+  tx: pg.PoolClient,
+  input: {
+    caseId: string;
+    row?: ProblemFormulationRow | null;
+    releaseAt: Date;
+  }
+): Promise<FormulationDisclosureResult> {
+  const row =
+    input.row !== undefined
+      ? input.row
+      : await lockCurrentProblemFormulation(tx, input.caseId);
+  if (!row || row.case_id !== input.caseId || row.status === 'SUPERSEDED') {
+    return {
+      state: 'UNAVAILABLE',
+      row: null,
+      executionBasisUsable: false,
+      earliestEvidenceExpiry: null,
+    };
+  }
+
+  const disclosable = await isFormulationMetadataDisclosable(tx, row, input.releaseAt);
+  if (!disclosable) {
+    return {
+      state: 'UNAVAILABLE',
+      row: null,
+      executionBasisUsable: false,
+      earliestEvidenceExpiry: null,
+    };
+  }
+
+  const basis = await evaluateProblemFormulationExecutionBasis(
+    tx,
+    row,
+    'FAMILY_MANAGEMENT',
+    input.releaseAt
+  );
+  return {
+    state: 'AVAILABLE',
+    formulationId: row.id,
+    formulationVersion: row.version,
+    status: row.status,
+    reviewState: row.review_state,
+    row,
+    executionBasisUsable: basis.usable,
+    earliestEvidenceExpiry: basis.earliestEvidenceExpiry,
+  };
+}
+
+/**
+ * Exact-row disclosure check for Goal's persisted `boundFormulation` (`id + version`),
+ * evaluated against that bound row's own sources and consents rather than substituting
+ * the current Problem Formulation's permissions.
+ */
+export async function readExactFormulationDisclosure(
+  tx: pg.PoolClient,
+  input: {
+    caseId: string;
+    formulationId: string;
+    formulationVersion: number;
+    row?: ProblemFormulationRow | null;
+    releaseAt: Date;
+  }
+): Promise<ExactFormulationDisclosureResult> {
+  const row =
+    input.row !== undefined
+      ? input.row
+      : await lockProblemFormulationByIdAndVersion(
+          tx,
+          input.caseId,
+          input.formulationId,
+          input.formulationVersion
+        );
+  if (
+    !row ||
+    row.case_id !== input.caseId ||
+    row.id !== input.formulationId ||
+    row.version !== input.formulationVersion
+  ) {
+    return { state: 'UNAVAILABLE', row: null };
+  }
+
+  const disclosable = await isFormulationMetadataDisclosable(tx, row, input.releaseAt);
+  if (!disclosable) {
+    return { state: 'UNAVAILABLE', row: null };
+  }
+
+  return {
+    state: 'AVAILABLE',
+    formulationId: row.id,
+    formulationVersion: row.version,
+    status: row.status,
+    reviewState: row.review_state,
+    row,
+  };
 }
 
 async function projectFormulationEnvelope(

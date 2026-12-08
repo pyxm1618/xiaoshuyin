@@ -1646,6 +1646,11 @@
     ["Database Constraints","same (actor, command, key) second insert rejected"],
     ["Database Constraints","same person cannot create second family (UNIQUE created_by_person_id)"]
   ] },
+  "tests/db/current-goal-read.test.ts": { "sourceSha256": "fdc67e09d4c6d9927dedb1a41bd79ec1f3664456c841e82f3ad8a61917f18af7", "cases": [
+    ["enforces private ACLs on 059/077 predicates and exposes only the finite proof bridge to xiaoshuyin_app"],
+    ["rejects retracted protected assertions, conflicted protected assertions, and recovers 42501 via SAVEPOINT without rolling back COMMIT"],
+    ["verifies exact proof envelope, cleans up transient guards on pass/fail/NOWAIT conflict, and rejects forged/replayed/cross-scope inputs"]
+  ] },
   "tests/db/dense-retrieval.integration.test.ts": { "sourceSha256": "faeccc6e6c3a43996579831646c7e9028eb78e3fa8dd1d718a8e15195d896ef2", "cases": [
     ["Slice 24 current Case admission","admits the exact visible cohort under 017 authority and rejects drift and missing facts"],
     ["Slice 24 projection schema","binds the applied SQL bytes and rejects an unknown version and malformed projection rows"],
@@ -2014,7 +2019,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "3c46707b3e2fddcb4d150f245fd5a4b00d069df6dd83288d3ffc98e45f63c8d4", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "43b8644832764a652e49a26d0286b362143f1ab137068cb10b97de8ddb687e6f", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
     ["Migration Execution Atomicity (E1 Finding #16)","deterministic metadata registration failure through real production runner rolls back DDL completely"],
     ["Migration Execution Atomicity (E1 Finding #16)","existing database upgrade preserves 001-003 applied timestamps and transitions legacy rows to LEGACY_BASELINE"],
@@ -3696,11 +3701,11 @@
     ["switch-primary reason persistence (S7-II-M01)","persists a legal Unicode reason unchanged in both events and audit"],
     ["switch-primary reason persistence (S7-II-M01)","rejects U+0000 and isolated surrogates with 422 and zero writes"]
   ] },
-  "tests/integration/case-primary-switch-scope.test.ts": { "sourceSha256": "913013dac3d698c398326ea41a0074853d9728fa9b5fa5b52bea644d0789b925", "cases": [
+  "tests/integration/case-primary-switch-scope.test.ts": { "sourceSha256": "c983d4028b8fe7c6f85381457dd30467bb16b6811d4061275a8b7dfc452002c8", "cases": [
     ["case primary switch scope (T730)","does not create out-of-scope tables or columns"],
     ["case primary switch scope (T730)","does not register any out-of-scope Case path"],
     ["case primary switch scope (T730)","keeps exactly one primary index per Family"],
-    ["case primary switch scope (T730)","keeps the exact 37 approved Case business operations"]
+    ["case primary switch scope (T730)","keeps the exact 38 approved Case business operations"]
   ] },
   "tests/integration/case-primary-switch-waiting.test.ts": { "sourceSha256": "d273234a0db420380147a9e41d66200ffacfbd62c32eb0e8c9b9d8c1ff68298f", "cases": [
     ["Finding #6 SwitchPrimary status semantics","promotes a WAITING Case to primary without touching status or phase"],
@@ -4061,6 +4066,13 @@
     ["Current Family Determinism (G11)","fixture insertion order reversal does not change the owned-family result"],
     ["Current Family Determinism (G11)","guardian consent grant → 409 on ambiguity"],
     ["Current Family Determinism (G11)","guardian consent request → 409 on ambiguity"]
+  ] },
+  "tests/integration/current-goal-read.test.ts": { "sourceSha256": "f7c24cacb54b6dba7ee47b8c035eafccc72f485d77337b2cf5918cf9f3c7566b", "cases": [
+    ["B-1 / 55P03 / post-commit: recovers DB 42501 via SAVEPOINT without silent ROLLBACK, retries 55P03 once and 500s on exhaustion, and enforces post-commit expiry short-circuit"],
+    ["B-2 / Concurrency matrix: samples releaseAt after downstream compliance/consent/scene locks and proves two-winner serialization for hard disable/re-enable and real HTTP writers"],
+    ["B-3 Negative matrix: enforces 404/409 boundaries, SAVE/CONFIRM negative gates, MASKED content/boundFormulation, and dual-client stale confirm rejection"],
+    ["gates protected 059 confirmation behind the finite bridge, checks expiry & DB clock skew, and proves two-winner concurrency with zero writes"],
+    ["serves GET /api/v1/cases/:id/goals/current with strict disclosure, NEEDS_REVIEW preservation, old-F binding separation, no HEAD, and zero business writes"]
   ] },
   "tests/integration/dense-sparse-hybrid-retrieval.test.ts": { "sourceSha256": "41877e728cce593c6d211c88fe4caae226b0748bf2a1afccd42dde2fad2dccfe", "cases": [
     ["Slice 26 actual owner seam and processing","uses current permission and hard filters for a paired round, exact rerank and later revocation"],
@@ -5026,7 +5038,7 @@
     ["OpenAPI switchPrimaryCase (T731)","keeps the existing three Case operations unchanged"],
     ["OpenAPI switchPrimaryCase (T731)","uses the strict three-field request body"]
   ] },
-  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "ff6198e834702d2eecd925b49d3be9550711a06c39218f0f0630f84bec0b978f", "cases": [
+  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "a3314da53a685ea9ea5bee8c2846ec549afadcc24c64f307dcb65d73b4a27c05", "cases": [
     ["Caregiver draft task collaborators","accepts only an empty array in the runtime response"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/cases/{id}/plans/propose post 201"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/plans/{id} get 200"],
@@ -5039,7 +5051,7 @@
     ["Generated OpenAPI — Case operations (T078)","CreateCaseRequest preserves the strict empty body and exposes only the strict ordinary-start mode"],
     ["Generated OpenAPI — Case operations (T078)","POST 422 is the frozen VALIDATION_ERROR shape"],
     ["Generated OpenAPI — Case operations (T078)","all pre-Slice-7 Case operations declare the real 409 status (MEDIUM-01)"],
-    ["Generated OpenAPI — Case operations (T078)","contains the real Case paths and exactly 37 Case business operations including frozen caregiver feedback and Review"],
+    ["Generated OpenAPI — Case operations (T078)","contains the real Case paths and exactly 38 Case business operations including frozen caregiver feedback, Review, and current Goal read"],
     ["Generated OpenAPI — Case operations (T078)","create declares the Idempotency-Key header parameter"],
     ["Generated OpenAPI — Case operations (T078)","create/list 403 carries the CASE_ACCESS_DENIED literal"],
     ["Generated OpenAPI — Case operations (T078)","detail 404 carries CASE_NOT_FOUND and CURRENT_FAMILY_NOT_FOUND"],
@@ -5070,7 +5082,7 @@
     ["Generated OpenAPI — Slice 4 participation surface","keeps the frozen state enum"],
     ["Generated OpenAPI — Slice 4 participation surface","public invite projection excludes private identifiers"]
   ] },
-  "tests/integration/openapi-runtime-drift.test.ts": { "sourceSha256": "ab7d2616df5a3556f5b51001b6290bff0346a00d4c0205461a9b2876219bb55a", "cases": [
+  "tests/integration/openapi-runtime-drift.test.ts": { "sourceSha256": "21db79cd5172e129497389ef008a4330137af988ca8b516b3075d9e1da428910", "cases": [
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","B04-38-C publishes a non-any A1001 input component without narrowing generic responses"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Case operations stay mechanically aligned"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"]
@@ -5091,7 +5103,7 @@
     ["OpenAPI semantic normalizer (T097)","keeps const-only, nullable+const and a true null union pairwise distinct"],
     ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "3b3bd169ace0bcbbc3d815911224a0969cc191c052ceaf5556e0b26462f0c165", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "4c284c8ebd2555676a96e530934c707370e18a4c961cfa48fcf3bf98806eb6ea", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],

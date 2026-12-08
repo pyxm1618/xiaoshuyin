@@ -980,7 +980,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
   registerCaseRoutes(app, pool);
   registerMessageRoutes(app, pool);
   registerProblemFormulationRoutes(app, pool);
-  registerGoalRoutes(app, pool);
+  registerGoalRoutes(app, pool, runtime.sessionSecret);
   registerCaregiverActionPlanRoutes(app, pool, runtime.sessionSecret);
   registerDigitalUseAssessmentRoutes(app, pool, {
     evidencePepper: runtime.evidencePepper,

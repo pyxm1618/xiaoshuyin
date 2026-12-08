@@ -3,6 +3,23 @@ info:
   title: Xiaoshuyin V1 — Common Core Goal / ConfirmGoal Runtime API
   version: 1.0.0
 paths:
+  /api/v1/cases/{id}/goals/current:
+    get:
+      operationId: getCurrentGoal
+      parameters:
+        - $ref: '#/components/parameters/CaseId'
+      responses:
+        '200':
+          description: Current Common Core Goal projection and SAVE/CONFIRM readiness
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CurrentGoalResponse'
+        '401': { description: Unauthenticated }
+        '404': { description: Current Family or Case unavailable }
+        '409': { description: Current Family is ambiguous }
+        '422': { description: Strict request validation failure }
+        '500': { description: Internal error }
   /api/v1/cases/{id}/goals:
     post:
       operationId: mutateGoal
@@ -231,3 +248,230 @@ components:
         - $ref: '#/components/schemas/EvidenceDependencyRef'
         - $ref: '#/components/schemas/ConsentDependencyRef'
         - $ref: '#/components/schemas/VersionedKeyDependencyRef'
+    CurrentGoalResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        caseId: { type: string, format: uuid }
+        caseVersion: { type: integer, minimum: 1, maximum: 2147483647 }
+        currentFormulation:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              properties:
+                state: { type: string, const: AVAILABLE }
+                formulationId: { type: string, format: uuid }
+                formulationVersion: { type: integer, minimum: 1, maximum: 2147483647 }
+                status: { type: string, enum: [DRAFT, PRESENTED, CONFIRMED, DISPUTED, SUPERSEDED] }
+                reviewState: { type: string, enum: [CURRENT, NEEDS_REVIEW] }
+              required: [state, formulationId, formulationVersion, status, reviewState]
+            - type: object
+              additionalProperties: false
+              properties:
+                state: { type: string, const: UNAVAILABLE }
+              required: [state]
+        goal:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              properties:
+                state: { type: string, const: ABSENT }
+              required: [state]
+            - type: object
+              additionalProperties: false
+              properties:
+                state: { type: string, const: MASKED }
+              required: [state]
+            - type: object
+              additionalProperties: false
+              properties:
+                state: { type: string, const: PRESENT }
+                goalId: { type: string, format: uuid }
+                goalVersion: { type: integer, minimum: 1, maximum: 2147483647 }
+                lifecycleStatus: { type: string, const: ACTIVE }
+                confirmationState: { type: string, enum: [UNCONFIRMED, CONFIRMED] }
+                reviewState: { type: string, enum: [CURRENT, NEEDS_REVIEW] }
+                boundFormulation:
+                  oneOf:
+                    - type: object
+                      additionalProperties: false
+                      properties:
+                        state: { type: string, const: AVAILABLE }
+                        formulationId: { type: string, format: uuid }
+                        formulationVersion: { type: integer, minimum: 1, maximum: 2147483647 }
+                      required: [state, formulationId, formulationVersion]
+                    - type: object
+                      additionalProperties: false
+                      properties:
+                        state: { type: string, const: UNAVAILABLE }
+                      required: [state]
+                content:
+                  oneOf:
+                    - type: object
+                      additionalProperties: false
+                      properties:
+                        state: { type: string, const: AVAILABLE }
+                        value:
+                          type: object
+                          additionalProperties: false
+                          properties:
+                            targetDescription: { type: string, minLength: 1, maxLength: 4000 }
+                            observationMethod: { type: string, minLength: 1, maxLength: 4000 }
+                            observationWindow: { type: string, minLength: 1, maxLength: 2000 }
+                            protectiveConditions:
+                              type: array
+                              minItems: 1
+                              items: { type: string, minLength: 1, maxLength: 2000 }
+                            parentActions:
+                              type: array
+                              minItems: 1
+                              items: { type: string, minLength: 1, maxLength: 2000 }
+                            reviewPoint: { type: string, minLength: 1, maxLength: 2000 }
+                            baselineRefs:
+                              oneOf:
+                                - type: object
+                                  additionalProperties: false
+                                  properties:
+                                    state: { type: string, const: AVAILABLE }
+                                    value:
+                                      type: array
+                                      minItems: 1
+                                      items: { $ref: '#/components/schemas/EvidenceRef' }
+                                  required: [state, value]
+                                - type: object
+                                  additionalProperties: false
+                                  properties:
+                                    state: { type: string, const: MASKED }
+                                  required: [state]
+                            dependencyRefs:
+                              oneOf:
+                                - type: object
+                                  additionalProperties: false
+                                  properties:
+                                    state: { type: string, const: AVAILABLE }
+                                    value:
+                                      type: array
+                                      minItems: 1
+                                      items: { $ref: '#/components/schemas/GoalDependencyRef' }
+                                  required: [state, value]
+                                - type: object
+                                  additionalProperties: false
+                                  properties:
+                                    state: { type: string, const: MASKED }
+                                  required: [state]
+                            participantResponsibilities:
+                              oneOf:
+                                - type: object
+                                  additionalProperties: false
+                                  properties:
+                                    state: { type: string, const: AVAILABLE }
+                                    value:
+                                      type: array
+                                      items:
+                                        type: object
+                                        additionalProperties: false
+                                        properties:
+                                          personId: { type: string, format: uuid }
+                                          responsibility: { type: string, minLength: 1, maxLength: 2000 }
+                                          evidenceRefs:
+                                            type: array
+                                            minItems: 1
+                                            items: { $ref: '#/components/schemas/EvidenceRef' }
+                                        required: [personId, responsibility, evidenceRefs]
+                                  required: [state, value]
+                                - type: object
+                                  additionalProperties: false
+                                  properties:
+                                    state: { type: string, const: MASKED }
+                                  required: [state]
+                          required:
+                            - targetDescription
+                            - observationMethod
+                            - observationWindow
+                            - protectiveConditions
+                            - parentActions
+                            - reviewPoint
+                            - baselineRefs
+                            - dependencyRefs
+                            - participantResponsibilities
+                      required: [state, value]
+                    - type: object
+                      additionalProperties: false
+                      properties:
+                        state: { type: string, const: MASKED }
+                      required: [state]
+                confirmation:
+                  oneOf:
+                    - type: object
+                      additionalProperties: false
+                      properties:
+                        state: { type: string, const: AVAILABLE }
+                        confirmedBy: { type: string, format: uuid }
+                        confirmedAt: { type: string, format: date-time }
+                      required: [state, confirmedBy, confirmedAt]
+                    - type: object
+                      additionalProperties: false
+                      properties:
+                        state: { type: string, const: UNAVAILABLE }
+                      required: [state]
+              required:
+                - state
+                - goalId
+                - goalVersion
+                - lifecycleStatus
+                - confirmationState
+                - reviewState
+                - boundFormulation
+                - content
+                - confirmation
+        save:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              properties:
+                decision: { type: string, const: ALLOWED }
+                basis:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    caseVersion: { type: integer, minimum: 1, maximum: 2147483647 }
+                    formulationId: { type: string, format: uuid }
+                    formulationVersion: { type: integer, minimum: 1, maximum: 2147483647 }
+                  required: [caseVersion, formulationId, formulationVersion]
+              required: [decision, basis]
+            - type: object
+              additionalProperties: false
+              properties:
+                decision: { type: string, const: BLOCKED }
+              required: [decision]
+            - type: object
+              additionalProperties: false
+              properties:
+                decision: { type: string, const: UNKNOWN }
+              required: [decision]
+        confirm:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              properties:
+                decision: { type: string, const: ALLOWED }
+                basis:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    caseVersion: { type: integer, minimum: 1, maximum: 2147483647 }
+                    goalId: { type: string, format: uuid }
+                    goalVersion: { type: integer, minimum: 1, maximum: 2147483647 }
+                  required: [caseVersion, goalId, goalVersion]
+              required: [decision, basis]
+            - type: object
+              additionalProperties: false
+              properties:
+                decision: { type: string, const: BLOCKED }
+              required: [decision]
+            - type: object
+              additionalProperties: false
+              properties:
+                decision: { type: string, const: UNKNOWN }
+              required: [decision]
+      required: [caseId, caseVersion, currentFormulation, goal, save, confirm]
