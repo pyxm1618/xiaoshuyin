@@ -1,5 +1,5 @@
 {
-  "tests/ai-eval/ai-eval-foundation/foundation.test.ts": { "sourceSha256": "39c02e10f8cb8610d54b76b1aa949923b2a892ebca2a586baa30706508b9caa4", "cases": [
+  "tests/ai-eval/ai-eval-foundation/foundation.test.ts": { "sourceSha256": "714ad4e6b08e03927b044cd5c0204587a1974a4441c080e7dbdd0585cc0fa6ae", "cases": [
     ["Promptfoo assertion construction","changes only the oracle for the intentional negative"],
     ["Promptfoo assertion construction","rejects extra fields, unknown fixtures and scope promotion before test generation"],
     ["accepts the permitted optional source alongside the required source"],
@@ -57,6 +57,7 @@
     ["rejects 'REAL_HOUSEHOLD' / 'LOCAL_ECHO' before evaluation preparation"],
     ["rejects 'UNKNOWN' / 'LOCAL_ECHO' before evaluation preparation"],
     ["rejects mismatched tool bytes at admission"],
+    ["rejects mismatched trusted or submitted assertion inventories before passing"],
     ["rejects partial and mixed-run all-pass history through the assessment entry"],
     ["rejects raw evidence with the wrong pinned digest or a mismatched run, attempt, or scope"],
     ["requires an independently pinned result digest before considering submitted receipts"],

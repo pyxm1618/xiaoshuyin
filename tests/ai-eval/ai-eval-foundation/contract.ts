@@ -93,7 +93,10 @@ function assessReceiptHistory(claims: readonly Receipt[], trusted: Evidence | un
   if (results.includes('STALE')) return 'STALE';
   if (results.includes('SKIPPED')) return 'SKIPPED';
     if (!results.every(result => result === 'PASS')) return 'NOT_RUN';
-  return sameBatch && current.length === expected.length && expected.every(id => required.has(id)) &&
+  // Each current assertion already matched exactly once in both artifacts.
+  // Reject extra rows before awarding PASS, without hiding verified failures above.
+  return verified.length === current.length && claims.length === current.length &&
+    sameBatch && current.length === expected.length && expected.every(id => required.has(id)) &&
     current.every(item => item.scope === 'TECHNICAL' && item.assertionId === 'required') ? 'PASS' : 'UNVERIFIED';
 }
 

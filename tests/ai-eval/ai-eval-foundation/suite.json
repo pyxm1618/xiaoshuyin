@@ -7827,7 +7827,8 @@
       "requires an independently pinned result digest before considering submitted receipts",
       "requires the independent hard-blocker and split obligation inventory",
       "rejects partial and mixed-run all-pass history through the assessment entry",
-      "propagates a verified child violation and requires all independent child passes"
+      "propagates a verified child violation and requires all independent child passes",
+      "rejects mismatched trusted or submitted assertion inventories before passing"
     ]
   }
 }

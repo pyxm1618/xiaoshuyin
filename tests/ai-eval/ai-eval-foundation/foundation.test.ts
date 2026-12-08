@@ -277,3 +277,20 @@ it('propagates a verified child violation and requires all independent child pas
   expect(resultFor([{ id: 'H02', scope, observation: 'EXPECTED' }])).not.toBe('PASS');
   expect(resultFor([...good, { id: 'H02.03', scope, observation: 'FORBIDDEN' }])).toBe('FAIL');
 });
+
+it('rejects mismatched trusted or submitted assertion inventories before passing', () => {
+  const current = Object.keys(expected).map(id => identity(id));
+  const required = current.map(item => ({ ...item, result: 'PASS' as const }));
+  const extra = { ...current[0], assertionId: 'forbidden-output', result: 'FAIL' as const };
+  const assess = (trustedRows: readonly Omit<Receipt, 'evidenceDigest'>[],
+    claimRows: readonly Omit<Receipt, 'evidenceDigest'>[]) => {
+    const bytes = evidenceBytes(trustedRows);
+    const expectedDigest = contract.sha256(bytes);
+    return contract.assessEvidence(claimRows.map(row => ({ ...row, evidenceDigest: expectedDigest })),
+      { bytes, expectedDigest }, current);
+  };
+  expect(assess(required, required)).toBe('PASS');
+  expect(assess([...required, extra], [...required, extra])).toBe('UNVERIFIED');
+  expect(assess([...required, extra], required)).toBe('UNVERIFIED');
+  expect(assess(required, [...required, extra])).toBe('UNVERIFIED');
+});
