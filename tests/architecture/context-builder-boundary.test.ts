@@ -122,7 +122,8 @@ it.each([
   [buildPath, "import { resolveTaskModelRoute as resolver } from '../task-model-registry/index.js'"],
   [buildPath, "import { resolveTaskModelRoute } from '../task-model-registry/resolve.js'"],
   [buildPath, "import('../task-model-registry/index.js')"],
-] as const)('does not admit registry syntax at %s: %s', (path, code) => {
+].map(([path, code]) => [relative(repository, path), code] as const))('does not admit registry syntax at %s: %s', (relativePath, code) => {
+  const path = join(repository, relativePath);
   const source = ts.createSourceFile(path, code, ts.ScriptTarget.Latest, true);
   expect(source.statements.some(node => isAdmittedRegistryImport(path, node))).toBe(false);
 });
