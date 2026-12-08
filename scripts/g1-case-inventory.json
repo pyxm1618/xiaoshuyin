@@ -1639,8 +1639,9 @@
     ["Database Constraints","same (actor, command, key) second insert rejected"],
     ["Database Constraints","same person cannot create second family (UNIQUE created_by_person_id)"]
   ] },
-  "tests/db/current-goal-read.test.ts": { "sourceSha256": "5f73c0320e8b2ffcc605199595c32b1253b140812a40f141771fb0e6e78a3405", "cases": [
+  "tests/db/current-goal-read.test.ts": { "sourceSha256": "cb5fb083051eacffcbac3128360ad5667bde204b8e86f8ddaa9a80c90853c39a", "cases": [
     ["enforces private ACLs on 059/077 predicates and exposes only the finite proof bridge to xiaoshuyin_app"],
+    ["rejects retracted protected assertions, conflicted protected assertions, and recovers 42501 via SAVEPOINT without rolling back COMMIT"],
     ["verifies exact proof envelope, cleans up transient guards on pass/fail/NOWAIT conflict, and rejects forged/replayed/cross-scope inputs"]
   ] },
   "tests/db/dense-retrieval.integration.test.ts": { "sourceSha256": "faeccc6e6c3a43996579831646c7e9028eb78e3fa8dd1d718a8e15195d896ef2", "cases": [
@@ -4051,7 +4052,10 @@
     ["Current Family Determinism (G11)","guardian consent grant → 409 on ambiguity"],
     ["Current Family Determinism (G11)","guardian consent request → 409 on ambiguity"]
   ] },
-  "tests/integration/current-goal-read.test.ts": { "sourceSha256": "32434dec82b85003cace2c04ad04d712c506e88adc02b4114c428f865396996d", "cases": [
+  "tests/integration/current-goal-read.test.ts": { "sourceSha256": "630e693db5f2d54f4655c25f1d710dac2c2300c815f1515c3fda51831b2f5474", "cases": [
+    ["B-1 / 55P03 / post-commit: recovers DB 42501 via SAVEPOINT without silent ROLLBACK, retries 55P03 once and 500s on exhaustion, and enforces post-commit expiry short-circuit"],
+    ["B-2 / Concurrency matrix: samples releaseAt after downstream compliance/consent/scene locks and proves two-winner serialization for hard disable/re-enable and real HTTP writers"],
+    ["B-3 Negative matrix: enforces 404/409 boundaries, SAVE/CONFIRM negative gates, MASKED content/boundFormulation, and dual-client stale confirm rejection"],
     ["gates protected 059 confirmation behind the finite bridge, checks expiry & DB clock skew, and proves two-winner concurrency with zero writes"],
     ["serves GET /api/v1/cases/:id/goals/current with strict disclosure, NEEDS_REVIEW preservation, old-F binding separation, no HEAD, and zero business writes"]
   ] },
@@ -5019,7 +5023,7 @@
     ["OpenAPI switchPrimaryCase (T731)","keeps the existing three Case operations unchanged"],
     ["OpenAPI switchPrimaryCase (T731)","uses the strict three-field request body"]
   ] },
-  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "ff6198e834702d2eecd925b49d3be9550711a06c39218f0f0630f84bec0b978f", "cases": [
+  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "a3314da53a685ea9ea5bee8c2846ec549afadcc24c64f307dcb65d73b4a27c05", "cases": [
     ["Caregiver draft task collaborators","accepts only an empty array in the runtime response"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/cases/{id}/plans/propose post 201"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/plans/{id} get 200"],
@@ -5032,7 +5036,7 @@
     ["Generated OpenAPI — Case operations (T078)","CreateCaseRequest preserves the strict empty body and exposes only the strict ordinary-start mode"],
     ["Generated OpenAPI — Case operations (T078)","POST 422 is the frozen VALIDATION_ERROR shape"],
     ["Generated OpenAPI — Case operations (T078)","all pre-Slice-7 Case operations declare the real 409 status (MEDIUM-01)"],
-    ["Generated OpenAPI — Case operations (T078)","contains the real Case paths and exactly 37 Case business operations including frozen caregiver feedback and Review"],
+    ["Generated OpenAPI — Case operations (T078)","contains the real Case paths and exactly 38 Case business operations including frozen caregiver feedback, Review, and current Goal read"],
     ["Generated OpenAPI — Case operations (T078)","create declares the Idempotency-Key header parameter"],
     ["Generated OpenAPI — Case operations (T078)","create/list 403 carries the CASE_ACCESS_DENIED literal"],
     ["Generated OpenAPI — Case operations (T078)","detail 404 carries CASE_NOT_FOUND and CURRENT_FAMILY_NOT_FOUND"],
