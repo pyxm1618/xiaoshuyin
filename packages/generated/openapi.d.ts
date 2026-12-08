@@ -871,6 +871,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cases/{id}/goals/current": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getCurrentGoal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cases/{id}/goals": {
         parameters: {
             query?: never;
@@ -1247,6 +1263,201 @@ export interface components {
             reasonCodes: ("CAREGIVER_ADJUSTMENT_REQUIRED" | "CAREGIVER_UNSURE" | "PROTECTIVE_CONDITION_FAILED" | "PROTECTIVE_CONDITION_UNVERIFIED")[];
             /** Format: date-time */
             checkedAt: string;
+        };
+        CurrentGoalResponse: {
+            /** Format: uuid */
+            caseId: string;
+            caseVersion: number;
+            currentFormulation: {
+                /** @constant */
+                state: "AVAILABLE";
+                /** Format: uuid */
+                formulationId: string;
+                formulationVersion: number;
+                /** @enum {string} */
+                status: "DRAFT" | "PRESENTED" | "CONFIRMED" | "DISPUTED" | "SUPERSEDED";
+                /** @enum {string} */
+                reviewState: "CURRENT" | "NEEDS_REVIEW";
+            } | {
+                /** @constant */
+                state: "UNAVAILABLE";
+            };
+            goal: {
+                /** @constant */
+                state: "ABSENT";
+            } | {
+                /** @constant */
+                state: "MASKED";
+            } | {
+                /** @constant */
+                state: "PRESENT";
+                /** Format: uuid */
+                goalId: string;
+                goalVersion: number;
+                /** @constant */
+                lifecycleStatus: "ACTIVE";
+                /** @enum {string} */
+                confirmationState: "UNCONFIRMED" | "CONFIRMED";
+                /** @enum {string} */
+                reviewState: "CURRENT" | "NEEDS_REVIEW";
+                boundFormulation: {
+                    /** @constant */
+                    state: "AVAILABLE";
+                    /** Format: uuid */
+                    formulationId: string;
+                    formulationVersion: number;
+                } | {
+                    /** @constant */
+                    state: "UNAVAILABLE";
+                };
+                content: {
+                    /** @constant */
+                    state: "AVAILABLE";
+                    value: {
+                        targetDescription: string;
+                        observationMethod: string;
+                        observationWindow: string;
+                        protectiveConditions: string[];
+                        parentActions: string[];
+                        reviewPoint: string;
+                        baselineRefs: {
+                            /** @constant */
+                            state: "AVAILABLE";
+                            value: ({
+                                /** @enum {string} */
+                                type: "DIALOGUE_MESSAGE";
+                                /** Format: uuid */
+                                id: string;
+                            } | {
+                                /** @enum {string} */
+                                type: "ASSERTION";
+                                /** Format: uuid */
+                                id: string;
+                            } | {
+                                /** @enum {string} */
+                                type: "OBSERVATION";
+                                /** Format: uuid */
+                                id: string;
+                            })[];
+                        } | {
+                            /** @constant */
+                            state: "MASKED";
+                        };
+                        dependencyRefs: {
+                            /** @constant */
+                            state: "AVAILABLE";
+                            value: ({
+                                /** @enum {string} */
+                                type: "EVIDENCE";
+                                evidence: {
+                                    /** @enum {string} */
+                                    type: "DIALOGUE_MESSAGE";
+                                    /** Format: uuid */
+                                    id: string;
+                                } | {
+                                    /** @enum {string} */
+                                    type: "ASSERTION";
+                                    /** Format: uuid */
+                                    id: string;
+                                } | {
+                                    /** @enum {string} */
+                                    type: "OBSERVATION";
+                                    /** Format: uuid */
+                                    id: string;
+                                };
+                            } | {
+                                /** @enum {string} */
+                                type: "CONSENT";
+                                /** Format: uuid */
+                                id: string;
+                                version?: number;
+                            } | {
+                                /** @enum {string} */
+                                type: "PACKAGE";
+                                key: string;
+                                version: string;
+                            })[];
+                        } | {
+                            /** @constant */
+                            state: "MASKED";
+                        };
+                        participantResponsibilities: {
+                            /** @constant */
+                            state: "AVAILABLE";
+                            value: {
+                                /** Format: uuid */
+                                personId: string;
+                                responsibility: string;
+                                evidenceRefs: ({
+                                    /** @enum {string} */
+                                    type: "DIALOGUE_MESSAGE";
+                                    /** Format: uuid */
+                                    id: string;
+                                } | {
+                                    /** @enum {string} */
+                                    type: "ASSERTION";
+                                    /** Format: uuid */
+                                    id: string;
+                                } | {
+                                    /** @enum {string} */
+                                    type: "OBSERVATION";
+                                    /** Format: uuid */
+                                    id: string;
+                                })[];
+                            }[];
+                        } | {
+                            /** @constant */
+                            state: "MASKED";
+                        };
+                    };
+                } | {
+                    /** @constant */
+                    state: "MASKED";
+                };
+                confirmation: {
+                    /** @constant */
+                    state: "AVAILABLE";
+                    /** Format: uuid */
+                    confirmedBy: string;
+                    /** Format: date-time */
+                    confirmedAt: string;
+                } | {
+                    /** @constant */
+                    state: "UNAVAILABLE";
+                };
+            };
+            save: {
+                /** @constant */
+                decision: "ALLOWED";
+                basis: {
+                    caseVersion: number;
+                    /** Format: uuid */
+                    formulationId: string;
+                    formulationVersion: number;
+                };
+            } | {
+                /** @constant */
+                decision: "BLOCKED";
+            } | {
+                /** @constant */
+                decision: "UNKNOWN";
+            };
+            confirm: {
+                /** @constant */
+                decision: "ALLOWED";
+                basis: {
+                    caseVersion: number;
+                    /** Format: uuid */
+                    goalId: string;
+                    goalVersion: number;
+                };
+            } | {
+                /** @constant */
+                decision: "BLOCKED";
+            } | {
+                /** @constant */
+                decision: "UNKNOWN";
+            };
         };
         A1001Response: {
             reportedAgeYears?: number;
@@ -11707,6 +11918,73 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PhoneUseContractRuntimeError"];
+                };
+            };
+        };
+    };
+    getCurrentGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CaseId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current Common Core Goal projection and SAVE/CONFIRM readiness */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CurrentGoalResponse"];
+                };
+            };
+            /** @description `UNAUTHENTICATED` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnauthenticatedError"];
+                };
+            };
+            /** @description Current Family or Case unavailable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Current Family is ambiguous */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Strict request validation failure */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `INTERNAL_ERROR` */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternalError"];
                 };
             };
         };

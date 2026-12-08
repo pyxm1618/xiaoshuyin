@@ -12,6 +12,18 @@
         "ai": "7.1.1"
       },
       "addDevDependencies": {}
+    },
+    {
+      "id": "G-SDK-031-openai-compatible",
+      "feature": "031-ai-task-runtime-foundation",
+      "manifest": "apps/server/api/package.json",
+      "lockfile": "bun.lock",
+      "previousLockBlobSha": "e214408511318adb097d9ebaca0eb2c0ed6981d3",
+      "admittedLockBlobSha": "a5ee6035b2af7483d5a3006b5db626ed263770e5",
+      "addDependencies": {
+        "@ai-sdk/openai-compatible": "3.0.100"
+      },
+      "addDevDependencies": {}
     }
   ]
 }
