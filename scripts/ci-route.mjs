@@ -49,7 +49,11 @@ function boundedBudgetSource(before, after) {
   // top-level statement without running candidate code in the classifier.
   const start = 'function budget() {';
   const javascript = stripTypeScriptTypes(`${start}${body}\n}`);
-  compileFunction(javascript.slice(start.length, -1));
+  const bodyWithoutTypes = javascript.slice(start.length, -1);
+  if (/\b(?:withRlsTransaction|requireFamilyAction|beginControlObservation|fetch|process|globalThis|eval|require|import)\b/.test(bodyWithoutTypes)) {
+    return false;
+  }
+  compileFunction(bodyWithoutTypes);
   return true;
 }
 
@@ -60,7 +64,7 @@ function inventoryWithinScope(git, base, checkout, allowed) {
     isDeepStrictEqual(prior[file], candidate[file]) || allowed.has(file) && Object.hasOwn(candidate, file));
 }
 
-function planningOnly(git, base, checkout, files, modified) {
+function planningOnly(root, git, base, checkout, files, modified) {
   if (files.every((file) => casePlanning.has(file))) {
     const plan = 'specs/002-case-core/plan.md';
     if (!files.includes(plan)) return true;
@@ -69,8 +73,11 @@ function planningOnly(git, base, checkout, files, modified) {
     return verification(git('show', `${base}:${plan}`)) === verification(git('show', `${checkout}:${plan}`));
   }
   const feature = files[0].match(planningPath)?.[1];
-  return Boolean(feature && files.every((file) => !modified.has(file) && file.match(planningPath)?.[1] === feature) &&
-    !git('ls-tree', base, '--', `specs/${feature}`).trim());
+  if (!feature || !files.every((file) => !modified.has(file) && file.match(planningPath)?.[1] === feature) ||
+      git('ls-tree', base, '--', `specs/${feature}`).trim()) return false;
+  const references = spawnSync('git', ['grep', '-lIF', `specs/${feature}`, base, '--',
+    'apps', 'packages', 'db', 'scripts', 'tests', '.github'], { cwd: root });
+  return references.status === 1;
 }
 
 export function classify(root, base, checkout, draft) {
@@ -104,7 +111,7 @@ export function classify(root, base, checkout, draft) {
       if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(contents)) return full('Working note contains control bytes');
       return { route: 'notes', reason: 'Only the reviewed non-binding working note changed', files };
     }
-    if (planningOnly(git, base, checkout, files, modified)) {
+    if (planningOnly(root, git, base, checkout, files, modified)) {
       return { route: 'notes', reason: 'Scoped planning artifacts; Spec Governance remains mandatory', files };
     }
     const changedTests = files.filter((file) => file.endsWith('.test.ts'));

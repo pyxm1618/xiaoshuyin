@@ -125,3 +125,11 @@ export function resolveControlledRouteBudget(
   f.add(file, routeImport + ordinary + '\n' + budget + 'function extra() {}\n');
   assert.equal(classify(f.root, base, f.commit(), true).route, 'full');
 });
+
+test('a prospective planning file is protected if an executable baseline consumer already names it', (t) => {
+  const f = fixture(t);
+  f.add('tests/architecture/planning-input.test.ts', "readFileSync('specs/999-fixture/spec.md');");
+  const base = f.commit();
+  f.add('specs/999-fixture/spec.md');
+  assert.equal(classify(f.root, base, f.commit(), true).route, 'full');
+});
