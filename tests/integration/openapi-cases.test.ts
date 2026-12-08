@@ -159,7 +159,7 @@ function literalCodes(schema: any): string[] {
 }
 
 describe('Generated OpenAPI — Case operations (T078)', () => {
-  it('contains the real Case paths and exactly 37 Case business operations including frozen caregiver feedback and Review', () => {
+  it('contains the real Case paths and exactly 38 Case business operations including frozen caregiver feedback, Review, and current Goal read', () => {
     const casePaths = Object.keys(spec.paths).filter(
       (p) => p === CASE_PATH_PREFIX || p.startsWith(`${CASE_PATH_PREFIX}/`)
     );
@@ -169,6 +169,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       '/api/v1/cases/{id}/messages',
       '/api/v1/cases/{id}/messages/initial-statement-receipt',
       '/api/v1/cases/{id}/goals',
+      '/api/v1/cases/{id}/goals/current',
       '/api/v1/cases/{id}/interventions',
       '/api/v1/cases/{id}/interventions/{code}/select',
       '/api/v1/cases/{id}/plans/propose',
@@ -219,6 +220,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'GET /api/v1/cases',
       'GET /api/v1/cases/{id}',
       'POST /api/v1/cases',
+      'GET /api/v1/cases/{id}/goals/current',
       'POST /api/v1/cases/{id}/goals',
       'GET /api/v1/cases/{id}/interventions',
       'POST /api/v1/cases/{id}/interventions/{code}/select',
@@ -254,7 +256,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/rate',
       'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/select',
     ].sort());
-    expect(operations).toHaveLength(37);
+    expect(operations).toHaveLength(38);
   });
 
   it('每个 operation 声明 frozen operationId 与 bearerAuth', () => {
@@ -264,6 +266,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'get /api/v1/cases/{id}': { op: 'getCase' },
       'post /api/v1/cases/{id}/messages': { op: 'createCaseMessage' },
       'get /api/v1/cases/{id}/messages/initial-statement-receipt': { op: 'getInitialProblemStatementReceipt' },
+      'get /api/v1/cases/{id}/goals/current': { op: 'getCurrentGoal' },
       'post /api/v1/cases/{id}/goals': { op: 'mutateGoal' },
       'get /api/v1/cases/{id}/interventions': { op: 'listCaregiverInterventionOptions' },
       'post /api/v1/cases/{id}/interventions/{code}/select': { op: 'selectCaregiverIntervention' },

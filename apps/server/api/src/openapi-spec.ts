@@ -19,6 +19,7 @@ import {
 import {
   staffGrantRequest, staffMeResponse, staffMutationResponse,
 } from './staff-authority/schemas.js';
+import { CurrentGoalResponse } from './routes/goals.js';
 import {
   AgeBand,
   WritableSource,
@@ -1381,6 +1382,25 @@ export function buildOpenApiDocument() {
         },
       },
     },
+    '/api/v1/cases/{id}/goals/current': {
+      get: {
+        tags: ['case'],
+        operationId: 'getCurrentGoal',
+        security: [{ bearerAuth: [] }],
+        parameters: [paramRef('CaseId')],
+        responses: {
+          '200': jsonResponse(
+            'Current Common Core Goal projection and SAVE/CONFIRM readiness',
+            ref('CurrentGoalResponse')
+          ),
+          '401': refResponse('`UNAUTHENTICATED`', 'UnauthenticatedError'),
+          '404': refResponse('Current Family or Case unavailable', 'Error'),
+          '409': refResponse('Current Family is ambiguous', 'Error'),
+          '422': refResponse('Strict request validation failure', 'Error'),
+          '500': refResponse('`INTERNAL_ERROR`', 'InternalError'),
+        },
+      },
+    },
     '/api/v1/cases/{id}/goals': {
       post: {
         tags: ['case'],
@@ -1970,6 +1990,7 @@ export function buildOpenApiDocument() {
       schemas: {
         CaregiverPlanVersion: toJsonSchema(CaregiverPlanVersionResponse),
         CaregiverPlanFeasibility: toJsonSchema(CaregiverPlanFeasibilityResponse),
+        CurrentGoalResponse: toJsonSchema(CurrentGoalResponse),
 
         ...schemas,
         ProblemFormulationStatus: {

@@ -91,6 +91,7 @@ const FROZEN_SCHEMAS = [
   'ServiceEntryResponse',
   'ConsentRecord',
   'ConsentRequestResponse',
+  'CurrentGoalResponse',
   'CreateCaseMessageRequest',
   'CreateCaseMessageResponse',
   'InitialProblemStatementConflictError',
@@ -234,6 +235,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       'GET /api/v1/ai-runs/{id}',
       'GET /api/v1/cases',
       'GET /api/v1/cases/{id}',
+      'GET /api/v1/cases/{id}/goals/current',
       'GET /api/v1/cases/{id}/interventions',
       'GET /api/v1/cases/{id}/tasks',
       'GET /api/v1/cases/{id}/followups',
@@ -427,7 +429,8 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       // Slice 3 (003-evidence-core) — the approved message POST and W2 receipt GET.
       '/api/v1/cases/{id}/messages',
       '/api/v1/cases/{id}/messages/initial-statement-receipt',
-      // Common Core Goal runtime — single SAVE / CONFIRM surface.
+      // Common Core Goal runtime — single SAVE / CONFIRM surface + FE-006 current read.
+      '/api/v1/cases/{id}/goals/current',
       '/api/v1/cases/{id}/goals',
       // Phase 4 caregiver Intervention options, draft and Plan version operations.
       '/api/v1/cases/{id}/interventions',
