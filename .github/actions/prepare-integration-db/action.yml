@@ -1,0 +1,78 @@
+name: Prepare Integration Database
+description: Install pinned tools and provision a fresh integration PostgreSQL service
+inputs:
+  node-version:
+    description: Exact Node.js version
+    required: true
+  bun-version:
+    description: Exact Bun version
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+    - uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: ${{ inputs.bun-version }}
+    - run: bun install --frozen-lockfile
+      shell: bash
+    - name: Bootstrap roles
+      shell: bash
+      run: bash db/init/01-roles.sh
+      env:
+        PGHOST: localhost
+        PGUSER: postgres
+        PGPASSWORD: postgres
+        POSTGRES_USER: postgres
+        POSTGRES_DB: xiaoshuyin_test
+        POSTGRES_MIGRATOR_PASSWORD: ci_migrator_pw
+        POSTGRES_APP_PASSWORD: ci_app_pw
+    - name: Bootstrap pgvector
+      shell: bash
+      run: |
+        bash db/init/02-pgvector.sh
+        # Canonical verification creates scratch databases from template1.
+        POSTGRES_DB=template1 bash db/init/02-pgvector.sh
+      env:
+        PGHOST: localhost
+        PGUSER: postgres
+        PGPASSWORD: postgres
+        POSTGRES_USER: postgres
+        POSTGRES_DB: xiaoshuyin_test
+    - name: Run migrations
+      shell: bash
+      run: bun run db:migrate
+      env:
+        MIGRATION_DATABASE_URL: postgres://xiaoshuyin_migrator:ci_migrator_pw@localhost:5432/xiaoshuyin_test
+    - name: Provision isolated professional commit test key
+      shell: bash
+      run: |
+        set -euo pipefail
+        key="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')"
+        echo "::add-mask::$key"
+        export PROFESSIONAL_KNOWLEDGE_COMMIT_KEY_ID=ci-integration
+        export PROFESSIONAL_KNOWLEDGE_COMMIT_KEY="$key"
+        node db/operations/provision-professional-knowledge-commit-key.mjs install
+        {
+          echo "PROFESSIONAL_KNOWLEDGE_COMMIT_KEY_ID=$PROFESSIONAL_KNOWLEDGE_COMMIT_KEY_ID"
+          echo "PROFESSIONAL_KNOWLEDGE_COMMIT_KEY=$key"
+        } >> "$GITHUB_ENV"
+      env:
+        PROFESSIONAL_KNOWLEDGE_COMMIT_PROVISIONING_DATABASE_URL: postgres://postgres:postgres@localhost:5432/xiaoshuyin_test
+    - name: Provision isolated caregiver draft commit test key
+      shell: bash
+      run: |
+        set -euo pipefail
+        key="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')"
+        echo "::add-mask::$key"
+        export CAREGIVER_DRAFT_COMMIT_KEY_ID=ci-caregiver-draft
+        export CAREGIVER_DRAFT_COMMIT_KEY="$key"
+        node db/operations/provision-caregiver-draft-commit-key.mjs install
+        {
+          echo "CAREGIVER_DRAFT_COMMIT_KEY_ID=$CAREGIVER_DRAFT_COMMIT_KEY_ID"
+          echo "CAREGIVER_DRAFT_COMMIT_KEY=$key"
+        } >> "$GITHUB_ENV"
+      env:
+        CAREGIVER_DRAFT_COMMIT_PROVISIONING_DATABASE_URL: postgres://postgres:postgres@localhost:5432/xiaoshuyin_test
