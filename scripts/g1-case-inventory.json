@@ -454,7 +454,20 @@
     ["T2902/T2903 context selection mechanics","rejects dangling, chained, or distinct-reference duplicate declarations"],
     ["T2902/T2903 context selection mechanics","rejects malformed or contradictory input without projecting partial or denied references"]
   ] },
-  "tests/ai/context-builder.test.ts": { "sourceSha256": "0d86c1fdebb5ca8f7eefb9f438c6740eba291cf8a59d9dea1a30ff39f89b920b", "cases": [
+  "tests/ai/context-builder.test.ts": { "sourceSha256": "2c011c760b8af99b0a86704f562ec7a613885b4ed12ecc160f01d12862b54fba", "cases": [
+    ["consumes the public A2001 route as budget metadata only"],
+    ["refuses child data without returning route metadata"],
+    ["refuses expiry without returning route metadata"],
+    ["refuses family data without returning route metadata"],
+    ["refuses invalid time without returning route metadata"],
+    ["refuses missing structured output requirement without returning route metadata"],
+    ["refuses missing time without returning route metadata"],
+    ["refuses policy version without returning route metadata"],
+    ["refuses purpose without returning route metadata"],
+    ["refuses role without returning route metadata"],
+    ["refuses route version without returning route metadata"],
+    ["refuses stricter spend cap without returning route metadata"],
+    ["refuses time before admission without returning route metadata"],
     ["rejects an absent authenticated actor before opening a transaction"],
     ["sanitizes an unavailable transaction owner without exposing the original error"]
   ] },
@@ -1082,10 +1095,15 @@
     ["Consent owner — single implementation and scope guards","keeps guardian-only public consent projections guardian-scoped"],
     ["Consent owner — single implementation and scope guards","keeps the purpose literal to the reviewed scope (no generic consent platform)"]
   ] },
-  "tests/architecture/context-builder-boundary.test.ts": { "sourceSha256": "e6368be2766dc36de4c662fcb8cd2217afc60d66922102235563c633af6d434f", "cases": [
+  "tests/architecture/context-builder-boundary.test.ts": { "sourceSha256": "9ddf4ce8b107058bb646ff30d7eb5d3136edad2211a28a7bac0f6560518b8e6e", "cases": [
     ["T2902 admits exactly the two owned files and keeps selection free of dependency or I/O edges"],
     ["T2902 leaves all production apps and packages free of Context Builder wiring"],
-    ["T2906-B1 build depends only on the admitted owners and has no direct SQL, I/O, writes or fixture seam"]
+    ["T2906-B1 build depends only on the admitted owners and has no direct SQL, I/O, writes or fixture seam"],
+    ["does not admit registry syntax at apps/server/api/src/ai/context-builder/build.ts: import { resolveTaskModelFallback } from '../task-model-registry/index.js'"],
+    ["does not admit registry syntax at apps/server/api/src/ai/context-builder/build.ts: import { resolveTaskModelRoute as resolver } from '../task-model-registry/index.js'"],
+    ["does not admit registry syntax at apps/server/api/src/ai/context-builder/build.ts: import { resolveTaskModelRoute } from '../task-model-registry/resolve.js'"],
+    ["does not admit registry syntax at apps/server/api/src/ai/context-builder/build.ts: import('../task-model-registry/index.js')"],
+    ["does not admit registry syntax at apps/server/api/src/ai/context-builder/selection.ts: import { resolveTaskModelRoute } from '../task-model-registry/index.js'"]
   ] },
   "tests/architecture/decision-response-release-scope.test.ts": { "sourceSha256": "609123f6281c312cb102b1db96407609e9b914b48489de800faa698bd0e17450", "cases": [
     ["T3204 Slice 32 Group A architecture scope","contains only the two admitted Group A production modules"],
@@ -1400,10 +1418,10 @@
     ["Slice 21 bounded Audit 2 evidence regression","S21-A2-06 rejects invalid index 0.5"],
     ["Slice 21 bounded Audit 2 evidence regression","S21-A2-06 rejects invalid index 9007199254740992"]
   ] },
-  "tests/architecture/task-model-registry-boundary.test.ts": { "sourceSha256": "d4efed0e859956043029c23167c38079d0948ae783df371ce32c0c459634acee", "cases": [
+  "tests/architecture/task-model-registry-boundary.test.ts": { "sourceSha256": "ff22f479f3a60181a238b0971c81e485afb14615fc5b3db7faea18c4058475f2", "cases": [
     ["T2806 task-model registry architecture boundary","contains exactly the three admitted source files"],
     ["T2806 task-model registry architecture boundary","keeps public exports explicit so internal comparison types cannot leak through a barrel"],
-    ["T2806 task-model registry architecture boundary","permits only admitted A1 type bindings and bars all registry runtime wiring"],
+    ["T2806 task-model registry architecture boundary","permits A1 type bindings and the exact P1 public resolver import only"],
     ["T2806 task-model registry architecture boundary","rejects registry runtime loading, internal types and unadmitted type bindings"],
     ["T2806 task-model registry architecture boundary","restricts dependency edges to registry metadata and SHA-256 and forbids runtime loading or I/O"]
   ] },
