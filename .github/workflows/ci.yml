@@ -71,7 +71,13 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$(jq -r .checkout <<< "$CI_DECISION")"
           test "$(git rev-parse 'HEAD^{tree}')" = "$(jq -r .tree <<< "$CI_DECISION")"
-          git diff --check "$(jq -r .base <<< "$CI_DECISION")" HEAD
+          base="$(jq -r .base <<< "$CI_DECISION")"
+          if [[ "$(jq -r .route <<< "$CI_DECISION")" == notes ]]; then
+            # Markdown hard line breaks use trailing spaces.
+            git -c core.whitespace=-blank-at-eol diff --check "$base" HEAD
+          else
+            git diff --check "$base" HEAD
+          fi
           printf 'Draft feedback only. Formal merge checks remain required.\n' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-node@v4
         if: needs.route.outputs.mode == 'targeted'
