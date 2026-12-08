@@ -655,36 +655,125 @@ for (const scenario of [
     cleanup(root);
   }
 
-  // The production grant stays finite: one feature, one manifest, one exact SDK 7 pin, no ranges.
+  // Chained finite dependency admission on the same feature: selects the grant matching merge-base bun.lock blob.
+  {
+    const setupChained = ({ wrongBaseBlob = false, duplicateTransition = false } = {}) => {
+      const { root, base: firstBase } = setupSdk({ withAdmission: false });
+      const firstLockBlob = git(root, ["rev-parse", "HEAD:bun.lock"]);
+      const secondLock = clone(baseLock);
+      secondLock.workspaces["apps/server/api"].dependencies.ai = aiVersion;
+      secondLock.workspaces["apps/server/api"].dependencies["@ai-sdk/openai-compatible"] = "3.0.100";
+      secondLock.packages["ai"] = clone(aiPackageEntry);
+      secondLock.packages["@ai-sdk/provider"] = clone(providerPackageEntry);
+      secondLock.packages["@ai-sdk/openai-compatible"] = [
+        "@ai-sdk/openai-compatible@3.0.100",
+        "https://registry.npmmirror.com/@ai-sdk/openai-compatible/-/openai-compatible-3.0.100.tgz",
+        { dependencies: { "@ai-sdk/provider": "4.0.40" } },
+        "sha512-openaicompat",
+      ];
+      const secondLockBlob = blobSha(serialize(secondLock));
+      const priorAdmissionBase = blobSha(serialize(baseLock));
+      const admissions = [
+        {
+          id: "G-SDK-031-ai-sdk7",
+          feature: sdkFeature,
+          manifest: "apps/server/api/package.json",
+          lockfile: "bun.lock",
+          previousLockBlobSha: priorAdmissionBase,
+          admittedLockBlobSha: firstLockBlob,
+          addDependencies: { ai: aiVersion },
+          addDevDependencies: {},
+        },
+        {
+          id: "G-SDK-031-openai-compatible",
+          feature: sdkFeature,
+          manifest: "apps/server/api/package.json",
+          lockfile: "bun.lock",
+          previousLockBlobSha: wrongBaseBlob ? "0".repeat(40) : firstLockBlob,
+          admittedLockBlobSha: secondLockBlob,
+          addDependencies: { "@ai-sdk/openai-compatible": "3.0.100" },
+          addDevDependencies: {},
+        },
+      ];
+      if (duplicateTransition) {
+        admissions.push({
+          ...admissions[1],
+          id: "G-SDK-031-openai-compatible-dup",
+        });
+      }
+      write(root, admissionPath, serialize({ schemaVersion: 1, admissions }));
+      const base = commit(root, "chained-base");
+      if (base === firstBase) throw new Error("expected distinct chained base");
+      const nextApi = clone(baseApi);
+      nextApi.dependencies.ai = aiVersion;
+      nextApi.dependencies["@ai-sdk/openai-compatible"] = "3.0.100";
+      write(root, "apps/server/api/package.json", serialize(nextApi));
+      write(root, "bun.lock", serialize(secondLock));
+      write(root, ".specify/change-bindings/g-sdk-chain.json", serialize({
+        schemaVersion: 2,
+        changeId: "g-sdk-openai-compatible",
+        classification: "FEATURE_IMPLEMENTATION",
+        featureBindings: [{
+          feature: sdkFeature,
+          specPath: "specs/" + sdkFeature,
+          implementationPaths: ["apps/server/api/package.json"],
+        }],
+        exemptionClass: "BUILD_TOOLING",
+        paths: ["bun.lock"],
+      }));
+      commit(root, "chained sdk adoption");
+      return { root, base };
+    };
+
+    for (const [label, opts, expected, marker] of [
+      ["chained admission succeeds when base lock matches second entry", {}, 0, ""],
+      ["chained admission rejects mismatched base lock", { wrongBaseBlob: true }, 1, "does not match approved admission previousLockBlobSha"],
+      ["duplicate transition key in admission registry fails closed", { duplicateTransition: true }, 1, "duplicates transition key"],
+    ]) {
+      const { root, base } = setupChained(opts);
+      const result = run(root, base);
+      record("G1-SDK dependency admission: " + label, expected, result, marker);
+      cleanup(root);
+    }
+  }
+
+  // The production grants stay finite: historical SDK 7 grant preserved + exact openai-compatible@3.0.100 chain grant.
   {
     const repoRoot = path.resolve(here, "..", "..", "..");
     let productionOk = true;
     let detail = "";
     try {
       const registry = JSON.parse(fs.readFileSync(path.join(repoRoot, admissionPath), "utf8"));
-      const [admission] = registry.admissions ?? [];
+      const [aiSdkAdmission, openaiCompatAdmission] = registry.admissions ?? [];
       productionOk =
         registry.schemaVersion === 1 &&
         Array.isArray(registry.admissions) &&
-        registry.admissions.length === 1 &&
-        admission.id === "G-SDK-031-ai-sdk7" &&
-        admission.feature === sdkFeature &&
-        admission.manifest === "apps/server/api/package.json" &&
-        admission.lockfile === "bun.lock" &&
-        /^[0-9a-f]{40}$/.test(admission.previousLockBlobSha) &&
-        admission.previousLockBlobSha === "a7fe9749bb6ab6acf2c6bf8ad9e7cff77af57c06" &&
-        /^[0-9a-f]{40}$/.test(admission.admittedLockBlobSha) &&
-        admission.admittedLockBlobSha === "e214408511318adb097d9ebaca0eb2c0ed6981d3" &&
-        Object.keys(admission.addDependencies ?? {}).length === 1 &&
-        /^7\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(admission.addDependencies.ai) &&
-        Object.keys(admission.addDevDependencies ?? {}).length === 0;
+        registry.admissions.length === 2 &&
+        aiSdkAdmission.id === "G-SDK-031-ai-sdk7" &&
+        aiSdkAdmission.feature === sdkFeature &&
+        aiSdkAdmission.manifest === "apps/server/api/package.json" &&
+        aiSdkAdmission.lockfile === "bun.lock" &&
+        aiSdkAdmission.previousLockBlobSha === "a7fe9749bb6ab6acf2c6bf8ad9e7cff77af57c06" &&
+        aiSdkAdmission.admittedLockBlobSha === "e214408511318adb097d9ebaca0eb2c0ed6981d3" &&
+        Object.keys(aiSdkAdmission.addDependencies ?? {}).length === 1 &&
+        /^7\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(aiSdkAdmission.addDependencies.ai) &&
+        Object.keys(aiSdkAdmission.addDevDependencies ?? {}).length === 0 &&
+        openaiCompatAdmission.id === "G-SDK-031-openai-compatible" &&
+        openaiCompatAdmission.feature === sdkFeature &&
+        openaiCompatAdmission.manifest === "apps/server/api/package.json" &&
+        openaiCompatAdmission.lockfile === "bun.lock" &&
+        openaiCompatAdmission.previousLockBlobSha === aiSdkAdmission.admittedLockBlobSha &&
+        openaiCompatAdmission.admittedLockBlobSha === "a5ee6035b2af7483d5a3006b5db626ed263770e5" &&
+        Object.keys(openaiCompatAdmission.addDependencies ?? {}).length === 1 &&
+        openaiCompatAdmission.addDependencies["@ai-sdk/openai-compatible"] === "3.0.100" &&
+        Object.keys(openaiCompatAdmission.addDevDependencies ?? {}).length === 0;
       if (!productionOk) detail = JSON.stringify(registry);
     } catch (error) {
       productionOk = false;
       detail = error instanceof Error ? error.message : String(error);
     }
     results.push({
-      name: "G1-SDK production admission is finite and pins an exact AI SDK 7 version",
+      name: "G1-SDK production admissions remain finite and pin exact AI SDK 7 + @ai-sdk/openai-compatible@3.0.100",
       expected: "finite grant",
       actual: productionOk ? "finite grant" : "invalid",
       marker: "",
