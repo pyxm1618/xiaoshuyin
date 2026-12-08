@@ -3561,12 +3561,13 @@
     ["Provenance Provider Validation (T051)","member relay + valid family provider → 201"],
     ["Provenance Provider Validation (T051)","no-account ADULT SELF_STATEMENT about self → 201"]
   ] },
-  "tests/integration/ai-task-runtime-a2001-seam.test.ts": { "sourceSha256": "9e9dc3eaa263a0bcc9aaf7f1f1942b435b00866c9b7ba91da037f6ad5f66bbc0", "cases": [
+  "tests/integration/ai-task-runtime-a2001-seam.test.ts": { "sourceSha256": "7b5fd47527996b7d7ff93ff9009c394fcf17de85fbcd97acd41116e1439bf7b0", "cases": [
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks caller mutation after measurement at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks database cancellation at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks foreign first use at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks missing output usage at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks partial source coverage at the A2001 boundary"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks production loopback opt-in at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks raw total mismatch at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks unbound HTTPS at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks unverifiable raw text at the A2001 boundary"],

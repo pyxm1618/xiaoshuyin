@@ -791,7 +791,8 @@ export async function executeBoundedTaskCandidate(
   if (isA2001 && opts.a2001) {
     const token = preparedSeamTokens.get(opts.a2001.prepared);
     // HTTPS remains serialization-only until the authorized workspace and trusted S2 proof are available.
-    if (!token || token.consumed || !token.allowControlledLoopback || claim.attempts !== 0 ||
+    if (!token || token.consumed || !token.allowControlledLoopback ||
+        process.env['NODE_ENV'] !== 'test' || claim.attempts !== 0 ||
         !isDeepStrictEqual(token.request, opts.request)) {
       return finishFailure(opts, scope, fence, 0, 'EXECUTION_FAILED');
     }

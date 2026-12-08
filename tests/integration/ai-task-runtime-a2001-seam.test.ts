@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { resolveTaskModelRoute } from '../../apps/server/api/src/ai/task-model-registry/index.js';
 import { computeA2001ConservativeEstimate } from '../../apps/server/api/src/ai/task-runtime/budget.js';
 import {
@@ -660,6 +660,7 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
 
   it.each([
     'unbound HTTPS',
+    'production loopback opt-in',
     'foreign first use',
     'caller mutation after measurement',
     'database cancellation',
@@ -715,6 +716,7 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
     let overrideCalls = 0;
     let cancellationCommitted = false;
     const mutableMeasurement = { ...measurement };
+    if (scenario === 'production loopback opt-in') vi.stubEnv('NODE_ENV', 'production');
     const result = await executeA2001TaskCandidate({
       pool: h.runtime, request, route: A2001_ROUTE, requiredSourceRefs,
       currentOwnerBinding: async () => {
@@ -750,6 +752,8 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
           return fetch(localEndpointBase + '/chat/completions', init);
         } } : {}),
       },
+    }).finally(() => {
+      if (scenario === 'production loopback opt-in') vi.unstubAllEnvs();
     });
 
     if (scenario === 'caller mutation after measurement') {
@@ -765,7 +769,7 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
       expect((await h.inspectRun(request.runId)).rows[0]).toMatchObject({
         status: 'INTERRUPTED', outcome_reason: 'CANCELLED', started_at: null,
       });
-    } else if (https || scenario === 'foreign first use') {
+    } else if (https || scenario === 'foreign first use' || scenario === 'production loopback opt-in') {
       expect(overrideCalls).toBe(0);
       expect(capturedRequests).toHaveLength(0);
       expect(result).toEqual({ status: 'FAILED', reason: 'EXECUTION_FAILED' });
