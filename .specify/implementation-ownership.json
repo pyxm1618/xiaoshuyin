@@ -563,7 +563,8 @@
         "features": [
           "012-digital-use-assessment-runtime",
           "common-core-goal-confirmgoal-runtime",
-          "017-professional-knowledge-foundation"
+          "017-professional-knowledge-foundation",
+          "034-family-memory-foundation"
         ]
       }
     },
@@ -1476,7 +1477,8 @@
           "016-psychological-behavioral-intervention-contract-authority-reconciliation",
           "024-dense-only-retrieval-foundation",
           "030-dialogue-run-ingress",
-          "031-ai-task-runtime-foundation"
+          "031-ai-task-runtime-foundation",
+          "034-family-memory-foundation"
         ]
       }
     },
@@ -2401,6 +2403,58 @@
         "kind": "FEATURE",
         "features": [
           "common-core-goal-confirmgoal-runtime"
+        ]
+      }
+    },
+    {
+      "id": "family-memory-domain-034",
+      "match": {
+        "kind": "EXACT",
+        "path": "packages/domain/src/family-memory.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "034-family-memory-foundation"
+        ]
+      }
+    },
+    {
+      "id": "family-memory-schema-034",
+      "match": {
+        "kind": "EXACT",
+        "path": "packages/domain/src/family-memory-schema.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "034-family-memory-foundation"
+        ]
+      }
+    },
+    {
+      "id": "family-memory-internal-service-034",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/services/family-memory.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "034-family-memory-foundation"
+        ]
+      }
+    },
+    {
+      "id": "family-memory-migration-078-034",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/078_family_memory_foundation.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "034-family-memory-foundation"
         ]
       }
     }
