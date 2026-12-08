@@ -51,6 +51,8 @@ export function readConditionalSkips() {
 
 const CASE_INVENTORY = 'scripts/g1-case-inventory.json';
 // Independently reviewed first-admission inventory, before Main contains one.
+// Full-history checkouts fetch this repository tag independently of PR branches.
+const FIRST_REVIEWED_INVENTORY_REF = 'refs/tags/g1-inventory-bootstrap-v1';
 const FIRST_REVIEWED_INVENTORY = '907dd714f9696b126e092dc6b7466c0666e122f4';
 
 function countCaseIdentities(cases, file) {
@@ -86,8 +88,19 @@ export function readCaseInventory(root, files) {
 
 export function verifyInventoryBaseline(root, identity, casesByFile) {
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
-  const baseline = git('ls-tree', identity.base, '--', CASE_INVENTORY).trim()
-    ? identity.base : FIRST_REVIEWED_INVENTORY;
+  let baseline = identity.base;
+  if (!git('ls-tree', baseline, '--', CASE_INVENTORY).trim()) {
+    let bootstrap;
+    try {
+      bootstrap = git('rev-parse', '--verify', FIRST_REVIEWED_INVENTORY_REF + '^{commit}').trim();
+    } catch (cause) {
+      throw new Error(`Missing first G1 inventory ref ${FIRST_REVIEWED_INVENTORY_REF}; fetch repository tags`, { cause });
+    }
+    if (bootstrap !== FIRST_REVIEWED_INVENTORY) {
+      throw new Error(`First G1 inventory ref must resolve to reviewed commit ${FIRST_REVIEWED_INVENTORY}`);
+    }
+    baseline = bootstrap;
+  }
   const reviewed = JSON.parse(git('show', `${baseline}:${CASE_INVENTORY}`));
   const testBlobs = (revision) => {
     const byPath = new Map();
