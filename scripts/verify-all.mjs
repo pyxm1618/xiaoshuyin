@@ -18,15 +18,21 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  checkoutIdentity, partitionTests, readCaseInventory, readConditionalSkips, readShardReports,
+  trackedTestFiles, validateReport, verifyInventoryBaseline,
+} from './g1-evidence.mjs';
+import { runVerificationCommand } from './verification-command.mjs';
 
-const ROOT = new URL('..', import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const ARCHIVE = process.argv.includes('--archive');
 const EXECUTION_EVIDENCE =
-  process.env['COVERAGE_EXECUTION_EVIDENCE'] ??
-  join(os.tmpdir(), `xiaoshuyin-vitest-results-${process.pid}.json`);
+  resolve(process.env['COVERAGE_EXECUTION_EVIDENCE'] ??
+    join(os.tmpdir(), `xiaoshuyin-vitest-results-${process.pid}.json`));
 const lines = [];
 let pass = 0;
 let fail = 0;
@@ -36,7 +42,7 @@ let provenanceOk = true;
 
 function log(line = '') {
   console.log(line);
-  lines.push(line);
+  if (ARCHIVE) lines.push(line);
 }
 
 /** Keep committed evidence free of host-specific absolute paths. */
@@ -52,26 +58,46 @@ function sanitize(value) {
   return out;
 }
 
-function runCommand(exec, args, extraEnv, timeout = 600_000) {
-  const started = Date.now();
-  const r = spawnSync(exec, args, {
-    cwd: ROOT,
-    encoding: 'utf8',
-    env: extraEnv ? { ...process.env, ...extraEnv } : process.env,
-    maxBuffer: 16 * 1024 * 1024,
-    timeout,
+function runCommand(label, exec, args, { env, timeout, cwd = ROOT } = {}) {
+  return runVerificationCommand(exec, args, {
+    label, cwd, timeout,
+    env: env ? { ...process.env, ...env } : process.env,
+    log: (line) => log(sanitize(line)),
   });
-  const output = `${r.stdout ?? ''}${r.stderr ?? ''}`;
-  const code = r.status === null ? 124 : r.status;
-  return { code, output, ms: Date.now() - started, error: r.error?.message };
 }
 
-function show(prefix, exec, args, r) {
-  log(`${prefix} $ ${exec} ${args.join(' ')}`);
-  log(`${prefix} exit=${r.code} duration=${(r.ms / 1000).toFixed(1)}s${r.error ? ` error=${r.error}` : ''}`);
-  log(`${prefix} --- real output begin ---`);
-  sanitize(r.output).trimEnd().split('\n').forEach((l) => log(`${prefix} | ${l}`));
-  log(`${prefix} --- real output end ---`);
+async function executeG1(identity) {
+  if (!identity) throw new Error('Canonical checkout identity unavailable');
+  const files = trackedTestFiles(ROOT);
+  const skips = readConditionalSkips();
+  const casesByFile = readCaseInventory(ROOT, files);
+  const baseline = verifyInventoryBaseline(ROOT, identity, casesByFile);
+  log(`[G1 全量测试套件] inventory baseline: ${baseline}`);
+  if (process.env['G1_ARTIFACT_DIRECTORY']) {
+    if (process.env['G1_MATRIX_RESULT'] !== 'success' || process.env['G1_DOWNLOAD_RESULT'] !== 'success') {
+      throw new Error('G1 shard matrix or current-attempt artifact download did not succeed');
+    }
+    const shards = partitionTests(files, Number(process.env['G1_SHARD_COUNT']));
+    const report = readShardReports(process.env['G1_ARTIFACT_DIRECTORY'], ROOT, shards, skips, identity, casesByFile);
+    const counts = validateReport(report, ROOT, files, skips, casesByFile);
+    writeFileSync(EXECUTION_EVIDENCE, JSON.stringify(report), { flag: 'wx' });
+    log(`[G1 全量测试套件] reconciled ${shards.length} shards, ${files.size} files, ${counts.passed} passed, ${counts.skipped} conditional skips`);
+    return 0;
+  }
+  if (process.env['GITHUB_ACTIONS'] === 'true') {
+    throw new Error('Formal G1 artifact directory is required in GitHub Actions');
+  }
+  const scratch = mkdtempSync(join(dirname(EXECUTION_EVIDENCE), 'g1-'));
+  const rawReport = join(scratch, 'vitest-results.json');
+  const code = await runCommand('G1 全量测试套件', 'bunx', [
+    'vitest', 'run', '--allowOnly=false', '--retry=0',
+    '--reporter=verbose', '--reporter=json', `--outputFile.json=${rawReport}`,
+  ], { timeout: 1_800_000, env: { COVERAGE_EXECUTION_EVIDENCE: rawReport } });
+  if (code !== 0) return code;
+  const counts = validateReport(JSON.parse(readFileSync(rawReport, 'utf8')), ROOT, files, skips, casesByFile);
+  log(`[G1 全量测试套件] reconciled ${counts.passed} passed, ${counts.skipped} conditional skips`);
+  copyFileSync(rawReport, EXECUTION_EVIDENCE, constants.COPYFILE_EXCL);
+  return 0;
 }
 
 const V = (files) => ['bunx', ['vitest', 'run', ...files]];
@@ -251,22 +277,10 @@ const rows = [
 
 /** Additional final gates (user-required commands not fully covered above). */
 const gates = [
-  {
-    label: 'G1 全量测试套件',
-    // The bounded-worker full suite can exceed ten minutes on hosted runners.
-    timeout: 1_800_000,
-    exec: 'bunx',
-    args: [
-      'vitest',
-      'run',
-      '--reporter=default',
-      '--reporter=json',
-      `--outputFile.json=${EXECUTION_EVIDENCE}`,
-    ],
-    env: { COVERAGE_EXECUTION_EVIDENCE: EXECUTION_EVIDENCE },
-  },
+  { label: 'G1 全量测试套件', run: executeG1 },
   {
     label: 'G1b Slice 17 Semantic Evidence Gate',
+    needsG1: true,
     exec: 'node',
     args: ['scripts/professional-knowledge-semantic-evidence.mjs', '--execution-evidence', EXECUTION_EVIDENCE],
   },
@@ -282,6 +296,7 @@ const gates = [
   },
   {
     label: 'G8 FR/SC 覆盖审计',
+    needsG1: true,
     exec: 'bun',
     args: ['run', 'coverage:audit'],
     env: { COVERAGE_EXECUTION_EVIDENCE: EXECUTION_EVIDENCE },
@@ -375,6 +390,15 @@ async function main() {
     provenanceOk = false;
     notVerified++;
   }
+  let identity;
+  try {
+    identity = checkoutIdentity(ROOT);
+    log(`- execution identity: ${JSON.stringify(identity)}`);
+  } catch (error) {
+    log(`- execution identity invalid: ${error.message}`);
+    provenanceOk = false;
+    notVerified++;
+  }
   const requiredEnv = [
     'DATABASE_URL',
     'MIGRATION_DATABASE_URL',
@@ -415,7 +439,7 @@ async function main() {
   }
   log('');
 
-  rows.forEach((row, i) => {
+  for (const [i, row] of rows.entries()) {
     const n = String(i + 1).padStart(2, '0');
     log(`## [${n}/26] ${row.req}`);
     log('');
@@ -427,49 +451,46 @@ async function main() {
       log(`- 结果: BLOCKED（明确归属 T121–T124，不属于 T001–T120 verified 范围）`);
       blocked++;
       log('');
-      return;
+      continue;
     }
     log(`- 实际命令: \`${row.exec} ${row.args.join(' ')}\``);
     log(`- 映射: ${row.map}${row.reason ? ` — ${row.reason}` : ''}`);
     log(`- 期望: ${row.expected}`);
-    const r = runCommand(row.exec, row.args);
-    show(`  [${n}]`, row.exec, row.args, r);
-    const ok = r.code === 0;
+    const ok = await runCommand(n, row.exec, row.args) === 0;
     if (ok) pass++; else fail++;
     log(`- 结果: ${ok ? 'PASS' : 'FAIL'}`);
     log('');
-  });
+  }
 
   log('## GOVERNANCE（Plan 第 26 条的三条原始命令，原样执行）');
   log('');
   for (const g of governance) {
-    const r = runCommand(g.exec, g.args);
-    show(`  [${g.label}]`, g.exec, g.args, r);
-    if (r.code === 0) pass++; else fail++;
-    log(`  [${g.label}] 结果: ${r.code === 0 ? 'PASS' : 'FAIL'}`);
+    const code = await runCommand(g.label, g.exec, g.args);
+    if (code === 0) pass++; else fail++;
+    log(`  [${g.label}] 结果: ${code === 0 ? 'PASS' : 'FAIL'}`);
     log('');
   }
 
   log('## FINAL GATES');
   log('');
-  for (const g of gates) {
-    const r = g.cwd
-      ? (() => {
-          const started = Date.now();
-          const x = spawnSync(g.exec, g.args, {
-            cwd: g.cwd,
-            encoding: 'utf8',
-            env: g.env ? { ...process.env, ...g.env } : process.env,
-            maxBuffer: 16 * 1024 * 1024,
-            timeout: 600000,
-          });
-          const output = `${x.stdout ?? ''}${x.stderr ?? ''}`;
-          return { code: x.status === null ? 124 : x.status, output, ms: Date.now() - started, error: x.error?.message };
-        })()
-      : runCommand(g.exec, g.args, g.env, g.timeout);
-    show(`  [${g.label}]`, g.exec, g.args, r);
-    if (r.code === 0) pass++; else fail++;
-    log(`  [${g.label}] 结果: ${r.code === 0 ? 'PASS' : 'FAIL'}`);
+  let g1Passed = false;
+  for (const gate of gates) {
+    if (gate.needsG1 && !g1Passed) {
+      log(`[${gate.label}] BLOCKED: requires reconciled G1 evidence`);
+      continue;
+    }
+    let code;
+    try {
+      code = gate.run
+        ? await gate.run(provenanceOk ? identity : null)
+        : await runCommand(gate.label, gate.exec, gate.args, gate);
+    } catch (error) {
+      log(`[${gate.label}] ERROR: ${error.message}`);
+      code = 1;
+    }
+    if (gate.run) g1Passed = code === 0;
+    if (code === 0) pass++; else fail++;
+    log(`[${gate.label}] 结果: ${code === 0 ? 'PASS' : 'FAIL'}`);
     log('');
   }
 
