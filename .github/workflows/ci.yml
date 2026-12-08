@@ -5,6 +5,14 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   NODE_VERSION: '26.13.0'
@@ -12,8 +20,79 @@ env:
   G1_SHARD_COUNT: '2'
 
 jobs:
+  route:
+    name: CI route
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.classify.outputs.mode }}
+      decision: ${{ steps.classify.outputs.decision }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify with the exact protected base policy
+        id: classify
+        env:
+          EVENT_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          decision='{"route":"full","reason":"No eligible protected base policy","files":[]}'
+          if [[ "$GITHUB_EVENT_NAME" == pull_request && "$EVENT_BASE" =~ ^[0-9a-f]{40}$ ]] &&
+             git show "$EVENT_BASE:scripts/ci-route.mjs" > "$RUNNER_TEMP/ci-route.mjs" &&
+             candidate="$(node "$RUNNER_TEMP/ci-route.mjs")" &&
+             jq -e '.route == "notes" or .route == "targeted" or .route == "full"' <<< "$candidate" > /dev/null; then
+            decision="$candidate"
+          fi
+          jq -c . <<< "$decision"
+          echo "mode=$(jq -r .route <<< "$decision")" >> "$GITHUB_OUTPUT"
+          echo "decision=$(jq -c . <<< "$decision")" >> "$GITHUB_OUTPUT"
+
+  feedback:
+    name: Draft feedback (not a merge check)
+    needs: route
+    if: ${{ needs.route.outputs.mode == 'notes' || needs.route.outputs.mode == 'targeted' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CI_DECISION: ${{ needs.route.outputs.decision }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check exact change and whitespace
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$(jq -r .checkout <<< "$CI_DECISION")"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$(jq -r .tree <<< "$CI_DECISION")"
+          base="$(jq -r .base <<< "$CI_DECISION")"
+          if [[ "$(jq -r .route <<< "$CI_DECISION")" == notes ]]; then
+            # Markdown hard line breaks use trailing spaces.
+            git -c core.whitespace=-blank-at-eol diff --check "$base" HEAD
+          else
+            git diff --check "$base" HEAD
+          fi
+          printf 'Draft feedback only. Formal merge checks remain required.\n' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-node@v4
+        if: needs.route.outputs.mode == 'targeted'
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: oven-sh/setup-bun@v2
+        if: needs.route.outputs.mode == 'targeted'
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - if: needs.route.outputs.mode == 'targeted'
+        run: bun install --frozen-lockfile
+      - name: Run and reconcile targeted unit tests
+        if: needs.route.outputs.mode == 'targeted'
+        run: node scripts/ci-targeted.mjs
+
   static:
-    name: Static Checks
+    name: Full Static Checks
+    needs: route
+    if: ${{ !cancelled() && (needs.route.result != 'success' || needs.route.outputs.mode == 'full') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,10 +111,12 @@ jobs:
         run: bun run guard:static
       - name: G1 evidence gate self-tests
         if: ${{ !cancelled() && steps.static-install.outcome == 'success' }}
-        run: node --test scripts/tests/g1-evidence.test.mjs
+        run: node --test scripts/tests/g1-evidence.test.mjs scripts/tests/ci-route.test.mjs
 
   unit:
-    name: Unit Tests
+    name: Full Unit Tests
+    needs: route
+    if: ${{ !cancelled() && (needs.route.result != 'success' || needs.route.outputs.mode == 'full') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -52,7 +133,9 @@ jobs:
         run: bunx vitest run tests/scenes/digital-use
 
   db-migrate:
-    name: DB Migration
+    name: Full DB Migration
+    needs: route
+    if: ${{ !cancelled() && (needs.route.result != 'success' || needs.route.outputs.mode == 'full') }}
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -116,7 +199,7 @@ jobs:
   g1:
     name: G1 shard ${{ matrix.shard }}
     runs-on: ubuntu-latest
-    needs: [static, db-migrate]
+    needs: [route, static, db-migrate]
     strategy:
       fail-fast: false
       matrix:
@@ -195,10 +278,10 @@ jobs:
           retention-days: 90
 
   integration:
-    name: Integration Tests
+    name: Full Integration Tests
     runs-on: ubuntu-latest
-    needs: [static, db-migrate, g1]
-    if: always()
+    needs: [route, static, db-migrate, g1]
+    if: ${{ !cancelled() && (needs.route.result != 'success' || needs.route.outputs.mode == 'full') }}
     env: *integration-environment
     services: *integration-services
     steps:
@@ -252,7 +335,9 @@ jobs:
           retention-days: 90
 
   contract:
-    name: Contract
+    name: Full Contract
+    needs: route
+    if: ${{ !cancelled() && (needs.route.result != 'success' || needs.route.outputs.mode == 'full') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -270,3 +355,63 @@ jobs:
       - name: Verify generated OpenAPI client is committed
         run: |
           git diff --exit-code -- packages/generated/openapi.json packages/generated/openapi.d.ts
+
+  require-static:
+    name: Static Checks
+    needs: [route, static]
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      FORMAL_RESULT: ${{ needs.static.result }}
+      ROUTE: ${{ needs.route.outputs.mode }}
+    steps: &require-formal-result
+      - name: Require a passing formal job
+        run: |
+          if [[ "$ROUTE" == notes || "$ROUTE" == targeted ]]; then
+            echo "::error::Draft feedback only. Mark Ready to request formal verification."
+            exit 1
+          fi
+          if [[ "$FORMAL_RESULT" != success ]]; then
+            echo "::error::Formal job did not pass ($FORMAL_RESULT)."
+            exit 1
+          fi
+
+  require-unit:
+    name: Unit Tests
+    needs: [route, unit]
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      FORMAL_RESULT: ${{ needs.unit.result }}
+      ROUTE: ${{ needs.route.outputs.mode }}
+    steps: *require-formal-result
+
+  require-db-migrate:
+    name: DB Migration
+    needs: [route, db-migrate]
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      FORMAL_RESULT: ${{ needs.db-migrate.result }}
+      ROUTE: ${{ needs.route.outputs.mode }}
+    steps: *require-formal-result
+
+  require-contract:
+    name: Contract
+    needs: [route, contract]
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      FORMAL_RESULT: ${{ needs.contract.result }}
+      ROUTE: ${{ needs.route.outputs.mode }}
+    steps: *require-formal-result
+
+  require-integration:
+    name: Integration Tests
+    needs: [route, integration]
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      FORMAL_RESULT: ${{ needs.integration.result }}
+      ROUTE: ${{ needs.route.outputs.mode }}
+    steps: *require-formal-result
