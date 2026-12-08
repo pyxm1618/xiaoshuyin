@@ -1,0 +1,30 @@
+{
+  "feature": "029-context-builder-foundation",
+  "scope": "Group B2 Mode A P1: T2905-B2 route-only and T2907 route subset",
+  "baseline": {
+    "main": "60553e8d6d7d14e80a0229b9926425d27242d433",
+    "mainRuns": { "ci": 47846976688, "specGovernance": 47846976706 },
+    "planningFreezeComment": 7486857679,
+    "implementationAdmissionComment": 7487761138,
+    "publicResolverApprovalComment": 7486404696,
+    "ownershipRule": "context-builder-build-029 (EXACT)"
+  },
+  "implementation": {
+    "publicResolver": "resolveTaskModelRoute",
+    "scope": "Controlled synthetic A2001 route version and budget metadata only",
+    "architectureException": "One static named value import from ../task-model-registry/index.js in apps/server/api/src/ai/context-builder/build.ts",
+    "fullTaskAcceptance": "Deferred; original T2905–T2909 requirements remain in effect",
+    "p2Dependency": "Formal admission of the 031 dispatch seam and its dependency"
+  },
+  "verification": {
+    "local": [
+      { "suite": "tests/ai/context-builder.test.ts", "passed": 15 },
+      { "suite": "tests/ai/task-model-registry.test.ts", "passed": 194 },
+      { "suite": "tests/architecture/context-builder-boundary.test.ts", "passed": 8 },
+      { "suite": "tests/architecture/task-model-registry-boundary.test.ts", "passed": 5 }
+    ],
+    "typecheck": "PASS",
+    "guardStatic": "PASS (0 violations)",
+    "formalEvidence": "Record PR checks and canonical verify-all artifact against the resulting candidate commit and tree in the delivery report."
+  }
+}
