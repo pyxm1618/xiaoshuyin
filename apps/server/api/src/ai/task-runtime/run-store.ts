@@ -205,12 +205,23 @@ const executionCheck = z.strictObject({
   remaining_ms: z.int().nonnegative(),
 });
 
-export async function checkTaskExecution(
+export function checkTaskExecution(
   pool: pg.Pool,
   request: AiTaskRequest,
   fence: z.input<typeof claimFence>,
   attempt: number,
 ) {
+  return withTaskExecutionCheck(pool, request, fence, attempt, async gate => gate);
+}
+
+/** Keep the run row locked until the checked dispatch reaches its transport boundary. */
+export async function withTaskExecutionCheck<T>(
+  pool: pg.Pool,
+  request: AiTaskRequest,
+  fence: z.input<typeof claimFence>,
+  attempt: number,
+  useGate: (gate: z.output<typeof executionCheck> | null) => Promise<T>,
+): Promise<T> {
   const {
     runId, messageId, caseId, familyId, actorAccountId, actorPersonId, purpose,
     taskName, taskRole, caseVersion, sessionEpoch: _sessionEpoch, sessionExpiresAt: _sessionExpiresAt,
@@ -224,6 +235,6 @@ export async function checkTaskExecution(
       [runId, messageId, caseId, fence.generation, fence.token, attempt,
         taskName, taskRole, caseVersion, binding],
     );
-    return rows.length === 0 ? null : executionCheck.parse(rows[0]);
+    return useGate(rows.length === 0 ? null : executionCheck.parse(rows[0]));
   });
 }

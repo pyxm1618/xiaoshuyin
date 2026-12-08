@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { A2001_SEAM_VERSIONS, taskSourceRef, type TaskSourceRef } from './contracts.js';
 
@@ -288,12 +289,16 @@ export function hasDuplicateJsonProperty(jsonText: string): boolean {
 export function validateA2001Candidate(
   raw: unknown,
   authorizedRefs: readonly TaskSourceRef[],
-  requiredRefs: readonly TaskSourceRef[],
-  rawText?: string,
+  rawText: string | undefined,
 ) {
   const invalid = { status: 'INVALID' } as const;
-  if (rawText !== undefined && hasDuplicateJsonProperty(rawText)) return invalid;
-  const base = validateTaskCandidate(raw, A2001_CANDIDATE_VOCABULARY, authorizedRefs, requiredRefs);
+  if (rawText === undefined || hasDuplicateJsonProperty(rawText)) return invalid;
+  try {
+    if (!isDeepStrictEqual(JSON.parse(rawText), raw)) return invalid;
+  } catch {
+    return invalid;
+  }
+  const base = validateTaskCandidate(raw, A2001_CANDIDATE_VOCABULARY, authorizedRefs, authorizedRefs);
   if (base.status !== 'VALID') return invalid;
 
   const { candidate, sourceRefs } = base;
@@ -305,7 +310,7 @@ export function validateA2001Candidate(
     candidate.response_policy.streaming_allowed !== false ||
     sourceRefs.length < 2 ||
     sourceRefs.length > 3 ||
-    sourceRefs.length !== requiredRefs.length
+    sourceRefs.length !== authorizedRefs.length
   ) {
     return invalid;
   }

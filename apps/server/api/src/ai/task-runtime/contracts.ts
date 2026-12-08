@@ -112,6 +112,7 @@ export const A2001_SEAM_VERSIONS = Object.freeze({
   modelRevision: 'deepseek-v4.1-flash-1017',
   taskContractVersion: 'a2001-reply-intent-task-content-v3',
   sourcePolicyVersion: 'a2001-reply-intent-sources-content-v3',
+  priceVersion: 'a2001-bailian-price-2026-12-02',
   serializerIdentity: 'ai@7.1.1+@ai-sdk/openai-compatible@3.0.100:bailian-nonthinking-strict-json-schema-v3.1',
   counterIdentity: 'slice28-bound-counter-v1',
   tokenizerRevision: 'deepseek-ai/DeepSeek-V4.1-Flash-1017@08c8657f02291e11b6f6b63e0e16014f8e748518',
@@ -341,6 +342,7 @@ export function verifyA2001RouteAndRequest(request: AiTaskRequest, route: ModelR
     route.modelVersionOrRevision === A2001_SEAM_VERSIONS.modelRevision &&
     route.region === A2001_SEAM_VERSIONS.region &&
     route.routeVersion === A2001_SEAM_VERSIONS.routeVersion &&
+    route.priceVersion === A2001_SEAM_VERSIONS.priceVersion &&
     route.structuredOutput === true &&
     route.streaming === false &&
     route.toolCalling === false &&

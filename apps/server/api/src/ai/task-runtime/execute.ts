@@ -44,7 +44,7 @@ import {
   type PreparedA2001Request,
   type TaskSourceRef,
 } from './contracts.js';
-import { checkTaskExecution, transitionTaskRun } from './run-store.js';
+import { checkTaskExecution, transitionTaskRun, withTaskExecutionCheck } from './run-store.js';
 
 type CandidateVocabulary = Parameters<typeof validateTaskCandidate>[1];
 type CandidateValidation = ReturnType<typeof validateTaskCandidate>;
@@ -96,11 +96,8 @@ export type TaskExecutionResult =
 
 export type A2001DispatchSeam = Readonly<{
   prepared: PreparedA2001Request;
+  /** Offline fixture measurements are accepted only for controlled loopback execution. */
   measurement: A2001ExactMeasurement;
-  /** Required for production HTTPS egress; omitted only in controlled loopback tests. */
-  apiKey?: string;
-  /** Optional controlled fetch double for loopback integration testing; production omits it. */
-  fetchTransport?: typeof fetch;
 }>;
 
 export type BoundedTaskExecution = Readonly<{
@@ -193,6 +190,7 @@ type AttemptObservation =
       rawResponseText: string | undefined;
       inputTokens: number | undefined;
       outputTokens: number | undefined;
+      a2001UsageTotal?: number | undefined;
     }
   | {
       outcome: 'ERROR';
@@ -201,6 +199,7 @@ type AttemptObservation =
       transportCalls: number;
       error: unknown;
       transportResponded: boolean;
+      a2001MeasuredTokens?: MeasuredTokens | undefined;
       timedOut: boolean;
       cancelled: boolean;
     };
@@ -210,6 +209,7 @@ type PreparedSeamToken = {
   readonly prompt: string;
   readonly endpointBaseUrl: string;
   readonly allowControlledLoopback: boolean;
+  readonly request: AiTaskRequest;
   consumed: boolean;
 };
 
@@ -288,7 +288,8 @@ function verifySerializedA2001Body(
 export async function prepareA2001Request(
   input: PrepareA2001RequestInput,
 ): Promise<PrepareA2001RequestResult> {
-  if (bindTaskRequest(input.request, input.request, input.nowMs).status !== 'CURRENT') {
+  const taskBinding = bindTaskRequest(input.request, input.request, input.nowMs);
+  if (taskBinding.status !== 'CURRENT') {
     return { status: 'REFUSED', reason: 'A2001_REQUEST_BINDING_INVALID' };
   }
   if (!verifyA2001RouteAndRequest(input.request, input.route)) {
@@ -390,6 +391,7 @@ export async function prepareA2001Request(
     prompt,
     endpointBaseUrl: input.endpointBaseUrl,
     allowControlledLoopback,
+    request: Object.freeze({ ...taskBinding.request, sources: prepared.bindings.sources }),
     consumed: false,
   });
   return { status: 'PREPARED', prepared };
@@ -510,8 +512,9 @@ async function dispatchOnce(
   opts: BoundedTaskExecution,
   timeoutMs: number,
   nowMs: () => number,
-  a2001Token?: PreparedSeamToken,
+  a2001Dispatch?: { token: PreparedSeamToken; fence: ClaimFence; attempt: number },
 ): Promise<AttemptObservation> {
+  const a2001Token = a2001Dispatch?.token;
   const controller = new AbortController();
   const external = opts.signal;
   let providerCalls = 0;
@@ -520,6 +523,7 @@ async function dispatchOnce(
   let rejectedToolResponse: AttemptObservation | undefined;
   let timedOut = false;
   let rawResponseText: string | undefined;
+  let rawUsage: Readonly<{ input?: number | undefined; output?: number | undefined; total?: number | undefined }> = {};
   const deadline = performance.now() + timeoutMs;
 
   const ensureLive = () => {
@@ -532,10 +536,16 @@ async function dispatchOnce(
   const transport: typeof fetch = async (input, init) => {
     ensureLive();
     if (transportCalls !== 0) throw new Error('AI task transport already used for this attempt');
-    let outgoingInit: RequestInit = { ...init, redirect: 'manual', signal: controller.signal };
-    let underlyingFetch: typeof fetch = fetch;
-    if (opts.a2001 && a2001Token) {
-      const { prepared, fetchTransport } = opts.a2001;
+    const send = (outgoingInit: RequestInit) => {
+      ensureLive();
+      transportCalls += 1;
+      return fetch(input, outgoingInit);
+    };
+    const outgoingInit: RequestInit = { ...init, redirect: 'manual', signal: controller.signal };
+    let response: Response;
+    if (opts.a2001 && a2001Dispatch) {
+      const { token, fence, attempt } = a2001Dispatch;
+      const { prepared } = opts.a2001;
       if (String(input) !== prepared.endpoint || init?.method !== 'POST' || typeof init.body !== 'string') {
         throw new Error('A2001 transport endpoint, method or body type drifted before dispatch');
       }
@@ -544,24 +554,23 @@ async function dispatchOnce(
         bodySnapshot !== prepared.requestBody ||
         Buffer.byteLength(bodySnapshot, 'utf8') !== prepared.byteLength ||
         sha256Hex(bodySnapshot) !== prepared.bodySha256 ||
-        !verifySerializedA2001Body(bodySnapshot, a2001Token.systemPrompt, a2001Token.prompt)
+        !verifySerializedA2001Body(bodySnapshot, token.systemPrompt, token.prompt)
       ) {
         throw new Error('A2001 request bytes drifted from prepared snapshot before dispatch');
-      }
-      if (a2001Token.allowControlledLoopback) {
-        if (!fetchTransport) throw new Error('A2001 loopback endpoint requires controlled fetchTransport');
-        underlyingFetch = fetchTransport;
-      } else if (fetchTransport) {
-        underlyingFetch = fetchTransport;
       }
       if ((await freshBindingStatus(opts, nowMs)) !== 'CURRENT') {
         throw new Error('A2001 owner binding became stale before dispatch');
       }
-      ensureLive();
-      outgoingInit = { ...init, body: bodySnapshot, redirect: 'manual', signal: controller.signal };
+      response = await withTaskExecutionCheck(opts.pool, token.request, fence, attempt, async gate => {
+        if (!gate?.binding_matches || gate.remaining_ms <= 0) {
+          throw new Error('A2001 run is no longer eligible for dispatch');
+        }
+        // Keep cancellation ordered against the physical request through response headers.
+        return send({ ...outgoingInit, body: bodySnapshot });
+      });
+    } else {
+      response = await send(outgoingInit);
     }
-    transportCalls += 1;
-    const response = await underlyingFetch(input, outgoingInit);
     transportResponded = true;
     if (response.status >= 300 && response.status < 400) {
       await response.body?.cancel();
@@ -569,10 +578,17 @@ async function dispatchOnce(
     }
     if (opts.a2001) {
       try {
-        const cloned = response.clone();
-        const bodyJson = await cloned.json() as { choices?: Array<{ message?: { content?: unknown } }> };
+        const bodyJson = await response.clone().json() as {
+          choices?: Array<{ message?: { content?: unknown } }>;
+          usage?: { prompt_tokens?: unknown; completion_tokens?: unknown; total_tokens?: unknown };
+        };
         const content = bodyJson?.choices?.[0]?.message?.content;
         if (typeof content === 'string') rawResponseText = content;
+        rawUsage = {
+          input: observationTokenCount(bodyJson?.usage?.prompt_tokens),
+          output: observationTokenCount(bodyJson?.usage?.completion_tokens),
+          total: observationTokenCount(bodyJson?.usage?.total_tokens),
+        };
       } catch {
         // Non-JSON or malformed error body is handled by the SDK / validator path.
       }
@@ -592,7 +608,7 @@ async function dispatchOnce(
       ? createOpenAICompatible({
           name: A2001_SEAM_VERSIONS.provider,
           baseURL: a2001Token!.endpointBaseUrl,
-          apiKey: opts.a2001!.apiKey ?? (a2001Token!.allowControlledLoopback ? 'offline-local-key' : ''),
+          apiKey: 'offline-local-key',
           supportsStructuredOutputs: true,
           transformRequestBody: a2001TransformRequestBody,
           fetch: transport,
@@ -618,8 +634,9 @@ async function dispatchOnce(
             rejectedToolResponse = {
               outcome: 'RESPONSE', dispatched: true, providerCalls, transportCalls,
               finishReason: response.finishReason.unified, steps: 1, hasToolCalls: true,
-              rawOutput: undefined, rawResponseText, inputTokens: response.usage.inputTokens.total,
-              outputTokens: response.usage.outputTokens.total,
+              rawOutput: undefined, rawResponseText,
+              inputTokens: isA2001 ? rawUsage.input : response.usage.inputTokens.total,
+              outputTokens: isA2001 ? rawUsage.output : response.usage.outputTokens.total,
             };
           }
           return response;
@@ -660,8 +677,9 @@ async function dispatchOnce(
       hasToolCalls: rejectedToolResponse !== undefined,
       rawOutput,
       rawResponseText,
-      inputTokens: result.usage.inputTokens,
-      outputTokens: result.usage.outputTokens,
+      inputTokens: isA2001 ? rawUsage.input : result.usage.inputTokens,
+      outputTokens: isA2001 ? rawUsage.output : result.usage.outputTokens,
+      a2001UsageTotal: rawUsage.total,
     };
   } catch (error) {
     if (rejectedToolResponse) return rejectedToolResponse;
@@ -672,6 +690,7 @@ async function dispatchOnce(
       transportCalls,
       error,
       transportResponded,
+      a2001MeasuredTokens: a2001Token ? measuredFromUsage(rawUsage.input, rawUsage.output) : undefined,
       timedOut,
       cancelled: external?.aborted === true,
     };
@@ -680,6 +699,11 @@ async function dispatchOnce(
     controller.abort();
     external?.removeEventListener('abort', onExternalAbort);
   }
+}
+
+function observationTokenCount(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 2_147_483_647
+    ? value : undefined;
 }
 
 function measuredFromUsage(
@@ -730,7 +754,8 @@ async function dispatchReservedAttempt(
   const remaining = Math.min(attemptRemaining, fenceRemaining);
   if (remaining <= 0) return finishFailure(opts, scope, fence, attempt, 'TIMEOUT');
   const startedAt = new Date(gate.checked_ms);
-  const observation = await dispatchOnce(opts, remaining, nowMs, a2001Token);
+  const observation = await dispatchOnce(opts, remaining, nowMs,
+    a2001Token ? { token: a2001Token, fence, attempt } : undefined);
   if (observation.outcome === 'ERROR' && observation.timedOut && !observation.cancelled &&
       fenceRemaining <= attemptRemaining) {
     return { status: 'LOST' };
@@ -762,18 +787,15 @@ export async function executeBoundedTaskCandidate(
   }
 
   let a2001Token: PreparedSeamToken | undefined;
+  let a2001InputTokens: number | undefined;
   if (isA2001 && opts.a2001) {
     const token = preparedSeamTokens.get(opts.a2001.prepared);
-    if (!token || token.consumed) {
+    // HTTPS remains serialization-only until the authorized workspace and trusted S2 proof are available.
+    if (!token || token.consumed || !token.allowControlledLoopback || claim.attempts !== 0 ||
+        !isDeepStrictEqual(token.request, opts.request)) {
       return finishFailure(opts, scope, fence, 0, 'EXECUTION_FAILED');
     }
     token.consumed = true;
-    if (!token.allowControlledLoopback && !opts.a2001.apiKey?.trim()) {
-      return finishFailure(opts, scope, fence, 0, 'EXECUTION_FAILED');
-    }
-    if (token.allowControlledLoopback && !opts.a2001.fetchTransport) {
-      return finishFailure(opts, scope, fence, 0, 'EXECUTION_FAILED');
-    }
     const measuredCheck = verifyA2001ExactMeasurement(
       opts.a2001.prepared,
       opts.a2001.measurement,
@@ -796,6 +818,17 @@ export async function executeBoundedTaskCandidate(
       return finishFailure(opts, scope, fence, 0, 'BUDGET_EXHAUSTED');
     }
     a2001Token = token;
+    a2001InputTokens = measuredCheck.measurement.inputTokens;
+    opts = {
+      ...opts,
+      request: token.request,
+      route: structuredClone(opts.route),
+      chain: structuredClone(opts.chain),
+      a2001: { prepared: opts.a2001.prepared, measurement: measuredCheck.measurement },
+      budget: { ...opts.budget, inputTokens: a2001InputTokens },
+      estimate: opts.estimate && { ...opts.estimate },
+      spent: opts.spent && { ...opts.spent },
+    };
   } else {
     const preflightTransport: typeof fetch = async () => {
       throw new Error('AI task model preflight cannot send');
@@ -924,6 +957,15 @@ export async function executeBoundedTaskCandidate(
 
   if (observation.outcome === 'ERROR') {
     const { error, dispatched, providerCalls, transportCalls, transportResponded, timedOut, cancelled } = observation;
+    if (a2001Token && transportResponded) {
+      const evidence: ResponseEvidence = {
+        responseObserved: true, startedAt,
+        ...(observation.a2001MeasuredTokens ? { measuredTokens: observation.a2001MeasuredTokens } : {}),
+      };
+      if (cancelled) return finishInterrupted(opts, scope, fence, attempt, 'CANCELLED', evidence);
+      return finishFailure(opts, scope, fence, attempt,
+        timedOut ? 'TIMEOUT' : 'INVALID_CANDIDATE', evidence);
+    }
     if (transportResponded && !NoObjectGeneratedError.isInstance(error)) {
       const sent = await transitionTaskRun(opts.pool, scope, { kind: 'SENT', fence, attempt, startedAt });
       if (!sent) return { status: 'LOST' };
@@ -972,8 +1014,16 @@ export async function executeBoundedTaskCandidate(
     });
   }
 
-  if (a2001Token && opts.a2001 && observation.inputTokens !== undefined &&
-      observation.inputTokens !== opts.a2001.measurement.inputTokens) {
+  if (a2001Token && (
+    observation.inputTokens === undefined || observation.outputTokens === undefined ||
+    observation.inputTokens !== a2001InputTokens ||
+    observation.a2001UsageTotal !== observation.inputTokens + observation.outputTokens ||
+    observation.outputTokens > A2001_BUDGET_CONSTRAINTS.wireMaxCompletionTokens ||
+    !opts.estimate ||
+    observation.inputTokens * A2001_BUDGET_CONSTRAINTS.inputMicroCnyPerToken +
+      observation.outputTokens * A2001_BUDGET_CONSTRAINTS.outputMicroCnyPerToken >
+      Math.round(opts.estimate.amount * 1_000_000)
+  )) {
     const measured = measuredFromUsage(observation.inputTokens, observation.outputTokens);
     return finishFailure(opts, scope, fence, attempt, 'INVALID_CANDIDATE', {
       responseObserved: true,
@@ -986,7 +1036,6 @@ export async function executeBoundedTaskCandidate(
     ? validateA2001Candidate(
         observation.rawOutput,
         opts.request.sources,
-        opts.requiredSourceRefs,
         observation.rawResponseText,
       )
     : validateTaskCandidate(

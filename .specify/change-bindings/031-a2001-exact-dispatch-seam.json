@@ -13,7 +13,8 @@
         "apps/server/api/src/ai/task-runtime/budget.ts",
         "apps/server/api/src/ai/task-runtime/candidate.ts",
         "apps/server/api/src/ai/task-runtime/contracts.ts",
-        "apps/server/api/src/ai/task-runtime/execute.ts"
+        "apps/server/api/src/ai/task-runtime/execute.ts",
+        "apps/server/api/src/ai/task-runtime/run-store.ts"
       ]
     }
   ]

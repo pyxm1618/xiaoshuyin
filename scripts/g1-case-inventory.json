@@ -1028,10 +1028,11 @@
     ["T2808 A2001 controlled real-route admission","resolves the admitted route ELIGIBLE only for controlled synthetic use"],
     ["T2808 A2001 controlled real-route admission","seals the admitted route with the independent oracle"]
   ] },
-  "tests/ai/task-runtime-a2001-seam.test.ts": { "sourceSha256": "c2c49beb3c184e1b153559c4477a346c2f1907d9160c28cbb15ee2fd7b7604aa", "cases": [
+  "tests/ai/task-runtime-a2001-seam.test.ts": { "sourceSha256": "938131c2955b86c5e6f8a3011ea0386f56e62b436ceb7a88651b2326e1a6529c", "cases": [
     ["A2001 exact dispatch seam unit checks","enforces strict v3 acceptance including unclear/missing_evidence coupling, duplicate sourceRefs and duplicate JSON keys"],
     ["A2001 exact dispatch seam unit checks","freezes prepared source references and rejects post-preparation source drift"],
     ["A2001 exact dispatch seam unit checks","pins the exact prompt, generation schema and acceptance schema delta"],
+    ["A2001 exact dispatch seam unit checks","refuses price evidence drift for the admitted A2001 route"],
     ["A2001 exact dispatch seam unit checks","refuses prompt drift, arbitrary endpoints, expired sessions and framing marker collisions"],
     ["A2001 exact dispatch seam unit checks","serializes A01 with zero network calls, exact frozen SHA-256 and max_completion_tokens=502"],
     ["A2001 exact dispatch seam unit checks","verifies exact measurements, conservative 512-output reservation and cap/format rejections"]
@@ -3560,7 +3561,15 @@
     ["Provenance Provider Validation (T051)","member relay + valid family provider → 201"],
     ["Provenance Provider Validation (T051)","no-account ADULT SELF_STATEMENT about self → 201"]
   ] },
-  "tests/integration/ai-task-runtime-a2001-seam.test.ts": { "sourceSha256": "5b88e8313724532876f44598981c71e822ec853520375e34a86f08c2716e1b3b", "cases": [
+  "tests/integration/ai-task-runtime-a2001-seam.test.ts": { "sourceSha256": "9e9dc3eaa263a0bcc9aaf7f1f1942b435b00866c9b7ba91da037f6ad5f66bbc0", "cases": [
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks caller mutation after measurement at the A2001 boundary"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks database cancellation at the A2001 boundary"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks foreign first use at the A2001 boundary"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks missing output usage at the A2001 boundary"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks partial source coverage at the A2001 boundary"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks raw total mismatch at the A2001 boundary"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks unbound HTTPS at the A2001 boundary"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks unverifiable raw text at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","executes A01 (2 sources) with exact byte match, single local HTTP POST and real PG evidence"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","executes A04 (3 sources) with exact byte match, single local HTTP POST and real PG evidence"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","executes P02 (4094 exact cap boundary) with exact byte match, single local HTTP POST and real PG evidence"],

@@ -15,6 +15,7 @@ import {
   executeBoundedTaskCandidate,
   prepareA2001Request,
 } from '../../apps/server/api/src/ai/task-runtime/execute.js';
+import { transitionTaskRun } from '../../apps/server/api/src/ai/task-runtime/run-store.js';
 import { buildHarness } from '../helpers/task-runtime-sdk-harness.js';
 
 const sha256 = (raw: string | Buffer) => createHash('sha256').update(raw).digest('hex');
@@ -362,7 +363,7 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
         },
         spent: { amount: 0, currency: 'CNY', unit: 'per_call' },
         estimate,
-        a2001: { prepared, measurement, fetchTransport: fetch },
+        a2001: { prepared, measurement },
       });
 
       expect(result.status).toBe('SUCCESS');
@@ -445,7 +446,7 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
       },
       spent: { amount: 0, currency: 'CNY', unit: 'per_call' },
       estimate: computeA2001ConservativeEstimate(1050)!.estimate,
-      a2001: { prepared: prep2.prepared, measurement: meas2, fetchTransport: fetch },
+      a2001: { prepared: prep2.prepared, measurement: meas2 },
     });
     expect(first.status).toBe('SUCCESS');
 
@@ -461,7 +462,7 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
       },
       spent: { amount: 0, currency: 'CNY', unit: 'per_call' },
       estimate: computeA2001ConservativeEstimate(1050)!.estimate,
-      a2001: { prepared: prep2.prepared, measurement: meas2, fetchTransport: fetch },
+      a2001: { prepared: prep2.prepared, measurement: meas2 },
     });
     expect(replayRes).toEqual({ status: 'FAILED', reason: 'EXECUTION_FAILED' });
     expect(capturedRequests).toHaveLength(0);
@@ -492,7 +493,7 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
       },
       spent: { amount: 0, currency: 'CNY', unit: 'per_call' },
       estimate: computeA2001ConservativeEstimate(1050)!.estimate,
-      a2001: { prepared: driftedPrepared, measurement: meas3, fetchTransport: fetch },
+      a2001: { prepared: driftedPrepared, measurement: meas3 },
     });
     expect(driftedRes).toEqual({ status: 'FAILED', reason: 'EXECUTION_FAILED' });
     expect(capturedRequests).toHaveLength(0);
@@ -527,7 +528,7 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
       },
       spent: { amount: 0, currency: 'CNY', unit: 'per_call' },
       estimate: computeA2001ConservativeEstimate(1050)!.estimate,
-      a2001: { prepared: prep4.prepared, measurement: meas4, fetchTransport: fetch },
+      a2001: { prepared: prep4.prepared, measurement: meas4 },
     });
     expect(staleAtTransport).toEqual({ status: 'FAILED', reason: 'EXECUTION_FAILED' });
     expect(capturedRequests).toHaveLength(0);
@@ -641,7 +642,7 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
         },
         spent: { amount: 0, currency: 'CNY', unit: 'per_call' },
         estimate: computeA2001ConservativeEstimate(1050)!.estimate,
-        a2001: { prepared: preparedRes.prepared, measurement, fetchTransport: fetch },
+        a2001: { prepared: preparedRes.prepared, measurement },
       });
       expect(res, c.name).toEqual({ status: 'FAILED', reason: c.expectedReason });
       expect(capturedRequests, c.name).toHaveLength(1);
@@ -653,6 +654,129 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
         send_state: 'CONFIRMED',
         measured_input_tokens: c.respInput,
         measured_output_tokens: c.respOutput,
+      });
+    }
+  });
+
+  it.each([
+    'unbound HTTPS',
+    'foreign first use',
+    'caller mutation after measurement',
+    'database cancellation',
+    'raw total mismatch',
+    'missing output usage',
+    'partial source coverage',
+    'unverifiable raw text',
+  ] as const)('checks %s at the A2001 boundary', async (scenario) => {
+    const sources = scenario === 'partial source coverage' ? A04_SOURCES : A01_SOURCES;
+    const request = await seedA2001Run(sources);
+    const preparedRequest = scenario === 'foreign first use'
+      ? { ...request, runId: randomUUID(), messageId: randomUUID() } : request;
+    const https = scenario === 'unbound HTTPS';
+    const preparedResult = await prepareA2001Request({
+      request: preparedRequest, route: A2001_ROUTE, orderedSources: sources,
+      systemPrompt: A2001_SYSTEM_PROMPT,
+      endpointBaseUrl: https ? 'https://unbound.cn-beijing.maas.aliyuncs.com/compatible-mode/v1' : localEndpointBase,
+      nowMs: NOW_MS, allowControlledLoopback: !https,
+    });
+    if (preparedResult.status !== 'PREPARED') throw new Error('expected offline PREPARED');
+    const { prepared } = preparedResult;
+    const inputTokens = sources.length === 3 ? 1228 : 1050;
+    const measurement = makeMeasurement(
+      prepared, inputTokens,
+      sources.length === 3
+        ? { system: 971, framing: 6, crossBoundary: 3, current_question: 35, current_answer: 35, reply_to_repeat: 178 }
+        : { system: 971, framing: 6, crossBoundary: 2, current_question: 35, current_answer: 36, reply_to_repeat: 0 },
+      sources.length === 3
+        ? { current_question: 36, current_answer: 36, reply_to_repeat: 180 }
+        : { current_question: 36, current_answer: 37, reply_to_repeat: 0 },
+    );
+    const requiredSourceRefs = scenario === 'partial source coverage' ? request.sources.slice(0, 2) : request.sources;
+    const candidate = JSON.stringify({
+      candidate: {
+        candidate_action: 'general_advice', risk: { level: 'not_assessed', signals: [] },
+        missing_evidence: [], proposed_assertions: [],
+        response_policy: { mode: 'candidate_only', streaming_allowed: false },
+      },
+      sourceRefs: requiredSourceRefs,
+    });
+    capturedRequests = [];
+    responder = () => {
+      const response = JSON.parse(completionJson(candidate, inputTokens, 104));
+      if (scenario === 'raw total mismatch') response.usage.total_tokens += 1;
+      if (scenario === 'missing output usage') delete response.usage.completion_tokens;
+      if (scenario === 'unverifiable raw text') {
+        response.choices[0].message.content = [{ type: 'text', text: candidate }];
+      }
+      return { status: 200, body: JSON.stringify(response) };
+    };
+
+    let ownerReads = 0;
+    let overrideCalls = 0;
+    let cancellationCommitted = false;
+    const mutableMeasurement = { ...measurement };
+    const result = await executeA2001TaskCandidate({
+      pool: h.runtime, request, route: A2001_ROUTE, requiredSourceRefs,
+      currentOwnerBinding: async () => {
+        ownerReads += 1;
+        if (ownerReads === 1 && scenario === 'caller mutation after measurement') mutableMeasurement.inputTokens -= 1;
+        if (ownerReads === 3 && scenario === 'database cancellation') {
+          const { rows: [claim] } = await h.admin.query(
+            'SELECT claim_generation, claim_token FROM public.ai_runs WHERE id = $1', [request.runId],
+          );
+          const cancelled = await transitionTaskRun(h.runtime, {
+            runId: request.runId, messageId: request.messageId, caseId: request.caseId,
+            familyId: request.familyId, accountId: request.actorAccountId,
+            personId: request.actorPersonId, purpose: request.purpose,
+          }, {
+            kind: 'FINISH', attempt: 1, status: 'INTERRUPTED', reason: 'CANCELLED',
+            fence: { generation: claim.claim_generation, token: claim.claim_token },
+          });
+          cancellationCommitted = cancelled?.state === 'INTERRUPTED';
+        }
+        return request;
+      },
+      chain: A2001_ROUTE.operationalBudget, impact: 'ordinary', claimMs: 10_000,
+      budget: {
+        inputTokens, outputTokens: 512, reservedOutputTokens: 512, maxContextTokens: 4608,
+        priorChainInputTokens: 0, priorChainOutputTokens: 0, priorChainCalls: 0, priorChainRetries: 0,
+      },
+      spent: { amount: 0, currency: 'CNY', unit: 'per_call' },
+      estimate: computeA2001ConservativeEstimate(inputTokens)!.estimate,
+      a2001: {
+        prepared, measurement: mutableMeasurement,
+        ...(https ? { apiKey: 'synthetic-offline', fetchTransport: async (_url, init) => {
+          overrideCalls += 1;
+          return fetch(localEndpointBase + '/chat/completions', init);
+        } } : {}),
+      },
+    });
+
+    if (scenario === 'caller mutation after measurement') {
+      expect(result.status).toBe('SUCCESS');
+      expect(capturedRequests).toHaveLength(1);
+      expect((await h.inspectRun(request.runId)).rows[0]).toMatchObject({
+        status: 'SUCCESS', reserved_input_tokens: inputTokens, measured_input_tokens: inputTokens,
+      });
+    } else if (scenario === 'database cancellation') {
+      expect(cancellationCommitted).toBe(true);
+      expect(result).toEqual({ status: 'LOST' });
+      expect(capturedRequests).toHaveLength(0);
+      expect((await h.inspectRun(request.runId)).rows[0]).toMatchObject({
+        status: 'INTERRUPTED', outcome_reason: 'CANCELLED', started_at: null,
+      });
+    } else if (https || scenario === 'foreign first use') {
+      expect(overrideCalls).toBe(0);
+      expect(capturedRequests).toHaveLength(0);
+      expect(result).toEqual({ status: 'FAILED', reason: 'EXECUTION_FAILED' });
+      expect((await h.inspectRun(request.runId)).rows[0]).toMatchObject({ attempt_count: 0 });
+    } else {
+      expect(capturedRequests).toHaveLength(1);
+      expect(result).toEqual({ status: 'FAILED', reason: 'INVALID_CANDIDATE' });
+      expect((await h.inspectRun(request.runId)).rows[0]).toMatchObject({
+        status: 'FAILED', attempt_state: 'RESPONSE', send_state: 'CONFIRMED',
+        measured_input_tokens: inputTokens,
+        measured_output_tokens: scenario === 'missing output usage' ? null : 104,
       });
     }
   });
@@ -695,7 +819,7 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
       },
       spent: { amount: 0, currency: 'CNY', unit: 'per_call' },
       estimate: { amount: 0.013, currency: 'CNY', unit: 'per_call' },
-      a2001: { prepared: prep4113.prepared, measurement: meas4113, fetchTransport: fetch },
+      a2001: { prepared: prep4113.prepared, measurement: meas4113 },
     });
     expect(res4113).toEqual({ status: 'FAILED', reason: 'BUDGET_EXHAUSTED' });
     expect(capturedRequests).toHaveLength(0);
@@ -728,7 +852,7 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
       spent: { amount: 0, currency: 'CNY', unit: 'per_call' },
       estimate: computeA2001ConservativeEstimate(1050)!.estimate,
       signal: controller.signal,
-      a2001: { prepared: prepCancel.prepared, measurement: measCancel, fetchTransport: fetch },
+      a2001: { prepared: prepCancel.prepared, measurement: measCancel },
     });
     expect(cancelledRes).toEqual({ status: 'INTERRUPTED', reason: 'CANCELLED' });
     expect(capturedRequests).toHaveLength(0);
@@ -770,7 +894,7 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
         },
         spent: { amount: 0, currency: 'CNY', unit: 'per_call' },
         estimate: computeA2001ConservativeEstimate(1050)!.estimate,
-        a2001: { prepared: prepValid.prepared, measurement: measValid, fetchTransport: fetch },
+        a2001: { prepared: prepValid.prepared, measurement: measValid },
       });
       expect(okRes.status).toBe('SUCCESS');
       if (okRes.status === 'SUCCESS') {

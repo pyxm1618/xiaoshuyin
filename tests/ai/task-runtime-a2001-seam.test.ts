@@ -211,6 +211,15 @@ describe('A2001 exact dispatch seam unit checks', () => {
     }))).toEqual({ status: 'REFUSED', reason: 'A2001_SOURCES_INVALID' });
   });
 
+  it('refuses price evidence drift for the admitted A2001 route', async () => {
+    expect(await prepareA2001Request({
+      request: makeA2001Request(), route: { ...A2001_ROUTE, priceVersion: 'unverified-price' },
+      orderedSources: A01_SOURCES, systemPrompt: A2001_SYSTEM_PROMPT,
+      endpointBaseUrl: 'http://127.0.0.1:8080/compatible-mode/v1',
+      allowControlledLoopback: true, nowMs: NOW_MS,
+    })).toEqual({ status: 'REFUSED', reason: 'A2001_ROUTE_OR_REQUEST_MISMATCH' });
+  });
+
   it('verifies exact measurements, conservative 512-output reservation and cap/format rejections', async () => {
     const request = makeA2001Request(A01_SOURCES);
     const preparedRes = await prepareA2001Request({
@@ -362,23 +371,24 @@ describe('A2001 exact dispatch seam unit checks', () => {
       sourceRefs: refs,
     });
 
-    expect(validateA2001Candidate(makeCandidate('general_advice', []), refs, refs).status).toBe('VALID');
-    expect(validateA2001Candidate(makeCandidate('unclear', ['answer_intent']), refs, refs).status).toBe('VALID');
-    expect(validateA2001Candidate(makeCandidate('reply_declined', []), refs, refs).status).toBe('VALID');
+    const validate = (raw: unknown) => validateA2001Candidate(raw, refs, JSON.stringify(raw));
+    expect(validate(makeCandidate('general_advice', [])).status).toBe('VALID');
+    expect(validate(makeCandidate('unclear', ['answer_intent'])).status).toBe('VALID');
+    expect(validate(makeCandidate('reply_declined', [])).status).toBe('VALID');
 
     // Reject duplicate sourceRefs (relaxed in generation schema, strictly rejected locally)
-    expect(validateA2001Candidate({
+    expect(validate({
       ...makeCandidate('general_advice', []),
       sourceRefs: [refs[0]!, refs[0]!],
-    }, refs, refs).status).toBe('INVALID');
+    }).status).toBe('INVALID');
 
     // Reject unclear with empty missing_evidence or non-unclear with answer_intent
-    expect(validateA2001Candidate(makeCandidate('unclear', []), refs, refs).status).toBe('INVALID');
-    expect(validateA2001Candidate(makeCandidate('general_advice', ['answer_intent']), refs, refs).status).toBe('INVALID');
-    expect(validateA2001Candidate(makeCandidate('unclear', ['answer_intent', 'answer_intent']), refs, refs).status).toBe('INVALID');
+    expect(validate(makeCandidate('unclear', [])).status).toBe('INVALID');
+    expect(validate(makeCandidate('general_advice', ['answer_intent'])).status).toBe('INVALID');
+    expect(validate(makeCandidate('unclear', ['answer_intent', 'answer_intent'])).status).toBe('INVALID');
 
     // Reject streaming_allowed: true
-    expect(validateA2001Candidate(makeCandidate('general_advice', [], true), refs, refs).status).toBe('INVALID');
+    expect(validate(makeCandidate('general_advice', [], true)).status).toBe('INVALID');
 
     // Reject duplicate JSON property keys in raw response text
     const dupJsonText =
@@ -386,6 +396,6 @@ describe('A2001 exact dispatch seam unit checks', () => {
       ',"candidate":' + JSON.stringify(makeCandidate('other_content', []).candidate) +
       ',"sourceRefs":' + JSON.stringify(refs) + '}';
     expect(hasDuplicateJsonProperty(dupJsonText)).toBe(true);
-    expect(validateA2001Candidate(JSON.parse(dupJsonText), refs, refs, dupJsonText).status).toBe('INVALID');
+    expect(validateA2001Candidate(JSON.parse(dupJsonText), refs, dupJsonText).status).toBe('INVALID');
   });
 });
