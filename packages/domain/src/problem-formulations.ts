@@ -450,6 +450,7 @@ export interface ResolvedEvidenceMember {
   familyId: string;
   personIds: string[];
   usable: boolean;
+  validUntil: Date | null;
   unknownState: UnknownState | null;
   conflictGroupId: string | null;
   assertionKind: string | null;
@@ -537,7 +538,8 @@ export async function listFormulationAccessibleEvidenceRefs(
 export async function resolveEvidenceRefs(
   tx: Tx,
   caseId: string,
-  refs: readonly EvidenceRef[]
+  refs: readonly EvidenceRef[],
+  asOf?: Date
 ): Promise<EvidenceResolution> {
   const byType: Record<EvidenceRefType, string[]> = {
     DIALOGUE_MESSAGE: [],
@@ -565,6 +567,7 @@ export async function resolveEvidenceRefs(
         familyId: row.family_id,
         personIds: row.source_person_id ? [row.source_person_id] : [],
         usable: true,
+        validUntil: null,
         unknownState: null,
         conflictGroupId: null,
         assertionKind: null,
@@ -595,7 +598,8 @@ export async function resolveEvidenceRefs(
         personIds: [row.subject_person_id, row.source_person_id].filter(
           (value): value is string => typeof value === 'string'
         ),
-        usable: isCurrentlyValid(row, superseded.has(row.id)),
+        usable: isCurrentlyValid(row, superseded.has(row.id), asOf),
+        validUntil: row.valid_until !== null ? new Date(row.valid_until) : null,
         unknownState: null,
         conflictGroupId: row.conflict_group_id,
         assertionKind: row.kind,
@@ -633,7 +637,8 @@ export async function resolveEvidenceRefs(
         personIds: [row.subject_person_id, row.source_person_id].filter(
           (value): value is string => typeof value === 'string'
         ),
-        usable: isCurrentlyValid(row, superseded.has(row.id)),
+        usable: isCurrentlyValid(row, superseded.has(row.id), asOf),
+        validUntil: row.valid_until !== null ? new Date(row.valid_until) : null,
         unknownState,
         conflictGroupId: row.conflict_group_id,
         assertionKind: null,
@@ -652,10 +657,11 @@ export async function resolveEvidenceRefs(
 
 function isCurrentlyValid(
   row: { valid_from: Date | null; valid_until: Date | null },
-  isSuperseded: boolean
+  isSuperseded: boolean,
+  asOf?: Date
 ): boolean {
   if (isSuperseded) return false;
-  const now = Date.now();
+  const now = (asOf ?? new Date()).getTime();
   if (row.valid_from !== null && new Date(row.valid_from).getTime() > now) return false;
   if (row.valid_until !== null && new Date(row.valid_until).getTime() <= now) return false;
   return true;
@@ -673,7 +679,8 @@ async function supersededIds(tx: Tx, table: 'assertions' | 'observations', ids: 
 export async function resolveConflictGroup(
   tx: Tx,
   caseId: string,
-  conflictGroupId: string
+  conflictGroupId: string,
+  asOf?: Date
 ): Promise<ConflictGroupResolution> {
   const { rows } = await tx.query(
     `SELECT id, 'ASSERTION'::text AS ref_type FROM assertions
@@ -689,7 +696,7 @@ export async function resolveConflictGroup(
       id: row.id,
     }))
   );
-  const resolution = refs.length > 0 ? await resolveEvidenceRefs(tx, caseId, refs) : null;
+  const resolution = refs.length > 0 ? await resolveEvidenceRefs(tx, caseId, refs, asOf) : null;
   return {
     refs,
     members: resolution
@@ -703,7 +710,8 @@ export async function resolveConflictGroup(
 export async function deriveAuthoritativeEvidenceSet(
   tx: Tx,
   caseId: string,
-  content: Pick<ProblemFormulationContent, 'evidenceRefs' | 'conflicts'>
+  content: Pick<ProblemFormulationContent, 'evidenceRefs' | 'conflicts'>,
+  asOf?: Date
 ): Promise<AuthoritativeEvidenceSet> {
   const union = [...content.evidenceRefs];
   const groupIds = new Set<string>();
@@ -712,17 +720,17 @@ export async function deriveAuthoritativeEvidenceSet(
       groupIds.add(lowerId(conflict.conflictGroupId));
       continue;
     }
-    const resolution = await resolveEvidenceRefs(tx, caseId, conflict.evidenceRefs ?? []);
+    const resolution = await resolveEvidenceRefs(tx, caseId, conflict.evidenceRefs ?? [], asOf);
     for (const member of resolution.members.values()) {
       if (member.conflictGroupId) groupIds.add(lowerId(member.conflictGroupId));
     }
   }
   for (const groupId of groupIds) {
-    const group = await resolveConflictGroup(tx, caseId, groupId);
+    const group = await resolveConflictGroup(tx, caseId, groupId, asOf);
     union.push(...group.refs);
   }
   const refs = canonicalEvidenceRefs(union);
-  const resolution = await resolveEvidenceRefs(tx, caseId, refs);
+  const resolution = await resolveEvidenceRefs(tx, caseId, refs, asOf);
   if (resolution.missing.length > 0) {
     throw pfError(
       'PROBLEM_FORMULATION_EVIDENCE_INVALID',
@@ -870,7 +878,8 @@ export async function validateFormulationConflicts(
   caseId: string,
   content: ProblemFormulationContent,
   authoritative: AuthoritativeEvidenceSet,
-  confirmedSourceOwner?: string
+  confirmedSourceOwner?: string,
+  asOf?: Date
 ): Promise<void> {
   const positiveSupport = [
     ...(content.primaryProblem.evidenceRefs ?? []),
@@ -881,7 +890,7 @@ export async function validateFormulationConflicts(
     tx, caseId, content, authoritative, positiveSupport, confirmedSourceOwner
   );
   for (const conflict of content.conflicts) {
-    await validateConflictItem(tx, caseId, conflict, authoritative, reportConflicts);
+    await validateConflictItem(tx, caseId, conflict, authoritative, reportConflicts, asOf);
     if (conflict.conflictGroupId) {
       coveredConflictGroups.add(lowerId(conflict.conflictGroupId));
       continue;
@@ -1060,10 +1069,11 @@ async function validateConflictItem(
   conflict: ConflictItem,
   authoritative: AuthoritativeEvidenceSet,
   uncoveredReports: Map<string, Set<string>>,
+  asOf?: Date
 ): Promise<void> {
   const explicit = canonicalEvidenceRefs(conflict.evidenceRefs ?? []);
   if (conflict.conflictGroupId) {
-    const group = await resolveConflictGroup(tx, caseId, conflict.conflictGroupId);
+    const group = await resolveConflictGroup(tx, caseId, conflict.conflictGroupId, asOf);
     if (group.refs.length < 2) {
       throw pfError(
         'PROBLEM_FORMULATION_EVIDENCE_INVALID',
@@ -1132,7 +1142,7 @@ async function validateConflictItem(
       'explicit conflict refs do not share one conflict group'
     );
   }
-  const group = await resolveConflictGroup(tx, caseId, groupId);
+  const group = await resolveConflictGroup(tx, caseId, groupId, asOf);
   if (group.refs.length < 2) {
     throw pfError(
       'PROBLEM_FORMULATION_EVIDENCE_INVALID',
@@ -1188,7 +1198,8 @@ export function deriveMandatoryDependencyRefs(input: {
 export async function revalidateStoredEvidenceDependencies(
   tx: Tx,
   caseId: string,
-  dependencyRefs: readonly DependencyRef[]
+  dependencyRefs: readonly DependencyRef[],
+  asOf?: Date
 ): Promise<void> {
   const evidenceRefs: EvidenceRef[] = [];
   for (const dep of dependencyRefs) {
@@ -1197,7 +1208,7 @@ export async function revalidateStoredEvidenceDependencies(
   if (evidenceRefs.length === 0) return;
 
   const canonical = canonicalEvidenceRefs(evidenceRefs);
-  const resolution = await resolveEvidenceRefs(tx, caseId, canonical);
+  const resolution = await resolveEvidenceRefs(tx, caseId, canonical, asOf);
   if (resolution.missing.length > 0) {
     throw pfError(
       'PROBLEM_FORMULATION_DEPENDENCY_INVALID',
@@ -1258,7 +1269,8 @@ export async function assertReviewEvidenceCoversAffectedDependencies(
   tx: Tx,
   caseId: string,
   dependencyRefs: readonly DependencyRef[],
-  reviewEvidenceRefs: readonly EvidenceRef[]
+  reviewEvidenceRefs: readonly EvidenceRef[],
+  asOf?: Date
 ): Promise<void> {
   const storedEvidenceRefs = canonicalEvidenceRefs(
     dependencyRefs
@@ -1267,7 +1279,7 @@ export async function assertReviewEvidenceCoversAffectedDependencies(
   );
   if (storedEvidenceRefs.length === 0) return;
 
-  const storedResolution = await resolveEvidenceRefs(tx, caseId, storedEvidenceRefs);
+  const storedResolution = await resolveEvidenceRefs(tx, caseId, storedEvidenceRefs, asOf);
   if (storedResolution.missing.length > 0) {
     throw pfError(
       'PROBLEM_FORMULATION_EVIDENCE_INVALID',
@@ -1399,6 +1411,21 @@ export async function getProblemFormulationByVersion(
     `SELECT ${ROW_COLUMNS} FROM problem_formulations
      WHERE case_id = $1 AND version = $2`,
     [caseId, version]
+  );
+  return rows[0] ?? null;
+}
+
+export async function lockProblemFormulationByIdAndVersion(
+  tx: Tx,
+  caseId: string,
+  formulationId: string,
+  version: number
+): Promise<ProblemFormulationRow | null> {
+  const { rows } = await tx.query<ProblemFormulationRow>(
+    `SELECT ${ROW_COLUMNS} FROM problem_formulations
+     WHERE case_id = $1 AND id = $2 AND version = $3
+     FOR SHARE`,
+    [caseId, formulationId, version]
   );
   return rows[0] ?? null;
 }

@@ -1005,3 +1005,86 @@ export async function setObservationConflictGroup(
   );
   return rowCount === 1;
 }
+
+/**
+ * Sample the current database transaction ID and statement wall-clock timestamp
+ * (`clock_timestamp()`) inside an active read transaction so all freshness and
+ * session checks converge on a single post-lock DB release time.
+ */
+export async function sampleDatabaseReleaseClock(
+  tx: Tx
+): Promise<{ transactionId: string; releaseAt: Date }> {
+  const { rows } = await tx.query<{ transaction_id: string; release_at: Date }>(
+    `SELECT pg_current_xact_id()::text AS transaction_id, clock_timestamp() AS release_at`
+  );
+  const row = rows[0]!;
+  return {
+    transactionId: row.transaction_id,
+    releaseAt: row.release_at instanceof Date ? row.release_at : new Date(row.release_at),
+  };
+}
+
+/**
+ * Shared row lock for an actor/subject Person row before acquiring any Family
+ * lock, matching the binding-gate Person -> Family lock direction.
+ */
+export async function lockPersonForRead(tx: Tx, personId: string): Promise<PersonRow | null> {
+  const { rows } = await tx.query<PersonRow>(
+    'SELECT id, account_id, created_at FROM persons WHERE id = $1 FOR SHARE',
+    [personId]
+  );
+  return rows[0] ?? null;
+}
+
+/**
+ * Shared row lock on a specific Family membership row, acquired after the
+ * Family row lock (`lockFamilyForPrimaryDecision`).
+ */
+export async function lockFamilyMemberForRead(
+  tx: Tx,
+  familyId: string,
+  personId: string
+): Promise<{ family_id: string; person_id: string } | null> {
+  const { rows } = await tx.query<{ family_id: string; person_id: string }>(
+    'SELECT family_id, person_id FROM family_members WHERE family_id = $1 AND person_id = $2 FOR SHARE',
+    [familyId, personId]
+  );
+  return rows[0] ?? null;
+}
+
+/**
+ * Acquire a non-blocking shared lock on an Account row when locking after
+ * Family to avoid deadlocks with Account -> Family writers (caller retries or
+ * handles SQLSTATE 55P03 lock_not_available).
+ */
+export async function lockAccountForReadNowait(
+  tx: Tx,
+  accountId: string
+): Promise<{
+  id: string;
+  role: string;
+  status: string;
+  session_epoch: number;
+  updated_at: Date;
+} | null> {
+  const { rows } = await tx.query(
+    `SELECT id, role, status, session_epoch, updated_at
+       FROM accounts
+      WHERE id = $1
+      FOR SHARE NOWAIT`,
+    [accountId]
+  );
+  return rows[0] ?? null;
+}
+
+/**
+ * Acquire a non-blocking shared lock on a Person row when locking after
+ * Family/Case (caller handles SQLSTATE 55P03 lock_not_available).
+ */
+export async function lockPersonForReadNowait(tx: Tx, personId: string): Promise<PersonRow | null> {
+  const { rows } = await tx.query<PersonRow>(
+    'SELECT id, account_id, created_at FROM persons WHERE id = $1 FOR SHARE NOWAIT',
+    [personId]
+  );
+  return rows[0] ?? null;
+}
