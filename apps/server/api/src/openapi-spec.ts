@@ -48,6 +48,7 @@ import {
   CreateCaseRequest,
   CaseResponse,
   CaseListResponse,
+  CaseReturnSummaryResponse,
   CaseStatus,
   CasePhase,
 
@@ -208,6 +209,10 @@ const CurrentFamilyAmbiguousErrorSchema = z.strictObject({
   code: z.enum(['CURRENT_FAMILY_AMBIGUOUS']),
   message: z.string(),
 });
+const CasePhaseConflictErrorSchema = z.strictObject({
+  code: z.enum(['CASE_PHASE_CONFLICT']),
+  message: z.string(),
+});
 
 export function buildOpenApiDocument() {
   const phoneContractComponentRefs = z.registry<{ id: string }>()
@@ -243,6 +248,7 @@ export function buildOpenApiDocument() {
     CreateCaseRequest: toJsonSchema(CreateCaseRequest),
     CaseResponse: toJsonSchema(CaseResponse),
     CaseListResponse: toJsonSchema(CaseListResponse),
+    CaseReturnSummaryResponse: toJsonSchema(CaseReturnSummaryResponse),
     CaseStatus: toJsonSchema(CaseStatus),
     CasePhase: toJsonSchema(CasePhase),
     CaseAccessDeniedError: toJsonSchema(CaseAccessDeniedErrorSchema),
@@ -263,6 +269,7 @@ export function buildOpenApiDocument() {
     InternalError: toJsonSchema(InternalError),
     CurrentFamilyNotFoundError: toJsonSchema(CurrentFamilyNotFoundErrorSchema),
     CurrentFamilyAmbiguousError: toJsonSchema(CurrentFamilyAmbiguousErrorSchema),
+    CasePhaseConflictError: toJsonSchema(CasePhaseConflictErrorSchema),
     BindingBootstrapRequest: toJsonSchema(BindingBootstrapRequest),
     BindingCandidateDecisionRequest: toJsonSchema(BindingCandidateDecisionRequest),
     BindingConfirmerDecisionRequest: toJsonSchema(BindingConfirmerDecisionRequest),
@@ -778,6 +785,25 @@ export function buildOpenApiDocument() {
             oneOf: [ref('CaseNotFoundError'), ref('CurrentFamilyNotFoundError')],
           }),
           '409': refResponse('`CURRENT_FAMILY_AMBIGUOUS`', 'CurrentFamilyAmbiguousError'),
+          '500': errorResponse('`INTERNAL_ERROR`'),
+        },
+      },
+    },
+    '/api/v1/cases/{id}/return-summary': {
+      get: {
+        tags: ['case'],
+        operationId: 'getCaseReturnSummary',
+        security: [{ bearerAuth: [] }],
+        parameters: [paramRef('CaseIdPath')],
+        responses: {
+          '200': refResponse('Case 回访受控汇总', 'CaseReturnSummaryResponse'),
+          '401': errorResponse('`UNAUTHENTICATED`'),
+          '404': jsonResponse('`CASE_NOT_FOUND` / `CURRENT_FAMILY_NOT_FOUND`', {
+            oneOf: [ref('CaseNotFoundError'), ref('CurrentFamilyNotFoundError')],
+          }),
+          '409': jsonResponse('`CURRENT_FAMILY_AMBIGUOUS` / `CASE_PHASE_CONFLICT`', {
+            oneOf: [ref('CurrentFamilyAmbiguousError'), ref('CasePhaseConflictError')],
+          }),
           '500': errorResponse('`INTERNAL_ERROR`'),
         },
       },

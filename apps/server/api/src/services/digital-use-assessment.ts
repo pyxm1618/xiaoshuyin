@@ -849,6 +849,60 @@ async function authorizeSceneRead(
   return caseRow;
 }
 
+export type AuthorizedSceneReadDisclosure =
+  | {
+      readonly state: 'AVAILABLE';
+      readonly sceneCode: typeof DIGITAL_USE_SCENE_CODE;
+      readonly scenePackageVersion: typeof DIGITAL_USE_PACKAGE_VERSION;
+      readonly currentNodeCode: string | null;
+      readonly activeNodeCodes: string[];
+    }
+  | { readonly state: 'UNAVAILABLE' };
+
+/**
+ * Intra-transaction 012 Scene read seam for authorized callers (e.g., FE-003 R2
+ * Case return summary). Runs inside the caller's locked transaction, enforces
+ * `CASE_READ_ASSESSMENT_SCENE` and current A1001 package binding, downgrades
+ * only known 012 unavailable/unauthorized states to `UNAVAILABLE`, and always
+ * propagates real SQL / lock / infrastructure failures.
+ */
+export async function readAuthorizedSceneInTransaction(
+  tx: pg.PoolClient,
+  input: ReadDigitalUseSceneInput
+): Promise<AuthorizedSceneReadDisclosure> {
+  try {
+    await authorizeSceneRead(tx, input);
+    const envelope = await currentSceneEnvelope(tx, input.caseId);
+    return {
+      state: 'AVAILABLE',
+      sceneCode: envelope.sceneCode,
+      scenePackageVersion: envelope.scenePackageVersion,
+      currentNodeCode: envelope.currentNode?.nodeCode ?? null,
+      activeNodeCodes: envelope.activeNodes.map((node) => node.nodeCode),
+    };
+  } catch (error) {
+    if (isKnownAuthorizationDenial(error)) {
+      return { state: 'UNAVAILABLE' };
+    }
+    const code =
+      typeof error === 'object' && error !== null
+        ? (error as { code?: unknown }).code
+        : undefined;
+    if (
+      code === 'CASE_NOT_FOUND' ||
+      code === 'SCENE_NODE_UNREACHABLE' ||
+      code === 'STALE_SCENE_PACKAGE' ||
+      // This read seam has no requested target: the owner's target error means
+      // a missing bound source, including retained pre-context v1 Scene rows.
+      // Keep legacy 012 GET/command target rejection and real SQL errors intact.
+      code === 'TARGET_SCOPE_INVALID'
+    ) {
+      return { state: 'UNAVAILABLE' };
+    }
+    throw error;
+  }
+}
+
 /** Authorized read-only Scene projection. Never creates or advances state. */
 export async function getDigitalUseScene(
   pool: pg.Pool,

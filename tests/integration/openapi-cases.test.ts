@@ -159,13 +159,14 @@ function literalCodes(schema: any): string[] {
 }
 
 describe('Generated OpenAPI — Case operations (T078)', () => {
-  it('contains the real Case paths and exactly 38 Case business operations including frozen caregiver feedback, Review, and current Goal read', () => {
+  it('contains the real Case paths and exactly 39 Case business operations including frozen caregiver feedback, Review, current Goal read, and Case return summary', () => {
     const casePaths = Object.keys(spec.paths).filter(
       (p) => p === CASE_PATH_PREFIX || p.startsWith(`${CASE_PATH_PREFIX}/`)
     );
     expect(casePaths.sort()).toEqual([
       '/api/v1/cases',
       '/api/v1/cases/{id}',
+      '/api/v1/cases/{id}/return-summary',
       '/api/v1/cases/{id}/messages',
       '/api/v1/cases/{id}/messages/initial-statement-receipt',
       '/api/v1/cases/{id}/goals',
@@ -219,6 +220,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
     expect(operations.sort()).toEqual([
       'GET /api/v1/cases',
       'GET /api/v1/cases/{id}',
+      'GET /api/v1/cases/{id}/return-summary',
       'POST /api/v1/cases',
       'GET /api/v1/cases/{id}/goals/current',
       'POST /api/v1/cases/{id}/goals',
@@ -256,7 +258,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/rate',
       'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/select',
     ].sort());
-    expect(operations).toHaveLength(38);
+    expect(operations).toHaveLength(39);
   });
 
   it('每个 operation 声明 frozen operationId 与 bearerAuth', () => {
@@ -264,6 +266,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'post /api/v1/cases': { op: 'createCase' },
       'get /api/v1/cases': { op: 'listCases' },
       'get /api/v1/cases/{id}': { op: 'getCase' },
+      'get /api/v1/cases/{id}/return-summary': { op: 'getCaseReturnSummary' },
       'post /api/v1/cases/{id}/messages': { op: 'createCaseMessage' },
       'get /api/v1/cases/{id}/messages/initial-statement-receipt': { op: 'getInitialProblemStatementReceipt' },
       'get /api/v1/cases/{id}/goals/current': { op: 'getCurrentGoal' },

@@ -1565,6 +1565,10 @@
     ["shared CHECK vocabulary (S7-II-H01)","idempotency key representation stays text-only for participation and bytea-only for switch/Safety commands"],
     ["shared CHECK vocabulary (S7-II-H01)","idempotency_keys.command_type preserves the exact vocabulary of the applied migrations"]
   ] },
+  "tests/db/case-return-read.test.ts": { "sourceSha256": "c3746d7cad13f81043863cddc9bc1c63f66198bd8da8a698a203e9078917c72e", "cases": [
+    ["FE-003 R2 DTO contract & 012 intra-transaction seam","downgrades unstarted Scene / non-manager actor cleanly to UNAVAILABLE in readAuthorizedSceneInTransaction while propagating SQL failures"],
+    ["FE-003 R2 DTO contract & 012 intra-transaction seam","enforces strict CaseReturnSummaryResponse validation and rejects extra keys or invalid unknown/verified shortcuts"]
+  ] },
   "tests/db/cases-events-metadata.test.ts": { "sourceSha256": "461aafbd58b41a8b96033c9ae846d130b9312fa0ca5765071ba5aabc4edd3818", "cases": [
     ["case_events metadata shape check (T023)","accepts {primary: boolean, version: integer >= 1}"],
     ["case_events metadata shape check (T023)","declare the metadata shape constraint"],
@@ -3772,15 +3776,28 @@
     ["switch-primary reason persistence (S7-II-M01)","persists a legal Unicode reason unchanged in both events and audit"],
     ["switch-primary reason persistence (S7-II-M01)","rejects U+0000 and isolated surrogates with 422 and zero writes"]
   ] },
-  "tests/integration/case-primary-switch-scope.test.ts": { "sourceSha256": "c983d4028b8fe7c6f85381457dd30467bb16b6811d4061275a8b7dfc452002c8", "cases": [
+  "tests/integration/case-primary-switch-scope.test.ts": { "sourceSha256": "026e48e3d19d7d18d99a89ecb5d251492f6f1fcc552da339f1125ad6f780d917", "cases": [
     ["case primary switch scope (T730)","does not create out-of-scope tables or columns"],
     ["case primary switch scope (T730)","does not register any out-of-scope Case path"],
     ["case primary switch scope (T730)","keeps exactly one primary index per Family"],
-    ["case primary switch scope (T730)","keeps the exact 38 approved Case business operations"]
+    ["case primary switch scope (T730)","keeps the exact 39 approved Case business operations"]
   ] },
   "tests/integration/case-primary-switch-waiting.test.ts": { "sourceSha256": "d273234a0db420380147a9e41d66200ffacfbd62c32eb0e8c9b9d8c1ff68298f", "cases": [
     ["Finding #6 SwitchPrimary status semantics","promotes a WAITING Case to primary without touching status or phase"],
     ["Finding #6 SwitchPrimary status semantics","still denies SAFETY_HOLD and CLOSED targets"]
+  ] },
+  "tests/integration/case-return-read.test.ts": { "sourceSha256": "63cb0d513f0a9974bb933c9eedb642fcfedfc19a7ba128a3474ba1b8a69e507b", "cases": [
+    ["enforces real DB 55P03 retry & exhaustion 500, post-commit exp (401) & non-protected valid_until (409) short-circuit, and lock-wait releaseAt sampling"],
+    ["keeps a migrated v1 Scene with no bound target independently UNAVAILABLE, preserves 008 and legacy 012 errors, and propagates real SQL failures"],
+    ["pairs the actual A1001 correction handoff with two-client return reads in both FK winner orders, with real NOWAIT rollback and fresh retry"],
+    ["preserves Case states and zero business writes for two HTTP clients and superseded sessions, and fails closed on COMMIT faults"],
+    ["rejects session and source expiry during response serialization before releasing any 200 bytes"],
+    ["serializes real HTTP Consent revoke, PF dispute and PF replacement with return reads in both winner orders and across two clients"],
+    ["serializes the actual Evidence correction and conflict owners in both orders without hiding NEEDS_REVIEW or inventing current conclusions"],
+    ["serializes the real A2010 writer in both orders, preserves both published Scene lanes, and never treats reachable nodes as action authority"],
+    ["serves GET /api/v1/cases/:id/return-summary with strict DTO, independent 008/012 disclosure, anti-enumeration 404, no HEAD, and zero writes"],
+    ["supports multi-family 409, independent 012 unavailability, real HTTP PF dispute writer, and hard disable / re-enable concurrency"],
+    ["validates the strict return DTO while Case locks are held and rolls back malformed owner projections before COMMIT"]
   ] },
   "tests/integration/cases-audit.test.ts": { "sourceSha256": "b9ca8a5c368b20452c80cc0bebb0d1400dcc995db2d7db806e91c3743dc5eb16", "cases": [
     ["Case event + audit (T069)","a failing event write rolls the Case back (no partial persistence)"],
@@ -5109,7 +5126,7 @@
     ["OpenAPI switchPrimaryCase (T731)","keeps the existing three Case operations unchanged"],
     ["OpenAPI switchPrimaryCase (T731)","uses the strict three-field request body"]
   ] },
-  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "a3314da53a685ea9ea5bee8c2846ec549afadcc24c64f307dcb65d73b4a27c05", "cases": [
+  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "8278364eabdce5e2ebee2c368eabd1667c1ffd11ee9d7f6486be54015f3170be", "cases": [
     ["Caregiver draft task collaborators","accepts only an empty array in the runtime response"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/cases/{id}/plans/propose post 201"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/plans/{id} get 200"],
@@ -5122,7 +5139,7 @@
     ["Generated OpenAPI — Case operations (T078)","CreateCaseRequest preserves the strict empty body and exposes only the strict ordinary-start mode"],
     ["Generated OpenAPI — Case operations (T078)","POST 422 is the frozen VALIDATION_ERROR shape"],
     ["Generated OpenAPI — Case operations (T078)","all pre-Slice-7 Case operations declare the real 409 status (MEDIUM-01)"],
-    ["Generated OpenAPI — Case operations (T078)","contains the real Case paths and exactly 38 Case business operations including frozen caregiver feedback, Review, and current Goal read"],
+    ["Generated OpenAPI — Case operations (T078)","contains the real Case paths and exactly 39 Case business operations including frozen caregiver feedback, Review, current Goal read, and Case return summary"],
     ["Generated OpenAPI — Case operations (T078)","create declares the Idempotency-Key header parameter"],
     ["Generated OpenAPI — Case operations (T078)","create/list 403 carries the CASE_ACCESS_DENIED literal"],
     ["Generated OpenAPI — Case operations (T078)","detail 404 carries CASE_NOT_FOUND and CURRENT_FAMILY_NOT_FOUND"],
@@ -5153,7 +5170,7 @@
     ["Generated OpenAPI — Slice 4 participation surface","keeps the frozen state enum"],
     ["Generated OpenAPI — Slice 4 participation surface","public invite projection excludes private identifiers"]
   ] },
-  "tests/integration/openapi-runtime-drift.test.ts": { "sourceSha256": "21db79cd5172e129497389ef008a4330137af988ca8b516b3075d9e1da428910", "cases": [
+  "tests/integration/openapi-runtime-drift.test.ts": { "sourceSha256": "b5d7f338de65a1b316934858e3390e383629d8fa9dab6dcafa7d1c33e652e080", "cases": [
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","B04-38-C publishes a non-any A1001 input component without narrowing generic responses"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Case operations stay mechanically aligned"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"]
@@ -5174,7 +5191,7 @@
     ["OpenAPI semantic normalizer (T097)","keeps const-only, nullable+const and a true null union pairwise distinct"],
     ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "4c284c8ebd2555676a96e530934c707370e18a4c961cfa48fcf3bf98806eb6ea", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "8b1a874553945e7cb596145e4b0442b4f0a427057d91f0cb4428121ac21b93fd", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],
