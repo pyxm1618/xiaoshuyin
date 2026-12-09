@@ -234,16 +234,60 @@ it('authorizes the Staff Referral endpoint only with current C3 authority for it
   const failed = await seedReferralOccurrence(migrator, {
     ...scope, referralId: secondId, kind: 'CONTACT', outcome: 'FAILED',
   });
-  const secondContact = await staffRecord(
-    scenario.caseId, staff.token, 'contacted', 2, { evidenceRef: failed.reference }, randomUUID(), secondId,
+  const revokedAttempt = await seedReferralOccurrence(migrator, {
+    ...scope, referralId: secondId, kind: 'CONTACT', outcome: 'FAILED',
+  });
+  const revokeEvidence = 'UPDATE referral_fixture.occurrence_permissions SET use_revoked_at = clock_timestamp() WHERE id = $1';
+  const revoker = new pg.Client({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] });
+  await revoker.connect();
+  try {
+    await revoker.query('BEGIN');
+    const { rows: [backend] } = await revoker.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+    await revoker.query(revokeEvidence, [revokedAttempt.permissionId]);
+    const before = (await statusCounts(scenario.caseId)).rows[0];
+    const contender = staffRecord(
+      scenario.caseId, staff.token, 'contacted', 2, { evidenceRef: revokedAttempt.reference }, randomUUID(), secondId,
+    );
+    try {
+      await waitForDatabaseBlock(backend!.pid);
+      await revoker.query('COMMIT');
+      const rejected = await contender;
+      expect(rejected.statusCode, rejected.body).toBe(422);
+      expect((await statusCounts(scenario.caseId)).rows[0]).toEqual(before);
+    } finally {
+      await revoker.query('ROLLBACK');
+      await contender;
+    }
+  } finally {
+    await revoker.end();
+  }
+  const sameKey = randomUUID();
+  const recordSecond = () => staffRecord(
+    scenario.caseId, staff.token, 'contacted', 2, { evidenceRef: failed.reference }, sameKey, secondId,
   );
+  const beforeConcurrent = (await statusCounts(scenario.caseId)).rows[0]!;
+  const [secondContact, duplicateContact] = await Promise.all([recordSecond(), recordSecond()]);
   expect(secondContact.statusCode, secondContact.body).toBe(200);
+  expect(duplicateContact.json()).toEqual(secondContact.json());
+  const afterConcurrent = (await statusCounts(scenario.caseId)).rows[0]!;
+  expect(Number(afterConcurrent.events) - Number(beforeConcurrent.events)).toBe(1);
+  expect(Number(afterConcurrent.audits) - Number(beforeConcurrent.audits)).toBe(1);
   const unrelatedFailure = await staffRecord(
     scenario.caseId, staff.token, 'unreachable', 3, { evidenceRefs: [attempt.reference] }, randomUUID(), secondId,
   );
   expect(unrelatedFailure.statusCode, unrelatedFailure.body).toBe(422);
-  const unreachable = await staffRecord(
-    scenario.caseId, staff.token, 'unreachable', 3, { evidenceRefs: [failed.reference] }, randomUUID(), secondId,
+  const revokeParent = () => app.inject({
+    method: 'POST',
+    url: `/api/v1/staff/capability-grants/${parent.json().id}/revoke`,
+    headers: commandHeaders(operator.token),
+  });
+  const unreachable = await recordBeforeEvidenceRevocation(
+    secondId,
+    () => staffRecord(
+      scenario.caseId, staff.token, 'unreachable', 3, { evidenceRefs: [failed.reference] }, randomUUID(), secondId,
+    ),
+    failed.permissionId,
+    revokeParent,
   );
   expect(unreachable.statusCode, unreachable.body).toBe(200);
   expect(unreachable.json()).toMatchObject({ id: secondId, status: 'UNREACHABLE', version: 4 });
@@ -255,12 +299,6 @@ it('authorizes the Staff Referral endpoint only with current C3 authority for it
   });
   expect(declineUnreachable.statusCode, declineUnreachable.body).toBe(200);
   expect(declineUnreachable.json()).toMatchObject({ status: 'DECLINED', version: 5 });
-  const revoked = await app.inject({
-    method: 'POST',
-    url: `/api/v1/staff/capability-grants/${parent.json().id}/revoke`,
-    headers: commandHeaders(operator.token),
-  });
-  expect(revoked.statusCode, revoked.body).toBe(200);
   expect((await contacted(scenario.caseId, staff.token)).json()).toMatchObject({ code: 'CASE_NOT_FOUND' });
   expect((await staffRecord(scenario.caseId, staff.token, 'contacted', 2, { evidenceRef: attempt.reference }, attemptKey)).json())
     .toMatchObject({ code: 'CASE_NOT_FOUND' });
@@ -275,6 +313,98 @@ function createHeaders(
     ...commandHeaders(token, key),
     'if-match': `"case-v${caseVersion}"`,
   };
+}
+
+async function waitForDatabaseBlock(blockerPid: number, blockedPid?: number) {
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline) {
+    const { rows: [state] } = await adminPool.query<{ waiting: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM pg_stat_activity
+          WHERE datname = current_database()
+            AND ($2::integer IS NULL OR pid = $2)
+            AND $1::integer = ANY(pg_blocking_pids(pid))
+       ) AS waiting`, [blockerPid, blockedPid ?? null],
+    );
+    if (state?.waiting) return;
+    await new Promise((resume) => setTimeout(resume, 10));
+  }
+  throw new Error(`PostgreSQL did not observe blocking by backend ${blockerPid}`);
+}
+
+async function recordBeforeEvidenceRevocation<T>(
+  referralId: string,
+  record: () => PromiseLike<T>,
+  permissionId: string,
+  revokeParent: () => PromiseLike<{ statusCode: number; body: string }>,
+): Promise<T> {
+  const holder = new pg.Client({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] });
+  const revoker = new pg.Client({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] });
+  const lockKey = -85350001;
+  await holder.connect();
+  await revoker.connect();
+  try {
+    await adminPool.query(`CREATE FUNCTION public.pause_referral_test_transition() RETURNS trigger
+      LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.event_type = 'REFERRAL_UNREACHABLE'
+           AND NEW.metadata->>'referralId' = TG_ARGV[0] THEN
+          PERFORM pg_advisory_xact_lock(TG_ARGV[1]::bigint);
+        END IF;
+        RETURN NEW;
+      END $$`);
+    await adminPool.query(`CREATE TRIGGER pause_referral_test_transition BEFORE INSERT ON case_events
+      FOR EACH ROW EXECUTE FUNCTION public.pause_referral_test_transition('${referralId}', '${lockKey}')`);
+    const { rows: [holderBackend] } = await holder.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+    const { rows: [revokerBackend] } = await revoker.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+    await holder.query('BEGIN');
+    await holder.query('SELECT pg_advisory_xact_lock($1)', [lockKey]);
+    const operation = Promise.resolve(record());
+    let revoke: Promise<unknown> | undefined;
+    let parentRevocation: Promise<{ statusCode: number; body: string }> | undefined;
+    try {
+      await waitForDatabaseBlock(holderBackend!.pid);
+      const { rows: [operationBackend] } = await adminPool.query<{ pid: number }>(
+        'SELECT pid FROM pg_stat_activity WHERE $1::integer = ANY(pg_blocking_pids(pid))',
+        [holderBackend!.pid],
+      );
+      revoke = revoker.query(
+        'UPDATE referral_fixture.occurrence_permissions SET use_revoked_at = clock_timestamp() WHERE id = $1',
+        [permissionId],
+      );
+      await waitForDatabaseBlock(operationBackend!.pid, revokerBackend!.pid);
+      parentRevocation = Promise.resolve(revokeParent());
+      const deadline = Date.now() + 3000;
+      for (;;) {
+        const { rows: [state] } = await adminPool.query<{ waiting: boolean }>(
+          `SELECT EXISTS (
+             SELECT 1 FROM pg_stat_activity
+              WHERE datname = current_database()
+                AND usename = 'xiaoshuyin_app'
+                AND pid <> $2
+                AND $1::integer = ANY(pg_blocking_pids(pid))
+           ) AS waiting`, [operationBackend!.pid, revokerBackend!.pid],
+        );
+        if (state?.waiting) break;
+        if (Date.now() >= deadline) throw new Error('C3 parent revocation did not wait for the Referral transition');
+        await new Promise((resume) => setTimeout(resume, 10));
+      }
+      await holder.query('COMMIT');
+      return await operation;
+    } finally {
+      await holder.query('ROLLBACK');
+      await Promise.all([operation, revoke]);
+      if (parentRevocation) {
+        const response = await parentRevocation;
+        expect(response.statusCode, response.body).toBe(200);
+      }
+    }
+  } finally {
+    await holder.end();
+    await revoker.end();
+    await adminPool.query('DROP TRIGGER IF EXISTS pause_referral_test_transition ON case_events');
+    await adminPool.query('DROP FUNCTION IF EXISTS public.pause_referral_test_transition()');
+  }
 }
 
 function referralHeaders(
@@ -744,19 +874,7 @@ describe('Slice 35 Group I user Referral HTTP', () => {
       await revoker.query('BEGIN');
       await revoker.query('UPDATE accounts SET session_epoch = session_epoch + 1 WHERE id = $1', [scenario.accountId]);
       replay = createReferral(scenario, 'approved-current', headers);
-      const deadline = Date.now() + 5_000;
-      let waiting = false;
-      while (!waiting && Date.now() < deadline) {
-        const state = await adminPool.query<{ waiting: boolean }>(
-          `SELECT EXISTS (
-             SELECT 1 FROM pg_stat_activity
-              WHERE usename = 'xiaoshuyin_app' AND $1 = ANY(pg_blocking_pids(pid))
-           ) AS waiting`, [backend.pid]
-        );
-        waiting = state.rows[0]!.waiting;
-        if (!waiting) await new Promise((resume) => setTimeout(resume, 10));
-      }
-      expect(waiting).toBe(true);
+      await waitForDatabaseBlock(backend.pid);
       await revoker.query('COMMIT');
     } finally {
       await revoker.query('ROLLBACK');
