@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 2,
+  "changeId": "029-context-builder-b2-s2",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "exemptionClass": "BUILD_TOOLING",
+  "paths": ["bun.lock"],
+  "featureBindings": [
+    {
+      "feature": "029-context-builder-foundation",
+      "specPath": "specs/029-context-builder-foundation",
+      "implementationPaths": [
+        "apps/server/api/package.json",
+        "apps/server/api/src/ai/a2001-exact-meter/LICENSE.deepseek",
+        "apps/server/api/src/ai/a2001-exact-meter/LICENSE.huggingface-tokenizers",
+        "apps/server/api/src/ai/a2001-exact-meter/LICENSE.node-wrapper",
+        "apps/server/api/src/ai/a2001-exact-meter/meter.ts",
+        "apps/server/api/src/ai/a2001-exact-meter/tokenizer.json",
+        "apps/server/api/src/ai/context-builder/build.ts"
+      ]
+    }
+  ]
+}
