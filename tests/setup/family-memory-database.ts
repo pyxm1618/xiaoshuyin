@@ -36,6 +36,17 @@ export async function createFamilyMemoryTestDatabase(): Promise<() => Promise<vo
   const close = async () => {
     for (const { name, url } of original) process.env[name] = url;
     try {
+      // A pool client released during teardown can still be closing on the
+      // wire; DROP ... WITH (FORCE) would then terminate it and emit an
+      // unhandled 57P01. Wait until every backend has really left.
+      for (let attempt = 0; attempt < 200; attempt += 1) {
+        const { rows } = await admin.query<{ n: number }>(
+          'SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = $1',
+          [database]
+        );
+        if (rows[0]!.n === 0) break;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
       await admin.query(`DROP DATABASE "${database}" WITH (FORCE)`);
     } finally {
       await admin.end();
