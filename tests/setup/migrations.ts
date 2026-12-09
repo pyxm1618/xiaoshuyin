@@ -121,7 +121,6 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   const expectedFamilyMemoryPolicies = [
     ['derived_memories_migrator_all', 'derived_memories', 'ALL', 'PERMISSIVE', 'xiaoshuyin_migrator'],
     ['memory_source_links_migrator_all', 'memory_source_links', 'ALL', 'PERMISSIVE', 'xiaoshuyin_migrator'],
-    ['derived_memories_reporter_read', 'derived_memories', 'SELECT', 'PERMISSIVE', 'xiaoshuyin_app'],
   ] as const;
   const { rows: appliedMigrations } = await client.query<{ filename: string }>(
     `SELECT filename FROM schema_migrations WHERE filename = ANY($1::text[])`,

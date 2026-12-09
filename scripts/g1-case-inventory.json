@@ -1880,16 +1880,17 @@
     ["Evidence Core schema (T012)","recorded_at is server-owned (NOT NULL DEFAULT now) on all three tables"],
     ["Evidence Core schema (T012)","source_kind reuses the Slice 1 provenance_source enum (no second taxonomy)"]
   ] },
-  "tests/db/family-memory.test.ts": { "sourceSha256": "f2903b810b635d01dfbe174b3f471ce6b5ed2781d76d58f4d1097eaa6ed82dd0", "cases": [
+  "tests/db/family-memory.test.ts": { "sourceSha256": "1ad0a31354a6c7557d13b365b612ff78ff354d1cefd63cd8ea3277d3bbe48047", "cases": [
     ["Slice 34 Group A — concurrency and version consistency","admits exactly one generation and rejects a stale expected version"],
     ["Slice 34 Group A — concurrency and version consistency","serializes concurrent admissions behind the real owner lock order"],
     ["Slice 34 Group A — genuine 003 validity and both winner orders","lets admission win first while a real 003 conflict assignment blocks, then serves STALE"],
     ["Slice 34 Group A — genuine 003 validity and both winner orders","lets the real 003 mutation win first: observed blocking then a closed rejection"],
     ["Slice 34 Group A — genuine 003 validity and both winner orders","treats a real 003 bounded validity interval as current only inside the window"],
     ["Slice 34 Group A — schema, RLS and privileges","creates exactly the two owned tables with forced RLS and complete keys"],
+    ["Slice 34 Group A — schema, RLS and privileges","never exposes a foreign PURGED tombstone through the identity-scoped lookup"],
     ["Slice 34 Group A — schema, RLS and privileges","refuses direct command calls with unavailable or rewritten sources"],
     ["Slice 34 Group A — schema, RLS and privileges","refuses raw link disclosure and direct app writes"],
-    ["Slice 34 Group A — schema, RLS and privileges","shows owner rows only to the exact reporting actor in the exact family"]
+    ["Slice 34 Group A — schema, RLS and privileges","shows owner rows only through the exact family/case/reporter/subject reader"]
   ] },
   "tests/db/final-bounded-remediation-upgrade.test.ts": { "sourceSha256": "4ce865048293f987020ebbc5ba03d0a5a161a387e631d22e57dda95e52d30007", "cases": [
     ["Final bounded remediation 038 -> 039 upgrade","upgrades the exact 038 schema to 039 without rewriting migration history"]
@@ -2098,7 +2099,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "f96a225f41d39bbcb85e8069e4da57b17bceb5cd5208d2a93d48811a072437e7", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "f6d7c5ab252604edb586caae003b581bc02e3a84782bae146e0f37b188537da0", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
     ["Migration Execution Atomicity (E1 Finding #16)","deterministic metadata registration failure through real production runner rolls back DDL completely"],
     ["Migration Execution Atomicity (E1 Finding #16)","existing database upgrade preserves 001-003 applied timestamps and transitions legacy rows to LEGACY_BASELINE"],
@@ -4630,7 +4631,11 @@
     ["Finding #4: Family Alliance actor authorization vs target consent","a valid v1 guardian consent cannot authorize Family Alliance processing"],
     ["Finding #4: Family Alliance actor authorization vs target consent","the Family Alliance gate keeps the target gate and required composition, with no actor-side consent call"]
   ] },
-  "tests/integration/family-memory.test.ts": { "sourceSha256": "502b57d62b8ddc6e225611341e0d3a96bbd8e6c046a47c8cf4055c91736d02a3", "cases": [
+  "tests/integration/family-memory-policy-cutoff.test.ts": { "sourceSha256": "6bb02b796e70aac4f89c6ce611b3ca78fe3b58c681266824c81c51f4c6cfb8b1", "cases": [
+    ["Slice 34 Group A — policy cutoff versus row-lock wait","refuses a purge whose row lock wait crosses the technical policy cutoff"]
+  ] },
+  "tests/integration/family-memory.test.ts": { "sourceSha256": "c0c00f326530d2885cb8a647a7d13695df9e03910e33b05525fd86e3c3edb2e2", "cases": [
+    ["Slice 34 Group A — real A1001 owner source","advances the same Memory to the next generation after a lawful A1001 correction"],
     ["Slice 34 Group A — real A1001 owner source","binds Memory access to the current session and the exact authenticated actor"],
     ["Slice 34 Group A — real A1001 owner source","blocks admission when only the A1001 assessment policy exists"],
     ["Slice 34 Group A — real A1001 owner source","denies a read after the independent technical policy window lapses"],
