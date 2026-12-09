@@ -30,7 +30,9 @@ function inspect(path: string) {
       dependencyAndIo.push(node.getText(source));
     }
     // Includes static re-exports, dynamic loading and path strings used in aliased imports.
-    if (ts.isStringLiteralLike(node) && (node.text.includes('context-builder') || node.text.includes('a2001-exact-meter'))) moduleTargets.push(node.text);
+    if (ts.isStringLiteralLike(node) &&
+        (node.text.includes('context-builder') || node.text.includes('a2001-exact-meter')) &&
+        !isIsolatedProofConsumerImport(path, node)) moduleTargets.push(node.text);
     if (ts.isIdentifier(node) && forbiddenIo.has(node.text)) dependencyAndIo.push(node.text);
     ts.forEachChild(node, visit);
   }
@@ -53,7 +55,21 @@ it('T2902 admits exactly the two owned files and keeps selection free of depende
   expect(inspect(join(internalDirectory, 'selection.ts')).dependencyAndIo).toEqual([]);
 });
 
-it('T2902 leaves all production apps and packages free of Context Builder wiring', () => {
+function isIsolatedProofConsumerImport(path: string, specifier: ts.StringLiteralLike): boolean {
+  const statement = specifier.parent;
+  if (relative(repository, path) !== 'apps/server/api/src/ai/task-runtime/execute.ts' ||
+      specifier.text !== '../context-builder/build.js' || !ts.isImportDeclaration(statement) ||
+      statement.moduleSpecifier !== specifier || statement.attributes) return false;
+  const clause = statement.importClause;
+  const named = clause?.namedBindings;
+  if (!clause || clause.isTypeOnly || clause.name || !named || !ts.isNamedImports(named) ||
+      named.elements.length !== 2) return false;
+  const [consume, issueType] = named.elements;
+  return !consume.propertyName && !consume.isTypeOnly && consume.name.text === 'consumePreparedA2001Measurement' &&
+    !issueType.propertyName && issueType.isTypeOnly && issueType.name.text === 'measurePreparedA2001Request';
+}
+
+it('T2902 allows only the isolated Slice 31 proof consumer import', () => {
   const imports = ['apps', 'packages'].flatMap((root) =>
     productionSources(join(repository, root)).flatMap((path) =>
       inspect(path).moduleTargets.map((target) => `${relative(repository, path)} -> ${target}`),

@@ -23,6 +23,7 @@ import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { APICallError, NoObjectGeneratedError, Output, generateText, jsonSchema, zodSchema } from 'ai';
 import type { LanguageModel } from 'ai';
 import { z } from 'zod';
+import { consumePreparedA2001Measurement, type measurePreparedA2001Request } from '../context-builder/build.js';
 import type {
   EstimatedCostLimit,
   ModelRoute,
@@ -38,7 +39,6 @@ import {
   validateA2001OrderedSources,
   verifyA2001ExactMeasurement,
   verifyA2001RouteAndRequest,
-  type A2001ExactMeasurement,
   type A2001ModelSource,
   type AiTaskRequest,
   type PreparedA2001Request,
@@ -96,8 +96,7 @@ export type TaskExecutionResult =
 
 export type A2001DispatchSeam = Readonly<{
   prepared: PreparedA2001Request;
-  /** Offline fixture measurements are accepted only for controlled loopback execution. */
-  measurement: A2001ExactMeasurement;
+  proof: Extract<Awaited<ReturnType<typeof measurePreparedA2001Request>>, { status: 'MEASURED' }>['proof'];
 }>;
 
 export type BoundedTaskExecution = Readonly<{
@@ -829,20 +828,48 @@ export async function executeBoundedTaskCandidate(
     return finishFailure(opts, scope, fence, 0, 'EXECUTION_FAILED');
   }
 
+  if (!isA2001) {
+    const preflightTransport: typeof fetch = async () => {
+      throw new Error('AI task model preflight cannot send');
+    };
+    try {
+      if (!routeModelConsistent(opts.request, opts.route, opts.createModel(preflightTransport))) {
+        return finishFailure(opts, scope, fence, 0, 'EXECUTION_FAILED');
+      }
+    } catch {
+      return finishFailure(opts, scope, fence, 0, 'EXECUTION_FAILED');
+    }
+  }
+
+  const initial = await checkTaskExecution(opts.pool, opts.request, fence, 0);
+  if (!initial) return { status: 'LOST' };
+  const initialClockStarted = performance.now();
+  const nowMs = () => initial.checked_ms + Math.ceil(performance.now() - initialClockStarted);
+  if (!initial.binding_matches) return finishStale(opts, scope, fence, 0);
+
+  if (opts.signal?.aborted) return finishInterrupted(opts, scope, fence, 0, 'CANCELLED');
+
   let a2001Token: PreparedSeamToken | undefined;
   let a2001InputTokens: number | undefined;
   if (isA2001 && opts.a2001) {
-    const token = preparedSeamTokens.get(opts.a2001.prepared);
-    // HTTPS remains serialization-only until the authorized workspace and trusted S2 proof are available.
+    const { prepared, proof } = opts.a2001;
+    const token = preparedSeamTokens.get(prepared);
+    // The authorized workspace is still required before enabling HTTPS dispatch.
     if (!token || token.consumed || !token.allowControlledLoopback ||
         process.env['NODE_ENV'] !== 'test' || claim.attempts !== 0 ||
+        'measurement' in opts.a2001 ||
         !isDeepStrictEqual(token.request, opts.request)) {
+      return finishFailure(opts, scope, fence, 0, 'EXECUTION_FAILED');
+    }
+    // Consume under the runtime clock sampled by the fenced PostgreSQL check.
+    const consumed = consumePreparedA2001Measurement(prepared, proof, nowMs());
+    if (consumed.status !== 'CONSUMED') {
       return finishFailure(opts, scope, fence, 0, 'EXECUTION_FAILED');
     }
     token.consumed = true;
     const measuredCheck = verifyA2001ExactMeasurement(
-      opts.a2001.prepared,
-      opts.a2001.measurement,
+      prepared,
+      consumed.measurement,
       opts.request,
       opts.route,
     );
@@ -868,29 +895,12 @@ export async function executeBoundedTaskCandidate(
       request: token.request,
       route: structuredClone(opts.route),
       chain: structuredClone(opts.chain),
-      a2001: { prepared: opts.a2001.prepared, measurement: measuredCheck.measurement },
+      a2001: { prepared, proof },
       budget: { ...opts.budget, inputTokens: a2001InputTokens },
       estimate: opts.estimate && { ...opts.estimate },
       spent: opts.spent && { ...opts.spent },
     };
-  } else {
-    const preflightTransport: typeof fetch = async () => {
-      throw new Error('AI task model preflight cannot send');
-    };
-    try {
-      if (!routeModelConsistent(opts.request, opts.route, opts.createModel(preflightTransport))) {
-        return finishFailure(opts, scope, fence, 0, 'EXECUTION_FAILED');
-      }
-    } catch {
-      return finishFailure(opts, scope, fence, 0, 'EXECUTION_FAILED');
-    }
   }
-
-  const initial = await checkTaskExecution(opts.pool, opts.request, fence, 0);
-  if (!initial) return { status: 'LOST' };
-  const initialClockStarted = performance.now();
-  const nowMs = () => initial.checked_ms + Math.ceil(performance.now() - initialClockStarted);
-  if (!initial.binding_matches) return finishStale(opts, scope, fence, 0);
 
   // Fresh authoritative gate at the real outbound boundary.
   const initialBinding = await freshBindingStatus(opts, nowMs);
@@ -1147,7 +1157,7 @@ export async function executeBoundedTaskCandidate(
   };
 }
 
-/** Named A2001 entry requiring S1 Prepared + S2 ExactMeasurement (never raw caller token counts). */
+/** Named A2001 entry requiring S1 Prepared and a one-time S2 measurement proof. */
 export async function executeA2001TaskCandidate(
   opts: A2001BoundedTaskExecution,
 ): Promise<TaskExecutionResult> {
