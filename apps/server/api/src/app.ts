@@ -977,7 +977,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
   registerMemberRoutes(app, pool);
   registerComplianceRoutes(app, pool, consentRuntime);
   registerConsentRoutes(app, pool, consentRuntime);
-  registerCaseRoutes(app, pool);
+  registerCaseRoutes(app, pool, runtime.sessionSecret);
   registerMessageRoutes(app, pool);
   registerProblemFormulationRoutes(app, pool);
   registerGoalRoutes(app, pool, runtime.sessionSecret);

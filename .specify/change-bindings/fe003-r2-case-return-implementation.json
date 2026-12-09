@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "changeId": "fe003-r2-case-return-implementation",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "002-case-core",
+      "specPath": "specs/002-case-core",
+      "implementationPaths": [
+        "apps/server/api/src/app.ts",
+        "apps/server/api/src/auth/case-read-release.ts",
+        "apps/server/api/src/openapi-spec.ts",
+        "apps/server/api/src/routes/cases.ts",
+        "apps/server/api/src/services/digital-use-assessment.ts",
+        "packages/contracts/src/schemas.ts",
+        "packages/domain/src/cases.ts",
+        "packages/generated/openapi.d.ts",
+        "packages/generated/openapi.json"
+      ]
+    }
+  ]
+}

@@ -406,13 +406,17 @@ export async function lockCasesForSwitchPrimary(
 }
 
 /** Lock the requested target Case. RLS hides rows of another Family. */
-export async function getCaseForUpdate(tx: Tx, caseId: string): Promise<CaseRow | null> {
+export async function getCaseForUpdate(
+  tx: Tx,
+  caseId: string,
+  options: { nowait?: boolean } = {}
+): Promise<CaseRow | null> {
   const { rows } = await tx.query<CaseRow>(
     `SELECT id, family_id, created_by_person_id, status, phase,
             is_primary, version, created_at, updated_at
      FROM cases
      WHERE id = $1
-     FOR UPDATE`,
+     FOR UPDATE${options.nowait === true ? ' NOWAIT' : ''}`,
     [caseId]
   );
   return rows[0] ?? null;
