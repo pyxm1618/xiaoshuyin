@@ -299,6 +299,9 @@ BEGIN
      AND p.feature_contract_revision = 'v1'
      AND p.effective_from <= clock_timestamp()
      AND (p.effective_until IS NULL OR clock_timestamp() < p.effective_until);
+  IF authorization_from IS NULL THEN
+    RAISE EXCEPTION 'FAMILY_MEMORY_POLICY_STALE' USING ERRCODE = 'P0001';
+  END IF;
 
   IF p_content->>'state' IS DISTINCT FROM 'KNOWN'
      OR jsonb_typeof(p_content->'impacted') IS DISTINCT FROM 'boolean'
@@ -563,6 +566,9 @@ BEGIN
      AND p.effective_from <= clock_timestamp()
      AND (p.effective_until IS NULL OR clock_timestamp() < p.effective_until)
    FOR SHARE;
+  IF policy_from IS NULL THEN
+    RAISE EXCEPTION 'FAMILY_MEMORY_POLICY_STALE' USING ERRCODE = 'P0001';
+  END IF;
 
   IF p_policy_valid_until IS NULL THEN
     effective_until := policy_until;
