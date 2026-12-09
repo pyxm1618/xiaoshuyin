@@ -247,10 +247,71 @@ BEGIN
      OR (p_link->>'sourceRevision') IS NULL
      OR (p_link->>'sourceRevision') !~ '^[1-9][0-9]*$'
      OR (p_link->>'sourceDigest') !~ '^[0-9a-f]{64}$'
+     OR coalesce(p_link->>'sourcePackageVersion', '') = ''
+     OR NOT pg_input_is_valid(p_link->>'sourceId', 'uuid')
+     OR NOT pg_input_is_valid(p_link->>'sourceEventId', 'uuid')
      OR p_link->>'sourceSubjectPersonId' IS DISTINCT FROM p_subject_person_id::text
      OR p_link->>'sourceReporterPersonId' IS DISTINCT FROM p_reporter_person_id::text
      OR p_link->>'sourceFamilyId' IS DISTINCT FROM p_family_id::text
      OR p_link->>'sourceCaseId' IS DISTINCT FROM p_case_id::text THEN
+    RAISE EXCEPTION 'FAMILY_MEMORY_ADMISSION_INVALID' USING ERRCODE = '42501';
+  END IF;
+
+  IF p_content->>'state' IS DISTINCT FROM 'KNOWN'
+     OR jsonb_typeof(p_content->'impacted') IS DISTINCT FROM 'boolean'
+     OR (SELECT count(*) FROM jsonb_object_keys(p_content)) <> 2 THEN
+    RAISE EXCEPTION 'FAMILY_MEMORY_ADMISSION_INVALID' USING ERRCODE = '42501';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+      FROM public.assertions a
+     WHERE a.id = (p_link->>'sourceId')::uuid
+       AND a.family_id = p_family_id
+       AND a.case_id = p_case_id
+       AND a.subject_person_id = p_subject_person_id
+       AND a.source_person_id = p_reporter_person_id
+       AND a.kind = 'STATEMENT'
+       AND a.confirmation_status = 'UNCONFIRMED'
+       AND a.occurred_time_state = 'UNKNOWN'
+       AND left(a.content, char_length('DUA:v1:a1001.impact.sleep:'))
+           = 'DUA:v1:a1001.impact.sleep:'
+       AND pg_input_is_valid(
+             substring(a.content FROM char_length('DUA:v1:a1001.impact.sleep:') + 1),
+             'jsonb'
+           )
+       AND substring(a.content FROM char_length('DUA:v1:a1001.impact.sleep:') + 1)::jsonb
+           = jsonb_build_object(
+               'state', 'KNOWN',
+               'impacted', (p_content->>'impacted')::boolean
+             )
+       AND encode(sha256(convert_to(a.content, 'UTF8')), 'hex')
+           = p_link->>'sourceDigest'
+       AND (a.valid_from IS NULL OR a.valid_from <= clock_timestamp())
+       AND (a.valid_until IS NULL OR a.valid_until > clock_timestamp())
+       AND NOT EXISTS (
+             SELECT 1 FROM public.assertions successor
+              WHERE successor.supersedes_id = a.id
+                AND successor.family_id = p_family_id
+                AND successor.case_id = p_case_id
+           )
+  ) OR NOT EXISTS (
+    SELECT 1
+      FROM public.case_events e
+     WHERE e.id = (p_link->>'sourceEventId')::uuid
+       AND e.family_id = p_family_id
+       AND e.case_id = p_case_id
+       AND e.event_type = 'CASE_DIGITAL_USE_NODE_COMPLETED'
+       AND e.metadata->>'nodeCode' = 'A1001'
+       AND e.metadata->'outputRefs' @> jsonb_build_array(
+             jsonb_build_object('type', 'ASSERTION', 'id', p_link->>'sourceId')
+           )
+       AND e.metadata->>'scenePackageVersion'
+           = p_link->>'sourcePackageVersion'
+       AND e.metadata->>'nodeRevision' ~ '^[1-9][0-9]*$'
+       AND (e.metadata->>'nodeRevision')::integer
+           = (p_link->>'sourceRevision')::integer
+  ) THEN
     RAISE EXCEPTION 'FAMILY_MEMORY_ADMISSION_INVALID' USING ERRCODE = '42501';
   END IF;
 

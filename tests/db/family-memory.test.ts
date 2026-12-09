@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
@@ -277,6 +278,77 @@ describe('Slice 34 Group A — schema, RLS and privileges', () => {
         }
       );
       expect(outcome, write.sql.slice(0, 16)).toBe('42501');
+    }
+  });
+
+  it('refuses direct command calls with unavailable or rewritten sources', async () => {
+    const digest = createHash('sha256').update(source.sourceContent, 'utf8').digest('hex');
+    const linkFor = (sourceId: string, eventId: string) => ({
+      sourceKind: 'EVIDENCE_ASSERTION',
+      sourceId,
+      sourceEventId: eventId,
+      sourceNodeCode: 'A1001',
+      sourcePackageVersion: source.scenePackageVersion,
+      sourceRevision: source.nodeRevision,
+      sourceDigest: digest,
+      occurredTimeState: 'UNKNOWN',
+      confirmationStatus: 'UNCONFIRMED',
+      sourceSubjectPersonId: source.targetPersonId,
+      sourceReporterPersonId: source.manager.personId,
+      sourceFamilyId: source.familyId,
+      sourceCaseId: source.caseId,
+      authorizationKind: 'TECHNICAL_USE_POLICY',
+      authorizationRef: 'forged-direct-call',
+      authorizationValidFrom: new Date().toISOString(),
+      authorizationValidUntil: '',
+    });
+    const attempts = [
+      {
+        content: { state: 'KNOWN', impacted: true },
+        link: linkFor(crypto.randomUUID(), crypto.randomUUID()),
+      },
+      {
+        content: { state: 'KNOWN', impacted: false },
+        link: linkFor(source.assertionId, source.eventId),
+      },
+    ];
+
+    for (const attempt of attempts) {
+      const outcome = await withRlsTransaction(
+        appPool,
+        {
+          familyId: source.familyId,
+          accountId: source.manager.accountId,
+          personId: source.manager.personId,
+          purpose: 'FAMILY_MANAGEMENT',
+        },
+        async (tx) => {
+          try {
+            await tx.query(
+              `SELECT * FROM app.admit_derived_memory(
+                 $1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10::jsonb, $11
+               )`,
+              [
+                crypto.randomUUID(),
+                1,
+                source.familyId,
+                source.caseId,
+                source.manager.personId,
+                source.targetPersonId,
+                JSON.stringify(attempt.content),
+                crypto.randomUUID(),
+                0,
+                JSON.stringify(attempt.link),
+                new Date(),
+              ]
+            );
+            return 'allowed';
+          } catch (error) {
+            return (error as { code?: string }).code;
+          }
+        }
+      );
+      expect(outcome).toBe('42501');
     }
   });
 });

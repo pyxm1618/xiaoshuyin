@@ -39,9 +39,9 @@
       "environment": "real PostgreSQL 18 disposable databases; real app/migrator roles; A-TECH-v1 test-only policy published through app.publish_compliance_feature_policy",
       "result": "PASS",
       "testFiles": 4,
-      "testsPassed": 34,
+      "testsPassed": 35,
       "testsFailed": 0,
-      "observedAt": "2026-12-09T10:14:00Z"
+      "observedAt": "2026-12-09T10:21:00Z"
     },
     "typecheck": {
       "command": "bun run typecheck",
@@ -69,7 +69,7 @@
     },
     "T3402": {
       "status": "COMPLETE",
-      "verification": "tests/db/family-memory.test.ts + tests/integration/family-memory.test.ts; FORCE RLS, app SELECT-only, raw-link and direct-write denial (42501), wrong family/member/target denial, A-TECH-v1 independent 010 policy required",
+      "verification": "tests/db/family-memory.test.ts + tests/integration/family-memory.test.ts; FORCE RLS, app SELECT-only, raw-link, direct-table-write and forged direct protected-command call denial (42501), wrong family/member/target denial, A-TECH-v1 independent 010 policy required",
       "observed": "GREEN"
     },
     "T3403": {
@@ -84,7 +84,7 @@
     },
     "T3405": {
       "status": "COMPLETE",
-      "verification": "db/migrations/078_family_memory_foundation.sql + packages/domain/src/family-memory-schema.ts + db/schema/index.ts projection; exactly two tables, composite keys, one CURRENT unique index, nonempty deferred link assertion, FORCE RLS, finite grants, narrow SECURITY DEFINER commands; fresh and upgrade migration on real PG18",
+      "verification": "db/migrations/078_family_memory_foundation.sql + packages/domain/src/family-memory-schema.ts + db/schema/index.ts projection; exactly two tables, composite keys, one CURRENT unique index, nonempty deferred link assertion, FORCE RLS, finite grants, narrow SECURITY DEFINER commands; app.admit_derived_memory independently rechecks exact source assertion/event existence, subject/reporter/family/case binding, content semantics, SHA256 digest, package/revision and source currentness before writing; fresh and upgrade migration on real PG18",
       "observed": "GREEN"
     },
     "T3406": {

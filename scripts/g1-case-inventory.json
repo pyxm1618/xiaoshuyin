@@ -1823,10 +1823,11 @@
     ["Evidence Core schema (T012)","recorded_at is server-owned (NOT NULL DEFAULT now) on all three tables"],
     ["Evidence Core schema (T012)","source_kind reuses the Slice 1 provenance_source enum (no second taxonomy)"]
   ] },
-  "tests/db/family-memory.test.ts": { "sourceSha256": "cd3518a5c6195d73d9f715504268b35c3616b0a7a422686ad02b2c0aee552ab9", "cases": [
+  "tests/db/family-memory.test.ts": { "sourceSha256": "6341ec1b076c4d6058cb54f1b942a5a5dc3a1b13d123784ab75a737d2f25e47e", "cases": [
     ["Slice 34 Group A — concurrency and version consistency","admits exactly one generation and rejects a stale expected version"],
     ["Slice 34 Group A — concurrency and version consistency","serializes concurrent admissions behind the real owner lock order"],
     ["Slice 34 Group A — schema, RLS and privileges","creates exactly the two owned tables with forced RLS and complete keys"],
+    ["Slice 34 Group A — schema, RLS and privileges","refuses direct command calls with unavailable or rewritten sources"],
     ["Slice 34 Group A — schema, RLS and privileges","refuses raw link disclosure and direct app writes"],
     ["Slice 34 Group A — schema, RLS and privileges","shows owner rows only to the exact reporting actor in the exact family"]
   ] },
