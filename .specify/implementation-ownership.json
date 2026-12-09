@@ -2172,6 +2172,19 @@
       }
     },
     {
+      "id": "a2001-workspace-binding-028",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/a2001-workspace-binding.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "028-task-model-registry-foundation"
+        ]
+      }
+    },
+    {
       "id": "dialogue-run-ingress-service",
       "match": {
         "kind": "EXACT",
