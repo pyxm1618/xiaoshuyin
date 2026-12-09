@@ -669,6 +669,21 @@ function returnReadBarrier() {
   return { promise, release };
 }
 
+function recordReturnReadTransactionEvent(
+  events: Map<pg.Client, string[][]>, client: pg.Client, event: string
+) {
+  const transactions = events.get(client) ?? [];
+  if (event === 'BEGIN') {
+    const current = [event];
+    events.set(client, [...transactions, current]);
+    return current;
+  }
+  const current = transactions.at(-1);
+  if (!current) throw new Error(`No observed BEGIN for ${event}`);
+  current.push(event);
+  return current;
+}
+
 async function awaitReturnReadBarrier(promise: Promise<void>, label: string) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -800,7 +815,9 @@ it('pairs the actual A1001 correction handoff with two-client return reads in bo
         const caseConflict = returnReadBarrier();
         const readerRollback = returnReadBarrier();
         const writerDone = returnReadBarrier();
-        const events = new Map<pg.Client, string[]>();
+        const events = new Map<pg.Client, string[][]>();
+        const readerTransactions: string[][] = [];
+        let writerEvents: string[] | undefined;
         const readerClients = new Set<pg.Client>();
         const lockErrors: string[] = [];
         let writerClient: pg.Client | undefined;
@@ -817,7 +834,7 @@ it('pairs the actual A1001 correction handoff with two-client return reads in bo
               // do not replace any query, authorization, rollback or result.
               if (sql === 'BEGIN' && readerRolledBack && this !== writerClient) await writerDone.promise;
               const result = await originalQuery.apply(this, args);
-              events.set(this, [...events.get(this) ?? [], sql]);
+              recordReturnReadTransactionEvent(events, this, sql);
               if (readerClients.has(this) && sql === 'ROLLBACK') {
                 readerRolledBack = true;
                 readerRollback.release();
@@ -829,6 +846,10 @@ it('pairs the actual A1001 correction handoff with two-client return reads in bo
           if (!writerClient && /INSERT INTO assertions/i.test(text) && values?.[1] === ctx.caseId &&
               String(values?.[13]).startsWith('DUA:v1:a1001.devices:')) {
             writerClient = this;
+            // A pool client may already have served this POST's authentication
+            // transaction. Select the actual writer BEGIN, not its PID lifetime.
+            writerEvents = events.get(this)?.at(-1);
+            expect(writerEvents).toEqual(['BEGIN']);
             return (async () => {
               const { rows: [identity] } = await originalQuery.call(this,
                 'SELECT pg_backend_pid() AS pid, pg_current_xact_id()::text AS xid');
@@ -847,6 +868,11 @@ it('pairs the actual A1001 correction handoff with two-client return reads in bo
             return (async () => {
               const { rows: [identity] } = await originalQuery.call(this,
                 'SELECT pg_backend_pid() AS pid, pg_current_xact_id()::text AS xid');
+              // Bind this attempt's observed BEGIN to the same actual Case-lock
+              // transaction identity; retain separate preceding auth traces.
+              const currentEvents = events.get(this)?.at(-1);
+              expect(currentEvents).toEqual(['BEGIN']);
+              readerTransactions.push(currentEvents!);
               readerAttempts.push({ ...identity, nowait: /FOR UPDATE NOWAIT/i.test(text) });
               const attempt = readerAttempts.length;
               if (writerFirst && attempt === 1) {
@@ -940,12 +966,12 @@ it('pairs the actual A1001 correction handoff with two-client return reads in bo
           expect(readerAttempts.every((attempt) => attempt.nowait)).toBe(true);
           expect(writerIdentity!.pid).not.toBe(readerAttempts[0]!.pid);
           expect(releases).toEqual([{ committed: true, attempts: writerFirst ? 2 : 1 }]);
-          const readEvents = [...readerClients].flatMap((client) => events.get(client) ?? []);
+          const readEvents = readerTransactions.flat();
           expect(readEvents).toEqual(writerFirst ? ['BEGIN', 'ROLLBACK', 'BEGIN', 'COMMIT'] : ['BEGIN', 'COMMIT']);
-          expect(events.get(writerClient!)).toEqual(['BEGIN', 'COMMIT']);
+          expect(writerEvents).toEqual(['BEGIN', 'COMMIT']);
           console.info('R2 verified A1001 handoff ordering', JSON.stringify({
             order: writerFirst ? 'WRITER_FIRST' : 'READ_FIRST', writer: writerIdentity,
-            readAttempts: readerAttempts, waitEdge, readEvents, lockErrors,
+            readAttempts: readerAttempts, waitEdge, readEvents, readerTransactions, writerEvents, lockErrors,
             readStatus: readResult!.statusCode, writerStatus: writeResult!.statusCode,
           }));
         } finally {
