@@ -5264,7 +5264,7 @@
     ["OpenAPI semantic normalizer (T097)","keeps const-only, nullable+const and a true null union pairwise distinct"],
     ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "8b1a874553945e7cb596145e4b0442b4f0a427057d91f0cb4428121ac21b93fd", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "c793c29f2e43af5940d0f4ebdb33f1bc69c34b940270239b25565ae95735cd53", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],
