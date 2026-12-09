@@ -127,12 +127,19 @@ function readCurrent(): Readonly<{
   const digest = createHash('sha256').update(credential).digest();
   if (!timingSafeEqual(digest, Buffer.from(credentialSha256, 'hex'))) return refuse('CREDENTIAL_MISMATCH');
 
+  const metadata = {
+    ...route, authorizationId, configurationVersion, sourceVersion, credentialVersion,
+    workspace, endpoint, validFrom, validUntil,
+  };
+  // Configured identifiers are public metadata. Reject accidental copies of secret material.
+  if (Object.values(metadata).some(value =>
+    value.includes(credential) || value.toLowerCase().includes(credentialSha256))) {
+    return refuse('INVALID_CONFIGURATION');
+  }
+
   return {
     status: 'CURRENT',
-    metadata: {
-      ...route, authorizationId, configurationVersion, sourceVersion, credentialVersion,
-      workspace, endpoint, validFrom, validUntil,
-    },
+    metadata,
     credential,
     fingerprint: createHash('sha256').update(JSON.stringify(fields.map(field => record[field]))).digest('hex'),
   };

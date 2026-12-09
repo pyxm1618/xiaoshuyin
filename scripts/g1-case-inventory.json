@@ -441,6 +441,31 @@
     ["synthetic professional retrieval observations","validates the actual A fusion cap across complete native windows"],
     ["synthetic professional retrieval observations","validates the actual B fusion cap across complete native windows"]
   ] },
+  "tests/ai/a2001-workspace-binding.test.ts": { "sourceSha256": "94293108093bcd614e34efbfdae93cf677c92d62a286923013fd90e9c381ce7c", "cases": [
+    ["A2001 workspace binding (offline)","applies a start-inclusive and end-exclusive window on both reads"],
+    ["A2001 workspace binding (offline)","issues immutable metadata and resolves only an issued binding"],
+    ["A2001 workspace binding (offline)","rechecks revocation, all configuration identity fields, and both sides of a key rotation"],
+    ["A2001 workspace binding (offline)","refuses identifiers and workspace metadata carrying the fixture key or digest"],
+    ["A2001 workspace binding (offline)","rejects absent or malformed configuration (0)"],
+    ["A2001 workspace binding (offline)","rejects absent or malformed configuration (1)"],
+    ["A2001 workspace binding (offline)","rejects absent or malformed configuration (2)"],
+    ["A2001 workspace binding (offline)","rejects absent or malformed configuration (3)"],
+    ["A2001 workspace binding (offline)","rejects absent or malformed configuration (4)"],
+    ["A2001 workspace binding (offline)","rejects absent or malformed configuration (5)"],
+    ["A2001 workspace binding (offline)","rejects invalid dataClass"],
+    ["A2001 workspace binding (offline)","rejects invalid endpoint"],
+    ["A2001 workspace binding (offline)","rejects invalid provider"],
+    ["A2001 workspace binding (offline)","rejects invalid purpose"],
+    ["A2001 workspace binding (offline)","rejects invalid region"],
+    ["A2001 workspace binding (offline)","rejects invalid revision"],
+    ["A2001 workspace binding (offline)","rejects invalid routeVersion"],
+    ["A2001 workspace binding (offline)","rejects invalid taskRole"],
+    ["A2001 workspace binding (offline)","rejects invalid unexpected"],
+    ["A2001 workspace binding (offline)","rejects invalid validFrom"],
+    ["A2001 workspace binding (offline)","rejects invalid validUntil"],
+    ["A2001 workspace binding (offline)","rejects invalid validUntil"],
+    ["A2001 workspace binding (offline)","rejects invalid workspace"]
+  ] },
   "tests/ai/context-builder-selection.test.ts": { "sourceSha256": "e1aac82560b147b39bac3c65bae8f59c250d805e78cb57d190effe2a0d4eafa1", "cases": [
     ["T2902/T2903 context selection mechanics","blocks conflicting versions even if one would be removable"],
     ["T2902/T2903 context selection mechanics","distinguishes an authorized empty read from non-applicability and policy-allowed omissions"],
@@ -1436,10 +1461,11 @@
     ["Slice 21 bounded Audit 2 evidence regression","S21-A2-06 rejects invalid index 0.5"],
     ["Slice 21 bounded Audit 2 evidence regression","S21-A2-06 rejects invalid index 9007199254740992"]
   ] },
-  "tests/architecture/task-model-registry-boundary.test.ts": { "sourceSha256": "ff22f479f3a60181a238b0971c81e485afb14615fc5b3db7faea18c4058475f2", "cases": [
+  "tests/architecture/task-model-registry-boundary.test.ts": { "sourceSha256": "422d0e136cd424215d136febbc62f459324bee436b19d5cae84513c2817df778", "cases": [
     ["T2806 task-model registry architecture boundary","contains exactly the three admitted source files"],
+    ["T2806 task-model registry architecture boundary","keeps A2001 configuration and credential access out of business entry points"],
     ["T2806 task-model registry architecture boundary","keeps public exports explicit so internal comparison types cannot leak through a barrel"],
-    ["T2806 task-model registry architecture boundary","permits A1 type bindings and the exact P1 public resolver import only"],
+    ["T2806 task-model registry architecture boundary","permits A1 type bindings and the exact P1 and workspace public resolver imports"],
     ["T2806 task-model registry architecture boundary","rejects registry runtime loading, internal types and unadmitted type bindings"],
     ["T2806 task-model registry architecture boundary","restricts dependency edges to registry metadata and SHA-256 and forbids runtime loading or I/O"]
   ] },

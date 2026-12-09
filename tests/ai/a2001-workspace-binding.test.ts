@@ -85,6 +85,25 @@ describe('A2001 workspace binding (offline)', () => {
     expect(resolveA2001WorkspaceBinding()).toEqual({ status: 'REFUSED', reason });
   });
 
+  it('refuses identifiers and workspace metadata carrying the fixture key or digest', () => {
+    const binding = issuedBinding();
+    for (const overrides of [
+      { authorizationId: key },
+      { credentialVersion: 'sha256:' + credentialSha256.toUpperCase() },
+      { sourceVersion: 'source-' + key + '-v1' },
+      {
+        workspace: key,
+        endpoint: 'https://' + key + '.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions',
+      },
+    ]) {
+      configure(overrides);
+      const refusal = { status: 'REFUSED', reason: 'INVALID_CONFIGURATION' };
+      expect(resolveA2001WorkspaceBinding().status).toBe(refusal.status);
+      expect(resolveA2001WorkspaceBinding()).toEqual(refusal);
+      expect(resolveA2001WorkspaceCredential(binding)).toEqual(refusal);
+    }
+  });
+
   it('applies a start-inclusive and end-exclusive window on both reads', () => {
     const binding = issuedBinding();
     for (const now of [Date.parse(validFrom) - 1, Date.parse(validUntil)]) {
