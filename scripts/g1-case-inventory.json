@@ -1410,7 +1410,7 @@
     ["Slice 8 single authoritative implementation (static)","keeps the canonical Family -> Case -> Problem Formulation lock order"],
     ["Slice 8 single authoritative implementation (static)","public commands keep owning the RLS transaction and delegate to the core"]
   ] },
-  "tests/architecture/referral-boundary.test.ts": { "sourceSha256": "46c3d3b8344ec5522525276a47a03a3451654183c05a79303fae1ea9d94123ab", "cases": [
+  "tests/architecture/referral-boundary.test.ts": { "sourceSha256": "1888a000156e8b156c48e53a2569b964236e45d0e8a907f68afca03ef921b162", "cases": [
     ["Referral domain export boundary (T3504)","declares the transition graph exactly once"],
     ["Referral domain export boundary (T3504)","exports all six frozen command entrypoints"],
     ["Referral domain export boundary (T3504)","exports no low-level persistence writer"],
@@ -5645,13 +5645,13 @@
     ["Phase 5 / Production Readiness E — Startup & WeChat fail-closed boundary","keeps WeChat login strictly fail-closed on upstream failure in production"],
     ["Phase 5 / Production Readiness E — Startup & WeChat fail-closed boundary","matches Dockerfile runner Node patch version with root package.json and CI baseline"]
   ] },
-  "tests/integration/referral-openapi.test.ts": { "sourceSha256": "370519457c31803d7f49d4e031a013569e205064beb5d39161cc349227777bd2", "cases": [
-    ["Slice 35 Group I Referral route surface","declares only strict bodies and the frozen response statuses"],
-    ["Slice 35 Group I Referral route surface","keeps all three Staff Referral commands unwired in Group I"],
-    ["Slice 35 Group I Referral route surface","prepares strict Staff schemas without registering Staff handlers or prescribing attempt counts"],
-    ["Slice 35 Group I Referral route surface","registers exactly the four Group I user operations"]
+  "tests/integration/referral-openapi.test.ts": { "sourceSha256": "ac5e863be2ae534caf1cd9d5e0d710574eee8f59e10a0c3383adccd78df5a7bf", "cases": [
+    ["Slice 35 Referral route surface","binds each Staff route to its strict locator schema and response statuses"],
+    ["Slice 35 Referral route surface","declares only strict bodies and the frozen response statuses"],
+    ["Slice 35 Referral route surface","registers exactly the seven frozen operations"],
+    ["Slice 35 Referral route surface","uses strict Staff schemas without prescribing attempt counts"]
   ] },
-  "tests/integration/referral.test.ts": { "sourceSha256": "de31e5c2d6d6a4c479da6b6a60bb64fc3f41814af487c14a1b7dae1c03a9c82c", "cases": [
+  "tests/integration/referral.test.ts": { "sourceSha256": "7b6a73d6da0034253d7ac12acc5a90f0be0947985854088dddcb80311bfb04a8", "cases": [
     ["Slice 35 Group I user Referral HTTP","allows a currently admitted Referral while Safety Hold keeps the Case unchanged"],
     ["Slice 35 Group I user Referral HTTP","creates, reads, accepts and declines with truthful receipts and ETags"],
     ["Slice 35 Group I user Referral HTTP","decline remains lawful after refusal and does not resurrect or duplicate events"],
@@ -5669,7 +5669,8 @@
     ["Slice 35 Group I user Referral HTTP","rolls back the entire acceptance when case_events rejects its write"],
     ["Slice 35 Group I user Referral HTTP","rolls back the entire acceptance when idempotency_keys rejects its write"],
     ["Slice 35 Group I user Referral HTTP","uses the current offer policy and withholds details or replays when policy applicability is unknown"],
-    ["Slice 35 Group I user Referral HTTP","waits for current account authority and suppresses a committed receipt after epoch revocation"]
+    ["Slice 35 Group I user Referral HTTP","waits for current account authority and suppresses a committed receipt after epoch revocation"],
+    ["authorizes the Staff Referral endpoint only with current C3 authority for its Case"]
   ] },
   "tests/integration/runtime-env.test.ts": { "sourceSha256": "cff375cc959a5be6f72b80500bc7013a2f2bf6e1ba948393dc50a757f5098b72", "cases": [
     ["Production runtime env boundary (F1)","participation TTL runtime accepts the same integer-like coercion as env schema"],

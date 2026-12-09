@@ -9,6 +9,7 @@
       "implementationPaths": [
         "apps/server/api/src/app.ts",
         "apps/server/api/src/authz.ts",
+        "apps/server/api/src/openapi-spec.ts",
         "apps/server/api/src/plugins/error-handler.ts",
         "apps/server/api/src/routes/referrals.ts",
         "apps/server/api/src/services/referrals.ts",
@@ -19,7 +20,9 @@
         "packages/domain/src/idempotency.ts",
         "packages/domain/src/index.ts",
         "packages/domain/src/referral-schema.ts",
-        "packages/domain/src/referral.ts"
+        "packages/domain/src/referral.ts",
+        "packages/generated/openapi.d.ts",
+        "packages/generated/openapi.json"
       ]
     }
   ]

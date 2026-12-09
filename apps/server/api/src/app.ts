@@ -47,6 +47,7 @@ import {
   type ApprovedRuleEvaluation,
   type OpaqueEvidenceReference,
   type ReferralResourceSource,
+  type ReferralEvidenceSource,
   type SafetyCaseSnapshot,
 } from '@xiaoshuyin/domain';
 import { withIdentityTransaction, withRlsTransaction } from './db/tx.js';
@@ -854,6 +855,7 @@ export interface BuildAppOptions {
    */
   referral?: {
     resourceSource?: (tx: pg.PoolClient) => ReferralResourceSource;
+    evidenceSource?: (tx: pg.PoolClient) => ReferralEvidenceSource;
   };
 }
 

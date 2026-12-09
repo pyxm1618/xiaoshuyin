@@ -11,6 +11,8 @@ import type pg from 'pg';
 import {
   createPersistedReferralResourceSource,
   hashPayload,
+  type ReferralEvidenceRef,
+  type ReferralEvidenceSource,
   type ReferralResourceSource,
 } from '@xiaoshuyin/domain';
 
@@ -139,7 +141,24 @@ export async function seedReferralResources(client: FixtureWriter): Promise<void
      );
      GRANT USAGE ON SCHEMA referral_fixture TO xiaoshuyin_app;
      GRANT SELECT ON referral_fixture.resource_approvals, referral_fixture.case_scopes
-       TO xiaoshuyin_app;`
+       TO xiaoshuyin_app;
+     CREATE TABLE IF NOT EXISTS referral_fixture.occurrence_permissions (
+       id uuid PRIMARY KEY, case_id uuid NOT NULL, family_id uuid NOT NULL,
+       resource_id uuid NOT NULL, resource_version integer NOT NULL,
+       valid_from timestamptz NOT NULL, valid_until timestamptz,
+       use_revoked_at timestamptz
+     );
+     CREATE TABLE IF NOT EXISTS referral_fixture.occurrences (
+       id uuid PRIMARY KEY, permission_id uuid NOT NULL REFERENCES referral_fixture.occurrence_permissions,
+       referral_id uuid NOT NULL, case_id uuid NOT NULL, family_id uuid NOT NULL,
+       resource_id uuid NOT NULL, resource_version integer NOT NULL,
+       recorded_by uuid NOT NULL, occurred_at timestamptz NOT NULL,
+       kind text NOT NULL, observed_outcome text NOT NULL, method text NOT NULL, target text NOT NULL
+     );
+     GRANT SELECT ON referral_fixture.occurrence_permissions, referral_fixture.occurrences TO xiaoshuyin_app;
+     GRANT UPDATE (use_revoked_at) ON referral_fixture.occurrence_permissions TO xiaoshuyin_app;
+     GRANT UPDATE (valid_until) ON referral_fixture.resource_approvals TO xiaoshuyin_app;
+     GRANT UPDATE (audience) ON referral_fixture.case_scopes TO xiaoshuyin_app;`
   );
 
   for (const resource of referralFixture.resources) await insertResourceFixture(client, resource);
@@ -163,6 +182,80 @@ export async function seedReferralResources(client: FixtureWriter): Promise<void
       ]
     );
   }
+}
+
+const OCCURRENCE_SOURCE = 'referral-technical-occurrence-v1';
+
+export async function seedReferralOccurrence(
+  client: FixtureWriter,
+  scope: {
+    caseId: string; familyId: string; referralId: string; resourceId: string; resourceVersion: number;
+    recordedBy: string; kind: 'CONTACT' | 'HANDOFF' | 'SEND_ONLY'; outcome: 'UNKNOWN' | 'CONNECTED' | 'FAILED';
+  },
+): Promise<{ reference: ReferralEvidenceRef; permissionId: string }> {
+  const id = crypto.randomUUID();
+  const permissionId = crypto.randomUUID();
+  const { caseId, familyId, referralId, resourceId, resourceVersion, recordedBy, kind, outcome } = scope;
+  await client.query(
+    `INSERT INTO referral_fixture.occurrence_permissions
+     VALUES ($1, $2, $3, $4, $5, clock_timestamp() - interval '1 minute', NULL, NULL)`,
+    [permissionId, caseId, familyId, resourceId, resourceVersion],
+  );
+  await client.query(
+    `INSERT INTO referral_fixture.occurrences
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, clock_timestamp(), $9, $10, 'test-telephone', 'test-service')`,
+    [id, permissionId, referralId, caseId, familyId, resourceId, resourceVersion, recordedBy, kind, outcome],
+  );
+  return { reference: { sourceId: OCCURRENCE_SOURCE, recordId: id, recordVersion: '1' }, permissionId };
+}
+
+export function referralTestEvidenceSource(tx: pg.PoolClient): ReferralEvidenceSource {
+  return {
+    async resolve({ use, reference, referral, actorAccountId }) {
+      if (reference.sourceId !== OCCURRENCE_SOURCE) return { status: 'UNAVAILABLE' };
+      if (reference.recordVersion !== '1' || !/^[a-f0-9-]{36}$/i.test(reference.recordId)) return { status: 'INVALID' };
+      const { rows: [row] } = await tx.query<{
+        occurred_at: Date; valid_until: Date | null; kind: string; observed_outcome: string;
+      }>(
+        `SELECT e.occurred_at, p.valid_until, e.kind, e.observed_outcome
+         FROM referral_fixture.occurrences e
+         JOIN referral_fixture.occurrence_permissions p ON p.id = e.permission_id
+           AND (p.case_id, p.family_id, p.resource_id, p.resource_version)
+             = (e.case_id, e.family_id, e.resource_id, e.resource_version)
+         JOIN referral_fixture.resource_approvals ap
+           ON (ap.resource_id, ap.resource_version) = (e.resource_id, e.resource_version)
+         JOIN referral_fixture.case_scopes s ON (s.case_id, s.family_id) = (e.case_id, e.family_id)
+           AND (s.audience, s.region, s.purpose) = (ap.audience, ap.region, ap.purpose)
+         WHERE e.id::text = $1 AND e.referral_id = $2 AND e.case_id = $3
+           AND e.family_id = $4 AND e.resource_id = $5 AND e.resource_version = $6
+           AND (e.recorded_by = $7 OR $8 = 'VERIFY_CURRENT_HANDOFF')
+           AND e.method <> '' AND e.target <> ''
+           AND p.use_revoked_at IS NULL AND p.valid_from <= e.occurred_at
+           AND (p.valid_until IS NULL OR p.valid_until > clock_timestamp())
+           AND ap.valid_from <= e.occurred_at
+           AND (ap.valid_until IS NULL OR ap.valid_until > e.occurred_at)
+         FOR SHARE OF p, ap, s`,
+        [reference.recordId, referral.id, referral.caseId, referral.familyId, referral.resourceId,
+          referral.resourceVersion, actorAccountId, use],
+      );
+      if (!row) return { status: 'INVALID' };
+      let outcome: 'ATTEMPTED' | 'FAILED' | 'CONNECTED';
+      if (row.kind === 'CONTACT' && use === 'RECORD_CONTACTED') outcome = 'ATTEMPTED';
+      else if (row.kind === 'CONTACT' && use === 'MARK_UNREACHABLE' && row.observed_outcome === 'FAILED') outcome = 'FAILED';
+      else if (row.kind === 'HANDOFF' && row.observed_outcome === 'CONNECTED' &&
+               (use === 'RECORD_CONNECTED' || use === 'VERIFY_CURRENT_HANDOFF')) outcome = 'CONNECTED';
+      else return { status: 'INVALID' };
+      return {
+        status: 'VERIFIED',
+        validUntil: row.valid_until,
+        proof: {
+          evidence: reference, outcome, occurredAt: row.occurred_at.toISOString(),
+          referralId: referral.id, caseId: referral.caseId,
+          resourceId: referral.resourceId, resourceVersion: referral.resourceVersion,
+        },
+      };
+    },
+  };
 }
 
 export async function seedReferralResourceScope(

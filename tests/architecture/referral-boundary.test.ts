@@ -40,6 +40,7 @@ const ALLOWED_EXPORTS = new Set<string>([
   'createUnavailableReferralResourceSource',
   'createPersistedReferralResourceSource',
   'createProductionExceptionSupportSource',
+  'readReferralHandoffReference',
   'listReferralsForCase',
   'getReferral',
 ]);

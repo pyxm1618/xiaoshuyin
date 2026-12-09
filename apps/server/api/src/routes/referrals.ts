@@ -1,9 +1,8 @@
 /**
- * Slice 35 — Referral transport (Group I: user read + three user decisions).
+ * Slice 35 — Referral transport.
  *
  * Strict Zod, Idempotency-Key on every POST, If-Match expected version, and
- * no-store responses. Staff routes stay fail-closed: their contracts are
- * frozen in `@xiaoshuyin/contracts`, but no handler is registered in Group I.
+ * no-store responses.
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type pg from 'pg';
@@ -14,8 +13,10 @@ import {
   ReferralCommandRequest,
   ReferralListResponse,
   ReferralReceiptResponse,
+  StaffReferralConnectedRequest,
+  StaffReferralContactedRequest,
+  StaffReferralUnreachableRequest,
 } from '../../../../../packages/contracts/src/referral-schemas.js';
-import type { ReferralResourceSource } from '@xiaoshuyin/domain';
 import { verifyToken } from '../auth/session-token.js';
 import { readIdempotencyKey } from '../idempotency.js';
 import { toHttpError } from '../plugins/error-handler.js';
@@ -24,6 +25,8 @@ import {
   createReferralForCase,
   declineReferralForCase,
   listReferrals,
+  recordStaffReferralDecision,
+  type ReferralServiceDeps,
   type ReferralServiceActor,
   type ReferralServiceResult,
 } from '../services/referrals.js';
@@ -87,19 +90,61 @@ function send(reply: FastifyReply, result: ReferralServiceResult) {
   return reply.status(result.status).send(result.body);
 }
 
-export interface RegisterReferralRoutesOptions {
-  resourceSource?: (tx: import('pg').PoolClient) => ReferralResourceSource;
-}
-
 export function registerReferralRoutes(
   app: FastifyInstance,
   pool: pg.Pool,
   sessionSecret: string,
-  options: RegisterReferralRoutesOptions = {}
+  options: ReferralServiceDeps = {}
 ): void {
   async function authenticateReferral(req: FastifyRequest, reply: FastifyReply) {
     reply.header('Cache-Control', 'no-store');
     await app.authenticate(req);
+  }
+
+  const staffRoutes = [
+    { path: 'contacted', operationId: 'recordReferralContacted', schema: StaffReferralContactedRequest },
+    { path: 'connected', operationId: 'recordReferralConnected', schema: StaffReferralConnectedRequest },
+    { path: 'unreachable', operationId: 'markReferralUnreachable', schema: StaffReferralUnreachableRequest },
+  ] as const;
+  for (const route of staffRoutes) {
+    app.post(`/api/v1/staff/cases/:id/referrals/:referralId/${route.path}`, {
+      onRequest: authenticateReferral,
+      schema: {
+        operationId: route.operationId,
+        tags: CASE_TAG,
+        security: BEARER_SECURITY,
+        params: CaseReferralParams,
+        body: route.schema,
+        response: {
+          200: ReferralReceiptResponse,
+          401: UnauthenticatedError,
+          403: ErrorSchema,
+          404: ErrorSchema,
+          409: ErrorSchema,
+          422: ErrorSchema,
+          500: InternalError,
+          503: ErrorSchema,
+        },
+      },
+    }, async (req, reply) => {
+      const actor = actorOf(req, sessionSecret);
+      const params = req.params as { id: string; referralId: string };
+      const expectedVersion = readIfMatch(req, 'referral');
+      const idempotencyKey = readIdempotencyKey(req);
+      const decision = route.path === 'contacted'
+        ? { command: 'RECORD_CONTACTED' as const, reference: route.schema.parse(req.body).evidenceRef }
+        : route.path === 'connected'
+          ? { command: 'RECORD_CONNECTED' as const, reference: route.schema.parse(req.body).handoffEvidenceRef }
+          : { command: 'MARK_UNREACHABLE' as const, references: route.schema.parse(req.body).evidenceRefs };
+      return send(reply, await recordStaffReferralDecision(pool, {
+        actor,
+        caseId: params.id.toLowerCase(),
+        referralId: params.referralId.toLowerCase(),
+        expectedVersion,
+        idempotencyKey,
+        ...decision,
+      }, options));
+    });
   }
 
   app.get(

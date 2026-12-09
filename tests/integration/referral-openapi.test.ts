@@ -1,8 +1,5 @@
 /**
- * Slice 35 Group I — real registered route/schema surface.
- *
- * Group I intentionally wires only the user GET + three POST decisions; the
- * three Staff commands stay contract-frozen but fail-closed (no handler).
+ * Slice 35 — real registered route/schema surface.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ZodTypeAny } from 'zod';
@@ -21,7 +18,7 @@ interface CapturedRoute {
   response: Record<string, unknown>;
 }
 
-describe('Slice 35 Group I Referral route surface', () => {
+describe('Slice 35 Referral route surface', () => {
   const routes = new Map<string, CapturedRoute>();
   let app: Awaited<ReturnType<typeof buildApp>>;
 
@@ -55,12 +52,15 @@ describe('Slice 35 Group I Referral route surface', () => {
     await app.close();
   });
 
-  it('registers exactly the four Group I user operations', () => {
+  it('registers exactly the seven frozen operations', () => {
     expect([...routes.keys()].sort()).toEqual([
       'GET /api/v1/cases/:id/referrals',
       'POST /api/v1/cases/:id/referrals',
       'POST /api/v1/cases/:id/referrals/:referralId/accept',
       'POST /api/v1/cases/:id/referrals/:referralId/decline',
+      'POST /api/v1/staff/cases/:id/referrals/:referralId/connected',
+      'POST /api/v1/staff/cases/:id/referrals/:referralId/contacted',
+      'POST /api/v1/staff/cases/:id/referrals/:referralId/unreachable',
     ]);
     expect(
       [...routes.values()].map((route) => route.operationId).sort()
@@ -69,19 +69,27 @@ describe('Slice 35 Group I Referral route surface', () => {
       'createReferral',
       'declineReferral',
       'listCaseReferrals',
+      'markReferralUnreachable',
+      'recordReferralConnected',
+      'recordReferralContacted',
     ]);
   });
 
-  it('keeps all three Staff Referral commands unwired in Group I', () => {
-    for (const suffix of ['/contacted', '/connected', '/unreachable']) {
-      expect(
-        [...routes.keys()].some((key) => key.endsWith(suffix)),
-        suffix
-      ).toBe(false);
+  it('binds each Staff route to its strict locator schema and response statuses', () => {
+    for (const [suffix, schema] of [
+      ['contacted', StaffReferralContactedRequest],
+      ['connected', StaffReferralConnectedRequest],
+      ['unreachable', StaffReferralUnreachableRequest],
+    ] as const) {
+      const route = routes.get(`POST /api/v1/staff/cases/:id/referrals/:referralId/${suffix}`);
+      expect(route?.body).toBe(schema);
+      expect(Object.keys(route?.response ?? {}).sort()).toEqual(
+        ['200', '401', '403', '404', '409', '422', '500', '503'].sort()
+      );
     }
   });
 
-  it('prepares strict Staff schemas without registering Staff handlers or prescribing attempt counts', () => {
+  it('uses strict Staff schemas without prescribing attempt counts', () => {
     const evidence = { sourceId: 'source', recordId: 'record-1', recordVersion: '1' };
     expect(StaffReferralContactedRequest.safeParse({ evidenceRef: evidence }).success).toBe(true);
     expect(StaffReferralContactedRequest.safeParse({ evidenceRef: evidence, actor: 'other' }).success).toBe(false);

@@ -8,13 +8,17 @@ import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../../apps/server/api/src/app.js';
+import { verifyToken } from '../../apps/server/api/src/auth/session-token.js';
+import { readReferralFacts, verifyCurrentHandoff } from '../../apps/server/api/src/services/referrals.js';
 import { auth, commandHeaders, createConsentRequest, createFamily, createMember, grantConsent, loginWithLabel } from '../setup/api.js';
 import { createCase } from '../setup/participation.js';
 import { createGoalResponsibilityTestDatabase } from '../setup/goal-responsibility-database.js';
 import {
   publishReferralOfferPolicy,
   referralFixtureResource,
+  referralTestEvidenceSource,
   referralTestResourceSource,
+  seedReferralOccurrence,
   seedReferralResources,
   seedReferralResourceScope,
   withdrawReferralTestResource,
@@ -36,7 +40,7 @@ beforeAll(async () => {
   await seedReferralResources(migrator);
   await publishReferralOfferPolicy(migrator);
   app = await buildApp({
-    referral: { resourceSource: referralTestResourceSource },
+    referral: { resourceSource: referralTestResourceSource, evidenceSource: referralTestEvidenceSource },
   });
   await app.ready();
   productionApp = await buildApp();
@@ -83,6 +87,184 @@ async function newScenario(
     caseVersion: body.version,
   };
 }
+
+it('authorizes the Staff Referral endpoint only with current C3 authority for its Case', async () => {
+  const scenario = await newScenario();
+  const otherCase = await newScenario();
+  const staff = await loginWithLabel(app, `s35-staff-${randomUUID()}`);
+  const operator = await loginWithLabel(app, `s35-operator-${randomUUID()}`);
+  const created = await app.inject({
+    method: 'POST',
+    url: `/api/v1/cases/${scenario.caseId}/referrals`,
+    headers: createHeaders(scenario.token, scenario.caseVersion),
+    payload: {
+      resourceId: referralFixtureResource('approved-current').resourceId,
+      resourceVersion: referralFixtureResource('approved-current').resourceVersion,
+    },
+  });
+  expect(created.statusCode, created.body).toBe(201);
+  const referralId = created.json().id as string;
+  const staffRecord = (
+    caseId: string, token: string, path: string, version: number, payload: object,
+    key = `s35-staff-${randomUUID()}`, targetReferralId = referralId,
+  ) => app.inject({
+    method: 'POST',
+    url: `/api/v1/staff/cases/${caseId}/referrals/${targetReferralId}/${path}`,
+    headers: { ...auth(token), 'idempotency-key': key, 'if-match': `"referral-v${version}"` },
+    payload,
+  });
+  const contacted = (caseId: string, token: string) => staffRecord(caseId, token, 'contacted', 1, {
+    evidenceRef: { sourceId: 'technical-test', recordId: 'not-admitted', recordVersion: '1' },
+  });
+  await adminPool.query(
+    `INSERT INTO staff_assignments
+       (account_id, person_id, capability, scope_type, granted_by_account_id, valid_from)
+     VALUES ($1, $2, 'SERVICE_CONTROL', 'GLOBAL', $1, clock_timestamp())`,
+    [operator.accountId, operator.personId]
+  );
+  const grant = (payload: object) => app.inject({
+    method: 'POST',
+    url: '/api/v1/staff/capability-grants',
+    headers: commandHeaders(operator.token),
+    payload,
+  });
+  const authority = {
+    accountId: staff.accountId,
+    personId: staff.personId,
+    capability: 'EXCEPTION_SUPPORT',
+    validFrom: new Date(Date.now() - 60_000).toISOString(),
+    validUntil: null,
+  };
+  expect((await contacted(scenario.caseId, scenario.token)).json()).toMatchObject({ code: 'CASE_NOT_FOUND' });
+  const parent = await grant({ ...authority, scope: 'GLOBAL' });
+  expect(parent.statusCode, parent.body).toBe(200);
+  expect((await contacted(scenario.caseId, staff.token)).json()).toMatchObject({ code: 'CASE_NOT_FOUND' });
+  const assignment = await grant({
+    ...authority,
+    scope: 'CASE',
+    caseId: scenario.caseId,
+    familyId: scenario.familyId,
+    parentGrantId: parent.json().id,
+  });
+  expect(assignment.statusCode, assignment.body).toBe(200);
+  const authorized = await contacted(scenario.caseId, staff.token);
+  expect(authorized.statusCode, authorized.body).toBe(503);
+  expect(authorized.json()).toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+  expect(authorized.headers['cache-control']).toBe('no-store');
+  expect((await contacted(otherCase.caseId, staff.token)).json()).toMatchObject({ code: 'CASE_NOT_FOUND' });
+  const accepted = await app.inject({
+    method: 'POST',
+    url: `/api/v1/cases/${scenario.caseId}/referrals/${referralId}/accept`,
+    headers: { ...commandHeaders(scenario.token), 'if-match': '"referral-v1"' },
+    payload: {},
+  });
+  expect(accepted.statusCode, accepted.body).toBe(200);
+  const { resourceId, resourceVersion } = referralFixtureResource('approved-current');
+  const scope = { ...scenario, referralId, resourceId, resourceVersion, recordedBy: staff.accountId };
+  const sendOnly = await seedReferralOccurrence(migrator, { ...scope, kind: 'SEND_ONLY', outcome: 'FAILED' });
+  const wrong = await staffRecord(scenario.caseId, staff.token, 'contacted', 2, { evidenceRef: sendOnly.reference });
+  expect(wrong.statusCode, wrong.body).toBe(422);
+  const attempt = await seedReferralOccurrence(migrator, { ...scope, kind: 'CONTACT', outcome: 'UNKNOWN' });
+  const handoff = await seedReferralOccurrence(migrator, { ...scope, kind: 'HANDOFF', outcome: 'CONNECTED' });
+  const premature = await staffRecord(scenario.caseId, staff.token, 'connected', 2, { handoffEvidenceRef: handoff.reference });
+  expect(premature.statusCode, premature.body).toBe(409);
+  const attemptKey = randomUUID();
+  const recorded = await staffRecord(scenario.caseId, staff.token, 'contacted', 2, { evidenceRef: attempt.reference }, attemptKey);
+  expect(recorded.statusCode, recorded.body).toBe(200);
+  expect(recorded.json()).toMatchObject({ id: referralId, status: 'CONTACTED', version: 3 });
+  const replay = await staffRecord(scenario.caseId, staff.token, 'contacted', 2, { evidenceRef: attempt.reference }, attemptKey);
+  expect(replay.json()).toEqual(recorded.json());
+  const connected = await staffRecord(scenario.caseId, staff.token, 'connected', 3, { handoffEvidenceRef: handoff.reference });
+  expect(connected.statusCode, connected.body).toBe(200);
+  expect(connected.json()).toMatchObject({ id: referralId, status: 'CONNECTED', version: 4 });
+
+  const token = verifyToken(scenario.token, TEST_SESSION_SECRET, -1)!;
+  const input = {
+    actor: { accountId: scenario.accountId, personId: scenario.personId, sessionEpoch: token.epoch, expiresAt: token.exp * 1000 },
+    familyId: scenario.familyId, caseId: scenario.caseId, referralId, expectedVersion: 4,
+    action: 'REFERRAL_READ' as const, purpose: 'FAMILY_MANAGEMENT' as const,
+  };
+  const deps = { resourceSource: referralTestResourceSource, evidenceSource: referralTestEvidenceSource };
+  const runtimePool = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
+  try {
+    await expect(verifyCurrentHandoff(runtimePool, input, deps)).resolves.toEqual({
+      resultKind: 'VERIFIED', reference: handoff.reference, version: 4,
+    });
+    await expect(verifyCurrentHandoff(runtimePool, { ...input, expectedVersion: 3 }, deps)).resolves.toEqual({
+      resultKind: 'UNKNOWN',
+    });
+    await expect(readReferralFacts(runtimePool, { ...input, familyId: otherCase.familyId }, deps)).resolves.toEqual({
+      resultKind: 'DENIED',
+    });
+    await migrator.query(
+      'UPDATE referral_fixture.occurrence_permissions SET use_revoked_at = clock_timestamp() WHERE id = $1',
+      [handoff.permissionId],
+    );
+    await expect(verifyCurrentHandoff(runtimePool, input, deps)).resolves.toEqual({ resultKind: 'UNKNOWN' });
+    const denied = await app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${scenario.caseId}/referrals/${referralId}/decline`,
+      headers: { ...commandHeaders(scenario.token), 'if-match': '"referral-v4"' },
+      payload: {},
+    });
+    expect(denied.statusCode, denied.body).toBe(200);
+    expect(denied.json()).toMatchObject({ status: 'DECLINED', version: 5 });
+    await expect(verifyCurrentHandoff(runtimePool, { ...input, expectedVersion: 5 }, deps)).resolves.toEqual({
+      resultKind: 'NO_CURRENT_HANDOFF',
+    });
+  } finally {
+    await runtimePool.end();
+  }
+
+  const second = await app.inject({
+    method: 'POST',
+    url: `/api/v1/cases/${scenario.caseId}/referrals`,
+    headers: createHeaders(scenario.token, scenario.caseVersion),
+    payload: { resourceId, resourceVersion },
+  });
+  expect(second.statusCode, second.body).toBe(201);
+  const secondId = second.json().id as string;
+  const secondAccept = await app.inject({
+    method: 'POST',
+    url: `/api/v1/cases/${scenario.caseId}/referrals/${secondId}/accept`,
+    headers: { ...commandHeaders(scenario.token), 'if-match': '"referral-v1"' },
+    payload: {},
+  });
+  expect(secondAccept.statusCode, secondAccept.body).toBe(200);
+  const failed = await seedReferralOccurrence(migrator, {
+    ...scope, referralId: secondId, kind: 'CONTACT', outcome: 'FAILED',
+  });
+  const secondContact = await staffRecord(
+    scenario.caseId, staff.token, 'contacted', 2, { evidenceRef: failed.reference }, randomUUID(), secondId,
+  );
+  expect(secondContact.statusCode, secondContact.body).toBe(200);
+  const unrelatedFailure = await staffRecord(
+    scenario.caseId, staff.token, 'unreachable', 3, { evidenceRefs: [attempt.reference] }, randomUUID(), secondId,
+  );
+  expect(unrelatedFailure.statusCode, unrelatedFailure.body).toBe(422);
+  const unreachable = await staffRecord(
+    scenario.caseId, staff.token, 'unreachable', 3, { evidenceRefs: [failed.reference] }, randomUUID(), secondId,
+  );
+  expect(unreachable.statusCode, unreachable.body).toBe(200);
+  expect(unreachable.json()).toMatchObject({ id: secondId, status: 'UNREACHABLE', version: 4 });
+  const declineUnreachable = await app.inject({
+    method: 'POST',
+    url: `/api/v1/cases/${scenario.caseId}/referrals/${secondId}/decline`,
+    headers: { ...commandHeaders(scenario.token), 'if-match': '"referral-v4"' },
+    payload: {},
+  });
+  expect(declineUnreachable.statusCode, declineUnreachable.body).toBe(200);
+  expect(declineUnreachable.json()).toMatchObject({ status: 'DECLINED', version: 5 });
+  const revoked = await app.inject({
+    method: 'POST',
+    url: `/api/v1/staff/capability-grants/${parent.json().id}/revoke`,
+    headers: commandHeaders(operator.token),
+  });
+  expect(revoked.statusCode, revoked.body).toBe(200);
+  expect((await contacted(scenario.caseId, staff.token)).json()).toMatchObject({ code: 'CASE_NOT_FOUND' });
+  expect((await staffRecord(scenario.caseId, staff.token, 'contacted', 2, { evidenceRef: attempt.reference }, attemptKey)).json())
+    .toMatchObject({ code: 'CASE_NOT_FOUND' });
+});
 
 function createHeaders(
   token: string,

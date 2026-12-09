@@ -12,6 +12,7 @@ import {
   ReferralError,
   acceptReferral,
   createReferral,
+  createProductionExceptionSupportSource,
   createUnavailableReferralResourceSource,
   declineReferral,
   getAccountById,
@@ -22,9 +23,18 @@ import {
   lockFamilyForPrimaryDecision,
   lockFamilyMemberForRead,
   lockPersonForRead,
+  lockPersonForReadNowait,
+  markReferralUnreachable,
+  recordReferralConnected,
+  recordReferralContacted,
+  readReferralHandoffReference,
   sampleDatabaseReleaseClock,
   type CaseRow,
   type ReferralReceipt,
+  type ReferralRecord,
+  type ReferralEvidenceRef,
+  type ReferralEvidenceSource,
+  type ReferralOccurrenceProof,
   type ReferralResourceResolution,
   type ReferralResourceSource,
   type ReferralResourceSourceInput,
@@ -67,6 +77,7 @@ interface ScopedReferralResult extends ReferralServiceResult {
 
 export interface ReferralServiceDeps {
   resourceSource?: (tx: pg.PoolClient) => ReferralResourceSource;
+  evidenceSource?: (tx: pg.PoolClient) => ReferralEvidenceSource;
 }
 
 interface ReferralCaseInput {
@@ -338,4 +349,213 @@ export async function acceptReferralForCase(pool: pg.Pool, input: ReferralTransi
 
 export async function declineReferralForCase(pool: pg.Pool, input: ReferralTransitionInput): Promise<ReferralServiceResult> {
   return transitionReferral(pool, input, 'DECLINE');
+}
+
+type StaffReferralDecision =
+  | { readonly command: 'RECORD_CONTACTED' | 'RECORD_CONNECTED'; readonly reference: ReferralEvidenceRef }
+  | { readonly command: 'MARK_UNREACHABLE'; readonly references: readonly ReferralEvidenceRef[] };
+
+const STAFF_REFERRAL_COMMANDS = {
+  RECORD_CONTACTED: { action: 'REFERRAL_RECORD_CONTACTED', status: 'CONTACTED', outcome: 'ATTEMPTED' },
+  RECORD_CONNECTED: { action: 'REFERRAL_RECORD_CONNECTED', status: 'CONNECTED', outcome: 'CONNECTED' },
+  MARK_UNREACHABLE: { action: 'REFERRAL_MARK_UNREACHABLE', status: 'UNREACHABLE', outcome: 'FAILED' },
+} as const;
+
+const STAFF_REFERRAL_PURPOSE = 'REFERRAL_EXCEPTION_SUPPORT';
+
+export type ReferralFactResult =
+  | { readonly resultKind: 'COMPLETE'; readonly fact: {
+      readonly id: string;
+      readonly status: ReferralRecord['status'];
+      readonly version: number;
+      readonly resourceId: string;
+      readonly resourceVersion: number;
+      readonly resourceAvailability: 'CURRENT' | 'UNKNOWN' | 'UNAVAILABLE';
+      readonly handoff: ReferralEvidenceRef | null;
+    } | null }
+  | { readonly resultKind: 'UNKNOWN' | 'UNAVAILABLE' | 'DENIED' };
+
+interface ReferralFactInput extends ReferralCaseInput {
+  familyId: string;
+  referralId: string;
+  expectedVersion: number;
+  action: 'REFERRAL_READ';
+  purpose: 'FAMILY_MANAGEMENT';
+}
+
+export async function readReferralFacts(
+  pool: pg.Pool,
+  input: ReferralFactInput,
+  deps: ReferralServiceDeps = {},
+): Promise<ReferralFactResult> {
+  if (input.action !== 'REFERRAL_READ' || input.purpose !== 'FAMILY_MANAGEMENT') return { resultKind: 'DENIED' };
+  try {
+    const result = await withFamilyReferralTransaction(pool, {
+      actor: input.actor, caseId: input.caseId,
+    }, input.action, async (tx, target) => {
+      const response = (body: ReferralFactResult, expiresAt?: number) => ({
+        status: 200, etag: null, body,
+        ...(expiresAt === undefined ? {} : { offerExpiresAt: expiresAt }),
+      });
+      if (target.family_id !== input.familyId) return response({ resultKind: 'DENIED' });
+      const referral = await getReferral(tx, { caseId: target.id, referralId: input.referralId }).catch((error) => {
+        if (error instanceof ReferralError && error.code === 'REFERRAL_NOT_FOUND') return null;
+        throw error;
+      });
+      if (!referral) return response({ resultKind: 'COMPLETE', fact: null });
+      if (referral.version !== input.expectedVersion) return response({ resultKind: 'UNKNOWN' });
+
+      const source = deps.resourceSource?.(tx) ?? createUnavailableReferralResourceSource();
+      const resource = await source.resolve(referral);
+      const policy = resource.status === 'VERIFIED' ? await evaluateOffer(tx, input.actor.personId) : null;
+      const current = resource.status === 'VERIFIED' && policy?.gate === 'ALLOW';
+      const resourceAvailability = current ? 'CURRENT' : resource.status === 'UNAVAILABLE' ? 'UNAVAILABLE' : 'UNKNOWN';
+      let expiresAt = current ? offerExpiry(resource.resource, policy.effectiveUntil) : Infinity;
+      let handoff: ReferralEvidenceRef | null = null;
+      if (referral.status === 'CONNECTED') {
+        const reference = await readReferralHandoffReference(tx, referral);
+        if (!reference) return response({ resultKind: 'UNKNOWN' });
+        if (!current) return response({ resultKind: resource.status === 'UNAVAILABLE' ? 'UNAVAILABLE' : 'UNKNOWN' });
+        const evidenceSource = deps.evidenceSource?.(tx);
+        if (!evidenceSource) return response({ resultKind: 'UNAVAILABLE' });
+        const evidence = await evidenceSource.resolve({
+          use: 'VERIFY_CURRENT_HANDOFF', reference, referral,
+          actorAccountId: input.actor.accountId, actorPersonId: input.actor.personId,
+        });
+        if (evidence.status !== 'VERIFIED') {
+          return response({ resultKind: evidence.status === 'UNAVAILABLE' ? 'UNAVAILABLE' : 'UNKNOWN' });
+        }
+        const now = (await sampleDatabaseReleaseClock(tx)).releaseAt.getTime();
+        if (!matchesOccurrence(evidence.proof, reference, referral, 'CONNECTED', now)) {
+          return response({ resultKind: 'UNKNOWN' });
+        }
+        expiresAt = Math.min(expiresAt, evidence.validUntil?.getTime() ?? Infinity);
+        if (!(expiresAt > now)) return response({ resultKind: 'UNAVAILABLE' });
+        handoff = reference;
+      }
+      const { id, status, version, resourceId, resourceVersion } = referral;
+      return response({
+        resultKind: 'COMPLETE', fact: { id, status, version, resourceId, resourceVersion, resourceAvailability, handoff },
+      }, expiresAt);
+    });
+    return result.body as ReferralFactResult;
+  } catch (error) {
+    if (error instanceof Error && 'statusCode' in error) {
+      if (error.statusCode === 401 || error.statusCode === 403 || error.statusCode === 404) return { resultKind: 'DENIED' };
+      if (error.statusCode === 503) return { resultKind: 'UNAVAILABLE' };
+    }
+    throw error;
+  }
+}
+
+export async function verifyCurrentHandoff(pool: pg.Pool, input: ReferralFactInput, deps: ReferralServiceDeps = {}) {
+  const result = await readReferralFacts(pool, input, deps);
+  if (result.resultKind !== 'COMPLETE') return result;
+  return result.fact?.handoff
+    ? { resultKind: 'VERIFIED' as const, reference: result.fact.handoff, version: result.fact.version }
+    : { resultKind: 'NO_CURRENT_HANDOFF' as const };
+}
+
+function matchesOccurrence(
+  proof: ReferralOccurrenceProof,
+  reference: ReferralEvidenceRef,
+  referral: ReferralRecord,
+  outcome: ReferralOccurrenceProof['outcome'],
+  now: number,
+): boolean {
+  return proof.evidence.sourceId === reference.sourceId && proof.evidence.recordId === reference.recordId &&
+    proof.evidence.recordVersion === reference.recordVersion && proof.referralId === referral.id &&
+    proof.caseId === referral.caseId && proof.resourceId === referral.resourceId &&
+    proof.resourceVersion === referral.resourceVersion && proof.outcome === outcome &&
+    Date.parse(proof.occurredAt) <= now;
+}
+
+export async function recordStaffReferralDecision(
+  pool: pg.Pool,
+  input: ReferralTransitionInput & StaffReferralDecision,
+  deps: ReferralServiceDeps = {},
+): Promise<ReferralServiceResult> {
+  const { accountId, personId } = input.actor;
+  const { action, status, outcome } = STAFF_REFERRAL_COMMANDS[input.command];
+  try {
+    const result = await withIdentityTransaction(pool, { accountId, purpose: 'SELF_IDENTITY' }, async (tx) => {
+      await assertIdentityContextMatches(tx, { accountId, personId, purpose: 'SELF_IDENTITY' });
+      const account = await getAccountById(tx, accountId, 'FOR SHARE');
+      const person = await lockPersonForReadNowait(tx, personId);
+      if (!account || !person || person.account_id !== accountId ||
+          !hasAuthenticatedSessionAuthority(
+            { status: account.status, sessionEpoch: account.session_epoch }, input.actor.sessionEpoch,
+          )) {
+        throw httpError('UNAUTHENTICATED');
+      }
+      await tx.query('SELECT app.set_identity_context($1, $2)', [accountId, STAFF_REFERRAL_PURPOSE]);
+      const context = await createProductionExceptionSupportSource(tx).resolve({
+        accountId, personId, caseId: input.caseId,
+      });
+      if (context.status === 'DENIED') throw httpError('CASE_NOT_FOUND');
+      if (context.status === 'UNAVAILABLE') throw httpError('DEPENDENCY_UNAVAILABLE');
+      const scope = { caseId: context.caseId, familyId: context.familyId, referralId: input.referralId };
+      await requireFamilyAction(tx, {
+        accountId, personId, familyId: scope.familyId, caseId: scope.caseId,
+        action, purpose: STAFF_REFERRAL_PURPOSE, householdContext: false,
+        resource: { type: 'REFERRAL', ...scope },
+        referralExceptionSupport: { ...context, verified: true, capability: 'EXCEPTION_SUPPORT' },
+      });
+
+      const referral = await getReferral(tx, scope);
+      const source = deps.evidenceSource?.(tx);
+      if (!source) throw httpError('DEPENDENCY_UNAVAILABLE', 'Referral evidence source is unavailable');
+      const references = input.command === 'MARK_UNREACHABLE' ? input.references : [input.reference];
+      if (references.length === 0) throw httpError('REFERRAL_EVIDENCE_INVALID');
+      const proofs: ReferralOccurrenceProof[] = [];
+      let evidenceExpiresAt = Infinity;
+      const now = (await sampleDatabaseReleaseClock(tx)).releaseAt.getTime();
+      for (const reference of references) {
+        const resolved = await source.resolve({
+          use: input.command, reference, referral, actorAccountId: accountId, actorPersonId: personId,
+        });
+        if (resolved.status === 'UNAVAILABLE') throw httpError('DEPENDENCY_UNAVAILABLE');
+        if (resolved.status !== 'VERIFIED') throw httpError('REFERRAL_EVIDENCE_INVALID');
+        const { proof } = resolved;
+        const expiresAt = resolved.validUntil?.getTime() ?? Infinity;
+        if (!matchesOccurrence(proof, reference, referral, outcome, now) || !(expiresAt > now)) {
+          throw httpError('REFERRAL_EVIDENCE_INVALID');
+        }
+        evidenceExpiresAt = Math.min(evidenceExpiresAt, expiresAt);
+        proofs.push(proof);
+      }
+
+      const receipt = await runIdempotentCommandInTransaction(tx, {
+        accountId, personId, purpose: STAFF_REFERRAL_PURPOSE,
+        commandType: action, idempotencyKey: input.idempotencyKey,
+        requestHash: hashPayload({ ...scope, command: input.command, expectedVersion: input.expectedVersion, references }),
+      }, async () => {
+        const decision = { ...scope, actorAccountId: accountId, expectedVersion: input.expectedVersion };
+        const recorded = input.command === 'RECORD_CONTACTED'
+          ? await recordReferralContacted(tx, { ...decision, proof: proofs[0]! })
+          : input.command === 'RECORD_CONNECTED'
+            ? await recordReferralConnected(tx, { ...decision, proof: proofs[0]! })
+            : await markReferralUnreachable(tx, { ...decision, proofs });
+        return { status: 200, body: receiptBody(recorded) };
+      });
+      const result = commandResult(receipt, input, status, evidenceExpiresAt);
+      const latest = await createProductionExceptionSupportSource(tx).resolve({
+        accountId, personId, caseId: input.caseId,
+      });
+      if (latest.status !== 'VERIFIED' || latest.assignmentId !== context.assignmentId) {
+        throw httpError('CASE_NOT_FOUND');
+      }
+      assertReleaseTime(input.actor, result, (await sampleDatabaseReleaseClock(tx)).releaseAt.getTime());
+      return result;
+    });
+    assertReleaseTime(input.actor, result, Date.now());
+    return result;
+  } catch (error) {
+    if (error instanceof ReferralError) throw httpError(error.code, error.message);
+    if (error instanceof Error && 'code' in error) {
+      if (error.code === '42501') throw httpError('CASE_NOT_FOUND');
+      if (error.code === '55P03') throw httpError('DEPENDENCY_UNAVAILABLE', 'Referral authority is busy');
+    }
+    throw error;
+  }
 }

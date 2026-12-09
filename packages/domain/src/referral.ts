@@ -74,6 +74,33 @@ export interface ReferralOccurrenceProof {
   readonly outcome: 'ATTEMPTED' | 'CONNECTED' | 'FAILED';
 }
 
+export type ReferralEvidenceUse = 'RECORD_CONTACTED' | 'RECORD_CONNECTED' | 'MARK_UNREACHABLE' | 'VERIFY_CURRENT_HANDOFF';
+
+export interface ReferralEvidenceRequest {
+  readonly use: ReferralEvidenceUse;
+  readonly reference: ReferralEvidenceRef;
+  readonly referral: ReferralRecord;
+  readonly actorAccountId: string;
+  readonly actorPersonId: string;
+}
+
+export type ReferralEvidenceResolution =
+  | {
+      readonly status: 'VERIFIED';
+      readonly proof: ReferralOccurrenceProof;
+      /** Earliest expiry of the source and applicable lawful use. */
+      readonly validUntil: Date | null;
+    }
+  | { readonly status: 'INVALID' | 'UNAVAILABLE' };
+
+/** A server-owned source must hold its authoritative revocation locks until
+ * transaction end and verify historical occurrence and current permitted use.
+ * A locator or a remote observation without this guarantee cannot admit use.
+ */
+export interface ReferralEvidenceSource {
+  resolve(request: ReferralEvidenceRequest): Promise<ReferralEvidenceResolution>;
+}
+
 export interface ReferralRecord {
   readonly id: string;
   readonly caseId: string;
@@ -946,6 +973,25 @@ export async function markReferralUnreachable(
   input: StaffReferralUnreachableInput
 ): Promise<ReferralReceipt> {
   return advanceReferral(tx, { ...input, command: 'MARK_UNREACHABLE' });
+}
+
+/** Reads only the handoff that established the supplied current version. */
+export async function readReferralHandoffReference(tx: Tx, current: ReferralRecord): Promise<ReferralEvidenceRef | null> {
+  if (current.status !== 'CONNECTED') return null;
+  const { rows } = await tx.query<{ evidence: unknown }>(
+    `SELECT metadata -> 'evidence' AS evidence
+       FROM case_events
+      WHERE case_id = $1 AND family_id = $2 AND event_type = 'REFERRAL_CONNECTED'
+        AND metadata @> $3::jsonb`,
+    [current.caseId, current.familyId, JSON.stringify({
+      referralId: current.id,
+      resourceId: current.resourceId,
+      resourceVersion: current.resourceVersion,
+      version: current.version,
+    })],
+  );
+  const reference = rows[0]?.evidence;
+  return rows.length === 1 && isValidEvidenceRef(reference) ? reference : null;
 }
 
 /** Lawful scoped read; RLS decides visibility. Never writes. */

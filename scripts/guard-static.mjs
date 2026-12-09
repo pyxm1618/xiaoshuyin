@@ -514,6 +514,7 @@ const FORBIDDEN_SAFETY_IMPORTS = [
 const ADMITTED_OPENAI_COMPAT_IMPORTER = 'apps/server/api/src/ai/task-runtime/execute.ts';
 const REFERRAL_IMPORTS = new Map([
   ['apps/server/api/src/app.ts', new Set(['./routes/referrals.js'])],
+  ['apps/server/api/src/openapi-spec.ts', new Set(['../../../../packages/contracts/src/referral-schemas.js'])],
   ['apps/server/api/src/routes/referrals.ts', new Set(['../services/referrals.js', '../../../../../packages/contracts/src/referral-schemas.js'])],
   ['apps/server/api/src/services/referrals.ts', new Set(['../../../../../packages/contracts/src/referral-schemas.js'])],
   ['db/schema/index.ts', new Set(['../../packages/domain/src/referral-schema.js'])],
@@ -522,7 +523,7 @@ const REFERRAL_IMPORTS = new Map([
   ['tests/architecture/referral-boundary.test.ts', new Set(['./referral.js'])],
   ['tests/db/referral.test.ts', new Set(['../support/referral-source.js'])],
   ['tests/domain/referral.test.ts', new Set(['../../packages/domain/src/referral.js', '../../packages/domain/src/referral-schema.js'])],
-  ['tests/integration/referral.test.ts', new Set(['../support/referral-source.js'])],
+  ['tests/integration/referral.test.ts', new Set(['../support/referral-source.js', '../../apps/server/api/src/services/referrals.js'])],
   ['tests/integration/referral-openapi.test.ts', new Set(['../../packages/contracts/src/referral-schemas.js'])],
 ]);
 
