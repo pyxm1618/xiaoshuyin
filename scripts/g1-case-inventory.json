@@ -5651,7 +5651,7 @@
     ["Slice 35 Referral route surface","registers exactly the seven frozen operations"],
     ["Slice 35 Referral route surface","uses strict Staff schemas without prescribing attempt counts"]
   ] },
-  "tests/integration/referral.test.ts": { "sourceSha256": "6190c6b26e554f20ea4ee02b284f293b15a10dc25d9ae50637107ff46295b190", "cases": [
+  "tests/integration/referral.test.ts": { "sourceSha256": "561707b80fa1066468d58a3c6348cb27df3ba9bcdcba0256c19e484f4c41a01e", "cases": [
     ["Slice 35 Group I user Referral HTTP","allows a currently admitted Referral while Safety Hold keeps the Case unchanged"],
     ["Slice 35 Group I user Referral HTTP","creates, reads, accepts and declines with truthful receipts and ETags"],
     ["Slice 35 Group I user Referral HTTP","decline remains lawful after refusal and does not resurrect or duplicate events"],

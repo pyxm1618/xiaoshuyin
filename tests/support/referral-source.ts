@@ -288,17 +288,19 @@ export async function publishReferralOfferPolicy(
     version = 1,
     applicability = 'NOT_APPLICABLE',
     minorAccessRule = 'BASELINE',
+    featureCode = 'REFERRAL_RESOURCE_OFFER',
   }: {
     expectedVersion?: number | null;
     version?: number;
     applicability?: 'NOT_APPLICABLE' | 'UNKNOWN';
     minorAccessRule?: 'BASELINE' | 'MINORS_BLOCKED';
+    featureCode?: 'REFERRAL_RESOURCE_OFFER' | 'REFERRAL_STAFF_EVIDENCE';
   } = {}
 ): Promise<void> {
   const reviewed = applicability === 'NOT_APPLICABLE';
   await client.query(
     `SELECT app.publish_compliance_feature_policy(
-       'REFERRAL_RESOURCE_OFFER', 'v1', $1, $2, $3, $4,
+       $7, 'v1', $1, $2, $3, $4,
        'BASELINE', 'BASELINE', 'BASELINE', $5, $6,
        clock_timestamp(), 'migration:referral-technical-v1'
      )`,
@@ -306,6 +308,7 @@ export async function publishReferralOfferPolicy(
       expectedVersion, version, applicability, minorAccessRule,
       reviewed ? referralFixture.offerPolicy.decisionBasis : null,
       reviewed ? referralFixture.offerPolicy.reviewEvidenceRef : null,
+      featureCode,
     ]
   );
 }

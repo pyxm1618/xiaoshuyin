@@ -165,6 +165,17 @@ it('authorizes the Staff Referral endpoint only with current C3 authority for it
   const wrong = await staffRecord(scenario.caseId, staff.token, 'contacted', 2, { evidenceRef: sendOnly.reference });
   expect(wrong.statusCode, wrong.body).toBe(422);
   const attempt = await seedReferralOccurrence(migrator, { ...scope, kind: 'CONTACT', outcome: 'UNKNOWN' });
+  const noPolicy = await staffRecord(scenario.caseId, staff.token, 'contacted', 2, { evidenceRef: attempt.reference });
+  expect(noPolicy.statusCode, noPolicy.body).toBe(503);
+  await publishReferralOfferPolicy(migrator, { featureCode: 'REFERRAL_STAFF_EVIDENCE' });
+  const noAgeAuthority = await staffRecord(scenario.caseId, staff.token, 'contacted', 2, { evidenceRef: attempt.reference });
+  expect(noAgeAuthority.statusCode, noAgeAuthority.body).toBe(403);
+  await adminPool.query(
+    `INSERT INTO person_compliance_profiles (person_id, age_band, minor_mode, verified_source)
+     VALUES ($1, 'ADULT', false, 'SELF_STATEMENT')
+     ON CONFLICT (person_id) DO UPDATE SET age_band = 'ADULT', minor_mode = false, verified_source = 'SELF_STATEMENT'`,
+    [staff.personId],
+  );
   const handoff = await seedReferralOccurrence(migrator, { ...scope, kind: 'HANDOFF', outcome: 'CONNECTED' });
   const premature = await staffRecord(scenario.caseId, staff.token, 'connected', 2, { handoffEvidenceRef: handoff.reference });
   expect(premature.statusCode, premature.body).toBe(409);

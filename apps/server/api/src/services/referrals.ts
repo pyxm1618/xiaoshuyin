@@ -55,6 +55,11 @@ const REFERRAL_OFFER = createServerFeatureDescriptor({
   featureContractRevision: 'v1',
   capabilityLabel: 'Disclose or decide to try a currently approved Referral resource',
 });
+const REFERRAL_STAFF_EVIDENCE = createServerFeatureDescriptor({
+  featureCode: 'REFERRAL_STAFF_EVIDENCE',
+  featureContractRevision: 'v1',
+  capabilityLabel: 'Record a lawfully admissible Referral occurrence',
+});
 
 type FamilyReferralAction = 'REFERRAL_READ' | 'REFERRAL_CREATE' | 'REFERRAL_ACCEPT' | 'REFERRAL_DECLINE';
 
@@ -204,14 +209,15 @@ function commandResult(
   };
 }
 
-async function evaluateOffer(tx: pg.PoolClient, personId: string) {
-  // Only the viewer/decision actor's own processing is in this offer. It carries
-  // no child or third-party details, outbound contact, or ordinary progression.
-  // A policy requiring an unsupported obligation cannot admit the offer.
+async function evaluateReferralProcessing(
+  tx: pg.PoolClient, personId: string, descriptor = REFERRAL_OFFER,
+) {
+  // This checks the actor's processing policy. Any permission for the
+  // occurrence, other persons or external disclosure belongs to the source.
   await getComplianceProfileForUpdate(tx, personId);
-  await lockComplianceFeatureEvaluationBasis(tx, REFERRAL_OFFER);
+  await lockComplianceFeatureEvaluationBasis(tx, descriptor);
   return evaluateComplianceAtTransactionTime(drizzle(tx), tx, {
-    descriptor: REFERRAL_OFFER,
+    descriptor,
     actorPersonId: personId,
     targetPersonId: personId,
     supportedObligations: [],
@@ -233,7 +239,7 @@ async function requireCurrentOffer(
   if (resolution.status !== 'VERIFIED') {
     throw httpError('REFERRAL_RESOURCE_UNAVAILABLE', 'Support resource is not currently available for this Case');
   }
-  const policy = await evaluateOffer(tx, personId);
+  const policy = await evaluateReferralProcessing(tx, personId);
   if (policy.gate !== 'ALLOW') {
     if (policy.reasonCode === 'COMPLIANCE_POLICY_MISSING' || policy.reasonCode === 'COMPLIANCE_APPLICABILITY_UNKNOWN') {
       throw httpError('DEPENDENCY_UNAVAILABLE', 'Referral offer policy is unavailable');
@@ -251,13 +257,13 @@ export async function listReferrals(
   return withFamilyReferralTransaction(pool, input, 'REFERRAL_READ', async (tx, target) => {
     const rows = await listReferralsForCase(tx, target.id);
     const source = deps.resourceSource?.(tx) ?? createUnavailableReferralResourceSource();
-    let policy: Awaited<ReturnType<typeof evaluateOffer>> | undefined;
+    let policy: Awaited<ReturnType<typeof evaluateReferralProcessing>> | undefined;
     let offerExpiresAt = Infinity;
     const items = [];
     for (const row of rows) {
       const identity = { resourceId: row.resourceId, resourceVersion: row.resourceVersion };
       const resolution = await source.resolve({ caseId: target.id, familyId: target.family_id, ...identity });
-      if (resolution.status === 'VERIFIED') policy ??= await evaluateOffer(tx, input.actor.personId);
+      if (resolution.status === 'VERIFIED') policy ??= await evaluateReferralProcessing(tx, input.actor.personId);
       const historical = {
         id: row.id,
         status: row.status,
@@ -407,7 +413,7 @@ export async function readReferralFacts(
 
       const source = deps.resourceSource?.(tx) ?? createUnavailableReferralResourceSource();
       const resource = await source.resolve(referral);
-      const policy = resource.status === 'VERIFIED' ? await evaluateOffer(tx, input.actor.personId) : null;
+      const policy = resource.status === 'VERIFIED' ? await evaluateReferralProcessing(tx, input.actor.personId) : null;
       const current = resource.status === 'VERIFIED' && policy?.gate === 'ALLOW';
       const resourceAvailability = current ? 'CURRENT' : resource.status === 'UNAVAILABLE' ? 'UNAVAILABLE' : 'UNKNOWN';
       let expiresAt = current ? offerExpiry(resource.resource, policy.effectiveUntil) : Infinity;
@@ -525,6 +531,16 @@ export async function recordStaffReferralDecision(
         proofs.push(proof);
       }
 
+      const policy = await evaluateReferralProcessing(tx, personId, REFERRAL_STAFF_EVIDENCE);
+      if (policy.gate !== 'ALLOW') {
+        if (policy.reasonCode === 'COMPLIANCE_POLICY_MISSING' || policy.reasonCode === 'COMPLIANCE_APPLICABILITY_UNKNOWN') {
+          throw httpError('DEPENDENCY_UNAVAILABLE', 'Referral evidence processing policy is unavailable');
+        }
+        throw httpError('FORBIDDEN', 'Referral evidence processing is not authorized');
+      }
+      if (policy.effectiveUntil !== null) {
+        evidenceExpiresAt = Math.min(evidenceExpiresAt, Date.parse(policy.effectiveUntil));
+      }
       const receipt = await runIdempotentCommandInTransaction(tx, {
         accountId, personId, purpose: STAFF_REFERRAL_PURPOSE,
         commandType: action, idempotencyKey: input.idempotencyKey,
