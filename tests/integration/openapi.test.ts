@@ -79,6 +79,7 @@ const FROZEN_SCHEMAS = [
   'CaseAccessDeniedError',
   'CaseParticipationState',
   'CaseListResponse',
+  'CaseReturnSummaryResponse',
   'CaseMessageResponse',
   'CaseNotFoundError',
   'CasePhase',
@@ -105,6 +106,7 @@ const FROZEN_SCHEMAS = [
   'CreateParticipationResponseRequest',
   'CreatorInput',
   'CurrentFamilyAmbiguousError',
+  'CasePhaseConflictError',
   'CurrentFamilyNotFoundError',
   'Error',
   'ErrorResponse',
@@ -235,6 +237,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       'GET /api/v1/ai-runs/{id}',
       'GET /api/v1/cases',
       'GET /api/v1/cases/{id}',
+      'GET /api/v1/cases/{id}/return-summary',
       'GET /api/v1/cases/{id}/goals/current',
       'GET /api/v1/cases/{id}/interventions',
       'GET /api/v1/cases/{id}/tasks',
@@ -414,6 +417,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       // Slice 2 (002-case-core) — three Case operations.
       '/api/v1/cases',
       '/api/v1/cases/{id}',
+      '/api/v1/cases/{id}/return-summary',
       // T007 frozen feedback contract, not Review or GET checkins.
       '/api/v1/cases/{id}/tasks',
       '/api/v1/cases/{id}/followups',

@@ -184,7 +184,10 @@ export async function withAuthorizedCaseRead<T>(
             throw httpError('CASE_NOT_FOUND', 'Case not found');
           }
 
-          const caseRow = await getCaseForUpdate(tx, input.caseId);
+          // A writer can hold a Case FK KEY SHARE before its Family fence.
+          // Do not wait with Family held: 55P03 rolls back this whole attempt
+          // and uses the existing bounded normal re-entry below.
+          const caseRow = await getCaseForUpdate(tx, input.caseId, { nowait: true });
           if (!caseRow || caseRow.family_id !== confirmedFamilyId) {
             throw httpError('CASE_NOT_FOUND', 'Case not found');
           }

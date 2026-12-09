@@ -22,6 +22,7 @@ import {
   CreateCaseRequest,
   CaseResponse,
   CaseListResponse,
+  CaseReturnSummaryResponse,
   SwitchPrimaryCaseRequest,
   SwitchPrimaryCaseResponse,
   ErrorSchema,
@@ -52,11 +53,17 @@ import {
   insertPrimarySwitchAudit,
   type CaseRow,
 } from '@xiaoshuyin/domain';
+import { withAuthorizedCaseRead } from '../auth/case-read-release.js';
 import { withIdentityTransaction, withRlsTransaction } from '../db/tx.js';
 import { requireCurrentFamily } from '../family-context.js';
 import { readIdempotencyKey } from '../idempotency.js';
 import { isKnownAuthorizationDenial, requireFamilyAction } from '../authz.js';
 import { toHttpError } from '../plugins/error-handler.js';
+import { readAuthorizedSceneInTransaction } from '../services/digital-use-assessment.js';
+import {
+  lockCurrentProblemFormulationForRead,
+  readCurrentFormulationDisclosure,
+} from '../services/problem-formulations.js';
 import type pg from 'pg';
 
 const CASE_COMMAND = 'CASE_CREATE' as const;
@@ -92,6 +99,13 @@ const CurrentFamilyAmbiguousError = z.strictObject({
   message: z.string(),
 });
 
+const CasePhaseConflictError = z.strictObject({
+  code: z.literal('CASE_PHASE_CONFLICT'),
+  message: z.string(),
+});
+
+const CaseReturnConflictError = z.union([CurrentFamilyAmbiguousError, CasePhaseConflictError]);
+
 const CaseDetailNotFound = z.union([CaseNotFoundError, CurrentFamilyNotFoundError]);
 
 const BEARER_SECURITY = [{ bearerAuth: [] }];
@@ -114,7 +128,17 @@ function toCaseResponse(row: CaseRow) {
   };
 }
 
-export function registerCaseRoutes(app: FastifyInstance, pool: pg.Pool) {
+export function registerCaseRoutes(
+  app: FastifyInstance,
+  pool: pg.Pool,
+  sessionSecret: string
+) {
+  // Request-local release deadlines only; no source data, receipt or reusable
+  // authorization is cached. The final send check also covers serialization.
+  const returnSummaryDeadlines = new WeakMap<FastifyReply, {
+    sessionExpiresAt: number;
+    sourceExpiresAt: number | null;
+  }>();
   // ── POST /api/v1/cases ───────────────────────────────────
   app.post(
     '/api/v1/cases',
@@ -522,6 +546,128 @@ export function registerCaseRoutes(app: FastifyInstance, pool: pg.Pool) {
       } catch (err: any) {
         // 4xx keep their frozen contract body; anything 5xx is rethrown so the
         // single generic INTERNAL_ERROR contract in errorHandler answers.
+        if (err?.statusCode && err.statusCode < 500) {
+          return reply.status(err.statusCode).send({ code: err.code, message: err.message });
+        }
+        throw err;
+      }
+    }
+  );
+
+  // ── GET /api/v1/cases/:id/return-summary ─────────────────
+  app.get(
+    '/api/v1/cases/:id/return-summary',
+    {
+      exposeHeadRoute: false,
+      onRequest: app.authenticate,
+      onSend: async (_req, reply, payload) => {
+        if (reply.statusCode !== 200) return payload;
+        const deadlines = returnSummaryDeadlines.get(reply);
+        returnSummaryDeadlines.delete(reply);
+        if (!deadlines) throw httpError('INTERNAL_ERROR', 'Missing Case return release deadlines');
+        const sendAt = Date.now();
+        if (sendAt >= deadlines.sessionExpiresAt) throw httpError('UNAUTHENTICATED');
+        if (deadlines.sourceExpiresAt !== null && sendAt >= deadlines.sourceExpiresAt) {
+          throw httpError('CASE_PHASE_CONFLICT', 'Disclosed source expired before response release');
+        }
+        return payload;
+      },
+      schema: {
+        operationId: 'getCaseReturnSummary',
+        summary: 'Read strict Case return summary',
+        tags: CASE_TAG,
+        security: BEARER_SECURITY,
+        params: CaseIdParams,
+        response: {
+          200: CaseReturnSummaryResponse,
+          401: ErrorSchema,
+          404: CaseDetailNotFound,
+          409: CaseReturnConflictError,
+          500: ErrorSchema,
+        },
+      },
+    },
+    async (req, reply: FastifyReply) => {
+      const caseId = (req.params as { id: string }).id;
+      try {
+        const released = await withAuthorizedCaseRead({
+          pool,
+          actor: req.actor,
+          authorizationHeader: req.headers.authorization,
+          sessionSecret,
+          caseId,
+          validateCaseId: (rawId) => {
+            if (!UUID_PATTERN.test(rawId)) {
+              throw httpError('CASE_NOT_FOUND', 'Case not found');
+            }
+          },
+          callback: async (ctx) => {
+            const { tx, actor, familyId, caseRow } = ctx;
+            const rawFormulation = await lockCurrentProblemFormulationForRead(tx, caseRow.id);
+            const sceneDisclosure = await readAuthorizedSceneInTransaction(tx, {
+              actor,
+              familyId,
+              caseId: caseRow.id,
+            });
+            const { releaseAt } = await ctx.sampleReleaseClock();
+            const formulationDisclosure = await readCurrentFormulationDisclosure(tx, {
+              caseId: caseRow.id,
+              row: rawFormulation,
+              releaseAt,
+            });
+            if (formulationDisclosure.state === 'AVAILABLE') {
+              ctx.registerNonProtectedExpiry(formulationDisclosure.earliestEvidenceExpiry);
+            }
+
+            // Validate the complete allowlist while the release transaction still
+            // holds its locks. Fastify's later serializer is not the release gate.
+            const body = CaseReturnSummaryResponse.parse({
+              case: toCaseResponse(caseRow),
+              understanding:
+                formulationDisclosure.state === 'AVAILABLE'
+                  ? {
+                      state: 'AVAILABLE' as const,
+                      value: {
+                        formulationId: formulationDisclosure.formulationId,
+                        formulationVersion: formulationDisclosure.formulationVersion,
+                        status: formulationDisclosure.status,
+                        reviewState: formulationDisclosure.reviewState,
+                      },
+                    }
+                  : { state: 'UNAVAILABLE' as const },
+              scene:
+                sceneDisclosure.state === 'AVAILABLE'
+                  ? {
+                      state: 'AVAILABLE' as const,
+                      value: {
+                        sceneCode: sceneDisclosure.sceneCode,
+                        scenePackageVersion: sceneDisclosure.scenePackageVersion,
+                        currentNodeCode: sceneDisclosure.currentNodeCode,
+                        activeNodeCodes: sceneDisclosure.activeNodeCodes,
+                      },
+                    }
+                  : { state: 'UNAVAILABLE' as const },
+              comparison: { state: 'UNKNOWN' as const },
+              actions: { state: 'UNKNOWN' as const },
+              safety: { state: 'UNAVAILABLE' as const },
+              support: { state: 'UNAVAILABLE' as const },
+            });
+            return {
+              body,
+              sessionExpiresAt: ctx.tokenPayload.exp * 1000,
+              sourceExpiresAt: formulationDisclosure.state === 'AVAILABLE'
+                ? formulationDisclosure.earliestEvidenceExpiry?.getTime() ?? null
+                : null,
+            };
+          },
+        });
+        returnSummaryDeadlines.set(reply, {
+          sessionExpiresAt: released.sessionExpiresAt,
+          sourceExpiresAt: released.sourceExpiresAt,
+        });
+        reply.header('Cache-Control', 'no-store');
+        return reply.status(200).send(released.body);
+      } catch (err: any) {
         if (err?.statusCode && err.statusCode < 500) {
           return reply.status(err.statusCode).send({ code: err.code, message: err.message });
         }
