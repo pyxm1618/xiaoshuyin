@@ -380,6 +380,46 @@ export async function lockCurrentA1001SourceAssertion(
   return rows[0] ?? null;
 }
 
+/**
+ * Exact scoped source lock used by purge. Unlike the admission lock it carries
+ * no currentness/successor predicates: a generation may lawfully reference a
+ * source that has since been superseded, and purge must still take the frozen
+ * source-before-version lock order on the exact retained row.
+ */
+export async function lockA1001SourceAssertionExact(
+  tx: pg.PoolClient,
+  input: {
+    familyId: string;
+    caseId: string;
+    assertionId: string;
+    subjectPersonId: string;
+    reporterPersonId: string;
+  }
+): Promise<boolean> {
+  const { rows } = await tx.query<{ id: string }>(
+    `SELECT a.id
+       FROM assertions a
+      WHERE a.id = $1
+        AND a.family_id = $2
+        AND a.case_id = $3
+        AND a.subject_person_id = $4
+        AND a.source_person_id = $5
+        AND a.kind = 'STATEMENT'
+        AND a.content LIKE $6
+        AND a.conflict_group_id IS NULL
+      FOR UPDATE NOWAIT`,
+    [
+      input.assertionId,
+      input.familyId,
+      input.caseId,
+      input.subjectPersonId,
+      input.reporterPersonId,
+      `${FAMILY_MEMORY_A1001_SLEEP_PREFIX}%`,
+    ]
+  );
+  return rows.length > 0;
+}
+
 export async function readCurrentA1001SourceContent(
   tx: pg.PoolClient,
   input: {
@@ -443,6 +483,20 @@ export async function findA1001CompletionEvents(
         AND e.metadata->'outputRefs' @> jsonb_build_array(
           jsonb_build_object('type', 'ASSERTION', 'id', $4::text)
         )
+        AND e.metadata->>'nodeRevision' ~ '^[1-9][0-9]*$'
+        AND EXISTS (
+          SELECT 1
+            FROM scene_node_states s
+           WHERE s.family_id = e.family_id
+             AND s.case_id = e.case_id
+             AND s.node_code = 'A1001'
+             AND s.status = 'COMPLETED'
+             AND s.scene_package_version = e.metadata->>'scenePackageVersion'
+             AND s.revision = (e.metadata->>'nodeRevision')::integer
+             AND s.output_refs @> jsonb_build_array(
+                   jsonb_build_object('type', 'ASSERTION', 'id', $4::text)
+                 )
+        )
       ORDER BY e.occurred_at ASC, e.id ASC`,
     [input.familyId, input.caseId, input.actorAccountId, input.assertionId]
   );
@@ -491,6 +545,20 @@ export async function isA1001SourceCurrent(
           AND e.metadata->>'nodeCode' = 'A1001'
           AND e.metadata->'outputRefs' @> jsonb_build_array(
             jsonb_build_object('type', 'ASSERTION', 'id', $1::text)
+          )
+          AND e.metadata->>'nodeRevision' ~ '^[1-9][0-9]*$'
+          AND EXISTS (
+            SELECT 1
+              FROM scene_node_states s
+             WHERE s.family_id = e.family_id
+               AND s.case_id = e.case_id
+               AND s.node_code = 'A1001'
+               AND s.status = 'COMPLETED'
+               AND s.scene_package_version = e.metadata->>'scenePackageVersion'
+               AND s.revision = (e.metadata->>'nodeRevision')::integer
+               AND s.output_refs @> jsonb_build_array(
+                     jsonb_build_object('type', 'ASSERTION', 'id', $1::text)
+                   )
           )
      ) AS ok`,
     [

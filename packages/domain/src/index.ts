@@ -107,6 +107,7 @@ export {
   findCurrentA1001SleepStatements,
   findCurrentA1001SleepStatementRefs,
   lockCurrentA1001SourceAssertion,
+  lockA1001SourceAssertionExact,
   readCurrentA1001SourceContent,
   findA1001CompletionEvents,
   isA1001SourceCurrent,

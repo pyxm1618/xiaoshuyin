@@ -98,15 +98,35 @@ describe('Slice 34 Group A — static scope boundary', () => {
     expect(migrationSql).toMatch(/ALTER TABLE public\.derived_memories FORCE ROW LEVEL SECURITY/);
     expect(migrationSql).toMatch(/ALTER TABLE public\.memory_source_links FORCE ROW LEVEL SECURITY/);
     expect(migrationSql).not.toMatch(/\bALTER\s+ROLE\b[^;]*\bBYPASSRLS\b/i);
-    expect(migrationSql).toMatch(/GRANT SELECT ON TABLE public\.derived_memories TO xiaoshuyin_app/);
-    expect(migrationSql).not.toMatch(/GRANT[^;]*(?:INSERT|UPDATE|DELETE)[^;]*ON TABLE public\.derived_memories/i);
-    expect(migrationSql).not.toMatch(/GRANT[^;]*ON TABLE public\.memory_source_links/i);
+
+    // Neither owned table exposes any app-role table privilege: all runtime
+    // access stays behind the scoped SECURITY DEFINER commands.
+    expect(migrationSql).not.toMatch(
+      /GRANT[^;]*(?:SELECT|INSERT|UPDATE|DELETE|TRUNCATE)[^;]*ON TABLE public\.derived_memories/i
+    );
+    expect(migrationSql).not.toMatch(
+      /GRANT[^;]*(?:SELECT|INSERT|UPDATE|DELETE|TRUNCATE)[^;]*ON TABLE public\.memory_source_links/i
+    );
+    for (const fn of [
+      'admit_derived_memory',
+      'purge_derived_memory',
+      'read_latest_derived_memory',
+      'lock_derived_memory',
+      'read_derived_memory_links',
+    ]) {
+      expect(migrationSql).toMatch(
+        new RegExp(`GRANT EXECUTE ON FUNCTION app\\.${fn}\\([^)]*\\)\\s+TO xiaoshuyin_app`)
+      );
+      expect(migrationSql).toMatch(
+        new RegExp(`REVOKE ALL ON FUNCTION app\\.${fn}\\([^)]*\\)\\s+FROM PUBLIC`)
+      );
+    }
 
     const serviceSource = readFileSync(join(process.cwd(), service), 'utf8');
     expect(serviceSource).not.toMatch(/\bderived_memories\b/);
     expect(serviceSource).not.toMatch(/\bmemory_source_links\b/);
     expect(serviceSource).not.toMatch(/app\.register|fastify\.(?:get|post|put|patch|delete)/);
-    expect(serviceSource).not.toMatch(/from ['"][^'"]*routes\//);
+    expect(serviceSource).not.toMatch(/from ['"][^']*routes\//);
     expect(serviceSource).toMatch(/requireFamilyAction|withAuthorizedCaseRead/);
     expect(serviceSource).toMatch(/assertAssessmentCompliance|requireDigitalUseAssessmentTarget/);
     expect(serviceSource).toMatch(/FAMILY_MEMORY_A_PURPOSE/);

@@ -24,6 +24,7 @@ import {
   findCurrentA1001SleepStatementRefs,
   isA1001SourceCurrent,
   lockCurrentA1001SourceAssertion,
+  lockA1001SourceAssertionExact,
   lockDerivedMemory,
   purgeDerivedMemory,
   readCurrentA1001SourceContent,
@@ -620,6 +621,61 @@ export async function purgeFamilyMemoryForTechnicalDeletion(
       // The policy cutoff is enforced again inside the command with its own
       // post-lock DB clock; sampling the session clock afterwards rolls back
       // the whole purge if the session/policy lapsed while waiting.
+      const scope: FamilyMemoryScope = {
+        familyId: ctx.familyId,
+        caseId: input.caseId,
+        reporterPersonId: ctx.actor.personId,
+        subjectPersonId: targetPersonId,
+      };
+      const links = await readDerivedMemoryLinks(
+        ctx.tx,
+        input.memoryId,
+        input.version,
+        scope
+      );
+      if (links.length > 0) {
+        // Frozen lock order: exact A1001 source rows before the own version
+        // row. Holding this transaction back here makes a concurrent source
+        // correction or purge serialize instead of committing underneath it.
+        const ordered = [...links].sort((left, right) =>
+          left.source_id < right.source_id ? -1 : left.source_id > right.source_id ? 1 : 0
+        );
+        for (const link of ordered) {
+          const locked = await lockA1001SourceAssertionExact(ctx.tx, {
+            familyId: ctx.familyId,
+            caseId: input.caseId,
+            assertionId: link.source_id,
+            subjectPersonId: targetPersonId,
+            reporterPersonId: ctx.actor.personId,
+          });
+          if (!locked) {
+            throw new FamilyMemoryError(
+              'FAMILY_MEMORY_PURGE_INVALID',
+              'retained generation source is not the exact scoped A1001 row'
+            );
+          }
+        }
+        const rechecked = await readDerivedMemoryLinks(
+          ctx.tx,
+          input.memoryId,
+          input.version,
+          scope
+        );
+        if (
+          rechecked.length !== ordered.length ||
+          rechecked.some(
+            (link, index) =>
+              link.source_id !== ordered[index]!.source_id ||
+              link.source_kind !== 'EVIDENCE_ASSERTION'
+          )
+        ) {
+          throw new FamilyMemoryError(
+            'FAMILY_MEMORY_PURGE_INVALID',
+            'generation source link set changed while locking'
+          );
+        }
+      }
+
       const purged = await purgeDerivedMemory(ctx.tx, {
         memoryId: input.memoryId,
         version: input.version,

@@ -227,6 +227,9 @@ DECLARE
   admit_clock timestamptz;
   authorization_from timestamptz;
   authorization_until timestamptz;
+  policy_count integer;
+  memory_exists boolean;
+  memory_found boolean;
 BEGIN
   IF session_user <> 'xiaoshuyin_app'
      OR public.app_family_id() IS NULL
@@ -273,6 +276,29 @@ BEGIN
       RAISE EXCEPTION 'FAMILY_MEMORY_ADMISSION_INVALID' USING ERRCODE = '42501';
     END IF;
   END IF;
+
+  IF public.app_current_purpose() IS DISTINCT FROM 'FAMILY_MANAGEMENT' THEN
+    RAISE EXCEPTION 'FAMILY_MEMORY_ADMISSION_INVALID' USING ERRCODE = '42501';
+  END IF;
+
+  -- Bind admission to the real published technical policy as seen by the
+  -- command itself; the caller-supplied window is never the authority.
+  SELECT count(*) INTO policy_count
+    FROM public.compliance_feature_policies p
+   WHERE p.feature_code = 'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL'
+     AND p.feature_contract_revision = 'v1'
+     AND p.effective_from <= clock_timestamp()
+     AND (p.effective_until IS NULL OR clock_timestamp() < p.effective_until);
+  IF policy_count <> 1 THEN
+    RAISE EXCEPTION 'FAMILY_MEMORY_POLICY_STALE' USING ERRCODE = 'P0001';
+  END IF;
+  SELECT p.effective_from, p.effective_until
+    INTO authorization_from, authorization_until
+    FROM public.compliance_feature_policies p
+   WHERE p.feature_code = 'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL'
+     AND p.feature_contract_revision = 'v1'
+     AND p.effective_from <= clock_timestamp()
+     AND (p.effective_until IS NULL OR clock_timestamp() < p.effective_until);
 
   IF p_content->>'state' IS DISTINCT FROM 'KNOWN'
      OR jsonb_typeof(p_content->'impacted') IS DISTINCT FROM 'boolean'
@@ -330,6 +356,19 @@ BEGIN
        AND e.metadata->>'nodeRevision' ~ '^[1-9][0-9]*$'
        AND (e.metadata->>'nodeRevision')::integer
            = (p_link->>'sourceRevision')::integer
+       AND EXISTS (
+             SELECT 1
+               FROM public.scene_node_states s
+              WHERE s.family_id = p_family_id
+                AND s.case_id = p_case_id
+                AND s.node_code = 'A1001'
+                AND s.status = 'COMPLETED'
+                AND s.scene_package_version = e.metadata->>'scenePackageVersion'
+                AND s.revision = (e.metadata->>'nodeRevision')::integer
+                AND s.output_refs @> jsonb_build_array(
+                      jsonb_build_object('type', 'ASSERTION', 'id', p_link->>'sourceId')
+                    )
+           )
   ) THEN
     RAISE EXCEPTION 'FAMILY_MEMORY_ADMISSION_INVALID' USING ERRCODE = '42501';
   END IF;
@@ -350,6 +389,19 @@ BEGIN
    LIMIT 1
    FOR UPDATE;
 
+  memory_found := FOUND;
+  IF NOT memory_found THEN
+    -- A globally existing memory_id outside this exact identity must produce
+    -- the same external denial as an invalid request, never a PK collision or
+    -- tombstone reply that discloses foreign existence.
+    SELECT EXISTS (
+      SELECT 1 FROM public.derived_memories m WHERE m.memory_id = p_memory_id
+    ) INTO memory_exists;
+    IF memory_exists THEN
+      RAISE EXCEPTION 'FAMILY_MEMORY_ADMISSION_INVALID' USING ERRCODE = '42501';
+    END IF;
+  END IF;
+
   -- The single authoritative clock is sampled only after the exact generation
   -- lock, so a wait that crosses the technical-policy cutoff fails closed and
   -- the persisted validity window uses the same post-lock clock.
@@ -359,7 +411,7 @@ BEGIN
     RAISE EXCEPTION 'FAMILY_MEMORY_POLICY_STALE' USING ERRCODE = 'P0001';
   END IF;
 
-  IF FOUND THEN
+  IF memory_found THEN
     IF p_expected_version IS NOT NULL AND p_expected_version <> existing.version THEN
       RAISE EXCEPTION 'FAMILY_MEMORY_VERSION_CONFLICT' USING ERRCODE = 'P0001';
     END IF;
@@ -473,15 +525,62 @@ DECLARE
   existing public.derived_memories%ROWTYPE;
   removed integer := 0;
   purged_clock timestamptz;
+  policy_count integer;
+  policy_from timestamptz;
+  policy_until timestamptz;
+  effective_until timestamptz;
+  memory_exists boolean;
 BEGIN
   IF session_user <> 'xiaoshuyin_app'
      OR public.app_family_id() IS NULL
      OR public.app_person_id() IS NULL
      OR p_family_id IS DISTINCT FROM public.app_family_id()
-     AND p_reporter_person_id IS DISTINCT FROM public.app_person_id()
+     OR p_reporter_person_id IS DISTINCT FROM public.app_person_id()
+     OR public.app_current_purpose() IS DISTINCT FROM 'FAMILY_MANAGEMENT'
      OR p_subject_person_id IS NULL
      OR p_memory_id IS NULL
      OR p_version IS NULL OR p_version < 1 THEN
+    RAISE EXCEPTION 'FAMILY_MEMORY_PURGE_INVALID' USING ERRCODE = '42501';
+  END IF;
+
+  -- Bind the deletion to the current real technical policy instead of the
+  -- caller's notion of time. The caller may only narrow the window, never
+  -- extend it: a lock wait crossing a closing policy still fails closed.
+  SELECT count(*) INTO policy_count
+    FROM public.compliance_feature_policies p
+   WHERE p.feature_code = 'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL'
+     AND p.feature_contract_revision = 'v1'
+     AND p.effective_from <= clock_timestamp()
+     AND (p.effective_until IS NULL OR clock_timestamp() < p.effective_until);
+  IF policy_count <> 1 THEN
+    RAISE EXCEPTION 'FAMILY_MEMORY_POLICY_STALE' USING ERRCODE = 'P0001';
+  END IF;
+  SELECT p.effective_from, p.effective_until
+    INTO policy_from, policy_until
+    FROM public.compliance_feature_policies p
+   WHERE p.feature_code = 'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL'
+     AND p.feature_contract_revision = 'v1'
+     AND p.effective_from <= clock_timestamp()
+     AND (p.effective_until IS NULL OR clock_timestamp() < p.effective_until)
+   FOR SHARE;
+
+  IF p_policy_valid_until IS NULL THEN
+    effective_until := policy_until;
+  ELSIF policy_until IS NULL THEN
+    effective_until := p_policy_valid_until;
+  ELSE
+    effective_until := least(p_policy_valid_until, policy_until);
+  END IF;
+
+  -- Deny absent and foreign identities with one uniform external rejection
+  -- before any scoped lock, so existence is not disclosed either way.
+  SELECT EXISTS (
+    SELECT 1
+      FROM public.derived_memories m
+     WHERE m.memory_id = p_memory_id
+       AND m.version = p_version
+  ) INTO memory_exists;
+  IF NOT memory_exists THEN
     RAISE EXCEPTION 'FAMILY_MEMORY_PURGE_INVALID' USING ERRCODE = '42501';
   END IF;
 
@@ -493,16 +592,24 @@ BEGIN
      AND m.case_id = p_case_id
      AND m.reporter_person_id = p_reporter_person_id
      AND m.subject_person_id = p_subject_person_id
+     AND m.logical_type = 'REPORTED_SLEEP_IMPACT'
+     AND m.purpose = 'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL'
+     AND m.audience = 'REPORTING_MANAGER'
    FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'FAMILY_MEMORY_PURGE_INVALID' USING ERRCODE = '42501';
+  END IF;
 
   -- Sample only after the exact generation lock: a lock wait that crosses the
   -- technical-policy cutoff must fail closed instead of purging afterwards.
   purged_clock := clock_timestamp();
-  IF p_policy_valid_until IS NOT NULL AND purged_clock >= p_policy_valid_until THEN
+  IF purged_clock < policy_from
+     OR (effective_until IS NOT NULL AND purged_clock >= effective_until) THEN
     RAISE EXCEPTION 'FAMILY_MEMORY_POLICY_STALE' USING ERRCODE = 'P0001';
   END IF;
 
-  IF NOT FOUND OR existing.state = 'PURGED' THEN
+  IF existing.state = 'PURGED' THEN
     RETURN QUERY SELECT false, 0, purged_clock;
     RETURN;
   END IF;
@@ -552,9 +659,21 @@ BEGIN
      OR public.app_person_id() IS NULL
      OR p_family_id IS DISTINCT FROM public.app_family_id()
      OR p_reporter_person_id IS DISTINCT FROM public.app_person_id()
+     OR public.app_current_purpose() IS DISTINCT FROM 'FAMILY_MANAGEMENT'
      OR p_memory_id IS NULL
      OR p_case_id IS NULL
      OR p_subject_person_id IS NULL THEN
+    RAISE EXCEPTION 'FAMILY_MEMORY_READ_INVALID' USING ERRCODE = '42501';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+      FROM public.compliance_feature_policies p
+     WHERE p.feature_code = 'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL'
+       AND p.feature_contract_revision = 'v1'
+       AND p.effective_from <= transaction_timestamp()
+       AND (p.effective_until IS NULL OR transaction_timestamp() < p.effective_until)
+  ) THEN
     RAISE EXCEPTION 'FAMILY_MEMORY_READ_INVALID' USING ERRCODE = '42501';
   END IF;
 
@@ -599,10 +718,22 @@ BEGIN
      OR public.app_person_id() IS NULL
      OR p_family_id IS DISTINCT FROM public.app_family_id()
      OR p_reporter_person_id IS DISTINCT FROM public.app_person_id()
+     OR public.app_current_purpose() IS DISTINCT FROM 'FAMILY_MANAGEMENT'
      OR p_memory_id IS NULL
      OR p_version IS NULL OR p_version < 1
      OR p_case_id IS NULL
      OR p_subject_person_id IS NULL THEN
+    RAISE EXCEPTION 'FAMILY_MEMORY_READ_INVALID' USING ERRCODE = '42501';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+      FROM public.compliance_feature_policies p
+     WHERE p.feature_code = 'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL'
+       AND p.feature_contract_revision = 'v1'
+       AND p.effective_from <= transaction_timestamp()
+       AND (p.effective_until IS NULL OR transaction_timestamp() < p.effective_until)
+  ) THEN
     RAISE EXCEPTION 'FAMILY_MEMORY_READ_INVALID' USING ERRCODE = '42501';
   END IF;
 
@@ -666,10 +797,22 @@ BEGIN
      OR public.app_person_id() IS NULL
      OR p_family_id IS DISTINCT FROM public.app_family_id()
      OR p_reporter_person_id IS DISTINCT FROM public.app_person_id()
+     OR public.app_current_purpose() IS DISTINCT FROM 'FAMILY_MANAGEMENT'
      OR p_memory_id IS NULL
      OR p_version IS NULL OR p_version < 1
      OR p_case_id IS NULL
      OR p_subject_person_id IS NULL THEN
+    RAISE EXCEPTION 'FAMILY_MEMORY_READ_INVALID' USING ERRCODE = '42501';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+      FROM public.compliance_feature_policies p
+     WHERE p.feature_code = 'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL'
+       AND p.feature_contract_revision = 'v1'
+       AND p.effective_from <= transaction_timestamp()
+       AND (p.effective_until IS NULL OR transaction_timestamp() < p.effective_until)
+  ) THEN
     RAISE EXCEPTION 'FAMILY_MEMORY_READ_INVALID' USING ERRCODE = '42501';
   END IF;
 

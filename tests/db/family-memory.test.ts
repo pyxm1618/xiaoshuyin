@@ -573,10 +573,10 @@ describe('Slice 34 Group A — schema, RLS and privileges', () => {
       }
     );
 
-    // Not found under the intruder's identity, so the command proceeds to its
-    // own insert primitive and collides with the victim's primary key. It
-    // never returns the victim's tombstone generation.
-    expect(outcome).toEqual({ code: '23505' });
+    // The identifier exists globally but not under the intruder's exact
+    // identity: the command must return the same uniform denial as any other
+    // invalid admission, never a tombstone or a PK-collision side channel.
+    expect(outcome).toEqual({ code: '42501' });
     const { rows: intruderRows } = await admin.query(
       'SELECT count(*)::int AS n FROM derived_memories WHERE family_id = $1',
       [intruder.familyId]
@@ -587,6 +587,81 @@ describe('Slice 34 Group A — schema, RLS and privileges', () => {
       [admitted.memoryId]
     );
     expect(victimRows).toEqual([{ state: 'PURGED' }]);
+  });
+
+  it('rejects one-sided purge scope mismatches and foreign identities uniformly', async () => {
+    const owner = await createA1001OwnerSource(app, admin, migrator, 'purge-scope', {
+      publishMemoryPolicy: true,
+    });
+    const foreign = await createA1001OwnerSource(app, admin, migrator, 'purge-foreign', {
+      publishMemoryPolicy: true,
+    });
+    const admitted = await admitFamilyMemoryFromA1001(serviceRequest(owner));
+    const foreignAdmission = await admitFamilyMemoryFromA1001(serviceRequest(foreign));
+
+    const attempt = (values: unknown[]) =>
+      withRlsTransaction(
+        appPool,
+        {
+          familyId: owner.familyId,
+          accountId: owner.manager.accountId,
+          personId: owner.manager.personId,
+          purpose: 'FAMILY_MANAGEMENT',
+        },
+        async (tx) => {
+          try {
+            await tx.query(
+              `SELECT * FROM app.purge_derived_memory($1, $2, $3, $4, $5, $6, $7)`,
+              values
+            );
+            return 'allowed';
+          } catch (error) {
+            return (error as { code?: string }).code;
+          }
+        }
+      );
+
+    const base = [
+      admitted.memoryId,
+      admitted.version,
+      owner.familyId,
+      owner.caseId,
+      owner.manager.personId,
+      owner.targetPersonId,
+      null,
+    ];
+
+    // A single mismatched dimension must be rejected on its own.
+    expect(await attempt([...base.slice(0, 2), crypto.randomUUID(), ...base.slice(3)])).toBe(
+      '42501'
+    );
+    expect(await attempt([...base.slice(0, 4), crypto.randomUUID(), ...base.slice(5)])).toBe(
+      '42501'
+    );
+    // Absent and foreign identities share the same external denial.
+    expect(await attempt([crypto.randomUUID(), 1, ...base.slice(2)])).toBe('42501');
+    expect(
+      await attempt([
+        foreignAdmission.memoryId,
+        foreignAdmission.version,
+        owner.familyId,
+        owner.caseId,
+        owner.manager.personId,
+        owner.targetPersonId,
+        null,
+      ])
+    ).toBe('42501');
+
+    const { rows: ownerRows } = await admin.query(
+      'SELECT state FROM derived_memories WHERE memory_id = $1',
+      [admitted.memoryId]
+    );
+    expect(ownerRows).toEqual([{ state: 'CURRENT' }]);
+    const { rows: foreignRows } = await admin.query(
+      'SELECT state FROM derived_memories WHERE memory_id = $1',
+      [foreignAdmission.memoryId]
+    );
+    expect(foreignRows).toEqual([{ state: 'CURRENT' }]);
   });
 });
 
@@ -626,6 +701,44 @@ describe('Slice 34 Group A — concurrency and version consistency', () => {
     } finally {
       await blocker.end().catch(() => undefined);
     }
+  });
+
+  it('takes the exact source lock before the version row so a held source blocks purge', async () => {
+    const locked = await createA1001OwnerSource(app, admin, migrator, 'purge-source-lock', {
+      publishMemoryPolicy: true,
+    });
+    const admitted = await admitFamilyMemoryFromA1001(serviceRequest(locked));
+
+    // The adverse interleaving: a second app-role transaction still holds the
+    // exact authorized A1001 assertion row while purge tries to commit.
+    const holder = await beginAppTransaction(locked);
+    try {
+      const { rows } = await holder.query(
+        'SELECT id FROM assertions WHERE id = $1 FOR UPDATE',
+        [locked.assertionId]
+      );
+      expect(rows).toHaveLength(1);
+
+      await expect(
+        purgeFamilyMemoryForTechnicalDeletion(
+          serviceRequest(locked, { memoryId: admitted.memoryId, version: admitted.version })
+        )
+      ).rejects.toMatchObject({ code: '55P03' });
+    } finally {
+      await holder.query('ROLLBACK').catch(() => undefined);
+      holder.release(true);
+    }
+
+    const { rows: state } = await admin.query(
+      'SELECT state, purged_at FROM derived_memories WHERE memory_id = $1',
+      [admitted.memoryId]
+    );
+    expect(state).toEqual([{ state: 'CURRENT', purged_at: null }]);
+    const { rows: links } = await admin.query(
+      'SELECT count(*)::int AS n FROM memory_source_links WHERE memory_id = $1',
+      [admitted.memoryId]
+    );
+    expect(links[0].n).toBe(1);
   });
 
   it('admits exactly one generation and rejects a stale expected version', async () => {
