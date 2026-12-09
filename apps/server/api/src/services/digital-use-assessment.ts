@@ -891,7 +891,11 @@ export async function readAuthorizedSceneInTransaction(
     if (
       code === 'CASE_NOT_FOUND' ||
       code === 'SCENE_NODE_UNREACHABLE' ||
-      code === 'STALE_SCENE_PACKAGE'
+      code === 'STALE_SCENE_PACKAGE' ||
+      // This read seam has no requested target: the owner's target error means
+      // a missing bound source, including retained pre-context v1 Scene rows.
+      // Keep legacy 012 GET/command target rejection and real SQL errors intact.
+      code === 'TARGET_SCOPE_INVALID'
     ) {
       return { state: 'UNAVAILABLE' };
     }

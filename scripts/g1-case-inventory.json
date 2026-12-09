@@ -3700,8 +3700,10 @@
     ["Finding #6 SwitchPrimary status semantics","promotes a WAITING Case to primary without touching status or phase"],
     ["Finding #6 SwitchPrimary status semantics","still denies SAFETY_HOLD and CLOSED targets"]
   ] },
-  "tests/integration/case-return-read.test.ts": { "sourceSha256": "759a73ba7ff7b2263947b5b7e79181f2e09be0a58258aed78a537943fb9cb130", "cases": [
+  "tests/integration/case-return-read.test.ts": { "sourceSha256": "9d6231862cc9ce7665717b89506d0c41b970bc2b427a7e0294c3ebc1847b4d5a", "cases": [
     ["enforces real DB 55P03 retry & exhaustion 500, post-commit exp (401) & non-protected valid_until (409) short-circuit, and lock-wait releaseAt sampling"],
+    ["keeps a migrated v1 Scene with no bound target independently UNAVAILABLE, preserves 008 and legacy 012 errors, and propagates real SQL failures"],
+    ["pairs the actual A1001 correction handoff with two-client return reads in both FK winner orders, with real NOWAIT rollback and fresh retry"],
     ["preserves Case states and zero business writes for two HTTP clients and superseded sessions, and fails closed on COMMIT faults"],
     ["rejects session and source expiry during response serialization before releasing any 200 bytes"],
     ["serializes real HTTP Consent revoke, PF dispute and PF replacement with return reads in both winner orders and across two clients"],

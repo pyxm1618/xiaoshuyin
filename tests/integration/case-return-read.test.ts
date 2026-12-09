@@ -3,6 +3,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import { signToken } from '../../apps/server/api/src/auth/session-token.js';
+import { CaseReturnSummaryResponse } from '../../packages/contracts/src/schemas.js';
 import * as sceneReadService from '../../apps/server/api/src/services/digital-use-assessment.js';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
 import { enterSafetyHold } from '../../apps/server/api/src/safety/enter-safety-hold.js';
@@ -67,6 +68,7 @@ async function snapshotReturnBusinessRows(adminPool: pg.Pool) {
     'cases', 'case_events', 'business_audit_events', 'idempotency_keys',
     'dialogue_messages', 'assertions', 'observations', 'problem_formulations',
     'scene_node_states', 'scene_artifacts', 'case_participants', 'goals', 'risk_events',
+    'digital_use_assessment_context',
   ];
   const { rows } = await adminPool.query<{ state: unknown }>(
     `SELECT jsonb_build_object(${tables.map((table) =>
@@ -574,6 +576,434 @@ async function setupReturnScenario(
     pfVersion,
   };
 }
+
+it('keeps a migrated v1 Scene with no bound target independently UNAVAILABLE, preserves 008 and legacy 012 errors, and propagates real SQL failures', async () => {
+  const app = await buildApp();
+  await app.ready();
+  const adminPool = new pg.Pool({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] });
+  try {
+    const ctx = await setupReturnScenario(app, 'missing-target');
+    const legacyBefore = await app.inject({
+      method: 'GET', url: `${ctx.casePath}/scene`, headers: auth(ctx.manager.token),
+    });
+    expect(legacyBefore.statusCode, legacyBefore.body).toBe(200);
+    expect(legacyBefore.json().scenePackageVersion).toBe('v1');
+
+    // Upgrade-state fixture only: the pre-030 v1 owner could retain A1001
+    // without a target context; 030 creates an empty table, without backfill.
+    // This is not a new writer, target-repair command or professional approval.
+    const removed = await adminPool.query(
+      'DELETE FROM digital_use_assessment_context WHERE case_id = $1', [ctx.caseId]
+    );
+    expect(removed.rowCount).toBe(1);
+    const { rows: [anchor] } = await adminPool.query<{ scene_package_version: string }>(
+      "SELECT scene_package_version FROM scene_node_states WHERE case_id = $1 AND node_code = 'A1001'",
+      [ctx.caseId]
+    );
+    expect(anchor!.scene_package_version).toBe('v1');
+    const beforeReads = await snapshotReturnBusinessRows(adminPool);
+    const response = await app.inject({
+      method: 'GET', url: `${ctx.casePath}/return-summary`, headers: auth(ctx.manager.token),
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.headers['cache-control']).toBe('no-store');
+    const body = CaseReturnSummaryResponse.parse(response.json());
+    expect(body.case).toMatchObject({ id: ctx.caseId, version: ctx.caseVersion, phase: 'GOALS' });
+    expect(body.scene).toEqual({ state: 'UNAVAILABLE' });
+    expect(body.understanding).toEqual({
+      state: 'AVAILABLE',
+      value: {
+        formulationId: ctx.pfId, formulationVersion: ctx.pfVersion,
+        status: 'CONFIRMED', reviewState: 'CURRENT',
+      },
+    });
+    expect(body.comparison).toEqual({ state: 'UNKNOWN' });
+    expect(body.actions).toEqual({ state: 'UNKNOWN' });
+    expect(response.body).not.toContain(ctx.targetPersonId);
+
+    const legacyCase = await app.inject({
+      method: 'GET', url: ctx.casePath, headers: auth(ctx.manager.token),
+    });
+    expect(legacyCase.statusCode, legacyCase.body).toBe(200);
+    expect(legacyCase.json()).toEqual(body.case);
+    for (const path of ['/scene', '/scene/nodes/A1001']) {
+      const legacyMissing = await app.inject({
+        method: 'GET', url: `${ctx.casePath}${path}`, headers: auth(ctx.manager.token),
+      });
+      expect(legacyMissing.statusCode, legacyMissing.body).toBe(403);
+      expect(legacyMissing.json().code).toBe('TARGET_SCOPE_INVALID');
+    }
+
+    const originalQuery = pg.Client.prototype.query as (...args: unknown[]) => unknown;
+    let failedTargetQueries = 0;
+    const querySpy = vi.spyOn(pg.Client.prototype, 'query').mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+      const text = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string } | undefined)?.text;
+      const values = args[1] as unknown[] | undefined;
+      if (text?.includes('FROM digital_use_assessment_context') && values?.[0] === ctx.caseId) {
+        failedTargetQueries += 1;
+        // Execute a genuine PostgreSQL error in that same runtime transaction,
+        // rather than returning a fabricated unavailable row or thrown fixture.
+        return originalQuery.call(this, 'SELECT 1 / 0');
+      }
+      return originalQuery.apply(this, args);
+    });
+    try {
+      const failure = await app.inject({
+        method: 'GET', url: `${ctx.casePath}/return-summary`, headers: auth(ctx.manager.token),
+      });
+      expect(failedTargetQueries).toBe(1);
+      expect(failure.statusCode, failure.body).toBe(500);
+      expect(failure.json()).toEqual({ code: 'INTERNAL_ERROR', message: 'An internal error occurred' });
+    } finally {
+      querySpy.mockRestore();
+    }
+    expect(await snapshotReturnBusinessRows(adminPool)).toEqual(beforeReads);
+  } finally {
+    await Promise.all([app.close(), adminPool.end()]);
+  }
+});
+
+function returnReadBarrier() {
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => { release = resolve; });
+  return { promise, release };
+}
+
+async function awaitReturnReadBarrier(promise: Promise<void>, label: string) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      promise,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(`Timed out waiting for ${label}`)), 10_000);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function setupA1001CorrectionReturnScenario(app: Awaited<ReturnType<typeof buildApp>>) {
+  await ensureCompliancePoliciesPublished();
+  const label = `a1001-return-${randomUUID()}`;
+  const manager = await loginWithLabel(app, label);
+  const family = await createFamily(app, manager.token, label);
+  expect(family.statusCode, family.body).toBe(201);
+  const child = await createMember(app, manager.token, family.json().id, label, {
+    ageBand: 'MINOR_14_17', ageBandSource: 'OTHER_MEMBER_RELAY',
+  });
+  expect(child.statusCode, child.body).toBe(201);
+  const targetPersonId = child.json().personId as string;
+  const created = await createCase(app, manager.token, label);
+  expect(created.statusCode, created.body).toBe(201);
+  const caseId = created.json().id as string;
+  const casePath = `/api/v1/cases/${caseId}`;
+  const message = await app.inject({
+    method: 'POST', url: `${casePath}/messages`, headers: commandHeaders(manager.token, label),
+    payload: { content: 'Digital use is disrupting current family routines.' },
+  });
+  expect(message.statusCode, message.body).toBe(201);
+  const start = await app.inject({
+    method: 'POST', url: `${casePath}/assessments`, headers: commandHeaders(manager.token, label),
+    payload: { expectedCaseVersion: created.json().version, targetPersonId },
+  });
+  expect(start.statusCode, start.body).toBe(200);
+  let scene = start.json();
+  const a1001Response = (knownImpact: boolean) => ({
+    devices: ['PHONE'],
+    purposeDurations: {
+      learningResearchHomework: { state: 'KNOWN', minutesPerDay: 30, certainty: 'ESTIMATE' },
+      necessaryContact: { state: 'KNOWN', minutesPerDay: 15, certainty: 'EXACT' },
+      entertainmentGamingVideoSocialNonLearning: { state: 'KNOWN', minutesPerDay: 90, certainty: 'ESTIMATE' },
+    },
+    functionalImpact: {
+      sleep: knownImpact ? { state: 'KNOWN', impacted: true } : { state: 'UNKNOWN' },
+      studyOrNecessaryAffairs: { state: 'KNOWN', impacted: false },
+      realWorldActivityDisplacement: { state: 'KNOWN', impacted: false },
+    },
+  });
+  for (const [nodeCode, response] of [
+    ['A1001', a1001Response(false)],
+    ['01002', { state: 'KNOWN', selections: ['A'] }],
+    ['01003', { state: 'KNOWN', selection: 'A' }],
+  ] as const) {
+    const node = scene.nodes.find((entry: { nodeCode: string }) => entry.nodeCode === nodeCode);
+    const completed = await app.inject({
+      method: 'POST', url: `${casePath}/scene/nodes/${nodeCode}/responses`,
+      headers: commandHeaders(manager.token, `${label}-${nodeCode}`),
+      payload: {
+        targetPersonId, expectedCaseVersion: scene.caseVersion,
+        expectedNodeRevision: node.revision, response,
+      },
+    });
+    expect(completed.statusCode, completed.body).toBe(200);
+    scene = completed.json();
+  }
+  expect(scene.recovery).toMatchObject({
+    reasonCode: 'DIRECT_IMPACT_MISSING_FAMILY', correctionTargetNodeCode: 'A1001',
+  });
+  const a1001 = scene.nodes.find((entry: { nodeCode: string }) => entry.nodeCode === 'A1001');
+  expect(a1001.status).toBe('COMPLETED');
+  return {
+    manager, caseId, casePath, scene,
+    correction: {
+      method: 'POST' as const, url: `${casePath}/scene/nodes/A1001/responses`,
+      headers: commandHeaders(manager.token, `${label}-correction`),
+      payload: {
+        targetPersonId, expectedCaseVersion: scene.caseVersion,
+        expectedNodeRevision: a1001.revision, response: a1001Response(true),
+      },
+    },
+  };
+}
+
+it('pairs the actual A1001 correction handoff with two-client return reads in both FK winner orders, with real NOWAIT rollback and fresh retry', async () => {
+  const adminPool = new pg.Pool({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] });
+  try {
+    for (const writerFirst of [true, false]) {
+      const writerApp = await buildApp();
+      const readerApp = await buildApp();
+      let readerCommitted = false;
+      const readerAttempts: { pid: number; xid: string; nowait: boolean }[] = [];
+      const releases: { committed: boolean; attempts: number }[] = [];
+      readerApp.addHook('onSend', async (req, reply, payload) => {
+        if (req.url.endsWith('/return-summary') && reply.statusCode === 200) {
+          releases.push({ committed: readerCommitted, attempts: readerAttempts.length });
+        }
+        return payload;
+      });
+      await Promise.all([writerApp.ready(), readerApp.ready()]);
+      try {
+        const ctx = await setupA1001CorrectionReturnScenario(writerApp);
+        const read = () => readerApp.inject({
+          method: 'GET', url: `${ctx.casePath}/return-summary`, headers: auth(ctx.manager.token),
+        });
+        const write = () => writerApp.inject(ctx.correction);
+        const baseline = await read();
+        expect(baseline.statusCode, baseline.body).toBe(200);
+        expect(baseline.json().understanding).toEqual({ state: 'UNAVAILABLE' });
+        expect(baseline.json().scene.state).toBe('AVAILABLE');
+        const beforeRace = await snapshotReturnBusinessRows(adminPool);
+        const { rows: originalAssertions } = await adminPool.query<{ id: string }>(
+          "SELECT id FROM assertions WHERE case_id = $1 AND content LIKE 'DUA:v1:a1001.%'", [ctx.caseId]
+        );
+        expect(originalAssertions).toHaveLength(7);
+        releases.length = 0;
+
+        const insertRequested = returnReadBarrier();
+        const assertionInserted = returnReadBarrier();
+        const allowWriterAudit = returnReadBarrier();
+        const initialCaseRequested = returnReadBarrier();
+        const allowInitialCaseQuery = returnReadBarrier();
+        const readerCaseLocked = returnReadBarrier();
+        const allowReaderProjection = returnReadBarrier();
+        const caseConflict = returnReadBarrier();
+        const readerRollback = returnReadBarrier();
+        const writerDone = returnReadBarrier();
+        const events = new Map<pg.Client, string[]>();
+        const readerClients = new Set<pg.Client>();
+        const lockErrors: string[] = [];
+        let writerClient: pg.Client | undefined;
+        let writerIdentity: { pid: number; xid: string } | undefined;
+        let readerRolledBack = false;
+        const originalQuery = pg.Client.prototype.query as (...args: unknown[]) => any;
+        const querySpy = vi.spyOn(pg.Client.prototype, 'query').mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+          const text = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string } | undefined)?.text ?? '';
+          const sql = text.trim().toUpperCase();
+          const values = args[1] as unknown[] | undefined;
+          if (['BEGIN', 'ROLLBACK', 'COMMIT'].includes(sql)) {
+            return (async () => {
+              // Schedule the existing normal retry after the writer's commit;
+              // do not replace any query, authorization, rollback or result.
+              if (sql === 'BEGIN' && readerRolledBack && this !== writerClient) await writerDone.promise;
+              const result = await originalQuery.apply(this, args);
+              events.set(this, [...events.get(this) ?? [], sql]);
+              if (readerClients.has(this) && sql === 'ROLLBACK') {
+                readerRolledBack = true;
+                readerRollback.release();
+              }
+              if (readerClients.has(this) && sql === 'COMMIT') readerCommitted = true;
+              return result;
+            })();
+          }
+          if (!writerClient && /INSERT INTO assertions/i.test(text) && values?.[1] === ctx.caseId &&
+              String(values?.[13]).startsWith('DUA:v1:a1001.devices:')) {
+            writerClient = this;
+            return (async () => {
+              const { rows: [identity] } = await originalQuery.call(this,
+                'SELECT pg_backend_pid() AS pid, pg_current_xact_id()::text AS xid');
+              writerIdentity = identity;
+              insertRequested.release();
+              const result = await originalQuery.apply(this, args);
+              // The real Assertion INSERT and its Case FK have completed;
+              // hold only its return before the actual audit INSERT follows.
+              assertionInserted.release();
+              await allowWriterAudit.promise;
+              return result;
+            })();
+          }
+          if (this !== writerClient && /FROM cases/i.test(text) && /FOR UPDATE/i.test(text) && values?.[0] === ctx.caseId) {
+            readerClients.add(this);
+            return (async () => {
+              const { rows: [identity] } = await originalQuery.call(this,
+                'SELECT pg_backend_pid() AS pid, pg_current_xact_id()::text AS xid');
+              readerAttempts.push({ ...identity, nowait: /FOR UPDATE NOWAIT/i.test(text) });
+              const attempt = readerAttempts.length;
+              if (writerFirst && attempt === 1) {
+                // Family is already really held; let the writer reach its
+                // reverse Family FK wait before executing the real Case lock.
+                initialCaseRequested.release();
+                await allowInitialCaseQuery.promise;
+              }
+              try {
+                const result = await originalQuery.apply(this, args);
+                readerCaseLocked.release();
+                await allowReaderProjection.promise;
+                return result;
+              } catch (error) {
+                lockErrors.push((error as { code: string }).code);
+                caseConflict.release();
+                throw error;
+              }
+            })();
+          }
+          return originalQuery.apply(this, args);
+        });
+        let readPromise: ReturnType<typeof read> | undefined;
+        let writePromise: ReturnType<typeof write> | undefined;
+        let readResult: Awaited<ReturnType<typeof read>> | undefined;
+        let writeResult: Awaited<ReturnType<typeof write>> | undefined;
+        let waitEdge: { blockedPid: number; blockerPid: number; relation: string } | undefined;
+        const startWriter = () => write().then((result) => { writerDone.release(); return result; });
+        try {
+          if (writerFirst) {
+            writePromise = startWriter();
+            await awaitReturnReadBarrier(assertionInserted.promise, 'real A1001 Assertion insert');
+            readPromise = read();
+            await awaitReturnReadBarrier(initialCaseRequested.promise, 'reader Family fence');
+            allowWriterAudit.release();
+            const blockedPid = await waitForBlockingPid(adminPool, readerAttempts[0]!.pid);
+            expect(blockedPid).toBe(writerIdentity!.pid);
+            const { rows: [waiting] } = await adminPool.query<{ query: string; wait_event_type: string }>(
+              'SELECT query, wait_event_type FROM pg_stat_activity WHERE pid = $1', [blockedPid]
+            );
+            expect(waiting!.query).toMatch(/INSERT INTO business_audit_events/i);
+            expect(waiting!.wait_event_type).toBe('Lock');
+            waitEdge = { blockedPid, blockerPid: readerAttempts[0]!.pid, relation: 'audit Family FK' };
+            expect(releases).toEqual([]);
+            expect(await snapshotReturnBusinessRows(adminPool)).toEqual(beforeRace);
+            allowInitialCaseQuery.release();
+            await awaitReturnReadBarrier(caseConflict.promise, 'real Case NOWAIT conflict');
+            expect(lockErrors).toEqual(['55P03']);
+            await awaitReturnReadBarrier(readerRollback.promise, 'whole read transaction rollback');
+            writeResult = await writePromise;
+            expect(writeResult.statusCode, writeResult.body).toBe(200);
+            await awaitReturnReadBarrier(readerCaseLocked.promise, 'fresh retry Case fence');
+            expect(readerAttempts).toHaveLength(2);
+            expect(readerAttempts[1]!.xid).not.toBe(readerAttempts[0]!.xid);
+            const writerOnlyRows = await snapshotReturnBusinessRows(adminPool);
+            expect(releases).toEqual([]);
+            allowReaderProjection.release();
+            readResult = await readPromise;
+            expect(readResult.statusCode, readResult.body).toBe(200);
+            expect(readResult.json().case.version).toBe(writeResult.json().caseVersion);
+            expect(readResult.json().scene.value.currentNodeCode).toBe('A2003');
+            expect(readResult.json().understanding).toMatchObject({ state: 'AVAILABLE', value: { status: 'PRESENTED', reviewState: 'CURRENT' } });
+            expect(await snapshotReturnBusinessRows(adminPool)).toEqual(writerOnlyRows);
+          } else {
+            readPromise = read();
+            await awaitReturnReadBarrier(readerCaseLocked.promise, 'reader Case fence');
+            writePromise = startWriter();
+            await awaitReturnReadBarrier(insertRequested.promise, 'real writer Assertion query');
+            const blockedPid = await waitForBlockingPid(adminPool, readerAttempts[0]!.pid);
+            expect(blockedPid).toBe(writerIdentity!.pid);
+            const { rows: [waiting] } = await adminPool.query<{ query: string; wait_event_type: string }>(
+              'SELECT query, wait_event_type FROM pg_stat_activity WHERE pid = $1', [blockedPid]
+            );
+            expect(waiting!.query).toMatch(/INSERT INTO assertions/i);
+            expect(waiting!.wait_event_type).toBe('Lock');
+            waitEdge = { blockedPid, blockerPid: readerAttempts[0]!.pid, relation: 'Assertion Case FK' };
+            expect(await snapshotReturnBusinessRows(adminPool)).toEqual(beforeRace);
+            expect(releases).toEqual([]);
+            allowReaderProjection.release();
+            readResult = await readPromise;
+            expect(readResult.statusCode, readResult.body).toBe(200);
+            expect(readResult.json()).toEqual(baseline.json());
+            await awaitReturnReadBarrier(assertionInserted.promise, 'writer insert after reader commit');
+            expect(await snapshotReturnBusinessRows(adminPool)).toEqual(beforeRace);
+            allowWriterAudit.release();
+            writeResult = await writePromise;
+            expect(writeResult.statusCode, writeResult.body).toBe(200);
+            expect(lockErrors).toEqual([]);
+          }
+          CaseReturnSummaryResponse.parse(readResult!.json());
+          expect(readerAttempts.every((attempt) => attempt.nowait)).toBe(true);
+          expect(writerIdentity!.pid).not.toBe(readerAttempts[0]!.pid);
+          expect(releases).toEqual([{ committed: true, attempts: writerFirst ? 2 : 1 }]);
+          const readEvents = [...readerClients].flatMap((client) => events.get(client) ?? []);
+          expect(readEvents).toEqual(writerFirst ? ['BEGIN', 'ROLLBACK', 'BEGIN', 'COMMIT'] : ['BEGIN', 'COMMIT']);
+          expect(events.get(writerClient!)).toEqual(['BEGIN', 'COMMIT']);
+          console.info('R2 verified A1001 handoff ordering', JSON.stringify({
+            order: writerFirst ? 'WRITER_FIRST' : 'READ_FIRST', writer: writerIdentity,
+            readAttempts: readerAttempts, waitEdge, readEvents, lockErrors,
+            readStatus: readResult!.statusCode, writerStatus: writeResult!.statusCode,
+          }));
+        } finally {
+          for (const gate of [allowWriterAudit, allowInitialCaseQuery, allowReaderProjection, writerDone]) gate.release();
+          await Promise.allSettled([readPromise, writePromise].filter((promise) => promise !== undefined));
+          querySpy.mockRestore();
+        }
+
+        const writerOnlyRows = await snapshotReturnBusinessRows(adminPool);
+        const after = await read();
+        expect(after.statusCode, after.body).toBe(200);
+        const afterBody = CaseReturnSummaryResponse.parse(after.json());
+        const currentF = await writerApp.inject({
+          method: 'GET', url: `${ctx.casePath}/problem-formulations/current`, headers: auth(ctx.manager.token),
+        });
+        expect(currentF.statusCode, currentF.body).toBe(200);
+        expect(afterBody.understanding).toEqual({
+          state: 'AVAILABLE', value: {
+            formulationId: currentF.json().current.id, formulationVersion: currentF.json().current.version,
+            status: 'PRESENTED', reviewState: 'CURRENT',
+          },
+        });
+        expect(afterBody.case).toMatchObject({ phase: 'PROBLEM_FORMULATION', version: writeResult!.json().caseVersion });
+        expect(afterBody.scene).toEqual({
+          state: 'AVAILABLE', value: {
+            sceneCode: 'DIGITAL_USE', scenePackageVersion: 'v1',
+            currentNodeCode: 'A2003', activeNodeCodes: ['A2003'],
+          },
+        });
+        if (writerFirst) expect(readResult!.json()).toEqual(after.json());
+        expect(await snapshotReturnBusinessRows(adminPool)).toEqual(writerOnlyRows);
+
+        // Only the actual writer has effects: seven superseding A1001 sources,
+        // one audit per source, and one current F. Exact-key replay is unchanged.
+        const { rows: newAssertions } = await adminPool.query<{ id: string; supersedes_id: string }>(
+          "SELECT id, supersedes_id FROM assertions WHERE case_id = $1 AND content LIKE 'DUA:v1:a1001.%' AND NOT (id = ANY($2::uuid[]))",
+          [ctx.caseId, originalAssertions.map((row) => row.id)]
+        );
+        expect(newAssertions).toHaveLength(7);
+        expect(new Set(newAssertions.map((row) => row.supersedes_id))).toEqual(new Set(originalAssertions.map((row) => row.id)));
+        const { rows: [counts] } = await adminPool.query<{ audits: number; formulations: number }>(
+          `SELECT (SELECT count(*)::int FROM business_audit_events WHERE event_type = 'ASSERTION_RECORDED' AND resource_id = ANY($1::uuid[])) AS audits,
+                  (SELECT count(*)::int FROM problem_formulations WHERE case_id = $2) AS formulations`,
+          [newAssertions.map((row) => row.id), ctx.caseId]
+        );
+        expect(counts).toEqual({ audits: 7, formulations: 1 });
+        const replay = await write();
+        expect(replay.statusCode, replay.body).toBe(200);
+        expect(replay.json()).toEqual(writeResult!.json());
+        expect(await snapshotReturnBusinessRows(adminPool)).toEqual(writerOnlyRows);
+      } finally {
+        await Promise.all([writerApp.close(), readerApp.close()]);
+      }
+    }
+  } finally {
+    await adminPool.end();
+  }
+}, 60_000);
 
 it('supports multi-family 409, independent 012 unavailability, real HTTP PF dispute writer, and hard disable / re-enable concurrency', async () => {
   process.env['SESSION_SECRET'] = TEST_SESSION_SECRET;
