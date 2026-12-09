@@ -3,11 +3,11 @@
   "feature": "035-referral-foundation",
   "implementationPullRequest": 393,
   "localTestedSource": {
-    "head": "dbdcf11b97623ad8be714d8747c710089d8287ef",
+    "head": "7076d9d0fa142ef943e1973787719d3dcfc351c0",
     "base": "f7abaa5ea17bff299d9dda3adee909451085a21e",
     "mergeBase": "f7abaa5ea17bff299d9dda3adee909451085a21e",
-    "tree": "df82d03f90260335ece8d34f04b9a4a0275fc96d",
-    "checkout": "dbdcf11b97623ad8be714d8747c710089d8287ef"
+    "tree": "a4e4e98ee97e2b4a6d3a9480fb63243ecdd7a7db",
+    "checkout": "7076d9d0fa142ef943e1973787719d3dcfc351c0"
   },
   "environment": {
     "postgresVersion": "18.7 (Debian 18.7-1.pgdg13+2)",
@@ -18,10 +18,10 @@
   },
   "focusedRegression": {
     "runner": "vitest",
-    "passed": 114,
+    "passed": 122,
     "failed": 0,
     "skipped": 0,
-    "rawJsonSha256": "9a18f2d5bb206895761c994dcfe08e22a2a013a7fa2564fdbe8e5233e47997b9",
+    "rawJsonSha256": "8edef7cf65ff413a828db83d7c258bcdcad2480318b2393a6cda4a67acbc73ae",
     "files": [
       {
         "path": "tests/architecture/referral-boundary.test.ts",
@@ -54,13 +54,18 @@
         "caseCount": 11
       },
       {
+        "path": "tests/integration/openapi.test.ts",
+        "blob": "e73a79c18f2bee913473bf9e3d2fecaea815d94e",
+        "caseCount": 8
+      },
+      {
         "path": "tests/integration/referral-openapi.test.ts",
         "blob": "08836803d439bf36a68f5fbb61ace33e8c1b7cf4",
         "caseCount": 4
       },
       {
         "path": "tests/integration/referral.test.ts",
-        "blob": "73f81221e58efd9b6d35cb3f02e06445d2cf9b9d",
+        "blob": "aeda83bd0b807c828b752010b70f7f6b0f7003d0",
         "caseCount": 19
       }
     ]
@@ -99,7 +104,8 @@
       "real C3 GLOBAL and CASE grants, wrong Case and missing assignment denied, current parent revocation, runtime RLS"
     ],
     "T3511": [
-      "authenticated CONTACTED on persisted permitted occurrence, UNKNOWN observed result, send-only refusal"
+      "authenticated CONTACTED on persisted permitted occurrence, UNKNOWN observed result, send-only refusal",
+      "current Staff processing evaluated through existing Compliance gate; absent policy and absent age authority deny"
     ],
     "T3512": [
       "actual test handoff proof reaches CONNECTED from CONTACTED, shortcut refusal"
