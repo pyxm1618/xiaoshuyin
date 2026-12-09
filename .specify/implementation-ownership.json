@@ -114,7 +114,8 @@
           "common-core-goal-confirmgoal-runtime",
           "017-professional-knowledge-foundation",
           "phase5-c3-staff-assignment-control-plane",
-          "phase4-caregiver-action-plan"
+          "phase4-caregiver-action-plan",
+          "035-referral-foundation"
         ]
       }
     },
@@ -398,7 +399,8 @@
           "phase5-production-readiness-e",
           "fe002-upstream-integration-readiness",
           "phase4-caregiver-action-plan",
-          "002-case-core"
+          "002-case-core",
+          "035-referral-foundation"
         ]
       }
     },
@@ -422,7 +424,8 @@
           "fe002-upstream-integration-readiness",
           "phase4-caregiver-action-plan",
           "030-dialogue-run-ingress",
-          "031-ai-task-runtime-foundation"
+          "031-ai-task-runtime-foundation",
+          "035-referral-foundation"
         ]
       }
     },
@@ -446,7 +449,8 @@
           "fe002-upstream-integration-readiness",
           "phase4-caregiver-action-plan",
           "030-dialogue-run-ingress",
-          "031-ai-task-runtime-foundation"
+          "031-ai-task-runtime-foundation",
+          "035-referral-foundation"
         ]
       }
     },
@@ -470,7 +474,8 @@
           "fe002-upstream-integration-readiness",
           "phase4-caregiver-action-plan",
           "030-dialogue-run-ingress",
-          "031-ai-task-runtime-foundation"
+          "031-ai-task-runtime-foundation",
+          "035-referral-foundation"
         ]
       }
     },
@@ -564,7 +569,8 @@
           "012-digital-use-assessment-runtime",
           "common-core-goal-confirmgoal-runtime",
           "017-professional-knowledge-foundation",
-          "034-family-memory-foundation"
+          "034-family-memory-foundation",
+          "035-referral-foundation"
         ]
       }
     },
@@ -583,7 +589,8 @@
           "009-safety-hold-control-foundation",
           "common-core-goal-confirmgoal-runtime",
           "017-professional-knowledge-foundation",
-          "phase4-caregiver-action-plan"
+          "phase4-caregiver-action-plan",
+          "035-referral-foundation"
         ]
       }
     },
@@ -1220,7 +1227,8 @@
           "009-safety-hold-control-foundation",
           "common-core-goal-confirmgoal-runtime",
           "017-professional-knowledge-foundation",
-          "phase4-caregiver-action-plan"
+          "phase4-caregiver-action-plan",
+          "035-referral-foundation"
         ]
       }
     },
@@ -1373,9 +1381,10 @@
         "path": "apps/server/api/src/plugins/error-handler.ts"
       },
       "ownership": {
-        "kind": "FEATURE",
+        "kind": "SHARED",
         "features": [
-          "012-digital-use-assessment-runtime"
+          "012-digital-use-assessment-runtime",
+          "035-referral-foundation"
         ]
       }
     },
@@ -1478,7 +1487,8 @@
           "024-dense-only-retrieval-foundation",
           "030-dialogue-run-ingress",
           "031-ai-task-runtime-foundation",
-          "034-family-memory-foundation"
+          "034-family-memory-foundation",
+          "035-referral-foundation"
         ]
       }
     },
@@ -1802,7 +1812,8 @@
         "kind": "SHARED",
         "features": [
           "phase4-caregiver-action-plan",
-          "031-ai-task-runtime-foundation"
+          "031-ai-task-runtime-foundation",
+          "029-context-builder-foundation"
         ]
       }
     },
@@ -2171,6 +2182,19 @@
       }
     },
     {
+      "id": "a2001-workspace-binding-028",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/ai/a2001-workspace-binding.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "028-task-model-registry-foundation"
+        ]
+      }
+    },
+    {
       "id": "dialogue-run-ingress-service",
       "match": {
         "kind": "EXACT",
@@ -2215,6 +2239,19 @@
       "match": {
         "kind": "EXACT",
         "path": "apps/server/api/src/ai/context-builder/build.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "029-context-builder-foundation"
+        ]
+      }
+    },
+    {
+      "id": "context-builder-exact-meter-029",
+      "match": {
+        "kind": "PREFIX",
+        "path": "apps/server/api/src/ai/a2001-exact-meter/"
       },
       "ownership": {
         "kind": "FEATURE",
@@ -2455,6 +2492,84 @@
         "kind": "FEATURE",
         "features": [
           "034-family-memory-foundation"
+        ]
+      }
+    },
+    {
+      "id": "referral-foundation-migration",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/079_referral_foundation.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "035-referral-foundation"
+        ]
+      }
+    },
+    {
+      "id": "referral-foundation-domain-schema",
+      "match": {
+        "kind": "EXACT",
+        "path": "packages/domain/src/referral-schema.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "035-referral-foundation"
+        ]
+      }
+    },
+    {
+      "id": "referral-foundation-domain",
+      "match": {
+        "kind": "EXACT",
+        "path": "packages/domain/src/referral.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "035-referral-foundation"
+        ]
+      }
+    },
+    {
+      "id": "referral-foundation-contract",
+      "match": {
+        "kind": "EXACT",
+        "path": "packages/contracts/src/referral-schemas.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "035-referral-foundation"
+        ]
+      }
+    },
+    {
+      "id": "referral-foundation-service",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/services/referrals.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "035-referral-foundation"
+        ]
+      }
+    },
+    {
+      "id": "referral-foundation-route",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/routes/referrals.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "035-referral-foundation"
         ]
       }
     }
