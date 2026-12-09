@@ -1802,7 +1802,8 @@
         "kind": "SHARED",
         "features": [
           "phase4-caregiver-action-plan",
-          "031-ai-task-runtime-foundation"
+          "031-ai-task-runtime-foundation",
+          "029-context-builder-foundation"
         ]
       }
     },
@@ -2228,6 +2229,19 @@
       "match": {
         "kind": "EXACT",
         "path": "apps/server/api/src/ai/context-builder/build.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "029-context-builder-foundation"
+        ]
+      }
+    },
+    {
+      "id": "context-builder-exact-meter-029",
+      "match": {
+        "kind": "PREFIX",
+        "path": "apps/server/api/src/ai/a2001-exact-meter/"
       },
       "ownership": {
         "kind": "FEATURE",
