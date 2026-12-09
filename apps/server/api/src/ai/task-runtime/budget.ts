@@ -1,4 +1,5 @@
-import type { EstimatedCostLimit, OperationalBudget } from '../task-model-registry/index.js';
+import type { EstimatedCostLimit, ModelRoute, OperationalBudget } from '../task-model-registry/index.js';
+import { A2001_BUDGET_CONSTRAINTS, type A2001ExactMeasurement } from './contracts.js';
 
 type AttemptBudget = {
   route: OperationalBudget;
@@ -81,4 +82,83 @@ export function assessAttemptBudget(input: AttemptBudget): BudgetDecision {
   const deadlineMs = Math.min(route.chain_deadline_ms, chain.chain_deadline_ms);
   const timeoutMs = Math.min(route.per_call_timeout_ms, chain.per_call_timeout_ms, deadlineMs - (nowMs - acceptedAtMs));
   return timeoutMs > 0 ? { status: 'ALLOWED', timeoutMs } : refused;
+}
+
+export function computeA2001ConservativeEstimate(inputTokens: number): Readonly<{
+  microCny: number;
+  estimate: EstimatedCostLimit;
+}> | null {
+  if (!Number.isSafeInteger(inputTokens) || inputTokens <= 0 || inputTokens > A2001_BUDGET_CONSTRAINTS.maxInputTokens) {
+    return null;
+  }
+  const microCny =
+    inputTokens * A2001_BUDGET_CONSTRAINTS.inputMicroCnyPerToken +
+    A2001_BUDGET_CONSTRAINTS.reservedOutputTokens * A2001_BUDGET_CONSTRAINTS.outputMicroCnyPerToken;
+  const amount = microCny / 1_000_000;
+  if (amount > A2001_BUDGET_CONSTRAINTS.costLimit.amount) return null;
+  return Object.freeze({
+    microCny,
+    estimate: Object.freeze({
+      amount,
+      currency: A2001_BUDGET_CONSTRAINTS.costLimit.currency,
+      unit: A2001_BUDGET_CONSTRAINTS.costLimit.unit,
+    }),
+  });
+}
+
+export function verifyA2001BudgetParameters(input: Readonly<{
+  route: ModelRoute;
+  chain: OperationalBudget;
+  measurement: A2001ExactMeasurement;
+  budget: Readonly<{
+    inputTokens?: number;
+    outputTokens: number;
+    reservedOutputTokens: number;
+    maxContextTokens: number;
+    priorChainInputTokens: number;
+    priorChainOutputTokens: number;
+    priorChainCalls: number;
+    priorChainRetries: number;
+  }>;
+  spent: EstimatedCostLimit | null;
+  estimate: EstimatedCostLimit | null;
+}>): { status: 'VALID' } | { status: 'REFUSED'; reason: string } {
+  const { route, chain, measurement, budget, spent, estimate } = input;
+  const conservative = computeA2001ConservativeEstimate(measurement.inputTokens);
+  if (!conservative) return { status: 'REFUSED', reason: 'A2001_INPUT_EXCEEDS_CAP' };
+
+  if (
+    (budget.inputTokens !== undefined && budget.inputTokens !== measurement.inputTokens) ||
+    budget.outputTokens !== A2001_BUDGET_CONSTRAINTS.reservedOutputTokens ||
+    budget.reservedOutputTokens !== A2001_BUDGET_CONSTRAINTS.reservedOutputTokens ||
+    budget.maxContextTokens !== A2001_BUDGET_CONSTRAINTS.maxContextTokens
+  ) {
+    return { status: 'REFUSED', reason: 'A2001_BUDGET_PARAMETER_MISMATCH' };
+  }
+
+  // Tighter chain limits that would drop output below the certified 512/502 format must fail closed.
+  if (
+    chain.max_output_tokens < A2001_BUDGET_CONSTRAINTS.reservedOutputTokens ||
+    chain.max_input_tokens - budget.priorChainInputTokens < measurement.inputTokens ||
+    chain.max_output_tokens - budget.priorChainOutputTokens < A2001_BUDGET_CONSTRAINTS.reservedOutputTokens ||
+    chain.max_foreground_calls - budget.priorChainCalls < 1 ||
+    route.operationalBudget.max_output_tokens !== A2001_BUDGET_CONSTRAINTS.reservedOutputTokens
+  ) {
+    return { status: 'REFUSED', reason: 'A2001_CHAIN_CANNOT_PRESERVE_CERTIFIED_FORMAT' };
+  }
+
+  if (
+    !validCost(spent) ||
+    !validCost(estimate) ||
+    spent.currency !== A2001_BUDGET_CONSTRAINTS.costLimit.currency ||
+    spent.unit !== A2001_BUDGET_CONSTRAINTS.costLimit.unit ||
+    estimate.currency !== A2001_BUDGET_CONSTRAINTS.costLimit.currency ||
+    estimate.unit !== A2001_BUDGET_CONSTRAINTS.costLimit.unit ||
+    decimalCost(estimate.amount) < decimalCost(conservative.estimate.amount) ||
+    decimalCost(estimate.amount) > decimalCost(A2001_BUDGET_CONSTRAINTS.costLimit.amount)
+  ) {
+    return { status: 'REFUSED', reason: 'A2001_COST_RESERVATION_INVALID' };
+  }
+
+  return { status: 'VALID' };
 }

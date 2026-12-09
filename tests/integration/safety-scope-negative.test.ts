@@ -230,7 +230,7 @@ const PHASE5_R1_R2_AUTHORIZED_WORKTREE_PATHS = new Set([
     expect(existsSync(join(ROOT, 'packages/domain/src/safety/resolver-test.ts'))).toBe(false);
   });
 
-  it('imports no AI/RAG/Guardrails/referral dependency in production code', async () => {
+  it('rejects forbidden provider and safety-scope imports outside the admitted Slice 31 SDK edge', async () => {
     const { readdirSync, statSync } = await import('node:fs');
     const files: string[] = [];
     const walk = (dir: string) => {
@@ -245,10 +245,18 @@ const PHASE5_R1_R2_AUTHORIZED_WORKTREE_PATHS = new Set([
     walk(join(ROOT, 'packages'));
 
     const forbidden = ['guardrails', 'dashscope', 'openai', 'anthropic', 'ollama', 'risk_review', 'support_resources', 'referral'];
+    const admittedSdkFile = join(ROOT, 'apps/server/api/src/ai/task-runtime/execute.ts');
     for (const file of files) {
       const content = readFileSync(file, 'utf-8');
+      // #373 admits this exact static Slice 31 import. Scan all remaining imports.
+      const admittedSdkSpecifier = '@ai-sdk/openai-compatible';
+      const admittedSdkImport = `import { createOpenAICompatible } from '${admittedSdkSpecifier}';`;
+      const lines = content.split('\n');
+      const admittedLine = file === admittedSdkFile ? lines.indexOf(admittedSdkImport) : -1;
+      if (admittedLine !== -1) lines[admittedLine] = '';
+      const scannedContent = lines.join('\n');
       const dependencySpecifiers = [
-        ...content.matchAll(
+        ...scannedContent.matchAll(
           /(?:from\s+|import\s*\(|require\s*\()\s*['"]([^'"]+)['"]/g
         ),
       ].map((match) => match[1] ?? '').join('\\n');

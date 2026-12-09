@@ -66,8 +66,8 @@ function sourceFiles(directory: string): string[] {
 }
 
 const a1MetadataImports = new Map([
-  ['ai/task-runtime/contracts.ts', ['TaskRole']],
-  ['ai/task-runtime/budget.ts', ['EstimatedCostLimit', 'OperationalBudget']],
+  ['ai/task-runtime/contracts.ts', ['ModelRoute', 'TaskRole']],
+  ['ai/task-runtime/budget.ts', ['EstimatedCostLimit', 'ModelRoute', 'OperationalBudget']],
   ['ai/task-runtime/execute.ts', ['EstimatedCostLimit', 'ModelRoute', 'OperationalBudget']],
 ]);
 
@@ -98,6 +98,22 @@ function isAdmittedRegistryConsumerImport(path: string, node: ts.Node): boolean 
       named.elements.length !== 1) return false;
   const [binding] = named.elements;
   return !binding.isTypeOnly && !binding.propertyName && binding.name.text === 'resolveTaskModelRoute';
+}
+
+function isAdmittedA2001RuntimeWorkspaceImport(path: string, node: ts.Node): boolean {
+  if (path !== join('ai', 'task-runtime', 'execute.ts') ||
+      !ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier) ||
+      node.moduleSpecifier.text !== '../a2001-workspace-binding.js' || node.attributes) return false;
+  const clause = node.importClause;
+  const named = clause?.namedBindings;
+  const allowed = new Map([
+    ['resolveA2001WorkspaceBinding', false],
+    ['resolveA2001WorkspaceCredential', false],
+    ['A2001WorkspaceBinding', true],
+  ]);
+  return !!clause && !clause.isTypeOnly && !clause.name && !!named && ts.isNamedImports(named) &&
+    named.elements.length === allowed.size && named.elements.every(element =>
+      !element.propertyName && allowed.get(element.name.text) === element.isTypeOnly && allowed.delete(element.name.text));
 }
 
 describe('T2806 task-model registry architecture boundary', () => {
@@ -157,7 +173,7 @@ describe('T2806 task-model registry architecture boundary', () => {
         expect(inspect(source).references).toEqual(['node:crypto', './task-model-registry/index.js']);
         continue;
       }
-      const { references, externalLoads } = inspect(source);
+      const { references, externalLoads } = inspect(source, node => isAdmittedA2001RuntimeWorkspaceImport(modulePath, node));
       if ([...references, ...externalLoads].some(reference => reference.includes('a2001-workspace-binding')) ||
           source.text.includes('A2001_WORKSPACE_BINDING') ||
           (!credentialReaders.has(modulePath) && source.text.includes('DASHSCOPE_API_KEY'))) {
@@ -173,7 +189,7 @@ describe('T2806 task-model registry architecture boundary', () => {
     for (const [path, code] of [
       [allowedFile, "import { resolveTaskModelRoute } from '../task-model-registry/index.js'"],
       [allowedFile, "import type { TaskRole } from '../task-model-registry/contracts.js'"],
-      [allowedFile, "import type { ModelRoute } from '../task-model-registry/index.js'"],
+      [allowedFile, "import type { OperationalBudget } from '../task-model-registry/index.js'"],
       [allowedFile, "import('../task-model-registry/index.js')"],
       ['routes/messages.ts', "import type { TaskRole } from '../task-model-registry/index.js'"],
       [join('ai', 'context-builder', 'selection.ts'), "import { resolveTaskModelRoute } from '../task-model-registry/index.js'"],

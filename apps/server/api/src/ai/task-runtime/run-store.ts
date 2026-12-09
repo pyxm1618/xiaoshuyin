@@ -205,12 +205,26 @@ const executionCheck = z.strictObject({
   remaining_ms: z.int().nonnegative(),
 });
 
-export async function checkTaskExecution(
+export function checkTaskExecution(
   pool: pg.Pool,
   request: AiTaskRequest,
   fence: z.input<typeof claimFence>,
   attempt: number,
 ) {
+  return withTaskExecutionCheck(pool, request, fence, attempt, async gate => gate);
+}
+
+/** Keep the run row locked until the checked dispatch reaches its transport boundary. */
+export async function withTaskExecutionCheck<T>(
+  pool: pg.Pool,
+  request: AiTaskRequest,
+  fence: z.input<typeof claimFence>,
+  attempt: number,
+  useGate: (
+    gate: z.output<typeof executionCheck> | null,
+    confirmSent: (startedAt: Date) => Promise<boolean>,
+  ) => Promise<T>,
+): Promise<T> {
   const {
     runId, messageId, caseId, familyId, actorAccountId, actorPersonId, purpose,
     taskName, taskRole, caseVersion, sessionEpoch: _sessionEpoch, sessionExpiresAt: _sessionExpiresAt,
@@ -224,6 +238,12 @@ export async function checkTaskExecution(
       [runId, messageId, caseId, fence.generation, fence.token, attempt,
         taskName, taskRole, caseVersion, binding],
     );
-    return rows.length === 0 ? null : executionCheck.parse(rows[0]);
+    return useGate(rows.length === 0 ? null : executionCheck.parse(rows[0]), async startedAt => {
+      const sent = await tx.query(APPLY_TRANSITION, [
+        runId, messageId, caseId, 'SENT', fence.generation, fence.token, null, null, null,
+        startedAt, null, null, null, null, null, attempt, null, null, null,
+      ]);
+      return sent.rows.length === 1 && returnedTransition.parse(sent.rows[0]).state === 'PROCESSING';
+    });
   });
 }
