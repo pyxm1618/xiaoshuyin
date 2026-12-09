@@ -114,6 +114,7 @@ const FAMILY_TABLES = [
   'families', 'family_members', 'guardian_consent_requests', 'consent_records',
   'person_compliance_profiles', 'person_profile_values', 'business_audit_events',
   'cases', 'case_events', 'staff_assignments', 'goals',
+  'derived_memories', 'memory_source_links',
 ];
 
 scanDir(ROOT, (file) => {
@@ -193,6 +194,7 @@ const FORBIDDEN_TABLE_PATTERNS = [
   'notification_attempts',
   'ai_runs',
   'memory_[a-z0-9_]*',
+  'derived_memor[a-z0-9_]*',
   'data_requests',
 ];
 const FORBIDDEN_TABLE_NAME = FORBIDDEN_TABLE_PATTERNS.join('|');
@@ -396,6 +398,16 @@ const DIALOGUE_RUN_MIGRATION = 'db/migrations/070_dialogue_run_ingress.sql';
 const DIALOGUE_RUN_TABLE = /^CREATE\s+TABLE\s+public\s*\.\s*ai_runs\s*\(/i;
 const DIALOGUE_RUN_SCHEMA = 'db/schema/index.ts';
 
+// Slice 34 Group A owns exactly two derived-Memory tables. Only the reviewed
+// migration may declare them physically, and only the reviewed typed schema may
+// declare them via pgTable(). Every other memory/derived declaration and path
+// stays rejected; re-export from db/schema is not a declaration.
+const FAMILY_MEMORY_MIGRATION = 'db/migrations/078_family_memory_foundation.sql';
+const FAMILY_MEMORY_SQL_TABLE =
+  /^CREATE\s+TABLE\s+public\s*\.\s*(?:derived_memories|memory_source_links)\s*\(/i;
+const FAMILY_MEMORY_SCHEMA = 'packages/domain/src/family-memory-schema.ts';
+const FAMILY_MEMORY_TABLE_NAMES = new Set(['derived_memories', 'memory_source_links']);
+
 scanDir(join(ROOT, 'db'), (file) => {
   const relPath = getRelPath(file);
   const raw = readFileSync(file, 'utf-8');
@@ -409,6 +421,7 @@ scanDir(join(ROOT, 'db'), (file) => {
     if (relPath === PHASE4_CHECKIN_MIGRATION && PHASE4_CHECKIN_TABLE.test(normalized.slice(offset))) continue;
     if (relPath === PHASE4_REVIEW_MIGRATION && PHASE4_REVIEW_TABLE.test(normalized.slice(offset))) continue;
     if (relPath === DIALOGUE_RUN_MIGRATION && DIALOGUE_RUN_TABLE.test(normalized.slice(offset))) continue;
+    if (relPath === FAMILY_MEMORY_MIGRATION && FAMILY_MEMORY_SQL_TABLE.test(normalized.slice(offset))) continue;
     addViolation('R6-scope-guard', relPath, lineOf(normalized, offset),
       `Forbidden out-of-scope table definition: ${match[1]}`);
   }
@@ -416,6 +429,22 @@ scanDir(join(ROOT, 'db'), (file) => {
   // intentionally blanks for DDL matching; scan the raw text for it instead.
   for (const match of raw.matchAll(FORBIDDEN_PGTABLE)) {
     if (relPath === DIALOGUE_RUN_SCHEMA && match[1].toLowerCase() === 'ai_runs') continue;
+    addViolation('R6-scope-guard', relPath, lineOf(raw, match.index ?? 0),
+      `Forbidden out-of-scope table declared via pgTable: ${match[1]}`);
+  }
+});
+
+// Typed declarations outside db/ are scanned too: the reviewed family-memory
+// schema is the only file allowed to declare the two Slice 34 tables.
+scanDir(join(ROOT, 'packages'), (file) => {
+  const relPath = getRelPath(file);
+  if (!CODE_EXTENSIONS.has(relPath.slice(relPath.lastIndexOf('.')))) return;
+  const raw = readFileSync(file, 'utf-8');
+  for (const match of raw.matchAll(FORBIDDEN_PGTABLE)) {
+    if (
+      relPath === FAMILY_MEMORY_SCHEMA &&
+      FAMILY_MEMORY_TABLE_NAMES.has(match[1].toLowerCase())
+    ) continue;
     addViolation('R6-scope-guard', relPath, lineOf(raw, match.index ?? 0),
       `Forbidden out-of-scope table declared via pgTable: ${match[1]}`);
   }

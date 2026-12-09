@@ -18,6 +18,7 @@ export * from '../../packages/domain/src/phone-use-contract-schema.js';
 export * from '../../packages/domain/src/intervention-definition-schema.js';
 
 export * from '../../packages/domain/src/dense-retrieval-schema.js';
+export * from '../../packages/domain/src/family-memory-schema.js';
 
 export const aiRuns = pgTable('ai_runs', {
   id: uuid('id').primaryKey().default(sql`uuidv7()`),

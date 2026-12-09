@@ -1,0 +1,140 @@
+{
+  "schemaVersion": 1,
+  "slice": "034-family-memory-foundation",
+  "group": "A",
+  "scope": "A_TECHNICAL_FOUNDATION",
+  "recordedAt": "2026-12-09T10:14:00Z",
+  "base": "7f283ee8c6c98dccb3f0e89d6b79e2a12f648b43",
+  "branch": "impl/034-family-memory-foundation-group-a",
+  "frozenArtifacts": {
+    "spec": "f76029a8bf4d807a0cbb8bffa59aa6e47239399d",
+    "plan": "5590994ef8ce6c7a93ebb22c3932879168eda1b8",
+    "tasks": "899e3ea361d3ad2cc396c747bc31df4b96a908be",
+    "checklist": "cf546435392dd0d0d16b7a6867818e033831990f"
+  },
+  "toolchain": {
+    "node": "26.7.0",
+    "bun": "1.4.4",
+    "vitest": "3.2.7",
+    "typescript": "5.x (repository tsconfig.base.json)",
+    "drizzleOrm": "0.45.2"
+  },
+  "databaseIdentity": {
+    "engine": "PostgreSQL 18.6 (Homebrew) on 127.0.0.1:55493, local test cluster",
+    "pgvector": "0.8.7",
+    "runtimeRole": "xiaoshuyin_app (NOBYPASSRLS, NOSUPERUSER, no public CREATE, not table owner)",
+    "ownerRole": "xiaoshuyin_migrator (NOBYPASSRLS, owner of the two owned tables and SECURITY DEFINER commands)",
+    "adminRole": "postgres (local test administration only; never used as app read authority)",
+    "isolation": "every test file creates a fresh disposable database through scripts/db-migrate.mjs including 078, then drops it; no production database, real family data, external egress or production policy was touched",
+    "upgradePath": "existing xiaoshuyin_test at 077 applied exactly 078 through the canonical runner; fresh disposable databases applied all migrations from zero"
+  },
+  "redEvidence": {
+    "observedAt": "2026-12-09T09:4x local, before implementation (prior development segment)",
+    "command": "bunx vitest run tests/domain/family-memory.test.ts tests/integration/family-memory.test.ts (initial contract files before the DB/architecture suites were added)",
+    "result": "15 failed / 5 passed against the absent Memory implementation (expected RED for the T3401–T3402 contract evidence)"
+  },
+  "verification": {
+    "targetedSuite": {
+      "command": "bunx vitest run tests/domain/family-memory.test.ts tests/integration/family-memory.test.ts tests/db/family-memory.test.ts tests/architecture/family-memory-boundary.test.ts",
+      "environment": "real PostgreSQL 18 disposable databases; real app/migrator roles; A-TECH-v1 test-only policy published through app.publish_compliance_feature_policy",
+      "result": "PASS",
+      "testFiles": 4,
+      "testsPassed": 34,
+      "testsFailed": 0,
+      "observedAt": "2026-12-09T10:14:00Z"
+    },
+    "typecheck": {
+      "command": "bun run typecheck",
+      "result": "PASS"
+    },
+    "staticGuard": {
+      "command": "bun run guard:static",
+      "result": "PASS (0 violations)"
+    },
+    "openapi": {
+      "command": "bun run openapi:check",
+      "result": "PASS (semantic equivalence with frozen contracts)"
+    },
+    "verifyAll": {
+      "command": "bun run verify-all",
+      "status": "EXACT_HEAD_BINDING_REQUIRED",
+      "note": "This artifact cannot embed its own final commit. The full verify-all result is recorded against the exact implementation Head in the implementation PR; local auxiliary run used the same clean candidate content."
+    }
+  },
+  "taskEvidence": {
+    "T3401": {
+      "status": "COMPLETE",
+      "verification": "tests/domain/family-memory.test.ts + tests/integration/family-memory.test.ts; real 012 owner-created A1001 source/event/revision, exact subject/reporter binding, naked-ID/other-field/wrong-event/wrong-source/ambiguous rejection, no FACT",
+      "observed": "GREEN"
+    },
+    "T3402": {
+      "status": "COMPLETE",
+      "verification": "tests/db/family-memory.test.ts + tests/integration/family-memory.test.ts; FORCE RLS, app SELECT-only, raw-link and direct-write denial (42501), wrong family/member/target denial, A-TECH-v1 independent 010 policy required",
+      "observed": "GREEN"
+    },
+    "T3403": {
+      "status": "COMPLETE",
+      "verification": "2 months/2 years/5 years controlled as-of reads over persisted rows; real 003 successor makes read STALE and admission UNAVAILABLE; technical policy expiry denies read; concurrent admissions serialize; expected-version conflict; two connections with observed lock wait",
+      "observed": "GREEN"
+    },
+    "T3404": {
+      "status": "COMPLETE",
+      "verification": "scoped purge removes content and links without reviving from an old candidate; architecture guard admits only the exact 078/schema declarations and rejects other memory_* tables, archive tables, wrong paths and app-layer direct access",
+      "observed": "GREEN"
+    },
+    "T3405": {
+      "status": "COMPLETE",
+      "verification": "db/migrations/078_family_memory_foundation.sql + packages/domain/src/family-memory-schema.ts + db/schema/index.ts projection; exactly two tables, composite keys, one CURRENT unique index, nonempty deferred link assertion, FORCE RLS, finite grants, narrow SECURITY DEFINER commands; fresh and upgrade migration on real PG18",
+      "observed": "GREEN"
+    },
+    "T3406": {
+      "status": "COMPLETE",
+      "verification": "packages/domain/src/family-memory.ts strict closed-candidate parsing of the exact A1001 sleep ImpactAnswer, deterministic UUIDv5 identity, SHA256 admission key, source/link persistence helpers; unresolved/refused input rejected",
+      "observed": "GREEN"
+    },
+    "T3407": {
+      "status": "COMPLETE",
+      "verification": "apps/server/api/src/services/family-memory.ts composes withAuthorizedCaseRead CASE_READ/identity/session, bound assessment target/Compliance, independent technical policy, safe projection without source IDs/subject/reporter/content; no route or production wiring",
+      "observed": "GREEN"
+    },
+    "T3408": {
+      "status": "COMPLETE",
+      "verification": "owner lock order (Account/session → Person → Family → Membership → Case → profile/policy → source FOR UPDATE NOWAIT → Memory), single release clock, fresh successor/currentness check, policy as-of recheck, admission dedup and version conflict handling",
+      "observed": "GREEN"
+    },
+    "T3409": {
+      "status": "COMPLETE",
+      "verification": "scoped purge via app.purge_derived_memory clears content and links, keeps a non-content tombstone, is idempotent, never revives from an old candidate, and leaves unrelated Family/Case rows untouched",
+      "observed": "GREEN"
+    },
+    "T3410": {
+      "status": "COMPLETE",
+      "verification": "tests/evidence/family-memory-a.json; scripts/g1-case-inventory.json additive entries for the four new test files only; typecheck/guard/openapi PASS; full verify-all bound to exact Head in the implementation PR",
+      "observed": "CONVERGED_FOR_INDEPENDENT_AUDIT_2"
+    }
+  },
+  "requirementMapping": {
+    "FR": ["FR-001", "FR-002", "FR-003", "FR-004", "FR-005", "FR-006", "FR-007", "FR-009", "FR-010", "FR-011", "FR-012", "FR-013"],
+    "AS": ["AS-01", "AS-02", "AS-03", "AS-04", "AS-05", "AS-07", "AS-08", "AS-09", "AS-10", "AS-11"],
+    "SC": ["SC-001", "SC-002", "SC-003", "SC-006"],
+    "scopeNote": "Only the Group A portions are exercised. B atomic source-mutation/queue invalidation and C route/embedding/retrieval remain BLOCKED and are not claimed."
+  },
+  "boundaries": {
+    "productionRoute": "NONE",
+    "queueOrWorker": "NONE",
+    "modelOrProviderEgress": "NONE",
+    "embeddingOrVectorIndex": "NONE",
+    "realFamilyData": "NONE",
+    "productionPolicyProvisioning": "NONE",
+    "authorityDocsModified": "NONE",
+    "otherSliceProductionCodeModified": "NONE",
+    "changeControl": "scripts/guard-static.mjs R4/R6 receive only the frozen exact allowlist for the two owned tables; R8 and #380-owned self-tests are untouched; scripts/g1-case-inventory.json changes are additive only"
+  },
+  "finalCandidateContract": {
+    "exactHead": "BOUND_IN_IMPLEMENTATION_PR",
+    "expectedBase": "7f283ee8c6c98dccb3f0e89d6b79e2a12f648b43",
+    "independentAudit2": "PENDING_FRESH_INDEPENDENT_AI",
+    "selfAuditOrMerge": "NOT_PERFORMED",
+    "ownerMerge": "NOT_AUTHORIZED"
+  }
+}

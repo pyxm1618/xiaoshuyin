@@ -88,3 +88,41 @@ export * from './intervention-eligibility.js';
 export * from './professional-knowledge.js';
 
 export * from './professional-knowledge-repository.js';
+
+// Slice 34 Group A — bounded Family Memory candidate, identity and owner-gated
+// persistence. No raw table write primitive is exported.
+export {
+  FAMILY_MEMORY_A1001_SLEEP_PREFIX,
+  FAMILY_MEMORY_A_PURPOSE,
+  FAMILY_MEMORY_A_AUDIENCE,
+  FAMILY_MEMORY_GENERATED_BY,
+  FAMILY_MEMORY_GENERATION_REVISION,
+  FamilyMemoryError,
+  parseA1001SleepImpactContent,
+  buildA1001SleepMemoryCandidate,
+  buildFamilyMemoryIdentityKey,
+  buildFamilyMemoryAdmissionKey,
+  deriveFamilyMemoryId,
+  deriveSourceContentDigest,
+  findCurrentA1001SleepStatements,
+  lockCurrentA1001SourceAssertion,
+  findA1001CompletionEvents,
+  isA1001SourceCurrent,
+  readDerivedMemoryRow,
+  readDerivedMemoryLinks,
+  admitDerivedMemory,
+  purgeDerivedMemory,
+  buildFamilyMemoryProjection,
+  type FamilyMemoryErrorCode,
+  type FamilyMemoryIdentity,
+  type FamilyMemoryAdmissionBinding,
+  type ParsedA1001SleepImpact,
+  type A1001SleepCandidate,
+  type A1001SourceAssertionRow,
+  type A1001CompletionEventRow,
+  type DerivedMemoryRow,
+  type DerivedMemorySourceLinkRow,
+  type FamilyMemoryProjection,
+  type AdmitDerivedMemoryResult,
+  type PurgeDerivedMemoryResult,
+} from './family-memory.js';
