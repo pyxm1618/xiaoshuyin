@@ -3,11 +3,11 @@
   "feature": "035-referral-foundation",
   "implementationPullRequest": 393,
   "localTestedSource": {
-    "head": "7076d9d0fa142ef943e1973787719d3dcfc351c0",
+    "head": "bfad0d5250a1fe3dc162736e1741634da1397f62",
     "base": "f7abaa5ea17bff299d9dda3adee909451085a21e",
     "mergeBase": "f7abaa5ea17bff299d9dda3adee909451085a21e",
-    "tree": "a4e4e98ee97e2b4a6d3a9480fb63243ecdd7a7db",
-    "checkout": "7076d9d0fa142ef943e1973787719d3dcfc351c0"
+    "tree": "8024125479caaebb35945e24b98a35482dcfa036",
+    "checkout": "bfad0d5250a1fe3dc162736e1741634da1397f62"
   },
   "environment": {
     "postgresVersion": "18.7 (Debian 18.7-1.pgdg13+2)",
@@ -18,10 +18,10 @@
   },
   "focusedRegression": {
     "runner": "vitest",
-    "passed": 122,
+    "passed": 162,
     "failed": 0,
     "skipped": 0,
-    "rawJsonSha256": "8edef7cf65ff413a828db83d7c258bcdcad2480318b2393a6cda4a67acbc73ae",
+    "rawJsonSha256": "d5b1f22650958e2fda0aca822ba552e147ffe1ed5a1bdd21bf158cf8209a9e25",
     "files": [
       {
         "path": "tests/architecture/referral-boundary.test.ts",
@@ -54,6 +54,16 @@
         "caseCount": 11
       },
       {
+        "path": "tests/integration/case-primary-switch-scope.test.ts",
+        "blob": "f1c26b33366565078e7a80f9ac8276c2a2d1d840",
+        "caseCount": 4
+      },
+      {
+        "path": "tests/integration/openapi-cases.test.ts",
+        "blob": "3b1dd9b326f3db38104d67a2fcd1139f2878ceb8",
+        "caseCount": 24
+      },
+      {
         "path": "tests/integration/openapi.test.ts",
         "blob": "e73a79c18f2bee913473bf9e3d2fecaea815d94e",
         "caseCount": 8
@@ -67,6 +77,16 @@
         "path": "tests/integration/referral.test.ts",
         "blob": "aeda83bd0b807c828b752010b70f7f6b0f7003d0",
         "caseCount": 19
+      },
+      {
+        "path": "tests/integration/safety-scope-negative.test.ts",
+        "blob": "5a0dd5aa42540dd10813b30077053c029fe26951",
+        "caseCount": 8
+      },
+      {
+        "path": "tests/integration/staff-authority-routes.test.ts",
+        "blob": "5099308bd8ba13e9d4c879e63dd1355f7277db13",
+        "caseCount": 4
       }
     ]
   },
@@ -122,7 +142,8 @@
       "verified current handoff, wrong family and stale version rejected, withdrawn evidence and declined historical handoff unusable"
     ],
     "T3516": [
-      "actual registered seven strict Referral routes and response shapes"
+      "actual registered seven strict Referral routes and response shapes",
+      "exact Case and Staff route inventories preserve preceding operations and add only the frozen Referral operations"
     ],
     "T3517": [
       "local focused regression; exact formal workflow evidence recorded separately"
