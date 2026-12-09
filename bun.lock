@@ -21,6 +21,7 @@
       "name": "@xiaoshuyin/server",
       "version": "0.0.0",
       "dependencies": {
+        "@anush008/tokenizers": "0.6.0",
         "@fastify/helmet": "13.2.0",
         "@fastify/swagger": "^9.0.0",
         "@xiaoshuyin/authorization": "workspace:*",
@@ -103,6 +104,20 @@
     "@ai-sdk/provider": ["@ai-sdk/provider@4.0.40", "https://registry.npmmirror.com/@ai-sdk/provider/-/provider-4.0.40.tgz", { "dependencies": { "json-schema": "^0.4.0" } }, "sha512-NtOF+ZFG6L1LIADoPAWy3yKMJgUOMlnB26eF/Qo9G5rMT6QkorqjJ03jX+i0t0Qm8fpC6ZkL7cInn92r6cmngA=="],
 
     "@ai-sdk/provider-utils": ["@ai-sdk/provider-utils@5.0.88", "https://registry.npmmirror.com/@ai-sdk/provider-utils/-/provider-utils-5.0.88.tgz", { "dependencies": { "@ai-sdk/provider": "4.0.40", "@standard-schema/spec": "^1.1.0", "@workflow/serde": "4.1.0", "eventsource-parser": "^3.1.1" }, "peerDependencies": { "zod": "^3.25.76 || ^4.1.8" } }, "sha512-uo+8dBXdAMFSszHEKz29N3iY8WtK5fQQytcw4DDXPAfxq8vCfmVfq7bOJiAJpRCfBTihQKWVQd2Pc/2UTuctEg=="],
+
+    "@anush008/tokenizers": ["@anush008/tokenizers@0.6.0", "https://registry.npmmirror.com/@anush008/tokenizers/-/tokenizers-0.6.0.tgz", { "optionalDependencies": { "@anush008/tokenizers-darwin-universal": "0.6.0", "@anush008/tokenizers-linux-arm64-gnu": "0.6.0", "@anush008/tokenizers-linux-arm64-musl": "0.6.0", "@anush008/tokenizers-linux-x64-gnu": "0.6.0", "@anush008/tokenizers-linux-x64-musl": "0.6.0", "@anush008/tokenizers-win32-x64-msvc": "0.6.0" } }, "sha512-vbKFjlFM15Ljm6HMh2FSiyPq4236xHoe31XMveTMdwqowHf1/UCwySPT331wl/wRWpdHWdQ3eU5ENl5XbXnPQQ=="],
+
+    "@anush008/tokenizers-darwin-universal": ["@anush008/tokenizers-darwin-universal@0.6.0", "https://registry.npmmirror.com/@anush008/tokenizers-darwin-universal/-/tokenizers-darwin-universal-0.6.0.tgz", { "os": "darwin" }, "sha512-s27bL2x22NiDlhthi7UjGm+Is1tpAg4riLMBzna7Knzp26RdmnhbclWNEDd5UflRzFD49sdHzqv2XP0F2XFrqA=="],
+
+    "@anush008/tokenizers-linux-arm64-gnu": ["@anush008/tokenizers-linux-arm64-gnu@0.6.0", "https://registry.npmmirror.com/@anush008/tokenizers-linux-arm64-gnu/-/tokenizers-linux-arm64-gnu-0.6.0.tgz", { "os": "linux", "cpu": "arm64", "libc": "glibc" }, "sha512-Go1ssG7AylDFpsDzLkh+nqXt1RcIGhL9pSpPH1nLF504lutxkCZcihESUt6vobtjnCONOAIwCWe1AVEoHui+9A=="],
+
+    "@anush008/tokenizers-linux-arm64-musl": ["@anush008/tokenizers-linux-arm64-musl@0.6.0", "https://registry.npmmirror.com/@anush008/tokenizers-linux-arm64-musl/-/tokenizers-linux-arm64-musl-0.6.0.tgz", { "os": "linux", "cpu": "arm64", "libc": "musl" }, "sha512-xfnDkjmOUXkVp5jNCnFzd8hTfAbei6UnoYetiadqbfX1o/K+drCV6sHzKadhHuPQlqa+erXdSyQDOtWkAAjN8Q=="],
+
+    "@anush008/tokenizers-linux-x64-gnu": ["@anush008/tokenizers-linux-x64-gnu@0.6.0", "https://registry.npmmirror.com/@anush008/tokenizers-linux-x64-gnu/-/tokenizers-linux-x64-gnu-0.6.0.tgz", { "os": "linux", "cpu": "x64", "libc": "glibc" }, "sha512-4C9KiC0tdsOJCyOE2sD23zZHW16RbytRfMf81bdkDOLOrvOy0dYT9ZTnpwEl2k7jgzSdSpk9YKCkfEpkqbVvVg=="],
+
+    "@anush008/tokenizers-linux-x64-musl": ["@anush008/tokenizers-linux-x64-musl@0.6.0", "https://registry.npmmirror.com/@anush008/tokenizers-linux-x64-musl/-/tokenizers-linux-x64-musl-0.6.0.tgz", { "os": "linux", "cpu": "x64", "libc": "musl" }, "sha512-4CiqyQEFQpr7xTHv2IGZAoOKr/hIN7obTCaLvxUEjv3MHcpCGYBFpKa5RiRrcskY5k3w06dN9cRaxwsITeAHjw=="],
+
+    "@anush008/tokenizers-win32-x64-msvc": ["@anush008/tokenizers-win32-x64-msvc@0.6.0", "https://registry.npmmirror.com/@anush008/tokenizers-win32-x64-msvc/-/tokenizers-win32-x64-msvc-0.6.0.tgz", { "os": "win32", "cpu": "x64" }, "sha512-ydjCu4wLdtcS8xOr0uMbRAOHviuFNEMCFM/T/Sw4zxLb+iHS9QboSJZtxMN1VF2dOkjRchtQmLiKK0ttE1iJEQ=="],
 
     "@babel/code-frame": ["@babel/code-frame@7.29.7", "https://registry.npmmirror.com/@babel/code-frame/-/code-frame-7.29.7.tgz", { "dependencies": { "@babel/helper-validator-identifier": "^7.29.7", "js-tokens": "^4.0.0", "picocolors": "^1.1.1" } }, "sha512-Aup7aUOfpbAUg2ROOJN6Iw5f9DMBlzu0mIkm/malLQFN/YQgO48wCj0Kxa3sEHJvPVFg7siR+qRInwXd2qhQKw=="],
 
