@@ -275,7 +275,8 @@ export async function findCurrentA1001SleepStatements(
     caseId,
     FAMILY_MEMORY_A1001_SLEEP_PREFIX
   );
-  return rows.map((row) => ({
+  const unconflicted = rows.filter((row) => row.conflict_group_id === null);
+  return unconflicted.map((row) => ({
     id: row.id,
     family_id: row.family_id,
     case_id: row.case_id,
@@ -306,6 +307,7 @@ export async function lockCurrentA1001SourceAssertion(
         AND a.subject_person_id = $4
         AND a.kind = 'STATEMENT'
         AND a.content LIKE $5
+        AND a.conflict_group_id IS NULL
         AND (a.valid_from IS NULL OR a.valid_from <= clock_timestamp())
         AND (a.valid_until IS NULL OR a.valid_until > clock_timestamp())
         AND NOT EXISTS (
@@ -368,6 +370,7 @@ export async function isA1001SourceCurrent(
           AND a.source_person_id = $5
           AND a.kind = 'STATEMENT'
           AND a.content LIKE $6
+          AND a.conflict_group_id IS NULL
           AND (a.valid_from IS NULL OR a.valid_from <= clock_timestamp())
           AND (a.valid_until IS NULL OR a.valid_until > clock_timestamp())
           AND NOT EXISTS (

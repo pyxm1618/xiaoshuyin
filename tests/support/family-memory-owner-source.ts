@@ -85,13 +85,28 @@ export async function getScene(
  * response command. IDs are observed from the owner-created rows, never
  * fabricated.
  */
-export async function createA1001OwnerSource(
+export interface PreparedA1001OwnerScene {
+  readonly manager: LoginResult;
+  readonly familyId: string;
+  readonly caseId: string;
+  readonly targetPersonId: string;
+  readonly scene: Record<string, unknown>;
+  readonly nodeRevision: number;
+  readonly caseVersion: number;
+  readonly scenePackageVersion: string;
+}
+
+/**
+ * Drive the real 012 owner up to the A1001 response step without completing
+ * the node. Tests that need a genuinely blocked completion (Safety hold) or an
+ * unresolved source observe the real command outcome instead of a fixture.
+ */
+export async function prepareA1001OwnerScene(
   app: FastifyInstance,
-  admin: pg.Pool,
   migrator: pg.Client | pg.Pool,
   label: string,
   options: CreateOwnerSourceOptions = {}
-): Promise<FamilyMemoryOwnerSource> {
+): Promise<PreparedA1001OwnerScene> {
   await publishDigitalUseAssessmentPolicy(migrator);
   if (options.publishMemoryPolicy) {
     await publishFamilyMemoryTechnicalPolicy(migrator);
@@ -143,24 +158,62 @@ export async function createA1001OwnerSource(
   const node = (scene.nodes as any[]).find((item) => item.nodeCode === 'A1001');
   if (!node) throw new Error('A1001 node not materialized');
 
+  return {
+    manager,
+    familyId,
+    caseId,
+    targetPersonId,
+    scene,
+    nodeRevision: Number(node.revision),
+    caseVersion: Number(scene.caseVersion),
+    scenePackageVersion: String(scene.scenePackageVersion),
+  };
+}
+
+export function a1001ResponseForTest(impact: boolean) {
+  return a1001Response(impact);
+}
+
+export function unresolvedA1001ResponseForTest(state: string) {
+  return unresolvedA1001Response(state);
+}
+
+export async function completeA1001Node(
+  app: FastifyInstance,
+  prepared: PreparedA1001OwnerScene,
+  label: string,
+  response: Record<string, unknown>
+) {
+  return app.inject({
+    method: 'POST',
+    url: `/api/v1/cases/${prepared.caseId}/scene/nodes/A1001/responses`,
+    headers: commandHeaders(prepared.manager.token, `fm-a1001-${label}`),
+    payload: {
+      targetPersonId: prepared.targetPersonId,
+      expectedCaseVersion: prepared.caseVersion,
+      expectedNodeRevision: prepared.nodeRevision,
+      expectedScenePackageVersion: prepared.scenePackageVersion,
+      response,
+    },
+  });
+}
+
+export async function createA1001OwnerSource(
+  app: FastifyInstance,
+  admin: pg.Pool,
+  migrator: pg.Client | pg.Pool,
+  label: string,
+  options: CreateOwnerSourceOptions = {}
+): Promise<FamilyMemoryOwnerSource> {
+  const prepared = await prepareA1001OwnerScene(app, migrator, label, options);
+  const { manager, familyId, caseId, targetPersonId } = prepared;
+
   const sleepState = options.sleepState ?? 'KNOWN';
   const response =
     sleepState === 'KNOWN'
       ? a1001Response(options.sleepImpacted ?? true)
       : unresolvedA1001Response(sleepState);
-
-  const completed = await app.inject({
-    method: 'POST',
-    url: `/api/v1/cases/${caseId}/scene/nodes/A1001/responses`,
-    headers: commandHeaders(manager.token, `fm-a1001-${label}`),
-    payload: {
-      targetPersonId,
-      expectedCaseVersion: scene.caseVersion,
-      expectedNodeRevision: node.revision,
-      expectedScenePackageVersion: scene.scenePackageVersion,
-      response,
-    },
-  });
+  const completed = await completeA1001Node(app, prepared, label, response);
   if (completed.statusCode !== 200) {
     throw new Error(`A1001 response failed: ${completed.statusCode} ${completed.body}`);
   }
@@ -203,7 +256,7 @@ export async function createA1001OwnerSource(
     familyId,
     caseId,
     targetPersonId,
-    scene,
+    scene: prepared.scene,
     assertionId: source.id,
     sourceContent: source.content,
     eventId: events[0]!.id,

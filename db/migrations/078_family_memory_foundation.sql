@@ -272,6 +272,7 @@ BEGIN
        AND a.subject_person_id = p_subject_person_id
        AND a.source_person_id = p_reporter_person_id
        AND a.kind = 'STATEMENT'
+       AND a.conflict_group_id IS NULL
        AND a.confirmation_status = 'UNCONFIRMED'
        AND a.occurred_time_state = 'UNKNOWN'
        AND left(a.content, char_length('DUA:v1:a1001.impact.sleep:'))

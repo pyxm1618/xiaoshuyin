@@ -4,6 +4,12 @@ import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
+import {
+  assignConflictGroup,
+  findCurrentA1001SleepStatements,
+  lockCurrentA1001SourceAssertion,
+  recordStatement,
+} from '@xiaoshuyin/domain';
 import { createAdminPool } from '../setup/db.js';
 import { createFamilyMemoryTestDatabase } from '../setup/family-memory-database.js';
 import {
@@ -11,6 +17,7 @@ import {
 } from '../support/family-memory-technical-scope.js';
 import {
   createA1001OwnerSource,
+  prepareA1001OwnerScene,
   type FamilyMemoryOwnerSource,
 } from '../support/family-memory-owner-source.js';
 import {
@@ -62,6 +69,86 @@ function serviceRequest(target: FamilyMemoryOwnerSource, overrides: Record<strin
     targetPersonId: target.targetPersonId,
     ...overrides,
   };
+}
+
+type EvidenceTarget = Pick<
+  FamilyMemoryOwnerSource,
+  'familyId' | 'caseId' | 'targetPersonId' | 'manager'
+>;
+
+function evidenceWriter(target: EvidenceTarget) {
+  return {
+    familyId: target.familyId,
+    caseId: target.caseId,
+    actorAccountId: target.manager.accountId,
+    actorPersonId: target.manager.personId,
+    purpose: 'FAMILY_MANAGEMENT' as const,
+  };
+}
+
+function a1001Content(impacted: boolean): string {
+  return `DUA:v1:a1001.impact.sleep:${JSON.stringify({ state: 'KNOWN', impacted })}`;
+}
+
+function statementDraft(
+  target: EvidenceTarget,
+  input: {
+    impacted: boolean;
+    supersedesId?: string;
+    validFrom?: Date;
+    validUntil?: Date;
+  }
+) {
+  return {
+    subjectPersonId: target.targetPersonId,
+    sourceKind: 'OTHER_MEMBER_RELAY' as const,
+    sourcePersonId: target.manager.personId,
+    occurredTimeState: 'UNKNOWN' as const,
+    confirmationStatus: 'UNCONFIRMED' as const,
+    content: a1001Content(input.impacted),
+    ...(input.supersedesId === undefined ? {} : { supersedesId: input.supersedesId }),
+    ...(input.validFrom === undefined ? {} : { validFrom: input.validFrom }),
+    ...(input.validUntil === undefined ? {} : { validUntil: input.validUntil }),
+  };
+}
+
+/** A real app-role transaction with the same RLS context the 003 writer needs. */
+async function beginAppTransaction(target: EvidenceTarget): Promise<pg.PoolClient> {
+  const client = await appPool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT app.set_identity_context($1, $2)', [
+      target.manager.accountId,
+      'FAMILY_MANAGEMENT',
+    ]);
+    await client.query('SELECT app.set_family_context($1, $2, $3)', [
+      target.familyId,
+      target.manager.personId,
+      'FAMILY_MANAGEMENT',
+    ]);
+    return client;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    client.release(true);
+    throw error;
+  }
+}
+
+async function waitForBlockedStatements(minimum: number, queryMatch?: string): Promise<void> {
+  for (let attempt = 0; attempt < 400; attempt += 1) {
+    const { rows } = await admin.query<{ n: number }>(
+      `SELECT count(*)::int AS n
+         FROM pg_stat_activity
+        WHERE datname = current_database()
+          AND state = 'active'
+          AND wait_event_type = 'Lock'
+          ${queryMatch === undefined ? '' : 'AND query LIKE $1'}`,
+      queryMatch === undefined ? [] : [queryMatch]
+    );
+    if (rows[0]!.n >= minimum) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(`expected at least ${minimum} lock-blocked statements`);
 }
 
 describe('Slice 34 Group A — schema, RLS and privileges', () => {
@@ -421,5 +508,160 @@ describe('Slice 34 Group A — concurrency and version consistency', () => {
     expect(rows[0].n).toBe(1);
     const read = await readFamilyMemoryProjection(serviceRequest(race));
     expect(read.projection!.version).toBe(1);
+  });
+});
+
+describe('Slice 34 Group A — genuine 003 validity and both winner orders', () => {
+  it('treats a real 003 bounded validity interval as current only inside the window', async () => {
+    const prepared = await prepareA1001OwnerScene(app, migrator, 'validity-window');
+    const target: EvidenceTarget = prepared;
+    const context = {
+      familyId: target.familyId,
+      accountId: target.manager.accountId,
+      personId: target.manager.personId,
+      purpose: 'FAMILY_MANAGEMENT',
+    };
+    const now = Date.now();
+    const bounded = await withRlsTransaction(appPool, context, (tx) =>
+      recordStatement(
+        tx,
+        evidenceWriter(target),
+        statementDraft(target, {
+          impacted: true,
+          validFrom: new Date(now - 1_000),
+          validUntil: new Date(now + 1_200),
+        })
+      )
+    );
+    const future = await withRlsTransaction(appPool, context, (tx) =>
+      recordStatement(
+        tx,
+        evidenceWriter(target),
+        statementDraft(target, {
+          impacted: false,
+          validFrom: new Date(now + 3_600_000),
+        })
+      )
+    );
+
+    const readCurrent = () =>
+      withRlsTransaction(appPool, context, async (tx) => ({
+        ids: (await findCurrentA1001SleepStatements(tx, target.caseId)).map((row) => row.id),
+        locked: await lockCurrentA1001SourceAssertion(tx, {
+          familyId: target.familyId,
+          caseId: target.caseId,
+          assertionId: bounded.id,
+          subjectPersonId: target.targetPersonId,
+        }),
+      }));
+
+    const inside = await readCurrent();
+    expect(inside.ids).toEqual([bounded.id]);
+    expect(inside.locked?.id).toBe(bounded.id);
+    expect(inside.ids).not.toContain(future.id);
+
+    await new Promise((resolve) => setTimeout(resolve, 1_400));
+    const after = await readCurrent();
+    expect(after.ids).toEqual([]);
+    expect(after.locked).toBeNull();
+  });
+
+  it('lets the real 003 mutation win first: observed blocking then a closed rejection', async () => {
+    const race = await createA1001OwnerSource(app, admin, migrator, 'winner-mutation-first', {
+      publishMemoryPolicy: true,
+    });
+    const client = await beginAppTransaction(race);
+    try {
+      await recordStatement(
+        client,
+        evidenceWriter(race),
+        statementDraft(race, { impacted: false, supersedesId: race.assertionId })
+      );
+
+      const pending = admitFamilyMemoryFromA1001(serviceRequest(race));
+      await waitForBlockedStatements(1);
+      await client.query('COMMIT');
+
+      let failure: unknown;
+      try {
+        await pending;
+      } catch (error) {
+        failure = error;
+      }
+      // The newer owner statement is genuinely current but carries no A1001
+      // completion event, so admission fails closed before any write.
+      expect(failure).toBeInstanceOf(FamilyMemoryError);
+      expect((failure as FamilyMemoryError).code).toBe(
+        'FAMILY_MEMORY_SOURCE_EVENT_MISMATCH'
+      );
+    } finally {
+      await client.query('ROLLBACK').catch(() => undefined);
+      client.release();
+    }
+
+    const { rows } = await admin.query(
+      'SELECT count(*)::int AS n FROM derived_memories WHERE case_id = $1',
+      [race.caseId]
+    );
+    expect(rows[0].n).toBe(0);
+  });
+
+  it('lets admission win first while a real 003 conflict assignment blocks, then serves STALE', async () => {
+    const race = await createA1001OwnerSource(app, admin, migrator, 'winner-admission-first', {
+      publishMemoryPolicy: true,
+    });
+    let client: pg.PoolClient | undefined;
+    let mutationWork: Promise<void> | undefined;
+    await migrator.query('BEGIN');
+    try {
+      await migrator.query(
+        'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+        ['FAMILY_MEMORY_FOUNDATION_A_TECHNICAL' + String.fromCharCode(31) + 'v1']
+      );
+      const pending = admitFamilyMemoryFromA1001(serviceRequest(race));
+      await waitForBlockedStatements(1, '%pg_advisory_xact_lock_shared%');
+
+      client = await beginAppTransaction(race);
+      const appClient = client;
+      mutationWork = (async () => {
+        const competing = await recordStatement(
+          appClient,
+          evidenceWriter(race),
+          statementDraft(race, { impacted: false })
+        );
+        await assignConflictGroup(appClient, evidenceWriter(race), [
+          { kind: 'ASSERTION' as const, id: race.assertionId },
+          { kind: 'ASSERTION' as const, id: competing.id },
+        ]);
+      })();
+      await waitForBlockedStatements(2);
+
+      await migrator.query('COMMIT');
+      const admitted = await pending;
+      expect(admitted.inserted).toBe(true);
+      await mutationWork;
+      await client.query('COMMIT');
+      client.release();
+      client = undefined;
+
+      const read = await readFamilyMemoryProjection(serviceRequest(race));
+      expect(read.status).toBe('STALE');
+      const { rows: memories } = await admin.query(
+        'SELECT state, version FROM derived_memories WHERE memory_id = $1',
+        [admitted.memoryId]
+      );
+      expect(memories).toEqual([{ state: 'CURRENT', version: 1 }]);
+      const { rows: links } = await admin.query(
+        'SELECT source_id FROM memory_source_links WHERE memory_id = $1',
+        [admitted.memoryId]
+      );
+      expect(links).toEqual([{ source_id: race.assertionId }]);
+    } finally {
+      if (client) {
+        await client.query('ROLLBACK').catch(() => undefined);
+        client.release();
+      }
+      await migrator.query('ROLLBACK').catch(() => undefined);
+    }
   });
 });

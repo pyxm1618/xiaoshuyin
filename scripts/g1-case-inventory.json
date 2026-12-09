@@ -1865,9 +1865,12 @@
     ["Evidence Core schema (T012)","recorded_at is server-owned (NOT NULL DEFAULT now) on all three tables"],
     ["Evidence Core schema (T012)","source_kind reuses the Slice 1 provenance_source enum (no second taxonomy)"]
   ] },
-  "tests/db/family-memory.test.ts": { "sourceSha256": "6341ec1b076c4d6058cb54f1b942a5a5dc3a1b13d123784ab75a737d2f25e47e", "cases": [
+  "tests/db/family-memory.test.ts": { "sourceSha256": "f2903b810b635d01dfbe174b3f471ce6b5ed2781d76d58f4d1097eaa6ed82dd0", "cases": [
     ["Slice 34 Group A — concurrency and version consistency","admits exactly one generation and rejects a stale expected version"],
     ["Slice 34 Group A — concurrency and version consistency","serializes concurrent admissions behind the real owner lock order"],
+    ["Slice 34 Group A — genuine 003 validity and both winner orders","lets admission win first while a real 003 conflict assignment blocks, then serves STALE"],
+    ["Slice 34 Group A — genuine 003 validity and both winner orders","lets the real 003 mutation win first: observed blocking then a closed rejection"],
+    ["Slice 34 Group A — genuine 003 validity and both winner orders","treats a real 003 bounded validity interval as current only inside the window"],
     ["Slice 34 Group A — schema, RLS and privileges","creates exactly the two owned tables with forced RLS and complete keys"],
     ["Slice 34 Group A — schema, RLS and privileges","refuses direct command calls with unavailable or rewritten sources"],
     ["Slice 34 Group A — schema, RLS and privileges","refuses raw link disclosure and direct app writes"],
@@ -4566,14 +4569,19 @@
     ["Finding #4: Family Alliance actor authorization vs target consent","a valid v1 guardian consent cannot authorize Family Alliance processing"],
     ["Finding #4: Family Alliance actor authorization vs target consent","the Family Alliance gate keeps the target gate and required composition, with no actor-side consent call"]
   ] },
-  "tests/integration/family-memory.test.ts": { "sourceSha256": "6819bfa1691cb6e026e5c9cc1859c84885226988ac4726104b0b6cb64320b006", "cases": [
+  "tests/integration/family-memory.test.ts": { "sourceSha256": "502b57d62b8ddc6e225611341e0d3a96bbd8e6c046a47c8cf4055c91736d02a3", "cases": [
+    ["Slice 34 Group A — real A1001 owner source","binds Memory access to the current session and the exact authenticated actor"],
     ["Slice 34 Group A — real A1001 owner source","blocks admission when only the A1001 assessment policy exists"],
     ["Slice 34 Group A — real A1001 owner source","denies a read after the independent technical policy window lapses"],
+    ["Slice 34 Group A — real A1001 owner source","denies superseded, conflicted and policy-expired history at every horizon"],
+    ["Slice 34 Group A — real A1001 owner source","discriminates the real 01004 Consent owner by version, purpose, subject and revocation"],
     ["Slice 34 Group A — real A1001 owner source","does not leave a blocked or unresolved source as usable Memory"],
     ["Slice 34 Group A — real A1001 owner source","immediately stops serving an old generation after a real 003 successor"],
     ["Slice 34 Group A — real A1001 owner source","keeps a lawful historical projection at 2 months, 2 years and 5 years"],
     ["Slice 34 Group A — real A1001 owner source","persists exactly one lawful generation and a source-free projection"],
     ["Slice 34 Group A — real A1001 owner source","purges only its own copies and never revives content from an old candidate"],
+    ["Slice 34 Group A — real A1001 owner source","reads closed-Case history without granting ordinary progression"],
+    ["Slice 34 Group A — real A1001 owner source","refuses a genuinely blocked A1001 completion and keeps the block non-usable"],
     ["Slice 34 Group A — real A1001 owner source","refuses a wrong target and a cross-family Case before source access"],
     ["Slice 34 Group A — real A1001 owner source","rejects wrong event, wrong source, and ambiguous current sources"]
   ] },

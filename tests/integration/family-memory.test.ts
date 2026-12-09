@@ -3,9 +3,21 @@ import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
-import { recordStatement } from '@xiaoshuyin/domain';
+import { assignConflictGroup, recordStatement, SafetyError } from '@xiaoshuyin/domain';
 import { createAdminPool } from '../setup/db.js';
 import { createFamilyMemoryTestDatabase } from '../setup/family-memory-database.js';
+import { addBoundAdultNonManagerToFamily } from '../setup/participation.js';
+import {
+  DIGITAL_USE_SUPPLEMENTAL_ASSESSMENT,
+  PurposeScopedConsentError,
+  getCurrentPurposeScopedConsentDecision,
+  recordPurposeScopedConsentDecision,
+  type RecordPurposeScopedConsentDecisionInput,
+} from '../../packages/compliance/src/supplemental-consent.js';
+import {
+  APPROVED_SUPPLEMENTAL_ASSESSMENT_DISCLOSURE_AUTHORITY,
+  CURRENT_SUPPLEMENTAL_ASSESSMENT_DISCLOSURE,
+} from '../../packages/compliance/src/supplemental-assessment-disclosure.js';
 import {
   FAMILY_MEMORY_TECHNICAL_PURPOSE,
   FAMILY_MEMORY_TECHNICAL_AUDIENCE,
@@ -13,8 +25,11 @@ import {
   publishFamilyMemoryTechnicalPolicy,
 } from '../support/family-memory-technical-scope.js';
 import {
+  a1001ResponseForTest,
+  completeA1001Node,
   createA1001OwnerSource,
   getScene,
+  prepareA1001OwnerScene,
   type FamilyMemoryOwnerSource,
 } from '../support/family-memory-owner-source.js';
 import {
@@ -71,6 +86,181 @@ async function expectFamilyMemoryCode(promise: Promise<unknown>, code: string): 
   throw new Error(`expected FamilyMemoryError ${code}`);
 }
 
+const CONSENT_PEPPER =
+  process.env['EVIDENCE_HASH_PEPPER'] ?? 'test-evidence-hash-pepper-fixture';
+const CONSENT_CONFIRMATION_HASH = 'b'.repeat(64);
+
+function consentInput(
+  source: FamilyMemoryOwnerSource,
+  overrides: Partial<RecordPurposeScopedConsentDecisionInput> = {}
+): RecordPurposeScopedConsentDecisionInput {
+  return {
+    familyId: source.familyId,
+    caseId: source.caseId,
+    actor: { accountId: source.manager.accountId, personId: source.manager.personId },
+    purpose: DIGITAL_USE_SUPPLEMENTAL_ASSESSMENT,
+    decision: 'GRANTED',
+    expectedVersion: null,
+    disclosure: {
+      reference: CURRENT_SUPPLEMENTAL_ASSESSMENT_DISCLOSURE.reference,
+      version: CURRENT_SUPPLEMENTAL_ASSESSMENT_DISCLOSURE.version,
+      hash: CURRENT_SUPPLEMENTAL_ASSESSMENT_DISCLOSURE.hash,
+    },
+    confirmationStatementHash: CONSENT_CONFIRMATION_HASH,
+    sceneAuthorization: { nodeCode: '01004', verified: true },
+    evidence: { clientIp: '203.0.113.9', userAgent: 'family-memory-owner-seam/1.0', pepper: CONSENT_PEPPER },
+    ...overrides,
+  };
+}
+
+function recordConsent(
+  source: FamilyMemoryOwnerSource,
+  overrides: Partial<RecordPurposeScopedConsentDecisionInput> = {}
+) {
+  return withRlsTransaction(
+    appPool,
+    {
+      familyId: source.familyId,
+      accountId: source.manager.accountId,
+      personId: source.manager.personId,
+      purpose: 'DIGITAL_USE_ASSESSMENT',
+    },
+    (tx) =>
+      recordPurposeScopedConsentDecision(
+        tx,
+        consentInput(source, overrides),
+        APPROVED_SUPPLEMENTAL_ASSESSMENT_DISCLOSURE_AUTHORITY
+      )
+  );
+}
+
+function currentConsent(
+  source: FamilyMemoryOwnerSource,
+  actor: { accountId: string; personId: string } = {
+    accountId: source.manager.accountId,
+    personId: source.manager.personId,
+  }
+) {
+  return withRlsTransaction(
+    appPool,
+    { familyId: source.familyId, ...actor, purpose: 'DIGITAL_USE_ASSESSMENT' },
+    (tx) =>
+      getCurrentPurposeScopedConsentDecision(tx, {
+        familyId: source.familyId,
+        caseId: source.caseId,
+        actor,
+        purpose: DIGITAL_USE_SUPPLEMENTAL_ASSESSMENT,
+      })
+  );
+}
+
+async function expectConsentCode(promise: Promise<unknown>, code: string): Promise<void> {
+  await expect(promise).rejects.toSatisfy(
+    (error: unknown) => error instanceof PurposeScopedConsentError && error.code === code
+  );
+}
+
+function serviceRequestForPrepared(
+  prepared: Awaited<ReturnType<typeof prepareA1001OwnerScene>>
+) {
+  return {
+    pool: appPool,
+    actor: { accountId: prepared.manager.accountId, personId: prepared.manager.personId },
+    authorizationHeader: `Bearer ${prepared.manager.token}`,
+    sessionSecret: process.env['SESSION_SECRET']!,
+    caseId: prepared.caseId,
+    targetPersonId: prepared.targetPersonId,
+  };
+}
+
+async function recordA1001Statement(
+  source: FamilyMemoryOwnerSource,
+  input: {
+    content: string;
+    supersedesId?: string;
+  }
+) {
+  return withRlsTransaction(
+    appPool,
+    {
+      familyId: source.familyId,
+      accountId: source.manager.accountId,
+      personId: source.manager.personId,
+      purpose: 'FAMILY_MANAGEMENT',
+    },
+    (tx) =>
+      recordStatement(
+        tx,
+        {
+          familyId: source.familyId,
+          caseId: source.caseId,
+          actorAccountId: source.manager.accountId,
+          actorPersonId: source.manager.personId,
+          purpose: 'FAMILY_MANAGEMENT',
+        },
+        {
+          subjectPersonId: source.targetPersonId,
+          sourceKind: 'OTHER_MEMBER_RELAY',
+          sourcePersonId: source.manager.personId,
+          occurredTimeState: 'UNKNOWN',
+          confirmationStatus: 'UNCONFIRMED',
+          ...(input.supersedesId === undefined ? {} : { supersedesId: input.supersedesId }),
+          content: input.content,
+        }
+      )
+  );
+}
+
+async function recordA1001Successor(source: FamilyMemoryOwnerSource, impacted: boolean) {
+  return recordA1001Statement(source, {
+    supersedesId: source.assertionId,
+    content: `DUA:v1:a1001.impact.sleep:${JSON.stringify({ state: 'KNOWN', impacted })}`,
+  });
+}
+
+async function recordA1001Conflict(source: FamilyMemoryOwnerSource) {
+  const competing = await recordA1001Statement(source, {
+    content: 'DUA:v1:a1001.impact.sleep:{"state":"KNOWN","impacted":false}',
+  });
+  await withRlsTransaction(
+    appPool,
+    {
+      familyId: source.familyId,
+      accountId: source.manager.accountId,
+      personId: source.manager.personId,
+      purpose: 'FAMILY_MANAGEMENT',
+    },
+    (tx) =>
+      assignConflictGroup(
+        tx,
+        {
+          familyId: source.familyId,
+          caseId: source.caseId,
+          actorAccountId: source.manager.accountId,
+          actorPersonId: source.manager.personId,
+          purpose: 'FAMILY_MANAGEMENT',
+        },
+        [
+          { kind: 'ASSERTION', id: source.assertionId },
+          { kind: 'ASSERTION', id: competing.id },
+        ]
+      )
+  );
+  return competing;
+}
+
+const HORIZONS = [
+  ['2 months', 2],
+  ['2 years', 24],
+  ['5 years', 60],
+] as const;
+
+function monthsAfter(date: Date, months: number): Date {
+  const shifted = new Date(date);
+  shifted.setUTCMonth(shifted.getUTCMonth() + months);
+  return shifted;
+}
+
 describe('Slice 34 Group A — real A1001 owner source', () => {
   it('blocks admission when only the A1001 assessment policy exists', async () => {
     const source = await createA1001OwnerSource(app, admin, migrator, 'no-memory-policy', {
@@ -86,6 +276,92 @@ describe('Slice 34 Group A — real A1001 owner source', () => {
       [source.caseId]
     );
     expect(rows[0].n).toBe(0);
+  });
+
+  it('discriminates the real 01004 Consent owner by version, purpose, subject and revocation', async () => {
+    // Runs before any A-TECH-v1 policy publication: the real 01004 grant alone
+    // must never supply Memory permission.
+    const source = await createA1001OwnerSource(app, admin, migrator, 'consent-owner', {
+      publishMemoryPolicy: false,
+    });
+
+    const granted = await recordConsent(source);
+    expect(granted).toMatchObject({
+      decision: 'GRANTED',
+      version: 1,
+      supersedesId: null,
+      decisionActorPersonId: source.manager.personId,
+    });
+    expect(await currentConsent(source)).toMatchObject({
+      consentRecordId: granted.consentRecordId,
+      decision: 'GRANTED',
+      version: 1,
+    });
+
+    await expectFamilyMemoryCode(
+      admitFamilyMemoryFromA1001(serviceRequest(source)),
+      'FAMILY_MEMORY_POLICY_BLOCKED'
+    );
+
+    const sibling = await addBoundAdultNonManagerToFamily(
+      { app, admin, close: async () => undefined },
+      source.familyId,
+      'consent-owner-sibling'
+    );
+    expect(
+      await currentConsent(source, {
+        accountId: sibling.accountId,
+        personId: sibling.personId,
+      })
+    ).toBeNull();
+    expect(await currentConsent(source)).toMatchObject({ decision: 'GRANTED', version: 1 });
+
+    await expectConsentCode(
+      recordConsent(source, { expectedVersion: 7, decision: 'REVOKED' }),
+      'CONSENT_STALE_VERSION'
+    );
+    await expectConsentCode(
+      recordConsent(source, { expectedVersion: 1, decision: 'DECLINED' }),
+      'CONSENT_DECISION_CONFLICT'
+    );
+    await expectConsentCode(
+      recordConsent(source, { targetPersonId: source.targetPersonId } as never),
+      'CONSENT_INPUT_INVALID'
+    );
+    await expectConsentCode(
+      recordConsent(source, { purpose: 'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL' } as never),
+      'CONSENT_PURPOSE_UNSUPPORTED'
+    );
+    await expectConsentCode(
+      recordConsent(source, {
+        disclosure: { reference: 'not-approved', version: 'v1', hash: 'a'.repeat(64) },
+      }),
+      'CONSENT_DISCLOSURE_NOT_APPROVED'
+    );
+
+    const revoked = await recordConsent(source, { expectedVersion: 1, decision: 'REVOKED' });
+    expect(revoked).toMatchObject({
+      decision: 'REVOKED',
+      version: 2,
+      supersedesId: granted.consentRecordId,
+    });
+    expect(await currentConsent(source)).toMatchObject({ decision: 'REVOKED', version: 2 });
+    await expectConsentCode(
+      recordConsent(source, { expectedVersion: 1, decision: 'REVOKED' }),
+      'CONSENT_STALE_VERSION'
+    );
+    await expectConsentCode(
+      recordConsent(source, { expectedVersion: 2, decision: 'GRANTED' }),
+      'CONSENT_DECISION_CONFLICT'
+    );
+
+    // Memory permission comes only from the independent A-TECH-v1 technical
+    // policy; a revoked 01004 decision neither blocks nor revives it.
+    await publishFamilyMemoryTechnicalPolicy(migrator);
+    const admission = await admitFamilyMemoryFromA1001(serviceRequest(source));
+    expect(admission.inserted).toBe(true);
+    expect(await currentConsent(source)).toMatchObject({ decision: 'REVOKED', version: 2 });
+    expect((await readFamilyMemoryProjection(serviceRequest(source))).status).toBe('PRESENT');
   });
 
   it('persists exactly one lawful generation and a source-free projection', async () => {
@@ -319,6 +595,89 @@ describe('Slice 34 Group A — real A1001 owner source', () => {
     expect(boundLinks).toEqual([{ source_id: source.assertionId }]);
   });
 
+  it('denies superseded, conflicted and policy-expired history at every horizon', async () => {
+    const superseded = await createA1001OwnerSource(app, admin, migrator, 'horizon-superseded', {
+      publishMemoryPolicy: true,
+    });
+    const admission = await admitFamilyMemoryFromA1001(serviceRequest(superseded));
+    const createdAt = new Date(admission.createdAt);
+    await recordA1001Successor(superseded, false);
+    for (const [label, months] of HORIZONS) {
+      const read = await readFamilyMemoryProjection(
+        serviceRequest(superseded, { asOf: monthsAfter(createdAt, months) })
+      );
+      expect(read.status, label).toBe('STALE');
+      expect(read.projection, label).toBeUndefined();
+    }
+    await expectFamilyMemoryCode(
+      admitFamilyMemoryFromA1001(serviceRequest(superseded)),
+      'FAMILY_MEMORY_SOURCE_UNAVAILABLE'
+    );
+
+    const conflicted = await createA1001OwnerSource(app, admin, migrator, 'horizon-conflict', {
+      publishMemoryPolicy: true,
+    });
+    const conflictAdmission = await admitFamilyMemoryFromA1001(serviceRequest(conflicted));
+    const conflictCreatedAt = new Date(conflictAdmission.createdAt);
+    await recordA1001Conflict(conflicted);
+    for (const [label, months] of HORIZONS) {
+      const read = await readFamilyMemoryProjection(
+        serviceRequest(conflicted, { asOf: monthsAfter(conflictCreatedAt, months) })
+      );
+      expect(read.status, label).toBe('STALE');
+      expect(read.projection, label).toBeUndefined();
+    }
+    await expectFamilyMemoryCode(
+      admitFamilyMemoryFromA1001(serviceRequest(conflicted)),
+      'FAMILY_MEMORY_SOURCE_UNAVAILABLE'
+    );
+    const { rows: retained } = await admin.query(
+      'SELECT state, version FROM derived_memories WHERE memory_id = $1',
+      [conflictAdmission.memoryId]
+    );
+    expect(retained).toEqual([{ state: 'CURRENT', version: 1 }]);
+
+    const expiring = await createA1001OwnerSource(app, admin, migrator, 'horizon-policy', {
+      publishMemoryPolicy: true,
+    });
+    const expiringAdmission = await admitFamilyMemoryFromA1001(serviceRequest(expiring));
+    const expiringCreatedAt = new Date(expiringAdmission.createdAt);
+    const cutoff = new Date(Date.now() + 3_600_000);
+    const before = await admin.query(
+      `SELECT policy_version FROM compliance_feature_policies
+        WHERE feature_code = 'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL'
+          AND feature_contract_revision = 'v1'
+          AND effective_until IS NULL`
+    );
+    expect(before.rows).toHaveLength(1);
+    await publishFamilyMemoryTechnicalPolicy(migrator, { effectiveFrom: cutoff });
+    const closed = await admin.query(
+      `SELECT effective_until FROM compliance_feature_policies
+        WHERE feature_code = 'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL'
+          AND feature_contract_revision = 'v1'
+          AND policy_version = $1`,
+      [before.rows[0].policy_version]
+    );
+    expect(new Date(closed.rows[0].effective_until).getTime()).toBe(cutoff.getTime());
+
+    const justInside = await readFamilyMemoryProjection(
+      serviceRequest(expiring, { asOf: new Date(cutoff.getTime() - 1) })
+    );
+    expect(justInside.status).toBe('PRESENT');
+    await expectFamilyMemoryCode(
+      readFamilyMemoryProjection(serviceRequest(expiring, { asOf: cutoff })),
+      'FAMILY_MEMORY_POLICY_STALE'
+    );
+    for (const [label, months] of HORIZONS) {
+      await expectFamilyMemoryCode(
+        readFamilyMemoryProjection(
+          serviceRequest(expiring, { asOf: monthsAfter(expiringCreatedAt, months) })
+        ),
+        'FAMILY_MEMORY_POLICY_STALE'
+      );
+    }
+  });
+
   it('denies a read after the independent technical policy window lapses', async () => {
     const source = await createA1001OwnerSource(app, admin, migrator, 'policy-expiry', {
       publishMemoryPolicy: true,
@@ -428,5 +787,107 @@ describe('Slice 34 Group A — real A1001 owner source', () => {
       [unresolved.caseId]
     );
     expect(rows[0].n).toBe(1);
+  });
+
+  it('refuses a genuinely blocked A1001 completion and keeps the block non-usable', async () => {
+    const prepared = await prepareA1001OwnerScene(app, migrator, 'blocked-completion', {
+      publishMemoryPolicy: true,
+    });
+    await admin.query(`UPDATE cases SET status = 'SAFETY_HOLD' WHERE id = $1`, [
+      prepared.caseId,
+    ]);
+
+    const blocked = await completeA1001Node(
+      app,
+      prepared,
+      'blocked-completion',
+      a1001ResponseForTest(true)
+    );
+    expect(blocked.statusCode).not.toBe(200);
+    expect(blocked.body).toContain('SAFETY_HOLD_BLOCKED');
+
+    const { rows: nodes } = await admin.query(
+      `SELECT status, completed_at FROM scene_node_states
+        WHERE case_id = $1 AND node_code = 'A1001'`,
+      [prepared.caseId]
+    );
+    expect(nodes[0].status).not.toBe('COMPLETED');
+    expect(nodes[0].completed_at).toBeNull();
+    const { rows: assertions } = await admin.query(
+      `SELECT count(*)::int AS n FROM assertions
+        WHERE case_id = $1 AND content LIKE 'DUA:v1:a1001.impact.sleep:%'`,
+      [prepared.caseId]
+    );
+    expect(assertions[0].n).toBe(0);
+
+    await expect(admitFamilyMemoryFromA1001(serviceRequestForPrepared(prepared))).rejects.toSatisfy(
+      (error: unknown) => error instanceof SafetyError && error.code === 'SAFETY_HOLD_BLOCKED'
+    );
+    const { rows: memories } = await admin.query(
+      'SELECT count(*)::int AS n FROM derived_memories WHERE case_id = $1',
+      [prepared.caseId]
+    );
+    expect(memories[0].n).toBe(0);
+  });
+
+  it('binds Memory access to the current session and the exact authenticated actor', async () => {
+    const source = await createA1001OwnerSource(app, admin, migrator, 'session-actor-scope', {
+      publishMemoryPolicy: true,
+    });
+    await admitFamilyMemoryFromA1001(serviceRequest(source));
+    expect((await readFamilyMemoryProjection(serviceRequest(source))).status).toBe('PRESENT');
+
+    await expect(
+      readFamilyMemoryProjection(
+        serviceRequest(source, {
+          actor: { accountId: source.manager.accountId, personId: crypto.randomUUID() },
+        })
+      )
+    ).rejects.toMatchObject({ code: 'UNAUTHENTICATED' });
+
+    const sibling = await addBoundAdultNonManagerToFamily(
+      { app, admin, close: async () => undefined },
+      source.familyId,
+      'session-actor-sibling'
+    );
+    const siblingOutcome = await readFamilyMemoryProjection({
+      ...serviceRequest(source),
+      actor: { accountId: sibling.accountId, personId: sibling.personId },
+      authorizationHeader: `Bearer ${sibling.token}`,
+    }).then(
+      (result) => result,
+      (error: { code?: string }) => error
+    );
+    if ('status' in siblingOutcome) {
+      expect(siblingOutcome.status).not.toBe('PRESENT');
+    }
+    expect(JSON.stringify(siblingOutcome)).not.toContain(source.assertionId);
+    expect(JSON.stringify(siblingOutcome)).not.toContain(source.targetPersonId);
+
+    await admin.query(
+      'UPDATE accounts SET session_epoch = session_epoch + 1 WHERE id = $1',
+      [source.manager.accountId]
+    );
+    await expect(readFamilyMemoryProjection(serviceRequest(source))).rejects.toMatchObject({
+      code: 'UNAUTHENTICATED',
+    });
+    await expect(admitFamilyMemoryFromA1001(serviceRequest(source))).rejects.toMatchObject({
+      code: 'UNAUTHENTICATED',
+    });
+  });
+
+  it('reads closed-Case history without granting ordinary progression', async () => {
+    const source = await createA1001OwnerSource(app, admin, migrator, 'closed-history', {
+      publishMemoryPolicy: true,
+    });
+    await admitFamilyMemoryFromA1001(serviceRequest(source));
+    await admin.query(`UPDATE cases SET status = 'CLOSED' WHERE id = $1`, [source.caseId]);
+
+    const read = await readFamilyMemoryProjection(serviceRequest(source));
+    expect(read.status).toBe('PRESENT');
+
+    await expect(admitFamilyMemoryFromA1001(serviceRequest(source))).rejects.toSatisfy(
+      (error: unknown) => error instanceof SafetyError && error.code === 'CASE_CLOSED'
+    );
   });
 });
