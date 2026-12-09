@@ -34,9 +34,6 @@ CREATE TABLE public.derived_memories (
     REFERENCES public.family_members (family_id, person_id),
   CONSTRAINT derived_memories_subject_fk FOREIGN KEY (family_id, subject_person_id)
     REFERENCES public.family_members (family_id, person_id),
-  CONSTRAINT derived_memories_identity_key UNIQUE
-    (family_id, case_id, reporter_person_id, subject_person_id,
-     logical_type, purpose, audience),
   CONSTRAINT derived_memories_link_scope_key UNIQUE
     (memory_id, version, family_id, case_id),
   CONSTRAINT derived_memories_admission_key UNIQUE (admission_key),
@@ -61,6 +58,13 @@ CREATE TABLE public.derived_memories (
     CHECK (valid_until IS NULL OR valid_until > valid_from),
   CONSTRAINT derived_memories_created_check CHECK (created_at = valid_from)
 );
+
+CREATE UNIQUE INDEX derived_memories_identity_v1_key
+  ON public.derived_memories (
+    family_id, case_id, reporter_person_id, subject_person_id,
+    logical_type, purpose, audience
+  )
+  WHERE version = 1;
 
 CREATE UNIQUE INDEX derived_memories_one_current
   ON public.derived_memories (memory_id)
@@ -133,14 +137,10 @@ CREATE POLICY memory_source_links_migrator_all ON public.memory_source_links
   FOR ALL TO xiaoshuyin_migrator
   USING (true) WITH CHECK (true);
 
-CREATE POLICY derived_memories_reporter_read ON public.derived_memories
-  FOR SELECT TO xiaoshuyin_app
-  USING (
-    family_id = public.app_family_id()
-    AND reporter_person_id = public.app_person_id()
-  );
-
-GRANT SELECT ON TABLE public.derived_memories TO xiaoshuyin_app;
+-- No app base-table privilege or app RLS policy exists on derived_memories:
+-- Family/reporter alone is not the exact Case/subject/purpose boundary. The
+-- runtime can only reach its own projection through the scoped reader below,
+-- which re-checks the exact Family, Case, reporter and subject.
 
 -- No app grant or policy exists for memory_source_links: raw source identity is
 -- only reachable through the owner-gated reader below.
@@ -224,7 +224,9 @@ SET search_path = pg_catalog, pg_temp
 AS $function$
 DECLARE
   existing public.derived_memories%ROWTYPE;
-  link_count integer;
+  admit_clock timestamptz;
+  authorization_from timestamptz;
+  authorization_until timestamptz;
 BEGIN
   IF session_user <> 'xiaoshuyin_app'
      OR public.app_family_id() IS NULL
@@ -244,17 +246,32 @@ BEGIN
      OR p_link->>'occurredTimeState' IS DISTINCT FROM 'UNKNOWN'
      OR p_link->>'confirmationStatus' IS DISTINCT FROM 'UNCONFIRMED'
      OR p_link->>'authorizationKind' IS DISTINCT FROM 'TECHNICAL_USE_POLICY'
+     OR p_link->>'authorizationRef'
+        IS DISTINCT FROM 'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL:v1'
      OR (p_link->>'sourceRevision') IS NULL
      OR (p_link->>'sourceRevision') !~ '^[1-9][0-9]*$'
      OR (p_link->>'sourceDigest') !~ '^[0-9a-f]{64}$'
      OR coalesce(p_link->>'sourcePackageVersion', '') = ''
      OR NOT pg_input_is_valid(p_link->>'sourceId', 'uuid')
      OR NOT pg_input_is_valid(p_link->>'sourceEventId', 'uuid')
+     OR NOT pg_input_is_valid(p_link->>'actorAccountId', 'uuid')
+     OR NOT pg_input_is_valid(p_link->>'authorizationValidFrom', 'timestamptz')
      OR p_link->>'sourceSubjectPersonId' IS DISTINCT FROM p_subject_person_id::text
      OR p_link->>'sourceReporterPersonId' IS DISTINCT FROM p_reporter_person_id::text
      OR p_link->>'sourceFamilyId' IS DISTINCT FROM p_family_id::text
      OR p_link->>'sourceCaseId' IS DISTINCT FROM p_case_id::text THEN
     RAISE EXCEPTION 'FAMILY_MEMORY_ADMISSION_INVALID' USING ERRCODE = '42501';
+  END IF;
+
+  authorization_from := (p_link->>'authorizationValidFrom')::timestamptz;
+  IF coalesce(p_link->>'authorizationValidUntil', '') <> '' THEN
+    IF NOT pg_input_is_valid(p_link->>'authorizationValidUntil', 'timestamptz') THEN
+      RAISE EXCEPTION 'FAMILY_MEMORY_ADMISSION_INVALID' USING ERRCODE = '42501';
+    END IF;
+    authorization_until := (p_link->>'authorizationValidUntil')::timestamptz;
+    IF authorization_until <= authorization_from THEN
+      RAISE EXCEPTION 'FAMILY_MEMORY_ADMISSION_INVALID' USING ERRCODE = '42501';
+    END IF;
   END IF;
 
   IF p_content->>'state' IS DISTINCT FROM 'KNOWN'
@@ -302,6 +319,7 @@ BEGIN
      WHERE e.id = (p_link->>'sourceEventId')::uuid
        AND e.family_id = p_family_id
        AND e.case_id = p_case_id
+       AND e.actor_account_id = (p_link->>'actorAccountId')::uuid
        AND e.event_type = 'CASE_DIGITAL_USE_NODE_COMPLETED'
        AND e.metadata->>'nodeCode' = 'A1001'
        AND e.metadata->'outputRefs' @> jsonb_build_array(
@@ -316,12 +334,30 @@ BEGIN
     RAISE EXCEPTION 'FAMILY_MEMORY_ADMISSION_INVALID' USING ERRCODE = '42501';
   END IF;
 
+  -- Exact identity scope first: a foreign memory_id must never expose or lock
+  -- another Case/subject tombstone or generation.
   SELECT m.* INTO existing
     FROM public.derived_memories m
    WHERE m.memory_id = p_memory_id
+     AND m.family_id = p_family_id
+     AND m.case_id = p_case_id
+     AND m.reporter_person_id = p_reporter_person_id
+     AND m.subject_person_id = p_subject_person_id
+     AND m.logical_type = 'REPORTED_SLEEP_IMPACT'
+     AND m.purpose = 'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL'
+     AND m.audience = 'REPORTING_MANAGER'
    ORDER BY m.version DESC
    LIMIT 1
    FOR UPDATE;
+
+  -- The single authoritative clock is sampled only after the exact generation
+  -- lock, so a wait that crosses the technical-policy cutoff fails closed and
+  -- the persisted validity window uses the same post-lock clock.
+  admit_clock := clock_timestamp();
+  IF admit_clock < authorization_from
+     OR (authorization_until IS NOT NULL AND admit_clock >= authorization_until) THEN
+    RAISE EXCEPTION 'FAMILY_MEMORY_POLICY_STALE' USING ERRCODE = 'P0001';
+  END IF;
 
   IF FOUND THEN
     IF p_expected_version IS NOT NULL AND p_expected_version <> existing.version THEN
@@ -337,11 +373,45 @@ BEGIN
                           existing.state, existing.created_at;
       RETURN;
     END IF;
-    RAISE EXCEPTION 'FAMILY_MEMORY_STALE_CANDIDATE' USING ERRCODE = 'P0001';
-  END IF;
+    IF existing.state <> 'CURRENT' THEN
+      RAISE EXCEPTION 'FAMILY_MEMORY_STALE_CANDIDATE' USING ERRCODE = 'P0001';
+    END IF;
 
-  IF p_expected_version IS NOT NULL AND p_expected_version <> 0 THEN
-    RAISE EXCEPTION 'FAMILY_MEMORY_VERSION_CONFLICT' USING ERRCODE = 'P0001';
+    -- A lawful same-scope correction advances the same memory_id. The new
+    -- source must provably supersede the retained generation's exact source.
+    IF p_version <> existing.version + 1
+       OR p_expected_version IS DISTINCT FROM existing.version THEN
+      RAISE EXCEPTION 'FAMILY_MEMORY_VERSION_CONFLICT' USING ERRCODE = 'P0001';
+    END IF;
+    IF NOT EXISTS (
+      SELECT 1
+        FROM public.memory_source_links l
+        JOIN public.assertions a ON a.id = (p_link->>'sourceId')::uuid
+       WHERE l.memory_id = p_memory_id
+         AND l.version = existing.version
+         AND l.family_id = p_family_id
+         AND l.case_id = p_case_id
+         AND l.source_kind = 'EVIDENCE_ASSERTION'
+         AND a.family_id = p_family_id
+         AND a.case_id = p_case_id
+         AND a.supersedes_id = l.source_id
+    ) THEN
+      RAISE EXCEPTION 'FAMILY_MEMORY_ADMISSION_INVALID' USING ERRCODE = '42501';
+    END IF;
+
+    UPDATE public.derived_memories m
+       SET state = 'INVALIDATED',
+           invalidated_at = admit_clock,
+           valid_until = least(coalesce(m.valid_until, admit_clock), admit_clock)
+     WHERE m.memory_id = p_memory_id
+       AND m.version = existing.version;
+  ELSE
+    IF p_expected_version IS NOT NULL AND p_expected_version <> 0 THEN
+      RAISE EXCEPTION 'FAMILY_MEMORY_VERSION_CONFLICT' USING ERRCODE = 'P0001';
+    END IF;
+    IF p_version <> 1 THEN
+      RAISE EXCEPTION 'FAMILY_MEMORY_STALE_CANDIDATE' USING ERRCODE = 'P0001';
+    END IF;
   END IF;
 
   INSERT INTO public.derived_memories (
@@ -354,7 +424,7 @@ BEGIN
     p_subject_person_id, 'REPORTED_SLEEP_IMPACT', p_content, 'CURRENT',
     'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL', 'REPORTING_MANAGER',
     'SERVER_LOCAL_DETERMINISTIC', 'v1', NULL, p_admission_key,
-    p_created_at, NULL, p_created_at
+    admit_clock, NULL, admit_clock
   );
 
   INSERT INTO public.memory_source_links (
@@ -372,12 +442,10 @@ BEGIN
     p_link->>'sourceDigest',
     'UNKNOWN', 'UNCONFIRMED', p_subject_person_id, p_reporter_person_id,
     'TECHNICAL_USE_POLICY', p_link->>'authorizationRef',
-    (p_link->>'authorizationValidFrom')::timestamptz,
-    NULLIF(p_link->>'authorizationValidUntil', '')::timestamptz,
-    p_created_at
+    authorization_from, authorization_until, admit_clock
   );
 
-  RETURN QUERY SELECT true, p_memory_id, p_version, 'CURRENT'::text, p_created_at;
+  RETURN QUERY SELECT true, p_memory_id, p_version, 'CURRENT'::text, admit_clock;
 END
 $function$;
 
@@ -393,8 +461,10 @@ CREATE FUNCTION app.purge_derived_memory(
   p_version integer,
   p_family_id uuid,
   p_case_id uuid,
-  p_reporter_person_id uuid
-) RETURNS TABLE (purged boolean, deleted_links integer)
+  p_reporter_person_id uuid,
+  p_subject_person_id uuid,
+  p_policy_valid_until timestamptz
+) RETURNS TABLE (purged boolean, deleted_links integer, purged_at timestamptz)
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -402,13 +472,16 @@ AS $function$
 DECLARE
   existing public.derived_memories%ROWTYPE;
   removed integer := 0;
-  purged_clock timestamptz := clock_timestamp();
+  purged_clock timestamptz;
 BEGIN
   IF session_user <> 'xiaoshuyin_app'
      OR public.app_family_id() IS NULL
      OR public.app_person_id() IS NULL
      OR p_family_id IS DISTINCT FROM public.app_family_id()
-     OR p_reporter_person_id IS DISTINCT FROM public.app_person_id() THEN
+     AND p_reporter_person_id IS DISTINCT FROM public.app_person_id()
+     OR p_subject_person_id IS NULL
+     OR p_memory_id IS NULL
+     OR p_version IS NULL OR p_version < 1 THEN
     RAISE EXCEPTION 'FAMILY_MEMORY_PURGE_INVALID' USING ERRCODE = '42501';
   END IF;
 
@@ -419,10 +492,18 @@ BEGIN
      AND m.family_id = p_family_id
      AND m.case_id = p_case_id
      AND m.reporter_person_id = p_reporter_person_id
+     AND m.subject_person_id = p_subject_person_id
    FOR UPDATE;
 
+  -- Sample only after the exact generation lock: a lock wait that crosses the
+  -- technical-policy cutoff must fail closed instead of purging afterwards.
+  purged_clock := clock_timestamp();
+  IF p_policy_valid_until IS NOT NULL AND purged_clock >= p_policy_valid_until THEN
+    RAISE EXCEPTION 'FAMILY_MEMORY_POLICY_STALE' USING ERRCODE = 'P0001';
+  END IF;
+
   IF NOT FOUND OR existing.state = 'PURGED' THEN
-    RETURN QUERY SELECT false, 0;
+    RETURN QUERY SELECT false, 0, purged_clock;
     RETURN;
   END IF;
 
@@ -442,17 +523,119 @@ BEGIN
    WHERE m.memory_id = p_memory_id
      AND m.version = p_version;
 
-  RETURN QUERY SELECT true, removed;
+  RETURN QUERY SELECT true, removed, purged_clock;
 END
 $function$;
 
-REVOKE ALL ON FUNCTION app.purge_derived_memory(uuid, integer, uuid, uuid, uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION app.purge_derived_memory(uuid, integer, uuid, uuid, uuid)
-  TO xiaoshuyin_app;
+REVOKE ALL ON FUNCTION app.purge_derived_memory(
+  uuid, integer, uuid, uuid, uuid, uuid, timestamptz
+) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app.purge_derived_memory(
+  uuid, integer, uuid, uuid, uuid, uuid, timestamptz
+) TO xiaoshuyin_app;
+
+CREATE FUNCTION app.read_latest_derived_memory(
+  p_memory_id uuid,
+  p_family_id uuid,
+  p_case_id uuid,
+  p_reporter_person_id uuid,
+  p_subject_person_id uuid
+) RETURNS SETOF public.derived_memories
+LANGUAGE plpgsql
+SECURITY DEFINER
+STABLE
+SET search_path = pg_catalog, pg_temp
+AS $function$
+BEGIN
+  IF session_user <> 'xiaoshuyin_app'
+     OR public.app_family_id() IS NULL
+     OR public.app_person_id() IS NULL
+     OR p_family_id IS DISTINCT FROM public.app_family_id()
+     OR p_reporter_person_id IS DISTINCT FROM public.app_person_id()
+     OR p_memory_id IS NULL
+     OR p_case_id IS NULL
+     OR p_subject_person_id IS NULL THEN
+    RAISE EXCEPTION 'FAMILY_MEMORY_READ_INVALID' USING ERRCODE = '42501';
+  END IF;
+
+  RETURN QUERY
+    SELECT m.*
+      FROM public.derived_memories m
+     WHERE m.memory_id = p_memory_id
+       AND m.family_id = p_family_id
+       AND m.case_id = p_case_id
+       AND m.reporter_person_id = p_reporter_person_id
+       AND m.subject_person_id = p_subject_person_id
+       AND m.logical_type = 'REPORTED_SLEEP_IMPACT'
+       AND m.purpose = 'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL'
+       AND m.audience = 'REPORTING_MANAGER'
+     ORDER BY m.version DESC
+     LIMIT 1;
+END
+$function$;
+
+REVOKE ALL ON FUNCTION app.read_latest_derived_memory(
+  uuid, uuid, uuid, uuid, uuid
+) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app.read_latest_derived_memory(
+  uuid, uuid, uuid, uuid, uuid
+) TO xiaoshuyin_app;
+
+CREATE FUNCTION app.lock_derived_memory(
+  p_memory_id uuid,
+  p_version integer,
+  p_family_id uuid,
+  p_case_id uuid,
+  p_reporter_person_id uuid,
+  p_subject_person_id uuid
+) RETURNS SETOF public.derived_memories
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $function$
+BEGIN
+  IF session_user <> 'xiaoshuyin_app'
+     OR public.app_family_id() IS NULL
+     OR public.app_person_id() IS NULL
+     OR p_family_id IS DISTINCT FROM public.app_family_id()
+     OR p_reporter_person_id IS DISTINCT FROM public.app_person_id()
+     OR p_memory_id IS NULL
+     OR p_version IS NULL OR p_version < 1
+     OR p_case_id IS NULL
+     OR p_subject_person_id IS NULL THEN
+    RAISE EXCEPTION 'FAMILY_MEMORY_READ_INVALID' USING ERRCODE = '42501';
+  END IF;
+
+  RETURN QUERY
+    SELECT m.*
+      FROM public.derived_memories m
+     WHERE m.memory_id = p_memory_id
+       AND m.version = p_version
+       AND m.family_id = p_family_id
+       AND m.case_id = p_case_id
+       AND m.reporter_person_id = p_reporter_person_id
+       AND m.subject_person_id = p_subject_person_id
+       AND m.logical_type = 'REPORTED_SLEEP_IMPACT'
+       AND m.purpose = 'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL'
+       AND m.audience = 'REPORTING_MANAGER'
+       FOR SHARE;
+END
+$function$;
+
+REVOKE ALL ON FUNCTION app.lock_derived_memory(
+  uuid, integer, uuid, uuid, uuid, uuid
+) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app.lock_derived_memory(
+  uuid, integer, uuid, uuid, uuid, uuid
+) TO xiaoshuyin_app;
 
 CREATE FUNCTION app.read_derived_memory_links(
   p_memory_id uuid,
-  p_version integer
+  p_version integer,
+  p_family_id uuid,
+  p_case_id uuid,
+  p_reporter_person_id uuid,
+  p_subject_person_id uuid
 ) RETURNS TABLE (
   source_kind text,
   source_id uuid,
@@ -472,28 +655,56 @@ CREATE FUNCTION app.read_derived_memory_links(
   family_id uuid,
   case_id uuid
 )
-LANGUAGE sql
+LANGUAGE plpgsql
 SECURITY DEFINER
 STABLE
 SET search_path = pg_catalog, pg_temp
 AS $function$
-  SELECT l.source_kind, l.source_id, l.source_event_id, l.source_node_code,
-         l.source_package_version, l.source_node_revision, l.source_content_digest,
-         l.source_occurred_time_state, l.source_confirmation_status,
-         l.subject_person_id, l.reporter_person_id, l.authorization_kind,
-         l.authorization_ref, l.authorization_valid_from,
-         l.authorization_valid_until, l.family_id, l.case_id
-    FROM public.memory_source_links l
-    JOIN public.derived_memories m
-      ON m.memory_id = l.memory_id
-     AND m.version = l.version
-     AND m.family_id = l.family_id
-     AND m.case_id = l.case_id
-   WHERE l.memory_id = p_memory_id
-     AND l.version = p_version
-     AND l.family_id = public.app_family_id()
-     AND l.reporter_person_id = public.app_person_id()
+BEGIN
+  IF session_user <> 'xiaoshuyin_app'
+     OR public.app_family_id() IS NULL
+     OR public.app_person_id() IS NULL
+     OR p_family_id IS DISTINCT FROM public.app_family_id()
+     OR p_reporter_person_id IS DISTINCT FROM public.app_person_id()
+     OR p_memory_id IS NULL
+     OR p_version IS NULL OR p_version < 1
+     OR p_case_id IS NULL
+     OR p_subject_person_id IS NULL THEN
+    RAISE EXCEPTION 'FAMILY_MEMORY_READ_INVALID' USING ERRCODE = '42501';
+  END IF;
+
+  RETURN QUERY
+    SELECT l.source_kind, l.source_id, l.source_event_id, l.source_node_code,
+           l.source_package_version, l.source_node_revision, l.source_content_digest,
+           l.source_occurred_time_state, l.source_confirmation_status,
+           l.subject_person_id, l.reporter_person_id, l.authorization_kind,
+           l.authorization_ref, l.authorization_valid_from,
+           l.authorization_valid_until, l.family_id, l.case_id
+      FROM public.memory_source_links l
+      JOIN public.derived_memories m
+        ON m.memory_id = l.memory_id
+       AND m.version = l.version
+       AND m.family_id = l.family_id
+       AND m.case_id = l.case_id
+     WHERE l.memory_id = p_memory_id
+       AND l.version = p_version
+       AND l.family_id = p_family_id
+       AND l.case_id = p_case_id
+       AND l.reporter_person_id = p_reporter_person_id
+       AND l.subject_person_id = p_subject_person_id
+       AND m.family_id = p_family_id
+       AND m.case_id = p_case_id
+       AND m.reporter_person_id = p_reporter_person_id
+       AND m.subject_person_id = p_subject_person_id
+       AND m.logical_type = 'REPORTED_SLEEP_IMPACT'
+       AND m.purpose = 'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL'
+       AND m.audience = 'REPORTING_MANAGER';
+END
 $function$;
 
-REVOKE ALL ON FUNCTION app.read_derived_memory_links(uuid, integer) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION app.read_derived_memory_links(uuid, integer) TO xiaoshuyin_app;
+REVOKE ALL ON FUNCTION app.read_derived_memory_links(
+  uuid, integer, uuid, uuid, uuid, uuid
+) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app.read_derived_memory_links(
+  uuid, integer, uuid, uuid, uuid, uuid
+) TO xiaoshuyin_app;

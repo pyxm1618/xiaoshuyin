@@ -9,7 +9,6 @@ import {
   type ComplianceObligation,
 } from '@xiaoshuyin/compliance';
 import {
-  FAMILY_MEMORY_A1001_SLEEP_PREFIX,
   FAMILY_MEMORY_A_AUDIENCE,
   FAMILY_MEMORY_A_PURPOSE,
   FamilyMemoryError,
@@ -22,13 +21,16 @@ import {
   deriveFamilyMemoryId,
   deriveSourceContentDigest,
   findA1001CompletionEvents,
-  findCurrentA1001SleepStatements,
+  findCurrentA1001SleepStatementRefs,
   isA1001SourceCurrent,
   lockCurrentA1001SourceAssertion,
+  lockDerivedMemory,
   purgeDerivedMemory,
+  readCurrentA1001SourceContent,
   readDerivedMemoryLinks,
   readDerivedMemoryRow,
   type FamilyMemoryProjection,
+  type FamilyMemoryScope,
 } from '@xiaoshuyin/domain';
 import { withAuthorizedCaseRead } from '../auth/case-read-release.js';
 import {
@@ -129,6 +131,14 @@ async function evaluateTechnicalScope(
   );
 }
 
+function assertPolicyGate(
+  result: Awaited<ReturnType<typeof evaluateTechnicalScope>>
+): void {
+  if (result.gate !== 'ALLOW') {
+    throw new FamilyMemoryError('FAMILY_MEMORY_POLICY_BLOCKED', result.reasonCode ?? 'blocked');
+  }
+}
+
 function assertPolicyWindow(
   result: Awaited<ReturnType<typeof evaluateTechnicalScope>>,
   asOf: Date
@@ -186,56 +196,73 @@ export async function admitFamilyMemoryFromA1001(
       );
       await assertAssessmentCompliance(ctx.tx, ctx.actor.personId, targetPersonId);
       const policy = await evaluateTechnicalScope(ctx.tx, ctx.actor.personId, targetPersonId);
+      assertPolicyGate(policy);
+      const policyValidUntil = policy.effectiveUntil
+        ? new Date(policy.effectiveUntil)
+        : null;
+      const scope: FamilyMemoryScope = {
+        familyId: ctx.familyId,
+        caseId: input.caseId,
+        reporterPersonId: ctx.actor.personId,
+        subjectPersonId: targetPersonId,
+      };
 
-      const statements = await findCurrentA1001SleepStatements(ctx.tx, input.caseId);
-      if (statements.length === 0) {
+      const refs = await findCurrentA1001SleepStatementRefs(ctx.tx, input.caseId);
+      if (refs.length === 0) {
         throw new FamilyMemoryError(
           'FAMILY_MEMORY_SOURCE_UNAVAILABLE',
           'No current A1001 sleep-impact statement'
         );
       }
-      if (statements.length > 1) {
+      if (refs.length > 1) {
         throw new FamilyMemoryError(
           'FAMILY_MEMORY_SOURCE_AMBIGUOUS',
           'Multiple current A1001 sleep-impact statements'
         );
       }
-      const current = statements[0]!;
-      if (input.assertionId !== undefined && input.assertionId !== current.id) {
+      const ref = refs[0]!;
+      if (input.assertionId !== undefined && input.assertionId !== ref.id) {
         throw new FamilyMemoryError('FAMILY_MEMORY_SOURCE_NOT_FOUND');
       }
       if (
-        current.family_id !== ctx.familyId ||
-        current.case_id !== input.caseId ||
-        current.subject_person_id !== targetPersonId
+        ref.family_id !== ctx.familyId ||
+        ref.case_id !== input.caseId ||
+        ref.subject_person_id !== targetPersonId ||
+        ref.source_person_id !== ctx.actor.personId
       ) {
-        throw new FamilyMemoryError('FAMILY_MEMORY_SOURCE_NOT_FOUND');
-      }
-      if (current.source_person_id !== ctx.actor.personId) {
         throw new FamilyMemoryError('FAMILY_MEMORY_SOURCE_NOT_FOUND');
       }
 
       const locked = await lockCurrentA1001SourceAssertion(ctx.tx, {
         familyId: ctx.familyId,
         caseId: input.caseId,
-        assertionId: current.id,
+        assertionId: ref.id,
         subjectPersonId: targetPersonId,
+        reporterPersonId: ctx.actor.personId,
       });
       if (!locked) {
         throw new FamilyMemoryError('FAMILY_MEMORY_SOURCE_UNAVAILABLE');
       }
 
+      const source = await readCurrentA1001SourceContent(ctx.tx, {
+        familyId: ctx.familyId,
+        caseId: input.caseId,
+        assertionId: locked.id,
+        subjectPersonId: targetPersonId,
+        reporterPersonId: ctx.actor.personId,
+      });
+      if (!source) {
+        throw new FamilyMemoryError('FAMILY_MEMORY_STALE_CANDIDATE');
+      }
+
       let candidate;
       try {
-        candidate = buildA1001SleepMemoryCandidate(locked.content);
+        candidate = buildA1001SleepMemoryCandidate(source.content);
       } catch (error) {
         if (error instanceof FamilyMemoryError && error.code === 'FAMILY_MEMORY_SOURCE_UNRESOLVED') {
           throw new FamilyMemoryError('FAMILY_MEMORY_SOURCE_UNAVAILABLE', error.message);
         }
         throw error;
-      }
-      if (locked.content !== current.content) {
-        throw new FamilyMemoryError('FAMILY_MEMORY_STALE_CANDIDATE');
       }
 
       const identity = identityFor(
@@ -246,24 +273,43 @@ export async function admitFamilyMemoryFromA1001(
       );
       const identityKey = buildFamilyMemoryIdentityKey(identity);
       const memoryId = deriveFamilyMemoryId(identityKey);
-      const existing = await readDerivedMemoryRow(ctx.tx, memoryId);
-      let existingLinks: Awaited<ReturnType<typeof readDerivedMemoryLinks>> = [];
+      const existing = await readDerivedMemoryRow(ctx.tx, memoryId, scope);
+
+      let existingLink: Awaited<ReturnType<typeof readDerivedMemoryLinks>>[number] | null =
+        null;
+      let correctionCandidate = false;
       if (existing && existing.state !== 'PURGED') {
-        existingLinks = await readDerivedMemoryLinks(ctx.tx, memoryId, existing.version);
-        if (existingLinks.length !== 1 || existingLinks[0]!.source_id !== locked.id) {
+        const existingLinks = await readDerivedMemoryLinks(
+          ctx.tx,
+          memoryId,
+          existing.version,
+          scope
+        );
+        if (existingLinks.length !== 1) {
           throw new FamilyMemoryError(
             'FAMILY_MEMORY_SOURCE_UNAVAILABLE',
-            'existing generation is bound to a different source'
+            'existing generation is not bound to exactly one source'
           );
         }
+        existingLink = existingLinks[0]!;
+        correctionCandidate = existingLink.source_id !== locked.id;
       }
 
       const events = await findA1001CompletionEvents(ctx.tx, {
         familyId: ctx.familyId,
         caseId: input.caseId,
         assertionId: locked.id,
+        actorAccountId: ctx.actor.accountId,
       });
       if (events.length !== 1) {
+        if (correctionCandidate) {
+          // A source that supersedes the retained generation without a real
+          // actor-bound 012 completion event is not a lawful correction.
+          throw new FamilyMemoryError(
+            'FAMILY_MEMORY_SOURCE_UNAVAILABLE',
+            'no real 012 completion event for the correcting source'
+          );
+        }
         throw new FamilyMemoryError('FAMILY_MEMORY_SOURCE_EVENT_MISMATCH');
       }
       const event = events[0]!;
@@ -272,32 +318,53 @@ export async function admitFamilyMemoryFromA1001(
       }
       const { scenePackageVersion, nodeRevision } = sourceEventMetadata(event.metadata);
 
-      if (existing && existing.state !== 'PURGED') {
-        if (existingLinks[0]!.source_event_id !== event.id) {
-          throw new FamilyMemoryError(
-            'FAMILY_MEMORY_SOURCE_UNAVAILABLE',
-            'existing generation is bound to a different source'
-          );
+      let version = 1;
+      let expectedVersion: number | null = input.expectedVersion ?? null;
+      if (existing && existing.state !== 'PURGED' && existingLink) {
+        if (existingLink.source_id === locked.id) {
+          if (existingLink.source_event_id !== event.id) {
+            throw new FamilyMemoryError('FAMILY_MEMORY_SOURCE_EVENT_MISMATCH');
+          }
+          version = existing.version;
+        } else {
+          if (existing.state !== 'CURRENT') {
+            throw new FamilyMemoryError('FAMILY_MEMORY_STALE_CANDIDATE');
+          }
+          if (existingLink.source_event_id === event.id) {
+            throw new FamilyMemoryError('FAMILY_MEMORY_SOURCE_EVENT_MISMATCH');
+          }
+          if (locked.supersedes_id !== existingLink.source_id) {
+            throw new FamilyMemoryError(
+              'FAMILY_MEMORY_SOURCE_UNAVAILABLE',
+              'new source does not supersede the retained generation source'
+            );
+          }
+          const oldStillCurrent = await isA1001SourceCurrent(ctx.tx, {
+            familyId: ctx.familyId,
+            caseId: input.caseId,
+            assertionId: existingLink.source_id,
+            eventId: existingLink.source_event_id,
+            subjectPersonId: targetPersonId,
+            reporterPersonId: ctx.actor.personId,
+            actorAccountId: ctx.actor.accountId,
+          });
+          if (oldStillCurrent) {
+            throw new FamilyMemoryError(
+              'FAMILY_MEMORY_SOURCE_AMBIGUOUS',
+              'superseded generation source is still current'
+            );
+          }
+          version = existing.version + 1;
+          expectedVersion = input.expectedVersion ?? existing.version;
         }
-        const stillCurrent = await isA1001SourceCurrent(ctx.tx, {
-          familyId: ctx.familyId,
-          caseId: input.caseId,
-          assertionId: locked.id,
-          eventId: event.id,
-          subjectPersonId: targetPersonId,
-          reporterPersonId: ctx.actor.personId,
-        });
-        if (!stillCurrent) {
-          throw new FamilyMemoryError('FAMILY_MEMORY_SOURCE_UNAVAILABLE');
-        }
+      } else if (existing && existing.state === 'PURGED') {
+        version = existing.version;
       }
 
       const release = await ctx.sampleReleaseClock();
       const asOf = input.asOf ?? release.releaseAt;
       assertPolicyWindow(policy, asOf);
-      ctx.registerNonProtectedExpiry(
-        policy.effectiveUntil ? new Date(policy.effectiveUntil) : null
-      );
+      ctx.registerNonProtectedExpiry(policyValidUntil);
 
       const admissionKey = buildFamilyMemoryAdmissionKey({
         identity: identityKey,
@@ -307,7 +374,7 @@ export async function admitFamilyMemoryFromA1001(
 
       const admitted = await admitDerivedMemory(ctx.tx, {
         memoryId,
-        version: 1,
+        version,
         familyId: ctx.familyId,
         caseId: input.caseId,
         reporterPersonId: ctx.actor.personId,
@@ -317,20 +384,19 @@ export async function admitFamilyMemoryFromA1001(
           impacted: candidate.impacted,
         },
         admissionKey,
-        expectedVersion: input.expectedVersion ?? null,
+        expectedVersion,
+        actorAccountId: ctx.actor.accountId,
         link: {
           sourceId: locked.id,
           sourceEventId: event.id,
           sourcePackageVersion: scenePackageVersion,
           sourceRevision: nodeRevision,
-          sourceDigest: deriveSourceContentDigest(locked.content),
+          sourceDigest: deriveSourceContentDigest(source.content),
           authorizationRef: `${FAMILY_MEMORY_A_PURPOSE}:v1`,
           authorizationValidFrom: policy.effectiveFrom
             ? new Date(policy.effectiveFrom)
             : release.releaseAt,
-          authorizationValidUntil: policy.effectiveUntil
-            ? new Date(policy.effectiveUntil)
-            : null,
+          authorizationValidUntil: policyValidUntil,
         },
         createdAt: release.releaseAt,
       });
@@ -363,6 +429,16 @@ export async function readFamilyMemoryProjection(
       );
       await assertAssessmentCompliance(ctx.tx, ctx.actor.personId, targetPersonId);
       const policy = await evaluateTechnicalScope(ctx.tx, ctx.actor.personId, targetPersonId);
+      assertPolicyGate(policy);
+      const policyValidUntil = policy.effectiveUntil
+        ? new Date(policy.effectiveUntil)
+        : null;
+      const scope: FamilyMemoryScope = {
+        familyId: ctx.familyId,
+        caseId: input.caseId,
+        reporterPersonId: ctx.actor.personId,
+        subjectPersonId: targetPersonId,
+      };
 
       const identity = identityFor(
         ctx.familyId,
@@ -371,35 +447,111 @@ export async function readFamilyMemoryProjection(
         targetPersonId
       );
       const memoryId = deriveFamilyMemoryId(buildFamilyMemoryIdentityKey(identity));
-      const memory = await readDerivedMemoryRow(ctx.tx, memoryId);
+      const discovered = await readDerivedMemoryRow(ctx.tx, memoryId, scope);
 
+      if (!discovered) {
+        const release = await ctx.sampleReleaseClock();
+        assertPolicyWindow(policy, input.asOf ?? release.releaseAt);
+        ctx.registerNonProtectedExpiry(policyValidUntil);
+        return { status: 'AUTHORIZED_EMPTY' };
+      }
+      if (
+        discovered.state !== 'CURRENT' ||
+        discovered.purpose !== FAMILY_MEMORY_A_PURPOSE ||
+        discovered.audience !== FAMILY_MEMORY_A_AUDIENCE ||
+        discovered.logical_type !== 'REPORTED_SLEEP_IMPACT'
+      ) {
+        const release = await ctx.sampleReleaseClock();
+        assertPolicyWindow(policy, input.asOf ?? release.releaseAt);
+        ctx.registerNonProtectedExpiry(policyValidUntil);
+        return { status: 'STALE' };
+      }
+
+      const discoveredLinks = await readDerivedMemoryLinks(
+        ctx.tx,
+        memoryId,
+        discovered.version,
+        scope
+      );
+      if (discoveredLinks.length === 0) {
+        const release = await ctx.sampleReleaseClock();
+        assertPolicyWindow(policy, input.asOf ?? release.releaseAt);
+        ctx.registerNonProtectedExpiry(policyValidUntil);
+        return { status: 'STALE' };
+      }
+
+      // Frozen order: exact source locks (deterministic UUID order) before the
+      // own version lock; content is not read in the lock query.
+      const sortedLinks = [...discoveredLinks].sort((left, right) =>
+        left.source_id.localeCompare(right.source_id)
+      );
+      for (const link of sortedLinks) {
+        const lockedSource = await lockCurrentA1001SourceAssertion(ctx.tx, {
+          familyId: ctx.familyId,
+          caseId: input.caseId,
+          assertionId: link.source_id,
+          subjectPersonId: targetPersonId,
+          reporterPersonId: ctx.actor.personId,
+        });
+        if (!lockedSource) return { status: 'STALE' };
+      }
+
+      const lockedMemory = await lockDerivedMemory(ctx.tx, {
+        memoryId,
+        version: discovered.version,
+        scope,
+      });
+      if (!lockedMemory) return { status: 'STALE' };
+
+      const confirmedLinks = await readDerivedMemoryLinks(
+        ctx.tx,
+        memoryId,
+        lockedMemory.version,
+        scope
+      );
+      if (
+        confirmedLinks.length !== sortedLinks.length ||
+        confirmedLinks.some((link, index) => {
+          const original = sortedLinks[index]!;
+          return (
+            link.source_id !== original.source_id ||
+            link.source_event_id !== original.source_event_id ||
+            link.source_content_digest !== original.source_content_digest ||
+            link.source_kind !== original.source_kind
+          );
+        })
+      ) {
+        return { status: 'STALE' };
+      }
+
+      // The single release clock is sampled only after all exact locks.
       const release = await ctx.sampleReleaseClock();
       const asOf = input.asOf ?? release.releaseAt;
       assertPolicyWindow(policy, asOf);
-      ctx.registerNonProtectedExpiry(
-        policy.effectiveUntil ? new Date(policy.effectiveUntil) : null
-      );
+      ctx.registerNonProtectedExpiry(policyValidUntil);
 
-      if (!memory) return { status: 'AUTHORIZED_EMPTY' };
-      if (
-        memory.state !== 'CURRENT' ||
-        memory.purpose !== FAMILY_MEMORY_A_PURPOSE ||
-        memory.audience !== FAMILY_MEMORY_A_AUDIENCE ||
-        memory.logical_type !== 'REPORTED_SLEEP_IMPACT'
-      ) {
-        return { status: 'STALE' };
-      }
       const asOfMs = asOf.getTime();
       if (
-        asOfMs < memory.valid_from.getTime() ||
-        (memory.valid_until !== null && asOfMs >= memory.valid_until.getTime())
+        asOfMs < lockedMemory.valid_from.getTime() ||
+        (lockedMemory.valid_until !== null && asOfMs >= lockedMemory.valid_until.getTime())
       ) {
         return { status: 'STALE' };
       }
 
-      const links = await readDerivedMemoryLinks(ctx.tx, memory.memory_id, memory.version);
-      if (links.length === 0) return { status: 'STALE' };
-      for (const link of links) {
+      let impacted: boolean | null = null;
+      for (const link of confirmedLinks) {
+        if (
+          link.subject_person_id !== targetPersonId ||
+          link.reporter_person_id !== ctx.actor.personId ||
+          link.family_id !== ctx.familyId ||
+          link.case_id !== input.caseId ||
+          link.authorization_kind !== 'TECHNICAL_USE_POLICY' ||
+          link.authorization_valid_from.getTime() > asOfMs ||
+          (link.authorization_valid_until !== null &&
+            asOfMs >= link.authorization_valid_until.getTime())
+        ) {
+          return { status: 'STALE' };
+        }
         const current = await isA1001SourceCurrent(ctx.tx, {
           familyId: ctx.familyId,
           caseId: input.caseId,
@@ -407,30 +559,36 @@ export async function readFamilyMemoryProjection(
           eventId: link.source_event_id,
           subjectPersonId: targetPersonId,
           reporterPersonId: ctx.actor.personId,
+          actorAccountId: ctx.actor.accountId,
         });
         if (!current) return { status: 'STALE' };
-        if (
-          link.subject_person_id !== targetPersonId ||
-          link.reporter_person_id !== ctx.actor.personId ||
-          link.family_id !== ctx.familyId ||
-          link.case_id !== input.caseId
-        ) {
+        const content = await readCurrentA1001SourceContent(ctx.tx, {
+          familyId: ctx.familyId,
+          caseId: input.caseId,
+          assertionId: link.source_id,
+          subjectPersonId: targetPersonId,
+          reporterPersonId: ctx.actor.personId,
+        });
+        if (!content) return { status: 'STALE' };
+        if (deriveSourceContentDigest(content.content) !== link.source_content_digest) {
           return { status: 'STALE' };
         }
+        const candidate = buildA1001SleepMemoryCandidate(content.content);
+        const stored = lockedMemory.content['impacted'] === true;
+        if (candidate.impacted !== stored) return { status: 'STALE' };
+        impacted = candidate.impacted;
       }
+      if (impacted === null) return { status: 'STALE' };
 
-      const candidate = buildA1001SleepMemoryCandidate(
-        `${FAMILY_MEMORY_A1001_SLEEP_PREFIX}${JSON.stringify(memory.content)}`
-      );
       return {
         status: 'PRESENT',
         projection: buildFamilyMemoryProjection({
-          memoryId: memory.memory_id,
-          version: memory.version,
-          content: { impacted: candidate.impacted },
-          generatedBy: memory.generated_by,
-          generationRevision: memory.generation_revision,
-          createdAt: memory.created_at,
+          memoryId: lockedMemory.memory_id,
+          version: lockedMemory.version,
+          content: { impacted },
+          generatedBy: lockedMemory.generated_by,
+          generationRevision: lockedMemory.generation_revision,
+          createdAt: lockedMemory.created_at,
         }),
       };
     },
@@ -454,16 +612,33 @@ export async function purgeFamilyMemoryForTechnicalDeletion(
       );
       await assertAssessmentCompliance(ctx.tx, ctx.actor.personId, targetPersonId);
       const policy = await evaluateTechnicalScope(ctx.tx, ctx.actor.personId, targetPersonId);
-      const release = await ctx.sampleReleaseClock();
-      assertPolicyWindow(policy, input.asOf ?? release.releaseAt);
+      assertPolicyGate(policy);
+      const policyValidUntil = policy.effectiveUntil
+        ? new Date(policy.effectiveUntil)
+        : null;
 
+      // The policy cutoff is enforced again inside the command with its own
+      // post-lock DB clock; sampling the session clock afterwards rolls back
+      // the whole purge if the session/policy lapsed while waiting.
       const purged = await purgeDerivedMemory(ctx.tx, {
         memoryId: input.memoryId,
         version: input.version,
         familyId: ctx.familyId,
         caseId: input.caseId,
         reporterPersonId: ctx.actor.personId,
+        subjectPersonId: targetPersonId,
+        policyValidUntil,
       });
+      const release = await ctx.sampleReleaseClock();
+      assertPolicyWindow(policy, input.asOf ?? release.releaseAt);
+      if (
+        purged.purgedAt !== null &&
+        policyValidUntil !== null &&
+        purged.purgedAt.getTime() >= policyValidUntil.getTime()
+      ) {
+        throw new FamilyMemoryError('FAMILY_MEMORY_POLICY_STALE');
+      }
+      ctx.registerNonProtectedExpiry(policyValidUntil);
       return { purged: purged.purged, deletedLinks: purged.deletedLinks };
     },
   });

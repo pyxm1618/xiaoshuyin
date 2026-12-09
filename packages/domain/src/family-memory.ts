@@ -77,6 +77,31 @@ export interface A1001SourceAssertionRow {
   readonly recorded_at: Date;
 }
 
+/**
+ * Discovery/lock projection deliberately excludes source content and the
+ * occurrence payload: content is read only after the exact source lock and the
+ * authorization gate, never as part of the lock query itself.
+ */
+export interface A1001SourceRef {
+  readonly id: string;
+  readonly family_id: string;
+  readonly case_id: string;
+  readonly subject_person_id: string | null;
+  readonly source_person_id: string | null;
+  readonly supersedes_id: string | null;
+  readonly confirmation_status: string;
+  readonly recorded_at: Date;
+}
+
+export interface A1001SourceLockRow extends A1001SourceRef {}
+
+export interface FamilyMemoryScope {
+  readonly familyId: string;
+  readonly caseId: string;
+  readonly reporterPersonId: string;
+  readonly subjectPersonId: string;
+}
+
 export interface A1001CompletionEventRow {
   readonly id: string;
   readonly metadata: Record<string, unknown>;
@@ -148,6 +173,7 @@ export interface AdmitDerivedMemoryResult {
 export interface PurgeDerivedMemoryResult {
   readonly purged: boolean;
   readonly deletedLinks: number;
+  readonly purgedAt: Date | null;
 }
 
 function invalid(message: string): never {
@@ -288,6 +314,29 @@ export async function findCurrentA1001SleepStatements(
   }));
 }
 
+export async function findCurrentA1001SleepStatementRefs(
+  tx: pg.PoolClient,
+  caseId: string
+): Promise<A1001SourceRef[]> {
+  const { rows } = await tx.query<A1001SourceRef>(
+    `SELECT a.id, a.family_id, a.case_id, a.subject_person_id, a.source_person_id,
+            a.supersedes_id, a.confirmation_status, a.recorded_at
+       FROM assertions a
+      WHERE a.case_id = $1
+        AND a.kind = 'STATEMENT'
+        AND a.content LIKE $2
+        AND a.conflict_group_id IS NULL
+        AND (a.valid_from IS NULL OR a.valid_from <= now())
+        AND (a.valid_until IS NULL OR a.valid_until > now())
+        AND NOT EXISTS (
+          SELECT 1 FROM assertions successor WHERE successor.supersedes_id = a.id
+        )
+      ORDER BY a.recorded_at ASC, a.id ASC`,
+    [caseId, `${FAMILY_MEMORY_A1001_SLEEP_PREFIX}%`]
+  );
+  return rows;
+}
+
 export async function lockCurrentA1001SourceAssertion(
   tx: pg.PoolClient,
   input: {
@@ -295,18 +344,20 @@ export async function lockCurrentA1001SourceAssertion(
     caseId: string;
     assertionId: string;
     subjectPersonId: string;
+    reporterPersonId: string;
   }
-): Promise<A1001SourceAssertionRow | null> {
-  const { rows } = await tx.query<A1001SourceAssertionRow>(
+): Promise<A1001SourceLockRow | null> {
+  const { rows } = await tx.query<A1001SourceLockRow>(
     `SELECT a.id, a.family_id, a.case_id, a.subject_person_id, a.source_person_id,
-            a.content, a.confirmation_status, a.recorded_at
+            a.supersedes_id, a.confirmation_status, a.recorded_at
        FROM assertions a
       WHERE a.id = $1
         AND a.family_id = $2
         AND a.case_id = $3
         AND a.subject_person_id = $4
+        AND a.source_person_id = $5
         AND a.kind = 'STATEMENT'
-        AND a.content LIKE $5
+        AND a.content LIKE $6
         AND a.conflict_group_id IS NULL
         AND (a.valid_from IS NULL OR a.valid_from <= clock_timestamp())
         AND (a.valid_until IS NULL OR a.valid_until > clock_timestamp())
@@ -322,6 +373,50 @@ export async function lockCurrentA1001SourceAssertion(
       input.familyId,
       input.caseId,
       input.subjectPersonId,
+      input.reporterPersonId,
+      `${FAMILY_MEMORY_A1001_SLEEP_PREFIX}%`,
+    ]
+  );
+  return rows[0] ?? null;
+}
+
+export async function readCurrentA1001SourceContent(
+  tx: pg.PoolClient,
+  input: {
+    familyId: string;
+    caseId: string;
+    assertionId: string;
+    subjectPersonId: string;
+    reporterPersonId: string;
+  }
+): Promise<{ id: string; content: string } | null> {
+  const { rows } = await tx.query<{ id: string; content: string }>(
+    `SELECT a.id, a.content
+       FROM assertions a
+      WHERE a.id = $1
+        AND a.family_id = $2
+        AND a.case_id = $3
+        AND a.subject_person_id = $4
+        AND a.source_person_id = $5
+        AND a.kind = 'STATEMENT'
+        AND a.content LIKE $6
+        AND a.conflict_group_id IS NULL
+        AND a.confirmation_status = 'UNCONFIRMED'
+        AND a.occurred_time_state = 'UNKNOWN'
+        AND (a.valid_from IS NULL OR a.valid_from <= clock_timestamp())
+        AND (a.valid_until IS NULL OR a.valid_until > clock_timestamp())
+        AND NOT EXISTS (
+          SELECT 1 FROM assertions successor
+           WHERE successor.supersedes_id = a.id
+             AND successor.family_id = $2
+             AND successor.case_id = $3
+        )`,
+    [
+      input.assertionId,
+      input.familyId,
+      input.caseId,
+      input.subjectPersonId,
+      input.reporterPersonId,
       `${FAMILY_MEMORY_A1001_SLEEP_PREFIX}%`,
     ]
   );
@@ -330,20 +425,26 @@ export async function lockCurrentA1001SourceAssertion(
 
 export async function findA1001CompletionEvents(
   tx: pg.PoolClient,
-  input: { familyId: string; caseId: string; assertionId: string }
+  input: {
+    familyId: string;
+    caseId: string;
+    assertionId: string;
+    actorAccountId: string;
+  }
 ): Promise<A1001CompletionEventRow[]> {
   const { rows } = await tx.query<A1001CompletionEventRow>(
     `SELECT e.id, e.metadata
        FROM case_events e
       WHERE e.family_id = $1
         AND e.case_id = $2
+        AND e.actor_account_id = $3
         AND e.event_type = 'CASE_DIGITAL_USE_NODE_COMPLETED'
         AND e.metadata->>'nodeCode' = 'A1001'
         AND e.metadata->'outputRefs' @> jsonb_build_array(
-          jsonb_build_object('type', 'ASSERTION', 'id', $3::text)
+          jsonb_build_object('type', 'ASSERTION', 'id', $4::text)
         )
       ORDER BY e.occurred_at ASC, e.id ASC`,
-    [input.familyId, input.caseId, input.assertionId]
+    [input.familyId, input.caseId, input.actorAccountId, input.assertionId]
   );
   return rows;
 }
@@ -357,6 +458,7 @@ export async function isA1001SourceCurrent(
     eventId: string;
     subjectPersonId: string;
     reporterPersonId: string;
+    actorAccountId: string;
   }
 ): Promise<boolean> {
   const { rows } = await tx.query<{ ok: boolean }>(
@@ -384,6 +486,7 @@ export async function isA1001SourceCurrent(
         WHERE e.id = $7
           AND e.family_id = $2
           AND e.case_id = $3
+          AND e.actor_account_id = $8
           AND e.event_type = 'CASE_DIGITAL_USE_NODE_COMPLETED'
           AND e.metadata->>'nodeCode' = 'A1001'
           AND e.metadata->'outputRefs' @> jsonb_build_array(
@@ -398,6 +501,7 @@ export async function isA1001SourceCurrent(
       input.reporterPersonId,
       `${FAMILY_MEMORY_A1001_SLEEP_PREFIX}%`,
       input.eventId,
+      input.actorAccountId,
     ]
   );
   return rows[0]?.ok === true;
@@ -405,15 +509,30 @@ export async function isA1001SourceCurrent(
 
 export async function readDerivedMemoryRow(
   tx: pg.PoolClient,
-  memoryId: string
+  memoryId: string,
+  scope: FamilyMemoryScope
 ): Promise<DerivedMemoryRow | null> {
   const { rows } = await tx.query<DerivedMemoryRow>(
-    `SELECT *
-       FROM derived_memories
-      WHERE memory_id = $1
-      ORDER BY version DESC
-      LIMIT 1`,
-    [memoryId]
+    `SELECT * FROM app.read_latest_derived_memory($1, $2, $3, $4, $5)`,
+    [memoryId, scope.familyId, scope.caseId, scope.reporterPersonId, scope.subjectPersonId]
+  );
+  return rows[0] ?? null;
+}
+
+export async function lockDerivedMemory(
+  tx: pg.PoolClient,
+  input: { memoryId: string; version: number; scope: FamilyMemoryScope }
+): Promise<DerivedMemoryRow | null> {
+  const { rows } = await tx.query<DerivedMemoryRow>(
+    `SELECT * FROM app.lock_derived_memory($1, $2, $3, $4, $5, $6)`,
+    [
+      input.memoryId,
+      input.version,
+      input.scope.familyId,
+      input.scope.caseId,
+      input.scope.reporterPersonId,
+      input.scope.subjectPersonId,
+    ]
   );
   return rows[0] ?? null;
 }
@@ -421,12 +540,20 @@ export async function readDerivedMemoryRow(
 export async function readDerivedMemoryLinks(
   tx: pg.PoolClient,
   memoryId: string,
-  version: number
+  version: number,
+  scope: FamilyMemoryScope
 ): Promise<DerivedMemorySourceLinkRow[]> {
   const { rows } = await tx.query<DerivedMemorySourceLinkRow>(
-    `SELECT * FROM app.read_derived_memory_links($1, $2)
+    `SELECT * FROM app.read_derived_memory_links($1, $2, $3, $4, $5, $6)
       ORDER BY source_kind, source_id`,
-    [memoryId, version]
+    [
+      memoryId,
+      version,
+      scope.familyId,
+      scope.caseId,
+      scope.reporterPersonId,
+      scope.subjectPersonId,
+    ]
   );
   return rows;
 }
@@ -439,6 +566,7 @@ function dbFailure(error: unknown): never {
     'FAMILY_MEMORY_STALE_CANDIDATE',
     'FAMILY_MEMORY_ADMISSION_INVALID',
     'FAMILY_MEMORY_PURGE_INVALID',
+    'FAMILY_MEMORY_POLICY_STALE',
   ] as const;
   for (const code of known) {
     if (message.includes(code)) {
@@ -460,6 +588,7 @@ export async function admitDerivedMemory(
     content: Record<string, unknown>;
     admissionKey: string;
     expectedVersion: number | null;
+    actorAccountId: string;
     link: {
       sourceId: string;
       sourceEventId: string;
@@ -487,6 +616,7 @@ export async function admitDerivedMemory(
     sourceReporterPersonId: input.reporterPersonId,
     sourceFamilyId: input.familyId,
     sourceCaseId: input.caseId,
+    actorAccountId: input.actorAccountId,
     authorizationKind: 'TECHNICAL_USE_POLICY',
     authorizationRef: input.link.authorizationRef,
     authorizationValidFrom: input.link.authorizationValidFrom.toISOString(),
@@ -539,21 +669,33 @@ export async function purgeDerivedMemory(
     familyId: string;
     caseId: string;
     reporterPersonId: string;
+    subjectPersonId: string;
+    policyValidUntil: Date | null;
   }
 ): Promise<PurgeDerivedMemoryResult> {
   try {
-    const { rows } = await tx.query<{ purged: boolean; deleted_links: number }>(
-      `SELECT * FROM app.purge_derived_memory($1, $2, $3, $4, $5)`,
+    const { rows } = await tx.query<{
+      purged: boolean;
+      deleted_links: number;
+      purged_at: Date | null;
+    }>(
+      `SELECT * FROM app.purge_derived_memory($1, $2, $3, $4, $5, $6, $7)`,
       [
         input.memoryId,
         input.version,
         input.familyId,
         input.caseId,
         input.reporterPersonId,
+        input.subjectPersonId,
+        input.policyValidUntil,
       ]
     );
     const row = rows[0];
-    return { purged: row?.purged === true, deletedLinks: Number(row?.deleted_links ?? 0) };
+    return {
+      purged: row?.purged === true,
+      deletedLinks: Number(row?.deleted_links ?? 0),
+      purgedAt: row?.purged_at ?? null,
+    };
   } catch (error) {
     return dbFailure(error);
   }

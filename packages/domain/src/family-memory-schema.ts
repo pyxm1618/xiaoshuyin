@@ -6,6 +6,7 @@ import {
   jsonb,
   numeric,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   unique,
@@ -43,16 +44,10 @@ export const derivedMemories = pgTable(
     purgedAt: timestamp('purged_at', { withTimezone: true }),
   },
   (table) => [
-    unique('derived_memories_pkey').on(table.memoryId, table.version),
-    unique('derived_memories_identity_key').on(
-      table.familyId,
-      table.caseId,
-      table.reporterPersonId,
-      table.subjectPersonId,
-      table.logicalType,
-      table.purpose,
-      table.audience
-    ),
+    primaryKey({
+      name: 'derived_memories_pkey',
+      columns: [table.memoryId, table.version],
+    }),
     unique('derived_memories_link_scope_key').on(
       table.memoryId,
       table.version,
@@ -60,6 +55,17 @@ export const derivedMemories = pgTable(
       table.caseId
     ),
     unique('derived_memories_admission_key').on(table.admissionKey),
+    uniqueIndex('derived_memories_identity_v1_key')
+      .on(
+        table.familyId,
+        table.caseId,
+        table.reporterPersonId,
+        table.subjectPersonId,
+        table.logicalType,
+        table.purpose,
+        table.audience
+      )
+      .where(sql`version = 1`),
     uniqueIndex('derived_memories_one_current')
       .on(table.memoryId)
       .where(sql`state = 'CURRENT'`),
@@ -98,12 +104,15 @@ export const memorySourceLinks = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
   },
   (table) => [
-    unique('memory_source_links_pkey').on(
-      table.memoryId,
-      table.version,
-      table.sourceKind,
-      table.sourceId
-    ),
+    primaryKey({
+      name: 'memory_source_links_pkey',
+      columns: [
+        table.memoryId,
+        table.version,
+        table.sourceKind,
+        table.sourceId,
+      ],
+    }),
     index('memory_source_links_reverse_idx').on(
       table.familyId,
       table.caseId,

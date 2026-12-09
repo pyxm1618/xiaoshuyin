@@ -11,6 +11,7 @@ import {
   recordStatement,
 } from '@xiaoshuyin/domain';
 import { createAdminPool } from '../setup/db.js';
+import { addBoundAdultNonManagerToFamily } from '../setup/participation.js';
 import { createFamilyMemoryTestDatabase } from '../setup/family-memory-database.js';
 import {
   publishFamilyMemoryTechnicalPolicy,
@@ -23,6 +24,7 @@ import {
 import {
   FamilyMemoryError,
   admitFamilyMemoryFromA1001,
+  purgeFamilyMemoryForTechnicalDeletion,
   readFamilyMemoryProjection,
 } from '../../apps/server/api/src/services/family-memory.js';
 
@@ -233,7 +235,7 @@ describe('Slice 34 Group A — schema, RLS and privileges', () => {
           AND table_name IN ('derived_memories', 'memory_source_links')
         ORDER BY table_name, privilege_type`
     );
-    expect(appGrants).toEqual([{ table_name: 'derived_memories', privilege_type: 'SELECT' }]);
+    expect(appGrants).toEqual([]);
 
     const { rows: functions } = await admin.query(
       `SELECT p.proname, pg_get_userbyid(p.proowner) AS owner,
@@ -246,12 +248,17 @@ describe('Slice 34 Group A — schema, RLS and privileges', () => {
          FROM pg_proc p
          JOIN pg_namespace n ON n.oid = p.pronamespace
         WHERE n.nspname = 'app'
-          AND p.proname IN ('admit_derived_memory', 'purge_derived_memory')
+          AND p.proname IN ('admit_derived_memory', 'purge_derived_memory',
+                            'read_latest_derived_memory', 'lock_derived_memory',
+                            'read_derived_memory_links')
         ORDER BY p.proname`
     );
     expect(functions.map((row) => row.proname)).toEqual([
       'admit_derived_memory',
+      'lock_derived_memory',
       'purge_derived_memory',
+      'read_derived_memory_links',
+      'read_latest_derived_memory',
     ]);
     for (const fn of functions) {
       expect(fn.prosecdef).toBe(true);
@@ -261,36 +268,82 @@ describe('Slice 34 Group A — schema, RLS and privileges', () => {
     }
   });
 
-  it('shows owner rows only to the exact reporting actor in the exact family', async () => {
+  it('shows owner rows only through the exact family/case/reporter/subject reader', async () => {
     const admission = await admitFamilyMemoryFromA1001(serviceRequest(source));
-    const ownRows = await withRlsTransaction(
-      appPool,
-      {
-        familyId: source.familyId,
-        accountId: source.manager.accountId,
-        personId: source.manager.personId,
-        purpose: 'FAMILY_MANAGEMENT',
-      },
-      async (tx) => (await tx.query('SELECT memory_id FROM derived_memories')).rows
-    );
-    expect(ownRows.map((row: { memory_id: string }) => row.memory_id)).toEqual([
-      admission.memoryId,
-    ]);
+    const ownContext = {
+      familyId: source.familyId,
+      accountId: source.manager.accountId,
+      personId: source.manager.personId,
+      purpose: 'FAMILY_MANAGEMENT' as const,
+    };
+    const readScoped = (context: typeof ownContext, caseId: string, subject: string) =>
+      withRlsTransaction(appPool, context, async (tx) =>
+        (
+          await tx.query(
+            `SELECT memory_id, version
+               FROM app.read_latest_derived_memory($1, $2, $3, $4, $5)`,
+            [
+              admission.memoryId,
+              source.familyId,
+              caseId,
+              source.manager.personId,
+              subject,
+            ]
+          )
+        ).rows
+      );
 
-    const foreignRows = await withRlsTransaction(
-      appPool,
-      {
-        familyId: other.familyId,
-        accountId: other.manager.accountId,
-        personId: other.manager.personId,
-        purpose: 'FAMILY_MANAGEMENT',
-      },
-      async (tx) =>
-        (await tx.query('SELECT memory_id FROM derived_memories WHERE family_id = $1', [
-          source.familyId,
-        ])).rows
+    expect(await readScoped(ownContext, source.caseId, source.targetPersonId)).toEqual([
+      { memory_id: admission.memoryId, version: 1 },
+    ]);
+    expect(await readScoped(ownContext, crypto.randomUUID(), source.targetPersonId)).toEqual([]);
+    expect(await readScoped(ownContext, source.caseId, crypto.randomUUID())).toEqual([]);
+
+    const foreignCaseContext = {
+      familyId: other.familyId,
+      accountId: other.manager.accountId,
+      personId: other.manager.personId,
+      purpose: 'FAMILY_MANAGEMENT' as const,
+    };
+    const foreignOutcome = await readScoped(
+      foreignCaseContext,
+      source.caseId,
+      source.targetPersonId
+    ).then(
+      (rows) => rows,
+      (error: { code?: string }) => error.code
     );
-    expect(foreignRows).toEqual([]);
+    expect(foreignOutcome).toBe('42501');
+
+    const sibling = await addBoundAdultNonManagerToFamily(
+      { app, admin, close: async () => undefined },
+      source.familyId,
+      'db-reader-scope'
+    );
+    const wrongReporterContext = {
+      ...ownContext,
+      accountId: sibling.accountId,
+      personId: sibling.personId,
+    };
+    const wrongReporterOutcome = await readScoped(
+      wrongReporterContext,
+      source.caseId,
+      source.targetPersonId
+    ).then(
+      (rows) => rows,
+      (error: { code?: string }) => error.code
+    );
+    expect(wrongReporterOutcome).toBe('42501');
+
+    const directTable = await withRlsTransaction(appPool, ownContext, async (tx) => {
+      try {
+        await tx.query('SELECT memory_id FROM derived_memories');
+        return 'allowed';
+      } catch (error) {
+        return (error as { code?: string }).code;
+      }
+    });
+    expect(directTable).toBe('42501');
 
     const { rows: appIdentity } = await admin.query(
       `SELECT rolbypassrls, rolsuper FROM pg_roles WHERE rolname = 'xiaoshuyin_app'`
@@ -384,6 +437,7 @@ describe('Slice 34 Group A — schema, RLS and privileges', () => {
       sourceReporterPersonId: source.manager.personId,
       sourceFamilyId: source.familyId,
       sourceCaseId: source.caseId,
+      actorAccountId: source.manager.accountId,
       authorizationKind: 'TECHNICAL_USE_POLICY',
       authorizationRef: 'forged-direct-call',
       authorizationValidFrom: new Date().toISOString(),
@@ -437,6 +491,102 @@ describe('Slice 34 Group A — schema, RLS and privileges', () => {
       );
       expect(outcome).toBe('42501');
     }
+  });
+
+  it('never exposes a foreign PURGED tombstone through the identity-scoped lookup', async () => {
+    const victim = await createA1001OwnerSource(app, admin, migrator, 'p2-victim', {
+      publishMemoryPolicy: true,
+    });
+    const intruder = await createA1001OwnerSource(app, admin, migrator, 'p2-intruder', {
+      publishMemoryPolicy: true,
+    });
+    const admitted = await admitFamilyMemoryFromA1001(serviceRequest(victim));
+    await purgeFamilyMemoryForTechnicalDeletion(
+      serviceRequest(victim, { memoryId: admitted.memoryId, version: admitted.version })
+    );
+    const { rows: tombstone } = await admin.query(
+      'SELECT state FROM derived_memories WHERE memory_id = $1',
+      [admitted.memoryId]
+    );
+    expect(tombstone).toEqual([{ state: 'PURGED' }]);
+
+    // The intruder owns a valid A1001 source and event but supplies the
+    // victim's memory_id from another Family. A lookup that is not scoped to
+    // the exact identity would return the victim's tombstone instead of
+    // failing closed.
+    const digest = createHash('sha256')
+      .update(intruder.sourceContent, 'utf8')
+      .digest('hex');
+    const link = {
+      sourceKind: 'EVIDENCE_ASSERTION',
+      sourceId: intruder.assertionId,
+      sourceEventId: intruder.eventId,
+      sourceNodeCode: 'A1001',
+      sourcePackageVersion: intruder.scenePackageVersion,
+      sourceRevision: intruder.nodeRevision,
+      sourceDigest: digest,
+      occurredTimeState: 'UNKNOWN',
+      confirmationStatus: 'UNCONFIRMED',
+      sourceSubjectPersonId: intruder.targetPersonId,
+      sourceReporterPersonId: intruder.manager.personId,
+      sourceFamilyId: intruder.familyId,
+      sourceCaseId: intruder.caseId,
+      actorAccountId: intruder.manager.accountId,
+      authorizationKind: 'TECHNICAL_USE_POLICY',
+      authorizationRef: 'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL:v1',
+      authorizationValidFrom: new Date(Date.now() - 60_000).toISOString(),
+      authorizationValidUntil: '',
+    };
+
+    const outcome = await withRlsTransaction(
+      appPool,
+      {
+        familyId: intruder.familyId,
+        accountId: intruder.manager.accountId,
+        personId: intruder.manager.personId,
+        purpose: 'FAMILY_MANAGEMENT',
+      },
+      async (tx) => {
+        try {
+          const result = await tx.query(
+            `SELECT * FROM app.admit_derived_memory(
+               $1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10::jsonb, $11
+             )`,
+            [
+              admitted.memoryId,
+              1,
+              intruder.familyId,
+              intruder.caseId,
+              intruder.manager.personId,
+              intruder.targetPersonId,
+              JSON.stringify({ state: 'KNOWN', impacted: true }),
+              crypto.randomUUID(),
+              0,
+              JSON.stringify(link),
+              new Date(),
+            ]
+          );
+          return { rows: result.rows };
+        } catch (error) {
+          return { code: (error as { code?: string }).code };
+        }
+      }
+    );
+
+    // Not found under the intruder's identity, so the command proceeds to its
+    // own insert primitive and collides with the victim's primary key. It
+    // never returns the victim's tombstone generation.
+    expect(outcome).toEqual({ code: '23505' });
+    const { rows: intruderRows } = await admin.query(
+      'SELECT count(*)::int AS n FROM derived_memories WHERE family_id = $1',
+      [intruder.familyId]
+    );
+    expect(intruderRows[0].n).toBe(0);
+    const { rows: victimRows } = await admin.query(
+      'SELECT state FROM derived_memories WHERE memory_id = $1',
+      [admitted.memoryId]
+    );
+    expect(victimRows).toEqual([{ state: 'PURGED' }]);
   });
 });
 
@@ -552,6 +702,7 @@ describe('Slice 34 Group A — genuine 003 validity and both winner orders', () 
           caseId: target.caseId,
           assertionId: bounded.id,
           subjectPersonId: target.targetPersonId,
+          reporterPersonId: target.manager.personId,
         }),
       }));
 

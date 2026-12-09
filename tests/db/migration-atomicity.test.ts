@@ -345,8 +345,10 @@ async function assertFinding15SecurityDefinerPosture(
   if (familyMemoryApplied) {
     Object.assign(expectedDefiners, {
       'app.admit_derived_memory': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+      'app.lock_derived_memory': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
       'app.purge_derived_memory': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
       'app.read_derived_memory_links': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+      'app.read_latest_derived_memory': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
     });
   }
 

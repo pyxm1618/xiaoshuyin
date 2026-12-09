@@ -5,6 +5,7 @@ import { buildApp } from '../../apps/server/api/src/app.js';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
 import { assignConflictGroup, recordStatement, SafetyError } from '@xiaoshuyin/domain';
 import { createAdminPool } from '../setup/db.js';
+import { commandHeaders } from '../setup/api.js';
 import { createFamilyMemoryTestDatabase } from '../setup/family-memory-database.js';
 import { addBoundAdultNonManagerToFamily } from '../setup/participation.js';
 import {
@@ -889,5 +890,159 @@ describe('Slice 34 Group A — real A1001 owner source', () => {
     await expect(admitFamilyMemoryFromA1001(serviceRequest(source))).rejects.toSatisfy(
       (error: unknown) => error instanceof SafetyError && error.code === 'CASE_CLOSED'
     );
+  });
+
+  it('advances the same Memory to the next generation after a lawful A1001 correction', async () => {
+    const prepared = await prepareA1001OwnerScene(app, migrator, 'correction-v2', {
+      publishMemoryPolicy: true,
+    });
+    const initialResponse = a1001ResponseForTest(false) as {
+      functionalImpact: Record<string, unknown>;
+    };
+    initialResponse.functionalImpact['studyOrNecessaryAffairs'] = { state: 'UNKNOWN' };
+    const first = await completeA1001Node(
+      app,
+      prepared,
+      'correction-v2-initial',
+      initialResponse
+    );
+    expect(first.statusCode, first.body).toBe(200);
+
+    const respond = async (
+      nodeCode: string,
+      response: Record<string, unknown>,
+      label: string
+    ): Promise<any> => {
+      const scene = await getScene(app, prepared.manager.token, prepared.caseId);
+      const node = (scene.nodes as any[]).find((item) => item.nodeCode === nodeCode);
+      expect(node, `${nodeCode} must be materialized`).toBeTruthy();
+      const result = await app.inject({
+        method: 'POST',
+        url: `/api/v1/cases/${prepared.caseId}/scene/nodes/${nodeCode}/responses`,
+        headers: commandHeaders(
+          prepared.manager.token,
+          `fm-correction-${nodeCode.toLowerCase()}-${label}`
+        ),
+        payload: {
+          targetPersonId: prepared.targetPersonId,
+          expectedCaseVersion: scene.caseVersion,
+          expectedNodeRevision: node.revision,
+          expectedScenePackageVersion: scene.scenePackageVersion,
+          response,
+        },
+      });
+      expect(result.statusCode, result.body).toBe(200);
+      return result.json();
+    };
+
+    await respond('01002', { state: 'KNOWN', selections: ['A'] }, '01002');
+    const held = await respond('01003', { state: 'KNOWN', selection: 'A' }, '01003');
+    expect(held.recovery?.correctionTargetNodeCode).toBe('A1001');
+
+    const sleepAssertions = async (currentOnly: boolean) => {
+      const { rows } = await admin.query<{
+        id: string;
+        supersedes_id: string | null;
+      }>(
+        `SELECT a.id, a.supersedes_id
+           FROM assertions a
+          WHERE a.case_id = $1
+            AND a.subject_person_id = $2
+            AND a.source_person_id = $3
+            AND a.content LIKE 'DUA:v1:a1001.impact.sleep:%'
+            ${currentOnly ? 'AND NOT EXISTS (SELECT 1 FROM assertions successor WHERE successor.supersedes_id = a.id)' : ''}
+          ORDER BY a.recorded_at ASC, a.id ASC`,
+        [prepared.caseId, prepared.targetPersonId, prepared.manager.personId]
+      );
+      return rows;
+    };
+    const eventFor = async (assertionId: string) => {
+      const { rows } = await admin.query<{ id: string }>(
+        `SELECT e.id
+           FROM case_events e
+          WHERE e.family_id = $1
+            AND e.case_id = $2
+            AND e.event_type = 'CASE_DIGITAL_USE_NODE_COMPLETED'
+            AND e.metadata->>'nodeCode' = 'A1001'
+            AND e.metadata->'outputRefs' @> jsonb_build_array(
+              jsonb_build_object('type', 'ASSERTION', 'id', $3::text)
+            )`,
+        [prepared.familyId, prepared.caseId, assertionId]
+      );
+      expect(rows).toHaveLength(1);
+      return rows[0]!.id;
+    };
+
+    const beforeCorrection = await sleepAssertions(true);
+    expect(beforeCorrection).toHaveLength(1);
+    const oldAssertionId = beforeCorrection[0]!.id;
+    const oldEventId = await eventFor(oldAssertionId);
+
+    const firstAdmission = await admitFamilyMemoryFromA1001(
+      serviceRequestForPrepared(prepared)
+    );
+    expect(firstAdmission).toMatchObject({
+      inserted: true,
+      version: 1,
+      state: 'CURRENT',
+    });
+
+    const corrected = await respond('A1001', a1001ResponseForTest(false), 'correct');
+    expect(corrected.recovery ?? null).toBeNull();
+
+    const afterCorrection = await sleepAssertions(true);
+    expect(afterCorrection).toHaveLength(1);
+    const newAssertion = afterCorrection[0]!;
+    expect(newAssertion.id).not.toBe(oldAssertionId);
+    expect(newAssertion.supersedes_id).toBe(oldAssertionId);
+    const newEventId = await eventFor(newAssertion.id);
+    expect(newEventId).not.toBe(oldEventId);
+
+    const stale = await readFamilyMemoryProjection(serviceRequestForPrepared(prepared));
+    expect(stale.status).toBe('STALE');
+
+    const secondAdmission = await admitFamilyMemoryFromA1001(
+      serviceRequestForPrepared(prepared)
+    );
+    expect(secondAdmission).toMatchObject({
+      inserted: true,
+      memoryId: firstAdmission.memoryId,
+      version: 2,
+      state: 'CURRENT',
+    });
+
+    const { rows: generations } = await admin.query(
+      `SELECT version, state FROM derived_memories
+        WHERE memory_id = $1 ORDER BY version`,
+      [firstAdmission.memoryId]
+    );
+    expect(generations).toEqual([
+      { version: 1, state: 'INVALIDATED' },
+      { version: 2, state: 'CURRENT' },
+    ]);
+
+    const { rows: links } = await admin.query(
+      `SELECT version, source_id, source_event_id FROM memory_source_links
+        WHERE memory_id = $1 ORDER BY version`,
+      [firstAdmission.memoryId]
+    );
+    expect(links).toEqual([
+      { version: 1, source_id: oldAssertionId, source_event_id: oldEventId },
+      { version: 2, source_id: newAssertion.id, source_event_id: newEventId },
+    ]);
+
+    const read = await readFamilyMemoryProjection(serviceRequestForPrepared(prepared));
+    expect(read.status).toBe('PRESENT');
+    expect(read.projection).toMatchObject({ version: 2, impacted: false });
+
+    const replay = await admitFamilyMemoryFromA1001(serviceRequestForPrepared(prepared));
+    expect(replay).toMatchObject({ inserted: false, version: 2, state: 'CURRENT' });
+
+    await expect(
+      admitFamilyMemoryFromA1001({
+        ...serviceRequestForPrepared(prepared),
+        expectedVersion: 1,
+      })
+    ).rejects.toMatchObject({ code: 'FAMILY_MEMORY_VERSION_CONFLICT' });
   });
 });
