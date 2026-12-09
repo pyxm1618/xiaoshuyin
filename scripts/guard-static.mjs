@@ -484,6 +484,8 @@ const FORBIDDEN_SAFETY_IMPORTS = [
   'staff_queue',
 ];
 
+const ADMITTED_OPENAI_COMPAT_IMPORTER = 'apps/server/api/src/ai/task-runtime/execute.ts';
+
 function checkSafetyScopeNegatives(relPath, content, report) {
   if (!/\.(ts|tsx|js|mjs|cjs)$/.test(relPath)) return;
 
@@ -491,8 +493,13 @@ function checkSafetyScopeNegatives(relPath, content, report) {
     if (isComment(line)) return;
     const importMatch = /from\s+['"]([^'"]+)['"]/.exec(line);
     if (importMatch) {
-      const specifier = importMatch[1].toLowerCase();
+      const rawSpecifier = importMatch[1];
+      const specifier = rawSpecifier.toLowerCase();
+      const isAdmittedCompatImport =
+        relPath === ADMITTED_OPENAI_COMPAT_IMPORTER &&
+        rawSpecifier === '@ai-sdk/openai-compatible';
       for (const forbidden of FORBIDDEN_SAFETY_IMPORTS) {
+        if (forbidden === 'openai' && isAdmittedCompatImport) continue;
         if (specifier.includes(forbidden)) {
           report('R8-safety-scope', relPath, i + 1,
             `Forbidden Safety-adjacent dependency: ${forbidden}`);
@@ -1194,6 +1201,25 @@ if (process.argv.includes('--self-test')) {
       name: 'guardrails dependency',
       path: 'packages/domain/src/evil5.ts',
       content: "import { Guard } from '@alibaba/guardrails';",
+      rule: 'R8-safety-scope',
+    },
+    {
+      name: 'admitted openai-compatible import in execute.ts passes R8',
+      path: 'apps/server/api/src/ai/task-runtime/execute.ts',
+      content: "import { createOpenAICompatible } from '@ai-sdk/openai-compatible';",
+      rule: 'R8-safety-scope',
+      expectViolation: false,
+    },
+    {
+      name: 'openai-compatible import outside execute.ts fails R8',
+      path: 'apps/server/api/src/routes/evil-compat.ts',
+      content: "import { createOpenAICompatible } from '@ai-sdk/openai-compatible';",
+      rule: 'R8-safety-scope',
+    },
+    {
+      name: 'direct openai import in execute.ts still fails R8',
+      path: 'apps/server/api/src/ai/task-runtime/execute.ts',
+      content: "import OpenAI from 'openai';",
       rule: 'R8-safety-scope',
     },
     {

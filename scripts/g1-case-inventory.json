@@ -1063,6 +1063,17 @@
     ["T2808 A2001 controlled real-route admission","resolves the admitted route ELIGIBLE only for controlled synthetic use"],
     ["T2808 A2001 controlled real-route admission","seals the admitted route with the independent oracle"]
   ] },
+  "tests/ai/task-runtime-a2001-seam.test.ts": { "sourceSha256": "abe7f0a162ddf7e0e68942edaedb6c3e10db71d9dbd5329bf5c2c9b320d13403", "cases": [
+    ["A2001 exact dispatch seam unit checks","enforces strict v3 acceptance including unclear/missing_evidence coupling, duplicate sourceRefs and duplicate JSON keys"],
+    ["A2001 exact dispatch seam unit checks","freezes prepared source references and rejects post-preparation source drift"],
+    ["A2001 exact dispatch seam unit checks","pins the exact prompt, generation schema and acceptance schema delta"],
+    ["A2001 exact dispatch seam unit checks","refuses a missing workspace binding"],
+    ["A2001 exact dispatch seam unit checks","refuses an HTTPS endpoint owned by a different workspace before SDK capture"],
+    ["A2001 exact dispatch seam unit checks","refuses price evidence drift for the admitted A2001 route"],
+    ["A2001 exact dispatch seam unit checks","refuses prompt drift, arbitrary endpoints, expired sessions and framing marker collisions"],
+    ["A2001 exact dispatch seam unit checks","serializes A01 with zero network calls, exact frozen SHA-256 and max_completion_tokens=502"],
+    ["A2001 exact dispatch seam unit checks","verifies exact measurements, conservative 512-output reservation and cap/format rejections"]
+  ] },
   "tests/ai/task-runtime-budget-candidate.test.ts": { "sourceSha256": "08a72475cb48f984bf4d4db0a3bd895f2443666ddae92e7619af707cf87432a4", "cases": [
     ["bounded task mechanics","compares decimal spend 0 plus -0 against cap 1"],
     ["bounded task mechanics","compares decimal spend 0 plus Infinity against cap 1"],
@@ -1116,10 +1127,10 @@
     ["A2 real AI SDK bounded execution","terminalizes after a second proven no-send failure without a third call"],
     ["A2 real AI SDK bounded execution","treats a fresh authoritative binding mismatch as STALE before dispatch"]
   ] },
-  "tests/architecture/ai-task-runtime-scope.test.ts": { "sourceSha256": "fb99e9012bc42edc6940a573fc8924be4fdf9d18e4e4e66a54bef65f3ce374ca", "cases": [
-    ["A2 task-runtime SDK scope","is the only production module that imports the AI SDK, and never its test transport"],
+  "tests/architecture/ai-task-runtime-scope.test.ts": { "sourceSha256": "ab5eb09bf3336e0ea156661f417ef7f40f299e0c4bcc9d701bf14dbca7f501e7", "cases": [
+    ["A2 task-runtime SDK scope","is the only production module that imports the AI SDK or admitted @ai-sdk/openai-compatible, and never its test transport"],
     ["A2 task-runtime SDK scope","keeps the bounded execution module unwired from any production route or composition root"],
-    ["A2 task-runtime SDK scope","pins exactly one AI SDK dependency and disables SDK autonomy at the call site"]
+    ["A2 task-runtime SDK scope","pins only admitted AI SDK dependencies and disables SDK autonomy at the call site"]
   ] },
   "tests/architecture/authorization-contract-confirmation-owner.test.ts": { "sourceSha256": "5b9209da45ffb958eb9c47d8438953914c07963fc711c510088dc98845025912", "cases": [
     ["Authorization owner narrow Contract-confirmation architecture","does not smuggle Contract confirmation into generic Case or Participation actions"],
@@ -1148,9 +1159,9 @@
     ["Consent owner — single implementation and scope guards","keeps guardian-only public consent projections guardian-scoped"],
     ["Consent owner — single implementation and scope guards","keeps the purpose literal to the reviewed scope (no generic consent platform)"]
   ] },
-  "tests/architecture/context-builder-boundary.test.ts": { "sourceSha256": "5ec8c324686a6dc0ba1f87b831b26546ec1cc55803f8b711bb627163823fc00e", "cases": [
+  "tests/architecture/context-builder-boundary.test.ts": { "sourceSha256": "4ec1539124e0f67caf759e3e5be8ffc1fe697a94fa613c80672d7ff4b37d7b5a", "cases": [
     ["T2902 admits exactly the two owned files and keeps selection free of dependency or I/O edges"],
-    ["T2902 leaves all production apps and packages free of Context Builder wiring"],
+    ["T2902 allows only the isolated Slice 31 proof consumer import"],
     ["T2906-B1 build depends only on the admitted owners and has no direct SQL, I/O, writes or fixture seam"],
     ["does not admit meter syntax at apps/server/api/src/ai/context-builder/build.ts: import { measureExactA2001 as meter, type PreparedA2001Request } from '../a2001-exact-meter/meter.js'"],
     ["does not admit meter syntax at apps/server/api/src/ai/context-builder/build.ts: import { measureExactA2001, PreparedA2001Request } from '../a2001-exact-meter/meter.js'"],
@@ -1477,7 +1488,7 @@
     ["Slice 21 bounded Audit 2 evidence regression","S21-A2-06 rejects invalid index 0.5"],
     ["Slice 21 bounded Audit 2 evidence regression","S21-A2-06 rejects invalid index 9007199254740992"]
   ] },
-  "tests/architecture/task-model-registry-boundary.test.ts": { "sourceSha256": "422d0e136cd424215d136febbc62f459324bee436b19d5cae84513c2817df778", "cases": [
+  "tests/architecture/task-model-registry-boundary.test.ts": { "sourceSha256": "267aeb68b1999d98d0376b0225af36ff392bb5c17d3e34d8d36c912d9df1ce19", "cases": [
     ["T2806 task-model registry architecture boundary","contains exactly the three admitted source files"],
     ["T2806 task-model registry architecture boundary","keeps A2001 configuration and credential access out of business entry points"],
     ["T2806 task-model registry architecture boundary","keeps public exports explicit so internal comparison types cannot leak through a barrel"],
@@ -3598,6 +3609,39 @@
     ["Provenance Provider Validation (T051)","member relay + valid family provider → 201"],
     ["Provenance Provider Validation (T051)","no-account ADULT SELF_STATEMENT about self → 201"]
   ] },
+  "tests/integration/ai-task-runtime-a2001-seam.test.ts": { "sourceSha256": "1bd60dd11fe48b3ecf21a76120a64289afa01bd51db44f90967c3c70243907fd", "cases": [
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks bound HTTPS without egress approval at the A2001 boundary"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks caller mutation after proof consumption at the A2001 boundary"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks database cancellation at the A2001 boundary"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks foreign first use at the A2001 boundary"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks missing output usage at the A2001 boundary"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks partial source coverage at the A2001 boundary"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks production loopback opt-in at the A2001 boundary"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks raw total mismatch at the A2001 boundary"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks unverifiable raw text at the A2001 boundary"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks workspace drift at send fence at the A2001 boundary"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","executes A01 (2 sources) with exact byte match, single local HTTP POST and real PG evidence"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","executes A04 (3 sources) with exact byte match, single local HTTP POST and real PG evidence"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","executes P02 (4094 exact cap boundary) with exact byte match, single local HTTP POST and real PG evidence"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","keeps actual S3 closed to a cloned S1 object even when S2 truly measured the clone"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","refuses P02 next-K (4113), honors pre-dispatch cancellation and validates unclear/reply_declined candidates"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","refuses budget mismatch at S3 without reserving tokens or sending a request"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","refuses caller-only token counts, prepared replay, body drift and cap overflow with 0 HTTP POSTs"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","refuses consumed at S3 without reserving tokens or sending a request"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","refuses expired at S3 without reserving tokens or sending a request"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","refuses forged at S3 without reserving tokens or sending a request"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","refuses measurement at S3 without reserving tokens or sending a request"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","refuses workspace revoked at S3 without reserving tokens or sending a request"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","refuses workspace version drift at S3 without reserving tokens or sending a request"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","refuses wrong object at S3 without reserving tokens or sending a request"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","rejects duplicate sourceRefs, duplicate JSON keys, input usage mismatch and output overflow after response without returning a candidate"],
+    ["A2001 original usage and durable send evidence","checks 'cache breakdown mismatch' against the admitted non-thinking format"],
+    ["A2001 original usage and durable send evidence","checks 'compatible text details' against the admitted non-thinking format"],
+    ["A2001 original usage and durable send evidence","checks 'detail exceeding its total' against the admitted non-thinking format"],
+    ["A2001 original usage and durable send evidence","checks 'reasoning tokens' against the admitted non-thinking format"],
+    ["A2001 original usage and durable send evidence","checks 'unrecognized billing dimension' against the admitted non-thinking format"],
+    ["A2001 original usage and durable send evidence","orders a lawful cancellation after the POST starts and records its observed send"]
+  ] },
   "tests/integration/ai-task-runtime-lifecycle.test.ts": { "sourceSha256": "95c4b6a6315263d0cffe7661c5ae44f2608bdb8f92ee95f552dfd33241dd3656", "cases": [
     ["persistent task run transitions","accepts and preserves exact pins and rejects invalid pins in the database"],
     ["persistent task run transitions","applies the second reservation rather than the cumulative budget to measured retry usage"],
@@ -5629,14 +5673,14 @@
     ["AUTH-007/AUTH-008 production Safety resolver staff authority","serializes a concurrent reviewer Account disable after final authority validation"],
     ["AUTH-007/AUTH-008 production Safety resolver staff authority","uses wall-clock authority validity at the actual ResolveRisk transition"]
   ] },
-  "tests/integration/safety-scope-negative.test.ts": { "sourceSha256": "9c919e86d516046028678bfd60c8d138f6fd626217127c873175bd02ec53fa63", "cases": [
+  "tests/integration/safety-scope-negative.test.ts": { "sourceSha256": "99679d4e0b0a935fd494bf1ae626725f9fe4bbd82e0792d4c1eb1ae759adda80", "cases": [
     ["T918 executable scope negatives","adds no forbidden database object"],
     ["T918 executable scope negatives","has no Safety current-state column on risk_events (cases.status stays the only truth)"],
-    ["T918 executable scope negatives","imports no AI/RAG/Guardrails/referral dependency in production code"],
     ["T918 executable scope negatives","keeps exactly one formal entry and one formal exit in production code"],
     ["T918 executable scope negatives","keeps the controlled resolver out of the production export graph"],
     ["T918 executable scope negatives","keeps the generic Case status writer out of the production package surface (S9-H01)"],
     ["T918 executable scope negatives","registers no public Safety mutation route or OpenAPI path"],
+    ["T918 executable scope negatives","rejects forbidden provider and safety-scope imports outside the admitted Slice 31 SDK edge"],
     ["T918 executable scope negatives","touches no forbidden path in the audited Slice 9 range 8e393c99..7b4f5796 or the working tree"]
   ] },
   "tests/integration/scene-artifact-owner-currentness.test.ts": { "sourceSha256": "471ee1793462a2eaf342026137737dbe403ecf1402a904e0010af67b4ec155ab", "cases": [
