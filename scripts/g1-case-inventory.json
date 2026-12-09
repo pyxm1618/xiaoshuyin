@@ -441,6 +441,31 @@
     ["synthetic professional retrieval observations","validates the actual A fusion cap across complete native windows"],
     ["synthetic professional retrieval observations","validates the actual B fusion cap across complete native windows"]
   ] },
+  "tests/ai/a2001-workspace-binding.test.ts": { "sourceSha256": "94293108093bcd614e34efbfdae93cf677c92d62a286923013fd90e9c381ce7c", "cases": [
+    ["A2001 workspace binding (offline)","applies a start-inclusive and end-exclusive window on both reads"],
+    ["A2001 workspace binding (offline)","issues immutable metadata and resolves only an issued binding"],
+    ["A2001 workspace binding (offline)","rechecks revocation, all configuration identity fields, and both sides of a key rotation"],
+    ["A2001 workspace binding (offline)","refuses identifiers and workspace metadata carrying the fixture key or digest"],
+    ["A2001 workspace binding (offline)","rejects absent or malformed configuration (0)"],
+    ["A2001 workspace binding (offline)","rejects absent or malformed configuration (1)"],
+    ["A2001 workspace binding (offline)","rejects absent or malformed configuration (2)"],
+    ["A2001 workspace binding (offline)","rejects absent or malformed configuration (3)"],
+    ["A2001 workspace binding (offline)","rejects absent or malformed configuration (4)"],
+    ["A2001 workspace binding (offline)","rejects absent or malformed configuration (5)"],
+    ["A2001 workspace binding (offline)","rejects invalid dataClass"],
+    ["A2001 workspace binding (offline)","rejects invalid endpoint"],
+    ["A2001 workspace binding (offline)","rejects invalid provider"],
+    ["A2001 workspace binding (offline)","rejects invalid purpose"],
+    ["A2001 workspace binding (offline)","rejects invalid region"],
+    ["A2001 workspace binding (offline)","rejects invalid revision"],
+    ["A2001 workspace binding (offline)","rejects invalid routeVersion"],
+    ["A2001 workspace binding (offline)","rejects invalid taskRole"],
+    ["A2001 workspace binding (offline)","rejects invalid unexpected"],
+    ["A2001 workspace binding (offline)","rejects invalid validFrom"],
+    ["A2001 workspace binding (offline)","rejects invalid validUntil"],
+    ["A2001 workspace binding (offline)","rejects invalid validUntil"],
+    ["A2001 workspace binding (offline)","rejects invalid workspace"]
+  ] },
   "tests/ai/context-builder-selection.test.ts": { "sourceSha256": "e1aac82560b147b39bac3c65bae8f59c250d805e78cb57d190effe2a0d4eafa1", "cases": [
     ["T2902/T2903 context selection mechanics","blocks conflicting versions even if one would be removable"],
     ["T2902/T2903 context selection mechanics","distinguishes an authorized empty read from non-applicability and policy-allowed omissions"],
@@ -454,7 +479,17 @@
     ["T2902/T2903 context selection mechanics","rejects dangling, chained, or distinct-reference duplicate declarations"],
     ["T2902/T2903 context selection mechanics","rejects malformed or contradictory input without projecting partial or denied references"]
   ] },
-  "tests/ai/context-builder.test.ts": { "sourceSha256": "2c011c760b8af99b0a86704f562ec7a613885b4ed12ecc160f01d12862b54fba", "cases": [
+  "tests/ai/context-builder.test.ts": { "sourceSha256": "de721a7c31fb2bdddbe71e455f0f01b51ea96de756d000f1c23a808bd8c7ca02", "cases": [
+    ["S2 applies a tighter remaining input cap at N/N+1"],
+    ["S2 fails closed when the frozen format or generation schema differs"],
+    ["S2 measures frozen A01 and consumes the proof once"],
+    ["S2 measures frozen P02 and consumes the proof once"],
+    ["S2 measures frozen Unicode and consumes the proof once"],
+    ["S2 refuses a zero or tighter input budget and only issues once under concurrency"],
+    ["S2 refuses changed tokenizer bytes before native parsing"],
+    ["S2 refuses the frozen P02 next-K body above the whole request cap"],
+    ["S2 rejects asset overrides and checks current route validity when consuming"],
+    ["S2 rejects inconsistent bytes, source versions, and expired or mutable snapshots"],
     ["consumes the public A2001 route as budget metadata only"],
     ["refuses child data without returning route metadata"],
     ["refuses expiry without returning route metadata"],
@@ -1028,10 +1063,12 @@
     ["T2808 A2001 controlled real-route admission","resolves the admitted route ELIGIBLE only for controlled synthetic use"],
     ["T2808 A2001 controlled real-route admission","seals the admitted route with the independent oracle"]
   ] },
-  "tests/ai/task-runtime-a2001-seam.test.ts": { "sourceSha256": "938131c2955b86c5e6f8a3011ea0386f56e62b436ceb7a88651b2326e1a6529c", "cases": [
+  "tests/ai/task-runtime-a2001-seam.test.ts": { "sourceSha256": "abe7f0a162ddf7e0e68942edaedb6c3e10db71d9dbd5329bf5c2c9b320d13403", "cases": [
     ["A2001 exact dispatch seam unit checks","enforces strict v3 acceptance including unclear/missing_evidence coupling, duplicate sourceRefs and duplicate JSON keys"],
     ["A2001 exact dispatch seam unit checks","freezes prepared source references and rejects post-preparation source drift"],
     ["A2001 exact dispatch seam unit checks","pins the exact prompt, generation schema and acceptance schema delta"],
+    ["A2001 exact dispatch seam unit checks","refuses a missing workspace binding"],
+    ["A2001 exact dispatch seam unit checks","refuses an HTTPS endpoint owned by a different workspace before SDK capture"],
     ["A2001 exact dispatch seam unit checks","refuses price evidence drift for the admitted A2001 route"],
     ["A2001 exact dispatch seam unit checks","refuses prompt drift, arbitrary endpoints, expired sessions and framing marker collisions"],
     ["A2001 exact dispatch seam unit checks","serializes A01 with zero network calls, exact frozen SHA-256 and max_completion_tokens=502"],
@@ -1122,10 +1159,15 @@
     ["Consent owner — single implementation and scope guards","keeps guardian-only public consent projections guardian-scoped"],
     ["Consent owner — single implementation and scope guards","keeps the purpose literal to the reviewed scope (no generic consent platform)"]
   ] },
-  "tests/architecture/context-builder-boundary.test.ts": { "sourceSha256": "9ddf4ce8b107058bb646ff30d7eb5d3136edad2211a28a7bac0f6560518b8e6e", "cases": [
+  "tests/architecture/context-builder-boundary.test.ts": { "sourceSha256": "4ec1539124e0f67caf759e3e5be8ffc1fe697a94fa613c80672d7ff4b37d7b5a", "cases": [
     ["T2902 admits exactly the two owned files and keeps selection free of dependency or I/O edges"],
-    ["T2902 leaves all production apps and packages free of Context Builder wiring"],
+    ["T2902 allows only the isolated Slice 31 proof consumer import"],
     ["T2906-B1 build depends only on the admitted owners and has no direct SQL, I/O, writes or fixture seam"],
+    ["does not admit meter syntax at apps/server/api/src/ai/context-builder/build.ts: import { measureExactA2001 as meter, type PreparedA2001Request } from '../a2001-exact-meter/meter.js'"],
+    ["does not admit meter syntax at apps/server/api/src/ai/context-builder/build.ts: import { measureExactA2001, PreparedA2001Request } from '../a2001-exact-meter/meter.js'"],
+    ["does not admit meter syntax at apps/server/api/src/ai/context-builder/build.ts: import { measureExactA2001, type PreparedA2001Request } from '../a2001-exact-meter/index.js'"],
+    ["does not admit meter syntax at apps/server/api/src/ai/context-builder/build.ts: import('../a2001-exact-meter/meter.js')"],
+    ["does not admit meter syntax at apps/server/api/src/ai/context-builder/selection.ts: import { measureExactA2001, type PreparedA2001Request } from '../a2001-exact-meter/meter.js'"],
     ["does not admit registry syntax at apps/server/api/src/ai/context-builder/build.ts: import { resolveTaskModelFallback } from '../task-model-registry/index.js'"],
     ["does not admit registry syntax at apps/server/api/src/ai/context-builder/build.ts: import { resolveTaskModelRoute as resolver } from '../task-model-registry/index.js'"],
     ["does not admit registry syntax at apps/server/api/src/ai/context-builder/build.ts: import { resolveTaskModelRoute } from '../task-model-registry/resolve.js'"],
@@ -1170,7 +1212,8 @@
     ["Finding #19 N-1 — Stage A Compose satisfies the runtime contract","supplies every variable required by loadRuntimeConfig()"],
     ["Finding #19 N-1 — Stage A Compose satisfies the runtime contract","supplies the identity-binding and participation runtime variables audited in Finding #19"]
   ] },
-  "tests/architecture/embedding-provider-boundary.test.ts": { "sourceSha256": "b177cd64c3bb897e72fe1fda7b737983d79de8192c51d56b66093ae1eb42d6f7", "cases": [
+  "tests/architecture/embedding-provider-boundary.test.ts": { "sourceSha256": "21084f68e0e76719c6837ac3baad555fdafe1abbe2800445a0b6ee81a053a104", "cases": [
+    ["Slice 20 architecture and negative-scope boundary","admits only the fixed A2001 binding configuration text on its exact path"],
     ["Slice 20 architecture and negative-scope boundary","allows a comment before public specifier"],
     ["Slice 20 architecture and negative-scope boundary","allows a compact public import"],
     ["Slice 20 architecture and negative-scope boundary","allows a namespace public import"],
@@ -1445,10 +1488,11 @@
     ["Slice 21 bounded Audit 2 evidence regression","S21-A2-06 rejects invalid index 0.5"],
     ["Slice 21 bounded Audit 2 evidence regression","S21-A2-06 rejects invalid index 9007199254740992"]
   ] },
-  "tests/architecture/task-model-registry-boundary.test.ts": { "sourceSha256": "bfaf3239c4bdf505c24f16b6a07a69382bc711bea7e4e3de450487033ff1435c", "cases": [
+  "tests/architecture/task-model-registry-boundary.test.ts": { "sourceSha256": "267aeb68b1999d98d0376b0225af36ff392bb5c17d3e34d8d36c912d9df1ce19", "cases": [
     ["T2806 task-model registry architecture boundary","contains exactly the three admitted source files"],
+    ["T2806 task-model registry architecture boundary","keeps A2001 configuration and credential access out of business entry points"],
     ["T2806 task-model registry architecture boundary","keeps public exports explicit so internal comparison types cannot leak through a barrel"],
-    ["T2806 task-model registry architecture boundary","permits task runtime type bindings and the exact P1 public resolver import only"],
+    ["T2806 task-model registry architecture boundary","permits A1 type bindings and the exact P1 and workspace public resolver imports"],
     ["T2806 task-model registry architecture boundary","rejects registry runtime loading, internal types and unadmitted type bindings"],
     ["T2806 task-model registry architecture boundary","restricts dependency edges to registry metadata and SHA-256 and forbids runtime loading or I/O"]
   ] },
@@ -3561,21 +3605,31 @@
     ["Provenance Provider Validation (T051)","member relay + valid family provider → 201"],
     ["Provenance Provider Validation (T051)","no-account ADULT SELF_STATEMENT about self → 201"]
   ] },
-  "tests/integration/ai-task-runtime-a2001-seam.test.ts": { "sourceSha256": "78eaa86a9a0a36f66d108ee915b780ba2cb3bce14b01aa0a4aeea0a26a0a4c3f", "cases": [
-    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks caller mutation after measurement at the A2001 boundary"],
+  "tests/integration/ai-task-runtime-a2001-seam.test.ts": { "sourceSha256": "3137901c1b51b6e82fa8471000bc0c61eabf30b7d1ddd1658d691eb6f405f630", "cases": [
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks bound HTTPS without egress approval at the A2001 boundary"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks caller mutation after proof consumption at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks database cancellation at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks foreign first use at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks missing output usage at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks partial source coverage at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks production loopback opt-in at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks raw total mismatch at the A2001 boundary"],
-    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks unbound HTTPS at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks unverifiable raw text at the A2001 boundary"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks workspace drift at send fence at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","executes A01 (2 sources) with exact byte match, single local HTTP POST and real PG evidence"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","executes A04 (3 sources) with exact byte match, single local HTTP POST and real PG evidence"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","executes P02 (4094 exact cap boundary) with exact byte match, single local HTTP POST and real PG evidence"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","keeps actual S3 closed to a cloned S1 object even when S2 truly measured the clone"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","refuses P02 next-K (4113), honors pre-dispatch cancellation and validates unclear/reply_declined candidates"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","refuses budget mismatch at S3 without reserving tokens or sending a request"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","refuses caller-only token counts, prepared replay, body drift and cap overflow with 0 HTTP POSTs"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","refuses consumed at S3 without reserving tokens or sending a request"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","refuses expired at S3 without reserving tokens or sending a request"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","refuses forged at S3 without reserving tokens or sending a request"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","refuses measurement at S3 without reserving tokens or sending a request"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","refuses workspace revoked at S3 without reserving tokens or sending a request"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","refuses workspace version drift at S3 without reserving tokens or sending a request"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","refuses wrong object at S3 without reserving tokens or sending a request"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","rejects duplicate sourceRefs, duplicate JSON keys, input usage mismatch and output overflow after response without returning a candidate"],
     ["A2001 original usage and durable send evidence","checks 'cache breakdown mismatch' against the admitted non-thinking format"],
     ["A2001 original usage and durable send evidence","checks 'compatible text details' against the admitted non-thinking format"],

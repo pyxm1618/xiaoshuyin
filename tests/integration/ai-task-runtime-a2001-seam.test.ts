@@ -1,7 +1,11 @@
+import {
+  consumePreparedA2001Measurement,
+  measurePreparedA2001Request,
+} from '../../apps/server/api/src/ai/context-builder/build.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resolveTaskModelRoute } from '../../apps/server/api/src/ai/task-model-registry/index.js';
 import { computeA2001ConservativeEstimate } from '../../apps/server/api/src/ai/task-runtime/budget.js';
 import {
@@ -16,6 +20,7 @@ import {
   prepareA2001Request,
 } from '../../apps/server/api/src/ai/task-runtime/execute.js';
 import { transitionTaskRun } from '../../apps/server/api/src/ai/task-runtime/run-store.js';
+import { configureTestA2001Workspace, workspaceBaseUrl } from '../helpers/a2001-workspace-fixture.js';
 import { buildHarness } from '../helpers/task-runtime-sdk-harness.js';
 
 const sha256 = (raw: string | Buffer) => createHash('sha256').update(raw).digest('hex');
@@ -69,7 +74,7 @@ const A2001_SYSTEM_PROMPT = [
 ].join('\n') + '\n';
 
 const NOW_MS = Date.parse('2026-12-07T15:00:00Z');
-const RESOLVED = resolveTaskModelRoute({
+const S2_ROUTE_REQUEST = {
   taskRole: 'bounded_decision',
   expectedRouteVersion: A2001_SEAM_VERSIONS.routeVersion,
   intendedUse: {
@@ -90,7 +95,8 @@ const RESOLVED = resolveTaskModelRoute({
       estimated_cost_limit: { amount: 0.013, currency: 'CNY', unit: 'per_call' },
     },
   },
-}, NOW_MS);
+ } as const;
+const RESOLVED = resolveTaskModelRoute(S2_ROUTE_REQUEST, NOW_MS);
 if (RESOLVED.status !== 'ELIGIBLE') throw new Error(`Expected ELIGIBLE route, got ${RESOLVED.status}`);
 const A2001_ROUTE = RESOLVED.route;
 
@@ -151,9 +157,30 @@ const P02_SOURCES: readonly A2001ModelSource[] = [
 let h: Awaited<ReturnType<typeof buildHarness>>;
 let httpServer: Server;
 let localEndpointBase: string;
-let capturedRequests: Array<{ method: string | undefined; url: string | undefined; body: string; sha256: string }> = [];
+let capturedRequests: Array<{ method: string | undefined; url: string | undefined; authorization: string | undefined; body: string; sha256: string }> = [];
 type LocalReply = { status: number; body: string };
 let responder: (reqBody: string) => LocalReply | Promise<LocalReply>;
+
+const realFetch = globalThis.fetch;
+let unexpectedOutboundRequests = 0;
+beforeEach(() => {
+  configureTestA2001Workspace();
+  unexpectedOutboundRequests = 0;
+  const loopbackOrigin = new URL(localEndpointBase).origin;
+  vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.origin !== loopbackOrigin) {
+      unexpectedOutboundRequests += 1;
+      throw new Error('A2001 offline test refused a non-loopback request');
+    }
+    return realFetch(input, init);
+  });
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  expect(unexpectedOutboundRequests).toBe(0);
+});
 
 beforeAll(async () => {
   h = await buildHarness('s31-a2001-seam');
@@ -162,7 +189,7 @@ beforeAll(async () => {
     req.on('data', c => chunks.push(c));
     req.on('end', () => {
       const raw = Buffer.concat(chunks).toString('utf8');
-      capturedRequests.push({ method: req.method, url: req.url, body: raw, sha256: sha256(raw) });
+      capturedRequests.push({ method: req.method, url: req.url, authorization: req.headers.authorization, body: raw, sha256: sha256(raw) });
       Promise.resolve().then(() => responder(raw)).then(reply => {
         res.writeHead(reply.status, { 'content-type': 'application/json' });
         res.end(reply.body);
@@ -326,7 +353,20 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
       const { prepared } = preparedRes;
       expect(prepared.bodySha256).toBe(expectedSha);
 
-      const measurement = makeMeasurement(prepared, inputTokens, partition, charges);
+      capturedRequests = [];
+      const outcomes = await Promise.all([
+        measurePreparedA2001Request(prepared, S2_ROUTE_REQUEST, NOW_MS),
+        measurePreparedA2001Request(prepared, S2_ROUTE_REQUEST, NOW_MS),
+      ]);
+      const [issued, refused] = outcomes;
+      expect(refused.status).toBe('REFUSED');
+      if (issued.status !== 'MEASURED') throw new Error('real S2 proof refused');
+      expect(consumePreparedA2001Measurement(prepared, {}, NOW_MS).status).toBe('REFUSED');
+      expect(consumePreparedA2001Measurement({ ...prepared }, issued.proof, NOW_MS).status).toBe('REFUSED');
+      expect((await h.inspectRun(request.runId)).rows[0]).toMatchObject({
+        attempt_count: 0, reserved_input_tokens: 0,
+      });
+      expect(capturedRequests).toHaveLength(0);
       const estimate = computeA2001ConservativeEstimate(inputTokens)!.estimate;
 
       capturedRequests = [];
@@ -344,7 +384,7 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
         }), inputTokens, outputTokens),
       });
 
-      const result = await executeA2001TaskCandidate({
+      const execute = () => executeA2001TaskCandidate({
         pool: h.runtime,
         request,
         route: A2001_ROUTE,
@@ -365,14 +405,19 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
         },
         spent: { amount: 0, currency: 'CNY', unit: 'per_call' },
         estimate,
-        a2001: { prepared, measurement },
+        a2001: { prepared, proof: issued.proof },
       });
+
+      const results = await Promise.all([execute(), execute()]);
+      expect(results.map(result => result.status).sort()).toEqual(['NOT_CLAIMED', 'SUCCESS']);
+      const result = results.find(result => result.status === 'SUCCESS')!;
 
       expect(result.status).toBe('SUCCESS');
       if (result.status === 'SUCCESS') expect(result.candidate.candidate_action).toBe(action);
       expect(capturedRequests).toHaveLength(1);
       expect(capturedRequests[0]!.sha256).toBe(prepared.bodySha256);
       expect(capturedRequests[0]!.body).toBe(prepared.requestBody);
+      expect(capturedRequests[0]!.authorization).toBe('Bearer offline-local-key');
 
       const { rows: [row] } = await h.inspectRun(request.runId);
       expect(row).toMatchObject({
@@ -387,6 +432,89 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
       });
     },
   );
+
+  it.each(['measurement', 'forged', 'consumed', 'wrong object', 'expired', 'budget mismatch', 'workspace revoked', 'workspace version drift'] as const)(
+    'refuses %s at S3 without reserving tokens or sending a request',
+    async scenario => {
+      const seeded = await seedA2001Run(A01_SOURCES);
+      const request = scenario === 'expired'
+        ? { ...seeded, sessionExpiresAt: new Date(Date.now() - 1).toISOString() }
+        : seeded;
+      const prepare = () => prepareA2001Request({
+        request, route: A2001_ROUTE, orderedSources: A01_SOURCES, systemPrompt: A2001_SYSTEM_PROMPT,
+        endpointBaseUrl: localEndpointBase, nowMs: NOW_MS, allowControlledLoopback: true,
+      });
+      const snapshot = await prepare();
+      if (snapshot.status !== 'PREPARED') throw new Error(snapshot.reason);
+      const { prepared } = snapshot;
+      const other = scenario === 'wrong object' ? await prepare() : snapshot;
+      if (other.status !== 'PREPARED') throw new Error(other.reason);
+      const proof = await issueProof(other.prepared);
+      const seam: DispatchSeam = { prepared, proof };
+      if (scenario === 'measurement' || scenario === 'consumed') {
+        const consumed = consumePreparedA2001Measurement(prepared, proof, NOW_MS);
+        if (consumed.status !== 'CONSUMED') throw new Error(consumed.reason);
+        if (scenario === 'measurement') {
+          Reflect.deleteProperty(seam, 'proof');
+          Object.assign(seam, { measurement: consumed.measurement });
+        }
+      }
+      if (scenario === 'forged') Object.assign(seam, { proof: Object.freeze({ ...proof }) });
+      if (scenario === 'workspace revoked') configureTestA2001Workspace({ revoked: true });
+      if (scenario === 'workspace version drift') configureTestA2001Workspace({ configurationVersion: 'offline-fixture-v2' });
+
+      capturedRequests = [];
+      responder = () => ({ status: 200, body: completionJson(syntheticCandidate(request), 1050, 104) });
+      const result = await executeA2001TaskCandidate({
+        pool: h.runtime, request, route: A2001_ROUTE, requiredSourceRefs: request.sources,
+        currentOwnerBinding: async () => request, chain: A2001_ROUTE.operationalBudget,
+        impact: 'ordinary', claimMs: 10_000,
+        budget: {
+          inputTokens: scenario === 'budget mismatch' ? 1049 : 1050,
+          outputTokens: 512, reservedOutputTokens: 512, maxContextTokens: 4608,
+          priorChainInputTokens: 0, priorChainOutputTokens: 0, priorChainCalls: 0, priorChainRetries: 0,
+        },
+        spent: { amount: 0, currency: 'CNY', unit: 'per_call' },
+        estimate: computeA2001ConservativeEstimate(1050)!.estimate,
+        a2001: seam,
+      });
+      expect(result).toEqual({
+        status: 'FAILED',
+        reason: scenario === 'budget mismatch' ? 'BUDGET_EXHAUSTED' : 'EXECUTION_FAILED',
+      });
+      expect(capturedRequests).toHaveLength(0);
+      expect((await h.inspectRun(request.runId)).rows[0]).toMatchObject({
+        attempt_count: 0, reserved_input_tokens: 0, reserved_output_tokens: 0,
+      });
+    },
+  );
+
+  it('keeps actual S3 closed to a cloned S1 object even when S2 truly measured the clone', async () => {
+    const request = await seedA2001Run(A01_SOURCES);
+    const s1 = await prepareA2001Request({
+      request, route: A2001_ROUTE, orderedSources: A01_SOURCES, systemPrompt: A2001_SYSTEM_PROMPT,
+      endpointBaseUrl: localEndpointBase, nowMs: NOW_MS, allowControlledLoopback: true,
+    });
+    if (s1.status !== 'PREPARED') throw new Error(s1.reason);
+    const clone = Object.freeze({ ...s1.prepared });
+    const proof = await issueProof(clone);
+    capturedRequests = [];
+    const result = await executeA2001TaskCandidate({
+      pool: h.runtime, request, route: A2001_ROUTE, requiredSourceRefs: request.sources,
+      currentOwnerBinding: async () => request, chain: A2001_ROUTE.operationalBudget,
+      impact: 'ordinary', claimMs: 10_000,
+      budget: { inputTokens: 1050, outputTokens: 512, reservedOutputTokens: 512, maxContextTokens: 4608,
+        priorChainInputTokens: 0, priorChainOutputTokens: 0, priorChainCalls: 0, priorChainRetries: 0 },
+      spent: { amount: 0, currency: 'CNY', unit: 'per_call' },
+      estimate: computeA2001ConservativeEstimate(1050)!.estimate,
+      a2001: { prepared: clone, proof },
+    });
+    expect(result).toEqual({ status: 'FAILED', reason: 'EXECUTION_FAILED' });
+    expect(capturedRequests).toHaveLength(0);
+    expect((await h.inspectRun(request.runId)).rows[0]).toMatchObject({
+      attempt_count: 0, reserved_input_tokens: 0,
+    });
+  });
 
   it('refuses caller-only token counts, prepared replay, body drift and cap overflow with 0 HTTP POSTs', async () => {
     // 1. Caller-only token count on A2001 route (without Prepared + ExactMeasurement) -> 0 HTTP POSTs
@@ -422,12 +550,7 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
       nowMs: NOW_MS, allowControlledLoopback: true,
     });
     if (prep2.status !== 'PREPARED') throw new Error('expected PREPARED');
-    const meas2 = makeMeasurement(
-      prep2.prepared,
-      1050,
-      { system: 971, framing: 6, crossBoundary: 2, current_question: 35, current_answer: 36, reply_to_repeat: 0 },
-      { current_question: 36, current_answer: 37, reply_to_repeat: 0 },
-    );
+    const proof2 = await issueProof(prep2.prepared);
     responder = () => ({
       status: 200,
       body: completionJson(JSON.stringify({
@@ -448,7 +571,7 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
       },
       spent: { amount: 0, currency: 'CNY', unit: 'per_call' },
       estimate: computeA2001ConservativeEstimate(1050)!.estimate,
-      a2001: { prepared: prep2.prepared, measurement: meas2 },
+      a2001: { prepared: prep2.prepared, proof: proof2 },
     });
     expect(first.status).toBe('SUCCESS');
 
@@ -464,7 +587,7 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
       },
       spent: { amount: 0, currency: 'CNY', unit: 'per_call' },
       estimate: computeA2001ConservativeEstimate(1050)!.estimate,
-      a2001: { prepared: prep2.prepared, measurement: meas2 },
+      a2001: { prepared: prep2.prepared, proof: proof2 },
     });
     expect(replayRes).toEqual({ status: 'FAILED', reason: 'EXECUTION_FAILED' });
     expect(capturedRequests).toHaveLength(0);
@@ -478,12 +601,7 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
     });
     if (prep3.status !== 'PREPARED') throw new Error('expected PREPARED');
     const driftedPrepared = { ...prep3.prepared, requestBody: prep3.prepared.requestBody + ' ' };
-    const meas3 = makeMeasurement(
-      prep3.prepared,
-      1050,
-      { system: 971, framing: 6, crossBoundary: 2, current_question: 35, current_answer: 36, reply_to_repeat: 0 },
-      { current_question: 36, current_answer: 37, reply_to_repeat: 0 },
-    );
+    const proof3 = await issueProof(prep3.prepared);
     capturedRequests = [];
     const driftedRes = await executeA2001TaskCandidate({
       pool: h.runtime, request: req3, route: A2001_ROUTE,
@@ -495,7 +613,7 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
       },
       spent: { amount: 0, currency: 'CNY', unit: 'per_call' },
       estimate: computeA2001ConservativeEstimate(1050)!.estimate,
-      a2001: { prepared: driftedPrepared, measurement: meas3 },
+      a2001: { prepared: driftedPrepared, proof: proof3 },
     });
     expect(driftedRes).toEqual({ status: 'FAILED', reason: 'EXECUTION_FAILED' });
     expect(capturedRequests).toHaveLength(0);
@@ -508,12 +626,7 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
       nowMs: NOW_MS, allowControlledLoopback: true,
     });
     if (prep4.status !== 'PREPARED') throw new Error('expected PREPARED');
-    const meas4 = makeMeasurement(
-      prep4.prepared,
-      1050,
-      { system: 971, framing: 6, crossBoundary: 2, current_question: 35, current_answer: 36, reply_to_repeat: 0 },
-      { current_question: 36, current_answer: 37, reply_to_repeat: 0 },
-    );
+    const proof4 = await issueProof(prep4.prepared);
     let ownerReads = 0;
     capturedRequests = [];
     const staleAtTransport = await executeA2001TaskCandidate({
@@ -530,7 +643,7 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
       },
       spent: { amount: 0, currency: 'CNY', unit: 'per_call' },
       estimate: computeA2001ConservativeEstimate(1050)!.estimate,
-      a2001: { prepared: prep4.prepared, measurement: meas4 },
+      a2001: { prepared: prep4.prepared, proof: proof4 },
     });
     expect(staleAtTransport).toEqual({ status: 'FAILED', reason: 'EXECUTION_FAILED' });
     expect(capturedRequests).toHaveLength(0);
@@ -623,12 +736,7 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
         nowMs: NOW_MS, allowControlledLoopback: true,
       });
       if (preparedRes.status !== 'PREPARED') throw new Error('expected PREPARED');
-      const measurement = makeMeasurement(
-        preparedRes.prepared,
-        1050,
-        { system: 971, framing: 6, crossBoundary: 2, current_question: 35, current_answer: 36, reply_to_repeat: 0 },
-        { current_question: 36, current_answer: 37, reply_to_repeat: 0 },
-      );
+      const proof = await issueProof(preparedRes.prepared);
       capturedRequests = [];
       responder = () => ({
         status: 200,
@@ -644,7 +752,7 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
         },
         spent: { amount: 0, currency: 'CNY', unit: 'per_call' },
         estimate: computeA2001ConservativeEstimate(1050)!.estimate,
-        a2001: { prepared: preparedRes.prepared, measurement },
+        a2001: { prepared: preparedRes.prepared, proof },
       });
       expect(res, c.name).toEqual({ status: 'FAILED', reason: c.expectedReason });
       expect(capturedRequests, c.name).toHaveLength(1);
@@ -661,11 +769,12 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
   });
 
   it.each([
-    'unbound HTTPS',
+    'bound HTTPS without egress approval',
     'production loopback opt-in',
     'foreign first use',
-    'caller mutation after measurement',
+    'caller mutation after proof consumption',
     'database cancellation',
+    'workspace drift at send fence',
     'raw total mismatch',
     'missing output usage',
     'partial source coverage',
@@ -675,25 +784,17 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
     const request = await seedA2001Run(sources);
     const preparedRequest = scenario === 'foreign first use'
       ? { ...request, runId: randomUUID(), messageId: randomUUID() } : request;
-    const https = scenario === 'unbound HTTPS';
+    const https = scenario === 'bound HTTPS without egress approval';
     const preparedResult = await prepareA2001Request({
       request: preparedRequest, route: A2001_ROUTE, orderedSources: sources,
       systemPrompt: A2001_SYSTEM_PROMPT,
-      endpointBaseUrl: https ? 'https://unbound.cn-beijing.maas.aliyuncs.com/compatible-mode/v1' : localEndpointBase,
+      endpointBaseUrl: https ? workspaceBaseUrl : localEndpointBase,
       nowMs: NOW_MS, allowControlledLoopback: !https,
     });
     if (preparedResult.status !== 'PREPARED') throw new Error('expected offline PREPARED');
     const { prepared } = preparedResult;
     const inputTokens = sources.length === 3 ? 1228 : 1050;
-    const measurement = makeMeasurement(
-      prepared, inputTokens,
-      sources.length === 3
-        ? { system: 971, framing: 6, crossBoundary: 3, current_question: 35, current_answer: 35, reply_to_repeat: 178 }
-        : { system: 971, framing: 6, crossBoundary: 2, current_question: 35, current_answer: 36, reply_to_repeat: 0 },
-      sources.length === 3
-        ? { current_question: 36, current_answer: 36, reply_to_repeat: 180 }
-        : { current_question: 36, current_answer: 37, reply_to_repeat: 0 },
-    );
+    const proof = await issueProof(prepared);
     const requiredSourceRefs = scenario === 'partial source coverage' ? request.sources.slice(0, 2) : request.sources;
     const candidate = JSON.stringify({
       candidate: {
@@ -715,15 +816,17 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
     };
 
     let ownerReads = 0;
-    let overrideCalls = 0;
     let cancellationCommitted = false;
-    const mutableMeasurement = { ...measurement };
+    const seam = { prepared, proof };
     if (scenario === 'production loopback opt-in') vi.stubEnv('NODE_ENV', 'production');
     const result = await executeA2001TaskCandidate({
       pool: h.runtime, request, route: A2001_ROUTE, requiredSourceRefs,
       currentOwnerBinding: async () => {
         ownerReads += 1;
-        if (ownerReads === 1 && scenario === 'caller mutation after measurement') mutableMeasurement.inputTokens -= 1;
+        if (ownerReads === 1 && scenario === 'caller mutation after proof consumption') Object.assign(seam, { proof: {} });
+        if (ownerReads === 3 && scenario === 'workspace drift at send fence') {
+          configureTestA2001Workspace({ credentialVersion: 'offline-fixture-credential-v2' });
+        }
         if (ownerReads === 3 && scenario === 'database cancellation') {
           const { rows: [claim] } = await h.admin.query(
             'SELECT claim_generation, claim_token FROM public.ai_runs WHERE id = $1', [request.runId],
@@ -747,18 +850,12 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
       },
       spent: { amount: 0, currency: 'CNY', unit: 'per_call' },
       estimate: computeA2001ConservativeEstimate(inputTokens)!.estimate,
-      a2001: {
-        prepared, measurement: mutableMeasurement,
-        ...(https ? { apiKey: 'synthetic-offline', fetchTransport: async (_url, init) => {
-          overrideCalls += 1;
-          return fetch(localEndpointBase + '/chat/completions', init);
-        } } : {}),
-      },
+      a2001: seam,
     }).finally(() => {
       if (scenario === 'production loopback opt-in') vi.unstubAllEnvs();
     });
 
-    if (scenario === 'caller mutation after measurement') {
+    if (scenario === 'caller mutation after proof consumption') {
       expect(result.status).toBe('SUCCESS');
       expect(capturedRequests).toHaveLength(1);
       expect((await h.inspectRun(request.runId)).rows[0]).toMatchObject({
@@ -771,8 +868,14 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
       expect((await h.inspectRun(request.runId)).rows[0]).toMatchObject({
         status: 'INTERRUPTED', outcome_reason: 'CANCELLED', started_at: null,
       });
+    } else if (scenario === 'workspace drift at send fence') {
+      expect(result).toEqual({ status: 'FAILED', reason: 'EXECUTION_FAILED' });
+      expect(capturedRequests).toHaveLength(0);
+      expect((await h.inspectRun(request.runId)).rows[0]).toMatchObject({
+        started_at: null, send_state: 'NOT_SENT', attempt_state: 'NOT_SENT',
+        measured_input_tokens: null, measured_output_tokens: null,
+      });
     } else if (https || scenario === 'foreign first use' || scenario === 'production loopback opt-in') {
-      expect(overrideCalls).toBe(0);
       expect(capturedRequests).toHaveLength(0);
       expect(result).toEqual({ status: 'FAILED', reason: 'EXECUTION_FAILED' });
       expect((await h.inspectRun(request.runId)).rows[0]).toMatchObject({ attempt_count: 0 });
@@ -808,7 +911,15 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
       nowMs: NOW_MS, allowControlledLoopback: true,
     });
     if (prep4113.status !== 'PREPARED') throw new Error('expected PREPARED');
-    const meas4113 = makeMeasurement(
+    capturedRequests = [];
+    expect(await measurePreparedA2001Request(prep4113.prepared, S2_ROUTE_REQUEST, NOW_MS))
+      .toMatchObject({ status: 'REFUSED', reason: 'BUDGET_EXCEEDED' });
+    expect((await h.inspectRun(req4113.runId)).rows[0]).toMatchObject({
+      attempt_count: 0, reserved_input_tokens: 0,
+    });
+    expect(capturedRequests).toHaveLength(0);
+
+    const proof4113 = makeMeasurement(
       prep4113.prepared,
       4113,
       { system: 971, framing: 6, crossBoundary: 3, current_question: 35, current_answer: 2920, reply_to_repeat: 178 },
@@ -825,9 +936,9 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
       },
       spent: { amount: 0, currency: 'CNY', unit: 'per_call' },
       estimate: { amount: 0.013, currency: 'CNY', unit: 'per_call' },
-      a2001: { prepared: prep4113.prepared, measurement: meas4113 },
+      a2001: { prepared: prep4113.prepared, measurement: proof4113 } as unknown as DispatchSeam,
     });
-    expect(res4113).toEqual({ status: 'FAILED', reason: 'BUDGET_EXHAUSTED' });
+    expect(res4113).toEqual({ status: 'FAILED', reason: 'EXECUTION_FAILED' });
     expect(capturedRequests).toHaveLength(0);
 
     // 2. Pre-dispatch AbortSignal cancellation -> INTERRUPTED / CANCELLED, 0 HTTP POSTs
@@ -838,12 +949,7 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
       nowMs: NOW_MS, allowControlledLoopback: true,
     });
     if (prepCancel.status !== 'PREPARED') throw new Error('expected PREPARED');
-    const measCancel = makeMeasurement(
-      prepCancel.prepared,
-      1050,
-      { system: 971, framing: 6, crossBoundary: 2, current_question: 35, current_answer: 36, reply_to_repeat: 0 },
-      { current_question: 36, current_answer: 37, reply_to_repeat: 0 },
-    );
+    const proofCancel = await issueProof(prepCancel.prepared);
     const controller = new AbortController();
     controller.abort();
     capturedRequests = [];
@@ -858,7 +964,7 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
       spent: { amount: 0, currency: 'CNY', unit: 'per_call' },
       estimate: computeA2001ConservativeEstimate(1050)!.estimate,
       signal: controller.signal,
-      a2001: { prepared: prepCancel.prepared, measurement: measCancel },
+      a2001: { prepared: prepCancel.prepared, proof: proofCancel },
     });
     expect(cancelledRes).toEqual({ status: 'INTERRUPTED', reason: 'CANCELLED' });
     expect(capturedRequests).toHaveLength(0);
@@ -872,12 +978,7 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
         nowMs: NOW_MS, allowControlledLoopback: true,
       });
       if (prepValid.status !== 'PREPARED') throw new Error('expected PREPARED');
-      const measValid = makeMeasurement(
-        prepValid.prepared,
-        1050,
-        { system: 971, framing: 6, crossBoundary: 2, current_question: 35, current_answer: 36, reply_to_repeat: 0 },
-        { current_question: 36, current_answer: 37, reply_to_repeat: 0 },
-      );
+      const proofValid = await issueProof(prepValid.prepared);
       capturedRequests = [];
       responder = () => ({
         status: 200,
@@ -900,7 +1001,7 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
         },
         spent: { amount: 0, currency: 'CNY', unit: 'per_call' },
         estimate: computeA2001ConservativeEstimate(1050)!.estimate,
-        a2001: { prepared: prepValid.prepared, measurement: measValid },
+        a2001: { prepared: prepValid.prepared, proof: proofValid },
       });
       expect(okRes.status).toBe('SUCCESS');
       if (okRes.status === 'SUCCESS') {
@@ -923,6 +1024,14 @@ function syntheticCandidate(request: AiTaskRequest): string {
   });
 }
 
+type DispatchSeam = Parameters<typeof executeA2001TaskCandidate>[0]['a2001'];
+
+async function issueProof(prepared: DispatchSeam['prepared']): Promise<DispatchSeam['proof']> {
+  const signed = await measurePreparedA2001Request(prepared, S2_ROUTE_REQUEST, NOW_MS);
+  if (signed.status !== 'MEASURED') throw new Error('S2 refused: ' + signed.reason);
+  return signed.proof;
+}
+
 async function executeSyntheticA01(request: AiTaskRequest) {
   const result = await prepareA2001Request({
     request, route: A2001_ROUTE, orderedSources: A01_SOURCES, systemPrompt: A2001_SYSTEM_PROMPT,
@@ -930,9 +1039,7 @@ async function executeSyntheticA01(request: AiTaskRequest) {
   });
   if (result.status !== 'PREPARED') throw new Error(result.reason);
   const inputTokens = 1050;
-  const measurement = makeMeasurement(result.prepared, inputTokens,
-    { system: 971, framing: 6, crossBoundary: 2, current_question: 35, current_answer: 36, reply_to_repeat: 0 },
-    { current_question: 36, current_answer: 37, reply_to_repeat: 0 });
+  const proof = await issueProof(result.prepared);
   return executeA2001TaskCandidate({
     pool: h.runtime, request, route: A2001_ROUTE, requiredSourceRefs: request.sources,
     currentOwnerBinding: async () => request, chain: A2001_ROUTE.operationalBudget,
@@ -941,7 +1048,7 @@ async function executeSyntheticA01(request: AiTaskRequest) {
       priorChainInputTokens: 0, priorChainOutputTokens: 0, priorChainCalls: 0, priorChainRetries: 0 },
     spent: { amount: 0, currency: 'CNY', unit: 'per_call' },
     estimate: computeA2001ConservativeEstimate(inputTokens)!.estimate,
-    a2001: { prepared: result.prepared, measurement },
+    a2001: { prepared: result.prepared, proof },
   });
 }
 

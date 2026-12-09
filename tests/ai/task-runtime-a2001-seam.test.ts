@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { configureTestA2001Workspace, workspaceBaseUrl } from '../helpers/a2001-workspace-fixture.js';
 import { resolveTaskModelRoute } from '../../apps/server/api/src/ai/task-model-registry/index.js';
 import {
   computeA2001ConservativeEstimate,
@@ -135,6 +136,32 @@ function makeA2001Request(sources: readonly A2001ModelSource[] = A01_SOURCES): A
 }
 
 describe('A2001 exact dispatch seam unit checks', () => {
+  beforeEach(() => {
+    vi.spyOn(Date, 'now').mockReturnValue(NOW_MS);
+    configureTestA2001Workspace();
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  it('refuses an HTTPS endpoint owned by a different workspace before SDK capture', async () => {
+    const result = await prepareA2001Request({
+      request: makeA2001Request(), route: A2001_ROUTE, orderedSources: A01_SOURCES,
+      systemPrompt: A2001_SYSTEM_PROMPT, nowMs: NOW_MS,
+      endpointBaseUrl: workspaceBaseUrl.replace('offline-fixture', 'other-workspace'),
+    });
+    expect(result).toEqual({ status: 'REFUSED', reason: 'A2001_ENDPOINT_REFUSED' });
+  });
+
+  it('refuses a missing workspace binding', async () => {
+    vi.stubEnv('A2001_WORKSPACE_BINDING', undefined);
+    const result = await prepareA2001Request({
+      request: makeA2001Request(), route: A2001_ROUTE, orderedSources: A01_SOURCES,
+      systemPrompt: A2001_SYSTEM_PROMPT, nowMs: NOW_MS, endpointBaseUrl: workspaceBaseUrl,
+    });
+    expect(result).toEqual({ status: 'REFUSED', reason: 'A2001_WORKSPACE_REFUSED' });
+  });
   it('pins the exact prompt, generation schema and acceptance schema delta', () => {
     expect(sha256(A2001_SYSTEM_PROMPT)).toBe(A2001_SEAM_VERSIONS.promptSha256);
     expect(sha256(JSON.stringify(A2001_GENERATION_SCHEMA, null, 2) + '\n'))
@@ -157,7 +184,7 @@ describe('A2001 exact dispatch seam unit checks', () => {
       route: A2001_ROUTE,
       orderedSources: A01_SOURCES,
       systemPrompt: A2001_SYSTEM_PROMPT,
-      endpointBaseUrl: 'https://dashscope.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
+      endpointBaseUrl: workspaceBaseUrl,
       nowMs: NOW_MS,
     });
     expect(preparedRes.status).toBe('PREPARED');
@@ -179,7 +206,7 @@ describe('A2001 exact dispatch seam unit checks', () => {
 
   it('refuses prompt drift, arbitrary endpoints, expired sessions and framing marker collisions', async () => {
     const request = makeA2001Request(A01_SOURCES);
-    const prodEndpoint = 'https://dashscope.cn-beijing.maas.aliyuncs.com/compatible-mode/v1';
+    const prodEndpoint = workspaceBaseUrl;
     expect((await prepareA2001Request({
       request, route: A2001_ROUTE, orderedSources: A01_SOURCES,
       systemPrompt: A2001_SYSTEM_PROMPT + ' ', endpointBaseUrl: prodEndpoint, nowMs: NOW_MS,
@@ -225,7 +252,7 @@ describe('A2001 exact dispatch seam unit checks', () => {
     const preparedRes = await prepareA2001Request({
       request, route: A2001_ROUTE, orderedSources: A01_SOURCES,
       systemPrompt: A2001_SYSTEM_PROMPT,
-      endpointBaseUrl: 'https://dashscope.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
+      endpointBaseUrl: workspaceBaseUrl,
       nowMs: NOW_MS,
     });
     if (preparedRes.status !== 'PREPARED') throw new Error('expected PREPARED');
@@ -311,7 +338,7 @@ describe('A2001 exact dispatch seam unit checks', () => {
     const preparedRes = await prepareA2001Request({
       request, route: A2001_ROUTE, orderedSources: A01_SOURCES,
       systemPrompt: A2001_SYSTEM_PROMPT,
-      endpointBaseUrl: 'https://dashscope.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
+      endpointBaseUrl: workspaceBaseUrl,
       nowMs: NOW_MS,
     });
     if (preparedRes.status !== 'PREPARED') throw new Error('expected PREPARED');

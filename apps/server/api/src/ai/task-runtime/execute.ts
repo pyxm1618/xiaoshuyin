@@ -23,6 +23,12 @@ import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { APICallError, NoObjectGeneratedError, Output, generateText, jsonSchema, zodSchema } from 'ai';
 import type { LanguageModel } from 'ai';
 import { z } from 'zod';
+import {
+  resolveA2001WorkspaceBinding,
+  resolveA2001WorkspaceCredential,
+  type A2001WorkspaceBinding,
+} from '../a2001-workspace-binding.js';
+import { consumePreparedA2001Measurement, type measurePreparedA2001Request } from '../context-builder/build.js';
 import type {
   EstimatedCostLimit,
   ModelRoute,
@@ -38,7 +44,6 @@ import {
   validateA2001OrderedSources,
   verifyA2001ExactMeasurement,
   verifyA2001RouteAndRequest,
-  type A2001ExactMeasurement,
   type A2001ModelSource,
   type AiTaskRequest,
   type PreparedA2001Request,
@@ -96,8 +101,7 @@ export type TaskExecutionResult =
 
 export type A2001DispatchSeam = Readonly<{
   prepared: PreparedA2001Request;
-  /** Offline fixture measurements are accepted only for controlled loopback execution. */
-  measurement: A2001ExactMeasurement;
+  proof: Extract<Awaited<ReturnType<typeof measurePreparedA2001Request>>, { status: 'MEASURED' }>['proof'];
 }>;
 
 export type BoundedTaskExecution = Readonly<{
@@ -200,6 +204,7 @@ type AttemptObservation =
       transportCalls: number;
       error: unknown;
       transportResponded: boolean;
+      a2001WorkspaceRefusedBeforeSend?: true;
       a2001MeasuredTokens?: MeasuredTokens | undefined;
       timedOut: boolean;
       cancelled: boolean;
@@ -210,6 +215,7 @@ type PreparedSeamToken = {
   readonly prompt: string;
   readonly endpointBaseUrl: string;
   readonly allowControlledLoopback: boolean;
+  readonly workspaceBinding: A2001WorkspaceBinding;
   readonly request: AiTaskRequest;
   consumed: boolean;
 };
@@ -220,23 +226,28 @@ function sha256Hex(raw: string | Buffer): string {
   return createHash('sha256').update(raw).digest('hex');
 }
 
-function validateA2001EndpointBaseUrl(rawUrl: string, allowControlledLoopback: boolean): boolean {
+function validateA2001EndpointBaseUrl(
+  rawUrl: string,
+  allowControlledLoopback: boolean,
+  workspace: A2001WorkspaceBinding,
+): boolean {
+  if (!allowControlledLoopback) return rawUrl + '/chat/completions' === workspace.endpoint;
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
   } catch {
     return false;
   }
-  if (parsed.username || parsed.password || parsed.search || parsed.hash) return false;
-  if (parsed.pathname !== '/compatible-mode/v1') return false;
-  if (allowControlledLoopback) {
-    return parsed.protocol === 'http:' && parsed.hostname === '127.0.0.1' && parsed.port !== '';
-  }
-  return (
-    parsed.protocol === 'https:' &&
-    parsed.port === '' &&
-    /^[a-z0-9-]+\.cn-beijing\.maas\.aliyuncs\.com$/.test(parsed.hostname)
-  );
+  return parsed.protocol === 'http:' && parsed.hostname === '127.0.0.1' && parsed.port !== '' &&
+    rawUrl === parsed.origin + '/compatible-mode/v1';
+}
+
+function hasCurrentA2001Workspace(binding: A2001WorkspaceBinding): boolean {
+  const current = resolveA2001WorkspaceBinding();
+  if (current.status !== 'BOUND') return false;
+  const { credentialRef: _currentRef, ...currentMetadata } = current.binding;
+  const { credentialRef: _preparedRef, ...preparedMetadata } = binding;
+  return isDeepStrictEqual(currentMetadata, preparedMetadata);
 }
 
 function a2001TransformRequestBody(body: Record<string, unknown>): Record<string, unknown> {
@@ -300,7 +311,11 @@ export async function prepareA2001Request(
     return { status: 'REFUSED', reason: 'A2001_SYSTEM_PROMPT_MISMATCH' };
   }
   const allowControlledLoopback = input.allowControlledLoopback === true;
-  if (!validateA2001EndpointBaseUrl(input.endpointBaseUrl, allowControlledLoopback)) {
+  const workspace = resolveA2001WorkspaceBinding();
+  if (workspace.status !== 'BOUND') {
+    return { status: 'REFUSED', reason: 'A2001_WORKSPACE_REFUSED' };
+  }
+  if (!validateA2001EndpointBaseUrl(input.endpointBaseUrl, allowControlledLoopback, workspace.binding)) {
     return { status: 'REFUSED', reason: 'A2001_ENDPOINT_REFUSED' };
   }
   const validatedSources = validateA2001OrderedSources(input.orderedSources, input.request.sources);
@@ -392,6 +407,7 @@ export async function prepareA2001Request(
     prompt,
     endpointBaseUrl: input.endpointBaseUrl,
     allowControlledLoopback,
+    workspaceBinding: workspace.binding,
     request: Object.freeze({ ...taskBinding.request, sources: prepared.bindings.sources }),
     consumed: false,
   });
@@ -521,6 +537,7 @@ async function dispatchOnce(
   let providerCalls = 0;
   let transportCalls = 0;
   let transportResponded = false;
+  let a2001WorkspaceRefusedBeforeSend = false;
   let rejectedToolResponse: AttemptObservation | undefined;
   let timedOut = false;
   let rawResponseText: string | undefined;
@@ -566,6 +583,12 @@ async function dispatchOnce(
       response = await withTaskExecutionCheck(opts.pool, token.request, fence, attempt, async (gate, confirmSent) => {
         if (!gate?.binding_matches || gate.remaining_ms <= 0) {
           throw new Error('A2001 run is no longer eligible for dispatch');
+        }
+        // This attempt is admitted only for offline loopback. Revalidate the
+        // same workspace reference here and keep the fixed synthetic header.
+        if (resolveA2001WorkspaceCredential(token.workspaceBinding).status !== 'RESOLVED') {
+          a2001WorkspaceRefusedBeforeSend = true;
+          throw new Error('A2001 workspace binding became stale before dispatch');
         }
         a2001Dispatch.startedAt = new Date(gate.checked_ms);
         const dispatchedResponse = await send({ ...outgoingInit, body: bodySnapshot });
@@ -700,6 +723,7 @@ async function dispatchOnce(
       transportCalls,
       error,
       transportResponded,
+      ...(a2001WorkspaceRefusedBeforeSend ? { a2001WorkspaceRefusedBeforeSend: true as const } : {}),
       a2001MeasuredTokens: a2001Token ? measuredFromUsage(rawUsage.input, rawUsage.output) : undefined,
       timedOut,
       cancelled: external?.aborted === true,
@@ -829,20 +853,49 @@ export async function executeBoundedTaskCandidate(
     return finishFailure(opts, scope, fence, 0, 'EXECUTION_FAILED');
   }
 
+  if (!isA2001) {
+    const preflightTransport: typeof fetch = async () => {
+      throw new Error('AI task model preflight cannot send');
+    };
+    try {
+      if (!routeModelConsistent(opts.request, opts.route, opts.createModel(preflightTransport))) {
+        return finishFailure(opts, scope, fence, 0, 'EXECUTION_FAILED');
+      }
+    } catch {
+      return finishFailure(opts, scope, fence, 0, 'EXECUTION_FAILED');
+    }
+  }
+
+  const initial = await checkTaskExecution(opts.pool, opts.request, fence, 0);
+  if (!initial) return { status: 'LOST' };
+  const initialClockStarted = performance.now();
+  const nowMs = () => initial.checked_ms + Math.ceil(performance.now() - initialClockStarted);
+  if (!initial.binding_matches) return finishStale(opts, scope, fence, 0);
+
+  if (opts.signal?.aborted) return finishInterrupted(opts, scope, fence, 0, 'CANCELLED');
+
   let a2001Token: PreparedSeamToken | undefined;
   let a2001InputTokens: number | undefined;
   if (isA2001 && opts.a2001) {
-    const token = preparedSeamTokens.get(opts.a2001.prepared);
-    // HTTPS remains serialization-only until the authorized workspace and trusted S2 proof are available.
+    const { prepared, proof } = opts.a2001;
+    const token = preparedSeamTokens.get(prepared);
+    // Workspace approval does not authorize model egress or spend.
     if (!token || token.consumed || !token.allowControlledLoopback ||
         process.env['NODE_ENV'] !== 'test' || claim.attempts !== 0 ||
-        !isDeepStrictEqual(token.request, opts.request)) {
+        'measurement' in opts.a2001 ||
+        !isDeepStrictEqual(token.request, opts.request) ||
+        !hasCurrentA2001Workspace(token.workspaceBinding)) {
+      return finishFailure(opts, scope, fence, 0, 'EXECUTION_FAILED');
+    }
+    // Consume under the runtime clock sampled by the fenced PostgreSQL check.
+    const consumed = consumePreparedA2001Measurement(prepared, proof, nowMs());
+    if (consumed.status !== 'CONSUMED') {
       return finishFailure(opts, scope, fence, 0, 'EXECUTION_FAILED');
     }
     token.consumed = true;
     const measuredCheck = verifyA2001ExactMeasurement(
-      opts.a2001.prepared,
-      opts.a2001.measurement,
+      prepared,
+      consumed.measurement,
       opts.request,
       opts.route,
     );
@@ -868,29 +921,12 @@ export async function executeBoundedTaskCandidate(
       request: token.request,
       route: structuredClone(opts.route),
       chain: structuredClone(opts.chain),
-      a2001: { prepared: opts.a2001.prepared, measurement: measuredCheck.measurement },
+      a2001: { prepared, proof },
       budget: { ...opts.budget, inputTokens: a2001InputTokens },
       estimate: opts.estimate && { ...opts.estimate },
       spent: opts.spent && { ...opts.spent },
     };
-  } else {
-    const preflightTransport: typeof fetch = async () => {
-      throw new Error('AI task model preflight cannot send');
-    };
-    try {
-      if (!routeModelConsistent(opts.request, opts.route, opts.createModel(preflightTransport))) {
-        return finishFailure(opts, scope, fence, 0, 'EXECUTION_FAILED');
-      }
-    } catch {
-      return finishFailure(opts, scope, fence, 0, 'EXECUTION_FAILED');
-    }
   }
-
-  const initial = await checkTaskExecution(opts.pool, opts.request, fence, 0);
-  if (!initial) return { status: 'LOST' };
-  const initialClockStarted = performance.now();
-  const nowMs = () => initial.checked_ms + Math.ceil(performance.now() - initialClockStarted);
-  if (!initial.binding_matches) return finishStale(opts, scope, fence, 0);
 
   // Fresh authoritative gate at the real outbound boundary.
   const initialBinding = await freshBindingStatus(opts, nowMs);
@@ -1001,6 +1037,12 @@ export async function executeBoundedTaskCandidate(
 
   if (observation.outcome === 'ERROR') {
     const { error, dispatched, providerCalls, transportCalls, transportResponded, timedOut, cancelled } = observation;
+    if (observation.a2001WorkspaceRefusedBeforeSend) {
+      const notSent = await transitionTaskRun(opts.pool, scope, { kind: 'NOT_SENT', fence, attempt });
+      if (!notSent) return { status: 'LOST' };
+      if (cancelled) return finishInterrupted(opts, scope, fence, attempt, 'CANCELLED');
+      return finishFailure(opts, scope, fence, attempt, timedOut ? 'TIMEOUT' : 'EXECUTION_FAILED');
+    }
     if (a2001Token && transportResponded) {
       const evidence: ResponseEvidence = {
         responseObserved: true, startedAt,
@@ -1147,7 +1189,7 @@ export async function executeBoundedTaskCandidate(
   };
 }
 
-/** Named A2001 entry requiring S1 Prepared + S2 ExactMeasurement (never raw caller token counts). */
+/** Named A2001 entry requiring S1 Prepared and a one-time S2 measurement proof. */
 export async function executeA2001TaskCandidate(
   opts: A2001BoundedTaskExecution,
 ): Promise<TaskExecutionResult> {

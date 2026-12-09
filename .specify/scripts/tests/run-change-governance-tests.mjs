@@ -737,18 +737,19 @@ for (const scenario of [
     }
   }
 
-  // The production grants stay finite: historical SDK 7 grant preserved + exact openai-compatible@3.0.100 chain grant.
+  // The production grants stay finite: historical SDK 7 grant preserved + exact openai-compatible@3.0.100 chain grant
+  // + exact Slice 29 tokenizer grant. Each new grant must extend this pin explicitly; no silent widening.
   {
     const repoRoot = path.resolve(here, "..", "..", "..");
     let productionOk = true;
     let detail = "";
     try {
       const registry = JSON.parse(fs.readFileSync(path.join(repoRoot, admissionPath), "utf8"));
-      const [aiSdkAdmission, openaiCompatAdmission] = registry.admissions ?? [];
+      const [aiSdkAdmission, openaiCompatAdmission, tokenizerAdmission, compositionAdmission] = registry.admissions ?? [];
       productionOk =
         registry.schemaVersion === 1 &&
         Array.isArray(registry.admissions) &&
-        registry.admissions.length === 2 &&
+        registry.admissions.length === 4 &&
         aiSdkAdmission.id === "G-SDK-031-ai-sdk7" &&
         aiSdkAdmission.feature === sdkFeature &&
         aiSdkAdmission.manifest === "apps/server/api/package.json" &&
@@ -766,14 +767,32 @@ for (const scenario of [
         openaiCompatAdmission.admittedLockBlobSha === "a5ee6035b2af7483d5a3006b5db626ed263770e5" &&
         Object.keys(openaiCompatAdmission.addDependencies ?? {}).length === 1 &&
         openaiCompatAdmission.addDependencies["@ai-sdk/openai-compatible"] === "3.0.100" &&
-        Object.keys(openaiCompatAdmission.addDevDependencies ?? {}).length === 0;
+        Object.keys(openaiCompatAdmission.addDevDependencies ?? {}).length === 0 &&
+        tokenizerAdmission.id === "G-SDK-029-anush008-tokenizers" &&
+        tokenizerAdmission.feature === "029-context-builder-foundation" &&
+        tokenizerAdmission.manifest === "apps/server/api/package.json" &&
+        tokenizerAdmission.lockfile === "bun.lock" &&
+        tokenizerAdmission.previousLockBlobSha === "e214408511318adb097d9ebaca0eb2c0ed6981d3" &&
+        tokenizerAdmission.admittedLockBlobSha === "0dc563d1969e5c01efbbb23274e943fea1b49669" &&
+        Object.keys(tokenizerAdmission.addDependencies ?? {}).length === 1 &&
+        tokenizerAdmission.addDependencies["@anush008/tokenizers"] === "0.6.0" &&
+        Object.keys(tokenizerAdmission.addDevDependencies ?? {}).length === 0 &&
+        compositionAdmission.id === "G-SDK-031-openai-compatible-after-029-s2" &&
+        compositionAdmission.feature === openaiCompatAdmission.feature &&
+        compositionAdmission.manifest === openaiCompatAdmission.manifest &&
+        compositionAdmission.lockfile === openaiCompatAdmission.lockfile &&
+        compositionAdmission.previousLockBlobSha === tokenizerAdmission.admittedLockBlobSha &&
+        compositionAdmission.admittedLockBlobSha === "fcf25aa87985447a6b550a666d41f23a2af1541a" &&
+        Object.keys(compositionAdmission.addDependencies ?? {}).length === 1 &&
+        compositionAdmission.addDependencies["@ai-sdk/openai-compatible"] === "3.0.100" &&
+        Object.keys(compositionAdmission.addDevDependencies ?? {}).length === 0;
       if (!productionOk) detail = JSON.stringify(registry);
     } catch (error) {
       productionOk = false;
       detail = error instanceof Error ? error.message : String(error);
     }
     results.push({
-      name: "G1-SDK production admissions remain finite and pin exact AI SDK 7 + @ai-sdk/openai-compatible@3.0.100",
+      name: "G1-SDK production admissions pin exactly four SDK and tokenizer transitions, including 031 after 029 S2",
       expected: "finite grant",
       actual: productionOk ? "finite grant" : "invalid",
       marker: "",
