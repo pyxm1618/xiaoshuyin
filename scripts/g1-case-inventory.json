@@ -1186,7 +1186,8 @@
     ["Finding #19 N-1 — Stage A Compose satisfies the runtime contract","supplies every variable required by loadRuntimeConfig()"],
     ["Finding #19 N-1 — Stage A Compose satisfies the runtime contract","supplies the identity-binding and participation runtime variables audited in Finding #19"]
   ] },
-  "tests/architecture/embedding-provider-boundary.test.ts": { "sourceSha256": "b177cd64c3bb897e72fe1fda7b737983d79de8192c51d56b66093ae1eb42d6f7", "cases": [
+  "tests/architecture/embedding-provider-boundary.test.ts": { "sourceSha256": "21084f68e0e76719c6837ac3baad555fdafe1abbe2800445a0b6ee81a053a104", "cases": [
+    ["Slice 20 architecture and negative-scope boundary","admits only the fixed A2001 binding configuration text on its exact path"],
     ["Slice 20 architecture and negative-scope boundary","allows a comment before public specifier"],
     ["Slice 20 architecture and negative-scope boundary","allows a compact public import"],
     ["Slice 20 architecture and negative-scope boundary","allows a namespace public import"],

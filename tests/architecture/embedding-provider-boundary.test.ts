@@ -107,7 +107,12 @@ function resolvedPrivateImport(file: string, text: string): string | null {
 function assertProviderBoundary(file: string, text: string): void {
   if (file.startsWith(`${seam}/`)) return;
   if (!file.startsWith(`${rerankerSeam}/`)) {
-    expect(text, relative('.', file)).not.toMatch(/DASHSCOPE_|maas\.aliyuncs\.com|ALIBABA_DASHSCOPE/);
+    // #385 admits these two configuration reads on one exact path.
+    const inspected = file === 'apps/server/api/src/ai/a2001-workspace-binding.ts'
+      ? text.replace("process.env['DASHSCOPE_API_KEY']", '')
+        .replace("'.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions'", '')
+      : text;
+    expect(inspected, relative('.', file)).not.toMatch(/DASHSCOPE_|maas\.aliyuncs\.com|ALIBABA_DASHSCOPE/);
   }
   expect(text, relative('.', file)).not.toMatch(/(?:ai\/|\.\.\/)(?:\.\/)*embedding\/(?:\.\/)*(?:transport|dashscope-protocol)/);
   expect(resolvedPrivateImport(file, text), relative('.', file)).toBeNull();
@@ -198,6 +203,15 @@ describe('Slice 20 architecture and negative-scope boundary', () => {
       if (allowed) expect(check).not.toThrow();
       else expect(check).toThrow();
     }
+  });
+
+  it('admits only the fixed A2001 binding configuration text on its exact path', () => {
+    const binding = 'apps/server/api/src/ai/a2001-workspace-binding.ts';
+    const configuration = "process.env['DASHSCOPE_API_KEY'] + '.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions'";
+    expect(() => assertProviderBoundary(binding, configuration)).not.toThrow();
+    expect(() => assertProviderBoundary(binding.replace('.ts', '-other.ts'), configuration)).toThrow();
+    expect(() => assertProviderBoundary(binding, configuration + ' + DASHSCOPE_OTHER')).toThrow();
+    expect(() => assertProviderBoundary(binding, configuration + "; import './embedding/transport.js'")).toThrow();
   });
 
   it.each([
