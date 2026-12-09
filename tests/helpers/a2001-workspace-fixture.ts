@@ -18,13 +18,15 @@ const workspaceRecord = {
   region: 'cn-beijing',
   revision: 'deepseek-v4.1-flash-1017',
   routeVersion: A2001_SEAM_VERSIONS.routeVersion,
-  validFrom: '2026-12-07T00:00:00.000Z',
-  validUntil: '2027-01-06T00:00:00.000Z',
   revoked: false,
   credentialSha256: createHash('sha256').update(credential).digest('hex'),
 };
 
 export function configureTestA2001Workspace(overrides: Partial<typeof workspaceRecord> = {}) {
   vi.stubEnv('DASHSCOPE_API_KEY', credential);
-  vi.stubEnv('A2001_WORKSPACE_BINDING', JSON.stringify({ ...workspaceRecord, ...overrides }));
+  const now = Math.floor(Date.now() / 60_000) * 60_000;
+  // The synthetic credential window follows the test clock within the frozen route's lifetime.
+  const validFrom = new Date(Math.max(Date.parse('2026-12-07T00:00:00Z'), now - 60_000)).toISOString();
+  const validUntil = new Date(Math.min(Date.parse('2027-03-07T00:00:00Z'), now + 3_600_000)).toISOString();
+  vi.stubEnv('A2001_WORKSPACE_BINDING', JSON.stringify({ ...workspaceRecord, validFrom, validUntil, ...overrides }));
 }

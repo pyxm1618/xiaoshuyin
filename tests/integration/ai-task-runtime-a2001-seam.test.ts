@@ -367,7 +367,7 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
         attempt_count: 0, reserved_input_tokens: 0,
       });
       expect(capturedRequests).toHaveLength(0);
-      const estimate = computeA2001ConservativeEstimate(inputTokens)!.estimate;
+      const estimate = A2001_ROUTE.operationalBudget.estimated_cost_limit;
 
       capturedRequests = [];
       responder = () => ({
@@ -394,7 +394,6 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
         impact: 'ordinary',
         claimMs: 10_000,
         budget: {
-          inputTokens,
           outputTokens: 512,
           reservedOutputTokens: 512,
           maxContextTokens: 4608,

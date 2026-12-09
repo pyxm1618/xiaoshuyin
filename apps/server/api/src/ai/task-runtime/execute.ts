@@ -136,6 +136,13 @@ export type BoundedTaskExecution = Readonly<{
   a2001?: A2001DispatchSeam;
 }>;
 
+type A2001Budget = Omit<BoundedTaskExecution['budget'], 'inputTokens'> &
+  // If provided, the caller's assertion must match the consumed proof.
+  Readonly<{ inputTokens?: number }>;
+
+type TaskExecutionOptions = Omit<BoundedTaskExecution, 'budget'> &
+  Readonly<{ budget: A2001Budget }>;
+
 export type A2001BoundedTaskExecution = Readonly<{
   pool: pg.Pool;
   request: AiTaskRequest;
@@ -145,7 +152,7 @@ export type A2001BoundedTaskExecution = Readonly<{
   chain: OperationalBudget;
   impact: 'ordinary' | 'highest';
   claimMs: number;
-  budget: BoundedTaskExecution['budget'];
+  budget: A2001Budget;
   spent: EstimatedCostLimit | null;
   estimate: EstimatedCostLimit | null;
   signal?: AbortSignal;
@@ -470,7 +477,7 @@ function routeModelConsistent(
   );
 }
 
-async function freshBindingStatus(opts: BoundedTaskExecution, nowMs: () => number): Promise<'CURRENT' | 'STALE' | 'UNKNOWN'> {
+async function freshBindingStatus(opts: TaskExecutionOptions, nowMs: () => number): Promise<'CURRENT' | 'STALE' | 'UNKNOWN'> {
   try {
     const current = await opts.currentOwnerBinding();
     return bindTaskRequest(opts.request, current, nowMs()).status;
@@ -480,7 +487,7 @@ async function freshBindingStatus(opts: BoundedTaskExecution, nowMs: () => numbe
 }
 
 async function finishFailure(
-  opts: BoundedTaskExecution,
+  opts: TaskExecutionOptions,
   scope: RunScope,
   fence: ClaimFence,
   attempt: number,
@@ -497,7 +504,7 @@ async function finishFailure(
 }
 
 async function finishStale(
-  opts: BoundedTaskExecution,
+  opts: TaskExecutionOptions,
   scope: RunScope,
   fence: ClaimFence,
   attempt: number,
@@ -511,7 +518,7 @@ async function finishStale(
 }
 
 async function finishInterrupted(
-  opts: BoundedTaskExecution,
+  opts: TaskExecutionOptions,
   scope: RunScope,
   fence: ClaimFence,
   attempt: number,
@@ -526,7 +533,7 @@ async function finishInterrupted(
 }
 
 async function dispatchOnce(
-  opts: BoundedTaskExecution,
+  opts: TaskExecutionOptions,
   timeoutMs: number,
   nowMs: () => number,
   a2001Dispatch?: { token: PreparedSeamToken; fence: ClaimFence; attempt: number; startedAt: Date },
@@ -791,7 +798,7 @@ function measuredFromError(error: unknown): MeasuredTokens | undefined {
 }
 
 async function dispatchReservedAttempt(
-  opts: BoundedTaskExecution,
+  opts: TaskExecutionOptions,
   scope: RunScope,
   fence: ClaimFence,
   attempt: number,
@@ -830,9 +837,11 @@ async function dispatchReservedAttempt(
   return { startedAt: a2001Dispatch?.startedAt ?? startedAt, observation };
 }
 
-export async function executeBoundedTaskCandidate(
-  opts: BoundedTaskExecution,
-): Promise<TaskExecutionResult> {
+export function executeBoundedTaskCandidate(opts: BoundedTaskExecution): Promise<TaskExecutionResult> {
+  return executeTaskCandidate(opts);
+}
+
+async function executeTaskCandidate(opts: TaskExecutionOptions): Promise<TaskExecutionResult> {
   const scope = scopeOf(opts.request);
 
   const claim = await transitionTaskRun(opts.pool, scope, { kind: 'CLAIM', claimMs: opts.claimMs });
@@ -935,6 +944,9 @@ export async function executeBoundedTaskCandidate(
     return finishStale(opts, scope, fence, 0);
   }
 
+  const inputTokens = a2001InputTokens ?? opts.budget.inputTokens;
+  if (inputTokens === undefined) return finishFailure(opts, scope, fence, 0, 'BUDGET_EXHAUSTED');
+
   const baseBudget = {
     route: opts.route.operationalBudget,
     chain: opts.chain,
@@ -942,7 +954,7 @@ export async function executeBoundedTaskCandidate(
     acceptedAtMs: initial.accepted_ms,
     maxContextTokens: opts.budget.maxContextTokens,
     reservedOutputTokens: opts.budget.reservedOutputTokens,
-    inputTokens: opts.budget.inputTokens,
+    inputTokens,
     outputTokens: opts.budget.outputTokens,
     priorChainInputTokens: opts.budget.priorChainInputTokens,
     priorChainOutputTokens: opts.budget.priorChainOutputTokens,
@@ -966,7 +978,7 @@ export async function executeBoundedTaskCandidate(
     kind: 'RESERVE',
     fence,
     attempt: 1,
-    inputTokens: opts.budget.inputTokens,
+    inputTokens,
     outputTokens: opts.budget.outputTokens,
     estimate: opts.estimate,
   });
@@ -1021,7 +1033,7 @@ export async function executeBoundedTaskCandidate(
       kind: 'RESERVE',
       fence,
       attempt: 2,
-      inputTokens: opts.budget.inputTokens,
+      inputTokens,
       outputTokens: opts.budget.outputTokens,
       estimate: opts.estimate,
     });
@@ -1193,7 +1205,7 @@ export async function executeBoundedTaskCandidate(
 export async function executeA2001TaskCandidate(
   opts: A2001BoundedTaskExecution,
 ): Promise<TaskExecutionResult> {
-  return executeBoundedTaskCandidate({
+  return executeTaskCandidate({
     ...opts,
     createModel: () => {
       throw new Error('A2001 seam uses its pinned OpenAI-compatible adapter exclusively');

@@ -3605,7 +3605,7 @@
     ["Provenance Provider Validation (T051)","member relay + valid family provider → 201"],
     ["Provenance Provider Validation (T051)","no-account ADULT SELF_STATEMENT about self → 201"]
   ] },
-  "tests/integration/ai-task-runtime-a2001-seam.test.ts": { "sourceSha256": "3137901c1b51b6e82fa8471000bc0c61eabf30b7d1ddd1658d691eb6f405f630", "cases": [
+  "tests/integration/ai-task-runtime-a2001-seam.test.ts": { "sourceSha256": "1bd60dd11fe48b3ecf21a76120a64289afa01bd51db44f90967c3c70243907fd", "cases": [
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks bound HTTPS without egress approval at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks caller mutation after proof consumption at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks database cancellation at the A2001 boundary"],

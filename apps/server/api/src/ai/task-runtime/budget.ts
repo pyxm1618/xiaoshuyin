@@ -111,7 +111,7 @@ export function verifyA2001BudgetParameters(input: Readonly<{
   chain: OperationalBudget;
   measurement: A2001ExactMeasurement;
   budget: Readonly<{
-    inputTokens: number;
+    inputTokens?: number;
     outputTokens: number;
     reservedOutputTokens: number;
     maxContextTokens: number;
@@ -128,7 +128,7 @@ export function verifyA2001BudgetParameters(input: Readonly<{
   if (!conservative) return { status: 'REFUSED', reason: 'A2001_INPUT_EXCEEDS_CAP' };
 
   if (
-    budget.inputTokens !== measurement.inputTokens ||
+    (budget.inputTokens !== undefined && budget.inputTokens !== measurement.inputTokens) ||
     budget.outputTokens !== A2001_BUDGET_CONSTRAINTS.reservedOutputTokens ||
     budget.reservedOutputTokens !== A2001_BUDGET_CONSTRAINTS.reservedOutputTokens ||
     budget.maxContextTokens !== A2001_BUDGET_CONSTRAINTS.maxContextTokens
