@@ -2572,6 +2572,19 @@
           "035-referral-foundation"
         ]
       }
+    },
+    {
+      "id": "family-identity-auth-route",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/routes/auth.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "001-family-identity-core"
+        ]
+      }
     }
   ]
 }
