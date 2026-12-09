@@ -2038,7 +2038,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "43b8644832764a652e49a26d0286b362143f1ab137068cb10b97de8ddb687e6f", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "f96a225f41d39bbcb85e8069e4da57b17bceb5cd5208d2a93d48811a072437e7", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
     ["Migration Execution Atomicity (E1 Finding #16)","deterministic metadata registration failure through real production runner rolls back DDL completely"],
     ["Migration Execution Atomicity (E1 Finding #16)","existing database upgrade preserves 001-003 applied timestamps and transitions legacy rows to LEGACY_BASELINE"],
