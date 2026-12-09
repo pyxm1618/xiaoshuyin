@@ -454,7 +454,17 @@
     ["T2902/T2903 context selection mechanics","rejects dangling, chained, or distinct-reference duplicate declarations"],
     ["T2902/T2903 context selection mechanics","rejects malformed or contradictory input without projecting partial or denied references"]
   ] },
-  "tests/ai/context-builder.test.ts": { "sourceSha256": "2c011c760b8af99b0a86704f562ec7a613885b4ed12ecc160f01d12862b54fba", "cases": [
+  "tests/ai/context-builder.test.ts": { "sourceSha256": "de721a7c31fb2bdddbe71e455f0f01b51ea96de756d000f1c23a808bd8c7ca02", "cases": [
+    ["S2 applies a tighter remaining input cap at N/N+1"],
+    ["S2 fails closed when the frozen format or generation schema differs"],
+    ["S2 measures frozen A01 and consumes the proof once"],
+    ["S2 measures frozen P02 and consumes the proof once"],
+    ["S2 measures frozen Unicode and consumes the proof once"],
+    ["S2 refuses a zero or tighter input budget and only issues once under concurrency"],
+    ["S2 refuses changed tokenizer bytes before native parsing"],
+    ["S2 refuses the frozen P02 next-K body above the whole request cap"],
+    ["S2 rejects asset overrides and checks current route validity when consuming"],
+    ["S2 rejects inconsistent bytes, source versions, and expired or mutable snapshots"],
     ["consumes the public A2001 route as budget metadata only"],
     ["refuses child data without returning route metadata"],
     ["refuses expiry without returning route metadata"],
@@ -1113,10 +1123,15 @@
     ["Consent owner — single implementation and scope guards","keeps guardian-only public consent projections guardian-scoped"],
     ["Consent owner — single implementation and scope guards","keeps the purpose literal to the reviewed scope (no generic consent platform)"]
   ] },
-  "tests/architecture/context-builder-boundary.test.ts": { "sourceSha256": "9ddf4ce8b107058bb646ff30d7eb5d3136edad2211a28a7bac0f6560518b8e6e", "cases": [
+  "tests/architecture/context-builder-boundary.test.ts": { "sourceSha256": "5ec8c324686a6dc0ba1f87b831b26546ec1cc55803f8b711bb627163823fc00e", "cases": [
     ["T2902 admits exactly the two owned files and keeps selection free of dependency or I/O edges"],
     ["T2902 leaves all production apps and packages free of Context Builder wiring"],
     ["T2906-B1 build depends only on the admitted owners and has no direct SQL, I/O, writes or fixture seam"],
+    ["does not admit meter syntax at apps/server/api/src/ai/context-builder/build.ts: import { measureExactA2001 as meter, type PreparedA2001Request } from '../a2001-exact-meter/meter.js'"],
+    ["does not admit meter syntax at apps/server/api/src/ai/context-builder/build.ts: import { measureExactA2001, PreparedA2001Request } from '../a2001-exact-meter/meter.js'"],
+    ["does not admit meter syntax at apps/server/api/src/ai/context-builder/build.ts: import { measureExactA2001, type PreparedA2001Request } from '../a2001-exact-meter/index.js'"],
+    ["does not admit meter syntax at apps/server/api/src/ai/context-builder/build.ts: import('../a2001-exact-meter/meter.js')"],
+    ["does not admit meter syntax at apps/server/api/src/ai/context-builder/selection.ts: import { measureExactA2001, type PreparedA2001Request } from '../a2001-exact-meter/meter.js'"],
     ["does not admit registry syntax at apps/server/api/src/ai/context-builder/build.ts: import { resolveTaskModelFallback } from '../task-model-registry/index.js'"],
     ["does not admit registry syntax at apps/server/api/src/ai/context-builder/build.ts: import { resolveTaskModelRoute as resolver } from '../task-model-registry/index.js'"],
     ["does not admit registry syntax at apps/server/api/src/ai/context-builder/build.ts: import { resolveTaskModelRoute } from '../task-model-registry/resolve.js'"],

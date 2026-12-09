@@ -30,7 +30,7 @@ function inspect(path: string) {
       dependencyAndIo.push(node.getText(source));
     }
     // Includes static re-exports, dynamic loading and path strings used in aliased imports.
-    if (ts.isStringLiteralLike(node) && node.text.includes('context-builder')) moduleTargets.push(node.text);
+    if (ts.isStringLiteralLike(node) && (node.text.includes('context-builder') || node.text.includes('a2001-exact-meter'))) moduleTargets.push(node.text);
     if (ts.isIdentifier(node) && forbiddenIo.has(node.text)) dependencyAndIo.push(node.text);
     ts.forEachChild(node, visit);
   }
@@ -64,6 +64,19 @@ it('T2902 leaves all production apps and packages free of Context Builder wiring
 
 const buildPath = join(internalDirectory, 'build.ts');
 
+function isAdmittedMeterImport(path: string, node: ts.Node): boolean {
+  if (path !== buildPath || !ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier) ||
+      node.moduleSpecifier.text !== '../a2001-exact-meter/meter.js' || node.attributes) return false;
+  const clause = node.importClause;
+  const named = clause?.namedBindings;
+  if (!clause || clause.isTypeOnly || clause.name || !named || !ts.isNamedImports(named) ||
+      named.elements.length !== 2) return false;
+  const expected = new Set(['measureExactA2001', 'PreparedA2001Request']);
+  return named.elements.every(binding => !binding.propertyName &&
+    binding.isTypeOnly === (binding.name.text === 'PreparedA2001Request') && expected.delete(binding.name.text));
+}
+
+
 function isAdmittedRegistryImport(path: string, node: ts.Node): boolean {
   if (path !== buildPath || !ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier) ||
       node.moduleSpecifier.text !== '../task-model-registry/index.js' || node.attributes) return false;
@@ -78,6 +91,7 @@ function isAdmittedRegistryImport(path: string, node: ts.Node): boolean {
 it('T2906-B1 build depends only on the admitted owners and has no direct SQL, I/O, writes or fixture seam', () => {
   const source = parse(buildPath);
   expect(source.statements.filter(node => isAdmittedRegistryImport(buildPath, node))).toHaveLength(1);
+  expect(source.statements.filter(node => isAdmittedMeterImport(buildPath, node))).toHaveLength(1);
   const allowedImports = new Map([
     ['pg', ['Pool']],
     ['@xiaoshuyin/authorization', ['Purpose']],
@@ -90,7 +104,7 @@ it('T2906-B1 build depends only on the admitted owners and has no direct SQL, I/
     ['../../db/tx.js', ['assertIdentityContextMatches', 'withRlsTransaction']],
   ]);
   for (const node of source.statements) {
-    if (!ts.isImportDeclaration(node) || isAdmittedRegistryImport(buildPath, node)) continue;
+    if (!ts.isImportDeclaration(node) || isAdmittedRegistryImport(buildPath, node) || isAdmittedMeterImport(buildPath, node)) continue;
     const target = (node.moduleSpecifier as ts.StringLiteral).text;
     const allowed = allowedImports.get(target);
     expect(allowed, target).toBeDefined();
@@ -126,4 +140,16 @@ it.each([
   const path = join(repository, relativePath);
   const source = ts.createSourceFile(path, code, ts.ScriptTarget.Latest, true);
   expect(source.statements.some(node => isAdmittedRegistryImport(path, node))).toBe(false);
+});
+
+it.each([
+  [join(internalDirectory, 'selection.ts'), "import { measureExactA2001, type PreparedA2001Request } from '../a2001-exact-meter/meter.js'"],
+  [buildPath, "import { measureExactA2001 as meter, type PreparedA2001Request } from '../a2001-exact-meter/meter.js'"],
+  [buildPath, "import { measureExactA2001, PreparedA2001Request } from '../a2001-exact-meter/meter.js'"],
+  [buildPath, "import { measureExactA2001, type PreparedA2001Request } from '../a2001-exact-meter/index.js'"],
+  [buildPath, "import('../a2001-exact-meter/meter.js')"],
+].map(([path, code]) => [relative(repository, path), code] as const))('does not admit meter syntax at %s: %s', (relativePath, code) => {
+  const path = join(repository, relativePath);
+  const source = ts.createSourceFile(path, code, ts.ScriptTarget.Latest, true);
+  expect(source.statements.some(node => isAdmittedMeterImport(path, node))).toBe(false);
 });
