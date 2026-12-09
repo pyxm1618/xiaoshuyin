@@ -18,6 +18,15 @@ import {
 const MIGRATION_URL = process.env['MIGRATION_DATABASE_URL'] ?? process.env['DATABASE_URL']!;
 const APP_URL = process.env['DATABASE_URL']!;
 
+async function referralMigrationApplied(client: Client): Promise<boolean> {
+  const { rows } = await client.query<{ applied: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM schema_migrations WHERE filename = '079_referral_foundation.sql'
+     ) AS applied`
+  );
+  return rows[0]?.applied === true;
+}
+
 describe('RLS', () => {
   let client: Client;
 
@@ -48,8 +57,9 @@ describe('RLS', () => {
     await expectPhase4BoundaryInventory(client);
     await expectPhase4ReviewInventory(client);
     const dialogueRunApplied = await expectDialogueRunMigrationInventory(client);
+    const referralApplied = await referralMigrationApplied(client);
     expect(rlsTables.filter(row => !(phase4StorageTables as readonly string[]).includes(row.relname)))
-      .toHaveLength(40 + (dialogueRunApplied ? 1 : 0));
+      .toHaveLength(40 + (dialogueRunApplied ? 1 : 0) + (referralApplied ? 2 : 0));
     expect(rlsTables.some((row) => row.relname === 'digital_use_assessment_context')).toBe(true);
     expect(noRlsTables).toEqual([]);
 
@@ -79,6 +89,7 @@ describe('RLS', () => {
       'professional_knowledge_approval_evidence',
       ...phase4StorageTables,
       ...(await expectDialogueRunMigrationInventory(client) ? ['ai_runs'] : []),
+      ...(await referralMigrationApplied(client) ? ['support_resources', 'referrals'] : []),
     ]);
     expect(rows.filter((row) => !additionalOwners.has(row.relname)).length).toBe(33);
     expect(rows.some((row) => row.relname === 'intervention_definitions')).toBe(true);

@@ -49,6 +49,8 @@ const SQL_CASES: Array<[string, string]> = [
   ['CREATE TABLE case_followup_schedules', 'CREATE TABLE case_followup_schedules (id uuid);\n'],
   ['CREATE TABLE intervention_instances', 'CREATE TABLE intervention_instances (id uuid);\n'],
   ['CREATE TABLE data_requests', 'CREATE TABLE data_requests (id uuid);\n'],
+  ['unadmitted CREATE TABLE referrals', 'CREATE TABLE public.referrals (id uuid);\n'],
+  ['unadmitted CREATE TABLE support_resources', 'CREATE TABLE public.support_resources (id uuid);\n'],
   ['CREATE TABLE memory_snapshots', 'CREATE TABLE memory_snapshots (id uuid);\n'],
   [
     'CREATE UNLOGGED TABLE IF NOT EXISTS "public"."evidence_items"',
@@ -151,6 +153,18 @@ describe('Scope guard rejection (finding 7)', () => {
       const { code, output } = await runGuard();
       expect(code, output).not.toBe(0);
       expect(output).toContain('R4-family-table-access');
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('rejects direct Referral table access in the application layer', async () => {
+    const cleanup = inject('apps/server/api/src/__guard_probe__.ts',
+      "export const q = 'SELECT id FROM public.referrals';\n");
+    try {
+      const { code, output } = await runGuard();
+      expect(code, output).not.toBe(0);
+      expect(output).toContain('Direct Referral table access outside its domain owner');
     } finally {
       cleanup();
     }

@@ -373,11 +373,18 @@ describe('case primary switch scope (T730)', () => {
       // `case_participants` (Slice 4), `problem_formulations` (Slice 8) and
       // `risk_events` (Slice 9) are approved tables. Slice 7's zero-schema
       // expansion proof lives in migration-repro / db:evidence.
-      'referrals',
       'safety_states',
     ]) {
       expect(names, forbidden).not.toContain(forbidden);
     }
+    const { rows: [migration079] } = await admin.query<{ applied: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM schema_migrations WHERE filename = '079_referral_foundation.sql'
+       ) AS applied`
+    );
+    // Slice 35 owns this table only once its reviewed migration is registered.
+    expect(names.includes('referrals')).toBe(migration079?.applied === true);
+
     // Slice 9 adds exactly one approved trace table.
     expect(names).toContain('risk_events');
 

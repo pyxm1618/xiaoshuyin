@@ -19,6 +19,7 @@ export const repoMigrationFiles = readdirSync(new URL('../../db/migrations/', im
 export const aiTaskLifecycleMigration = '071_ai_task_runtime_lifecycle.sql';
 
 export const goalResponsibilityMigration = '059_goal_self_responsibility.sql';
+export const referralMigration = '079_referral_foundation.sql';
 export const goalResponsibilityAssertionPolicies = [
   ['assertions_goal_responsibility_insert', 'INSERT', 'PERMISSIVE', 'xiaoshuyin_migrator'],
   ['assertions_goal_responsibility_insert_fence', 'INSERT', 'RESTRICTIVE', 'xiaoshuyin_migrator'],
@@ -110,6 +111,17 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   ] as const;
   const candidateInsertMigration = '063_intervention_definition_candidate_insert.sql';
   const publicationUseMigration = '072_professional_publication_use_guard.sql';
+  const expectedReferralPolicies = [
+    ['audit_staff_referral_history_read', 'business_audit_events', 'PERMISSIVE', ['xiaoshuyin_app'], 'SELECT'],
+    ['case_events_staff_referral_history_read', 'case_events', 'PERMISSIVE', ['xiaoshuyin_app'], 'SELECT'],
+    ['audit_staff_referral_insert', 'business_audit_events', 'PERMISSIVE', ['xiaoshuyin_app'], 'INSERT'],
+    ['case_events_staff_referral_insert', 'case_events', 'PERMISSIVE', ['xiaoshuyin_app'], 'INSERT'],
+    ['referrals_family_scope', 'referrals', 'PERMISSIVE', ['xiaoshuyin_app', 'xiaoshuyin_migrator'], 'ALL'],
+    ['referrals_staff_select', 'referrals', 'PERMISSIVE', ['xiaoshuyin_app'], 'SELECT'],
+    ['referrals_staff_update', 'referrals', 'PERMISSIVE', ['xiaoshuyin_app'], 'UPDATE'],
+    ['support_resources_migrator', 'support_resources', 'PERMISSIVE', ['xiaoshuyin_migrator'], 'ALL'],
+    ['support_resources_read', 'support_resources', 'PERMISSIVE', ['xiaoshuyin_app'], 'SELECT'],
+  ] as const;
   const expectedPublicationUsePolicies = [
     ['professional_publication_use_read', 'professional_knowledge_versions', 'SELECT', 'PERMISSIVE'],
     ['professional_publication_use_lock', 'professional_knowledge_versions', 'UPDATE', 'PERMISSIVE'],
@@ -120,7 +132,8 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   const { rows: appliedMigrations } = await client.query<{ filename: string }>(
     `SELECT filename FROM schema_migrations WHERE filename = ANY($1::text[])`,
     [[...expectedAuditPolicies.map(([filename]) => filename), projectionMigration, consumptionMigration,
-      goalResponsibilityMigration, candidateInsertMigration, aiTaskLifecycleMigration, publicationUseMigration]]
+      goalResponsibilityMigration, candidateInsertMigration, aiTaskLifecycleMigration, publicationUseMigration,
+      referralMigration]]
   );
   const { rows: policies } = await client.query(
     `SELECT policyname, tablename, permissive, roles::text[] AS roles, cmd
@@ -140,6 +153,7 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   const goalResponsibilityApplied = appliedMigrations.some(({ filename }) => filename === goalResponsibilityMigration);
   const candidateInsertApplied = appliedMigrations.some(({ filename }) => filename === candidateInsertMigration);
   const publicationUseApplied = appliedMigrations.some(({ filename }) => filename === publicationUseMigration);
+  const referralApplied = appliedMigrations.some(({ filename }) => filename === referralMigration);
   const expectedAuditCount = expectedAuditPolicies.filter(([filename]) =>
     appliedMigrations.some((migration) => migration.filename === filename)).length;
   expect(policies.filter(({ tablename }) => !phase4Tables.has(tablename))).toHaveLength(
@@ -150,8 +164,18 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
     (candidateInsertApplied ? 1 : 0) +
     (dialogueRunApplied ? 2 : 0) +
     (appliedMigrations.some(({ filename }) => filename === aiTaskLifecycleMigration) ? 2 : 0) +
-    (publicationUseApplied ? expectedPublicationUsePolicies.length : 0)
+    (publicationUseApplied ? expectedPublicationUsePolicies.length : 0) +
+    (referralApplied ? expectedReferralPolicies.length : 0)
   );
+  for (const [policyname, tablename, permissive, roles, cmd] of expectedReferralPolicies) {
+    expect(policies.filter((policy) => policy.policyname === policyname)).toEqual(referralApplied ? [{
+      policyname,
+      tablename,
+      permissive,
+      roles: [...roles],
+      cmd,
+    }] : []);
+  }
   expect(policies.filter(({ policyname }) => policyname === 'intervention_definitions_candidate_insert'))
     .toEqual(candidateInsertApplied ? [{
       policyname: 'intervention_definitions_candidate_insert',

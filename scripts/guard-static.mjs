@@ -194,6 +194,8 @@ const FORBIDDEN_TABLE_PATTERNS = [
   'ai_runs',
   'memory_[a-z0-9_]*',
   'data_requests',
+  'support_resources',
+  'referrals',
 ];
 const FORBIDDEN_TABLE_NAME = FORBIDDEN_TABLE_PATTERNS.join('|');
 
@@ -395,6 +397,9 @@ const PHASE4_REVIEW_TABLE = /^CREATE\s+TABLE\s+(?:reviews|app\s*\.\s*caregiver_c
 const DIALOGUE_RUN_MIGRATION = 'db/migrations/070_dialogue_run_ingress.sql';
 const DIALOGUE_RUN_TABLE = /^CREATE\s+TABLE\s+public\s*\.\s*ai_runs\s*\(/i;
 const DIALOGUE_RUN_SCHEMA = 'db/schema/index.ts';
+const REFERRAL_MIGRATION = 'db/migrations/079_referral_foundation.sql';
+const REFERRAL_SCHEMA = 'packages/domain/src/referral-schema.ts';
+const REFERRAL_TABLES = new Set(['support_resources', 'referrals']);
 
 scanDir(join(ROOT, 'db'), (file) => {
   const relPath = getRelPath(file);
@@ -409,6 +414,7 @@ scanDir(join(ROOT, 'db'), (file) => {
     if (relPath === PHASE4_CHECKIN_MIGRATION && PHASE4_CHECKIN_TABLE.test(normalized.slice(offset))) continue;
     if (relPath === PHASE4_REVIEW_MIGRATION && PHASE4_REVIEW_TABLE.test(normalized.slice(offset))) continue;
     if (relPath === DIALOGUE_RUN_MIGRATION && DIALOGUE_RUN_TABLE.test(normalized.slice(offset))) continue;
+    if (relPath === REFERRAL_MIGRATION && REFERRAL_TABLES.has(match[1].toLowerCase())) continue;
     addViolation('R6-scope-guard', relPath, lineOf(normalized, offset),
       `Forbidden out-of-scope table definition: ${match[1]}`);
   }
@@ -420,6 +426,27 @@ scanDir(join(ROOT, 'db'), (file) => {
       `Forbidden out-of-scope table declared via pgTable: ${match[1]}`);
   }
 });
+
+const REFERRAL_PGTABLE = /\bpgTable\s*\(\s*['"](support_resources|referrals)['"]/gi;
+const REFERRAL_SQL_ACCESS = /\b(?:FROM|JOIN|INTO|UPDATE|TRUNCATE(?:\s+TABLE)?)\s+(?:public\s*\.\s*)?["`]?(support_resources|referrals)\b/gi;
+scanDir(ROOT, (file) => {
+  const relPath = getRelPath(file);
+  if (!/^(?:apps|packages)\//.test(relPath)) return;
+  const raw = readFileSync(file, 'utf-8');
+  if (relPath !== REFERRAL_SCHEMA) {
+    for (const match of raw.matchAll(REFERRAL_PGTABLE)) {
+      addViolation('R6-scope-guard', relPath, lineOf(raw, match.index ?? 0),
+        `Referral table declared outside its schema owner: ${match[1]}`);
+    }
+  }
+  if (relPath !== 'packages/domain/src/referral.ts') {
+    for (const match of raw.matchAll(REFERRAL_SQL_ACCESS)) {
+      if (isComment(raw.split('\n')[lineOf(raw, match.index ?? 0) - 1])) continue;
+      addViolation('R6-scope-guard', relPath, lineOf(raw, match.index ?? 0),
+        `Direct Referral table access outside its domain owner: ${match[1]}`);
+    }
+  }
+}, CODE_EXTENSIONS);
 
 // ─── Rule 7: Slice 9 — unique Safety entry/exit ───
 // EnterSafetyHold is the only formal production path INTO SAFETY_HOLD;
@@ -485,6 +512,19 @@ const FORBIDDEN_SAFETY_IMPORTS = [
 ];
 
 const ADMITTED_OPENAI_COMPAT_IMPORTER = 'apps/server/api/src/ai/task-runtime/execute.ts';
+const REFERRAL_IMPORTS = new Map([
+  ['apps/server/api/src/app.ts', new Set(['./routes/referrals.js'])],
+  ['apps/server/api/src/routes/referrals.ts', new Set(['../services/referrals.js', '../../../../../packages/contracts/src/referral-schemas.js'])],
+  ['apps/server/api/src/services/referrals.ts', new Set(['../../../../../packages/contracts/src/referral-schemas.js'])],
+  ['db/schema/index.ts', new Set(['../../packages/domain/src/referral-schema.js'])],
+  ['packages/domain/src/index.ts', new Set(['./referral.js', './referral-schema.js'])],
+  ['packages/domain/src/referral.ts', new Set(['./referral-schema.js'])],
+  ['tests/architecture/referral-boundary.test.ts', new Set(['./referral.js'])],
+  ['tests/db/referral.test.ts', new Set(['../support/referral-source.js'])],
+  ['tests/domain/referral.test.ts', new Set(['../../packages/domain/src/referral.js', '../../packages/domain/src/referral-schema.js'])],
+  ['tests/integration/referral.test.ts', new Set(['../support/referral-source.js'])],
+  ['tests/integration/referral-openapi.test.ts', new Set(['../../packages/contracts/src/referral-schemas.js'])],
+]);
 
 function checkSafetyScopeNegatives(relPath, content, report) {
   if (!/\.(ts|tsx|js|mjs|cjs)$/.test(relPath)) return;
@@ -500,6 +540,7 @@ function checkSafetyScopeNegatives(relPath, content, report) {
         rawSpecifier === '@ai-sdk/openai-compatible';
       for (const forbidden of FORBIDDEN_SAFETY_IMPORTS) {
         if (forbidden === 'openai' && isAdmittedCompatImport) continue;
+        if (forbidden === 'referral' && REFERRAL_IMPORTS.get(relPath)?.has(rawSpecifier)) continue;
         if (specifier.includes(forbidden)) {
           report('R8-safety-scope', relPath, i + 1,
             `Forbidden Safety-adjacent dependency: ${forbidden}`);

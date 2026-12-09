@@ -1410,6 +1410,12 @@
     ["Slice 8 single authoritative implementation (static)","keeps the canonical Family -> Case -> Problem Formulation lock order"],
     ["Slice 8 single authoritative implementation (static)","public commands keep owning the RLS transaction and delegate to the core"]
   ] },
+  "tests/architecture/referral-boundary.test.ts": { "sourceSha256": "46c3d3b8344ec5522525276a47a03a3451654183c05a79303fae1ea9d94123ab", "cases": [
+    ["Referral domain export boundary (T3504)","declares the transition graph exactly once"],
+    ["Referral domain export boundary (T3504)","exports all six frozen command entrypoints"],
+    ["Referral domain export boundary (T3504)","exports no low-level persistence writer"],
+    ["Referral domain export boundary (T3504)","keeps the package index free of raw Referral write primitives"]
+  ] },
   "tests/architecture/reranker-provider-boundary.test.ts": { "sourceSha256": "d7c010b2cfe571df9ed4cd9d05645250a386d51b74486ea74bde461498b4d47e", "cases": [
     ["Slice 23 architecture and negative-scope boundary","approved production prefix only: freezes apps/server/api/src/ai/reranker/ to the exact nine files"],
     ["Slice 23 architecture and negative-scope boundary","caller cannot override provider, model, endpoint, API key, timeout, or retry in RerankRequest (C23-I07)"],
@@ -1558,7 +1564,7 @@
     ["case primary switch schema (T722)","rejects CASE_VIEWED and unknown event types"],
     ["case primary switch schema (T722)","rejects extra keys, non-boolean primary, bad version, blank/oversized reason"]
   ] },
-  "tests/db/case-primary-switch-shared-vocabulary.test.ts": { "sourceSha256": "cd5c2530938ae4bc62c0a32f84d0ba1af8ff90e37738cb1b0a23ecb669635744", "cases": [
+  "tests/db/case-primary-switch-shared-vocabulary.test.ts": { "sourceSha256": "7f999905e618ea93d74baff761633a336d1f1e877105ff4f77982b145a07537b", "cases": [
     ["shared CHECK vocabulary (S7-II-H01)","business_audit_events.event_type preserves the exact reviewed vocabulary of the applied migrations"],
     ["shared CHECK vocabulary (S7-II-H01)","business_audit_events.resource_type preserves the exact reviewed vocabulary through Phase 5 C3"],
     ["shared CHECK vocabulary (S7-II-H01)","case_events.event_type is the exact reviewed vocabulary of the applied migrations"],
@@ -2069,7 +2075,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "43b8644832764a652e49a26d0286b362143f1ab137068cb10b97de8ddb687e6f", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "7bd219482af043e7694986c1406ee5824de1290695cc5df4b3741f0ddaceccf4", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
     ["Migration Execution Atomicity (E1 Finding #16)","deterministic metadata registration failure through real production runner rolls back DDL completely"],
     ["Migration Execution Atomicity (E1 Finding #16)","existing database upgrade preserves 001-003 applied timestamps and transitions legacy rows to LEGACY_BASELINE"],
@@ -2077,6 +2083,7 @@
     ["Migration Execution Atomicity (E1 Finding #16)","future migration transaction guard enforces fail-closed on transaction control statements"],
     ["Migration Execution Atomicity (E1 Finding #16)","migration SQL failure through real production runner rolls back DDL and records no metadata"],
     ["Migration Execution Atomicity (E1 Finding #16)","real legacy migration stripping path rolls back schema effects when metadata insert fails deterministically"],
+    ["Migration Execution Atomicity (E1 Finding #16)","rolls back the exact Referral migration on registration failure, then applies it once on retry"],
     ["Migration Execution Atomicity (E1 Finding #16)","upgrades the exact pre-073 migration history without changing earlier ledger rows"]
   ] },
   "tests/db/migration-case-primary-switch-upgrade.test.ts": { "sourceSha256": "a0c746fb8a11975ba40fceef205a87654bd0320bb7982041873b1f55cba3ea99", "cases": [
@@ -2112,7 +2119,7 @@
     ["Consent 01004 supplemental migration upgrade","preserves every existing guardian row and guardian invariant"],
     ["Consent 01004 supplemental migration upgrade","records both new migrations and a second apply is a zero-new no-op"]
   ] },
-  "tests/db/migration-repro.test.ts": { "sourceSha256": "0117968fa0ea5894f7e3fe93a0c5dc3fad42400fa738009b6b50380c4c402a05", "cases": [
+  "tests/db/migration-repro.test.ts": { "sourceSha256": "226e66107ab6e6a1c0e5593a66b39e86262e3069321f3ff4944d28ab8d79e414", "cases": [
     ["Migration Reproducibility (T011 RED)","preserves all 33 tables in the baseline owner subset across later registered additions"],
     ["Migration Reproducibility (T011 RED)","preserves the exact predecessor table inventory and registered additions"],
     ["Migration Reproducibility (T011 RED)","second migration apply should be a no-op"],
@@ -2236,7 +2243,7 @@
     ["AUTH-006 Problem Formulation review-state migration","recovers an unambiguous DISPUTED legacy row and keeps NEEDS_REVIEW"],
     ["AUTH-006 Problem Formulation review-state migration","recovers an unambiguous PRESENTED legacy row and keeps NEEDS_REVIEW"]
   ] },
-  "tests/db/problem-formulations-main009-upgrade.test.ts": { "sourceSha256": "9622dd48e81247c933b79f8add0e9651112806d326258c61ca533b0d2a758db6", "cases": [
+  "tests/db/problem-formulations-main009-upgrade.test.ts": { "sourceSha256": "4be17c7aa88d228b2afe850bcda045e00270099749994d3afd279892424240c8", "cases": [
     ["S8-FINAL-01 current-main(009) → 008 → 010 upgrade","008 alone is immediately legal on a Slice 9 database and yields the union"],
     ["S8-FINAL-01 current-main(009) → 008 → 010 upgrade","official migrator SKIPs 009, APPLYs 008 then 010, and preserves Safety rows"]
   ] },
@@ -2253,7 +2260,17 @@
   "tests/db/problem-formulations-upgrade.test.ts": { "sourceSha256": "841bcc0072fac2126df9ad6199e0d14b714a7cf488219ead9b1bf2f01213557e", "cases": [
     ["slice 8 migration upgrade (populated 001-007)","applies 008 without losing legacy Case/Evidence data"]
   ] },
-  "tests/db/rls.test.ts": { "sourceSha256": "6e56de44e6b4eef54ac964f5943d444ee9304ed3714d8dff71a0bf5a525ace61", "cases": [
+  "tests/db/referral.test.ts": { "sourceSha256": "5281e71a2262afd8e435f266fb354f9eefd464a0289dd85869047e7dc6b502f6", "cases": [
+    ["Slice 35 migration 079 physical authority","enforces Family-scoped RLS for referrals and resources"],
+    ["Slice 35 migration 079 physical authority","enforces the append-only resource history"],
+    ["Slice 35 migration 079 physical authority","installs FORCE RLS, exact policies and least-privilege grants"],
+    ["Slice 35 migration 079 physical authority","makes a prior approval unavailable after an effective withdrawal is appended"],
+    ["Slice 35 migration 079 physical authority","rejects illegal initial state and direct illegal transitions"],
+    ["Slice 35 migration 079 physical authority","rejects referral events and audits that do not match the aggregate"],
+    ["Slice 35 migration 079 physical authority","rolls back a Referral version when its event or audit is missing"],
+    ["Slice 35 migration 079 physical authority","verifies only the currently effective exact resource in a live household scope"]
+  ] },
+  "tests/db/rls.test.ts": { "sourceSha256": "601e4ac6d069e991e0acdcffacd47d66bdb48230eff875ff1f9169ea4f4e45dd", "cases": [
     ["RLS","Family A context → cannot see Family B"],
     ["RLS","Slice 2: case policies are Family-scope only"],
     ["RLS","all business tables have ENABLE + FORCE RLS, including accounts"],
@@ -3354,6 +3371,58 @@
     ["Provenance (T033/T034)","different source coexists (no supersede)"],
     ["Provenance (T033/T034)","same source supersedes old RECORDED row"]
   ] },
+  "tests/domain/referral.test.ts": { "sourceSha256": "4186394aab2980fbc3e1abf7d850e99b24fa3a5a7f377251f9c14ba5face2f9c", "cases": [
+    ["Referral authorization seam (T3505)","allows the exact family manager for all four family actions"],
+    ["Referral authorization seam (T3505)","allows verified Staff EXCEPTION_SUPPORT without household membership"],
+    ["Referral authorization seam (T3505)","denies Staff actions without a verified exact-Case fact"],
+    ["Referral authorization seam (T3505)","denies family mutations without the exact referral id"],
+    ["Referral authorization seam (T3505)","denies non-manager members, guardians and cross-family targets"],
+    ["Referral authorization seam (T3505)","does not let a Staff fact authorize a family action"],
+    ["Referral authorization seam (T3505)","keeps the two purpose families separate"],
+    ["Referral authorization seam (T3505)","never composes Staff purpose with a household family context"],
+    ["Referral authorization seam (T3505)","requires manager and membership facts for the exact target Family"],
+    ["Referral evidence locator contract (T3504)","accepts an opaque three-part locator"],
+    ["Referral evidence locator contract (T3504)","accepts exactly 128 UTF-8 bytes and rejects 129"],
+    ["Referral evidence locator contract (T3504)","rejects control character with REFERRAL_EVIDENCE_INVALID"],
+    ["Referral evidence locator contract (T3504)","rejects empty part with REFERRAL_EVIDENCE_INVALID"],
+    ["Referral evidence locator contract (T3504)","rejects extra key with REFERRAL_EVIDENCE_INVALID"],
+    ["Referral evidence locator contract (T3504)","rejects missing part with REFERRAL_EVIDENCE_INVALID"],
+    ["Referral evidence locator contract (T3504)","rejects non-string with REFERRAL_EVIDENCE_INVALID"],
+    ["Referral evidence locator contract (T3504)","rejects space / free text with REFERRAL_EVIDENCE_INVALID"],
+    ["Referral evidence locator contract (T3504)","rejects url with REFERRAL_EVIDENCE_INVALID"],
+    ["Referral state graph (T3504)","ACCEPTED --ACCEPT--> REJECTED"],
+    ["Referral state graph (T3504)","ACCEPTED --DECLINE--> DECLINED"],
+    ["Referral state graph (T3504)","ACCEPTED --MARK_UNREACHABLE--> REJECTED"],
+    ["Referral state graph (T3504)","ACCEPTED --RECORD_CONNECTED--> REJECTED"],
+    ["Referral state graph (T3504)","ACCEPTED --RECORD_CONTACTED--> CONTACTED"],
+    ["Referral state graph (T3504)","CONNECTED --ACCEPT--> REJECTED"],
+    ["Referral state graph (T3504)","CONNECTED --DECLINE--> DECLINED"],
+    ["Referral state graph (T3504)","CONNECTED --MARK_UNREACHABLE--> REJECTED"],
+    ["Referral state graph (T3504)","CONNECTED --RECORD_CONNECTED--> REJECTED"],
+    ["Referral state graph (T3504)","CONNECTED --RECORD_CONTACTED--> REJECTED"],
+    ["Referral state graph (T3504)","CONTACTED --ACCEPT--> REJECTED"],
+    ["Referral state graph (T3504)","CONTACTED --DECLINE--> DECLINED"],
+    ["Referral state graph (T3504)","CONTACTED --MARK_UNREACHABLE--> UNREACHABLE"],
+    ["Referral state graph (T3504)","CONTACTED --RECORD_CONNECTED--> CONNECTED"],
+    ["Referral state graph (T3504)","CONTACTED --RECORD_CONTACTED--> REJECTED"],
+    ["Referral state graph (T3504)","CREATE is not a transition from any existing state"],
+    ["Referral state graph (T3504)","DECLINED --ACCEPT--> REJECTED"],
+    ["Referral state graph (T3504)","DECLINED --DECLINE--> REJECTED"],
+    ["Referral state graph (T3504)","DECLINED --MARK_UNREACHABLE--> REJECTED"],
+    ["Referral state graph (T3504)","DECLINED --RECORD_CONNECTED--> REJECTED"],
+    ["Referral state graph (T3504)","DECLINED --RECORD_CONTACTED--> REJECTED"],
+    ["Referral state graph (T3504)","PROPOSED --ACCEPT--> ACCEPTED"],
+    ["Referral state graph (T3504)","PROPOSED --DECLINE--> DECLINED"],
+    ["Referral state graph (T3504)","PROPOSED --MARK_UNREACHABLE--> REJECTED"],
+    ["Referral state graph (T3504)","PROPOSED --RECORD_CONNECTED--> REJECTED"],
+    ["Referral state graph (T3504)","PROPOSED --RECORD_CONTACTED--> REJECTED"],
+    ["Referral state graph (T3504)","UNREACHABLE --ACCEPT--> REJECTED"],
+    ["Referral state graph (T3504)","UNREACHABLE --DECLINE--> DECLINED"],
+    ["Referral state graph (T3504)","UNREACHABLE --MARK_UNREACHABLE--> REJECTED"],
+    ["Referral state graph (T3504)","UNREACHABLE --RECORD_CONNECTED--> REJECTED"],
+    ["Referral state graph (T3504)","UNREACHABLE --RECORD_CONTACTED--> REJECTED"],
+    ["Referral state graph (T3504)","has exactly the six frozen statuses"]
+  ] },
   "tests/domain/safety-authorization.test.ts": { "sourceSha256": "fa4ac47063cf4466a13870d8220e75223d5bf8306a1ab9a84e4391c28c5e1243", "cases": [
     ["Safety authorization vocabulary (T906)","denies Resolve for Family Manager / guardian / ordinary member / ordinary Account alone"],
     ["Safety authorization vocabulary (T906)","denies direct business authorization for CASE_ENTER_SAFETY_HOLD (Finding #14)"],
@@ -3776,7 +3845,7 @@
     ["switch-primary reason persistence (S7-II-M01)","persists a legal Unicode reason unchanged in both events and audit"],
     ["switch-primary reason persistence (S7-II-M01)","rejects U+0000 and isolated surrogates with 422 and zero writes"]
   ] },
-  "tests/integration/case-primary-switch-scope.test.ts": { "sourceSha256": "026e48e3d19d7d18d99a89ecb5d251492f6f1fcc552da339f1125ad6f780d917", "cases": [
+  "tests/integration/case-primary-switch-scope.test.ts": { "sourceSha256": "78a613b6121db6ea7d28fa97d06f95d590854151dc3fba23e5d5812402e29d50", "cases": [
     ["case primary switch scope (T730)","does not create out-of-scope tables or columns"],
     ["case primary switch scope (T730)","does not register any out-of-scope Case path"],
     ["case primary switch scope (T730)","keeps exactly one primary index per Family"],
@@ -4621,12 +4690,13 @@
     ["A/#2 Goal compliance includes the bound Digital Use target","blocks Goal Save after a bound non-participant target drifts to UNKNOWN"],
     ["A/#2 Goal compliance includes the bound Digital Use target","does not promote a parent observation of an active child to the child’s commitment"]
   ] },
-  "tests/integration/guard-scope.test.ts": { "sourceSha256": "9458c136271f3bf07eb926d45e555ef4c849616675f0c336285cfbb8bdd0f56f", "cases": [
+  "tests/integration/guard-scope.test.ts": { "sourceSha256": "6be59cbc32c319537adfdb70f95fef0405df6ebc5271e01e1d085d1c852a7e55", "cases": [
     ["Scope guard rejection (finding 7)","allows: dollar-quoted literal (literal is not DDL)"],
     ["Scope guard rejection (finding 7)","allows: single-quoted doubled quote (literal is not DDL)"],
     ["Scope guard rejection (finding 7)","allows: single-quoted literal (literal is not DDL)"],
     ["Scope guard rejection (finding 7)","allows: single-quoted literal (tasks) (literal is not DDL)"],
     ["Scope guard rejection (finding 7)","allows: tagged dollar-quoted literal (literal is not DDL)"],
+    ["Scope guard rejection (finding 7)","rejects direct Referral table access in the application layer"],
     ["Scope guard rejection (finding 7)","rejects family-scoped SQL inside apps/ (R4)"],
     ["Scope guard rejection (finding 7)","rejects: CREATE /* probe */\nUNLOGGED TABLE IF NOT EXISTS\n\"public\".\"evidence_items\""],
     ["Scope guard rejection (finding 7)","rejects: CREATE TABLE -- probe\nevidence_items"],
@@ -4647,6 +4717,8 @@
     ["Scope guard rejection (finding 7)","rejects: nested comment before TABLE"],
     ["Scope guard rejection (finding 7)","rejects: nested comment between TABLE and name"],
     ["Scope guard rejection (finding 7)","rejects: triple nested comment"],
+    ["Scope guard rejection (finding 7)","rejects: unadmitted CREATE TABLE referrals"],
+    ["Scope guard rejection (finding 7)","rejects: unadmitted CREATE TABLE support_resources"],
     ["Scope guard rejection (finding 7)","returns to PASS once every probe is removed"]
   ] },
   "tests/integration/http-security-boundary.test.ts": { "sourceSha256": "4ab85fd7bfdfd995ac93d0f1264fd77477d1095a8706cd43908b4b16058a3965", "cases": [
@@ -5572,6 +5644,32 @@
     ["Phase 5 / Production Readiness E — Startup & WeChat fail-closed boundary","keeps WeChat login strictly fail-closed on upstream failure in production"],
     ["Phase 5 / Production Readiness E — Startup & WeChat fail-closed boundary","matches Dockerfile runner Node patch version with root package.json and CI baseline"]
   ] },
+  "tests/integration/referral-openapi.test.ts": { "sourceSha256": "370519457c31803d7f49d4e031a013569e205064beb5d39161cc349227777bd2", "cases": [
+    ["Slice 35 Group I Referral route surface","declares only strict bodies and the frozen response statuses"],
+    ["Slice 35 Group I Referral route surface","keeps all three Staff Referral commands unwired in Group I"],
+    ["Slice 35 Group I Referral route surface","prepares strict Staff schemas without registering Staff handlers or prescribing attempt counts"],
+    ["Slice 35 Group I Referral route surface","registers exactly the four Group I user operations"]
+  ] },
+  "tests/integration/referral.test.ts": { "sourceSha256": "de31e5c2d6d6a4c479da6b6a60bb64fc3f41814af487c14a1b7dae1c03a9c82c", "cases": [
+    ["Slice 35 Group I user Referral HTTP","allows a currently admitted Referral while Safety Hold keeps the Case unchanged"],
+    ["Slice 35 Group I user Referral HTTP","creates, reads, accepts and declines with truthful receipts and ETags"],
+    ["Slice 35 Group I user Referral HTTP","decline remains lawful after refusal and does not resurrect or duplicate events"],
+    ["Slice 35 Group I user Referral HTTP","denies unauthenticated, non-member and cross-family access without leaking targets"],
+    ["Slice 35 Group I user Referral HTTP","does not authorize a participant or family member as the Case manager"],
+    ["Slice 35 Group I user Referral HTTP","enforces case and referral expected versions"],
+    ["Slice 35 Group I user Referral HTTP","production defaults to an unavailable resource source"],
+    ["Slice 35 Group I user Referral HTTP","rejects non-current, withdrawn and non-test-provenance resources"],
+    ["Slice 35 Group I user Referral HTTP","rejects unknown referrals and strict-body violations"],
+    ["Slice 35 Group I user Referral HTTP","replays an identical request and rejects a same-key different payload"],
+    ["Slice 35 Group I user Referral HTTP","replays the original CREATE receipt after an actual Case version advance"],
+    ["Slice 35 Group I user Referral HTTP","requires the exact approved Case scope and distinguishes a truly empty history"],
+    ["Slice 35 Group I user Referral HTTP","retains truthful history, blocks offer replays and permits refusal after source withdrawal"],
+    ["Slice 35 Group I user Referral HTTP","rolls back the entire acceptance when business_audit_events rejects its write"],
+    ["Slice 35 Group I user Referral HTTP","rolls back the entire acceptance when case_events rejects its write"],
+    ["Slice 35 Group I user Referral HTTP","rolls back the entire acceptance when idempotency_keys rejects its write"],
+    ["Slice 35 Group I user Referral HTTP","uses the current offer policy and withholds details or replays when policy applicability is unknown"],
+    ["Slice 35 Group I user Referral HTTP","waits for current account authority and suppresses a committed receipt after epoch revocation"]
+  ] },
   "tests/integration/runtime-env.test.ts": { "sourceSha256": "cff375cc959a5be6f72b80500bc7013a2f2bf6e1ba948393dc50a757f5098b72", "cases": [
     ["Production runtime env boundary (F1)","participation TTL runtime accepts the same integer-like coercion as env schema"],
     ["Production runtime env boundary (F1)","participation invite secret uses UTF-8 byte length at the real runtime boundary"],
@@ -5673,7 +5771,7 @@
     ["AUTH-007/AUTH-008 production Safety resolver staff authority","serializes a concurrent reviewer Account disable after final authority validation"],
     ["AUTH-007/AUTH-008 production Safety resolver staff authority","uses wall-clock authority validity at the actual ResolveRisk transition"]
   ] },
-  "tests/integration/safety-scope-negative.test.ts": { "sourceSha256": "99679d4e0b0a935fd494bf1ae626725f9fe4bbd82e0792d4c1eb1ae759adda80", "cases": [
+  "tests/integration/safety-scope-negative.test.ts": { "sourceSha256": "407265611cf61df5e0e8f89c110722f424f769de8f251a0fc4a8b86a376ced2b", "cases": [
     ["T918 executable scope negatives","adds no forbidden database object"],
     ["T918 executable scope negatives","has no Safety current-state column on risk_events (cases.status stays the only truth)"],
     ["T918 executable scope negatives","keeps exactly one formal entry and one formal exit in production code"],

@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "changeId": "035-referral-foundation-group-i",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "035-referral-foundation",
+      "specPath": "specs/035-referral-foundation",
+      "implementationPaths": [
+        "apps/server/api/src/app.ts",
+        "apps/server/api/src/authz.ts",
+        "apps/server/api/src/plugins/error-handler.ts",
+        "apps/server/api/src/routes/referrals.ts",
+        "apps/server/api/src/services/referrals.ts",
+        "db/migrations/079_referral_foundation.sql",
+        "db/schema/index.ts",
+        "packages/authorization/src/authorize.ts",
+        "packages/contracts/src/referral-schemas.ts",
+        "packages/domain/src/idempotency.ts",
+        "packages/domain/src/index.ts",
+        "packages/domain/src/referral-schema.ts",
+        "packages/domain/src/referral.ts"
+      ]
+    }
+  ]
+}

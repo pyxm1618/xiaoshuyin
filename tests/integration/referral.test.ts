@@ -1,0 +1,678 @@
+/**
+ * Slice 35 Group I — real authenticated HTTP for user Referral paths.
+ *
+ * Real PostgreSQL 18, real runtime role/RLS, real sessions and real
+ * transactions. The TEST-provenance resource source is injected only here.
+ */
+import { randomUUID } from 'node:crypto';
+import pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildApp } from '../../apps/server/api/src/app.js';
+import { auth, commandHeaders, createConsentRequest, createFamily, createMember, grantConsent, loginWithLabel } from '../setup/api.js';
+import { createCase } from '../setup/participation.js';
+import { createGoalResponsibilityTestDatabase } from '../setup/goal-responsibility-database.js';
+import {
+  publishReferralOfferPolicy,
+  referralFixtureResource,
+  referralTestResourceSource,
+  seedReferralResources,
+  seedReferralResourceScope,
+  withdrawReferralTestResource,
+} from '../support/referral-source.js';
+
+const TEST_SESSION_SECRET = 'slice35-referral-integration-session-secret!';
+
+let closeDatabase: (() => Promise<void>) | undefined;
+let app: Awaited<ReturnType<typeof buildApp>>;
+let productionApp: Awaited<ReturnType<typeof buildApp>>;
+let adminPool: pg.Pool;
+let migrator: pg.Client;
+
+beforeAll(async () => {
+  process.env['SESSION_SECRET'] = TEST_SESSION_SECRET;
+  closeDatabase = await createGoalResponsibilityTestDatabase();
+  migrator = new pg.Client({ connectionString: process.env['MIGRATION_DATABASE_URL'] });
+  await migrator.connect();
+  await seedReferralResources(migrator);
+  await publishReferralOfferPolicy(migrator);
+  app = await buildApp({
+    referral: { resourceSource: referralTestResourceSource },
+  });
+  await app.ready();
+  productionApp = await buildApp();
+  await productionApp.ready();
+  adminPool = new pg.Pool({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] });
+});
+
+afterAll(async () => {
+  await productionApp?.close();
+  await app?.close();
+  await adminPool?.end();
+  await migrator?.end();
+  await closeDatabase?.();
+});
+
+interface Scenario {
+  token: string;
+  accountId: string;
+  personId: string;
+  familyId: string;
+  caseId: string;
+  caseVersion: number;
+}
+
+async function newScenario(
+  target: Awaited<ReturnType<typeof buildApp>> = app,
+  region?: string
+): Promise<Scenario> {
+  const label = randomUUID();
+  const manager = await loginWithLabel(target, `s35-${label}`);
+  const family = await createFamily(target, manager.token, label);
+  expect(family.statusCode, family.body).toBe(201);
+  const created = await createCase(target, manager.token, label);
+  expect(created.statusCode, created.body).toBe(201);
+  const body = created.json() as { id: string; version: number };
+  const familyId = family.json().id as string;
+  await seedReferralResourceScope(migrator, { caseId: body.id, familyId, ...(region ? { region } : {}) });
+  return {
+    token: manager.token,
+    accountId: manager.accountId,
+    personId: manager.personId,
+    familyId,
+    caseId: body.id,
+    caseVersion: body.version,
+  };
+}
+
+function createHeaders(
+  token: string,
+  caseVersion: number,
+  key = `s35-create-${randomUUID()}`
+) {
+  return {
+    ...commandHeaders(token, key),
+    'if-match': `"case-v${caseVersion}"`,
+  };
+}
+
+function referralHeaders(
+  token: string,
+  version: number,
+  key = `s35-ref-${randomUUID()}`
+) {
+  return {
+    ...commandHeaders(token, key),
+    'if-match': `"referral-v${version}"`,
+  };
+}
+
+function resourceBody(key: string) {
+  const resource = referralFixtureResource(key);
+  return {
+    resourceId: resource.resourceId,
+    resourceVersion: resource.resourceVersion,
+  };
+}
+
+async function createReferral(
+  scenario: Scenario,
+  key = 'approved-current',
+  headers = createHeaders(scenario.token, scenario.caseVersion)
+) {
+  return app.inject({
+    method: 'POST',
+    url: `/api/v1/cases/${scenario.caseId}/referrals`,
+    headers,
+    payload: resourceBody(key),
+  });
+}
+
+function statusCounts(caseId: string) {
+  return adminPool.query<{
+    referrals: string;
+    events: string;
+    audits: string;
+    idempotency: string;
+  }>(
+    `SELECT
+       (SELECT count(*) FROM referrals WHERE case_id = $1) AS referrals,
+       (SELECT count(*) FROM case_events
+         WHERE case_id = $1 AND event_type LIKE 'REFERRAL_%') AS events,
+       (SELECT count(*) FROM business_audit_events
+         WHERE resource_type = 'REFERRAL') AS audits,
+       (SELECT count(*) FROM idempotency_keys
+         WHERE command_type LIKE 'REFERRAL_%') AS idempotency`,
+    [caseId]
+  );
+}
+
+describe('Slice 35 Group I user Referral HTTP', () => {
+  it('creates, reads, accepts and declines with truthful receipts and ETags', async () => {
+    const scenario = await newScenario();
+    const created = await createReferral(scenario);
+    expect(created.statusCode, created.body).toBe(201);
+    expect(created.headers['etag']).toBe('"referral-v1"');
+    expect(created.headers['cache-control']).toBe('no-store');
+    const receipt = created.json() as {
+      id: string;
+      caseId: string;
+      status: string;
+      version: number;
+      recordedAt: string;
+    };
+    expect(receipt).toMatchObject({
+      caseId: scenario.caseId,
+      status: 'PROPOSED',
+      version: 1,
+    });
+    expect(receipt.id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(Number.isNaN(Date.parse(receipt.recordedAt))).toBe(false);
+
+    const before = (await statusCounts(scenario.caseId)).rows[0];
+    const list = await app.inject({
+      method: 'GET',
+      url: `/api/v1/cases/${scenario.caseId}/referrals`,
+      headers: auth(scenario.token),
+    });
+    expect(list.statusCode, list.body).toBe(200);
+    expect(list.headers['cache-control']).toBe('no-store');
+    const listed = list.json() as {
+      resultKind: string;
+      items: Array<Record<string, unknown>>;
+    };
+    expect(listed.resultKind).toBe('COMPLETE');
+    expect(listed.items).toHaveLength(1);
+    expect(listed.items[0]).toMatchObject({
+      id: receipt.id,
+      status: 'PROPOSED',
+      version: 1,
+      resource: {
+        resourceId: referralFixtureResource('approved-current').resourceId,
+        resourceVersion: 1,
+        availability: 'CURRENT',
+        displayName: 'Technical Test Support A',
+        contactPath: 'test-channel:referral-a',
+      },
+    });
+    const after = (await statusCounts(scenario.caseId)).rows[0];
+    expect(after).toEqual(before);
+
+    const accepted = await app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${scenario.caseId}/referrals/${receipt.id}/accept`,
+      headers: referralHeaders(scenario.token, 1),
+      payload: {},
+    });
+    expect(accepted.statusCode, accepted.body).toBe(200);
+    expect(accepted.headers['etag']).toBe('"referral-v2"');
+    expect(accepted.json()).toMatchObject({ status: 'ACCEPTED', version: 2 });
+
+    const declined = await app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${scenario.caseId}/referrals/${receipt.id}/decline`,
+      headers: referralHeaders(scenario.token, 2),
+      payload: {},
+    });
+    expect(declined.statusCode, declined.body).toBe(200);
+    expect(declined.headers['etag']).toBe('"referral-v3"');
+    expect(declined.json()).toMatchObject({ status: 'DECLINED', version: 3 });
+
+    const caseRow = await adminPool.query<{ version: number; status: string }>(
+      'SELECT version, status FROM cases WHERE id = $1',
+      [scenario.caseId]
+    );
+    expect(caseRow.rows[0]).toEqual({
+      version: scenario.caseVersion,
+      status: 'OPEN',
+    });
+  });
+
+  it('replays an identical request and rejects a same-key different payload', async () => {
+    const scenario = await newScenario();
+    const key = `s35-replay-${randomUUID()}`;
+    const headers = createHeaders(scenario.token, scenario.caseVersion, key);
+    const first = await createReferral(scenario, 'approved-current', headers);
+    expect(first.statusCode, first.body).toBe(201);
+    const second = await createReferral(scenario, 'approved-current', headers);
+    expect(second.statusCode, second.body).toBe(201);
+    expect(second.json()).toEqual(first.json());
+    expect(second.headers['etag']).toBe('"referral-v1"');
+
+    const mismatch = await createReferral(scenario, 'approved-current-alternative', headers);
+    expect(mismatch.statusCode, mismatch.body).toBe(409);
+    expect(mismatch.json()).toMatchObject({ code: 'IDEMPOTENCY_PAYLOAD_MISMATCH' });
+
+    const rows = await adminPool.query<{ count: string }>(
+      `SELECT count(*) FROM referrals WHERE case_id = $1`,
+      [scenario.caseId]
+    );
+    expect(rows.rows[0]?.count).toBe('1');
+  });
+
+  it('replays the original CREATE receipt after an actual Case version advance', async () => {
+    const scenario = await newScenario();
+    const headers = createHeaders(scenario.token, scenario.caseVersion);
+    const first = await createReferral(scenario, 'approved-current', headers);
+    expect(first.statusCode, first.body).toBe(201);
+
+    const other = await createCase(app, scenario.token, 'switch-target');
+    expect(other.statusCode, other.body).toBe(201);
+    const switched = await app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${other.json().id}/switch-primary`,
+      headers: commandHeaders(scenario.token),
+      payload: {
+        reason: 'Group I replay verification',
+        expectedPrimaryCaseId: scenario.caseId,
+        expectedPrimaryVersion: scenario.caseVersion,
+      },
+    });
+    expect(switched.statusCode, switched.body).toBe(200);
+    const version = await adminPool.query('SELECT version FROM cases WHERE id = $1', [scenario.caseId]);
+    expect(version.rows[0]?.version).toBeGreaterThan(scenario.caseVersion);
+
+    const before = (await statusCounts(scenario.caseId)).rows[0];
+    const replay = await createReferral(scenario, 'approved-current', headers);
+    expect(replay.statusCode, replay.body).toBe(201);
+    expect(replay.json()).toEqual(first.json());
+    expect(replay.headers['etag']).toBe(first.headers['etag']);
+    expect((await statusCounts(scenario.caseId)).rows[0]).toEqual(before);
+
+    const newCommand = await createReferral(scenario);
+    expect(newCommand.statusCode, newCommand.body).toBe(409);
+    expect(newCommand.json().code).toBe('STALE_CASE_VERSION');
+  });
+
+  it('enforces case and referral expected versions', async () => {
+    const scenario = await newScenario();
+    const staleCase = await createReferral(
+      scenario,
+      'approved-current',
+      createHeaders(scenario.token, scenario.caseVersion + 1)
+    );
+    expect(staleCase.statusCode, staleCase.body).toBe(409);
+    expect(staleCase.json()).toMatchObject({ code: 'STALE_CASE_VERSION' });
+
+    const created = await createReferral(scenario);
+    expect(created.statusCode, created.body).toBe(201);
+    const id = (created.json() as { id: string }).id;
+
+    const staleReferral = await app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${scenario.caseId}/referrals/${id}/accept`,
+      headers: referralHeaders(scenario.token, 2),
+      payload: {},
+    });
+    expect(staleReferral.statusCode, staleReferral.body).toBe(409);
+    expect(staleReferral.json()).toMatchObject({
+      code: 'REFERRAL_VERSION_CONFLICT',
+    });
+
+    const malformed = await app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${scenario.caseId}/referrals/${id}/accept`,
+      headers: { ...commandHeaders(scenario.token), 'if-match': 'referral-v2' },
+      payload: {},
+    });
+    expect(malformed.statusCode, malformed.body).toBe(422);
+  });
+
+  it('rejects non-current, withdrawn and non-test-provenance resources', async () => {
+    const scenario = await newScenario();
+    for (const key of ['expired', 'withdrawn', 'approved-provenance', 'unverified-source', 'approved-current-v2']) {
+      const res = await createReferral(scenario, key);
+      expect(res.statusCode, `${key}: ${res.body}`).toBe(409);
+      expect(res.json()).toMatchObject({ code: 'REFERRAL_RESOURCE_UNAVAILABLE' });
+    }
+    const unknownVersion = await createReferral(
+      scenario,
+      'approved-current',
+      createHeaders(scenario.token, scenario.caseVersion)
+    );
+    expect(unknownVersion.statusCode).toBe(201);
+
+    const wrongVersion = await app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${scenario.caseId}/referrals`,
+      headers: createHeaders(scenario.token, scenario.caseVersion),
+      payload: {
+        resourceId: referralFixtureResource('approved-current').resourceId,
+        resourceVersion: 9,
+      },
+    });
+    expect(wrongVersion.statusCode, wrongVersion.body).toBe(409);
+    expect(wrongVersion.json()).toMatchObject({
+      code: 'REFERRAL_RESOURCE_UNAVAILABLE',
+    });
+  });
+
+  it('requires the exact approved Case scope and distinguishes a truly empty history', async () => {
+    const scenario = await newScenario(app, 'TEST_REGION_NOT_COVERED');
+    const request = await createConsentRequest(app, scenario.token, 's35-unrelated-onboarding');
+    expect(request.statusCode, request.body).toBe(201);
+    const grant = await grantConsent(app, scenario.token, 's35-unrelated-onboarding', request.json().requestId);
+    expect(grant.json().decision).toBe('GRANTED');
+    const child = await createMember(app, scenario.token, scenario.familyId, 's35-related-child', {
+      ageBand: 'UNDER_14', ageBandSource: 'GUARDIAN_RELAY', guardianConsentId: grant.json().id,
+    });
+    expect(child.statusCode, child.body).toBe(201);
+    const denied = await createReferral(scenario);
+    expect(denied.statusCode, denied.body).toBe(409);
+    const list = await app.inject({
+      method: 'GET', url: `/api/v1/cases/${scenario.caseId}/referrals`, headers: auth(scenario.token),
+    });
+    expect(list.statusCode, list.body).toBe(200);
+    expect(list.json()).toEqual({ resultKind: 'COMPLETE', items: [] });
+  });
+
+  it('retains truthful history, blocks offer replays and permits refusal after source withdrawal', async () => {
+    const scenario = await newScenario();
+    const headers = createHeaders(scenario.token, scenario.caseVersion);
+    const created = await createReferral(scenario, 'approved-to-withdraw', headers);
+    expect(created.statusCode, created.body).toBe(201);
+    const id = created.json().id;
+    const before = (await statusCounts(scenario.caseId)).rows[0];
+    await withdrawReferralTestResource(migrator, 'approved-to-withdraw');
+
+    const replay = await createReferral(scenario, 'approved-to-withdraw', headers);
+    expect(replay.statusCode, replay.body).toBe(409);
+    const accept = await app.inject({
+      method: 'POST', url: `/api/v1/cases/${scenario.caseId}/referrals/${id}/accept`,
+      headers: referralHeaders(scenario.token, 1), payload: {},
+    });
+    expect(accept.statusCode, accept.body).toBe(409);
+    expect(accept.json().code).toBe('REFERRAL_RESOURCE_UNAVAILABLE');
+    const read = await app.inject({
+      method: 'GET', url: `/api/v1/cases/${scenario.caseId}/referrals`, headers: auth(scenario.token),
+    });
+    expect(read.statusCode, read.body).toBe(200);
+    expect(read.json()).toEqual({ resultKind: 'COMPLETE', items: [{
+      id, status: 'PROPOSED', version: 1, recordedAt: created.json().recordedAt,
+      resource: { ...resourceBody('approved-to-withdraw'), availability: 'UNAVAILABLE' },
+    }] });
+    expect((await statusCounts(scenario.caseId)).rows[0]).toEqual(before);
+
+    const decline = await app.inject({
+      method: 'POST', url: `/api/v1/cases/${scenario.caseId}/referrals/${id}/decline`,
+      headers: referralHeaders(scenario.token, 1), payload: {},
+    });
+    expect(decline.statusCode, decline.body).toBe(200);
+    expect(decline.json()).toMatchObject({ status: 'DECLINED', version: 2 });
+  });
+
+  it('uses the current offer policy and withholds details or replays when policy applicability is unknown', async () => {
+    const scenario = await newScenario();
+    const headers = createHeaders(scenario.token, scenario.caseVersion);
+    const created = await createReferral(scenario, 'approved-current', headers);
+    expect(created.statusCode, created.body).toBe(201);
+    await publishReferralOfferPolicy(migrator, { expectedVersion: 1, version: 2, applicability: 'UNKNOWN' });
+    try {
+      const failed = await createReferral(scenario, 'approved-current', headers);
+      expect(failed.statusCode, failed.body).toBe(503);
+      expect(failed.json().code).toBe('DEPENDENCY_UNAVAILABLE');
+      const result = await app.inject({
+        method: 'GET', url: `/api/v1/cases/${scenario.caseId}/referrals`, headers: auth(scenario.token),
+      });
+      expect(result.statusCode, result.body).toBe(200);
+      expect(result.json().items[0].resource).toEqual({ ...resourceBody('approved-current'), availability: 'UNKNOWN' });
+      const refused = await app.inject({
+        method: 'POST', url: `/api/v1/cases/${scenario.caseId}/referrals/${created.json().id}/decline`,
+        headers: referralHeaders(scenario.token, 1), payload: {},
+      });
+      expect(refused.statusCode, refused.body).toBe(200);
+    } finally {
+      await publishReferralOfferPolicy(migrator, { expectedVersion: 2, version: 3 });
+    }
+  });
+
+  it('production defaults to an unavailable resource source', async () => {
+    const scenario = await newScenario(productionApp);
+    const res = await productionApp.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${scenario.caseId}/referrals`,
+      headers: createHeaders(scenario.token, scenario.caseVersion),
+      payload: resourceBody('approved-current'),
+    });
+    expect(res.statusCode, res.body).toBe(409);
+    expect(res.json()).toMatchObject({ code: 'REFERRAL_RESOURCE_UNAVAILABLE' });
+  });
+
+  it('decline remains lawful after refusal and does not resurrect or duplicate events', async () => {
+    const scenario = await newScenario();
+    const created = await createReferral(scenario);
+    const id = (created.json() as { id: string }).id;
+
+    const declined = await app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${scenario.caseId}/referrals/${id}/decline`,
+      headers: referralHeaders(scenario.token, 1),
+      payload: {},
+    });
+    expect(declined.statusCode, declined.body).toBe(200);
+    expect(declined.json()).toMatchObject({ status: 'DECLINED', version: 2 });
+
+    const eventsBefore = await adminPool.query<{ count: string }>(
+      `SELECT count(*) FROM case_events
+        WHERE case_id = $1 AND event_type LIKE 'REFERRAL_%'`,
+      [scenario.caseId]
+    );
+    const repeated = await app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${scenario.caseId}/referrals/${id}/decline`,
+      headers: referralHeaders(scenario.token, 2),
+      payload: {},
+    });
+    expect(repeated.statusCode, repeated.body).toBe(200);
+    expect(repeated.json()).toMatchObject({ status: 'DECLINED', version: 2 });
+    const eventsAfter = await adminPool.query<{ count: string }>(
+      `SELECT count(*) FROM case_events
+        WHERE case_id = $1 AND event_type LIKE 'REFERRAL_%'`,
+      [scenario.caseId]
+    );
+    expect(eventsAfter.rows[0]?.count).toBe(eventsBefore.rows[0]?.count);
+
+    const acceptAfter = await app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${scenario.caseId}/referrals/${id}/accept`,
+      headers: referralHeaders(scenario.token, 2),
+      payload: {},
+    });
+    expect(acceptAfter.statusCode, acceptAfter.body).toBe(409);
+    expect(acceptAfter.json()).toMatchObject({ code: 'REFERRAL_STATE_CONFLICT' });
+  });
+
+  it('denies unauthenticated, non-member and cross-family access without leaking targets', async () => {
+    const scenario = await newScenario();
+    const created = await createReferral(scenario);
+    const id = (created.json() as { id: string }).id;
+
+    const anonymous = await app.inject({
+      method: 'GET',
+      url: `/api/v1/cases/${scenario.caseId}/referrals`,
+    });
+    expect(anonymous.statusCode).toBe(401);
+    expect(anonymous.headers['cache-control']).toBe('no-store');
+
+    const outsider = await newScenario();
+    const foreignList = await app.inject({
+      method: 'GET',
+      url: `/api/v1/cases/${scenario.caseId}/referrals`,
+      headers: auth(outsider.token),
+    });
+    expect(foreignList.statusCode, foreignList.body).toBe(404);
+    expect(foreignList.json()).toMatchObject({ code: 'CASE_NOT_FOUND' });
+
+    const foreignAccept = await app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${scenario.caseId}/referrals/${id}/accept`,
+      headers: referralHeaders(outsider.token, 1),
+      payload: {},
+    });
+    expect(foreignAccept.statusCode, foreignAccept.body).toBe(404);
+    expect(foreignAccept.json()).toMatchObject({ code: 'CASE_NOT_FOUND' });
+
+    const foreignCreate = await app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${scenario.caseId}/referrals`,
+      headers: createHeaders(outsider.token, outsider.caseVersion),
+      payload: resourceBody('approved-current'),
+    });
+    expect(foreignCreate.statusCode, foreignCreate.body).toBe(404);
+    expect(foreignCreate.json()).toMatchObject({ code: 'CASE_NOT_FOUND' });
+  });
+
+  it('does not authorize a participant or family member as the Case manager', async () => {
+    const scenario = await newScenario();
+    const member = await loginWithLabel(app, 'member-without-referral-authority');
+    await adminPool.query('INSERT INTO family_members (family_id, person_id) VALUES ($1, $2)', [scenario.familyId, member.personId]);
+    const result = await app.inject({
+      method: 'GET', url: `/api/v1/cases/${scenario.caseId}/referrals`, headers: auth(member.token),
+    });
+    expect(result.statusCode, result.body).toBe(403);
+    expect(result.headers['cache-control']).toBe('no-store');
+  });
+
+  it('allows a currently admitted Referral while Safety Hold keeps the Case unchanged', async () => {
+    const scenario = await newScenario();
+    await adminPool.query("UPDATE cases SET status = 'SAFETY_HOLD', version = version + 1 WHERE id = $1", [scenario.caseId]);
+    const query = 'SELECT status, phase, version, is_primary, updated_at FROM cases WHERE id = $1';
+    const before = (await adminPool.query(query, [scenario.caseId])).rows[0];
+    expect(before.status).toBe('SAFETY_HOLD');
+    const created = await createReferral(scenario, 'approved-current', createHeaders(scenario.token, before.version));
+    expect(created.statusCode, created.body).toBe(201);
+    const result = await app.inject({
+      method: 'POST', url: `/api/v1/cases/${scenario.caseId}/referrals/${created.json().id}/accept`,
+      headers: referralHeaders(scenario.token, 1), payload: {},
+    });
+    expect(result.statusCode, result.body).toBe(200);
+    expect((await adminPool.query(query, [scenario.caseId])).rows[0]).toEqual(before);
+  });
+
+  it('waits for current account authority and suppresses a committed receipt after epoch revocation', async () => {
+    const scenario = await newScenario();
+    const headers = createHeaders(scenario.token, scenario.caseVersion);
+    const first = await createReferral(scenario, 'approved-current', headers);
+    expect(first.statusCode, first.body).toBe(201);
+    const before = (await statusCounts(scenario.caseId)).rows[0];
+
+    const revoker = await adminPool.connect();
+    const backend = (await revoker.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!;
+    let replay: ReturnType<typeof createReferral> | undefined;
+    try {
+      await revoker.query('BEGIN');
+      await revoker.query('UPDATE accounts SET session_epoch = session_epoch + 1 WHERE id = $1', [scenario.accountId]);
+      replay = createReferral(scenario, 'approved-current', headers);
+      const deadline = Date.now() + 5_000;
+      let waiting = false;
+      while (!waiting && Date.now() < deadline) {
+        const state = await adminPool.query<{ waiting: boolean }>(
+          `SELECT EXISTS (
+             SELECT 1 FROM pg_stat_activity
+              WHERE usename = 'xiaoshuyin_app' AND $1 = ANY(pg_blocking_pids(pid))
+           ) AS waiting`, [backend.pid]
+        );
+        waiting = state.rows[0]!.waiting;
+        if (!waiting) await new Promise((resume) => setTimeout(resume, 10));
+      }
+      expect(waiting).toBe(true);
+      await revoker.query('COMMIT');
+    } finally {
+      await revoker.query('ROLLBACK');
+      revoker.release();
+      await replay;
+    }
+    const result = await replay;
+    expect(result?.statusCode, result?.body).toBe(401);
+    expect(result?.headers['etag']).toBeUndefined();
+    expect((await statusCounts(scenario.caseId)).rows[0]).toEqual(before);
+  });
+
+  it.each([
+    ['case_events', "NEW.event_type = 'REFERRAL_ACCEPTED'"],
+    ['business_audit_events', "NEW.event_type = 'REFERRAL_ACCEPTED'"],
+    ['idempotency_keys', "NEW.command_type = 'REFERRAL_ACCEPT'"],
+  ])('rolls back the entire acceptance when %s rejects its write', async (table, predicate) => {
+    const scenario = await newScenario();
+    const created = await createReferral(scenario);
+    expect(created.statusCode, created.body).toBe(201);
+    const referralId = created.json().id;
+    const before = (await statusCounts(scenario.caseId)).rows[0];
+    const headers = referralHeaders(scenario.token, 1);
+    const accept = () => app.inject({
+      method: 'POST', url: `/api/v1/cases/${scenario.caseId}/referrals/${referralId}/accept`,
+      headers, payload: {},
+    });
+
+    await adminPool.query(`CREATE FUNCTION public.referral_test_reject_write() RETURNS trigger
+      LANGUAGE plpgsql AS $function$ BEGIN
+        RAISE EXCEPTION 'REFERRAL_TEST_WRITE_REJECTED';
+      END $function$`);
+    let triggerInstalled = false;
+    try {
+      await adminPool.query(`CREATE TRIGGER referral_test_reject_write BEFORE INSERT ON public.${table}
+        FOR EACH ROW WHEN (${predicate}) EXECUTE FUNCTION public.referral_test_reject_write()`);
+      triggerInstalled = true;
+      const failed = await accept();
+      expect(failed.statusCode, failed.body).toBe(500);
+      expect(failed.json()).toEqual({ code: 'INTERNAL_ERROR', message: 'An internal error occurred' });
+      expect((await statusCounts(scenario.caseId)).rows[0]).toEqual(before);
+      const referral = await adminPool.query('SELECT status, version FROM referrals WHERE id = $1', [referralId]);
+      expect(referral.rows).toEqual([{ status: 'PROPOSED', version: 1 }]);
+    } finally {
+      if (triggerInstalled) await adminPool.query(`DROP TRIGGER referral_test_reject_write ON public.${table}`);
+      await adminPool.query('DROP FUNCTION public.referral_test_reject_write()');
+    }
+
+    const retried = await accept();
+    expect(retried.statusCode, retried.body).toBe(200);
+    expect(retried.json()).toMatchObject({ status: 'ACCEPTED', version: 2 });
+    const after = (await statusCounts(scenario.caseId)).rows[0]!;
+    expect(after.referrals).toBe(before?.referrals);
+    for (const effect of ['events', 'audits', 'idempotency'] as const) {
+      expect(Number(after[effect]) - Number(before?.[effect])).toBe(1);
+    }
+  });
+
+  it('rejects unknown referrals and strict-body violations', async () => {
+    const scenario = await newScenario();
+    const unknownId = randomUUID();
+    const missing = await app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${scenario.caseId}/referrals/${unknownId}/accept`,
+      headers: referralHeaders(scenario.token, 1),
+      payload: {},
+    });
+    expect(missing.statusCode, missing.body).toBe(404);
+    expect(missing.json()).toMatchObject({ code: 'REFERRAL_NOT_FOUND' });
+
+    const extra = await app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${scenario.caseId}/referrals/${unknownId}/accept`,
+      headers: referralHeaders(scenario.token, 1),
+      payload: { status: 'ACCEPTED' },
+    });
+    expect(extra.statusCode, extra.body).toBe(422);
+
+    const malformed = await app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${scenario.caseId}/referrals`,
+      headers: {
+        ...createHeaders(scenario.token, scenario.caseVersion),
+        'content-type': 'application/json',
+      },
+      payload: '{"resourceId":',
+    });
+    expect(malformed.statusCode, malformed.body).toBe(422);
+    expect(malformed.headers['cache-control']).toBe('no-store');
+
+    const empty = await app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${scenario.caseId}/referrals/${unknownId}/decline`,
+      headers: { ...referralHeaders(scenario.token, 1), 'content-type': 'application/json' },
+      payload: '',
+    });
+    expect(empty.statusCode, empty.body).toBe(422);
+    expect(empty.json().code).toBe('VALIDATION_ERROR');
+    expect(empty.headers['cache-control']).toBe('no-store');
+  });
+});

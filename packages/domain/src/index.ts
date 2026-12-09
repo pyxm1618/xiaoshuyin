@@ -88,3 +88,9 @@ export * from './intervention-eligibility.js';
 export * from './professional-knowledge.js';
 
 export * from './professional-knowledge-repository.js';
+
+// Slice 35 — Referral domain commands, legal graph and bounded source seams.
+// Low-level referral persistence helpers stay package-internal; only the six
+// frozen command entrypoints and read/source contracts are exported.
+export * from './referral-schema.js';
+export * from './referral.js';
