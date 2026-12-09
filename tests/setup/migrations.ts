@@ -112,6 +112,10 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   const candidateInsertMigration = '063_intervention_definition_candidate_insert.sql';
   const publicationUseMigration = '072_professional_publication_use_guard.sql';
   const expectedReferralPolicies = [
+    ['accounts_runtime_referral_staff_self_read', 'accounts', 'PERMISSIVE', ['xiaoshuyin_app'], 'SELECT'],
+    ['cases_referral_staff_lock_read', 'cases', 'PERMISSIVE', ['xiaoshuyin_migrator'], 'SELECT'],
+    ['cases_referral_staff_lock', 'cases', 'PERMISSIVE', ['xiaoshuyin_migrator'], 'UPDATE'],
+    ['staff_assignments_referral_case_lock', 'staff_assignments', 'PERMISSIVE', ['xiaoshuyin_migrator'], 'SELECT'],
     ['audit_staff_referral_history_read', 'business_audit_events', 'PERMISSIVE', ['xiaoshuyin_app'], 'SELECT'],
     ['case_events_staff_referral_history_read', 'case_events', 'PERMISSIVE', ['xiaoshuyin_app'], 'SELECT'],
     ['audit_staff_referral_insert', 'business_audit_events', 'PERMISSIVE', ['xiaoshuyin_app'], 'INSERT'],

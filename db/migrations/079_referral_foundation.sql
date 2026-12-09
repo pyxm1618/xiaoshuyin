@@ -852,6 +852,13 @@ LANGUAGE sql STABLE AS $function$
   END
 $function$;
 
+CREATE POLICY accounts_runtime_referral_staff_self_read ON accounts
+  FOR SELECT TO xiaoshuyin_app
+  USING (
+    app_current_purpose() = 'REFERRAL_EXCEPTION_SUPPORT'
+    AND id = app_account_id()
+  );
+
 CREATE FUNCTION app.staff_referral_case_authorized(p_case_id uuid)
 RETURNS boolean
 LANGUAGE sql
@@ -900,6 +907,57 @@ $function$;
 REVOKE ALL ON FUNCTION app.staff_referral_case_authorized(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app.staff_referral_case_authorized(uuid) TO xiaoshuyin_app;
 
+-- The Case lock is acquired by the migration owner through a bounded
+-- function. The runtime role receives no additional Case read or write policy.
+CREATE POLICY staff_assignments_referral_case_lock ON staff_assignments
+  FOR SELECT TO xiaoshuyin_migrator
+  USING (
+    session_user = 'xiaoshuyin_app'
+    AND app_current_purpose() = 'REFERRAL_EXCEPTION_SUPPORT'
+    AND account_id = app_account_id()
+    AND person_id = app_person_id()
+    AND capability = 'EXCEPTION_SUPPORT'
+  );
+
+CREATE POLICY cases_referral_staff_lock_read ON cases
+  FOR SELECT TO xiaoshuyin_migrator
+  USING (session_user = 'xiaoshuyin_app' AND app.staff_referral_case_authorized(id));
+
+CREATE POLICY cases_referral_staff_lock ON cases
+  FOR UPDATE TO xiaoshuyin_migrator
+  USING (session_user = 'xiaoshuyin_app' AND app.staff_referral_case_authorized(id))
+  WITH CHECK (false);
+
+CREATE FUNCTION app.lock_staff_referral_case(p_case_id uuid, p_family_id uuid)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $function$
+BEGIN
+  IF session_user <> 'xiaoshuyin_app'
+     OR public.app_current_purpose() IS DISTINCT FROM 'REFERRAL_EXCEPTION_SUPPORT'
+     OR public.app_account_id() IS NULL THEN
+    RETURN false;
+  END IF;
+
+  PERFORM pg_advisory_xact_lock(
+    hashtextextended('AUTH_ACCOUNT:' || public.app_account_id()::text, 0)
+  );
+  IF app.staff_referral_case_authorized(p_case_id) IS NOT TRUE THEN
+    RETURN false;
+  END IF;
+
+  PERFORM 1 FROM public.cases
+   WHERE id = p_case_id AND family_id = p_family_id
+   FOR UPDATE;
+  RETURN FOUND AND app.staff_referral_case_authorized(p_case_id) IS TRUE;
+END
+$function$;
+
+REVOKE ALL ON FUNCTION app.lock_staff_referral_case(uuid, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app.lock_staff_referral_case(uuid, uuid) TO xiaoshuyin_app;
+
 -- The one DB entry point for Staff Referral context. Lock order mirrors the
 -- existing C3 protocol: Account serialization -> GLOBAL grant key -> CASE
 -- assignment key -> Case row. No app.family_id is set, so this context can
@@ -918,7 +976,6 @@ DECLARE
   v_person_id uuid;
   v_grant_id uuid;
   v_family_id uuid;
-  v_case_family_id uuid;
   v_now timestamptz;
 BEGIN
   v_account_id := app_account_id();
@@ -1029,13 +1086,7 @@ BEGIN
   PERFORM set_config('app.staff_assignment_id', p_assignment_id::text, true);
   PERFORM set_config('app.staff_case_id', p_case_id::text, true);
 
-  SELECT target_case.family_id
-    INTO v_case_family_id
-    FROM public.cases target_case
-   WHERE target_case.id = p_case_id
-   FOR UPDATE;
-
-  IF v_case_family_id IS NULL OR v_case_family_id <> v_family_id THEN
+  IF app.lock_staff_referral_case(p_case_id, v_family_id) IS NOT TRUE THEN
     RAISE EXCEPTION 'STAFF_ASSIGNMENT_REQUIRED' USING ERRCODE = '42501';
   END IF;
 

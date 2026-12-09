@@ -343,6 +343,10 @@ async function assertFinding15SecurityDefinerPosture(
     [referralMigration],
   );
   if (referralsApplied) {
+    expectedDefiners['app.lock_staff_referral_case'] = {
+      searchPath: 'pg_catalog, pg_temp',
+      appExecute: true,
+    };
     expectedDefiners['app.referral_resource_current'] = {
       searchPath: 'pg_catalog, pg_temp',
       appExecute: true,
@@ -388,6 +392,9 @@ async function assertFinding15SecurityDefinerPosture(
     }
     if (key === 'app.lock_goal_responsibility_family') {
       expect(row).toMatchObject({ signature: 'uuid', result_type: 'void', volatility: 'v' });
+    }
+    if (key === 'app.lock_staff_referral_case') {
+      expect(row).toMatchObject({ signature: 'uuid, uuid', result_type: 'boolean', volatility: 'v' });
     }
     if (key === 'app.caregiver_draft_reader') {
       expect(row).toMatchObject({ signature: 'uuid, uuid', result_type: 'boolean', volatility: 's' });

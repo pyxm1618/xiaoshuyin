@@ -6,6 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createProductionExceptionSupportSource } from '@xiaoshuyin/domain';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import { commandHeaders, createFamily, loginWithLabel } from '../setup/api.js';
 import { createCase } from '../setup/participation.js';
@@ -135,6 +136,92 @@ async function withMigratorFamily<T>(
 }
 
 describe('Slice 35 migration 079 physical authority', () => {
+  it('admits a non-member Staff actor through real C3 grants without opening Case or household reads', async () => {
+    const target = await scenario('staff-context');
+    const referralId = await proposeReferral(target);
+    const otherCase = await scenario('staff-context-other');
+    await proposeReferral(otherCase);
+    const staff = await loginWithLabel(app, `s35-staff-${randomUUID()}`);
+    const operator = await loginWithLabel(app, `s35-operator-${randomUUID()}`);
+    const admin = new pg.Client({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] });
+    await admin.connect();
+    try {
+      await admin.query(
+        `INSERT INTO staff_assignments
+             (account_id, person_id, capability, scope_type, granted_by_account_id, valid_from)
+           VALUES ($1, $2, 'SERVICE_CONTROL', 'GLOBAL', $1, clock_timestamp())`,
+        [operator.accountId, operator.personId]
+      );
+    } finally {
+      await admin.end();
+    }
+    const grant = (payload: object) => app.inject({
+      method: 'POST',
+      url: '/api/v1/staff/capability-grants',
+      headers: commandHeaders(operator.token),
+      payload,
+    });
+    const authority = {
+      accountId: staff.accountId,
+      personId: staff.personId,
+      capability: 'EXCEPTION_SUPPORT',
+      validFrom: new Date(Date.now() - 60_000).toISOString(),
+      validUntil: null,
+    };
+    const parent = await grant({ ...authority, scope: 'GLOBAL' });
+    expect(parent.statusCode, parent.body).toBe(200);
+    const assignment = await grant({
+      ...authority,
+      scope: 'CASE',
+      familyId: target.familyId,
+      caseId: target.caseId,
+      parentGrantId: parent.json().id,
+    });
+    expect(assignment.statusCode, assignment.body).toBe(200);
+
+    async function observeStaffScope() {
+      await appClient.query('BEGIN');
+      try {
+        await appClient.query(
+          "SELECT app.set_identity_context($1, 'REFERRAL_EXCEPTION_SUPPORT')", [staff.accountId]
+        );
+        const result = await appClient.query(
+          'SELECT app.set_staff_referral_case_context($1, $2) AS family_id',
+          [assignment.json().id, target.caseId]
+        );
+        expect(result.rows).toEqual([{ family_id: target.familyId }]);
+        const source = createProductionExceptionSupportSource(appClient);
+        const identity = { accountId: staff.accountId, personId: staff.personId };
+        await expect(source.resolve({ ...identity, caseId: target.caseId })).resolves.toMatchObject({
+          status: 'VERIFIED',
+          assignmentId: assignment.json().id,
+          familyId: target.familyId,
+          caseId: target.caseId,
+          ...identity,
+        });
+        await expect(source.resolve({ ...identity, caseId: otherCase.caseId })).resolves.toEqual({
+          status: 'DENIED',
+        });
+        expect((await appClient.query('SELECT app_family_id() AS family_id')).rows)
+          .toEqual([{ family_id: null }]);
+        expect((await appClient.query('SELECT id FROM cases WHERE id = $1', [target.caseId])).rows)
+          .toEqual([]);
+        expect((await appClient.query('SELECT id FROM referrals')).rows).toEqual([{ id: referralId }]);
+      } finally {
+        await appClient.query('ROLLBACK');
+      }
+    }
+
+    await observeStaffScope();
+    const revoked = await app.inject({
+      method: 'POST',
+      url: `/api/v1/staff/capability-grants/${parent.json().id}/revoke`,
+      headers: commandHeaders(operator.token),
+    });
+    expect(revoked.statusCode, revoked.body).toBe(200);
+    await expect(observeStaffScope()).rejects.toMatchObject({ code: '42501' });
+  });
+
   it('installs FORCE RLS, exact policies and least-privilege grants', async () => {
     const tables = await migrator.query<{
       relname: string;
