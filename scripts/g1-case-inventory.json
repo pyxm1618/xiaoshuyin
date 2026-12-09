@@ -3846,11 +3846,11 @@
     ["switch-primary reason persistence (S7-II-M01)","persists a legal Unicode reason unchanged in both events and audit"],
     ["switch-primary reason persistence (S7-II-M01)","rejects U+0000 and isolated surrogates with 422 and zero writes"]
   ] },
-  "tests/integration/case-primary-switch-scope.test.ts": { "sourceSha256": "78a613b6121db6ea7d28fa97d06f95d590854151dc3fba23e5d5812402e29d50", "cases": [
+  "tests/integration/case-primary-switch-scope.test.ts": { "sourceSha256": "4447e4dae66d0e6da58a6544208798b59b1b7e2db88d5f4e5ae26a378f462fa3", "cases": [
     ["case primary switch scope (T730)","does not create out-of-scope tables or columns"],
     ["case primary switch scope (T730)","does not register any out-of-scope Case path"],
     ["case primary switch scope (T730)","keeps exactly one primary index per Family"],
-    ["case primary switch scope (T730)","keeps the exact 39 approved Case business operations"]
+    ["case primary switch scope (T730)","keeps the exact 43 approved Case business operations"]
   ] },
   "tests/integration/case-primary-switch-waiting.test.ts": { "sourceSha256": "d273234a0db420380147a9e41d66200ffacfbd62c32eb0e8c9b9d8c1ff68298f", "cases": [
     ["Finding #6 SwitchPrimary status semantics","promotes a WAITING Case to primary without touching status or phase"],
@@ -5199,7 +5199,7 @@
     ["OpenAPI switchPrimaryCase (T731)","keeps the existing three Case operations unchanged"],
     ["OpenAPI switchPrimaryCase (T731)","uses the strict three-field request body"]
   ] },
-  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "8278364eabdce5e2ebee2c368eabd1667c1ffd11ee9d7f6486be54015f3170be", "cases": [
+  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "cbf5db7a7bb500c59391177c9e8e83309cef18c22f040862b429a6fe5b619739", "cases": [
     ["Caregiver draft task collaborators","accepts only an empty array in the runtime response"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/cases/{id}/plans/propose post 201"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/plans/{id} get 200"],
@@ -5212,7 +5212,7 @@
     ["Generated OpenAPI — Case operations (T078)","CreateCaseRequest preserves the strict empty body and exposes only the strict ordinary-start mode"],
     ["Generated OpenAPI — Case operations (T078)","POST 422 is the frozen VALIDATION_ERROR shape"],
     ["Generated OpenAPI — Case operations (T078)","all pre-Slice-7 Case operations declare the real 409 status (MEDIUM-01)"],
-    ["Generated OpenAPI — Case operations (T078)","contains the real Case paths and exactly 39 Case business operations including frozen caregiver feedback, Review, current Goal read, and Case return summary"],
+    ["Generated OpenAPI — Case operations (T078)","contains the real Case paths and exactly 43 Case business operations including frozen caregiver feedback, Review, current Goal read, and Case return summary"],
     ["Generated OpenAPI — Case operations (T078)","create declares the Idempotency-Key header parameter"],
     ["Generated OpenAPI — Case operations (T078)","create/list 403 carries the CASE_ACCESS_DENIED literal"],
     ["Generated OpenAPI — Case operations (T078)","detail 404 carries CASE_NOT_FOUND and CURRENT_FAMILY_NOT_FOUND"],
@@ -5773,7 +5773,7 @@
     ["AUTH-007/AUTH-008 production Safety resolver staff authority","serializes a concurrent reviewer Account disable after final authority validation"],
     ["AUTH-007/AUTH-008 production Safety resolver staff authority","uses wall-clock authority validity at the actual ResolveRisk transition"]
   ] },
-  "tests/integration/safety-scope-negative.test.ts": { "sourceSha256": "407265611cf61df5e0e8f89c110722f424f769de8f251a0fc4a8b86a376ced2b", "cases": [
+  "tests/integration/safety-scope-negative.test.ts": { "sourceSha256": "1a99a4a7243673be1755116b6f25dba8411262ecd7d82252f71228927304be7b", "cases": [
     ["T918 executable scope negatives","adds no forbidden database object"],
     ["T918 executable scope negatives","has no Safety current-state column on risk_events (cases.status stays the only truth)"],
     ["T918 executable scope negatives","keeps exactly one formal entry and one formal exit in production code"],
@@ -5809,10 +5809,10 @@
     ["C3 Staff Assignment Control Plane","serializes live GLOBAL revoke with ResolveRisk in either order"],
     ["C3 Staff Assignment Control Plane","validates graph, identity, vocabulary, scope and window; replays exact operations and audits only actual mutations"]
   ] },
-  "tests/integration/staff-authority-routes.test.ts": { "sourceSha256": "51818185e4e0dd47a01d89ee0d15fb4d49761b3f7f4351272a307f019b0ff116", "cases": [
+  "tests/integration/staff-authority-routes.test.ts": { "sourceSha256": "a494eda08167476090abf9bb853742e58865b26c5016d36100bb94ef0b84bac0", "cases": [
     ["C3 production Staff routes","grants and revokes through buildApp, preserving exact replay, audit and CASE parent semantics"],
     ["C3 production Staff routes","projects only the current Account’s active Staff assignments"],
-    ["C3 production Staff routes","registers only the three bounded operations with matching OpenAPI schemas"],
+    ["C3 production Staff routes","registers the three C3 and three Referral Staff operations with matching OpenAPI schemas"],
     ["C3 production Staff routes","requires an authenticated session and current SERVICE_CONTROL for both mutations"]
   ] },
   "tests/integration/transaction-boundary.test.ts": { "sourceSha256": "b027755f62d24297975f8c0581e1e5a1e880055bed66dd94713e0b3cb290d76f", "cases": [

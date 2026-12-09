@@ -29,6 +29,7 @@ const REFERRAL_MIGRATION_PATH = 'db/migrations/079_referral_foundation.sql';
 const REFERRAL_OWNED_TABLES = ['referrals', 'support_resources'];
 const REFERRAL_IMPORTS = new Map([
   ['apps/server/api/src/app.ts', ['./routes/referrals.js']],
+  ['apps/server/api/src/openapi-spec.ts', ['../../../../packages/contracts/src/referral-schemas.js']],
   ['apps/server/api/src/routes/referrals.ts', [
     '../services/referrals.js',
     '../../../../../packages/contracts/src/referral-schemas.js',
