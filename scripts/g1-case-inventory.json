@@ -2080,7 +2080,7 @@
     ["Consent 01004 supplemental migration upgrade","preserves every existing guardian row and guardian invariant"],
     ["Consent 01004 supplemental migration upgrade","records both new migrations and a second apply is a zero-new no-op"]
   ] },
-  "tests/db/migration-repro.test.ts": { "sourceSha256": "0117968fa0ea5894f7e3fe93a0c5dc3fad42400fa738009b6b50380c4c402a05", "cases": [
+  "tests/db/migration-repro.test.ts": { "sourceSha256": "f4b465b13ca2e263af1de9f8ecc050195cbf35088983dcafa7591b4be4a9fd94", "cases": [
     ["Migration Reproducibility (T011 RED)","preserves all 33 tables in the baseline owner subset across later registered additions"],
     ["Migration Reproducibility (T011 RED)","preserves the exact predecessor table inventory and registered additions"],
     ["Migration Reproducibility (T011 RED)","second migration apply should be a no-op"],
@@ -2221,7 +2221,7 @@
   "tests/db/problem-formulations-upgrade.test.ts": { "sourceSha256": "841bcc0072fac2126df9ad6199e0d14b714a7cf488219ead9b1bf2f01213557e", "cases": [
     ["slice 8 migration upgrade (populated 001-007)","applies 008 without losing legacy Case/Evidence data"]
   ] },
-  "tests/db/rls.test.ts": { "sourceSha256": "6e56de44e6b4eef54ac964f5943d444ee9304ed3714d8dff71a0bf5a525ace61", "cases": [
+  "tests/db/rls.test.ts": { "sourceSha256": "122963914c7874d2f2eb326558c5cfe3a6fd8895c3cf0c2535761d46bdea6aea", "cases": [
     ["RLS","Family A context → cannot see Family B"],
     ["RLS","Slice 2: case policies are Family-scope only"],
     ["RLS","all business tables have ENABLE + FORCE RLS, including accounts"],
