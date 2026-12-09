@@ -10,6 +10,7 @@ import {
 } from '@xiaoshuyin/domain';
 import { isKnownAuthorizationDenial, requireFamilyAction } from '../../authz.js';
 import { assertIdentityContextMatches, withRlsTransaction } from '../../db/tx.js';
+import { measureExactA2001, type PreparedA2001Request } from '../a2001-exact-meter/meter.js';
 import { resolveTaskModelRoute } from '../task-model-registry/index.js';
 
 type AuthenticatedActor = FastifyRequest['actor'];
@@ -157,4 +158,66 @@ export function resolveControlledRouteBudget(
     recentConversationTokens: contextBudget.recent_conversation_budget,
     operationalBudget,
   } as const;
+}
+
+declare const a2001ProofBrand: unique symbol;
+type A2001MeasurementProof = Readonly<{ [a2001ProofBrand]: true }>;
+type ExactMeasurement = Extract<Awaited<ReturnType<typeof measureExactA2001>>, { status: 'MEASURED' }>;
+type ControlledRouteRequest = Parameters<typeof resolveControlledRouteBudget>[0];
+
+const issuedMeasurements = new WeakMap<PreparedA2001Request, {
+  proof: A2001MeasurementProof;
+  measured: ExactMeasurement;
+  routeRequest: ControlledRouteRequest;
+  issuedAt: number;
+} | null>();
+
+/** The current task owner supplies synthetic route context and its trusted clock. */
+export async function measurePreparedA2001Request(
+  prepared: PreparedA2001Request,
+  ownerRequest: ControlledRouteRequest,
+  nowMs: number,
+  remainingInputTokens?: number,
+) {
+  if (!prepared || typeof prepared !== 'object' || issuedMeasurements.has(prepared) ||
+      !Number.isSafeInteger(nowMs)) {
+    return { status: 'REFUSED', reason: 'INVALID_OR_REUSED_SNAPSHOT' } as const;
+  }
+  issuedMeasurements.set(prepared, null);
+
+  let routeRequest: ControlledRouteRequest;
+  try {
+    routeRequest = structuredClone(ownerRequest);
+  } catch {
+    return { status: 'REFUSED', reason: 'CONSTRAINT_MISMATCH' } as const;
+  }
+  const budget = resolveControlledRouteBudget(routeRequest, nowMs);
+  if (budget.status === 'REFUSED') return budget;
+
+  const cap = Math.min(budget.maxInputTokens, remainingInputTokens ?? budget.maxInputTokens);
+  if (!Number.isSafeInteger(cap) || cap < 1) return { status: 'REFUSED', reason: 'BUDGET_EXCEEDED' } as const;
+
+  const measured = await measureExactA2001(prepared, cap, nowMs);
+  if (measured.status === 'REFUSED') return measured;
+
+  const proof = Object.freeze({}) as A2001MeasurementProof;
+  issuedMeasurements.set(prepared, { proof, measured, routeRequest, issuedAt: nowMs });
+  return { status: 'MEASURED', proof } as const;
+}
+
+/** Consumption is atomic within this process. Slice 31 still owns run and dispatch authority. */
+export function consumePreparedA2001Measurement(
+  prepared: PreparedA2001Request,
+  proof: object,
+  nowMs: number,
+) {
+  const issued = issuedMeasurements.get(prepared);
+  if (!issued || issued.proof !== proof) return { status: 'REFUSED', reason: 'INVALID_PROOF' } as const;
+
+  issuedMeasurements.set(prepared, null);
+  if (!Number.isSafeInteger(nowMs) || nowMs < issued.issuedAt || nowMs >= issued.measured.expiresAt ||
+      resolveControlledRouteBudget(issued.routeRequest, nowMs).status !== 'ELIGIBLE') {
+    return { status: 'REFUSED', reason: 'PROOF_EXPIRED_OR_STALE' } as const;
+  }
+  return { status: 'CONSUMED', measurement: issued.measured.measurement } as const;
 }

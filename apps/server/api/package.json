@@ -8,6 +8,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@anush008/tokenizers": "0.6.0",
     "@xiaoshuyin/contracts": "workspace:*",
     "@xiaoshuyin/domain": "workspace:*",
     "@xiaoshuyin/authorization": "workspace:*",
