@@ -411,6 +411,59 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
     expect(await snapshot(f)).toEqual(cancelled);
   });
 
+  it('closes an owner-activated primary only after its exact claimed job can be cancelled, and rolls back queue failures', async () => {
+    const unrelated = await activeFixture();
+    const otherBefore = await snapshot(unrelated);
+    const f = await activeFixture();
+    const open = await snapshot(f);
+    const jobId = open.jobs[0].id;
+    await admin.query("UPDATE pgboss.job SET state='active', started_on=clock_timestamp() WHERE id=$1", [jobId]);
+    const before = await snapshot(f);
+    const headers = { ...commandHeaders(f.manager.token), 'if-match': `"case-v${f.caseVersion}"` };
+    const submit = () => request({
+      method: 'POST', url: `/api/v1/cases/${f.caseId}/close`, headers, payload: { reason: 'USER_WITHDREW' },
+    });
+    const removeFault = await installFault('pgboss.job', 'UPDATE OF state',
+      `NEW.id = '${jobId}'::uuid AND NEW.state = 'cancelled'`);
+    try {
+      const failed = await submit();
+      expect(failed.statusCode, failed.body).toBe(500);
+      expect(await snapshot(f)).toEqual(before);
+      expect((await admin.query('SELECT 1 FROM app.case_caregiver_closures WHERE case_id=$1', [f.caseId])).rowCount).toBe(0);
+    } finally {
+      await removeFault();
+    }
+
+    const gate = await admin.connect();
+    let closing: ReturnType<typeof submit> | undefined;
+    try {
+      await gate.query('BEGIN');
+      const { rows: [backend] } = await gate.query('SELECT pg_backend_pid() AS pid');
+      await gate.query('SELECT id FROM pgboss.job WHERE id=$1 FOR UPDATE', [jobId]);
+      closing = submit();
+      await waitForBlockedBackend(backend.pid);
+      expect(await snapshot(f)).toEqual(before);
+      await gate.query('COMMIT');
+      const closed = await closing;
+      expect(closed.statusCode, closed.body).toBe(200);
+      const after = await snapshot(f);
+      expect(after.schedules[0]).toMatchObject({ status: 'CANCELLED', cancelled_at: expect.any(String) });
+      expect(after.jobs[0]).toMatchObject({ state: 'cancelled', completed_on: expect.any(String) });
+      expect(after.cases.find((row: { id: string }) => row.id === f.caseId))
+        .toMatchObject({ status: 'CLOSED', phase: 'CLOSED', is_primary: false, version: f.caseVersion + 1 });
+      for (const field of ['plans', 'tasks', 'interventions']) expect(after[field]).toEqual(before[field]);
+      const replay = await submit();
+      expect(replay.statusCode, replay.body).toBe(200);
+      expect(replay.json()).toEqual(closed.json());
+      expect(await snapshot(f)).toEqual(after);
+      expect(await snapshot(unrelated)).toEqual(otherBefore);
+    } finally {
+      await gate.query('ROLLBACK');
+      gate.release();
+      if (closing) await closing;
+    }
+  });
+
   it('cancels only exact live queue jobs and leaves all mismatched, terminal and other Family rows untouched', async () => {
     const unrelated = await activeFixture();
     const unrelatedBefore = await snapshot(unrelated);
@@ -551,6 +604,49 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
           expect(stopped.schedules).toEqual(after.schedules);
           expect(stopped.jobs).toEqual(after.jobs);
         }
+      }
+    }
+  });
+
+  it.each(['switch', 'activation', 'review'] as const)('serializes closure and %s in both observed write orders', async operation => {
+    for (const closeFirst of [false, true]) {
+      const f = await activeFixture(operation !== 'activation');
+      if (operation === 'activation') await preparePlan(f, f.caseVersion);
+      const candidate = operation === 'switch' ? await createCandidate(f) : null;
+      const close = (version = f.caseVersion) => request({
+        method: 'POST', url: `/api/v1/cases/${f.caseId}/close`,
+        headers: versionHeaders(f, version), payload: { reason: 'USER_WITHDREW' },
+      });
+      const ordinaryWrite = () => operation === 'switch' && candidate
+        ? switchCase(f, candidate, f.caseId, f.caseVersion)
+        : operation === 'activation' ? confirmPlan(f, f.caseVersion)
+        : request({ method: 'POST', url: `/api/v1/cases/${f.caseId}/reviews`,
+          headers: versionHeaders(f, f.caseVersion), payload: { operation: 'OPEN', planVersionId: f.plan.id } });
+      const { firstResult, secondResult } = closeFirst
+        ? await raceAtCaseWrite(f, 'is_primary', close, ordinaryWrite)
+        : await raceAtCaseWrite(f, operation === 'switch' ? 'is_primary' : 'phase', ordinaryWrite, close);
+      expect(firstResult.statusCode, firstResult.body).toBe(200);
+      expect(secondResult.statusCode, secondResult.body).toBe(409);
+      const { rows: [state] } = await admin.query(
+        'SELECT status, phase, is_primary, version FROM cases WHERE id=$1', [f.caseId],
+      );
+      expect(state.version).toBe(f.caseVersion + 1);
+      if (closeFirst) {
+        expect(state).toMatchObject({ status: 'CLOSED', phase: 'CLOSED', is_primary: false });
+      } else {
+        expect(state.status).toBe('OPEN');
+        if (operation !== 'switch') {
+          const retry = await close(state.version);
+          expect(retry.statusCode, retry.body).toBe(200);
+        }
+      }
+      const after = await snapshot(f);
+      if (closeFirst && operation === 'activation') {
+        expect(after.schedules).toBeNull();
+        expect(after.jobs).toBeNull();
+      } else {
+        expect(after.schedules[0].status).toBe('CANCELLED');
+        expect(after.jobs[0].state).toBe('cancelled');
       }
     }
   });

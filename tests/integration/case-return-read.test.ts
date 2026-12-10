@@ -1,3 +1,4 @@
+import { updateHistoricalClosedCase } from '../setup/db.js';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
@@ -1635,9 +1636,12 @@ it('preserves Case states and zero business writes for two HTTP clients and supe
       const created = await createCase(app, currentToken, `state-${label}`);
       expect(created.statusCode, created.body).toBe(201);
       // Transport state fixtures only: not acceptance of any status-changing command.
-      await adminPool.query('UPDATE cases SET status = $2, phase = $3 WHERE id = $1', [
-        created.json().id, status, status === 'CLOSED' ? 'CLOSED' : 'INTAKE',
-      ]);
+      const seedState = 'UPDATE cases SET status = $2, phase = $3 WHERE id = $1';
+      if (status === 'CLOSED') {
+        await updateHistoricalClosedCase(adminPool, seedState, [created.json().id, status, 'CLOSED']);
+      } else {
+        await adminPool.query(seedState, [created.json().id, status, 'INTAKE']);
+      }
       const legacy = await app.inject({ method: 'GET', url: `/api/v1/cases/${created.json().id}`, headers: auth(currentToken) });
       expect(legacy.statusCode, legacy.body).toBe(200);
       expect(legacy.json().status).toBe(status);

@@ -199,11 +199,28 @@ it('consumes a legal phase and version transition committed after the first obse
 it.each(['SAFETY_HOLD', 'WAITING', 'CLOSED'] as const)('discards the old observation after persisted %s', async (status) => {
   const f = await fixture();
   const { recheck, token } = await attempt(f);
-  // Seed persisted blocker state. This does not issue an evaluation or safety decision.
-  expect((await harness.admin.query(
-    'UPDATE cases SET status = $1, version = version + 1 WHERE id = $2 AND family_id = $3',
-    [status, f.caseId, f.familyId],
-  )).rowCount).toBe(1);
+  if (status === 'CLOSED') {
+    // The command uses the app's own pool. Keep the Context Builder read pool
+    // instrumented independently, with the same SQL allowlist.
+    const closed = await harness.app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${f.caseId}/close`,
+      headers: { ...commandHeaders(token, 'b1-close'), 'if-match': '"case-v1"' },
+      payload: { reason: 'USER_WITHDREW' },
+    });
+    expect(closed.statusCode, closed.body).toBe(200);
+    expect(closed.json()).toMatchObject({ caseId: f.caseId, status: 'CLOSED', phase: 'CLOSED', caseVersion: 2 });
+    const { rows } = await harness.admin.query(
+      'SELECT status, phase, version FROM cases WHERE id = $1 AND family_id = $2', [f.caseId, f.familyId],
+    );
+    expect(rows).toEqual([{ status: 'CLOSED', phase: 'CLOSED', version: 2 }]);
+  } else {
+    // Seed persisted blocker state without issuing an evaluation or safety decision.
+    expect((await harness.admin.query(
+      'UPDATE cases SET status = $1, version = version + 1 WHERE id = $2 AND family_id = $3',
+      [status, f.caseId, f.familyId],
+    )).rowCount).toBe(1);
+  }
   expect(await recheck(await actor(token))).toEqual({ status: 'DENIED' });
   expect(await beginControlObservation(runtime, await actor(token), f.scope)).toEqual({ status: 'DENIED' });
 });
