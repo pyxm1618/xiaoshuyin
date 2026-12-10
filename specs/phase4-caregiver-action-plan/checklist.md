@@ -71,7 +71,7 @@ These checked items record Planning AI 2's review of the new additive planning o
 - [x] 先Case再Schedule/job、无反向Owner锁、新ACL/FORCERLS与双顺序真实PG验证已有设计。
 - [x] 正向固定为独立activeFixture(false)的Draft切回后重新feasibility/exactconfirm首次激活；不用旧ACTIVE改phase或#370 cycle。仅源码入口已定位，真实结果NOT VERIFIED。
 - [x] 按预审准确收窄PR2：唯一SQL、新两个test、migration-atomicity实际definer库存、G1、真实evidence/binding；纠正不存在的integration/case-primary-switch.test.ts与并发目录，列明十二条真实回归路径；其他migration helpers/repro/upgrade文件只回归、不拟修改。
-- [ ] **原PlanningAI2对v2的上述三项实际finding进行定向复核**；本轮候选自检不代签内容关闭、正式Audit1或冻结。
+- [x] **原 Planning AI 2 关闭 v2 三项 finding**，以[三项定向复核原文](https://github.com/pyxm1618/xiaoshuyin/issues/394#issuecomment-7559133482)为证。正式 Audit 1 和 Planning Freeze 由实际 PR-1 阶段记录签发。
 - [x] **唯一协调者回签最终号、EXACT owner、共享单写和 Mode B PR-1 时机**；[081 正式保留与准入裁决](https://github.com/pyxm1618/xiaoshuyin/issues/394#issuecomment-7570827962)。
 - [ ] **有限SpecFreeze / 跨工件Analyze / 开发前Audit1 / PlanningFreeze / 生效admission / Owner开发授权**；本候选无权限。
 - [x] 后续GREEN、PG18fresh/upgrade/replay、必要回归、正式六checks、新独立Audit2与唯一窗口都显式保留。
