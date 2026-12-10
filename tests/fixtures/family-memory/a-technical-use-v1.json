@@ -1,0 +1,23 @@
+{
+  "contract": "A-TECH-v1",
+  "purpose": "FAMILY_MEMORY_FOUNDATION_A_TECHNICAL",
+  "audience": "REPORTING_MANAGER",
+  "source": {
+    "sceneNode": "A1001",
+    "field": "a1001.impact.sleep",
+    "contentPrefix": "DUA:v1:a1001.impact.sleep:"
+  },
+  "policy": {
+    "featureCode": "FAMILY_MEMORY_FOUNDATION_A_TECHNICAL",
+    "featureContractRevision": "v1",
+    "policyVersion": 1,
+    "anthropomorphicApplicability": "NOT_APPLICABLE",
+    "minorAccessRule": "BASELINE",
+    "aiDisclosureRule": "BASELINE",
+    "generatedContentLabelRule": "BASELINE",
+    "usageReminderRule": "BASELINE",
+    "decisionBasis": "A-TECH-v1 bounded nonpersonal technical test scope bound to the frozen Slice 34 Plan; not a production compliance decision.",
+    "reviewEvidenceRef": "test://034/family-memory/a-technical-use/v1",
+    "publicationSourceRef": "tests/fixtures/family-memory/a-technical-use-v1.json"
+  }
+}
