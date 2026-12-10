@@ -3714,7 +3714,7 @@
     ["persistent task run transitions","requires a live fence and a real reservation before committing a timed response"],
     ["persistent task run transitions","rolls back a claim and recovers a reserved attempt as unknown after connection loss"]
   ] },
-  "tests/integration/ai-task-runtime-sdk.test.ts": { "sourceSha256": "8d44013c58bf6d3fd9e5f9debb716fae77573cdb3208569b5a8e5a08dc297768", "cases": [
+  "tests/integration/ai-task-runtime-sdk.test.ts": { "sourceSha256": "1a4c945678935ae7d38307f3876301c8e433a902788395013b8583077b7a7406", "cases": [
     ["A2 SDK + PostgreSQL E2E lifecycle","admits an exact decimal cost boundary and refuses one decimal step above it"],
     ["A2 SDK + PostgreSQL E2E lifecycle","bounds a slow call with the per-call timeout and never fabricates a response"],
     ["A2 SDK + PostgreSQL E2E lifecycle","cancels a real in-flight dispatch and records INTERRUPTED without retry"],
