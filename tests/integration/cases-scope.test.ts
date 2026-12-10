@@ -20,7 +20,6 @@ const FORBIDDEN_ROUTE_FRAGMENTS = [
   '/pause',
   '/resume',
 
-  '/close',
   '/recurrences',
   '/participants',
   '/evidence',
@@ -77,14 +76,14 @@ describe('Case scope guard (T031)', () => {
     expect(roots.length).toBe(1);
   });
 
-  it('allows only POST /api/v1/cases/:id/switch-primary as a transition route', () => {
+  it('registers each approved Case transition with POST as its only method', () => {
     const routes = app.printRoutes({ commonPrefix: false });
-    expect(routes).toContain('/switch-primary (POST)');
-    // No other method is registered on the Slice 7 transition sub-path.
-    expect(routes).not.toContain('/switch-primary (GET');
-    expect(routes).not.toContain('/switch-primary (PUT');
-    expect(routes).not.toContain('/switch-primary (PATCH');
-    expect(routes).not.toContain('/switch-primary (DELETE');
+    for (const path of ['/switch-primary', '/close']) {
+      expect(routes).toContain(`${path} (POST)`);
+      for (const method of ['GET', 'PUT', 'PATCH', 'DELETE']) {
+        expect(routes).not.toContain(`${path} (${method}`);
+      }
+    }
   });
 
   it('does not register any out-of-scope Case route', () => {

@@ -2283,7 +2283,7 @@
     ["AUTH-006 Problem Formulation review-state migration","recovers an unambiguous DISPUTED legacy row and keeps NEEDS_REVIEW"],
     ["AUTH-006 Problem Formulation review-state migration","recovers an unambiguous PRESENTED legacy row and keeps NEEDS_REVIEW"]
   ] },
-  "tests/db/problem-formulations-main009-upgrade.test.ts": { "sourceSha256": "9622dd48e81247c933b79f8add0e9651112806d326258c61ca533b0d2a758db6", "cases": [
+  "tests/db/problem-formulations-main009-upgrade.test.ts": { "sourceSha256": "df55395752afe6368fd584c99559fb9a1ecc3fe5ff438550e88f23d8be64d210", "cases": [
     ["S8-FINAL-01 current-main(009) → 008 → 010 upgrade","008 alone is immediately legal on a Slice 9 database and yields the union"],
     ["S8-FINAL-01 current-main(009) → 008 → 010 upgrade","official migrator SKIPs 009, APPLYs 008 then 010, and preserves Safety rows"]
   ] },
@@ -3870,11 +3870,11 @@
     ["switch-primary reason persistence (S7-II-M01)","persists a legal Unicode reason unchanged in both events and audit"],
     ["switch-primary reason persistence (S7-II-M01)","rejects U+0000 and isolated surrogates with 422 and zero writes"]
   ] },
-  "tests/integration/case-primary-switch-scope.test.ts": { "sourceSha256": "026e48e3d19d7d18d99a89ecb5d251492f6f1fcc552da339f1125ad6f780d917", "cases": [
+  "tests/integration/case-primary-switch-scope.test.ts": { "sourceSha256": "9547fff76636268d1ddb9089139e203347623d0e09ed89bc76ea556a20181083", "cases": [
     ["case primary switch scope (T730)","does not create out-of-scope tables or columns"],
     ["case primary switch scope (T730)","does not register any out-of-scope Case path"],
     ["case primary switch scope (T730)","keeps exactly one primary index per Family"],
-    ["case primary switch scope (T730)","keeps the exact 39 approved Case business operations"]
+    ["case primary switch scope (T730)","keeps the exact 40 approved Case business operations"]
   ] },
   "tests/integration/case-primary-switch-waiting.test.ts": { "sourceSha256": "9742ae6e35562076bde8f3f68157b39c663bf39ae0e607e201dfe199d5233cfc", "cases": [
     ["Finding #6 SwitchPrimary status semantics","promotes a WAITING Case to primary without touching status or phase"],
@@ -3987,14 +3987,14 @@
     ["Case create rollback (A13)","business_audit_events insert failure rolls the whole command back"],
     ["Case create rollback (A13)","case_events insert failure rolls the whole command back"]
   ] },
-  "tests/integration/cases-scope.test.ts": { "sourceSha256": "ee1170e4efb96adbb825ff68fe5ce31d5b021950168604fac51cae1e04274133", "cases": [
-    ["Case scope guard (T031)","allows only POST /api/v1/cases/:id/switch-primary as a transition route"],
+  "tests/integration/cases-scope.test.ts": { "sourceSha256": "5741aa5d6194da3e88d75e659f01993469b3aeb9146b3fe575aeca6366cf0f86", "cases": [
     ["Case scope guard (T031)","case_events exposes only the frozen event vocabulary and no read-audit vocabulary"],
     ["Case scope guard (T031)","cases carries none of the forbidden content columns"],
     ["Case scope guard (T031)","database contains none of the out-of-scope tables"],
     ["Case scope guard (T031)","does not register any out-of-scope Case route"],
     ["Case scope guard (T031)","no access-log table exists"],
     ["Case scope guard (T031)","preserves the approved Case core while later reviewed nested routes coexist"],
+    ["Case scope guard (T031)","registers each approved Case transition with POST as its only method"],
     ["Case scope guard (T031)","unregistered Case sub-paths really 404 at runtime"]
   ] },
   "tests/integration/compliance-feature-policy-authorization.test.ts": { "sourceSha256": "3ae7da36db366417d93c37f94019384beb6706b22c375e884ddd748ae63f1b00", "cases": [
@@ -4201,7 +4201,7 @@
     ["Consent validity for UNDER_14 binding (F2 / F6)","legacy malformed evidence blocks the processing gate"],
     ["Consent validity for UNDER_14 binding (F2 / F6)","legacy malformed evidence fails closed at first bind"]
   ] },
-  "tests/integration/context-builder-authority.test.ts": { "sourceSha256": "7a09b6d4440c3adc3900468f8a751cef4f0dd57a13ddf270d51907c31e930d30", "cases": [
+  "tests/integration/context-builder-authority.test.ts": { "sourceSha256": "d92afff687798ed1784d6fd93ad63b3643766ad0477b7f5f20a5859f4581779a", "cases": [
     ["consumes a legal phase and version transition committed after the first observation"],
     ["denies fresh auth entry on expiry, old epoch and disabled Account"],
     ["denies mismatched actor, family, case and purpose without returning scoped values"],
@@ -5299,7 +5299,7 @@
     ["OpenAPI switchPrimaryCase (T731)","keeps the existing three Case operations unchanged"],
     ["OpenAPI switchPrimaryCase (T731)","uses the strict three-field request body"]
   ] },
-  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "62f8ddb2e89d0d8cebd29817cbf652248efb8c39cfa43c93d6b4bf8e125566ed", "cases": [
+  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "781d8969b2337543a4cf83852a2a21926eb61f48213b8ce3156bd40cf803320f", "cases": [
     ["Caregiver draft task collaborators","accepts only an empty array in the runtime response"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/cases/{id}/plans/propose post 201"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/plans/{id} get 200"],
@@ -5318,9 +5318,9 @@
     ["Generated OpenAPI — Case operations (T078)","detail 404 carries CASE_NOT_FOUND and CURRENT_FAMILY_NOT_FOUND"],
     ["Generated OpenAPI — Case operations (T078)","detail 409 carries the CURRENT_FAMILY_AMBIGUOUS literal (not merged into 404)"],
     ["Generated OpenAPI — Case operations (T078)","detail path parameter documents format uuid"],
-    ["Generated OpenAPI — Case operations (T078)","does not expose /cases/current or non-Slice-7 transition endpoints"],
     ["Generated OpenAPI — Case operations (T078)","list response is { items: CaseResponse[] }"],
     ["Generated OpenAPI — Case operations (T078)","message and switch-primary operations declare their real response sets"],
+    ["Generated OpenAPI — Case operations (T078)","publishes the exact approved Case transition operations and forbids unapproved transitions"],
     ["Generated OpenAPI — Case operations (T078)","requires the exact Plan binding for feasibility and confirmation and exposes only the current authorized result"],
     ["Generated OpenAPI — Case operations (T078)","每个 operation 声明 frozen operationId 与 bearerAuth"],
     ["publishes the strict Scene node write body used by A3000 and A3002 (V1-D09/D11, T1304)"]

@@ -358,14 +358,16 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
     expect(header.schema).toMatchObject({ type: 'string', minLength: 8, maxLength: 128 });
   });
 
-  it('does not expose /cases/current or non-Slice-7 transition endpoints', () => {
-    for (const forbidden of ['current', 'pause', 'resume', 'close', 'recurrences']) {
-      expect(JSON.stringify(spec.paths)).not.toContain(`/api/v1/cases/${forbidden}`);
+  it('publishes the exact approved Case transition operations and forbids unapproved transitions', () => {
+    expect(spec.paths['/api/v1/cases/current']).toBeUndefined();
+    for (const forbidden of ['pause', 'resume', 'recurrences']) {
+      expect(spec.paths[`/api/v1/cases/{id}/${forbidden}`]).toBeUndefined();
     }
-    // Slice 7 adds exactly one approved transition endpoint.
-    expect(spec.paths['/api/v1/cases/{id}/switch-primary'].post.operationId).toBe(
-      'switchPrimaryCase'
-    );
+    for (const [segment, operationId] of [['switch-primary', 'switchPrimaryCase'], ['close', 'closeCase']]) {
+      const transition = spec.paths[`/api/v1/cases/{id}/${segment}`];
+      expect(Object.keys(transition)).toEqual(['post']);
+      expect(transition.post.operationId).toBe(operationId);
+    }
   });
 
   it('CreateCaseRequest preserves the strict empty body and exposes only the strict ordinary-start mode', () => {
