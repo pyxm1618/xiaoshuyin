@@ -592,14 +592,17 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
     const runScript = (script: string, migrationsDir = join(process.cwd(), 'db', 'migrations')) =>
       runNode(process.execPath, [script], { env: { ...env, MIGRATIONS_DIR: migrationsDir }, signal: deadline, timeout: 12_000 });
 
+    const maintenance = new pg.Client({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'],
+      connectionTimeoutMillis: 5_000, statement_timeout: 8_000 });
     let created = false;
     try {
-      await original.admin.query({ text: `CREATE DATABASE "${database}" OWNER xiaoshuyin_migrator`, query_timeout: 8_000 });
+      await maintenance.connect();
+      await maintenance.query(`CREATE DATABASE "${database}" OWNER xiaoshuyin_migrator`);
       created = true;
       // The CI G1 database has this setting. A separately created database
       // does not inherit it and would otherwise compile each protected query.
-      await original.admin.query(`ALTER DATABASE "${database}" SET jit TO off`);
-      await original.admin.query(`ALTER DATABASE "${database}" SET statement_timeout TO '8s'`);
+      await maintenance.query(`ALTER DATABASE "${database}" SET jit TO off`);
+      await maintenance.query(`ALTER DATABASE "${database}" SET statement_timeout TO '8s'`);
       const extensionAdmin = new pg.Client({ connectionString: env['TEST_ADMIN_DATABASE_URL'], connectionTimeoutMillis: 5_000 });
       await extensionAdmin.connect();
       try {
@@ -629,35 +632,61 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
       try {
         if (scratch.app !== original.app) await disconnect(scratch, false);
       } finally {
-        if (created) await original.admin.query({ text: `DROP DATABASE "${database}" WITH (FORCE)`, query_timeout: 8_000 });
-        rmSync(predecessor, { recursive: true, force: true });
+        try {
+          if (created) await maintenance.query(`DROP DATABASE "${database}"`);
+        } finally {
+          await maintenance.end();
+          rmSync(predecessor, { recursive: true, force: true });
+        }
       }
     }
   }
 
   it('classifies four owner-created historical states before mutation, rolls back corrupt and write-failed upgrades, and replays with zero changes', async () => {
     await withPredecessor(async runScript => {
-      const neverSwitched = await activeFixture();
-      const stillDemoted = await activeFixture();
-      const switchedBack = await activeFixture();
-      const draft = await activeFixture(false);
-      expect((await snapshot(draft)).schedules).toBeNull();
-      const stillDemotedTarget = await createCandidate(stillDemoted);
-      const switchedBackTarget = await createCandidate(switchedBack);
-      const draftTarget = await createCandidate(draft);
-      const demoted = await switchAway(stillDemoted, stillDemotedTarget);
-      const sameFamilyOtherCase = await activeFixture(true, {
-        manager: stillDemoted.manager, familyId: stillDemoted.familyId, childId: stillDemoted.childId,
-        caseId: stillDemotedTarget, caseVersion: demoted.primary.version,
-      });
-      const former = await switchAway(switchedBack, switchedBackTarget);
-      await switchBack(switchedBack, switchedBackTarget, former.primary.version);
-      const afterDraftDemotion = await switchAway(draft, draftTarget);
-      const newBasis = await switchBack(draft, draftTarget, afterDraftDemotion.primary.version);
-      const newActivation = await activatePlan(draft, newBasis);
-      expect(newActivation.statusCode, newActivation.body).toBe(200);
+      // Families have independent owner transactions. Build their HTTP
+      // histories together, preserving the sequential commands within each Family.
+      const [neverSwitched, demotedHistory, returnedHistory, firstActivationHistory] = await Promise.allSettled([
+        activeFixture(),
+        (async () => {
+          const stillDemoted = await activeFixture();
+          const targetId = await createCandidate(stillDemoted);
+          const demoted = await switchAway(stillDemoted, targetId);
+          const sameFamilyOtherCase = await activeFixture(true, {
+            manager: stillDemoted.manager, familyId: stillDemoted.familyId, childId: stillDemoted.childId,
+            caseId: targetId, caseVersion: demoted.primary.version,
+          });
+          return { stillDemoted, sameFamilyOtherCase };
+        })(),
+        (async () => {
+          const switchedBack = await activeFixture();
+          const switchedBackTarget = await createCandidate(switchedBack);
+          const former = await switchAway(switchedBack, switchedBackTarget);
+          await switchBack(switchedBack, switchedBackTarget, former.primary.version);
+          return { switchedBack, switchedBackTarget, former };
+        })(),
+        (async () => {
+          const draft = await activeFixture(false);
+          expect((await snapshot(draft)).schedules).toBeNull();
+          const draftTarget = await createCandidate(draft);
+          const afterDraftDemotion = await switchAway(draft, draftTarget);
+          const newBasis = await switchBack(draft, draftTarget, afterDraftDemotion.primary.version);
+          const newActivation = await activatePlan(draft, newBasis);
+          expect(newActivation.statusCode, newActivation.body).toBe(200);
+          return { draft, afterDraftDemotion, newActivation };
+        })(),
+      ] as const);
+      if (neverSwitched.status === 'rejected' || demotedHistory.status === 'rejected'
+        || returnedHistory.status === 'rejected' || firstActivationHistory.status === 'rejected') {
+        const failures = [neverSwitched, demotedHistory, returnedHistory, firstActivationHistory]
+          .flatMap(result => result.status === 'rejected' ? [result.reason] : []);
+        throw new AggregateError(failures, 'Could not build predecessor Case histories');
+      }
+      const { stillDemoted, sameFamilyOtherCase } = demotedHistory.value;
+      const { switchedBack, switchedBackTarget, former } = returnedHistory.value;
+      const { draft, afterDraftDemotion, newActivation } = firstActivationHistory.value;
 
-      const fixtures = [neverSwitched, stillDemoted, switchedBack, draft, sameFamilyOtherCase];
+      const fixtures = [neverSwitched.value, stillDemoted, switchedBack, draft, sameFamilyOtherCase];
       const readStates = () => Promise.all(fixtures.map(snapshot));
       const stillDemotedSchedule = (await snapshot(stillDemoted)).schedules[0];
       await admin.query("UPDATE case_followup_schedules SET due_at=clock_timestamp()-interval '1 day' WHERE id=$1", [stillDemotedSchedule.id]);

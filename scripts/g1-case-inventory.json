@@ -3811,7 +3811,7 @@
     ["case primary switch conflicts (T726)","returns 404 for a missing target and a malformed uuid"],
     ["case primary switch conflicts (T726)","shape errors (422) win over a stale view (which would be 409)"]
   ] },
-  "tests/integration/case-primary-switch-followup-cancellation.test.ts": { "sourceSha256": "76a5d0f7e88ce61a7768aa7116edcc4688ba7fe770a820f050521ec23bc8cdda", "cases": [
+  "tests/integration/case-primary-switch-followup-cancellation.test.ts": { "sourceSha256": "84766658ac3d9b4531a7b04292a541cb8573223c369b1b710fa79992e5ebf6c2", "cases": [
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","cancels only exact live queue jobs and leaves all mismatched, terminal and other Family rows untouched"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","cancels the old mainline future schedule and exact ordinary job atomically, without reactivation on return"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","classifies four owner-created historical states before mutation, rolls back corrupt and write-failed upgrades, and replays with zero changes"],
