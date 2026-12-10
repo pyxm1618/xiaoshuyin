@@ -5962,10 +5962,12 @@
     ["C3 Staff Assignment Control Plane","serializes live GLOBAL revoke with ResolveRisk in either order"],
     ["C3 Staff Assignment Control Plane","validates graph, identity, vocabulary, scope and window; replays exact operations and audits only actual mutations"]
   ] },
-  "tests/integration/staff-authority-routes.test.ts": { "sourceSha256": "a494eda08167476090abf9bb853742e58865b26c5016d36100bb94ef0b84bac0", "cases": [
+  "tests/integration/staff-authority-routes.test.ts": { "sourceSha256": "be71cd271196d89133780a4ea9e7fd2e87413d852ee3ea3a4ac685d881a0bd29", "cases": [
     ["C3 production Staff routes","grants and revokes through buildApp, preserving exact replay, audit and CASE parent semantics"],
     ["C3 production Staff routes","projects only the current Account’s active Staff assignments"],
     ["C3 production Staff routes","registers the three C3 and three Referral Staff operations with matching OpenAPI schemas"],
+    ["C3 production Staff routes","requires a current session for GRANT commit and replay"],
+    ["C3 production Staff routes","requires a current session for REVOKE commit and replay"],
     ["C3 production Staff routes","requires an authenticated session and current SERVICE_CONTROL for both mutations"]
   ] },
   "tests/integration/transaction-boundary.test.ts": { "sourceSha256": "b027755f62d24297975f8c0581e1e5a1e880055bed66dd94713e0b3cb290d76f", "cases": [

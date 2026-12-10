@@ -7,6 +7,13 @@ import { runIdempotentCommandInTransaction, type IdempotentCommandConfig } from 
 import { assignment, grantInput, idempotencyKey, inventoryEntry, readInput, revokeInput, staffMeResponse, uuid } from './schemas.js';
 
 const purpose = 'STAFF_AUTHORITY_CONTROL';
+
+function assertSessionCurrent(expiresAt: number) {
+  if (Date.now() / 1000 > expiresAt) {
+    throw Object.assign(new Error('STAFF_AUTHORITY_SESSION_EXPIRED'), { code: 'UNAUTHENTICATED' });
+  }
+}
+
 /** Internal commands take an existing signed session, never a caller-supplied StaffPrincipal. */
 export function createStaffAuthorityCommands(pool: pg.Pool, sessionSecret: string) {
   async function withStaffControl<T>(
@@ -24,14 +31,14 @@ export function createStaffAuthorityCommands(pool: pg.Pool, sessionSecret: strin
         'SELECT app.require_staff_authority_control($1,$2) AS person_id',
         [token.epoch, mutation],
       );
-      if (Date.now() / 1000 > token.exp) {
-        throw Object.assign(new Error('STAFF_AUTHORITY_SESSION_EXPIRED'), { code: 'UNAUTHENTICATED' });
-      }
-      return command(tx, {
+      assertSessionCurrent(token.exp);
+      const result = await command(tx, {
         accountId: account.data,
         personId: uuid.parse(rows[0]?.person_id),
         epoch: token.epoch,
       });
+      if (mutation) assertSessionCurrent(token.exp);
+      return result;
     });
   }
 
