@@ -1,3 +1,4 @@
+import { updateHistoricalClosedCase } from '../setup/db.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
@@ -940,7 +941,7 @@ describe('Slice 34 Group A — real A1001 owner source', () => {
       publishMemoryPolicy: true,
     });
     await admitFamilyMemoryFromA1001(serviceRequest(source));
-    await admin.query(`UPDATE cases SET status = 'CLOSED' WHERE id = $1`, [source.caseId]);
+    await updateHistoricalClosedCase(admin, `UPDATE cases SET status = 'CLOSED' WHERE id = $1`, [source.caseId]);
 
     const read = await readFamilyMemoryProjection(serviceRequest(source));
     expect(read.status).toBe('PRESENT');

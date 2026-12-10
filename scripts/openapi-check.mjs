@@ -80,6 +80,10 @@ const FROZEN_DOCS = [
     ),
   },
   {
+    label: '036-caregiver-case-closure',
+    path: join(ROOT, 'specs', '036-caregiver-case-closure', 'contracts', 'case-closure-api.openapi.yaml'),
+  },
+  {
     label: '008-problem-formulation-core',
     path: join(
       ROOT,
