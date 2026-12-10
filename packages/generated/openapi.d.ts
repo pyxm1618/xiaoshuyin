@@ -404,6 +404,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cases/{id}/recurrences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["createCaseRecurrence"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cases/{id}/switch-primary": {
         parameters: {
             query?: never;
@@ -2228,6 +2244,28 @@ export interface components {
             /** Format: date-time */
             closedAt: string;
         };
+        CreateCaseRecurrenceRequest: {
+            /** @constant */
+            intent: "CREATE_RECURRENCE";
+        };
+        CreateCaseRecurrenceReceipt: {
+            /** Format: uuid */
+            sourceCaseId: string;
+            /** Format: uuid */
+            caseId: string;
+            /** @constant */
+            caseVersionAtCreation: 1;
+            primaryAtCreation: boolean;
+        };
+        CaseRecurrenceError: {
+            code: string;
+            message: string;
+        };
+        CaseRecurrenceNotFound: {
+            /** @constant */
+            code: "CASE_NOT_FOUND";
+            message: string;
+        };
         /** @enum {string} */
         CaseStatus: "OPEN" | "WAITING" | "LOST_CONTACT" | "SAFETY_HOLD" | "CLOSED";
         /** @enum {string} */
@@ -3890,6 +3928,7 @@ export interface components {
                 };
             } | null;
             openRevision: components["schemas"]["PhoneUseContractDto"] | null;
+            expectedCaseVersion?: number | null;
         };
         SavePhoneUseContractDraftRequest: {
             expectedCaseVersion: number;
@@ -6799,6 +6838,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    createCaseRecurrence: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCaseRecurrenceRequest"];
+            };
+        };
+        responses: {
+            /** @description 已关联新案，或当前授权下取回同一历史回执。 */
+            201: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateCaseRecurrenceReceipt"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseRecurrenceError"];
+                };
+            };
+            /** @description CASE_NOT_FOUND */
+            404: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseRecurrenceNotFound"];
+                };
+            };
+            /** @description CASE_PHASE_CONFLICT / STALE_CASE_VERSION / IDEMPOTENCY_PAYLOAD_MISMATCH / CURRENT_FAMILY_AMBIGUOUS */
+            409: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseRecurrenceError"];
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            422: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseRecurrenceError"];
+                };
+            };
+            /** @description Transaction, storage or authority verification failure. */
+            500: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseRecurrenceError"];
+                };
+            };
+            /** @description Required dependency unavailable. */
+            503: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseRecurrenceError"];
                 };
             };
         };
@@ -12468,7 +12597,9 @@ export interface operations {
     };
     getCurrentPhoneUseContractVersions: {
         parameters: {
-            query?: never;
+            query?: {
+                include?: "CHILD_CONFIRMATION_CONTEXT";
+            };
             header?: never;
             path: {
                 id: components["parameters"]["CaseId"];

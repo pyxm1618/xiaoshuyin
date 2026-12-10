@@ -9,6 +9,9 @@
  */
 
 import { CloseCaseReceipt, CloseCaseRequest } from '../../../../packages/contracts/src/case-closure-schemas.js';
+import {
+  CaseRecurrenceError, CaseRecurrenceNotFound, CreateCaseRecurrenceReceipt, CreateCaseRecurrenceRequest,
+} from '../../../../packages/contracts/src/case-recurrence-schemas.js';
 import { z } from 'zod';
 import {
   CreateReferralRequest, ReferralCommandRequest, ReferralListResponse, ReferralReceiptResponse,
@@ -186,6 +189,13 @@ const consentIdPath = {
 
 const errorResponse = (description: string) => refResponse(description, 'Error');
 
+function recurrenceResponse(description: string, schemaName = 'CaseRecurrenceError') {
+  return {
+    ...refResponse(description, schemaName),
+    headers: { 'Cache-Control': { required: true, schema: { type: 'string', const: 'no-store' } } },
+  };
+}
+
 const feedbackSuccessHeaders = {
   ETag: { schema: toJsonSchema(CaregiverFeedbackCaseEtag) },
   'Cache-Control': { schema: toJsonSchema(z.literal('no-store')) },
@@ -258,6 +268,10 @@ export function buildOpenApiDocument() {
     CaseReturnSummaryResponse: toJsonSchema(CaseReturnSummaryResponse),
     CloseCaseRequest: toJsonSchema(CloseCaseRequest),
     CloseCaseReceipt: toJsonSchema(CloseCaseReceipt),
+    CreateCaseRecurrenceRequest: toJsonSchema(CreateCaseRecurrenceRequest),
+    CreateCaseRecurrenceReceipt: toJsonSchema(CreateCaseRecurrenceReceipt),
+    CaseRecurrenceError: toJsonSchema(CaseRecurrenceError),
+    CaseRecurrenceNotFound: toJsonSchema(CaseRecurrenceNotFound),
     CaseStatus: toJsonSchema(CaseStatus),
     CasePhase: toJsonSchema(CasePhase),
     CaseAccessDeniedError: toJsonSchema(CaseAccessDeniedErrorSchema),
@@ -734,6 +748,28 @@ export function buildOpenApiDocument() {
           '409': errorResponse('Current Case, version, Safety or idempotency conflict'),
           '422': errorResponse('`VALIDATION_ERROR`'),
           '500': errorResponse('`INTERNAL_ERROR`'),
+        },
+      },
+    },
+    '/api/v1/cases/{id}/recurrences': {
+      post: {
+        tags: ['case'],
+        operationId: 'createCaseRecurrence',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+          { name: 'If-Match', in: 'header', required: true, schema: { type: 'string', pattern: '^"case-v[1-9][0-9]{0,9}"$' } },
+          { name: 'Idempotency-Key', in: 'header', required: true, schema: { type: 'string', minLength: 8, maxLength: 128 } },
+        ],
+        requestBody: refBody('CreateCaseRecurrenceRequest'),
+        responses: {
+          '201': recurrenceResponse('已关联新案，或当前授权下取回同一历史回执。', 'CreateCaseRecurrenceReceipt'),
+          '401': recurrenceResponse('UNAUTHENTICATED'),
+          '404': recurrenceResponse('CASE_NOT_FOUND', 'CaseRecurrenceNotFound'),
+          '409': recurrenceResponse('CASE_PHASE_CONFLICT / STALE_CASE_VERSION / IDEMPOTENCY_PAYLOAD_MISMATCH / CURRENT_FAMILY_AMBIGUOUS'),
+          '422': recurrenceResponse('VALIDATION_ERROR'),
+          '500': recurrenceResponse('Transaction, storage or authority verification failure.'),
+          '503': recurrenceResponse('Required dependency unavailable.'),
         },
       },
     },
@@ -1299,7 +1335,11 @@ export function buildOpenApiDocument() {
         tags: ['digital-use-phone-contract'],
         operationId: 'getCurrentPhoneUseContractVersions',
         security: [{ bearerAuth: [] }],
-        parameters: [paramRef('CaseId')],
+        parameters: [
+          paramRef('CaseId'),
+          { name: 'include', in: 'query', required: false,
+            schema: { type: 'string', const: 'CHILD_CONFIRMATION_CONTEXT' } },
+        ],
         responses: {
           '200': refResponse(
             'Authorized active phone-use agreement with current execution eligibility and open revision',
