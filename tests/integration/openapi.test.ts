@@ -335,7 +335,10 @@ describe('OpenAPI Contract (T066 / F5)', () => {
     expect(responseType(current)).toEqual(dto);
     expect(spec.paths[`${current}/versions`].get).toMatchObject({
       operationId: 'getCurrentPhoneUseContractVersions',
-      parameters: [{ $ref: '#/components/parameters/CaseId' }],
+      parameters: [
+        { $ref: '#/components/parameters/CaseId' },
+        { name: 'include', in: 'query', required: false, schema: { type: 'string', const: 'CHILD_CONFIRMATION_CONTEXT' } },
+      ],
       security: [{ bearerAuth: [] }],
     });
     expect(responseType(`${current}/versions`)).toEqual({
@@ -344,6 +347,9 @@ describe('OpenAPI Contract (T066 / F5)', () => {
     const schema = spec.components.schemas.PhoneUseContractCurrentVersionsResponse;
     expect(schema.required).toEqual(['activeVersion', 'openRevision']);
     expect(schema.additionalProperties).toBe(false);
+    expect(schema.properties.expectedCaseVersion).toEqual({
+      anyOf: [{ type: 'integer', minimum: 1, maximum: 2147483647 }, { type: 'null' }],
+    });
     expect(schema.properties.openRevision).toEqual({ anyOf: [dto, { type: 'null' }] });
     const [active, absent] = schema.properties.activeVersion.anyOf;
     expect(absent).toEqual({ type: 'null' });

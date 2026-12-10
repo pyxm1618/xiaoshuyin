@@ -1335,7 +1335,11 @@ export function buildOpenApiDocument() {
         tags: ['digital-use-phone-contract'],
         operationId: 'getCurrentPhoneUseContractVersions',
         security: [{ bearerAuth: [] }],
-        parameters: [paramRef('CaseId')],
+        parameters: [
+          paramRef('CaseId'),
+          { name: 'include', in: 'query', required: false,
+            schema: { type: 'string', const: 'CHILD_CONFIRMATION_CONTEXT' } },
+        ],
         responses: {
           '200': refResponse(
             'Authorized active phone-use agreement with current execution eligibility and open revision',

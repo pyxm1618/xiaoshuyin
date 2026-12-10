@@ -3928,6 +3928,7 @@ export interface components {
                 };
             } | null;
             openRevision: components["schemas"]["PhoneUseContractDto"] | null;
+            expectedCaseVersion?: number | null;
         };
         SavePhoneUseContractDraftRequest: {
             expectedCaseVersion: number;
@@ -12596,7 +12597,9 @@ export interface operations {
     };
     getCurrentPhoneUseContractVersions: {
         parameters: {
-            query?: never;
+            query?: {
+                include?: "CHILD_CONFIRMATION_CONTEXT";
+            };
             header?: never;
             path: {
                 id: components["parameters"]["CaseId"];
