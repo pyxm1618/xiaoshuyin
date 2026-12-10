@@ -3700,6 +3700,17 @@
     ["Finding #40: per-instance consent runtime injection","buildApp never mutates the ambient process environment"],
     ["Finding #40: per-instance consent runtime injection","no API route or service reads the pepper or channel from ambient env"]
   ] },
+  "tests/integration/auth-db-lifecycle.test.ts": { "sourceSha256": "c6db302b3877565c62a4314ed8f6a13fa07e74a4b14df55dc818d5dbef81c5bc", "cases": [
+    ["authenticate commits and releases the healthy client once"],
+    ["authenticate discards a client that signals a checkout error"],
+    ["authenticate preserves the first failure when rollback fails"],
+    ["authenticate withholds the session result when commit fails"],
+    ["login commits and releases the healthy client once"],
+    ["login discards a client that signals a checkout error"],
+    ["login preserves the first failure when rollback fails"],
+    ["login withholds the session result when commit fails"],
+    ["reuses a PostgreSQL connection without carrying identity context across requests"]
+  ] },
   "tests/integration/auth-disabled-hard-disable.test.ts": { "sourceSha256": "0c604ac72fc1caa280db2ce5c25aee96ad74afe24927117a436942f2e00c2fb7", "cases": [
     ["AUTH-001 — DISABLED Account hard disable","Case A + E: disable rejects token A; re-enable never revives it; fresh login token B works"],
     ["AUTH-001 — DISABLED Account hard disable","Case B: ordinary login for a DISABLED existing Account fails before session issuance"],
