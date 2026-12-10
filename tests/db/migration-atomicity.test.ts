@@ -367,6 +367,10 @@ async function assertFinding15SecurityDefinerPosture(
       searchPath: 'pg_catalog, pg_temp',
       appExecute: true,
     };
+    expectedDefiners['app.referral_subject_compliance_basis'] = {
+      searchPath: 'pg_catalog, pg_temp',
+      appExecute: true,
+    };
   }
 
   await expectPhase4ReviewInventory(client);

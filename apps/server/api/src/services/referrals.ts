@@ -2,11 +2,19 @@
 import type pg from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import {
+  assertComplianceObligationsSupported,
   createServerFeatureDescriptor,
+  evaluateCompliance,
   evaluateComplianceAtTransactionTime,
   getComplianceProfileForUpdate,
+  getCurrentNoticeHash,
+  loadCompliancePersonSnapshot,
+  loadCompliancePolicySnapshot,
   lockComplianceFeatureEvaluationBasis,
+  type AgeBand,
+  type CompliancePersonSnapshot,
 } from '@xiaoshuyin/compliance';
+import { ConsentEvidence } from '@xiaoshuyin/contracts';
 import {
   REFERRAL_COMMAND,
   ReferralError,
@@ -267,20 +275,118 @@ async function evaluateReferralProcessing(
   });
 }
 
+type EvidenceProcessingOutcome =
+  | { readonly kind: 'ALLOW'; readonly expiresAt: number; readonly subjectPersonId: string | null }
+  | { readonly kind: 'DENIED' | 'INVALID' | 'UNAVAILABLE' };
+
+/**
+ * Read the migrator-only basis seam for one exact Case subject. The SECURITY
+ * DEFINER function re-verifies the C3 staff context, locks the consent chain
+ * and the profile, and returns only snapshot facts. Runtime RLS cannot read
+ * these rows directly.
+ */
+async function readReferralSubjectBasis(
+  tx: pg.PoolClient,
+  caseId: string,
+  subjectPersonId: string,
+): Promise<Record<string, unknown> | null> {
+  const { rows } = await tx.query(
+    'SELECT * FROM app.referral_subject_compliance_basis($1, $2)',
+    [caseId, subjectPersonId],
+  );
+  return (rows[0] as Record<string, unknown> | undefined) ?? null;
+}
+
+function toSubjectPersonSnapshot(row: Record<string, unknown>): CompliancePersonSnapshot {
+  const optionalString = (value: unknown) => (value === null || value === undefined ? null : String(value));
+  const consentId = optionalString(row['consent_id']);
+  let guardianConsent: CompliancePersonSnapshot['guardianConsent'] = null;
+  if (consentId !== null) {
+    const decision = row['consent_decision'];
+    if (decision !== 'GRANTED' && decision !== 'REVOKED') {
+      throw new TypeError('COMPLIANCE_CONSENT_ROW_INVALID');
+    }
+    guardianConsent = {
+      id: consentId,
+      decision,
+      boundPersonId: optionalString(row['consent_bound_person_id']),
+      noticeHash: String(row['consent_notice_hash']),
+      guardianPersonId: optionalString(row['consent_guardian_person_id']) ?? '',
+      version: Number(row['consent_version']),
+      purpose: String(row['consent_purpose'] ?? ''),
+      noticeVersion: optionalString(row['consent_notice_version']),
+      policyVersion: optionalString(row['consent_policy_version']),
+      isChainHead: row['consent_is_chain_head'] === true,
+      evidenceValid: ConsentEvidence.safeParse(row['consent_evidence']).success,
+    };
+  }
+  return {
+    personId: String(row['person_id']),
+    ageBand: String(row['age_band']) as AgeBand,
+    minorMode: row['minor_mode'] === true,
+    guardianPersonId: optionalString(row['guardian_person_id']),
+    guardianConsentRecordId: optionalString(row['profile_guardian_consent_record_id']),
+    guardianConsentVersion:
+      row['profile_guardian_consent_version'] === null || row['profile_guardian_consent_version'] === undefined
+        ? null
+        : Number(row['profile_guardian_consent_version']),
+    guardianConsent,
+    verifiedSource: String(row['verified_source']),
+  };
+}
+
+/**
+ * True qualification determination for a non-family Staff command subject:
+ * the exact current subject basis is evaluated by the same pure Compliance
+ * evaluator as the actor, before any protected evidence is read.
+ */
+async function evaluateReferralSubjectProcessing(
+  tx: pg.PoolClient,
+  actorPersonId: string,
+  descriptor: typeof REFERRAL_OFFER,
+  caseId: string,
+  subjectPersonId: string,
+) {
+  const basis = await readReferralSubjectBasis(tx, caseId, subjectPersonId);
+  if (!basis) return { gate: 'BLOCK' as const, effectiveUntil: null };
+  const subject = toSubjectPersonSnapshot(basis);
+  const actor = await loadCompliancePersonSnapshot(tx, actorPersonId);
+  const policySnapshot = await loadCompliancePolicySnapshot(drizzle(tx), descriptor);
+  await lockComplianceFeatureEvaluationBasis(tx, descriptor);
+  const result = evaluateCompliance({
+    feature: descriptor,
+    evaluatedAt: policySnapshot.evaluatedAt,
+    candidatePolicies: policySnapshot.policies,
+    actor,
+    personProcessingRequired: true,
+    person: subject,
+    currentNoticeHash: getCurrentNoticeHash(),
+  });
+  return assertComplianceObligationsSupported(result, []);
+}
+
 async function checkReferralEvidenceProcessing(
   tx: pg.PoolClient,
   source: ReferralEvidenceSource,
   request: ReferralEvidenceRequest,
   descriptor: typeof REFERRAL_OFFER,
-) {
+  staffCaseId?: string,
+): Promise<EvidenceProcessingOutcome> {
   const scope = await source.resolveProcessingScope(request);
   if (scope.status !== 'VERIFIED') return { kind: scope.status } as const;
-  if (scope.subjectPersonId === null || scope.subjectPersonId === request.actorPersonId) {
-    return { kind: 'ALLOW', expiresAt: Infinity } as const;
+  if (scope.processing.kind === 'NOT_REQUIRED') {
+    return { kind: 'ALLOW', expiresAt: Infinity, subjectPersonId: null } as const;
   }
-  const result = await evaluateReferralProcessing(tx, request.actorPersonId, descriptor, scope.subjectPersonId);
+  const subjectPersonId = scope.processing.subjectPersonId;
+  const result = staffCaseId === undefined
+    ? await evaluateReferralProcessing(tx, request.actorPersonId, descriptor, subjectPersonId)
+    : await evaluateReferralSubjectProcessing(tx, request.actorPersonId, descriptor, staffCaseId, subjectPersonId);
   if (result.gate !== 'ALLOW') return { kind: 'DENIED' } as const;
-  return { kind: 'ALLOW', expiresAt: result.effectiveUntil === null ? Infinity : Date.parse(result.effectiveUntil) } as const;
+  return {
+    kind: 'ALLOW',
+    expiresAt: result.effectiveUntil === null ? Infinity : Date.parse(result.effectiveUntil),
+    subjectPersonId,
+  } as const;
 }
 
 function offerExpiry(resource: Extract<ReferralResourceResolution, { status: 'VERIFIED' }>['resource'], policyUntil: string | null): number {
@@ -609,16 +715,18 @@ export async function recordStaffReferralDecision(
       const references = input.command === 'MARK_UNREACHABLE' ? input.references : [input.reference];
       if (references.length === 0) throw httpError('REFERRAL_EVIDENCE_INVALID');
       const proofs: ReferralOccurrenceProof[] = [];
+      const subjectPersonIds = new Set<string>();
       let evidenceExpiresAt = Infinity;
       const now = (await sampleDatabaseReleaseClock(tx)).releaseAt.getTime();
       for (const reference of references) {
         const request = {
           use: input.command, reference, referral, actorAccountId: accountId, actorPersonId: personId,
         };
-        const processing = await checkReferralEvidenceProcessing(tx, source, request, REFERRAL_STAFF_EVIDENCE);
+        const processing = await checkReferralEvidenceProcessing(tx, source, request, REFERRAL_STAFF_EVIDENCE, scope.caseId);
         if (processing.kind === 'UNAVAILABLE') throw httpError('DEPENDENCY_UNAVAILABLE');
         if (processing.kind === 'INVALID') throw httpError('REFERRAL_EVIDENCE_INVALID');
         if (processing.kind !== 'ALLOW') throw httpError('FORBIDDEN', 'Referral subject processing is not authorized');
+        if (processing.subjectPersonId !== null) subjectPersonIds.add(processing.subjectPersonId);
         evidenceExpiresAt = Math.min(evidenceExpiresAt, processing.expiresAt);
         const resolved = await source.resolve(request);
         if (resolved.status === 'UNAVAILABLE') throw httpError('DEPENDENCY_UNAVAILABLE');
@@ -642,7 +750,7 @@ export async function recordStaffReferralDecision(
       }, async () => {
         const decision = {
           ...scope, expectedVersion: input.expectedVersion, idempotencyKey: input.idempotencyKey,
-          sessionEpoch: input.actor.sessionEpoch,
+          sessionEpoch: input.actor.sessionEpoch, subjectPersonIds: [...subjectPersonIds],
         };
         const recorded = input.command === 'RECORD_CONTACTED'
           ? await recordReferralContacted(tx, { ...decision, proof: proofs[0]! })

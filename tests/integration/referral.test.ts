@@ -11,7 +11,7 @@ import { buildApp } from '../../apps/server/api/src/app.js';
 import { withAuthorizedCaseRead } from '../../apps/server/api/src/auth/case-read-release.js';
 import { verifyToken } from '../../apps/server/api/src/auth/session-token.js';
 import { readReferralFacts, verifyCurrentHandoff } from '../../apps/server/api/src/services/referrals.js';
-import { auth, commandHeaders, createConsentRequest, createFamily, createMember, grantConsent, loginWithLabel } from '../setup/api.js';
+import { auth, commandHeaders, createConsentRequest, createFamily, createMember, grantConsent, loginWithLabel, revokeConsent } from '../setup/api.js';
 import { createCase } from '../setup/participation.js';
 import { createGoalResponsibilityTestDatabase } from '../setup/goal-responsibility-database.js';
 import {
@@ -175,7 +175,9 @@ it('authorizes the Staff Referral endpoint only with current C3 authority for it
   expect(accepted.statusCode, accepted.body).toBe(200);
   const { resourceId, resourceVersion } = referralFixtureResource('approved-current');
   const scope = { ...scenario, referralId, resourceId, resourceVersion, recordedBy: staff.accountId };
-  const attempt = await seedReferralOccurrence(migrator, { ...scope, kind: 'CONTACT', outcome: 'UNKNOWN' });
+  const attempt = await seedReferralOccurrence(migrator, {
+    ...scope, processing: { kind: 'NOT_REQUIRED' }, kind: 'CONTACT', outcome: 'UNKNOWN',
+  });
   const noPolicy = await staffRecord(scenario.caseId, staff.token, 'contacted', 2, { evidenceRef: attempt.reference });
   expect(noPolicy.statusCode, noPolicy.body).toBe(503);
   expect(inspectedEvidence.has(attempt.reference.recordId)).toBe(false);
@@ -189,18 +191,53 @@ it('authorizes the Staff Referral endpoint only with current C3 authority for it
      ON CONFLICT (person_id) DO UPDATE SET age_band = 'ADULT', minor_mode = false, verified_source = 'SELF_STATEMENT'`,
     [staff.personId],
   );
-  const protectedAttempt = await seedReferralOccurrence(migrator, {
-    ...scope, subjectPersonId: scenario.personId, kind: 'CONTACT', outcome: 'UNKNOWN',
+  const foreignSubject = await seedReferralOccurrence(migrator, {
+    ...scope, processing: { kind: 'REQUIRED', subjectPersonId: otherCase.personId },
+    kind: 'CONTACT', outcome: 'UNKNOWN',
   });
-  const subjectProtected = await staffRecord(scenario.caseId, staff.token, 'contacted', 2, {
-    evidenceRef: protectedAttempt.reference,
+  const subjectOutsideCase = await staffRecord(scenario.caseId, staff.token, 'contacted', 2, {
+    evidenceRef: foreignSubject.reference,
   });
-  expect(subjectProtected.statusCode, subjectProtected.body).toBe(403);
-  expect(inspectedEvidence.has(protectedAttempt.reference.recordId)).toBe(false);
-  const sendOnly = await seedReferralOccurrence(migrator, { ...scope, kind: 'SEND_ONLY', outcome: 'FAILED' });
+  expect(subjectOutsideCase.statusCode, subjectOutsideCase.body).toBe(403);
+  expect(inspectedEvidence.has(foreignSubject.reference.recordId)).toBe(false);
+
+  const unprofiled = await loginWithLabel(app, `s35-subject-${randomUUID()}`);
+  await adminPool.query(
+    'INSERT INTO family_members (family_id, person_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+    [scenario.familyId, unprofiled.personId],
+  );
+  const unprofiledSubject = await seedReferralOccurrence(migrator, {
+    ...scope, processing: { kind: 'REQUIRED', subjectPersonId: unprofiled.personId },
+    kind: 'CONTACT', outcome: 'UNKNOWN',
+  });
+  const subjectWithoutProfile = await staffRecord(scenario.caseId, staff.token, 'contacted', 2, {
+    evidenceRef: unprofiledSubject.reference,
+  });
+  expect(subjectWithoutProfile.statusCode, subjectWithoutProfile.body).toBe(403);
+  expect(inspectedEvidence.has(unprofiledSubject.reference.recordId)).toBe(false);
+
+  const minorMember = await createMember(app, scenario.token, scenario.familyId, 'staff-minor', {
+    ageBand: 'MINOR_14_17', ageBandSource: 'GUARDIAN_RELAY',
+  });
+  expect(minorMember.statusCode, minorMember.body).toBe(201);
+  const minorSubject = await seedReferralOccurrence(migrator, {
+    ...scope, processing: { kind: 'REQUIRED', subjectPersonId: minorMember.json().personId },
+    kind: 'CONTACT', outcome: 'UNKNOWN',
+  });
+  const subjectMinorUnsupported = await staffRecord(scenario.caseId, staff.token, 'contacted', 2, {
+    evidenceRef: minorSubject.reference,
+  });
+  expect(subjectMinorUnsupported.statusCode, subjectMinorUnsupported.body).toBe(403);
+  expect(inspectedEvidence.has(minorSubject.reference.recordId)).toBe(false);
+
+  const sendOnly = await seedReferralOccurrence(migrator, {
+    ...scope, processing: { kind: 'NOT_REQUIRED' }, kind: 'SEND_ONLY', outcome: 'FAILED',
+  });
   const wrong = await staffRecord(scenario.caseId, staff.token, 'contacted', 2, { evidenceRef: sendOnly.reference });
   expect(wrong.statusCode, wrong.body).toBe(422);
-  const handoff = await seedReferralOccurrence(migrator, { ...scope, kind: 'HANDOFF', outcome: 'CONNECTED' });
+  const handoff = await seedReferralOccurrence(migrator, {
+    ...scope, processing: { kind: 'NOT_REQUIRED' }, kind: 'HANDOFF', outcome: 'CONNECTED',
+  });
   const premature = await staffRecord(scenario.caseId, staff.token, 'connected', 2, { handoffEvidenceRef: handoff.reference });
   expect(premature.statusCode, premature.body).toBe(409);
   const attemptKey = randomUUID();
@@ -276,6 +313,111 @@ it('authorizes the Staff Referral endpoint only with current C3 authority for it
     await runtimePool.end();
   }
 
+  // T3514 — a real UNDER_14 v1 guardian consent, created and revoked through
+  // the Consent owner's public HTTP paths, never authorizes Staff Referral
+  // processing. The authorized basis must refuse before any protected
+  // evidence is read, including under a concurrent revoke.
+  const under14Request = await createConsentRequest(app, scenario.token, `s35-under14-${randomUUID()}`);
+  expect(under14Request.statusCode, under14Request.body).toBe(201);
+  const under14Consent = await grantConsent(app, scenario.token, 's35-under14', under14Request.json().requestId);
+  expect(under14Consent.statusCode, under14Consent.body).toBe(201);
+  expect(under14Consent.json()).toMatchObject({ decision: 'GRANTED', version: 1, purpose: 'UNDER_14_GUARDIAN_CONSENT' });
+  const under14Member = await createMember(app, scenario.token, scenario.familyId, 's35-under14', {
+    ageBand: 'UNDER_14', ageBandSource: 'GUARDIAN_RELAY', guardianConsentId: under14Consent.json().id,
+  });
+  expect(under14Member.statusCode, under14Member.body).toBe(201);
+  const under14PersonId = under14Member.json().personId as string;
+
+  const consentReferral = await app.inject({
+    method: 'POST', url: `/api/v1/cases/${scenario.caseId}/referrals`,
+    headers: createHeaders(scenario.token, scenario.caseVersion),
+    payload: { resourceId, resourceVersion },
+  });
+  expect(consentReferral.statusCode, consentReferral.body).toBe(201);
+  const consentReferralId = consentReferral.json().id as string;
+  const consentAccepted = await app.inject({
+    method: 'POST', url: `/api/v1/cases/${scenario.caseId}/referrals/${consentReferralId}/accept`,
+    headers: { ...commandHeaders(scenario.token), 'if-match': '"referral-v1"' }, payload: {},
+  });
+  expect(consentAccepted.statusCode, consentAccepted.body).toBe(200);
+  const consentOccurrence = await seedReferralOccurrence(migrator, {
+    ...scope, referralId: consentReferralId,
+    processing: { kind: 'REQUIRED', subjectPersonId: under14PersonId },
+    kind: 'CONTACT', outcome: 'UNKNOWN',
+  });
+  const recordUnder14 = () => staffRecord(scenario.caseId, staff.token, 'contacted', 2,
+    { evidenceRef: consentOccurrence.reference }, randomUUID(), consentReferralId);
+  const under14Granted = await recordUnder14();
+  expect(under14Granted.statusCode, under14Granted.body).toBe(403);
+  expect(inspectedEvidence.has(consentOccurrence.reference.recordId)).toBe(false);
+
+  // Concurrent revoke: the real revoke writer holds the Consent chain head
+  // while Staff qualification waits; once it commits, the stale GRANTED basis
+  // must never be used.
+  const blocker = new pg.Client({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] });
+  await blocker.connect();
+  const blockerPid = (await blocker.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
+  const pauseKey = -85350002;
+  await adminPool.query(`
+    CREATE OR REPLACE FUNCTION public.pause_referral_consent_revoke() RETURNS trigger
+    LANGUAGE plpgsql AS $pause$
+    BEGIN
+      IF NEW.decision = 'REVOKED' AND NEW.purpose = 'UNDER_14_GUARDIAN_CONSENT'
+         AND NEW.family_id::text = TG_ARGV[0] THEN
+        PERFORM pg_advisory_xact_lock(TG_ARGV[1]::bigint);
+      END IF;
+      RETURN NEW;
+    END $pause$;
+    DROP TRIGGER IF EXISTS pause_referral_consent_revoke_trigger ON consent_records;
+    CREATE TRIGGER pause_referral_consent_revoke_trigger
+      BEFORE INSERT ON consent_records FOR EACH ROW
+      EXECUTE FUNCTION public.pause_referral_consent_revoke('${scenario.familyId}', '${pauseKey}');
+  `);
+  await blocker.query('SELECT pg_advisory_lock($1)', [pauseKey]);
+  let pendingUnder14: ReturnType<typeof staffRecord> | undefined;
+  try {
+    const revokePromise = revokeConsent(app, scenario.token, 's35-under14-revoke', under14Consent.json().id, {
+      reason: 'T3514 currentness',
+    });
+    const revokePid = await waitForBlockedBackend(blockerPid);
+    pendingUnder14 = recordUnder14();
+    await waitForDatabaseBlock(revokePid);
+    await blocker.query('SELECT pg_advisory_unlock($1)', [pauseKey]);
+    const revoked = await revokePromise;
+    expect(revoked.statusCode, revoked.body).toBe(200);
+    expect(revoked.json()).toMatchObject({ decision: 'REVOKED', version: 2, purpose: 'UNDER_14_GUARDIAN_CONSENT' });
+    const concurrentDenied = await pendingUnder14;
+    expect(concurrentDenied.statusCode, concurrentDenied.body).toBe(403);
+  } finally {
+    await blocker.query('SELECT pg_advisory_unlock($1)', [pauseKey]).catch(() => undefined);
+    await pendingUnder14;
+    await blocker.end();
+    await adminPool.query(`
+      DROP TRIGGER IF EXISTS pause_referral_consent_revoke_trigger ON consent_records;
+      DROP FUNCTION IF EXISTS public.pause_referral_consent_revoke();
+    `);
+  }
+  expect(inspectedEvidence.has(consentOccurrence.reference.recordId)).toBe(false);
+
+  const under14AfterRevoke = await recordUnder14();
+  expect(under14AfterRevoke.statusCode, under14AfterRevoke.body).toBe(403);
+  const regrantRequest = await createConsentRequest(app, scenario.token, 's35-under14-v3', {
+    existingSubjectPersonId: under14PersonId,
+  });
+  expect(regrantRequest.statusCode, regrantRequest.body).toBe(201);
+  const regrant = await grantConsent(app, scenario.token, 's35-under14-v3', regrantRequest.json().requestId);
+  expect(regrant.statusCode, regrant.body).toBe(201);
+  expect(regrant.json()).toMatchObject({ decision: 'GRANTED', version: 3 });
+  const under14Regranted = await recordUnder14();
+  expect(under14Regranted.statusCode, under14Regranted.body).toBe(403);
+  expect(inspectedEvidence.has(consentOccurrence.reference.recordId)).toBe(false);
+  const consentReferralClosed = await app.inject({
+    method: 'POST', url: `/api/v1/cases/${scenario.caseId}/referrals/${consentReferralId}/decline`,
+    headers: { ...commandHeaders(scenario.token), 'if-match': '"referral-v2"' }, payload: {},
+  });
+  expect(consentReferralClosed.statusCode, consentReferralClosed.body).toBe(200);
+  expect(consentReferralClosed.json()).toMatchObject({ status: 'DECLINED', version: 3 });
+
   const second = await app.inject({
     method: 'POST',
     url: `/api/v1/cases/${scenario.caseId}/referrals`,
@@ -292,10 +434,11 @@ it('authorizes the Staff Referral endpoint only with current C3 authority for it
   });
   expect(secondAccept.statusCode, secondAccept.body).toBe(200);
   const failed = await seedReferralOccurrence(migrator, {
-    ...scope, referralId: secondId, kind: 'CONTACT', outcome: 'FAILED',
+    ...scope, referralId: secondId, processing: { kind: 'REQUIRED', subjectPersonId: scenario.personId },
+    kind: 'CONTACT', outcome: 'FAILED',
   });
   const revokedAttempt = await seedReferralOccurrence(migrator, {
-    ...scope, referralId: secondId, kind: 'CONTACT', outcome: 'FAILED',
+    ...scope, referralId: secondId, processing: { kind: 'NOT_REQUIRED' }, kind: 'CONTACT', outcome: 'FAILED',
   });
   const revokeEvidence = 'UPDATE referral_fixture.occurrence_permissions SET use_revoked_at = clock_timestamp() WHERE id = $1';
   const revoker = new pg.Client({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] });
@@ -387,7 +530,8 @@ it('authorizes the Staff Referral endpoint only with current C3 authority for it
         });
         expect(acceptedForRace.statusCode, acceptedForRace.body).toBe(200);
         const occurrence = await seedReferralOccurrence(migrator, {
-          ...scope, referralId: id, kind: 'CONTACT', outcome: 'FAILED',
+          ...scope, referralId: id, processing: { kind: 'REQUIRED', subjectPersonId: scenario.personId },
+          kind: 'CONTACT', outcome: 'FAILED',
         });
         const contact = await staffRecord(scenario.caseId, staff.token, 'contacted', 2,
           { evidenceRef: occurrence.reference }, randomUUID(), id);
@@ -467,6 +611,20 @@ async function waitForDatabaseBlock(blockerPid: number, blockedPid?: number) {
     await new Promise((resume) => setTimeout(resume, 10));
   }
   throw new Error(`PostgreSQL did not observe blocking by backend ${blockerPid}`);
+}
+
+async function waitForBlockedBackend(blockerPid: number): Promise<number> {
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline) {
+    const { rows: [row] } = await adminPool.query<{ pid: number }>(
+      `SELECT pid FROM pg_stat_activity
+        WHERE datname = current_database() AND $1::integer = ANY(pg_blocking_pids(pid))
+        LIMIT 1`, [blockerPid],
+    );
+    if (row) return row.pid;
+    await new Promise((resume) => setTimeout(resume, 10));
+  }
+  throw new Error(`PostgreSQL did not observe a backend blocked by ${blockerPid}`);
 }
 
 async function recordBeforeEvidenceRevocation<T>(

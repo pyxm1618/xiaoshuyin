@@ -222,7 +222,7 @@ describe('Slice 35 migration 079 physical authority', () => {
         })).toBe(true);
         await expect(appClient.query(
           `SELECT app.write_referral_command(
-             'RECORD_CONTACTED', $1, $2, $3, 2, NULL, NULL, NULL, $4, $5, 0
+             'RECORD_CONTACTED', $1, $2, $3, 2, NULL, NULL, NULL, $4, $5, 0, '{}'::uuid[]
            )`,
           [target.caseId, target.familyId, referralId, JSON.stringify({
             evidence: {
@@ -434,7 +434,7 @@ describe('Slice 35 migration 079 physical authority', () => {
     });
     const write = (client: pg.Client, key: Buffer, resource = admitted, epoch = 0) => client.query(
       `SELECT * FROM app.write_referral_command(
-         'CREATE', $1, $2, NULL, $3, $4, $5, $6, '{}'::jsonb, $7, $8
+         'CREATE', $1, $2, NULL, $3, $4, $5, $6, '{}'::jsonb, $7, $8, '{}'::uuid[]
        )`,
       [fixture.caseId, fixture.familyId, fixture.caseVersion, resource.resourceId, resource.resourceVersion,
         referralFixtureContentHash(resource), key, epoch],

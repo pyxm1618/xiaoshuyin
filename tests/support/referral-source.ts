@@ -146,7 +146,9 @@ export async function seedReferralResources(client: FixtureWriter): Promise<void
        id uuid PRIMARY KEY, case_id uuid NOT NULL, family_id uuid NOT NULL,
        resource_id uuid NOT NULL, resource_version integer NOT NULL,
        valid_from timestamptz NOT NULL, valid_until timestamptz,
-       use_revoked_at timestamptz, subject_person_id uuid
+       use_revoked_at timestamptz, subject_person_id uuid,
+       processing_required boolean NOT NULL,
+       CHECK (processing_required = (subject_person_id IS NOT NULL))
      );
      CREATE TABLE IF NOT EXISTS referral_fixture.occurrences (
        id uuid PRIMARY KEY, permission_id uuid NOT NULL REFERENCES referral_fixture.occurrence_permissions,
@@ -224,7 +226,8 @@ export async function seedReferralResources(client: FixtureWriter): Promise<void
      -- privileges, history and receipt guards are identical to Migration 079.
      CREATE OR REPLACE FUNCTION app.referral_write_source_authorized(
        p_command text, p_case_id uuid, p_family_id uuid, p_referral_id uuid,
-       p_resource_id uuid, p_resource_version integer, p_content_hash text, p_evidence jsonb
+       p_resource_id uuid, p_resource_version integer, p_content_hash text, p_evidence jsonb,
+       p_subject_person_ids uuid[]
      ) RETURNS boolean
      LANGUAGE plpgsql VOLATILE SET search_path = pg_catalog, pg_temp
      AS $$
@@ -232,8 +235,12 @@ export async function seedReferralResources(client: FixtureWriter): Promise<void
        v_reference jsonb;
        v_refs jsonb;
        v_occurred_at timestamptz;
+       v_subject_person uuid;
        v_index integer := 0;
      BEGIN
+       IF p_command IN ('CREATE', 'ACCEPT', 'DECLINE') THEN
+         IF coalesce(cardinality(p_subject_person_ids), 0) <> 0 THEN RETURN false; END IF;
+       END IF;
        IF p_command IN ('CREATE', 'ACCEPT') THEN
          RETURN EXISTS (
            SELECT 1 FROM referral_fixture.resource_projection(p_case_id, p_family_id, p_resource_id, p_resource_version)
@@ -241,6 +248,11 @@ export async function seedReferralResources(client: FixtureWriter): Promise<void
          );
        END IF;
        IF p_command NOT IN ('RECORD_CONTACTED', 'RECORD_CONNECTED', 'MARK_UNREACHABLE') THEN
+         RETURN false;
+       END IF;
+       IF coalesce(cardinality(p_subject_person_ids), 0) > 16
+          OR coalesce(cardinality(p_subject_person_ids), 0) <>
+             (SELECT count(DISTINCT subject) FROM unnest(coalesce(p_subject_person_ids, '{}'::uuid[])) AS s(subject)) THEN
          RETURN false;
        END IF;
 
@@ -255,7 +267,7 @@ export async function seedReferralResources(client: FixtureWriter): Promise<void
            RETURN false;
          END IF;
 
-         SELECT e.occurred_at INTO v_occurred_at
+         SELECT e.occurred_at, p.subject_person_id INTO v_occurred_at, v_subject_person
            FROM referral_fixture.occurrences e
            JOIN referral_fixture.occurrence_permissions p ON p.id = e.permission_id
              AND (p.case_id, p.family_id, p.resource_id, p.resource_version)
@@ -269,7 +281,6 @@ export async function seedReferralResources(client: FixtureWriter): Promise<void
               = (p_case_id, p_family_id, p_referral_id, p_resource_id, p_resource_version)
             AND e.recorded_by = public.app_account_id()
             AND e.method <> '' AND e.target <> ''
-            AND p.subject_person_id IS NULL
             AND e.occurred_at <= clock_timestamp()
             AND p.use_revoked_at IS NULL AND p.valid_from <= e.occurred_at
             AND (p.valid_until IS NULL OR p.valid_until > clock_timestamp())
@@ -286,8 +297,28 @@ export async function seedReferralResources(client: FixtureWriter): Promise<void
             IS DISTINCT FROM (p_evidence ->> 'occurredAt')::timestamptz) THEN
            RETURN false;
          END IF;
+         -- The exact declared subject set must cover every referenced
+         -- occurrence and nothing more.
+         IF v_subject_person IS NOT NULL
+            AND NOT (v_subject_person = ANY (coalesce(p_subject_person_ids, '{}'::uuid[]))) THEN
+           RETURN false;
+         END IF;
          v_index := v_index + 1;
        END LOOP;
+       IF EXISTS (
+         SELECT 1 FROM unnest(coalesce(p_subject_person_ids, '{}'::uuid[])) AS declared(subject)
+          WHERE NOT EXISTS (
+            SELECT 1
+              FROM jsonb_array_elements(v_refs) AS ref
+              JOIN referral_fixture.occurrences e2 ON e2.id::text = ref ->> 'recordId'
+              JOIN referral_fixture.occurrence_permissions p2 ON p2.id = e2.permission_id
+             WHERE p2.subject_person_id = declared.subject
+               AND (e2.case_id, e2.family_id, e2.resource_id, e2.resource_version)
+                 = (p_case_id, p_family_id, p_resource_id, p_resource_version)
+          )
+       ) THEN
+         RETURN false;
+       END IF;
        RETURN true;
      END
      $$;
@@ -323,16 +354,23 @@ export async function seedReferralOccurrence(
   client: FixtureWriter,
   scope: {
     caseId: string; familyId: string; referralId: string; resourceId: string; resourceVersion: number;
-    recordedBy: string; subjectPersonId?: string; kind: 'CONTACT' | 'HANDOFF' | 'SEND_ONLY'; outcome: 'UNKNOWN' | 'CONNECTED' | 'FAILED';
+    recordedBy: string;
+    processing:
+      | { readonly kind: 'NOT_REQUIRED' }
+      | { readonly kind: 'REQUIRED'; readonly subjectPersonId: string };
+    kind: 'CONTACT' | 'HANDOFF' | 'SEND_ONLY'; outcome: 'UNKNOWN' | 'CONNECTED' | 'FAILED';
   },
 ): Promise<{ reference: ReferralEvidenceRef; permissionId: string }> {
   const id = crypto.randomUUID();
   const permissionId = crypto.randomUUID();
-  const { caseId, familyId, referralId, resourceId, resourceVersion, recordedBy, kind, outcome } = scope;
+  const { caseId, familyId, referralId, resourceId, resourceVersion, recordedBy, kind, outcome, processing } = scope;
+  const subjectPersonId = processing.kind === 'REQUIRED' ? processing.subjectPersonId : null;
   await client.query(
     `INSERT INTO referral_fixture.occurrence_permissions
-     VALUES ($1, $2, $3, $4, $5, clock_timestamp() - interval '1 minute', NULL, NULL, $6)`,
-    [permissionId, caseId, familyId, resourceId, resourceVersion, scope.subjectPersonId ?? null],
+       (id, case_id, family_id, resource_id, resource_version, valid_from, valid_until,
+        use_revoked_at, subject_person_id, processing_required)
+     VALUES ($1, $2, $3, $4, $5, clock_timestamp() - interval '1 minute', NULL, NULL, $6, $7)`,
+    [permissionId, caseId, familyId, resourceId, resourceVersion, subjectPersonId, processing.kind === 'REQUIRED'],
   );
   await client.query(
     `INSERT INTO referral_fixture.occurrences
@@ -347,8 +385,8 @@ export function referralTestEvidenceSource(tx: pg.PoolClient): ReferralEvidenceS
     async resolveProcessingScope({ use, reference, referral, actorAccountId }) {
       if (reference.sourceId !== OCCURRENCE_SOURCE) return { status: 'UNAVAILABLE' };
       if (reference.recordVersion !== '1' || !/^[a-f0-9-]{36}$/i.test(reference.recordId)) return { status: 'INVALID' };
-      const { rows: [permission] } = await tx.query<{ subject_person_id: string | null }>(
-        `SELECT p.subject_person_id
+      const { rows: [permission] } = await tx.query<{ subject_person_id: string | null; processing_required: boolean }>(
+        `SELECT p.subject_person_id, p.processing_required
            FROM referral_fixture.occurrences e
            JOIN referral_fixture.occurrence_permissions p ON p.id = e.permission_id
              AND (p.case_id, p.family_id, p.resource_id, p.resource_version)
@@ -363,7 +401,10 @@ export function referralTestEvidenceSource(tx: pg.PoolClient): ReferralEvidenceS
           referral.resourceVersion, actorAccountId, use],
       );
       if (!permission) return { status: 'INVALID' };
-      return { status: 'VERIFIED', subjectPersonId: permission.subject_person_id };
+      if (permission.processing_required !== (permission.subject_person_id !== null)) return { status: 'INVALID' };
+      return permission.processing_required
+        ? { status: 'VERIFIED', processing: { kind: 'REQUIRED', subjectPersonId: permission.subject_person_id! } }
+        : { status: 'VERIFIED', processing: { kind: 'NOT_REQUIRED' } };
     },
     async resolve({ use, reference, referral, actorAccountId }) {
       if (reference.sourceId !== OCCURRENCE_SOURCE) return { status: 'UNAVAILABLE' };

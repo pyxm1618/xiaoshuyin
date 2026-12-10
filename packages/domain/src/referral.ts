@@ -98,10 +98,15 @@ export type ReferralEvidenceResolution =
  * transaction end and verify historical occurrence and current permitted use.
  * A locator or a remote observation without this guarantee cannot admit use.
  */
+/** Explicit processing scope: absence of a subject must be declared, never inferred. */
+export type ReferralEvidenceProcessingScope =
+  | { readonly kind: 'NOT_REQUIRED' }
+  | { readonly kind: 'REQUIRED'; readonly subjectPersonId: string };
+
 export interface ReferralEvidenceSource {
   /** Resolve only eligibility metadata and pin the exact use permission before reading protected evidence. */
   resolveProcessingScope(request: ReferralEvidenceRequest): Promise<
-    | { readonly status: 'VERIFIED'; readonly subjectPersonId: string | null }
+    | { readonly status: 'VERIFIED'; readonly processing: ReferralEvidenceProcessingScope }
     | { readonly status: 'INVALID' | 'UNAVAILABLE' }
   >;
   resolve(request: ReferralEvidenceRequest): Promise<ReferralEvidenceResolution>;
@@ -149,10 +154,14 @@ export interface ReferralCommandInput {
 
 export interface StaffReferralEvidenceInput extends ReferralCommandInput {
   readonly proof: ReferralOccurrenceProof;
+  /** Exact qualified subjects bound by the admitted source for this command. */
+  readonly subjectPersonIds: readonly string[];
 }
 
 export interface StaffReferralUnreachableInput extends ReferralCommandInput {
   readonly proofs: readonly ReferralOccurrenceProof[];
+  /** Exact qualified subjects bound by the admitted source for this command. */
+  readonly subjectPersonIds: readonly string[];
 }
 
 const EVIDENCE_PART = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
@@ -640,16 +649,18 @@ async function writeReferralCommand(
     expectedContentHash?: string;
     idempotencyKey: string;
     sessionEpoch: number;
+    subjectPersonIds?: readonly string[];
   },
   occurrenceMetadata: Record<string, unknown> = {},
 ): Promise<ReferralReceipt> {
   try {
     const { rows: [recorded] } = await tx.query<ReferralDbRow>(
       `SELECT ${REFERRAL_COLUMNS}
-         FROM app.write_referral_command($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+         FROM app.write_referral_command($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
       [command, input.caseId, input.familyId, input.referralId ?? null, input.expectedVersion,
         input.resourceId ?? null, input.resourceVersion ?? null, input.expectedContentHash ?? null,
-        JSON.stringify(occurrenceMetadata), caseIdempotencyKeyBytes(input.idempotencyKey), input.sessionEpoch],
+        JSON.stringify(occurrenceMetadata), caseIdempotencyKeyBytes(input.idempotencyKey), input.sessionEpoch,
+        input.subjectPersonIds ?? []],
     );
     if (!recorded) throw new Error('Protected Referral command did not return a receipt');
     return toReceipt(recorded, recorded.updated_at);
@@ -665,6 +676,11 @@ async function writeReferralCommand(
       }
       if (error.code === '42501' && error.message === 'REFERRAL_WRITE_SOURCE_REQUIRED') {
         throw referralError('REFERRAL_EVIDENCE_INVALID', 'Referral source did not authorize this occurrence');
+      }
+      if (error.code === '42501' &&
+          (error.message === 'REFERRAL_SUBJECT_QUALIFICATION_REQUIRED' ||
+           error.message === 'REFERRAL_SUBJECT_PROCESSING_NOT_COVERED')) {
+        throw referralError('REFERRAL_EVIDENCE_INVALID', 'Referral subject processing is not currently authorized');
       }
     }
     throw error;
@@ -700,6 +716,7 @@ async function advanceReferral(
     expectedContentHash?: string;
     proof?: ReferralOccurrenceProof;
     proofs?: readonly ReferralOccurrenceProof[];
+    subjectPersonIds?: readonly string[];
   }
 ): Promise<ReferralReceipt> {
   assertVersion(input.expectedVersion);
