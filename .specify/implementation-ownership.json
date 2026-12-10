@@ -2768,6 +2768,19 @@
           "037-case-recurrence"
         ]
       }
+    },
+    {
+      "id": "case-caregiver-closure-session-expiry-migration-086",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/086_case_caregiver_closure_session_expiry.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "036-caregiver-case-closure"
+        ]
+      }
     }
   ]
 }
