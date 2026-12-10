@@ -1,0 +1,131 @@
+openapi: 3.1.0
+info:
+  title: Xiaoshuyin V1 — Case recurrence
+  version: 1.0.0
+paths:
+  /api/v1/cases/{id}/recurrences:
+    post:
+      operationId: createCaseRecurrence
+      summary: 从已结案历史开启关联的新一轮
+      description: |
+        当前获准的成人家长从本家庭真实已结案历史明确开启一轮服务。
+        服务端以 Family fence 决定新案初始主线归属。已有未结主案时返回候选回执。
+        201 表示实际提交了关联新案，合法重放返回原回执。
+      tags: [case]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: If-Match
+          in: header
+          required: true
+          description: 源案当前版本，数值范围为 1 至 2147483647。
+          schema: { type: string, pattern: '^"case-v[1-9][0-9]{0,9}"$' }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, minLength: 8, maxLength: 128 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateCaseRecurrenceRequest' }
+      responses:
+        '201':
+          description: 已关联新案，或当前授权下取回同一历史回执。
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CaseRecurrenceNoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreateCaseRecurrenceReceipt' }
+        '401':
+          description: UNAUTHENTICATED
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CaseRecurrenceNoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CaseRecurrenceError' }
+        '404':
+          description: CASE_NOT_FOUND
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CaseRecurrenceNoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CaseRecurrenceNotFound' }
+        '409':
+          description: CASE_PHASE_CONFLICT / STALE_CASE_VERSION / IDEMPOTENCY_PAYLOAD_MISMATCH / CURRENT_FAMILY_AMBIGUOUS
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CaseRecurrenceNoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CaseRecurrenceError' }
+        '422':
+          description: VALIDATION_ERROR
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CaseRecurrenceNoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CaseRecurrenceError' }
+        '500':
+          description: Transaction, storage or authority verification failure.
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CaseRecurrenceNoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CaseRecurrenceError' }
+        '503':
+          description: Required dependency unavailable.
+          headers:
+            Cache-Control: { $ref: '#/components/headers/CaseRecurrenceNoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CaseRecurrenceError' }
+components:
+  headers:
+    CaseRecurrenceNoStore:
+      required: true
+      schema: { type: string, const: no-store }
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  schemas:
+    CreateCaseRecurrenceRequest:
+      type: object
+      properties:
+        intent: { type: string, const: CREATE_RECURRENCE }
+      required: [intent]
+      additionalProperties: false
+    CreateCaseRecurrenceReceipt:
+      type: object
+      properties:
+        sourceCaseId:
+          type: string
+          format: uuid
+          pattern: '^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$'
+        caseId:
+          type: string
+          format: uuid
+          pattern: '^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$'
+        caseVersionAtCreation: { type: number, const: 1 }
+        primaryAtCreation:
+          type: boolean
+          description: 建案时的主线归属。当前归属和版本从原详情读取。
+      required: [sourceCaseId, caseId, caseVersionAtCreation, primaryAtCreation]
+      additionalProperties: false
+    CaseRecurrenceError:
+      type: object
+      properties:
+        code: { type: string }
+        message: { type: string }
+      required: [code, message]
+      additionalProperties: false
+    CaseRecurrenceNotFound:
+      type: object
+      properties:
+        code: { type: string, const: CASE_NOT_FOUND }
+        message: { type: string }
+      required: [code, message]
+      additionalProperties: false
