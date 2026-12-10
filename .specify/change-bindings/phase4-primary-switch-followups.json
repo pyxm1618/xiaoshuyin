@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 2,
+  "changeId": "phase4-primary-switch-followups",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "phase4-caregiver-action-plan",
+      "specPath": "specs/phase4-caregiver-action-plan",
+      "implementationPaths": [
+        "db/migrations/081_phase4_primary_switch_followups.sql"
+      ]
+    }
+  ]
+}

@@ -1560,6 +1560,10 @@
     ["case primary switch concurrency (T724)","two switches to different targets: one wins, one stale, exactly one primary"],
     ["case primary switch concurrency (T724)","two switches to the same target: one wins, one CASE_ALREADY_PRIMARY"]
   ] },
+  "tests/db/case-primary-switch-followup-cancellation.test.ts": { "sourceSha256": "e17d1f8b9b10750a692c3029d5acf280fa7cf30554e1c254c8085ff272b705e8", "cases": [
+    ["Phase 4 primary switch follow-up database boundary","denies helper and queue updates to the application and leaves no-context Case writes empty"],
+    ["Phase 4 primary switch follow-up database boundary","installs only the scoped demotion trigger and private fixed-path migration-owner functions"]
+  ] },
   "tests/db/case-primary-switch-rls.test.ts": { "sourceSha256": "50c64be3ad03ea0862f0bb965b33a670b4807e6b50e35d64dc2109c152e6efe6", "cases": [
     ["case primary switch RLS (T723)","case_events remains INSERT/SELECT only for the runtime role"],
     ["case primary switch RLS (T723)","correct Family context: UPDATE ... RETURNING exactly one row"],
@@ -2105,7 +2109,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "f6d7c5ab252604edb586caae003b581bc02e3a84782bae146e0f37b188537da0", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "584175d7407c5db69de5fe38368ad5cd7d884dfdf6ebb12e22ef6e435f203a84", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
     ["Migration Execution Atomicity (E1 Finding #16)","deterministic metadata registration failure through real production runner rolls back DDL completely"],
     ["Migration Execution Atomicity (E1 Finding #16)","existing database upgrade preserves 001-003 applied timestamps and transitions legacy rows to LEGACY_BASELINE"],
@@ -3805,6 +3809,15 @@
     ["case primary switch conflicts (T726)","rejects undeclared fields, including body idempotencyKey, with 422"],
     ["case primary switch conflicts (T726)","returns 404 for a missing target and a malformed uuid"],
     ["case primary switch conflicts (T726)","shape errors (422) win over a stale view (which would be 409)"]
+  ] },
+  "tests/integration/case-primary-switch-followup-cancellation.test.ts": { "sourceSha256": "76a5d0f7e88ce61a7768aa7116edcc4688ba7fe770a820f050521ec23bc8cdda", "cases": [
+    ["Phase 4 primary switch follow-up cancellation over TCP HTTP","cancels only exact live queue jobs and leaves all mismatched, terminal and other Family rows untouched"],
+    ["Phase 4 primary switch follow-up cancellation over TCP HTTP","cancels the old mainline future schedule and exact ordinary job atomically, without reactivation on return"],
+    ["Phase 4 primary switch follow-up cancellation over TCP HTTP","classifies four owner-created historical states before mutation, rolls back corrupt and write-failed upgrades, and replays with zero changes"],
+    ["Phase 4 primary switch follow-up cancellation over TCP HTTP","rolls back Schedule, job, promotion, events, audit and receipt failures and retries the same key once"],
+    ["Phase 4 primary switch follow-up cancellation over TCP HTTP","serializes activation and switch in both observed Case-lock orders"],
+    ["Phase 4 primary switch follow-up cancellation over TCP HTTP","serializes review and switch in both observed Case-lock orders"],
+    ["Phase 4 primary switch follow-up cancellation over TCP HTTP","waits for the exact queue job while an identical switch waits for its receipt"]
   ] },
   "tests/integration/case-primary-switch-happy.test.ts": { "sourceSha256": "33d163989918c332f5b30efee750110aff6cce64e22a101f904773aecf05777f", "cases": [
     ["case primary switch happy paths (T725)","does not expose /cases/current"],
