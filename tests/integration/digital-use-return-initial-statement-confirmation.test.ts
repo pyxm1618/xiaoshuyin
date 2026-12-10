@@ -5,7 +5,7 @@ import pg from 'pg';
 import { runSafetyPrecheck } from '@xiaoshuyin/domain';
 import { enterSafetyHold } from '../../apps/server/api/src/safety/enter-safety-hold.js';
 import { buildApp } from '../../apps/server/api/src/app.js';
-import { auth, commandHeaders, createFamily, createMember, login, updateMember } from '../setup/api.js';
+import { auth, commandHeaders, createConsentRequest, createFamily, createMember, grantConsent, login, revokeConsent, updateMember } from '../setup/api.js';
 import { createAdminPool } from '../setup/db.js';
 import { acceptInvite, addBoundAdultNonManagerToFamily, invite } from '../setup/participation.js';
 
@@ -70,7 +70,9 @@ describe('Digital Use return and confirmation of the original statement over TCP
     await app?.close();
   });
 
-  async function fixture(names: (string | null)[] = ['Celadon'], returnToCase = true, legacyCreation = false) {
+  async function fixture(
+    names: (string | null)[] = ['Celadon'], returnToCase = true, legacyCreation = false, reopenSession = true,
+  ) {
     const loginCode = `return-confirmation-${crypto.randomUUID()}`;
     const parent = await login(client, loginCode);
     const family = await createFamily(client, parent.token, 'return');
@@ -108,7 +110,7 @@ describe('Digital Use return and confirmation of the original statement over TCP
       const returned = await switchTo(caseId, alternateId, 2);
       expect(returned.statusCode, returned.body).toBe(200);
     }
-    const recovered = await login(client, loginCode);
+    const recovered = reopenSession ? await login(client, loginCode) : parent;
     expect(recovered.accountId).toBe(parent.accountId);
     expect(recovered.personId).toBe(parent.personId);
     const read = (query = '') => http({
@@ -116,7 +118,7 @@ describe('Digital Use return and confirmation of the original statement over TCP
     });
     const start = (payload: unknown, headers = commandHeaders(recovered.token)) =>
       post(`${casePath}/assessments`, payload, headers);
-    return { caseId, casePath, familyId, targets, original: initial.json(), read, start, recovered,
+    return { caseId, casePath, familyId, targets, loginCode, original: initial.json(), read, start, recovered,
       switchAway: (version = 3) => switchTo(alternateId, caseId, version, recovered.token) };
   }
 
@@ -169,6 +171,111 @@ describe('Digital Use return and confirmation of the original statement over TCP
       await Promise.allSettled([first, second]);
     }
   }
+
+  const currentChoices = '?include=CURRENT_ASSESSMENT_TARGET_CHOICES';
+
+  it.each([
+    [false, false], [false, true], [true, false], [true, true],
+  ])('starts from the offered current W2 over HTTP (recurrence=%s, recovered session=%s)', async (recurrence, recover) => {
+    const f = await fixture(['Pine', 'Pine', 'Cedar', null], false, false, false);
+    let casePath = f.casePath;
+    let version = 1;
+    let initialStatementId: string | undefined = recover ? undefined : f.original.id;
+    const post = (url: string, payload: unknown, headers = commandHeaders(f.recovered.token)) =>
+      http({ method: 'POST', url, headers, payload });
+    if (recurrence) {
+      const keyId = `current-choices-${crypto.randomUUID()}`;
+      const key = randomBytes(32);
+      await admin.query('INSERT INTO app.caregiver_draft_commit_keys (key_id, secret) VALUES ($1, $2)', [keyId, key]);
+      vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY_ID', keyId);
+      vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY', key.toString('hex'));
+      let incumbent: { id: string; version: number };
+      try {
+        const closed = await post(`${casePath}/close`, { reason: 'USER_WITHDREW' },
+          { ...commandHeaders(f.recovered.token), 'if-match': '"case-v1"' });
+        expect(closed.statusCode, closed.body).toBe(200);
+
+        const incumbentResponse = await post('/api/v1/cases', { mode: 'START_PRIMARY' });
+        expect(incumbentResponse.statusCode, incumbentResponse.body).toBe(201);
+        incumbent = incumbentResponse.json();
+        const linked = await post(`${casePath}/recurrences`, { intent: 'CREATE_RECURRENCE' },
+          { ...commandHeaders(f.recovered.token), 'if-match': '"case-v2"' });
+        expect(linked.statusCode, linked.body).toBe(201);
+        expect(linked.json().primaryAtCreation).toBe(false);
+        casePath = `/api/v1/cases/${linked.json().caseId}`;
+      } finally {
+        vi.unstubAllEnvs();
+        await admin.query('DELETE FROM app.caregiver_draft_commit_keys WHERE key_id=$1', [keyId]);
+      }
+      const switched = await post(`${casePath}/switch-primary`, {
+        reason: 'Start the new round', expectedPrimaryCaseId: incumbent.id,
+        expectedPrimaryVersion: incumbent.version,
+      });
+      expect(switched.statusCode, switched.body).toBe(200);
+      version = switched.json().primary.version;
+      const empty = await http({ method: 'GET', url: `${casePath}/return-summary${currentChoices}`,
+        headers: auth(f.recovered.token) });
+      expect(empty.statusCode, empty.body).toBe(200);
+      expect(empty.json().assessmentTargetChoices).toEqual({ state: 'UNAVAILABLE' });
+      expect(empty.json()).not.toHaveProperty('initialStatementId');
+      const written = await post(`${casePath}/messages`, {
+        mode: 'INITIAL_PROBLEM_STATEMENT', content: 'Synthetic new screen-time concern.',
+        expectedCaseVersion: version, source: 'RELAYED_BY_SUBMITTER', submission: { kind: 'CASE_SCOPED' },
+      });
+      expect(written.statusCode, written.body).toBe(201);
+      initialStatementId = recover ? undefined : written.json().id;
+    }
+    const token = recover ? (await login(client, f.loginCode)).token : f.recovered.token;
+    const caseId = casePath.split('/').at(-1)!;
+    const read = (query = currentChoices) =>
+      http({ method: 'GET', url: `${casePath}/return-summary${query}`, headers: auth(token) });
+    const statementRows = () => admin.query(
+      `SELECT id, initial_statement_case_version FROM dialogue_messages
+       WHERE case_id=$1 AND initial_statement_case_version IS NOT NULL`, [caseId]);
+    const beforeRead = await starts(caseId);
+    const priorStatement = await statementRows();
+    const result = await read();
+    expect(result.statusCode, result.body).toBe(200);
+    expect(result.headers.get('cache-control')).toBe('no-store');
+    const projection = result.json();
+    expect(projection).toMatchObject({
+      case: { id: caseId, primary: true, version },
+      actions: { state: 'UNKNOWN' },
+      assessmentTargetChoices: {
+        state: 'AVAILABLE', items: [f.targets[2]], hasUnidentifiedChoices: true,
+      },
+      initialStatementId: expect.any(String),
+    });
+    if (initialStatementId !== undefined) expect(projection.initialStatementId).toBe(initialStatementId);
+    expect(priorStatement.rows).toEqual([{
+      id: projection.initialStatementId, initial_statement_case_version: version,
+    }]);
+    if (recurrence) expect(projection.initialStatementId).not.toBe(f.original.id);
+    expect((await read(optIn)).json()).not.toHaveProperty('initialStatementId');
+    expect(Object.keys((await read('')).json())).toHaveLength(7);
+    expect((await read(`${currentChoices}&targetPersonId=${f.targets[2]!.targetPersonId}`)).statusCode).toBe(422);
+    expect(await starts(caseId)).toEqual(beforeRead);
+    expect((await statementRows()).rows).toEqual(priorStatement.rows);
+    const receiptHeaders = commandHeaders(token);
+    const submit = () => post(`${casePath}/assessments`, {
+      mode: 'INITIAL_PROBLEM_STATEMENT',
+      expectedCaseVersion: projection.case.version,
+      initialStatementId: projection.initialStatementId,
+      targetPersonId: projection.assessmentTargetChoices.items[0].targetPersonId,
+    }, receiptHeaders);
+    const started = await submit();
+    expect(started.statusCode, started.body).toBe(200);
+    expect(started.json()).toMatchObject({
+      caseId, caseVersion: version + 1, targetPersonId: f.targets[2]!.targetPersonId,
+      currentNode: { nodeCode: 'A1001', inputRefs: [{ type: 'DIALOGUE_MESSAGE', id: projection.initialStatementId }] },
+    });
+    expect((await submit()).json()).toEqual(started.json());
+    expect(await starts(caseId)).toMatchObject({ targets: 1, events: 1, audits: 1 });
+    const after = (await read()).json();
+    expect(after.assessmentTargetChoices).toEqual({ state: 'UNAVAILABLE' });
+    expect(after).not.toHaveProperty('initialStatementId');
+    if (recurrence) expect(await starts(f.caseId)).toMatchObject({ targets: 0, events: 0, audits: 0 });
+  });
 
   it('offers a target only by request and atomically starts the same Case from the original W2', async () => {
     const f = await fixture();
@@ -318,12 +425,20 @@ describe('Digital Use return and confirmation of the original statement over TCP
     { names: ['Pine', 'Pi\u2800ne', 'Cedar'], state: 'AVAILABLE', items: [2], unidentified: true },
     { names: [] as (string | null)[], state: 'UNAVAILABLE', items: [], unidentified: false },
   ])('projects only distinguishable eligible choices for $names', async ({ names, state, items, unidentified }) => {
+    const current = await fixture(names, false);
     const f = await fixture(names);
-    const choices = await f.read(optIn);
-    expect(choices.statusCode, choices.body).toBe(200);
-    expect(choices.json().assessmentTargetChoices).toEqual(items.length === 0 ? { state } : {
-      state, items: items.map((index) => f.targets[index]), hasUnidentifiedChoices: unidentified,
-    });
+    for (const [fixtureCase, query] of [[current, currentChoices], [f, optIn]] as const) {
+      const choices = await fixtureCase.read(query);
+      expect(choices.statusCode, choices.body).toBe(200);
+      expect(choices.json().assessmentTargetChoices).toEqual(items.length === 0 ? { state } : {
+        state, items: items.map((index) => fixtureCase.targets[index]), hasUnidentifiedChoices: unidentified,
+      });
+      if (query === currentChoices && state === 'AVAILABLE') {
+        expect(choices.json().initialStatementId).toBe(current.original.id);
+      } else {
+        expect(choices.json()).not.toHaveProperty('initialStatementId');
+      }
+    }
     for (const [index, target] of f.targets.entries()) {
       if (items.includes(index)) continue;
       expect((await f.read(selected(target.targetPersonId))).json().actions).toEqual({ state: 'UNKNOWN' });
@@ -340,12 +455,58 @@ describe('Digital Use return and confirmation of the original statement over TCP
     }
   });
 
+  it('omits ineligible family members without treating their labels as ambiguity', async () => {
+    const f = await fixture(['Aspen'], false);
+    const token = f.recovered.token;
+    const label = () => crypto.randomUUID();
+    const request = await createConsentRequest(client, token, label());
+    expect(request.statusCode, request.body).toBe(201);
+    const grant = await grantConsent(client, token, label(), request.json().requestId);
+    expect(grant.statusCode, grant.body).toBe(201);
+    const consentId = grant.json().id;
+    for (const ageBand of ['ADULT', 'UNDER_14', 'MINOR_14_17']) {
+      const source = ageBand === 'UNDER_14' ? 'GUARDIAN_RELAY' : 'OTHER_MEMBER_RELAY';
+      const response = await createMember(client, token, f.familyId, label(), {
+        ageBand,
+        ageBandSource: source,
+        ...(ageBand === 'UNDER_14' ? { guardianConsentId: consentId } : {}),
+        values: [{ attribute: 'DISPLAY_NAME', value: 'Aspen', source }],
+      });
+      expect(response.statusCode, `${ageBand}: ${response.body}`).toBe(201);
+      // Current onboarding disallows UNKNOWN. Model a pre-existing profile
+      // in that supported state after creating the synthetic member normally.
+      if (ageBand === 'MINOR_14_17') {
+        await admin.query(`UPDATE person_compliance_profiles
+          SET age_band='UNKNOWN', minor_mode=false, guardian_person_id=NULL,
+              guardian_consent_version=NULL, guardian_consent_record_id=NULL, updated_at=now()
+          WHERE person_id=$1`, [response.json().personId]);
+      }
+    }
+    const revoked = await revokeConsent(client, token, label(), consentId);
+    expect(revoked.statusCode, revoked.body).toBe(200);
+    const read = await f.read(currentChoices);
+    expect(read.statusCode, read.body).toBe(200);
+    expect(read.json().assessmentTargetChoices).toEqual({
+      state: 'AVAILABLE', items: f.targets, hasUnidentifiedChoices: false,
+    });
+    expect(read.json().initialStatementId).toBe(f.original.id);
+  });
+
   it('requires actual switch evidence and rejects invalid query or request shape', async () => {
     const f = await fixture(['Pine'], false);
     const { targetPersonId } = f.targets[0]!;
     expect((await f.read(optIn)).json().assessmentTargetChoices).toEqual({ state: 'UNAVAILABLE' });
     expect((await f.start(confirmation(targetPersonId, 1))).json().code).toBe('TRACEABLE_PROBLEM_STATEMENT_REQUIRED');
+    expect((await f.read(currentChoices)).json().assessmentTargetChoices.state).toBe('AVAILABLE');
+    const otherFamily = await fixture([], false);
+    expect((await http({ method: 'GET', url: `${f.casePath}/return-summary${currentChoices}`,
+      headers: auth(otherFamily.recovered.token) })).statusCode).toBe(404);
+    expect((await f.switchAway(1)).statusCode).toBe(200);
+    const notPrimary = (await f.read(currentChoices)).json();
+    expect(notPrimary.assessmentTargetChoices).toEqual({ state: 'UNAVAILABLE' });
+    expect(notPrimary).not.toHaveProperty('initialStatementId');
     for (const query of [`?targetPersonId=${targetPersonId}`, `${optIn}&include=ASSESSMENT_START_CONFIRMATION`,
+      `${currentChoices}&include=CURRENT_ASSESSMENT_TARGET_CHOICES`,
       `${selected(targetPersonId)}&targetPersonId=${targetPersonId}`, `${optIn}&targetPersonId=invalid`]) {
       const result = await f.read(query);
       expect(result.statusCode).toBe(422);
@@ -401,28 +562,35 @@ describe('Digital Use return and confirmation of the original statement over TCP
 
   it('withholds both projections and rejects confirmation after the ordinary Safety hold', async () => {
     const f = await fixture();
+    const current = await fixture(['Larch'], false);
+    expect((await current.read(currentChoices)).json().initialStatementId).toBe(current.original.id);
     const { targetPersonId } = f.targets[0]!;
     expect((await f.read(selected(targetPersonId))).json().actions.state).toBe('VERIFIED');
     const policy = { policyRef: 'policy.rc-fixture', policyVersion: '1', ruleRef: 'rule.rc-fixture', ruleVersion: '1' };
-    const decision = runSafetyPrecheck({
-      case: { caseId: f.caseId, status: 'OPEN', version: 3 },
-      trustedPolicyIdentity: policy,
-      approvedEvaluation: {
-        outcome: 'HOLD_REQUIRED', ...policy, riskCategoryRef: 'CATEGORY_RC_FIXTURE',
-        evidenceRefs: [{ kind: 'EVIDENCE', ref: 'ref-rc-fixture' }],
-      },
-    });
     const pool = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
     try {
-      const held = await enterSafetyHold(pool, {
-        accountId: f.recovered.accountId, personId: f.recovered.personId, caseId: f.caseId,
-        expectedCaseVersion: 3, idempotencyKey: crypto.randomUUID(),
-        decision, trustedPolicyIdentity: policy,
-      });
-      expect(held.status).toBe(200);
+      for (const [fixtureCase, caseVersion] of [[f, 3], [current, 1]] as const) {
+        const decision = runSafetyPrecheck({
+          case: { caseId: fixtureCase.caseId, status: 'OPEN', version: caseVersion },
+          trustedPolicyIdentity: policy,
+          approvedEvaluation: {
+            outcome: 'HOLD_REQUIRED', ...policy, riskCategoryRef: 'CATEGORY_RC_FIXTURE',
+            evidenceRefs: [{ kind: 'EVIDENCE', ref: 'ref-rc-fixture' }],
+          },
+        });
+        const held = await enterSafetyHold(pool, {
+          accountId: fixtureCase.recovered.accountId, personId: fixtureCase.recovered.personId, caseId: fixtureCase.caseId,
+          expectedCaseVersion: caseVersion, idempotencyKey: crypto.randomUUID(),
+          decision, trustedPolicyIdentity: policy,
+        });
+        expect(held.status).toBe(200);
+      }
     } finally {
       await pool.end();
     }
+    const currentAfterHold = (await current.read(currentChoices)).json();
+    expect(currentAfterHold.assessmentTargetChoices).toEqual({ state: 'UNAVAILABLE' });
+    expect(currentAfterHold).not.toHaveProperty('initialStatementId');
     expect((await f.read(optIn)).json().assessmentTargetChoices).toEqual({ state: 'UNAVAILABLE' });
     expect((await f.read(selected(targetPersonId))).json().actions).toEqual({ state: 'UNKNOWN' });
     expect((await f.start(confirmation(targetPersonId))).json().code).toBe('SAFETY_HOLD_BLOCKED');
@@ -556,6 +724,7 @@ describe('Digital Use return and confirmation of the original statement over TCP
 
   it('checks expiry at the actual post-lock release clock and again before sending', async () => {
     const f = await fixture();
+    const current = await fixture(['Aspen'], false);
     const chosen = selected(f.targets[0]!.targetPersonId);
     const originalQuery = pg.Client.prototype.query as (...args: unknown[]) => unknown;
     const expiresBeforeRelease = await endPolicySoon(1);
@@ -573,6 +742,10 @@ describe('Digital Use return and confirmation of the original statement over TCP
       expect(caughtReleaseClock).toBe(true);
       expect(expired.statusCode, expired.body).toBe(200);
       expect(expired.json().actions.state).toBe('UNKNOWN');
+      const expiredCurrent = await current.read(currentChoices);
+      expect(expiredCurrent.statusCode, expiredCurrent.body).toBe(200);
+      expect(expiredCurrent.json().assessmentTargetChoices).toEqual({ state: 'UNAVAILABLE' });
+      expect(expiredCurrent.json()).not.toHaveProperty('initialStatementId');
       expect((await f.start(confirmation(f.targets[0]!.targetPersonId))).json().code).toBe('COMPLIANCE_BLOCKED');
     } finally {
       spy.mockRestore();
@@ -586,6 +759,17 @@ describe('Digital Use return and confirmation of the original statement over TCP
       expect(expired.statusCode, expired.body).toBe(409);
       expect(expired.json().code).toBe('CASE_PHASE_CONFLICT');
       expect(expired.json()).not.toHaveProperty('actions');
+    } finally {
+      holdResponseUntil = null;
+    }
+    await publishPolicy(3);
+    expect((await current.read(currentChoices)).json().initialStatementId).toBe(current.original.id);
+    holdResponseUntil = await endPolicySoon(3);
+    try {
+      const expired = await current.read(currentChoices);
+      expect(expired.statusCode, expired.body).toBe(409);
+      expect(expired.json().code).toBe('CASE_PHASE_CONFLICT');
+      expect(expired.json()).not.toHaveProperty('initialStatementId');
     } finally {
       holdResponseUntil = null;
     }

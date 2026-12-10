@@ -91,6 +91,7 @@ import {
   assertAssessmentCaseTargetCompliance,
   isAssessmentCaseComplianceDenial,
   isConfirmedAssessmentReceiptForCase,
+  requireCurrentAssessmentStatement,
   requireReturnedAssessmentBasis,
   startAssessmentInTransaction,
   type CommandResult,
@@ -288,12 +289,14 @@ async function assertUnstartedDigitalUseProjection(
   if (target || binding) throw sceneError('TRACEABLE_PROBLEM_STATEMENT_REQUIRED');
 }
 
-export async function readReturnedAssessmentConfirmation(
+export async function readAssessmentStartDisclosure(
   context: AuthorizedCaseReadContext,
+  versionBasis: 'CURRENT' | 'PRIOR',
   selectedPersonId?: string,
 ): Promise<{
   actions: CaseReturnActionsSummaryType;
   assessmentTargetChoices?: CaseReturnAssessmentTargetChoicesType;
+  initialStatementId?: string;
   expiresAt: Date | null;
 }> {
   const { tx, actor, familyId, caseRow } = context;
@@ -304,8 +307,13 @@ export async function readReturnedAssessmentConfirmation(
     expiresAt: null,
   };
   try {
-    await requireReturnedAssessmentBasis(tx, scope, caseRow,
-      () => assertUnstartedDigitalUseProjection(tx, caseRow.id));
+    const assertUnstarted = () => assertUnstartedDigitalUseProjection(tx, caseRow.id);
+    let initialStatementId: string | undefined;
+    if (versionBasis === 'CURRENT') {
+      initialStatementId = await requireCurrentAssessmentStatement(tx, scope, caseRow, assertUnstarted);
+    } else {
+      await requireReturnedAssessmentBasis(tx, scope, caseRow, assertUnstarted);
+    }
     const candidates = await readAssessmentCandidates(tx, scope, selectedPersonId);
     const { releaseAt } = await context.sampleReleaseClock();
     const current = candidatesAt(candidates, releaseAt);
@@ -333,7 +341,10 @@ export async function readReturnedAssessmentConfirmation(
     const assessmentTargetChoices = items.length > 0
       ? { state: 'AVAILABLE' as const, items, hasUnidentifiedChoices }
       : hasUnidentifiedChoices ? { state: 'IDENTIFICATION_REQUIRED' as const } : { state: 'UNAVAILABLE' as const };
-    return { actions: unavailable.actions, assessmentTargetChoices, expiresAt };
+    return {
+      actions: unavailable.actions, assessmentTargetChoices, expiresAt,
+      ...(assessmentTargetChoices.state === 'AVAILABLE' && initialStatementId !== undefined ? { initialStatementId } : {}),
+    };
   } catch (error) {
     if (isKnownAuthorizationDenial(error) || isAssessmentCaseComplianceDenial(error) ||
         hasErrorCode(error, 'CASE_NOT_FOUND', 'TRACEABLE_PROBLEM_STATEMENT_REQUIRED', 'COMPLIANCE_BLOCKED')) {
