@@ -15,7 +15,7 @@ import { signToken } from '../auth/session-token.js';
 import { isAccountAuthorityEligible } from '../auth/account-authority.js';
 import { createOrReuseAccount } from '../auth/binding-account.js';
 import { toHttpError } from '../plugins/error-handler.js';
-import { withAccountTransaction } from '../db/tx.js';
+import { withAccountTransaction, withTransactionClient } from '../db/tx.js';
 import type pg from 'pg';
 
 export function registerAuthRoutes(
@@ -34,9 +34,7 @@ export function registerAuthRoutes(
     const { code } = parsed.data;
     const { openid } = await wechatProvider.code2session(code);
 
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN');
+    const { accountId, epoch, personId, personCreatedAt } = await withTransactionClient(pool, async (client) => {
       await client.query(`SELECT set_config('app.purpose', 'SELF_IDENTITY', true)`);
       await client.query('SELECT app.set_account_openid_context($1)', [openid]);
 
@@ -103,35 +101,29 @@ export function registerAuthRoutes(
         personCreatedAt = persons[0].created_at;
       }
 
-      await client.query('COMMIT');
+      return { accountId, epoch, personId, personCreatedAt };
+    });
 
-      // Sign token
-      const expiresAtSeconds = Math.floor(Date.now() / 1000) + 86400;
-      const token = signToken(
-        {
-          accountId,
-          epoch,
-          exp: expiresAtSeconds,
-        },
-        sessionSecret
-      );
-
-      return reply.status(200).send({
+    const expiresAtSeconds = Math.floor(Date.now() / 1000) + 86400;
+    const token = signToken(
+      {
         accountId,
-        sessionToken: token,
-        expiresAt: new Date(expiresAtSeconds * 1000).toISOString(),
-        person: {
-          id: personId,
-          createdAt: personCreatedAt.toISOString(),
-          accountBound: true,
-        },
-      });
-    } catch (err) {
-      await client.query('ROLLBACK');
-      throw err;
-    } finally {
-      client.release();
-    }
+        epoch,
+        exp: expiresAtSeconds,
+      },
+      sessionSecret
+    );
+
+    return reply.status(200).send({
+      accountId,
+      sessionToken: token,
+      expiresAt: new Date(expiresAtSeconds * 1000).toISOString(),
+      person: {
+        id: personId,
+        createdAt: personCreatedAt.toISOString(),
+        accountBound: true,
+      },
+    });
   });
 
   app.post('/api/v1/auth/logout', async (req, reply) => {

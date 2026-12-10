@@ -246,9 +246,9 @@ export async function ensureSceneNodeAvailable(
   const { rows } = await tx.query<SceneNodeStateRow>(
     `INSERT INTO scene_node_states
        (family_id, case_id, scene_package_version, node_code, source_node_code,
-         status, branch_reason_codes, input_refs, output_refs, revision, a2001_visit_id)
-      VALUES ($1,$2,$3,$4,$5,'AVAILABLE',$6,$7::jsonb,'[]'::jsonb,1,
-              CASE WHEN $4 = 'A2001' THEN uuidv7() ELSE NULL END)
+        status, branch_reason_codes, input_refs, output_refs, revision, a2001_visit_id)
+     VALUES ($1,$2,$3,$4,$5,'AVAILABLE',$6,$7::jsonb,'[]'::jsonb,1,
+             CASE WHEN $4 = 'A2001' THEN uuidv7() ELSE NULL END)
      ON CONFLICT (case_id, node_code) DO NOTHING
      RETURNING ${NODE_COLUMNS}`,
     [
@@ -551,10 +551,10 @@ export async function casReopenSceneNodeForRouteConvergence(
         SET status = 'AVAILABLE',
             branch_reason_codes = $5,
             input_refs = $6::jsonb,
-             output_refs = '[]'::jsonb,
-             completed_at = NULL,
-             a2001_visit_id = CASE WHEN node_code = 'A2001' THEN uuidv7() ELSE a2001_visit_id END,
-             revision = revision + 1
+            output_refs = '[]'::jsonb,
+            completed_at = NULL,
+            a2001_visit_id = CASE WHEN node_code = 'A2001' THEN uuidv7() ELSE a2001_visit_id END,
+            revision = revision + 1
       WHERE case_id = $1
         AND node_code = $2
         AND scene_package_version = $3

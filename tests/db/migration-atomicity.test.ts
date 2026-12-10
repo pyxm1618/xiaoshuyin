@@ -338,6 +338,20 @@ async function assertFinding15SecurityDefinerPosture(
     });
   }
 
+  const { rows: [{ applied: familyMemoryApplied }] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    ['078_family_memory_foundation.sql'],
+  );
+  if (familyMemoryApplied) {
+    Object.assign(expectedDefiners, {
+      'app.admit_derived_memory': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+      'app.lock_derived_memory': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+      'app.purge_derived_memory': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+      'app.read_derived_memory_links': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+      'app.read_latest_derived_memory': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+    });
+  }
+
   await expectPhase4ReviewInventory(client);
   if (await phase4ReviewApplied(client)) {
     for (const [name, { appExecute }] of Object.entries(REVIEW_DEFINERS)) {
