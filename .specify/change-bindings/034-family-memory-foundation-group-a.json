@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 2,
+  "changeId": "s34-family-memory-foundation-group-a",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "034-family-memory-foundation",
+      "specPath": "specs/034-family-memory-foundation",
+      "implementationPaths": [
+        "apps/server/api/src/services/family-memory.ts",
+        "db/migrations/078_family_memory_foundation.sql",
+        "db/schema/index.ts",
+        "packages/domain/src/family-memory-schema.ts",
+        "packages/domain/src/family-memory.ts",
+        "packages/domain/src/index.ts"
+      ]
+    }
+  ]
+}
