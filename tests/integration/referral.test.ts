@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import { withAuthorizedCaseRead } from '../../apps/server/api/src/auth/case-read-release.js';
 import { verifyToken } from '../../apps/server/api/src/auth/session-token.js';
-import { readReferralFacts, verifyCurrentHandoff } from '../../apps/server/api/src/services/referrals.js';
+import { readReferralFacts, recordStaffReferralDecision, verifyCurrentHandoff } from '../../apps/server/api/src/services/referrals.js';
 import { auth, commandHeaders, createConsentRequest, createFamily, createMember, grantConsent, loginWithLabel, revokeConsent } from '../setup/api.js';
 import { createCase } from '../setup/participation.js';
 import { createGoalResponsibilityTestDatabase } from '../setup/goal-responsibility-database.js';
@@ -379,15 +379,16 @@ it('authorizes the Staff Referral endpoint only with current C3 authority for it
     const revokePromise = revokeConsent(app, scenario.token, 's35-under14-revoke', under14Consent.json().id, {
       reason: 'T3514 currentness',
     });
-    const revokePid = await waitForBlockedBackend(blockerPid);
+    await waitForBlockedBackend(blockerPid);
     pendingUnder14 = recordUnder14();
-    await waitForDatabaseBlock(revokePid);
+    // The current Referral purpose cannot use the onboarding Consent, so
+    // the decision stays denied even while the revocation is incomplete.
+    const concurrentDenied = await pendingUnder14;
+    expect(concurrentDenied.statusCode, concurrentDenied.body).toBe(403);
     await blocker.query('SELECT pg_advisory_unlock($1)', [pauseKey]);
     const revoked = await revokePromise;
     expect(revoked.statusCode, revoked.body).toBe(200);
     expect(revoked.json()).toMatchObject({ decision: 'REVOKED', version: 2, purpose: 'UNDER_14_GUARDIAN_CONSENT' });
-    const concurrentDenied = await pendingUnder14;
-    expect(concurrentDenied.statusCode, concurrentDenied.body).toBe(403);
   } finally {
     await blocker.query('SELECT pg_advisory_unlock($1)', [pauseKey]).catch(() => undefined);
     await pendingUnder14;
@@ -464,6 +465,23 @@ it('authorizes the Staff Referral endpoint only with current C3 authority for it
   } finally {
     await revoker.end();
   }
+  // This occurrence happened under the approved original Case scope. A new
+  // occurrence after the change cannot borrow that earlier approval.
+  await migrator.query("UPDATE referral_fixture.case_scopes SET region = region || '-other' WHERE case_id = $1", [scenario.caseId]);
+  const outOfScopeOccurrence = await seedReferralOccurrence(migrator, {
+    ...scope, referralId: secondId, processing: { kind: 'NOT_REQUIRED' }, kind: 'CONTACT', outcome: 'FAILED',
+  });
+  const currentlyInapplicable = await app.inject({
+    method: 'GET', url: `/api/v1/cases/${scenario.caseId}/referrals`, headers: auth(scenario.token),
+  });
+  expect(currentlyInapplicable.statusCode, currentlyInapplicable.body).toBe(200);
+  expect(currentlyInapplicable.json().items).toContainEqual(expect.objectContaining({
+    id: secondId, resource: expect.objectContaining({ availability: 'UNAVAILABLE' }),
+  }));
+  const outsideHistoricalScope = await staffRecord(
+    scenario.caseId, staff.token, 'contacted', 2, { evidenceRef: outOfScopeOccurrence.reference }, randomUUID(), secondId,
+  );
+  expect(outsideHistoricalScope.statusCode, outsideHistoricalScope.body).toBe(422);
   const sameKey = randomUUID();
   const recordSecond = () => staffRecord(
     scenario.caseId, staff.token, 'contacted', 2, { evidenceRef: failed.reference }, sameKey, secondId,
@@ -472,6 +490,7 @@ it('authorizes the Staff Referral endpoint only with current C3 authority for it
   const [secondContact, duplicateContact] = await Promise.all([recordSecond(), recordSecond()]);
   expect(secondContact.statusCode, secondContact.body).toBe(200);
   expect(duplicateContact.json()).toEqual(secondContact.json());
+  await migrator.query("UPDATE referral_fixture.case_scopes SET region = regexp_replace(region, '-other$', '') WHERE case_id = $1", [scenario.caseId]);
   const afterConcurrent = (await statusCounts(scenario.caseId)).rows[0]!;
   expect(Number(afterConcurrent.events) - Number(beforeConcurrent.events)).toBe(1);
   expect(Number(afterConcurrent.audits) - Number(beforeConcurrent.audits)).toBe(1);
@@ -479,6 +498,19 @@ it('authorizes the Staff Referral endpoint only with current C3 authority for it
     scenario.caseId, staff.token, 'unreachable', 3, { evidenceRefs: [attempt.reference] }, randomUUID(), secondId,
   );
   expect(unrelatedFailure.statusCode, unrelatedFailure.body).toBe(422);
+  const unsupportedFailure = await seedReferralOccurrence(migrator, {
+    ...scope, referralId: secondId, processing: { kind: 'REQUIRED', subjectPersonId: minorMember.json().personId },
+    kind: 'CONTACT', outcome: 'FAILED',
+  });
+  inspectedEvidence.delete(failed.reference.recordId);
+  const mixedProcessing = await staffRecord(
+    scenario.caseId, staff.token, 'unreachable', 3,
+    { evidenceRefs: [failed.reference, unsupportedFailure.reference] }, randomUUID(), secondId,
+  );
+  expect(mixedProcessing.statusCode, mixedProcessing.body).toBe(403);
+  expect(inspectedEvidence.has(failed.reference.recordId)).toBe(false);
+  expect(inspectedEvidence.has(unsupportedFailure.reference.recordId)).toBe(false);
+
   const revokeParent = () => app.inject({
     method: 'POST',
     url: `/api/v1/staff/capability-grants/${parent.json().id}/revoke`,
@@ -583,6 +615,82 @@ it('authorizes the Staff Referral endpoint only with current C3 authority for it
   } finally {
     await revokeFirst.end();
   }
+
+  const staffSession = verifyToken(staff.token, TEST_SESSION_SECRET, -1)!;
+  for (const expiringAuthority of ['ASSIGNMENT', 'GLOBAL'] as const) {
+    const proposed = await app.inject({
+      method: 'POST', url: `/api/v1/cases/${scenario.caseId}/referrals`,
+      headers: createHeaders(scenario.token, scenario.caseVersion), payload: { resourceId, resourceVersion },
+    });
+    expect(proposed.statusCode, proposed.body).toBe(201);
+    const expiringReferralId = proposed.json().id as string;
+    const accepted = await app.inject({
+      method: 'POST', url: `/api/v1/cases/${scenario.caseId}/referrals/${expiringReferralId}/accept`,
+      headers: { ...commandHeaders(scenario.token), 'if-match': '"referral-v1"' }, payload: {},
+    });
+    expect(accepted.statusCode, accepted.body).toBe(200);
+    const occurrence = await seedReferralOccurrence(migrator, {
+      ...scope, referralId: expiringReferralId, processing: { kind: 'NOT_REQUIRED' },
+      kind: 'CONTACT', outcome: 'UNKNOWN',
+    });
+    const deadline = new Date(Date.now() + 1500);
+    const parent = await grant({
+      ...authority, scope: 'GLOBAL', validUntil: expiringAuthority === 'GLOBAL' ? deadline.toISOString() : null,
+    });
+    expect(parent.statusCode, parent.body).toBe(200);
+    const assignment = await grant({
+      ...authority, scope: 'CASE', caseId: scenario.caseId, familyId: scenario.familyId,
+      parentGrantId: parent.json().id, validUntil: expiringAuthority === 'ASSIGNMENT' ? deadline.toISOString() : null,
+    });
+    expect(assignment.statusCode, assignment.body).toBe(200);
+
+    // Let a real commit finish while C3 is current, then pause return to the
+    // service until the actual database clock has crossed the grant expiry.
+    const runtimePool = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
+    let committedAt: Date | undefined;
+    const delayedPool = new Proxy(runtimePool, {
+      get(pool, property) {
+        if (property !== 'connect') return Reflect.get(pool, property);
+        return async () => {
+          const client = await pool.connect();
+          return new Proxy(client, {
+            get(connection, clientProperty) {
+              if (clientProperty !== 'query') return Reflect.get(connection, clientProperty);
+              return async (...args: unknown[]) => {
+                const result = await Reflect.apply(connection.query, connection, args);
+                if (args[0] === 'COMMIT') {
+                  const { rows: [clock] } = await adminPool.query<{ now: Date }>('SELECT clock_timestamp() AS now');
+                  committedAt = clock!.now;
+                  await adminPool.query('SELECT pg_sleep_until($1::timestamptz)', [deadline.toISOString()]);
+                }
+                return result;
+              };
+            },
+          });
+        };
+      },
+    });
+    try {
+      await expect(recordStaffReferralDecision(delayedPool, {
+        actor: { accountId: staff.accountId, personId: staff.personId, sessionEpoch: staffSession.epoch,
+          expiresAt: staffSession.exp * 1000 },
+        caseId: scenario.caseId, referralId: expiringReferralId, expectedVersion: 2,
+        idempotencyKey: randomUUID(), command: 'RECORD_CONTACTED', reference: occurrence.reference,
+      }, { evidenceSource: referralTestEvidenceSource })).rejects.toMatchObject({ code: 'CASE_NOT_FOUND' });
+      expect(committedAt).toBeInstanceOf(Date);
+      expect(committedAt!.getTime()).toBeLessThan(deadline.getTime());
+      const { rows } = await adminPool.query('SELECT status, version FROM referrals WHERE id = $1', [expiringReferralId]);
+      expect(rows).toEqual([{ status: 'CONTACTED', version: 3 }]);
+    } finally {
+      await runtimePool.end();
+      const revoke = await app.inject({
+        method: 'POST', url: `/api/v1/staff/capability-grants/${parent.json().id}/revoke`,
+        headers: commandHeaders(operator.token),
+      });
+      expect(revoke.statusCode, revoke.body).toBe(200);
+    }
+  }
+
 });
 
 function createHeaders(
@@ -1093,24 +1201,49 @@ describe('Slice 35 Group I user Referral HTTP', () => {
         WHERE case_id = $1 AND event_type LIKE 'REFERRAL_%'`,
       [scenario.caseId]
     );
-    const receipts = () => adminPool.query<{ response_body: unknown; idempotency_key_bytes: Buffer | null }>(
-      `SELECT response_body, idempotency_key_bytes FROM idempotency_keys
+    const receipts = () => adminPool.query<{ id: string; response_body: unknown; idempotency_key_bytes: Buffer | null }>(
+      `SELECT id, response_body, idempotency_key_bytes FROM idempotency_keys
          WHERE actor_account_id = $1 AND command_type = 'REFERRAL_DECLINE'`,
       [scenario.accountId],
     );
     expect((await receipts()).rows).toHaveLength(1);
+    const repeatHeaders = referralHeaders(scenario.token, 2);
     const repeated = await app.inject({
       method: 'POST',
       url: `/api/v1/cases/${scenario.caseId}/referrals/${id}/decline`,
-      headers: referralHeaders(scenario.token, 2),
+      headers: repeatHeaders,
       payload: {},
     });
     expect(repeated.statusCode, repeated.body).toBe(200);
     expect(repeated.json()).toEqual(declined.json());
-    const stored = (await receipts()).rows;
+    const repeat = await app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${scenario.caseId}/referrals/${id}/decline`,
+      headers: repeatHeaders,
+      payload: {},
+    });
+    expect(repeat.statusCode, repeat.body).toBe(200);
+    expect(repeat.json()).toEqual(declined.json());
+    const changedVersion = await app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${scenario.caseId}/referrals/${id}/decline`,
+      headers: { ...repeatHeaders, 'if-match': '"referral-v1"' },
+      payload: {},
+    });
+    expect(changedVersion.statusCode, changedVersion.body).toBe(409);
+    expect(changedVersion.json()).toMatchObject({ code: 'IDEMPOTENCY_PAYLOAD_MISMATCH' });
+
+    const requests = (await receipts()).rows;
+    const stored = requests.filter((row) =>
+      typeof row.response_body === 'object' && row.response_body !== null && 'recordedAt' in row.response_body
+    );
     expect(stored).toHaveLength(1);
     expect(stored[0]?.response_body).toEqual(declined.json());
     expect(Buffer.isBuffer(stored[0]?.idempotency_key_bytes)).toBe(true);
+    expect(requests).toHaveLength(2);
+    expect(requests).toContainEqual(expect.objectContaining({
+      response_body: { originalReferralReceiptId: stored[0]?.id },
+    }));
     const eventsAfter = await adminPool.query<{ count: string }>(
       `SELECT count(*) FROM case_events
         WHERE case_id = $1 AND event_type LIKE 'REFERRAL_%'`,
@@ -1126,6 +1259,18 @@ describe('Slice 35 Group I user Referral HTTP', () => {
     });
     expect(acceptAfter.statusCode, acceptAfter.body).toBe(409);
     expect(acceptAfter.json()).toMatchObject({ code: 'REFERRAL_STATE_CONFLICT' });
+
+
+    const another = await createReferral(scenario);
+    expect(another.statusCode, another.body).toBe(201);
+    const sameKeyAnotherReferral = await app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${scenario.caseId}/referrals/${another.json().id}/decline`,
+      headers: { ...repeatHeaders, 'if-match': '"referral-v1"' },
+      payload: {},
+    });
+    expect(sameKeyAnotherReferral.statusCode, sameKeyAnotherReferral.body).toBe(409);
+    expect(sameKeyAnotherReferral.json()).toMatchObject({ code: 'IDEMPOTENCY_PAYLOAD_MISMATCH' });
   });
 
   it('denies unauthenticated, non-member and cross-family access without leaking targets', async () => {

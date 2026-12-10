@@ -349,13 +349,17 @@ async function assertFinding15SecurityDefinerPosture(
     };
     expectedDefiners['app.referral_resource_current'] = {
       searchPath: 'pg_catalog, pg_temp',
-      appExecute: true,
+      appExecute: false,
     };
     expectedDefiners['app.referral_resource_projection_matches'] = {
       searchPath: 'pg_catalog, pg_temp',
-      appExecute: true,
+      appExecute: false,
     };
     expectedDefiners['app.referral_resource_successor_at'] = {
+      searchPath: 'pg_catalog, pg_temp',
+      appExecute: false,
+    };
+    expectedDefiners['app.referral_original_decline_receipt'] = {
       searchPath: 'pg_catalog, pg_temp',
       appExecute: true,
     };
@@ -367,7 +371,7 @@ async function assertFinding15SecurityDefinerPosture(
       searchPath: 'pg_catalog, pg_temp',
       appExecute: true,
     };
-    expectedDefiners['app.referral_subject_compliance_basis'] = {
+    expectedDefiners['app.referral_subject_processing_allowed'] = {
       searchPath: 'pg_catalog, pg_temp',
       appExecute: true,
     };

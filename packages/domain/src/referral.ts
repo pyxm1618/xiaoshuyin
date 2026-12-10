@@ -463,24 +463,18 @@ export interface ReferralQuery {
  * scope in the same transaction. The stored resource is only a projection.
  */
 export function createPersistedReferralResourceSource(
-  reader: ReferralQuery,
   options: {
     readonly provenance: 'APPROVED' | 'TEST';
     readonly resolveAdmission: (input: ReferralResourceSourceInput) => Promise<ReferralResourceAdmission | null>;
-    readonly readProjection: (input: ReferralResourceSourceInput) => Promise<SupportResourceDbRow | null>;
+    readonly readProjection: (input: ReferralResourceSourceInput) => Promise<(SupportResourceDbRow & { successor_at: Date | null }) | null>;
   }
 ): ReferralResourceSource {
   return {
     async resolve(input): Promise<ReferralResourceResolution> {
-      const { rows: [current] } = await reader.query(
-        'SELECT app.referral_resource_current($1, $2) AS available',
-        [input.resourceId, input.resourceVersion],
-      );
-      if (current?.available !== true) return { status: 'UNAVAILABLE' };
-      const admission = await options.resolveAdmission(input);
-      if (!admission) return { status: 'UNAVAILABLE' };
       const row = await options.readProjection(input);
       if (!row || row.content_hash !== hashPayload(resourceContent(row))) return { status: 'UNAVAILABLE' };
+      const admission = await options.resolveAdmission(input);
+      if (!admission) return { status: 'UNAVAILABLE' };
       if (row.provenance !== options.provenance) {
         return { status: 'DENIED' };
       }
@@ -506,11 +500,7 @@ export function createPersistedReferralResourceSource(
         return { status: 'DENIED' };
       }
 
-      const { rows: [window] } = await reader.query(
-        'SELECT app.referral_resource_successor_at($1, $2) AS successor_at',
-        [input.resourceId, input.resourceVersion],
-      );
-      const successorAt = window?.successor_at;
+      const successorAt = row.successor_at;
       if (successorAt !== null && !(successorAt instanceof Date)) {
         throw new Error('Referral resource successor returned an invalid release boundary');
       }
@@ -533,6 +523,7 @@ export type ExceptionSupportFact =
       readonly status: 'VERIFIED';
       readonly assignmentId: string;
       readonly authorityRef: string;
+      readonly validUntil: Date | null;
       readonly familyId: string;
       readonly caseId: string;
       readonly accountId: string;
@@ -559,7 +550,8 @@ export function createProductionExceptionSupportSource(
                 assignment.family_id::text AS family_id,
                 assignment.case_id::text AS case_id,
                 assignment.account_id::text AS account_id,
-                assignment.person_id::text AS person_id
+                assignment.person_id::text AS person_id,
+                least(assignment.valid_until, capability_grant.valid_until) AS valid_until
            FROM staff_assignments assignment
            JOIN staff_assignments capability_grant
              ON capability_grant.id = assignment.capability_grant_id
@@ -592,12 +584,14 @@ export function createProductionExceptionSupportSource(
       const caseId = row['case_id'];
       const accountId = row['account_id'];
       const personId = row['person_id'];
+      const validUntil = row['valid_until'];
       if (
         typeof assignmentId !== 'string' ||
         typeof familyId !== 'string' ||
         typeof caseId !== 'string' ||
         typeof accountId !== 'string' ||
         typeof personId !== 'string' ||
+        (validUntil !== null && (!(validUntil instanceof Date) || !Number.isFinite(validUntil.getTime()))) ||
         caseId !== input.caseId ||
         accountId !== input.accountId ||
         personId !== input.personId
@@ -627,6 +621,7 @@ export function createProductionExceptionSupportSource(
         status: 'VERIFIED',
         assignmentId,
         authorityRef: `staff_assignment:${assignmentId}`,
+        validUntil,
         familyId,
         caseId,
         accountId,

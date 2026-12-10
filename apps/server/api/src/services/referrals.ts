@@ -2,19 +2,11 @@
 import type pg from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import {
-  assertComplianceObligationsSupported,
   createServerFeatureDescriptor,
-  evaluateCompliance,
   evaluateComplianceAtTransactionTime,
   getComplianceProfileForUpdate,
-  getCurrentNoticeHash,
-  loadCompliancePersonSnapshot,
-  loadCompliancePolicySnapshot,
   lockComplianceFeatureEvaluationBasis,
-  type AgeBand,
-  type CompliancePersonSnapshot,
 } from '@xiaoshuyin/compliance';
-import { ConsentEvidence } from '@xiaoshuyin/contracts';
 import {
   REFERRAL_COMMAND,
   ReferralError,
@@ -29,7 +21,6 @@ import {
   getAccountById,
   getCaseForUpdate,
   getReferral,
-  getReservedIdempotency,
   hashPayload,
   listReferralsForCase,
   lockFamilyForPrimaryDecision,
@@ -93,6 +84,7 @@ export interface ReferralServiceResult {
 
 interface ScopedReferralResult extends ReferralServiceResult {
   offerExpiresAt?: number;
+  staffAuthorityExpiresAt?: number;
 }
 
 export interface ReferralServiceDeps {
@@ -125,6 +117,9 @@ function httpError(code: string, message?: string): Error {
 
 function assertReleaseTime(actor: ReferralServiceActor, result: ScopedReferralResult, now: number): void {
   if (now >= actor.expiresAt) throw httpError('UNAUTHENTICATED');
+  if (result.staffAuthorityExpiresAt !== undefined && now >= result.staffAuthorityExpiresAt) {
+    throw httpError('CASE_NOT_FOUND');
+  }
   if (result.offerExpiresAt !== undefined && now >= result.offerExpiresAt) {
     throw httpError('DEPENDENCY_UNAVAILABLE', 'Referral offer authorization or resource expired');
   }
@@ -211,33 +206,47 @@ async function runReferralCommand(
     requestHash: string;
   },
   command: () => Promise<{ status: number; body: unknown }>,
-  noChange = false,
+  terminalDecline?: ReferralRecord,
 ): Promise<CommandOutcome> {
   const key = {
     actorAccountId: input.actorAccountId,
     commandType: input.commandType,
     keyBytes: caseIdempotencyKeyBytes(input.idempotencyKey),
   };
-  // Serialize the exact key across Cases, including paths that reserve no row.
   await lockIdempotencyKey(tx, key.actorAccountId, key.commandType, key.keyBytes.toString('hex'));
-  // The Case lock serializes every writer for this Referral. A repeat refusal
-  // checks an existing key but must leave a fresh key unreserved.
-  if (noChange) {
-    const row = await getReservedIdempotency(tx, { ...key, legacyKeyText: null });
-    if (row) {
-      if (row.response_status === 0) throw httpError('INTERNAL_ERROR', 'Referral receipt is incomplete');
-      if (row.request_hash !== input.requestHash) return { action: 'MISMATCH' };
-      return { action: 'REPLAY', status: row.response_status, body: row.response_body };
-    }
-    return { action: 'EXECUTED', ...await command() };
-  }
   const slot = await acquireIdempotencySlot(tx, { ...key, requestHash: input.requestHash });
   if (slot.kind === 'MISMATCH') return { action: 'MISMATCH' };
-  if (slot.kind === 'REPLAY') return { action: 'REPLAY', status: slot.status, body: slot.body };
+  if (slot.kind === 'REPLAY') {
+    if (terminalDecline && typeof slot.body === 'object' && slot.body !== null &&
+        'originalReferralReceiptId' in slot.body) {
+      const original = await readOriginalDeclineReceipt(tx, terminalDecline);
+      if (slot.body.originalReferralReceiptId !== original.id) {
+        throw new Error('Invalid stored Referral receipt reference');
+      }
+      return { action: 'REPLAY', status: original.response_status, body: original.response_body };
+    }
+    return { action: 'REPLAY', status: slot.status, body: slot.body };
+  }
   if (slot.kind !== 'OWNED') throw httpError('INTERNAL_ERROR', 'Referral receipt slot unavailable');
+
   const response = await command();
+  if (terminalDecline) {
+    const original = await readOriginalDeclineReceipt(tx, terminalDecline);
+    await completeIdempotency(tx, {
+      ...key, status: original.response_status, body: { originalReferralReceiptId: original.id },
+    });
+    return { action: 'REPLAY', status: original.response_status, body: original.response_body };
+  }
   await completeIdempotency(tx, { ...key, ...response });
   return { action: 'EXECUTED', ...response };
+}
+
+async function readOriginalDeclineReceipt(tx: pg.PoolClient, referral: ReferralRecord) {
+  const { rows: [receipt] } = await tx.query<{
+    id: string; response_status: number; response_body: unknown;
+  }>('SELECT * FROM app.referral_original_decline_receipt($1, $2)', [referral.caseId, referral.id]);
+  if (!receipt) throw new Error('Original Referral decline receipt is unavailable');
+  return receipt;
 }
 
 function commandResult(
@@ -279,98 +288,12 @@ type EvidenceProcessingOutcome =
   | { readonly kind: 'ALLOW'; readonly expiresAt: number; readonly subjectPersonId: string | null }
   | { readonly kind: 'DENIED' | 'INVALID' | 'UNAVAILABLE' };
 
-/**
- * Read the migrator-only basis seam for one exact Case subject. The SECURITY
- * DEFINER function re-verifies the C3 staff context, locks the consent chain
- * and the profile, and returns only snapshot facts. Runtime RLS cannot read
- * these rows directly.
- */
-async function readReferralSubjectBasis(
-  tx: pg.PoolClient,
-  caseId: string,
-  subjectPersonId: string,
-): Promise<Record<string, unknown> | null> {
-  const { rows } = await tx.query(
-    'SELECT * FROM app.referral_subject_compliance_basis($1, $2)',
-    [caseId, subjectPersonId],
-  );
-  return (rows[0] as Record<string, unknown> | undefined) ?? null;
-}
-
-function toSubjectPersonSnapshot(row: Record<string, unknown>): CompliancePersonSnapshot {
-  const optionalString = (value: unknown) => (value === null || value === undefined ? null : String(value));
-  const consentId = optionalString(row['consent_id']);
-  let guardianConsent: CompliancePersonSnapshot['guardianConsent'] = null;
-  if (consentId !== null) {
-    const decision = row['consent_decision'];
-    if (decision !== 'GRANTED' && decision !== 'REVOKED') {
-      throw new TypeError('COMPLIANCE_CONSENT_ROW_INVALID');
-    }
-    guardianConsent = {
-      id: consentId,
-      decision,
-      boundPersonId: optionalString(row['consent_bound_person_id']),
-      noticeHash: String(row['consent_notice_hash']),
-      guardianPersonId: optionalString(row['consent_guardian_person_id']) ?? '',
-      version: Number(row['consent_version']),
-      purpose: String(row['consent_purpose'] ?? ''),
-      noticeVersion: optionalString(row['consent_notice_version']),
-      policyVersion: optionalString(row['consent_policy_version']),
-      isChainHead: row['consent_is_chain_head'] === true,
-      evidenceValid: ConsentEvidence.safeParse(row['consent_evidence']).success,
-    };
-  }
-  return {
-    personId: String(row['person_id']),
-    ageBand: String(row['age_band']) as AgeBand,
-    minorMode: row['minor_mode'] === true,
-    guardianPersonId: optionalString(row['guardian_person_id']),
-    guardianConsentRecordId: optionalString(row['profile_guardian_consent_record_id']),
-    guardianConsentVersion:
-      row['profile_guardian_consent_version'] === null || row['profile_guardian_consent_version'] === undefined
-        ? null
-        : Number(row['profile_guardian_consent_version']),
-    guardianConsent,
-    verifiedSource: String(row['verified_source']),
-  };
-}
-
-/**
- * True qualification determination for a non-family Staff command subject:
- * the exact current subject basis is evaluated by the same pure Compliance
- * evaluator as the actor, before any protected evidence is read.
- */
-async function evaluateReferralSubjectProcessing(
-  tx: pg.PoolClient,
-  actorPersonId: string,
-  descriptor: typeof REFERRAL_OFFER,
-  caseId: string,
-  subjectPersonId: string,
-) {
-  const basis = await readReferralSubjectBasis(tx, caseId, subjectPersonId);
-  if (!basis) return { gate: 'BLOCK' as const, effectiveUntil: null };
-  const subject = toSubjectPersonSnapshot(basis);
-  const actor = await loadCompliancePersonSnapshot(tx, actorPersonId);
-  const policySnapshot = await loadCompliancePolicySnapshot(drizzle(tx), descriptor);
-  await lockComplianceFeatureEvaluationBasis(tx, descriptor);
-  const result = evaluateCompliance({
-    feature: descriptor,
-    evaluatedAt: policySnapshot.evaluatedAt,
-    candidatePolicies: policySnapshot.policies,
-    actor,
-    personProcessingRequired: true,
-    person: subject,
-    currentNoticeHash: getCurrentNoticeHash(),
-  });
-  return assertComplianceObligationsSupported(result, []);
-}
-
 async function checkReferralEvidenceProcessing(
   tx: pg.PoolClient,
   source: ReferralEvidenceSource,
   request: ReferralEvidenceRequest,
   descriptor: typeof REFERRAL_OFFER,
-  staffCaseId?: string,
+  staffPolicyUntil?: string | null,
 ): Promise<EvidenceProcessingOutcome> {
   const scope = await source.resolveProcessingScope(request);
   if (scope.status !== 'VERIFIED') return { kind: scope.status } as const;
@@ -378,15 +301,25 @@ async function checkReferralEvidenceProcessing(
     return { kind: 'ALLOW', expiresAt: Infinity, subjectPersonId: null } as const;
   }
   const subjectPersonId = scope.processing.subjectPersonId;
-  const result = staffCaseId === undefined
-    ? await evaluateReferralProcessing(tx, request.actorPersonId, descriptor, subjectPersonId)
-    : await evaluateReferralSubjectProcessing(tx, request.actorPersonId, descriptor, staffCaseId, subjectPersonId);
-  if (result.gate !== 'ALLOW') return { kind: 'DENIED' } as const;
+  if (staffPolicyUntil !== undefined) {
+    const { rows: [qualification] } = await tx.query<{ allowed: boolean }>(
+      'SELECT app.referral_subject_processing_allowed($1, $2, $3, $4::jsonb, $5) AS allowed',
+      [request.referral.caseId, request.referral.id, request.use, JSON.stringify(request.reference), subjectPersonId],
+    );
+    if (qualification?.allowed !== true) return { kind: 'DENIED' };
+    return {
+      kind: 'ALLOW',
+      expiresAt: staffPolicyUntil === null ? Infinity : Date.parse(staffPolicyUntil),
+      subjectPersonId,
+    };
+  }
+  const result = await evaluateReferralProcessing(tx, request.actorPersonId, descriptor, subjectPersonId);
+  if (result.gate !== 'ALLOW') return { kind: 'DENIED' };
   return {
     kind: 'ALLOW',
     expiresAt: result.effectiveUntil === null ? Infinity : Date.parse(result.effectiveUntil),
     subjectPersonId,
-  } as const;
+  };
 }
 
 function offerExpiry(resource: Extract<ReferralResourceResolution, { status: 'VERIFIED' }>['resource'], policyUntil: string | null): number {
@@ -510,7 +443,7 @@ async function transitionReferral(
         expectedContentHash: offer.resource.contentHash,
       });
       return { status: 200, body: receiptBody(receipt) };
-    }, command === 'DECLINE' && referral.status === 'DECLINED');
+    }, command === 'DECLINE' && referral.status === 'DECLINED' ? referral : undefined);
     return commandResult(outcome, input, command === 'ACCEPT' ? 'ACCEPTED' : 'DECLINED', offer?.expiresAt);
   });
 }
@@ -718,22 +651,24 @@ export async function recordStaffReferralDecision(
       const subjectPersonIds = new Set<string>();
       let evidenceExpiresAt = Infinity;
       const now = (await sampleDatabaseReleaseClock(tx)).releaseAt.getTime();
-      for (const reference of references) {
-        const request = {
-          use: input.command, reference, referral, actorAccountId: accountId, actorPersonId: personId,
-        };
-        const processing = await checkReferralEvidenceProcessing(tx, source, request, REFERRAL_STAFF_EVIDENCE, scope.caseId);
+      const requests = references.map((reference) => ({
+        use: input.command, reference, referral, actorAccountId: accountId, actorPersonId: personId,
+      }));
+      for (const request of requests) {
+        const processing = await checkReferralEvidenceProcessing(tx, source, request, REFERRAL_STAFF_EVIDENCE, policy.effectiveUntil);
         if (processing.kind === 'UNAVAILABLE') throw httpError('DEPENDENCY_UNAVAILABLE');
         if (processing.kind === 'INVALID') throw httpError('REFERRAL_EVIDENCE_INVALID');
         if (processing.kind !== 'ALLOW') throw httpError('FORBIDDEN', 'Referral subject processing is not authorized');
         if (processing.subjectPersonId !== null) subjectPersonIds.add(processing.subjectPersonId);
         evidenceExpiresAt = Math.min(evidenceExpiresAt, processing.expiresAt);
+      }
+      for (const request of requests) {
         const resolved = await source.resolve(request);
         if (resolved.status === 'UNAVAILABLE') throw httpError('DEPENDENCY_UNAVAILABLE');
         if (resolved.status !== 'VERIFIED') throw httpError('REFERRAL_EVIDENCE_INVALID');
         const { proof } = resolved;
         const expiresAt = resolved.validUntil?.getTime() ?? Infinity;
-        if (!matchesOccurrence(proof, reference, referral, outcome, now) || !(expiresAt > now)) {
+        if (!matchesOccurrence(proof, request.reference, referral, outcome, now) || !(expiresAt > now)) {
           throw httpError('REFERRAL_EVIDENCE_INVALID');
         }
         evidenceExpiresAt = Math.min(evidenceExpiresAt, expiresAt);
@@ -759,18 +694,23 @@ export async function recordStaffReferralDecision(
             : await markReferralUnreachable(tx, { ...decision, proofs });
         return { status: 200, body: receiptBody(recorded) };
       });
-      const result = commandResult(receipt, input, status, evidenceExpiresAt);
       const latest = await createProductionExceptionSupportSource(tx).resolve({
         accountId, personId, caseId: input.caseId,
       });
       if (latest.status !== 'VERIFIED' || latest.assignmentId !== context.assignmentId) {
         throw httpError('CASE_NOT_FOUND');
       }
+      const result: ScopedReferralResult = {
+        ...commandResult(receipt, input, status, evidenceExpiresAt),
+        staffAuthorityExpiresAt: Math.min(
+          context.validUntil?.getTime() ?? Infinity, latest.validUntil?.getTime() ?? Infinity,
+        ),
+      };
       assertReleaseTime(input.actor, result, (await sampleDatabaseReleaseClock(tx)).releaseAt.getTime());
       return result;
     });
     assertReleaseTime(input.actor, result, Date.now());
-    return result;
+    return { status: result.status, body: result.body, etag: result.etag };
   } catch (error) {
     if (error instanceof ReferralError) throw httpError(error.code, error.message);
     if (error instanceof Error && 'code' in error) {

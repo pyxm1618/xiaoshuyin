@@ -668,19 +668,11 @@ describe('Slice 35 migration 079 physical authority', () => {
     ));
     const memberAccess = await withRls({ ...member, familyId: a.familyId }, (client) =>
       client.query(
-        `SELECT EXISTS (SELECT 1 FROM referrals WHERE id = $1) AS can_read_referral,
-                app.referral_resource_current($2, $3) AS resource_current`,
-        [
-          referralId,
-          referralFixtureResource('approved-current').resourceId,
-          referralFixtureResource('approved-current').resourceVersion,
-        ]
+        'SELECT EXISTS (SELECT 1 FROM referrals WHERE id = $1) AS can_read_referral',
+        [referralId],
       )
     );
-    expect(memberAccess.rows).toEqual([{
-      can_read_referral: false,
-      resource_current: false,
-    }]);
+    expect(memberAccess.rows).toEqual([{ can_read_referral: false }]);
 
     for (const household of [a, b]) {
       await expect(withRls(household, (client) =>
@@ -710,16 +702,22 @@ describe('Slice 35 migration 079 physical authority', () => {
     const current = referralFixtureResource('approved-current');
     const expired = referralFixtureResource('expired');
     const withdrawn = referralFixtureResource('withdrawn');
-    const availabilitySql = 'SELECT app.referral_resource_current($1, $2) AS available';
-    const unscoped = await appClient.query(availabilitySql, [current.resourceId, current.resourceVersion]);
-    expect(unscoped.rows).toEqual([{ available: false }]);
+    const { rows: [privileges] } = await appClient.query(`
+      SELECT has_function_privilege('app.referral_resource_current(uuid,integer)', 'EXECUTE') AS current,
+             has_function_privilege('app.referral_resource_successor_at(uuid,integer)', 'EXECUTE') AS successor,
+             has_function_privilege('app.referral_resource_projection_matches(uuid,integer,text)', 'EXECUTE') AS matches
+    `);
+    expect(privileges).toEqual({ current: false, successor: false, matches: false });
 
     await withRls(fixture, async (client) => {
-      const currentResult = await client.query(availabilitySql, [current.resourceId, current.resourceVersion]);
-      expect(currentResult.rows).toEqual([{ available: true }]);
+      const resolve = (resource: typeof current) =>
+        referralTestResourceSource(client as pg.PoolClient).resolve({
+          caseId: fixture.caseId, familyId: fixture.familyId,
+          resourceId: resource.resourceId, resourceVersion: resource.resourceVersion,
+        });
+      expect(await resolve(current)).toMatchObject({ status: 'VERIFIED' });
       for (const resource of [referralFixtureResource('approved-current-v2'), expired, withdrawn]) {
-        const result = await client.query(availabilitySql, [resource.resourceId, resource.resourceVersion]);
-        expect(result.rows).toEqual([{ available: false }]);
+        expect(await resolve(resource)).toEqual({ status: 'UNAVAILABLE' });
       }
     });
   });
@@ -727,22 +725,22 @@ describe('Slice 35 migration 079 physical authority', () => {
   it('makes a prior approval unavailable after an effective withdrawal is appended', async () => {
     const fixture = await scenario('withdrawal');
     const { resourceId, resourceVersion } = referralFixtureResource('approved-to-withdraw');
-    const readAvailability = () => withRls(fixture, (client) => client.query(
-      'SELECT app.referral_resource_current($1, $2) AS available',
-      [resourceId, resourceVersion]
-    ));
-    expect((await readAvailability()).rows).toEqual([{ available: true }]);
+    const readAvailability = () => withRls(fixture, (client) =>
+      referralTestResourceSource(client as pg.PoolClient).resolve({
+        resourceId, resourceVersion, caseId: fixture.caseId, familyId: fixture.familyId,
+      }));
+    expect(await readAvailability()).toMatchObject({ status: 'VERIFIED' });
     const { rows: [beforeWithdrawal] } = await migrator.query<{ at: Date }>('SELECT clock_timestamp() AS at');
     expect(beforeWithdrawal?.at).toBeInstanceOf(Date);
 
     await withdrawReferralTestResource(migrator, 'approved-to-withdraw');
 
-    expect((await readAvailability()).rows).toEqual([{ available: false }]);
-    const history = await withRls(fixture, (client) => client.query(
+    expect(await readAvailability()).toEqual({ status: 'UNAVAILABLE' });
+    const history = await migrator.query(
       `SELECT referral_fixture.resource_qualified_at($1, $2, $3) AS formerly_qualified,
               referral_fixture.resource_qualified_at($1, $2, clock_timestamp()) AS currently_qualified`,
       [resourceId, resourceVersion, beforeWithdrawal!.at],
-    ));
+    );
     expect(history.rows).toEqual([{ formerly_qualified: true, currently_qualified: false }]);
 
     const futureKey = 'approved-current-alternative';

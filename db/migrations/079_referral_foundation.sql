@@ -193,7 +193,6 @@ END
 $function$;
 
 REVOKE ALL ON FUNCTION app.referral_resource_current(uuid, integer) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION app.referral_resource_current(uuid, integer) TO xiaoshuyin_app;
 
 CREATE FUNCTION app.referral_resource_projection_matches(
   p_resource_id uuid, p_resource_version integer, p_content_hash text
@@ -214,7 +213,6 @@ BEGIN
 END
 $function$;
 REVOKE ALL ON FUNCTION app.referral_resource_projection_matches(uuid, integer, text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION app.referral_resource_projection_matches(uuid, integer, text) TO xiaoshuyin_app;
 
 -- An already registered successor may take effect without a concurrent writer.
 -- The currentness check takes the resource fence before this clock bound is read.
@@ -234,7 +232,6 @@ BEGIN
 END
 $function$;
 REVOKE ALL ON FUNCTION app.referral_resource_successor_at(uuid, integer) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION app.referral_resource_successor_at(uuid, integer) TO xiaoshuyin_app;
 
 -- --------------------------------------------------------------------------
 -- 2. referrals
@@ -1059,10 +1056,8 @@ CREATE POLICY staff_assignments_referral_case_lock ON staff_assignments
 -- runtime role keeps its existing self/Family profile and Consent scope and
 -- gains no general Person/Consent read through REFERRAL_EXCEPTION_SUPPORT.
 -- `app.referral_subject_person_id` is set by that definer function only after
--- it has verified the current exact-Case assignment; the policy independently
--- re-checks that Case authority. Consent visibility is additionally limited
--- to rows bound to the subject or the profile's exact pointed row, never the
--- whole Family.
+-- it has verified the current exact-Case assignment and source use. The
+-- policies independently re-check Case authority.
 CREATE POLICY family_members_referral_subject_read ON family_members
   FOR SELECT TO xiaoshuyin_migrator
   USING (
@@ -1101,45 +1096,6 @@ CREATE POLICY pcp_referral_subject_lock ON person_compliance_profiles
     session_user = 'xiaoshuyin_app'
     AND app_current_purpose() = 'REFERRAL_EXCEPTION_SUPPORT'
     AND person_id = NULLIF(current_setting('app.referral_subject_person_id', true), '')::uuid
-    AND app.staff_referral_case_authorized(
-      NULLIF(current_setting('app.staff_case_id', true), '')::uuid
-    )
-  )
-  WITH CHECK (false);
-
-CREATE POLICY consent_referral_subject_read ON consent_records
-  FOR SELECT TO xiaoshuyin_migrator
-  USING (
-    session_user = 'xiaoshuyin_app'
-    AND app_current_purpose() = 'REFERRAL_EXCEPTION_SUPPORT'
-    AND (
-      bound_person_id = NULLIF(current_setting('app.referral_subject_person_id', true), '')::uuid
-      OR id = (
-        SELECT profile.guardian_consent_record_id
-          FROM person_compliance_profiles profile
-         WHERE profile.person_id =
-               NULLIF(current_setting('app.referral_subject_person_id', true), '')::uuid
-      )
-    )
-    AND app.staff_referral_case_authorized(
-      NULLIF(current_setting('app.staff_case_id', true), '')::uuid
-    )
-  );
-
-CREATE POLICY consent_referral_subject_lock ON consent_records
-  FOR UPDATE TO xiaoshuyin_migrator
-  USING (
-    session_user = 'xiaoshuyin_app'
-    AND app_current_purpose() = 'REFERRAL_EXCEPTION_SUPPORT'
-    AND (
-      bound_person_id = NULLIF(current_setting('app.referral_subject_person_id', true), '')::uuid
-      OR id = (
-        SELECT profile.guardian_consent_record_id
-          FROM person_compliance_profiles profile
-         WHERE profile.person_id =
-               NULLIF(current_setting('app.referral_subject_person_id', true), '')::uuid
-      )
-    )
     AND app.staff_referral_case_authorized(
       NULLIF(current_setting('app.staff_case_id', true), '')::uuid
     )
@@ -1324,177 +1280,73 @@ $function$;
 REVOKE ALL ON FUNCTION app.set_staff_referral_case_context(uuid, uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app.set_staff_referral_case_context(uuid, uuid) TO xiaoshuyin_app;
 
--- The only cross-Person compliance read available to non-Family Referral
--- Staff. It is bound to the exact Case assignment already established by
--- `set_staff_referral_case_context`, requires the subject to be a current
--- member of that Case's Family, and returns only the existing profile/Consent
--- facts the Slice 10 evaluator consumes (no Consent body, no arbitrary Person
--- query). The Consent chain is locked first, then the profile, mirroring the
--- real revoke/re-consent writer's Consent -> profile order; the profile is
--- re-read after both locks and a changed pointer fails closed. Locks are held
--- to transaction end, so the caller's later evidence read and command commit
--- share one protected basis.
-CREATE FUNCTION app.referral_subject_compliance_basis(
-  p_case_id uuid,
-  p_subject_person_id uuid
+-- A source owner must prove the subject, exact occurrence and its current
+-- permitted recording use. No production source has been admitted.
+CREATE FUNCTION app.referral_staff_source_subject_matches(
+  p_command text, p_case_id uuid, p_family_id uuid, p_referral_id uuid,
+  p_resource_id uuid, p_resource_version integer, p_reference jsonb, p_subject_person_id uuid
 )
-RETURNS TABLE (
-  person_id text,
-  age_band text,
-  minor_mode boolean,
-  guardian_person_id text,
-  profile_guardian_consent_record_id text,
-  profile_guardian_consent_version integer,
-  verified_source text,
-  consent_id text,
-  consent_decision text,
-  consent_bound_person_id text,
-  consent_notice_hash text,
-  consent_notice_version text,
-  consent_policy_version text,
-  consent_guardian_person_id text,
-  consent_version integer,
-  consent_purpose text,
-  consent_evidence jsonb,
-  consent_is_chain_head boolean
+RETURNS boolean
+LANGUAGE sql VOLATILE SET search_path = pg_catalog, pg_temp
+AS $function$ SELECT false $function$;
+REVOKE ALL ON FUNCTION app.referral_staff_source_subject_matches(
+  text, uuid, uuid, uuid, uuid, integer, jsonb, uuid
+) FROM PUBLIC;
+
+CREATE FUNCTION app.referral_subject_processing_allowed(
+  p_case_id uuid, p_referral_id uuid, p_command text, p_reference jsonb, p_subject_person_id uuid
 )
+RETURNS boolean
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $function$
 DECLARE
-  v_assignment_id uuid;
-  v_family_id uuid;
-  v_pointer uuid;
-  v_current uuid;
-  v_next uuid;
-  v_successors integer;
-  v_depth integer := 0;
-  v_profile public.person_compliance_profiles%ROWTYPE;
+  v_referral public.referrals%ROWTYPE;
+  v_allowed boolean;
 BEGIN
   IF session_user <> 'xiaoshuyin_app'
-     OR p_case_id IS NULL
      OR p_subject_person_id IS NULL
-     OR public.app_current_purpose() IS DISTINCT FROM 'REFERRAL_EXCEPTION_SUPPORT'
-     OR public.app_account_id() IS NULL
-     OR public.app_person_id() IS NULL
-     OR p_case_id IS DISTINCT FROM NULLIF(current_setting('app.staff_case_id', true), '')::uuid
+     OR p_command IS NULL
+     OR p_command NOT IN ('RECORD_CONTACTED', 'RECORD_CONNECTED', 'MARK_UNREACHABLE')
      OR app.staff_referral_case_authorized(p_case_id) IS NOT TRUE THEN
-    RETURN;
+    RETURN false;
   END IF;
 
-  SELECT assignment.id, assignment.family_id
-    INTO v_assignment_id, v_family_id
-    FROM public.staff_assignments assignment
-    JOIN public.staff_assignments capability_grant
-      ON capability_grant.id = assignment.capability_grant_id
-   WHERE assignment.id =
-         NULLIF(current_setting('app.staff_assignment_id', true), '')::uuid
-     AND assignment.scope_type = 'CASE'
-     AND assignment.capability = 'EXCEPTION_SUPPORT'
-     AND assignment.case_id = p_case_id
-     AND assignment.account_id = public.app_account_id()
-     AND assignment.person_id = public.app_person_id()
-     AND assignment.revoked_at IS NULL
-     AND assignment.valid_from <= clock_timestamp()
-     AND (assignment.valid_until IS NULL OR assignment.valid_until > clock_timestamp())
-     AND capability_grant.scope_type = 'GLOBAL'
-     AND capability_grant.capability = 'EXCEPTION_SUPPORT'
-     AND capability_grant.account_id = assignment.account_id
-     AND capability_grant.person_id = assignment.person_id
-     AND capability_grant.revoked_at IS NULL
-     AND capability_grant.valid_from <= clock_timestamp()
-     AND (
-       capability_grant.valid_until IS NULL
-       OR capability_grant.valid_until > clock_timestamp()
+  SELECT * INTO v_referral FROM public.referrals
+   WHERE id = p_referral_id AND case_id = p_case_id
+     AND family_id = (
+       SELECT family_id FROM public.staff_assignments
+        WHERE id = NULLIF(current_setting('app.staff_assignment_id', true), '')::uuid
      );
-  IF v_assignment_id IS NULL OR v_family_id IS NULL THEN
-    RETURN;
+  IF NOT FOUND OR app.referral_staff_source_subject_matches(
+    p_command, p_case_id, v_referral.family_id, p_referral_id,
+    v_referral.resource_id, v_referral.resource_version, p_reference, p_subject_person_id
+  ) IS NOT TRUE THEN
+    RETURN false;
   END IF;
 
-  -- The subject must be a current member of this exact Case's Family. Staff
-  -- never becomes a member and cannot substitute household context for it.
   PERFORM set_config('app.referral_subject_person_id', p_subject_person_id::text, true);
   IF NOT EXISTS (
-    SELECT 1
-      FROM public.family_members membership
-     WHERE membership.family_id = v_family_id
-       AND membership.person_id = p_subject_person_id
+    SELECT 1 FROM public.family_members
+     WHERE family_id = v_referral.family_id AND person_id = p_subject_person_id
   ) THEN
-    RETURN;
+    RETURN false;
   END IF;
 
-  SELECT profile.guardian_consent_record_id
-    INTO v_pointer
-    FROM public.person_compliance_profiles profile
-   WHERE profile.person_id = p_subject_person_id;
-
-  IF v_pointer IS NOT NULL THEN
-    SELECT consent.id INTO v_current
-      FROM public.consent_records consent
-     WHERE consent.id = v_pointer
-     FOR UPDATE;
-    LOOP
-      SELECT count(*) INTO v_successors
-        FROM public.consent_records consent
-       WHERE consent.supersedes_id = v_current;
-      IF v_successors <> 1 THEN
-        EXIT;
-      END IF;
-      SELECT consent.id INTO v_next
-        FROM public.consent_records consent
-       WHERE consent.supersedes_id = v_current
-       FOR UPDATE;
-      EXIT WHEN v_next IS NULL;
-      v_current := v_next;
-      v_depth := v_depth + 1;
-      IF v_depth > 64 THEN
-        RETURN;
-      END IF;
-    END LOOP;
-    IF v_successors IS NOT NULL AND v_successors > 1 THEN
-      RETURN;
-    END IF;
-  END IF;
-
-  SELECT * INTO v_profile
+  -- Existing age-gate authority allows a verified adult. This consumer has
+  -- no minor-mode obligations support and there is no applicable under-14
+  -- consent purpose. The only relevant current fact is the adult profile.
+  SELECT profile.age_band = 'ADULT' AND profile.verified_source IN (
+    'SELF_STATEMENT', 'GUARDIAN_RELAY', 'GUARDIAN_OBSERVATION', 'OTHER_MEMBER_RELAY'
+  ) INTO v_allowed
     FROM public.person_compliance_profiles profile
    WHERE profile.person_id = p_subject_person_id
    FOR UPDATE;
-  IF NOT FOUND
-     OR v_profile.guardian_consent_record_id IS DISTINCT FROM v_pointer THEN
-    RETURN;
-  END IF;
-
-  RETURN QUERY
-    SELECT profile.person_id::text,
-           profile.age_band::text,
-           profile.minor_mode,
-           profile.guardian_person_id::text,
-           profile.guardian_consent_record_id::text,
-           profile.guardian_consent_version,
-           profile.verified_source::text,
-           consent.id::text,
-           consent.decision::text,
-           consent.bound_person_id::text,
-           consent.notice_hash,
-           consent.notice_version,
-           consent.policy_version,
-           consent.guardian_person_id::text,
-           consent.version,
-           consent.purpose::text,
-           consent.evidence,
-           NOT EXISTS (
-             SELECT 1 FROM public.consent_records successor
-              WHERE successor.supersedes_id = consent.id
-           )
-      FROM public.person_compliance_profiles profile
-      LEFT JOIN public.consent_records consent
-        ON consent.id = profile.guardian_consent_record_id
-     WHERE profile.person_id = p_subject_person_id;
+  RETURN coalesce(v_allowed, false);
 END
 $function$;
-REVOKE ALL ON FUNCTION app.referral_subject_compliance_basis(uuid, uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION app.referral_subject_compliance_basis(uuid, uuid) TO xiaoshuyin_app;
+REVOKE ALL ON FUNCTION app.referral_subject_processing_allowed(uuid, uuid, text, jsonb, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app.referral_subject_processing_allowed(uuid, uuid, text, jsonb, uuid) TO xiaoshuyin_app;
 
 -- Check command authority at the physical write after acquiring the row lock.
 CREATE FUNCTION app.guard_staff_referral_transition()
@@ -1711,7 +1563,7 @@ DECLARE
   v_event text;
   v_referral public.referrals%ROWTYPE;
   v_subject uuid;
-  v_basis record;
+  v_evidence_refs jsonb;
   v_subject_count integer;
 BEGIN
   IF session_user <> 'xiaoshuyin_app' OR v_actor IS NULL
@@ -1778,23 +1630,20 @@ BEGIN
     END IF;
   END IF;
 
-  -- Current subject qualification is verified at the physical write in the
-  -- same transaction, command and receipt as the protected occurrence. The
-  -- same basis locks (Consent -> profile) are taken before the Referral row
-  -- so the order matches the application's pre-evidence check. Only the
-  -- existing admitted adult basis can continue; minor/unknown subjects remain
-  -- closed while this consumer cannot satisfy their required obligations.
+  -- Recheck the source-bound qualification before the physical writer
+  -- consumes protected occurrence facts.
   IF v_subject_count > 0 THEN
+    v_evidence_refs := CASE WHEN p_command = 'MARK_UNREACHABLE' THEN p_evidence -> 'evidenceRefs'
+                            ELSE jsonb_build_array(p_evidence -> 'evidence') END;
+    IF jsonb_typeof(v_evidence_refs) IS DISTINCT FROM 'array'
+       OR jsonb_array_length(v_evidence_refs) NOT BETWEEN 1 AND 16 THEN
+      RAISE EXCEPTION 'REFERRAL_SUBJECT_QUALIFICATION_REQUIRED' USING ERRCODE = '42501';
+    END IF;
     FOREACH v_subject IN ARRAY p_subject_person_ids LOOP
-      SELECT * INTO v_basis
-        FROM app.referral_subject_compliance_basis(p_case_id, v_subject);
-      IF NOT FOUND THEN
-        RAISE EXCEPTION 'REFERRAL_SUBJECT_QUALIFICATION_REQUIRED' USING ERRCODE = '42501';
-      END IF;
-      IF v_basis.age_band IS DISTINCT FROM 'ADULT'
-         OR v_basis.verified_source NOT IN (
-           'SELF_STATEMENT', 'GUARDIAN_RELAY', 'GUARDIAN_OBSERVATION', 'OTHER_MEMBER_RELAY'
-         ) THEN
+      IF NOT EXISTS (
+        SELECT 1 FROM jsonb_array_elements(v_evidence_refs) AS ref
+         WHERE app.referral_subject_processing_allowed(p_case_id, p_referral_id, p_command, ref, v_subject)
+      ) THEN
         RAISE EXCEPTION 'REFERRAL_SUBJECT_PROCESSING_NOT_COVERED' USING ERRCODE = '42501';
       END IF;
     END LOOP;
@@ -1862,3 +1711,30 @@ END
 $function$;
 REVOKE ALL ON FUNCTION app.write_referral_command(text, uuid, uuid, uuid, integer, uuid, integer, text, jsonb, bytea, integer, uuid[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app.write_referral_command(text, uuid, uuid, uuid, integer, uuid, integer, text, jsonb, bytea, integer, uuid[]) TO xiaoshuyin_app;
+
+-- A terminal decline key stores a reference to this historical receipt.
+-- The current Case manager may repeat the decision even after a manager change.
+CREATE FUNCTION app.referral_original_decline_receipt(p_case_id uuid, p_referral_id uuid)
+RETURNS TABLE (id uuid, response_status integer, response_body jsonb)
+LANGUAGE sql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $function$
+  SELECT receipt.id, receipt.response_status, receipt.response_body
+    FROM public.referrals referral
+    JOIN public.case_events history ON history.case_id = referral.case_id
+      AND history.family_id = referral.family_id AND history.event_type = 'REFERRAL_DECLINED'
+      AND history.metadata ->> 'referralId' = referral.id::text
+      AND history.metadata ->> 'version' = referral.version::text
+    JOIN public.idempotency_keys receipt ON receipt.id::text = history.metadata ->> 'receiptId'
+      AND receipt.actor_account_id = history.actor_account_id
+      AND receipt.command_type = 'REFERRAL_DECLINE'
+      AND receipt.response_status = 200
+   WHERE session_user = 'xiaoshuyin_app'
+     AND public.app_current_purpose() = 'FAMILY_MANAGEMENT'
+     AND app.referral_current_family_manager(referral.family_id)
+     AND EXISTS (SELECT 1 FROM public.accounts WHERE id = public.app_account_id() AND status = 'ACTIVE')
+     AND referral.family_id = public.app_family_id()
+     AND referral.case_id = p_case_id AND referral.id = p_referral_id AND referral.status = 'DECLINED'
+$function$;
+REVOKE ALL ON FUNCTION app.referral_original_decline_receipt(uuid, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app.referral_original_decline_receipt(uuid, uuid) TO xiaoshuyin_app;
