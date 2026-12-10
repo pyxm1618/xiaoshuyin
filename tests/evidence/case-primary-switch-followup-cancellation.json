@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "feature": "phase4-caregiver-action-plan",
   "scope": "P4-SW-01–06 local implementation evidence",
-  "recordedAt": "2026-12-10T09:35:21+00:00",
-  "base": "5d1b8eb542f535e03aa8a4579d124c4503fa505b",
+  "recordedAt": "2026-12-10T09:48:56+00:00",
+  "base": "f9c73d0ca3b63e39fbff758cb38b57c75ad772d5",
   "branch": "investigate/backend-defects-20261209-sol",
   "frozenArtifacts": {
     "spec": "4732a61d604dd2518836559a59a5934e491615db",
@@ -52,11 +52,11 @@
     }
   },
   "verifiedContentSha256": {
-    "db/migrations/081_phase4_primary_switch_followups.sql": "d54a69f75a19f9496226e94ea634eb9951d86daf537071e32188035a4c2ca4a5",
+    "db/migrations/081_phase4_primary_switch_followups.sql": "1d5e87af89a51fd229b9daf68212fb2ac49a63313baf597e66271c9b16d61cf7",
     "tests/db/case-primary-switch-followup-cancellation.test.ts": "e17d1f8b9b10750a692c3029d5acf280fa7cf30554e1c254c8085ff272b705e8",
-    "tests/integration/case-primary-switch-followup-cancellation.test.ts": "84766658ac3d9b4531a7b04292a541cb8573223c369b1b710fa79992e5ebf6c2",
+    "tests/integration/case-primary-switch-followup-cancellation.test.ts": "109b72b515a8635f9800f1dc672588cc27e272bff81d68dcef4177d252b5e925",
     "tests/db/migration-atomicity.test.ts": "584175d7407c5db69de5fe38368ad5cd7d884dfdf6ebb12e22ef6e435f203a84",
-    "scripts/g1-case-inventory.json": "bfaacc1b21d60f557728e9035daf9c710e4f626e53c3d3076d7ccb2c594598b2"
+    "scripts/g1-case-inventory.json": "dd1f03d66d557cfb1a8664988f0446dca10d84ce4a636dd1d8438741c0d815fa"
   },
   "verification": {
     "targeted": {
@@ -66,12 +66,13 @@
       "testsPassed": 64,
       "reportSha256": "caacc749bccbecdb66c215284a91b07b6dcc7545fc9025000f03f4990b87716b",
       "stdoutSha256": "cd6c3e30392aa4565aafb42ce1d5e63479b954e49c93df9c9476f22741a5fdb1",
-      "note": "The two modified-suite results are repeated on the final source below, after waiting for every independent Family fixture to settle before cleanup."
+      "note": "The two modified-suite results are repeated on the final source below, after waiting for every independent Family fixture to settle before cleanup.",
+      "priorCandidate": "0ab3533c670cee441c9609d5963c099526ee072e"
     },
     "freshProductionRunner": {
       "command": "node scripts/db-migrate.mjs",
-      "exitCode": 0,
       "newMigrations": 77,
+      "exitCode": 0,
       "stdoutSha256": "df51f623ce4fda375995cfd3f3bbbc5e0e17fa3ae2927d73b97ac6b9bb2c40dc"
     },
     "runtimeAndPopulatedUpgrade": [
@@ -86,14 +87,14 @@
         "before": {
           "schedules": [
             {
-              "id": "01a25f4d-841c-7f43-8924-80f550f49712",
+              "id": "01a25f5a-48f3-77c6-8386-bc2db1d87049",
               "status": "SCHEDULED",
               "cancelledAt": null
             }
           ],
           "jobs": [
             {
-              "id": "709d80f3-a54a-42c1-b569-fbe076665847",
+              "id": "c5df9703-8ba0-462c-a16d-5a6593f522b3",
               "state": "created",
               "completedOn": null
             }
@@ -102,32 +103,32 @@
         "afterAway": {
           "schedules": [
             {
-              "id": "01a25f4d-841c-7f43-8924-80f550f49712",
+              "id": "01a25f5a-48f3-77c6-8386-bc2db1d87049",
               "status": "CANCELLED",
-              "cancelledAt": "2026-12-10T09:34:05.408962+00:00"
+              "cancelledAt": "2026-12-10T09:48:02.225223+00:00"
             }
           ],
           "jobs": [
             {
-              "id": "709d80f3-a54a-42c1-b569-fbe076665847",
+              "id": "c5df9703-8ba0-462c-a16d-5a6593f522b3",
               "state": "cancelled",
-              "completedOn": "2026-12-10T09:34:05.408962+00:00"
+              "completedOn": "2026-12-10T09:48:02.225223+00:00"
             }
           ]
         },
         "afterReturn": {
           "schedules": [
             {
-              "id": "01a25f4d-841c-7f43-8924-80f550f49712",
+              "id": "01a25f5a-48f3-77c6-8386-bc2db1d87049",
               "status": "CANCELLED",
-              "cancelledAt": "2026-12-10T09:34:05.408962+00:00"
+              "cancelledAt": "2026-12-10T09:48:02.225223+00:00"
             }
           ],
           "jobs": [
             {
-              "id": "709d80f3-a54a-42c1-b569-fbe076665847",
+              "id": "c5df9703-8ba0-462c-a16d-5a6593f522b3",
               "state": "cancelled",
-              "completedOn": "2026-12-10T09:34:05.408962+00:00"
+              "completedOn": "2026-12-10T09:48:02.225223+00:00"
             }
           ]
         },
@@ -150,14 +151,14 @@
             "before": {
               "schedules": [
                 {
-                  "id": "01a25f4d-d804-7273-8235-7d32b2917b2f",
+                  "id": "01a25f5a-996c-728c-a075-682d9cab6667",
                   "status": "SCHEDULED",
                   "cancelledAt": null
                 }
               ],
               "jobs": [
                 {
-                  "id": "bc8d34da-8d03-4779-8f52-17c2019fe485",
+                  "id": "0ec06f69-b497-4d22-9cc8-c5c24ab97547",
                   "state": "created",
                   "completedOn": null
                 }
@@ -166,14 +167,14 @@
             "after": {
               "schedules": [
                 {
-                  "id": "01a25f4d-d804-7273-8235-7d32b2917b2f",
+                  "id": "01a25f5a-996c-728c-a075-682d9cab6667",
                   "status": "SCHEDULED",
                   "cancelledAt": null
                 }
               ],
               "jobs": [
                 {
-                  "id": "bc8d34da-8d03-4779-8f52-17c2019fe485",
+                  "id": "0ec06f69-b497-4d22-9cc8-c5c24ab97547",
                   "state": "created",
                   "completedOn": null
                 }
@@ -185,14 +186,14 @@
             "before": {
               "schedules": [
                 {
-                  "id": "01a25f4d-d876-7edc-9083-0e8b160e71c4",
+                  "id": "01a25f5a-98bd-7a3b-8ec1-e751d3740eac",
                   "status": "SCHEDULED",
                   "cancelledAt": null
                 }
               ],
               "jobs": [
                 {
-                  "id": "6048d78a-5b65-4f15-8b36-6866f57b52c4",
+                  "id": "4c092f46-e817-446f-b526-5c784488b9c1",
                   "state": "created",
                   "completedOn": null
                 }
@@ -201,16 +202,16 @@
             "after": {
               "schedules": [
                 {
-                  "id": "01a25f4d-d876-7edc-9083-0e8b160e71c4",
+                  "id": "01a25f5a-98bd-7a3b-8ec1-e751d3740eac",
                   "status": "CANCELLED",
-                  "cancelledAt": "2026-12-10T09:34:30.502991+00:00"
+                  "cancelledAt": "2026-12-10T09:48:24.821515+00:00"
                 }
               ],
               "jobs": [
                 {
-                  "id": "6048d78a-5b65-4f15-8b36-6866f57b52c4",
+                  "id": "4c092f46-e817-446f-b526-5c784488b9c1",
                   "state": "cancelled",
-                  "completedOn": "2026-12-10T09:34:30.502991+00:00"
+                  "completedOn": "2026-12-10T09:48:24.821515+00:00"
                 }
               ]
             }
@@ -220,14 +221,14 @@
             "before": {
               "schedules": [
                 {
-                  "id": "01a25f4d-d868-785c-afbb-c57b30194c48",
+                  "id": "01a25f5a-9931-768c-ba3a-5d8f23dcaf26",
                   "status": "SCHEDULED",
                   "cancelledAt": null
                 }
               ],
               "jobs": [
                 {
-                  "id": "f2ce36af-1a43-4122-9e64-cbdb374fbb5c",
+                  "id": "992343a5-b276-4ea0-bf5b-2efc4969be05",
                   "state": "created",
                   "completedOn": null
                 }
@@ -236,16 +237,16 @@
             "after": {
               "schedules": [
                 {
-                  "id": "01a25f4d-d868-785c-afbb-c57b30194c48",
+                  "id": "01a25f5a-9931-768c-ba3a-5d8f23dcaf26",
                   "status": "CANCELLED",
-                  "cancelledAt": "2026-12-10T09:34:30.5034+00:00"
+                  "cancelledAt": "2026-12-10T09:48:24.821919+00:00"
                 }
               ],
               "jobs": [
                 {
-                  "id": "f2ce36af-1a43-4122-9e64-cbdb374fbb5c",
+                  "id": "992343a5-b276-4ea0-bf5b-2efc4969be05",
                   "state": "cancelled",
-                  "completedOn": "2026-12-10T09:34:30.5034+00:00"
+                  "completedOn": "2026-12-10T09:48:24.821919+00:00"
                 }
               ]
             }
@@ -255,14 +256,14 @@
             "before": {
               "schedules": [
                 {
-                  "id": "01a25f4d-d8e2-7573-a474-5283075a9ca1",
+                  "id": "01a25f5a-98f5-7402-88a1-082bf1a5b302",
                   "status": "SCHEDULED",
                   "cancelledAt": null
                 }
               ],
               "jobs": [
                 {
-                  "id": "d8a0df0f-a3c8-44a9-a533-0a09102cf82e",
+                  "id": "835e6dcd-ba72-480a-9394-6f7133a32ade",
                   "state": "created",
                   "completedOn": null
                 }
@@ -271,14 +272,14 @@
             "after": {
               "schedules": [
                 {
-                  "id": "01a25f4d-d8e2-7573-a474-5283075a9ca1",
+                  "id": "01a25f5a-98f5-7402-88a1-082bf1a5b302",
                   "status": "SCHEDULED",
                   "cancelledAt": null
                 }
               ],
               "jobs": [
                 {
-                  "id": "d8a0df0f-a3c8-44a9-a533-0a09102cf82e",
+                  "id": "835e6dcd-ba72-480a-9394-6f7133a32ade",
                   "state": "created",
                   "completedOn": null
                 }
@@ -290,14 +291,14 @@
             "before": {
               "schedules": [
                 {
-                  "id": "01a25f4d-dfea-7424-8852-b3975bd68ec5",
+                  "id": "01a25f5a-9b97-7b18-b3e1-3d851771c0e3",
                   "status": "SCHEDULED",
                   "cancelledAt": null
                 }
               ],
               "jobs": [
                 {
-                  "id": "76713ca5-052a-4c23-b45f-a95a793cf851",
+                  "id": "5491348c-9cda-4227-b622-8d7d457203b8",
                   "state": "created",
                   "completedOn": null
                 }
@@ -306,14 +307,14 @@
             "after": {
               "schedules": [
                 {
-                  "id": "01a25f4d-dfea-7424-8852-b3975bd68ec5",
+                  "id": "01a25f5a-9b97-7b18-b3e1-3d851771c0e3",
                   "status": "SCHEDULED",
                   "cancelledAt": null
                 }
               ],
               "jobs": [
                 {
-                  "id": "76713ca5-052a-4c23-b45f-a95a793cf851",
+                  "id": "5491348c-9cda-4227-b622-8d7d457203b8",
                   "state": "created",
                   "completedOn": null
                 }
@@ -326,29 +327,35 @@
     "projectChecks": {
       "bun run typecheck": {
         "exitCode": 0,
-        "stdoutSha256": "faed7c16247fed53f111b920d32acf784823f80ea2187e033421e77068de3290"
+        "stdoutSha256": "faed7c16247fed53f111b920d32acf784823f80ea2187e033421e77068de3290",
+        "priorCandidate": "0ab3533c670cee441c9609d5963c099526ee072e"
       },
       "bun run guard:static": {
         "exitCode": 0,
-        "stdoutSha256": "ec5506dd267ff5888538d075beafa27da5f6aec2522bd93c3222abf52d0eccb9"
+        "stdoutSha256": "ec5506dd267ff5888538d075beafa27da5f6aec2522bd93c3222abf52d0eccb9",
+        "priorCandidate": "0ab3533c670cee441c9609d5963c099526ee072e"
       },
       "bun run openapi:check": {
         "exitCode": 0,
-        "stdoutSha256": "e271bc6660f4460498094372ac3be11d71bb3a194332d6cf506605c97ea6fff7"
+        "stdoutSha256": "e271bc6660f4460498094372ac3be11d71bb3a194332d6cf506605c97ea6fff7",
+        "priorCandidate": "0ab3533c670cee441c9609d5963c099526ee072e"
       },
       "node .specify/scripts/validate-governance.mjs": {
         "exitCode": 0,
-        "stdoutSha256": "6701e37690a6017f091fe6e9390056bf7be42e8632e50d10f525ee83d3e2d11f"
+        "stdoutSha256": "6701e37690a6017f091fe6e9390056bf7be42e8632e50d10f525ee83d3e2d11f",
+        "priorCandidate": "0ab3533c670cee441c9609d5963c099526ee072e"
       },
       "node .specify/scripts/tests/run-governance-tests.mjs": {
         "exitCode": 0,
         "casesPassed": 19,
-        "stdoutSha256": "92a36bb84910e7bb72759cb01c88789f7465ed931e8d31f0ccc22c50c3e45858"
+        "stdoutSha256": "92a36bb84910e7bb72759cb01c88789f7465ed931e8d31f0ccc22c50c3e45858",
+        "priorCandidate": "0ab3533c670cee441c9609d5963c099526ee072e"
       },
       "node .specify/scripts/tests/run-change-governance-tests.mjs": {
         "exitCode": 0,
         "casesPassed": 114,
-        "stdoutSha256": "4f92f2a0abc16b4e134d0a3450f3bdc2e752239fa64706659283f1314e357ca0"
+        "stdoutSha256": "4f92f2a0abc16b4e134d0a3450f3bdc2e752239fa64706659283f1314e357ca0",
+        "priorCandidate": "0ab3533c670cee441c9609d5963c099526ee072e"
       }
     },
     "retainedCaregiverExecutionFeedback": {
@@ -357,7 +364,8 @@
       "testFiles": 1,
       "testsPassed": 64,
       "reportSha256": "75c5a3d237aa44b917160c9b2855ddcebf5a6610de5e5713e1dcd679102d4458",
-      "stdoutSha256": "eafcd5f47afaa638dd7fecdaa7610e417df8d6b21e4757e344fd699278b774ac"
+      "stdoutSha256": "eafcd5f47afaa638dd7fecdaa7610e417df8d6b21e4757e344fd699278b774ac",
+      "priorCandidate": "0ab3533c670cee441c9609d5963c099526ee072e"
     }
   },
   "formalChecks": {
@@ -381,9 +389,41 @@
       "testFiles": 2,
       "testsPassed": 9,
       "reportSha256": "d2685e303e9a9ef35e28f6e2f58115975e1c4bf3b23044df991e520027b79fbb",
-      "stdoutSha256": "ceaad8f965cc5870a3e3061474829b6633230ce7d863d4b44aa2c703fcc35b1d"
+      "stdoutSha256": "ceaad8f965cc5870a3e3061474829b6633230ce7d863d4b44aa2c703fcc35b1d",
+      "priorCandidate": "0ab3533c670cee441c9609d5963c099526ee072e"
     },
     "populatedUpgradeDurationMs": 10980.673583,
     "predecessorFixture": "CI-equivalent JIT setting, parallel independent Family fixture histories, bounded runner calls, dedicated maintenance connection, ordinary DROP after pool shutdown"
+  },
+  "audit2AuditSourceCorrection": {
+    "priorReview": "https://github.com/pyxm1618/xiaoshuyin/pull/400#issuecomment-7581798770",
+    "malformedAuditWithMissingRevokeAndAssignmentRed": {
+      "observedRunnerExitCode": 0,
+      "expectedRunnerExitCode": 1,
+      "reportSha256": "57c3f7cb330bdc6b9d3bcfaa9f99049b9e3807b5544fd958f4891460ba8e2b01"
+    },
+    "targetedGreen": {
+      "command": "node node_modules/vitest/vitest.mjs run --allowOnly=false tests/db/case-primary-switch-followup-cancellation.test.ts tests/db/migration-atomicity.test.ts tests/db/migration-repro.test.ts tests/db/rls.test.ts tests/integration/case-primary-switch-followup-cancellation.test.ts",
+      "testFiles": 5,
+      "testsPassed": 37,
+      "reportSha256": "dbe503622cd9f898aef6c0588b8aa29b5ef038637bf50cc2446a59b86ce65683",
+      "exitCode": 0,
+      "stdoutSha256": "edfc051039421fedfd8ecbd2165f18878ba68a2d1d89f5111bd5c483775bf7b3"
+    },
+    "populatedUpgradeDurationMs": 5831.666333000001,
+    "checks": {
+      "node scripts/update-g1-case-inventory.mjs": {
+        "exitCode": 0,
+        "stdoutSha256": "4f69a5dd09c0fcf4ffeda5de94c76f82836078009a5e355cabbf7b2bcfdf4a43"
+      },
+      "node .specify/scripts/validate-governance.mjs": {
+        "exitCode": 0,
+        "stdoutSha256": "36253d9eb1184dc768775f2fe2e5cc841cb3adf44ecc77388683578e82e87bcd"
+      },
+      "bun run guard:static": {
+        "exitCode": 0,
+        "stdoutSha256": "ec5506dd267ff5888538d075beafa27da5f6aec2522bd93c3222abf52d0eccb9"
+      }
+    }
   }
 }
