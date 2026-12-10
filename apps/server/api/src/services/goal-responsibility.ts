@@ -37,6 +37,7 @@ import { toHttpError } from '../plugins/error-handler.js';
 
 const PURPOSE = 'PARTICIPATION';
 const PROTOCOL = 'xiaoshuyin.goal-responsibility.commit.v1';
+export const GOAL_CURRENT_READ_PROOF_PROTOCOL = 'xiaoshuyin.goal-current-read.proof.v1';
 const MAX_ENVELOPE_BYTES = 16_384;
 
 interface GoalResponsibilityCommandInput {
@@ -81,22 +82,51 @@ function mapCommitFailure(error: unknown): unknown {
   }
 }
 
-function signCommitment(payload: string) {
+export function readGoalResponsibilitySigningKey(): { keyId: string; secretHex: string } | null {
   const keyId = process.env['GOAL_RESPONSIBILITY_COMMIT_KEY_ID'];
-  const secret = process.env['GOAL_RESPONSIBILITY_COMMIT_KEY'];
-  if (!keyId || !/^[a-zA-Z0-9_-]{1,64}$/.test(keyId) ||
-      !secret || !/^[a-f0-9]{64}$/.test(secret) ||
-      Buffer.byteLength(payload, 'utf8') > MAX_ENVELOPE_BYTES) {
-    throw commandError('FORBIDDEN', 'Goal responsibility signing unavailable');
+  const secretHex = process.env['GOAL_RESPONSIBILITY_COMMIT_KEY'];
+  if (
+    !keyId ||
+    !/^[a-zA-Z0-9_-]{1,64}$/.test(keyId) ||
+    !secretHex ||
+    !/^[a-f0-9]{64}$/.test(secretHex)
+  ) {
+    return null;
   }
-  const mac = createHmac('sha256', Buffer.from(secret, 'hex'));
-  for (const field of [PROTOCOL, keyId, payload]) {
+  return { keyId, secretHex };
+}
+
+function signProtocolFrame(
+  protocol: string,
+  payload: string,
+  key: { keyId: string; secretHex: string }
+): { keyId: string; mac: Buffer } {
+  const mac = createHmac('sha256', Buffer.from(key.secretHex, 'hex'));
+  for (const field of [protocol, key.keyId, payload]) {
     const bytes = Buffer.from(field, 'utf8');
     const length = Buffer.alloc(4);
     length.writeUInt32BE(bytes.length);
     mac.update(length).update(bytes);
   }
-  return { keyId, mac: mac.digest() };
+  return { keyId: key.keyId, mac: mac.digest() };
+}
+
+function signCommitment(payload: string) {
+  const key = readGoalResponsibilitySigningKey();
+  if (!key || Buffer.byteLength(payload, 'utf8') > MAX_ENVELOPE_BYTES) {
+    throw commandError('FORBIDDEN', 'Goal responsibility signing unavailable');
+  }
+  return signProtocolFrame(PROTOCOL, payload, key);
+}
+
+export function signGoalCurrentReadProof(
+  payload: string
+): { keyId: string; mac: Buffer } | null {
+  const key = readGoalResponsibilitySigningKey();
+  if (!key || Buffer.byteLength(payload, 'utf8') > MAX_ENVELOPE_BYTES) {
+    return null;
+  }
+  return signProtocolFrame(GOAL_CURRENT_READ_PROOF_PROTOCOL, payload, key);
 }
 
 function requireCurrentSession(exp: number, now: Date) {

@@ -12,6 +12,42 @@
         "ai": "7.1.1"
       },
       "addDevDependencies": {}
+    },
+    {
+      "id": "G-SDK-031-openai-compatible",
+      "feature": "031-ai-task-runtime-foundation",
+      "manifest": "apps/server/api/package.json",
+      "lockfile": "bun.lock",
+      "previousLockBlobSha": "e214408511318adb097d9ebaca0eb2c0ed6981d3",
+      "admittedLockBlobSha": "a5ee6035b2af7483d5a3006b5db626ed263770e5",
+      "addDependencies": {
+        "@ai-sdk/openai-compatible": "3.0.100"
+      },
+      "addDevDependencies": {}
+    },
+    {
+      "id": "G-SDK-029-anush008-tokenizers",
+      "feature": "029-context-builder-foundation",
+      "manifest": "apps/server/api/package.json",
+      "lockfile": "bun.lock",
+      "previousLockBlobSha": "e214408511318adb097d9ebaca0eb2c0ed6981d3",
+      "admittedLockBlobSha": "0dc563d1969e5c01efbbb23274e943fea1b49669",
+      "addDependencies": {
+        "@anush008/tokenizers": "0.6.0"
+      },
+      "addDevDependencies": {}
+    },
+    {
+      "id": "G-SDK-031-openai-compatible-after-029-s2",
+      "feature": "031-ai-task-runtime-foundation",
+      "manifest": "apps/server/api/package.json",
+      "lockfile": "bun.lock",
+      "previousLockBlobSha": "0dc563d1969e5c01efbbb23274e943fea1b49669",
+      "admittedLockBlobSha": "fcf25aa87985447a6b550a666d41f23a2af1541a",
+      "addDependencies": {
+        "@ai-sdk/openai-compatible": "3.0.100"
+      },
+      "addDevDependencies": {}
     }
   ]
 }

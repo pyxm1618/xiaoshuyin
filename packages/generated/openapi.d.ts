@@ -4,6 +4,102 @@
  */
 
 export interface paths {
+    "/api/v1/cases/{id}/referrals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listCaseReferrals"];
+        put?: never;
+        post: operations["createReferral"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cases/{id}/referrals/{referralId}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["acceptReferral"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cases/{id}/referrals/{referralId}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["declineReferral"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/staff/cases/{id}/referrals/{referralId}/contacted": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["recordReferralContacted"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/staff/cases/{id}/referrals/{referralId}/connected": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["recordReferralConnected"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/staff/cases/{id}/referrals/{referralId}/unreachable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["markReferralUnreachable"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/service-entry": {
         parameters: {
             query?: never;
@@ -366,6 +462,22 @@ export interface paths {
             cookie?: never;
         };
         get: operations["getCase"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cases/{id}/return-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getCaseReturnSummary"];
         put?: never;
         post?: never;
         delete?: never;
@@ -871,6 +983,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cases/{id}/goals/current": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getCurrentGoal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cases/{id}/goals": {
         parameters: {
             query?: never;
@@ -1247,6 +1375,201 @@ export interface components {
             reasonCodes: ("CAREGIVER_ADJUSTMENT_REQUIRED" | "CAREGIVER_UNSURE" | "PROTECTIVE_CONDITION_FAILED" | "PROTECTIVE_CONDITION_UNVERIFIED")[];
             /** Format: date-time */
             checkedAt: string;
+        };
+        CurrentGoalResponse: {
+            /** Format: uuid */
+            caseId: string;
+            caseVersion: number;
+            currentFormulation: {
+                /** @constant */
+                state: "AVAILABLE";
+                /** Format: uuid */
+                formulationId: string;
+                formulationVersion: number;
+                /** @enum {string} */
+                status: "DRAFT" | "PRESENTED" | "CONFIRMED" | "DISPUTED" | "SUPERSEDED";
+                /** @enum {string} */
+                reviewState: "CURRENT" | "NEEDS_REVIEW";
+            } | {
+                /** @constant */
+                state: "UNAVAILABLE";
+            };
+            goal: {
+                /** @constant */
+                state: "ABSENT";
+            } | {
+                /** @constant */
+                state: "MASKED";
+            } | {
+                /** @constant */
+                state: "PRESENT";
+                /** Format: uuid */
+                goalId: string;
+                goalVersion: number;
+                /** @constant */
+                lifecycleStatus: "ACTIVE";
+                /** @enum {string} */
+                confirmationState: "UNCONFIRMED" | "CONFIRMED";
+                /** @enum {string} */
+                reviewState: "CURRENT" | "NEEDS_REVIEW";
+                boundFormulation: {
+                    /** @constant */
+                    state: "AVAILABLE";
+                    /** Format: uuid */
+                    formulationId: string;
+                    formulationVersion: number;
+                } | {
+                    /** @constant */
+                    state: "UNAVAILABLE";
+                };
+                content: {
+                    /** @constant */
+                    state: "AVAILABLE";
+                    value: {
+                        targetDescription: string;
+                        observationMethod: string;
+                        observationWindow: string;
+                        protectiveConditions: string[];
+                        parentActions: string[];
+                        reviewPoint: string;
+                        baselineRefs: {
+                            /** @constant */
+                            state: "AVAILABLE";
+                            value: ({
+                                /** @enum {string} */
+                                type: "DIALOGUE_MESSAGE";
+                                /** Format: uuid */
+                                id: string;
+                            } | {
+                                /** @enum {string} */
+                                type: "ASSERTION";
+                                /** Format: uuid */
+                                id: string;
+                            } | {
+                                /** @enum {string} */
+                                type: "OBSERVATION";
+                                /** Format: uuid */
+                                id: string;
+                            })[];
+                        } | {
+                            /** @constant */
+                            state: "MASKED";
+                        };
+                        dependencyRefs: {
+                            /** @constant */
+                            state: "AVAILABLE";
+                            value: ({
+                                /** @enum {string} */
+                                type: "EVIDENCE";
+                                evidence: {
+                                    /** @enum {string} */
+                                    type: "DIALOGUE_MESSAGE";
+                                    /** Format: uuid */
+                                    id: string;
+                                } | {
+                                    /** @enum {string} */
+                                    type: "ASSERTION";
+                                    /** Format: uuid */
+                                    id: string;
+                                } | {
+                                    /** @enum {string} */
+                                    type: "OBSERVATION";
+                                    /** Format: uuid */
+                                    id: string;
+                                };
+                            } | {
+                                /** @enum {string} */
+                                type: "CONSENT";
+                                /** Format: uuid */
+                                id: string;
+                                version?: number;
+                            } | {
+                                /** @enum {string} */
+                                type: "PACKAGE";
+                                key: string;
+                                version: string;
+                            })[];
+                        } | {
+                            /** @constant */
+                            state: "MASKED";
+                        };
+                        participantResponsibilities: {
+                            /** @constant */
+                            state: "AVAILABLE";
+                            value: {
+                                /** Format: uuid */
+                                personId: string;
+                                responsibility: string;
+                                evidenceRefs: ({
+                                    /** @enum {string} */
+                                    type: "DIALOGUE_MESSAGE";
+                                    /** Format: uuid */
+                                    id: string;
+                                } | {
+                                    /** @enum {string} */
+                                    type: "ASSERTION";
+                                    /** Format: uuid */
+                                    id: string;
+                                } | {
+                                    /** @enum {string} */
+                                    type: "OBSERVATION";
+                                    /** Format: uuid */
+                                    id: string;
+                                })[];
+                            }[];
+                        } | {
+                            /** @constant */
+                            state: "MASKED";
+                        };
+                    };
+                } | {
+                    /** @constant */
+                    state: "MASKED";
+                };
+                confirmation: {
+                    /** @constant */
+                    state: "AVAILABLE";
+                    /** Format: uuid */
+                    confirmedBy: string;
+                    /** Format: date-time */
+                    confirmedAt: string;
+                } | {
+                    /** @constant */
+                    state: "UNAVAILABLE";
+                };
+            };
+            save: {
+                /** @constant */
+                decision: "ALLOWED";
+                basis: {
+                    caseVersion: number;
+                    /** Format: uuid */
+                    formulationId: string;
+                    formulationVersion: number;
+                };
+            } | {
+                /** @constant */
+                decision: "BLOCKED";
+            } | {
+                /** @constant */
+                decision: "UNKNOWN";
+            };
+            confirm: {
+                /** @constant */
+                decision: "ALLOWED";
+                basis: {
+                    caseVersion: number;
+                    /** Format: uuid */
+                    goalId: string;
+                    goalVersion: number;
+                };
+            } | {
+                /** @constant */
+                decision: "BLOCKED";
+            } | {
+                /** @constant */
+                decision: "UNKNOWN";
+            };
         };
         A1001Response: {
             reportedAgeYears?: number;
@@ -1746,6 +2069,116 @@ export interface components {
                 updatedAt: string;
             }[];
         };
+        CaseReturnSummaryResponse: {
+            case: {
+                /** Format: uuid */
+                id: string;
+                /** @enum {string} */
+                status: "OPEN" | "WAITING" | "LOST_CONTACT" | "SAFETY_HOLD" | "CLOSED";
+                /** @enum {string} */
+                phase: "INTAKE" | "ASSESSMENT" | "PROBLEM_FORMULATION" | "GOALS" | "PLANNING" | "EXECUTION" | "REVIEW" | "MAINTENANCE" | "CLOSED";
+                primary: boolean;
+                version: number;
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                updatedAt: string;
+            };
+            understanding: {
+                /** @constant */
+                state: "AVAILABLE";
+                value: {
+                    /** Format: uuid */
+                    formulationId: string;
+                    formulationVersion: number;
+                    /** @enum {string} */
+                    status: "DRAFT" | "PRESENTED" | "CONFIRMED" | "DISPUTED" | "SUPERSEDED";
+                    /** @enum {string} */
+                    reviewState: "CURRENT" | "NEEDS_REVIEW";
+                };
+            } | {
+                /** @constant */
+                state: "UNAVAILABLE";
+            };
+            scene: {
+                /** @constant */
+                state: "AVAILABLE";
+                value: {
+                    sceneCode: string;
+                    scenePackageVersion: string;
+                    currentNodeCode: string | null;
+                    activeNodeCodes: string[];
+                };
+            } | {
+                /** @constant */
+                state: "UNAVAILABLE";
+            };
+            comparison: {
+                /** @constant */
+                state: "UNKNOWN";
+            } | {
+                /** @constant */
+                state: "VERIFIED";
+                changes: {
+                    /** @enum {string} */
+                    source: "CASE" | "FORMULATION" | "SCENE" | "SAFETY" | "REFERRAL";
+                    description: string;
+                }[];
+            };
+            actions: {
+                /** @constant */
+                state: "UNKNOWN";
+            } | {
+                /** @constant */
+                state: "VERIFIED";
+                items: ({
+                    actionCode: string;
+                    /** @constant */
+                    decision: "ALLOWED";
+                    target: {
+                        operationId: string;
+                        parameters: {
+                            [key: string]: string | number;
+                        };
+                        expectedCaseVersion?: number;
+                    };
+                    publicReason?: string;
+                } | {
+                    actionCode: string;
+                    /** @constant */
+                    decision: "BLOCKED";
+                    publicReason?: string;
+                } | {
+                    actionCode: string;
+                    /** @constant */
+                    decision: "UNKNOWN";
+                    publicReason?: string;
+                })[];
+            };
+            safety: {
+                /** @constant */
+                state: "AVAILABLE";
+                value: {
+                    publicReason: string;
+                };
+            } | {
+                /** @constant */
+                state: "UNAVAILABLE";
+            };
+            support: {
+                /** @constant */
+                state: "AVAILABLE";
+                value: {
+                    resources: {
+                        label: string;
+                        contact: string;
+                    }[];
+                };
+            } | {
+                /** @constant */
+                state: "UNAVAILABLE";
+            };
+        };
         /** @enum {string} */
         CaseStatus: "OPEN" | "WAITING" | "LOST_CONTACT" | "SAFETY_HOLD" | "CLOSED";
         /** @enum {string} */
@@ -1781,6 +2214,7 @@ export interface components {
             /** @constant */
             mode: "DIALOGUE";
             content: string;
+            firstAnswerChallenge?: string;
         };
         CreateCaseMessageResponse: {
             /** Format: uuid */
@@ -1830,6 +2264,11 @@ export interface components {
                 /** Format: date-time */
                 recordedAt: string;
             } | null;
+        };
+        A2001FirstAnswerUnavailableError: {
+            /** @constant */
+            code: "A2001_FIRST_ANSWER_UNAVAILABLE";
+            message: string;
         };
         InitialProblemStatementConflictError: {
             /** @enum {string} */
@@ -4849,6 +5288,11 @@ export interface components {
             code: "CURRENT_FAMILY_AMBIGUOUS";
             message: string;
         };
+        CasePhaseConflictError: {
+            /** @enum {string} */
+            code: "CASE_PHASE_CONFLICT";
+            message: string;
+        };
         BindingBootstrapRequest: {
             code: string;
             invitationToken: string;
@@ -5990,6 +6434,1020 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    listCaseReferrals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CaseId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Lawfully readable Referrals */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        resultKind: "COMPLETE";
+                        items: {
+                            /** Format: uuid */
+                            id: string;
+                            /** @enum {string} */
+                            status: "PROPOSED" | "ACCEPTED" | "CONTACTED" | "CONNECTED" | "DECLINED" | "UNREACHABLE";
+                            version: number;
+                            /** Format: date-time */
+                            recordedAt: string;
+                            resource: {
+                                /** Format: uuid */
+                                resourceId: string;
+                                resourceVersion: number;
+                                /** @constant */
+                                availability: "CURRENT";
+                                displayName: string;
+                                contactPath: string;
+                            } | {
+                                /** Format: uuid */
+                                resourceId: string;
+                                resourceVersion: number;
+                                /** @enum {string} */
+                                availability: "UNAVAILABLE" | "UNKNOWN";
+                            };
+                        }[];
+                    } | {
+                        /** @constant */
+                        resultKind: "UNKNOWN";
+                    } | {
+                        /** @constant */
+                        resultKind: "UNAVAILABLE";
+                    };
+                };
+            };
+            /** @description Unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        code: "UNAUTHENTICATED";
+                        message: string;
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description Invalid request or evidence */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message: string;
+                    };
+                };
+            };
+            /** @description Required source or authority unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    createReferral: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 关键命令幂等键（§8.5）。同 key 不同 payload → 409。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "If-Match": string;
+            };
+            path: {
+                id: components["parameters"]["CaseId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    resourceId: string;
+                    resourceVersion: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Referral receipt */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        id: string;
+                        /** Format: uuid */
+                        caseId: string;
+                        /** @enum {string} */
+                        status: "PROPOSED" | "ACCEPTED" | "CONTACTED" | "CONNECTED" | "DECLINED" | "UNREACHABLE";
+                        version: number;
+                        /** Format: date-time */
+                        recordedAt: string;
+                    };
+                };
+            };
+            /** @description Unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        code: "UNAUTHENTICATED";
+                        message: string;
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description State, version, resource or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description Invalid request or evidence */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message: string;
+                    };
+                };
+            };
+            /** @description Required source or authority unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    acceptReferral: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 关键命令幂等键（§8.5）。同 key 不同 payload → 409。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "If-Match": string;
+            };
+            path: {
+                id: components["parameters"]["CaseId"];
+                referralId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Referral receipt */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        id: string;
+                        /** Format: uuid */
+                        caseId: string;
+                        /** @enum {string} */
+                        status: "PROPOSED" | "ACCEPTED" | "CONTACTED" | "CONNECTED" | "DECLINED" | "UNREACHABLE";
+                        version: number;
+                        /** Format: date-time */
+                        recordedAt: string;
+                    };
+                };
+            };
+            /** @description Unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        code: "UNAUTHENTICATED";
+                        message: string;
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description State, version, resource or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description Invalid request or evidence */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message: string;
+                    };
+                };
+            };
+            /** @description Required source or authority unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    declineReferral: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 关键命令幂等键（§8.5）。同 key 不同 payload → 409。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "If-Match": string;
+            };
+            path: {
+                id: components["parameters"]["CaseId"];
+                referralId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Referral receipt */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        id: string;
+                        /** Format: uuid */
+                        caseId: string;
+                        /** @enum {string} */
+                        status: "PROPOSED" | "ACCEPTED" | "CONTACTED" | "CONNECTED" | "DECLINED" | "UNREACHABLE";
+                        version: number;
+                        /** Format: date-time */
+                        recordedAt: string;
+                    };
+                };
+            };
+            /** @description Unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        code: "UNAUTHENTICATED";
+                        message: string;
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description State, version, resource or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description Invalid request or evidence */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message: string;
+                    };
+                };
+            };
+            /** @description Required source or authority unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    recordReferralContacted: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 关键命令幂等键（§8.5）。同 key 不同 payload → 409。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "If-Match": string;
+            };
+            path: {
+                id: components["parameters"]["CaseId"];
+                referralId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    evidenceRef: {
+                        sourceId: string;
+                        recordId: string;
+                        recordVersion: string;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description Referral receipt */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        id: string;
+                        /** Format: uuid */
+                        caseId: string;
+                        /** @enum {string} */
+                        status: "PROPOSED" | "ACCEPTED" | "CONTACTED" | "CONNECTED" | "DECLINED" | "UNREACHABLE";
+                        version: number;
+                        /** Format: date-time */
+                        recordedAt: string;
+                    };
+                };
+            };
+            /** @description Unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        code: "UNAUTHENTICATED";
+                        message: string;
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description State, version, resource or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description Invalid request or evidence */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message: string;
+                    };
+                };
+            };
+            /** @description Required source or authority unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    recordReferralConnected: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 关键命令幂等键（§8.5）。同 key 不同 payload → 409。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "If-Match": string;
+            };
+            path: {
+                id: components["parameters"]["CaseId"];
+                referralId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    handoffEvidenceRef: {
+                        sourceId: string;
+                        recordId: string;
+                        recordVersion: string;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description Referral receipt */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        id: string;
+                        /** Format: uuid */
+                        caseId: string;
+                        /** @enum {string} */
+                        status: "PROPOSED" | "ACCEPTED" | "CONTACTED" | "CONNECTED" | "DECLINED" | "UNREACHABLE";
+                        version: number;
+                        /** Format: date-time */
+                        recordedAt: string;
+                    };
+                };
+            };
+            /** @description Unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        code: "UNAUTHENTICATED";
+                        message: string;
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description State, version, resource or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description Invalid request or evidence */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message: string;
+                    };
+                };
+            };
+            /** @description Required source or authority unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    markReferralUnreachable: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 关键命令幂等键（§8.5）。同 key 不同 payload → 409。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "If-Match": string;
+            };
+            path: {
+                id: components["parameters"]["CaseId"];
+                referralId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    evidenceRefs: {
+                        sourceId: string;
+                        recordId: string;
+                        recordVersion: string;
+                    }[];
+                };
+            };
+        };
+        responses: {
+            /** @description Referral receipt */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        id: string;
+                        /** Format: uuid */
+                        caseId: string;
+                        /** @enum {string} */
+                        status: "PROPOSED" | "ACCEPTED" | "CONTACTED" | "CONNECTED" | "DECLINED" | "UNREACHABLE";
+                        version: number;
+                        /** Format: date-time */
+                        recordedAt: string;
+                    };
+                };
+            };
+            /** @description Unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        code: "UNAUTHENTICATED";
+                        message: string;
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description State, version, resource or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description Invalid request or evidence */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message: string;
+                    };
+                };
+            };
+            /** @description Required source or authority unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                        message: string;
+                        details?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+        };
+    };
     getServiceEntry: {
         parameters: {
             query?: never;
@@ -7274,13 +8732,13 @@ export interface operations {
                     "application/json": components["schemas"]["CurrentFamilyNotFoundError"] | components["schemas"]["CaseNotFoundError"];
                 };
             };
-            /** @description `CURRENT_FAMILY_AMBIGUOUS` / `IDEMPOTENCY_PAYLOAD_MISMATCH` / initial statement conflicts */
+            /** @description `CURRENT_FAMILY_AMBIGUOUS` / `IDEMPOTENCY_PAYLOAD_MISMATCH` / initial statement conflicts / `A2001_FIRST_ANSWER_UNAVAILABLE` */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CurrentFamilyAmbiguousError"] | components["schemas"]["IdempotencyPayloadMismatchError"] | components["schemas"]["InitialProblemStatementConflictError"];
+                    "application/json": components["schemas"]["CurrentFamilyAmbiguousError"] | components["schemas"]["IdempotencyPayloadMismatchError"] | components["schemas"]["InitialProblemStatementConflictError"] | components["schemas"]["A2001FirstAnswerUnavailableError"];
                 };
             };
             /** @description `VALIDATION_ERROR` */
@@ -7477,6 +8935,65 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CurrentFamilyAmbiguousError"];
+                };
+            };
+            /** @description `INTERNAL_ERROR` */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getCaseReturnSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Case UUID（待验证参数；存在不代表有权访问）。 */
+                id: components["parameters"]["CaseIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Case 回访受控汇总 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseReturnSummaryResponse"];
+                };
+            };
+            /** @description `UNAUTHENTICATED` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `CASE_NOT_FOUND` / `CURRENT_FAMILY_NOT_FOUND` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseNotFoundError"] | components["schemas"]["CurrentFamilyNotFoundError"];
+                };
+            };
+            /** @description `CURRENT_FAMILY_AMBIGUOUS` / `CASE_PHASE_CONFLICT` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CurrentFamilyAmbiguousError"] | components["schemas"]["CasePhaseConflictError"];
                 };
             };
             /** @description `INTERNAL_ERROR` */
@@ -10374,6 +11891,8 @@ export interface operations {
             /** @description Authorized reachable Digital Use node */
             200: {
                 headers: {
+                    /** @description Present with an A2001 first-answer challenge. */
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -11103,6 +12622,7 @@ export interface operations {
                             reasonCode: string | null;
                         };
                         content: {
+                            firstAnswerChallenge?: string;
                             quiz?: {
                                 preparationSectionHeading: string;
                                 items: {
@@ -13642,6 +15162,73 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PhoneUseContractRuntimeError"];
+                };
+            };
+        };
+    };
+    getCurrentGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CaseId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current Common Core Goal projection and SAVE/CONFIRM readiness */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CurrentGoalResponse"];
+                };
+            };
+            /** @description `UNAUTHENTICATED` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnauthenticatedError"];
+                };
+            };
+            /** @description Current Family or Case unavailable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Current Family is ambiguous */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Strict request validation failure */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `INTERNAL_ERROR` */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternalError"];
                 };
             };
         };

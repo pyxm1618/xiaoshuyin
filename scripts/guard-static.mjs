@@ -114,6 +114,7 @@ const FAMILY_TABLES = [
   'families', 'family_members', 'guardian_consent_requests', 'consent_records',
   'person_compliance_profiles', 'person_profile_values', 'business_audit_events',
   'cases', 'case_events', 'staff_assignments', 'goals',
+  'derived_memories', 'memory_source_links',
 ];
 
 scanDir(ROOT, (file) => {
@@ -193,7 +194,10 @@ const FORBIDDEN_TABLE_PATTERNS = [
   'notification_attempts',
   'ai_runs',
   'memory_[a-z0-9_]*',
+  'derived_memor[a-z0-9_]*',
   'data_requests',
+  'support_resources',
+  'referrals',
 ];
 const FORBIDDEN_TABLE_NAME = FORBIDDEN_TABLE_PATTERNS.join('|');
 
@@ -395,6 +399,19 @@ const PHASE4_REVIEW_TABLE = /^CREATE\s+TABLE\s+(?:reviews|app\s*\.\s*caregiver_c
 const DIALOGUE_RUN_MIGRATION = 'db/migrations/070_dialogue_run_ingress.sql';
 const DIALOGUE_RUN_TABLE = /^CREATE\s+TABLE\s+public\s*\.\s*ai_runs\s*\(/i;
 const DIALOGUE_RUN_SCHEMA = 'db/schema/index.ts';
+const REFERRAL_MIGRATION = 'db/migrations/079_referral_foundation.sql';
+const REFERRAL_SCHEMA = 'packages/domain/src/referral-schema.ts';
+const REFERRAL_TABLES = new Set(['support_resources', 'referrals']);
+
+// Slice 34 Group A owns exactly two derived-Memory tables. Only the reviewed
+// migration may declare them physically, and only the reviewed typed schema may
+// declare them via pgTable(). Every other memory/derived declaration and path
+// stays rejected; re-export from db/schema is not a declaration.
+const FAMILY_MEMORY_MIGRATION = 'db/migrations/078_family_memory_foundation.sql';
+const FAMILY_MEMORY_SQL_TABLE =
+  /^CREATE\s+TABLE\s+public\s*\.\s*(?:derived_memories|memory_source_links)\s*\(/i;
+const FAMILY_MEMORY_SCHEMA = 'packages/domain/src/family-memory-schema.ts';
+const FAMILY_MEMORY_TABLE_NAMES = new Set(['derived_memories', 'memory_source_links']);
 
 scanDir(join(ROOT, 'db'), (file) => {
   const relPath = getRelPath(file);
@@ -409,6 +426,8 @@ scanDir(join(ROOT, 'db'), (file) => {
     if (relPath === PHASE4_CHECKIN_MIGRATION && PHASE4_CHECKIN_TABLE.test(normalized.slice(offset))) continue;
     if (relPath === PHASE4_REVIEW_MIGRATION && PHASE4_REVIEW_TABLE.test(normalized.slice(offset))) continue;
     if (relPath === DIALOGUE_RUN_MIGRATION && DIALOGUE_RUN_TABLE.test(normalized.slice(offset))) continue;
+    if (relPath === REFERRAL_MIGRATION && REFERRAL_TABLES.has(match[1].toLowerCase())) continue;
+    if (relPath === FAMILY_MEMORY_MIGRATION && FAMILY_MEMORY_SQL_TABLE.test(normalized.slice(offset))) continue;
     addViolation('R6-scope-guard', relPath, lineOf(normalized, offset),
       `Forbidden out-of-scope table definition: ${match[1]}`);
   }
@@ -416,6 +435,44 @@ scanDir(join(ROOT, 'db'), (file) => {
   // intentionally blanks for DDL matching; scan the raw text for it instead.
   for (const match of raw.matchAll(FORBIDDEN_PGTABLE)) {
     if (relPath === DIALOGUE_RUN_SCHEMA && match[1].toLowerCase() === 'ai_runs') continue;
+    addViolation('R6-scope-guard', relPath, lineOf(raw, match.index ?? 0),
+      `Forbidden out-of-scope table declared via pgTable: ${match[1]}`);
+  }
+});
+
+const REFERRAL_PGTABLE = /\bpgTable\s*\(\s*['"](support_resources|referrals)['"]/gi;
+const REFERRAL_SQL_ACCESS = /\b(?:FROM|JOIN|INTO|UPDATE|TRUNCATE(?:\s+TABLE)?)\s+(?:public\s*\.\s*)?["`]?(support_resources|referrals)\b/gi;
+scanDir(ROOT, (file) => {
+  const relPath = getRelPath(file);
+  if (!/^(?:apps|packages)\//.test(relPath)) return;
+  const raw = readFileSync(file, 'utf-8');
+  if (relPath !== REFERRAL_SCHEMA) {
+    for (const match of raw.matchAll(REFERRAL_PGTABLE)) {
+      addViolation('R6-scope-guard', relPath, lineOf(raw, match.index ?? 0),
+        `Referral table declared outside its schema owner: ${match[1]}`);
+    }
+  }
+  if (relPath !== 'packages/domain/src/referral.ts') {
+    for (const match of raw.matchAll(REFERRAL_SQL_ACCESS)) {
+      if (isComment(raw.split('\n')[lineOf(raw, match.index ?? 0) - 1])) continue;
+      addViolation('R6-scope-guard', relPath, lineOf(raw, match.index ?? 0),
+        `Direct Referral table access outside its domain owner: ${match[1]}`);
+    }
+  }
+}, CODE_EXTENSIONS);
+
+// Typed declarations outside db/ are scanned too: the reviewed family-memory
+// and Referral schemas are the only files allowed to declare their tables.
+scanDir(join(ROOT, 'packages'), (file) => {
+  const relPath = getRelPath(file);
+  if (!CODE_EXTENSIONS.has(relPath.slice(relPath.lastIndexOf('.')))) return;
+  const raw = readFileSync(file, 'utf-8');
+  for (const match of raw.matchAll(FORBIDDEN_PGTABLE)) {
+    if (
+      relPath === FAMILY_MEMORY_SCHEMA &&
+      FAMILY_MEMORY_TABLE_NAMES.has(match[1].toLowerCase())
+    ) continue;
+    if (relPath === REFERRAL_SCHEMA && REFERRAL_TABLES.has(match[1].toLowerCase())) continue;
     addViolation('R6-scope-guard', relPath, lineOf(raw, match.index ?? 0),
       `Forbidden out-of-scope table declared via pgTable: ${match[1]}`);
   }
@@ -484,6 +541,22 @@ const FORBIDDEN_SAFETY_IMPORTS = [
   'staff_queue',
 ];
 
+const ADMITTED_OPENAI_COMPAT_IMPORTER = 'apps/server/api/src/ai/task-runtime/execute.ts';
+const REFERRAL_IMPORTS = new Map([
+  ['apps/server/api/src/app.ts', new Set(['./routes/referrals.js'])],
+  ['apps/server/api/src/openapi-spec.ts', new Set(['../../../../packages/contracts/src/referral-schemas.js'])],
+  ['apps/server/api/src/routes/referrals.ts', new Set(['../services/referrals.js', '../../../../../packages/contracts/src/referral-schemas.js'])],
+  ['apps/server/api/src/services/referrals.ts', new Set(['../../../../../packages/contracts/src/referral-schemas.js'])],
+  ['db/schema/index.ts', new Set(['../../packages/domain/src/referral-schema.js'])],
+  ['packages/domain/src/index.ts', new Set(['./referral.js', './referral-schema.js'])],
+  ['packages/domain/src/referral.ts', new Set(['./referral-schema.js'])],
+  ['tests/architecture/referral-boundary.test.ts', new Set(['./referral.js'])],
+  ['tests/db/referral.test.ts', new Set(['../support/referral-source.js'])],
+  ['tests/domain/referral.test.ts', new Set(['../../packages/domain/src/referral.js', '../../packages/domain/src/referral-schema.js'])],
+  ['tests/integration/referral.test.ts', new Set(['../support/referral-source.js', '../../apps/server/api/src/services/referrals.js'])],
+  ['tests/integration/referral-openapi.test.ts', new Set(['../../packages/contracts/src/referral-schemas.js'])],
+]);
+
 function checkSafetyScopeNegatives(relPath, content, report) {
   if (!/\.(ts|tsx|js|mjs|cjs)$/.test(relPath)) return;
 
@@ -491,8 +564,14 @@ function checkSafetyScopeNegatives(relPath, content, report) {
     if (isComment(line)) return;
     const importMatch = /from\s+['"]([^'"]+)['"]/.exec(line);
     if (importMatch) {
-      const specifier = importMatch[1].toLowerCase();
+      const rawSpecifier = importMatch[1];
+      const specifier = rawSpecifier.toLowerCase();
+      const isAdmittedCompatImport =
+        relPath === ADMITTED_OPENAI_COMPAT_IMPORTER &&
+        rawSpecifier === '@ai-sdk/openai-compatible';
       for (const forbidden of FORBIDDEN_SAFETY_IMPORTS) {
+        if (forbidden === 'openai' && isAdmittedCompatImport) continue;
+        if (forbidden === 'referral' && REFERRAL_IMPORTS.get(relPath)?.has(rawSpecifier)) continue;
         if (specifier.includes(forbidden)) {
           report('R8-safety-scope', relPath, i + 1,
             `Forbidden Safety-adjacent dependency: ${forbidden}`);
@@ -1194,6 +1273,25 @@ if (process.argv.includes('--self-test')) {
       name: 'guardrails dependency',
       path: 'packages/domain/src/evil5.ts',
       content: "import { Guard } from '@alibaba/guardrails';",
+      rule: 'R8-safety-scope',
+    },
+    {
+      name: 'admitted openai-compatible import in execute.ts passes R8',
+      path: 'apps/server/api/src/ai/task-runtime/execute.ts',
+      content: "import { createOpenAICompatible } from '@ai-sdk/openai-compatible';",
+      rule: 'R8-safety-scope',
+      expectViolation: false,
+    },
+    {
+      name: 'openai-compatible import outside execute.ts fails R8',
+      path: 'apps/server/api/src/routes/evil-compat.ts',
+      content: "import { createOpenAICompatible } from '@ai-sdk/openai-compatible';",
+      rule: 'R8-safety-scope',
+    },
+    {
+      name: 'direct openai import in execute.ts still fails R8',
+      path: 'apps/server/api/src/ai/task-runtime/execute.ts',
+      content: "import OpenAI from 'openai';",
       rule: 'R8-safety-scope',
     },
     {

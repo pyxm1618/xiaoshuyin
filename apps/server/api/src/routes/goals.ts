@@ -16,10 +16,11 @@ import { withIdentityTransaction } from '../db/tx.js';
 import { requireCurrentFamily } from '../family-context.js';
 import { readIdempotencyKey } from '../idempotency.js';
 import { toHttpError } from '../plugins/error-handler.js';
-import { confirmGoal, saveGoal } from '../services/goals.js';
+import { confirmGoal, getCurrentGoalView, saveGoal } from '../services/goals.js';
 
 const MAX_INT = 2147483647;
 const UUID = z.string().uuid();
+const POSITIVE_INT = z.number().int().min(1).max(MAX_INT);
 
 const EvidenceRef = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('DIALOGUE_MESSAGE'), id: UUID }),
@@ -93,6 +94,136 @@ const GoalConfirmResponse = z.strictObject({
   confirmedAt: z.iso.datetime(),
 });
 
+const CurrentFormulationReadSummary = z.discriminatedUnion('state', [
+  z.strictObject({
+    state: z.literal('AVAILABLE'),
+    formulationId: UUID,
+    formulationVersion: POSITIVE_INT,
+    status: z.enum(['DRAFT', 'PRESENTED', 'CONFIRMED', 'DISPUTED', 'SUPERSEDED']),
+    reviewState: z.enum(['CURRENT', 'NEEDS_REVIEW']),
+  }),
+  z.strictObject({ state: z.literal('UNAVAILABLE') }),
+]);
+
+const BoundFormulationReadSummary = z.discriminatedUnion('state', [
+  z.strictObject({
+    state: z.literal('AVAILABLE'),
+    formulationId: UUID,
+    formulationVersion: POSITIVE_INT,
+  }),
+  z.strictObject({ state: z.literal('UNAVAILABLE') }),
+]);
+
+const ReadEvidenceRef = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.enum(['DIALOGUE_MESSAGE']), id: UUID }),
+  z.strictObject({ type: z.enum(['ASSERTION']), id: UUID }),
+  z.strictObject({ type: z.enum(['OBSERVATION']), id: UUID }),
+]);
+
+const ReadGoalDependencyRef = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.enum(['EVIDENCE']), evidence: ReadEvidenceRef }),
+  z.strictObject({
+    type: z.enum(['CONSENT']),
+    id: UUID,
+    version: POSITIVE_INT.optional(),
+  }),
+  z.strictObject({
+    type: z.enum(['PACKAGE']),
+    key: z.string().min(1).max(200),
+    version: z.string().min(1).max(50),
+  }),
+]);
+
+const ReadParticipantResponsibility = z.strictObject({
+  personId: UUID,
+  responsibility: z.string().min(1).max(2000),
+  evidenceRefs: z.array(ReadEvidenceRef).min(1),
+});
+
+const GoalReadContent = z.strictObject({
+  targetDescription: z.string().min(1).max(4000),
+  observationMethod: z.string().min(1).max(4000),
+  observationWindow: z.string().min(1).max(2000),
+  protectiveConditions: z.array(z.string().min(1).max(2000)).min(1),
+  parentActions: z.array(z.string().min(1).max(2000)).min(1),
+  reviewPoint: z.string().min(1).max(2000),
+  baselineRefs: z.discriminatedUnion('state', [
+    z.strictObject({ state: z.literal('AVAILABLE'), value: z.array(ReadEvidenceRef).min(1) }),
+    z.strictObject({ state: z.literal('MASKED') }),
+  ]),
+  dependencyRefs: z.discriminatedUnion('state', [
+    z.strictObject({ state: z.literal('AVAILABLE'), value: z.array(ReadGoalDependencyRef).min(1) }),
+    z.strictObject({ state: z.literal('MASKED') }),
+  ]),
+  participantResponsibilities: z.discriminatedUnion('state', [
+    z.strictObject({ state: z.literal('AVAILABLE'), value: z.array(ReadParticipantResponsibility) }),
+    z.strictObject({ state: z.literal('MASKED') }),
+  ]),
+});
+
+const GoalConfirmationReadSummary = z.discriminatedUnion('state', [
+  z.strictObject({
+    state: z.literal('AVAILABLE'),
+    confirmedBy: UUID,
+    confirmedAt: z.iso.datetime(),
+  }),
+  z.strictObject({ state: z.literal('UNAVAILABLE') }),
+]);
+
+const GoalReadSummary = z.discriminatedUnion('state', [
+  z.strictObject({ state: z.literal('ABSENT') }),
+  z.strictObject({ state: z.literal('MASKED') }),
+  z.strictObject({
+    state: z.literal('PRESENT'),
+    goalId: UUID,
+    goalVersion: POSITIVE_INT,
+    lifecycleStatus: z.literal('ACTIVE'),
+    confirmationState: z.enum(['UNCONFIRMED', 'CONFIRMED']),
+    reviewState: z.enum(['CURRENT', 'NEEDS_REVIEW']),
+    boundFormulation: BoundFormulationReadSummary,
+    content: z.discriminatedUnion('state', [
+      z.strictObject({ state: z.literal('AVAILABLE'), value: GoalReadContent }),
+      z.strictObject({ state: z.literal('MASKED') }),
+    ]),
+    confirmation: GoalConfirmationReadSummary,
+  }),
+]);
+
+const GoalSaveReadDecision = z.discriminatedUnion('decision', [
+  z.strictObject({
+    decision: z.literal('ALLOWED'),
+    basis: z.strictObject({
+      caseVersion: POSITIVE_INT,
+      formulationId: UUID,
+      formulationVersion: POSITIVE_INT,
+    }),
+  }),
+  z.strictObject({ decision: z.literal('BLOCKED') }),
+  z.strictObject({ decision: z.literal('UNKNOWN') }),
+]);
+
+const GoalConfirmReadDecision = z.discriminatedUnion('decision', [
+  z.strictObject({
+    decision: z.literal('ALLOWED'),
+    basis: z.strictObject({
+      caseVersion: POSITIVE_INT,
+      goalId: UUID,
+      goalVersion: POSITIVE_INT,
+    }),
+  }),
+  z.strictObject({ decision: z.literal('BLOCKED') }),
+  z.strictObject({ decision: z.literal('UNKNOWN') }),
+]);
+
+export const CurrentGoalResponse = z.strictObject({
+  caseId: UUID,
+  caseVersion: POSITIVE_INT,
+  currentFormulation: CurrentFormulationReadSummary,
+  goal: GoalReadSummary,
+  save: GoalSaveReadDecision,
+  confirm: GoalConfirmReadDecision,
+});
+
 const CaseIdParams = z.object({ id: UUID });
 const BEARER_SECURITY = [{ bearerAuth: [] }];
 const CASE_TAG = ['case'];
@@ -147,8 +278,43 @@ function send(
 
 export function registerGoalRoutes(
   app: FastifyInstance,
-  pool: pg.Pool
+  pool: pg.Pool,
+  sessionSecret: string
 ): void {
+  app.get(
+    '/api/v1/cases/:id/goals/current',
+    {
+      exposeHeadRoute: false,
+      onRequest: app.authenticate,
+      schema: {
+        operationId: 'getCurrentGoal',
+        summary: 'Read the current Common Core Goal and SAVE/CONFIRM readiness',
+        tags: CASE_TAG,
+        security: BEARER_SECURITY,
+        params: CaseIdParams,
+        response: {
+          200: CurrentGoalResponse,
+          401: UnauthenticatedError,
+          404: ErrorSchema,
+          409: ErrorSchema,
+          422: ErrorSchema,
+          500: InternalError,
+        },
+      },
+    },
+    async (req, reply) => {
+      const caseId = (req.params as { id: string }).id.toLowerCase();
+      const body = await getCurrentGoalView({
+        pool,
+        actor: req.actor,
+        authorizationHeader: req.headers.authorization,
+        sessionSecret,
+        caseId,
+      });
+      reply.header('Cache-Control', 'no-store');
+      return reply.status(200).send(body);
+    }
+  );
   app.post(
     '/api/v1/cases/:id/goals',
     {

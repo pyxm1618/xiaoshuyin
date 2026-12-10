@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 2,
+  "changeId": "012-030-a2001-first-answer-write",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "012-digital-use-assessment-runtime",
+      "specPath": "specs/012-digital-use-assessment-runtime",
+      "implementationPaths": [
+        "apps/server/api/src/app.ts",
+        "apps/server/api/src/routes/digital-use-assessment.ts",
+        "apps/server/api/src/services/digital-use-assessment.ts",
+        "db/migrations/080_a2001_first_answer_write.sql",
+        "packages/contracts/src/digital-use-assessment-schemas.ts",
+        "packages/domain/src/scene-runtime-repository.ts",
+        "packages/domain/src/scene-runtime-schema.ts"
+      ]
+    },
+    {
+      "feature": "030-dialogue-run-ingress",
+      "specPath": "specs/030-dialogue-run-ingress",
+      "implementationPaths": [
+        "apps/server/api/src/openapi-spec.ts",
+        "apps/server/api/src/routes/messages.ts",
+        "packages/contracts/src/schemas.ts",
+        "packages/generated/openapi.d.ts",
+        "packages/generated/openapi.json"
+      ]
+    }
+  ]
+}

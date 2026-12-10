@@ -479,7 +479,11 @@ export type InitialProblemStatementRequestType = z.infer<typeof InitialProblemSt
 export const CreateCaseMessageRequest = z.union([
   z.strictObject({ content: CaseMessageContent }),
   InitialProblemStatementRequest,
-  z.strictObject({ mode: z.literal('DIALOGUE'), content: CaseMessageContent }),
+  z.strictObject({
+    mode: z.literal('DIALOGUE'),
+    content: CaseMessageContent,
+    firstAnswerChallenge: z.string().min(1).max(128).optional(),
+  }),
 ]);
 export type CreateCaseMessageRequestType = z.infer<typeof CreateCaseMessageRequest>;
 
@@ -502,6 +506,11 @@ export const CreateCaseMessageResponse = z.union([CaseMessageResponse, DialogueR
 
 export const InitialProblemStatementReceiptResponse = z.strictObject({
   receipt: CaseMessageResponse.nullable(),
+});
+
+export const A2001FirstAnswerUnavailableError = z.strictObject({
+  code: z.literal('A2001_FIRST_ANSWER_UNAVAILABLE'),
+  message: z.string(),
 });
 
 export const InitialProblemStatementConflictError = z.strictObject({
@@ -911,3 +920,120 @@ export const ProblemFormulationValidationError = z.strictObject({
 });
 export type ProblemFormulationValidationErrorType =
   z.infer<typeof ProblemFormulationValidationError>;
+
+// ── Case Return Read Summary schemas (FE-003 R2) ─────────────────────────────
+
+export const CaseReturnUnderstandingSummary = z.discriminatedUnion('state', [
+  z.strictObject({
+    state: z.literal('AVAILABLE'),
+    value: z.strictObject({
+      formulationId: z.string().uuid(),
+      formulationVersion: z.number().int().min(1).max(2147483647),
+      status: ProblemFormulationStatus,
+      reviewState: ProblemFormulationReviewState,
+    }),
+  }),
+  z.strictObject({ state: z.literal('UNAVAILABLE') }),
+]);
+export type CaseReturnUnderstandingSummaryType =
+  z.infer<typeof CaseReturnUnderstandingSummary>;
+
+export const CaseReturnSceneSummary = z.discriminatedUnion('state', [
+  z.strictObject({
+    state: z.literal('AVAILABLE'),
+    value: z.strictObject({
+      sceneCode: z.string().min(1),
+      scenePackageVersion: z.string().min(1),
+      currentNodeCode: z.string().min(1).nullable(),
+      activeNodeCodes: z.array(z.string().min(1)),
+    }),
+  }),
+  z.strictObject({ state: z.literal('UNAVAILABLE') }),
+]);
+export type CaseReturnSceneSummaryType = z.infer<typeof CaseReturnSceneSummary>;
+
+export const CaseReturnComparisonChange = z.strictObject({
+  source: z.enum(['CASE', 'FORMULATION', 'SCENE', 'SAFETY', 'REFERRAL']),
+  description: z.string().min(1),
+});
+
+export const CaseReturnComparisonSummary = z.discriminatedUnion('state', [
+  z.strictObject({ state: z.literal('UNKNOWN') }),
+  z.strictObject({
+    state: z.literal('VERIFIED'),
+    changes: z.array(CaseReturnComparisonChange),
+  }),
+]);
+export type CaseReturnComparisonSummaryType = z.infer<typeof CaseReturnComparisonSummary>;
+
+export const CaseReturnActionTarget = z.strictObject({
+  operationId: z.string().min(1),
+  parameters: z.record(z.string().min(1), z.union([z.string().min(1), z.number().int()])),
+  expectedCaseVersion: z.number().int().min(1).max(2147483647).optional(),
+});
+
+export const CaseReturnActionItem = z.discriminatedUnion('decision', [
+  z.strictObject({
+    actionCode: z.string().min(1),
+    decision: z.literal('ALLOWED'),
+    target: CaseReturnActionTarget,
+    publicReason: z.string().min(1).optional(),
+  }),
+  z.strictObject({
+    actionCode: z.string().min(1),
+    decision: z.literal('BLOCKED'),
+    publicReason: z.string().min(1).optional(),
+  }),
+  z.strictObject({
+    actionCode: z.string().min(1),
+    decision: z.literal('UNKNOWN'),
+    publicReason: z.string().min(1).optional(),
+  }),
+]);
+
+export const CaseReturnActionsSummary = z.discriminatedUnion('state', [
+  z.strictObject({ state: z.literal('UNKNOWN') }),
+  z.strictObject({
+    state: z.literal('VERIFIED'),
+    items: z.array(CaseReturnActionItem),
+  }),
+]);
+export type CaseReturnActionsSummaryType = z.infer<typeof CaseReturnActionsSummary>;
+
+export const CaseReturnSafetySummary = z.discriminatedUnion('state', [
+  z.strictObject({
+    state: z.literal('AVAILABLE'),
+    value: z.strictObject({
+      publicReason: z.string().min(1),
+    }),
+  }),
+  z.strictObject({ state: z.literal('UNAVAILABLE') }),
+]);
+export type CaseReturnSafetySummaryType = z.infer<typeof CaseReturnSafetySummary>;
+
+export const CaseReturnSupportResource = z.strictObject({
+  label: z.string().min(1),
+  contact: z.string().min(1),
+});
+
+export const CaseReturnSupportSummary = z.discriminatedUnion('state', [
+  z.strictObject({
+    state: z.literal('AVAILABLE'),
+    value: z.strictObject({
+      resources: z.array(CaseReturnSupportResource).min(1),
+    }),
+  }),
+  z.strictObject({ state: z.literal('UNAVAILABLE') }),
+]);
+export type CaseReturnSupportSummaryType = z.infer<typeof CaseReturnSupportSummary>;
+
+export const CaseReturnSummaryResponse = z.strictObject({
+  case: CaseResponse,
+  understanding: CaseReturnUnderstandingSummary,
+  scene: CaseReturnSceneSummary,
+  comparison: CaseReturnComparisonSummary,
+  actions: CaseReturnActionsSummary,
+  safety: CaseReturnSafetySummary,
+  support: CaseReturnSupportSummary,
+});
+export type CaseReturnSummaryResponseType = z.infer<typeof CaseReturnSummaryResponse>;

@@ -8,6 +8,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@ai-sdk/openai-compatible": "3.0.100",
+    "@anush008/tokenizers": "0.6.0",
     "@xiaoshuyin/contracts": "workspace:*",
     "@xiaoshuyin/domain": "workspace:*",
     "@xiaoshuyin/authorization": "workspace:*",

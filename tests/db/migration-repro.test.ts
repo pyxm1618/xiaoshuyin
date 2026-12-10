@@ -17,9 +17,18 @@ import {
 } from '../setup/phase4-migration-inventory.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Client } from 'pg';
-import { expectDialogueRunMigrationInventory, expectPublicRlsPolicyInventory } from '../setup/migrations.js';
+import { expectA2001FirstAnswerMigrationInventory, expectDialogueRunMigrationInventory, expectPublicRlsPolicyInventory } from '../setup/migrations.js';
 
 const MIGRATION_URL = process.env['MIGRATION_DATABASE_URL'] ?? process.env['DATABASE_URL']!;
+
+async function referralMigrationApplied(client: Client): Promise<boolean> {
+  const { rows } = await client.query<{ applied: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM schema_migrations WHERE filename = '079_referral_foundation.sql'
+     ) AS applied`
+  );
+  return rows[0]?.applied === true;
+}
 
 // Expected final object counts (Slice 1/2 + Case Core + Slice 3 Evidence + Slice 6 binding)
 const EXPECTED_ENUMS = 27; // + independent problem_formulation_review_state (AUTH-006)
@@ -71,6 +80,7 @@ const EXPECTED_TABLE_NAMES = [
   'cases',
   'compliance_feature_policies',
   'consent_records',
+  'derived_memories',
   'dialogue_messages',
   'digital_use_target_items',
   'digital_use_assessment_context',
@@ -85,6 +95,7 @@ const EXPECTED_TABLE_NAMES = [
   'intervention_definitions',
   'knowledge_embeddings',
   'identity_binding_audit_events',
+  'memory_source_links',
   'observations',
   'person_compliance_profiles',
   'person_profile_values',
@@ -138,9 +149,13 @@ describe('Migration Reproducibility (T011 RED)', () => {
     `);
 
     const tableNames = await predecessorTableNames(client, rows.map(row => row.tablename).sort());
-    const expected = await expectDialogueRunMigrationInventory(client)
-      ? [...EXPECTED_TABLE_NAMES, 'ai_runs'].sort()
-      : EXPECTED_TABLE_NAMES;
+    const referralApplied = await referralMigrationApplied(client);
+    const expected = [
+      ...EXPECTED_TABLE_NAMES,
+      ...(await expectDialogueRunMigrationInventory(client) ? ['ai_runs'] : []),
+      ...(referralApplied ? ['support_resources', 'referrals'] : []),
+      ...(await expectA2001FirstAnswerMigrationInventory(client) ? ['a2001_first_answer_links'] : []),
+    ].sort();
     expect(tableNames).toEqual(expected);
   });
 
@@ -160,7 +175,11 @@ describe('Migration Reproducibility (T011 RED)', () => {
       'professional_knowledge_sources',
       'professional_knowledge_review_evidence',
       'professional_knowledge_approval_evidence',
+      'derived_memories',
+      'memory_source_links',
       ...(await expectDialogueRunMigrationInventory(client) ? ['ai_runs'] : []),
+      ...(await referralMigrationApplied(client) ? ['support_resources', 'referrals'] : []),
+      ...(await expectA2001FirstAnswerMigrationInventory(client) ? ['a2001_first_answer_links'] : []),
     ]);
     const earlierTables = await predecessorTableNames(client, rows.map(row => row.tablename));
     const slice16Tables = earlierTables.filter(table => !additionalOwners.has(table));
@@ -201,6 +220,19 @@ describe('Migration Reproducibility (T011 RED)', () => {
 
   it('should have the expected RLS policy inventory', async () => {
     await expectPublicRlsPolicyInventory(client);
+  });
+
+  it('W-09 installs the additive A2001 first-answer structure through migration 080', async () => {
+    const { rows: [state] } = await client.query(`
+      SELECT EXISTS (SELECT 1 FROM schema_migrations
+        WHERE filename='080_a2001_first_answer_write.sql') AS applied,
+        to_regclass('public.a2001_first_answer_links') IS NOT NULL AS links,
+        EXISTS (SELECT 1 FROM information_schema.columns
+          WHERE table_schema='public' AND table_name='scene_node_states'
+            AND column_name='a2001_visit_id' AND is_nullable='YES') AS nullable_visit
+    `);
+    expect(state).toEqual({ applied: true, links: true, nullable_visit: true });
+    expect(await expectA2001FirstAnswerMigrationInventory(client)).toBe(true);
   });
 
   it('should have consent_records_guard trigger', async () => {

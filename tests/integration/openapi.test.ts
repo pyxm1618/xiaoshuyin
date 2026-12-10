@@ -87,6 +87,7 @@ const FROZEN_SCHEMAS = [
   'CaseAccessDeniedError',
   'CaseParticipationState',
   'CaseListResponse',
+  'CaseReturnSummaryResponse',
   'CaseMessageResponse',
   'CaseNotFoundError',
   'CasePhase',
@@ -99,6 +100,7 @@ const FROZEN_SCHEMAS = [
   'ServiceEntryResponse',
   'ConsentRecord',
   'ConsentRequestResponse',
+  'CurrentGoalResponse',
   'CreateCaseMessageRequest',
   'CreateCaseMessageResponse',
   'InitialProblemStatementConflictError',
@@ -112,6 +114,7 @@ const FROZEN_SCHEMAS = [
   'CreateParticipationResponseRequest',
   'CreatorInput',
   'CurrentFamilyAmbiguousError',
+  'CasePhaseConflictError',
   'CurrentFamilyNotFoundError',
   'Error',
   'ErrorResponse',
@@ -193,6 +196,7 @@ const FROZEN_SCHEMAS = [
   'PhoneUseRoleplaySelectionResponse',
   'PhoneUseRoleplayHoldResponse',
   'PhoneUseContractRuntimeError',
+  'A2001FirstAnswerUnavailableError',
 ];
 
 describe('OpenAPI Contract (T066 / F5)', () => {
@@ -242,6 +246,15 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       'GET /api/v1/ai-runs/{id}',
       'GET /api/v1/cases',
       'GET /api/v1/cases/{id}',
+      'GET /api/v1/cases/{id}/return-summary',
+      'GET /api/v1/cases/{id}/referrals',
+      'POST /api/v1/cases/{id}/referrals',
+      'POST /api/v1/cases/{id}/referrals/{referralId}/accept',
+      'POST /api/v1/cases/{id}/referrals/{referralId}/decline',
+      'POST /api/v1/staff/cases/{id}/referrals/{referralId}/contacted',
+      'POST /api/v1/staff/cases/{id}/referrals/{referralId}/connected',
+      'POST /api/v1/staff/cases/{id}/referrals/{referralId}/unreachable',
+      'GET /api/v1/cases/{id}/goals/current',
       'GET /api/v1/cases/{id}/interventions',
       'GET /api/v1/cases/{id}/tasks',
       'GET /api/v1/cases/{id}/followups',
@@ -398,6 +411,12 @@ describe('OpenAPI Contract (T066 / F5)', () => {
     const spec = JSON.parse(readFileSync(SPEC_PATH, 'utf-8'));
     const allowedPaths = new Set([
       '/healthz',
+      '/api/v1/cases/{id}/referrals',
+      '/api/v1/cases/{id}/referrals/{referralId}/accept',
+      '/api/v1/cases/{id}/referrals/{referralId}/decline',
+      '/api/v1/staff/cases/{id}/referrals/{referralId}/contacted',
+      '/api/v1/staff/cases/{id}/referrals/{referralId}/connected',
+      '/api/v1/staff/cases/{id}/referrals/{referralId}/unreachable',
       '/api/v1/ai-runs/{id}',
       // FE002 plan Task 2: only the versioned unavailable entry projection.
       '/api/v1/service-entry',
@@ -420,6 +439,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       // Slice 2 (002-case-core) — three Case operations.
       '/api/v1/cases',
       '/api/v1/cases/{id}',
+      '/api/v1/cases/{id}/return-summary',
       // T007 frozen feedback contract, not Review or GET checkins.
       '/api/v1/cases/{id}/tasks',
       '/api/v1/cases/{id}/followups',
@@ -435,7 +455,8 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       // Slice 3 (003-evidence-core) — the approved message POST and W2 receipt GET.
       '/api/v1/cases/{id}/messages',
       '/api/v1/cases/{id}/messages/initial-statement-receipt',
-      // Common Core Goal runtime — single SAVE / CONFIRM surface.
+      // Common Core Goal runtime — single SAVE / CONFIRM surface + FE-006 current read.
+      '/api/v1/cases/{id}/goals/current',
       '/api/v1/cases/{id}/goals',
       // Phase 4 caregiver Intervention options, draft and Plan version operations.
       '/api/v1/cases/{id}/interventions',

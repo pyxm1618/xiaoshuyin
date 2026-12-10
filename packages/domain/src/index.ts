@@ -37,6 +37,11 @@ export {
   insertIdempotencyKey,
   getPersonWithProfile,
   getGuardianPersonId,
+  sampleDatabaseReleaseClock,
+  lockPersonForRead,
+  lockFamilyMemberForRead,
+  lockAccountForReadNowait,
+  lockPersonForReadNowait,
 } from './repository.js';
 export type {
   Tx,
@@ -83,3 +88,54 @@ export * from './intervention-eligibility.js';
 export * from './professional-knowledge.js';
 
 export * from './professional-knowledge-repository.js';
+
+// Slice 35 — Referral domain commands, legal graph and bounded source seams.
+// Low-level referral persistence helpers stay package-internal; only the six
+// frozen command entrypoints and read/source contracts are exported.
+export * from './referral-schema.js';
+export * from './referral.js';
+
+// Slice 34 Group A — bounded Family Memory candidate, identity and owner-gated
+// persistence. No raw table write primitive is exported.
+export {
+  FAMILY_MEMORY_A1001_SLEEP_PREFIX,
+  FAMILY_MEMORY_A_PURPOSE,
+  FAMILY_MEMORY_A_AUDIENCE,
+  FAMILY_MEMORY_GENERATED_BY,
+  FAMILY_MEMORY_GENERATION_REVISION,
+  FamilyMemoryError,
+  parseA1001SleepImpactContent,
+  buildA1001SleepMemoryCandidate,
+  buildFamilyMemoryIdentityKey,
+  buildFamilyMemoryAdmissionKey,
+  deriveFamilyMemoryId,
+  deriveSourceContentDigest,
+  findCurrentA1001SleepStatements,
+  findCurrentA1001SleepStatementRefs,
+  lockCurrentA1001SourceAssertion,
+  lockA1001SourceAssertionExact,
+  readCurrentA1001SourceContent,
+  findA1001CompletionEvents,
+  isA1001SourceCurrent,
+  readDerivedMemoryRow,
+  lockDerivedMemory,
+  readDerivedMemoryLinks,
+  admitDerivedMemory,
+  purgeDerivedMemory,
+  buildFamilyMemoryProjection,
+  type FamilyMemoryErrorCode,
+  type FamilyMemoryIdentity,
+  type FamilyMemoryAdmissionBinding,
+  type FamilyMemoryScope,
+  type ParsedA1001SleepImpact,
+  type A1001SleepCandidate,
+  type A1001SourceAssertionRow,
+  type A1001SourceRef,
+  type A1001SourceLockRow,
+  type A1001CompletionEventRow,
+  type DerivedMemoryRow,
+  type DerivedMemorySourceLinkRow,
+  type FamilyMemoryProjection,
+  type AdmitDerivedMemoryResult,
+  type PurgeDerivedMemoryResult,
+} from './family-memory.js';

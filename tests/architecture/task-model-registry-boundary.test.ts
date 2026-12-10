@@ -66,8 +66,8 @@ function sourceFiles(directory: string): string[] {
 }
 
 const a1MetadataImports = new Map([
-  ['ai/task-runtime/contracts.ts', ['TaskRole']],
-  ['ai/task-runtime/budget.ts', ['EstimatedCostLimit', 'OperationalBudget']],
+  ['ai/task-runtime/contracts.ts', ['ModelRoute', 'TaskRole']],
+  ['ai/task-runtime/budget.ts', ['EstimatedCostLimit', 'ModelRoute', 'OperationalBudget']],
   ['ai/task-runtime/execute.ts', ['EstimatedCostLimit', 'ModelRoute', 'OperationalBudget']],
 ]);
 
@@ -80,6 +80,40 @@ function isAdmittedA1MetadataImport(path: string, node: ts.Node): boolean {
   return !!clause?.isTypeOnly && !clause.name && !!named && ts.isNamedImports(named) &&
     named.elements.length > 0 && named.elements.every(element =>
       allowed.includes((element.propertyName ?? element.name).text));
+}
+
+const workspaceBindingPath = join('ai', 'a2001-workspace-binding.ts');
+const registryConsumerPaths = new Map([
+  [join('ai', 'context-builder', 'build.ts'), '../task-model-registry/index.js'],
+  [workspaceBindingPath, './task-model-registry/index.js'],
+]);
+
+function isAdmittedRegistryConsumerImport(path: string, node: ts.Node): boolean {
+  if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier) ||
+      node.moduleSpecifier.text !== registryConsumerPaths.get(path) ||
+      node.attributes) return false;
+  const clause = node.importClause;
+  const named = clause?.namedBindings;
+  if (!clause || clause.isTypeOnly || clause.name || !named || !ts.isNamedImports(named) ||
+      named.elements.length !== 1) return false;
+  const [binding] = named.elements;
+  return !binding.isTypeOnly && !binding.propertyName && binding.name.text === 'resolveTaskModelRoute';
+}
+
+function isAdmittedA2001RuntimeWorkspaceImport(path: string, node: ts.Node): boolean {
+  if (path !== join('ai', 'task-runtime', 'execute.ts') ||
+      !ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier) ||
+      node.moduleSpecifier.text !== '../a2001-workspace-binding.js' || node.attributes) return false;
+  const clause = node.importClause;
+  const named = clause?.namedBindings;
+  const allowed = new Map([
+    ['resolveA2001WorkspaceBinding', false],
+    ['resolveA2001WorkspaceCredential', false],
+    ['A2001WorkspaceBinding', true],
+  ]);
+  return !!clause && !clause.isTypeOnly && !clause.name && !!named && ts.isNamedImports(named) &&
+    named.elements.length === allowed.size && named.elements.every(element =>
+      !element.propertyName && allowed.get(element.name.text) === element.isTypeOnly && allowed.delete(element.name.text));
 }
 
 describe('T2806 task-model registry architecture boundary', () => {
@@ -109,11 +143,12 @@ describe('T2806 task-model registry architecture boundary', () => {
     expect(wildcards.map(statement => statement.getText(source))).toEqual([]);
   });
 
-  it('permits only admitted A1 type bindings and bars all registry runtime wiring', () => {
+  it('permits A1 type bindings and the exact P1 and workspace public resolver imports', () => {
     const wired = sourceFiles(server).flatMap(path => {
       const modulePath = relative(server, path);
       const { references, externalLoads } = inspect(
-        parseSource(path), node => isAdmittedA1MetadataImport(modulePath, node),
+        parseSource(path), node => isAdmittedA1MetadataImport(modulePath, node) ||
+          isAdmittedRegistryConsumerImport(modulePath, node),
       );
       return [...references, ...externalLoads]
         .filter(reference => reference.includes('task-model-registry'))
@@ -122,17 +157,56 @@ describe('T2806 task-model registry architecture boundary', () => {
     expect(wired).toEqual([]);
   });
 
+  it('keeps A2001 configuration and credential access out of business entry points', () => {
+    const credentialReaders = new Set([
+      workspaceBindingPath, join('ai', 'embedding', 'config.ts'), join('ai', 'reranker', 'config.ts'),
+    ]);
+    const violations: string[] = [];
+    for (const path of sourceFiles(server)) {
+      const modulePath = relative(server, path);
+      const source = parseSource(path);
+      if (modulePath === workspaceBindingPath) {
+        expect(source.statements.filter(node => isAdmittedRegistryConsumerImport(modulePath, node))).toHaveLength(1);
+        const { externalLoads, ioReferences } = inspect(source);
+        expect(externalLoads).toEqual([]);
+        expect(ioReferences.filter(reference => reference !== 'process' && reference !== 'Date.now')).toEqual([]);
+        expect(inspect(source).references).toEqual(['node:crypto', './task-model-registry/index.js']);
+        continue;
+      }
+      const { references, externalLoads } = inspect(source, node => isAdmittedA2001RuntimeWorkspaceImport(modulePath, node));
+      if ([...references, ...externalLoads].some(reference => reference.includes('a2001-workspace-binding')) ||
+          source.text.includes('A2001_WORKSPACE_BINDING') ||
+          (!credentialReaders.has(modulePath) && source.text.includes('DASHSCOPE_API_KEY'))) {
+        violations.push(modulePath);
+      }
+    }
+    expect(violations).toEqual([]);
+  });
+
   it('rejects registry runtime loading, internal types and unadmitted type bindings', () => {
     const allowedFile = 'ai/task-runtime/contracts.ts';
+    const builder = join('ai', 'context-builder', 'build.ts');
     for (const [path, code] of [
       [allowedFile, "import { resolveTaskModelRoute } from '../task-model-registry/index.js'"],
       [allowedFile, "import type { TaskRole } from '../task-model-registry/contracts.js'"],
-      [allowedFile, "import type { ModelRoute } from '../task-model-registry/index.js'"],
+      [allowedFile, "import type { OperationalBudget } from '../task-model-registry/index.js'"],
       [allowedFile, "import('../task-model-registry/index.js')"],
       ['routes/messages.ts', "import type { TaskRole } from '../task-model-registry/index.js'"],
+      [join('ai', 'context-builder', 'selection.ts'), "import { resolveTaskModelRoute } from '../task-model-registry/index.js'"],
+      [builder, "import { resolveTaskModelFallback } from '../task-model-registry/index.js'"],
+      [builder, "import { resolveTaskModelRoute as resolver } from '../task-model-registry/index.js'"],
+      [builder, "import { resolveTaskModelRoute, type ModelRoute } from '../task-model-registry/index.js'"],
+      [builder, "import { resolveTaskModelRoute } from '../task-model-registry/resolve.js'"],
+      [builder, "import('../task-model-registry/index.js')"],
+      [workspaceBindingPath, "import { resolveTaskModelRoute } from './task-model-registry/resolve.js'"],
+      [workspaceBindingPath, "import { resolveTaskModelRoute as resolver } from './task-model-registry/index.js'"],
+      [workspaceBindingPath, "import { resolveTaskModelRoute, type ModelRoute } from './task-model-registry/index.js'"],
+      [workspaceBindingPath, "import('./task-model-registry/index.js')"],
+      ['routes/messages.ts', "import { resolveTaskModelRoute } from '../ai/task-model-registry/index.js'"],
     ] as const) {
       const source = ts.createSourceFile(path, code, ts.ScriptTarget.Latest, true);
-      const { references } = inspect(source, node => isAdmittedA1MetadataImport(path, node));
+      const { references } = inspect(source, node => isAdmittedA1MetadataImport(path, node) ||
+        isAdmittedRegistryConsumerImport(path, node));
       expect(references).toHaveLength(1);
     }
   });

@@ -9,6 +9,10 @@
  */
 
 import { z } from 'zod';
+import {
+  CreateReferralRequest, ReferralCommandRequest, ReferralListResponse, ReferralReceiptResponse,
+  StaffReferralConnectedRequest, StaffReferralContactedRequest, StaffReferralUnreachableRequest,
+} from '../../../../packages/contracts/src/referral-schemas.js';
 import { A1001Response, CompleteDigitalUseNodeRequest } from '../../../../packages/contracts/src/digital-use-assessment-schemas.js';
 import {
   CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse,
@@ -19,6 +23,7 @@ import {
 import {
   staffGrantRequest, staffMeResponse, staffMutationResponse,
 } from './staff-authority/schemas.js';
+import { CurrentGoalResponse } from './routes/goals.js';
 import {
   AgeBand,
   WritableSource,
@@ -47,6 +52,7 @@ import {
   CreateCaseRequest,
   CaseResponse,
   CaseListResponse,
+  CaseReturnSummaryResponse,
   CaseStatus,
   CasePhase,
 
@@ -69,6 +75,7 @@ import {
   DialogueRunReceiptResponse,
   CaseMessageResponse,
   InitialProblemStatementReceiptResponse,
+  A2001FirstAnswerUnavailableError,
   InitialProblemStatementConflictError,
   SwitchPrimaryCaseRequest,
   SwitchPrimaryCaseResponse,
@@ -207,6 +214,10 @@ const CurrentFamilyAmbiguousErrorSchema = z.strictObject({
   code: z.enum(['CURRENT_FAMILY_AMBIGUOUS']),
   message: z.string(),
 });
+const CasePhaseConflictErrorSchema = z.strictObject({
+  code: z.enum(['CASE_PHASE_CONFLICT']),
+  message: z.string(),
+});
 
 export function buildOpenApiDocument() {
   const phoneContractComponentRefs = z.registry<{ id: string }>()
@@ -242,6 +253,7 @@ export function buildOpenApiDocument() {
     CreateCaseRequest: toJsonSchema(CreateCaseRequest),
     CaseResponse: toJsonSchema(CaseResponse),
     CaseListResponse: toJsonSchema(CaseListResponse),
+    CaseReturnSummaryResponse: toJsonSchema(CaseReturnSummaryResponse),
     CaseStatus: toJsonSchema(CaseStatus),
     CasePhase: toJsonSchema(CasePhase),
     CaseAccessDeniedError: toJsonSchema(CaseAccessDeniedErrorSchema),
@@ -251,6 +263,7 @@ export function buildOpenApiDocument() {
     DialogueRunReceiptResponse: toJsonSchema(DialogueRunReceiptResponse),
     CaseMessageResponse: toJsonSchema(CaseMessageResponse),
     InitialProblemStatementReceiptResponse: toJsonSchema(InitialProblemStatementReceiptResponse),
+    A2001FirstAnswerUnavailableError: toJsonSchema(A2001FirstAnswerUnavailableError),
     InitialProblemStatementConflictError: toJsonSchema(InitialProblemStatementConflictError),
     SwitchPrimaryCaseRequest: toJsonSchema(SwitchPrimaryCaseRequest),
     SwitchPrimaryCaseResponse: toJsonSchema(SwitchPrimaryCaseResponse),
@@ -262,6 +275,7 @@ export function buildOpenApiDocument() {
     InternalError: toJsonSchema(InternalError),
     CurrentFamilyNotFoundError: toJsonSchema(CurrentFamilyNotFoundErrorSchema),
     CurrentFamilyAmbiguousError: toJsonSchema(CurrentFamilyAmbiguousErrorSchema),
+    CasePhaseConflictError: toJsonSchema(CasePhaseConflictErrorSchema),
     BindingBootstrapRequest: toJsonSchema(BindingBootstrapRequest),
     BindingCandidateDecisionRequest: toJsonSchema(BindingCandidateDecisionRequest),
     BindingConfirmerDecisionRequest: toJsonSchema(BindingConfirmerDecisionRequest),
@@ -350,7 +364,58 @@ export function buildOpenApiDocument() {
     '500': refResponse('`INTERNAL_ERROR`', 'PhoneUseContractRuntimeError'),
   };
 
+  const referralIdParam = { name: 'referralId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } };
+  const referralErrors = {
+    '401': jsonResponse('Unauthenticated', toJsonSchema(UnauthenticatedError)),
+    '403': jsonResponse('Forbidden', toJsonSchema(ErrorSchema)),
+    '404': jsonResponse('Not found', toJsonSchema(ErrorSchema)),
+    '422': jsonResponse('Invalid request or evidence', toJsonSchema(ErrorSchema)),
+    '500': jsonResponse('Internal error', toJsonSchema(InternalError)),
+    '503': jsonResponse('Required source or authority unavailable', toJsonSchema(ErrorSchema)),
+  };
+  const referralPath = '/api/v1/cases/{id}/referrals';
+  const referralMutation = (operationId: string, body: z.ZodType, create = false) => ({
+    tags: ['case'],
+    operationId,
+    security: [{ bearerAuth: [] }],
+    parameters: [
+      paramRef('CaseId'),
+      ...(!create ? [referralIdParam] : []),
+      paramRef('IdempotencyKey'),
+      {
+        name: 'If-Match', in: 'header', required: true,
+        schema: { type: 'string', pattern: create ? '^"case-v[1-9][0-9]{0,9}"$' : '^"referral-v[1-9][0-9]{0,9}"$' },
+      },
+    ],
+    requestBody: jsonBody(toJsonSchema(body, undefined, 'input')),
+    responses: {
+      ...referralErrors,
+      [create ? '201' : '200']: jsonResponse('Referral receipt', toJsonSchema(ReferralReceiptResponse)),
+      '409': jsonResponse('State, version, resource or idempotency conflict', toJsonSchema(ErrorSchema)),
+    },
+  });
   const paths: Record<string, unknown> = {
+    [referralPath]: {
+      get: {
+        tags: ['case'],
+        operationId: 'listCaseReferrals',
+        security: [{ bearerAuth: [] }],
+        parameters: [paramRef('CaseId')],
+        responses: { ...referralErrors, '200': jsonResponse('Lawfully readable Referrals', toJsonSchema(ReferralListResponse)) },
+      },
+      post: referralMutation('createReferral', CreateReferralRequest, true),
+    },
+    [`${referralPath}/{referralId}/accept`]: { post: referralMutation('acceptReferral', ReferralCommandRequest) },
+    [`${referralPath}/{referralId}/decline`]: { post: referralMutation('declineReferral', ReferralCommandRequest) },
+    '/api/v1/staff/cases/{id}/referrals/{referralId}/contacted': {
+      post: referralMutation('recordReferralContacted', StaffReferralContactedRequest),
+    },
+    '/api/v1/staff/cases/{id}/referrals/{referralId}/connected': {
+      post: referralMutation('recordReferralConnected', StaffReferralConnectedRequest),
+    },
+    '/api/v1/staff/cases/{id}/referrals/{referralId}/unreachable': {
+      post: referralMutation('markReferralUnreachable', StaffReferralUnreachableRequest),
+    },
     '/api/v1/service-entry': {
       get: {
         tags: ['service'],
@@ -710,12 +775,13 @@ export function buildOpenApiDocument() {
             oneOf: [ref('CurrentFamilyNotFoundError'), ref('CaseNotFoundError')],
           }),
           '409': jsonResponse(
-            '`CURRENT_FAMILY_AMBIGUOUS` / `IDEMPOTENCY_PAYLOAD_MISMATCH` / initial statement conflicts',
+            '`CURRENT_FAMILY_AMBIGUOUS` / `IDEMPOTENCY_PAYLOAD_MISMATCH` / initial statement conflicts / `A2001_FIRST_ANSWER_UNAVAILABLE`',
             {
               oneOf: [
                 ref('CurrentFamilyAmbiguousError'),
                 ref('IdempotencyPayloadMismatchError'),
                 ref('InitialProblemStatementConflictError'),
+                ref('A2001FirstAnswerUnavailableError'),
               ],
             }
           ),
@@ -777,6 +843,25 @@ export function buildOpenApiDocument() {
             oneOf: [ref('CaseNotFoundError'), ref('CurrentFamilyNotFoundError')],
           }),
           '409': refResponse('`CURRENT_FAMILY_AMBIGUOUS`', 'CurrentFamilyAmbiguousError'),
+          '500': errorResponse('`INTERNAL_ERROR`'),
+        },
+      },
+    },
+    '/api/v1/cases/{id}/return-summary': {
+      get: {
+        tags: ['case'],
+        operationId: 'getCaseReturnSummary',
+        security: [{ bearerAuth: [] }],
+        parameters: [paramRef('CaseIdPath')],
+        responses: {
+          '200': refResponse('Case 回访受控汇总', 'CaseReturnSummaryResponse'),
+          '401': errorResponse('`UNAUTHENTICATED`'),
+          '404': jsonResponse('`CASE_NOT_FOUND` / `CURRENT_FAMILY_NOT_FOUND`', {
+            oneOf: [ref('CaseNotFoundError'), ref('CurrentFamilyNotFoundError')],
+          }),
+          '409': jsonResponse('`CURRENT_FAMILY_AMBIGUOUS` / `CASE_PHASE_CONFLICT`', {
+            oneOf: [ref('CurrentFamilyAmbiguousError'), ref('CasePhaseConflictError')],
+          }),
           '500': errorResponse('`INTERNAL_ERROR`'),
         },
       },
@@ -1093,7 +1178,15 @@ export function buildOpenApiDocument() {
           paramRef('NodeCode'),
         ],
         responses: {
-          '200': jsonResponse('Authorized reachable Digital Use node', toJsonSchema(DigitalUseNodeResponse)),
+          '200': {
+            ...jsonResponse('Authorized reachable Digital Use node', toJsonSchema(DigitalUseNodeResponse)),
+            headers: {
+              'Cache-Control': {
+                description: 'Present with an A2001 first-answer challenge.',
+                schema: toJsonSchema(z.literal('private, no-store')),
+              },
+            },
+          },
           '401': jsonResponse('`UNAUTHENTICATED`', toJsonSchema(DigitalUseApiError)),
           '404': jsonResponse('`CURRENT_FAMILY_NOT_FOUND` / `CASE_NOT_FOUND`', toJsonSchema(DigitalUseApiError)),
           '409': jsonResponse('Scene state/package conflict', toJsonSchema(DigitalUseApiError)),
@@ -1378,6 +1471,25 @@ export function buildOpenApiDocument() {
             }
           ),
           ...phoneContractErrors,
+        },
+      },
+    },
+    '/api/v1/cases/{id}/goals/current': {
+      get: {
+        tags: ['case'],
+        operationId: 'getCurrentGoal',
+        security: [{ bearerAuth: [] }],
+        parameters: [paramRef('CaseId')],
+        responses: {
+          '200': jsonResponse(
+            'Current Common Core Goal projection and SAVE/CONFIRM readiness',
+            ref('CurrentGoalResponse')
+          ),
+          '401': refResponse('`UNAUTHENTICATED`', 'UnauthenticatedError'),
+          '404': refResponse('Current Family or Case unavailable', 'Error'),
+          '409': refResponse('Current Family is ambiguous', 'Error'),
+          '422': refResponse('Strict request validation failure', 'Error'),
+          '500': refResponse('`INTERNAL_ERROR`', 'InternalError'),
         },
       },
     },
@@ -1971,6 +2083,7 @@ export function buildOpenApiDocument() {
       schemas: {
         CaregiverPlanVersion: toJsonSchema(CaregiverPlanVersionResponse),
         CaregiverPlanFeasibility: toJsonSchema(CaregiverPlanFeasibilityResponse),
+        CurrentGoalResponse: toJsonSchema(CurrentGoalResponse),
 
         ...schemas,
         ProblemFormulationStatus: {

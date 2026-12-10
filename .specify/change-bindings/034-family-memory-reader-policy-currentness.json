@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 2,
+  "changeId": "s34-family-memory-reader-policy-currentness",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "034-family-memory-foundation",
+      "specPath": "specs/034-family-memory-foundation",
+      "implementationPaths": [
+        "db/migrations/082_family_memory_reader_policy_currentness.sql"
+      ]
+    }
+  ]
+}

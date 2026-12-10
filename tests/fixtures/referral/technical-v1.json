@@ -1,0 +1,196 @@
+{
+  "fixtureId": "referral-technical-v1",
+  "description": "Non-personal, explicitly TEST-provenance support resource versions for mechanism verification only. Never production service or personnel facts.",
+  "provenance": "TEST",
+  "sourceId": "referral-fixture:technical-v1",
+  "scope": {
+    "audience": "TEST_ADULT_GUARDIAN",
+    "region": "TEST_REGION_A",
+    "purpose": "TEST_REFERRAL"
+  },
+  "offerPolicy": {
+    "decisionBasis": "Synthetic non-personal Referral offer evaluation in an isolated test database",
+    "reviewEvidenceRef": "technical-fixture:referral-technical-v1:offer-policy"
+  },
+  "resources": [
+    {
+      "key": "approved-current",
+      "resourceId": "11111111-1111-4111-8111-111111111111",
+      "resourceVersion": 1,
+      "approvalStatus": "APPROVED",
+      "validFromSeconds": -3600,
+      "validUntilSeconds": null,
+      "content": {
+        "displayName": "Technical Test Support A",
+        "contactPath": "test-channel:referral-a",
+        "applicableAudience": "TEST_ADULT_GUARDIAN",
+        "applicableRegion": "TEST_REGION_A",
+        "applicablePurpose": "TEST_REFERRAL"
+      }
+    },
+    {
+      "key": "approved-current-v2",
+      "resourceId": "11111111-1111-4111-8111-111111111111",
+      "resourceVersion": 2,
+      "approvalStatus": "APPROVED",
+      "validFromSeconds": 86400,
+      "validUntilSeconds": null,
+      "content": {
+        "displayName": "Technical Test Support A v2",
+        "contactPath": "test-channel:referral-a-v2",
+        "applicableAudience": "TEST_ADULT_GUARDIAN",
+        "applicableRegion": "TEST_REGION_A",
+        "applicablePurpose": "TEST_REFERRAL"
+      }
+    },
+    {
+      "key": "expired",
+      "resourceId": "22222222-2222-4222-8222-222222222222",
+      "resourceVersion": 1,
+      "approvalStatus": "APPROVED",
+      "validFromSeconds": -7200,
+      "validUntilSeconds": -3600,
+      "content": {
+        "displayName": "Technical Test Support Expired",
+        "contactPath": "test-channel:referral-expired",
+        "applicableAudience": "TEST_ADULT_GUARDIAN",
+        "applicableRegion": "TEST_REGION_A",
+        "applicablePurpose": "TEST_REFERRAL"
+      }
+    },
+    {
+      "key": "withdrawn",
+      "resourceId": "33333333-3333-4333-8333-333333333333",
+      "resourceVersion": 1,
+      "approvalStatus": "WITHDRAWN",
+      "validFromSeconds": -3600,
+      "validUntilSeconds": null,
+      "content": {
+        "displayName": "Technical Test Support Withdrawn",
+        "contactPath": "test-channel:referral-withdrawn",
+        "applicableAudience": "TEST_ADULT_GUARDIAN",
+        "applicableRegion": "TEST_REGION_A",
+        "applicablePurpose": "TEST_REFERRAL"
+      }
+    },
+    {
+      "key": "approved-provenance",
+      "resourceId": "44444444-4444-4444-8444-444444444444",
+      "resourceVersion": 1,
+      "approvalStatus": "APPROVED",
+      "provenance": "APPROVED",
+      "validFromSeconds": -3600,
+      "validUntilSeconds": null,
+      "content": {
+        "displayName": "Non-test Approved Provenance Resource",
+        "contactPath": "approved-channel:referral-b",
+        "applicableAudience": "TEST_ADULT_GUARDIAN",
+        "applicableRegion": "TEST_REGION_B",
+        "applicablePurpose": "TEST_REFERRAL"
+      }
+    },
+    {
+      "key": "approved-current-alternative",
+      "resourceId": "55555555-5555-4555-8555-555555555555",
+      "resourceVersion": 1,
+      "approvalStatus": "APPROVED",
+      "validFromSeconds": -3600,
+      "validUntilSeconds": null,
+      "content": {
+        "displayName": "Technical Test Support CURRENT alternative",
+        "contactPath": "test-channel:referral-current-alternative",
+        "applicableAudience": "TEST_ADULT_GUARDIAN",
+        "applicableRegion": "TEST_REGION_A",
+        "applicablePurpose": "TEST_REFERRAL"
+      }
+    },
+    {
+      "key": "approved-to-withdraw",
+      "resourceId": "66666666-6666-4666-8666-666666666666",
+      "resourceVersion": 1,
+      "approvalStatus": "APPROVED",
+      "validFromSeconds": -3600,
+      "validUntilSeconds": null,
+      "content": {
+        "displayName": "Technical Test Support Approved then Withdrawn",
+        "contactPath": "test-channel:referral-approved-to-withdraw",
+        "applicableAudience": "TEST_ADULT_GUARDIAN",
+        "applicableRegion": "TEST_REGION_A",
+        "applicablePurpose": "TEST_REFERRAL"
+      }
+    },
+    {
+      "key": "unverified-source",
+      "resourceId": "77777777-7777-4777-8777-777777777777",
+      "resourceVersion": 1,
+      "approvalStatus": "APPROVED",
+      "validFromSeconds": -3600,
+      "validUntilSeconds": null,
+      "content": {
+        "displayName": "Technical Test Support Unverified",
+        "contactPath": "test-channel:referral-unverified-source",
+        "applicableAudience": "TEST_ADULT_GUARDIAN",
+        "applicableRegion": "TEST_REGION_A",
+        "applicablePurpose": "TEST_REFERRAL"
+      }
+    }
+  ],
+  "approvals": [
+    {
+      "resourceId": "11111111-1111-4111-8111-111111111111",
+      "resourceVersion": 1,
+      "sourceId": "referral-fixture:technical-v1",
+      "sourceRecordId": "approved-current",
+      "sourceRecordVersion": "1",
+      "approvalRef": "technical-fixture:referral-technical-v1:approved-current",
+      "contentHash": "39140f90fcb38bdf51541847c7efb91290b76cde6e1b41eb9159c50f40554e79",
+      "audience": "TEST_ADULT_GUARDIAN",
+      "region": "TEST_REGION_A",
+      "purpose": "TEST_REFERRAL",
+      "validFromSeconds": -3600,
+      "validUntilSeconds": null
+    },
+    {
+      "resourceId": "11111111-1111-4111-8111-111111111111",
+      "resourceVersion": 2,
+      "sourceId": "referral-fixture:technical-v1",
+      "sourceRecordId": "approved-current-v2",
+      "sourceRecordVersion": "2",
+      "approvalRef": "technical-fixture:referral-technical-v1:approved-current-v2",
+      "contentHash": "ddd261d4e2e12ff222dddb97c1a270d5fb2c5e602d4c2a9463c4139c554911bc",
+      "audience": "TEST_ADULT_GUARDIAN",
+      "region": "TEST_REGION_A",
+      "purpose": "TEST_REFERRAL",
+      "validFromSeconds": 86400,
+      "validUntilSeconds": null
+    },
+    {
+      "resourceId": "55555555-5555-4555-8555-555555555555",
+      "resourceVersion": 1,
+      "sourceId": "referral-fixture:technical-v1",
+      "sourceRecordId": "approved-current-alternative",
+      "sourceRecordVersion": "1",
+      "approvalRef": "technical-fixture:referral-technical-v1:approved-current-alternative",
+      "contentHash": "c0421df1790ae82f8506552060285bf94b409c25137d0c439930cbb1d050c401",
+      "audience": "TEST_ADULT_GUARDIAN",
+      "region": "TEST_REGION_A",
+      "purpose": "TEST_REFERRAL",
+      "validFromSeconds": -3600,
+      "validUntilSeconds": null
+    },
+    {
+      "resourceId": "66666666-6666-4666-8666-666666666666",
+      "resourceVersion": 1,
+      "sourceId": "referral-fixture:technical-v1",
+      "sourceRecordId": "approved-to-withdraw",
+      "sourceRecordVersion": "1",
+      "approvalRef": "technical-fixture:referral-technical-v1:approved-to-withdraw",
+      "contentHash": "2e061ce7773fa4bb03596b0ad06ca0b922fc2b248acdef1efb1bc6bc39c45f95",
+      "audience": "TEST_ADULT_GUARDIAN",
+      "region": "TEST_REGION_A",
+      "purpose": "TEST_REFERRAL",
+      "validFromSeconds": -3600,
+      "validUntilSeconds": null
+    }
+  ]
+}

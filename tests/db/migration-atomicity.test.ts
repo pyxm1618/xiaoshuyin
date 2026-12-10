@@ -28,7 +28,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from 'pg';
-import { aiTaskLifecycleMigration, repoMigrationFiles } from '../setup/migrations.js';
+import { aiTaskLifecycleMigration, referralMigration, repoMigrationFiles } from '../setup/migrations.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   LEGACY_TRANSACTION_WRAPPED_MIGRATIONS,
@@ -342,6 +342,79 @@ async function assertFinding15SecurityDefinerPosture(
     };
   }
 
+  const { rows: [{ applied: goalCurrentReadApplied }] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    ['077_goal_current_read_proof.sql'],
+  );
+  if (goalCurrentReadApplied) {
+    Object.assign(expectedDefiners, {
+      'app.goal_self_responsibility_valid_at': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
+      'app.validate_goal_self_responsibility_delta_at': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
+      'app.verify_goal_current_read_protected_proof': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+    });
+  }
+
+  const { rows: [{ applied: referralsApplied }] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    [referralMigration],
+  );
+  if (referralsApplied) {
+    expectedDefiners['app.lock_staff_referral_case'] = {
+      searchPath: 'pg_catalog, pg_temp',
+      appExecute: true,
+    };
+    expectedDefiners['app.referral_resource_current'] = {
+      searchPath: 'pg_catalog, pg_temp',
+      appExecute: false,
+    };
+    expectedDefiners['app.referral_resource_projection_matches'] = {
+      searchPath: 'pg_catalog, pg_temp',
+      appExecute: false,
+    };
+    expectedDefiners['app.referral_resource_successor_at'] = {
+      searchPath: 'pg_catalog, pg_temp',
+      appExecute: false,
+    };
+    expectedDefiners['app.referral_original_decline_receipt'] = {
+      searchPath: 'pg_catalog, pg_temp',
+      appExecute: true,
+    };
+    expectedDefiners['app.write_referral_command'] = {
+      searchPath: 'pg_catalog, pg_temp',
+      appExecute: true,
+    };
+    expectedDefiners['app.referral_current_handoff_reference'] = {
+      searchPath: 'pg_catalog, pg_temp',
+      appExecute: true,
+    };
+    expectedDefiners['app.referral_subject_processing_allowed'] = {
+      searchPath: 'pg_catalog, pg_temp',
+      appExecute: true,
+    };
+  }
+
+  const { rows: [{ applied: familyMemoryApplied }] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    ['078_family_memory_foundation.sql'],
+  );
+  if (familyMemoryApplied) {
+    Object.assign(expectedDefiners, {
+      'app.admit_derived_memory': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+      'app.lock_derived_memory': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+      'app.purge_derived_memory': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+      'app.read_derived_memory_links': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+      'app.read_latest_derived_memory': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+    });
+  }
+
+  const { rows: [{ applied: primarySwitchFollowupsApplied }] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    ['081_phase4_primary_switch_followups.sql'],
+  );
+  if (primarySwitchFollowupsApplied) {
+    expectedDefiners['app.consume_primary_switch_followups'] = { searchPath: 'pg_catalog, pg_temp', appExecute: false };
+  }
+
   await expectPhase4ReviewInventory(client);
   if (await phase4ReviewApplied(client)) {
     for (const [name, { appExecute }] of Object.entries(REVIEW_DEFINERS)) {
@@ -389,6 +462,9 @@ async function assertFinding15SecurityDefinerPosture(
     if (key === 'app.lock_goal_responsibility_family') {
       expect(row).toMatchObject({ signature: 'uuid', result_type: 'void', volatility: 'v' });
     }
+    if (key === 'app.lock_staff_referral_case') {
+      expect(row).toMatchObject({ signature: 'uuid, uuid', result_type: 'boolean', volatility: 'v' });
+    }
     if (key === 'app.caregiver_draft_reader') {
       expect(row).toMatchObject({ signature: 'uuid, uuid', result_type: 'boolean', volatility: 's' });
     }
@@ -432,6 +508,13 @@ async function assertFinding15SecurityDefinerPosture(
       expect(row).toMatchObject({
         signature: 'jsonb',
         result_type: 'TABLE(valid boolean, valid_until timestamp with time zone)',
+        volatility: 'v',
+      });
+    }
+    if (key === 'app.referral_resource_current') {
+      expect(row).toMatchObject({
+        signature: 'uuid, integer',
+        result_type: 'boolean',
         volatility: 'v',
       });
     }
@@ -1057,6 +1140,119 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
     },
     120000
   );
+
+  it('rolls back the exact Referral migration on registration failure, then applies it once on retry', async () => {
+    const { dbUrl } = await createTempDatabase('xsy_atom_referral_079');
+    const migrationDir = createTempMigrationDir();
+    const prerequisiteFiles = repoMigrationFiles.filter((filename) => filename < referralMigration);
+    for (const filename of prerequisiteFiles) {
+      copyFileSync(join(MIGRATIONS_DIR, filename), join(migrationDir, filename));
+    }
+
+    const runMigrations = () => execFileSync('node', ['scripts/db-migrate.mjs'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+      env: { ...process.env, MIGRATIONS_DIR: migrationDir, MIGRATION_DATABASE_URL: dbUrl },
+      stdio: 'pipe',
+    });
+    expect(runMigrations()).toContain(
+      `Migration complete: ${prerequisiteFiles.length} new, 0 previously applied.`
+    );
+
+    const client = new Client({ connectionString: dbUrl });
+    await client.connect();
+    try {
+      const readAuthority = async () => (await client.query<{
+        family_scope: string;
+        vocabulary: string[];
+        referral_objects: string[];
+      }>(`
+        SELECT pg_get_functiondef('public.app_family_id()'::regprocedure) AS family_scope,
+          ARRAY(
+            SELECT pg_get_constraintdef(oid, true)
+              FROM pg_constraint
+             WHERE (conrelid, conname) IN (
+               ('public.idempotency_keys'::regclass, 'idempotency_keys_command_type_check'),
+               ('public.business_audit_events'::regclass, 'business_audit_events_resource_type_check'),
+               ('public.business_audit_events'::regclass, 'business_audit_events_event_type_check'),
+               ('public.case_events'::regclass, 'case_events_event_type_check'),
+               ('public.case_events'::regclass, 'case_events_metadata_shape_check')
+             )
+             ORDER BY conname
+          ) AS vocabulary,
+          ARRAY(
+            SELECT object_name FROM (
+              SELECT relname::text AS object_name FROM pg_class
+               WHERE relnamespace = 'public'::regnamespace
+              UNION ALL
+              SELECT proname::text FROM pg_proc WHERE pronamespace = 'app'::regnamespace
+              UNION ALL
+              SELECT tgname::text FROM pg_trigger WHERE NOT tgisinternal
+              UNION ALL
+              SELECT policyname::text FROM pg_policies WHERE schemaname = 'public'
+            ) AS objects
+             WHERE object_name ~ '(referral|support_resource)'
+             ORDER BY object_name
+          ) AS referral_objects
+      `)).rows[0]!;
+      const readLedger = async () => (await client.query(
+        'SELECT * FROM schema_migrations ORDER BY filename'
+      )).rows;
+
+      const priorAuthority = await readAuthority();
+      const priorLedger = await readLedger();
+      expect(priorAuthority.vocabulary).toHaveLength(5);
+      expect(priorLedger.map(({ filename }) => filename)).toEqual(prerequisiteFiles);
+
+      // The runner reaches this trigger only after executing the real 079 SQL.
+      await client.query(`
+        CREATE FUNCTION test_fail_079_registration() RETURNS trigger
+        LANGUAGE plpgsql AS $test$
+        BEGIN
+          IF NEW.filename = '${referralMigration}' THEN
+            RAISE EXCEPTION 'TEST_REFERRAL_MIGRATION_LEDGER_FAILURE';
+          END IF;
+          RETURN NEW;
+        END;
+        $test$;
+        CREATE TRIGGER test_fail_079_registration
+          BEFORE INSERT ON schema_migrations
+          FOR EACH ROW EXECUTE FUNCTION test_fail_079_registration();
+      `);
+
+      const targetPath = join(migrationDir, referralMigration);
+      copyFileSync(join(MIGRATIONS_DIR, referralMigration), targetPath);
+      const checksum = sha256(readFileSync(targetPath));
+      expect(runMigrations).toThrow(
+        `FAIL ${referralMigration}: TEST_REFERRAL_MIGRATION_LEDGER_FAILURE`
+      );
+      expect(await readAuthority()).toEqual(priorAuthority);
+      expect(await readLedger()).toEqual(priorLedger);
+
+      await client.query('DROP TRIGGER test_fail_079_registration ON schema_migrations');
+      expect(runMigrations()).toContain(
+        `Migration complete: 1 new, ${prerequisiteFiles.length} previously applied.`
+      );
+      const appliedAuthority = await readAuthority();
+      expect(appliedAuthority.referral_objects).toEqual(expect.arrayContaining([
+        'referrals', 'support_resources', 'referrals_transition_guard', 'case_events_referral_transition_unique',
+      ]));
+      expect(appliedAuthority.family_scope).toContain('REFERRAL_EXCEPTION_SUPPORT');
+      expect(appliedAuthority.vocabulary.every((definition) => definition.includes('REFERRAL'))).toBe(true);
+      const appliedLedger = await readLedger();
+      expect(appliedLedger).toEqual([...priorLedger, expect.objectContaining({
+        filename: referralMigration, content_checksum: checksum, checksum_origin: 'APPLIED',
+      })]);
+
+      expect(runMigrations()).toContain(
+        `Migration complete: 0 new, ${prerequisiteFiles.length + 1} previously applied.`
+      );
+      expect(await readAuthority()).toEqual(appliedAuthority);
+      expect(await readLedger()).toEqual(appliedLedger);
+    } finally {
+      await client.end();
+    }
+  }, 120000);
 
   // ─── 5. Checksum Mismatch Fail-Closed ───
   it('checksum mismatch causes runner to fail closed before applying any new migration', async () => {

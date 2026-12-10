@@ -79,3 +79,45 @@ Goal, Problem Formulation, InterventionInstance, PlanVersion, Task, Checkin, Rev
 
 - No upstream decision is required to compare the exact original Goal with execution evidence and route a material primary-problem change into REASSESS. Direct Goal editing or reconfirmation from PLANNING/REVIEW requires an explicit upstream decision and is outside the slice.
 - The current production professional Intervention provider reports unavailable. Applicable professional/legal artifacts and current age, evidence and Compliance owner inputs are required before activation can be considered operational.
+
+## 问题 2：旧主线普通随访调度取消
+
+**Feature**：现有 `specs/phase4-caregiver-action-plan`，不新建 Slice。**Phase**：V1 Phase 4。**状态**：Mode B 有限准入，实施须等准入生效和 Owner 授权。
+
+原 Spec / Plan / Tasks / 已冻结 T006/T007 及 #370 保持；本候选只把已批准、但未落实的主线降级副作用投影到既有执行 owner。按[081 正式保留与准入裁决](https://github.com/pyxm1618/xiaoshuyin/issues/394#issuecomment-7570827962)投影到现有 Phase 4。正式阶段记录绑定准入 PR 的实际 Blob。
+
+### 上游追溯
+
+- V1 产品 §2.1、V1-C01：一家庭一个普通执行主线，切换保留原案历史并说明任务 / 提醒如何处理。
+- V1 技术 §5 不变量 14/17/19/20、§24–25、§29.4：Schedule 为真相、同事务一致性、仅 primary 推进、安全不绕过；**旧主线未来普通 Schedule 取消**。
+- 007 FR-006/007/010/011/012/015/016/019、Downstream §13.7：不隐式恢复、不删历史、幂等与整体回滚、Phase 4 同事务取消 / 不补发。
+- 现有 Phase 4 FR-003/006、T002/T006/T008：真实 Schedule/job、同库事务、权限 / 锁 / 依赖 / 完整证据。
+
+### 有限接受合同（P4-SW）
+
+| ID | 要求 | 验收 |
+|---|---|---|
+| P4-SW-01 | 合法 SwitchPrimaryCase 的实际 true→false 降级，与该 Case / Family 的普通未结 Schedule 取消位于同一物理事务 | 真实 HTTP 激活→切换、PG app role、Schedule CANCELLED / cancelled_at、exact job cancelled |
+| P4-SW-02 | job 仅按 queue=`caregiver-followup`、exact schedule UUID、revision、singleton 与完整 payload 共同关联；不处理别的队列 / scope / revision / 畸形关联 / 已终态 job | 负向绑定矩阵、相关 job created/retry/active，终态 / 无关行字节保持 |
+| P4-SW-03 | 不改 Case status/phase、Plan/Intervention/Task lifecycle 或 review_state，不创建 / 迁移 / 恢复 / 删除 / 补发；版本、事件、审计、回执合同保持 | A→B→A 和精确 replay 对照、完整前后快照、零外部发送 |
+| P4-SW-04 | 取消或切换任一写失败，primary、版本、Schedule/job、事件、审计与回执全部回滚；重放不得二次取消或改写取消时间 | 每个受影响写点的故障注入、稳定失败后同 key retry、replay 无重复 |
+| P4-SW-05 | forward upgrade 处理“仍降级”和“已经切回但初始旧调度早于降级”的真实遗留；保留切回后首次合法激活的新调度。所有需要先后判断的初始行须明确分类；来源缺失、重复/矛盾或版本异常使本迁移事务失败，不得静默跳过 | owner-created predecessor 数据、可信激活 Case version 与 revoke version、切回后首次真实激活对照、异常整事务回滚、upgrade + zero-new replay；不猜时间顺序 |
+| P4-SW-06 | 沿用 RLS / 最小权限及固定锁序。consumer 无 app/PUBLIC EXECUTE、无新 table DML / Queue Admin 权限，不替 actor 授权 | 真实 ACL / FORCE RLS / 无上下文 / 跨 Family / 两序列并发 / 原 guard 回归 |
+
+**普通未结**在当前实际表里指尚为 SCHEDULED 的 ordinary REVIEW / USER_INITIATED_RETURN 调度；包括已到期但未取消的待执行调度，不能因为 due_at 已过而留下补发通路。已 cancelled 历史不可重写；completed/failed/cancelled 等终态 job 不复活。
+
+#### P4-SW-05 的有限历史判定
+
+- 当前仍非 primary：受锁 Case/Family 的所有 ordinary SCHEDULED 应取消，不要求历史 validation 或专业 proof 当前仍有效。
+- 当前 primary 的已交初始 producer（revision=1 / CAREGIVER_PLAN_ACTIVATED）：Schedule/Plan/validation 的 Case、Family、owner 与唯一 activation event 的 exact Plan ID、Plan version、hash、validationId、parent confirmation 必须一致。activation event 的 `metadata.version` 是 **Plan version**，不是 Case version。
+- `validation_basis.caseVersion` 与所有参与判断的 revoke version 必须为 JSON 数值正整数且在 Case 整数域内；安全计算 `activationCaseVersion = validationCaseVersion + 1`，不得溢出或大于当前 Case.version。存在更晚 revoke 则 CANCEL；只有更早 revoke 或没有后继 revoke 才 KEEP；相等、越界、缺失、重复/矛盾来源均 ERROR。
+- 所有需先后判断的候选先完成上述分类，ERROR 使整个新迁移事务失败并报告具体 Case/Schedule 范围；不能用 inner JOIN、NULL 比较、当前 proof liveness 或时间戳把异常静默漏成 KEEP。未合入的新 producer 不作为当前前置；真实 Main 引入时只定向重核受影响历史范围。
+- 保留对照固定为独立 Case 经现有 `activeFixture(false)` 到 OPEN/PLANNING + DRAFT，合法切走/切回，以响应当前版本和新 key 重新 feasibility，再 exact Plan version/hash confirm 后首次产生的 Schedule/job；不把旧 ACTIVE Case 管理员改回 PLANNING，不依赖 #370 cycle。此路径尚未执行，结果 **NOT VERIFIED**。
+
+### 不在范围
+
+问题 1 / R-01 的语义调整、#370 的 Review Complete 和 017 性能前置、F-01/F-02、R-02；Worker / 通知发送 / 新联系渠道；自动 Plan 恢复、任务暂停、专业规则或 Gold、新 Consent / authorization / Case action、RAG / 模型 / SDK / 依赖、V2–V5。
+
+### 未闭门禁
+
+[081 正式保留与准入裁决](https://github.com/pyxm1618/xiaoshuyin/issues/394#issuecomment-7570827962)已确定 `db/migrations/081_phase4_primary_switch_followups.sql` 的唯一 Phase 4 EXACT 归属。有限 Spec Freeze、正式 Audit 1 与 Planning Freeze 以本准入 PR 的阶段记录为准。实施须等独立 Mode B PR-1 合入生效及 Owner 开发授权。原 RED 有效不意味着可以直接编码。问题 1 / R-01 的语义阻塞不牵连本项已明文批准的取消义务。
