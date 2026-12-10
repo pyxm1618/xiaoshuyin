@@ -9,6 +9,7 @@ import {
   ConfirmPhoneUseContractRequest,
   CreatePhoneUseRoleplayRequest,
   CreatePhoneUseRoleplayTurnRequest,
+  PhoneUseContractCurrentVersionsQuery,
   PhoneUseContractCurrentVersionsResponse,
   PhoneUseContractDto,
   PhoneUseContractExamplesResponse,
@@ -123,13 +124,18 @@ export function registerDigitalUsePhoneContractRoutes(
    operationId: 'getCurrentPhoneUseContractVersions',
    summary: 'Read the authorized active agreement and its current open revision',
    tags: TAGS, security: BEARER_SECURITY, params: CaseParams,
+   querystring: PhoneUseContractCurrentVersionsQuery,
    response: { 200: PhoneUseContractCurrentVersionsResponse, ...Errors },
   },
  }, async (req, reply) => {
   const actor = actorOf(req);
   const caseId = caseIdOf((req.params as { id: string }).id);
   const familyId = await resolveFamily(pool, actor.accountId, actor.personId);
-  return reply.status(200).send(await getPhoneUseContractCurrentVersions(pool, { actor, familyId, caseId }));
+  const includeChildConfirmationContext =
+   PhoneUseContractCurrentVersionsQuery.parse(req.query).include === 'CHILD_CONFIRMATION_CONTEXT';
+  const versions = await getPhoneUseContractCurrentVersions(pool, { actor, familyId, caseId, includeChildConfirmationContext });
+  if (includeChildConfirmationContext) reply.header('Cache-Control', 'private, no-store');
+  return reply.status(200).send(versions);
  });
 
  app.post('/api/v1/cases/:id/digital-use/contract/drafts',{

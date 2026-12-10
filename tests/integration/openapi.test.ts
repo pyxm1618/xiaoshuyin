@@ -199,6 +199,10 @@ const FROZEN_SCHEMAS = [
   'PhoneUseRoleplayHoldResponse',
   'PhoneUseContractRuntimeError',
   'A2001FirstAnswerUnavailableError',
+  'CaseRecurrenceError',
+  'CaseRecurrenceNotFound',
+  'CreateCaseRecurrenceReceipt',
+  'CreateCaseRecurrenceRequest',
 ];
 
 describe('OpenAPI Contract (T066 / F5)', () => {
@@ -250,6 +254,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       'GET /api/v1/cases/{id}',
       'GET /api/v1/cases/{id}/return-summary',
       'POST /api/v1/cases/{id}/close',
+      'POST /api/v1/cases/{id}/recurrences',
       'GET /api/v1/cases/{id}/referrals',
       'POST /api/v1/cases/{id}/referrals',
       'POST /api/v1/cases/{id}/referrals/{referralId}/accept',
@@ -338,7 +343,10 @@ describe('OpenAPI Contract (T066 / F5)', () => {
     expect(responseType(current)).toEqual(dto);
     expect(spec.paths[`${current}/versions`].get).toMatchObject({
       operationId: 'getCurrentPhoneUseContractVersions',
-      parameters: [{ $ref: '#/components/parameters/CaseId' }],
+      parameters: [
+        { $ref: '#/components/parameters/CaseId' },
+        { name: 'include', in: 'query', required: false, schema: { type: 'string', const: 'CHILD_CONFIRMATION_CONTEXT' } },
+      ],
       security: [{ bearerAuth: [] }],
     });
     expect(responseType(`${current}/versions`)).toEqual({
@@ -347,6 +355,9 @@ describe('OpenAPI Contract (T066 / F5)', () => {
     const schema = spec.components.schemas.PhoneUseContractCurrentVersionsResponse;
     expect(schema.required).toEqual(['activeVersion', 'openRevision']);
     expect(schema.additionalProperties).toBe(false);
+    expect(schema.properties.expectedCaseVersion).toEqual({
+      anyOf: [{ type: 'integer', minimum: 1, maximum: 2147483647 }, { type: 'null' }],
+    });
     expect(schema.properties.openRevision).toEqual({ anyOf: [dto, { type: 'null' }] });
     const [active, absent] = schema.properties.activeVersion.anyOf;
     expect(absent).toEqual({ type: 'null' });
@@ -468,6 +479,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       '/api/v1/cases/{id}',
       '/api/v1/cases/{id}/return-summary',
       '/api/v1/cases/{id}/close',
+      '/api/v1/cases/{id}/recurrences',
       // T007 frozen feedback contract, not Review or GET checkins.
       '/api/v1/cases/{id}/tasks',
       '/api/v1/cases/{id}/followups',

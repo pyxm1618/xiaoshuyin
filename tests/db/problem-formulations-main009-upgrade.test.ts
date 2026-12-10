@@ -450,6 +450,10 @@ async function assertUnionConstraints(
     "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = '083_case_caregiver_closure.sql') AS applied",
   );
   const closureEvents = closureMigration!.applied ? ['CASE_CLOSED'] : [];
+  const { rows: [recurrenceMigration] } = await client.query<{ applied: boolean }>(
+    "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = '085_case_recurrence.sql') AS applied",
+  );
+  const recurrenceApplied = recurrenceMigration?.applied === true;
 
   const { rows: [referralMigration] } = await client.query<{ applied: boolean }>(
     "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = '079_referral_foundation.sql') AS applied"
@@ -634,6 +638,7 @@ async function assertUnionConstraints(
     ...(reviewApplied ? phase4ReviewCommands : []),
     ...(await phase4ReviewCompletionApplied(client) ? phase4ReviewCompletionCommands : []),
     ...(closureMigration!.applied ? ['CASE_CLOSE'] : []),
+    ...(recurrenceApplied ? ['CASE_CREATE_RECURRENCE'] : []),
     ...(referralApplied ? REFERRAL_COMMANDS : []),
     ...(includeSlice17
       ? [
@@ -682,6 +687,7 @@ async function assertUnionConstraints(
     expect(keyRepresentation).not.toContain("'DIGITAL_USE_NODE_RESPONSE'");
   }
   if (closureMigration!.applied) expect(keyRepresentation).toContain("'CASE_CLOSE'");
+  expect(literalsOf(keyRepresentation).includes('CASE_CREATE_RECURRENCE')).toBe(recurrenceApplied);
   expect(keyRepresentation).toContain('idempotency_key_bytes IS NOT NULL');
 }
 

@@ -48,12 +48,17 @@ export const PhoneUseContractExecution = z.discriminatedUnion('status', [
 ]);
 export type PhoneUseContractExecutionType = z.infer<typeof PhoneUseContractExecution>;
 
+export const PhoneUseContractCurrentVersionsQuery = z.strictObject({
+  include: z.literal('CHILD_CONFIRMATION_CONTEXT').optional(),
+});
+
 export const PhoneUseContractCurrentVersionsResponse = z.strictObject({
   activeVersion: z.strictObject({
     contract: PhoneUseContractDto,
     execution: PhoneUseContractExecution,
   }).nullable(),
   openRevision: PhoneUseContractDto.nullable(),
+  expectedCaseVersion: z.number().int().min(1).max(PG_INTEGER_MAX).nullable().optional(),
 });
 
 export const SavePhoneUseContractDraftRequest=z.strictObject({

@@ -239,8 +239,12 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
       'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
       [goalResponsibilityMigration],
     );
+    const { rows: [recurrence] } = await admin.query<{ applied: boolean }>(
+      "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = '085_case_recurrence.sql') AS applied",
+    );
     expect(new Set(values)).toEqual(new Set([
       ...EXPECTED_COMMANDS,
+      ...(recurrence?.applied ? ['CASE_CREATE_RECURRENCE'] : []),
       ...(migration?.applied ? ['GOAL_RESPONSIBILITY_CONFIRM', 'GOAL_RESPONSIBILITY_RETRACT'] : []),
       ...(gatewayApplied ? ['CASE_SELECT_INTERVENTION', 'CASE_PROPOSE_PLAN'] : []),
       ...(planActivation ? phase4PlanActivationCommands : []),
