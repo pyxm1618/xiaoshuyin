@@ -12,6 +12,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { verifyToken } from '../auth/session-token.js';
 import { hasAuthenticatedSessionAuthority } from '../auth/account-authority.js';
+import { withTransactionClient } from '../db/tx.js';
 import type pg from 'pg';
 
 declare module 'fastify' {
@@ -79,9 +80,7 @@ export function createAuthenticate(pool: pg.Pool, sessionSecret: string) {
     }
 
     // Use a transaction to set context and query safely (FR-013)
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN');
+    const actor = await withTransactionClient(pool, async (client) => {
       // Set account context (transaction-bound)
       await client.query(`SELECT set_config('app.account_id', $1, true)`, [payload.accountId]);
       await client.query(`SELECT set_config('app.purpose', 'SELF_IDENTITY', true)`);
@@ -99,7 +98,6 @@ export function createAuthenticate(pool: pg.Pool, sessionSecret: string) {
           payload.epoch
         )
       ) {
-        await client.query('ROLLBACK');
         throw Object.assign(new Error('Invalid session'), {
           statusCode: 401,
           code: 'UNAUTHENTICATED',
@@ -112,18 +110,13 @@ export function createAuthenticate(pool: pg.Pool, sessionSecret: string) {
         [payload.accountId]
       );
 
-      await client.query('COMMIT');
-
-      req.actor = {
+      return {
         accountId: payload.accountId,
         personId: personRows[0]?.id ?? null,
       };
-    } catch (err) {
-      try { await client.query('ROLLBACK'); } catch {}
-      throw err;
-    } finally {
-      client.release();
-    }
+    });
+
+    req.actor = actor;
   };
 }
 

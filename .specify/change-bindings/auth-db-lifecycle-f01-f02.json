@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "changeId": "auth-db-lifecycle-f01-f02",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "001-family-identity-core",
+      "specPath": "specs/001-family-identity-core",
+      "implementationPaths": ["apps/server/api/src/routes/auth.ts"]
+    },
+    {
+      "feature": "fe002-upstream-integration-readiness",
+      "specPath": "specs/fe002-upstream-integration-readiness",
+      "implementationPaths": ["apps/server/api/src/plugins/auth.ts"]
+    }
+  ]
+}

@@ -2613,6 +2613,19 @@
       }
     },
     {
+      "id": "phase4-primary-switch-followup-cancellation",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/081_phase4_primary_switch_followups.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
       "id": "family-memory-reader-policy-currentness-migration-082",
       "match": {
         "kind": "EXACT",
