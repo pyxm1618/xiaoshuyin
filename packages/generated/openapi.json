@@ -26334,6 +26334,15 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/CaseId"
+          },
+          {
+            "name": "include",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "const": "CHILD_CONFIRMATION_CONTEXT"
+            }
           }
         ],
         "responses": {
@@ -42347,6 +42356,18 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/PhoneUseContractDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expectedCaseVersion": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
               },
               {
                 "type": "null"

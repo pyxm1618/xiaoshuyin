@@ -4647,7 +4647,7 @@
     ["Slice 15 authority-reconciled A5001/A5002 runtime","T1513 package v2 reassessment appends a new A5001 artifact and never rewrites package v1 history"],
     ["Slice 15 authority-reconciled A5001/A5002 runtime","T1513 re-entry appends/supersedes A5001 history without destructive overwrite"]
   ] },
-  "tests/integration/digital-use-runtime-hardening.test.ts": { "sourceSha256": "bc7606db0d9a539fb6f446543ad76ae17264c7c8dd052e8c68054959a0ed48fa", "cases": [
+  "tests/integration/digital-use-runtime-hardening.test.ts": { "sourceSha256": "fdefb836632ece1003e737adfd83b0f9ca5457fd6b1d6cacc77aadf475ab8f45", "cases": [
     ["T1218 Digital Use runtime hardening","A2 ACTIVE NEEDS_REVIEW blocks every execution branch and recovers unchanged same-version authority"],
     ["T1218 Digital Use runtime hardening","A4003 approved test content plus unavailable production adapter remains recoverable HOLD"],
     ["T1218 Digital Use runtime hardening","A4003 fails closed as recoverable HOLD when Professional Content authority is unassigned"],
@@ -4745,7 +4745,7 @@
     ["T1218 Digital Use runtime hardening","serializes duplicate TIMELINE artifact revisions under concurrent inserts"],
     ["T1218 Digital Use runtime hardening","serializes mutually-exclusive A2004 branch responses to exactly one legal next node"]
   ] },
-  "tests/integration/digital-use-vertical-convergence.test.ts": { "sourceSha256": "7a8395e687be83e9dcc7f45d76be7d13dfd2e104acefe5643f2a86f25535c3fc", "cases": [
+  "tests/integration/digital-use-vertical-convergence.test.ts": { "sourceSha256": "1a168afda47ddc076d01e710a3db60c927e7289df20fd3d805fb0c56370e3592", "cases": [
     ["Digital Use vertical convergence","Golden E2E reaches real authority boundary without business-state fabrication"],
     ["Digital Use vertical convergence","T1 canonical deterministic E2E reaches PLANNING only through formal ConfirmGoal"],
     ["Digital Use vertical convergence","exposes every formal Phone Contract / Roleplay runtime route in canonical OpenAPI and keeps malformed requests at 422"],
@@ -5452,10 +5452,11 @@
     ["Generated OpenAPI — Slice 4 participation surface","keeps the frozen state enum"],
     ["Generated OpenAPI — Slice 4 participation surface","public invite projection excludes private identifiers"]
   ] },
-  "tests/integration/openapi-runtime-drift.test.ts": { "sourceSha256": "b5d7f338de65a1b316934858e3390e383629d8fa9dab6dcafa7d1c33e652e080", "cases": [
+  "tests/integration/openapi-runtime-drift.test.ts": { "sourceSha256": "9ce3297bcf333503ebab5e1094203233c56da414acd6f27f4c61258d2a75c254", "cases": [
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","B04-38-C publishes a non-any A1001 input component without narrowing generic responses"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Case operations stay mechanically aligned"],
-    ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"]
+    ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"],
+    ["Runtime route status == generated OpenAPI status (MEDIUM-01)","aligns the child confirmation query and optional Case version with the live route schema"]
   ] },
   "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "0b18602956a0b74128c5d212f6482da700303012e5ce257443f628737c144280", "cases": [
     ["007 timestamp pattern integrity (S7-II-M02)","accepts a real success timestamp in both schemas"],
@@ -5473,7 +5474,7 @@
     ["OpenAPI semantic normalizer (T097)","keeps const-only, nullable+const and a true null union pairwise distinct"],
     ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "6fb732aa89166216e9cf2655ad7ba7c8a6e3106dc5703b29c0bdae3b5e4ff55d", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "287f9634a24ad8b188e1de32ccc14d7980ab53b4c8cb93e6682f65bc60871031", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],
