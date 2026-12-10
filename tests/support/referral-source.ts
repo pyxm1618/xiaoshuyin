@@ -12,6 +12,7 @@ import {
   createPersistedReferralResourceSource,
   hashPayload,
   type ReferralEvidenceRef,
+  type ReferralEvidenceRequest,
   type ReferralEvidenceSource,
   type ReferralResourceSource,
 } from '@xiaoshuyin/domain';
@@ -363,6 +364,7 @@ export async function seedReferralResources(client: FixtureWriter): Promise<void
             AND (e.case_id, e.family_id, e.referral_id, e.resource_id, e.resource_version)
               = (p_case_id, p_family_id, p_referral_id, p_resource_id, p_resource_version)
             AND e.recorded_by = public.app_account_id()
+            AND p_command = ANY(p.allowed_uses)
             AND e.method <> '' AND e.target <> ''
             AND e.occurred_at <= clock_timestamp()
             AND p.use_revoked_at IS NULL AND p.valid_from <= e.occurred_at
@@ -442,26 +444,27 @@ export async function seedReferralOccurrence(
       | { readonly kind: 'NOT_REQUIRED' }
       | { readonly kind: 'REQUIRED'; readonly subjectPersonId: string };
     kind: 'CONTACT' | 'HANDOFF' | 'SEND_ONLY'; outcome: 'UNKNOWN' | 'CONNECTED' | 'FAILED';
+    allowedUses?: readonly ReferralEvidenceRequest['use'][];
   },
 ): Promise<{ reference: ReferralEvidenceRef; permissionId: string }> {
   const id = crypto.randomUUID();
   const permissionId = crypto.randomUUID();
   const { caseId, familyId, referralId, resourceId, resourceVersion, recordedBy, kind, outcome, processing } = scope;
   const subjectPersonId = processing.kind === 'REQUIRED' ? processing.subjectPersonId : null;
-  const allowedUses: string[] = [];
+  const defaultUses: ReferralEvidenceRequest['use'][] = [];
   if (kind === 'CONTACT') {
-    allowedUses.push('RECORD_CONTACTED');
-    if (outcome === 'FAILED') allowedUses.push('MARK_UNREACHABLE');
+    defaultUses.push('RECORD_CONTACTED');
+    if (outcome === 'FAILED') defaultUses.push('MARK_UNREACHABLE');
   }
   if (kind === 'HANDOFF' && outcome === 'CONNECTED') {
-    allowedUses.push('RECORD_CONNECTED', 'VERIFY_CURRENT_HANDOFF');
+    defaultUses.push('RECORD_CONNECTED', 'VERIFY_CURRENT_HANDOFF');
   }
   await client.query(
     `INSERT INTO referral_fixture.occurrence_permissions
        (id, case_id, family_id, resource_id, resource_version, valid_from, valid_until,
         use_revoked_at, subject_person_id, processing_required, allowed_uses)
      VALUES ($1, $2, $3, $4, $5, clock_timestamp() - interval '1 minute', NULL, NULL, $6, $7, $8)`,
-    [permissionId, caseId, familyId, resourceId, resourceVersion, subjectPersonId, processing.kind === 'REQUIRED', allowedUses],
+    [permissionId, caseId, familyId, resourceId, resourceVersion, subjectPersonId, processing.kind === 'REQUIRED', scope.allowedUses ?? defaultUses],
   );
   await client.query(
     `INSERT INTO referral_fixture.occurrences

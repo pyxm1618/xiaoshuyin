@@ -17,6 +17,7 @@ import {
   referralFixtureResource,
   referralTestResourceSource,
   seedReferralResourceScope,
+  seedReferralOccurrence,
   seedReferralResources,
   withdrawReferralTestResource,
 } from '../support/referral-source.js';
@@ -187,6 +188,18 @@ describe('Slice 35 migration 079 physical authority', () => {
     });
     expect(assignment.statusCode, assignment.body).toBe(200);
 
+    const resource = referralFixtureResource('approved-current');
+    const { reference } = await seedReferralOccurrence(migrator, {
+      caseId: target.caseId, familyId: target.familyId, referralId,
+      resourceId: resource.resourceId, resourceVersion: resource.resourceVersion,
+      recordedBy: staff.accountId, processing: { kind: 'NOT_REQUIRED' },
+      kind: 'CONTACT', outcome: 'FAILED', allowedUses: ['MARK_UNREACHABLE'],
+    });
+    const { rows: [occurrence] } = await migrator.query<{ occurred_at: Date }>(
+      'SELECT occurred_at FROM referral_fixture.occurrences WHERE id = $1',
+      [reference.recordId],
+    );
+
     async function observeStaffScope() {
       await appClient.query('BEGIN');
       try {
@@ -220,17 +233,23 @@ describe('Slice 35 migration 079 physical authority', () => {
           actorAccountId: staff.accountId, commandType: 'REFERRAL_RECORD_CONTACTED',
           keyBytes, requestHash: '0'.repeat(64),
         })).toBe(true);
-        await expect(appClient.query(
+        const recordContact = (evidence: typeof reference, occurredAt: string) => appClient.query(
           `SELECT app.write_referral_command(
              'RECORD_CONTACTED', $1, $2, $3, 2, NULL, NULL, NULL, $4, $5, 0, '{}'::uuid[]
            )`,
-          [target.caseId, target.familyId, referralId, JSON.stringify({
-            evidence: {
-              sourceId: 'referral-technical-occurrence-v1', recordId: randomUUID(), recordVersion: '1',
-            },
-            occurredAt: new Date().toISOString(),
-          }), keyBytes],
+          [target.caseId, target.familyId, referralId, JSON.stringify({ evidence, occurredAt }), keyBytes],
+        );
+
+        await appClient.query('SAVEPOINT before_contact');
+        await expect(recordContact(
+          { ...reference, recordId: randomUUID() }, occurrence!.occurred_at.toISOString(),
         )).rejects.toMatchObject({ code: '42501', message: 'REFERRAL_WRITE_SOURCE_REQUIRED' });
+        await appClient.query('ROLLBACK TO SAVEPOINT before_contact');
+
+        // The actual contact attempt exists. Its owner has only admitted this
+        // record for evaluating an unreachable outcome.
+        await expect(recordContact(reference, occurrence!.occurred_at.toISOString()))
+          .rejects.toMatchObject({ code: '42501', message: 'REFERRAL_WRITE_SOURCE_REQUIRED' });
 
       } finally {
         await appClient.query('ROLLBACK');

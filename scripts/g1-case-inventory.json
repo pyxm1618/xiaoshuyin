@@ -2297,7 +2297,7 @@
   "tests/db/problem-formulations-upgrade.test.ts": { "sourceSha256": "841bcc0072fac2126df9ad6199e0d14b714a7cf488219ead9b1bf2f01213557e", "cases": [
     ["slice 8 migration upgrade (populated 001-007)","applies 008 without losing legacy Case/Evidence data"]
   ] },
-  "tests/db/referral.test.ts": { "sourceSha256": "3c51d8f3da9bffa1812744cac28b93647e55d5b6ee90dee1ec8b40307c5b1787", "cases": [
+  "tests/db/referral.test.ts": { "sourceSha256": "3f1399b0901108c47afc64611cdf15043e6273afe91fdbcc9bd070722f062358", "cases": [
     ["Slice 35 migration 079 physical authority","admits a non-member Staff actor through real C3 grants without opening Case or household reads"],
     ["Slice 35 migration 079 physical authority","enforces Family-scoped RLS for referrals and resources"],
     ["Slice 35 migration 079 physical authority","enforces the append-only resource history"],
