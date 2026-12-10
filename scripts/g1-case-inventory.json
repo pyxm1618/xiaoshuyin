@@ -4648,7 +4648,11 @@
     ["Finding #4: Family Alliance actor authorization vs target consent","a valid v1 guardian consent cannot authorize Family Alliance processing"],
     ["Finding #4: Family Alliance actor authorization vs target consent","the Family Alliance gate keeps the target gate and required composition, with no actor-side consent call"]
   ] },
-  "tests/integration/family-memory-policy-cutoff.test.ts": { "sourceSha256": "6bb02b796e70aac4f89c6ce611b3ca78fe3b58c681266824c81c51f4c6cfb8b1", "cases": [
+  "tests/integration/family-memory-policy-cutoff.test.ts": { "sourceSha256": "a732a75c073fc2c443d7c32a18e2ddad7758e50d557dc246b362fab70f340320", "cases": [
+    ["Slice 34 Group A — SQL reader policy currentness","latest distinguishes a current result, an empty result and policy denial"],
+    ["Slice 34 Group A — SQL reader policy currentness","links distinguishes a current result, an empty result and policy denial"],
+    ["Slice 34 Group A — SQL reader policy currentness","lock distinguishes a current result, an empty result and policy denial"],
+    ["Slice 34 Group A — SQL reader policy currentness","refuses to release a locked result after the policy that authorized the read expires"],
     ["Slice 34 Group A — policy cutoff versus row-lock wait","refuses a purge whose row lock wait crosses the technical policy cutoff"]
   ] },
   "tests/integration/family-memory.test.ts": { "sourceSha256": "5b537a726b44a95ef55c616b7c14b903e991d67dd73e864ec3c755f58b66ac65", "cases": [

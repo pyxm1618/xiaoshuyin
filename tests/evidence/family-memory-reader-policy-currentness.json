@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "slice": "034-family-memory-foundation",
+  "scope": "P2-034 SQL reader policy currentness",
+  "recordedAt": "2026-12-10T09:18:20Z",
+  "base": "a8eabca1ea45d141017f154db4825cc30e6a3a96",
+  "admissionPr": 398,
+  "migrationBlobs": {
+    "078": "35495fe0cf5250f7fcc2b19596e28c4c2a707ae7",
+    "082": "e6a11ae78637db369b421f74d0aea362d0e18ec8"
+  },
+  "environment": {
+    "database": "Disposable PostgreSQL 18.7 with pgvector 0.8.7",
+    "toolchain": "Node 26.7.0, Bun 1.4.2, Vitest 3.2.7",
+    "roles": "xiaoshuyin_app for reads, xiaoshuyin_migrator for owner and migration operations, postgres only for test orchestration and observation",
+    "records": "Synthetic A1001 owner-created source, memory and link. Test-only A-TECH-v1 Policy published through the 010 owner."
+  },
+  "observations": {
+    "baseline": "Static inspection only. All three 078 readers pass transaction_timestamp() into the Policy helper. No pre-fix runtime reproduction was performed.",
+    "readers": "Each SQL reader returned one row for an admitted Memory and no rows for a missing scoped identity under a current Policy. A policy change effective during the same transaction returned FAMILY_MEMORY_POLICY_BLOCKED for each reader after the database clock passed the cutoff.",
+    "lockRelease": "Observed the app backend waiting for the row lock before cutoff in pg_stat_activity. After the database clock passed cutoff, releasing the blocker yielded FAMILY_MEMORY_POLICY_STALE, although the successor Policy allowed a new read.",
+    "exactEquality": "The implemented predicate rejects release_clock >= policy_until. Runtime verification sampled before and after cutoff.",
+    "fresh": "Canonical runner applied 76 migrations in an empty PG18 database.",
+    "upgrade": "Canonical runner applied only 082 over 75 migrations. All predecessor ledger rows and the reader OIDs, owners, privileges, security modes, search paths and signatures matched before and after. A separate owner-seeded PG18 upgrade preserved the full synthetic memory and source-link rows.",
+    "atomicity": "A temporary scratch copy of 082 with an injected failing SQL statement rolled back all three rewritten function bodies and left no 082 ledger entry. The canonical 082 then applied normally.",
+    "replay": "Canonical runner applied 0 new migrations over the upgraded PG18 database."
+  },
+  "verification": {
+    "targetedCommand": "bunx vitest run --allowOnly=false tests/integration/family-memory-policy-cutoff.test.ts tests/db/family-memory.test.ts tests/integration/family-memory.test.ts tests/architecture/family-memory-boundary.test.ts tests/db/migration-atomicity.test.ts tests/db/migration-repro.test.ts tests/db/rls.test.ts",
+    "targetedResult": "7 files, 80 tests passed",
+    "engineeringCommands": {
+      "bun run db:evidence": "PASS",
+      "bun run typecheck": "PASS",
+      "bun run guard:static": "PASS",
+      "bun run openapi:check": "PASS"
+    },
+    "formalCandidateEvidence": "Pending exact-head CI, Governance, both G1 shards, Canonical and independent limited Audit 2. Final evidence binds the actual PR Head and tested Tree in the PR record."
+  }
+}
