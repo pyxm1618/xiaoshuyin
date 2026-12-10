@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 2,
+  "changeId": "017-professional-publication-row-estimate-084",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "017-professional-knowledge-foundation",
+      "specPath": "specs/017-professional-knowledge-foundation",
+      "implementationPaths": [
+        "db/migrations/084_professional_publication_use_row_estimate.sql"
+      ]
+    }
+  ]
+}
