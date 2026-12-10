@@ -369,3 +369,98 @@ it('returns CASE_NOT_OPEN without writes for a current primary in LOST_CONTACT',
   expect((await response.json()).code).toBe('CASE_NOT_OPEN');
   expect(await snapshot()).toEqual(before);
 });
+
+it.each(['reviews', 'business_audit_events'] as const)(
+  'rolls back a closure whose signing key expires while waiting on %s',
+  async relation => {
+    const adult = await loginWithLabel(app, randomUUID());
+    const label = randomUUID();
+    expect((await createFamily(app, adult.token, label)).statusCode).toBe(201);
+    const created = await createCase(app, adult.token, label);
+    expect(created.statusCode).toBe(201);
+    const { id, version } = created.json();
+    const gate = new pg.Client({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] });
+    await gate.connect();
+    const requestKey = randomUUID();
+    const keyId = `closure-rotation-${randomUUID()}`;
+    const key = randomBytes(32);
+    let pending: ReturnType<typeof submit> | undefined;
+    try {
+      await gate.query('BEGIN');
+      const { rows: [backend] } = await gate.query('SELECT pg_backend_pid() AS pid');
+      await gate.query(`LOCK TABLE public.${relation} IN ACCESS EXCLUSIVE MODE`);
+      const { rows: [validity] } = await admin.query(
+        `INSERT INTO app.caregiver_draft_commit_keys(key_id, secret, accept_until)
+         VALUES ($1, $2, clock_timestamp() + interval '3 seconds') RETURNING accept_until`, [keyId, key],
+      );
+      vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY_ID', keyId);
+      vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY', key.toString('hex'));
+      pending = submit(id, adult.token, { reason: 'USER_WITHDREW' }, version, requestKey);
+
+      let verifiedWait = false;
+      for (let attempt = 0; attempt < 100 && !verifiedWait; attempt += 1) {
+        const { rowCount } = await admin.query(`SELECT 1 FROM pg_stat_activity
+          WHERE usename='xiaoshuyin_app' AND $1=ANY(pg_blocking_pids(pid))
+            AND query LIKE 'SELECT app.commit_caregiver_case_closure(%'
+            AND clock_timestamp() < $2`, [backend.pid, validity.accept_until]);
+        verifiedWait = rowCount === 1;
+        if (!verifiedWait) await pause(10);
+      }
+      expect(verifiedWait).toBe(true);
+
+      const { rows: [clock] } = await admin.query(
+        'SELECT greatest(0, ceil(extract(epoch FROM ($1::timestamptz - clock_timestamp())) * 1000))::int AS remaining',
+        [validity.accept_until],
+      );
+      await pause(clock.remaining + 15);
+      expect((await admin.query('SELECT clock_timestamp() >= $1 AS expired', [validity.accept_until])).rows[0].expired).toBe(true);
+      await gate.query('COMMIT');
+      const expired = await pending;
+      expect(expired.status).toBe(500);
+      const { rows: [state] } = await admin.query(`SELECT status, phase, is_primary, version,
+        (SELECT count(*)::int FROM app.case_caregiver_closures WHERE case_id=$1) AS facts,
+        (SELECT count(*)::int FROM case_events WHERE case_id=$1 AND event_type='CASE_CLOSED') AS events,
+        (SELECT count(*)::int FROM business_audit_events WHERE resource_id=$1 AND event_type='CASE_CLOSED') AS audits,
+        (SELECT count(*)::int FROM idempotency_keys WHERE actor_account_id=$2 AND command_type='CASE_CLOSE') AS receipts
+        FROM cases WHERE id=$1`, [id, adult.accountId]);
+      expect(state).toEqual({ status: 'OPEN', phase: created.json().phase, is_primary: true, version,
+        facts: 0, events: 0, audits: 0, receipts: 0 });
+    } finally {
+      await gate.query('ROLLBACK');
+      await gate.end();
+      if (pending) await pending;
+      vi.unstubAllEnvs();
+    }
+    const retried = await submit(id, adult.token, { reason: 'USER_WITHDREW' }, version, requestKey);
+    expect(retried.status).toBe(200);
+    expect(await retried.json()).toMatchObject({ caseId: id, caseVersion: version + 1 });
+  },
+);
+
+it('settles with a still-accepted retiring key and replays the same receipt with the current key', async () => {
+  const adult = await loginWithLabel(app, randomUUID());
+  const label = randomUUID();
+  expect((await createFamily(app, adult.token, label)).statusCode).toBe(201);
+  const created = await createCase(app, adult.token, label);
+  expect(created.statusCode).toBe(201);
+  const { id, version } = created.json();
+  const requestKey = randomUUID();
+  const decision = { reason: 'USER_WITHDREW' };
+  const retiringId = `closure-retiring-${randomUUID()}`;
+  const retiringKey = randomBytes(32);
+  await admin.query(`INSERT INTO app.caregiver_draft_commit_keys(key_id, secret, accept_until)
+    VALUES ($1, $2, clock_timestamp() + interval '10 seconds')`, [retiringId, retiringKey]);
+  let receipt: unknown;
+  try {
+    vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY_ID', retiringId);
+    vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY', retiringKey.toString('hex'));
+    const committed = await submit(id, adult.token, decision, version, requestKey);
+    expect(committed.status).toBe(200);
+    receipt = await committed.json();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  const replay = await submit(id, adult.token, decision, version, requestKey);
+  expect(replay.status).toBe(200);
+  expect(await replay.json()).toEqual(receipt);
+});

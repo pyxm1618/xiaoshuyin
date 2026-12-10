@@ -58,7 +58,10 @@
     ],
     "observedSettlement": "One closed fact, Case version advance, event, audit, and receipt. Same-key recovery after rejected COMMIT and lost COMMIT acknowledgement.",
     "observedFollowup": "An owner-activated schedule and its claimed active job wait on a real job lock, roll back on job-write failure, and settle cancelled on authorized retry. The unrelated Case stays unchanged.",
-    "observedOrdering": "Both PostgreSQL write orders exercised for closure against switch, activation and opening Review. Confirmed Safety and closure precedence through the actual Safety owner as ordered commands."
+    "observedOrdering": "Both PostgreSQL write orders exercised for closure against switch, activation and opening Review. Confirmed Safety and closure precedence through the actual Safety owner as ordered commands.",
+    "observedSigningKeyCutoff": "A normal household request waits inside the signed gateway on a real Review relation lock and, separately, on the audit relation after the Case write. Both pass the key acceptance cutoff while waiting, then return no success and leave the Case, closure fact, event, audit and receipt unchanged. The same request key can settle once with an accepted signing key.",
+    "observedLostContact": "A normal household request for an existing LOST_CONTACT primary gets 409 CASE_NOT_OPEN with no Case, schedule, closure fact, event, audit or receipt changes.",
+    "targetedRegression": "140 tests passed across 14 files on a fresh isolated database. The additional accepted retiring-key receipt test then passed in the entire 14-test closure integration file. Migration 083 applied with the full 78-migration chain and replay added zero migrations."
   },
   "handoff": {
     "caseState": "Existing Case list/detail/return-summary with current authorization.",

@@ -65,7 +65,7 @@ CREATE TABLE app.case_caregiver_closures (
   audit_event_id uuid UNIQUE NOT NULL,
   transaction_id xid8 NOT NULL,
   session_expires_at timestamptz NOT NULL,
-  envelope_expires_at timestamptz NOT NULL,
+  trusted_write_expires_at timestamptz NOT NULL,
   FOREIGN KEY (case_id, family_id) REFERENCES public.cases(id, family_id) ON DELETE RESTRICT
 );
 ALTER TABLE app.case_caregiver_closures ENABLE ROW LEVEL SECURITY;
@@ -112,6 +112,7 @@ BEGIN
         AND f.expected_case_version = OLD.version AND f.case_version = NEW.version
         AND f.transaction_id = pg_current_xact_id() AND f.previous_phase = OLD.phase
         AND f.session_expires_at > clock_timestamp()
+        AND f.trusted_write_expires_at > clock_timestamp()
     ) THEN RETURN NEW; END IF;
   RAISE EXCEPTION 'CASE_CLOSURE_AUTHORITY_REQUIRED' USING ERRCODE = '42501';
 END
@@ -222,8 +223,8 @@ BEGIN
   IF fact.session_expires_at <= clock_timestamp() THEN
     RAISE EXCEPTION 'CASE_CLOSURE_SESSION_EXPIRED' USING ERRCODE = 'C3601';
   END IF;
-  IF fact.envelope_expires_at <= clock_timestamp() THEN
-    RAISE EXCEPTION 'CASE_CLOSURE_ENVELOPE_EXPIRED' USING ERRCODE = '42501';
+  IF fact.trusted_write_expires_at <= clock_timestamp() THEN
+    RAISE EXCEPTION 'CASE_CLOSURE_TRUSTED_WRITE_EXPIRED' USING ERRCODE = '42501';
   END IF;
   RETURN NULL;
 END
@@ -321,10 +322,12 @@ BEGIN
     AND cp.verified_source IS NOT NULL AND cp.effective_at <= clock_timestamp()
   FOR SHARE OF f,m,cp;
   IF NOT FOUND THEN RAISE EXCEPTION 'CASE_CLOSURE_SCOPE_UNAVAILABLE' USING ERRCODE = 'C3602'; END IF;
-  IF expires_at <= clock_timestamp() OR key_deadline <= clock_timestamp() THEN
+  -- Bind the verified command to the locked key's acceptance window.
+  expires_at := least(expires_at, coalesce(key_deadline, expires_at));
+  IF expires_at <= clock_timestamp() THEN
     RAISE EXCEPTION 'CASE_CLOSURE_ENVELOPE_EXPIRED' USING ERRCODE = '42501';
   END IF;
-  RETURN envelope;
+  RETURN envelope || jsonb_build_object('trustedWriteExpiresAt', expires_at);
 END
 $verify$;
 REVOKE ALL ON FUNCTION app.verify_caregiver_closure_envelope(text,text,bytea) FROM PUBLIC, xiaoshuyin_app;
@@ -340,6 +343,7 @@ DECLARE
   target_case_id uuid := (envelope->>'caseId')::uuid;
   expected_version integer := (envelope->>'expectedCaseVersion')::integer;
   session_expires_at timestamptz := (envelope->>'sessionExpiresAt')::timestamptz;
+  trusted_write_expires_at timestamptz := (envelope->>'trustedWriteExpiresAt')::timestamptz;
   has_review_candidate boolean;
   receipt jsonb;
 BEGIN
@@ -378,18 +382,24 @@ BEGIN
     SELECT 1 FROM public.reviews r WHERE r.family_id = kase.family_id AND r.case_id = kase.id
       AND r.outcome_candidate IS NOT NULL
   ) INTO has_review_candidate;
+  IF session_expires_at <= clock_timestamp() THEN
+    RAISE EXCEPTION 'CASE_CLOSURE_SESSION_EXPIRED' USING ERRCODE = 'C3601';
+  END IF;
+  IF trusted_write_expires_at <= clock_timestamp() THEN
+    RAISE EXCEPTION 'CASE_CLOSURE_TRUSTED_WRITE_EXPIRED' USING ERRCODE = '42501';
+  END IF;
   INSERT INTO app.case_caregiver_closures (
     case_id, family_id, expected_case_version, case_version, closure_reason, outcome,
     outcome_basis, decision_basis, requested_by_account_id, requested_by_person_id, actor_source,
     closed_at, previous_phase, request_hash, idempotency_slot_id, case_event_id, audit_event_id,
-    transaction_id, session_expires_at, envelope_expires_at
+    transaction_id, session_expires_at, trusted_write_expires_at
   ) VALUES (
     kase.id, kase.family_id, kase.version, kase.version + 1, 'USER_WITHDREW', 'UNKNOWN',
     jsonb_build_object('state', 'NO_APPROVED_OUTCOME_SOURCE', 'reviewCandidatePresent', has_review_candidate),
     jsonb_build_object('decision', 'USER_WITHDREW', 'requestHash', slot.request_hash),
     public.app_account_id(), public.app_person_id(), 'AUTHENTICATED_CAREGIVER_DECISION',
     date_trunc('milliseconds', clock_timestamp()), kase.phase, slot.request_hash, slot.id, uuidv7(), uuidv7(),
-    pg_current_xact_id(), session_expires_at, (envelope->>'expiresAt')::timestamptz
+    pg_current_xact_id(), session_expires_at, trusted_write_expires_at
   ) RETURNING * INTO fact;
 
   UPDATE public.cases SET status = 'CLOSED', phase = 'CLOSED', is_primary = false,

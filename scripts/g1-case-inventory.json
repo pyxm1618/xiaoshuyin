@@ -3795,7 +3795,7 @@
     ["Cross-Family Authorization (T061)","T061: non-manager member PATCHing member → 403"],
     ["Cross-Family Authorization (T061)","T061: non-manager member creating member → 403"]
   ] },
-  "tests/integration/case-caregiver-closure.test.ts": { "sourceSha256": "317854d50a57845b805ea0fda16ee4fdaeeef5efa96c2cc0631201a0679d2275", "cases": [
+  "tests/integration/case-caregiver-closure.test.ts": { "sourceSha256": "268267ff82b64a54e3079c502814328b016164c76df8caad3947b0e666c6be83", "cases": [
     ["closes a current primary exactly once, rejects stale and foreign requests, and preserves authorized history"],
     ["guards ordinary runtime mutations and reserves no durable pending closure slot"],
     ["keeps Safety and closure outcomes distinct when CLOSURE_FIRST"],
@@ -3806,6 +3806,9 @@
     ["rejects an alternate reason or client-supplied Outcome through the real route"],
     ["requires authentication before inspecting the request body"],
     ["returns CASE_NOT_OPEN without writes for a current primary in LOST_CONTACT"],
+    ["rolls back a closure whose signing key expires while waiting on business_audit_events"],
+    ["rolls back a closure whose signing key expires while waiting on reviews"],
+    ["settles with a still-accepted retiring key and replays the same receipt with the current key"],
     ["withholds the receipt and ETag if its session expires during HTTP serialization"]
   ] },
   "tests/integration/case-primary-switch-atomicity.test.ts": { "sourceSha256": "c20bb56dcdee3116d11b0a6924c61a783d16bae4c44743ca492d34b49e57a30f", "cases": [
