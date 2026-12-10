@@ -180,7 +180,7 @@ function literalCodes(schema: any): string[] {
 }
 
 describe('Generated OpenAPI — Case operations (T078)', () => {
-  it('contains the real Case paths and exactly 43 Case business operations including frozen caregiver feedback, Review, current Goal read, and Case return summary', () => {
+  it('contains the real Case paths and exactly 44 Case business operations including frozen caregiver feedback, Review, current Goal read, and Case return summary', () => {
     const casePaths = Object.keys(spec.paths).filter(
       (p) => p === CASE_PATH_PREFIX || p.startsWith(`${CASE_PATH_PREFIX}/`)
     );
@@ -188,6 +188,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       '/api/v1/cases',
       '/api/v1/cases/{id}',
       '/api/v1/cases/{id}/return-summary',
+      '/api/v1/cases/{id}/close',
       '/api/v1/cases/{id}/referrals',
       '/api/v1/cases/{id}/referrals/{referralId}/accept',
       '/api/v1/cases/{id}/referrals/{referralId}/decline',
@@ -250,6 +251,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'POST /api/v1/cases/{id}/referrals/{referralId}/accept',
       'POST /api/v1/cases/{id}/referrals/{referralId}/decline',
       'POST /api/v1/cases',
+      'POST /api/v1/cases/{id}/close',
       'GET /api/v1/cases/{id}/goals/current',
       'POST /api/v1/cases/{id}/goals',
       'GET /api/v1/cases/{id}/interventions',
@@ -286,12 +288,13 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/rate',
       'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/select',
     ].sort());
-    expect(operations).toHaveLength(43);
+    expect(operations).toHaveLength(44);
   });
 
   it('每个 operation 声明 frozen operationId 与 bearerAuth', () => {
     const expected: Record<string, { op: string; tag?: string }> = {
       'post /api/v1/cases': { op: 'createCase' },
+      'post /api/v1/cases/{id}/close': { op: 'closeCase' },
       'get /api/v1/cases': { op: 'listCases' },
       'get /api/v1/cases/{id}': { op: 'getCase' },
       'get /api/v1/cases/{id}/return-summary': { op: 'getCaseReturnSummary' },
@@ -387,14 +390,16 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
     expect(header.schema).toMatchObject({ type: 'string', minLength: 8, maxLength: 128 });
   });
 
-  it('does not expose /cases/current or non-Slice-7 transition endpoints', () => {
-    for (const forbidden of ['current', 'pause', 'resume', 'close', 'recurrences']) {
-      expect(JSON.stringify(spec.paths)).not.toContain(`/api/v1/cases/${forbidden}`);
+  it('publishes the exact approved Case transition operations and forbids unapproved transitions', () => {
+    expect(spec.paths['/api/v1/cases/current']).toBeUndefined();
+    for (const forbidden of ['pause', 'resume', 'recurrences']) {
+      expect(spec.paths[`/api/v1/cases/{id}/${forbidden}`]).toBeUndefined();
     }
-    // Slice 7 adds exactly one approved transition endpoint.
-    expect(spec.paths['/api/v1/cases/{id}/switch-primary'].post.operationId).toBe(
-      'switchPrimaryCase'
-    );
+    for (const [segment, operationId] of [['switch-primary', 'switchPrimaryCase'], ['close', 'closeCase']]) {
+      const transition = spec.paths[`/api/v1/cases/{id}/${segment}`];
+      expect(Object.keys(transition)).toEqual(['post']);
+      expect(transition.post.operationId).toBe(operationId);
+    }
   });
 
   it('CreateCaseRequest preserves the strict empty body and exposes only the strict ordinary-start mode', () => {
