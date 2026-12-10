@@ -1,3 +1,4 @@
+import { updateHistoricalClosedCase } from '../setup/db.js';
 /**
  * Workline B / Finding #6 — SwitchPrimary must follow the domain switch
  * contract, not the ordinary-progression guard.
@@ -149,10 +150,9 @@ describe('Finding #6 SwitchPrimary status semantics', () => {
   }
 
   async function setStatus(caseId: string, status: string) {
-    await admin.query(
-      `UPDATE cases SET status=$2::case_status WHERE id=$1`,
-      [caseId, status]
-    );
+    const sql = `UPDATE cases SET status=$2::case_status WHERE id=$1`;
+    if (status === 'CLOSED') await updateHistoricalClosedCase(admin, sql, [caseId, status]);
+    else await admin.query(sql, [caseId, status]);
   }
 
   it('promotes a WAITING Case to primary without touching status or phase', async () => {

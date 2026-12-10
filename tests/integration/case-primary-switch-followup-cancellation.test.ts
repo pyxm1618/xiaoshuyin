@@ -1,10 +1,10 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { appendFileSync, cpSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate as nextPoll, setTimeout as waitForClock } from 'node:timers/promises';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
@@ -411,6 +411,59 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
     expect(await snapshot(f)).toEqual(cancelled);
   });
 
+  it('closes an owner-activated primary only after its exact claimed job can be cancelled, and rolls back queue failures', async () => {
+    const unrelated = await activeFixture();
+    const otherBefore = await snapshot(unrelated);
+    const f = await activeFixture();
+    const open = await snapshot(f);
+    const jobId = open.jobs[0].id;
+    await admin.query("UPDATE pgboss.job SET state='active', started_on=clock_timestamp() WHERE id=$1", [jobId]);
+    const before = await snapshot(f);
+    const headers = { ...commandHeaders(f.manager.token), 'if-match': `"case-v${f.caseVersion}"` };
+    const submit = () => request({
+      method: 'POST', url: `/api/v1/cases/${f.caseId}/close`, headers, payload: { reason: 'USER_WITHDREW' },
+    });
+    const removeFault = await installFault('pgboss.job', 'UPDATE OF state',
+      `NEW.id = '${jobId}'::uuid AND NEW.state = 'cancelled'`);
+    try {
+      const failed = await submit();
+      expect(failed.statusCode, failed.body).toBe(500);
+      expect(await snapshot(f)).toEqual(before);
+      expect((await admin.query('SELECT 1 FROM app.case_caregiver_closures WHERE case_id=$1', [f.caseId])).rowCount).toBe(0);
+    } finally {
+      await removeFault();
+    }
+
+    const gate = await admin.connect();
+    let closing: ReturnType<typeof submit> | undefined;
+    try {
+      await gate.query('BEGIN');
+      const { rows: [backend] } = await gate.query('SELECT pg_backend_pid() AS pid');
+      await gate.query('SELECT id FROM pgboss.job WHERE id=$1 FOR UPDATE', [jobId]);
+      closing = submit();
+      await waitForBlockedBackend(backend.pid);
+      expect(await snapshot(f)).toEqual(before);
+      await gate.query('COMMIT');
+      const closed = await closing;
+      expect(closed.statusCode, closed.body).toBe(200);
+      const after = await snapshot(f);
+      expect(after.schedules[0]).toMatchObject({ status: 'CANCELLED', cancelled_at: expect.any(String) });
+      expect(after.jobs[0]).toMatchObject({ state: 'cancelled', completed_on: expect.any(String) });
+      expect(after.cases.find((row: { id: string }) => row.id === f.caseId))
+        .toMatchObject({ status: 'CLOSED', phase: 'CLOSED', is_primary: false, version: f.caseVersion + 1 });
+      for (const field of ['plans', 'tasks', 'interventions']) expect(after[field]).toEqual(before[field]);
+      const replay = await submit();
+      expect(replay.statusCode, replay.body).toBe(200);
+      expect(replay.json()).toEqual(closed.json());
+      expect(await snapshot(f)).toEqual(after);
+      expect(await snapshot(unrelated)).toEqual(otherBefore);
+    } finally {
+      await gate.query('ROLLBACK');
+      gate.release();
+      if (closing) await closing;
+    }
+  });
+
   it('cancels only exact live queue jobs and leaves all mismatched, terminal and other Family rows untouched', async () => {
     const unrelated = await activeFixture();
     const unrelatedBefore = await snapshot(unrelated);
@@ -555,6 +608,49 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
     }
   });
 
+  it.each(['switch', 'activation', 'review'] as const)('serializes closure and %s in both observed write orders', async operation => {
+    for (const closeFirst of [false, true]) {
+      const f = await activeFixture(operation !== 'activation');
+      if (operation === 'activation') await preparePlan(f, f.caseVersion);
+      const candidate = operation === 'switch' ? await createCandidate(f) : null;
+      const close = (version = f.caseVersion) => request({
+        method: 'POST', url: `/api/v1/cases/${f.caseId}/close`,
+        headers: versionHeaders(f, version), payload: { reason: 'USER_WITHDREW' },
+      });
+      const ordinaryWrite = () => operation === 'switch' && candidate
+        ? switchCase(f, candidate, f.caseId, f.caseVersion)
+        : operation === 'activation' ? confirmPlan(f, f.caseVersion)
+        : request({ method: 'POST', url: `/api/v1/cases/${f.caseId}/reviews`,
+          headers: versionHeaders(f, f.caseVersion), payload: { operation: 'OPEN', planVersionId: f.plan.id } });
+      const { firstResult, secondResult } = closeFirst
+        ? await raceAtCaseWrite(f, 'is_primary', close, ordinaryWrite)
+        : await raceAtCaseWrite(f, operation === 'switch' ? 'is_primary' : 'phase', ordinaryWrite, close);
+      expect(firstResult.statusCode, firstResult.body).toBe(200);
+      expect(secondResult.statusCode, secondResult.body).toBe(409);
+      const { rows: [state] } = await admin.query(
+        'SELECT status, phase, is_primary, version FROM cases WHERE id=$1', [f.caseId],
+      );
+      expect(state.version).toBe(f.caseVersion + 1);
+      if (closeFirst) {
+        expect(state).toMatchObject({ status: 'CLOSED', phase: 'CLOSED', is_primary: false });
+      } else {
+        expect(state.status).toBe('OPEN');
+        if (operation !== 'switch') {
+          const retry = await close(state.version);
+          expect(retry.statusCode, retry.body).toBe(200);
+        }
+      }
+      const after = await snapshot(f);
+      if (closeFirst && operation === 'activation') {
+        expect(after.schedules).toBeNull();
+        expect(after.jobs).toBeNull();
+      } else {
+        expect(after.schedules[0].status).toBe('CANCELLED');
+        expect(after.jobs[0].state).toBe('cancelled');
+      }
+    }
+  });
+
   it('waits for the exact queue job while an identical switch waits for its receipt', async () => {
     const f = await activeFixture();
     const candidateId = await createCandidate(f);
@@ -592,10 +688,36 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
     expect(after.switch_audits).toHaveLength(1);
   });
 
-  async function withPredecessor(run: (runScript: (script: string, migrationsDir?: string) => Promise<{ stdout: string; stderr: string }>) => Promise<void>) {
+  const primarySwitchMigration = '081_phase4_primary_switch_followups.sql';
+  const memoryPolicyMigration = '082_family_memory_reader_policy_currentness.sql';
+  const migrationLedger = async () => (await admin.query<{ row: { filename: string } }>(
+    'SELECT to_jsonb(m) AS row FROM schema_migrations m ORDER BY filename',
+  )).rows;
+
+  async function expectOnlyPrimarySwitchMigrationAdded(previousLedger: Awaited<ReturnType<typeof migrationLedger>>) {
+    expect(previousLedger.some(({ row }) => row.filename === primarySwitchMigration)).toBe(false);
+    const appliedLedger = await migrationLedger();
+    expect(appliedLedger.filter(({ row }) => row.filename !== primarySwitchMigration)).toEqual(previousLedger);
+    expect(appliedLedger.filter(({ row }) => row.filename === primarySwitchMigration)).toEqual([{
+      row: expect.objectContaining({
+        filename: primarySwitchMigration,
+        content_checksum: createHash('sha256').update(readFileSync(join('db/migrations', primarySwitchMigration))).digest('hex'),
+        checksum_origin: 'APPLIED',
+        applied_at: expect.any(String),
+        checksum_bound_at: expect.any(String),
+      }),
+    }]);
+    return appliedLedger;
+  }
+
+  async function withPredecessor(
+    run: (runScript: (script: string, migrationsDir?: string) => Promise<{ stdout: string; stderr: string }>) => Promise<void>,
+    installedSuccessor?: typeof memoryPolicyMigration,
+  ) {
     const database = `p4sw_${randomUUID().replaceAll('-', '')}`;
     const predecessor = mkdtempSync(join(tmpdir(), 'p4sw-predecessor-'));
-    const migration = '081_phase4_primary_switch_followups.sql';
+    const upgrade = join(predecessor, 'upgrade');
+    mkdirSync(upgrade);
     const original = connections();
     const deadline = AbortSignal.timeout(36_000);
     const env = { ...process.env };
@@ -607,7 +729,7 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
     env['CAREGIVER_DRAFT_COMMIT_PROVISIONING_DATABASE_URL'] = env['TEST_ADMIN_DATABASE_URL'];
     env['PROFESSIONAL_KNOWLEDGE_COMMIT_PROVISIONING_DATABASE_URL'] = env['TEST_ADMIN_DATABASE_URL'];
 
-    const runScript = (script: string, migrationsDir = join(process.cwd(), 'db', 'migrations')) =>
+    const runScript = (script: string, migrationsDir = upgrade) =>
       runNode(process.execPath, [script], { env: { ...env, MIGRATIONS_DIR: migrationsDir }, signal: deadline, timeout: 12_000 });
 
     const maintenance = new pg.Client({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'],
@@ -629,9 +751,14 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
         await extensionAdmin.end();
       }
       const allMigrations = readdirSync('db/migrations').filter(file => file.endsWith('.sql'));
-      expect(allMigrations).toContain(migration);
-      for (const file of allMigrations.filter(file => file !== migration)) {
-        cpSync(join('db/migrations', file), join(predecessor, file));
+      expect(allMigrations).toContain(primarySwitchMigration);
+      if (installedSuccessor) expect(allMigrations).toContain(installedSuccessor);
+      // Exercise the 081 edge with its actual predecessors and any explicitly
+      // installed successor. Later migrations may require 081 to exist first.
+      for (const file of allMigrations.filter(file => file <= primarySwitchMigration || file === installedSuccessor)) {
+        const source = join('db/migrations', file);
+        cpSync(source, join(upgrade, file));
+        if (file !== primarySwitchMigration) cpSync(source, join(predecessor, file));
       }
       await runScript('scripts/db-migrate.mjs', predecessor);
       for (const key of ['professional-knowledge-commit', 'caregiver-draft-commit']) {
@@ -719,12 +846,11 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
       expect(oldRevoke).toBeGreaterThan(switchedBack.caseVersion);
       expect(afterDraftDemotion.previousPrimary.version).toBeLessThan(newActivation.json().caseVersion);
 
-      const ledger = async () => (await admin.query('SELECT to_jsonb(m) AS row FROM schema_migrations m ORDER BY filename')).rows;
-      const previousLedger = await ledger();
+      const previousLedger = await migrationLedger();
       const runMigration = () => runScript('scripts/db-migrate.mjs');
       async function expectFailedUpgrade(message: string) {
         await expect(runMigration()).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining(message) });
-        expect(await ledger()).toEqual(previousLedger);
+        expect(await migrationLedger()).toEqual(previousLedger);
         const { rows: [catalog] } = await admin.query(`SELECT
           to_regprocedure('app.consume_primary_switch_followups()') AS consumer,
           to_regprocedure('app.cancel_primary_switch_followups(uuid,uuid,uuid[])') AS helper,
@@ -829,7 +955,7 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
 
       const upgraded = await runMigration();
       expect(upgraded.stdout).toContain('Migration complete: 1 new');
-      expect((await ledger()).slice(0, previousLedger.length)).toEqual(previousLedger);
+      const appliedLedger = await expectOnlyPrimarySwitchMigrationAdded(previousLedger);
       const after = await readStates();
       for (const index of [0, 3, 4]) expect(after[index]).toEqual(before[index]);
       for (const index of [1, 2]) {
@@ -840,10 +966,9 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
         expect(jobs).toEqual([{ ...previousJobs[0], state: 'cancelled', completed_on: schedules[0].cancelled_at }]);
       }
 
-      const appliedLedger = await ledger();
       const replay = await runMigration();
       expect(replay.stdout).toContain('Migration complete: 0 new');
-      expect(await ledger()).toEqual(appliedLedger);
+      expect(await migrationLedger()).toEqual(appliedLedger);
       expect(await readStates()).toEqual(after);
       const caseNames = ['never-switched', 'still-demoted-overdue', 'returned-old-schedule', 'returned-first-activation', 'different-case-same-family'];
       recordObservation('populated-predecessor-upgrade', {
@@ -854,6 +979,30 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
         cases: caseNames.map((caseState, i) => ({ caseState, before: followupState(before[i]), after: followupState(after[i]) })),
       });
     });
+  }, 45_000);
+
+  it('preserves the already-installed 082 ledger row when applying and replaying 081', async () => {
+    await withPredecessor(async runScript => {
+      const f = await activeFixture();
+      await switchAway(f, await createCandidate(f));
+      const before = await snapshot(f);
+      expect(before.schedules[0].status).toBe('SCHEDULED');
+      expect(before.jobs[0].state).toBe('created');
+      const previousLedger = await migrationLedger();
+      expect(previousLedger.some(({ row }) => row.filename === memoryPolicyMigration)).toBe(true);
+
+      const upgraded = await runScript('scripts/db-migrate.mjs');
+      expect(upgraded.stdout).toContain('Migration complete: 1 new');
+      const appliedLedger = await expectOnlyPrimarySwitchMigrationAdded(previousLedger);
+      const after = await snapshot(f);
+      expect(after.schedules[0].status).toBe('CANCELLED');
+      expect(after.jobs[0].state).toBe('cancelled');
+
+      const replay = await runScript('scripts/db-migrate.mjs');
+      expect(replay.stdout).toContain('Migration complete: 0 new');
+      expect(await migrationLedger()).toEqual(appliedLedger);
+      expect(await snapshot(f)).toEqual(after);
+    }, memoryPolicyMigration);
   }, 45_000);
 
 });

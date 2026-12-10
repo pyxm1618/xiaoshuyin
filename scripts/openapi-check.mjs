@@ -80,6 +80,10 @@ const FROZEN_DOCS = [
     ),
   },
   {
+    label: '036-caregiver-case-closure',
+    path: join(ROOT, 'specs', '036-caregiver-case-closure', 'contracts', 'case-closure-api.openapi.yaml'),
+  },
+  {
     label: '008-problem-formulation-core',
     path: join(
       ROOT,
@@ -134,6 +138,10 @@ const FROZEN_DOCS = [
   {
     label: 'phase4-caregiver-execution-feedback',
     path: join(ROOT, 'specs', 'phase4-caregiver-action-plan', 'contracts', 'caregiver-execution-feedback.openapi.yaml'),
+  },
+  {
+    label: '035-referral-foundation',
+    path: join(ROOT, 'specs', '035-referral-foundation', 'contracts', 'referrals-api.openapi.yaml'),
   },
   {
     label: 'phase4-caregiver-review-open-read',
@@ -205,6 +213,20 @@ function resolveLocalRef(value, root) {
   return current ?? value;
 }
 
+function normalizeReferralContract(value, root) {
+  if (Array.isArray(value)) return value.map((entry) => normalizeReferralContract(entry, root));
+  if (!value || typeof value !== 'object') return value;
+  const resolved = resolveLocalRef(value, root);
+  if (resolved !== value) return normalizeReferralContract(resolved, root);
+  return Object.fromEntries(Object.entries(value)
+    .filter(([key]) => key !== 'description' &&
+      !(key === 'pattern' && (value.format === 'uuid' || value.format === 'date-time')))
+    .map(([key, entry]) => [
+      key,
+      key === 'required' && Array.isArray(entry) ? [...entry].sort() : normalizeReferralContract(entry, root),
+    ]));
+}
+
 function collectCollidingSchemaNames(frozenDocs) {
   const firstShapeByName = new Map();
   const collisions = new Set();
@@ -249,6 +271,16 @@ function compareSubset(frozen, generated, label, collidingSchemaNames, options =
 
     if (f.operationId !== g.operationId) {
       fail(`[${label}] ${key}: operationId differs (${f.operationId} vs ${g.operationId})`);
+    }
+    if (label === '035-referral-foundation' && !equal(f.security, g.security)) {
+      fail(`[${label}] ${key}: security differs`);
+    }
+    if (label === '035-referral-foundation') {
+      for (const field of ['parameters', 'requestBody', 'responses']) {
+        if (!equal(normalizeReferralContract(f[field], frozen), normalizeReferralContract(g[field], generated))) {
+          fail(`[${label}] ${key}: strict ${field} contract differs`);
+        }
+      }
     }
 
     if (!equal(normalize(f.parameters ?? [], frozen, options), normalize(g.parameters ?? [], generated, options))) {
@@ -329,6 +361,7 @@ function compareSubset(frozen, generated, label, collidingSchemaNames, options =
         label === '004-case-participant-core' ||
         label === '007-case-primary-switch' ||
         label === '008-problem-formulation-core' ||
+        label === '035-referral-foundation' ||
         label === 'phase5-c3-staff-assignment-control-plane' ||
         referencesAnySchemaName(frozenSchema, collidingSchemaNames);
 

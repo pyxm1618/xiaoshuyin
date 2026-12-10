@@ -13,11 +13,13 @@ import { registerMemberRoutes } from './routes/members.js';
 import { registerComplianceRoutes } from './routes/compliance.js';
 import { registerConsentRoutes } from './routes/consents.js';
 import { registerCaseRoutes } from './routes/cases.js';
+import { registerCaseClosureRoute } from './routes/case-closure.js';
 import { registerIdentityBindingRoutes } from './routes/identity-bindings.js';
 import { registerMessageRoutes } from './routes/messages.js';
 import { registerParticipationRoutes } from './routes/participations.js';
 import { registerProblemFormulationRoutes } from './routes/problem-formulations.js';
 import { registerGoalRoutes } from './routes/goals.js';
+import { registerReferralRoutes } from './routes/referrals.js';
 import { registerCaregiverActionPlanRoutes } from './routes/caregiver-action-plan.js';
 import { registerDigitalUseAssessmentRoutes } from './routes/digital-use-assessment.js';
 import { createA2001FirstAnswerAuthority } from './services/digital-use-assessment.js';
@@ -46,6 +48,8 @@ import {
   type ApprovedPolicyIdentity,
   type ApprovedRuleEvaluation,
   type OpaqueEvidenceReference,
+  type ReferralResourceSource,
+  type ReferralEvidenceSource,
   type SafetyCaseSnapshot,
 } from '@xiaoshuyin/domain';
 import { withIdentityTransaction, withRlsTransaction } from './db/tx.js';
@@ -847,6 +851,14 @@ export interface BuildAppOptions {
   digitalUseReview?: {
     professionalContent?: ProfessionalReviewContentProvider;
   };
+  /**
+   * Slice 35 test seam. Production omits this and therefore uses the
+   * deterministic fail-closed UNAVAILABLE Referral resource source.
+   */
+  referral?: {
+    resourceSource?: (tx: pg.PoolClient) => ReferralResourceSource;
+    evidenceSource?: (tx: pg.PoolClient) => ReferralEvidenceSource;
+  };
 }
 
 /**
@@ -980,9 +992,11 @@ export async function buildApp(options: BuildAppOptions = {}) {
   registerComplianceRoutes(app, pool, consentRuntime);
   registerConsentRoutes(app, pool, consentRuntime);
   registerCaseRoutes(app, pool, runtime.sessionSecret);
+  registerCaseClosureRoute(app, pool, runtime.sessionSecret);
   registerMessageRoutes(app, pool, firstAnswerAuthority);
   registerProblemFormulationRoutes(app, pool);
   registerGoalRoutes(app, pool, runtime.sessionSecret);
+  registerReferralRoutes(app, pool, runtime.sessionSecret, options.referral);
   registerCaregiverActionPlanRoutes(app, pool, runtime.sessionSecret);
   registerDigitalUseAssessmentRoutes(app, pool, {
     evidencePepper: runtime.evidencePepper,

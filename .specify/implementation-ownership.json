@@ -2705,6 +2705,19 @@
       }
     },
     {
+      "id": "professional-publication-use-row-estimate-migration-084",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/084_professional_publication_use_row_estimate.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "017-professional-knowledge-foundation"
+        ]
+      }
+    },
+    {
       "id": "case-recurrence-migration-085",
       "match": {
         "kind": "EXACT",

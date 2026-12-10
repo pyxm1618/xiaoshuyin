@@ -78,6 +78,7 @@ export async function expectA2001FirstAnswerMigrationInventory(client: Pick<Clie
 }
 
 export const goalResponsibilityMigration = '059_goal_self_responsibility.sql';
+export const referralMigration = '079_referral_foundation.sql';
 export const goalResponsibilityAssertionPolicies = [
   ['assertions_goal_responsibility_insert', 'INSERT', 'PERMISSIVE', 'xiaoshuyin_migrator'],
   ['assertions_goal_responsibility_insert_fence', 'INSERT', 'RESTRICTIVE', 'xiaoshuyin_migrator'],
@@ -169,6 +170,25 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   ] as const;
   const candidateInsertMigration = '063_intervention_definition_candidate_insert.sql';
   const publicationUseMigration = '072_professional_publication_use_guard.sql';
+  const expectedReferralPolicies = [
+    ['accounts_runtime_referral_staff_self_read', 'accounts', 'PERMISSIVE', ['xiaoshuyin_app'], 'SELECT'],
+    ['cases_referral_staff_lock_read', 'cases', 'PERMISSIVE', ['xiaoshuyin_migrator'], 'SELECT'],
+    ['cases_referral_staff_lock', 'cases', 'PERMISSIVE', ['xiaoshuyin_migrator'], 'UPDATE'],
+    ['staff_assignments_referral_case_lock', 'staff_assignments', 'PERMISSIVE', ['xiaoshuyin_migrator'], 'SELECT'],
+    ['audit_staff_referral_history_read', 'business_audit_events', 'PERMISSIVE', ['xiaoshuyin_app', 'xiaoshuyin_migrator'], 'SELECT'],
+    ['case_events_staff_referral_history_read', 'case_events', 'PERMISSIVE', ['xiaoshuyin_app', 'xiaoshuyin_migrator'], 'SELECT'],
+    ['family_members_referral_subject_read', 'family_members', 'PERMISSIVE', ['xiaoshuyin_migrator'], 'SELECT'],
+    ['pcp_referral_subject_read', 'person_compliance_profiles', 'PERMISSIVE', ['xiaoshuyin_migrator'], 'SELECT'],
+    ['pcp_referral_subject_lock', 'person_compliance_profiles', 'PERMISSIVE', ['xiaoshuyin_migrator'], 'UPDATE'],
+    ['audit_staff_referral_insert', 'business_audit_events', 'PERMISSIVE', ['xiaoshuyin_migrator'], 'INSERT'],
+    ['case_events_staff_referral_insert', 'case_events', 'PERMISSIVE', ['xiaoshuyin_migrator'], 'INSERT'],
+    ['referrals_family_scope', 'referrals', 'PERMISSIVE', ['xiaoshuyin_app', 'xiaoshuyin_migrator'], 'ALL'],
+    ['referrals_staff_select', 'referrals', 'PERMISSIVE', ['xiaoshuyin_app', 'xiaoshuyin_migrator'], 'SELECT'],
+    ['referrals_staff_update', 'referrals', 'PERMISSIVE', ['xiaoshuyin_migrator'], 'UPDATE'],
+    ['support_resources_migrator', 'support_resources', 'PERMISSIVE', ['xiaoshuyin_migrator'], 'ALL'],
+    ['audit_referral_history_scope', 'business_audit_events', 'RESTRICTIVE', ['xiaoshuyin_app'], 'SELECT'],
+    ['case_events_referral_history_scope', 'case_events', 'RESTRICTIVE', ['xiaoshuyin_app'], 'SELECT'],
+  ] as const;
   const expectedPublicationUsePolicies = [
     ['professional_publication_use_read', 'professional_knowledge_versions', 'SELECT', 'PERMISSIVE'],
     ['professional_publication_use_lock', 'professional_knowledge_versions', 'UPDATE', 'PERMISSIVE'],
@@ -185,7 +205,7 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
     `SELECT filename FROM schema_migrations WHERE filename = ANY($1::text[])`,
     [[...expectedAuditPolicies.map(([filename]) => filename), projectionMigration, consumptionMigration,
       goalResponsibilityMigration, candidateInsertMigration, aiTaskLifecycleMigration, publicationUseMigration,
-      familyMemoryMigration]]
+      referralMigration, familyMemoryMigration]]
   );
   const { rows: policies } = await client.query(
     `SELECT policyname, tablename, permissive, roles::text[] AS roles, cmd
@@ -206,6 +226,7 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   const goalResponsibilityApplied = appliedMigrations.some(({ filename }) => filename === goalResponsibilityMigration);
   const candidateInsertApplied = appliedMigrations.some(({ filename }) => filename === candidateInsertMigration);
   const publicationUseApplied = appliedMigrations.some(({ filename }) => filename === publicationUseMigration);
+  const referralApplied = appliedMigrations.some(({ filename }) => filename === referralMigration);
   const familyMemoryApplied = appliedMigrations.some(({ filename }) => filename === familyMemoryMigration);
   const expectedAuditCount = expectedAuditPolicies.filter(([filename]) =>
     appliedMigrations.some((migration) => migration.filename === filename)).length;
@@ -218,9 +239,19 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
     (dialogueRunApplied ? 2 : 0) +
     (appliedMigrations.some(({ filename }) => filename === aiTaskLifecycleMigration) ? 2 : 0) +
     (publicationUseApplied ? expectedPublicationUsePolicies.length : 0) +
+    (referralApplied ? expectedReferralPolicies.length : 0) +
     (a2001FirstAnswerApplied ? 2 : 0) +
     (familyMemoryApplied ? expectedFamilyMemoryPolicies.length : 0)
   );
+  for (const [policyname, tablename, permissive, roles, cmd] of expectedReferralPolicies) {
+    expect(policies.filter((policy) => policy.policyname === policyname)).toEqual(referralApplied ? [{
+      policyname,
+      tablename,
+      permissive,
+      roles: [...roles],
+      cmd,
+    }] : []);
+  }
   expect(policies.filter(({ policyname }) => policyname === 'intervention_definitions_candidate_insert'))
     .toEqual(candidateInsertApplied ? [{
       policyname: 'intervention_definitions_candidate_insert',

@@ -1,3 +1,4 @@
+import { updateHistoricalClosedCase } from '../setup/db.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
@@ -986,7 +987,7 @@ describe('Slice 16 AS03 protected-use writer/reader concurrency', () => {
       // Committed Case closure denies the ordinary progression while no
       // protected condition fact is read.
       const closedFamily = await fixture('as04-closed-' + crypto.randomUUID());
-      await admin.query("UPDATE cases SET status='CLOSED' WHERE id=$1", [
+      await updateHistoricalClosedCase(admin, "UPDATE cases SET status='CLOSED' WHERE id=$1", [
         closedFamily.caseId,
       ]);
       const closedFacts = vi.fn<NonNullable<InterventionEligibilityOwnerAdapters['resolveProtectedFacts']>>(

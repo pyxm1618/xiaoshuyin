@@ -7,7 +7,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import pg from 'pg';
 import { createAdminPool } from '../setup/db.js';
-import { goalResponsibilityMigration } from '../setup/migrations.js';
+import { goalResponsibilityMigration, referralMigration } from '../setup/migrations.js';
 import {
   phase4DraftGatewayApplied, phase4PlanActivationApplied, phase4PlanActivationAuditEvents,
   phase4PlanActivationCaseEvents, phase4PlanActivationCommands,
@@ -148,8 +148,28 @@ const EXPECTED_RESOURCE_TYPES = [
   'STAFF_ASSIGNMENT',
 ];
 
+const REFERRAL_EVENTS = [
+  'REFERRAL_CREATED',
+  'REFERRAL_ACCEPTED',
+  'REFERRAL_CONTACTED',
+  'REFERRAL_CONNECTED',
+  'REFERRAL_DECLINED',
+  'REFERRAL_UNREACHABLE',
+];
+
+const REFERRAL_COMMANDS = [
+  'REFERRAL_CREATE',
+  'REFERRAL_ACCEPT',
+  'REFERRAL_DECLINE',
+  'REFERRAL_RECORD_CONTACTED',
+  'REFERRAL_RECORD_CONNECTED',
+  'REFERRAL_MARK_UNREACHABLE',
+];
+
 function literalsOf(definition: string): string[] {
-  return [...definition.matchAll(/'([A-Z_]+)'/g)].map((match) => match[1]);
+  return [...definition.matchAll(/'([A-Z_]+)'/g)]
+    .map((match) => match[1])
+    .filter((literal): literal is string => literal !== undefined);
 }
 
 describe('shared CHECK vocabulary (S7-II-H01)', () => {
@@ -174,6 +194,21 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
     return rows[0].definition as string;
   }
 
+  async function caregiverClosureApplied(): Promise<boolean> {
+    const { rows: [migration] } = await admin.query<{ applied: boolean }>(
+      "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = '083_case_caregiver_closure.sql') AS applied",
+    );
+    return migration!.applied;
+  }
+
+  async function referralApplied(): Promise<boolean> {
+    const { rows } = await admin.query<{ applied: boolean }>(
+      'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+      [referralMigration],
+    );
+    return rows[0]?.applied === true;
+  }
+
   it('business_audit_events.event_type preserves the exact reviewed vocabulary of the applied migrations', async () => {
     const values = literalsOf(await definition('business_audit_events_event_type_check'));
     const planActivation = await phase4PlanActivationApplied(admin);
@@ -181,12 +216,17 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
       ...EXPECTED_AUDIT_EVENTS, ...(planActivation ? phase4PlanActivationAuditEvents : []),
       ...(await phase4CheckinApplied(admin) ? phase4CheckinAuditEvents : []),
       ...(await phase4ReviewApplied(admin) ? phase4ReviewAuditEvents : []),
+      ...(await caregiverClosureApplied() ? ['CASE_CLOSED'] : []),
+      ...(await referralApplied() ? REFERRAL_EVENTS : []),
     ]));
   });
 
   it('business_audit_events.resource_type preserves the exact reviewed vocabulary through Phase 5 C3', async () => {
     const values = literalsOf(await definition('business_audit_events_resource_type_check'));
-    expect(new Set(values)).toEqual(new Set(EXPECTED_RESOURCE_TYPES));
+    expect(new Set(values)).toEqual(new Set([
+      ...EXPECTED_RESOURCE_TYPES,
+      ...(await referralApplied() ? ['REFERRAL'] : []),
+    ]));
   });
 
   it('idempotency_keys.command_type preserves the exact vocabulary of the applied migrations', async () => {
@@ -204,6 +244,8 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
       ...(planActivation ? phase4PlanActivationCommands : []),
       ...(await phase4CheckinApplied(admin) ? phase4CheckinCommands : []),
       ...(await phase4ReviewApplied(admin) ? phase4ReviewCommands : []),
+      ...(await caregiverClosureApplied() ? ['CASE_CLOSE'] : []),
+      ...(await referralApplied() ? REFERRAL_COMMANDS : []),
     ]));
   });
 
@@ -226,6 +268,8 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
         'CASE_DIGITAL_USE_NODE_COMPLETED',
         'CASE_GOAL_CONFIRMED',
         ...(planActivation ? phase4PlanActivationCaseEvents : []),
+        ...(await caregiverClosureApplied() ? ['CASE_CLOSED'] : []),
+        ...(await referralApplied() ? REFERRAL_EVENTS : []),
       ])
     );
   });

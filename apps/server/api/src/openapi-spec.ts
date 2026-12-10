@@ -8,7 +8,12 @@
  * equivalence without hand-editing the generated artifact.
  */
 
+import { CloseCaseReceipt, CloseCaseRequest } from '../../../../packages/contracts/src/case-closure-schemas.js';
 import { z } from 'zod';
+import {
+  CreateReferralRequest, ReferralCommandRequest, ReferralListResponse, ReferralReceiptResponse,
+  StaffReferralConnectedRequest, StaffReferralContactedRequest, StaffReferralUnreachableRequest,
+} from '../../../../packages/contracts/src/referral-schemas.js';
 import { A1001Response, CompleteDigitalUseNodeRequest } from '../../../../packages/contracts/src/digital-use-assessment-schemas.js';
 import {
   CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse,
@@ -250,6 +255,8 @@ export function buildOpenApiDocument() {
     CaseResponse: toJsonSchema(CaseResponse),
     CaseListResponse: toJsonSchema(CaseListResponse),
     CaseReturnSummaryResponse: toJsonSchema(CaseReturnSummaryResponse),
+    CloseCaseRequest: toJsonSchema(CloseCaseRequest),
+    CloseCaseReceipt: toJsonSchema(CloseCaseReceipt),
     CaseStatus: toJsonSchema(CaseStatus),
     CasePhase: toJsonSchema(CasePhase),
     CaseAccessDeniedError: toJsonSchema(CaseAccessDeniedErrorSchema),
@@ -360,7 +367,58 @@ export function buildOpenApiDocument() {
     '500': refResponse('`INTERNAL_ERROR`', 'PhoneUseContractRuntimeError'),
   };
 
+  const referralIdParam = { name: 'referralId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } };
+  const referralErrors = {
+    '401': jsonResponse('Unauthenticated', toJsonSchema(UnauthenticatedError)),
+    '403': jsonResponse('Forbidden', toJsonSchema(ErrorSchema)),
+    '404': jsonResponse('Not found', toJsonSchema(ErrorSchema)),
+    '422': jsonResponse('Invalid request or evidence', toJsonSchema(ErrorSchema)),
+    '500': jsonResponse('Internal error', toJsonSchema(InternalError)),
+    '503': jsonResponse('Required source or authority unavailable', toJsonSchema(ErrorSchema)),
+  };
+  const referralPath = '/api/v1/cases/{id}/referrals';
+  const referralMutation = (operationId: string, body: z.ZodType, create = false) => ({
+    tags: ['case'],
+    operationId,
+    security: [{ bearerAuth: [] }],
+    parameters: [
+      paramRef('CaseId'),
+      ...(!create ? [referralIdParam] : []),
+      paramRef('IdempotencyKey'),
+      {
+        name: 'If-Match', in: 'header', required: true,
+        schema: { type: 'string', pattern: create ? '^"case-v[1-9][0-9]{0,9}"$' : '^"referral-v[1-9][0-9]{0,9}"$' },
+      },
+    ],
+    requestBody: jsonBody(toJsonSchema(body, undefined, 'input')),
+    responses: {
+      ...referralErrors,
+      [create ? '201' : '200']: jsonResponse('Referral receipt', toJsonSchema(ReferralReceiptResponse)),
+      '409': jsonResponse('State, version, resource or idempotency conflict', toJsonSchema(ErrorSchema)),
+    },
+  });
   const paths: Record<string, unknown> = {
+    [referralPath]: {
+      get: {
+        tags: ['case'],
+        operationId: 'listCaseReferrals',
+        security: [{ bearerAuth: [] }],
+        parameters: [paramRef('CaseId')],
+        responses: { ...referralErrors, '200': jsonResponse('Lawfully readable Referrals', toJsonSchema(ReferralListResponse)) },
+      },
+      post: referralMutation('createReferral', CreateReferralRequest, true),
+    },
+    [`${referralPath}/{referralId}/accept`]: { post: referralMutation('acceptReferral', ReferralCommandRequest) },
+    [`${referralPath}/{referralId}/decline`]: { post: referralMutation('declineReferral', ReferralCommandRequest) },
+    '/api/v1/staff/cases/{id}/referrals/{referralId}/contacted': {
+      post: referralMutation('recordReferralContacted', StaffReferralContactedRequest),
+    },
+    '/api/v1/staff/cases/{id}/referrals/{referralId}/connected': {
+      post: referralMutation('recordReferralConnected', StaffReferralConnectedRequest),
+    },
+    '/api/v1/staff/cases/{id}/referrals/{referralId}/unreachable': {
+      post: referralMutation('markReferralUnreachable', StaffReferralUnreachableRequest),
+    },
     '/api/v1/service-entry': {
       get: {
         tags: ['service'],
@@ -657,6 +715,23 @@ export function buildOpenApiDocument() {
           '403': refResponse('`CASE_ACCESS_DENIED`', 'CaseAccessDeniedError'),
           '404': refResponse('`CURRENT_FAMILY_NOT_FOUND`', 'CurrentFamilyNotFoundError'),
           '409': errorResponse('`CURRENT_FAMILY_AMBIGUOUS`'),
+          '500': errorResponse('`INTERNAL_ERROR`'),
+        },
+      },
+    },
+    '/api/v1/cases/{id}/close': {
+      post: {
+        tags: ['case'],
+        operationId: 'closeCase',
+        security: [{ bearerAuth: [] }],
+        parameters: [paramRef('CaseId'), paramRef('IfMatchCaseVersionHeader'), paramRef('IdempotencyKeyHeader')],
+        requestBody: refBody('CloseCaseRequest'),
+        responses: {
+          '200': { ...refResponse('Case closed by the current caregiver', 'CloseCaseReceipt'), headers: feedbackSuccessHeaders },
+          '401': errorResponse('`UNAUTHENTICATED`'),
+          '404': refResponse('`CASE_NOT_FOUND`', 'CaseNotFoundError'),
+          '409': errorResponse('Current Case, version, Safety or idempotency conflict'),
+          '422': errorResponse('`VALIDATION_ERROR`'),
           '500': errorResponse('`INTERNAL_ERROR`'),
         },
       },

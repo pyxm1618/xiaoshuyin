@@ -1,3 +1,4 @@
+import { updateHistoricalClosedCase } from '../setup/db.js';
 import {
   acceptInvite,
   addBoundAdultTargetToFamily,
@@ -58,7 +59,7 @@ describe('Slice 4 create participation invite', () => {
   it('C2 blocks creation of new participation after the Case is CLOSED', async () => {
     const f=await createParticipationFixture(h,'invite-closed',{target:'manager'});
     const target=await addBoundAdultTargetToFamily(h,f.familyId,'invite-closed');
-    await h.admin.query(`UPDATE cases SET status='CLOSED' WHERE id=$1`,[f.caseId]);
+    await updateHistoricalClosedCase(h.admin, `UPDATE cases SET status='CLOSED' WHERE id=$1`, [f.caseId]);
 
     const res=await invite(
       h.app,f.manager.token,f.caseId,target.personId,'invite-closed-key'
