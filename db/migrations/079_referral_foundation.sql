@@ -495,7 +495,7 @@ BEGIN
           AND metadata ? 'resourceVersion' AND metadata ? 'fromStatus'
           AND metadata ? 'toStatus' AND metadata ? 'version'
           AND metadata - 'referralId' - 'resourceId' - 'resourceVersion'
-                       - 'fromStatus' - 'toStatus' - 'version' = '{}'::jsonb
+                       - 'fromStatus' - 'toStatus' - 'version' - 'receiptId' = '{}'::jsonb
           AND jsonb_typeof(metadata -> 'referralId') = 'string'
           AND jsonb_typeof(metadata -> 'resourceId') = 'string'
           AND jsonb_typeof(metadata -> 'resourceVersion') = 'number'
@@ -514,7 +514,7 @@ BEGIN
           AND metadata ? 'resourceVersion' AND metadata ? 'fromStatus'
           AND metadata ? 'toStatus' AND metadata ? 'version'
           AND metadata - 'referralId' - 'resourceId' - 'resourceVersion'
-                       - 'fromStatus' - 'toStatus' - 'version' = '{}'::jsonb
+                       - 'fromStatus' - 'toStatus' - 'version' - 'receiptId' = '{}'::jsonb
           AND jsonb_typeof(metadata -> 'referralId') = 'string'
           AND jsonb_typeof(metadata -> 'resourceId') = 'string'
           AND jsonb_typeof(metadata -> 'resourceVersion') = 'number'
@@ -534,7 +534,7 @@ BEGIN
           AND metadata ? 'toStatus' AND metadata ? 'version'
           AND metadata ? 'evidence' AND metadata ? 'occurredAt'
           AND metadata - 'referralId' - 'resourceId' - 'resourceVersion'
-                       - 'fromStatus' - 'toStatus' - 'version'
+                       - 'fromStatus' - 'toStatus' - 'version' - 'receiptId'
                        - 'evidence' - 'occurredAt' - 'staffAssignmentId' - 'parentGrantId' = '{}'::jsonb
           AND jsonb_typeof(metadata -> 'staffAssignmentId') = 'string'
           AND jsonb_typeof(metadata -> 'parentGrantId') = 'string'
@@ -576,7 +576,7 @@ BEGIN
           AND metadata ? 'toStatus' AND metadata ? 'version'
           AND metadata ? 'evidenceRefs' AND metadata ? 'occurredAt'
           AND metadata - 'referralId' - 'resourceId' - 'resourceVersion'
-                       - 'fromStatus' - 'toStatus' - 'version'
+                       - 'fromStatus' - 'toStatus' - 'version' - 'receiptId'
                        - 'evidenceRefs' - 'occurredAt' - 'staffAssignmentId' - 'parentGrantId' = '{}'::jsonb
           AND jsonb_typeof(metadata -> 'staffAssignmentId') = 'string'
           AND jsonb_typeof(metadata -> 'parentGrantId') = 'string'
@@ -603,7 +603,7 @@ BEGIN
           AND metadata ? 'resourceVersion' AND metadata ? 'fromStatus'
           AND metadata ? 'toStatus' AND metadata ? 'version'
           AND metadata - 'referralId' - 'resourceId' - 'resourceVersion'
-                       - 'fromStatus' - 'toStatus' - 'version' = '{}'::jsonb
+                       - 'fromStatus' - 'toStatus' - 'version' - 'receiptId' = '{}'::jsonb
           AND jsonb_typeof(metadata -> 'referralId') = 'string'
           AND jsonb_typeof(metadata -> 'resourceId') = 'string'
           AND jsonb_typeof(metadata -> 'resourceVersion') = 'number'
@@ -635,6 +635,13 @@ CREATE UNIQUE INDEX business_audit_referral_transition_unique
 -- --------------------------------------------------------------------------
 -- 4. Referral history / audit consistency guards
 -- --------------------------------------------------------------------------
+
+CREATE UNIQUE INDEX case_events_referral_receipt_idx
+  ON case_events ((metadata ->> 'receiptId'))
+  WHERE event_type IN (
+    'REFERRAL_CREATED', 'REFERRAL_ACCEPTED', 'REFERRAL_CONTACTED',
+    'REFERRAL_CONNECTED', 'REFERRAL_DECLINED', 'REFERRAL_UNREACHABLE'
+  ) AND metadata ? 'receiptId';
 
 CREATE FUNCTION app.guard_referral_case_event()
 RETURNS trigger
@@ -671,15 +678,8 @@ BEGIN
   IF TG_OP <> 'INSERT' THEN
     RAISE EXCEPTION 'REFERRAL_EVENT_HISTORY_IMMUTABLE' USING ERRCODE = '23514';
   END IF;
-  IF current_user = 'xiaoshuyin_app' AND (
-    NEW.actor_account_id IS DISTINCT FROM app_account_id()
-    OR CASE
-      WHEN NEW.event_type IN ('REFERRAL_CONTACTED', 'REFERRAL_CONNECTED', 'REFERRAL_UNREACHABLE')
-        THEN app.staff_referral_case_authorized(NEW.case_id) IS NOT TRUE
-      ELSE app.referral_current_family_manager(NEW.family_id) IS NOT TRUE
-    END
-  ) THEN
-    RAISE EXCEPTION 'REFERRAL_EVENT_ACTOR_INVALID' USING ERRCODE = '42501';
+  IF current_user = 'xiaoshuyin_app' THEN
+    RAISE EXCEPTION 'REFERRAL_COMMAND_REQUIRED' USING ERRCODE = '42501';
   END IF;
 
   IF NEW.event_type IN ('REFERRAL_CONTACTED', 'REFERRAL_CONNECTED', 'REFERRAL_UNREACHABLE') THEN
@@ -828,6 +828,10 @@ BEGIN
     RAISE EXCEPTION 'REFERRAL_AUDIT_HISTORY_IMMUTABLE' USING ERRCODE = '23514';
   END IF;
 
+  IF current_user = 'xiaoshuyin_app' THEN
+    RAISE EXCEPTION 'REFERRAL_COMMAND_REQUIRED' USING ERRCODE = '42501';
+  END IF;
+
   SELECT * INTO v_referral
     FROM public.referrals
    WHERE id = NEW.resource_id;
@@ -888,13 +892,13 @@ DECLARE
   v_previous_status text := 'NONE';
   v_command_type text;
   v_response_status integer;
+  v_receipt_id text;
 BEGIN
   IF TG_OP = 'UPDATE' THEN
     v_previous_status := OLD.status;
   END IF;
 
-  IF NOT EXISTS (
-    SELECT 1
+  SELECT history.metadata ->> 'receiptId' INTO v_receipt_id
       FROM public.case_events history
       JOIN public.business_audit_events audit
         ON audit.resource_type = 'REFERRAL'
@@ -921,11 +925,12 @@ BEGIN
        AND history.metadata ->> 'resourceId' = NEW.resource_id::text
        AND history.metadata ->> 'resourceVersion' = NEW.resource_version::text
        AND history.metadata ->> 'fromStatus' = v_previous_status
-       AND history.metadata ->> 'toStatus' = NEW.status
-  ) THEN
+       AND history.metadata ->> 'toStatus' = NEW.status;
+  IF NOT FOUND THEN
     RAISE EXCEPTION 'REFERRAL_TRANSITION_HISTORY_REQUIRED' USING ERRCODE = '23514';
   END IF;
-  IF current_user = 'xiaoshuyin_app' THEN
+  -- Deferred events retain the definer role of the write statement.
+  IF session_user = 'xiaoshuyin_app' THEN
     v_command_type := CASE NEW.status
       WHEN 'PROPOSED' THEN 'REFERRAL_CREATE'
       WHEN 'ACCEPTED' THEN 'REFERRAL_ACCEPT'
@@ -937,7 +942,8 @@ BEGIN
     v_response_status := CASE WHEN NEW.status = 'PROPOSED' THEN 201 ELSE 200 END;
     IF NOT EXISTS (
       SELECT 1 FROM public.idempotency_keys receipt
-       WHERE receipt.actor_account_id = app_account_id()
+       WHERE receipt.id = v_receipt_id::uuid
+         AND receipt.actor_account_id = app_account_id()
          AND receipt.command_type = v_command_type
          AND receipt.idempotency_key_bytes IS NOT NULL
          AND receipt.xmin = pg_current_xact_id()::xid
@@ -1286,23 +1292,23 @@ CREATE POLICY referrals_family_scope ON referrals
   );
 
 CREATE POLICY referrals_staff_select ON referrals
-  FOR SELECT TO xiaoshuyin_app
+  FOR SELECT TO xiaoshuyin_app, xiaoshuyin_migrator
   USING (app.staff_referral_case_authorized(case_id));
 
 CREATE POLICY referrals_staff_update ON referrals
-  FOR UPDATE TO xiaoshuyin_app
+  FOR UPDATE TO xiaoshuyin_migrator
   USING (app.staff_referral_case_authorized(case_id))
   WITH CHECK (app.staff_referral_case_authorized(case_id));
 
 CREATE POLICY case_events_staff_referral_insert ON case_events
-  FOR INSERT TO xiaoshuyin_app
+  FOR INSERT TO xiaoshuyin_migrator
   WITH CHECK (
     app.staff_referral_case_authorized(case_id)
     AND event_type IN ('REFERRAL_CONTACTED', 'REFERRAL_CONNECTED', 'REFERRAL_UNREACHABLE')
   );
 
 CREATE POLICY audit_staff_referral_insert ON business_audit_events
-  FOR INSERT TO xiaoshuyin_app
+  FOR INSERT TO xiaoshuyin_migrator
   WITH CHECK (
     resource_type = 'REFERRAL'
     AND event_type IN ('REFERRAL_CONTACTED', 'REFERRAL_CONNECTED', 'REFERRAL_UNREACHABLE')
@@ -1318,7 +1324,7 @@ CREATE POLICY audit_staff_referral_insert ON business_audit_events
 -- Staff history is visible only inside a trigger checking a transition in
 -- the authorized Case. Staff have no separate app-role history read path.
 CREATE POLICY case_events_staff_referral_history_read ON case_events
-  FOR SELECT TO xiaoshuyin_app
+  FOR SELECT TO xiaoshuyin_app, xiaoshuyin_migrator
   USING (
     pg_trigger_depth() > 0
     AND app.staff_referral_case_authorized(case_id)
@@ -1329,7 +1335,7 @@ CREATE POLICY case_events_staff_referral_history_read ON case_events
   );
 
 CREATE POLICY audit_staff_referral_history_read ON business_audit_events
-  FOR SELECT TO xiaoshuyin_app
+  FOR SELECT TO xiaoshuyin_app, xiaoshuyin_migrator
   USING (
     pg_trigger_depth() > 0
     AND resource_type = 'REFERRAL'
@@ -1408,5 +1414,146 @@ REVOKE ALL ON support_resources FROM xiaoshuyin_app;
 
 REVOKE ALL ON referrals FROM xiaoshuyin_app;
 GRANT SELECT ON referrals TO xiaoshuyin_app;
-GRANT INSERT (case_id, family_id, resource_id, resource_version) ON referrals TO xiaoshuyin_app;
-GRANT UPDATE (status, version, updated_at) ON referrals TO xiaoshuyin_app;
+
+-- Only the database owner can install an admitted transactional proof source.
+-- Production has no such source at this gate. A resource hash or supplied
+-- evidence locator cannot serve as write authority.
+CREATE FUNCTION app.referral_write_source_authorized(
+  p_command text, p_case_id uuid, p_family_id uuid, p_referral_id uuid,
+  p_resource_id uuid, p_resource_version integer, p_content_hash text,
+  p_evidence jsonb
+)
+RETURNS boolean
+LANGUAGE sql VOLATILE
+SET search_path = pg_catalog, pg_temp
+AS $function$ SELECT false $function$;
+REVOKE ALL ON FUNCTION app.referral_write_source_authorized(text, uuid, uuid, uuid, uuid, integer, text, jsonb) FROM PUBLIC;
+
+CREATE FUNCTION app.write_referral_command(
+  p_command text, p_case_id uuid, p_family_id uuid, p_referral_id uuid,
+  p_expected_version integer, p_resource_id uuid, p_resource_version integer,
+  p_content_hash text, p_evidence jsonb, p_receipt_key bytea, p_session_epoch integer
+)
+RETURNS public.referrals
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $function$
+DECLARE
+  v_actor uuid := public.app_account_id();
+  v_receipt_id uuid;
+  v_status text;
+  v_prior text := 'NONE';
+  v_event text;
+  v_referral public.referrals%ROWTYPE;
+BEGIN
+  IF session_user <> 'xiaoshuyin_app' OR v_actor IS NULL
+     OR current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'REFERRAL_COMMAND_REQUIRED' USING ERRCODE = '42501';
+  END IF;
+
+  v_status := CASE p_command
+    WHEN 'CREATE' THEN 'PROPOSED'
+    WHEN 'ACCEPT' THEN 'ACCEPTED'
+    WHEN 'DECLINE' THEN 'DECLINED'
+    WHEN 'RECORD_CONTACTED' THEN 'CONTACTED'
+    WHEN 'RECORD_CONNECTED' THEN 'CONNECTED'
+    WHEN 'MARK_UNREACHABLE' THEN 'UNREACHABLE'
+  END;
+  IF v_status IS NULL THEN
+    RAISE EXCEPTION 'REFERRAL_COMMAND_INVALID' USING ERRCODE = '22023';
+  END IF;
+
+  PERFORM 1 FROM public.accounts WHERE id = v_actor AND status = 'ACTIVE'
+    AND session_epoch = p_session_epoch FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'REFERRAL_ACCOUNT_INACTIVE' USING ERRCODE = '42501';
+  END IF;
+
+  PERFORM 1 FROM public.persons
+   WHERE id = public.app_person_id() AND account_id = v_actor FOR SHARE NOWAIT;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'REFERRAL_PERSON_REQUIRED' USING ERRCODE = '42501';
+  END IF;
+
+  IF v_status IN ('CONTACTED', 'CONNECTED', 'UNREACHABLE') THEN
+    IF app.set_staff_referral_case_context(
+      NULLIF(current_setting('app.staff_assignment_id', true), '')::uuid, p_case_id
+    ) IS DISTINCT FROM p_family_id THEN
+      RAISE EXCEPTION 'STAFF_ASSIGNMENT_REQUIRED' USING ERRCODE = '42501';
+    END IF;
+  ELSE
+    PERFORM 1 FROM public.families WHERE id = p_family_id FOR UPDATE;
+    PERFORM 1 FROM public.family_members WHERE family_id = p_family_id
+      AND person_id = public.app_person_id() FOR SHARE;
+    IF NOT FOUND OR app.referral_current_family_manager(p_family_id) IS NOT TRUE THEN
+      RAISE EXCEPTION 'REFERRAL_FAMILY_MANAGER_REQUIRED' USING ERRCODE = '42501';
+    END IF;
+    PERFORM 1 FROM public.cases WHERE id = p_case_id AND family_id = p_family_id
+      AND (p_command <> 'CREATE' OR version = p_expected_version) FOR UPDATE NOWAIT;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'REFERRAL_CASE_VERSION_OR_SCOPE_INVALID' USING ERRCODE = '23514';
+    END IF;
+  END IF;
+
+  IF p_command <> 'CREATE' THEN
+    SELECT * INTO v_referral FROM public.referrals
+     WHERE id = p_referral_id AND case_id = p_case_id AND family_id = p_family_id
+     FOR UPDATE;
+    IF NOT FOUND OR v_referral.version IS DISTINCT FROM p_expected_version THEN
+      RAISE EXCEPTION 'REFERRAL_VERSION_CONFLICT' USING ERRCODE = '23514';
+    END IF;
+    v_prior := v_referral.status;
+    p_resource_id := v_referral.resource_id;
+    p_resource_version := v_referral.resource_version;
+  ELSIF p_referral_id IS NOT NULL THEN
+    RAISE EXCEPTION 'REFERRAL_COMMAND_INVALID' USING ERRCODE = '22023';
+  END IF;
+
+  -- A physical reservation belongs to this transaction, actor and command.
+  SELECT id INTO v_receipt_id FROM public.idempotency_keys
+   WHERE actor_account_id = v_actor AND command_type = 'REFERRAL_' || p_command
+     AND response_status = 0 AND response_body = '{}'::jsonb
+     AND idempotency_key_bytes = p_receipt_key AND xmin = pg_current_xact_id()::xid;
+  IF v_receipt_id IS NULL OR octet_length(p_receipt_key) NOT BETWEEN 16 AND 256
+     OR mod(octet_length(p_receipt_key), 2) <> 0 THEN
+    RAISE EXCEPTION 'REFERRAL_TRANSITION_RECEIPT_REQUIRED' USING ERRCODE = '23514';
+  END IF;
+
+  IF p_command IN ('CREATE', 'ACCEPT') AND
+     app.referral_resource_projection_matches(p_resource_id, p_resource_version, p_content_hash) IS NOT TRUE THEN
+    RAISE EXCEPTION 'REFERRAL_RESOURCE_UNAVAILABLE' USING ERRCODE = '23514';
+  END IF;
+
+  IF p_command <> 'DECLINE' AND app.referral_write_source_authorized(
+    p_command, p_case_id, p_family_id, p_referral_id, p_resource_id,
+    p_resource_version, p_content_hash, p_evidence
+  ) IS NOT TRUE THEN
+    RAISE EXCEPTION 'REFERRAL_WRITE_SOURCE_REQUIRED' USING ERRCODE = '42501';
+  END IF;
+
+  IF p_command = 'CREATE' THEN
+    INSERT INTO public.referrals (case_id, family_id, resource_id, resource_version)
+      VALUES (p_case_id, p_family_id, p_resource_id, p_resource_version)
+      RETURNING * INTO v_referral;
+  ELSE
+    UPDATE public.referrals SET status = v_status, version = version + 1, updated_at = clock_timestamp()
+     WHERE id = p_referral_id RETURNING * INTO v_referral;
+  END IF;
+
+  v_event := CASE WHEN v_status = 'PROPOSED' THEN 'REFERRAL_CREATED' ELSE 'REFERRAL_' || v_status END;
+  INSERT INTO public.case_events (family_id, case_id, actor_account_id, event_type, metadata)
+  VALUES (p_family_id, p_case_id, v_actor, v_event,
+    CASE WHEN v_status IN ('CONTACTED', 'CONNECTED', 'UNREACHABLE') THEN p_evidence ELSE '{}'::jsonb END
+    || jsonb_build_object(
+      'referralId', v_referral.id, 'resourceId', p_resource_id, 'resourceVersion', p_resource_version,
+      'fromStatus', v_prior, 'toStatus', v_status, 'version', v_referral.version, 'receiptId', v_receipt_id
+    )
+  );
+  INSERT INTO public.business_audit_events (family_id, actor_account_id, event_type, resource_type, resource_id, metadata)
+  VALUES (p_family_id, v_actor, v_event, 'REFERRAL', v_referral.id,
+    jsonb_build_object('status', v_status, 'version', v_referral.version));
+  RETURN v_referral;
+END
+$function$;
+REVOKE ALL ON FUNCTION app.write_referral_command(text, uuid, uuid, uuid, integer, uuid, integer, text, jsonb, bytea, integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app.write_referral_command(text, uuid, uuid, uuid, integer, uuid, integer, text, jsonb, bytea, integer) TO xiaoshuyin_app;

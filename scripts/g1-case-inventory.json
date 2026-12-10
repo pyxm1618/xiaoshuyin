@@ -2075,7 +2075,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "e38fe3559bf68044a792d5f17e2c9a94c7a1d1cca3f312730e83a4eb6bbe5422", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "0f5f9f9751895ea7024592f67d34ff5631b4fa3346ed703dd5d4171f7f8b9d92", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
     ["Migration Execution Atomicity (E1 Finding #16)","deterministic metadata registration failure through real production runner rolls back DDL completely"],
     ["Migration Execution Atomicity (E1 Finding #16)","existing database upgrade preserves 001-003 applied timestamps and transitions legacy rows to LEGACY_BASELINE"],
@@ -2260,7 +2260,7 @@
   "tests/db/problem-formulations-upgrade.test.ts": { "sourceSha256": "841bcc0072fac2126df9ad6199e0d14b714a7cf488219ead9b1bf2f01213557e", "cases": [
     ["slice 8 migration upgrade (populated 001-007)","applies 008 without losing legacy Case/Evidence data"]
   ] },
-  "tests/db/referral.test.ts": { "sourceSha256": "2b40d627fe99ff2e5388312fc73883287ca5567749da87d884fa2f524be373b7", "cases": [
+  "tests/db/referral.test.ts": { "sourceSha256": "2677fdd81fb99408b575577398918ed498df1b33738f991982a6ef643af6406e", "cases": [
     ["Slice 35 migration 079 physical authority","admits a non-member Staff actor through real C3 grants without opening Case or household reads"],
     ["Slice 35 migration 079 physical authority","enforces Family-scoped RLS for referrals and resources"],
     ["Slice 35 migration 079 physical authority","enforces the append-only resource history"],
@@ -2268,6 +2268,7 @@
     ["Slice 35 migration 079 physical authority","makes a prior approval unavailable after an effective withdrawal is appended"],
     ["Slice 35 migration 079 physical authority","rejects illegal initial state and direct illegal transitions"],
     ["Slice 35 migration 079 physical authority","rejects referral events and audits that do not match the aggregate"],
+    ["Slice 35 migration 079 physical authority","requires the owned command, independent source and exact completed reservation at the runtime boundary"],
     ["Slice 35 migration 079 physical authority","rolls back a Referral version when its event or audit is missing"],
     ["Slice 35 migration 079 physical authority","verifies only the currently effective exact resource in a live household scope"]
   ] },

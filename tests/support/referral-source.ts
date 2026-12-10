@@ -159,6 +159,27 @@ export async function seedReferralResources(client: FixtureWriter): Promise<void
      GRANT UPDATE (use_revoked_at) ON referral_fixture.occurrence_permissions TO xiaoshuyin_app;
      GRANT UPDATE (valid_until) ON referral_fixture.resource_approvals TO xiaoshuyin_app;
      GRANT UPDATE (audience) ON referral_fixture.case_scopes TO xiaoshuyin_app;
+     -- PostgreSQL requires an UPDATE privilege for FOR SHARE. The fixture
+     -- maintains source ownership despite granting that lock privilege.
+     CREATE FUNCTION referral_fixture.require_owner_mutation() RETURNS trigger
+     LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+     BEGIN
+       IF current_user = 'xiaoshuyin_app' THEN
+         RAISE EXCEPTION 'REFERRAL_FIXTURE_OWNER_REQUIRED' USING ERRCODE = '42501';
+       END IF;
+       RETURN NEW;
+     END
+     $$;
+     CREATE TRIGGER fixture_resource_approval_restrict_mutation
+       BEFORE UPDATE ON referral_fixture.resource_approvals
+       FOR EACH ROW EXECUTE FUNCTION referral_fixture.require_owner_mutation();
+     CREATE TRIGGER fixture_case_scope_restrict_mutation
+       BEFORE UPDATE ON referral_fixture.case_scopes
+       FOR EACH ROW EXECUTE FUNCTION referral_fixture.require_owner_mutation();
+     CREATE TRIGGER fixture_occurrence_permission_restrict_mutation
+       BEFORE UPDATE ON referral_fixture.occurrence_permissions
+       FOR EACH ROW EXECUTE FUNCTION referral_fixture.require_owner_mutation();
+
      CREATE FUNCTION referral_fixture.resource_projection(
        p_case_id uuid, p_family_id uuid, p_resource_id uuid, p_resource_version integer
      ) RETURNS SETOF public.support_resources
@@ -199,6 +220,77 @@ export async function seedReferralResources(client: FixtureWriter): Promise<void
      $$;
      REVOKE ALL ON FUNCTION referral_fixture.resource_qualified_at(uuid, integer, timestamptz) FROM PUBLIC;
      GRANT EXECUTE ON FUNCTION referral_fixture.resource_qualified_at(uuid, integer, timestamptz) TO xiaoshuyin_app;
+     -- Test owner installs only the proof provider. The production command,
+     -- privileges, history and receipt guards are identical to Migration 079.
+     CREATE OR REPLACE FUNCTION app.referral_write_source_authorized(
+       p_command text, p_case_id uuid, p_family_id uuid, p_referral_id uuid,
+       p_resource_id uuid, p_resource_version integer, p_content_hash text, p_evidence jsonb
+     ) RETURNS boolean
+     LANGUAGE plpgsql VOLATILE SET search_path = pg_catalog, pg_temp
+     AS $$
+     DECLARE
+       v_reference jsonb;
+       v_refs jsonb;
+       v_occurred_at timestamptz;
+       v_index integer := 0;
+     BEGIN
+       IF p_command IN ('CREATE', 'ACCEPT') THEN
+         RETURN EXISTS (
+           SELECT 1 FROM referral_fixture.resource_projection(p_case_id, p_family_id, p_resource_id, p_resource_version)
+            WHERE content_hash = p_content_hash
+         );
+       END IF;
+       IF p_command NOT IN ('RECORD_CONTACTED', 'RECORD_CONNECTED', 'MARK_UNREACHABLE') THEN
+         RETURN false;
+       END IF;
+
+       PERFORM pg_advisory_xact_lock_shared(hashtextextended('REFERRAL_SUPPORT_RESOURCE:' || p_resource_id::text, 0));
+       v_refs := CASE WHEN p_command = 'MARK_UNREACHABLE' THEN p_evidence -> 'evidenceRefs'
+                     ELSE jsonb_build_array(p_evidence -> 'evidence') END;
+       IF jsonb_typeof(v_refs) IS DISTINCT FROM 'array' THEN RETURN false; END IF;
+       IF jsonb_array_length(v_refs) = 0 THEN RETURN false; END IF;
+       FOR v_reference IN SELECT * FROM jsonb_array_elements(v_refs) LOOP
+         IF v_reference ->> 'sourceId' IS DISTINCT FROM 'referral-technical-occurrence-v1'
+            OR v_reference ->> 'recordVersion' IS DISTINCT FROM '1' THEN
+           RETURN false;
+         END IF;
+
+         SELECT e.occurred_at INTO v_occurred_at
+           FROM referral_fixture.occurrences e
+           JOIN referral_fixture.occurrence_permissions p ON p.id = e.permission_id
+             AND (p.case_id, p.family_id, p.resource_id, p.resource_version)
+               = (e.case_id, e.family_id, e.resource_id, e.resource_version)
+           JOIN referral_fixture.resource_approvals ap
+             ON (ap.resource_id, ap.resource_version) = (e.resource_id, e.resource_version)
+           JOIN referral_fixture.case_scopes s ON (s.case_id, s.family_id) = (e.case_id, e.family_id)
+             AND (s.audience, s.region, s.purpose) = (ap.audience, ap.region, ap.purpose)
+          WHERE e.id::text = v_reference ->> 'recordId'
+            AND (e.case_id, e.family_id, e.referral_id, e.resource_id, e.resource_version)
+              = (p_case_id, p_family_id, p_referral_id, p_resource_id, p_resource_version)
+            AND e.recorded_by = public.app_account_id()
+            AND e.method <> '' AND e.target <> ''
+            AND p.subject_person_id IS NULL
+            AND e.occurred_at <= clock_timestamp()
+            AND p.use_revoked_at IS NULL AND p.valid_from <= e.occurred_at
+            AND (p.valid_until IS NULL OR p.valid_until > clock_timestamp())
+            AND ap.valid_from <= e.occurred_at
+            AND (ap.valid_until IS NULL OR ap.valid_until > e.occurred_at)
+            AND referral_fixture.resource_qualified_at(e.resource_id, e.resource_version, e.occurred_at)
+            AND CASE p_command
+                  WHEN 'RECORD_CONTACTED' THEN e.kind = 'CONTACT'
+                  WHEN 'RECORD_CONNECTED' THEN e.kind = 'HANDOFF' AND e.observed_outcome = 'CONNECTED'
+                  WHEN 'MARK_UNREACHABLE' THEN e.kind = 'CONTACT' AND e.observed_outcome = 'FAILED'
+                END
+          FOR SHARE OF e, p, ap, s;
+         IF NOT FOUND OR (v_index = 0 AND date_trunc('milliseconds', v_occurred_at)
+            IS DISTINCT FROM (p_evidence ->> 'occurredAt')::timestamptz) THEN
+           RETURN false;
+         END IF;
+         v_index := v_index + 1;
+       END LOOP;
+       RETURN true;
+     END
+     $$;
 `
   );
 

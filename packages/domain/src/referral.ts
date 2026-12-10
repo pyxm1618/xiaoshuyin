@@ -11,6 +11,7 @@
  */
 
 import { hashPayload } from './idempotency.js';
+import { caseIdempotencyKeyBytes } from './cases.js';
 import type { Tx } from './repository.js';
 import type { ReferralStatus } from './referral-schema.js';
 
@@ -132,7 +133,9 @@ export interface CreateReferralInput {
   readonly familyId: string;
   readonly resourceId: string;
   readonly resourceVersion: number;
-  readonly actorAccountId: string;
+  readonly expectedCaseVersion: number;
+  readonly idempotencyKey: string;
+  readonly sessionEpoch: number;
 }
 
 export interface ReferralCommandInput {
@@ -140,7 +143,8 @@ export interface ReferralCommandInput {
   readonly familyId: string;
   readonly referralId: string;
   readonly expectedVersion: number;
-  readonly actorAccountId: string;
+  readonly idempotencyKey: string;
+  readonly sessionEpoch: number;
 }
 
 export interface StaffReferralEvidenceInput extends ReferralCommandInput {
@@ -265,15 +269,6 @@ export function nextReferralStatus(
   return command === 'DECLINE' ? 'DECLINED' : NEXT_STATUS[command];
 }
 
-const EVENT_TYPE: Readonly<Record<ReferralStatus, string>> = {
-  PROPOSED: 'REFERRAL_CREATED',
-  ACCEPTED: 'REFERRAL_ACCEPTED',
-  CONTACTED: 'REFERRAL_CONTACTED',
-  CONNECTED: 'REFERRAL_CONNECTED',
-  DECLINED: 'REFERRAL_DECLINED',
-  UNREACHABLE: 'REFERRAL_UNREACHABLE',
-};
-
 interface ReferralDbRow {
   id: string;
   case_id: string;
@@ -319,15 +314,14 @@ function assertVersion(expectedVersion: number): void {
   }
 }
 
-async function lockReferral(
+async function readReferralRow(
   tx: Tx,
   input: { caseId: string; familyId: string; referralId: string }
 ): Promise<ReferralDbRow> {
   const { rows } = await tx.query<ReferralDbRow>(
     `SELECT ${REFERRAL_COLUMNS}
        FROM referrals
-      WHERE id = $1 AND case_id = $2 AND family_id = $3
-      FOR UPDATE`,
+      WHERE id = $1 AND case_id = $2 AND family_id = $3`,
     [input.referralId, input.caseId, input.familyId]
   );
   const row = rows[0];
@@ -335,55 +329,6 @@ async function lockReferral(
     throw referralError('REFERRAL_NOT_FOUND', 'Referral not found');
   }
   return row;
-}
-
-async function insertReferralEvent(
-  tx: Tx,
-  input: {
-    familyId: string;
-    caseId: string;
-    actorAccountId: string;
-    eventType: string;
-    metadata: Record<string, unknown>;
-  }
-): Promise<void> {
-  await tx.query(
-    `INSERT INTO case_events
-       (family_id, case_id, actor_account_id, event_type, metadata)
-     VALUES ($1, $2, $3, $4, $5::jsonb)`,
-    [
-      input.familyId,
-      input.caseId,
-      input.actorAccountId,
-      input.eventType,
-      JSON.stringify(input.metadata),
-    ]
-  );
-}
-
-async function insertReferralAudit(
-  tx: Tx,
-  input: {
-    familyId: string;
-    actorAccountId: string;
-    eventType: string;
-    referralId: string;
-    status: ReferralStatus;
-    version: number;
-  }
-): Promise<void> {
-  await tx.query(
-    `INSERT INTO business_audit_events
-       (family_id, actor_account_id, event_type, resource_type, resource_id, metadata)
-     VALUES ($1, $2, $3, 'REFERRAL', $4, $5::jsonb)`,
-    [
-      input.familyId,
-      input.actorAccountId,
-      input.eventType,
-      input.referralId,
-      JSON.stringify({ status: input.status, version: input.version }),
-    ]
-  );
 }
 
 interface SupportResourceDbRow {
@@ -402,19 +347,6 @@ interface SupportResourceDbRow {
   content_hash: string;
   valid_from: Date | null;
   valid_until: Date | null;
-}
-
-async function requireCurrentSupportResource(
-  reader: ReferralQuery,
-  input: { resourceId: string; resourceVersion: number; expectedContentHash: string },
-): Promise<void> {
-  const { rows } = await reader.query(
-    'SELECT app.referral_resource_projection_matches($1, $2, $3) AS matches',
-    [input.resourceId, input.resourceVersion, input.expectedContentHash],
-  );
-  if (rows[0]?.matches !== true) {
-    throw referralError('REFERRAL_RESOURCE_UNAVAILABLE', 'Support resource projection is not current');
-  }
 }
 
 export interface ReferralResourceFact {
@@ -695,6 +627,50 @@ export function createProductionExceptionSupportSource(
   };
 }
 
+async function writeReferralCommand(
+  tx: Tx,
+  command: ReferralCommand,
+  input: {
+    caseId: string;
+    familyId: string;
+    referralId?: string;
+    expectedVersion: number;
+    resourceId?: string;
+    resourceVersion?: number;
+    expectedContentHash?: string;
+    idempotencyKey: string;
+    sessionEpoch: number;
+  },
+  occurrenceMetadata: Record<string, unknown> = {},
+): Promise<ReferralReceipt> {
+  try {
+    const { rows: [recorded] } = await tx.query<ReferralDbRow>(
+      `SELECT ${REFERRAL_COLUMNS}
+         FROM app.write_referral_command($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+      [command, input.caseId, input.familyId, input.referralId ?? null, input.expectedVersion,
+        input.resourceId ?? null, input.resourceVersion ?? null, input.expectedContentHash ?? null,
+        JSON.stringify(occurrenceMetadata), caseIdempotencyKeyBytes(input.idempotencyKey), input.sessionEpoch],
+    );
+    if (!recorded) throw new Error('Protected Referral command did not return a receipt');
+    return toReceipt(recorded, recorded.updated_at);
+  } catch (error) {
+    if (error instanceof Error && 'code' in error) {
+      if (error.code === '23514' && error.message === 'REFERRAL_VERSION_CONFLICT') {
+        throw referralError('REFERRAL_VERSION_CONFLICT', 'Referral version is stale');
+      }
+      if ((error.code === '23514' && error.message === 'REFERRAL_RESOURCE_UNAVAILABLE') ||
+          (error.code === '42501' && error.message === 'REFERRAL_WRITE_SOURCE_REQUIRED' &&
+            (command === 'CREATE' || command === 'ACCEPT'))) {
+        throw referralError('REFERRAL_RESOURCE_UNAVAILABLE', 'Support resource projection is not currently authorized');
+      }
+      if (error.code === '42501' && error.message === 'REFERRAL_WRITE_SOURCE_REQUIRED') {
+        throw referralError('REFERRAL_EVIDENCE_INVALID', 'Referral source did not authorize this occurrence');
+      }
+    }
+    throw error;
+  }
+}
+
 /** CreateReferral: PROPOSED at version 1 for an exact current resource. */
 export async function createReferral(
   tx: Tx,
@@ -708,45 +684,7 @@ export async function createReferral(
   ) {
     throw referralError('VALIDATION_ERROR', 'invalid CreateReferral scope');
   }
-  await requireCurrentSupportResource(tx, input);
-  const status: ReferralStatus = 'PROPOSED';
-  const { rows } = await tx.query<ReferralDbRow>(
-    `INSERT INTO referrals (case_id, family_id, resource_id, resource_version)
-     VALUES ($1, $2, $3, $4)
-     RETURNING ${REFERRAL_COLUMNS}`,
-    [input.caseId, input.familyId, input.resourceId, input.resourceVersion]
-  );
-  const created = rows[0];
-  if (!created) {
-    throw referralError('REFERRAL_RESOURCE_UNAVAILABLE', 'Referral was not created');
-  }
-  if (created.resource_version !== input.resourceVersion) {
-    throw referralError('REFERRAL_RESOURCE_UNAVAILABLE', 'resource version drifted');
-  }
-  const metadata = {
-    referralId: created.id,
-    resourceId: created.resource_id,
-    resourceVersion: created.resource_version,
-    fromStatus: 'NONE',
-    toStatus: status,
-    version: 1,
-  };
-  await insertReferralEvent(tx, {
-    familyId: created.family_id,
-    caseId: created.case_id,
-    actorAccountId: input.actorAccountId,
-    eventType: EVENT_TYPE[status],
-    metadata,
-  });
-  await insertReferralAudit(tx, {
-    familyId: created.family_id,
-    actorAccountId: input.actorAccountId,
-    eventType: EVENT_TYPE[status],
-    referralId: created.id,
-    status,
-    version: 1,
-  });
-  return toReceipt(created, created.created_at);
+  return writeReferralCommand(tx, 'CREATE', { ...input, expectedVersion: input.expectedCaseVersion });
 }
 
 async function advanceReferral(
@@ -756,7 +694,8 @@ async function advanceReferral(
     familyId: string;
     referralId: string;
     expectedVersion: number;
-    actorAccountId: string;
+    idempotencyKey: string;
+    sessionEpoch: number;
     command: Exclude<ReferralCommand, 'CREATE' | 'DECLINE'>;
     expectedContentHash?: string;
     proof?: ReferralOccurrenceProof;
@@ -764,24 +703,14 @@ async function advanceReferral(
   }
 ): Promise<ReferralReceipt> {
   assertVersion(input.expectedVersion);
-  const current = await lockReferral(tx, input);
+  const current = await readReferralRow(tx, input);
   if (current.version !== input.expectedVersion) {
     throw referralError(
       'REFERRAL_VERSION_CONFLICT',
       'Referral version is stale'
     );
   }
-  const next = nextReferralStatus(current.status, input.command);
-  if (input.command === 'ACCEPT') {
-    if (input.expectedContentHash === undefined) {
-      throw referralError('REFERRAL_RESOURCE_UNAVAILABLE', 'Referral resource proof is missing');
-    }
-    await requireCurrentSupportResource(tx, {
-      resourceId: current.resource_id,
-      resourceVersion: current.resource_version,
-      expectedContentHash: input.expectedContentHash,
-    });
-  }
+  nextReferralStatus(current.status, input.command);
   const occurrenceMetadata =
     input.command === 'RECORD_CONTACTED' || input.command === 'RECORD_CONNECTED'
       ? (() => {
@@ -817,42 +746,7 @@ async function advanceReferral(
           })()
         : {};
 
-  const { rows } = await tx.query<ReferralDbRow>(
-    `UPDATE referrals
-        SET status = $2, version = version + 1, updated_at = clock_timestamp()
-      WHERE id = $1 AND version = $3
-      RETURNING ${REFERRAL_COLUMNS}`,
-    [current.id, next, current.version]
-  );
-  const updated = rows[0];
-  if (!updated) {
-    throw referralError('REFERRAL_VERSION_CONFLICT', 'Referral version is stale');
-  }
-  const metadata: Record<string, unknown> = {
-    referralId: updated.id,
-    resourceId: updated.resource_id,
-    resourceVersion: updated.resource_version,
-    fromStatus: current.status,
-    toStatus: next,
-    version: updated.version,
-    ...occurrenceMetadata,
-  };
-  await insertReferralEvent(tx, {
-    familyId: updated.family_id,
-    caseId: updated.case_id,
-    actorAccountId: input.actorAccountId,
-    eventType: EVENT_TYPE[next],
-    metadata,
-  });
-  await insertReferralAudit(tx, {
-    familyId: updated.family_id,
-    actorAccountId: input.actorAccountId,
-    eventType: EVENT_TYPE[next],
-    referralId: updated.id,
-    status: next,
-    version: updated.version,
-  });
-  return toReceipt(updated, updated.updated_at);
+  return writeReferralCommand(tx, input.command, input, occurrenceMetadata);
 }
 
 export async function acceptReferral(
@@ -872,7 +766,7 @@ export async function declineReferral(
   input: ReferralCommandInput
 ): Promise<ReferralReceipt> {
   assertVersion(input.expectedVersion);
-  const current = await lockReferral(tx, input);
+  const current = await readReferralRow(tx, input);
   if (current.status === 'DECLINED') {
     if (current.version !== input.expectedVersion) {
       throw referralError('REFERRAL_VERSION_CONFLICT', 'Referral version is stale');
@@ -883,41 +777,7 @@ export async function declineReferral(
     throw referralError('REFERRAL_VERSION_CONFLICT', 'Referral version is stale');
   }
   nextReferralStatus(current.status, 'DECLINE');
-  const { rows } = await tx.query<ReferralDbRow>(
-    `UPDATE referrals
-        SET status = 'DECLINED', version = version + 1, updated_at = clock_timestamp()
-      WHERE id = $1 AND version = $2
-      RETURNING ${REFERRAL_COLUMNS}`,
-    [current.id, current.version]
-  );
-  const updated = rows[0];
-  if (!updated) {
-    throw referralError('REFERRAL_VERSION_CONFLICT', 'Referral version is stale');
-  }
-  const metadata = {
-    referralId: updated.id,
-    resourceId: updated.resource_id,
-    resourceVersion: updated.resource_version,
-    fromStatus: current.status,
-    toStatus: 'DECLINED',
-    version: updated.version,
-  };
-  await insertReferralEvent(tx, {
-    familyId: updated.family_id,
-    caseId: updated.case_id,
-    actorAccountId: input.actorAccountId,
-    eventType: 'REFERRAL_DECLINED',
-    metadata,
-  });
-  await insertReferralAudit(tx, {
-    familyId: updated.family_id,
-    actorAccountId: input.actorAccountId,
-    eventType: 'REFERRAL_DECLINED',
-    referralId: updated.id,
-    status: 'DECLINED',
-    version: updated.version,
-  });
-  return toReceipt(updated, updated.updated_at);
+  return writeReferralCommand(tx, 'DECLINE', input);
 }
 
 export async function recordReferralContacted(

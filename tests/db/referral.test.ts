@@ -6,13 +6,14 @@
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createProductionExceptionSupportSource } from '@xiaoshuyin/domain';
+import { caseIdempotencyKeyBytes, completeIdempotency, createProductionExceptionSupportSource, reserveIdempotency } from '@xiaoshuyin/domain';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import { commandHeaders, createFamily, loginWithLabel } from '../setup/api.js';
 import { createCase } from '../setup/participation.js';
 import { createGoalResponsibilityTestDatabase } from '../setup/goal-responsibility-database.js';
 import {
   publishReferralOfferPolicy,
+  referralFixtureContentHash,
   referralFixtureResource,
   referralTestResourceSource,
   seedReferralResourceScope,
@@ -139,6 +140,13 @@ describe('Slice 35 migration 079 physical authority', () => {
   it('admits a non-member Staff actor through real C3 grants without opening Case or household reads', async () => {
     const target = await scenario('staff-context');
     const referralId = await proposeReferral(target);
+    const accepted = await app.inject({
+      method: 'POST',
+      url: `/api/v1/cases/${target.caseId}/referrals/${referralId}/accept`,
+      headers: { ...commandHeaders(target.token), 'if-match': '"referral-v1"' },
+      payload: {},
+    });
+    expect(accepted.statusCode, accepted.body).toBe(200);
     const otherCase = await scenario('staff-context-other');
     await proposeReferral(otherCase);
     const staff = await loginWithLabel(app, `s35-staff-${randomUUID()}`);
@@ -207,6 +215,23 @@ describe('Slice 35 migration 079 physical authority', () => {
         expect((await appClient.query('SELECT id FROM cases WHERE id = $1', [target.caseId])).rows)
           .toEqual([]);
         expect((await appClient.query('SELECT id FROM referrals')).rows).toEqual([{ id: referralId }]);
+        const keyBytes = caseIdempotencyKeyBytes(randomUUID());
+        expect(await reserveIdempotency(appClient, {
+          actorAccountId: staff.accountId, commandType: 'REFERRAL_RECORD_CONTACTED',
+          keyBytes, requestHash: '0'.repeat(64),
+        })).toBe(true);
+        await expect(appClient.query(
+          `SELECT app.write_referral_command(
+             'RECORD_CONTACTED', $1, $2, $3, 2, NULL, NULL, NULL, $4, $5, 0
+           )`,
+          [target.caseId, target.familyId, referralId, JSON.stringify({
+            evidence: {
+              sourceId: 'referral-technical-occurrence-v1', recordId: randomUUID(), recordVersion: '1',
+            },
+            occurredAt: new Date().toISOString(),
+          }), keyBytes],
+        )).rejects.toMatchObject({ code: '42501', message: 'REFERRAL_WRITE_SOURCE_REQUIRED' });
+
       } finally {
         await appClient.query('ROLLBACK');
       }
@@ -251,17 +276,17 @@ describe('Slice 35 migration 079 physical authority', () => {
         ORDER BY policyname`
     );
     expect(policies.rows).toEqual([
-      { policyname: 'audit_staff_referral_history_read', cmd: 'SELECT', roles: ['xiaoshuyin_app'] },
-      { policyname: 'audit_staff_referral_insert', cmd: 'INSERT', roles: ['xiaoshuyin_app'] },
-      { policyname: 'case_events_staff_referral_history_read', cmd: 'SELECT', roles: ['xiaoshuyin_app'] },
-      { policyname: 'case_events_staff_referral_insert', cmd: 'INSERT', roles: ['xiaoshuyin_app'] },
+      { policyname: 'audit_staff_referral_history_read', cmd: 'SELECT', roles: ['xiaoshuyin_app', 'xiaoshuyin_migrator'] },
+      { policyname: 'audit_staff_referral_insert', cmd: 'INSERT', roles: ['xiaoshuyin_migrator'] },
+      { policyname: 'case_events_staff_referral_history_read', cmd: 'SELECT', roles: ['xiaoshuyin_app', 'xiaoshuyin_migrator'] },
+      { policyname: 'case_events_staff_referral_insert', cmd: 'INSERT', roles: ['xiaoshuyin_migrator'] },
       {
         policyname: 'referrals_family_scope',
         cmd: 'ALL',
         roles: ['xiaoshuyin_app', 'xiaoshuyin_migrator'],
       },
-      { policyname: 'referrals_staff_select', cmd: 'SELECT', roles: ['xiaoshuyin_app'] },
-      { policyname: 'referrals_staff_update', cmd: 'UPDATE', roles: ['xiaoshuyin_app'] },
+      { policyname: 'referrals_staff_select', cmd: 'SELECT', roles: ['xiaoshuyin_app', 'xiaoshuyin_migrator'] },
+      { policyname: 'referrals_staff_update', cmd: 'UPDATE', roles: ['xiaoshuyin_migrator'] },
       { policyname: 'support_resources_migrator', cmd: 'ALL', roles: ['xiaoshuyin_migrator'] },
     ]);
 
@@ -288,8 +313,8 @@ describe('Slice 35 migration 079 physical authority', () => {
       support_insert: false,
       support_update: false,
       referrals_select: true,
-      referrals_insert: true,
-      referrals_update: true,
+      referrals_insert: false,
+      referrals_update: false,
       referrals_delete: false,
     });
 
@@ -301,15 +326,7 @@ describe('Slice 35 migration 079 physical authority', () => {
           AND privilege_type IN ('INSERT','UPDATE')
         ORDER BY privilege_type, column_name`
     );
-    expect(columns.rows).toEqual([
-      { column_name: 'case_id', privilege_type: 'INSERT' },
-      { column_name: 'family_id', privilege_type: 'INSERT' },
-      { column_name: 'resource_id', privilege_type: 'INSERT' },
-      { column_name: 'resource_version', privilege_type: 'INSERT' },
-      { column_name: 'status', privilege_type: 'UPDATE' },
-      { column_name: 'updated_at', privilege_type: 'UPDATE' },
-      { column_name: 'version', privilege_type: 'UPDATE' },
-    ]);
+    expect(columns.rows).toEqual([]);
 
     const triggers = await migrator.query<{ tgname: string }>(
       `SELECT tgname
@@ -405,12 +422,89 @@ describe('Slice 35 migration 079 physical authority', () => {
     ).rejects.toMatchObject({ code: '23514' });
   });
 
+  it('requires the owned command, independent source and exact completed reservation at the runtime boundary', async () => {
+    const fixture = await scenario('runtime-command');
+    const admitted = referralFixtureResource('approved-current');
+    const unsupported = referralFixtureResource('unverified-source');
+    const reserve = (client: pg.Client, keyBytes: Buffer) => reserveIdempotency(client, {
+      actorAccountId: fixture.accountId,
+      commandType: 'REFERRAL_CREATE',
+      keyBytes,
+      requestHash: '0'.repeat(64),
+    });
+    const write = (client: pg.Client, key: Buffer, resource = admitted, epoch = 0) => client.query(
+      `SELECT * FROM app.write_referral_command(
+         'CREATE', $1, $2, NULL, $3, $4, $5, $6, '{}'::jsonb, $7, $8
+       )`,
+      [fixture.caseId, fixture.familyId, fixture.caseVersion, resource.resourceId, resource.resourceVersion,
+        referralFixtureContentHash(resource), key, epoch],
+    );
+    const counts = () => withMigratorFamily(fixture.familyId, (client) => client.query(
+      `SELECT
+         (SELECT count(*) FROM referrals WHERE case_id = $1) AS referrals,
+         (SELECT count(*) FROM case_events WHERE case_id = $1 AND event_type LIKE 'REFERRAL_%') AS events,
+         (SELECT count(*) FROM business_audit_events WHERE family_id = $2 AND resource_type = 'REFERRAL') AS audits`,
+      [fixture.caseId, fixture.familyId],
+    ));
+    const before = (await counts()).rows;
+    const key = caseIdempotencyKeyBytes(randomUUID());
+    await expect(withRls(fixture, (client) => client.query(
+      'INSERT INTO referrals (case_id, family_id, resource_id, resource_version) VALUES ($1, $2, $3, $4)',
+      [fixture.caseId, fixture.familyId, admitted.resourceId, admitted.resourceVersion],
+    ))).rejects.toMatchObject({ code: '42501' });
+    await expect(withRls(fixture, (client) => client.query(
+      'UPDATE referral_fixture.case_scopes SET audience = $2 WHERE case_id = $1',
+      [fixture.caseId, 'forged'],
+    ))).rejects.toMatchObject({ code: '42501', message: 'REFERRAL_FIXTURE_OWNER_REQUIRED' });
+    await expect(withRls(fixture, (client) => write(client, key, admitted, -1)))
+      .rejects.toMatchObject({ code: '42501', message: 'REFERRAL_ACCOUNT_INACTIVE' });
+    await expect(withRls(fixture, (client) => write(client, key)))
+      .rejects.toMatchObject({ code: '23514', message: 'REFERRAL_TRANSITION_RECEIPT_REQUIRED' });
+
+    await expect(withRls(fixture, async (client) => {
+      expect(await reserve(client, key)).toBe(true);
+      await write(client, key, unsupported);
+    })).rejects.toMatchObject({ code: '42501', message: 'REFERRAL_WRITE_SOURCE_REQUIRED' });
+
+    await expect(withRls(fixture, async (client) => {
+      expect(await reserve(client, key)).toBe(true);
+      const { rows } = await write(client, key);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ status: 'PROPOSED', version: 1 });
+    })).rejects.toMatchObject({ code: '23514', message: 'REFERRAL_TRANSITION_RECEIPT_REQUIRED' });
+
+    await expect(withRls(fixture, async (client) => {
+      const unrelated = caseIdempotencyKeyBytes(randomUUID());
+      expect(await reserve(client, key)).toBe(true);
+      expect(await reserve(client, unrelated)).toBe(true);
+      const { rows: [row] } = await write(client, key);
+      await completeIdempotency(client, {
+        actorAccountId: fixture.accountId, commandType: 'REFERRAL_CREATE', keyBytes: unrelated, status: 201,
+        body: { id: row.id, caseId: row.case_id, status: row.status, version: row.version, recordedAt: row.updated_at },
+      });
+    })).rejects.toMatchObject({ code: '23514', message: 'REFERRAL_TRANSITION_RECEIPT_REQUIRED' });
+
+    expect((await counts()).rows).toEqual(before);
+    const id = await proposeReferral(fixture);
+    expect((await counts()).rows).toEqual([{ referrals: '1', events: '1', audits: '1' }]);
+    await expect(withRls(fixture, (client) => client.query(
+      `INSERT INTO case_events (family_id, case_id, actor_account_id, event_type, metadata)
+       VALUES ($1, $2, $3, 'REFERRAL_CREATED', jsonb_build_object('referralId', $4::text))`,
+      [fixture.familyId, fixture.caseId, fixture.accountId, id],
+    ))).rejects.toMatchObject({ code: '42501', message: 'REFERRAL_COMMAND_REQUIRED' });
+    await expect(withRls(fixture, (client) => client.query(
+      `INSERT INTO business_audit_events (family_id, actor_account_id, event_type, resource_type, resource_id, metadata)
+       VALUES ($1, $2, 'REFERRAL_CREATED', 'REFERRAL', $3, '{}'::jsonb)`,
+      [fixture.familyId, fixture.accountId, id],
+    ))).rejects.toMatchObject({ code: '42501', message: 'REFERRAL_COMMAND_REQUIRED' });
+  });
+
   it('rejects referral events and audits that do not match the aggregate', async () => {
     const b = await scenario('event-guard');
     const referralId = await proposeReferral(b);
 
     await expect(
-      withRls(b, (client) =>
+      withMigratorFamily(b.familyId, (client) =>
         client.query(
           `INSERT INTO case_events (family_id, case_id, actor_account_id, event_type, metadata)
            VALUES ($1, $2, $3, 'REFERRAL_ACCEPTED', $4::jsonb)`,
@@ -432,7 +526,7 @@ describe('Slice 35 migration 079 physical authority', () => {
     ).rejects.toMatchObject({ code: '23514' });
 
     await expect(
-      withRls(b, (client) =>
+      withMigratorFamily(b.familyId, (client) =>
         client.query(
           `INSERT INTO business_audit_events
              (family_id, actor_account_id, event_type, resource_type, resource_id, metadata)
@@ -443,7 +537,7 @@ describe('Slice 35 migration 079 physical authority', () => {
     ).rejects.toMatchObject({ code: '23514' });
 
     await expect(
-      withRls(b, (client) =>
+      withMigratorFamily(b.familyId, (client) =>
         client.query(
           `INSERT INTO business_audit_events
              (family_id, actor_account_id, event_type, resource_type, resource_id, metadata)
@@ -515,7 +609,7 @@ describe('Slice 35 migration 079 physical authority', () => {
         `UPDATE referrals SET status = 'CONTACTED', version = 3 WHERE id = $1`,
         [referralId]
       ))
-    ).rejects.toMatchObject({ code: '42501', message: 'STAFF_ASSIGNMENT_REQUIRED' });
+    ).rejects.toMatchObject({ code: '42501' });
   });
 
   it('enforces Family-scoped RLS for referrals and resources', async () => {

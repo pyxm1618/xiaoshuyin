@@ -359,6 +359,10 @@ async function assertFinding15SecurityDefinerPosture(
       searchPath: 'pg_catalog, pg_temp',
       appExecute: true,
     };
+    expectedDefiners['app.write_referral_command'] = {
+      searchPath: 'pg_catalog, pg_temp',
+      appExecute: true,
+    };
     expectedDefiners['app.referral_current_handoff_reference'] = {
       searchPath: 'pg_catalog, pg_temp',
       appExecute: true,

@@ -361,7 +361,9 @@ export async function createReferralForCase(
       if (target.version !== input.expectedCaseVersion) throw httpError('STALE_CASE_VERSION', 'Case version is stale');
       const receipt = await createReferral(tx, {
         ...scope,
-        actorAccountId: input.actor.accountId,
+        expectedCaseVersion: input.expectedCaseVersion,
+        idempotencyKey: input.idempotencyKey,
+        sessionEpoch: input.actor.sessionEpoch,
         expectedContentHash: offer.resource.contentHash,
       });
       return { status: 201, body: receiptBody(receipt) };
@@ -393,7 +395,10 @@ async function transitionReferral(
       idempotencyKey: input.idempotencyKey,
       requestHash: hashPayload({ ...scope, command, expectedVersion: input.expectedVersion }),
     }, async () => {
-      const decision = { ...scope, expectedVersion: input.expectedVersion, actorAccountId: input.actor.accountId };
+      const decision = {
+        ...scope, expectedVersion: input.expectedVersion, idempotencyKey: input.idempotencyKey,
+        sessionEpoch: input.actor.sessionEpoch,
+      };
       const receipt = offer === null ? await declineReferral(tx, decision) : await acceptReferral(tx, {
         ...decision,
         expectedContentHash: offer.resource.contentHash,
@@ -635,7 +640,10 @@ export async function recordStaffReferralDecision(
         commandType: action, idempotencyKey: input.idempotencyKey,
         requestHash: hashPayload({ ...scope, command: input.command, expectedVersion: input.expectedVersion, references }),
       }, async () => {
-        const decision = { ...scope, actorAccountId: accountId, expectedVersion: input.expectedVersion };
+        const decision = {
+          ...scope, expectedVersion: input.expectedVersion, idempotencyKey: input.idempotencyKey,
+          sessionEpoch: input.actor.sessionEpoch,
+        };
         const recorded = input.command === 'RECORD_CONTACTED'
           ? await recordReferralContacted(tx, { ...decision, proof: proofs[0]! })
           : input.command === 'RECORD_CONNECTED'
