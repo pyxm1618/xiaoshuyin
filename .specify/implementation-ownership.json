@@ -116,7 +116,8 @@
           "phase5-c3-staff-assignment-control-plane",
           "phase4-caregiver-action-plan",
           "035-referral-foundation",
-          "036-caregiver-case-closure"
+          "036-caregiver-case-closure",
+          "037-case-recurrence"
         ]
       }
     },
@@ -402,7 +403,8 @@
           "phase4-caregiver-action-plan",
           "002-case-core",
           "035-referral-foundation",
-          "036-caregiver-case-closure"
+          "036-caregiver-case-closure",
+          "037-case-recurrence"
         ]
       }
     },
@@ -428,7 +430,8 @@
           "030-dialogue-run-ingress",
           "031-ai-task-runtime-foundation",
           "035-referral-foundation",
-          "036-caregiver-case-closure"
+          "036-caregiver-case-closure",
+          "037-case-recurrence"
         ]
       }
     },
@@ -454,7 +457,8 @@
           "030-dialogue-run-ingress",
           "031-ai-task-runtime-foundation",
           "035-referral-foundation",
-          "036-caregiver-case-closure"
+          "036-caregiver-case-closure",
+          "037-case-recurrence"
         ]
       }
     },
@@ -480,7 +484,8 @@
           "030-dialogue-run-ingress",
           "031-ai-task-runtime-foundation",
           "035-referral-foundation",
-          "036-caregiver-case-closure"
+          "036-caregiver-case-closure",
+          "037-case-recurrence"
         ]
       }
     },
@@ -596,7 +601,8 @@
           "017-professional-knowledge-foundation",
           "phase4-caregiver-action-plan",
           "035-referral-foundation",
-          "036-caregiver-case-closure"
+          "036-caregiver-case-closure",
+          "037-case-recurrence"
         ]
       }
     },
@@ -1235,7 +1241,8 @@
           "017-professional-knowledge-foundation",
           "phase4-caregiver-action-plan",
           "035-referral-foundation",
-          "036-caregiver-case-closure"
+          "036-caregiver-case-closure",
+          "037-case-recurrence"
         ]
       }
     },
@@ -2694,6 +2701,58 @@
         "kind": "FEATURE",
         "features": [
           "036-caregiver-case-closure"
+        ]
+      }
+    },
+    {
+      "id": "case-recurrence-migration-085",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/085_case_recurrence.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "037-case-recurrence"
+        ]
+      }
+    },
+    {
+      "id": "case-recurrence-service",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/services/case-recurrence.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "037-case-recurrence"
+        ]
+      }
+    },
+    {
+      "id": "case-recurrence-route",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/routes/case-recurrence.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "037-case-recurrence"
+        ]
+      }
+    },
+    {
+      "id": "case-recurrence-contract",
+      "match": {
+        "kind": "EXACT",
+        "path": "packages/contracts/src/case-recurrence-schemas.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "037-case-recurrence"
         ]
       }
     }
