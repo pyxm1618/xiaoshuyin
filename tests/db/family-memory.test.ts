@@ -924,6 +924,32 @@ describe('Slice 34 Group A — schema, RLS and privileges', () => {
         [admitted.memoryId]
       );
       expect(links[0].n).toBe(1);
+
+      // An unresolved applicability is a different valid 010 shape that the
+      // evaluator BLOCKs; the SQL boundary must consume it identically.
+      await publishFamilyMemoryTechnicalPolicy(migrator, {
+        policyOverrides: { anthropomorphicApplicability: 'UNKNOWN' },
+      });
+      expect(
+        await call('SELECT * FROM app.read_latest_derived_memory($1, $2, $3, $4, $5)', [
+          admitted.memoryId,
+          owner.familyId,
+          owner.caseId,
+          owner.manager.personId,
+          owner.targetPersonId,
+        ])
+      ).toEqual(blocked);
+      expect(
+        await call('SELECT * FROM app.purge_derived_memory($1, $2, $3, $4, $5, $6, $7)', [
+          admitted.memoryId,
+          admitted.version,
+          owner.familyId,
+          owner.caseId,
+          owner.manager.personId,
+          owner.targetPersonId,
+          null,
+        ])
+      ).toEqual(blocked);
     } finally {
       await publishFamilyMemoryTechnicalPolicy(migrator);
     }

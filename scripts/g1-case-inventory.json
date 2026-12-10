@@ -1880,7 +1880,7 @@
     ["Evidence Core schema (T012)","recorded_at is server-owned (NOT NULL DEFAULT now) on all three tables"],
     ["Evidence Core schema (T012)","source_kind reuses the Slice 1 provenance_source enum (no second taxonomy)"]
   ] },
-  "tests/db/family-memory.test.ts": { "sourceSha256": "ffc9747022d93aefd34ce1a9964a3757f5e32fc3cb3b063b52c71eddee9a91f6", "cases": [
+  "tests/db/family-memory.test.ts": { "sourceSha256": "b5561d321e8dc552b1e68efa9628f1154d23d1356615ed9a7affe6759ec88453", "cases": [
     ["Slice 34 Group A — concurrency and version consistency","admits exactly one generation and rejects a stale expected version"],
     ["Slice 34 Group A — concurrency and version consistency","serializes concurrent admissions behind the real owner lock order"],
     ["Slice 34 Group A — concurrency and version consistency","takes the exact source lock before the version row so a held source blocks purge"],
