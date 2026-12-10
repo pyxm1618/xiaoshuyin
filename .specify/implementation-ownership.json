@@ -115,7 +115,8 @@
           "017-professional-knowledge-foundation",
           "phase5-c3-staff-assignment-control-plane",
           "phase4-caregiver-action-plan",
-          "035-referral-foundation"
+          "035-referral-foundation",
+          "036-caregiver-case-closure"
         ]
       }
     },
@@ -400,7 +401,8 @@
           "fe002-upstream-integration-readiness",
           "phase4-caregiver-action-plan",
           "002-case-core",
-          "035-referral-foundation"
+          "035-referral-foundation",
+          "036-caregiver-case-closure"
         ]
       }
     },
@@ -425,7 +427,8 @@
           "phase4-caregiver-action-plan",
           "030-dialogue-run-ingress",
           "031-ai-task-runtime-foundation",
-          "035-referral-foundation"
+          "035-referral-foundation",
+          "036-caregiver-case-closure"
         ]
       }
     },
@@ -450,7 +453,8 @@
           "phase4-caregiver-action-plan",
           "030-dialogue-run-ingress",
           "031-ai-task-runtime-foundation",
-          "035-referral-foundation"
+          "035-referral-foundation",
+          "036-caregiver-case-closure"
         ]
       }
     },
@@ -475,7 +479,8 @@
           "phase4-caregiver-action-plan",
           "030-dialogue-run-ingress",
           "031-ai-task-runtime-foundation",
-          "035-referral-foundation"
+          "035-referral-foundation",
+          "036-caregiver-case-closure"
         ]
       }
     },
@@ -590,7 +595,8 @@
           "common-core-goal-confirmgoal-runtime",
           "017-professional-knowledge-foundation",
           "phase4-caregiver-action-plan",
-          "035-referral-foundation"
+          "035-referral-foundation",
+          "036-caregiver-case-closure"
         ]
       }
     },
@@ -1228,7 +1234,8 @@
           "common-core-goal-confirmgoal-runtime",
           "017-professional-knowledge-foundation",
           "phase4-caregiver-action-plan",
-          "035-referral-foundation"
+          "035-referral-foundation",
+          "036-caregiver-case-closure"
         ]
       }
     },
@@ -2635,6 +2642,58 @@
         "kind": "FEATURE",
         "features": [
           "034-family-memory-foundation"
+        ]
+      }
+    },
+    {
+      "id": "case-caregiver-closure-migration-083",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/083_case_caregiver_closure.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "036-caregiver-case-closure"
+        ]
+      }
+    },
+    {
+      "id": "case-caregiver-closure-service",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/services/case-closure.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "036-caregiver-case-closure"
+        ]
+      }
+    },
+    {
+      "id": "case-caregiver-closure-route",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/routes/case-closure.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "036-caregiver-case-closure"
+        ]
+      }
+    },
+    {
+      "id": "case-caregiver-closure-contract",
+      "match": {
+        "kind": "EXACT",
+        "path": "packages/contracts/src/case-closure-schemas.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "036-caregiver-case-closure"
         ]
       }
     },
