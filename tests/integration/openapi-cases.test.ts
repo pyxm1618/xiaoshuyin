@@ -159,7 +159,7 @@ function literalCodes(schema: any): string[] {
 }
 
 describe('Generated OpenAPI — Case operations (T078)', () => {
-  it('contains the real Case paths and exactly 40 Case business operations including frozen caregiver feedback, Review, current Goal read, and Case return summary', () => {
+  it('contains the real Case paths and exactly 44 Case business operations including frozen caregiver feedback, Review, current Goal read, and Case return summary', () => {
     const casePaths = Object.keys(spec.paths).filter(
       (p) => p === CASE_PATH_PREFIX || p.startsWith(`${CASE_PATH_PREFIX}/`)
     );
@@ -168,6 +168,9 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       '/api/v1/cases/{id}',
       '/api/v1/cases/{id}/return-summary',
       '/api/v1/cases/{id}/close',
+      '/api/v1/cases/{id}/referrals',
+      '/api/v1/cases/{id}/referrals/{referralId}/accept',
+      '/api/v1/cases/{id}/referrals/{referralId}/decline',
       '/api/v1/cases/{id}/messages',
       '/api/v1/cases/{id}/messages/initial-statement-receipt',
       '/api/v1/cases/{id}/goals',
@@ -222,6 +225,10 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'GET /api/v1/cases',
       'GET /api/v1/cases/{id}',
       'GET /api/v1/cases/{id}/return-summary',
+      'GET /api/v1/cases/{id}/referrals',
+      'POST /api/v1/cases/{id}/referrals',
+      'POST /api/v1/cases/{id}/referrals/{referralId}/accept',
+      'POST /api/v1/cases/{id}/referrals/{referralId}/decline',
       'POST /api/v1/cases',
       'POST /api/v1/cases/{id}/close',
       'GET /api/v1/cases/{id}/goals/current',
@@ -260,7 +267,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/rate',
       'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/select',
     ].sort());
-    expect(operations).toHaveLength(40);
+    expect(operations).toHaveLength(44);
   });
 
   it('每个 operation 声明 frozen operationId 与 bearerAuth', () => {
@@ -270,6 +277,10 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'get /api/v1/cases': { op: 'listCases' },
       'get /api/v1/cases/{id}': { op: 'getCase' },
       'get /api/v1/cases/{id}/return-summary': { op: 'getCaseReturnSummary' },
+      'get /api/v1/cases/{id}/referrals': { op: 'listCaseReferrals' },
+      'post /api/v1/cases/{id}/referrals': { op: 'createReferral' },
+      'post /api/v1/cases/{id}/referrals/{referralId}/accept': { op: 'acceptReferral' },
+      'post /api/v1/cases/{id}/referrals/{referralId}/decline': { op: 'declineReferral' },
       'post /api/v1/cases/{id}/messages': { op: 'createCaseMessage' },
       'get /api/v1/cases/{id}/messages/initial-statement-receipt': { op: 'getInitialProblemStatementReceipt' },
       'get /api/v1/cases/{id}/goals/current': { op: 'getCurrentGoal' },

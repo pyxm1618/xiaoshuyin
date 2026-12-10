@@ -59,7 +59,13 @@ export type Action =
   | 'IDENTITY_BINDING_STATUS_SELF'
   | 'IDENTITY_BINDING_SESSION_EXCHANGE'
   | 'IDENTITY_BINDING_CONFIRMER_LIST'
-  | 'IDENTITY_BINDING_SECOND_PARTY_DECIDE';
+  | 'IDENTITY_BINDING_SECOND_PARTY_DECIDE'
+  // Slice 35 Referral. Family four reuse FAMILY_MANAGEMENT; the three Staff
+  // actions never derive authority from household membership.
+  | 'REFERRAL_READ' | 'REFERRAL_CREATE'
+  | 'REFERRAL_ACCEPT' | 'REFERRAL_DECLINE'
+  | 'REFERRAL_RECORD_CONTACTED' | 'REFERRAL_RECORD_CONNECTED'
+  | 'REFERRAL_MARK_UNREACHABLE';
 
 export type Purpose =
   | 'SELF_IDENTITY' | 'FAMILY_MANAGEMENT' | 'GUARDIAN_CONSENT'
@@ -67,7 +73,10 @@ export type Purpose =
   // Existing Digital Use stream identity; deliberately distinct from
   // PARTICIPATION, FAMILY_MANAGEMENT and GUARDIAN_CONSENT.
   | 'PHONE_USE_CONTRACT'
-  | 'PROFESSIONAL_KNOWLEDGE_CONSUMPTION';
+  | 'PROFESSIONAL_KNOWLEDGE_CONSUMPTION'
+  // Slice 35 technical selector for the narrow Staff Referral scope. It is not
+  // a business Consent purpose and never composes with household context.
+  | 'REFERRAL_EXCEPTION_SUPPORT';
 
 /**
  * Structured resource contract (authorization-and-rls.md §2.1).
@@ -89,7 +98,13 @@ export type Resource =
       partyPersonId: string;
       partyRole: 'CHILD';
     }
-  | { type: 'BINDING'; attemptId: string | null; personId: string | null };
+  | { type: 'BINDING'; attemptId: string | null; personId: string | null }
+  | {
+      type: 'REFERRAL';
+      familyId: string;
+      caseId: string;
+      referralId?: string;
+    };
 
 export type AgeBandValue = 'ADULT' | 'MINOR_14_17' | 'UNDER_14' | 'UNKNOWN';
 
@@ -105,7 +120,9 @@ export type DenyReason =
   | 'NOT_SAFETY_RESOLVER'
   // Slice 006 binding-specific denials.
   | 'BINDING_CONTEXT_INVALID' | 'NOT_BINDING_AUTHORIZED_CONFIRMER'
-  | 'BINDING_AGE_UNSUPPORTED' | 'BINDING_TARGET_INVALID';
+  | 'BINDING_AGE_UNSUPPORTED' | 'BINDING_TARGET_INVALID'
+  // Slice 35: no verified EXCEPTION_SUPPORT Staff fact for the exact Case.
+  | 'NOT_EXCEPTION_SUPPORT' | 'REFERRAL_CONTEXT_REQUIRED';
 
 export type Decision =
   | {
@@ -114,7 +131,12 @@ export type Decision =
         membership: boolean;
         manager: boolean;
         purpose: Purpose;
-        authority?: 'GUARDIAN' | 'FAMILY_MANAGER' | 'SAFETY_RESOLVER' | null;
+        authority?:
+          | 'GUARDIAN'
+          | 'FAMILY_MANAGER'
+          | 'SAFETY_RESOLVER'
+          | 'EXCEPTION_SUPPORT'
+          | null;
       };
     }
   | { decision: 'DENY'; reason: DenyReason };
@@ -128,6 +150,22 @@ export interface SafetyResolutionFact {
   authorityRef: string;
   capability: 'SAFETY_RESOLVE';
   capabilityGrantId: string;
+  assignmentId: string;
+  familyId: string;
+  caseId: string;
+  accountId: string;
+  personId: string;
+}
+
+/**
+ * Slice 35: separately verified Staff EXCEPTION_SUPPORT fact for one exact
+ * Case. Household membership, manager status, participation and every other
+ * grant never produce it.
+ */
+export interface ExceptionSupportFact {
+  verified: boolean;
+  authorityRef: string;
+  capability: 'EXCEPTION_SUPPORT';
   assignmentId: string;
   familyId: string;
   caseId: string;
@@ -162,6 +200,12 @@ export interface AuthorizeFacts {
    * fact; a dedicated fact source must supply it.
    */
   safetyResolution?: SafetyResolutionFact | null;
+  /**
+   * Slice 35 Staff Referral fact. Absent / null / verified:false = no Staff
+   * Referral authority. Staff actions additionally require the dedicated
+   * REFERRAL_EXCEPTION_SUPPORT purpose and a null household family context.
+   */
+  referralExceptionSupport?: ExceptionSupportFact | null;
   /**
    * Narrow Slice 14 owner-remediation facts. Every value is read by the future
    * caller from authoritative rows inside its transaction. This object is not
@@ -253,12 +297,16 @@ const REGISTERED_ACTIONS: Action[] = [
   'IDENTITY_BINDING_BOOTSTRAP', 'IDENTITY_BINDING_CANDIDATE_DECIDE',
   'IDENTITY_BINDING_STATUS_SELF', 'IDENTITY_BINDING_SESSION_EXCHANGE',
   'IDENTITY_BINDING_CONFIRMER_LIST', 'IDENTITY_BINDING_SECOND_PARTY_DECIDE',
+  'REFERRAL_READ', 'REFERRAL_CREATE', 'REFERRAL_ACCEPT', 'REFERRAL_DECLINE',
+  'REFERRAL_RECORD_CONTACTED', 'REFERRAL_RECORD_CONNECTED',
+  'REFERRAL_MARK_UNREACHABLE',
 ];
 
 const REGISTERED_PURPOSES: Purpose[] = [
   'SELF_IDENTITY', 'FAMILY_MANAGEMENT', 'GUARDIAN_CONSENT', 'PARTICIPATION', 'IDENTITY_BINDING',
   'PHONE_USE_CONTRACT', 'SAFETY_RESOLUTION',
   'PROFESSIONAL_KNOWLEDGE_CONSUMPTION',
+  'REFERRAL_EXCEPTION_SUPPORT',
 ];
 
 const BINDING_ACTIONS: Action[] = [
@@ -306,6 +354,24 @@ const PARTICIPATION_ACTIONS: Action[] = [
   'PARTICIPATION_RESPOND_SELF',
 ];
 
+const REFERRAL_FAMILY_ACTIONS: Action[] = [
+  'REFERRAL_READ',
+  'REFERRAL_CREATE',
+  'REFERRAL_ACCEPT',
+  'REFERRAL_DECLINE',
+];
+
+const REFERRAL_STAFF_ACTIONS: Action[] = [
+  'REFERRAL_RECORD_CONTACTED',
+  'REFERRAL_RECORD_CONNECTED',
+  'REFERRAL_MARK_UNREACHABLE',
+];
+
+const REFERRAL_ACTIONS: Action[] = [
+  ...REFERRAL_FAMILY_ACTIONS,
+  ...REFERRAL_STAFF_ACTIONS,
+];
+
 const EMPTY_FACTS: AuthorizeFacts = {
   membership: false,
   familyCreatedByPersonId: null,
@@ -329,7 +395,12 @@ function allow(
   manager: boolean,
   purpose: Purpose,
   membership = true,
-  authority?: 'GUARDIAN' | 'FAMILY_MANAGER' | 'SAFETY_RESOLVER' | null
+  authority?:
+    | 'GUARDIAN'
+    | 'FAMILY_MANAGER'
+    | 'SAFETY_RESOLVER'
+    | 'EXCEPTION_SUPPORT'
+    | null
 ): Decision {
   return {
     decision: 'ALLOW',
@@ -721,6 +792,81 @@ function decideParticipationAction(
   return allow(false, input.purpose, false);
 }
 
+/**
+ * Slice 35 Referral authorization. Family actions reuse the verified Family
+ * management subject under FAMILY_MANAGEMENT; the three Staff actions require
+ * the separate REFERRAL_EXCEPTION_SUPPORT purpose, a null household context and
+ * an exact verified EXCEPTION_SUPPORT fact. Neither path can borrow the other.
+ */
+function decideReferralAction(
+  input: AuthInput,
+  facts: AuthorizeFacts,
+  actorPersonId: string
+): Decision {
+  const isStaff = REFERRAL_STAFF_ACTIONS.includes(input.action);
+
+  if (isStaff) {
+    if (input.purpose !== 'REFERRAL_EXCEPTION_SUPPORT') {
+      return deny('UNSUPPORTED_PURPOSE');
+    }
+    if ((input.actor.kind ?? 'ACCOUNT') !== 'ACCOUNT') return deny('NO_ACTOR');
+    // Staff purpose never composes with a household Family context.
+    if (input.family !== null) return deny('UNSUPPORTED_DIMENSION');
+    if (input.case === null) return deny('CASE_CONTEXT_REQUIRED');
+    if (input.resource.type !== 'REFERRAL') return deny('NOT_EXCEPTION_SUPPORT');
+    if (
+      !input.resource.familyId ||
+      !input.resource.referralId ||
+      input.resource.caseId !== input.case.caseId
+    ) {
+      return deny('REFERRAL_CONTEXT_REQUIRED');
+    }
+    const capability = facts.referralExceptionSupport ?? null;
+    if (
+      capability === null ||
+      capability.verified !== true ||
+      capability.capability !== 'EXCEPTION_SUPPORT' ||
+      typeof capability.authorityRef !== 'string' ||
+      capability.authorityRef.trim() === '' ||
+      typeof capability.assignmentId !== 'string' ||
+      capability.assignmentId.trim() === '' ||
+      capability.familyId !== input.resource.familyId ||
+      capability.caseId !== input.case.caseId ||
+      capability.accountId !== input.actor.accountId ||
+      capability.personId !== actorPersonId
+    ) {
+      return deny('NOT_EXCEPTION_SUPPORT');
+    }
+    return allow(false, input.purpose, false, 'EXCEPTION_SUPPORT');
+  }
+
+  if (!REFERRAL_FAMILY_ACTIONS.includes(input.action)) {
+    return deny('UNSUPPORTED_ACTION');
+  }
+  if (input.purpose !== 'FAMILY_MANAGEMENT') return deny('UNSUPPORTED_PURPOSE');
+  if (input.family === null) return deny('FAMILY_CONTEXT_REQUIRED');
+  if (input.case === null) return deny('CASE_CONTEXT_REQUIRED');
+  if (input.resource.type !== 'REFERRAL') return deny('REFERRAL_CONTEXT_REQUIRED');
+  if (
+    input.resource.familyId !== input.family.familyId ||
+    input.resource.caseId !== input.case.caseId
+  ) {
+    return deny('NOT_FAMILY_MEMBER');
+  }
+  const requiresReferralId =
+    input.action === 'REFERRAL_ACCEPT' || input.action === 'REFERRAL_DECLINE';
+  if (requiresReferralId) {
+    if (!input.resource.referralId) return deny('REFERRAL_CONTEXT_REQUIRED');
+  } else if (input.resource.referralId !== undefined) {
+    return deny('UNSUPPORTED_DIMENSION');
+  }
+  if (!facts.membership || facts.familyId !== input.family.familyId) return deny('NOT_FAMILY_MEMBER');
+  if (facts.familyCreatedByPersonId !== actorPersonId) {
+    return deny('NOT_FAMILY_MANAGER');
+  }
+  return allow(true, input.purpose);
+}
+
 export function authorize(input: AuthInput): Decision {
   try {
     // 1. Closed registries.
@@ -750,6 +896,11 @@ export function authorize(input: AuthInput): Decision {
     // 5. Participation actions use the single authorization entry point.
     if (PARTICIPATION_ACTIONS.includes(input.action)) {
       return decideParticipationAction(input, facts, actorPersonId);
+    }
+
+    // 5b. Slice 35 Referral actions (family four + Staff three).
+    if (REFERRAL_ACTIONS.includes(input.action)) {
+      return decideReferralAction(input, facts, actorPersonId);
     }
 
     // 6. Case actions: dedicated branch (D-6.2); Case increment only.

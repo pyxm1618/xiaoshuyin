@@ -88,6 +88,7 @@ const PHONE_CONTRACT_ADDED_OPERATION_IDS = [
 
 /** The reviewed FE-003 R2 strict Case return summary read operation. */
 const FE003_R2_RETURN_OPERATION_IDS = ['getCaseReturnSummary'] as const;
+const REFERRAL_CASE_OPERATION_IDS = ['listCaseReferrals', 'createReferral', 'acceptReferral', 'declineReferral'] as const;
 
 /** Real Case path operations that are not Case business operations. */
 const NON_BUSINESS_OPERATION_IDS = ['createParticipationInvite'] as const;
@@ -98,6 +99,9 @@ const KNOWN_CASE_PATHS = [
   '/api/v1/cases/{id}',
   '/api/v1/cases/{id}/return-summary',
   '/api/v1/cases/{id}/close',
+  '/api/v1/cases/{id}/referrals',
+  '/api/v1/cases/{id}/referrals/{referralId}/accept',
+  '/api/v1/cases/{id}/referrals/{referralId}/decline',
   '/api/v1/cases/{id}/messages',
   '/api/v1/cases/{id}/messages/initial-statement-receipt',
   '/api/v1/cases/{id}/goals',
@@ -176,7 +180,7 @@ describe('case primary switch scope (T730)', () => {
     await admin.end();
   });
 
-  it('keeps the exact 40 approved Case business operations', () => {
+  it('keeps the exact 44 approved Case business operations', () => {
     // Path layer: every real Case path is present, and nothing unexpected was added.
     const paths = casePathKeys();
     expect(paths.sort()).toEqual([...KNOWN_CASE_PATHS].sort());
@@ -192,6 +196,10 @@ describe('case primary switch scope (T730)', () => {
         'GET /api/v1/cases/{id}',
         'GET /api/v1/cases/{id}/return-summary',
         'POST /api/v1/cases/{id}/close',
+        'GET /api/v1/cases/{id}/referrals',
+        'POST /api/v1/cases/{id}/referrals',
+        'POST /api/v1/cases/{id}/referrals/{referralId}/accept',
+        'POST /api/v1/cases/{id}/referrals/{referralId}/decline',
         'POST /api/v1/cases',
         'GET /api/v1/cases/{id}/goals/current',
         'POST /api/v1/cases/{id}/goals',
@@ -252,11 +260,12 @@ describe('case primary switch scope (T730)', () => {
     }
     expect(BASE_CASE_OPERATION_IDS).toHaveLength(4);
 
-    // Final = 40, exact equality (contains/>= would hide an extra operation).
+    // Final = 44, exact equality (contains/>= would hide an extra operation).
     expect(businessOperationIds).toEqual(
       [
         ...BASE_CASE_OPERATION_IDS,
         ...FE003_R2_RETURN_OPERATION_IDS,
+        ...REFERRAL_CASE_OPERATION_IDS,
         ...W2_ADDED_OPERATION_IDS,
         ...SLICE7_ADDED_OPERATION_IDS,
         ...SLICE36_ADDED_OPERATION_IDS,
@@ -269,13 +278,14 @@ describe('case primary switch scope (T730)', () => {
         ...PHASE4_REVIEW_OPERATION_IDS,
       ].sort()
     );
-    expect(businessOperationIds).toHaveLength(40);
+    expect(businessOperationIds).toHaveLength(44);
 
     // Slice 7 delta = exactly 1.
     const slice7Delta = businessOperationIds.filter(
       (id) =>
         !(BASE_CASE_OPERATION_IDS as readonly string[]).includes(id) &&
         !(FE003_R2_RETURN_OPERATION_IDS as readonly string[]).includes(id) &&
+        !(REFERRAL_CASE_OPERATION_IDS as readonly string[]).includes(id) &&
         !(W2_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(SLICE8_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(SLICE12_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
@@ -293,6 +303,7 @@ describe('case primary switch scope (T730)', () => {
       (id) =>
         !(BASE_CASE_OPERATION_IDS as readonly string[]).includes(id) &&
         !(FE003_R2_RETURN_OPERATION_IDS as readonly string[]).includes(id) &&
+        !(REFERRAL_CASE_OPERATION_IDS as readonly string[]).includes(id) &&
         !(W2_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(SLICE7_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(SLICE12_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
@@ -310,6 +321,7 @@ describe('case primary switch scope (T730)', () => {
       (id) =>
         !(BASE_CASE_OPERATION_IDS as readonly string[]).includes(id) &&
         !(FE003_R2_RETURN_OPERATION_IDS as readonly string[]).includes(id) &&
+        !(REFERRAL_CASE_OPERATION_IDS as readonly string[]).includes(id) &&
         !(W2_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(SLICE7_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(SLICE8_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
@@ -342,6 +354,7 @@ describe('case primary switch scope (T730)', () => {
       (id) =>
         !(BASE_CASE_OPERATION_IDS as readonly string[]).includes(id) &&
         !(FE003_R2_RETURN_OPERATION_IDS as readonly string[]).includes(id) &&
+        !(REFERRAL_CASE_OPERATION_IDS as readonly string[]).includes(id) &&
         !(W2_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(SLICE7_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(SLICE8_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
@@ -382,11 +395,18 @@ describe('case primary switch scope (T730)', () => {
       // `case_participants` (Slice 4), `problem_formulations` (Slice 8) and
       // `risk_events` (Slice 9) are approved tables. Slice 7's zero-schema
       // expansion proof lives in migration-repro / db:evidence.
-      'referrals',
       'safety_states',
     ]) {
       expect(names, forbidden).not.toContain(forbidden);
     }
+    const { rows: [migration079] } = await admin.query<{ applied: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM schema_migrations WHERE filename = '079_referral_foundation.sql'
+       ) AS applied`
+    );
+    // Slice 35 owns this table only once its reviewed migration is registered.
+    expect(names.includes('referrals')).toBe(migration079?.applied === true);
+
     // Slice 9 adds exactly one approved trace table.
     expect(names).toContain('risk_events');
 

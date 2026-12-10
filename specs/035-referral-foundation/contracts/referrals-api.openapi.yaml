@@ -1,0 +1,480 @@
+openapi: 3.1.0
+info:
+  title: Slice 35 Referral Foundation
+  version: 1.0.0
+paths:
+  /api/v1/cases/{id}/referrals:
+    get:
+      operationId: listCaseReferrals
+      tags:
+      - case
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/CaseId'
+      responses:
+        '200':
+          description: Lawfully readable Referrals
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - type: object
+                  properties:
+                    resultKind:
+                      type: string
+                      const: COMPLETE
+                    items:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          id: &id001
+                            type: string
+                            format: uuid
+                          status: &id005
+                            type: string
+                            enum:
+                            - PROPOSED
+                            - ACCEPTED
+                            - CONTACTED
+                            - CONNECTED
+                            - DECLINED
+                            - UNREACHABLE
+                          version: &id002
+                            type: integer
+                            minimum: 1
+                            maximum: 2147483647
+                          recordedAt: &id006
+                            type: string
+                            format: date-time
+                          resource:
+                            oneOf:
+                            - type: object
+                              properties:
+                                resourceId: *id001
+                                resourceVersion: *id002
+                                availability:
+                                  type: string
+                                  const: CURRENT
+                                displayName:
+                                  type: string
+                                  minLength: 1
+                                  maxLength: 200
+                                contactPath:
+                                  type: string
+                                  minLength: 1
+                                  maxLength: 500
+                              additionalProperties: false
+                              required:
+                              - resourceId
+                              - resourceVersion
+                              - availability
+                              - displayName
+                              - contactPath
+                            - type: object
+                              properties:
+                                resourceId: *id001
+                                resourceVersion: *id002
+                                availability:
+                                  type: string
+                                  enum:
+                                  - UNAVAILABLE
+                                  - UNKNOWN
+                              additionalProperties: false
+                              required:
+                              - resourceId
+                              - resourceVersion
+                              - availability
+                        additionalProperties: false
+                        required:
+                        - id
+                        - status
+                        - version
+                        - recordedAt
+                        - resource
+                  additionalProperties: false
+                  required:
+                  - resultKind
+                  - items
+                - type: object
+                  properties:
+                    resultKind:
+                      type: string
+                      const: UNKNOWN
+                  additionalProperties: false
+                  required:
+                  - resultKind
+                - type: object
+                  properties:
+                    resultKind:
+                      type: string
+                      const: UNAVAILABLE
+                  additionalProperties: false
+                  required:
+                  - resultKind
+        '401': &id007
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                    enum:
+                    - UNAUTHENTICATED
+                  message: &id003
+                    type: string
+                additionalProperties: false
+                required:
+                - code
+                - message
+        '403': &id008
+          description: Forbidden
+          content:
+            application/json:
+              schema: &id004
+                type: object
+                properties:
+                  code: *id003
+                  message: *id003
+                  details:
+                    type: object
+                    propertyNames: *id003
+                    additionalProperties: {}
+                additionalProperties: false
+                required:
+                - code
+                - message
+        '404': &id009
+          description: Not found
+          content:
+            application/json:
+              schema: *id004
+        '422': &id010
+          description: Invalid request or evidence
+          content:
+            application/json:
+              schema: *id004
+        '500': &id011
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                    enum:
+                    - INTERNAL_ERROR
+                  message: *id003
+                additionalProperties: false
+                required:
+                - code
+                - message
+        '503': &id012
+          description: Required source or authority unavailable
+          content:
+            application/json:
+              schema: *id004
+    post:
+      operationId: createReferral
+      tags:
+      - case
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/CaseId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^"case-v[1-9][0-9]{0,9}"$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                resourceId: *id001
+                resourceVersion: *id002
+              additionalProperties: false
+              required:
+              - resourceId
+              - resourceVersion
+      responses:
+        '201':
+          description: Referral receipt
+          content:
+            application/json:
+              schema: &id013
+                type: object
+                properties:
+                  id: *id001
+                  caseId: *id001
+                  status: *id005
+                  version: *id002
+                  recordedAt: *id006
+                additionalProperties: false
+                required:
+                - id
+                - caseId
+                - status
+                - version
+                - recordedAt
+        '401': *id007
+        '403': *id008
+        '404': *id009
+        '422': *id010
+        '500': *id011
+        '503': *id012
+        '409':
+          description: State, version, resource or idempotency conflict
+          content:
+            application/json:
+              schema: *id004
+  /api/v1/cases/{id}/referrals/{referralId}/accept:
+    post:
+      operationId: acceptReferral
+      tags:
+      - case
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/CaseId'
+      - &id014
+        name: referralId
+        in: path
+        required: true
+        schema: *id001
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - &id015
+        name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^"referral-v[1-9][0-9]{0,9}"$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: {}
+              additionalProperties: false
+      responses:
+        '200':
+          description: Referral receipt
+          content:
+            application/json:
+              schema: *id013
+        '401': *id007
+        '403': *id008
+        '404': *id009
+        '422': *id010
+        '500': *id011
+        '503': *id012
+        '409':
+          description: State, version, resource or idempotency conflict
+          content:
+            application/json:
+              schema: *id004
+  /api/v1/cases/{id}/referrals/{referralId}/decline:
+    post:
+      operationId: declineReferral
+      tags:
+      - case
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/CaseId'
+      - *id014
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - *id015
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: {}
+              additionalProperties: false
+      responses:
+        '200':
+          description: Referral receipt
+          content:
+            application/json:
+              schema: *id013
+        '401': *id007
+        '403': *id008
+        '404': *id009
+        '422': *id010
+        '500': *id011
+        '503': *id012
+        '409':
+          description: State, version, resource or idempotency conflict
+          content:
+            application/json:
+              schema: *id004
+  /api/v1/staff/cases/{id}/referrals/{referralId}/contacted:
+    post:
+      operationId: recordReferralContacted
+      tags:
+      - case
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/CaseId'
+      - *id014
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - *id015
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                evidenceRef: &id017
+                  type: object
+                  properties:
+                    sourceId: &id016
+                      type: string
+                      minLength: 1
+                      maxLength: 128
+                      pattern: ^[A-Za-z0-9][A-Za-z0-9._:-]*$
+                    recordId: *id016
+                    recordVersion: *id016
+                  additionalProperties: false
+                  required:
+                  - sourceId
+                  - recordId
+                  - recordVersion
+              additionalProperties: false
+              required:
+              - evidenceRef
+      responses:
+        '200':
+          description: Referral receipt
+          content:
+            application/json:
+              schema: *id013
+        '401': *id007
+        '403': *id008
+        '404': *id009
+        '422': *id010
+        '500': *id011
+        '503': *id012
+        '409':
+          description: State, version, resource or idempotency conflict
+          content:
+            application/json:
+              schema: *id004
+  /api/v1/staff/cases/{id}/referrals/{referralId}/connected:
+    post:
+      operationId: recordReferralConnected
+      tags:
+      - case
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/CaseId'
+      - *id014
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - *id015
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                handoffEvidenceRef: *id017
+              additionalProperties: false
+              required:
+              - handoffEvidenceRef
+      responses:
+        '200':
+          description: Referral receipt
+          content:
+            application/json:
+              schema: *id013
+        '401': *id007
+        '403': *id008
+        '404': *id009
+        '422': *id010
+        '500': *id011
+        '503': *id012
+        '409':
+          description: State, version, resource or idempotency conflict
+          content:
+            application/json:
+              schema: *id004
+  /api/v1/staff/cases/{id}/referrals/{referralId}/unreachable:
+    post:
+      operationId: markReferralUnreachable
+      tags:
+      - case
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/CaseId'
+      - *id014
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - *id015
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                evidenceRefs:
+                  type: array
+                  minItems: 1
+                  items: *id017
+              additionalProperties: false
+              required:
+              - evidenceRefs
+      responses:
+        '200':
+          description: Referral receipt
+          content:
+            application/json:
+              schema: *id013
+        '401': *id007
+        '403': *id008
+        '404': *id009
+        '422': *id010
+        '500': *id011
+        '503': *id012
+        '409':
+          description: State, version, resource or idempotency conflict
+          content:
+            application/json:
+              schema: *id004
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque-session-token
+  parameters:
+    CaseId:
+      name: id
+      in: path
+      required: true
+      schema: *id001
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 128

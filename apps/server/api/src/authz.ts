@@ -18,6 +18,7 @@ import {
   type AuthorizeFacts,
   type Decision,
   type DenyReason,
+  type ExceptionSupportFact,
   type Purpose,
   type Resource,
   type SafetyResolutionFact,
@@ -53,7 +54,23 @@ export interface FamilyActionRequest {
    * capability — family roles never imply it.
    */
   safetyResolution?: SafetyResolutionFact | null;
+  /**
+   * Slice 35: verified Staff EXCEPTION_SUPPORT fact for the exact Case,
+   * resolved by the Referral service in this same transaction. Absent = deny.
+   */
+  referralExceptionSupport?: ExceptionSupportFact | null;
+  /**
+   * Staff Referral actions carry no household Family context. Defaults to
+   * household; only the Staff Referral composition sets this false.
+   */
+  householdContext?: boolean;
 }
+
+const STAFF_REFERRAL_ACTIONS: ReadonlySet<Action> = new Set<Action>([
+  'REFERRAL_RECORD_CONTACTED',
+  'REFERRAL_RECORD_CONNECTED',
+  'REFERRAL_MARK_UNREACHABLE',
+]);
 
 async function readFacts(
   tx: pg.PoolClient,
@@ -61,7 +78,8 @@ async function readFacts(
 ): Promise<AuthorizeFacts> {
   // AUTH-007: Staff ResolveRisk is exact-Case authority, not Family authority.
   // Do not read household Family/member facts and do not require app.family_id.
-  if (req.action === 'CASE_RESOLVE_RISK') {
+  // Slice 35: Staff Referral actions use the same non-household shape.
+  if (req.action === 'CASE_RESOLVE_RISK' || STAFF_REFERRAL_ACTIONS.has(req.action)) {
     return {
       membership: false,
       familyCreatedByPersonId: null,
@@ -70,6 +88,7 @@ async function readFacts(
       targetIsFamilyMember: false,
       familyId: null,
       safetyResolution: req.safetyResolution ?? null,
+      referralExceptionSupport: req.referralExceptionSupport ?? null,
     };
   }
 
@@ -108,10 +127,11 @@ export async function decideFamilyAction(
   req: FamilyActionRequest
 ): Promise<Decision> {
   const facts = await readFacts(tx, req);
+  const household = req.householdContext !== false;
   return authorize({
     actor: { accountId: req.accountId, personId: req.personId },
     product: 'V1',
-    family: { familyId: req.familyId },
+    family: household ? { familyId: req.familyId } : null,
     // Case increment: a present caseId is the only way to add the case
     // dimension; collection-level Case actions stay `case: null`.
     case: req.caseId ? { caseId: req.caseId } : null,

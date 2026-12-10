@@ -42,6 +42,24 @@ const PRE_009_FILES = [
   '009_safety_hold_control_foundation.sql',
 ];
 
+const REFERRAL_EVENTS = [
+  'REFERRAL_CREATED',
+  'REFERRAL_ACCEPTED',
+  'REFERRAL_CONTACTED',
+  'REFERRAL_CONNECTED',
+  'REFERRAL_DECLINED',
+  'REFERRAL_UNREACHABLE',
+];
+
+const REFERRAL_COMMANDS = [
+  'REFERRAL_CREATE',
+  'REFERRAL_ACCEPT',
+  'REFERRAL_DECLINE',
+  'REFERRAL_RECORD_CONTACTED',
+  'REFERRAL_RECORD_CONNECTED',
+  'REFERRAL_MARK_UNREACHABLE',
+];
+
 const SLICE8_CASE_EVENT_TYPES = [
   'CASE_ASSESSMENT_STARTED',
   'CASE_PROBLEM_FORMULATION_PRESENTED',
@@ -432,6 +450,10 @@ async function assertUnionConstraints(
   );
   const closureEvents = closureMigration!.applied ? ['CASE_CLOSED'] : [];
 
+  const { rows: [referralMigration] } = await client.query<{ applied: boolean }>(
+    "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = '079_referral_foundation.sql') AS applied"
+  );
+  const referralApplied = referralMigration?.applied === true;
   const caseEventSet = new Set([
     'CASE_CREATED',
     'CASE_PRIMARY_ASSIGNED',
@@ -442,6 +464,7 @@ async function assertUnionConstraints(
     ...(includeGoalRuntime ? ['CASE_GOAL_CONFIRMED'] : []),
     ...(planActivation ? phase4PlanActivationCaseEvents : []),
     ...closureEvents,
+    ...(referralApplied ? REFERRAL_EVENTS : []),
   ]);
   const caseEventLiterals = literalsOf(definitions.get('case_events_event_type_check')!);
   expect(new Set(caseEventLiterals)).toEqual(caseEventSet);
@@ -517,6 +540,7 @@ async function assertUnionConstraints(
     ...(await phase4CheckinApplied(client) ? phase4CheckinAuditEvents : []),
     ...(reviewApplied ? phase4ReviewAuditEvents : []),
     ...closureEvents,
+    ...(referralApplied ? REFERRAL_EVENTS : []),
     ...(includeSlice17
       ? [
           'PROFESSIONAL_KNOWLEDGE_AUTHORITY_DENIED',
@@ -556,6 +580,7 @@ async function assertUnionConstraints(
     ...(includeSlice17 ? ['PROFESSIONAL_KNOWLEDGE'] : []),
     ...(includeC3 ? ['STAFF_ASSIGNMENT'] : []),
     ...(includeDownstreamReviewMigration ? ['PHONE_USE_CONTRACT'] : []),
+    ...(referralApplied ? ['REFERRAL'] : []),
   ]);
   const resourceLiterals = literalsOf(
     definitions.get('business_audit_events_resource_type_check')!
@@ -606,6 +631,7 @@ async function assertUnionConstraints(
     ...(await phase4CheckinApplied(client) ? phase4CheckinCommands : []),
     ...(reviewApplied ? phase4ReviewCommands : []),
     ...(closureMigration!.applied ? ['CASE_CLOSE'] : []),
+    ...(referralApplied ? REFERRAL_COMMANDS : []),
     ...(includeSlice17
       ? [
           'PROFESSIONAL_KNOWLEDGE_CANDIDATE_CREATE',
