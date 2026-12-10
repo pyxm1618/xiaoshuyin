@@ -1,9 +1,25 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import { createAdminPool } from '../setup/db.js';
 import { createSafetyFixture, type ActorSession } from '../setup/safety.js';
+
+const receiptFinished = vi.hoisted(() => vi.fn<(key: string, action: string) => void>());
+
+vi.mock('../../apps/server/api/src/idempotency.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../apps/server/api/src/idempotency.js')>();
+  return {
+    ...original,
+    async runIdempotentCommandInTransaction(
+      ...args: Parameters<typeof original.runIdempotentCommandInTransaction>
+    ) {
+      const outcome = await original.runIdempotentCommandInTransaction(...args);
+      receiptFinished(args[1].idempotencyKey, outcome.action);
+      return outcome;
+    },
+  };
+});
 
 const mePath = '/api/v1/staff/me';
 const grantsPath = '/api/v1/staff/capability-grants';
@@ -26,6 +42,7 @@ describe('C3 production Staff routes', () => {
   let familyManager: ActorSession;
   let familyId: string;
   const registered = new Map<string, StaffRouteSchema>();
+  const auditAccountIds = new Set<string>();
   const past = new Date(Date.now() - 60_000).toISOString();
   const expired = new Date(Date.now() - 30_000).toISOString();
   const future = new Date(Date.now() + 3_600_000).toISOString();
@@ -65,6 +82,7 @@ describe('C3 production Staff routes', () => {
     await app.ready();
     fixture = createSafetyFixture({ app, admin: createAdminPool(), prefix });
     operator = await fixture.login('operator');
+    auditAccountIds.add(operator.accountId);
     familyManager = await fixture.login('manager');
     familyId = await fixture.createFamily(familyManager, 'staff-http');
     await seed(operator, 'SERVICE_CONTROL');
@@ -74,7 +92,7 @@ describe('C3 production Staff routes', () => {
     if (!fixture) return;
     await fixture.admin.query(
       `DELETE FROM business_audit_events WHERE resource_type='STAFF_ASSIGNMENT'
-       AND actor_account_id = $1`, [operator.accountId],
+       AND actor_account_id = ANY($1::uuid[])`, [[...auditAccountIds]],
     );
     await fixture.admin.query(
       `DELETE FROM staff_assignments WHERE account_id IN
@@ -188,6 +206,136 @@ describe('C3 production Staff routes', () => {
       'SELECT event_type FROM business_audit_events WHERE resource_id=$1 ORDER BY event_type', [parentId],
     );
     expect(rows).toEqual([{ event_type: 'STAFF_AUTHORITY_GRANTED' }, { event_type: 'STAFF_AUTHORITY_REVOKED' }]);
+  });
+
+  it.each(['GRANT', 'REVOKE'] as const)('requires a current session for %s commit and replay', async (operation) => {
+    const code = `${prefix}renew_${randomUUID()}`;
+    const signIn = async () => {
+      const response = await fixture.app.inject({
+        method: 'POST', url: '/api/v1/auth/wechat', payload: { code },
+      });
+      expect(response.statusCode).toBe(200);
+      const body = response.json();
+      return {
+        accountId: body.accountId as string,
+        personId: body.person.id as string,
+        token: body.sessionToken as string,
+        expiresAt: Date.parse(body.expiresAt),
+      };
+    };
+
+    async function signInNearExpiry() {
+      const realNow = Date.now.bind(Date);
+      // Normal login gives a one-day session. Stamp it sixty seconds from expiry.
+      const loginClock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() - 86_340_000);
+      return signIn().finally(() => loginClock.mockRestore());
+    }
+
+    const previousSession = await signInNearExpiry();
+    auditAccountIds.add(previousSession.accountId);
+    await seed(previousSession, 'SERVICE_CONTROL');
+
+    const target = await fixture.login(`renew_target_${operation}`);
+    const payload = grantInput(target);
+    const key = randomUUID();
+    const command = `STAFF_AUTHORITY_${operation}`;
+    let assignmentId: string | undefined;
+    if (operation === 'REVOKE') {
+      const setupGrant = await grant(operator, payload);
+      expect(setupGrant.statusCode).toBe(200);
+      assignmentId = setupGrant.json().id as string;
+    }
+    const submit = (actor: ActorSession) => operation === 'GRANT'
+      ? grant(actor, payload, key)
+      : revoke(actor, assignmentId!, key);
+
+    async function committedState() {
+      const [assignments, audit, receipts] = await Promise.all([
+        fixture.admin.query(
+          'SELECT id, revoked_by_account_id, revoked_at FROM staff_assignments WHERE account_id=$1',
+          [target.accountId],
+        ),
+        fixture.admin.query(
+          'SELECT id, event_type, resource_id FROM business_audit_events WHERE actor_account_id=$1',
+          [previousSession.accountId],
+        ),
+        fixture.admin.query(
+          `SELECT id, response_status, response_body FROM idempotency_keys
+           WHERE actor_account_id=$1 AND command_type=$2 AND idempotency_key=$3`,
+          [previousSession.accountId, command, key],
+        ),
+      ]);
+      return { assignments: assignments.rows, audit: audit.rows, receipts: receipts.rows };
+    }
+
+    async function expectExpiryAtReceipt(
+      session: ActorSession & { expiresAt: number },
+      expectedAction: 'EXECUTED' | 'REPLAY',
+    ) {
+      // The signed session remains current through real PostgreSQL work. Advance only
+      // the test clock upon completion of the existing receipt operation.
+      receiptFinished.mockClear();
+      let clockAdvanced = false;
+      const clock = vi.spyOn(Date, 'now').mockImplementation(
+        () => clockAdvanced ? session.expiresAt + 1 : session.expiresAt,
+      );
+      receiptFinished.mockImplementation((receiptKey) => {
+        if (receiptKey === key) clockAdvanced = true;
+      });
+      try {
+        const response = await submit(session);
+        expect(receiptFinished).toHaveBeenCalledExactlyOnceWith(key, expectedAction);
+        expect(response.statusCode).toBe(401);
+        expect(response.json()).toMatchObject({ code: 'UNAUTHENTICATED' });
+      } finally {
+        receiptFinished.mockReset();
+        clock.mockRestore();
+      }
+    }
+
+    const initialState = await committedState();
+    expect(initialState).toEqual({
+      assignments: assignmentId ? [{ id: assignmentId, revoked_by_account_id: null, revoked_at: null }] : [],
+      audit: [],
+      receipts: [],
+    });
+    await expectExpiryAtReceipt(previousSession, 'EXECUTED');
+    expect(await committedState()).toEqual(initialState);
+
+    const renewedSession = await signIn();
+    expect(identity(renewedSession)).toEqual(identity(previousSession));
+    expect(renewedSession.token === previousSession.token).toBe(false);
+    const accepted = await submit(renewedSession);
+    expect(accepted.statusCode).toBe(200);
+    const committed = await committedState();
+    expect(committed).toEqual({
+      assignments: [{
+        id: accepted.json().id,
+        revoked_by_account_id: operation === 'REVOKE' ? renewedSession.accountId : null,
+        revoked_at: operation === 'REVOKE' ? expect.any(Date) : null,
+      }],
+      audit: [{
+        id: expect.any(String),
+        event_type: operation === 'GRANT' ? 'STAFF_AUTHORITY_GRANTED' : 'STAFF_AUTHORITY_REVOKED',
+        resource_id: accepted.json().id,
+      }],
+      receipts: [{ id: expect.any(String), response_status: 200, response_body: accepted.json() }],
+    });
+    const replaySession = await signInNearExpiry();
+    expect(identity(replaySession)).toEqual(identity(previousSession));
+    await expectExpiryAtReceipt(replaySession, 'REPLAY');
+    expect(await committedState()).toEqual(committed);
+
+    const validReplaySession = await signIn();
+    const replayed = await submit(validReplaySession);
+    expect(replayed.statusCode).toBe(200);
+    expect(replayed.json()).toEqual(accepted.json());
+    const mismatch = operation === 'GRANT'
+      ? await grant(validReplaySession, { ...payload, validUntil: future }, key)
+      : await revoke(validReplaySession, randomUUID(), key);
+    expect(mismatch.statusCode).toBe(409);
+    expect(mismatch.json()).toMatchObject({ code: 'IDEMPOTENCY_PAYLOAD_MISMATCH' });
+    expect(await committedState()).toEqual(committed);
   });
 
   it('projects only the current Account’s active Staff assignments', async () => {

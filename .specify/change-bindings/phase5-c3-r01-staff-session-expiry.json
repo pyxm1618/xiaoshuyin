@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "changeId": "phase5-c3-r01-staff-session-expiry",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "phase5-c3-staff-assignment-control-plane",
+      "specPath": "specs/phase5-c3-staff-assignment-control-plane",
+      "implementationPaths": [
+        "apps/server/api/src/staff-authority/commands.ts"
+      ]
+    }
+  ]
+}
