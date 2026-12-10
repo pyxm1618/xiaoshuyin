@@ -1,0 +1,7 @@
+# Slice 17 发布查询估行数修正任务
+
+继承 [原 Tasks](../tasks.md)，实施以 [有限 Plan](plan.md) 的准入为前置。三项可由一位开发者顺序完成，独立审核按现有流程执行。
+
+- [ ] F1-017-01 [REQ:PKU-01,PKU-02,PKU-03,T1708,V1-C34,V1-C37,V1-X01] 在实际合格 Main 隔离库记录准确对象的 `prorows=1000`、原 `prosrc` SHA 和普通 app-role 有效绑定经原 lock/validate 的真实计划。保留同一预热连接穿越升级边界。以 catalog 行估计断言 RED，保留真实计划和结果。 [VERIFY:F1-V1；隔离 PG18 的实际 Head/角色、`pg_proc`、nested plan、JIT 与调用/时点结果。原 #370 A/B/A 单独引用]
+- [ ] F1-017-02 [REQ:PKU-01,PKU-02,PKU-03,PKU-04,T1708,T1709,V1-C35,V1-X01] 仅在 084 实施行估计调整，复用 canonical runner，核对候选 `prorows=1` 及前后原合同字段。以同一绑定和正常缓存行为取得 F1-V1 GREEN；验证有效、失效、撤回、重复证据和原事务结算，完成 F1-V2/V3。 [VERIFY:bun run db:migrate；bun run db:evidence；bunx vitest run --allowOnly=false tests/professional-publication-use-guard.integration.test.ts tests/professional-knowledge-consumption.integration.test.ts tests/integration/intervention-professional-authority.test.ts tests/integration/intervention-eligibility-snapshot.test.ts tests/db/migration-atomicity.test.ts tests/db/migration-repro.test.ts tests/db/roles.test.ts tests/db/rls.test.ts；fresh/upgrade/replay/catalog、原测试断言和实际结果]
+- [ ] F1-017-03 [REQ:PKU-02,PKU-04,T1709,V1-C10,V1-C11,V1-C27,V1-X03] 以原 017 的有限 change-binding、实际测试制品和独立 Audit 2 得出准确候选结论。正式 CI 后进入唯一协调窗口，由 Owner 决定合并，完成 Main 后验收并把证据交 #370 原责任线按原范围复验。 [VERIFY:F1-V4；bun run typecheck；bun run guard:static；bun run openapi:check；bun run verify-all；node .specify/scripts/validate-governance.mjs；现行 change governance，实际六 CI/checkout/Tree/run/attempt/merge、Main 084 及 #370 原责任线交接]
