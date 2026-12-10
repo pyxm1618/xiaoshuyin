@@ -391,6 +391,14 @@ async function assertFinding15SecurityDefinerPosture(
     });
   }
 
+  const { rows: [{ applied: primarySwitchFollowupsApplied }] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    ['081_phase4_primary_switch_followups.sql'],
+  );
+  if (primarySwitchFollowupsApplied) {
+    expectedDefiners['app.consume_primary_switch_followups'] = { searchPath: 'pg_catalog, pg_temp', appExecute: false };
+  }
+
   await expectPhase4ReviewInventory(client);
   if (await phase4ReviewApplied(client)) {
     for (const [name, { appExecute }] of Object.entries(REVIEW_DEFINERS)) {
