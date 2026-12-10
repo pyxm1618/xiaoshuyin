@@ -13,6 +13,7 @@ import { registerMemberRoutes } from './routes/members.js';
 import { registerComplianceRoutes } from './routes/compliance.js';
 import { registerConsentRoutes } from './routes/consents.js';
 import { registerCaseRoutes } from './routes/cases.js';
+import { registerCaseClosureRoute } from './routes/case-closure.js';
 import { registerIdentityBindingRoutes } from './routes/identity-bindings.js';
 import { registerMessageRoutes } from './routes/messages.js';
 import { registerParticipationRoutes } from './routes/participations.js';
@@ -980,6 +981,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
   registerComplianceRoutes(app, pool, consentRuntime);
   registerConsentRoutes(app, pool, consentRuntime);
   registerCaseRoutes(app, pool, runtime.sessionSecret);
+  registerCaseClosureRoute(app, pool, runtime.sessionSecret);
   registerMessageRoutes(app, pool, firstAnswerAuthority);
   registerProblemFormulationRoutes(app, pool);
   registerGoalRoutes(app, pool, runtime.sessionSecret);

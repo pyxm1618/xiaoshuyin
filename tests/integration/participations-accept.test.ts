@@ -1,3 +1,4 @@
+import { updateHistoricalClosedCase } from '../setup/db.js';
 import {
   acceptInvite,
   addBoundAdultTargetToFamily,
@@ -60,7 +61,7 @@ describe('Slice 4 participation accept', () => {
     );
     expect(created.statusCode).toBe(201);
 
-    await h.admin.query(`UPDATE cases SET status='CLOSED' WHERE id=$1`,[f.caseId]);
+    await updateHistoricalClosedCase(h.admin, `UPDATE cases SET status='CLOSED' WHERE id=$1`, [f.caseId]);
     const accepted=await acceptInvite(
       h.app,target.token,created.json().inviteToken,'accept-closed-command'
     );

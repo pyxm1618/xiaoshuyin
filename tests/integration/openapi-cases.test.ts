@@ -159,7 +159,7 @@ function literalCodes(schema: any): string[] {
 }
 
 describe('Generated OpenAPI — Case operations (T078)', () => {
-  it('contains the real Case paths and exactly 39 Case business operations including frozen caregiver feedback, Review, current Goal read, and Case return summary', () => {
+  it('contains the real Case paths and exactly 40 Case business operations including frozen caregiver feedback, Review, current Goal read, and Case return summary', () => {
     const casePaths = Object.keys(spec.paths).filter(
       (p) => p === CASE_PATH_PREFIX || p.startsWith(`${CASE_PATH_PREFIX}/`)
     );
@@ -167,6 +167,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       '/api/v1/cases',
       '/api/v1/cases/{id}',
       '/api/v1/cases/{id}/return-summary',
+      '/api/v1/cases/{id}/close',
       '/api/v1/cases/{id}/messages',
       '/api/v1/cases/{id}/messages/initial-statement-receipt',
       '/api/v1/cases/{id}/goals',
@@ -222,6 +223,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'GET /api/v1/cases/{id}',
       'GET /api/v1/cases/{id}/return-summary',
       'POST /api/v1/cases',
+      'POST /api/v1/cases/{id}/close',
       'GET /api/v1/cases/{id}/goals/current',
       'POST /api/v1/cases/{id}/goals',
       'GET /api/v1/cases/{id}/interventions',
@@ -258,12 +260,13 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/rate',
       'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/select',
     ].sort());
-    expect(operations).toHaveLength(39);
+    expect(operations).toHaveLength(40);
   });
 
   it('每个 operation 声明 frozen operationId 与 bearerAuth', () => {
     const expected: Record<string, { op: string; tag?: string }> = {
       'post /api/v1/cases': { op: 'createCase' },
+      'post /api/v1/cases/{id}/close': { op: 'closeCase' },
       'get /api/v1/cases': { op: 'listCases' },
       'get /api/v1/cases/{id}': { op: 'getCase' },
       'get /api/v1/cases/{id}/return-summary': { op: 'getCaseReturnSummary' },

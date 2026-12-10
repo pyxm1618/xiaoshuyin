@@ -1,3 +1,4 @@
+import { updateHistoricalClosedCase } from '../setup/db.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
@@ -669,19 +670,16 @@ describe('Workline C Targeted Remediation (#8, #9, #10, #24; #12 gap)', () => {
       expect(denied.statusCode).toBe(404);
       expect(await mutations()).toEqual(beforeReplay);
 
-      // No public WAITING/CLOSED transition command exists in the current
-      // Case route surface. Seed a valid post-transition state via the same
-      // admin fixture seam as case-primary-switch-waiting.test.ts; exercise
-      // the REAL production Select route with the existing committed key.
-      // Each parameter starts from its own successful OPEN Case.
-      const transitioned = await admin.query<{ version: number }>(
-        `UPDATE cases SET status=$2::case_status,
-                phase=CASE WHEN $2::case_status='CLOSED' THEN 'CLOSED'::case_phase ELSE phase END,
-                is_primary=CASE WHEN $2::case_status='CLOSED' THEN false ELSE is_primary END,
-                version=version+1, updated_at=now()
-          WHERE id=$1 AND status='OPEN' RETURNING version`,
-        [f.caseId, lifecycleStatus]
-      );
+      // Each parameter starts from its own successful OPEN Case. The CLOSED
+      // fixture models historical data for replay through the real Select route.
+      const transition = `UPDATE cases SET status=$2::case_status,
+          phase=CASE WHEN $2::case_status='CLOSED' THEN 'CLOSED'::case_phase ELSE phase END,
+          is_primary=CASE WHEN $2::case_status='CLOSED' THEN false ELSE is_primary END,
+          version=version+1, updated_at=now()
+        WHERE id=$1 AND status='OPEN' RETURNING version`;
+      const transitioned = lifecycleStatus === 'CLOSED'
+        ? await updateHistoricalClosedCase<{ version: number }>(admin, transition, [f.caseId, lifecycleStatus])
+        : await admin.query<{ version: number }>(transition, [f.caseId, lifecycleStatus]);
       expect(transitioned.rowCount).toBe(1);
       const transitionedVersion = transitioned.rows[0]!.version;
       expect(transitionedVersion).toBe(newVersion + 1);

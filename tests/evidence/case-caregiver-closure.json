@@ -1,0 +1,73 @@
+{
+  "feature": "036-caregiver-case-closure",
+  "admission": {
+    "main": "f9c73d0ca3b63e39fbff758cb38b57c75ad772d5",
+    "parent": "5d1b8eb542f535e03aa8a4579d124c4503fa505b",
+    "tree": "c615cff79605c5332aedf658f54e7eb02b8186d6",
+    "registry": "6ff8e4faa84edf611adba9403c864915cfc32a3e",
+    "mainCI": { "id": 48518243407, "conclusion": "success" },
+    "mainGovernance": { "id": 48518243294, "conclusion": "success" },
+    "planningBlobs": {
+      "spec": "d582edee71a300d8d8146103613c3da108631c05",
+      "plan": "5f9e96f9096d163ab63d47b87e99eefdfe10c8eb",
+      "checklist": "19bffc9bd6f8945e6720479bc3767dac8b0f5c7e",
+      "tasks": "bdeb92ff5cafcb7a0cd2818637701fb112f5b3fc"
+    },
+    "authorityBlobs": [
+      "97c69bb8d9c7c42070f5763fe81a3ab1ae2ecf29",
+      "f2e1589e3f87d1970f5ce342887fc7d3bf95dee4",
+      "139cbe39153fcc5303b46a9d0f2b77e37a547030",
+      "669230cca52262ed88f9442dadd8ef8f6539077d"
+    ]
+  },
+  "mainBaseline": {
+    "commit": "f2e7a02137fd683cdef8357abff0ee7b236d8f50",
+    "tree": "318e27c81919457d79ab5650e964fec4ee331ddf",
+    "migration081Blob": "2ca895195605a1965b437b886e5a20e8ff489006",
+    "migration081Owner": "phase4-caregiver-action-plan",
+    "trigger": "cases_primary_switch_followups",
+    "queue": "caregiver-followup",
+    "scheduledScope": "Case + Family + SCHEDULED + REVIEW + USER_INITIATED_RETURN",
+    "jobScope": "scheduleId + scheduleRevision + exact singleton key and payload + created/retry/active"
+  },
+  "outcomeSourceInspection": {
+    "actualDatabaseOutcomeColumnsBefore083": [
+      "public.ai_runs.outcome_reason",
+      "public.professional_knowledge_review_evidence.review_outcome",
+      "public.reviews.outcome_candidate"
+    ],
+    "reviewOpenRead073": "Candidate column only. Review opening leaves it unset. Existing read/write scope is the Phase 4 Review owner, separate from an Outcome owner.",
+    "reviewCompletionDraft370": {
+      "headInspected": "9209f6d7752336c84bbb11993b339fd2dae10973",
+      "migration076Blob": "eb1c2a983df9358483b34bbcf80cf0afa8855cc2",
+      "classification": "The proposed Review completion write uses the same outcome_candidate column."
+    },
+    "installedApprovedOutcomeOwner": "NONE_LOCATED",
+    "acceptedFirstGroup": "Persist UNKNOWN with internal no-approved-source provenance. Inspect only exact Case Review candidate presence, and propagate database failures. No applicant or Review field can set the outcome."
+  },
+  "runtimeVerification": {
+    "environment": "Isolated PostgreSQL 18 with xiaoshuyin_app runtime role, Node 26.13.0, Bun 1.4.4 and synthetic TCP HTTP cases.",
+    "readContractComparison": "The three previous GET operations and all previous schema definitions match the exact Main baseline. One new path.",
+    "targetedFiles": [
+      "tests/architecture/case-caregiver-closure-boundary.test.ts",
+      "tests/db/case-caregiver-closure.test.ts",
+      "tests/integration/case-caregiver-closure.test.ts",
+      "tests/integration/case-primary-switch-followup-cancellation.test.ts",
+      "tests/integration/case-return-read.test.ts",
+      "tests/db/migration-atomicity.test.ts"
+    ],
+    "observedSettlement": "One closed fact, Case version advance, event, audit, and receipt. Same-key recovery after rejected COMMIT and lost COMMIT acknowledgement.",
+    "observedFollowup": "An owner-activated schedule and its claimed active job wait on a real job lock, roll back on job-write failure, and settle cancelled on authorized retry. The unrelated Case stays unchanged.",
+    "observedOrdering": "Both PostgreSQL write orders exercised for closure against switch, activation and opening Review. Confirmed Safety and closure precedence through the actual Safety owner as ordered commands."
+  },
+  "handoff": {
+    "caseState": "Existing Case list/detail/return-summary with current authorization.",
+    "privateClosureIdentity": "Exact Composite Case/Family, expected and resulting versions, reason, independently recorded outcome and provenance, request actor and source, database closed time, and previous phase.",
+    "reuseFor037": "Private fact has no raw runtime read grant. The only receipt replay revalidates the same actor and request key. A distinct 037 consumer of private provenance requires its own bounded authority."
+  },
+  "pending": [
+    { "task": "T3607", "state": "NOT_VERIFIED", "dependency": "An authorized, current positive Outcome source and owner runtime contract." },
+    { "task": "T3608", "state": "NOT_VERIFIED", "dependency": "Actual ordinary follow-up consumer and final provider release. Queue state is not provider evidence." },
+    { "task": "T3609", "state": "PENDING", "dependency": "Exact candidate formal CI and independent Audit 2, followed by the separate merge and release gates." }
+  ]
+}

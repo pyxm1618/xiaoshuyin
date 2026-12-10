@@ -1140,6 +1140,9 @@
     ["Authorization owner narrow Contract-confirmation architecture","preserves one authoritative authorize() entry point"],
     ["Authorization owner narrow Contract-confirmation architecture","requires explicit Contract, party and ACTIVE participation facts"]
   ] },
+  "tests/architecture/case-caregiver-closure-boundary.test.ts": { "sourceSha256": "89dd1618951fd5e42e084261bb5ba9ce63480c51006255cf346b0f013507bdbe", "cases": [
+    ["Slice 36 Case closure contract","publishes one authenticated closure operation with a strict request and limited receipt"]
+  ] },
   "tests/architecture/common-core-goal-confirmgoal-authority.test.ts": { "sourceSha256": "ab921ce7b4961f5c70be9b5b3c1179a11ad61d04571af649d5cd135a2a0d5e14", "cases": [
     ["Common Core Goal / ConfirmGoal authority projection","forbids implicit or automatic confirmation semantics"],
     ["Common Core Goal / ConfirmGoal authority projection","keeps A2010 completion as eligibility rather than a phase writer"],
@@ -1544,6 +1547,9 @@
     ["Finding #31: Broken DB Client Classifier","recognizes nested cause EPIPE"],
     ["Finding #31: Broken DB Client Classifier","recognizes nested cause ETIMEDOUT"]
   ] },
+  "tests/db/case-caregiver-closure.test.ts": { "sourceSha256": "48f6d6ee16583db2a87c5a72d9d943ec254a1306bfdd0449bd104e5fa05aab66", "cases": [
+    ["registers a protected closure fact with no raw runtime read or write privileges"]
+  ] },
   "tests/db/case-idempotency-representation.test.ts": { "sourceSha256": "d58c56e7106d3d733b60dd203bcf5942b446a2584aba914cd8971fd674f0059d", "cases": [
     ["idempotency key representation (003)","accepts legacy and exact CASE_CREATE representations, rejects the others"],
     ["idempotency key representation (003)","adds a nullable bytea column and keeps the text column"],
@@ -1580,7 +1586,7 @@
     ["case primary switch schema (T722)","rejects CASE_VIEWED and unknown event types"],
     ["case primary switch schema (T722)","rejects extra keys, non-boolean primary, bad version, blank/oversized reason"]
   ] },
-  "tests/db/case-primary-switch-shared-vocabulary.test.ts": { "sourceSha256": "cd5c2530938ae4bc62c0a32f84d0ba1af8ff90e37738cb1b0a23ecb669635744", "cases": [
+  "tests/db/case-primary-switch-shared-vocabulary.test.ts": { "sourceSha256": "a1301eca1a5903e8a0963773134aa3d932a35952e2bb2876390ed258a8bd72e3", "cases": [
     ["shared CHECK vocabulary (S7-II-H01)","business_audit_events.event_type preserves the exact reviewed vocabulary of the applied migrations"],
     ["shared CHECK vocabulary (S7-II-H01)","business_audit_events.resource_type preserves the exact reviewed vocabulary through Phase 5 C3"],
     ["shared CHECK vocabulary (S7-II-H01)","case_events.event_type is the exact reviewed vocabulary of the applied migrations"],
@@ -2109,7 +2115,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "584175d7407c5db69de5fe38368ad5cd7d884dfdf6ebb12e22ef6e435f203a84", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "3e3edcff7b5f11298b21483a108414bce4b6671f94579381bec0e039f4884cb4", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
     ["Migration Execution Atomicity (E1 Finding #16)","deterministic metadata registration failure through real production runner rolls back DDL completely"],
     ["Migration Execution Atomicity (E1 Finding #16)","existing database upgrade preserves 001-003 applied timestamps and transitions legacy rows to LEGACY_BASELINE"],
@@ -3788,6 +3794,18 @@
     ["Cross-Family Authorization (T061)","T061: non-manager member PATCHing member → 403"],
     ["Cross-Family Authorization (T061)","T061: non-manager member creating member → 403"]
   ] },
+  "tests/integration/case-caregiver-closure.test.ts": { "sourceSha256": "fd7e5ebdebc2d4d143f6efa8381a3002bb73a0e0c4a37f702d897ce603f0a3a3", "cases": [
+    ["closes a current primary exactly once, rejects stale and foreign requests, and preserves authorized history"],
+    ["guards ordinary runtime mutations and reserves no durable pending closure slot"],
+    ["keeps Safety and closure outcomes distinct when CLOSURE_FIRST"],
+    ["keeps Safety and closure outcomes distinct when SAFETY_FIRST"],
+    ["rechecks real session expiry after waiting on the Family lock and leaves no closure or receipt"],
+    ["recovers exactly one settlement after ACK_LOST"],
+    ["recovers exactly one settlement after COMMIT_REJECTED"],
+    ["rejects an alternate reason or client-supplied Outcome through the real route"],
+    ["requires authentication before inspecting the request body"],
+    ["withholds the receipt and ETag if its session expires during HTTP serialization"]
+  ] },
   "tests/integration/case-primary-switch-atomicity.test.ts": { "sourceSha256": "c20bb56dcdee3116d11b0a6924c61a783d16bae4c44743ca492d34b49e57a30f", "cases": [
     ["case primary switch atomicity (T729 / S7-III-M04)","A — returns 500 and rolls back every write when the ASSIGNED event insert fails"],
     ["case primary switch atomicity (T729 / S7-III-M04)","B — returns 500 and rolls back every write when the business audit insert fails"],
@@ -3811,12 +3829,16 @@
     ["case primary switch conflicts (T726)","returns 404 for a missing target and a malformed uuid"],
     ["case primary switch conflicts (T726)","shape errors (422) win over a stale view (which would be 409)"]
   ] },
-  "tests/integration/case-primary-switch-followup-cancellation.test.ts": { "sourceSha256": "109b72b515a8635f9800f1dc672588cc27e272bff81d68dcef4177d252b5e925", "cases": [
+  "tests/integration/case-primary-switch-followup-cancellation.test.ts": { "sourceSha256": "97c4402ee93f394a79a435cfc7dbb47861c46471707eb9a561c6146b4ec43b3e", "cases": [
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","cancels only exact live queue jobs and leaves all mismatched, terminal and other Family rows untouched"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","cancels the old mainline future schedule and exact ordinary job atomically, without reactivation on return"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","classifies four owner-created historical states before mutation, rolls back corrupt and write-failed upgrades, and replays with zero changes"],
+    ["Phase 4 primary switch follow-up cancellation over TCP HTTP","closes an owner-activated primary only after its exact claimed job can be cancelled, and rolls back queue failures"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","rolls back Schedule, job, promotion, events, audit and receipt failures and retries the same key once"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","serializes activation and switch in both observed Case-lock orders"],
+    ["Phase 4 primary switch follow-up cancellation over TCP HTTP","serializes closure and activation in both observed write orders"],
+    ["Phase 4 primary switch follow-up cancellation over TCP HTTP","serializes closure and review in both observed write orders"],
+    ["Phase 4 primary switch follow-up cancellation over TCP HTTP","serializes closure and switch in both observed write orders"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","serializes review and switch in both observed Case-lock orders"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","waits for the exact queue job while an identical switch waits for its receipt"]
   ] },
@@ -3849,11 +3871,11 @@
     ["case primary switch scope (T730)","keeps exactly one primary index per Family"],
     ["case primary switch scope (T730)","keeps the exact 39 approved Case business operations"]
   ] },
-  "tests/integration/case-primary-switch-waiting.test.ts": { "sourceSha256": "d273234a0db420380147a9e41d66200ffacfbd62c32eb0e8c9b9d8c1ff68298f", "cases": [
+  "tests/integration/case-primary-switch-waiting.test.ts": { "sourceSha256": "9742ae6e35562076bde8f3f68157b39c663bf39ae0e607e201dfe199d5233cfc", "cases": [
     ["Finding #6 SwitchPrimary status semantics","promotes a WAITING Case to primary without touching status or phase"],
     ["Finding #6 SwitchPrimary status semantics","still denies SAFETY_HOLD and CLOSED targets"]
   ] },
-  "tests/integration/case-return-read.test.ts": { "sourceSha256": "63cb0d513f0a9974bb933c9eedb642fcfedfc19a7ba128a3474ba1b8a69e507b", "cases": [
+  "tests/integration/case-return-read.test.ts": { "sourceSha256": "4df9a597cbcf96880f64a5f58487fc248824cbecc190b6a6ffb7ba1844ea23c3", "cases": [
     ["enforces real DB 55P03 retry & exhaustion 500, post-commit exp (401) & non-protected valid_until (409) short-circuit, and lock-wait releaseAt sampling"],
     ["keeps a migrated v1 Scene with no bound target independently UNAVAILABLE, preserves 008 and legacy 012 errors, and propagates real SQL failures"],
     ["pairs the actual A1001 correction handoff with two-client return reads in both FK winner orders, with real NOWAIT rollback and fresh retry"],
@@ -4265,7 +4287,7 @@
     ["Slice 15 authority-reconciled A5001 runtime","subject drift and control-plane drift fail closed with zero A5001 truth"],
     ["Slice 15 authority-reconciled A5001 runtime","test-only exact package completes A5001 atomically and leaves A5002 untouched"]
   ] },
-  "tests/integration/digital-use-canonical-no-model.test.ts": { "sourceSha256": "1779b69b06954124e852ef8ec452b85487df17695533647964d2f6223d08d51d", "cases": [
+  "tests/integration/digital-use-canonical-no-model.test.ts": { "sourceSha256": "66170b1b9622bf8ff0062b6c6d9547ffd674da8e52e35028eda32075e68e8e07", "cases": [
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-01 creates one visit on real routed entry; reads, resume and replay never create another"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-01 retains a completed single-predecessor visit instead of creating an unauthorized direct re-entry"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-01 rotates only a legally superseded route visit and retains row identity and entry time"],
@@ -4723,7 +4745,7 @@
   "tests/integration/family-memory-policy-cutoff.test.ts": { "sourceSha256": "6bb02b796e70aac4f89c6ce611b3ca78fe3b58c681266824c81c51f4c6cfb8b1", "cases": [
     ["Slice 34 Group A — policy cutoff versus row-lock wait","refuses a purge whose row lock wait crosses the technical policy cutoff"]
   ] },
-  "tests/integration/family-memory.test.ts": { "sourceSha256": "5b537a726b44a95ef55c616b7c14b903e991d67dd73e864ec3c755f58b66ac65", "cases": [
+  "tests/integration/family-memory.test.ts": { "sourceSha256": "7998ae796641fb63685949179705f99da1c030c5887f781b606d8ed61f73a86a", "cases": [
     ["Slice 34 Group A — real A1001 owner source","advances the same Memory to the next generation after a lawful A1001 correction"],
     ["Slice 34 Group A — real A1001 owner source","binds Memory access to the current session and the exact authenticated actor"],
     ["Slice 34 Group A — real A1001 owner source","blocks admission when only the A1001 assessment policy exists"],
@@ -5127,7 +5149,7 @@
     ["Slice 16 Professional Approval / qualification consumer seam","production Professional Approval and qualification are truthfully unavailable"],
     ["Slice 16 Professional Approval / qualification consumer seam","revalidates the exact original approvalProofRef and artifactIdentity"]
   ] },
-  "tests/integration/intervention-protected-use-concurrency.test.ts": { "sourceSha256": "0f5d97e96a51806d867404640ca356e7f88eabbe911ee03aa222f66dac74f7b7", "cases": [
+  "tests/integration/intervention-protected-use-concurrency.test.ts": { "sourceSha256": "9c2a3bf5f9357af17854d6ee130d481b2c15137403c6fa28bec8296f7b07ee71", "cases": [
     ["Slice 16 AS03 protected-use writer/reader concurrency","AS01 the protected scope is transaction-owned, single-use and not publicly constructible"],
     ["Slice 16 AS03 protected-use writer/reader concurrency","AS04 actor, membership and Case-state changes fail closed before protected reads"],
     ["Slice 16 AS03 protected-use writer/reader concurrency","AS05 a SQL exception inside protected work rolls back every write and leaves no positive"],
@@ -5272,7 +5294,7 @@
     ["OpenAPI switchPrimaryCase (T731)","keeps the existing three Case operations unchanged"],
     ["OpenAPI switchPrimaryCase (T731)","uses the strict three-field request body"]
   ] },
-  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "8278364eabdce5e2ebee2c368eabd1667c1ffd11ee9d7f6486be54015f3170be", "cases": [
+  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "62f8ddb2e89d0d8cebd29817cbf652248efb8c39cfa43c93d6b4bf8e125566ed", "cases": [
     ["Caregiver draft task collaborators","accepts only an empty array in the runtime response"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/cases/{id}/plans/propose post 201"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/plans/{id} get 200"],
@@ -5285,7 +5307,7 @@
     ["Generated OpenAPI — Case operations (T078)","CreateCaseRequest preserves the strict empty body and exposes only the strict ordinary-start mode"],
     ["Generated OpenAPI — Case operations (T078)","POST 422 is the frozen VALIDATION_ERROR shape"],
     ["Generated OpenAPI — Case operations (T078)","all pre-Slice-7 Case operations declare the real 409 status (MEDIUM-01)"],
-    ["Generated OpenAPI — Case operations (T078)","contains the real Case paths and exactly 39 Case business operations including frozen caregiver feedback, Review, current Goal read, and Case return summary"],
+    ["Generated OpenAPI — Case operations (T078)","contains the real Case paths and exactly 40 Case business operations including frozen caregiver feedback, Review, current Goal read, and Case return summary"],
     ["Generated OpenAPI — Case operations (T078)","create declares the Idempotency-Key header parameter"],
     ["Generated OpenAPI — Case operations (T078)","create/list 403 carries the CASE_ACCESS_DENIED literal"],
     ["Generated OpenAPI — Case operations (T078)","detail 404 carries CASE_NOT_FOUND and CURRENT_FAMILY_NOT_FOUND"],
@@ -5352,7 +5374,7 @@
     ["Slice 4 participation concurrency","concurrent double accept converges to ACTIVE with exactly one transition audit"],
     ["Slice 4 participation concurrency","different create keys cannot produce two live rows for one Case/Person"]
   ] },
-  "tests/integration/participations-accept.test.ts": { "sourceSha256": "6826eb375dcc014adfe89ba3a95a1fc395f9167b3749bb05d4a2939823bec3c5", "cases": [
+  "tests/integration/participations-accept.test.ts": { "sourceSha256": "3e83694d1cc841b2ab2b41b55061f1dae02242a14ab845842f27c56e92b2197a", "cases": [
     ["Slice 4 participation accept","C2 keeps a PENDING participation inactive when the Case closes before accept"],
     ["Slice 4 participation accept","bound target explicitly accepts PENDING → ACTIVE; manager action does not auto-accept"],
     ["Slice 4 participation accept","wrong account cannot accept another target token and receives no oracle"]
@@ -5434,7 +5456,7 @@
     ["Slice 4 public invitation lookup","invalid, expired and terminal invitations all converge to the same 404"],
     ["Slice 4 public invitation lookup","returns only the frozen safe projection for a live PENDING token"]
   ] },
-  "tests/integration/participations-invite.test.ts": { "sourceSha256": "88ac6594e279fa182fab8e796505f8a5583c6ca0b3731e4fc1672eb965d33928", "cases": [
+  "tests/integration/participations-invite.test.ts": { "sourceSha256": "05608b7bc9856e891e05903ead9aceb7432206263592a4111cf59a99ccae0cf4", "cases": [
     ["Slice 4 create participation invite","C2 blocks creation of new participation after the Case is CLOSED"],
     ["Slice 4 create participation invite","manager creates one PENDING invitation with bearer token, expiry and audit"]
   ] },
@@ -5477,7 +5499,7 @@
     ["Phase 4 caregiver command authorization","CASE_RECORD_EXECUTION reads the authenticated manager’s current compliance profile"],
     ["Phase 4 caregiver command authorization","CASE_SELECT_INTERVENTION reads the authenticated manager’s current compliance profile"]
   ] },
-  "tests/integration/phase4-caregiver-execution-feedback.test.ts": { "sourceSha256": "f37fdec4ef09a5db7b013a01092da59aa1d375edefbbfde8f5f960b4e1aa0c43", "cases": [
+  "tests/integration/phase4-caregiver-execution-feedback.test.ts": { "sourceSha256": "20e25010b0e048c8fdb3af235814ca0df595b0be51144fd79ba1d65d77c786fb", "cases": [
     ["T007 real network caregiver execution feedback","EF11 rejects correctly signed contradictory raw JSON, types, scope, expiry and cross-domain MACs"],
     ["T007 real network caregiver execution feedback","EF11 rejects each modified MAC byte over real HTTP (mac-first)"],
     ["T007 real network caregiver execution feedback","EF11 rejects each modified MAC byte over real HTTP (mac-fourth)"],
@@ -5873,7 +5895,7 @@
     ["UUIDv7 primary keys (F10)","API-created member Person id is UUIDv7"],
     ["UUIDv7 primary keys (F10)","login-created Person id is UUIDv7"]
   ] },
-  "tests/integration/workline-c-remediation.test.ts": { "sourceSha256": "0e559e48aa0958bafba9e8423977dd1e1a5df21f4a5cca4dff9430449f5141e9", "cases": [
+  "tests/integration/workline-c-remediation.test.ts": { "sourceSha256": "ea6bdf2102b6c10edd5397f6edd258acbd162608536032c7661ebd4a9529ae26", "cases": [
     ["Workline C Targeted Remediation (#8, #9, #10, #24; #12 gap)","A3 / N-05: Consent revoke reaches unversioned and exact-version Problem Formulation/Goal/Contract dependencies"],
     ["Workline C Targeted Remediation (#8, #9, #10, #24; #12 gap)","B2 Roleplay create exact replay bypasses mutable execution and compliance gates"],
     ["Workline C Targeted Remediation (#8, #9, #10, #24; #12 gap)","C-A2-02: exact nested RECORD_MARKER evidence invalidates once through runtime-role RLS"],

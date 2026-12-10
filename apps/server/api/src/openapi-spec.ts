@@ -8,6 +8,7 @@
  * equivalence without hand-editing the generated artifact.
  */
 
+import { CloseCaseReceipt, CloseCaseRequest } from '../../../../packages/contracts/src/case-closure-schemas.js';
 import { z } from 'zod';
 import { A1001Response, CompleteDigitalUseNodeRequest } from '../../../../packages/contracts/src/digital-use-assessment-schemas.js';
 import {
@@ -250,6 +251,8 @@ export function buildOpenApiDocument() {
     CaseResponse: toJsonSchema(CaseResponse),
     CaseListResponse: toJsonSchema(CaseListResponse),
     CaseReturnSummaryResponse: toJsonSchema(CaseReturnSummaryResponse),
+    CloseCaseRequest: toJsonSchema(CloseCaseRequest),
+    CloseCaseReceipt: toJsonSchema(CloseCaseReceipt),
     CaseStatus: toJsonSchema(CaseStatus),
     CasePhase: toJsonSchema(CasePhase),
     CaseAccessDeniedError: toJsonSchema(CaseAccessDeniedErrorSchema),
@@ -657,6 +660,23 @@ export function buildOpenApiDocument() {
           '403': refResponse('`CASE_ACCESS_DENIED`', 'CaseAccessDeniedError'),
           '404': refResponse('`CURRENT_FAMILY_NOT_FOUND`', 'CurrentFamilyNotFoundError'),
           '409': errorResponse('`CURRENT_FAMILY_AMBIGUOUS`'),
+          '500': errorResponse('`INTERNAL_ERROR`'),
+        },
+      },
+    },
+    '/api/v1/cases/{id}/close': {
+      post: {
+        tags: ['case'],
+        operationId: 'closeCase',
+        security: [{ bearerAuth: [] }],
+        parameters: [paramRef('CaseId'), paramRef('IfMatchCaseVersionHeader'), paramRef('IdempotencyKeyHeader')],
+        requestBody: refBody('CloseCaseRequest'),
+        responses: {
+          '200': { ...refResponse('Case closed by the current caregiver', 'CloseCaseReceipt'), headers: feedbackSuccessHeaders },
+          '401': errorResponse('`UNAUTHENTICATED`'),
+          '404': refResponse('`CASE_NOT_FOUND`', 'CaseNotFoundError'),
+          '409': errorResponse('Current Case, version, Safety or idempotency conflict'),
+          '422': errorResponse('`VALIDATION_ERROR`'),
           '500': errorResponse('`INTERNAL_ERROR`'),
         },
       },

@@ -16,3 +16,25 @@ export function createAdminPool(): pg.Pool {
   }
   return new pg.Pool({ connectionString: url, max: 5 });
 }
+
+/** Seed a pre-083 CLOSED row for tests of existing historical read/deny paths. */
+export async function updateHistoricalClosedCase<Row extends pg.QueryResultRow = pg.QueryResultRow>(
+  admin: pg.Pool,
+  statement: string,
+  values: unknown[],
+): Promise<pg.QueryResult<Row>> {
+  const client = await admin.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('ALTER TABLE public.cases DISABLE TRIGGER cases_caregiver_closure_edge');
+    const result = await client.query<Row>(statement, values);
+    await client.query('ALTER TABLE public.cases ENABLE TRIGGER cases_caregiver_closure_edge');
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}

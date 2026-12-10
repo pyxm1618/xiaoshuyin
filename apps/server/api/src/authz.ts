@@ -79,7 +79,8 @@ async function readFacts(
     req.action === 'CASE_SELECT_INTERVENTION' ||
     req.action === 'CASE_PROPOSE_PLAN' ||
     req.action === 'CASE_CONFIRM_PLAN' ||
-    req.action === 'CASE_RECORD_EXECUTION' || req.action === 'CASE_OPEN_REVIEW';
+    req.action === 'CASE_RECORD_EXECUTION' || req.action === 'CASE_OPEN_REVIEW' ||
+    req.action === 'CASE_CLOSE';
 
   const family = await getFamilyById(tx, req.familyId);
   const membership = await isFamilyMember(tx, req.familyId, req.personId);
@@ -92,7 +93,9 @@ async function readFacts(
   return {
     membership,
     familyCreatedByPersonId: family?.created_by_person_id ?? null,
-    actorAgeBand: profile ? (profile.age_band as AuthorizeFacts['actorAgeBand']) : null,
+    actorAgeBand: profile && (req.action !== 'CASE_CLOSE' ||
+      (!profile.minor_mode && profile.verified_source && profile.effective_at <= new Date()))
+      ? (profile.age_band as AuthorizeFacts['actorAgeBand']) : null,
     guardianPersonId: req.guardianPersonId ?? null,
     targetIsFamilyMember,
     familyId: family ? req.familyId : null,
