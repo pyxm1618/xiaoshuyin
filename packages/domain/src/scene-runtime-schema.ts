@@ -7,12 +7,15 @@
 import { sql } from 'drizzle-orm';
 import {
   boolean,
+  check,
   integer,
   jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
   text,
   timestamp,
+  unique,
   uuid,
 } from 'drizzle-orm/pg-core';
 
@@ -39,7 +42,27 @@ export const sceneNodeStates = pgTable('scene_node_states', {
   enteredAt: timestamp('entered_at', { withTimezone: true }).notNull().defaultNow(),
   completedAt: timestamp('completed_at', { withTimezone: true }),
   revision: integer('revision').notNull().default(1),
-});
+  a2001VisitId: uuid('a2001_visit_id'),
+}, table => [
+  check('scene_node_states_a2001_visit_scope', sql`${table.nodeCode} = 'A2001' OR ${table.a2001VisitId} IS NULL`),
+]);
+
+/** W metadata only; the reviewed SQL owns the cross-table foreign keys and RLS. */
+export const a2001FirstAnswerLinks = pgTable('a2001_first_answer_links', {
+  nodeId: uuid('node_id').notNull(),
+  visitId: uuid('visit_id').notNull(),
+  caregiverPersonId: uuid('caregiver_person_id').notNull(),
+  familyId: uuid('family_id').notNull(),
+  caseId: uuid('case_id').notNull(),
+  caseVersion: integer('case_version').notNull(),
+  questionVersion: text('question_version').notNull(),
+  messageId: uuid('message_id').notNull(),
+}, table => [
+  primaryKey({ name: 'a2001_first_answer_links_pkey', columns: [table.nodeId, table.visitId, table.caregiverPersonId] }),
+  unique('a2001_first_answer_links_message_key').on(table.messageId),
+  check('a2001_first_answer_links_case_version_positive', sql`${table.caseVersion} > 0`),
+  check('a2001_first_answer_links_question_version_nonempty', sql`length(${table.questionVersion}) BETWEEN 1 AND 128 AND ${table.questionVersion} = btrim(${table.questionVersion})`),
+]);
 
 export const sceneArtifacts = pgTable('scene_artifacts', {
   id: uuid('id').primaryKey().default(sql`uuidv7()`),

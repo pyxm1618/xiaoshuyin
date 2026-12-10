@@ -6,6 +6,7 @@
  * second phase transition exists.
  */
 import type pg from 'pg';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import {
   CURRENT_SUPPLEMENTAL_ASSESSMENT_DISCLOSURE,
@@ -21,7 +22,10 @@ import {
   assertOrdinaryProgressionAllowedRaw,
   caseIdempotencyKeyBytes,
   casReactivateCompletedSceneNodeForRoutedEntry,
+  getAccountById,
   getCaseById,
+  hasA2001FirstAnswerLink,
+  insertA2001FirstAnswerLink,
   isFamilyMember,
   readDigitalUseAssessmentTarget,
   insertDigitalUseAssessmentTarget,
@@ -42,6 +46,7 @@ import {
   type SceneNodeStateRow,
   type DigitalUseTargetItemRow,
   type StoredSceneRef,
+  type A2001FirstAnswerLinkInput,
 } from '@xiaoshuyin/domain';
 import {
   DIGITAL_USE_NODE_CONTENT_VERSION,
@@ -69,8 +74,11 @@ import {
   type DigitalUseSceneResponseType,
   type DigitalUseTargetCatalogResponseType,
 } from '@xiaoshuyin/contracts';
-import { withRlsTransaction } from '../db/tx.js';
+import { assertIdentityContextMatches, setFamilyContext, withRlsTransaction } from '../db/tx.js';
 import { isKnownAuthorizationDenial, requireFamilyAction } from '../authz.js';
+import { hasAuthenticatedSessionAuthority } from '../auth/account-authority.js';
+import { verifyToken, type TokenPayload } from '../auth/session-token.js';
+import { requireCurrentFamily } from '../family-context.js';
 import { runIdempotentCommandInTransaction } from '../idempotency.js';
 import { toHttpError } from '../plugins/error-handler.js';
 import { startAssessmentInTransaction, type CommandResult } from './problem-formulations.js';
@@ -82,7 +90,7 @@ import {
 import { loadIntegratedTriageEvidence } from './digital-use-triage-evidence.js';
 import {
   digitalUseSolutionStageBasis, historicalSolutionCorrectionNode,
-  solutionSummaryUsesTimeline,
+  solutionSummaryUsesTimeline, assertDigitalUseCaseLifecycle,
 } from './digital-use-case-lifecycle.js';
 
 export interface DigitalUseActor {
@@ -164,6 +172,13 @@ export async function assertAssessmentCompliance(
   // compliance evaluation instead of widening the whole business transaction.
   await getComplianceProfileForUpdate(tx, targetPersonId);
   await lockComplianceFeatureEvaluationBasis(tx, DIGITAL_USE_ASSESSMENT_FEATURE);
+  await assertAssessmentComplianceRead(tx, actorPersonId, targetPersonId);
+}
+
+/** The existing processing decision without taking write-path authority locks. */
+async function assertAssessmentComplianceRead(
+  tx: pg.PoolClient, actorPersonId: string, targetPersonId: string
+): Promise<void> {
   const snapshot = await loadComplianceEvaluationSnapshot(drizzle(tx), tx, {
     descriptor: DIGITAL_USE_ASSESSMENT_FEATURE,
     processingCategory: 'ASSESSMENT',
@@ -197,6 +212,213 @@ export async function assertBoundAssessmentCompliance(
 ): Promise<void> {
   const target = await requireDigitalUseAssessmentTarget(tx, input.caseId, input.targetPersonId);
   await assertAssessmentCompliance(tx, input.actor.personId, target);
+}
+
+// W is a source-association capability, never an intent decision or model permit.
+const A2001_FIRST_ANSWER_PURPOSE = 'a2001-first-answer/v1';
+const A2001_QUESTION_VERSION = 'digital-use-family-triage-content-v1';
+const FIRST_ANSWER_AUTHORITY = Symbol('A2001FirstAnswerAuthority');
+const FIRST_ANSWER_SESSION = Symbol('A2001FirstAnswerSession');
+const FIRST_ANSWER_PROMPT = Symbol('CurrentA2001FirstAnswerPrompt');
+
+export interface A2001FirstAnswerAuthority { readonly [FIRST_ANSWER_AUTHORITY]: true }
+export interface A2001FirstAnswerSession { readonly [FIRST_ANSWER_SESSION]: true }
+export interface CurrentA2001FirstAnswerPrompt { readonly [FIRST_ANSWER_PROMPT]: true }
+
+interface FirstAnswerAuthorityData { readonly sessionSecret: string; readonly key: Buffer }
+interface FirstAnswerSessionData extends TokenPayload {
+  readonly instanceDigest: string;
+  readonly authority: FirstAnswerAuthorityData;
+}
+const firstAnswerAuthorities = new WeakMap<A2001FirstAnswerAuthority, FirstAnswerAuthorityData>();
+const firstAnswerSessions = new WeakMap<A2001FirstAnswerSession, FirstAnswerSessionData>();
+const firstAnswerPrompts = new WeakMap<CurrentA2001FirstAnswerPrompt, {
+  readonly tx: pg.PoolClient;
+  readonly transactionId: string;
+  readonly link: Omit<A2001FirstAnswerLinkInput, 'messageId'>;
+}>();
+
+/** Application-composition dependency; the derived key never leaves this service. */
+export function createA2001FirstAnswerAuthority(sessionSecret: string): A2001FirstAnswerAuthority {
+  const authority = Object.freeze({ [FIRST_ANSWER_AUTHORITY]: true as const });
+  firstAnswerAuthorities.set(authority, {
+    sessionSecret,
+    key: createHmac('sha256', sessionSecret).update(`${A2001_FIRST_ANSWER_PURPOSE}/key`).digest(),
+  });
+  return authority;
+}
+
+/** Reuse the exact authenticated Bearer instance, not a caller-provided scope. */
+export function readA2001FirstAnswerSession(
+  authorization: string | undefined, accountId: string, authority: A2001FirstAnswerAuthority
+): A2001FirstAnswerSession {
+  const dependency = firstAnswerAuthorities.get(authority);
+  const token = authorization?.startsWith('Bearer ') ? authorization.slice(7) : null;
+  const claims = dependency && token ? verifyToken(token, dependency.sessionSecret, -1) : null;
+  if (!claims || claims.accountId !== accountId) throw sceneError('UNAUTHENTICATED');
+  const session = Object.freeze({ [FIRST_ANSWER_SESSION]: true as const });
+  firstAnswerSessions.set(session, { ...claims, authority: dependency!,
+    instanceDigest: createHash('sha256').update(token!).digest('hex') });
+  return session;
+}
+
+function currentFirstAnswerSession(session: A2001FirstAnswerSession | undefined, accountId: string) {
+  const verified = session && firstAnswerSessions.get(session);
+  if (!verified || verified.accountId !== accountId || Date.now() / 1000 > verified.exp) {
+    throw sceneError('UNAUTHENTICATED');
+  }
+  return verified;
+}
+
+function firstAnswerUnavailable(): never {
+  throw Object.assign(new Error('First-answer submission is unavailable'), {
+    statusCode: 409, code: 'A2001_FIRST_ANSWER_UNAVAILABLE',
+  });
+}
+
+// Collapse only the existing finite business refusals, never SQL/transport failures.
+const FIRST_ANSWER_UNAVAILABLE_CODES = new Set([
+  'CASE_CLOSED', 'SAFETY_HOLD_BLOCKED', 'CASE_NOT_OPEN', 'CASE_NOT_PRIMARY',
+  'STALE_CASE_VERSION', 'CASE_PHASE_CONFLICT', 'TARGET_SCOPE_INVALID', 'COMPLIANCE_BLOCKED',
+  'SCENE_NODE_UNREACHABLE', 'SCENE_PACKAGE_MISMATCH', 'STALE_SCENE_PACKAGE',
+]);
+function knownFirstAnswerUnavailable(error: unknown): boolean {
+  return typeof error === 'object' && error !== null &&
+    FIRST_ANSWER_UNAVAILABLE_CODES.has(String((error as { code?: unknown }).code));
+}
+
+async function requireFirstAnswerResponseAuthority(
+  tx: pg.PoolClient, input: ReadDigitalUseSceneInput
+): Promise<void> {
+  try {
+    await requireFamilyAction(tx, {
+      ...input.actor, familyId: input.familyId, caseId: input.caseId,
+      action: 'CASE_RESPOND_ASSESSMENT_SCENE', purpose: 'FAMILY_MANAGEMENT',
+      resource: { type: 'CASE', familyId: input.familyId, caseId: input.caseId },
+    });
+  } catch (error) {
+    if (isKnownAuthorizationDenial(error)) throw sceneError('CASE_NOT_FOUND', 'Case not found');
+    throw error;
+  }
+}
+
+function hasCurrentFirstAnswerQuestion(node: SceneNodeStateRow): boolean {
+  const content = resolveDigitalUseNodeContent('A2001');
+  return node.node_code === 'A2001' && node.scene_package_version === DIGITAL_USE_PACKAGE_VERSION &&
+    (node.status === 'AVAILABLE' || node.status === 'IN_PROGRESS') && typeof node.a2001_visit_id === 'string' &&
+    content?.availability === 'AVAILABLE' && content.authorityKind === 'PRODUCT_FROZEN' &&
+    content.contentVersion === A2001_QUESTION_VERSION && content.provenance?.contentVersion === A2001_QUESTION_VERSION &&
+    content.question !== null;
+}
+
+function firstAnswerMac(
+  session: FirstAnswerSessionData, input: ReadDigitalUseSceneInput,
+  caseRow: SceneCaseRow, node: SceneNodeStateRow, expiry: number
+): string {
+  // Fixed-order array avoids ambiguous concatenation; no scope is sent to the client.
+  const payload = [A2001_FIRST_ANSWER_PURPOSE, 'v1', expiry,
+    session.accountId, session.epoch, session.exp, session.instanceDigest,
+    input.actor.personId, input.familyId, caseRow.id, caseRow.version,
+    DIGITAL_USE_SCENE_CODE, node.scene_package_version, node.id, node.a2001_visit_id,
+    A2001_QUESTION_VERSION];
+  return createHmac('sha256', session.authority.key).update(JSON.stringify(payload)).digest('base64url');
+}
+
+function firstAnswerSlot(input: ReadDigitalUseSceneInput, caseRow: SceneCaseRow, node: SceneNodeStateRow) {
+  return { nodeId: node.id, visitId: node.a2001_visit_id!, caregiverPersonId: input.actor.personId,
+    familyId: input.familyId, caseId: caseRow.id, caseVersion: caseRow.version,
+    questionVersion: A2001_QUESTION_VERSION };
+}
+
+export interface A2001FirstAnswerScope extends ReadDigitalUseSceneInput {
+  /** The real row locked by 030, after its canonical Family/Case/session locks. */
+  readonly caseRow: SceneCaseRow;
+  readonly session?: A2001FirstAnswerSession;
+}
+
+/** 012 same-transaction seam; only new 030 directed commands call it. */
+export async function lockA2001FirstAnswerPrompt(
+  tx: pg.PoolClient, scope: A2001FirstAnswerScope, challenge: string
+): Promise<CurrentA2001FirstAnswerPrompt> {
+  await requireFirstAnswerResponseAuthority(tx, scope);
+  const session = currentFirstAnswerSession(scope.session, scope.actor.accountId);
+  const { caseRow } = scope;
+  if (caseRow.id !== scope.caseId.toLowerCase() || caseRow.family_id !== scope.familyId) firstAnswerUnavailable();
+  try {
+    assertDigitalUseCaseLifecycle(caseRow, resolveDigitalUseRuntimeNode('A2001'), caseRow.version);
+    await assertOrdinaryProgressionAllowedRaw(tx, { caseId: scope.caseId });
+    await assertBoundAssessmentCompliance(tx, scope);
+  } catch (error) {
+    if (knownFirstAnswerUnavailable(error)) firstAnswerUnavailable();
+    throw error;
+  }
+  if (await getScenePackageBinding(tx, scope.caseId) !== DIGITAL_USE_PACKAGE_VERSION) firstAnswerUnavailable();
+  const node = await getSceneNodeState(tx, scope.caseId, 'A2001', true);
+  if (!node || node.case_id !== caseRow.id || node.family_id !== scope.familyId ||
+      !hasCurrentFirstAnswerQuestion(node)) firstAnswerUnavailable();
+  const parts = /^v1\.([1-9]\d{0,15})\.([A-Za-z0-9_-]{43})$/.exec(challenge);
+  const expiry = Number(parts?.[1]);
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (!parts || !Number.isSafeInteger(expiry) || nowSeconds >= expiry ||
+      expiry > Math.floor(session.exp) || expiry > nowSeconds + 600) firstAnswerUnavailable();
+  // Compare the canonical 43-byte encoding, so noncanonical base64 aliases fail too.
+  const expected = Buffer.from(firstAnswerMac(session, scope, caseRow, node, expiry));
+  const supplied = Buffer.from(parts[2]!);
+  if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) firstAnswerUnavailable();
+  const link = firstAnswerSlot(scope, caseRow, node);
+  if (await hasA2001FirstAnswerLink(tx, link)) firstAnswerUnavailable();
+  const { rows: [transaction] } = await tx.query<{ id: string }>('SELECT pg_current_xact_id()::text AS id');
+  if (!transaction) throw new Error('First-answer transaction identity unavailable');
+  const prompt = Object.freeze({ [FIRST_ANSWER_PROMPT]: true as const });
+  firstAnswerPrompts.set(prompt, { tx, transactionId: transaction.id, link });
+  return prompt;
+}
+
+/** Bind only the original 003 writer-returned message in this exact transaction. */
+export async function bindA2001FirstAnswer(
+  tx: pg.PoolClient, prompt: CurrentA2001FirstAnswerPrompt, committedMessageId: string
+): Promise<void> {
+  const current = firstAnswerPrompts.get(prompt);
+  if (!current || current.tx !== tx) throw new Error('First-answer transaction mismatch');
+  const { rows: [transaction] } = await tx.query<{ id: string }>('SELECT pg_current_xact_id()::text AS id');
+  if (transaction?.id !== current.transactionId) throw new Error('First-answer transaction mismatch');
+  firstAnswerPrompts.delete(prompt);
+  if (!await insertA2001FirstAnswerLink(tx, { ...current.link, messageId: committedMessageId })) {
+    firstAnswerUnavailable();
+  }
+}
+
+async function issueA2001FirstAnswerChallenge(
+  tx: pg.PoolClient, input: ReadDigitalUseSceneInput, caseRow: SceneCaseRow,
+  node: SceneNodeStateRow | null, session: A2001FirstAnswerSession | undefined
+): Promise<string | undefined> {
+  if (!session || !node || !hasCurrentFirstAnswerQuestion(node)) return undefined;
+  const verified = currentFirstAnswerSession(session, input.actor.accountId);
+  // Recheck the same authenticated instance at the issuance point, then restore
+  // the authorized Family context before inspecting any Scene/Compliance data.
+  await tx.query("SELECT app.set_identity_context($1, 'SELF_IDENTITY')", [input.actor.accountId]);
+  await assertIdentityContextMatches(tx, { ...input.actor, purpose: 'SELF_IDENTITY' });
+  const account = await getAccountById(tx, input.actor.accountId);
+  if (!account || !hasAuthenticatedSessionAuthority(
+    { status: account.status, sessionEpoch: account.session_epoch }, verified.epoch
+  )) throw sceneError('UNAUTHENTICATED');
+  await setFamilyContext(tx, input.familyId, input.actor.personId, 'FAMILY_MANAGEMENT');
+  if (await requireCurrentFamily(tx, input.actor.personId) !== input.familyId) throw sceneError('CASE_NOT_FOUND', 'Case not found');
+  await requireFirstAnswerResponseAuthority(tx, input);
+  try {
+    assertDigitalUseCaseLifecycle(caseRow, resolveDigitalUseRuntimeNode('A2001'), caseRow.version);
+    await assertOrdinaryProgressionAllowedRaw(tx, { caseId: input.caseId });
+    const target = await requireDigitalUseAssessmentTarget(tx, input.caseId);
+    await assertAssessmentComplianceRead(tx, input.actor.personId, target);
+  } catch (error) {
+    if (knownFirstAnswerUnavailable(error)) return undefined;
+    throw error;
+  }
+  if (await hasA2001FirstAnswerLink(tx, firstAnswerSlot(input, caseRow, node))) return undefined;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const expiry = Math.min(nowSeconds + 600, Math.floor(verified.exp));
+  if (!Number.isSafeInteger(expiry) || nowSeconds >= expiry) return undefined;
+  return `v1.${expiry}.${firstAnswerMac(verified, input, caseRow, node, expiry)}`;
 }
 
 export const ROUTED_REACTIVATION_REASON_PREFIX = 'REACTIVATED_';
@@ -930,7 +1152,10 @@ export async function getDigitalUseScene(
  */
 export async function getDigitalUseNode(
   pool: pg.Pool,
-  input: ReadDigitalUseSceneInput & { readonly nodeCode: string }
+  input: ReadDigitalUseSceneInput & {
+    readonly nodeCode: string;
+    readonly firstAnswerSession?: A2001FirstAnswerSession;
+  }
 ): Promise<DigitalUseNodeResponseType> {
   return withRlsTransaction(
     pool,
@@ -939,6 +1164,9 @@ export async function getDigitalUseNode(
       accountId: input.actor.accountId,
       personId: input.actor.personId,
       purpose: 'FAMILY_MANAGEMENT',
+      // A concurrent correction can change the route and its visit together.
+      // Read the node, scene envelope and first-answer eligibility in one snapshot.
+      isolationLevel: 'REPEATABLE READ',
     },
     async (tx) => {
       const caseRow = await authorizeSceneRead(tx, input);
@@ -955,6 +1183,10 @@ export async function getDigitalUseNode(
         ? nodeDto(stored)
         : envelope.nodes.find((entry) => entry.nodeCode === manifestNode.nodeCode);
       if (!node) throw sceneError('SCENE_NODE_UNREACHABLE');
+      const content = await buildDigitalUseNodeContent(tx, node, stored, input.actor, envelope, caseRow);
+      const challenge = node.nodeCode === 'A2001'
+        ? await issueA2001FirstAnswerChallenge(tx, input, caseRow, stored, input.firstAnswerSession)
+        : undefined;
       return {
         caseId: caseRow.id,
         targetPersonId: envelope.targetPersonId,
@@ -972,7 +1204,7 @@ export async function getDigitalUseNode(
         routeReasonCode: node.branchReasonCodes.at(-1) ?? null,
         recovery: envelope.recovery,
         downstream: envelope.downstream,
-        content: await buildDigitalUseNodeContent(tx, node, stored, input.actor, envelope, caseRow),
+        content: { ...content, ...(challenge === undefined ? {} : { firstAnswerChallenge: challenge }) },
         targetCatalog:
           manifestNode.nodeCode === 'A3002'
             ? await buildDigitalUseTargetCatalog(tx, envelope)

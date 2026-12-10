@@ -20,6 +20,7 @@ import { registerProblemFormulationRoutes } from './routes/problem-formulations.
 import { registerGoalRoutes } from './routes/goals.js';
 import { registerCaregiverActionPlanRoutes } from './routes/caregiver-action-plan.js';
 import { registerDigitalUseAssessmentRoutes } from './routes/digital-use-assessment.js';
+import { createA2001FirstAnswerAuthority } from './services/digital-use-assessment.js';
 import { registerDigitalUsePhoneContractRoutes } from './routes/digital-use-phone-contract.js';
 import { validatorCompiler, serializerCompiler } from 'fastify-type-provider-zod';
 import { createWechatProvider, loadRuntimeConfig, type RuntimeConfig } from './runtime-env.js';
@@ -969,6 +970,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
   });
 
   // Routes
+  const firstAnswerAuthority = createA2001FirstAnswerAuthority(runtime.sessionSecret);
   registerServiceEntryRoute(app);
   registerAuthRoutes(app, pool, wechatProvider, runtime.sessionSecret);
   registerMeRoutes(app, pool);
@@ -978,12 +980,13 @@ export async function buildApp(options: BuildAppOptions = {}) {
   registerComplianceRoutes(app, pool, consentRuntime);
   registerConsentRoutes(app, pool, consentRuntime);
   registerCaseRoutes(app, pool, runtime.sessionSecret);
-  registerMessageRoutes(app, pool);
+  registerMessageRoutes(app, pool, firstAnswerAuthority);
   registerProblemFormulationRoutes(app, pool);
   registerGoalRoutes(app, pool, runtime.sessionSecret);
   registerCaregiverActionPlanRoutes(app, pool, runtime.sessionSecret);
   registerDigitalUseAssessmentRoutes(app, pool, {
     evidencePepper: runtime.evidencePepper,
+    firstAnswerAuthority,
     ...(options.digitalUseReview?.professionalContent === undefined
       ? {}
       : {

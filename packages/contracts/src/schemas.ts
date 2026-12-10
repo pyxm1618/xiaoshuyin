@@ -479,7 +479,11 @@ export type InitialProblemStatementRequestType = z.infer<typeof InitialProblemSt
 export const CreateCaseMessageRequest = z.union([
   z.strictObject({ content: CaseMessageContent }),
   InitialProblemStatementRequest,
-  z.strictObject({ mode: z.literal('DIALOGUE'), content: CaseMessageContent }),
+  z.strictObject({
+    mode: z.literal('DIALOGUE'),
+    content: CaseMessageContent,
+    firstAnswerChallenge: z.string().min(1).max(128).optional(),
+  }),
 ]);
 export type CreateCaseMessageRequestType = z.infer<typeof CreateCaseMessageRequest>;
 
@@ -502,6 +506,11 @@ export const CreateCaseMessageResponse = z.union([CaseMessageResponse, DialogueR
 
 export const InitialProblemStatementReceiptResponse = z.strictObject({
   receipt: CaseMessageResponse.nullable(),
+});
+
+export const A2001FirstAnswerUnavailableError = z.strictObject({
+  code: z.literal('A2001_FIRST_ANSWER_UNAVAILABLE'),
+  message: z.string(),
 });
 
 export const InitialProblemStatementConflictError = z.strictObject({
