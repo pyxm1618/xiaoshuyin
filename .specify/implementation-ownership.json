@@ -2611,6 +2611,32 @@
           "012-digital-use-assessment-runtime"
         ]
       }
+    },
+    {
+      "id": "phase4-primary-switch-followup-cancellation",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/081_phase4_primary_switch_followups.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "family-memory-reader-policy-currentness-migration-082",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/082_family_memory_reader_policy_currentness.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "034-family-memory-foundation"
+        ]
+      }
     }
   ]
 }

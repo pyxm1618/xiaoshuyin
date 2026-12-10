@@ -5,7 +5,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Client, Pool } from 'pg';
-import { expectDialogueRunMigrationInventory, expectPublicRlsPolicyInventory } from '../setup/migrations.js';
+import { expectA2001FirstAnswerMigrationInventory, expectDialogueRunMigrationInventory, expectPublicRlsPolicyInventory } from '../setup/migrations.js';
 
 import {
   expectPhase4ExecutionInventory,
@@ -58,9 +58,10 @@ describe('RLS', () => {
     await expectPhase4ReviewInventory(client);
     const dialogueRunApplied = await expectDialogueRunMigrationInventory(client);
     const referralApplied = await referralMigrationApplied(client);
-    // 42 predecessor owner tables (including Slice 34 Family Memory) plus Referral.
+    const a2001FirstAnswerApplied = await expectA2001FirstAnswerMigrationInventory(client);
+    // 42 predecessor owner tables, including Slice 34 Family Memory.
     expect(rlsTables.filter(row => !(phase4StorageTables as readonly string[]).includes(row.relname)))
-      .toHaveLength(42 + (dialogueRunApplied ? 1 : 0) + (referralApplied ? 2 : 0));
+      .toHaveLength(42 + (dialogueRunApplied ? 1 : 0) + (referralApplied ? 2 : 0) + (a2001FirstAnswerApplied ? 1 : 0));
     expect(rlsTables.some((row) => row.relname === 'digital_use_assessment_context')).toBe(true);
     expect(noRlsTables).toEqual([]);
 
@@ -93,6 +94,7 @@ describe('RLS', () => {
       ...phase4StorageTables,
       ...(await expectDialogueRunMigrationInventory(client) ? ['ai_runs'] : []),
       ...(await referralMigrationApplied(client) ? ['support_resources', 'referrals'] : []),
+      ...(await expectA2001FirstAnswerMigrationInventory(client) ? ['a2001_first_answer_links'] : []),
     ]);
     expect(rows.filter((row) => !additionalOwners.has(row.relname)).length).toBe(33);
     expect(rows.some((row) => row.relname === 'intervention_definitions')).toBe(true);

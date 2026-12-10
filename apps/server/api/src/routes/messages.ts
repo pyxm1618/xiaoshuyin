@@ -26,6 +26,7 @@ import {
   CaseMessageResponse,
   CaseResponse,
   InitialProblemStatementReceiptResponse,
+  A2001FirstAnswerUnavailableError,
   type CaseMessageResponseType,
   type InitialProblemStatementRequestType,
   ErrorSchema,
@@ -73,6 +74,13 @@ import {
 import { isKnownAuthorizationDenial, requireFamilyAction } from '../authz.js';
 import { toHttpError } from '../plugins/error-handler.js';
 import { readDialogueRun, recordFailedDialogueRun } from '../services/dialogue-run-ingress.js';
+import {
+  bindA2001FirstAnswer,
+  lockA2001FirstAnswerPrompt,
+  readA2001FirstAnswerSession,
+  type A2001FirstAnswerAuthority,
+  type CurrentA2001FirstAnswerPrompt,
+} from '../services/digital-use-assessment.js';
 
 const PURPOSE = 'FAMILY_MANAGEMENT' as const;
 const COMMAND = 'CASE_MESSAGE_CREATE' as const;
@@ -110,6 +118,12 @@ interface CaseContext {
   personId: string;
   familyId: string;
   caseId: string;
+}
+
+interface A2001FirstAnswerSubmission {
+  challenge: string;
+  authorization: string | undefined;
+  authority: A2001FirstAnswerAuthority | undefined;
 }
 
 /**
@@ -312,7 +326,8 @@ async function recordDialogueAdmission(
   ctx: CaseContext,
   session: TokenPayload,
   idempotencyKey: string,
-  content: string
+  content: string,
+  firstAnswer?: A2001FirstAnswerSubmission
 ) {
   const config = {
     accountId: ctx.accountId,
@@ -320,7 +335,13 @@ async function recordDialogueAdmission(
     purpose: PURPOSE,
     commandType: COMMAND,
     idempotencyKey,
-    requestHash: hashPayload({ ...ctx, purpose: PURPOSE, body: { mode: 'DIALOGUE', content } }),
+    requestHash: hashPayload({
+      ...ctx,
+      purpose: PURPOSE,
+      body: firstAnswer === undefined
+        ? { mode: 'DIALOGUE', content }
+        : { mode: 'DIALOGUE', content, firstAnswerChallenge: firstAnswer.challenge },
+    }),
   };
 
   return withRlsTransaction(pool, { ...ctx, purpose: PURPOSE }, async (tx) => {
@@ -334,14 +355,37 @@ async function recordDialogueAdmission(
     await requireAuthorizedCase(tx, ctx);
 
     return runLockedIdempotentCommandInTransaction(tx, config, async (commandTx) => {
+      // Replay/mismatch retain the old fresh authorization above and never
+      // parse a W session or revalidate a historical prompt/visit/slot.
+      let prompt: CurrentA2001FirstAnswerPrompt | undefined;
+      if (firstAnswer !== undefined) {
+        if (firstAnswer.authority === undefined) {
+          throw Object.assign(new Error('First-answer submission is unavailable'), {
+            statusCode: 409,
+            code: 'A2001_FIRST_ANSWER_UNAVAILABLE',
+          });
+        }
+        const firstAnswerSession = readA2001FirstAnswerSession(
+          firstAnswer.authorization, ctx.accountId, firstAnswer.authority
+        );
+        prompt = await lockA2001FirstAnswerPrompt(commandTx, {
+          actor: { accountId: ctx.accountId, personId: ctx.personId },
+          familyId: ctx.familyId,
+          caseId: ctx.caseId,
+          caseRow: currentCase,
+          session: firstAnswerSession,
+        }, firstAnswer.challenge);
+      }
       const message = await recordDialogueMessage(commandTx, {
         ...ctx,
         actorAccountId: ctx.accountId,
         actorPersonId: ctx.personId,
         purpose: PURPOSE,
       }, content);
+      if (prompt !== undefined) await bindA2001FirstAnswer(commandTx, prompt, message.id);
       const receipt = await recordFailedDialogueRun(commandTx, {
         ...ctx,
+        caseId: firstAnswer === undefined ? ctx.caseId : currentCase.id,
         messageId: message.id,
         caseVersion: currentCase.version,
       });
@@ -350,7 +394,11 @@ async function recordDialogueAdmission(
   });
 }
 
-export function registerMessageRoutes(app: FastifyInstance, pool: pg.Pool) {
+export function registerMessageRoutes(
+  app: FastifyInstance,
+  pool: pg.Pool,
+  firstAnswerAuthority?: A2001FirstAnswerAuthority
+) {
   app.post(
     '/api/v1/cases/:id/messages',
     {
@@ -368,7 +416,7 @@ export function registerMessageRoutes(app: FastifyInstance, pool: pg.Pool) {
           201: CreateCaseMessageResponse,
           401: ErrorSchema,
           404: ErrorSchema,
-          409: ErrorSchema,
+          409: z.union([A2001FirstAnswerUnavailableError, ErrorSchema]),
           422: ErrorSchema,
           500: ErrorSchema,
         },
@@ -407,7 +455,14 @@ export function registerMessageRoutes(app: FastifyInstance, pool: pg.Pool) {
         if ('mode' in parsed.data) {
           const session = authenticatedMessageSession(req.headers.authorization, accountId);
           if (parsed.data.mode === 'DIALOGUE') {
-            const outcome = await recordDialogueAdmission(pool, ctx, session, idempotencyKey, content);
+            const outcome = await recordDialogueAdmission(
+              pool, ctx, session, idempotencyKey, content,
+              parsed.data.firstAnswerChallenge === undefined ? undefined : {
+                challenge: parsed.data.firstAnswerChallenge,
+                authorization: req.headers.authorization,
+                authority: firstAnswerAuthority,
+              }
+            );
             if (outcome.action !== 'MISMATCH') {
               if (outcome.status !== 201) throw new Error('Invalid committed dialogue admission status');
               const receipt = DialogueRunReceiptResponse.parse(outcome.body);

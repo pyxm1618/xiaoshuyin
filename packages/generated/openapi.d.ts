@@ -2214,6 +2214,7 @@ export interface components {
             /** @constant */
             mode: "DIALOGUE";
             content: string;
+            firstAnswerChallenge?: string;
         };
         CreateCaseMessageResponse: {
             /** Format: uuid */
@@ -2263,6 +2264,11 @@ export interface components {
                 /** Format: date-time */
                 recordedAt: string;
             } | null;
+        };
+        A2001FirstAnswerUnavailableError: {
+            /** @constant */
+            code: "A2001_FIRST_ANSWER_UNAVAILABLE";
+            message: string;
         };
         InitialProblemStatementConflictError: {
             /** @enum {string} */
@@ -6791,13 +6797,13 @@ export interface operations {
                     "application/json": components["schemas"]["CurrentFamilyNotFoundError"] | components["schemas"]["CaseNotFoundError"];
                 };
             };
-            /** @description `CURRENT_FAMILY_AMBIGUOUS` / `IDEMPOTENCY_PAYLOAD_MISMATCH` / initial statement conflicts */
+            /** @description `CURRENT_FAMILY_AMBIGUOUS` / `IDEMPOTENCY_PAYLOAD_MISMATCH` / initial statement conflicts / `A2001_FIRST_ANSWER_UNAVAILABLE` */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CurrentFamilyAmbiguousError"] | components["schemas"]["IdempotencyPayloadMismatchError"] | components["schemas"]["InitialProblemStatementConflictError"];
+                    "application/json": components["schemas"]["CurrentFamilyAmbiguousError"] | components["schemas"]["IdempotencyPayloadMismatchError"] | components["schemas"]["InitialProblemStatementConflictError"] | components["schemas"]["A2001FirstAnswerUnavailableError"];
                 };
             };
             /** @description `VALIDATION_ERROR` */
@@ -9950,6 +9956,8 @@ export interface operations {
             /** @description Authorized reachable Digital Use node */
             200: {
                 headers: {
+                    /** @description Present with an A2001 first-answer challenge. */
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -10679,6 +10687,7 @@ export interface operations {
                             reasonCode: string | null;
                         };
                         content: {
+                            firstAnswerChallenge?: string;
                             quiz?: {
                                 preparationSectionHeading: string;
                                 items: {

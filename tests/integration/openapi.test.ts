@@ -188,6 +188,7 @@ const FROZEN_SCHEMAS = [
   'PhoneUseRoleplaySelectionResponse',
   'PhoneUseRoleplayHoldResponse',
   'PhoneUseContractRuntimeError',
+  'A2001FirstAnswerUnavailableError',
 ];
 
 describe('OpenAPI Contract (T066 / F5)', () => {
