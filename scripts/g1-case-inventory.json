@@ -4476,6 +4476,24 @@
     ["Slice 13 FAMILY_ALLIANCE canonical runtime","R05: Emotion Regulation 1 records progress without feasibility while other targets keep the gate"],
     ["Slice 13 FAMILY_ALLIANCE canonical runtime","authorizes the manager and independently gates the bound target before writing"]
   ] },
+  "tests/integration/digital-use-return-initial-statement-confirmation.test.ts": { "sourceSha256": "12587d0d4c943a8f096cadbe79d199d51fe5d70ea7f7b4e3d473022521add02d", "cases": [
+    ["Digital Use return and confirmation of the original statement over TCP","checks expiry at the actual post-lock release clock and again before sending"],
+    ["Digital Use return and confirmation of the original statement over TCP","observes the return read and switch order, read first = false"],
+    ["Digital Use return and confirmation of the original statement over TCP","observes the return read and switch order, read first = true"],
+    ["Digital Use return and confirmation of the original statement over TCP","offers a target only by request and atomically starts the same Case from the original W2"],
+    ["Digital Use return and confirmation of the original statement over TCP","projects only distinguishable eligible choices for [ 'Pine', 'Cedar' ]"],
+    ["Digital Use return and confirmation of the original statement over TCP","projects only distinguishable eligible choices for [ 'Pine', 'Pine', null ]"],
+    ["Digital Use return and confirmation of the original statement over TCP","projects only distinguishable eligible choices for [ 'Pine', 'Pine', null, 'Cedar' ]"],
+    ["Digital Use return and confirmation of the original statement over TCP","projects only distinguishable eligible choices for []"],
+    ["Digital Use return and confirmation of the original statement over TCP","requires actual switch evidence and rejects invalid query or request shape"],
+    ["Digital Use return and confirmation of the original statement over TCP","revalidates the selected name and excludes an outside Family"],
+    ["Digital Use return and confirmation of the original statement over TCP","rolls back the first-start receipt, Case and target after a synthetic A1001 fault"],
+    ["Digital Use return and confirmation of the original statement over TCP","serializes confirmation with switch, confirmation first = false"],
+    ["Digital Use return and confirmation of the original statement over TCP","serializes confirmation with switch, confirmation first = true"],
+    ["Digital Use return and confirmation of the original statement over TCP","starts exactly once with competing distinct keys"],
+    ["Digital Use return and confirmation of the original statement over TCP","uses the current 008 CASE participant gate and reauthorizes replay"],
+    ["Digital Use return and confirmation of the original statement over TCP","withholds both projections and rejects confirmation after the ordinary Safety hold"]
+  ] },
   "tests/integration/digital-use-review-runtime-authority-reconciled.test.ts": { "sourceSha256": "4effa4701cc676f09dc2b72827db2c525f571c0ea99b06be64d9b15f68e41217", "cases": [
     ["Slice 15 authority-reconciled A5001/A5002 runtime","A5001 treats Professional package resolve failure (binding) as unavailable"],
     ["Slice 15 authority-reconciled A5001/A5002 runtime","A5001 treats Professional package resolve failure (source) as unavailable"],
@@ -5272,7 +5290,7 @@
     ["OpenAPI switchPrimaryCase (T731)","keeps the existing three Case operations unchanged"],
     ["OpenAPI switchPrimaryCase (T731)","uses the strict three-field request body"]
   ] },
-  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "8278364eabdce5e2ebee2c368eabd1667c1ffd11ee9d7f6486be54015f3170be", "cases": [
+  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "3618aeba2632f2e536f171bbe1a8d54c4759bc1b7d26a5d0095ec8708c47107e", "cases": [
     ["Caregiver draft task collaborators","accepts only an empty array in the runtime response"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/cases/{id}/plans/propose post 201"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/plans/{id} get 200"],
@@ -5296,6 +5314,7 @@
     ["Generated OpenAPI — Case operations (T078)","message and switch-primary operations declare their real response sets"],
     ["Generated OpenAPI — Case operations (T078)","requires the exact Plan binding for feasibility and confirmation and exposes only the current authorized result"],
     ["Generated OpenAPI — Case operations (T078)","每个 operation 声明 frozen operationId 与 bearerAuth"],
+    ["publishes opt-in return choices without changing the seven required fields"],
     ["publishes the strict Scene node write body used by A3000 and A3002 (V1-D09/D11, T1304)"]
   ] },
   "tests/integration/openapi-evidence.test.ts": { "sourceSha256": "897340b62a868c2591f81580ff5975a666f774b3de25fc8f77e12c2d80929087", "cases": [
@@ -5337,7 +5356,7 @@
     ["OpenAPI semantic normalizer (T097)","keeps const-only, nullable+const and a true null union pairwise distinct"],
     ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "871882636b815e9061c3c4031b2ba02a8b2d90c03d832c7f1342f23a6dda98e2", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "31ef4cd39d30a80cae4e4e7104c3c206aa869806015b9c238dd0b380d4a20bf1", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],
@@ -5345,7 +5364,8 @@
     ["OpenAPI Contract (T066 / F5)","no unplanned business endpoints"],
     ["OpenAPI Contract (T066 / F5)","old flat field names are rejected with 422 (no dual long-term API)"],
     ["OpenAPI Contract (T066 / F5)","publishes exactly the frozen operations, including FE002 entry, W2 receipts, participation replies and caregiver Plan commands"],
-    ["OpenAPI Contract (T066 / F5)","publishes the phone agreement versions in a strict separate read contract"]
+    ["OpenAPI Contract (T066 / F5)","publishes the phone agreement versions in a strict separate read contract"],
+    ["OpenAPI Contract (T066 / F5)","publishes the strict confirmed prior statement body and Assessment target-scope error"]
   ] },
   "tests/integration/participations-accept-concurrency.test.ts": { "sourceSha256": "bdf374e63616a1394e15dbfbb442d328f5e1c51be0f838f70cf3008639561752", "cases": [
     ["Slice 4 participation concurrency","accept vs decline has exactly one successful state transition"],

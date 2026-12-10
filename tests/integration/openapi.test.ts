@@ -392,6 +392,21 @@ describe('OpenAPI Contract (T066 / F5)', () => {
     }
   });
 
+  it('publishes the strict confirmed prior statement body and Assessment target-scope error', () => {
+    const spec = JSON.parse(readFileSync(SPEC_PATH, 'utf-8'));
+    const operation = spec.paths['/api/v1/cases/{id}/assessments'].post;
+    const { anyOf: modes } = operation.requestBody.content['application/json'].schema;
+    expect(modes.map((variant: any) => variant.properties.mode?.const)).toEqual([
+      undefined, 'INITIAL_PROBLEM_STATEMENT', 'CONFIRMED_PRIOR_INITIAL_PROBLEM_STATEMENT',
+    ]);
+    expect(modes[2]).toMatchObject({
+      additionalProperties: false,
+      required: ['targetPersonId', 'expectedCaseVersion', 'mode'],
+    });
+    expect(Object.keys(modes[2].properties)).toEqual(['targetPersonId', 'expectedCaseVersion', 'mode']);
+    expect(operation.responses['403']).toBeDefined();
+  });
+
   it('no unplanned business endpoints', () => {
     const spec = JSON.parse(readFileSync(SPEC_PATH, 'utf-8'));
     const allowedPaths = new Set([

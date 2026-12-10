@@ -50,6 +50,27 @@ function schemaOf(operation: any, status: string): any {
   return resolveRef(operation.responses[status]?.content?.['application/json']?.schema);
 }
 
+it('publishes opt-in return choices without changing the seven required fields', () => {
+  const operation = spec.paths['/api/v1/cases/{id}/return-summary'].get;
+  const queries = operation.parameters.map(resolveParameter).filter((parameter: any) => parameter.in === 'query');
+  expect(queries).toMatchObject([
+    { name: 'include', required: false, schema: { const: 'ASSESSMENT_START_CONFIRMATION' } },
+    { name: 'targetPersonId', required: false, schema: { format: 'uuid' } },
+  ]);
+  expect(operation.responses['422']).toBeDefined();
+  const summary = schemaOf(operation, '200');
+  expect(summary.required).toEqual(['case', 'understanding', 'scene', 'comparison', 'actions', 'safety', 'support']);
+  const choices = summary.properties.assessmentTargetChoices;
+  const variants = choices.oneOf ?? choices.anyOf;
+  expect(variants.map((variant: any) => variant.properties.state.const)).toEqual([
+    'AVAILABLE', 'IDENTIFICATION_REQUIRED', 'UNAVAILABLE',
+  ]);
+  expect(variants[0].properties.items).toMatchObject({
+    minItems: 1,
+    items: { additionalProperties: false, required: ['targetPersonId', 'displayName'] },
+  });
+});
+
 it('publishes the strict Scene node write body used by A3000 and A3002 (V1-D09/D11, T1304)', () => {
   const path = '/api/v1/cases/{id}/scene/nodes/{nodeCode}/responses';
   const published = spec.paths[path].post.requestBody.content['application/json'].schema;

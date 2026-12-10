@@ -29,9 +29,17 @@ paths:
                     initialStatementId: { type: string, format: uuid }
                   required: [targetPersonId, expectedCaseVersion, mode, initialStatementId]
                   additionalProperties: false
+                - type: object
+                  properties:
+                    targetPersonId: { type: string, format: uuid }
+                    expectedCaseVersion: { type: integer, minimum: 1, maximum: 2147483647 }
+                    mode: { type: string, const: CONFIRMED_PRIOR_INITIAL_PROBLEM_STATEMENT }
+                  required: [targetPersonId, expectedCaseVersion, mode]
+                  additionalProperties: false
       responses:
         '200': { description: Current Digital Use Assessment Scene projection }
         '401': { description: Unauthenticated }
+        '403': { description: Invalid target scope or applicable CASE processing gate }
         '404': { description: Case or current Family unavailable }
         '409': { description: Scene or business gate conflict }
         '422': { description: Strict request validation or TRACEABLE_PROBLEM_STATEMENT_REQUIRED }

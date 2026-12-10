@@ -797,7 +797,12 @@ export function buildOpenApiDocument() {
         tags: ['case'],
         operationId: 'getCaseReturnSummary',
         security: [{ bearerAuth: [] }],
-        parameters: [paramRef('CaseIdPath')],
+        parameters: [
+          paramRef('CaseIdPath'),
+          { name: 'include', in: 'query', required: false, schema: { type: 'string', const: 'ASSESSMENT_START_CONFIRMATION' } },
+          { name: 'targetPersonId', in: 'query', required: false, schema: { type: 'string', format: 'uuid' },
+            description: 'Requires include=ASSESSMENT_START_CONFIRMATION. Rechecks the explicitly selected Case target.' },
+        ],
         responses: {
           '200': refResponse('Case 回访受控汇总', 'CaseReturnSummaryResponse'),
           '401': errorResponse('`UNAUTHENTICATED`'),
@@ -807,6 +812,7 @@ export function buildOpenApiDocument() {
           '409': jsonResponse('`CURRENT_FAMILY_AMBIGUOUS` / `CASE_PHASE_CONFLICT`', {
             oneOf: [ref('CurrentFamilyAmbiguousError'), ref('CasePhaseConflictError')],
           }),
+          '422': errorResponse('`VALIDATION_ERROR` for invalid or repeated return-summary query parameters'),
           '500': errorResponse('`INTERNAL_ERROR`'),
         },
       },
@@ -1082,11 +1088,13 @@ export function buildOpenApiDocument() {
               required: ['targetPersonId', 'expectedCaseVersion'],
             },
             toJsonSchema(StartDigitalUseAssessmentRequest.options[1]),
+            toJsonSchema(StartDigitalUseAssessmentRequest.options[2]),
           ],
         }),
         responses: {
           '200': jsonResponse('Digital Use Assessment started or resumed', toJsonSchema(DigitalUseSceneResponse)),
           '401': jsonResponse('`UNAUTHENTICATED`', toJsonSchema(DigitalUseApiError)),
+          '403': errorResponse('Invalid target scope or applicable CASE processing gate'),
           '404': jsonResponse('`CURRENT_FAMILY_NOT_FOUND` / `CASE_NOT_FOUND`', toJsonSchema(DigitalUseApiError)),
           '409': jsonResponse('Assessment state, Safety, Compliance or idempotency conflict', toJsonSchema(DigitalUseApiError)),
           '422': jsonResponse(

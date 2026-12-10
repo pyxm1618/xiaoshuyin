@@ -253,6 +253,28 @@ export async function countFamilyMembers(tx: Tx, familyId: string): Promise<numb
   return Number(rows[0].cnt);
 }
 
+/** Current Family membership for the scoped Assessment target disclosure. */
+export async function lockFamilyAssessmentCandidateIds(tx: Tx, familyId: string, actorPersonId: string): Promise<string[]> {
+  const { rows } = await tx.query<{ person_id: string }>(
+    `SELECT person_id FROM family_members
+      WHERE family_id = $1 AND person_id <> $2
+      ORDER BY person_id FOR SHARE`,
+    [familyId, actorPersonId]
+  );
+  return rows.map(({ person_id }) => person_id);
+}
+
+/** The caller pins the member's processing profile before reading these names. */
+export async function readCurrentAssessmentCandidateNames(tx: Tx, personId: string): Promise<string[]> {
+  const { rows } = await tx.query<{ value_text: string }>(
+    `SELECT value_text FROM person_profile_values
+      WHERE person_id = $1 AND attribute = 'DISPLAY_NAME' AND status = 'RECORDED'
+      ORDER BY id FOR SHARE`,
+    [personId]
+  );
+  return rows.map(({ value_text }) => value_text);
+}
+
 // ── Person Profile Values ───────────────────────────────────
 
 export async function getProfileValues(tx: Tx, personId: string) {

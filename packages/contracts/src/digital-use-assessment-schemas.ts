@@ -318,6 +318,9 @@ export const StartDigitalUseAssessmentRequest = z.union([
     mode: z.literal('INITIAL_PROBLEM_STATEMENT'),
     initialStatementId: z.string().uuid(),
   }),
+  LegacyAssessmentStartRequest.extend({
+    mode: z.literal('CONFIRMED_PRIOR_INITIAL_PROBLEM_STATEMENT'),
+  }),
 ]);
 export type StartDigitalUseAssessmentRequestType =
   z.infer<typeof StartDigitalUseAssessmentRequest>;
