@@ -2148,7 +2148,8 @@
     ["Consent 01004 supplemental migration upgrade","preserves every existing guardian row and guardian invariant"],
     ["Consent 01004 supplemental migration upgrade","records both new migrations and a second apply is a zero-new no-op"]
   ] },
-  "tests/db/migration-repro.test.ts": { "sourceSha256": "f4b465b13ca2e263af1de9f8ecc050195cbf35088983dcafa7591b4be4a9fd94", "cases": [
+  "tests/db/migration-repro.test.ts": { "sourceSha256": "ab754c107e3abf710bd6c0cce8603c1511c0c680fc6265818b5854de43c999b9", "cases": [
+    ["Migration Reproducibility (T011 RED)","W-09 installs the additive A2001 first-answer structure through migration 080"],
     ["Migration Reproducibility (T011 RED)","preserves all 33 tables in the baseline owner subset across later registered additions"],
     ["Migration Reproducibility (T011 RED)","preserves the exact predecessor table inventory and registered additions"],
     ["Migration Reproducibility (T011 RED)","second migration apply should be a no-op"],
@@ -2289,7 +2290,7 @@
   "tests/db/problem-formulations-upgrade.test.ts": { "sourceSha256": "841bcc0072fac2126df9ad6199e0d14b714a7cf488219ead9b1bf2f01213557e", "cases": [
     ["slice 8 migration upgrade (populated 001-007)","applies 008 without losing legacy Case/Evidence data"]
   ] },
-  "tests/db/rls.test.ts": { "sourceSha256": "122963914c7874d2f2eb326558c5cfe3a6fd8895c3cf0c2535761d46bdea6aea", "cases": [
+  "tests/db/rls.test.ts": { "sourceSha256": "de4fc6fe092e41e628aa7277d4c0c75affbb081adabc095251196946354e6899", "cases": [
     ["RLS","Family A context → cannot see Family B"],
     ["RLS","Slice 2: case policies are Family-scope only"],
     ["RLS","all business tables have ENABLE + FORCE RLS, including accounts"],
@@ -4251,7 +4252,65 @@
     ["Slice 15 authority-reconciled A5001 runtime","subject drift and control-plane drift fail closed with zero A5001 truth"],
     ["Slice 15 authority-reconciled A5001 runtime","test-only exact package completes A5001 atomically and leaves A5002 untouched"]
   ] },
-  "tests/integration/digital-use-canonical-no-model.test.ts": { "sourceSha256": "ad93d089fe1167e6b29fd742f26f7cfee787511e1c3161cd21e938a2133e23fa", "cases": [
+  "tests/integration/digital-use-canonical-no-model.test.ts": { "sourceSha256": "1779b69b06954124e852ef8ec452b85487df17695533647964d2f6223d08d51d", "cases": [
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-01 creates one visit on real routed entry; reads, resume and replay never create another"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-01 retains a completed single-predecessor visit instead of creating an unauthorized direct re-entry"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-01 rotates only a legally superseded route visit and retains row identity and entry time"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-01/W-08 returns one coherent A2001 view across a concurrent legal reopen"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-02 accepts the existing UUID path casing without changing the exact question or Case binding"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-02 links the exact production message and returns only the original terminal receipt and Location"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-03 isolates independent authorized caregivers and refuses cross-Family access with actual RLS"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-03 refuses the real same-Family adult, guardian and invited actor without raising Assessment authority"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-03/W-09 enforces actual insert scope, composite FKs, both uniqueness constraints and immutable metadata"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-04 binds exact Bearer bytes even when two currently valid sessions have identical claims"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-04 caps the issue expiry by the authenticated session and preserves the existing 401 after session expiry"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-04 expires credentials at the exact boundary; W-07 still replays the committed receipt"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-04 observes real Assessment policy withdrawal and recovers only from its current policy"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-04 refuses the current unavailable CLOSED state without any message-side write"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-04 refuses the current unavailable INTAKE state without any message-side write"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-04 refuses the current unavailable LOST_CONTACT state without any message-side write"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-04 refuses the current unavailable SAFETY_HOLD state without any message-side write"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-04 refuses the current unavailable TARGET_MISSING state without any message-side write"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-04 refuses the current unavailable TARGET_UNKNOWN state without any message-side write"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-04 refuses the current unavailable VERSION state without any message-side write"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-04 refuses the current unavailable WAITING state without any message-side write"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-04 rejects a syntactically valid but forged credential with one non-disclosing 409 and zero writes"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-04 rejects a valid MAC for the wrong account binding"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-04 rejects a valid MAC for the wrong case binding"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-04 rejects a valid MAC for the wrong case-version binding"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-04 rejects a valid MAC for the wrong epoch binding"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-04 rejects a valid MAC for the wrong family binding"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-04 rejects a valid MAC for the wrong node binding"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-04 rejects a valid MAC for the wrong package binding"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-04 rejects a valid MAC for the wrong person binding"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-04 rejects a valid MAC for the wrong purpose binding"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-04 rejects a valid MAC for the wrong question binding"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-04 rejects a valid MAC for the wrong scene binding"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-04 rejects a valid MAC for the wrong session-expiry binding"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-04 rejects a valid MAC for the wrong visit binding"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-04 rejects an exited and a new-visit credential; W-07 replays history without reoccupying the new slot"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-04 revokes a real session, rejects its old challenge with a fresh login and permits a new question"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-04/W-07 retains fresh authentication before both new commands and historical receipt replay"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-04/W-07 retains the existing UNDER_14 processing boundary and real consent revocation (committed=false)"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-04/W-07 retains the existing UNDER_14 processing boundary and real consent revocation (committed=true)"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-05 observes real Family-lock route convergence in ROUTE_FIRST order"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-05 observes real Family-lock route convergence in SUBMIT_FIRST order"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-05 observes real primary Case change in SUBMIT_FIRST order"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-05 observes real primary Case change in SWITCH_FIRST order"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-05 serializes two real simultaneous HTTP connections with different keys"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-05 serializes two real simultaneous HTTP connections with same keys"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-06 rolls back all five writes after the synthetic a2001_first_answer_links fault and permits same-key retry"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-06 rolls back all five writes after the synthetic ai_runs fault and permits same-key retry"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-07 replays the exact receipt before slot checks and keeps all three old request variants strict"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-08 preserves RAW, INITIAL, ordinary DIALOGUE and hidden fallback without exposing visits or credentials elsewhere"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-08 rejects invalid credential shape 0 before any write"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-08 rejects invalid credential shape 1 before any write"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-08 rejects invalid credential shape 2 before any write"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-08 rejects invalid credential shape 3 before any write"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-08 rejects invalid credential shape 4 before any write"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-09 creates no execution permit, queue job, repeat or fallback and stores only one raw answer"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-09 does not disclose Bearer, challenge or answer in real HTTP logs and errors"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-09 uses the ordinary API role and refuses visit changes outside the approved re-entry"],
     ["Slice 12 canonical no-model production orchestration","D03 fences independently approved alternatives after actual PostgreSQL expiry"],
     ["Slice 12 canonical no-model production orchestration","D05 preserves the original Proposal receipt after the business_audit_events write fails"],
     ["Slice 12 canonical no-model production orchestration","D05 preserves the original Proposal receipt after the idempotency_keys write fails"],
@@ -5230,7 +5289,7 @@
     ["Generated OpenAPI — Case operations (T078)","每个 operation 声明 frozen operationId 与 bearerAuth"],
     ["publishes the strict Scene node write body used by A3000 and A3002 (V1-D09/D11, T1304)"]
   ] },
-  "tests/integration/openapi-evidence.test.ts": { "sourceSha256": "ba4366aed593415bf66c426ef34050b511eeb29333582cf074d92facfda77ed2", "cases": [
+  "tests/integration/openapi-evidence.test.ts": { "sourceSha256": "897340b62a868c2591f81580ff5975a666f774b3de25fc8f77e12c2d80929087", "cases": [
     ["Generated OpenAPI — Message operation (T028)","contains exactly the approved message path and operationId"],
     ["Generated OpenAPI — Message operation (T028)","declares the uuid path parameter and required 8..128 Idempotency-Key header"],
     ["Generated OpenAPI — Message operation (T028)","exposes no generic Evidence / FACT route"],
@@ -5269,7 +5328,7 @@
     ["OpenAPI semantic normalizer (T097)","keeps const-only, nullable+const and a true null union pairwise distinct"],
     ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "8b1a874553945e7cb596145e4b0442b4f0a427057d91f0cb4428121ac21b93fd", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "871882636b815e9061c3c4031b2ba02a8b2d90c03d832c7f1342f23a6dda98e2", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],

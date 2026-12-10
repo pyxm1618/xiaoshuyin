@@ -27,7 +27,9 @@ import { toHttpError } from '../plugins/error-handler.js';
 import {
   getDigitalUseNode,
   getDigitalUseScene,
+  readA2001FirstAnswerSession,
   startOrResumeDigitalUseAssessment,
+  type A2001FirstAnswerAuthority,
 } from '../services/digital-use-assessment.js';
 import { completeDigitalUseNodeResponse } from '../services/digital-use-node-response.js';
 import type { ProfessionalReviewContentProvider } from '../services/digital-use-review-professional-content.js';
@@ -101,6 +103,7 @@ export function registerDigitalUseAssessmentRoutes(
   pool: pg.Pool,
   options: {
     readonly evidencePepper: string;
+    readonly firstAnswerAuthority?: A2001FirstAnswerAuthority;
     readonly professionalReviewContent?: ProfessionalReviewContentProvider;
   }
 ): void {
@@ -195,7 +198,13 @@ export function registerDigitalUseAssessmentRoutes(
         familyId,
         caseId,
         nodeCode: params.nodeCode,
+        ...(params.nodeCode === 'A2001' && options.firstAnswerAuthority
+          ? { firstAnswerSession: readA2001FirstAnswerSession(
+              req.headers.authorization, actor.accountId, options.firstAnswerAuthority
+            ) }
+          : {}),
       });
+      if (result.content.firstAnswerChallenge !== undefined) reply.header('Cache-Control', 'private, no-store');
       return reply.status(200).send(result);
     }
   );
