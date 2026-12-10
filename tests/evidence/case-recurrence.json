@@ -1,0 +1,62 @@
+{
+  "slice": "037-case-recurrence",
+  "scope": "Local development evidence only. Real PostgreSQL and TCP HTTP using synthetic families; no actual family data.",
+  "base": "aef85ce1e91b68931a65e2f0bac6b3a4ee7130a7",
+  "frozenPlanningBlobs": {
+    "spec.md": "bd893d61b64bb0fd866c9dab5a3029862da6de82",
+    "plan.md": "ceeaf58b74f1ac2329fc20f021fc4d2474f40bb0",
+    "tasks.md": "3d14a0dba6872cd5033d51846f2b5a2220861027",
+    "checklist.md": "a5479fbbe94e9c5edb45898d65ae68a3a3597e52",
+    "contracts/case-recurrence-api.openapi.yaml": "38e3b3990178c292c5d438e849531b1abe259f62"
+  },
+  "closureSource": {
+    "producer": "036 closeCase through real authenticated TCP HTTP with USER_WITHDREW",
+    "ownerApprovedColumns": [
+      "case_id",
+      "family_id",
+      "case_version"
+    ],
+    "sourcePermission": "085 fixed-search-path SECURITY DEFINER owned by existing xiaoshuyin_migrator; runtime direct read denied",
+    "schema": "https://github.com/pyxm1618/xiaoshuyin/blob/aef85ce1e91b68931a65e2f0bac6b3a4ee7130a7/db/migrations/083_case_caregiver_closure.sql#L48-L75",
+    "settlement": "https://github.com/pyxm1618/xiaoshuyin/blob/aef85ce1e91b68931a65e2f0bac6b3a4ee7130a7/db/migrations/083_case_caregiver_closure.sql#L190-L227"
+  },
+  "migrationBlobs": {
+    "db/migrations/083_case_caregiver_closure.sql": "d69a7e8bcac606dea1815acbaa0c22cb17fe201e",
+    "db/migrations/085_case_recurrence.sql": "728254a93c1b2755826e0a4afdd7bf3813139f9a"
+  },
+  "migrationSha256": {
+    "db/migrations/083_case_caregiver_closure.sql": "1a885e1186a06df0c64fb93b4e8011c18aff4ea0b1c05549e7a81431648f5d30",
+    "db/migrations/085_case_recurrence.sql": "318d5a1792c014969cfcf218bea635287f4d0121f4a93f8e2b39992d3d51867f"
+  },
+  "runtime": {
+    "node": "26.13.0",
+    "bun": "1.4.4",
+    "postgres": "18.7",
+    "pgvector": "0.8.7",
+    "databaseRole": "xiaoshuyin_app"
+  },
+  "verified": {
+    "baseline": "Six T3701 suites on admitted Main, 140/140.",
+    "contract": "Strict DTO RED for missing module, then GREEN. HTTP RED 404 for unregistered POST, then GREEN. openapi:generate and openapi:check passed.",
+    "upgrade": "On isolated database copied from admitted, populated Main, 1 new and 80 existing migrations, then 0 new and 81 existing. Build did not have 084 on Main.",
+    "journey": "Actual authenticated legacy Case creation and HTTP closure produced a private 083 fact with independent UNKNOWN Outcome. New round returned 201, created primary or candidate as appropriate, with original Closure row unchanged. Candidate used actual 007 before new same-Case W2 and A1001. Old statement rejected. Same-key replay stayed stable after progression.",
+    "transactions": "Non-owner runtime with current account, Case and household scope. Verified same-key concurrent retry, two distinct new rounds, ordinary creation / real closure racing for the Family fence, Safety-held incumbent, lost current adult authority, and status CLOSED without source fact. PostgreSQL faults in relationship/event/audit/receipt produced 500 and zero partial rows; a connection-adapter fault distinguished COMMIT rejected and acknowledgement lost, then same-key retry preserved exact settlement counts.",
+    "static": "typecheck, guard:static, openapi:check and local Spec governance validation passed.",
+    "candidateTargeted": "Final local 085 blob: 102/102 tests across 12 suites, including 036 14/14 in this run."
+  },
+  "observedUpstreamFailure": {
+    "file": "tests/integration/case-caregiver-closure.test.ts:287",
+    "test": "rechecks real session expiry after waiting on the Family lock and leaves no closure or receipt",
+    "observedAtUtc": "2026-12-10T13:27:25.000Z",
+    "expectedHttp": 401,
+    "observedHttp": 500,
+    "databaseError": "CASE_CLOSURE_ENVELOPE_EXPIRED",
+    "databaseContext": "app.verify_caregiver_closure_envelope, line 90, during app.commit_caregiver_case_closure initialization",
+    "status": "Referred to 036 owner. One run of the broader set was 212/213. Earlier 036 runs and the final local targeted run completed 14/14. These later passes do not establish a fix."
+  },
+  "pending": [
+    "Final Main synchronization after migration 084 and exact-head formal CI / G1 / verify-all.",
+    "Independent Audit 2, protected merge, post-merge Main verification and task registration.",
+    "Data-rights owner wiring for both endpoint identifiers in app.case_recurrence_links and both identifiers duplicated in CASE_CREATE_RECURRENCE idempotency response_body; legal physical endpoint deletion cascades the relation and blocks replays. Formal data-rights integration, independent non-USER_WITHDREW producers and production release remain unverified."
+  ]
+}

@@ -84,6 +84,10 @@ const FROZEN_DOCS = [
     path: join(ROOT, 'specs', '036-caregiver-case-closure', 'contracts', 'case-closure-api.openapi.yaml'),
   },
   {
+    label: '037-case-recurrence',
+    path: join(ROOT, 'specs', '037-case-recurrence', 'contracts', 'case-recurrence-api.openapi.yaml'),
+  },
+  {
     label: '008-problem-formulation-core',
     path: join(
       ROOT,
@@ -272,10 +276,11 @@ function compareSubset(frozen, generated, label, collidingSchemaNames, options =
     if (f.operationId !== g.operationId) {
       fail(`[${label}] ${key}: operationId differs (${f.operationId} vs ${g.operationId})`);
     }
-    if (label === '035-referral-foundation' && !equal(f.security, g.security)) {
+    const strictContract = label === '035-referral-foundation' || label === '037-case-recurrence';
+    if (strictContract && !equal(f.security, g.security)) {
       fail(`[${label}] ${key}: security differs`);
     }
-    if (label === '035-referral-foundation') {
+    if (strictContract) {
       for (const field of ['parameters', 'requestBody', 'responses']) {
         if (!equal(normalizeReferralContract(f[field], frozen), normalizeReferralContract(g[field], generated))) {
           fail(`[${label}] ${key}: strict ${field} contract differs`);
