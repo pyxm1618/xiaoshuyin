@@ -1,11 +1,13 @@
 import { execFile } from 'node:child_process';
 import { createHash, createHmac } from 'node:crypto';
+import { request as httpRequest } from 'node:http';
+import { Writable } from 'node:stream';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
-import { verifyToken } from '../../apps/server/api/src/auth/session-token.js';
+import { signToken, verifyToken } from '../../apps/server/api/src/auth/session-token.js';
 import { selectCaregiverIntervention, type ReadProtectedCaregiverGoalFacts } from '../../apps/server/api/src/services/caregiver-action-plan.js';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
 import { createAdminPool } from '../setup/db.js';
@@ -438,6 +440,809 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     expectCurrent(scene, 'A2004');
     return scene;
   }
+
+  describe('A2001 W real HTTP and PostgreSQL 18', () => {
+    let origin: string;
+    const sessionCodes = new WeakMap<Fixture, string>();
+    interface HttpResult {
+      statusCode: number;
+      headers: Record<string, string | string[] | undefined>;
+      body: string;
+      json(): any;
+    }
+    async function http(input: {
+      method: string; url: string; headers?: Record<string, string>; payload?: unknown;
+    }): Promise<HttpResult> {
+      return new Promise((resolve, reject) => {
+        const body = input.payload === undefined ? undefined : JSON.stringify(input.payload);
+        const request = httpRequest(new URL(input.url, origin), {
+          method: input.method,
+          headers: { ...input.headers, ...(body === undefined ? {} : {
+            'content-type': 'application/json', 'content-length': String(Buffer.byteLength(body)),
+          }) },
+        }, response => {
+          const chunks: Buffer[] = [];
+          response.on('data', chunk => chunks.push(Buffer.from(chunk)));
+          response.on('error', reject);
+          response.on('end', () => {
+            const text = Buffer.concat(chunks).toString('utf8');
+            resolve({ statusCode: response.statusCode!, headers: response.headers,
+              body: text, json: () => JSON.parse(text) });
+          });
+        });
+        request.on('error', reject);
+        request.end(body);
+      });
+    }
+    // A transport adapter only: every helper sends a real HTTP request to the
+    // production buildApp listener. No business/Authorization owner is replaced.
+    const httpClient = { inject: http } as unknown as FastifyInstance;
+
+    beforeAll(async () => {
+      origin = await app.listen({ host: '127.0.0.1', port: 0 });
+    });
+
+    async function realRespond(f: Fixture, nodeCode: string, response: Record<string, unknown>) {
+      const node = f.scene.nodes.find((entry: any) => entry.nodeCode === nodeCode);
+      expect(node).toBeDefined();
+      const result = await http({
+        method: 'POST', url: `/api/v1/cases/${f.caseId}/scene/nodes/${nodeCode}/responses`,
+        headers: commandHeaders(f.manager.token, 'a2001-w-response'),
+        payload: { targetPersonId: f.targetPersonId, expectedCaseVersion: f.scene.caseVersion,
+          expectedNodeRevision: node.revision, response },
+      });
+      expect(result.statusCode).toBe(200);
+      f.scene = result.json();
+      return f.scene;
+    }
+
+    async function realFixture(label: string): Promise<Fixture> {
+      const loginCode = `a2001-w-${label}-${crypto.randomUUID()}`;
+      const manager = await login(httpClient, loginCode);
+      const family = await createFamily(httpClient, manager.token, `a2001-w-${label}`);
+      expect(family.statusCode).toBe(201);
+      const familyId = family.json().id as string;
+      const child = await createMember(httpClient, manager.token, familyId, label, {
+        ageBand:'MINOR_14_17',ageBandSource:'OTHER_MEMBER_RELAY',
+      });
+      expect(child.statusCode).toBe(201);
+      const targetPersonId = child.json().personId as string;
+      const kase = await createCase(httpClient, manager.token, `a2001-w-${label}`);
+      expect(kase.statusCode).toBe(201);
+      const caseId = kase.json().id as string;
+      const message = await http({ method: 'POST', url: `/api/v1/cases/${caseId}/messages`,
+        headers: commandHeaders(manager.token, 'a2001-w-initial-raw'),
+        payload: { content: 'Concern about digital use.' } });
+      expect(message.statusCode).toBe(201);
+      const start = await http({ method: 'POST', url: `/api/v1/cases/${caseId}/assessments`,
+        headers: commandHeaders(manager.token, 'a2001-w-start'),
+        payload: { expectedCaseVersion: kase.json().version, targetPersonId } });
+      expect(start.statusCode,start.json().code).toBe(200);
+      const f = { manager, familyId, caseId, targetPersonId, scene: start.json() };
+      sessionCodes.set(f, loginCode);
+      await realRespond(f, 'A1001', a1001(false));
+      await realRespond(f, '01002', { state: 'KNOWN', selections: ['A'] });
+      await realRespond(f, '01003', { state: 'KNOWN', selection: 'A' });
+      expectCurrent(f.scene, 'A2001');
+      return f;
+    }
+
+    async function visit(f: Fixture) {
+      const { rows: [row] } = await admin.query<{
+        id: string; a2001_visit_id: string | null; entered_at: Date; revision: number; status: string;
+      }>(`SELECT id,a2001_visit_id,entered_at,revision,status,input_refs,output_refs,branch_reason_codes
+        FROM scene_node_states WHERE case_id=$1 AND node_code='A2001'`, [f.caseId]);
+      expect(row).toBeDefined();
+      return row!;
+    }
+
+    const readQuestion = (f: Fixture, token = f.manager.token) => http({ method: 'GET',
+      url: `/api/v1/cases/${f.caseId}/scene/nodes/A2001`, headers: auth(token) });
+
+    async function writes(f: Fixture) {
+      const { rows: [row] } = await admin.query(`SELECT
+        (SELECT count(*)::integer FROM dialogue_messages WHERE case_id=$1) AS messages,
+        (SELECT count(*)::integer FROM business_audit_events WHERE family_id=$2
+          AND event_type='MESSAGE_RECORDED') AS audits,
+        (SELECT count(*)::integer FROM a2001_first_answer_links WHERE case_id=$1) AS links,
+        (SELECT count(*)::integer FROM ai_runs WHERE case_id=$1) AS runs,
+        (SELECT count(*)::integer FROM idempotency_keys WHERE actor_account_id=$3
+          AND command_type='CASE_MESSAGE_CREATE') AS receipts`, [f.caseId, f.familyId, f.manager.accountId]);
+      return row as Record<'messages' | 'audits' | 'links' | 'runs' | 'receipts', number>;
+    }
+
+    const submit = (f: Fixture, payload: unknown, key = crypto.randomUUID(), token = f.manager.token) =>
+      http({ method: 'POST', url: `/api/v1/cases/${f.caseId}/messages`,
+        headers: { ...auth(token), 'idempotency-key': key }, payload });
+
+    async function firstAnswer(f: Fixture) {
+      const detail = await readQuestion(f);
+      expect(detail.statusCode).toBe(200);
+      const challenge = detail.json().content.firstAnswerChallenge;
+      // The boolean assertion keeps a failure report from printing a credential.
+      expect(typeof challenge === 'string' && challenge.length >= 1 && challenge.length <= 128).toBe(true);
+      return { mode: 'DIALOGUE', content: 'I need time to consider.', firstAnswerChallenge: challenge };
+    }
+
+    function expectUnavailable(result: HttpResult) {
+      expect(result.statusCode).toBe(409);
+      expect(result.json()).toEqual({ code: 'A2001_FIRST_ANSWER_UNAVAILABLE',
+        message: 'First-answer submission is unavailable' });
+      expect(result.headers['location']).toBeUndefined();
+    }
+
+    function expectOneWrite(before: Awaited<ReturnType<typeof writes>>, after: Awaited<ReturnType<typeof writes>>) {
+      expect(Object.fromEntries(Object.keys(before).map(key => [key,
+        after[key as keyof typeof after] - before[key as keyof typeof before]])))
+        .toEqual({ messages: 1, audits: 1, links: 1, runs: 1, receipts: 1 });
+    }
+
+    it('W-01 creates one visit on real routed entry; reads, resume and replay never create another', async () => {
+      const f = await realFixture('entry');
+      const first = await visit(f);
+      expect(typeof first.a2001_visit_id).toBe('string');
+      for (let index = 0; index < 2; index++) {
+        const detail = await readQuestion(f);
+        expect(detail.statusCode).toBe(200);
+        expect(detail.json().content.question.text).toBe('您想了解更多数字使用建议吗？');
+        expect(detail.json().content.firstAnswerChallenge).toEqual(expect.any(String));
+        expect(detail.headers['cache-control']).toBe('private, no-store');
+        expect(detail.body.includes('a2001_visit_id')).toBe(false);
+      }
+      const command = { method: 'POST', url: `/api/v1/cases/${f.caseId}/assessments`,
+        headers: commandHeaders(f.manager.token, 'a2001-w-resume'),
+        payload: { expectedCaseVersion: f.scene.caseVersion, targetPersonId: f.targetPersonId } };
+      expect((await http(command)).statusCode).toBe(200);
+      expect((await http(command)).statusCode).toBe(200);
+      expect(await visit(f)).toEqual(first);
+    });
+
+    it('W-01 rotates only a legally superseded route visit and retains row identity and entry time', async () => {
+      const f = await realFixture('reentry');
+      const first = await visit(f);
+      await realRespond(f, '01003', { state: 'KNOWN', selection: 'F' });
+      expect((await visit(f)).status).toBe('SKIPPED');
+      await realRespond(f, '01003', { state: 'KNOWN', selection: 'A' });
+      const reopened = await visit(f);
+      expect(reopened.status).toBe('AVAILABLE');
+      expect(reopened.id).toBe(first.id);
+      expect(reopened.entered_at).toEqual(first.entered_at);
+      expect(reopened.a2001_visit_id).toEqual(expect.any(String));
+      expect(reopened.a2001_visit_id === first.a2001_visit_id).toBe(false);
+      expect(reopened.revision).toBe(first.revision + 2);
+    });
+
+    it('W-01 retains a completed single-predecessor visit instead of creating an unauthorized direct re-entry', async () => {
+      const f = await realFixture('completed-single-predecessor');
+      await realRespond(f, 'A2001', { choice:'GENERAL_ADVICE' });
+      const completed = await visit(f);
+      expect(completed.status).toBe('COMPLETED');
+      await realRespond(f, '01003', { state:'KNOWN',selection:'A' });
+      expect(await visit(f)).toEqual(completed);
+      const detail = await readQuestion(f);
+      expect(detail.statusCode).toBe(200);
+      expect(Object.hasOwn(detail.json().content,'firstAnswerChallenge')).toBe(false);
+    });
+
+    it('W-09 uses the ordinary API role and refuses visit changes outside the approved re-entry', async () => {
+      const f = await realFixture('visit-guard');
+      const first = await visit(f);
+      const scope = { familyId: f.familyId, accountId: f.manager.accountId,
+        personId: f.manager.personId, purpose: 'FAMILY_MANAGEMENT' };
+      const role = await withRlsTransaction(appPool, scope, async tx =>
+        (await tx.query('SELECT current_user,rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user')).rows[0]);
+      expect(role).toEqual({ current_user: 'xiaoshuyin_app', rolsuper: false, rolbypassrls: false });
+      for (const nodeCode of ['A2001', '01003']) {
+        await expect(withRlsTransaction(appPool, scope, tx => tx.query(
+          'UPDATE scene_node_states SET a2001_visit_id=uuidv7(),revision=revision+1 WHERE case_id=$1 AND node_code=$2',
+          [f.caseId, nodeCode]))).rejects.toMatchObject({ code: '23514' });
+      }
+      expect(await visit(f)).toEqual(first);
+    });
+
+    it('W-02 links the exact production message and returns only the original terminal receipt and Location', async () => {
+      const f = await realFixture('first-message');
+      const payload = await firstAnswer(f);
+      const node = await visit(f);
+      const before = await writes(f);
+      const result = await submit(f, payload);
+      expect(result.statusCode).toBe(201);
+      const receipt = result.json();
+      expect(Object.keys(receipt).sort()).toEqual(['error_code','message_id','persisted','run_id','state']);
+      expect(receipt).toMatchObject({ message_id: expect.any(String), run_id: expect.any(String),
+        persisted: true, state: 'FAILED', error_code: 'DIALOGUE_RUNTIME_UNAVAILABLE' });
+      expect(result.headers['location']).toBe(`/api/v1/ai-runs/${receipt.run_id}`);
+      expectOneWrite(before, await writes(f));
+      const { rows: [link] } = await admin.query(`SELECT node_id,visit_id,caregiver_person_id,family_id,
+        case_id,case_version,question_version,message_id FROM a2001_first_answer_links WHERE case_id=$1`, [f.caseId]);
+      expect(link).toEqual({ node_id: node.id, visit_id: node.a2001_visit_id,
+        caregiver_person_id: f.manager.personId, family_id: f.familyId, case_id: f.caseId,
+        case_version: f.scene.caseVersion, question_version: 'digital-use-family-triage-content-v1',
+        message_id: receipt.message_id });
+      const { rows: [source] } = await admin.query(`SELECT actor_account_id,source_person_id,
+        content=$2 AS exact_content,initial_statement_case_version,initial_statement_source
+        FROM dialogue_messages WHERE id=$1`, [receipt.message_id, payload.content]);
+      expect(source).toEqual({ actor_account_id: f.manager.accountId, source_person_id: f.manager.personId,
+        exact_content: true, initial_statement_case_version: null, initial_statement_source: null });
+      const status = await http({ method: 'GET', url: `/api/v1/ai-runs/${receipt.run_id}`, headers: auth(f.manager.token) });
+      expect(status.statusCode).toBe(200);
+      expect(status.json()).toEqual(receipt);
+      const detail = await readQuestion(f);
+      expect(Object.hasOwn(detail.json().content, 'firstAnswerChallenge')).toBe(false);
+      expect(detail.json().content.question.options).toEqual([{ value: 'GENERAL_ADVICE', label: '愿意去获得更多建议' }]);
+      expect(await visit(f)).toEqual(node);
+    });
+
+    it('W-02 accepts the existing UUID path casing without changing the exact question or Case binding', async () => {
+      const f = await realFixture('uuid-casing');
+      const payload = await firstAnswer(f);
+      const before = await writes(f);
+      const result = await http({ method:'POST',url:`/api/v1/cases/${f.caseId.toUpperCase()}/messages`,
+        headers:commandHeaders(f.manager.token,'a2001-w-casing'),payload });
+      expect(result.statusCode).toBe(201);
+      expectOneWrite(before,await writes(f));
+      const { rows:[link] } = await admin.query('SELECT case_id,message_id FROM a2001_first_answer_links WHERE case_id=$1',[f.caseId]);
+      expect(link).toEqual({ case_id:f.caseId,message_id:result.json().message_id });
+    });
+
+    it('W-04 rejects a syntactically valid but forged credential with one non-disclosing 409 and zero writes', async () => {
+      const f = await realFixture('forged');
+      const before = await writes(f);
+      const result = await submit(f, { mode: 'DIALOGUE', content: 'I need time to consider.',
+        firstAnswerChallenge: 'v1.2000000000.' + 'A'.repeat(43) });
+      expectUnavailable(result);
+      expect(await writes(f)).toEqual(before);
+    });
+
+    it('W-07 replays the exact receipt before slot checks and keeps all three old request variants strict', async () => {
+      const f = await realFixture('retry');
+      const payload = await firstAnswer(f);
+      const key = crypto.randomUUID();
+      const result = await submit(f, payload, key);
+      expect(result.statusCode).toBe(201);
+      const before = await writes(f);
+      const replay = await submit(f, payload, key);
+      expect(replay.statusCode).toBe(201);
+      expect(replay.json()).toEqual(result.json());
+      expect(replay.headers['location']).toBe(result.headers['location']);
+      expect(await writes(f)).toEqual(before);
+      for (const changed of [
+        { ...payload, content: 'Another explicit answer.' },
+        { ...payload, firstAnswerChallenge: 'a different credential' },
+        { content: payload.content },
+        { mode: 'DIALOGUE', content: payload.content },
+      ]) {
+        const mismatch = await submit(f, changed, key);
+        expect(mismatch.statusCode).toBe(409);
+        expect(mismatch.json().code).toBe('IDEMPOTENCY_PAYLOAD_MISMATCH');
+        expect(await writes(f)).toEqual(before);
+      }
+      expectUnavailable(await submit(f, payload));
+      expect(await writes(f)).toEqual(before);
+    });
+
+    it('W-03 refuses the real same-Family adult, guardian and invited actor without raising Assessment authority', async () => {
+      const f = await realFixture('non-manager');
+      const ordinary = await loginWithLabel(httpClient, 'a2001-w-ordinary');
+      // Fixture membership/profile only; all business decisions use the unchanged
+      // production Authorization owner and the actual authenticated Account.
+      await admin.query(`INSERT INTO person_compliance_profiles
+        (person_id,age_band,minor_mode,verified_source) VALUES ($1,'ADULT',false,'SELF_STATEMENT')`, [ordinary.personId]);
+      await admin.query('INSERT INTO family_members(family_id,person_id) VALUES($1,$2)', [f.familyId, ordinary.personId]);
+      await admin.query('UPDATE person_compliance_profiles SET guardian_person_id=$1 WHERE person_id=$2',
+        [ordinary.personId, f.targetPersonId]);
+      const invitation = await invite(httpClient, f.manager.token, f.caseId, ordinary.personId);
+      expect(invitation.statusCode).toBe(201);
+      expect((await acceptInvite(httpClient, ordinary.token, invitation.json().inviteToken)).statusCode).toBe(200);
+      const payload = await firstAnswer(f);
+      const before = await writes(f);
+      const detail = await readQuestion(f, ordinary.token);
+      expect(detail.statusCode).toBe(404);
+      expect(detail.json()).toEqual({ code: 'CASE_NOT_FOUND', message: 'Case not found' });
+      expect((await submit(f, payload, crypto.randomUUID(), ordinary.token)).statusCode).toBe(404);
+      expect(await writes(f)).toEqual(before);
+      const metadata = await withRlsTransaction(appPool, { ...ordinary,
+        familyId: f.familyId, purpose: 'FAMILY_MANAGEMENT' }, tx => tx.query(
+          'SELECT node_id,visit_id,caregiver_person_id FROM a2001_first_answer_links WHERE case_id=$1', [f.caseId]));
+      expect(metadata.rows).toEqual([]);
+      expect((await submit(f, payload)).statusCode).toBe(201);
+    });
+
+    it('W-03 isolates independent authorized caregivers and refuses cross-Family access with actual RLS', async () => {
+      const first = await realFixture('caregiver-one');
+      const second = await realFixture('caregiver-two');
+      const payloads = await Promise.all([firstAnswer(first), firstAnswer(second)]);
+      const before = await Promise.all([writes(first), writes(second)]);
+      const cross = await submit(first, payloads[0], crypto.randomUUID(), second.manager.token);
+      expect(cross.statusCode).toBe(404);
+      expect(await writes(first)).toEqual(before[0]);
+      const receipts = await Promise.all([submit(first, payloads[0]), submit(second, payloads[1])]);
+      expect(receipts.map(result => result.statusCode)).toEqual([201, 201]);
+      expectOneWrite(before[0]!, await writes(first));
+      expectOneWrite(before[1]!, await writes(second));
+      for (const [own, other] of [[first, second], [second, first]]) {
+        const seen = await withRlsTransaction(appPool, { ...own!.manager, familyId: own!.familyId,
+          purpose: 'FAMILY_MANAGEMENT' }, tx => tx.query(
+            'SELECT case_id FROM a2001_first_answer_links WHERE case_id=ANY($1::uuid[])', [[own!.caseId, other!.caseId]]));
+        expect(seen.rows).toEqual([{ case_id: own!.caseId }]);
+      }
+    });
+
+    it('W-03/W-09 enforces actual insert scope, composite FKs, both uniqueness constraints and immutable metadata', async () => {
+      const f = await realFixture('database-boundaries');
+      const payload = await firstAnswer(f);
+      const result = await submit(f, payload);
+      expect(result.statusCode).toBe(201);
+      const { rows: [link] } = await admin.query('SELECT * FROM a2001_first_answer_links WHERE case_id=$1', [f.caseId]);
+      const keys = ['node_id','visit_id','caregiver_person_id','family_id','case_id','case_version','question_version','message_id'];
+      const sql = `INSERT INTO a2001_first_answer_links(${keys.join(',')}) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`;
+      const values = (patch: Record<string, unknown> = {}) => keys.map(key => ({ ...link,...patch })[key]);
+      const scope = { ...f.manager,familyId:f.familyId,purpose:'FAMILY_MANAGEMENT' };
+      const before = await writes(f);
+      for (const patch of [
+        { caregiver_person_id:f.targetPersonId }, { question_version:'wrong-question-version' },
+        { case_version:f.scene.caseVersion + 1 }, { visit_id:crypto.randomUUID() },
+      ]) {
+        await expect(withRlsTransaction(appPool,scope,tx => tx.query(sql,values(patch))))
+          .rejects.toMatchObject({ code:'42501' });
+      }
+      const outsider = await loginWithLabel(httpClient,'a2001-w-wrong-account');
+      await expect(withRlsTransaction(appPool,scope,async tx => {
+        // Deliberately corrupt only this test transaction's Account GUC. Even
+        // beyond the production identity guard, the INSERT must fail closed.
+        await tx.query("SELECT set_config('app.account_id',$1,true)",[outsider.accountId]);
+        return tx.query(sql,values());
+      })).rejects.toMatchObject({ code:'42501' });
+      for (const command of ['UPDATE a2001_first_answer_links SET case_version=case_version WHERE case_id=$1',
+        'DELETE FROM a2001_first_answer_links WHERE case_id=$1']) {
+        await expect(withRlsTransaction(appPool,scope,tx => tx.query(command,[f.caseId])))
+          .rejects.toMatchObject({ code:'42501' });
+      }
+      // The admin is only an observer/fault fixture here; every attempted
+      // invalid row is rejected by the real SQL constraint and leaves no row.
+      await expect(admin.query(sql,values())).rejects.toMatchObject({ code:'23505',constraint:'a2001_first_answer_links_pkey' });
+      await expect(admin.query(sql,values({ visit_id:crypto.randomUUID() })))
+        .rejects.toMatchObject({ code:'23505',constraint:'a2001_first_answer_links_message_key' });
+      await expect(admin.query(sql,values({ visit_id:crypto.randomUUID(),message_id:crypto.randomUUID() })))
+        .rejects.toMatchObject({ code:'23503' });
+      await expect(admin.query(sql,values({ node_id:crypto.randomUUID(),message_id:crypto.randomUUID() })))
+        .rejects.toMatchObject({ code:'23503' });
+      for (const patch of [{ case_version:0 },{ question_version:'' }]) {
+        await expect(admin.query(sql,values(patch))).rejects.toMatchObject({ code:'23514' });
+      }
+      expect(await writes(f)).toEqual(before);
+      const seen = await withRlsTransaction(appPool,scope,tx => tx.query('SELECT * FROM a2001_first_answer_links WHERE case_id=$1',[f.caseId]));
+      expect(seen.rows).toEqual([link]);
+    });
+
+    it('W-04 binds exact Bearer bytes even when two currently valid sessions have identical claims', async () => {
+      const f = await realFixture('session-instance');
+      const payload = await firstAnswer(f);
+      const claims = verifyToken(f.manager.token, process.env['SESSION_SECRET']!, -1)!;
+      const alternate = signToken({ epoch: claims.epoch, exp: claims.exp, accountId: claims.accountId },
+        process.env['SESSION_SECRET']!);
+      expect(alternate === f.manager.token).toBe(false);
+      const before = await writes(f);
+      expectUnavailable(await submit(f, payload, crypto.randomUUID(), alternate));
+      expect(await writes(f)).toEqual(before);
+      const detail = await readQuestion(f, alternate);
+      expect(detail.statusCode).toBe(200);
+      expect(typeof detail.json().content.firstAnswerChallenge === 'string').toBe(true);
+      expect(detail.json().content.firstAnswerChallenge === payload.firstAnswerChallenge).toBe(false);
+      expect((await submit(f, { ...payload, firstAnswerChallenge: detail.json().content.firstAnswerChallenge },
+        crypto.randomUUID(), alternate)).statusCode).toBe(201);
+    });
+
+    it.each(['account', 'epoch', 'session-expiry', 'person', 'family', 'case', 'case-version',
+      'scene', 'package', 'node', 'visit', 'question', 'purpose'])('W-04 rejects a valid MAC for the wrong %s binding', async field => {
+      const f = await realFixture(`wrong-${field}`);
+      const payload = await firstAnswer(f);
+      const node = await visit(f);
+      const claims = verifyToken(f.manager.token, process.env['SESSION_SECRET']!, -1)!;
+      const expiry = Number(payload.firstAnswerChallenge.split('.')[1]);
+      const input: (string | number | null)[] = ['a2001-first-answer/v1', 'v1', expiry,
+        claims.accountId, claims.epoch, claims.exp, createHash('sha256').update(f.manager.token).digest('hex'),
+        f.manager.personId, f.familyId, f.caseId, f.scene.caseVersion,
+        'DIGITAL_USE', 'v1', node.id, node.a2001_visit_id, 'digital-use-family-triage-content-v1'];
+      const key = createHmac('sha256', process.env['SESSION_SECRET']!).update('a2001-first-answer/v1/key').digest();
+      const challenge = () => `v1.${expiry}.${createHmac('sha256', key).update(JSON.stringify(input)).digest('base64url')}`;
+      // A negative crypto vector starts from, but never replaces, the real GET.
+      expect(challenge() === payload.firstAnswerChallenge).toBe(true);
+      const offsets: Record<string, number> = { account:3, epoch:4, 'session-expiry':5, person:7, family:8, case:9,
+        'case-version':10, scene:11, package:12, node:13, visit:14, question:15, purpose:0 };
+      const offset = offsets[field]!;
+      input[offset] = typeof input[offset] === 'number' ? Number(input[offset]) + 1 : 'wrong-' + input[offset];
+      const before = await writes(f);
+      expectUnavailable(await submit(f, { ...payload, firstAnswerChallenge: challenge() }));
+      expect(await writes(f)).toEqual(before);
+    });
+
+    it('W-04 expires credentials at the exact boundary; W-07 still replays the committed receipt', async () => {
+      const f = await realFixture('challenge-expiry');
+      const payload = await firstAnswer(f);
+      const key = crypto.randomUUID();
+      const result = await submit(f, payload, key);
+      expect(result.statusCode).toBe(201);
+      const before = await writes(f);
+      const uncommitted = await realFixture('unused-challenge-expiry');
+      const unused = await firstAnswer(uncommitted);
+      const unusedBefore = await writes(uncommitted);
+      const expired = vi.spyOn(Date, 'now').mockReturnValue(Number(unused.firstAnswerChallenge.split('.')[1]) * 1000);
+      try {
+        expectUnavailable(await submit(uncommitted, unused));
+        expect(await writes(uncommitted)).toEqual(unusedBefore);
+        expectUnavailable(await submit(f, payload));
+        const replay = await submit(f, payload, key);
+        expect(replay.statusCode).toBe(201);
+        expect(replay.json()).toEqual(result.json());
+        expect(replay.headers.location).toBe(result.headers.location);
+        expect(await writes(f)).toEqual(before);
+      } finally { expired.mockRestore(); }
+    });
+
+    it('W-04 caps the issue expiry by the authenticated session and preserves the existing 401 after session expiry', async () => {
+      const f = await realFixture('session-expiry-cap');
+      const claims = verifyToken(f.manager.token, process.env['SESSION_SECRET']!, -1)!;
+      claims.exp = Math.floor(Date.now() / 1000) + 30;
+      const short = signToken(claims, process.env['SESSION_SECRET']!);
+      const detail = await readQuestion(f, short);
+      expect(detail.statusCode).toBe(200);
+      const challenge = detail.json().content.firstAnswerChallenge as string;
+      expect(typeof challenge === 'string').toBe(true);
+      expect(Number(challenge.split('.')[1])).toBe(claims.exp);
+      const before = await writes(f);
+      const expired = vi.spyOn(Date, 'now').mockReturnValue((claims.exp + 1) * 1000);
+      try {
+        const result = await submit(f, { mode: 'DIALOGUE', content: 'An explicit answer.', firstAnswerChallenge: challenge },
+          crypto.randomUUID(), short);
+        expect(result.statusCode).toBe(401);
+        expect(result.json().code).toBe('UNAUTHENTICATED');
+        expect(await writes(f)).toEqual(before);
+      } finally { expired.mockRestore(); }
+    });
+
+    it('W-04 revokes a real session, rejects its old challenge with a fresh login and permits a new question', async () => {
+      const f = await realFixture('logout');
+      const payload = await firstAnswer(f);
+      const before = await writes(f);
+      const logout = await http({ method: 'POST', url: '/api/v1/auth/logout', headers: auth(f.manager.token) });
+      expect(logout.statusCode).toBe(204);
+      expect((await submit(f, payload)).statusCode).toBe(401);
+      f.manager = await login(httpClient, sessionCodes.get(f)!);
+      expectUnavailable(await submit(f, payload));
+      expect(await writes(f)).toEqual(before);
+      expect((await submit(f, await firstAnswer(f))).statusCode).toBe(201);
+    });
+
+    it('W-04/W-07 retains fresh authentication before both new commands and historical receipt replay', async () => {
+      const f = await realFixture('disabled-account');
+      const payload = await firstAnswer(f);
+      const key = crypto.randomUUID();
+      expect((await submit(f,payload,key)).statusCode).toBe(201);
+      const before = await writes(f);
+      const node = await visit(f);
+      await admin.query("UPDATE accounts SET status='DISABLED' WHERE id=$1",[f.manager.accountId]);
+      for (const attempt of [key,crypto.randomUUID()]) {
+        const denied = await submit(f,payload,attempt);
+        expect(denied.statusCode).toBe(401);
+        expect(denied.json().code).toBe('UNAUTHENTICATED');
+      }
+      expect((await readQuestion(f)).statusCode).toBe(401);
+      await admin.query("UPDATE accounts SET status='ACTIVE' WHERE id=$1",[f.manager.accountId]);
+      expect((await submit(f,payload,key)).statusCode).toBe(401);
+      f.manager = await login(httpClient,sessionCodes.get(f)!);
+      const replay = await submit(f,payload,key);
+      expect(replay.statusCode).toBe(201);
+      expectUnavailable(await submit(f,payload));
+      expect(await writes(f)).toEqual(before);
+      expect(await visit(f)).toEqual(node);
+    });
+
+    it.each([false,true])('W-04/W-07 retains the existing UNDER_14 processing boundary and real consent revocation (committed=%s)', async committed => {
+      const f = await realFixture(`guardian-revoke-${committed}`);
+      const payload = await firstAnswer(f);
+      const key = crypto.randomUUID();
+      const original = committed ? await submit(f,payload,key) : null;
+      if (original) expect(original.statusCode).toBe(201);
+      // The lawful admission was made against MINOR_14_17. Change only this
+      // test's current age/consent facts using the existing fixture. V1 D5
+      // limits the v1 grant to consent administration even before revocation;
+      // W must not add UNDER_14 Assessment authority to get a positive example.
+      await admin.query('UPDATE person_compliance_profiles SET guardian_person_id=$1 WHERE person_id=$2',
+        [f.manager.personId,f.targetPersonId]);
+      const consentId = await bindUnder14ConsentForDraft(f);
+      const before = await writes(f);
+      expectUnavailable(await submit(f,payload));
+      expect(await writes(f)).toEqual(before);
+      const revoked = await revokeConsent(httpClient,f.manager.token,'a2001-w-revoke',consentId);
+      expect(revoked.statusCode).toBe(200);
+      expect(revoked.json()).toMatchObject({ decision:'REVOKED',version:2 });
+      expectUnavailable(await submit(f,payload));
+      const detail = await readQuestion(f);
+      expect(detail.statusCode).toBe(200);
+      expect(Object.hasOwn(detail.json().content,'firstAnswerChallenge')).toBe(false);
+      if (original) {
+        const replay = await submit(f,payload,key);
+        expect(replay.statusCode).toBe(201);
+        expect(replay.json()).toEqual(original.json());
+        expect(replay.headers.location).toBe(original.headers.location);
+      }
+      expect(await writes(f)).toEqual(before);
+    });
+
+    it.each(['WAITING', 'LOST_CONTACT', 'SAFETY_HOLD', 'CLOSED', 'INTAKE', 'VERSION', 'TARGET_UNKNOWN', 'TARGET_MISSING'])
+      ('W-04 refuses the current unavailable %s state without any message-side write', async state => {
+        const f = await realFixture(`state-${state}`);
+        const payload = await firstAnswer(f);
+        if (state === 'TARGET_UNKNOWN') {
+          await admin.query("UPDATE person_compliance_profiles SET age_band='UNKNOWN',minor_mode=false WHERE person_id=$1", [f.targetPersonId]);
+        } else if (state === 'TARGET_MISSING') {
+          await admin.query('DELETE FROM digital_use_assessment_context WHERE case_id=$1', [f.caseId]);
+        } else if (state === 'INTAKE') {
+          await admin.query("UPDATE cases SET phase='INTAKE',version=version+1 WHERE id=$1", [f.caseId]);
+        } else if (state === 'VERSION') {
+          await admin.query('UPDATE cases SET version=version+1 WHERE id=$1', [f.caseId]);
+        } else {
+          await admin.query(`UPDATE cases SET status=$2::text::case_status,phase=CASE WHEN $2::text='CLOSED' THEN 'CLOSED'::case_phase ELSE phase END,
+            version=version+1 WHERE id=$1`, [f.caseId, state]);
+        }
+        const before = await writes(f);
+        expectUnavailable(await submit(f, payload));
+        expect(await writes(f)).toEqual(before);
+        if (state !== 'TARGET_MISSING') {
+          const detail = await readQuestion(f);
+          expect(detail.statusCode).toBe(200);
+          expect(Object.hasOwn(detail.json().content, 'firstAnswerChallenge')).toBe(state === 'VERSION');
+        }
+      });
+
+    it('W-04 observes real Assessment policy withdrawal and recovers only from its current policy', async () => {
+      const f = await realFixture('policy-withdrawal');
+      const payload = await firstAnswer(f);
+      const { rows: [policy] } = await admin.query(`SELECT id,policy_version FROM compliance_feature_policies
+        WHERE feature_code='DIGITAL_USE_ASSESSMENT_RUNTIME' AND feature_contract_revision='v1'
+          AND effective_from <= now() AND (effective_until IS NULL OR effective_until > now())`);
+      const before = await writes(f);
+      try {
+        await admin.query("UPDATE compliance_feature_policies SET effective_until=now()-interval '1 second' WHERE id=$1", [policy.id]);
+        expectUnavailable(await submit(f, payload));
+        expect(await writes(f)).toEqual(before);
+        const detail = await readQuestion(f);
+        expect(detail.statusCode).toBe(200);
+        expect(Object.hasOwn(detail.json().content, 'firstAnswerChallenge')).toBe(false);
+      } finally {
+        // Closure is immutable. Recovery provisions a genuine new version using
+        // the existing policy publication owner; it never reopens old authority.
+        await migrator.query(`SELECT app.publish_compliance_feature_policy(
+          'DIGITAL_USE_ASSESSMENT_RUNTIME','v1',NULL,$1,
+          'NOT_APPLICABLE','BASELINE','BASELINE','BASELINE','BASELINE',
+          'W restored test processing basis','evidence://slice12/w-restored-policy',now(),
+          'migration:slice12-w-policy-recovery')`, [policy.policy_version + 1]);
+      }
+      expect((await submit(f, await firstAnswer(f))).statusCode).toBe(201);
+    });
+
+    it('W-04 rejects an exited and a new-visit credential; W-07 replays history without reoccupying the new slot', async () => {
+      const f = await realFixture('visit-replay');
+      const old = await firstAnswer(f);
+      const node = await visit(f);
+      const key = crypto.randomUUID();
+      const committed = await submit(f, old, key);
+      expect(committed.statusCode).toBe(201);
+      await realRespond(f, '01003', { state: 'KNOWN', selection: 'F' });
+      const before = await writes(f);
+      expectUnavailable(await submit(f, old));
+      const exited = await submit(f, old, key);
+      expect(exited.statusCode).toBe(201);
+      expect(exited.json()).toEqual(committed.json());
+      await realRespond(f, '01003', { state: 'KNOWN', selection: 'A' });
+      const reopened = await visit(f);
+      expect(reopened.id).toBe(node.id);
+      expect(reopened.a2001_visit_id === node.a2001_visit_id).toBe(false);
+      expectUnavailable(await submit(f, old));
+      const replay = await submit(f, old, key);
+      expect(replay.statusCode).toBe(201);
+      expect(replay.json()).toEqual(committed.json());
+      expect(replay.headers.location).toBe(committed.headers.location);
+      expect(await writes(f)).toEqual(before);
+      expect((await submit(f, await firstAnswer(f))).statusCode).toBe(201);
+      const { rows } = await admin.query('SELECT visit_id,message_id FROM a2001_first_answer_links WHERE case_id=$1', [f.caseId]);
+      expect(rows).toHaveLength(2);
+      expect(rows).toContainEqual({ visit_id: node.a2001_visit_id, message_id: committed.json().message_id });
+    });
+
+    it.each(['different', 'same'])('W-05 serializes two real simultaneous HTTP connections with %s keys', async mode => {
+      const f = await realFixture(`concurrent-${mode}`);
+      const payload = await firstAnswer(f);
+      const key = crypto.randomUUID();
+      const before = await writes(f);
+      const results = await Promise.all([submit(f, payload, key), submit(f, payload, mode === 'same' ? key : crypto.randomUUID())]);
+      expect(results.map(result => result.statusCode).sort()).toEqual(mode === 'same' ? [201,201] : [201,409]);
+      if (mode === 'same') {
+        expect(results[0]!.json()).toEqual(results[1]!.json());
+        expect(results[0]!.headers.location).toBe(results[1]!.headers.location);
+      } else expectUnavailable(results.find(result => result.statusCode === 409)!);
+      expectOneWrite(before, await writes(f));
+    });
+
+    it.each(['SUBMIT_FIRST', 'ROUTE_FIRST'])('W-05 observes real Family-lock route convergence in %s order', async order => {
+      const f = await realFixture(`route-lock-${order}`);
+      const payload = await firstAnswer(f);
+      const node = await visit(f);
+      const before = await writes(f);
+      const submission = () => submit(f, payload);
+      const change = async () => {
+        await realRespond(f, '01003', { state: 'KNOWN', selection: 'F' });
+        return undefined;
+      };
+      const lock = (tx: pg.PoolClient) => tx.query('SELECT id FROM families WHERE id=$1 FOR UPDATE', [f.familyId]);
+      let result: HttpResult;
+      if (order === 'SUBMIT_FIRST') {
+        const results = await runInObservedLockOrder(lock, submission, change);
+        result = results[0];
+        expect(result.statusCode).toBe(201);
+        expectOneWrite(before, await writes(f));
+      } else {
+        const results = await runInObservedLockOrder(lock, change, submission);
+        result = results[1];
+        expectUnavailable(result);
+        expect(await writes(f)).toEqual(before);
+      }
+      await realRespond(f, '01003', { state: 'KNOWN', selection: 'A' });
+      expect((await visit(f)).a2001_visit_id === node.a2001_visit_id).toBe(false);
+      const { rows } = await admin.query('SELECT visit_id FROM a2001_first_answer_links WHERE case_id=$1', [f.caseId]);
+      expect(rows).toEqual(order === 'SUBMIT_FIRST' ? [{ visit_id: node.a2001_visit_id }] : []);
+    });
+
+    it.each(['SUBMIT_FIRST', 'SWITCH_FIRST'])('W-05 observes real primary Case change in %s order', async order => {
+      const f = await realFixture(`case-lock-${order}`);
+      const payload = await firstAnswer(f);
+      const candidate = await http({ method: 'POST', url: '/api/v1/cases',
+        headers: commandHeaders(f.manager.token, 'a2001-w-candidate'), payload: {} });
+      expect(candidate.statusCode).toBe(201);
+      const before = await writes(f);
+      const submission = () => submit(f, payload);
+      const change = () => http({ method: 'POST', url: `/api/v1/cases/${candidate.json().id}/switch-primary`,
+        headers: commandHeaders(f.manager.token, 'a2001-w-switch'), payload: {
+          reason: 'Switch the current concern.', expectedPrimaryCaseId: f.caseId, expectedPrimaryVersion: f.scene.caseVersion,
+        } });
+      const lock = (tx: pg.PoolClient) => tx.query('SELECT id FROM families WHERE id=$1 FOR UPDATE', [f.familyId]);
+      if (order === 'SUBMIT_FIRST') {
+        const [result, changed] = await runInObservedLockOrder(lock, submission, change);
+        expect(result.statusCode).toBe(201);
+        expect(changed.statusCode).toBe(200);
+        expectOneWrite(before, await writes(f));
+      } else {
+        const [changed, result] = await runInObservedLockOrder(lock, change, submission);
+        expect(changed.statusCode).toBe(200);
+        expectUnavailable(result);
+        expect(await writes(f)).toEqual(before);
+      }
+    });
+
+    it.each(['a2001_first_answer_links', 'ai_runs'])('W-06 rolls back all five writes after the synthetic %s fault and permits same-key retry', async table => {
+      const f = await realFixture(`rollback-${table}`);
+      const payload = await firstAnswer(f);
+      const key = crypto.randomUUID();
+      const before = await writes(f);
+      const probe = 'a2001_w_fault_' + crypto.randomUUID().replaceAll('-', '');
+      // Only this disposable test database receives the fault. It fires after
+      // the actual writer/audit (and, for ai_runs, the actual link) are visible.
+      await admin.query(`CREATE FUNCTION public.${probe}() RETURNS trigger LANGUAGE plpgsql AS $fault$
+        BEGIN
+          IF NEW.case_id='${f.caseId}'::uuid AND EXISTS (
+            SELECT 1 FROM dialogue_messages AS message JOIN business_audit_events AS audit
+              ON audit.resource_id=message.id AND audit.event_type='MESSAGE_RECORDED'
+            WHERE message.id=NEW.message_id AND message.case_id=NEW.case_id
+          ) ${table === 'ai_runs' ? 'AND EXISTS (SELECT 1 FROM a2001_first_answer_links WHERE message_id=NEW.message_id)' : ''}
+          THEN RAISE EXCEPTION 'A2001_W_SYNTHETIC_WRITE_FAILURE' USING ERRCODE='XX000'; END IF;
+          RETURN NEW;
+        END $fault$;
+        CREATE TRIGGER ${probe} BEFORE INSERT ON public.${table} FOR EACH ROW EXECUTE FUNCTION public.${probe}();`);
+      try {
+        const result = await submit(f, payload, key);
+        expect(result.statusCode).toBe(500);
+        expect(result.json()).toEqual({ code: 'INTERNAL_ERROR', message: 'An internal error occurred' });
+        expect(result.headers.location).toBeUndefined();
+        expect(await writes(f)).toEqual(before);
+      } finally {
+        await admin.query(`DROP TRIGGER ${probe} ON public.${table}; DROP FUNCTION public.${probe}();`);
+      }
+      expect((await submit(f, payload, key)).statusCode).toBe(201);
+      expectOneWrite(before, await writes(f));
+    });
+
+    it.each(['', null, 42, {}, 'x'.repeat(129)])('W-08 rejects invalid credential shape %# before any write', async challenge => {
+      const f = await realFixture('bad-shape');
+      const before = await writes(f);
+      const result = await submit(f, { mode: 'DIALOGUE', content: 'An explicit answer.', firstAnswerChallenge: challenge });
+      expect(result.statusCode).toBe(422);
+      expect(result.json().code).toBe('VALIDATION_ERROR');
+      expect(await writes(f)).toEqual(before);
+    });
+
+    it('W-08 preserves RAW, INITIAL, ordinary DIALOGUE and hidden fallback without exposing visits or credentials elsewhere', async () => {
+      const f = await realFixture('compatibility');
+      const payload = await firstAnswer(f);
+      const before = await writes(f);
+      for (const wrong of [{ content: payload.content, firstAnswerChallenge: payload.firstAnswerChallenge },
+        { mode: 'INITIAL_PROBLEM_STATEMENT', content: payload.content, expectedCaseVersion: f.scene.caseVersion,
+          source: 'SELF_STATEMENT', submission: { kind: 'CASE_SCOPED' }, firstAnswerChallenge: payload.firstAnswerChallenge }]) {
+        const result = await submit(f, wrong);
+        expect(result.statusCode).toBe(422);
+        expect(result.json().code).toBe('VALIDATION_ERROR');
+        expect(await writes(f)).toEqual(before);
+      }
+      const node = await visit(f);
+      const ordinary = await submit(f, { mode: 'DIALOGUE', content: payload.content });
+      const raw = await submit(f, { content: payload.content });
+      expect(ordinary.statusCode).toBe(201);
+      expect(raw.statusCode).toBe(201);
+      expect(Object.keys(raw.json()).sort()).toEqual(['caseId','id','recordedAt']);
+      expect(ordinary.json()).toMatchObject({ state: 'FAILED', error_code: 'DIALOGUE_RUNTIME_UNAVAILABLE' });
+      const detail = await readQuestion(f);
+      expect(detail.json().content.question.options.map((option: any) => option.value)).toEqual(['GENERAL_ADVICE']);
+      expect(detail.json().content.missing).toContainEqual(expect.objectContaining({ contentKind: 'CLARIFICATION_STATE_UNAVAILABLE' }));
+      const other = await http({ method: 'GET', url: `/api/v1/cases/${f.caseId}/scene/nodes/01003`, headers: auth(f.manager.token) });
+      expect(other.statusCode).toBe(200);
+      expect(Object.hasOwn(other.json().content, 'firstAnswerChallenge')).toBe(false);
+      const envelope = await http({ method: 'GET', url: `/api/v1/cases/${f.caseId}/scene`, headers: auth(f.manager.token) });
+      expect(envelope.statusCode).toBe(200);
+      for (const result of [other, envelope, ordinary, raw]) {
+        expect(result.body.includes('firstAnswerChallenge') || result.body.includes(node.a2001_visit_id!)).toBe(false);
+      }
+      expect(await visit(f)).toEqual(node);
+      expect((await writes(f)).links).toBe(before.links);
+    });
+
+    it('W-09 creates no execution permit, queue job, repeat or fallback and stores only one raw answer', async () => {
+      const f = await realFixture('zero-output');
+      const payload = await firstAnswer(f);
+      const node = await visit(f);
+      const networkBefore = networkRouteTruthCalls;
+      const result = await submit(f, payload);
+      expect(result.statusCode).toBe(201);
+      const { rows: [run] } = await admin.query(`SELECT task_name,task_binding,claim_token,attempt_count,
+        reserved_at,started_at,reserved_estimated_cost,send_state FROM ai_runs WHERE id=$1`, [result.json().run_id]);
+      expect(Object.values(run).every(value => value === null)).toBe(true);
+      const { rows: [counts] } = await admin.query(`SELECT
+        (SELECT count(*)::integer FROM dialogue_messages WHERE case_id=$1 AND content=$2) AS exact_raw,
+        (SELECT count(*)::integer FROM tasks WHERE case_id=$1) AS tasks,
+        (SELECT count(*)::integer FROM case_followup_schedules WHERE case_id=$1) AS schedules,
+        (SELECT count(*)::integer FROM scene_artifacts WHERE case_id=$1) AS artifacts`, [f.caseId, payload.content]);
+      expect(counts).toEqual({ exact_raw:1, tasks:0, schedules:0, artifacts:0 });
+      expect(networkRouteTruthCalls).toBe(networkBefore);
+      expect(await visit(f)).toEqual(node);
+      const detail = await readQuestion(f);
+      expect(detail.json().content.question.options).toHaveLength(1);
+      expect(Object.hasOwn(detail.json().content, 'firstAnswerChallenge')).toBe(false);
+    });
+
+    it('W-09 does not disclose Bearer, challenge or answer in real HTTP logs and errors', async () => {
+      const f = await realFixture('log-privacy');
+      const logs: string[] = [];
+      const stream = new Writable({ write(chunk, _encoding, next) { logs.push(chunk.toString()); next(); } });
+      const loggedApp = await buildApp({ env: { ...process.env, LOG_LEVEL:'info' }, loggerStream: stream });
+      const loggedOrigin = await loggedApp.listen({ host:'127.0.0.1',port:0 });
+      let challenge = '';
+      const content = 'A2001 private answer sentinel\u0000';
+      try {
+        const detail = await http({ method:'GET',url:`${loggedOrigin}/api/v1/cases/${f.caseId}/scene/nodes/A2001`,headers:auth(f.manager.token) });
+        expect(detail.statusCode).toBe(200);
+        challenge = detail.json().content.firstAnswerChallenge;
+        expect(typeof challenge === 'string').toBe(true);
+        const before = await writes(f);
+        const failure = await http({ method:'POST',url:`${loggedOrigin}/api/v1/cases/${f.caseId}/messages`,
+          headers:commandHeaders(f.manager.token,'a2001-w-log'),payload:{ mode:'DIALOGUE',content,firstAnswerChallenge:challenge } });
+        expect(failure.statusCode).toBe(500);
+        expect(failure.json()).toEqual({ code:'INTERNAL_ERROR',message:'An internal error occurred' });
+        expect(await writes(f)).toEqual(before);
+      } finally { await loggedApp.close(); }
+      expect(logs.length > 0).toBe(true);
+      const captured = logs.join('');
+      expect(captured.includes(f.manager.token) || captured.includes(challenge) || captured.includes('private answer sentinel')).toBe(false);
+    });
+  });
 
   it.each([
     ['FURTHER_ASSESSMENT', '愿意做进一步评估', '01004'],

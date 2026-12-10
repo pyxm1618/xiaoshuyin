@@ -18,6 +18,65 @@ export const repoMigrationFiles = readdirSync(new URL('../../db/migrations/', im
 
 export const aiTaskLifecycleMigration = '071_ai_task_runtime_lifecycle.sql';
 
+export async function expectA2001FirstAnswerMigrationInventory(client: Pick<Client, 'query'>): Promise<boolean> {
+  const { rows: [state] } = await client.query(`
+    SELECT EXISTS (SELECT 1 FROM schema_migrations
+      WHERE filename='080_a2001_first_answer_write.sql') AS applied,
+      relation.oid IS NOT NULL AS table_exists,
+      COALESCE(relation.relrowsecurity,false) AS rls_enabled,
+      COALESCE(relation.relforcerowsecurity,false) AS rls_forced
+    FROM (SELECT to_regclass('public.a2001_first_answer_links') AS oid) AS lookup
+    LEFT JOIN pg_class AS relation ON relation.oid=lookup.oid
+  `);
+  expect(state).toEqual({ applied: state.applied, table_exists: state.applied,
+    rls_enabled: state.applied, rls_forced: state.applied });
+  if (!state.applied) return false;
+  const { rows: columns } = await client.query(`
+    SELECT column_name FROM information_schema.columns
+    WHERE table_schema='public' AND table_name='a2001_first_answer_links' ORDER BY ordinal_position
+  `);
+  expect(columns.map(row => row.column_name)).toEqual([
+    'node_id','visit_id','caregiver_person_id','family_id','case_id','case_version','question_version','message_id',
+  ]);
+  const { rows: policies } = await client.query(`
+    SELECT policyname,roles::text[] AS roles,permissive,cmd FROM pg_policies
+    WHERE schemaname='public' AND tablename='a2001_first_answer_links' ORDER BY policyname
+  `);
+  expect(policies).toEqual([
+    { policyname:'a2001_first_answer_links_insert_own',roles:['xiaoshuyin_app'],permissive:'PERMISSIVE',cmd:'INSERT' },
+    { policyname:'a2001_first_answer_links_read_own',roles:['xiaoshuyin_app'],permissive:'PERMISSIVE',cmd:'SELECT' },
+  ]);
+  const { rows: [grants] } = await client.query(`
+    SELECT has_table_privilege('xiaoshuyin_app','public.a2001_first_answer_links','SELECT') AS can_read,
+      has_table_privilege('xiaoshuyin_app','public.a2001_first_answer_links','INSERT') AS can_insert,
+      has_any_column_privilege('xiaoshuyin_app','public.a2001_first_answer_links','UPDATE') AS can_update,
+      has_table_privilege('xiaoshuyin_app','public.a2001_first_answer_links','DELETE') AS can_delete,
+      has_column_privilege('xiaoshuyin_app','public.scene_node_states','a2001_visit_id','UPDATE') AS can_enter_visit
+  `);
+  expect(grants).toEqual({ can_read:true,can_insert:true,can_update:false,can_delete:false,can_enter_visit:true });
+  const { rows: constraints } = await client.query(`
+    SELECT conname,contype FROM pg_constraint WHERE conrelid='public.a2001_first_answer_links'::regclass ORDER BY conname
+  `);
+  expect(constraints).toEqual([
+    { conname:'a2001_first_answer_links_caregiver_person_id_fkey',contype:'f' },
+    { conname:'a2001_first_answer_links_caregiver_person_id_not_null',contype:'n' },
+    { conname:'a2001_first_answer_links_case_id_not_null',contype:'n' },
+    { conname:'a2001_first_answer_links_case_version_not_null',contype:'n' },
+    { conname:'a2001_first_answer_links_case_version_positive',contype:'c' },
+    { conname:'a2001_first_answer_links_family_id_not_null',contype:'n' },
+    { conname:'a2001_first_answer_links_message_id_not_null',contype:'n' },
+    { conname:'a2001_first_answer_links_message_key',contype:'u' },
+    { conname:'a2001_first_answer_links_message_scope_fk',contype:'f' },
+    { conname:'a2001_first_answer_links_node_id_not_null',contype:'n' },
+    { conname:'a2001_first_answer_links_node_scope_fk',contype:'f' },
+    { conname:'a2001_first_answer_links_pkey',contype:'p' },
+    { conname:'a2001_first_answer_links_question_version_nonempty',contype:'c' },
+    { conname:'a2001_first_answer_links_question_version_not_null',contype:'n' },
+    { conname:'a2001_first_answer_links_visit_id_not_null',contype:'n' },
+  ]);
+  return true;
+}
+
 export const goalResponsibilityMigration = '059_goal_self_responsibility.sql';
 export const goalResponsibilityAssertionPolicies = [
   ['assertions_goal_responsibility_insert', 'INSERT', 'PERMISSIVE', 'xiaoshuyin_migrator'],
@@ -129,6 +188,7 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   );
 
   const dialogueRunApplied = await expectDialogueRunMigrationInventory(client);
+  const a2001FirstAnswerApplied = await expectA2001FirstAnswerMigrationInventory(client);
   await expectPhase4DraftPolicyInventory(client);
   await expectPhase4ExecutionInventory(client);
   await expectPhase4BoundaryInventory(client);
@@ -150,7 +210,8 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
     (candidateInsertApplied ? 1 : 0) +
     (dialogueRunApplied ? 2 : 0) +
     (appliedMigrations.some(({ filename }) => filename === aiTaskLifecycleMigration) ? 2 : 0) +
-    (publicationUseApplied ? expectedPublicationUsePolicies.length : 0)
+    (publicationUseApplied ? expectedPublicationUsePolicies.length : 0) +
+    (a2001FirstAnswerApplied ? 2 : 0)
   );
   expect(policies.filter(({ policyname }) => policyname === 'intervention_definitions_candidate_insert'))
     .toEqual(candidateInsertApplied ? [{

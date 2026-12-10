@@ -2060,7 +2060,7 @@
             }
           },
           "409": {
-            "description": "`CURRENT_FAMILY_AMBIGUOUS` / `IDEMPOTENCY_PAYLOAD_MISMATCH` / initial statement conflicts",
+            "description": "`CURRENT_FAMILY_AMBIGUOUS` / `IDEMPOTENCY_PAYLOAD_MISMATCH` / initial statement conflicts / `A2001_FIRST_ANSWER_UNAVAILABLE`",
             "content": {
               "application/json": {
                 "schema": {
@@ -2073,6 +2073,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/InitialProblemStatementConflictError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/A2001FirstAnswerUnavailableError"
                     }
                   ]
                 }
@@ -16932,6 +16935,11 @@
                     "content": {
                       "type": "object",
                       "properties": {
+                        "firstAnswerChallenge": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128
+                        },
                         "quiz": {
                           "type": "object",
                           "properties": {
@@ -17544,6 +17552,15 @@
                     "targetCatalog"
                   ],
                   "additionalProperties": false
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "Present with an A2001 first-answer challenge.",
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
                 }
               }
             }
@@ -32351,6 +32368,11 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 8000
+              },
+              "firstAnswerChallenge": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
               }
             },
             "required": [
@@ -32526,6 +32548,23 @@
         },
         "required": [
           "receipt"
+        ],
+        "additionalProperties": false
+      },
+      "A2001FirstAnswerUnavailableError": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "const": "A2001_FIRST_ANSWER_UNAVAILABLE"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
         ],
         "additionalProperties": false
       },

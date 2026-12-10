@@ -32,6 +32,8 @@ export interface SceneNodeStateRow {
   entered_at: Date;
   completed_at: Date | null;
   revision: number;
+  /** Absent on synthetic/legacy in-memory projections; stored legacy rows are NULL. */
+  a2001_visit_id?: string | null;
 }
 
 export interface SceneArtifactRow {
@@ -92,7 +94,7 @@ export interface SceneCaseRow {
 
 const NODE_COLUMNS = `
   id, family_id, case_id, scene_package_version, node_code, source_node_code,
-  status, branch_reason_codes, input_refs, output_refs, entered_at, completed_at, revision
+  status, branch_reason_codes, input_refs, output_refs, entered_at, completed_at, revision, a2001_visit_id
 `;
 const ARTIFACT_COLUMNS = `
   id, family_id, case_id, scene_package_version, artifact_type, schema_version,
@@ -244,8 +246,9 @@ export async function ensureSceneNodeAvailable(
   const { rows } = await tx.query<SceneNodeStateRow>(
     `INSERT INTO scene_node_states
        (family_id, case_id, scene_package_version, node_code, source_node_code,
-        status, branch_reason_codes, input_refs, output_refs, revision)
-     VALUES ($1,$2,$3,$4,$5,'AVAILABLE',$6,$7::jsonb,'[]'::jsonb,1)
+         status, branch_reason_codes, input_refs, output_refs, revision, a2001_visit_id)
+      VALUES ($1,$2,$3,$4,$5,'AVAILABLE',$6,$7::jsonb,'[]'::jsonb,1,
+              CASE WHEN $4 = 'A2001' THEN uuidv7() ELSE NULL END)
      ON CONFLICT (case_id, node_code) DO NOTHING
      RETURNING ${NODE_COLUMNS}`,
     [
@@ -548,9 +551,10 @@ export async function casReopenSceneNodeForRouteConvergence(
         SET status = 'AVAILABLE',
             branch_reason_codes = $5,
             input_refs = $6::jsonb,
-            output_refs = '[]'::jsonb,
-            completed_at = NULL,
-            revision = revision + 1
+             output_refs = '[]'::jsonb,
+             completed_at = NULL,
+             a2001_visit_id = CASE WHEN node_code = 'A2001' THEN uuidv7() ELSE a2001_visit_id END,
+             revision = revision + 1
       WHERE case_id = $1
         AND node_code = $2
         AND scene_package_version = $3
@@ -567,6 +571,42 @@ export async function casReopenSceneNodeForRouteConvergence(
     ]
   );
   return rows[0] ?? null;
+}
+
+export interface A2001FirstAnswerLinkInput {
+  readonly nodeId: string;
+  readonly visitId: string;
+  readonly caregiverPersonId: string;
+  readonly familyId: string;
+  readonly caseId: string;
+  readonly caseVersion: number;
+  readonly questionVersion: string;
+  readonly messageId: string;
+}
+
+/** Only slot existence is read. W never reads or copies first-answer text. */
+export async function hasA2001FirstAnswerLink(
+  tx: Tx, input: Pick<A2001FirstAnswerLinkInput, 'nodeId' | 'visitId' | 'caregiverPersonId' | 'familyId' | 'caseId'>
+): Promise<boolean> {
+  const { rows: [row] } = await tx.query<{ occupied: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM a2001_first_answer_links
+       WHERE node_id=$1 AND visit_id=$2 AND caregiver_person_id=$3 AND family_id=$4 AND case_id=$5) AS occupied`,
+    [input.nodeId, input.visitId, input.caregiverPersonId, input.familyId, input.caseId]
+  );
+  return row?.occupied === true;
+}
+
+/** Only the named caregiver slot conflict is an ordinary unavailable result. */
+export async function insertA2001FirstAnswerLink(tx: Tx, input: A2001FirstAnswerLinkInput): Promise<boolean> {
+  const { rows } = await tx.query<{ message_id: string }>(
+    `INSERT INTO a2001_first_answer_links
+       (node_id,visit_id,caregiver_person_id,family_id,case_id,case_version,question_version,message_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+     ON CONFLICT (node_id,visit_id,caregiver_person_id) DO NOTHING RETURNING message_id`,
+    [input.nodeId, input.visitId, input.caregiverPersonId, input.familyId, input.caseId,
+      input.caseVersion, input.questionVersion, input.messageId]
+  );
+  return rows.length === 1;
 }
 
 export async function getLatestDigitalUseNodeCompletionRoute(
