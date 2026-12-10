@@ -23,6 +23,11 @@ import {
   getCaseById,
   getLockedCaseCreationMode,
   getAssessmentInitialStatement,
+  readAssessmentReturnHistory,
+  lockAssessmentCaseParticipantPersonIds,
+  isFamilyMember,
+  type CaseRow,
+  type ReservedIdempotency,
   deriveMandatoryDependencyRefs,
   deriveProcessingPersonIds,
   readDigitalUseAssessmentTarget,
@@ -67,6 +72,7 @@ import {
 } from '@xiaoshuyin/domain';
 import {
   ageGatePublicReasonCode,
+  AGE_GATE_REASON_CODES,
   assertMinorProcessingAllowed,
   CURRENT_GUARDIAN_CONSENT_POLICY_VERSION,
   getComplianceProfileForUpdate,
@@ -644,6 +650,22 @@ export interface CommandResult {
   etag: string | null;
 }
 
+const CONFIRMED_ASSESSMENT_RECEIPT_CASE = 'confirmedPriorAssessmentCaseId';
+
+function recordAssessmentConfirmationScope(body: unknown, caseId: string | undefined): unknown {
+  if (caseId === undefined) return body;
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    throw new Error('Assessment confirmation receipt must be an object');
+  }
+  return { ...body, [CONFIRMED_ASSESSMENT_RECEIPT_CASE]: caseId };
+}
+
+function publicAssessmentConfirmationReceipt(body: unknown): unknown {
+  if (typeof body !== 'object' || body === null) return body;
+  const { [CONFIRMED_ASSESSMENT_RECEIPT_CASE]: _, ...publicBody } = body as Record<string, unknown>;
+  return publicBody;
+}
+
 async function executeIdempotentBusiness(
   tx: pg.PoolClient,
   input: {
@@ -652,16 +674,19 @@ async function executeIdempotentBusiness(
     caseId: string;
     keyBytes: Buffer;
     slot: IdempotencySlot;
+    confirmedAssessmentCaseId?: string;
   },
   business: () => Promise<CommandResult>
 ): Promise<CommandResult> {
   if (input.slot.kind === 'REPLAY') {
-    const body = input.slot.body as Envelope | null;
+    const publicBody = input.confirmedAssessmentCaseId === undefined
+      ? input.slot.body : publicAssessmentConfirmationReceipt(input.slot.body);
+    const body = publicBody as Envelope | null;
     return {
       status: input.slot.status,
       body: body?.current
         ? await projectFormulationEnvelope(tx, input.caseId, body)
-        : input.slot.body,
+        : publicBody,
       etag:
         body && typeof body.caseVersion === 'number'
           ? caseVersionEtag(body.caseVersion)
@@ -681,7 +706,7 @@ async function executeIdempotentBusiness(
       commandType: input.commandType as never,
       keyBytes: input.keyBytes,
       status: result.status,
-      body: result.body,
+      body: recordAssessmentConfirmationScope(result.body, input.confirmedAssessmentCaseId),
     });
     return projected;
   } catch (error) {
@@ -704,7 +729,7 @@ async function executeIdempotentBusiness(
         commandType: input.commandType as never,
         keyBytes: input.keyBytes,
         status: typed.statusCode,
-        body,
+        body: recordAssessmentConfirmationScope(body, input.confirmedAssessmentCaseId),
       });
       return { status: typed.statusCode, body, etag: null };
     }
@@ -859,6 +884,112 @@ async function resolveAssessmentStatement(
   return { type: 'DIALOGUE_MESSAGE', id: initial.id };
 }
 
+type AssessmentScope = { actor: ServiceActor; familyId: string; caseId: string };
+
+export function isAssessmentCaseComplianceDenial(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null || !('code' in error)) return false;
+  const { code } = error;
+  return AGE_GATE_REASON_CODES.some((reason) => ageGatePublicReasonCode(reason) === code);
+}
+
+/** Apply the existing 008 CASE gate to a proposed target as well as the shared basis. */
+export async function assertAssessmentCaseTargetCompliance(tx: pg.PoolClient, personId: string): Promise<void> {
+  await runComplianceGate(tx, [personId]);
+}
+
+async function readOwnedAssessmentStatement(tx: pg.PoolClient, input: AssessmentScope, caseRow: CaseRow) {
+  await authorize(tx, { ...input, action: 'CASE_READ' });
+  const initial = await getAssessmentInitialStatement(tx, input.familyId, caseRow.id);
+  if (!initial || initial.actor_account_id !== input.actor.accountId ||
+      initial.source_person_id !== input.actor.personId ||
+      initial.initial_statement_case_version >= caseRow.version) {
+    throw httpError('TRACEABLE_PROBLEM_STATEMENT_REQUIRED');
+  }
+
+  const carrier = { type: 'DIALOGUE_MESSAGE', id: initial.id } as const;
+  const { members } = await resolveEvidenceRefs(tx, caseRow.id, [carrier]);
+  const source = members.get(canonicalEvidenceKey(carrier));
+  if (!source?.usable || source.caseId !== caseRow.id || source.familyId !== input.familyId) {
+    throw httpError('TRACEABLE_PROBLEM_STATEMENT_REQUIRED');
+  }
+  return { initial, carrier, source };
+}
+
+async function assertAssessmentSourceCaseCompliance(
+  tx: pg.PoolClient, input: AssessmentScope, caseRow: CaseRow,
+  source: Awaited<ReturnType<typeof readOwnedAssessmentStatement>>['source'],
+  targetPersonId?: string,
+): Promise<void> {
+  const participants = await lockAssessmentCaseParticipantPersonIds(tx, caseRow.id);
+  await runComplianceGate(tx, deriveProcessingPersonIds({
+    actorPersonId: input.actor.personId,
+    caseCreatorPersonId: caseRow.created_by_person_id,
+    activeParticipantPersonIds: targetPersonId === undefined ? participants : [...participants, targetPersonId],
+    authoritativeMembers: [source],
+  }));
+}
+
+function confirmedAssessmentRequestHash(scope: {
+  familyId: string; caseId: string; expectedCaseVersion: number; targetPersonId: string;
+}): string {
+  return requestHash({
+    familyId: scope.familyId,
+    caseId: scope.caseId,
+    expectedCaseVersion: scope.expectedCaseVersion,
+    targetPersonId: scope.targetPersonId,
+    mode: 'CONFIRMED_PRIOR_INITIAL_PROBLEM_STATEMENT',
+  });
+}
+
+export function isConfirmedAssessmentReceiptForCase(
+  receipt: ReservedIdempotency | null,
+  scope: { familyId: string; caseId: string; targetPersonId: string },
+): boolean {
+  if (receipt === null || typeof receipt.response_body !== 'object' || receipt.response_body === null) return false;
+  const body = receipt.response_body as Record<string, unknown>;
+  if (Object.hasOwn(body, CONFIRMED_ASSESSMENT_RECEIPT_CASE)) {
+    return body[CONFIRMED_ASSESSMENT_RECEIPT_CASE] === scope.caseId;
+  }
+  // A successful response from before the internal scope was added includes
+  // the advanced version. Its existing digest still proves the exact mode,
+  // Case and originally bound target without reading or changing the receipt.
+  return receipt.response_status === 200 && isPositiveCaseVersion(body.caseVersion) && body.caseVersion > 1 &&
+    receipt.request_hash === confirmedAssessmentRequestHash({ ...scope, expectedCaseVersion: body.caseVersion - 1 });
+}
+
+function isPositiveCaseVersion(version: unknown): version is number {
+  return typeof version === 'number' && Number.isSafeInteger(version) && version > 0;
+}
+
+/** Shared by the locked Case read and the authoritative first-start transaction. */
+export async function requireReturnedAssessmentBasis(
+  tx: pg.PoolClient,
+  input: AssessmentScope,
+  caseRow: CaseRow,
+  assertUnstartedProjection: () => Promise<void>,
+) {
+  await authorize(tx, { ...input, action: 'CASE_START_ASSESSMENT' });
+  if (caseRow.phase !== 'INTAKE' || caseRow.status !== 'OPEN' || !caseRow.is_primary) {
+    throw httpError('TRACEABLE_PROBLEM_STATEMENT_REQUIRED');
+  }
+  const { initial, carrier, source } = await readOwnedAssessmentStatement(tx, input, caseRow);
+  const [assigned, revoked] = await readAssessmentReturnHistory(tx, input.familyId, caseRow.id);
+  if (assigned?.event_type !== 'CASE_PRIMARY_ASSIGNED' || revoked?.event_type !== 'CASE_PRIMARY_REVOKED' ||
+      !isPositiveCaseVersion(assigned.version) || !isPositiveCaseVersion(revoked.version) ||
+      assigned.primary !== true || revoked.primary !== false ||
+      typeof assigned.other_case_id !== 'string' || assigned.other_case_id === caseRow.id ||
+      !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(assigned.other_case_id) ||
+      assigned.other_case_id !== revoked.other_case_id ||
+      !(initial.initial_statement_case_version < revoked.version &&
+        revoked.version < assigned.version && assigned.version <= caseRow.version)) {
+    throw httpError('TRACEABLE_PROBLEM_STATEMENT_REQUIRED');
+  }
+  await assertUnstartedProjection();
+  if (assigned.started) throw httpError('TRACEABLE_PROBLEM_STATEMENT_REQUIRED');
+  await assertAssessmentSourceCaseCompliance(tx, input, caseRow, source);
+  return { carrier, sourceCaseVersion: initial.initial_statement_case_version };
+}
+
 /**
  * Slice 8 same-transaction composition seam (post-merge owner remediation).
  *
@@ -905,15 +1036,17 @@ async function startAssessmentAuthoritativeCommand(
     action: 'CASE_START_ASSESSMENT',
   });
 
-  const hash = requestHash({
-    familyId: input.familyId,
-    caseId: input.caseId,
-    expectedCaseVersion: input.expectedCaseVersion,
-    ...(input.digitalUse ? { targetPersonId: input.digitalUse.targetPersonId } : {}),
-    ...(input.digitalUse?.initialStatementId === undefined
-      ? {}
-      : { mode: 'INITIAL_PROBLEM_STATEMENT', initialStatementId: input.digitalUse.initialStatementId }),
-  });
+  const hash = input.digitalUse?.returnConfirmation
+    ? confirmedAssessmentRequestHash({ ...input, targetPersonId: input.digitalUse.targetPersonId })
+    : requestHash({
+        familyId: input.familyId,
+        caseId: input.caseId,
+        expectedCaseVersion: input.expectedCaseVersion,
+        ...(input.digitalUse ? { targetPersonId: input.digitalUse.targetPersonId } : {}),
+        ...(input.digitalUse?.initialStatementId === undefined
+          ? {}
+          : { mode: 'INITIAL_PROBLEM_STATEMENT', initialStatementId: input.digitalUse.initialStatementId }),
+      });
   const keyBytes = caseIdempotencyKeyBytes(input.idempotencyKey);
   const slot = await acquireSlot(
     tx,
@@ -922,6 +1055,19 @@ async function startAssessmentAuthoritativeCommand(
     keyBytes,
     hash
   );
+  const lockAssessmentCase = async () => {
+    await lockFamily(tx, input.familyId);
+    return lockCase(tx, input.caseId);
+  };
+  if (input.digitalUse?.returnConfirmation && slot.kind === 'REPLAY' && slot.status === 200) {
+    const caseRow = await lockAssessmentCase();
+    await authorize(tx, { ...input, action: 'CASE_START_ASSESSMENT' });
+    const { source } = await readOwnedAssessmentStatement(tx, input, caseRow);
+    if (!(await isFamilyMember(tx, input.familyId, input.digitalUse.targetPersonId))) {
+      throw httpError('TARGET_SCOPE_INVALID');
+    }
+    await assertAssessmentSourceCaseCompliance(tx, input, caseRow, source, input.digitalUse.targetPersonId);
+  }
   let sceneCarrier: EvidenceRef | undefined;
   const result = await executeIdempotentBusiness(
     tx,
@@ -931,41 +1077,61 @@ async function startAssessmentAuthoritativeCommand(
       caseId: input.caseId,
       keyBytes,
       slot,
+      ...(input.digitalUse?.returnConfirmation ? { confirmedAssessmentCaseId: input.caseId } : {}),
     },
     async () => {
-      await lockFamily(tx, input.familyId);
-      const caseRow = await lockCase(tx, input.caseId);
+      const caseRow = await lockAssessmentCase();
       assertCaseGuards(caseRow, input.expectedCaseVersion, 'INTAKE');
-      if (input.digitalUse?.initialStatementId === undefined &&
-          await getLockedCaseCreationMode(tx, caseRow.id) === 'START_PRIMARY') {
-        throw pfError('TRACEABLE_PROBLEM_STATEMENT_REQUIRED');
-      }
-      await input.digitalUse?.bindTarget(tx);
+      let carrier: EvidenceRef;
+      let confirmationAudit: Record<string, unknown> = {};
+      if (input.digitalUse?.returnConfirmation) {
+        const confirmation = input.digitalUse.returnConfirmation;
+        const basis = await requireReturnedAssessmentBasis(tx, input, caseRow,
+          () => confirmation.assertUnstartedProjection(tx, caseRow.id));
+        await confirmation.confirmTarget(tx);
+        await input.digitalUse.bindTarget(tx);
+        carrier = basis.carrier;
+        confirmationAudit = {
+          mode: 'CONFIRMED_PRIOR_INITIAL_PROBLEM_STATEMENT',
+          sourceMessageId: carrier.id,
+          sourceCaseVersion: basis.sourceCaseVersion,
+          confirmedCaseVersion: input.expectedCaseVersion,
+          confirmedByPersonId: input.actor.personId,
+          targetPersonId: input.digitalUse.targetPersonId,
+        };
+      } else {
+        if (input.digitalUse?.initialStatementId === undefined &&
+            await getLockedCaseCreationMode(tx, caseRow.id) === 'START_PRIMARY') {
+          throw pfError('TRACEABLE_PROBLEM_STATEMENT_REQUIRED');
+        }
+        await input.digitalUse?.bindTarget(tx);
 
-      const carrier = await resolveAssessmentStatement(tx, input, caseRow.version);
-      if (!carrier) throw pfError('TRACEABLE_PROBLEM_STATEMENT_REQUIRED');
+        const statement = await resolveAssessmentStatement(tx, input, caseRow.version);
+        if (!statement) throw pfError('TRACEABLE_PROBLEM_STATEMENT_REQUIRED');
+        carrier = statement;
 
-      const carrierResolution = await resolveEvidenceRefs(tx, input.caseId, [carrier]);
-      const carrierMember = carrierResolution.members.get(canonicalEvidenceKey(carrier));
-      if (
-        !carrierMember ||
-        !carrierMember.usable ||
-        carrierMember.caseId !== input.caseId ||
-        carrierMember.familyId !== input.familyId ||
-        (carrier.type === 'ASSERTION' && carrierMember.assertionKind !== 'STATEMENT')
-      ) {
-        throw pfError('TRACEABLE_PROBLEM_STATEMENT_REQUIRED');
+        const carrierResolution = await resolveEvidenceRefs(tx, input.caseId, [carrier]);
+        const carrierMember = carrierResolution.members.get(canonicalEvidenceKey(carrier));
+        if (
+          !carrierMember ||
+          !carrierMember.usable ||
+          carrierMember.caseId !== input.caseId ||
+          carrierMember.familyId !== input.familyId ||
+          (carrier.type === 'ASSERTION' && carrierMember.assertionKind !== 'STATEMENT')
+        ) {
+          throw pfError('TRACEABLE_PROBLEM_STATEMENT_REQUIRED');
+        }
+        const carrierMembers = [carrierMember];
+        const participants = await resolveActiveCaseParticipantPersonIds(tx, input.caseId);
+        const target = await readDigitalUseAssessmentTarget(tx, input.caseId);
+        const personIds = deriveProcessingPersonIds({
+          actorPersonId: input.actor.personId,
+          caseCreatorPersonId: caseRow.created_by_person_id,
+          activeParticipantPersonIds: target ? [...participants, target] : participants,
+          authoritativeMembers: carrierMembers,
+        });
+        await runComplianceGate(tx, personIds);
       }
-      const carrierMembers = [carrierMember];
-      const participants = await resolveActiveCaseParticipantPersonIds(tx, input.caseId);
-      const target = await readDigitalUseAssessmentTarget(tx, input.caseId);
-      const personIds = deriveProcessingPersonIds({
-        actorPersonId: input.actor.personId,
-        caseCreatorPersonId: caseRow.created_by_person_id,
-        activeParticipantPersonIds: target ? [...participants, target] : participants,
-        authoritativeMembers: carrierMembers,
-      });
-      await runComplianceGate(tx, personIds);
 
       const updated = await advanceCasePhaseAndVersion(tx, {
         caseId: input.caseId,
@@ -996,6 +1162,7 @@ async function startAssessmentAuthoritativeCommand(
           fromPhase: 'INTAKE',
           toPhase: 'ASSESSMENT',
           version: updated.version,
+          ...confirmationAudit,
         },
       });
 
@@ -1039,6 +1206,10 @@ type AssessmentStartInput = MutationInput & {
   readonly digitalUse?: {
     readonly targetPersonId: string;
     readonly initialStatementId?: string;
+    readonly returnConfirmation?: {
+      readonly assertUnstartedProjection: (tx: pg.PoolClient, caseId: string) => Promise<void>;
+      readonly confirmTarget: (tx: pg.PoolClient) => Promise<void>;
+    };
     readonly bindTarget: (tx: pg.PoolClient) => Promise<void>;
     readonly initializeScene: (tx: pg.PoolClient, carrier: EvidenceRef) => Promise<void>;
   };

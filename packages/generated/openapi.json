@@ -4784,6 +4784,25 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/CaseIdPath"
+          },
+          {
+            "name": "include",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "const": "ASSESSMENT_START_CONFIRMATION"
+            }
+          },
+          {
+            "name": "targetPersonId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Requires include=ASSESSMENT_START_CONFIRMATION. Rechecks the explicitly selected Case target."
           }
         ],
         "responses": {
@@ -4837,6 +4856,16 @@
                       "$ref": "#/components/schemas/CasePhaseConflictError"
                     }
                   ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`VALIDATION_ERROR` for invalid or repeated return-summary query parameters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -5996,6 +6025,31 @@
                       "expectedCaseVersion",
                       "mode",
                       "initialStatementId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "targetPersonId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "expectedCaseVersion": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 2147483647
+                      },
+                      "mode": {
+                        "type": "string",
+                        "const": "CONFIRMED_PRIOR_INITIAL_PROBLEM_STATEMENT"
+                      }
+                    },
+                    "required": [
+                      "targetPersonId",
+                      "expectedCaseVersion",
+                      "mode"
                     ],
                     "additionalProperties": false
                   }
@@ -10198,6 +10252,16 @@
               }
             }
           },
+          "403": {
+            "description": "Invalid target scope or applicable CASE processing gate",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
             "description": "`CURRENT_FAMILY_NOT_FOUND` / `CASE_NOT_FOUND`",
             "content": {
@@ -10371,7 +10435,7 @@
             }
           },
           "409": {
-            "description": "Assessment state, Safety, Compliance or idempotency conflict",
+            "description": "Assessment state (including `CASE_CLOSED`), Safety, Compliance or idempotency conflict",
             "content": {
               "application/json": {
                 "schema": {
@@ -10526,6 +10590,23 @@
                             "VALIDATION_ERROR",
                             "INTERNAL_ERROR"
                           ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "CASE_CLOSED"
                         },
                         "message": {
                           "type": "string"
@@ -34586,6 +34667,77 @@
                 "required": [
                   "state",
                   "value"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "const": "UNAVAILABLE"
+                  }
+                },
+                "required": [
+                  "state"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "assessmentTargetChoices": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "const": "AVAILABLE"
+                  },
+                  "items": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "targetPersonId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "displayName": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "targetPersonId",
+                        "displayName"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "hasUnidentifiedChoices": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "state",
+                  "items",
+                  "hasUnidentifiedChoices"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "const": "IDENTIFICATION_REQUIRED"
+                  }
+                },
+                "required": [
+                  "state"
                 ],
                 "additionalProperties": false
               },

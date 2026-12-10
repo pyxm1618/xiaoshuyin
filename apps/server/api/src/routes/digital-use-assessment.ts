@@ -13,11 +13,13 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import type pg from 'pg';
 import { z } from 'zod';
 import {
+  AssessmentStartConflictError,
   AssessmentStartValidationError,
   CompleteDigitalUseNodeRequest,
   DigitalUseNodeResponse,
   DigitalUseSceneResponse,
   DigitalUseApiError,
+  ErrorSchema,
   StartDigitalUseAssessmentRequest,
 } from '@xiaoshuyin/contracts';
 import { withIdentityTransaction } from '../db/tx.js';
@@ -121,6 +123,8 @@ export function registerDigitalUseAssessmentRoutes(
         response: {
           200: DigitalUseSceneResponse,
           ...MutationErrors,
+          403: ErrorSchema,
+          409: AssessmentStartConflictError,
           422: AssessmentStartValidationError,
         },
       },
@@ -129,16 +133,19 @@ export function registerDigitalUseAssessmentRoutes(
       const actor = actorOf(req);
       const caseId = caseIdOf((req.params as { id: string }).id);
       const body = StartDigitalUseAssessmentRequest.parse(req.body);
+      const confirmedPriorStatement = 'mode' in body && body.mode === 'CONFIRMED_PRIOR_INITIAL_PROBLEM_STATEMENT';
       const idempotencyKey = readIdempotencyKey(req);
       const familyId = await resolveFamily(pool, actor.accountId, actor.personId);
       const result = await startOrResumeDigitalUseAssessment(pool, {
         actor,
         familyId,
         caseId,
-        targetPersonId: body.targetPersonId,
+        targetPersonId: confirmedPriorStatement ? body.targetPersonId.toLowerCase() : body.targetPersonId,
         expectedCaseVersion: body.expectedCaseVersion,
         idempotencyKey,
-        ...('mode' in body ? { initialStatementId: body.initialStatementId.toLowerCase() } : {}),
+        ...('mode' in body && body.mode === 'INITIAL_PROBLEM_STATEMENT'
+          ? { initialStatementId: body.initialStatementId.toLowerCase() } : {}),
+        confirmedPriorStatement,
       });
       if ('status' in result) return (reply as FastifyReply).status(result.status).send(result.body);
       return reply.status(200).send(result);
