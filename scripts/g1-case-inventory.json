@@ -2519,7 +2519,7 @@
     ["T007 caregiver feedback contracts","keeps the six-field receipt and real empty history separate from T006 views"],
     ["T007 caregiver feedback contracts","requires all seven fields and accepts reported UNKNOWN without inventing answers"]
   ] },
-  "tests/domain/case-authorization.test.ts": { "sourceSha256": "46c20be3364c21cde0ce0e909453068abbeb656022b38ccf8d67f2cdc2221b8a", "cases": [
+  "tests/domain/case-authorization.test.ts": { "sourceSha256": "c80fa3107390fb973de817af4c4b9bde517c024bab8e99958bc3d05ab63d5088", "cases": [
     ["authorize() — Case actions (T029)","CASE_CREATE allows the Family management subject"],
     ["authorize() — Case actions (T029)","CASE_LIST allows the Family management subject"],
     ["authorize() — Case actions (T029)","CASE_READ allows the Family management subject with a case context"],
@@ -2539,6 +2539,7 @@
     ["authorize() — Case actions (T029)","keeps Slice 1 behavior: non-Case actions reject a case dimension"],
     ["authorize() — Case actions (T029)","normalizes unexpected exceptions to AUTHORIZATION_ERROR"],
     ["authorize() — Case actions (T029)","requires a case context for CASE_READ"],
+    ["authorize() — Case actions (T029)","requires a verified adult Family manager for the exact Case closure"],
     ["caregiver draft command CASE_PROPOSE_PLAN","allows the verified adult Family manager to attempt the exact Case command"],
     ["caregiver draft command CASE_PROPOSE_PLAN","denies a different Case or purpose"],
     ["caregiver draft command CASE_PROPOSE_PLAN","denies an adult Family member who lacks management authority"],
@@ -5359,7 +5360,7 @@
     ["OpenAPI semantic normalizer (T097)","keeps const-only, nullable+const and a true null union pairwise distinct"],
     ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "871882636b815e9061c3c4031b2ba02a8b2d90c03d832c7f1342f23a6dda98e2", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "e1d874cff17ba345e92af151df1e1b7b181a7d72007357304f4a3bc3dbe69e21", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],
