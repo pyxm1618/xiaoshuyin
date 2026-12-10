@@ -73,6 +73,23 @@ describe('authorize() — Case actions (T029)', () => {
     ).toEqual(ALLOW_MANAGER);
   });
 
+  it('requires a verified adult Family manager for the exact Case closure', () => {
+    const close = input({
+      action: 'CASE_CLOSE',
+      case: { caseId: 'case-1' },
+      resource: { type: 'CASE', familyId: 'fam-1', caseId: 'case-1' },
+    });
+    expect(authorize(close)).toEqual({ decision: 'DENY', reason: 'AGE_BAND_UNKNOWN' });
+    const adult = { ...MANAGER_FACTS, actorAgeBand: 'ADULT' } as const;
+    expect(authorize({ ...close, facts: adult })).toEqual(ALLOW_MANAGER);
+    expect(authorize({ ...close, facts: { ...adult, familyCreatedByPersonId: OTHER } }))
+      .toEqual({ decision: 'DENY', reason: 'NOT_FAMILY_MANAGER' });
+    expect(authorize({
+      ...close, facts: adult,
+      resource: { type: 'CASE', familyId: 'fam-1', caseId: 'case-2' },
+    })).toEqual({ decision: 'DENY', reason: 'NOT_FAMILY_MEMBER' });
+  });
+
   it('denies a plain family member (not the creator) with NOT_FAMILY_MANAGER', () => {
     expect(
       authorize(input({ facts: { ...MANAGER_FACTS, familyCreatedByPersonId: OTHER } }))
@@ -115,7 +132,7 @@ describe('authorize() — Case actions (T029)', () => {
   });
 
   it('denies unknown actions with UNSUPPORTED_ACTION', () => {
-    expect(authorize(input({ action: 'CASE_CLOSE' as never }))).toEqual({
+    expect(authorize(input({ action: 'UNKNOWN_CASE_COMMAND' as never }))).toEqual({
       decision: 'DENY',
       reason: 'UNSUPPORTED_ACTION',
     });

@@ -445,6 +445,11 @@ async function assertUnionConstraints(
   // disappears. The exact Slice 8 + Slice 9 sets below are asserted as sets so
   // an accidental extra literal is also caught.
   const planActivation = await phase4PlanActivationApplied(client);
+  const { rows: [closureMigration] } = await client.query<{ applied: boolean }>(
+    "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = '083_case_caregiver_closure.sql') AS applied",
+  );
+  const closureEvents = closureMigration!.applied ? ['CASE_CLOSED'] : [];
+
   const { rows: [referralMigration] } = await client.query<{ applied: boolean }>(
     "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = '079_referral_foundation.sql') AS applied"
   );
@@ -458,6 +463,7 @@ async function assertUnionConstraints(
     ...(includeSlice12 ? ['CASE_DIGITAL_USE_NODE_COMPLETED'] : []),
     ...(includeGoalRuntime ? ['CASE_GOAL_CONFIRMED'] : []),
     ...(planActivation ? phase4PlanActivationCaseEvents : []),
+    ...closureEvents,
     ...(referralApplied ? REFERRAL_EVENTS : []),
   ]);
   const caseEventLiterals = literalsOf(definitions.get('case_events_event_type_check')!);
@@ -469,6 +475,7 @@ async function assertUnionConstraints(
     ...(includeSlice12 ? ['CASE_DIGITAL_USE_NODE_COMPLETED'] : []),
     ...(includeGoalRuntime ? ['CASE_GOAL_CONFIRMED'] : []),
     ...(planActivation ? phase4PlanActivationCaseEvents : []),
+    ...closureEvents,
   ]);
   const metadataShape = definitions.get('case_events_metadata_shape_check')!;
   for (const marker of ['riskEventId', 'fromVersion', 'toVersion', 'fromStatus', 'toStatus']) {
@@ -532,6 +539,7 @@ async function assertUnionConstraints(
     ...(planActivation ? phase4PlanActivationAuditEvents : []),
     ...(await phase4CheckinApplied(client) ? phase4CheckinAuditEvents : []),
     ...(reviewApplied ? phase4ReviewAuditEvents : []),
+    ...closureEvents,
     ...(referralApplied ? REFERRAL_EVENTS : []),
     ...(includeSlice17
       ? [
@@ -622,6 +630,7 @@ async function assertUnionConstraints(
     ...(planActivation ? phase4PlanActivationCommands : []),
     ...(await phase4CheckinApplied(client) ? phase4CheckinCommands : []),
     ...(reviewApplied ? phase4ReviewCommands : []),
+    ...(closureMigration!.applied ? ['CASE_CLOSE'] : []),
     ...(referralApplied ? REFERRAL_COMMANDS : []),
     ...(includeSlice17
       ? [
@@ -669,6 +678,7 @@ async function assertUnionConstraints(
     expect(keyRepresentation).not.toContain("'DIGITAL_USE_ASSESSMENT_RESUME'");
     expect(keyRepresentation).not.toContain("'DIGITAL_USE_NODE_RESPONSE'");
   }
+  if (closureMigration!.applied) expect(keyRepresentation).toContain("'CASE_CLOSE'");
   expect(keyRepresentation).toContain('idempotency_key_bytes IS NOT NULL');
 }
 
