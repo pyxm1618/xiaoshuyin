@@ -18,6 +18,15 @@ import {
 const MIGRATION_URL = process.env['MIGRATION_DATABASE_URL'] ?? process.env['DATABASE_URL']!;
 const APP_URL = process.env['DATABASE_URL']!;
 
+async function referralMigrationApplied(client: Client): Promise<boolean> {
+  const { rows } = await client.query<{ applied: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM schema_migrations WHERE filename = '079_referral_foundation.sql'
+     ) AS applied`
+  );
+  return rows[0]?.applied === true;
+}
+
 describe('RLS', () => {
   let client: Client;
 
@@ -48,10 +57,11 @@ describe('RLS', () => {
     await expectPhase4BoundaryInventory(client);
     await expectPhase4ReviewInventory(client);
     const dialogueRunApplied = await expectDialogueRunMigrationInventory(client);
+    const referralApplied = await referralMigrationApplied(client);
     const a2001FirstAnswerApplied = await expectA2001FirstAnswerMigrationInventory(client);
-    // 40 predecessor owner tables plus Slice 34 Family Memory's two tables.
+    // 42 predecessor owner tables, including Slice 34 Family Memory.
     expect(rlsTables.filter(row => !(phase4StorageTables as readonly string[]).includes(row.relname)))
-      .toHaveLength(42 + (dialogueRunApplied ? 1 : 0) + (a2001FirstAnswerApplied ? 1 : 0));
+      .toHaveLength(42 + (dialogueRunApplied ? 1 : 0) + (referralApplied ? 2 : 0) + (a2001FirstAnswerApplied ? 1 : 0));
     expect(rlsTables.some((row) => row.relname === 'digital_use_assessment_context')).toBe(true);
     expect(noRlsTables).toEqual([]);
 
@@ -83,6 +93,7 @@ describe('RLS', () => {
       'memory_source_links',
       ...phase4StorageTables,
       ...(await expectDialogueRunMigrationInventory(client) ? ['ai_runs'] : []),
+      ...(await referralMigrationApplied(client) ? ['support_resources', 'referrals'] : []),
       ...(await expectA2001FirstAnswerMigrationInventory(client) ? ['a2001_first_answer_links'] : []),
     ]);
     expect(rows.filter((row) => !additionalOwners.has(row.relname)).length).toBe(33);

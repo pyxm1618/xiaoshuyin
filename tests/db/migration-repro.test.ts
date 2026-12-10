@@ -21,6 +21,15 @@ import { expectA2001FirstAnswerMigrationInventory, expectDialogueRunMigrationInv
 
 const MIGRATION_URL = process.env['MIGRATION_DATABASE_URL'] ?? process.env['DATABASE_URL']!;
 
+async function referralMigrationApplied(client: Client): Promise<boolean> {
+  const { rows } = await client.query<{ applied: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM schema_migrations WHERE filename = '079_referral_foundation.sql'
+     ) AS applied`
+  );
+  return rows[0]?.applied === true;
+}
+
 // Expected final object counts (Slice 1/2 + Case Core + Slice 3 Evidence + Slice 6 binding)
 const EXPECTED_ENUMS = 27; // + independent problem_formulation_review_state (AUTH-006)
 const EXPECTED_TABLES = 38; // + Slice 16 InterventionDefinition + Slice 17 Professional Knowledge owner tables
@@ -140,8 +149,11 @@ describe('Migration Reproducibility (T011 RED)', () => {
     `);
 
     const tableNames = await predecessorTableNames(client, rows.map(row => row.tablename).sort());
-    const expected = [...EXPECTED_TABLE_NAMES,
+    const referralApplied = await referralMigrationApplied(client);
+    const expected = [
+      ...EXPECTED_TABLE_NAMES,
       ...(await expectDialogueRunMigrationInventory(client) ? ['ai_runs'] : []),
+      ...(referralApplied ? ['support_resources', 'referrals'] : []),
       ...(await expectA2001FirstAnswerMigrationInventory(client) ? ['a2001_first_answer_links'] : []),
     ].sort();
     expect(tableNames).toEqual(expected);
@@ -166,6 +178,7 @@ describe('Migration Reproducibility (T011 RED)', () => {
       'derived_memories',
       'memory_source_links',
       ...(await expectDialogueRunMigrationInventory(client) ? ['ai_runs'] : []),
+      ...(await referralMigrationApplied(client) ? ['support_resources', 'referrals'] : []),
       ...(await expectA2001FirstAnswerMigrationInventory(client) ? ['a2001_first_answer_links'] : []),
     ]);
     const earlierTables = await predecessorTableNames(client, rows.map(row => row.tablename));

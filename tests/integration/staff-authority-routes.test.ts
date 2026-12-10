@@ -92,14 +92,18 @@ describe('C3 production Staff routes', () => {
   const revoke = (actor: ActorSession | null, id: string, key = randomUUID()) =>
     fixture.app.inject({ method: 'POST', url: revokePath(id), headers: headers(actor, key) });
 
-  it('registers only the three bounded operations with matching OpenAPI schemas', () => {
+  it('registers the three C3 and three Referral Staff operations with matching OpenAPI schemas', () => {
     const generated = JSON.parse(readFileSync('packages/generated/openapi.json', 'utf8'));
     expect([...registered.keys()].sort()).toEqual([
       `GET ${mePath}`, `POST ${grantsPath}`, `POST ${revokePath(':grantId')}`,
+      'POST /api/v1/staff/cases/:id/referrals/:referralId/contacted',
+      'POST /api/v1/staff/cases/:id/referrals/:referralId/connected',
+      'POST /api/v1/staff/cases/:id/referrals/:referralId/unreachable',
     ].sort());
     for (const [key, route] of registered) {
       const [method, url] = key.split(' ') as [string, string];
-      const operation = generated.paths[url.replace(':grantId', '{grantId}')][method.toLowerCase()];
+      const openApiPath = url.replace(/:(\w+)/g, '{$1}');
+      const operation = generated.paths[openApiPath][method.toLowerCase()];
       expect(operation.operationId).toBe(route.operationId);
       expect(Object.keys(operation.responses).sort()).toEqual(Object.keys(route.response).sort());
       const sameSchema = (schema: RuntimeSchema, openApi: unknown) => {
