@@ -6,6 +6,8 @@ import { buildApp } from '../../apps/server/api/src/app.js';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
 import {
   assignConflictGroup,
+  buildFamilyMemoryIdentityKey,
+  deriveFamilyMemoryId,
   findCurrentA1001SleepStatements,
   lockCurrentA1001SourceAssertion,
   recordStatement,
@@ -14,6 +16,8 @@ import { createAdminPool } from '../setup/db.js';
 import { addBoundAdultNonManagerToFamily } from '../setup/participation.js';
 import { createFamilyMemoryTestDatabase } from '../setup/family-memory-database.js';
 import {
+  FAMILY_MEMORY_TECHNICAL_AUDIENCE,
+  FAMILY_MEMORY_TECHNICAL_PURPOSE,
   publishFamilyMemoryTechnicalPolicy,
 } from '../support/family-memory-technical-scope.js';
 import {
@@ -265,6 +269,35 @@ describe('Slice 34 Group A — schema, RLS and privileges', () => {
       expect(fn.owner).toBe('xiaoshuyin_migrator');
       expect(fn.app_exec).toBe(true);
       expect(fn.public_exec).toBe(false);
+    }
+
+    // Internal helpers must never become a second app-callable entry point.
+    const { rows: helpers } = await admin.query(
+      `SELECT p.proname, pg_get_userbyid(p.proowner) AS owner,
+              p.prosecdef,
+              has_function_privilege('xiaoshuyin_app', p.oid, 'EXECUTE') AS app_exec,
+              EXISTS (
+                SELECT 1 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) acl
+                 WHERE acl.grantee = 0 AND acl.privilege_type = 'EXECUTE'
+              ) AS public_exec
+         FROM pg_proc p
+         JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'app'
+          AND p.proname IN ('family_memory_identity_id',
+                            'family_memory_actor_scope_ok',
+                            'family_memory_policy_window')
+        ORDER BY p.proname`
+    );
+    expect(helpers.map((row) => row.proname)).toEqual([
+      'family_memory_actor_scope_ok',
+      'family_memory_identity_id',
+      'family_memory_policy_window',
+    ]);
+    for (const helper of helpers) {
+      expect(helper.prosecdef, helper.proname).toBe(false);
+      expect(helper.owner, helper.proname).toBe('xiaoshuyin_migrator');
+      expect(helper.app_exec, helper.proname).toBe(false);
+      expect(helper.public_exec, helper.proname).toBe(false);
     }
   });
 
@@ -662,6 +695,317 @@ describe('Slice 34 Group A — schema, RLS and privileges', () => {
       [foreignAdmission.memoryId]
     );
     expect(foreignRows).toEqual([{ state: 'CURRENT' }]);
+  });
+
+  it('derives the memory identity itself and refuses every caller-supplied identifier', async () => {
+    const owner = await createA1001OwnerSource(app, admin, migrator, 'identity-id', {
+      publishMemoryPolicy: false,
+    });
+    const digest = createHash('sha256').update(owner.sourceContent, 'utf8').digest('hex');
+    const link = {
+      sourceKind: 'EVIDENCE_ASSERTION',
+      sourceId: owner.assertionId,
+      sourceEventId: owner.eventId,
+      sourceNodeCode: 'A1001',
+      sourcePackageVersion: owner.scenePackageVersion,
+      sourceRevision: owner.nodeRevision,
+      sourceDigest: digest,
+      occurredTimeState: 'UNKNOWN',
+      confirmationStatus: 'UNCONFIRMED',
+      sourceSubjectPersonId: owner.targetPersonId,
+      sourceReporterPersonId: owner.manager.personId,
+      sourceFamilyId: owner.familyId,
+      sourceCaseId: owner.caseId,
+      actorAccountId: owner.manager.accountId,
+      authorizationKind: 'TECHNICAL_USE_POLICY',
+      authorizationRef: 'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL:v1',
+      authorizationValidFrom: new Date(Date.now() - 60_000).toISOString(),
+      authorizationValidUntil: '',
+    };
+    const canonical = deriveFamilyMemoryId(
+      buildFamilyMemoryIdentityKey({
+        familyId: owner.familyId,
+        caseId: owner.caseId,
+        reporterPersonId: owner.manager.personId,
+        subjectPersonId: owner.targetPersonId,
+        purpose: FAMILY_MEMORY_TECHNICAL_PURPOSE,
+        audience: FAMILY_MEMORY_TECHNICAL_AUDIENCE,
+      })
+    );
+    const attempt = (memoryId: string) =>
+      withRlsTransaction(
+        appPool,
+        {
+          familyId: owner.familyId,
+          accountId: owner.manager.accountId,
+          personId: owner.manager.personId,
+          purpose: 'FAMILY_MANAGEMENT',
+        },
+        async (tx) => {
+          try {
+            const { rows } = await tx.query(
+              `SELECT * FROM app.admit_derived_memory(
+                 $1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10::jsonb, $11
+               )`,
+              [
+                memoryId,
+                1,
+                owner.familyId,
+                owner.caseId,
+                owner.manager.personId,
+                owner.targetPersonId,
+                JSON.stringify({ state: 'KNOWN', impacted: true }),
+                crypto.randomUUID(),
+                0,
+                JSON.stringify(link),
+                new Date(),
+              ]
+            );
+            return { rows };
+          } catch (error) {
+            return { code: (error as { code?: string }).code };
+          }
+        }
+      );
+
+    // A valid source and event do not make an arbitrary identifier admissible:
+    // the command derives the id from the authorized identity itself.
+    expect(await attempt(crypto.randomUUID())).toEqual({ code: '42501' });
+    const { rows: rejected } = await admin.query(
+      'SELECT count(*)::int AS n FROM derived_memories WHERE family_id = $1',
+      [owner.familyId]
+    );
+    expect(rejected[0].n).toBe(0);
+
+    expect(await attempt(canonical)).toEqual({
+      rows: [
+        {
+          inserted: true,
+          memory_id: canonical,
+          version: 1,
+          state: 'CURRENT',
+          created_at: expect.any(Date),
+        },
+      ],
+    });
+  });
+
+  it('fails closed at all five SQL boundaries when the live policy demands unsupported obligations', async () => {
+    const owner = await createA1001OwnerSource(app, admin, migrator, 'policy-blocked-sql', {
+      publishMemoryPolicy: false,
+    });
+    const admitted = await admitFamilyMemoryFromA1001(serviceRequest(owner));
+    const digest = createHash('sha256').update(owner.sourceContent, 'utf8').digest('hex');
+    const link = {
+      sourceKind: 'EVIDENCE_ASSERTION',
+      sourceId: owner.assertionId,
+      sourceEventId: owner.eventId,
+      sourceNodeCode: 'A1001',
+      sourcePackageVersion: owner.scenePackageVersion,
+      sourceRevision: owner.nodeRevision,
+      sourceDigest: digest,
+      occurredTimeState: 'UNKNOWN',
+      confirmationStatus: 'UNCONFIRMED',
+      sourceSubjectPersonId: owner.targetPersonId,
+      sourceReporterPersonId: owner.manager.personId,
+      sourceFamilyId: owner.familyId,
+      sourceCaseId: owner.caseId,
+      actorAccountId: owner.manager.accountId,
+      authorizationKind: 'TECHNICAL_USE_POLICY',
+      authorizationRef: 'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL:v1',
+      authorizationValidFrom: new Date(Date.now() - 60_000).toISOString(),
+      authorizationValidUntil: '',
+    };
+    const call = (sql: string, values: unknown[]) =>
+      withRlsTransaction(
+        appPool,
+        {
+          familyId: owner.familyId,
+          accountId: owner.manager.accountId,
+          personId: owner.manager.personId,
+          purpose: 'FAMILY_MANAGEMENT',
+        },
+        async (tx) => {
+          try {
+            await tx.query(sql, values);
+            return 'allowed';
+          } catch (error) {
+            return {
+              code: (error as { code?: string }).code,
+              message: (error as Error).message,
+            };
+          }
+        }
+      );
+    const blocked = {
+      code: 'P0001',
+      message: expect.stringContaining('FAMILY_MEMORY_POLICY_BLOCKED'),
+    };
+
+    try {
+      // A live policy whose ALLOW decision carries AI-disclosure and
+      // generated-content-label obligations is structurally valid 010 truth
+      // but outside this consumer's supported capability.
+      await publishFamilyMemoryTechnicalPolicy(migrator, {
+        policyOverrides: {
+          aiDisclosureRule: 'REQUIRED',
+          generatedContentLabelRule: 'REQUIRED',
+        },
+      });
+
+      expect(
+        await call(
+          `SELECT * FROM app.admit_derived_memory(
+             $1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10::jsonb, $11
+           )`,
+          [
+            admitted.memoryId,
+            1,
+            owner.familyId,
+            owner.caseId,
+            owner.manager.personId,
+            owner.targetPersonId,
+            JSON.stringify({ state: 'KNOWN', impacted: true }),
+            crypto.randomUUID(),
+            0,
+            JSON.stringify(link),
+            new Date(),
+          ]
+        )
+      ).toEqual(blocked);
+      expect(
+        await call('SELECT * FROM app.read_latest_derived_memory($1, $2, $3, $4, $5)', [
+          admitted.memoryId,
+          owner.familyId,
+          owner.caseId,
+          owner.manager.personId,
+          owner.targetPersonId,
+        ])
+      ).toEqual(blocked);
+      expect(
+        await call('SELECT * FROM app.lock_derived_memory($1, $2, $3, $4, $5, $6)', [
+          admitted.memoryId,
+          1,
+          owner.familyId,
+          owner.caseId,
+          owner.manager.personId,
+          owner.targetPersonId,
+        ])
+      ).toEqual(blocked);
+      expect(
+        await call('SELECT * FROM app.read_derived_memory_links($1, $2, $3, $4, $5, $6)', [
+          admitted.memoryId,
+          1,
+          owner.familyId,
+          owner.caseId,
+          owner.manager.personId,
+          owner.targetPersonId,
+        ])
+      ).toEqual(blocked);
+      expect(
+        await call('SELECT * FROM app.purge_derived_memory($1, $2, $3, $4, $5, $6, $7)', [
+          admitted.memoryId,
+          admitted.version,
+          owner.familyId,
+          owner.caseId,
+          owner.manager.personId,
+          owner.targetPersonId,
+          null,
+        ])
+      ).toEqual(blocked);
+
+      const { rows } = await admin.query(
+        'SELECT state FROM derived_memories WHERE memory_id = $1',
+        [admitted.memoryId]
+      );
+      expect(rows).toEqual([{ state: 'CURRENT' }]);
+      const { rows: links } = await admin.query(
+        'SELECT count(*)::int AS n FROM memory_source_links WHERE memory_id = $1',
+        [admitted.memoryId]
+      );
+      expect(links[0].n).toBe(1);
+    } finally {
+      await publishFamilyMemoryTechnicalPolicy(migrator);
+    }
+  });
+
+  it('rejects a family member who is not the acting manager at every SQL boundary', async () => {
+    const outsider = await addBoundAdultNonManagerToFamily(
+      { app, admin, close: async () => undefined },
+      source.familyId,
+      'db-non-manager'
+    );
+    const outsiderMemoryId = deriveFamilyMemoryId(
+      buildFamilyMemoryIdentityKey({
+        familyId: source.familyId,
+        caseId: source.caseId,
+        reporterPersonId: outsider.personId,
+        subjectPersonId: source.targetPersonId,
+        purpose: FAMILY_MEMORY_TECHNICAL_PURPOSE,
+        audience: FAMILY_MEMORY_TECHNICAL_AUDIENCE,
+      })
+    );
+    const call = (sql: string, values: unknown[]) =>
+      withRlsTransaction(
+        appPool,
+        {
+          familyId: source.familyId,
+          accountId: outsider.accountId,
+          personId: outsider.personId,
+          purpose: 'FAMILY_MANAGEMENT',
+        },
+        async (tx) => {
+          try {
+            await tx.query(sql, values);
+            return 'allowed';
+          } catch (error) {
+            return (error as { code?: string }).code;
+          }
+        }
+      );
+
+    // Without the verified-actor binding these reads would return an empty set
+    // for the non-manager's own identity instead of refusing the operation.
+    expect(
+      await call('SELECT * FROM app.read_latest_derived_memory($1, $2, $3, $4, $5)', [
+        outsiderMemoryId,
+        source.familyId,
+        source.caseId,
+        outsider.personId,
+        source.targetPersonId,
+      ])
+    ).toBe('42501');
+    expect(
+      await call('SELECT * FROM app.lock_derived_memory($1, $2, $3, $4, $5, $6)', [
+        outsiderMemoryId,
+        1,
+        source.familyId,
+        source.caseId,
+        outsider.personId,
+        source.targetPersonId,
+      ])
+    ).toBe('42501');
+    expect(
+      await call('SELECT * FROM app.read_derived_memory_links($1, $2, $3, $4, $5, $6)', [
+        outsiderMemoryId,
+        1,
+        source.familyId,
+        source.caseId,
+        outsider.personId,
+        source.targetPersonId,
+      ])
+    ).toBe('42501');
+    expect(
+      await call('SELECT * FROM app.purge_derived_memory($1, $2, $3, $4, $5, $6, $7)', [
+        outsiderMemoryId,
+        1,
+        source.familyId,
+        source.caseId,
+        outsider.personId,
+        source.targetPersonId,
+        null,
+      ])
+    ).toBe('42501');
   });
 });
 

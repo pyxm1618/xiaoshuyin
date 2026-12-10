@@ -199,6 +199,178 @@ CREATE CONSTRAINT TRIGGER memory_source_links_retained
   DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW EXECUTE FUNCTION app.assert_memory_source_link_retained();
 
+-- Internal, non-app-executable helpers shared by the five scoped commands.
+-- They run with the definer command's privileges, so the runtime role never
+-- gains a second callable entry point.
+
+-- Derive the canonical memory_id from the authorized identity scope. The
+-- server derives the same UUIDv5 (RFC 4122, SHA-1, URL namespace) value; the
+-- database recomputes it so no caller-supplied identifier can address a row
+-- outside its own Family/Case/reporter/subject identity.
+CREATE FUNCTION app.family_memory_identity_id(
+  p_family_id uuid,
+  p_case_id uuid,
+  p_reporter_person_id uuid,
+  p_subject_person_id uuid
+) RETURNS uuid
+LANGUAGE plpgsql
+STABLE
+SET search_path = pg_catalog, pg_temp
+AS $function$
+DECLARE
+  crypto_schema name;
+  identity text;
+  digest_bytes bytea;
+  uuid_bytes bytea;
+  hex_digest text;
+BEGIN
+  IF p_family_id IS NULL
+     OR p_case_id IS NULL
+     OR p_reporter_person_id IS NULL
+     OR p_subject_person_id IS NULL THEN
+    RETURN NULL;
+  END IF;
+
+  SELECT n.nspname INTO crypto_schema
+    FROM pg_catalog.pg_extension e
+    JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace
+   WHERE e.extname = 'pgcrypto';
+  IF crypto_schema IS NULL THEN
+    RETURN NULL;
+  END IF;
+
+  identity := '["' || p_family_id::text
+    || '","' || p_case_id::text
+    || '","' || p_reporter_person_id::text
+    || '","' || p_subject_person_id::text
+    || '","FAMILY_MEMORY_FOUNDATION_A_TECHNICAL","REPORTING_MANAGER","REPORTED_SLEEP_IMPACT"]';
+
+  EXECUTE pg_catalog.format('SELECT %I.digest($1, $2)', crypto_schema)
+     INTO digest_bytes
+    USING pg_catalog.decode('6ba7b8109dad11d180b400c04fd430c8', 'hex')
+            || pg_catalog.convert_to(identity, 'UTF8'),
+          'sha1';
+
+  uuid_bytes := pg_catalog.set_byte(
+    pg_catalog.set_byte(
+      pg_catalog.substr(digest_bytes, 1, 16),
+      6,
+      (pg_catalog.get_byte(digest_bytes, 6) & 15) | 80
+    ),
+    8,
+    (pg_catalog.get_byte(digest_bytes, 8) & 63) | 128
+  );
+  hex_digest := pg_catalog.encode(uuid_bytes, 'hex');
+  RETURN (pg_catalog.substr(hex_digest, 1, 8) || '-'
+    || pg_catalog.substr(hex_digest, 9, 4) || '-'
+    || pg_catalog.substr(hex_digest, 13, 4) || '-'
+    || pg_catalog.substr(hex_digest, 17, 4) || '-'
+    || pg_catalog.substr(hex_digest, 21, 12))::uuid;
+END
+$function$;
+
+REVOKE ALL ON FUNCTION app.family_memory_identity_id(uuid, uuid, uuid, uuid) FROM PUBLIC;
+
+-- The authenticated actor must be the current Family manager: its session
+-- account and person must be really bound, active and the Family creator.
+CREATE FUNCTION app.family_memory_actor_scope_ok(
+  p_family_id uuid
+) RETURNS boolean
+LANGUAGE sql
+STABLE
+SET search_path = pg_catalog, pg_temp
+AS $function$
+  SELECT EXISTS (
+    SELECT 1
+      FROM public.families f
+      JOIN public.family_members member
+        ON member.family_id = f.id
+       AND member.person_id = public.app_person_id()
+      JOIN public.persons person
+        ON person.id = member.person_id
+       AND person.account_id = public.app_account_id()
+      JOIN public.accounts account
+        ON account.id = person.account_id
+       AND account.status = 'ACTIVE'
+     WHERE f.id = p_family_id
+       AND f.created_by_person_id = public.app_person_id()
+  )
+$function$;
+
+REVOKE ALL ON FUNCTION app.family_memory_actor_scope_ok(uuid) FROM PUBLIC;
+
+-- Bind the command to the same live 010 decision the server evaluates: pin
+-- the exact feature identity with the existing shared advisory lock, require
+-- one effective policy row, and consume its actual ALLOW/capability semantics.
+-- A-TECH-v1 supports only the minor-mode consumer capability, so any policy
+-- that asks for AI disclosure, generated-content labelling, anthropomorphic
+-- usage reminders or an unresolved applicability fails closed here too.
+CREATE FUNCTION app.family_memory_policy_window(p_now timestamptz)
+RETURNS TABLE (effective_from timestamptz, effective_until timestamptz)
+LANGUAGE plpgsql
+VOLATILE
+SET search_path = pg_catalog, pg_temp
+AS $function$
+DECLARE
+  policy_count integer;
+  policy_row public.compliance_feature_policies%ROWTYPE;
+  actor_age_band text;
+BEGIN
+  IF p_now IS NULL THEN
+    RAISE EXCEPTION 'FAMILY_MEMORY_POLICY_STALE' USING ERRCODE = 'P0001';
+  END IF;
+
+  PERFORM pg_catalog.pg_advisory_xact_lock_shared(
+    pg_catalog.hashtextextended(
+      'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL' || pg_catalog.chr(31) || 'v1',
+      0
+    )
+  );
+
+  SELECT count(*) INTO policy_count
+    FROM public.compliance_feature_policies p
+   WHERE p.feature_code = 'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL'
+     AND p.feature_contract_revision = 'v1'
+     AND p.effective_from <= p_now
+     AND (p.effective_until IS NULL OR p_now < p.effective_until);
+  IF policy_count <> 1 THEN
+    RAISE EXCEPTION 'FAMILY_MEMORY_POLICY_STALE' USING ERRCODE = 'P0001';
+  END IF;
+
+  SELECT * INTO policy_row
+    FROM public.compliance_feature_policies p
+   WHERE p.feature_code = 'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL'
+     AND p.feature_contract_revision = 'v1'
+     AND p.effective_from <= p_now
+     AND (p.effective_until IS NULL OR p_now < p.effective_until);
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'FAMILY_MEMORY_POLICY_STALE' USING ERRCODE = 'P0001';
+  END IF;
+
+  IF policy_row.anthropomorphic_applicability IS DISTINCT FROM 'NOT_APPLICABLE'
+     OR policy_row.ai_disclosure_rule IS DISTINCT FROM 'BASELINE'
+     OR policy_row.generated_content_label_rule IS DISTINCT FROM 'BASELINE'
+     OR policy_row.usage_reminder_rule IS DISTINCT FROM 'BASELINE' THEN
+    RAISE EXCEPTION 'FAMILY_MEMORY_POLICY_BLOCKED' USING ERRCODE = 'P0001';
+  END IF;
+
+  IF policy_row.minor_access_rule = 'MINORS_BLOCKED' THEN
+    SELECT pcp.age_band::text INTO actor_age_band
+      FROM public.person_compliance_profiles pcp
+     WHERE pcp.person_id = public.app_person_id();
+    IF actor_age_band IS DISTINCT FROM 'ADULT' THEN
+      RAISE EXCEPTION 'FAMILY_MEMORY_POLICY_BLOCKED' USING ERRCODE = 'P0001';
+    END IF;
+  END IF;
+
+  effective_from := policy_row.effective_from;
+  effective_until := policy_row.effective_until;
+  RETURN NEXT;
+END
+$function$;
+
+REVOKE ALL ON FUNCTION app.family_memory_policy_window(timestamptz) FROM PUBLIC;
+
 CREATE FUNCTION app.admit_derived_memory(
   p_memory_id uuid,
   p_version integer,
@@ -227,15 +399,17 @@ DECLARE
   admit_clock timestamptz;
   authorization_from timestamptz;
   authorization_until timestamptz;
-  policy_count integer;
   memory_exists boolean;
   memory_found boolean;
 BEGIN
   IF session_user <> 'xiaoshuyin_app'
      OR public.app_family_id() IS NULL
      OR public.app_person_id() IS NULL
+     OR public.app_account_id() IS NULL
      OR p_family_id IS DISTINCT FROM public.app_family_id()
      OR p_reporter_person_id IS DISTINCT FROM public.app_person_id()
+     OR NOT app.family_memory_actor_scope_ok(p_family_id)
+     OR p_memory_id IS NULL
      OR p_version IS NULL OR p_version < 1
      OR p_admission_key IS NULL OR btrim(p_admission_key) = ''
      OR p_created_at IS NULL
@@ -282,30 +456,23 @@ BEGIN
   END IF;
 
   -- Bind admission to the real published technical policy as seen by the
-  -- command itself; the caller-supplied window is never the authority.
-  SELECT count(*) INTO policy_count
-    FROM public.compliance_feature_policies p
-   WHERE p.feature_code = 'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL'
-     AND p.feature_contract_revision = 'v1'
-     AND p.effective_from <= clock_timestamp()
-     AND (p.effective_until IS NULL OR clock_timestamp() < p.effective_until);
-  IF policy_count <> 1 THEN
-    RAISE EXCEPTION 'FAMILY_MEMORY_POLICY_STALE' USING ERRCODE = 'P0001';
-  END IF;
-  SELECT p.effective_from, p.effective_until
+  -- command itself; the caller-supplied window is never the authority. The
+  -- helper also consumes the live ALLOW decision and consumer capability.
+  SELECT w.effective_from, w.effective_until
     INTO authorization_from, authorization_until
-    FROM public.compliance_feature_policies p
-   WHERE p.feature_code = 'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL'
-     AND p.feature_contract_revision = 'v1'
-     AND p.effective_from <= clock_timestamp()
-     AND (p.effective_until IS NULL OR clock_timestamp() < p.effective_until);
-  IF authorization_from IS NULL THEN
-    RAISE EXCEPTION 'FAMILY_MEMORY_POLICY_STALE' USING ERRCODE = 'P0001';
-  END IF;
+    FROM app.family_memory_policy_window(clock_timestamp()) w;
 
   IF p_content->>'state' IS DISTINCT FROM 'KNOWN'
      OR jsonb_typeof(p_content->'impacted') IS DISTINCT FROM 'boolean'
      OR (SELECT count(*) FROM jsonb_object_keys(p_content)) <> 2 THEN
+    RAISE EXCEPTION 'FAMILY_MEMORY_ADMISSION_INVALID' USING ERRCODE = '42501';
+  END IF;
+
+  -- The identifier itself is derived from the authorized identity scope, so a
+  -- caller-supplied UUID that belongs to any other scope is rejected here,
+  -- before the command would probe or lock a global row.
+  IF p_memory_id IS DISTINCT FROM app.family_memory_identity_id(
+       p_family_id, p_case_id, p_reporter_person_id, p_subject_person_id) THEN
     RAISE EXCEPTION 'FAMILY_MEMORY_ADMISSION_INVALID' USING ERRCODE = '42501';
   END IF;
 
@@ -528,7 +695,6 @@ DECLARE
   existing public.derived_memories%ROWTYPE;
   removed integer := 0;
   purged_clock timestamptz;
-  policy_count integer;
   policy_from timestamptz;
   policy_until timestamptz;
   effective_until timestamptz;
@@ -537,38 +703,25 @@ BEGIN
   IF session_user <> 'xiaoshuyin_app'
      OR public.app_family_id() IS NULL
      OR public.app_person_id() IS NULL
+     OR public.app_account_id() IS NULL
      OR p_family_id IS DISTINCT FROM public.app_family_id()
      OR p_reporter_person_id IS DISTINCT FROM public.app_person_id()
+     OR NOT app.family_memory_actor_scope_ok(p_family_id)
      OR public.app_current_purpose() IS DISTINCT FROM 'FAMILY_MANAGEMENT'
      OR p_subject_person_id IS NULL
      OR p_memory_id IS NULL
-     OR p_version IS NULL OR p_version < 1 THEN
+     OR p_version IS NULL OR p_version < 1
+     OR p_memory_id IS DISTINCT FROM app.family_memory_identity_id(
+          p_family_id, p_case_id, p_reporter_person_id, p_subject_person_id) THEN
     RAISE EXCEPTION 'FAMILY_MEMORY_PURGE_INVALID' USING ERRCODE = '42501';
   END IF;
 
   -- Bind the deletion to the current real technical policy instead of the
   -- caller's notion of time. The caller may only narrow the window, never
   -- extend it: a lock wait crossing a closing policy still fails closed.
-  SELECT count(*) INTO policy_count
-    FROM public.compliance_feature_policies p
-   WHERE p.feature_code = 'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL'
-     AND p.feature_contract_revision = 'v1'
-     AND p.effective_from <= clock_timestamp()
-     AND (p.effective_until IS NULL OR clock_timestamp() < p.effective_until);
-  IF policy_count <> 1 THEN
-    RAISE EXCEPTION 'FAMILY_MEMORY_POLICY_STALE' USING ERRCODE = 'P0001';
-  END IF;
-  SELECT p.effective_from, p.effective_until
+  SELECT w.effective_from, w.effective_until
     INTO policy_from, policy_until
-    FROM public.compliance_feature_policies p
-   WHERE p.feature_code = 'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL'
-     AND p.feature_contract_revision = 'v1'
-     AND p.effective_from <= clock_timestamp()
-     AND (p.effective_until IS NULL OR clock_timestamp() < p.effective_until)
-   FOR SHARE;
-  IF policy_from IS NULL THEN
-    RAISE EXCEPTION 'FAMILY_MEMORY_POLICY_STALE' USING ERRCODE = 'P0001';
-  END IF;
+    FROM app.family_memory_policy_window(clock_timestamp()) w;
 
   IF p_policy_valid_until IS NULL THEN
     effective_until := policy_until;
@@ -656,15 +809,17 @@ CREATE FUNCTION app.read_latest_derived_memory(
 ) RETURNS SETOF public.derived_memories
 LANGUAGE plpgsql
 SECURITY DEFINER
-STABLE
+VOLATILE
 SET search_path = pg_catalog, pg_temp
 AS $function$
 BEGIN
   IF session_user <> 'xiaoshuyin_app'
      OR public.app_family_id() IS NULL
      OR public.app_person_id() IS NULL
+     OR public.app_account_id() IS NULL
      OR p_family_id IS DISTINCT FROM public.app_family_id()
      OR p_reporter_person_id IS DISTINCT FROM public.app_person_id()
+     OR NOT app.family_memory_actor_scope_ok(p_family_id)
      OR public.app_current_purpose() IS DISTINCT FROM 'FAMILY_MANAGEMENT'
      OR p_memory_id IS NULL
      OR p_case_id IS NULL
@@ -672,16 +827,9 @@ BEGIN
     RAISE EXCEPTION 'FAMILY_MEMORY_READ_INVALID' USING ERRCODE = '42501';
   END IF;
 
-  IF NOT EXISTS (
-    SELECT 1
-      FROM public.compliance_feature_policies p
-     WHERE p.feature_code = 'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL'
-       AND p.feature_contract_revision = 'v1'
-       AND p.effective_from <= transaction_timestamp()
-       AND (p.effective_until IS NULL OR transaction_timestamp() < p.effective_until)
-  ) THEN
-    RAISE EXCEPTION 'FAMILY_MEMORY_READ_INVALID' USING ERRCODE = '42501';
-  END IF;
+  -- Consume the live policy decision; the helper pins the exact feature
+  -- identity and fails closed on expiry, ambiguity or unsupported obligations.
+  PERFORM 1 FROM app.family_memory_policy_window(transaction_timestamp());
 
   RETURN QUERY
     SELECT m.*
@@ -722,8 +870,10 @@ BEGIN
   IF session_user <> 'xiaoshuyin_app'
      OR public.app_family_id() IS NULL
      OR public.app_person_id() IS NULL
+     OR public.app_account_id() IS NULL
      OR p_family_id IS DISTINCT FROM public.app_family_id()
      OR p_reporter_person_id IS DISTINCT FROM public.app_person_id()
+     OR NOT app.family_memory_actor_scope_ok(p_family_id)
      OR public.app_current_purpose() IS DISTINCT FROM 'FAMILY_MANAGEMENT'
      OR p_memory_id IS NULL
      OR p_version IS NULL OR p_version < 1
@@ -732,16 +882,7 @@ BEGIN
     RAISE EXCEPTION 'FAMILY_MEMORY_READ_INVALID' USING ERRCODE = '42501';
   END IF;
 
-  IF NOT EXISTS (
-    SELECT 1
-      FROM public.compliance_feature_policies p
-     WHERE p.feature_code = 'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL'
-       AND p.feature_contract_revision = 'v1'
-       AND p.effective_from <= transaction_timestamp()
-       AND (p.effective_until IS NULL OR transaction_timestamp() < p.effective_until)
-  ) THEN
-    RAISE EXCEPTION 'FAMILY_MEMORY_READ_INVALID' USING ERRCODE = '42501';
-  END IF;
+  PERFORM 1 FROM app.family_memory_policy_window(transaction_timestamp());
 
   RETURN QUERY
     SELECT m.*
@@ -794,15 +935,17 @@ CREATE FUNCTION app.read_derived_memory_links(
 )
 LANGUAGE plpgsql
 SECURITY DEFINER
-STABLE
+VOLATILE
 SET search_path = pg_catalog, pg_temp
 AS $function$
 BEGIN
   IF session_user <> 'xiaoshuyin_app'
      OR public.app_family_id() IS NULL
      OR public.app_person_id() IS NULL
+     OR public.app_account_id() IS NULL
      OR p_family_id IS DISTINCT FROM public.app_family_id()
      OR p_reporter_person_id IS DISTINCT FROM public.app_person_id()
+     OR NOT app.family_memory_actor_scope_ok(p_family_id)
      OR public.app_current_purpose() IS DISTINCT FROM 'FAMILY_MANAGEMENT'
      OR p_memory_id IS NULL
      OR p_version IS NULL OR p_version < 1
@@ -811,16 +954,7 @@ BEGIN
     RAISE EXCEPTION 'FAMILY_MEMORY_READ_INVALID' USING ERRCODE = '42501';
   END IF;
 
-  IF NOT EXISTS (
-    SELECT 1
-      FROM public.compliance_feature_policies p
-     WHERE p.feature_code = 'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL'
-       AND p.feature_contract_revision = 'v1'
-       AND p.effective_from <= transaction_timestamp()
-       AND (p.effective_until IS NULL OR transaction_timestamp() < p.effective_until)
-  ) THEN
-    RAISE EXCEPTION 'FAMILY_MEMORY_READ_INVALID' USING ERRCODE = '42501';
-  END IF;
+  PERFORM 1 FROM app.family_memory_policy_window(transaction_timestamp());
 
   RETURN QUERY
     SELECT l.source_kind, l.source_id, l.source_event_id, l.source_node_code,

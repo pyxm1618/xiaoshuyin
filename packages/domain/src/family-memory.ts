@@ -382,9 +382,10 @@ export async function lockCurrentA1001SourceAssertion(
 
 /**
  * Exact scoped source lock used by purge. Unlike the admission lock it carries
- * no currentness/successor predicates: a generation may lawfully reference a
- * source that has since been superseded, and purge must still take the frozen
- * source-before-version lock order on the exact retained row.
+ * no currentness/successor/conflict predicates: a generation may lawfully
+ * reference a source that has since been superseded or moved into a conflict
+ * group, and cleanup must still take the frozen source-before-version lock
+ * order on that exact retained row.
  */
 export async function lockA1001SourceAssertionExact(
   tx: pg.PoolClient,
@@ -406,7 +407,6 @@ export async function lockA1001SourceAssertionExact(
         AND a.source_person_id = $5
         AND a.kind = 'STATEMENT'
         AND a.content LIKE $6
-        AND a.conflict_group_id IS NULL
       FOR UPDATE NOWAIT`,
     [
       input.assertionId,
@@ -634,6 +634,7 @@ function dbFailure(error: unknown): never {
     'FAMILY_MEMORY_STALE_CANDIDATE',
     'FAMILY_MEMORY_ADMISSION_INVALID',
     'FAMILY_MEMORY_PURGE_INVALID',
+    'FAMILY_MEMORY_POLICY_BLOCKED',
     'FAMILY_MEMORY_POLICY_STALE',
   ] as const;
   for (const code of known) {

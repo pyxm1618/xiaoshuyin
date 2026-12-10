@@ -121,6 +121,18 @@ describe('Slice 34 Group A — static scope boundary', () => {
         new RegExp(`REVOKE ALL ON FUNCTION app\\.${fn}\\([^)]*\\)\\s+FROM PUBLIC`)
       );
     }
+    for (const helper of [
+      'family_memory_identity_id',
+      'family_memory_actor_scope_ok',
+      'family_memory_policy_window',
+    ]) {
+      expect(migrationSql).toMatch(
+        new RegExp(`REVOKE ALL ON FUNCTION app\\.${helper}\\([^)]*\\)\\s+FROM PUBLIC`)
+      );
+      expect(migrationSql).not.toMatch(
+        new RegExp(`GRANT EXECUTE ON FUNCTION app\\.${helper}\\b`)
+      );
+    }
 
     const serviceSource = readFileSync(join(process.cwd(), service), 'utf8');
     expect(serviceSource).not.toMatch(/\bderived_memories\b/);

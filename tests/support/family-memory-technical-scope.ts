@@ -62,6 +62,16 @@ export interface PublishTechnicalPolicyOptions {
   readonly policyVersion?: number;
   readonly expectedCurrentVersion?: number | null;
   readonly featureCode?: string;
+  // A live 010 policy may demand obligations this consumer cannot satisfy.
+  // Tests publish such a shape only to prove every SQL boundary consumes the
+  // same decision the server refuses.
+  readonly policyOverrides?: {
+    readonly anthropomorphicApplicability?: 'REQUIRED' | 'NOT_APPLICABLE' | 'UNKNOWN';
+    readonly minorAccessRule?: 'BASELINE' | 'MINORS_BLOCKED';
+    readonly aiDisclosureRule?: 'BASELINE' | 'REQUIRED';
+    readonly generatedContentLabelRule?: 'BASELINE' | 'REQUIRED';
+    readonly usageReminderRule?: 'BASELINE' | 'REQUIRED';
+  };
 }
 
 async function currentOpenPolicy(
@@ -101,6 +111,7 @@ export async function publishFamilyMemoryTechnicalPolicy(
   // otherwise 010 would close that policy with an inverted temporal range.
   const floor = current === null ? 0 : current.effectiveFrom.getTime() + 1;
   const effectiveFrom = options.effectiveFrom ?? new Date(Math.max(Date.now() - 60_000, floor));
+  const overrides = options.policyOverrides ?? {};
 
   await migrator.query(
     `SELECT app.publish_compliance_feature_policy(
@@ -111,11 +122,11 @@ export async function publishFamilyMemoryTechnicalPolicy(
       fixture.policy.featureContractRevision,
       expectedCurrentVersion,
       policyVersion,
-      fixture.policy.anthropomorphicApplicability,
-      fixture.policy.minorAccessRule,
-      fixture.policy.aiDisclosureRule,
-      fixture.policy.generatedContentLabelRule,
-      fixture.policy.usageReminderRule,
+      overrides.anthropomorphicApplicability ?? fixture.policy.anthropomorphicApplicability,
+      overrides.minorAccessRule ?? fixture.policy.minorAccessRule,
+      overrides.aiDisclosureRule ?? fixture.policy.aiDisclosureRule,
+      overrides.generatedContentLabelRule ?? fixture.policy.generatedContentLabelRule,
+      overrides.usageReminderRule ?? fixture.policy.usageReminderRule,
       fixture.policy.decisionBasis,
       fixture.policy.reviewEvidenceRef,
       effectiveFrom,

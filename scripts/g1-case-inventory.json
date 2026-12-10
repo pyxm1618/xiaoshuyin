@@ -1258,7 +1258,7 @@
     ["Slice 20 architecture and negative-scope boundary","rejects relative imports that resolve to the private seam: apps/server/api/src/ai/other/nested/consumer.ts -> ../../embedding/transport.js"],
     ["Slice 20 architecture and negative-scope boundary","rejects relative imports that resolve to the private seam: apps/server/api/src/providers/native.ts -> ../ai/embedding/transport.js"]
   ] },
-  "tests/architecture/family-memory-boundary.test.ts": { "sourceSha256": "064fb6f0c7742a75afe5baed352648f9aaa2a4ce6a7ce672ed88f3f6f1b02a50", "cases": [
+  "tests/architecture/family-memory-boundary.test.ts": { "sourceSha256": "130cb6c377dcb6992655d0d180d4d51859ab338e6058cedb602b8d7902037677", "cases": [
     ["Slice 34 Group A — static scope boundary","admits the exact reviewed declaration in db/migrations/078_family_memory_foundation.sql"],
     ["Slice 34 Group A — static scope boundary","admits the exact reviewed declaration in db/schema/index.ts"],
     ["Slice 34 Group A — static scope boundary","admits the exact reviewed declaration in packages/domain/src/family-memory-schema.ts"],
@@ -1880,7 +1880,7 @@
     ["Evidence Core schema (T012)","recorded_at is server-owned (NOT NULL DEFAULT now) on all three tables"],
     ["Evidence Core schema (T012)","source_kind reuses the Slice 1 provenance_source enum (no second taxonomy)"]
   ] },
-  "tests/db/family-memory.test.ts": { "sourceSha256": "e39cd00738a0d724d6733175c86eac8927bf27b61c85e4ee8f31761b8b0aef57", "cases": [
+  "tests/db/family-memory.test.ts": { "sourceSha256": "ffc9747022d93aefd34ce1a9964a3757f5e32fc3cb3b063b52c71eddee9a91f6", "cases": [
     ["Slice 34 Group A — concurrency and version consistency","admits exactly one generation and rejects a stale expected version"],
     ["Slice 34 Group A — concurrency and version consistency","serializes concurrent admissions behind the real owner lock order"],
     ["Slice 34 Group A — concurrency and version consistency","takes the exact source lock before the version row so a held source blocks purge"],
@@ -1888,9 +1888,12 @@
     ["Slice 34 Group A — genuine 003 validity and both winner orders","lets the real 003 mutation win first: observed blocking then a closed rejection"],
     ["Slice 34 Group A — genuine 003 validity and both winner orders","treats a real 003 bounded validity interval as current only inside the window"],
     ["Slice 34 Group A — schema, RLS and privileges","creates exactly the two owned tables with forced RLS and complete keys"],
+    ["Slice 34 Group A — schema, RLS and privileges","derives the memory identity itself and refuses every caller-supplied identifier"],
+    ["Slice 34 Group A — schema, RLS and privileges","fails closed at all five SQL boundaries when the live policy demands unsupported obligations"],
     ["Slice 34 Group A — schema, RLS and privileges","never exposes a foreign PURGED tombstone through the identity-scoped lookup"],
     ["Slice 34 Group A — schema, RLS and privileges","refuses direct command calls with unavailable or rewritten sources"],
     ["Slice 34 Group A — schema, RLS and privileges","refuses raw link disclosure and direct app writes"],
+    ["Slice 34 Group A — schema, RLS and privileges","rejects a family member who is not the acting manager at every SQL boundary"],
     ["Slice 34 Group A — schema, RLS and privileges","rejects one-sided purge scope mismatches and foreign identities uniformly"],
     ["Slice 34 Group A — schema, RLS and privileges","shows owner rows only through the exact family/case/reporter/subject reader"]
   ] },
@@ -4636,7 +4639,7 @@
   "tests/integration/family-memory-policy-cutoff.test.ts": { "sourceSha256": "6bb02b796e70aac4f89c6ce611b3ca78fe3b58c681266824c81c51f4c6cfb8b1", "cases": [
     ["Slice 34 Group A — policy cutoff versus row-lock wait","refuses a purge whose row lock wait crosses the technical policy cutoff"]
   ] },
-  "tests/integration/family-memory.test.ts": { "sourceSha256": "c0c00f326530d2885cb8a647a7d13695df9e03910e33b05525fd86e3c3edb2e2", "cases": [
+  "tests/integration/family-memory.test.ts": { "sourceSha256": "5b537a726b44a95ef55c616b7c14b903e991d67dd73e864ec3c755f58b66ac65", "cases": [
     ["Slice 34 Group A — real A1001 owner source","advances the same Memory to the next generation after a lawful A1001 correction"],
     ["Slice 34 Group A — real A1001 owner source","binds Memory access to the current session and the exact authenticated actor"],
     ["Slice 34 Group A — real A1001 owner source","blocks admission when only the A1001 assessment policy exists"],
@@ -4647,6 +4650,7 @@
     ["Slice 34 Group A — real A1001 owner source","immediately stops serving an old generation after a real 003 successor"],
     ["Slice 34 Group A — real A1001 owner source","keeps a lawful historical projection at 2 months, 2 years and 5 years"],
     ["Slice 34 Group A — real A1001 owner source","persists exactly one lawful generation and a source-free projection"],
+    ["Slice 34 Group A — real A1001 owner source","purges a stale generation whose exact source later joined a conflict group or was superseded"],
     ["Slice 34 Group A — real A1001 owner source","purges only its own copies and never revives content from an old candidate"],
     ["Slice 34 Group A — real A1001 owner source","reads closed-Case history without granting ordinary progression"],
     ["Slice 34 Group A — real A1001 owner source","refuses a genuinely blocked A1001 completion and keeps the block non-usable"],

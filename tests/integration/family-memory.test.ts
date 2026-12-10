@@ -679,6 +679,64 @@ describe('Slice 34 Group A — real A1001 owner source', () => {
     }
   });
 
+  it('purges a stale generation whose exact source later joined a conflict group or was superseded', async () => {
+    const source = await createA1001OwnerSource(app, admin, migrator, 'purge-conflict', {
+      publishMemoryPolicy: true,
+    });
+    const admission = await admitFamilyMemoryFromA1001(serviceRequest(source));
+    await recordA1001Conflict(source);
+
+    const stale = await readFamilyMemoryProjection(serviceRequest(source));
+    expect(stale.status).toBe('STALE');
+    expect(stale.projection).toBeUndefined();
+
+    const purged = await purgeFamilyMemoryForTechnicalDeletion(
+      serviceRequest(source, { memoryId: admission.memoryId, version: admission.version })
+    );
+    expect(purged.purged).toBe(true);
+    expect(purged.deletedLinks).toBe(1);
+
+    const { rows } = await admin.query(
+      'SELECT state, content FROM derived_memories WHERE memory_id = $1',
+      [admission.memoryId]
+    );
+    expect(rows[0].state).toBe('PURGED');
+    expect(rows[0].content).toEqual({ purged: true });
+    const { rows: links } = await admin.query(
+      'SELECT count(*)::int AS n FROM memory_source_links WHERE memory_id = $1',
+      [admission.memoryId]
+    );
+    expect(links[0].n).toBe(0);
+
+    // Source drift that supersedes the retained generation is the same class:
+    // cleanup must lock the exact retained source, not a "current" predicate.
+    const superseded = await createA1001OwnerSource(app, admin, migrator, 'purge-superseded', {
+      publishMemoryPolicy: true,
+    });
+    const supersededAdmission = await admitFamilyMemoryFromA1001(serviceRequest(superseded));
+    await recordA1001Successor(superseded, false);
+    expect((await readFamilyMemoryProjection(serviceRequest(superseded))).status).toBe('STALE');
+
+    const purgedSuperseded = await purgeFamilyMemoryForTechnicalDeletion(
+      serviceRequest(superseded, {
+        memoryId: supersededAdmission.memoryId,
+        version: supersededAdmission.version,
+      })
+    );
+    expect(purgedSuperseded.purged).toBe(true);
+    expect(purgedSuperseded.deletedLinks).toBe(1);
+    const { rows: supersededRows } = await admin.query(
+      'SELECT state FROM derived_memories WHERE memory_id = $1',
+      [supersededAdmission.memoryId]
+    );
+    expect(supersededRows).toEqual([{ state: 'PURGED' }]);
+    const { rows: supersededLinks } = await admin.query(
+      'SELECT count(*)::int AS n FROM memory_source_links WHERE memory_id = $1',
+      [supersededAdmission.memoryId]
+    );
+    expect(supersededLinks[0].n).toBe(0);
+  });
+
   it('denies a read after the independent technical policy window lapses', async () => {
     const source = await createA1001OwnerSource(app, admin, migrator, 'policy-expiry', {
       publishMemoryPolicy: true,
