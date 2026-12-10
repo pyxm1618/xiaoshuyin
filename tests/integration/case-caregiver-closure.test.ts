@@ -344,3 +344,28 @@ it('withholds the receipt and ETag if its session expires during HTTP serializat
     jsonSpy.mockRestore();
   }
 });
+
+it('returns CASE_NOT_OPEN without writes for a current primary in LOST_CONTACT', async () => {
+  const adult = await loginWithLabel(app, randomUUID());
+  const label = randomUUID();
+  expect((await createFamily(app, adult.token, label)).statusCode).toBe(201);
+  const created = await createCase(app, adult.token, label);
+  expect(created.statusCode).toBe(201);
+  const { id, version } = created.json();
+  // Seed the pre-existing status only. Submit closure through the normal TCP route.
+  await admin.query("UPDATE cases SET status='LOST_CONTACT' WHERE id=$1", [id]);
+  const snapshot = async () => (await admin.query(`SELECT to_jsonb(c) AS case_row,
+    (SELECT jsonb_agg(to_jsonb(s) ORDER BY s.id) FROM case_followup_schedules s WHERE s.case_id=c.id) AS schedules,
+    (SELECT count(*)::int FROM app.case_caregiver_closures f WHERE f.case_id=c.id) AS closures,
+    (SELECT count(*)::int FROM case_events e WHERE e.case_id=c.id AND e.event_type='CASE_CLOSED') AS events,
+    (SELECT count(*)::int FROM business_audit_events a WHERE a.resource_id=c.id AND a.event_type='CASE_CLOSED') AS audits,
+    (SELECT count(*)::int FROM idempotency_keys k WHERE k.actor_account_id=$2 AND k.command_type='CASE_CLOSE') AS receipts
+    FROM cases c WHERE c.id=$1`, [id, adult.accountId])).rows;
+  const before = await snapshot();
+  expect(before[0]).toMatchObject({ case_row: { status: 'LOST_CONTACT', is_primary: true, version },
+    closures: 0, events: 0, audits: 0, receipts: 0 });
+  const response = await submit(id, adult.token, { reason: 'USER_WITHDREW' }, version);
+  expect(response.status).toBe(409);
+  expect((await response.json()).code).toBe('CASE_NOT_OPEN');
+  expect(await snapshot()).toEqual(before);
+});

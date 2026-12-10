@@ -113,6 +113,7 @@ export async function closeCaregiverCase(pool: pg.Pool, input: CloseCaregiverCas
         if (slot.kind === 'OWNED') {
           const progression = decideOrdinaryProgression(caseRow.status);
           if (!progression.allowed) fail(progression.code);
+          if (caseRow.status !== 'OPEN') fail('CASE_NOT_OPEN');
           if (!caseRow.is_primary) fail('CASE_NOT_PRIMARY');
           if (caseRow.version !== input.expectedCaseVersion) fail('STALE_CASE_VERSION');
           assertCaseVersionIncrementable(caseRow.version);
