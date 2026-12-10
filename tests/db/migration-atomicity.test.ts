@@ -415,6 +415,21 @@ async function assertFinding15SecurityDefinerPosture(
     expectedDefiners['app.consume_primary_switch_followups'] = { searchPath: 'pg_catalog, pg_temp', appExecute: false };
   }
 
+  const { rows: [{ applied: caregiverClosureApplied }] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    ['083_case_caregiver_closure.sql'],
+  );
+  if (caregiverClosureApplied) {
+    Object.assign(expectedDefiners, {
+      'app.assert_caregiver_closure_settled': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
+      'app.commit_caregiver_case_closure': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+      'app.guard_caregiver_closure_case_edge': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
+      'app.guard_caregiver_closure_event': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
+      'app.guard_caregiver_closure_slot': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
+      'app.verify_caregiver_closure_envelope': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
+    });
+  }
+
   await expectPhase4ReviewInventory(client);
   if (await phase4ReviewApplied(client)) {
     for (const [name, { appExecute }] of Object.entries(REVIEW_DEFINERS)) {

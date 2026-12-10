@@ -195,6 +195,13 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
     return rows[0].definition as string;
   }
 
+  async function caregiverClosureApplied(): Promise<boolean> {
+    const { rows: [migration] } = await admin.query<{ applied: boolean }>(
+      "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = '083_case_caregiver_closure.sql') AS applied",
+    );
+    return migration!.applied;
+  }
+
   async function referralApplied(): Promise<boolean> {
     const { rows } = await admin.query<{ applied: boolean }>(
       'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
@@ -211,6 +218,7 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
       ...(await phase4CheckinApplied(admin) ? phase4CheckinAuditEvents : []),
       ...(await phase4ReviewApplied(admin) ? phase4ReviewAuditEvents : []),
       ...(await phase4ReviewCompletionApplied(admin) ? phase4ReviewCompletionAuditEvents : []),
+      ...(await caregiverClosureApplied() ? ['CASE_CLOSED'] : []),
       ...(await referralApplied() ? REFERRAL_EVENTS : []),
     ]));
   });
@@ -239,6 +247,7 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
       ...(await phase4CheckinApplied(admin) ? phase4CheckinCommands : []),
       ...(await phase4ReviewApplied(admin) ? phase4ReviewCommands : []),
       ...(await phase4ReviewCompletionApplied(admin) ? phase4ReviewCompletionCommands : []),
+      ...(await caregiverClosureApplied() ? ['CASE_CLOSE'] : []),
       ...(await referralApplied() ? REFERRAL_COMMANDS : []),
     ]));
   });
@@ -262,6 +271,7 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
         'CASE_DIGITAL_USE_NODE_COMPLETED',
         'CASE_GOAL_CONFIRMED',
         ...(planActivation ? phase4PlanActivationCaseEvents : []),
+        ...(await caregiverClosureApplied() ? ['CASE_CLOSED'] : []),
         ...(await referralApplied() ? REFERRAL_EVENTS : []),
       ])
     );

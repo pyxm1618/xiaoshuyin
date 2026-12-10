@@ -1,3 +1,4 @@
+import { updateHistoricalClosedCase } from './db.js';
 /**
  * Slice 9 test-only fixture helper.
  *
@@ -138,10 +139,9 @@ export function createSafetyFixture(options: {
    * only `EnterSafetyHold` / `ResolveRisk` may transition Safety state.
    */
   async function setCaseStatus(caseId: string, status: string): Promise<void> {
-    await admin.query(`UPDATE cases SET status = $2, version = version + 1 WHERE id = $1`, [
-      caseId,
-      status,
-    ]);
+    const sql = `UPDATE cases SET status = $2, version = version + 1 WHERE id = $1`;
+    if (status === 'CLOSED') await updateHistoricalClosedCase(admin, sql, [caseId, status]);
+    else await admin.query(sql, [caseId, status]);
   }
 
   async function countRiskEvents(caseId: string): Promise<number> {

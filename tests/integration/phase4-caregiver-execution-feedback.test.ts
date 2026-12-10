@@ -1,3 +1,4 @@
+import { updateHistoricalClosedCase } from '../setup/db.js';
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { canonicalJson } from '../../packages/domain/src/idempotency.js';
@@ -496,7 +497,9 @@ describe('T007 real network caregiver execution feedback', () => {
 
   it.each(['CLOSED', 'LOST_CONTACT'] as const)('RO10 returns a frozen conflict for a previously executed %s Case', async status => {
     const f = await activeFixture();
-    await admin.query("UPDATE cases SET status=$2,is_primary=$3,version=version+1 WHERE id=$1", [f.caseId, status, status !== 'CLOSED']);
+    const seedState = 'UPDATE cases SET status=$2,is_primary=$3,version=version+1 WHERE id=$1';
+    if (status === 'CLOSED') await updateHistoricalClosedCase(admin, seedState, [f.caseId, status, false]);
+    else await admin.query(seedState, [f.caseId, status, true]);
     const before = await reviewEffects(f);
     const result = await openReview(f);
     expect(result.statusCode, result.body).toBe(409);

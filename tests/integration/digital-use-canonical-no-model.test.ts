@@ -1,3 +1,4 @@
+import { updateHistoricalClosedCase } from '../setup/db.js';
 import { execFile } from 'node:child_process';
 import { createHash, createHmac } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
@@ -1042,8 +1043,11 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         } else if (state === 'VERSION') {
           await admin.query('UPDATE cases SET version=version+1 WHERE id=$1', [f.caseId]);
         } else {
-          await admin.query(`UPDATE cases SET status=$2::text::case_status,phase=CASE WHEN $2::text='CLOSED' THEN 'CLOSED'::case_phase ELSE phase END,
-            version=version+1 WHERE id=$1`, [f.caseId, state]);
+          const sql = `UPDATE cases SET status=$2::text::case_status,
+            phase=CASE WHEN $2::text='CLOSED' THEN 'CLOSED'::case_phase ELSE phase END,
+            version=version+1 WHERE id=$1`;
+          if (state === 'CLOSED') await updateHistoricalClosedCase(admin, sql, [f.caseId, state]);
+          else await admin.query(sql, [f.caseId, state]);
         }
         const before = await writes(f);
         expectUnavailable(await submit(f, payload));
