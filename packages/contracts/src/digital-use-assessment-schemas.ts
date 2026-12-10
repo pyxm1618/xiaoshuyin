@@ -215,6 +215,7 @@ export const A2001ChoiceResponse = z.strictObject({
 });
 
 export const DigitalUseNodeContentResponse = z.strictObject({
+  firstAnswerChallenge: z.string().min(1).max(128).optional(),
   quiz: z.strictObject({
     preparationSectionHeading: z.string().min(1),
     items: z.array(z.strictObject({

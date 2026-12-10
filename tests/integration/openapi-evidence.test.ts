@@ -36,6 +36,7 @@ function schemaOf(operation: any, status: string): any {
 
 function literalCodes(schema: any): string[] {
   if (!schema) return [];
+  if (typeof schema.const === 'string') return [schema.const];
   if (Array.isArray(schema.enum)) return schema.enum;
   const collected: string[] = [];
   for (const branch of schema.anyOf ?? schema.oneOf ?? []) {
@@ -77,6 +78,9 @@ describe('Generated OpenAPI — Message operation (T028)', () => {
     expect(dialogue.additionalProperties).toBe(false);
     expect(dialogue.required).toEqual(['mode', 'content']);
     expect(dialogue.properties.mode.const).toBe('DIALOGUE');
+    expect(dialogue.properties.firstAnswerChallenge).toEqual({ type: 'string', minLength: 1, maxLength: 128 });
+    expect(initial.properties.firstAnswerChallenge).toBeUndefined();
+    expect(legacy.properties.firstAnswerChallenge).toBeUndefined();
   });
 
   it('provides exactly a read-only authenticated receipt projection and requires the original key', () => {
@@ -121,6 +125,7 @@ describe('Generated OpenAPI — Message operation (T028)', () => {
     const op = spec.paths[PATH].post;
     expect(literalCodes(schemaOf(op, '401'))).toEqual(['UNAUTHENTICATED']);
     expect(literalCodes(schemaOf(op, '409')).sort()).toEqual([
+      'A2001_FIRST_ANSWER_UNAVAILABLE',
       'CURRENT_FAMILY_AMBIGUOUS',
       'IDEMPOTENCY_PAYLOAD_MISMATCH',
       'INITIAL_STATEMENT_ALREADY_RECORDED',
