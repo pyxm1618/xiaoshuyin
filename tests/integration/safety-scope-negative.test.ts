@@ -25,6 +25,32 @@ const SLICE9_PRE_MERGE_BASE_SHA = '8e393c990be53c888c2e68d881bd8b23f9c37638';
 const SLICE9_AUDITED_FEATURE_HEAD_SHA = '7b4f5796ef1c6ac1126f9b7bb687293df8a8ceef';
 const SLICE9_HISTORICAL_RANGE = `${SLICE9_PRE_MERGE_BASE_SHA}..${SLICE9_AUDITED_FEATURE_HEAD_SHA}`;
 const SLICE9_MIGRATION_PATH = 'db/migrations/009_safety_hold_control_foundation.sql';
+const REFERRAL_MIGRATION_PATH = 'db/migrations/079_referral_foundation.sql';
+const REFERRAL_OWNED_TABLES = ['referrals', 'support_resources'];
+const REFERRAL_IMPORTS = new Map([
+  ['apps/server/api/src/app.ts', ['./routes/referrals.js']],
+  ['apps/server/api/src/openapi-spec.ts', ['../../../../packages/contracts/src/referral-schemas.js']],
+  ['apps/server/api/src/routes/referrals.ts', [
+    '../services/referrals.js',
+    '../../../../../packages/contracts/src/referral-schemas.js',
+  ]],
+  ['apps/server/api/src/services/referrals.ts', ['../../../../../packages/contracts/src/referral-schemas.js']],
+  ['packages/domain/src/index.ts', ['./referral.js', './referral-schema.js']],
+  ['packages/domain/src/referral.ts', ['./referral-schema.js']],
+]);
+const REFERRAL_WORKTREE_PATHS = new Set([
+  ...REFERRAL_IMPORTS.keys(),
+  REFERRAL_MIGRATION_PATH,
+  'packages/contracts/src/referral-schemas.ts',
+  'packages/domain/src/referral-schema.ts',
+  'tests/architecture/referral-boundary.test.ts',
+  'tests/db/referral.test.ts',
+  'tests/domain/referral.test.ts',
+  'tests/fixtures/referral/technical-v1.json',
+  'tests/integration/referral-openapi.test.ts',
+  'tests/integration/referral.test.ts',
+  'tests/support/referral-source.ts',
+]);
 
 const FORBIDDEN_PATH_PATTERNS = [
   /support[_-]?resources?/i,
@@ -127,7 +153,7 @@ const PHASE5_R1_R2_AUTHORIZED_WORKTREE_PATHS = new Set([
     ]
       .map((line) => line.trim())
       .filter(Boolean)
-      .filter((path) => !PHASE5_R1_R2_AUTHORIZED_WORKTREE_PATHS.has(path));
+      .filter((path) => !PHASE5_R1_R2_AUTHORIZED_WORKTREE_PATHS.has(path) && !REFERRAL_WORKTREE_PATHS.has(path));
 
     const changed = [...historicalChanged, ...workingTreeChanged];
 
@@ -156,6 +182,16 @@ const PHASE5_R1_R2_AUTHORIZED_WORKTREE_PATHS = new Set([
         `SELECT tablename FROM pg_tables WHERE schemaname = 'public'`
       );
       const names = await predecessorTableNames(admin, tables.map(row => row.tablename));
+      const { rows: [migration] } = await admin.query<{ applied: boolean }>(
+        'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+        [REFERRAL_MIGRATION_PATH.split('/').at(-1)]
+      );
+      expect(names.filter((name) => REFERRAL_OWNED_TABLES.includes(name)).sort()).toEqual(
+        migration?.applied ? REFERRAL_OWNED_TABLES : []
+      );
+      const safetyScope = migration?.applied
+        ? names.filter((name) => !REFERRAL_OWNED_TABLES.includes(name))
+        : names;
       for (const forbidden of [
         'safety_states',
         'support_resources',
@@ -167,7 +203,7 @@ const PHASE5_R1_R2_AUTHORIZED_WORKTREE_PATHS = new Set([
         'tasks',
         'reviews',
       ]) {
-        expect(names, forbidden).not.toContain(forbidden);
+        expect(safetyScope, forbidden).not.toContain(forbidden);
       }
       expect(names).toContain('risk_events');
     } finally {
@@ -259,7 +295,10 @@ const PHASE5_R1_R2_AUTHORIZED_WORKTREE_PATHS = new Set([
         ...scannedContent.matchAll(
           /(?:from\s+|import\s*\(|require\s*\()\s*['"]([^'"]+)['"]/g
         ),
-      ].map((match) => match[1] ?? '').join('\\n');
+      ].filter(([expression, specifier]) => {
+        const owned = REFERRAL_IMPORTS.get(file.slice(ROOT.length).replace(/^\//, ''));
+        return !expression.startsWith('from') || !owned?.includes(specifier);
+      }).map((match) => match[1] ?? '').join('\\n');
       for (const token of forbidden) {
         expect(
           dependencySpecifiers.toLowerCase(),

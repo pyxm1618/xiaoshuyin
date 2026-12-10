@@ -1,0 +1,157 @@
+{
+  "schemaVersion": 1,
+  "feature": "035-referral-foundation",
+  "implementationPullRequest": 393,
+  "localTestedSource": {
+    "head": "bfad0d5250a1fe3dc162736e1741634da1397f62",
+    "base": "f7abaa5ea17bff299d9dda3adee909451085a21e",
+    "mergeBase": "f7abaa5ea17bff299d9dda3adee909451085a21e",
+    "tree": "8024125479caaebb35945e24b98a35482dcfa036",
+    "checkout": "bfad0d5250a1fe3dc162736e1741634da1397f62"
+  },
+  "environment": {
+    "postgresVersion": "18.7 (Debian 18.7-1.pgdg13+2)",
+    "pgvectorVersion": "0.8.7",
+    "runtimeRole": "xiaoshuyin_app",
+    "runtimeRoleBypassesRls": false,
+    "externalContact": false
+  },
+  "focusedRegression": {
+    "runner": "vitest",
+    "passed": 162,
+    "failed": 0,
+    "skipped": 0,
+    "rawJsonSha256": "d5b1f22650958e2fda0aca822ba552e147ffe1ed5a1bdd21bf158cf8209a9e25",
+    "files": [
+      {
+        "path": "tests/architecture/referral-boundary.test.ts",
+        "blob": "36a0b484b061e76ef58adae255f7a923cf9e835d",
+        "caseCount": 4
+      },
+      {
+        "path": "tests/domain/referral.test.ts",
+        "blob": "1992b5988bb29708ef7a8d207c125e3eb7af7eeb",
+        "caseCount": 50
+      },
+      {
+        "path": "tests/db/migration-atomicity.test.ts",
+        "blob": "f02eefb9415cceef7aac4d305da1e358d4ff9f7f",
+        "caseCount": 9
+      },
+      {
+        "path": "tests/db/migration-repro.test.ts",
+        "blob": "66093329acf953059cc3d147e6e0e102be4ceef9",
+        "caseCount": 8
+      },
+      {
+        "path": "tests/db/referral.test.ts",
+        "blob": "f65ad1e0224220496f6503459ecb8603109d55bd",
+        "caseCount": 9
+      },
+      {
+        "path": "tests/db/rls.test.ts",
+        "blob": "ffe09323b491cf58c36da31370e1c86cb8bb74bc",
+        "caseCount": 11
+      },
+      {
+        "path": "tests/integration/case-primary-switch-scope.test.ts",
+        "blob": "f1c26b33366565078e7a80f9ac8276c2a2d1d840",
+        "caseCount": 4
+      },
+      {
+        "path": "tests/integration/openapi-cases.test.ts",
+        "blob": "3b1dd9b326f3db38104d67a2fcd1139f2878ceb8",
+        "caseCount": 24
+      },
+      {
+        "path": "tests/integration/openapi.test.ts",
+        "blob": "e73a79c18f2bee913473bf9e3d2fecaea815d94e",
+        "caseCount": 8
+      },
+      {
+        "path": "tests/integration/referral-openapi.test.ts",
+        "blob": "08836803d439bf36a68f5fbb61ace33e8c1b7cf4",
+        "caseCount": 4
+      },
+      {
+        "path": "tests/integration/referral.test.ts",
+        "blob": "aeda83bd0b807c828b752010b70f7f6b0f7003d0",
+        "caseCount": 19
+      },
+      {
+        "path": "tests/integration/safety-scope-negative.test.ts",
+        "blob": "5a0dd5aa42540dd10813b30077053c029fe26951",
+        "caseCount": 8
+      },
+      {
+        "path": "tests/integration/staff-authority-routes.test.ts",
+        "blob": "5099308bd8ba13e9d4c879e63dd1355f7277db13",
+        "caseCount": 4
+      }
+    ]
+  },
+  "frozenBlobsAtBaseAndTestedHead": {
+    "Docs/总产品需求.md": "97c69bb8d9c7c42070f5763fe81a3ab1ae2ecf29",
+    "Docs/V1产品需求.md": "139cbe39153fcc5303b46a9d0f2b77e37a547030",
+    "Docs/总体技术架构.md": "f2e1589e3f87d1970f5ce342887fc7d3bf95dee4",
+    "Docs/V1技术设计.md": "669230cca52262ed88f9442dadd8ef8f6539077d",
+    "specs/035-referral-foundation/spec.md": "89218b3f4fe29f83db3895e6b77133828ab20583",
+    "specs/035-referral-foundation/plan.md": "87a0bee535d128a48c83fdad97bbb370c1046efc",
+    "specs/035-referral-foundation/checklist.md": "8e652897522d142477dc3fc7453cbde4c52ece54",
+    "specs/035-referral-foundation/tasks.md": "5ced774c22f711aa6155fa79e7b71c77de8554ef",
+    ".specify/implementation-ownership.json": "0f25d73f91025e2a1a3472e40c4495e4d1d1544b"
+  },
+  "boundProductionPaths": [
+    "apps/server/api/src/app.ts",
+    "apps/server/api/src/authz.ts",
+    "apps/server/api/src/openapi-spec.ts",
+    "apps/server/api/src/plugins/error-handler.ts",
+    "apps/server/api/src/routes/referrals.ts",
+    "apps/server/api/src/services/referrals.ts",
+    "db/migrations/079_referral_foundation.sql",
+    "db/schema/index.ts",
+    "packages/authorization/src/authorize.ts",
+    "packages/contracts/src/referral-schemas.ts",
+    "packages/domain/src/idempotency.ts",
+    "packages/domain/src/index.ts",
+    "packages/domain/src/referral-schema.ts",
+    "packages/domain/src/referral.ts",
+    "packages/generated/openapi.d.ts",
+    "packages/generated/openapi.json"
+  ],
+  "observations": {
+    "T3510": [
+      "real C3 GLOBAL and CASE grants, wrong Case and missing assignment denied, current parent revocation, runtime RLS"
+    ],
+    "T3511": [
+      "authenticated CONTACTED on persisted permitted occurrence, UNKNOWN observed result, send-only refusal",
+      "current Staff processing evaluated through existing Compliance gate; absent policy and absent age authority deny"
+    ],
+    "T3512": [
+      "actual test handoff proof reaches CONNECTED from CONTACTED, shortcut refusal"
+    ],
+    "T3513": [
+      "persisted failed test occurrence reaches UNREACHABLE, unrelated proof refused, subsequent refusal allowed"
+    ],
+    "T3514": [
+      "real PostgreSQL blocking evidence for evidence revocation first and command first with parent revoke",
+      "concurrent same-key replay returns one transition, event and audit",
+      "injected event, audit and receipt rollback on household path"
+    ],
+    "T3515": [
+      "verified current handoff, wrong family and stale version rejected, withdrawn evidence and declined historical handoff unusable"
+    ],
+    "T3516": [
+      "actual registered seven strict Referral routes and response shapes",
+      "exact Case and Staff route inventories preserve preceding operations and add only the frozen Referral operations"
+    ],
+    "T3517": [
+      "local focused regression; exact formal workflow evidence recorded separately"
+    ]
+  },
+  "externalAdmission": {
+    "T3518": "NOT_VERIFIED",
+    "T3519": "NOT_VERIFIED",
+    "T3520": "NOT_VERIFIED"
+  }
+}

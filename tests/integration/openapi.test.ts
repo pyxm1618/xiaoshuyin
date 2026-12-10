@@ -239,6 +239,13 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       'GET /api/v1/cases',
       'GET /api/v1/cases/{id}',
       'GET /api/v1/cases/{id}/return-summary',
+      'GET /api/v1/cases/{id}/referrals',
+      'POST /api/v1/cases/{id}/referrals',
+      'POST /api/v1/cases/{id}/referrals/{referralId}/accept',
+      'POST /api/v1/cases/{id}/referrals/{referralId}/decline',
+      'POST /api/v1/staff/cases/{id}/referrals/{referralId}/contacted',
+      'POST /api/v1/staff/cases/{id}/referrals/{referralId}/connected',
+      'POST /api/v1/staff/cases/{id}/referrals/{referralId}/unreachable',
       'GET /api/v1/cases/{id}/goals/current',
       'GET /api/v1/cases/{id}/interventions',
       'GET /api/v1/cases/{id}/tasks',
@@ -411,6 +418,12 @@ describe('OpenAPI Contract (T066 / F5)', () => {
     const spec = JSON.parse(readFileSync(SPEC_PATH, 'utf-8'));
     const allowedPaths = new Set([
       '/healthz',
+      '/api/v1/cases/{id}/referrals',
+      '/api/v1/cases/{id}/referrals/{referralId}/accept',
+      '/api/v1/cases/{id}/referrals/{referralId}/decline',
+      '/api/v1/staff/cases/{id}/referrals/{referralId}/contacted',
+      '/api/v1/staff/cases/{id}/referrals/{referralId}/connected',
+      '/api/v1/staff/cases/{id}/referrals/{referralId}/unreachable',
       '/api/v1/ai-runs/{id}',
       // FE002 plan Task 2: only the versioned unavailable entry projection.
       '/api/v1/service-entry',
