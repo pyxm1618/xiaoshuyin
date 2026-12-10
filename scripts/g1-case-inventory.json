@@ -3811,10 +3811,11 @@
     ["case primary switch conflicts (T726)","returns 404 for a missing target and a malformed uuid"],
     ["case primary switch conflicts (T726)","shape errors (422) win over a stale view (which would be 409)"]
   ] },
-  "tests/integration/case-primary-switch-followup-cancellation.test.ts": { "sourceSha256": "109b72b515a8635f9800f1dc672588cc27e272bff81d68dcef4177d252b5e925", "cases": [
+  "tests/integration/case-primary-switch-followup-cancellation.test.ts": { "sourceSha256": "d72f2766e1c5eaa8b8d8088f69144303dab83565417f93860711aecb26c2868a", "cases": [
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","cancels only exact live queue jobs and leaves all mismatched, terminal and other Family rows untouched"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","cancels the old mainline future schedule and exact ordinary job atomically, without reactivation on return"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","classifies four owner-created historical states before mutation, rolls back corrupt and write-failed upgrades, and replays with zero changes"],
+    ["Phase 4 primary switch follow-up cancellation over TCP HTTP","preserves the already-installed 082 ledger row when applying and replaying 081"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","rolls back Schedule, job, promotion, events, audit and receipt failures and retries the same key once"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","serializes activation and switch in both observed Case-lock orders"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","serializes review and switch in both observed Case-lock orders"],
@@ -4720,7 +4721,11 @@
     ["Finding #4: Family Alliance actor authorization vs target consent","a valid v1 guardian consent cannot authorize Family Alliance processing"],
     ["Finding #4: Family Alliance actor authorization vs target consent","the Family Alliance gate keeps the target gate and required composition, with no actor-side consent call"]
   ] },
-  "tests/integration/family-memory-policy-cutoff.test.ts": { "sourceSha256": "6bb02b796e70aac4f89c6ce611b3ca78fe3b58c681266824c81c51f4c6cfb8b1", "cases": [
+  "tests/integration/family-memory-policy-cutoff.test.ts": { "sourceSha256": "a732a75c073fc2c443d7c32a18e2ddad7758e50d557dc246b362fab70f340320", "cases": [
+    ["Slice 34 Group A — SQL reader policy currentness","latest distinguishes a current result, an empty result and policy denial"],
+    ["Slice 34 Group A — SQL reader policy currentness","links distinguishes a current result, an empty result and policy denial"],
+    ["Slice 34 Group A — SQL reader policy currentness","lock distinguishes a current result, an empty result and policy denial"],
+    ["Slice 34 Group A — SQL reader policy currentness","refuses to release a locked result after the policy that authorized the read expires"],
     ["Slice 34 Group A — policy cutoff versus row-lock wait","refuses a purge whose row lock wait crosses the technical policy cutoff"]
   ] },
   "tests/integration/family-memory.test.ts": { "sourceSha256": "5b537a726b44a95ef55c616b7c14b903e991d67dd73e864ec3c755f58b66ac65", "cases": [
