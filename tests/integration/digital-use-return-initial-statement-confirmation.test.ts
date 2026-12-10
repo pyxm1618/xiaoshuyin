@@ -268,6 +268,15 @@ describe('Digital Use return and confirmation of the original statement over TCP
       const newKey = await f.start(changed);
       expect(newKey.statusCode, newKey.body).toBe(403);
       expect(newKey.json()).toEqual({ code, message: code });
+    } else {
+      const legacy = { targetPersonId: secondTarget!.targetPersonId, expectedCaseVersion: 3 };
+      for (const oldBody of [legacy, { ...legacy, mode: 'INITIAL_PROBLEM_STATEMENT', initialStatementId: f.original.id }]) {
+        const mismatch = await f.start(oldBody, key);
+        expect(mismatch.statusCode, mismatch.body).toBe(409);
+        expect(mismatch.json()).toEqual({ code, message: 'Idempotency payload mismatch' });
+        expect((await f.start({ ...oldBody, targetPersonId: crypto.randomUUID() }, key)).json())
+          .toEqual({ code: 'TARGET_SCOPE_INVALID', message: 'TARGET_SCOPE_INVALID' });
+      }
     }
     const replay = await f.start(input, key);
     expect(replay.statusCode).toBe(200);
@@ -275,10 +284,34 @@ describe('Digital Use return and confirmation of the original statement over TCP
     expect(await storedState()).toEqual(persisted);
   });
 
+  it('preserves a rejected confirmation receipt after a later start under another key', async () => {
+    const f = await fixture(['Pine', 'Cedar']);
+    const [first, second] = f.targets;
+    const key = commandHeaders(f.recovered.token);
+    const staleInput = confirmation(first!.targetPersonId, 2);
+    const stale = await f.start(staleInput, key);
+    expect(stale.statusCode, stale.body).toBe(409);
+    expect(stale.json()).toEqual({ code: 'STALE_CASE_VERSION', message: 'STALE_CASE_VERSION' });
+    expect((await f.start(confirmation(first!.targetPersonId))).statusCode).toBe(200);
+
+    const legacy = { targetPersonId: second!.targetPersonId, expectedCaseVersion: 2 };
+    for (const oldBody of [legacy, { ...legacy, mode: 'INITIAL_PROBLEM_STATEMENT', initialStatementId: f.original.id }]) {
+      const changed = await f.start(oldBody, key);
+      expect(changed.statusCode, changed.body).toBe(409);
+      expect(changed.json()).toEqual({ code: 'IDEMPOTENCY_PAYLOAD_MISMATCH', message: 'Idempotency payload mismatch' });
+    }
+    const replay = await f.start(staleInput, key);
+    expect(replay.json()).toEqual(stale.json());
+    expect(await starts(f.caseId)).toEqual({ nodes: 1, targets: 1, events: 1, audits: 1 });
+  });
+
   it.each([
     { names: ['Pine', 'Cedar'], state: 'AVAILABLE', items: [0, 1], unidentified: false },
     { names: ['Pine', 'Pine', null, 'Cedar'], state: 'AVAILABLE', items: [3], unidentified: true },
     { names: ['Pine', 'Pine', null], state: 'IDENTIFICATION_REQUIRED', items: [], unidentified: true },
+    { names: ['\u200b', '\u034f', '\u3164'], state: 'IDENTIFICATION_REQUIRED', items: [], unidentified: true },
+    { names: ['\u200b', 'A\u0301ni\u200b'], state: 'AVAILABLE', items: [1], unidentified: true },
+    { names: ['Pine', 'Pi\u200bne', 'Cedar'], state: 'AVAILABLE', items: [2], unidentified: true },
     { names: [] as (string | null)[], state: 'UNAVAILABLE', items: [], unidentified: false },
   ])('projects only distinguishable eligible choices for $names', async ({ names, state, items, unidentified }) => {
     const f = await fixture(names);
@@ -295,6 +328,11 @@ describe('Digital Use return and confirmation of the original statement over TCP
       expect(rejected.json().code).toBe('TARGET_SCOPE_INVALID');
     }
     expect(await starts(f.caseId)).toEqual({ nodes: 0, targets: 0, events: 0, audits: 0 });
+    if (names.some((name) => name?.includes('\u200b')) && items.length > 0) {
+      const visible = f.targets[items[0]!]!;
+      expect((await f.read(selected(visible.targetPersonId))).json().actions.state).toBe('VERIFIED');
+      expect((await f.start(confirmation(visible.targetPersonId))).statusCode).toBe(200);
+    }
   });
 
   it('requires actual switch evidence and rejects invalid query or request shape', async () => {

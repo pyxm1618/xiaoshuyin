@@ -28,6 +28,7 @@ import {
   getScenePackageBinding,
   isFamilyMember,
   type CaseRow,
+  type ReservedIdempotency,
   deriveMandatoryDependencyRefs,
   deriveProcessingPersonIds,
   readDigitalUseAssessmentTarget,
@@ -650,6 +651,22 @@ export interface CommandResult {
   etag: string | null;
 }
 
+const CONFIRMED_ASSESSMENT_RECEIPT_CASE = 'confirmedPriorAssessmentCaseId';
+
+function recordAssessmentConfirmationScope(body: unknown, caseId: string | undefined): unknown {
+  if (caseId === undefined) return body;
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    throw new Error('Assessment confirmation receipt must be an object');
+  }
+  return { ...body, [CONFIRMED_ASSESSMENT_RECEIPT_CASE]: caseId };
+}
+
+function publicAssessmentConfirmationReceipt(body: unknown): unknown {
+  if (typeof body !== 'object' || body === null) return body;
+  const { [CONFIRMED_ASSESSMENT_RECEIPT_CASE]: _, ...publicBody } = body as Record<string, unknown>;
+  return publicBody;
+}
+
 async function executeIdempotentBusiness(
   tx: pg.PoolClient,
   input: {
@@ -658,16 +675,19 @@ async function executeIdempotentBusiness(
     caseId: string;
     keyBytes: Buffer;
     slot: IdempotencySlot;
+    confirmedAssessmentCaseId?: string;
   },
   business: () => Promise<CommandResult>
 ): Promise<CommandResult> {
   if (input.slot.kind === 'REPLAY') {
-    const body = input.slot.body as Envelope | null;
+    const publicBody = input.confirmedAssessmentCaseId === undefined
+      ? input.slot.body : publicAssessmentConfirmationReceipt(input.slot.body);
+    const body = publicBody as Envelope | null;
     return {
       status: input.slot.status,
       body: body?.current
         ? await projectFormulationEnvelope(tx, input.caseId, body)
-        : input.slot.body,
+        : publicBody,
       etag:
         body && typeof body.caseVersion === 'number'
           ? caseVersionEtag(body.caseVersion)
@@ -687,7 +707,7 @@ async function executeIdempotentBusiness(
       commandType: input.commandType as never,
       keyBytes: input.keyBytes,
       status: result.status,
-      body: result.body,
+      body: recordAssessmentConfirmationScope(result.body, input.confirmedAssessmentCaseId),
     });
     return projected;
   } catch (error) {
@@ -710,7 +730,7 @@ async function executeIdempotentBusiness(
         commandType: input.commandType as never,
         keyBytes: input.keyBytes,
         status: typed.statusCode,
-        body,
+        body: recordAssessmentConfirmationScope(body, input.confirmedAssessmentCaseId),
       });
       return { status: typed.statusCode, body, etag: null };
     }
@@ -910,6 +930,34 @@ async function assertAssessmentSourceCaseCompliance(
   }));
 }
 
+function confirmedAssessmentRequestHash(scope: {
+  familyId: string; caseId: string; expectedCaseVersion: number; targetPersonId: string;
+}): string {
+  return requestHash({
+    familyId: scope.familyId,
+    caseId: scope.caseId,
+    expectedCaseVersion: scope.expectedCaseVersion,
+    targetPersonId: scope.targetPersonId,
+    mode: 'CONFIRMED_PRIOR_INITIAL_PROBLEM_STATEMENT',
+  });
+}
+
+export function isConfirmedAssessmentReceiptForCase(
+  receipt: ReservedIdempotency | null,
+  scope: { familyId: string; caseId: string; targetPersonId: string },
+): boolean {
+  if (receipt === null || typeof receipt.response_body !== 'object' || receipt.response_body === null) return false;
+  const body = receipt.response_body as Record<string, unknown>;
+  if (Object.hasOwn(body, CONFIRMED_ASSESSMENT_RECEIPT_CASE)) {
+    return body[CONFIRMED_ASSESSMENT_RECEIPT_CASE] === scope.caseId;
+  }
+  // A successful response from before the internal scope was added includes
+  // the advanced version. Its existing digest still proves the exact mode,
+  // Case and originally bound target without reading or changing the receipt.
+  return receipt.response_status === 200 && isPositiveCaseVersion(body.caseVersion) && body.caseVersion > 1 &&
+    receipt.request_hash === confirmedAssessmentRequestHash({ ...scope, expectedCaseVersion: body.caseVersion - 1 });
+}
+
 function isPositiveCaseVersion(version: unknown): version is number {
   return typeof version === 'number' && Number.isSafeInteger(version) && version > 0;
 }
@@ -988,16 +1036,17 @@ async function startAssessmentAuthoritativeCommand(
     action: 'CASE_START_ASSESSMENT',
   });
 
-  const hash = requestHash({
-    familyId: input.familyId,
-    caseId: input.caseId,
-    expectedCaseVersion: input.expectedCaseVersion,
-    ...(input.digitalUse ? { targetPersonId: input.digitalUse.targetPersonId } : {}),
-    ...(input.digitalUse?.confirmReturnedTarget ? { mode: 'CONFIRMED_PRIOR_INITIAL_PROBLEM_STATEMENT' } : {}),
-    ...(input.digitalUse?.initialStatementId === undefined
-      ? {}
-      : { mode: 'INITIAL_PROBLEM_STATEMENT', initialStatementId: input.digitalUse.initialStatementId }),
-  });
+  const hash = input.digitalUse?.confirmReturnedTarget
+    ? confirmedAssessmentRequestHash({ ...input, targetPersonId: input.digitalUse.targetPersonId })
+    : requestHash({
+        familyId: input.familyId,
+        caseId: input.caseId,
+        expectedCaseVersion: input.expectedCaseVersion,
+        ...(input.digitalUse ? { targetPersonId: input.digitalUse.targetPersonId } : {}),
+        ...(input.digitalUse?.initialStatementId === undefined
+          ? {}
+          : { mode: 'INITIAL_PROBLEM_STATEMENT', initialStatementId: input.digitalUse.initialStatementId }),
+      });
   const keyBytes = caseIdempotencyKeyBytes(input.idempotencyKey);
   const slot = await acquireSlot(
     tx,
@@ -1025,6 +1074,7 @@ async function startAssessmentAuthoritativeCommand(
       caseId: input.caseId,
       keyBytes,
       slot,
+      ...(input.digitalUse?.confirmReturnedTarget ? { confirmedAssessmentCaseId: input.caseId } : {}),
     },
     async () => {
       await lockFamily(tx, input.familyId);

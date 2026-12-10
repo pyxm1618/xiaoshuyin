@@ -90,6 +90,7 @@ import { toHttpError } from '../plugins/error-handler.js';
 import {
   assertAssessmentCaseTargetCompliance,
   isAssessmentCaseComplianceDenial,
+  isConfirmedAssessmentReceiptForCase,
   requireReturnedAssessmentBasis,
   startAssessmentInTransaction,
   type CommandResult,
@@ -222,6 +223,12 @@ function hasErrorCode(error: unknown, ...codes: string[]): boolean {
     typeof error.code === 'string' && codes.includes(error.code);
 }
 
+function assessmentNameKey(name: string): string {
+  // Keep the recorded spelling for display. Comparison ignores characters that
+  // cannot, on their own, distinguish one choice from another.
+  return name.replace(/[\p{Default_Ignorable_Code_Point}\p{C}]/gu, '').normalize('NFKC').trim().toLowerCase();
+}
+
 async function readAssessmentCandidates(
   tx: pg.PoolClient,
   scope: { actor: DigitalUseActor; familyId: string },
@@ -246,7 +253,7 @@ async function readAssessmentCandidates(
       await assertAssessmentCaseTargetCompliance(tx, personId);
       const policyExpiresAt = await assertAssessmentComplianceRead(tx, actor.personId, personId);
       const names = [...new Set((await readCurrentAssessmentCandidateNames(tx, personId))
-        .map((name) => name.trim()).filter(Boolean))];
+        .filter((name) => /[\p{L}\p{N}\p{P}\p{S}]/u.test(assessmentNameKey(name))))];
       eligible.push({ targetPersonId: personId, names, policyExpiresAt });
     } catch (error) {
       if (personId === selectedPersonId ||
@@ -257,13 +264,12 @@ async function readAssessmentCandidates(
 }
 
 function identifiableAssessmentTargets(candidates: readonly AssessmentCandidate[]) {
-  const nameKey = (name: string) => name.normalize('NFKC').toLowerCase();
   const counts = new Map<string, number>();
   for (const { names } of candidates) {
-    for (const key of new Set(names.map(nameKey))) counts.set(key, (counts.get(key) ?? 0) + 1);
+    for (const key of new Set(names.map(assessmentNameKey))) counts.set(key, (counts.get(key) ?? 0) + 1);
   }
   return candidates.flatMap(({ targetPersonId, names }) =>
-    names.length === 1 && counts.get(nameKey(names[0]!)) === 1
+    names.length === 1 && counts.get(assessmentNameKey(names[0]!)) === 1
       ? [{ targetPersonId, displayName: names[0]! }] : []);
 }
 
@@ -1061,11 +1067,6 @@ export async function startOrResumeDigitalUseAssessment(
       const visibleCase = await getCaseById(tx, input.caseId);
       if (!visibleCase) throw sceneError('CASE_NOT_FOUND', 'Case not found');
       const existingTarget = await readDigitalUseAssessmentTarget(tx, input.caseId);
-      // The original modes reject a changed bound target before idempotency.
-      // Explicit prior-statement confirmation checks its request key first.
-      if (!input.confirmedPriorStatement && existingTarget && existingTarget !== input.targetPersonId) {
-        throw sceneError('TARGET_SCOPE_INVALID');
-      }
       const digitalUse = {
         targetPersonId: input.targetPersonId,
         ...(input.confirmedPriorStatement ? {
@@ -1098,6 +1099,16 @@ export async function startOrResumeDigitalUseAssessment(
           ? input.idempotencyKey
           : null,
       });
+
+      if (!input.confirmedPriorStatement && existingTarget && existingTarget !== input.targetPersonId) {
+        // Old receipts use the original target-first error. A confirmed receipt
+        // on this Case keeps its payload-mismatch contract for current members.
+        if (!isConfirmedAssessmentReceiptForCase(ownerExisting, { ...input, targetPersonId: existingTarget }) ||
+            input.targetPersonId.toLowerCase() === input.actor.personId ||
+            !(await isFamilyMember(tx, input.familyId, input.targetPersonId))) {
+          throw sceneError('TARGET_SCOPE_INVALID');
+        }
+      }
 
       if (ownerExisting !== null) {
         const ownerResult = await startAssessmentInTransaction(tx, {

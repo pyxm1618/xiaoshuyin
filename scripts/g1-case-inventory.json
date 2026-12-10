@@ -4477,7 +4477,7 @@
     ["Slice 13 FAMILY_ALLIANCE canonical runtime","R05: Emotion Regulation 1 records progress without feasibility while other targets keep the gate"],
     ["Slice 13 FAMILY_ALLIANCE canonical runtime","authorizes the manager and independently gates the bound target before writing"]
   ] },
-  "tests/integration/digital-use-return-initial-statement-confirmation.test.ts": { "sourceSha256": "e7158e452af051c2cc36276381444cf0bef358f793789bf3344fda0cc714596d", "cases": [
+  "tests/integration/digital-use-return-initial-statement-confirmation.test.ts": { "sourceSha256": "6ce9611c6dc92f5db420c6a9edb110543560e2bf17196ec30ddf2f8cd82e1211", "cases": [
     ["Digital Use return and confirmation of the original statement over TCP","checks expiry at the actual post-lock release clock and again before sending"],
     ["Digital Use return and confirmation of the original statement over TCP","keeps the wrong-target retry contract in 'CONFIRMED_PRIOR_INITIAL_PROBLEM_STATE…'"],
     ["Digital Use return and confirmation of the original statement over TCP","keeps the wrong-target retry contract in 'INITIAL_PROBLEM_STATEMENT'"],
@@ -4485,9 +4485,13 @@
     ["Digital Use return and confirmation of the original statement over TCP","observes the return read and switch order, read first = false"],
     ["Digital Use return and confirmation of the original statement over TCP","observes the return read and switch order, read first = true"],
     ["Digital Use return and confirmation of the original statement over TCP","offers a target only by request and atomically starts the same Case from the original W2"],
+    ["Digital Use return and confirmation of the original statement over TCP","preserves a rejected confirmation receipt after a later start under another key"],
     ["Digital Use return and confirmation of the original statement over TCP","projects only distinguishable eligible choices for [ 'Pine', 'Cedar' ]"],
     ["Digital Use return and confirmation of the original statement over TCP","projects only distinguishable eligible choices for [ 'Pine', 'Pine', null ]"],
     ["Digital Use return and confirmation of the original statement over TCP","projects only distinguishable eligible choices for [ 'Pine', 'Pine', null, 'Cedar' ]"],
+    ["Digital Use return and confirmation of the original statement over TCP","projects only distinguishable eligible choices for [ 'Pine', 'Pi​ne', 'Cedar' ]"],
+    ["Digital Use return and confirmation of the original statement over TCP","projects only distinguishable eligible choices for [ '​', 'Áni​' ]"],
+    ["Digital Use return and confirmation of the original statement over TCP","projects only distinguishable eligible choices for [ '​', '͏', 'ㅤ' ]"],
     ["Digital Use return and confirmation of the original statement over TCP","projects only distinguishable eligible choices for []"],
     ["Digital Use return and confirmation of the original statement over TCP","requires actual switch evidence and rejects invalid query or request shape"],
     ["Digital Use return and confirmation of the original statement over TCP","revalidates the selected name and excludes an outside Family"],
