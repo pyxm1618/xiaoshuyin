@@ -23,6 +23,7 @@ import {
   CaseResponse,
   CaseListResponse,
   CaseReturnSummaryResponse,
+  CaseReturnSummaryQuery,
   SwitchPrimaryCaseRequest,
   SwitchPrimaryCaseResponse,
   ErrorSchema,
@@ -59,7 +60,7 @@ import { requireCurrentFamily } from '../family-context.js';
 import { readIdempotencyKey } from '../idempotency.js';
 import { isKnownAuthorizationDenial, requireFamilyAction } from '../authz.js';
 import { toHttpError } from '../plugins/error-handler.js';
-import { readAuthorizedSceneInTransaction } from '../services/digital-use-assessment.js';
+import { readAuthorizedSceneInTransaction, readReturnedAssessmentConfirmation } from '../services/digital-use-assessment.js';
 import {
   lockCurrentProblemFormulationForRead,
   readCurrentFormulationDisclosure,
@@ -578,17 +579,20 @@ export function registerCaseRoutes(
         tags: CASE_TAG,
         security: BEARER_SECURITY,
         params: CaseIdParams,
+        querystring: CaseReturnSummaryQuery,
         response: {
           200: CaseReturnSummaryResponse,
           401: ErrorSchema,
           404: CaseDetailNotFound,
           409: CaseReturnConflictError,
+          422: ErrorSchema,
           500: ErrorSchema,
         },
       },
     },
     async (req, reply: FastifyReply) => {
       const caseId = (req.params as { id: string }).id;
+      const query = CaseReturnSummaryQuery.parse(req.query);
       try {
         const released = await withAuthorizedCaseRead({
           pool,
@@ -609,6 +613,10 @@ export function registerCaseRoutes(
               familyId,
               caseId: caseRow.id,
             });
+            const assessment = query.include === 'ASSESSMENT_START_CONFIRMATION'
+              ? await readReturnedAssessmentConfirmation(ctx, query.targetPersonId?.toLowerCase())
+              : null;
+            ctx.registerNonProtectedExpiry(assessment?.expiresAt);
             const { releaseAt } = await ctx.sampleReleaseClock();
             const formulationDisclosure = await readCurrentFormulationDisclosure(tx, {
               caseId: caseRow.id,
@@ -648,16 +656,19 @@ export function registerCaseRoutes(
                     }
                   : { state: 'UNAVAILABLE' as const },
               comparison: { state: 'UNKNOWN' as const },
-              actions: { state: 'UNKNOWN' as const },
+              actions: assessment?.actions ?? { state: 'UNKNOWN' as const },
+              ...(assessment?.assessmentTargetChoices === undefined ? {}
+                : { assessmentTargetChoices: assessment.assessmentTargetChoices }),
               safety: { state: 'UNAVAILABLE' as const },
               support: { state: 'UNAVAILABLE' as const },
             });
             return {
               body,
               sessionExpiresAt: ctx.tokenPayload.exp * 1000,
-              sourceExpiresAt: formulationDisclosure.state === 'AVAILABLE'
-                ? formulationDisclosure.earliestEvidenceExpiry?.getTime() ?? null
-                : null,
+              sourceExpiresAt: [
+                assessment?.expiresAt,
+                formulationDisclosure.state === 'AVAILABLE' ? formulationDisclosure.earliestEvidenceExpiry : null,
+              ].flatMap((expiry) => expiry ? [expiry.getTime()] : []).sort((a, b) => a - b)[0] ?? null,
             };
           },
         });

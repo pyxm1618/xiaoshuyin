@@ -318,6 +318,9 @@ export const StartDigitalUseAssessmentRequest = z.union([
     mode: z.literal('INITIAL_PROBLEM_STATEMENT'),
     initialStatementId: z.string().uuid(),
   }),
+  LegacyAssessmentStartRequest.extend({
+    mode: z.literal('CONFIRMED_PRIOR_INITIAL_PROBLEM_STATEMENT'),
+  }),
 ]);
 export type StartDigitalUseAssessmentRequestType =
   z.infer<typeof StartDigitalUseAssessmentRequest>;
@@ -406,6 +409,11 @@ export const DigitalUseApiError = z.union([
 ]);
 export type DigitalUseApiErrorType = z.infer<typeof DigitalUseApiError>;
 
+
+export const AssessmentStartConflictError = z.union([
+  ...DigitalUseApiError.options,
+  z.strictObject({ code: z.literal('CASE_CLOSED'), message: z.string() }),
+]);
 
 export const AssessmentStartValidationError = z.union([
   ...DigitalUseApiError.options,

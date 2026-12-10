@@ -27,6 +27,9 @@ import {
   hasA2001FirstAnswerLink,
   insertA2001FirstAnswerLink,
   isFamilyMember,
+  lockFamilyAssessmentCandidateIds,
+  readCurrentAssessmentCandidateNames,
+  sampleDatabaseReleaseClock,
   readDigitalUseAssessmentTarget,
   insertDigitalUseAssessmentTarget,
   getScenePackageBinding,
@@ -68,6 +71,8 @@ import {
 } from '@xiaoshuyin/scenes/digital-use';
 import {
   A2001ChoiceResponse,
+  type CaseReturnActionsSummaryType,
+  type CaseReturnAssessmentTargetChoicesType,
   type DigitalUseNodeContentResponseType,
   type DigitalUseNodeResponseType,
   type DigitalUseRecoveryType,
@@ -77,11 +82,19 @@ import {
 import { assertIdentityContextMatches, setFamilyContext, withRlsTransaction } from '../db/tx.js';
 import { isKnownAuthorizationDenial, requireFamilyAction } from '../authz.js';
 import { hasAuthenticatedSessionAuthority } from '../auth/account-authority.js';
+import type { AuthorizedCaseReadContext } from '../auth/case-read-release.js';
 import { verifyToken, type TokenPayload } from '../auth/session-token.js';
 import { requireCurrentFamily } from '../family-context.js';
 import { runIdempotentCommandInTransaction } from '../idempotency.js';
 import { toHttpError } from '../plugins/error-handler.js';
-import { startAssessmentInTransaction, type CommandResult } from './problem-formulations.js';
+import {
+  assertAssessmentCaseTargetCompliance,
+  isAssessmentCaseComplianceDenial,
+  isConfirmedAssessmentReceiptForCase,
+  requireReturnedAssessmentBasis,
+  startAssessmentInTransaction,
+  type CommandResult,
+} from './problem-formulations.js';
 import {
   familyAllianceTargetIdentity,
   legacyEr1ProgressAvailableSince,
@@ -106,6 +119,7 @@ export interface StartDigitalUseAssessmentInput {
   readonly expectedCaseVersion: number;
   readonly idempotencyKey: string;
   readonly initialStatementId?: string;
+  readonly confirmedPriorStatement?: boolean;
 }
 
 const DIGITAL_USE_ASSESSMENT_FEATURE = createServerFeatureDescriptor({
@@ -178,7 +192,7 @@ export async function assertAssessmentCompliance(
 /** The existing processing decision without taking write-path authority locks. */
 async function assertAssessmentComplianceRead(
   tx: pg.PoolClient, actorPersonId: string, targetPersonId: string
-): Promise<void> {
+): Promise<Date | null> {
   const snapshot = await loadComplianceEvaluationSnapshot(drizzle(tx), tx, {
     descriptor: DIGITAL_USE_ASSESSMENT_FEATURE,
     processingCategory: 'ASSESSMENT',
@@ -194,6 +208,153 @@ async function assertAssessmentComplianceRead(
   );
   if (result.gate !== 'ALLOW') {
     throw sceneError('COMPLIANCE_BLOCKED', result.reasonCode ?? 'COMPLIANCE_BLOCKED');
+  }
+  return result.effectiveUntil === null ? null : new Date(result.effectiveUntil);
+}
+
+type AssessmentCandidate = {
+  targetPersonId: string;
+  names: readonly string[];
+  policyExpiresAt: Date | null;
+};
+
+function hasErrorCode(error: unknown, ...codes: string[]): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error &&
+    typeof error.code === 'string' && codes.includes(error.code);
+}
+
+function assessmentNameKey(name: string): string {
+  // Keep the recorded spelling for display. Comparison ignores characters that
+  // cannot distinguish one choice from another, including the blank Braille cell.
+  return name.replace(/[\p{Default_Ignorable_Code_Point}\p{C}\u2800]/gu, '').normalize('NFKC').trim().toLowerCase();
+}
+
+async function readAssessmentCandidates(
+  tx: pg.PoolClient,
+  scope: { actor: DigitalUseActor; familyId: string },
+  selectedPersonId?: string,
+): Promise<AssessmentCandidate[]> {
+  const { actor, familyId } = scope;
+  await requireFamilyAction(tx, {
+    ...actor, familyId, action: 'FAMILY_READ', purpose: 'FAMILY_MANAGEMENT',
+    resource: { type: 'FAMILY', familyId },
+  });
+  const candidates = await lockFamilyAssessmentCandidateIds(tx, familyId, actor.personId);
+  // Member profile corrections lock this same current processing row before
+  // replacing a name. The Family fence also protects the Consent chain.
+  for (const personId of [...new Set([actor.personId, ...candidates])].sort()) {
+    await getComplianceProfileForUpdate(tx, personId);
+  }
+  await lockComplianceFeatureEvaluationBasis(tx, DIGITAL_USE_ASSESSMENT_FEATURE);
+
+  const eligible: AssessmentCandidate[] = [];
+  for (const personId of candidates) {
+    try {
+      await assertAssessmentCaseTargetCompliance(tx, personId);
+      const policyExpiresAt = await assertAssessmentComplianceRead(tx, actor.personId, personId);
+      const names = [...new Set((await readCurrentAssessmentCandidateNames(tx, personId))
+        .filter((name) => /[\p{L}\p{N}\p{P}\p{S}]/u.test(assessmentNameKey(name))))];
+      eligible.push({ targetPersonId: personId, names, policyExpiresAt });
+    } catch (error) {
+      if (personId === selectedPersonId ||
+          !(isAssessmentCaseComplianceDenial(error) || hasErrorCode(error, 'COMPLIANCE_BLOCKED'))) throw error;
+    }
+  }
+  return eligible;
+}
+
+function identifiableAssessmentTargets(candidates: readonly AssessmentCandidate[]) {
+  const counts = new Map<string, number>();
+  for (const { names } of candidates) {
+    for (const key of new Set(names.map(assessmentNameKey))) counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return candidates.flatMap(({ targetPersonId, names }) =>
+    names.length === 1 && counts.get(assessmentNameKey(names[0]!)) === 1
+      ? [{ targetPersonId, displayName: names[0]! }] : []);
+}
+
+function candidatesAt(candidates: readonly AssessmentCandidate[], when: Date) {
+  return candidates.filter(({ policyExpiresAt }) => policyExpiresAt === null || when < policyExpiresAt);
+}
+
+async function assertUnstartedDigitalUseProjection(
+  tx: pg.PoolClient, caseId: string
+): Promise<void> {
+  const target = await readDigitalUseAssessmentTarget(tx, caseId);
+  const binding = await getScenePackageBinding(tx, caseId);
+  if (Boolean(binding) !== Boolean(target)) {
+    throw new Error('Inconsistent prior Assessment target and A1001 projection');
+  }
+  if (target || binding) throw sceneError('TRACEABLE_PROBLEM_STATEMENT_REQUIRED');
+}
+
+export async function readReturnedAssessmentConfirmation(
+  context: AuthorizedCaseReadContext,
+  selectedPersonId?: string,
+): Promise<{
+  actions: CaseReturnActionsSummaryType;
+  assessmentTargetChoices?: CaseReturnAssessmentTargetChoicesType;
+  expiresAt: Date | null;
+}> {
+  const { tx, actor, familyId, caseRow } = context;
+  const scope = { actor, familyId, caseId: caseRow.id };
+  const unavailable = {
+    actions: { state: 'UNKNOWN' as const },
+    ...(selectedPersonId === undefined ? { assessmentTargetChoices: { state: 'UNAVAILABLE' as const } } : {}),
+    expiresAt: null,
+  };
+  try {
+    await requireReturnedAssessmentBasis(tx, scope, caseRow,
+      () => assertUnstartedDigitalUseProjection(tx, caseRow.id));
+    const candidates = await readAssessmentCandidates(tx, scope, selectedPersonId);
+    const { releaseAt } = await context.sampleReleaseClock();
+    const current = candidatesAt(candidates, releaseAt);
+    const items = identifiableAssessmentTargets(current);
+    const deadlines = current.flatMap(({ policyExpiresAt }) => policyExpiresAt === null ? [] : [policyExpiresAt]);
+    const expiresAt = deadlines.sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
+    if (selectedPersonId !== undefined) {
+      if (!items.some(({ targetPersonId }) => targetPersonId === selectedPersonId)) return unavailable;
+      return {
+        actions: {
+          state: 'VERIFIED',
+          items: [{
+            actionCode: 'CASE_START_ASSESSMENT', decision: 'ALLOWED',
+            target: {
+              operationId: 'startDigitalUseAssessment', parameters: { id: caseRow.id },
+              expectedCaseVersion: caseRow.version,
+            },
+          }],
+        },
+        expiresAt,
+      };
+    }
+
+    const hasUnidentifiedChoices = items.length < current.length;
+    const assessmentTargetChoices = items.length > 0
+      ? { state: 'AVAILABLE' as const, items, hasUnidentifiedChoices }
+      : hasUnidentifiedChoices ? { state: 'IDENTIFICATION_REQUIRED' as const } : { state: 'UNAVAILABLE' as const };
+    return { actions: unavailable.actions, assessmentTargetChoices, expiresAt };
+  } catch (error) {
+    if (isKnownAuthorizationDenial(error) || isAssessmentCaseComplianceDenial(error) ||
+        hasErrorCode(error, 'CASE_NOT_FOUND', 'TRACEABLE_PROBLEM_STATEMENT_REQUIRED', 'COMPLIANCE_BLOCKED')) {
+      return unavailable;
+    }
+    throw error;
+  }
+}
+
+async function confirmReturnedAssessmentTarget(
+  tx: pg.PoolClient, input: StartDigitalUseAssessmentInput
+): Promise<void> {
+  const candidates = await readAssessmentCandidates(tx, input, input.targetPersonId);
+  const { releaseAt } = await sampleDatabaseReleaseClock(tx);
+  const current = candidatesAt(candidates, releaseAt);
+  if (candidates.some(({ targetPersonId }) => targetPersonId === input.targetPersonId) &&
+      !current.some(({ targetPersonId }) => targetPersonId === input.targetPersonId)) {
+    throw sceneError('COMPLIANCE_BLOCKED');
+  }
+  if (!identifiableAssessmentTargets(current).some(({ targetPersonId }) => targetPersonId === input.targetPersonId)) {
+    throw sceneError('TARGET_SCOPE_INVALID');
   }
 }
 
@@ -920,18 +1081,22 @@ export async function startOrResumeDigitalUseAssessment(
       const visibleCase = await getCaseById(tx, input.caseId);
       if (!visibleCase) throw sceneError('CASE_NOT_FOUND', 'Case not found');
       const existingTarget = await readDigitalUseAssessmentTarget(tx, input.caseId);
-      if (existingTarget && existingTarget !== input.targetPersonId) throw sceneError('TARGET_SCOPE_INVALID');
-
       const digitalUse = {
         targetPersonId: input.targetPersonId,
+        ...(input.confirmedPriorStatement ? {
+          returnConfirmation: {
+            assertUnstartedProjection: assertUnstartedDigitalUseProjection,
+            confirmTarget: (client: pg.PoolClient) => confirmReturnedAssessmentTarget(client, input),
+          },
+        } : {}),
         ...(input.initialStatementId === undefined ? {} : { initialStatementId: input.initialStatementId }),
         initializeScene: (client: pg.PoolClient, carrier: EvidenceRef) => ensureA1001(client, input, carrier),
         bindTarget: async (client: pg.PoolClient) => {
-          if (
-            !(await isFamilyMember(client, input.familyId, input.targetPersonId)) ||
-            input.targetPersonId === input.actor.personId
-          ) throw sceneError('TARGET_SCOPE_INVALID');
-          await assertAssessmentCompliance(client, input.actor.personId, input.targetPersonId);
+          if (!input.confirmedPriorStatement) {
+            if (!(await isFamilyMember(client, input.familyId, input.targetPersonId)) ||
+                input.targetPersonId === input.actor.personId) throw sceneError('TARGET_SCOPE_INVALID');
+            await assertAssessmentCompliance(client, input.actor.personId, input.targetPersonId);
+          }
           await insertDigitalUseAssessmentTarget(
             client, input.caseId, input.familyId, input.targetPersonId, input.actor.personId
           );
@@ -952,6 +1117,16 @@ export async function startOrResumeDigitalUseAssessment(
           : null,
       });
 
+      if (!input.confirmedPriorStatement && existingTarget && existingTarget !== input.targetPersonId) {
+        // Old receipts use the original target-first error. A confirmed receipt
+        // on this Case keeps its payload-mismatch contract for current members.
+        if (!isConfirmedAssessmentReceiptForCase(ownerExisting, { ...input, targetPersonId: existingTarget }) ||
+            input.targetPersonId.toLowerCase() === input.actor.personId ||
+            !(await isFamilyMember(tx, input.familyId, input.targetPersonId))) {
+          throw sceneError('TARGET_SCOPE_INVALID');
+        }
+      }
+
       if (ownerExisting !== null) {
         const ownerResult = await startAssessmentInTransaction(tx, {
           actor: input.actor,
@@ -967,8 +1142,8 @@ export async function startOrResumeDigitalUseAssessment(
           await requireDigitalUseAssessmentTarget(tx, input.caseId, input.targetPersonId));
       }
 
-      if (visibleCase.phase === 'INTAKE') {
-        await assertOrdinaryProgressionAllowedRaw(tx, { caseId: input.caseId });
+      if (visibleCase.phase === 'INTAKE' || input.confirmedPriorStatement) {
+        if (!input.confirmedPriorStatement) await assertOrdinaryProgressionAllowedRaw(tx, { caseId: input.caseId });
 
         const ownerResult = await startAssessmentInTransaction(tx, {
           actor: input.actor,
@@ -980,7 +1155,7 @@ export async function startOrResumeDigitalUseAssessment(
         });
         if (ownerResult.status !== 200) {
           const concurrentTarget = await readDigitalUseAssessmentTarget(tx, input.caseId);
-          if (concurrentTarget && concurrentTarget !== input.targetPersonId) {
+          if (!input.confirmedPriorStatement && concurrentTarget && concurrentTarget !== input.targetPersonId) {
             throw sceneError('TARGET_SCOPE_INVALID');
           }
           // Preserve the Slice 8 owner's original idempotent 4xx result and do
