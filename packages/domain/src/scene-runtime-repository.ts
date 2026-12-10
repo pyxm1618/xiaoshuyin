@@ -145,6 +145,41 @@ export async function getAssessmentInitialStatement(tx: Tx, familyId: string, ca
   return rows[0] ?? null;
 }
 
+/** Pin rows that can join or leave the active CASE processing set. */
+export async function lockAssessmentCaseParticipantPersonIds(tx: Tx, caseId: string): Promise<string[]> {
+  const { rows } = await tx.query<{ person_id: string; state: string }>(
+    `SELECT person_id, state FROM case_participants
+      WHERE case_id = $1 AND state IN ('PENDING', 'ACTIVE')
+      ORDER BY id FOR SHARE NOWAIT`,
+    [caseId]
+  );
+  return rows.filter(({ state }) => state === 'ACTIVE').map(({ person_id }) => person_id);
+}
+
+/** Scope switch and prior-start evidence to the already-locked Case. */
+export async function readAssessmentReturnHistory(tx: Tx, familyId: string, caseId: string) {
+  const { rows } = await tx.query<{
+    event_type: 'CASE_PRIMARY_ASSIGNED' | 'CASE_PRIMARY_REVOKED';
+    version: unknown;
+    other_case_id: unknown;
+    primary: unknown;
+    started: boolean;
+  }>(
+    `SELECT event_type, metadata->'version' AS version, metadata->'primary' AS primary,
+            CASE WHEN event_type = 'CASE_PRIMARY_ASSIGNED' THEN metadata->'previousPrimaryCaseId'
+                 ELSE metadata->'newPrimaryCaseId' END AS other_case_id,
+            EXISTS (SELECT 1 FROM case_events started
+                     WHERE started.family_id = $1 AND started.case_id = $2
+                       AND started.event_type = 'CASE_ASSESSMENT_STARTED') AS started
+       FROM case_events
+      WHERE family_id = $1 AND case_id = $2
+        AND event_type IN ('CASE_PRIMARY_ASSIGNED', 'CASE_PRIMARY_REVOKED')
+      ORDER BY metadata->'version' DESC NULLS FIRST, id DESC LIMIT 2`,
+    [familyId, caseId]
+  );
+  return rows;
+}
+
 export async function getScenePackageBinding(
   tx: Tx,
   caseId: string

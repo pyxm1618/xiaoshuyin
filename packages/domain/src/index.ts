@@ -20,6 +20,8 @@ export {
   insertFamilyMember,
   isFamilyMember,
   countFamilyMembers,
+  lockFamilyAssessmentCandidateIds,
+  readCurrentAssessmentCandidateNames,
   getPersonById,
   getMembershipFamilyIds,
   lockBindingGateRows,
