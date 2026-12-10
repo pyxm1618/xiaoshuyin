@@ -1061,6 +1061,11 @@ export async function startOrResumeDigitalUseAssessment(
       const visibleCase = await getCaseById(tx, input.caseId);
       if (!visibleCase) throw sceneError('CASE_NOT_FOUND', 'Case not found');
       const existingTarget = await readDigitalUseAssessmentTarget(tx, input.caseId);
+      // The original modes reject a changed bound target before idempotency.
+      // Explicit prior-statement confirmation checks its request key first.
+      if (!input.confirmedPriorStatement && existingTarget && existingTarget !== input.targetPersonId) {
+        throw sceneError('TARGET_SCOPE_INVALID');
+      }
       const digitalUse = {
         targetPersonId: input.targetPersonId,
         ...(input.confirmedPriorStatement ? {
@@ -1109,9 +1114,6 @@ export async function startOrResumeDigitalUseAssessment(
           await requireDigitalUseAssessmentTarget(tx, input.caseId, input.targetPersonId));
       }
 
-      if (!input.confirmedPriorStatement && existingTarget && existingTarget !== input.targetPersonId) {
-        throw sceneError('TARGET_SCOPE_INVALID');
-      }
       if (visibleCase.phase === 'INTAKE' || input.confirmedPriorStatement) {
         if (!input.confirmedPriorStatement) await assertOrdinaryProgressionAllowedRaw(tx, { caseId: input.caseId });
 

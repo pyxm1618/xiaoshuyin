@@ -69,7 +69,7 @@ describe('Digital Use return and confirmation of the original statement over TCP
     await app?.close();
   });
 
-  async function fixture(names: (string | null)[] = ['Celadon'], returnToCase = true) {
+  async function fixture(names: (string | null)[] = ['Celadon'], returnToCase = true, legacyCreation = false) {
     const loginCode = `return-confirmation-${crypto.randomUUID()}`;
     const parent = await login(client, loginCode);
     const family = await createFamily(client, parent.token, 'return');
@@ -86,7 +86,7 @@ describe('Digital Use return and confirmation of the original statement over TCP
     }
     const post = (url: string, payload: unknown, headers = commandHeaders(parent.token)) =>
       http({ method: 'POST', url, headers, payload });
-    const first = await post('/api/v1/cases', { mode: 'START_PRIMARY' });
+    const first = await post('/api/v1/cases', legacyCreation ? {} : { mode: 'START_PRIMARY' });
     expect(first.statusCode, first.body).toBe(201);
     const caseId = first.json().id as string;
     const casePath = `/api/v1/cases/${caseId}`;
@@ -223,6 +223,58 @@ describe('Digital Use return and confirmation of the original statement over TCP
       confirmedByPersonId: f.recovered.personId, targetPersonId: target.targetPersonId,
     } });
   });
+  it.each([
+    { startMode: 'LEGACY', status: 403, code: 'TARGET_SCOPE_INVALID' },
+    { startMode: 'INITIAL_PROBLEM_STATEMENT', status: 403, code: 'TARGET_SCOPE_INVALID' },
+    { startMode: mode, status: 409, code: 'IDEMPOTENCY_PAYLOAD_MISMATCH' },
+  ])('keeps the wrong-target retry contract in $startMode', async ({ startMode, status, code }) => {
+    const f = await fixture(['Pine', 'Cedar'], startMode === mode, startMode === 'LEGACY');
+    const [firstTarget, secondTarget] = f.targets;
+    expect(firstTarget).toBeDefined();
+    expect(secondTarget).toBeDefined();
+    const input = {
+      targetPersonId: firstTarget!.targetPersonId,
+      expectedCaseVersion: startMode === mode ? 3 : 1,
+      ...(startMode === 'LEGACY' ? {} : { mode: startMode }),
+      ...(startMode === 'INITIAL_PROBLEM_STATEMENT' ? { initialStatementId: f.original.id } : {}),
+    };
+    const key = commandHeaders(f.recovered.token);
+    const started = await f.start(input, key);
+    expect(started.statusCode, started.body).toBe(200);
+
+    async function storedState() {
+      const { rows: [state] } = await admin.query(`SELECT
+        (SELECT jsonb_agg(to_jsonb(c)) FROM cases c WHERE id=$1) AS case,
+        (SELECT jsonb_agg(to_jsonb(c)) FROM digital_use_assessment_context c WHERE case_id=$1) AS targets,
+        (SELECT jsonb_agg(to_jsonb(n) ORDER BY n.id) FROM scene_node_states n WHERE case_id=$1) AS nodes,
+        (SELECT jsonb_agg(to_jsonb(e) ORDER BY e.id) FROM case_events e WHERE case_id=$1) AS events,
+        (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.id) FROM business_audit_events a WHERE resource_id=$1) AS audits,
+        (SELECT jsonb_agg(to_jsonb(m) ORDER BY m.id) FROM dialogue_messages m WHERE case_id=$1) AS messages,
+        (SELECT count(*)::int FROM idempotency_keys WHERE actor_account_id=$2
+          AND command_type='CASE_START_ASSESSMENT') AS receipts`, [f.caseId, f.recovered.accountId]);
+      return state;
+    }
+
+    const persisted = await storedState();
+    expect(persisted.receipts).toBe(1);
+    const changed = { ...input, targetPersonId: secondTarget!.targetPersonId };
+    const retry = await f.start(changed, key);
+    expect(retry.statusCode, retry.body).toBe(status);
+    expect(retry.json()).toEqual({
+      code,
+      message: startMode === mode ? 'Idempotency payload mismatch' : code,
+    });
+    if (startMode !== mode) {
+      const newKey = await f.start(changed);
+      expect(newKey.statusCode, newKey.body).toBe(403);
+      expect(newKey.json()).toEqual({ code, message: code });
+    }
+    const replay = await f.start(input, key);
+    expect(replay.statusCode).toBe(200);
+    expect(replay.json()).toEqual(started.json());
+    expect(await storedState()).toEqual(persisted);
+  });
+
   it.each([
     { names: ['Pine', 'Cedar'], state: 'AVAILABLE', items: [0, 1], unidentified: false },
     { names: ['Pine', 'Pine', null, 'Cedar'], state: 'AVAILABLE', items: [3], unidentified: true },
