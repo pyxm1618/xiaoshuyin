@@ -263,7 +263,6 @@ describe('Slice 35 migration 079 physical authority', () => {
       { policyname: 'referrals_staff_select', cmd: 'SELECT', roles: ['xiaoshuyin_app'] },
       { policyname: 'referrals_staff_update', cmd: 'UPDATE', roles: ['xiaoshuyin_app'] },
       { policyname: 'support_resources_migrator', cmd: 'ALL', roles: ['xiaoshuyin_migrator'] },
-      { policyname: 'support_resources_read', cmd: 'SELECT', roles: ['xiaoshuyin_app'] },
     ]);
 
     const grants = await migrator.query<{
@@ -285,7 +284,7 @@ describe('Slice 35 migration 079 physical authority', () => {
          has_table_privilege('xiaoshuyin_app','public.referrals','DELETE') AS referrals_delete`
     );
     expect(grants.rows[0]).toEqual({
-      support_select: true,
+      support_select: false,
       support_insert: false,
       support_update: false,
       referrals_select: true,
@@ -490,7 +489,7 @@ describe('Slice 35 migration 079 physical authority', () => {
       ).rejects.toMatchObject({ code: '23514', message: 'REFERRAL_TRANSITION_HISTORY_REQUIRED' });
     }
 
-    const beforeRetry = await withRls(fixture, (client) => client.query(
+    const beforeRetry = await withMigratorFamily(fixture.familyId, (client) => client.query(
       `SELECT status, version,
           (SELECT count(*) FROM case_events WHERE metadata ->> 'referralId' = $1::text) AS history_count,
           (SELECT count(*) FROM business_audit_events
@@ -548,8 +547,8 @@ describe('Slice 35 migration 079 physical authority', () => {
     );
     expect(totals.rows[0]).toEqual({
       referrals: '1',
-      events: '1',
-      audits: '1',
+      events: '0',
+      audits: '0',
       idempotency: '1',
       case_version: a.caseVersion,
       case_status: 'OPEN',
@@ -576,7 +575,6 @@ describe('Slice 35 migration 079 physical authority', () => {
     const memberAccess = await withRls({ ...member, familyId: a.familyId }, (client) =>
       client.query(
         `SELECT EXISTS (SELECT 1 FROM referrals WHERE id = $1) AS can_read_referral,
-                EXISTS (SELECT 1 FROM support_resources) AS can_read_resource,
                 app.referral_resource_current($2, $3) AS resource_current`,
         [
           referralId,
@@ -587,30 +585,14 @@ describe('Slice 35 migration 079 physical authority', () => {
     );
     expect(memberAccess.rows).toEqual([{
       can_read_referral: false,
-      can_read_resource: false,
       resource_current: false,
     }]);
 
-    const resourcesA = await withRls(a, (client) =>
-      client.query<{ resource_id: string; approval_status: string }>(
-        `SELECT resource_id, approval_status FROM support_resources ORDER BY resource_id, resource_version`
-      )
-    );
-    const currentResourceIds = [
-      'approved-current', 'approved-current-alternative', 'approved-provenance',
-      'approved-to-withdraw', 'unverified-source',
-    ].map((key) => referralFixtureResource(key).resourceId).sort();
-    expect(resourcesA.rows).toEqual(currentResourceIds.map((resourceId) => ({
-      resource_id: resourceId,
-      approval_status: 'APPROVED',
-    })));
-
-    const resourcesB = await withRls(b, (client) =>
-      client.query<{ resource_id: string }>(
-        'SELECT resource_id FROM support_resources ORDER BY resource_id'
-      )
-    );
-    expect(resourcesB.rows.map((row) => row.resource_id)).toEqual(currentResourceIds);
+    for (const household of [a, b]) {
+      await expect(withRls(household, (client) =>
+        client.query('SELECT resource_id, contact_path FROM support_resources'),
+      )).rejects.toMatchObject({ code: '42501' });
+    }
 
     const staffDenied = await withRls(a, (client) =>
       client.query<{ authorized: boolean }>(
@@ -656,14 +638,36 @@ describe('Slice 35 migration 079 physical authority', () => {
       [resourceId, resourceVersion]
     ));
     expect((await readAvailability()).rows).toEqual([{ available: true }]);
+    const { rows: [beforeWithdrawal] } = await migrator.query<{ at: Date }>('SELECT clock_timestamp() AS at');
+    expect(beforeWithdrawal?.at).toBeInstanceOf(Date);
 
     await withdrawReferralTestResource(migrator, 'approved-to-withdraw');
 
     expect((await readAvailability()).rows).toEqual([{ available: false }]);
-    const rawWithdrawal = await withRls(fixture, (client) => client.query(
-      'SELECT resource_version FROM support_resources WHERE resource_id = $1 AND resource_version = $2',
-      [resourceId, resourceVersion + 1]
+    const history = await withRls(fixture, (client) => client.query(
+      `SELECT referral_fixture.resource_qualified_at($1, $2, $3) AS formerly_qualified,
+              referral_fixture.resource_qualified_at($1, $2, clock_timestamp()) AS currently_qualified`,
+      [resourceId, resourceVersion, beforeWithdrawal!.at],
     ));
-    expect(rawWithdrawal.rows).toEqual([]);
+    expect(history.rows).toEqual([{ formerly_qualified: true, currently_qualified: false }]);
+
+    const futureKey = 'approved-current-alternative';
+    const future = referralFixtureResource(futureKey);
+    await withdrawReferralTestResource(migrator, futureKey, 3600);
+    const { rows: [successor] } = await migrator.query<{ valid_from: Date }>(
+      'SELECT valid_from FROM support_resources WHERE resource_id = $1 AND resource_version = $2',
+      [future.resourceId, future.resourceVersion + 1],
+    );
+    expect(successor?.valid_from).toBeInstanceOf(Date);
+    const admitted = await withRls(fixture, (client) => referralTestResourceSource(client as pg.PoolClient).resolve({
+      caseId: fixture.caseId, familyId: fixture.familyId,
+      resourceId: future.resourceId, resourceVersion: future.resourceVersion,
+    }));
+    expect(admitted).toMatchObject({ status: 'VERIFIED', resource: { validUntil: successor!.valid_from } });
+
+    await expect(withRls(fixture, (client) => client.query(
+      'SELECT resource_version FROM support_resources WHERE resource_id = $1 AND resource_version = $2',
+      [resourceId, resourceVersion + 1],
+    ))).rejects.toMatchObject({ code: '42501' });
   });
 });

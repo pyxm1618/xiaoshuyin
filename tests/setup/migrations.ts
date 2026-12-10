@@ -124,7 +124,8 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
     ['referrals_staff_select', 'referrals', 'PERMISSIVE', ['xiaoshuyin_app'], 'SELECT'],
     ['referrals_staff_update', 'referrals', 'PERMISSIVE', ['xiaoshuyin_app'], 'UPDATE'],
     ['support_resources_migrator', 'support_resources', 'PERMISSIVE', ['xiaoshuyin_migrator'], 'ALL'],
-    ['support_resources_read', 'support_resources', 'PERMISSIVE', ['xiaoshuyin_app'], 'SELECT'],
+    ['audit_referral_history_scope', 'business_audit_events', 'RESTRICTIVE', ['xiaoshuyin_app'], 'SELECT'],
+    ['case_events_referral_history_scope', 'case_events', 'RESTRICTIVE', ['xiaoshuyin_app'], 'SELECT'],
   ] as const;
   const expectedPublicationUsePolicies = [
     ['professional_publication_use_read', 'professional_knowledge_versions', 'SELECT', 'PERMISSIVE'],

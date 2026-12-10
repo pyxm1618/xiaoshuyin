@@ -98,6 +98,11 @@ export type ReferralEvidenceResolution =
  * A locator or a remote observation without this guarantee cannot admit use.
  */
 export interface ReferralEvidenceSource {
+  /** Resolve only eligibility metadata and pin the exact use permission before reading protected evidence. */
+  resolveProcessingScope(request: ReferralEvidenceRequest): Promise<
+    | { readonly status: 'VERIFIED'; readonly subjectPersonId: string | null }
+    | { readonly status: 'INVALID' | 'UNAVAILABLE' }
+  >;
   resolve(request: ReferralEvidenceRequest): Promise<ReferralEvidenceResolution>;
 }
 
@@ -399,56 +404,17 @@ interface SupportResourceDbRow {
   valid_until: Date | null;
 }
 
-/**
- * The resource owner takes the transaction lock before checking the effective
- * revision. Read the immutable projection after the lock has been acquired.
- */
-async function readCurrentSupportResource(
-  reader: ReferralQuery,
-  input: { resourceId: string; resourceVersion: number }
-): Promise<SupportResourceDbRow | null> {
-  const parameters = [input.resourceId, input.resourceVersion];
-  const { rows: currentRows } = await reader.query(
-    'SELECT app.referral_resource_current($1::uuid, $2::integer) AS current',
-    parameters
-  );
-  const current = currentRows[0]?.current;
-  if (typeof current !== 'boolean') {
-    throw new Error('Referral resource currentness check returned an invalid result');
-  }
-  if (!current) return null;
-
-  const { rows } = await reader.query(
-    `SELECT resource_id, resource_version, provenance,
-            source_id, source_record_id, source_record_version, approval_ref,
-            display_name, contact_path, applicable_audience, applicable_region,
-            applicable_purpose, content_hash, valid_from, valid_until
-       FROM support_resources
-      WHERE resource_id = $1 AND resource_version = $2
-        AND approval_status = 'APPROVED'
-        AND valid_from <= clock_timestamp()
-        AND (valid_until IS NULL OR valid_until > clock_timestamp())`,
-    parameters
-  );
-  const row = (rows[0] as unknown as SupportResourceDbRow | undefined) ?? null;
-  return row && row.content_hash === hashPayload(resourceContent(row)) ? row : null;
-}
-
 async function requireCurrentSupportResource(
   reader: ReferralQuery,
-  input: { resourceId: string; resourceVersion: number; expectedContentHash?: string }
-): Promise<SupportResourceDbRow> {
-  const row = await readCurrentSupportResource(reader, input);
-  if (
-    !row ||
-    (input.expectedContentHash !== undefined && row.content_hash !== input.expectedContentHash)
-  ) {
-    throw referralError(
-      'REFERRAL_RESOURCE_UNAVAILABLE',
-      'Support resource version is not currently available'
-    );
+  input: { resourceId: string; resourceVersion: number; expectedContentHash: string },
+): Promise<void> {
+  const { rows } = await reader.query(
+    'SELECT app.referral_resource_projection_matches($1, $2, $3) AS matches',
+    [input.resourceId, input.resourceVersion, input.expectedContentHash],
+  );
+  if (rows[0]?.matches !== true) {
+    throw referralError('REFERRAL_RESOURCE_UNAVAILABLE', 'Support resource projection is not current');
   }
-  return row;
 }
 
 export interface ReferralResourceFact {
@@ -560,18 +526,23 @@ export function createPersistedReferralResourceSource(
   options: {
     readonly provenance: 'APPROVED' | 'TEST';
     readonly resolveAdmission: (input: ReferralResourceSourceInput) => Promise<ReferralResourceAdmission | null>;
+    readonly readProjection: (input: ReferralResourceSourceInput) => Promise<SupportResourceDbRow | null>;
   }
 ): ReferralResourceSource {
   return {
     async resolve(input): Promise<ReferralResourceResolution> {
-      const row = await readCurrentSupportResource(reader, input);
-      if (!row) return { status: 'UNAVAILABLE' };
+      const { rows: [current] } = await reader.query(
+        'SELECT app.referral_resource_current($1, $2) AS available',
+        [input.resourceId, input.resourceVersion],
+      );
+      if (current?.available !== true) return { status: 'UNAVAILABLE' };
+      const admission = await options.resolveAdmission(input);
+      if (!admission) return { status: 'UNAVAILABLE' };
+      const row = await options.readProjection(input);
+      if (!row || row.content_hash !== hashPayload(resourceContent(row))) return { status: 'UNAVAILABLE' };
       if (row.provenance !== options.provenance) {
         return { status: 'DENIED' };
       }
-      const admission = await options.resolveAdmission(input);
-      if (!admission) return { status: 'UNAVAILABLE' };
-
       const resource = toResourceFact(row);
       const { approval, scope } = admission;
       if (
@@ -594,18 +565,18 @@ export function createPersistedReferralResourceSource(
         return { status: 'DENIED' };
       }
 
-      const approvalExpiry = approval.validUntil;
-      const resourceExpiry = resource.validUntil;
-      return {
-        status: 'VERIFIED',
-        resource: {
-          ...resource,
-          validUntil:
-            approvalExpiry !== null && (resourceExpiry === null || approvalExpiry < resourceExpiry)
-              ? approvalExpiry
-              : resourceExpiry,
-        },
-      };
+      const { rows: [window] } = await reader.query(
+        'SELECT app.referral_resource_successor_at($1, $2) AS successor_at',
+        [input.resourceId, input.resourceVersion],
+      );
+      const successorAt = window?.successor_at;
+      if (successorAt !== null && !(successorAt instanceof Date)) {
+        throw new Error('Referral resource successor returned an invalid release boundary');
+      }
+      const validUntil = [approval.validUntil, resource.validUntil, successorAt]
+        .filter((expiry): expiry is Date => expiry !== null)
+        .reduce<Date | null>((earliest, expiry) => earliest === null || expiry < earliest ? expiry : earliest, null);
+      return { status: 'VERIFIED', resource: { ...resource, validUntil } };
     },
   };
 }
@@ -727,7 +698,7 @@ export function createProductionExceptionSupportSource(
 /** CreateReferral: PROPOSED at version 1 for an exact current resource. */
 export async function createReferral(
   tx: Tx,
-  input: CreateReferralInput & { readonly expectedContentHash?: string }
+  input: CreateReferralInput & { readonly expectedContentHash: string }
 ): Promise<ReferralReceipt> {
   if (
     !isValidLocatorPart(input.caseId) ||
@@ -737,13 +708,7 @@ export async function createReferral(
   ) {
     throw referralError('VALIDATION_ERROR', 'invalid CreateReferral scope');
   }
-  const resource = await requireCurrentSupportResource(tx, {
-    resourceId: input.resourceId,
-    resourceVersion: input.resourceVersion,
-    ...(input.expectedContentHash === undefined
-      ? {}
-      : { expectedContentHash: input.expectedContentHash }),
-  });
+  await requireCurrentSupportResource(tx, input);
   const status: ReferralStatus = 'PROPOSED';
   const { rows } = await tx.query<ReferralDbRow>(
     `INSERT INTO referrals (case_id, family_id, resource_id, resource_version)
@@ -755,7 +720,7 @@ export async function createReferral(
   if (!created) {
     throw referralError('REFERRAL_RESOURCE_UNAVAILABLE', 'Referral was not created');
   }
-  if (created.resource_version !== resource.resource_version) {
+  if (created.resource_version !== input.resourceVersion) {
     throw referralError('REFERRAL_RESOURCE_UNAVAILABLE', 'resource version drifted');
   }
   const metadata = {
@@ -808,12 +773,13 @@ async function advanceReferral(
   }
   const next = nextReferralStatus(current.status, input.command);
   if (input.command === 'ACCEPT') {
+    if (input.expectedContentHash === undefined) {
+      throw referralError('REFERRAL_RESOURCE_UNAVAILABLE', 'Referral resource proof is missing');
+    }
     await requireCurrentSupportResource(tx, {
       resourceId: current.resource_id,
       resourceVersion: current.resource_version,
-      ...(input.expectedContentHash === undefined
-        ? {}
-        : { expectedContentHash: input.expectedContentHash }),
+      expectedContentHash: input.expectedContentHash,
     });
   }
   const occurrenceMetadata =
@@ -891,7 +857,7 @@ async function advanceReferral(
 
 export async function acceptReferral(
   tx: Tx,
-  input: ReferralCommandInput & { readonly expectedContentHash?: string }
+  input: ReferralCommandInput & { readonly expectedContentHash: string }
 ): Promise<ReferralReceipt> {
   return advanceReferral(tx, { ...input, command: 'ACCEPT' });
 }
@@ -979,16 +945,8 @@ export async function markReferralUnreachable(
 export async function readReferralHandoffReference(tx: Tx, current: ReferralRecord): Promise<ReferralEvidenceRef | null> {
   if (current.status !== 'CONNECTED') return null;
   const { rows } = await tx.query<{ evidence: unknown }>(
-    `SELECT metadata -> 'evidence' AS evidence
-       FROM case_events
-      WHERE case_id = $1 AND family_id = $2 AND event_type = 'REFERRAL_CONNECTED'
-        AND metadata @> $3::jsonb`,
-    [current.caseId, current.familyId, JSON.stringify({
-      referralId: current.id,
-      resourceId: current.resourceId,
-      resourceVersion: current.resourceVersion,
-      version: current.version,
-    })],
+    'SELECT app.referral_current_handoff_reference($1, $2, $3, $4) AS evidence',
+    [current.caseId, current.familyId, current.id, current.version],
   );
   const reference = rows[0]?.evidence;
   return rows.length === 1 && isValidEvidenceRef(reference) ? reference : null;

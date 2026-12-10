@@ -351,6 +351,18 @@ async function assertFinding15SecurityDefinerPosture(
       searchPath: 'pg_catalog, pg_temp',
       appExecute: true,
     };
+    expectedDefiners['app.referral_resource_projection_matches'] = {
+      searchPath: 'pg_catalog, pg_temp',
+      appExecute: true,
+    };
+    expectedDefiners['app.referral_resource_successor_at'] = {
+      searchPath: 'pg_catalog, pg_temp',
+      appExecute: true,
+    };
+    expectedDefiners['app.referral_current_handoff_reference'] = {
+      searchPath: 'pg_catalog, pg_temp',
+      appExecute: true,
+    };
   }
 
   await expectPhase4ReviewInventory(client);

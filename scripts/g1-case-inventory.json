@@ -2075,7 +2075,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "0ccde602d4689450109bd7706c6c0d6507a677e402d4885618eedcba645a7030", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "e38fe3559bf68044a792d5f17e2c9a94c7a1d1cca3f312730e83a4eb6bbe5422", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
     ["Migration Execution Atomicity (E1 Finding #16)","deterministic metadata registration failure through real production runner rolls back DDL completely"],
     ["Migration Execution Atomicity (E1 Finding #16)","existing database upgrade preserves 001-003 applied timestamps and transitions legacy rows to LEGACY_BASELINE"],
@@ -2260,7 +2260,7 @@
   "tests/db/problem-formulations-upgrade.test.ts": { "sourceSha256": "841bcc0072fac2126df9ad6199e0d14b714a7cf488219ead9b1bf2f01213557e", "cases": [
     ["slice 8 migration upgrade (populated 001-007)","applies 008 without losing legacy Case/Evidence data"]
   ] },
-  "tests/db/referral.test.ts": { "sourceSha256": "0648c98d47afe98b86ee551514f2874b7c4f345172934c7c693da5a48091b625", "cases": [
+  "tests/db/referral.test.ts": { "sourceSha256": "2b40d627fe99ff2e5388312fc73883287ca5567749da87d884fa2f524be373b7", "cases": [
     ["Slice 35 migration 079 physical authority","admits a non-member Staff actor through real C3 grants without opening Case or household reads"],
     ["Slice 35 migration 079 physical authority","enforces Family-scoped RLS for referrals and resources"],
     ["Slice 35 migration 079 physical authority","enforces the append-only resource history"],
@@ -5651,7 +5651,7 @@
     ["Slice 35 Referral route surface","registers exactly the seven frozen operations"],
     ["Slice 35 Referral route surface","uses strict Staff schemas without prescribing attempt counts"]
   ] },
-  "tests/integration/referral.test.ts": { "sourceSha256": "561707b80fa1066468d58a3c6348cb27df3ba9bcdcba0256c19e484f4c41a01e", "cases": [
+  "tests/integration/referral.test.ts": { "sourceSha256": "11778d6c199d136935768bc362d4b7de6b19542d8c77779839de8ad3b856bd20", "cases": [
     ["Slice 35 Group I user Referral HTTP","allows a currently admitted Referral while Safety Hold keeps the Case unchanged"],
     ["Slice 35 Group I user Referral HTTP","creates, reads, accepts and declines with truthful receipts and ETags"],
     ["Slice 35 Group I user Referral HTTP","decline remains lawful after refusal and does not resurrect or duplicate events"],
@@ -5668,6 +5668,7 @@
     ["Slice 35 Group I user Referral HTTP","rolls back the entire acceptance when business_audit_events rejects its write"],
     ["Slice 35 Group I user Referral HTTP","rolls back the entire acceptance when case_events rejects its write"],
     ["Slice 35 Group I user Referral HTTP","rolls back the entire acceptance when idempotency_keys rejects its write"],
+    ["Slice 35 Group I user Referral HTTP","serializes resource approval and Case applicability revocation in both orders"],
     ["Slice 35 Group I user Referral HTTP","uses the current offer policy and withholds details or replays when policy applicability is unknown"],
     ["Slice 35 Group I user Referral HTTP","waits for current account authority and suppresses a committed receipt after epoch revocation"],
     ["authorizes the Staff Referral endpoint only with current C3 authority for its Case"]

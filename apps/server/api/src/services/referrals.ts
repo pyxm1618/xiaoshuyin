@@ -11,6 +11,9 @@ import {
   REFERRAL_COMMAND,
   ReferralError,
   acceptReferral,
+  acquireIdempotencySlot,
+  caseIdempotencyKeyBytes,
+  completeIdempotency,
   createReferral,
   createProductionExceptionSupportSource,
   createUnavailableReferralResourceSource,
@@ -18,9 +21,11 @@ import {
   getAccountById,
   getCaseForUpdate,
   getReferral,
+  getReservedIdempotency,
   hashPayload,
   listReferralsForCase,
   lockFamilyForPrimaryDecision,
+  lockIdempotencyKey,
   lockFamilyMemberForRead,
   lockPersonForRead,
   lockPersonForReadNowait,
@@ -33,6 +38,7 @@ import {
   type ReferralReceipt,
   type ReferralRecord,
   type ReferralEvidenceRef,
+  type ReferralEvidenceRequest,
   type ReferralEvidenceSource,
   type ReferralOccurrenceProof,
   type ReferralResourceResolution,
@@ -43,11 +49,12 @@ import {
   ReferralReceiptResponse,
   type ReferralReceiptResponseValue,
 } from '../../../../../packages/contracts/src/referral-schemas.js';
+import type { AuthorizedCaseReadContext } from '../auth/case-read-release.js';
 import { hasAuthenticatedSessionAuthority } from '../auth/account-authority.js';
 import { assertIdentityContextMatches, setFamilyContext, withIdentityTransaction } from '../db/tx.js';
 import { requireCurrentFamily } from '../family-context.js';
 import { requireFamilyAction } from '../authz.js';
-import { runIdempotentCommandInTransaction, type CommandOutcome } from '../idempotency.js';
+import type { CommandOutcome } from '../idempotency.js';
 import { toHttpError } from '../plugins/error-handler.js';
 
 const REFERRAL_OFFER = createServerFeatureDescriptor({
@@ -187,6 +194,44 @@ function receiptBody(receipt: ReferralReceipt): ReferralReceiptResponseValue {
   });
 }
 
+async function runReferralCommand(
+  tx: pg.PoolClient,
+  input: {
+    actorAccountId: string;
+    commandType: string;
+    idempotencyKey: string;
+    requestHash: string;
+  },
+  command: () => Promise<{ status: number; body: unknown }>,
+  noChange = false,
+): Promise<CommandOutcome> {
+  const key = {
+    actorAccountId: input.actorAccountId,
+    commandType: input.commandType,
+    keyBytes: caseIdempotencyKeyBytes(input.idempotencyKey),
+  };
+  // Serialize the exact key across Cases, including paths that reserve no row.
+  await lockIdempotencyKey(tx, key.actorAccountId, key.commandType, key.keyBytes.toString('hex'));
+  // The Case lock serializes every writer for this Referral. A repeat refusal
+  // checks an existing key but must leave a fresh key unreserved.
+  if (noChange) {
+    const row = await getReservedIdempotency(tx, { ...key, legacyKeyText: null });
+    if (row) {
+      if (row.response_status === 0) throw httpError('INTERNAL_ERROR', 'Referral receipt is incomplete');
+      if (row.request_hash !== input.requestHash) return { action: 'MISMATCH' };
+      return { action: 'REPLAY', status: row.response_status, body: row.response_body };
+    }
+    return { action: 'EXECUTED', ...await command() };
+  }
+  const slot = await acquireIdempotencySlot(tx, { ...key, requestHash: input.requestHash });
+  if (slot.kind === 'MISMATCH') return { action: 'MISMATCH' };
+  if (slot.kind === 'REPLAY') return { action: 'REPLAY', status: slot.status, body: slot.body };
+  if (slot.kind !== 'OWNED') throw httpError('INTERNAL_ERROR', 'Referral receipt slot unavailable');
+  const response = await command();
+  await completeIdempotency(tx, { ...key, ...response });
+  return { action: 'EXECUTED', ...response };
+}
+
 function commandResult(
   outcome: CommandOutcome,
   input: ReferralCaseInput & { referralId?: string },
@@ -210,18 +255,32 @@ function commandResult(
 }
 
 async function evaluateReferralProcessing(
-  tx: pg.PoolClient, personId: string, descriptor = REFERRAL_OFFER,
+  tx: pg.PoolClient, actorPersonId: string, descriptor = REFERRAL_OFFER, targetPersonId = actorPersonId,
 ) {
-  // This checks the actor's processing policy. Any permission for the
-  // occurrence, other persons or external disclosure belongs to the source.
-  await getComplianceProfileForUpdate(tx, personId);
+  await getComplianceProfileForUpdate(tx, targetPersonId);
   await lockComplianceFeatureEvaluationBasis(tx, descriptor);
   return evaluateComplianceAtTransactionTime(drizzle(tx), tx, {
     descriptor,
-    actorPersonId: personId,
-    targetPersonId: personId,
+    actorPersonId,
+    targetPersonId,
     supportedObligations: [],
   });
+}
+
+async function checkReferralEvidenceProcessing(
+  tx: pg.PoolClient,
+  source: ReferralEvidenceSource,
+  request: ReferralEvidenceRequest,
+  descriptor: typeof REFERRAL_OFFER,
+) {
+  const scope = await source.resolveProcessingScope(request);
+  if (scope.status !== 'VERIFIED') return { kind: scope.status } as const;
+  if (scope.subjectPersonId === null || scope.subjectPersonId === request.actorPersonId) {
+    return { kind: 'ALLOW', expiresAt: Infinity } as const;
+  }
+  const result = await evaluateReferralProcessing(tx, request.actorPersonId, descriptor, scope.subjectPersonId);
+  if (result.gate !== 'ALLOW') return { kind: 'DENIED' } as const;
+  return { kind: 'ALLOW', expiresAt: result.effectiveUntil === null ? Infinity : Date.parse(result.effectiveUntil) } as const;
 }
 
 function offerExpiry(resource: Extract<ReferralResourceResolution, { status: 'VERIFIED' }>['resource'], policyUntil: string | null): number {
@@ -292,10 +351,8 @@ export async function createReferralForCase(
   return withFamilyReferralTransaction(pool, input, 'REFERRAL_CREATE', async (tx, target) => {
     const scope = { caseId: target.id, familyId: target.family_id, resourceId: input.resourceId, resourceVersion: input.resourceVersion };
     const offer = await requireCurrentOffer(tx, input.actor.personId, scope, deps);
-    const outcome = await runIdempotentCommandInTransaction(tx, {
-      accountId: input.actor.accountId,
-      personId: input.actor.personId,
-      purpose: 'FAMILY_MANAGEMENT',
+    const outcome = await runReferralCommand(tx, {
+      actorAccountId: input.actor.accountId,
       commandType: 'REFERRAL_CREATE',
       idempotencyKey: input.idempotencyKey,
       requestHash: hashPayload({ ...scope, command: REFERRAL_COMMAND.CREATE, expectedCaseVersion: input.expectedCaseVersion }),
@@ -330,10 +387,8 @@ async function transitionReferral(
       resourceId: referral.resourceId,
       resourceVersion: referral.resourceVersion,
     }, deps) : null;
-    const outcome = await runIdempotentCommandInTransaction(tx, {
-      accountId: input.actor.accountId,
-      personId: input.actor.personId,
-      purpose: 'FAMILY_MANAGEMENT',
+    const outcome = await runReferralCommand(tx, {
+      actorAccountId: input.actor.accountId,
       commandType: action,
       idempotencyKey: input.idempotencyKey,
       requestHash: hashPayload({ ...scope, command, expectedVersion: input.expectedVersion }),
@@ -344,7 +399,7 @@ async function transitionReferral(
         expectedContentHash: offer.resource.contentHash,
       });
       return { status: 200, body: receiptBody(receipt) };
-    });
+    }, command === 'DECLINE' && referral.status === 'DECLINED');
     return commandResult(outcome, input, command === 'ACCEPT' ? 'ACCEPTED' : 'DECLINED', offer?.expiresAt);
   });
 }
@@ -381,7 +436,7 @@ export type ReferralFactResult =
     } | null }
   | { readonly resultKind: 'UNKNOWN' | 'UNAVAILABLE' | 'DENIED' };
 
-interface ReferralFactInput extends ReferralCaseInput {
+export interface ReferralFactInput extends ReferralCaseInput {
   familyId: string;
   referralId: string;
   expectedVersion: number;
@@ -390,15 +445,13 @@ interface ReferralFactInput extends ReferralCaseInput {
 }
 
 export async function readReferralFacts(
-  pool: pg.Pool,
+  consumer: pg.Pool | AuthorizedCaseReadContext,
   input: ReferralFactInput,
   deps: ReferralServiceDeps = {},
 ): Promise<ReferralFactResult> {
   if (input.action !== 'REFERRAL_READ' || input.purpose !== 'FAMILY_MANAGEMENT') return { resultKind: 'DENIED' };
   try {
-    const result = await withFamilyReferralTransaction(pool, {
-      actor: input.actor, caseId: input.caseId,
-    }, input.action, async (tx, target) => {
+    const run = async (tx: pg.PoolClient, target: CaseRow) => {
       const response = (body: ReferralFactResult, expiresAt?: number) => ({
         status: 200, etag: null, body,
         ...(expiresAt === undefined ? {} : { offerExpiresAt: expiresAt }),
@@ -424,10 +477,16 @@ export async function readReferralFacts(
         if (!current) return response({ resultKind: resource.status === 'UNAVAILABLE' ? 'UNAVAILABLE' : 'UNKNOWN' });
         const evidenceSource = deps.evidenceSource?.(tx);
         if (!evidenceSource) return response({ resultKind: 'UNAVAILABLE' });
-        const evidence = await evidenceSource.resolve({
-          use: 'VERIFY_CURRENT_HANDOFF', reference, referral,
+        const request = {
+          use: 'VERIFY_CURRENT_HANDOFF' as const, reference, referral,
           actorAccountId: input.actor.accountId, actorPersonId: input.actor.personId,
-        });
+        };
+        const processing = await checkReferralEvidenceProcessing(tx, evidenceSource, request, REFERRAL_OFFER);
+        if (processing.kind !== 'ALLOW') {
+          return response({ resultKind: processing.kind === 'INVALID' ? 'UNKNOWN' : processing.kind });
+        }
+        expiresAt = Math.min(expiresAt, processing.expiresAt);
+        const evidence = await evidenceSource.resolve(request);
         if (evidence.status !== 'VERIFIED') {
           return response({ resultKind: evidence.status === 'UNAVAILABLE' ? 'UNAVAILABLE' : 'UNKNOWN' });
         }
@@ -443,7 +502,31 @@ export async function readReferralFacts(
       return response({
         resultKind: 'COMPLETE', fact: { id, status, version, resourceId, resourceVersion, resourceAvailability, handoff },
       }, expiresAt);
-    });
+    };
+
+    if ('tx' in consumer) {
+      const { tx, actor, caseRow, familyId, tokenPayload, registerNonProtectedExpiry } = consumer;
+      if (caseRow.id !== input.caseId || familyId !== input.familyId ||
+          actor.accountId !== input.actor.accountId || actor.personId !== input.actor.personId ||
+          tokenPayload.epoch !== input.actor.sessionEpoch || tokenPayload.exp * 1000 !== input.actor.expiresAt) {
+        return { resultKind: 'DENIED' };
+      }
+      await assertIdentityContextMatches(tx, { ...actor, purpose: input.purpose });
+      // The consumer already holds the account, family, membership and Case
+      // locks. Referral separately authorizes its own action and disclosure.
+      await requireFamilyAction(tx, {
+        ...actor, familyId, caseId: input.caseId, action: input.action, purpose: input.purpose,
+        resource: { type: 'REFERRAL', familyId, caseId: input.caseId },
+      });
+      const result = await run(tx, caseRow);
+      assertReleaseTime(input.actor, result, (await sampleDatabaseReleaseClock(tx)).releaseAt.getTime());
+      if (result.offerExpiresAt !== undefined && Number.isFinite(result.offerExpiresAt)) {
+        registerNonProtectedExpiry(new Date(result.offerExpiresAt));
+      }
+      return result.body;
+    }
+
+    const result = await withFamilyReferralTransaction(consumer, { actor: input.actor, caseId: input.caseId }, input.action, run);
     return result.body as ReferralFactResult;
   } catch (error) {
     if (error instanceof Error && 'statusCode' in error) {
@@ -454,8 +537,8 @@ export async function readReferralFacts(
   }
 }
 
-export async function verifyCurrentHandoff(pool: pg.Pool, input: ReferralFactInput, deps: ReferralServiceDeps = {}) {
-  const result = await readReferralFacts(pool, input, deps);
+export async function verifyCurrentHandoff(consumer: pg.Pool | AuthorizedCaseReadContext, input: ReferralFactInput, deps: ReferralServiceDeps = {}) {
+  const result = await readReferralFacts(consumer, input, deps);
   if (result.resultKind !== 'COMPLETE') return result;
   return result.fact?.handoff
     ? { resultKind: 'VERIFIED' as const, reference: result.fact.handoff, version: result.fact.version }
@@ -511,15 +594,28 @@ export async function recordStaffReferralDecision(
       const referral = await getReferral(tx, scope);
       const source = deps.evidenceSource?.(tx);
       if (!source) throw httpError('DEPENDENCY_UNAVAILABLE', 'Referral evidence source is unavailable');
+      const policy = await evaluateReferralProcessing(tx, personId, REFERRAL_STAFF_EVIDENCE);
+      if (policy.gate !== 'ALLOW') {
+        if (policy.reasonCode === 'COMPLIANCE_POLICY_MISSING' || policy.reasonCode === 'COMPLIANCE_APPLICABILITY_UNKNOWN') {
+          throw httpError('DEPENDENCY_UNAVAILABLE', 'Referral evidence processing policy is unavailable');
+        }
+        throw httpError('FORBIDDEN', 'Referral evidence processing is not authorized');
+      }
       const references = input.command === 'MARK_UNREACHABLE' ? input.references : [input.reference];
       if (references.length === 0) throw httpError('REFERRAL_EVIDENCE_INVALID');
       const proofs: ReferralOccurrenceProof[] = [];
       let evidenceExpiresAt = Infinity;
       const now = (await sampleDatabaseReleaseClock(tx)).releaseAt.getTime();
       for (const reference of references) {
-        const resolved = await source.resolve({
+        const request = {
           use: input.command, reference, referral, actorAccountId: accountId, actorPersonId: personId,
-        });
+        };
+        const processing = await checkReferralEvidenceProcessing(tx, source, request, REFERRAL_STAFF_EVIDENCE);
+        if (processing.kind === 'UNAVAILABLE') throw httpError('DEPENDENCY_UNAVAILABLE');
+        if (processing.kind === 'INVALID') throw httpError('REFERRAL_EVIDENCE_INVALID');
+        if (processing.kind !== 'ALLOW') throw httpError('FORBIDDEN', 'Referral subject processing is not authorized');
+        evidenceExpiresAt = Math.min(evidenceExpiresAt, processing.expiresAt);
+        const resolved = await source.resolve(request);
         if (resolved.status === 'UNAVAILABLE') throw httpError('DEPENDENCY_UNAVAILABLE');
         if (resolved.status !== 'VERIFIED') throw httpError('REFERRAL_EVIDENCE_INVALID');
         const { proof } = resolved;
@@ -531,18 +627,11 @@ export async function recordStaffReferralDecision(
         proofs.push(proof);
       }
 
-      const policy = await evaluateReferralProcessing(tx, personId, REFERRAL_STAFF_EVIDENCE);
-      if (policy.gate !== 'ALLOW') {
-        if (policy.reasonCode === 'COMPLIANCE_POLICY_MISSING' || policy.reasonCode === 'COMPLIANCE_APPLICABILITY_UNKNOWN') {
-          throw httpError('DEPENDENCY_UNAVAILABLE', 'Referral evidence processing policy is unavailable');
-        }
-        throw httpError('FORBIDDEN', 'Referral evidence processing is not authorized');
-      }
       if (policy.effectiveUntil !== null) {
         evidenceExpiresAt = Math.min(evidenceExpiresAt, Date.parse(policy.effectiveUntil));
       }
-      const receipt = await runIdempotentCommandInTransaction(tx, {
-        accountId, personId, purpose: STAFF_REFERRAL_PURPOSE,
+      const receipt = await runReferralCommand(tx, {
+        actorAccountId: accountId,
         commandType: action, idempotencyKey: input.idempotencyKey,
         requestHash: hashPayload({ ...scope, command: input.command, expectedVersion: input.expectedVersion, references }),
       }, async () => {

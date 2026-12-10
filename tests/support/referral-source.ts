@@ -146,7 +146,7 @@ export async function seedReferralResources(client: FixtureWriter): Promise<void
        id uuid PRIMARY KEY, case_id uuid NOT NULL, family_id uuid NOT NULL,
        resource_id uuid NOT NULL, resource_version integer NOT NULL,
        valid_from timestamptz NOT NULL, valid_until timestamptz,
-       use_revoked_at timestamptz
+       use_revoked_at timestamptz, subject_person_id uuid
      );
      CREATE TABLE IF NOT EXISTS referral_fixture.occurrences (
        id uuid PRIMARY KEY, permission_id uuid NOT NULL REFERENCES referral_fixture.occurrence_permissions,
@@ -158,7 +158,48 @@ export async function seedReferralResources(client: FixtureWriter): Promise<void
      GRANT SELECT ON referral_fixture.occurrence_permissions, referral_fixture.occurrences TO xiaoshuyin_app;
      GRANT UPDATE (use_revoked_at) ON referral_fixture.occurrence_permissions TO xiaoshuyin_app;
      GRANT UPDATE (valid_until) ON referral_fixture.resource_approvals TO xiaoshuyin_app;
-     GRANT UPDATE (audience) ON referral_fixture.case_scopes TO xiaoshuyin_app;`
+     GRANT UPDATE (audience) ON referral_fixture.case_scopes TO xiaoshuyin_app;
+     CREATE FUNCTION referral_fixture.resource_projection(
+       p_case_id uuid, p_family_id uuid, p_resource_id uuid, p_resource_version integer
+     ) RETURNS SETOF public.support_resources
+     LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+     AS $$
+       SELECT r.* FROM public.support_resources r
+       JOIN referral_fixture.resource_approvals ap USING (resource_id, resource_version)
+       JOIN referral_fixture.case_scopes s ON s.case_id = p_case_id AND s.family_id = p_family_id
+       WHERE public.app_family_id() = p_family_id
+         AND app.referral_resource_current(p_resource_id, p_resource_version)
+         AND r.resource_id = p_resource_id AND r.resource_version = p_resource_version
+         AND r.provenance = 'TEST' AND r.content_hash = ap.content_hash
+         AND (r.source_id, r.source_record_id, r.source_record_version, r.approval_ref)
+             = (ap.source_id, ap.source_record_id, ap.source_record_version, ap.approval_ref)
+         AND (r.applicable_audience, r.applicable_region, r.applicable_purpose)
+             = (ap.audience, ap.region, ap.purpose)
+         AND (s.audience, s.region, s.purpose) = (ap.audience, ap.region, ap.purpose)
+         AND ap.valid_from <= clock_timestamp()
+         AND (ap.valid_until IS NULL OR ap.valid_until > clock_timestamp())
+       FOR SHARE OF ap, s
+     $$;
+     REVOKE ALL ON FUNCTION referral_fixture.resource_projection(uuid, uuid, uuid, integer) FROM PUBLIC;
+     GRANT EXECUTE ON FUNCTION referral_fixture.resource_projection(uuid, uuid, uuid, integer) TO xiaoshuyin_app;
+     CREATE FUNCTION referral_fixture.resource_qualified_at(
+       p_resource_id uuid, p_resource_version integer, p_occurred_at timestamptz
+     ) RETURNS boolean
+     LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+     AS $$
+       SELECT COALESCE((
+         SELECT r.resource_version = p_resource_version
+           AND r.approval_status = 'APPROVED'
+           AND r.provenance = 'TEST'
+           AND (r.valid_until IS NULL OR r.valid_until > p_occurred_at)
+           FROM public.support_resources r
+          WHERE r.resource_id = p_resource_id AND r.valid_from <= p_occurred_at
+          ORDER BY r.resource_version DESC LIMIT 1
+       ), false)
+     $$;
+     REVOKE ALL ON FUNCTION referral_fixture.resource_qualified_at(uuid, integer, timestamptz) FROM PUBLIC;
+     GRANT EXECUTE ON FUNCTION referral_fixture.resource_qualified_at(uuid, integer, timestamptz) TO xiaoshuyin_app;
+`
   );
 
   for (const resource of referralFixture.resources) await insertResourceFixture(client, resource);
@@ -190,7 +231,7 @@ export async function seedReferralOccurrence(
   client: FixtureWriter,
   scope: {
     caseId: string; familyId: string; referralId: string; resourceId: string; resourceVersion: number;
-    recordedBy: string; kind: 'CONTACT' | 'HANDOFF' | 'SEND_ONLY'; outcome: 'UNKNOWN' | 'CONNECTED' | 'FAILED';
+    recordedBy: string; subjectPersonId?: string; kind: 'CONTACT' | 'HANDOFF' | 'SEND_ONLY'; outcome: 'UNKNOWN' | 'CONNECTED' | 'FAILED';
   },
 ): Promise<{ reference: ReferralEvidenceRef; permissionId: string }> {
   const id = crypto.randomUUID();
@@ -198,8 +239,8 @@ export async function seedReferralOccurrence(
   const { caseId, familyId, referralId, resourceId, resourceVersion, recordedBy, kind, outcome } = scope;
   await client.query(
     `INSERT INTO referral_fixture.occurrence_permissions
-     VALUES ($1, $2, $3, $4, $5, clock_timestamp() - interval '1 minute', NULL, NULL)`,
-    [permissionId, caseId, familyId, resourceId, resourceVersion],
+     VALUES ($1, $2, $3, $4, $5, clock_timestamp() - interval '1 minute', NULL, NULL, $6)`,
+    [permissionId, caseId, familyId, resourceId, resourceVersion, scope.subjectPersonId ?? null],
   );
   await client.query(
     `INSERT INTO referral_fixture.occurrences
@@ -211,9 +252,34 @@ export async function seedReferralOccurrence(
 
 export function referralTestEvidenceSource(tx: pg.PoolClient): ReferralEvidenceSource {
   return {
+    async resolveProcessingScope({ use, reference, referral, actorAccountId }) {
+      if (reference.sourceId !== OCCURRENCE_SOURCE) return { status: 'UNAVAILABLE' };
+      if (reference.recordVersion !== '1' || !/^[a-f0-9-]{36}$/i.test(reference.recordId)) return { status: 'INVALID' };
+      const { rows: [permission] } = await tx.query<{ subject_person_id: string | null }>(
+        `SELECT p.subject_person_id
+           FROM referral_fixture.occurrences e
+           JOIN referral_fixture.occurrence_permissions p ON p.id = e.permission_id
+             AND (p.case_id, p.family_id, p.resource_id, p.resource_version)
+               = (e.case_id, e.family_id, e.resource_id, e.resource_version)
+          WHERE e.id = $1 AND e.referral_id = $2 AND e.case_id = $3
+            AND e.family_id = $4 AND e.resource_id = $5 AND e.resource_version = $6
+            AND (e.recorded_by = $7 OR $8 = 'VERIFY_CURRENT_HANDOFF')
+            AND p.use_revoked_at IS NULL AND p.valid_from <= clock_timestamp()
+            AND (p.valid_until IS NULL OR p.valid_until > clock_timestamp())
+          FOR SHARE OF p`,
+        [reference.recordId, referral.id, referral.caseId, referral.familyId, referral.resourceId,
+          referral.resourceVersion, actorAccountId, use],
+      );
+      if (!permission) return { status: 'INVALID' };
+      return { status: 'VERIFIED', subjectPersonId: permission.subject_person_id };
+    },
     async resolve({ use, reference, referral, actorAccountId }) {
       if (reference.sourceId !== OCCURRENCE_SOURCE) return { status: 'UNAVAILABLE' };
       if (reference.recordVersion !== '1' || !/^[a-f0-9-]{36}$/i.test(reference.recordId)) return { status: 'INVALID' };
+      await tx.query(
+        "SELECT pg_advisory_xact_lock_shared(hashtextextended('REFERRAL_SUPPORT_RESOURCE:' || $1::uuid::text, 0))",
+        [referral.resourceId],
+      );
       const { rows: [row] } = await tx.query<{
         occurred_at: Date; valid_until: Date | null; kind: string; observed_outcome: string;
       }>(
@@ -234,6 +300,7 @@ export function referralTestEvidenceSource(tx: pg.PoolClient): ReferralEvidenceS
            AND (p.valid_until IS NULL OR p.valid_until > clock_timestamp())
            AND ap.valid_from <= e.occurred_at
            AND (ap.valid_until IS NULL OR ap.valid_until > e.occurred_at)
+           AND referral_fixture.resource_qualified_at(e.resource_id, e.resource_version, e.occurred_at)
          FOR SHARE OF p, ap, s`,
         [reference.recordId, referral.id, referral.caseId, referral.familyId, referral.resourceId,
           referral.resourceVersion, actorAccountId, use],
@@ -270,13 +337,15 @@ export async function seedReferralResourceScope(
   );
 }
 
-export async function withdrawReferralTestResource(client: FixtureWriter, key: string): Promise<void> {
+export async function withdrawReferralTestResource(
+  client: FixtureWriter, key: string, startsAfterSeconds = 0,
+): Promise<void> {
   const resource = referralFixtureResource(key);
   await insertResourceFixture(client, {
     ...resource,
     resourceVersion: resource.resourceVersion + 1,
     approvalStatus: 'WITHDRAWN',
-    validFromSeconds: 0,
+    validFromSeconds: startsAfterSeconds,
     validUntilSeconds: null,
   });
 }
@@ -335,6 +404,16 @@ interface FixtureAdmissionRow {
 export function referralTestResourceSource(tx: pg.PoolClient): ReferralResourceSource {
   return createPersistedReferralResourceSource(tx, {
     provenance: 'TEST',
+    async readProjection({ caseId, familyId, resourceId, resourceVersion }) {
+      type Projection = NonNullable<Awaited<ReturnType<
+        Parameters<typeof createPersistedReferralResourceSource>[1]['readProjection']
+      >>>;
+      const { rows: [row] } = await tx.query<Projection>(
+        'SELECT * FROM referral_fixture.resource_projection($1, $2, $3, $4)',
+        [caseId, familyId, resourceId, resourceVersion],
+      );
+      return row ?? null;
+    },
     async resolveAdmission({ caseId, familyId, resourceId, resourceVersion }) {
       const { rows: [proof] } = await tx.query<FixtureAdmissionRow>(
         `SELECT approval.resource_id, approval.resource_version, approval.source_id,
@@ -350,7 +429,8 @@ export function referralTestResourceSource(tx: pg.PoolClient): ReferralResourceS
           WHERE scope.family_id = app_family_id()
             AND approval.resource_id = $3 AND approval.resource_version = $4
             AND approval.valid_from <= clock_timestamp()
-            AND (approval.valid_until IS NULL OR approval.valid_until > clock_timestamp())`,
+            AND (approval.valid_until IS NULL OR approval.valid_until > clock_timestamp())
+          FOR SHARE OF approval, scope`,
         [caseId, familyId, resourceId, resourceVersion]
       );
       if (!proof) return null;
