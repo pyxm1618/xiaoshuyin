@@ -1258,7 +1258,7 @@
     ["Slice 20 architecture and negative-scope boundary","rejects relative imports that resolve to the private seam: apps/server/api/src/ai/other/nested/consumer.ts -> ../../embedding/transport.js"],
     ["Slice 20 architecture and negative-scope boundary","rejects relative imports that resolve to the private seam: apps/server/api/src/providers/native.ts -> ../ai/embedding/transport.js"]
   ] },
-  "tests/architecture/family-memory-boundary.test.ts": { "sourceSha256": "130cb6c377dcb6992655d0d180d4d51859ab338e6058cedb602b8d7902037677", "cases": [
+  "tests/architecture/family-memory-boundary.test.ts": { "sourceSha256": "92c85afecb5788897df16b79c0e7c4aa74babd108b344c93ba82d6e6d540756c", "cases": [
     ["Slice 34 Group A — static scope boundary","admits the exact reviewed declaration in db/migrations/078_family_memory_foundation.sql"],
     ["Slice 34 Group A — static scope boundary","admits the exact reviewed declaration in db/schema/index.ts"],
     ["Slice 34 Group A — static scope boundary","admits the exact reviewed declaration in packages/domain/src/family-memory-schema.ts"],
@@ -1880,13 +1880,14 @@
     ["Evidence Core schema (T012)","recorded_at is server-owned (NOT NULL DEFAULT now) on all three tables"],
     ["Evidence Core schema (T012)","source_kind reuses the Slice 1 provenance_source enum (no second taxonomy)"]
   ] },
-  "tests/db/family-memory.test.ts": { "sourceSha256": "b5561d321e8dc552b1e68efa9628f1154d23d1356615ed9a7affe6759ec88453", "cases": [
+  "tests/db/family-memory.test.ts": { "sourceSha256": "acb49142c361f8c218e584d942559eab3750f038cc0639c7881da5986f061dd0", "cases": [
     ["Slice 34 Group A — concurrency and version consistency","admits exactly one generation and rejects a stale expected version"],
     ["Slice 34 Group A — concurrency and version consistency","serializes concurrent admissions behind the real owner lock order"],
     ["Slice 34 Group A — concurrency and version consistency","takes the exact source lock before the version row so a held source blocks purge"],
     ["Slice 34 Group A — genuine 003 validity and both winner orders","lets admission win first while a real 003 conflict assignment blocks, then serves STALE"],
     ["Slice 34 Group A — genuine 003 validity and both winner orders","lets the real 003 mutation win first: observed blocking then a closed rejection"],
     ["Slice 34 Group A — genuine 003 validity and both winner orders","treats a real 003 bounded validity interval as current only inside the window"],
+    ["Slice 34 Group A — schema, RLS and privileges","consumes the same 010 age-authority decision for the actor and the in-scope target"],
     ["Slice 34 Group A — schema, RLS and privileges","creates exactly the two owned tables with forced RLS and complete keys"],
     ["Slice 34 Group A — schema, RLS and privileges","derives the memory identity itself and refuses every caller-supplied identifier"],
     ["Slice 34 Group A — schema, RLS and privileges","fails closed at all five SQL boundaries when the live policy demands unsupported obligations"],

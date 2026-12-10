@@ -285,12 +285,14 @@ describe('Slice 34 Group A — schema, RLS and privileges', () => {
         WHERE n.nspname = 'app'
           AND p.proname IN ('family_memory_identity_id',
                             'family_memory_actor_scope_ok',
+                            'family_memory_known_age_authority',
                             'family_memory_policy_window')
         ORDER BY p.proname`
     );
     expect(helpers.map((row) => row.proname)).toEqual([
       'family_memory_actor_scope_ok',
       'family_memory_identity_id',
+      'family_memory_known_age_authority',
       'family_memory_policy_window',
     ]);
     for (const helper of helpers) {
@@ -330,7 +332,23 @@ describe('Slice 34 Group A — schema, RLS and privileges', () => {
       { memory_id: admission.memoryId, version: 1 },
     ]);
     expect(await readScoped(ownContext, crypto.randomUUID(), source.targetPersonId)).toEqual([]);
-    expect(await readScoped(ownContext, source.caseId, crypto.randomUUID())).toEqual([]);
+    // An out-of-scope subject has no 010 person-processing basis; the command
+    // fails closed with the same policy decision instead of returning rows.
+    const outOfScopeSubject = await readScoped(
+      ownContext,
+      source.caseId,
+      crypto.randomUUID()
+    ).then(
+      (rows) => rows,
+      (error: { code?: string; message?: string }) => ({
+        code: error.code,
+        message: error.message,
+      })
+    );
+    expect(outOfScopeSubject).toMatchObject({
+      code: 'P0001',
+      message: expect.stringContaining('FAMILY_MEMORY_POLICY_BLOCKED'),
+    });
 
     const foreignCaseContext = {
       familyId: other.familyId,
@@ -951,6 +969,175 @@ describe('Slice 34 Group A — schema, RLS and privileges', () => {
         ])
       ).toEqual(blocked);
     } finally {
+      await publishFamilyMemoryTechnicalPolicy(migrator);
+    }
+  });
+
+  it('consumes the same 010 age-authority decision for the actor and the in-scope target', async () => {
+    const owner = await createA1001OwnerSource(app, admin, migrator, 'policy-age-authority', {
+      publishMemoryPolicy: false,
+    });
+    const admitted = await admitFamilyMemoryFromA1001(serviceRequest(owner));
+    const call = (sql: string, values: unknown[]) =>
+      withRlsTransaction(
+        appPool,
+        {
+          familyId: owner.familyId,
+          accountId: owner.manager.accountId,
+          personId: owner.manager.personId,
+          purpose: 'FAMILY_MANAGEMENT',
+        },
+        async (tx) => {
+          try {
+            await tx.query(sql, values);
+            return 'allowed';
+          } catch (error) {
+            return {
+              code: (error as { code?: string }).code,
+              message: (error as Error).message,
+            };
+          }
+        }
+      );
+    const blocked = {
+      code: 'P0001',
+      message: expect.stringContaining('FAMILY_MEMORY_POLICY_BLOCKED'),
+    };
+    const expectBlockedEverywhere = async () => {
+      expect(
+        await call(
+          `SELECT * FROM app.admit_derived_memory(
+             $1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10::jsonb, $11
+           )`,
+          [
+            admitted.memoryId,
+            1,
+            owner.familyId,
+            owner.caseId,
+            owner.manager.personId,
+            owner.targetPersonId,
+            JSON.stringify({ state: 'KNOWN', impacted: true }),
+            crypto.randomUUID(),
+            0,
+            JSON.stringify({
+              sourceKind: 'EVIDENCE_ASSERTION',
+              sourceId: owner.assertionId,
+              sourceEventId: owner.eventId,
+              sourceNodeCode: 'A1001',
+              sourcePackageVersion: owner.scenePackageVersion,
+              sourceRevision: owner.nodeRevision,
+              sourceDigest: createHash('sha256')
+                .update(owner.sourceContent, 'utf8')
+                .digest('hex'),
+              occurredTimeState: 'UNKNOWN',
+              confirmationStatus: 'UNCONFIRMED',
+              sourceSubjectPersonId: owner.targetPersonId,
+              sourceReporterPersonId: owner.manager.personId,
+              sourceFamilyId: owner.familyId,
+              sourceCaseId: owner.caseId,
+              actorAccountId: owner.manager.accountId,
+              authorizationKind: 'TECHNICAL_USE_POLICY',
+              authorizationRef: 'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL:v1',
+              authorizationValidFrom: new Date(Date.now() - 60_000).toISOString(),
+              authorizationValidUntil: '',
+            }),
+            new Date(),
+          ]
+        )
+      ).toEqual(blocked);
+      expect(
+        await call('SELECT * FROM app.read_latest_derived_memory($1, $2, $3, $4, $5)', [
+          admitted.memoryId,
+          owner.familyId,
+          owner.caseId,
+          owner.manager.personId,
+          owner.targetPersonId,
+        ])
+      ).toEqual(blocked);
+      expect(
+        await call('SELECT * FROM app.lock_derived_memory($1, $2, $3, $4, $5, $6)', [
+          admitted.memoryId,
+          1,
+          owner.familyId,
+          owner.caseId,
+          owner.manager.personId,
+          owner.targetPersonId,
+        ])
+      ).toEqual(blocked);
+      expect(
+        await call('SELECT * FROM app.read_derived_memory_links($1, $2, $3, $4, $5, $6)', [
+          admitted.memoryId,
+          1,
+          owner.familyId,
+          owner.caseId,
+          owner.manager.personId,
+          owner.targetPersonId,
+        ])
+      ).toEqual(blocked);
+      expect(
+        await call('SELECT * FROM app.purge_derived_memory($1, $2, $3, $4, $5, $6, $7)', [
+          admitted.memoryId,
+          admitted.version,
+          owner.familyId,
+          owner.caseId,
+          owner.manager.personId,
+          owner.targetPersonId,
+          null,
+        ])
+      ).toEqual(blocked);
+    };
+    const restoreProvenance = async (personId: string, source: string) => {
+      await admin.query(
+        `UPDATE person_compliance_profiles SET verified_source = $2::provenance_source
+          WHERE person_id = $1`,
+        [personId, source]
+      );
+    };
+    const { rows: profiles } = await admin.query<{ person_id: string; source: string }>(
+      `SELECT person_id, verified_source::text AS source
+         FROM person_compliance_profiles WHERE person_id = ANY($1::uuid[])`,
+      [[owner.manager.personId, owner.targetPersonId]]
+    );
+    const originalSource = (personId: string) =>
+      profiles.find((row) => row.person_id === personId)!.source;
+
+    try {
+      // 010 person-processing lane: the target band stays MINOR_14_17 but its
+      // persisted provenance is not an authorized age source, so the shared
+      // evaluator returns COMPLIANCE_AGE_UNKNOWN. Every SQL boundary must
+      // consume that same decision.
+      await admin.query(
+        `UPDATE person_compliance_profiles SET verified_source = 'AI_HYPOTHESIS'
+          WHERE person_id = $1`,
+        [owner.targetPersonId]
+      );
+      await expectBlockedEverywhere();
+      await restoreProvenance(owner.targetPersonId, originalSource(owner.targetPersonId));
+
+      // 010 policy-only actor lane: MINORS_BLOCKED is an actor-eligibility rule
+      // that also requires known age authority for the unchanged ADULT band.
+      await publishFamilyMemoryTechnicalPolicy(migrator, {
+        policyOverrides: { minorAccessRule: 'MINORS_BLOCKED' },
+      });
+      expect(
+        await call('SELECT * FROM app.read_latest_derived_memory($1, $2, $3, $4, $5)', [
+          admitted.memoryId,
+          owner.familyId,
+          owner.caseId,
+          owner.manager.personId,
+          owner.targetPersonId,
+        ])
+      ).toBe('allowed');
+      await admin.query(
+        `UPDATE person_compliance_profiles SET verified_source = 'AI_HYPOTHESIS'
+          WHERE person_id = $1`,
+        [owner.manager.personId]
+      );
+      await expectBlockedEverywhere();
+      await restoreProvenance(owner.manager.personId, originalSource(owner.manager.personId));
+    } finally {
+      await restoreProvenance(owner.targetPersonId, originalSource(owner.targetPersonId));
+      await restoreProvenance(owner.manager.personId, originalSource(owner.manager.personId));
       await publishFamilyMemoryTechnicalPolicy(migrator);
     }
   });

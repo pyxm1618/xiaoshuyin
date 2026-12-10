@@ -299,13 +299,49 @@ $function$;
 
 REVOKE ALL ON FUNCTION app.family_memory_actor_scope_ok(uuid) FROM PUBLIC;
 
+-- Same age-authority truth as the shared 010 evaluator
+-- (packages/compliance/src/age-gate.ts hasKnownAgeAuthority): a persisted age
+-- band counts as known only when its provenance source is one the authorized
+-- V1 age writers produce for that band.
+CREATE FUNCTION app.family_memory_known_age_authority(
+  p_age_band text,
+  p_verified_source text
+) RETURNS boolean
+LANGUAGE sql
+IMMUTABLE
+SET search_path = pg_catalog, pg_temp
+AS $function$
+  SELECT CASE
+    WHEN p_age_band = 'UNDER_14' THEN
+      p_verified_source IN ('GUARDIAN_RELAY', 'GUARDIAN_OBSERVATION')
+    WHEN p_age_band IN ('ADULT', 'MINOR_14_17') THEN
+      p_verified_source IN (
+        'GUARDIAN_RELAY', 'GUARDIAN_OBSERVATION',
+        'SELF_STATEMENT', 'OTHER_MEMBER_RELAY'
+      )
+    ELSE false
+  END
+$function$;
+
+REVOKE ALL ON FUNCTION app.family_memory_known_age_authority(text, text) FROM PUBLIC;
+
 -- Bind the command to the same live 010 decision the server evaluates: pin
 -- the exact feature identity with the existing shared advisory lock, require
 -- one effective policy row, and consume its actual ALLOW/capability semantics.
 -- A-TECH-v1 supports only the minor-mode consumer capability, so any policy
 -- that asks for AI disclosure, generated-content labelling, anthropomorphic
 -- usage reminders or an unresolved applicability fails closed here too.
-CREATE FUNCTION app.family_memory_policy_window(p_now timestamptz)
+--
+-- The decision is evaluated for the current actor AND the in-scope target
+-- person, exactly as the same-transaction 010 evaluation does: MINORS_BLOCKED
+-- is an actor-eligibility rule over known age authority, while person
+-- processing requires a known target age authority and a band this consumer
+-- can handle (UNDER_14 would require guardian-consent obligations and scope
+-- A-TECH-v1 does not support).
+CREATE FUNCTION app.family_memory_policy_window(
+  p_now timestamptz,
+  p_target_person_id uuid
+)
 RETURNS TABLE (effective_from timestamptz, effective_until timestamptz)
 LANGUAGE plpgsql
 VOLATILE
@@ -314,10 +350,18 @@ AS $function$
 DECLARE
   policy_count integer;
   policy_row public.compliance_feature_policies%ROWTYPE;
+  actor_profile_found boolean;
   actor_age_band text;
+  actor_verified_source text;
+  target_profile_found boolean;
+  target_age_band text;
+  target_verified_source text;
 BEGIN
   IF p_now IS NULL THEN
     RAISE EXCEPTION 'FAMILY_MEMORY_POLICY_STALE' USING ERRCODE = 'P0001';
+  END IF;
+  IF p_target_person_id IS NULL THEN
+    RAISE EXCEPTION 'FAMILY_MEMORY_POLICY_BLOCKED' USING ERRCODE = 'P0001';
   END IF;
 
   PERFORM pg_catalog.pg_advisory_xact_lock_shared(
@@ -355,12 +399,33 @@ BEGIN
   END IF;
 
   IF policy_row.minor_access_rule = 'MINORS_BLOCKED' THEN
-    SELECT pcp.age_band::text INTO actor_age_band
+    SELECT pcp.age_band::text, pcp.verified_source::text
+      INTO actor_age_band, actor_verified_source
       FROM public.person_compliance_profiles pcp
      WHERE pcp.person_id = public.app_person_id();
-    IF actor_age_band IS DISTINCT FROM 'ADULT' THEN
+    actor_profile_found := FOUND;
+    IF NOT actor_profile_found
+       OR NOT app.family_memory_known_age_authority(
+            actor_age_band, actor_verified_source)
+       OR actor_age_band IN ('MINOR_14_17', 'UNDER_14') THEN
       RAISE EXCEPTION 'FAMILY_MEMORY_POLICY_BLOCKED' USING ERRCODE = 'P0001';
     END IF;
+  END IF;
+
+  -- Person processing for the exact in-scope target, mirroring the shared 010
+  -- evaluation this consumer composes. A missing profile, an unrecognized age
+  -- provenance, or a band whose obligations/scope this consumer cannot satisfy
+  -- fails closed before any memory row is touched.
+  SELECT pcp.age_band::text, pcp.verified_source::text
+    INTO target_age_band, target_verified_source
+    FROM public.person_compliance_profiles pcp
+   WHERE pcp.person_id = p_target_person_id;
+  target_profile_found := FOUND;
+  IF NOT target_profile_found
+     OR NOT app.family_memory_known_age_authority(
+          target_age_band, target_verified_source)
+     OR target_age_band NOT IN ('ADULT', 'MINOR_14_17') THEN
+    RAISE EXCEPTION 'FAMILY_MEMORY_POLICY_BLOCKED' USING ERRCODE = 'P0001';
   END IF;
 
   effective_from := policy_row.effective_from;
@@ -369,7 +434,7 @@ BEGIN
 END
 $function$;
 
-REVOKE ALL ON FUNCTION app.family_memory_policy_window(timestamptz) FROM PUBLIC;
+REVOKE ALL ON FUNCTION app.family_memory_policy_window(timestamptz, uuid) FROM PUBLIC;
 
 CREATE FUNCTION app.admit_derived_memory(
   p_memory_id uuid,
@@ -460,7 +525,7 @@ BEGIN
   -- helper also consumes the live ALLOW decision and consumer capability.
   SELECT w.effective_from, w.effective_until
     INTO authorization_from, authorization_until
-    FROM app.family_memory_policy_window(clock_timestamp()) w;
+    FROM app.family_memory_policy_window(clock_timestamp(), p_subject_person_id) w;
 
   IF p_content->>'state' IS DISTINCT FROM 'KNOWN'
      OR jsonb_typeof(p_content->'impacted') IS DISTINCT FROM 'boolean'
@@ -721,7 +786,7 @@ BEGIN
   -- extend it: a lock wait crossing a closing policy still fails closed.
   SELECT w.effective_from, w.effective_until
     INTO policy_from, policy_until
-    FROM app.family_memory_policy_window(clock_timestamp()) w;
+    FROM app.family_memory_policy_window(clock_timestamp(), p_subject_person_id) w;
 
   IF p_policy_valid_until IS NULL THEN
     effective_until := policy_until;
@@ -829,7 +894,7 @@ BEGIN
 
   -- Consume the live policy decision; the helper pins the exact feature
   -- identity and fails closed on expiry, ambiguity or unsupported obligations.
-  PERFORM 1 FROM app.family_memory_policy_window(transaction_timestamp());
+  PERFORM 1 FROM app.family_memory_policy_window(transaction_timestamp(), p_subject_person_id);
 
   RETURN QUERY
     SELECT m.*
@@ -882,7 +947,7 @@ BEGIN
     RAISE EXCEPTION 'FAMILY_MEMORY_READ_INVALID' USING ERRCODE = '42501';
   END IF;
 
-  PERFORM 1 FROM app.family_memory_policy_window(transaction_timestamp());
+  PERFORM 1 FROM app.family_memory_policy_window(transaction_timestamp(), p_subject_person_id);
 
   RETURN QUERY
     SELECT m.*
@@ -954,7 +1019,7 @@ BEGIN
     RAISE EXCEPTION 'FAMILY_MEMORY_READ_INVALID' USING ERRCODE = '42501';
   END IF;
 
-  PERFORM 1 FROM app.family_memory_policy_window(transaction_timestamp());
+  PERFORM 1 FROM app.family_memory_policy_window(transaction_timestamp(), p_subject_person_id);
 
   RETURN QUERY
     SELECT l.source_kind, l.source_id, l.source_event_id, l.source_node_code,

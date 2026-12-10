@@ -124,6 +124,7 @@ describe('Slice 34 Group A — static scope boundary', () => {
     for (const helper of [
       'family_memory_identity_id',
       'family_memory_actor_scope_ok',
+      'family_memory_known_age_authority',
       'family_memory_policy_window',
     ]) {
       expect(migrationSql).toMatch(
