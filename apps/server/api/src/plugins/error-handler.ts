@@ -111,6 +111,12 @@ const ERROR_MAP: Record<string, number> = {
   DOWNSTREAM_AI_UNAVAILABLE: 409,
   PHONE_USE_ROLEPLAY_DOWNSTREAM_UNAVAILABLE: 409,
   PHONE_USE_FOLLOWUP_DOWNSTREAM_UNAVAILABLE: 409,
+  // Slice 35 Referral (frozen error mapping).
+  REFERRAL_NOT_FOUND: 404,
+  REFERRAL_VERSION_CONFLICT: 409,
+  REFERRAL_STATE_CONFLICT: 409,
+  REFERRAL_RESOURCE_UNAVAILABLE: 409,
+  REFERRAL_EVIDENCE_INVALID: 422,
   // Slice 006 identity binding.
   WECHAT_AUTH_FAILED: 401,
   BINDING_CONTEXT_INVALID: 401,
@@ -185,6 +191,16 @@ const phoneContractAndRoleplayCommands = new Set([
   'POST /api/v1/cases/:id/digital-use/roleplays/:sessionId/select',
 ]);
 
+// Group I wires the household commands. Staff commands remain reserved.
+const referralCommands = new Set([
+  'POST /api/v1/cases/:id/referrals',
+  'POST /api/v1/cases/:id/referrals/:referralId/accept',
+  'POST /api/v1/cases/:id/referrals/:referralId/decline',
+  'POST /api/v1/staff/cases/:id/referrals/:referralId/contacted',
+  'POST /api/v1/staff/cases/:id/referrals/:referralId/connected',
+  'POST /api/v1/staff/cases/:id/referrals/:referralId/unreachable',
+]);
+
 const strictJsonCommands = new Set([
   'POST /api/v1/cases',
   'POST /api/v1/cases/:id/messages',
@@ -195,6 +211,7 @@ const strictJsonCommands = new Set([
   'POST /api/v1/participations/:id/withdraw',
   'POST /api/v1/cases/:id/assessments',
   'POST /api/v1/cases/:id/scene/nodes/:nodeCode/responses',
+  ...referralCommands,
   ...phoneContractAndRoleplayCommands,
 ]);
 
@@ -205,7 +222,8 @@ export function errorHandler(err: Error, req: FastifyRequest, reply: FastifyRepl
   const parserCode = (err as NodeJS.ErrnoException).code;
   if (
     (parserCode === 'FST_ERR_CTP_INVALID_JSON_BODY' && strictJsonCommands.has(command)) ||
-    (parserCode === 'FST_ERR_CTP_EMPTY_JSON_BODY' && phoneContractAndRoleplayCommands.has(command))
+    (parserCode === 'FST_ERR_CTP_EMPTY_JSON_BODY' &&
+      (phoneContractAndRoleplayCommands.has(command) || referralCommands.has(command)))
   ) {
     return reply.status(422).send({
       code: 'VALIDATION_ERROR',
