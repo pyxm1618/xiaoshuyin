@@ -410,6 +410,11 @@ export const DigitalUseApiError = z.union([
 export type DigitalUseApiErrorType = z.infer<typeof DigitalUseApiError>;
 
 
+export const AssessmentStartConflictError = z.union([
+  ...DigitalUseApiError.options,
+  z.strictObject({ code: z.literal('CASE_CLOSED'), message: z.string() }),
+]);
+
 export const AssessmentStartValidationError = z.union([
   ...DigitalUseApiError.options,
   z.strictObject({ code: z.literal('TRACEABLE_PROBLEM_STATEMENT_REQUIRED'), message: z.string() }),

@@ -13,6 +13,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import type pg from 'pg';
 import { z } from 'zod';
 import {
+  AssessmentStartConflictError,
   AssessmentStartValidationError,
   CompleteDigitalUseNodeRequest,
   DigitalUseNodeResponse,
@@ -123,6 +124,7 @@ export function registerDigitalUseAssessmentRoutes(
           200: DigitalUseSceneResponse,
           ...MutationErrors,
           403: ErrorSchema,
+          409: AssessmentStartConflictError,
           422: AssessmentStartValidationError,
         },
       },

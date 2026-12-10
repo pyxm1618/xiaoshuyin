@@ -106,6 +106,7 @@ import {
   DigitalUseSceneResponse,
   DigitalUseNodeResponse,
   DigitalUseApiError,
+  AssessmentStartConflictError,
   AssessmentStartValidationError,
   StartDigitalUseAssessmentRequest,
   PhoneUseContractCurrentVersionsResponse,
@@ -1171,7 +1172,10 @@ export function buildOpenApiDocument() {
           '401': jsonResponse('`UNAUTHENTICATED`', toJsonSchema(DigitalUseApiError)),
           '403': errorResponse('Invalid target scope or applicable CASE processing gate'),
           '404': jsonResponse('`CURRENT_FAMILY_NOT_FOUND` / `CASE_NOT_FOUND`', toJsonSchema(DigitalUseApiError)),
-          '409': jsonResponse('Assessment state, Safety, Compliance or idempotency conflict', toJsonSchema(DigitalUseApiError)),
+          '409': jsonResponse(
+            'Assessment state (including `CASE_CLOSED`), Safety, Compliance or idempotency conflict',
+            toJsonSchema(AssessmentStartConflictError)
+          ),
           '422': jsonResponse(
             'Strict request validation or `TRACEABLE_PROBLEM_STATEMENT_REQUIRED`',
             toJsonSchema(AssessmentStartValidationError)

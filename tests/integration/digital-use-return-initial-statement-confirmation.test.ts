@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
@@ -426,6 +427,67 @@ describe('Digital Use return and confirmation of the original statement over TCP
     expect((await f.read(selected(targetPersonId))).json().actions).toEqual({ state: 'UNKNOWN' });
     expect((await f.start(confirmation(targetPersonId))).json().code).toBe('SAFETY_HOLD_BLOCKED');
     expect(await starts(f.caseId)).toEqual({ nodes: 0, targets: 0, events: 0, audits: 0 });
+  });
+
+  it('returns the existing closed-Case conflict when a selected confirmation precedes closure', async () => {
+    const f = await fixture();
+    const { targetPersonId } = f.targets[0]!;
+    const expectedCaseVersion = 3;
+    const offered = await f.read(selected(targetPersonId));
+    expect(offered.json().actions.state).toBe('VERIFIED');
+
+    const keyId = `return-closure-${crypto.randomUUID()}`;
+    const signingKey = randomBytes(32);
+    await admin.query('INSERT INTO app.caregiver_draft_commit_keys (key_id, secret) VALUES ($1, $2)', [keyId, signingKey]);
+    vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY_ID', keyId);
+    vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY', signingKey.toString('hex'));
+    try {
+      const closed = await http({
+        method: 'POST', url: `${f.casePath}/close`,
+        headers: { ...commandHeaders(f.recovered.token), 'if-match': `"case-v${expectedCaseVersion}"` },
+        payload: { reason: 'USER_WITHDREW' },
+      });
+      expect(closed.statusCode, closed.body).toBe(200);
+      expect(closed.json()).toMatchObject({
+        caseId: f.caseId, status: 'CLOSED', phase: 'CLOSED', caseVersion: 4, closureReason: 'USER_WITHDREW',
+      });
+    } finally {
+      vi.unstubAllEnvs();
+      await admin.query('DELETE FROM app.caregiver_draft_commit_keys WHERE key_id = $1', [keyId]);
+    }
+
+    const history = await f.read();
+    expect(history.statusCode, history.body).toBe(200);
+    expect(Object.keys(history.json())).toHaveLength(7);
+    expect(history.json().case).toMatchObject({ status: 'CLOSED', phase: 'CLOSED', version: 4 });
+    expect((await f.read(selected(targetPersonId))).json().actions).toEqual({ state: 'UNKNOWN' });
+
+    async function closedCaseState() {
+      const { rows: [row] } = await admin.query(`SELECT
+        (SELECT to_jsonb(c) FROM cases c WHERE id=$1) AS case,
+        (SELECT to_jsonb(c) FROM app.case_caregiver_closures c WHERE case_id=$1) AS closure,
+        (SELECT jsonb_agg(to_jsonb(e) ORDER BY id) FROM case_events e WHERE case_id=$1) AS events,
+        (SELECT jsonb_agg(to_jsonb(a) ORDER BY id) FROM business_audit_events a WHERE resource_id=$1) AS audits,
+        (SELECT jsonb_agg(to_jsonb(m) ORDER BY id) FROM dialogue_messages m WHERE case_id=$1) AS messages`, [f.caseId]);
+      return row;
+    }
+
+    const before = await closedCaseState();
+    expect(before.messages).toHaveLength(1);
+    expect(before.messages[0]).toMatchObject({ id: f.original.id, initial_statement_case_version: 1 });
+    const key = commandHeaders(f.recovered.token);
+    const submit = () => f.start(confirmation(targetPersonId, expectedCaseVersion), key);
+    for (const conflict of [await submit(), await submit()]) {
+      expect(conflict.statusCode, conflict.body).toBe(409);
+      expect(conflict.json()).toEqual({ code: 'CASE_CLOSED', message: 'CASE_CLOSED' });
+    }
+    expect((await f.read()).json()).toEqual(history.json());
+    expect(await closedCaseState()).toEqual(before);
+    expect(await starts(f.caseId)).toEqual({ nodes: 0, targets: 0, events: 0, audits: 0 });
+    const { rows: receipts } = await admin.query(`SELECT response_status, response_body->>'code' AS code
+      FROM idempotency_keys WHERE actor_account_id=$1 AND command_type='CASE_START_ASSESSMENT'`,
+      [f.recovered.accountId]);
+    expect(receipts).toEqual([{ response_status: 409, code: 'CASE_CLOSED' }]);
   });
 
   it('starts exactly once with competing distinct keys', async () => {

@@ -277,6 +277,17 @@ function candidatesAt(candidates: readonly AssessmentCandidate[], when: Date) {
   return candidates.filter(({ policyExpiresAt }) => policyExpiresAt === null || when < policyExpiresAt);
 }
 
+async function assertUnstartedDigitalUseProjection(
+  tx: pg.PoolClient, caseId: string
+): Promise<void> {
+  const target = await readDigitalUseAssessmentTarget(tx, caseId);
+  const binding = await getScenePackageBinding(tx, caseId);
+  if (Boolean(binding) !== Boolean(target)) {
+    throw new Error('Inconsistent prior Assessment target and A1001 projection');
+  }
+  if (target || binding) throw sceneError('TRACEABLE_PROBLEM_STATEMENT_REQUIRED');
+}
+
 export async function readReturnedAssessmentConfirmation(
   context: AuthorizedCaseReadContext,
   selectedPersonId?: string,
@@ -293,7 +304,8 @@ export async function readReturnedAssessmentConfirmation(
     expiresAt: null,
   };
   try {
-    await requireReturnedAssessmentBasis(tx, scope, caseRow);
+    await requireReturnedAssessmentBasis(tx, scope, caseRow,
+      () => assertUnstartedDigitalUseProjection(tx, caseRow.id));
     const candidates = await readAssessmentCandidates(tx, scope, selectedPersonId);
     const { releaseAt } = await context.sampleReleaseClock();
     const current = candidatesAt(candidates, releaseAt);
@@ -331,7 +343,9 @@ export async function readReturnedAssessmentConfirmation(
   }
 }
 
-async function confirmReturnedAssessmentTarget(tx: pg.PoolClient, input: StartDigitalUseAssessmentInput): Promise<void> {
+async function confirmReturnedAssessmentTarget(
+  tx: pg.PoolClient, input: StartDigitalUseAssessmentInput
+): Promise<void> {
   const candidates = await readAssessmentCandidates(tx, input, input.targetPersonId);
   const { releaseAt } = await sampleDatabaseReleaseClock(tx);
   const current = candidatesAt(candidates, releaseAt);
@@ -1070,7 +1084,10 @@ export async function startOrResumeDigitalUseAssessment(
       const digitalUse = {
         targetPersonId: input.targetPersonId,
         ...(input.confirmedPriorStatement ? {
-          confirmReturnedTarget: (client: pg.PoolClient) => confirmReturnedAssessmentTarget(client, input),
+          returnConfirmation: {
+            assertUnstartedProjection: assertUnstartedDigitalUseProjection,
+            confirmTarget: (client: pg.PoolClient) => confirmReturnedAssessmentTarget(client, input),
+          },
         } : {}),
         ...(input.initialStatementId === undefined ? {} : { initialStatementId: input.initialStatementId }),
         initializeScene: (client: pg.PoolClient, carrier: EvidenceRef) => ensureA1001(client, input, carrier),

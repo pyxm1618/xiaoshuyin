@@ -25,7 +25,6 @@ import {
   getAssessmentInitialStatement,
   readAssessmentReturnHistory,
   lockAssessmentCaseParticipantPersonIds,
-  getScenePackageBinding,
   isFamilyMember,
   type CaseRow,
   type ReservedIdempotency,
@@ -963,7 +962,12 @@ function isPositiveCaseVersion(version: unknown): version is number {
 }
 
 /** Shared by the locked Case read and the authoritative first-start transaction. */
-export async function requireReturnedAssessmentBasis(tx: pg.PoolClient, input: AssessmentScope, caseRow: CaseRow) {
+export async function requireReturnedAssessmentBasis(
+  tx: pg.PoolClient,
+  input: AssessmentScope,
+  caseRow: CaseRow,
+  assertUnstartedProjection: () => Promise<void>,
+) {
   await authorize(tx, { ...input, action: 'CASE_START_ASSESSMENT' });
   if (caseRow.phase !== 'INTAKE' || caseRow.status !== 'OPEN' || !caseRow.is_primary) {
     throw httpError('TRACEABLE_PROBLEM_STATEMENT_REQUIRED');
@@ -980,12 +984,8 @@ export async function requireReturnedAssessmentBasis(tx: pg.PoolClient, input: A
         revoked.version < assigned.version && assigned.version <= caseRow.version)) {
     throw httpError('TRACEABLE_PROBLEM_STATEMENT_REQUIRED');
   }
-  const target = await readDigitalUseAssessmentTarget(tx, caseRow.id);
-  const binding = await getScenePackageBinding(tx, caseRow.id);
-  if (Boolean(binding) !== Boolean(target)) {
-    throw new Error('Inconsistent prior Assessment target and A1001 projection');
-  }
-  if (assigned.started || target || binding) throw httpError('TRACEABLE_PROBLEM_STATEMENT_REQUIRED');
+  await assertUnstartedProjection();
+  if (assigned.started) throw httpError('TRACEABLE_PROBLEM_STATEMENT_REQUIRED');
   await assertAssessmentSourceCaseCompliance(tx, input, caseRow, source);
   return { carrier, sourceCaseVersion: initial.initial_statement_case_version };
 }
@@ -1036,7 +1036,7 @@ async function startAssessmentAuthoritativeCommand(
     action: 'CASE_START_ASSESSMENT',
   });
 
-  const hash = input.digitalUse?.confirmReturnedTarget
+  const hash = input.digitalUse?.returnConfirmation
     ? confirmedAssessmentRequestHash({ ...input, targetPersonId: input.digitalUse.targetPersonId })
     : requestHash({
         familyId: input.familyId,
@@ -1055,9 +1055,12 @@ async function startAssessmentAuthoritativeCommand(
     keyBytes,
     hash
   );
-  if (input.digitalUse?.confirmReturnedTarget && slot.kind === 'REPLAY' && slot.status === 200) {
+  const lockAssessmentCase = async () => {
     await lockFamily(tx, input.familyId);
-    const caseRow = await lockCase(tx, input.caseId);
+    return lockCase(tx, input.caseId);
+  };
+  if (input.digitalUse?.returnConfirmation && slot.kind === 'REPLAY' && slot.status === 200) {
+    const caseRow = await lockAssessmentCase();
     await authorize(tx, { ...input, action: 'CASE_START_ASSESSMENT' });
     const { source } = await readOwnedAssessmentStatement(tx, input, caseRow);
     if (!(await isFamilyMember(tx, input.familyId, input.digitalUse.targetPersonId))) {
@@ -1074,17 +1077,18 @@ async function startAssessmentAuthoritativeCommand(
       caseId: input.caseId,
       keyBytes,
       slot,
-      ...(input.digitalUse?.confirmReturnedTarget ? { confirmedAssessmentCaseId: input.caseId } : {}),
+      ...(input.digitalUse?.returnConfirmation ? { confirmedAssessmentCaseId: input.caseId } : {}),
     },
     async () => {
-      await lockFamily(tx, input.familyId);
-      const caseRow = await lockCase(tx, input.caseId);
+      const caseRow = await lockAssessmentCase();
       assertCaseGuards(caseRow, input.expectedCaseVersion, 'INTAKE');
       let carrier: EvidenceRef;
       let confirmationAudit: Record<string, unknown> = {};
-      if (input.digitalUse?.confirmReturnedTarget) {
-        const basis = await requireReturnedAssessmentBasis(tx, input, caseRow);
-        await input.digitalUse.confirmReturnedTarget(tx);
+      if (input.digitalUse?.returnConfirmation) {
+        const confirmation = input.digitalUse.returnConfirmation;
+        const basis = await requireReturnedAssessmentBasis(tx, input, caseRow,
+          () => confirmation.assertUnstartedProjection(tx, caseRow.id));
+        await confirmation.confirmTarget(tx);
         await input.digitalUse.bindTarget(tx);
         carrier = basis.carrier;
         confirmationAudit = {
@@ -1202,7 +1206,10 @@ type AssessmentStartInput = MutationInput & {
   readonly digitalUse?: {
     readonly targetPersonId: string;
     readonly initialStatementId?: string;
-    readonly confirmReturnedTarget?: (tx: pg.PoolClient) => Promise<void>;
+    readonly returnConfirmation?: {
+      readonly assertUnstartedProjection: (tx: pg.PoolClient, caseId: string) => Promise<void>;
+      readonly confirmTarget: (tx: pg.PoolClient) => Promise<void>;
+    };
     readonly bindTarget: (tx: pg.PoolClient) => Promise<void>;
     readonly initializeScene: (tx: pg.PoolClient, carrier: EvidenceRef) => Promise<void>;
   };

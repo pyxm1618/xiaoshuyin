@@ -415,6 +415,15 @@ describe('OpenAPI Contract (T066 / F5)', () => {
     });
     expect(Object.keys(modes[2].properties)).toEqual(['targetPersonId', 'expectedCaseVersion', 'mode']);
     expect(operation.responses['403']).toBeDefined();
+    const conflict = operation.responses['409'].content['application/json'].schema;
+    expect(conflict.anyOf).toContainEqual({
+      type: 'object',
+      properties: { code: { type: 'string', const: 'CASE_CLOSED' }, message: { type: 'string' } },
+      required: ['code', 'message'],
+      additionalProperties: false,
+    });
+    const nodeMutation = spec.paths['/api/v1/cases/{id}/scene/nodes/{nodeCode}/responses'].post;
+    expect(JSON.stringify(nodeMutation.responses['409'])).not.toContain('CASE_CLOSED');
   });
 
   it('no unplanned business endpoints', () => {
