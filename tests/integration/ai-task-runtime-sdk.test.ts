@@ -421,23 +421,43 @@ describe('A2 SDK + PostgreSQL E2E lifecycle', () => {
 
   it('discards a late result after the claim expired and the run terminalized', async () => {
     const seeded = await h.seedRun();
-    const model = slowModel(300);
-    const pending = executeBoundedTaskCandidate(options(seeded, model, {
-      claimMs: 50,
-      route: makeRoute({ operationalBudget: { ...makeRoute().operationalBudget, per_call_timeout_ms: 2_000 } }),
+    const model = makeModel(async () => textResult(validCandidateText()));
+    let terminalizedRun: Awaited<ReturnType<typeof h.inspectRun>>['rows'][number];
+    const pool = controlledPool(h.runtime, (statement, values, invoke) => {
+      if (!isSuccessFinish(statement, values)) return undefined;
+      return (async () => {
+        // The SDK response has passed validation and the post-return binding check.
+        // Hold its real FINISH before SQL takes a row lock so another connection can expire it.
+        const waited = await h.admin.query(
+          `SELECT pg_sleep(GREATEST(0, extract(epoch FROM claim_until - clock_timestamp())))
+             FROM public.ai_runs WHERE id = $1 AND claim_until IS NOT NULL`,
+          [seeded.run.runId],
+        );
+        expect(waited.rowCount).toBe(1);
+        const expired = await transitionTaskRun(h.runtime, seeded.run, { kind: 'EXPIRE' });
+        expect(expired).toMatchObject({ state: 'INTERRUPTED' });
+        [terminalizedRun] = (await h.inspectRun(seeded.run.runId)).rows;
+        return invoke();
+      })();
+    });
+
+    const result = await executeBoundedTaskCandidate(options(seeded, model, {
+      pool,
+      claimMs: 2_000,
+      route: makeRoute({ operationalBudget: {
+        ...makeRoute().operationalBudget, per_call_timeout_ms: 2_000, chain_deadline_ms: 5_000,
+      } }),
       chain: makeChain({ per_call_timeout_ms: 2_000, chain_deadline_ms: 5_000 }),
     }));
-    await waitFor(() => model.doGenerateCalls.length === 1);
-    await h.admin.query('SELECT pg_sleep(0.08)');
-    const expired = await transitionTaskRun(h.runtime, seeded.run, { kind: 'EXPIRE' });
-    expect(expired).toMatchObject({ state: 'INTERRUPTED' });
 
-    expect(await pending).toEqual({ status: 'LOST' });
-    expect(model.doGenerateCalls).toHaveLength(1);
-    expect((await h.inspectRun(seeded.run.runId)).rows[0]).toMatchObject({
+    expect(result).toEqual({ status: 'LOST' });
+    expect(terminalizedRun).toMatchObject({
       status: 'INTERRUPTED', outcome_reason: 'ABANDONED', attempt_count: 1,
       attempt_state: 'UNKNOWN', completed_at: expect.any(Date), messages: 1,
     });
+    expect(await executeBoundedTaskCandidate(options(seeded, model))).toEqual({ status: 'NOT_CLAIMED' });
+    expect(model.doGenerateCalls).toHaveLength(1);
+    expect((await h.inspectRun(seeded.run.runId)).rows[0]).toEqual(terminalizedRun);
   });
 
   it('rejects invalid fences and replayed terminal transitions without changing stored evidence', async () => {
