@@ -57,27 +57,7 @@ paths:
         - $ref: '#/components/parameters/CaseId'
         - $ref: '#/components/parameters/NodeCode'
       responses:
-        '200':
-          description: Authorized reachable node projection
-          headers:
-            Cache-Control:
-              description: Present with an A2001 first-answer challenge.
-              schema:
-                type: string
-                const: private, no-store
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  content:
-                    type: object
-                    properties:
-                      firstAnswerChallenge:
-                        type: string
-                        minLength: 1
-                        maxLength: 128
-                        description: Opaque first-answer challenge for the authorized caregiver and current eligible A2001 visit. Return it unchanged only for a direct reply to this question.
+        '200': { description: Authorized reachable node projection }
         '401': { description: Unauthenticated }
         '404': { description: Case or node unavailable }
         '409': { description: Scene state conflict }

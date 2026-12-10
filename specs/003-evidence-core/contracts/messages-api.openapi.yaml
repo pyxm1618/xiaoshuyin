@@ -190,11 +190,6 @@ components:
               type: string
               minLength: 1
               maxLength: 8000
-            firstAnswerChallenge:
-              type: string
-              minLength: 1
-              maxLength: 128
-              description: Opaque A2001 first-answer challenge returned by the current node read. Send it unchanged only for a direct reply to that question.
     CreateCaseMessageResponse:
       anyOf:
         - $ref: '#/components/schemas/CaseMessageResponse'
@@ -228,16 +223,6 @@ components:
           anyOf:
             - $ref: '#/components/schemas/CaseMessageResponse'
             - type: 'null'
-    A2001FirstAnswerUnavailableError:
-      type: object
-      additionalProperties: false
-      required: [code, message]
-      properties:
-        code:
-          type: string
-          const: A2001_FIRST_ANSWER_UNAVAILABLE
-        message:
-          type: string
     InitialProblemStatementConflictError:
       type: object
       additionalProperties: false
@@ -379,7 +364,6 @@ components:
         (CURRENT_FAMILY_AMBIGUOUS), or the same CASE_MESSAGE_CREATE idempotency key
         was reused with a different canonical request (IDEMPOTENCY_PAYLOAD_MISMATCH),
         or the current initial-statement Case state, existing statement or W1 creation evidence conflicts.
-        A directed A2001 first-answer submission can also be unavailable.
       content:
         application/json:
           schema:
@@ -387,7 +371,6 @@ components:
               - $ref: '#/components/schemas/CurrentFamilyAmbiguousError'
               - $ref: '#/components/schemas/IdempotencyPayloadMismatchError'
               - $ref: '#/components/schemas/InitialProblemStatementConflictError'
-              - $ref: '#/components/schemas/A2001FirstAnswerUnavailableError'
 
     IdempotencyPayloadMismatch:
       description: Same CASE_MESSAGE_CREATE idempotency key reused with a different canonical request.
