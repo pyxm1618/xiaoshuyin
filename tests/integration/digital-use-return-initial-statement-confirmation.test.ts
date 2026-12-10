@@ -312,6 +312,9 @@ describe('Digital Use return and confirmation of the original statement over TCP
     { names: ['\u200b', '\u034f', '\u3164'], state: 'IDENTIFICATION_REQUIRED', items: [], unidentified: true },
     { names: ['\u200b', 'A\u0301ni\u200b'], state: 'AVAILABLE', items: [1], unidentified: true },
     { names: ['Pine', 'Pi\u200bne', 'Cedar'], state: 'AVAILABLE', items: [2], unidentified: true },
+    { names: ['\u2800'], state: 'IDENTIFICATION_REQUIRED', items: [], unidentified: true },
+    { names: ['\u2800', 'A\u2800ni', '⠃', '☆'], state: 'AVAILABLE', items: [1, 2, 3], unidentified: true },
+    { names: ['Pine', 'Pi\u2800ne', 'Cedar'], state: 'AVAILABLE', items: [2], unidentified: true },
     { names: [] as (string | null)[], state: 'UNAVAILABLE', items: [], unidentified: false },
   ])('projects only distinguishable eligible choices for $names', async ({ names, state, items, unidentified }) => {
     const f = await fixture(names);
@@ -328,10 +331,11 @@ describe('Digital Use return and confirmation of the original statement over TCP
       expect(rejected.json().code).toBe('TARGET_SCOPE_INVALID');
     }
     expect(await starts(f.caseId)).toEqual({ nodes: 0, targets: 0, events: 0, audits: 0 });
-    if (names.some((name) => name?.includes('\u200b')) && items.length > 0) {
-      const visible = f.targets[items[0]!]!;
-      expect((await f.read(selected(visible.targetPersonId))).json().actions.state).toBe('VERIFIED');
-      expect((await f.start(confirmation(visible.targetPersonId))).statusCode).toBe(200);
+    if (names.some((name) => name && /[\u200b\u2800]/u.test(name)) && items.length > 0) {
+      for (const index of items) {
+        expect((await f.read(selected(f.targets[index]!.targetPersonId))).json().actions.state).toBe('VERIFIED');
+      }
+      expect((await f.start(confirmation(f.targets[items[0]!]!.targetPersonId))).statusCode).toBe(200);
     }
   });
 

@@ -225,8 +225,8 @@ function hasErrorCode(error: unknown, ...codes: string[]): boolean {
 
 function assessmentNameKey(name: string): string {
   // Keep the recorded spelling for display. Comparison ignores characters that
-  // cannot, on their own, distinguish one choice from another.
-  return name.replace(/[\p{Default_Ignorable_Code_Point}\p{C}]/gu, '').normalize('NFKC').trim().toLowerCase();
+  // cannot distinguish one choice from another, including the blank Braille cell.
+  return name.replace(/[\p{Default_Ignorable_Code_Point}\p{C}\u2800]/gu, '').normalize('NFKC').trim().toLowerCase();
 }
 
 async function readAssessmentCandidates(
