@@ -71,6 +71,7 @@ import {
   DialogueRunReceiptResponse,
   CaseMessageResponse,
   InitialProblemStatementReceiptResponse,
+  A2001FirstAnswerUnavailableError,
   InitialProblemStatementConflictError,
   SwitchPrimaryCaseRequest,
   SwitchPrimaryCaseResponse,
@@ -258,6 +259,7 @@ export function buildOpenApiDocument() {
     DialogueRunReceiptResponse: toJsonSchema(DialogueRunReceiptResponse),
     CaseMessageResponse: toJsonSchema(CaseMessageResponse),
     InitialProblemStatementReceiptResponse: toJsonSchema(InitialProblemStatementReceiptResponse),
+    A2001FirstAnswerUnavailableError: toJsonSchema(A2001FirstAnswerUnavailableError),
     InitialProblemStatementConflictError: toJsonSchema(InitialProblemStatementConflictError),
     SwitchPrimaryCaseRequest: toJsonSchema(SwitchPrimaryCaseRequest),
     SwitchPrimaryCaseResponse: toJsonSchema(SwitchPrimaryCaseResponse),
@@ -718,12 +720,13 @@ export function buildOpenApiDocument() {
             oneOf: [ref('CurrentFamilyNotFoundError'), ref('CaseNotFoundError')],
           }),
           '409': jsonResponse(
-            '`CURRENT_FAMILY_AMBIGUOUS` / `IDEMPOTENCY_PAYLOAD_MISMATCH` / initial statement conflicts',
+            '`CURRENT_FAMILY_AMBIGUOUS` / `IDEMPOTENCY_PAYLOAD_MISMATCH` / initial statement conflicts / `A2001_FIRST_ANSWER_UNAVAILABLE`',
             {
               oneOf: [
                 ref('CurrentFamilyAmbiguousError'),
                 ref('IdempotencyPayloadMismatchError'),
                 ref('InitialProblemStatementConflictError'),
+                ref('A2001FirstAnswerUnavailableError'),
               ],
             }
           ),
@@ -1120,7 +1123,15 @@ export function buildOpenApiDocument() {
           paramRef('NodeCode'),
         ],
         responses: {
-          '200': jsonResponse('Authorized reachable Digital Use node', toJsonSchema(DigitalUseNodeResponse)),
+          '200': {
+            ...jsonResponse('Authorized reachable Digital Use node', toJsonSchema(DigitalUseNodeResponse)),
+            headers: {
+              'Cache-Control': {
+                description: 'Present with an A2001 first-answer challenge.',
+                schema: toJsonSchema(z.literal('private, no-store')),
+              },
+            },
+          },
           '401': jsonResponse('`UNAUTHENTICATED`', toJsonSchema(DigitalUseApiError)),
           '404': jsonResponse('`CURRENT_FAMILY_NOT_FOUND` / `CASE_NOT_FOUND`', toJsonSchema(DigitalUseApiError)),
           '409': jsonResponse('Scene state/package conflict', toJsonSchema(DigitalUseApiError)),

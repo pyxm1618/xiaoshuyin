@@ -17,7 +17,7 @@ import {
 } from '../setup/phase4-migration-inventory.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Client } from 'pg';
-import { expectDialogueRunMigrationInventory, expectPublicRlsPolicyInventory } from '../setup/migrations.js';
+import { expectA2001FirstAnswerMigrationInventory, expectDialogueRunMigrationInventory, expectPublicRlsPolicyInventory } from '../setup/migrations.js';
 
 const MIGRATION_URL = process.env['MIGRATION_DATABASE_URL'] ?? process.env['DATABASE_URL']!;
 
@@ -140,9 +140,10 @@ describe('Migration Reproducibility (T011 RED)', () => {
     `);
 
     const tableNames = await predecessorTableNames(client, rows.map(row => row.tablename).sort());
-    const expected = await expectDialogueRunMigrationInventory(client)
-      ? [...EXPECTED_TABLE_NAMES, 'ai_runs'].sort()
-      : EXPECTED_TABLE_NAMES;
+    const expected = [...EXPECTED_TABLE_NAMES,
+      ...(await expectDialogueRunMigrationInventory(client) ? ['ai_runs'] : []),
+      ...(await expectA2001FirstAnswerMigrationInventory(client) ? ['a2001_first_answer_links'] : []),
+    ].sort();
     expect(tableNames).toEqual(expected);
   });
 
@@ -165,6 +166,7 @@ describe('Migration Reproducibility (T011 RED)', () => {
       'derived_memories',
       'memory_source_links',
       ...(await expectDialogueRunMigrationInventory(client) ? ['ai_runs'] : []),
+      ...(await expectA2001FirstAnswerMigrationInventory(client) ? ['a2001_first_answer_links'] : []),
     ]);
     const earlierTables = await predecessorTableNames(client, rows.map(row => row.tablename));
     const slice16Tables = earlierTables.filter(table => !additionalOwners.has(table));
@@ -205,6 +207,19 @@ describe('Migration Reproducibility (T011 RED)', () => {
 
   it('should have the expected RLS policy inventory', async () => {
     await expectPublicRlsPolicyInventory(client);
+  });
+
+  it('W-09 installs the additive A2001 first-answer structure through migration 080', async () => {
+    const { rows: [state] } = await client.query(`
+      SELECT EXISTS (SELECT 1 FROM schema_migrations
+        WHERE filename='080_a2001_first_answer_write.sql') AS applied,
+        to_regclass('public.a2001_first_answer_links') IS NOT NULL AS links,
+        EXISTS (SELECT 1 FROM information_schema.columns
+          WHERE table_schema='public' AND table_name='scene_node_states'
+            AND column_name='a2001_visit_id' AND is_nullable='YES') AS nullable_visit
+    `);
+    expect(state).toEqual({ applied: true, links: true, nullable_visit: true });
+    expect(await expectA2001FirstAnswerMigrationInventory(client)).toBe(true);
   });
 
   it('should have consent_records_guard trigger', async () => {
