@@ -58,8 +58,9 @@ describe('RLS', () => {
     await expectPhase4ReviewInventory(client);
     const dialogueRunApplied = await expectDialogueRunMigrationInventory(client);
     const referralApplied = await referralMigrationApplied(client);
+    // 42 predecessor owner tables (including Slice 34 Family Memory) plus Referral.
     expect(rlsTables.filter(row => !(phase4StorageTables as readonly string[]).includes(row.relname)))
-      .toHaveLength(40 + (dialogueRunApplied ? 1 : 0) + (referralApplied ? 2 : 0));
+      .toHaveLength(42 + (dialogueRunApplied ? 1 : 0) + (referralApplied ? 2 : 0));
     expect(rlsTables.some((row) => row.relname === 'digital_use_assessment_context')).toBe(true);
     expect(noRlsTables).toEqual([]);
 
@@ -87,6 +88,8 @@ describe('RLS', () => {
       'professional_knowledge_sources',
       'professional_knowledge_review_evidence',
       'professional_knowledge_approval_evidence',
+      'derived_memories',
+      'memory_source_links',
       ...phase4StorageTables,
       ...(await expectDialogueRunMigrationInventory(client) ? ['ai_runs'] : []),
       ...(await referralMigrationApplied(client) ? ['support_resources', 'referrals'] : []),

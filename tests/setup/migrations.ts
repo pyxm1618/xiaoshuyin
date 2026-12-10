@@ -139,11 +139,16 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
     ['professional_publication_use_evidence_read', 'professional_knowledge_approval_evidence', 'SELECT', 'PERMISSIVE'],
     ['professional_publication_use_staff_read', 'staff_assignments', 'SELECT', 'PERMISSIVE'],
   ] as const;
+  const familyMemoryMigration = '078_family_memory_foundation.sql';
+  const expectedFamilyMemoryPolicies = [
+    ['derived_memories_migrator_all', 'derived_memories', 'ALL', 'PERMISSIVE', 'xiaoshuyin_migrator'],
+    ['memory_source_links_migrator_all', 'memory_source_links', 'ALL', 'PERMISSIVE', 'xiaoshuyin_migrator'],
+  ] as const;
   const { rows: appliedMigrations } = await client.query<{ filename: string }>(
     `SELECT filename FROM schema_migrations WHERE filename = ANY($1::text[])`,
     [[...expectedAuditPolicies.map(([filename]) => filename), projectionMigration, consumptionMigration,
       goalResponsibilityMigration, candidateInsertMigration, aiTaskLifecycleMigration, publicationUseMigration,
-      referralMigration]]
+      referralMigration, familyMemoryMigration]]
   );
   const { rows: policies } = await client.query(
     `SELECT policyname, tablename, permissive, roles::text[] AS roles, cmd
@@ -164,6 +169,7 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   const candidateInsertApplied = appliedMigrations.some(({ filename }) => filename === candidateInsertMigration);
   const publicationUseApplied = appliedMigrations.some(({ filename }) => filename === publicationUseMigration);
   const referralApplied = appliedMigrations.some(({ filename }) => filename === referralMigration);
+  const familyMemoryApplied = appliedMigrations.some(({ filename }) => filename === familyMemoryMigration);
   const expectedAuditCount = expectedAuditPolicies.filter(([filename]) =>
     appliedMigrations.some((migration) => migration.filename === filename)).length;
   expect(policies.filter(({ tablename }) => !phase4Tables.has(tablename))).toHaveLength(
@@ -175,7 +181,8 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
     (dialogueRunApplied ? 2 : 0) +
     (appliedMigrations.some(({ filename }) => filename === aiTaskLifecycleMigration) ? 2 : 0) +
     (publicationUseApplied ? expectedPublicationUsePolicies.length : 0) +
-    (referralApplied ? expectedReferralPolicies.length : 0)
+    (referralApplied ? expectedReferralPolicies.length : 0) +
+    (familyMemoryApplied ? expectedFamilyMemoryPolicies.length : 0)
   );
   for (const [policyname, tablename, permissive, roles, cmd] of expectedReferralPolicies) {
     expect(policies.filter((policy) => policy.policyname === policyname)).toEqual(referralApplied ? [{
@@ -237,6 +244,15 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
       tablename,
       permissive,
       roles: ['xiaoshuyin_migrator'],
+      cmd,
+    }] : []);
+  }
+  for (const [policyname, tablename, cmd, permissive, role] of expectedFamilyMemoryPolicies) {
+    expect(policies.filter((policy) => policy.policyname === policyname)).toEqual(familyMemoryApplied ? [{
+      policyname,
+      tablename,
+      permissive,
+      roles: [role],
       cmd,
     }] : []);
   }
