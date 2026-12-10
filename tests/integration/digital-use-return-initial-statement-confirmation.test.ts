@@ -72,6 +72,7 @@ describe('Digital Use return and confirmation of the original statement over TCP
 
   async function fixture(
     names: (string | null)[] = ['Celadon'], returnToCase = true, legacyCreation = false, reopenSession = true,
+    useW1 = false,
   ) {
     const loginCode = `return-confirmation-${crypto.randomUUID()}`;
     const parent = await login(client, loginCode);
@@ -89,13 +90,17 @@ describe('Digital Use return and confirmation of the original statement over TCP
     }
     const post = (url: string, payload: unknown, headers = commandHeaders(parent.token)) =>
       http({ method: 'POST', url, headers, payload });
-    const first = await post('/api/v1/cases', legacyCreation ? {} : { mode: 'START_PRIMARY' });
+    const startHeaders = commandHeaders(parent.token);
+    const first = await post('/api/v1/cases', legacyCreation ? {} : { mode: 'START_PRIMARY' }, startHeaders);
     expect(first.statusCode, first.body).toBe(201);
     const caseId = first.json().id as string;
     const casePath = `/api/v1/cases/${caseId}`;
     const initial = await post(`${casePath}/messages`, {
       mode: 'INITIAL_PROBLEM_STATEMENT', content: 'Synthetic family screen-time concern.',
-      expectedCaseVersion: 1, source: 'RELAYED_BY_SUBMITTER', submission: { kind: 'CASE_SCOPED' },
+      expectedCaseVersion: first.json().version, source: 'RELAYED_BY_SUBMITTER',
+      submission: useW1
+        ? { kind: 'W1_CREATED', startIdempotencyKey: startHeaders['idempotency-key'] }
+        : { kind: 'CASE_SCOPED' },
     });
     expect(initial.statusCode, initial.body).toBe(201);
     const second = await post('/api/v1/cases', {});
@@ -177,13 +182,42 @@ describe('Digital Use return and confirmation of the original statement over TCP
   it.each([
     [false, false], [false, true], [true, false], [true, true],
   ])('starts from the offered current W2 over HTTP (recurrence=%s, recovered session=%s)', async (recurrence, recover) => {
-    const f = await fixture(['Pine', 'Pine', 'Cedar', null], false, false, false);
+    const f = await fixture(recurrence ? ['Pine', 'Pine', 'Cedar', 'Larch', null] : ['Pine', 'Pine', 'Cedar', null],
+      false, false, false, true);
+    const newTarget = f.targets[2]!;
+    const sourceHistory = async (token = f.recovered.token) => {
+      const oldCase = await http({ method: 'GET', url: f.casePath, headers: auth(token) });
+      expect(oldCase.statusCode, oldCase.body).toBe(200);
+      const { rows: [history] } = await admin.query(`SELECT
+        (SELECT to_jsonb(c) FROM app.case_caregiver_closures c WHERE c.case_id=$1) AS closure,
+        (SELECT target_person_id FROM digital_use_assessment_context WHERE case_id=$1) AS target_person_id,
+        (SELECT to_jsonb(w) FROM dialogue_messages w
+          WHERE w.case_id=$1 AND w.initial_statement_case_version IS NOT NULL) AS statement`, [f.caseId]);
+      return { case: oldCase.json(), ...history };
+    };
+    let closedHistory: Awaited<ReturnType<typeof sourceHistory>> | undefined;
     let casePath = f.casePath;
     let version = 1;
     let initialStatementId: string | undefined = recover ? undefined : f.original.id;
     const post = (url: string, payload: unknown, headers = commandHeaders(f.recovered.token)) =>
       http({ method: 'POST', url, headers, payload });
     if (recurrence) {
+      const oldChoices = await f.read(currentChoices);
+      expect(oldChoices.statusCode, oldChoices.body).toBe(200);
+      const oldOffer = oldChoices.json();
+      const oldTarget = oldOffer.assessmentTargetChoices.items.find(
+        (candidate: { displayName: string }) => candidate.displayName === 'Larch');
+      expect(oldTarget).toEqual(f.targets[3]);
+      const oldStarted = await f.start({
+        mode: 'INITIAL_PROBLEM_STATEMENT', expectedCaseVersion: oldOffer.case.version,
+        initialStatementId: oldOffer.initialStatementId, targetPersonId: oldTarget.targetPersonId,
+      });
+      expect(oldStarted.statusCode, oldStarted.body).toBe(200);
+      expect(oldStarted.json()).toMatchObject({
+        caseId: f.caseId, targetPersonId: oldTarget.targetPersonId,
+        currentNode: { nodeCode: 'A1001', inputRefs: [{ type: 'DIALOGUE_MESSAGE', id: f.original.id }] },
+      });
+      const oldVersion = oldStarted.json().caseVersion as number;
       const keyId = `current-choices-${crypto.randomUUID()}`;
       const key = randomBytes(32);
       await admin.query('INSERT INTO app.caregiver_draft_commit_keys (key_id, secret) VALUES ($1, $2)', [keyId, key]);
@@ -192,14 +226,23 @@ describe('Digital Use return and confirmation of the original statement over TCP
       let incumbent: { id: string; version: number };
       try {
         const closed = await post(`${casePath}/close`, { reason: 'USER_WITHDREW' },
-          { ...commandHeaders(f.recovered.token), 'if-match': '"case-v1"' });
+          { ...commandHeaders(f.recovered.token), 'if-match': `"case-v${oldVersion}"` });
         expect(closed.statusCode, closed.body).toBe(200);
+        const closedVersion = closed.json().caseVersion as number;
+        expect(closedVersion).toBe(oldVersion + 1);
+        closedHistory = await sourceHistory();
+        expect(closedHistory).toMatchObject({
+          case: { id: f.caseId, status: 'CLOSED', phase: 'CLOSED', version: closedVersion },
+          closure: { outcome: 'UNKNOWN' },
+          target_person_id: oldTarget.targetPersonId,
+          statement: { id: f.original.id, initial_statement_case_version: oldOffer.case.version },
+        });
 
         const incumbentResponse = await post('/api/v1/cases', { mode: 'START_PRIMARY' });
         expect(incumbentResponse.statusCode, incumbentResponse.body).toBe(201);
         incumbent = incumbentResponse.json();
         const linked = await post(`${casePath}/recurrences`, { intent: 'CREATE_RECURRENCE' },
-          { ...commandHeaders(f.recovered.token), 'if-match': '"case-v2"' });
+          { ...commandHeaders(f.recovered.token), 'if-match': `"case-v${closedVersion}"` });
         expect(linked.statusCode, linked.body).toBe(201);
         expect(linked.json().primaryAtCreation).toBe(false);
         casePath = `/api/v1/cases/${linked.json().caseId}`;
@@ -242,10 +285,16 @@ describe('Digital Use return and confirmation of the original statement over TCP
       case: { id: caseId, primary: true, version },
       actions: { state: 'UNKNOWN' },
       assessmentTargetChoices: {
-        state: 'AVAILABLE', items: [f.targets[2]], hasUnidentifiedChoices: true,
+        state: 'AVAILABLE', hasUnidentifiedChoices: true,
       },
       initialStatementId: expect.any(String),
     });
+    const expectedChoices = recurrence ? [newTarget, f.targets[3]] : [newTarget];
+    expect(projection.assessmentTargetChoices.items).toHaveLength(expectedChoices.length);
+    expect(projection.assessmentTargetChoices.items).toEqual(expect.arrayContaining(expectedChoices));
+    const chosen = projection.assessmentTargetChoices.items.find(
+      (candidate: { displayName: string }) => candidate.displayName === 'Cedar');
+    expect(chosen).toEqual(newTarget);
     if (initialStatementId !== undefined) expect(projection.initialStatementId).toBe(initialStatementId);
     expect(priorStatement.rows).toEqual([{
       id: projection.initialStatementId, initial_statement_case_version: version,
@@ -261,12 +310,12 @@ describe('Digital Use return and confirmation of the original statement over TCP
       mode: 'INITIAL_PROBLEM_STATEMENT',
       expectedCaseVersion: projection.case.version,
       initialStatementId: projection.initialStatementId,
-      targetPersonId: projection.assessmentTargetChoices.items[0].targetPersonId,
+      targetPersonId: chosen.targetPersonId,
     }, receiptHeaders);
     const started = await submit();
     expect(started.statusCode, started.body).toBe(200);
     expect(started.json()).toMatchObject({
-      caseId, caseVersion: version + 1, targetPersonId: f.targets[2]!.targetPersonId,
+      caseId, caseVersion: version + 1, targetPersonId: newTarget.targetPersonId,
       currentNode: { nodeCode: 'A1001', inputRefs: [{ type: 'DIALOGUE_MESSAGE', id: projection.initialStatementId }] },
     });
     expect((await submit()).json()).toEqual(started.json());
@@ -274,7 +323,7 @@ describe('Digital Use return and confirmation of the original statement over TCP
     const after = (await read()).json();
     expect(after.assessmentTargetChoices).toEqual({ state: 'UNAVAILABLE' });
     expect(after).not.toHaveProperty('initialStatementId');
-    if (recurrence) expect(await starts(f.caseId)).toMatchObject({ targets: 0, events: 0, audits: 0 });
+    if (recurrence) expect(await sourceHistory(token)).toEqual(closedHistory);
   });
 
   it('offers a target only by request and atomically starts the same Case from the original W2', async () => {
