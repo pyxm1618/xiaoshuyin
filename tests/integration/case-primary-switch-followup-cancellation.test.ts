@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import { appendFileSync, cpSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setImmediate as nextPoll } from 'node:timers/promises';
+import { setImmediate as nextPoll, setTimeout as waitForClock } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
@@ -149,6 +149,37 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
     return { manager, familyId, childId, caseId: created.json().id, caseVersion: created.json().version };
   }
 
+  async function publishFixtureIntervention() {
+    const reviewer = await login(api, `triage-reviewer-${randomUUID()}`);
+    await admin.query(`INSERT INTO staff_assignments(account_id,person_id,capability,scope_type,granted_by_account_id)
+      VALUES($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1)`, [reviewer.accountId, reviewer.personId]);
+    const semantic = interventionSemantic({ formulation_dependencies: [], supporting_evidence_requirements: [], applicable_conditions: [], exclusion_or_contraindication_conditions: [],
+      age_and_development_scope: { min_age_years: null, max_age_years: null, development_stages: [] },
+      participation_and_consent_requirements: { required_participation_refs: [], required_consent_purposes: [] } });
+    const definition = await createInterventionDefinitionCandidate(pool, { actor: reviewer, sceneId: 'DIGITAL_USE',
+      interventionCode: `TEST_TRIAGE_${randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase()}`, semantic,
+      approvalScope: 'DIGITAL_USE', idempotencyKey: `triage-definition-${randomUUID()}` }, TEST_ONLY_QUALIFICATION_PROVIDER);
+    const currentDefinition = (await admin.query(`INSERT INTO intervention_definitions
+      SELECT (jsonb_populate_record(NULL::intervention_definitions,to_jsonb(candidate)||jsonb_build_object(
+        'id',uuidv7(),'intervention_code',candidate.intervention_code||'_CURRENT','definition_state','CURRENT'))).*
+      FROM intervention_definitions candidate WHERE candidate.id=$1 RETURNING id,intervention_code`, [definition.id])).rows[0];
+    const release = { definitionId: currentDefinition.id, definitionVersion: definition.version, contentHash: definition.contentHash };
+    const publication = await publishProtectedIntervention({ admin, pool, login: label => login(api, label) }, { definition: release, semantic, scenePackageVersion: 'v1' });
+    // PostgreSQL may stamp the real publication slightly ahead of the API clock.
+    // Wait for that real boundary before assembling the selection command.
+    const publishedAt = Date.parse(publication.snapshot.releasedAt ?? '');
+    const untilPublished = publishedAt - Date.now();
+    expect(Number.isFinite(untilPublished)).toBe(true);
+    expect(untilPublished).toBeLessThan(5_000);
+    if (untilPublished > 0) await waitForClock(untilPublished + 1);
+    expect(Date.now()).toBeGreaterThanOrEqual(publishedAt);
+    owners.releases.push({ ...release, scenePackageVersion: 'v1' });
+    publications.add(publication);
+    return { code: currentDefinition.intervention_code as string, release, publication };
+  }
+
+  let predecessorIntervention: ReturnType<typeof publishFixtureIntervention> | undefined;
+
   async function activeFixture(activate = true, subject?: PrimarySubject) {
     const { manager, familyId, childId, caseId, caseVersion } = subject ?? await createPrimarySubject();
     const message = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/messages`, headers: commandHeaders(manager.token),
@@ -198,26 +229,13 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
       payload: { operation: 'CONFIRM', goalId: goal.id, goalVersion: goal.version } });
     expect(goalConfirmed.statusCode, goalConfirmed.body).toBe(200);
 
-    const reviewer = await login(api, `triage-reviewer-${randomUUID()}`);
-    await admin.query(`INSERT INTO staff_assignments(account_id,person_id,capability,scope_type,granted_by_account_id)
-      VALUES($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1)`, [reviewer.accountId, reviewer.personId]);
-    const semantic = interventionSemantic({ formulation_dependencies: [], supporting_evidence_requirements: [], applicable_conditions: [], exclusion_or_contraindication_conditions: [],
-      age_and_development_scope: { min_age_years: null, max_age_years: null, development_stages: [] },
-      participation_and_consent_requirements: { required_participation_refs: [], required_consent_purposes: [] } });
-    const definition = await createInterventionDefinitionCandidate(pool, { actor: reviewer, sceneId: 'DIGITAL_USE',
-      interventionCode: `TEST_TRIAGE_${randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase()}`, semantic,
-      approvalScope: 'DIGITAL_USE', idempotencyKey: `triage-definition-${randomUUID()}` }, TEST_ONLY_QUALIFICATION_PROVIDER);
-    const currentDefinition = (await admin.query(`INSERT INTO intervention_definitions
-      SELECT (jsonb_populate_record(NULL::intervention_definitions,to_jsonb(candidate)||jsonb_build_object(
-        'id',uuidv7(),'intervention_code',candidate.intervention_code||'_CURRENT','definition_state','CURRENT'))).*
-      FROM intervention_definitions candidate WHERE candidate.id=$1 RETURNING id,intervention_code`, [definition.id])).rows[0];
-    const release = { definitionId: currentDefinition.id, definitionVersion: definition.version, contentHash: definition.contentHash };
-    const publication = await publishProtectedIntervention({ admin, pool, login: label => login(api, label) }, { definition: release, semantic, scenePackageVersion: 'v1' });
-    owners.releases.push({ ...release, scenePackageVersion: 'v1' }); publications.add(publication);
+    const { code, release, publication } = predecessorSignal
+      ? await (predecessorIntervention ??= publishFixtureIntervention())
+      : await publishFixtureIntervention();
     owners.cases.set(caseId, { familyId, personId: manager.personId, release, publication,
       protectiveState: 'PASS', protectiveAvailable: true, protectiveExpiry: null });
     const headers = () => ({ ...commandHeaders(manager.token), 'if-match': `"case-v${goalConfirmed.json().caseVersion}"` });
-    const selected = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/interventions/${currentDefinition.intervention_code}/select`,
+    const selected = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/interventions/${code}/select`,
       headers: headers(), payload: { release, goal } });
     expect(selected.statusCode, selected.body).toBe(201);
     const proposed = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/plans/propose`, headers: headers(), payload: {
@@ -629,6 +647,7 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
       const scratch = connections();
       ({ app, api, base, admin, pool, migrator, policyIds } = original);
       predecessorSignal = undefined;
+      predecessorIntervention = undefined;
       try {
         if (scratch.app !== original.app) await disconnect(scratch, false);
       } finally {
@@ -680,6 +699,7 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
         || returnedHistory.status === 'rejected' || firstActivationHistory.status === 'rejected') {
         const failures = [neverSwitched, demotedHistory, returnedHistory, firstActivationHistory]
           .flatMap(result => result.status === 'rejected' ? [result.reason] : []);
+        if (failures.length === 1) throw failures[0];
         throw new AggregateError(failures, 'Could not build predecessor Case histories');
       }
       const { stillDemoted, sameFamilyOtherCase } = demotedHistory.value;
@@ -761,7 +781,7 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
         await expectFailedUpgrade(`Case ${switchedBack.caseId}, Schedule ${oldSchedule.id}`);
         expect(await readStates()).toEqual(corrupted);
 
-        const assignment = await admin.query(`SELECT id FROM public.case_events
+        const assignment = await admin.query(`SELECT e.id, to_jsonb(e) AS record FROM public.case_events e
           WHERE family_id=$1 AND case_id=$2 AND event_type='CASE_PRIMARY_ASSIGNED'
             AND metadata->>'previousPrimaryCaseId'=$3`, [switchedBack.familyId, switchedBackTarget, switchedBack.caseId]);
         expect(assignment.rowCount).toBe(1);
@@ -778,6 +798,22 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
           await admin.query(`INSERT INTO public.business_audit_events
             SELECT restored.* FROM jsonb_populate_record(NULL::public.business_audit_events, $1) restored`,
           [switchAudit.record]);
+        }
+
+        const assignedEvent = assignment.rows[0];
+        await admin.query('DELETE FROM public.case_events WHERE id=$1', [assignedEvent.id]);
+        try {
+          await admin.query("UPDATE public.business_audit_events SET metadata=metadata-'targetCaseId' WHERE id=$1",
+            [switchAudit.id]);
+          const malformedAudit = await readStates();
+          await expectFailedUpgrade(`Case ${switchedBack.caseId}, Schedule ${oldSchedule.id}`);
+          expect(await readStates()).toEqual(malformedAudit);
+        } finally {
+          await admin.query('UPDATE public.business_audit_events SET metadata=$2 WHERE id=$1',
+            [switchAudit.id, switchAudit.record.metadata]);
+          await admin.query(`INSERT INTO public.case_events
+            SELECT restored.* FROM jsonb_populate_record(NULL::public.case_events, $1) restored`,
+          [assignedEvent.record]);
         }
       } finally {
         await insertEvent(revoke.id);

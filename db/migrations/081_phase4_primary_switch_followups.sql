@@ -188,7 +188,8 @@ BEGIN
       END LOOP;
 
       -- The switch writes revoke, target assignment and audit in one transaction.
-      -- A surviving assignment exposes a missing revoke even if its audit is also absent.
+      -- Enumerate every identifiable source before comparing the three records,
+      -- including an audit with a known old Case and a malformed target.
       IF EXISTS (
         WITH revokes AS (
           SELECT e.actor_account_id, e.metadata->'version' AS version,
@@ -205,17 +206,20 @@ BEGIN
         ), audits AS (
           SELECT a.actor_account_id, a.metadata->'previousVersion' AS revoke_version,
             a.metadata->'newVersion' AS assigned_version, to_jsonb(a.resource_id) AS target,
-            a.metadata->'reason' AS reason
+            a.metadata->'reason' AS reason,
+            (a.resource_type IS DISTINCT FROM 'CASE' OR a.resource_id IS NULL
+              OR a.metadata->'newPrimaryCaseId' IS DISTINCT FROM to_jsonb(a.resource_id)
+              OR a.metadata->'targetCaseId' IS DISTINCT FROM to_jsonb(a.resource_id)) AS invalid_target
           FROM public.business_audit_events a
           WHERE a.family_id = scope.family_id AND a.event_type = 'CASE_PRIMARY_SWITCHED'
-            AND a.resource_type = 'CASE' AND a.metadata->>'previousPrimaryCaseId' = case_row.id::text
-            AND a.resource_id::text = a.metadata->>'newPrimaryCaseId'
-            AND a.resource_id::text = a.metadata->>'targetCaseId'
+            AND a.metadata->>'previousPrimaryCaseId' = case_row.id::text
         ), audited_revokes AS (
           SELECT a.actor_account_id, a.revoke_version, a.target, a.reason FROM audits a
         ), audited_assignments AS (
           SELECT actor_account_id, assigned_version, target, reason FROM audits
         )
+        (SELECT a.actor_account_id, a.revoke_version, a.target, a.reason FROM audits a WHERE a.invalid_target)
+        UNION ALL
         (SELECT * FROM revokes EXCEPT ALL SELECT * FROM audited_revokes)
         UNION ALL
         (SELECT * FROM audited_revokes EXCEPT ALL SELECT * FROM revokes)
