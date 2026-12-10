@@ -1,4 +1,5 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { appendFileSync, cpSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -75,23 +76,28 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
   let pool: pg.Pool;
   let migrator: pg.Client;
   let policyIds: string[] = [];
+  let predecessorSignal: AbortSignal | undefined;
+  const runNode = promisify(execFile);
+  const connections = () => ({ app, api, base, admin, pool, migrator, policyIds });
+  let sharedConnections: ReturnType<typeof connections> | undefined;
   async function request(input: { method?: string; url: string; headers?: Record<string, string>; payload?: unknown }) {
     const response = await fetch(base + input.url, { method: input.method ?? 'GET',
       headers: { ...(input.payload === undefined ? {} : { 'content-type': 'application/json' }), ...input.headers },
-      body: input.payload === undefined ? undefined : JSON.stringify(input.payload), signal: AbortSignal.timeout(20_000) });
+      body: input.payload === undefined ? undefined : JSON.stringify(input.payload),
+      signal: AbortSignal.any([AbortSignal.timeout(20_000), ...(predecessorSignal ? [predecessorSignal] : [])]) });
     const text = await response.text();
     const body = text ? JSON.parse(text) : null;
     return { statusCode: response.status, body: text, json: () => body, headers: Object.fromEntries(response.headers) };
   }
   async function connect(env = process.env) {
     app = await buildApp({ env });
+    admin = new pg.Pool({ connectionString: env['TEST_ADMIN_DATABASE_URL'], connectionTimeoutMillis: 5_000 });
+    pool = new pg.Pool({ connectionString: env['DATABASE_URL'], connectionTimeoutMillis: 5_000 });
+    migrator = new pg.Client({ connectionString: env['MIGRATION_DATABASE_URL'], connectionTimeoutMillis: 5_000 });
+    policyIds = [];
     base = await app.listen({ host: '127.0.0.1', port: 0 });
     api = { inject: request } as unknown as FastifyInstance;
-    admin = new pg.Pool({ connectionString: env['TEST_ADMIN_DATABASE_URL'] });
-    pool = new pg.Pool({ connectionString: env['DATABASE_URL'] });
-    migrator = new pg.Client({ connectionString: env['MIGRATION_DATABASE_URL'] });
     await migrator.connect();
-    policyIds = [];
     for (const feature of ['DIGITAL_USE_ASSESSMENT_RUNTIME', 'DIGITAL_USE_FAMILY_ALLIANCE_RUNTIME']) {
       const { rows: [revision] } = await admin.query(`SELECT coalesce(max(policy_version),0)+1 AS revision
         FROM compliance_feature_policies WHERE feature_code=$1 AND feature_contract_revision='v1'`, [feature]);
@@ -101,9 +107,10 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
       policyIds.push(published.id);
     }
   }
-  async function disconnect() {
+  async function disconnect(connection: ReturnType<typeof connections>, removePolicies = true) {
+    const { app, admin, pool, migrator, policyIds } = connection;
     try {
-      if (admin && policyIds.length) {
+      if (removePolicies && admin && policyIds.length) {
         await admin.query('UPDATE compliance_feature_policies SET superseded_by_policy_id=NULL WHERE superseded_by_policy_id=ANY($1::uuid[])', [policyIds]);
         await admin.query('DELETE FROM compliance_feature_policies WHERE id=ANY($1::uuid[])', [policyIds]);
       }
@@ -112,9 +119,15 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
     }
   }
 
-  beforeAll(() => connect());
+  beforeAll(async () => {
+    try {
+      await connect();
+    } finally {
+      sharedConnections = connections();
+    }
+  });
   afterAll(async () => {
-    await disconnect();
+    if (sharedConnections) await disconnect(sharedConnections);
     owners.cases.clear();
     owners.releases.length = 0;
     publications.clear();
@@ -561,11 +574,12 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
     expect(after.switch_audits).toHaveLength(1);
   });
 
-  async function withPredecessor(run: (env: NodeJS.ProcessEnv) => Promise<void>) {
+  async function withPredecessor(run: (runScript: (script: string, migrationsDir?: string) => Promise<{ stdout: string; stderr: string }>) => Promise<void>) {
     const database = `p4sw_${randomUUID().replaceAll('-', '')}`;
     const predecessor = mkdtempSync(join(tmpdir(), 'p4sw-predecessor-'));
     const migration = '081_phase4_primary_switch_followups.sql';
-    const original = { app, api, base, admin, pool, migrator, policyIds };
+    const original = connections();
+    const deadline = AbortSignal.timeout(36_000);
     const env = { ...process.env };
     for (const key of ['DATABASE_URL', 'MIGRATION_DATABASE_URL', 'TEST_ADMIN_DATABASE_URL']) {
       const url = new URL(env[key]!);
@@ -575,11 +589,18 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
     env['CAREGIVER_DRAFT_COMMIT_PROVISIONING_DATABASE_URL'] = env['TEST_ADMIN_DATABASE_URL'];
     env['PROFESSIONAL_KNOWLEDGE_COMMIT_PROVISIONING_DATABASE_URL'] = env['TEST_ADMIN_DATABASE_URL'];
 
+    const runScript = (script: string, migrationsDir = join(process.cwd(), 'db', 'migrations')) =>
+      runNode(process.execPath, [script], { env: { ...env, MIGRATIONS_DIR: migrationsDir }, signal: deadline, timeout: 12_000 });
+
     let created = false;
     try {
-      await original.admin.query(`CREATE DATABASE "${database}" OWNER xiaoshuyin_migrator`);
+      await original.admin.query({ text: `CREATE DATABASE "${database}" OWNER xiaoshuyin_migrator`, query_timeout: 8_000 });
       created = true;
-      const extensionAdmin = new pg.Client({ connectionString: env['TEST_ADMIN_DATABASE_URL'] });
+      // The CI G1 database has this setting. A separately created database
+      // does not inherit it and would otherwise compile each protected query.
+      await original.admin.query(`ALTER DATABASE "${database}" SET jit TO off`);
+      await original.admin.query(`ALTER DATABASE "${database}" SET statement_timeout TO '8s'`);
+      const extensionAdmin = new pg.Client({ connectionString: env['TEST_ADMIN_DATABASE_URL'], connectionTimeoutMillis: 5_000 });
       await extensionAdmin.connect();
       try {
         await extensionAdmin.query('CREATE EXTENSION IF NOT EXISTS vector');
@@ -591,24 +612,31 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
       for (const file of allMigrations.filter(file => file !== migration)) {
         cpSync(join('db/migrations', file), join(predecessor, file));
       }
-      execFileSync(process.execPath, ['scripts/db-migrate.mjs'], { env: { ...env, MIGRATIONS_DIR: predecessor } });
-      execFileSync(process.execPath, ['db/operations/provision-professional-knowledge-commit-key.mjs', 'install'], { env });
-      execFileSync(process.execPath, ['db/operations/provision-caregiver-draft-commit-key.mjs', 'install'], { env });
+      await runScript('scripts/db-migrate.mjs', predecessor);
+      for (const key of ['professional-knowledge-commit', 'caregiver-draft-commit']) {
+        await runNode(process.execPath, [`db/operations/provision-${key}-key.mjs`, 'install'],
+          { env, signal: deadline, timeout: 8_000 });
+      }
+      predecessorSignal = deadline;
       await connect(env);
-      await run(env);
+      const { rows: [{ jit }] } = await pool.query('SHOW jit');
+      expect(jit).toBe('off');
+      await run(runScript);
     } finally {
+      const scratch = connections();
+      ({ app, api, base, admin, pool, migrator, policyIds } = original);
+      predecessorSignal = undefined;
       try {
-        if (app !== original.app) await disconnect();
+        if (scratch.app !== original.app) await disconnect(scratch, false);
       } finally {
-        ({ app, api, base, admin, pool, migrator, policyIds } = original);
-        if (created) await original.admin.query(`DROP DATABASE "${database}" WITH (FORCE)`);
+        if (created) await original.admin.query({ text: `DROP DATABASE "${database}" WITH (FORCE)`, query_timeout: 8_000 });
         rmSync(predecessor, { recursive: true, force: true });
       }
     }
   }
 
   it('classifies four owner-created historical states before mutation, rolls back corrupt and write-failed upgrades, and replays with zero changes', async () => {
-    await withPredecessor(async env => {
+    await withPredecessor(async runScript => {
       const neverSwitched = await activeFixture();
       const stillDemoted = await activeFixture();
       const switchedBack = await activeFixture();
@@ -644,12 +672,9 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
 
       const ledger = async () => (await admin.query('SELECT to_jsonb(m) AS row FROM schema_migrations m ORDER BY filename')).rows;
       const previousLedger = await ledger();
-      const runMigration = () => spawnSync(process.execPath, ['scripts/db-migrate.mjs'],
-        { env: { ...env, MIGRATIONS_DIR: join(process.cwd(), 'db', 'migrations') }, encoding: 'utf8' });
+      const runMigration = () => runScript('scripts/db-migrate.mjs');
       async function expectFailedUpgrade(message: string) {
-        const failed = runMigration();
-        expect(failed.status, failed.stderr).toBe(1);
-        expect(failed.stderr + failed.stdout).toContain(message);
+        await expect(runMigration()).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining(message) });
         expect(await ledger()).toEqual(previousLedger);
         const { rows: [catalog] } = await admin.query(`SELECT
           to_regprocedure('app.consume_primary_switch_followups()') AS consumer,
@@ -706,6 +731,25 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
         const corrupted = await readStates();
         await expectFailedUpgrade(`Case ${switchedBack.caseId}, Schedule ${oldSchedule.id}`);
         expect(await readStates()).toEqual(corrupted);
+
+        const assignment = await admin.query(`SELECT id FROM public.case_events
+          WHERE family_id=$1 AND case_id=$2 AND event_type='CASE_PRIMARY_ASSIGNED'
+            AND metadata->>'previousPrimaryCaseId'=$3`, [switchedBack.familyId, switchedBackTarget, switchedBack.caseId]);
+        expect(assignment.rowCount).toBe(1);
+        const { rows: [switchAudit] } = await admin.query(`SELECT id, to_jsonb(a) AS record FROM public.business_audit_events a
+          WHERE family_id=$1 AND resource_id=$2 AND event_type='CASE_PRIMARY_SWITCHED'
+            AND metadata->>'previousPrimaryCaseId'=$3`, [switchedBack.familyId, switchedBackTarget, switchedBack.caseId]);
+        expect(switchAudit.record.metadata.previousVersion).toBe(oldRevoke);
+        await admin.query('DELETE FROM public.business_audit_events WHERE id=$1', [switchAudit.id]);
+        try {
+          const partiallyMissing = await readStates();
+          await expectFailedUpgrade(`Case ${switchedBack.caseId}, Schedule ${oldSchedule.id}`);
+          expect(await readStates()).toEqual(partiallyMissing);
+        } finally {
+          await admin.query(`INSERT INTO public.business_audit_events
+            SELECT restored.* FROM jsonb_populate_record(NULL::public.business_audit_events, $1) restored`,
+          [switchAudit.record]);
+        }
       } finally {
         await insertEvent(revoke.id);
       }
@@ -718,8 +762,7 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
         await removeFault();
       }
 
-      const upgraded = runMigration();
-      expect(upgraded.status, upgraded.stderr).toBe(0);
+      const upgraded = await runMigration();
       expect(upgraded.stdout).toContain('Migration complete: 1 new');
       expect((await ledger()).slice(0, previousLedger.length)).toEqual(previousLedger);
       const after = await readStates();
@@ -733,8 +776,7 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
       }
 
       const appliedLedger = await ledger();
-      const replay = runMigration();
-      expect(replay.status, replay.stderr).toBe(0);
+      const replay = await runMigration();
       expect(replay.stdout).toContain('Migration complete: 0 new');
       expect(await ledger()).toEqual(appliedLedger);
       expect(await readStates()).toEqual(after);

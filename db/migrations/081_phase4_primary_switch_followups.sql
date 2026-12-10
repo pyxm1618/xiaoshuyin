@@ -187,8 +187,8 @@ BEGIN
         cancel_schedule := cancel_schedule OR revoke_version > activation_case_version;
       END LOOP;
 
-      -- The original switch writes the revoke and its audit in one transaction.
-      -- Reconcile the pair so a missing revoke cannot turn old work into KEEP.
+      -- The switch writes revoke, target assignment and audit in one transaction.
+      -- A surviving assignment exposes a missing revoke even if its audit is also absent.
       IF EXISTS (
         WITH revokes AS (
           SELECT e.actor_account_id, e.metadata->'version' AS version,
@@ -196,19 +196,35 @@ BEGIN
           FROM public.case_events e
           WHERE e.family_id = scope.family_id AND e.case_id = case_row.id
             AND e.event_type = 'CASE_PRIMARY_REVOKED'
+        ), assignments AS (
+          SELECT e.actor_account_id, e.metadata->'version' AS version,
+            to_jsonb(e.case_id) AS target, e.metadata->'reason' AS reason
+          FROM public.case_events e
+          WHERE e.family_id = scope.family_id AND e.event_type = 'CASE_PRIMARY_ASSIGNED'
+            AND e.metadata->>'previousPrimaryCaseId' = case_row.id::text
         ), audits AS (
-          SELECT a.actor_account_id, a.metadata->'previousVersion' AS version,
-            a.metadata->'newPrimaryCaseId' AS target, a.metadata->'reason' AS reason
+          SELECT a.actor_account_id, a.metadata->'previousVersion' AS revoke_version,
+            a.metadata->'newVersion' AS assigned_version, to_jsonb(a.resource_id) AS target,
+            a.metadata->'reason' AS reason
           FROM public.business_audit_events a
           WHERE a.family_id = scope.family_id AND a.event_type = 'CASE_PRIMARY_SWITCHED'
             AND a.resource_type = 'CASE' AND a.metadata->>'previousPrimaryCaseId' = case_row.id::text
             AND a.resource_id::text = a.metadata->>'newPrimaryCaseId'
+            AND a.resource_id::text = a.metadata->>'targetCaseId'
+        ), audited_revokes AS (
+          SELECT a.actor_account_id, a.revoke_version, a.target, a.reason FROM audits a
+        ), audited_assignments AS (
+          SELECT actor_account_id, assigned_version, target, reason FROM audits
         )
-        (SELECT * FROM revokes EXCEPT ALL SELECT * FROM audits)
+        (SELECT * FROM revokes EXCEPT ALL SELECT * FROM audited_revokes)
         UNION ALL
-        (SELECT * FROM audits EXCEPT ALL SELECT * FROM revokes)
+        (SELECT * FROM audited_revokes EXCEPT ALL SELECT * FROM revokes)
+        UNION ALL
+        (SELECT * FROM assignments EXCEPT ALL SELECT * FROM audited_assignments)
+        UNION ALL
+        (SELECT * FROM audited_assignments EXCEPT ALL SELECT * FROM assignments)
       ) THEN
-        RAISE EXCEPTION 'Primary switch follow-up upgrade: inconsistent revoke history (Case %, Schedule %)', case_row.id, schedule_row.id;
+        RAISE EXCEPTION 'Primary switch follow-up upgrade: inconsistent switch history (Case %, Schedule %)', case_row.id, schedule_row.id;
       END IF;
 
       IF cancel_schedule THEN cancel_ids := array_append(cancel_ids, schedule_row.id); END IF;
