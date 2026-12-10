@@ -2587,6 +2587,32 @@
       }
     },
     {
+      "id": "digital-use-a2001-first-answer-write-migration-080",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/080_a2001_first_answer_write.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "012-digital-use-assessment-runtime"
+        ]
+      }
+    },
+    {
+      "id": "digital-use-scene-runtime-schema",
+      "match": {
+        "kind": "EXACT",
+        "path": "packages/domain/src/scene-runtime-schema.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "012-digital-use-assessment-runtime"
+        ]
+      }
+    },
+    {
       "id": "phase4-primary-switch-followup-cancellation",
       "match": {
         "kind": "EXACT",

@@ -1,0 +1,9 @@
+# A2001 首答写入 W 有限 Tasks
+
+继承 T1223/T1224 原任务与验收；这些实施步骤在 PR-2 中验证。范围 D02 / A2001 / V1 技术设计 §18。
+
+1. **W1 路径准入与规划冻结** [REQ:A2001,V1-D02,Technical §18] [VERIFY:exact Main/Tree、冻结 Blob、030/003 受影响接口回执、唯一协调人迁移编号/共享写序、PR-1 exact head CI 与 Owner merge、实际 Main registry 和 Owner 开发授权回读]。PR-1 只含 Plan/Checklist/Tasks、必要 transport 书面冻结差量和两条 exact ownership；本阶段给出 Audit 1。只有准入生效后开独立干净实施工作树。
+2. **W2 访次、持久结构及权限** [REQ:A2001,V1-D02,Technical §18] [VERIFY:W-01,W-03,W-09]。用真实项目迁移的 PG18 新装/升级和实际 app role 建 RED。由 012 写 exact migration/Scene 投影及 repo。证明真实进入、获准的 route-convergence CAS 重开、预升级 NULL、原 CAS、实际 link constraints 与角色/RLS。保留已有 01004 直接重开实例；核对无新增入口，A2001 的 COMPLETED 不经通用单前驱拒绝路径重开。
+3. **W3 节点与提交事务** [REQ:A2001,V1-D02,Technical §18] [VERIFY:W-01,W-02,W-03,W-04,W-05,W-06,W-07]。同一候选先添加真实 HTTP RED，012 按 Plan 签发并在原事务衔接两内部接缝；030 写严格请求、校验顺序与原 receipt。用现有无模型 canonical fixture 驱动认证和 Case/triage，GET/POST 受影响接口经生产注册的 Fastify HTTP；并发在独立连接，rollback 用临时合成故障，不 mock 业务 Owner/authority。验清二次提交时五类写入计数和信任边界，测试输出不打印凭据、会话或正文。
+4. **W4 transport 与回归** [REQ:A2001,V1-D02,Technical §18] [VERIFY:W-02,W-08,W-09]。030 在自身归属路径一次汇总两端 schema，`bun run openapi:generate`、`bun run openapi:check`，核对 JSON/类型只变受批准字段和 409。运行实景有明确选择、RAW、INITIAL、普通 DIALOGUE、GET 和 fallback 的既有 Canonical，并覆盖受影响的 RLS/migration repro。`node scripts/update-g1-case-inventory.mjs` 采用仓库用法更新受影响测试条目，保持其他候选的清单增量。
+5. **W5 候选独审** [REQ:A2001,V1-D02,Technical §18] [VERIFY:W-01..W-09、正式六项 checks + 双 G1、独立 Audit 2/Owner 裁决以及 Main 后验收]。在候选记录精确 Head、Base、merge-base、tested checkout/Tree、run/attempt 与 PG18、角色、集合计数和验证窗口。按仓库用 `bunx vitest run --allowOnly=false` 在隔离 PG18 执行受影响 DB 与 Canonical，再跑 `bun run typecheck`、`bun run guard:static`、`bun run openapi:check` 和 Spec Governance。Audit 2 由全新独立审计 AI 按精确 PR 候选核实；Owner 决定合并，合后在 #311 回读真实 Main 证据和 029/031 仅可消费的 metadata 基础。小程序实际 transport 接线证据仍由对应前端 Owner 记录。

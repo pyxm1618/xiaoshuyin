@@ -1258,6 +1258,24 @@
     ["Slice 20 architecture and negative-scope boundary","rejects relative imports that resolve to the private seam: apps/server/api/src/ai/other/nested/consumer.ts -> ../../embedding/transport.js"],
     ["Slice 20 architecture and negative-scope boundary","rejects relative imports that resolve to the private seam: apps/server/api/src/providers/native.ts -> ../ai/embedding/transport.js"]
   ] },
+  "tests/architecture/family-memory-boundary.test.ts": { "sourceSha256": "92c85afecb5788897df16b79c0e7c4aa74babd108b344c93ba82d6e6d540756c", "cases": [
+    ["Slice 34 Group A — static scope boundary","admits the exact reviewed declaration in db/migrations/078_family_memory_foundation.sql"],
+    ["Slice 34 Group A — static scope boundary","admits the exact reviewed declaration in db/schema/index.ts"],
+    ["Slice 34 Group A — static scope boundary","admits the exact reviewed declaration in packages/domain/src/family-memory-schema.ts"],
+    ["Slice 34 Group A — static scope boundary","keeps the owned domain and service boundaries free of bypasses"],
+    ["Slice 34 Group A — static scope boundary","rejects app-layer direct table access in apps/server/api/src/services/family-memory.ts"],
+    ["Slice 34 Group A — static scope boundary","rejects app-layer direct table access in apps/server/api/src/services/family-memory.ts"],
+    ["Slice 34 Group A — static scope boundary","rejects app-layer direct table access in apps/server/api/src/services/family-memory.ts"],
+    ["Slice 34 Group A — static scope boundary","rejects db/migrations/078_family_memory_foundation.sql declaring CREATE TABLE public.derived_memories (\n  memory_id uuid NOT NULL,\n  version integer NOT NULL,\n  family_id uuid NOT NULL,\n  case_id uuid NOT NULL,\n  PRIMARY KEY (memory_id, version)\n);\nCREATE TABLE public.memory_source_links (\n  memory_id uuid NOT NULL,\n  version integer NOT NULL,\n  family_id uuid NOT NULL,\n  case_id uuid NOT NULL\n);\nCREATE TABLE public.memory_notes (id uuid);"],
+    ["Slice 34 Group A — static scope boundary","rejects db/migrations/078_family_memory_foundation.sql declaring CREATE TABLE public.derived_memories_archive (id uuid);"],
+    ["Slice 34 Group A — static scope boundary","rejects db/migrations/078_family_memory_foundation.sql declaring CREATE TABLE public.memory_events (id uuid);"],
+    ["Slice 34 Group A — static scope boundary","rejects db/migrations/079_family_memory_copy.sql declaring CREATE TABLE public.derived_memories (\n  memory_id uuid NOT NULL,\n  version integer NOT NULL,\n  family_id uuid NOT NULL,\n  case_id uuid NOT NULL,\n  PRIMARY KEY (memory_id, version)\n);\nCREATE TABLE public.memory_source_links (\n  memory_id uuid NOT NULL,\n  version integer NOT NULL,\n  family_id uuid NOT NULL,\n  case_id uuid NOT NULL\n);"],
+    ["Slice 34 Group A — static scope boundary","rejects db/schema/index.ts declaring export const derivedMemories = pgTable('derived_memories', {});"],
+    ["Slice 34 Group A — static scope boundary","rejects packages/domain/src/family-memory-schema.ts declaring pgTable('derived_memories_archive', {});"],
+    ["Slice 34 Group A — static scope boundary","rejects packages/domain/src/family-memory-schema.ts declaring pgTable('memory_notes', {});"],
+    ["Slice 34 Group A — static scope boundary","rejects packages/domain/src/family-memory.ts declaring export const derivedMemories = pgTable('derived_memories', {});"],
+    ["Slice 34 Group A — static scope boundary","rejects packages/domain/src/memory.ts declaring export const derivedMemories = pgTable('derived_memories', {});\nexport const memorySourceLinks = pgTable('memory_source_links', {});"]
+  ] },
   "tests/architecture/goal-runtime-boundaries.test.ts": { "sourceSha256": "b78ab1c910ce48e8e7260edab31f29430ab29f7357a0a572f837c3a24438c52f", "cases": [
     ["Common Core Goal authority boundaries","has exactly one production GOALS -> PLANNING writer"],
     ["Common Core Goal authority boundaries","keeps the privileged transition behind the formal authoritative gates"],
@@ -1862,6 +1880,24 @@
     ["Evidence Core schema (T012)","recorded_at is server-owned (NOT NULL DEFAULT now) on all three tables"],
     ["Evidence Core schema (T012)","source_kind reuses the Slice 1 provenance_source enum (no second taxonomy)"]
   ] },
+  "tests/db/family-memory.test.ts": { "sourceSha256": "acb49142c361f8c218e584d942559eab3750f038cc0639c7881da5986f061dd0", "cases": [
+    ["Slice 34 Group A — concurrency and version consistency","admits exactly one generation and rejects a stale expected version"],
+    ["Slice 34 Group A — concurrency and version consistency","serializes concurrent admissions behind the real owner lock order"],
+    ["Slice 34 Group A — concurrency and version consistency","takes the exact source lock before the version row so a held source blocks purge"],
+    ["Slice 34 Group A — genuine 003 validity and both winner orders","lets admission win first while a real 003 conflict assignment blocks, then serves STALE"],
+    ["Slice 34 Group A — genuine 003 validity and both winner orders","lets the real 003 mutation win first: observed blocking then a closed rejection"],
+    ["Slice 34 Group A — genuine 003 validity and both winner orders","treats a real 003 bounded validity interval as current only inside the window"],
+    ["Slice 34 Group A — schema, RLS and privileges","consumes the same 010 age-authority decision for the actor and the in-scope target"],
+    ["Slice 34 Group A — schema, RLS and privileges","creates exactly the two owned tables with forced RLS and complete keys"],
+    ["Slice 34 Group A — schema, RLS and privileges","derives the memory identity itself and refuses every caller-supplied identifier"],
+    ["Slice 34 Group A — schema, RLS and privileges","fails closed at all five SQL boundaries when the live policy demands unsupported obligations"],
+    ["Slice 34 Group A — schema, RLS and privileges","never exposes a foreign PURGED tombstone through the identity-scoped lookup"],
+    ["Slice 34 Group A — schema, RLS and privileges","refuses direct command calls with unavailable or rewritten sources"],
+    ["Slice 34 Group A — schema, RLS and privileges","refuses raw link disclosure and direct app writes"],
+    ["Slice 34 Group A — schema, RLS and privileges","rejects a family member who is not the acting manager at every SQL boundary"],
+    ["Slice 34 Group A — schema, RLS and privileges","rejects one-sided purge scope mismatches and foreign identities uniformly"],
+    ["Slice 34 Group A — schema, RLS and privileges","shows owner rows only through the exact family/case/reporter/subject reader"]
+  ] },
   "tests/db/final-bounded-remediation-upgrade.test.ts": { "sourceSha256": "4ce865048293f987020ebbc5ba03d0a5a161a387e631d22e57dda95e52d30007", "cases": [
     ["Final bounded remediation 038 -> 039 upgrade","upgrades the exact 038 schema to 039 without rewriting migration history"]
   ] },
@@ -2069,7 +2105,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "43b8644832764a652e49a26d0286b362143f1ab137068cb10b97de8ddb687e6f", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "f6d7c5ab252604edb586caae003b581bc02e3a84782bae146e0f37b188537da0", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
     ["Migration Execution Atomicity (E1 Finding #16)","deterministic metadata registration failure through real production runner rolls back DDL completely"],
     ["Migration Execution Atomicity (E1 Finding #16)","existing database upgrade preserves 001-003 applied timestamps and transitions legacy rows to LEGACY_BASELINE"],
@@ -2112,7 +2148,7 @@
     ["Consent 01004 supplemental migration upgrade","preserves every existing guardian row and guardian invariant"],
     ["Consent 01004 supplemental migration upgrade","records both new migrations and a second apply is a zero-new no-op"]
   ] },
-  "tests/db/migration-repro.test.ts": { "sourceSha256": "0117968fa0ea5894f7e3fe93a0c5dc3fad42400fa738009b6b50380c4c402a05", "cases": [
+  "tests/db/migration-repro.test.ts": { "sourceSha256": "f4b465b13ca2e263af1de9f8ecc050195cbf35088983dcafa7591b4be4a9fd94", "cases": [
     ["Migration Reproducibility (T011 RED)","preserves all 33 tables in the baseline owner subset across later registered additions"],
     ["Migration Reproducibility (T011 RED)","preserves the exact predecessor table inventory and registered additions"],
     ["Migration Reproducibility (T011 RED)","second migration apply should be a no-op"],
@@ -2253,7 +2289,7 @@
   "tests/db/problem-formulations-upgrade.test.ts": { "sourceSha256": "841bcc0072fac2126df9ad6199e0d14b714a7cf488219ead9b1bf2f01213557e", "cases": [
     ["slice 8 migration upgrade (populated 001-007)","applies 008 without losing legacy Case/Evidence data"]
   ] },
-  "tests/db/rls.test.ts": { "sourceSha256": "6e56de44e6b4eef54ac964f5943d444ee9304ed3714d8dff71a0bf5a525ace61", "cases": [
+  "tests/db/rls.test.ts": { "sourceSha256": "122963914c7874d2f2eb326558c5cfe3a6fd8895c3cf0c2535761d46bdea6aea", "cases": [
     ["RLS","Family A context → cannot see Family B"],
     ["RLS","Slice 2: case policies are Family-scope only"],
     ["RLS","all business tables have ENABLE + FORCE RLS, including accounts"],
@@ -2863,6 +2899,12 @@
     ["Provenance admissibility (T019)","fails closed for MANUAL_DEVICE_DATA / STAFF_RECORD / AI_HYPOTHESIS / SOURCE_CONFIRMED"],
     ["Provenance admissibility (T019)","guardian relationship true never substitutes for Family membership"],
     ["Provenance admissibility (T019)","requires an existing subject for every allowed relay / observation row"]
+  ] },
+  "tests/domain/family-memory.test.ts": { "sourceSha256": "1da0f5f41becab5c64522c77fc13d3d58dacfa34f6de55c15045f344b8088bc9", "cases": [
+    ["Slice 34 A-TECH-v1 closed candidate","derives a usable Memory candidate only from a KNOWN report"],
+    ["Slice 34 A-TECH-v1 closed candidate","keeps identity and admission bindings deterministic and scope-exact"],
+    ["Slice 34 A-TECH-v1 closed candidate","parses only the exact canonical A1001 sleep-impact field"],
+    ["Slice 34 A-TECH-v1 closed candidate","rejects naked IDs, other fields, free text, malformed JSON and false Facts"]
   ] },
   "tests/domain/goal-runtime-contract.test.ts": { "sourceSha256": "2578dcc01d1c8cc7b52648174290304ebda9dbdfadf9c62e86ce747b0dff56c8", "cases": [
     ["Common Core Goal contract","accepts Problem Formulation requiring PACKAGE:DIGITAL_USE:v1 and requires candidate to cover it"],
@@ -3699,6 +3741,17 @@
     ["Finding #40: per-instance consent runtime injection","App B hashes consent evidence with pepper B only"],
     ["Finding #40: per-instance consent runtime injection","buildApp never mutates the ambient process environment"],
     ["Finding #40: per-instance consent runtime injection","no API route or service reads the pepper or channel from ambient env"]
+  ] },
+  "tests/integration/auth-db-lifecycle.test.ts": { "sourceSha256": "c6db302b3877565c62a4314ed8f6a13fa07e74a4b14df55dc818d5dbef81c5bc", "cases": [
+    ["authenticate commits and releases the healthy client once"],
+    ["authenticate discards a client that signals a checkout error"],
+    ["authenticate preserves the first failure when rollback fails"],
+    ["authenticate withholds the session result when commit fails"],
+    ["login commits and releases the healthy client once"],
+    ["login discards a client that signals a checkout error"],
+    ["login preserves the first failure when rollback fails"],
+    ["login withholds the session result when commit fails"],
+    ["reuses a PostgreSQL connection without carrying identity context across requests"]
   ] },
   "tests/integration/auth-disabled-hard-disable.test.ts": { "sourceSha256": "0c604ac72fc1caa280db2ce5c25aee96ad74afe24927117a436942f2e00c2fb7", "cases": [
     ["AUTH-001 — DISABLED Account hard disable","Case A + E: disable rejects token A; re-enable never revives it; fresh login token B works"],
@@ -4594,6 +4647,27 @@
     ["Finding #4: Family Alliance actor authorization vs target consent","a target child without a current consent is blocked even when the actor is allowed"],
     ["Finding #4: Family Alliance actor authorization vs target consent","a valid v1 guardian consent cannot authorize Family Alliance processing"],
     ["Finding #4: Family Alliance actor authorization vs target consent","the Family Alliance gate keeps the target gate and required composition, with no actor-side consent call"]
+  ] },
+  "tests/integration/family-memory-policy-cutoff.test.ts": { "sourceSha256": "6bb02b796e70aac4f89c6ce611b3ca78fe3b58c681266824c81c51f4c6cfb8b1", "cases": [
+    ["Slice 34 Group A — policy cutoff versus row-lock wait","refuses a purge whose row lock wait crosses the technical policy cutoff"]
+  ] },
+  "tests/integration/family-memory.test.ts": { "sourceSha256": "5b537a726b44a95ef55c616b7c14b903e991d67dd73e864ec3c755f58b66ac65", "cases": [
+    ["Slice 34 Group A — real A1001 owner source","advances the same Memory to the next generation after a lawful A1001 correction"],
+    ["Slice 34 Group A — real A1001 owner source","binds Memory access to the current session and the exact authenticated actor"],
+    ["Slice 34 Group A — real A1001 owner source","blocks admission when only the A1001 assessment policy exists"],
+    ["Slice 34 Group A — real A1001 owner source","denies a read after the independent technical policy window lapses"],
+    ["Slice 34 Group A — real A1001 owner source","denies superseded, conflicted and policy-expired history at every horizon"],
+    ["Slice 34 Group A — real A1001 owner source","discriminates the real 01004 Consent owner by version, purpose, subject and revocation"],
+    ["Slice 34 Group A — real A1001 owner source","does not leave a blocked or unresolved source as usable Memory"],
+    ["Slice 34 Group A — real A1001 owner source","immediately stops serving an old generation after a real 003 successor"],
+    ["Slice 34 Group A — real A1001 owner source","keeps a lawful historical projection at 2 months, 2 years and 5 years"],
+    ["Slice 34 Group A — real A1001 owner source","persists exactly one lawful generation and a source-free projection"],
+    ["Slice 34 Group A — real A1001 owner source","purges a stale generation whose exact source later joined a conflict group or was superseded"],
+    ["Slice 34 Group A — real A1001 owner source","purges only its own copies and never revives content from an old candidate"],
+    ["Slice 34 Group A — real A1001 owner source","reads closed-Case history without granting ordinary progression"],
+    ["Slice 34 Group A — real A1001 owner source","refuses a genuinely blocked A1001 completion and keeps the block non-usable"],
+    ["Slice 34 Group A — real A1001 owner source","refuses a wrong target and a cross-family Case before source access"],
+    ["Slice 34 Group A — real A1001 owner source","rejects wrong event, wrong source, and ambiguous current sources"]
   ] },
   "tests/integration/fe002-entry-and-recovery.test.ts": { "sourceSha256": "ed7ef7abd3d91b01456835948bc7d3a1034e7f74ff667d2b2179de7b6995a151", "cases": [
     ["FE002 service entry and bounded consent recovery","a current guardian with a stale profile pointer receives UNAVAILABLE, with no unverified current metadata"],
