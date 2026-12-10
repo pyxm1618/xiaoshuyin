@@ -270,3 +270,107 @@ These groups refine T007 only; see the Tasks supplement and EF01–EF17 matrix:
 5. **F5 converge:** run all bounded tests and original T007-related regressions, six exact-candidate CI checks and new independent Audit 2. Record the real bounded delivery and full Review/worker/production remainder. Do not check T007 or alter its VERIFY.
 
 Required verification evidence is the full actual output and before/after rows for EF01–EF17, not an author PR narrative or confidence. PG18.6+pgvector0.8.7, non-superuser/NOBYPASSRLS and Main 121/121 are intake observations only until Development independently rechecks its actual subject. The new suite must actually listen and use network HTTP; Fastify injection remains useful regression evidence but does not meet that criterion. Planning AI 2 records the exact final planning Blobs and bounded Audit 1 in `t007-planning-audit1.md`; this is not independent implementation Audit 2.
+
+## 问题 2：旧主线普通随访调度取消
+
+Feature：现有 Phase 4 caregiver action plan。基线 Main `f7abaa5ea17bff299d9dda3adee909451085a21e`。**Mode B 有限准入。正式冻结以本准入 PR 的阶段记录为准。**
+
+v2 仅收口独立 Planning AI 2 预审的历史异常、真实正向 fixture 与路径 finding；可从[v2 四份可核验原件](https://github.com/pyxm1618/xiaoshuyin/issues/394#issuecomment-7559049734)核对 v1 交接与 v2 原件。[v2 三项定向 findings 复核](https://github.com/pyxm1618/xiaoshuyin/issues/394#issuecomment-7559133482)记录了三项关闭结果。预审不是正式 Audit 1 / Planning Freeze；此修订不表示新增验证已执行。
+
+### Upstream Traceability
+
+`spec.md` 的问题 2 补充 P4-SW-01–06 → V1-C01/C28；V1 产品 §2.1；V1 技术 §§5,9.1,24–25,29.4；007 FR-019 / §13.7；现有 Phase 4 FR-003/006 / T002/T006/T008。四份 Authority 绑定本节给出的 Main 基线，需求、栈和授权依据原批准条文。
+
+### Root cause / 已有证据
+
+`routes/cases.ts` 的合法切换只调用 `demotePrimaryCase()` / `promotePrimaryCase()` 后写事件 / 审计 / 幂等；`domain/cases.ts` 的 UPDATE 仅改 primary/version/updated_at。054 只在 status→SAFETY_HOLD 触发，073 只在 OpenReview 显式取消，当前无 primary true→false consumer。不能复用 Safety 函数直接处理此 defect，因为它会改 Plan/Task review_state / 暂停任务，超出本项合同。
+
+新 RED 在已完成实际 Plan 激活 / 同事务 job 后，准确失败于 Schedule=SCHEDULED；同一案 A v7→8→9，job=created。首述 / HTTP / 专业 fixture 的环境错误不是 RED。当前没有修复后 GREEN。
+
+### Technical Baseline
+
+保持 Node 26.13.0、Bun 1.4.4、ESM / Fastify 5.12.8、Drizzle / pg、PostgreSQL 18、pg-boss 12.40.0、Zod / Vitest。没有新依赖、服务、表、列、索引、enum、API、模型调用、队列或 outbox。只 forward migration，不改 007/052/053/054/062/073/075 历史 SQL。
+
+### 最小方案
+
+[081 正式保留与准入裁决](https://github.com/pyxm1618/xiaoshuyin/issues/394#issuecomment-7570827962)已为本项独占保留 `db/migrations/081_phase4_primary_switch_followups.sql` → 现有 `phase4-caregiver-action-plan` EXACT。080 归 W，076/078/079 及 017 保持原协调安排。
+
+1. 一个私有有限 cancellation helper，固定 `search_path=pg_catalog,pg_temp`，所有表 / accessor 全限定。参数只来自当前受锁 Case / Family 和内部已解析 Schedule 集合。显式撤销 PUBLIC / app EXECUTE；不新增 Schedule/job table DML 或通用 Queue Admin 入口。
+2. 一个 AFTER UPDATE OF is_primary 的 trigger consumer，只在 OLD.is_primary=true、NEW.is_primary=false 且旧案未关闭时触发，消费该已获准主线写入。它**不写 is_primary、status、phase**，不建立第二主线写入路径或替代 SwitchPrimaryCase 授权。
+3. helper 锁定同 Case/Family 的 SCHEDULED 记录，按 `(plan_version_id,schedule_revision,id)` 稳定顺序固定实际集合；再按 `(schedule_id,schedule_revision,job_id)` 锁 exact caregiver-followup job。仅 Schedule → CANCELLED/cancelled_at，job created/retry/active → cancelled/completed_on。时间取真实 `clock_timestamp()`，同次取消共用一个时间；不动终态 / 无关 job、旧 cancelled_at。
+4. 取消发生在原 demotion UPDATE 的同一事务，promote / 事件 / 审计 / 幂等任一后继失败均自动回滚。runtime consumer 不要求 revoke event 已存在，因为该事件在 demotion UPDATE 之后写入。原 SwitchPrimaryCase replay 在 UPDATE 前返回，故不触发二次取消；promotion 不调用 consumer，不恢复旧调度。该精确 replay 指切换回执，不把已 stale 的 Plan 确认重放改为成功。
+5. 先不改任何 routes / domain repository / auth / app / schema projection / OpenAPI / generated / guard。现有数据表与 API形状不变；实际测试若发现新必需生产路径，停止该差量并重新办理有限准入，不能塞入既有路径绕过 registry。
+
+### 历史升级（必须受审，不以“只修未来”关闭）
+
+当前 Schedule 只有 SCHEDULED/CANCELLED，没有 created_at；Plan 的 draft created_at、Case updated_at、case_event occurred_at（默认事务开始时间）、pg-boss created_on 均不能代替本业务顺序。当前已交初始 producer 只生成 `schedule_revision=1 / created_reason=CAREGIVER_PLAN_ACTIVATED`，同 Case version 在激活时 +1；受保护 validation 保存此前 `validation_basis.caseVersion`。
+
+候选采用两类有证选择，均在受锁 Case 下分类，经相同 helper 在 migration runner 的一事务内完成：
+
+- **仍非 primary**：锁当前 Case 后，取消该 Case/Family 所有 ordinary SCHEDULED 及 exact job，保留其业务对象。包括 overdue 未结调度；不要求旧 validation 或专业 proof 现在仍有效，不因历史来源过期遗漏应取消行。
+- **当前 primary**：当前基线仅对初始 revision=1 / CAREGIVER_PLAN_ACTIVATED 行作先后判断；切回后首次新激活与从未切走的当前调度须保留，旧初始调度在更晚降级前已存在则取消。
+
+当前 primary 分支的确定预检/分类合同如下，不能通过 inner JOIN 或 NULL 比较静默漏掉候选：
+
+1. 枚举所有需要先后判断的初始行，验证 Schedule/Plan/protected validation 的 Case、Family、owner 精确一致。parent confirmation 存在且绑定该合法原激活 actor；验证唯一真实 activation event 的 Plan ID、Plan version、content hash、validationId 与同一受保护记录一致。只匹配其中一部分不合格，不按当前 Plan lifecycle、review_state 或 proof liveness 过滤历史。activation event 的 `metadata.version` 是 **Plan version**，不能当 Case version。
+2. `validation_basis.caseVersion` 和同 Case/Family 所有参与判断的 `CASE_PRIMARY_REVOKED.metadata.version` 必须是 JSON 数值、正整数，不能是数字字符串/小数/null，且不超出 Case 的整数域；在加一前检查溢出。令 `activationCaseVersion = validationCaseVersion + 1`，必须 `activationCaseVersion <= 当前 Case.version`；revoke version 同样不得越过当前版本。同一 revoke version 重复或来源/版本矛盾不作任选。
+3. 明确三态分类：存在 `revokeVersion > activationCaseVersion` → CANCEL；所有 revoke 均 `< activationCaseVersion` 或没有其后 revoke → KEEP；任何 `revokeVersion == activationCaseVersion`、来源缺失/重复/矛盾、版本异常/越界 → ERROR。先检完该候选涉及的全部来源，不从一条合法 revoke 推出其余异常可忽略。
+4. 所有需判断的候选必须得到明确分类，先完成预检再写取消。ERROR 使**本迁移事务**失败并报告实际 Case/Schedule 范围；新函数/trigger、所有取消、ledger 元数据均回滚，不将“部分取消 + 静默跳过”登记为完整升级。异常损坏只作为已真实创建的本实验历史行的负向输入，不替正向 owner-created 业务状态。
+
+本轮实际旧例为 validation=6 → activation=7 → revoke=8 → return=9，应 CANCEL；不比较时间戳或 UUID，不用 admin seed / updated_at cutoff 掩盖缺口。当前不存在的 #370 新 cycle 不构成本项 blocker；只有真实 Main 引入新的 producer/revision/created_reason 时才定向重核受影响范围，不能把未来 cycle 猜成最初 activation 或擅自扩 Review 能力。未来实际降级仍取消全部 ordinary unsettled 集合。历史状态与已合迁移 ledger/checksum 保持，重复 replay 应为零。
+
+### 切回后首次新激活的确定正向 fixture
+
+复用 `tests/integration/phase4-caregiver-execution-feedback.test.ts:208–288` 的现有 `activeFixture(false)` 真实 TCP 路径与隔离技术发布，在**独立 Case**中：
+
+1. 实际完成原 Assessment/Formulation/Goal/Intervention/Plan 到 OPEN/PLANNING + DRAFT，此时尚无 Schedule/job。
+2. 合法切走再切回；status/phase/Draft 不变，保存实际响应 Case 版本。
+3. 使用新 key 和当前响应版本重新 feasibility，取得新的 validation basis；使用另一新 key、相同当前 Case 版本和 exact Plan version/hash confirm，首次产生 Schedule/job。
+4. 读取真实 validation、revoke、activation Case 版本，确认这份 activation 晚于旧 revoke；predecessor upgrade 后保留为 SCHEDULED/created。
+
+例如现 fixture 的 DRAFT v6 → revoke v7 → return v8 → feasibility basis v8 → activation v9，因 7<9 必须 KEEP；测试读实际响应，不写死数字。这不是把旧 ACTIVE Case 管理员改回 PLANNING，不构造 #370 Review cycle。源码入口已定位；本次未执行，正向结果仍 **NOT VERIFIED**，只在获得实施授权后验证。
+
+### 权限与锁序
+
+- 继续原 Family → sorted Case 锁，consumer 在原 Case UPDATE 已持锁后，只新增 schedule → exact job 锁；不反向获取 Account / Family / Case / Plan / Evidence / Consent / Professional locks，不调用 Safety/Review/activation writer。
+- 既有受保护 activation、Checkin、Safety、Review 先持 Case 再依赖 / Schedule；consumer 跳过未修改对象的锁，不反转顺序。真实两连接证明 activation-first 与 switch-first、Review-first 与 switch-first、旧取消与新 switch、幂等竞争的最终状态和整体回滚；不得用 sleep 或 fake-client 判成功。
+- backfill 先从既有 migrator-owned Schedule/Plan 验证有限 Family scopes，再在事务内真实 family context 下锁住 Case，读取 FORCE RLS Case/events并处理 Schedule/job，稳定 Family/Case 顺序。runner advisory lock只串行迁移，不能代替业务锁；不得 `SET row_security=off`、BYPASSRLS 或关闭触发器。结束恢复原上下文，app role仍非owner/NOBYPASSRLS。
+- 私有执行链明确 owner / SECURITY DEFINER 边界、全限定对象引用和固定 `search_path=pg_catalog,pg_temp`，无 PUBLIC/app EXECUTE；runtime 必须从已授权 Case 写入进入，只能接触 NEW 的同 Case / Family。保留既有 narrow producer INSERT，不授 Schedule/job UPDATE 或 Queue Admin。验证 bare runtime 无权调用或修改、错误 Family/无上下文零作用及实际 owner/search_path/ACL。
+- 不调用 enqueue guard做取消：既有 guard 是 BEFORE INSERT，取消 UPDATE 不进入其 Case/依赖锁链，避免反向 owner 锁。
+
+### 实际写集候选 / Mode B
+
+PR-1：仅现有 `specs/phase4-caregiver-action-plan/{spec.md,plan.md,checklist.md,tasks.md}` 追加本次有限补充，保留原冻结内容与验收；`.specify/implementation-ownership.json` 仅一条最终 SQL 的 Phase 4 EXACT ownership 提议。不带 SQL实现、生产 TS、测试、generated、G1 或 change-binding。须准确有限 Spec Freeze / Audit 1 / Planning Freeze、正式 CI、协调者窗口、Owner 合入和 Main 后验收；不是本专项自批。
+
+PR-2 最小候选仅：
+- 唯一 forward SQL `db/migrations/081_phase4_primary_switch_followups.sql`；
+- 新 `tests/integration/case-primary-switch-followup-cancellation.test.ts` 与 `tests/db/case-primary-switch-followup-cancellation.test.ts`；
+- `tests/db/migration-atomicity.test.ts`，按实际新增 definer有限登记，保持严格完整库存；
+- `scripts/g1-case-inventory.json`，官方 updater仅新增测试及上述实际修改测试的 source digest；
+- `tests/evidence/case-primary-switch-followup-cancellation.json` 与一个真实 Phase 4 feature-bound change-binding。
+
+当前无理由修改 `tests/setup/migrations.ts`、`tests/setup/phase4-migration-inventory.ts`、`tests/db/migration-repro.test.ts` 或 `tests/db/migration-case-primary-switch-upgrade.test.ts`；最后一项精确新增对象断言只到040，全量升级阶段验证 replay 稳定。逐路径以真正 diff 定稿；实际必要范围改变先回受影响门禁，不偷增共享文件。无未知生产归属、无 Registry修改或编造 completed task evidence；技术交付/任务注册/生产批准分开，必要时登记 DEFERRED，不篡改原冻结文件凑 provenance。
+
+#370/#387/#393 的现有迁移 / DB inventory / G1 / vocab / guard增量完整保留；#311 W 原共享写序不变，本项不碰 messages / app / schemas / OpenAPI。单一开发 AI 和单写者。不抢实施窗口，正式整改 CI / 新独立 Audit 2 通过后才申请唯一窗口。
+
+### Verification Plan
+
+| 合同 | 新必要验证 | 复用 / 回归边界 |
+|---|---|---|
+| P4-SW-01/03 | 真实 TCP HTTP / app PG18，激活 A→切 B→切 A、首次取消、GET历史与 replay精确不变；无Schedule的普通切换 | 复用已有隔离技术professional fixture，不另造专业判断 / Gold；未runWorker不称已发送 |
+| P4-SW-02 | created/retry/active、completed/failed/cancelled、错queue/id/revision/singleton/payload、同Family别Case / 别Family；只针对本实验自己持有的行 | 状态构造只作为 queue技术输入，不 seed业务Plan/Task/EXECUTION/Schedule |
+| P4-SW-04/06 | Schedule/job/事件/audit/receipt故障回滚、两个独立连接与观测锁屏障、旧key稳定retry、scope/ACL拒绝 | 原 Switch求值、Safety、幂等、授权保持；不扩大并发框架 |
+| P4-SW-05 | 真实 predecessor owner路径建立：未切走当前、仍降级、已切回旧初始、独立 Draft切回后首次新激活；真实 runner升级/完整分类/replay=0、异常与写后故障整事务回滚 | 使用本计划确定的activeFixture(false)正向路径；不admin改phase/伪造激活，不要求#370 cycle；所有尚未执行项保持NOT VERIFIED |
+| 全部 | 固定Node下新两test的RED→GREEN、相关原case-primary-switch / Phase4execution/Safety/Review / db migration/ACL/RLS回归、typecheck/static/OpenAPI/governance/verify-all、正式六checks+双G1 | 不重跑 #352有效正式评测或其历史独审；保留当前Main真实平台条件跳过 |
+
+新必要测试的命令为 `node node_modules/vitest/vitest.mjs run --allowOnly=false tests/integration/case-primary-switch-followup-cancellation.test.ts tests/db/case-primary-switch-followup-cancellation.test.ts`。真实定向回归路径在 `tasks.md` 逐条绑定，保留原始 RED；不存在的路径不得 silent skip。后继验证不在本次预审执行，不能以源码可达性改称正向PASS。
+
+正式 Audit 2须由全新最高智能模型AI对真实准确候选发起，记录Head/Base/merge-base/testedcommit/Tree/run/attempt与实际证据；不能以本规划候选或开发者结论代签。Owner独占合并，实际Main后验收另记。
+
+### Rollback / Recovery
+
+任何 uncommitted 失败由既有 runner / tx整体回滚；不回滚已合迁移、不复活被取消调度、不补发或删除历史。上线问题停止相关普通执行并报告；新forward整改须重新准入。无生产就绪、业务发布或真实触达声明。
+
+### Blockers
+
+[081 正式保留与准入裁决](https://github.com/pyxm1618/xiaoshuyin/issues/394#issuecomment-7570827962)已确认路径、归属、共享写序和 PR-1 提交窗口。[v2 三项定向 findings 复核](https://github.com/pyxm1618/xiaoshuyin/issues/394#issuecomment-7559133482)已关闭历史预检、正向 fixture 和准确写集三项 finding。有限 Spec Freeze、Audit 1 和 Planning Freeze 以 PR-1 的精确阶段记录为准；实施须等准入在 Main 生效和 Owner 开发授权。未合#370不是当前前置，真实Main变化仅重核实际影响。**NO IMPLEMENTATION**。
