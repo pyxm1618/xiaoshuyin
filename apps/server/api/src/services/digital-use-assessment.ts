@@ -1164,6 +1164,9 @@ export async function getDigitalUseNode(
       accountId: input.actor.accountId,
       personId: input.actor.personId,
       purpose: 'FAMILY_MANAGEMENT',
+      // A concurrent correction can change the route and its visit together.
+      // Read the node, scene envelope and first-answer eligibility in one snapshot.
+      isolationLevel: 'REPEATABLE READ',
     },
     async (tx) => {
       const caseRow = await authorizeSceneRead(tx, input);

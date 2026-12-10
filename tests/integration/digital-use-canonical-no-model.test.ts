@@ -612,6 +612,65 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       expect(reopened.revision).toBe(first.revision + 2);
     });
 
+    it('W-01/W-08 returns one coherent A2001 view across a concurrent legal reopen', async () => {
+      const f = await realFixture('coherent-node-read');
+      const supersededAnswer = await firstAnswer(f);
+      await realRespond(f, '01003', { state: 'KNOWN', selection: 'F' });
+
+      function readSnapshot(result: HttpResult) {
+        expect(result.statusCode).toBe(200);
+        const { node, activeNodes, caseVersion, content } = result.json();
+        return {
+          status: node.status,
+          revision: node.revision,
+          caseVersion,
+          active: activeNodes.some((entry: { nodeCode: string }) => entry.nodeCode === 'A2001'),
+          question: content.question?.text,
+          hasChallenge: typeof content.firstAnswerChallenge === 'string' && content.firstAnswerChallenge.length > 0,
+        };
+      }
+
+      const skipped = readSnapshot(await readQuestion(f));
+      expect(skipped).toMatchObject({ status: 'SKIPPED', active: false, hasChallenge: false });
+      const originalQuery = pg.Client.prototype.query as (...args: unknown[]) => unknown;
+      let reopenedDuringRead = false;
+      const querySpy = vi.spyOn(pg.Client.prototype, 'query').mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+        const [sql, values] = args;
+        const result = originalQuery.apply(this, args);
+        if (typeof sql !== 'string' || !sql.includes('FROM scene_node_states') ||
+          !Array.isArray(values) || values[0] !== f.caseId || values[1] !== 'A2001') return result;
+        // Let PostgreSQL return the real node row, then let the other window
+        // commit its authorized HTTP correction before the GET reads the envelope.
+        return Promise.resolve(result).then(async (rows) => {
+          querySpy.mockRestore();
+          await realRespond(f, '01003', { state: 'KNOWN', selection: 'A' });
+          reopenedDuringRead = true;
+          return rows;
+        });
+      });
+
+      let interleaved: ReturnType<typeof readSnapshot>;
+      try {
+        interleaved = readSnapshot(await readQuestion(f));
+      } finally {
+        querySpy.mockRestore();
+      }
+
+      const available = readSnapshot(await readQuestion(f));
+      expect(reopenedDuringRead).toBe(true);
+      expect(available).toMatchObject({
+        status: 'AVAILABLE', active: true, hasChallenge: true, question: '您想了解更多数字使用建议吗？',
+      });
+      expect(available.revision).toBe(skipped.revision + 1);
+      expect([skipped, available]).toContainEqual(interleaved);
+
+      const before = await writes(f);
+      expectUnavailable(await submit(f, supersededAnswer));
+      expect(await writes(f)).toEqual(before);
+      expect((await submit(f, await firstAnswer(f))).statusCode).toBe(201);
+      expectOneWrite(before, await writes(f));
+    });
+
     it('W-01 retains a completed single-predecessor visit instead of creating an unauthorized direct re-entry', async () => {
       const f = await realFixture('completed-single-predecessor');
       await realRespond(f, 'A2001', { choice:'GENERAL_ADVICE' });

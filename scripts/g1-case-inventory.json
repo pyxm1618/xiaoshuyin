@@ -4252,10 +4252,11 @@
     ["Slice 15 authority-reconciled A5001 runtime","subject drift and control-plane drift fail closed with zero A5001 truth"],
     ["Slice 15 authority-reconciled A5001 runtime","test-only exact package completes A5001 atomically and leaves A5002 untouched"]
   ] },
-  "tests/integration/digital-use-canonical-no-model.test.ts": { "sourceSha256": "772a322cf94079af99fa95239206476a4839247703520aa5cac325bd6de027a7", "cases": [
+  "tests/integration/digital-use-canonical-no-model.test.ts": { "sourceSha256": "1779b69b06954124e852ef8ec452b85487df17695533647964d2f6223d08d51d", "cases": [
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-01 creates one visit on real routed entry; reads, resume and replay never create another"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-01 retains a completed single-predecessor visit instead of creating an unauthorized direct re-entry"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-01 rotates only a legally superseded route visit and retains row identity and entry time"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-01/W-08 returns one coherent A2001 view across a concurrent legal reopen"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-02 accepts the existing UUID path casing without changing the exact question or Case binding"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-02 links the exact production message and returns only the original terminal receipt and Location"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-03 isolates independent authorized caregivers and refuses cross-Family access with actual RLS"],
