@@ -2410,6 +2410,11 @@ describe('Digital Use vertical convergence', () => {
       f,
       'a5002-contract-party'
     );
+    const origin = await app.listen({ host: '127.0.0.1', port: 0 });
+    const versionsPath = `/api/v1/cases/${f.caseId}/digital-use/contract/current/versions`;
+    const include = '?include=CHILD_CONFIRMATION_CONTEXT';
+    const readVersions = (token: string, query = '') =>
+      fetch(origin + versionsPath + query, { headers: auth(token) });
     const beforeDraft = await getScene(f);
     const term = (value: string) => ({ state: 'VALUE' as const, value });
     const terms = {
@@ -2430,8 +2435,10 @@ describe('Digital Use vertical convergence', () => {
       `SELECT
         (SELECT count(*) FROM digital_use_contract_versions WHERE case_id=$1) AS contracts,
         (SELECT count(*) FROM case_events WHERE case_id=$1) AS events,
-        (SELECT count(*) FROM business_audit_events WHERE resource_id::text=$1::text) AS audits`,
-      [f.caseId]
+        (SELECT count(*) FROM business_audit_events WHERE resource_id::text=$1::text) AS audits,
+        (SELECT count(*) FROM idempotency_keys WHERE command_type='PHONE_USE_CONTRACT_CONFIRM'
+          AND actor_account_id IN ($2,$3)) AS confirmation_receipts`,
+      [f.caseId, f.manager.accountId, participant.accountId]
     )).rows;
     const beforeRejectedDraft = await contractEffects();
     expect(beforeRejectedDraft[0].contracts).toBe('0');
@@ -2476,6 +2483,20 @@ describe('Digital Use vertical convergence', () => {
       draftRevision: 1,
       status: 'DRAFT',
     });
+
+    const pendingDefault = await readVersions(participant.token);
+    expect(pendingDefault.status).toBe(200);
+    const pendingVersions = await pendingDefault.json();
+    expect(pendingVersions).toEqual({ activeVersion: null, openRevision: draft.json() });
+    const pendingChoice = await readVersions(participant.token, include);
+    expect(pendingChoice.headers.get('cache-control')).toBe('private, no-store');
+    expect(await pendingChoice.json()).toEqual({ ...pendingVersions, expectedCaseVersion: null });
+
+    for (const query of ['?include=INVALID', `${include}&include=CHILD_CONFIRMATION_CONTEXT`]) {
+      const invalid = await readVersions(participant.token, query);
+      expect(invalid.status).toBe(422);
+      expect((await invalid.json()).code).toBe('VALIDATION_ERROR');
+    }
 
     const emptyConfirmations = await Promise.all([f.manager, participant].map((actor, index) => app.inject({
       method: 'POST',
@@ -2528,25 +2549,39 @@ describe('Digital Use vertical convergence', () => {
     expect(adultConfirm.statusCode, adultConfirm.body).toBe(200);
     expect(adultConfirm.json().status).toBe('PENDING_CONFIRMATION');
 
-    const beforeChildConfirm = await getScene(f);
-    const childConfirm = await app.inject({
-      method: 'POST',
-      url: `/api/v1/cases/${f.caseId}/digital-use/contract/1/confirm`,
-      headers: commandHeaders(
-        participant.token,
-        `phase3-contract-child-confirm-${crypto.randomUUID()}`
-      ),
-      payload: {
-        expectedCaseVersion: beforeChildConfirm.caseVersion,
-        expectedDraftRevision: 2,
-      },
+    const beforeChildRead = await contractEffects();
+    const childChoice = await readVersions(participant.token, include);
+    expect(childChoice.status).toBe(200);
+    expect(childChoice.headers.get('cache-control')).toBe('private, no-store');
+    const childContext = await childChoice.json();
+    expect(childContext).toEqual({
+      activeVersion: null, openRevision: adultConfirm.json(), expectedCaseVersion: beforeAdultConfirm.caseVersion,
     });
-    expect(childConfirm.statusCode, childConfirm.body).toBe(200);
-    expect(childConfirm.json()).toMatchObject({
-      version: 1,
-      draftRevision: 2,
-      status: 'ACTIVE',
-      childParticipationId: participant.participationId,
+    const managerChoice = await readVersions(f.manager.token, include);
+    expect(managerChoice.status).toBe(200);
+    expect(await managerChoice.json()).toEqual({ ...childContext, expectedCaseVersion: null });
+    expect(await contractEffects()).toEqual(beforeChildRead);
+
+    const childConfirmResponse = await fetch(
+      `${origin}/api/v1/cases/${f.caseId}/digital-use/contract/${childContext.openRevision.version}/confirm`, {
+        method: 'POST',
+        headers: { ...commandHeaders(participant.token, 'phase3-contract-child-confirm'), 'content-type': 'application/json' },
+        body: JSON.stringify({
+          expectedCaseVersion: childContext.expectedCaseVersion,
+          expectedDraftRevision: childContext.openRevision.draftRevision,
+        }),
+      }
+    );
+    expect(childConfirmResponse.status).toBe(200);
+    const childContract = await childConfirmResponse.json();
+    expect(childContract).toMatchObject({
+      version: 1, draftRevision: 2, status: 'ACTIVE', childParticipationId: participant.participationId,
+    });
+    const activatedChoice = await readVersions(participant.token, include);
+    expect(activatedChoice.status).toBe(200);
+    expect(await activatedChoice.json()).toEqual({
+      activeVersion: { contract: childContract, execution: { status: 'EXECUTABLE' } },
+      openRevision: null, expectedCaseVersion: null,
     });
 
     scene = await getScene(f);
@@ -2568,10 +2603,10 @@ describe('Digital Use vertical convergence', () => {
         response: {
           kind: 'PHONE_USE_CONTRACT_REVIEW',
           subject: {
-            contractId: childConfirm.json().id,
-            contractVersion: childConfirm.json().version,
-            contractRevision: childConfirm.json().draftRevision,
-            contractStatus: childConfirm.json().status,
+            contractId: childContract.id,
+            contractVersion: childContract.version,
+            contractRevision: childContract.draftRevision,
+            contractStatus: childContract.status,
           },
           professionalPackage: TEST_A5002_PACKAGE,
           packageResponse: normalizedReviewResponse,
@@ -2594,7 +2629,7 @@ describe('Digital Use vertical convergence', () => {
       completion: 'REVIEW_COMPLETE',
       professionalPackage: TEST_A5002_PACKAGE,
       subject: {
-        contractId: childConfirm.json().id,
+        contractId: childContract.id,
         contractVersion: 1,
         contractRevision: 2,
         contractStatus: 'ACTIVE',

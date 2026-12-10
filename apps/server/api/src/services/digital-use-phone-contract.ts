@@ -608,8 +608,34 @@ async function readActivePhoneUseContractExecution(
  }
 }
 
+const CHILD_CONFIRMATION_PROJECTION_DENIALS: ReadonlySet<string> = new Set([
+ 'CASE_NOT_FOUND', 'CASE_CLOSED', 'CASE_NOT_OPEN', 'CASE_NOT_PRIMARY', 'CASE_PHASE_CONFLICT',
+ 'SAFETY_HOLD_BLOCKED', 'PROBLEM_FORMULATION_REQUIRED', 'PHONE_USE_CONTRACT_INVALID_PAYLOAD',
+]);
+
+/** Project from the already authorized open child revision and locked Case. */
+async function readChildConfirmationCaseVersion(
+ tx: pg.PoolClient,
+ caseRow: NonNullable<Awaited<ReturnType<typeof lockSceneCase>>>,
+ open: PhoneUseContractVersionRow,
+): Promise<number | null> {
+ if (open.review_state !== 'CURRENT' || open.child_confirmation !== null) return null;
+ try {
+  assertNodeCasePreconditions(caseRow, resolveDigitalUseRuntimeNode('A4010'), caseRow.version);
+  await assertOrdinaryProgressionAllowedRaw(tx, { caseId: caseRow.id });
+  await assertCurrentDigitalUseProblemFormulation(tx, caseRow.id, 'AUTHORIZED_CONTRACT_CONFIRMATION');
+  await assertRecordedDigitalUseSolutionStage(tx, caseRow.id, DIGITAL_USE_PACKAGE_VERSION);
+  assertConfirmableContractTerms(open, open.draft_revision);
+  return caseRow.version;
+ } catch (error) {
+  if (error instanceof Error && 'code' in error && typeof error.code === 'string' &&
+      CHILD_CONFIRMATION_PROJECTION_DENIALS.has(error.code)) return null;
+  throw error;
+ }
+}
+
 export async function getPhoneUseContractCurrentVersions(
- pool: pg.Pool, input: PhoneUseContractReadScope,
+ pool: pg.Pool, input: PhoneUseContractReadScope & { includeChildConfirmationContext?: boolean },
 ) {
  try {
   return await withRlsTransaction(pool, {
@@ -647,6 +673,9 @@ export async function getPhoneUseContractCurrentVersions(
      execution: await readActivePhoneUseContractExecution(tx, input, caseRow, active, isManager),
     } : null,
     openRevision: open ? dto(open) : null,
+    ...(input.includeChildConfirmationContext ? {
+     expectedCaseVersion: !isManager && open ? await readChildConfirmationCaseVersion(tx, caseRow, open) : null,
+    } : {}),
    };
   });
  } catch (error) {
