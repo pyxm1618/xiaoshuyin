@@ -191,6 +191,10 @@ const FROZEN_SCHEMAS = [
   'PhoneUseRoleplayHoldResponse',
   'PhoneUseContractRuntimeError',
   'A2001FirstAnswerUnavailableError',
+  'CaseRecurrenceError',
+  'CaseRecurrenceNotFound',
+  'CreateCaseRecurrenceReceipt',
+  'CreateCaseRecurrenceRequest',
 ];
 
 describe('OpenAPI Contract (T066 / F5)', () => {
@@ -242,6 +246,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       'GET /api/v1/cases/{id}',
       'GET /api/v1/cases/{id}/return-summary',
       'POST /api/v1/cases/{id}/close',
+      'POST /api/v1/cases/{id}/recurrences',
       'GET /api/v1/cases/{id}/referrals',
       'POST /api/v1/cases/{id}/referrals',
       'POST /api/v1/cases/{id}/referrals/{referralId}/accept',
@@ -466,6 +471,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       '/api/v1/cases/{id}',
       '/api/v1/cases/{id}/return-summary',
       '/api/v1/cases/{id}/close',
+      '/api/v1/cases/{id}/recurrences',
       // T007 frozen feedback contract, not Review or GET checkins.
       '/api/v1/cases/{id}/tasks',
       '/api/v1/cases/{id}/followups',

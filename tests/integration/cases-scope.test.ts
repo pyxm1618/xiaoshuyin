@@ -20,7 +20,6 @@ const FORBIDDEN_ROUTE_FRAGMENTS = [
   '/pause',
   '/resume',
 
-  '/recurrences',
   '/participants',
   '/evidence',
   '/statements',
@@ -78,7 +77,7 @@ describe('Case scope guard (T031)', () => {
 
   it('registers each approved Case transition with POST as its only method', () => {
     const routes = app.printRoutes({ commonPrefix: false });
-    for (const path of ['/switch-primary', '/close']) {
+    for (const path of ['/switch-primary', '/close', '/recurrences']) {
       expect(routes).toContain(`${path} (POST)`);
       for (const method of ['GET', 'PUT', 'PATCH', 'DELETE']) {
         expect(routes).not.toContain(`${path} (${method}`);

@@ -43,6 +43,7 @@ const SLICE7_ADDED_OPERATION_IDS = ['switchPrimaryCase'] as const;
 
 /** Slice 36 admits only the explicit caregiver exit command. */
 const SLICE36_ADDED_OPERATION_IDS = ['closeCase'] as const;
+const SLICE37_ADDED_OPERATION_IDS = ['createCaseRecurrence'] as const;
 
 /** The four Case business operations Slice 8 adds. */
 const SLICE8_ADDED_OPERATION_IDS = [
@@ -99,6 +100,7 @@ const KNOWN_CASE_PATHS = [
   '/api/v1/cases/{id}',
   '/api/v1/cases/{id}/return-summary',
   '/api/v1/cases/{id}/close',
+  '/api/v1/cases/{id}/recurrences',
   '/api/v1/cases/{id}/referrals',
   '/api/v1/cases/{id}/referrals/{referralId}/accept',
   '/api/v1/cases/{id}/referrals/{referralId}/decline',
@@ -196,6 +198,7 @@ describe('case primary switch scope (T730)', () => {
         'GET /api/v1/cases/{id}',
         'GET /api/v1/cases/{id}/return-summary',
         'POST /api/v1/cases/{id}/close',
+        'POST /api/v1/cases/{id}/recurrences',
         'GET /api/v1/cases/{id}/referrals',
         'POST /api/v1/cases/{id}/referrals',
         'POST /api/v1/cases/{id}/referrals/{referralId}/accept',
@@ -260,7 +263,7 @@ describe('case primary switch scope (T730)', () => {
     }
     expect(BASE_CASE_OPERATION_IDS).toHaveLength(4);
 
-    // Final = 44, exact equality (contains/>= would hide an extra operation).
+    // Final = 45, exact equality (contains/>= would hide an extra operation).
     expect(businessOperationIds).toEqual(
       [
         ...BASE_CASE_OPERATION_IDS,
@@ -269,6 +272,7 @@ describe('case primary switch scope (T730)', () => {
         ...W2_ADDED_OPERATION_IDS,
         ...SLICE7_ADDED_OPERATION_IDS,
         ...SLICE36_ADDED_OPERATION_IDS,
+        ...SLICE37_ADDED_OPERATION_IDS,
         ...SLICE8_ADDED_OPERATION_IDS,
         ...SLICE12_ADDED_OPERATION_IDS,
         ...PHONE_CONTRACT_ADDED_OPERATION_IDS,
@@ -278,7 +282,7 @@ describe('case primary switch scope (T730)', () => {
         ...PHASE4_REVIEW_OPERATION_IDS,
       ].sort()
     );
-    expect(businessOperationIds).toHaveLength(44);
+    expect(businessOperationIds).toHaveLength(45);
 
     // Slice 7 delta = exactly 1.
     const slice7Delta = businessOperationIds.filter(
@@ -294,7 +298,8 @@ describe('case primary switch scope (T730)', () => {
         !(PHASE4_ENTRY_OPERATION_IDS as readonly string[]).includes(id) &&
         !(PHASE4_FEEDBACK_OPERATION_IDS as readonly string[]).includes(id) &&
         !(PHASE4_REVIEW_OPERATION_IDS as readonly string[]).includes(id) &&
-        !(SLICE36_ADDED_OPERATION_IDS as readonly string[]).includes(id)
+        !(SLICE36_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
+        !(SLICE37_ADDED_OPERATION_IDS as readonly string[]).includes(id)
     );
     expect(slice7Delta).toEqual(['switchPrimaryCase']);
     expect(slice7Delta).toHaveLength(1);
@@ -312,7 +317,8 @@ describe('case primary switch scope (T730)', () => {
         !(PHASE4_ENTRY_OPERATION_IDS as readonly string[]).includes(id) &&
         !(PHASE4_FEEDBACK_OPERATION_IDS as readonly string[]).includes(id) &&
         !(PHASE4_REVIEW_OPERATION_IDS as readonly string[]).includes(id) &&
-        !(SLICE36_ADDED_OPERATION_IDS as readonly string[]).includes(id)
+        !(SLICE36_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
+        !(SLICE37_ADDED_OPERATION_IDS as readonly string[]).includes(id)
     );
     expect(slice8Delta.sort()).toEqual([...SLICE8_ADDED_OPERATION_IDS].sort());
     expect(slice8Delta).toHaveLength(4);
@@ -330,7 +336,8 @@ describe('case primary switch scope (T730)', () => {
         !(PHASE4_ENTRY_OPERATION_IDS as readonly string[]).includes(id) &&
         !(PHASE4_FEEDBACK_OPERATION_IDS as readonly string[]).includes(id) &&
         !(PHASE4_REVIEW_OPERATION_IDS as readonly string[]).includes(id) &&
-        !(SLICE36_ADDED_OPERATION_IDS as readonly string[]).includes(id)
+        !(SLICE36_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
+        !(SLICE37_ADDED_OPERATION_IDS as readonly string[]).includes(id)
     );
     expect(slice12Delta.sort()).toEqual([...SLICE12_ADDED_OPERATION_IDS].sort());
     expect(slice12Delta).toHaveLength(4);
@@ -364,7 +371,8 @@ describe('case primary switch scope (T730)', () => {
         !(PHASE4_ENTRY_OPERATION_IDS as readonly string[]).includes(id) &&
         !(PHASE4_FEEDBACK_OPERATION_IDS as readonly string[]).includes(id) &&
         !(PHASE4_REVIEW_OPERATION_IDS as readonly string[]).includes(id) &&
-        !(SLICE36_ADDED_OPERATION_IDS as readonly string[]).includes(id)
+        !(SLICE36_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
+        !(SLICE37_ADDED_OPERATION_IDS as readonly string[]).includes(id)
     );
     expect(unexpected).toEqual([]);
   });
@@ -376,7 +384,6 @@ describe('case primary switch scope (T730)', () => {
       '/cases/{id}/primary',
       '/cases/{id}/pause',
       '/cases/{id}/resume',
-      '/cases/{id}/recurrences',
       '/cases/{id}/participants',
       '/cases/{id}/evidence',
       '/cases/{id}/statements',
