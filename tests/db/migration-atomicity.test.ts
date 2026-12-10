@@ -414,6 +414,19 @@ async function assertFinding15SecurityDefinerPosture(
     });
   }
 
+  const { rows: [{ applied: caseRecurrenceApplied }] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    ['085_case_recurrence.sql'],
+  );
+  if (caseRecurrenceApplied) {
+    Object.assign(expectedDefiners, {
+      'app.assert_case_recurrence_settled': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
+      'app.guard_case_recurrence_slot': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
+      'app.authorize_case_recurrence': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+      'app.verify_case_recurrence_envelope': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
+    });
+  }
+
   await expectPhase4ReviewInventory(client);
   if (await phase4ReviewApplied(client)) {
     for (const [name, { appExecute }] of Object.entries(REVIEW_DEFINERS)) {
