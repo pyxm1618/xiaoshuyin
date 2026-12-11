@@ -605,6 +605,27 @@ function matchesOccurrence(
     Date.parse(proof.occurredAt) <= now;
 }
 
+async function resolveStaffReferralReadAuthority(tx: pg.PoolClient, input: ReferralCaseInput) {
+  const { accountId, personId, expiresAt } = input.actor;
+  // C3 may catch 42501 after waiting on the Case, leaving the SQL transaction
+  // aborted. Recover the read probe before checking the session's current clock.
+  await tx.query('SAVEPOINT staff_referral_read_authority');
+  const context = await createProductionExceptionSupportSource(tx).resolve({
+    accountId, personId, caseId: input.caseId,
+  });
+  if (context.status === 'DENIED') {
+    await tx.query('ROLLBACK TO SAVEPOINT staff_referral_read_authority');
+  }
+  await tx.query('RELEASE SAVEPOINT staff_referral_read_authority');
+
+  if ((await sampleDatabaseReleaseClock(tx)).releaseAt.getTime() >= expiresAt) {
+    throw httpError('UNAUTHENTICATED');
+  }
+  if (context.status === 'DENIED') throw httpError('CASE_NOT_FOUND');
+  if (context.status === 'UNAVAILABLE') throw httpError('DEPENDENCY_UNAVAILABLE');
+  return context;
+}
+
 async function resolveStaffReferralContext(tx: pg.PoolClient, input: ReferralCaseInput, checkSessionTime = false) {
   const { accountId, personId } = input.actor;
   await assertIdentityContextMatches(tx, { accountId, personId, purpose: 'SELF_IDENTITY' });
@@ -620,6 +641,7 @@ async function resolveStaffReferralContext(tx: pg.PoolClient, input: ReferralCas
     throw httpError('UNAUTHENTICATED');
   }
   await tx.query('SELECT app.set_identity_context($1, $2)', [accountId, STAFF_REFERRAL_PURPOSE]);
+  if (checkSessionTime) return resolveStaffReferralReadAuthority(tx, input);
   const context = await createProductionExceptionSupportSource(tx).resolve({
     accountId, personId, caseId: input.caseId,
   });
@@ -651,13 +673,8 @@ export async function listStaffCaseReferrals(
       const items = await listStaffReferralWorkItems(tx, scope);
       const body = StaffReferralWorkItemsResponse.parse({ caseId: scope.caseId, items });
 
-      const latest = await createProductionExceptionSupportSource(tx).resolve({
-        accountId, personId, caseId: scope.caseId,
-      });
-      const clock = await sampleDatabaseReleaseClock(tx);
-      if (clock.releaseAt.getTime() >= input.actor.expiresAt) throw httpError('UNAUTHENTICATED');
-      if (latest.status === 'UNAVAILABLE') throw httpError('DEPENDENCY_UNAVAILABLE');
-      if (latest.status !== 'VERIFIED' || latest.assignmentId !== context.assignmentId ||
+      const latest = await resolveStaffReferralReadAuthority(tx, input);
+      if (latest.assignmentId !== context.assignmentId ||
           latest.caseId !== scope.caseId || latest.familyId !== scope.familyId) {
         throw httpError('CASE_NOT_FOUND');
       }

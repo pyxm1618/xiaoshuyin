@@ -5993,7 +5993,7 @@
     ["Slice 35 Referral route surface","uses strict Staff schemas without prescribing attempt counts"],
     ["Slice 35 Referral route surface","validates the assigned Staff response as strict four-field work items"]
   ] },
-  "tests/integration/referral.test.ts": { "sourceSha256": "01fca1ac06e589100170af5024eca7ec4b9029d13abc815345c6d781bc93ef61", "cases": [
+  "tests/integration/referral.test.ts": { "sourceSha256": "f243b37ec724b021616dadbf8741153976a05915a576429355eade94e9494665", "cases": [
     ["Slice 35 Group I user Referral HTTP","allows a currently admitted Referral while Safety Hold keeps the Case unchanged"],
     ["Slice 35 Group I user Referral HTTP","creates, reads, accepts and declines with truthful receipts and ETags"],
     ["Slice 35 Group I user Referral HTTP","decline remains lawful after refusal and does not resurrect or duplicate events"],

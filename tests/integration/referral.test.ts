@@ -812,19 +812,26 @@ it('authorizes the Staff Referral endpoint only with current C3 authority for it
   const readExpiryHolder = await adminPool.connect();
   try {
     const { rows: [holder] } = await readExpiryHolder.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
-    for (const cutoff of ['SESSION', 'ASSIGNMENT', 'GLOBAL'] as const) {
+    const cutoffCases = [
+      { sessionExpires: true, authorityExpires: null, status: 401 },
+      { sessionExpires: false, authorityExpires: 'ASSIGNMENT', status: 404 },
+      { sessionExpires: false, authorityExpires: 'GLOBAL', status: 404 },
+      { sessionExpires: true, authorityExpires: 'ASSIGNMENT', status: 401 },
+      { sessionExpires: true, authorityExpires: 'GLOBAL', status: 401 },
+    ] as const;
+    for (const cutoff of cutoffCases) {
       const expires = Math.ceil((Date.now() + 1500) / 1000);
       const deadline = new Date(expires * 1000).toISOString();
       const parent = await grant({
-        ...authority, scope: 'GLOBAL', validUntil: cutoff === 'GLOBAL' ? deadline : null,
+        ...authority, scope: 'GLOBAL', validUntil: cutoff.authorityExpires === 'GLOBAL' ? deadline : null,
       });
       expect(parent.statusCode, parent.body).toBe(200);
       const assignment = await grant({
         ...authority, scope: 'CASE', caseId: scenario.caseId, familyId: scenario.familyId,
-        parentGrantId: parent.json().id, validUntil: cutoff === 'ASSIGNMENT' ? deadline : null,
+        parentGrantId: parent.json().id, validUntil: cutoff.authorityExpires === 'ASSIGNMENT' ? deadline : null,
       });
       expect(assignment.statusCode, assignment.body).toBe(200);
-      const session = cutoff === 'SESSION'
+      const session = cutoff.sessionExpires
         ? signToken({ ...staffSession, exp: expires }, TEST_SESSION_SECRET)
         : staff.token;
       const before = await readSnapshot();
@@ -837,9 +844,10 @@ it('authorizes the Staff Referral endpoint only with current C3 authority for it
         await readExpiryHolder.query('SELECT pg_sleep_until($1::timestamptz)', [deadline]);
         await readExpiryHolder.query('COMMIT');
         const expired = await pendingRead;
-        expect(expired.statusCode, expired.body).toBe(cutoff === 'SESSION' ? 401 : 404);
+        expect(expired.statusCode, JSON.stringify({ cutoff, body: expired.body })).toBe(cutoff.status);
         expect(expired.headers['cache-control']).toBe('no-store');
-        expect(expired.json()).toMatchObject({ code: cutoff === 'SESSION' ? 'UNAUTHENTICATED' : 'CASE_NOT_FOUND' });
+        expect(expired.json()).toMatchObject({ code: cutoff.sessionExpires ? 'UNAUTHENTICATED' : 'CASE_NOT_FOUND' });
+        expect(expired.json()).not.toHaveProperty('items');
         expect(await readSnapshot()).toEqual(before);
       } finally {
         await readExpiryHolder.query('ROLLBACK');
