@@ -1559,7 +1559,8 @@
     ["Finding #31: Broken DB Client Classifier","recognizes nested cause EPIPE"],
     ["Finding #31: Broken DB Client Classifier","recognizes nested cause ETIMEDOUT"]
   ] },
-  "tests/db/case-caregiver-closure.test.ts": { "sourceSha256": "48f6d6ee16583db2a87c5a72d9d943ec254a1306bfdd0449bd104e5fa05aab66", "cases": [
+  "tests/db/case-caregiver-closure.test.ts": { "sourceSha256": "f39730ebbe47b39a15472e20b2117c25a9f69595f7e0da812a640d0d8a5b8217", "cases": [
+    ["classifies the two deadlines using one PostgreSQL sample at each closure boundary"],
     ["registers a protected closure fact with no raw runtime read or write privileges"]
   ] },
   "tests/db/case-idempotency-representation.test.ts": { "sourceSha256": "d58c56e7106d3d733b60dd203bcf5942b446a2584aba914cd8971fd674f0059d", "cases": [
@@ -3889,7 +3890,7 @@
     ["Cross-Family Authorization (T061)","T061: non-manager member PATCHing member → 403"],
     ["Cross-Family Authorization (T061)","T061: non-manager member creating member → 403"]
   ] },
-  "tests/integration/case-caregiver-closure.test.ts": { "sourceSha256": "268267ff82b64a54e3079c502814328b016164c76df8caad3947b0e666c6be83", "cases": [
+  "tests/integration/case-caregiver-closure.test.ts": { "sourceSha256": "cf73cdf1b50036dd018aa2e92504eef4fb53c20b202df699d262c880e1b718de", "cases": [
     ["closes a current primary exactly once, rejects stale and foreign requests, and preserves authorized history"],
     ["guards ordinary runtime mutations and reserves no durable pending closure slot"],
     ["keeps Safety and closure outcomes distinct when CLOSURE_FIRST"],
@@ -3900,6 +3901,8 @@
     ["rejects an alternate reason or client-supplied Outcome through the real route"],
     ["requires authentication before inspecting the request body"],
     ["returns CASE_NOT_OPEN without writes for a current primary in LOST_CONTACT"],
+    ["rolls back a closure whose session expires while waiting on business_audit_events"],
+    ["rolls back a closure whose session expires while waiting on reviews"],
     ["rolls back a closure whose signing key expires while waiting on business_audit_events"],
     ["rolls back a closure whose signing key expires while waiting on reviews"],
     ["settles with a still-accepted retiring key and replays the same receipt with the current key"],
