@@ -258,6 +258,18 @@ export const CaregiverExecutionFollowupCollection = z.strictObject({
   items: z.array(CaregiverExecutionFollowupView),
 });
 
+const currentConfirmedReturnView = z.literal('CURRENT_CONFIRMED_RETURN');
+export const CaregiverCurrentConfirmedReturn = z.union([
+  z.strictObject({ view: currentConfirmedReturnView, state: z.literal('UNAVAILABLE') }),
+  z.strictObject({
+    view: currentConfirmedReturnView,
+    state: z.enum(['SCHEDULED', 'CANCELLED']),
+    dueAt: z.iso.datetime({ precision: 6 }),
+    timezone: z.string().min(1),
+    trackingMode: z.literal('USER_INITIATED_RETURN'),
+  }),
+]);
+
 export const caregiverExecutionFeedbackSchemas = {
   CaregiverFeedbackId: commandUuid,
   CaregiverFeedbackVersion: version,

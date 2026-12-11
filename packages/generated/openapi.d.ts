@@ -1183,8 +1183,11 @@ export interface paths {
     };
     "/api/v1/cases/{id}/followups": {
         parameters: {
-            query: {
-                planVersionId: components["schemas"]["CaregiverFeedbackId"];
+            query?: {
+                /** @description Exact Plan history. Required when view is absent; forbidden when view is present. */
+                planVersionId?: components["schemas"]["CaregiverFeedbackId"];
+                /** @description Current confirmed return from the Case alone. Forbidden with planVersionId. */
+                view?: "CURRENT_CONFIRMED_RETURN";
             };
             header?: never;
             path: {
@@ -1192,6 +1195,7 @@ export interface paths {
             };
             cookie?: never;
         };
+        /** @description Send exactly one of planVersionId and view. Repeated or unknown query parameters are invalid. */
         get: operations["listCaregiverPlanFollowups"];
         put?: never;
         post?: never;
@@ -16535,8 +16539,11 @@ export interface operations {
     };
     listCaregiverPlanFollowups: {
         parameters: {
-            query: {
-                planVersionId: components["schemas"]["CaregiverFeedbackId"];
+            query?: {
+                /** @description Exact Plan history. Required when view is absent; forbidden when view is present. */
+                planVersionId?: components["schemas"]["CaregiverFeedbackId"];
+                /** @description Current confirmed return from the Case alone. Forbidden with planVersionId. */
+                view?: "CURRENT_CONFIRMED_RETURN";
             };
             header?: never;
             path: {
@@ -16546,7 +16553,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Exact schedule history including cancellations */
+            /** @description Exact Plan history or one current confirmed return */
             200: {
                 headers: {
                     ETag?: string;
@@ -16554,7 +16561,22 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CaregiverExecutionFollowupCollection"];
+                    "application/json": components["schemas"]["CaregiverExecutionFollowupCollection"] | ({
+                        /** @constant */
+                        view: "CURRENT_CONFIRMED_RETURN";
+                        /** @constant */
+                        state: "UNAVAILABLE";
+                    } | {
+                        /** @constant */
+                        view: "CURRENT_CONFIRMED_RETURN";
+                        /** @enum {string} */
+                        state: "SCHEDULED" | "CANCELLED";
+                        /** Format: date-time */
+                        dueAt: string;
+                        timezone: string;
+                        /** @constant */
+                        trackingMode: "USER_INITIATED_RETURN";
+                    });
                 };
             };
             /** @description Missing or invalid current session */

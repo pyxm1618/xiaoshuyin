@@ -9,7 +9,7 @@ import {
   type CaregiverPlanConfirmationRequest, type CaregiverPlanFeasibilityRequest, CaregiverPlanFeasibilityResponse,
   type CaregiverPlanVersion, CaregiverPlanVersionResponse,
   type CaregiverCheckin, CaregiverCheckinRequest, CaregiverCheckinReceipt,
-  CaregiverExecutionTaskCollection, CaregiverExecutionFollowupCollection,
+  CaregiverExecutionTaskCollection, CaregiverExecutionFollowupCollection, type CaregiverCurrentConfirmedReturn,
   CaregiverOpenReviewRequest, CaregiverReviewOpenView, CaregiverReviewCollection, CaregiverReviewSourceIndexEntry,
   CaregiverReviewPlanSnapshot, type CaregiverReviewSnapshot,
   CaregiverCompleteReviewRequest, CaregiverReviewCompletedView, CaregiverReviewVersionView,
@@ -31,7 +31,7 @@ import {
   type InterventionGateState,
 } from '@xiaoshuyin/domain';
 import { checkCaregiverPlanConfirmation, decideCaregiverPlanFeasibility, caregiverOwnsDraftBaseline, readExactCaregiverDraft, readCaregiverDraftSelection, latestCaregiverDraftVersion, writeCaregiverDraft,
-  readCaregiverExecution, readCaregiverFollowups, resolveCaregiverFeedbackSources, writeCaregiverCheckin,
+  readCaregiverExecution, readCaregiverFollowups, readCaregiverCurrentConfirmedReturn, resolveCaregiverFeedbackSources, writeCaregiverCheckin,
   readCaregiverReviewSourceIndex, readCaregiverCaseReviews, writeCaregiverCaseReview,
   readPendingCaregiverCaseReview, lockCaregiverReviewCompletion, writeCaregiverReviewCompletion,
   decideCaregiverReviewCompletion,
@@ -1952,6 +1952,47 @@ async function discloseReviewVersion(client: pg.PoolClient, scope: DraftScope,
     if ((error as { statusCode?: unknown } | null)?.statusCode !== 404) throw error;
     return { ...snapshot, completionBasis: null };
   }
+}
+
+const confirmedReturnCandidate = z.strictObject({
+  planVersionId: z.uuid(),
+  reviewId: z.uuid(),
+  state: z.enum(['SCHEDULED', 'CANCELLED']),
+  dueAt: z.iso.datetime({ precision: 6 }),
+  timezone: z.string().min(1),
+});
+
+export function readCurrentConfirmedCaregiverReturn(
+  pool: pg.Pool, input: Pick<ExecutionReadInput, 'actor' | 'session' | 'caseId'>,
+) {
+  return withCaregiverExecutionScope(pool, input, 'CASE_READ', async (client, scope, kase, sessionExpiresAt) => {
+    const row = await readCaregiverCurrentConfirmedReturn(client, scope.caseId);
+    if (!row) caseNotFound();
+    const view = 'CURRENT_CONFIRMED_RETURN' as const;
+    const unavailable = { caseVersion: kase.version, collection: { view, state: 'UNAVAILABLE' } } as const;
+    if (row.candidate === null) return unavailable;
+    const { planVersionId, reviewId, state, dueAt, timezone } = confirmedReturnCandidate.parse(row.candidate);
+    try {
+      const plan = await readExactCaregiverDraft(client, { id: planVersionId, familyId: scope.familyId, ownerPersonId: scope.personId });
+      if (!plan || plan.case_id !== scope.caseId) return unavailable;
+      await requireFeedbackGoalDisclosure(client, scope, plan);
+      const { items } = await signedReviewRows(client, scope, { ...input, planVersionId,
+        view: 'FULL_HISTORY', review: { id: reviewId, version: 2 } }, kase, sessionExpiresAt);
+      // The signed reader returns both versions of the requested Review ID.
+      const completed = items.filter(snapshot => snapshot.id === reviewId && snapshot.version === 2);
+      const [snapshot] = completed;
+      if (completed.length !== 1 || !snapshot || snapshot.planVersionId !== planVersionId ||
+          snapshot.nextAction !== 'CONTINUE') return unavailable;
+      await authorizeStoredReview(client, scope, snapshot);
+    } catch (error) {
+      if ((error as { code?: unknown } | null)?.code === 'CASE_NOT_FOUND') return unavailable;
+      throw error;
+    }
+    const collection: z.infer<typeof CaregiverCurrentConfirmedReturn> = {
+      view, state, dueAt, timezone, trackingMode: 'USER_INITIATED_RETURN',
+    };
+    return { caseVersion: kase.version, collection };
+  });
 }
 
 async function signedReviewHistory(client: pg.PoolClient, scope: DraftScope, input: ReviewReadInput,

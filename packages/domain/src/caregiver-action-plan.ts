@@ -498,6 +498,12 @@ export async function readCaregiverFollowups(tx: PoolClient, caseId: string, pla
   );
   return row?.collection ?? null;
 }
+export async function readCaregiverCurrentConfirmedReturn(tx: PoolClient, caseId: string) {
+  const { rows: [row] } = await tx.query<{ candidate: unknown }>(
+    'SELECT candidate FROM app.read_caregiver_current_confirmed_return($1)', [caseId],
+  );
+  return row;
+}
 export async function writeCaregiverCheckin(tx: PoolClient, commit: { keyId: string; payload: string; mac: Buffer }) {
   const { rows: [row] } = await tx.query<{ id: string; submitted_at: Date }>(
     'SELECT * FROM app.commit_caregiver_checkin($1,$2,$3)', [commit.keyId, commit.payload, commit.mac],

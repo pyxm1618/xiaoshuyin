@@ -2258,6 +2258,13 @@
     ["Phase 4 caregiver Checkin storage","preserves the entire original 054 as an exact immutable prefix"],
     ["Phase 4 caregiver Checkin storage","stores only actual reported state and preserves immutable history"]
   ] },
+  "tests/db/phase4-caregiver-current-confirmed-return.test.ts": { "sourceSha256": "172c3492ec59484785dc28bb679147415bae10f03d8b94a48542fb6de4b26f3e", "cases": [
+    ["T007 current confirmed caregiver return PostgreSQL boundaries","NR2 distinguishes app-role scope rejection from an authorized Case without a confirmed fact"],
+    ["T007 current confirmed caregiver return PostgreSQL boundaries","NR2 does not disclose a Review and schedule lacking the exact completed proof"],
+    ["T007 current confirmed caregiver return PostgreSQL boundaries","NR2 follows persisted state after due time and suppresses conflicting later non-CONTINUE sources"],
+    ["T007 current confirmed caregiver return PostgreSQL boundaries","NR3 migrates the empty database with stable historical privileges and an exact no-op rerun"],
+    ["T007 current confirmed caregiver return PostgreSQL boundaries","NR3 migrates the populated database with stable historical privileges and an exact no-op rerun"]
+  ] },
   "tests/db/phase4-caregiver-draft-persistence.test.ts": { "sourceSha256": "822df7756401fb7db4a78ab71e684cff78a5baeb932f0befda9af748fb02d640", "cases": [
     ["Phase 4 immutable draft persistence in PostgreSQL","binds the exact Case, Goal, selection, and caregiver and denies activation through raw writes"],
     ["Phase 4 immutable draft persistence in PostgreSQL","grants only scoped table reads and tracks the draft gateway migration"],
@@ -5669,6 +5676,16 @@
     ["Phase 4 caregiver command authorization","CASE_RECORD_EXECUTION reads the authenticated manager’s current compliance profile"],
     ["Phase 4 caregiver command authorization","CASE_SELECT_INTERVENTION reads the authenticated manager’s current compliance profile"]
   ] },
+  "tests/integration/phase4-caregiver-current-confirmed-return.test.ts": { "sourceSha256": "7cd0aac5ffff43821dae02c7902eed50895df0f199d365825757342862dbdf75", "cases": [
+    ["T007 current confirmed caregiver return over TCP","NR1 reads an exact confirmed return from a fresh session with only the Case ID"],
+    ["T007 current confirmed caregiver return over TCP","NR2 conceals a settled return after the Goal Consent is revoked by its owner"],
+    ["T007 current confirmed caregiver return over TCP","NR2 discloses a real cancelled return after switching away, switching back and closing"],
+    ["T007 current confirmed caregiver return over TCP","NR2 distinguishes lost base disclosure, other actors, session expiry and a real SQL read failure"],
+    ["T007 current confirmed caregiver return over TCP","NR2 keeps a cancelled return through a draft and suppresses it after the real replacement activates"],
+    ["T007 current confirmed caregiver return over TCP","NR2 only reads the latest settled CONTINUE and preserves the actual previous cancellation"],
+    ["T007 current confirmed caregiver return over TCP","NR2 reports no confirmed fact for activation alone and rejects every ambiguous query form"],
+    ["T007 current confirmed caregiver return over TCP","NR2 shows the real schedule cancellation after a Safety interruption"]
+  ] },
   "tests/integration/phase4-caregiver-execution-feedback.test.ts": { "sourceSha256": "20e25010b0e048c8fdb3af235814ca0df595b0be51144fd79ba1d65d77c786fb", "cases": [
     ["T007 real network caregiver execution feedback","EF11 rejects correctly signed contradictory raw JSON, types, scope, expiry and cross-domain MACs"],
     ["T007 real network caregiver execution feedback","EF11 rejects each modified MAC byte over real HTTP (mac-first)"],
@@ -5751,7 +5768,7 @@
     ["T007 Complete exact additive OpenAPI contract","rejects weakened original OPEN"],
     ["T007 Complete exact additive OpenAPI contract","rejects wrong completion version"]
   ] },
-  "tests/integration/phase4-caregiver-review-complete.test.ts": { "sourceSha256": "4659fb161dd34fccd197755c730bc260311092cf11f2fab5e05cdc29d88e8bb5", "cases": [
+  "tests/integration/phase4-caregiver-review-complete.test.ts": { "sourceSha256": "d005d7ab1b3365d7e8760855e87e0f07e768859c004bfe4e9025cf4259cecd4a", "cases": [
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01 Case G/H/J retains insufficient execution, burden and adverse feedback, and blocks unsupported CONTINUE"],
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01 commits ADJUST_PLAN and exact version-2 history, preserving OPEN and old receipts"],
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01 commits CONTINUE and exact version-2 history, preserving OPEN and old receipts"],

@@ -1,321 +1,25 @@
+import { useCaregiverReviewCompleteFixture, type ActiveFixture,
+  type HttpResponse } from '../support/caregiver-review-complete-fixture.js';
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { FastifyInstance } from 'fastify';
+import { beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
+import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import { canonicalJson, hashPayload } from '../../packages/domain/src/idempotency.js';
-import { createInterventionDefinitionCandidate } from '../../apps/server/api/src/services/intervention-definitions.js';
 import { enterSafetyHold } from '../../apps/server/api/src/safety/enter-safety-hold.js';
 import { signToken } from '../../apps/server/api/src/auth/session-token.js';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
 import { recordObservation, recordStatement, runSafetyPrecheck, type ApprovedPolicyIdentity } from '@xiaoshuyin/domain';
-import { createAdminPool } from '../setup/db.js';
-import { auth, commandHeaders, createFamily, createMember, login, type LoginResult } from '../setup/api.js';
-import { createCase } from '../setup/participation.js';
-import { interventionSemantic, TEST_ONLY_QUALIFICATION_PROVIDER } from '../support/intervention.js';
-import { createPublicationRegistryLedger, publishProtectedIntervention, readIsolatedProtectedGoal,
-  type ProtectedPublication } from '../support/protected-publication.js';
+import { auth, commandHeaders, login } from '../setup/api.js';
 
-type EligibilityOwner = typeof import('../../apps/server/api/src/services/intervention-eligibility.js');
-type NextAction = 'CONTINUE' | 'ADJUST_PLAN' | 'REASSESS';
-type FixtureAuthority = {
-  familyId: string; personId: string; publication: ProtectedPublication;
-  plan?: { id: string; contentHash: string };
-  ruleAvailable: boolean; ruleState: 'PASS' | 'BLOCK' | 'UNKNOWN';
-  protectiveState: 'PASS' | 'BLOCK'; ruleExpiry: string | null;
-  protectiveAvailable: boolean; protectiveExpiry: string | null; isolatedExecutionAuthority: boolean;
-  protectiveTransform?: (facts: any[]) => any[];
-  beforeRule?: (tx: pg.PoolClient, input: any) => Promise<void>;
-  transformRule?: (result: any, input: any) => any;
-};
-const publications = createPublicationRegistryLedger();
-const owners = vi.hoisted(() => ({
-  releases: [] as { scenePackageVersion: string; definitionId: string; definitionVersion: number; contentHash: string }[],
-  cases: new Map<string, FixtureAuthority>(),
-  omitRuleComposition: false,
-}));
-
-vi.mock('@xiaoshuyin/scenes/digital-use', async original => {
-  const scene = await original<typeof import('@xiaoshuyin/scenes/digital-use')>();
-  return { ...scene, get PRODUCTION_DIGITAL_USE_INTERVENTION_INCLUSIONS() { return owners.releases; } };
-});
-vi.mock('../../apps/server/api/src/services/intervention-eligibility.js', async original => {
-  const owner = await original<EligibilityOwner>();
-  const wrap = (evaluate: EligibilityOwner['evaluateCurrentInterventionEligibilityInTransaction']) =>
-    (...args: Parameters<typeof evaluate>) => {
-      if (!owners.cases.has(args[1].caseId)) return evaluate(...args);
-      const [tx, input, adapters, authority, , boundary, scope] = args;
-      return evaluate(tx, input, { ...adapters, async evaluateCompliance() { return 'PASS' as const; },
-        async resolveFactReadWindow() { return { validUntil: null }; } }, authority,
-        { async resolve(inclusion) { return { status: 'INCLUDED' as const, inclusion }; } }, boundary, scope);
-    };
-  return { ...owner,
-    evaluateCurrentInterventionEligibilityInTransaction: wrap(owner.evaluateCurrentInterventionEligibilityInTransaction),
-    previewCurrentInterventionEligibilityInTransaction: wrap(owner.previewCurrentInterventionEligibilityInTransaction),
-    prepareProtectedInterventionUseRequest: (tx: pg.PoolClient,
-      input: Parameters<EligibilityOwner['prepareProtectedInterventionUseRequest']>[1],
-      adapters: Parameters<EligibilityOwner['prepareProtectedInterventionUseRequest']>[2]) =>
-      owner.prepareProtectedInterventionUseRequest(tx, input, { ...adapters,
-        async resolveAgeDevelopment() { return { ageYears: 25, developmentStages: [], locale: 'zh-CN' }; },
-        async evaluateCompliance() { return 'PASS' as const; } }),
-  };
-});
-vi.mock('../../apps/server/api/src/routes/caregiver-action-plan.js', async original => {
-  const routes = await original<typeof import('../../apps/server/api/src/routes/caregiver-action-plan.js')>();
-  const facts = {
-    async readProtected(tx: pg.PoolClient, input: any) {
-      const fixture = owners.cases.get(input.caseId);
-      if (!fixture?.protectiveAvailable || !await readIsolatedProtectedGoal(tx, input, fixture.protectiveExpiry)) return null;
-      const facts = input.conditions.map((condition: string, position: number) => ({ condition, position,
-        state: fixture.protectiveState, revisionRef: `TEST_ONLY:T007:protection:${position}`, validUntil: fixture.protectiveExpiry }));
-      return fixture.protectiveTransform ? fixture.protectiveTransform(facts) : facts;
-    },
-    async confirmIsolatedExecutionFixture(tx: pg.PoolClient, input: any) {
-      const fixture = owners.cases.get(input.caseId);
-      const { rows: [physical] } = await tx.query('SELECT pg_current_xact_id()::text AS id');
-      return !!fixture?.isolatedExecutionAuthority && fixture.familyId === input.familyId && fixture.personId === input.personId &&
-        fixture.plan?.id === input.planVersionId && fixture.plan.contentHash === input.planContentHash &&
-        physical.id === input.transactionId;
-    },
-  };
-  // Isolated rule-owner contract, not a professional rule or a production grant.
-  // It leaves the observed outcome UNKNOWN and attests only the requested test
-  // action under the exact acquired publication/physical transaction.
-  const rules = {
-    async readProtected(tx: pg.PoolClient, input: any) {
-      const fixture = owners.cases.get(input.caseId);
-      if (!fixture?.ruleAvailable) return null;
-      expect(input).toMatchObject({ familyId: fixture.familyId, personId: fixture.personId,
-        plan: { id: fixture.plan?.id, contentHash: fixture.plan?.contentHash },
-        release: { approvalProofRef: fixture.publication.proof.proofId } });
-      const { rows: [physical] } = await tx.query('SELECT pg_current_xact_id()::text AS id');
-      expect(physical.id).toBe(input.transactionId);
-      await fixture.beforeRule?.(tx, input);
-      const result = { state: fixture.ruleState, bindingDigest: hashPayload(input),
-        policy: { key: 'TEST_ONLY_T007_REVIEW_RULE', version: '1', contentHash: hashPayload('TEST_ONLY_T007_REVIEW_RULE:1') },
-        criteriaDigest: hashPayload(input.criteria), release: input.release,
-        action: input.request.requestedNextAction,
-        actionSupport: ({ CONTINUE: 'UNCHANGED_PLAN', ADJUST_PLAN: 'MATERIAL_PLAN_ADJUSTMENT',
-          REASSESS: 'MATERIAL_FORMULATION_CHANGE' } as const)[input.request.requestedNextAction as NextAction],
-        evidenceRefs: input.request.sourceRefs.length ? input.request.sourceRefs : [input.snapshot.goal.baselineRefs[0]],
-        outcomeCandidate: 'UNKNOWN', benefits: [], adverseObservations: [], protectiveConditionObservations: [],
-        uncertainty: ['TEST_ONLY:真实生活效果仍未知'], validUntil: fixture.ruleExpiry };
-      return fixture.transformRule ? fixture.transformRule(result, input) : result;
-    },
-  };
-  return { ...routes, registerCaregiverActionPlanRoutes: (app: FastifyInstance, pool: pg.Pool, secret: string) =>
-    routes.registerCaregiverActionPlanRoutes(app, pool, secret, facts, publications.ledger, owners.omitRuleComposition ? undefined : rules) };
-});
-
-type HttpRequest = { method?: string; url: string; headers?: Record<string, string>; payload?: unknown; raw?: string };
-type HttpResponse = { statusCode: number; body: string; headers: Record<string, string>; json(): any };
-type ActiveFixture = { manager: LoginResult; signInCode: string; familyId: string; caseId: string; childId: string;
-  messageId: string; plan: any; authority: FixtureAuthority; release: any; interventionCode: string };
-
-// T007/RC1–RC4; TC-AS01–TC-AS06. All family-user requests cross TCP; admin
-// writes create isolated professional/Compliance test assets, never Case phases.
 describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
-  let app: FastifyInstance;
+  const fixture = useCaregiverReviewCompleteFixture();
+  const { owners, publications, request, activeFixture, headers, open, completeBody, mutate, history, followups, effects, independentEffects } = fixture;
   let api: FastifyInstance;
-  let base: string;
   let admin: pg.Pool;
   let pool: pg.Pool;
-  let migrator: pg.Client;
-  const policyIds: string[] = [];
-
-  async function request(input: HttpRequest): Promise<HttpResponse> {
-    const response = await fetch(base + input.url, { method: input.method ?? 'GET',
-      headers: { ...(input.payload !== undefined || input.raw !== undefined ? { 'content-type': 'application/json' } : {}), ...input.headers },
-      body: input.raw ?? (input.payload === undefined ? undefined : JSON.stringify(input.payload)),
-      signal: AbortSignal.timeout(20_000) });
-    const body = await response.text();
-    return { statusCode: response.status, body, headers: Object.fromEntries(response.headers), json: () => JSON.parse(body) };
-  }
-
-  beforeAll(async () => {
-    app = await buildApp();
-    base = await app.listen({ host: '127.0.0.1', port: 0 });
-    api = { inject: request } as unknown as FastifyInstance;
-    admin = createAdminPool();
-    pool = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
-    migrator = new pg.Client({ connectionString: process.env['MIGRATION_DATABASE_URL'] });
-    await migrator.connect();
-    for (const feature of ['DIGITAL_USE_ASSESSMENT_RUNTIME', 'DIGITAL_USE_FAMILY_ALLIANCE_RUNTIME']) {
-      const { rows: [revision] } = await admin.query("SELECT coalesce(max(policy_version),0)+1 AS revision FROM compliance_feature_policies WHERE feature_code=$1 AND feature_contract_revision='v1'", [feature]);
-      const { rows: [published] } = await migrator.query(`SELECT app.publish_compliance_feature_policy($1,'v1',NULL,$2,
-        'NOT_APPLICABLE','BASELINE','BASELINE','BASELINE','BASELINE','TEST_ONLY T007 Complete TCP fixture',
-        'evidence://test-only/t007-complete',now()-interval '1 minute','fixture:t007-complete') AS id`, [feature, revision.revision]);
-      policyIds.push(published.id);
-    }
-  });
-  afterAll(async () => {
-    if (admin) {
-      await admin.query('UPDATE compliance_feature_policies SET superseded_by_policy_id=NULL WHERE superseded_by_policy_id=ANY($1::uuid[])', [policyIds]);
-      await admin.query('DELETE FROM compliance_feature_policies WHERE id=ANY($1::uuid[])', [policyIds]);
-    }
-    await Promise.all([app?.close(), pool?.end(), admin?.end(), migrator?.end()]);
-    owners.cases.clear(); owners.releases.length = 0; publications.clear();
-  });
-
-  async function publishFixtureRelease(expiringApproval = false) {
-    const reviewer = await login(api, `t007-complete-reviewer-${randomUUID()}`);
-    await admin.query("INSERT INTO staff_assignments(account_id,person_id,capability,scope_type,granted_by_account_id) VALUES($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1)", [reviewer.accountId, reviewer.personId]);
-    const semantic = interventionSemantic({ formulation_dependencies: [], supporting_evidence_requirements: [],
-      applicable_conditions: [], exclusion_or_contraindication_conditions: [],
-      age_and_development_scope: { min_age_years: null, max_age_years: null, development_stages: [] },
-      participation_and_consent_requirements: { required_participation_refs: [], required_consent_purposes: [] } });
-    const definition = await createInterventionDefinitionCandidate(pool, { actor: reviewer, sceneId: 'DIGITAL_USE',
-      interventionCode: `TEST_T007_RC_${randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase()}`, semantic,
-      approvalScope: 'DIGITAL_USE', idempotencyKey: randomUUID() }, TEST_ONLY_QUALIFICATION_PROVIDER);
-    const { rows: [current] } = await admin.query(`INSERT INTO intervention_definitions
-      SELECT (jsonb_populate_record(NULL::intervention_definitions,to_jsonb(candidate) || jsonb_build_object(
-        'id',uuidv7(),'intervention_code',candidate.intervention_code || '_CURRENT','definition_state','CURRENT'))).*
-      FROM intervention_definitions candidate WHERE candidate.id=$1 RETURNING id,intervention_code`, [definition.id]);
-    const release = { definitionId: current.id, definitionVersion: definition.version, contentHash: definition.contentHash };
-    const approvalExpiry = expiringApproval
-      ? (await admin.query("SELECT to_char((clock_timestamp()+interval '20 seconds') AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS at")).rows[0].at
-      : null;
-    const publication = await publishProtectedIntervention({ admin, pool, login: label => login(api, label) }, {
-      definition: release, semantic, stages: ['ASSESSMENT', 'GOALS', 'PLANNING', 'EXECUTION', 'REVIEW'],
-      ...(approvalExpiry === null ? {} : { approval: { effectiveTo: approvalExpiry } }) });
-    owners.releases.push({ ...release, scenePackageVersion: 'v1' });
-    publications.add(publication);
-    return { release, publication, interventionCode: current.intervention_code };
-  }
-  let ordinaryPublication: ReturnType<typeof publishFixtureRelease> | undefined;
-
-  async function activeFixture(withGoalHistory = false, isolatedPublication = false,
-    initialDeadline?: 'APPROVAL' | 'PROTECTION'): Promise<ActiveFixture> {
-    const signInCode = `t007-complete-${randomUUID()}`;
-    const manager = await login(api, signInCode);
-    const family = await createFamily(api, manager.token, signInCode);
-    expect(family.statusCode, family.body).toBe(201);
-    const familyId = family.json().id;
-    const child = await createMember(api, manager.token, familyId, signInCode, { ageBand: 'MINOR_14_17', ageBandSource: 'OTHER_MEMBER_RELAY' });
-    expect(child.statusCode, child.body).toBe(201);
-    const childId = child.json().personId;
-    const created = await createCase(api, manager.token, signInCode);
-    expect(created.statusCode, created.body).toBe(201);
-    const caseId = created.json().id;
-    const message = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/messages`, headers: commandHeaders(manager.token),
-      payload: { content: '孩子拒绝签合约，我愿意改变本人的晚间回应方式。' } });
-    expect(message.statusCode, message.body).toBe(201);
-    const start = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/assessments`, headers: commandHeaders(manager.token),
-      payload: { expectedCaseVersion: created.json().version, targetPersonId: childId } });
-    expect(start.statusCode, start.body).toBe(200);
-    let scene = start.json();
-    const respond = async (node: string, response: unknown) => {
-      expect(scene.currentNode.nodeCode).toBe(node);
-      const result = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/scene/nodes/${node}/responses`, headers: commandHeaders(manager.token),
-        payload: { targetPersonId: childId, expectedCaseVersion: scene.caseVersion, expectedNodeRevision: scene.currentNode.revision, response } });
-      expect(result.statusCode, result.body).toBe(200); scene = result.json();
-    };
-    await respond('A1001', { devices: ['PHONE', 'COMPUTER'], purposeDurations: {
-      learningResearchHomework: { state: 'KNOWN', minutesPerDay: 30, certainty: 'ESTIMATE' },
-      necessaryContact: { state: 'KNOWN', minutesPerDay: 15, certainty: 'EXACT' },
-      entertainmentGamingVideoSocialNonLearning: { state: 'KNOWN', minutesPerDay: 90, certainty: 'ESTIMATE' },
-    }, functionalImpact: { sleep: { state: 'KNOWN', impacted: true }, studyOrNecessaryAffairs: { state: 'KNOWN', impacted: false }, realWorldActivityDisplacement: { state: 'KNOWN', impacted: false } } });
-    await respond('01002', { state: 'KNOWN', selections: ['A'] });
-    await respond('01003', { state: 'KNOWN', selection: 'A' });
-    const current = await request({ url: `/api/v1/cases/${caseId}/problem-formulations/current`, headers: auth(manager.token) });
-    expect(current.statusCode, current.body).toBe(200);
-    const formulation = current.json().current;
-    const confirmed = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/problem-formulations/${formulation.version}/confirm`,
-      headers: { ...commandHeaders(manager.token), 'if-match': `"case-v${scene.caseVersion}"` }, payload: {} });
-    expect(confirmed.statusCode, confirmed.body).toBe(200);
-    scene = (await request({ url: `/api/v1/cases/${caseId}/scene`, headers: auth(manager.token) })).json();
-    await respond('A2003', { expectedDuration: { state: 'KNOWN', minutesPerDay: 90, certainty: 'ESTIMATE' }, reason: { state: 'KNOWN', text: '保持睡眠和必要联系。' },
-      priorMethods: { state: 'UNKNOWN' }, observedEffect: { state: 'UNKNOWN' }, difficulties: { state: 'KNOWN', text: '晚间过渡困难。' } });
-    await respond('A2004', { decision: 'YES' });
-    await respond('A2005', { decision: 'WILLING' });
-    await respond('A2007', { timeline: { reviewDate: '2026-12-20', cadence: 'weekly' } });
-    await respond('A2010', { action: 'GENERATE_SUMMARY' });
-    const goalPayload = { operation: 'SAVE', problemFormulationId: formulation.id, problemFormulationVersion: formulation.version,
-        baselineRefs: [{ type: 'DIALOGUE_MESSAGE', id: message.json().id }], targetDescription: '改变本人的晚间回应并保护必要联系。',
-        observationMethod: '记录睡眠、冲突和本人回应。', observationWindow: '14天', protectiveConditions: ['保护必要学习和家庭联系。'],
-        parentActions: ['本人使用一次平静提示。'], reviewPoint: '约定日期复盘。', dependencyRefs: formulation.dependencyRefs, participantResponsibilities: [] };
-    let saved = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/goals`, headers: { ...commandHeaders(manager.token), 'if-match': `"case-v${scene.caseVersion}"` }, payload: goalPayload });
-    expect(saved.statusCode, saved.body).toBe(201);
-    if (withGoalHistory) {
-      saved = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/goals`, headers: { ...commandHeaders(manager.token), 'if-match': `"case-v${saved.json().caseVersion}"` },
-        payload: { ...goalPayload, targetDescription: '本人修订后再确认的目标；保留先前未确认版本。' } });
-      expect(saved.statusCode, saved.body).toBe(201); expect(saved.json().goalVersion).toBe(2);
-    }
-    const goal = { id: saved.json().goalId, version: saved.json().goalVersion };
-    const goalConfirmed = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/goals`, headers: { ...commandHeaders(manager.token), 'if-match': `"case-v${saved.json().caseVersion}"` },
-      payload: { operation: 'CONFIRM', goalId: goal.id, goalVersion: goal.version } });
-    expect(goalConfirmed.statusCode, goalConfirmed.body).toBe(200);
-    const { release, publication, interventionCode } = isolatedPublication || initialDeadline === 'APPROVAL'
-      ? await publishFixtureRelease(initialDeadline === 'APPROVAL') : await (ordinaryPublication ??= publishFixtureRelease());
-    const protectiveExpiry = initialDeadline === 'PROTECTION'
-      ? (await admin.query("SELECT to_char((clock_timestamp()+interval '20 seconds') AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS at")).rows[0].at
-      : null;
-    const authority: FixtureAuthority = { familyId, personId: manager.personId, publication,
-      ruleAvailable: true, ruleState: 'PASS', protectiveState: 'PASS', ruleExpiry: null,
-      protectiveAvailable: true, protectiveExpiry, isolatedExecutionAuthority: true };
-    owners.cases.set(caseId, authority);
-    const h = () => ({ ...commandHeaders(manager.token), 'if-match': `"case-v${goalConfirmed.json().caseVersion}"` });
-    const selected = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/interventions/${interventionCode}/select`, headers: h(), payload: { release, goal } });
-    expect(selected.statusCode, selected.body).toBe(201);
-    const proposed = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/plans/propose`, headers: h(), payload: {
-      interventionInstanceId: selected.json().interventionInstanceId, goal, caregiverExecution: { triggerOrCadence: '每晚本人回应前', burden: '一分钟', barrierPlan: '困难时先留记录' },
-      reviewAt: new Date(Date.now() + 8 * 86400000).toISOString() } });
-    expect(proposed.statusCode, proposed.body).toBe(201);
-    const exact = { version: proposed.json().version, contentHash: proposed.json().contentHash };
-    const feasible = await request({ method: 'POST', url: `/api/v1/plans/${proposed.json().id}/feasibility`, headers: h(), payload: { ...exact, answer: 'CAN_EXECUTE' } });
-    expect(feasible.statusCode, feasible.body).toBe(200); expect(feasible.json().outcome).toBe('READY_TO_CONFIRM');
-    const activated = await request({ method: 'POST', url: `/api/v1/plans/${proposed.json().id}/confirm`, headers: h(), payload: { ...exact, decision: 'CONFIRM' } });
-    expect(activated.statusCode, activated.body).toBe(200); expect(activated.json().status).toBe('ACTIVE');
-    authority.plan = { id: activated.json().id, contentHash: activated.json().contentHash };
-    return { manager, signInCode, familyId, caseId, childId, messageId: message.json().id,
-      plan: activated.json(), authority, release, interventionCode };
-  }
-
-  const headers = (f: ActiveFixture, version = f.plan.caseVersion) => ({ ...commandHeaders(f.manager.token), 'if-match': `"case-v${version}"` });
-  const mutate = (f: ActiveFixture, payload: unknown, h: Record<string, string>) => request({ method: 'POST', url: `/api/v1/cases/${f.caseId}/reviews`, headers: h, payload });
-  const history = (f: ActiveFixture, full = false) => request({ url: `/api/v1/cases/${f.caseId}/reviews?planVersionId=${f.plan.id}${full ? '&view=FULL_HISTORY' : ''}`, headers: auth(f.manager.token) });
-  async function open(f: ActiveFixture, version = f.plan.caseVersion) {
-    const h = headers(f, version);
-    const payload = { operation: 'OPEN', planVersionId: f.plan.id };
-    const result = await mutate(f, payload, h);
-    expect(result.statusCode, result.body).toBe(200);
-    return { review: result.json(), headers: h, payload };
-  }
-  function completeBody(f: ActiveFixture, review: any, action: NextAction) {
-    return { operation: 'COMPLETE', planVersionId: f.plan.id, review: { id: review.id, version: review.version },
-      requestedNextAction: action, rationale: '本人看过原版本并确认本次测试支持的下一步；生活结果仍未知。',
-      sourceRefs: [{ type: 'DIALOGUE_MESSAGE', id: f.messageId }],
-      ...(action === 'CONTINUE' ? { nextReview: { dueAt: new Date(Date.now() + 8 * 86400000).toISOString(), timezone: 'Asia/Shanghai' } } : {}) };
-  }
-  async function effects(f: ActiveFixture) {
-    return (await admin.query(`SELECT
-      (SELECT to_jsonb(c) FROM cases c WHERE c.id=$1) AS kase,
-      (SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY r.review_id,r.version),'[]') FROM reviews r WHERE r.case_id=$1) AS reviews,
-      (SELECT coalesce(jsonb_agg(to_jsonb(p) ORDER BY p.id),'[]') FROM plan_versions p WHERE p.case_id=$1) AS plans,
-      (SELECT coalesce(jsonb_agg(to_jsonb(i) ORDER BY i.id),'[]') FROM intervention_instances i WHERE i.case_id=$1) AS interventions,
-      (SELECT coalesce(jsonb_agg(to_jsonb(g) ORDER BY g.version),'[]') FROM goals g WHERE g.case_id=$1) AS goals,
-      (SELECT coalesce(jsonb_agg(to_jsonb(p) ORDER BY p.version),'[]') FROM problem_formulations p WHERE p.case_id=$1) AS formulations,
-      (SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY t.position,t.id),'[]') FROM tasks t WHERE t.case_id=$1) AS tasks,
-      (SELECT coalesce(jsonb_agg(to_jsonb(s) ORDER BY s.schedule_revision,s.id),'[]') FROM case_followup_schedules s WHERE s.case_id=$1) AS schedules,
-      (SELECT coalesce(jsonb_agg(to_jsonb(j) ORDER BY j.id),'[]') FROM pgboss.job j JOIN case_followup_schedules s
-        ON j.name='caregiver-followup' AND j.singleton_key=s.id::text||':'||s.schedule_revision::text WHERE s.case_id=$1) AS jobs,
-      (SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY a.id),'[]') FROM business_audit_events a WHERE a.family_id=$2) AS audits,
-      (SELECT coalesce(jsonb_agg(to_jsonb(k) ORDER BY k.command_type,k.idempotency_key),'[]') FROM idempotency_keys k WHERE k.actor_account_id=$3) AS receipts,
-      (SELECT coalesce(jsonb_agg(to_jsonb(p) ORDER BY p.nonce),'[]') FROM app.caregiver_case_review_proofs p WHERE p.case_id=$1) AS proofs`,
-      [f.caseId, f.familyId, f.manager.accountId])).rows[0];
-  }
-
-  async function independentEffects(f: ActiveFixture) {
-    return (await admin.query(`SELECT
-      (SELECT coalesce(jsonb_agg(to_jsonb(c) ORDER BY c.id),'[]') FROM checkins c WHERE c.case_id=$1) AS checkins,
-      (SELECT coalesce(jsonb_agg(to_jsonb(c) ORDER BY c.id),'[]') FROM digital_use_contract_versions c WHERE c.case_id=$1) AS contracts,
-      (SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY a.id),'[]') FROM scene_artifacts a WHERE a.case_id=$1) AS artifacts,
-      (SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY t.id),'[]') FROM digital_use_target_items t WHERE t.case_id=$1) AS targets,
-      (SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY r.id),'[]') FROM reviews r WHERE r.case_id=$1 AND r.review_scope<>'CASE_OVERALL') AS "streamReviews",
-      (SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY a.id),'[]') FROM assertions a WHERE a.case_id=$1) AS assertions,
-      (SELECT coalesce(jsonb_agg(to_jsonb(o) ORDER BY o.id),'[]') FROM observations o WHERE o.case_id=$1) AS observations`, [f.caseId])).rows[0];
-  }
+  beforeAll(() => { ({ api, admin, pool } = fixture); });
 
   async function source(f: ActiveFixture, kind: 'SELF_STATEMENT' | 'GUARDIAN_OBSERVATION' | 'GUARDIAN_RELAY', valueState: 'UNKNOWN' | 'DECLINED' = 'UNKNOWN') {
     return withRlsTransaction(pool, { ...f.manager, familyId: f.familyId, purpose: 'FAMILY_MANAGEMENT' }, tx => {
@@ -372,7 +76,6 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
   }
 
   const tasks = (f: ActiveFixture) => request({ url: `/api/v1/cases/${f.caseId}/tasks?planVersionId=${f.plan.id}`, headers: auth(f.manager.token) });
-  const followups = (f: ActiveFixture) => request({ url: `/api/v1/cases/${f.caseId}/followups?planVersionId=${f.plan.id}`, headers: auth(f.manager.token) });
   async function expectRejected(f: ActiveFixture, payload: unknown, code: string, status = 409, h = headers(f)) {
     const before = await effects(f);
     const rejected = await mutate(f, payload, h);
@@ -840,13 +543,13 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
 
   it('TC-AS01/06 refuses production-default rule composition despite a valid Plan, real publication and free-text criteria', async () => {
     const f = await activeFixture(); const original = await open(f); const h = headers(f, original.review.caseVersion);
-    const before = await effects(f); const oldBase = base;
+    const before = await effects(f); const oldBase = fixture.base;
     owners.omitRuleComposition = true;
     const uncomposed = await buildApp(); owners.omitRuleComposition = false;
     try {
-      base = await uncomposed.listen({ host: '127.0.0.1', port: 0 });
+      fixture.base = await uncomposed.listen({ host: '127.0.0.1', port: 0 });
       await expectRejected(f, completeBody(f, original.review, 'CONTINUE'), 'REVIEW_EVIDENCE_UNVERIFIED', 409, h);
-    } finally { base = oldBase; await uncomposed.close(); owners.omitRuleComposition = false; }
+    } finally { fixture.base = oldBase; await uncomposed.close(); owners.omitRuleComposition = false; }
     expect(await effects(f)).toEqual(before);
   });
 
