@@ -1756,7 +1756,7 @@
     ["rejects retracted protected assertions, conflicted protected assertions, and recovers 42501 via SAVEPOINT without rolling back COMMIT"],
     ["verifies exact proof envelope, cleans up transient guards on pass/fail/NOWAIT conflict, and rejects forged/replayed/cross-scope inputs"]
   ] },
-  "tests/db/dense-retrieval.integration.test.ts": { "sourceSha256": "faeccc6e6c3a43996579831646c7e9028eb78e3fa8dd1d718a8e15195d896ef2", "cases": [
+  "tests/db/dense-retrieval.integration.test.ts": { "sourceSha256": "7b73f81600d6de5d1dc8a623d74c309498cc7b14c539ccec65790451fb59b50e", "cases": [
     ["Slice 24 current Case admission","admits the exact visible cohort under 017 authority and rejects drift and missing facts"],
     ["Slice 24 projection schema","binds the applied SQL bytes and rejects an unknown version and malformed projection rows"],
     ["Slice 24 projection schema","exposes only the two scoped policies on a forced-RLS table"],
