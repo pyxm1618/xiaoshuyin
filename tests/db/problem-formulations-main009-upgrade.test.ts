@@ -23,6 +23,7 @@ import {
   phase4PlanActivationCaseEvents, phase4PlanActivationCommands,
   phase4CheckinApplied, phase4CheckinAuditEvents, phase4CheckinCommands,
   phase4ReviewApplied, phase4ReviewAuditEvents, phase4ReviewCommands,
+  phase4ReviewCompletionApplied, phase4ReviewCompletionAuditEvents, phase4ReviewCompletionCommands,
 } from '../setup/phase4-migration-inventory.js';
 
 const ADMIN_URL = process.env['TEST_ADMIN_DATABASE_URL']!;
@@ -543,6 +544,7 @@ async function assertUnionConstraints(
     ...(planActivation ? phase4PlanActivationAuditEvents : []),
     ...(await phase4CheckinApplied(client) ? phase4CheckinAuditEvents : []),
     ...(reviewApplied ? phase4ReviewAuditEvents : []),
+    ...(await phase4ReviewCompletionApplied(client) ? phase4ReviewCompletionAuditEvents : []),
     ...closureEvents,
     ...(referralApplied ? REFERRAL_EVENTS : []),
     ...(includeSlice17
@@ -634,6 +636,7 @@ async function assertUnionConstraints(
     ...(planActivation ? phase4PlanActivationCommands : []),
     ...(await phase4CheckinApplied(client) ? phase4CheckinCommands : []),
     ...(reviewApplied ? phase4ReviewCommands : []),
+    ...(await phase4ReviewCompletionApplied(client) ? phase4ReviewCompletionCommands : []),
     ...(closureMigration!.applied ? ['CASE_CLOSE'] : []),
     ...(recurrenceApplied ? ['CASE_CREATE_RECURRENCE'] : []),
     ...(referralApplied ? REFERRAL_COMMANDS : []),

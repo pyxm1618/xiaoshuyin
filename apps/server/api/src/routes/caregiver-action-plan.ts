@@ -13,13 +13,15 @@ import {
   CaregiverCheckinRequest, CaregiverCheckinReceipt, CaregiverExecutionTaskCollection, CaregiverExecutionFollowupCollection,
   CaregiverFeedbackCaseEtag, CaregiverFeedbackError, CaregiverFeedbackUnauthenticated, CaregiverFeedbackInternalError,
   CaregiverOpenReviewRequest, CaregiverReviewOpenView, CaregiverReviewCollection,
+  CaregiverReviewMutationRequest, CaregiverReviewVersionView, CaregiverReviewFullHistoryCollection, CaregiverReviewHistoryQuery,
   CaregiverReviewNotFound, CaregiverReviewInvalid, CaregiverReviewConflict,
   CaregiverReviewUnauthenticated, CaregiverReviewInternalError,
 } from '../../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
 import { confirmCaregiverActionPlan, getCaregiverDraftVersion, listCaregiverInterventionOptions, proposeCaregiverActionPlan,
   recordCaregiverPlanFeasibility, selectCaregiverIntervention, type CaregiverProtectiveFactsResolver,
   recordCaregiverPlanCheckin, listCaregiverPlanTasks, listCaregiverPlanFollowups,
-  openCaregiverPlanReview, listCaregiverPlanReviews } from '../services/caregiver-action-plan.js';
+  openCaregiverPlanReview, completeCaregiverPlanReview, listCaregiverPlanReviews,
+  type CaregiverReviewRulesResolver } from '../services/caregiver-action-plan.js';
 import type { ProtectedInterventionUseLedger } from '../services/intervention-professional-authority.js';
 
 const commandHeaders = z.object({
@@ -58,6 +60,7 @@ function readCommand(request: FastifyRequest, sessionSecret: string) {
 export function registerCaregiverActionPlanRoutes(
   app: FastifyInstance, pool: pg.Pool, sessionSecret: string, protectiveFacts?: CaregiverProtectiveFactsResolver,
   protectedUseLedger?: ProtectedInterventionUseLedger,
+  reviewRules?: CaregiverReviewRulesResolver,
 ): void {
   app.get('/api/v1/cases/:id/interventions', {
     onRequest: app.authenticate,
@@ -237,22 +240,25 @@ export function registerCaregiverActionPlanRoutes(
   app.get('/api/v1/cases/:id/reviews', {
     onRequest: app.authenticate, exposeHeadRoute: false, errorHandler: reviewErrorHandler,
     schema: { operationId: 'listCaregiverPlanReviews', tags: ['case'], security: [{ bearerAuth: [] }],
-      params: planParams, querystring: executionQuery, response: { 200: CaregiverReviewCollection, ...reviewErrors } },
+      params: planParams, querystring: CaregiverReviewHistoryQuery, response: { 200: CaregiverReviewFullHistoryCollection, ...reviewErrors } },
   }, async (request, reply) => {
     const { id: caseId } = request.params as z.infer<typeof planParams>;
-    const { planVersionId } = request.query as z.infer<typeof executionQuery>;
-    const result = await listCaregiverPlanReviews(pool, { ...readCaregiverSession(request, sessionSecret), caseId, planVersionId });
+    const { planVersionId, view } = request.query as z.infer<typeof CaregiverReviewHistoryQuery>;
+    const result = await listCaregiverPlanReviews(pool, { ...readCaregiverSession(request, sessionSecret), caseId, planVersionId, ...(view ? { view } : {}) });
     return reply.header('ETag', caseVersionEtag(result.caseVersion)).header('Cache-Control','no-store').send(result.collection);
   });
   app.post('/api/v1/cases/:id/reviews', {
     onRequest: app.authenticate, errorHandler: reviewErrorHandler,
     schema: { operationId: 'mutateCaregiverPlanReview', tags: ['case'], security: [{ bearerAuth: [] }],
       params: planParams, headers: commandHeaders.extend({ 'if-match': CaregiverFeedbackCaseEtag }),
-      querystring: z.strictObject({}), body: CaregiverOpenReviewRequest, response: { 200: CaregiverReviewOpenView, ...reviewErrors } },
+      querystring: z.strictObject({}), body: CaregiverReviewMutationRequest, response: { 200: CaregiverReviewVersionView, ...reviewErrors } },
   }, async (request, reply) => {
     const { id: caseId } = request.params as z.infer<typeof planParams>;
-    const body = request.body as z.infer<typeof CaregiverOpenReviewRequest>;
-    const result = await openCaregiverPlanReview(pool, { ...readCommand(request, sessionSecret), caseId }, body);
+    const body = request.body as z.infer<typeof CaregiverReviewMutationRequest>;
+    const input = { ...readCommand(request, sessionSecret), caseId };
+    const result = body.operation === 'OPEN'
+      ? await openCaregiverPlanReview(pool, input, body)
+      : await completeCaregiverPlanReview(pool, input, body, protectiveFacts, protectedUseLedger, reviewRules);
     return reply.header('ETag', caseVersionEtag(result.caseVersion)).header('Cache-Control','no-store').send(result.receipt);
   });
 }
