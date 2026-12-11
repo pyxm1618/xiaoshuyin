@@ -1559,7 +1559,8 @@
     ["Finding #31: Broken DB Client Classifier","recognizes nested cause EPIPE"],
     ["Finding #31: Broken DB Client Classifier","recognizes nested cause ETIMEDOUT"]
   ] },
-  "tests/db/case-caregiver-closure.test.ts": { "sourceSha256": "48f6d6ee16583db2a87c5a72d9d943ec254a1306bfdd0449bd104e5fa05aab66", "cases": [
+  "tests/db/case-caregiver-closure.test.ts": { "sourceSha256": "f39730ebbe47b39a15472e20b2117c25a9f69595f7e0da812a640d0d8a5b8217", "cases": [
+    ["classifies the two deadlines using one PostgreSQL sample at each closure boundary"],
     ["registers a protected closure fact with no raw runtime read or write privileges"]
   ] },
   "tests/db/case-idempotency-representation.test.ts": { "sourceSha256": "d58c56e7106d3d733b60dd203bcf5942b446a2584aba914cd8971fd674f0059d", "cases": [
@@ -3889,7 +3890,7 @@
     ["Cross-Family Authorization (T061)","T061: non-manager member PATCHing member → 403"],
     ["Cross-Family Authorization (T061)","T061: non-manager member creating member → 403"]
   ] },
-  "tests/integration/case-caregiver-closure.test.ts": { "sourceSha256": "268267ff82b64a54e3079c502814328b016164c76df8caad3947b0e666c6be83", "cases": [
+  "tests/integration/case-caregiver-closure.test.ts": { "sourceSha256": "cf73cdf1b50036dd018aa2e92504eef4fb53c20b202df699d262c880e1b718de", "cases": [
     ["closes a current primary exactly once, rejects stale and foreign requests, and preserves authorized history"],
     ["guards ordinary runtime mutations and reserves no durable pending closure slot"],
     ["keeps Safety and closure outcomes distinct when CLOSURE_FIRST"],
@@ -3900,6 +3901,8 @@
     ["rejects an alternate reason or client-supplied Outcome through the real route"],
     ["requires authentication before inspecting the request body"],
     ["returns CASE_NOT_OPEN without writes for a current primary in LOST_CONTACT"],
+    ["rolls back a closure whose session expires while waiting on business_audit_events"],
+    ["rolls back a closure whose session expires while waiting on reviews"],
     ["rolls back a closure whose signing key expires while waiting on business_audit_events"],
     ["rolls back a closure whose signing key expires while waiting on reviews"],
     ["settles with a still-accepted retiring key and replays the same receipt with the current key"],
@@ -3975,10 +3978,14 @@
     ["Finding #6 SwitchPrimary status semantics","promotes a WAITING Case to primary without touching status or phase"],
     ["Finding #6 SwitchPrimary status semantics","still denies SAFETY_HOLD and CLOSED targets"]
   ] },
-  "tests/integration/case-recurrence.test.ts": { "sourceSha256": "d168c54c56bb5e867eb969414de853894f7082165484eec6ae312434adfef590", "cases": [
+  "tests/integration/case-recurrence.test.ts": { "sourceSha256": "7055bf9ac49e5e6c89d04f46fca7ac70130ace8533fe6e70aac68d1ae8504e4a", "cases": [
+    ["allows a PostgreSQL-effective adult on a slow application clock for close"],
+    ["allows a PostgreSQL-effective adult on a slow application clock for recurrence"],
     ["creates one linked Case after real closure and keeps an incumbent if present (false)"],
     ["creates one linked Case after real closure and keeps an incumbent if present (true)"],
     ["keeps a Safety-held incumbent and its risk history when a new candidate is recorded"],
+    ["masks a PostgreSQL-future adult profile on a fast application clock for close"],
+    ["masks a PostgreSQL-future adult profile on a fast application clock for recurrence"],
     ["masks foreign and no longer authorized sources before any receipt can be released"],
     ["rejects CLOSED history when its exact private Closure proof is absent"],
     ["rolls back all recurrence effects on a real audit write fault"],
@@ -4614,7 +4621,7 @@
     ["Slice 13 FAMILY_ALLIANCE canonical runtime","R05: Emotion Regulation 1 records progress without feasibility while other targets keep the gate"],
     ["Slice 13 FAMILY_ALLIANCE canonical runtime","authorizes the manager and independently gates the bound target before writing"]
   ] },
-  "tests/integration/digital-use-return-initial-statement-confirmation.test.ts": { "sourceSha256": "4874feb1a82686ddf1f00abc2320ccdca3a228774d8485be95d2600435492c54", "cases": [
+  "tests/integration/digital-use-return-initial-statement-confirmation.test.ts": { "sourceSha256": "048f9ef56846d5bfdc9192c5dca989a7236f59d72782f5aa6043b8ee621e5b9b", "cases": [
     ["Digital Use return and confirmation of the original statement over TCP","checks expiry at the actual post-lock release clock and again before sending"],
     ["Digital Use return and confirmation of the original statement over TCP","keeps the wrong-target retry contract in 'CONFIRMED_PRIOR_INITIAL_PROBLEM_STATE…'"],
     ["Digital Use return and confirmation of the original statement over TCP","keeps the wrong-target retry contract in 'INITIAL_PROBLEM_STATEMENT'"],
@@ -4622,6 +4629,7 @@
     ["Digital Use return and confirmation of the original statement over TCP","observes the return read and switch order, read first = false"],
     ["Digital Use return and confirmation of the original statement over TCP","observes the return read and switch order, read first = true"],
     ["Digital Use return and confirmation of the original statement over TCP","offers a target only by request and atomically starts the same Case from the original W2"],
+    ["Digital Use return and confirmation of the original statement over TCP","omits ineligible family members without treating their labels as ambiguity"],
     ["Digital Use return and confirmation of the original statement over TCP","preserves a rejected confirmation receipt after a later start under another key"],
     ["Digital Use return and confirmation of the original statement over TCP","projects only distinguishable eligible choices for [ 'Pine', 'Cedar' ]"],
     ["Digital Use return and confirmation of the original statement over TCP","projects only distinguishable eligible choices for [ 'Pine', 'Pine', null ]"],
@@ -4640,6 +4648,10 @@
     ["Digital Use return and confirmation of the original statement over TCP","serializes confirmation with switch, confirmation first = false"],
     ["Digital Use return and confirmation of the original statement over TCP","serializes confirmation with switch, confirmation first = true"],
     ["Digital Use return and confirmation of the original statement over TCP","starts exactly once with competing distinct keys"],
+    ["Digital Use return and confirmation of the original statement over TCP","starts from the offered current W2 over HTTP (recurrence=false, recovered session=false)"],
+    ["Digital Use return and confirmation of the original statement over TCP","starts from the offered current W2 over HTTP (recurrence=false, recovered session=true)"],
+    ["Digital Use return and confirmation of the original statement over TCP","starts from the offered current W2 over HTTP (recurrence=true, recovered session=false)"],
+    ["Digital Use return and confirmation of the original statement over TCP","starts from the offered current W2 over HTTP (recurrence=true, recovered session=true)"],
     ["Digital Use return and confirmation of the original statement over TCP","uses the current 008 CASE participant gate and reauthorizes replay"],
     ["Digital Use return and confirmation of the original statement over TCP","withholds both projections and rejects confirmation after the ordinary Safety hold"]
   ] },
@@ -5446,7 +5458,7 @@
     ["OpenAPI switchPrimaryCase (T731)","keeps the existing three Case operations unchanged"],
     ["OpenAPI switchPrimaryCase (T731)","uses the strict three-field request body"]
   ] },
-  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "a185cdcca11fe3567fb831b3917bc9a9630edbb6f47216c7818db1f85d8531ac", "cases": [
+  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "3dd093172346b9c1561ee34caa261ad5f9855e8dddba2357f27ddd5ddefb704c", "cases": [
     ["Caregiver draft task collaborators","accepts only an empty array in the runtime response"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/cases/{id}/plans/propose post 201"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/plans/{id} get 200"],
@@ -5516,7 +5528,7 @@
     ["OpenAPI semantic normalizer (T097)","keeps const-only, nullable+const and a true null union pairwise distinct"],
     ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "80a8702cbbf27567f72de50eefe123c0f5a355d059a1c9c4629ecfc5acf30983", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "d79986be561626c67b9fdcb86299fc967471613ff8ce4c57921bdf9a7675b6dc", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],
