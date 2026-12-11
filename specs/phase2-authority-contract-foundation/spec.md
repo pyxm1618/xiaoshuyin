@@ -44,6 +44,8 @@ Out of scope:
 - **P2-AUTH-010 — Staff:** existing Account/session authentication resolves a server-owned StaffPrincipal; capability/assignment authorization is explicit, scoped, revocable and audited; existing `SERVICE_CONTROL` governs staff capability/scope administration with no-self-escalation and without implying business capabilities.
 - **P2-AUTH-011 — No runtime claim:** these contracts close Authority ambiguity only. Production/runtime drift is intentionally deferred to Phase 3 and MUST NOT be represented here as already remediated.
 
+- **P2-AUTH-012 — Own active participation discovery:** §28.8 exposes `GET /api/v1/participations/self/active` only to the currently authenticated and legally bound Person. Current PARTICIPATION self authorization, RLS, Consent and Compliance determine which own ACTIVE identifiers enter `{ participationIds: UUID[] }`. The read accepts no selectors, performs no business writes and uses `Cache-Control: private, no-store`. Existing D5 external coverage requirements and the D8 lifecycle and withdrawal contract continue to apply.
+
 ## Acceptance Scenarios
 
 1. The four formal Authority Docs remain the only Authority layer; this spec is downstream-only.

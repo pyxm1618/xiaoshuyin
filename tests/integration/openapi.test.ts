@@ -133,6 +133,7 @@ const FROZEN_SCHEMAS = [
   'DialogueRunReceiptResponse',
   'AssertionRef',
   'ObservationRef',
+  'OwnActiveParticipationIdsResponse',
   'EvidenceRef',
   'PrimaryProblem',
   'KeyFactor',
@@ -289,6 +290,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       'GET /api/v1/service-entry',
       'GET /api/v1/staff/me',
       'GET /api/v1/participation-invites/{token}',
+      'GET /api/v1/participations/self/active',
       'GET /api/v1/participations/{id}',
       'GET /api/v1/plans/{id}',
       'POST /api/v1/plans/{id}/feasibility',
@@ -522,6 +524,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       '/api/v1/participation-invites/{token}/accept',
       '/api/v1/participations/{id}/decline',
       '/api/v1/participations/{id}/withdraw',
+      '/api/v1/participations/self/active',
       '/api/v1/participations/{id}',
       // R01 — formalized participant-authored participation response (supersedes DEFERRED).
       '/api/v1/participations/{id}/responses',

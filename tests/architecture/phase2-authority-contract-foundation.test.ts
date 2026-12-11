@@ -23,6 +23,21 @@ describe('Phase 2 Authority Contract Foundation convergence', () => {
     expect(text).toContain('never a fifth Authority');
   });
 
+  it('projects the §28.8 own ACTIVE identifier contract while retaining D5 and D8', () => {
+    const authority = readFileSync('Docs/V1技术设计.md', 'utf8')
+      .split('### 28.8 孩子参与')[1].split('### 28.9 数据权利')[0];
+    const projection = text.split('**P2-AUTH-012')[1].split('## Acceptance Scenarios')[0];
+    for (const contract of [
+      'GET /api/v1/participations/self/active', '{ participationIds: UUID[] }',
+      'ACTIVE', 'RLS', 'Consent', 'Compliance', 'Cache-Control: private, no-store',
+    ]) {
+      expect(authority).toContain(contract);
+      expect(projection).toContain(contract);
+    }
+    expect(projection).toContain('D5 external coverage requirements');
+    expect(projection).toContain('D8 lifecycle and withdrawal contract');
+  });
+
   it('freezes the D8 command and recovery contracts without runtime claims', () => {
     for (const id of ['P2-AUTH-003','P2-AUTH-004','P2-AUTH-005','P2-AUTH-006','P2-AUTH-007','P2-AUTH-008','P2-AUTH-009','P2-AUTH-010']) {
       expect(text).toContain(id);

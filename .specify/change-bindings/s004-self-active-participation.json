@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "changeId": "s004-self-active-participation",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "004-case-participant-core",
+      "specPath": "specs/004-case-participant-core",
+      "implementationPaths": [
+        "apps/server/api/src/openapi-spec.ts",
+        "apps/server/api/src/routes/participations.ts",
+        "packages/contracts/src/schemas.ts",
+        "packages/domain/src/participants.ts",
+        "packages/generated/openapi.d.ts",
+        "packages/generated/openapi.json"
+      ]
+    }
+  ]
+}

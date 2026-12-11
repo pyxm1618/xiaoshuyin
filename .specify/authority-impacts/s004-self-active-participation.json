@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 2,
+  "changeId": "s004-self-active-participation",
+  "status": "CONVERGED",
+  "authorityChanges": [
+    {
+      "path": "Docs/V1技术设计.md",
+      "previousBlobSha": "669230cca52262ed88f9442dadd8ef8f6539077d",
+      "newBlobSha": "6e4f449bffb4aa776479b9ffbd82b9bf493113a2"
+    }
+  ],
+  "unitImpacts": [
+    {
+      "authorityUnitId": "AUTH-V1T-144",
+      "classification": "AFFECTS_EXISTING_FEATURES",
+      "downstream": [
+        {
+          "feature": "phase2-authority-contract-foundation",
+          "specPath": "specs/phase2-authority-contract-foundation",
+          "requirementId": "Requirements",
+          "requiredArtifacts": [
+            "tests/architecture/phase2-authority-contract-foundation.test.ts"
+          ]
+        },
+        {
+          "feature": "004-case-participant-core",
+          "specPath": "specs/004-case-participant-core",
+          "requirementId": "Requirements",
+          "requiredArtifacts": [
+            "packages/generated/openapi.json",
+            "tests/integration/openapi-participations.test.ts",
+            "tests/integration/participations-route-surface.test.ts"
+          ]
+        }
+      ]
+    }
+  ]
+}

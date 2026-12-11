@@ -238,6 +238,8 @@ body:    你被邀请参与一个已经存在的 Case。参与是有限的：你
 
 ---
 
+#422 新增的 [本人 ACTIVE 标识读取](../self-active-participation/spec.md) 只提供现行门禁允许的 ID。现行操作清单见 FR-026。
+
 ## 9. 必测反例
 
 | # | 场景 | 期望 |
@@ -264,7 +266,7 @@ body:    你被邀请参与一个已经存在的 Case。参与是有限的：你
 | N-20 | unauthorized token lookup | 无 Person / Family / Case / guardian / age / consent / compliance 字段 |
 | N-21 | wrong Family / wrong Case / wrong Person / wrong Account | 统一 generic；零写入 |
 | N-22 | 审计事件 | 5 类事件存在；无第二套 audit；无 token / openid |
-| N-23 | 路由枚举 | 恰好 6 条；无 `/responses` / 越界 route |
+| N-23 | 路由枚举 | 与 FR-026 的八个现行操作一致 |
 | N-24 | 结构枚举 | 无第二张 participant 表 / binding attempt 表 / evidence 表 / audit 表 |
 | N-25 | invite create same-key replay（token 语义） | 同一 participationId + 同一 inviteToken；token 明文不落库；不同 payload → 409 |
 | N-26 | token safe view | view 只含 participation_id / state / expires_at / created_at；terminal 行不通过 token context 可见 |

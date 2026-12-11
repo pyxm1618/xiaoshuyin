@@ -240,7 +240,7 @@ PENDING ──accept──→ ACTIVE ──withdraw──→ WITHDRAWN (historic
 
 ### D-5 API routes 与最小 surface
 
-严格取自 spec FR-026，path 与 §28.8 一字不差：
+下表记录最初批准的六个操作。现行八个操作见 FR-026 与 §28.8，包含 FR-036 的本人参与响应和 [#422 本人 ACTIVE 标识读取](self-active-participation/plan.md)。
 
 | Method | Path | 目的 | 认证 | 幂等 |
 |---|---|---|---|---|

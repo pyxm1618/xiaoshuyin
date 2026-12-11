@@ -138,6 +138,7 @@ describe('Runtime route status == generated OpenAPI status (MEDIUM-01)', () => {
         '/api/v1/participations/{id}/decline',
       'POST /api/v1/participations/:id/withdraw':
         '/api/v1/participations/{id}/withdraw',
+      'GET /api/v1/participations/self/active': '/api/v1/participations/self/active',
       'GET /api/v1/participations/:id': '/api/v1/participations/{id}',
     };
 

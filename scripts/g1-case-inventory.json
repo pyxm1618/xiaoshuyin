@@ -1388,9 +1388,10 @@
     ["Slice 19 pgvector readiness failure semantics","wrong distance ordering remains non-READY with a specific semantic"],
     ["Slice 19 pgvector readiness failure semantics","wrong stage and wrong environment reject stale evidence"]
   ] },
-  "tests/architecture/phase2-authority-contract-foundation.test.ts": { "sourceSha256": "ae5e46a79fd73abeff54d6de3b912a897930e99d02522379e71dbc2956ea7cb3", "cases": [
+  "tests/architecture/phase2-authority-contract-foundation.test.ts": { "sourceSha256": "f5b598fb4b59c4316a4fbdb5f76a26c4febb19a70ba9f2ff7c33a1faf07eb1a9", "cases": [
     ["Phase 2 Authority Contract Foundation convergence","freezes the D8 command and recovery contracts without runtime claims"],
     ["Phase 2 Authority Contract Foundation convergence","is converged but remains downstream-only"],
+    ["Phase 2 Authority Contract Foundation convergence","projects the §28.8 own ACTIVE identifier contract while retaining D5 and D8"],
     ["Phase 2 Authority Contract Foundation convergence","records D3 source convergence and freezes D7 without authority laundering"]
   ] },
   "tests/architecture/phase4-migration-scope.test.ts": { "sourceSha256": "13ade15e8ee675222bf13f331471109e9e1a8670476fd0541e6999b8231e9230", "cases": [
@@ -5252,13 +5253,14 @@
   "tests/integration/identity-binding-session.test.ts": { "sourceSha256": "9161263f78622cfba9a7facd66d73a0909e172db67e10762cc481d73693005f3", "cases": [
     ["session exchange","is generic before commit and issues the ordinary session after commit"]
   ] },
-  "tests/integration/identity-binding-slice4-e2e.test.ts": { "sourceSha256": "15c4c4ca2f8cbb120e365c28d82426d528a6fbba82a51d818b3f81d23f9bdfbd", "cases": [
+  "tests/integration/identity-binding-slice4-e2e.test.ts": { "sourceSha256": "d2a6f94be691565e6b4456b626f50c4449f606fc45e521d10fc1bf74b9dad312", "cases": [
     ["REM2-006 — Gate 2 production invitation concurrency barrier","holds the Slice 4 invitation row lock through the final binding commit"],
     ["T122 — full Case C E2E: invitation -> binding -> explicit accept","binds a real invited Person and leaves participation PENDING until Slice 4 accept"],
     ["T123 — joint binding / participation state acceptance","COMMITTED binding still requires explicit accept (no silent participation grant)"],
     ["T123 — joint binding / participation state acceptance","PENDING binding: zero active participation and invitation token alone is not identity"],
     ["T123 — joint binding / participation state acceptance","TERMINAL binding: zero active participation and invitation lifecycle untouched"],
-    ["T123 — joint binding / participation state acceptance","an unbound candidate cannot accept through bootstrap without a committed binding"]
+    ["T123 — joint binding / participation state acceptance","an unbound candidate cannot accept through bootstrap without a committed binding"],
+    ["discovers only current own ACTIVE IDs after a Case C child logs in again, then supports the existing exit"]
   ] },
   "tests/integration/identity-binding-status.test.ts": { "sourceSha256": "e66940e76c4d515b2cfa576c3945d362f7f2be545a81600fcb7bc69717dcc5ea", "cases": [
     ["candidate status (T061)","COMMITTED is the only distinguishable success"],
@@ -5510,16 +5512,17 @@
     ["Generated OpenAPI — Message operation (T028)","preserves the exact legacy receipt and exposes a strict terminal dialogue receipt without content"],
     ["Generated OpenAPI — Message operation (T028)","provides exactly a read-only authenticated receipt projection and requires the original key"]
   ] },
-  "tests/integration/openapi-participations.test.ts": { "sourceSha256": "c143b37f7512b41b2ba2fc65bf61b124fa3e461932efec1af1560825008e22d0", "cases": [
+  "tests/integration/openapi-participations.test.ts": { "sourceSha256": "4a8d0c2346c6ccc402d34853ee509b486ef0c14d3c965aeab56b149450d33219", "cases": [
     ["Generated OpenAPI — Slice 4 participation surface","create/accept/decline/withdraw requests are strict"],
+    ["Generated OpenAPI — Slice 4 participation surface","documents only authenticated own ACTIVE identifiers and private caching"],
     ["Generated OpenAPI — Slice 4 participation surface","documents only the finite strict Goal responsibility requests and receipts"],
     ["Generated OpenAPI — Slice 4 participation surface","does not expose generic participant management routes"],
-    ["Generated OpenAPI — Slice 4 participation surface","exposes the six frozen participation operations plus the self-authored participation response operation"],
+    ["Generated OpenAPI — Slice 4 participation surface","exposes the eight approved participation operations"],
     ["Generated OpenAPI — Slice 4 participation surface","formalizes each participant’s own response without widening authority"],
     ["Generated OpenAPI — Slice 4 participation surface","keeps the frozen state enum"],
     ["Generated OpenAPI — Slice 4 participation surface","public invite projection excludes private identifiers"]
   ] },
-  "tests/integration/openapi-runtime-drift.test.ts": { "sourceSha256": "9ce3297bcf333503ebab5e1094203233c56da414acd6f27f4c61258d2a75c254", "cases": [
+  "tests/integration/openapi-runtime-drift.test.ts": { "sourceSha256": "60ea093dc77a4b81d806a60fc5a36077efb6ea2947046ee08f06a8e6cda6e80a", "cases": [
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","B04-38-C publishes a non-any A1001 input component without narrowing generic responses"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Case operations stay mechanically aligned"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"],
@@ -5545,7 +5548,7 @@
     ["OpenAPI semantic normalizer (T097)","keeps const-only, nullable+const and a true null union pairwise distinct"],
     ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "07ae69d807db8cfaccc3d04cd06d299b3b2deab5882468055d9bd9584abcd6ba", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "ca2e728555d76500f0d6070a73bc889d9187fd373e709b7c09660aa94d8234d2", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],
@@ -5583,13 +5586,14 @@
     ["Slice 4 participation authorization","Family manager can read a target participation; ordinary member cannot use manager authority"],
     ["Slice 4 participation authorization","family RLS visibility does not replace self authorization"]
   ] },
-  "tests/integration/participations-compliance.test.ts": { "sourceSha256": "e90f92c9d9abf12467ad70f9527f37a489842844ac3f379de33d867c2ca6237f", "cases": [
+  "tests/integration/participations-compliance.test.ts": { "sourceSha256": "52e1f9b7329dc16e684afbe5a37c8c1f7e704520821c8fb91dffecdb4ddff4c2", "cases": [
     ["Slice 4 participation compliance gate","MINOR_14_17 current profile is allowed in minor mode without UNDER_14 consent"],
     ["Slice 4 participation compliance gate","UNKNOWN current profile fails closed at invite creation with zero participation write"],
     ["Slice 4 participation compliance gate","accept re-reads current UNDER_14 consent and blocks after revocation"],
     ["Slice 4 participation compliance gate","accept re-reads current profile and fails closed if it becomes UNKNOWN"],
     ["Slice 4 participation compliance gate","decline and withdraw are not blocked by a later invalid compliance state"],
     ["Slice 4 participation compliance gate","invite create also re-reads current consent and rejects revoked target"],
+    ["Slice 4 participation compliance gate","reports a real PostgreSQL read timeout as an internal error"],
     ["Slice 4 participation compliance gate","v1 guardian administration consent cannot authorize an UNDER_14 invitation"]
   ] },
   "tests/integration/participations-create-authorization-order.test.ts": { "sourceSha256": "d0953968a5374b65bf4e829459c940df80e2c297624e03297d79671e8f6a50e3", "cases": [
@@ -5668,7 +5672,7 @@
     ["Slice 4 transaction rollback","audit CHECK failure after real participation mutation rolls the mutation back"],
     ["Slice 4 transaction rollback","idempotency CHECK failure after real participation mutation rolls the entire transaction back"]
   ] },
-  "tests/integration/participations-route-surface.test.ts": { "sourceSha256": "7dfaef81c127e831d64dc22be3bc7c80b64ed14c2064b80701941afb4f5845a1", "cases": [
+  "tests/integration/participations-route-surface.test.ts": { "sourceSha256": "dfa1a3807f110556e1aae09efd85ab38fca3ce5b94c331dc0e9d2c45ec584c6c", "cases": [
     ["Slice 4 participation route surface","does not expose generic unapproved participant management routes"],
     ["Slice 4 participation route surface","registers exactly the approved participation operations"]
   ] },

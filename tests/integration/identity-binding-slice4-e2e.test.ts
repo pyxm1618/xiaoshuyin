@@ -17,6 +17,7 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { auth, loginWithLabel } from '../setup/api.js';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { Slice4InvitationPort } from '../../apps/server/api/src/identity-binding/invitation-slice4-adapter.js';
@@ -33,7 +34,9 @@ import {
 } from '../setup/identity-binding.js';
 import {
   acceptInvite,
+  addBoundAdultNonManagerToFamily,
   buildParticipationApp,
+  createCase,
   createParticipationFixture,
   getParticipation,
   invite,
@@ -389,3 +392,94 @@ describe('T123 — joint binding / participation state acceptance', () => {
     expect(await activeParticipationCount(c.target.targetPersonId)).toBe(0);
   });
 });
+it('discovers only current own ACTIVE IDs after a Case C child logs in again, then supports the existing exit', async () => {
+  const c = await createCaseCInvitation('self-active-reentry');
+  const childCode = `self_active_reentry_${randomUUID()}`;
+  const { contextToken, attemptId } = await startBinding(runtime, c.target, childCode);
+  const origin = await h.app.listen({ host: '127.0.0.1', port: 0 });
+  async function request(path: string, token?: string, method = 'GET', payload?: object) {
+    return fetch(origin + '/api/v1' + path, {
+      method,
+      headers: { ...(token ? auth(token) : {}), ...(payload ? { 'content-type': 'application/json' } : {}) },
+      body: payload ? JSON.stringify(payload) : undefined,
+    });
+  }
+  const discovery = '/participations/self/active';
+  expect((await request(discovery)).status).toBe(401);
+  expect((await request(discovery, contextToken)).status).toBe(401);
+  const confirmed = await confirmerDecision(runtime, c.fixture.manager.token, attemptId, {
+    personId: c.target.targetPersonId, decision: 'AFFIRM',
+  });
+  expect(confirmed.json().state).toBe('COMMITTED');
+  const initial = await candidateSession(runtime, contextToken);
+  expect(initial.statusCode).toBe(200);
+  const oldToken = initial.json().sessionToken as string;
+  expect(await (await request(discovery, oldToken)).json()).toEqual({ participationIds: [] });
+  expect((await acceptInvite(h.app, oldToken, c.invitationToken)).json().state).toBe('ACTIVE');
+
+  const secondCase = await createCase(h.app, c.fixture.manager.token, 'self-active-case-b');
+  expect(secondCase.statusCode).toBe(201);
+  const second = await invite(h.app, c.fixture.manager.token, secondCase.json().id, c.target.targetPersonId);
+  expect(second.statusCode).toBe(201);
+  expect((await acceptInvite(h.app, oldToken, second.json().inviteToken)).json().state).toBe('ACTIVE');
+
+  expect((await request('/auth/logout', oldToken, 'POST')).status).toBe(204);
+  expect((await request(discovery, oldToken)).status).toBe(401);
+  const login = await request('/auth/wechat', undefined, 'POST', { code: childCode });
+  expect(login.status).toBe(200);
+  const { person, sessionToken } = await login.json();
+  expect(person.id).toBe(c.target.targetPersonId);
+  expect(sessionToken).not.toBe(oldToken);
+
+  const unrelated = await loginWithLabel(h.app, `self-active-other-${randomUUID()}`);
+  const peer = await addBoundAdultNonManagerToFamily(h, c.fixture.familyId, 'self-active-peer');
+  for (const token of [c.fixture.manager.token, unrelated.token, peer.token]) {
+    const result = await request(discovery, token);
+    expect(result.status).toBe(200);
+    expect(await result.json()).toEqual({ participationIds: [] });
+  }
+
+  async function readSnapshot() {
+    const { rows } = await h.admin.query(
+      `SELECT
+         (SELECT jsonb_agg(to_jsonb(cp) ORDER BY cp.id) FROM case_participants cp WHERE cp.person_id = $1) AS participations,
+         (SELECT jsonb_agg(to_jsonb(e) ORDER BY e.id) FROM business_audit_events e WHERE e.family_id = $2) AS audit,
+         (SELECT account_id FROM persons WHERE id = $1) AS bound_account,
+         (SELECT count(*) FROM idempotency_keys WHERE actor_account_id = $3) AS idempotency_count`,
+      [person.id, c.fixture.familyId, await personAccountId(runtime, person.id)]
+    );
+    return rows[0];
+  }
+  const beforeDiscovery = await readSnapshot();
+  const discovered = await request(discovery, sessionToken);
+  expect(discovered.status).toBe(200);
+  expect(discovered.headers.get('cache-control')).toBe('private, no-store');
+  const { participationIds, ...unexpected } = await discovered.json();
+  expect(unexpected).toEqual({});
+  expect(new Set(participationIds)).toEqual(new Set([c.participationId, second.json().participationId]));
+  expect(participationIds).toHaveLength(2);
+  expect(await readSnapshot()).toEqual(beforeDiscovery);
+
+  const retrievedId = participationIds.find((id: string) => id === c.participationId);
+  const withdraw = await request(`/participations/${retrievedId}/withdraw`, sessionToken, 'POST', {
+    idempotencyKey: 'self-active-reentry-withdraw',
+  });
+  expect(withdraw.status).toBe(200);
+  const withdrawn = await withdraw.json();
+  expect(withdrawn).toMatchObject({ id: retrievedId, state: 'WITHDRAWN' });
+  expect(withdrawn.acceptedAt).toBeTruthy();
+  expect(withdrawn.withdrawnAt).toBeTruthy();
+  const { rows: audits } = await h.admin.query(
+    `SELECT actor_account_id, metadata FROM business_audit_events
+      WHERE event_type = 'PARTICIPATION_WITHDRAWN' AND resource_id = $1`,
+    [retrievedId]
+  );
+  expect(audits).toEqual([{
+    actor_account_id: beforeDiscovery.bound_account,
+    metadata: { caseId: c.fixture.caseId, personId: person.id, fromState: 'ACTIVE', toState: 'WITHDRAWN' },
+  }]);
+  expect(await (await request(`/participations/${retrievedId}`, sessionToken)).json()).toEqual(withdrawn);
+  expect(await (await request(discovery, sessionToken)).json()).toEqual({
+    participationIds: [second.json().participationId],
+  });
+}, 30_000);
