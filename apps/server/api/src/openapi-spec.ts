@@ -57,6 +57,7 @@ import {
   CaseResponse,
   CaseListResponse,
   CaseReturnSummaryResponse,
+  CaseReturnCurrentAssessmentStartChoicesResponse,
   CaseStatus,
   CasePhase,
 
@@ -266,6 +267,7 @@ export function buildOpenApiDocument() {
     CaseResponse: toJsonSchema(CaseResponse),
     CaseListResponse: toJsonSchema(CaseListResponse),
     CaseReturnSummaryResponse: toJsonSchema(CaseReturnSummaryResponse),
+    CaseReturnCurrentAssessmentStartChoicesResponse: toJsonSchema(CaseReturnCurrentAssessmentStartChoicesResponse),
     CloseCaseRequest: toJsonSchema(CloseCaseRequest),
     CloseCaseReceipt: toJsonSchema(CloseCaseReceipt),
     CreateCaseRecurrenceRequest: toJsonSchema(CreateCaseRecurrenceRequest),
@@ -911,12 +913,14 @@ export function buildOpenApiDocument() {
         security: [{ bearerAuth: [] }],
         parameters: [
           paramRef('CaseIdPath'),
-          { name: 'include', in: 'query', required: false, schema: { type: 'string', const: 'ASSESSMENT_START_CONFIRMATION' } },
+          { name: 'include', in: 'query', required: false, schema: { type: 'string', enum: ['ASSESSMENT_START_CONFIRMATION', 'CURRENT_ASSESSMENT_TARGET_CHOICES'] } },
           { name: 'targetPersonId', in: 'query', required: false, schema: { type: 'string', format: 'uuid' },
             description: 'Requires include=ASSESSMENT_START_CONFIRMATION. Rechecks the explicitly selected Case target.' },
         ],
         responses: {
-          '200': refResponse('Case 回访受控汇总', 'CaseReturnSummaryResponse'),
+          '200': jsonResponse('Case 回访受控汇总。当前版首述分支仅在有可辨对象时同时提供名单与首述引用。', {
+            anyOf: [ref('CaseReturnSummaryResponse'), ref('CaseReturnCurrentAssessmentStartChoicesResponse')],
+          }),
           '401': errorResponse('`UNAUTHENTICATED`'),
           '404': jsonResponse('`CASE_NOT_FOUND` / `CURRENT_FAMILY_NOT_FOUND`', {
             oneOf: [ref('CaseNotFoundError'), ref('CurrentFamilyNotFoundError')],

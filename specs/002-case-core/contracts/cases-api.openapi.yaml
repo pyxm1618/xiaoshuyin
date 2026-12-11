@@ -191,18 +191,21 @@ paths:
         - name: include
           in: query
           required: false
-          schema: { type: string, const: ASSESSMENT_START_CONFIRMATION }
+          schema: { type: string, enum: [ASSESSMENT_START_CONFIRMATION, CURRENT_ASSESSMENT_TARGET_CHOICES] }
         - name: targetPersonId
           in: query
           required: false
           schema: { type: string, format: uuid }
-          description: 必须同时声明 include。用于重新核验家长已明确选择的本案评估对象。
+          description: 仅适用于 include=ASSESSMENT_START_CONFIRMATION。用于重新核验家长已明确选择的本案评估对象。
       responses:
         "200":
-          description: Case 回访受控汇总
+          description: Case 回访受控汇总。当前版首述分支仅在有可辨对象时同时提供名单与首述引用。
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/CaseReturnSummaryResponse" }
+              schema:
+                anyOf:
+                  - $ref: "#/components/schemas/CaseReturnSummaryResponse"
+                  - $ref: "#/components/schemas/CaseReturnCurrentAssessmentStartChoicesResponse"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "404":
@@ -419,7 +422,7 @@ components:
         case:
           $ref: "#/components/schemas/CaseResponse"
         assessmentTargetChoices:
-          description: 仅在显式请求评估确认且未提供目标时返回。
+          description: 仅在显式请求对象选择且未提供目标时返回。
           oneOf:
             - type: object
               additionalProperties: false
@@ -611,6 +614,49 @@ components:
               required: [state]
               properties:
                 state: { type: string, const: UNAVAILABLE }
+
+
+    CaseReturnCurrentAssessmentStartChoicesResponse:
+      type: object
+      additionalProperties: false
+      required: [case, understanding, scene, comparison, actions, safety, support, assessmentTargetChoices, initialStatementId]
+      properties:
+        case:
+          $ref: "#/components/schemas/CaseReturnSummaryResponse/properties/case"
+        understanding:
+          $ref: "#/components/schemas/CaseReturnSummaryResponse/properties/understanding"
+        scene:
+          $ref: "#/components/schemas/CaseReturnSummaryResponse/properties/scene"
+        comparison:
+          $ref: "#/components/schemas/CaseReturnSummaryResponse/properties/comparison"
+        safety:
+          $ref: "#/components/schemas/CaseReturnSummaryResponse/properties/safety"
+        support:
+          $ref: "#/components/schemas/CaseReturnSummaryResponse/properties/support"
+        actions:
+          type: object
+          additionalProperties: false
+          required: [state]
+          properties:
+            state: { type: string, const: UNKNOWN }
+        assessmentTargetChoices:
+          type: object
+          additionalProperties: false
+          required: [state, items, hasUnidentifiedChoices]
+          properties:
+            state: { type: string, const: AVAILABLE }
+            items:
+              type: array
+              minItems: 1
+              items:
+                type: object
+                additionalProperties: false
+                required: [targetPersonId, displayName]
+                properties:
+                  targetPersonId: { type: string, format: uuid }
+                  displayName: { type: string, minLength: 1 }
+            hasUnidentifiedChoices: { type: boolean }
+        initialStatementId: { type: string, format: uuid }
 
   responses:
     Unauthenticated:

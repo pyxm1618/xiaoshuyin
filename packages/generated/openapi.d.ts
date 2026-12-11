@@ -2227,6 +2227,102 @@ export interface components {
                 state: "UNAVAILABLE";
             };
         };
+        CaseReturnCurrentAssessmentStartChoicesResponse: {
+            case: {
+                /** Format: uuid */
+                id: string;
+                /** @enum {string} */
+                status: "OPEN" | "WAITING" | "LOST_CONTACT" | "SAFETY_HOLD" | "CLOSED";
+                /** @enum {string} */
+                phase: "INTAKE" | "ASSESSMENT" | "PROBLEM_FORMULATION" | "GOALS" | "PLANNING" | "EXECUTION" | "REVIEW" | "MAINTENANCE" | "CLOSED";
+                primary: boolean;
+                version: number;
+                /** Format: date-time */
+                createdAt: string;
+                /** Format: date-time */
+                updatedAt: string;
+            };
+            understanding: {
+                /** @constant */
+                state: "AVAILABLE";
+                value: {
+                    /** Format: uuid */
+                    formulationId: string;
+                    formulationVersion: number;
+                    /** @enum {string} */
+                    status: "DRAFT" | "PRESENTED" | "CONFIRMED" | "DISPUTED" | "SUPERSEDED";
+                    /** @enum {string} */
+                    reviewState: "CURRENT" | "NEEDS_REVIEW";
+                };
+            } | {
+                /** @constant */
+                state: "UNAVAILABLE";
+            };
+            scene: {
+                /** @constant */
+                state: "AVAILABLE";
+                value: {
+                    sceneCode: string;
+                    scenePackageVersion: string;
+                    currentNodeCode: string | null;
+                    activeNodeCodes: string[];
+                };
+            } | {
+                /** @constant */
+                state: "UNAVAILABLE";
+            };
+            comparison: {
+                /** @constant */
+                state: "UNKNOWN";
+            } | {
+                /** @constant */
+                state: "VERIFIED";
+                changes: {
+                    /** @enum {string} */
+                    source: "CASE" | "FORMULATION" | "SCENE" | "SAFETY" | "REFERRAL";
+                    description: string;
+                }[];
+            };
+            actions: {
+                /** @constant */
+                state: "UNKNOWN";
+            };
+            safety: {
+                /** @constant */
+                state: "AVAILABLE";
+                value: {
+                    publicReason: string;
+                };
+            } | {
+                /** @constant */
+                state: "UNAVAILABLE";
+            };
+            support: {
+                /** @constant */
+                state: "AVAILABLE";
+                value: {
+                    resources: {
+                        label: string;
+                        contact: string;
+                    }[];
+                };
+            } | {
+                /** @constant */
+                state: "UNAVAILABLE";
+            };
+            assessmentTargetChoices: {
+                /** @constant */
+                state: "AVAILABLE";
+                items: {
+                    /** Format: uuid */
+                    targetPersonId: string;
+                    displayName: string;
+                }[];
+                hasUnidentifiedChoices: boolean;
+            };
+            /** Format: uuid */
+            initialStatementId: string;
+        };
         CloseCaseRequest: {
             /** @constant */
             reason: "USER_WITHDREW";
@@ -9207,7 +9303,7 @@ export interface operations {
     getCaseReturnSummary: {
         parameters: {
             query?: {
-                include?: "ASSESSMENT_START_CONFIRMATION";
+                include?: "ASSESSMENT_START_CONFIRMATION" | "CURRENT_ASSESSMENT_TARGET_CHOICES";
                 /** @description Requires include=ASSESSMENT_START_CONFIRMATION. Rechecks the explicitly selected Case target. */
                 targetPersonId?: string;
             };
@@ -9220,13 +9316,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Case 回访受控汇总 */
+            /** @description Case 回访受控汇总。当前版首述分支仅在有可辨对象时同时提供名单与首述引用。 */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CaseReturnSummaryResponse"];
+                    "application/json": components["schemas"]["CaseReturnSummaryResponse"] | components["schemas"]["CaseReturnCurrentAssessmentStartChoicesResponse"];
                 };
             };
             /** @description `UNAUTHENTICATED` */

@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 2,
+  "changeId": "caregiver-case-closure-session-expiry",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "036-caregiver-case-closure",
+      "specPath": "specs/036-caregiver-case-closure",
+      "implementationPaths": [
+        "db/migrations/086_case_caregiver_closure_session_expiry.sql"
+      ]
+    }
+  ]
+}

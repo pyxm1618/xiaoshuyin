@@ -370,9 +370,14 @@ it('returns CASE_NOT_OPEN without writes for a current primary in LOST_CONTACT',
   expect(await snapshot()).toEqual(before);
 });
 
-it.each(['reviews', 'business_audit_events'] as const)(
-  'rolls back a closure whose signing key expires while waiting on %s',
-  async relation => {
+it.each([
+  ['signing key', 'reviews', 500],
+  ['signing key', 'business_audit_events', 500],
+  ['session', 'reviews', 401],
+  ['session', 'business_audit_events', 401],
+] as const)(
+  'rolls back a closure whose %s expires while waiting on %s',
+  async (expiry, relation, status) => {
     const adult = await loginWithLabel(app, randomUUID());
     const label = randomUUID();
     expect((await createFamily(app, adult.token, label)).statusCode).toBe(201);
@@ -389,42 +394,55 @@ it.each(['reviews', 'business_audit_events'] as const)(
       await gate.query('BEGIN');
       const { rows: [backend] } = await gate.query('SELECT pg_backend_pid() AS pid');
       await gate.query(`LOCK TABLE public.${relation} IN ACCESS EXCLUSIVE MODE`);
-      const { rows: [validity] } = await admin.query(
-        `INSERT INTO app.caregiver_draft_commit_keys(key_id, secret, accept_until)
-         VALUES ($1, $2, clock_timestamp() + interval '3 seconds') RETURNING accept_until`, [keyId, key],
+      const { rows: [clock] } = await admin.query<{ epoch: number; session_epoch: number }>(
+        'SELECT ceil(extract(epoch FROM clock_timestamp()))::int AS epoch, session_epoch FROM accounts WHERE id=$1',
+        [adult.accountId],
       );
-      vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY_ID', keyId);
-      vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY', key.toString('hex'));
-      pending = submit(id, adult.token, { reason: 'USER_WITHDREW' }, version, requestKey);
+      const sessionEnd = clock!.epoch + (expiry === 'session' ? 3 : 30);
+      const deadline = new Date((expiry === 'session' ? sessionEnd : clock!.epoch + 3) * 1000);
+      const token = signToken({ accountId: adult.accountId, epoch: clock!.session_epoch, exp: sessionEnd }, sessionSecret);
+      if (expiry === 'signing key') {
+        await admin.query(
+          'INSERT INTO app.caregiver_draft_commit_keys(key_id, secret, accept_until) VALUES ($1, $2, $3)',
+          [keyId, key, deadline],
+        );
+        vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY_ID', keyId);
+        vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY', key.toString('hex'));
+      }
+      pending = submit(id, token, { reason: 'USER_WITHDREW' }, version, requestKey);
 
       let verifiedWait = false;
       for (let attempt = 0; attempt < 100 && !verifiedWait; attempt += 1) {
         const { rowCount } = await admin.query(`SELECT 1 FROM pg_stat_activity
           WHERE usename='xiaoshuyin_app' AND $1=ANY(pg_blocking_pids(pid))
             AND query LIKE 'SELECT app.commit_caregiver_case_closure(%'
-            AND clock_timestamp() < $2`, [backend.pid, validity.accept_until]);
+            AND clock_timestamp() < $2`, [backend.pid, deadline]);
         verifiedWait = rowCount === 1;
         if (!verifiedWait) await pause(10);
       }
       expect(verifiedWait).toBe(true);
 
-      const { rows: [clock] } = await admin.query(
+      const { rows: [remaining] } = await admin.query(
         'SELECT greatest(0, ceil(extract(epoch FROM ($1::timestamptz - clock_timestamp())) * 1000))::int AS remaining',
-        [validity.accept_until],
+        [deadline],
       );
-      await pause(clock.remaining + 15);
-      expect((await admin.query('SELECT clock_timestamp() >= $1 AS expired', [validity.accept_until])).rows[0].expired).toBe(true);
+      await pause(remaining.remaining + 15);
+      expect((await admin.query('SELECT clock_timestamp() >= $1 AS expired', [deadline])).rows[0].expired).toBe(true);
       await gate.query('COMMIT');
       const expired = await pending;
-      expect(expired.status).toBe(500);
+      expect(expired.status).toBe(status);
+      expect((await expired.json()).code).toBe(expiry === 'session' ? 'UNAUTHENTICATED' : 'INTERNAL_ERROR');
       const { rows: [state] } = await admin.query(`SELECT status, phase, is_primary, version,
         (SELECT count(*)::int FROM app.case_caregiver_closures WHERE case_id=$1) AS facts,
         (SELECT count(*)::int FROM case_events WHERE case_id=$1 AND event_type='CASE_CLOSED') AS events,
         (SELECT count(*)::int FROM business_audit_events WHERE resource_id=$1 AND event_type='CASE_CLOSED') AS audits,
-        (SELECT count(*)::int FROM idempotency_keys WHERE actor_account_id=$2 AND command_type='CASE_CLOSE') AS receipts
+        (SELECT count(*)::int FROM idempotency_keys WHERE actor_account_id=$2 AND command_type='CASE_CLOSE') AS receipts,
+        (SELECT count(*)::int FROM case_followup_schedules WHERE case_id=$1) AS schedules,
+        (SELECT count(*)::int FROM pgboss.job j JOIN case_followup_schedules s
+          ON j.data->>'scheduleId'=s.id::text WHERE s.case_id=$1) AS jobs
         FROM cases WHERE id=$1`, [id, adult.accountId]);
       expect(state).toEqual({ status: 'OPEN', phase: created.json().phase, is_primary: true, version,
-        facts: 0, events: 0, audits: 0, receipts: 0 });
+        facts: 0, events: 0, audits: 0, receipts: 0, schedules: 0, jobs: 0 });
     } finally {
       await gate.query('ROLLBACK');
       await gate.end();
