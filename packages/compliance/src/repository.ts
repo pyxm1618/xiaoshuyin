@@ -9,6 +9,7 @@
 
 import type { PoolClient } from 'pg';
 import { ConsentEvidence, type ConsentEvidenceType } from '@xiaoshuyin/contracts';
+import type { AgeBand } from './age-gate.js';
 
 export type Tx = PoolClient;
 
@@ -337,6 +338,22 @@ export async function getComplianceProfile(tx: Tx, personId: string) {
   const { rows } = await tx.query(
     `SELECT person_id, age_band, minor_mode, verified_source,
             guardian_person_id, guardian_consent_record_id, guardian_consent_version, effective_at
+     FROM person_compliance_profiles WHERE person_id = $1`,
+    [personId]
+  );
+  return rows[0] ?? null;
+}
+
+/** Read the subject's profile and its effectiveness in the caller's transaction. */
+export async function getComplianceProfileForCaseAuthorization(tx: Tx, personId: string) {
+  const { rows } = await tx.query<{
+    age_band: AgeBand;
+    minor_mode: boolean;
+    verified_source: string;
+    is_effective: boolean;
+  }>(
+    `SELECT age_band, minor_mode, verified_source,
+            effective_at <= clock_timestamp() AS is_effective
      FROM person_compliance_profiles WHERE person_id = $1`,
     [personId]
   );

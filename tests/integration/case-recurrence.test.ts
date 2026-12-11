@@ -99,7 +99,12 @@ it.each([false, true])('creates one linked Case after real closure and keeps an 
   const previous = await writeStatement(source.id, adult.token, source.version);
   expect(previous.status).toBe(201);
   const oldStatementId = (await previous.json()).id;
-  expect((await submit(source.id, adult.token, { reason: 'USER_WITHDREW' }, source.version)).status).toBe(200);
+  const { effective_at: effectiveAt, effective } = await readAdultEffectiveTime(adult.personId);
+  expect(effective).toBe(true);
+  const slowClock = effectiveAt.getTime() - 500;
+  const closure = await withApplicationClock(slowClock,
+    () => submit(source.id, adult.token, { reason: 'USER_WITHDREW' }, source.version));
+  expect(closure.status, await closure.text()).toBe(200);
   const version = source.version + 1;
   let incumbent: { id: string; primary: boolean; version: number } | null = null;
   if (incumbentExists) {
@@ -111,9 +116,9 @@ it.each([false, true])('creates one linked Case after real closure and keeps an 
   const history = await admin.query('SELECT to_jsonb(c) AS row FROM app.case_caregiver_closures c WHERE case_id = $1', [source.id]);
   expect(history.rows[0]?.row.outcome).toBe('UNKNOWN');
   const key = randomUUID();
-  const [response, concurrentReplay] = await Promise.all([
+  const [response, concurrentReplay] = await withApplicationClock(slowClock, () => Promise.all([
     recur(source.id, adult.token, version, key), recur(source.id.toUpperCase(), adult.token, version, key),
-  ]);
+  ]));
   const receipt = await response.json();
   expect(response.status, JSON.stringify(receipt)).toBe(201);
   expect(response.headers.get('cache-control')).toBe('no-store');
@@ -360,4 +365,125 @@ it('shares the decision fence with actual closure of the incumbent', async () =>
   const candidate = await recurrence.json();
   const { rows } = await admin.query('SELECT id FROM cases WHERE family_id=$1 AND is_primary', [familyId]);
   expect(rows).toEqual(candidate.primaryAtCreation ? [{ id: candidate.caseId }] : []);
+});
+
+async function restartFamily() {
+  const label = randomUUID();
+  const adult = await loginWithLabel(app, label);
+  const family = await createFamily(app, adult.token, label);
+  expect(family.statusCode).toBe(201);
+  const familyId: string = family.json().id;
+  const created = await createCase(app, adult.token, label);
+  expect(created.statusCode).toBe(201);
+  const { id, version } = created.json() as { id: string; version: number };
+  return { adult, familyId, id, version };
+}
+
+async function readAdultEffectiveTime(personId: string) {
+  const { rows: [profile] } = await admin.query(
+    `SELECT effective_at, effective_at <= clock_timestamp() AS effective, age_band, minor_mode, verified_source
+       FROM person_compliance_profiles WHERE person_id = $1`, [personId],
+  );
+  expect(profile).toMatchObject({ age_band: 'ADULT', minor_mode: false, verified_source: 'SELF_STATEMENT' });
+  return profile as { effective_at: Date; effective: boolean };
+}
+
+async function withApplicationClock<T>(time: number, request: () => Promise<T>) {
+  vi.setSystemTime(time);
+  try {
+    return await request();
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
+async function snapshotProfileClockWrites(familyId: string, accountId: string) {
+  const { rows: [snapshot] } = await admin.query(`SELECT
+     ARRAY(SELECT to_jsonb(c) FROM cases c WHERE family_id=$1 ORDER BY id) AS cases,
+     ARRAY(SELECT to_jsonb(c) FROM app.case_caregiver_closures c WHERE family_id=$1 ORDER BY case_id) AS closures,
+     ARRAY(SELECT to_jsonb(l) FROM app.case_recurrence_links l WHERE family_id=$1 ORDER BY result_case_id) AS links,
+     ARRAY(SELECT to_jsonb(e) FROM case_events e WHERE family_id=$1 ORDER BY id) AS events,
+     ARRAY(SELECT to_jsonb(a) FROM business_audit_events a WHERE family_id=$1 ORDER BY id) AS audits,
+     ARRAY(SELECT to_jsonb(i) FROM idempotency_keys i WHERE actor_account_id=$2
+       AND command_type IN ('CASE_CLOSE','CASE_CREATE_RECURRENCE') ORDER BY id) AS receipts
+  `, [familyId, accountId]);
+  return snapshot;
+}
+
+it.each(['close', 'recurrence'] as const)('allows a PostgreSQL-effective adult on a slow application clock for %s', async (operation) => {
+  const { adult, familyId, id, version } = await restartFamily();
+  const { effective_at: effectiveAt, effective } = await readAdultEffectiveTime(adult.personId);
+  expect(effective).toBe(true);
+  if (operation === 'recurrence') {
+    const prerequisite = await withApplicationClock(effectiveAt.getTime() + 500,
+      () => submit(id, adult.token, { reason: 'USER_WITHDREW' }, version));
+    expect(prerequisite.status, await prerequisite.text()).toBe(200);
+  }
+  const before = await snapshotProfileClockWrites(familyId, adult.accountId);
+  const key = randomUUID();
+  const command = () => operation === 'close'
+    ? submit(id, adult.token, { reason: 'USER_WITHDREW' }, version, key)
+    : recur(id, adult.token, version + 1, key);
+  const first = await withApplicationClock(effectiveAt.getTime() - 500, command);
+  const receipt = await first.json();
+  expect(first.status, JSON.stringify(receipt)).toBe(operation === 'close' ? 200 : 201);
+  const replay = await withApplicationClock(effectiveAt.getTime() - 500, command);
+  expect(replay.status).toBe(first.status);
+  expect(await replay.json()).toEqual(receipt);
+  const after = await snapshotProfileClockWrites(familyId, adult.accountId);
+  expect(after.receipts).toHaveLength(before.receipts.length + 1);
+  expect(after.audits).toHaveLength(before.audits.length + 1);
+  expect(after.events).toHaveLength(before.events.length + 1);
+  if (operation === 'close') {
+    expect(after.cases).toHaveLength(1);
+    expect(after.cases[0]).toMatchObject({ id, status: 'CLOSED', version: version + 1 });
+    expect(after.closures).toMatchObject([{ case_id: id, outcome: 'UNKNOWN' }]);
+    expect(after.links).toEqual(before.links);
+  } else {
+    expect(after.closures).toEqual(before.closures);
+    expect(after.cases.find((row: {id: string}) => row.id === id)).toEqual(before.cases[0]);
+    expect(after.links).toMatchObject([{ source_case_id: id, result_case_id: receipt.caseId }]);
+  }
+});
+
+it.each(['close', 'recurrence'] as const)('masks a PostgreSQL-future adult profile on a fast application clock for %s', async (operation) => {
+  const { adult, familyId, id, version } = await restartFamily();
+  const { effective_at: effectiveAt } = await readAdultEffectiveTime(adult.personId);
+  if (operation === 'recurrence') {
+    const prerequisite = await withApplicationClock(effectiveAt.getTime() + 500,
+      () => submit(id, adult.token, { reason: 'USER_WITHDREW' }, version));
+    expect(prerequisite.status, await prerequisite.text()).toBe(200);
+  }
+  const updated = await admin.query(
+    `UPDATE person_compliance_profiles SET effective_at=clock_timestamp()+interval '1 minute' WHERE person_id=$1`,
+    [adult.personId],
+  );
+  expect(updated.rowCount).toBe(1);
+  const { effective_at: futureEffectiveAt, effective } = await readAdultEffectiveTime(adult.personId);
+  expect(effective).toBe(false);
+  const before = await snapshotProfileClockWrites(familyId, adult.accountId);
+  const originalQuery = pg.Client.prototype.query as (...args: unknown[]) => unknown;
+  const observed = { reserves: 0, protectedCalls: 0 };
+  const spy = vi.spyOn(pg.Client.prototype, 'query').mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+    const sql = args[0];
+    if (typeof sql === 'string') {
+      if (sql.includes('INSERT INTO idempotency_keys')) observed.reserves += 1;
+      if (sql.includes('SELECT app.commit_caregiver_case_closure') || sql.includes('SELECT app.authorize_case_recurrence')) {
+        observed.protectedCalls += 1;
+      }
+    }
+    return originalQuery.apply(this, args);
+  });
+  try {
+    const refused = await withApplicationClock(futureEffectiveAt.getTime() + 500, () => operation === 'close'
+      ? submit(id, adult.token, { reason: 'USER_WITHDREW' }, version)
+      : recur(id, adult.token, version + 1));
+    expect(refused.status).toBe(404);
+    expect(await refused.json()).toMatchObject({ code: 'CASE_NOT_FOUND' });
+  } finally {
+    spy.mockRestore();
+  }
+  expect(observed).toEqual({ reserves: 0, protectedCalls: 0 });
+  expect((await readAdultEffectiveTime(adult.personId)).effective).toBe(false);
+  expect(await snapshotProfileClockWrites(familyId, adult.accountId)).toEqual(before);
 });

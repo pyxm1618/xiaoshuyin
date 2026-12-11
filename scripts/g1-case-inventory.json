@@ -3978,10 +3978,14 @@
     ["Finding #6 SwitchPrimary status semantics","promotes a WAITING Case to primary without touching status or phase"],
     ["Finding #6 SwitchPrimary status semantics","still denies SAFETY_HOLD and CLOSED targets"]
   ] },
-  "tests/integration/case-recurrence.test.ts": { "sourceSha256": "d168c54c56bb5e867eb969414de853894f7082165484eec6ae312434adfef590", "cases": [
+  "tests/integration/case-recurrence.test.ts": { "sourceSha256": "7055bf9ac49e5e6c89d04f46fca7ac70130ace8533fe6e70aac68d1ae8504e4a", "cases": [
+    ["allows a PostgreSQL-effective adult on a slow application clock for close"],
+    ["allows a PostgreSQL-effective adult on a slow application clock for recurrence"],
     ["creates one linked Case after real closure and keeps an incumbent if present (false)"],
     ["creates one linked Case after real closure and keeps an incumbent if present (true)"],
     ["keeps a Safety-held incumbent and its risk history when a new candidate is recorded"],
+    ["masks a PostgreSQL-future adult profile on a fast application clock for close"],
+    ["masks a PostgreSQL-future adult profile on a fast application clock for recurrence"],
     ["masks foreign and no longer authorized sources before any receipt can be released"],
     ["rejects CLOSED history when its exact private Closure proof is absent"],
     ["rolls back all recurrence effects on a real audit write fault"],
