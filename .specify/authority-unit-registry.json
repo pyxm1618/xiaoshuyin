@@ -6961,6 +6961,24 @@
                   ]
                 }
               ]
+            },
+            {
+              "feature": "004-case-participant-core",
+              "specPath": "specs/004-case-participant-core",
+              "requirements": [
+                {
+                  "id": "Requirements",
+                  "selector": {
+                    "kind": "MARKDOWN_SECTION",
+                    "heading": "## Requirements"
+                  },
+                  "requiredArtifacts": [
+                    "packages/generated/openapi.json",
+                    "tests/integration/openapi-participations.test.ts",
+                    "tests/integration/participations-route-surface.test.ts"
+                  ]
+                }
+              ]
             }
           ]
         },
