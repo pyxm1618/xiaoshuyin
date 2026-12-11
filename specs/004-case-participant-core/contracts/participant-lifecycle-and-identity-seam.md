@@ -228,7 +228,7 @@ body:    你被邀请参与一个已经存在的 Case。参与是有限的：你
 - **无 Evidence**：accept / decline / withdraw 不写 `assertions` / `observations` / STATEMENT / FACT / HYPOTHESIS；`accept ≠ Fact`、`decline ≠ Statement`、`withdraw ≠ Evidence`。
 - **无 Case-wide read**：participation 行不构成 Case 全量可见；Participant 不能读取家长私人原话、其他成员私人内容、Evidence、全部 Formulation / Plan。
 - **无 manager 能力**：Participant 不继承 Case manager；不能调用 manager-only Case 命令。
-- **无 generic response**：不建 `POST /participations/:id/responses`；未来本人反馈归具体业务对象。
+- **无 generic response**：FR-036 的本人参与响应遵循 §28.8 的有限合同。
 - **无 guardian 自动授权**：guardian relationship ≠ Family access ≠ Case Participant capability。
 - **无跨 Family**：target 必须属于目标 Family；不建 cross-family participant / multi-family chooser / family switcher / identity merge。
 - **无 Evidence / Assessment / Formulation / Scene / Goals / Plan / Task / AI / RAG / Memory / Safety / 通知 / UI**。
