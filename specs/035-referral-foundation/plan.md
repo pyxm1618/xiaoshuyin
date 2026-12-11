@@ -128,3 +128,43 @@ SQL migration 事务失败原子回滚；上线后的历史和来源不得因回
 ## 最新有限漂移核验（冻结前更新）
 
 #385 merge `4b1b0bcf12af99b2b36dcf9254e79553e3df508f` 直接继承 #384 `6899ece9c4226140a7805eb214b6311ab46ec796`。#385 新增的 `a2001-workspace-binding-028` 及 #384 的既有治理增量均已保留。基于 Main Registry Blob `9c807b8dcb471c06b8ded799f25b36ba706c8569` 应用有限增量，180→186 条；四份 Authority 与 authority-inputs Blob 一致。全部开放 PR（#388/#387/#386/#380/#379/#370）实际路径已核验。#370 使用 076，Main 有 077，#387 使用 078；079 未发现占用，按本候选的精确路径申请准入。#388 的交集仅 G1 inventory，其余共有路径按现有 owner 协调。候选 CI、受测身份及正式签发记录见原 PR。
+
+## R-01 · 本人分派个案的转介记录读取
+
+V1 Phase 5，沿用原 035 的 U19、V1-C21/C26/C28/C34/C35 与技术设计 §§6.6、28.10–28.11。本次 Mode A 规划基线为 Main `c0fbcd822a740cdd55e3f17531be8b3d8588f6f8`，依原 035 的规划与主线验收，本节只追加 R-01。冻结 Spec Blob 为 `5c71804eb5472ee875e8cdb733f11ac44c6f1fb0`。本次 Main 的四份 Authority 与原冻结的 Blob 一致。 [#386 原规划冻结](https://github.com/pyxm1618/xiaoshuyin/pull/386#issuecomment-7542187803) · [#393 主线机制验收](https://github.com/pyxm1618/xiaoshuyin/pull/393#issuecomment-7584691360) · [#419 补充 Spec Freeze](https://github.com/pyxm1618/xiaoshuyin/pull/419#issuecomment-7607324439)
+
+### 同案授权和读取释放
+
+1. 在 `apps/server/api/src/routes/referrals.ts` 的 `registerReferralRoutes` 加一个 GET，沿用 `authenticateReferral`、`actorOf` 和 `send`。以签名 token 与已认证 Actor 作为输入。路径上的 UUID 只作为 Case 请求键。
+2. 在 `apps/server/api/src/services/referrals.ts` 增加 `listStaffCaseReferrals(pool, { actor, caseId })`。沿用原 Staff 读写的身份防护。在 `withIdentityTransaction` 内以 `SELF_IDENTITY` 用 `getAccountById(..., 'FOR SHARE')`、`lockPersonForReadNowait` 和 `assertIdentityContextMatches` 锁定并核对当前 Account/Person 与绑定。`hasAuthenticatedSessionAuthority` 核对 Account 状态及 token epoch，数据库时钟核对 token 有效期。已失效身份归入 401。从服务端切入既有 `REFERRAL_EXCEPTION_SUPPORT` 后，使用原 `createProductionExceptionSupportSource(tx).resolve` 校验恰好一个当前 CASE assignment、其父 GLOBAL grant、同一 Staff 主体以及真实 Case/Family。
+3. 通过 `apps/server/api/src/authz.ts` 的 `decideFamilyAction` 和 `packages/authorization/src/authorize.ts` 注册独立内部操作 `REFERRAL_STAFF_READ`。该操作仅允许 `REFERRAL_EXCEPTION_SUPPORT`、`householdContext: false`、精确 REFERRAL Case/Family scope 和服务端当前 verified EXCEPTION_SUPPORT fact。读取的 resource 输入只有 Case/Family 作用域，既有三个写操作仍要求精确的 `referralId`。每次以同案授权和限定的字段范围作出披露决定。拒绝统一落在 404。
+4. 复用 079 的 `app.set_staff_referral_case_context` 与 `app.lock_staff_referral_case`。锁序是 Account 账户防护、C3 Account 序列化、父 GLOBAL grant、CASE assignment、精确 Case 锁。Case 行锁在这条读路上只序列化读取。`referrals_staff_select` 与 `app.staff_referral_case_authorized` 按同一事务目的与具体 Case 校验，`app_family_id()` 在该 Staff purpose 为 NULL。应用角色沿用 079 FORCE RLS 和原 SELECT 权限。
+5. 在上述事务中调用 `packages/domain/src/referral.ts` 的窄读取 `listStaffReferralWorkItems(tx, { caseId, familyId })`。SQL 同时限制 Case、真实 Family 和两种现行状态，只取 `id`、`status`、`version`、`updated_at`，沿原列表顺序 `created_at ASC, id ASC` 形成稳定响应。服务层校验严格响应再准备释放，读取路径只访问必要的身份、授权和转介记录。四字段的当前披露依据是持有上述精确 C3 事实且被此次 API 授权的元数据作用域。
+6. 查询后在同一事务重解并比较原 assignment 与 Case/Family，复核其父 grant 与本次读取授权。通过 `sampleDatabaseReleaseClock` 先核 token 有效期，再核初次与重解中最早的授权到期点。持锁至事务完成，采用原服务返回前的时间复核。撤销先取得共同防护时遮蔽当次结果，读取先取得并通过释放边界时才返回该次快照。权限失效时走 401 或 404。空列表只表示获准完整查询确无当前候选。
+
+### API 冻结设计
+
+| 项 | 本次唯一新增合同 |
+|---|---|
+| 路径 / 操作 | `GET /api/v1/staff/cases/{id}/referrals` · `listStaffCaseReferrals` · `case` tag · `bearerAuth` |
+| 请求 | 仅 `CaseId` UUID 路径参数。沿原读取入口使用 `exposeHeadRoute: false`。 |
+| `200` | 顶层严格 `{ caseId, items }`，`caseId` 为路径指向且已授权的 Case UUID。`items` 是可完整读取范围的数组，每项恰为 `{ referralId, status, version, recordedAt }`，全部必填。`referralId` 为 Referral UUID，`status` 仅 `ACCEPTED` 或 `CONTACTED`，`version` 为同一行 `referrals.version`，整数 1–2147483647。`recordedAt` 为同一行 `referrals.updated_at` 的 UTC ISO 8601 时间。 |
+| 错误与缓存 | `401 UNAUTHENTICATED`、`404 CASE_NOT_FOUND`、`422 VALIDATION_ERROR`、`500 INTERNAL_ERROR`、`503 DEPENDENCY_UNAVAILABLE`。404 使用统一遮蔽响应。503 用于确知的依赖不可用，例如现有授权锁的 SQLSTATE `55P03`，或已证数据库连接不可用。未归类的异常保留原通用 500。全路使用 `Cache-Control: no-store`。仅在新读取入口的认证及服务调用边界映射已识别的依赖故障。 |
+
+在 `packages/contracts/src/referral-schemas.ts` 定义严格 `StaffReferralWorkItemsResponse`，在 `apps/server/api/src/openapi-spec.ts` 公开精确操作并由原命令生成 JSON 与 TypeScript。实施时给 `specs/035-referral-foundation/contracts/referrals-api.openapi.yaml` 增同一 GET。历史正式七路以该文件 Blob `6de3e499369c6245adbcff4b1b8dd6be5b302586` 为回归基线。既有 `scripts/openapi-check.mjs` 对该合同校验操作、参数与响应。本表为本次待实施的冻结验收合同。
+
+### 工作人员核对和现实证据
+
+`/api/v1/staff/me` 给出可进入的 Case。原写端本人成功回执在当前仍有权使用、且确认对应同案、同转介、同一已核实服务时，可用其 `caseId` 与 `id` 核对 GET 的 `caseId` 与 `referralId`。状态和系统记录时间仅辅助核对，下一次请求的 `If-Match` 取重新读取的 Referral 版本。`ACCEPTED` 和 `CONTACTED` 分别对接原有三条写操作允许的前态，发生凭据、授权依据和幂等仍由各写端独立核验。409 后重读并由工作人员重新核对和明确选择。
+
+冷启动只持分派时，一条或多条无法辨认的候选均保持待核对。每条记录以 ID 区分请求和回执，名称、联系方式、实际发生时间、证据定位符及 Staff 证件均在响应字段范围之外。实际业务辨认需要来源责任方或运营提供可核验、与同案同转介同资源版本精确绑定、且可用于本次 Staff 披露的真实稳定称呼或已有工作项参照。正常组合目前缺这一来源。家长资源的 `resource.displayName` 来自经 `FAMILY_MANAGEMENT` 及 `REFERRAL_RESOURCE_OFFER/v1` 授权的家庭投影，默认资源源为 `UNAVAILABLE`，该投影的披露用途限于其现行授权。真实人员、资源、依法可用的发生源及运营发生证据仍按 T3518/T3519。三条已发布的写端在默认实例缺发生源时继续返回 503。
+
+### 实施范围与验证
+
+| 现行路径 | Main registry 归属 |
+|---|---|
+| `apps/server/api/src/routes/referrals.ts`、`apps/server/api/src/services/referrals.ts`、`packages/domain/src/referral.ts`、`packages/contracts/src/referral-schemas.ts` | 四条 EXACT FEATURE，均归 035。 |
+| `apps/server/api/src/authz.ts`、`packages/authorization/src/authorize.ts`、`apps/server/api/src/openapi-spec.ts`、`packages/generated/openapi.json`、`packages/generated/openapi.d.ts` | 五条 EXACT SHARED 均含 035。 |
+| 同目录的 Referral OpenAPI YAML、现有 Referral HTTP/DB/authorization/contract 测试与 `scripts/g1-case-inventory.json` | 规格、验证及测试清单。新实现的 change-binding 只绑定实际生产差异。 |
+
+复用既有守卫、场景和生产组合，079 以现行 Blob `c3fb707f8b328b7d1114607361c38b2fec616609` 作依赖。Authz、生成件和 G1 清单由合并协调在共享窗口复核。使用隔离 PostgreSQL 上的认证 HTTP、非 owner 应用角色、真实 C3 Grant/Revoke、明确标注的合成事实，验证完整投影、旧版冲突、两种撤销排序与零业务写入。真实运营、工作人员界面与发布验收按其实际证据登记。本次 planning freeze 绑定本节及 Checklist、Tasks 追加段，实施承接以独立的 Owner 开发授权为准。

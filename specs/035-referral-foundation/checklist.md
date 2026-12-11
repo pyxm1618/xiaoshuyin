@@ -40,3 +40,15 @@
 - [ ] CHK017 The slice is small enough to implement and review independently. Candidate ordered mechanism groups are bounded and independent of actual operation; exact write-set/ownership, shared-path coordination and qualified Main/final CI remain unclosed formal gates.
 
 Final decision: candidate review recorded; AUDIT 1 FINAL PASS and PLANNING FREEZE PASS NOT ISSUED. No merge, no implementation, no development authorization.
+
+## R-01 · 有限要求质量审查
+
+本段审查 035 R-01 补冻结 Spec `5c71804eb5472ee875e8cdb733f11ac44c6f1fb0` 及 Plan/Tasks 的追加段。下列勾选为规划可验证性审查。
+
+- [x] R01-CHK01 四份 Authority 的 Blob 已对照原冻结并与基线 snapshot 一致。U19、V1-C21/C26/C28/C34/C35 及 §6.6、§28.10–28.11 支撑确切的同案用途、阶段与最小内部读取。
+- [x] R01-CHK02 单一 GET 与现有七路分工明确。权限、记录披露、请求字段及错误均可由各自的已定合同验证。
+- [x] R01-CHK03 已定位 079 的 FORCE RLS、同案 Staff SELECT、无家庭上下文及 C3 锁序。当前性、拒绝遮蔽及同事务释放都有实测验收要求。
+- [x] R01-CHK04 现行 Referral 行支持四字段的严格响应。状态和系统写入时间仅辅助核对，已核实关联场景和冷启动待核对各有验收。
+- [x] R01-CHK05 行版本、前态、409 后重读、证据源不可用与原写端合规验证保留可区分结果。真实资源、人员和发生证据沿用 T3518/T3519。
+- [x] R01-CHK06 实际写集列出四条独占和五条共享 EXACT 路径，含两个生成件。基线 registry 支持同一 Mode A PR。
+- [x] R01-CHK07 四条要求和五项增量验收均映射到可执行任务及具体验证。规划审查签发、开发授权、实际验收和合并各以 #419 对应证据成立。

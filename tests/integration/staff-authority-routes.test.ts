@@ -110,9 +110,10 @@ describe('C3 production Staff routes', () => {
   const revoke = (actor: ActorSession | null, id: string, key = randomUUID()) =>
     fixture.app.inject({ method: 'POST', url: revokePath(id), headers: headers(actor, key) });
 
-  it('registers the three C3 and three Referral Staff operations with matching OpenAPI schemas', () => {
+  it('registers the three C3 and four Referral Staff operations with matching OpenAPI schemas', () => {
     const generated = JSON.parse(readFileSync('packages/generated/openapi.json', 'utf8'));
     expect([...registered.keys()].sort()).toEqual([
+      'GET /api/v1/staff/cases/:id/referrals',
       `GET ${mePath}`, `POST ${grantsPath}`, `POST ${revokePath(':grantId')}`,
       'POST /api/v1/staff/cases/:id/referrals/:referralId/contacted',
       'POST /api/v1/staff/cases/:id/referrals/:referralId/connected',
