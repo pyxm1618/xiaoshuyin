@@ -162,3 +162,26 @@ Keep the six status values closed. Missing resource, capability, assignment, per
 Clarify decisions are direct projections: (1) exact §6.6 graph, including real contact attempt versus actual service handoff and any-stage refusal, without inventing channel/count thresholds; (2) existing family Case-management authority and C3 GLOBAL+CASE EXCEPTION_SUPPORT, no new Staff vocabulary or participant right; (3) exact applicable existing consent/notice/scope/permission, no blanket acceptance-derived consent; (4) resource eligibility versus historical fact and actual staff admission; (5) strictly separate state and downstream consumers; (6) mechanism vs actual operations. Real external inputs remain not verified: approved real support resource/approval and applicable audience/region/use/validity; actual personnel/duties/commitment and effective grants/assignments; lawful contact/disclosure/required minor/high-risk processing scope and actual contact/handoff/failure evidence; original downstream integrations. These are actual input/admission/verification dependencies, not permission to invent product rules and not blockers to defining the independent software mechanism. Do not infer a complete professional protocol from this spec. If a concrete future requirement needs a novel clinical rule, Consent purpose, product transition or authority expansion, return that affected requirement to Owner/Authority first.
 
 Planning AI 2 shall inherit the exact frozen Spec Blob, reassess current qualified Main and path conflicts, determine Mode B ownership, dependencies and implementation groups and all verification details through Plan / Checklist / Tasks / Analyze / Audit 1. No implementation is authorized by Spec Freeze. No Plan, Checklist, Tasks, Analyze, Audit 1, ownership admission, code or merge is performed here.
+
+## R-01 工作人员读取本人分派个案的待记录转介
+
+### Specify / Clarify
+
+工作人员已有当前个案分派，但分派回读只提供个案标识，无法从自己的工作会话取得该案的转介标识和当前转介版本。项目负责人已确定在原 035 补一个内部 Staff 只读入口，服务于现有三项现实发生记录。技术 §28.11 已列的 U19 最小 API 与原 035 的七路交付均继续适用。本条只给这项必要的 Staff 读取增加一个入口，依据 U19、V1-C21/C26/C28/C34/C35、《V1产品需求》§21、§22.2 和《V1技术设计》§6.6、§28.10–28.11。总产品 §§2、22 和总体技术架构 §14 要求现实支持按真实发生记录、可审计。四份 Authority 与原 035 冻结所引 Blob 一致。
+
+Main **af60173aefcf3540dc4f3cf3181c141ac80b74c9** 的隔离 PostgreSQL 18.6 验证中，无家庭成员关系的 Staff 经实际 C3 GLOBAL 与同案 CASE 授权后，调用 `GET /api/v1/staff/me` 返回 200 及本人分派，家长转介 GET 返回 `404 CURRENT_FAMILY_NOT_FOUND`，Staff 转介 GET 路径尚未注册。正常服务组合下，已知同案转介 ID 和版本的三条 Staff POST 均因缺发生证据源返回 `503 DEPENDENCY_UNAVAILABLE`。原三路的合成机制通过见 [#393 合入后验收](https://github.com/pyxm1618/xiaoshuyin/pull/393#issuecomment-7584691360)。C3 当前权限依据沿用原控制面，[#408](https://github.com/pyxm1618/xiaoshuyin/pull/408#issuecomment-7589141731) 的到期裁定适用于 Grant/Revoke。
+
+### 冻结要求
+
+- **S35-R01-01 · 同案授权。** `GET /api/v1/staff/cases/:id/referrals` 只查询路径指定的一个 Case。服务端使用当前签名会话、Account/Person、`EXCEPTION_SUPPORT` GLOBAL grant 及以其为父项的唯一当前 CASE assignment，核对真实 Case/Family，沿用现有 C3 撤销序列化和 Referral Staff RLS。无家庭成员关系的 Staff 也可在此授权范围内工作。Staff 本人分派回执可提供 `caseId`。每次读取仍须由服务端按本次只读用途授权，在受保护的读取释放边界复核会话、父 grant、同案 assignment 及披露许可的当前性。
+- **S35-R01-02 · 当前版本和可辨字段。** 获准请求返回严格的 200 响应，顶层仅 `caseId` 与 `items`。每项仅 `referralId`、`status`、`version`、`recordedAt`，来自该案同一当前 Referral。`status` 只包含 `ACCEPTED` 和 `CONTACTED`，对应可能需要记录现实发生的两种原有阶段。`version` 是当前 `Referral.version`。`recordedAt` 取该次当前状态写入的系统记录时间（`referrals.updated_at`），沿用现有 UTC ISO 8601 表达。受控界面可用“已接受”或“已记录联系尝试”及该记录时间辨认；ID 是路径标识。当工作人员不能用这些真实字段辨认目标时，需停在核对状态，等待可按同案、同转介和本次 Staff 用途合法核对的业务称呼或工作项参照。本次读取的字段限于上述记录元数据，正常服务现有可核对的业务称呼来源仍未知。一案内的每条候选记录保留独立身份。
+- **S35-R01-03 · 空、失效及并发。** 仅在同案授权及该范围的完整读取已证实，且无上述两种状态的当前 Referral 时返回 200 和空 `items`。会话失效返回原 401。有效会话的未获准目标与不存在的目标统一遮蔽为原 `404 CASE_NOT_FOUND`。依赖真实不可用时返回原 `503 DEPENDENCY_UNAVAILABLE`。响应采用 no-store。撤销先成立时不得释放记录；读取先成立只释放该边界内获准的当次结果。读取零业务写入，Case/Referral 状态、审计、业务事件与命令回执保持原值。
+- **S35-R01-04 · 保留现有处置门禁。** `ACCEPTED` 可作为现行 `RecordReferralContacted` 的前态，`CONTACTED` 可作为 `RecordReferralConnected` 或 `MarkReferralUnreachable` 的前态。写端仍以同案 `referralId` 和 `If-Match: "referral-vN"` 对应的 `Referral.version` 提交，沿用 `Idempotency-Key` 和原发生证据定位符。发生时合法性、当前处理许可、批准资源和事实证据由原写端独立核验。版本或状态冲突后从本路重读，让工作人员重新核对目标及选择。实际联系、衔接和联系尝试失败继续使用原 T3518/T3519 的获准来源、人员和现实证据；缺获准的发生证据源时，默认写端仍给出真实的不可用状态。
+
+### 增量验收
+
+1. 隔离真 PostgreSQL 与普通应用角色下，以真实 C3 grant/assignment 和认证 HTTP 证明非家庭 Staff 可读其准确分派案。覆盖 `ACCEPTED` 与 `CONTACTED`、多个并存的不同转介、其余四种状态不入该投影、确实可读的空案，以及家庭读端合同回归。校验响应严格字段和当前 `Referral.version`。
+2. 覆盖无会话、会话到期或撤销、仅 GLOBAL、错 capability、错 Case/Family、失效或撤回的 assignment/parent，以及依赖不可用。用实际双连接排序证明撤销与读取的两种顺序。核对 Case、Referral、业务事件、审计和命令回执前后。
+3. 在同案两条记录的可展示信息不足以区分时，保留独立记录与待核对状态。用已有获准的合成发生证据验证合法读取后出现转介变更，原版本提交按现有冲突合同处理，再读取得新版本或移出候选。默认实例缺真实发生源时，用明确的隔离记录验证读端成立、既有写端仍不可用。原写端的技术正例沿用已有事务保护的隔离合成证据，实际资源准入和运营证据仍按 T3518/T3519 核验。
+
+本条属于原 035 的有限增补。Planning AI 2 沿实际 Main 核对现有路径归属、冻结工件及实现验收，生产开发由原 035 实施席另按项目开发授权接续。
