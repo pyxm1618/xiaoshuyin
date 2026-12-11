@@ -627,6 +627,22 @@ export async function readCaregiverVoluntaryDecision(
   return row.result;
 }
 
+export async function readCaregiverResumedVersion(
+  tx: PoolClient, scope: { caseId: string; planVersionId: string; caseVersion: number; executionDigest: string },
+) {
+  const { rows: [row] } = await tx.query<{ restored: boolean }>(
+    'SELECT app.is_caregiver_voluntary_resume_current($1,$2,$3,$4) AS restored',
+    [scope.caseId, scope.planVersionId, scope.caseVersion, scope.executionDigest],
+  );
+  return row?.restored === true;
+}
+
+export async function lockCaregiverVoluntaryDecision(
+  tx: PoolClient, proof: { keyId: string; payload: string; mac: Buffer },
+) {
+  await tx.query('SELECT app.lock_caregiver_voluntary_decision($1,$2,$3)', [proof.keyId, proof.payload, proof.mac]);
+}
+
 export async function commitCaregiverVoluntaryDecision(
   tx: PoolClient, proof: { keyId: string; payload: string; mac: Buffer; input: string },
 ) {

@@ -122,9 +122,10 @@ END $extend_existing_guards$;
 CREATE FUNCTION app.read_caregiver_voluntary_decisions(p_key_id text,p_payload text,p_mac bytea)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp
 AS $read$
-DECLARE envelope jsonb; history jsonb; pending jsonb;
+DECLARE envelope jsonb; request jsonb; history jsonb; pending jsonb;
 BEGIN
   envelope:=app.verify_caregiver_case_review_envelope(p_key_id,p_payload,p_mac,'CASE_READ');
+  request:=(envelope->>'requestCanonical')::jsonb;
   PERFORM 1 FROM public.plan_versions p WHERE p.id=(envelope->>'planVersionId')::uuid
     AND p.case_id=(envelope->>'caseId')::uuid AND p.family_id=public.app_family_id()
     AND p.owner_person_id=public.app_person_id() AND p.plan_format='ACTION_PLAN' FOR SHARE;
@@ -142,7 +143,8 @@ BEGIN
     AND resumed.review_id=r.review_id AND resumed.person_id=r.reviewer_source AND resumed.snapshot_digest=paused.snapshot_digest
   WHERE r.case_id=(envelope->>'caseId')::uuid AND r.plan_version_id=(envelope->>'planVersionId')::uuid
     AND r.family_id=public.app_family_id() AND r.reviewer_source=public.app_person_id()
-    AND r.review_scope='CASE_OVERALL' AND r.version=2 AND r.next_action='PAUSE';
+    AND r.review_scope='CASE_OVERALL' AND r.version=2 AND r.next_action='PAUSE'
+    AND (NOT request ? 'review' OR r.review_id=(request->'review'->>'id')::uuid);
   SELECT r.case_overall_open_snapshot INTO pending FROM public.reviews r WHERE r.case_id=(envelope->>'caseId')::uuid
     AND r.plan_version_id=(envelope->>'planVersionId')::uuid AND r.family_id=public.app_family_id()
     AND r.reviewer_source=public.app_person_id() AND r.review_scope='CASE_OVERALL' AND r.version=1 AND r.completed_at IS NULL;
@@ -153,6 +155,76 @@ END $read$;
 REVOKE ALL ON FUNCTION app.read_caregiver_voluntary_decisions(text,text,bytea) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app.read_caregiver_voluntary_decisions(text,text,bytea) TO xiaoshuyin_app;
 
+CREATE FUNCTION app.lock_caregiver_voluntary_decision(p_key_id text,p_payload text,p_mac bytea)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp
+AS $prelock$
+DECLARE envelope jsonb; requested jsonb; opened public.reviews%ROWTYPE; plan public.plan_versions%ROWTYPE; v integer;
+BEGIN
+  envelope:=app.verify_caregiver_case_review_envelope(p_key_id,p_payload,p_mac,'CASE_READ');
+  requested:=((envelope->>'requestCanonical')::jsonb)->'review';
+  v:=(requested->>'version')::integer;
+  IF v IS NULL OR v NOT IN (1,2) THEN RAISE EXCEPTION 'VOLUNTARY_REVIEW_REVISION_REQUIRED' USING ERRCODE='42501'; END IF;
+  SELECT r.* INTO opened FROM public.reviews r WHERE r.review_id=(requested->>'id')::uuid AND r.version=1
+    AND r.case_id=(envelope->>'caseId')::uuid AND r.family_id=public.app_family_id() AND r.reviewer_source=public.app_person_id()
+    AND r.review_scope='CASE_OVERALL' AND r.plan_version_id=(envelope->>'planVersionId')::uuid FOR UPDATE NOWAIT;
+  IF NOT FOUND OR opened.case_overall_open_snapshot IS NULL THEN RAISE EXCEPTION 'REVIEW_SCOPE_UNAVAILABLE' USING ERRCODE='P4R04'; END IF;
+  IF v=1 AND opened.completed_at IS NOT NULL THEN RAISE EXCEPTION 'REVIEW_ALREADY_COMPLETE' USING ERRCODE='P4R08'; END IF;
+  IF v=2 THEN
+    PERFORM 1 FROM public.reviews r WHERE r.review_id=opened.review_id AND r.version=2 AND r.case_id=opened.case_id
+      AND r.family_id=opened.family_id AND r.plan_version_id=opened.plan_version_id AND r.reviewer_source=opened.reviewer_source
+      AND r.next_action='PAUSE' AND r.completed_at=opened.completed_at FOR UPDATE NOWAIT;
+    IF NOT FOUND THEN RAISE EXCEPTION 'VOLUNTARY_PAUSE_PROOF_REQUIRED' USING ERRCODE='P4R11'; END IF;
+  END IF;
+  PERFORM 1 FROM public.cases c WHERE c.id=opened.case_id AND c.family_id=opened.family_id
+    AND c.phase='REVIEW' AND c.status='OPEN' AND c.is_primary AND c.version=(envelope->>'expectedCaseVersion')::integer;
+  IF NOT FOUND THEN RAISE EXCEPTION 'REVIEW_CASE_NOT_CURRENT' USING ERRCODE='P4R06'; END IF;
+  SELECT p.* INTO plan FROM public.plan_versions p WHERE p.id=opened.plan_version_id AND p.case_id=opened.case_id
+    AND p.family_id=opened.family_id AND p.owner_person_id=public.app_person_id() AND p.content_hash=opened.plan_content_hash
+    AND p.version=opened.plan_version AND p.plan_format='ACTION_PLAN'
+    AND p.status=(CASE v WHEN 1 THEN 'ACTIVE' ELSE 'PAUSED' END) FOR UPDATE NOWAIT;
+  IF NOT FOUND THEN RAISE EXCEPTION 'VOLUNTARY_PLAN_NOT_CURRENT' USING ERRCODE='P4R11'; END IF;
+  PERFORM 1 FROM public.intervention_instances i WHERE i.id=plan.intervention_instance_id AND i.case_id=plan.case_id
+    AND i.family_id=plan.family_id FOR SHARE NOWAIT;
+  PERFORM 1 FROM public.tasks t WHERE t.plan_version_id=plan.id AND t.case_id=plan.case_id AND t.family_id=plan.family_id
+    AND t.owner_person_id=plan.owner_person_id ORDER BY t.position,t.id FOR UPDATE NOWAIT;
+  PERFORM 1 FROM public.problem_formulations f WHERE f.id=plan.problem_formulation_id AND f.case_id=plan.case_id
+    AND f.family_id=plan.family_id AND f.version=plan.problem_formulation_version FOR UPDATE NOWAIT;
+  PERFORM 1 FROM public.goals g WHERE g.goal_id=plan.goal_id AND g.version=plan.goal_version AND g.case_id=plan.case_id
+    AND g.family_id=plan.family_id FOR UPDATE NOWAIT;
+  PERFORM 1 FROM public.case_followup_schedules s WHERE s.plan_version_id=plan.id AND s.case_id=plan.case_id
+    AND s.family_id=plan.family_id AND s.owner_person_id=plan.owner_person_id ORDER BY s.schedule_revision,s.id FOR UPDATE NOWAIT;
+  PERFORM 1 FROM pgboss.job j JOIN public.case_followup_schedules s ON j.name='caregiver-followup'
+    AND j.singleton_key=s.id::text||':'||s.schedule_revision::text AND j.data=jsonb_build_object('scheduleId',s.id,'scheduleRevision',s.schedule_revision)
+    WHERE s.plan_version_id=plan.id AND s.case_id=plan.case_id AND s.family_id=plan.family_id AND s.owner_person_id=plan.owner_person_id
+    ORDER BY s.schedule_revision,s.id,j.id FOR UPDATE OF j NOWAIT;
+  IF (envelope->>'sessionExpiresAt')::timestamptz<=clock_timestamp() THEN RAISE EXCEPTION 'REVIEW_SESSION_EXPIRED' USING ERRCODE='P4R01'; END IF;
+  IF (envelope->>'expiresAt')::timestamptz<=clock_timestamp() THEN RAISE EXCEPTION 'REVIEW_ENVELOPE_EXPIRED' USING ERRCODE='P4R09'; END IF;
+END $prelock$;
+REVOKE ALL ON FUNCTION app.lock_caregiver_voluntary_decision(text,text,bytea) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app.lock_caregiver_voluntary_decision(text,text,bytea) TO xiaoshuyin_app;
+
+-- Called only after reading the current protected Plan basis. It reveals a
+-- boolean about the exact caller-owned Plan in the current execution revision.
+CREATE FUNCTION app.is_caregiver_voluntary_resume_current(p_case uuid,p_plan uuid,p_version integer,p_digest text)
+RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,pg_temp
+AS $current$
+  SELECT session_user='xiaoshuyin_app' AND public.app_current_purpose()='FAMILY_MANAGEMENT'
+    AND app.caregiver_draft_reader(public.app_family_id(),public.app_person_id()) IS TRUE AND EXISTS (
+      SELECT 1 FROM public.cases c JOIN public.plan_versions plan ON plan.case_id=c.id AND plan.family_id=c.family_id
+      JOIN app.caregiver_case_review_proofs proof ON proof.case_id=c.id AND proof.family_id=c.family_id
+        AND proof.plan_version_id=plan.id AND proof.plan_version=plan.version AND proof.plan_content_hash=plan.content_hash
+        AND proof.person_id=plan.owner_person_id
+      WHERE c.id=p_case AND c.family_id=public.app_family_id() AND c.version=p_version AND c.phase='EXECUTION'
+        AND c.is_primary AND c.status='OPEN' AND plan.id=p_plan AND plan.owner_person_id=public.app_person_id()
+        AND plan.status='ACTIVE' AND plan.review_state='CURRENT' AND proof.account_id=public.app_account_id()
+        AND proof.operation='CASE_RESUME_PLAN' AND proof.old_version+1=c.version AND proof.history_settled AND proof.consumed
+        AND proof.effects IS NOT NULL AND proof.decision->>'executionDigest'=p_digest
+        AND (proof.decision->'receipt'->>'caseVersion')::integer=c.version
+    );
+$current$;
+REVOKE ALL ON FUNCTION app.is_caregiver_voluntary_resume_current(uuid,uuid,integer,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app.is_caregiver_voluntary_resume_current(uuid,uuid,integer,text) TO xiaoshuyin_app;
+
 CREATE FUNCTION app.verify_caregiver_voluntary_decision(p_key_id text,p_payload text,p_mac bytea,p_input text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp
 AS $verify$
@@ -160,7 +232,7 @@ DECLARE
   fields constant text[] := ARRAY['protocol','operation','transactionId','accountId','personId','familyId','caseId',
     'purpose','sessionEpoch','sessionExpiresAt','expectedCaseVersion','planVersionId','planVersion','planContentHash',
     'requestHash','idempotencyKeyHash','issuedAt','expiresAt','snapshot','inputDigest'];
-  private_fields constant text[] := ARRAY['requestCanonical','publication','executionDigest','criteria'];
+  private_fields constant text[] := ARRAY['requestCanonical','publication','executionDigest','criteria','pauseReceiptDigest'];
   envelope jsonb; private_input jsonb; request jsonb; body jsonb; protocol text; operation text; kind text;
   root_key bytea; signing_key bytea; expected_mac bytea; key_cutoff timestamptz; crypto_schema name; difference integer:=0;
   issued timestamptz; deadline timestamptz; session_deadline timestamptz;
@@ -220,9 +292,9 @@ BEGIN
         || CASE kind WHEN 'PAUSE_PLAN' THEN '{}'::jsonb ELSE jsonb_build_object('nextReview',
           jsonb_build_object('dueAt',body->'nextReview'->'dueAt','timezone',body->'nextReview'->'timezone')) END)
       AND (CASE kind WHEN 'PAUSE_PLAN' THEN private_input->'publication'='null' AND private_input->'criteria'='null'
-        AND private_input->'executionDigest'='null'
+        AND private_input->'executionDigest'='null' AND private_input->'pauseReceiptDigest'='null'
         ELSE jsonb_typeof(private_input->'publication')='object' AND jsonb_typeof(private_input->'criteria')='object'
-          AND private_input->>'executionDigest' ~ '^[a-f0-9]{64}$'
+          AND private_input->>'executionDigest' ~ '^[a-f0-9]{64}$' AND private_input->>'pauseReceiptDigest' ~ '^[a-f0-9]{64}$'
           AND jsonb_typeof(body->'nextReview'->'dueAt')='string' AND jsonb_typeof(body->'nextReview'->'timezone')='string' END)
       AND isfinite(issued) AND isfinite(session_deadline) AND isfinite(deadline) AND issued<=clock_timestamp()
       AND deadline>issued AND deadline-issued<=interval '30 seconds' AND deadline<=session_deadline
@@ -287,11 +359,20 @@ BEGIN
     RAISE EXCEPTION 'VOLUNTARY_PLAN_NOT_CURRENT' USING ERRCODE='P4R11';
   END IF;
   SELECT v.* INTO validation FROM app.caregiver_plan_version_validation v WHERE v.plan_version_id=plan.id FOR SHARE;
-  IF NOT FOUND OR validation.parent_confirmation->>'actorPersonId' IS DISTINCT FROM public.app_person_id()::text THEN
+  IF NOT FOUND OR validation.parent_confirmation->>'actorPersonId' IS DISTINCT FROM public.app_person_id()::text
+    OR validation.parent_confirmation IS DISTINCT FROM opened.case_overall_open_snapshot->'planSnapshot'->'confirmation'
+    OR validation.validation_result->>'answer' IS DISTINCT FROM 'CAN_EXECUTE'
+    OR validation.validation_result->>'outcome' IS DISTINCT FROM 'READY_TO_CONFIRM' THEN
     RAISE EXCEPTION 'VOLUNTARY_PLAN_NOT_CURRENT' USING ERRCODE='P4R11';
   END IF;
-  SELECT i.* INTO selected FROM public.intervention_instances i WHERE i.id=plan.intervention_instance_id
-    AND i.case_id=kase.id AND i.family_id=kase.family_id FOR SHARE;
+  SELECT i.* INTO selected FROM public.intervention_instances i JOIN public.plan_version_interventions link
+    ON link.intervention_instance_id=i.id AND link.plan_version_id=plan.id AND link.position=1
+    WHERE i.id=plan.intervention_instance_id AND i.case_id=kase.id AND i.family_id=kase.family_id
+      AND i.owner_person_id=plan.owner_person_id AND i.goal_id=plan.goal_id AND i.goal_version=plan.goal_version
+      AND i.problem_formulation_id=plan.problem_formulation_id AND i.problem_formulation_version=plan.problem_formulation_version
+      AND i.scene_id='DIGITAL_USE' AND i.stream_code='FAMILY_ALLIANCE'
+      AND NOT EXISTS(SELECT 1 FROM public.plan_version_interventions extra WHERE extra.plan_version_id=plan.id AND extra.position<>1)
+    FOR SHARE OF i;
   IF NOT FOUND THEN RAISE EXCEPTION 'VOLUNTARY_PLAN_NOT_CURRENT' USING ERRCODE='P4R11'; END IF;
   PERFORM 1 FROM public.tasks t WHERE t.plan_version_id=plan.id AND t.case_id=kase.id AND t.family_id=kase.family_id
     AND t.owner_person_id=plan.owner_person_id ORDER BY t.position,t.id FOR UPDATE;
@@ -314,6 +395,9 @@ BEGIN
       AND r.completed_at=opened.completed_at FOR UPDATE;
     IF NOT FOUND THEN RAISE EXCEPTION 'VOLUNTARY_PAUSE_PROOF_REQUIRED' USING ERRCODE='P4R11'; END IF;
     pause_digest:=encode(sha256(convert_to(paused.case_overall_completed_snapshot::text,'UTF8')),'hex');
+    IF pause_digest IS DISTINCT FROM envelope->>'pauseReceiptDigest' THEN
+      RAISE EXCEPTION 'VOLUNTARY_PAUSE_PROOF_MISMATCH' USING ERRCODE='P4R11';
+    END IF;
     SELECT p.* INTO previous FROM app.caregiver_case_review_proofs p WHERE p.operation='CASE_PAUSE_PLAN'
       AND p.review_id=paused.review_id AND p.case_id=kase.id AND p.family_id=kase.family_id AND p.plan_version_id=plan.id
       AND p.plan_version=plan.version AND p.plan_content_hash=plan.content_hash AND p.person_id=plan.owner_person_id
@@ -331,24 +415,33 @@ BEGIN
     END IF;
     PERFORM 1 FROM public.goals g WHERE g.case_id=kase.id AND g.family_id=kase.family_id
       AND g.goal_id=plan.goal_id AND g.version=plan.goal_version AND g.review_state='CURRENT'
-      AND g.lifecycle_status='ACTIVE' AND g.confirmation_state='CONFIRMED' FOR SHARE;
+      AND g.lifecycle_status='ACTIVE' AND g.confirmation_state='CONFIRMED'
+      AND g.saved_by_person_id=plan.owner_person_id AND g.confirmed_by_person_id=plan.owner_person_id
+      AND g.problem_formulation_id=plan.problem_formulation_id AND g.problem_formulation_version=plan.problem_formulation_version FOR SHARE;
     IF NOT FOUND THEN RAISE EXCEPTION 'VOLUNTARY_PLAN_GOAL_NOT_CURRENT' USING ERRCODE='P4R11'; END IF;
     PERFORM 1 FROM public.problem_formulations f WHERE f.id=plan.problem_formulation_id AND f.case_id=kase.id AND f.family_id=kase.family_id
-      AND f.version=plan.problem_formulation_version AND f.review_state='CURRENT'
-      AND f.status='CONFIRMED' FOR SHARE;
+      AND f.version=plan.problem_formulation_version AND f.review_state='CURRENT' AND f.status='CONFIRMED'
+      AND NOT EXISTS(SELECT 1 FROM public.problem_formulations newer WHERE newer.case_id=f.case_id AND newer.version>f.version)
+      FOR SHARE;
     IF NOT FOUND THEN RAISE EXCEPTION 'VOLUNTARY_PLAN_FORMULATION_NOT_CURRENT' USING ERRCODE='P4R11'; END IF;
     SELECT * INTO publication FROM app.validate_professional_publication_use(envelope->'publication');
     IF publication.valid IS DISTINCT FROM true OR (publication.valid_until IS NOT NULL AND deadline>publication.valid_until)
+      OR envelope->'publication'->'proof'->'proofId' IS DISTINCT FROM selected.eligibility_result->'approvalProofRef'
       OR (envelope->'publication'->'proof'->'scope'->'stages' @> '["REVIEW","EXECUTION"]') IS NOT TRUE
       OR envelope->'criteria'->'criteria' IS DISTINCT FROM plan.review_conditions THEN
       RAISE EXCEPTION 'VOLUNTARY_PLAN_EVIDENCE_UNVERIFIED' USING ERRCODE='P4R09';
     END IF;
+    PERFORM 1 FROM public.intervention_definitions d WHERE d.id=selected.intervention_definition_id
+      AND d.version=selected.intervention_definition_version AND d.content_hash=selected.intervention_definition_hash
+      AND d.review_window_and_criteria=envelope->'criteria';
+    IF NOT FOUND THEN RAISE EXCEPTION 'VOLUNTARY_PLAN_CRITERIA_UNVERIFIED' USING ERRCODE='P4R09'; END IF;
     next_due:=(body->'nextReview'->>'dueAt')::timestamptz;
     timezone_name:=body->'nextReview'->>'timezone';
     min_days:=(envelope->'criteria'->>'min_days')::double precision;
     max_days:=(envelope->'criteria'->>'max_days')::double precision;
     checked_at:=clock_timestamp();
     IF isfinite(next_due) IS NOT TRUE OR min_days IS NULL OR next_due<=checked_at
+      OR body->'nextReview'->>'dueAt' !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$'
       OR next_due<checked_at+min_days*interval '1 day'
       OR (max_days IS NOT NULL AND CASE WHEN min_days=max_days AND min_days=trunc(min_days)
         THEN next_due>=checked_at+(max_days+1)*interval '1 day' ELSE next_due>checked_at+max_days*interval '1 day' END)

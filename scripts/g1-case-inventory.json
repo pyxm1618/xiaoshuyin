@@ -1610,7 +1610,7 @@
     ["case primary switch schema (T722)","rejects CASE_VIEWED and unknown event types"],
     ["case primary switch schema (T722)","rejects extra keys, non-boolean primary, bad version, blank/oversized reason"]
   ] },
-  "tests/db/case-primary-switch-shared-vocabulary.test.ts": { "sourceSha256": "a4866c3a27591feb8e585d578a431599683e1fbc336277ca127cc07d2bcfe39f", "cases": [
+  "tests/db/case-primary-switch-shared-vocabulary.test.ts": { "sourceSha256": "735ebf68eda31281a69cbae4b80bb8c0e9fef160da0e61d31a931c8884b48749", "cases": [
     ["shared CHECK vocabulary (S7-II-H01)","business_audit_events.event_type preserves the exact reviewed vocabulary of the applied migrations"],
     ["shared CHECK vocabulary (S7-II-H01)","business_audit_events.resource_type preserves the exact reviewed vocabulary through Phase 5 C3"],
     ["shared CHECK vocabulary (S7-II-H01)","case_events.event_type is the exact reviewed vocabulary of the applied migrations"],
@@ -2315,6 +2315,10 @@
     ["T007 Review Open/Read physical PostgreSQL perimeter","installs the admitted Review and consume-once proof with forced RLS"],
     ["T007 Review Open/Read physical PostgreSQL perimeter","keeps three controlled storage scopes and Case-only unresolved uniqueness"]
   ] },
+  "tests/db/phase4-caregiver-voluntary-plan-pause.test.ts": { "sourceSha256": "63048631910b771376d1a8d902d1779d5589c91534d20ba7d209465fd1c9800c", "cases": [
+    ["adds pause and resume to the shared idempotency vocabulary under the original application identity"],
+    ["limits voluntary decision entry points and preserves owned forced-RLS history"]
+  ] },
   "tests/db/problem-formulation-review-state-migration.test.ts": { "sourceSha256": "5e79b0e4fbfbd238eb1675f7229b52bf3866a539d313f99acfd47541c29d9f0c", "cases": [
     ["AUTH-006 Problem Formulation review-state migration","fails closed atomically when legacy history is contradictory"],
     ["AUTH-006 Problem Formulation review-state migration","preserves legal lifecycle and installs independent CURRENT / NEEDS_REVIEW storage"],
@@ -2325,7 +2329,7 @@
     ["AUTH-006 Problem Formulation review-state migration","recovers an unambiguous DISPUTED legacy row and keeps NEEDS_REVIEW"],
     ["AUTH-006 Problem Formulation review-state migration","recovers an unambiguous PRESENTED legacy row and keeps NEEDS_REVIEW"]
   ] },
-  "tests/db/problem-formulations-main009-upgrade.test.ts": { "sourceSha256": "ddf8665dc8c88c6de48b6000bcd8ba26d42a9520e07f730a3ea1701be95a03d3", "cases": [
+  "tests/db/problem-formulations-main009-upgrade.test.ts": { "sourceSha256": "fd6f396ed5c52e91d03125d46cf67c07095b7f3599dcda215937964cf33095a0", "cases": [
     ["S8-FINAL-01 current-main(009) → 008 → 010 upgrade","008 alone is immediately legal on a Slice 9 database and yields the union"],
     ["S8-FINAL-01 current-main(009) → 008 → 010 upgrade","official migrator SKIPs 009, APPLYs 008 then 010, and preserves Safety rows"]
   ] },
@@ -5746,10 +5750,11 @@
     ["T007 real network caregiver execution feedback","rolls back the entire report when idempotency_keys insertion fails"],
     ["T007 real network caregiver execution feedback","rolls back the real Safety command when related schedule suppression fails"]
   ] },
-  "tests/integration/phase4-caregiver-review-complete-openapi.test.ts": { "sourceSha256": "e34f6edbd49104a23737bfe87641e62c6a11fe37e6669e60955973fc7d6040d4", "cases": [
+  "tests/integration/phase4-caregiver-review-complete-openapi.test.ts": { "sourceSha256": "748c56ae2381f15e9ca58df0ebc0415762e19d78e0c8dd3ae7a3d59a6c7b0a09", "cases": [
     ["T007 Complete exact additive OpenAPI contract","compares actual registered Fastify Zod bodies/responses/query with the generated contract"],
     ["T007 Complete exact additive OpenAPI contract","preserves the entire original OPEN contract and accepts only the frozen completion/history delta"],
     ["T007 Complete exact additive OpenAPI contract","rejects arbitrary time pattern"],
+    ["T007 Complete exact additive OpenAPI contract","rejects client supplied pause authority"],
     ["T007 Complete exact additive OpenAPI contract","rejects extra COMPLETE property"],
     ["T007 Complete exact additive OpenAPI contract","rejects extra action"],
     ["T007 Complete exact additive OpenAPI contract","rejects missing completion time"],
@@ -5757,12 +5762,14 @@
     ["T007 Complete exact additive OpenAPI contract","rejects missing required next node"],
     ["T007 Complete exact additive OpenAPI contract","rejects next node on ADJUST"],
     ["T007 Complete exact additive OpenAPI contract","rejects non-strict reason"],
+    ["T007 Complete exact additive OpenAPI contract","rejects optional resume date"],
     ["T007 Complete exact additive OpenAPI contract","rejects route-level union, error, header, query and method drift"],
     ["T007 Complete exact additive OpenAPI contract","rejects unbounded version"],
     ["T007 Complete exact additive OpenAPI contract","rejects weakened original OPEN"],
-    ["T007 Complete exact additive OpenAPI contract","rejects wrong completion version"]
+    ["T007 Complete exact additive OpenAPI contract","rejects wrong completion version"],
+    ["T007 Complete exact additive OpenAPI contract","rejects wrong resume source revision"]
   ] },
-  "tests/integration/phase4-caregiver-review-complete.test.ts": { "sourceSha256": "4659fb161dd34fccd197755c730bc260311092cf11f2fab5e05cdc29d88e8bb5", "cases": [
+  "tests/integration/phase4-caregiver-review-complete.test.ts": { "sourceSha256": "64e3c48a9aa9c869fd5da9ecc9ef98a9a8949fff74e5b9b2023b887502fd2c8c", "cases": [
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01 Case G/H/J retains insufficient execution, burden and adverse feedback, and blocks unsupported CONTINUE"],
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01 commits ADJUST_PLAN and exact version-2 history, preserving OPEN and old receipts"],
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01 commits CONTINUE and exact version-2 history, preserving OPEN and old receipts"],
@@ -5847,6 +5854,15 @@
     ["Caregiver trusted commit database boundary","hashes the original canonical eligibility bytes, including non-ASCII content"],
     ["Caregiver trusted commit database boundary","rejects expired, altered, cross-domain and cross-transaction proofs without creating draft records"],
     ["Caregiver trusted commit database boundary","rejects missing proof without returning any credential details"]
+  ] },
+  "tests/integration/phase4-caregiver-voluntary-plan-pause.test.ts": { "sourceSha256": "1719d8d5288a579ad4a251f045ef9100572670801070ed70345b43c24578cef4", "cases": [
+    ["clears an exact live schedule and job left by an injected silent OPEN cancellation fault"],
+    ["keeps history without a resume target after DEMOTED"],
+    ["keeps history without a resume target after SAFETY_HOLD"],
+    ["pauses only the confirmed Plan and resumes that same version with a new node and exact replay"],
+    ["reports no voluntary-pause target for an authenticated Case without a confirmed Plan"],
+    ["rolls back resume effects and receipt when the real queue insert fails, then retries the same command"],
+    ["serializes competing requests and rejects a different body under an existing decision key"]
   ] },
   "tests/integration/problem-formulation-review-state-authority.test.ts": { "sourceSha256": "023f0c2f770b0ca42193205d35007c998b69b19b7cdf42c8edb0a3bc1839021d", "cases": [
     ["AUTH-006 — Problem Formulation lifecycle / review-state separation","Case A — normal confirmed formulation is lifecycle CONFIRMED + review CURRENT"],

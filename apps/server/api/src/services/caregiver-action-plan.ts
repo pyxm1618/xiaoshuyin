@@ -35,7 +35,7 @@ import { checkCaregiverPlanConfirmation, decideCaregiverPlanFeasibility, caregiv
   readCaregiverExecution, readCaregiverFollowups, resolveCaregiverFeedbackSources, writeCaregiverCheckin,
   readCaregiverReviewSourceIndex, readCaregiverCaseReviews, writeCaregiverCaseReview,
   readPendingCaregiverCaseReview, lockCaregiverReviewCompletion, writeCaregiverReviewCompletion,
-  readCaregiverVoluntaryDecision, commitCaregiverVoluntaryDecision,
+  readCaregiverVoluntaryDecision, commitCaregiverVoluntaryDecision, readCaregiverResumedVersion, lockCaregiverVoluntaryDecision,
   decideCaregiverReviewCompletion,
   type CaregiverFeedbackSourceRef } from '../../../../../packages/domain/src/caregiver-action-plan.js';
 import { getProblemFormulationByVersion, toProblemFormulationDto, resolveConflictGroup, resolveEvidenceRefs,
@@ -1245,6 +1245,12 @@ async function projectCaregiverPlan(
       }
     }
   }
+  const matchesResumedExecution = current && validation && isLatest && plan.status === 'ACTIVE' &&
+    kase.phase === 'EXECUTION' && validation.validation_basis.digest === current.basis.digest &&
+    !matchesCurrentValidation(validation, current.basis, kase, plan)
+    ? await readCaregiverResumedVersion(client, { caseId: kase.id, planVersionId: plan.id,
+      caseVersion: kase.version, executionDigest: current.basis.digest })
+    : false;
   if (current || sessionExpiresAt) {
     // This is the final database await even for a historical-only read.
     const live = await readPlanAuthorityLiveness(client, current, sessionExpiresAt);
@@ -1254,7 +1260,7 @@ async function projectCaregiverPlan(
     }
     if (current && live.release_live) interventionReviewState = plan.intervention_review_state;
     if (current && !releaseOnly && live.proof_live && isLatest && validation &&
-        matchesCurrentValidation(validation, current.basis, kase, plan) &&
+        (matchesCurrentValidation(validation, current.basis, kase, plan) || matchesResumedExecution) &&
         (plan.status !== 'ACTIVE' || interventionReviewState === 'CURRENT')) {
       feasibility = validation.validation_result;
     }
@@ -1466,7 +1472,9 @@ async function executeCaregiverPlan(
       ? feasibilityReceipt.parse(outcome.body).result : CaregiverPlanVersionResponse.parse(outcome.body);
     });
   }, protectedUseLedger).catch((error: unknown) => {
-    if ((error as { code?: unknown } | null)?.code === '40001') draftConflict('STALE_CASE_VERSION');
+    if ((error as { code?: unknown } | null)?.code === '40001' ||
+      ((action === 'CASE_PAUSE_PLAN' || action === 'CASE_RESUME_PLAN') &&
+        (error as { code?: unknown } | null)?.code === '55P03')) draftConflict('STALE_CASE_VERSION');
     throw error;
   });
 }
@@ -2159,7 +2167,8 @@ export function completeCaregiverPlanReview(pool: pg.Pool, input: CaregiverComma
       return { caseVersion: kase.version, receipt: disclosed };
     }
     if (requestBody.review.version !== 1) draftConflict('REVIEW_BASIS_MISMATCH');
-    if (completed) draftConflict('REVIEW_ALREADY_COMPLETE');
+    if (completed || (await readVoluntaryDecisionRows(client, scope, readInput, kase, sessionExpiresAt))
+      .history.some(decision => decision.pause.review.id === original.id)) draftConflict('REVIEW_ALREADY_COMPLETE');
     const progression = decideOrdinaryProgression(kase.status);
     if (!progression.allowed) draftConflict(progression.code === 'SAFETY_HOLD_BLOCKED' ? progression.code : 'CASE_NOT_CURRENT');
     if (kase.status !== 'OPEN' || !kase.is_primary || kase.phase !== 'REVIEW') draftConflict('CASE_NOT_CURRENT');
@@ -2468,11 +2477,17 @@ export function mutateCaregiverVoluntaryPlan(pool: pg.Pool, input: CaregiverComm
         kase, sessionExpiresAt)).items.find(row => row.version === 1 && row.id === command.review.id);
       if (!original) caseNotFound();
       await authorizeStoredReview(client, scope, original);
+      const lockInput = { ...readInput, review: command.review };
+      const lock = await reviewEnvelope(client, scope, lockInput, kase.version, sessionExpiresAt, 'CASE_READ', reviewReadRequest(scope, lockInput));
+      await lockCaregiverVoluntaryDecision(client, lock.commit).catch(translateCompletionFailure);
       const commit = async (use?: ProtectedUseContext): Promise<{caseVersion: number; receipt: VoluntaryReceipt}> => {
         const current = use ? await resolveVoluntaryResumeBasis(client, scope, kase, plan, use, protectiveFacts) : null;
-        const { rows: [clock] } = await client.query<{ id: string; issued_at: Date; snapshot_digest: string }>(
-          "SELECT pg_current_xact_id()::text AS id, clock_timestamp() AS issued_at, encode(sha256(convert_to($1::jsonb::text,'UTF8')),'hex') AS snapshot_digest",
-          [JSON.stringify(original)],
+        const { rows: [clock] } = await client.query<{ id: string; issued_at: Date; snapshot_digest: string; pause_digest: string | null }>(
+          `SELECT pg_current_xact_id()::text AS id, clock_timestamp() AS issued_at,
+            encode(sha256(convert_to($1::jsonb::text,'UTF8')),'hex') AS snapshot_digest,
+            encode(sha256(convert_to($2::jsonb::text,'UTF8')),'hex') AS pause_digest`,
+          [JSON.stringify(original), command.operation === 'RESUME_PLAN'
+            ? JSON.stringify(rows.history.find(entry => entry.pause.review.id === command.review.id)?.pause) : null],
         );
         if (!clock) throw new Error('REVIEW_CLOCK_UNAVAILABLE');
         const expires = Math.min(clock.issued_at.getTime() + 30_000, sessionExpiresAt.getTime(), keyDeadline,
@@ -2483,6 +2498,7 @@ export function mutateCaregiverVoluntaryPlan(pool: pg.Pool, input: CaregiverComm
           publication: use?.witness.publication ?? null,
           executionDigest: current?.basis.basis.digest ?? null,
           criteria: current?.criteria ?? null,
+          pauseReceiptDigest: clock.pause_digest,
         });
         const payload = canonicalJson({ protocol, operation: action, transactionId: clock.id, ...scope,
           purpose: 'FAMILY_MANAGEMENT', sessionEpoch: input.session.epoch, sessionExpiresAt: sessionExpiresAt.toISOString(),

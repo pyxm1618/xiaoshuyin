@@ -188,6 +188,17 @@ export async function expectPhase4ExecutionInventory(client: CatalogReader): Pro
   })));
 }
 
+export const phase4VoluntaryPlanAuditEvents = ['CAREGIVER_PLAN_PAUSED', 'CAREGIVER_PLAN_RESUMED'];
+export const phase4VoluntaryPlanCommands = ['CASE_PAUSE_PLAN', 'CASE_RESUME_PLAN'];
+
+export async function phase4VoluntaryPlanApplied(client: CatalogReader): Promise<boolean> {
+  const { rows: [migration] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    ['087_phase4_caregiver_voluntary_plan_pause.sql'],
+  );
+  return migration?.applied === true;
+}
+
 export async function expectPhase4BoundaryInventory(client: CatalogReader): Promise<void> {
   const { rows: [migration] } = await client.query<{ applied: boolean }>(
     'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
