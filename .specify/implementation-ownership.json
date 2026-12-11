@@ -2532,6 +2532,32 @@
       }
     },
     {
+      "id": "family-memory-a1001-queue-adapter-034",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/db/family-memory-queue.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "034-family-memory-foundation"
+        ]
+      }
+    },
+    {
+      "id": "family-memory-a1001-queue-migration-090-034",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/090_family_memory_a1001_queue.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "034-family-memory-foundation"
+        ]
+      }
+    },
+    {
       "id": "referral-foundation-migration",
       "match": {
         "kind": "EXACT",
