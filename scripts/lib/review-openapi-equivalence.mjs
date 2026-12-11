@@ -102,7 +102,47 @@ const REVIEW_COMPLETION_ACTIONS = ['CONTINUE','ADJUST_PLAN','REASSESS'];
 const RFC3339_INSTANT_PATTERN = UTC_PATTERN.replace('(?:Z))$', '(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$');
 const REVIEW_COMPLETION_SCHEMAS = ['CaregiverCompleteReviewRequest','CaregiverReviewMutationRequest',
   'CaregiverReviewHistoryQuery','CaregiverReviewCompletionBasis','CaregiverReviewCompletedView',
-  'CaregiverReviewVersionView','CaregiverReviewFullHistoryCollection'];
+  'CaregiverReviewVersionView','CaregiverReviewFullHistoryCollection',
+  'CaregiverPausePlanRequest','CaregiverResumePlanRequest','CaregiverPausePlanReceipt','CaregiverResumePlanReceipt',
+  'CaregiverVoluntaryPlanView','CaregiverReviewMutationResponse','CaregiverReviewReadResponse'];
+
+function voluntaryPlanSchemas({ id, version, hash, time, nextReview, open, complete, originalHistory, originalVersion }) {
+  const strict = properties => ({ type: 'object', additionalProperties: false, properties, required: Object.keys(properties) });
+  const literal = value => ({ enum: [value] });
+  const discriminator = (...variants) => ({ oneOf: variants });
+  const union = (...variants) => ({ anyOf: variants });
+  const readView = literal('VOLUNTARY_PAUSE');
+  const pause = literal('PAUSE_PLAN'), resume = literal('RESUME_PLAN');
+  const review = n => strict({ id, version: literal(n) });
+  const plan = strict({ id, version, contentHash: hash });
+  const base = { caseId: id, caseVersion: version, plan, review: review(2),
+    review_scope: literal('CASE_OVERALL'), actorPersonId: id, decidedAt: time };
+  const pauseRequest = strict({ operation: pause, planVersionId: id, review: review(1) });
+  const resumeRequest = strict({ operation: resume, planVersionId: id, review: review(2), nextReview });
+  const pauseReceipt = strict({ operation: pause, ...base, nextAction: literal('PAUSE'),
+    basis: literal('CAREGIVER_CHOICE'), planStatus: literal('PAUSED') });
+  const resumeReceipt = strict({ operation: resume, ...base, planStatus: literal('ACTIVE'),
+    nextReview: strict({ id, revision: version, dueAt: time, timezone: nextReview.properties.timezone }) });
+  const voluntaryHistory = discriminator(strict({ view: readView, state: literal('UNAVAILABLE') }),
+    strict({ view: readView, state: literal('AVAILABLE'), review_scope: literal('CASE_OVERALL'), plan,
+      planStatus: { enum: ['ACTIVE', 'PAUSED', 'SUPERSEDED'] },
+      target: union(discriminator(strict({ operation: pause, review: review(1) }),
+        strict({ operation: resume, review: review(2) })), { type: 'null' }),
+      history: { type: 'array', items: strict({ pause: pauseReceipt, resume: union(resumeReceipt, { type: 'null' }) }) },
+    }));
+  return {
+    CaregiverPausePlanRequest: pauseRequest, CaregiverResumePlanRequest: resumeRequest,
+    CaregiverPausePlanReceipt: pauseReceipt, CaregiverResumePlanReceipt: resumeReceipt,
+    CaregiverVoluntaryPlanView: voluntaryHistory,
+    CaregiverReviewMutationRequest: union(open, complete, discriminator(pauseRequest, resumeRequest)),
+    CaregiverReviewMutationResponse: union(originalVersion, discriminator(pauseReceipt, resumeReceipt)),
+    CaregiverReviewReadResponse: union(originalHistory, voluntaryHistory),
+    CaregiverReviewHistoryQuery: union(
+      { ...strict({ planVersionId: id, view: literal('FULL_HISTORY') }), required: ['planVersionId'] },
+      { ...strict({ planVersionId: id, view: readView }), required: ['view'] },
+    ),
+  };
+}
 
 export function compareReviewCompleteOpenApi(opened,total,generated) {
   const original=opened.components?.schemas, shared=total.components?.schemas;
@@ -143,19 +183,20 @@ export function compareReviewCompleteOpenApi(opened,total,generated) {
     CaregiverReviewNotFound:fromOpen('NotFoundError'),CaregiverReviewInvalid:fromOpen('ValidationError'),
     CaregiverReviewUnauthenticated:fromOpen('UnauthenticatedError'),CaregiverReviewInternalError:fromOpen('InternalError'),
     CaregiverReviewConflict:extendedConflict,CaregiverCompleteReviewRequest:completeRequest,
-    CaregiverReviewMutationRequest:{anyOf:[fromOpen('OpenReviewRequest'),completeRequest]},
-    CaregiverReviewHistoryQuery:{type:'object',additionalProperties:false,required:['planVersionId'],properties:{
-      planVersionId:fromOpen('Id'),view:{enum:['FULL_HISTORY']}}},
     CaregiverReviewCompletionBasis:exactBasis,CaregiverReviewCompletedView:completed,
     CaregiverReviewVersionView:versionView,CaregiverReviewFullHistoryCollection:fullHistory,
+    ...voluntaryPlanSchemas({ id: fromOpen('Id'), version: fromOpen('VersionRef').properties.version,
+      hash: fromOpen('PlanSnapshot').properties.contentHash, time: fromOpen('Time'), nextReview,
+      open: fromOpen('OpenReviewRequest'), complete: completeRequest, originalHistory: fullHistory, originalVersion: versionView }),
   };
   const expected=structuredClone(opened);
   Object.assign(expected.components.schemas,expectedSchemas);
   const path='/api/v1/cases/{id}/reviews', operation=expected.paths[path];
-  operation.get.parameters.push({name:'view',in:'query',required:false,schema:{enum:['FULL_HISTORY']}});
-  operation.get.responses['200'].content['application/json'].schema={$ref:'#/components/schemas/CaregiverReviewFullHistoryCollection'};
+  expected.components.parameters.PlanVersionId.required = false;
+  operation.get.parameters.push({name:'view',in:'query',required:false,schema:{enum:['FULL_HISTORY','VOLUNTARY_PAUSE']}});
+  operation.get.responses['200'].content['application/json'].schema={$ref:'#/components/schemas/CaregiverReviewReadResponse'};
   operation.post.requestBody.content['application/json'].schema={$ref:'#/components/schemas/CaregiverReviewMutationRequest'};
-  operation.post.responses['200'].content['application/json'].schema={$ref:'#/components/schemas/CaregiverReviewVersionView'};
+  operation.post.responses['200'].content['application/json'].schema={$ref:'#/components/schemas/CaregiverReviewMutationResponse'};
   expected.components.schemas.ConflictError=extendedConflict;
   const result=compareReviewOpenApi(expected,generated);
   for(const [name,schema] of Object.entries(expectedSchemas)) {
