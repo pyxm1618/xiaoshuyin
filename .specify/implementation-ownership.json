@@ -2718,6 +2718,19 @@
       }
     },
     {
+      "id": "case-caregiver-withdrawal-history-reader",
+      "match": {
+        "kind": "EXACT",
+        "path": "packages/domain/src/caregiver-withdrawal-history.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "036-caregiver-case-closure"
+        ]
+      }
+    },
+    {
       "id": "professional-publication-use-row-estimate-migration-084",
       "match": {
         "kind": "EXACT",
