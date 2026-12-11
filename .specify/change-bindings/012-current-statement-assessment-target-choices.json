@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 2,
+  "changeId": "012-current-statement-assessment-target-choices",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "002-case-core",
+      "specPath": "specs/002-case-core",
+      "implementationPaths": [
+        "apps/server/api/src/routes/cases.ts",
+        "packages/contracts/src/schemas.ts"
+      ]
+    },
+    {
+      "feature": "012-digital-use-assessment-runtime",
+      "specPath": "specs/012-digital-use-assessment-runtime",
+      "implementationPaths": [
+        "apps/server/api/src/openapi-spec.ts",
+        "apps/server/api/src/services/digital-use-assessment.ts",
+        "apps/server/api/src/services/problem-formulations.ts",
+        "packages/generated/openapi.d.ts",
+        "packages/generated/openapi.json"
+      ]
+    }
+  ]
+}

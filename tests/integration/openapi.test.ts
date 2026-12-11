@@ -87,6 +87,7 @@ const FROZEN_SCHEMAS = [
   'CaseAccessDeniedError',
   'CaseParticipationState',
   'CaseListResponse',
+  'CaseReturnCurrentAssessmentStartChoicesResponse',
   'CaseReturnSummaryResponse',
   'CaseMessageResponse',
   'CaseNotFoundError',

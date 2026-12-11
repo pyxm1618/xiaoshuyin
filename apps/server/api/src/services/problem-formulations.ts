@@ -897,12 +897,16 @@ export async function assertAssessmentCaseTargetCompliance(tx: pg.PoolClient, pe
   await runComplianceGate(tx, [personId]);
 }
 
-async function readOwnedAssessmentStatement(tx: pg.PoolClient, input: AssessmentScope, caseRow: CaseRow) {
+async function readOwnedAssessmentStatement(
+  tx: pg.PoolClient, input: AssessmentScope, caseRow: CaseRow, versionBasis: 'CURRENT' | 'PRIOR' = 'PRIOR',
+) {
   await authorize(tx, { ...input, action: 'CASE_READ' });
   const initial = await getAssessmentInitialStatement(tx, input.familyId, caseRow.id);
   if (!initial || initial.actor_account_id !== input.actor.accountId ||
       initial.source_person_id !== input.actor.personId ||
-      initial.initial_statement_case_version >= caseRow.version) {
+      (versionBasis === 'CURRENT'
+        ? initial.initial_statement_case_version !== caseRow.version
+        : initial.initial_statement_case_version >= caseRow.version)) {
     throw httpError('TRACEABLE_PROBLEM_STATEMENT_REQUIRED');
   }
 
@@ -961,6 +965,23 @@ function isPositiveCaseVersion(version: unknown): version is number {
   return typeof version === 'number' && Number.isSafeInteger(version) && version > 0;
 }
 
+async function authorizeAssessmentIntake(tx: pg.PoolClient, input: AssessmentScope, caseRow: CaseRow) {
+  await authorize(tx, { ...input, action: 'CASE_START_ASSESSMENT' });
+  if (caseRow.phase !== 'INTAKE' || caseRow.status !== 'OPEN' || !caseRow.is_primary) {
+    throw httpError('TRACEABLE_PROBLEM_STATEMENT_REQUIRED');
+  }
+}
+
+export async function requireCurrentAssessmentStatement(
+  tx: pg.PoolClient, input: AssessmentScope, caseRow: CaseRow, assertUnstartedProjection: () => Promise<void>,
+): Promise<string> {
+  await authorizeAssessmentIntake(tx, input, caseRow);
+  const { carrier, source } = await readOwnedAssessmentStatement(tx, input, caseRow, 'CURRENT');
+  await assertUnstartedProjection();
+  await assertAssessmentSourceCaseCompliance(tx, input, caseRow, source);
+  return carrier.id;
+}
+
 /** Shared by the locked Case read and the authoritative first-start transaction. */
 export async function requireReturnedAssessmentBasis(
   tx: pg.PoolClient,
@@ -968,10 +989,7 @@ export async function requireReturnedAssessmentBasis(
   caseRow: CaseRow,
   assertUnstartedProjection: () => Promise<void>,
 ) {
-  await authorize(tx, { ...input, action: 'CASE_START_ASSESSMENT' });
-  if (caseRow.phase !== 'INTAKE' || caseRow.status !== 'OPEN' || !caseRow.is_primary) {
-    throw httpError('TRACEABLE_PROBLEM_STATEMENT_REQUIRED');
-  }
+  await authorizeAssessmentIntake(tx, input, caseRow);
   const { initial, carrier, source } = await readOwnedAssessmentStatement(tx, input, caseRow);
   const [assigned, revoked] = await readAssessmentReturnHistory(tx, input.familyId, caseRow.id);
   if (assigned?.event_type !== 'CASE_PRIMARY_ASSIGNED' || revoked?.event_type !== 'CASE_PRIMARY_REVOKED' ||
