@@ -45,6 +45,8 @@ import {
   expectPhase4ReviewInventory,
   phase4ReviewApplied,
   phase4ReviewMigrationFile,
+  phase4ReviewCompletionApplied,
+  phase4ReviewCompletionMigrationFile,
 } from '../setup/phase4-migration-inventory.js';
 
 const ROOT = new URL('../..', import.meta.url).pathname;
@@ -169,6 +171,20 @@ const REVIEW_DEFINERS: Record<string, { signature: string; result_type: string; 
   'app.caregiver_review_source_index': { signature: 'uuid, uuid, jsonb', result_type: 'jsonb', appExecute: false },
   'app.commit_caregiver_case_review': { signature: 'text, text, bytea', result_type: 'jsonb', appExecute: true },
   'app.read_caregiver_case_reviews': { signature: 'text, text, bytea', result_type: 'jsonb', appExecute: true },
+};
+
+// RC4: additive 076 inventory; never permit these on an Open-only predecessor.
+const REVIEW_COMPLETION_DEFINERS: Record<string, { signature: string; result_type: string; appExecute: boolean; volatility: string }> = {
+  'app.guard_review_history': { signature: '', result_type: 'trigger', appExecute: false, volatility: 'v' },
+  'app.lock_caregiver_review_read_key': { signature: 'text, uuid, uuid, bytea', result_type: 'timestamp with time zone', appExecute: true, volatility: 'v' },
+  'app.read_pending_caregiver_case_review': { signature: 'text, text, bytea', result_type: 'jsonb', appExecute: true, volatility: 'v' },
+  'app.lock_caregiver_case_review_completion': { signature: 'text, text, bytea', result_type: 'jsonb', appExecute: true, volatility: 'v' },
+  'app.caregiver_review_reassessment_targets': { signature: 'uuid, uuid, uuid', result_type: 'jsonb', appExecute: false, volatility: 's' },
+  'app.caregiver_review_adjusted_predecessor': { signature: 'uuid, uuid', result_type: 'boolean', appExecute: false, volatility: 's' },
+  'app.verify_caregiver_review_completion_envelope': { signature: 'text, text, bytea, text', result_type: 'jsonb', appExecute: false, volatility: 'v' },
+  'app.propagate_caregiver_review_reassessment': { signature: 'uuid', result_type: 'jsonb', appExecute: false, volatility: 'v' },
+  'app.complete_caregiver_case_review': { signature: 'text, text, bytea, text', result_type: 'jsonb', appExecute: true, volatility: 'v' },
+  'app.require_caregiver_review_completion_settlement': { signature: '', result_type: 'trigger', appExecute: false, volatility: 'v' },
 };
 
 function finding15SearchPath(row: SecurityDefinerRow): string | undefined {
@@ -414,9 +430,27 @@ async function assertFinding15SecurityDefinerPosture(
     });
   }
 
+  const { rows: [{ applied: caseRecurrenceApplied }] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    ['085_case_recurrence.sql'],
+  );
+  if (caseRecurrenceApplied) {
+    Object.assign(expectedDefiners, {
+      'app.assert_case_recurrence_settled': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
+      'app.guard_case_recurrence_slot': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
+      'app.authorize_case_recurrence': { searchPath: 'pg_catalog, pg_temp', appExecute: true },
+      'app.verify_case_recurrence_envelope': { searchPath: 'pg_catalog, pg_temp', appExecute: false },
+    });
+  }
+
   await expectPhase4ReviewInventory(client);
   if (await phase4ReviewApplied(client)) {
     for (const [name, { appExecute }] of Object.entries(REVIEW_DEFINERS)) {
+      expectedDefiners[name] = { searchPath: 'pg_catalog, pg_temp', appExecute };
+    }
+  }
+  if (await phase4ReviewCompletionApplied(client)) {
+    for (const [name, { appExecute }] of Object.entries(REVIEW_COMPLETION_DEFINERS)) {
       expectedDefiners[name] = { searchPath: 'pg_catalog, pg_temp', appExecute };
     }
   }
@@ -437,6 +471,8 @@ async function assertFinding15SecurityDefinerPosture(
         volatility: 'v',
       });
     }
+    const completion = REVIEW_COMPLETION_DEFINERS[key];
+    if (completion) expect(row).toMatchObject({ signature: completion.signature, result_type: completion.result_type, volatility: completion.volatility });
     if (key === 'app.transition_ai_task_run') {
       expect(row).toMatchObject({
         signature: 'uuid, uuid, uuid, text, integer, uuid, integer, text, text, timestamp with time zone, integer, integer, numeric, text, text, integer, boolean, integer, integer',
@@ -674,7 +710,14 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
   it('upgrades the exact pre-073 migration history without changing earlier ledger rows', async () => {
     const { dbUrl } = await createTempDatabase('xsy_atom_review_073');
     const predecessor = createTempMigrationDir();
-    for (const filename of repoMigrationFiles.filter(filename => filename !== phase4ReviewMigrationFile)) {
+    const openOnly = createTempMigrationDir();
+    // Preserve this historical Open-only upgrade contract. The dependent 076
+    // transition is verified separately; it cannot precede its required 073.
+    const openOnlyFiles = repoMigrationFiles.filter(filename => filename !== phase4ReviewCompletionMigrationFile);
+    for (const filename of openOnlyFiles) {
+      copyFileSync(join(MIGRATIONS_DIR, filename), join(openOnly, filename));
+    }
+    for (const filename of openOnlyFiles.filter(filename => filename !== phase4ReviewMigrationFile)) {
       copyFileSync(join(MIGRATIONS_DIR, filename), join(predecessor, filename));
     }
     const migrate = (directory: string) => execFileSync('node', ['scripts/db-migrate.mjs'], {
@@ -683,7 +726,7 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
       env: { ...process.env, MIGRATION_DATABASE_URL: dbUrl, MIGRATIONS_DIR: directory },
     });
     expect(migrate(predecessor)).toContain(
-      `Migration complete: ${repoMigrationFiles.length - 1} new, 0 previously applied.`,
+      `Migration complete: ${openOnlyFiles.length - 1} new, 0 previously applied.`,
     );
 
     const client = new Client({ connectionString: dbUrl });
@@ -694,7 +737,7 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
       expect(before.some(row => row.filename === '054_phase4_caregiver_checkin.sql')).toBe(true);
       await assertFinding15SecurityDefinerPosture(client, getMigratorRole(dbUrl), finding15UnauthorizedRole);
 
-      expect(migrate(MIGRATIONS_DIR)).toContain(`APPLY ${phase4ReviewMigrationFile}`);
+      expect(migrate(openOnly)).toContain(`APPLY ${phase4ReviewMigrationFile}`);
       const after = await ledger();
       expect(after.filter(row => row.filename !== phase4ReviewMigrationFile)).toEqual(before);
       expect(after.find(row => row.filename === phase4ReviewMigrationFile)).toMatchObject({
@@ -702,13 +745,51 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
         checksum_origin: 'APPLIED',
       });
       await assertFinding15SecurityDefinerPosture(client, getMigratorRole(dbUrl), finding15UnauthorizedRole);
-      expect(migrate(MIGRATIONS_DIR)).toContain(
-        `Migration complete: 0 new, ${repoMigrationFiles.length} previously applied.`,
+      expect(await phase4ReviewCompletionApplied(client)).toBe(false);
+      expect((await client.query("SELECT to_regprocedure('app.complete_caregiver_case_review(text,text,bytea,text)') AS complete")).rows[0].complete).toBeNull();
+      expect(migrate(openOnly)).toContain(
+        `Migration complete: 0 new, ${openOnlyFiles.length} previously applied.`,
       );
       expect(await ledger()).toEqual(after);
     } finally {
       await client.end();
     }
+  });
+
+  it('applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP', async () => {
+    const { dbUrl } = await createTempDatabase('xsy_atom_review_076');
+    const predecessor = createTempMigrationDir();
+    const beforeFiles = repoMigrationFiles.filter(filename => filename !== phase4ReviewCompletionMigrationFile);
+    for (const filename of beforeFiles) copyFileSync(join(MIGRATIONS_DIR, filename), join(predecessor, filename));
+    const migrate = (directory: string) => execFileSync('node', ['scripts/db-migrate.mjs'], {
+      cwd: ROOT, encoding: 'utf8',
+      env: { ...process.env, MIGRATION_DATABASE_URL: dbUrl, MIGRATIONS_DIR: directory },
+    });
+    expect(migrate(predecessor)).toContain(`Migration complete: ${beforeFiles.length} new, 0 previously applied.`);
+    const client = new Client({ connectionString: dbUrl }); await client.connect();
+    try {
+      const ledger = async () => (await client.query('SELECT * FROM schema_migrations ORDER BY filename')).rows;
+      const sourceOwners = async () => (await client.query(`SELECT p.oid::regprocedure::text AS signature,pg_get_functiondef(p.oid) AS body
+        FROM pg_proc p WHERE p.oid IN ('app.propagate_downstream_dependency_review(uuid,uuid,jsonb)'::regprocedure,
+          'app.caregiver_review_source_index(uuid,uuid,jsonb)'::regprocedure,'app.bind_review_subject()'::regprocedure)
+        ORDER BY signature`)).rows;
+      const before = await ledger(); const owners = await sourceOwners();
+      expect(await phase4ReviewApplied(client)).toBe(true); expect(await phase4ReviewCompletionApplied(client)).toBe(false);
+      expect((await client.query("SELECT to_regprocedure('app.complete_caregiver_case_review(text,text,bytea,text)') AS writer")).rows[0].writer).toBeNull();
+      await assertFinding15SecurityDefinerPosture(client, getMigratorRole(dbUrl), finding15UnauthorizedRole);
+      const output = migrate(MIGRATIONS_DIR);
+      expect(output).toContain(`APPLY ${phase4ReviewCompletionMigrationFile}`);
+      expect(output).toContain(`Migration complete: 1 new, ${beforeFiles.length} previously applied.`);
+      const after = await ledger();
+      expect(after.filter(row => row.filename !== phase4ReviewCompletionMigrationFile)).toEqual(before);
+      expect(after.find(row => row.filename === phase4ReviewCompletionMigrationFile)).toMatchObject({
+        content_checksum: sha256(readFileSync(join(MIGRATIONS_DIR, phase4ReviewCompletionMigrationFile), 'utf8')), checksum_origin: 'APPLIED',
+      });
+      expect(await sourceOwners()).toEqual(owners);
+      await assertFinding15SecurityDefinerPosture(client, getMigratorRole(dbUrl), finding15UnauthorizedRole);
+      expect(migrate(MIGRATIONS_DIR)).toContain(`Migration complete: 0 new, ${repoMigrationFiles.length} previously applied.`);
+      expect(await ledger()).toEqual(after);
+    } finally { await client.end(); }
   });
 
   // ─── 2. Existing Database Upgrade ───

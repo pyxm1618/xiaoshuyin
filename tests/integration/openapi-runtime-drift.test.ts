@@ -60,6 +60,34 @@ describe('Runtime route status == generated OpenAPI status (MEDIUM-01)', () => {
       .post.requestBody.content['application/json'].schema.properties.response;
     expect(generic).toEqual({ type: 'object', propertyNames: { type: 'string' }, additionalProperties: {} });
   });
+  it('aligns the child confirmation query and optional Case version with the live route schema', async () => {
+    let versionsSchema: { querystring: { safeParse: (value: unknown) => { success: boolean } },
+      response: Record<number, { toJSONSchema: (options: { target: 'draft-2020-12' }) => any }> } | undefined;
+    const path = '/api/v1/cases/{id}/digital-use/contract/current/versions';
+    const app = await buildApp({
+      onRoute(route) {
+        if (route.method === 'GET' && route.url === path.replace('{id}', ':id')) {
+          versionsSchema = route.schema as typeof versionsSchema;
+        }
+      },
+    });
+    await app.ready();
+    try {
+      expect(versionsSchema).toBeDefined();
+      const query = versionsSchema!.querystring;
+      expect(query.safeParse({}).success).toBe(true);
+      expect(query.safeParse({ include: 'CHILD_CONFIRMATION_CONTEXT' }).success).toBe(true);
+      expect(query.safeParse({ include: ['CHILD_CONFIRMATION_CONTEXT', 'CHILD_CONFIRMATION_CONTEXT'] }).success).toBe(false);
+      expect(query.safeParse({ include: 'INVALID' }).success).toBe(false);
+      const runtime = versionsSchema!.response[200]!.toJSONSchema({ target: 'draft-2020-12' });
+      const contract = spec.components.schemas.PhoneUseContractCurrentVersionsResponse;
+      expect(runtime.required).toEqual(contract.required);
+      expect(runtime.properties.expectedCaseVersion).toEqual(contract.properties.expectedCaseVersion);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('Case operations stay mechanically aligned', async () => {
     const captured = new Map<string, string[]>();
 

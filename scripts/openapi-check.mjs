@@ -14,7 +14,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { execSync } from 'node:child_process';
 import { normalize } from './lib/openapi-normalize.mjs';
-import { compareReviewOpenApi } from './lib/review-openapi-equivalence.mjs';
+import { compareReviewCompleteOpenApi } from './lib/review-openapi-equivalence.mjs';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const GENERATED = join(ROOT, 'packages', 'generated', 'openapi.json');
@@ -82,6 +82,10 @@ const FROZEN_DOCS = [
   {
     label: '036-caregiver-case-closure',
     path: join(ROOT, 'specs', '036-caregiver-case-closure', 'contracts', 'case-closure-api.openapi.yaml'),
+  },
+  {
+    label: '037-case-recurrence',
+    path: join(ROOT, 'specs', '037-case-recurrence', 'contracts', 'case-recurrence-api.openapi.yaml'),
   },
   {
     label: '008-problem-formulation-core',
@@ -272,10 +276,11 @@ function compareSubset(frozen, generated, label, collidingSchemaNames, options =
     if (f.operationId !== g.operationId) {
       fail(`[${label}] ${key}: operationId differs (${f.operationId} vs ${g.operationId})`);
     }
-    if (label === '035-referral-foundation' && !equal(f.security, g.security)) {
+    const strictContract = label === '035-referral-foundation' || label === '037-case-recurrence';
+    if (strictContract && !equal(f.security, g.security)) {
       fail(`[${label}] ${key}: security differs`);
     }
-    if (label === '035-referral-foundation') {
+    if (strictContract) {
       for (const field of ['parameters', 'requestBody', 'responses']) {
         if (!equal(normalizeReferralContract(f[field], frozen), normalizeReferralContract(g[field], generated))) {
           fail(`[${label}] ${key}: strict ${field} contract differs`);
@@ -435,7 +440,10 @@ function main() {
   for (const doc of frozenDocs) {
     if (doc.label === 'phase4-caregiver-review-open-read') {
       let result;
-      try { result = compareReviewOpenApi(doc.spec, generated); } catch (error) { fail(error.message); }
+      try {
+        const total = Bun.YAML.parse(readFileSync(join(ROOT,'specs','phase4-caregiver-action-plan','contracts','caregiver-action-plan.openapi.yaml'),'utf-8'));
+        result = compareReviewCompleteOpenApi(doc.spec, total, generated);
+      } catch (error) { fail(error.message); }
       for (const op of result.operations) unionOps.add(op);
       for (const name of result.schemas) unionSchemas.add(name);
       console.log('Review Audit 1 acknowledged UUID/UTC pattern differences:', JSON.stringify(result.acknowledgedPatterns));

@@ -33,3 +33,12 @@ C3 covers controlled Staff Authority Grant, Revoke, Read and durable mutation au
 ## Acceptance Evidence
 
 The implementation PR must provide exact-head evidence for the task verification contracts, scope and ownership validation, and consumer regressions. All implementation acceptance remains pending.
+
+## R-01 Session validity when Grant and Revoke commit
+
+The [Owner decision in #394](https://github.com/pyxm1618/xiaoshuyin/issues/394#issuecomment-7584536055) clarifies only the existing C3 Grant and Revoke commands under V1-C34, V1 Technical Design §28.10 D8, P2-AUTH-010, and C3-01, C3-06 and C3-08. [Original handoff](https://github.com/pyxm1618/xiaoshuyin/pull/91#issuecomment-7558308224)
+
+- **C3-R01-01** After any waits inside the transaction, the server must confirm that the verified session is still valid at the last authorization check before allowing commit. Use the existing session expiry comparison. If the session has expired, return the existing `401 UNAUTHENTICATED` response and roll back the whole transaction. The assignment change, Business Audit event and new success receipt must have no durable effect. Passing the last check allows the transaction to complete. Response delay does not change the committed result.
+- **C3-R01-02** The same Staff operator can retry the original key and payload with a new valid session and current authority. A committed attempt returns its existing receipt without another mutation or audit. An attempt rolled back for expiry can complete once on retry. Reusing a committed key with a different payload follows the existing conflict contract.
+
+Acceptance covers both commands with a session valid at the last check and with a session that expires while the transaction waits. Check the HTTP result and the persisted assignment, Business Audit event and success receipt. For each command, check retry after rollback and replay after success with a new valid session, including the exact-payload conflict control.

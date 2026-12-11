@@ -13,6 +13,7 @@ import {
   phase4PlanActivationCaseEvents, phase4PlanActivationCommands,
   phase4CheckinApplied, phase4CheckinAuditEvents, phase4CheckinCommands,
   phase4ReviewApplied, phase4ReviewAuditEvents, phase4ReviewCommands,
+  phase4ReviewCompletionApplied, phase4ReviewCompletionAuditEvents, phase4ReviewCompletionCommands,
 } from '../setup/phase4-migration-inventory.js';
 
 const EXPECTED_AUDIT_EVENTS = [
@@ -216,6 +217,7 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
       ...EXPECTED_AUDIT_EVENTS, ...(planActivation ? phase4PlanActivationAuditEvents : []),
       ...(await phase4CheckinApplied(admin) ? phase4CheckinAuditEvents : []),
       ...(await phase4ReviewApplied(admin) ? phase4ReviewAuditEvents : []),
+      ...(await phase4ReviewCompletionApplied(admin) ? phase4ReviewCompletionAuditEvents : []),
       ...(await caregiverClosureApplied() ? ['CASE_CLOSED'] : []),
       ...(await referralApplied() ? REFERRAL_EVENTS : []),
     ]));
@@ -237,13 +239,18 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
       'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
       [goalResponsibilityMigration],
     );
+    const { rows: [recurrence] } = await admin.query<{ applied: boolean }>(
+      "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = '085_case_recurrence.sql') AS applied",
+    );
     expect(new Set(values)).toEqual(new Set([
       ...EXPECTED_COMMANDS,
+      ...(recurrence?.applied ? ['CASE_CREATE_RECURRENCE'] : []),
       ...(migration?.applied ? ['GOAL_RESPONSIBILITY_CONFIRM', 'GOAL_RESPONSIBILITY_RETRACT'] : []),
       ...(gatewayApplied ? ['CASE_SELECT_INTERVENTION', 'CASE_PROPOSE_PLAN'] : []),
       ...(planActivation ? phase4PlanActivationCommands : []),
       ...(await phase4CheckinApplied(admin) ? phase4CheckinCommands : []),
       ...(await phase4ReviewApplied(admin) ? phase4ReviewCommands : []),
+      ...(await phase4ReviewCompletionApplied(admin) ? phase4ReviewCompletionCommands : []),
       ...(await caregiverClosureApplied() ? ['CASE_CLOSE'] : []),
       ...(await referralApplied() ? REFERRAL_COMMANDS : []),
     ]));

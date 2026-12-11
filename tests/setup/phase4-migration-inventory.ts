@@ -36,6 +36,14 @@ const phase4BoundaryTable = 'plan_version_interventions';
 export const phase4ReviewMigrationFile = '073_phase4_caregiver_case_review.sql';
 export const phase4ReviewAuditEvents = ['CAREGIVER_REVIEW_OPENED'] as const;
 export const phase4ReviewCommands = ['CASE_OPEN_REVIEW'] as const;
+export const phase4ReviewCompletionMigrationFile = '076_phase4_caregiver_review_complete.sql';
+export const phase4ReviewCompletionAuditEvents = ['CAREGIVER_REVIEW_COMPLETED'] as const;
+export const phase4ReviewCompletionCommands = ['CASE_COMPLETE_REVIEW'] as const;
+export async function phase4ReviewCompletionApplied(client: CatalogReader): Promise<boolean> {
+  const { rows: [migration] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE filename=$1) AS applied', [phase4ReviewCompletionMigrationFile]);
+  return migration!.applied;
+}
 export async function phase4ReviewApplied(client: CatalogReader): Promise<boolean> {
   const { rows: [migration] } = await client.query<{ applied: boolean }>(
     'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename=$1) AS applied', [phase4ReviewMigrationFile],

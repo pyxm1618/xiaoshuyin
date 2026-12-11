@@ -23,6 +23,7 @@ import {
   phase4PlanActivationCaseEvents, phase4PlanActivationCommands,
   phase4CheckinApplied, phase4CheckinAuditEvents, phase4CheckinCommands,
   phase4ReviewApplied, phase4ReviewAuditEvents, phase4ReviewCommands,
+  phase4ReviewCompletionApplied, phase4ReviewCompletionAuditEvents, phase4ReviewCompletionCommands,
 } from '../setup/phase4-migration-inventory.js';
 
 const ADMIN_URL = process.env['TEST_ADMIN_DATABASE_URL']!;
@@ -449,6 +450,10 @@ async function assertUnionConstraints(
     "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = '083_case_caregiver_closure.sql') AS applied",
   );
   const closureEvents = closureMigration!.applied ? ['CASE_CLOSED'] : [];
+  const { rows: [recurrenceMigration] } = await client.query<{ applied: boolean }>(
+    "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = '085_case_recurrence.sql') AS applied",
+  );
+  const recurrenceApplied = recurrenceMigration?.applied === true;
 
   const { rows: [referralMigration] } = await client.query<{ applied: boolean }>(
     "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = '079_referral_foundation.sql') AS applied"
@@ -539,6 +544,7 @@ async function assertUnionConstraints(
     ...(planActivation ? phase4PlanActivationAuditEvents : []),
     ...(await phase4CheckinApplied(client) ? phase4CheckinAuditEvents : []),
     ...(reviewApplied ? phase4ReviewAuditEvents : []),
+    ...(await phase4ReviewCompletionApplied(client) ? phase4ReviewCompletionAuditEvents : []),
     ...closureEvents,
     ...(referralApplied ? REFERRAL_EVENTS : []),
     ...(includeSlice17
@@ -630,7 +636,9 @@ async function assertUnionConstraints(
     ...(planActivation ? phase4PlanActivationCommands : []),
     ...(await phase4CheckinApplied(client) ? phase4CheckinCommands : []),
     ...(reviewApplied ? phase4ReviewCommands : []),
+    ...(await phase4ReviewCompletionApplied(client) ? phase4ReviewCompletionCommands : []),
     ...(closureMigration!.applied ? ['CASE_CLOSE'] : []),
+    ...(recurrenceApplied ? ['CASE_CREATE_RECURRENCE'] : []),
     ...(referralApplied ? REFERRAL_COMMANDS : []),
     ...(includeSlice17
       ? [
@@ -679,6 +687,7 @@ async function assertUnionConstraints(
     expect(keyRepresentation).not.toContain("'DIGITAL_USE_NODE_RESPONSE'");
   }
   if (closureMigration!.applied) expect(keyRepresentation).toContain("'CASE_CLOSE'");
+  expect(literalsOf(keyRepresentation).includes('CASE_CREATE_RECURRENCE')).toBe(recurrenceApplied);
   expect(keyRepresentation).toContain('idempotency_key_bytes IS NOT NULL');
 }
 

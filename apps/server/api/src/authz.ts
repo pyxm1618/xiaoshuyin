@@ -24,7 +24,7 @@ import {
   type SafetyResolutionFact,
 } from '@xiaoshuyin/authorization';
 import { getFamilyById, isFamilyMember, type ParticipationRow, type PhoneUseContractVersionRow } from '@xiaoshuyin/domain';
-import { getComplianceProfile } from '@xiaoshuyin/compliance';
+import { getComplianceProfile, hasKnownAgeAuthority } from '@xiaoshuyin/compliance';
 import { toHttpError } from './plugins/error-handler.js';
 
 export interface FamilyActionRequest {
@@ -92,13 +92,15 @@ async function readFacts(
     };
   }
 
-  const needsAgeBand =
+  const recurrence = req.action === 'CASE_CREATE_RECURRENCE';
+  const needsAgeBand = recurrence ||
     req.action === 'GUARDIAN_CONSENT_REQUEST' ||
     req.action === 'GUARDIAN_CONSENT_GRANT' ||
     req.action === 'CASE_SELECT_INTERVENTION' ||
     req.action === 'CASE_PROPOSE_PLAN' ||
     req.action === 'CASE_CONFIRM_PLAN' ||
     req.action === 'CASE_RECORD_EXECUTION' || req.action === 'CASE_OPEN_REVIEW' ||
+    req.action === 'CASE_COMPLETE_REVIEW' ||
     req.action === 'CASE_CLOSE';
 
   const family = await getFamilyById(tx, req.familyId);
@@ -112,8 +114,9 @@ async function readFacts(
   return {
     membership,
     familyCreatedByPersonId: family?.created_by_person_id ?? null,
-    actorAgeBand: profile && (req.action !== 'CASE_CLOSE' ||
-      (!profile.minor_mode && profile.verified_source && profile.effective_at <= new Date()))
+    actorAgeBand: profile && (req.action !== 'CASE_CLOSE' && !recurrence ||
+      (!profile.minor_mode && profile.verified_source && profile.effective_at <= new Date() && (!recurrence ||
+        hasKnownAgeAuthority({ ageBand: profile.age_band, verifiedSource: profile.verified_source }))))
       ? (profile.age_band as AuthorizeFacts['actorAgeBand']) : null,
     guardianPersonId: req.guardianPersonId ?? null,
     targetIsFamilyMember,
