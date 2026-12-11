@@ -362,7 +362,24 @@ export function createRerankerTransport(
           throw lastError;
         }
 
+        if (deps.sleep !== undefined) {
+          await sleepFn(config.retryBackoffMs);
+          continue;
+        }
+
+        const earliestRetryAt = performance.now() + config.retryBackoffMs;
+        const latestRetryAt = deadline - config.attemptTimeoutMs;
         await sleepFn(config.retryBackoffMs);
+        let wokeAt = performance.now();
+        // A native timer can wake early. Wait out the remainder while a full attempt still fits.
+        while (wokeAt < earliestRetryAt) {
+          const remainingBackoffMs = Math.ceil(earliestRetryAt - wokeAt);
+          if (wokeAt + remainingBackoffMs > latestRetryAt) {
+            throw lastError;
+          }
+          await sleepFn(remainingBackoffMs);
+          wokeAt = performance.now();
+        }
       }
 
       throw (
