@@ -5253,7 +5253,7 @@
   "tests/integration/identity-binding-session.test.ts": { "sourceSha256": "9161263f78622cfba9a7facd66d73a0909e172db67e10762cc481d73693005f3", "cases": [
     ["session exchange","is generic before commit and issues the ordinary session after commit"]
   ] },
-  "tests/integration/identity-binding-slice4-e2e.test.ts": { "sourceSha256": "d2a6f94be691565e6b4456b626f50c4449f606fc45e521d10fc1bf74b9dad312", "cases": [
+  "tests/integration/identity-binding-slice4-e2e.test.ts": { "sourceSha256": "bc856de3d202e0f2170d4487bad8fc99c6db068e6eac217c4764db0168a74b0f", "cases": [
     ["REM2-006 — Gate 2 production invitation concurrency barrier","holds the Slice 4 invitation row lock through the final binding commit"],
     ["T122 — full Case C E2E: invitation -> binding -> explicit accept","binds a real invited Person and leaves participation PENDING until Slice 4 accept"],
     ["T123 — joint binding / participation state acceptance","COMMITTED binding still requires explicit accept (no silent participation grant)"],

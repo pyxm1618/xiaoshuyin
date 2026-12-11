@@ -17,7 +17,7 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { auth, loginWithLabel } from '../setup/api.js';
+import { auth, createFamily, loginWithLabel } from '../setup/api.js';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { Slice4InvitationPort } from '../../apps/server/api/src/identity-binding/invitation-slice4-adapter.js';
@@ -432,6 +432,9 @@ it('discovers only current own ACTIVE IDs after a Case C child logs in again, th
   expect(sessionToken).not.toBe(oldToken);
 
   const unrelated = await loginWithLabel(h.app, `self-active-other-${randomUUID()}`);
+  const unrelatedFamily = await createFamily(h.app, unrelated.token, 'self-active-other-family');
+  expect(unrelatedFamily.statusCode).toBe(201);
+  expect(unrelatedFamily.json().id).not.toBe(c.fixture.familyId);
   const peer = await addBoundAdultNonManagerToFamily(h, c.fixture.familyId, 'self-active-peer');
   for (const token of [c.fixture.manager.token, unrelated.token, peer.token]) {
     const result = await request(discovery, token);
