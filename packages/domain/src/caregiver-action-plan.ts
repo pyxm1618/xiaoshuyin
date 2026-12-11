@@ -360,6 +360,20 @@ export async function readCaregiverDraftSelection(tx: PoolClient, scope: {
   return rows[0] ?? null;
 }
 
+export async function readActiveCaregiverPlanId(tx: PoolClient, scope: {
+  caseId: string;
+  familyId: string;
+  personId: string;
+}): Promise<string | null> {
+  const { rows: [plan] } = await tx.query<{ id: string }>(
+    `SELECT id FROM plan_versions
+      WHERE case_id=$1 AND family_id=$2 AND owner_person_id=$3
+        AND plan_format='ACTION_PLAN' AND status='ACTIVE' AND review_state='CURRENT'`,
+    [scope.caseId, scope.familyId, scope.personId],
+  );
+  return plan?.id ?? null;
+}
+
 export async function latestCaregiverDraftVersion(tx: PoolClient, scope: {
   caseId: string;
   familyId: string;
