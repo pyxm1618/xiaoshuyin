@@ -1437,7 +1437,7 @@
     ["Slice 8 single authoritative implementation (static)","keeps the canonical Family -> Case -> Problem Formulation lock order"],
     ["Slice 8 single authoritative implementation (static)","public commands keep owning the RLS transaction and delegate to the core"]
   ] },
-  "tests/architecture/referral-boundary.test.ts": { "sourceSha256": "1888a000156e8b156c48e53a2569b964236e45d0e8a907f68afca03ef921b162", "cases": [
+  "tests/architecture/referral-boundary.test.ts": { "sourceSha256": "2a71790086fdf98c270a9b3d746c830513289a8d36f7a5b2368cad031a6ea205", "cases": [
     ["Referral domain export boundary (T3504)","declares the transition graph exactly once"],
     ["Referral domain export boundary (T3504)","exports all six frozen command entrypoints"],
     ["Referral domain export boundary (T3504)","exports no low-level persistence writer"],
@@ -3451,7 +3451,8 @@
     ["Provenance (T033/T034)","different source coexists (no supersede)"],
     ["Provenance (T033/T034)","same source supersedes old RECORDED row"]
   ] },
-  "tests/domain/referral.test.ts": { "sourceSha256": "4186394aab2980fbc3e1abf7d850e99b24fa3a5a7f377251f9c14ba5face2f9c", "cases": [
+  "tests/domain/referral.test.ts": { "sourceSha256": "adfa0255871df631f634ff66d908c1743d9dfc9fe9b81faed518212f2a30a084", "cases": [
+    ["Referral authorization seam (T3505)","allows assigned Staff reads only on the exact Case with a read-only selector"],
     ["Referral authorization seam (T3505)","allows the exact family manager for all four family actions"],
     ["Referral authorization seam (T3505)","allows verified Staff EXCEPTION_SUPPORT without household membership"],
     ["Referral authorization seam (T3505)","denies Staff actions without a verified exact-Case fact"],
@@ -5524,7 +5525,7 @@
     ["OpenAPI semantic normalizer (T097)","keeps const-only, nullable+const and a true null union pairwise distinct"],
     ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "d79986be561626c67b9fdcb86299fc967471613ff8ce4c57921bdf9a7675b6dc", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "c31edb310763aa8d7800e13234b43694164ae9ab2d552ce3f209b0ac2470a5c5", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],
@@ -5981,13 +5982,14 @@
     ["Phase 5 / Production Readiness E — Startup & WeChat fail-closed boundary","keeps WeChat login strictly fail-closed on upstream failure in production"],
     ["Phase 5 / Production Readiness E — Startup & WeChat fail-closed boundary","matches Dockerfile runner Node patch version with root package.json and CI baseline"]
   ] },
-  "tests/integration/referral-openapi.test.ts": { "sourceSha256": "ac5e863be2ae534caf1cd9d5e0d710574eee8f59e10a0c3383adccd78df5a7bf", "cases": [
+  "tests/integration/referral-openapi.test.ts": { "sourceSha256": "9b1ddfc2bd5a99f62f9dbd7c4b239824cb50baf95d3cea981c0ef958a7c975cb", "cases": [
     ["Slice 35 Referral route surface","binds each Staff route to its strict locator schema and response statuses"],
     ["Slice 35 Referral route surface","declares only strict bodies and the frozen response statuses"],
-    ["Slice 35 Referral route surface","registers exactly the seven frozen operations"],
-    ["Slice 35 Referral route surface","uses strict Staff schemas without prescribing attempt counts"]
+    ["Slice 35 Referral route surface","registers the seven existing operations and the assigned Staff GET"],
+    ["Slice 35 Referral route surface","uses strict Staff schemas without prescribing attempt counts"],
+    ["Slice 35 Referral route surface","validates the assigned Staff response as strict four-field work items"]
   ] },
-  "tests/integration/referral.test.ts": { "sourceSha256": "3608856ba477800a3e11362227a1cea863551e8e3e0abcd96c3f5f69dbe5918b", "cases": [
+  "tests/integration/referral.test.ts": { "sourceSha256": "01fca1ac06e589100170af5024eca7ec4b9029d13abc815345c6d781bc93ef61", "cases": [
     ["Slice 35 Group I user Referral HTTP","allows a currently admitted Referral while Safety Hold keeps the Case unchanged"],
     ["Slice 35 Group I user Referral HTTP","creates, reads, accepts and declines with truthful receipts and ETags"],
     ["Slice 35 Group I user Referral HTTP","decline remains lawful after refusal and does not resurrect or duplicate events"],
@@ -6146,10 +6148,10 @@
     ["C3 Staff Assignment Control Plane","serializes live GLOBAL revoke with ResolveRisk in either order"],
     ["C3 Staff Assignment Control Plane","validates graph, identity, vocabulary, scope and window; replays exact operations and audits only actual mutations"]
   ] },
-  "tests/integration/staff-authority-routes.test.ts": { "sourceSha256": "be71cd271196d89133780a4ea9e7fd2e87413d852ee3ea3a4ac685d881a0bd29", "cases": [
+  "tests/integration/staff-authority-routes.test.ts": { "sourceSha256": "a6803fd14347a12115054be906670d6cfe6d0cb454480f5e9c915398f00bc5a0", "cases": [
     ["C3 production Staff routes","grants and revokes through buildApp, preserving exact replay, audit and CASE parent semantics"],
     ["C3 production Staff routes","projects only the current Account’s active Staff assignments"],
-    ["C3 production Staff routes","registers the three C3 and three Referral Staff operations with matching OpenAPI schemas"],
+    ["C3 production Staff routes","registers the three C3 and four Referral Staff operations with matching OpenAPI schemas"],
     ["C3 production Staff routes","requires a current session for GRANT commit and replay"],
     ["C3 production Staff routes","requires a current session for REVOKE commit and replay"],
     ["C3 production Staff routes","requires an authenticated session and current SERVICE_CONTROL for both mutations"]

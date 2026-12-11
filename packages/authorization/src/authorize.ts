@@ -64,6 +64,7 @@ export type Action =
   // actions never derive authority from household membership.
   | 'REFERRAL_READ' | 'REFERRAL_CREATE'
   | 'REFERRAL_ACCEPT' | 'REFERRAL_DECLINE'
+  | 'REFERRAL_STAFF_READ'
   | 'REFERRAL_RECORD_CONTACTED' | 'REFERRAL_RECORD_CONNECTED'
   | 'REFERRAL_MARK_UNREACHABLE';
 
@@ -298,7 +299,7 @@ const REGISTERED_ACTIONS: Action[] = [
   'IDENTITY_BINDING_STATUS_SELF', 'IDENTITY_BINDING_SESSION_EXCHANGE',
   'IDENTITY_BINDING_CONFIRMER_LIST', 'IDENTITY_BINDING_SECOND_PARTY_DECIDE',
   'REFERRAL_READ', 'REFERRAL_CREATE', 'REFERRAL_ACCEPT', 'REFERRAL_DECLINE',
-  'REFERRAL_RECORD_CONTACTED', 'REFERRAL_RECORD_CONNECTED',
+  'REFERRAL_STAFF_READ', 'REFERRAL_RECORD_CONTACTED', 'REFERRAL_RECORD_CONNECTED',
   'REFERRAL_MARK_UNREACHABLE',
 ];
 
@@ -362,6 +363,7 @@ const REFERRAL_FAMILY_ACTIONS: Action[] = [
 ];
 
 const REFERRAL_STAFF_ACTIONS: Action[] = [
+  'REFERRAL_STAFF_READ',
   'REFERRAL_RECORD_CONTACTED',
   'REFERRAL_RECORD_CONNECTED',
   'REFERRAL_MARK_UNREACHABLE',
@@ -817,7 +819,9 @@ function decideReferralAction(
     if (input.resource.type !== 'REFERRAL') return deny('NOT_EXCEPTION_SUPPORT');
     if (
       !input.resource.familyId ||
-      !input.resource.referralId ||
+      (input.action === 'REFERRAL_STAFF_READ'
+        ? input.resource.referralId !== undefined
+        : !input.resource.referralId) ||
       input.resource.caseId !== input.case.caseId
     ) {
       return deny('REFERRAL_CONTEXT_REQUIRED');

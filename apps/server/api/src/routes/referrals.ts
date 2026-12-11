@@ -13,11 +13,13 @@ import {
   ReferralCommandRequest,
   ReferralListResponse,
   ReferralReceiptResponse,
+  StaffReferralWorkItemsResponse,
   StaffReferralConnectedRequest,
   StaffReferralContactedRequest,
   StaffReferralUnreachableRequest,
 } from '../../../../../packages/contracts/src/referral-schemas.js';
 import { verifyToken } from '../auth/session-token.js';
+import { isBrokenClientError } from '../db/tx.js';
 import { readIdempotencyKey } from '../idempotency.js';
 import { toHttpError } from '../plugins/error-handler.js';
 import {
@@ -25,6 +27,7 @@ import {
   createReferralForCase,
   declineReferralForCase,
   listReferrals,
+  listStaffCaseReferrals,
   recordStaffReferralDecision,
   type ReferralServiceDeps,
   type ReferralServiceActor,
@@ -100,6 +103,48 @@ export function registerReferralRoutes(
     reply.header('Cache-Control', 'no-store');
     await app.authenticate(req);
   }
+
+  function rethrowStaffReadFailure(error: unknown): never {
+    if (isBrokenClientError(error) || (
+      error instanceof Error && 'code' in error && error.code === 'ECONNREFUSED'
+    )) {
+      throw httpError('DEPENDENCY_UNAVAILABLE');
+    }
+    throw error;
+  }
+
+  app.get('/api/v1/staff/cases/:id/referrals', {
+    exposeHeadRoute: false,
+    onRequest: async (req, reply) => {
+      try {
+        await authenticateReferral(req, reply);
+      } catch (error) {
+        rethrowStaffReadFailure(error);
+      }
+    },
+    schema: {
+      operationId: 'listStaffCaseReferrals',
+      tags: CASE_TAG,
+      security: BEARER_SECURITY,
+      params: CaseIdParams,
+      response: {
+        200: StaffReferralWorkItemsResponse,
+        401: UnauthenticatedError,
+        404: ErrorSchema,
+        422: ErrorSchema,
+        500: InternalError,
+        503: ErrorSchema,
+      },
+    },
+  }, async (req, reply) => {
+    try {
+      const actor = actorOf(req, sessionSecret);
+      const caseId = (req.params as { id: string }).id.toLowerCase();
+      return send(reply, await listStaffCaseReferrals(pool, { actor, caseId }));
+    } catch (error) {
+      rethrowStaffReadFailure(error);
+    }
+  });
 
   const staffRoutes = [
     { path: 'contacted', operationId: 'recordReferralContacted', schema: StaffReferralContactedRequest },

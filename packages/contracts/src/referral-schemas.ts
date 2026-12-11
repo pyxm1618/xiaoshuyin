@@ -59,6 +59,16 @@ export const ReferralReceiptResponse = z.strictObject({
   recordedAt: z.iso.datetime(),
 });
 
+export const StaffReferralWorkItemsResponse = z.strictObject({
+  caseId: UUID,
+  items: z.array(z.strictObject({
+    referralId: UUID,
+    status: z.enum(['ACCEPTED', 'CONTACTED']),
+    version: POSITIVE_INT,
+    recordedAt: z.iso.datetime(),
+  })),
+});
+
 const ReferralResourceProjection = z.discriminatedUnion('availability', [
   z.strictObject({
     resourceId: UUID,

@@ -23,6 +23,7 @@ import {
   getReferral,
   hashPayload,
   listReferralsForCase,
+  listStaffReferralWorkItems,
   lockFamilyForPrimaryDecision,
   lockIdempotencyKey,
   lockFamilyMemberForRead,
@@ -46,13 +47,14 @@ import {
 } from '@xiaoshuyin/domain';
 import {
   ReferralReceiptResponse,
+  StaffReferralWorkItemsResponse,
   type ReferralReceiptResponseValue,
 } from '../../../../../packages/contracts/src/referral-schemas.js';
 import type { AuthorizedCaseReadContext } from '../auth/case-read-release.js';
 import { hasAuthenticatedSessionAuthority } from '../auth/account-authority.js';
 import { assertIdentityContextMatches, setFamilyContext, withIdentityTransaction } from '../db/tx.js';
 import { requireCurrentFamily } from '../family-context.js';
-import { requireFamilyAction } from '../authz.js';
+import { decideFamilyAction, requireFamilyAction } from '../authz.js';
 import type { CommandOutcome } from '../idempotency.js';
 import { toHttpError } from '../plugins/error-handler.js';
 
@@ -603,6 +605,83 @@ function matchesOccurrence(
     Date.parse(proof.occurredAt) <= now;
 }
 
+async function resolveStaffReferralContext(tx: pg.PoolClient, input: ReferralCaseInput, checkSessionTime = false) {
+  const { accountId, personId } = input.actor;
+  await assertIdentityContextMatches(tx, { accountId, personId, purpose: 'SELF_IDENTITY' });
+  const account = await getAccountById(tx, accountId, 'FOR SHARE');
+  const person = await lockPersonForReadNowait(tx, personId);
+  if (!account || !person || person.account_id !== accountId ||
+      !hasAuthenticatedSessionAuthority(
+        { status: account.status, sessionEpoch: account.session_epoch }, input.actor.sessionEpoch,
+      )) {
+    throw httpError('UNAUTHENTICATED');
+  }
+  if (checkSessionTime && (await sampleDatabaseReleaseClock(tx)).releaseAt.getTime() >= input.actor.expiresAt) {
+    throw httpError('UNAUTHENTICATED');
+  }
+  await tx.query('SELECT app.set_identity_context($1, $2)', [accountId, STAFF_REFERRAL_PURPOSE]);
+  const context = await createProductionExceptionSupportSource(tx).resolve({
+    accountId, personId, caseId: input.caseId,
+  });
+  if (context.status === 'DENIED') throw httpError('CASE_NOT_FOUND');
+  if (context.status === 'UNAVAILABLE') throw httpError('DEPENDENCY_UNAVAILABLE');
+  return context;
+}
+
+export async function listStaffCaseReferrals(
+  pool: pg.Pool,
+  input: ReferralCaseInput,
+): Promise<ReferralServiceResult> {
+  const { accountId, personId } = input.actor;
+  try {
+    const result = await withIdentityTransaction(pool, { accountId, purpose: 'SELF_IDENTITY' }, async (tx) => {
+      const context = await resolveStaffReferralContext(tx, input, true);
+      const scope = { caseId: context.caseId, familyId: context.familyId };
+      const authorizeRead = async (authority: typeof context) => {
+        const decision = await decideFamilyAction(tx, {
+          accountId, personId, ...scope, action: 'REFERRAL_STAFF_READ',
+          purpose: STAFF_REFERRAL_PURPOSE, householdContext: false,
+          resource: { type: 'REFERRAL', ...scope },
+          referralExceptionSupport: { ...authority, verified: true, capability: 'EXCEPTION_SUPPORT' },
+        });
+        if (decision.decision !== 'ALLOW') throw httpError('CASE_NOT_FOUND');
+      };
+
+      await authorizeRead(context);
+      const items = await listStaffReferralWorkItems(tx, scope);
+      const body = StaffReferralWorkItemsResponse.parse({ caseId: scope.caseId, items });
+
+      const latest = await createProductionExceptionSupportSource(tx).resolve({
+        accountId, personId, caseId: scope.caseId,
+      });
+      const clock = await sampleDatabaseReleaseClock(tx);
+      if (clock.releaseAt.getTime() >= input.actor.expiresAt) throw httpError('UNAUTHENTICATED');
+      if (latest.status === 'UNAVAILABLE') throw httpError('DEPENDENCY_UNAVAILABLE');
+      if (latest.status !== 'VERIFIED' || latest.assignmentId !== context.assignmentId ||
+          latest.caseId !== scope.caseId || latest.familyId !== scope.familyId) {
+        throw httpError('CASE_NOT_FOUND');
+      }
+      await authorizeRead(latest);
+      const result: ScopedReferralResult = {
+        status: 200, etag: null, body,
+        staffAuthorityExpiresAt: Math.min(
+          context.validUntil?.getTime() ?? Infinity, latest.validUntil?.getTime() ?? Infinity,
+        ),
+      };
+      assertReleaseTime(input.actor, result, (await sampleDatabaseReleaseClock(tx)).releaseAt.getTime());
+      return result;
+    });
+    assertReleaseTime(input.actor, result, Date.now());
+    return { status: result.status, etag: result.etag, body: result.body };
+  } catch (error) {
+    if (error instanceof Error && 'code' in error) {
+      if (error.code === '42501') throw httpError('CASE_NOT_FOUND');
+      if (error.code === '55P03') throw httpError('DEPENDENCY_UNAVAILABLE', 'Referral authority is busy');
+    }
+    throw error;
+  }
+}
+
 export async function recordStaffReferralDecision(
   pool: pg.Pool,
   input: ReferralTransitionInput & StaffReferralDecision,
@@ -612,21 +691,7 @@ export async function recordStaffReferralDecision(
   const { action, status, outcome } = STAFF_REFERRAL_COMMANDS[input.command];
   try {
     const result = await withIdentityTransaction(pool, { accountId, purpose: 'SELF_IDENTITY' }, async (tx) => {
-      await assertIdentityContextMatches(tx, { accountId, personId, purpose: 'SELF_IDENTITY' });
-      const account = await getAccountById(tx, accountId, 'FOR SHARE');
-      const person = await lockPersonForReadNowait(tx, personId);
-      if (!account || !person || person.account_id !== accountId ||
-          !hasAuthenticatedSessionAuthority(
-            { status: account.status, sessionEpoch: account.session_epoch }, input.actor.sessionEpoch,
-          )) {
-        throw httpError('UNAUTHENTICATED');
-      }
-      await tx.query('SELECT app.set_identity_context($1, $2)', [accountId, STAFF_REFERRAL_PURPOSE]);
-      const context = await createProductionExceptionSupportSource(tx).resolve({
-        accountId, personId, caseId: input.caseId,
-      });
-      if (context.status === 'DENIED') throw httpError('CASE_NOT_FOUND');
-      if (context.status === 'UNAVAILABLE') throw httpError('DEPENDENCY_UNAVAILABLE');
+      const context = await resolveStaffReferralContext(tx, input);
       const scope = { caseId: context.caseId, familyId: context.familyId, referralId: input.referralId };
       await requireFamilyAction(tx, {
         accountId, personId, familyId: scope.familyId, caseId: scope.caseId,

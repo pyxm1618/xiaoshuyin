@@ -15,7 +15,7 @@ import {
 import { z } from 'zod';
 import {
   CreateReferralRequest, ReferralCommandRequest, ReferralListResponse, ReferralReceiptResponse,
-  StaffReferralConnectedRequest, StaffReferralContactedRequest, StaffReferralUnreachableRequest,
+  StaffReferralWorkItemsResponse, StaffReferralConnectedRequest, StaffReferralContactedRequest, StaffReferralUnreachableRequest,
 } from '../../../../packages/contracts/src/referral-schemas.js';
 import { A1001Response, CompleteDigitalUseNodeRequest } from '../../../../packages/contracts/src/digital-use-assessment-schemas.js';
 import {
@@ -427,6 +427,22 @@ export function buildOpenApiDocument() {
     },
     [`${referralPath}/{referralId}/accept`]: { post: referralMutation('acceptReferral', ReferralCommandRequest) },
     [`${referralPath}/{referralId}/decline`]: { post: referralMutation('declineReferral', ReferralCommandRequest) },
+    '/api/v1/staff/cases/{id}/referrals': {
+      get: {
+        tags: ['case'],
+        operationId: 'listStaffCaseReferrals',
+        security: [{ bearerAuth: [] }],
+        parameters: [paramRef('CaseId')],
+        responses: {
+          '200': jsonResponse('Assigned Staff Referral work items', toJsonSchema(StaffReferralWorkItemsResponse)),
+          '401': referralErrors['401'],
+          '404': referralErrors['404'],
+          '422': referralErrors['422'],
+          '500': referralErrors['500'],
+          '503': referralErrors['503'],
+        },
+      },
+    },
     '/api/v1/staff/cases/{id}/referrals/{referralId}/contacted': {
       post: referralMutation('recordReferralContacted', StaffReferralContactedRequest),
     },

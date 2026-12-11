@@ -42,6 +42,7 @@ const ALLOWED_EXPORTS = new Set<string>([
   'createProductionExceptionSupportSource',
   'readReferralHandoffReference',
   'listReferralsForCase',
+  'listStaffReferralWorkItems',
   'getReferral',
 ]);
 
