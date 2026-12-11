@@ -1084,6 +1084,20 @@ describe('Slice 24 current Case admission', () => {
             );
             rerankExpiry = row.cutoff;
           };
+          // Complete the retry backoff on the same test clock so a native early
+          // wake cannot end the transport budget before the permission check.
+          const scheduleTimeout = globalThis.setTimeout;
+          let retryTimerScheduled = false;
+          const retryTimer = vi.spyOn(globalThis, 'setTimeout').mockImplementation((callback, delay, ...args) => {
+            if (clockOffset === 0 || retryTimerScheduled || delay !== 1_000) {
+              return scheduleTimeout(callback, delay, ...args);
+            }
+            retryTimerScheduled = true;
+            return scheduleTimeout(() => {
+              clockOffset += delay;
+              callback(...args);
+            }, 0);
+          });
           const beforeRetry = rerankHttp.mock.calls.length;
           rerankHttp.mockImplementationOnce(async () => {
             clockOffset = 11_100;
@@ -1091,8 +1105,10 @@ describe('Slice 24 current Case admission', () => {
           });
           try {
             await expect(retrieve()).rejects.toMatchObject({ code: 'DENIED', message: 'RERANK_PERMISSION_WINDOW_EXPIRED' });
+            expect(retryTimerScheduled).toBe(true);
             expect(rerankHttp).toHaveBeenCalledTimes(beforeRetry + 1);
           } finally {
+            retryTimer.mockRestore();
             clock.mockRestore();
             outsideRerankPermission = undefined;
             rerankExpiry = expiry;

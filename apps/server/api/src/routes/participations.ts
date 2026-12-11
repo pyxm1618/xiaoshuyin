@@ -1,7 +1,7 @@
 /**
  * Slice 4 — Case Participant Core routes.
  *
- * Exactly six operations. Routes orchestrate only; all case_participants SQL
+ * Routes orchestrate participation operations. All case_participants SQL
  * lives in packages/domain/src/participants.ts.
  */
 import type { FastifyInstance, FastifyReply } from 'fastify';
