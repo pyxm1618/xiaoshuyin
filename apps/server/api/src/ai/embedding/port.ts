@@ -461,10 +461,26 @@ export function createEmbeddingProviderPort(
             retryAfter !== null ? 'RETRY_AFTER_EXCEEDS_BUDGET' : 'DEADLINE_EXCEEDED',
           );
         }
-        try {
-          await sleep(delay, signal);
-        } catch {
-          return finishFailure({ errorClass: 'TERMINAL', errorCode: 'ABORTED' }, 'CANCELLED');
+        // Use a monotonic lower bound for the native timer while keeping the caller's
+        // clock in charge of the deadline and the caller's injected sleep unchanged.
+        const retryNotBefore = deps.sleep === undefined ? performance.now() + delay : null;
+        let waitMs = delay;
+        while (true) {
+          try {
+            await sleep(waitMs, signal);
+          } catch {
+            return finishFailure({ errorClass: 'TERMINAL', errorCode: 'ABORTED' }, 'CANCELLED');
+          }
+          if (retryNotBefore === null) break;
+          if (signal?.aborted) {
+            return finishFailure({ errorClass: 'TERMINAL', errorCode: 'ABORTED' }, 'CANCELLED');
+          }
+          const waitRemaining = retryNotBefore - performance.now();
+          if (waitRemaining <= 0) break;
+          if (waitRemaining >= deadline - now()) {
+            return finishFailure({ errorClass: 'TERMINAL', errorCode: 'DEADLINE_EXCEEDED' }, 'DEADLINE_EXCEEDED');
+          }
+          waitMs = Math.ceil(waitRemaining);
         }
       }
     },
