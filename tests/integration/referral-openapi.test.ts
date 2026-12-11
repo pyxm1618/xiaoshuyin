@@ -7,6 +7,7 @@ import { buildApp } from '../../apps/server/api/src/app.js';
 import {
   StaffReferralContactedRequest,
   StaffReferralConnectedRequest,
+  StaffReferralWorkItemsResponse,
   StaffReferralUnreachableRequest,
 } from '../../packages/contracts/src/referral-schemas.js';
 
@@ -52,9 +53,10 @@ describe('Slice 35 Referral route surface', () => {
     await app.close();
   });
 
-  it('registers exactly the seven frozen operations', () => {
+  it('registers the seven existing operations and the assigned Staff GET', () => {
     expect([...routes.keys()].sort()).toEqual([
       'GET /api/v1/cases/:id/referrals',
+      'GET /api/v1/staff/cases/:id/referrals',
       'POST /api/v1/cases/:id/referrals',
       'POST /api/v1/cases/:id/referrals/:referralId/accept',
       'POST /api/v1/cases/:id/referrals/:referralId/decline',
@@ -69,10 +71,26 @@ describe('Slice 35 Referral route surface', () => {
       'createReferral',
       'declineReferral',
       'listCaseReferrals',
+      'listStaffCaseReferrals',
       'markReferralUnreachable',
       'recordReferralConnected',
       'recordReferralContacted',
     ]);
+  });
+
+  it('validates the assigned Staff response as strict four-field work items', () => {
+    const route = routes.get('GET /api/v1/staff/cases/:id/referrals');
+    expect(route?.response['200']).toBe(StaffReferralWorkItemsResponse);
+    expect(Object.keys(route?.response ?? {}).sort()).toEqual(['200', '401', '404', '422', '500', '503']);
+    const id = '11111111-1111-4111-8111-111111111111';
+    const item = { referralId: id, status: 'ACCEPTED', version: 2, recordedAt: '2026-12-11T00:00:00.000Z' };
+    const parses = (entry: unknown) => StaffReferralWorkItemsResponse.safeParse({ caseId: id, items: [entry] }).success;
+    expect(parses(item)).toBe(true);
+    expect(parses({ ...item, status: 'CONTACTED' })).toBe(true);
+    expect(parses({ ...item, displayName: 'Synthetic name' })).toBe(false);
+    expect(parses({ ...item, status: 'CONNECTED' })).toBe(false);
+    expect(parses({ ...item, version: 2147483648 })).toBe(false);
+    expect(StaffReferralWorkItemsResponse.safeParse({ caseId: id, items: [], authority: 'staff' }).success).toBe(false);
   });
 
   it('binds each Staff route to its strict locator schema and response statuses', () => {

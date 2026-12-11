@@ -284,6 +284,25 @@ describe('Referral authorization seam (T3505)', () => {
     }
   });
 
+  it('allows assigned Staff reads only on the exact Case with a read-only selector', () => {
+    const resource = { type: 'REFERRAL', familyId: FAMILY, caseId: CASE } as const;
+    const read = (over: Partial<AuthInput> = {}) =>
+      authorize(staffInput({ action: 'REFERRAL_STAFF_READ', resource, ...over }));
+
+    expect(read()).toMatchObject({ decision: 'ALLOW', basis: { membership: false, authority: 'EXCEPTION_SUPPORT' } });
+    for (const over of [
+      { family: { familyId: FAMILY } },
+      { resource: { ...resource, referralId: REFERRAL } },
+      { resource: { ...resource, familyId: OTHER_FAMILY } },
+      { resource: { ...resource, caseId: OTHER_CASE } },
+      { purpose: 'FAMILY_MANAGEMENT' },
+      { facts: householdFacts({ referralExceptionSupport: { ...staffFact, capability: 'SAFETY_RESOLVE' } as never }) },
+      { action: 'REFERRAL_RECORD_CONTACTED' },
+    ] satisfies Partial<AuthInput>[]) {
+      expect(read(over)).toMatchObject({ decision: 'DENY' });
+    }
+  });
+
   it('denies Staff actions without a verified exact-Case fact', () => {
     for (const facts of [
       householdFacts({ membership: false }),

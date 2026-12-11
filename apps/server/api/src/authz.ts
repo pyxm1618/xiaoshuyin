@@ -67,6 +67,7 @@ export interface FamilyActionRequest {
 }
 
 const STAFF_REFERRAL_ACTIONS: ReadonlySet<Action> = new Set<Action>([
+  'REFERRAL_STAFF_READ',
   'REFERRAL_RECORD_CONTACTED',
   'REFERRAL_RECORD_CONNECTED',
   'REFERRAL_MARK_UNREACHABLE',

@@ -75,3 +75,20 @@ Prerequisite: T3503–T3509 accepted and actual authorization for Group II. Uses
 ## Execution sequence and evidence
 
 T3501→T3502→(T3503–T3506 in dependency order, T3504 after 3503, T3505/3506 after schema/domain seam)→T3507→T3508→T3509→authorized Group II T3510→T3511→T3512/T3513→T3514→T3515→T3516→T3517. External admission T3518 independent of mechanism verification; actual ops T3519 require T3517+T3518 and real operating authorization; T3520 independent contract handoff after T3515/T3517, actual downstream and release depend on respective owners and real inputs. Shared file modifications are sequential/coordinated, not parallel destructive edits. T3501–T3502 are governance gates, not development tasks. No actual completion may be inferred from checked planning quality checklist. No actual test, CI or operational evidence created by this document.
+
+## R-01 · 同案 Staff 只读增量
+
+以下 T3521–T3524 接续原任务号。原 #386/#393 的已有证据沿用原范围。本组在 #419 记录 Owner 授权后开展。实施先在对应任务添加能复现缺口的测试，开发后以隔离真库通过的结果核验。
+
+- [ ] T3521 [REQ:U19 V1-C21/C26/C28/C34/C35] 实现单一 `REFERRAL_STAFF_READ` 授权和 `listStaffReferralWorkItems` / `listStaffCaseReferrals`。在 `packages/authorization/src/authorize.ts` 与 `apps/server/api/src/authz.ts` 贯通确切非家庭 Staff 读取；在 `packages/domain/src/referral.ts` 与 `apps/server/api/src/services/referrals.ts` 复用 079、C3 与真实身份检查。测试合法 C3、缺失或错 capability、错 Case/Family、家庭身份或写 scope 混用、无效 assignment/父 grant，以及实际 app role 的同案/跨案 RLS。使用受控 PostgreSQL 双连接和 C3 `AUTH_ACCOUNT` 锁屏障分别复现撤销先与读取先，以实际阻塞关系证明顺序。分别验证撤回子 assignment 及父 GLOBAL grant，并在锁内跨过会话、父 grant 或子 assignment 到期边界。断言 401、统一 404 或一次获准释放，释放后的新请求按届时授权重读。应用角色读至少覆盖一个它没有家庭 membership 的 Case。 [VERIFY:bunx vitest run --allowOnly=false tests/domain/referral.test.ts tests/db/referral.test.ts tests/integration/referral.test.ts tests/integration/staff-authority-routes.test.ts tests/integration/staff-authority-control-plane.test.ts；有真实 DB 和应用角色、实际被阻塞的事务顺序、撤销后的重读结果]
+- [ ] T3522 [REQ:U19 V1-C21/C26/C28/C34] 接入唯一 `listStaffCaseReferrals` GET、严格 Zod 响应、冻结 OpenAPI YAML、聚合和两个生成件。覆盖真实认证 HTTP 200 的两前态、多项独立、排除其余四态、合法空案、确切数据库时间/版本、字段名和额外键拒绝、no-store、错参 422、无/过期/失效会话 401、合法请求的不存在与越界统一 404、真实依赖不可用 503。使用实际数据库锁争用或明确的隔离连接故障复现 503，并检验已授权空案仍是 200。验证家长资源投影沿用家庭授权，纯 Staff 调家长读端沿用原拒绝。对照七条既有 Referral 契约及注册操作，只增加这一 GET。 [VERIFY:bun run openapi:generate；bun run openapi:check；bunx vitest run --allowOnly=false tests/integration/referral-openapi.test.ts tests/integration/referral.test.ts；实际响应与冻结契约对照]
+- [ ] T3523 [REQ:U19 V1-C21/C26/C28/C34/C35] 用现有隔离真库合成事实源，使同一 Staff 对已核实的同案合成服务实际调用原写端至 CONTACTED、获得并持有本人原成功回执。有效会话用两边精确的 `caseId` 与 Referral 标识核对 GET，后续采用新读 `version`。以另一有效的新会话覆盖仅有分派且唯一 `ACCEPTED` 的冷启动，再覆盖多条可展示信息相同或不足及错案、错转介的已知线索。受控验收逐次记录能否由本人核对目标，保留每项身份，缺精确关联时保持待核对且只发读请求。用已有测试来源引入当前版本变更及候选退出，核旧版提交 `409 REFERRAL_VERSION_CONFLICT`、重读为新版本或移出。正常服务组合在已获准隔离记录上读 200，三条有确切目标及前态的写请求仍 503。核每个 GET 前后的 Case、Referral、业务事件、业务审计及幂等记录，并记录无外部动作。 [VERIFY:bunx vitest run --allowOnly=false tests/integration/referral.test.ts tests/db/referral.test.ts；隔离事务真实回执、前后状态和受控核对演练记录，标识合成用途；实际运营另有 T3518/T3519]
+- [ ] T3524 [REQ:U19 V1-C21/C26/C28/C34/C35] 以实际 diff 生成专属 035 change-binding，更新受影响测试的 G1 inventory，复核既有测试名、真实用例计数、来源与跳过项。检查规划 Blob、原路由和冻结 API、079 以及各类越权/未知/撤销边界。正式 CI 和独立 Audit 2 绑定同一实施 Head、Base、实际测试 Checkout/Tree 和原始证据。 [VERIFY:node scripts/update-g1-case-inventory.mjs；bun run typecheck；bun run guard:static；bun run openapi:check；bun run verify-all；Spec Governance、实际变更路径、完整 CI 与独立 Audit 2 记录]
+
+| 冻结要求 / 增量验收 | 实施任务 | 验收要点 |
+|---|---|---|
+| S35-R01-01，验收 1、2 | T3521、T3522 | 当前会话，非家庭的 EXCEPTION_SUPPORT 精确同案，释放边界 |
+| S35-R01-02，验收 1、3、4 | T3522、T3523 | 精确行字段，可核对与待核对，字段披露边界 |
+| S35-R01-03，验收 1、2 | T3521、T3522、T3523 | 真实空列表、拒绝遮蔽、依赖不可用、两种事务排序、零业务写入 |
+| S35-R01-04，验收 3、4、5 | T3522、T3523 | 原写合同、重新核对、当前版本、生产缺发生源 |
+| 全部要求的交付证据 | T3524 | 共享生成件、实际文件归属、正式 CI 与独立终审 |
