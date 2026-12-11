@@ -34,6 +34,9 @@ describe('T007 Complete exact additive OpenAPI contract', () => {
     ['weakened original OPEN', (s: any) => { delete s.CaregiverReviewOpenView.properties.benefits.maxItems; }],
     ['missing default collection', (s: any) => { delete s.CaregiverReviewCollection; }],
     ['arbitrary time pattern', (s: any) => { s.CaregiverCompleteReviewRequest.oneOf[0].properties.nextReview.properties.dueAt.pattern = '^forged$'; }],
+    ['client supplied pause authority', (s: any) => { s.CaregiverPausePlanRequest.properties.actorPersonId = { type: 'string' }; }],
+    ['wrong resume source revision', (s: any) => { s.CaregiverResumePlanRequest.properties.review.properties.version.const = 1; }],
+    ['optional resume date', (s: any) => { s.CaregiverResumePlanRequest.required = s.CaregiverResumePlanRequest.required.filter((name: string) => name !== 'nextReview'); }],
   ])('rejects %s', (_name, weaken) => {
     const changed = structuredClone(generated);
     weaken(changed.components.schemas);
