@@ -24,7 +24,7 @@ import {
   type SafetyResolutionFact,
 } from '@xiaoshuyin/authorization';
 import { getFamilyById, isFamilyMember, type ParticipationRow, type PhoneUseContractVersionRow } from '@xiaoshuyin/domain';
-import { getComplianceProfile, hasKnownAgeAuthority } from '@xiaoshuyin/compliance';
+import { getComplianceProfile, getComplianceProfileForCaseAuthorization, hasKnownAgeAuthority } from '@xiaoshuyin/compliance';
 import { toHttpError } from './plugins/error-handler.js';
 
 export interface FamilyActionRequest {
@@ -94,19 +94,29 @@ async function readFacts(
   }
 
   const recurrence = req.action === 'CASE_CREATE_RECURRENCE';
-  const needsAgeBand = recurrence ||
+  const needsEffectiveCaseProfile = recurrence || req.action === 'CASE_CLOSE';
+  const needsAgeBand =
     req.action === 'GUARDIAN_CONSENT_REQUEST' ||
     req.action === 'GUARDIAN_CONSENT_GRANT' ||
     req.action === 'CASE_SELECT_INTERVENTION' ||
     req.action === 'CASE_PROPOSE_PLAN' ||
     req.action === 'CASE_CONFIRM_PLAN' ||
     req.action === 'CASE_RECORD_EXECUTION' || req.action === 'CASE_OPEN_REVIEW' ||
-    req.action === 'CASE_COMPLETE_REVIEW' ||
-    req.action === 'CASE_CLOSE';
+    req.action === 'CASE_COMPLETE_REVIEW';
 
   const family = await getFamilyById(tx, req.familyId);
   const membership = await isFamilyMember(tx, req.familyId, req.personId);
-  const profile = needsAgeBand ? await getComplianceProfile(tx, req.personId) : null;
+  let actorAgeBand: AuthorizeFacts['actorAgeBand'] = null;
+  if (needsEffectiveCaseProfile) {
+    const profile = await getComplianceProfileForCaseAuthorization(tx, req.personId);
+    if (profile?.is_effective && !profile.minor_mode && profile.verified_source &&
+      (!recurrence || hasKnownAgeAuthority({ ageBand: profile.age_band, verifiedSource: profile.verified_source }))) {
+      actorAgeBand = profile.age_band as AuthorizeFacts['actorAgeBand'];
+    }
+  } else if (needsAgeBand) {
+    const profile = await getComplianceProfile(tx, req.personId);
+    actorAgeBand = (profile?.age_band as AuthorizeFacts['actorAgeBand']) ?? null;
+  }
   const targetIsFamilyMember =
     req.action === 'MEMBER_UPDATE' && req.targetPersonId
       ? await isFamilyMember(tx, req.familyId, req.targetPersonId)
@@ -115,10 +125,7 @@ async function readFacts(
   return {
     membership,
     familyCreatedByPersonId: family?.created_by_person_id ?? null,
-    actorAgeBand: profile && (req.action !== 'CASE_CLOSE' && !recurrence ||
-      (!profile.minor_mode && profile.verified_source && profile.effective_at <= new Date() && (!recurrence ||
-        hasKnownAgeAuthority({ ageBand: profile.age_band, verifiedSource: profile.verified_source }))))
-      ? (profile.age_band as AuthorizeFacts['actorAgeBand']) : null,
+    actorAgeBand,
     guardianPersonId: req.guardianPersonId ?? null,
     targetIsFamilyMember,
     familyId: family ? req.familyId : null,
