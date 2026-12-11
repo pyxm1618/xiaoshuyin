@@ -591,3 +591,28 @@ export async function readCaregiverCaseReviews(tx: PoolClient, commit: { keyId: 
   if (!row) throw new Error('REVIEW_READ_WITHOUT_COLLECTION');
   return row.collection;
 }
+
+/** Signed, same-transaction lock/read seams. They expose no direct table rights. */
+export async function readPendingCaregiverCaseReview(tx: PoolClient, commit: { keyId: string; payload: string; mac: Buffer }): Promise<unknown | null> {
+  const { rows: [row] } = await tx.query<{ snapshot: unknown | null }>(
+    'SELECT app.read_pending_caregiver_case_review($1,$2,$3) AS snapshot', [commit.keyId, commit.payload, commit.mac],
+  );
+  if (!row) throw new Error('REVIEW_PENDING_READ_WITHOUT_RESULT');
+  return row.snapshot;
+}
+
+export async function lockCaregiverReviewCompletion(tx: PoolClient, commit: { keyId: string; payload: string; mac: Buffer }) {
+  const { rows: [row] } = await tx.query<{ targets: unknown }>(
+    'SELECT app.lock_caregiver_case_review_completion($1,$2,$3) AS targets', [commit.keyId, commit.payload, commit.mac],
+  );
+  if (!row) throw new Error('REVIEW_COMPLETION_LOCK_WITHOUT_RESULT');
+  return row.targets;
+}
+
+export async function writeCaregiverReviewCompletion(tx: PoolClient, commit: { keyId: string; payload: string; mac: Buffer; input: string }) {
+  const { rows: [row] } = await tx.query<{ result: unknown }>(
+    'SELECT app.complete_caregiver_case_review($1,$2,$3,$4) AS result', [commit.keyId, commit.payload, commit.mac, commit.input],
+  );
+  if (!row) throw new Error('REVIEW_COMPLETION_WRITE_WITHOUT_RESULT');
+  return row.result;
+}

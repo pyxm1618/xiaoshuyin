@@ -23,6 +23,7 @@ import {
   CaseResponse,
   CaseListResponse,
   CaseReturnSummaryResponse,
+  CaseReturnCurrentAssessmentStartChoicesResponse,
   CaseReturnSummaryQuery,
   SwitchPrimaryCaseRequest,
   SwitchPrimaryCaseResponse,
@@ -60,7 +61,7 @@ import { requireCurrentFamily } from '../family-context.js';
 import { readIdempotencyKey } from '../idempotency.js';
 import { isKnownAuthorizationDenial, requireFamilyAction } from '../authz.js';
 import { toHttpError } from '../plugins/error-handler.js';
-import { readAuthorizedSceneInTransaction, readReturnedAssessmentConfirmation } from '../services/digital-use-assessment.js';
+import { readAuthorizedSceneInTransaction, readAssessmentStartDisclosure } from '../services/digital-use-assessment.js';
 import {
   lockCurrentProblemFormulationForRead,
   readCurrentFormulationDisclosure,
@@ -581,7 +582,7 @@ export function registerCaseRoutes(
         params: CaseIdParams,
         querystring: CaseReturnSummaryQuery,
         response: {
-          200: CaseReturnSummaryResponse,
+          200: z.union([CaseReturnSummaryResponse, CaseReturnCurrentAssessmentStartChoicesResponse]),
           401: ErrorSchema,
           404: CaseDetailNotFound,
           409: CaseReturnConflictError,
@@ -613,9 +614,10 @@ export function registerCaseRoutes(
               familyId,
               caseId: caseRow.id,
             });
-            const assessment = query.include === 'ASSESSMENT_START_CONFIRMATION'
-              ? await readReturnedAssessmentConfirmation(ctx, query.targetPersonId?.toLowerCase())
-              : null;
+            const currentChoices = query.include === 'CURRENT_ASSESSMENT_TARGET_CHOICES';
+            const assessment = query.include === undefined ? null
+              : await readAssessmentStartDisclosure(ctx, currentChoices ? 'CURRENT' : 'PRIOR',
+                query.targetPersonId?.toLowerCase());
             ctx.registerNonProtectedExpiry(assessment?.expiresAt);
             const { releaseAt } = await ctx.sampleReleaseClock();
             const formulationDisclosure = await readCurrentFormulationDisclosure(tx, {
@@ -629,7 +631,7 @@ export function registerCaseRoutes(
 
             // Validate the complete allowlist while the release transaction still
             // holds its locks. Fastify's later serializer is not the release gate.
-            const body = CaseReturnSummaryResponse.parse({
+            const summary = {
               case: toCaseResponse(caseRow),
               understanding:
                 formulationDisclosure.state === 'AVAILABLE'
@@ -661,7 +663,12 @@ export function registerCaseRoutes(
                 : { assessmentTargetChoices: assessment.assessmentTargetChoices }),
               safety: { state: 'UNAVAILABLE' as const },
               support: { state: 'UNAVAILABLE' as const },
-            });
+            };
+            const body = currentChoices && assessment?.assessmentTargetChoices?.state === 'AVAILABLE'
+              ? CaseReturnCurrentAssessmentStartChoicesResponse.parse({
+                  ...summary, initialStatementId: assessment.initialStatementId,
+                })
+              : CaseReturnSummaryResponse.parse(summary);
             return {
               body,
               sessionExpiresAt: ctx.tokenPayload.exp * 1000,

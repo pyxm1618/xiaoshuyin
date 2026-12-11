@@ -1599,7 +1599,7 @@
     ["case primary switch schema (T722)","rejects CASE_VIEWED and unknown event types"],
     ["case primary switch schema (T722)","rejects extra keys, non-boolean primary, bad version, blank/oversized reason"]
   ] },
-  "tests/db/case-primary-switch-shared-vocabulary.test.ts": { "sourceSha256": "c5de8a293185f35d84fafd46571b1f7d5dd4835120063621e1673c9feee4bc22", "cases": [
+  "tests/db/case-primary-switch-shared-vocabulary.test.ts": { "sourceSha256": "a4866c3a27591feb8e585d578a431599683e1fbc336277ca127cc07d2bcfe39f", "cases": [
     ["shared CHECK vocabulary (S7-II-H01)","business_audit_events.event_type preserves the exact reviewed vocabulary of the applied migrations"],
     ["shared CHECK vocabulary (S7-II-H01)","business_audit_events.resource_type preserves the exact reviewed vocabulary through Phase 5 C3"],
     ["shared CHECK vocabulary (S7-II-H01)","case_events.event_type is the exact reviewed vocabulary of the applied migrations"],
@@ -2131,7 +2131,8 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "c9a5ec3bcc3c58835ab4eadc84470a7c31def336311d0b09c6729bcac01a5957", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "a598c499a0e92a5dcd16c69815b69c2076a4413530b1b8a4272578cd6acd477a", "cases": [
+    ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
     ["Migration Execution Atomicity (E1 Finding #16)","deterministic metadata registration failure through real production runner rolls back DDL completely"],
     ["Migration Execution Atomicity (E1 Finding #16)","existing database upgrade preserves 001-003 applied timestamps and transitions legacy rows to LEGACY_BASELINE"],
@@ -2272,16 +2273,29 @@
     ["Phase 4 immutable draft persistence in PostgreSQL","stores common ACTION_PLAN with two exact interventions and a caregiver task"],
     ["Phase 4 immutable draft persistence in PostgreSQL","stores common FAMILY_AGREEMENT with two exact interventions and a caregiver task"]
   ] },
-  "tests/db/phase4-caregiver-followup-queue.test.ts": { "sourceSha256": "f2053c71757fe0c498d14d64be63f77385bd67e934f448825078b2751cc47455", "cases": [
+  "tests/db/phase4-caregiver-followup-queue.test.ts": { "sourceSha256": "658111db4711fdca259add8f8d67cb9a1a710eda42105d0392ee74ed80eb5e7e", "cases": [
     ["Phase 4 pg-boss producer installation","allows the application to enqueue on the dedicated partition without worker privileges"],
     ["Phase 4 pg-boss producer installation","commits and rolls back the producer job with the caller transaction and deduplicates the exact revision"],
-    ["Phase 4 pg-boss producer installation","provisions the pinned schema and exact dedicated caregiver queue"]
+    ["Phase 4 pg-boss producer installation","preserves a database UTC microsecond instant through enqueue, deduplication and caller rollback"],
+    ["Phase 4 pg-boss producer installation","provisions the pinned schema and exact dedicated caregiver queue"],
+    ["Phase 4 pg-boss producer installation","rejects a noncanonical or invalid internal UTC producer instant before opening a queue adapter: "],
+    ["Phase 4 pg-boss producer installation","rejects a noncanonical or invalid internal UTC producer instant before opening a queue adapter: 1 day"],
+    ["Phase 4 pg-boss producer installation","rejects a noncanonical or invalid internal UTC producer instant before opening a queue adapter: 2026-02-30T09:37:59.106456Z"],
+    ["Phase 4 pg-boss producer installation","rejects a noncanonical or invalid internal UTC producer instant before opening a queue adapter: 2026-12-15T09:37:59.106456+00:00"],
+    ["Phase 4 pg-boss producer installation","rejects a noncanonical or invalid internal UTC producer instant before opening a queue adapter: 2026-12-15T09:37:59.106456Z "],
+    ["Phase 4 pg-boss producer installation","rejects a noncanonical or invalid internal UTC producer instant before opening a queue adapter: 2026-12-15T09:37:59.106456z"],
+    ["Phase 4 pg-boss producer installation","rejects a noncanonical or invalid internal UTC producer instant before opening a queue adapter: 2026-12-15T09:37:60.106456Z"]
   ] },
   "tests/db/phase4-caregiver-plan-execution.test.ts": { "sourceSha256": "af37677e6e5de266c29b2d08d6ca5282378e0a16f416f9d73b3960d520942746", "cases": [
     ["Phase 4 Plan execution storage","fences Task and Follow-up storage with forced RLS and no app-role writes"],
     ["Phase 4 Plan execution storage","keeps 062 validation private and requires the same transaction job at commit"],
     ["Phase 4 Plan execution storage","pins Tasks to exact plan scope and membership, and Schedules to the Plan owner"],
     ["Phase 4 Plan execution storage","rejects partial materialization when the execution basis is absent"]
+  ] },
+  "tests/db/phase4-caregiver-review-complete.test.ts": { "sourceSha256": "dd3a5da9414e9ca55f4f2c26661ad0592d1ed7a7b133ba1ee1c44cc81c392832", "cases": [
+    ["T007 Complete physical PostgreSQL boundary","installs only the signed Complete gateway with no public or direct-DML authority"],
+    ["T007 Complete physical PostgreSQL boundary","preserves forced RLS and keeps every completion helper finite, private and migrator-owned"],
+    ["T007 Complete physical PostgreSQL boundary","rejects naked/forged JSON, proof GUCs, old OPEN signatures and elevated-role aliases"]
   ] },
   "tests/db/phase4-caregiver-review-open-read.test.ts": { "sourceSha256": "648bc00da9ceb2ec26dcf3d84ab345eb955e663367c65fec117165a0dd8b1f12", "cases": [
     ["T007 Review Open/Read physical PostgreSQL perimeter","RO06 keeps runtime non-owner/non-bypass and every private helper non-executable"],
@@ -2300,7 +2314,7 @@
     ["AUTH-006 Problem Formulation review-state migration","recovers an unambiguous DISPUTED legacy row and keeps NEEDS_REVIEW"],
     ["AUTH-006 Problem Formulation review-state migration","recovers an unambiguous PRESENTED legacy row and keeps NEEDS_REVIEW"]
   ] },
-  "tests/db/problem-formulations-main009-upgrade.test.ts": { "sourceSha256": "8b75958f5d4639a1f3cf6d93e34db2716a4ff8601d43987cedbb406826f07800", "cases": [
+  "tests/db/problem-formulations-main009-upgrade.test.ts": { "sourceSha256": "ddf8665dc8c88c6de48b6000bcd8ba26d42a9520e07f730a3ea1701be95a03d3", "cases": [
     ["S8-FINAL-01 current-main(009) → 008 → 010 upgrade","008 alone is immediately legal on a Slice 9 database and yields the union"],
     ["S8-FINAL-01 current-main(009) → 008 → 010 upgrade","official migrator SKIPs 009, APPLYs 008 then 010, and preserves Safety rows"]
   ] },
@@ -4603,7 +4617,7 @@
     ["Slice 13 FAMILY_ALLIANCE canonical runtime","R05: Emotion Regulation 1 records progress without feasibility while other targets keep the gate"],
     ["Slice 13 FAMILY_ALLIANCE canonical runtime","authorizes the manager and independently gates the bound target before writing"]
   ] },
-  "tests/integration/digital-use-return-initial-statement-confirmation.test.ts": { "sourceSha256": "4874feb1a82686ddf1f00abc2320ccdca3a228774d8485be95d2600435492c54", "cases": [
+  "tests/integration/digital-use-return-initial-statement-confirmation.test.ts": { "sourceSha256": "048f9ef56846d5bfdc9192c5dca989a7236f59d72782f5aa6043b8ee621e5b9b", "cases": [
     ["Digital Use return and confirmation of the original statement over TCP","checks expiry at the actual post-lock release clock and again before sending"],
     ["Digital Use return and confirmation of the original statement over TCP","keeps the wrong-target retry contract in 'CONFIRMED_PRIOR_INITIAL_PROBLEM_STATE…'"],
     ["Digital Use return and confirmation of the original statement over TCP","keeps the wrong-target retry contract in 'INITIAL_PROBLEM_STATEMENT'"],
@@ -4611,6 +4625,7 @@
     ["Digital Use return and confirmation of the original statement over TCP","observes the return read and switch order, read first = false"],
     ["Digital Use return and confirmation of the original statement over TCP","observes the return read and switch order, read first = true"],
     ["Digital Use return and confirmation of the original statement over TCP","offers a target only by request and atomically starts the same Case from the original W2"],
+    ["Digital Use return and confirmation of the original statement over TCP","omits ineligible family members without treating their labels as ambiguity"],
     ["Digital Use return and confirmation of the original statement over TCP","preserves a rejected confirmation receipt after a later start under another key"],
     ["Digital Use return and confirmation of the original statement over TCP","projects only distinguishable eligible choices for [ 'Pine', 'Cedar' ]"],
     ["Digital Use return and confirmation of the original statement over TCP","projects only distinguishable eligible choices for [ 'Pine', 'Pine', null ]"],
@@ -4629,6 +4644,10 @@
     ["Digital Use return and confirmation of the original statement over TCP","serializes confirmation with switch, confirmation first = false"],
     ["Digital Use return and confirmation of the original statement over TCP","serializes confirmation with switch, confirmation first = true"],
     ["Digital Use return and confirmation of the original statement over TCP","starts exactly once with competing distinct keys"],
+    ["Digital Use return and confirmation of the original statement over TCP","starts from the offered current W2 over HTTP (recurrence=false, recovered session=false)"],
+    ["Digital Use return and confirmation of the original statement over TCP","starts from the offered current W2 over HTTP (recurrence=false, recovered session=true)"],
+    ["Digital Use return and confirmation of the original statement over TCP","starts from the offered current W2 over HTTP (recurrence=true, recovered session=false)"],
+    ["Digital Use return and confirmation of the original statement over TCP","starts from the offered current W2 over HTTP (recurrence=true, recovered session=true)"],
     ["Digital Use return and confirmation of the original statement over TCP","uses the current 008 CASE participant gate and reauthorizes replay"],
     ["Digital Use return and confirmation of the original statement over TCP","withholds both projections and rejects confirmation after the ordinary Safety hold"]
   ] },
@@ -5435,7 +5454,7 @@
     ["OpenAPI switchPrimaryCase (T731)","keeps the existing three Case operations unchanged"],
     ["OpenAPI switchPrimaryCase (T731)","uses the strict three-field request body"]
   ] },
-  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "a185cdcca11fe3567fb831b3917bc9a9630edbb6f47216c7818db1f85d8531ac", "cases": [
+  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "3dd093172346b9c1561ee34caa261ad5f9855e8dddba2357f27ddd5ddefb704c", "cases": [
     ["Caregiver draft task collaborators","accepts only an empty array in the runtime response"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/cases/{id}/plans/propose post 201"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/plans/{id} get 200"],
@@ -5486,13 +5505,16 @@
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","aligns the child confirmation query and optional Case version with the live route schema"]
   ] },
-  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "0b18602956a0b74128c5d212f6482da700303012e5ce257443f628737c144280", "cases": [
+  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "107d2566d20b7482108a5fcbfdb71d27b0fc7e55a49574d05d6ee58b17c9ad6e", "cases": [
     ["007 timestamp pattern integrity (S7-II-M02)","accepts a real success timestamp in both schemas"],
     ["007 timestamp pattern integrity (S7-II-M02)","detects a drifted pattern as non-equivalent"],
     ["007 timestamp pattern integrity (S7-II-M02)","drops pattern by default and keeps it with keepPatterns"],
     ["007 timestamp pattern integrity (S7-II-M02)","frozen YAML declares exactly five timestamp patterns"],
     ["007 timestamp pattern integrity (S7-II-M02)","frozen and generated timestamp pattern strings are identical"],
+    ["007 timestamp pattern integrity (S7-II-M02)","never exempts an unregistered offset-aware lookalike from the old timestamp check"],
     ["007 timestamp pattern integrity (S7-II-M02)","rejects invalid timestamps in both schemas"],
+    ["Caregiver COMPLETE nextReview.dueAt timestamp patterns","keeps OPEN and completed history timestamps UTC-only"],
+    ["Caregiver COMPLETE nextReview.dueAt timestamp patterns","preserves the frozen offset-aware calendar pattern in both CONTINUE request projections"],
     ["Caregiver proposal reviewAt timestamp pattern","preserves the frozen offset-aware pattern only for the proposal request field"],
     ["OpenAPI semantic normalizer (T097)","a bad fixture that folds the true union is rejected by the comparator"],
     ["OpenAPI semantic normalizer (T097)","generated candidate AFFIRM response carries the fixed 192-char challenge"],
@@ -5502,7 +5524,7 @@
     ["OpenAPI semantic normalizer (T097)","keeps const-only, nullable+const and a true null union pairwise distinct"],
     ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "91fecb99502cf3a2e29214e8c6c553202b9259d71a5a7812f5a68f9688477f56", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "d79986be561626c67b9fdcb86299fc967471613ff8ce4c57921bdf9a7675b6dc", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],
@@ -5708,6 +5730,81 @@
     ["T007 real network caregiver execution feedback","rolls back the entire report when checkins insertion fails"],
     ["T007 real network caregiver execution feedback","rolls back the entire report when idempotency_keys insertion fails"],
     ["T007 real network caregiver execution feedback","rolls back the real Safety command when related schedule suppression fails"]
+  ] },
+  "tests/integration/phase4-caregiver-review-complete-openapi.test.ts": { "sourceSha256": "e34f6edbd49104a23737bfe87641e62c6a11fe37e6669e60955973fc7d6040d4", "cases": [
+    ["T007 Complete exact additive OpenAPI contract","compares actual registered Fastify Zod bodies/responses/query with the generated contract"],
+    ["T007 Complete exact additive OpenAPI contract","preserves the entire original OPEN contract and accepts only the frozen completion/history delta"],
+    ["T007 Complete exact additive OpenAPI contract","rejects arbitrary time pattern"],
+    ["T007 Complete exact additive OpenAPI contract","rejects extra COMPLETE property"],
+    ["T007 Complete exact additive OpenAPI contract","rejects extra action"],
+    ["T007 Complete exact additive OpenAPI contract","rejects missing completion time"],
+    ["T007 Complete exact additive OpenAPI contract","rejects missing default collection"],
+    ["T007 Complete exact additive OpenAPI contract","rejects missing required next node"],
+    ["T007 Complete exact additive OpenAPI contract","rejects next node on ADJUST"],
+    ["T007 Complete exact additive OpenAPI contract","rejects non-strict reason"],
+    ["T007 Complete exact additive OpenAPI contract","rejects route-level union, error, header, query and method drift"],
+    ["T007 Complete exact additive OpenAPI contract","rejects unbounded version"],
+    ["T007 Complete exact additive OpenAPI contract","rejects weakened original OPEN"],
+    ["T007 Complete exact additive OpenAPI contract","rejects wrong completion version"]
+  ] },
+  "tests/integration/phase4-caregiver-review-complete.test.ts": { "sourceSha256": "4659fb161dd34fccd197755c730bc260311092cf11f2fab5e05cdc29d88e8bb5", "cases": [
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01 Case G/H/J retains insufficient execution, burden and adverse feedback, and blocks unsupported CONTINUE"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01 commits ADJUST_PLAN and exact version-2 history, preserving OPEN and old receipts"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01 commits CONTINUE and exact version-2 history, preserving OPEN and old receipts"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01 commits REASSESS and exact version-2 history, preserving OPEN and old receipts"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01/05 fails closed for unavailable, contradictory, stale or unsupported rule evidence, not for UNKNOWN outcome alone"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01/06 completes ADJUST_PLAN with accepted history larger than the credential envelope, without trimming evidence"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01/06 completes CONTINUE with accepted history larger than the credential envelope, without trimming evidence"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01/06 completes REASSESS with accepted history larger than the credential envelope, without trimming evidence"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01/06 refuses production-default rule composition despite a valid Plan, real publication and free-text criteria"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS02 preserves confirmed microseconds .000001 through the same-transaction schedule, job and replay (Asia/Shanghai)"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS02 preserves confirmed microseconds .106456 through the same-transaction schedule, job and replay (America/New_York)"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS02 preserves confirmed microseconds .999999 through the same-transaction schedule, job and replay (Asia/Shanghai)"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS02 reads the explicitly confirmed DST instant and never defaults a missing or invalid next node"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS03 follows ADJUST through an exact successor proposal, fresh feasibility and new confirmation"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS04 resumes normal Assessment and confirms a new Formulation to GOALS without replacing the old confirmed Goal"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS04/06 invalidates the exact active chain but preserves same-case history, independent A5001/A5002 subjects and another Case"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 cannot reuse the valid signed command within the same physical transaction"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 conceals the entire completed history when a required subject gate is withdrawn"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 denies changed/missing execution protection and preserves terminal Tasks during adjustment"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 distinguishes exact replay, canonical UUIDs, changed payload and different-key duplicate completion"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 hides cross-Family/Case/Review/Plan and another author, including same-family private sources"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 preserves Safety priority and requires a fresh precheck after an already acquired completion advances Case"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 preserves relogin receipts and separately redacts lost completion-reason permission"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 refuses a silently suppressed completion audit, not only an SQL exception"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rejects a session that expires during an observed PostgreSQL Case-lock wait"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rejects every missing/extra command field, scope/proof forgery and malformed history query without effects"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rejects signed Complete credential attacks through real HTTP: MAC 0–15"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rejects signed Complete credential attacks through real HTTP: MAC 16–31"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rejects signed Complete credential attacks through real HTTP: scope"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rejects silently suppressed ADJUST_PLAN writes and proof consumption with whole-object rollback"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rejects silently suppressed CONTINUE writes and proof consumption with whole-object rollback"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rejects silently suppressed REASSESS writes and proof consumption with whole-object rollback"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 respects real logout and approval withdrawal in both acquisition orders"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rolls back all completion effects when ADJUST_PLAN public.plan_versions UPDATE fails"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rolls back all completion effects when ADJUST_PLAN public.tasks UPDATE fails"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rolls back all completion effects when CONTINUE app.caregiver_case_review_proofs INSERT fails"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rolls back all completion effects when CONTINUE pgboss.job INSERT fails"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rolls back all completion effects when CONTINUE public.business_audit_events INSERT fails"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rolls back all completion effects when CONTINUE public.case_followup_schedules INSERT fails"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rolls back all completion effects when CONTINUE public.cases UPDATE fails"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rolls back all completion effects when CONTINUE public.idempotency_keys INSERT fails"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rolls back all completion effects when CONTINUE public.reviews INSERT fails"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rolls back all completion effects when CONTINUE public.reviews UPDATE fails"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rolls back all completion effects when REASSESS public.goals UPDATE fails"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rolls back all completion effects when REASSESS public.intervention_instances UPDATE fails"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rolls back all completion effects when REASSESS public.plan_versions UPDATE fails"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rolls back all completion effects when REASSESS public.problem_formulations UPDATE fails"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rolls back all completion effects when REASSESS public.tasks UPDATE fails"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rolls back when the APPROVAL deadline elapses at physical settlement"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rolls back when the KEY deadline elapses at physical settlement"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rolls back when the PROTECTION deadline elapses at physical settlement"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rolls back when the QUALIFICATION deadline elapses at physical settlement"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rolls back when the RULE deadline elapses at physical settlement"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rolls back when the SESSION deadline elapses at physical settlement"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 serializes different-key competing actions to one real completion and one complete rejection"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 serializes the existing 040 source event in both orders without borrowing its authority"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 uses a live finite credential for OPEN, Complete, full history and disclosure-only replay after the phase changes"]
   ] },
   "tests/integration/phase4-caregiver-review-open-read.test.ts": { "sourceSha256": "9dced6e32bd2d36baabc3c4883ce05dbd16eb794f57d022fcaee2e5bae54f5f8", "cases": [
     ["T007 Review Open/Read real HTTP perimeter","conceals an exact missing target under current authentication"],

@@ -1,0 +1,8 @@
+# Slice 12 本版首述后的评估对象选择 | 任务
+
+- [ ] **CT-T1 当前 W2 和已建档孩子选择** [REQ:CT-01,CT-02,CT-03,U05,V1-C02,V1-C21,V1-C25,V1-C39,V1-D01,A1001] [VERIFY:pg-http-current-w2-target-choices]
+  用真实 PostgreSQL runtime role 的合成普通 `START_PRIMARY` 与真实 W2 HTTP 固定 RED。两案分别保留 201 和换同一账号新会话且丢弃旧 W2 键/ID，正向只用 Case ID 发按需读，验 AVAILABLE 成对携带 `initialStatementId`，其值来自该本版 W2。覆盖同名一对加独名、缺名、同名全不可辨、多正常对象、单一、无孩子、成年/未知和 Consent 不合格。对他人、案已起评、切出、Safety、来源过期或无本版 W2 核真实拒绝/无投影。两个无列表分支不得有引用。比较 Case/目标/首述/A1001/业务审计，读取写集为零。实现范围见 [Plan](plan.md)。
+- [ ] **CT-T2 原开始操作与 OpenAPI** [REQ:CT-01,CT-03,CT-04,U05,V1-C21,V1-C25,V1-C27,V1-C28,A1001] [VERIFY:pg-http-current-w2-start-and-return-openapi]
+  仅从 CT-T1 按需响应取案版本、W2 引用及明确选中的目标来构造原四字段 POST，核同案实际绑定、唯一 A1001 来源、201 对照及原幂等。读后正常切换、另一已获准请求先起评、目标资格/Consent 变化按原错误重读。同步 002 合同镜像和生成物，固定新旧 query、默认七键及两种严格 200 schema。合同检查拒绝引用与 UNAVAILABLE、IDENTIFICATION_REQUIRED、缺列表或 VERIFIED actions 的组合，HTTP 检查新 opt-in 的 AVAILABLE 必有引用，#407 的 AVAILABLE 仍用原 shape。回归 `tests/integration/digital-use-return-initial-statement-confirmation.test.ts`、`tests/integration/case-return-read.test.ts`、`tests/integration/openapi-cases.test.ts`、`tests/integration/openapi.test.ts` 并核原三种 POST 形状。
+- [ ] **CT-T3 复发切主案联验和候选证据** [REQ:CT-01,CT-02,CT-03,CT-04,U05,U20,V1-C14,V1-C28,A1001] [VERIFY:pg-http-recurrence-current-w2-target-choices]
+  先用 Main 的已获准普通 Case 切换 → 本版 `CASE_SCOPED` W2 检验共同契约。#411 可联验后，按 037 真正的结案 → 关联候选 → 007 切主案流程，分别验刚写新 W2 持 201 及上次已存新 W2 后换新会话无旧键/回执。重新选择已有孩子，证实旧案 W2 和目标没有进入新案的 POST 与 A1001。如候选 Head 尚无 #411 可联验实现，真实复发联验单列待验证。执行靶向 Vitest、`bun run typecheck`、`bun run openapi:check`、治理检查，按原 G1 更新器刷新受影响测试名录。记录正式候选与实际联验证据。

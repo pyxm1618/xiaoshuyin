@@ -41,6 +41,8 @@ export interface ProtectedPublicationInput {
   };
   readonly semantic: InterventionDefinitionSemanticPayload;
   readonly scenePackageVersion?: string;
+  /** Explicit test-only use scope; never broadens an existing publication. */
+  readonly stages?: readonly string[];
   readonly qualification?: Partial<ProtectedInterventionQualificationGuarantee>;
   readonly approval?: Partial<ProtectedInterventionApprovalGuarantee>;
   /** Publish a real successor that atomically supersedes this predecessor. */
@@ -179,7 +181,7 @@ export async function publishProtectedIntervention(
     product: 'V1' as const,
     sceneCode,
     scenePackageVersion,
-    stages: ['ASSESSMENT', 'GOALS', 'PLANNING', 'EXECUTION'],
+    stages: [...(input.stages ?? ['ASSESSMENT', 'GOALS', 'PLANNING', 'EXECUTION'])],
     ageBands: ['ADULT' as const],
     locale: 'zh-CN',
   };

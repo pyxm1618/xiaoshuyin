@@ -1028,18 +1028,20 @@ export const CaseReturnSupportSummary = z.discriminatedUnion('state', [
 export type CaseReturnSupportSummaryType = z.infer<typeof CaseReturnSupportSummary>;
 
 export const CaseReturnSummaryQuery = z.object({
-  include: z.literal('ASSESSMENT_START_CONFIRMATION').optional(),
+  include: z.enum(['ASSESSMENT_START_CONFIRMATION', 'CURRENT_ASSESSMENT_TARGET_CHOICES']).optional(),
   targetPersonId: z.string().uuid().optional(),
-}).refine((query) => query.targetPersonId === undefined || query.include !== undefined, {
+}).refine((query) => query.targetPersonId === undefined || query.include === 'ASSESSMENT_START_CONFIRMATION', {
   message: 'targetPersonId requires include=ASSESSMENT_START_CONFIRMATION',
 });
 
+const AvailableAssessmentTargetChoices = z.strictObject({
+  state: z.literal('AVAILABLE'),
+  items: z.array(z.strictObject({ targetPersonId: z.string().uuid(), displayName: z.string().min(1) })).min(1),
+  hasUnidentifiedChoices: z.boolean(),
+});
+
 export const CaseReturnAssessmentTargetChoices = z.discriminatedUnion('state', [
-  z.strictObject({
-    state: z.literal('AVAILABLE'),
-    items: z.array(z.strictObject({ targetPersonId: z.string().uuid(), displayName: z.string().min(1) })).min(1),
-    hasUnidentifiedChoices: z.boolean(),
-  }),
+  AvailableAssessmentTargetChoices,
   z.strictObject({ state: z.literal('IDENTIFICATION_REQUIRED') }),
   z.strictObject({ state: z.literal('UNAVAILABLE') }),
 ]);
@@ -1056,3 +1058,9 @@ export const CaseReturnSummaryResponse = z.strictObject({
   assessmentTargetChoices: CaseReturnAssessmentTargetChoices.optional(),
 });
 export type CaseReturnSummaryResponseType = z.infer<typeof CaseReturnSummaryResponse>;
+
+export const CaseReturnCurrentAssessmentStartChoicesResponse = CaseReturnSummaryResponse.extend({
+  actions: CaseReturnActionsSummary.options[0],
+  assessmentTargetChoices: AvailableAssessmentTargetChoices,
+  initialStatementId: z.string().uuid(),
+});
