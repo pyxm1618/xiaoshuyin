@@ -11,7 +11,7 @@ import {
   CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, CaregiverPlanProposalRequest,
   CaregiverPlanConfirmationRequest, CaregiverPlanFeasibilityRequest, CaregiverPlanFeasibilityResponse, CaregiverPlanVersionResponse,
   CaregiverCheckinRequest, CaregiverCheckinReceipt, CaregiverExecutionTaskCollection, CaregiverExecutionFollowupCollection,
-  CaregiverFeedbackCaseEtag, CaregiverFeedbackError, CaregiverFeedbackUnauthenticated, CaregiverFeedbackInternalError,
+  CaregiverCurrentConfirmedReturn, CaregiverFeedbackCaseEtag, CaregiverFeedbackError, CaregiverFeedbackUnauthenticated, CaregiverFeedbackInternalError,
   CaregiverOpenReviewRequest, CaregiverReviewOpenView, CaregiverReviewCollection,
   CaregiverReviewMutationRequest, CaregiverReviewMutationResponse, CaregiverReviewReadResponse, CaregiverReviewHistoryQuery,
   CaregiverReviewNotFound, CaregiverReviewInvalid, CaregiverReviewConflict,
@@ -19,7 +19,7 @@ import {
 } from '../../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
 import { confirmCaregiverActionPlan, getCaregiverDraftVersion, listCaregiverInterventionOptions, proposeCaregiverActionPlan,
   recordCaregiverPlanFeasibility, selectCaregiverIntervention, type CaregiverProtectiveFactsResolver,
-  recordCaregiverPlanCheckin, listCaregiverPlanTasks, listCaregiverPlanFollowups,
+  recordCaregiverPlanCheckin, listCaregiverPlanTasks, listCaregiverPlanFollowups, readCurrentConfirmedCaregiverReturn,
   openCaregiverPlanReview, completeCaregiverPlanReview, listCaregiverPlanReviews,
   listCaregiverVoluntaryPause, mutateCaregiverVoluntaryPlan,
   type CaregiverReviewRulesResolver } from '../services/caregiver-action-plan.js';
@@ -200,14 +200,19 @@ export function registerCaregiverActionPlanRoutes(
     const result = await listCaregiverPlanTasks(pool, { ...readCaregiverSession(request, sessionSecret), caseId, planVersionId }, protectiveFacts, protectedUseLedger);
     return reply.header('ETag', caseVersionEtag(result.caseVersion)).header('Cache-Control', 'no-store').send(result.collection);
   });
+  const followupQuery = z.union([executionQuery, z.strictObject({ view: z.literal('CURRENT_CONFIRMED_RETURN') })]);
   app.get('/api/v1/cases/:id/followups', {
     onRequest: app.authenticate, exposeHeadRoute: false,
     schema: { operationId: 'listCaregiverPlanFollowups', tags: ['case'], security: [{ bearerAuth: [] }],
-      params: planParams, querystring: executionQuery, response: { 200: CaregiverExecutionFollowupCollection, ...feedbackErrors } },
+      params: planParams, querystring: followupQuery,
+      response: { 200: z.union([CaregiverExecutionFollowupCollection, CaregiverCurrentConfirmedReturn]), ...feedbackErrors } },
   }, async (request, reply) => {
     const { id: caseId } = request.params as z.infer<typeof planParams>;
-    const { planVersionId } = request.query as z.infer<typeof executionQuery>;
-    const result = await listCaregiverPlanFollowups(pool, { ...readCaregiverSession(request, sessionSecret), caseId, planVersionId }, protectedUseLedger);
+    const query = request.query as z.infer<typeof followupQuery>;
+    const input = { ...readCaregiverSession(request, sessionSecret), caseId };
+    const result = 'view' in query
+      ? await readCurrentConfirmedCaregiverReturn(pool, input)
+      : await listCaregiverPlanFollowups(pool, { ...input, planVersionId: query.planVersionId }, protectedUseLedger);
     return reply.header('ETag', caseVersionEtag(result.caseVersion)).header('Cache-Control', 'no-store').send(result.collection);
   });
   app.post('/api/v1/cases/:id/checkins', {
