@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createEmbeddingProvider, deriveCapabilityEvidence } from '../../apps/server/api/src/ai/embedding/index.js';
 import type { EmbeddingRequest, EmbeddingTelemetryRecord, ProviderVerificationRecord } from '../../apps/server/api/src/ai/embedding/index.js';
 import { EmbeddingCostGuard } from '../../apps/server/api/src/ai/embedding/cost.js';
@@ -43,6 +43,123 @@ async function call(body: unknown, options: { e?: NodeJS.ProcessEnv; r?: Embeddi
 }
 
 describe('Slice 20 embedding provider contract', () => {
+  it('uses the captured caller sleep even if the dependency getter later changes', async () => {
+    const sleep = vi.fn<(ms: number) => Promise<void>>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValue(new Error('unexpected second wait'));
+    let sleepReads = 0;
+    const transport = new Fake([res({ request_id: 'retry' }, 503), res(wrapped())]);
+    const provider = createEmbeddingProvider({ env: env() }, {
+      transport,
+      costGuard: new EmbeddingCostGuard(),
+      get sleep() {
+        return ++sleepReads === 1 ? sleep : undefined;
+      },
+    });
+
+    expect((await provider.embed(req())).kind).toBe('OK');
+    expect(sleepReads).toBe(1);
+    expect(sleep).toHaveBeenCalledExactlyOnceWith(50, undefined);
+    expect(transport.calls).toHaveLength(2);
+  });
+
+  it('keeps the configured retry lower bound when the default timer wakes early', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
+    const setTimeout = globalThis.setTimeout;
+    const firstWait = Promise.withResolvers<void>();
+    const timer = vi.spyOn(globalThis, 'setTimeout').mockImplementationOnce((callback, _delay, ...args) => {
+      const scheduled = setTimeout(callback, 25, ...args);
+      firstWait.resolve();
+      return scheduled;
+    });
+    try {
+      const sentAt: number[] = [];
+      const transport: HttpTransport = {
+        async request() {
+          sentAt.push(performance.now());
+          return sentAt.length === 1 ? res({ request_id: 'retry' }, 503) : res(wrapped());
+        },
+      };
+      const provider = createEmbeddingProvider({ env: env() }, { transport, costGuard: new EmbeddingCostGuard() });
+      const outcome = provider.embed(req());
+
+      await firstWait.promise;
+      await vi.runAllTimersAsync();
+
+      expect((await outcome).kind).toBe('OK');
+      expect(sentAt).toHaveLength(2);
+      expect(sentAt[1]! - sentAt[0]!).toBeGreaterThanOrEqual(50);
+    } finally {
+      timer.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    { scenario: '503', status: 503, retryAfter: null, backoff: 50, earliestSend: 50, budget: 5000, stop: null },
+    { scenario: '429 Retry-After', status: 429, retryAfter: '0.1', backoff: 50, earliestSend: 100, budget: 5000, stop: null },
+    { scenario: 'caller cancellation', status: 503, retryAfter: null, backoff: 50, earliestSend: 50, budget: 5000, stop: 'ABORTED' },
+    { scenario: 'original budget expiry', status: 503, retryAfter: null, backoff: 1000, earliestSend: 1000, budget: 1000, stop: 'DEADLINE_EXCEEDED' },
+    { scenario: 'caller authority expiry', status: 503, retryAfter: null, backoff: 50, earliestSend: 50, budget: 5000, stop: 'AUTHORITY_EXPIRED' },
+  ])('enforces default HTTP retry timing for $scenario', async ({ status, retryAfter, backoff, earliestSend, budget, stop }) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
+    const firstWait = Promise.withResolvers<void>();
+    const setTimeout = globalThis.setTimeout;
+    const fetch = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify({ request_id: 'retry' }), {
+        status,
+        headers: retryAfter === null ? {} : { 'Retry-After': retryAfter },
+      }))
+      .mockImplementation(async () => new Response(JSON.stringify(wrapped())));
+    const timer = vi.spyOn(globalThis, 'setTimeout').mockImplementation((callback, delay, ...args) => {
+      if (fetch.mock.calls.length === 1 && delay === earliestSend) {
+        const scheduled = setTimeout(callback, earliestSend - 10, ...args);
+        firstWait.resolve();
+        return scheduled;
+      }
+      return setTimeout(callback, delay, ...args);
+    });
+    try {
+      const controller = new AbortController();
+      const authorityExpired = new Error('authority expired');
+      const provider = createEmbeddingProvider({ env: env({
+        EMBEDDING_RETRY_BASE_DELAY_MS: String(backoff),
+        EMBEDDING_TOTAL_BUDGET_MS: String(budget),
+      }) }, {
+        costGuard: new EmbeddingCostGuard(),
+        now: () => {
+          if (stop === 'AUTHORITY_EXPIRED' && performance.now() >= 40) throw authorityExpired;
+          return Date.now();
+        },
+      });
+      const outcome = provider.embed(req(), controller.signal);
+      const authorityRejection = stop === 'AUTHORITY_EXPIRED' ? expect(outcome).rejects.toBe(authorityExpired) : null;
+      await firstWait.promise;
+      expect(fetch).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(earliestSend - 1);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      if (stop === 'ABORTED') controller.abort();
+      await vi.advanceTimersByTimeAsync(1);
+
+      if (authorityRejection !== null) {
+        await authorityRejection;
+        expect(fetch).toHaveBeenCalledTimes(1);
+      } else if (stop !== null) {
+        expect(fail(await outcome, stop).attempts).toBe(1);
+        expect(fetch).toHaveBeenCalledTimes(1);
+      } else {
+        expect((await outcome).kind).toBe('OK');
+        expect(fetch).toHaveBeenCalledTimes(2);
+        const [first, second] = fetch.mock.calls;
+        expect(second?.[1]?.body).toEqual(first?.[1]?.body);
+      }
+    } finally {
+      timer.mockRestore();
+      fetch.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     { requestId: '' }, { configuredModelId: '' }, { configuredModelVersionOrRevision: '' }, { denseDimension: 0 }, { items: [] }, { items: [' '] }, { correlationTag: 'bad tag' },
   ] as Partial<EmbeddingRequest>[])('blocks invalid request before transport', async patch => {

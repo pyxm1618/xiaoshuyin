@@ -632,6 +632,32 @@ describe('Slice 23 T004 reranker native HTTP transport, timeout, and bounded ret
     expect(sleepCalls).toEqual([1_000]);
   });
 
+  it('uses the injected sleep captured at construction throughout a retry', async () => {
+    const sleep = vi.fn<(ms: number) => Promise<void>>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValue(new Error('Injected sleep must be called only once'));
+    const fetch = vi.fn<RerankerFetch>()
+      .mockResolvedValueOnce(makeJsonResponse(503, { code: 'ServiceUnavailable' }))
+      .mockResolvedValueOnce(makeJsonResponse(200, {}));
+    let sleepReads = 0;
+    const transport = createRerankerTransport(createTestConfig(), {
+      fetch,
+      envReader: makeEnvReader(),
+      get sleep() {
+        sleepReads += 1;
+        return sleepReads === 1 ? sleep : undefined;
+      },
+    });
+
+    await expect(transport.send(makeTransportRequest())).resolves.toMatchObject({
+      status: 200,
+      attempts: 2,
+    });
+    expect(sleepReads).toBe(1);
+    expect(sleep.mock.calls).toEqual([[1_000]]);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it('retries connection failure once and succeeds on attempt 2 without changing provider or model', async () => {
     const config = createTestConfig();
     const sleepCalls: number[] = [];
@@ -2048,6 +2074,72 @@ describe('Slice 23 T008 cross-module and adversarial offline test matrix', () =>
 });
 
 describe('Slice 23 physical rerank send window', () => {
+  it.each([
+    { label: 'an open send window', firstResponseDelay: 0, cancel: false, exhaustBudget: false },
+    { label: 'upstream cancellation', firstResponseDelay: 0, cancel: true, exhaustBudget: false },
+    { label: 'an insufficient remaining budget', firstResponseDelay: 9_999, cancel: false, exhaustBudget: true },
+  ])('handles an early retry wake with $label through the public default port', async ({
+    firstResponseDelay, cancel, exhaustBudget,
+  }) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const scheduleTimeout = globalThis.setTimeout;
+    const timer = vi.spyOn(globalThis, 'setTimeout').mockImplementation((callback, delay, ...args) => {
+      // Wake the initial backoff at 990ms. In the budget case the remaining sleep
+      // resumes 2ms late, beyond the last instant that leaves a full second attempt.
+      const wakeDelay = delay === 1_000 ? 990 : exhaustBudget && delay === 10 ? 12 : delay;
+      return scheduleTimeout(callback, wakeDelay, ...args);
+    });
+    const fetch = vi.fn<RerankerFetch>()
+      .mockImplementationOnce(async () => {
+        if (firstResponseDelay > 0) {
+          await new Promise<void>((resolve) => scheduleTimeout(resolve, firstResponseDelay));
+        }
+        return Response.json({ code: 'ServiceUnavailable' }, { status: 503 });
+      })
+      .mockResolvedValueOnce(Response.json({
+        request_id: 'req-retried',
+        usage: { total_tokens: 10 },
+        output: { results: [{ index: 0, relevance_score: 0.9 }] },
+      }));
+    vi.stubGlobal('fetch', fetch);
+    vi.stubEnv('DASHSCOPE_API_KEY', 'offline-test-key');
+
+    try {
+      let cancelled = false;
+      const assertSendWindow = vi.fn((attemptTimeoutMs: number) => {
+        expect(attemptTimeoutMs).toBe(10_000);
+        if (cancelled) throw new Error('UPSTREAM_SEND_CANCELLED');
+      });
+      const port = createReranker({ baseUrl: T007_BASE_URL });
+      const outcome = port.rerank(makeValidRequest(), assertSendWindow).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(firstResponseDelay + 990);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      cancelled = cancel;
+      await vi.advanceTimersByTimeAsync(9);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      if (exhaustBudget) {
+        await vi.advanceTimersByTimeAsync(3);
+        expect(await outcome).toMatchObject({ code: 'PROVIDER_UNAVAILABLE', retryable: true });
+        expect(fetch).toHaveBeenCalledTimes(1);
+      } else if (cancel) {
+        await vi.advanceTimersByTimeAsync(1);
+        expect(await outcome).toMatchObject({ message: 'UPSTREAM_SEND_CANCELLED' });
+        expect(fetch).toHaveBeenCalledTimes(1);
+      } else {
+        await vi.advanceTimersByTimeAsync(1);
+        expect(await outcome).toMatchObject({ results: [{ candidateId: 'cand-1', score: 0.9 }] });
+        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(fetch.mock.calls[1]?.[1]?.body).toBe(fetch.mock.calls[0]?.[1]?.body);
+        expect(assertSendWindow).toHaveBeenNthCalledWith(2, 10_000);
+      }
+    } finally {
+      timer.mockRestore();
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each([
     { label: 'late first dispatch', elapsed: 11_001, expectedSends: 0 },
     { label: 'overslept retry backoff', elapsed: 0, expectedSends: 1 },

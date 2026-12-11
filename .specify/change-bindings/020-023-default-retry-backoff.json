@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 2,
+  "changeId": "020-023-default-retry-backoff",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "020-embedding-provider-adapter-foundation",
+      "specPath": "specs/020-embedding-provider-adapter-foundation",
+      "implementationPaths": [
+        "apps/server/api/src/ai/embedding/port.ts"
+      ]
+    },
+    {
+      "feature": "023-reranker-provider-adapter-foundation",
+      "specPath": "specs/023-reranker-provider-adapter-foundation",
+      "implementationPaths": [
+        "apps/server/api/src/ai/reranker/transport.ts"
+      ]
+    }
+  ]
+}
