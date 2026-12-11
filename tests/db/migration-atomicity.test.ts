@@ -198,6 +198,9 @@ const VOLUNTARY_PLAN_DEFINERS: typeof REVIEW_COMPLETION_DEFINERS = {
   'app.verify_caregiver_voluntary_decision': { signature: 'text, text, bytea, text', result_type: 'jsonb', appExecute: false, volatility: 'v' },
 };
 
+const currentConfirmedReturnMigration = '088_phase4_caregiver_current_confirmed_return.sql';
+const currentConfirmedReturnReader = 'app.read_caregiver_current_confirmed_return';
+
 function finding15SearchPath(row: SecurityDefinerRow): string | undefined {
   const entry = (row.proconfig ?? []).find((value) => value.startsWith('search_path='));
   return entry?.slice('search_path='.length).replace(/\s+/g, ' ').trim();
@@ -472,6 +475,14 @@ async function assertFinding15SecurityDefinerPosture(
     }
   }
 
+  const { rows: [{ applied: currentConfirmedReturnApplied }] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    [currentConfirmedReturnMigration],
+  );
+  if (currentConfirmedReturnApplied) {
+    expectedDefiners[currentConfirmedReturnReader] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
+  }
+
   const actualKeys = rows
     .map((row) => `${row.schema_name}.${row.proname}`)
     .sort();
@@ -490,6 +501,9 @@ async function assertFinding15SecurityDefinerPosture(
     }
     const completion = REVIEW_COMPLETION_DEFINERS[key] ?? VOLUNTARY_PLAN_DEFINERS[key];
     if (completion) expect(row).toMatchObject({ signature: completion.signature, result_type: completion.result_type, volatility: completion.volatility });
+    if (key === currentConfirmedReturnReader) {
+      expect(row).toMatchObject({ signature: 'uuid', result_type: 'TABLE(candidate jsonb)', volatility: 'v' });
+    }
     if (key === 'app.transition_ai_task_run') {
       expect(row).toMatchObject({
         signature: 'uuid, uuid, uuid, text, integer, uuid, integer, text, text, timestamp with time zone, integer, integer, numeric, text, text, integer, boolean, integer, integer',
@@ -731,7 +745,8 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
     // Preserve this historical Open-only upgrade contract. The dependent 076
     // transition is verified separately; it cannot precede its required 073.
     const openOnlyFiles = repoMigrationFiles.filter(filename =>
-      filename !== phase4ReviewCompletionMigrationFile && filename !== phase4VoluntaryPlanMigrationFile);
+      filename !== phase4ReviewCompletionMigrationFile && filename !== phase4VoluntaryPlanMigrationFile &&
+      filename !== currentConfirmedReturnMigration);
     for (const filename of openOnlyFiles) {
       copyFileSync(join(MIGRATIONS_DIR, filename), join(openOnly, filename));
     }
@@ -778,7 +793,8 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
     const { dbUrl } = await createTempDatabase('xsy_atom_review_076');
     const predecessor = createTempMigrationDir();
     const completeOnly = createTempMigrationDir();
-    const completeOnlyFiles = repoMigrationFiles.filter(filename => filename !== phase4VoluntaryPlanMigrationFile);
+    const completeOnlyFiles = repoMigrationFiles.filter(filename =>
+      filename !== phase4VoluntaryPlanMigrationFile && filename !== currentConfirmedReturnMigration);
     const beforeFiles = completeOnlyFiles.filter(filename => filename !== phase4ReviewCompletionMigrationFile);
     for (const filename of completeOnlyFiles) copyFileSync(join(MIGRATIONS_DIR, filename), join(completeOnly, filename));
     for (const filename of beforeFiles) copyFileSync(join(MIGRATIONS_DIR, filename), join(predecessor, filename));

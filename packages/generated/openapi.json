@@ -29987,10 +29987,23 @@
         {
           "name": "planVersionId",
           "in": "query",
-          "required": true,
+          "required": false,
           "schema": {
             "$ref": "#/components/schemas/CaregiverFeedbackId"
-          }
+          },
+          "description": "Exact Plan history. Required when view is absent; forbidden when view is present."
+        },
+        {
+          "name": "view",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "CURRENT_CONFIRMED_RETURN"
+            ]
+          },
+          "description": "Current confirmed return from the Case alone. Forbidden with planVersionId."
         }
       ],
       "get": {
@@ -30003,13 +30016,77 @@
             "bearerAuth": []
           }
         ],
+        "description": "Send exactly one of planVersionId and view. Repeated or unknown query parameters are invalid.",
         "responses": {
           "200": {
-            "description": "Exact schedule history including cancellations",
+            "description": "Exact Plan history or one current confirmed return",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CaregiverExecutionFollowupCollection"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/CaregiverExecutionFollowupCollection"
+                    },
+                    {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "view": {
+                              "type": "string",
+                              "const": "CURRENT_CONFIRMED_RETURN"
+                            },
+                            "state": {
+                              "type": "string",
+                              "const": "UNAVAILABLE"
+                            }
+                          },
+                          "required": [
+                            "view",
+                            "state"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "view": {
+                              "type": "string",
+                              "const": "CURRENT_CONFIRMED_RETURN"
+                            },
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "SCHEDULED",
+                                "CANCELLED"
+                              ]
+                            },
+                            "dueAt": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{6}(?:Z))$"
+                            },
+                            "timezone": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "trackingMode": {
+                              "type": "string",
+                              "const": "USER_INITIATED_RETURN"
+                            }
+                          },
+                          "required": [
+                            "view",
+                            "state",
+                            "dueAt",
+                            "timezone",
+                            "trackingMode"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  ]
                 }
               }
             },
