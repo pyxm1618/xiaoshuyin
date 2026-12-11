@@ -2142,7 +2142,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "a598c499a0e92a5dcd16c69815b69c2076a4413530b1b8a4272578cd6acd477a", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "5dfee6e466af3b8a459160412815385a03c03a5f20aa8166f3af59565635d0a1", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
     ["Migration Execution Atomicity (E1 Finding #16)","deterministic metadata registration failure through real production runner rolls back DDL completely"],
@@ -5544,7 +5544,7 @@
     ["OpenAPI semantic normalizer (T097)","keeps const-only, nullable+const and a true null union pairwise distinct"],
     ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "d79986be561626c67b9fdcb86299fc967471613ff8ce4c57921bdf9a7675b6dc", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "81be397e2b1559192239f67e24a26c3f879653c64485f020bf933dca6254a2f4", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],
