@@ -1,6 +1,6 @@
-# Slice 37 · 家长结案与复发所用的成人资料生效时间
+# Slice 37 · 用数据库时钟判定家长结案与复发的成人资料是否生效
 
-**范围** 单一 Mode A 有限修复。037 统筹并承担授权适配，010 数据 owner 承担合规资料投影，036 核对结案分支。当前核对基线为 Main `af01e1d932ba5b3c9a8cece1f272f1bf7c21701a`，Tree `3d0baaa241f669aa2297aecbc337d5b0034fa881`。010 的实际接单与交付协调待后端负责人确认。
+**实施范围** #415 已实现共用授权时钟修正。037 交付授权适配与真实业务回归，010 交付合规资料投影，036 核对原结案门禁。实施起点为 Main `0feb3d9c`，最终候选同步到含 #414 与 #416 的实际 Main `c0fbcd822a740cdd55e3f17531be8b3d8588f6f8`。独立 Audit 2 和最终正式 CI 仍待验收。 [Owner 开发授权](https://github.com/pyxm1618/xiaoshuyin/pull/415#issuecomment-7606248951) · [036 owner 核对](https://github.com/pyxm1618/xiaoshuyin/pull/415#issuecomment-7606365413)
 
 ## 限定规格
 
@@ -13,10 +13,10 @@
 - 在正常建家庭路径，数据库为 `ADULT / SELF_STATEMENT` 资料保存 `effective_at`。`authz.ts::readFacts` 对 `CASE_CLOSE` 和 `CASE_CREATE_RECURRENCE` 用 Node `new Date()` 与之比较，产生早于幂等预留的 `404 CASE_NOT_FOUND`。在同一数据库和认证会话下仅改变应用测试时钟，晚于资料生效的调用分别是关闭 `200`、复发 `201`。原用例 Mac 1/14，同库 Linux 14/14。该证据定位了故障及触发条件。 [开发员实测与来源](https://github.com/pyxm1618/xiaoshuyin/pull/411#issuecomment-7590567432)
 - 正式对照为 Main `5eb7c00e` 的 CI 与 Spec Governance，两者已通过。`af01e1d9` 只合入 #412 的 086 路径准入和附录，该缺陷所在路径保持同一版本。下面的用例单独控制应用时钟偏差。 [Main CI](https://github.com/pyxm1618/xiaoshuyin/actions/runs/48573551842) · [Main Spec Governance](https://github.com/pyxm1618/xiaoshuyin/actions/runs/48573551849)
 
-## 实施准则
+## 已实施的授权行为
 
-1. 由 010 在 `packages/compliance/src/repository.ts` 提供窄读取，使用调用方现有 `pg.PoolClient` 事务及 RLS 上下文，按已经校验的 `personId` 单语句、参数化读取同一行 `age_band`、`minor_mode`、`verified_source` 与 `effective_at <= clock_timestamp()` 的布尔结果。数据库直接比较保持原时间精度。输入只有当前事务和主体，返回内部读取事实，缺行沿原拒绝，读取故障原样传播。既有 `getComplianceProfile`、Gate、Update 和 feature-policy facts 都缺少该生效投影。 这些读取继续遵循各自原合同。
-2. 由 037 在 `apps/server/api/src/authz.ts::readFacts` 仅让 `CASE_CLOSE` 和 `CASE_CREATE_RECURRENCE` 消费该事实。通过 `@xiaoshuyin/compliance` 的现有 `repository.js` 导出调用，沿用同一事务、每次原授权调用和 `authorize()`。两条命令各自沿现行成人、`minor_mode`、来源和家庭管理谓词，037 保留 `hasKnownAgeAuthority`。合法生效要求同一行的布尔为 true。其他动作继续调用既有资料投影并按原谓词判定。
+1. 010 在 `packages/compliance/src/repository.ts` 新增 `getComplianceProfileForCaseAuthorization`，使用调用方现有 `pg.PoolClient` 事务及 RLS 上下文，按已经校验的 `personId` 单语句、参数化读取同一行 `age_band`、`minor_mode`、`verified_source` 与 `effective_at <= clock_timestamp()` 的布尔结果。数据库直接比较保持原时间精度。输入只有当前事务和主体，返回内部读取事实，缺行沿原拒绝，读取故障原样传播。既有 `getComplianceProfile`、Gate、Update 和 feature-policy facts 继续遵循各自原合同。
+2. 037 在 `apps/server/api/src/authz.ts::readFacts` 仅让 `CASE_CLOSE` 和 `CASE_CREATE_RECURRENCE` 消费该事实。通过 `@xiaoshuyin/compliance` 的现有 `repository.js` 导出调用，沿用同一事务、每次原授权调用和 `authorize()`。两条命令各自沿现行成人、`minor_mode`、来源和家庭管理谓词，037 保留 `hasKnownAgeAuthority`。合法生效要求同一行的布尔为 true。其他动作继续调用既有资料投影并按原谓词判定。
 3. 原流程中的授权调用时点、锁及 SQL 受保护检查继续各自重验。083、085 已在运行时使用 PostgreSQL 时钟判定同一资料边界，保留原迁移、私有写入口、角色、RLS、授权和披露映射。#412 的 086 会话到期分类属独立工作。此次为零迁移修正。
 
 ## 路径和合流
@@ -27,7 +27,7 @@
 | `apps/server/api/src/authz.ts` | `037-case-recurrence` | `authz-adapter`，EXACT SHARED 已含 036 和 037 |
 
 实施共用一份 `FEATURE_IMPLEMENTATION` change binding，两个 `featureBindings` 各精确列一个已获准文件。基于 `af01e1d9` 的隔离路径标记验证通过。把资料路径单绑定 037，或在两组中重复申报该路径，治理分别按权限或重复路径拒绝。R4 隔离探针证实同一个表读取表达式在 apps 被拦，在 packages 通过静态守卫。沿此分工使用现行登记和 R4，业务结果按下列回归验收。 [原独立 A1 记录](https://github.com/pyxm1618/xiaoshuyin/pull/415#issuecomment-7590938772)
-- 定向新增用例收在现有 `tests/integration/case-recurrence.test.ts`，复用正常入口和真库夹具。实施时用既有 inventory updater 只收敛改变的测试文件条目。#412 的 086 与 036 用例、#414 的评估对象入口均可独立工作。后续共享的 G1 清单随实际合入基线核对。
+- 定向新增用例收在现有 `tests/integration/case-recurrence.test.ts`，复用正常入口和真库夹具。用既有 inventory updater 收敛 037 改动的测试文件。与实际 Main 合流后，G1 清单共 524 个文件、5814 条测试记录，保持 #414 的评估对象验证与 #416 的 086 和会话到期验证。
 
 ## 正常业务回归
 
@@ -37,12 +37,12 @@
 | R37-02 · 未生效资料 | 仅在隔离夹具把该成人的 `effective_at` 明确置于数据库当前时间之后，测试进程时钟可领先该值。两个操作各自具备其他业务前置，并以实际 PostgreSQL 读取确认资料在请求时仍未生效。两条公开入口均沿同一 `404 CASE_NOT_FOUND` 遮蔽，无业务写入或成功回执。同时核对拒绝发生在授权前置，使用旧案及关联、审计、收据的精确行差异证明零持久化。 |
 | R37-03 · 原业务与归属 | 验证原 036/037 测试和 Case 授权对照，保留真实成人条件、036/037 各自来源谓词、跨家庭/无权/未认证映射、写入与重放。核对 diff 的生产范围为上述两个文件，复验其他 `readFacts` 动作与原合规 getters、OpenAPI 和 083/085。 |
 
-应用时钟偏差用现成测试定时设施控制，仅影响本测试的 Node `Date`，并在 `finally` 恢复。真实 PostgreSQL 时钟、传输、数据库授权和定时器照常。记录时差归属及请求内源案标识的脱敏证据。初次 RED 分别触达两条命令，允许用正常时间先产生复发正例所需的真实 036 Closure，以免先失败的关闭掩盖复发。两步合起来的真实家庭正例用于最终 GREEN。
+应用时钟偏差只作用在测试进程的 Node `Date`。真实 PostgreSQL 时钟、传输、数据库授权和定时器照常。最初用原逻辑分别观测到结案与复发返回 404，后者使用已通过真实 036 入口创建的 Closure。候选在数据库已生效、Node 时钟落后时分别得到 200 和 201。反向偏差仍各自返回 404，未进入幂等预留或受保护 SQL 调用，数据库状态等值。
 
-## 独立 A1 核对与实施任务
+## 验证与验收
 
-- 对照两份原冻结规格、正式对照、R4、两个实际 `requireFamilyAction` 调用及两条现有路径绑定。审核同一主体、同一条资料及原物理事务内的比较，核对 036/037 来源门槛和其他调用者的原合同。独立 A1 按新版附录复审规划。010 实际接单由后端负责人协调，开发授权沿现行流程。
-- 核对 R37-01 会让应用慢钟的旧比较稳定失败，R37-02 在相反的时钟关系仍可复测。所有观测使用真实数据库、合法会话和既有受保护入口。该修复验收覆盖后端实际业务路径，现有正式运行证据和新候选结果分别记录。
+- 实施基线的真实 TCP/PG 和 Case 授权测试为 68/68，含 036 的原 14 项与 037 的 18 项。类型检查、R4、OpenAPI 和 change governance 通过。#370 的三个原授权完成路径均通过真实 TCP 验证。
+- 与 #416 的合成代码树完成 Linux/PG 交集 16/16，包含两条应用时钟校验、原 037 链路、086 对会话及签名期限的区分与 #414 的四条正常家长路径。086 本身按既定顺序应用。实际 Main 同步后的代码和 G1 清单与该预演树一致。
 - [ ] T3704/T3706 补充验证 [REQ:U16/U20 V1-C13/C14/C20/C21/C27/C28 036-FR-001/004/005 037-FR-001–005 R37-01–03] 独立 Audit 1 和 Owner 开发授权后，先在指定基线分别记录两条命令的 RED，再按双 owner 分工实施一处数据投影和一处共享适配器修正。复核正反测试的实际运行和持久化差异，交原 036 owner 核对，后续由独立 Audit 2 审精确候选。 [VERIFY:`bunx vitest run --allowOnly=false tests/integration/case-recurrence.test.ts tests/integration/case-caregiver-closure.test.ts tests/domain/case-authorization.test.ts`，`bun run guard:static`，`bun run openapi:check`，候选正式 CI/Spec Governance，核对测试清单及目标基线差异]
 
-本附录为同一 Mode A Draft 的规划候选。后续在原 Draft 冻结精确 Blob，记录独立 Audit 1、授权、实施和 Audit 2。
+同一 Mode A PR 记录 A1、Owner 授权、实现和本地验证。上面的任务继续等待最终 GitHub CI、Spec Governance 和独立 Audit 2。
