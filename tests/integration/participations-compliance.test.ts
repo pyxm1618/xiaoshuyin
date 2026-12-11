@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildApp } from '../../apps/server/api/src/app.js';
+import { auth } from '../setup/api.js';
 import { getCurrentNoticeHash } from '@xiaoshuyin/compliance';
 import {
   acceptInvite,
@@ -180,13 +182,54 @@ describe('Slice 4 participation compliance gate', () => {
       h.app,wt.token,wi.json().inviteToken,'compliance-withdraw-accept'
     );
     expect(active.statusCode).toBe(200);
+    const discover = () => h.app.inject({
+      method: 'GET', url: '/api/v1/participations/self/active', headers: auth(wt.token),
+    });
+    const permitted = await discover();
+    expect(permitted.statusCode).toBe(200);
+    expect(permitted.json()).toEqual({ participationIds: [wi.json().participationId] });
+
+    await h.admin.query(
+      `UPDATE person_compliance_profiles
+          SET age_band = 'UNKNOWN', minor_mode = false, updated_at = now()
+        WHERE person_id = $1`,
+      [wt.personId]
+    );
+    const unknown = await discover();
+    expect(unknown.statusCode).toBe(200);
+    expect(unknown.json()).toEqual({ participationIds: [] });
+
     const wc=await makeUnder14Valid(w.familyId,w.manager,wt.personId);
     await revoke(w.familyId,w.manager,wt.personId,wc.consent,wc.noticeHash);
+    const blocked = await discover();
+    expect(blocked.statusCode).toBe(200);
+    expect(blocked.json()).toEqual({ participationIds: [] });
     const withdrawn=await withdrawParticipation(
       h.app,wt.token,wi.json().participationId,'compliance-withdraw-command'
     );
     expect(withdrawn.statusCode).toBe(200);
     expect(withdrawn.json().state).toBe('WITHDRAWN');
+  });
+
+  it('reports a real PostgreSQL read timeout as an internal error', async () => {
+    const fixture = await createParticipationFixture(h, 'self-active-db-timeout', { target: 'manager' });
+    const databaseUrl = new URL(process.env['DATABASE_URL']!);
+    databaseUrl.searchParams.set('options', '-c statement_timeout=1000');
+    const app = await buildApp({ env: { ...process.env, DATABASE_URL: databaseUrl.toString() } });
+    const observer = await h.admin.connect();
+    try {
+      await observer.query('BEGIN');
+      await observer.query('LOCK TABLE case_participants IN ACCESS EXCLUSIVE MODE');
+      const result = await app.inject({
+        method: 'GET', url: '/api/v1/participations/self/active', headers: auth(fixture.manager.token),
+      });
+      expect(result.statusCode).toBe(500);
+      expect(result.json().code).toBe('INTERNAL_ERROR');
+    } finally {
+      await observer.query('ROLLBACK');
+      observer.release();
+      await app.close();
+    }
   });
 
   it('UNKNOWN current profile fails closed at invite creation with zero participation write', async () => {

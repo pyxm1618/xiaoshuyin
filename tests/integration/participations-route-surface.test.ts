@@ -27,6 +27,7 @@ describe('Slice 4 participation route surface', () => {
     expect([...seen].sort()).toEqual([
       'GET /api/v1/participation-invites/:token',
       'GET /api/v1/participations/:id',
+      'GET /api/v1/participations/self/active',
       'POST /api/v1/cases/:id/participation-invites',
       'POST /api/v1/participation-invites/:token/accept',
       'POST /api/v1/participations/:id/decline',

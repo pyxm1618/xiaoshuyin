@@ -96,6 +96,7 @@ import {
   AcceptParticipationRequest,
   DeclineParticipationRequest,
   WithdrawParticipationRequest,
+  OwnActiveParticipationIdsResponse,
   ParticipationResource,
   ParticipationStateConflictError,
   ParticipationAlreadyExistsError,
@@ -318,6 +319,7 @@ export function buildOpenApiDocument() {
     AcceptParticipationRequest: toJsonSchema(AcceptParticipationRequest),
     DeclineParticipationRequest: toJsonSchema(DeclineParticipationRequest),
     WithdrawParticipationRequest: toJsonSchema(WithdrawParticipationRequest),
+    OwnActiveParticipationIdsResponse: toJsonSchema(OwnActiveParticipationIdsResponse),
     ParticipationResource: toJsonSchema(ParticipationResource),
     ParticipationStateConflictError: toJsonSchema(ParticipationStateConflictError),
     ParticipationAlreadyExistsError: toJsonSchema(ParticipationAlreadyExistsError),
@@ -1083,6 +1085,24 @@ export function buildOpenApiDocument() {
             ],
           }),
           '422': jsonResponse('`VALIDATION_ERROR`', toJsonSchema(ParticipationValidationError)),
+        },
+      },
+    },
+    '/api/v1/participations/self/active': {
+      get: {
+        operationId: 'listOwnActiveParticipationIds',
+        tags: ['participation'],
+        summary: 'List the authenticated Person’s own active participation identifiers',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '200': {
+            ...refResponse('Own active participation identifiers', 'OwnActiveParticipationIdsResponse'),
+            headers: {
+              'Cache-Control': { required: true, schema: { type: 'string', const: 'private, no-store' } },
+            },
+          },
+          '401': refResponse('`UNAUTHENTICATED`', 'UnauthenticatedError'),
+          '500': refResponse('`INTERNAL_ERROR`', 'InternalError'),
         },
       },
     },

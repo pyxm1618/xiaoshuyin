@@ -3,7 +3,7 @@ info:
   title: Xiaoshuyin V1 — Case Participant Core API
   version: 0.1.0-plan
   description: |
-    Slice 004-case-participant-core 的接口契约（Plan 阶段产物，未实现）。
+    Slice 004-case-participant-core 的接口契约。
 
     上游：Docs/V1技术设计.md §10 / §28.8；Docs/V1产品需求.md §1.2 / §1.5 / §17.1 / §19A.2 / V1-C20 / V1-C21 / V1-C39 / V1-C44 / U11；
     specs/005-invited-identity-binding-contract/spec.md。
@@ -16,7 +16,9 @@ info:
     的第七条路由，复用既有本人身份、participation 状态、Consent / Compliance 与幂等约束，不新增
     Permission。Slice 4 的其余六条路由与全部授权 / 隐私保护保持不变。
 
-    仍明确不存在：generic participant response、participant 管理 / 列表 / 批量端点、Case 内容 /
+    #422 增加本人 ACTIVE 标识发现。
+
+    仍明确不存在：generic participant response、participant 管理 / 批量端点或跨成员列表、Case 内容 /
     Evidence / Assessment / Formulation / Scene / Plan / Task / Notification 端点。
 
     身份语义：accept 的身份前置是「已认证 actor 的 resolved personId 等于
@@ -261,6 +263,27 @@ paths:
                   - $ref: "#/components/schemas/IdempotencyPayloadMismatchError"
         "422":
           $ref: "#/components/responses/ValidationError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/participations/self/active:
+    get:
+      tags: [participation]
+      operationId: listOwnActiveParticipationIds
+      summary: List the authenticated Person’s own active participation identifiers
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Own active participation identifiers
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: "private, no-store" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OwnActiveParticipationIdsResponse" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -593,6 +616,15 @@ components:
             assertionId: { type: string, format: uuid, description: 撤回追加记录的 ID }
             recordedAt: { type: string, format: date-time }
             retractedAssertionId: { type: string, format: uuid, description: 被撤回的确认记录 ID }
+
+    OwnActiveParticipationIdsResponse:
+      type: object
+      additionalProperties: false
+      required: [participationIds]
+      properties:
+        participationIds:
+          type: array
+          items: { type: string, format: uuid }
 
     ParticipationResource:
       type: object

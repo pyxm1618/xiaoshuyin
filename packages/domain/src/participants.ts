@@ -242,6 +242,23 @@ export async function lockExpiredPendingParticipationByCasePerson(
   return rows[0] ?? null;
 }
 
+export type ParticipationAuthorizationFacts = Pick<
+  ParticipationRow, 'id' | 'family_id' | 'case_id' | 'person_id' | 'state'
+>;
+
+export async function listOwnActiveParticipationCandidates(
+  tx: PoolClient,
+  personId: string
+): Promise<ParticipationAuthorizationFacts[]> {
+  const { rows } = await tx.query<ParticipationAuthorizationFacts>(
+    `SELECT id, family_id, case_id, person_id, state
+       FROM case_participants
+      WHERE person_id = $1 AND state = 'ACTIVE'`,
+    [personId]
+  );
+  return rows;
+}
+
 export async function getParticipationById(
   tx: PoolClient,
   participationId: string

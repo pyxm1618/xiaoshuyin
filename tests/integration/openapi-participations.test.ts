@@ -7,7 +7,7 @@ const spec = JSON.parse(
 );
 
 describe('Generated OpenAPI — Slice 4 participation surface', () => {
-  it('exposes the six frozen participation operations plus the self-authored participation response operation', () => {
+  it('exposes the eight approved participation operations', () => {
     const operations: string[] = [];
     for (const [path, item] of Object.entries(spec.paths as Record<string, any>)) {
       if (!path.includes('participation')) continue;
@@ -17,6 +17,7 @@ describe('Generated OpenAPI — Slice 4 participation surface', () => {
     }
     expect(operations.sort()).toEqual([
       'GET /api/v1/participation-invites/{token}',
+      'GET /api/v1/participations/self/active',
       'GET /api/v1/participations/{id}',
       'POST /api/v1/cases/{id}/participation-invites',
       'POST /api/v1/participation-invites/{token}/accept',
@@ -24,6 +25,26 @@ describe('Generated OpenAPI — Slice 4 participation surface', () => {
       'POST /api/v1/participations/{id}/responses',
       'POST /api/v1/participations/{id}/withdraw',
     ]);
+  });
+
+  it('documents only authenticated own ACTIVE identifiers and private caching', () => {
+    const operation = spec.paths['/api/v1/participations/self/active'].get;
+    expect(operation.operationId).toBe('listOwnActiveParticipationIds');
+    expect(operation.security).toEqual([{ bearerAuth: [] }]);
+    expect(operation.parameters).toBeUndefined();
+    expect(operation.requestBody).toBeUndefined();
+    expect(Object.keys(operation.responses).sort()).toEqual(['200', '401', '500']);
+    expect(operation.responses['200'].headers).toEqual({
+      'Cache-Control': { required: true, schema: { type: 'string', const: 'private, no-store' } },
+    });
+    expect(operation.responses['200'].content['application/json'].schema).toEqual({
+      $ref: '#/components/schemas/OwnActiveParticipationIdsResponse',
+    });
+    expect(spec.components.schemas.OwnActiveParticipationIdsResponse).toMatchObject({
+      type: 'object', additionalProperties: false, required: ['participationIds'],
+      properties: { participationIds: { type: 'array', items: { type: 'string', format: 'uuid' } } },
+    });
+    expect(Object.keys(spec.components.schemas.OwnActiveParticipationIdsResponse.properties)).toEqual(['participationIds']);
   });
 
   it('formalizes each participant’s own response without widening authority', () => {

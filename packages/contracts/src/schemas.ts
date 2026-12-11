@@ -616,6 +616,10 @@ export const ParticipationInvitePublicView = z.strictObject({
 export type ParticipationInvitePublicViewType =
   z.infer<typeof ParticipationInvitePublicView>;
 
+export const OwnActiveParticipationIdsResponse = z.strictObject({
+  participationIds: z.array(z.string().uuid()),
+});
+
 export const ParticipationResource = z.strictObject({
   id: z.string().uuid(),
   caseId: z.string().uuid(),

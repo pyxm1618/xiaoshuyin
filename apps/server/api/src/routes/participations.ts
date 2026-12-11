@@ -1,7 +1,7 @@
 /**
  * Slice 4 — Case Participant Core routes.
  *
- * Exactly six operations. Routes orchestrate only; all case_participants SQL
+ * Routes orchestrate participation operations. All case_participants SQL
  * lives in packages/domain/src/participants.ts.
  */
 import type { FastifyInstance, FastifyReply } from 'fastify';
@@ -15,7 +15,9 @@ import {
   ErrorSchema,
   GoalResponsibilityParticipationReceipt,
   GoalResponsibilityParticipationRequest,
+  InternalError,
   InvitationNotAvailableError,
+  OwnActiveParticipationIdsResponse,
   ParticipationAlreadyExistsError,
   ParticipationInvitePublicView,
   ParticipationNotFoundError,
@@ -24,6 +26,7 @@ import {
   ParticipationStateConflictError,
   ParticipationTargetIneligibleError,
   ParticipationValidationError,
+  UnauthenticatedError,
   WithdrawParticipationRequest,
   CreateParticipationResponseRequest,
 } from '@xiaoshuyin/contracts';
@@ -46,6 +49,7 @@ import {
   insertParticipationInvite,
   isFamilyMember,
   isParticipationProcessingAllowed,
+  listOwnActiveParticipationCandidates,
   lockParticipationById,
   lockExpiredPendingParticipationByCasePerson,
   materializeParticipationExpiry,
@@ -53,6 +57,7 @@ import {
   planParticipationCommand,
   withdrawParticipation,
   type LockedParticipationRow,
+  type ParticipationAuthorizationFacts,
   type ParticipationRow,
 } from '@xiaoshuyin/domain';
 import { authorize } from '@xiaoshuyin/authorization';
@@ -250,17 +255,17 @@ async function recordExpiry(
   return expired;
 }
 
-function requireSelfDecision(
+function selfDecision(
   accountId: string,
   personId: string,
-  row: ParticipationRow,
+  row: ParticipationAuthorizationFacts,
   action:
     | 'PARTICIPATION_READ_SELF'
     | 'PARTICIPATION_ACCEPT_SELF'
     | 'PARTICIPATION_DECLINE_SELF'
     | 'PARTICIPATION_WITHDRAW_SELF'
-): void {
-  const decision = authorize({
+) {
+  return authorize({
     actor: { accountId, personId },
     product: 'V1',
     family: null,
@@ -276,7 +281,10 @@ function requireSelfDecision(
     action,
     purpose: 'PARTICIPATION',
   });
-  if (decision.decision === 'DENY') throw participationNotFound();
+}
+
+function requireSelfDecision(...args: Parameters<typeof selfDecision>): void {
+  if (selfDecision(...args).decision === 'DENY') throw participationNotFound();
 }
 
 async function resolveOwnByToken(
@@ -831,6 +839,56 @@ export function registerParticipationRoutes(
           })
       );
       return sendCommandOutcome(reply, outcome);
+    }
+  );
+
+  app.get(
+    '/api/v1/participations/self/active',
+    {
+      exposeHeadRoute: false,
+      onRequest: app.authenticate,
+      schema: {
+        operationId: 'listOwnActiveParticipationIds',
+        summary: 'List the authenticated Person’s own active participation identifiers',
+        tags: TAG,
+        security: BEARER,
+        response: {
+          200: OwnActiveParticipationIdsResponse,
+          401: UnauthenticatedError,
+          500: InternalError,
+        },
+      },
+    },
+    async (req, reply) => {
+      const { accountId, personId } = req.actor ?? {};
+      if (!accountId || !personId) throw typedError('UNAUTHENTICATED', 'Unauthenticated');
+
+      const purpose = 'PARTICIPATION';
+      const participationIds = await withIdentityTransaction(pool, { accountId, purpose }, async (tx) => {
+        try {
+          await assertIdentityContextMatches(tx, { accountId, personId, purpose });
+        } catch (error) {
+          if (error instanceof Error && error.message === 'RLS_IDENTITY_CONTEXT_MISMATCH' &&
+              (error as { code?: string }).code === '42501') {
+            throw typedError('UNAUTHENTICATED', 'Unauthenticated');
+          }
+          throw error;
+        }
+
+        const candidates = await listOwnActiveParticipationCandidates(tx, personId);
+        const allowedIds: string[] = [];
+        for (const row of candidates) {
+          if (selfDecision(accountId, personId, row, 'PARTICIPATION_READ_SELF').decision !== 'ALLOW') continue;
+          if (!(await isFamilyMember(tx, row.family_id, personId))) continue;
+          // Consent RLS uses the verified candidate’s family. Candidate enumeration
+          // stays in the identity scope above, before any family context is set.
+          await setFamilyContext(tx, row.family_id, personId, purpose);
+          if (await isParticipationProcessingAllowed(tx, personId)) allowedIds.push(row.id);
+        }
+        return allowedIds;
+      });
+
+      return reply.header('Cache-Control', 'private, no-store').send({ participationIds });
     }
   );
 

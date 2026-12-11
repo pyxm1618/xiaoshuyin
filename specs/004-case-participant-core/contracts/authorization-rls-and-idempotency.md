@@ -16,6 +16,7 @@
 | `POST /api/v1/participation-invites/:token/accept` | `PARTICIPATION_ACCEPT_SELF` | target Person 本人；identity prerequisite 满足 | `case_participants` 读写；Compliance / consent 只读 | state + audit + idempotency |
 | `POST /api/v1/participations/:id/decline` | `PARTICIPATION_DECLINE_SELF` | target Person 本人 | `case_participants` 读写 | state + audit + idempotency |
 | `POST /api/v1/participations/:id/withdraw` | `PARTICIPATION_WITHDRAW_SELF` | active Participant 本人 | `case_participants` 读写 | state + audit + idempotency |
+| `GET /api/v1/participations/self/active` | `PARTICIPATION_READ_SELF` | 已认证且合法绑定的本人 | `case_participants` 本人 ACTIVE 标识，当前 Consent / Compliance 核验 | 无 |
 | `GET /api/v1/participations/:id` | `PARTICIPATION_READ_SELF` / `PARTICIPATION_READ_MANAGER` | participant 本人或 Case Family manager | `case_participants` 只读（过期时可物化 EXPIRED） | 过期物化 + audit |
 
 ---
@@ -108,7 +109,7 @@ PARTICIPATION_READ_MANAGER
 
 - 本 Slice 不修改 Slice 2 的 Case 授权。
 - 活跃 Participant 调用 `GET /api/v1/cases/:id` 仍按 Slice 2 的 manager-only 语义失败（`404 CASE_NOT_FOUND`）。
-- Participant 只通过 `GET /participations/:id` 读取自己的最小参与状态。
+- Participant 通过 `GET /participations/:id` 读取自己的最小参与状态，也可通过 `GET /participations/self/active` 发现当前获准的本人活跃参与标识。
 - 任何未来业务对象访问仍需独立 Visibility / Purpose / feature authorization（spec FR-025）。
 
 ---

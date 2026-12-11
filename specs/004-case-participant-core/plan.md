@@ -240,7 +240,7 @@ PENDING ──accept──→ ACTIVE ──withdraw──→ WITHDRAWN (historic
 
 ### D-5 API routes 与最小 surface
 
-严格取自 spec FR-026，path 与 §28.8 一字不差：
+下表记录最初批准的六个操作。现行八个操作见 FR-026 与 §28.8，包含 FR-036 的本人参与响应和 [#422 本人 ACTIVE 标识读取](self-active-participation/plan.md)。
 
 | Method | Path | 目的 | 认证 | 幂等 |
 |---|---|---|---|---|
@@ -251,7 +251,7 @@ PENDING ──accept──→ ACTIVE ──withdraw──→ WITHDRAWN (historic
 | `POST` | `/api/v1/participations/:id/withdraw` | 退出 | 必需 | `PARTICIPATION_WITHDRAW` |
 | `GET` | `/api/v1/participations/:id` | 读取 participation 最小状态 | 必需 | 否 |
 
-**不存在的 routes**（结构断言）：
+**原始六条路由交付时排除的 routes**（历史范围，现行列表由 FR-026 裁定）：
 - `POST /api/v1/participations/:id/responses`（明确 DEFER）；
 - 任何 participant 管理 / 列表 / 批量 / generic response / Evidence / Assessment / Formulation / Scene / Plan / Task / Notification / UI route；
 - `/cases/current`、`pause`、`resume`、`switch-primary`、`close`、`recurrences`、`messages`、`assessments`、`participants` 等 Case Core 之外的 route。
@@ -308,7 +308,7 @@ ParticipationResource {
 - guardian relationship 只用于未成年人 Compliance gate 与 005 身份确认，不自动授予任何 Case / Participant 权限。
 - 非 manager 的 guardian（即使同时是 Family member）不能创建 invite、不能读取他人 participation。
 
-**Case-wide access**：本 Slice 不修改 Slice 2 的 Case 授权。活跃 Participant 调用 `GET /api/v1/cases/:id` 仍按 Slice 2 的 manager-only 语义失败（`404 CASE_NOT_FOUND`）。Participant 只通过 `GET /participations/:id` 读取自己的最小参与状态。
+**Case-wide access**：本 Slice 不修改 Slice 2 的 Case 授权。活跃 Participant 调用 `GET /api/v1/cases/:id` 仍按 Slice 2 的 manager-only 语义失败（`404 CASE_NOT_FOUND`）。Participant 通过 `GET /participations/:id` 读取自己的最小参与状态，并可按 [#422 的冻结合同](self-active-participation/plan.md) 发现当前获准的本人 ACTIVE 标识。
 
 ---
 
@@ -735,7 +735,7 @@ tests/
 | FR-020 / FR-021：三角色授权；RLS 双层 | domain + integration + DB | `bunx vitest run tests/domain/participants-authorization.test.ts tests/integration/participations-authorization.test.ts tests/db/participants-rls.test.ts` | manager / target / participant 分离；GET self 先 READ_SELF authorize；无上下文 0 行；错误 Family 0 行 / 拒写 |
 | FR-023 / SC-013：审计可追溯、无第二套 audit | integration + DB | `bunx vitest run tests/integration/participations-audit.test.ts` | 5 类事件存在；`resource_type = CASE_PARTICIPANT`；无第二张 audit 表 |
 | FR-025：未来对象访问仍需独立授权 | integration | `bunx vitest run tests/integration/participations-scope.test.ts` | participation 行不构成 Case / Evidence / Formulation / Plan 访问 |
-| FR-026 / FR-027 / SC-007：恰好 6 条 routes；最小 GET payload | API contract | `bun run openapi:check` + route enumeration test | 6 个 participation operations；无 `/responses`；GET 字段恰为最小集合 |
+| FR-026 / FR-027 / SC-007：按 FR-026 恰好 8 条 routes；各自最小 GET payload | API contract | `bun run openapi:check` + route enumeration test | 8 个 participation operations；GET 字段恰为各自合同的最小集合 |
 | FR-028：无 generic participant response | route / schema enumeration | `bunx vitest run tests/integration/participations-route-surface.test.ts` | 不存在 generic response route / schema / blob |
 | FR-029：Case → 0..N Participant；(Case, Person) 唯一 active | DB + integration | `bunx vitest run tests/db/participants-constraints.test.ts` | partial unique 存在；多 Person / 多 Case 合法；重复 live 被拒 |
 | FR-030 / Acceptance 19：Implement gate | governance evidence | `node .specify/scripts/validate-governance.mjs` + `quickstart.md` §1 | Gate BLOCKED 时不得声称 Implement complete |
