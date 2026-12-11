@@ -1,0 +1,19 @@
+{
+  "task": "T3604",
+  "admission": "af01e1d932ba5b3c9a8cece1f272f1bf7c21701a",
+  "published083Blob": "d69a7e8bcac606dea1815acbaa0c22cb17fe201e",
+  "originalObservation": {
+    "source": "https://github.com/pyxm1618/xiaoshuyin/blob/01d02fcb1615ce54c44eab93940926304f2545bf/tests/evidence/case-recurrence.json#L47-L55",
+    "http": 500,
+    "database": "42501 CASE_CLOSURE_ENVELOPE_EXPIRED",
+    "expectedHttp": 401
+  },
+  "isolatedPostgreSQL18": {
+    "predecessorRed": "The catalog regression failed against real 083–085 because the verifier lacked a shared PostgreSQL clock sample.",
+    "closure": "19 of 19 focused tests passed, including the four live catalog checkpoints and TCP sequences for Family, Review and audit locks.",
+    "deadlines": "Sessions that expired while blocked returned 401. Signing keys that expired while the session remained valid returned 500. The blocked attempts left no successful receipt or closure effects, and same-key retries succeeded.",
+    "populatedUpgrade": "A normal TCP CloseCase committed before migration 086. Applying 086 added exactly one ledger entry, preserved all preexisting entries and exact identities and grants of the four functions, and left Case, Closure, event, audit and receipt rows unchanged. The original HTTP receipt replayed unchanged and the next migration run added 0.",
+    "freshUpgrade": "The repository migration-atomicity suite applied the full chain on an empty database and verified checksum-preserving replay.",
+    "openApi": "Frozen semantic contract check passed. No application, transport, generated contract or published 083 path changed."
+  }
+}

@@ -2794,6 +2794,19 @@
           "036-caregiver-case-closure"
         ]
       }
+    },
+    {
+      "id": "phase4-caregiver-voluntary-plan-pause-migration-087",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/087_phase4_caregiver_voluntary_plan_pause.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
     }
   ]
 }
