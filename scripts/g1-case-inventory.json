@@ -629,7 +629,7 @@
     ["Slice 20 native HTTP protocol adapter","requires configured provider output literal rather than guessing from the logical output type"],
     ["Slice 20 native HTTP protocol adapter","treats malformed successful JSON as terminal and does not expose raw provider fields"]
   ] },
-  "tests/ai/embedding-provider-contract.test.ts": { "sourceSha256": "3b2d6b2cbf801d7ece6c7cf9446aaf60345a44992323ce43c70ef5ad71993284", "cases": [
+  "tests/ai/embedding-provider-contract.test.ts": { "sourceSha256": "b37669883b31b3e26d9176a2fe1313cd645693e9ba29a2d460111217639be44f", "cases": [
     ["Slice 20 embedding provider contract","accepts a finite 1024-dimension dense vector exactly"],
     ["Slice 20 embedding provider contract","accounts provider usage before rejecting malformed embedding output"],
     ["Slice 20 embedding provider contract","accounts valid aggregate usage before rejecting a ambiguous envelope"],
@@ -672,6 +672,7 @@
     ["Slice 20 embedding provider contract","retains cost association without synthesizing usage the provider did not return"],
     ["Slice 20 embedding provider contract","retains the cost record when returned vectors are rejected after billing"],
     ["Slice 20 embedding provider contract","reuses the same route-neutral Port for three independent callers"],
+    ["Slice 20 embedding provider contract","uses the captured caller sleep even if the dependency getter later changes"],
     ["Slice 20 embedding provider contract","whitelists telemetry, hides secret/input/url, isolates sink failure, and keeps aggregate cost unknown without price"]
   ] },
   "tests/ai/embedding-provider-verification.test.ts": { "sourceSha256": "49c8725712c4ede57b7864f85f9a3157ac3595e3ecf11c568137c98449ce88dc", "cases": [
@@ -748,7 +749,7 @@
     ["Slice 23 T008 conflicting dual result envelopes fail closed (S23-A2-M02)","fails closed with MALFORMED_RESPONSE on 'top-level results alongside canonical…'"],
     ["Slice 23 T008 conflicting dual result envelopes fail closed (S23-A2-M02)","still accepts harmless non-result metadata alongside canonical output.results"]
   ] },
-  "tests/ai/reranker-provider-contract.test.ts": { "sourceSha256": "06984cc528958fac627923b3323516bf04289975b60db7655564d7f5875691b7", "cases": [
+  "tests/ai/reranker-provider-contract.test.ts": { "sourceSha256": "c27a69f816330d8d65dfb7e9fcad391d1fe08a2c2befb05498ef4f99adf84fbc", "cases": [
     ["Slice 23 T002 reranker public contract and input validation","accepts a valid single-candidate request and preserves exact raw strings"],
     ["Slice 23 T002 reranker public contract and input validation","accepts multiple candidates up to 500 and preserves exact identity and text"],
     ["Slice 23 T002 reranker public contract and input validation","allows duplicate candidateText when candidateId values are distinct"],
@@ -831,6 +832,7 @@
     ["Slice 23 T004 reranker native HTTP transport, timeout, and bounded retry","treats a 404 response with an unreadable body as terminal 'UNSUPPORTED_CAPABILITY' without retry (S23-A2-M03)"],
     ["Slice 23 T004 reranker native HTTP transport, timeout, and bounded retry","treats a 429 response with an unreadable body as terminal 'RATE_LIMIT' without retry (S23-A2-M03)"],
     ["Slice 23 T004 reranker native HTTP transport, timeout, and bounded retry","treats a 500 response with an unreadable body as terminal 'UNKNOWN_PROVIDER_FAILURE' without retry (S23-A2-M03)"],
+    ["Slice 23 T004 reranker native HTTP transport, timeout, and bounded retry","uses the injected sleep captured at construction throughout a retry"],
     ["Slice 23 T006 deterministic rerank orchestration and normalized output","breaks exact equal-score ties by original input index ascending regardless of provider tie order"],
     ["Slice 23 T006 deterministic rerank orchestration and normalized output","exposes bounded provider-neutral capability exports from index.ts"],
     ["Slice 23 T006 deterministic rerank orchestration and normalized output","fails closed without partial success when provider returns fewer results than candidates"],
