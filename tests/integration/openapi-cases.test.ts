@@ -15,6 +15,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { CaseReturnCurrentAssessmentStartChoicesResponse } from '../../packages/contracts/src/schemas.js';
 import { CompleteDigitalUseNodeRequest } from '../../packages/contracts/src/digital-use-assessment-schemas.js';
 import { CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse } from '../../packages/contracts/src/caregiver-action-plan-schemas.js';
 
@@ -54,11 +55,15 @@ it('publishes opt-in return choices without changing the seven required fields',
   const operation = spec.paths['/api/v1/cases/{id}/return-summary'].get;
   const queries = operation.parameters.map(resolveParameter).filter((parameter: any) => parameter.in === 'query');
   expect(queries).toMatchObject([
-    { name: 'include', required: false, schema: { const: 'ASSESSMENT_START_CONFIRMATION' } },
+    { name: 'include', required: false, schema: { enum: ['ASSESSMENT_START_CONFIRMATION', 'CURRENT_ASSESSMENT_TARGET_CHOICES'] } },
     { name: 'targetPersonId', required: false, schema: { format: 'uuid' } },
   ]);
   expect(operation.responses['422']).toBeDefined();
-  const summary = schemaOf(operation, '200');
+  expect(schemaOf(operation, '200').anyOf).toEqual([
+    { $ref: '#/components/schemas/CaseReturnSummaryResponse' },
+    { $ref: '#/components/schemas/CaseReturnCurrentAssessmentStartChoicesResponse' },
+  ]);
+  const summary = spec.components.schemas.CaseReturnSummaryResponse;
   expect(summary.required).toEqual(['case', 'understanding', 'scene', 'comparison', 'actions', 'safety', 'support']);
   const choices = summary.properties.assessmentTargetChoices;
   const variants = choices.oneOf ?? choices.anyOf;
@@ -69,6 +74,24 @@ it('publishes opt-in return choices without changing the seven required fields',
     minItems: 1,
     items: { additionalProperties: false, required: ['targetPersonId', 'displayName'] },
   });
+  const current = spec.components.schemas.CaseReturnCurrentAssessmentStartChoicesResponse;
+  expect(current).toMatchObject({
+    additionalProperties: false,
+    required: [...summary.required, 'assessmentTargetChoices', 'initialStatementId'],
+    properties: {
+      actions: { additionalProperties: false, properties: { state: { const: 'UNKNOWN' } } },
+      assessmentTargetChoices: variants[0],
+      initialStatementId: { type: 'string', format: 'uuid' },
+    },
+  });
+  expect(summary.properties).not.toHaveProperty('initialStatementId');
+  const Runtime = CaseReturnCurrentAssessmentStartChoicesResponse;
+  for (const state of ['UNAVAILABLE', 'IDENTIFICATION_REQUIRED']) {
+    expect(Runtime.shape.assessmentTargetChoices.safeParse({ state }).success).toBe(false);
+  }
+  expect(Runtime.shape.assessmentTargetChoices.safeParse(undefined).success).toBe(false);
+  expect(Runtime.shape.actions.safeParse({ state: 'VERIFIED', items: [] }).success).toBe(false);
+  expect(Runtime.shape.initialStatementId.safeParse(undefined).success).toBe(false);
 });
 
 it('publishes the strict Scene node write body used by A3000 and A3002 (V1-D09/D11, T1304)', () => {

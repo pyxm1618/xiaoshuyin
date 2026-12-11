@@ -1,0 +1,7 @@
+# Phase 4 下一次回访｜实施 Tasks
+
+在 088 的 EXACT 已在 Main 生效并获 Owner 开发授权后执行。测试使用现有隔离合成家庭、真实 TCP 和 `xiaoshuyin_app`。本清单继承 [Spec 验收 1–3](spec-current-confirmed-return.md#验收终点) 与 [Plan](plan-current-confirmed-return.md)。各项待证。
+
+- [ ] **T007/NR1 确定读取与首次失败证据** [REQ:U15;U17;V1-C15/C20/C21/C28;验收1/3] 保留默认历史实际 HTTP 的基线。经原激活、OPEN、CONTINUE 确认非默认 IANA 时区和带 offset 微秒时点，再换会话仅凭原 Case 查本次安排。用新包用例先证原接口缺该查询，随后接入严格请求、既有授权和新增窄 SQL。 [VERIFY:`bunx vitest run --allowOnly=false tests/integration/phase4-caregiver-current-confirmed-return.test.ts tests/db/phase4-caregiver-current-confirmed-return.test.ts`，保留真实先失败/通过、原 Plan 日期不同于本次日期、持久时区/瞬时时间逐值相等和旧历史兼容。]
+- [ ] **T007/NR2 取消、取代与披露** [REQ:U15;U17;V1-C15/C16/C20/C21/C25/C28;验收2/3] 覆盖同版再次 CONTINUE、Plan 替换、切走与切回、真关案、过了 dueAt 仍 SCHEDULED、初次激活、真实来源不足或冲突；同时验身份、撤回 Consent、Review 基础来源不可披露和故障区别。可组合的 087 实现已发布时追加真实 PAUSE／RESUME 的来源负例；此前记录等该前驱，SQL 用独立的来源失配样本验不回退。 [VERIFY:两文件按 R01–R03 对账，每次读前后 Case、Plan、Schedule、Review、Job、audit、receipt 等真实行无业务差量，验证错案、其它家庭或人、无效会话和输出缺字段。]
+- [ ] **T007/NR3 迁移与合同收敛** [REQ:V1-C20/C21/C28;V1T-§§7.0,9–11,24–25,28.4;验收1–3] 正式迁移器跑空库、含确切 076/085 和已发布共享迁移的旧库升级，再跑 NOOP。核原 reader、表 ACL/RLS、追加 reader 的 owner/权限和精确生产变更绑定。 [VERIFY:`bun run db:migrate`、`bun run openapi:generate`、`bun run openapi:check`、`bun run typecheck`、`bun run guard:static`，新增 suite 的 G1 case inventory、正式六项 CI 与独立 Audit 2。回归 `tests/integration/phase4-caregiver-execution-feedback.test.ts`、`tests/integration/case-primary-switch-followup-cancellation.test.ts`、`tests/integration/case-caregiver-closure.test.ts` 的原 HTTP 路径。]
