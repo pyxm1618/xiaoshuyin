@@ -38,5 +38,5 @@
 
 沿原 `GET/POST /api/v1/cases/{id}/reviews`。规划为独立等待读取和 WAIT、本人补报、本人恢复三种显式写意图，沿当前 Case 版本及既有幂等合同。待定传输字段与受保护结算细节由 Plan 冻结。
 
-预留唯一 forward 文件 `db/migrations/091_phase4_caregiver_review_wait.sql` 待独立 EXACT 准入。复用原 Phase 4 caregiver 路由、服务、Domain、Zod 合同，及已含 Phase 4 的共享授权、幂等、OpenAPI 源和两份生成件。沿原 003 公共领域 writer 写合法本人陈述，沿原 Evidence 来源门禁读回，不需为此扩大 003 权属。新结算限定同一 Phase 4 Review 的等待、补报和恢复，不改变已有 Safety 路径、Checkin 合同或专业评估。#425 可并行按其原边界实施，共享路径走既定合流窗口。
+预留唯一 forward 文件 `db/migrations/093_phase4_caregiver_review_wait.sql` 待独立 EXACT 准入。复用原 Phase 4 caregiver 路由、服务、Domain、Zod 合同，及已含 Phase 4 的共享授权、幂等、OpenAPI 源和两份生成件。沿原 003 公共领域 writer 写合法本人陈述，沿原 Evidence 来源门禁读回，不需为此扩大 003 权属。新结算限定同一 Phase 4 Review 的等待、补报和恢复，不改变已有 Safety 路径、Checkin 合同或专业评估。#425 可并行按其原边界实施，共享路径走既定合流窗口。
 [既有 Evidence 授权边界](../../packages/domain/src/internal/evidence-authorization.ts#L53-L107) · [既有复盘来源核对](../../packages/domain/src/caregiver-action-plan.ts#L402-L446)
