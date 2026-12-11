@@ -629,7 +629,7 @@
     ["Slice 20 native HTTP protocol adapter","requires configured provider output literal rather than guessing from the logical output type"],
     ["Slice 20 native HTTP protocol adapter","treats malformed successful JSON as terminal and does not expose raw provider fields"]
   ] },
-  "tests/ai/embedding-provider-contract.test.ts": { "sourceSha256": "e1fd55f7e2b630494c662e9dcaacba63dd678abeef527fefdb95863b94b3649d", "cases": [
+  "tests/ai/embedding-provider-contract.test.ts": { "sourceSha256": "3b2d6b2cbf801d7ece6c7cf9446aaf60345a44992323ce43c70ef5ad71993284", "cases": [
     ["Slice 20 embedding provider contract","accepts a finite 1024-dimension dense vector exactly"],
     ["Slice 20 embedding provider contract","accounts provider usage before rejecting malformed embedding output"],
     ["Slice 20 embedding provider contract","accounts valid aggregate usage before rejecting a ambiguous envelope"],
@@ -645,9 +645,15 @@
     ["Slice 20 embedding provider contract","derives evidence purely: offline/partial/fake never become provider verified"],
     ["Slice 20 embedding provider contract","does not cache identical requests and isolates concurrent provenance"],
     ["Slice 20 embedding provider contract","does not record aggregate usage the provider did not return as valid"],
+    ["Slice 20 embedding provider contract","enforces default HTTP retry timing for '429 Retry-After'"],
+    ["Slice 20 embedding provider contract","enforces default HTTP retry timing for '503'"],
+    ["Slice 20 embedding provider contract","enforces default HTTP retry timing for 'caller authority expiry'"],
+    ["Slice 20 embedding provider contract","enforces default HTTP retry timing for 'caller cancellation'"],
+    ["Slice 20 embedding provider contract","enforces default HTTP retry timing for 'original budget expiry'"],
     ["Slice 20 embedding provider contract","enforces sparse element/vocabulary bounds only when configured"],
     ["Slice 20 embedding provider contract","fails the whole batch when the second embedding is invalid"],
     ["Slice 20 embedding provider contract","freezes future calls only after observed cost limit is reached"],
+    ["Slice 20 embedding provider contract","keeps the configured retry lower bound when the default timer wakes early"],
     ["Slice 20 embedding provider contract","never leaks raw body, input, secret, or stack into failures"],
     ["Slice 20 embedding provider contract","normalizes order and accepts sparse index 111290 independent of dense dimension"],
     ["Slice 20 embedding provider contract","prices the retained failure cost record from configured price provenance"],
@@ -742,7 +748,7 @@
     ["Slice 23 T008 conflicting dual result envelopes fail closed (S23-A2-M02)","fails closed with MALFORMED_RESPONSE on 'top-level results alongside canonical…'"],
     ["Slice 23 T008 conflicting dual result envelopes fail closed (S23-A2-M02)","still accepts harmless non-result metadata alongside canonical output.results"]
   ] },
-  "tests/ai/reranker-provider-contract.test.ts": { "sourceSha256": "c85c907222b2e68696ea52549a2fbf50d4a7884d22e20f4de350a2879ac396a6", "cases": [
+  "tests/ai/reranker-provider-contract.test.ts": { "sourceSha256": "06984cc528958fac627923b3323516bf04289975b60db7655564d7f5875691b7", "cases": [
     ["Slice 23 T002 reranker public contract and input validation","accepts a valid single-candidate request and preserves exact raw strings"],
     ["Slice 23 T002 reranker public contract and input validation","accepts multiple candidates up to 500 and preserves exact identity and text"],
     ["Slice 23 T002 reranker public contract and input validation","allows duplicate candidateText when candidateId values are distinct"],
@@ -850,6 +856,9 @@
     ["Slice 23 T008 cross-module and adversarial offline test matrix","guarantees offline/mock/synthetic inputs can never produce LIVE_PROVIDER_CAPABILITY = PASS or aggregate PASS"],
     ["Slice 23 T008 cross-module and adversarial offline test matrix","rejects >500 candidates before transport and does not guess token-count limits from character length"],
     ["Slice 23 T008 cross-module and adversarial offline test matrix","rejects unsafe providerRequestId values with whitespace, control chars, or credential prefixes in telemetry"],
+    ["Slice 23 physical rerank send window","handles an early retry wake with 'an insufficient remaining budget' through the public default port"],
+    ["Slice 23 physical rerank send window","handles an early retry wake with 'an open send window' through the public default port"],
+    ["Slice 23 physical rerank send window","handles an early retry wake with 'upstream cancellation' through the public default port"],
     ["Slice 23 physical rerank send window","honors the upstream deadline after 'late first dispatch' through the public default port"],
     ["Slice 23 physical rerank send window","honors the upstream deadline after 'overslept retry backoff' through the public default port"]
   ] },
