@@ -43,6 +43,26 @@ async function call(body: unknown, options: { e?: NodeJS.ProcessEnv; r?: Embeddi
 }
 
 describe('Slice 20 embedding provider contract', () => {
+  it('uses the captured caller sleep even if the dependency getter later changes', async () => {
+    const sleep = vi.fn<(ms: number) => Promise<void>>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValue(new Error('unexpected second wait'));
+    let sleepReads = 0;
+    const transport = new Fake([res({ request_id: 'retry' }, 503), res(wrapped())]);
+    const provider = createEmbeddingProvider({ env: env() }, {
+      transport,
+      costGuard: new EmbeddingCostGuard(),
+      get sleep() {
+        return ++sleepReads === 1 ? sleep : undefined;
+      },
+    });
+
+    expect((await provider.embed(req())).kind).toBe('OK');
+    expect(sleepReads).toBe(1);
+    expect(sleep).toHaveBeenCalledExactlyOnceWith(50, undefined);
+    expect(transport.calls).toHaveLength(2);
+  });
+
   it('keeps the configured retry lower bound when the default timer wakes early', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
     const setTimeout = globalThis.setTimeout;

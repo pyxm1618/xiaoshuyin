@@ -463,7 +463,7 @@ export function createEmbeddingProviderPort(
         }
         // Use a monotonic lower bound for the native timer while keeping the caller's
         // clock in charge of the deadline and the caller's injected sleep unchanged.
-        const retryNotBefore = deps.sleep === undefined ? performance.now() + delay : null;
+        const retryNotBefore = sleep === defaultSleep ? performance.now() + delay : null;
         let waitMs = delay;
         while (true) {
           try {
