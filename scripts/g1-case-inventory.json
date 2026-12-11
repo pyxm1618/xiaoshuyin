@@ -5516,7 +5516,7 @@
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","aligns the child confirmation query and optional Case version with the live route schema"]
   ] },
-  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "107d2566d20b7482108a5fcbfdb71d27b0fc7e55a49574d05d6ee58b17c9ad6e", "cases": [
+  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "735b3f17e43c70d5d3f14e29106a5e81f71170875cdfb1145986cc3881985520", "cases": [
     ["007 timestamp pattern integrity (S7-II-M02)","accepts a real success timestamp in both schemas"],
     ["007 timestamp pattern integrity (S7-II-M02)","detects a drifted pattern as non-equivalent"],
     ["007 timestamp pattern integrity (S7-II-M02)","drops pattern by default and keeps it with keepPatterns"],
@@ -5527,6 +5527,7 @@
     ["Caregiver COMPLETE nextReview.dueAt timestamp patterns","keeps OPEN and completed history timestamps UTC-only"],
     ["Caregiver COMPLETE nextReview.dueAt timestamp patterns","preserves the frozen offset-aware calendar pattern in both CONTINUE request projections"],
     ["Caregiver proposal reviewAt timestamp pattern","preserves the frozen offset-aware pattern only for the proposal request field"],
+    ["Current confirmed return dueAt timestamp pattern","requires six UTC fraction digits only on the arranged response"],
     ["OpenAPI semantic normalizer (T097)","a bad fixture that folds the true union is rejected by the comparator"],
     ["OpenAPI semantic normalizer (T097)","generated candidate AFFIRM response carries the fixed 192-char challenge"],
     ["OpenAPI semantic normalizer (T097)","generated candidate-decision is the frozen three-branch decision union"],

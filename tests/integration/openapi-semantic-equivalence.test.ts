@@ -223,6 +223,27 @@ describe('Caregiver COMPLETE nextReview.dueAt timestamp patterns', () => {
   });
 });
 
+const confirmedReturnDueAt = timestampSpec.paths['/api/v1/cases/{id}/followups']
+  ?.get?.responses?.['200']?.content?.['application/json']?.schema?.oneOf
+  ?.flatMap((branch: any) => branch.anyOf ?? [])
+  ?.find((branch: any) => branch.properties?.view?.const === 'CURRENT_CONFIRMED_RETURN' &&
+    branch.properties?.state?.enum?.join(',') === 'SCHEDULED,CANCELLED')
+  ?.properties?.dueAt;
+
+describe('Current confirmed return dueAt timestamp pattern', () => {
+  it('requires six UTC fraction digits only on the arranged response', () => {
+    expect(confirmedReturnDueAt).toMatchObject({ type: 'string', format: 'date-time', pattern: expect.any(String) });
+    const pattern = new RegExp(confirmedReturnDueAt.pattern);
+    for (const valid of ['2026-11-07T08:45:02.000000Z', '2026-11-07T08:45:02.106456Z', '2028-02-29T08:45:02.999999Z']) {
+      expect(pattern.test(valid), valid).toBe(true);
+    }
+    for (const invalid of ['2026-11-07T08:45:02Z', '2026-11-07T08:45:02.000Z', '2026-11-07T08:45:02.0000000Z',
+      '2026-11-07T08:45:02.106456+00:00', '2026-02-29T08:45:02.106456Z']) {
+      expect(pattern.test(invalid), invalid).toBe(false);
+    }
+  });
+});
+
 describe('007 timestamp pattern integrity (S7-II-M02)', () => {
   const yaml = readFileSync(
     join(
@@ -235,13 +256,13 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
     .map((match) => match[1])
     .filter((pattern) => pattern.includes('T(?:'));
   const generated = timestampSpec as { paths: Record<string, unknown> };
-  const individuallyCheckedRequestTimes = new Set<unknown>([proposalReviewAt, ...completeNextReviewTimes]);
+  const individuallyCheckedTimes = new Set<unknown>([proposalReviewAt, ...completeNextReviewTimes, confirmedReturnDueAt]);
 
   function collectPatterns(node: unknown, acc = new Set<string>()): Set<string> {
     if (!node || typeof node !== 'object') return acc;
-    // Only these exact request fields have separately frozen offset-aware
-    // integrity checks above. Every old timestamp and any lookalike stays here.
-    if (!individuallyCheckedRequestTimes.has(node) && typeof (node as any).pattern === 'string') {
+    // Only these exact timestamp fields have dedicated integrity checks above.
+    // Every old timestamp and any lookalike stays here.
+    if (!individuallyCheckedTimes.has(node) && typeof (node as any).pattern === 'string') {
       acc.add((node as any).pattern);
     }
     for (const value of Object.values(node as Record<string, unknown>)) {
@@ -266,7 +287,7 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
   });
 
   it('never exempts an unregistered offset-aware lookalike from the old timestamp check', () => {
-    for (const field of completeNextReviewTimes) {
+    for (const field of [...completeNextReviewTimes, confirmedReturnDueAt]) {
       expect(collectPatterns(field)).toEqual(new Set());
       const lookalike = { properties: { updatedAt: { ...field } } };
       const patterns = collectPatterns(lookalike);
