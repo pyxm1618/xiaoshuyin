@@ -1472,9 +1472,7 @@ async function executeCaregiverPlan(
       ? feasibilityReceipt.parse(outcome.body).result : CaregiverPlanVersionResponse.parse(outcome.body);
     });
   }, protectedUseLedger).catch((error: unknown) => {
-    if ((error as { code?: unknown } | null)?.code === '40001' ||
-      ((action === 'CASE_PAUSE_PLAN' || action === 'CASE_RESUME_PLAN') &&
-        (error as { code?: unknown } | null)?.code === '55P03')) draftConflict('STALE_CASE_VERSION');
+    if ((error as { code?: unknown } | null)?.code === '40001') draftConflict('STALE_CASE_VERSION');
     throw error;
   });
 }
@@ -1541,7 +1539,9 @@ async function withCaregiverExecutionScope<T>(
     if (!await draftDeadlineIsCurrent(client, sessionExpiresAt)) throwUnauthenticated();
     return result;
   }, protectedUseLedger).catch((error: unknown) => {
-    if ((error as { code?: unknown } | null)?.code === '40001') draftConflict('STALE_CASE_VERSION');
+    if ((error as { code?: unknown } | null)?.code === '40001' ||
+      ((action === 'CASE_PAUSE_PLAN' || action === 'CASE_RESUME_PLAN') &&
+        (error as { code?: unknown } | null)?.code === '55P03')) draftConflict('STALE_CASE_VERSION');
     throw error;
   });
 }

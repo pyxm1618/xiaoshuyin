@@ -150,6 +150,33 @@ it('serializes competing requests and rejects a different body under an existing
   if (winner) expect((await fixture.mutate(family, body, winner)).json()).toEqual(decision);
 });
 
+it('returns a stale conflict for a locked Review and accepts the same pause key after release', async () => {
+  const family = await fixture.activeFixture();
+  const opened = await fixture.open(family);
+  const before = await fixture.effects(family);
+  const body = { operation: 'PAUSE_PLAN', planVersionId: family.plan.id, review: { id: opened.review.id, version: 1 } };
+  const headers = fixture.headers(family, opened.review.caseVersion);
+  const lock = await fixture.admin.connect();
+  try {
+    await lock.query('BEGIN');
+    const held = await lock.query(
+      'SELECT review_id FROM public.reviews WHERE review_id=$1 AND version=1 FOR UPDATE',
+      [opened.review.id],
+    );
+    expect(held.rowCount).toBe(1);
+    const conflict = await fixture.mutate(family, body, headers);
+    expect(conflict.statusCode).toBe(409);
+    expect(conflict.json()).toMatchObject({ code: 'STALE_CASE_VERSION' });
+  } finally {
+    await lock.query('ROLLBACK');
+    lock.release();
+  }
+  expect(await fixture.effects(family)).toEqual(before);
+  const retried = await fixture.mutate(family, body, headers);
+  expect(retried.statusCode).toBe(200);
+  expect(retried.json()).toMatchObject({ operation: 'PAUSE_PLAN', planStatus: 'PAUSED' });
+});
+
 it('rolls back resume effects and receipt when the real queue insert fails, then retries the same command', async () => {
   const family = await fixture.activeFixture();
   const opened = await fixture.open(family);

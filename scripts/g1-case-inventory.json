@@ -5855,12 +5855,13 @@
     ["Caregiver trusted commit database boundary","rejects expired, altered, cross-domain and cross-transaction proofs without creating draft records"],
     ["Caregiver trusted commit database boundary","rejects missing proof without returning any credential details"]
   ] },
-  "tests/integration/phase4-caregiver-voluntary-plan-pause.test.ts": { "sourceSha256": "1719d8d5288a579ad4a251f045ef9100572670801070ed70345b43c24578cef4", "cases": [
+  "tests/integration/phase4-caregiver-voluntary-plan-pause.test.ts": { "sourceSha256": "c73297eb1c8e7c0a879cee3195a2755ede1a8a9a64ae34687b709cfc34615a64", "cases": [
     ["clears an exact live schedule and job left by an injected silent OPEN cancellation fault"],
     ["keeps history without a resume target after DEMOTED"],
     ["keeps history without a resume target after SAFETY_HOLD"],
     ["pauses only the confirmed Plan and resumes that same version with a new node and exact replay"],
     ["reports no voluntary-pause target for an authenticated Case without a confirmed Plan"],
+    ["returns a stale conflict for a locked Review and accepts the same pause key after release"],
     ["rolls back resume effects and receipt when the real queue insert fails, then retries the same command"],
     ["serializes competing requests and rejects a different body under an existing decision key"]
   ] },
