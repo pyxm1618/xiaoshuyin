@@ -13,6 +13,7 @@ import { createHash } from 'node:crypto';
 export const IDEMPOTENCY_COMMAND_TYPES = [
   'CASE_RECORD_EXECUTION',
   'CASE_OPEN_REVIEW',
+  'CASE_COMPLETE_REVIEW',
   'FAMILY_CREATE',
   'MEMBER_CREATE',
   'MEMBER_UPDATE',

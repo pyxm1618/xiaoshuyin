@@ -14,7 +14,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { execSync } from 'node:child_process';
 import { normalize } from './lib/openapi-normalize.mjs';
-import { compareReviewOpenApi } from './lib/review-openapi-equivalence.mjs';
+import { compareReviewCompleteOpenApi } from './lib/review-openapi-equivalence.mjs';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const GENERATED = join(ROOT, 'packages', 'generated', 'openapi.json');
@@ -440,7 +440,10 @@ function main() {
   for (const doc of frozenDocs) {
     if (doc.label === 'phase4-caregiver-review-open-read') {
       let result;
-      try { result = compareReviewOpenApi(doc.spec, generated); } catch (error) { fail(error.message); }
+      try {
+        const total = Bun.YAML.parse(readFileSync(join(ROOT,'specs','phase4-caregiver-action-plan','contracts','caregiver-action-plan.openapi.yaml'),'utf-8'));
+        result = compareReviewCompleteOpenApi(doc.spec, total, generated);
+      } catch (error) { fail(error.message); }
       for (const op of result.operations) unionOps.add(op);
       for (const name of result.schemas) unionSchemas.add(name);
       console.log('Review Audit 1 acknowledged UUID/UTC pattern differences:', JSON.stringify(result.acknowledgedPatterns));

@@ -279,11 +279,25 @@ export const caregiverExecutionFeedbackSchemas = {
   CaregiverFeedbackInternalError,
 };
 
-// T007 mechanical Open/Read: preserve existing UUID/UTC patterns and nested
-// Formulation validation. No Complete or other-scope command is accepted.
+// T007: the mechanical OPEN contract remains byte-for-byte compatible. Complete
+// is a separate strict branch; no other-scope command is admitted.
 export const CaregiverOpenReviewRequest = z.strictObject({
   operation: z.literal('OPEN'), planVersionId: commandUuid,
 });
+const completeReview = {
+  operation: z.literal('COMPLETE'), planVersionId: commandUuid,
+  review: z.strictObject({ id: commandUuid, version }),
+  rationale: feedbackText, sourceRefs: feedbackSourceRefs,
+};
+export const CaregiverCompleteReviewRequest = z.discriminatedUnion('requestedNextAction', [
+  z.strictObject({ ...completeReview, requestedNextAction: z.literal('CONTINUE'),
+    nextReview: z.strictObject({ dueAt: z.iso.datetime({ offset: true }), timezone: feedbackText }) }),
+  z.strictObject({ ...completeReview, requestedNextAction: z.literal('ADJUST_PLAN') }),
+  z.strictObject({ ...completeReview, requestedNextAction: z.literal('REASSESS') }),
+]);
+export type CaregiverReviewCompletionRequest = z.infer<typeof CaregiverCompleteReviewRequest>;
+export const CaregiverReviewMutationRequest = z.union([CaregiverOpenReviewRequest, CaregiverCompleteReviewRequest]);
+export const CaregiverReviewHistoryQuery = z.strictObject({ planVersionId: commandUuid, view: z.literal('FULL_HISTORY').optional() });
 const reviewGoal = CaregiverDraftVersionResponse.shape.goal.extend({
   targetDescription: z.string().min(1), observationMethod: z.string().min(1),
   observationWindow: z.string().min(1), reviewPoint: z.string().min(1),
@@ -330,15 +344,28 @@ export const CaregiverReviewOpenView = z.strictObject({
   trigger: z.enum(['DUE','MANUAL']), assessmentStatus: z.literal('NOT_ASSESSED'),
 });
 export const CaregiverReviewCollection = z.strictObject({ planVersionId: commandUuid, items: z.array(CaregiverReviewOpenView) });
+export const CaregiverReviewCompletionBasis = z.strictObject({ rationale: feedbackText, sourceRefs: feedbackSourceRefs });
+export const CaregiverReviewCompletedView = CaregiverReviewOpenView.omit({ assessmentStatus: true }).extend({
+  version: z.literal(2), nextAction: z.enum(['CONTINUE', 'ADJUST_PLAN', 'REASSESS']),
+  completedAt: feedbackTime, completionBasis: CaregiverReviewCompletionBasis.nullable(),
+  benefits: feedbackSourceRefs, adverseObservations: feedbackSourceRefs,
+  protectiveConditionObservations: feedbackSourceRefs, uncertainty: textList,
+});
+export type CaregiverCompletedReview = z.infer<typeof CaregiverReviewCompletedView>;
+export const CaregiverReviewVersionView = z.discriminatedUnion('version', [CaregiverReviewOpenView, CaregiverReviewCompletedView]);
+export const CaregiverReviewFullHistoryCollection = z.strictObject({ planVersionId: commandUuid, items: z.array(CaregiverReviewVersionView) });
 export const CaregiverReviewNotFound = CaregiverFeedbackError.extend({ code: z.literal('CASE_NOT_FOUND') });
 export const CaregiverReviewUnauthenticated = CaregiverFeedbackError.extend({ code: z.literal('UNAUTHENTICATED') });
 export const CaregiverReviewInternalError = CaregiverFeedbackError.extend({ code: z.literal('INTERNAL_ERROR') });
 export const CaregiverReviewInvalid = CaregiverFeedbackError.extend({ code: z.literal('VALIDATION_ERROR') });
 export const CaregiverReviewConflict = CaregiverFeedbackError.extend({ code: z.enum(['STALE_CASE_VERSION','REVIEW_ALREADY_OPEN',
-  'REVIEW_BASIS_MISMATCH','CASE_NOT_CURRENT','SAFETY_HOLD_BLOCKED','IDEMPOTENCY_CONFLICT']) });
+  'REVIEW_BASIS_MISMATCH','CASE_NOT_CURRENT','SAFETY_HOLD_BLOCKED','IDEMPOTENCY_CONFLICT',
+  'REVIEW_EVIDENCE_UNVERIFIED','REVIEW_EVIDENCE_BLOCKED','PLAN_NOT_CURRENT','REVIEW_ALREADY_COMPLETE']) });
 export type CaregiverReviewSnapshot = z.infer<typeof CaregiverReviewOpenView>;
 export const caregiverReviewSchemas = {
   CaregiverOpenReviewRequest, CaregiverReviewOpenView, CaregiverReviewCollection,
+  CaregiverCompleteReviewRequest, CaregiverReviewMutationRequest, CaregiverReviewHistoryQuery,
+  CaregiverReviewCompletionBasis, CaregiverReviewCompletedView, CaregiverReviewVersionView, CaregiverReviewFullHistoryCollection,
   CaregiverReviewPlanSnapshot, CaregiverReviewSourceIndexEntry,
   CaregiverReviewNotFound, CaregiverReviewInvalid, CaregiverReviewConflict,
   CaregiverReviewUnauthenticated, CaregiverReviewInternalError,
