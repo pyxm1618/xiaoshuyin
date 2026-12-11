@@ -3,9 +3,9 @@ import { afterAll, beforeAll, expect, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
-import { hashPayload } from '../../packages/domain/src/idempotency.js';
+import { canonicalJson, hashPayload } from '../../packages/domain/src/idempotency.js';
 import { createInterventionDefinitionCandidate } from '../../apps/server/api/src/services/intervention-definitions.js';
-import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
+import { enterSafetyHold } from '../../apps/server/api/src/safety/enter-safety-hold.js';
 import { createAdminPool } from '../setup/db.js';
 import { auth, commandHeaders, createConsentRequest, createFamily, createMember, grantConsent, login, type LoginResult } from '../setup/api.js';
 import { createCase } from '../setup/participation.js';
@@ -14,7 +14,7 @@ import { createPublicationRegistryLedger, publishProtectedIntervention, readIsol
   type ProtectedPublication } from './protected-publication.js';
 
 type EligibilityOwner = typeof import('../../apps/server/api/src/services/intervention-eligibility.js');
-type NextAction = 'CONTINUE' | 'ADJUST_PLAN' | 'REASSESS';
+export type NextAction = 'CONTINUE' | 'ADJUST_PLAN' | 'REASSESS';
 type FixtureAuthority = {
   familyId: string; personId: string; publication: ProtectedPublication;
   plan?: { id: string; contentHash: string };
@@ -25,7 +25,7 @@ type FixtureAuthority = {
   beforeRule?: (tx: pg.PoolClient, input: any) => Promise<void>;
   transformRule?: (result: any, input: any) => any;
 };
-const publications = createPublicationRegistryLedger();
+export const publications = createPublicationRegistryLedger();
 const owners = vi.hoisted(() => ({
   releases: [] as { scenePackageVersion: string; definitionId: string; definitionVersion: number; contentHash: string }[],
   cases: new Map<string, FixtureAuthority>(),
@@ -105,13 +105,13 @@ vi.mock('../../apps/server/api/src/routes/caregiver-action-plan.js', async origi
 });
 
 type HttpRequest = { method?: string; url: string; headers?: Record<string, string>; payload?: unknown; raw?: string };
-export type HttpResponse = { statusCode: number; body: string; headers: Record<string, string>; json(): any };
+type HttpResponse = { statusCode: number; body: string; headers: Record<string, string>; json(): any };
 export type ActiveFixture = { manager: LoginResult; signInCode: string; familyId: string; caseId: string; childId: string;
   messageId: string; consentId?: string; plan: any; authority: FixtureAuthority; release: any; interventionCode: string };
 
 // T007/RC1–RC4; TC-AS01–TC-AS06. All family-user requests cross TCP; admin
 // writes create isolated professional/Compliance test assets, never Case phases.
-export function useCaregiverReviewCompleteFixture() {
+export function registerCaregiverReviewCompleteFixture() {
   let app: FastifyInstance;
   let api: FastifyInstance;
   let base: string;
@@ -324,12 +324,9 @@ export function useCaregiverReviewCompleteFixture() {
 
   const followups = (f: ActiveFixture) => request({ url: `/api/v1/cases/${f.caseId}/followups?planVersionId=${f.plan.id}`, headers: auth(f.manager.token) });
 
-  return {
-    owners, publications, request, activeFixture, headers, open, completeBody, mutate, history, followups, effects, independentEffects,
-    get api() { return api; },
-    get admin() { return admin; },
-    get pool() { return pool; },
-    get base() { return base; },
-    set base(url: string) { base = url; },
-  };
+  return { activeFixture, request, headers, mutate, history, open, completeBody, effects, independentEffects, followups, publishFixtureRelease,
+    get api() { return api; }, get admin() { return admin; }, get pool() { return pool; }, get migrator() { return migrator; },
+    get base() { return base; }, set base(value: string) { base = value; } };
 }
+
+export { owners };

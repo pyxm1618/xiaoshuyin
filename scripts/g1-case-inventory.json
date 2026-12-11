@@ -629,7 +629,7 @@
     ["Slice 20 native HTTP protocol adapter","requires configured provider output literal rather than guessing from the logical output type"],
     ["Slice 20 native HTTP protocol adapter","treats malformed successful JSON as terminal and does not expose raw provider fields"]
   ] },
-  "tests/ai/embedding-provider-contract.test.ts": { "sourceSha256": "e1fd55f7e2b630494c662e9dcaacba63dd678abeef527fefdb95863b94b3649d", "cases": [
+  "tests/ai/embedding-provider-contract.test.ts": { "sourceSha256": "b37669883b31b3e26d9176a2fe1313cd645693e9ba29a2d460111217639be44f", "cases": [
     ["Slice 20 embedding provider contract","accepts a finite 1024-dimension dense vector exactly"],
     ["Slice 20 embedding provider contract","accounts provider usage before rejecting malformed embedding output"],
     ["Slice 20 embedding provider contract","accounts valid aggregate usage before rejecting a ambiguous envelope"],
@@ -645,9 +645,15 @@
     ["Slice 20 embedding provider contract","derives evidence purely: offline/partial/fake never become provider verified"],
     ["Slice 20 embedding provider contract","does not cache identical requests and isolates concurrent provenance"],
     ["Slice 20 embedding provider contract","does not record aggregate usage the provider did not return as valid"],
+    ["Slice 20 embedding provider contract","enforces default HTTP retry timing for '429 Retry-After'"],
+    ["Slice 20 embedding provider contract","enforces default HTTP retry timing for '503'"],
+    ["Slice 20 embedding provider contract","enforces default HTTP retry timing for 'caller authority expiry'"],
+    ["Slice 20 embedding provider contract","enforces default HTTP retry timing for 'caller cancellation'"],
+    ["Slice 20 embedding provider contract","enforces default HTTP retry timing for 'original budget expiry'"],
     ["Slice 20 embedding provider contract","enforces sparse element/vocabulary bounds only when configured"],
     ["Slice 20 embedding provider contract","fails the whole batch when the second embedding is invalid"],
     ["Slice 20 embedding provider contract","freezes future calls only after observed cost limit is reached"],
+    ["Slice 20 embedding provider contract","keeps the configured retry lower bound when the default timer wakes early"],
     ["Slice 20 embedding provider contract","never leaks raw body, input, secret, or stack into failures"],
     ["Slice 20 embedding provider contract","normalizes order and accepts sparse index 111290 independent of dense dimension"],
     ["Slice 20 embedding provider contract","prices the retained failure cost record from configured price provenance"],
@@ -666,6 +672,7 @@
     ["Slice 20 embedding provider contract","retains cost association without synthesizing usage the provider did not return"],
     ["Slice 20 embedding provider contract","retains the cost record when returned vectors are rejected after billing"],
     ["Slice 20 embedding provider contract","reuses the same route-neutral Port for three independent callers"],
+    ["Slice 20 embedding provider contract","uses the captured caller sleep even if the dependency getter later changes"],
     ["Slice 20 embedding provider contract","whitelists telemetry, hides secret/input/url, isolates sink failure, and keeps aggregate cost unknown without price"]
   ] },
   "tests/ai/embedding-provider-verification.test.ts": { "sourceSha256": "49c8725712c4ede57b7864f85f9a3157ac3595e3ecf11c568137c98449ce88dc", "cases": [
@@ -742,7 +749,7 @@
     ["Slice 23 T008 conflicting dual result envelopes fail closed (S23-A2-M02)","fails closed with MALFORMED_RESPONSE on 'top-level results alongside canonical…'"],
     ["Slice 23 T008 conflicting dual result envelopes fail closed (S23-A2-M02)","still accepts harmless non-result metadata alongside canonical output.results"]
   ] },
-  "tests/ai/reranker-provider-contract.test.ts": { "sourceSha256": "c85c907222b2e68696ea52549a2fbf50d4a7884d22e20f4de350a2879ac396a6", "cases": [
+  "tests/ai/reranker-provider-contract.test.ts": { "sourceSha256": "c27a69f816330d8d65dfb7e9fcad391d1fe08a2c2befb05498ef4f99adf84fbc", "cases": [
     ["Slice 23 T002 reranker public contract and input validation","accepts a valid single-candidate request and preserves exact raw strings"],
     ["Slice 23 T002 reranker public contract and input validation","accepts multiple candidates up to 500 and preserves exact identity and text"],
     ["Slice 23 T002 reranker public contract and input validation","allows duplicate candidateText when candidateId values are distinct"],
@@ -825,6 +832,7 @@
     ["Slice 23 T004 reranker native HTTP transport, timeout, and bounded retry","treats a 404 response with an unreadable body as terminal 'UNSUPPORTED_CAPABILITY' without retry (S23-A2-M03)"],
     ["Slice 23 T004 reranker native HTTP transport, timeout, and bounded retry","treats a 429 response with an unreadable body as terminal 'RATE_LIMIT' without retry (S23-A2-M03)"],
     ["Slice 23 T004 reranker native HTTP transport, timeout, and bounded retry","treats a 500 response with an unreadable body as terminal 'UNKNOWN_PROVIDER_FAILURE' without retry (S23-A2-M03)"],
+    ["Slice 23 T004 reranker native HTTP transport, timeout, and bounded retry","uses the injected sleep captured at construction throughout a retry"],
     ["Slice 23 T006 deterministic rerank orchestration and normalized output","breaks exact equal-score ties by original input index ascending regardless of provider tie order"],
     ["Slice 23 T006 deterministic rerank orchestration and normalized output","exposes bounded provider-neutral capability exports from index.ts"],
     ["Slice 23 T006 deterministic rerank orchestration and normalized output","fails closed without partial success when provider returns fewer results than candidates"],
@@ -850,6 +858,9 @@
     ["Slice 23 T008 cross-module and adversarial offline test matrix","guarantees offline/mock/synthetic inputs can never produce LIVE_PROVIDER_CAPABILITY = PASS or aggregate PASS"],
     ["Slice 23 T008 cross-module and adversarial offline test matrix","rejects >500 candidates before transport and does not guess token-count limits from character length"],
     ["Slice 23 T008 cross-module and adversarial offline test matrix","rejects unsafe providerRequestId values with whitespace, control chars, or credential prefixes in telemetry"],
+    ["Slice 23 physical rerank send window","handles an early retry wake with 'an insufficient remaining budget' through the public default port"],
+    ["Slice 23 physical rerank send window","handles an early retry wake with 'an open send window' through the public default port"],
+    ["Slice 23 physical rerank send window","handles an early retry wake with 'upstream cancellation' through the public default port"],
     ["Slice 23 physical rerank send window","honors the upstream deadline after 'late first dispatch' through the public default port"],
     ["Slice 23 physical rerank send window","honors the upstream deadline after 'overslept retry backoff' through the public default port"]
   ] },
@@ -1437,7 +1448,7 @@
     ["Slice 8 single authoritative implementation (static)","keeps the canonical Family -> Case -> Problem Formulation lock order"],
     ["Slice 8 single authoritative implementation (static)","public commands keep owning the RLS transaction and delegate to the core"]
   ] },
-  "tests/architecture/referral-boundary.test.ts": { "sourceSha256": "1888a000156e8b156c48e53a2569b964236e45d0e8a907f68afca03ef921b162", "cases": [
+  "tests/architecture/referral-boundary.test.ts": { "sourceSha256": "2a71790086fdf98c270a9b3d746c830513289a8d36f7a5b2368cad031a6ea205", "cases": [
     ["Referral domain export boundary (T3504)","declares the transition graph exactly once"],
     ["Referral domain export boundary (T3504)","exports all six frozen command entrypoints"],
     ["Referral domain export boundary (T3504)","exports no low-level persistence writer"],
@@ -1599,7 +1610,7 @@
     ["case primary switch schema (T722)","rejects CASE_VIEWED and unknown event types"],
     ["case primary switch schema (T722)","rejects extra keys, non-boolean primary, bad version, blank/oversized reason"]
   ] },
-  "tests/db/case-primary-switch-shared-vocabulary.test.ts": { "sourceSha256": "a4866c3a27591feb8e585d578a431599683e1fbc336277ca127cc07d2bcfe39f", "cases": [
+  "tests/db/case-primary-switch-shared-vocabulary.test.ts": { "sourceSha256": "735ebf68eda31281a69cbae4b80bb8c0e9fef160da0e61d31a931c8884b48749", "cases": [
     ["shared CHECK vocabulary (S7-II-H01)","business_audit_events.event_type preserves the exact reviewed vocabulary of the applied migrations"],
     ["shared CHECK vocabulary (S7-II-H01)","business_audit_events.resource_type preserves the exact reviewed vocabulary through Phase 5 C3"],
     ["shared CHECK vocabulary (S7-II-H01)","case_events.event_type is the exact reviewed vocabulary of the applied migrations"],
@@ -2131,7 +2142,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "789314770459e722f5066715c34b65383a8ddbe471421f5b35824bd7eeca1144", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "635a908b143a974e74735fd28a813a1037aa9bfb1a88ecc7f9acbd5b6a6c94e2", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
     ["Migration Execution Atomicity (E1 Finding #16)","deterministic metadata registration failure through real production runner rolls back DDL completely"],
@@ -2258,7 +2269,7 @@
     ["Phase 4 caregiver Checkin storage","preserves the entire original 054 as an exact immutable prefix"],
     ["Phase 4 caregiver Checkin storage","stores only actual reported state and preserves immutable history"]
   ] },
-  "tests/db/phase4-caregiver-current-confirmed-return.test.ts": { "sourceSha256": "172c3492ec59484785dc28bb679147415bae10f03d8b94a48542fb6de4b26f3e", "cases": [
+  "tests/db/phase4-caregiver-current-confirmed-return.test.ts": { "sourceSha256": "5e96ad764a68d887a0779d0d666a1434f4e543eeeaaf1ec78220c86695a2cd2d", "cases": [
     ["T007 current confirmed caregiver return PostgreSQL boundaries","NR2 distinguishes app-role scope rejection from an authorized Case without a confirmed fact"],
     ["T007 current confirmed caregiver return PostgreSQL boundaries","NR2 does not disclose a Review and schedule lacking the exact completed proof"],
     ["T007 current confirmed caregiver return PostgreSQL boundaries","NR2 follows persisted state after due time and suppresses conflicting later non-CONTINUE sources"],
@@ -2311,6 +2322,10 @@
     ["T007 Review Open/Read physical PostgreSQL perimeter","installs the admitted Review and consume-once proof with forced RLS"],
     ["T007 Review Open/Read physical PostgreSQL perimeter","keeps three controlled storage scopes and Case-only unresolved uniqueness"]
   ] },
+  "tests/db/phase4-caregiver-voluntary-plan-pause.test.ts": { "sourceSha256": "63048631910b771376d1a8d902d1779d5589c91534d20ba7d209465fd1c9800c", "cases": [
+    ["adds pause and resume to the shared idempotency vocabulary under the original application identity"],
+    ["limits voluntary decision entry points and preserves owned forced-RLS history"]
+  ] },
   "tests/db/problem-formulation-review-state-migration.test.ts": { "sourceSha256": "5e79b0e4fbfbd238eb1675f7229b52bf3866a539d313f99acfd47541c29d9f0c", "cases": [
     ["AUTH-006 Problem Formulation review-state migration","fails closed atomically when legacy history is contradictory"],
     ["AUTH-006 Problem Formulation review-state migration","preserves legal lifecycle and installs independent CURRENT / NEEDS_REVIEW storage"],
@@ -2321,7 +2336,7 @@
     ["AUTH-006 Problem Formulation review-state migration","recovers an unambiguous DISPUTED legacy row and keeps NEEDS_REVIEW"],
     ["AUTH-006 Problem Formulation review-state migration","recovers an unambiguous PRESENTED legacy row and keeps NEEDS_REVIEW"]
   ] },
-  "tests/db/problem-formulations-main009-upgrade.test.ts": { "sourceSha256": "ddf8665dc8c88c6de48b6000bcd8ba26d42a9520e07f730a3ea1701be95a03d3", "cases": [
+  "tests/db/problem-formulations-main009-upgrade.test.ts": { "sourceSha256": "fd6f396ed5c52e91d03125d46cf67c07095b7f3599dcda215937964cf33095a0", "cases": [
     ["S8-FINAL-01 current-main(009) → 008 → 010 upgrade","008 alone is immediately legal on a Slice 9 database and yields the union"],
     ["S8-FINAL-01 current-main(009) → 008 → 010 upgrade","official migrator SKIPs 009, APPLYs 008 then 010, and preserves Safety rows"]
   ] },
@@ -3458,7 +3473,8 @@
     ["Provenance (T033/T034)","different source coexists (no supersede)"],
     ["Provenance (T033/T034)","same source supersedes old RECORDED row"]
   ] },
-  "tests/domain/referral.test.ts": { "sourceSha256": "4186394aab2980fbc3e1abf7d850e99b24fa3a5a7f377251f9c14ba5face2f9c", "cases": [
+  "tests/domain/referral.test.ts": { "sourceSha256": "adfa0255871df631f634ff66d908c1743d9dfc9fe9b81faed518212f2a30a084", "cases": [
+    ["Referral authorization seam (T3505)","allows assigned Staff reads only on the exact Case with a read-only selector"],
     ["Referral authorization seam (T3505)","allows the exact family manager for all four family actions"],
     ["Referral authorization seam (T3505)","allows verified Staff EXCEPTION_SUPPORT without household membership"],
     ["Referral authorization seam (T3505)","denies Staff actions without a verified exact-Case fact"],
@@ -5516,7 +5532,7 @@
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","aligns the child confirmation query and optional Case version with the live route schema"]
   ] },
-  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "735b3f17e43c70d5d3f14e29106a5e81f71170875cdfb1145986cc3881985520", "cases": [
+  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "31982ad33dc88bb7f3f807919858fb559b6b23544d269440a0ce07092c1020db", "cases": [
     ["007 timestamp pattern integrity (S7-II-M02)","accepts a real success timestamp in both schemas"],
     ["007 timestamp pattern integrity (S7-II-M02)","detects a drifted pattern as non-equivalent"],
     ["007 timestamp pattern integrity (S7-II-M02)","drops pattern by default and keeps it with keepPatterns"],
@@ -5526,6 +5542,7 @@
     ["007 timestamp pattern integrity (S7-II-M02)","rejects invalid timestamps in both schemas"],
     ["Caregiver COMPLETE nextReview.dueAt timestamp patterns","keeps OPEN and completed history timestamps UTC-only"],
     ["Caregiver COMPLETE nextReview.dueAt timestamp patterns","preserves the frozen offset-aware calendar pattern in both CONTINUE request projections"],
+    ["Caregiver RESUME_PLAN nextReview.dueAt timestamp pattern","preserves the frozen offset-aware pattern on the component and the public POST request branch"],
     ["Caregiver proposal reviewAt timestamp pattern","preserves the frozen offset-aware pattern only for the proposal request field"],
     ["Current confirmed return dueAt timestamp pattern","requires six UTC fraction digits only on the arranged response"],
     ["OpenAPI semantic normalizer (T097)","a bad fixture that folds the true union is rejected by the comparator"],
@@ -5536,7 +5553,7 @@
     ["OpenAPI semantic normalizer (T097)","keeps const-only, nullable+const and a true null union pairwise distinct"],
     ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "d79986be561626c67b9fdcb86299fc967471613ff8ce4c57921bdf9a7675b6dc", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "07ae69d807db8cfaccc3d04cd06d299b3b2deab5882468055d9bd9584abcd6ba", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],
@@ -5677,8 +5694,9 @@
     ["Phase 4 caregiver command authorization","CASE_RECORD_EXECUTION reads the authenticated manager’s current compliance profile"],
     ["Phase 4 caregiver command authorization","CASE_SELECT_INTERVENTION reads the authenticated manager’s current compliance profile"]
   ] },
-  "tests/integration/phase4-caregiver-current-confirmed-return.test.ts": { "sourceSha256": "7cd0aac5ffff43821dae02c7902eed50895df0f199d365825757342862dbdf75", "cases": [
+  "tests/integration/phase4-caregiver-current-confirmed-return.test.ts": { "sourceSha256": "dc0df162e7afdc85900eb3ce3a8827ba3c8178045cd1afaeb14d8231f20786de", "cases": [
     ["T007 current confirmed caregiver return over TCP","NR1 reads an exact confirmed return from a fresh session with only the Case ID"],
+    ["T007 current confirmed caregiver return over TCP","NR2 087→088 keeps the actual cancellation and never revives the old CONTINUE after real RESUME"],
     ["T007 current confirmed caregiver return over TCP","NR2 conceals a settled return after the Goal Consent is revoked by its owner"],
     ["T007 current confirmed caregiver return over TCP","NR2 discloses a real cancelled return after switching away, switching back and closing"],
     ["T007 current confirmed caregiver return over TCP","NR2 distinguishes lost base disclosure, other actors, session expiry and a real SQL read failure"],
@@ -5753,10 +5771,11 @@
     ["T007 real network caregiver execution feedback","rolls back the entire report when idempotency_keys insertion fails"],
     ["T007 real network caregiver execution feedback","rolls back the real Safety command when related schedule suppression fails"]
   ] },
-  "tests/integration/phase4-caregiver-review-complete-openapi.test.ts": { "sourceSha256": "e34f6edbd49104a23737bfe87641e62c6a11fe37e6669e60955973fc7d6040d4", "cases": [
+  "tests/integration/phase4-caregiver-review-complete-openapi.test.ts": { "sourceSha256": "748c56ae2381f15e9ca58df0ebc0415762e19d78e0c8dd3ae7a3d59a6c7b0a09", "cases": [
     ["T007 Complete exact additive OpenAPI contract","compares actual registered Fastify Zod bodies/responses/query with the generated contract"],
     ["T007 Complete exact additive OpenAPI contract","preserves the entire original OPEN contract and accepts only the frozen completion/history delta"],
     ["T007 Complete exact additive OpenAPI contract","rejects arbitrary time pattern"],
+    ["T007 Complete exact additive OpenAPI contract","rejects client supplied pause authority"],
     ["T007 Complete exact additive OpenAPI contract","rejects extra COMPLETE property"],
     ["T007 Complete exact additive OpenAPI contract","rejects extra action"],
     ["T007 Complete exact additive OpenAPI contract","rejects missing completion time"],
@@ -5764,12 +5783,14 @@
     ["T007 Complete exact additive OpenAPI contract","rejects missing required next node"],
     ["T007 Complete exact additive OpenAPI contract","rejects next node on ADJUST"],
     ["T007 Complete exact additive OpenAPI contract","rejects non-strict reason"],
+    ["T007 Complete exact additive OpenAPI contract","rejects optional resume date"],
     ["T007 Complete exact additive OpenAPI contract","rejects route-level union, error, header, query and method drift"],
     ["T007 Complete exact additive OpenAPI contract","rejects unbounded version"],
     ["T007 Complete exact additive OpenAPI contract","rejects weakened original OPEN"],
-    ["T007 Complete exact additive OpenAPI contract","rejects wrong completion version"]
+    ["T007 Complete exact additive OpenAPI contract","rejects wrong completion version"],
+    ["T007 Complete exact additive OpenAPI contract","rejects wrong resume source revision"]
   ] },
-  "tests/integration/phase4-caregiver-review-complete.test.ts": { "sourceSha256": "d005d7ab1b3365d7e8760855e87e0f07e768859c004bfe4e9025cf4259cecd4a", "cases": [
+  "tests/integration/phase4-caregiver-review-complete.test.ts": { "sourceSha256": "64e3c48a9aa9c869fd5da9ecc9ef98a9a8949fff74e5b9b2023b887502fd2c8c", "cases": [
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01 Case G/H/J retains insufficient execution, burden and adverse feedback, and blocks unsupported CONTINUE"],
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01 commits ADJUST_PLAN and exact version-2 history, preserving OPEN and old receipts"],
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01 commits CONTINUE and exact version-2 history, preserving OPEN and old receipts"],
@@ -5854,6 +5875,17 @@
     ["Caregiver trusted commit database boundary","hashes the original canonical eligibility bytes, including non-ASCII content"],
     ["Caregiver trusted commit database boundary","rejects expired, altered, cross-domain and cross-transaction proofs without creating draft records"],
     ["Caregiver trusted commit database boundary","rejects missing proof without returning any credential details"]
+  ] },
+  "tests/integration/phase4-caregiver-voluntary-plan-pause.test.ts": { "sourceSha256": "189c59a752d27659d67cab0b7d05509202396dd0e1a9bd28cc8fbe2c16c1c959", "cases": [
+    ["clears an exact live schedule and job left by an injected silent OPEN cancellation fault"],
+    ["keeps history without a resume target after DEMOTED"],
+    ["keeps history without a resume target after SAFETY_HOLD"],
+    ["pauses only the confirmed Plan and resumes that same version with a new node and exact replay"],
+    ["reports no voluntary-pause target for an authenticated Case without a confirmed Plan"],
+    ["retains generic PAUSE history without disclosing it or accepting it as a resume credential"],
+    ["returns a stale conflict for a locked Review and accepts the same pause key after release"],
+    ["rolls back resume effects and receipt when the real queue insert fails, then retries the same command"],
+    ["serializes competing requests and rejects a different body under an existing decision key"]
   ] },
   "tests/integration/problem-formulation-review-state-authority.test.ts": { "sourceSha256": "023f0c2f770b0ca42193205d35007c998b69b19b7cdf42c8edb0a3bc1839021d", "cases": [
     ["AUTH-006 — Problem Formulation lifecycle / review-state separation","Case A — normal confirmed formulation is lifecycle CONFIRMED + review CURRENT"],
@@ -6003,13 +6035,14 @@
     ["Phase 5 / Production Readiness E — Startup & WeChat fail-closed boundary","keeps WeChat login strictly fail-closed on upstream failure in production"],
     ["Phase 5 / Production Readiness E — Startup & WeChat fail-closed boundary","matches Dockerfile runner Node patch version with root package.json and CI baseline"]
   ] },
-  "tests/integration/referral-openapi.test.ts": { "sourceSha256": "ac5e863be2ae534caf1cd9d5e0d710574eee8f59e10a0c3383adccd78df5a7bf", "cases": [
+  "tests/integration/referral-openapi.test.ts": { "sourceSha256": "9b1ddfc2bd5a99f62f9dbd7c4b239824cb50baf95d3cea981c0ef958a7c975cb", "cases": [
     ["Slice 35 Referral route surface","binds each Staff route to its strict locator schema and response statuses"],
     ["Slice 35 Referral route surface","declares only strict bodies and the frozen response statuses"],
-    ["Slice 35 Referral route surface","registers exactly the seven frozen operations"],
-    ["Slice 35 Referral route surface","uses strict Staff schemas without prescribing attempt counts"]
+    ["Slice 35 Referral route surface","registers the seven existing operations and the assigned Staff GET"],
+    ["Slice 35 Referral route surface","uses strict Staff schemas without prescribing attempt counts"],
+    ["Slice 35 Referral route surface","validates the assigned Staff response as strict four-field work items"]
   ] },
-  "tests/integration/referral.test.ts": { "sourceSha256": "3608856ba477800a3e11362227a1cea863551e8e3e0abcd96c3f5f69dbe5918b", "cases": [
+  "tests/integration/referral.test.ts": { "sourceSha256": "f243b37ec724b021616dadbf8741153976a05915a576429355eade94e9494665", "cases": [
     ["Slice 35 Group I user Referral HTTP","allows a currently admitted Referral while Safety Hold keeps the Case unchanged"],
     ["Slice 35 Group I user Referral HTTP","creates, reads, accepts and declines with truthful receipts and ETags"],
     ["Slice 35 Group I user Referral HTTP","decline remains lawful after refusal and does not resurrect or duplicate events"],
@@ -6168,10 +6201,10 @@
     ["C3 Staff Assignment Control Plane","serializes live GLOBAL revoke with ResolveRisk in either order"],
     ["C3 Staff Assignment Control Plane","validates graph, identity, vocabulary, scope and window; replays exact operations and audits only actual mutations"]
   ] },
-  "tests/integration/staff-authority-routes.test.ts": { "sourceSha256": "be71cd271196d89133780a4ea9e7fd2e87413d852ee3ea3a4ac685d881a0bd29", "cases": [
+  "tests/integration/staff-authority-routes.test.ts": { "sourceSha256": "a6803fd14347a12115054be906670d6cfe6d0cb454480f5e9c915398f00bc5a0", "cases": [
     ["C3 production Staff routes","grants and revokes through buildApp, preserving exact replay, audit and CASE parent semantics"],
     ["C3 production Staff routes","projects only the current Account’s active Staff assignments"],
-    ["C3 production Staff routes","registers the three C3 and three Referral Staff operations with matching OpenAPI schemas"],
+    ["C3 production Staff routes","registers the three C3 and four Referral Staff operations with matching OpenAPI schemas"],
     ["C3 production Staff routes","requires a current session for GRANT commit and replay"],
     ["C3 production Staff routes","requires a current session for REVOKE commit and replay"],
     ["C3 production Staff routes","requires an authenticated session and current SERVICE_CONTROL for both mutations"]

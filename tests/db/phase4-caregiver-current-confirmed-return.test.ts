@@ -1,4 +1,4 @@
-import { useCaregiverReviewCompleteFixture, type ActiveFixture } from '../support/caregiver-review-complete-fixture.js';
+import { registerCaregiverReviewCompleteFixture, type ActiveFixture } from '../support/caregiver-review-complete-fixture.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { cp, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
@@ -40,7 +40,7 @@ async function acl(client: pg.Client | pg.Pool) {
 }
 
 describe('T007 current confirmed caregiver return PostgreSQL boundaries', () => {
-  const fixture = useCaregiverReviewCompleteFixture();
+  const fixture = registerCaregiverReviewCompleteFixture();
 
   function appRead(f: ActiveFixture, caseId = f.caseId) {
     return withRlsTransaction(fixture.pool, { ...f.manager, familyId: f.familyId, purpose: 'FAMILY_MANAGEMENT' },

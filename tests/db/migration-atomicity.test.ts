@@ -47,6 +47,8 @@ import {
   phase4ReviewMigrationFile,
   phase4ReviewCompletionApplied,
   phase4ReviewCompletionMigrationFile,
+  phase4VoluntaryPlanApplied,
+  phase4VoluntaryPlanMigrationFile,
 } from '../setup/phase4-migration-inventory.js';
 
 const ROOT = new URL('../..', import.meta.url).pathname;
@@ -186,6 +188,18 @@ const REVIEW_COMPLETION_DEFINERS: Record<string, { signature: string; result_typ
   'app.complete_caregiver_case_review': { signature: 'text, text, bytea, text', result_type: 'jsonb', appExecute: true, volatility: 'v' },
   'app.require_caregiver_review_completion_settlement': { signature: '', result_type: 'trigger', appExecute: false, volatility: 'v' },
 };
+
+const VOLUNTARY_PLAN_DEFINERS: typeof REVIEW_COMPLETION_DEFINERS = {
+  'app.commit_caregiver_voluntary_decision': { signature: 'text, text, bytea, text', result_type: 'jsonb', appExecute: true, volatility: 'v' },
+  'app.is_caregiver_voluntary_resume_current': { signature: 'uuid, uuid, integer, text', result_type: 'boolean', appExecute: true, volatility: 'v' },
+  'app.lock_caregiver_voluntary_decision': { signature: 'text, text, bytea', result_type: 'void', appExecute: true, volatility: 'v' },
+  'app.read_caregiver_voluntary_decisions': { signature: 'text, text, bytea', result_type: 'jsonb', appExecute: true, volatility: 'v' },
+  'app.require_caregiver_voluntary_settlement': { signature: '', result_type: 'trigger', appExecute: false, volatility: 'v' },
+  'app.verify_caregiver_voluntary_decision': { signature: 'text, text, bytea, text', result_type: 'jsonb', appExecute: false, volatility: 'v' },
+};
+
+const currentConfirmedReturnMigration = '088_phase4_caregiver_current_confirmed_return.sql';
+const currentConfirmedReturnReader = 'app.read_caregiver_current_confirmed_return';
 
 function finding15SearchPath(row: SecurityDefinerRow): string | undefined {
   const entry = (row.proconfig ?? []).find((value) => value.startsWith('search_path='));
@@ -455,10 +469,15 @@ async function assertFinding15SecurityDefinerPosture(
     }
   }
 
-  const currentConfirmedReturnReader = 'app.read_caregiver_current_confirmed_return';
+  if (await phase4VoluntaryPlanApplied(client)) {
+    for (const [name, { appExecute }] of Object.entries(VOLUNTARY_PLAN_DEFINERS)) {
+      expectedDefiners[name] = { searchPath: 'pg_catalog, pg_temp', appExecute };
+    }
+  }
+
   const { rows: [{ applied: currentConfirmedReturnApplied }] } = await client.query<{ applied: boolean }>(
     'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
-    ['088_phase4_caregiver_current_confirmed_return.sql'],
+    [currentConfirmedReturnMigration],
   );
   if (currentConfirmedReturnApplied) {
     expectedDefiners[currentConfirmedReturnReader] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
@@ -480,7 +499,7 @@ async function assertFinding15SecurityDefinerPosture(
         volatility: 'v',
       });
     }
-    const completion = REVIEW_COMPLETION_DEFINERS[key];
+    const completion = REVIEW_COMPLETION_DEFINERS[key] ?? VOLUNTARY_PLAN_DEFINERS[key];
     if (completion) expect(row).toMatchObject({ signature: completion.signature, result_type: completion.result_type, volatility: completion.volatility });
     if (key === currentConfirmedReturnReader) {
       expect(row).toMatchObject({ signature: 'uuid', result_type: 'TABLE(candidate jsonb)', volatility: 'v' });
@@ -725,7 +744,9 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
     const openOnly = createTempMigrationDir();
     // Preserve this historical Open-only upgrade contract. The dependent 076
     // transition is verified separately; it cannot precede its required 073.
-    const openOnlyFiles = repoMigrationFiles.filter(filename => filename !== phase4ReviewCompletionMigrationFile);
+    const openOnlyFiles = repoMigrationFiles.filter(filename =>
+      filename !== phase4ReviewCompletionMigrationFile && filename !== phase4VoluntaryPlanMigrationFile &&
+      filename !== currentConfirmedReturnMigration);
     for (const filename of openOnlyFiles) {
       copyFileSync(join(MIGRATIONS_DIR, filename), join(openOnly, filename));
     }
@@ -771,7 +792,11 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
   it('applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP', async () => {
     const { dbUrl } = await createTempDatabase('xsy_atom_review_076');
     const predecessor = createTempMigrationDir();
-    const beforeFiles = repoMigrationFiles.filter(filename => filename !== phase4ReviewCompletionMigrationFile);
+    const completeOnly = createTempMigrationDir();
+    const completeOnlyFiles = repoMigrationFiles.filter(filename =>
+      filename !== phase4VoluntaryPlanMigrationFile && filename !== currentConfirmedReturnMigration);
+    const beforeFiles = completeOnlyFiles.filter(filename => filename !== phase4ReviewCompletionMigrationFile);
+    for (const filename of completeOnlyFiles) copyFileSync(join(MIGRATIONS_DIR, filename), join(completeOnly, filename));
     for (const filename of beforeFiles) copyFileSync(join(MIGRATIONS_DIR, filename), join(predecessor, filename));
     const migrate = (directory: string) => execFileSync('node', ['scripts/db-migrate.mjs'], {
       cwd: ROOT, encoding: 'utf8',
@@ -789,7 +814,7 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
       expect(await phase4ReviewApplied(client)).toBe(true); expect(await phase4ReviewCompletionApplied(client)).toBe(false);
       expect((await client.query("SELECT to_regprocedure('app.complete_caregiver_case_review(text,text,bytea,text)') AS writer")).rows[0].writer).toBeNull();
       await assertFinding15SecurityDefinerPosture(client, getMigratorRole(dbUrl), finding15UnauthorizedRole);
-      const output = migrate(MIGRATIONS_DIR);
+      const output = migrate(completeOnly);
       expect(output).toContain(`APPLY ${phase4ReviewCompletionMigrationFile}`);
       expect(output).toContain(`Migration complete: 1 new, ${beforeFiles.length} previously applied.`);
       const after = await ledger();
@@ -799,7 +824,7 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
       });
       expect(await sourceOwners()).toEqual(owners);
       await assertFinding15SecurityDefinerPosture(client, getMigratorRole(dbUrl), finding15UnauthorizedRole);
-      expect(migrate(MIGRATIONS_DIR)).toContain(`Migration complete: 0 new, ${repoMigrationFiles.length} previously applied.`);
+      expect(migrate(completeOnly)).toContain(`Migration complete: 0 new, ${completeOnlyFiles.length} previously applied.`);
       expect(await ledger()).toEqual(after);
     } finally { await client.end(); }
   });

@@ -839,6 +839,20 @@ export async function listReferralsForCase(
   return rows.map(toRecord);
 }
 
+/** Read only actionable metadata inside the current exact Staff Case context. */
+export async function listStaffReferralWorkItems(tx: Tx, scope: { caseId: string; familyId: string }) {
+  const { rows } = await tx.query<Pick<ReferralDbRow, 'id' | 'status' | 'version' | 'updated_at'>>(
+    `SELECT id, status, version, updated_at
+       FROM referrals
+      WHERE case_id = $1 AND family_id = $2 AND status IN ('ACCEPTED', 'CONTACTED')
+      ORDER BY created_at ASC, id ASC`,
+    [scope.caseId, scope.familyId],
+  );
+  return rows.map(({ id, status, version, updated_at }) => ({
+    referralId: id, status, version, recordedAt: updated_at.toISOString(),
+  }));
+}
+
 /** Exact scoped read; RLS decides visibility. Never writes. */
 export async function getReferral(
   tx: Tx,

@@ -15,7 +15,7 @@ import {
 import { z } from 'zod';
 import {
   CreateReferralRequest, ReferralCommandRequest, ReferralListResponse, ReferralReceiptResponse,
-  StaffReferralConnectedRequest, StaffReferralContactedRequest, StaffReferralUnreachableRequest,
+  StaffReferralWorkItemsResponse, StaffReferralConnectedRequest, StaffReferralContactedRequest, StaffReferralUnreachableRequest,
 } from '../../../../packages/contracts/src/referral-schemas.js';
 import { A1001Response, CompleteDigitalUseNodeRequest } from '../../../../packages/contracts/src/digital-use-assessment-schemas.js';
 import {
@@ -427,6 +427,22 @@ export function buildOpenApiDocument() {
     },
     [`${referralPath}/{referralId}/accept`]: { post: referralMutation('acceptReferral', ReferralCommandRequest) },
     [`${referralPath}/{referralId}/decline`]: { post: referralMutation('declineReferral', ReferralCommandRequest) },
+    '/api/v1/staff/cases/{id}/referrals': {
+      get: {
+        tags: ['case'],
+        operationId: 'listStaffCaseReferrals',
+        security: [{ bearerAuth: [] }],
+        parameters: [paramRef('CaseId')],
+        responses: {
+          '200': jsonResponse('Assigned Staff Referral work items', toJsonSchema(StaffReferralWorkItemsResponse)),
+          '401': referralErrors['401'],
+          '404': referralErrors['404'],
+          '422': referralErrors['422'],
+          '500': referralErrors['500'],
+          '503': referralErrors['503'],
+        },
+      },
+    },
     '/api/v1/staff/cases/{id}/referrals/{referralId}/contacted': {
       post: referralMutation('recordReferralContacted', StaffReferralContactedRequest),
     },
@@ -1904,15 +1920,16 @@ export function buildOpenApiDocument() {
     '/api/v1/cases/{id}/reviews': {
       parameters: [{ name: 'id', in: 'path', required: true, schema: ref('CaregiverFeedbackId') }],
       get: { operationId: 'listCaregiverPlanReviews', tags: ['case'], security: [{ bearerAuth: [] }],
-        parameters: [{ name: 'planVersionId', in: 'query', required: true, schema: ref('CaregiverFeedbackId') },
-          { name: 'view', in: 'query', required: false, schema: { type: 'string', enum: ['FULL_HISTORY'] } }],
-        responses: { '200': { ...refResponse('OPEN history by default; exact versioned history with FULL_HISTORY', 'CaregiverReviewFullHistoryCollection'), headers: feedbackSuccessHeaders },
+        parameters: [{ name: 'planVersionId', in: 'query', required: false, schema: ref('CaregiverFeedbackId'),
+          description: 'Required unless view is VOLUNTARY_PAUSE' },
+          { name: 'view', in: 'query', required: false, schema: { type: 'string', enum: ['FULL_HISTORY', 'VOLUNTARY_PAUSE'] } }],
+        responses: { '200': { ...refResponse('Default OPEN history, explicit revision history or authorized voluntary pause history', 'CaregiverReviewReadResponse'), headers: feedbackSuccessHeaders },
           '401': refResponse('Unauthenticated','CaregiverReviewUnauthenticated'), '404': refResponse('Not found','CaregiverReviewNotFound'),
           '409': refResponse('Conflict','CaregiverReviewConflict'), '422': refResponse('Invalid','CaregiverReviewInvalid'),
           '500': refResponse('Internal error','CaregiverReviewInternalError') } },
       post: { operationId: 'mutateCaregiverPlanReview', tags: ['case'], security: [{ bearerAuth: [] }],
         parameters: [paramRef('CaseVersion'),paramRef('IdempotencyKey')], requestBody: refBody('CaregiverReviewMutationRequest'),
-        responses: { '200': { ...refResponse('Mechanical OPEN, completed version or exact authorized receipt replay','CaregiverReviewVersionView'), headers: feedbackSuccessHeaders },
+        responses: { '200': { ...refResponse('Mechanical OPEN, completed Review, voluntary decision or exact authorized replay','CaregiverReviewMutationResponse'), headers: feedbackSuccessHeaders },
           '401': refResponse('Unauthenticated','CaregiverReviewUnauthenticated'), '404': refResponse('Not found','CaregiverReviewNotFound'),
           '409': refResponse('Conflict','CaregiverReviewConflict'), '422': refResponse('Invalid','CaregiverReviewInvalid'),
           '500': refResponse('Internal error','CaregiverReviewInternalError') } },

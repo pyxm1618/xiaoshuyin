@@ -1,28 +1,40 @@
-import { useCaregiverReviewCompleteFixture, type ActiveFixture,
-  type HttpResponse } from '../support/caregiver-review-complete-fixture.js';
+import { registerCaregiverReviewCompleteFixture, owners, publications, type ActiveFixture, type NextAction } from '../support/caregiver-review-complete-fixture.js';
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { beforeAll, describe, expect, it } from 'vitest';
-import pg from 'pg';
+import { describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
+import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import { canonicalJson, hashPayload } from '../../packages/domain/src/idempotency.js';
+import { createInterventionDefinitionCandidate } from '../../apps/server/api/src/services/intervention-definitions.js';
 import { enterSafetyHold } from '../../apps/server/api/src/safety/enter-safety-hold.js';
 import { signToken } from '../../apps/server/api/src/auth/session-token.js';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
 import { recordObservation, recordStatement, runSafetyPrecheck, type ApprovedPolicyIdentity } from '@xiaoshuyin/domain';
-import { auth, commandHeaders, login } from '../setup/api.js';
+import { auth, commandHeaders, createFamily, createMember, login, type LoginResult } from '../setup/api.js';
+import { createCase } from '../setup/participation.js';
+import { interventionSemantic, TEST_ONLY_QUALIFICATION_PROVIDER } from '../support/intervention.js';
+import { createPublicationRegistryLedger, publishProtectedIntervention, readIsolatedProtectedGoal,
+  type ProtectedPublication } from '../support/protected-publication.js';
+
 
 describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
-  const fixture = useCaregiverReviewCompleteFixture();
-  const { owners, publications, request, activeFixture, headers, open, completeBody, mutate, history, followups, effects, independentEffects } = fixture;
-  let api: FastifyInstance;
-  let admin: pg.Pool;
-  let pool: pg.Pool;
-  beforeAll(() => { ({ api, admin, pool } = fixture); });
+  const fixture = registerCaregiverReviewCompleteFixture();
+  const { activeFixture, request, headers, mutate, history, open, completeBody, effects, publishFixtureRelease } = fixture;
+
+  async function independentEffects(f: ActiveFixture) {
+    return (await fixture.admin.query(`SELECT
+      (SELECT coalesce(jsonb_agg(to_jsonb(c) ORDER BY c.id),'[]') FROM checkins c WHERE c.case_id=$1) AS checkins,
+      (SELECT coalesce(jsonb_agg(to_jsonb(c) ORDER BY c.id),'[]') FROM digital_use_contract_versions c WHERE c.case_id=$1) AS contracts,
+      (SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY a.id),'[]') FROM scene_artifacts a WHERE a.case_id=$1) AS artifacts,
+      (SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY t.id),'[]') FROM digital_use_target_items t WHERE t.case_id=$1) AS targets,
+      (SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY r.id),'[]') FROM reviews r WHERE r.case_id=$1 AND r.review_scope<>'CASE_OVERALL') AS "streamReviews",
+      (SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY a.id),'[]') FROM assertions a WHERE a.case_id=$1) AS assertions,
+      (SELECT coalesce(jsonb_agg(to_jsonb(o) ORDER BY o.id),'[]') FROM observations o WHERE o.case_id=$1) AS observations`, [f.caseId])).rows[0];
+  }
 
   async function source(f: ActiveFixture, kind: 'SELF_STATEMENT' | 'GUARDIAN_OBSERVATION' | 'GUARDIAN_RELAY', valueState: 'UNKNOWN' | 'DECLINED' = 'UNKNOWN') {
-    return withRlsTransaction(pool, { ...f.manager, familyId: f.familyId, purpose: 'FAMILY_MANAGEMENT' }, tx => {
+    return withRlsTransaction(fixture.pool, { ...f.manager, familyId: f.familyId, purpose: 'FAMILY_MANAGEMENT' }, tx => {
       const ctx = { familyId: f.familyId, caseId: f.caseId, actorAccountId: f.manager.accountId,
         actorPersonId: f.manager.personId, purpose: 'FAMILY_MANAGEMENT' as const };
       const draft = { subjectPersonId: kind === 'SELF_STATEMENT' ? f.manager.personId : f.childId,
@@ -40,15 +52,15 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
     return result.json();
   }
 
-  const propagate = (f: ActiveFixture, dependency: unknown) => withRlsTransaction(pool,
+  const propagate = (f: ActiveFixture, dependency: unknown) => withRlsTransaction(fixture.pool,
     { ...f.manager, familyId: f.familyId, purpose: 'FAMILY_MANAGEMENT' }, async tx =>
       (await tx.query('SELECT app.propagate_downstream_dependency_review($1,$2,$3::jsonb) AS effects',
         [f.familyId, f.caseId, JSON.stringify(dependency)])).rows[0].effects);
 
   async function hold(f: ActiveFixture) {
-    const { rows: [kase] } = await admin.query('SELECT version,status FROM cases WHERE id=$1', [f.caseId]);
+    const { rows: [kase] } = await fixture.admin.query('SELECT version,status FROM cases WHERE id=$1', [f.caseId]);
     const identity: ApprovedPolicyIdentity = { policyRef: 'TEST_ONLY:T007:complete-safety', policyVersion: '1', ruleRef: 'TEST_ONLY:T007:complete-safety-rule', ruleVersion: '1' };
-    return enterSafetyHold(pool, { accountId: f.manager.accountId, personId: f.manager.personId, caseId: f.caseId, expectedCaseVersion: kase.version,
+    return enterSafetyHold(fixture.pool, { accountId: f.manager.accountId, personId: f.manager.personId, caseId: f.caseId, expectedCaseVersion: kase.version,
       idempotencyKey: randomUUID(), trustedPolicyIdentity: identity, decision: runSafetyPrecheck({
         case: { caseId: f.caseId, status: kase.status, version: kase.version }, trustedPolicyIdentity: identity,
         approvedEvaluation: { ...identity, outcome: 'HOLD_REQUIRED', riskCategoryRef: 'TEST_ONLY:T007:complete-risk', evidenceRefs: [{ kind: 'EVIDENCE', ref: f.messageId }] } }) });
@@ -56,7 +68,7 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
 
   async function waitForDatabaseWaiter(blockingPid: number) {
     for (let attempt = 0; attempt < 200; attempt++) {
-      const { rows: [wait] } = await admin.query('SELECT EXISTS(SELECT FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))) AS blocked', [blockingPid]);
+      const { rows: [wait] } = await fixture.admin.query('SELECT EXISTS(SELECT FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))) AS blocked', [blockingPid]);
       if (wait.blocked) return;
       await delay(15);
     }
@@ -76,6 +88,7 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
   }
 
   const tasks = (f: ActiveFixture) => request({ url: `/api/v1/cases/${f.caseId}/tasks?planVersionId=${f.plan.id}`, headers: auth(f.manager.token) });
+  const followups = (f: ActiveFixture) => request({ url: `/api/v1/cases/${f.caseId}/followups?planVersionId=${f.plan.id}`, headers: auth(f.manager.token) });
   async function expectRejected(f: ActiveFixture, payload: unknown, code: string, status = 409, h = headers(f)) {
     const before = await effects(f);
     const rejected = await mutate(f, payload, h);
@@ -230,7 +243,7 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
     const receipt = completed.json();
     expect(receipt).toMatchObject({ id: original.review.id, version: 2, nextAction: 'CONTINUE',
       caseVersion: original.review.caseVersion + 1, planSnapshot: original.review.planSnapshot });
-    const { rows } = await admin.query(`SELECT s.schedule_revision, s.timezone, s.review_id, s.review_version,
+    const { rows } = await fixture.admin.query(`SELECT s.schedule_revision, s.timezone, s.review_id, s.review_version,
       to_char(s.due_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS exact_due,
       s.due_at=$2::timestamptz AS confirmed_instant, j.start_after=s.due_at AS exact_job_instant,
       j.state, j.data, proof.history_settled, proof.consumed,
@@ -486,10 +499,10 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
       await expectRejected(f, { ...valid, ...delta }, 'CASE_NOT_FOUND', 404, h);
     }
     await expectRejected(f, valid, 'CASE_NOT_FOUND', 404, { ...h, ...auth(foreign.manager.token) });
-    const member = await login(api, `t007-complete-private-${randomUUID()}`);
-    await admin.query('INSERT INTO family_members(family_id,person_id) VALUES($1,$2)', [f.familyId, member.personId]);
-    await admin.query("INSERT INTO person_compliance_profiles(person_id,age_band,minor_mode,verified_source) VALUES($1,'ADULT',false,'SELF_STATEMENT')", [member.personId]);
-    const { rows: [privateMessage] } = await admin.query(`INSERT INTO dialogue_messages(family_id,case_id,actor_account_id,source_person_id,content)
+    const member = await login(fixture.api, `t007-complete-private-${randomUUID()}`);
+    await fixture.admin.query('INSERT INTO family_members(family_id,person_id) VALUES($1,$2)', [f.familyId, member.personId]);
+    await fixture.admin.query("INSERT INTO person_compliance_profiles(person_id,age_band,minor_mode,verified_source) VALUES($1,'ADULT',false,'SELF_STATEMENT')", [member.personId]);
+    const { rows: [privateMessage] } = await fixture.admin.query(`INSERT INTO dialogue_messages(family_id,case_id,actor_account_id,source_person_id,content)
       VALUES($1,$2,$3,$4,'TEST_ONLY 另一个成员的私密原话') RETURNING id`, [f.familyId, f.caseId, member.accountId, member.personId]);
     await expectRejected(f, { ...valid, sourceRefs: [{ type: 'DIALOGUE_MESSAGE', id: privateMessage.id }] }, 'CASE_NOT_FOUND', 404, h);
     await expectRejected(f, valid, 'CASE_NOT_FOUND', 404, { ...h, ...auth(member.token) });
@@ -501,7 +514,7 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
 
   it('TC-AS05 preserves relogin receipts and separately redacts lost completion-reason permission', async () => {
     const f = await activeFixture(false, true);
-    await admin.query('UPDATE person_compliance_profiles SET guardian_person_id=$1 WHERE person_id=$2', [f.manager.personId, f.childId]);
+    await fixture.admin.query('UPDATE person_compliance_profiles SET guardian_person_id=$1 WHERE person_id=$2', [f.manager.personId, f.childId]);
     const reason = await source(f, 'GUARDIAN_OBSERVATION', 'DECLINED');
     const original = await open(f); const h = headers(f, original.review.caseVersion);
     const body = { ...completeBody(f, original.review, 'CONTINUE'), sourceRefs: [{ type: 'OBSERVATION', id: reason.id }] };
@@ -511,11 +524,11 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
     const loggedOut = await request({ method: 'POST', url: '/api/v1/auth/logout', headers: auth(f.manager.token), payload: {} });
     expect(loggedOut.statusCode, loggedOut.body).toBe(204);
     await expectRejected(f, body, 'UNAUTHENTICATED', 401, h);
-    f.manager = await login(api, f.signInCode);
+    f.manager = await login(fixture.api, f.signInCode);
     const replay = await mutate(f, body, { ...h, ...auth(f.manager.token) });
     expect(replay.statusCode, replay.body).toBe(200); expect(replay.json()).toEqual(completed.json());
     expect(await effects(f)).toEqual(before);
-    await admin.query('UPDATE person_compliance_profiles SET guardian_person_id=NULL WHERE person_id=$1', [f.childId]);
+    await fixture.admin.query('UPDATE person_compliance_profiles SET guardian_person_id=NULL WHERE person_id=$1', [f.childId]);
     await f.authority.publication.revokeApproval();
     f.authority.ruleAvailable = false; f.authority.protectiveAvailable = false;
     const redacted = { ...completed.json(), completionBasis: null };
@@ -533,7 +546,7 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
     const f = await activeFixture(); const original = await open(f); const h = headers(f, original.review.caseVersion);
     const body = completeBody(f, original.review, 'REASSESS');
     const completed = await mutate(f, body, h); expect(completed.statusCode, completed.body).toBe(200);
-    await admin.query("UPDATE person_compliance_profiles SET age_band='UNKNOWN',minor_mode=false WHERE person_id=$1", [f.childId]);
+    await fixture.admin.query("UPDATE person_compliance_profiles SET age_band='UNKNOWN',minor_mode=false WHERE person_id=$1", [f.childId]);
     const before = await effects(f);
     for (const response of [await history(f), await history(f, true), await mutate(f, body, h), await mutate(f, original.payload, original.headers)]) {
       expect(response.statusCode, response.body).toBe(404); expect(response.json()).toEqual({ code: 'CASE_NOT_FOUND', message: 'Case not found' });
@@ -569,7 +582,7 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
     await respond('A3000', { kind: 'SELF_ASSESSMENT', answers: { emotionAttention: 'YES', negotiatedAgreement: 'YES', trustsAgreement: 'YES',
       familyCoordination: 'YES', parentEmotionFluctuation: 'NO', keepsPromises: 'YES' } });
     const scene = await respond('A3002', { kind: 'TARGET_SELECTION', confirmed: true, selectedTargets: ['SLEEP'] }, { expectedSelectionRevision: 0 });
-    const tx = await admin.connect();
+    const tx = await fixture.admin.connect();
     try {
       await tx.query('BEGIN');
       await tx.query('SELECT app.set_identity_context($1,$2)', [f.manager.accountId, 'FAMILY_MANAGEMENT']);
@@ -652,15 +665,15 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
       : table === 'public.idempotency_keys' ? `NEW.actor_account_id='${f.manager.accountId}' AND NEW.command_type='CASE_COMPLETE_REVIEW'`
       : table === 'public.cases' ? `NEW.id='${f.caseId}'` : `NEW.case_id='${f.caseId}'`;
     const observation = observeCompletionNotice(f, `TEST_ONLY Complete rollback point ${name}`);
-    await admin.query(`CREATE FUNCTION public.${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+    await fixture.admin.query(`CREATE FUNCTION public.${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
       IF ${condition} THEN RAISE NOTICE 'TEST_ONLY Complete rollback point ${name}';
         RAISE EXCEPTION 'TEST_ONLY Complete rollback fault'; END IF; RETURN NEW; END $$`);
-    await admin.query(`CREATE TRIGGER ${name} BEFORE ${operation} ON ${table} FOR EACH ROW EXECUTE FUNCTION public.${name}()`);
+    await fixture.admin.query(`CREATE TRIGGER ${name} BEFORE ${operation} ON ${table} FOR EACH ROW EXECUTE FUNCTION public.${name}()`);
     try {
       await expectRejected(f, completeBody(f, original.review, action), 'INTERNAL_ERROR', 500, headers(f, original.review.caseVersion));
       expect(observation.reached, `${table} ${operation} reached the actual PostgreSQL trigger`).toBe(true);
       expect(await independentEffects(f)).toEqual(independent);
-    } finally { observation.dispose(); await admin.query(`DROP TRIGGER ${name} ON ${table}`); await admin.query(`DROP FUNCTION public.${name}()`); }
+    } finally { observation.dispose(); await fixture.admin.query(`DROP TRIGGER ${name} ON ${table}`); await fixture.admin.query(`DROP FUNCTION public.${name}()`); }
     expect(await effects(f)).toEqual(before);
     const retry = await mutate(f, completeBody(f, original.review, action), headers(f, original.review.caseVersion));
     expect(retry.statusCode, retry.body).toBe(200);
@@ -668,11 +681,11 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
 
   it('TC-AS05 refuses a silently suppressed completion audit, not only an SQL exception', async () => {
     const f = await activeFixture(); const original = await open(f); const name = `t007_complete_silent_${randomUUID().replaceAll('-', '')}`;
-    await admin.query(`CREATE FUNCTION public.${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+    await fixture.admin.query(`CREATE FUNCTION public.${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
       IF NEW.family_id='${f.familyId}' AND NEW.event_type='CAREGIVER_REVIEW_COMPLETED' THEN RETURN NULL; END IF; RETURN NEW; END $$`);
-    await admin.query(`CREATE TRIGGER ${name} BEFORE INSERT ON business_audit_events FOR EACH ROW EXECUTE FUNCTION public.${name}()`);
+    await fixture.admin.query(`CREATE TRIGGER ${name} BEFORE INSERT ON business_audit_events FOR EACH ROW EXECUTE FUNCTION public.${name}()`);
     try { await expectRejected(f, completeBody(f, original.review, 'CONTINUE'), 'REVIEW_EVIDENCE_UNVERIFIED', 409, headers(f, original.review.caseVersion)); }
-    finally { await admin.query(`DROP TRIGGER ${name} ON business_audit_events`); await admin.query(`DROP FUNCTION public.${name}()`); }
+    finally { await fixture.admin.query(`DROP TRIGGER ${name} ON business_audit_events`); await fixture.admin.query(`DROP FUNCTION public.${name}()`); }
   });
 
   const silentWritePoints = [
@@ -712,16 +725,16 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
             : stage === 'effects' ? ' AND OLD.effects IS NULL AND NEW.effects IS NOT NULL' : '')
         : `NEW.case_id='${f.caseId}'`;
       const observation = observeCompletionNotice(f, `TEST_ONLY Complete zero-row ${name}`);
-      await admin.query(`CREATE FUNCTION public.${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+      await fixture.admin.query(`CREATE FUNCTION public.${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
         IF ${condition} THEN RAISE NOTICE 'TEST_ONLY Complete zero-row ${name}'; RETURN NULL; END IF; RETURN NEW; END $$`);
-      await admin.query(`CREATE TRIGGER ${name} BEFORE ${operation} ON ${table} FOR EACH ROW EXECUTE FUNCTION public.${name}()`);
+      await fixture.admin.query(`CREATE TRIGGER ${name} BEFORE ${operation} ON ${table} FOR EACH ROW EXECUTE FUNCTION public.${name}()`);
       try {
         const rejected = await mutate(f, body, h);
         expect(rejected.statusCode, `${stage}: ${rejected.body}`).toBeGreaterThanOrEqual(400);
         expect(observation.reached, `${stage} reached the actual zero-row trigger`).toBe(true);
         expect(await effects(f), stage).toEqual(before);
         expect(await independentEffects(f), stage).toEqual(independent);
-      } finally { observation.dispose(); await admin.query(`DROP TRIGGER ${name} ON ${table}`); await admin.query(`DROP FUNCTION public.${name}()`); }
+      } finally { observation.dispose(); await fixture.admin.query(`DROP TRIGGER ${name} ON ${table}`); await fixture.admin.query(`DROP FUNCTION public.${name}()`); }
     }
     const control = await mutate(f, body, h); expect(control.statusCode, control.body).toBe(200);
     const after = await effects(f); const proof = after.proofs.find((p: any) => p.operation === 'CASE_COMPLETE_REVIEW');
@@ -816,7 +829,7 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
 
   it('TC-AS05 rejects a session that expires during an observed PostgreSQL Case-lock wait', async () => {
     const f = await activeFixture(); const original = await open(f); const before = await effects(f);
-    const blocker = await admin.connect(); let pending: Promise<HttpResponse> | undefined;
+    const blocker = await fixture.admin.connect(); let pending: Promise<HttpResponse> | undefined;
     try {
       await blocker.query('BEGIN'); await blocker.query('SELECT id FROM cases WHERE id=$1 FOR UPDATE', [f.caseId]);
       const { rows: [session] } = await blocker.query('SELECT session_epoch,pg_backend_pid() AS pid,EXTRACT(EPOCH FROM clock_timestamp())::float8+2 AS expiry FROM accounts WHERE id=$1', [f.manager.accountId]);
@@ -832,7 +845,7 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
   it('TC-AS05 serializes the existing 040 source event in both orders without borrowing its authority', async () => {
     const f = await activeFixture(); const original = await open(f);
     const reached = Promise.withResolvers<number>(); const proceed = Promise.withResolvers<void>();
-    const event = withRlsTransaction(pool, { ...f.manager, familyId: f.familyId, purpose: 'FAMILY_MANAGEMENT' }, async tx => {
+    const event = withRlsTransaction(fixture.pool, { ...f.manager, familyId: f.familyId, purpose: 'FAMILY_MANAGEMENT' }, async tx => {
       const changed = (await tx.query('SELECT app.propagate_downstream_dependency_review($1,$2,$3::jsonb) AS effects',
         [f.familyId, f.caseId, JSON.stringify({ type: 'DIALOGUE_MESSAGE', id: f.messageId })])).rows[0].effects;
       reached.resolve((await tx.query('SELECT pg_backend_pid() AS pid')).rows[0].pid); await proceed.promise; return changed;
@@ -872,7 +885,7 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
     const original = await open(f); const name = `a_t007_deadline_${randomUUID().replaceAll('-', '')}`;
     const deadline: string = kind === 'APPROVAL' ? f.authority.publication.proof.effectiveTo!
       : kind === 'PROTECTION' ? f.authority.protectiveExpiry!
-      : (await admin.query("SELECT to_char((clock_timestamp()+interval '4 seconds') AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS at")).rows[0].at;
+      : (await fixture.admin.query("SELECT to_char((clock_timestamp()+interval '4 seconds') AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS at")).rows[0].at;
     let remove: (() => void) | undefined;
     const originalKeyId = process.env.CAREGIVER_DRAFT_COMMIT_KEY_ID!;
     const expiringKeyId = `t007_expiry_${randomUUID().replaceAll('-', '')}`;
@@ -880,24 +893,24 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
     if (kind === 'RULE') f.authority.ruleExpiry = deadline;
     if (kind === 'QUALIFICATION') remove = publications.add(f.authority.publication, { qualification: { ...f.authority.publication.qualification, validTo: deadline } });
     if (kind === 'KEY') {
-      await admin.query('INSERT INTO app.caregiver_draft_commit_keys(key_id,secret,accept_until) VALUES($1,decode($2,\'hex\'),$3)',
+      await fixture.admin.query('INSERT INTO app.caregiver_draft_commit_keys(key_id,secret,accept_until) VALUES($1,decode($2,\'hex\'),$3)',
         [expiringKeyId, process.env.CAREGIVER_DRAFT_COMMIT_KEY!, deadline]);
       process.env.CAREGIVER_DRAFT_COMMIT_KEY_ID = expiringKeyId;
     }
     if (kind === 'SESSION') {
-      const { rows: [account] } = await admin.query('SELECT session_epoch FROM accounts WHERE id=$1', [f.manager.accountId]);
+      const { rows: [account] } = await fixture.admin.query('SELECT session_epoch FROM accounts WHERE id=$1', [f.manager.accountId]);
       h = { ...h, ...auth(signToken({ accountId: f.manager.accountId, epoch: account.session_epoch,
         exp: Date.parse(deadline) / 1000 }, process.env.SESSION_SECRET!)) };
     }
     const observation = observeCompletionNotice(f, `TEST_ONLY Complete settlement ${name}`);
     // Queued before the existing completion settlement constraint on the exact
     // proof INSERT. This delays COMMIT, not an arbitrary sleep in the test.
-    await admin.query(`CREATE FUNCTION public.${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+    await fixture.admin.query(`CREATE FUNCTION public.${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
       IF NEW.case_id='${f.caseId}' AND NEW.operation='CASE_COMPLETE_REVIEW' THEN
         RAISE NOTICE 'TEST_ONLY Complete settlement ${name}';
         PERFORM pg_sleep(GREATEST(0,EXTRACT(EPOCH FROM '${deadline}'::timestamptz-clock_timestamp()))+0.025);
       END IF; RETURN NULL; END $$`);
-    await admin.query(`CREATE CONSTRAINT TRIGGER ${name} AFTER INSERT ON app.caregiver_case_review_proofs DEFERRABLE INITIALLY DEFERRED
+    await fixture.admin.query(`CREATE CONSTRAINT TRIGGER ${name} AFTER INSERT ON app.caregiver_case_review_proofs DEFERRABLE INITIALLY DEFERRED
       FOR EACH ROW EXECUTE FUNCTION public.${name}()`);
     try {
       await expectRejected(f, completeBody(f, original.review, 'CONTINUE'),
@@ -906,8 +919,8 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
       expect(f.authority.publication.activeLeases()).toBe(0);
     } finally {
       observation.dispose(); remove?.(); process.env.CAREGIVER_DRAFT_COMMIT_KEY_ID = originalKeyId;
-      await admin.query(`DROP TRIGGER ${name} ON app.caregiver_case_review_proofs`); await admin.query(`DROP FUNCTION public.${name}()`);
-      if (kind === 'KEY') await admin.query('DELETE FROM app.caregiver_draft_commit_keys WHERE key_id=$1', [expiringKeyId]);
+      await fixture.admin.query(`DROP TRIGGER ${name} ON app.caregiver_case_review_proofs`); await fixture.admin.query(`DROP FUNCTION public.${name}()`);
+      if (kind === 'KEY') await fixture.admin.query('DELETE FROM app.caregiver_draft_commit_keys WHERE key_id=$1', [expiringKeyId]);
     }
   }, 60_000);
 
@@ -915,7 +928,7 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
     const f = await activeFixture(false, true);
     const originalKeyId = process.env.CAREGIVER_DRAFT_COMMIT_KEY_ID!;
     const finiteKeyId = `t007_live_${randomUUID().replaceAll('-', '')}`;
-    await admin.query("INSERT INTO app.caregiver_draft_commit_keys(key_id,secret,accept_until) VALUES($1,decode($2,'hex'),clock_timestamp()+interval '15 seconds')",
+    await fixture.admin.query("INSERT INTO app.caregiver_draft_commit_keys(key_id,secret,accept_until) VALUES($1,decode($2,'hex'),clock_timestamp()+interval '15 seconds')",
       [finiteKeyId, process.env.CAREGIVER_DRAFT_COMMIT_KEY!]);
     process.env.CAREGIVER_DRAFT_COMMIT_KEY_ID = finiteKeyId;
     try {
@@ -942,7 +955,7 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
     await expectRejected(f, body, 'REVIEW_EVIDENCE_UNVERIFIED', 409, h); f.authority.isolatedExecutionAuthority = true;
     f.authority.protectiveTransform = facts => facts.map(fact => ({ ...fact, revisionRef: 'TEST_ONLY_CHANGED_PROTECTION' }));
     await expectRejected(f, body, 'PLAN_NOT_CURRENT', 409, h); delete f.authority.protectiveTransform;
-    await admin.query("UPDATE tasks SET state='COMPLETED' WHERE plan_version_id=$1", [f.plan.id]);
+    await fixture.admin.query("UPDATE tasks SET state='COMPLETED' WHERE plan_version_id=$1", [f.plan.id]);
     const before = await effects(f);
     const completed = await mutate(f, completeBody(f, original.review, 'ADJUST_PLAN'), h); expect(completed.statusCode, completed.body).toBe(200);
     expect((await effects(f)).tasks).toEqual(before.tasks);
@@ -1004,7 +1017,7 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
           const mac = createHmac('sha256', key).update(domain + ':' + values[0] + ':' + payload).digest();
           if (mutation.flip !== undefined) mac[mutation.flip] ^= 1;
           const args = [values[0], payload, mac, mutation.missingInput ? null : privateInput];
-          const executed = mutation.crossConnection ? withRlsTransaction(pool, { ...f.manager, familyId: f.familyId, purpose: 'FAMILY_MANAGEMENT' },
+          const executed = mutation.crossConnection ? withRlsTransaction(fixture.pool, { ...f.manager, familyId: f.familyId, purpose: 'FAMILY_MANAGEMENT' },
             other => other.query(text, args)) : query(text, args);
           return executed.catch(error => { denial = error.code; throw error; });
         }) as typeof tx.query;

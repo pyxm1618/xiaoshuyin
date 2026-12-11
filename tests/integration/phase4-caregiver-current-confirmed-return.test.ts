@@ -1,4 +1,4 @@
-import { useCaregiverReviewCompleteFixture, type ActiveFixture } from '../support/caregiver-review-complete-fixture.js';
+import { registerCaregiverReviewCompleteFixture, type ActiveFixture } from '../support/caregiver-review-complete-fixture.js';
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { enterSafetyHold } from '../../apps/server/api/src/safety/enter-safety-hold.js';
@@ -8,7 +8,7 @@ import { auth, commandHeaders, login, revokeConsent } from '../setup/api.js';
 import { createCase } from '../setup/participation.js';
 
 describe('T007 current confirmed caregiver return over TCP', () => {
-  const fixture = useCaregiverReviewCompleteFixture();
+  const fixture = registerCaregiverReviewCompleteFixture();
   const { activeFixture, open, mutate, headers, completeBody, effects, followups, request } = fixture;
 
   const view = 'CURRENT_CONFIRMED_RETURN';
@@ -226,6 +226,73 @@ describe('T007 current confirmed caregiver return over TCP', () => {
     expect(held.kase.status).toBe('SAFETY_HOLD');
     expect(held.schedules.at(-1)).toMatchObject({ status: 'CANCELLED', cancelled_at: expect.any(String) });
     await expectRead(f, { ...kept.arrangement, state: 'CANCELLED' });
+  });
+
+  it('NR2 087→088 keeps the actual cancellation and never revives the old CONTINUE after real RESUME', async () => {
+    const { activeFixture, effects, completeBody, headers, mutate, open, request } = fixture;
+    const family = await activeFixture();
+    const initial = await open(family);
+    const initialCommand = completeBody(family, initial.review, 'CONTINUE');
+    const continued = await mutate(family, initialCommand, headers(family, initial.review.caseVersion));
+    expect(continued.statusCode, continued.body).toBe(200);
+    const returnPath = `/api/v1/cases/${family.caseId}/followups?view=CURRENT_CONFIRMED_RETURN`;
+    const historyPath = `/api/v1/cases/${family.caseId}/followups?planVersionId=${family.plan.id}`;
+    const read = (url: string) => request({ url, headers: auth(family.manager.token) });
+    const scheduled = await read(returnPath);
+    expect(scheduled.statusCode, scheduled.body).toBe(200);
+    expect(scheduled.json()).toEqual({
+      view: 'CURRENT_CONFIRMED_RETURN', state: 'SCHEDULED',
+      dueAt: initialCommand.nextReview!.dueAt.replace(/Z$/, '000Z'),
+      timezone: initialCommand.nextReview!.timezone, trackingMode: 'USER_INITIATED_RETURN',
+    });
+
+    const next = await open(family, continued.json().caseVersion);
+    const paused = await mutate(family, { operation: 'PAUSE_PLAN', planVersionId: family.plan.id,
+      review: { id: next.review.id, version: 1 } }, headers(family, next.review.caseVersion));
+    expect(paused.statusCode, paused.body).toBe(200);
+    const pausedFacts = await effects(family);
+    expect(pausedFacts.schedules.at(-1)).toMatchObject({ status: 'CANCELLED', cancelled_at: expect.any(String) });
+    const cancelled = await read(returnPath);
+    expect(cancelled.statusCode, cancelled.body).toBe(200);
+    expect(cancelled.json()).toEqual({ ...scheduled.json(), state: 'CANCELLED' });
+    expect(await effects(family)).toEqual(pausedFacts);
+
+    const dueAt = new Date(Date.now() + 9 * 86400000).toISOString();
+    const resumed = await mutate(family, { operation: 'RESUME_PLAN', planVersionId: family.plan.id,
+      review: paused.json().review, nextReview: { dueAt, timezone: 'Pacific/Auckland' } },
+    headers(family, paused.json().caseVersion));
+    expect(resumed.statusCode, resumed.body).toBe(200);
+    const resumedFacts = await effects(family);
+    expect(resumedFacts.schedules[1]).toEqual(pausedFacts.schedules[1]);
+    expect(resumedFacts.schedules.at(-1)).toMatchObject({
+      plan_version_id: family.plan.id, created_reason: 'CAREGIVER_PLAN_RESUMED',
+      status: 'SCHEDULED', schedule_revision: 3, timezone: 'Pacific/Auckland',
+    });
+    const previousToken = family.manager.token;
+    const loggedOut = await request({ method: 'POST', url: '/api/v1/auth/logout',
+      headers: auth(previousToken), payload: {} });
+    expect(loggedOut.statusCode, loggedOut.body).toBe(204);
+    family.manager = await login(fixture.api, family.signInCode);
+    expect(family.manager.token).not.toBe(previousToken);
+
+    const current = await read(returnPath);
+    expect(current.statusCode, current.body).toBe(200);
+    expect(current.json()).toEqual({ view: 'CURRENT_CONFIRMED_RETURN', state: 'UNAVAILABLE' });
+    const voluntary = await read(`/api/v1/cases/${family.caseId}/reviews?view=VOLUNTARY_PAUSE`);
+    expect(voluntary.statusCode, voluntary.body).toBe(200);
+    expect(voluntary.json()).toMatchObject({ state: 'AVAILABLE', planStatus: 'ACTIVE',
+      history: [{ pause: paused.json(), resume: resumed.json() }] });
+    expect(voluntary.json().history[0].resume.nextReview).toMatchObject({
+      revision: 3, timezone: 'Pacific/Auckland',
+    });
+    expect(Temporal.Instant.from(voluntary.json().history[0].resume.nextReview.dueAt)
+      .equals(Temporal.Instant.from(dueAt))).toBe(true);
+    const historical = await read(historyPath);
+    expect(historical.statusCode, historical.body).toBe(200);
+    expect(historical.json().items).toHaveLength(3);
+    expect(historical.json().items[1]).toMatchObject({ status: 'CANCELLED' });
+    expect(historical.json().items[2]).toMatchObject({ status: 'SCHEDULED', reviewAt: dueAt });
+    expect(await effects(family)).toEqual(resumedFacts);
   });
 
 });

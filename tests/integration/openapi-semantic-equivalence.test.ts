@@ -171,6 +171,30 @@ const completeNextReviewTimes = [
   ?.find((branch: any) => branch.properties?.requestedNextAction?.const === 'CONTINUE')
   ?.properties?.nextReview?.properties?.dueAt);
 
+const caregiverReviewPostSchema = timestampSpec.paths['/api/v1/cases/{id}/reviews']
+  .post.requestBody.content['application/json'].schema;
+const resumePlanComponent = timestampSpec.components.schemas.CaregiverResumePlanRequest;
+const resumePlanMutationBranch = timestampSpec.components.schemas.CaregiverReviewMutationRequest?.anyOf
+  ?.flatMap((branch: any) => branch.oneOf ?? [])
+  .find((branch: any) => branch.properties?.operation?.const === 'RESUME_PLAN');
+const resumeNextReviewTimes = [resumePlanComponent, resumePlanMutationBranch]
+  .map((request) => request?.properties?.nextReview?.properties?.dueAt);
+
+describe('Caregiver RESUME_PLAN nextReview.dueAt timestamp pattern', () => {
+  it('preserves the frozen offset-aware pattern on the component and the public POST request branch', () => {
+    expect(caregiverReviewPostSchema).toEqual({ $ref: '#/components/schemas/CaregiverReviewMutationRequest' });
+    expect(resumePlanComponent.properties.operation.const).toBe('RESUME_PLAN');
+    for (const field of resumeNextReviewTimes) {
+      expect(field).toMatchObject({ type: 'string', format: 'date-time', pattern: proposalReviewAt.pattern });
+      const pattern = new RegExp(field.pattern);
+      expect(pattern.test('2026-11-07T08:45:02.123456+08:00')).toBe(true);
+      expect(pattern.test('2026-11-07T08:45:02-04:00')).toBe(true);
+      expect(pattern.test('2026-11-07T08:45:02')).toBe(false);
+      expect(pattern.test('2026-02-30T08:45:02+08:00')).toBe(false);
+    }
+  });
+});
+
 describe('Caregiver proposal reviewAt timestamp pattern', () => {
   it('preserves the frozen offset-aware pattern only for the proposal request field', () => {
     const contract = readFileSync(join(
@@ -256,7 +280,9 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
     .map((match) => match[1])
     .filter((pattern) => pattern.includes('T(?:'));
   const generated = timestampSpec as { paths: Record<string, unknown> };
-  const individuallyCheckedTimes = new Set<unknown>([proposalReviewAt, ...completeNextReviewTimes, confirmedReturnDueAt]);
+  const individuallyCheckedTimes = new Set<unknown>([
+    proposalReviewAt, ...completeNextReviewTimes, ...resumeNextReviewTimes, confirmedReturnDueAt,
+  ]);
 
   function collectPatterns(node: unknown, acc = new Set<string>()): Set<string> {
     if (!node || typeof node !== 'object') return acc;
@@ -287,7 +313,7 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
   });
 
   it('never exempts an unregistered offset-aware lookalike from the old timestamp check', () => {
-    for (const field of [...completeNextReviewTimes, confirmedReturnDueAt]) {
+    for (const field of [...completeNextReviewTimes, ...resumeNextReviewTimes, confirmedReturnDueAt]) {
       expect(collectPatterns(field)).toEqual(new Set());
       const lookalike = { properties: { updatedAt: { ...field } } };
       const patterns = collectPatterns(lookalike);
