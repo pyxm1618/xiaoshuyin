@@ -36,7 +36,7 @@ BEGIN
   WHERE conrelid='public.reviews'::regclass AND conname='reviews_completion_payload';
   ALTER TABLE public.reviews DROP CONSTRAINT reviews_completion_payload;
   EXECUTE format($check$ALTER TABLE public.reviews ADD CONSTRAINT reviews_completion_payload CHECK (
-    ((%s) AND (next_action IS DISTINCT FROM 'PAUSE' OR review_scope<>'CASE_OVERALL'))
+    (%s)
     OR (review_scope='CASE_OVERALL' AND version=2 AND case_overall_open_snapshot IS NULL
       AND next_action='PAUSE' AND outcome_candidate IS NULL AND completed_at IS NOT NULL
       AND jsonb_typeof(case_overall_completed_snapshot)='object'

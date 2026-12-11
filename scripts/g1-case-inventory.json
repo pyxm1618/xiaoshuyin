@@ -5524,7 +5524,7 @@
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","aligns the child confirmation query and optional Case version with the live route schema"]
   ] },
-  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "107d2566d20b7482108a5fcbfdb71d27b0fc7e55a49574d05d6ee58b17c9ad6e", "cases": [
+  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "4b82ba42a846e6ff6ee28c69e6a3d2e9988823ae3f9fad0cd51f49fe9caee901", "cases": [
     ["007 timestamp pattern integrity (S7-II-M02)","accepts a real success timestamp in both schemas"],
     ["007 timestamp pattern integrity (S7-II-M02)","detects a drifted pattern as non-equivalent"],
     ["007 timestamp pattern integrity (S7-II-M02)","drops pattern by default and keeps it with keepPatterns"],
@@ -5534,6 +5534,7 @@
     ["007 timestamp pattern integrity (S7-II-M02)","rejects invalid timestamps in both schemas"],
     ["Caregiver COMPLETE nextReview.dueAt timestamp patterns","keeps OPEN and completed history timestamps UTC-only"],
     ["Caregiver COMPLETE nextReview.dueAt timestamp patterns","preserves the frozen offset-aware calendar pattern in both CONTINUE request projections"],
+    ["Caregiver RESUME_PLAN nextReview.dueAt timestamp pattern","preserves the frozen offset-aware pattern on the component and the public POST request branch"],
     ["Caregiver proposal reviewAt timestamp pattern","preserves the frozen offset-aware pattern only for the proposal request field"],
     ["OpenAPI semantic normalizer (T097)","a bad fixture that folds the true union is rejected by the comparator"],
     ["OpenAPI semantic normalizer (T097)","generated candidate AFFIRM response carries the fixed 192-char challenge"],
@@ -5855,12 +5856,13 @@
     ["Caregiver trusted commit database boundary","rejects expired, altered, cross-domain and cross-transaction proofs without creating draft records"],
     ["Caregiver trusted commit database boundary","rejects missing proof without returning any credential details"]
   ] },
-  "tests/integration/phase4-caregiver-voluntary-plan-pause.test.ts": { "sourceSha256": "c73297eb1c8e7c0a879cee3195a2755ede1a8a9a64ae34687b709cfc34615a64", "cases": [
+  "tests/integration/phase4-caregiver-voluntary-plan-pause.test.ts": { "sourceSha256": "9fd09ba23c8f9f09beb36fd55804a804c21311ade7334307884be5d9fedb4fb7", "cases": [
     ["clears an exact live schedule and job left by an injected silent OPEN cancellation fault"],
     ["keeps history without a resume target after DEMOTED"],
     ["keeps history without a resume target after SAFETY_HOLD"],
     ["pauses only the confirmed Plan and resumes that same version with a new node and exact replay"],
     ["reports no voluntary-pause target for an authenticated Case without a confirmed Plan"],
+    ["retains generic PAUSE history without disclosing it or accepting it as a resume credential"],
     ["returns a stale conflict for a locked Review and accepts the same pause key after release"],
     ["rolls back resume effects and receipt when the real queue insert fails, then retries the same command"],
     ["serializes competing requests and rejects a different body under an existing decision key"]

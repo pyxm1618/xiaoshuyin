@@ -150,6 +150,47 @@ it('serializes competing requests and rejects a different body under an existing
   if (winner) expect((await fixture.mutate(family, body, winner)).json()).toEqual(decision);
 });
 
+it('retains generic PAUSE history without disclosing it or accepting it as a resume credential', async () => {
+  const family = await fixture.activeFixture();
+  const opened = await fixture.open(family);
+  const pause = await fixture.mutate(family, { operation: 'PAUSE_PLAN', planVersionId: family.plan.id,
+    review: { id: opened.review.id, version: 1 } }, fixture.headers(family, opened.review.caseVersion));
+  expect(pause.statusCode, pause.body).toBe(200);
+  const receipt = pause.json();
+
+  // Import a row permitted by the old generic Review contract. Both signed
+  // snapshot fields default to NULL and there is no settlement proof.
+  const { rows: [legacy] } = await fixture.admin.query(`
+    INSERT INTO public.reviews(version,family_id,case_id,review_scope,plan_version_id,plan_version,plan_content_hash,
+      reviewer_source,opened_at,completed_at,uncertainty,next_action)
+    SELECT 2,family_id,case_id,review_scope,plan_version_id,plan_version,plan_content_hash,
+      reviewer_source,opened_at,completed_at,uncertainty,'PAUSE'
+    FROM public.reviews WHERE review_id=$1 AND version=2
+    RETURNING review_id, md5(to_jsonb(reviews)::text) AS digest
+  `, [receipt.review.id]);
+  expect(legacy.review_id).not.toBe(receipt.review.id);
+  const read = await fixture.request({
+    url: `/api/v1/cases/${family.caseId}/reviews?view=VOLUNTARY_PAUSE&planVersionId=${family.plan.id}`,
+    headers: auth(family.manager.token),
+  });
+  expect(read.statusCode, read.body).toBe(200);
+  expect(read.json()).toMatchObject({ planStatus: 'PAUSED', history: [{ pause: receipt, resume: null }],
+    target: { operation: 'RESUME_PLAN', review: receipt.review } });
+  const before = await fixture.effects(family);
+  const rejected = await fixture.mutate(family, { operation: 'RESUME_PLAN', planVersionId: family.plan.id,
+    review: { id: legacy.review_id, version: 2 },
+    nextReview: { dueAt: new Date(Date.now() + 8 * 86400000).toISOString(), timezone: 'UTC' } },
+  fixture.headers(family, receipt.caseVersion));
+  expect(rejected.statusCode, rejected.body).toBe(409);
+  expect(rejected.json().code).toBe('PLAN_NOT_CURRENT');
+  expect(await fixture.effects(family)).toEqual(before);
+  const { rows } = await fixture.admin.query(`
+    SELECT review_id, md5(to_jsonb(reviews)::text) AS digest FROM public.reviews
+    WHERE review_id=$1 AND version=2
+  `, [legacy.review_id]);
+  expect(rows).toEqual([legacy]);
+});
+
 it('returns a stale conflict for a locked Review and accepts the same pause key after release', async () => {
   const family = await fixture.activeFixture();
   const opened = await fixture.open(family);
