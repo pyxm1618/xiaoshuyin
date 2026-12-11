@@ -616,3 +616,24 @@ export async function writeCaregiverReviewCompletion(tx: PoolClient, commit: { k
   if (!row) throw new Error('REVIEW_COMPLETION_WRITE_WITHOUT_RESULT');
   return row.result;
 }
+
+export async function readCaregiverVoluntaryDecision(
+  tx: PoolClient, proof: { keyId: string; payload: string; mac: Buffer },
+) {
+  const { rows: [row] } = await tx.query<{ result: unknown }>(
+    'SELECT app.read_caregiver_voluntary_decisions($1,$2,$3) AS result', [proof.keyId, proof.payload, proof.mac],
+  );
+  if (!row) throw new Error('VOLUNTARY_PLAN_READ_WITHOUT_RESULT');
+  return row.result;
+}
+
+export async function commitCaregiverVoluntaryDecision(
+  tx: PoolClient, proof: { keyId: string; payload: string; mac: Buffer; input: string },
+) {
+  const { rows: [row] } = await tx.query<{ result: unknown }>(
+    'SELECT app.commit_caregiver_voluntary_decision($1,$2,$3,$4) AS result',
+    [proof.keyId, proof.payload, proof.mac, proof.input],
+  );
+  if (!row) throw new Error('VOLUNTARY_PLAN_WRITE_WITHOUT_RESULT');
+  return row.result;
+}
