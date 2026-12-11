@@ -135,23 +135,42 @@ export function registerCaregiverReviewCompleteFixture() {
     api = { inject: request } as unknown as FastifyInstance;
     admin = createAdminPool();
     pool = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
-    migrator = new pg.Client({ connectionString: process.env['MIGRATION_DATABASE_URL'] });
+    migrator = new pg.Client({ connectionString: process.env['MIGRATION_DATABASE_URL'], connectionTimeoutMillis: 5_000 });
     await migrator.connect();
+    await migrator.query("SET lock_timeout = '210s'");
     for (const feature of ['DIGITAL_USE_ASSESSMENT_RUNTIME', 'DIGITAL_USE_FAMILY_ALLIANCE_RUNTIME']) {
-      const { rows: [revision] } = await admin.query("SELECT coalesce(max(policy_version),0)+1 AS revision FROM compliance_feature_policies WHERE feature_code=$1 AND feature_contract_revision='v1'", [feature]);
-      const { rows: [published] } = await migrator.query(`SELECT app.publish_compliance_feature_policy($1,'v1',NULL,$2,
+      // Match the Digital Use integration suites' lock keys and order. Closing
+      // this dedicated connection releases both leases after owned-row cleanup.
+      await migrator.query('SELECT pg_advisory_lock(hashtextextended($1,0))', [`test:compliance-policy:${feature}:v1`]);
+      const { rows: [current] } = await migrator.query<{ compatible: boolean; policy_version: number }>(`
+        SELECT policy_version, (effective_from <= now()
+          AND anthropomorphic_applicability = 'NOT_APPLICABLE'
+          AND minor_access_rule = 'BASELINE' AND ai_disclosure_rule = 'BASELINE'
+          AND generated_content_label_rule = 'BASELINE' AND usage_reminder_rule = 'BASELINE') AS compatible
+        FROM compliance_feature_policies
+        WHERE feature_code=$1 AND feature_contract_revision='v1' AND effective_until IS NULL`, [feature]);
+      if (current) {
+        if (!current.compatible) {
+          throw new Error(`T007 fixture requires an effective baseline Compliance policy for ${feature} v1 (existing version ${current.policy_version})`);
+        }
+        continue;
+      }
+      const { rows: [published] } = await migrator.query(`SELECT app.publish_compliance_feature_policy($1,'v1',NULL,
+        (SELECT coalesce(max(policy_version),0)+1 FROM compliance_feature_policies WHERE feature_code=$1 AND feature_contract_revision='v1'),
         'NOT_APPLICABLE','BASELINE','BASELINE','BASELINE','BASELINE','TEST_ONLY T007 Complete TCP fixture',
-        'evidence://test-only/t007-complete',now()-interval '1 minute','fixture:t007-complete') AS id`, [feature, revision.revision]);
+        'evidence://test-only/t007-complete',now(),'fixture:t007-complete') AS id`, [feature]);
       policyIds.push(published.id);
     }
-  });
+  }, 450_000); // Includes two bounded waits for other suites' policy leases.
   afterAll(async () => {
-    if (admin) {
-      await admin.query('UPDATE compliance_feature_policies SET superseded_by_policy_id=NULL WHERE superseded_by_policy_id=ANY($1::uuid[])', [policyIds]);
-      await admin.query('DELETE FROM compliance_feature_policies WHERE id=ANY($1::uuid[])', [policyIds]);
+    try {
+      if (policyIds.length > 0) {
+        await admin.query('DELETE FROM compliance_feature_policies WHERE id=ANY($1::uuid[])', [policyIds]);
+      }
+    } finally {
+      owners.cases.clear(); owners.releases.length = 0; publications.clear();
+      await Promise.all([app?.close(), pool?.end(), admin?.end(), migrator?.end()]);
     }
-    await Promise.all([app?.close(), pool?.end(), admin?.end(), migrator?.end()]);
-    owners.cases.clear(); owners.releases.length = 0; publications.clear();
   });
 
   async function publishFixtureRelease(expiringApproval = false) {
