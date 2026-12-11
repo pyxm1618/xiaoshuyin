@@ -163,6 +163,13 @@ const timestampSpec = JSON.parse(
 );
 const proposalReviewAt = timestampSpec.paths[caregiverProposalPath]
   ?.post?.requestBody?.content?.['application/json']?.schema?.properties?.reviewAt;
+const completeNextReviewTimes = [
+  timestampSpec.components.schemas.CaregiverCompleteReviewRequest,
+  timestampSpec.components.schemas.CaregiverReviewMutationRequest?.anyOf
+    ?.find((branch: any) => Array.isArray(branch.oneOf)),
+].map((request) => request?.oneOf
+  ?.find((branch: any) => branch.properties?.requestedNextAction?.const === 'CONTINUE')
+  ?.properties?.nextReview?.properties?.dueAt);
 
 describe('Caregiver proposal reviewAt timestamp pattern', () => {
   it('preserves the frozen offset-aware pattern only for the proposal request field', () => {
@@ -182,6 +189,40 @@ describe('Caregiver proposal reviewAt timestamp pattern', () => {
   });
 });
 
+// T007/RC3 / TC-R03: the frozen Complete transport accepts an RFC 3339 instant
+// with an explicit offset. This is request input only, not a change to any old
+// UTC timestamp or to the persisted/history response contract.
+describe('Caregiver COMPLETE nextReview.dueAt timestamp patterns', () => {
+  it('preserves the frozen offset-aware calendar pattern in both CONTINUE request projections', () => {
+    expect(completeNextReviewTimes).toHaveLength(2);
+    for (const field of completeNextReviewTimes) {
+      expect(field).toMatchObject({ type: 'string', format: 'date-time', pattern: proposalReviewAt.pattern });
+      const pattern = new RegExp(field.pattern);
+      for (const valid of ['2026-11-07T08:45:02.000Z', '2026-11-07T08:45:02+08:00', '2026-11-01T01:30:00-04:00']) {
+        expect(pattern.test(valid), valid).toBe(true);
+      }
+      for (const invalid of ['2026-02-30T08:45:02+08:00', '2026-11-07T08:45:02z',
+        '2026-11-07T08:45:02', '2026-11-07T08:45:02+25:00', '2026-11-07T25:00:00Z']) {
+        expect(pattern.test(invalid), invalid).toBe(false);
+      }
+    }
+  });
+
+  it('keeps OPEN and completed history timestamps UTC-only', () => {
+    for (const field of [
+      timestampSpec.components.schemas.CaregiverReviewOpenView.properties.openedAt,
+      timestampSpec.components.schemas.CaregiverReviewCompletedView.properties.openedAt,
+      timestampSpec.components.schemas.CaregiverReviewCompletedView.properties.completedAt,
+    ]) {
+      expect(field.format).toBe('date-time');
+      const pattern = new RegExp(field.pattern);
+      expect(pattern.test('2026-11-07T08:45:02.000Z')).toBe(true);
+      expect(pattern.test('2026-11-07T08:45:02+08:00')).toBe(false);
+      expect(pattern.test('2026-02-30T08:45:02Z')).toBe(false);
+    }
+  });
+});
+
 describe('007 timestamp pattern integrity (S7-II-M02)', () => {
   const yaml = readFileSync(
     join(
@@ -194,11 +235,13 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
     .map((match) => match[1])
     .filter((pattern) => pattern.includes('T(?:'));
   const generated = timestampSpec as { paths: Record<string, unknown> };
+  const individuallyCheckedRequestTimes = new Set<unknown>([proposalReviewAt, ...completeNextReviewTimes]);
 
   function collectPatterns(node: unknown, acc = new Set<string>()): Set<string> {
     if (!node || typeof node !== 'object') return acc;
-    // This exact field has its own frozen offset-aware integrity assertion.
-    if (node !== proposalReviewAt && typeof (node as any).pattern === 'string') {
+    // Only these exact request fields have separately frozen offset-aware
+    // integrity checks above. Every old timestamp and any lookalike stays here.
+    if (!individuallyCheckedRequestTimes.has(node) && typeof (node as any).pattern === 'string') {
       acc.add((node as any).pattern);
     }
     for (const value of Object.values(node as Record<string, unknown>)) {
@@ -220,6 +263,16 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
 
   it('frozen and generated timestamp pattern strings are identical', () => {
     expect(new Set(frozenPatterns)).toEqual(new Set(generatedPatterns));
+  });
+
+  it('never exempts an unregistered offset-aware lookalike from the old timestamp check', () => {
+    for (const field of completeNextReviewTimes) {
+      expect(collectPatterns(field)).toEqual(new Set());
+      const lookalike = { properties: { updatedAt: { ...field } } };
+      const patterns = collectPatterns(lookalike);
+      expect(patterns).toEqual(new Set([field.pattern]));
+      expect(patterns).not.toEqual(new Set(frozenPatterns));
+    }
   });
 
   it('accepts a real success timestamp in both schemas', () => {

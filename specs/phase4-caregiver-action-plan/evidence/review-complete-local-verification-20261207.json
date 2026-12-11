@@ -1,0 +1,179 @@
+{
+  "schemaVersion": 1,
+  "classification": "LOCAL_ISOLATED_TEST_ONLY_ENGINEERING_EVIDENCE",
+  "initialQualifiedMain": "d0fd3a35042237fa9f047197cf506791f4b6f553",
+  "executionProvenance": "Pre-commit candidate files, not an exact-head canonical CI claim. Final commit/Tree and formal run identities are recorded on the implementation PR.",
+  "environment": {
+    "node": "26.13.0",
+    "bun": "1.4.4",
+    "postgres": "18.6",
+    "pgvector": "0.8.7",
+    "runtimeRole": "xiaoshuyin_app",
+    "runtimeSuperuser": false,
+    "runtimeBypassRls": false
+  },
+  "candidateFilesSha256": {
+    ".specify/change-bindings/phase4-t007-review-complete.json": "8bf13b6e60985e0edd0331c8e0d3534d4243ed2116f89b53f3ff511b8bc2d31a",
+    "apps/server/api/src/authz.ts": "93186b468f707b1b021ca30fc3281244f6045f89a30ad832c88bd9caf4b2d2d9",
+    "apps/server/api/src/openapi-spec.ts": "d623bafa232550c8552063b92b8901b93d1bf90b6f983956dc1ddeb39a3452d5",
+    "apps/server/api/src/routes/caregiver-action-plan.ts": "3aef971a7b4b530813fc57e09a1133ee92be63cd1be97f35c397a85f338941ec",
+    "apps/server/api/src/services/caregiver-action-plan.ts": "71da33e2fff08ab1492267ba0128177ddcd6717d8e5e6710e1e806de06b86864",
+    "db/migrations/076_phase4_caregiver_review_complete.sql": "bf71a45db195ec4a5e267989d9909ecd38d1dd9c0ad3758a1095cdf954a20bb5",
+    "packages/authorization/src/authorize.ts": "352544805c1149609406a400299a714201edfa79327d703eef69af9a341ab226",
+    "packages/contracts/src/caregiver-action-plan-schemas.ts": "f874419f221988c3d8693ab7e8a707f6049420e6cac3e3109fa89250e8d91ab7",
+    "packages/domain/src/caregiver-action-plan.ts": "0a2648aca78c9233df2f18705f908b0b168eefc7175636f82ee4b2789cd9c6c7",
+    "packages/domain/src/idempotency.ts": "a50b2c82369768f9b1c2e83588df4c86d3bf67bf48c94e6e77f46a32b49b51dc",
+    "packages/generated/openapi.d.ts": "42c9b9275080208898a9576e9524ba942d6477a9a2768fdeb74dce39d6c18ed2",
+    "packages/generated/openapi.json": "cab569fce9bea486657225330e3ad763391a9f5a75178e02377705cd19c73095",
+    "scripts/lib/review-openapi-equivalence.mjs": "a7c6b70204b8c28f60c09d99cd8745721a138b36a30527972922f2d51f4ac583",
+    "scripts/openapi-check.mjs": "1e8f73c7a92448b7a89a9e28b87b85ef82a58f3a9ee220490a720b9945a3b72a",
+    "scripts/verify-all.mjs": "25166cfe71beddf4812f4b7aebffde5a2ae402833a74f44831d5408fb5ea2c35",
+    "tests/db/case-primary-switch-shared-vocabulary.test.ts": "eb92fb4c0f9961f8d47e47f08ed7b31154b87218d816041e71c1ebe33b01c606",
+    "tests/db/migration-atomicity.test.ts": "ca402a147dfbf0c04a708f19515c1b914c603828b21cf3d9eb1760a8d2d314e8",
+    "tests/db/phase4-caregiver-review-complete.test.ts": "dd3a5da9414e9ca55f4f2c26661ad0592d1ed7a7b133ba1ee1c44cc81c392832",
+    "tests/db/problem-formulations-main009-upgrade.test.ts": "f813db545ca1112fb0a7bda63fc83398afbf6046524ad7255c423bc0e45d7977",
+    "tests/integration/openapi.test.ts": "aac6b0672396693dda544e6abea11ec737354c2be40de962a8b48c48e5944aca",
+    "tests/integration/phase4-caregiver-review-complete-openapi.test.ts": "e34f6edbd49104a23737bfe87641e62c6a11fe37e6669e60955973fc7d6040d4",
+    "tests/integration/phase4-caregiver-review-complete.test.ts": "539854ac65ed7269aa1abd7aa7df1914f178ec2fdd5d5e528fb1a4e841543d29",
+    "tests/setup/phase4-migration-inventory.ts": "9e366f426948e253f3d065c4780a4b238a66f95d9f8cb8e9b646bac31147aaa0",
+    "tests/support/protected-publication.ts": "e0f2109c6bbd9305ae12d3ebb9bf94e0ecd347ff89a7cb29f380aef3ef0b8445"
+  },
+  "runs": [
+    {
+      "artifact": "t007-review-complete-full-green3.json",
+      "sha256": "703b08c06cca7060b3944d4e03a5817b3a19710cd2f5334d447db39f151846c2",
+      "database": "xiaoshuyin_t007_final13",
+      "success": true,
+      "passed": 54,
+      "failed": 0,
+      "pending": 0,
+      "files": ["tests/integration/phase4-caregiver-review-complete.test.ts"]
+    },
+    {
+      "artifact": "t007-review-complete-original-verify-green3.json",
+      "sha256": "326ae58784249970d1dbcbd7ef85f51f1c33c8baa153e8d3062a392024e8e3a6",
+      "database": "xiaoshuyin_t007_regression14",
+      "success": true,
+      "passed": 339,
+      "failed": 0,
+      "pending": 0,
+      "files": [
+        "tests/db/migration-atomicity.test.ts",
+        "tests/db/phase4-caregiver-checkin-storage.test.ts",
+        "tests/db/phase4-caregiver-draft-persistence.test.ts",
+        "tests/db/phase4-caregiver-followup-queue.test.ts",
+        "tests/db/phase4-caregiver-plan-execution.test.ts",
+        "tests/db/phase4-caregiver-review-complete.test.ts",
+        "tests/domain/phase4-caregiver-action-plan.test.ts",
+        "tests/integration/digital-use-canonical-no-model.test.ts",
+        "tests/integration/digital-use-review-runtime-authority-reconciled.test.ts",
+        "tests/integration/intervention-eligibility-snapshot.test.ts",
+        "tests/integration/openapi.test.ts",
+        "tests/integration/phase4-caregiver-command-authorization.test.ts",
+        "tests/integration/phase4-caregiver-execution-feedback.test.ts",
+        "tests/integration/phase4-caregiver-review-complete-openapi.test.ts",
+        "tests/integration/phase4-caregiver-review-open-read.test.ts",
+        "tests/integration/phase4-caregiver-trusted-commit.test.ts"
+      ]
+    },
+    {
+      "artifact": "t007-review-complete-protected-regression-final.json",
+      "sha256": "d49fede13d45626ce8cb370929eaca528821b7323da3e3d34687954e6435f777",
+      "success": true,
+      "passed": 80,
+      "failed": 0,
+      "pending": 0,
+      "files": [
+        "tests/architecture/phase2-authority-contract-foundation.test.ts",
+        "tests/architecture/phase4-migration-scope.test.ts",
+        "tests/architecture/phase4-review-admission.test.ts",
+        "tests/domain/authority-139-contracts.test.ts",
+        "tests/domain/authorization.test.ts"
+      ]
+    }
+  ],
+  "largeHistoryRed": {
+    "artifact": "t007-review-complete-large-history-red.json",
+    "sha256": "b431aa4b2a0f3919607a678589151ec96e9159aa0af348c780e44292df0728a4",
+    "success": false,
+    "failed": 1,
+    "pending": 53,
+    "defect": "Accepted OPEN history over 1 MiB made the original Complete credential exceed its 1 MiB bound and return HTTP 500. Digest binding fixed it without trimming history or widening the credential bound."
+  },
+  "upgrade": {
+    "artifact": "t007-review-complete-upgrade-history-final3.json",
+    "sha256": "58997a76339c8bfcee3b01ebb23b52f191cbe8a90fa5ae1d7ca6d25a620c3850",
+    "status": "PASS",
+    "database": "xiaoshuyin_t007_upgrade15",
+    "migration076Sha256": "bf71a45db195ec4a5e267989d9909ecd38d1dd9c0ad3758a1095cdf954a20bb5",
+    "ledgerPreserved": 73,
+    "scopeCounts": {"CASE_OVERALL": 3, "FAMILY_ALLIANCE_TARGET_LIST": 6, "PHONE_USE_CONTRACT": 6},
+    "counts": {"cases": 3, "reviews": 15, "plan_versions": 3, "intervention_instances": 3, "goals": 3, "problem_formulations": 3, "tasks": 3, "case_followup_schedules": 3, "business_audit_events": 118, "idempotency_keys": 70, "checkins": 0, "scene_artifacts": 9, "digital_use_target_items": 3, "digital_use_contract_versions": 3},
+    "appRoleOriginalHistoryCount": 3,
+    "tcpDefaultAndFullHistoryReads": 6,
+    "beforeAfterExactlyEqual": true,
+    "immutableContentDigests": {
+      "cases": "2c63617294907d796e606bb6b933ac000169269e41cbbf490cd1d162f827dc57",
+      "reviews": "b37c8c1c48a471bf14696fb1510770c5dcfc8516a8f209876e86f8f67b7bde18",
+      "plan_versions": "a79989dfdf68bd2493a27e00010b6deda48f97b1ca5abddf75d9525aa1b890de",
+      "intervention_instances": "7552172b666cb461abfbd0b95185b6504746014f5ee18df3956e040c524f65ad",
+      "goals": "7039362b8590cc247e5c7278c5c452210ea56c9dce68d9474ab5c1ec2971deee",
+      "problem_formulations": "acd5ac1fa3fcb0f8f0f1977fe494e8ac8d377103366d0396ecfefbeb410568a1",
+      "tasks": "33a9d4759384eec18fa1377b49bdf276e6f6321c009a34caa167732e463670da",
+      "case_followup_schedules": "116b6329bc63aac8d3e6f7d91239df88ba2ca97d7b7de2d184be93a4b831d54b",
+      "business_audit_events": "662f2f6008a08b429842b827b6bcf99869e773f9818de0a68e7dffb00371b9b8",
+      "idempotency_keys": "afe5d5cb78d76f44fa4af9cd2a532142fecb706f7240a987f3f38e4c834a8fd4",
+      "checkins": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "scene_artifacts": "7d2616f216dd5b4d7df2f87eb90ae92f753ce931d988a38e1b68a7951a11068b",
+      "digital_use_target_items": "a481253f1e36d55104f547f02b3adad3d33f3e209c26a58c7a185ff8b83a1349",
+      "digital_use_contract_versions": "12a71eccab9385d47656aff07c22f4ce7647f99881f1d6b18a35b341d680ff18"
+    },
+    "fixtureClassification": "TEST_ONLY_STORAGE; original CASE_OVERALL created by real ordinary TCP activation/OPEN",
+    "noopOutput": "Migration complete: 0 new, 74 previously applied."
+  },
+  "catalog": {
+    "artifact": "t007-review-complete-catalog-final3.json",
+    "sha256": "64b7c0440df99d5b7852d0eec666735726f137343e38b4c1bec9df2497b06207",
+    "status": "PASS",
+    "fresh": "xiaoshuyin_t007_catalog17",
+    "upgraded": "xiaoshuyin_t007_upgrade15",
+    "migration076Sha256": "bf71a45db195ec4a5e267989d9909ecd38d1dd9c0ad3758a1095cdf954a20bb5",
+    "counts": {"relations": 73, "columns": 1070, "constraints": 1362, "indexes": 250, "policies": 159, "triggers": 62, "functions": 272, "schemas": 3, "enums": 99, "extensions": 3, "roles": 2, "ledger": 74},
+    "allCatalogsExactlyEqual": true,
+    "equalFreshUpgradeDigests": {
+      "relations": "85c40b99e00e6c5017678a1c070d43179a966fa2791f2d3b1211b43693ddbafa",
+      "columns": "7af287aba6cfb8bbf9f0196ae289e92e7d2d914cb634f2fa2ea483abfb5f4e11",
+      "constraints": "e2b1468a5b24a7fc4f470dc52e94c996fa6db2f2fd21a64c80930a3e1560b54d",
+      "indexes": "0833c21478196f58fe7d5441e1721adece6b2474e1559ec0420d07f59f19d874",
+      "policies": "7f43ac00cd06a27be74cb318a807f60381f0fd08b1f633b8f516331fe61a7e2b",
+      "triggers": "5b5f3e9e6614f74929a81d5c112cd9cc301971f178f2afd617238b9cf0e7652e",
+      "functions": "690fc0496d2a5c55e0571502b0f8b9207711b69361a88a553e87659377ea85a1",
+      "schemas": "5db41e784fc7e3395281e33c8ef8f0844e02a2673653f6f01e1eddbc2a396769",
+      "enums": "cd438ac52649b1839422c8239c03c6ad5808706ada80648ff1a0fc430eab6840",
+      "extensions": "944cad2b0dafa7d4a8de00e01622741a1eb290c74b87027449f83a50985a7a42",
+      "roles": "97fe12520bf3b218b0f0217a2efd931f75ac552005917c2a9b3f2cb5f906296b",
+      "ledger": "853b007b94116b53538808c617471cbfe54362d102fec9ae1cebd6eb5644acc8"
+    },
+    "roles": [
+      {"rolname": "xiaoshuyin_app", "rolsuper": false, "rolcreatedb": false, "rolcreaterole": false, "rolreplication": false, "rolbypassrls": false},
+      {"rolname": "xiaoshuyin_migrator", "rolsuper": false, "rolcreatedb": false, "rolcreaterole": false, "rolreplication": false, "rolbypassrls": false}
+    ],
+    "bootstrap": "Fresh catalog17 and old upgrade15 have the same database-specific bootstrap grants from db/init/01-roles.sh before migration. catalog16 without those explicit bootstrap grants was not accepted as exact ACL equivalence."
+  },
+  "otherLocalVerification": {
+    "typecheck": "PASS",
+    "guardStatic": "PASS: 0 violations",
+    "openapiCheck": "PASS: exact frozen delta",
+    "diffCheck": "PASS",
+    "specGovernance": "PASS",
+    "governanceSelfTest": "PASS: 19/19",
+    "changeGovernanceSelfTest": "PASS: 111/111 against the opening baseline"
+  },
+  "notEstablished": [
+    "Exact-head full canonical verify-all and six hosted required checks",
+    "Independent Audit 2",
+    "Owner merge and post-merge Main verification",
+    "Task provenance registration",
+    "Production professional/legal/consent/compliance/platform approval; 09 and GOAL-R remain open"
+  ]
+}

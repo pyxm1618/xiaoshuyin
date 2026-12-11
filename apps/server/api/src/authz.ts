@@ -100,6 +100,7 @@ async function readFacts(
     req.action === 'CASE_PROPOSE_PLAN' ||
     req.action === 'CASE_CONFIRM_PLAN' ||
     req.action === 'CASE_RECORD_EXECUTION' || req.action === 'CASE_OPEN_REVIEW' ||
+    req.action === 'CASE_COMPLETE_REVIEW' ||
     req.action === 'CASE_CLOSE';
 
   const family = await getFamilyById(tx, req.familyId);

@@ -1,0 +1,95 @@
+{
+  "schemaVersion": 1,
+  "classification": "PRE_COMMIT_FILE_BOUND_LOCAL_VERIFICATION_NOT_EXACT_HEAD_CI",
+  "requirements": ["T007/RC1", "T007/RC2", "T007/RC3", "T007/RC4", "TC-AS01–06", "V1T-§§6.7,24–25"],
+  "parentHead": "5be0d347612febd935d50869349815b4f7a0f825",
+  "base": "ddb1add91bf7307fdfe7c6cc1391ba148e115732",
+  "evidenceRoot": "/private/var/folders/fl/3drhw1k154zct4qrgjlqbn_r0000gn/T/opencode/t007-review-complete-evidence-20261207",
+  "candidateFilesSha256": {
+    "apps/server/api/src/db/caregiver-followup-queue.ts": "ab1771648bd8d6eef525febdb8bddd98ed0505ae5d95cf880ec55cfb326df145",
+    "apps/server/api/src/services/caregiver-action-plan.ts": "ef5ed9bab0d26fc682b4caa44f8a97b221dc36fa1cd8e484e122d0c3e8dc3f10",
+    "db/migrations/076_phase4_caregiver_review_complete.sql": "c80056401ab7b05141e0bc88241dd0922b5bb40fc59bec5dee0574786d55ba5f",
+    "tests/db/phase4-caregiver-followup-queue.test.ts": "658111db4711fdca259add8f8d67cb9a1a710eda42105d0392ee74ed80eb5e7e",
+    "tests/integration/phase4-caregiver-review-complete.test.ts": "4659fb161dd34fccd197755c730bc260311092cf11f2fab5e05cdc29d88e8bb5"
+  },
+  "fullOriginalVerifyAndComplete": {
+    "database": "xiaoshuyin_t007_fresh24",
+    "status": "PASS",
+    "exit": 0,
+    "passed": 501,
+    "failed": 0,
+    "pending": 0,
+    "files": 23,
+    "seconds": 832.1,
+    "artifact": "t007-fresh24-original-verify-complete.json",
+    "sha256": "21f3414eaa8a21ad54960a6e072070ea543b661814a07b2a62ba29fe5b747eea",
+    "log": "t007-fresh24-original-verify-complete.log",
+    "logSha256": "ee7e355e00e4cba5c792a200089e7fd95f2134e8cb9d9a0c5eedc5e3dd2e4404",
+    "manifest": "t007-fresh24-original-verify-complete-manifest.json",
+    "manifestSha256": "e95872e177c33a44b6ad300360b99867270faeb9acf9f8e67d268ad54b36bdd9",
+    "candidateFilesUnchangedBeforeAfter": true,
+    "coverage": "All original 16-file T007 VERIFY and related regressions, 57 real TCP Complete tests, 80 protected regressions and 17 timestamp scanner tests in one invocation; eligibility snapshot 30/30, five cumulative batches of 100 previews passed.",
+    "timeouts": "Original Vitest and HTTP limits unchanged. Only the execution harness was given enough total budget.",
+    "environmentMaintenance": "After actual microsecond requests, standard ANALYZE of three existing professional tables; JIT remains on. No SQL, data, role, gate, assertion or timeout changes."
+  },
+  "microsecondAndQueueTargeted": {
+    "database": "xiaoshuyin_t007_fresh24",
+    "artifact": "t007-fresh24-microsecond-and-queue-green.json",
+    "sha256": "15380d59850a4307fb650b9db1e64e1cecf790b2fd03b3999bafeb5e26dee8c4",
+    "passed": 14,
+    "failed": 0,
+    "selectedSkipped": 54,
+    "notAFullSuiteClaim": true
+  },
+  "upgrade": {
+    "database": "xiaoshuyin_t007_upgrade25",
+    "artifact": "t007-upgrade25-old-multiscope-forward-upgrade.json",
+    "sha256": "cbb5f379de14d1e4246b30057293dd95823c19c4a12d51587b0958485eef96d7",
+    "status": "PASS",
+    "onlyNewMigration": "076_phase4_caregiver_review_complete.sql",
+    "migration076Sha256": "c80056401ab7b05141e0bc88241dd0922b5bb40fc59bec5dee0574786d55ba5f",
+    "oldLedgerPreserved": 73,
+    "oldReviewsPreserved": 15,
+    "scopeCounts": {"CASE_OVERALL": 3, "FAMILY_ALLIANCE_TARGET_LIST": 6, "PHONE_USE_CONTRACT": 6},
+    "oldReceiptsPreserved": 70,
+    "oldAuditsPreserved": 118,
+    "appRoleOriginalSignedReads": 3,
+    "tcpDefaultAndFullHistoryReads": 6,
+    "beforeAfterDigestsExactlyEqual": true,
+    "noop": "0 new, 74 previously applied",
+    "classification": "TEST_ONLY_STORAGE; not professional or production approval"
+  },
+  "catalog": {
+    "fresh": "xiaoshuyin_t007_fresh24",
+    "upgraded": "xiaoshuyin_t007_upgrade25",
+    "artifact": "t007-fresh24-upgrade25-catalog-comparison.json",
+    "sha256": "e8b51789231be5e6389c28005fa1d0724d0362a9373455a742779c34bc9aea93",
+    "status": "PASS",
+    "allCatalogsExactlyEqual": true,
+    "counts": {"relations": 73, "columns": 1070, "constraints": 1362, "indexes": 250, "policies": 159, "triggers": 62, "functions": 272, "schemas": 3, "enums": 99, "extensions": 3, "roles": 2, "ledger": 74}
+  },
+  "staticContracts": {
+    "artifact": "t007-final-microsecond-typecheck-static-openapi.log",
+    "sha256": "a844398ee4351d5eb192b33a1a1adceb9baa62c04d0305b176d6f019603a854d",
+    "typecheck": "PASS",
+    "staticGuard": "PASS: 0 violations",
+    "openapiCheck": "PASS",
+    "openapiRegenerate": "Both generated files byte-identical",
+    "governanceSelfTest": "19/19",
+    "changeGovernanceAdversarialSelfTest": "111/111"
+  },
+  "preservedFailures": [
+    "Original b09 formal CI failure and independent 71-test failures",
+    "Microsecond real TCP RED: three expected 200 responses were 500 with complete rollback",
+    "Missing clone test-key fixture failure, separately classified and not used as B1 RED",
+    "Internal UTC second-60 RED before bounded clock validation",
+    "120-second execution-harness interruption: no full JSON, NOT VERIFIED; partial database retained"
+  ],
+  "notEstablishedByThisArtifact": [
+    "New exact-head complete canonical and six formal CI checks",
+    "Final independent exact-candidate Audit 2",
+    "Owner merge and post-merge verification",
+    "Task provenance registration",
+    "Production approval and real-platform closure; 09/GOAL-R remain OPEN"
+  ]
+}
