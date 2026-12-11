@@ -22,7 +22,7 @@ import {
   CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse,
   CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, CaregiverPlanProposalRequest,
   CaregiverPlanConfirmationRequest, CaregiverPlanFeasibilityRequest, CaregiverPlanFeasibilityResponse, CaregiverPlanVersionResponse,
-  CaregiverFeedbackCaseEtag, caregiverExecutionFeedbackSchemas, caregiverReviewSchemas,
+  CaregiverCurrentConfirmedReturn, CaregiverFeedbackCaseEtag, caregiverExecutionFeedbackSchemas, caregiverReviewSchemas,
 } from '../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
 import {
   staffGrantRequest, staffMeResponse, staffMutationResponse,
@@ -1926,10 +1926,15 @@ export function buildOpenApiDocument() {
     '/api/v1/cases/{id}/followups': {
       parameters: [
         { name: 'id', in: 'path', required: true, schema: ref('CaregiverFeedbackId') },
-        { name: 'planVersionId', in: 'query', required: true, schema: ref('CaregiverFeedbackId') },
+        { name: 'planVersionId', in: 'query', required: false, schema: ref('CaregiverFeedbackId'),
+          description: 'Exact Plan history. Required when view is absent; forbidden when view is present.' },
+        { name: 'view', in: 'query', required: false, schema: { type: 'string', enum: ['CURRENT_CONFIRMED_RETURN'] },
+          description: 'Current confirmed return from the Case alone. Forbidden with planVersionId.' },
       ],
       get: { operationId: 'listCaregiverPlanFollowups', tags: ['case'], security: [{ bearerAuth: [] }],
-        responses: { '200': { ...refResponse('Exact schedule history including cancellations', 'CaregiverExecutionFollowupCollection'),
+        description: 'Send exactly one of planVersionId and view. Repeated or unknown query parameters are invalid.',
+        responses: { '200': { ...jsonResponse('Exact Plan history or one current confirmed return',
+          { oneOf: [ref('CaregiverExecutionFollowupCollection'), toJsonSchema(CaregiverCurrentConfirmedReturn)] }),
           headers: feedbackSuccessHeaders }, ...feedbackErrors } },
     },
     '/api/v1/cases/{id}/reviews': {

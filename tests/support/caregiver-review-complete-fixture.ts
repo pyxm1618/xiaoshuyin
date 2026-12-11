@@ -7,7 +7,7 @@ import { canonicalJson, hashPayload } from '../../packages/domain/src/idempotenc
 import { createInterventionDefinitionCandidate } from '../../apps/server/api/src/services/intervention-definitions.js';
 import { enterSafetyHold } from '../../apps/server/api/src/safety/enter-safety-hold.js';
 import { createAdminPool } from '../setup/db.js';
-import { auth, commandHeaders, createFamily, createMember, login, type LoginResult } from '../setup/api.js';
+import { auth, commandHeaders, createConsentRequest, createFamily, createMember, grantConsent, login, type LoginResult } from '../setup/api.js';
 import { createCase } from '../setup/participation.js';
 import { interventionSemantic, TEST_ONLY_QUALIFICATION_PROVIDER } from './intervention.js';
 import { createPublicationRegistryLedger, publishProtectedIntervention, readIsolatedProtectedGoal,
@@ -107,7 +107,7 @@ vi.mock('../../apps/server/api/src/routes/caregiver-action-plan.js', async origi
 type HttpRequest = { method?: string; url: string; headers?: Record<string, string>; payload?: unknown; raw?: string };
 type HttpResponse = { statusCode: number; body: string; headers: Record<string, string>; json(): any };
 export type ActiveFixture = { manager: LoginResult; signInCode: string; familyId: string; caseId: string; childId: string;
-  messageId: string; plan: any; authority: FixtureAuthority; release: any; interventionCode: string };
+  messageId: string; consentId?: string; plan: any; authority: FixtureAuthority; release: any; interventionCode: string };
 
 // T007/RC1–RC4; TC-AS01–TC-AS06. All family-user requests cross TCP; admin
 // writes create isolated professional/Compliance test assets, never Case phases.
@@ -135,23 +135,42 @@ export function registerCaregiverReviewCompleteFixture() {
     api = { inject: request } as unknown as FastifyInstance;
     admin = createAdminPool();
     pool = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
-    migrator = new pg.Client({ connectionString: process.env['MIGRATION_DATABASE_URL'] });
+    migrator = new pg.Client({ connectionString: process.env['MIGRATION_DATABASE_URL'], connectionTimeoutMillis: 5_000 });
     await migrator.connect();
+    await migrator.query("SET lock_timeout = '210s'");
     for (const feature of ['DIGITAL_USE_ASSESSMENT_RUNTIME', 'DIGITAL_USE_FAMILY_ALLIANCE_RUNTIME']) {
-      const { rows: [revision] } = await admin.query("SELECT coalesce(max(policy_version),0)+1 AS revision FROM compliance_feature_policies WHERE feature_code=$1 AND feature_contract_revision='v1'", [feature]);
-      const { rows: [published] } = await migrator.query(`SELECT app.publish_compliance_feature_policy($1,'v1',NULL,$2,
+      // Match the Digital Use integration suites' lock keys and order. Closing
+      // this dedicated connection releases both leases after owned-row cleanup.
+      await migrator.query('SELECT pg_advisory_lock(hashtextextended($1,0))', [`test:compliance-policy:${feature}:v1`]);
+      const { rows: [current] } = await migrator.query<{ compatible: boolean; policy_version: number }>(`
+        SELECT policy_version, (effective_from <= now()
+          AND anthropomorphic_applicability = 'NOT_APPLICABLE'
+          AND minor_access_rule = 'BASELINE' AND ai_disclosure_rule = 'BASELINE'
+          AND generated_content_label_rule = 'BASELINE' AND usage_reminder_rule = 'BASELINE') AS compatible
+        FROM compliance_feature_policies
+        WHERE feature_code=$1 AND feature_contract_revision='v1' AND effective_until IS NULL`, [feature]);
+      if (current) {
+        if (!current.compatible) {
+          throw new Error(`T007 fixture requires an effective baseline Compliance policy for ${feature} v1 (existing version ${current.policy_version})`);
+        }
+        continue;
+      }
+      const { rows: [published] } = await migrator.query(`SELECT app.publish_compliance_feature_policy($1,'v1',NULL,
+        (SELECT coalesce(max(policy_version),0)+1 FROM compliance_feature_policies WHERE feature_code=$1 AND feature_contract_revision='v1'),
         'NOT_APPLICABLE','BASELINE','BASELINE','BASELINE','BASELINE','TEST_ONLY T007 Complete TCP fixture',
-        'evidence://test-only/t007-complete',now()-interval '1 minute','fixture:t007-complete') AS id`, [feature, revision.revision]);
+        'evidence://test-only/t007-complete',now(),'fixture:t007-complete') AS id`, [feature]);
       policyIds.push(published.id);
     }
-  });
+  }, 450_000); // Includes two bounded waits for other suites' policy leases.
   afterAll(async () => {
-    if (admin) {
-      await admin.query('UPDATE compliance_feature_policies SET superseded_by_policy_id=NULL WHERE superseded_by_policy_id=ANY($1::uuid[])', [policyIds]);
-      await admin.query('DELETE FROM compliance_feature_policies WHERE id=ANY($1::uuid[])', [policyIds]);
+    try {
+      if (policyIds.length > 0) {
+        await admin.query('DELETE FROM compliance_feature_policies WHERE id=ANY($1::uuid[])', [policyIds]);
+      }
+    } finally {
+      owners.cases.clear(); owners.releases.length = 0; publications.clear();
+      await Promise.all([app?.close(), pool?.end(), admin?.end(), migrator?.end()]);
     }
-    await Promise.all([app?.close(), pool?.end(), admin?.end(), migrator?.end()]);
-    owners.cases.clear(); owners.releases.length = 0; publications.clear();
   });
 
   async function publishFixtureRelease(expiringApproval = false) {
@@ -182,7 +201,7 @@ export function registerCaregiverReviewCompleteFixture() {
   let ordinaryPublication: ReturnType<typeof publishFixtureRelease> | undefined;
 
   async function activeFixture(withGoalHistory = false, isolatedPublication = false,
-    initialDeadline?: 'APPROVAL' | 'PROTECTION'): Promise<ActiveFixture> {
+    initialDeadline?: 'APPROVAL' | 'PROTECTION', withGoalConsent = false): Promise<ActiveFixture> {
     const signInCode = `t007-complete-${randomUUID()}`;
     const manager = await login(api, signInCode);
     const family = await createFamily(api, manager.token, signInCode);
@@ -227,10 +246,19 @@ export function registerCaregiverReviewCompleteFixture() {
     await respond('A2005', { decision: 'WILLING' });
     await respond('A2007', { timeline: { reviewDate: '2026-12-20', cadence: 'weekly' } });
     await respond('A2010', { action: 'GENERATE_SUMMARY' });
+    let consentId: string | undefined;
+    if (withGoalConsent) {
+      const consentRequest = await createConsentRequest(api, manager.token, signInCode);
+      expect(consentRequest.statusCode, consentRequest.body).toBe(201);
+      const granted = await grantConsent(api, manager.token, signInCode, consentRequest.json().requestId);
+      expect(granted.statusCode, granted.body).toBe(201);
+      consentId = granted.json().id;
+    }
     const goalPayload = { operation: 'SAVE', problemFormulationId: formulation.id, problemFormulationVersion: formulation.version,
         baselineRefs: [{ type: 'DIALOGUE_MESSAGE', id: message.json().id }], targetDescription: '改变本人的晚间回应并保护必要联系。',
         observationMethod: '记录睡眠、冲突和本人回应。', observationWindow: '14天', protectiveConditions: ['保护必要学习和家庭联系。'],
-        parentActions: ['本人使用一次平静提示。'], reviewPoint: '约定日期复盘。', dependencyRefs: formulation.dependencyRefs, participantResponsibilities: [] };
+        parentActions: ['本人使用一次平静提示。'], reviewPoint: '约定日期复盘。', dependencyRefs: [...formulation.dependencyRefs, ...(consentId ? [{ type: 'CONSENT', id: consentId, version: 1 }] : [])],
+        participantResponsibilities: [] };
     let saved = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/goals`, headers: { ...commandHeaders(manager.token), 'if-match': `"case-v${scene.caseVersion}"` }, payload: goalPayload });
     expect(saved.statusCode, saved.body).toBe(201);
     if (withGoalHistory) {
@@ -265,7 +293,7 @@ export function registerCaregiverReviewCompleteFixture() {
     expect(activated.statusCode, activated.body).toBe(200); expect(activated.json().status).toBe('ACTIVE');
     authority.plan = { id: activated.json().id, contentHash: activated.json().contentHash };
     return { manager, signInCode, familyId, caseId, childId, messageId: message.json().id,
-      plan: activated.json(), authority, release, interventionCode };
+      plan: activated.json(), ...(consentId ? { consentId } : {}), authority, release, interventionCode };
   }
 
   const headers = (f: ActiveFixture, version = f.plan.caseVersion) => ({ ...commandHeaders(f.manager.token), 'if-match': `"case-v${version}"` });
@@ -302,7 +330,20 @@ export function registerCaregiverReviewCompleteFixture() {
       [f.caseId, f.familyId, f.manager.accountId])).rows[0];
   }
 
-  return { activeFixture, request, headers, mutate, history, open, completeBody, effects, publishFixtureRelease,
+  async function independentEffects(f: ActiveFixture) {
+    return (await admin.query(`SELECT
+      (SELECT coalesce(jsonb_agg(to_jsonb(c) ORDER BY c.id),'[]') FROM checkins c WHERE c.case_id=$1) AS checkins,
+      (SELECT coalesce(jsonb_agg(to_jsonb(c) ORDER BY c.id),'[]') FROM digital_use_contract_versions c WHERE c.case_id=$1) AS contracts,
+      (SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY a.id),'[]') FROM scene_artifacts a WHERE a.case_id=$1) AS artifacts,
+      (SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY t.id),'[]') FROM digital_use_target_items t WHERE t.case_id=$1) AS targets,
+      (SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY r.id),'[]') FROM reviews r WHERE r.case_id=$1 AND r.review_scope<>'CASE_OVERALL') AS "streamReviews",
+      (SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY a.id),'[]') FROM assertions a WHERE a.case_id=$1) AS assertions,
+      (SELECT coalesce(jsonb_agg(to_jsonb(o) ORDER BY o.id),'[]') FROM observations o WHERE o.case_id=$1) AS observations`, [f.caseId])).rows[0];
+  }
+
+  const followups = (f: ActiveFixture) => request({ url: `/api/v1/cases/${f.caseId}/followups?planVersionId=${f.plan.id}`, headers: auth(f.manager.token) });
+
+  return { activeFixture, request, headers, mutate, history, open, completeBody, effects, independentEffects, followups, publishFixtureRelease,
     get api() { return api; }, get admin() { return admin; }, get pool() { return pool; }, get migrator() { return migrator; },
     get base() { return base; }, set base(value: string) { base = value; } };
 }
