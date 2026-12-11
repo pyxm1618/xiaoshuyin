@@ -632,6 +632,32 @@ describe('Slice 23 T004 reranker native HTTP transport, timeout, and bounded ret
     expect(sleepCalls).toEqual([1_000]);
   });
 
+  it('uses the injected sleep captured at construction throughout a retry', async () => {
+    const sleep = vi.fn<(ms: number) => Promise<void>>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValue(new Error('Injected sleep must be called only once'));
+    const fetch = vi.fn<RerankerFetch>()
+      .mockResolvedValueOnce(makeJsonResponse(503, { code: 'ServiceUnavailable' }))
+      .mockResolvedValueOnce(makeJsonResponse(200, {}));
+    let sleepReads = 0;
+    const transport = createRerankerTransport(createTestConfig(), {
+      fetch,
+      envReader: makeEnvReader(),
+      get sleep() {
+        sleepReads += 1;
+        return sleepReads === 1 ? sleep : undefined;
+      },
+    });
+
+    await expect(transport.send(makeTransportRequest())).resolves.toMatchObject({
+      status: 200,
+      attempts: 2,
+    });
+    expect(sleepReads).toBe(1);
+    expect(sleep.mock.calls).toEqual([[1_000]]);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it('retries connection failure once and succeeds on attempt 2 without changing provider or model', async () => {
     const config = createTestConfig();
     const sleepCalls: number[] = [];

@@ -362,7 +362,7 @@ export function createRerankerTransport(
           throw lastError;
         }
 
-        if (deps.sleep !== undefined) {
+        if (sleepFn !== defaultSleep) {
           await sleepFn(config.retryBackoffMs);
           continue;
         }
