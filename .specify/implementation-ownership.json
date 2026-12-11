@@ -2379,6 +2379,19 @@
       }
     },
     {
+      "id": "phase4-caregiver-current-confirmed-return-migration-088",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/088_phase4_caregiver_current_confirmed_return.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
       "id": "professional-publication-use-guard-migration-072",
       "match": {
         "kind": "EXACT",
