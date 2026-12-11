@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createEmbeddingProvider, deriveCapabilityEvidence } from '../../apps/server/api/src/ai/embedding/index.js';
 import type { EmbeddingRequest, EmbeddingTelemetryRecord, ProviderVerificationRecord } from '../../apps/server/api/src/ai/embedding/index.js';
 import { EmbeddingCostGuard } from '../../apps/server/api/src/ai/embedding/cost.js';
@@ -43,6 +43,38 @@ async function call(body: unknown, options: { e?: NodeJS.ProcessEnv; r?: Embeddi
 }
 
 describe('Slice 20 embedding provider contract', () => {
+  it('keeps the configured retry lower bound when the default timer wakes early', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
+    const setTimeout = globalThis.setTimeout;
+    const firstWait = Promise.withResolvers<void>();
+    const timer = vi.spyOn(globalThis, 'setTimeout').mockImplementationOnce((callback, _delay, ...args) => {
+      const scheduled = setTimeout(callback, 25, ...args);
+      firstWait.resolve();
+      return scheduled;
+    });
+    try {
+      const sentAt: number[] = [];
+      const transport: HttpTransport = {
+        async request() {
+          sentAt.push(performance.now());
+          return sentAt.length === 1 ? res({ request_id: 'retry' }, 503) : res(wrapped());
+        },
+      };
+      const provider = createEmbeddingProvider({ env: env() }, { transport, costGuard: new EmbeddingCostGuard() });
+      const outcome = provider.embed(req());
+
+      await firstWait.promise;
+      await vi.runAllTimersAsync();
+
+      expect((await outcome).kind).toBe('OK');
+      expect(sentAt).toHaveLength(2);
+      expect(sentAt[1]! - sentAt[0]!).toBeGreaterThanOrEqual(50);
+    } finally {
+      timer.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     { requestId: '' }, { configuredModelId: '' }, { configuredModelVersionOrRevision: '' }, { denseDimension: 0 }, { items: [] }, { items: [' '] }, { correlationTag: 'bad tag' },
   ] as Partial<EmbeddingRequest>[])('blocks invalid request before transport', async patch => {
