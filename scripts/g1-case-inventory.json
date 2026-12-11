@@ -2131,7 +2131,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "a598c499a0e92a5dcd16c69815b69c2076a4413530b1b8a4272578cd6acd477a", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "789314770459e722f5066715c34b65383a8ddbe471421f5b35824bd7eeca1144", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
     ["Migration Execution Atomicity (E1 Finding #16)","deterministic metadata registration failure through real production runner rolls back DDL completely"],

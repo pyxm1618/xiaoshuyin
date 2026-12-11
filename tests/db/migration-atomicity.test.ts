@@ -455,6 +455,15 @@ async function assertFinding15SecurityDefinerPosture(
     }
   }
 
+  const currentConfirmedReturnReader = 'app.read_caregiver_current_confirmed_return';
+  const { rows: [{ applied: currentConfirmedReturnApplied }] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    ['088_phase4_caregiver_current_confirmed_return.sql'],
+  );
+  if (currentConfirmedReturnApplied) {
+    expectedDefiners[currentConfirmedReturnReader] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
+  }
+
   const actualKeys = rows
     .map((row) => `${row.schema_name}.${row.proname}`)
     .sort();
@@ -473,6 +482,9 @@ async function assertFinding15SecurityDefinerPosture(
     }
     const completion = REVIEW_COMPLETION_DEFINERS[key];
     if (completion) expect(row).toMatchObject({ signature: completion.signature, result_type: completion.result_type, volatility: completion.volatility });
+    if (key === currentConfirmedReturnReader) {
+      expect(row).toMatchObject({ signature: 'uuid', result_type: 'TABLE(candidate jsonb)', volatility: 'v' });
+    }
     if (key === 'app.transition_ai_task_run') {
       expect(row).toMatchObject({
         signature: 'uuid, uuid, uuid, text, integer, uuid, integer, text, text, timestamp with time zone, integer, integer, numeric, text, text, integer, boolean, integer, integer',
