@@ -5856,7 +5856,7 @@
     ["Caregiver trusted commit database boundary","rejects expired, altered, cross-domain and cross-transaction proofs without creating draft records"],
     ["Caregiver trusted commit database boundary","rejects missing proof without returning any credential details"]
   ] },
-  "tests/integration/phase4-caregiver-voluntary-plan-pause.test.ts": { "sourceSha256": "9fd09ba23c8f9f09beb36fd55804a804c21311ade7334307884be5d9fedb4fb7", "cases": [
+  "tests/integration/phase4-caregiver-voluntary-plan-pause.test.ts": { "sourceSha256": "189c59a752d27659d67cab0b7d05509202396dd0e1a9bd28cc8fbe2c16c1c959", "cases": [
     ["clears an exact live schedule and job left by an injected silent OPEN cancellation fault"],
     ["keeps history without a resume target after DEMOTED"],
     ["keeps history without a resume target after SAFETY_HOLD"],

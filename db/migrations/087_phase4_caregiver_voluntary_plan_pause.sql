@@ -435,7 +435,12 @@ BEGIN
       AND d.version=selected.intervention_definition_version AND d.content_hash=selected.intervention_definition_hash
       AND d.review_window_and_criteria=envelope->'criteria';
     IF NOT FOUND THEN RAISE EXCEPTION 'VOLUNTARY_PLAN_CRITERIA_UNVERIFIED' USING ERRCODE='P4R09'; END IF;
-    next_due:=(body->'nextReview'->>'dueAt')::timestamptz;
+    BEGIN
+      next_due:=(body->'nextReview'->>'dueAt')::timestamptz;
+    EXCEPTION
+      WHEN datetime_field_overflow OR invalid_time_zone_displacement_value THEN
+        RAISE EXCEPTION 'VOLUNTARY_PLAN_NODE_INVALID' USING ERRCODE='P4R09';
+    END;
     timezone_name:=body->'nextReview'->>'timezone';
     min_days:=(envelope->'criteria'->>'min_days')::double precision;
     max_days:=(envelope->'criteria'->>'max_days')::double precision;

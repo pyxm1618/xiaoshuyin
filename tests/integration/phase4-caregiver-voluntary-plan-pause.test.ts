@@ -75,6 +75,14 @@ it('pauses only the confirmed Plan and resumes that same version with a new node
   expect(blocked.statusCode, blocked.body).toBe(409);
   expect(await effects(family)).toEqual(afterPause);
   family.authority.protectiveAvailable = true;
+  for (const unsupportedDueAt of [dueAt.replace('+08:00', '+16:00'), dueAt.replace(/^\d{4}/, '0000')]) {
+    const invalidNode = await mutate(family, {
+      ...resumeBody, nextReview: { ...resumeBody.nextReview, dueAt: unsupportedDueAt },
+    }, headers(family, pause.caseVersion));
+    expect(invalidNode.statusCode, invalidNode.body).toBe(409);
+    expect(invalidNode.json().code).toBe('REVIEW_EVIDENCE_UNVERIFIED');
+    expect(await effects(family)).toEqual(afterPause);
+  }
   const resumeHeaders = headers(family, pause.caseVersion);
   const resumed = await mutate(family, resumeBody, resumeHeaders);
   expect(resumed.statusCode, resumed.body).toBe(200);
