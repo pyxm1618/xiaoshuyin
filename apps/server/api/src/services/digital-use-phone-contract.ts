@@ -56,12 +56,15 @@ import {
   DIGITAL_USE_PACKAGE_VERSION,
   DIGITAL_USE_SCENE_CODE,
   PHONE_USE_CONTRACT_CONTENT_VERSION,
+  PHONE_USE_CONTRACT_FAQ,
   resolveDigitalUseRuntimeNode,
   resolvePhoneUseContractContent,
   routeDigitalUseTopology,
 } from '@xiaoshuyin/scenes/digital-use';
 import {
   PhoneUseContractExecutionBlockReason,
+  PhoneUseContractExamplesResponse,
+  PhoneUseContractFaqResponse,
   type PhoneUseContractExecutionType,
   type PhoneUseContractTermsType,
 } from '@xiaoshuyin/contracts';
@@ -101,17 +104,26 @@ function rethrowKnownPhoneContractBusinessError(error:unknown):never{
  throw error;
 }
 
-interface StaticProfessionalAssetBinding {
-  readonly asset: 'EXAMPLES' | 'FAQ';
-  readonly scenePackageVersion: string;
-  readonly contentVersion: string;
-  readonly sourceBlob: string;
-  readonly contentHash: string;
-}
+const StaticProfessionalAssetReference = z.strictObject({
+  asset: z.enum(['EXAMPLES', 'FAQ']),
+  scenePackageVersion: z.string().min(1),
+  templateVersion: z.string().min(1),
+  contentVersion: z.string().min(1).refine((version) => version === version.trim()),
+  sourceBlob: z.string().regex(/^[0-9a-f]{40}$/),
+  contentHash: z.string().regex(/^[0-9a-f]{64}$/),
+});
+type StaticProfessionalAssetReference = Readonly<z.infer<typeof StaticProfessionalAssetReference>>;
+type StaticProfessionalAssetBinding = Omit<StaticProfessionalAssetReference, 'templateVersion'>;
+type StaticProfessionalAssetScope = Pick<StaticProfessionalAssetReference,
+  'asset' | 'scenePackageVersion' | 'templateVersion'>;
 
-/** Server-owned port to the external reviewer authority. Unassigned by default. */
+/** Server-owned source and reviewer authority. Unassigned by default. */
 export interface PhoneUseStaticProfessionalContentAuthority {
+  resolveCurrentAssetReferences(scope: StaticProfessionalAssetScope, signal: AbortSignal): Promise<unknown>;
+  loadAssets(reference: StaticProfessionalAssetReference, signal: AbortSignal): Promise<unknown>;
   resolveCurrentPublication(binding: StaticProfessionalAssetBinding, signal: AbortSignal): Promise<unknown>;
+  /** Reference selection and current publication proof from one authority snapshot. */
+  resolveCurrentAssetRelease(scope: StaticProfessionalAssetScope, signal: AbortSignal): Promise<unknown>;
 }
 
 // The final lookup runs under Case and Staff locks.
@@ -154,33 +166,10 @@ function staticProfessionalContentUnavailable(): never {
   );
 }
 
-async function resolveStaticProfessionalPublication(
-  authority: PhoneUseStaticProfessionalContentAuthority | undefined,
+function validateStaticProfessionalPublication(
+  resolved: unknown,
   binding: StaticProfessionalAssetBinding
-): Promise<z.infer<typeof PublicationProof>> {
-  if (typeof authority?.resolveCurrentPublication !== 'function') {
-    staticProfessionalContentUnavailable();
-  }
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let resolved: unknown;
-  try {
-    const deadline = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        reject(new Error('PROFESSIONAL_PUBLICATION_LOOKUP_TIMEOUT'));
-        controller.abort();
-      }, PUBLICATION_LOOKUP_TIMEOUT_MS);
-      timer.unref();
-    });
-    resolved = await Promise.race([
-      authority.resolveCurrentPublication(Object.freeze(binding), controller.signal),
-      deadline,
-    ]);
-  } catch {
-    staticProfessionalContentUnavailable();
-  } finally {
-    clearTimeout(timer);
-  }
+): z.infer<typeof PublicationProof> {
   const proof = PublicationProof.safeParse(resolved);
   if (!proof.success) staticProfessionalContentUnavailable();
 
@@ -204,6 +193,105 @@ async function resolveStaticProfessionalPublication(
   }
   return data;
 }
+
+function sameStaticProfessionalReference(
+  left: StaticProfessionalAssetReference,
+  right: StaticProfessionalAssetReference
+): boolean {
+  return left.asset === right.asset &&
+    left.scenePackageVersion === right.scenePackageVersion &&
+    left.templateVersion === right.templateVersion &&
+    left.contentVersion === right.contentVersion &&
+    left.sourceBlob === right.sourceBlob &&
+    left.contentHash === right.contentHash;
+}
+
+async function resolveStaticProfessionalAsset<Payload>(
+  authority: PhoneUseStaticProfessionalContentAuthority | undefined,
+  scope: StaticProfessionalAssetScope,
+  payloadSchema: z.ZodType<Payload>,
+  expected?: StaticProfessionalAssetReference
+) {
+  if (typeof authority?.resolveCurrentAssetReferences !== 'function' ||
+      typeof authority.loadAssets !== 'function' ||
+      typeof authority.resolveCurrentPublication !== 'function' ||
+      typeof authority.resolveCurrentAssetRelease !== 'function') {
+    staticProfessionalContentUnavailable();
+  }
+
+  const controller = new AbortController();
+  const { signal } = controller;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  async function resolve(source: PhoneUseStaticProfessionalContentAuthority) {
+    const selected = z.tuple([StaticProfessionalAssetReference]).safeParse(
+      await source.resolveCurrentAssetReferences(Object.freeze(scope), signal)
+    );
+    signal.throwIfAborted();
+    if (!selected.success) staticProfessionalContentUnavailable();
+    const reference = Object.freeze(selected.data[0]);
+    if (reference.asset !== scope.asset ||
+        reference.scenePackageVersion !== scope.scenePackageVersion ||
+        reference.templateVersion !== scope.templateVersion ||
+        (expected && !sameStaticProfessionalReference(reference, expected))) {
+      staticProfessionalContentUnavailable();
+    }
+
+    // Parse into a request-owned payload before passing control back to the source.
+    const loaded = z.tuple([StaticProfessionalAssetReference.extend({ payload: payloadSchema })]).safeParse(
+      await source.loadAssets(reference, signal)
+    );
+    signal.throwIfAborted();
+    if (!loaded.success) staticProfessionalContentUnavailable();
+    const { payload, ...identity } = loaded.data[0];
+    if (!sameStaticProfessionalReference(reference, identity) ||
+        hashPayload(payload) !== reference.contentHash) {
+      staticProfessionalContentUnavailable();
+    }
+
+    const { templateVersion: _templateVersion, ...binding } = reference;
+    let publication: unknown;
+    if (expected) {
+      const release = z.strictObject({
+        references: z.tuple([StaticProfessionalAssetReference]),
+        publication: PublicationProof,
+      }).safeParse(await source.resolveCurrentAssetRelease(scope, signal));
+      signal.throwIfAborted();
+      if (!release.success || !sameStaticProfessionalReference(reference, release.data.references[0])) {
+        staticProfessionalContentUnavailable();
+      }
+      publication = release.data.publication;
+    } else {
+      publication = await source.resolveCurrentPublication(Object.freeze(binding), signal);
+      signal.throwIfAborted();
+    }
+    const proof = validateStaticProfessionalPublication(publication, binding);
+    return { reference, payload, proof };
+  }
+
+  try {
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error('PROFESSIONAL_PUBLICATION_LOOKUP_TIMEOUT'));
+        controller.abort();
+      }, PUBLICATION_LOOKUP_TIMEOUT_MS);
+      timer.unref();
+    });
+    return await Promise.race([resolve(authority), deadline]);
+  } catch {
+    staticProfessionalContentUnavailable();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const ProfessionalFaqPayload = PhoneUseContractFaqResponse.pick({
+  topics: true,
+  sourceText: true,
+}).refine(({ topics }) => {
+  const identities = new Set(topics);
+  return topics.length === PHONE_USE_CONTRACT_FAQ.topics.length &&
+    PHONE_USE_CONTRACT_FAQ.topics.every((topic) => identities.has(topic));
+});
 
 async function assertCurrentStaticProfessionalPublication(
   tx: pg.PoolClient,
@@ -1102,7 +1190,7 @@ async function readProfessionalAssetGate(
     refreshPublication: () => Promise<z.infer<typeof PublicationProof>>;
     activeContract?: Pick<PhoneUseContractVersionRow, 'id' | 'source_template_version'>;
   },
-): Promise<PhoneUseContractVersionRow | null> {
+) {
   return withRlsTransaction(pool, {
     familyId: input.familyId,
     accountId: input.actor.accountId,
@@ -1160,7 +1248,7 @@ async function readProfessionalAssetGate(
     if (release) {
       await assertCurrentStaticProfessionalPublication(tx, release.proof, release.refreshPublication);
     }
-    return active;
+    return { scenePackageVersion: binding, active };
   });
 }
 
@@ -1178,19 +1266,15 @@ export async function getPhoneUseContractExamples(
   input: { actor: DigitalUseActor; familyId: string; caseId: string },
   professionalContentAuthority?: PhoneUseStaticProfessionalContentAuthority
 ) {
-  await readProfessionalAssetGate(pool, { ...input, nodeCode: 'A4002' });
-  const content = resolvePhoneUseContractContent(PHONE_USE_CONTRACT_CONTENT_VERSION);
-  const binding: StaticProfessionalAssetBinding = {
-    asset: 'EXAMPLES',
-    scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
-    contentVersion: content.meta.contentVersion,
-    sourceBlob: content.meta.sourceBlob,
-    contentHash: hashPayload(content.examples),
-  };
-  const refreshPublication = () => resolveStaticProfessionalPublication(professionalContentAuthority, binding);
-  const proof = await refreshPublication();
-  await readProfessionalAssetGate(pool, { ...input, nodeCode: 'A4002' }, { proof, refreshPublication });
-  return { meta: content.meta, examples: content.examples };
+  const gateInput = { ...input, nodeCode: 'A4002' as const };
+  const { scenePackageVersion } = await readProfessionalAssetGate(pool, gateInput);
+  const release = await selectProfessionalAssetForRelease(
+    professionalContentAuthority,
+    { asset: 'EXAMPLES', scenePackageVersion, templateVersion: PHONE_USE_CONTRACT_CONTENT_VERSION },
+    PhoneUseContractExamplesResponse.shape.examples
+  );
+  await readProfessionalAssetGate(pool, gateInput, release);
+  return { meta: release.meta, examples: release.payload };
 }
 
 export async function getPhoneUseContractFaq(
@@ -1198,26 +1282,38 @@ export async function getPhoneUseContractFaq(
   input: { actor: DigitalUseActor; familyId: string; caseId: string },
   professionalContentAuthority?: PhoneUseStaticProfessionalContentAuthority
 ) {
-  const active = await readProfessionalAssetGate(pool, { ...input, nodeCode: 'A4011' });
+  const gateInput = { ...input, nodeCode: 'A4011' as const };
+  const { scenePackageVersion, active } = await readProfessionalAssetGate(pool, gateInput);
   if (!active) throw contractError('PHONE_USE_CONTRACT_NOT_FOUND');
-  const content = resolvePhoneUseContractContent(active.source_template_version);
-  const binding: StaticProfessionalAssetBinding = {
-    asset: 'FAQ',
-    scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
-    contentVersion: content.meta.contentVersion,
-    sourceBlob: content.meta.sourceBlob,
-    contentHash: hashPayload(content.faq),
-  };
-  const refreshPublication = () => resolveStaticProfessionalPublication(professionalContentAuthority, binding);
-  const proof = await refreshPublication();
-  const current = await readProfessionalAssetGate(
-    pool, { ...input, nodeCode: 'A4011' }, { proof, refreshPublication, activeContract: active }
+  const release = await selectProfessionalAssetForRelease(
+    professionalContentAuthority,
+    { asset: 'FAQ', scenePackageVersion, templateVersion: active.source_template_version },
+    ProfessionalFaqPayload
+  );
+  const { active: current } = await readProfessionalAssetGate(
+    pool, gateInput, { ...release, activeContract: active }
   );
   if (!current) throw contractError('PHONE_USE_CONTRACT_NOT_FOUND');
   return {
-    meta: content.meta,
+    meta: release.meta,
     contract: { id: current.id, version: current.version, status: 'ACTIVE' as const },
-    ...content.faq,
+    ...release.payload,
+  };
+}
+
+async function selectProfessionalAssetForRelease<Payload>(
+  authority: PhoneUseStaticProfessionalContentAuthority | undefined,
+  scope: StaticProfessionalAssetScope,
+  payloadSchema: z.ZodType<Payload>
+) {
+  const { reference, payload, proof } = await resolveStaticProfessionalAsset(authority, scope, payloadSchema);
+  return {
+    proof,
+    async refreshPublication() {
+      return (await resolveStaticProfessionalAsset(authority, scope, payloadSchema, reference)).proof;
+    },
+    payload,
+    meta: { contentVersion: reference.contentVersion, sourceBlob: reference.sourceBlob, approved: true as const },
   };
 }
 

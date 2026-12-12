@@ -4790,7 +4790,7 @@
     ["Slice 15 authority-reconciled A5001/A5002 runtime","T1513 package v2 reassessment appends a new A5001 artifact and never rewrites package v1 history"],
     ["Slice 15 authority-reconciled A5001/A5002 runtime","T1513 re-entry appends/supersedes A5001 history without destructive overwrite"]
   ] },
-  "tests/integration/digital-use-runtime-hardening.test.ts": { "sourceSha256": "fdefb836632ece1003e737adfd83b0f9ca5457fd6b1d6cacc77aadf475ab8f45", "cases": [
+  "tests/integration/digital-use-runtime-hardening.test.ts": { "sourceSha256": "bac68b6a3499a94470c3c63e7595b7310737ba2025465aae0ad5799a200475cb", "cases": [
     ["T1218 Digital Use runtime hardening","A2 ACTIVE NEEDS_REVIEW blocks every execution branch and recovers unchanged same-version authority"],
     ["T1218 Digital Use runtime hardening","A4003 approved test content plus unavailable production adapter remains recoverable HOLD"],
     ["T1218 Digital Use runtime hardening","A4003 fails closed as recoverable HOLD when Professional Content authority is unassigned"],
@@ -4812,8 +4812,10 @@
     ["T1218 Digital Use runtime hardening","D42 examples rejects publication withdrawal during the final Case authority check"],
     ["T1218 Digital Use runtime hardening","D42 examples rejects revocation during the final Case authority check"],
     ["T1218 Digital Use runtime hardening","D42 faq rejects expiration during the final Case authority check"],
+    ["T1218 Digital Use runtime hardening","D42 faq rejects publication timeout during the final Case authority check"],
     ["T1218 Digital Use runtime hardening","D42 faq rejects publication withdrawal during the final Case authority check"],
     ["T1218 Digital Use runtime hardening","D42 faq rejects revocation during the final Case authority check"],
+    ["T1218 Digital Use runtime hardening","D42 serves explicitly selected examples and FAQ versions independently of the template over TCP"],
     ["T1218 Digital Use runtime hardening","Finding #12 lets a parent reach PENDING_CONFIRMATION for an unregistered child without fabricating participation"],
     ["T1218 Digital Use runtime hardening","Finding #27: roleplay endpoints fold authorization denials to 404 CASE_NOT_FOUND (anti-enumeration)"],
     ["T1218 Digital Use runtime hardening","R3 binds a minor and records GUARDIAN_RELAY provenance"],
