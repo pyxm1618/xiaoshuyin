@@ -2349,6 +2349,19 @@
       }
     },
     {
+      "id": "family-memory-a1001-cleanup-worker-031",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/worker/family-memory-a1001-cleanup.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "031-ai-task-runtime-foundation"
+        ]
+      }
+    },
+    {
       "id": "ai-task-runtime-migration-071-031",
       "match": {
         "kind": "EXACT",
@@ -2575,6 +2588,19 @@
       "match": {
         "kind": "EXACT",
         "path": "db/migrations/090_family_memory_a1001_queue.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "034-family-memory-foundation"
+        ]
+      }
+    },
+    {
+      "id": "family-memory-a1001-cleanup-migration-095-034",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/095_family_memory_a1001_cleanup.sql"
       },
       "ownership": {
         "kind": "FEATURE",

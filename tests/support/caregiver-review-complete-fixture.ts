@@ -173,11 +173,14 @@ export function registerCaregiverReviewCompleteFixture() {
     }
   });
 
-  async function publishFixtureRelease(expiringApproval = false) {
+  async function publishFixtureRelease(expiringApproval = false, immediateReviewFixture = false) {
     const reviewer = await login(api, `t007-complete-reviewer-${randomUUID()}`);
     await admin.query("INSERT INTO staff_assignments(account_id,person_id,capability,scope_type,granted_by_account_id) VALUES($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1)", [reviewer.accountId, reviewer.personId]);
     const semantic = interventionSemantic({ formulation_dependencies: [], supporting_evidence_requirements: [],
       applicable_conditions: [], exclusion_or_contraindication_conditions: [],
+      ...(immediateReviewFixture ? { review_window_and_criteria: {
+        min_days: 0, max_days: 14, criteria: ['TEST_ONLY_REVIEW_CRITERION'],
+      } } : {}),
       age_and_development_scope: { min_age_years: null, max_age_years: null, development_stages: [] },
       participation_and_consent_requirements: { required_participation_refs: [], required_consent_purposes: [] } });
     const definition = await createInterventionDefinitionCandidate(pool, { actor: reviewer, sceneId: 'DIGITAL_USE',
@@ -201,7 +204,7 @@ export function registerCaregiverReviewCompleteFixture() {
   let ordinaryPublication: ReturnType<typeof publishFixtureRelease> | undefined;
 
   async function activeFixture(withGoalHistory = false, isolatedPublication = false,
-    initialDeadline?: 'APPROVAL' | 'PROTECTION', withGoalConsent = false): Promise<ActiveFixture> {
+    initialDeadline?: 'APPROVAL' | 'PROTECTION', withGoalConsent = false, immediateReviewFixture = false): Promise<ActiveFixture> {
     const signInCode = `t007-complete-${randomUUID()}`;
     const manager = await login(api, signInCode);
     const family = await createFamily(api, manager.token, signInCode);
@@ -270,8 +273,8 @@ export function registerCaregiverReviewCompleteFixture() {
     const goalConfirmed = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/goals`, headers: { ...commandHeaders(manager.token), 'if-match': `"case-v${saved.json().caseVersion}"` },
       payload: { operation: 'CONFIRM', goalId: goal.id, goalVersion: goal.version } });
     expect(goalConfirmed.statusCode, goalConfirmed.body).toBe(200);
-    const { release, publication, interventionCode } = isolatedPublication || initialDeadline === 'APPROVAL'
-      ? await publishFixtureRelease(initialDeadline === 'APPROVAL') : await (ordinaryPublication ??= publishFixtureRelease());
+    const { release, publication, interventionCode } = isolatedPublication || initialDeadline === 'APPROVAL' || immediateReviewFixture
+      ? await publishFixtureRelease(initialDeadline === 'APPROVAL', immediateReviewFixture) : await (ordinaryPublication ??= publishFixtureRelease());
     const protectiveExpiry = initialDeadline === 'PROTECTION'
       ? (await admin.query("SELECT to_char((clock_timestamp()+interval '20 seconds') AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS at")).rows[0].at
       : null;
