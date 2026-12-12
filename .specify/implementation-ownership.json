@@ -2999,6 +2999,19 @@
           "038-data-rights-request-intake"
         ]
       }
+    },
+    {
+      "id": "data-rights-own-confirmed-return-export-migration-096",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/096_data_rights_own_confirmed_return_export.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "038-data-rights-request-intake"
+        ]
+      }
     }
   ]
 }
