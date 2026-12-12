@@ -1927,6 +1927,10 @@
     ["Evidence Core schema (T012)","recorded_at is server-owned (NOT NULL DEFAULT now) on all three tables"],
     ["Evidence Core schema (T012)","source_kind reuses the Slice 1 provenance_source enum (no second taxonomy)"]
   ] },
+  "tests/db/family-memory-queue.test.ts": { "sourceSha256": "007ff1a6ab30c48df19910af017a81c5cc4650ef04897a335d86b1cbdf2003b4", "cases": [
+    ["A1001 Memory queue installation","grants only the isolated partition INSERT and RETURNING id, with no caller-supplied job outside scope"],
+    ["A1001 Memory queue installation","provisions a dedicated queue and leaves its partition inaccessible to the default producer"]
+  ] },
   "tests/db/family-memory.test.ts": { "sourceSha256": "acb49142c361f8c218e584d942559eab3750f038cc0639c7881da5986f061dd0", "cases": [
     ["Slice 34 Group A — concurrency and version consistency","admits exactly one generation and rejects a stale expected version"],
     ["Slice 34 Group A — concurrency and version consistency","serializes concurrent admissions behind the real owner lock order"],
@@ -2152,7 +2156,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "3e7ce131e9abed2dbe7100ddd795b187d6335ddac2c2b87ad1e922859f279ce9", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "6fd7c54b32945a34da837b8fa4fc43b3180d5e58bf2f73bd5b1f729f12da9735", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
@@ -2271,7 +2275,7 @@
     ["Slice 19 real PostgreSQL 18 + pgvector readiness","rejects invalid vector dimensions in the real database"],
     ["Slice 19 real PostgreSQL 18 + pgvector readiness","uses PostgreSQL major 18 with the exact installed pgvector version"]
   ] },
-  "tests/db/phase4-caregiver-checkin-storage.test.ts": { "sourceSha256": "a69bf15afc24c86987f95620e5eb4f0a670a77e62accab79b197875a4eb98c3c", "cases": [
+  "tests/db/phase4-caregiver-checkin-storage.test.ts": { "sourceSha256": "fb6324c3fa4ffd1818672d9c409463b4214b03dc8d6aef4679511dbb169ff441", "cases": [
     ["Phase 4 caregiver Checkin storage","binds authors and optional Tasks to the exact PlanVersion, Case and Family"],
     ["Phase 4 caregiver Checkin storage","clones the Safety insert fence to the actual PG18 dedicated queue partition"],
     ["Phase 4 caregiver Checkin storage","closes raw writer, private Safety consumers, credentials and role escape"],
@@ -4953,6 +4957,30 @@
     ["Slice 34 Group A — SQL reader policy currentness","refuses to release a locked result after the policy that authorized the read expires"],
     ["Slice 34 Group A — policy cutoff versus row-lock wait","refuses a purge whose row lock wait crosses the technical policy cutoff"]
   ] },
+  "tests/integration/family-memory-queue.test.ts": { "sourceSha256": "59342895f7ad783d01c6f336b4bb6357b6201007dfe24f99783816ec44242016", "cases": [
+    ["A1001 authorization at transaction settlement","rolls back when the original policy expires after receipt insertion with a allowed successor"],
+    ["A1001 authorization at transaction settlement","rolls back when the original policy expires after receipt insertion with a blocked"],
+    ["A1001 completion source shared with the queue transaction","supplies the persisted event and output refs for 'A2003 correction'"],
+    ["A1001 completion source shared with the queue transaction","supplies the persisted event and output refs for 'initial'"],
+    ["A1001 completion source shared with the queue transaction","supplies the persisted event and output refs for 'ordinary correction'"],
+    ["A1001 dedicated pg-boss producer","cleans up the exact predecessor for unknown sleep and preserves another Case generation"],
+    ["A1001 dedicated pg-boss producer","commits 'A2003 correction' with the source, audit, receipt and exact job in one transaction"],
+    ["A1001 dedicated pg-boss producer","commits 'initial false' with the source, audit, receipt and exact job in one transaction"],
+    ["A1001 dedicated pg-boss producer","commits 'initial true' with the source, audit, receipt and exact job in one transaction"],
+    ["A1001 dedicated pg-boss producer","commits 'ordinary correction' with the source, audit, receipt and exact job in one transaction"],
+    ["A1001 dedicated pg-boss producer","does not enqueue DECLINED without a dependent generation"],
+    ["A1001 dedicated pg-boss producer","does not enqueue NOT_APPLICABLE without a dependent generation"],
+    ["A1001 dedicated pg-boss producer","does not enqueue NOT_COLLECTED without a dependent generation"],
+    ["A1001 dedicated pg-boss producer","does not enqueue UNKNOWN without a dependent generation"],
+    ["A1001 queue failure boundaries","rolls back the complete A2003 handoff on invalidation and retries with the original key"],
+    ["A1001 queue failure boundaries","rolls back the complete A2003 handoff on missing equivalent and retries with the original key"],
+    ["A1001 queue failure boundaries","rolls back the complete A2003 handoff on private payload field and retries with the original key"],
+    ["A1001 queue failure boundaries","rolls back the complete A2003 handoff on queue write and retries with the original key"],
+    ["W-02 re-reads the same A2001 after a first-answer save failure and advances only on explicit caregiver intent"],
+    ["continues default HTTP and unscoped command execution when the Memory queue cannot insert"],
+    ["keeps a Safety-held A1001 out of the producer even in an authorized technical scope"],
+    ["serializes concurrent receipt reuse and rejects an old producer input after technical authorization ends"]
+  ] },
   "tests/integration/family-memory.test.ts": { "sourceSha256": "7998ae796641fb63685949179705f99da1c030c5887f781b606d8ed61f73a86a", "cases": [
     ["Slice 34 Group A — real A1001 owner source","advances the same Memory to the next generation after a lawful A1001 correction"],
     ["Slice 34 Group A — real A1001 owner source","binds Memory access to the current session and the exact authenticated actor"],
@@ -5559,7 +5587,7 @@
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","aligns the child confirmation query and optional Case version with the live route schema"]
   ] },
-  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "31982ad33dc88bb7f3f807919858fb559b6b23544d269440a0ce07092c1020db", "cases": [
+  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "728c13f76e4c44ec49c9ec20fb9ceb426cd080e1a99763dc83148e624840655f", "cases": [
     ["007 timestamp pattern integrity (S7-II-M02)","accepts a real success timestamp in both schemas"],
     ["007 timestamp pattern integrity (S7-II-M02)","detects a drifted pattern as non-equivalent"],
     ["007 timestamp pattern integrity (S7-II-M02)","drops pattern by default and keeps it with keepPatterns"],
@@ -5572,6 +5600,7 @@
     ["Caregiver RESUME_PLAN nextReview.dueAt timestamp pattern","preserves the frozen offset-aware pattern on the component and the public POST request branch"],
     ["Caregiver proposal reviewAt timestamp pattern","preserves the frozen offset-aware pattern only for the proposal request field"],
     ["Current confirmed return dueAt timestamp pattern","requires six UTC fraction digits only on the arranged response"],
+    ["Current confirmed return dueAt timestamp pattern","requires the same six UTC fraction digits on the scheduled Review entry"],
     ["OpenAPI semantic normalizer (T097)","a bad fixture that folds the true union is rejected by the comparator"],
     ["OpenAPI semantic normalizer (T097)","generated candidate AFFIRM response carries the fixed 192-char challenge"],
     ["OpenAPI semantic normalizer (T097)","generated candidate-decision is the frozen three-branch decision union"],
@@ -5722,7 +5751,7 @@
     ["Phase 4 caregiver command authorization","CASE_RECORD_EXECUTION reads the authenticated manager’s current compliance profile"],
     ["Phase 4 caregiver command authorization","CASE_SELECT_INTERVENTION reads the authenticated manager’s current compliance profile"]
   ] },
-  "tests/integration/phase4-caregiver-current-confirmed-return.test.ts": { "sourceSha256": "dc0df162e7afdc85900eb3ce3a8827ba3c8178045cd1afaeb14d8231f20786de", "cases": [
+  "tests/integration/phase4-caregiver-current-confirmed-return.test.ts": { "sourceSha256": "fd164a525e854e04c4bef62185926525ba734658099bb068c493ef3830239213", "cases": [
     ["T007 current confirmed caregiver return over TCP","NR1 reads an exact confirmed return from a fresh session with only the Case ID"],
     ["T007 current confirmed caregiver return over TCP","NR2 087→088 keeps the actual cancellation and never revives the old CONTINUE after real RESUME"],
     ["T007 current confirmed caregiver return over TCP","NR2 conceals a settled return after the Goal Consent is revoked by its owner"],
@@ -5799,6 +5828,17 @@
     ["T007 real network caregiver execution feedback","rolls back the entire report when idempotency_keys insertion fails"],
     ["T007 real network caregiver execution feedback","rolls back the real Safety command when related schedule suppression fails"]
   ] },
+  "tests/integration/phase4-caregiver-relogin.test.ts": { "sourceSha256": "ef87f0be68bd3ed6e4163dd246fb1b5541c59cf608d0dd25ac6b5382ef758243", "cases": [
+    ["T007 caregiver relogin execution and review over TCP","AP1 distinguishes a verified empty Task collection from an unavailable Plan"],
+    ["T007 caregiver relogin execution and review over TCP","AP1 rediscovers the actually activated Plan and exact Task after logging out and back in"],
+    ["T007 caregiver relogin execution and review over TCP","AP2 applies original Case and Consent disclosure and propagates real database failures"],
+    ["T007 caregiver relogin execution and review over TCP","AP2 keeps same-version NEEDS_REVIEW display and rejects stale feedback"],
+    ["T007 caregiver relogin execution and review over TCP","RE1 opens one DUE Review after the database clock reaches the persisted CONTINUE"],
+    ["T007 caregiver relogin execution and review over TCP","RE1 reads the settled return from Case ID, and opens the exact Plan before its due time"],
+    ["T007 caregiver relogin execution and review over TCP","RE2 hides the Review entry when a legacy Case-wide reservation still blocks OPEN"],
+    ["T007 caregiver relogin execution and review over TCP","RE2 rejects ambiguous selectors on both reads with the original error contract"],
+    ["T007 caregiver relogin execution and review over TCP","RE4 reads reservation states only with the current signed Case and Plan scope"]
+  ] },
   "tests/integration/phase4-caregiver-review-complete-openapi.test.ts": { "sourceSha256": "748c56ae2381f15e9ca58df0ebc0415762e19d78e0c8dd3ae7a3d59a6c7b0a09", "cases": [
     ["T007 Complete exact additive OpenAPI contract","compares actual registered Fastify Zod bodies/responses/query with the generated contract"],
     ["T007 Complete exact additive OpenAPI contract","preserves the entire original OPEN contract and accepts only the frozen completion/history delta"],
@@ -5818,7 +5858,7 @@
     ["T007 Complete exact additive OpenAPI contract","rejects wrong completion version"],
     ["T007 Complete exact additive OpenAPI contract","rejects wrong resume source revision"]
   ] },
-  "tests/integration/phase4-caregiver-review-complete.test.ts": { "sourceSha256": "64e3c48a9aa9c869fd5da9ecc9ef98a9a8949fff74e5b9b2023b887502fd2c8c", "cases": [
+  "tests/integration/phase4-caregiver-review-complete.test.ts": { "sourceSha256": "9549f5fda91c1579663d4eb568555f54a47a8c7cb027ebe951554e520387d92d", "cases": [
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01 Case G/H/J retains insufficient execution, burden and adverse feedback, and blocks unsupported CONTINUE"],
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01 commits ADJUST_PLAN and exact version-2 history, preserving OPEN and old receipts"],
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01 commits CONTINUE and exact version-2 history, preserving OPEN and old receipts"],
