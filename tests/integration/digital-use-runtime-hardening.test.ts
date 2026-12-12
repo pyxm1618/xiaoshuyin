@@ -2601,6 +2601,7 @@ describe('T1218 Digital Use runtime hardening', () => {
     let proofFault: Partial<Record<Asset, (proof: Record<string, unknown>) => unknown>> = {};
     let selectionReads = 0;
     let changeOnFinalSelection: (() => void) | undefined;
+    let changeAfterFinalSelection: { stage: 'load' | 'proof'; run: () => void } | undefined;
     let beforeFirstProof: (() => Promise<void>) | undefined;
     const provider = {
       async resolveCurrentAssetReferences(scope: { asset: Asset }) {
@@ -2612,7 +2613,9 @@ describe('T1218 Digital Use runtime hardening', () => {
       },
       async loadAssets(reference: typeof examples.reference) {
         const fault = loadFault[reference.asset];
-        return fault ? fault(reference) : source.loadAssets(reference);
+        const loaded = await (fault ? fault(reference) : source.loadAssets(reference));
+        if (selectionReads === 2 && changeAfterFinalSelection?.stage === 'load') changeAfterFinalSelection.run();
+        return loaded;
       },
       async resolveCurrentPublication(binding: Omit<typeof examples.reference, 'templateVersion'>) {
         if (!assets.some(({ reference: { templateVersion: _templateVersion, ...known } }) =>
@@ -2641,6 +2644,7 @@ describe('T1218 Digital Use runtime hardening', () => {
           effectiveTo: null,
         };
         const fault = proofFault[binding.asset];
+        if (selectionReads === 2 && changeAfterFinalSelection?.stage === 'proof') changeAfterFinalSelection.run();
         return fault ? fault(proof) : proof;
       },
     };
@@ -2778,6 +2782,22 @@ describe('T1218 Digital Use runtime hardening', () => {
           proofFault = {};
           expect(selectionReads).toBe(2);
           await expectAsset(current);
+        }
+        for (const stage of ['load', 'proof'] as const) {
+          for (const selection of [[], [current.reference, old.reference], [old.reference]]) {
+            selectionReads = 0;
+            changeAfterFinalSelection = {
+              stage,
+              run: () => { selectionFault[asset] = () => selection; },
+            };
+            await expectStale(asset);
+            changeAfterFinalSelection = undefined;
+            if (selection.length === 1) await expectAsset(old);
+            else await expectStale(asset);
+            await expectAsset(other);
+            selectionFault = {};
+            await expectAsset(current);
+          }
         }
       }
       expect(await snapshot()).toEqual(before);

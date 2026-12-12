@@ -251,6 +251,16 @@ async function resolveStaticProfessionalAsset<Payload>(
       binding
     );
     signal.throwIfAborted();
+    if (expected) {
+      // Take the final selection after the awaited content and proof reads.
+      const current = z.tuple([StaticProfessionalAssetReference]).safeParse(
+        await source.resolveCurrentAssetReferences(scope, signal)
+      );
+      signal.throwIfAborted();
+      if (!current.success || !sameStaticProfessionalReference(reference, current.data[0])) {
+        staticProfessionalContentUnavailable();
+      }
+    }
     return { reference, payload, proof };
   }
 
