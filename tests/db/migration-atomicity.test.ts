@@ -200,6 +200,25 @@ const VOLUNTARY_PLAN_DEFINERS: typeof REVIEW_COMPLETION_DEFINERS = {
 
 const currentConfirmedReturnMigration = '088_phase4_caregiver_current_confirmed_return.sql';
 const currentConfirmedReturnReader = 'app.read_caregiver_current_confirmed_return';
+const familyMemoryQueueMigration = '090_family_memory_a1001_queue.sql';
+const familyMemoryQueueDefiners: Record<string, Pick<SecurityDefinerRow, 'signature' | 'result_type' | 'volatility'>> = {
+  'app.family_memory_a1001_scope_ok': {
+    signature: 'uuid, uuid, uuid, uuid', result_type: 'boolean', volatility: 's',
+  },
+  'app.prepare_family_memory_a1001_job': {
+    signature: 'uuid, uuid, uuid, uuid, uuid, text, integer, jsonb',
+    result_type: 'TABLE(assertion_id uuid, kind text, job_key text)', volatility: 'v',
+  },
+  'app.family_memory_a1001_job_ok': {
+    signature: 'jsonb, text', result_type: 'boolean', volatility: 'v',
+  },
+  'app.family_memory_a1001_job_equivalent': {
+    signature: 'jsonb, text', result_type: 'boolean', volatility: 'v',
+  },
+  'app.check_family_memory_a1001_release': {
+    signature: '', result_type: 'trigger', volatility: 'v',
+  },
+};
 
 function finding15SearchPath(row: SecurityDefinerRow): string | undefined {
   const entry = (row.proconfig ?? []).find((value) => value.startsWith('search_path='));
@@ -483,6 +502,16 @@ async function assertFinding15SecurityDefinerPosture(
     expectedDefiners[currentConfirmedReturnReader] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
   }
 
+  const { rows: [{ applied: familyMemoryQueueApplied }] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    [familyMemoryQueueMigration],
+  );
+  if (familyMemoryQueueApplied) {
+    for (const name of Object.keys(familyMemoryQueueDefiners)) {
+      expectedDefiners[name] = { searchPath: 'pg_catalog, pg_temp', appExecute: false };
+    }
+  }
+
   const actualKeys = rows
     .map((row) => `${row.schema_name}.${row.proname}`)
     .sort();
@@ -491,6 +520,8 @@ async function assertFinding15SecurityDefinerPosture(
   for (const row of rows) {
     const key = `${row.schema_name}.${row.proname}`;
     const expected = expectedDefiners[key]!;
+    const queueDefiner = familyMemoryQueueDefiners[key];
+    if (queueDefiner) expect(row).toMatchObject(queueDefiner);
     const review = REVIEW_DEFINERS[key];
     if (review) {
       expect(row).toMatchObject({
@@ -746,7 +777,7 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
     // transition is verified separately; it cannot precede its required 073.
     const openOnlyFiles = repoMigrationFiles.filter(filename =>
       filename !== phase4ReviewCompletionMigrationFile && filename !== phase4VoluntaryPlanMigrationFile &&
-      filename !== currentConfirmedReturnMigration);
+      filename !== currentConfirmedReturnMigration && filename !== familyMemoryQueueMigration);
     for (const filename of openOnlyFiles) {
       copyFileSync(join(MIGRATIONS_DIR, filename), join(openOnly, filename));
     }
@@ -794,7 +825,7 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
     const predecessor = createTempMigrationDir();
     const completeOnly = createTempMigrationDir();
     const completeOnlyFiles = repoMigrationFiles.filter(filename =>
-      filename !== phase4VoluntaryPlanMigrationFile && filename !== currentConfirmedReturnMigration);
+      filename !== phase4VoluntaryPlanMigrationFile && filename !== currentConfirmedReturnMigration && filename !== familyMemoryQueueMigration);
     const beforeFiles = completeOnlyFiles.filter(filename => filename !== phase4ReviewCompletionMigrationFile);
     for (const filename of completeOnlyFiles) copyFileSync(join(MIGRATIONS_DIR, filename), join(completeOnly, filename));
     for (const filename of beforeFiles) copyFileSync(join(MIGRATIONS_DIR, filename), join(predecessor, filename));

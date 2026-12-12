@@ -2147,7 +2147,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "635a908b143a974e74735fd28a813a1037aa9bfb1a88ecc7f9acbd5b6a6c94e2", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "2231394cb84736f5c92518d162614f46cf839eea6a928131234cb66b03cd4c40", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
     ["Migration Execution Atomicity (E1 Finding #16)","deterministic metadata registration failure through real production runner rolls back DDL completely"],
@@ -4934,7 +4934,9 @@
     ["Slice 34 Group A — SQL reader policy currentness","refuses to release a locked result after the policy that authorized the read expires"],
     ["Slice 34 Group A — policy cutoff versus row-lock wait","refuses a purge whose row lock wait crosses the technical policy cutoff"]
   ] },
-  "tests/integration/family-memory-queue.test.ts": { "sourceSha256": "ef2e4faa791f12b147bc39f4ab3721bc5efddf22612c035405c44a539ddb900f", "cases": [
+  "tests/integration/family-memory-queue.test.ts": { "sourceSha256": "59342895f7ad783d01c6f336b4bb6357b6201007dfe24f99783816ec44242016", "cases": [
+    ["A1001 authorization at transaction settlement","rolls back when the original policy expires after receipt insertion with a allowed successor"],
+    ["A1001 authorization at transaction settlement","rolls back when the original policy expires after receipt insertion with a blocked"],
     ["A1001 completion source shared with the queue transaction","supplies the persisted event and output refs for 'A2003 correction'"],
     ["A1001 completion source shared with the queue transaction","supplies the persisted event and output refs for 'initial'"],
     ["A1001 completion source shared with the queue transaction","supplies the persisted event and output refs for 'ordinary correction'"],

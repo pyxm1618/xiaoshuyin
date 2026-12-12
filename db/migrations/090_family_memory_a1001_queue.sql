@@ -86,14 +86,16 @@ $function$;
 CREATE FUNCTION app.family_memory_a1001_job_key(
   p_event_id uuid, p_assertion_id uuid, p_family_id uuid, p_case_id uuid,
   p_actor_account_id uuid, p_reporter_person_id uuid, p_target_person_id uuid,
-  p_package_version text, p_node_revision integer, p_kind text
+  p_package_version text, p_node_revision integer, p_kind text,
+  p_policy_from timestamptz, p_policy_until timestamptz
 ) RETURNS text
-LANGUAGE sql IMMUTABLE STRICT
+LANGUAGE sql IMMUTABLE
 SET search_path = pg_catalog, pg_temp
 AS $function$
   SELECT encode(sha256(convert_to(jsonb_build_array(
     'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL:v1', p_event_id, p_assertion_id, p_family_id, p_case_id,
-    p_actor_account_id, p_reporter_person_id, p_target_person_id, p_package_version, p_node_revision, p_kind
+    p_actor_account_id, p_reporter_person_id, p_target_person_id, p_package_version, p_node_revision, p_kind,
+    extract(epoch FROM p_policy_from), extract(epoch FROM p_policy_until)
   )::text, 'UTF8')), 'hex')
 $function$;
 
@@ -110,6 +112,8 @@ DECLARE
   memory_id_for_scope uuid;
   affected_count integer;
   rechecked_at timestamptz;
+  policy_from timestamptz;
+  policy_until timestamptz;
 BEGIN
   SELECT * INTO scope_row FROM app.family_memory_a1001_technical_scopes t
    WHERE (t.family_id, t.case_id, t.actor_account_id, t.reporter_person_id, t.target_person_id)
@@ -168,7 +172,8 @@ BEGIN
     RAISE EXCEPTION 'FAMILY_MEMORY_A1001_POLICY_BUSY' USING ERRCODE = '55P03';
   END IF;
   rechecked_at := clock_timestamp();
-  PERFORM app.family_memory_policy_window(rechecked_at, p_target_person_id);
+  SELECT w.effective_from, w.effective_until INTO STRICT policy_from, policy_until
+    FROM app.family_memory_policy_window(rechecked_at, p_target_person_id) w;
   IF NOT EXISTS (SELECT 1 FROM app.family_memory_a1001_source(p_event_id, source_row.assertion_id)) THEN
     RAISE EXCEPTION 'FAMILY_MEMORY_A1001_SOURCE_STALE' USING ERRCODE = '42501';
   END IF;
@@ -204,7 +209,7 @@ BEGIN
   assertion_id := source_row.assertion_id;
   job_key := app.family_memory_a1001_job_key(
     p_event_id, assertion_id, p_family_id, p_case_id, p_actor_account_id, public.app_person_id(),
-    p_target_person_id, p_package_version, p_node_revision, kind
+    p_target_person_id, p_package_version, p_node_revision, kind, policy_from, policy_until
   );
   RETURN NEXT;
 END
@@ -212,7 +217,9 @@ $function$;
 
 REVOKE ALL ON FUNCTION app.family_memory_a1001_scope_ok(uuid, uuid, uuid, uuid) FROM PUBLIC, xiaoshuyin_app;
 REVOKE ALL ON FUNCTION app.family_memory_a1001_source(uuid, uuid) FROM PUBLIC, xiaoshuyin_app;
-REVOKE ALL ON FUNCTION app.family_memory_a1001_job_key(uuid, uuid, uuid, uuid, uuid, uuid, uuid, text, integer, text)
+REVOKE ALL ON FUNCTION app.family_memory_a1001_job_key(
+  uuid, uuid, uuid, uuid, uuid, uuid, uuid, text, integer, text, timestamptz, timestamptz
+)
   FROM PUBLIC, xiaoshuyin_app;
 REVOKE ALL ON FUNCTION app.prepare_family_memory_a1001_job(uuid, uuid, uuid, uuid, uuid, text, integer, jsonb)
   FROM PUBLIC, xiaoshuyin_app;
@@ -242,6 +249,8 @@ DECLARE
   source_row record;
   job_kind text;
   affected boolean;
+  policy_from timestamptz;
+  policy_until timestamptz;
 BEGIN
   IF jsonb_typeof(p_payload) IS DISTINCT FROM 'object'
      OR p_payload - ARRAY['kind','eventId','assertionId'] <> '{}'::jsonb
@@ -260,7 +269,8 @@ BEGIN
     RETURN false;
   END IF;
 
-  PERFORM app.family_memory_policy_window(clock_timestamp(), source_row.target_person_id);
+  SELECT w.effective_from, w.effective_until INTO STRICT policy_from, policy_until
+    FROM app.family_memory_policy_window(clock_timestamp(), source_row.target_person_id) w;
   SELECT EXISTS (
     SELECT 1 FROM public.derived_memories m
       JOIN public.memory_source_links l ON (l.memory_id, l.version) = (m.memory_id, m.version)
@@ -293,7 +303,8 @@ BEGIN
      AND p_key = app.family_memory_a1001_job_key(
           (p_payload->>'eventId')::uuid, source_row.assertion_id, source_row.family_id,
           source_row.case_id, source_row.actor_account_id, public.app_person_id(),
-          source_row.target_person_id, source_row.package_version, source_row.node_revision, job_kind
+          source_row.target_person_id, source_row.package_version, source_row.node_revision, job_kind,
+          policy_from, policy_until
         );
 END
 $function$;
@@ -326,6 +337,22 @@ $function$;
 REVOKE ALL ON FUNCTION app.family_memory_a1001_job_ok(jsonb, text) FROM PUBLIC, xiaoshuyin_app;
 REVOKE ALL ON FUNCTION app.family_memory_a1001_job_equivalent(jsonb, text) FROM PUBLIC, xiaoshuyin_app;
 
+-- The job key binds the original policy window. Recheck it during settlement
+-- after the producer and the receipt have both run. A successor ALLOW window
+-- cannot carry forward work prepared under the expired decision.
+CREATE FUNCTION app.check_family_memory_a1001_release() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $function$
+BEGIN
+  IF app.family_memory_a1001_job_ok(NEW.data, NEW.singleton_key) IS DISTINCT FROM true THEN
+    RAISE EXCEPTION 'FAMILY_MEMORY_A1001_RELEASE_STALE' USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NULL;
+END
+$function$;
+REVOKE ALL ON FUNCTION app.check_family_memory_a1001_release() FROM PUBLIC, xiaoshuyin_app;
+
 DO $policies$
 DECLARE
   job_partition name;
@@ -338,6 +365,11 @@ BEGIN
     USING (name = 'family-memory-a1001' AND has_function_privilege(
       current_user, 'app.prepare_family_memory_a1001_job(uuid,uuid,uuid,uuid,uuid,text,integer,jsonb)', 'EXECUTE'));
 
+  EXECUTE format(
+    'CREATE CONSTRAINT TRIGGER family_memory_a1001_release
+       AFTER INSERT ON pgboss.%I DEFERRABLE INITIALLY DEFERRED
+       FOR EACH ROW EXECUTE FUNCTION app.check_family_memory_a1001_release()', job_partition
+  );
   EXECUTE format(
     'CREATE POLICY family_memory_a1001_return_id ON pgboss.%I FOR SELECT TO xiaoshuyin_app
      USING (name = ''family-memory-a1001'' AND app.family_memory_a1001_job_ok(data, singleton_key))',

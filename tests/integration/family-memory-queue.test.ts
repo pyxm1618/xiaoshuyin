@@ -614,3 +614,99 @@ it('keeps a Safety-held A1001 out of the producer even in an authorized technica
   expect(producerCalls).toBe(0);
   expect(await memoryJobs(fixture.caseId)).toEqual([]);
 });
+
+describe('A1001 authorization at transaction settlement', () => {
+  it.each(['blocked', 'allowed successor'] as const)(
+    'rolls back when the original policy expires after receipt insertion with a %s',
+    async (successor) => {
+      const label = successor.replaceAll(' ', '-');
+      const fixture = await prepareCorrection(`queue-commit-${label}`, true);
+      const unrelated = await prepareScene(`queue-commit-unrelated-${label}`);
+      await authorizeProducer(fixture);
+      await admitFamilyMemoryFromA1001(memoryRequest(fixture));
+      const command = await makeA1001Command(fixture, a1001ResponseForTest(true));
+      const before = await readCommandPersistence(fixture, command.idempotencyKey);
+      const { rows: [clock] } = await admin.query<{ cutoff: Date }>(
+        "SELECT clock_timestamp() + interval '1.5 seconds' AS cutoff",
+      );
+      const cutoff = clock!.cutoff;
+      await publishFamilyMemoryTechnicalPolicy(migrator, {
+        effectiveFrom: cutoff,
+        ...(successor === 'blocked' ? { policyOverrides: { generatedContentLabelRule: 'REQUIRED' } } : {}),
+      });
+      const barrier = await admin.connect();
+      const lockKey = randomUUID();
+      try {
+        await barrier.query('SELECT pg_advisory_lock(hashtextextended($1, 0))', [lockKey]);
+        await admin.query(`
+          CREATE FUNCTION app.test_a1001_settlement_pause() RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN
+            IF NEW.idempotency_key = '${command.idempotencyKey}' THEN
+              PERFORM pg_advisory_xact_lock(hashtextextended('${lockKey}', 0));
+            END IF;
+            RETURN NEW;
+          END $$;
+          CREATE TRIGGER test_a1001_settlement_pause AFTER INSERT ON public.idempotency_keys
+          FOR EACH ROW EXECUTE FUNCTION app.test_a1001_settlement_pause()
+        `);
+        try {
+          let backend: number | undefined;
+          const completing = completeDigitalUseNodeResponse(appPool, command, {
+            a1001CompletionProducer: async (client, tx, source) => {
+              await produceA1001FamilyMemory(client, tx, source);
+              const { rows: [state] } = await client.query<{ pid: number; before_cutoff: boolean }>(
+                'SELECT pg_backend_pid() AS pid, clock_timestamp() < $1 AS before_cutoff',
+                [cutoff],
+              );
+              expect(state?.before_cutoff).toBe(true);
+              backend = state!.pid;
+            },
+          }).then(() => null, (error: unknown) => error);
+          let suspended = false;
+          try {
+            for (let attempt = 0; attempt < 100; attempt++) {
+              const { rows: [wait] } = await admin.query<{ blocked: boolean }>(
+                `SELECT EXISTS (
+                  SELECT 1 FROM pg_locks WHERE pid = $1 AND locktype = 'advisory' AND NOT granted
+                ) AS blocked`, [backend ?? null],
+              );
+              if (wait?.blocked) { suspended = true; break; }
+              await new Promise((resolve) => setTimeout(resolve, 15));
+            }
+            expect(suspended).toBe(true);
+            expect(await readCommandPersistence(fixture, command.idempotencyKey)).toEqual(before);
+            expect(await memoryJobs(fixture.caseId)).toEqual([]);
+            await barrier.query("SELECT pg_sleep_until($1::timestamptz + interval '20 milliseconds')", [cutoff]);
+          } finally {
+            await barrier.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [lockKey]);
+          }
+          expect(await completing).toMatchObject({
+            query: 'commit',
+            cause: {
+              code: 'P0001',
+              message: successor === 'blocked' ? 'FAMILY_MEMORY_POLICY_BLOCKED' : 'FAMILY_MEMORY_A1001_RELEASE_STALE',
+            },
+          });
+        } finally {
+          await admin.query('DROP TRIGGER test_a1001_settlement_pause ON public.idempotency_keys');
+          await admin.query('DROP FUNCTION app.test_a1001_settlement_pause()');
+        }
+      } finally {
+        barrier.release();
+      }
+
+      expect(await readCommandPersistence(fixture, command.idempotencyKey)).toEqual(before);
+      expect(await memoryJobs(fixture.caseId)).toEqual([]);
+      expect((await admin.query('SELECT state FROM derived_memories WHERE case_id = $1', [fixture.caseId])).rows)
+        .toEqual([{ state: 'CURRENT' }]);
+      expect((await respondOverHttp(unrelated, 'A1001', a1001ResponseForTest(false))).currentNode?.nodeCode)
+        .toBe('01002');
+      expect(await memoryJobs(unrelated.caseId)).toEqual([]);
+      if (successor === 'blocked') await publishFamilyMemoryTechnicalPolicy(migrator);
+      const retry = await completeDigitalUseNodeResponse(appPool, command, producerOptions);
+      expect(retry.currentNode?.nodeCode).toBe('A2003');
+      expect((await readCommandPersistence(fixture, command.idempotencyKey)).receipts).toBe(1);
+      expect(await memoryJobs(fixture.caseId)).toMatchObject([{ data: { kind: 'REBUILD' } }]);
+    },
+  );
+});
