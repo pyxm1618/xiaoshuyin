@@ -614,7 +614,22 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
       }
       await tx.query('COMMIT');
     } finally { await tx.query('ROLLBACK'); tx.release(); }
-    const original = await open(f); const before = await effects(f); const independent = await independentEffects(f);
+    const first = await open(f);
+    const continued = await mutate(f, completeBody(f, first.review, 'CONTINUE'), headers(f, first.review.caseVersion));
+    expect(continued.statusCode, continued.body).toBe(200);
+    const withStreamReviews = await independentEffects(f);
+    expect(withStreamReviews.streamReviews.filter((row: { completed_at: string | null }) => row.completed_at === null)
+      .map((row: { review_scope: string }) => row.review_scope).sort()).toEqual(['FAMILY_ALLIANCE_TARGET_LIST', 'PHONE_USE_CONTRACT']);
+    const beforeEntry = await effects(f);
+    const entry = await request({ url: `/api/v1/cases/${f.caseId}/followups?view=CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY`,
+      headers: auth(f.manager.token) });
+    expect(entry.statusCode, entry.body).toBe(200);
+    expect(entry.json()).toMatchObject({ state: 'SCHEDULED', planVersionId: f.plan.id });
+    expect(await effects(f)).toEqual(beforeEntry);
+    expect(await independentEffects(f)).toEqual(withStreamReviews);
+
+    const original = await open(f, continued.json().caseVersion);
+    const before = await effects(f); const independent = await independentEffects(f);
     expect(before.goals).toHaveLength(2); expect(before.goals[0]).toMatchObject({ version: 1, lifecycle_status: 'SUPERSEDED', confirmation_state: 'UNCONFIRMED' });
     const body = completeBody(f, original.review, 'REASSESS'); const h = headers(f, original.review.caseVersion);
     for (const row of independent.streamReviews) {
@@ -631,7 +646,7 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
     expect(after.interventions[0]).toEqual({ ...before.interventions[0], review_state: 'NEEDS_REVIEW' });
     expect(await independentEffects(f)).toEqual(independent);
     expect(await effects(foreign)).toEqual(foreignBefore); expect(await independentEffects(foreign)).toEqual(foreignIndependent);
-    const proof = after.proofs.find((p: any) => p.operation === 'CASE_COMPLETE_REVIEW');
+    const proof = after.proofs.find((p: any) => p.operation === 'CASE_COMPLETE_REVIEW' && p.action === 'REASSESS');
     expect(proof.effects.map((e: any) => e.type).sort()).toEqual(['FORMULATION', 'GOAL', 'INTERVENTION_INSTANCE', 'PLAN_VERSION', 'TASK']);
     const goalAudit = after.audits.find((a: any) => a.event_type === 'GOAL_REVIEW_STATE_CHANGED');
     expect(goalAudit.metadata).toMatchObject({ goalId: f.plan.goal.goal.id, goalVersion: 2,

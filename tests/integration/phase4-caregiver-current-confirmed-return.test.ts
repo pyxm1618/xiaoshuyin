@@ -13,15 +13,24 @@ describe('T007 current confirmed caregiver return over TCP', () => {
 
   const view = 'CURRENT_CONFIRMED_RETURN';
   const unavailable = { view, state: 'UNAVAILABLE' };
+  const reviewEntryView = 'CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY';
+  const noReviewEntry = { view: reviewEntryView, state: 'UNAVAILABLE' };
   const url = (caseId: string, query = `?view=${view}`) => `/api/v1/cases/${caseId}/followups${query}`;
 
-  async function expectRead(f: ActiveFixture, body: object, status = 200, token = f.manager.token, caseId = f.caseId) {
+  async function expectRead(f: ActiveFixture, body: { state?: string; [field: string]: unknown }, status = 200, token = f.manager.token, caseId = f.caseId) {
     const before = await effects(f);
     const independentBefore = await fixture.independentEffects(f);
     const current = await request({ url: url(caseId), headers: auth(token) });
     expect(current.statusCode, current.body).toBe(status);
     expect(current.json()).toEqual(body);
+    const reviewEntry = await request({ url: url(caseId, `?view=${reviewEntryView}`), headers: auth(token) });
+    expect(reviewEntry.statusCode, reviewEntry.body).toBe(status);
+    expect(reviewEntry.json()).toEqual(status !== 200 ? body : body.state === 'SCHEDULED'
+      ? { ...body, view: reviewEntryView, planVersionId: f.plan.id }
+      : noReviewEntry);
     if (status === 200) {
+      expect(reviewEntry.headers.etag).toBe(current.headers.etag);
+      expect(reviewEntry.headers['cache-control']).toBe('no-store');
       expect(current.headers.etag).toBe(`"case-v${before.kase.version}"`);
       expect(current.headers['cache-control']).toBe('no-store');
     }
@@ -112,6 +121,12 @@ describe('T007 current confirmed caregiver return over TCP', () => {
     });
     const away = await switchTo(target, f.caseId, kept.caseVersion);
     expect(away.statusCode, away.body).toBe(200);
+    const expectNoActivePlan = async () => {
+      const tasks = await request({ url: `/api/v1/cases/${f.caseId}/tasks?view=CURRENT_CAREGIVER_PLAN`, headers: auth(f.manager.token) });
+      expect(tasks.statusCode, tasks.body).toBe(200);
+      expect(tasks.json()).toEqual({ view: 'CURRENT_CAREGIVER_PLAN', state: 'UNAVAILABLE' });
+    };
+    await expectNoActivePlan();
     await expectRead(f, { ...kept.arrangement, state: 'CANCELLED' });
     const back = await switchTo(f.caseId, target, away.json().primary.version);
     expect(back.statusCode, back.body).toBe(200);
@@ -123,6 +138,7 @@ describe('T007 current confirmed caregiver return over TCP', () => {
       headers: headers(f, next.caseVersion), payload: { reason: 'USER_WITHDREW' },
     });
     expect(closed.statusCode, closed.body).toBe(200);
+    await expectNoActivePlan();
     await expectRead(f, { ...next.arrangement, state: 'CANCELLED' });
     const read = await followups(f);
     expect(read.statusCode, read.body).toBe(200);
@@ -161,6 +177,13 @@ describe('T007 current confirmed caregiver return over TCP', () => {
     expect(activated.statusCode, activated.body).toBe(200);
     expect(activated.json().status).toBe('ACTIVE');
     await expectRead(f, unavailable);
+    const newTasks = await request({ url: `/api/v1/cases/${f.caseId}/tasks?view=CURRENT_CAREGIVER_PLAN`, headers: auth(f.manager.token) });
+    expect(newTasks.statusCode, newTasks.body).toBe(200);
+    expect(newTasks.json()).toMatchObject({ state: 'AVAILABLE', planVersionId: successor.id, checkins: [] });
+    const taskFacts = await effects(f);
+    expect(newTasks.json().items.map((task: { id: string }) => task.id))
+      .toEqual(taskFacts.tasks.filter((task: { plan_version_id: string }) => task.plan_version_id === successor.id)
+        .map((task: { id: string }) => task.id));
     expect((await followups(f)).json().items.at(-1)).toMatchObject({ status: 'CANCELLED', reviewAt: kept.arrangement.dueAt });
   });
 
@@ -224,6 +247,9 @@ describe('T007 current confirmed caregiver return over TCP', () => {
     });
     const held = await effects(f);
     expect(held.kase.status).toBe('SAFETY_HOLD');
+    const tasks = await request({ url: `/api/v1/cases/${f.caseId}/tasks?view=CURRENT_CAREGIVER_PLAN`, headers: auth(f.manager.token) });
+    expect(tasks.statusCode, tasks.body).toBe(200);
+    expect(tasks.json()).toEqual({ view: 'CURRENT_CAREGIVER_PLAN', state: 'UNAVAILABLE' });
     expect(held.schedules.at(-1)).toMatchObject({ status: 'CANCELLED', cancelled_at: expect.any(String) });
     await expectRead(f, { ...kept.arrangement, state: 'CANCELLED' });
   });
@@ -255,6 +281,12 @@ describe('T007 current confirmed caregiver return over TCP', () => {
     const cancelled = await read(returnPath);
     expect(cancelled.statusCode, cancelled.body).toBe(200);
     expect(cancelled.json()).toEqual({ ...scheduled.json(), state: 'CANCELLED' });
+    const entryWhilePaused = await read(url(family.caseId, `?view=${reviewEntryView}`));
+    expect(entryWhilePaused.statusCode, entryWhilePaused.body).toBe(200);
+    expect(entryWhilePaused.json()).toEqual(noReviewEntry);
+    const tasksWhilePaused = await read(`/api/v1/cases/${family.caseId}/tasks?view=CURRENT_CAREGIVER_PLAN`);
+    expect(tasksWhilePaused.statusCode, tasksWhilePaused.body).toBe(200);
+    expect(tasksWhilePaused.json()).toEqual({ view: 'CURRENT_CAREGIVER_PLAN', state: 'UNAVAILABLE' });
     expect(await effects(family)).toEqual(pausedFacts);
 
     const dueAt = new Date(Date.now() + 9 * 86400000).toISOString();
@@ -278,6 +310,9 @@ describe('T007 current confirmed caregiver return over TCP', () => {
     const current = await read(returnPath);
     expect(current.statusCode, current.body).toBe(200);
     expect(current.json()).toEqual({ view: 'CURRENT_CONFIRMED_RETURN', state: 'UNAVAILABLE' });
+    const entryAfterResume = await read(url(family.caseId, `?view=${reviewEntryView}`));
+    expect(entryAfterResume.statusCode, entryAfterResume.body).toBe(200);
+    expect(entryAfterResume.json()).toEqual(noReviewEntry);
     const voluntary = await read(`/api/v1/cases/${family.caseId}/reviews?view=VOLUNTARY_PAUSE`);
     expect(voluntary.statusCode, voluntary.body).toBe(200);
     expect(voluntary.json()).toMatchObject({ state: 'AVAILABLE', planStatus: 'ACTIVE',

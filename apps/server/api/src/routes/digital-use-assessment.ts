@@ -9,7 +9,8 @@
  * authority is resolved server-side; request bodies contain only the frozen
  * optimistic-concurrency tokens and structured user response.
  */
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import { Readable } from 'node:stream';
+import { errorCodes, type FastifyInstance, type FastifyReply } from 'fastify';
 import type pg from 'pg';
 import { z } from 'zod';
 import {
@@ -35,6 +36,29 @@ import {
 } from '../services/digital-use-assessment.js';
 import { completeDigitalUseNodeResponse } from '../services/digital-use-node-response.js';
 import type { ProfessionalReviewContentProvider } from '../services/digital-use-review-professional-content.js';
+
+const A3112_BODY_LIMIT = 8 * 1024 * 1024;
+
+function limitSceneResponseBody(payload: Readable, limit: number) {
+  const bounded = Object.assign(Readable.from(chunks(), { objectMode: false }), {
+    receivedEncodedLength: 0,
+  });
+
+  async function* chunks(): AsyncGenerator<Buffer> {
+    // Fastify must be able to send a 413 before closing the connection. A
+    // normal async iterator would destroy the incoming socket on early exit.
+    for await (const chunk of payload.iterator({ destroyOnReturn: false })) {
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      bounded.receivedEncodedLength += bytes.length;
+      if (bounded.receivedEncodedLength > limit) {
+        throw new errorCodes.FST_ERR_CTP_BODY_TOO_LARGE();
+      }
+      yield bytes;
+    }
+  }
+
+  return bounded;
+}
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -220,6 +244,25 @@ export function registerDigitalUseAssessmentRoutes(
     '/api/v1/cases/:id/scene/nodes/:nodeCode/responses',
     {
       onRequest: app.authenticate,
+      bodyLimit: A3112_BODY_LIMIT,
+      preParsing(req, reply, payload, done) {
+        const params = req.params as { nodeCode: string };
+        if (params.nodeCode === 'A3112') return done();
+
+        const mediaType = req.mediaType;
+        if (!mediaType || !app.hasContentTypeParser(mediaType)) {
+          // Let the default parser handle missing and unsupported media types.
+          return done();
+        }
+
+        const ordinaryLimit = app.initialConfig.bodyLimit ?? 1024 * 1024;
+        if (Number(req.headers['content-length']) > ordinaryLimit) {
+          reply.header('connection', 'close');
+          return done(new errorCodes.FST_ERR_CTP_BODY_TOO_LARGE());
+        }
+
+        return done(null, limitSceneResponseBody(payload as Readable, ordinaryLimit));
+      },
       schema: {
         operationId: 'completeDigitalUseSceneNode',
         summary: 'Record one structured response for the current Digital Use node',

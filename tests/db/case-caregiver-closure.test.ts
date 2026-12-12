@@ -20,8 +20,14 @@ it('registers a protected closure fact with no raw runtime read or write privile
   const result = await runtime.query(`SELECT
     has_table_privilege(current_user, 'app.case_caregiver_closures', 'SELECT') AS can_read,
     has_table_privilege(current_user, 'app.case_caregiver_closures', 'INSERT,UPDATE,DELETE') AS can_write,
-    (SELECT relforcerowsecurity FROM pg_class WHERE oid = 'app.case_caregiver_closures'::regclass) AS force_rls`);
-  expect(result.rows).toEqual([{ can_read: false, can_write: false, force_rls: true }]);
+    (SELECT relforcerowsecurity FROM pg_class WHERE oid = 'app.case_caregiver_closures'::regclass) AS force_rls,
+    current_user AS role,
+    has_table_privilege(current_user, 'public.case_events', 'SELECT') AS can_read_events,
+    (SELECT relrowsecurity AND relforcerowsecurity AND pg_get_userbyid(relowner) <> current_user
+       FROM pg_class WHERE oid = 'public.case_events'::regclass) AS events_rls`);
+  expect(result.rows).toEqual([{
+    can_read: false, can_write: false, force_rls: true, role: 'xiaoshuyin_app', can_read_events: true, events_rls: true,
+  }]);
 });
 
 it('classifies the two deadlines using one PostgreSQL sample at each closure boundary', async () => {

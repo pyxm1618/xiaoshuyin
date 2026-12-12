@@ -3,10 +3,10 @@ import type pg from 'pg';
 import { z } from 'zod';
 import { ErrorSchema, InternalError, UnauthenticatedError } from '@xiaoshuyin/contracts';
 import { caseVersionEtag, parseIfMatchCaseVersion } from '@xiaoshuyin/domain';
-import { CloseCaseReceipt, CloseCaseRequest } from '../../../../../packages/contracts/src/case-closure-schemas.js';
+import { CaregiverCaseClosure, CloseCaseReceipt, CloseCaseRequest } from '../../../../../packages/contracts/src/case-closure-schemas.js';
 import { readIdempotencyKey } from '../idempotency.js';
 import { errorHandler, toHttpError } from '../plugins/error-handler.js';
-import { closeCaregiverCase } from '../services/case-closure.js';
+import { closeCaregiverCase, getCaregiverCaseClosure } from '../services/case-closure.js';
 
 function invalidVersion(): never {
   const error = toHttpError('VALIDATION_ERROR', 'If-Match must contain a valid Case version');
@@ -15,6 +15,43 @@ function invalidVersion(): never {
 
 export function registerCaseClosureRoute(app: FastifyInstance, pool: pg.Pool, sessionSecret: string): void {
   const releaseDeadlines = new WeakMap<FastifyReply, number>();
+  const withdrawalReleaseDeadlines = new WeakMap<FastifyReply, number>();
+  app.get('/api/v1/cases/:id/closure', {
+    onRequest: app.authenticate,
+    exposeHeadRoute: false,
+    onSend: async (_request, reply, payload) => {
+      if (reply.statusCode !== 200) return payload;
+      const expiresAt = withdrawalReleaseDeadlines.get(reply);
+      withdrawalReleaseDeadlines.delete(reply);
+      if (expiresAt !== undefined && Date.now() < expiresAt) return payload;
+      reply.removeHeader('Cache-Control');
+      const error = toHttpError(expiresAt === undefined ? 'INTERNAL_ERROR' : 'UNAUTHENTICATED');
+      throw Object.assign(new Error(error.message), error);
+    },
+    schema: {
+      operationId: 'getCaregiverCaseClosure',
+      tags: ['case'],
+      security: [{ bearerAuth: [] }],
+      params: z.strictObject({ id: z.string() }),
+      response: {
+        200: CaregiverCaseClosure,
+        401: UnauthenticatedError,
+        404: z.strictObject({ code: z.literal('CASE_NOT_FOUND'), message: z.string() }),
+        500: InternalError,
+      },
+    },
+  }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const { history, expiresAt } = await getCaregiverCaseClosure(pool, {
+      actor: request.actor,
+      authorization: request.headers.authorization,
+      sessionSecret,
+      caseId: id.toLowerCase(),
+    });
+    withdrawalReleaseDeadlines.set(reply, expiresAt);
+    return reply.header('Cache-Control', 'private, no-store').send(history);
+  });
+
   app.post('/api/v1/cases/:id/close', {
     onRequest: app.authenticate,
     onSend: async (_request, reply, payload) => {

@@ -36,6 +36,8 @@ const ERROR_MAP: Record<string, number> = {
   CASE_NOT_FOUND: 404,
   DATA_REQUEST_SCOPE_NOT_FOUND: 404,
   DATA_REQUEST_NOT_FOUND: 404,
+  DATA_RIGHTS_CASE_UNAVAILABLE: 404,
+  DATA_REQUEST_CLAIM_CONFLICT: 409,
   DATA_REQUEST_CASE_CONTEXT_CONFLICT: 409,
   CASE_ACCESS_DENIED: 403,
   // Slice 7 — SwitchPrimaryCase state conflicts (not validation).
@@ -206,7 +208,10 @@ const referralCommands = new Set([
 
 const dataRequestCreateCommand = 'POST /api/v1/data-requests';
 
+const dataRequestClaimCommand = 'POST /api/v1/staff/cases/:caseId/data-requests/:requestId/claim';
+
 const strictJsonCommands = new Set([
+  dataRequestClaimCommand,
   dataRequestCreateCommand,
   'POST /api/v1/cases',
   'POST /api/v1/cases/:id/messages',
@@ -227,7 +232,7 @@ export function errorHandler(err: Error, req: FastifyRequest, reply: FastifyRepl
   const command = `${req.method} ${req.routeOptions?.url ?? req.url}`;
   const parserCode = (err as NodeJS.ErrnoException).code;
   if (
-    (command === dataRequestCreateCommand &&
+    ((command === dataRequestCreateCommand || command === dataRequestClaimCommand) &&
       (parserCode === 'FST_ERR_CTP_INVALID_MEDIA_TYPE' || parserCode === 'FST_ERR_CTP_BODY_TOO_LARGE')) ||
     (parserCode === 'FST_ERR_CTP_INVALID_JSON_BODY' && strictJsonCommands.has(command)) ||
     (parserCode === 'FST_ERR_CTP_EMPTY_JSON_BODY' &&
