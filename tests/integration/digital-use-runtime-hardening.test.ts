@@ -17,6 +17,7 @@ import {
 } from '../setup/api.js';
 import { createCase, withdrawParticipation } from '../setup/participation.js';
 import {
+  hashPayload,
   insertSceneArtifact,
   lockFamilyForPrimaryDecision,
   lockSceneCase,
@@ -25,7 +26,7 @@ import {
   validateSceneRefs,
 } from '@xiaoshuyin/domain';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
-import { resolveDigitalUseRuntimeNode } from '@xiaoshuyin/scenes/digital-use';
+import { PHONE_USE_CONTRACT_FAQ, resolveDigitalUseRuntimeNode } from '@xiaoshuyin/scenes/digital-use';
 import {
   APPROVED_SUPPLEMENTAL_ASSESSMENT_DISCLOSURE_AUTHORITY,
   CURRENT_SUPPLEMENTAL_ASSESSMENT_DISCLOSURE,
@@ -56,6 +57,45 @@ function a1001(impact = false) {
       sleep: { state: 'KNOWN', impacted: impact },
       studyOrNecessaryAffairs: { state: 'KNOWN', impacted: false },
       realWorldActivityDisplacement: { state: 'KNOWN', impacted: false },
+    },
+  };
+}
+
+function syntheticD42Asset(asset: 'EXAMPLES' | 'FAQ', contentVersion: string) {
+  const payload = asset === 'EXAMPLES'
+    ? Array.from({ length: 4 }, (_, index) => ({
+        id: `EXAMPLE_${index + 1}`,
+        title: `Synthetic ${index + 1}`,
+        sourceText: `${contentVersion} fixture ${index + 1}`,
+      }))
+    : { topics: [...PHONE_USE_CONTRACT_FAQ.topics], sourceText: `${contentVersion} fixture` };
+  return {
+    reference: {
+      asset,
+      scenePackageVersion: 'v1',
+      templateVersion: 'phone-use-contract-v1',
+      contentVersion,
+      sourceBlob: hashPayload(contentVersion).slice(0, 40),
+      contentHash: hashPayload(payload),
+    },
+    payload,
+  };
+}
+
+const historicalD42Assets = [
+  syntheticD42Asset('EXAMPLES', 'phone-use-contract-v1'),
+  syntheticD42Asset('FAQ', 'phone-use-contract-v1'),
+];
+
+function syntheticD42ContentSource(assets = historicalD42Assets) {
+  return {
+    async resolveCurrentAssetReferences(scope: { asset: string }) {
+      return assets.filter(({ reference }) => reference.asset === scope.asset).map(({ reference }) => reference);
+    },
+    async loadAssets(requested: { asset: string; contentVersion: string }) {
+      return assets.filter(({ reference }) =>
+        reference.asset === requested.asset && reference.contentVersion === requested.contentVersion
+      ).map(({ reference, payload }) => ({ ...reference, payload }));
     },
   };
 }
@@ -2540,6 +2580,251 @@ describe('T1218 Digital Use runtime hardening', () => {
     });
   });
 
+  it('D42 serves explicitly selected examples and FAQ versions independently of the template over TCP', async () => {
+    const reviewer = await loginWithLabel(app, 'd42-selection-reviewer');
+    const { rows: [assignment] } = await admin.query<{ id: string }>(
+      `INSERT INTO staff_assignments (
+         account_id,person_id,capability,scope_type,granted_by_account_id,granted_at,valid_from
+       ) VALUES ($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1,'2024-12-01','2024-12-01') RETURNING id`,
+      [reviewer.accountId, reviewer.personId]
+    );
+    const examples = syntheticD42Asset('EXAMPLES', 'synthetic-example-release-v2');
+    const faq = syntheticD42Asset('FAQ', 'synthetic-faq-release-v3');
+    const selected = [examples, faq];
+    const assets = [...selected, ...historicalD42Assets];
+    const source = syntheticD42ContentSource(assets);
+    const state = syntheticD42ContentSource(selected);
+    type Asset = 'EXAMPLES' | 'FAQ';
+    type Fault = (reference: typeof examples.reference) => unknown;
+    let selectionFault: Partial<Record<Asset, Fault>> = {};
+    let loadFault: Partial<Record<Asset, Fault>> = {};
+    let proofFault: Partial<Record<Asset, (proof: Record<string, unknown>) => unknown>> = {};
+    let selectionReads = 0;
+    let changeOnFinalSelection: (() => void) | undefined;
+    let beforeFirstProof: (() => Promise<void>) | undefined;
+    const provider = {
+      async resolveCurrentAssetReferences(scope: { asset: Asset }) {
+        ++selectionReads;
+        if (selectionReads === 2) changeOnFinalSelection?.();
+        const [current] = await state.resolveCurrentAssetReferences(scope);
+        const fault = selectionFault[scope.asset];
+        return fault ? fault(current!) : [current];
+      },
+      async loadAssets(reference: typeof examples.reference) {
+        const fault = loadFault[reference.asset];
+        return fault ? fault(reference) : source.loadAssets(reference);
+      },
+      async resolveCurrentPublication(binding: Omit<typeof examples.reference, 'templateVersion'>) {
+        if (!assets.some(({ reference: { templateVersion: _templateVersion, ...known } }) =>
+          hashPayload(known) === hashPayload(binding))) return null;
+        if (selectionReads === 1) await beforeFirstProof?.();
+        const proof = {
+          ...binding,
+          packageId: 'fixture-d42-release',
+          approvalProofRef: 'fixture-proof:d42-release',
+          reviewer: {
+            accountId: reviewer.accountId,
+            personId: reviewer.personId,
+            assignmentId: assignment!.id,
+            qualificationRef: 'fixture-qualification:d42',
+            qualificationStatus: 'VALID',
+            qualificationScope: { asset: binding.asset, scenePackageVersion: binding.scenePackageVersion },
+            qualificationValidFrom: '2024-12-01T00:00:00.000Z',
+            qualificationValidTo: null,
+          },
+          reviewStatus: 'APPROVED',
+          publicationStatus: 'PUBLISHED',
+          lifecycleStatus: 'CURRENT',
+          reviewedAt: '2025-01-01T00:00:00.000Z',
+          publishedAt: '2025-01-02T00:00:00.000Z',
+          effectiveFrom: '2025-01-02T00:00:00.000Z',
+          effectiveTo: null,
+        };
+        const fault = proofFault[binding.asset];
+        return fault ? fault(proof) : proof;
+      },
+    };
+    const contentApp = await buildApp({ phoneUseContract: { staticProfessionalContent: provider } });
+    const origin = await contentApp.listen({ host: '127.0.0.1', port: 0 });
+    try {
+      const prepared = await preparePhoneContractCase('d42-explicit-version-http');
+      const { f } = prepared;
+      await forceSceneNode(f, 'A4001');
+      const quiz = await respondSceneNode(f, 'A4001', 1, {
+        contentVersion: 'phone-use-contract-v1',
+        answers: [true, false, false, false, false],
+      }, `d42-quiz-${crypto.randomUUID()}`);
+      expect(quiz.statusCode, quiz.body).toBe(200);
+      const draft = await app.inject({
+        method: 'POST',
+        url: `/api/v1/cases/${f.caseId}/digital-use/contract/drafts`,
+        headers: commandHeaders(f.manager.token),
+        payload: prepared.draftPayload([]),
+      });
+      expect(draft.statusCode, draft.body).toBe(201);
+      for (const party of [f.manager, prepared.child]) {
+        const confirmation = await app.inject({
+          method: 'POST',
+          url: `/api/v1/cases/${f.caseId}/digital-use/contract/1/confirm`,
+          headers: commandHeaders(party.token),
+          payload: { expectedCaseVersion: f.caseVersion, expectedDraftRevision: 1 },
+        });
+        expect(confirmation.statusCode, confirmation.body).toBe(200);
+      }
+      async function snapshot() {
+        return (await admin.query(`SELECT
+          (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.id) FROM digital_use_contract_versions c WHERE c.case_id=$1) AS contracts,
+          (SELECT jsonb_agg(to_jsonb(n) ORDER BY n.node_code) FROM scene_node_states n WHERE n.case_id=$1) AS nodes,
+          (SELECT count(*)::int FROM case_events WHERE case_id=$1) AS events,
+          (SELECT count(*)::int FROM business_audit_events WHERE family_id=$2) AS audits,
+          (SELECT count(*)::int FROM idempotency_keys WHERE actor_account_id=$3) AS receipts`,
+          [f.caseId, f.familyId, f.manager.accountId])).rows[0];
+      }
+      const before = await snapshot();
+      const active = before.contracts.find((contract: { status: string }) => contract.status === 'ACTIVE');
+      expect(active.source_template_version).toBe('phone-use-contract-v1');
+      const url = (path: string) => `${origin}/api/v1/cases/${f.caseId}/digital-use/contract/${path}`;
+      async function read(path: string, headers: Record<string, string> = auth(f.manager.token)) {
+        const response = await fetch(url(path), { headers });
+        return { status: response.status, body: await response.json() };
+      }
+      async function expectAsset(current: typeof examples) {
+        const asset = current.reference.asset;
+        const result = await read(asset.toLowerCase());
+        expect(result.status, JSON.stringify(result.status === 200 ? undefined : result.body)).toBe(200);
+        expect(result.body.meta).toEqual({
+          contentVersion: current.reference.contentVersion,
+          sourceBlob: current.reference.sourceBlob,
+          approved: true,
+        });
+        const emitted = asset === 'EXAMPLES'
+          ? result.body.examples
+          : { topics: result.body.topics, sourceText: result.body.sourceText };
+        expect(emitted).toEqual(current.payload);
+        expect(hashPayload(emitted)).toBe(current.reference.contentHash);
+        if (asset === 'FAQ') expect(result.body.contract).toEqual({ id: active.id, version: 1, status: 'ACTIVE' });
+      }
+      async function expectStale(asset: Asset) {
+        expect(await read(asset.toLowerCase())).toEqual({
+          status: 409,
+          body: { code: 'PHONE_USE_CONTRACT_CONTENT_STALE', message: 'Professional Content authority unavailable' },
+        });
+      }
+
+      expect((await read('template')).body.meta.contentVersion).toBe('phone-use-contract-v1');
+      expect((await read('examples', {})).status).toBe(401);
+      expect(selectionReads).toBe(0);
+      await expectAsset(examples);
+      await expectAsset(faq);
+      for (const [current, other, old] of [
+        [examples, faq, historicalD42Assets[0]!],
+        [faq, examples, historicalD42Assets[1]!],
+      ]) {
+        const asset = current.reference.asset;
+        selectionFault[asset] = () => [old.reference];
+        await expectAsset(old);
+        for (const fail of [
+          () => [],
+          (ref: typeof examples.reference) => [ref, old.reference],
+          (ref: typeof examples.reference) => [{ ...ref, asset: other.reference.asset }],
+          (ref: typeof examples.reference) => [{ ...ref, scenePackageVersion: 'v2' }],
+          (ref: typeof examples.reference) => [{ ...ref, templateVersion: 'other-template' }],
+          (ref: typeof examples.reference) => [{ ...ref, contentVersion: 'not-loaded' }],
+          (ref: typeof examples.reference) => [{ ...ref, sourceBlob: 'f'.repeat(40) }],
+          (ref: typeof examples.reference) => [{ ...ref, contentHash: 'f'.repeat(64) }],
+        ]) {
+          selectionFault[asset] = fail;
+          await expectStale(asset);
+        }
+        await expectAsset(other);
+        selectionFault = {};
+        for (const fail of [
+          () => [],
+          (ref: typeof examples.reference) => [
+            { ...ref, payload: current.payload }, { ...ref, payload: current.payload },
+          ],
+          (ref: typeof examples.reference) => [{ ...ref, payload: old.payload }],
+        ]) {
+          loadFault[asset] = fail;
+          await expectStale(asset);
+        }
+        loadFault = {};
+        for (const invalid of [
+          { contentHash: '0'.repeat(64) },
+          { reviewStatus: 'REJECTED' },
+          { publicationStatus: 'DRAFT' },
+          { lifecycleStatus: 'RETIRED' },
+          { effectiveTo: '2025-02-01T00:00:00.000Z' },
+          { reviewer: undefined },
+        ]) {
+          proofFault[asset] = (proof) => ({ ...proof, ...invalid });
+          await expectStale(asset);
+        }
+        proofFault = {};
+        for (const change of [
+          () => { selectionFault[asset] = () => []; },
+          () => { selectionFault[asset] = ref => [ref, old.reference]; },
+          () => { selectionFault[asset] = () => [old.reference]; },
+          () => { loadFault[asset] = ref => [{ ...ref, payload: old.payload }]; },
+          () => { proofFault[asset] = () => null; },
+          () => { proofFault[asset] = proof => ({ ...proof, approvalProofRef: 'different-current-proof' }); },
+        ]) {
+          selectionReads = 0;
+          changeOnFinalSelection = change;
+          await expectStale(asset);
+          changeOnFinalSelection = undefined;
+          selectionFault = {};
+          loadFault = {};
+          proofFault = {};
+          expect(selectionReads).toBe(2);
+          await expectAsset(current);
+        }
+      }
+      expect(await snapshot()).toEqual(before);
+
+      selectionReads = 0;
+      let switched: Awaited<ReturnType<typeof snapshot>>;
+      beforeFirstProof = async () => {
+        const successor = await app.inject({
+          method: 'POST',
+          url: `/api/v1/cases/${f.caseId}/digital-use/contract/1/revise`,
+          headers: commandHeaders(f.manager.token),
+          payload: {
+            expectedCaseVersion: f.caseVersion, expectedActiveDraftRevision: 1,
+            updateTrigger: 'NEW_PROBLEM', updateReason: 'Synthetic contract successor',
+          },
+        });
+        expect(successor.statusCode, successor.body).toBe(201);
+        for (const party of [f.manager, prepared.child]) {
+          const confirmed = await app.inject({
+            method: 'POST',
+            url: `/api/v1/cases/${f.caseId}/digital-use/contract/2/confirm`,
+            headers: commandHeaders(party.token),
+            payload: { expectedCaseVersion: f.caseVersion, expectedDraftRevision: 1 },
+          });
+          expect(confirmed.statusCode, confirmed.body).toBe(200);
+        }
+        switched = await snapshot();
+      };
+      const staleContract = await read('faq');
+      expect(staleContract.status).toBe(409);
+      expect(staleContract.body).toMatchObject({ code: 'PHONE_USE_CONTRACT_STALE_REVISION' });
+      expect(Object.hasOwn(staleContract.body, 'sourceText')).toBe(false);
+      expect(selectionReads).toBe(1);
+      beforeFirstProof = undefined;
+      const successorFaq = await read('faq');
+      expect(successorFaq.status).toBe(200);
+      expect(successorFaq.body.contract).toEqual({
+        id: switched.contracts.find((contract: { status: string }) => contract.status === 'ACTIVE').id,
+        version: 2,
+        status: 'ACTIVE',
+      });
+      expect(await snapshot()).toEqual(switched);
+    } finally {
+      await contentApp.close();
+    }
+  }, 30_000);
+
   it('rejects a versioned approval flag without verified professional authority for A4002 examples', async () => {
     const contentApp = await buildApp({
       phoneUseContract: {
@@ -2577,6 +2862,7 @@ describe('T1218 Digital Use runtime hardening', () => {
     let substitute = (proof: Record<string, unknown>) => proof;
     let beforeProof: (() => Promise<void>) | undefined;
     const provider: PhoneUseStaticProfessionalContentAuthority = {
+      ...syntheticD42ContentSource(),
       async resolveCurrentPublication(binding) {
         await beforeProof?.();
         return substitute({
@@ -2686,6 +2972,7 @@ describe('T1218 Digital Use runtime hardening', () => {
     ['faq', 'revocation'],
     ['faq', 'expiration'],
     ['faq', 'publication withdrawal'],
+    ['faq', 'publication timeout'],
   ] as const)('D42 %s rejects %s during the final Case authority check', async (asset, invalidation) => {
     const reviewer = await loginWithLabel(app, `d42-${asset}-${invalidation}`);
     const { rows: [assignment] } = await admin.query<{ id: string }>(
@@ -2699,12 +2986,15 @@ describe('T1218 Digital Use runtime hardening', () => {
     let publicationWithdrawn = false;
     let publicationStalled = false;
     let finishStalledPublication = () => {};
+    let stalledSignal: AbortSignal | undefined;
     const contentApp = await buildApp({
       phoneUseContract: {
         staticProfessionalContent: {
-          async resolveCurrentPublication(binding) {
+          ...syntheticD42ContentSource(),
+          async resolveCurrentPublication(binding, signal) {
             if (publicationWithdrawn) return null;
             if (publicationStalled) {
+              stalledSignal = signal;
               await new Promise<void>((resolve) => { finishStalledPublication = resolve; });
             }
             if (makeProofExpire) expiresAt ??= new Date(Date.now() + 800).toISOString();
@@ -2814,6 +3104,7 @@ describe('T1218 Digital Use runtime hardening', () => {
         finishStalledPublication();
       }
       if (invalidation === 'publication timeout') {
+        expect(stalledSignal?.aborted).toBe(true);
         const recovered = await readAsset();
         expect(recovered.statusCode, recovered.body).toBe(200);
       }
