@@ -1,0 +1,38 @@
+openapi: 3.1.0
+info:
+  title: Digital Use 01002 and 01003 structured answers
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    Assessment01002Answer:
+      anyOf:
+        - type: object
+          properties:
+            state: { type: string, const: KNOWN }
+            selections:
+              type: array
+              minItems: 1
+              maxItems: 2
+              uniqueItems: true
+              items: { type: string, enum: [A, B, C, D, E, F] }
+          required: [state, selections]
+          additionalProperties: false
+        - type: object
+          properties:
+            state: { type: string, enum: [UNKNOWN, NOT_COLLECTED, DECLINED, NOT_APPLICABLE] }
+          required: [state]
+          additionalProperties: false
+    Assessment01003Answer:
+      anyOf:
+        - type: object
+          properties:
+            state: { type: string, const: KNOWN }
+            selection: { type: string, enum: [A, B, C, D, E, F] }
+          required: [state, selection]
+          additionalProperties: false
+        - type: object
+          properties:
+            state: { type: string, enum: [UNKNOWN, NOT_COLLECTED, DECLINED, NOT_APPLICABLE] }
+          required: [state]
+          additionalProperties: false

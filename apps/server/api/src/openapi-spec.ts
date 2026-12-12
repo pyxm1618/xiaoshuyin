@@ -24,7 +24,7 @@ import {
   CreateReferralRequest, ReferralCommandRequest, ReferralListResponse, ReferralReceiptResponse,
   StaffReferralWorkItemsResponse, StaffReferralConnectedRequest, StaffReferralContactedRequest, StaffReferralUnreachableRequest,
 } from '../../../../packages/contracts/src/referral-schemas.js';
-import { A1001Response, CompleteDigitalUseNodeRequest } from '../../../../packages/contracts/src/digital-use-assessment-schemas.js';
+import { A1001Response, Assessment01002Answer, Assessment01003Answer, CompleteDigitalUseNodeRequest } from '../../../../packages/contracts/src/digital-use-assessment-schemas.js';
 import {
   CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse,
   CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, CaregiverPlanProposalRequest,
@@ -265,6 +265,8 @@ export function buildOpenApiDocument() {
     StaffDataRequestList: toJsonSchema(StaffDataRequestList),
     MeWithDataRequestReceiptsResponse: toJsonSchema(MeWithDataRequestReceiptsResponse, dataRequestComponentRefs),
     A1001Response: toJsonSchema(A1001Response, undefined, 'input'),
+    Assessment01002Answer: toJsonSchema(Assessment01002Answer, undefined, 'input'),
+    Assessment01003Answer: toJsonSchema(Assessment01003Answer, undefined, 'input'),
     Error: toJsonSchema(ErrorSchema),
     ErrorResponse: toJsonSchema(ErrorSchema),
     AgeBand: toJsonSchema(AgeBand),

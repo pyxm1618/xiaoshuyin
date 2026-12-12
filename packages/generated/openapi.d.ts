@@ -1878,6 +1878,23 @@ export interface components {
                 };
             };
         };
+        Assessment01002Answer: {
+            /** @constant */
+            state: "KNOWN";
+            selections: ("A" | "B" | "C" | "D" | "E" | "F")[];
+        } | {
+            /** @enum {string} */
+            state: "UNKNOWN" | "NOT_COLLECTED" | "DECLINED" | "NOT_APPLICABLE";
+        };
+        Assessment01003Answer: {
+            /** @constant */
+            state: "KNOWN";
+            /** @enum {string} */
+            selection: "A" | "B" | "C" | "D" | "E" | "F";
+        } | {
+            /** @enum {string} */
+            state: "UNKNOWN" | "NOT_COLLECTED" | "DECLINED" | "NOT_APPLICABLE";
+        };
         Error: {
             code: string;
             message: string;

@@ -29,6 +29,8 @@ const SPEC_PATH = join(ROOT, 'packages', 'generated', 'openapi.json');
 
 const FROZEN_SCHEMAS = [
   'A1001Response',
+  'Assessment01002Answer',
+  'Assessment01003Answer',
   'AgeBand',
   'BindingBootstrapCommittedResponse',
   'BindingBootstrapGenericResponse',
