@@ -191,7 +191,8 @@ function encodeCursor(cursor: DataRequestCursor): string {
 function decodeCursor(cursor: string): DataRequestCursor {
   const value = Buffer.from(cursor, 'base64url').toString('utf8');
   const [submittedAt, id] = value.split('/');
-  if (!submittedAt || !id || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(submittedAt) ||
+  // The ISO validator accepts year zero, which PostgreSQL rejects in this timestamp format.
+  if (!submittedAt || !id || submittedAt.startsWith('0000-') || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(submittedAt) ||
       !cursorCoordinate.safeParse({ submittedAt, id }).success ||
       encodeCursor({ submittedAt, id }) !== cursor) {
     fail('VALIDATION_ERROR');

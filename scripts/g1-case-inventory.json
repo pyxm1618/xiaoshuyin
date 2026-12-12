@@ -4405,7 +4405,7 @@
     ["gates protected 059 confirmation behind the finite bridge, checks expiry & DB clock skew, and proves two-winner concurrency with zero writes"],
     ["serves GET /api/v1/cases/:id/goals/current with strict disclosure, NEEDS_REVIEW preservation, old-F binding separation, no HEAD, and zero business writes"]
   ] },
-  "tests/integration/data-requests.test.ts": { "sourceSha256": "23679a8e61d15abd66bf2133a8fa14d8da3b2afa0371762834ca6a05dc42aaad", "cases": [
+  "tests/integration/data-requests.test.ts": { "sourceSha256": "802b7914825591896af864cf4cca0d0c7037fc5ae83c78ac73f0a1675f840b31", "cases": [
     ["accepts a persisted A2001 answer and reads the exact PENDING receipt from a new session without old identifiers"],
     ["converges simultaneous retries and independent keys and validates scope before replay or conflict"],
     ["enforces receipt isolation and purpose boundaries in PostgreSQL without application query filters"],

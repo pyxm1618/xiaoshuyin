@@ -304,6 +304,20 @@ it('uses an accurate account-scoped pagination cursor and never queries receipts
   const page = first.json().dataRequestReceipts;
   expect(page.items).toHaveLength(50);
   expect(typeof page.nextCursor).toBe('string');
+  // Zod accepts ISO year zero, which PostgreSQL does not accept as a timestamp.
+  const invalidCursor = Buffer.from(`0000-01-01T00:00:00.000000Z/${page.items[0].id}`).toString('base64url');
+  const businessFacts = async () => (await admin.query(`SELECT
+    (SELECT count(*)::int FROM data_requests WHERE requester_account_id = $1) AS requests,
+    (SELECT count(*)::int FROM business_audit_events WHERE actor_account_id = $1
+      AND event_type = 'DATA_REQUEST_SUBMITTED') AS audits,
+    (SELECT count(*)::int FROM idempotency_keys WHERE actor_account_id = $1
+      AND command_type = 'DATA_REQUEST_CREATE_SELF') AS receipts`, [parent.accountId])).rows;
+  const beforeInvalid = await businessFacts();
+  const invalid = await http('GET', `${listPath}&cursor=${invalidCursor}`, auth(parent.token));
+  expect(invalid.statusCode).toBe(422);
+  expect(invalid.json()).toEqual({ code: 'VALIDATION_ERROR', message: 'VALIDATION_ERROR' });
+  expect(invalid.headers.get('cache-control')).toBe('private, no-store');
+  expect(await businessFacts()).toEqual(beforeInvalid);
   const nextPath = `${listPath}&cursor=${encodeURIComponent(page.nextCursor)}`;
   const next = (await http('GET', nextPath, auth(parent.token))).json().dataRequestReceipts;
   expect(next.items).toHaveLength(1);
