@@ -878,11 +878,12 @@ export async function insertDigitalUseNodeCompletedEvent(
     nextNodeCode: string | null;
     terminalCode: string | null;
   }
-): Promise<void> {
-  await tx.query(
+): Promise<string> {
+  const { rows } = await tx.query<{ id: string }>(
     `INSERT INTO case_events
        (family_id, case_id, actor_account_id, event_type, metadata)
-     VALUES ($1,$2,$3,'CASE_DIGITAL_USE_NODE_COMPLETED',$4::jsonb)`,
+     VALUES ($1,$2,$3,'CASE_DIGITAL_USE_NODE_COMPLETED',$4::jsonb)
+     RETURNING id`,
     [
       input.familyId,
       input.caseId,
@@ -899,6 +900,9 @@ export async function insertDigitalUseNodeCompletedEvent(
       }),
     ]
   );
+  const event = rows[0];
+  if (!event) throw new Error('Digital Use node completion did not return its event ID');
+  return event.id;
 }
 
 export async function insertDigitalUseNodeCompletedAudit(

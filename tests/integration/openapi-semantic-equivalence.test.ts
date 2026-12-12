@@ -254,7 +254,19 @@ const confirmedReturnDueAt = timestampSpec.paths['/api/v1/cases/{id}/followups']
     branch.properties?.state?.enum?.join(',') === 'SCHEDULED,CANCELLED')
   ?.properties?.dueAt;
 
+const confirmedReturnEntryDueAt = timestampSpec.paths['/api/v1/cases/{id}/followups']
+  ?.get?.responses?.['200']?.content?.['application/json']?.schema?.oneOf
+  ?.flatMap((branch: any) => branch.anyOf ?? [])
+  ?.find((branch: any) => branch.properties?.view?.const === 'CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY' &&
+    branch.properties?.state?.const === 'SCHEDULED')
+  ?.properties?.dueAt;
+
 describe('Current confirmed return dueAt timestamp pattern', () => {
+  it('requires the same six UTC fraction digits on the scheduled Review entry', () => {
+    expect(confirmedReturnEntryDueAt).toBeDefined();
+    expect(confirmedReturnEntryDueAt).toEqual(confirmedReturnDueAt);
+  });
+
   it('requires six UTC fraction digits only on the arranged response', () => {
     expect(confirmedReturnDueAt).toMatchObject({ type: 'string', format: 'date-time', pattern: expect.any(String) });
     const pattern = new RegExp(confirmedReturnDueAt.pattern);
@@ -281,7 +293,7 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
     .filter((pattern) => pattern.includes('T(?:'));
   const generated = timestampSpec as { paths: Record<string, unknown> };
   const individuallyCheckedTimes = new Set<unknown>([
-    proposalReviewAt, ...completeNextReviewTimes, ...resumeNextReviewTimes, confirmedReturnDueAt,
+    proposalReviewAt, ...completeNextReviewTimes, ...resumeNextReviewTimes, confirmedReturnDueAt, confirmedReturnEntryDueAt,
   ]);
 
   function collectPatterns(node: unknown, acc = new Set<string>()): Set<string> {
@@ -313,7 +325,7 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
   });
 
   it('never exempts an unregistered offset-aware lookalike from the old timestamp check', () => {
-    for (const field of [...completeNextReviewTimes, ...resumeNextReviewTimes, confirmedReturnDueAt]) {
+    for (const field of [...completeNextReviewTimes, ...resumeNextReviewTimes, confirmedReturnDueAt, confirmedReturnEntryDueAt]) {
       expect(collectPatterns(field)).toEqual(new Set());
       const lookalike = { properties: { updatedAt: { ...field } } };
       const patterns = collectPatterns(lookalike);

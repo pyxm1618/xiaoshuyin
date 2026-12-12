@@ -399,6 +399,10 @@ const PHASE4_REVIEW_TABLE = /^CREATE\s+TABLE\s+(?:reviews|app\s*\.\s*caregiver_c
 const DIALOGUE_RUN_MIGRATION = 'db/migrations/070_dialogue_run_ingress.sql';
 const DIALOGUE_RUN_TABLE = /^CREATE\s+TABLE\s+public\s*\.\s*ai_runs\s*\(/i;
 const DIALOGUE_RUN_SCHEMA = 'db/schema/index.ts';
+const DATA_REQUEST_MIGRATION = 'db/migrations/089_data_rights_request_intake.sql';
+const DATA_REQUEST_SCHEMA = 'packages/domain/src/data-request-schema.ts';
+const DATA_REQUEST_TABLE = /^CREATE\s+TABLE\s+public\.data_requests\s*\(/i;
+
 const REFERRAL_MIGRATION = 'db/migrations/079_referral_foundation.sql';
 const REFERRAL_SCHEMA = 'packages/domain/src/referral-schema.ts';
 const REFERRAL_TABLES = new Set(['support_resources', 'referrals']);
@@ -426,6 +430,7 @@ scanDir(join(ROOT, 'db'), (file) => {
     if (relPath === PHASE4_CHECKIN_MIGRATION && PHASE4_CHECKIN_TABLE.test(normalized.slice(offset))) continue;
     if (relPath === PHASE4_REVIEW_MIGRATION && PHASE4_REVIEW_TABLE.test(normalized.slice(offset))) continue;
     if (relPath === DIALOGUE_RUN_MIGRATION && DIALOGUE_RUN_TABLE.test(normalized.slice(offset))) continue;
+    if (relPath === DATA_REQUEST_MIGRATION && DATA_REQUEST_TABLE.test(normalized.slice(offset))) continue;
     if (relPath === REFERRAL_MIGRATION && REFERRAL_TABLES.has(match[1].toLowerCase())) continue;
     if (relPath === FAMILY_MEMORY_MIGRATION && FAMILY_MEMORY_SQL_TABLE.test(normalized.slice(offset))) continue;
     addViolation('R6-scope-guard', relPath, lineOf(normalized, offset),
@@ -461,6 +466,36 @@ scanDir(ROOT, (file) => {
   }
 }, CODE_EXTENSIONS);
 
+const DATA_REQUEST_SQL_ACCESS = /\b(?:FROM|JOIN|INTO|UPDATE|TRUNCATE(?:\s+TABLE)?)\s+(?:public\s*\.\s*)?["'`]?data_requests\b/gi;
+scanDir(ROOT, (file) => {
+  const relPath = getRelPath(file);
+  if (!/^(?:apps|packages)\//.test(relPath)) return;
+  const raw = readFileSync(file, 'utf-8');
+  const standaloneSql = relPath.endsWith('.sql');
+  const ddl = standaloneSql ? normalizeSql(raw) : raw;
+  for (const match of ddl.matchAll(FORBIDDEN_CREATE_TABLE)) {
+    const offset = match.index ?? 0;
+    if (match[1].toLowerCase() !== 'data_requests' || /[\w$]/.test(ddl[offset + match[0].length] ?? '')) continue;
+    addViolation('R6-scope-guard', relPath, lineOf(ddl, offset),
+      'Data request SQL declaration belongs only to migration 089');
+  }
+  if (standaloneSql) return;
+  if (relPath.startsWith('apps/')) {
+    for (const match of raw.matchAll(FORBIDDEN_PGTABLE)) {
+      if (match[1].toLowerCase() !== 'data_requests') continue;
+      addViolation('R6-scope-guard', relPath, lineOf(raw, match.index ?? 0),
+        'Data request declaration belongs only to its domain schema');
+    }
+  }
+  if (relPath !== 'packages/domain/src/data-requests.ts') {
+    for (const match of raw.matchAll(DATA_REQUEST_SQL_ACCESS)) {
+      if (isComment(raw.split('\n')[lineOf(raw, match.index ?? 0) - 1])) continue;
+      addViolation('R6-scope-guard', relPath, lineOf(raw, match.index ?? 0),
+        'Data request SQL access belongs only to its domain owner');
+    }
+  }
+}, new Set([...CODE_EXTENSIONS, '.sql']));
+
 // Typed declarations outside db/ are scanned too: the reviewed family-memory
 // and Referral schemas are the only files allowed to declare their tables.
 scanDir(join(ROOT, 'packages'), (file) => {
@@ -472,6 +507,7 @@ scanDir(join(ROOT, 'packages'), (file) => {
       relPath === FAMILY_MEMORY_SCHEMA &&
       FAMILY_MEMORY_TABLE_NAMES.has(match[1].toLowerCase())
     ) continue;
+    if (relPath === DATA_REQUEST_SCHEMA && match[1].toLowerCase() === 'data_requests') continue;
     if (relPath === REFERRAL_SCHEMA && REFERRAL_TABLES.has(match[1].toLowerCase())) continue;
     addViolation('R6-scope-guard', relPath, lineOf(raw, match.index ?? 0),
       `Forbidden out-of-scope table declared via pgTable: ${match[1]}`);
