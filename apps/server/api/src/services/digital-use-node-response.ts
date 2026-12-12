@@ -46,6 +46,7 @@ import type {
   CompleteDigitalUseNodeRequestType,
   DigitalUseSceneResponseType,
 } from '@xiaoshuyin/contracts';
+import { withDrizzleRlsTransaction, type SafetyDrizzleTx } from '../db/drizzle-tx.js';
 import { withRlsTransaction } from '../db/tx.js';
 import { isKnownAuthorizationDenial, requireFamilyAction } from '../authz.js';
 import {
@@ -121,6 +122,19 @@ export interface CompleteDigitalUseNodeInput extends CompleteDigitalUseNodeReque
     readonly pepper: string;
   };
 }
+
+export interface A1001CompletionSource {
+  readonly familyId: string;
+  readonly caseId: string;
+  readonly actorAccountId: string;
+  readonly targetPersonId: string;
+  readonly eventId: string;
+  readonly scenePackageVersion: typeof DIGITAL_USE_PACKAGE_VERSION;
+  readonly nodeRevision: number;
+  readonly outputRefs: readonly StoredSceneRef[];
+}
+
+type PublishA1001Completion = (source: A1001CompletionSource) => Promise<void>;
 
 export function assertNodeCasePreconditions(
   caseRow: Pick<SceneCaseRow, 'status' | 'phase' | 'is_primary' | 'version'>,
@@ -831,7 +845,9 @@ async function shouldPrepareA1001CorrectionHandoff(
 async function executeA1001CorrectionProblemFormulationHandoffPath(
   tx: pg.PoolClient,
   input: CompleteDigitalUseNodeInput,
-  node: DigitalUseNodeManifestEntry
+  node: DigitalUseNodeManifestEntry,
+  targetPersonId: string,
+  publishA1001Completion?: PublishA1001Completion
 ): Promise<DigitalUseSceneResponseType> {
   const caseRow = await getCaseById(tx, input.caseId);
   if (!caseRow) throw nodeError('CASE_NOT_FOUND', 'Case not found');
@@ -956,7 +972,7 @@ async function executeA1001CorrectionProblemFormulationHandoffPath(
     inputRefs: lockedHeld.output_refs,
   });
 
-  await insertDigitalUseNodeCompletedEvent(tx, {
+  const eventId = await insertDigitalUseNodeCompletedEvent(tx, {
     familyId: input.familyId,
     caseId: input.caseId,
     actorAccountId: input.actor.accountId,
@@ -1005,6 +1021,19 @@ async function executeA1001CorrectionProblemFormulationHandoffPath(
     terminalCode: null,
   });
 
+  if (publishA1001Completion) {
+    await publishA1001Completion({
+      familyId: input.familyId,
+      caseId: input.caseId,
+      actorAccountId: input.actor.accountId,
+      targetPersonId,
+      eventId,
+      scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
+      nodeRevision: completedA1001.revision,
+      outputRefs: semantic.outputRefs,
+    });
+  }
+
   return currentSceneEnvelope(tx, input.caseId);
 }
 
@@ -1022,17 +1051,34 @@ export async function completeDigitalUseNodeResponse(
   input: CompleteDigitalUseNodeInput,
   options: {
     readonly professionalReviewContent?: ProfessionalReviewContentProvider;
+    readonly a1001CompletionProducer?: (
+      client: pg.PoolClient,
+      tx: SafetyDrizzleTx,
+      source: A1001CompletionSource
+    ) => Promise<void>;
   } = {}
 ): Promise<DigitalUseSceneResponseType> {
-  return withRlsTransaction(
-    pool,
-    {
-      familyId: input.familyId,
-      accountId: input.actor.accountId,
-      personId: input.actor.personId,
-      purpose: 'FAMILY_MANAGEMENT',
-    },
-    async (tx) => {
+  const scope = {
+    familyId: input.familyId,
+    accountId: input.actor.accountId,
+    personId: input.actor.personId,
+    purpose: 'FAMILY_MANAGEMENT' as const,
+  };
+  const producer = input.nodeCode === 'A1001' ? options.a1001CompletionProducer : undefined;
+  const inTransaction = (
+    execute: (
+      client: pg.PoolClient,
+      publishA1001Completion?: PublishA1001Completion
+    ) => Promise<DigitalUseSceneResponseType>
+  ) =>
+    producer
+      ? withDrizzleRlsTransaction(pool, scope, (drizzleTx, client) =>
+          execute(client, (source) => producer(client, drizzleTx, source))
+        )
+      : withRlsTransaction(pool, scope, execute);
+
+  return inTransaction(
+    async (tx, publishA1001Completion) => {
       try {
         await requireFamilyAction(tx, {
           accountId: input.actor.accountId,
@@ -1217,7 +1263,9 @@ export async function completeDigitalUseNodeResponse(
                 await executeA1001CorrectionProblemFormulationHandoffPath(
                   tx,
                   input,
-                  node
+                  node,
+                  targetPersonId,
+                  publishA1001Completion
                 ),
             };
           }
@@ -1621,7 +1669,7 @@ export async function completeDigitalUseNodeResponse(
             }
           }
 
-          await insertDigitalUseNodeCompletedEvent(tx, {
+          const eventId = await insertDigitalUseNodeCompletedEvent(tx, {
             familyId: input.familyId,
             caseId: input.caseId,
             actorAccountId: input.actor.accountId,
@@ -1648,6 +1696,19 @@ export async function completeDigitalUseNodeResponse(
 
           if (a1001RecoveryCorrection) {
             await advanceHeldIntegratedTriageAfterCorrection(tx, input);
+          }
+
+          if (node.nodeCode === 'A1001' && publishA1001Completion) {
+            await publishA1001Completion({
+              familyId: input.familyId,
+              caseId: input.caseId,
+              actorAccountId: input.actor.accountId,
+              targetPersonId,
+              eventId,
+              scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
+              nodeRevision: completed.revision,
+              outputRefs: semantic.outputRefs,
+            });
           }
 
           return {
