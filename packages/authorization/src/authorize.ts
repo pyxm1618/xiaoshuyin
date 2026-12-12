@@ -67,7 +67,8 @@ export type Action =
   | 'REFERRAL_STAFF_READ'
   | 'REFERRAL_RECORD_CONTACTED' | 'REFERRAL_RECORD_CONNECTED'
   | 'REFERRAL_MARK_UNREACHABLE'
-  | 'DATA_REQUEST_READ_SELF' | 'DATA_REQUEST_CREATE_SELF';
+  | 'DATA_REQUEST_READ_SELF' | 'DATA_REQUEST_CREATE_SELF'
+  | 'DATA_REQUEST_STAFF_LIST' | 'DATA_REQUEST_STAFF_CLAIM';
 
 export type Purpose =
   | 'SELF_IDENTITY' | 'FAMILY_MANAGEMENT' | 'GUARDIAN_CONSENT'
@@ -79,7 +80,7 @@ export type Purpose =
   // Slice 35 technical selector for the narrow Staff Referral scope. It is not
   // a business Consent purpose and never composes with household context.
   | 'REFERRAL_EXCEPTION_SUPPORT'
-  | 'DATA_RIGHTS_SELF_READ' | 'DATA_RIGHTS_SELF_SUBMIT';
+  | 'DATA_RIGHTS_SELF_READ' | 'DATA_RIGHTS_SELF_SUBMIT' | 'DATA_RIGHTS_STAFF_REVIEW';
 
 /**
  * Structured resource contract (authorization-and-rls.md §2.1).
@@ -236,6 +237,10 @@ export interface AuthorizeFacts {
    * that was actually persisted in this transaction.
    */
   familyId?: string | null;
+  staffDataRights?: {
+    accountId: string; personId: string; caseId: string; familyId: string;
+    assignmentId: string; parentGrantId: string;
+  };
 }
 
 /**
@@ -279,7 +284,7 @@ export interface AuthInput {
 
 const REGISTERED_ACTIONS: Action[] = [
   'IDENTITY_SELF_READ', 'FAMILY_CREATE', 'FAMILY_READ',
-  'DATA_REQUEST_READ_SELF', 'DATA_REQUEST_CREATE_SELF',
+  'DATA_REQUEST_READ_SELF', 'DATA_REQUEST_CREATE_SELF', 'DATA_REQUEST_STAFF_LIST', 'DATA_REQUEST_STAFF_CLAIM',
   'MEMBER_CREATE', 'MEMBER_UPDATE',
   'GUARDIAN_CONSENT_REQUEST', 'GUARDIAN_CONSENT_GRANT', 'GUARDIAN_CONSENT_REVOKE',
   'MINOR_PROCESSING',
@@ -307,7 +312,7 @@ const REGISTERED_ACTIONS: Action[] = [
 ];
 
 const REGISTERED_PURPOSES: Purpose[] = [
-  'DATA_RIGHTS_SELF_READ', 'DATA_RIGHTS_SELF_SUBMIT',
+  'DATA_RIGHTS_SELF_READ', 'DATA_RIGHTS_SELF_SUBMIT', 'DATA_RIGHTS_STAFF_REVIEW',
   'SELF_IDENTITY', 'FAMILY_MANAGEMENT', 'GUARDIAN_CONSENT', 'PARTICIPATION', 'IDENTITY_BINDING',
   'PHONE_USE_CONTRACT', 'SAFETY_RESOLUTION',
   'PROFESSIONAL_KNOWLEDGE_CONSUMPTION',
@@ -903,6 +908,17 @@ export function authorize(input: AuthInput): Decision {
       if (input.resource.type !== 'SELF' || input.resource.personId !== actorPersonId) return deny('NOT_FAMILY_MEMBER');
       if (facts.actorAgeBand !== 'ADULT') return deny('AGE_BAND_UNKNOWN');
       return allow(false, purpose);
+    }
+
+    if (input.action === 'DATA_REQUEST_STAFF_LIST' || input.action === 'DATA_REQUEST_STAFF_CLAIM') {
+      const scope = facts.staffDataRights;
+      if (input.purpose !== 'DATA_RIGHTS_STAFF_REVIEW') return deny('UNSUPPORTED_PURPOSE');
+      if (input.family !== null || input.case === null || input.resource.type !== 'CASE') return deny('UNSUPPORTED_DIMENSION');
+      if (!scope || !scope.assignmentId || !scope.parentGrantId
+          || scope.accountId !== input.actor.accountId || scope.personId !== actorPersonId
+          || input.case.caseId !== scope.caseId || input.resource.caseId !== scope.caseId
+          || input.resource.familyId !== scope.familyId) return deny('AUTHORIZATION_ERROR');
+      return allow(false, input.purpose);
     }
 
     // 4. Narrow phone-use Contract child confirmation stays inside the single

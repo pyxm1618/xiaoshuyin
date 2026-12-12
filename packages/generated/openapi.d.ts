@@ -212,6 +212,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/staff/cases/{caseId}/data-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listStaffCaseDataRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/staff/cases/{caseId}/data-requests/{requestId}/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["claimStaffDataRequestScopeReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/staff/me": {
         parameters: {
             query?: never;
@@ -1721,6 +1753,41 @@ export interface components {
             submittedAt: string;
             /** @constant */
             status: "PENDING";
+        };
+        DataRequestDetailsWithClaim: {
+            /** Format: uuid */
+            id: string;
+            /** @constant */
+            type: "DELETE";
+            /** @constant */
+            scopeKind: "OWN_DIALOGUE_MESSAGE";
+            /** Format: date-time */
+            submittedAt: string;
+            /** @constant */
+            status: "PENDING";
+            scopeReviewClaim: {
+                /** Format: date-time */
+                claimedAt: string;
+            } | null;
+        };
+        StaffDataRequestClaimReceipt: {
+            /** Format: uuid */
+            requestId: string;
+            /** Format: date-time */
+            claimedAt: string;
+        };
+        StaffDataRequestList: {
+            items: {
+                /** @constant */
+                type: "DELETE";
+                /** @constant */
+                scopeKind: "OWN_DIALOGUE_MESSAGE";
+                /** Format: date-time */
+                submittedAt: string;
+                /** Format: uuid */
+                requestId: string;
+            }[];
+            nextCursor: string | null;
         };
         MeWithDataRequestReceiptsResponse: {
             account: {
@@ -9989,7 +10056,9 @@ export interface operations {
     };
     getDataRequest: {
         parameters: {
-            query?: never;
+            query?: {
+                view?: "SCOPE_REVIEW_CLAIM";
+            };
             header?: never;
             path: {
                 id: string;
@@ -10005,7 +10074,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DataRequestDetails"];
+                    "application/json": components["schemas"]["DataRequestDetails"] | components["schemas"]["DataRequestDetailsWithClaim"];
                 };
             };
             /** @description Data request error */
@@ -10050,6 +10119,188 @@ export interface operations {
             };
             /** @description Data request error */
             500: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listStaffCaseDataRequests: {
+        parameters: {
+            query?: {
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                caseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pending scope review requests */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: {
+                            /** @constant */
+                            type: "DELETE";
+                            /** @constant */
+                            scopeKind: "OWN_DIALOGUE_MESSAGE";
+                            /** Format: date-time */
+                            submittedAt: string;
+                            /** Format: uuid */
+                            requestId: string;
+                        }[];
+                        nextCursor: string | null;
+                    };
+                };
+            };
+            /** @description Data request error */
+            401: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Data request error */
+            404: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Data request error */
+            422: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Data request error */
+            500: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Data request error */
+            503: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    claimStaffDataRequestScopeReview: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                caseId: string;
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Recorded scope review claim */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        requestId: string;
+                        /** Format: date-time */
+                        claimedAt: string;
+                    };
+                };
+            };
+            /** @description Data request error */
+            401: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Data request error */
+            404: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Data request error */
+            409: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Data request error */
+            422: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Data request error */
+            500: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Data request error */
+            503: {
                 headers: {
                     "Cache-Control": "private, no-store";
                     [name: string]: unknown;

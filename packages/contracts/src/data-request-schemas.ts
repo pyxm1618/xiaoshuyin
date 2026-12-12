@@ -33,3 +33,17 @@ export const MeWithDataRequestReceiptsResponse = MeResponse.extend({
   }),
 });
 export const DataRequestCacheControl = z.literal('private, no-store');
+
+export const StaffDataRequestListQuery = z.strictObject({ cursor: DataRequestCursorQuery.optional() });
+export const StaffDataRequestClaimBody = z.strictObject({});
+export const StaffDataRequestCaseParams = z.strictObject({ caseId: DataRequestId });
+export const StaffDataRequestClaimParams = StaffDataRequestCaseParams.extend({ requestId: DataRequestId });
+export const StaffDataRequestClaimReceipt = z.strictObject({ requestId: DataRequestId, claimedAt: z.iso.datetime() });
+export const StaffDataRequestList = z.strictObject({
+  items: z.array(DataRequestReceiptItem.omit({ id: true }).extend({ requestId: DataRequestId })).max(50),
+  nextCursor: z.string().nullable(),
+});
+export const DataRequestClaimDetailQuery = z.strictObject({ view: z.literal('SCOPE_REVIEW_CLAIM') });
+export const DataRequestDetailsWithClaim = DataRequestDetails.extend({
+  scopeReviewClaim: StaffDataRequestClaimReceipt.omit({ requestId: true }).nullable(),
+});

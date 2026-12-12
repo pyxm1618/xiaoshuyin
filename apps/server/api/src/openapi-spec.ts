@@ -14,8 +14,10 @@ import {
 } from '../../../../packages/contracts/src/case-recurrence-schemas.js';
 import { z } from 'zod';
 import {
-  CreateDataRequestBody, DataRequestCacheControl, DataRequestCursorQuery, DataRequestDetails, DataRequestId,
+  CreateDataRequestBody, DataRequestCacheControl, DataRequestClaimDetailQuery, DataRequestCursorQuery,
+  DataRequestDetails, DataRequestDetailsWithClaim, DataRequestId,
   DataRequestKey, DataRequestReceipt, DataRequestReceiptItem, DataRequestView, MeWithDataRequestReceiptsResponse,
+  StaffDataRequestClaimBody, StaffDataRequestClaimReceipt, StaffDataRequestList,
 } from '../../../../packages/contracts/src/data-request-schemas.js';
 
 import {
@@ -258,6 +260,9 @@ export function buildOpenApiDocument() {
     DataRequestReceiptItem: toJsonSchema(DataRequestReceiptItem),
     DataRequestReceipt: toJsonSchema(DataRequestReceipt),
     DataRequestDetails: toJsonSchema(DataRequestDetails),
+    DataRequestDetailsWithClaim: toJsonSchema(DataRequestDetailsWithClaim),
+    StaffDataRequestClaimReceipt: toJsonSchema(StaffDataRequestClaimReceipt),
+    StaffDataRequestList: toJsonSchema(StaffDataRequestList),
     MeWithDataRequestReceiptsResponse: toJsonSchema(MeWithDataRequestReceiptsResponse, dataRequestComponentRefs),
     A1001Response: toJsonSchema(A1001Response, undefined, 'input'),
     Error: toJsonSchema(ErrorSchema),
@@ -554,14 +559,51 @@ export function buildOpenApiDocument() {
       get: {
         operationId: 'getDataRequest',
         security: [{ bearerAuth: [] }],
-        parameters: [{ name: 'id', in: 'path', required: true, schema: toJsonSchema(DataRequestId) }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: toJsonSchema(DataRequestId) },
+          { name: 'view', in: 'query', required: false, schema: toJsonSchema(DataRequestClaimDetailQuery.shape.view) },
+        ],
         responses: {
-          '200': dataRightsResponse(refResponse('Current recorded progress', 'DataRequestDetails')),
+          '200': dataRightsResponse(jsonResponse('Current recorded progress', {
+            anyOf: [ref('DataRequestDetails'), ref('DataRequestDetailsWithClaim')],
+          })),
           '401': dataRightsError(),
           '403': dataRightsError(),
           '404': dataRightsError(),
           '422': dataRightsError(),
           '500': dataRightsError(),
+        },
+      },
+    },
+    '/api/v1/staff/cases/{caseId}/data-requests': {
+      get: {
+        operationId: 'listStaffCaseDataRequests',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'caseId', in: 'path', required: true, schema: toJsonSchema(DataRequestId) },
+          { name: 'cursor', in: 'query', required: false, schema: toJsonSchema(DataRequestCursorQuery) },
+        ],
+        responses: {
+          '200': dataRightsResponse(jsonResponse('Pending scope review requests', toJsonSchema(StaffDataRequestList))),
+          '401': dataRightsError(), '404': dataRightsError(), '422': dataRightsError(),
+          '503': dataRightsError(), '500': dataRightsError(),
+        },
+      },
+    },
+    '/api/v1/staff/cases/{caseId}/data-requests/{requestId}/claim': {
+      post: {
+        operationId: 'claimStaffDataRequestScopeReview',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'caseId', in: 'path', required: true, schema: toJsonSchema(DataRequestId) },
+          { name: 'requestId', in: 'path', required: true, schema: toJsonSchema(DataRequestId) },
+          { name: 'Idempotency-Key', in: 'header', required: true, schema: toJsonSchema(DataRequestKey) },
+        ],
+        requestBody: jsonBody(toJsonSchema(StaffDataRequestClaimBody, undefined, 'input')),
+        responses: {
+          '200': dataRightsResponse(jsonResponse('Recorded scope review claim', toJsonSchema(StaffDataRequestClaimReceipt))),
+          '401': dataRightsError(), '404': dataRightsError(), '409': dataRightsError(), '422': dataRightsError(),
+          '503': dataRightsError(), '500': dataRightsError(),
         },
       },
     },
