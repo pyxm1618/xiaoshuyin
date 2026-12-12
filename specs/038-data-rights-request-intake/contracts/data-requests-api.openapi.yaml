@@ -60,7 +60,13 @@ paths:
                 anyOf:
                   - { $ref: '#/components/schemas/MeResponse' }
                   - { $ref: '#/components/schemas/MeWithDataRequestReceiptsResponse' }
-        '401': { $ref: '#/components/responses/ConditionalDataRequestError' }
+        '401':
+          description: Authentication required
+          headers:
+            Cache-Control: { required: false, schema: { type: string, const: 'private, no-store' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '403': { $ref: '#/components/responses/DataRequestError' }
         '422': { $ref: '#/components/responses/DataRequestError' }
         '500': { $ref: '#/components/responses/ConditionalDataRequestError' }
@@ -128,7 +134,14 @@ components:
       additionalProperties: false
       required: [account, person, dataRequestReceipts]
       properties:
-        account: { $ref: '#/components/schemas/AccountSummary' }
+        account:
+          type: object
+          additionalProperties: false
+          required: [id, createdAt, status]
+          properties:
+            id: { type: string, format: uuid }
+            createdAt: { type: string, format: date-time }
+            status: { type: string, enum: [ACTIVE, DISABLED] }
         person: { $ref: '#/components/schemas/PersonSummary' }
         dataRequestReceipts:
           type: object

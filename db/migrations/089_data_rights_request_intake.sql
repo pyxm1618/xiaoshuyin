@@ -50,6 +50,7 @@ SET search_path = pg_catalog, public, app AS $$
      AND p_message = nullif(current_setting('app.data_request_message_id', true), '')::uuid
      AND EXISTS (
        SELECT 1 FROM public.family_members member
+       JOIN public.families family ON family.id = member.family_id AND family.created_by_person_id = member.person_id
        JOIN public.cases kase ON kase.family_id = member.family_id
        JOIN public.dialogue_messages source ON source.case_id = kase.id AND source.family_id = kase.family_id
        WHERE member.family_id = p_family AND member.person_id = public.app_person_id()
@@ -161,6 +162,13 @@ CREATE FUNCTION app.enforce_data_request_receipt()
 RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER
 SET search_path = pg_catalog, public, app AS $$
 BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF current_user = 'xiaoshuyin_app' AND OLD.command_type = 'DATA_REQUEST_CREATE_SELF' THEN
+      RAISE EXCEPTION 'DATA_REQUEST_RECEIPT_IMMUTABLE' USING ERRCODE = '23514';
+    END IF;
+    RETURN OLD;
+  END IF;
+
   IF TG_OP = 'UPDATE' AND OLD.command_type = 'DATA_REQUEST_CREATE_SELF' THEN
     IF OLD.response_status <> 0 OR OLD.command_type IS DISTINCT FROM NEW.command_type
         OR OLD.actor_account_id IS DISTINCT FROM NEW.actor_account_id
@@ -196,7 +204,7 @@ $$;
 REVOKE ALL ON FUNCTION app.enforce_data_request_receipt() FROM PUBLIC;
 
 CREATE TRIGGER data_request_receipt_settlement
-  BEFORE INSERT OR UPDATE ON public.idempotency_keys
+  BEFORE INSERT OR UPDATE OR DELETE ON public.idempotency_keys
   FOR EACH ROW EXECUTE FUNCTION app.enforce_data_request_receipt();
 
 CREATE FUNCTION app.require_data_request_receipt_at_commit()
@@ -219,3 +227,33 @@ CREATE CONSTRAINT TRIGGER data_request_receipt_must_settle
   AFTER INSERT ON public.idempotency_keys DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW WHEN (NEW.command_type = 'DATA_REQUEST_CREATE_SELF')
   EXECUTE FUNCTION app.require_data_request_receipt_at_commit();
+
+
+-- At commit, a new request must have the audit and the first settled receipt
+-- from this transaction. The executor reads only the paired audit/receipt;
+-- ordinary Family transactions cannot see data-rights audit events.
+CREATE FUNCTION app.require_data_request_intake_at_commit()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM public.business_audit_events audit
+    WHERE audit.event_type = 'DATA_REQUEST_SUBMITTED' AND audit.resource_type = 'DATA_REQUEST'
+      AND audit.resource_id = NEW.id AND audit.family_id = NEW.family_id
+      AND audit.actor_account_id = NEW.requester_account_id AND audit.xmin = pg_current_xact_id()::xid
+  ) OR NOT EXISTS (
+    SELECT 1 FROM public.idempotency_keys receipt
+    WHERE receipt.actor_account_id = NEW.requester_account_id AND receipt.command_type = 'DATA_REQUEST_CREATE_SELF'
+      AND receipt.response_status = 201 AND receipt.response_body ->> 'id' = NEW.id::text
+      AND receipt.xmin = pg_current_xact_id()::xid
+  ) THEN
+    RAISE EXCEPTION 'DATA_REQUEST_INTAKE_UNSETTLED' USING ERRCODE = '23514';
+  END IF;
+  RETURN NULL;
+END;
+$$;
+REVOKE ALL ON FUNCTION app.require_data_request_intake_at_commit() FROM PUBLIC;
+
+CREATE CONSTRAINT TRIGGER data_request_intake_must_settle
+  AFTER INSERT ON public.data_requests DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION app.require_data_request_intake_at_commit();

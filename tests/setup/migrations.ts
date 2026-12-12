@@ -79,6 +79,40 @@ export async function expectA2001FirstAnswerMigrationInventory(client: Pick<Clie
 
 export const goalResponsibilityMigration = '059_goal_self_responsibility.sql';
 export const referralMigration = '079_referral_foundation.sql';
+export const dataRequestMigration = '089_data_rights_request_intake.sql';
+
+export async function expectDataRequestMigrationInventory(client: Pick<Client, 'query'>): Promise<boolean> {
+  const { rows: [state] } = await client.query(`
+    SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied,
+      c.oid IS NOT NULL AS table_exists, coalesce(c.relrowsecurity, false) AS rls,
+      coalesce(c.relforcerowsecurity, false) AS forced
+    FROM (SELECT to_regclass('public.data_requests') AS oid) lookup
+    LEFT JOIN pg_class c ON c.oid = lookup.oid`, [dataRequestMigration]);
+  expect(state).toEqual({ applied: state.applied, table_exists: state.applied, rls: state.applied, forced: state.applied });
+
+  const { rows: columns } = await client.query(`
+    SELECT attname AS name,
+      has_column_privilege('xiaoshuyin_app', attrelid, attnum, 'INSERT') AS insertable
+    FROM pg_attribute WHERE attrelid = to_regclass('public.data_requests')
+       AND attnum > 0 AND NOT attisdropped ORDER BY attnum`);
+  const expected = [
+    ['id', false], ['requester_account_id', true], ['requester_person_id', true],
+    ['family_id', true], ['case_id', true], ['message_id', true],
+    ['request_type', false], ['scope_kind', false], ['status', false], ['submitted_at', false],
+  ];
+  expect(columns).toEqual(state.applied ? expected.map(([name, insertable]) => ({ name, insertable })) : []);
+
+  const { rows: triggers } = await client.query(`
+    SELECT tgname FROM pg_trigger
+    WHERE (tgrelid = 'public.idempotency_keys'::regclass
+      AND tgname IN ('data_request_receipt_must_settle', 'data_request_receipt_settlement'))
+      OR (tgrelid = to_regclass('public.data_requests') AND tgname = 'data_request_intake_must_settle')
+    ORDER BY tgname`);
+  expect(triggers.map(row => row.tgname)).toEqual(
+    state.applied ? ['data_request_intake_must_settle', 'data_request_receipt_must_settle', 'data_request_receipt_settlement'] : []);
+  return state.applied;
+}
+
 export const goalResponsibilityAssertionPolicies = [
   ['assertions_goal_responsibility_insert', 'INSERT', 'PERMISSIVE', 'xiaoshuyin_migrator'],
   ['assertions_goal_responsibility_insert_fence', 'INSERT', 'RESTRICTIVE', 'xiaoshuyin_migrator'],
@@ -170,6 +204,13 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   ] as const;
   const candidateInsertMigration = '063_intervention_definition_candidate_insert.sql';
   const publicationUseMigration = '072_professional_publication_use_guard.sql';
+  const expectedDataRequestPolicies = [
+    ['data_requests_self_read', 'data_requests', 'PERMISSIVE', 'SELECT'],
+    ['data_requests_self_insert', 'data_requests', 'PERMISSIVE', 'INSERT'],
+    ['data_request_audit_hidden', 'business_audit_events', 'RESTRICTIVE', 'SELECT'],
+    ['data_request_audit_insert', 'business_audit_events', 'RESTRICTIVE', 'INSERT'],
+    ['data_request_idempotency_scope', 'idempotency_keys', 'RESTRICTIVE', 'ALL'],
+  ] as const;
   const expectedReferralPolicies = [
     ['accounts_runtime_referral_staff_self_read', 'accounts', 'PERMISSIVE', ['xiaoshuyin_app'], 'SELECT'],
     ['cases_referral_staff_lock_read', 'cases', 'PERMISSIVE', ['xiaoshuyin_migrator'], 'SELECT'],
@@ -213,6 +254,7 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
       WHERE schemaname = 'public'`
   );
 
+  const dataRequestApplied = await expectDataRequestMigrationInventory(client);
   const dialogueRunApplied = await expectDialogueRunMigrationInventory(client);
   const a2001FirstAnswerApplied = await expectA2001FirstAnswerMigrationInventory(client);
   await expectPhase4DraftPolicyInventory(client);
@@ -241,8 +283,13 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
     (publicationUseApplied ? expectedPublicationUsePolicies.length : 0) +
     (referralApplied ? expectedReferralPolicies.length : 0) +
     (a2001FirstAnswerApplied ? 2 : 0) +
-    (familyMemoryApplied ? expectedFamilyMemoryPolicies.length : 0)
+    (familyMemoryApplied ? expectedFamilyMemoryPolicies.length : 0) +
+    (dataRequestApplied ? expectedDataRequestPolicies.length : 0)
   );
+  for (const [policyname, tablename, permissive, cmd] of expectedDataRequestPolicies) {
+    expect(policies.filter(policy => policy.policyname === policyname))
+      .toEqual(dataRequestApplied ? [{ policyname, tablename, permissive, roles: ['xiaoshuyin_app'], cmd }] : []);
+  }
   for (const [policyname, tablename, permissive, roles, cmd] of expectedReferralPolicies) {
     expect(policies.filter((policy) => policy.policyname === policyname)).toEqual(referralApplied ? [{
       policyname,

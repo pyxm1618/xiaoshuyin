@@ -5,7 +5,7 @@ import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import { auth, commandHeaders, createFamily, createMember, login } from '../setup/api.js';
 import { createCase } from '../setup/participation.js';
-import { createAdminPool } from '../setup/db.js';
+import { createAdminPool, updateHistoricalClosedCase } from '../setup/db.js';
 
 let app: FastifyInstance;
 let origin: string;
@@ -17,7 +17,7 @@ async function http(method: string, path: string, headers?: Record<string, strin
     headers: { ...headers, ...(payload === undefined ? {} : { 'content-type': 'application/json' }) },
     body: payload === undefined ? undefined : JSON.stringify(payload),
   });
-  const body = await result.json();
+  const body = result.status === 204 ? undefined : await result.json();
   return { statusCode: result.status, headers: result.headers, json: () => body };
 }
 
@@ -105,7 +105,7 @@ async function firstAnswerFixture() {
   });
   expect(answer.statusCode).toBe(201);
   expect(answer.json()).toMatchObject({ message_id: expect.any(String), persisted: true, state: 'FAILED' });
-  return { code, parent, caseId, familyId: family.json().id, messageId: answer.json().message_id };
+  return { code, parent, caseId, familyId: family.json().id, messageId: answer.json().message_id, targetPersonId };
 }
 
 it('accepts a persisted A2001 answer and reads the exact PENDING receipt from a new session without old identifiers', async () => {
@@ -121,7 +121,10 @@ it('accepts a persisted A2001 answer and reads the exact PENDING receipt from a 
     id: expect.any(String), type: 'DELETE', scopeKind: 'OWN_DIALOGUE_MESSAGE',
     submittedAt: expect.any(String), statusAtSubmission: 'PENDING',
   });
+  expect(accepted.headers.get('cache-control')).toBe('private, no-store');
+  await http('POST', '/api/v1/auth/logout', auth(parent.token));
   const nextSession = await login(client, code);
+  expect(nextSession.token !== parent.token).toBe(true);
   const me = await http('GET', '/api/v1/me', auth(nextSession.token));
   expect(me.statusCode).toBe(200);
   expect(Object.keys(me.json()).sort()).toEqual(['account', 'person']);
@@ -137,5 +140,222 @@ it('accepts a persisted A2001 answer and reads the exact PENDING receipt from a 
   const persisted = await admin.query(`SELECT id, family_id, case_id, message_id, status
     FROM data_requests WHERE requester_account_id = $1`, [parent.accountId]);
   expect(persisted.rows).toEqual([{ id: receipt.id, family_id: familyId, case_id: caseId, message_id: messageId, status: 'PENDING' }]);
+  const audit = await admin.query(`SELECT family_id, actor_account_id, resource_type, resource_id, metadata
+    FROM business_audit_events WHERE event_type = 'DATA_REQUEST_SUBMITTED' AND resource_id = $1`, [receipt.id]);
+  expect(audit.rows).toEqual([{ family_id: familyId, actor_account_id: parent.accountId,
+    resource_type: 'DATA_REQUEST', resource_id: receipt.id, metadata: {} }]);
   expect(await source()).toEqual(before);
+});
+
+const listPath = '/api/v1/me?view=DATA_REQUEST_RECEIPTS';
+const receiptPath = (id: string) => `/api/v1/data-requests/${id}`;
+const request = (caseId: string, messageId: string) => ({ type: 'DELETE', scope: { kind: 'OWN_DIALOGUE_MESSAGE', caseId, messageId } });
+const submit = (token: string, body: unknown, key = randomUUID()) =>
+  http('POST', '/api/v1/data-requests', { ...auth(token), 'idempotency-key': key }, body);
+
+it('converges simultaneous retries and independent keys and validates scope before replay or conflict', async () => {
+  const { parent, caseId, familyId, messageId } = await firstAnswerFixture();
+  const original = request(caseId, messageId);
+  const key = randomUUID();
+  const concurrent = await Promise.all([
+    submit(parent.token, original, key), submit(parent.token, original, key), submit(parent.token, original),
+  ]);
+  expect(concurrent.map(response => response.statusCode).sort()).toEqual([200, 201, 201]);
+  const receipt = concurrent[0]!.json();
+  for (const response of concurrent) expect(response.json()).toEqual(receipt);
+  const sameKeyMissing = await submit(parent.token, request(caseId, randomUUID()), key);
+  expect(sameKeyMissing.statusCode).toBe(404);
+  expect(sameKeyMissing.json().code).toBe('DATA_REQUEST_SCOPE_NOT_FOUND');
+  const another = await admin.query('SELECT id FROM dialogue_messages WHERE case_id = $1 AND id <> $2', [caseId, messageId]);
+  expect(another.rows).toHaveLength(1);
+  const nextScope = request(caseId, another.rows[0].id);
+  const conflict = await submit(parent.token, nextScope, key);
+  expect(conflict.statusCode).toBe(409);
+  expect(conflict.json().code).toBe('IDEMPOTENCY_PAYLOAD_MISMATCH');
+  const distinct = await submit(parent.token, nextScope);
+  expect(distinct.statusCode).toBe(201);
+  const index = (await http('GET', listPath, auth(parent.token))).json().dataRequestReceipts;
+  expect(index.items.map((item: { id: string }) => item.id)).toEqual([distinct.json().id, receipt.id]);
+  for (const item of index.items) expect((await http('GET', receiptPath(item.id), auth(parent.token))).statusCode).toBe(200);
+  const { rows } = await admin.query(`SELECT
+    (SELECT count(*)::int FROM data_requests WHERE requester_account_id = $1) AS requests,
+    (SELECT count(*)::int FROM business_audit_events WHERE family_id = $2
+      AND event_type = 'DATA_REQUEST_SUBMITTED') AS audits,
+    (SELECT count(*)::int FROM idempotency_keys WHERE actor_account_id = $1 AND command_type = 'DATA_REQUEST_CREATE_SELF') AS receipts`,
+    [parent.accountId, familyId]);
+  expect(rows).toEqual([{ requests: 2, audits: 2, receipts: 3 }]);
+});
+
+it('keeps ordinary query behavior and hides other requests, even from a same-family adult', async () => {
+  const { parent, caseId, familyId, messageId } = await firstAnswerFixture();
+  const accepted = await submit(parent.token, request(caseId, messageId));
+  expect(accepted.statusCode).toBe(201);
+  const stranger = await login(client, randomUUID());
+  const unauthenticated = await http('GET', listPath);
+  expect(unauthenticated.statusCode).toBe(401);
+  expect(unauthenticated.headers.get('cache-control')).toBe('private, no-store');
+  expect((await http('GET', listPath, auth(stranger.token))).statusCode).toBe(403);
+  expect((await submit(stranger.token, request(caseId, messageId))).statusCode).toBe(403);
+  const household = await createFamily(client, stranger.token, 'Independent adult');
+  expect(household.statusCode).toBe(201);
+  // Make the second adult a member without assigning the first adult's material.
+  await admin.query('INSERT INTO family_members(family_id, person_id) VALUES ($1, $2)', [familyId, stranger.personId]);
+  const empty = await http('GET', listPath, auth(stranger.token));
+  expect(empty.statusCode).toBe(200);
+  expect(empty.json().dataRequestReceipts).toEqual({ items: [], nextCursor: null });
+  const hidden = await http('GET', receiptPath(accepted.json().id), auth(stranger.token));
+  const missing = await http('GET', receiptPath(randomUUID()), auth(stranger.token));
+  expect(hidden.statusCode).toBe(404);
+  expect(hidden.json()).toEqual(missing.json());
+  const mismatch = await submit(parent.token, request(randomUUID(), messageId));
+  expect(mismatch.statusCode).toBe(404);
+  const runOnly = await admin.query('SELECT id FROM ai_runs WHERE case_id = $1', [caseId]);
+  expect(runOnly.rows).not.toHaveLength(0);
+  expect((await submit(parent.token, request(caseId, runOnly.rows[0].id))).statusCode).toBe(404);
+  for (const query of [
+    'view=OTHER', 'view=DATA_REQUEST_RECEIPTS&extra=1', 'cursor=orphan', 'view=DATA_REQUEST_RECEIPTS&cursor=invalid',
+    'view=DATA_REQUEST_RECEIPTS&view=DATA_REQUEST_RECEIPTS',
+  ]) {
+    const malformed = await http('GET', `/api/v1/me?${query}`, auth(parent.token));
+    expect(malformed.statusCode).toBe(422);
+    expect(malformed.headers.get('cache-control')).toBe('private, no-store');
+  }
+  const defaultMe = await http('GET', '/api/v1/me', auth(parent.token));
+  const ignored = await http('GET', '/api/v1/me?legacy=ignored', auth(parent.token));
+  expect(ignored.json()).toEqual(defaultMe.json());
+  expect(ignored.headers.get('cache-control')).toBe(defaultMe.headers.get('cache-control'));
+  const strict = await submit(parent.token, { ...request(caseId, messageId), text: 'extra' });
+  expect(strict.statusCode).toBe(422);
+  expect(strict.headers.get('cache-control')).toBe('private, no-store');
+});
+
+it('preserves existing rights receipts across Case state and access changes but rejects revoked sessions and ineligible profiles', async () => {
+  const { code, parent, caseId, familyId, messageId, targetPersonId } = await firstAnswerFixture();
+  const body = request(caseId, messageId);
+  const key = randomUUID();
+  const accepted = await submit(parent.token, body, key);
+  expect(accepted.statusCode).toBe(201);
+  const path = receiptPath(accepted.json().id);
+  const casePath = `/api/v1/cases/${caseId}`;
+  await admin.query("UPDATE cases SET status = 'SAFETY_HOLD' WHERE id = $1", [caseId]);
+  expect((await http('GET', path, auth(parent.token))).statusCode).toBe(200);
+  await updateHistoricalClosedCase(admin, "UPDATE cases SET status = 'CLOSED', is_primary = false WHERE id = $1", [caseId]);
+  expect((await http('GET', path, auth(parent.token))).statusCode).toBe(200);
+  // Change the authoritative Case management fact while keeping the exact raw source and member history.
+  await admin.query('UPDATE families SET created_by_person_id = $2 WHERE id = $1', [familyId, targetPersonId]);
+  expect((await http('GET', casePath, auth(parent.token))).statusCode).toBe(404);
+  expect((await submit(parent.token, body, key)).statusCode).toBe(404);
+  expect((await submit(parent.token, body)).statusCode).toBe(404);
+  expect((await http('GET', path, auth(parent.token))).json().status).toBe('PENDING');
+  expect((await http('GET', listPath, auth(parent.token))).json().dataRequestReceipts.items).toHaveLength(1);
+
+  const logout = await http('POST', '/api/v1/auth/logout', auth(parent.token));
+  expect(logout.statusCode).toBe(204);
+  expect((await http('GET', path, auth(parent.token))).statusCode).toBe(401);
+  const current = await login(client, code);
+  expect((await http('GET', path, auth(current.token))).statusCode).toBe(200);
+  await admin.query("UPDATE person_compliance_profiles SET effective_at = clock_timestamp() + interval '1 day' WHERE person_id = $1",
+    [current.personId]);
+  expect((await http('GET', path, auth(current.token))).statusCode).toBe(403);
+  expect((await http('GET', listPath, auth(current.token))).statusCode).toBe(403);
+  const ordinary = await http('GET', '/api/v1/me', auth(current.token));
+  expect(ordinary.statusCode).toBe(200);
+  await admin.query("UPDATE accounts SET status = 'DISABLED' WHERE id = $1", [current.accountId]);
+  expect((await http('GET', path, auth(current.token))).statusCode).toBe(401);
+});
+
+it('rolls back the request, protected audit and key together when settlement fails, and permits a valid retry', async () => {
+  const { parent, caseId, familyId, messageId } = await firstAnswerFixture();
+  const key = randomUUID();
+  const body = request(caseId, messageId);
+  await admin.query(`CREATE FUNCTION public.s38_test_abort_settlement() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN RAISE EXCEPTION 'SLICE38_TEST_EXPECTED_SETTLEMENT_FAILURE'; END; $$;
+    CREATE TRIGGER s38_test_abort_settlement BEFORE UPDATE ON public.idempotency_keys
+    FOR EACH ROW WHEN (NEW.command_type = 'DATA_REQUEST_CREATE_SELF')
+    EXECUTE FUNCTION public.s38_test_abort_settlement()`);
+  try {
+    const failed = await submit(parent.token, body, key);
+    expect(failed.statusCode).toBe(500);
+    expect(failed.json()).toEqual({ code: 'INTERNAL_ERROR', message: 'An internal error occurred' });
+    expect(failed.headers.get('cache-control')).toBe('private, no-store');
+    const settled = await admin.query(`SELECT
+      (SELECT count(*)::int FROM data_requests WHERE requester_account_id = $1) AS requests,
+      (SELECT count(*)::int FROM business_audit_events WHERE event_type = 'DATA_REQUEST_SUBMITTED' AND family_id = $2) AS audit,
+      (SELECT count(*)::int FROM idempotency_keys WHERE command_type = 'DATA_REQUEST_CREATE_SELF' AND actor_account_id = $1) AS receipts`,
+    [parent.accountId, familyId]);
+    expect(settled.rows).toEqual([{ requests: 0, audit: 0, receipts: 0 }]);
+  } finally {
+    await admin.query('DROP TRIGGER s38_test_abort_settlement ON public.idempotency_keys; DROP FUNCTION public.s38_test_abort_settlement()');
+  }
+  expect((await submit(parent.token, body, key)).statusCode).toBe(201);
+});
+
+it('uses an accurate account-scoped pagination cursor and never queries receipts on default identity reads', async () => {
+  const { parent, caseId, familyId } = await firstAnswerFixture();
+  // Seed distinct synthetic source records; every request below uses real HTTP and DB settlement.
+  const messages = await admin.query(`INSERT INTO dialogue_messages (family_id, case_id, actor_account_id, source_person_id, content)
+    SELECT $1, $2, $3, $4, 'Synthetic pagination source' FROM generate_series(1, 51)
+    RETURNING id`, [familyId, caseId, parent.accountId, parent.personId]);
+  for (const source of messages.rows) expect((await submit(parent.token, request(caseId, source.id))).statusCode).toBe(201);
+  const first = await http('GET', listPath, auth(parent.token));
+  expect(first.statusCode).toBe(200);
+  const page = first.json().dataRequestReceipts;
+  expect(page.items).toHaveLength(50);
+  expect(typeof page.nextCursor).toBe('string');
+  const nextPath = `${listPath}&cursor=${encodeURIComponent(page.nextCursor)}`;
+  const next = (await http('GET', nextPath, auth(parent.token))).json().dataRequestReceipts;
+  expect(next.items).toHaveLength(1);
+  expect(next.nextCursor).toBeNull();
+  const ordered = await admin.query(`SELECT id FROM data_requests WHERE requester_account_id = $1
+    ORDER BY submitted_at DESC, id DESC`, [parent.accountId]);
+  expect([...page.items, ...next.items].map((item: { id: string }) => item.id)).toEqual(ordered.rows.map(row => row.id));
+  const other = await login(client, randomUUID());
+  expect((await createFamily(client, other.token, 'Empty index')).statusCode).toBe(201);
+  expect((await http('GET', nextPath, auth(other.token))).json().dataRequestReceipts).toEqual({ items: [], nextCursor: null });
+
+  await admin.query('REVOKE SELECT ON public.data_requests FROM xiaoshuyin_app');
+  try {
+    expect((await http('GET', '/api/v1/me', auth(parent.token))).statusCode).toBe(200);
+    expect((await http('GET', listPath, auth(parent.token))).statusCode).toBe(500);
+  } finally {
+    await admin.query('GRANT SELECT ON public.data_requests TO xiaoshuyin_app');
+  }
+});
+
+it('enforces receipt isolation and purpose boundaries in PostgreSQL without application query filters', async () => {
+  const { parent, caseId, familyId, messageId, targetPersonId } = await firstAnswerFixture();
+  const accepted = await submit(parent.token, request(caseId, messageId));
+  expect(accepted.statusCode).toBe(201);
+  const other = await login(client, randomUUID());
+  expect((await createFamily(client, other.token, 'Other adult')).statusCode).toBe(201);
+  const executor = new pg.Client({ connectionString: process.env['DATABASE_URL'] });
+  await executor.connect();
+  try {
+    await executor.query('BEGIN');
+    await executor.query("SELECT app.set_identity_context($1, 'DATA_RIGHTS_SELF_READ')", [parent.accountId]);
+    expect((await executor.query('SELECT id FROM public.data_requests')).rows).toEqual([{ id: accepted.json().id }]);
+    await executor.query('ROLLBACK');
+
+    await executor.query('BEGIN');
+    await executor.query("SELECT app.set_identity_context($1, 'DATA_RIGHTS_SELF_READ')", [other.accountId]);
+    expect((await executor.query('SELECT id FROM public.data_requests')).rows).toEqual([]);
+    await executor.query('ROLLBACK');
+
+    await executor.query('BEGIN');
+    await executor.query("SELECT app.set_identity_context($1, 'SELF_IDENTITY')", [parent.accountId]);
+    await executor.query("SELECT app.set_family_context($1,$2,'FAMILY_MANAGEMENT')", [familyId, parent.personId]);
+    expect((await executor.query('SELECT id FROM public.data_requests')).rows).toEqual([]);
+    expect((await executor.query("SELECT id FROM public.business_audit_events WHERE event_type = 'DATA_REQUEST_SUBMITTED'")).rows).toEqual([]);
+    expect((await executor.query("SELECT id FROM public.idempotency_keys WHERE command_type = 'DATA_REQUEST_CREATE_SELF'")).rows).toEqual([]);
+    await executor.query('ROLLBACK');
+
+    await admin.query('UPDATE families SET created_by_person_id = $2 WHERE id = $1', [familyId, targetPersonId]);
+    await executor.query('BEGIN');
+    await executor.query("SELECT app.set_identity_context($1, 'SELF_IDENTITY')", [parent.accountId]);
+    await expect(executor.query('SELECT app.set_data_request_submit_context($1,$2,$3,$4)',
+      [familyId, parent.personId, caseId, messageId])).rejects.toMatchObject({ code: '42501' });
+    await executor.query('ROLLBACK');
+  } finally {
+    await executor.end();
+  }
 });
