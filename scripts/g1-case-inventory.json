@@ -2264,7 +2264,7 @@
     ["Slice 19 real PostgreSQL 18 + pgvector readiness","rejects invalid vector dimensions in the real database"],
     ["Slice 19 real PostgreSQL 18 + pgvector readiness","uses PostgreSQL major 18 with the exact installed pgvector version"]
   ] },
-  "tests/db/phase4-caregiver-checkin-storage.test.ts": { "sourceSha256": "a69bf15afc24c86987f95620e5eb4f0a670a77e62accab79b197875a4eb98c3c", "cases": [
+  "tests/db/phase4-caregiver-checkin-storage.test.ts": { "sourceSha256": "fb6324c3fa4ffd1818672d9c409463b4214b03dc8d6aef4679511dbb169ff441", "cases": [
     ["Phase 4 caregiver Checkin storage","binds authors and optional Tasks to the exact PlanVersion, Case and Family"],
     ["Phase 4 caregiver Checkin storage","clones the Safety insert fence to the actual PG18 dedicated queue partition"],
     ["Phase 4 caregiver Checkin storage","closes raw writer, private Safety consumers, credentials and role escape"],
