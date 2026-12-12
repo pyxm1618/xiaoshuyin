@@ -28,7 +28,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from 'pg';
-import { aiTaskLifecycleMigration, referralMigration, repoMigrationFiles } from '../setup/migrations.js';
+import { dataRequestMigration, expectDataRequestMigrationInventory, expectPublicRlsPolicyInventory, aiTaskLifecycleMigration, referralMigration, repoMigrationFiles } from '../setup/migrations.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   LEGACY_TRANSACTION_WRAPPED_MIGRATIONS,
@@ -512,6 +512,12 @@ async function assertFinding15SecurityDefinerPosture(
     }
   }
 
+  if (await expectDataRequestMigrationInventory(client)) {
+    expectedDefiners['app.require_data_request_intake_at_commit'] = {
+      searchPath: 'pg_catalog, pg_temp', appExecute: false,
+    };
+  }
+
   const actualKeys = rows
     .map((row) => `${row.schema_name}.${row.proname}`)
     .sort();
@@ -777,7 +783,8 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
     // transition is verified separately; it cannot precede its required 073.
     const openOnlyFiles = repoMigrationFiles.filter(filename =>
       filename !== phase4ReviewCompletionMigrationFile && filename !== phase4VoluntaryPlanMigrationFile &&
-      filename !== currentConfirmedReturnMigration && filename !== familyMemoryQueueMigration);
+      filename !== currentConfirmedReturnMigration &&
+      filename !== dataRequestMigration && filename !== familyMemoryQueueMigration);
     for (const filename of openOnlyFiles) {
       copyFileSync(join(MIGRATIONS_DIR, filename), join(openOnly, filename));
     }
@@ -825,7 +832,8 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
     const predecessor = createTempMigrationDir();
     const completeOnly = createTempMigrationDir();
     const completeOnlyFiles = repoMigrationFiles.filter(filename =>
-      filename !== phase4VoluntaryPlanMigrationFile && filename !== currentConfirmedReturnMigration && filename !== familyMemoryQueueMigration);
+      filename !== phase4VoluntaryPlanMigrationFile && filename !== currentConfirmedReturnMigration &&
+      filename !== dataRequestMigration && filename !== familyMemoryQueueMigration);
     const beforeFiles = completeOnlyFiles.filter(filename => filename !== phase4ReviewCompletionMigrationFile);
     for (const filename of completeOnlyFiles) copyFileSync(join(MIGRATIONS_DIR, filename), join(completeOnly, filename));
     for (const filename of beforeFiles) copyFileSync(join(MIGRATIONS_DIR, filename), join(predecessor, filename));
@@ -1351,6 +1359,45 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
   }, 120000);
 
   // ─── 5. Checksum Mismatch Fail-Closed ───
+  it('applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails', async () => {
+    const { dbUrl } = await createTempDatabase('xsy_atom_data_rights_089');
+    const directory = createTempMigrationDir();
+    const predecessor = repoMigrationFiles.filter(filename => filename < dataRequestMigration);
+    for (const filename of predecessor) copyFileSync(join(MIGRATIONS_DIR, filename), join(directory, filename));
+    const migrate = () => execFileSync('node', ['scripts/db-migrate.mjs'], {
+      cwd: ROOT, encoding: 'utf8', env: { ...process.env, MIGRATION_DATABASE_URL: dbUrl, MIGRATIONS_DIR: directory },
+    });
+    expect(predecessor.at(-1)).toBe(currentConfirmedReturnMigration);
+    expect(migrate()).toContain(`Migration complete: ${predecessor.length} new, 0 previously applied.`);
+    const client = new Client({ connectionString: dbUrl });
+    await client.connect();
+    try {
+      const ledger = async () => (await client.query('SELECT * FROM schema_migrations ORDER BY filename')).rows;
+      const before = await ledger();
+      expect(await expectDataRequestMigrationInventory(client)).toBe(false);
+      await client.query(`CREATE FUNCTION public.test_abort_089_registration() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'TEST_DATA_REQUEST_MIGRATION_LEDGER_FAILURE'; END; $$;
+        CREATE TRIGGER test_abort_089_registration BEFORE INSERT ON schema_migrations
+          FOR EACH ROW WHEN (NEW.filename = '${dataRequestMigration}')
+          EXECUTE FUNCTION public.test_abort_089_registration()`);
+      copyFileSync(join(MIGRATIONS_DIR, dataRequestMigration), join(directory, dataRequestMigration));
+      expect(migrate).toThrow('TEST_DATA_REQUEST_MIGRATION_LEDGER_FAILURE');
+      expect(await ledger()).toEqual(before);
+      expect(await expectDataRequestMigrationInventory(client)).toBe(false);
+      await expectPublicRlsPolicyInventory(client);
+      await client.query('DROP TRIGGER test_abort_089_registration ON schema_migrations; DROP FUNCTION public.test_abort_089_registration()');
+      expect(migrate()).toContain(`Migration complete: 1 new, ${predecessor.length} previously applied.`);
+      expect(await expectDataRequestMigrationInventory(client)).toBe(true);
+      await expectPublicRlsPolicyInventory(client);
+      const after = await ledger();
+      expect(after.slice(0, -1)).toEqual(before);
+      expect(migrate()).toContain(`Migration complete: 0 new, ${predecessor.length + 1} previously applied.`);
+      expect(await ledger()).toEqual(after);
+    } finally {
+      await client.end();
+    }
+  });
+
   it('checksum mismatch causes runner to fail closed before applying any new migration', async () => {
     const { dbName, dbUrl } = await createTempDatabase('xsy_atom_mismatch');
 

@@ -7,6 +7,7 @@ import { errorHandler, toHttpError } from './plugins/error-handler.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerServiceEntryRoute } from './routes/service-entry.js';
 import { registerMeRoutes } from './routes/me.js';
+import { registerDataRequestRoutes } from './routes/data-requests.js';
 import { registerStaffAuthorityRoutes } from './staff-authority/routes.js';
 import { registerFamilyRoutes } from './routes/families.js';
 import { registerMemberRoutes } from './routes/members.js';
@@ -986,7 +987,8 @@ export async function buildApp(options: BuildAppOptions = {}) {
   const firstAnswerAuthority = createA2001FirstAnswerAuthority(runtime.sessionSecret);
   registerServiceEntryRoute(app);
   registerAuthRoutes(app, pool, wechatProvider, runtime.sessionSecret);
-  registerMeRoutes(app, pool);
+  registerMeRoutes(app, pool, runtime.sessionSecret);
+  registerDataRequestRoutes(app, pool, runtime.sessionSecret);
   registerStaffAuthorityRoutes(app, pool, runtime.sessionSecret);
   registerFamilyRoutes(app, pool);
   registerMemberRoutes(app, pool);

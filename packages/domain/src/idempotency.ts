@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
  */
 export const IDEMPOTENCY_COMMAND_TYPES = [
   'CASE_RECORD_EXECUTION',
+  'DATA_REQUEST_CREATE_SELF',
   'CASE_OPEN_REVIEW',
   'CASE_COMPLETE_REVIEW',
   'CASE_PAUSE_PLAN',
