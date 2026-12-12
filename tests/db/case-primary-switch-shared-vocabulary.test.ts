@@ -7,7 +7,9 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import pg from 'pg';
 import { createAdminPool } from '../setup/db.js';
-import { goalResponsibilityMigration, referralMigration } from '../setup/migrations.js';
+import {
+  dataRequestScopeReviewApplied, dataRequestScopeReviewVocabulary, dataRequestIntakeVocabulary, expectDataRequestMigrationInventory, goalResponsibilityMigration, referralMigration,
+} from '../setup/migrations.js';
 import {
   phase4DraftGatewayApplied, phase4PlanActivationApplied, phase4PlanActivationAuditEvents,
   phase4PlanActivationCaseEvents, phase4PlanActivationCommands,
@@ -224,6 +226,8 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
       ...(await phase4ReviewWaitApplied(admin) ? phase4ReviewWaitAuditEvents : []),
       ...(await caregiverClosureApplied() ? ['CASE_CLOSED'] : []),
       ...(await referralApplied() ? REFERRAL_EVENTS : []),
+      ...(await expectDataRequestMigrationInventory(admin) ? [dataRequestIntakeVocabulary.auditEvent] : []),
+      ...(await dataRequestScopeReviewApplied(admin) ? [dataRequestScopeReviewVocabulary.auditEvent] : []),
     ]));
   });
 
@@ -232,6 +236,7 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
     expect(new Set(values)).toEqual(new Set([
       ...EXPECTED_RESOURCE_TYPES,
       ...(await referralApplied() ? ['REFERRAL'] : []),
+      ...(await expectDataRequestMigrationInventory(admin) ? [dataRequestIntakeVocabulary.auditResource] : []),
     ]));
   });
 
@@ -259,6 +264,8 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
       ...(await phase4ReviewWaitApplied(admin) ? phase4ReviewWaitCommands : []),
       ...(await caregiverClosureApplied() ? ['CASE_CLOSE'] : []),
       ...(await referralApplied() ? REFERRAL_COMMANDS : []),
+      ...(await expectDataRequestMigrationInventory(admin) ? [dataRequestIntakeVocabulary.command] : []),
+      ...(await dataRequestScopeReviewApplied(admin) ? [dataRequestScopeReviewVocabulary.command] : []),
     ]));
   });
 

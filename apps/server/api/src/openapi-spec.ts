@@ -14,6 +14,13 @@ import {
 } from '../../../../packages/contracts/src/case-recurrence-schemas.js';
 import { z } from 'zod';
 import {
+  CreateDataRequestBody, DataRequestCacheControl, DataRequestClaimDetailQuery, DataRequestCursorQuery,
+  DataRequestDetails, DataRequestDetailsWithClaim, DataRequestId,
+  DataRequestKey, DataRequestReceipt, DataRequestReceiptItem, DataRequestView, MeWithDataRequestReceiptsResponse,
+  StaffDataRequestClaimBody, StaffDataRequestClaimReceipt, StaffDataRequestList,
+} from '../../../../packages/contracts/src/data-request-schemas.js';
+
+import {
   CreateReferralRequest, ReferralCommandRequest, ReferralListResponse, ReferralReceiptResponse,
   StaffReferralWorkItemsResponse, StaffReferralConnectedRequest, StaffReferralContactedRequest, StaffReferralUnreachableRequest,
 } from '../../../../packages/contracts/src/referral-schemas.js';
@@ -22,7 +29,7 @@ import {
   CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse,
   CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, CaregiverPlanProposalRequest,
   CaregiverPlanConfirmationRequest, CaregiverPlanFeasibilityRequest, CaregiverPlanFeasibilityResponse, CaregiverPlanVersionResponse,
-  CaregiverCurrentConfirmedReturn, CaregiverFeedbackCaseEtag, caregiverExecutionFeedbackSchemas, caregiverReviewSchemas,
+  CaregiverCurrentPlanTasks, CaregiverCurrentConfirmedReturn, CaregiverConfirmedReturnReviewEntry, CaregiverFeedbackCaseEtag, caregiverExecutionFeedbackSchemas, caregiverReviewSchemas,
 } from '../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
 import {
   staffGrantRequest, staffMeResponse, staffMutationResponse,
@@ -191,6 +198,13 @@ const consentIdPath = {
 
 const errorResponse = (description: string) => refResponse(description, 'Error');
 
+function dataRightsResponse(response: ReturnType<typeof jsonResponse>, required = true) {
+  return { ...response, headers: { 'Cache-Control': { required, schema: toJsonSchema(DataRequestCacheControl) } } };
+}
+
+const dataRightsError = (required = true) =>
+  dataRightsResponse(refResponse('Data request error', 'ErrorResponse'), required);
+
 function recurrenceResponse(description: string, schemaName = 'CaseRecurrenceError') {
   return {
     ...refResponse(description, schemaName),
@@ -237,7 +251,19 @@ export function buildOpenApiDocument() {
   const phoneContractComponentRefs = z.registry<{ id: string }>()
     .add(PhoneUseContractDto, { id: 'PhoneUseContractDto' })
     .add(PhoneUseContractCurrentVersionsResponse, { id: 'PhoneUseContractCurrentVersionsResponse' });
+  const dataRequestComponentRefs = z.registry<{ id: string }>()
+    .add(MeWithDataRequestReceiptsResponse, { id: 'MeWithDataRequestReceiptsResponse' })
+    .add(PersonSummary, { id: 'PersonSummary' })
+    .add(DataRequestReceiptItem, { id: 'DataRequestReceiptItem' });
   const schemas: Record<string, JsonSchema> = {
+    CreateDataRequestBody: toJsonSchema(CreateDataRequestBody, undefined, 'input'),
+    DataRequestReceiptItem: toJsonSchema(DataRequestReceiptItem),
+    DataRequestReceipt: toJsonSchema(DataRequestReceipt),
+    DataRequestDetails: toJsonSchema(DataRequestDetails),
+    DataRequestDetailsWithClaim: toJsonSchema(DataRequestDetailsWithClaim),
+    StaffDataRequestClaimReceipt: toJsonSchema(StaffDataRequestClaimReceipt),
+    StaffDataRequestList: toJsonSchema(StaffDataRequestList),
+    MeWithDataRequestReceiptsResponse: toJsonSchema(MeWithDataRequestReceiptsResponse, dataRequestComponentRefs),
     A1001Response: toJsonSchema(A1001Response, undefined, 'input'),
     Error: toJsonSchema(ErrorSchema),
     ErrorResponse: toJsonSchema(ErrorSchema),
@@ -496,9 +522,88 @@ export function buildOpenApiDocument() {
         tags: ['identity'],
         operationId: 'getMe',
         security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'view', in: 'query', required: false, schema: toJsonSchema(DataRequestView) },
+          { name: 'cursor', in: 'query', required: false, schema: toJsonSchema(DataRequestCursorQuery) },
+        ],
         responses: {
-          '200': refResponse('当前身份', 'MeResponse'),
-          '401': errorResponse('`UNAUTHENTICATED`'),
+          '200': dataRightsResponse(jsonResponse('当前身份及按需回执', {
+            anyOf: [ref('MeResponse'), ref('MeWithDataRequestReceiptsResponse')],
+          }), false),
+          '401': dataRightsResponse(errorResponse('`UNAUTHENTICATED`'), false),
+          '403': dataRightsError(),
+          '422': dataRightsError(),
+          '500': dataRightsError(false),
+        },
+      },
+    },
+    '/api/v1/data-requests': {
+      post: {
+        operationId: 'createDataRequest',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'Idempotency-Key', in: 'header', required: true, schema: toJsonSchema(DataRequestKey) }],
+        requestBody: refBody('CreateDataRequestBody'),
+        responses: {
+          '200': dataRightsResponse(refResponse('Existing receipt', 'DataRequestReceipt')),
+          '201': dataRightsResponse(refResponse('Recorded intake receipt', 'DataRequestReceipt')),
+          '401': dataRightsError(),
+          '403': dataRightsError(),
+          '404': dataRightsError(),
+          '409': dataRightsError(),
+          '422': dataRightsError(),
+          '500': dataRightsError(),
+        },
+      },
+    },
+    '/api/v1/data-requests/{id}': {
+      get: {
+        operationId: 'getDataRequest',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: toJsonSchema(DataRequestId) },
+          { name: 'view', in: 'query', required: false, schema: toJsonSchema(DataRequestClaimDetailQuery.shape.view) },
+        ],
+        responses: {
+          '200': dataRightsResponse(jsonResponse('Current recorded progress', {
+            anyOf: [ref('DataRequestDetails'), ref('DataRequestDetailsWithClaim')],
+          })),
+          '401': dataRightsError(),
+          '403': dataRightsError(),
+          '404': dataRightsError(),
+          '422': dataRightsError(),
+          '500': dataRightsError(),
+        },
+      },
+    },
+    '/api/v1/staff/cases/{caseId}/data-requests': {
+      get: {
+        operationId: 'listStaffCaseDataRequests',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'caseId', in: 'path', required: true, schema: toJsonSchema(DataRequestId) },
+          { name: 'cursor', in: 'query', required: false, schema: toJsonSchema(DataRequestCursorQuery) },
+        ],
+        responses: {
+          '200': dataRightsResponse(jsonResponse('Pending scope review requests', toJsonSchema(StaffDataRequestList))),
+          '401': dataRightsError(), '404': dataRightsError(), '422': dataRightsError(),
+          '503': dataRightsError(), '500': dataRightsError(),
+        },
+      },
+    },
+    '/api/v1/staff/cases/{caseId}/data-requests/{requestId}/claim': {
+      post: {
+        operationId: 'claimStaffDataRequestScopeReview',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'caseId', in: 'path', required: true, schema: toJsonSchema(DataRequestId) },
+          { name: 'requestId', in: 'path', required: true, schema: toJsonSchema(DataRequestId) },
+          { name: 'Idempotency-Key', in: 'header', required: true, schema: toJsonSchema(DataRequestKey) },
+        ],
+        requestBody: jsonBody(toJsonSchema(StaffDataRequestClaimBody, undefined, 'input')),
+        responses: {
+          '200': dataRightsResponse(jsonResponse('Recorded scope review claim', toJsonSchema(StaffDataRequestClaimReceipt))),
+          '401': dataRightsError(), '404': dataRightsError(), '409': dataRightsError(), '422': dataRightsError(),
+          '503': dataRightsError(), '500': dataRightsError(),
         },
       },
     },
@@ -1909,10 +2014,15 @@ export function buildOpenApiDocument() {
     '/api/v1/cases/{id}/tasks': {
       parameters: [
         { name: 'id', in: 'path', required: true, schema: ref('CaregiverFeedbackId') },
-        { name: 'planVersionId', in: 'query', required: true, schema: ref('CaregiverFeedbackId') },
+        { name: 'planVersionId', in: 'query', required: false, schema: ref('CaregiverFeedbackId'),
+          description: 'Exact Plan version. Required when view is absent; forbidden when view is present.' },
+        { name: 'view', in: 'query', required: false, schema: { type: 'string', enum: ['CURRENT_CAREGIVER_PLAN'] },
+          description: 'Current caregiver Plan with exact Tasks and feedback. Forbidden with planVersionId.' },
       ],
       get: { operationId: 'listCaregiverPlanTasks', tags: ['case'], security: [{ bearerAuth: [] }],
-        responses: { '200': { ...refResponse('Exact materialized Tasks and original caregiver feedback', 'CaregiverExecutionTaskCollection'),
+        description: 'Send exactly one of planVersionId and view. Repeated or unknown query parameters are invalid.',
+        responses: { '200': { ...jsonResponse('Exact Tasks and caregiver feedback, or the current caregiver Plan',
+          { oneOf: [ref('CaregiverExecutionTaskCollection'), toJsonSchema(CaregiverCurrentPlanTasks)] }),
           headers: feedbackSuccessHeaders }, ...feedbackErrors } },
     },
     '/api/v1/cases/{id}/checkins': {
@@ -1928,13 +2038,14 @@ export function buildOpenApiDocument() {
         { name: 'id', in: 'path', required: true, schema: ref('CaregiverFeedbackId') },
         { name: 'planVersionId', in: 'query', required: false, schema: ref('CaregiverFeedbackId'),
           description: 'Exact Plan history. Required when view is absent; forbidden when view is present.' },
-        { name: 'view', in: 'query', required: false, schema: { type: 'string', enum: ['CURRENT_CONFIRMED_RETURN'] },
-          description: 'Current confirmed return from the Case alone. Forbidden with planVersionId.' },
+        { name: 'view', in: 'query', required: false, schema: { type: 'string', enum: ['CURRENT_CONFIRMED_RETURN', 'CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY'] },
+          description: 'Confirmed return or exact current Review entry from the Case alone. Forbidden with planVersionId.' },
       ],
       get: { operationId: 'listCaregiverPlanFollowups', tags: ['case'], security: [{ bearerAuth: [] }],
         description: 'Send exactly one of planVersionId and view. Repeated or unknown query parameters are invalid.',
-        responses: { '200': { ...jsonResponse('Exact Plan history or one current confirmed return',
-          { oneOf: [ref('CaregiverExecutionFollowupCollection'), toJsonSchema(CaregiverCurrentConfirmedReturn)] }),
+        responses: { '200': { ...jsonResponse('Exact Plan history, current confirmed return, or current Review entry',
+          { oneOf: [ref('CaregiverExecutionFollowupCollection'), toJsonSchema(CaregiverCurrentConfirmedReturn),
+            toJsonSchema(CaregiverConfirmedReturnReviewEntry)] }),
           headers: feedbackSuccessHeaders }, ...feedbackErrors } },
     },
     '/api/v1/cases/{id}/reviews': {

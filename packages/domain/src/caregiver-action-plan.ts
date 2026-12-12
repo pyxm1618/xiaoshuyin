@@ -360,6 +360,20 @@ export async function readCaregiverDraftSelection(tx: PoolClient, scope: {
   return rows[0] ?? null;
 }
 
+export async function readActiveCaregiverPlanId(tx: PoolClient, scope: {
+  caseId: string;
+  familyId: string;
+  personId: string;
+}): Promise<string | null> {
+  const { rows: [plan] } = await tx.query<{ id: string }>(
+    `SELECT id FROM plan_versions
+      WHERE case_id=$1 AND family_id=$2 AND owner_person_id=$3
+        AND plan_format='ACTION_PLAN' AND status='ACTIVE' AND review_state='CURRENT'`,
+    [scope.caseId, scope.familyId, scope.personId],
+  );
+  return plan?.id ?? null;
+}
+
 export async function latestCaregiverDraftVersion(tx: PoolClient, scope: {
   caseId: string;
   familyId: string;
@@ -605,6 +619,17 @@ export async function readPendingCaregiverCaseReview(tx: PoolClient, commit: { k
   );
   if (!row) throw new Error('REVIEW_PENDING_READ_WITHOUT_RESULT');
   return row.snapshot;
+}
+
+export async function readCaregiverCaseReviewReservation(tx: PoolClient, commit: { keyId: string; payload: string; mac: Buffer }) {
+  const { rows: [row] } = await tx.query<{ reservation: unknown }>(
+    'SELECT app.read_caregiver_case_review_reservation($1,$2,$3) AS reservation', [commit.keyId, commit.payload, commit.mac],
+  );
+  const reservation = row?.reservation;
+  if (reservation !== 'NONE' && reservation !== 'LEGACY_RESERVATION' && reservation !== 'PENDING_SNAPSHOT') {
+    throw new Error('REVIEW_RESERVATION_READ_INVALID');
+  }
+  return reservation;
 }
 
 export async function lockCaregiverReviewCompletion(tx: PoolClient, commit: { keyId: string; payload: string; mac: Buffer }) {

@@ -1,0 +1,298 @@
+import { authorize } from '@xiaoshuyin/authorization';
+import {
+  getComplianceProfileForCaseAuthorization, getComplianceProfileForUpdate, hasKnownAgeAuthority,
+} from '@xiaoshuyin/compliance';
+import {
+  acquireIdempotencySlot, canonicalJson, caseIdempotencyKeyBytes, completeIdempotency,
+  getAccountById, getCaseForUpdate, getPersonByAccountId, getSelfDataRequest, hashPayload, hasOwnDialogueSource,
+  listSelfDataRequests, lockFamilyForPrimaryDecision, lockFamilyMemberForRead, lockPersonForRead,
+  recordOrFindDataRequest, sampleDatabaseReleaseClock, setDataRequestReadContext, setDataRequestSubmitContext,
+  claimStaffDataRightsRequest, getSelfDataRequestClaimTime, listStaffDataRightsRequests, readStaffDataRightsScope,
+  type DataRequestCursor, type DataRequestRow, type StaffDataRightsSession,
+} from '@xiaoshuyin/domain';
+import type pg from 'pg';
+import type { z } from 'zod';
+import {
+  CreateDataRequestBody, DataRequestDetails, DataRequestDetailsWithClaim, DataRequestReceipt, DataRequestReceiptItem,
+  StaffDataRequestClaimReceipt, StaffDataRequestList,
+} from '../../../../../packages/contracts/src/data-request-schemas.js';
+import { hasAuthenticatedSessionAuthority } from '../auth/account-authority.js';
+import { verifyToken } from '../auth/session-token.js';
+import { isKnownAuthorizationDenial, requireFamilyAction } from '../authz.js';
+import { assertIdentityContextMatches, setFamilyContext, withIdentityTransaction } from '../db/tx.js';
+import { resolveCurrentFamily } from '../family-context.js';
+import { toHttpError } from '../plugins/error-handler.js';
+import { createStaffAuthorityCommands } from '../staff-authority/commands.js';
+
+const readPurpose = 'DATA_RIGHTS_SELF_READ';
+const submitPurpose = 'DATA_RIGHTS_SELF_SUBMIT';
+const createAction = 'DATA_REQUEST_CREATE_SELF';
+const pageSize = 50;
+const cursorCoordinate = DataRequestReceiptItem.pick({ submittedAt: true, id: true });
+
+interface SessionInput {
+  actor?: { accountId?: string | null; personId?: string | null } | null;
+  authorization: string | undefined;
+  sessionSecret: string;
+}
+interface LockedSession {
+  accountId: string;
+  personId: string;
+  expiresAt: number;
+}
+
+function fail(code: string): never {
+  const error = toHttpError(code);
+  throw Object.assign(new Error(error.message), error);
+}
+
+async function requireUnexpiredSession(tx: pg.PoolClient, session: LockedSession): Promise<void> {
+  if ((await sampleDatabaseReleaseClock(tx)).releaseAt.getTime() >= session.expiresAt) fail('UNAUTHENTICATED');
+}
+
+async function withSession<T>(pool: pg.Pool, input: SessionInput, run: (tx: pg.PoolClient, session: LockedSession) => Promise<T>) {
+  const accountId = input.actor?.accountId;
+  const personId = input.actor?.personId;
+  const token = input.authorization?.startsWith('Bearer ')
+    ? verifyToken(input.authorization.slice(7), input.sessionSecret, -1)
+    : null;
+  if (!accountId || !personId || token?.accountId !== accountId) fail('UNAUTHENTICATED');
+
+  return withIdentityTransaction(pool, { accountId, purpose: 'SELF_IDENTITY' }, async (tx) => {
+    const account = await getAccountById(tx, accountId, 'FOR SHARE');
+    if (!account || !hasAuthenticatedSessionAuthority(
+      { status: account.status, sessionEpoch: account.session_epoch }, token.epoch,
+    )) fail('UNAUTHENTICATED');
+    const person = await getPersonByAccountId(tx, accountId);
+    if (person?.id !== personId) fail('UNAUTHENTICATED');
+    const session = { accountId, personId, expiresAt: token.exp * 1000 };
+    await assertIdentityContextMatches(tx, { accountId, personId, purpose: 'SELF_IDENTITY' });
+    if ((await lockPersonForRead(tx, personId))?.account_id !== accountId) fail('UNAUTHENTICATED');
+    await requireUnexpiredSession(tx, session);
+    const result = await run(tx, session);
+    await requireUnexpiredSession(tx, session);
+    return result;
+  });
+}
+
+async function authorizeDataRequestSelf(tx: pg.PoolClient, session: LockedSession, purpose: typeof readPurpose | typeof submitPurpose) {
+  const profile = await getComplianceProfileForCaseAuthorization(tx, session.personId);
+  const adult = profile?.is_effective && profile.age_band === 'ADULT' && !profile.minor_mode &&
+    hasKnownAgeAuthority({ ageBand: profile.age_band, verifiedSource: profile.verified_source });
+  const allowed = authorize({
+    actor: session, product: 'V1', family: null, case: null,
+    resource: { type: 'SELF', personId: session.personId }, purpose,
+    action: purpose === readPurpose ? 'DATA_REQUEST_READ_SELF' : createAction,
+    facts: { membership: false, familyCreatedByPersonId: null, actorAgeBand: adult ? 'ADULT' : null,
+      guardianPersonId: null, targetIsFamilyMember: false },
+  });
+  if (allowed.decision !== 'ALLOW') fail('FORBIDDEN');
+}
+
+async function authorizeCaseSource(tx: pg.PoolClient, scope: LockedSession & { familyId: string; caseId: string }) {
+  try {
+    await requireFamilyAction(tx, { ...scope, action: 'CASE_READ', purpose: 'FAMILY_MANAGEMENT',
+      resource: { type: 'CASE', familyId: scope.familyId, caseId: scope.caseId } });
+  } catch (error) {
+    if (!isKnownAuthorizationDenial(error)) throw error;
+    fail('DATA_REQUEST_SCOPE_NOT_FOUND');
+  }
+}
+
+function receiptOf({ id, type, scopeKind, submittedAt }: DataRequestRow) {
+  return { id, type, scopeKind, submittedAt };
+}
+
+export async function createSelfDataRequest(
+  pool: pg.Pool, input: SessionInput & { body: z.infer<typeof CreateDataRequestBody>; idempotencyKey: string },
+) {
+  const caseId = input.body.scope.caseId.toLowerCase();
+  const messageId = input.body.scope.messageId.toLowerCase();
+  const keyBytes = caseIdempotencyKeyBytes(input.idempotencyKey);
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await withSession(pool, input, async (tx, session) => {
+        await authorizeDataRequestSelf(tx, session, submitPurpose);
+        const current = await resolveCurrentFamily(tx, session.personId);
+        if (current.status === 'AMBIGUOUS') fail('CURRENT_FAMILY_AMBIGUOUS');
+        if (current.status !== 'RESOLVED') fail('DATA_REQUEST_SCOPE_NOT_FOUND');
+        const familyId = current.family.id;
+        const scope = { ...session, familyId, caseId, messageId };
+        try {
+          await setFamilyContext(tx, familyId, session.personId, 'FAMILY_MANAGEMENT');
+        } catch (error) {
+          if (!(error instanceof Error) || error.message !== 'FAMILY_MEMBERSHIP_REQUIRED') throw error;
+          fail('DATA_REQUEST_SCOPE_NOT_FOUND');
+        }
+        await authorizeCaseSource(tx, scope);
+
+        const family = await lockFamilyForPrimaryDecision(tx, familyId);
+        const membership = await lockFamilyMemberForRead(tx, familyId, session.personId);
+        if (!family || !membership) fail('DATA_REQUEST_SCOPE_NOT_FOUND');
+        await getComplianceProfileForUpdate(tx, session.personId);
+        await authorizeDataRequestSelf(tx, session, submitPurpose);
+        const confirmed = await resolveCurrentFamily(tx, session.personId);
+        if (confirmed.status === 'AMBIGUOUS') fail('CURRENT_FAMILY_AMBIGUOUS');
+        if (confirmed.status !== 'RESOLVED' || confirmed.family.id !== familyId) fail('DATA_REQUEST_SCOPE_NOT_FOUND');
+        await authorizeCaseSource(tx, scope);
+        const kase = await getCaseForUpdate(tx, caseId, { nowait: true });
+        if (kase?.family_id !== familyId || !await hasOwnDialogueSource(tx, scope)) fail('DATA_REQUEST_SCOPE_NOT_FOUND');
+
+        await requireUnexpiredSession(tx, session);
+        await setDataRequestSubmitContext(tx, scope);
+        const requestHash = hashPayload({ type: input.body.type, scope: { kind: input.body.scope.kind,
+          familyId, caseId, messageId } });
+        const key = { actorAccountId: session.accountId, commandType: createAction, keyBytes };
+        const slot = await acquireIdempotencySlot(tx, { ...key, requestHash });
+        if (slot.kind === 'MISMATCH') fail('IDEMPOTENCY_PAYLOAD_MISMATCH');
+        if (slot.kind === 'REPLAY') {
+          const body = DataRequestReceipt.parse(slot.body);
+          const row = await getSelfDataRequest(tx, session, body.id);
+          const original = row ? { ...receiptOf(row), statusAtSubmission: 'PENDING' } : null;
+          if ((slot.status !== 200 && slot.status !== 201) || canonicalJson(body) !== canonicalJson(original)) {
+            fail('INTERNAL_ERROR');
+          }
+          return { status: slot.status, body };
+        }
+        if (slot.kind !== 'OWNED') fail('INTERNAL_ERROR');
+        const { row, created } = await recordOrFindDataRequest(tx, scope);
+        const body = DataRequestReceipt.parse({ ...receiptOf(row), statusAtSubmission: row.status });
+        const status = created ? 201 : 200;
+        await completeIdempotency(tx, { ...key, status, body });
+        return { status, body };
+      });
+    } catch (error) {
+      if ((error as { code?: string }).code !== '55P03') throw error;
+      if (attempt > 0) fail('DATA_REQUEST_CASE_CONTEXT_CONFLICT');
+    }
+  }
+}
+
+async function withDataRequestRead<T>(
+  pool: pg.Pool, input: SessionInput, read: (tx: pg.PoolClient, session: LockedSession) => Promise<T>,
+) {
+  return withSession(pool, input, async (tx, session) => {
+    await getComplianceProfileForUpdate(tx, session.personId);
+    await authorizeDataRequestSelf(tx, session, readPurpose);
+    return read(tx, session);
+  });
+}
+
+export function getSelfDataRequestDetails(pool: pg.Pool, input: SessionInput, id: string, includeClaim = false) {
+  return withDataRequestRead(pool, input, async (tx, session) => {
+    await setDataRequestReadContext(tx, session.accountId);
+    const row = await getSelfDataRequest(tx, session, id);
+    if (!row) fail('DATA_REQUEST_NOT_FOUND');
+    const detail = DataRequestDetails.parse(row);
+    if (!includeClaim) return detail;
+    const claimedAt = await getSelfDataRequestClaimTime(tx, session, id);
+    return DataRequestDetailsWithClaim.parse({ ...detail, scopeReviewClaim: claimedAt === null ? null : { claimedAt } });
+  });
+}
+
+function encodeCursor(cursor: DataRequestCursor): string {
+  return Buffer.from(`${cursor.submittedAt}/${cursor.id}`).toString('base64url');
+}
+
+function decodeCursor(cursor: string): DataRequestCursor {
+  const value = Buffer.from(cursor, 'base64url').toString('utf8');
+  const [submittedAt, id] = value.split('/');
+  // The ISO validator accepts year zero, which PostgreSQL rejects in this timestamp format.
+  if (!submittedAt || !id || submittedAt.startsWith('0000-') || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(submittedAt) ||
+      !cursorCoordinate.safeParse({ submittedAt, id }).success ||
+      encodeCursor({ submittedAt, id }) !== cursor) {
+    fail('VALIDATION_ERROR');
+  }
+  return { submittedAt, id };
+}
+
+export function getMeWithDataRequestReceipts<T>(
+  pool: pg.Pool, input: SessionInput, cursorQuery: string | undefined,
+  readIdentity: (tx: pg.PoolClient, accountId: string) => Promise<T>,
+) {
+  const cursor = cursorQuery === undefined ? null : decodeCursor(cursorQuery);
+  return withDataRequestRead(pool, input, async (tx, session) => {
+    const identity = await readIdentity(tx, session.accountId);
+    await setDataRequestReadContext(tx, session.accountId);
+    const rows = await listSelfDataRequests(tx, session, cursor, pageSize + 1);
+    const items = rows.slice(0, pageSize).map(row => DataRequestReceiptItem.parse(receiptOf(row)));
+    return { identity, dataRequestReceipts: {
+      items, nextCursor: rows.length > pageSize ? encodeCursor(rows[pageSize - 1]!) : null,
+    } };
+  });
+}
+
+const staffPurpose = 'DATA_RIGHTS_STAFF_REVIEW';
+
+async function executeStaffDataRights<T>(
+  pool: pg.Pool, input: SessionInput, caseId: string, action: 'DATA_REQUEST_STAFF_LIST' | 'DATA_REQUEST_STAFF_CLAIM',
+  operation: (tx: pg.PoolClient, session: StaffDataRightsSession) => Promise<T>,
+) {
+  const actor = input.actor;
+  const token = input.authorization?.startsWith('Bearer ')
+    ? verifyToken(input.authorization.slice(7), input.sessionSecret, -1) : null;
+  if (!actor?.accountId || !actor.personId || token?.accountId !== actor.accountId) fail('UNAUTHENTICATED');
+  const identity = { accountId: actor.accountId, personId: actor.personId };
+  const staff = await createStaffAuthorityCommands(pool, input.sessionSecret).readSelf(identity);
+  const assignments = staff.assignments.filter(entry =>
+    entry.capability === 'DATA_RIGHTS' && entry.scope === 'CASE' && entry.caseId === caseId);
+  const assignment = assignments[0];
+  if (assignments.length !== 1 || !assignment?.familyId || !assignment.parentGrantId) {
+    fail('DATA_RIGHTS_CASE_UNAVAILABLE');
+  }
+  const familyId = assignment.familyId;
+  const session = { caseId, epoch: token.epoch, expiresAt: new Date(token.exp * 1000),
+    assignmentId: assignment.id, parentGrantId: assignment.parentGrantId };
+  const inCurrentScope = <R>(run: (tx: pg.PoolClient) => Promise<R>) =>
+    withIdentityTransaction(pool, { accountId: identity.accountId, purpose: staffPurpose }, async (tx) => {
+      const exact = await readStaffDataRightsScope(tx, session);
+      if (!exact || exact.family_id !== familyId || exact.assignment_id !== session.assignmentId ||
+        exact.parent_grant_id !== session.parentGrantId) fail('DATA_RIGHTS_CASE_UNAVAILABLE');
+      const decision = authorize({
+        actor: identity, product: 'V1', purpose: staffPurpose, action, family: null, case: { caseId },
+        resource: { type: 'CASE', caseId, familyId },
+        facts: { membership: false, familyCreatedByPersonId: null, actorAgeBand: null, guardianPersonId: null,
+          targetIsFamilyMember: false, staffDataRights: { ...identity, familyId, caseId,
+            assignmentId: exact.assignment_id, parentGrantId: exact.parent_grant_id } },
+      });
+      if (decision.decision !== 'ALLOW') fail('DATA_RIGHTS_CASE_UNAVAILABLE');
+      return run(tx);
+    });
+
+  try {
+    const result = await inCurrentScope(tx => operation(tx, session));
+    await inCurrentScope(async () => undefined);
+    if (Date.now() >= session.expiresAt.getTime()) fail('UNAUTHENTICATED');
+    return result;
+  } catch (error) {
+    switch ((error as { code?: string }).code) {
+      case 'P9201': fail('UNAUTHENTICATED');
+      case 'P9204': fail('DATA_RIGHTS_CASE_UNAVAILABLE');
+      case 'P9290': fail('IDEMPOTENCY_PAYLOAD_MISMATCH');
+      case 'P9291': fail('DATA_REQUEST_CLAIM_CONFLICT');
+      case '55P03':
+      case '40P01': fail('DEPENDENCY_UNAVAILABLE');
+    }
+    throw error;
+  }
+}
+
+export function listDataRightsWorkItems(pool: pg.Pool, input: SessionInput, caseId: string, cursorQuery?: string) {
+  const cursor = cursorQuery === undefined ? null : decodeCursor(cursorQuery);
+  return executeStaffDataRights(pool, input, caseId, 'DATA_REQUEST_STAFF_LIST', async (tx, session) => {
+    const rows = await listStaffDataRightsRequests(tx, session, cursor);
+    const last = rows[pageSize - 1];
+    return StaffDataRequestList.parse({
+      items: rows.slice(0, pageSize),
+      nextCursor: rows.length > pageSize && last ? encodeCursor({ id: last.requestId, submittedAt: last.submittedAt }) : null,
+    });
+  });
+}
+
+export function claimDataRightsWorkItem(
+  pool: pg.Pool, input: SessionInput, caseId: string, requestId: string, key: string,
+) {
+  return executeStaffDataRights(pool, input, caseId, 'DATA_REQUEST_STAFF_CLAIM', async (tx, session) =>
+    StaffDataRequestClaimReceipt.parse(await claimStaffDataRightsRequest(tx, session, requestId,
+      caseIdempotencyKeyBytes(key), hashPayload({ caseId, requestId }))));
+}

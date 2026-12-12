@@ -123,9 +123,26 @@ describe('Phase 4 caregiver Checkin storage', () => {
       WHERE t.tgname='caregiver_followup_safety_insert' AND NOT t.tgisinternal
       ORDER BY cloned,c.relname`);
     const { rows: [queue] } = await admin.query("SELECT table_name FROM pgboss.queue WHERE name='caregiver-followup' AND partition");
+    const { rows: [{ applied }] } = await admin.query(`SELECT EXISTS (
+      SELECT 1 FROM schema_migrations WHERE filename='090_family_memory_a1001_queue.sql'
+    ) AS applied`);
+    const { rows: familyMemoryPartitions } = await admin.query(`SELECT q.table_name, EXISTS (
+        SELECT 1 FROM pg_inherits i
+        WHERE i.inhparent='pgboss.job'::regclass
+          AND i.inhrelid=to_regclass(format('pgboss.%I',q.table_name))
+      ) AS inherits_job
+      FROM pgboss.queue q WHERE q.name='family-memory-a1001' AND q.partition`);
+    expect(familyMemoryPartitions).toHaveLength(applied ? 1 : 0);
+    const partitions = ['job_common',queue.table_name];
+    if (applied) {
+      const [familyMemory] = familyMemoryPartitions;
+      expect(familyMemory.inherits_job).toBe(true);
+      expect(['job', ...partitions]).not.toContain(familyMemory.table_name);
+      partitions.push(familyMemory.table_name);
+    }
     expect(rows).toEqual([
       { relname: 'job',cloned: false,tgenabled: 'O' },
-      ...['job_common',queue.table_name].sort().map(relname => ({ relname,cloned: true,tgenabled: 'O' })),
+      ...partitions.sort().map(relname => ({ relname,cloned: true,tgenabled: 'O' })),
     ]);
   });
 });
