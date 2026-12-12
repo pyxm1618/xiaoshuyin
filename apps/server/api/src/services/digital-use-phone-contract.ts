@@ -122,6 +122,8 @@ export interface PhoneUseStaticProfessionalContentAuthority {
   resolveCurrentAssetReferences(scope: StaticProfessionalAssetScope, signal: AbortSignal): Promise<unknown>;
   loadAssets(reference: StaticProfessionalAssetReference, signal: AbortSignal): Promise<unknown>;
   resolveCurrentPublication(binding: StaticProfessionalAssetBinding, signal: AbortSignal): Promise<unknown>;
+  /** Reference selection and current publication proof from one authority snapshot. */
+  resolveCurrentAssetRelease(scope: StaticProfessionalAssetScope, signal: AbortSignal): Promise<unknown>;
 }
 
 // The final lookup runs under Case and Staff locks.
@@ -212,7 +214,8 @@ async function resolveStaticProfessionalAsset<Payload>(
 ) {
   if (typeof authority?.resolveCurrentAssetReferences !== 'function' ||
       typeof authority.loadAssets !== 'function' ||
-      typeof authority.resolveCurrentPublication !== 'function') {
+      typeof authority.resolveCurrentPublication !== 'function' ||
+      typeof authority.resolveCurrentAssetRelease !== 'function') {
     staticProfessionalContentUnavailable();
   }
 
@@ -246,21 +249,22 @@ async function resolveStaticProfessionalAsset<Payload>(
     }
 
     const { templateVersion: _templateVersion, ...binding } = reference;
-    const proof = validateStaticProfessionalPublication(
-      await source.resolveCurrentPublication(Object.freeze(binding), signal),
-      binding
-    );
-    signal.throwIfAborted();
+    let publication: unknown;
     if (expected) {
-      // Take the final selection after the awaited content and proof reads.
-      const current = z.tuple([StaticProfessionalAssetReference]).safeParse(
-        await source.resolveCurrentAssetReferences(scope, signal)
-      );
+      const release = z.strictObject({
+        references: z.tuple([StaticProfessionalAssetReference]),
+        publication: PublicationProof,
+      }).safeParse(await source.resolveCurrentAssetRelease(scope, signal));
       signal.throwIfAborted();
-      if (!current.success || !sameStaticProfessionalReference(reference, current.data[0])) {
+      if (!release.success || !sameStaticProfessionalReference(reference, release.data.references[0])) {
         staticProfessionalContentUnavailable();
       }
+      publication = release.data.publication;
+    } else {
+      publication = await source.resolveCurrentPublication(Object.freeze(binding), signal);
+      signal.throwIfAborted();
     }
+    const proof = validateStaticProfessionalPublication(publication, binding);
     return { reference, payload, proof };
   }
 

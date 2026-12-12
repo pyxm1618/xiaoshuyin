@@ -100,6 +100,24 @@ function syntheticD42ContentSource(assets = historicalD42Assets) {
   };
 }
 
+// These fixtures never change their selection. Only the publication side
+// varies, including when an authority lookup stalls.
+function withFixedD42ReleaseSelection(
+  provider: Omit<PhoneUseStaticProfessionalContentAuthority, 'resolveCurrentAssetRelease'>,
+): PhoneUseStaticProfessionalContentAuthority {
+  return {
+    ...provider,
+    async resolveCurrentAssetRelease(scope, signal) {
+      const references = historicalD42Assets
+        .filter(({ reference }) => reference.asset === scope.asset)
+        .map(({ reference }) => reference);
+      if (references.length !== 1) return null;
+      const { templateVersion: _templateVersion, ...binding } = references[0]!;
+      return { references, publication: await provider.resolveCurrentPublication(binding, signal) };
+    },
+  };
+}
+
 describe('T1218 Digital Use runtime hardening', () => {
   let app: FastifyInstance;
   let admin: pg.Pool;
@@ -2601,8 +2619,37 @@ describe('T1218 Digital Use runtime hardening', () => {
     let proofFault: Partial<Record<Asset, (proof: Record<string, unknown>) => unknown>> = {};
     let selectionReads = 0;
     let changeOnFinalSelection: (() => void) | undefined;
+    let changeOnReleaseSelection: (() => void) | undefined;
     let changeAfterFinalSelection: { stage: 'load' | 'proof'; run: () => void } | undefined;
     let beforeFirstProof: (() => Promise<void>) | undefined;
+    function publicationFor(binding: Omit<typeof examples.reference, 'templateVersion'>) {
+      if (!assets.some(({ reference: { templateVersion: _templateVersion, ...known } }) =>
+        hashPayload(known) === hashPayload(binding))) return null;
+      const proof = {
+        ...binding,
+        packageId: 'fixture-d42-release',
+        approvalProofRef: 'fixture-proof:d42-release',
+        reviewer: {
+          accountId: reviewer.accountId,
+          personId: reviewer.personId,
+          assignmentId: assignment!.id,
+          qualificationRef: 'fixture-qualification:d42',
+          qualificationStatus: 'VALID',
+          qualificationScope: { asset: binding.asset, scenePackageVersion: binding.scenePackageVersion },
+          qualificationValidFrom: '2024-12-01T00:00:00.000Z',
+          qualificationValidTo: null,
+        },
+        reviewStatus: 'APPROVED',
+        publicationStatus: 'PUBLISHED',
+        lifecycleStatus: 'CURRENT',
+        reviewedAt: '2025-01-01T00:00:00.000Z',
+        publishedAt: '2025-01-02T00:00:00.000Z',
+        effectiveFrom: '2025-01-02T00:00:00.000Z',
+        effectiveTo: null,
+      };
+      const fault = proofFault[binding.asset];
+      return fault ? fault(proof) : proof;
+    }
     const provider = {
       async resolveCurrentAssetReferences(scope: { asset: Asset }) {
         ++selectionReads;
@@ -2618,34 +2665,19 @@ describe('T1218 Digital Use runtime hardening', () => {
         return loaded;
       },
       async resolveCurrentPublication(binding: Omit<typeof examples.reference, 'templateVersion'>) {
-        if (!assets.some(({ reference: { templateVersion: _templateVersion, ...known } }) =>
-          hashPayload(known) === hashPayload(binding))) return null;
         if (selectionReads === 1) await beforeFirstProof?.();
-        const proof = {
-          ...binding,
-          packageId: 'fixture-d42-release',
-          approvalProofRef: 'fixture-proof:d42-release',
-          reviewer: {
-            accountId: reviewer.accountId,
-            personId: reviewer.personId,
-            assignmentId: assignment!.id,
-            qualificationRef: 'fixture-qualification:d42',
-            qualificationStatus: 'VALID',
-            qualificationScope: { asset: binding.asset, scenePackageVersion: binding.scenePackageVersion },
-            qualificationValidFrom: '2024-12-01T00:00:00.000Z',
-            qualificationValidTo: null,
-          },
-          reviewStatus: 'APPROVED',
-          publicationStatus: 'PUBLISHED',
-          lifecycleStatus: 'CURRENT',
-          reviewedAt: '2025-01-01T00:00:00.000Z',
-          publishedAt: '2025-01-02T00:00:00.000Z',
-          effectiveFrom: '2025-01-02T00:00:00.000Z',
-          effectiveTo: null,
-        };
-        const fault = proofFault[binding.asset];
-        if (selectionReads === 2 && changeAfterFinalSelection?.stage === 'proof') changeAfterFinalSelection.run();
-        return fault ? fault(proof) : proof;
+        return publicationFor(binding);
+      },
+      async resolveCurrentAssetRelease(scope: { asset: Asset }) {
+        ++selectionReads;
+        changeOnReleaseSelection?.();
+        if (changeAfterFinalSelection?.stage === 'proof') changeAfterFinalSelection.run();
+        const current = selected.find(({ reference }) => reference.asset === scope.asset)!.reference;
+        const fault = selectionFault[scope.asset];
+        const references = fault ? fault(current) : [current];
+        if (!Array.isArray(references) || references.length !== 1) return { references, publication: null };
+        const { templateVersion: _templateVersion, ...binding } = references[0];
+        return { references, publication: publicationFor(binding) };
       },
     };
     const contentApp = await buildApp({ phoneUseContract: { staticProfessionalContent: provider } });
@@ -2784,6 +2816,14 @@ describe('T1218 Digital Use runtime hardening', () => {
           expect(selectionReads).toBeLessThanOrEqual(3);
           await expectAsset(current);
         }
+        selectionReads = 0;
+        changeOnReleaseSelection = () => { proofFault[asset] = () => null; };
+        await expectStale(asset);
+        expect(selectionReads).toBe(3);
+        changeOnReleaseSelection = undefined;
+        proofFault = {};
+        await expectAsset(current);
+
         for (const stage of ['load', 'proof'] as const) {
           for (const selection of [[], [current.reference, old.reference], [old.reference]]) {
             selectionReads = 0;
@@ -2883,7 +2923,7 @@ describe('T1218 Digital Use runtime hardening', () => {
     );
     let substitute = (proof: Record<string, unknown>) => proof;
     let beforeProof: (() => Promise<void>) | undefined;
-    const provider: PhoneUseStaticProfessionalContentAuthority = {
+    const provider = withFixedD42ReleaseSelection({
       ...syntheticD42ContentSource(),
       async resolveCurrentPublication(binding) {
         await beforeProof?.();
@@ -2907,7 +2947,7 @@ describe('T1218 Digital Use runtime hardening', () => {
           effectiveTo: null,
         });
       },
-    };
+    });
     const contentApp = await buildApp({ phoneUseContract: { staticProfessionalContent: provider } });
     await contentApp.ready();
     try {
@@ -3011,7 +3051,7 @@ describe('T1218 Digital Use runtime hardening', () => {
     let stalledSignal: AbortSignal | undefined;
     const contentApp = await buildApp({
       phoneUseContract: {
-        staticProfessionalContent: {
+        staticProfessionalContent: withFixedD42ReleaseSelection({
           ...syntheticD42ContentSource(),
           async resolveCurrentPublication(binding, signal) {
             if (publicationWithdrawn) return null;
@@ -3043,7 +3083,7 @@ describe('T1218 Digital Use runtime hardening', () => {
               effectiveTo: asset === 'examples' ? expiresAt : null,
             };
           },
-        },
+        }),
       },
     });
     await contentApp.ready();
