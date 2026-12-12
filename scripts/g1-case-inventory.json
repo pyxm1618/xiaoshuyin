@@ -1914,7 +1914,7 @@
     ["Evidence RLS / grants (T015)","without app.family_id: SELECT returns 0 and INSERT is denied"],
     ["Evidence RLS / grants (T015)","wrong Family context cannot see populated victim rows and cannot write"]
   ] },
-  "tests/db/evidence-schema.test.ts": { "sourceSha256": "3fcdcb5b8db1aaa6ef35f6a1391e088e522b9f7fbd0912cdaddb6be1600ff253", "cases": [
+  "tests/db/evidence-schema.test.ts": { "sourceSha256": "bd0ab81ba9a925b574b18595c28778ee168decf8fe956e5cba7a5800c62aeb97", "cases": [
     ["Evidence Core schema (T012)","all three ids default to uuidv7()"],
     ["Evidence Core schema (T012)","assertion_kind is exactly STATEMENT/FACT/HYPOTHESIS (no OBSERVATION)"],
     ["Evidence Core schema (T012)","assertions and observations both carry the shared provenance columns"],
@@ -1926,6 +1926,17 @@
     ["Evidence Core schema (T012)","observations is a separate table with typed-value columns and no kind"],
     ["Evidence Core schema (T012)","recorded_at is server-owned (NOT NULL DEFAULT now) on all three tables"],
     ["Evidence Core schema (T012)","source_kind reuses the Slice 1 provenance_source enum (no second taxonomy)"]
+  ] },
+  "tests/db/family-alliance-assertion-bodies.test.ts": { "sourceSha256": "3ab40ccdd2d70ed4b4c80fe264a0f4eb186af2d36d0ff45e6c849ca21c6eb130", "cases": [
+    ["T1326 applies 094 in the fresh history and the runner replay is a no-op"],
+    ["T1326 applies 094 in the upgrade history and the runner replay is a no-op"],
+    ["T1326 private structured assertion bodies","blocks direct body privileges, marker forgery and ordinary or cross-source correction"],
+    ["T1326 private structured assertion bodies","checks storage input on the protected SQL boundary and preserves prior currentness after rejection"],
+    ["T1326 private structured assertion bodies","does not allow unmatched, short or duplicate body rows and prevents marker/body mutation"],
+    ["T1326 private structured assertion bodies","keeps the UTF-16 boundary inline and round-trips all storage transitions and history"],
+    ["T1326 private structured assertion bodies","refuses partial bodies at the SQL storage boundary for every structured response kind"],
+    ["T1326 private structured assertion bodies","rejects an extension without the completion proof at commit and rolls back the parent and audit"],
+    ["T1326 private structured assertion bodies","rejects an unproven inline completion and ignores ordinary evidence carrying the same prefix"]
   ] },
   "tests/db/family-memory-queue.test.ts": { "sourceSha256": "007ff1a6ab30c48df19910af017a81c5cc4650ef04897a335d86b1cbdf2003b4", "cases": [
     ["A1001 Memory queue installation","grants only the isolated partition INSERT and RETURNING id, with no caller-supplied job outside scope"],
@@ -2156,7 +2167,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "45544311b7d4805f0523b237ae3c7142a29da9e3cf049cab73ebb4f2f7549097", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "23198e1f4d445ec9afd1d50316b540d01db3fe399eb45553183c65ebf705127d", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
@@ -2170,7 +2181,7 @@
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back the exact Referral migration on registration failure, then applies it once on retry"],
     ["Migration Execution Atomicity (E1 Finding #16)","upgrades the exact pre-073 migration history without changing earlier ledger rows"]
   ] },
-  "tests/db/migration-case-primary-switch-upgrade.test.ts": { "sourceSha256": "a0c746fb8a11975ba40fceef205a87654bd0320bb7982041873b1f55cba3ea99", "cases": [
+  "tests/db/migration-case-primary-switch-upgrade.test.ts": { "sourceSha256": "ebcf06f148b2ac0a877a103b362851aa1fcefef3ee8c0c65a6a614bb84f01fea", "cases": [
     ["current-main 001–006 -> Slice 7 007 populated upgrade (S7-III-M03)","upgrades populated 001–006 through the reviewed 040 schema and preserves every row"],
     ["current-main 001–006 -> Slice 7 007 populated upgrade (S7-III-M03)","upgrades to all current migrations, then replays with zero new migrations and a stable schema"]
   ] },
@@ -3973,7 +3984,7 @@
     ["case primary switch conflicts (T726)","returns 404 for a missing target and a malformed uuid"],
     ["case primary switch conflicts (T726)","shape errors (422) win over a stale view (which would be 409)"]
   ] },
-  "tests/integration/case-primary-switch-followup-cancellation.test.ts": { "sourceSha256": "f4ec97fa54a2a466fdfbfd911b5f4280f98ade7d8c355ce4e4b18d72c5fc42c3", "cases": [
+  "tests/integration/case-primary-switch-followup-cancellation.test.ts": { "sourceSha256": "f0abba241f9051e4c629522325577d461c9fb31af349a6fbe3aaece8b80b3cb0", "cases": [
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","cancels only exact live queue jobs and leaves all mismatched, terminal and other Family rows untouched"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","cancels the old mainline future schedule and exact ordinary job atomically, without reactivation on return"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","classifies four owner-created historical states before mutation, rolls back corrupt and write-failed upgrades, and replays with zero changes"],
@@ -4647,6 +4658,15 @@
     ["R07 Digital Use node content & mandatory target delivery","personalizes A2008 only from the viewer’s current A200401 evidence"],
     ["R07 Digital Use node content & mandatory target delivery","reads the legacy A3082 projection without materializing a node row"],
     ["R07 Digital Use node content & mandatory target delivery","shows preparation advice and a caregiver-readable timeline prompt"]
+  ] },
+  "tests/integration/digital-use-family-alliance-capacity.test.ts": { "sourceSha256": "070b16e0bb3df61c7964f2dac3d91871aafe3c08c2ec19399bb07bc8bd55e93e", "cases": [
+    ["Slice 13 FAMILY_ALLIANCE evidence capacity","A3112 TCP transport budget","accepts a compact legal maximum whose fields use six-byte JSON escapes"],
+    ["Slice 13 FAMILY_ALLIANCE evidence capacity","A3112 TCP transport budget","counts actual bytes in chunked bodies, preserves 413, and accepts a corrected same-key submission"],
+    ["Slice 13 FAMILY_ALLIANCE evidence capacity","A3112 TCP transport budget","counts actual bytes in fixed bodies, preserves 413, and accepts a corrected same-key submission"],
+    ["Slice 13 FAMILY_ALLIANCE evidence capacity","A3112 TCP transport budget","keeps the ordinary budget for other nodes, path and query lookalikes, and other routes"],
+    ["Slice 13 FAMILY_ALLIANCE evidence capacity","keeps ordinary prefix lookalikes current and corrects only a proven legacy Scene source"],
+    ["Slice 13 FAMILY_ALLIANCE evidence capacity","preserves long feasibility, progress and help originals with separate note references"],
+    ["Slice 13 FAMILY_ALLIANCE evidence capacity","round trips capacity boundaries, corrections and public validation over real TCP and PostgreSQL"]
   ] },
   "tests/integration/digital-use-family-alliance-runtime.test.ts": { "sourceSha256": "da938764bb22e012c4770d6421d7717e1b3ed2aed7e0cb744f90e20c1ba0789c", "cases": [
     ["Slice 13 FAMILY_ALLIANCE canonical runtime","AS-01..AS-13 executes legal entry, parallel target management and all ten exact target families"],
