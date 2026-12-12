@@ -200,6 +200,15 @@ const VOLUNTARY_PLAN_DEFINERS: typeof REVIEW_COMPLETION_DEFINERS = {
 
 const currentConfirmedReturnMigration = '088_phase4_caregiver_current_confirmed_return.sql';
 const currentConfirmedReturnReader = 'app.read_caregiver_current_confirmed_return';
+const reviewWaitMigration = '093_phase4_caregiver_review_wait.sql';
+const REVIEW_WAIT_DEFINERS: typeof REVIEW_COMPLETION_DEFINERS = {
+  'app.assert_caregiver_review_wait_settled': { signature: '', result_type: 'trigger', appExecute: false, volatility: 'v' },
+  'app.commit_caregiver_review_wait': { signature: 'text, text, bytea, text, bytea', result_type: 'jsonb', appExecute: true, volatility: 'v' },
+  'app.finish_caregiver_review_wait_resume': { signature: 'text, text, bytea, text, bytea', result_type: 'void', appExecute: true, volatility: 'v' },
+  'app.guard_caregiver_review_wait_case_edge': { signature: '', result_type: 'trigger', appExecute: false, volatility: 'v' },
+  'app.read_caregiver_review_wait': { signature: 'text, text, bytea', result_type: 'jsonb', appExecute: true, volatility: 'v' },
+  'app.verify_caregiver_review_wait_intent': { signature: 'text, text, text, bytea', result_type: 'jsonb', appExecute: false, volatility: 'v' },
+};
 const reviewReservationMigration = '091_phase4_caregiver_confirmed_return_pending_review.sql';
 const reviewReservationReader = 'app.read_caregiver_case_review_reservation';
 const familyMemoryQueueMigration = '090_family_memory_a1001_queue.sql';
@@ -535,6 +544,15 @@ async function assertFinding15SecurityDefinerPosture(
     expectedDefiners[reviewReservationReader] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
   }
 
+  const { rows: [{ applied: reviewWaitApplied }] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied', [reviewWaitMigration],
+  );
+  if (reviewWaitApplied) {
+    for (const [name, { appExecute }] of Object.entries(REVIEW_WAIT_DEFINERS)) {
+      expectedDefiners[name] = { searchPath: 'pg_catalog, pg_temp', appExecute };
+    }
+  }
+
   const actualKeys = rows
     .map((row) => `${row.schema_name}.${row.proname}`)
     .sort();
@@ -553,7 +571,7 @@ async function assertFinding15SecurityDefinerPosture(
         volatility: 'v',
       });
     }
-    const completion = REVIEW_COMPLETION_DEFINERS[key] ?? VOLUNTARY_PLAN_DEFINERS[key];
+    const completion = REVIEW_COMPLETION_DEFINERS[key] ?? VOLUNTARY_PLAN_DEFINERS[key] ?? REVIEW_WAIT_DEFINERS[key];
     if (completion) expect(row).toMatchObject({ signature: completion.signature, result_type: completion.result_type, volatility: completion.volatility });
     if (key === reviewReservationReader) {
       expect(row).toMatchObject({ signature: 'text, text, bytea', result_type: 'text', volatility: 'v' });
@@ -805,7 +823,7 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
       filename !== phase4ReviewCompletionMigrationFile && filename !== phase4VoluntaryPlanMigrationFile &&
       filename !== currentConfirmedReturnMigration &&
       filename !== dataRequestMigration && filename !== familyMemoryQueueMigration && filename !== reviewReservationMigration &&
-      filename !== dataRequestScopeReviewMigration);
+      filename !== dataRequestScopeReviewMigration && filename !== reviewWaitMigration);
     for (const filename of openOnlyFiles) {
       copyFileSync(join(MIGRATIONS_DIR, filename), join(openOnly, filename));
     }
@@ -855,7 +873,7 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
     const completeOnlyFiles = repoMigrationFiles.filter(filename =>
       filename !== phase4VoluntaryPlanMigrationFile && filename !== currentConfirmedReturnMigration &&
       filename !== dataRequestMigration && filename !== familyMemoryQueueMigration && filename !== reviewReservationMigration &&
-      filename !== dataRequestScopeReviewMigration);
+      filename !== dataRequestScopeReviewMigration && filename !== reviewWaitMigration);
     const beforeFiles = completeOnlyFiles.filter(filename => filename !== phase4ReviewCompletionMigrationFile);
     for (const filename of completeOnlyFiles) copyFileSync(join(MIGRATIONS_DIR, filename), join(completeOnly, filename));
     for (const filename of beforeFiles) copyFileSync(join(MIGRATIONS_DIR, filename), join(predecessor, filename));

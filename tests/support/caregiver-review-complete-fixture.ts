@@ -22,6 +22,7 @@ type FixtureAuthority = {
   protectiveState: 'PASS' | 'BLOCK'; ruleExpiry: string | null;
   protectiveAvailable: boolean; protectiveExpiry: string | null; isolatedExecutionAuthority: boolean;
   protectiveTransform?: (facts: any[]) => any[];
+  beforeProtection?: (tx: pg.PoolClient) => Promise<void>;
   beforeRule?: (tx: pg.PoolClient, input: any) => Promise<void>;
   transformRule?: (result: any, input: any) => any;
 };
@@ -63,6 +64,7 @@ vi.mock('../../apps/server/api/src/routes/caregiver-action-plan.js', async origi
     async readProtected(tx: pg.PoolClient, input: any) {
       const fixture = owners.cases.get(input.caseId);
       if (!fixture?.protectiveAvailable || !await readIsolatedProtectedGoal(tx, input, fixture.protectiveExpiry)) return null;
+      await fixture.beforeProtection?.(tx);
       const facts = input.conditions.map((condition: string, position: number) => ({ condition, position,
         state: fixture.protectiveState, revisionRef: `TEST_ONLY:T007:protection:${position}`, validUntil: fixture.protectiveExpiry }));
       return fixture.protectiveTransform ? fixture.protectiveTransform(facts) : facts;

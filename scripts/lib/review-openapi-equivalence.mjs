@@ -144,6 +144,47 @@ function voluntaryPlanSchemas({ id, version, hash, time, nextReview, open, compl
   };
 }
 
+function reviewWaitSchemas({ id, version, time, text }) {
+  const strict = (properties, required = Object.keys(properties)) =>
+    ({ type: 'object', additionalProperties: false, properties, required });
+  const literal = value => ({ enum: [value] });
+  const tagged = (...variants) => ({ oneOf: variants });
+  const union = (...variants) => ({ anyOf: variants });
+  const array = items => ({ type: 'array', items });
+  const waitText = { ...text, maxLength: 8000 };
+  const observation = { enum: ['NO_CHANGE', 'UNKNOWN', 'NOT_OBSERVED'] };
+  const observed = literal('OBSERVED_CHANGE');
+  const wait = literal('WAIT'), report = literal('REPORT_WAIT_OBSERVATION'), resume = literal('RESUME_AFTER_INFORMATION');
+  const view = literal('WAIT_FOR_OWN_OBSERVATION');
+  const exactReview = { planVersionId: id, review: strict({ id, version: literal(1) }) };
+  const selection = { taskId: id, checkinId: id, observationMethod: text };
+  const answer = union(strict({ state: observed, statement: waitText }),
+    strict({ state: observation, statement: waitText }, ['state']));
+  const base = { caseId: id, caseVersion: version, waitId: id, actorPersonId: id, recordedAt: time };
+  const result = union(strict({ state: { enum: ['OBSERVED_CHANGE', ...observation.enum] }, statement: waitText,
+    sourceRef: strict({ type: literal('ASSERTION'), id }) }), strict({ state: observation }));
+  const waitReceipt = strict({ ...selection, operation: wait, ...base, ...exactReview,
+    reason: waitText, nextAction: wait, expectedInformation: literal('CAREGIVER_OBSERVATION_REPORT'),
+    reentryCondition: literal('CAREGIVER_REPORT_AND_CONFIRM_RESUME') });
+  const reportReceipt = strict({ operation: report, ...base, reportId: id, result });
+  const resumeReceipt = strict({ operation: resume, ...base, ...exactReview, reportId: id });
+  const history = array(strict({ wait: waitReceipt,
+    report: union(strict({ state: { enum: ['NOT_REPORTED','UNAVAILABLE'] } }),
+      strict({ state: literal('REPORTED'), receipt: reportReceipt })),
+    resume: union(resumeReceipt, { type: 'null' }) }));
+  const target = union(tagged(strict({ operation: wait, ...exactReview, items: { ...array(strict(selection)), minItems: 1 } }),
+    strict({ operation: report, ...exactReview, waitId: id, taskId: id, observationMethod: text }),
+    strict({ operation: resume, ...exactReview, waitId: id, reportId: id })), { type: 'null' });
+  return {
+    request: tagged(strict({ operation: wait, ...exactReview, taskId: id, checkinId: id, reason: waitText }),
+      strict({ operation: report, waitId: id, answer }), strict({ operation: resume, waitId: id, reportId: id })),
+    receipt: tagged(waitReceipt, reportReceipt, resumeReceipt),
+    view: tagged(strict({ view, state: literal('UNAVAILABLE') }),
+      strict({ view, state: literal('AVAILABLE'), review_scope: literal('CASE_OVERALL'), target, history })),
+    query: strict({ view }),
+  };
+}
+
 export function compareReviewCompleteOpenApi(opened,total,generated) {
   const original=opened.components?.schemas, shared=total.components?.schemas;
   if(!original || !shared?.CompleteReviewRequest || !shared.ReviewCompletionBasis) throw new Error('Missing original Review contracts');
@@ -189,11 +230,17 @@ export function compareReviewCompleteOpenApi(opened,total,generated) {
       hash: fromOpen('PlanSnapshot').properties.contentHash, time: fromOpen('Time'), nextReview,
       open: fromOpen('OpenReviewRequest'), complete: completeRequest, originalHistory: fullHistory, originalVersion: versionView }),
   };
+  const wait = reviewWaitSchemas({ id: fromOpen('Id'), version: fromOpen('VersionRef').properties.version,
+    time: fromOpen('Time'), text: fromOpen('Text') });
+  expectedSchemas.CaregiverReviewMutationRequest.anyOf.push(wait.request);
+  expectedSchemas.CaregiverReviewMutationResponse.anyOf.push(wait.receipt);
+  expectedSchemas.CaregiverReviewReadResponse.anyOf.push(wait.view);
+  expectedSchemas.CaregiverReviewHistoryQuery.anyOf.push(wait.query);
   const expected=structuredClone(opened);
   Object.assign(expected.components.schemas,expectedSchemas);
   const path='/api/v1/cases/{id}/reviews', operation=expected.paths[path];
   expected.components.parameters.PlanVersionId.required = false;
-  operation.get.parameters.push({name:'view',in:'query',required:false,schema:{enum:['FULL_HISTORY','VOLUNTARY_PAUSE']}});
+  operation.get.parameters.push({name:'view',in:'query',required:false,schema:{enum:['FULL_HISTORY','VOLUNTARY_PAUSE','WAIT_FOR_OWN_OBSERVATION']}});
   operation.get.responses['200'].content['application/json'].schema={$ref:'#/components/schemas/CaregiverReviewReadResponse'};
   operation.post.requestBody.content['application/json'].schema={$ref:'#/components/schemas/CaregiverReviewMutationRequest'};
   operation.post.responses['200'].content['application/json'].schema={$ref:'#/components/schemas/CaregiverReviewMutationResponse'};

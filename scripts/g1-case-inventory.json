@@ -1614,7 +1614,7 @@
     ["case primary switch schema (T722)","rejects CASE_VIEWED and unknown event types"],
     ["case primary switch schema (T722)","rejects extra keys, non-boolean primary, bad version, blank/oversized reason"]
   ] },
-  "tests/db/case-primary-switch-shared-vocabulary.test.ts": { "sourceSha256": "cc3522613c3ca06e4d32125d4c43351da32f25f418cf6033e45add55fac76803", "cases": [
+  "tests/db/case-primary-switch-shared-vocabulary.test.ts": { "sourceSha256": "f910ca50c2271ec69579d1dc26079e6d88e4316bde26c9cace9d3b24aea9c8f3", "cases": [
     ["shared CHECK vocabulary (S7-II-H01)","business_audit_events.event_type preserves the exact reviewed vocabulary of the applied migrations"],
     ["shared CHECK vocabulary (S7-II-H01)","business_audit_events.resource_type preserves the exact reviewed vocabulary through Phase 5 C3"],
     ["shared CHECK vocabulary (S7-II-H01)","case_events.event_type is the exact reviewed vocabulary of the applied migrations"],
@@ -2156,7 +2156,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "6fd7c54b32945a34da837b8fa4fc43b3180d5e58bf2f73bd5b1f729f12da9735", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "45544311b7d4805f0523b237ae3c7142a29da9e3cf049cab73ebb4f2f7549097", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
@@ -2338,6 +2338,9 @@
     ["T007 Review Open/Read physical PostgreSQL perimeter","installs the admitted Review and consume-once proof with forced RLS"],
     ["T007 Review Open/Read physical PostgreSQL perimeter","keeps three controlled storage scopes and Case-only unresolved uniqueness"]
   ] },
+  "tests/db/phase4-caregiver-review-wait.test.ts": { "sourceSha256": "c88ba7e4cbca23ec0132a395c35c06009b89930def1cf4cea07e5e278ae20e52", "cases": [
+    ["T007 Review wait PostgreSQL boundaries","W4 reserves signed operations and denies an unproved REVIEW status edge"]
+  ] },
   "tests/db/phase4-caregiver-voluntary-plan-pause.test.ts": { "sourceSha256": "63048631910b771376d1a8d902d1779d5589c91534d20ba7d209465fd1c9800c", "cases": [
     ["adds pause and resume to the shared idempotency vocabulary under the original application identity"],
     ["limits voluntary decision entry points and preserves owned forced-RLS history"]
@@ -2352,7 +2355,7 @@
     ["AUTH-006 Problem Formulation review-state migration","recovers an unambiguous DISPUTED legacy row and keeps NEEDS_REVIEW"],
     ["AUTH-006 Problem Formulation review-state migration","recovers an unambiguous PRESENTED legacy row and keeps NEEDS_REVIEW"]
   ] },
-  "tests/db/problem-formulations-main009-upgrade.test.ts": { "sourceSha256": "a59ecfafe9555c0dfc5d9c840958f5bf50630a42352a8cc14997bf23c395f107", "cases": [
+  "tests/db/problem-formulations-main009-upgrade.test.ts": { "sourceSha256": "404ec492f65b00e4ecb61c7588c408ce9af7a46e34eb650a4f555954caaeb0d5", "cases": [
     ["S8-FINAL-01 current-main(009) → 008 → 010 upgrade","008 alone is immediately legal on a Slice 9 database and yields the union"],
     ["S8-FINAL-01 current-main(009) → 008 → 010 upgrade","official migrator SKIPs 009, APPLYs 008 then 010, and preserves Safety rows"]
   ] },
@@ -5937,6 +5940,17 @@
     ["T007 Review strict contract equivalence","retains minimum rather than treating a weakened schema as equivalent"],
     ["T007 Review strict contract equivalence","retains pattern rather than treating a weakened schema as equivalent"],
     ["T007 Review strict contract equivalence","retains uniqueItems rather than treating a weakened schema as equivalent"]
+  ] },
+  "tests/integration/phase4-caregiver-review-wait.test.ts": { "sourceSha256": "bf79aa05d7f1245db093653eb9b2a92ae704cc577f1e77aaf8afea3e9ffb33e9", "cases": [
+    ["T007 same Review waits for the caregiver’s own observation over TCP","W1/W2 records a real self observation, then confirms resuming the same Review v1"],
+    ["T007 same Review waits for the caregiver’s own observation over TCP","W2 settles an explicit NOT_OBSERVED without fabricating evidence"],
+    ["T007 same Review waits for the caregiver’s own observation over TCP","W2 settles an explicit NO_CHANGE without fabricating evidence"],
+    ["T007 same Review waits for the caregiver’s own observation over TCP","W2 settles an explicit UNKNOWN without fabricating evidence"],
+    ["T007 same Review waits for the caregiver’s own observation over TCP","W3 denies another household, stale intent and an observation after source Consent is revoked"],
+    ["T007 same Review waits for the caregiver’s own observation over TCP","W3 keeps ordinary wait as history after genuine Safety Hold and resolution to WAITING"],
+    ["T007 same Review waits for the caregiver’s own observation over TCP","W3 rejects settlement when the report Assertion changes after its first validation"],
+    ["T007 same Review waits for the caregiver’s own observation over TCP","W3 rolls back a tentative OPEN invisible to another connection when protection fails late"],
+    ["T007 same Review waits for the caregiver’s own observation over TCP","W3 rolls back the actual Assertion and Case change if the report receipt cannot settle"]
   ] },
   "tests/integration/phase4-caregiver-trusted-commit.test.ts": { "sourceSha256": "b74cb0eee7238cee4bebaffb44af767677ba37dd1269ac4e2f37fd37d686f5c7", "cases": [
     ["Caregiver trusted commit database boundary","allows only the authenticated verifier and no direct draft or key-ring access"],
