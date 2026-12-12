@@ -2401,6 +2401,32 @@
       }
     },
     {
+      "id": "phase4-caregiver-confirmed-return-pending-review-migration-091",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/091_phase4_caregiver_confirmed_return_pending_review.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-review-wait-migration-093",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/093_phase4_caregiver_review_wait.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
       "id": "professional-publication-use-guard-migration-072",
       "match": {
         "kind": "EXACT",
@@ -2753,6 +2779,19 @@
       }
     },
     {
+      "id": "case-caregiver-withdrawal-history-reader",
+      "match": {
+        "kind": "EXACT",
+        "path": "packages/domain/src/caregiver-withdrawal-history.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "036-caregiver-case-closure"
+        ]
+      }
+    },
+    {
       "id": "professional-publication-use-row-estimate-migration-084",
       "match": {
         "kind": "EXACT",
@@ -2927,6 +2966,32 @@
       "match": {
         "kind": "EXACT",
         "path": "apps/server/api/src/services/data-requests.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "038-data-rights-request-intake"
+        ]
+      }
+    },
+    {
+      "id": "evidence-core-family-alliance-assertion-bodies-migration-094",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/094_family_alliance_assertion_bodies.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "003-evidence-core"
+        ]
+      }
+    },
+    {
+      "id": "data-rights-scope-review-claim-migration-092",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/092_data_rights_scope_review_claim.sql"
       },
       "ownership": {
         "kind": "FEATURE",
