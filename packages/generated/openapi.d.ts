@@ -3598,6 +3598,43 @@ export interface components {
                 dueAt: string;
                 timezone: string;
             };
+        }) | ({
+            /** @constant */
+            operation: "WAIT";
+            /** Format: uuid */
+            planVersionId: string;
+            review: {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 1;
+            };
+            /** Format: uuid */
+            taskId: string;
+            /** Format: uuid */
+            checkinId: string;
+            reason: string;
+        } | {
+            /** @constant */
+            operation: "REPORT_WAIT_OBSERVATION";
+            /** Format: uuid */
+            waitId: string;
+            answer: {
+                /** @constant */
+                state: "OBSERVED_CHANGE";
+                statement: string;
+            } | {
+                /** @enum {string} */
+                state: "NO_CHANGE" | "UNKNOWN" | "NOT_OBSERVED";
+                statement?: string;
+            };
+        } | {
+            /** @constant */
+            operation: "RESUME_AFTER_INFORMATION";
+            /** Format: uuid */
+            waitId: string;
+            /** Format: uuid */
+            reportId: string;
         });
         CaregiverReviewHistoryQuery: {
             /** Format: uuid */
@@ -3609,6 +3646,9 @@ export interface components {
             planVersionId?: string;
             /** @constant */
             view: "VOLUNTARY_PAUSE";
+        } | {
+            /** @constant */
+            view: "WAIT_FOR_OWN_OBSERVATION";
         };
         CaregiverReviewCompletionBasis: {
             rationale: string;
@@ -6386,6 +6426,88 @@ export interface components {
                 dueAt: string;
                 timezone: string;
             };
+        }) | ({
+            /** Format: uuid */
+            taskId: string;
+            /** Format: uuid */
+            checkinId: string;
+            observationMethod: string;
+            /** @constant */
+            operation: "WAIT";
+            /** Format: uuid */
+            caseId: string;
+            caseVersion: number;
+            /** Format: uuid */
+            waitId: string;
+            /** Format: uuid */
+            actorPersonId: string;
+            /** Format: date-time */
+            recordedAt: string;
+            /** Format: uuid */
+            planVersionId: string;
+            review: {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 1;
+            };
+            reason: string;
+            /** @constant */
+            nextAction: "WAIT";
+            /** @constant */
+            expectedInformation: "CAREGIVER_OBSERVATION_REPORT";
+            /** @constant */
+            reentryCondition: "CAREGIVER_REPORT_AND_CONFIRM_RESUME";
+        } | {
+            /** @constant */
+            operation: "REPORT_WAIT_OBSERVATION";
+            /** Format: uuid */
+            caseId: string;
+            caseVersion: number;
+            /** Format: uuid */
+            waitId: string;
+            /** Format: uuid */
+            actorPersonId: string;
+            /** Format: date-time */
+            recordedAt: string;
+            /** Format: uuid */
+            reportId: string;
+            result: {
+                /** @enum {string} */
+                state: "OBSERVED_CHANGE" | "NO_CHANGE" | "UNKNOWN" | "NOT_OBSERVED";
+                statement: string;
+                sourceRef: {
+                    /** @constant */
+                    type: "ASSERTION";
+                    /** Format: uuid */
+                    id: string;
+                };
+            } | {
+                /** @enum {string} */
+                state: "NO_CHANGE" | "UNKNOWN" | "NOT_OBSERVED";
+            };
+        } | {
+            /** @constant */
+            operation: "RESUME_AFTER_INFORMATION";
+            /** Format: uuid */
+            caseId: string;
+            caseVersion: number;
+            /** Format: uuid */
+            waitId: string;
+            /** Format: uuid */
+            actorPersonId: string;
+            /** Format: date-time */
+            recordedAt: string;
+            /** Format: uuid */
+            planVersionId: string;
+            review: {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 1;
+            };
+            /** Format: uuid */
+            reportId: string;
         });
         CaregiverReviewReadResponse: {
             /** Format: uuid */
@@ -7207,6 +7329,162 @@ export interface components {
                         dueAt: string;
                         timezone: string;
                     };
+                } | null;
+            }[];
+        }) | ({
+            /** @constant */
+            view: "WAIT_FOR_OWN_OBSERVATION";
+            /** @constant */
+            state: "UNAVAILABLE";
+        } | {
+            /** @constant */
+            view: "WAIT_FOR_OWN_OBSERVATION";
+            /** @constant */
+            state: "AVAILABLE";
+            /** @constant */
+            review_scope: "CASE_OVERALL";
+            target: ({
+                /** @constant */
+                operation: "WAIT";
+                /** Format: uuid */
+                planVersionId: string;
+                review: {
+                    /** Format: uuid */
+                    id: string;
+                    /** @constant */
+                    version: 1;
+                };
+                items: {
+                    /** Format: uuid */
+                    taskId: string;
+                    /** Format: uuid */
+                    checkinId: string;
+                    observationMethod: string;
+                }[];
+            } | {
+                /** @constant */
+                operation: "REPORT_WAIT_OBSERVATION";
+                /** Format: uuid */
+                planVersionId: string;
+                review: {
+                    /** Format: uuid */
+                    id: string;
+                    /** @constant */
+                    version: 1;
+                };
+                /** Format: uuid */
+                waitId: string;
+                /** Format: uuid */
+                taskId: string;
+                observationMethod: string;
+            } | {
+                /** @constant */
+                operation: "RESUME_AFTER_INFORMATION";
+                /** Format: uuid */
+                planVersionId: string;
+                review: {
+                    /** Format: uuid */
+                    id: string;
+                    /** @constant */
+                    version: 1;
+                };
+                /** Format: uuid */
+                waitId: string;
+                /** Format: uuid */
+                reportId: string;
+            }) | null;
+            history: {
+                wait: {
+                    /** Format: uuid */
+                    taskId: string;
+                    /** Format: uuid */
+                    checkinId: string;
+                    observationMethod: string;
+                    /** @constant */
+                    operation: "WAIT";
+                    /** Format: uuid */
+                    caseId: string;
+                    caseVersion: number;
+                    /** Format: uuid */
+                    waitId: string;
+                    /** Format: uuid */
+                    actorPersonId: string;
+                    /** Format: date-time */
+                    recordedAt: string;
+                    /** Format: uuid */
+                    planVersionId: string;
+                    review: {
+                        /** Format: uuid */
+                        id: string;
+                        /** @constant */
+                        version: 1;
+                    };
+                    reason: string;
+                    /** @constant */
+                    nextAction: "WAIT";
+                    /** @constant */
+                    expectedInformation: "CAREGIVER_OBSERVATION_REPORT";
+                    /** @constant */
+                    reentryCondition: "CAREGIVER_REPORT_AND_CONFIRM_RESUME";
+                };
+                report: {
+                    /** @enum {string} */
+                    state: "NOT_REPORTED" | "UNAVAILABLE";
+                } | {
+                    /** @constant */
+                    state: "REPORTED";
+                    receipt: {
+                        /** @constant */
+                        operation: "REPORT_WAIT_OBSERVATION";
+                        /** Format: uuid */
+                        caseId: string;
+                        caseVersion: number;
+                        /** Format: uuid */
+                        waitId: string;
+                        /** Format: uuid */
+                        actorPersonId: string;
+                        /** Format: date-time */
+                        recordedAt: string;
+                        /** Format: uuid */
+                        reportId: string;
+                        result: {
+                            /** @enum {string} */
+                            state: "OBSERVED_CHANGE" | "NO_CHANGE" | "UNKNOWN" | "NOT_OBSERVED";
+                            statement: string;
+                            sourceRef: {
+                                /** @constant */
+                                type: "ASSERTION";
+                                /** Format: uuid */
+                                id: string;
+                            };
+                        } | {
+                            /** @enum {string} */
+                            state: "NO_CHANGE" | "UNKNOWN" | "NOT_OBSERVED";
+                        };
+                    };
+                };
+                resume: {
+                    /** @constant */
+                    operation: "RESUME_AFTER_INFORMATION";
+                    /** Format: uuid */
+                    caseId: string;
+                    caseVersion: number;
+                    /** Format: uuid */
+                    waitId: string;
+                    /** Format: uuid */
+                    actorPersonId: string;
+                    /** Format: date-time */
+                    recordedAt: string;
+                    /** Format: uuid */
+                    planVersionId: string;
+                    review: {
+                        /** Format: uuid */
+                        id: string;
+                        /** @constant */
+                        version: 1;
+                    };
+                    /** Format: uuid */
+                    reportId: string;
                 } | null;
             }[];
         });
@@ -18643,9 +18921,9 @@ export interface operations {
     listCaregiverPlanReviews: {
         parameters: {
             query?: {
-                /** @description Required unless view is VOLUNTARY_PAUSE */
+                /** @description Required unless view is VOLUNTARY_PAUSE or WAIT_FOR_OWN_OBSERVATION. Omit for WAIT_FOR_OWN_OBSERVATION. */
                 planVersionId?: components["schemas"]["CaregiverFeedbackId"];
-                view?: "FULL_HISTORY" | "VOLUNTARY_PAUSE";
+                view?: "FULL_HISTORY" | "VOLUNTARY_PAUSE" | "WAIT_FOR_OWN_OBSERVATION";
             };
             header?: never;
             path: {
@@ -18655,7 +18933,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Default OPEN history, explicit revision history or authorized voluntary pause history */
+            /** @description Default OPEN history, explicit revision history, authorized voluntary pause history or caregiver observation wait */
             200: {
                 headers: {
                     ETag?: string;
@@ -18732,7 +19010,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Mechanical OPEN, completed Review, voluntary decision or exact authorized replay */
+            /** @description Mechanical OPEN, completed Review, voluntary decision, observation wait decision or exact authorized replay */
             200: {
                 headers: {
                     ETag?: string;

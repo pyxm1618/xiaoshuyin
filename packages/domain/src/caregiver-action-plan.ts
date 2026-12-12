@@ -659,3 +659,28 @@ export async function commitCaregiverVoluntaryDecision(
   if (!row) throw new Error('VOLUNTARY_PLAN_WRITE_WITHOUT_RESULT');
   return row.result;
 }
+
+type ReviewWaitCredential = { keyId: string; payload: string; mac: Buffer };
+type ReviewWaitIntent = { payload: string; mac: Buffer };
+
+export async function readCaregiverReviewWait(tx: PoolClient, proof: ReviewWaitCredential): Promise<unknown> {
+  const { rows: [row] } = await tx.query<{ history: unknown }>(
+    'SELECT app.read_caregiver_review_wait($1,$2,$3) AS history', [proof.keyId, proof.payload, proof.mac],
+  );
+  if (!row) throw new Error('REVIEW_WAIT_HISTORY_MISSING');
+  return row.history;
+}
+
+export async function commitCaregiverReviewWait(tx: PoolClient, read: ReviewWaitCredential, intent: ReviewWaitIntent): Promise<unknown> {
+  const { rows: [row] } = await tx.query<{ receipt: unknown }>(
+    'SELECT app.commit_caregiver_review_wait($1,$2,$3,$4,$5) AS receipt',
+    [read.keyId, read.payload, read.mac, intent.payload, intent.mac],
+  );
+  if (!row) throw new Error('REVIEW_WAIT_RECEIPT_MISSING');
+  return row.receipt;
+}
+
+export async function finishCaregiverReviewWaitResume(tx: PoolClient, read: ReviewWaitCredential, intent: ReviewWaitIntent) {
+  await tx.query('SELECT app.finish_caregiver_review_wait_resume($1,$2,$3,$4,$5)',
+    [read.keyId, read.payload, read.mac, intent.payload, intent.mac]);
+}

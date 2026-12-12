@@ -238,3 +238,19 @@ export async function predecessorTableNames(
   const storageTables = new Set<string>(phase4StorageTables);
   return tableNames.filter(tableName => !storageTables.has(tableName));
 }
+
+export const phase4ReviewWaitMigrationFile = '093_phase4_caregiver_review_wait.sql';
+export const phase4ReviewWaitAuditEvents = [
+  'CAREGIVER_REVIEW_WAIT_STARTED', 'CAREGIVER_REVIEW_WAIT_REPORTED', 'CAREGIVER_REVIEW_WAIT_RESUMED',
+];
+export const phase4ReviewWaitCommands = [
+  'CASE_WAIT_FOR_INFORMATION', 'CASE_REPORT_WAIT_OBSERVATION', 'CASE_RESUME_AFTER_INFORMATION',
+];
+
+export async function phase4ReviewWaitApplied(client: CatalogReader): Promise<boolean> {
+  const { rows } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    [phase4ReviewWaitMigrationFile],
+  );
+  return rows[0]?.applied === true;
+}

@@ -15,6 +15,7 @@ import {
   phase4ReviewApplied, phase4ReviewAuditEvents, phase4ReviewCommands,
   phase4ReviewCompletionApplied, phase4ReviewCompletionAuditEvents, phase4ReviewCompletionCommands,
   phase4VoluntaryPlanApplied, phase4VoluntaryPlanAuditEvents, phase4VoluntaryPlanCommands,
+  phase4ReviewWaitApplied, phase4ReviewWaitAuditEvents, phase4ReviewWaitCommands,
 } from '../setup/phase4-migration-inventory.js';
 
 const EXPECTED_AUDIT_EVENTS = [
@@ -220,6 +221,7 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
       ...(await phase4ReviewApplied(admin) ? phase4ReviewAuditEvents : []),
       ...(await phase4ReviewCompletionApplied(admin) ? phase4ReviewCompletionAuditEvents : []),
       ...(await phase4VoluntaryPlanApplied(admin) ? phase4VoluntaryPlanAuditEvents : []),
+      ...(await phase4ReviewWaitApplied(admin) ? phase4ReviewWaitAuditEvents : []),
       ...(await caregiverClosureApplied() ? ['CASE_CLOSED'] : []),
       ...(await referralApplied() ? REFERRAL_EVENTS : []),
     ]));
@@ -254,6 +256,7 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
       ...(await phase4ReviewApplied(admin) ? phase4ReviewCommands : []),
       ...(await phase4ReviewCompletionApplied(admin) ? phase4ReviewCompletionCommands : []),
       ...(await phase4VoluntaryPlanApplied(admin) ? phase4VoluntaryPlanCommands : []),
+      ...(await phase4ReviewWaitApplied(admin) ? phase4ReviewWaitCommands : []),
       ...(await caregiverClosureApplied() ? ['CASE_CLOSE'] : []),
       ...(await referralApplied() ? REFERRAL_COMMANDS : []),
     ]));
