@@ -2934,6 +2934,19 @@
           "038-data-rights-request-intake"
         ]
       }
+    },
+    {
+      "id": "data-rights-scope-review-claim-migration-092",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/092_data_rights_scope_review_claim.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "038-data-rights-request-intake"
+        ]
+      }
     }
   ]
 }
