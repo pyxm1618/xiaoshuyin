@@ -2152,7 +2152,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "63b4e3aa7fc271f02018373b3e18b086681fa881e62dd2abbdd3fd545e2bb3bd", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "3e7ce131e9abed2dbe7100ddd795b187d6335ddac2c2b87ad1e922859f279ce9", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
@@ -2162,6 +2162,7 @@
     ["Migration Execution Atomicity (E1 Finding #16)","future migration transaction guard enforces fail-closed on transaction control statements"],
     ["Migration Execution Atomicity (E1 Finding #16)","migration SQL failure through real production runner rolls back DDL and records no metadata"],
     ["Migration Execution Atomicity (E1 Finding #16)","real legacy migration stripping path rolls back schema effects when metadata insert fails deterministically"],
+    ["Migration Execution Atomicity (E1 Finding #16)","rolls back 092 on ledger failure and applies it exactly once to the actual predecessor chain"],
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back the exact Referral migration on registration failure, then applies it once on retry"],
     ["Migration Execution Atomicity (E1 Finding #16)","upgrades the exact pre-073 migration history without changing earlier ledger rows"]
   ] },
@@ -4408,7 +4409,7 @@
     ["gates protected 059 confirmation behind the finite bridge, checks expiry & DB clock skew, and proves two-winner concurrency with zero writes"],
     ["serves GET /api/v1/cases/:id/goals/current with strict disclosure, NEEDS_REVIEW preservation, old-F binding separation, no HEAD, and zero business writes"]
   ] },
-  "tests/integration/data-request-scope-review-claim.test.ts": { "sourceSha256": "b9bf7202336607505e11e6d24790054c66343511e3156da1496574956da61564", "cases": [
+  "tests/integration/data-request-scope-review-claim.test.ts": { "sourceSha256": "d505f28ad602334d6bc224891a484b18cba1f9505717730f54c18aa1c945c961", "cases": [
     ["lists and claims a live 089 receipt from the Staff member’s exact C3 Case assignment"]
   ] },
   "tests/integration/data-requests.test.ts": { "sourceSha256": "bad8cdccb4b404f97c170f179d97290b5975069fb934115b8bba9c87904bc9eb", "cases": [

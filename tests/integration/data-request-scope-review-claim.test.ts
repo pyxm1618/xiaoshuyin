@@ -1,9 +1,23 @@
 import { randomUUID } from 'node:crypto';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import { auth, commandHeaders, createFamily, login } from '../setup/api.js';
 import { createCase } from '../setup/participation.js';
 import { createAdminPool } from '../setup/db.js';
+
+const releaseBoundary = vi.hoisted(() => ({
+  beforeRead: undefined as undefined | (() => Promise<void>),
+}));
+
+// Pause only the release query's timing. The C3 revoke and both database
+// authorization reads still use the production implementations.
+vi.mock('@xiaoshuyin/domain', async (importOriginal) => {
+  const domain = await importOriginal<typeof import('@xiaoshuyin/domain')>();
+  return { ...domain, async readStaffDataRightsScope(...args: Parameters<typeof domain.readStaffDataRightsScope>) {
+    await releaseBoundary.beforeRead?.();
+    return domain.readStaffDataRightsScope(...args);
+  } };
+});
 
 it('lists and claims a live 089 receipt from the Staff member’s exact C3 Case assignment', async () => {
   const app = await buildApp();
@@ -15,13 +29,14 @@ it('lists and claims a live 089 receipt from the Staff member’s exact C3 Case 
         method, headers: { ...headers, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
-      const payload = await response.json();
+      const payload = response.status === 204 ? undefined : await response.json();
       return { statusCode: response.status, headers: response.headers, json: () => payload };
     }
     const client = { inject(input: { method: string; url: string; headers?: Record<string, string>; payload?: unknown }) {
       return http(input.method, input.url, input.headers, input.payload);
     } } as unknown as typeof app;
-    const parent = await login(client, randomUUID());
+    const parentCode = randomUUID();
+    const parent = await login(client, parentCode);
     const operator = await login(client, randomUUID());
     const staff = await login(client, randomUUID());
     const family = await createFamily(client, parent.token, 'Claim fixture');
@@ -71,6 +86,25 @@ it('lists and claims a live 089 receipt from the Staff member’s exact C3 Case 
     const claimHeaders = commandHeaders(staff.token, 'claim-staff');
     expect((await http('POST', claimPath, claimHeaders, { text: 'extra' })).statusCode).toBe(422);
     expect((await http('POST', `${listPath}/${randomUUID()}/claim`, claimHeaders, {})).json()).toEqual(denied.json());
+    await admin.query(`CREATE FUNCTION public.s38_claim_test_abort() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'S38_CLAIM_TEST_SETTLEMENT_ABORT'; END; $$;
+      CREATE CONSTRAINT TRIGGER s38_claim_test_abort AFTER INSERT ON public.idempotency_keys
+      DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.command_type = 'DATA_REQUEST_SCOPE_REVIEW_CLAIM')
+      EXECUTE FUNCTION public.s38_claim_test_abort()`);
+    try {
+      const aborted = await http('POST', claimPath, claimHeaders, {});
+      expect(aborted.statusCode).toBe(500);
+      expect(aborted.json()).toEqual({ code: 'INTERNAL_ERROR', message: 'An internal error occurred' });
+      const afterFailure = await admin.query(`SELECT scope_review_claimed_at,
+        (SELECT count(*)::int FROM public.business_audit_events
+          WHERE resource_id=r.id AND event_type='DATA_REQUEST_SCOPE_REVIEW_CLAIMED') AS audits,
+        (SELECT count(*)::int FROM public.idempotency_keys
+          WHERE actor_account_id=$2 AND command_type='DATA_REQUEST_SCOPE_REVIEW_CLAIM') AS receipts
+        FROM public.data_requests r WHERE r.id=$1`, [requestId, staff.accountId]);
+      expect(afterFailure.rows).toEqual([{ scope_review_claimed_at: null, audits: 0, receipts: 0 }]);
+    } finally {
+      await admin.query('DROP TRIGGER s38_claim_test_abort ON public.idempotency_keys; DROP FUNCTION public.s38_claim_test_abort()');
+    }
     const [claimed, alternate] = await Promise.all([
       http('POST', claimPath, claimHeaders, {}),
       http('POST', claimPath, claimHeaders, {}),
@@ -92,14 +126,87 @@ it('lists and claims a live 089 receipt from the Staff member’s exact C3 Case 
     expect(rows).toEqual([{ status: 'PENDING', actor_account_id: staff.accountId, resource_id: requestId, metadata: {},
       scope_review_claim_assignment_id: child.json().id, scope_review_claim_parent_grant_id: global.json().id,
       exact_time: true }]);
-    const revoked = await http('POST', `/api/v1/staff/capability-grants/${global.json().id}/revoke`,
-      commandHeaders(operator.token, 'claim-revoke'));
-    expect(revoked.statusCode).toBe(200);
+    const secondSource = await admin.query(`INSERT INTO dialogue_messages
+      (family_id, case_id, actor_account_id, source_person_id, content)
+      VALUES ($1,$2,$3,$4,'Synthetic release timing source') RETURNING id`,
+      [familyId, caseId, parent.accountId, parent.personId]);
+    const secondIntake = await http('POST', '/api/v1/data-requests', commandHeaders(parent.token, 'claim-release-intake'), {
+      type: 'DELETE', scope: { kind: 'OWN_DIALOGUE_MESSAGE', caseId, messageId: secondSource.rows[0].id },
+    });
+    expect(secondIntake.statusCode).toBe(201);
+    const secondId = secondIntake.json().id;
+    let scopeReads = 0;
+    releaseBoundary.beforeRead = async () => {
+      if (++scopeReads !== 2) return;
+      const persisted = await admin.query('SELECT scope_review_claimed_at FROM public.data_requests WHERE id = $1', [secondId]);
+      expect(persisted.rows[0].scope_review_claimed_at).toBeInstanceOf(Date);
+      const revoked = await http('POST', `/api/v1/staff/capability-grants/${global.json().id}/revoke`,
+        commandHeaders(operator.token, 'claim-revoke'));
+      expect(revoked.statusCode).toBe(200);
+    };
+    try {
+      const blocked = await http('POST', `${listPath}/${secondId}/claim`, commandHeaders(staff.token, 'claim-release'), {});
+      expect(blocked.statusCode).toBe(404);
+      expect(blocked.json()).toEqual(denied.json());
+      expect(scopeReads).toBe(2);
+    } finally {
+      releaseBoundary.beforeRead = undefined;
+    }
     expect((await http('POST', claimPath, claimHeaders, {})).json()).toEqual(denied.json());
-    const detailPath = `/api/v1/data-requests/${requestId}`;
-    const original = await http('GET', detailPath, auth(parent.token));
+
+    const renewedParent = await grant({ ...authority, scope: 'GLOBAL', validFrom: new Date().toISOString() });
+    expect(renewedParent.statusCode).toBe(200);
+    const renewedChild = await grant({ ...authority, scope: 'CASE', caseId, familyId, parentGrantId: renewedParent.json().id,
+      validFrom: new Date().toISOString(), validUntil: new Date(Date.now() + 2500).toISOString() });
+    expect(renewedChild.statusCode).toBe(200);
+    expect((await http('POST', claimPath, claimHeaders, {})).json()).toEqual(denied.json());
+
+    const thirdSource = await admin.query(`INSERT INTO dialogue_messages
+      (family_id, case_id, actor_account_id, source_person_id, content)
+      VALUES ($1,$2,$3,$4,'Synthetic lock timing source') RETURNING id`,
+      [familyId, caseId, parent.accountId, parent.personId]);
+    const thirdIntake = await http('POST', '/api/v1/data-requests', commandHeaders(parent.token, 'claim-locked-intake'), {
+      type: 'DELETE', scope: { kind: 'OWN_DIALOGUE_MESSAGE', caseId, messageId: thirdSource.rows[0].id },
+    });
+    expect(thirdIntake.statusCode).toBe(201);
+    const thirdId = thirdIntake.json().id;
+    const rowLock = await admin.connect();
+    let pending: ReturnType<typeof http> | undefined;
+    try {
+      await rowLock.query('BEGIN');
+      await rowLock.query('SELECT id FROM public.data_requests WHERE id=$1 FOR UPDATE', [thirdId]);
+      pending = http('POST', `${listPath}/${thirdId}/claim`, commandHeaders(staff.token, 'claim-lock-expiry'), {});
+      await expect.poll(async () => {
+        const { rows } = await admin.query(`SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+          WHERE datname=current_database() AND usename='xiaoshuyin_app' AND wait_event_type='Lock'
+            AND query LIKE 'SELECT app.claim_staff_data_rights_request(%') AS waiting`);
+        return rows[0].waiting;
+      }, { timeout: 1500, interval: 20 }).toBe(true);
+      await expect.poll(async () => {
+        const { rows } = await admin.query('SELECT clock_timestamp() >= $1::timestamptz AS expired',
+          [renewedChild.json().valid_until]);
+        return rows[0].expired;
+      }, { timeout: 3500, interval: 25 }).toBe(true);
+    } finally {
+      await rowLock.query('ROLLBACK');
+      rowLock.release();
+    }
+    const expired = await pending;
+    expect(expired?.statusCode).toBe(404);
+    const absentClaim = await admin.query(`SELECT scope_review_claimed_at, (SELECT count(*)::int
+      FROM public.business_audit_events WHERE resource_id=r.id AND event_type='DATA_REQUEST_SCOPE_REVIEW_CLAIMED') AS audits
+      FROM public.data_requests r WHERE id=$1`, [thirdId]);
+    expect(absentClaim.rows).toEqual([{ scope_review_claimed_at: null, audits: 0 }]);
+    expect((await http('POST', '/api/v1/auth/logout', auth(parent.token))).statusCode).toBe(204);
+    const newParentSession = await login(client, parentCode);
+    const receipts = await http('GET', '/api/v1/me?view=DATA_REQUEST_RECEIPTS', auth(newParentSession.token));
+    expect(receipts.statusCode).toBe(200);
+    const receipt = receipts.json().dataRequestReceipts.items.find((item: { id: string }) => item.id === requestId);
+    expect(receipt.id).toBe(requestId);
+    const detailPath = `/api/v1/data-requests/${receipt.id}`;
+    const original = await http('GET', detailPath, auth(newParentSession.token));
     expect(original.json()).not.toHaveProperty('scopeReviewClaim');
-    const detail = await http('GET', `${detailPath}?view=SCOPE_REVIEW_CLAIM`, auth(parent.token));
+    const detail = await http('GET', `${detailPath}?view=SCOPE_REVIEW_CLAIM`, auth(newParentSession.token));
     expect(detail.json()).toEqual({ ...original.json(), status: 'PENDING',
       scopeReviewClaim: { claimedAt: claimed.json().claimedAt } });
   } finally {

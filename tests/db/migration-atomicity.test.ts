@@ -1372,6 +1372,45 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
     }
   });
 
+  it('rolls back 092 on ledger failure and applies it exactly once to the actual predecessor chain', async () => {
+    const { dbUrl } = await createTempDatabase('xsy_atom_scope_review_092');
+    const directory = createTempMigrationDir();
+    const predecessor = repoMigrationFiles.filter(filename => filename < dataRequestScopeReviewMigration);
+    expect(predecessor).toContain(dataRequestMigration);
+    for (const filename of predecessor) copyFileSync(join(MIGRATIONS_DIR, filename), join(directory, filename));
+    const migrate = () => execFileSync('node', ['scripts/db-migrate.mjs'], {
+      cwd: ROOT, encoding: 'utf8', env: { ...process.env, MIGRATION_DATABASE_URL: dbUrl, MIGRATIONS_DIR: directory },
+    });
+    expect(migrate()).toContain(`Migration complete: ${predecessor.length} new, 0 previously applied.`);
+    const client = new Client({ connectionString: dbUrl });
+    await client.connect();
+    try {
+      const ledger = async () => (await client.query('SELECT * FROM schema_migrations ORDER BY filename')).rows;
+      const before = await ledger();
+      expect(await expectDataRequestMigrationInventory(client)).toBe(true);
+      expect(await dataRequestScopeReviewApplied(client)).toBe(false);
+      await client.query(`CREATE FUNCTION public.test_abort_092_registration() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'TEST_SCOPE_REVIEW_092_LEDGER_FAILURE'; END; $$;
+        CREATE TRIGGER test_abort_092_registration BEFORE INSERT ON schema_migrations
+          FOR EACH ROW WHEN (NEW.filename = '${dataRequestScopeReviewMigration}')
+          EXECUTE FUNCTION public.test_abort_092_registration()`);
+      copyFileSync(join(MIGRATIONS_DIR, dataRequestScopeReviewMigration), join(directory, dataRequestScopeReviewMigration));
+      expect(migrate).toThrow('TEST_SCOPE_REVIEW_092_LEDGER_FAILURE');
+      expect(await ledger()).toEqual(before);
+      await expectPublicRlsPolicyInventory(client);
+      await client.query('DROP TRIGGER test_abort_092_registration ON schema_migrations; DROP FUNCTION public.test_abort_092_registration()');
+      expect(migrate()).toContain(`Migration complete: 1 new, ${predecessor.length} previously applied.`);
+      expect(await dataRequestScopeReviewApplied(client)).toBe(true);
+      await expectPublicRlsPolicyInventory(client);
+      const after = await ledger();
+      expect(after.slice(0, -1)).toEqual(before);
+      expect(migrate()).toContain(`Migration complete: 0 new, ${predecessor.length + 1} previously applied.`);
+      expect(await ledger()).toEqual(after);
+    } finally {
+      await client.end();
+    }
+  });
+
   it('checksum mismatch causes runner to fail closed before applying any new migration', async () => {
     const { dbName, dbUrl } = await createTempDatabase('xsy_atom_mismatch');
 
