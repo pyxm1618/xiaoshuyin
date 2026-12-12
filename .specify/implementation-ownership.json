@@ -2934,6 +2934,19 @@
           "038-data-rights-request-intake"
         ]
       }
+    },
+    {
+      "id": "evidence-core-family-alliance-assertion-bodies-migration-094",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/094_family_alliance_assertion_bodies.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "003-evidence-core"
+        ]
+      }
     }
   ]
 }
