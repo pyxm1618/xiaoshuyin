@@ -141,3 +141,5 @@ export {
   type AdmitDerivedMemoryResult,
   type PurgeDerivedMemoryResult,
 } from './family-memory.js';
+
+export * from './data-requests.js';
