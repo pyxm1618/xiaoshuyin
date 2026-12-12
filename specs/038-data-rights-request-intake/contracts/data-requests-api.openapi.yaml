@@ -1,0 +1,155 @@
+openapi: 3.1.0
+info:
+  title: Slice 38 data request intake
+  version: 1.0.0
+paths:
+  /api/v1/data-requests:
+    post:
+      operationId: createDataRequest
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 8, maxLength: 128 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateDataRequestBody' }
+      responses:
+        '200': { $ref: '#/components/responses/DataRequestReceipt' }
+        '201': { $ref: '#/components/responses/DataRequestReceipt' }
+        '401': { $ref: '#/components/responses/DataRequestError' }
+        '403': { $ref: '#/components/responses/DataRequestError' }
+        '404': { $ref: '#/components/responses/DataRequestError' }
+        '409': { $ref: '#/components/responses/DataRequestError' }
+        '422': { $ref: '#/components/responses/DataRequestError' }
+        '500': { $ref: '#/components/responses/DataRequestError' }
+  /api/v1/data-requests/{id}:
+    get:
+      operationId: getDataRequest
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Current recorded progress
+          headers: &privateHeaders
+            Cache-Control: { required: true, schema: { type: string, const: 'private, no-store' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataRequestDetails' }
+        '401': { $ref: '#/components/responses/DataRequestError' }
+        '403': { $ref: '#/components/responses/DataRequestError' }
+        '404': { $ref: '#/components/responses/DataRequestError' }
+        '422': { $ref: '#/components/responses/DataRequestError' }
+        '500': { $ref: '#/components/responses/DataRequestError' }
+  /api/v1/me:
+    get:
+      operationId: getMe
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: view, in: query, required: false, schema: { type: string, const: DATA_REQUEST_RECEIPTS } }
+        - { name: cursor, in: query, required: false, schema: { type: string, minLength: 1, maxLength: 128 } }
+      responses:
+        '200':
+          description: Identity or requested identity and receipt index
+          headers:
+            Cache-Control: { required: false, schema: { type: string, const: 'private, no-store' } }
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - { $ref: '#/components/schemas/MeResponse' }
+                  - { $ref: '#/components/schemas/MeWithDataRequestReceiptsResponse' }
+        '401':
+          description: Authentication required
+          headers:
+            Cache-Control: { required: false, schema: { type: string, const: 'private, no-store' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403': { $ref: '#/components/responses/DataRequestError' }
+        '422': { $ref: '#/components/responses/DataRequestError' }
+        '500': { $ref: '#/components/responses/ConditionalDataRequestError' }
+components:
+  responses:
+    DataRequestReceipt:
+      description: Recorded intake receipt
+      headers: *privateHeaders
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/DataRequestReceipt' }
+    DataRequestError:
+      description: Data request error
+      headers: *privateHeaders
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    ConditionalDataRequestError:
+      description: Request error
+      headers:
+        Cache-Control: { required: false, schema: { type: string, const: 'private, no-store' } }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+  schemas:
+    CreateDataRequestBody:
+      type: object
+      additionalProperties: false
+      required: [type, scope]
+      properties:
+        type: { type: string, const: DELETE }
+        scope:
+          type: object
+          additionalProperties: false
+          required: [kind, caseId, messageId]
+          properties:
+            kind: { type: string, const: OWN_DIALOGUE_MESSAGE }
+            caseId: { type: string, format: uuid }
+            messageId: { type: string, format: uuid }
+    DataRequestReceiptItem:
+      type: object
+      additionalProperties: false
+      required: [id, type, scopeKind, submittedAt]
+      properties: &itemProperties
+        id: { type: string, format: uuid }
+        type: { type: string, const: DELETE }
+        scopeKind: { type: string, const: OWN_DIALOGUE_MESSAGE }
+        submittedAt: { type: string, format: date-time }
+    DataRequestReceipt:
+      type: object
+      additionalProperties: false
+      required: [id, type, scopeKind, submittedAt, statusAtSubmission]
+      properties:
+        <<: *itemProperties
+        statusAtSubmission: { type: string, const: PENDING }
+    DataRequestDetails:
+      type: object
+      additionalProperties: false
+      required: [id, type, scopeKind, submittedAt, status]
+      properties:
+        <<: *itemProperties
+        status: { type: string, const: PENDING }
+    MeWithDataRequestReceiptsResponse:
+      type: object
+      additionalProperties: false
+      required: [account, person, dataRequestReceipts]
+      properties:
+        account:
+          type: object
+          additionalProperties: false
+          required: [id, createdAt, status]
+          properties:
+            id: { type: string, format: uuid }
+            createdAt: { type: string, format: date-time }
+            status: { type: string, enum: [ACTIVE, DISABLED] }
+        person: { $ref: '#/components/schemas/PersonSummary' }
+        dataRequestReceipts:
+          type: object
+          additionalProperties: false
+          required: [items, nextCursor]
+          properties:
+            items:
+              type: array
+              maxItems: 50
+              items: { $ref: '#/components/schemas/DataRequestReceiptItem' }
+            nextCursor: { type: [string, 'null'] }

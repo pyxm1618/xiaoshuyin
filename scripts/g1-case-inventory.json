@@ -1194,6 +1194,9 @@
     ["does not admit registry syntax at apps/server/api/src/ai/context-builder/build.ts: import('../task-model-registry/index.js')"],
     ["does not admit registry syntax at apps/server/api/src/ai/context-builder/selection.ts: import { resolveTaskModelRoute } from '../task-model-registry/index.js'"]
   ] },
+  "tests/architecture/data-requests-boundary.test.ts": { "sourceSha256": "f8c225f7b5d353abf70290668d55285e515a3b2d0faf5733d1bfe8e627f3a395", "cases": [
+    ["Data request migration boundary","declares one exact intake table with forced RLS and no raw source column"]
+  ] },
   "tests/architecture/decision-response-release-scope.test.ts": { "sourceSha256": "609123f6281c312cb102b1db96407609e9b914b48489de800faa698bd0e17450", "cases": [
     ["T3204 Slice 32 Group A architecture scope","contains only the two admitted Group A production modules"],
     ["T3204 Slice 32 Group A architecture scope","keeps Group A modules completely unwired from production apps and packages"],
@@ -1611,7 +1614,7 @@
     ["case primary switch schema (T722)","rejects CASE_VIEWED and unknown event types"],
     ["case primary switch schema (T722)","rejects extra keys, non-boolean primary, bad version, blank/oversized reason"]
   ] },
-  "tests/db/case-primary-switch-shared-vocabulary.test.ts": { "sourceSha256": "735ebf68eda31281a69cbae4b80bb8c0e9fef160da0e61d31a931c8884b48749", "cases": [
+  "tests/db/case-primary-switch-shared-vocabulary.test.ts": { "sourceSha256": "1df628c5f7b1ce0f6e7f69baa7834c3c4f22e0e4fb2a95281f040f709fb43965", "cases": [
     ["shared CHECK vocabulary (S7-II-H01)","business_audit_events.event_type preserves the exact reviewed vocabulary of the applied migrations"],
     ["shared CHECK vocabulary (S7-II-H01)","business_audit_events.resource_type preserves the exact reviewed vocabulary through Phase 5 C3"],
     ["shared CHECK vocabulary (S7-II-H01)","case_events.event_type is the exact reviewed vocabulary of the applied migrations"],
@@ -1756,6 +1759,9 @@
     ["enforces private ACLs on 059/077 predicates and exposes only the finite proof bridge to xiaoshuyin_app"],
     ["rejects retracted protected assertions, conflicted protected assertions, and recovers 42501 via SAVEPOINT without rolling back COMMIT"],
     ["verifies exact proof envelope, cleans up transient guards on pass/fail/NOWAIT conflict, and rejects forged/replayed/cross-scope inputs"]
+  ] },
+  "tests/db/data-requests.test.ts": { "sourceSha256": "a9af66d02f9a71b5c39d4b350178d6e570fdca4abd73d5e783e20380b21b5d69", "cases": [
+    ["restricts ordinary database role to RLS-constrained intake reads and inserts"]
   ] },
   "tests/db/dense-retrieval.integration.test.ts": { "sourceSha256": "7b73f81600d6de5d1dc8a623d74c309498cc7b14c539ccec65790451fb59b50e", "cases": [
     ["Slice 24 current Case admission","admits the exact visible cohort under 017 authority and rejects drift and missing facts"],
@@ -2143,7 +2149,8 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "635a908b143a974e74735fd28a813a1037aa9bfb1a88ecc7f9acbd5b6a6c94e2", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "36d7f27762238aa2c2bc9aaad322cb91f01cea1bd750cbfa215715a084a270a6", "cases": [
+    ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
     ["Migration Execution Atomicity (E1 Finding #16)","deterministic metadata registration failure through real production runner rolls back DDL completely"],
@@ -2188,7 +2195,7 @@
     ["Consent 01004 supplemental migration upgrade","preserves every existing guardian row and guardian invariant"],
     ["Consent 01004 supplemental migration upgrade","records both new migrations and a second apply is a zero-new no-op"]
   ] },
-  "tests/db/migration-repro.test.ts": { "sourceSha256": "607ea9a6b1c3a5c4ce516390ffa0e002f3b77408b241e00044c7c89112db5d83", "cases": [
+  "tests/db/migration-repro.test.ts": { "sourceSha256": "fdc62384b1662fe71f9f470967ae3df27ba96e30e9410ade54c288cd7c5b774f", "cases": [
     ["Migration Reproducibility (T011 RED)","W-09 installs the additive A2001 first-answer structure through migration 080"],
     ["Migration Reproducibility (T011 RED)","preserves all 33 tables in the baseline owner subset across later registered additions"],
     ["Migration Reproducibility (T011 RED)","preserves the exact predecessor table inventory and registered additions"],
@@ -2337,7 +2344,7 @@
     ["AUTH-006 Problem Formulation review-state migration","recovers an unambiguous DISPUTED legacy row and keeps NEEDS_REVIEW"],
     ["AUTH-006 Problem Formulation review-state migration","recovers an unambiguous PRESENTED legacy row and keeps NEEDS_REVIEW"]
   ] },
-  "tests/db/problem-formulations-main009-upgrade.test.ts": { "sourceSha256": "fd6f396ed5c52e91d03125d46cf67c07095b7f3599dcda215937964cf33095a0", "cases": [
+  "tests/db/problem-formulations-main009-upgrade.test.ts": { "sourceSha256": "968f02805f7ef86dad74ebcaf5653b20ea97681436f06ed1f0bb2b315b4df831", "cases": [
     ["S8-FINAL-01 current-main(009) → 008 → 010 upgrade","008 alone is immediately legal on a Slice 9 database and yields the union"],
     ["S8-FINAL-01 current-main(009) → 008 → 010 upgrade","official migrator SKIPs 009, APPLYs 008 then 010, and preserves Safety rows"]
   ] },
@@ -2366,7 +2373,7 @@
     ["Slice 35 migration 079 physical authority","rolls back a Referral version when its event or audit is missing"],
     ["Slice 35 migration 079 physical authority","verifies only the currently effective exact resource in a live household scope"]
   ] },
-  "tests/db/rls.test.ts": { "sourceSha256": "96578c8dffdfdc9c90437a4906edda2f170f9fc5909c6f193ad830844a98ceb4", "cases": [
+  "tests/db/rls.test.ts": { "sourceSha256": "ce42b94df1857da5328e49b96f802b05d18ca28931d411910c850b3f588577d5", "cases": [
     ["RLS","Family A context → cannot see Family B"],
     ["RLS","Slice 2: case policies are Family-scope only"],
     ["RLS","all business tables have ENABLE + FORCE RLS, including accounts"],
@@ -4147,7 +4154,7 @@
     ["Case create rollback (A13)","business_audit_events insert failure rolls the whole command back"],
     ["Case create rollback (A13)","case_events insert failure rolls the whole command back"]
   ] },
-  "tests/integration/cases-scope.test.ts": { "sourceSha256": "4aeab245fac49606a33512716aa9f75e2cf3ff5aa1464b53a90a49555c609cbb", "cases": [
+  "tests/integration/cases-scope.test.ts": { "sourceSha256": "250bc4f4d511ef89ab59eb8b17a8ba800471e58b6660c6f4d0f1de407c8a4faf", "cases": [
     ["Case scope guard (T031)","case_events exposes only the frozen event vocabulary and no read-audit vocabulary"],
     ["Case scope guard (T031)","cases carries none of the forbidden content columns"],
     ["Case scope guard (T031)","database contains none of the out-of-scope tables"],
@@ -4415,6 +4422,15 @@
     ["B-3 Negative matrix: enforces 404/409 boundaries, SAVE/CONFIRM negative gates, MASKED content/boundFormulation, and dual-client stale confirm rejection"],
     ["gates protected 059 confirmation behind the finite bridge, checks expiry & DB clock skew, and proves two-winner concurrency with zero writes"],
     ["serves GET /api/v1/cases/:id/goals/current with strict disclosure, NEEDS_REVIEW preservation, old-F binding separation, no HEAD, and zero business writes"]
+  ] },
+  "tests/integration/data-requests.test.ts": { "sourceSha256": "802b7914825591896af864cf4cca0d0c7037fc5ae83c78ac73f0a1675f840b31", "cases": [
+    ["accepts a persisted A2001 answer and reads the exact PENDING receipt from a new session without old identifiers"],
+    ["converges simultaneous retries and independent keys and validates scope before replay or conflict"],
+    ["enforces receipt isolation and purpose boundaries in PostgreSQL without application query filters"],
+    ["keeps ordinary query behavior and hides other requests, even from a same-family adult"],
+    ["preserves existing rights receipts across Case state and access changes but rejects revoked sessions and ineligible profiles"],
+    ["rolls back the request, protected audit and key together when settlement fails, and permits a valid retry"],
+    ["uses an accurate account-scoped pagination cursor and never queries receipts on default identity reads"]
   ] },
   "tests/integration/dense-sparse-hybrid-retrieval.test.ts": { "sourceSha256": "41877e728cce593c6d211c88fe4caae226b0748bf2a1afccd42dde2fad2dccfe", "cases": [
     ["Slice 26 actual owner seam and processing","uses current permission and hard filters for a paired round, exact rerank and later revocation"],
@@ -4882,7 +4898,7 @@
     ["T070 — all processed Persons compliance gate (COLD-002)","subject compliance matrix (source is a valid ADULT manager)","subject = UNKNOWN → BLOCK"],
     ["T070 — all processed Persons compliance gate (COLD-002)","subject compliance matrix (source is a valid ADULT manager)","subject profile missing → BLOCK"]
   ] },
-  "tests/integration/evidence-scope.test.ts": { "sourceSha256": "b3d5d0c9a2d8158a18f07495f33da804de364f6f053270ae6d4644014355e215", "cases": [
+  "tests/integration/evidence-scope.test.ts": { "sourceSha256": "043744cbb098b74abafd92699cf840ee02ff346c70fadba7093a2ceeac535ffa", "cases": [
     ["Evidence scope guard (T029)","database preserves the three approved Evidence tables and no parallel Evidence/future fact object"],
     ["Evidence scope guard (T029)","evidence tables carry no future placeholder columns"],
     ["Evidence scope guard (T029)","no AI / RAG / Memory / Notification / Participant package or app exists"],
@@ -4992,7 +5008,8 @@
     ["A/#2 Goal compliance includes the bound Digital Use target","blocks Goal Save after a bound non-participant target drifts to UNKNOWN"],
     ["A/#2 Goal compliance includes the bound Digital Use target","does not promote a parent observation of an active child to the child’s commitment"]
   ] },
-  "tests/integration/guard-scope.test.ts": { "sourceSha256": "6be59cbc32c319537adfdb70f95fef0405df6ebc5271e01e1d085d1c852a7e55", "cases": [
+  "tests/integration/guard-scope.test.ts": { "sourceSha256": "e070c0663e578a9b37d5efda3b0d2996dfa522cc59ff16645ef89e3289ba064e", "cases": [
+    ["Scope guard rejection (finding 7)","allows 089 and rejects both raw SQL and typed data request table declarations outside their owners"],
     ["Scope guard rejection (finding 7)","allows: dollar-quoted literal (literal is not DDL)"],
     ["Scope guard rejection (finding 7)","allows: single-quoted doubled quote (literal is not DDL)"],
     ["Scope guard rejection (finding 7)","allows: single-quoted literal (literal is not DDL)"],
@@ -5576,7 +5593,7 @@
     ["OpenAPI semantic normalizer (T097)","keeps const-only, nullable+const and a true null union pairwise distinct"],
     ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "ca2e728555d76500f0d6070a73bc889d9187fd373e709b7c09660aa94d8234d2", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "9784d1c11396e5181a6283b84b29cb226c4135e016492db0f4f4526fe2ebdf23", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],

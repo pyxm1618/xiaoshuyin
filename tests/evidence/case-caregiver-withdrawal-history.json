@@ -66,5 +66,19 @@
     "logSha256": "08b2f8712861d1f69b25882638ef33523cfd18e1be953ccc7b853adf4595e2c7",
     "g1InventoryAfterRepair": { "files": 528, "before": 5880, "after": 5881, "removed": 0 }
   },
+  "openApiInventoryRepairAndMainSync": {
+    "predecessorHead": "c4e17baf0bb143786ad83910298862d9ce4c8aa7",
+    "syncedMain": "91202bc0bd8fff45e9068d6598c7df53d3f4254b",
+    "g1Shard1": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/48912625590/job/150432144410",
+    "g1Shard2Artifact": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/48912625590/artifacts/16590493376",
+    "repair": "Registered only CaregiverCaseClosure, its GET operation and exact path in the common OpenAPI inventories. Re-generated against Main with 089 and verified that removing just the new path and schema leaves the Main OpenAPI document equal.",
+    "regression": "Eight suites on a migrated isolated PostgreSQL 18 database, including three OpenAPI suites, Case scope and shared vocabulary, TCP withdrawal history, its DB boundary and TCP Data Request intake.",
+    "filesPassed": 8,
+    "passed": 107,
+    "failed": 0,
+    "skipped": 0,
+    "logSha256": "d98498ee6b3f1c84bef5674171644cc874bbece85342c6193822d653f308f5fc",
+    "g1Inventory": { "files": 531, "main": 5872, "candidate": 5892, "removed": 0 }
+  },
   "formalVerification": "The PR's formal CI runs canonical verify-all with reconciled G1 shards. The independent Audit 2 and any release decision require separately recorded evidence."
 }

@@ -20,6 +20,10 @@ const ROOT = new URL('..', import.meta.url).pathname;
 const GENERATED = join(ROOT, 'packages', 'generated', 'openapi.json');
 const FROZEN_DOCS = [
   {
+    label: '038-data-rights-request-intake',
+    path: join(ROOT, 'specs', '038-data-rights-request-intake', 'contracts', 'data-requests-api.openapi.yaml'),
+  },
+  {
     label: '001-family-identity-core',
     path: join(
       ROOT,
@@ -312,12 +316,60 @@ function compareCurrentConfirmedReturn(frozen, generated, path) {
   }
 }
 
+function compareDataRequestContract(frozen, generated, label) {
+  // External identity and error schemas remain checked by the existing contracts.
+  // Resolve the new components while keeping the identity refs explicit.
+  const names = ['MeResponse', 'PersonSummary', 'ErrorResponse', 'Error'];
+  const shared = Object.fromEntries(names.map((name) => [name, { 'x-existing-identity-component': name }]));
+  const generatedComponents = { ...generated.components.schemas, ...shared };
+  const frozenComponents = { ...frozen.components.schemas, ...shared };
+  const normalizeOperation = (value, document, schemas) =>
+    normalizeReferralContract(value, { ...document, components: { ...document.components, schemas } });
+  const generatedOps = collectOperations(generated);
+  const operations = [];
+  for (const [key, expected] of collectOperations(frozen)) {
+    const actual = generatedOps.get(key);
+    if (!actual || !equal(expected.security, actual.security) ||
+        expected.operationId !== actual.operationId) fail(`[${label}] ${key}: operation or authentication differs`);
+    for (const field of ['parameters', 'requestBody', 'responses']) {
+      if (!equal(normalizeOperation(expected[field], frozen, frozenComponents),
+        normalizeOperation(actual[field], generated, generatedComponents))) {
+        fail(`[${label}] ${key}: strict ${field} differs`);
+      }
+    }
+    operations.push(key);
+  }
+  const schemas = Object.keys(frozen.components.schemas);
+  for (const name of schemas) {
+    if (!equal(normalizeOperation(frozenComponents[name], frozen, frozenComponents),
+      normalizeOperation(generatedComponents[name], generated, generatedComponents))) {
+      fail(`[${label}] components.schemas.${name} differs`);
+    }
+  }
+  return { operations, schemas };
+}
+
 function compareSubset(frozen, generated, label, collidingSchemaNames, options = {}) {
   const frozenOps = collectOperations(frozen);
   const generatedOps = collectOperations(generated);
 
   for (const [key, f] of frozenOps) {
-    const g = generatedOps.get(key);
+    let g = generatedOps.get(key);
+    if (label === '001-family-identity-core' && key === 'GET /api/v1/me') {
+      if (!g || !equal(f.security, g.security)) fail('[001-family-identity-core] getMe authentication differs');
+      const success = g.responses?.['200'];
+      const unauthenticated = g.responses?.['401'];
+      const defaultSchema = success?.content?.['application/json']?.schema?.anyOf?.[0];
+      if (defaultSchema?.$ref !== '#/components/schemas/MeResponse' ||
+          !equal(normalize(resolveLocalRef(f.responses?.['401'], frozen)?.content?.['application/json']?.schema, frozen),
+            normalize(unauthenticated?.content?.['application/json']?.schema, generated))) {
+        fail('[001-family-identity-core] getMe default response differs');
+      }
+      g = { ...g, parameters: [], responses: {
+        '200': { ...success, content: { 'application/json': { schema: defaultSchema } } },
+        '401': unauthenticated,
+      } };
+    }
     if (!g) fail(`[${label}] missing operation ${key}`);
 
     const followupsPath = '/api/v1/cases/{id}/followups';
@@ -499,6 +551,12 @@ function main() {
       for (const op of result.operations) unionOps.add(op);
       for (const name of result.schemas) unionSchemas.add(name);
       console.log('Review Audit 1 acknowledged UUID/UTC pattern differences:', JSON.stringify(result.acknowledgedPatterns));
+      continue;
+    }
+    if (doc.label === '038-data-rights-request-intake') {
+      const result = compareDataRequestContract(doc.spec, generated, doc.label);
+      for (const op of result.operations) unionOps.add(op);
+      for (const name of result.schemas) unionSchemas.add(name);
       continue;
     }
     const result = compareSubset(

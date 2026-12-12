@@ -14,6 +14,11 @@ import {
 } from '../../../../packages/contracts/src/case-recurrence-schemas.js';
 import { z } from 'zod';
 import {
+  CreateDataRequestBody, DataRequestCacheControl, DataRequestCursorQuery, DataRequestDetails, DataRequestId,
+  DataRequestKey, DataRequestReceipt, DataRequestReceiptItem, DataRequestView, MeWithDataRequestReceiptsResponse,
+} from '../../../../packages/contracts/src/data-request-schemas.js';
+
+import {
   CreateReferralRequest, ReferralCommandRequest, ReferralListResponse, ReferralReceiptResponse,
   StaffReferralWorkItemsResponse, StaffReferralConnectedRequest, StaffReferralContactedRequest, StaffReferralUnreachableRequest,
 } from '../../../../packages/contracts/src/referral-schemas.js';
@@ -191,6 +196,13 @@ const consentIdPath = {
 
 const errorResponse = (description: string) => refResponse(description, 'Error');
 
+function dataRightsResponse(response: ReturnType<typeof jsonResponse>, required = true) {
+  return { ...response, headers: { 'Cache-Control': { required, schema: toJsonSchema(DataRequestCacheControl) } } };
+}
+
+const dataRightsError = (required = true) =>
+  dataRightsResponse(refResponse('Data request error', 'ErrorResponse'), required);
+
 function recurrenceResponse(description: string, schemaName = 'CaseRecurrenceError') {
   return {
     ...refResponse(description, schemaName),
@@ -237,7 +249,16 @@ export function buildOpenApiDocument() {
   const phoneContractComponentRefs = z.registry<{ id: string }>()
     .add(PhoneUseContractDto, { id: 'PhoneUseContractDto' })
     .add(PhoneUseContractCurrentVersionsResponse, { id: 'PhoneUseContractCurrentVersionsResponse' });
+  const dataRequestComponentRefs = z.registry<{ id: string }>()
+    .add(MeWithDataRequestReceiptsResponse, { id: 'MeWithDataRequestReceiptsResponse' })
+    .add(PersonSummary, { id: 'PersonSummary' })
+    .add(DataRequestReceiptItem, { id: 'DataRequestReceiptItem' });
   const schemas: Record<string, JsonSchema> = {
+    CreateDataRequestBody: toJsonSchema(CreateDataRequestBody, undefined, 'input'),
+    DataRequestReceiptItem: toJsonSchema(DataRequestReceiptItem),
+    DataRequestReceipt: toJsonSchema(DataRequestReceipt),
+    DataRequestDetails: toJsonSchema(DataRequestDetails),
+    MeWithDataRequestReceiptsResponse: toJsonSchema(MeWithDataRequestReceiptsResponse, dataRequestComponentRefs),
     A1001Response: toJsonSchema(A1001Response, undefined, 'input'),
     Error: toJsonSchema(ErrorSchema),
     ErrorResponse: toJsonSchema(ErrorSchema),
@@ -497,9 +518,51 @@ export function buildOpenApiDocument() {
         tags: ['identity'],
         operationId: 'getMe',
         security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'view', in: 'query', required: false, schema: toJsonSchema(DataRequestView) },
+          { name: 'cursor', in: 'query', required: false, schema: toJsonSchema(DataRequestCursorQuery) },
+        ],
         responses: {
-          '200': refResponse('当前身份', 'MeResponse'),
-          '401': errorResponse('`UNAUTHENTICATED`'),
+          '200': dataRightsResponse(jsonResponse('当前身份及按需回执', {
+            anyOf: [ref('MeResponse'), ref('MeWithDataRequestReceiptsResponse')],
+          }), false),
+          '401': dataRightsResponse(errorResponse('`UNAUTHENTICATED`'), false),
+          '403': dataRightsError(),
+          '422': dataRightsError(),
+          '500': dataRightsError(false),
+        },
+      },
+    },
+    '/api/v1/data-requests': {
+      post: {
+        operationId: 'createDataRequest',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'Idempotency-Key', in: 'header', required: true, schema: toJsonSchema(DataRequestKey) }],
+        requestBody: refBody('CreateDataRequestBody'),
+        responses: {
+          '200': dataRightsResponse(refResponse('Existing receipt', 'DataRequestReceipt')),
+          '201': dataRightsResponse(refResponse('Recorded intake receipt', 'DataRequestReceipt')),
+          '401': dataRightsError(),
+          '403': dataRightsError(),
+          '404': dataRightsError(),
+          '409': dataRightsError(),
+          '422': dataRightsError(),
+          '500': dataRightsError(),
+        },
+      },
+    },
+    '/api/v1/data-requests/{id}': {
+      get: {
+        operationId: 'getDataRequest',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: toJsonSchema(DataRequestId) }],
+        responses: {
+          '200': dataRightsResponse(refResponse('Current recorded progress', 'DataRequestDetails')),
+          '401': dataRightsError(),
+          '403': dataRightsError(),
+          '404': dataRightsError(),
+          '422': dataRightsError(),
+          '500': dataRightsError(),
         },
       },
     },

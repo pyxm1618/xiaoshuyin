@@ -5,7 +5,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Client, Pool } from 'pg';
-import { expectA2001FirstAnswerMigrationInventory, expectDialogueRunMigrationInventory, expectPublicRlsPolicyInventory } from '../setup/migrations.js';
+import { expectDataRequestMigrationInventory, expectA2001FirstAnswerMigrationInventory, expectDialogueRunMigrationInventory, expectPublicRlsPolicyInventory } from '../setup/migrations.js';
 
 import {
   expectPhase4ExecutionInventory,
@@ -59,9 +59,10 @@ describe('RLS', () => {
     const dialogueRunApplied = await expectDialogueRunMigrationInventory(client);
     const referralApplied = await referralMigrationApplied(client);
     const a2001FirstAnswerApplied = await expectA2001FirstAnswerMigrationInventory(client);
+    const dataRequestApplied = await expectDataRequestMigrationInventory(client);
     // 42 predecessor owner tables, including Slice 34 Family Memory.
     expect(rlsTables.filter(row => !(phase4StorageTables as readonly string[]).includes(row.relname)))
-      .toHaveLength(42 + (dialogueRunApplied ? 1 : 0) + (referralApplied ? 2 : 0) + (a2001FirstAnswerApplied ? 1 : 0));
+      .toHaveLength(42 + (dialogueRunApplied ? 1 : 0) + (referralApplied ? 2 : 0) + (a2001FirstAnswerApplied ? 1 : 0) + Number(dataRequestApplied));
     expect(rlsTables.some((row) => row.relname === 'digital_use_assessment_context')).toBe(true);
     expect(noRlsTables).toEqual([]);
 
@@ -95,6 +96,7 @@ describe('RLS', () => {
       ...(await expectDialogueRunMigrationInventory(client) ? ['ai_runs'] : []),
       ...(await referralMigrationApplied(client) ? ['support_resources', 'referrals'] : []),
       ...(await expectA2001FirstAnswerMigrationInventory(client) ? ['a2001_first_answer_links'] : []),
+      ...(await expectDataRequestMigrationInventory(client) ? ['data_requests'] : []),
     ]);
     expect(rows.filter((row) => !additionalOwners.has(row.relname)).length).toBe(33);
     expect(rows.some((row) => row.relname === 'intervention_definitions')).toBe(true);
