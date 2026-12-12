@@ -186,6 +186,54 @@ describe('T007 same Review waits for the caregiver’s own observation over TCP'
     expect(retried.json().result).toMatchObject({ state: 'OBSERVED_CHANGE', statement: body.answer.statement });
   });
 
+  it('W3 rejects settlement when the report Assertion changes after its first validation', async () => {
+    const { f, wait } = await waitingFixture();
+    const body = { operation: 'REPORT_WAIT_OBSERVATION', waitId: wait.waitId,
+      answer: { state: 'OBSERVED_CHANGE', statement: '本人如实记录最初看到的变化。' } };
+    const reportHeaders = headers(f, wait.caseVersion);
+    const before = await effects(f);
+    const evidence = await fixture.independentEffects(f);
+    const fault = `t007_wait_source_${randomUUID().replaceAll('-', '')}`;
+    await fixture.admin.query(`CREATE FUNCTION app.${fault}() RETURNS trigger LANGUAGE plpgsql
+      SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $test$
+      BEGIN
+        IF NEW.actor_account_id='${f.manager.accountId}'::uuid AND NEW.command_type='CASE_REPORT_WAIT_OBSERVATION' THEN
+          UPDATE public.assertions SET content='TEST_ONLY: late mismatch'
+          WHERE id=(NEW.response_body->'result'->'sourceRef'->>'id')::uuid AND case_id='${f.caseId}'::uuid
+            AND source_person_id='${f.manager.personId}'::uuid AND xmin=pg_current_xact_id()::xid;
+          IF NOT FOUND THEN RAISE EXCEPTION 'TEST_ONLY: fault did not reach the report Assertion'; END IF;
+        END IF;
+        RETURN NEW;
+      END $test$;
+      CREATE TRIGGER ${fault} BEFORE INSERT ON idempotency_keys FOR EACH ROW EXECUTE FUNCTION app.${fault}()`);
+    try {
+      const failed = await mutate(f, body, reportHeaders);
+      expect(failed.statusCode, failed.body).toBe(409);
+      expect(failed.json().code).toBe('REVIEW_EVIDENCE_UNVERIFIED');
+      expect(await fixture.independentEffects(f)).toEqual(evidence);
+      expect(await effects(f)).toEqual(before);
+    } finally {
+      await fixture.admin.query(`DROP TRIGGER ${fault} ON idempotency_keys; DROP FUNCTION app.${fault}()`);
+    }
+
+    const corrected = await mutate(f, body, reportHeaders);
+    expect(corrected.statusCode, corrected.body).toBe(200);
+    const receipt = corrected.json();
+    expect(receipt.result).toEqual({ ...body.answer, sourceRef: { type: 'ASSERTION', id: expect.any(String) } });
+    const committedEvidence = await fixture.independentEffects(f);
+    const committed = await effects(f);
+    expect(committedEvidence.assertions).toHaveLength(evidence.assertions.length + 1);
+    expect(committedEvidence.assertions).toContainEqual(expect.objectContaining({
+      id: receipt.result.sourceRef.id, content: body.answer.statement,
+      source_person_id: f.manager.personId, subject_person_id: f.manager.personId,
+    }));
+    const replay = await mutate(f, body, reportHeaders);
+    expect(replay.statusCode, replay.body).toBe(200);
+    expect(replay.json()).toEqual(receipt);
+    expect(await fixture.independentEffects(f)).toEqual(committedEvidence);
+    expect(await effects(f)).toEqual(committed);
+  });
+
   it('W3 keeps ordinary wait as history after genuine Safety Hold and resolution to WAITING', async () => {
     const { f, wait } = await waitingFixture();
     const reported = await mutate(f, { operation: 'REPORT_WAIT_OBSERVATION', waitId: wait.waitId,

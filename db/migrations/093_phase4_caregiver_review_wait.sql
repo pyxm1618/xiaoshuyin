@@ -302,6 +302,17 @@ BEGIN
     OR (p.operation='CASE_RESUME_AFTER_INFORMATION' AND (p.decision->'protectedVersion' IS DISTINCT FROM to_jsonb(p.old_version+1)
       OR (p.decision->>'executionDigest' ~ '^[a-f0-9]{64}$') IS NOT TRUE))
   THEN RAISE EXCEPTION 'REVIEW_WAIT_ATOMIC_SETTLEMENT_REQUIRED' USING ERRCODE='P4R09'; END IF;
+  -- The receipt write happens after the initial source check. Revalidate the
+  -- exact new Assertion against the settled receipt before allowing COMMIT.
+  IF p.operation='CASE_REPORT_WAIT_OBSERVATION'
+    AND (receipt->'result' ?| ARRAY['statement','sourceRef'] OR receipt->'result'->>'state'='OBSERVED_CHANGE')
+    AND NOT EXISTS(SELECT FROM public.assertions a
+      WHERE receipt->'result'->'sourceRef'->>'type'='ASSERTION'
+        AND a.id=(receipt->'result'->'sourceRef'->>'id')::uuid AND a.case_id=p.case_id AND a.family_id=p.family_id
+        AND a.kind='STATEMENT' AND a.source_kind='SELF_STATEMENT' AND a.source_person_id=p.person_id
+        AND a.subject_person_id=p.person_id AND a.content=receipt->'result'->>'statement'
+        AND a.xmin=pg_current_xact_id()::xid)
+  THEN RAISE EXCEPTION 'REVIEW_WAIT_REPORT_SOURCE_REQUIRED' USING ERRCODE='P4R09'; END IF;
   IF p.session_expires_at<=clock_timestamp() OR NOT EXISTS(SELECT FROM public.accounts a
     WHERE a.id=p.account_id AND a.status='ACTIVE' AND a.session_epoch=p.session_epoch) THEN
     RAISE EXCEPTION 'REVIEW_SESSION_EXPIRED' USING ERRCODE='P4R01';

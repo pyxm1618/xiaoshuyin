@@ -5877,13 +5877,14 @@
     ["T007 Review strict contract equivalence","retains pattern rather than treating a weakened schema as equivalent"],
     ["T007 Review strict contract equivalence","retains uniqueItems rather than treating a weakened schema as equivalent"]
   ] },
-  "tests/integration/phase4-caregiver-review-wait.test.ts": { "sourceSha256": "d36066b70d3e5de32f9164cdf6ad36cf264e77536e713b7ec898c93bd92fd154", "cases": [
+  "tests/integration/phase4-caregiver-review-wait.test.ts": { "sourceSha256": "bf79aa05d7f1245db093653eb9b2a92ae704cc577f1e77aaf8afea3e9ffb33e9", "cases": [
     ["T007 same Review waits for the caregiver’s own observation over TCP","W1/W2 records a real self observation, then confirms resuming the same Review v1"],
     ["T007 same Review waits for the caregiver’s own observation over TCP","W2 settles an explicit NOT_OBSERVED without fabricating evidence"],
     ["T007 same Review waits for the caregiver’s own observation over TCP","W2 settles an explicit NO_CHANGE without fabricating evidence"],
     ["T007 same Review waits for the caregiver’s own observation over TCP","W2 settles an explicit UNKNOWN without fabricating evidence"],
     ["T007 same Review waits for the caregiver’s own observation over TCP","W3 denies another household, stale intent and an observation after source Consent is revoked"],
     ["T007 same Review waits for the caregiver’s own observation over TCP","W3 keeps ordinary wait as history after genuine Safety Hold and resolution to WAITING"],
+    ["T007 same Review waits for the caregiver’s own observation over TCP","W3 rejects settlement when the report Assertion changes after its first validation"],
     ["T007 same Review waits for the caregiver’s own observation over TCP","W3 rolls back a tentative OPEN invisible to another connection when protection fails late"],
     ["T007 same Review waits for the caregiver’s own observation over TCP","W3 rolls back the actual Assertion and Case change if the report receipt cannot settle"]
   ] },
