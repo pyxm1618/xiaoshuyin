@@ -212,6 +212,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       '/api/v1/cases/{id}',
       '/api/v1/cases/{id}/return-summary',
       '/api/v1/cases/{id}/close',
+      '/api/v1/cases/{id}/closure',
       '/api/v1/cases/{id}/recurrences',
       '/api/v1/cases/{id}/referrals',
       '/api/v1/cases/{id}/referrals/{referralId}/accept',
@@ -266,7 +267,9 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
         }
       }
     }
-    const priorOperations = operations.filter((operation) => operation !== 'POST /api/v1/cases/{id}/recurrences');
+    const priorOperations = operations.filter((operation) =>
+      operation !== 'POST /api/v1/cases/{id}/recurrences' && operation !== 'GET /api/v1/cases/{id}/closure'
+    );
     expect(priorOperations.sort()).toEqual([
       'GET /api/v1/cases',
       'GET /api/v1/cases/{id}',
@@ -320,6 +323,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
     const expected: Record<string, { op: string; tag?: string }> = {
       'post /api/v1/cases': { op: 'createCase' },
       'post /api/v1/cases/{id}/close': { op: 'closeCase' },
+      'get /api/v1/cases/{id}/closure': { op: 'getCaregiverCaseClosure' },
       'post /api/v1/cases/{id}/recurrences': { op: 'createCaseRecurrence' },
       'get /api/v1/cases': { op: 'listCases' },
       'get /api/v1/cases/{id}': { op: 'getCase' },
@@ -516,4 +520,34 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'CASE_NOT_FOUND', 'CURRENT_FAMILY_NOT_FOUND',
     ]);
   });
+});
+
+it('publishes only the authenticated exact Case withdrawal receipt and canonical errors', () => {
+  const path = spec.paths['/api/v1/cases/{id}/closure'];
+  expect(Object.keys(path ?? {})).toEqual(['get']);
+  const operation = path.get;
+  expect(operation.parameters.map(resolveParameter)).toEqual([
+    { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+  ]);
+  expect(operation).not.toHaveProperty('requestBody');
+  expect(Object.keys(operation.responses)).toEqual(['200', '401', '404', '500']);
+  expect(operation.responses['200'].headers).toEqual({
+    'Cache-Control': { schema: { type: 'string', const: 'private, no-store' } },
+  });
+  const receipt = schemaOf(operation, '200');
+  expect(receipt.required).toEqual(['caseId', 'closureReason', 'closedAt']);
+  expect(receipt.additionalProperties).toBe(false);
+  expect(receipt.properties.caseId.format).toBe('uuid');
+  expect(receipt.properties.closureReason.const).toBe('USER_WITHDREW');
+  expect(receipt.properties.closedAt.format).toBe('date-time');
+  const originalTime = new RegExp(receipt.properties.closedAt.pattern);
+  expect(originalTime.test('2026-12-12T00:00:00.000Z')).toBe(true);
+  expect(originalTime.test('2026-12-12T00:00:00Z')).toBe(false);
+  expect(originalTime.test('2026-12-12T00:00:00.000+00:00')).toBe(false);
+  for (const [status, code] of [['401', 'UNAUTHENTICATED'], ['404', 'CASE_NOT_FOUND'], ['500', 'INTERNAL_ERROR']]) {
+    const error = schemaOf(operation, status!);
+    expect(error.required).toEqual(['code', 'message']);
+    expect(error.additionalProperties).toBe(false);
+    expect(literalCodes(error)).toEqual([code]);
+  }
 });

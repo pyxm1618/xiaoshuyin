@@ -1,3 +1,7 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { setTimeout as pause } from 'node:timers/promises';
 import pg from 'pg';
@@ -47,6 +51,10 @@ function submit(caseId: string, token: string, body: unknown, version = 1, key =
     headers: { ...auth(token), 'Content-Type': 'application/json', 'Idempotency-Key': key, 'If-Match': `"case-v${version}"` },
     body: JSON.stringify(body),
   });
+}
+
+function readWithdrawal(caseId: string, token: string) {
+  return fetch(`${origin}/api/v1/cases/${caseId}/closure`, { headers: auth(token) });
 }
 
 it('requires authentication before inspecting the request body', async () => {
@@ -131,8 +139,357 @@ it('closes a current primary exactly once, rejects stale and foreign requests, a
   expect((await listing.json()).items).toContainEqual(expect.objectContaining({ id, status: 'CLOSED' }));
   const summary = await fetch(`${origin}/api/v1/cases/${id}/return-summary`, { headers: auth(fresh.token) });
   expect(summary.status).toBe(200);
+  const hidden = await readWithdrawal(randomUUID(), fresh.token);
+  expect(hidden.status).toBe(404);
+  const hiddenBody = await hidden.text();
+  expect(JSON.parse(hiddenBody)).toMatchObject({ code: 'CASE_NOT_FOUND' });
+  for (const [caseId, token] of [[id, outsider.token], ['malformed', fresh.token]] as const) {
+    const response = await readWithdrawal(caseId, token);
+    expect(response.status).toBe(404);
+    expect(await response.text()).toBe(hiddenBody);
+  }
+  const expired = await readWithdrawal(id, adult.token);
+  expect(expired.status).toBe(401);
+  expect((await expired.json()).code).toBe('UNAUTHENTICATED');
+
+  await admin.query("UPDATE cases SET updated_at = clock_timestamp() + interval '1 hour' WHERE id = $1", [id]);
+  const { rows: [original] } = await admin.query(`SELECT c.updated_at, f.closed_at, f.outcome,
+       e.occurred_at, e.metadata
+    FROM cases c JOIN app.case_caregiver_closures f ON f.case_id = c.id
+    JOIN case_events e ON e.case_id = c.id AND e.id = f.case_event_id
+    WHERE c.id = $1`, [id]);
+  expect(original.updated_at.getTime()).toBeGreaterThan(original.closed_at.getTime());
+  expect(original.outcome).toBe('UNKNOWN');
+  expect(original.occurred_at.toISOString()).toBe(receipt.closedAt);
+  expect(original.closed_at.toISOString()).toBe(receipt.closedAt);
+  expect(original.metadata).toEqual({ reason: 'USER_WITHDREW', version: version + 1 });
+  const review = await readWithdrawal(id, fresh.token);
+  expect(review.status).toBe(200);
+  expect(review.headers.get('Cache-Control')).toBe('private, no-store');
+  expect(review.headers.has('etag')).toBe(false);
+  expect(await review.json()).toEqual({ caseId: id, closureReason: 'USER_WITHDREW', closedAt: receipt.closedAt });
   expect(await historySnapshot()).toEqual(beforeReads);
 });
+
+it('reads the unmodified historical event committed under 083 after upgrading the same database', async () => {
+  const name = `xsy_withdrawal_083_${randomUUID().replaceAll('-', '')}`;
+  const migrations = resolve('db/migrations');
+  const predecessor = mkdtempSync(join(tmpdir(), 'xsy-withdrawal-083-'));
+  function databaseUrl(key: string) {
+    const url = new URL(process.env[key]!);
+    url.pathname = `/${name}`;
+    return url.toString();
+  }
+  function migrate(directory: string) {
+    execFileSync(process.execPath, ['scripts/db-migrate.mjs'], {
+      env: { ...process.env, MIGRATIONS_DIR: directory, MIGRATION_DATABASE_URL: databaseUrl('MIGRATION_DATABASE_URL') },
+      timeout: 25000,
+    });
+  }
+  let legacyApp: typeof app | undefined;
+  let historyDb: pg.Client | undefined;
+  let databaseCreated = false;
+  try {
+    for (const file of readdirSync(migrations).filter(file => /^\d{3}_.+\.sql$/u.test(file) && file.slice(0, 3) <= '083')) {
+      symlinkSync(join(migrations, file), join(predecessor, file));
+    }
+    await admin.query(`CREATE DATABASE "${name}" OWNER xiaoshuyin_migrator`);
+    databaseCreated = true;
+    migrate(predecessor);
+    historyDb = new pg.Client({ connectionString: databaseUrl('TEST_ADMIN_DATABASE_URL') });
+    await historyDb.connect();
+    await historyDb.query('INSERT INTO app.caregiver_draft_commit_keys (key_id, secret) VALUES ($1,$2)', [
+      process.env['CAREGIVER_DRAFT_COMMIT_KEY_ID'], Buffer.from(process.env['CAREGIVER_DRAFT_COMMIT_KEY']!, 'hex'),
+    ]);
+    legacyApp = await buildApp({ env: { ...process.env, DATABASE_URL: databaseUrl('DATABASE_URL') } });
+    const legacyOrigin = await legacyApp.listen({ host: '127.0.0.1', port: 0 });
+    const label = randomUUID();
+    const adult = await loginWithLabel(legacyApp, label);
+    expect((await createFamily(legacyApp, adult.token, label)).statusCode).toBe(201);
+    const created = await createCase(legacyApp, adult.token, label);
+    expect(created.statusCode).toBe(201);
+    const { id, version } = created.json();
+    const close = await fetch(`${legacyOrigin}/api/v1/cases/${id}/close`, {
+      method: 'POST',
+      headers: { ...auth(adult.token), 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID(),
+        'If-Match': `"case-v${version}"` },
+      body: JSON.stringify({ reason: 'USER_WITHDREW' }),
+    });
+    expect(close.status).toBe(200);
+    const receipt = await close.json();
+    const snapshot = () => historyDb!.query("SELECT to_jsonb(e) AS row FROM case_events e WHERE e.case_id = $1 AND event_type = 'CASE_CLOSED'", [id]);
+    const before = (await snapshot()).rows;
+    expect(before).toHaveLength(1);
+    migrate(migrations);
+    expect((await snapshot()).rows).toEqual(before);
+    const historical = await fetch(`${legacyOrigin}/api/v1/cases/${id}/closure`, { headers: auth(adult.token) });
+    expect(historical.status).toBe(200);
+    expect(await historical.json()).toEqual({ caseId: id, closureReason: 'USER_WITHDREW', closedAt: receipt.closedAt });
+  } finally {
+    await legacyApp?.close();
+    await historyDb?.end();
+    if (databaseCreated) await admin.query(`DROP DATABASE "${name}" WITH (FORCE)`);
+    rmSync(predecessor, { recursive: true, force: true });
+  }
+});
+
+it('keeps the original withdrawal separate from the newly created recurrence with no read side effects', async () => {
+  const label = randomUUID();
+  const adult = await loginWithLabel(app, label);
+  expect((await createFamily(app, adult.token, label)).statusCode).toBe(201);
+  const created = await createCase(app, adult.token, label);
+  expect(created.statusCode).toBe(201);
+  const { id, version } = created.json();
+  const closed = await submit(id, adult.token, { reason: 'USER_WITHDREW' }, version);
+  expect(closed.status).toBe(200);
+  const receipt = await closed.json();
+  const recurrence = await fetch(`${origin}/api/v1/cases/${id}/recurrences`, {
+    method: 'POST',
+    headers: { ...auth(adult.token), 'Content-Type': 'application/json',
+      'Idempotency-Key': randomUUID(), 'If-Match': `"case-v${receipt.caseVersion}"` },
+    body: JSON.stringify({ intent: 'CREATE_RECURRENCE' }),
+  });
+  expect(recurrence.status).toBe(201);
+  const nextId = (await recurrence.json()).caseId;
+  expect(nextId).not.toBe(id);
+  const caseIds = [id, nextId];
+  async function snapshot() {
+    const { rows: [snapshot] } = await admin.query(`SELECT
+      (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.id) FROM cases c WHERE c.id = ANY($1::uuid[])) AS cases,
+      (SELECT jsonb_agg(to_jsonb(f) ORDER BY f.case_id) FROM app.case_caregiver_closures f WHERE f.case_id = ANY($1::uuid[])) AS closures,
+      (SELECT jsonb_agg(to_jsonb(e) ORDER BY e.id) FROM case_events e WHERE e.case_id = ANY($1::uuid[])) AS events,
+      (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.id) FROM business_audit_events a WHERE a.resource_id = ANY($1::uuid[])) AS audits,
+      (SELECT jsonb_agg(to_jsonb(k) ORDER BY k.id) FROM idempotency_keys k WHERE k.actor_account_id = $2) AS receipts,
+      (SELECT jsonb_agg(to_jsonb(s) ORDER BY s.id) FROM case_followup_schedules s WHERE s.case_id = ANY($1::uuid[])) AS schedules,
+      (SELECT jsonb_agg(to_jsonb(j) ORDER BY j.id) FROM pgboss.job j JOIN case_followup_schedules s
+        ON j.data->>'scheduleId' = s.id::text WHERE s.case_id = ANY($1::uuid[])) AS jobs`, [caseIds, adult.accountId]);
+    return snapshot;
+  }
+  const beforeReads = await snapshot();
+  expect(beforeReads.cases).toHaveLength(2);
+  expect(beforeReads.closures).toHaveLength(1);
+  expect(beforeReads.events.length).toBeGreaterThanOrEqual(3);
+  const historical = await readWithdrawal(id, adult.token);
+  expect(historical.status).toBe(200);
+  expect(await historical.json()).toEqual({ caseId: id, closureReason: 'USER_WITHDREW', closedAt: receipt.closedAt });
+  const newCase = await readWithdrawal(nextId, adult.token);
+  expect(newCase.status).toBe(404);
+  expect((await newCase.json()).code).toBe('CASE_NOT_FOUND');
+  expect(await snapshot()).toEqual(beforeReads);
+});
+
+it.each(['NO_PROFILE', 'FUTURE_PROFILE', 'UNKNOWN_PROFILE', 'NO_MEMBERSHIP'] as const)(
+  'conceals the original withdrawal when current eligibility changes to %s', async state => {
+    const label = randomUUID();
+    const adult = await loginWithLabel(app, label);
+    const family = await createFamily(app, adult.token, label);
+    expect(family.statusCode).toBe(201);
+    const created = await createCase(app, adult.token, label);
+    expect(created.statusCode).toBe(201);
+    const { id, version } = created.json();
+    expect((await submit(id, adult.token, { reason: 'USER_WITHDREW' }, version)).status).toBe(200);
+    const missing = await readWithdrawal(randomUUID(), adult.token);
+    expect(missing.status).toBe(404);
+    if (state === 'NO_MEMBERSHIP') {
+      await admin.query('DELETE FROM family_members WHERE family_id = $1 AND person_id = $2', [family.json().id, adult.personId]);
+    } else {
+      const statements = {
+        NO_PROFILE: 'DELETE FROM person_compliance_profiles WHERE person_id = $1',
+        FUTURE_PROFILE: "UPDATE person_compliance_profiles SET effective_at = clock_timestamp() + interval '1 day' WHERE person_id = $1",
+        UNKNOWN_PROFILE: "UPDATE person_compliance_profiles SET verified_source = 'STAFF_RECORD' WHERE person_id = $1",
+      };
+      await admin.query(statements[state], [adult.personId]);
+    }
+    const response = await readWithdrawal(id, adult.token);
+    expect(response.status).toBe(404);
+    expect(await response.text()).toBe(await missing.text());
+  },
+);
+
+it('conceals withdrawal from ordinary members, children, Staff and a different authorized manager', async () => {
+  const label = randomUUID();
+  const original = await loginWithLabel(app, label);
+  const manager = await loginWithLabel(app, randomUUID());
+  const child = await loginWithLabel(app, randomUUID());
+  const staff = await loginWithLabel(app, randomUUID());
+  const family = await createFamily(app, original.token, label);
+  expect(family.statusCode).toBe(201);
+  const familyId = family.json().id;
+  const created = await createCase(app, original.token, label);
+  const { id, version } = created.json();
+  expect((await submit(id, original.token, { reason: 'USER_WITHDREW' }, version)).status).toBe(200);
+  const hidden = await readWithdrawal(randomUUID(), original.token);
+  expect(hidden.status).toBe(404);
+  const hiddenBody = await hidden.text();
+
+  await admin.query('INSERT INTO family_members (family_id, person_id) VALUES ($1,$2), ($1,$3)', [
+    familyId, manager.personId, child.personId,
+  ]);
+  await admin.query("UPDATE person_compliance_profiles SET age_band = 'MINOR_14_17', minor_mode = true WHERE person_id = $1", [child.personId]);
+  await admin.query(`INSERT INTO staff_assignments (account_id, person_id, capability, scope_type, granted_by_account_id, valid_from)
+    VALUES ($1, $2, 'SERVICE_CONTROL', 'GLOBAL', $1, clock_timestamp())`, [staff.accountId, staff.personId]);
+  async function expectConcealed(token: string) {
+    const response = await readWithdrawal(id, token);
+    expect(response.status).toBe(404);
+    expect(await response.text()).toBe(hiddenBody);
+  }
+  for (const token of [manager.token, child.token, staff.token]) await expectConcealed(token);
+  await admin.query('UPDATE families SET created_by_person_id = $2 WHERE id = $1', [familyId, manager.personId]);
+  const authorizedDetail = await fetch(`${origin}/api/v1/cases/${id}`, { headers: auth(manager.token) });
+  expect(authorizedDetail.status).toBe(200);
+  await expectConcealed(manager.token);
+  await expectConcealed(original.token);
+});
+
+it('does not infer withdrawal from ordinary Case states', async () => {
+  const label = randomUUID();
+  const adult = await loginWithLabel(app, label);
+  expect((await createFamily(app, adult.token, label)).statusCode).toBe(201);
+  const created = await createCase(app, adult.token, label);
+  const { id } = created.json();
+  const hidden = await readWithdrawal(randomUUID(), adult.token);
+  expect(hidden.status).toBe(404);
+  const hiddenBody = await hidden.text();
+  for (const state of ['OPEN', 'WAITING', 'LOST_CONTACT']) {
+    const changed = await admin.query('UPDATE cases SET status = $2::case_status WHERE id = $1', [id, state]);
+    expect(changed.rowCount).toBe(1);
+    const response = await readWithdrawal(id, adult.token);
+    expect(response.status).toBe(404);
+    expect(await response.text()).toBe(hiddenBody);
+  }
+});
+
+it.each(['WRONG_ACTOR', 'WRONG_REASON', 'WRONG_VERSION', 'MISSING', 'DUPLICATE', 'INVALID_TIME'] as const)(
+  'does not return original withdrawal facts for %s event evidence', async state => {
+    const label = randomUUID();
+    const adult = await loginWithLabel(app, label);
+    expect((await createFamily(app, adult.token, label)).statusCode).toBe(201);
+    const created = await createCase(app, adult.token, label);
+    expect(created.statusCode).toBe(201);
+    const { id, version } = created.json();
+    expect((await submit(id, adult.token, { reason: 'USER_WITHDREW' }, version)).status).toBe(200);
+    const hidden = await readWithdrawal(randomUUID(), adult.token);
+    expect(hidden.status).toBe(404);
+    const hiddenBody = await hidden.text();
+    const other = await loginWithLabel(app, randomUUID());
+    const mutations = {
+      WRONG_ACTOR: ["UPDATE case_events SET actor_account_id = $2 WHERE case_id = $1 AND event_type = 'CASE_CLOSED'", [id, other.accountId]],
+      WRONG_REASON: [`UPDATE case_events SET metadata = metadata || '{"reason":"OUT_OF_SCOPE"}'::jsonb
+        WHERE case_id = $1 AND event_type = 'CASE_CLOSED'`, [id]],
+      WRONG_VERSION: [`UPDATE case_events SET metadata = metadata || jsonb_build_object('version', $2::int)
+        WHERE case_id = $1 AND event_type = 'CASE_CLOSED'`, [id, version]],
+      MISSING: ["DELETE FROM case_events WHERE case_id = $1 AND event_type = 'CASE_CLOSED'", [id]],
+      INVALID_TIME: ["UPDATE case_events SET occurred_at = 'infinity' WHERE case_id = $1 AND event_type = 'CASE_CLOSED'", [id]],
+      DUPLICATE: [`INSERT INTO case_events (case_id, family_id, actor_account_id, event_type, metadata, occurred_at)
+        SELECT case_id, family_id, actor_account_id, event_type, metadata, occurred_at FROM case_events
+        WHERE case_id = $1 AND event_type = 'CASE_CLOSED'`, [id]],
+    } as const;
+    const [statement, parameters] = mutations[state];
+    // This disposable suite has no legitimate writer for conflicting historical evidence.
+    await admin.query('BEGIN');
+    try {
+      await admin.query("SET LOCAL session_replication_role = 'replica'");
+      const changed = await admin.query(statement, [...parameters]);
+      expect(changed.rowCount).toBe(1);
+      await admin.query('COMMIT');
+    } finally {
+      await admin.query('ROLLBACK');
+    }
+    const response = await readWithdrawal(id, adult.token);
+    if (state === 'DUPLICATE' || state === 'INVALID_TIME') {
+      expect(response.status).toBe(500);
+      expect(await response.json()).toEqual({ code: 'INTERNAL_ERROR', message: 'An internal error occurred' });
+    } else {
+      expect(response.status).toBe(404);
+      expect(await response.text()).toBe(hiddenBody);
+    }
+  },
+);
+
+it('withholds withdrawal on Profile lock conflict or a real event query failure', async () => {
+  const label = randomUUID();
+  const adult = await loginWithLabel(app, label);
+  expect((await createFamily(app, adult.token, label)).statusCode).toBe(201);
+  const created = await createCase(app, adult.token, label);
+  const { id, version } = created.json();
+  expect((await submit(id, adult.token, { reason: 'USER_WITHDREW' }, version)).status).toBe(200);
+  const gate = new pg.Client({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] });
+  await gate.connect();
+  const serverError = { code: 'INTERNAL_ERROR', message: 'An internal error occurred' };
+  try {
+    await gate.query('BEGIN');
+    await gate.query('SELECT person_id FROM person_compliance_profiles WHERE person_id = $1 FOR UPDATE', [adult.personId]);
+    const conflict = await readWithdrawal(id, adult.token);
+    expect(conflict.status).toBe(500);
+    expect(await conflict.json()).toEqual(serverError);
+  } finally {
+    await gate.query('ROLLBACK');
+    await gate.end();
+  }
+  expect((await readWithdrawal(id, adult.token)).status).toBe(200);
+  // This name change is local to the isolated suite database.
+  await admin.query('ALTER TABLE case_events RENAME TO isolated_unavailable_case_events');
+  try {
+    const fault = await readWithdrawal(id, adult.token);
+    expect(fault.status).toBe(500);
+    expect(await fault.json()).toEqual(serverError);
+  } finally {
+    await admin.query('ALTER TABLE isolated_unavailable_case_events RENAME TO case_events');
+  }
+  expect((await readWithdrawal(id, adult.token)).status).toBe(200);
+});
+
+it.each(['EXPIRED_OPEN', 'EXPIRED_CLOSED', 'REVOKED_CLOSED'] as const)(
+  'rechecks withdrawal eligibility at a real Family lock wait for %s', async scenario => {
+    const label = randomUUID();
+    const adult = await loginWithLabel(app, label);
+    const family = await createFamily(app, adult.token, label);
+    expect(family.statusCode).toBe(201);
+    const created = await createCase(app, adult.token, label);
+    const { id, version } = created.json();
+    if (scenario !== 'EXPIRED_OPEN') {
+      expect((await submit(id, adult.token, { reason: 'USER_WITHDREW' }, version)).status).toBe(200);
+    }
+    const { rows: [account] } = await admin.query('SELECT session_epoch FROM accounts WHERE id=$1', [adult.accountId]);
+    const gate = new pg.Client({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] });
+    await gate.connect();
+    let pending: Promise<Response> | undefined;
+    try {
+      await gate.query('BEGIN');
+      const { rows: [backend] } = await gate.query('SELECT pg_backend_pid() AS pid');
+      await gate.query('SELECT id FROM families WHERE id=$1 FOR UPDATE', [family.json().id]);
+      const expires = Math.ceil(Date.now() / 1000) + (scenario === 'REVOKED_CLOSED' ? 30 : 2);
+      const token = signToken({ accountId: adult.accountId, epoch: account.session_epoch, exp: expires }, sessionSecret);
+      pending = readWithdrawal(id, token);
+      let blocked = false;
+      for (let attempt = 0; attempt < 100 && !blocked; attempt += 1) {
+        const { rowCount } = await admin.query(
+          "SELECT 1 FROM pg_stat_activity WHERE usename='xiaoshuyin_app' AND $1=ANY(pg_blocking_pids(pid))",
+          [backend.pid],
+        );
+        blocked = rowCount === 1;
+        if (!blocked) await pause(10);
+      }
+      expect(blocked).toBe(true);
+      if (scenario === 'REVOKED_CLOSED') {
+        const revoked = await gate.query('DELETE FROM family_members WHERE family_id = $1 AND person_id = $2', [
+          family.json().id, adult.personId,
+        ]);
+        expect(revoked.rowCount).toBe(1);
+      } else {
+        await pause(Math.max(0, expires * 1000 - Date.now() + 15));
+      }
+      await gate.query('COMMIT');
+      const response = await pending;
+      expect(response.status).toBe(scenario === 'REVOKED_CLOSED' ? 404 : 401);
+      expect((await response.json()).code).toBe(scenario === 'REVOKED_CLOSED' ? 'CASE_NOT_FOUND' : 'UNAUTHENTICATED');
+    } finally {
+      await gate.query('ROLLBACK');
+      await gate.end();
+      if (pending) await pending;
+    }
+  },
+);
 
 it('guards ordinary runtime mutations and reserves no durable pending closure slot', async () => {
   const adult = await loginWithLabel(app, randomUUID());
@@ -319,7 +676,8 @@ it('withholds the receipt and ETag if its session expires during HTTP serializat
   let serialized = false;
   const querySpy = vi.spyOn(pg.Client.prototype, 'query').mockImplementation(function (this: pg.Client, ...args: unknown[]) {
     const sql = args[0];
-    if (typeof sql === 'string' && sql.includes('SELECT app.commit_caregiver_case_closure')) closureClients.add(this);
+    if (typeof sql === 'string' && (sql.includes('SELECT app.commit_caregiver_case_closure') ||
+      sql.includes("AND event_type = 'CASE_CLOSED'"))) closureClients.add(this);
     const result = realQuery.apply(this, args);
     if (sql === 'COMMIT' && closureClients.has(this)) return Promise.resolve(result).then(value => {
       committed = true;
@@ -338,6 +696,13 @@ it('withholds the receipt and ETag if its session expires during HTTP serializat
     expect(withheld.status).toBe(401);
     expect(withheld.headers.has('ETag')).toBe(false);
     expect((await withheld.json()).code).toBe('UNAUTHENTICATED');
+
+    committed = false;
+    serialized = false;
+    const withheldHistory = await readWithdrawal(id, token);
+    expect(committed && serialized).toBe(true);
+    expect(withheldHistory.status).toBe(401);
+    expect((await withheldHistory.json()).code).toBe('UNAUTHENTICATED');
   } finally {
     querySpy.mockRestore();
     clockSpy.mockRestore();

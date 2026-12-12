@@ -95,7 +95,9 @@ async function readFacts(
 
   const recurrence = req.action === 'CASE_CREATE_RECURRENCE';
   const voluntaryPlan = req.action === 'CASE_PAUSE_PLAN' || req.action === 'CASE_RESUME_PLAN';
-  const needsEffectiveCaseProfile = recurrence || voluntaryPlan || req.action === 'CASE_CLOSE';
+  const reviewWait = req.action === 'CASE_WAIT_FOR_INFORMATION' || req.action === 'CASE_REPORT_WAIT_OBSERVATION' ||
+    req.action === 'CASE_RESUME_AFTER_INFORMATION';
+  const needsEffectiveCaseProfile = recurrence || voluntaryPlan || reviewWait || req.action === 'CASE_CLOSE';
   const needsAgeBand =
     req.action === 'GUARDIAN_CONSENT_REQUEST' ||
     req.action === 'GUARDIAN_CONSENT_GRANT' ||
@@ -111,7 +113,7 @@ async function readFacts(
   if (needsEffectiveCaseProfile) {
     const profile = await getComplianceProfileForCaseAuthorization(tx, req.personId);
     if (profile?.is_effective && !profile.minor_mode && profile.verified_source &&
-      (!(recurrence || voluntaryPlan) || hasKnownAgeAuthority({ ageBand: profile.age_band, verifiedSource: profile.verified_source }))) {
+      (!(recurrence || voluntaryPlan || reviewWait) || hasKnownAgeAuthority({ ageBand: profile.age_band, verifiedSource: profile.verified_source }))) {
       actorAgeBand = profile.age_band as AuthorizeFacts['actorAgeBand'];
     }
   } else if (needsAgeBand) {

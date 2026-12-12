@@ -212,6 +212,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/staff/cases/{caseId}/data-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listStaffCaseDataRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/staff/cases/{caseId}/data-requests/{requestId}/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["claimStaffDataRequestScopeReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/staff/me": {
         parameters: {
             query?: never;
@@ -430,6 +462,22 @@ export interface paths {
         get: operations["listCases"];
         put?: never;
         post: operations["createCase"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cases/{id}/closure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getCaregiverCaseClosure"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1210,8 +1258,11 @@ export interface paths {
     };
     "/api/v1/cases/{id}/tasks": {
         parameters: {
-            query: {
-                planVersionId: components["schemas"]["CaregiverFeedbackId"];
+            query?: {
+                /** @description Exact Plan version. Required when view is absent; forbidden when view is present. */
+                planVersionId?: components["schemas"]["CaregiverFeedbackId"];
+                /** @description Current caregiver Plan with exact Tasks and feedback. Forbidden with planVersionId. */
+                view?: "CURRENT_CAREGIVER_PLAN";
             };
             header?: never;
             path: {
@@ -1219,6 +1270,7 @@ export interface paths {
             };
             cookie?: never;
         };
+        /** @description Send exactly one of planVersionId and view. Repeated or unknown query parameters are invalid. */
         get: operations["listCaregiverPlanTasks"];
         put?: never;
         post?: never;
@@ -1251,8 +1303,8 @@ export interface paths {
             query?: {
                 /** @description Exact Plan history. Required when view is absent; forbidden when view is present. */
                 planVersionId?: components["schemas"]["CaregiverFeedbackId"];
-                /** @description Current confirmed return from the Case alone. Forbidden with planVersionId. */
-                view?: "CURRENT_CONFIRMED_RETURN";
+                /** @description Confirmed return or exact current Review entry from the Case alone. Forbidden with planVersionId. */
+                view?: "CURRENT_CONFIRMED_RETURN" | "CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY";
             };
             header?: never;
             path: {
@@ -1781,6 +1833,41 @@ export interface components {
             submittedAt: string;
             /** @constant */
             status: "PENDING";
+        };
+        DataRequestDetailsWithClaim: {
+            /** Format: uuid */
+            id: string;
+            /** @constant */
+            type: "DELETE";
+            /** @constant */
+            scopeKind: "OWN_DIALOGUE_MESSAGE";
+            /** Format: date-time */
+            submittedAt: string;
+            /** @constant */
+            status: "PENDING";
+            scopeReviewClaim: {
+                /** Format: date-time */
+                claimedAt: string;
+            } | null;
+        };
+        StaffDataRequestClaimReceipt: {
+            /** Format: uuid */
+            requestId: string;
+            /** Format: date-time */
+            claimedAt: string;
+        };
+        StaffDataRequestList: {
+            items: {
+                /** @constant */
+                type: "DELETE";
+                /** @constant */
+                scopeKind: "OWN_DIALOGUE_MESSAGE";
+                /** Format: date-time */
+                submittedAt: string;
+                /** Format: uuid */
+                requestId: string;
+            }[];
+            nextCursor: string | null;
         };
         MeWithDataRequestReceiptsResponse: {
             account: {
@@ -2529,6 +2616,14 @@ export interface components {
             /** @constant */
             phase: "CLOSED";
             caseVersion: number;
+            /** @constant */
+            closureReason: "USER_WITHDREW";
+            /** Format: date-time */
+            closedAt: string;
+        };
+        CaregiverCaseClosure: {
+            /** Format: uuid */
+            caseId: string;
             /** @constant */
             closureReason: "USER_WITHDREW";
             /** Format: date-time */
@@ -3755,6 +3850,43 @@ export interface components {
                 dueAt: string;
                 timezone: string;
             };
+        }) | ({
+            /** @constant */
+            operation: "WAIT";
+            /** Format: uuid */
+            planVersionId: string;
+            review: {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 1;
+            };
+            /** Format: uuid */
+            taskId: string;
+            /** Format: uuid */
+            checkinId: string;
+            reason: string;
+        } | {
+            /** @constant */
+            operation: "REPORT_WAIT_OBSERVATION";
+            /** Format: uuid */
+            waitId: string;
+            answer: {
+                /** @constant */
+                state: "OBSERVED_CHANGE";
+                statement: string;
+            } | {
+                /** @enum {string} */
+                state: "NO_CHANGE" | "UNKNOWN" | "NOT_OBSERVED";
+                statement?: string;
+            };
+        } | {
+            /** @constant */
+            operation: "RESUME_AFTER_INFORMATION";
+            /** Format: uuid */
+            waitId: string;
+            /** Format: uuid */
+            reportId: string;
         });
         CaregiverReviewHistoryQuery: {
             /** Format: uuid */
@@ -3766,6 +3898,9 @@ export interface components {
             planVersionId?: string;
             /** @constant */
             view: "VOLUNTARY_PAUSE";
+        } | {
+            /** @constant */
+            view: "WAIT_FOR_OWN_OBSERVATION";
         };
         CaregiverReviewCompletionBasis: {
             rationale: string;
@@ -6543,6 +6678,88 @@ export interface components {
                 dueAt: string;
                 timezone: string;
             };
+        }) | ({
+            /** Format: uuid */
+            taskId: string;
+            /** Format: uuid */
+            checkinId: string;
+            observationMethod: string;
+            /** @constant */
+            operation: "WAIT";
+            /** Format: uuid */
+            caseId: string;
+            caseVersion: number;
+            /** Format: uuid */
+            waitId: string;
+            /** Format: uuid */
+            actorPersonId: string;
+            /** Format: date-time */
+            recordedAt: string;
+            /** Format: uuid */
+            planVersionId: string;
+            review: {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 1;
+            };
+            reason: string;
+            /** @constant */
+            nextAction: "WAIT";
+            /** @constant */
+            expectedInformation: "CAREGIVER_OBSERVATION_REPORT";
+            /** @constant */
+            reentryCondition: "CAREGIVER_REPORT_AND_CONFIRM_RESUME";
+        } | {
+            /** @constant */
+            operation: "REPORT_WAIT_OBSERVATION";
+            /** Format: uuid */
+            caseId: string;
+            caseVersion: number;
+            /** Format: uuid */
+            waitId: string;
+            /** Format: uuid */
+            actorPersonId: string;
+            /** Format: date-time */
+            recordedAt: string;
+            /** Format: uuid */
+            reportId: string;
+            result: {
+                /** @enum {string} */
+                state: "OBSERVED_CHANGE" | "NO_CHANGE" | "UNKNOWN" | "NOT_OBSERVED";
+                statement: string;
+                sourceRef: {
+                    /** @constant */
+                    type: "ASSERTION";
+                    /** Format: uuid */
+                    id: string;
+                };
+            } | {
+                /** @enum {string} */
+                state: "NO_CHANGE" | "UNKNOWN" | "NOT_OBSERVED";
+            };
+        } | {
+            /** @constant */
+            operation: "RESUME_AFTER_INFORMATION";
+            /** Format: uuid */
+            caseId: string;
+            caseVersion: number;
+            /** Format: uuid */
+            waitId: string;
+            /** Format: uuid */
+            actorPersonId: string;
+            /** Format: date-time */
+            recordedAt: string;
+            /** Format: uuid */
+            planVersionId: string;
+            review: {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 1;
+            };
+            /** Format: uuid */
+            reportId: string;
         });
         CaregiverReviewReadResponse: {
             /** Format: uuid */
@@ -7364,6 +7581,162 @@ export interface components {
                         dueAt: string;
                         timezone: string;
                     };
+                } | null;
+            }[];
+        }) | ({
+            /** @constant */
+            view: "WAIT_FOR_OWN_OBSERVATION";
+            /** @constant */
+            state: "UNAVAILABLE";
+        } | {
+            /** @constant */
+            view: "WAIT_FOR_OWN_OBSERVATION";
+            /** @constant */
+            state: "AVAILABLE";
+            /** @constant */
+            review_scope: "CASE_OVERALL";
+            target: ({
+                /** @constant */
+                operation: "WAIT";
+                /** Format: uuid */
+                planVersionId: string;
+                review: {
+                    /** Format: uuid */
+                    id: string;
+                    /** @constant */
+                    version: 1;
+                };
+                items: {
+                    /** Format: uuid */
+                    taskId: string;
+                    /** Format: uuid */
+                    checkinId: string;
+                    observationMethod: string;
+                }[];
+            } | {
+                /** @constant */
+                operation: "REPORT_WAIT_OBSERVATION";
+                /** Format: uuid */
+                planVersionId: string;
+                review: {
+                    /** Format: uuid */
+                    id: string;
+                    /** @constant */
+                    version: 1;
+                };
+                /** Format: uuid */
+                waitId: string;
+                /** Format: uuid */
+                taskId: string;
+                observationMethod: string;
+            } | {
+                /** @constant */
+                operation: "RESUME_AFTER_INFORMATION";
+                /** Format: uuid */
+                planVersionId: string;
+                review: {
+                    /** Format: uuid */
+                    id: string;
+                    /** @constant */
+                    version: 1;
+                };
+                /** Format: uuid */
+                waitId: string;
+                /** Format: uuid */
+                reportId: string;
+            }) | null;
+            history: {
+                wait: {
+                    /** Format: uuid */
+                    taskId: string;
+                    /** Format: uuid */
+                    checkinId: string;
+                    observationMethod: string;
+                    /** @constant */
+                    operation: "WAIT";
+                    /** Format: uuid */
+                    caseId: string;
+                    caseVersion: number;
+                    /** Format: uuid */
+                    waitId: string;
+                    /** Format: uuid */
+                    actorPersonId: string;
+                    /** Format: date-time */
+                    recordedAt: string;
+                    /** Format: uuid */
+                    planVersionId: string;
+                    review: {
+                        /** Format: uuid */
+                        id: string;
+                        /** @constant */
+                        version: 1;
+                    };
+                    reason: string;
+                    /** @constant */
+                    nextAction: "WAIT";
+                    /** @constant */
+                    expectedInformation: "CAREGIVER_OBSERVATION_REPORT";
+                    /** @constant */
+                    reentryCondition: "CAREGIVER_REPORT_AND_CONFIRM_RESUME";
+                };
+                report: {
+                    /** @enum {string} */
+                    state: "NOT_REPORTED" | "UNAVAILABLE";
+                } | {
+                    /** @constant */
+                    state: "REPORTED";
+                    receipt: {
+                        /** @constant */
+                        operation: "REPORT_WAIT_OBSERVATION";
+                        /** Format: uuid */
+                        caseId: string;
+                        caseVersion: number;
+                        /** Format: uuid */
+                        waitId: string;
+                        /** Format: uuid */
+                        actorPersonId: string;
+                        /** Format: date-time */
+                        recordedAt: string;
+                        /** Format: uuid */
+                        reportId: string;
+                        result: {
+                            /** @enum {string} */
+                            state: "OBSERVED_CHANGE" | "NO_CHANGE" | "UNKNOWN" | "NOT_OBSERVED";
+                            statement: string;
+                            sourceRef: {
+                                /** @constant */
+                                type: "ASSERTION";
+                                /** Format: uuid */
+                                id: string;
+                            };
+                        } | {
+                            /** @enum {string} */
+                            state: "NO_CHANGE" | "UNKNOWN" | "NOT_OBSERVED";
+                        };
+                    };
+                };
+                resume: {
+                    /** @constant */
+                    operation: "RESUME_AFTER_INFORMATION";
+                    /** Format: uuid */
+                    caseId: string;
+                    caseVersion: number;
+                    /** Format: uuid */
+                    waitId: string;
+                    /** Format: uuid */
+                    actorPersonId: string;
+                    /** Format: date-time */
+                    recordedAt: string;
+                    /** Format: uuid */
+                    planVersionId: string;
+                    review: {
+                        /** Format: uuid */
+                        id: string;
+                        /** @constant */
+                        version: 1;
+                    };
+                    /** Format: uuid */
+                    reportId: string;
                 } | null;
             }[];
         });
@@ -10070,7 +10443,9 @@ export interface operations {
     };
     getDataRequest: {
         parameters: {
-            query?: never;
+            query?: {
+                view?: "SCOPE_REVIEW_CLAIM";
+            };
             header?: never;
             path: {
                 id: string;
@@ -10086,7 +10461,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DataRequestDetails"];
+                    "application/json": components["schemas"]["DataRequestDetails"] | components["schemas"]["DataRequestDetailsWithClaim"];
                 };
             };
             /** @description Data request error */
@@ -10131,6 +10506,188 @@ export interface operations {
             };
             /** @description Data request error */
             500: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listStaffCaseDataRequests: {
+        parameters: {
+            query?: {
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                caseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pending scope review requests */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: {
+                            /** @constant */
+                            type: "DELETE";
+                            /** @constant */
+                            scopeKind: "OWN_DIALOGUE_MESSAGE";
+                            /** Format: date-time */
+                            submittedAt: string;
+                            /** Format: uuid */
+                            requestId: string;
+                        }[];
+                        nextCursor: string | null;
+                    };
+                };
+            };
+            /** @description Data request error */
+            401: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Data request error */
+            404: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Data request error */
+            422: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Data request error */
+            500: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Data request error */
+            503: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    claimStaffDataRequestScopeReview: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                caseId: string;
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Recorded scope review claim */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        requestId: string;
+                        /** Format: date-time */
+                        claimedAt: string;
+                    };
+                };
+            };
+            /** @description Data request error */
+            401: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Data request error */
+            404: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Data request error */
+            409: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Data request error */
+            422: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Data request error */
+            500: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Data request error */
+            503: {
                 headers: {
                     "Cache-Control": "private, no-store";
                     [name: string]: unknown;
@@ -11153,6 +11710,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getCaregiverCaseClosure: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The authenticated caregiver's own recorded withdrawal */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaregiverCaseClosure"];
+                };
+            };
+            /** @description Invalid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnauthenticatedError"];
+                };
+            };
+            /** @description No disclosable withdrawal record for this Case */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseNotFoundError"];
+                };
+            };
+            /** @description An internal error occurred */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternalError"];
                 };
             };
         };
@@ -18788,8 +19395,11 @@ export interface operations {
     };
     listCaregiverPlanTasks: {
         parameters: {
-            query: {
-                planVersionId: components["schemas"]["CaregiverFeedbackId"];
+            query?: {
+                /** @description Exact Plan version. Required when view is absent; forbidden when view is present. */
+                planVersionId?: components["schemas"]["CaregiverFeedbackId"];
+                /** @description Current caregiver Plan with exact Tasks and feedback. Forbidden with planVersionId. */
+                view?: "CURRENT_CAREGIVER_PLAN";
             };
             header?: never;
             path: {
@@ -18799,7 +19409,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Exact materialized Tasks and original caregiver feedback */
+            /** @description Exact Tasks and caregiver feedback, or the current caregiver Plan */
             200: {
                 headers: {
                     ETag?: string;
@@ -18807,7 +19417,61 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CaregiverExecutionTaskCollection"];
+                    "application/json": components["schemas"]["CaregiverExecutionTaskCollection"] | ({
+                        /** @constant */
+                        view: "CURRENT_CAREGIVER_PLAN";
+                        /** @constant */
+                        state: "UNAVAILABLE";
+                    } | {
+                        /** Format: uuid */
+                        planVersionId: string;
+                        items: {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            ownerPersonId: string;
+                            action: string;
+                            triggerOrCadence: string;
+                            observationMethod: string;
+                            supportOrBarrierPlan: string;
+                            /** @enum {string} */
+                            state: "PENDING" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "PAUSED" | "CANCELLED";
+                            /** @enum {string} */
+                            reviewState: "CURRENT" | "NEEDS_REVIEW";
+                            /** Format: date-time */
+                            dueAt?: string;
+                        }[];
+                        checkins: {
+                            /** Format: uuid */
+                            clientSubmissionId: string;
+                            /** Format: uuid */
+                            planVersionId: string;
+                            taskId: string | null;
+                            /** @enum {string} */
+                            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                            barriers: string[];
+                            observedChanges: string[];
+                            newConcerns: string[];
+                            sourceRefs: {
+                                /** @enum {string} */
+                                type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
+                                /** Format: uuid */
+                                id: string;
+                            }[];
+                            /** Format: uuid */
+                            caseId: string;
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            submittedByPersonId: string;
+                            /** Format: date-time */
+                            submittedAt: string;
+                        }[];
+                        /** @constant */
+                        view: "CURRENT_CAREGIVER_PLAN";
+                        /** @constant */
+                        state: "AVAILABLE";
+                    });
                 };
             };
             /** @description Missing or invalid current session */
@@ -18939,8 +19603,8 @@ export interface operations {
             query?: {
                 /** @description Exact Plan history. Required when view is absent; forbidden when view is present. */
                 planVersionId?: components["schemas"]["CaregiverFeedbackId"];
-                /** @description Current confirmed return from the Case alone. Forbidden with planVersionId. */
-                view?: "CURRENT_CONFIRMED_RETURN";
+                /** @description Confirmed return or exact current Review entry from the Case alone. Forbidden with planVersionId. */
+                view?: "CURRENT_CONFIRMED_RETURN" | "CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY";
             };
             header?: never;
             path: {
@@ -18950,7 +19614,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Exact Plan history or one current confirmed return */
+            /** @description Exact Plan history, current confirmed return, or current Review entry */
             200: {
                 headers: {
                     ETag?: string;
@@ -18973,6 +19637,23 @@ export interface operations {
                         timezone: string;
                         /** @constant */
                         trackingMode: "USER_INITIATED_RETURN";
+                    }) | ({
+                        /** @constant */
+                        view: "CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY";
+                        /** @constant */
+                        state: "UNAVAILABLE";
+                    } | {
+                        /** @constant */
+                        view: "CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY";
+                        /** @constant */
+                        state: "SCHEDULED";
+                        /** Format: date-time */
+                        dueAt: string;
+                        timezone: string;
+                        /** @constant */
+                        trackingMode: "USER_INITIATED_RETURN";
+                        /** Format: uuid */
+                        planVersionId: string;
                     });
                 };
             };
@@ -19026,9 +19707,9 @@ export interface operations {
     listCaregiverPlanReviews: {
         parameters: {
             query?: {
-                /** @description Required unless view is VOLUNTARY_PAUSE */
+                /** @description Required unless view is VOLUNTARY_PAUSE or WAIT_FOR_OWN_OBSERVATION. Omit for WAIT_FOR_OWN_OBSERVATION. */
                 planVersionId?: components["schemas"]["CaregiverFeedbackId"];
-                view?: "FULL_HISTORY" | "VOLUNTARY_PAUSE";
+                view?: "FULL_HISTORY" | "VOLUNTARY_PAUSE" | "WAIT_FOR_OWN_OBSERVATION";
             };
             header?: never;
             path: {
@@ -19038,7 +19719,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Default OPEN history, explicit revision history or authorized voluntary pause history */
+            /** @description Default OPEN history, explicit revision history, authorized voluntary pause history or caregiver observation wait */
             200: {
                 headers: {
                     ETag?: string;
@@ -19115,7 +19796,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Mechanical OPEN, completed Review, voluntary decision or exact authorized replay */
+            /** @description Mechanical OPEN, completed Review, voluntary decision, observation wait decision or exact authorized replay */
             200: {
                 headers: {
                     ETag?: string;

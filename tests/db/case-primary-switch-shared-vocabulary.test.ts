@@ -8,7 +8,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import pg from 'pg';
 import { createAdminPool } from '../setup/db.js';
 import {
-  dataRequestIntakeVocabulary, expectDataRequestMigrationInventory, goalResponsibilityMigration, referralMigration,
+  dataRequestScopeReviewApplied, dataRequestScopeReviewVocabulary, dataRequestIntakeVocabulary, expectDataRequestMigrationInventory, goalResponsibilityMigration, referralMigration,
 } from '../setup/migrations.js';
 import {
   phase4DraftGatewayApplied, phase4PlanActivationApplied, phase4PlanActivationAuditEvents,
@@ -17,6 +17,7 @@ import {
   phase4ReviewApplied, phase4ReviewAuditEvents, phase4ReviewCommands,
   phase4ReviewCompletionApplied, phase4ReviewCompletionAuditEvents, phase4ReviewCompletionCommands,
   phase4VoluntaryPlanApplied, phase4VoluntaryPlanAuditEvents, phase4VoluntaryPlanCommands,
+  phase4ReviewWaitApplied, phase4ReviewWaitAuditEvents, phase4ReviewWaitCommands,
 } from '../setup/phase4-migration-inventory.js';
 
 const EXPECTED_AUDIT_EVENTS = [
@@ -222,9 +223,11 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
       ...(await phase4ReviewApplied(admin) ? phase4ReviewAuditEvents : []),
       ...(await phase4ReviewCompletionApplied(admin) ? phase4ReviewCompletionAuditEvents : []),
       ...(await phase4VoluntaryPlanApplied(admin) ? phase4VoluntaryPlanAuditEvents : []),
+      ...(await phase4ReviewWaitApplied(admin) ? phase4ReviewWaitAuditEvents : []),
       ...(await caregiverClosureApplied() ? ['CASE_CLOSED'] : []),
       ...(await referralApplied() ? REFERRAL_EVENTS : []),
       ...(await expectDataRequestMigrationInventory(admin) ? [dataRequestIntakeVocabulary.auditEvent] : []),
+      ...(await dataRequestScopeReviewApplied(admin) ? [dataRequestScopeReviewVocabulary.auditEvent] : []),
     ]));
   });
 
@@ -258,9 +261,11 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
       ...(await phase4ReviewApplied(admin) ? phase4ReviewCommands : []),
       ...(await phase4ReviewCompletionApplied(admin) ? phase4ReviewCompletionCommands : []),
       ...(await phase4VoluntaryPlanApplied(admin) ? phase4VoluntaryPlanCommands : []),
+      ...(await phase4ReviewWaitApplied(admin) ? phase4ReviewWaitCommands : []),
       ...(await caregiverClosureApplied() ? ['CASE_CLOSE'] : []),
       ...(await referralApplied() ? REFERRAL_COMMANDS : []),
       ...(await expectDataRequestMigrationInventory(admin) ? [dataRequestIntakeVocabulary.command] : []),
+      ...(await dataRequestScopeReviewApplied(admin) ? [dataRequestScopeReviewVocabulary.command] : []),
     ]));
   });
 

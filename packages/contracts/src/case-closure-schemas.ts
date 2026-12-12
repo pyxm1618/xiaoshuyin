@@ -11,3 +11,9 @@ export const CloseCaseReceipt = z.strictObject({
   closureReason: caregiverWithdrawal,
   closedAt: z.iso.datetime(),
 });
+
+export const CaregiverCaseClosure = z.strictObject({
+  caseId: z.string().uuid(),
+  closureReason: caregiverWithdrawal,
+  closedAt: z.iso.datetime({ precision: 3 }),
+});

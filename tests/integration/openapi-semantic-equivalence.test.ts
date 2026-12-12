@@ -254,7 +254,19 @@ const confirmedReturnDueAt = timestampSpec.paths['/api/v1/cases/{id}/followups']
     branch.properties?.state?.enum?.join(',') === 'SCHEDULED,CANCELLED')
   ?.properties?.dueAt;
 
+const confirmedReturnEntryDueAt = timestampSpec.paths['/api/v1/cases/{id}/followups']
+  ?.get?.responses?.['200']?.content?.['application/json']?.schema?.oneOf
+  ?.flatMap((branch: any) => branch.anyOf ?? [])
+  ?.find((branch: any) => branch.properties?.view?.const === 'CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY' &&
+    branch.properties?.state?.const === 'SCHEDULED')
+  ?.properties?.dueAt;
+
 describe('Current confirmed return dueAt timestamp pattern', () => {
+  it('requires the same six UTC fraction digits on the scheduled Review entry', () => {
+    expect(confirmedReturnEntryDueAt).toBeDefined();
+    expect(confirmedReturnEntryDueAt).toEqual(confirmedReturnDueAt);
+  });
+
   it('requires six UTC fraction digits only on the arranged response', () => {
     expect(confirmedReturnDueAt).toMatchObject({ type: 'string', format: 'date-time', pattern: expect.any(String) });
     const pattern = new RegExp(confirmedReturnDueAt.pattern);
@@ -263,6 +275,26 @@ describe('Current confirmed return dueAt timestamp pattern', () => {
     }
     for (const invalid of ['2026-11-07T08:45:02Z', '2026-11-07T08:45:02.000Z', '2026-11-07T08:45:02.0000000Z',
       '2026-11-07T08:45:02.106456+00:00', '2026-02-29T08:45:02.106456Z']) {
+      expect(pattern.test(invalid), invalid).toBe(false);
+    }
+  });
+});
+
+const withdrawalClosedAt = timestampSpec.components.schemas.CaregiverCaseClosure?.properties?.closedAt;
+
+describe('Caregiver withdrawal history timestamp pattern', () => {
+  it('preserves the frozen UTC millisecond pattern at the exact closure response field', () => {
+    const yaml = readFileSync(join(ROOT,
+      'specs/036-caregiver-case-closure/contracts/withdrawal-history-api.openapi.yaml'), 'utf-8');
+    const frozenPattern = yaml.match(/closedAt:\n[ \t]+type: string\n[ \t]+format: date-time\n[ \t]+pattern: '([^']+)'/)?.[1];
+    expect(frozenPattern).toBeTypeOf('string');
+    expect(timestampSpec.paths['/api/v1/cases/{id}/closure'].get.responses['200']
+      .content['application/json'].schema.$ref).toBe('#/components/schemas/CaregiverCaseClosure');
+    expect(withdrawalClosedAt).toEqual({ type: 'string', format: 'date-time', pattern: frozenPattern });
+    const pattern = new RegExp(withdrawalClosedAt.pattern);
+    expect(pattern.test('2028-02-29T08:45:02.123Z')).toBe(true);
+    for (const invalid of ['2026-02-29T08:45:02.123Z', '2026-11-07T08:45:02Z',
+      '2026-11-07T08:45:02.123456Z', '2026-11-07T08:45:02.123+00:00']) {
       expect(pattern.test(invalid), invalid).toBe(false);
     }
   });
@@ -317,7 +349,7 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
     .filter((pattern) => pattern.includes('T(?:'));
   const generated = timestampSpec as { paths: Record<string, unknown> };
   const individuallyCheckedTimes = new Set<unknown>([
-    proposalReviewAt, ...completeNextReviewTimes, ...resumeNextReviewTimes, confirmedReturnDueAt,
+    proposalReviewAt, ...completeNextReviewTimes, ...resumeNextReviewTimes, confirmedReturnDueAt, confirmedReturnEntryDueAt, withdrawalClosedAt,
     ...Object.values(generatedSourceChoiceTimes),
   ]);
 
@@ -350,7 +382,7 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
   });
 
   it('never exempts an unregistered offset-aware lookalike from the old timestamp check', () => {
-    for (const field of [...completeNextReviewTimes, ...resumeNextReviewTimes, confirmedReturnDueAt,
+    for (const field of [...completeNextReviewTimes, ...resumeNextReviewTimes, confirmedReturnDueAt, confirmedReturnEntryDueAt, withdrawalClosedAt,
       ...Object.values(generatedSourceChoiceTimes)]) {
       expect(collectPatterns(field)).toEqual(new Set());
       const lookalike = { properties: { updatedAt: { ...field } } };

@@ -690,6 +690,7 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
 
   const primarySwitchMigration = '081_phase4_primary_switch_followups.sql';
   const memoryPolicyMigration = '082_family_memory_reader_policy_currentness.sql';
+  const familyAllianceEvidenceMigration = '094_family_alliance_assertion_bodies.sql';
   const migrationLedger = async () => (await admin.query<{ row: { filename: string } }>(
     'SELECT to_jsonb(m) AS row FROM schema_migrations m ORDER BY filename',
   )).rows;
@@ -752,10 +753,13 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
       }
       const allMigrations = readdirSync('db/migrations').filter(file => file.endsWith('.sql'));
       expect(allMigrations).toContain(primarySwitchMigration);
+      expect(allMigrations).toContain(familyAllianceEvidenceMigration);
       if (installedSuccessor) expect(allMigrations).toContain(installedSuccessor);
-      // Exercise the 081 edge with its actual predecessors and any explicitly
-      // installed successor. Later migrations may require 081 to exist first.
-      for (const file of allMigrations.filter(file => file <= primarySwitchMigration || file === installedSuccessor)) {
+      // The current HTTP runtime needs the Evidence schema from 094 on both
+      // sides of the independent 081 migration edge.
+      for (const file of allMigrations.filter(file =>
+        file <= primarySwitchMigration || file === installedSuccessor || file === familyAllianceEvidenceMigration
+      )) {
         const source = join('db/migrations', file);
         cpSync(source, join(upgrade, file));
         if (file !== primarySwitchMigration) cpSync(source, join(predecessor, file));

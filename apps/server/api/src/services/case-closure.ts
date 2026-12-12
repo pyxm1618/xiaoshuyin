@@ -7,7 +7,9 @@ import {
   sampleDatabaseReleaseClock,
 } from '@xiaoshuyin/domain';
 import type pg from 'pg';
-import { CloseCaseReceipt } from '../../../../../packages/contracts/src/case-closure-schemas.js';
+import { CaregiverCaseClosure, CloseCaseReceipt } from '../../../../../packages/contracts/src/case-closure-schemas.js';
+import { readCaregiverWithdrawalHistory } from '../../../../../packages/domain/src/caregiver-withdrawal-history.js';
+import { withAuthorizedCaseRead } from '../auth/case-read-release.js';
 import { hasAuthenticatedSessionAuthority } from '../auth/account-authority.js';
 import { verifyToken } from '../auth/session-token.js';
 import { isKnownAuthorizationDenial, requireFamilyAction } from '../authz.js';
@@ -149,4 +151,38 @@ export async function closeCaregiverCase(pool: pg.Pool, input: CloseCaregiverCas
       throw error;
     }
   }
+}
+
+export async function getCaregiverCaseClosure(
+  pool: pg.Pool,
+  input: Pick<CloseCaregiverCaseCommand, 'actor' | 'authorization' | 'sessionSecret' | 'caseId'>,
+) {
+  const result = await withAuthorizedCaseRead({
+    pool,
+    actor: input.actor,
+    authorizationHeader: input.authorization,
+    sessionSecret: input.sessionSecret,
+    caseId: input.caseId,
+    validateCaseId: (id) => {
+      if (!caseIdPattern.test(id)) fail('CASE_NOT_FOUND');
+    },
+    async callback({ tx, actor, caseRow, tokenPayload }) {
+      const history = await readCaregiverWithdrawalHistory(tx, caseRow, actor);
+      return history === null ? null : {
+        history: CaregiverCaseClosure.parse(history),
+        expiresAt: tokenPayload.exp * 1000,
+      };
+    },
+  }).catch((error: unknown) => {
+    if (error instanceof Error) {
+      const code = (error as Error & { code?: string }).code;
+      if (code === 'CASE_NOT_FOUND' || code === 'CURRENT_FAMILY_NOT_FOUND' ||
+          code === 'CURRENT_FAMILY_AMBIGUOUS' || (code === '42501' && error.message === 'FAMILY_MEMBERSHIP_REQUIRED')) {
+        fail('CASE_NOT_FOUND');
+      }
+    }
+    throw error;
+  });
+  if (!result) fail('CASE_NOT_FOUND');
+  return result;
 }
