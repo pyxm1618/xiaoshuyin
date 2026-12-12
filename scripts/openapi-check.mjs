@@ -25,6 +25,11 @@ const FROZEN_DOCS = [
       'data-request-scope-review-claim.openapi.yaml'),
   },
   {
+    label: '038-self-a2001-source-choice',
+    path: join(ROOT, 'specs', '038-data-rights-request-intake', 'self-a2001-source-choice', 'contracts',
+      'self-a2001-source-choice-api.openapi.yaml'),
+  },
+  {
     label: '038-data-rights-request-intake',
     path: join(ROOT, 'specs', '038-data-rights-request-intake', 'contracts', 'data-requests-api.openapi.yaml'),
   },
@@ -230,17 +235,17 @@ function resolveLocalRef(value, root) {
   return current ?? value;
 }
 
-function normalizeReferralContract(value, root) {
-  if (Array.isArray(value)) return value.map((entry) => normalizeReferralContract(entry, root));
+function normalizeReferralContract(value, root, preservePatterns = false) {
+  if (Array.isArray(value)) return value.map((entry) => normalizeReferralContract(entry, root, preservePatterns));
   if (!value || typeof value !== 'object') return value;
   const resolved = resolveLocalRef(value, root);
-  if (resolved !== value) return normalizeReferralContract(resolved, root);
+  if (resolved !== value) return normalizeReferralContract(resolved, root, preservePatterns);
   return Object.fromEntries(Object.entries(value)
     .filter(([key]) => key !== 'description' &&
-      !(key === 'pattern' && (value.format === 'uuid' || value.format === 'date-time')))
+      !(key === 'pattern' && !preservePatterns && (value.format === 'uuid' || value.format === 'date-time')))
     .map(([key, entry]) => [
       key,
-      key === 'required' && Array.isArray(entry) ? [...entry].sort() : normalizeReferralContract(entry, root),
+      key === 'required' && Array.isArray(entry) ? [...entry].sort() : normalizeReferralContract(entry, root, preservePatterns),
     ]));
 }
 
@@ -348,12 +353,15 @@ function compareCaregiverReloginGet(frozen, generated, path, followups) {
 function compareDataRequestContract(frozen, generated, label) {
   // External identity and error schemas remain checked by the existing contracts.
   // Resolve the new components while keeping the identity refs explicit.
-  const names = ['MeResponse', 'PersonSummary', 'ErrorResponse', 'Error', ...(label === '038-staff-scope-review-claim' ? ['DataRequestDetails'] : [])];
+  const names = ['MeResponse', 'PersonSummary', 'ErrorResponse', 'Error',
+    ...(label === '038-staff-scope-review-claim' ? ['DataRequestDetails'] : []),
+    ...(label === '038-self-a2001-source-choice' ? ['MeWithDataRequestReceiptsResponse'] : [])];
   const shared = Object.fromEntries(names.map((name) => [name, { 'x-existing-identity-component': name }]));
   const generatedComponents = { ...generated.components.schemas, ...shared };
   const frozenComponents = { ...frozen.components.schemas, ...shared };
   const normalizeOperation = (value, document, schemas) =>
-    normalizeReferralContract(value, { ...document, components: { ...document.components, schemas } });
+    normalizeReferralContract(value, { ...document, components: { ...document.components, schemas } },
+      label === '038-self-a2001-source-choice');
   const generatedOps = collectOperations(generated);
   const operations = [];
   for (const [key, expected] of collectOperations(frozen)) {
@@ -364,6 +372,18 @@ function compareDataRequestContract(frozen, generated, label) {
       if (schema?.$ref !== '#/components/schemas/DataRequestDetails') fail(`[${label}] default detail schema differs`);
       actual = { ...actual, parameters: actual.parameters?.filter(parameter => parameter.name !== 'view'),
         responses: { ...actual.responses, '200': { ...response, content: { 'application/json': { schema } } } } };
+    }
+    if (label === '038-data-rights-request-intake' && key === 'GET /api/v1/me' && actual) {
+      const success = actual.responses['200'];
+      const priorBranches = success.content['application/json'].schema.anyOf.slice(0, 2);
+      const { 404: _notFound, 409: _conflict, ...responses } = actual.responses;
+      actual = {
+        ...actual,
+        parameters: actual.parameters.filter(parameter => parameter.name !== 'caseId').map(parameter =>
+          parameter.name === 'view' ? { ...parameter, schema: parameter.schema.anyOf[0] } : parameter),
+        responses: { ...responses, '200': { ...success,
+          content: { 'application/json': { schema: { anyOf: priorBranches } } } } },
+      };
     }
     if (!actual || !equal(expected.security, actual.security) ||
         expected.operationId !== actual.operationId) fail(`[${label}] ${key}: operation or authentication differs`);
@@ -592,7 +612,8 @@ function main() {
       console.log('Review Audit 1 acknowledged UUID/UTC pattern differences:', JSON.stringify(result.acknowledgedPatterns));
       continue;
     }
-    if (doc.label === '038-data-rights-request-intake' || doc.label === '038-staff-scope-review-claim') {
+    if (doc.label === '038-data-rights-request-intake'
+      || doc.label === '038-staff-scope-review-claim' || doc.label === '038-self-a2001-source-choice') {
       const result = compareDataRequestContract(doc.spec, generated, doc.label);
       for (const op of result.operations) unionOps.add(op);
       for (const name of result.schemas) unionSchemas.add(name);

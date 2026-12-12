@@ -5,7 +5,7 @@ import {
 import {
   acquireIdempotencySlot, canonicalJson, caseIdempotencyKeyBytes, completeIdempotency,
   getAccountById, getCaseForUpdate, getPersonByAccountId, getSelfDataRequest, hashPayload, hasOwnDialogueSource,
-  listSelfDataRequests, lockFamilyForPrimaryDecision, lockFamilyMemberForRead, lockPersonForRead,
+  listOwnA2001SourceChoices, listSelfDataRequests, lockFamilyForPrimaryDecision, lockFamilyMemberForRead, lockPersonForRead,
   recordOrFindDataRequest, sampleDatabaseReleaseClock, setDataRequestReadContext, setDataRequestSubmitContext,
   claimStaffDataRightsRequest, getSelfDataRequestClaimTime, listStaffDataRightsRequests, readStaffDataRightsScope,
   type DataRequestCursor, type DataRequestRow, type StaffDataRightsSession,
@@ -26,6 +26,7 @@ import { createStaffAuthorityCommands } from '../staff-authority/commands.js';
 
 const readPurpose = 'DATA_RIGHTS_SELF_READ';
 const submitPurpose = 'DATA_RIGHTS_SELF_SUBMIT';
+const sourceChoicePurpose = 'DATA_RIGHTS_SELF_SOURCE_CHOICE';
 const createAction = 'DATA_REQUEST_CREATE_SELF';
 const pageSize = 50;
 const cursorCoordinate = DataRequestReceiptItem.pick({ submittedAt: true, id: true });
@@ -75,14 +76,15 @@ async function withSession<T>(pool: pg.Pool, input: SessionInput, run: (tx: pg.P
   });
 }
 
-async function authorizeDataRequestSelf(tx: pg.PoolClient, session: LockedSession, purpose: typeof readPurpose | typeof submitPurpose) {
+async function authorizeDataRequestSelf(tx: pg.PoolClient, session: LockedSession, purpose: typeof readPurpose | typeof submitPurpose | typeof sourceChoicePurpose) {
   const profile = await getComplianceProfileForCaseAuthorization(tx, session.personId);
   const adult = profile?.is_effective && profile.age_band === 'ADULT' && !profile.minor_mode &&
     hasKnownAgeAuthority({ ageBand: profile.age_band, verifiedSource: profile.verified_source });
   const allowed = authorize({
     actor: session, product: 'V1', family: null, case: null,
     resource: { type: 'SELF', personId: session.personId }, purpose,
-    action: purpose === readPurpose ? 'DATA_REQUEST_READ_SELF' : createAction,
+    action: purpose === readPurpose ? 'DATA_REQUEST_READ_SELF' :
+      purpose === submitPurpose ? createAction : 'DATA_REQUEST_SELECT_OWN_A2001_SOURCE',
     facts: { membership: false, familyCreatedByPersonId: null, actorAgeBand: adult ? 'ADULT' : null,
       guardianPersonId: null, targetIsFamilyMember: false },
   });
@@ -103,6 +105,37 @@ function receiptOf({ id, type, scopeKind, submittedAt }: DataRequestRow) {
   return { id, type, scopeKind, submittedAt };
 }
 
+async function lockAuthorizedDataRequestCase(
+  tx: pg.PoolClient, session: LockedSession, caseId: string, purpose: typeof submitPurpose | typeof sourceChoicePurpose,
+) {
+  await authorizeDataRequestSelf(tx, session, purpose);
+  const current = await resolveCurrentFamily(tx, session.personId);
+  if (current.status === 'AMBIGUOUS') fail('CURRENT_FAMILY_AMBIGUOUS');
+  if (current.status !== 'RESOLVED') fail('DATA_REQUEST_SCOPE_NOT_FOUND');
+  const familyId = current.family.id;
+  const scope = { ...session, familyId, caseId };
+  try {
+    await setFamilyContext(tx, familyId, session.personId, 'FAMILY_MANAGEMENT');
+  } catch (error) {
+    if (!(error instanceof Error) || error.message !== 'FAMILY_MEMBERSHIP_REQUIRED') throw error;
+    fail('DATA_REQUEST_SCOPE_NOT_FOUND');
+  }
+  await authorizeCaseSource(tx, scope);
+
+  const family = await lockFamilyForPrimaryDecision(tx, familyId);
+  const membership = await lockFamilyMemberForRead(tx, familyId, session.personId);
+  if (!family || !membership) fail('DATA_REQUEST_SCOPE_NOT_FOUND');
+  await getComplianceProfileForUpdate(tx, session.personId);
+  await authorizeDataRequestSelf(tx, session, purpose);
+  const confirmed = await resolveCurrentFamily(tx, session.personId);
+  if (confirmed.status === 'AMBIGUOUS') fail('CURRENT_FAMILY_AMBIGUOUS');
+  if (confirmed.status !== 'RESOLVED' || confirmed.family.id !== familyId) fail('DATA_REQUEST_SCOPE_NOT_FOUND');
+  await authorizeCaseSource(tx, scope);
+  const kase = await getCaseForUpdate(tx, caseId, { nowait: true });
+  if (kase?.family_id !== familyId) fail('DATA_REQUEST_SCOPE_NOT_FOUND');
+  return scope;
+}
+
 export async function createSelfDataRequest(
   pool: pg.Pool, input: SessionInput & { body: z.infer<typeof CreateDataRequestBody>; idempotencyKey: string },
 ) {
@@ -112,31 +145,9 @@ export async function createSelfDataRequest(
   for (let attempt = 0; ; attempt += 1) {
     try {
       return await withSession(pool, input, async (tx, session) => {
-        await authorizeDataRequestSelf(tx, session, submitPurpose);
-        const current = await resolveCurrentFamily(tx, session.personId);
-        if (current.status === 'AMBIGUOUS') fail('CURRENT_FAMILY_AMBIGUOUS');
-        if (current.status !== 'RESOLVED') fail('DATA_REQUEST_SCOPE_NOT_FOUND');
-        const familyId = current.family.id;
-        const scope = { ...session, familyId, caseId, messageId };
-        try {
-          await setFamilyContext(tx, familyId, session.personId, 'FAMILY_MANAGEMENT');
-        } catch (error) {
-          if (!(error instanceof Error) || error.message !== 'FAMILY_MEMBERSHIP_REQUIRED') throw error;
-          fail('DATA_REQUEST_SCOPE_NOT_FOUND');
-        }
-        await authorizeCaseSource(tx, scope);
-
-        const family = await lockFamilyForPrimaryDecision(tx, familyId);
-        const membership = await lockFamilyMemberForRead(tx, familyId, session.personId);
-        if (!family || !membership) fail('DATA_REQUEST_SCOPE_NOT_FOUND');
-        await getComplianceProfileForUpdate(tx, session.personId);
-        await authorizeDataRequestSelf(tx, session, submitPurpose);
-        const confirmed = await resolveCurrentFamily(tx, session.personId);
-        if (confirmed.status === 'AMBIGUOUS') fail('CURRENT_FAMILY_AMBIGUOUS');
-        if (confirmed.status !== 'RESOLVED' || confirmed.family.id !== familyId) fail('DATA_REQUEST_SCOPE_NOT_FOUND');
-        await authorizeCaseSource(tx, scope);
-        const kase = await getCaseForUpdate(tx, caseId, { nowait: true });
-        if (kase?.family_id !== familyId || !await hasOwnDialogueSource(tx, scope)) fail('DATA_REQUEST_SCOPE_NOT_FOUND');
+        const scope = { ...await lockAuthorizedDataRequestCase(tx, session, caseId, submitPurpose), messageId };
+        if (!await hasOwnDialogueSource(tx, scope)) fail('DATA_REQUEST_SCOPE_NOT_FOUND');
+        const { familyId } = scope;
 
         await requireUnexpiredSession(tx, session);
         await setDataRequestSubmitContext(tx, scope);
@@ -220,6 +231,29 @@ export function getMeWithDataRequestReceipts<T>(
       items, nextCursor: rows.length > pageSize ? encodeCursor(rows[pageSize - 1]!) : null,
     } };
   });
+}
+
+export async function getMeWithOwnA2001SourceChoices<T>(
+  pool: pg.Pool, input: SessionInput, caseId: string, cursor: string | null,
+  readIdentity: (tx: pg.PoolClient, accountId: string) => Promise<T>,
+) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await withSession(pool, input, async (tx, session) => {
+        const identity = await readIdentity(tx, session.accountId);
+        const scope = await lockAuthorizedDataRequestCase(tx, session, caseId.toLowerCase(), sourceChoicePurpose);
+        const result = await listOwnA2001SourceChoices(tx, scope, cursor);
+        const items = result.items.slice(0, pageSize);
+        return { identity, dataRequestSourceChoices: {
+          items, hasUnavailableSource: result.hasUnavailableSource,
+          nextCursor: result.items.length > pageSize ? items[pageSize - 1]!.recordedAt : null,
+        } };
+      });
+    } catch (error) {
+      if ((error as { code?: string }).code !== '55P03') throw error;
+      if (attempt > 0) fail('DATA_REQUEST_CASE_CONTEXT_CONFLICT');
+    }
+  }
 }
 
 const staffPurpose = 'DATA_RIGHTS_STAFF_REVIEW';

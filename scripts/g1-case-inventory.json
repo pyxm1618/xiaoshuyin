@@ -4448,12 +4448,14 @@
   "tests/integration/data-request-scope-review-claim.test.ts": { "sourceSha256": "d505f28ad602334d6bc224891a484b18cba1f9505717730f54c18aa1c945c961", "cases": [
     ["lists and claims a live 089 receipt from the Staff member’s exact C3 Case assignment"]
   ] },
-  "tests/integration/data-requests.test.ts": { "sourceSha256": "bad8cdccb4b404f97c170f179d97290b5975069fb934115b8bba9c87904bc9eb", "cases": [
+  "tests/integration/data-requests.test.ts": { "sourceSha256": "498d982e7e0f3314a4ee56c32ea41da7908771b0264544902801620209213cb0", "cases": [
     ["accepts a persisted A2001 answer and reads the exact PENDING receipt from a new session without old identifiers"],
     ["converges simultaneous retries and independent keys and validates scope before replay or conflict"],
+    ["discloses whole UTC-second groups, including historic visits, before the 50-group cutoff"],
     ["enforces receipt isolation and purpose boundaries in PostgreSQL without application query filters"],
     ["keeps ordinary query behavior and hides other requests, even from a same-family adult"],
     ["preserves existing rights receipts across Case state and access changes but rejects revoked sessions and ineligible profiles"],
+    ["recovers a real historical A2001 source after logout without carrying any old message reference"],
     ["rolls back the request, protected audit and key together when settlement fails, and permits a valid retry"],
     ["uses an accurate account-scoped pagination cursor and never queries receipts on default identity reads"]
   ] },
@@ -5631,7 +5633,7 @@
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","aligns the child confirmation query and optional Case version with the live route schema"]
   ] },
-  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "2d2751e1cb79584813c1d8f1cc5408fb0f9505903f858e42f3366b55450cf006", "cases": [
+  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "1e3b6757e1d61399337357c8578ab77688041af8e6f455e6975aa9a538d699ee", "cases": [
     ["007 timestamp pattern integrity (S7-II-M02)","accepts a real success timestamp in both schemas"],
     ["007 timestamp pattern integrity (S7-II-M02)","detects a drifted pattern as non-equivalent"],
     ["007 timestamp pattern integrity (S7-II-M02)","drops pattern by default and keeps it with keepPatterns"],
@@ -5639,10 +5641,12 @@
     ["007 timestamp pattern integrity (S7-II-M02)","frozen and generated timestamp pattern strings are identical"],
     ["007 timestamp pattern integrity (S7-II-M02)","never exempts an unregistered offset-aware lookalike from the old timestamp check"],
     ["007 timestamp pattern integrity (S7-II-M02)","rejects invalid timestamps in both schemas"],
+    ["A2001 source choice UTC second timestamps","checks the frozen exact recordedAt branches and non-null nextCursor individually"],
     ["Caregiver COMPLETE nextReview.dueAt timestamp patterns","keeps OPEN and completed history timestamps UTC-only"],
     ["Caregiver COMPLETE nextReview.dueAt timestamp patterns","preserves the frozen offset-aware calendar pattern in both CONTINUE request projections"],
     ["Caregiver RESUME_PLAN nextReview.dueAt timestamp pattern","preserves the frozen offset-aware pattern on the component and the public POST request branch"],
     ["Caregiver proposal reviewAt timestamp pattern","preserves the frozen offset-aware pattern only for the proposal request field"],
+    ["Caregiver withdrawal history timestamp pattern","preserves the frozen UTC millisecond pattern at the exact closure response field"],
     ["Current confirmed return dueAt timestamp pattern","requires six UTC fraction digits only on the arranged response"],
     ["Current confirmed return dueAt timestamp pattern","requires the same six UTC fraction digits on the scheduled Review entry"],
     ["OpenAPI semantic normalizer (T097)","a bad fixture that folds the true union is rejected by the comparator"],
@@ -5651,10 +5655,9 @@
     ["OpenAPI semantic normalizer (T097)","generated contract exposes /pairing-decision and no attemptId selector route"],
     ["OpenAPI semantic normalizer (T097)","generated pairing request is a strict two-branch decision union"],
     ["OpenAPI semantic normalizer (T097)","keeps const-only, nullable+const and a true null union pairwise distinct"],
-    ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"],
-    ["Caregiver withdrawal history timestamp pattern","preserves the frozen UTC millisecond pattern at the exact closure response field"]
+    ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "3adb2c27a3fc258460def18645f05ed4b2b8153a279bd7d360e91d67a2e80c34", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "637f0e2ee610716c176e826d77fad956a7c425854deeb6c797bd4d90227ca02e", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],

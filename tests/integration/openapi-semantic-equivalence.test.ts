@@ -300,6 +300,42 @@ describe('Caregiver withdrawal history timestamp pattern', () => {
   });
 });
 
+const sourceChoicesComponent = 'MeWithDataRequestSourceChoicesResponse';
+
+function ownA2001SourceChoiceTimes(document: typeof timestampSpec) {
+  const properties = document.components.schemas[sourceChoicesComponent].properties.dataRequestSourceChoices.properties;
+  const choices = properties.items.items.oneOf;
+  return {
+    selectableRecordedAt: choices.find((branch: any) => branch.properties.state.const === 'SELECTABLE')?.properties.recordedAt,
+    unidentifiableRecordedAt: choices.find((branch: any) => branch.properties.state.const === 'UNIDENTIFIABLE')?.properties.recordedAt,
+    nextCursor: properties.nextCursor.anyOf.find((branch: any) => branch.type === 'string'),
+  };
+}
+
+const generatedSourceChoiceTimes = ownA2001SourceChoiceTimes(timestampSpec);
+
+describe('A2001 source choice UTC second timestamps', () => {
+  it('checks the frozen exact recordedAt branches and non-null nextCursor individually', () => {
+    const frozen = JSON.parse(readFileSync(join(ROOT,
+      'specs/038-data-rights-request-intake/self-a2001-source-choice/contracts/self-a2001-source-choice-api.openapi.yaml'),
+      'utf-8'));
+    const meSchemas = timestampSpec.paths['/api/v1/me'].get.responses['200'].content['application/json'].schema.anyOf;
+    expect(meSchemas).toContainEqual({ $ref: `#/components/schemas/${sourceChoicesComponent}` });
+    expect(generatedSourceChoiceTimes).toEqual(ownA2001SourceChoiceTimes(frozen));
+    for (const field of Object.values(generatedSourceChoiceTimes)) {
+      expect(field).toMatchObject({ type: 'string', format: 'date-time', pattern: expect.any(String) });
+      const pattern = new RegExp(field.pattern);
+      for (const value of ['2026-11-07T08:45:02Z', '2028-02-29T23:59:59Z']) {
+        expect(pattern.test(value), value).toBe(true);
+      }
+      for (const value of ['2026-11-07T08:45:02.000Z', '2026-11-07T08:45:02.000000Z',
+        '2026-11-07T08:45:02+00:00', '2026-02-29T08:45:02Z', '2026-11-07T08:45Z']) {
+        expect(pattern.test(value), value).toBe(false);
+      }
+    }
+  });
+});
+
 describe('007 timestamp pattern integrity (S7-II-M02)', () => {
   const yaml = readFileSync(
     join(
@@ -314,6 +350,7 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
   const generated = timestampSpec as { paths: Record<string, unknown> };
   const individuallyCheckedTimes = new Set<unknown>([
     proposalReviewAt, ...completeNextReviewTimes, ...resumeNextReviewTimes, confirmedReturnDueAt, confirmedReturnEntryDueAt, withdrawalClosedAt,
+    ...Object.values(generatedSourceChoiceTimes),
   ]);
 
   function collectPatterns(node: unknown, acc = new Set<string>()): Set<string> {
@@ -345,7 +382,8 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
   });
 
   it('never exempts an unregistered offset-aware lookalike from the old timestamp check', () => {
-    for (const field of [...completeNextReviewTimes, ...resumeNextReviewTimes, confirmedReturnDueAt, confirmedReturnEntryDueAt, withdrawalClosedAt]) {
+    for (const field of [...completeNextReviewTimes, ...resumeNextReviewTimes, confirmedReturnDueAt, confirmedReturnEntryDueAt, withdrawalClosedAt,
+      ...Object.values(generatedSourceChoiceTimes)]) {
       expect(collectPatterns(field)).toEqual(new Set());
       const lookalike = { properties: { updatedAt: { ...field } } };
       const patterns = collectPatterns(lookalike);

@@ -4,11 +4,14 @@ import type pg from 'pg';
 import {
   getAccountById, getPersonWithProfile, getProfileValuesFull,
 } from '@xiaoshuyin/domain';
-import { DataRequestIndexQuery, MeWithDataRequestReceiptsResponse } from '../../../../../packages/contracts/src/data-request-schemas.js';
+import {
+  DataRequestIndexQuery, DataRequestSourceChoiceQuery, MeWithDataRequestReceiptsResponse,
+  MeWithDataRequestSourceChoicesResponse,
+} from '../../../../../packages/contracts/src/data-request-schemas.js';
 import { requireSelfAction } from '../authz.js';
 import { withIdentityTransaction } from '../db/tx.js';
 import { toHttpError } from '../plugins/error-handler.js';
-import { getMeWithDataRequestReceipts } from '../services/data-requests.js';
+import { getMeWithDataRequestReceipts, getMeWithOwnA2001SourceChoices } from '../services/data-requests.js';
 import { setPrivateDataRequestCache } from './data-requests.js';
 
 function isDataRequestQuery(query: unknown): boolean {
@@ -68,6 +71,14 @@ export function registerMeRoutes(app: FastifyInstance, pool: pg.Pool, sessionSec
     }
 
     requireSelfAction(actor.accountId, actor.personId, 'SELF_IDENTITY');
+    const candidate = DataRequestSourceChoiceQuery.safeParse(req.query);
+    if (candidate.success) {
+      const { identity, dataRequestSourceChoices } = await getMeWithOwnA2001SourceChoices(pool, {
+        actor, authorization: req.headers.authorization, sessionSecret,
+      }, candidate.data.caseId, candidate.data.cursor ?? null, readIdentity);
+      if (!identity) throw toHttpError('UNAUTHENTICATED');
+      return reply.status(200).send(MeWithDataRequestSourceChoicesResponse.parse({ ...identity, dataRequestSourceChoices }));
+    }
     if (receiptsRequested) {
       const query = DataRequestIndexQuery.safeParse(req.query);
       if (!query.success) {

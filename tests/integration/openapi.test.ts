@@ -172,6 +172,7 @@ const FROZEN_SCHEMAS = [
   'DataRequestDetailsWithClaim',
   'StaffDataRequestClaimReceipt',
   'StaffDataRequestList',
+  'MeWithDataRequestSourceChoicesResponse',
   'MemberResponse',
   'Notice',
   'ParticipationAlreadyExistsError',
