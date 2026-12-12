@@ -4738,7 +4738,7 @@
     ["Slice 15 authority-reconciled A5001/A5002 runtime","T1513 package v2 reassessment appends a new A5001 artifact and never rewrites package v1 history"],
     ["Slice 15 authority-reconciled A5001/A5002 runtime","T1513 re-entry appends/supersedes A5001 history without destructive overwrite"]
   ] },
-  "tests/integration/digital-use-runtime-hardening.test.ts": { "sourceSha256": "3370c9b13f76d466bd5d0f63b50a2d613d16b7b1dc34ebdbe7e5f382e03bb32b", "cases": [
+  "tests/integration/digital-use-runtime-hardening.test.ts": { "sourceSha256": "02c9f27e4cf7b32a72e9f9fea479747f1fcdca8837f1bca920c32bd4386a165e", "cases": [
     ["T1218 Digital Use runtime hardening","A2 ACTIVE NEEDS_REVIEW blocks every execution branch and recovers unchanged same-version authority"],
     ["T1218 Digital Use runtime hardening","A4003 approved test content plus unavailable production adapter remains recoverable HOLD"],
     ["T1218 Digital Use runtime hardening","A4003 fails closed as recoverable HOLD when Professional Content authority is unassigned"],

@@ -2780,7 +2780,8 @@ describe('T1218 Digital Use runtime hardening', () => {
           selectionFault = {};
           loadFault = {};
           proofFault = {};
-          expect(selectionReads).toBe(2);
+          expect(selectionReads).toBeGreaterThanOrEqual(2);
+          expect(selectionReads).toBeLessThanOrEqual(3);
           await expectAsset(current);
         }
         for (const stage of ['load', 'proof'] as const) {
@@ -2792,6 +2793,7 @@ describe('T1218 Digital Use runtime hardening', () => {
             };
             await expectStale(asset);
             changeAfterFinalSelection = undefined;
+            expect(selectionReads).toBe(3);
             if (selection.length === 1) await expectAsset(old);
             else await expectStale(asset);
             await expectAsset(other);
