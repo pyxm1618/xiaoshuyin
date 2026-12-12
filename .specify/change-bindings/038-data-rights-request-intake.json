@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 2,
+  "changeId": "038-data-rights-request-intake",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "038-data-rights-request-intake",
+      "specPath": "specs/038-data-rights-request-intake",
+      "implementationPaths": [
+        "apps/server/api/src/app.ts",
+        "apps/server/api/src/openapi-spec.ts",
+        "apps/server/api/src/plugins/error-handler.ts",
+        "apps/server/api/src/routes/data-requests.ts",
+        "apps/server/api/src/routes/me.ts",
+        "apps/server/api/src/services/data-requests.ts",
+        "db/migrations/089_data_rights_request_intake.sql",
+        "db/schema/index.ts",
+        "packages/authorization/src/authorize.ts",
+        "packages/contracts/src/data-request-schemas.ts",
+        "packages/domain/src/data-request-schema.ts",
+        "packages/domain/src/data-requests.ts",
+        "packages/domain/src/idempotency.ts",
+        "packages/domain/src/index.ts",
+        "packages/generated/openapi.d.ts",
+        "packages/generated/openapi.json"
+      ]
+    }
+  ]
+}

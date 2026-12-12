@@ -118,6 +118,34 @@ afterAll(async () => {
 });
 
 describe('Scope guard rejection (finding 7)', () => {
+  it('allows 089 and rejects both raw SQL and typed data request table declarations outside their owners', async () => {
+    expect((await runGuard()).code).toBe(0);
+    for (const [file, content] of [
+      ['db/__s38_guard_probe__.sql', 'CREATE UNLOGGED TABLE public.data_requests (id uuid);'],
+      ['apps/server/api/src/__s38_guard_probe__.sql', 'CREATE TABLE public.data_requests (id uuid);'],
+      ['packages/domain/src/__s38_guard_probe__.sql',
+        'CREATE /* probe */ UNLOGGED TABLE IF NOT EXISTS "public"."data_requests" (id uuid);'],
+      ['packages/domain/src/__s38_guard_probe__.ts', "export const wrong = pgTable('data_requests', {});"],
+      ['apps/server/api/src/__s38_guard_probe__.ts', "export const wrong = pgTable('data_requests', {});"],
+      ['apps/server/api/src/__s38_guard_probe__.ts', 'export const wrong = pgTable(`data_requests`, {});'],
+      ['apps/server/api/src/__s38_guard_probe__.ts',
+        'export const wrong = `CREATE TABLE "public"."data_requests" (id uuid)`;'],
+      ['packages/domain/src/__s38_guard_probe__.ts',
+        'export const wrong = `CREATE TABLE "public"."data_requests" (id uuid)`;'],
+      ['packages/domain/src/__s38_guard_probe__.ts', "export const wrong = 'CREATE TABLE public.data_requests (id uuid)';"],
+    ] as const) {
+      const cleanup = inject(file, content);
+      try {
+        const { code, output } = await runGuard();
+        expect(code, `${file}
+${output}`).not.toBe(0);
+        expect(output).toContain('R6-scope-guard');
+        expect(output).toContain(file);
+      } finally {
+        cleanup();
+      }
+    }
+  });
   for (const [name, content] of SQL_CASES) {
     it(`rejects: ${name}`, async () => {
       const cleanup = inject('db/__guard_probe__.sql', content);

@@ -34,6 +34,9 @@ const ERROR_MAP: Record<string, number> = {
   CURRENT_FAMILY_NOT_FOUND: 404,
   CURRENT_FAMILY_AMBIGUOUS: 409,
   CASE_NOT_FOUND: 404,
+  DATA_REQUEST_SCOPE_NOT_FOUND: 404,
+  DATA_REQUEST_NOT_FOUND: 404,
+  DATA_REQUEST_CASE_CONTEXT_CONFLICT: 409,
   CASE_ACCESS_DENIED: 403,
   // Slice 7 — SwitchPrimaryCase state conflicts (not validation).
   CASE_ALREADY_PRIMARY: 409,
@@ -201,7 +204,10 @@ const referralCommands = new Set([
   'POST /api/v1/staff/cases/:id/referrals/:referralId/unreachable',
 ]);
 
+const dataRequestCreateCommand = 'POST /api/v1/data-requests';
+
 const strictJsonCommands = new Set([
+  dataRequestCreateCommand,
   'POST /api/v1/cases',
   'POST /api/v1/cases/:id/messages',
   'POST /api/v1/cases/:id/switch-primary',
@@ -221,9 +227,11 @@ export function errorHandler(err: Error, req: FastifyRequest, reply: FastifyRepl
   const command = `${req.method} ${req.routeOptions?.url ?? req.url}`;
   const parserCode = (err as NodeJS.ErrnoException).code;
   if (
+    (command === dataRequestCreateCommand &&
+      (parserCode === 'FST_ERR_CTP_INVALID_MEDIA_TYPE' || parserCode === 'FST_ERR_CTP_BODY_TOO_LARGE')) ||
     (parserCode === 'FST_ERR_CTP_INVALID_JSON_BODY' && strictJsonCommands.has(command)) ||
     (parserCode === 'FST_ERR_CTP_EMPTY_JSON_BODY' &&
-      (phoneContractAndRoleplayCommands.has(command) || referralCommands.has(command)))
+      (phoneContractAndRoleplayCommands.has(command) || referralCommands.has(command) || command === dataRequestCreateCommand))
   ) {
     return reply.status(422).send({
       code: 'VALIDATION_ERROR',

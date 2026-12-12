@@ -1,89 +1,95 @@
-/**
- * GET /api/v1/me — identity self-read.
- * Data access via packages/domain repository (guard R4).
- *
- * Frozen OpenAPI `MeResponse`:
- *   { account: { id, createdAt, status }, person: PersonSummary }
- */
-
+/** GET /api/v1/me — default identity self-read and opt-in data request receipts. */
 import type { FastifyInstance } from 'fastify';
+import type pg from 'pg';
+import {
+  getAccountById, getPersonWithProfile, getProfileValuesFull,
+} from '@xiaoshuyin/domain';
+import { DataRequestIndexQuery, MeWithDataRequestReceiptsResponse } from '../../../../../packages/contracts/src/data-request-schemas.js';
+import { requireSelfAction } from '../authz.js';
 import { withIdentityTransaction } from '../db/tx.js';
 import { toHttpError } from '../plugins/error-handler.js';
-import { requireSelfAction } from '../authz.js';
-import {
-  getAccountById,
-  getPersonWithProfile,
-  getProfileValuesFull,
-} from '@xiaoshuyin/domain';
-import type pg from 'pg';
+import { getMeWithDataRequestReceipts } from '../services/data-requests.js';
+import { setPrivateDataRequestCache } from './data-requests.js';
 
-export function registerMeRoutes(app: FastifyInstance, pool: pg.Pool) {
-  app.get('/api/v1/me', async (req, reply) => {
+function isDataRequestQuery(query: unknown): boolean {
+  return typeof query === 'object' && query !== null &&
+    (Object.hasOwn(query, 'view') || Object.hasOwn(query, 'cursor'));
+}
+
+async function readIdentity(tx: pg.PoolClient, accountId: string) {
+  const account = await getAccountById(tx, accountId);
+  const person = await getPersonWithProfile(tx, accountId);
+  if (!account || !person) return null;
+  const values = (await getProfileValuesFull(tx, person.id)).map((value) => ({
+    id: value.id,
+    attribute: value.attribute,
+    value: value.value_text,
+    source: value.source_kind,
+    providedByPersonId: value.provided_by_person_id,
+    observedAt: value.observed_at ? value.observed_at.toISOString() : null,
+    recordedAt: value.recorded_at.toISOString(),
+    status: value.status,
+    supersedesId: value.supersedes_id,
+  }));
+  return {
+    account: {
+      id: account.id,
+      createdAt: account.created_at.toISOString(),
+      status: account.status,
+    },
+    person: {
+      id: person.id,
+      createdAt: person.created_at.toISOString(),
+      accountBound: true,
+      ...(person.age_band ? { profile: {
+        ageBand: person.age_band,
+        minorMode: person.minor_mode,
+        guardianPersonId: person.guardian_person_id,
+        guardianConsentVersion: person.guardian_consent_version,
+        verifiedSource: person.verified_source,
+        effectiveAt: person.effective_at.toISOString(),
+      } } : {}),
+      values,
+    },
+  };
+}
+
+export function registerMeRoutes(app: FastifyInstance, pool: pg.Pool, sessionSecret: string) {
+  app.get('/api/v1/me', {
+    onRequest: async (req, reply) => {
+      if (isDataRequestQuery(req.query)) setPrivateDataRequestCache(reply);
+    },
+  }, async (req, reply) => {
     const actor = req.actor;
+    const receiptsRequested = isDataRequestQuery(req.query);
     if (!actor?.accountId || !actor.personId) {
       const err = toHttpError('UNAUTHENTICATED');
-      return reply.status(err.statusCode).send(err);
+      return reply.status(err.statusCode).send(receiptsRequested ? { code: err.code, message: err.message } : err);
     }
 
-    // FR-011: identity self-read also passes through the unified entry point.
     requireSelfAction(actor.accountId, actor.personId, 'SELF_IDENTITY');
-
-    const result = await withIdentityTransaction(
-      pool,
-      { accountId: actor.accountId, purpose: 'SELF_IDENTITY' },
-      async (tx) => {
-        const account = await getAccountById(tx, actor.accountId);
-        const person = await getPersonWithProfile(tx, actor.accountId);
-
-        let values: any[] = [];
-        if (person) {
-          const vals = await getProfileValuesFull(tx, person.id);
-          values = vals.map((v: any) => ({
-            id: v.id,
-            attribute: v.attribute,
-            value: v.value_text,
-            source: v.source_kind,
-            providedByPersonId: v.provided_by_person_id,
-            observedAt: v.observed_at ? v.observed_at.toISOString() : null,
-            recordedAt: v.recorded_at.toISOString(),
-            status: v.status,
-            supersedesId: v.supersedes_id,
-          }));
-        }
-
-        return { account, person, values };
+    if (receiptsRequested) {
+      const query = DataRequestIndexQuery.safeParse(req.query);
+      if (!query.success) {
+        const { code, message, statusCode } = toHttpError('VALIDATION_ERROR');
+        return reply.status(statusCode).send({ code, message });
       }
-    );
+      const { identity, dataRequestReceipts } = await getMeWithDataRequestReceipts(pool, {
+        actor, authorization: req.headers.authorization, sessionSecret,
+      }, query.data.cursor, readIdentity);
+      if (!identity) {
+        const { code, message, statusCode } = toHttpError('UNAUTHENTICATED');
+        return reply.status(statusCode).send({ code, message });
+      }
+      return reply.status(200).send(MeWithDataRequestReceiptsResponse.parse({ ...identity, dataRequestReceipts }));
+    }
 
-    if (!result.account) {
+    const identity = await withIdentityTransaction(pool,
+      { accountId: actor.accountId, purpose: 'SELF_IDENTITY' }, (tx) => readIdentity(tx, actor.accountId));
+    if (!identity) {
       const err = toHttpError('UNAUTHENTICATED');
       return reply.status(err.statusCode).send(err);
     }
-
-    return reply.status(200).send({
-      account: {
-        id: result.account.id,
-        createdAt: result.account.created_at.toISOString(),
-        status: result.account.status,
-      },
-      person: {
-        id: result.person.id,
-        createdAt: result.person.created_at.toISOString(),
-        accountBound: true,
-        ...(result.person.age_band
-          ? {
-              profile: {
-                ageBand: result.person.age_band,
-                minorMode: result.person.minor_mode,
-                guardianPersonId: result.person.guardian_person_id,
-                guardianConsentVersion: result.person.guardian_consent_version,
-                verifiedSource: result.person.verified_source,
-                effectiveAt: result.person.effective_at.toISOString(),
-              },
-            }
-          : {}),
-        values: result.values,
-      },
-    });
+    return reply.status(200).send(identity);
   });
 }
