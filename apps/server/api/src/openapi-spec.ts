@@ -8,7 +8,7 @@
  * equivalence without hand-editing the generated artifact.
  */
 
-import { CloseCaseReceipt, CloseCaseRequest } from '../../../../packages/contracts/src/case-closure-schemas.js';
+import { CaregiverCaseClosure, CloseCaseReceipt, CloseCaseRequest } from '../../../../packages/contracts/src/case-closure-schemas.js';
 import {
   CaseRecurrenceError, CaseRecurrenceNotFound, CreateCaseRecurrenceReceipt, CreateCaseRecurrenceRequest,
 } from '../../../../packages/contracts/src/case-recurrence-schemas.js';
@@ -297,6 +297,7 @@ export function buildOpenApiDocument() {
     CaseReturnCurrentAssessmentStartChoicesResponse: toJsonSchema(CaseReturnCurrentAssessmentStartChoicesResponse),
     CloseCaseRequest: toJsonSchema(CloseCaseRequest),
     CloseCaseReceipt: toJsonSchema(CloseCaseReceipt),
+    CaregiverCaseClosure: toJsonSchema(CaregiverCaseClosure),
     CreateCaseRecurrenceRequest: toJsonSchema(CreateCaseRecurrenceRequest),
     CreateCaseRecurrenceReceipt: toJsonSchema(CreateCaseRecurrenceReceipt),
     CaseRecurrenceError: toJsonSchema(CaseRecurrenceError),
@@ -856,6 +857,23 @@ export function buildOpenApiDocument() {
           '404': refResponse('`CURRENT_FAMILY_NOT_FOUND`', 'CurrentFamilyNotFoundError'),
           '409': errorResponse('`CURRENT_FAMILY_AMBIGUOUS`'),
           '500': errorResponse('`INTERNAL_ERROR`'),
+        },
+      },
+    },
+    '/api/v1/cases/{id}/closure': {
+      get: {
+        tags: ['case'],
+        operationId: 'getCaregiverCaseClosure',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        responses: {
+          '200': {
+            ...refResponse("The authenticated caregiver's own recorded withdrawal", 'CaregiverCaseClosure'),
+            headers: { 'Cache-Control': { schema: { type: 'string', const: 'private, no-store' } } },
+          },
+          '401': refResponse('Invalid session', 'UnauthenticatedError'),
+          '404': refResponse('No disclosable withdrawal record for this Case', 'CaseNotFoundError'),
+          '500': refResponse('An internal error occurred', 'InternalError'),
         },
       },
     },

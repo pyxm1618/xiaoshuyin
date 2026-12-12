@@ -1574,7 +1574,7 @@
     ["Finding #31: Broken DB Client Classifier","recognizes nested cause EPIPE"],
     ["Finding #31: Broken DB Client Classifier","recognizes nested cause ETIMEDOUT"]
   ] },
-  "tests/db/case-caregiver-closure.test.ts": { "sourceSha256": "f39730ebbe47b39a15472e20b2117c25a9f69595f7e0da812a640d0d8a5b8217", "cases": [
+  "tests/db/case-caregiver-closure.test.ts": { "sourceSha256": "51fd343a90cb1e548a89a707519bff71128789bbb2c6a851647b62ef64bb0ef1", "cases": [
     ["classifies the two deadlines using one PostgreSQL sample at each closure boundary"],
     ["registers a protected closure fact with no raw runtime read or write privileges"]
   ] },
@@ -3943,12 +3943,29 @@
     ["Cross-Family Authorization (T061)","T061: non-manager member PATCHing member → 403"],
     ["Cross-Family Authorization (T061)","T061: non-manager member creating member → 403"]
   ] },
-  "tests/integration/case-caregiver-closure.test.ts": { "sourceSha256": "cf73cdf1b50036dd018aa2e92504eef4fb53c20b202df699d262c880e1b718de", "cases": [
+  "tests/integration/case-caregiver-closure.test.ts": { "sourceSha256": "18a87fe69a641de5c8c68f938f24b258876a831e93b0cb551de7c313c3d89b3c", "cases": [
     ["closes a current primary exactly once, rejects stale and foreign requests, and preserves authorized history"],
+    ["conceals the original withdrawal when current eligibility changes to FUTURE_PROFILE"],
+    ["conceals the original withdrawal when current eligibility changes to NO_MEMBERSHIP"],
+    ["conceals the original withdrawal when current eligibility changes to NO_PROFILE"],
+    ["conceals the original withdrawal when current eligibility changes to UNKNOWN_PROFILE"],
+    ["conceals withdrawal from ordinary members, children, Staff and a different authorized manager"],
+    ["does not infer withdrawal from ordinary Case states"],
+    ["does not return original withdrawal facts for DUPLICATE event evidence"],
+    ["does not return original withdrawal facts for INVALID_TIME event evidence"],
+    ["does not return original withdrawal facts for MISSING event evidence"],
+    ["does not return original withdrawal facts for WRONG_ACTOR event evidence"],
+    ["does not return original withdrawal facts for WRONG_REASON event evidence"],
+    ["does not return original withdrawal facts for WRONG_VERSION event evidence"],
     ["guards ordinary runtime mutations and reserves no durable pending closure slot"],
     ["keeps Safety and closure outcomes distinct when CLOSURE_FIRST"],
     ["keeps Safety and closure outcomes distinct when SAFETY_FIRST"],
+    ["keeps the original withdrawal separate from the newly created recurrence with no read side effects"],
+    ["reads the unmodified historical event committed under 083 after upgrading the same database"],
     ["rechecks real session expiry after waiting on the Family lock and leaves no closure or receipt"],
+    ["rechecks withdrawal eligibility at a real Family lock wait for EXPIRED_CLOSED"],
+    ["rechecks withdrawal eligibility at a real Family lock wait for EXPIRED_OPEN"],
+    ["rechecks withdrawal eligibility at a real Family lock wait for REVOKED_CLOSED"],
     ["recovers exactly one settlement after ACK_LOST"],
     ["recovers exactly one settlement after COMMIT_REJECTED"],
     ["rejects an alternate reason or client-supplied Outcome through the real route"],
@@ -3959,7 +3976,8 @@
     ["rolls back a closure whose signing key expires while waiting on business_audit_events"],
     ["rolls back a closure whose signing key expires while waiting on reviews"],
     ["settles with a still-accepted retiring key and replays the same receipt with the current key"],
-    ["withholds the receipt and ETag if its session expires during HTTP serialization"]
+    ["withholds the receipt and ETag if its session expires during HTTP serialization"],
+    ["withholds withdrawal on Profile lock conflict or a real event query failure"]
   ] },
   "tests/integration/case-primary-switch-atomicity.test.ts": { "sourceSha256": "c20bb56dcdee3116d11b0a6924c61a783d16bae4c44743ca492d34b49e57a30f", "cases": [
     ["case primary switch atomicity (T729 / S7-III-M04)","A — returns 500 and rolls back every write when the ASSIGNED event insert fails"],
@@ -4021,7 +4039,7 @@
     ["switch-primary reason persistence (S7-II-M01)","persists a legal Unicode reason unchanged in both events and audit"],
     ["switch-primary reason persistence (S7-II-M01)","rejects U+0000 and isolated surrogates with 422 and zero writes"]
   ] },
-  "tests/integration/case-primary-switch-scope.test.ts": { "sourceSha256": "a5bf2892c9c85b1330fb37c5e5f734fc9320dffc1cc176d58ee9a5f243207b10", "cases": [
+  "tests/integration/case-primary-switch-scope.test.ts": { "sourceSha256": "d1a24f83f52e4a74b7819a55afa95752f906a420b4e1a7a2957b47fe96e8a264", "cases": [
     ["case primary switch scope (T730)","does not create out-of-scope tables or columns"],
     ["case primary switch scope (T730)","does not register any out-of-scope Case path"],
     ["case primary switch scope (T730)","keeps exactly one primary index per Family"],
@@ -5558,7 +5576,7 @@
     ["OpenAPI switchPrimaryCase (T731)","keeps the existing three Case operations unchanged"],
     ["OpenAPI switchPrimaryCase (T731)","uses the strict three-field request body"]
   ] },
-  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "3dd093172346b9c1561ee34caa261ad5f9855e8dddba2357f27ddd5ddefb704c", "cases": [
+  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "49101c32632a63816c2c04a1c55033d44560c636122564a45072799654a6fda8", "cases": [
     ["Caregiver draft task collaborators","accepts only an empty array in the runtime response"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/cases/{id}/plans/propose post 201"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/plans/{id} get 200"],
@@ -5582,6 +5600,7 @@
     ["Generated OpenAPI — Case operations (T078)","publishes the exact approved Case transition operations and forbids unapproved transitions"],
     ["Generated OpenAPI — Case operations (T078)","requires the exact Plan binding for feasibility and confirmation and exposes only the current authorized result"],
     ["Generated OpenAPI — Case operations (T078)","每个 operation 声明 frozen operationId 与 bearerAuth"],
+    ["publishes only the authenticated exact Case withdrawal receipt and canonical errors"],
     ["publishes opt-in return choices without changing the seven required fields"],
     ["publishes the strict Scene node write body used by A3000 and A3002 (V1-D09/D11, T1304)"]
   ] },
@@ -5610,7 +5629,7 @@
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","aligns the child confirmation query and optional Case version with the live route schema"]
   ] },
-  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "728c13f76e4c44ec49c9ec20fb9ceb426cd080e1a99763dc83148e624840655f", "cases": [
+  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "2d2751e1cb79584813c1d8f1cc5408fb0f9505903f858e42f3366b55450cf006", "cases": [
     ["007 timestamp pattern integrity (S7-II-M02)","accepts a real success timestamp in both schemas"],
     ["007 timestamp pattern integrity (S7-II-M02)","detects a drifted pattern as non-equivalent"],
     ["007 timestamp pattern integrity (S7-II-M02)","drops pattern by default and keeps it with keepPatterns"],
@@ -5630,9 +5649,10 @@
     ["OpenAPI semantic normalizer (T097)","generated contract exposes /pairing-decision and no attemptId selector route"],
     ["OpenAPI semantic normalizer (T097)","generated pairing request is a strict two-branch decision union"],
     ["OpenAPI semantic normalizer (T097)","keeps const-only, nullable+const and a true null union pairwise distinct"],
-    ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"]
+    ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"],
+    ["Caregiver withdrawal history timestamp pattern","preserves the frozen UTC millisecond pattern at the exact closure response field"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "6353ce55d4e94432f3890a0a8034833717cf50b21b7bd77fd3ee6ed8c4c833ce", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "3adb2c27a3fc258460def18645f05ed4b2b8153a279bd7d360e91d67a2e80c34", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],

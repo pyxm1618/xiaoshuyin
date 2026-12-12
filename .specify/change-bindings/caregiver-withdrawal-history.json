@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 2,
+  "changeId": "caregiver-withdrawal-history",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "036-caregiver-case-closure",
+      "specPath": "specs/036-caregiver-case-closure",
+      "implementationPaths": [
+        "apps/server/api/src/openapi-spec.ts",
+        "apps/server/api/src/routes/case-closure.ts",
+        "apps/server/api/src/services/case-closure.ts",
+        "packages/contracts/src/case-closure-schemas.ts",
+        "packages/domain/src/caregiver-withdrawal-history.ts",
+        "packages/generated/openapi.d.ts",
+        "packages/generated/openapi.json"
+      ]
+    }
+  ]
+}

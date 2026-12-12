@@ -190,6 +190,7 @@ const FROZEN_SCHEMAS = [
   'SwitchPrimaryCaseResponse',
   'CloseCaseRequest',
   'CloseCaseReceipt',
+  'CaregiverCaseClosure',
   'UnauthenticatedError',
   'UpdateMemberRequest',
   'ValidationError',
@@ -272,6 +273,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       'GET /api/v1/cases/{id}',
       'GET /api/v1/cases/{id}/return-summary',
       'POST /api/v1/cases/{id}/close',
+      'GET /api/v1/cases/{id}/closure',
       'POST /api/v1/cases/{id}/recurrences',
       'GET /api/v1/cases/{id}/referrals',
       'POST /api/v1/cases/{id}/referrals',
@@ -508,6 +510,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       '/api/v1/cases/{id}',
       '/api/v1/cases/{id}/return-summary',
       '/api/v1/cases/{id}/close',
+      '/api/v1/cases/{id}/closure',
       '/api/v1/cases/{id}/recurrences',
       // T007 frozen feedback contract, not Review or GET checkins.
       '/api/v1/cases/{id}/tasks',

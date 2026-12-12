@@ -93,6 +93,10 @@ const FROZEN_DOCS = [
     path: join(ROOT, 'specs', '036-caregiver-case-closure', 'contracts', 'case-closure-api.openapi.yaml'),
   },
   {
+    label: '036-caregiver-withdrawal-history',
+    path: join(ROOT, 'specs', '036-caregiver-case-closure', 'contracts', 'withdrawal-history-api.openapi.yaml'),
+  },
+  {
     label: '037-case-recurrence',
     path: join(ROOT, 'specs', '037-case-recurrence', 'contracts', 'case-recurrence-api.openapi.yaml'),
   },
@@ -599,7 +603,8 @@ function main() {
       generated,
       doc.label,
       collidingSchemaNames,
-      doc.label === '007-case-primary-switch' || doc.label === 'phase5-c3-staff-assignment-control-plane'
+      doc.label === '007-case-primary-switch' || doc.label === '036-caregiver-withdrawal-history' ||
+      doc.label === 'phase5-c3-staff-assignment-control-plane'
         ? { keepPatterns: true }
         : {}
     );
