@@ -2373,7 +2373,7 @@
     ["Slice 35 migration 079 physical authority","rolls back a Referral version when its event or audit is missing"],
     ["Slice 35 migration 079 physical authority","verifies only the currently effective exact resource in a live household scope"]
   ] },
-  "tests/db/rls.test.ts": { "sourceSha256": "96578c8dffdfdc9c90437a4906edda2f170f9fc5909c6f193ad830844a98ceb4", "cases": [
+  "tests/db/rls.test.ts": { "sourceSha256": "ce42b94df1857da5328e49b96f802b05d18ca28931d411910c850b3f588577d5", "cases": [
     ["RLS","Family A context → cannot see Family B"],
     ["RLS","Slice 2: case policies are Family-scope only"],
     ["RLS","all business tables have ENABLE + FORCE RLS, including accounts"],
@@ -4136,7 +4136,7 @@
     ["Case create rollback (A13)","business_audit_events insert failure rolls the whole command back"],
     ["Case create rollback (A13)","case_events insert failure rolls the whole command back"]
   ] },
-  "tests/integration/cases-scope.test.ts": { "sourceSha256": "4aeab245fac49606a33512716aa9f75e2cf3ff5aa1464b53a90a49555c609cbb", "cases": [
+  "tests/integration/cases-scope.test.ts": { "sourceSha256": "250bc4f4d511ef89ab59eb8b17a8ba800471e58b6660c6f4d0f1de407c8a4faf", "cases": [
     ["Case scope guard (T031)","case_events exposes only the frozen event vocabulary and no read-audit vocabulary"],
     ["Case scope guard (T031)","cases carries none of the forbidden content columns"],
     ["Case scope guard (T031)","database contains none of the out-of-scope tables"],
@@ -4880,7 +4880,7 @@
     ["T070 — all processed Persons compliance gate (COLD-002)","subject compliance matrix (source is a valid ADULT manager)","subject = UNKNOWN → BLOCK"],
     ["T070 — all processed Persons compliance gate (COLD-002)","subject compliance matrix (source is a valid ADULT manager)","subject profile missing → BLOCK"]
   ] },
-  "tests/integration/evidence-scope.test.ts": { "sourceSha256": "b3d5d0c9a2d8158a18f07495f33da804de364f6f053270ae6d4644014355e215", "cases": [
+  "tests/integration/evidence-scope.test.ts": { "sourceSha256": "043744cbb098b74abafd92699cf840ee02ff346c70fadba7093a2ceeac535ffa", "cases": [
     ["Evidence scope guard (T029)","database preserves the three approved Evidence tables and no parallel Evidence/future fact object"],
     ["Evidence scope guard (T029)","evidence tables carry no future placeholder columns"],
     ["Evidence scope guard (T029)","no AI / RAG / Memory / Notification / Participant package or app exists"],
