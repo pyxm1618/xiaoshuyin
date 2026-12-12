@@ -466,19 +466,23 @@ scanDir(ROOT, (file) => {
   }
 }, CODE_EXTENSIONS);
 
-const DATA_REQUEST_CREATE = /\bCREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:\w+\s*\.\s*)?["'`]?data_requests["'`]?\b/gi;
-const DATA_REQUEST_PGTABLE = /\bpgTable\s*\(\s*['"]data_requests['"]/gi;
 const DATA_REQUEST_SQL_ACCESS = /\b(?:FROM|JOIN|INTO|UPDATE|TRUNCATE(?:\s+TABLE)?)\s+(?:public\s*\.\s*)?["'`]?data_requests\b/gi;
 scanDir(ROOT, (file) => {
   const relPath = getRelPath(file);
   if (!/^(?:apps|packages)\//.test(relPath)) return;
   const raw = readFileSync(file, 'utf-8');
-  for (const match of raw.matchAll(DATA_REQUEST_CREATE)) {
-    addViolation('R6-scope-guard', relPath, lineOf(raw, match.index ?? 0),
+  const standaloneSql = relPath.endsWith('.sql');
+  const ddl = standaloneSql ? normalizeSql(raw) : raw;
+  for (const match of ddl.matchAll(FORBIDDEN_CREATE_TABLE)) {
+    const offset = match.index ?? 0;
+    if (match[1].toLowerCase() !== 'data_requests' || /[\w$]/.test(ddl[offset + match[0].length] ?? '')) continue;
+    addViolation('R6-scope-guard', relPath, lineOf(ddl, offset),
       'Data request SQL declaration belongs only to migration 089');
   }
+  if (standaloneSql) return;
   if (relPath.startsWith('apps/')) {
-    for (const match of raw.matchAll(DATA_REQUEST_PGTABLE)) {
+    for (const match of raw.matchAll(FORBIDDEN_PGTABLE)) {
+      if (match[1].toLowerCase() !== 'data_requests') continue;
       addViolation('R6-scope-guard', relPath, lineOf(raw, match.index ?? 0),
         'Data request declaration belongs only to its domain schema');
     }
@@ -490,7 +494,7 @@ scanDir(ROOT, (file) => {
         'Data request SQL access belongs only to its domain owner');
     }
   }
-}, CODE_EXTENSIONS);
+}, new Set([...CODE_EXTENSIONS, '.sql']));
 
 // Typed declarations outside db/ are scanned too: the reviewed family-memory
 // and Referral schemas are the only files allowed to declare their tables.

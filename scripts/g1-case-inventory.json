@@ -4405,7 +4405,7 @@
     ["gates protected 059 confirmation behind the finite bridge, checks expiry & DB clock skew, and proves two-winner concurrency with zero writes"],
     ["serves GET /api/v1/cases/:id/goals/current with strict disclosure, NEEDS_REVIEW preservation, old-F binding separation, no HEAD, and zero business writes"]
   ] },
-  "tests/integration/data-requests.test.ts": { "sourceSha256": "7272e98891ad2e0f0e3e2dab63ff7896724c8edb925a343448a06320cbda7679", "cases": [
+  "tests/integration/data-requests.test.ts": { "sourceSha256": "23679a8e61d15abd66bf2133a8fa14d8da3b2afa0371762834ca6a05dc42aaad", "cases": [
     ["accepts a persisted A2001 answer and reads the exact PENDING receipt from a new session without old identifiers"],
     ["converges simultaneous retries and independent keys and validates scope before replay or conflict"],
     ["enforces receipt isolation and purpose boundaries in PostgreSQL without application query filters"],
@@ -4990,7 +4990,7 @@
     ["A/#2 Goal compliance includes the bound Digital Use target","blocks Goal Save after a bound non-participant target drifts to UNKNOWN"],
     ["A/#2 Goal compliance includes the bound Digital Use target","does not promote a parent observation of an active child to the child’s commitment"]
   ] },
-  "tests/integration/guard-scope.test.ts": { "sourceSha256": "0402547656fea96864733466f02cb6a569d1dbcdd7d5e72e3a6efedabf30a00e", "cases": [
+  "tests/integration/guard-scope.test.ts": { "sourceSha256": "e070c0663e578a9b37d5efda3b0d2996dfa522cc59ff16645ef89e3289ba064e", "cases": [
     ["Scope guard rejection (finding 7)","allows 089 and rejects both raw SQL and typed data request table declarations outside their owners"],
     ["Scope guard rejection (finding 7)","allows: dollar-quoted literal (literal is not DDL)"],
     ["Scope guard rejection (finding 7)","allows: single-quoted doubled quote (literal is not DDL)"],

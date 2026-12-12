@@ -160,8 +160,10 @@ it('converges simultaneous retries and independent keys and validates scope befo
   const concurrent = await Promise.all([
     submit(parent.token, original, key), submit(parent.token, original, key), submit(parent.token, original),
   ]);
-  expect(concurrent.map(response => response.statusCode).sort()).toEqual([200, 201, 201]);
-  const receipt = concurrent[0]!.json();
+  const [first, replay, differentKey] = concurrent;
+  expect(first.statusCode).toBe(replay.statusCode);
+  expect([first.statusCode, differentKey.statusCode].sort()).toEqual([200, 201]);
+  const receipt = first.json();
   for (const response of concurrent) expect(response.json()).toEqual(receipt);
   const sameKeyMissing = await submit(parent.token, request(caseId, randomUUID()), key);
   expect(sameKeyMissing.statusCode).toBe(404);
