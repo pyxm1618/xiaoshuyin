@@ -1918,14 +1918,16 @@
     ["Evidence Core schema (T012)","recorded_at is server-owned (NOT NULL DEFAULT now) on all three tables"],
     ["Evidence Core schema (T012)","source_kind reuses the Slice 1 provenance_source enum (no second taxonomy)"]
   ] },
-  "tests/db/family-alliance-assertion-bodies.test.ts": { "sourceSha256": "7af32fdf28caeabf61e81c96841a03fefe5c1033b2ec455754dd99ca20ce9d0d", "cases": [
+  "tests/db/family-alliance-assertion-bodies.test.ts": { "sourceSha256": "3ab40ccdd2d70ed4b4c80fe264a0f4eb186af2d36d0ff45e6c849ca21c6eb130", "cases": [
     ["T1326 applies 094 in the fresh history and the runner replay is a no-op"],
     ["T1326 applies 094 in the upgrade history and the runner replay is a no-op"],
     ["T1326 private structured assertion bodies","blocks direct body privileges, marker forgery and ordinary or cross-source correction"],
     ["T1326 private structured assertion bodies","checks storage input on the protected SQL boundary and preserves prior currentness after rejection"],
     ["T1326 private structured assertion bodies","does not allow unmatched, short or duplicate body rows and prevents marker/body mutation"],
     ["T1326 private structured assertion bodies","keeps the UTF-16 boundary inline and round-trips all storage transitions and history"],
-    ["T1326 private structured assertion bodies","rejects an extension without the completion proof at commit and rolls back the parent and audit"]
+    ["T1326 private structured assertion bodies","refuses partial bodies at the SQL storage boundary for every structured response kind"],
+    ["T1326 private structured assertion bodies","rejects an extension without the completion proof at commit and rolls back the parent and audit"],
+    ["T1326 private structured assertion bodies","rejects an unproven inline completion and ignores ordinary evidence carrying the same prefix"]
   ] },
   "tests/db/family-memory.test.ts": { "sourceSha256": "acb49142c361f8c218e584d942559eab3750f038cc0639c7881da5986f061dd0", "cases": [
     ["Slice 34 Group A — concurrency and version consistency","admits exactly one generation and rejects a stale expected version"],
@@ -4627,11 +4629,12 @@
     ["R07 Digital Use node content & mandatory target delivery","reads the legacy A3082 projection without materializing a node row"],
     ["R07 Digital Use node content & mandatory target delivery","shows preparation advice and a caregiver-readable timeline prompt"]
   ] },
-  "tests/integration/digital-use-family-alliance-capacity.test.ts": { "sourceSha256": "e78dcd11b3d57b544b1794fac7da7970cb5d7462a0c823a9d73281cc29b51883", "cases": [
+  "tests/integration/digital-use-family-alliance-capacity.test.ts": { "sourceSha256": "a647b766a2cb4157f72597d16cd8e293b5e1ea91dbae8ab4881cd0e4e6f2f2d5", "cases": [
     ["Slice 13 FAMILY_ALLIANCE evidence capacity","A3112 TCP transport budget","accepts a compact legal maximum whose fields use six-byte JSON escapes"],
     ["Slice 13 FAMILY_ALLIANCE evidence capacity","A3112 TCP transport budget","counts actual bytes in chunked bodies, preserves 413, and accepts a corrected same-key submission"],
     ["Slice 13 FAMILY_ALLIANCE evidence capacity","A3112 TCP transport budget","counts actual bytes in fixed bodies, preserves 413, and accepts a corrected same-key submission"],
     ["Slice 13 FAMILY_ALLIANCE evidence capacity","A3112 TCP transport budget","keeps the ordinary budget for other nodes, path and query lookalikes, and other routes"],
+    ["Slice 13 FAMILY_ALLIANCE evidence capacity","keeps ordinary prefix lookalikes current and corrects only a proven legacy Scene source"],
     ["Slice 13 FAMILY_ALLIANCE evidence capacity","preserves long feasibility, progress and help originals with separate note references"],
     ["Slice 13 FAMILY_ALLIANCE evidence capacity","round trips capacity boundaries, corrections and public validation over real TCP and PostgreSQL"]
   ] },

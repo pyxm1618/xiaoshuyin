@@ -4,7 +4,7 @@
  * Data access only: no topology/routing decisions, no authorization decisions,
  * no Evidence writes, no Consent writes and no second transaction.
  */
-import { getFamilyAllianceStatementBody, type Tx } from './repository.js';
+import { FAMILY_ALLIANCE_BODY_MARKER_PREFIX, getFamilyAllianceStatementBody, type Tx } from './repository.js';
 
 export type StoredSceneNodeStatus =
   | 'LOCKED' | 'AVAILABLE' | 'IN_PROGRESS' | 'COMPLETED' | 'SKIPPED' | 'BLOCKED';
@@ -974,7 +974,7 @@ export async function listCurrentSceneEvidenceStatements(
        FROM assertions a
       WHERE a.case_id = $1
         AND a.kind = 'STATEMENT'
-        AND a.family_alliance_body_source_key IS NULL
+        AND (a.family_alliance_source_key IS NULL OR NOT starts_with(a.content, $3))
         AND a.content LIKE $2
         AND (a.valid_from IS NULL OR a.valid_from <= now())
         AND (a.valid_until IS NULL OR a.valid_until > now())
@@ -982,7 +982,7 @@ export async function listCurrentSceneEvidenceStatements(
           SELECT 1 FROM assertions successor WHERE successor.supersedes_id = a.id
         )
       ORDER BY a.recorded_at ASC, a.id ASC`,
-    [caseId, `${contentPrefix}%`]
+    [caseId, `${contentPrefix}%`, FAMILY_ALLIANCE_BODY_MARKER_PREFIX]
   );
   return rows;
 }
@@ -1003,8 +1003,9 @@ export async function listCurrentFamilyAllianceStatementSources(
         AND a.source_kind = 'SELF_STATEMENT'
         AND a.subject_person_id = $3
         AND a.source_person_id = $3
-        AND (a.family_alliance_body_source_key = $4
-             OR (a.family_alliance_body_source_key IS NULL AND starts_with(a.content, $5)))
+        AND (a.family_alliance_source_key = $4
+             OR (a.family_alliance_source_key IS NULL AND starts_with(a.content, $5)))
+        AND app.family_alliance_assertion_has_completion(a.id, $1, $2, app_account_id(), $4)
         AND (a.valid_from IS NULL OR a.valid_from <= now())
         AND (a.valid_until IS NULL OR a.valid_until > now())
         AND NOT EXISTS (
@@ -1057,13 +1058,13 @@ export async function getSceneEvidenceText(
       `SELECT content FROM assertions
         WHERE id = $1 AND case_id = $2
           AND kind = 'STATEMENT'
-          AND family_alliance_body_source_key IS NULL
+          AND (family_alliance_source_key IS NULL OR NOT starts_with(content, $3))
           AND (valid_from IS NULL OR valid_from <= now())
           AND (valid_until IS NULL OR valid_until > now())
           AND NOT EXISTS (
             SELECT 1 FROM assertions successor WHERE successor.supersedes_id = assertions.id
           )`,
-      [input.ref.id, input.caseId]
+      [input.ref.id, input.caseId, FAMILY_ALLIANCE_BODY_MARKER_PREFIX]
     );
     return rows[0]?.content ?? null;
   }

@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { recordStatement } from '../../packages/domain/src/evidence.js';
-import { getFamilyAllianceStatementBody } from '../../packages/domain/src/repository.js';
+import { decideIdempotency } from '../../packages/domain/src/idempotency.js';
+import { getFamilyAllianceStatementBody, getIdempotencyKey } from '../../packages/domain/src/repository.js';
 import { repoMigrationFiles } from '../setup/migrations.js';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
@@ -209,6 +210,74 @@ describe('T1326 private structured assertion bodies', () => {
     expect(rows).toEqual([{ assertions: 0, audits: 0 }]);
   });
 
+  it('rejects an unproven inline completion and ignores ordinary evidence carrying the same prefix', async () => {
+    const fixture = await seed();
+    const statement = await withRuntime(fixture, (tx) =>
+      recordStatement(tx, fixture, draft(fixture, boundaryBody))
+    );
+    await expect(withRuntime(fixture, (tx) =>
+      getFamilyAllianceStatementBody(tx, { ...fixture, assertionId: statement.id, sourceKey })
+    )).resolves.toBeNull();
+    await expect(withRuntime(fixture, (tx) =>
+      recordStatement(tx, fixture, draft(fixture, boundaryBody, statement.id), {
+        familyAllianceSourceKey: sourceKey,
+      })
+    )).rejects.toMatchObject({ code: 'EVIDENCE_SUPERSEDES_INVALID' });
+    await expect(withRuntime(fixture, (tx) =>
+      recordStatement(tx, fixture, draft(fixture, boundaryBody), { familyAllianceSourceKey: sourceKey })
+    )).rejects.toMatchObject({ code: '23514', message: 'FAMILY_ALLIANCE_ASSERTION_COMPLETION_REQUIRED' });
+
+    const assertionId = await store(fixture, boundaryBody);
+    const { rows } = await admin.query(
+      'SELECT id,content,supersedes_id FROM assertions WHERE family_id=$1 ORDER BY recorded_at,id',
+      [fixture.familyId]
+    );
+    expect(rows).toEqual([
+      { id: statement.id, content: boundaryBody, supersedes_id: null },
+      { id: assertionId, content: boundaryBody, supersedes_id: null },
+    ]);
+  });
+
+  it('refuses partial bodies at the SQL storage boundary for every structured response kind', async () => {
+    const fixture = await seed();
+    const currentId = await store(fixture, extendedBody);
+    const claims = [
+      ['A3112.progress', {
+        targetCode: 'EMOTION_REGULATION_2',
+        progress: { kind: 'EMOTION_REGULATION_2_LOG', entries: [], padding: '中'.repeat(8010) },
+      }],
+      ['A3082.progress', {
+        targetCode: 'EMOTION_REGULATION_1',
+        progress: { kind: 'EMOTION_REGULATION_1', modifyTarget: 'NO' },
+      }],
+      ['A3012.progress', {
+        targetCode: 'SLEEP',
+        progress: { kind: 'GENERAL_MATRIX', modifyTarget: 'NOT_DECIDED' },
+      }],
+      ['A3111.feasibility', {
+        targetCode: 'EMOTION_REGULATION_2',
+        feasibility: { problemBehavior: {}, replacementBehavior: {} },
+      }],
+    ] as const;
+    for (const [key, incomplete] of claims) {
+      const body = `DUFA:v1:${key}:${JSON.stringify(incomplete)}`;
+      await expect(withRuntime(fixture, (tx) => tx.query(
+        `SELECT id FROM app.write_family_alliance_assertion(
+           $1,$2,$3,$4,$5,$4,'SELF_STATEMENT',$4,'STATEMENT',
+           NULL,'UNKNOWN',NULL,NULL,NULL,'UNCONFIRMED',NULL,$6)`,
+        [fixture.familyId, fixture.caseId, fixture.actorAccountId, fixture.actorPersonId, key, body]
+      )), key).rejects.toMatchObject({
+        code: '23514', constraint: 'family_alliance_assertion_content',
+      });
+    }
+    const { rows } = await admin.query(
+      `SELECT a.id,b.body FROM assertions a
+       LEFT JOIN app.assertion_structured_bodies b ON b.assertion_id=a.id WHERE a.family_id=$1`,
+      [fixture.familyId]
+    );
+    expect(rows).toEqual([{ id: currentId, body: extendedBody }]);
+  });
+
   it('blocks direct body privileges, marker forgery and ordinary or cross-source correction', async () => {
     const fixture = await seed();
     const assertionId = await store(fixture, extendedBody);
@@ -375,9 +444,10 @@ it.each(['fresh', 'upgrade'] as const)(
        FROM schema_migrations ORDER BY filename`
     );
     const readEvidence = (familyId: string) => verifier.query(
-      `SELECT id,content,kind,source_kind,source_person_id,subject_person_id,
-              confirmation_status,recorded_at,supersedes_id
-       FROM assertions WHERE family_id=$1 ORDER BY recorded_at,id`,
+      `SELECT a.id,a.content,a.kind,a.source_kind,a.source_person_id,a.subject_person_id,
+              a.confirmation_status,a.recorded_at,a.supersedes_id,
+              NOT EXISTS (SELECT FROM assertions successor WHERE successor.supersedes_id=a.id) AS current
+       FROM assertions a WHERE a.family_id=$1 ORDER BY a.recorded_at,a.id`,
       [familyId]
     );
     const readReceipt = (actorAccountId: string) => verifier.query(
@@ -397,7 +467,9 @@ it.each(['fresh', 'upgrade'] as const)(
       let previousEvidence;
       let previousReceipt;
       let legacyId: string | undefined;
+      let legacyCorrectionId: string | undefined;
       let apparentMarkerId: string | undefined;
+      const legacyCorrectionBody = boundaryBody.replace('🟢','🟡');
       if (mode === 'upgrade') {
         for (const filename of baselineFiles) copyFileSync(join(MIGRATIONS, filename), join(beforeDir, filename));
         expect(migrateTo(migrationUrl, beforeDir)).toContain(
@@ -406,22 +478,21 @@ it.each(['fresh', 'upgrade'] as const)(
         beforeLedger = (await readLedger()).rows;
         previousFixture = await seed(verifier);
         legacyId = randomUUID();
+        legacyCorrectionId = randomUUID();
         apparentMarkerId = randomUUID();
         const legacyIdForWrite = legacyId;
+        const legacyCorrectionIdForWrite = legacyCorrectionId;
         const apparentMarkerIdForWrite = apparentMarkerId;
         const fixture = previousFixture;
         await withRuntime(fixture, async (tx) => {
-          for (const [id,content] of [
-            [legacyIdForWrite,boundaryBody],
-            [apparentMarkerIdForWrite,`DUFA:internal:v1:${sourceKey}:${apparentMarkerIdForWrite}`],
-          ]) {
-            await tx.query(
-              `INSERT INTO assertions (id,family_id,case_id,subject_person_id,source_person_id,
-                 source_kind,kind,occurred_time_state,confirmation_status,content)
-               VALUES ($1,$2,$3,$4,$4,'SELF_STATEMENT','STATEMENT','UNKNOWN','UNCONFIRMED',$5)`,
-              [id,fixture.familyId,fixture.caseId,fixture.actorPersonId,content]
-            );
-          }
+          await tx.query(
+            `INSERT INTO assertions (id,family_id,case_id,subject_person_id,source_person_id,
+               source_kind,kind,occurred_time_state,confirmation_status,content)
+             VALUES ($1,$2,$3,$4,$4,'SELF_STATEMENT','STATEMENT','UNKNOWN','UNCONFIRMED',$5),
+                    ($6,$2,$3,$4,$4,'SELF_STATEMENT','STATEMENT','UNKNOWN','UNCONFIRMED',$7)`,
+            [legacyIdForWrite,fixture.familyId,fixture.caseId,fixture.actorPersonId,boundaryBody,
+              apparentMarkerIdForWrite,`DUFA:internal:v1:${sourceKey}:${apparentMarkerIdForWrite}`]
+          );
           await completeNode(tx,fixture,legacyIdForWrite);
           await tx.query(
             `INSERT INTO idempotency_keys (actor_account_id,command_type,idempotency_key,
@@ -432,9 +503,25 @@ it.each(['fresh', 'upgrade'] as const)(
             })]
           );
         },purpose,upgradeApp);
+        await withRuntime(fixture, async (tx) => {
+          await tx.query(
+            `INSERT INTO assertions (id,family_id,case_id,subject_person_id,source_person_id,
+               source_kind,kind,occurred_time_state,confirmation_status,content,supersedes_id)
+             VALUES ($1,$2,$3,$4,$4,'SELF_STATEMENT','STATEMENT','UNKNOWN','SOURCE_CONFIRMED',$5,$6)`,
+            [legacyCorrectionIdForWrite,fixture.familyId,fixture.caseId,fixture.actorPersonId,
+              legacyCorrectionBody,legacyIdForWrite]
+          );
+          await completeNode(tx,fixture,legacyCorrectionIdForWrite);
+        },purpose,upgradeApp);
         previousEvidence = (await readEvidence(fixture.familyId)).rows;
         previousReceipt = (await readReceipt(fixture.actorAccountId)).rows;
-        expect(previousEvidence).toHaveLength(2);
+        expect(previousEvidence).toHaveLength(3);
+        expect(previousEvidence).toEqual(expect.arrayContaining([
+          expect.objectContaining({ id: legacyId, content: boundaryBody, confirmation_status: 'UNCONFIRMED',
+            current: false, supersedes_id: null }),
+          expect.objectContaining({ id: legacyCorrectionId, content: legacyCorrectionBody,
+            confirmation_status: 'SOURCE_CONFIRMED', current: true, supersedes_id: legacyId }),
+        ]));
         expect(previousReceipt).toHaveLength(1);
       }
       expect(migrateTo(migrationUrl, MIGRATIONS)).toContain(`APPLY ${TARGET}`);
@@ -446,20 +533,47 @@ it.each(['fresh', 'upgrade'] as const)(
         content_checksum: createHash('sha256').update(readFileSync(join(MIGRATIONS,TARGET))).digest('hex'),
       });
 
-      if (previousFixture && legacyId && apparentMarkerId) {
+      if (previousFixture && legacyId && legacyCorrectionId && apparentMarkerId) {
         const fixture = previousFixture;
         expect((await readEvidence(fixture.familyId)).rows).toEqual(previousEvidence);
         expect((await readReceipt(fixture.actorAccountId)).rows).toEqual(previousReceipt);
         const { rows: legacyMarkers } = await verifier.query(
-          'SELECT family_alliance_body_source_key FROM assertions WHERE id=ANY($1::uuid[])',
-          [[legacyId,apparentMarkerId]]
+          'SELECT family_alliance_source_key FROM assertions WHERE id=ANY($1::uuid[])',
+          [[legacyId,legacyCorrectionId,apparentMarkerId]]
         );
-        expect(legacyMarkers).toEqual([
-          { family_alliance_body_source_key: null }, { family_alliance_body_source_key: null },
-        ]);
-        await expect(withRuntime(fixture, (tx) => getFamilyAllianceStatementBody(tx, {
-          ...fixture, sourceKey, assertionId: legacyId!,
-        }),purpose,upgradeApp)).resolves.toBe(boundaryBody);
+        expect(legacyMarkers).toEqual(Array.from({ length: 3 }, () => ({ family_alliance_source_key: null })));
+        const originalId = legacyId;
+        const correctedId = legacyCorrectionId;
+        const currentId = await withRuntime(fixture, async (tx) => {
+          const body = (assertionId: string) => getFamilyAllianceStatementBody(tx, {
+            ...fixture, sourceKey, assertionId,
+          });
+          await expect(body(originalId)).resolves.toBe(boundaryBody);
+          await expect(body(correctedId)).resolves.toBe(legacyCorrectionBody);
+          const receipt = await getIdempotencyKey(tx, fixture.actorAccountId,
+            'DIGITAL_USE_NODE_RESPONSE','t1326-legacy-key');
+          expect(decideIdempotency(receipt && {
+            requestHash: receipt.request_hash,
+            responseStatus: receipt.response_status,
+            responseBody: receipt.response_body,
+          },'a'.repeat(64))).toEqual({
+            action: 'REPLAY', responseStatus: 200,
+            responseBody: { outputRefs: [{ type: 'ASSERTION', id: originalId }] },
+          });
+          const result = await recordStatement(tx, fixture, draft(fixture, extendedBody, correctedId), {
+            familyAllianceSourceKey: sourceKey,
+          });
+          await completeNode(tx,fixture,result.id);
+          return result.id;
+        },purpose,upgradeApp);
+        const { rows: afterCorrection } = await readEvidence(fixture.familyId);
+        expect(afterCorrection).toEqual(expect.arrayContaining([
+          expect.objectContaining({ id: originalId, content: boundaryBody, current: false }),
+          expect.objectContaining({ id: correctedId, content: legacyCorrectionBody, current: false,
+            confirmation_status: 'SOURCE_CONFIRMED', supersedes_id: originalId }),
+          expect.objectContaining({ id: currentId, current: true, supersedes_id: correctedId }),
+        ]));
+        expect((await readReceipt(fixture.actorAccountId)).rows).toEqual(previousReceipt);
       }
 
       expect(migrateTo(migrationUrl, MIGRATIONS)).toContain(

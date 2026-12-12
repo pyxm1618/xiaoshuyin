@@ -680,7 +680,7 @@ async function writeAssertion(
       caseId: ctx.caseId,
     });
     if (!supersedes.ok) throw new EvidenceDomainError(supersedes.code);
-    if (!familyAlliance && target?.family_alliance_body_source_key != null) {
+    if (!familyAlliance && target?.family_alliance_source_key != null) {
       throw new EvidenceDomainError('EVIDENCE_SUPERSEDES_INVALID');
     }
   }

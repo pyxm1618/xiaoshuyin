@@ -835,11 +835,11 @@ export async function getAssertionSupersedeTarget(
   subject_person_id: string | null;
   source_kind: string;
   source_person_id: string | null;
-  family_alliance_body_source_key: string | null;
+  family_alliance_source_key: string | null;
 } | null> {
   const { rows } = await tx.query(
     `SELECT id, family_id, case_id, kind, subject_person_id, source_kind, source_person_id,
-            family_alliance_body_source_key
+            family_alliance_source_key
        FROM assertions WHERE id = $1`,
     [id]
   );

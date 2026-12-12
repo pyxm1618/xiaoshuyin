@@ -8,6 +8,7 @@ import {
   getFamilyAllianceSceneEvidenceText,
   getSceneEvidenceText,
   insertDigitalUseAssessmentTarget,
+  insertDigitalUseNodeCompletedEvent,
   listCurrentSceneEvidenceStatements,
   recordStatement,
 } from '@xiaoshuyin/domain';
@@ -385,6 +386,125 @@ describe('Slice 13 FAMILY_ALLIANCE evidence capacity', () => {
     };
   });
 
+  async function postLog(
+    f: Fixture,
+    response: Record<string, unknown>,
+    key: string,
+    scene?: DigitalUseSceneResponseType,
+    overrides?: Partial<Record<'expectedCaseVersion' | 'expectedSelectionRevision' | 'expectedTargetRevision', number>>,
+  ) {
+    const prior = scene ?? await getScene(f);
+    const payload = JSON.stringify({
+      targetPersonId: f.targetPersonId,
+      expectedCaseVersion: f.caseVersion,
+      expectedNodeRevision: prior.nodes.find(node => node.nodeCode === 'A3112')?.revision,
+      expectedScenePackageVersion: 'v1',
+      response,
+      ...targetVersions(prior, 'EMOTION_REGULATION_2'),
+      ...overrides,
+    });
+    const res = await fetch(origin + '/api/v1/cases/' + f.caseId + '/scene/nodes/A3112/responses', {
+      method: 'POST',
+      headers: { ...auth(f.manager.token), 'idempotency-key': key, 'content-type': 'application/json' },
+      body: payload,
+    });
+    return { status: res.status, body: await res.json(), bytes: Buffer.byteLength(payload) };
+  }
+
+  it('keeps ordinary prefix lookalikes current and corrects only a proven legacy Scene source', async () => {
+    const f = await prepareLogFixture('capacity-source-proof');
+    const sourceKey = 'A3112.progress';
+    const targetCode = 'EMOTION_REGULATION_2';
+    const progress = {
+      kind: 'EMOTION_REGULATION_2_LOG',
+      entries: [{
+        time: 'Today',
+        childEmotion: { state: 'KNOWN', text: 'Worried' },
+        emotionFeedback: { state: 'KNOWN', text: 'Listened first' },
+        childStress: { state: 'UNKNOWN' },
+        selfGrowth: { state: 'NOT_COLLECTED' },
+      }],
+      modifyTarget: 'NO',
+    };
+    const sourceText = `DUFA:v1:${sourceKey}:` + canonicalJson({ targetCode, progress });
+    const scope = {
+      familyId: f.familyId, accountId: f.manager.accountId,
+      personId: f.manager.personId, purpose: 'FAMILY_MANAGEMENT' as const,
+    };
+    const evidenceContext = {
+      familyId: f.familyId, caseId: f.caseId, purpose: scope.purpose,
+      actorAccountId: scope.accountId, actorPersonId: scope.personId,
+    };
+    const draft = {
+      subjectPersonId: scope.personId, sourceKind: 'SELF_STATEMENT' as const,
+      sourcePersonId: scope.personId, occurredTimeState: 'UNKNOWN' as const,
+      confirmationStatus: 'UNCONFIRMED' as const, content: sourceText,
+    };
+    const ordinary = await withRlsTransaction(appDb, scope, tx => recordStatement(tx, evidenceContext, draft));
+    const first = await postLog(f, { kind: 'PROGRESS', progress }, 'capacity-ordinary-prefix');
+    expect(first.status, first.body?.code).toBe(200);
+    const firstId = DigitalUseSceneResponse.parse(first.body).targets
+      .find(row => row.targetCode === targetCode)?.progressEvidenceRefs[0]?.id;
+    expect(firstId).toBeDefined();
+
+    // Seed a legacy inline row with the exact event reference that predates the source key.
+    // A separate case keeps its legacy stream independent of the first controlled submission.
+    const legacy = await prepareLogFixture('capacity-legacy-source');
+    const legacyScope = {
+      familyId: legacy.familyId, accountId: legacy.manager.accountId,
+      personId: legacy.manager.personId, purpose: scope.purpose,
+    };
+    const legacyId = await withRlsTransaction(appDb, legacyScope, async (tx) => {
+      const row = await recordStatement(tx, {
+        familyId: legacy.familyId, caseId: legacy.caseId, purpose: legacyScope.purpose,
+        actorAccountId: legacyScope.accountId, actorPersonId: legacyScope.personId,
+      }, { ...draft, subjectPersonId: legacyScope.personId, sourcePersonId: legacyScope.personId });
+      await insertDigitalUseNodeCompletedEvent(tx, {
+        familyId: legacy.familyId,
+        caseId: legacy.caseId,
+        actorAccountId: legacyScope.accountId,
+        scenePackageVersion: 'v1',
+        nodeCode: 'A3112',
+        nodeRevision: 1,
+        routeReasonCode: 'SLICE13_LEGACY_FIXTURE',
+        inputRefs: [],
+        outputRefs: [{ type: 'ASSERTION', id: row.id }],
+        nextNodeCode: 'A3113',
+        terminalCode: null,
+      });
+      return row.id;
+    });
+    const revised = await postLog(legacy, {
+      kind: 'PROGRESS', progress: { ...progress, modifyTarget: 'YES' },
+    }, 'capacity-legacy-source');
+    expect(revised.status, revised.body?.code).toBe(200);
+    const revisedId = DigitalUseSceneResponse.parse(revised.body).targets
+      .find(row => row.targetCode === targetCode)?.progressEvidenceRefs[0]?.id;
+    expect(revisedId).toBeDefined();
+
+    const lineage = await admin.query<{ id: string; supersedes_id: string | null }>(
+      'SELECT id, supersedes_id FROM assertions WHERE id = ANY($1::uuid[])',
+      [[firstId, revisedId]],
+    );
+    expect(lineage.rows).toEqual(expect.arrayContaining([
+      { id: firstId, supersedes_id: null }, { id: revisedId, supersedes_id: legacyId },
+    ]));
+    await withRlsTransaction(appDb, scope, async (tx) => {
+      expect(await getSceneEvidenceText(tx, {
+        caseId: f.caseId, ref: { type: 'ASSERTION', id: ordinary.id },
+      })).toBe(sourceText);
+      expect(await getFamilyAllianceSceneEvidenceText(tx, {
+        ...evidenceContext, sourceKey, assertionId: ordinary.id,
+      })).toBeNull();
+    });
+    await withRlsTransaction(appDb, legacyScope, async (tx) => {
+      expect(await getFamilyAllianceSceneEvidenceText(tx, {
+        familyId: legacy.familyId, caseId: legacy.caseId, sourceKey, assertionId: legacyId,
+        actorAccountId: legacyScope.accountId, actorPersonId: legacyScope.personId,
+      })).toBe(sourceText);
+    });
+  });
+
   it('round trips capacity boundaries, corrections and public validation over real TCP and PostgreSQL', async () => {
     const f = await prepareLogFixture('capacity-limit');
     const targetCode = 'EMOTION_REGULATION_2';
@@ -425,29 +545,9 @@ describe('Slice 13 FAMILY_ALLIANCE evidence capacity', () => {
     const oneLine = entry('x'.repeat(2080), 'y'.repeat(2030));
     const twoLines = responseFor([oneLine, entry('a'.repeat(2080), 'b'.repeat(2030), 'day 2')]);
 
-    async function post(
-      response: Progress,
-      key: string,
-      scene?: DigitalUseSceneResponseType,
-      overrides?: Partial<Record<'expectedCaseVersion' | 'expectedSelectionRevision' | 'expectedTargetRevision', number>>,
-    ) {
-      const prior = scene ?? await getScene(f);
-      const payload = JSON.stringify({
-        targetPersonId: f.targetPersonId,
-        expectedCaseVersion: f.caseVersion,
-        expectedNodeRevision: prior.nodes.find(node => node.nodeCode === 'A3112')?.revision,
-        expectedScenePackageVersion: 'v1',
-        response,
-        ...basis(prior),
-        ...overrides,
-      });
-      const res = await fetch(origin + '/api/v1/cases/' + f.caseId + '/scene/nodes/A3112/responses', {
-        method: 'POST',
-        headers: { ...auth(f.manager.token), 'idempotency-key': key, 'content-type': 'application/json' },
-        body: payload,
-      });
-      return { status: res.status, body: await res.json(), bytes: Buffer.byteLength(payload) };
-    }
+    const post = (response: Progress, key: string, scene?: DigitalUseSceneResponseType,
+      overrides?: Parameters<typeof postLog>[4]) => postLog(f, response, key, scene, overrides);
+
     const ok = await post(short, 'capacity-first-submit');
     expect(ok.status, typeof ok.body?.code === 'string' ? ok.body.code : 'short').toBe(200);
     const atLimitPrior = await getScene(f);
