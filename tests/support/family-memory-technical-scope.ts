@@ -158,3 +158,61 @@ export async function publishDigitalUseAssessmentPolicy(
      )`
   );
 }
+
+interface A1001ProducerScope {
+  readonly familyId: string;
+  readonly caseId: string;
+  readonly actorAccountId: string;
+  readonly reporterPersonId: string;
+  readonly targetPersonId: string;
+}
+
+/** Install the producer privileges only in a disposable Family Memory test database. */
+export async function authorizeFamilyMemoryA1001Producer(
+  admin: pg.Pool,
+  scope: A1001ProducerScope,
+): Promise<void> {
+  const { rows: [database] } = await admin.query<{ name: string }>('SELECT current_database() AS name');
+  if (!/^xsy_family_memory_[0-9a-f]{32}$/.test(database?.name ?? '')) {
+    throw new Error('A1001 producer grants require a disposable Family Memory test database');
+  }
+  const { rows: [partition] } = await admin.query<{ table_name: string }>(
+    "SELECT table_name FROM pgboss.queue WHERE name = 'family-memory-a1001' AND partition",
+  );
+  if (!partition || !/^j[0-9a-f]{56}$/.test(partition.table_name)) {
+    throw new Error('Missing the dedicated A1001 producer partition');
+  }
+  const client = await admin.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`
+      GRANT EXECUTE ON FUNCTION
+        app.prepare_family_memory_a1001_job(uuid, uuid, uuid, uuid, uuid, text, integer, jsonb),
+        app.family_memory_a1001_job_ok(jsonb, text),
+        app.family_memory_a1001_job_equivalent(jsonb, text)
+      TO xiaoshuyin_app
+    `);
+    // The stock pg-boss 12.40.0 send query inserts exactly these columns and
+    // needs SELECT only on the RETURNING id.
+    await client.query(`
+      GRANT INSERT (
+        id, name, data, priority, start_after, created_on, singleton_key, singleton_on,
+        group_id, group_tier, expire_seconds, deletion_seconds, keep_until, retry_limit,
+        retry_delay, retry_backoff, retry_delay_max, policy, dead_letter, heartbeat_seconds,
+        blocked, blocking, pending_dependencies, trace_context
+      ), SELECT (id) ON pgboss."${partition.table_name}" TO xiaoshuyin_app
+    `);
+    await client.query(
+      `INSERT INTO app.family_memory_a1001_technical_scopes
+        (family_id, case_id, actor_account_id, reporter_person_id, target_person_id)
+       VALUES ($1,$2,$3,$4,$5)`,
+      [scope.familyId, scope.caseId, scope.actorAccountId, scope.reporterPersonId, scope.targetPersonId],
+    );
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}

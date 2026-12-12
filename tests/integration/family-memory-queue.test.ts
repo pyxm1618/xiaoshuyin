@@ -5,13 +5,17 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CompleteDigitalUseNodeRequest, DigitalUseSceneResponse } from '@xiaoshuyin/contracts';
 import type { StoredSceneRef } from '@xiaoshuyin/domain';
 import { buildApp } from '../../apps/server/api/src/app.js';
-import type { SafetyDrizzleTx } from '../../apps/server/api/src/db/drizzle-tx.js';
-import { completeDigitalUseNodeResponse } from '../../apps/server/api/src/services/digital-use-node-response.js';
+import { produceA1001FamilyMemory } from '../../apps/server/api/src/db/family-memory-queue.js';
+import { admitFamilyMemoryFromA1001, readFamilyMemoryProjection } from '../../apps/server/api/src/services/family-memory.js';
+import { authorizeFamilyMemoryA1001Producer, publishFamilyMemoryTechnicalPolicy } from '../support/family-memory-technical-scope.js';
+import { withDrizzleRlsTransaction, type SafetyDrizzleTx } from '../../apps/server/api/src/db/drizzle-tx.js';
+import { completeDigitalUseNodeResponse, type A1001CompletionSource as CompletionSource } from '../../apps/server/api/src/services/digital-use-node-response.js';
 import { auth, commandHeaders } from '../setup/api.js';
 import { createAdminPool } from '../setup/db.js';
 import { createFamilyMemoryTestDatabase } from '../setup/family-memory-database.js';
 import {
   a1001ResponseForTest,
+  unresolvedA1001ResponseForTest,
   getScene,
   prepareA1001OwnerScene,
   type PreparedA1001OwnerScene,
@@ -142,17 +146,6 @@ async function makeA1001Command(
     nodeCode: 'A1001',
     idempotencyKey: randomUUID(),
   };
-}
-
-interface CompletionSource {
-  readonly familyId: string;
-  readonly caseId: string;
-  readonly actorAccountId: string;
-  readonly targetPersonId: string;
-  readonly eventId: string;
-  readonly scenePackageVersion: string;
-  readonly nodeRevision: number;
-  readonly outputRefs: readonly StoredSceneRef[];
 }
 
 async function readCompletionEvent(connection: pg.Pool | pg.PoolClient, eventId: string) {
@@ -321,4 +314,303 @@ it('W-02 re-reads the same A2001 after a first-answer save failure and advances 
   expect(DigitalUseSceneResponse.parse(
     await getScene(httpApp, fixture.manager.token, fixture.caseId)
   ).currentNode?.nodeCode).toBe('A2003');
+});
+
+const producerOptions = { a1001CompletionProducer: produceA1001FamilyMemory };
+
+function memoryRequest(fixture: PreparedA1001OwnerScene) {
+  return {
+    pool: appPool,
+    actor: { accountId: fixture.manager.accountId, personId: fixture.manager.personId },
+    authorizationHeader: `Bearer ${fixture.manager.token}`,
+    sessionSecret: process.env['SESSION_SECRET']!,
+    caseId: fixture.caseId,
+    targetPersonId: fixture.targetPersonId,
+  };
+}
+
+async function authorizeProducer(fixture: PreparedA1001OwnerScene) {
+  await authorizeFamilyMemoryA1001Producer(admin, {
+    familyId: fixture.familyId,
+    caseId: fixture.caseId,
+    actorAccountId: fixture.manager.accountId,
+    reporterPersonId: fixture.manager.personId,
+    targetPersonId: fixture.targetPersonId,
+  });
+}
+
+async function memoryJobs(caseId: string) {
+  const { rows } = await admin.query<{
+    id: string;
+    state: string;
+    data: { kind: string; eventId: string; assertionId: string };
+    xid: string;
+  }>(`SELECT j.id, j.state, j.data, j.xmin::text AS xid
+        FROM pgboss.job j JOIN case_events e ON e.id = (j.data->>'eventId')::uuid
+       WHERE j.name = 'family-memory-a1001' AND e.case_id = $1`, [caseId]);
+  return rows;
+}
+
+describe('A1001 dedicated pg-boss producer', () => {
+  it.each([
+    { path: 'initial false', impact: false, correction: false, destination: '01002' },
+    { path: 'initial true', impact: true, correction: false, destination: '01002' },
+    { path: 'ordinary correction', impact: false, correction: true, destination: 'A2001' },
+    { path: 'A2003 correction', impact: true, correction: true, destination: 'A2003' },
+  ])('commits $path with the source, audit, receipt and exact job in one transaction', async ({
+    path, impact, correction, destination,
+  }) => {
+    const label = `queue-${path.replaceAll(' ', '-')}`;
+    const fixture = correction ? await prepareCorrection(label, true) : await prepareScene(label, true);
+    await authorizeProducer(fixture);
+    if (correction) {
+      await admitFamilyMemoryFromA1001(memoryRequest(fixture));
+      expect((await readFamilyMemoryProjection(memoryRequest(fixture))).status).toBe('PRESENT');
+    }
+    const command = await makeA1001Command(fixture, a1001ResponseForTest(impact));
+    const result = await completeDigitalUseNodeResponse(appPool, command, {
+      a1001CompletionProducer: async (client, tx, source) => {
+        await produceA1001FamilyMemory(client, tx, source);
+        await produceA1001FamilyMemory(client, tx, source);
+        expect(await memoryJobs(fixture.caseId)).toEqual([]);
+      },
+    });
+    expect(result.currentNode?.nodeCode).toBe(destination);
+    const jobs = await memoryJobs(fixture.caseId);
+    expect(jobs).toHaveLength(1);
+    const job = jobs[0]!;
+    expect(job.state).toBe('created');
+    expect(job.data).toEqual({
+      kind: correction ? 'REBUILD' : 'EXTRACT',
+      eventId: expect.any(String),
+      assertionId: expect.any(String),
+    });
+    const event = await readCompletionEvent(admin, job.data.eventId);
+    expect(event?.metadata).toMatchObject({ nodeCode: 'A1001', nodeRevision: command.expectedNodeRevision + 1 });
+    expect(event?.metadata.outputRefs).toContainEqual({ type: 'ASSERTION', id: job.data.assertionId });
+    const { rows: [persisted] } = await admin.query(
+      `SELECT a.xmin::text AS assertion_xid, a.content, a.supersedes_id,
+              audit.xmin::text AS audit_xid, receipt.xmin::text AS receipt_xid
+         FROM assertions a
+         JOIN business_audit_events audit ON audit.resource_id = a.case_id
+          AND audit.event_type = 'DIGITAL_USE_NODE_COMPLETED'
+          AND audit.metadata->>'nodeCode' = 'A1001'
+          AND audit.metadata->'nodeRevision' = to_jsonb($2::integer)
+         JOIN idempotency_keys receipt ON receipt.actor_account_id = audit.actor_account_id
+          AND receipt.command_type = 'DIGITAL_USE_NODE_RESPONSE'
+          AND receipt.idempotency_key = $3
+        WHERE a.id = $1`,
+      [job.data.assertionId, event?.metadata.nodeRevision, command.idempotencyKey],
+    );
+    expect(persisted).toMatchObject({
+      assertion_xid: job.xid,
+      audit_xid: job.xid,
+      receipt_xid: job.xid,
+      supersedes_id: correction ? expect.any(String) : null,
+    });
+    expect(persisted.content).toMatch(/^DUA:v1:a1001\.impact\.sleep:/);
+    expect(JSON.parse(persisted.content.slice('DUA:v1:a1001.impact.sleep:'.length))).toEqual({ state: 'KNOWN', impacted: impact });
+    expect(event?.transaction_id).toBe(job.xid);
+    if (correction) {
+      const { rows } = await admin.query(
+        `SELECT m.state, m.xmin::text AS xid, l.source_id
+           FROM derived_memories m JOIN memory_source_links l USING (memory_id, version)
+          WHERE m.case_id = $1`, [fixture.caseId],
+      );
+      expect(rows).toEqual([{ state: 'INVALIDATED', xid: job.xid, source_id: persisted.supersedes_id }]);
+      expect((await readFamilyMemoryProjection(memoryRequest(fixture))).status).toBe('STALE');
+    }
+    await expect(completeDigitalUseNodeResponse(appPool, command, producerOptions)).resolves.toEqual(result);
+    expect(await memoryJobs(fixture.caseId)).toEqual(jobs);
+  });
+
+  it.each(['UNKNOWN', 'NOT_COLLECTED', 'DECLINED', 'NOT_APPLICABLE'])(
+    'does not enqueue %s without a dependent generation',
+    async (state) => {
+      const fixture = await prepareScene(`queue-empty-${state}`, true);
+      await authorizeProducer(fixture);
+      const command = await makeA1001Command(fixture, unresolvedA1001ResponseForTest(state));
+      await completeDigitalUseNodeResponse(appPool, command, producerOptions);
+      expect(await memoryJobs(fixture.caseId)).toEqual([]);
+    },
+  );
+
+  it('cleans up the exact predecessor for unknown sleep and preserves another Case generation', async () => {
+    const fixture = await prepareCorrection('queue-cleanup', true);
+    const unrelated = await prepareCorrection('queue-cleanup-unrelated', false);
+    await authorizeProducer(fixture);
+    await admitFamilyMemoryFromA1001(memoryRequest(fixture));
+    await admitFamilyMemoryFromA1001(memoryRequest(unrelated));
+    const command = await makeA1001Command(fixture, unresolvedA1001ResponseForTest('UNKNOWN'));
+    await completeDigitalUseNodeResponse(appPool, command, producerOptions);
+    expect(await memoryJobs(fixture.caseId)).toMatchObject([{ data: { kind: 'CLEANUP' } }]);
+    expect(await memoryJobs(unrelated.caseId)).toEqual([]);
+    expect((await admin.query(
+      'SELECT case_id, state FROM derived_memories WHERE case_id = ANY($1::uuid[])',
+      [[fixture.caseId, unrelated.caseId]],
+    )).rows).toEqual(expect.arrayContaining([
+      { case_id: fixture.caseId, state: 'INVALIDATED' },
+      { case_id: unrelated.caseId, state: 'CURRENT' },
+    ]));
+    expect((await readFamilyMemoryProjection(memoryRequest(unrelated))).status).toBe('PRESENT');
+  });
+});
+
+async function readCommandPersistence(fixture: PreparedA1001OwnerScene, key: string) {
+  const { rows: [snapshot] } = await admin.query(
+    `SELECT
+       (SELECT count(*)::int FROM assertions WHERE case_id = $1) AS assertions,
+       (SELECT count(*)::int FROM case_events WHERE case_id = $1) AS events,
+       (SELECT count(*)::int FROM business_audit_events WHERE resource_id = $1) AS audits,
+       (SELECT count(*)::int FROM idempotency_keys WHERE actor_account_id = $2 AND idempotency_key = $3) AS receipts,
+       (SELECT version FROM cases WHERE id = $1) AS case_version,
+       (SELECT jsonb_agg(jsonb_build_array(node_code, status, revision) ORDER BY node_code)
+          FROM scene_node_states WHERE case_id = $1) AS nodes`,
+    [fixture.caseId, fixture.manager.accountId, key],
+  );
+  return snapshot;
+}
+
+describe('A1001 queue failure boundaries', () => {
+  it.each(['invalidation', 'queue write', 'missing equivalent', 'private payload field'] as const)(
+    'rolls back the complete A2003 handoff on %s and retries with the original key',
+    async (boundary) => {
+      const fixture = await prepareCorrection(`queue-rollback-${boundary.replaceAll(' ', '-')}`, true);
+      await authorizeProducer(fixture);
+      await admitFamilyMemoryFromA1001(memoryRequest(fixture));
+      const command = await makeA1001Command(fixture, a1001ResponseForTest(true));
+      const before = await readCommandPersistence(fixture, command.idempotencyKey);
+      const { rows: [partition] } = await admin.query<{ table_name: string }>(
+        "SELECT table_name FROM pgboss.queue WHERE name = 'family-memory-a1001'",
+      );
+      expect(partition?.table_name).toMatch(/^j[0-9a-f]{56}$/);
+      const table = boundary === 'invalidation' ? 'public.derived_memories' : `pgboss."${partition!.table_name}"`;
+      const operation = boundary === 'invalidation' ? 'UPDATE' : 'INSERT';
+      const triggerEffects = {
+        invalidation: "RAISE EXCEPTION 'test rejected A1001 write';",
+        'queue write': "RAISE EXCEPTION 'test rejected A1001 write';",
+        'missing equivalent': 'RETURN NULL;',
+        'private payload field': `NEW.data := NEW.data || '{"private":"synthetic text"}'::jsonb; RETURN NEW;`,
+      };
+      const effect = triggerEffects[boundary];
+      await admin.query(`CREATE FUNCTION app.test_reject_a1001_write() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN ${effect} END $$`);
+      try {
+        await admin.query(`CREATE TRIGGER test_reject_a1001_write BEFORE ${operation} ON ${table}
+          FOR EACH ROW EXECUTE FUNCTION app.test_reject_a1001_write()`);
+        try {
+          const expected = boundary === 'missing equivalent' ? 'FAMILY_MEMORY_A1001_JOB_NOT_EQUIVALENT' : 'test rejected A1001 write';
+          const operationResult = completeDigitalUseNodeResponse(appPool, command, producerOptions);
+          if (boundary === 'queue write') {
+            await expect(operationResult).rejects.toMatchObject({ cause: { message: expected } });
+          } else if (boundary === 'private payload field') {
+            await expect(operationResult).rejects.toMatchObject({ cause: { code: '42501' } });
+          } else {
+            await expect(operationResult).rejects.toThrow(expected);
+          }
+          expect(await readCommandPersistence(fixture, command.idempotencyKey)).toEqual(before);
+          expect(await memoryJobs(fixture.caseId)).toEqual([]);
+          expect((await readFamilyMemoryProjection(memoryRequest(fixture))).status).toBe('PRESENT');
+        } finally {
+          await admin.query(`DROP TRIGGER test_reject_a1001_write ON ${table}`);
+        }
+      } finally {
+        await admin.query('DROP FUNCTION app.test_reject_a1001_write()');
+      }
+      const retry = await completeDigitalUseNodeResponse(appPool, command, producerOptions);
+      expect(retry.currentNode?.nodeCode).toBe('A2003');
+      expect(await memoryJobs(fixture.caseId)).toMatchObject([{ data: { kind: 'REBUILD' } }]);
+      const committed = await readCommandPersistence(fixture, command.idempotencyKey);
+      expect(committed.receipts).toBe(1);
+
+      const [job] = await memoryJobs(fixture.caseId);
+      await admin.query("UPDATE pgboss.job SET state = 'failed' WHERE name = 'family-memory-a1001' AND id = $1", [job?.id]);
+      await expect(completeDigitalUseNodeResponse(appPool, command, producerOptions)).resolves.toEqual(retry);
+      expect(await memoryJobs(fixture.caseId)).toMatchObject([{ state: 'failed' }]);
+      expect(await readCommandPersistence(fixture, command.idempotencyKey)).toEqual(committed);
+    },
+  );
+});
+
+it('continues default HTTP and unscoped command execution when the Memory queue cannot insert', async () => {
+  const ordinary = await prepareScene('queue-default', true);
+  const unscoped = await prepareScene('queue-unscoped');
+  const { rows: [partition] } = await admin.query<{ table_name: string }>(
+    "SELECT table_name FROM pgboss.queue WHERE name = 'family-memory-a1001'",
+  );
+  expect(partition?.table_name).toMatch(/^j[0-9a-f]{56}$/);
+  const table = `pgboss."${partition!.table_name}"`;
+  await admin.query(`CREATE FUNCTION app.test_stop_a1001_queue() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN RAISE EXCEPTION 'isolated queue unavailable'; END $$`);
+  try {
+    await admin.query(`CREATE TRIGGER test_stop_a1001_queue BEFORE INSERT ON ${table}
+      FOR EACH ROW EXECUTE FUNCTION app.test_stop_a1001_queue()`);
+    try {
+      expect((await respondOverHttp(ordinary, 'A1001', a1001ResponseForTest(true))).currentNode?.nodeCode).toBe('01002');
+      const command = await makeA1001Command(unscoped, a1001ResponseForTest(true));
+      expect((await completeDigitalUseNodeResponse(appPool, command, producerOptions)).currentNode?.nodeCode).toBe('01002');
+      expect(await memoryJobs(ordinary.caseId)).toEqual([]);
+      expect(await memoryJobs(unscoped.caseId)).toEqual([]);
+    } finally {
+      await admin.query(`DROP TRIGGER test_stop_a1001_queue ON ${table}`);
+    }
+  } finally {
+    await admin.query('DROP FUNCTION app.test_stop_a1001_queue()');
+  }
+});
+
+it('serializes concurrent receipt reuse and rejects an old producer input after technical authorization ends', async () => {
+  const fixture = await prepareScene('queue-concurrent', true);
+  await authorizeProducer(fixture);
+  const command = await makeA1001Command(fixture, a1001ResponseForTest(true));
+  const observed: CompletionSource[] = [];
+  const options = {
+    a1001CompletionProducer: async (client: pg.PoolClient, tx: SafetyDrizzleTx, source: CompletionSource) => {
+      await produceA1001FamilyMemory(client, tx, source);
+      observed.push(source);
+    },
+  };
+  const [successful, replay] = await Promise.all([
+    completeDigitalUseNodeResponse(appPool, command, options),
+    completeDigitalUseNodeResponse(appPool, command, options),
+  ]);
+  expect(replay).toEqual(successful);
+  expect(observed).toHaveLength(1);
+  const [source] = observed;
+  const jobs = await memoryJobs(fixture.caseId);
+  expect(jobs).toHaveLength(1);
+  await admitFamilyMemoryFromA1001(memoryRequest(fixture));
+  expect((await readFamilyMemoryProjection(memoryRequest(fixture))).status).toBe('PRESENT');
+
+  await publishFamilyMemoryTechnicalPolicy(migrator, {
+    policyOverrides: { generatedContentLabelRule: 'REQUIRED' },
+  });
+  await expect(readFamilyMemoryProjection(memoryRequest(fixture))).rejects.toMatchObject({
+    code: 'FAMILY_MEMORY_POLICY_BLOCKED',
+  });
+  await expect(admitFamilyMemoryFromA1001(memoryRequest(fixture))).rejects.toMatchObject({
+    code: 'FAMILY_MEMORY_POLICY_BLOCKED',
+  });
+  await expect(completeDigitalUseNodeResponse(appPool, command, options)).resolves.toEqual(successful);
+  await expect(withDrizzleRlsTransaction(appPool, {
+    accountId: fixture.manager.accountId, personId: fixture.manager.personId,
+    familyId: fixture.familyId, purpose: 'FAMILY_MANAGEMENT',
+  }, (tx, client) => produceA1001FamilyMemory(client, tx, source!))).rejects.toMatchObject({ code: 'P0002' });
+  expect(await memoryJobs(fixture.caseId)).toEqual(jobs);
+});
+
+it('keeps a Safety-held A1001 out of the producer even in an authorized technical scope', async () => {
+  const fixture = await prepareScene('queue-held', true);
+  await authorizeProducer(fixture);
+  const command = await makeA1001Command(fixture, a1001ResponseForTest(true));
+  await admin.query("UPDATE cases SET status = 'SAFETY_HOLD' WHERE id = $1", [fixture.caseId]);
+  let producerCalls = 0;
+  await expect(completeDigitalUseNodeResponse(appPool, command, {
+    a1001CompletionProducer: async (client, tx, source) => {
+      producerCalls++;
+      await produceA1001FamilyMemory(client, tx, source);
+    },
+  })).rejects.toMatchObject({ code: 'SAFETY_HOLD_BLOCKED' });
+  expect(producerCalls).toBe(0);
+  expect(await memoryJobs(fixture.caseId)).toEqual([]);
 });
