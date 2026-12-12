@@ -1924,6 +1924,10 @@
     ["Evidence Core schema (T012)","recorded_at is server-owned (NOT NULL DEFAULT now) on all three tables"],
     ["Evidence Core schema (T012)","source_kind reuses the Slice 1 provenance_source enum (no second taxonomy)"]
   ] },
+  "tests/db/family-memory-queue.test.ts": { "sourceSha256": "007ff1a6ab30c48df19910af017a81c5cc4650ef04897a335d86b1cbdf2003b4", "cases": [
+    ["A1001 Memory queue installation","grants only the isolated partition INSERT and RETURNING id, with no caller-supplied job outside scope"],
+    ["A1001 Memory queue installation","provisions a dedicated queue and leaves its partition inaccessible to the default producer"]
+  ] },
   "tests/db/family-memory.test.ts": { "sourceSha256": "acb49142c361f8c218e584d942559eab3750f038cc0639c7881da5986f061dd0", "cases": [
     ["Slice 34 Group A — concurrency and version consistency","admits exactly one generation and rejects a stale expected version"],
     ["Slice 34 Group A — concurrency and version consistency","serializes concurrent admissions behind the real owner lock order"],
@@ -2149,7 +2153,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "36d7f27762238aa2c2bc9aaad322cb91f01cea1bd750cbfa215715a084a270a6", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "9908423b5708538070961d73c1a88083874a10983bcae2a6d87f66ce5bfc01fe", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
@@ -2267,7 +2271,7 @@
     ["Slice 19 real PostgreSQL 18 + pgvector readiness","rejects invalid vector dimensions in the real database"],
     ["Slice 19 real PostgreSQL 18 + pgvector readiness","uses PostgreSQL major 18 with the exact installed pgvector version"]
   ] },
-  "tests/db/phase4-caregiver-checkin-storage.test.ts": { "sourceSha256": "a69bf15afc24c86987f95620e5eb4f0a670a77e62accab79b197875a4eb98c3c", "cases": [
+  "tests/db/phase4-caregiver-checkin-storage.test.ts": { "sourceSha256": "fb6324c3fa4ffd1818672d9c409463b4214b03dc8d6aef4679511dbb169ff441", "cases": [
     ["Phase 4 caregiver Checkin storage","binds authors and optional Tasks to the exact PlanVersion, Case and Family"],
     ["Phase 4 caregiver Checkin storage","clones the Safety insert fence to the actual PG18 dedicated queue partition"],
     ["Phase 4 caregiver Checkin storage","closes raw writer, private Safety consumers, credentials and role escape"],
@@ -4945,6 +4949,30 @@
     ["Slice 34 Group A — SQL reader policy currentness","lock distinguishes a current result, an empty result and policy denial"],
     ["Slice 34 Group A — SQL reader policy currentness","refuses to release a locked result after the policy that authorized the read expires"],
     ["Slice 34 Group A — policy cutoff versus row-lock wait","refuses a purge whose row lock wait crosses the technical policy cutoff"]
+  ] },
+  "tests/integration/family-memory-queue.test.ts": { "sourceSha256": "59342895f7ad783d01c6f336b4bb6357b6201007dfe24f99783816ec44242016", "cases": [
+    ["A1001 authorization at transaction settlement","rolls back when the original policy expires after receipt insertion with a allowed successor"],
+    ["A1001 authorization at transaction settlement","rolls back when the original policy expires after receipt insertion with a blocked"],
+    ["A1001 completion source shared with the queue transaction","supplies the persisted event and output refs for 'A2003 correction'"],
+    ["A1001 completion source shared with the queue transaction","supplies the persisted event and output refs for 'initial'"],
+    ["A1001 completion source shared with the queue transaction","supplies the persisted event and output refs for 'ordinary correction'"],
+    ["A1001 dedicated pg-boss producer","cleans up the exact predecessor for unknown sleep and preserves another Case generation"],
+    ["A1001 dedicated pg-boss producer","commits 'A2003 correction' with the source, audit, receipt and exact job in one transaction"],
+    ["A1001 dedicated pg-boss producer","commits 'initial false' with the source, audit, receipt and exact job in one transaction"],
+    ["A1001 dedicated pg-boss producer","commits 'initial true' with the source, audit, receipt and exact job in one transaction"],
+    ["A1001 dedicated pg-boss producer","commits 'ordinary correction' with the source, audit, receipt and exact job in one transaction"],
+    ["A1001 dedicated pg-boss producer","does not enqueue DECLINED without a dependent generation"],
+    ["A1001 dedicated pg-boss producer","does not enqueue NOT_APPLICABLE without a dependent generation"],
+    ["A1001 dedicated pg-boss producer","does not enqueue NOT_COLLECTED without a dependent generation"],
+    ["A1001 dedicated pg-boss producer","does not enqueue UNKNOWN without a dependent generation"],
+    ["A1001 queue failure boundaries","rolls back the complete A2003 handoff on invalidation and retries with the original key"],
+    ["A1001 queue failure boundaries","rolls back the complete A2003 handoff on missing equivalent and retries with the original key"],
+    ["A1001 queue failure boundaries","rolls back the complete A2003 handoff on private payload field and retries with the original key"],
+    ["A1001 queue failure boundaries","rolls back the complete A2003 handoff on queue write and retries with the original key"],
+    ["W-02 re-reads the same A2001 after a first-answer save failure and advances only on explicit caregiver intent"],
+    ["continues default HTTP and unscoped command execution when the Memory queue cannot insert"],
+    ["keeps a Safety-held A1001 out of the producer even in an authorized technical scope"],
+    ["serializes concurrent receipt reuse and rejects an old producer input after technical authorization ends"]
   ] },
   "tests/integration/family-memory.test.ts": { "sourceSha256": "7998ae796641fb63685949179705f99da1c030c5887f781b606d8ed61f73a86a", "cases": [
     ["Slice 34 Group A — real A1001 owner source","advances the same Memory to the next generation after a lawful A1001 correction"],
