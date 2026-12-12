@@ -5554,7 +5554,7 @@
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","aligns the child confirmation query and optional Case version with the live route schema"]
   ] },
-  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "31982ad33dc88bb7f3f807919858fb559b6b23544d269440a0ce07092c1020db", "cases": [
+  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "38828f335d333654848792735e3556c76143adaabb250263c3eef00cf179d55a", "cases": [
     ["007 timestamp pattern integrity (S7-II-M02)","accepts a real success timestamp in both schemas"],
     ["007 timestamp pattern integrity (S7-II-M02)","detects a drifted pattern as non-equivalent"],
     ["007 timestamp pattern integrity (S7-II-M02)","drops pattern by default and keeps it with keepPatterns"],
@@ -5562,6 +5562,7 @@
     ["007 timestamp pattern integrity (S7-II-M02)","frozen and generated timestamp pattern strings are identical"],
     ["007 timestamp pattern integrity (S7-II-M02)","never exempts an unregistered offset-aware lookalike from the old timestamp check"],
     ["007 timestamp pattern integrity (S7-II-M02)","rejects invalid timestamps in both schemas"],
+    ["A2001 source choice UTC second timestamps","checks the frozen exact recordedAt branches and non-null nextCursor individually"],
     ["Caregiver COMPLETE nextReview.dueAt timestamp patterns","keeps OPEN and completed history timestamps UTC-only"],
     ["Caregiver COMPLETE nextReview.dueAt timestamp patterns","preserves the frozen offset-aware calendar pattern in both CONTINUE request projections"],
     ["Caregiver RESUME_PLAN nextReview.dueAt timestamp pattern","preserves the frozen offset-aware pattern on the component and the public POST request branch"],
