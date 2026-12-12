@@ -4405,12 +4405,14 @@
     ["gates protected 059 confirmation behind the finite bridge, checks expiry & DB clock skew, and proves two-winner concurrency with zero writes"],
     ["serves GET /api/v1/cases/:id/goals/current with strict disclosure, NEEDS_REVIEW preservation, old-F binding separation, no HEAD, and zero business writes"]
   ] },
-  "tests/integration/data-requests.test.ts": { "sourceSha256": "802b7914825591896af864cf4cca0d0c7037fc5ae83c78ac73f0a1675f840b31", "cases": [
+  "tests/integration/data-requests.test.ts": { "sourceSha256": "0dae899a2124ab6d5035fad89917a0b159c8a4cdefc1d45a52ebd1582c523c54", "cases": [
     ["accepts a persisted A2001 answer and reads the exact PENDING receipt from a new session without old identifiers"],
     ["converges simultaneous retries and independent keys and validates scope before replay or conflict"],
+    ["discloses whole UTC-second groups, including historic visits, before the 50-group cutoff"],
     ["enforces receipt isolation and purpose boundaries in PostgreSQL without application query filters"],
     ["keeps ordinary query behavior and hides other requests, even from a same-family adult"],
     ["preserves existing rights receipts across Case state and access changes but rejects revoked sessions and ineligible profiles"],
+    ["recovers a real historical A2001 source after logout without carrying any old message reference"],
     ["rolls back the request, protected audit and key together when settlement fails, and permits a valid retry"],
     ["uses an accurate account-scoped pagination cursor and never queries receipts on default identity reads"]
   ] },
@@ -5573,7 +5575,7 @@
     ["OpenAPI semantic normalizer (T097)","keeps const-only, nullable+const and a true null union pairwise distinct"],
     ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "96d15b7e02cec3da65c7a8121fb7c5346bb6e68f5172f2839cc26cb9834f895d", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "09ed0ebd1662454689b9e4d5060ab5e1c24903be453650f1ac2e9fe0f12a4a24", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],

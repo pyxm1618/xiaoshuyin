@@ -98,14 +98,23 @@ async function firstAnswerFixture() {
   await respond('01002', { state: 'KNOWN', selections: ['A'] });
   await respond('01003', { state: 'KNOWN', selection: 'A' });
   expect(scene.currentNode.nodeCode).toBe('A2001');
-  const node = await http('GET', `${casePath}/scene/nodes/A2001`, auth(parent.token));
-  expect(node.statusCode).toBe(200);
-  const answer = await http('POST', `${casePath}/messages`, commandHeaders(parent.token, 's38-first-answer'), {
-    mode: 'DIALOGUE', content: 'I need time to consider.', firstAnswerChallenge: node.json().content.firstAnswerChallenge,
-  });
-  expect(answer.statusCode).toBe(201);
-  expect(answer.json()).toMatchObject({ message_id: expect.any(String), persisted: true, state: 'FAILED' });
-  return { code, parent, caseId, familyId: family.json().id, messageId: answer.json().message_id, targetPersonId };
+  const saveA2001Answer = async () => {
+    const node = await http('GET', `${casePath}/scene/nodes/A2001`, auth(parent.token));
+    expect(node.statusCode).toBe(200);
+    const answer = await http('POST', `${casePath}/messages`, commandHeaders(parent.token, 's38-first-answer'), {
+      mode: 'DIALOGUE', content: 'I need time to consider.', firstAnswerChallenge: node.json().content.firstAnswerChallenge,
+    });
+    expect(answer.statusCode).toBe(201);
+    expect(answer.json()).toMatchObject({ message_id: expect.any(String), persisted: true, state: 'FAILED' });
+    return answer.json().message_id as string;
+  };
+  const messageId = await saveA2001Answer();
+  const saveAfterReentry = async () => {
+    await respond('01003', { state: 'KNOWN', selection: 'F' });
+    await respond('01003', { state: 'KNOWN', selection: 'A' });
+    return saveA2001Answer();
+  };
+  return { code, parent, caseId, familyId: family.json().id, messageId, targetPersonId, saveAfterReentry };
 }
 
 it('accepts a persisted A2001 answer and reads the exact PENDING receipt from a new session without old identifiers', async () => {
@@ -374,4 +383,99 @@ it('enforces receipt isolation and purpose boundaries in PostgreSQL without appl
   } finally {
     await executor.end();
   }
+});
+
+it('discloses whole UTC-second groups, including historic visits, before the 50-group cutoff', async () => {
+  const { parent, code, familyId, caseId, messageId, targetPersonId, saveAfterReentry } = await firstAnswerFixture();
+  const second = await saveAfterReentry();
+  const boundary = '2026-01-01T00:01:00Z';
+  await admin.query(`UPDATE dialogue_messages SET recorded_at = CASE WHEN id=$1
+    THEN $3::timestamptz + interval '100 milliseconds' ELSE $3::timestamptz + interval '900 milliseconds' END
+    WHERE id IN ($1,$2)`, [messageId, second, boundary]);
+  const { rows: [proof] } = await admin.query(`SELECT node_id, question_version, case_version FROM a2001_first_answer_links
+    WHERE message_id=$1`, [messageId]);
+  // The two tied boundary records above were both written through the real
+  // #399 endpoint. Additional rows exercise pagination and invalid evidence.
+  await admin.query(`WITH seeded AS (
+    INSERT INTO dialogue_messages(family_id,case_id,actor_account_id,source_person_id,content,recorded_at)
+    SELECT $1::uuid,$2::uuid,$3::uuid,$4::uuid,'synthetic source pagination fixture', $8::timestamptz + make_interval(secs => n)
+    FROM generate_series(-1,49) n WHERE n <> 0
+    UNION ALL SELECT $1,$2,$3,$4,'synthetic source without valid time','infinity'::timestamptz
+    RETURNING id
+  )
+  INSERT INTO a2001_first_answer_links(node_id,visit_id,caregiver_person_id,family_id,case_id,case_version,question_version,message_id)
+    SELECT $5,uuidv7(),$4,$1,$2,$6,$7,id FROM seeded`,
+    [familyId, caseId, parent.accountId, parent.personId, proof.node_id, proof.case_version, proof.question_version, boundary]);
+  const stranger = await login(client, randomUUID());
+  await admin.query(`WITH wrong_actor AS (
+    INSERT INTO dialogue_messages(family_id,case_id,actor_account_id,source_person_id,content,recorded_at)
+    VALUES ($1,$2,$3,$4,'synthetic mismatched account', $8::timestamptz + interval '1 second')
+    RETURNING id
+  )
+  INSERT INTO a2001_first_answer_links(node_id,visit_id,caregiver_person_id,family_id,case_id,case_version,question_version,message_id)
+    SELECT $5,uuidv7(),$4,$1,$2,$6,$7,id FROM wrong_actor`,
+    [familyId, caseId, stranger.accountId, parent.personId, proof.node_id, proof.case_version, proof.question_version, boundary]);
+  const snapshot = async () => (await admin.query(`SELECT
+    (SELECT md5(to_jsonb(c)::text) FROM cases c WHERE id=$1) AS cases,
+    (SELECT md5(jsonb_agg(m ORDER BY m.id)::text) FROM dialogue_messages m WHERE case_id=$1) AS messages,
+    (SELECT md5(jsonb_agg(n ORDER BY n.id)::text) FROM scene_node_states n WHERE case_id=$1) AS scene,
+    (SELECT count(*) FROM a2001_first_answer_links WHERE case_id=$1) AS links,
+    (SELECT md5(jsonb_agg(r ORDER BY r.id)::text) FROM ai_runs r WHERE case_id=$1) AS runs,
+    (SELECT count(*) FROM business_audit_events WHERE family_id=$2) AS audit,
+    (SELECT count(*) FROM data_requests WHERE case_id=$1) AS requests,
+    (SELECT count(*) FROM idempotency_keys WHERE actor_account_id=$3) AS receipts`,
+    [caseId, familyId, parent.accountId])).rows;
+  expect((await http('POST', '/api/v1/auth/logout', auth(parent.token))).statusCode).toBe(204);
+  const current = await login(client, code);
+  const path = `/api/v1/me?view=DATA_REQUEST_A2001_SOURCE_CHOICES&caseId=${caseId}`;
+  const before = await snapshot();
+  const first = await http('GET', path, auth(current.token));
+  expect(first.statusCode).toBe(200);
+  const page = first.json().dataRequestSourceChoices;
+  expect(page.items).toHaveLength(50);
+  expect(page.items.slice(0, 49).every((item: {state: string}) => item.state === 'SELECTABLE')).toBe(true);
+  expect(page.items[49]).toEqual({ state: 'UNIDENTIFIABLE', kind: 'A2001_FIRST_ANSWER', recordedAt: boundary });
+  expect(page.nextCursor).toBe(boundary);
+  expect(page.hasUnavailableSource).toBe(true);
+  expect(JSON.stringify(first.json())).not.toContain(messageId);
+  expect(JSON.stringify(first.json())).not.toContain(second);
+  const next = await http('GET', `${path}&cursor=${encodeURIComponent(page.nextCursor)}`, auth(current.token));
+  const last = next.json().dataRequestSourceChoices;
+  expect(last.items).toHaveLength(1);
+  expect(last.items[0]).toMatchObject({ state: 'SELECTABLE', recordedAt: '2026-01-01T00:00:59Z' });
+  expect(last.nextCursor).toBeNull();
+  expect((await http('GET', path, auth(parent.token))).statusCode).toBe(401);
+  expect((await http('GET', `${path}&cursor=0000-01-01T00%3A00%3A00Z`, auth(current.token))).statusCode).toBe(422);
+  expect((await http('GET', `${path}&extra=bad`, auth(current.token))).statusCode).toBe(422);
+  expect((await http('GET', path, auth(stranger.token))).statusCode).toBe(403);
+  expect(await snapshot()).toEqual(before);
+  await admin.query('UPDATE families SET created_by_person_id=$2 WHERE id=$1', [familyId, targetPersonId]);
+  const unavailable = await http('GET', path, auth(current.token));
+  expect(unavailable.statusCode).toBe(404);
+  expect((await submit(current.token, request(caseId, last.items[0].messageId))).statusCode).toBe(404);
+});
+
+it('recovers a real historical A2001 source after logout without carrying any old message reference', async () => {
+  const { parent, code, caseId, messageId } = await firstAnswerFixture();
+  const path = `/api/v1/me?view=DATA_REQUEST_A2001_SOURCE_CHOICES&caseId=${caseId}`;
+  expect((await http('POST', '/api/v1/auth/logout', auth(parent.token))).statusCode).toBe(204);
+  const current = await login(client, code);
+  const choices = await http('GET', path, auth(current.token));
+  expect(choices.statusCode).toBe(200);
+  expect(choices.headers.get('cache-control')).toBe('private, no-store');
+  const { rows } = await admin.query('SELECT recorded_at FROM dialogue_messages WHERE id=$1', [messageId]);
+  const recordedAt = `${rows[0].recorded_at.toISOString().slice(0, 19)}Z`;
+  expect(choices.json().dataRequestSourceChoices).toEqual({
+    items: [{ state: 'SELECTABLE', kind: 'A2001_FIRST_ANSWER', recordedAt, messageId }],
+    hasUnavailableSource: false, nextCursor: null,
+  });
+  const otherCase = await createCase(client, current.token, 'Case without A2001');
+  expect(otherCase.statusCode).toBe(201);
+  const empty = await http('GET', `/api/v1/me?view=DATA_REQUEST_A2001_SOURCE_CHOICES&caseId=${otherCase.json().id}`, auth(current.token));
+  expect(empty.statusCode).toBe(200);
+  expect(empty.json().dataRequestSourceChoices).toEqual({ items: [], hasUnavailableSource: false, nextCursor: null });
+  const [selected] = choices.json().dataRequestSourceChoices.items;
+  const accepted = await submit(current.token, request(caseId, selected.messageId));
+  expect(accepted.statusCode).toBe(201);
+  expect(accepted.json().statusAtSubmission).toBe('PENDING');
 });

@@ -15,7 +15,8 @@ import {
 import { z } from 'zod';
 import {
   CreateDataRequestBody, DataRequestCacheControl, DataRequestCursorQuery, DataRequestDetails, DataRequestId,
-  DataRequestKey, DataRequestReceipt, DataRequestReceiptItem, DataRequestView, MeWithDataRequestReceiptsResponse,
+  DataRequestKey, DataRequestReceipt, DataRequestReceiptItem, DataRequestSourceChoiceView, DataRequestView,
+  MeWithDataRequestReceiptsResponse, MeWithDataRequestSourceChoicesResponse,
 } from '../../../../packages/contracts/src/data-request-schemas.js';
 
 import {
@@ -254,6 +255,7 @@ export function buildOpenApiDocument() {
     .add(PersonSummary, { id: 'PersonSummary' })
     .add(DataRequestReceiptItem, { id: 'DataRequestReceiptItem' });
   const schemas: Record<string, JsonSchema> = {
+    MeWithDataRequestSourceChoicesResponse: toJsonSchema(MeWithDataRequestSourceChoicesResponse),
     CreateDataRequestBody: toJsonSchema(CreateDataRequestBody, undefined, 'input'),
     DataRequestReceiptItem: toJsonSchema(DataRequestReceiptItem),
     DataRequestReceipt: toJsonSchema(DataRequestReceipt),
@@ -518,15 +520,20 @@ export function buildOpenApiDocument() {
         operationId: 'getMe',
         security: [{ bearerAuth: [] }],
         parameters: [
-          { name: 'view', in: 'query', required: false, schema: toJsonSchema(DataRequestView) },
+          { name: 'view', in: 'query', required: false, schema: toJsonSchema(z.union([DataRequestView, DataRequestSourceChoiceView])) },
+          { name: 'caseId', in: 'query', required: false, schema: toJsonSchema(DataRequestId) },
           { name: 'cursor', in: 'query', required: false, schema: toJsonSchema(DataRequestCursorQuery) },
         ],
         responses: {
           '200': dataRightsResponse(jsonResponse('当前身份及按需回执', {
-            anyOf: [ref('MeResponse'), ref('MeWithDataRequestReceiptsResponse')],
+            anyOf: [
+              ref('MeResponse'), ref('MeWithDataRequestReceiptsResponse'), ref('MeWithDataRequestSourceChoicesResponse'),
+            ],
           }), false),
           '401': dataRightsResponse(errorResponse('`UNAUTHENTICATED`'), false),
           '403': dataRightsError(),
+          '404': dataRightsError(),
+          '409': dataRightsError(),
           '422': dataRightsError(),
           '500': dataRightsError(false),
         },

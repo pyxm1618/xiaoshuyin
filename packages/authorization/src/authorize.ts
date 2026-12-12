@@ -67,7 +67,7 @@ export type Action =
   | 'REFERRAL_STAFF_READ'
   | 'REFERRAL_RECORD_CONTACTED' | 'REFERRAL_RECORD_CONNECTED'
   | 'REFERRAL_MARK_UNREACHABLE'
-  | 'DATA_REQUEST_READ_SELF' | 'DATA_REQUEST_CREATE_SELF';
+  | 'DATA_REQUEST_READ_SELF' | 'DATA_REQUEST_CREATE_SELF' | 'DATA_REQUEST_SELECT_OWN_A2001_SOURCE';
 
 export type Purpose =
   | 'SELF_IDENTITY' | 'FAMILY_MANAGEMENT' | 'GUARDIAN_CONSENT'
@@ -79,7 +79,7 @@ export type Purpose =
   // Slice 35 technical selector for the narrow Staff Referral scope. It is not
   // a business Consent purpose and never composes with household context.
   | 'REFERRAL_EXCEPTION_SUPPORT'
-  | 'DATA_RIGHTS_SELF_READ' | 'DATA_RIGHTS_SELF_SUBMIT';
+  | 'DATA_RIGHTS_SELF_READ' | 'DATA_RIGHTS_SELF_SUBMIT' | 'DATA_RIGHTS_SELF_SOURCE_CHOICE';
 
 /**
  * Structured resource contract (authorization-and-rls.md §2.1).
@@ -279,7 +279,7 @@ export interface AuthInput {
 
 const REGISTERED_ACTIONS: Action[] = [
   'IDENTITY_SELF_READ', 'FAMILY_CREATE', 'FAMILY_READ',
-  'DATA_REQUEST_READ_SELF', 'DATA_REQUEST_CREATE_SELF',
+  'DATA_REQUEST_READ_SELF', 'DATA_REQUEST_CREATE_SELF', 'DATA_REQUEST_SELECT_OWN_A2001_SOURCE',
   'MEMBER_CREATE', 'MEMBER_UPDATE',
   'GUARDIAN_CONSENT_REQUEST', 'GUARDIAN_CONSENT_GRANT', 'GUARDIAN_CONSENT_REVOKE',
   'MINOR_PROCESSING',
@@ -307,7 +307,7 @@ const REGISTERED_ACTIONS: Action[] = [
 ];
 
 const REGISTERED_PURPOSES: Purpose[] = [
-  'DATA_RIGHTS_SELF_READ', 'DATA_RIGHTS_SELF_SUBMIT',
+  'DATA_RIGHTS_SELF_READ', 'DATA_RIGHTS_SELF_SUBMIT', 'DATA_RIGHTS_SELF_SOURCE_CHOICE',
   'SELF_IDENTITY', 'FAMILY_MANAGEMENT', 'GUARDIAN_CONSENT', 'PARTICIPATION', 'IDENTITY_BINDING',
   'PHONE_USE_CONTRACT', 'SAFETY_RESOLUTION',
   'PROFESSIONAL_KNOWLEDGE_CONSUMPTION',
@@ -896,8 +896,10 @@ export function authorize(input: AuthInput): Decision {
     const actorPersonId = input.actor.personId;
 
     // Data rights use current self qualification, independent of ordinary Case progress.
-    if (input.action === 'DATA_REQUEST_READ_SELF' || input.action === 'DATA_REQUEST_CREATE_SELF') {
-      const purpose = input.action === 'DATA_REQUEST_READ_SELF' ? 'DATA_RIGHTS_SELF_READ' : 'DATA_RIGHTS_SELF_SUBMIT';
+    if (input.action === 'DATA_REQUEST_READ_SELF' || input.action === 'DATA_REQUEST_CREATE_SELF' ||
+        input.action === 'DATA_REQUEST_SELECT_OWN_A2001_SOURCE') {
+      const purpose = input.action === 'DATA_REQUEST_READ_SELF' ? 'DATA_RIGHTS_SELF_READ' :
+        input.action === 'DATA_REQUEST_CREATE_SELF' ? 'DATA_RIGHTS_SELF_SUBMIT' : 'DATA_RIGHTS_SELF_SOURCE_CHOICE';
       if (input.purpose !== purpose) return deny('UNSUPPORTED_PURPOSE');
       if (input.case !== null || input.family !== null) return deny('UNSUPPORTED_DIMENSION');
       if (input.resource.type !== 'SELF' || input.resource.personId !== actorPersonId) return deny('NOT_FAMILY_MEMBER');

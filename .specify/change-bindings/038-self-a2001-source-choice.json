@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 2,
+  "changeId": "038-self-a2001-source-choice",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "038-data-rights-request-intake",
+      "specPath": "specs/038-data-rights-request-intake",
+      "implementationPaths": [
+        "apps/server/api/src/openapi-spec.ts",
+        "apps/server/api/src/routes/me.ts",
+        "apps/server/api/src/services/data-requests.ts",
+        "packages/authorization/src/authorize.ts",
+        "packages/contracts/src/data-request-schemas.ts",
+        "packages/domain/src/data-requests.ts",
+        "packages/generated/openapi.d.ts",
+        "packages/generated/openapi.json"
+      ]
+    }
+  ]
+}

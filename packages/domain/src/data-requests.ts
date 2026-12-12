@@ -81,3 +81,40 @@ export async function listSelfDataRequests(
 export async function setDataRequestReadContext(tx: pg.PoolClient, accountId: string): Promise<void> {
   await tx.query("SELECT app.set_identity_context($1, 'DATA_RIGHTS_SELF_READ')", [accountId]);
 }
+
+export async function listOwnA2001SourceChoices(
+  tx: pg.PoolClient, scope: Requester & { familyId: string; caseId: string }, cursor: string | null,
+) {
+  const { rows: [result] } = await tx.query<{ items: {
+    state: 'SELECTABLE' | 'UNIDENTIFIABLE'; kind: 'A2001_FIRST_ANSWER'; recordedAt: string; messageId?: string;
+  }[]; hasUnavailableSource: boolean }>(`
+    WITH owned AS MATERIALIZED (
+      SELECT m.id AS message_id,
+        CASE WHEN isfinite(m.recorded_at) AND m.recorded_at >= '0001-01-01 00:00:00 UTC'::timestamptz
+          AND m.recorded_at < '10000-01-01 00:00:00 UTC'::timestamptz
+          THEN date_trunc('second', m.recorded_at, 'UTC') END AS recorded_second,
+        coalesce(n.node_code = 'A2001' AND n.scene_package_version = 'v1'
+          AND l.question_version = 'digital-use-family-triage-content-v1', false) AS proven_type
+      FROM public.a2001_first_answer_links l
+      JOIN public.dialogue_messages m ON m.id = l.message_id AND m.case_id = l.case_id AND m.family_id = l.family_id
+      LEFT JOIN public.scene_node_states n ON n.id = l.node_id AND n.case_id = l.case_id AND n.family_id = l.family_id
+      WHERE l.family_id = $1 AND l.case_id = $2 AND l.caregiver_person_id = $3
+        AND m.actor_account_id = $4 AND m.source_person_id = $3
+    ), page AS (
+      SELECT recorded_second,
+        CASE WHEN count(*) = 1 AND bool_and(proven_type) THEN min(message_id::text) END AS selectable_id
+      FROM owned WHERE recorded_second IS NOT NULL
+      GROUP BY recorded_second HAVING bool_or(proven_type)
+        AND ($5::timestamptz IS NULL OR recorded_second < $5::timestamptz)
+      ORDER BY recorded_second DESC LIMIT 51
+    )
+    SELECT coalesce((SELECT jsonb_agg(
+      jsonb_build_object('state', CASE WHEN selectable_id IS NULL THEN 'UNIDENTIFIABLE' ELSE 'SELECTABLE' END,
+        'kind','A2001_FIRST_ANSWER', 'recordedAt', to_char(recorded_second AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'))
+      || CASE WHEN selectable_id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('messageId',selectable_id) END
+      ORDER BY recorded_second DESC) FROM page),'[]'::jsonb) AS items,
+      EXISTS (SELECT 1 FROM owned WHERE recorded_second IS NULL OR NOT proven_type) AS "hasUnavailableSource"
+  `, [scope.familyId, scope.caseId, scope.personId, scope.accountId, cursor]);
+  if (!result) throw new Error('DATA_REQUEST_SOURCE_CHOICES_PROJECTION_MISSING');
+  return result;
+}
