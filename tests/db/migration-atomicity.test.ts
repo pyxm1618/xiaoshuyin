@@ -198,6 +198,23 @@ const VOLUNTARY_PLAN_DEFINERS: typeof REVIEW_COMPLETION_DEFINERS = {
   'app.verify_caregiver_voluntary_decision': { signature: 'text, text, bytea, text', result_type: 'jsonb', appExecute: false, volatility: 'v' },
 };
 
+const familyAllianceAssertionBodiesMigration = '094_family_alliance_assertion_bodies.sql';
+const FAMILY_ALLIANCE_ASSERTION_DEFINERS = {
+  'app.family_alliance_assertion_completion': {
+    signature: '', result_type: 'trigger', volatility: 'v', appExecute: false,
+  },
+  'app.family_alliance_assertion_has_completion': {
+    signature: 'uuid, uuid, uuid, uuid, text', result_type: 'boolean', volatility: 's', appExecute: true,
+  },
+  'app.read_family_alliance_assertion_body': {
+    signature: 'uuid, uuid, uuid, uuid, uuid, text', result_type: 'text', volatility: 's', appExecute: true,
+  },
+  'app.write_family_alliance_assertion': {
+    signature: 'uuid, uuid, uuid, uuid, text, uuid, provenance_source, uuid, assertion_kind, uuid, evidence_time_state, timestamp with time zone, timestamp with time zone, timestamp with time zone, evidence_confirmation_status, uuid, text',
+    result_type: 'TABLE(id uuid, recorded_at timestamp with time zone)', volatility: 'v', appExecute: true,
+  },
+} satisfies Record<string, Pick<SecurityDefinerRow, 'signature' | 'result_type' | 'volatility'> & { appExecute: boolean }>;
+
 const currentConfirmedReturnMigration = '088_phase4_caregiver_current_confirmed_return.sql';
 const currentConfirmedReturnReader = 'app.read_caregiver_current_confirmed_return';
 
@@ -483,6 +500,16 @@ async function assertFinding15SecurityDefinerPosture(
     expectedDefiners[currentConfirmedReturnReader] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
   }
 
+  const { rows: [{ applied: familyAllianceAssertionBodiesApplied }] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    [familyAllianceAssertionBodiesMigration],
+  );
+  if (familyAllianceAssertionBodiesApplied) {
+    for (const [name, { appExecute }] of Object.entries(FAMILY_ALLIANCE_ASSERTION_DEFINERS)) {
+      expectedDefiners[name] = { searchPath: 'pg_catalog, pg_temp', appExecute };
+    }
+  }
+
   const actualKeys = rows
     .map((row) => `${row.schema_name}.${row.proname}`)
     .sort();
@@ -491,6 +518,11 @@ async function assertFinding15SecurityDefinerPosture(
   for (const row of rows) {
     const key = `${row.schema_name}.${row.proname}`;
     const expected = expectedDefiners[key]!;
+    const familyAlliance = FAMILY_ALLIANCE_ASSERTION_DEFINERS[key as keyof typeof FAMILY_ALLIANCE_ASSERTION_DEFINERS];
+    if (familyAlliance) {
+      const { signature, result_type, volatility } = familyAlliance;
+      expect(row).toMatchObject({ signature, result_type, volatility });
+    }
     const review = REVIEW_DEFINERS[key];
     if (review) {
       expect(row).toMatchObject({
