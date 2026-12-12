@@ -9,7 +9,7 @@ import {
   type CaregiverPlanConfirmationRequest, type CaregiverPlanFeasibilityRequest, CaregiverPlanFeasibilityResponse,
   type CaregiverPlanVersion, CaregiverPlanVersionResponse,
   type CaregiverCheckin, CaregiverCheckinRequest, CaregiverCheckinReceipt,
-  CaregiverExecutionTaskCollection, CaregiverExecutionFollowupCollection, type CaregiverCurrentConfirmedReturn,
+  CaregiverExecutionTaskCollection, CaregiverCurrentPlanTasks, CaregiverExecutionFollowupCollection, type CaregiverCurrentConfirmedReturn, type CaregiverConfirmedReturnReviewEntry,
   CaregiverOpenReviewRequest, CaregiverReviewOpenView, CaregiverReviewCollection, CaregiverReviewSourceIndexEntry,
   CaregiverReviewPlanSnapshot, type CaregiverReviewSnapshot,
   CaregiverCompleteReviewRequest, CaregiverReviewCompletedView, CaregiverReviewVersionView,
@@ -32,9 +32,9 @@ import {
   type InterventionGateState,
 } from '@xiaoshuyin/domain';
 import { checkCaregiverPlanConfirmation, decideCaregiverPlanFeasibility, caregiverOwnsDraftBaseline, readExactCaregiverDraft, readCaregiverDraftSelection, latestCaregiverDraftVersion, writeCaregiverDraft,
-  readCaregiverExecution, readCaregiverFollowups, readCaregiverCurrentConfirmedReturn, resolveCaregiverFeedbackSources, writeCaregiverCheckin,
+  readActiveCaregiverPlanId, readCaregiverExecution, readCaregiverFollowups, readCaregiverCurrentConfirmedReturn, resolveCaregiverFeedbackSources, writeCaregiverCheckin,
   readCaregiverReviewSourceIndex, readCaregiverCaseReviews, writeCaregiverCaseReview,
-  readPendingCaregiverCaseReview, lockCaregiverReviewCompletion, writeCaregiverReviewCompletion,
+  readPendingCaregiverCaseReview, readCaregiverCaseReviewReservation, lockCaregiverReviewCompletion, writeCaregiverReviewCompletion,
   readCaregiverVoluntaryDecision, commitCaregiverVoluntaryDecision, readCaregiverResumedVersion, lockCaregiverVoluntaryDecision,
   decideCaregiverReviewCompletion,
   type CaregiverFeedbackSourceRef } from '../../../../../packages/domain/src/caregiver-action-plan.js';
@@ -1557,9 +1557,12 @@ async function readFeedbackCollection(client: pg.PoolClient, scope: DraftScope, 
   return collection;
 }
 
-async function requireFeedbackGoalDisclosure(client: pg.PoolClient, scope: DraftScope, plan: ExactCaregiverPlan) {
+async function requireFeedbackGoalDisclosure(client: pg.PoolClient, scope: DraftScope, plan: ExactCaregiverPlan,
+  requireCurrentConsent = false,
+) {
   const goal = await readAuthorizedDraftGoal(client, scope, { goalId: plan.goal_id, goalVersion: plan.goal_version });
   if (!goal) caseNotFound();
+  if (requireCurrentConsent) await reviewConsentDisclosure(client, goal.dependency_refs);
   await resolveCaregiverFeedbackSources(client, { ...scope, planVersionId: plan.id }, goal.baseline_refs, []);
 }
 
@@ -1633,23 +1636,54 @@ function planRelease(plan: ExactCaregiverPlan) {
   };
 }
 
+type CurrentPlanTasksInput = Omit<ExecutionReadInput, 'planVersionId'> & { view: 'CURRENT_CAREGIVER_PLAN' };
+
 export function listCaregiverPlanTasks(
-  pool: pg.Pool, input: ExecutionReadInput, protectiveFacts?: CaregiverProtectiveFactsResolver,
+  pool: pg.Pool, input: ExecutionReadInput | CurrentPlanTasksInput, protectiveFacts?: CaregiverProtectiveFactsResolver,
   protectedUseLedger?: ProtectedInterventionUseLedger,
 ) {
+  const currentView = 'view' in input;
   const read = (historical: boolean) => withCaregiverExecutionScope(pool, input, 'CASE_READ', async (client, scope, kase, sessionExpiresAt, protectedScope) => {
-    const plan = await readExactCaregiverDraft(client, { id: input.planVersionId, familyId: scope.familyId, ownerPersonId: scope.personId });
-    if (!plan || plan.case_id !== scope.caseId) caseNotFound();
-    const collection = await readFeedbackCollection(client, scope, plan.id);
-    await requireFeedbackGoalDisclosure(client, scope, plan);
-    const refs = collection.checkins.flatMap(report => report.sourceRefs);
-    await resolveCaregiverFeedbackSources(client, { ...scope, planVersionId: plan.id }, refs, collection.checkins);
-    const project = (current: boolean) => ({
-      caseVersion: kase.version,
-      collection: CaregiverExecutionTaskCollection.parse({ ...collection,
+    const unavailable = { caseVersion: kase.version, collection: { view: 'CURRENT_CAREGIVER_PLAN', state: 'UNAVAILABLE' } } as const;
+    if (currentView && (!kase.is_primary || kase.status !== 'OPEN' || kase.phase !== 'EXECUTION')) return unavailable;
+
+    const planVersionId = currentView ? await readActiveCaregiverPlanId(client, scope) : input.planVersionId;
+    if (!planVersionId) return unavailable;
+    const exact = { id: planVersionId, familyId: scope.familyId, ownerPersonId: scope.personId };
+    let plan: ExactCaregiverPlan;
+    let collection: ExecutionTasks;
+    try {
+      // For the current view, read under the execution reader's Plan, link
+      // and intervention locks before deciding that the located version is current.
+      const lockedCollection = currentView ? await readFeedbackCollection(client, scope, planVersionId) : undefined;
+      const exactPlan = await readExactCaregiverDraft(client, exact);
+      if (!exactPlan || exactPlan.case_id !== scope.caseId) caseNotFound();
+      if (currentView) {
+        if (exactPlan.status !== 'ACTIVE' || exactPlan.review_state !== 'CURRENT') return unavailable;
+        const validation = await readPlanValidation(client, exactPlan.id);
+        if (validation?.parent_confirmation?.actorPersonId !== scope.personId ||
+            validation.validation_result.answer !== 'CAN_EXECUTE' ||
+            validation.validation_result.outcome !== 'READY_TO_CONFIRM' ||
+            validation.validation_result.version !== exactPlan.version ||
+            validation.validation_result.contentHash !== exactPlan.content_hash) return unavailable;
+      }
+      plan = exactPlan;
+      collection = lockedCollection ?? await readFeedbackCollection(client, scope, plan.id);
+      await requireFeedbackGoalDisclosure(client, scope, plan, currentView);
+      const refs = collection.checkins.flatMap(report => report.sourceRefs);
+      await resolveCaregiverFeedbackSources(client, { ...scope, planVersionId: plan.id }, refs, collection.checkins);
+    } catch (error) {
+      if (currentView && (error as { code?: unknown } | null)?.code === 'CASE_NOT_FOUND') return unavailable;
+      throw error;
+    }
+    const project = (current: boolean) => {
+      const tasks = CaregiverExecutionTaskCollection.parse({ ...collection,
         items: collection.items.map(task => ({ ...task, reviewState: current ? task.reviewState : 'NEEDS_REVIEW' })),
-      }),
-    });
+      });
+      return { caseVersion: kase.version, collection: currentView
+        ? CaregiverCurrentPlanTasks.parse({ ...tasks, view: input.view, state: 'AVAILABLE' })
+        : tasks };
+    };
     if (historical) {
       if (!await draftDeadlineIsCurrent(client, sessionExpiresAt)) throwUnauthenticated();
       return project(false);
@@ -1973,15 +2007,27 @@ const confirmedReturnCandidate = z.strictObject({
 });
 
 export function readCurrentConfirmedCaregiverReturn(
-  pool: pg.Pool, input: Pick<ExecutionReadInput, 'actor' | 'session' | 'caseId'>,
+  pool: pg.Pool, input: Pick<ExecutionReadInput, 'actor' | 'session' | 'caseId'> & {
+    view: 'CURRENT_CONFIRMED_RETURN' | 'CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY';
+  },
 ) {
   return withCaregiverExecutionScope(pool, input, 'CASE_READ', async (client, scope, kase, sessionExpiresAt) => {
     const row = await readCaregiverCurrentConfirmedReturn(client, scope.caseId);
     if (!row) caseNotFound();
-    const view = 'CURRENT_CONFIRMED_RETURN' as const;
+    const { view } = input;
     const unavailable = { caseVersion: kase.version, collection: { view, state: 'UNAVAILABLE' } } as const;
     if (row.candidate === null) return unavailable;
     const { planVersionId, reviewId, state, dueAt, timezone } = confirmedReturnCandidate.parse(row.candidate);
+    if (view === 'CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY') {
+      if (state !== 'SCHEDULED' || !kase.is_primary || kase.status !== 'OPEN' || kase.phase !== 'EXECUTION') return unavailable;
+      try {
+        await requireFamilyAction(client, { ...scope, action: 'CASE_OPEN_REVIEW', purpose: 'FAMILY_MANAGEMENT',
+          resource: { type: 'CASE', familyId: scope.familyId, caseId: scope.caseId } });
+      } catch (error) {
+        if (isKnownAuthorizationDenial(error)) return unavailable;
+        throw error;
+      }
+    }
     try {
       const plan = await readExactCaregiverDraft(client, { id: planVersionId, familyId: scope.familyId, ownerPersonId: scope.personId });
       if (!plan || plan.case_id !== scope.caseId) return unavailable;
@@ -1997,6 +2043,17 @@ export function readCurrentConfirmedCaregiverReturn(
     } catch (error) {
       if ((error as { code?: unknown } | null)?.code === 'CASE_NOT_FOUND') return unavailable;
       throw error;
+    }
+    if (view === 'CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY') {
+      const exact = { actor: input.actor, session: input.session, caseId: input.caseId, planVersionId };
+      const pendingRead = await reviewEnvelope(client, scope, exact, kase.version, sessionExpiresAt,
+        'CASE_READ', reviewReadRequest(scope, exact));
+      if (await readCaregiverCaseReviewReservation(client, pendingRead.commit).catch(translateReviewError) !== 'NONE') return unavailable;
+      if (!await draftDeadlineIsCurrent(client, pendingRead.expiresAt)) draftConflict('REVIEW_BASIS_MISMATCH');
+      const collection: z.infer<typeof CaregiverConfirmedReturnReviewEntry> = {
+        view, state: 'SCHEDULED', dueAt, timezone, trackingMode: 'USER_INITIATED_RETURN', planVersionId,
+      };
+      return { caseVersion: kase.version, collection };
     }
     const collection: z.infer<typeof CaregiverCurrentConfirmedReturn> = {
       view, state, dueAt, timezone, trackingMode: 'USER_INITIATED_RETURN',

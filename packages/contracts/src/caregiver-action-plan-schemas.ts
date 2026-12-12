@@ -244,6 +244,12 @@ export const CaregiverExecutionTaskCollection = z.strictObject({
   items: z.array(CaregiverExecutionTaskView),
   checkins: z.array(CaregiverCheckinView),
 });
+const currentCaregiverPlanView = z.literal('CURRENT_CAREGIVER_PLAN');
+export const CaregiverCurrentPlanTasks = z.union([
+  z.strictObject({ view: currentCaregiverPlanView, state: z.literal('UNAVAILABLE') }),
+  CaregiverExecutionTaskCollection.extend({ view: currentCaregiverPlanView, state: z.literal('AVAILABLE') }),
+]);
+
 const CaregiverExecutionFollowupView = z.strictObject({
   id: commandUuid,
   planVersionId: commandUuid,
@@ -267,6 +273,19 @@ export const CaregiverCurrentConfirmedReturn = z.union([
     dueAt: z.iso.datetime({ precision: 6 }),
     timezone: z.string().min(1),
     trackingMode: z.literal('USER_INITIATED_RETURN'),
+  }),
+]);
+
+const confirmedReturnReviewEntryView = z.literal('CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY');
+export const CaregiverConfirmedReturnReviewEntry = z.union([
+  z.strictObject({ view: confirmedReturnReviewEntryView, state: z.literal('UNAVAILABLE') }),
+  z.strictObject({
+    view: confirmedReturnReviewEntryView,
+    state: z.literal('SCHEDULED'),
+    dueAt: z.iso.datetime({ precision: 6 }),
+    timezone: z.string().min(1),
+    trackingMode: z.literal('USER_INITIATED_RETURN'),
+    planVersionId: commandUuid,
   }),
 ]);
 

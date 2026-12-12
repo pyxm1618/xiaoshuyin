@@ -30245,10 +30245,23 @@
         {
           "name": "planVersionId",
           "in": "query",
-          "required": true,
+          "required": false,
           "schema": {
             "$ref": "#/components/schemas/CaregiverFeedbackId"
-          }
+          },
+          "description": "Exact Plan version. Required when view is absent; forbidden when view is present."
+        },
+        {
+          "name": "view",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "CURRENT_CAREGIVER_PLAN"
+            ]
+          },
+          "description": "Current caregiver Plan with exact Tasks and feedback. Forbidden with planVersionId."
         }
       ],
       "get": {
@@ -30261,13 +30274,266 @@
             "bearerAuth": []
           }
         ],
+        "description": "Send exactly one of planVersionId and view. Repeated or unknown query parameters are invalid.",
         "responses": {
           "200": {
-            "description": "Exact materialized Tasks and original caregiver feedback",
+            "description": "Exact Tasks and caregiver feedback, or the current caregiver Plan",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CaregiverExecutionTaskCollection"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/CaregiverExecutionTaskCollection"
+                    },
+                    {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "view": {
+                              "type": "string",
+                              "const": "CURRENT_CAREGIVER_PLAN"
+                            },
+                            "state": {
+                              "type": "string",
+                              "const": "UNAVAILABLE"
+                            }
+                          },
+                          "required": [
+                            "view",
+                            "state"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "planVersionId": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            "items": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  "ownerPersonId": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  "action": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "pattern": "\\S"
+                                  },
+                                  "triggerOrCadence": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "pattern": "\\S"
+                                  },
+                                  "observationMethod": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "pattern": "\\S"
+                                  },
+                                  "supportOrBarrierPlan": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "pattern": "\\S"
+                                  },
+                                  "state": {
+                                    "type": "string",
+                                    "enum": [
+                                      "PENDING",
+                                      "IN_PROGRESS",
+                                      "PARTIAL",
+                                      "COMPLETED",
+                                      "NOT_EXECUTED",
+                                      "PAUSED",
+                                      "CANCELLED"
+                                    ]
+                                  },
+                                  "reviewState": {
+                                    "type": "string",
+                                    "enum": [
+                                      "CURRENT",
+                                      "NEEDS_REVIEW"
+                                    ]
+                                  },
+                                  "dueAt": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "ownerPersonId",
+                                  "action",
+                                  "triggerOrCadence",
+                                  "observationMethod",
+                                  "supportOrBarrierPlan",
+                                  "state",
+                                  "reviewState"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "checkins": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "clientSubmissionId": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  "planVersionId": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  "taskId": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "format": "uuid",
+                                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "executionState": {
+                                    "type": "string",
+                                    "enum": [
+                                      "UNKNOWN",
+                                      "IN_PROGRESS",
+                                      "PARTIAL",
+                                      "COMPLETED",
+                                      "NOT_EXECUTED"
+                                    ]
+                                  },
+                                  "barriers": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "pattern": "\\S"
+                                    }
+                                  },
+                                  "observedChanges": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "pattern": "\\S"
+                                    }
+                                  },
+                                  "newConcerns": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "pattern": "\\S"
+                                    }
+                                  },
+                                  "sourceRefs": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "type": {
+                                          "type": "string",
+                                          "enum": [
+                                            "ASSERTION",
+                                            "OBSERVATION",
+                                            "DIALOGUE_MESSAGE",
+                                            "CHECKIN"
+                                          ]
+                                        },
+                                        "id": {
+                                          "type": "string",
+                                          "format": "uuid",
+                                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                        }
+                                      },
+                                      "required": [
+                                        "type",
+                                        "id"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "uniqueItems": true
+                                  },
+                                  "caseId": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  "id": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  "submittedByPersonId": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  "submittedAt": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                  }
+                                },
+                                "required": [
+                                  "clientSubmissionId",
+                                  "planVersionId",
+                                  "taskId",
+                                  "executionState",
+                                  "barriers",
+                                  "observedChanges",
+                                  "newConcerns",
+                                  "sourceRefs",
+                                  "caseId",
+                                  "id",
+                                  "submittedByPersonId",
+                                  "submittedAt"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "view": {
+                              "type": "string",
+                              "const": "CURRENT_CAREGIVER_PLAN"
+                            },
+                            "state": {
+                              "type": "string",
+                              "const": "AVAILABLE"
+                            }
+                          },
+                          "required": [
+                            "planVersionId",
+                            "items",
+                            "checkins",
+                            "view",
+                            "state"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  ]
                 }
               }
             },
@@ -30482,10 +30748,11 @@
           "schema": {
             "type": "string",
             "enum": [
-              "CURRENT_CONFIRMED_RETURN"
+              "CURRENT_CONFIRMED_RETURN",
+              "CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY"
             ]
           },
-          "description": "Current confirmed return from the Case alone. Forbidden with planVersionId."
+          "description": "Confirmed return or exact current Review entry from the Case alone. Forbidden with planVersionId."
         }
       ],
       "get": {
@@ -30501,7 +30768,7 @@
         "description": "Send exactly one of planVersionId and view. Repeated or unknown query parameters are invalid.",
         "responses": {
           "200": {
-            "description": "Exact Plan history or one current confirmed return",
+            "description": "Exact Plan history, current confirmed return, or current Review entry",
             "content": {
               "application/json": {
                 "schema": {
@@ -30563,6 +30830,68 @@
                             "dueAt",
                             "timezone",
                             "trackingMode"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "view": {
+                              "type": "string",
+                              "const": "CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY"
+                            },
+                            "state": {
+                              "type": "string",
+                              "const": "UNAVAILABLE"
+                            }
+                          },
+                          "required": [
+                            "view",
+                            "state"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "view": {
+                              "type": "string",
+                              "const": "CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY"
+                            },
+                            "state": {
+                              "type": "string",
+                              "const": "SCHEDULED"
+                            },
+                            "dueAt": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{6}(?:Z))$"
+                            },
+                            "timezone": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "trackingMode": {
+                              "type": "string",
+                              "const": "USER_INITIATED_RETURN"
+                            },
+                            "planVersionId": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            }
+                          },
+                          "required": [
+                            "view",
+                            "state",
+                            "dueAt",
+                            "timezone",
+                            "trackingMode",
+                            "planVersionId"
                           ],
                           "additionalProperties": false
                         }

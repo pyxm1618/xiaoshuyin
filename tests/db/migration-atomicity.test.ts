@@ -200,6 +200,8 @@ const VOLUNTARY_PLAN_DEFINERS: typeof REVIEW_COMPLETION_DEFINERS = {
 
 const currentConfirmedReturnMigration = '088_phase4_caregiver_current_confirmed_return.sql';
 const currentConfirmedReturnReader = 'app.read_caregiver_current_confirmed_return';
+const reviewReservationMigration = '091_phase4_caregiver_confirmed_return_pending_review.sql';
+const reviewReservationReader = 'app.read_caregiver_case_review_reservation';
 const familyMemoryQueueMigration = '090_family_memory_a1001_queue.sql';
 const familyMemoryQueueDefiners: Record<string, Pick<SecurityDefinerRow, 'signature' | 'result_type' | 'volatility'>> = {
   'app.family_memory_a1001_scope_ok': {
@@ -518,6 +520,14 @@ async function assertFinding15SecurityDefinerPosture(
     };
   }
 
+  const { rows: [{ applied: reviewReservationApplied }] } = await client.query<{ applied: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
+    [reviewReservationMigration],
+  );
+  if (reviewReservationApplied) {
+    expectedDefiners[reviewReservationReader] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
+  }
+
   const actualKeys = rows
     .map((row) => `${row.schema_name}.${row.proname}`)
     .sort();
@@ -538,6 +548,9 @@ async function assertFinding15SecurityDefinerPosture(
     }
     const completion = REVIEW_COMPLETION_DEFINERS[key] ?? VOLUNTARY_PLAN_DEFINERS[key];
     if (completion) expect(row).toMatchObject({ signature: completion.signature, result_type: completion.result_type, volatility: completion.volatility });
+    if (key === reviewReservationReader) {
+      expect(row).toMatchObject({ signature: 'text, text, bytea', result_type: 'text', volatility: 'v' });
+    }
     if (key === currentConfirmedReturnReader) {
       expect(row).toMatchObject({ signature: 'uuid', result_type: 'TABLE(candidate jsonb)', volatility: 'v' });
     }
@@ -784,7 +797,7 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
     const openOnlyFiles = repoMigrationFiles.filter(filename =>
       filename !== phase4ReviewCompletionMigrationFile && filename !== phase4VoluntaryPlanMigrationFile &&
       filename !== currentConfirmedReturnMigration &&
-      filename !== dataRequestMigration && filename !== familyMemoryQueueMigration);
+      filename !== dataRequestMigration && filename !== familyMemoryQueueMigration && filename !== reviewReservationMigration);
     for (const filename of openOnlyFiles) {
       copyFileSync(join(MIGRATIONS_DIR, filename), join(openOnly, filename));
     }
@@ -833,7 +846,7 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
     const completeOnly = createTempMigrationDir();
     const completeOnlyFiles = repoMigrationFiles.filter(filename =>
       filename !== phase4VoluntaryPlanMigrationFile && filename !== currentConfirmedReturnMigration &&
-      filename !== dataRequestMigration && filename !== familyMemoryQueueMigration);
+      filename !== dataRequestMigration && filename !== familyMemoryQueueMigration && filename !== reviewReservationMigration);
     const beforeFiles = completeOnlyFiles.filter(filename => filename !== phase4ReviewCompletionMigrationFile);
     for (const filename of completeOnlyFiles) copyFileSync(join(MIGRATIONS_DIR, filename), join(completeOnly, filename));
     for (const filename of beforeFiles) copyFileSync(join(MIGRATIONS_DIR, filename), join(predecessor, filename));

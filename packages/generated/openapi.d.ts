@@ -1210,8 +1210,11 @@ export interface paths {
     };
     "/api/v1/cases/{id}/tasks": {
         parameters: {
-            query: {
-                planVersionId: components["schemas"]["CaregiverFeedbackId"];
+            query?: {
+                /** @description Exact Plan version. Required when view is absent; forbidden when view is present. */
+                planVersionId?: components["schemas"]["CaregiverFeedbackId"];
+                /** @description Current caregiver Plan with exact Tasks and feedback. Forbidden with planVersionId. */
+                view?: "CURRENT_CAREGIVER_PLAN";
             };
             header?: never;
             path: {
@@ -1219,6 +1222,7 @@ export interface paths {
             };
             cookie?: never;
         };
+        /** @description Send exactly one of planVersionId and view. Repeated or unknown query parameters are invalid. */
         get: operations["listCaregiverPlanTasks"];
         put?: never;
         post?: never;
@@ -1251,8 +1255,8 @@ export interface paths {
             query?: {
                 /** @description Exact Plan history. Required when view is absent; forbidden when view is present. */
                 planVersionId?: components["schemas"]["CaregiverFeedbackId"];
-                /** @description Current confirmed return from the Case alone. Forbidden with planVersionId. */
-                view?: "CURRENT_CONFIRMED_RETURN";
+                /** @description Confirmed return or exact current Review entry from the Case alone. Forbidden with planVersionId. */
+                view?: "CURRENT_CONFIRMED_RETURN" | "CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY";
             };
             header?: never;
             path: {
@@ -18703,8 +18707,11 @@ export interface operations {
     };
     listCaregiverPlanTasks: {
         parameters: {
-            query: {
-                planVersionId: components["schemas"]["CaregiverFeedbackId"];
+            query?: {
+                /** @description Exact Plan version. Required when view is absent; forbidden when view is present. */
+                planVersionId?: components["schemas"]["CaregiverFeedbackId"];
+                /** @description Current caregiver Plan with exact Tasks and feedback. Forbidden with planVersionId. */
+                view?: "CURRENT_CAREGIVER_PLAN";
             };
             header?: never;
             path: {
@@ -18714,7 +18721,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Exact materialized Tasks and original caregiver feedback */
+            /** @description Exact Tasks and caregiver feedback, or the current caregiver Plan */
             200: {
                 headers: {
                     ETag?: string;
@@ -18722,7 +18729,61 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CaregiverExecutionTaskCollection"];
+                    "application/json": components["schemas"]["CaregiverExecutionTaskCollection"] | ({
+                        /** @constant */
+                        view: "CURRENT_CAREGIVER_PLAN";
+                        /** @constant */
+                        state: "UNAVAILABLE";
+                    } | {
+                        /** Format: uuid */
+                        planVersionId: string;
+                        items: {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            ownerPersonId: string;
+                            action: string;
+                            triggerOrCadence: string;
+                            observationMethod: string;
+                            supportOrBarrierPlan: string;
+                            /** @enum {string} */
+                            state: "PENDING" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "PAUSED" | "CANCELLED";
+                            /** @enum {string} */
+                            reviewState: "CURRENT" | "NEEDS_REVIEW";
+                            /** Format: date-time */
+                            dueAt?: string;
+                        }[];
+                        checkins: {
+                            /** Format: uuid */
+                            clientSubmissionId: string;
+                            /** Format: uuid */
+                            planVersionId: string;
+                            taskId: string | null;
+                            /** @enum {string} */
+                            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                            barriers: string[];
+                            observedChanges: string[];
+                            newConcerns: string[];
+                            sourceRefs: {
+                                /** @enum {string} */
+                                type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
+                                /** Format: uuid */
+                                id: string;
+                            }[];
+                            /** Format: uuid */
+                            caseId: string;
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            submittedByPersonId: string;
+                            /** Format: date-time */
+                            submittedAt: string;
+                        }[];
+                        /** @constant */
+                        view: "CURRENT_CAREGIVER_PLAN";
+                        /** @constant */
+                        state: "AVAILABLE";
+                    });
                 };
             };
             /** @description Missing or invalid current session */
@@ -18854,8 +18915,8 @@ export interface operations {
             query?: {
                 /** @description Exact Plan history. Required when view is absent; forbidden when view is present. */
                 planVersionId?: components["schemas"]["CaregiverFeedbackId"];
-                /** @description Current confirmed return from the Case alone. Forbidden with planVersionId. */
-                view?: "CURRENT_CONFIRMED_RETURN";
+                /** @description Confirmed return or exact current Review entry from the Case alone. Forbidden with planVersionId. */
+                view?: "CURRENT_CONFIRMED_RETURN" | "CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY";
             };
             header?: never;
             path: {
@@ -18865,7 +18926,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Exact Plan history or one current confirmed return */
+            /** @description Exact Plan history, current confirmed return, or current Review entry */
             200: {
                 headers: {
                     ETag?: string;
@@ -18888,6 +18949,23 @@ export interface operations {
                         timezone: string;
                         /** @constant */
                         trackingMode: "USER_INITIATED_RETURN";
+                    }) | ({
+                        /** @constant */
+                        view: "CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY";
+                        /** @constant */
+                        state: "UNAVAILABLE";
+                    } | {
+                        /** @constant */
+                        view: "CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY";
+                        /** @constant */
+                        state: "SCHEDULED";
+                        /** Format: date-time */
+                        dueAt: string;
+                        timezone: string;
+                        /** @constant */
+                        trackingMode: "USER_INITIATED_RETURN";
+                        /** Format: uuid */
+                        planVersionId: string;
                     });
                 };
             };

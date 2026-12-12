@@ -27,7 +27,7 @@ import {
   CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse,
   CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, CaregiverPlanProposalRequest,
   CaregiverPlanConfirmationRequest, CaregiverPlanFeasibilityRequest, CaregiverPlanFeasibilityResponse, CaregiverPlanVersionResponse,
-  CaregiverCurrentConfirmedReturn, CaregiverFeedbackCaseEtag, caregiverExecutionFeedbackSchemas, caregiverReviewSchemas,
+  CaregiverCurrentPlanTasks, CaregiverCurrentConfirmedReturn, CaregiverConfirmedReturnReviewEntry, CaregiverFeedbackCaseEtag, caregiverExecutionFeedbackSchemas, caregiverReviewSchemas,
 } from '../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
 import {
   staffGrantRequest, staffMeResponse, staffMutationResponse,
@@ -1972,10 +1972,15 @@ export function buildOpenApiDocument() {
     '/api/v1/cases/{id}/tasks': {
       parameters: [
         { name: 'id', in: 'path', required: true, schema: ref('CaregiverFeedbackId') },
-        { name: 'planVersionId', in: 'query', required: true, schema: ref('CaregiverFeedbackId') },
+        { name: 'planVersionId', in: 'query', required: false, schema: ref('CaregiverFeedbackId'),
+          description: 'Exact Plan version. Required when view is absent; forbidden when view is present.' },
+        { name: 'view', in: 'query', required: false, schema: { type: 'string', enum: ['CURRENT_CAREGIVER_PLAN'] },
+          description: 'Current caregiver Plan with exact Tasks and feedback. Forbidden with planVersionId.' },
       ],
       get: { operationId: 'listCaregiverPlanTasks', tags: ['case'], security: [{ bearerAuth: [] }],
-        responses: { '200': { ...refResponse('Exact materialized Tasks and original caregiver feedback', 'CaregiverExecutionTaskCollection'),
+        description: 'Send exactly one of planVersionId and view. Repeated or unknown query parameters are invalid.',
+        responses: { '200': { ...jsonResponse('Exact Tasks and caregiver feedback, or the current caregiver Plan',
+          { oneOf: [ref('CaregiverExecutionTaskCollection'), toJsonSchema(CaregiverCurrentPlanTasks)] }),
           headers: feedbackSuccessHeaders }, ...feedbackErrors } },
     },
     '/api/v1/cases/{id}/checkins': {
@@ -1991,13 +1996,14 @@ export function buildOpenApiDocument() {
         { name: 'id', in: 'path', required: true, schema: ref('CaregiverFeedbackId') },
         { name: 'planVersionId', in: 'query', required: false, schema: ref('CaregiverFeedbackId'),
           description: 'Exact Plan history. Required when view is absent; forbidden when view is present.' },
-        { name: 'view', in: 'query', required: false, schema: { type: 'string', enum: ['CURRENT_CONFIRMED_RETURN'] },
-          description: 'Current confirmed return from the Case alone. Forbidden with planVersionId.' },
+        { name: 'view', in: 'query', required: false, schema: { type: 'string', enum: ['CURRENT_CONFIRMED_RETURN', 'CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY'] },
+          description: 'Confirmed return or exact current Review entry from the Case alone. Forbidden with planVersionId.' },
       ],
       get: { operationId: 'listCaregiverPlanFollowups', tags: ['case'], security: [{ bearerAuth: [] }],
         description: 'Send exactly one of planVersionId and view. Repeated or unknown query parameters are invalid.',
-        responses: { '200': { ...jsonResponse('Exact Plan history or one current confirmed return',
-          { oneOf: [ref('CaregiverExecutionFollowupCollection'), toJsonSchema(CaregiverCurrentConfirmedReturn)] }),
+        responses: { '200': { ...jsonResponse('Exact Plan history, current confirmed return, or current Review entry',
+          { oneOf: [ref('CaregiverExecutionFollowupCollection'), toJsonSchema(CaregiverCurrentConfirmedReturn),
+            toJsonSchema(CaregiverConfirmedReturnReviewEntry)] }),
           headers: feedbackSuccessHeaders }, ...feedbackErrors } },
     },
     '/api/v1/cases/{id}/reviews': {
