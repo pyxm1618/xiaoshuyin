@@ -1918,6 +1918,15 @@
     ["Evidence Core schema (T012)","recorded_at is server-owned (NOT NULL DEFAULT now) on all three tables"],
     ["Evidence Core schema (T012)","source_kind reuses the Slice 1 provenance_source enum (no second taxonomy)"]
   ] },
+  "tests/db/family-alliance-assertion-bodies.test.ts": { "sourceSha256": "7af32fdf28caeabf61e81c96841a03fefe5c1033b2ec455754dd99ca20ce9d0d", "cases": [
+    ["T1326 applies 094 in the fresh history and the runner replay is a no-op"],
+    ["T1326 applies 094 in the upgrade history and the runner replay is a no-op"],
+    ["T1326 private structured assertion bodies","blocks direct body privileges, marker forgery and ordinary or cross-source correction"],
+    ["T1326 private structured assertion bodies","checks storage input on the protected SQL boundary and preserves prior currentness after rejection"],
+    ["T1326 private structured assertion bodies","does not allow unmatched, short or duplicate body rows and prevents marker/body mutation"],
+    ["T1326 private structured assertion bodies","keeps the UTF-16 boundary inline and round-trips all storage transitions and history"],
+    ["T1326 private structured assertion bodies","rejects an extension without the completion proof at commit and rolls back the parent and audit"]
+  ] },
   "tests/db/family-memory.test.ts": { "sourceSha256": "acb49142c361f8c218e584d942559eab3750f038cc0639c7881da5986f061dd0", "cases": [
     ["Slice 34 Group A — concurrency and version consistency","admits exactly one generation and rejects a stale expected version"],
     ["Slice 34 Group A — concurrency and version consistency","serializes concurrent admissions behind the real owner lock order"],
@@ -4617,6 +4626,14 @@
     ["R07 Digital Use node content & mandatory target delivery","personalizes A2008 only from the viewer’s current A200401 evidence"],
     ["R07 Digital Use node content & mandatory target delivery","reads the legacy A3082 projection without materializing a node row"],
     ["R07 Digital Use node content & mandatory target delivery","shows preparation advice and a caregiver-readable timeline prompt"]
+  ] },
+  "tests/integration/digital-use-family-alliance-capacity.test.ts": { "sourceSha256": "e78dcd11b3d57b544b1794fac7da7970cb5d7462a0c823a9d73281cc29b51883", "cases": [
+    ["Slice 13 FAMILY_ALLIANCE evidence capacity","A3112 TCP transport budget","accepts a compact legal maximum whose fields use six-byte JSON escapes"],
+    ["Slice 13 FAMILY_ALLIANCE evidence capacity","A3112 TCP transport budget","counts actual bytes in chunked bodies, preserves 413, and accepts a corrected same-key submission"],
+    ["Slice 13 FAMILY_ALLIANCE evidence capacity","A3112 TCP transport budget","counts actual bytes in fixed bodies, preserves 413, and accepts a corrected same-key submission"],
+    ["Slice 13 FAMILY_ALLIANCE evidence capacity","A3112 TCP transport budget","keeps the ordinary budget for other nodes, path and query lookalikes, and other routes"],
+    ["Slice 13 FAMILY_ALLIANCE evidence capacity","preserves long feasibility, progress and help originals with separate note references"],
+    ["Slice 13 FAMILY_ALLIANCE evidence capacity","round trips capacity boundaries, corrections and public validation over real TCP and PostgreSQL"]
   ] },
   "tests/integration/digital-use-family-alliance-runtime.test.ts": { "sourceSha256": "da938764bb22e012c4770d6421d7717e1b3ed2aed7e0cb744f90e20c1ba0789c", "cases": [
     ["Slice 13 FAMILY_ALLIANCE canonical runtime","AS-01..AS-13 executes legal entry, parallel target management and all ten exact target families"],

@@ -32,6 +32,7 @@ import {
   getObservationSupersedeTarget,
   insertAuditEvent,
 
+  FAMILY_ALLIANCE_BODY_MARKER_PREFIX,
   insertEvidenceAssertion,
   insertEvidenceObservation,
   isFamilyMember,
@@ -498,6 +499,10 @@ export interface AssertionDraft {
   content: string;
 }
 
+interface FamilyAllianceStatementContext {
+  familyAllianceSourceKey: string;
+}
+
 export interface ObservationDraft extends AssertionDraft {
   observationCode: string;
   value: ObservationValue;
@@ -542,10 +547,11 @@ async function resolvePersonFacts(
 export async function recordStatement(
   tx: Tx,
   ctx: EvidenceWriteContext,
-  draft: AssertionDraft
+  draft: AssertionDraft,
+  familyAlliance?: FamilyAllianceStatementContext
 ): Promise<EvidenceWriteResult> {
   await assertEvidenceCaseAuthorized(tx, ctx);
-  return writeAssertion(tx, ctx, draft, 'STATEMENT', 'RECORD_STATEMENT');
+  return writeAssertion(tx, ctx, draft, 'STATEMENT', 'RECORD_STATEMENT', familyAlliance);
 }
 
 /**
@@ -584,12 +590,32 @@ async function writeAssertion(
   ctx: EvidenceWriteContext,
   draft: AssertionDraft,
   kind: 'STATEMENT' | 'HYPOTHESIS',
-  writer: EvidenceWriter
+  writer: EvidenceWriter,
+  familyAlliance?: FamilyAllianceStatementContext
 ): Promise<EvidenceWriteResult> {
   const serverOwned = assertNoServerOwnedFields(draft);
   if (!serverOwned.ok) throw new EvidenceDomainError(serverOwned.code);
 
-  assertValidContent(draft.content);
+  if (familyAlliance) {
+    if (
+      ctx.purpose !== 'FAMILY_MANAGEMENT' ||
+      draft.sourceKind !== 'SELF_STATEMENT' ||
+      draft.subjectPersonId !== ctx.actorPersonId ||
+      draft.sourcePersonId !== ctx.actorPersonId
+    ) {
+      throw new EvidenceDomainError('EVIDENCE_PROVENANCE_INVALID');
+    }
+    if (typeof familyAlliance.familyAllianceSourceKey !== 'string' ||
+        typeof draft.content !== 'string' ||
+        !draft.content.startsWith(`DUFA:v1:${familyAlliance.familyAllianceSourceKey}:`)) {
+      throw new EvidenceDomainError('EVIDENCE_CONTENT_INVALID');
+    }
+  } else {
+    assertValidContent(draft.content);
+    if (draft.content.startsWith(FAMILY_ALLIANCE_BODY_MARKER_PREFIX)) {
+      throw new EvidenceDomainError('EVIDENCE_CONTENT_INVALID');
+    }
+  }
 
   const occurred = validateOccurredTime(draft.occurredTimeState, draft.occurredAt);
   if (!occurred.ok) throw new EvidenceDomainError(occurred.code);
@@ -654,6 +680,9 @@ async function writeAssertion(
       caseId: ctx.caseId,
     });
     if (!supersedes.ok) throw new EvidenceDomainError(supersedes.code);
+    if (!familyAlliance && target?.family_alliance_body_source_key != null) {
+      throw new EvidenceDomainError('EVIDENCE_SUPERSEDES_INVALID');
+    }
   }
 
   const inserted = await insertEvidenceAssertion(tx, {
@@ -671,6 +700,10 @@ async function writeAssertion(
     supersedesId,
     kind,
     content: draft.content,
+  }, familyAlliance && {
+    actorAccountId: ctx.actorAccountId,
+    actorPersonId: ctx.actorPersonId,
+    sourceKey: familyAlliance.familyAllianceSourceKey,
   });
 
   await insertAuditEvent(
