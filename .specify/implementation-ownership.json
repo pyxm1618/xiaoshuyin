@@ -2392,6 +2392,32 @@
       }
     },
     {
+      "id": "phase4-caregiver-confirmed-return-pending-review-migration-091",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/091_phase4_caregiver_confirmed_return_pending_review.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-review-wait-migration-093",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/093_phase4_caregiver_review_wait.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
       "id": "professional-publication-use-guard-migration-072",
       "match": {
         "kind": "EXACT",
