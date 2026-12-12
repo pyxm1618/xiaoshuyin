@@ -5,6 +5,27 @@ export const UnresolvedState = z.enum([
   'UNKNOWN', 'NOT_COLLECTED', 'DECLINED', 'NOT_APPLICABLE',
 ]);
 
+const Known01002 = z.strictObject({
+  state: z.literal('KNOWN'),
+  selections: z.array(z.enum(['A', 'B', 'C', 'D', 'E', 'F']))
+    .min(1)
+    .max(2)
+    .refine((values) => new Set(values).size === values.length)
+    .meta({ uniqueItems: true }),
+});
+export const Assessment01002Answer = z.union([
+  Known01002,
+  z.strictObject({ state: UnresolvedState }),
+]);
+
+export const Assessment01003Answer = z.union([
+  z.strictObject({
+    state: z.literal('KNOWN'),
+    selection: z.enum(['A', 'B', 'C', 'D', 'E', 'F']),
+  }),
+  z.strictObject({ state: UnresolvedState }),
+]);
+
 export const DurationAnswer = z.union([
   z.strictObject({
     state: z.literal('KNOWN'),

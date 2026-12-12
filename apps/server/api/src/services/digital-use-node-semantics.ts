@@ -7,7 +7,7 @@
  */
 import type pg from 'pg';
 import { z } from 'zod';
-import { A1001Response, A2001ChoiceResponse, DurationAnswer, UnresolvedState } from '@xiaoshuyin/contracts';
+import { A1001Response, A2001ChoiceResponse, Assessment01002Answer, Assessment01003Answer, DurationAnswer, UnresolvedState } from '@xiaoshuyin/contracts';
 import {
   canonicalJson,
   getLatestSceneArtifact,
@@ -83,26 +83,6 @@ export interface DigitalUseNodeSemanticResult {
 function semanticError(code: string): never {
   throw Object.assign(new Error(code), { code });
 }
-
-const Known01002 = z.strictObject({
-  state: z.literal('KNOWN'),
-  selections: z.array(z.enum(['A', 'B', 'C', 'D', 'E', 'F']))
-    .min(1)
-    .max(2)
-    .refine((values) => new Set(values).size === values.length),
-});
-const Response01002 = z.union([
-  Known01002,
-  z.strictObject({ state: UnresolvedState }),
-]);
-
-const Response01003 = z.union([
-  z.strictObject({
-    state: z.literal('KNOWN'),
-    selection: z.enum(['A', 'B', 'C', 'D', 'E', 'F']),
-  }),
-  z.strictObject({ state: UnresolvedState }),
-]);
 
 const Response01004 = z.strictObject({
   decision: z.enum(['GRANTED', 'DECLINED']),
@@ -341,7 +321,7 @@ async function handleA1001(
 async function handle01002(
   context: DigitalUseNodeSemanticsContext
 ): Promise<DigitalUseNodeSemanticResult> {
-  const parsed = Response01002.safeParse(context.response);
+  const parsed = Assessment01002Answer.safeParse(context.response);
   if (!parsed.success) semanticError('SCENE_RESPONSE_INVALID');
   await recordTargetStatement(context, '01002.emotion', parsed.data);
 
@@ -412,7 +392,7 @@ async function handle01002(
 async function handle01003(
   context: DigitalUseNodeSemanticsContext
 ): Promise<DigitalUseNodeSemanticResult> {
-  const parsed = Response01003.safeParse(context.response);
+  const parsed = Assessment01003Answer.safeParse(context.response);
   if (!parsed.success) semanticError('SCENE_RESPONSE_INVALID');
   await recordTargetStatement(
     context,
@@ -1113,7 +1093,7 @@ export async function shouldPrepareProblemFormulationHandoff(
   }
   if (context.nodeCode !== '01003') return false;
 
-  const parsed = Response01003.safeParse(context.response);
+  const parsed = Assessment01003Answer.safeParse(context.response);
   if (!parsed.success || parsed.data.state !== 'KNOWN') return false;
 
   const evidence = await loadIntegratedTriageEvidence(context.tx, context.caseId);
