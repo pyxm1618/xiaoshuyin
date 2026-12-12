@@ -1614,7 +1614,7 @@
     ["case primary switch schema (T722)","rejects CASE_VIEWED and unknown event types"],
     ["case primary switch schema (T722)","rejects extra keys, non-boolean primary, bad version, blank/oversized reason"]
   ] },
-  "tests/db/case-primary-switch-shared-vocabulary.test.ts": { "sourceSha256": "1df628c5f7b1ce0f6e7f69baa7834c3c4f22e0e4fb2a95281f040f709fb43965", "cases": [
+  "tests/db/case-primary-switch-shared-vocabulary.test.ts": { "sourceSha256": "cc3522613c3ca06e4d32125d4c43351da32f25f418cf6033e45add55fac76803", "cases": [
     ["shared CHECK vocabulary (S7-II-H01)","business_audit_events.event_type preserves the exact reviewed vocabulary of the applied migrations"],
     ["shared CHECK vocabulary (S7-II-H01)","business_audit_events.resource_type preserves the exact reviewed vocabulary through Phase 5 C3"],
     ["shared CHECK vocabulary (S7-II-H01)","case_events.event_type is the exact reviewed vocabulary of the applied migrations"],
@@ -1760,7 +1760,10 @@
     ["rejects retracted protected assertions, conflicted protected assertions, and recovers 42501 via SAVEPOINT without rolling back COMMIT"],
     ["verifies exact proof envelope, cleans up transient guards on pass/fail/NOWAIT conflict, and rejects forged/replayed/cross-scope inputs"]
   ] },
-  "tests/db/data-requests.test.ts": { "sourceSha256": "a9af66d02f9a71b5c39d4b350178d6e570fdca4abd73d5e783e20380b21b5d69", "cases": [
+  "tests/db/data-request-scope-review-claim.test.ts": { "sourceSha256": "1e71fc873fe13ce0a4653852800ea2db8dd61e9a4822e6800f1c6c035a470296", "cases": [
+    ["retains 089 receipt columns while denying the runtime role all private claim columns and table mutations"]
+  ] },
+  "tests/db/data-requests.test.ts": { "sourceSha256": "cf9bf6ea4b2cc656c120b1f5c7a657b7947409bdd8b37952b7db22d57f6f8e4c", "cases": [
     ["restricts ordinary database role to RLS-constrained intake reads and inserts"]
   ] },
   "tests/db/dense-retrieval.integration.test.ts": { "sourceSha256": "7b73f81600d6de5d1dc8a623d74c309498cc7b14c539ccec65790451fb59b50e", "cases": [
@@ -2149,7 +2152,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "36d7f27762238aa2c2bc9aaad322cb91f01cea1bd750cbfa215715a084a270a6", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "63b4e3aa7fc271f02018373b3e18b086681fa881e62dd2abbdd3fd545e2bb3bd", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
@@ -2344,7 +2347,7 @@
     ["AUTH-006 Problem Formulation review-state migration","recovers an unambiguous DISPUTED legacy row and keeps NEEDS_REVIEW"],
     ["AUTH-006 Problem Formulation review-state migration","recovers an unambiguous PRESENTED legacy row and keeps NEEDS_REVIEW"]
   ] },
-  "tests/db/problem-formulations-main009-upgrade.test.ts": { "sourceSha256": "968f02805f7ef86dad74ebcaf5653b20ea97681436f06ed1f0bb2b315b4df831", "cases": [
+  "tests/db/problem-formulations-main009-upgrade.test.ts": { "sourceSha256": "a59ecfafe9555c0dfc5d9c840958f5bf50630a42352a8cc14997bf23c395f107", "cases": [
     ["S8-FINAL-01 current-main(009) → 008 → 010 upgrade","008 alone is immediately legal on a Slice 9 database and yields the union"],
     ["S8-FINAL-01 current-main(009) → 008 → 010 upgrade","official migrator SKIPs 009, APPLYs 008 then 010, and preserves Safety rows"]
   ] },
@@ -4405,7 +4408,10 @@
     ["gates protected 059 confirmation behind the finite bridge, checks expiry & DB clock skew, and proves two-winner concurrency with zero writes"],
     ["serves GET /api/v1/cases/:id/goals/current with strict disclosure, NEEDS_REVIEW preservation, old-F binding separation, no HEAD, and zero business writes"]
   ] },
-  "tests/integration/data-requests.test.ts": { "sourceSha256": "802b7914825591896af864cf4cca0d0c7037fc5ae83c78ac73f0a1675f840b31", "cases": [
+  "tests/integration/data-request-scope-review-claim.test.ts": { "sourceSha256": "b9bf7202336607505e11e6d24790054c66343511e3156da1496574956da61564", "cases": [
+    ["lists and claims a live 089 receipt from the Staff member’s exact C3 Case assignment"]
+  ] },
+  "tests/integration/data-requests.test.ts": { "sourceSha256": "bad8cdccb4b404f97c170f179d97290b5975069fb934115b8bba9c87904bc9eb", "cases": [
     ["accepts a persisted A2001 answer and reads the exact PENDING receipt from a new session without old identifiers"],
     ["converges simultaneous retries and independent keys and validates scope before replay or conflict"],
     ["enforces receipt isolation and purpose boundaries in PostgreSQL without application query filters"],
@@ -5573,7 +5579,7 @@
     ["OpenAPI semantic normalizer (T097)","keeps const-only, nullable+const and a true null union pairwise distinct"],
     ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "96d15b7e02cec3da65c7a8121fb7c5346bb6e68f5172f2839cc26cb9834f895d", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "6353ce55d4e94432f3890a0a8034833717cf50b21b7bd77fd3ee6ed8c4c833ce", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],
@@ -6222,7 +6228,7 @@
     ["C3 Staff Assignment Control Plane","serializes live GLOBAL revoke with ResolveRisk in either order"],
     ["C3 Staff Assignment Control Plane","validates graph, identity, vocabulary, scope and window; replays exact operations and audits only actual mutations"]
   ] },
-  "tests/integration/staff-authority-routes.test.ts": { "sourceSha256": "a6803fd14347a12115054be906670d6cfe6d0cb454480f5e9c915398f00bc5a0", "cases": [
+  "tests/integration/staff-authority-routes.test.ts": { "sourceSha256": "c387681a156be599281681366c93c427785f5b05e217a40026a05d9cb7889ac8", "cases": [
     ["C3 production Staff routes","grants and revokes through buildApp, preserving exact replay, audit and CASE parent semantics"],
     ["C3 production Staff routes","projects only the current Account’s active Staff assignments"],
     ["C3 production Staff routes","registers the three C3 and four Referral Staff operations with matching OpenAPI schemas"],

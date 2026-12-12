@@ -329,12 +329,14 @@ it('uses an accurate account-scoped pagination cursor and never queries receipts
   expect((await createFamily(client, other.token, 'Empty index')).statusCode).toBe(201);
   expect((await http('GET', nextPath, auth(other.token))).json().dataRequestReceipts).toEqual({ items: [], nextCursor: null });
 
-  await admin.query('REVOKE SELECT ON public.data_requests FROM xiaoshuyin_app');
+  const { rows: [acl] } = await admin.query(`SELECT has_table_privilege('xiaoshuyin_app','public.data_requests','SELECT') AS table_select`);
+  const grant = acl.table_select ? 'SELECT' : 'SELECT (id)';
+  await admin.query(`REVOKE ${grant} ON public.data_requests FROM xiaoshuyin_app`);
   try {
     expect((await http('GET', '/api/v1/me', auth(parent.token))).statusCode).toBe(200);
     expect((await http('GET', listPath, auth(parent.token))).statusCode).toBe(500);
   } finally {
-    await admin.query('GRANT SELECT ON public.data_requests TO xiaoshuyin_app');
+    await admin.query(`GRANT ${grant} ON public.data_requests TO xiaoshuyin_app`);
   }
 });
 

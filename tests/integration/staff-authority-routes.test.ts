@@ -114,6 +114,8 @@ describe('C3 production Staff routes', () => {
     const generated = JSON.parse(readFileSync('packages/generated/openapi.json', 'utf8'));
     expect([...registered.keys()].sort()).toEqual([
       'GET /api/v1/staff/cases/:id/referrals',
+      'GET /api/v1/staff/cases/:caseId/data-requests',
+      'POST /api/v1/staff/cases/:caseId/data-requests/:requestId/claim',
       `GET ${mePath}`, `POST ${grantsPath}`, `POST ${revokePath(':grantId')}`,
       'POST /api/v1/staff/cases/:id/referrals/:referralId/contacted',
       'POST /api/v1/staff/cases/:id/referrals/:referralId/connected',

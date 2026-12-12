@@ -20,6 +20,11 @@ const ROOT = new URL('..', import.meta.url).pathname;
 const GENERATED = join(ROOT, 'packages', 'generated', 'openapi.json');
 const FROZEN_DOCS = [
   {
+    label: '038-staff-scope-review-claim',
+    path: join(ROOT, 'specs', '038-data-rights-request-intake', 'staff-scope-review-claim', 'contracts',
+      'data-request-scope-review-claim.openapi.yaml'),
+  },
+  {
     label: '038-data-rights-request-intake',
     path: join(ROOT, 'specs', '038-data-rights-request-intake', 'contracts', 'data-requests-api.openapi.yaml'),
   },
@@ -315,7 +320,7 @@ function compareCurrentConfirmedReturn(frozen, generated, path) {
 function compareDataRequestContract(frozen, generated, label) {
   // External identity and error schemas remain checked by the existing contracts.
   // Resolve the new components while keeping the identity refs explicit.
-  const names = ['MeResponse', 'PersonSummary', 'ErrorResponse', 'Error'];
+  const names = ['MeResponse', 'PersonSummary', 'ErrorResponse', 'Error', ...(label === '038-staff-scope-review-claim' ? ['DataRequestDetails'] : [])];
   const shared = Object.fromEntries(names.map((name) => [name, { 'x-existing-identity-component': name }]));
   const generatedComponents = { ...generated.components.schemas, ...shared };
   const frozenComponents = { ...frozen.components.schemas, ...shared };
@@ -324,7 +329,14 @@ function compareDataRequestContract(frozen, generated, label) {
   const generatedOps = collectOperations(generated);
   const operations = [];
   for (const [key, expected] of collectOperations(frozen)) {
-    const actual = generatedOps.get(key);
+    let actual = generatedOps.get(key);
+    if (label === '038-data-rights-request-intake' && key === 'GET /api/v1/data-requests/{id}' && actual) {
+      const response = actual.responses?.['200'];
+      const schema = response?.content?.['application/json']?.schema?.anyOf?.[0];
+      if (schema?.$ref !== '#/components/schemas/DataRequestDetails') fail(`[${label}] default detail schema differs`);
+      actual = { ...actual, parameters: actual.parameters?.filter(parameter => parameter.name !== 'view'),
+        responses: { ...actual.responses, '200': { ...response, content: { 'application/json': { schema } } } } };
+    }
     if (!actual || !equal(expected.security, actual.security) ||
         expected.operationId !== actual.operationId) fail(`[${label}] ${key}: operation or authentication differs`);
     for (const field of ['parameters', 'requestBody', 'responses']) {
@@ -549,7 +561,7 @@ function main() {
       console.log('Review Audit 1 acknowledged UUID/UTC pattern differences:', JSON.stringify(result.acknowledgedPatterns));
       continue;
     }
-    if (doc.label === '038-data-rights-request-intake') {
+    if (doc.label === '038-data-rights-request-intake' || doc.label === '038-staff-scope-review-claim') {
       const result = compareDataRequestContract(doc.spec, generated, doc.label);
       for (const op of result.operations) unionOps.add(op);
       for (const name of result.schemas) unionSchemas.add(name);

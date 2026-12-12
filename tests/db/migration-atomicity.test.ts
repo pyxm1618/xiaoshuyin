@@ -28,7 +28,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from 'pg';
-import { dataRequestMigration, expectDataRequestMigrationInventory, expectPublicRlsPolicyInventory, aiTaskLifecycleMigration, referralMigration, repoMigrationFiles } from '../setup/migrations.js';
+import { dataRequestScopeReviewMigration, dataRequestScopeReviewApplied, dataRequestMigration, expectDataRequestMigrationInventory, expectPublicRlsPolicyInventory, aiTaskLifecycleMigration, referralMigration, repoMigrationFiles } from '../setup/migrations.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   LEGACY_TRANSACTION_WRAPPED_MIGRATIONS,
@@ -489,6 +489,13 @@ async function assertFinding15SecurityDefinerPosture(
     };
   }
 
+  if (await dataRequestScopeReviewApplied(client)) {
+    for (const name of ['staff_data_rights_scope', 'list_staff_data_rights_requests', 'claim_staff_data_rights_request']) {
+      expectedDefiners[`app.${name}`] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
+    }
+    expectedDefiners['app.require_staff_data_rights_claim_settlement'] = { searchPath: 'pg_catalog, pg_temp', appExecute: false };
+  }
+
   const actualKeys = rows
     .map((row) => `${row.schema_name}.${row.proname}`)
     .sort();
@@ -752,7 +759,7 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
     // transition is verified separately; it cannot precede its required 073.
     const openOnlyFiles = repoMigrationFiles.filter(filename =>
       filename !== phase4ReviewCompletionMigrationFile && filename !== phase4VoluntaryPlanMigrationFile &&
-      filename !== currentConfirmedReturnMigration && filename !== dataRequestMigration);
+      filename !== currentConfirmedReturnMigration && filename !== dataRequestMigration && filename !== dataRequestScopeReviewMigration);
     for (const filename of openOnlyFiles) {
       copyFileSync(join(MIGRATIONS_DIR, filename), join(openOnly, filename));
     }
@@ -800,7 +807,7 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
     const predecessor = createTempMigrationDir();
     const completeOnly = createTempMigrationDir();
     const completeOnlyFiles = repoMigrationFiles.filter(filename =>
-      filename !== phase4VoluntaryPlanMigrationFile && filename !== currentConfirmedReturnMigration && filename !== dataRequestMigration);
+      filename !== phase4VoluntaryPlanMigrationFile && filename !== currentConfirmedReturnMigration && filename !== dataRequestMigration && filename !== dataRequestScopeReviewMigration);
     const beforeFiles = completeOnlyFiles.filter(filename => filename !== phase4ReviewCompletionMigrationFile);
     for (const filename of completeOnlyFiles) copyFileSync(join(MIGRATIONS_DIR, filename), join(completeOnly, filename));
     for (const filename of beforeFiles) copyFileSync(join(MIGRATIONS_DIR, filename), join(predecessor, filename));

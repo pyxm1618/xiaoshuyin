@@ -79,6 +79,17 @@ export async function expectA2001FirstAnswerMigrationInventory(client: Pick<Clie
 
 export const goalResponsibilityMigration = '059_goal_self_responsibility.sql';
 export const referralMigration = '079_referral_foundation.sql';
+export const dataRequestScopeReviewMigration = '092_data_rights_scope_review_claim.sql';
+export const dataRequestScopeReviewVocabulary = {
+  auditEvent: 'DATA_REQUEST_SCOPE_REVIEW_CLAIMED',
+  command: 'DATA_REQUEST_SCOPE_REVIEW_CLAIM',
+} as const;
+export async function dataRequestScopeReviewApplied(client: Pick<Client, 'query'>): Promise<boolean> {
+  const { rows: [state] } = await client.query(
+    'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename=$1) AS applied', [dataRequestScopeReviewMigration]);
+  return state.applied === true;
+}
+
 export const dataRequestMigration = '089_data_rights_request_intake.sql';
 export const dataRequestIntakeVocabulary = {
   auditEvent: 'DATA_REQUEST_SUBMITTED',
@@ -105,6 +116,10 @@ export async function expectDataRequestMigrationInventory(client: Pick<Client, '
     ['family_id', true], ['case_id', true], ['message_id', true],
     ['request_type', false], ['scope_kind', false], ['status', false], ['submitted_at', false],
   ];
+  if (await dataRequestScopeReviewApplied(client)) {
+    for (const name of ['scope_review_claimed_at', 'scope_review_claim_account_id', 'scope_review_claim_person_id',
+      'scope_review_claim_assignment_id', 'scope_review_claim_parent_grant_id']) expected.push([name, false]);
+  }
   expect(columns).toEqual(state.applied ? expected.map(([name, insertable]) => ({ name, insertable })) : []);
 
   const { rows: triggers } = await client.query(`
@@ -209,6 +224,14 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   ] as const;
   const candidateInsertMigration = '063_intervention_definition_candidate_insert.sql';
   const publicationUseMigration = '072_professional_publication_use_guard.sql';
+  const expectedStaffClaimPolicies = [
+    ['data_rights_review_staff_self', 'staff_assignments', 'PERMISSIVE', 'SELECT', 'xiaoshuyin_migrator'],
+    ['data_rights_review_exact_rows', 'data_requests', 'PERMISSIVE', 'SELECT', 'xiaoshuyin_migrator'],
+    ['data_rights_review_exact_update', 'data_requests', 'PERMISSIVE', 'UPDATE', 'xiaoshuyin_migrator'],
+    ['data_rights_review_audit_migrator', 'business_audit_events', 'PERMISSIVE', 'ALL', 'xiaoshuyin_migrator'],
+    ['data_rights_review_audit_hidden', 'business_audit_events', 'RESTRICTIVE', 'ALL', 'xiaoshuyin_app'],
+    ['data_rights_review_receipt_hidden', 'idempotency_keys', 'RESTRICTIVE', 'ALL', 'xiaoshuyin_app'],
+  ] as const;
   const expectedDataRequestPolicies = [
     ['data_requests_self_read', 'data_requests', 'PERMISSIVE', 'SELECT'],
     ['data_requests_self_insert', 'data_requests', 'PERMISSIVE', 'INSERT'],
@@ -260,6 +283,7 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   );
 
   const dataRequestApplied = await expectDataRequestMigrationInventory(client);
+  const claimApplied = await dataRequestScopeReviewApplied(client);
   const dialogueRunApplied = await expectDialogueRunMigrationInventory(client);
   const a2001FirstAnswerApplied = await expectA2001FirstAnswerMigrationInventory(client);
   await expectPhase4DraftPolicyInventory(client);
@@ -289,8 +313,12 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
     (referralApplied ? expectedReferralPolicies.length : 0) +
     (a2001FirstAnswerApplied ? 2 : 0) +
     (familyMemoryApplied ? expectedFamilyMemoryPolicies.length : 0) +
-    (dataRequestApplied ? expectedDataRequestPolicies.length : 0)
+    (dataRequestApplied ? expectedDataRequestPolicies.length : 0) + (claimApplied ? expectedStaffClaimPolicies.length : 0)
   );
+  for (const [policyname, tablename, permissive, cmd, role] of expectedStaffClaimPolicies) {
+    expect(policies.filter(policy => policy.policyname === policyname))
+      .toEqual(claimApplied ? [{ policyname, tablename, permissive, roles: [role], cmd }] : []);
+  }
   for (const [policyname, tablename, permissive, cmd] of expectedDataRequestPolicies) {
     expect(policies.filter(policy => policy.policyname === policyname))
       .toEqual(dataRequestApplied ? [{ policyname, tablename, permissive, roles: ['xiaoshuyin_app'], cmd }] : []);
