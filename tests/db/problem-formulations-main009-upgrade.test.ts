@@ -17,7 +17,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from 'pg';
-import { repoMigrationFiles } from '../setup/migrations.js';
+import { dataRequestIntakeVocabulary, expectDataRequestMigrationInventory, repoMigrationFiles } from '../setup/migrations.js';
 import {
   phase4DraftGatewayApplied, phase4PlanActivationApplied, phase4PlanActivationAuditEvents,
   phase4PlanActivationCaseEvents, phase4PlanActivationCommands,
@@ -460,6 +460,7 @@ async function assertUnionConstraints(
     "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = '079_referral_foundation.sql') AS applied"
   );
   const referralApplied = referralMigration?.applied === true;
+  const dataRequestApplied = await expectDataRequestMigrationInventory(client);
   const caseEventSet = new Set([
     'CASE_CREATED',
     'CASE_PRIMARY_ASSIGNED',
@@ -570,6 +571,7 @@ async function assertUnionConstraints(
     auditEventSet.add('GOAL_REVIEW_STATE_CHANGED');
     auditEventSet.add('PHONE_USE_CONTRACT_REVIEW_STATE_CHANGED');
   }
+  if (dataRequestApplied) auditEventSet.add(dataRequestIntakeVocabulary.auditEvent);
   const auditLiterals = literalsOf(definitions.get('business_audit_events_event_type_check')!);
   expect(new Set(auditLiterals)).toEqual(auditEventSet);
 
@@ -589,6 +591,7 @@ async function assertUnionConstraints(
     ...(includeC3 ? ['STAFF_ASSIGNMENT'] : []),
     ...(includeDownstreamReviewMigration ? ['PHONE_USE_CONTRACT'] : []),
     ...(referralApplied ? ['REFERRAL'] : []),
+    ...(dataRequestApplied ? [dataRequestIntakeVocabulary.auditResource] : []),
   ]);
   const resourceLiterals = literalsOf(
     definitions.get('business_audit_events_resource_type_check')!
@@ -643,6 +646,7 @@ async function assertUnionConstraints(
     ...(closureMigration!.applied ? ['CASE_CLOSE'] : []),
     ...(recurrenceApplied ? ['CASE_CREATE_RECURRENCE'] : []),
     ...(referralApplied ? REFERRAL_COMMANDS : []),
+    ...(dataRequestApplied ? [dataRequestIntakeVocabulary.command] : []),
     ...(includeSlice17
       ? [
           'PROFESSIONAL_KNOWLEDGE_CANDIDATE_CREATE',
@@ -691,6 +695,7 @@ async function assertUnionConstraints(
   }
   if (closureMigration!.applied) expect(keyRepresentation).toContain("'CASE_CLOSE'");
   expect(literalsOf(keyRepresentation).includes('CASE_CREATE_RECURRENCE')).toBe(recurrenceApplied);
+  expect(literalsOf(keyRepresentation).includes(dataRequestIntakeVocabulary.command)).toBe(dataRequestApplied);
   expect(keyRepresentation).toContain('idempotency_key_bytes IS NOT NULL');
 }
 

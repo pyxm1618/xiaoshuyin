@@ -80,6 +80,11 @@ export async function expectA2001FirstAnswerMigrationInventory(client: Pick<Clie
 export const goalResponsibilityMigration = '059_goal_self_responsibility.sql';
 export const referralMigration = '079_referral_foundation.sql';
 export const dataRequestMigration = '089_data_rights_request_intake.sql';
+export const dataRequestIntakeVocabulary = {
+  auditEvent: 'DATA_REQUEST_SUBMITTED',
+  auditResource: 'DATA_REQUEST',
+  command: 'DATA_REQUEST_CREATE_SELF',
+} as const;
 
 export async function expectDataRequestMigrationInventory(client: Pick<Client, 'query'>): Promise<boolean> {
   const { rows: [state] } = await client.query(`
