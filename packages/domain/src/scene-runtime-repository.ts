@@ -4,7 +4,7 @@
  * Data access only: no topology/routing decisions, no authorization decisions,
  * no Evidence writes, no Consent writes and no second transaction.
  */
-import type { Tx } from './repository.js';
+import { FAMILY_ALLIANCE_BODY_MARKER_PREFIX, getFamilyAllianceStatementBody, type Tx } from './repository.js';
 
 export type StoredSceneNodeStatus =
   | 'LOCKED' | 'AVAILABLE' | 'IN_PROGRESS' | 'COMPLETED' | 'SKIPPED' | 'BLOCKED';
@@ -878,11 +878,12 @@ export async function insertDigitalUseNodeCompletedEvent(
     nextNodeCode: string | null;
     terminalCode: string | null;
   }
-): Promise<void> {
-  await tx.query(
+): Promise<string> {
+  const { rows } = await tx.query<{ id: string }>(
     `INSERT INTO case_events
        (family_id, case_id, actor_account_id, event_type, metadata)
-     VALUES ($1,$2,$3,'CASE_DIGITAL_USE_NODE_COMPLETED',$4::jsonb)`,
+     VALUES ($1,$2,$3,'CASE_DIGITAL_USE_NODE_COMPLETED',$4::jsonb)
+     RETURNING id`,
     [
       input.familyId,
       input.caseId,
@@ -899,6 +900,9 @@ export async function insertDigitalUseNodeCompletedEvent(
       }),
     ]
   );
+  const event = rows[0];
+  if (!event) throw new Error('Digital Use node completion did not return its event ID');
+  return event.id;
 }
 
 export async function insertDigitalUseNodeCompletedAudit(
@@ -974,6 +978,7 @@ export async function listCurrentSceneEvidenceStatements(
        FROM assertions a
       WHERE a.case_id = $1
         AND a.kind = 'STATEMENT'
+        AND (a.family_alliance_source_key IS NULL OR NOT starts_with(a.content, $3))
         AND a.content LIKE $2
         AND (a.valid_from IS NULL OR a.valid_from <= now())
         AND (a.valid_until IS NULL OR a.valid_until > now())
@@ -981,9 +986,54 @@ export async function listCurrentSceneEvidenceStatements(
           SELECT 1 FROM assertions successor WHERE successor.supersedes_id = a.id
         )
       ORDER BY a.recorded_at ASC, a.id ASC`,
-    [caseId, `${contentPrefix}%`]
+    [caseId, `${contentPrefix}%`, FAMILY_ALLIANCE_BODY_MARKER_PREFIX]
   );
   return rows;
+}
+
+type FamilyAllianceStatementSource = Omit<SceneEvidenceStatementRow, 'content'>;
+
+export async function listCurrentFamilyAllianceStatementSources(
+  tx: Tx,
+  input: { familyId: string; caseId: string; actorPersonId: string; sourceKey: string }
+): Promise<FamilyAllianceStatementSource[]> {
+  const { rows } = await tx.query<FamilyAllianceStatementSource>(
+    `SELECT a.id, a.family_id, a.case_id, a.subject_person_id, a.source_person_id,
+            a.confirmation_status, a.conflict_group_id, a.recorded_at
+       FROM assertions a
+      WHERE a.family_id = $1
+        AND a.case_id = $2
+        AND a.kind = 'STATEMENT'
+        AND a.source_kind = 'SELF_STATEMENT'
+        AND a.subject_person_id = $3
+        AND a.source_person_id = $3
+        AND (a.family_alliance_source_key = $4
+             OR (a.family_alliance_source_key IS NULL AND starts_with(a.content, $5)))
+        AND app.family_alliance_assertion_has_completion(a.id, $1, $2, app_account_id(), $4)
+        AND (a.valid_from IS NULL OR a.valid_from <= now())
+        AND (a.valid_until IS NULL OR a.valid_until > now())
+        AND NOT EXISTS (
+          SELECT 1 FROM assertions successor WHERE successor.supersedes_id = a.id
+        )
+      ORDER BY a.recorded_at ASC, a.id ASC`,
+    [input.familyId, input.caseId, input.actorPersonId, input.sourceKey, `DUFA:v1:${input.sourceKey}:`]
+  );
+  return rows;
+}
+
+/** Read one family-alliance original through the Evidence source and purpose checks. */
+export async function getFamilyAllianceSceneEvidenceText(
+  tx: Tx,
+  input: {
+    familyId: string;
+    caseId: string;
+    actorAccountId: string;
+    actorPersonId: string;
+    sourceKey: string;
+    assertionId: string;
+  }
+): Promise<string | null> {
+  return getFamilyAllianceStatementBody(tx, input);
 }
 
 export async function listCurrentDigitalUseTargetStatements(
@@ -1012,12 +1062,13 @@ export async function getSceneEvidenceText(
       `SELECT content FROM assertions
         WHERE id = $1 AND case_id = $2
           AND kind = 'STATEMENT'
+          AND (family_alliance_source_key IS NULL OR NOT starts_with(content, $3))
           AND (valid_from IS NULL OR valid_from <= now())
           AND (valid_until IS NULL OR valid_until > now())
           AND NOT EXISTS (
             SELECT 1 FROM assertions successor WHERE successor.supersedes_id = assertions.id
           )`,
-      [input.ref.id, input.caseId]
+      [input.ref.id, input.caseId, FAMILY_ALLIANCE_BODY_MARKER_PREFIX]
     );
     return rows[0]?.content ?? null;
   }

@@ -81,3 +81,47 @@ export async function listSelfDataRequests(
 export async function setDataRequestReadContext(tx: pg.PoolClient, accountId: string): Promise<void> {
   await tx.query("SELECT app.set_identity_context($1, 'DATA_RIGHTS_SELF_READ')", [accountId]);
 }
+
+export interface StaffDataRightsSession {
+  caseId: string;
+  epoch: number;
+  expiresAt: Date;
+  assignmentId: string;
+  parentGrantId: string;
+}
+
+export async function readStaffDataRightsScope(tx: pg.PoolClient, session: StaffDataRightsSession) {
+  const { rows } = await tx.query<{ family_id: string; assignment_id: string; parent_grant_id: string }>(
+    'SELECT * FROM app.staff_data_rights_scope($1,$2,$3)', [session.caseId, session.epoch, session.expiresAt]);
+  return rows[0] ?? null;
+}
+
+export async function listStaffDataRightsRequests(
+  tx: pg.PoolClient, session: StaffDataRightsSession, cursor: DataRequestCursor | null,
+) {
+  const { rows } = await tx.query<{
+    requestId: string; submittedAt: string; type: string; scopeKind: string;
+  }>('SELECT * FROM app.list_staff_data_rights_requests($1,$2,$3,$4,$5,$6,$7)',
+    [session.caseId, session.epoch, session.expiresAt, session.assignmentId, session.parentGrantId,
+      cursor?.submittedAt ?? null, cursor?.id ?? null]);
+  return rows;
+}
+
+export async function claimStaffDataRightsRequest(
+  tx: pg.PoolClient, session: StaffDataRightsSession, requestId: string, key: Buffer, requestHash: string,
+) {
+  const { rows } = await tx.query<{ receipt: unknown }>(
+    'SELECT app.claim_staff_data_rights_request($1,$2,$3,$4,$5,$6,$7,$8) AS receipt',
+    [session.caseId, requestId, session.epoch, session.expiresAt, session.assignmentId, session.parentGrantId,
+      key, requestHash]);
+  return rows[0]?.receipt;
+}
+
+export async function getSelfDataRequestClaimTime(tx: pg.PoolClient, actor: Requester, id: string) {
+  const { rows } = await tx.query<{ claimedAt: string | null }>(`
+    SELECT to_char(scope_review_claimed_at AT TIME ZONE 'UTC',
+      'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "claimedAt"
+    FROM public.data_requests WHERE requester_account_id = $1 AND requester_person_id = $2 AND id = $3`,
+    [actor.accountId, actor.personId, id]);
+  return rows[0]?.claimedAt ?? null;
+}

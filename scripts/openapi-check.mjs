@@ -20,6 +20,11 @@ const ROOT = new URL('..', import.meta.url).pathname;
 const GENERATED = join(ROOT, 'packages', 'generated', 'openapi.json');
 const FROZEN_DOCS = [
   {
+    label: '038-staff-scope-review-claim',
+    path: join(ROOT, 'specs', '038-data-rights-request-intake', 'staff-scope-review-claim', 'contracts',
+      'data-request-scope-review-claim.openapi.yaml'),
+  },
+  {
     label: '038-data-rights-request-intake',
     path: join(ROOT, 'specs', '038-data-rights-request-intake', 'contracts', 'data-requests-api.openapi.yaml'),
   },
@@ -273,45 +278,69 @@ const ADDITIVE_RESPONSE_STATUS_POLICY = new Map([
   ],
 ]);
 
-function compareCurrentConfirmedReturn(frozen, generated, path) {
+function strictResponseBranch(properties) {
+  return { type: 'object', properties, required: Object.keys(properties), additionalProperties: false };
+}
+
+function compareCaregiverReloginGet(frozen, generated, path, followups) {
   const baseline = frozen.paths[path];
   const candidate = generated.paths[path];
   const [caseId, planVersionId] = baseline.parameters.map(param => resolveLocalRef(param, frozen));
-  const view = { type: 'string', const: 'CURRENT_CONFIRMED_RETURN' };
-  const queryView = { name: 'view', in: 'query', required: false,
-    schema: { type: 'string', enum: [view.const] } };
-  const expectedQueries = [caseId, { ...planVersionId, required: false }, queryView];
+  const views = followups
+    ? ['CURRENT_CONFIRMED_RETURN', 'CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY'] : ['CURRENT_CAREGIVER_PLAN'];
+  const expectedQueries = [caseId, { ...planVersionId, required: false },
+    { name: 'view', in: 'query', required: false, schema: { type: 'string', enum: views } }];
   const actualQueries = candidate.parameters?.map(({ description, ...param }) => param);
   if (!equal(actualQueries, expectedQueries) || candidate.get.parameters !== undefined ||
-      !equal(candidate.get.security, [{ bearerAuth: [] }])) {
-    fail('CURRENT_CONFIRMED_RETURN parameters or authentication differ');
+      candidate.get.requestBody !== undefined || candidate.get.operationId !== baseline.get.operationId ||
+      !equal(candidate.get.security, frozen.security)) {
+    fail(`${path} relogin request contract differs`);
   }
 
   const baselineResponse = baseline.get.responses['200'];
   const response = candidate.get.responses['200'];
-  const dueAt = frozen.components.schemas.CaregiverFeedbackTime;
-  const timePattern = dueAt.pattern.replace(String.raw`(?:\.\d+)?`, String.raw`\.\d{6}`);
-  if (timePattern === dueAt.pattern) fail('CURRENT_CONFIRMED_RETURN frozen UTC baseline differs');
-  const unavailable = { view, state: { type: 'string', const: 'UNAVAILABLE' } };
-  const arranged = { view, state: { type: 'string', enum: ['SCHEDULED', 'CANCELLED'] },
-    dueAt: { ...dueAt, pattern: timePattern }, timezone: { type: 'string', minLength: 1 },
-    trackingMode: { type: 'string', const: 'USER_INITIATED_RETURN' } };
-  const branch = properties => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
-  const expected = { oneOf: [baselineResponse.content['application/json'].schema,
-    { anyOf: [branch(unavailable), branch(arranged)] }] };
+  const exact = baselineResponse.content['application/json'].schema;
+  const projectedViews = views.map(name => {
+    const view = { type: 'string', const: name };
+    const unavailable = strictResponseBranch({ view, state: { type: 'string', const: 'UNAVAILABLE' } });
+    if (!followups) {
+      const collection = resolveLocalRef(exact, frozen);
+      const available = strictResponseBranch({ ...collection.properties, view, state: { type: 'string', const: 'AVAILABLE' } });
+      return { anyOf: [unavailable, available] };
+    }
+    const dueAt = frozen.components.schemas.CaregiverFeedbackTime;
+    const pattern = dueAt.pattern.replace(String.raw`(?:\.\d+)?`, String.raw`\.\d{6}`);
+    if (pattern === dueAt.pattern) fail('CURRENT_CONFIRMED_RETURN frozen UTC baseline differs');
+    const entry = name === 'CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY';
+    const arranged = strictResponseBranch({ view,
+      state: entry ? { type: 'string', const: 'SCHEDULED' } : { type: 'string', enum: ['SCHEDULED', 'CANCELLED'] },
+      dueAt: { ...dueAt, pattern }, timezone: { type: 'string', minLength: 1 },
+      trackingMode: { type: 'string', const: 'USER_INITIATED_RETURN' },
+      ...(entry ? { planVersionId: frozen.components.schemas.CaregiverFeedbackId } : {}),
+    });
+    return { anyOf: [unavailable, arranged] };
+  });
+
+  const actual = response.content?.['application/json']?.schema;
   const headerSchemas = (headers, root) => Object.fromEntries(
     Object.entries(headers ?? {}).map(([name, header]) => [name, resolveLocalRef(header, root).schema]));
-  if (!equal(response.content?.['application/json']?.schema, expected) ||
-      !equal(headerSchemas(baselineResponse.headers, frozen), headerSchemas(response.headers, generated))) {
-    fail('CURRENT_CONFIRMED_RETURN 200 schema or headers differ');
+  const expected = { oneOf: [exact, ...projectedViews] };
+  const exactShape = followups
+    ? equal(actual, expected)
+    : equal(actual?.oneOf?.[0], exact) &&
+      equal(normalize(actual, generated, { keepPatterns: true }), normalize(expected, frozen, { keepPatterns: true }));
+  if (!exactShape || !equal(headerSchemas(baselineResponse.headers, frozen), headerSchemas(response.headers, generated))) {
+    fail(`${path} relogin 200 schema or headers differ`);
   }
-
+  if (!equal(Object.keys(baseline.get.responses).sort(), Object.keys(candidate.get.responses).sort())) {
+    fail(`${path} relogin response status set differs`);
+  }
   for (const status of ['401', '404', '409', '422', '500']) {
     const frozenError = resolveLocalRef(baseline.get.responses[status], frozen);
     const generatedError = resolveLocalRef(candidate.get.responses[status], generated);
     if (!equal(normalize(frozenError?.content?.['application/json']?.schema, frozen),
       normalize(generatedError?.content?.['application/json']?.schema, generated))) {
-      fail(`CURRENT_CONFIRMED_RETURN ${status} differs from the historical contract`);
+      fail(`${path} relogin status ${status} differs from the historical contract`);
     }
   }
 }
@@ -319,7 +348,7 @@ function compareCurrentConfirmedReturn(frozen, generated, path) {
 function compareDataRequestContract(frozen, generated, label) {
   // External identity and error schemas remain checked by the existing contracts.
   // Resolve the new components while keeping the identity refs explicit.
-  const names = ['MeResponse', 'PersonSummary', 'ErrorResponse', 'Error'];
+  const names = ['MeResponse', 'PersonSummary', 'ErrorResponse', 'Error', ...(label === '038-staff-scope-review-claim' ? ['DataRequestDetails'] : [])];
   const shared = Object.fromEntries(names.map((name) => [name, { 'x-existing-identity-component': name }]));
   const generatedComponents = { ...generated.components.schemas, ...shared };
   const frozenComponents = { ...frozen.components.schemas, ...shared };
@@ -328,7 +357,14 @@ function compareDataRequestContract(frozen, generated, label) {
   const generatedOps = collectOperations(generated);
   const operations = [];
   for (const [key, expected] of collectOperations(frozen)) {
-    const actual = generatedOps.get(key);
+    let actual = generatedOps.get(key);
+    if (label === '038-data-rights-request-intake' && key === 'GET /api/v1/data-requests/{id}' && actual) {
+      const response = actual.responses?.['200'];
+      const schema = response?.content?.['application/json']?.schema?.anyOf?.[0];
+      if (schema?.$ref !== '#/components/schemas/DataRequestDetails') fail(`[${label}] default detail schema differs`);
+      actual = { ...actual, parameters: actual.parameters?.filter(parameter => parameter.name !== 'view'),
+        responses: { ...actual.responses, '200': { ...response, content: { 'application/json': { schema } } } } };
+    }
     if (!actual || !equal(expected.security, actual.security) ||
         expected.operationId !== actual.operationId) fail(`[${label}] ${key}: operation or authentication differs`);
     for (const field of ['parameters', 'requestBody', 'responses']) {
@@ -373,8 +409,11 @@ function compareSubset(frozen, generated, label, collidingSchemaNames, options =
     if (!g) fail(`[${label}] missing operation ${key}`);
 
     const followupsPath = '/api/v1/cases/{id}/followups';
-    if (label === 'phase4-caregiver-execution-feedback' && key === `GET ${followupsPath}`) {
-      compareCurrentConfirmedReturn(frozen, generated, followupsPath);
+    const tasksPath = '/api/v1/cases/{id}/tasks';
+    if (label === 'phase4-caregiver-execution-feedback' && [`GET ${followupsPath}`, `GET ${tasksPath}`].includes(key)) {
+      const followups = key === `GET ${followupsPath}`;
+      compareCaregiverReloginGet(frozen, generated, followups ? followupsPath : tasksPath, followups);
+      continue;
     }
 
     if (f.operationId !== g.operationId) {
@@ -553,7 +592,7 @@ function main() {
       console.log('Review Audit 1 acknowledged UUID/UTC pattern differences:', JSON.stringify(result.acknowledgedPatterns));
       continue;
     }
-    if (doc.label === '038-data-rights-request-intake') {
+    if (doc.label === '038-data-rights-request-intake' || doc.label === '038-staff-scope-review-claim') {
       const result = compareDataRequestContract(doc.spec, generated, doc.label);
       for (const op of result.operations) unionOps.add(op);
       for (const name of result.schemas) unionSchemas.add(name);

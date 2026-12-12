@@ -7,12 +7,14 @@ import {
   getAccountById, getCaseForUpdate, getPersonByAccountId, getSelfDataRequest, hashPayload, hasOwnDialogueSource,
   listSelfDataRequests, lockFamilyForPrimaryDecision, lockFamilyMemberForRead, lockPersonForRead,
   recordOrFindDataRequest, sampleDatabaseReleaseClock, setDataRequestReadContext, setDataRequestSubmitContext,
-  type DataRequestCursor, type DataRequestRow,
+  claimStaffDataRightsRequest, getSelfDataRequestClaimTime, listStaffDataRightsRequests, readStaffDataRightsScope,
+  type DataRequestCursor, type DataRequestRow, type StaffDataRightsSession,
 } from '@xiaoshuyin/domain';
 import type pg from 'pg';
 import type { z } from 'zod';
 import {
-  CreateDataRequestBody, DataRequestDetails, DataRequestReceipt, DataRequestReceiptItem,
+  CreateDataRequestBody, DataRequestDetails, DataRequestDetailsWithClaim, DataRequestReceipt, DataRequestReceiptItem,
+  StaffDataRequestClaimReceipt, StaffDataRequestList,
 } from '../../../../../packages/contracts/src/data-request-schemas.js';
 import { hasAuthenticatedSessionAuthority } from '../auth/account-authority.js';
 import { verifyToken } from '../auth/session-token.js';
@@ -20,6 +22,7 @@ import { isKnownAuthorizationDenial, requireFamilyAction } from '../authz.js';
 import { assertIdentityContextMatches, setFamilyContext, withIdentityTransaction } from '../db/tx.js';
 import { resolveCurrentFamily } from '../family-context.js';
 import { toHttpError } from '../plugins/error-handler.js';
+import { createStaffAuthorityCommands } from '../staff-authority/commands.js';
 
 const readPurpose = 'DATA_RIGHTS_SELF_READ';
 const submitPurpose = 'DATA_RIGHTS_SELF_SUBMIT';
@@ -175,12 +178,15 @@ async function withDataRequestRead<T>(
   });
 }
 
-export function getSelfDataRequestDetails(pool: pg.Pool, input: SessionInput, id: string) {
+export function getSelfDataRequestDetails(pool: pg.Pool, input: SessionInput, id: string, includeClaim = false) {
   return withDataRequestRead(pool, input, async (tx, session) => {
     await setDataRequestReadContext(tx, session.accountId);
     const row = await getSelfDataRequest(tx, session, id);
     if (!row) fail('DATA_REQUEST_NOT_FOUND');
-    return DataRequestDetails.parse(row);
+    const detail = DataRequestDetails.parse(row);
+    if (!includeClaim) return detail;
+    const claimedAt = await getSelfDataRequestClaimTime(tx, session, id);
+    return DataRequestDetailsWithClaim.parse({ ...detail, scopeReviewClaim: claimedAt === null ? null : { claimedAt } });
   });
 }
 
@@ -214,4 +220,79 @@ export function getMeWithDataRequestReceipts<T>(
       items, nextCursor: rows.length > pageSize ? encodeCursor(rows[pageSize - 1]!) : null,
     } };
   });
+}
+
+const staffPurpose = 'DATA_RIGHTS_STAFF_REVIEW';
+
+async function executeStaffDataRights<T>(
+  pool: pg.Pool, input: SessionInput, caseId: string, action: 'DATA_REQUEST_STAFF_LIST' | 'DATA_REQUEST_STAFF_CLAIM',
+  operation: (tx: pg.PoolClient, session: StaffDataRightsSession) => Promise<T>,
+) {
+  const actor = input.actor;
+  const token = input.authorization?.startsWith('Bearer ')
+    ? verifyToken(input.authorization.slice(7), input.sessionSecret, -1) : null;
+  if (!actor?.accountId || !actor.personId || token?.accountId !== actor.accountId) fail('UNAUTHENTICATED');
+  const identity = { accountId: actor.accountId, personId: actor.personId };
+  const staff = await createStaffAuthorityCommands(pool, input.sessionSecret).readSelf(identity);
+  const assignments = staff.assignments.filter(entry =>
+    entry.capability === 'DATA_RIGHTS' && entry.scope === 'CASE' && entry.caseId === caseId);
+  const assignment = assignments[0];
+  if (assignments.length !== 1 || !assignment?.familyId || !assignment.parentGrantId) {
+    fail('DATA_RIGHTS_CASE_UNAVAILABLE');
+  }
+  const familyId = assignment.familyId;
+  const session = { caseId, epoch: token.epoch, expiresAt: new Date(token.exp * 1000),
+    assignmentId: assignment.id, parentGrantId: assignment.parentGrantId };
+  const inCurrentScope = <R>(run: (tx: pg.PoolClient) => Promise<R>) =>
+    withIdentityTransaction(pool, { accountId: identity.accountId, purpose: staffPurpose }, async (tx) => {
+      const exact = await readStaffDataRightsScope(tx, session);
+      if (!exact || exact.family_id !== familyId || exact.assignment_id !== session.assignmentId ||
+        exact.parent_grant_id !== session.parentGrantId) fail('DATA_RIGHTS_CASE_UNAVAILABLE');
+      const decision = authorize({
+        actor: identity, product: 'V1', purpose: staffPurpose, action, family: null, case: { caseId },
+        resource: { type: 'CASE', caseId, familyId },
+        facts: { membership: false, familyCreatedByPersonId: null, actorAgeBand: null, guardianPersonId: null,
+          targetIsFamilyMember: false, staffDataRights: { ...identity, familyId, caseId,
+            assignmentId: exact.assignment_id, parentGrantId: exact.parent_grant_id } },
+      });
+      if (decision.decision !== 'ALLOW') fail('DATA_RIGHTS_CASE_UNAVAILABLE');
+      return run(tx);
+    });
+
+  try {
+    const result = await inCurrentScope(tx => operation(tx, session));
+    await inCurrentScope(async () => undefined);
+    if (Date.now() >= session.expiresAt.getTime()) fail('UNAUTHENTICATED');
+    return result;
+  } catch (error) {
+    switch ((error as { code?: string }).code) {
+      case 'P9201': fail('UNAUTHENTICATED');
+      case 'P9204': fail('DATA_RIGHTS_CASE_UNAVAILABLE');
+      case 'P9290': fail('IDEMPOTENCY_PAYLOAD_MISMATCH');
+      case 'P9291': fail('DATA_REQUEST_CLAIM_CONFLICT');
+      case '55P03':
+      case '40P01': fail('DEPENDENCY_UNAVAILABLE');
+    }
+    throw error;
+  }
+}
+
+export function listDataRightsWorkItems(pool: pg.Pool, input: SessionInput, caseId: string, cursorQuery?: string) {
+  const cursor = cursorQuery === undefined ? null : decodeCursor(cursorQuery);
+  return executeStaffDataRights(pool, input, caseId, 'DATA_REQUEST_STAFF_LIST', async (tx, session) => {
+    const rows = await listStaffDataRightsRequests(tx, session, cursor);
+    const last = rows[pageSize - 1];
+    return StaffDataRequestList.parse({
+      items: rows.slice(0, pageSize),
+      nextCursor: rows.length > pageSize && last ? encodeCursor({ id: last.requestId, submittedAt: last.submittedAt }) : null,
+    });
+  });
+}
+
+export function claimDataRightsWorkItem(
+  pool: pg.Pool, input: SessionInput, caseId: string, requestId: string, key: string,
+) {
+  return executeStaffDataRights(pool, input, caseId, 'DATA_REQUEST_STAFF_CLAIM', async (tx, session) =>
+    StaffDataRequestClaimReceipt.parse(await claimStaffDataRightsRequest(tx, session, requestId,
+      caseIdempotencyKeyBytes(key), hashPayload({ caseId, requestId }))));
 }

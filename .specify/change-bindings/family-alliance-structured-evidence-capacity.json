@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 2,
+  "changeId": "family-alliance-structured-evidence-capacity",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "003-evidence-core",
+      "specPath": "specs/003-evidence-core",
+      "implementationPaths": [
+        "db/migrations/094_family_alliance_assertion_bodies.sql",
+        "packages/domain/src/evidence.ts",
+        "packages/domain/src/repository.ts"
+      ]
+    },
+    {
+      "feature": "012-digital-use-assessment-runtime",
+      "specPath": "specs/012-digital-use-assessment-runtime",
+      "implementationPaths": [
+        "apps/server/api/src/routes/digital-use-assessment.ts"
+      ]
+    },
+    {
+      "feature": "013-digital-use-family-alliance-runtime",
+      "specPath": "specs/013-digital-use-family-alliance-runtime",
+      "implementationPaths": [
+        "apps/server/api/src/services/digital-use-family-alliance.ts",
+        "apps/server/api/src/services/family-alliance-semantics.ts",
+        "packages/domain/src/scene-runtime-repository.ts"
+      ]
+    }
+  ]
+}

@@ -1241,22 +1241,37 @@ describe('current-main 001–006 -> Slice 7 007 populated upgrade (S7-III-M03)',
     );
     const beforeReplayRows = await rowSnapshot(seed);
     const historicalMessages = beforeCurrentUpgrade.dialogue_messages!;
+    const historicalAssertions = beforeCurrentUpgrade.assertions!;
     expect(historicalMessages.c).toBeGreaterThan(0);
+    expect(historicalAssertions.c).toBeGreaterThan(0);
+    const { rows: [assertionMigrations] } = await seed.query<{
+      goalResponsibility: boolean;
+      familyAllianceBodies: boolean;
+    }>(`SELECT
+      EXISTS (SELECT FROM schema_migrations WHERE filename = '059_goal_self_responsibility.sql')
+        AS "goalResponsibility",
+      EXISTS (SELECT FROM schema_migrations WHERE filename = '094_family_alliance_assertion_bodies.sql')
+        AS "familyAllianceBodies"`);
+    expect(assertionMigrations).toEqual({
+      goalResponsibility: repoMigrationFiles.includes('059_goal_self_responsibility.sql'),
+      familyAllianceBodies: repoMigrationFiles.includes('094_family_alliance_assertion_bodies.sql'),
+    });
     expect(beforeReplayRows).toEqual({
       ...beforeCurrentUpgrade,
-      ...(repoMigrationFiles.includes('059_goal_self_responsibility.sql') ? {
-        assertions: {
-          ...beforeCurrentUpgrade.assertions!,
-          rows: beforeCurrentUpgrade.assertions!.rows.map((assertion) => ({
-            ...assertion,
+      assertions: {
+        ...historicalAssertions,
+        rows: historicalAssertions.rows.map((assertion) => ({
+          ...assertion,
+          ...(assertionMigrations!.goalResponsibility ? {
             responsibility_basis_goal_row_id: null,
             responsibility_event: null,
             responsibility_lineage_expected: 'ORDINARY',
             responsibility_lineage_target: 'ORDINARY',
             responsibility_participation_id: null,
-          })),
-        },
-      } : {}),
+          } : {}),
+          ...(assertionMigrations!.familyAllianceBodies ? { family_alliance_source_key: null } : {}),
+        })),
+      },
       dialogue_messages: {
         ...historicalMessages,
         rows: historicalMessages.rows.map((message) => ({
