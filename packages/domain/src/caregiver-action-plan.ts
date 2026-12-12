@@ -621,6 +621,17 @@ export async function readPendingCaregiverCaseReview(tx: PoolClient, commit: { k
   return row.snapshot;
 }
 
+export async function readCaregiverCaseReviewReservation(tx: PoolClient, commit: { keyId: string; payload: string; mac: Buffer }) {
+  const { rows: [row] } = await tx.query<{ reservation: unknown }>(
+    'SELECT app.read_caregiver_case_review_reservation($1,$2,$3) AS reservation', [commit.keyId, commit.payload, commit.mac],
+  );
+  const reservation = row?.reservation;
+  if (reservation !== 'NONE' && reservation !== 'LEGACY_RESERVATION' && reservation !== 'PENDING_SNAPSHOT') {
+    throw new Error('REVIEW_RESERVATION_READ_INVALID');
+  }
+  return reservation;
+}
+
 export async function lockCaregiverReviewCompletion(tx: PoolClient, commit: { keyId: string; payload: string; mac: Buffer }) {
   const { rows: [row] } = await tx.query<{ targets: unknown }>(
     'SELECT app.lock_caregiver_case_review_completion($1,$2,$3) AS targets', [commit.keyId, commit.payload, commit.mac],

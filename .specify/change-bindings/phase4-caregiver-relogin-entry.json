@@ -10,6 +10,7 @@
         "apps/server/api/src/openapi-spec.ts",
         "apps/server/api/src/routes/caregiver-action-plan.ts",
         "apps/server/api/src/services/caregiver-action-plan.ts",
+        "db/migrations/091_phase4_caregiver_confirmed_return_pending_review.sql",
         "packages/contracts/src/caregiver-action-plan-schemas.ts",
         "packages/domain/src/caregiver-action-plan.ts",
         "packages/generated/openapi.d.ts",

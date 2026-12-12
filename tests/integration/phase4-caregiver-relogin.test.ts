@@ -1,6 +1,9 @@
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
+import { canonicalJson, hashPayload } from '@xiaoshuyin/domain';
 import { describe, expect, it } from 'vitest';
 import { CaregiverCurrentPlanTasks, CaregiverExecutionTaskCollection } from '../../packages/contracts/src/caregiver-action-plan-schemas.js';
+import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
+import { readCaregiverCaseReviewReservation } from '../../packages/domain/src/caregiver-action-plan.js';
 import { auth, commandHeaders, login, revokeConsent } from '../setup/api.js';
 import { registerCaregiverReviewCompleteFixture, type ActiveFixture } from '../support/caregiver-review-complete-fixture.js';
 
@@ -189,6 +192,118 @@ describe('T007 caregiver relogin execution and review over TCP', () => {
     const replay = await mutate(f, payload, openHeaders);
     expect(replay.statusCode, replay.body).toBe(200);
     expect(replay.json()).toEqual(opened.json());
+  });
+
+  it('RE2 hides the Review entry when a legacy Case-wide reservation still blocks OPEN', async () => {
+    const f = await activeFixture();
+    const { review } = await open(f);
+    const continued = await mutate(f, completeBody(f, review, 'CONTINUE'), headers(f, review.caseVersion));
+    expect(continued.statusCode, continued.body).toBe(200);
+    await relogin(f);
+    const scheduled = await reviewEntry(f);
+    expect(scheduled.statusCode, scheduled.body).toBe(200);
+    expect(scheduled.json()).toMatchObject({ state: 'SCHEDULED', planVersionId: f.plan.id });
+
+    // The generic CASE_OVERALL shape accepted before caregiver snapshots,
+    // also used by RO14. It reserves OPEN without changing the Case phase.
+    const reservation = randomUUID();
+    await fixture.admin.query(`INSERT INTO reviews
+      (review_id,version,family_id,case_id,review_scope,plan_version_id,plan_version,plan_content_hash,
+       uncertainty,reviewer_source,opened_at)
+      VALUES ($1,1,$2,$3,'CASE_OVERALL',$4,$5,$6,'[]',$7,clock_timestamp())`,
+    [reservation, f.familyId, f.caseId, f.plan.id, f.plan.version, f.plan.contentHash, f.manager.personId]);
+    const before = await effects(f);
+    expect(before.kase).toMatchObject({ phase: 'EXECUTION', version: continued.json().caseVersion });
+    expect(before.reviews).toContainEqual(expect.objectContaining({
+      review_id: reservation, case_overall_open_snapshot: null, completed_at: null,
+    }));
+    const rejected = await mutate(f, { operation: 'OPEN', planVersionId: f.plan.id },
+      { ...commandHeaders(f.manager.token), 'if-match': scheduled.headers.etag });
+    expect(rejected.statusCode, rejected.body).toBe(409);
+    expect(rejected.json().code).toBe('REVIEW_ALREADY_OPEN');
+    const stale = await mutate(f, { operation: 'OPEN', planVersionId: f.plan.id },
+      headers(f, continued.json().caseVersion - 1));
+    expect(stale.statusCode, stale.body).toBe(409);
+    expect(stale.json().code).toBe('STALE_CASE_VERSION');
+    const legacy = await request({ url: `${followupPath(f.caseId)}?view=CURRENT_CONFIRMED_RETURN`, headers: auth(f.manager.token) });
+    expect(legacy.statusCode, legacy.body).toBe(200);
+    expect(legacy.json()).toMatchObject({ view: 'CURRENT_CONFIRMED_RETURN', state: 'SCHEDULED' });
+    const history = await fixture.history(f, true);
+    expect(history.statusCode, history.body).toBe(200);
+    expect(history.json().items.map((item: { id: string }) => item.id)).toEqual([review.id, review.id]);
+    const hidden = await expectReadOnly(f, () => reviewEntry(f));
+    expect(hidden.statusCode, hidden.body).toBe(200);
+    expect(hidden.json()).toEqual({ view: returnView, state: 'UNAVAILABLE' });
+    expect(hidden.headers.etag).toBe(scheduled.headers.etag);
+    expect(await effects(f)).toEqual(before);
+  });
+
+  it('RE4 reads reservation states only with the current signed Case and Plan scope', async () => {
+    const f = await activeFixture();
+    const other = await activeFixture();
+    const { rows: [account] } = await fixture.admin.query('SELECT session_epoch FROM public.accounts WHERE id=$1',
+      [f.manager.accountId]);
+    const protocol = 'xiaoshuyin.phase4.caregiver-case-review.read.v1';
+    const keyId = process.env.CAREGIVER_DRAFT_COMMIT_KEY_ID!;
+    const signingKey = createHmac('sha256', Buffer.from(process.env.CAREGIVER_DRAFT_COMMIT_KEY!, 'hex'))
+      .update(`${protocol}:signing-key`).digest();
+    const scoped = <T>(run: Parameters<typeof withRlsTransaction<T>>[2]) =>
+      withRlsTransaction(fixture.pool, { ...f.manager, familyId: f.familyId, purpose: 'FAMILY_MANAGEMENT' }, run);
+
+    const signRead = async (tx: Parameters<typeof readCaregiverCaseReviewReservation>[0],
+      caseVersion: number, caseId = f.caseId, planVersionId = f.plan.id,
+    ) => {
+      const { rows: [clock] } = await tx.query(`SELECT pg_current_xact_id()::text AS transaction_id,
+        clock_timestamp() AS issued_at, uuidv7() AS result_id`);
+      const request = { familyId: f.familyId, caseId, operation: 'READ', planVersionId };
+      const issuedAt = clock.issued_at.getTime();
+      const payload = canonicalJson({ protocol, operation: 'CASE_READ', transactionId: clock.transaction_id,
+        accountId: f.manager.accountId, personId: f.manager.personId, familyId: f.familyId, caseId,
+        purpose: 'FAMILY_MANAGEMENT', sessionEpoch: account.session_epoch,
+        sessionExpiresAt: new Date(issuedAt + 60_000).toISOString(), expectedCaseVersion: caseVersion, planVersionId,
+        requestCanonical: canonicalJson(request), requestHash: hashPayload(request), idempotencyKeyHash: hashPayload(''),
+        issuedAt: new Date(issuedAt).toISOString(), expiresAt: new Date(issuedAt + 20_000).toISOString(),
+        resultId: clock.result_id, snapshot: null });
+      const mac = createHmac('sha256', signingKey).update(`${protocol}:${keyId}:${payload}`).digest();
+      return { keyId, payload, mac };
+    };
+
+    await expect(scoped(async tx => readCaregiverCaseReviewReservation(tx, await signRead(tx, f.plan.caseVersion))))
+      .resolves.toBe('NONE');
+    await expect(scoped(async tx => readCaregiverCaseReviewReservation(tx, await signRead(tx, f.plan.caseVersion + 1))))
+      .rejects.toMatchObject({ code: 'P4R07' });
+    await expect(scoped(async tx => readCaregiverCaseReviewReservation(tx, await signRead(tx, f.plan.caseVersion, f.caseId, other.plan.id))))
+      .rejects.toMatchObject({ code: 'P4R04' });
+    await expect(scoped(async tx => readCaregiverCaseReviewReservation(tx, await signRead(tx, other.plan.caseVersion, other.caseId, other.plan.id))))
+      .rejects.toMatchObject({ code: 'P4R04' });
+    const otherTransaction = await scoped(tx => signRead(tx, f.plan.caseVersion));
+    await expect(scoped(tx => readCaregiverCaseReviewReservation(tx, otherTransaction))).rejects.toMatchObject({ code: '42501' });
+    await expect(scoped(tx => readCaregiverCaseReviewReservation(tx, { ...otherTransaction, mac: Buffer.alloc(0) })))
+      .rejects.toMatchObject({ code: '42501' });
+
+    await open(other);
+    await expect(scoped(async tx => readCaregiverCaseReviewReservation(tx, await signRead(tx, f.plan.caseVersion))))
+      .resolves.toBe('NONE');
+    const { review } = await open(f);
+    await expect(scoped(async tx => readCaregiverCaseReviewReservation(tx, await signRead(tx, review.caseVersion))))
+      .resolves.toBe('PENDING_SNAPSHOT');
+    const continued = await mutate(f, completeBody(f, review, 'CONTINUE'), headers(f, review.caseVersion));
+    expect(continued.statusCode, continued.body).toBe(200);
+    await expect(scoped(async tx => readCaregiverCaseReviewReservation(tx, await signRead(tx, continued.json().caseVersion))))
+      .resolves.toBe('NONE');
+
+    const reservationReader = 'app.read_caregiver_case_review_reservation(text,text,bytea)';
+    await fixture.admin.query(`REVOKE EXECUTE ON FUNCTION ${reservationReader} FROM xiaoshuyin_app`);
+    try {
+      const failed = await expectReadOnly(f, () => reviewEntry(f));
+      expect(failed.statusCode, failed.body).toBe(500);
+      expect(failed.json().code).toBe('INTERNAL_ERROR');
+    } finally {
+      await fixture.admin.query(`GRANT EXECUTE ON FUNCTION ${reservationReader} TO xiaoshuyin_app`);
+    }
+    const allowed = await expectReadOnly(f, () => reviewEntry(f));
+    expect(allowed.statusCode, allowed.body).toBe(200);
+    expect(allowed.json()).toMatchObject({ state: 'SCHEDULED', planVersionId: f.plan.id });
   });
 
   it('RE1 opens one DUE Review after the database clock reaches the persisted CONTINUE', async () => {

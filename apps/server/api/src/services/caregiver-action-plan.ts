@@ -34,7 +34,7 @@ import {
 import { checkCaregiverPlanConfirmation, decideCaregiverPlanFeasibility, caregiverOwnsDraftBaseline, readExactCaregiverDraft, readCaregiverDraftSelection, latestCaregiverDraftVersion, writeCaregiverDraft,
   readActiveCaregiverPlanId, readCaregiverExecution, readCaregiverFollowups, readCaregiverCurrentConfirmedReturn, resolveCaregiverFeedbackSources, writeCaregiverCheckin,
   readCaregiverReviewSourceIndex, readCaregiverCaseReviews, writeCaregiverCaseReview,
-  readPendingCaregiverCaseReview, lockCaregiverReviewCompletion, writeCaregiverReviewCompletion,
+  readPendingCaregiverCaseReview, readCaregiverCaseReviewReservation, lockCaregiverReviewCompletion, writeCaregiverReviewCompletion,
   readCaregiverVoluntaryDecision, commitCaregiverVoluntaryDecision, readCaregiverResumedVersion, lockCaregiverVoluntaryDecision,
   decideCaregiverReviewCompletion,
   type CaregiverFeedbackSourceRef } from '../../../../../packages/domain/src/caregiver-action-plan.js';
@@ -2048,7 +2048,7 @@ export function readCurrentConfirmedCaregiverReturn(
       const exact = { actor: input.actor, session: input.session, caseId: input.caseId, planVersionId };
       const pendingRead = await reviewEnvelope(client, scope, exact, kase.version, sessionExpiresAt,
         'CASE_READ', reviewReadRequest(scope, exact));
-      if (await readPendingCaregiverCaseReview(client, pendingRead.commit).catch(translateReviewError) !== null) return unavailable;
+      if (await readCaregiverCaseReviewReservation(client, pendingRead.commit).catch(translateReviewError) !== 'NONE') return unavailable;
       if (!await draftDeadlineIsCurrent(client, pendingRead.expiresAt)) draftConflict('REVIEW_BASIS_MISMATCH');
       const collection: z.infer<typeof CaregiverConfirmedReturnReviewEntry> = {
         view, state: 'SCHEDULED', dueAt, timezone, trackingMode: 'USER_INITIATED_RETURN', planVersionId,
