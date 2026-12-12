@@ -167,7 +167,12 @@ export async function loadIntegratedTriageEvidence(
 ): Promise<IntegratedTriageEvidence> {
   const target = await readDigitalUseAssessmentTarget(tx, caseId);
   if (!target) throw Object.assign(new Error('TARGET_SCOPE_INVALID'), { code: 'TARGET_SCOPE_INVALID' });
-  const rows = await listCurrentDigitalUseTargetStatements(tx, caseId, target);
+  return projectIntegratedTriageEvidence(await listCurrentDigitalUseTargetStatements(tx, caseId, target));
+}
+
+export function projectIntegratedTriageEvidence(
+  rows: readonly SceneEvidenceStatementRow[],
+): IntegratedTriageEvidence {
   return {
     emotion01002: classifyRows(rows, '01002.emotion', parseEmotion),
     family01003: classifyRows(rows, '01003.family_relationship', parseFamily),

@@ -8,8 +8,11 @@
       "specPath": "specs/012-digital-use-assessment-runtime",
       "implementationPaths": [
         "apps/server/api/src/openapi-spec.ts",
+        "apps/server/api/src/services/digital-use-assessment.ts",
         "apps/server/api/src/services/digital-use-node-semantics.ts",
+        "apps/server/api/src/services/digital-use-triage-evidence.ts",
         "packages/contracts/src/digital-use-assessment-schemas.ts",
+        "packages/domain/src/scene-runtime-repository.ts",
         "packages/generated/openapi.d.ts",
         "packages/generated/openapi.json"
       ]

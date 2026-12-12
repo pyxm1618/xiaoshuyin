@@ -5,7 +5,7 @@ import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import type { RoleplayAdapter } from '../../apps/server/api/src/services/digital-use-roleplay-adapter.js';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
-import { getRoleplaySession, recordStatement } from '@xiaoshuyin/domain';
+import { getRoleplaySession, readIntakeQuestionSceneSnapshot, recordStatement } from '@xiaoshuyin/domain';
 import { resolveFamilyAllianceContent } from '@xiaoshuyin/scenes/digital-use';
 import { createAdminPool } from '../setup/db.js';
 import {
@@ -1454,14 +1454,47 @@ describe('Digital Use vertical convergence', () => {
     expect(held.branchReasonCodes).toContain('INTEGRATED_TRIAGE_INSUFFICIENT');
     expect(scene.nodes.some((node: any) => node.nodeCode === '01003')).toBe(false);
 
-    scene = await respondNode(f, '01002', {
-      state: 'KNOWN',
-      selections: ['A'],
+    async function readQuestionNode(nodeCode: '01002' | '01003') {
+      const response = await app.inject({
+        method: 'GET',
+        url: `/api/v1/cases/${f.caseId}/scene/nodes/${nodeCode}`,
+        headers: auth(f.manager.token),
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json();
+    }
+    const heldRead = await readQuestionNode('01002');
+    expect(heldRead.node).toEqual(held);
+    expect(heldRead.recovery).toEqual(scene.recovery);
+    expect(heldRead.recovery).toMatchObject({ correctionTargetNodeCode: '01002' });
+
+    scene = await withRlsTransaction(appPool, {
+      familyId: f.familyId,
+      accountId: f.manager.accountId,
+      personId: f.manager.personId,
+      purpose: 'FAMILY_MANAGEMENT',
+    }, async (reader) => {
+      const isolation = await reader.query('SHOW transaction_isolation');
+      expect(isolation.rows[0].transaction_isolation).toBe('read committed');
+      const before = await readIntakeQuestionSceneSnapshot(reader, f.caseId);
+      expect(before?.nodes.find((node) => node.node_code === '01002')?.status).toBe('IN_PROGRESS');
+      expect(before?.evidence.some((entry) => entry.content.startsWith('DUA:v1:01002.emotion:'))).toBe(true);
+
+      const corrected = await respondNode(f, '01002', { state: 'KNOWN', selections: ['A'] });
+      const after = await readIntakeQuestionSceneSnapshot(reader, f.caseId);
+      expect(after?.nodes.find((node) => node.node_code === '01002')?.status).toBe('COMPLETED');
+      expect(after?.nodes.find((node) => node.node_code === '01003')?.status).toBe('AVAILABLE');
+      expect(after?.evidence).toEqual([]);
+      return corrected;
     });
     expect(scene.nodes.find((node: any) => node.nodeCode === '01002')?.status)
       .toBe('COMPLETED');
     expect(scene.nodes.find((node: any) => node.nodeCode === '01003')?.status)
       .toBe('AVAILABLE');
+    const nextRead = await readQuestionNode('01003');
+    expect(nextRead.node).toEqual(scene.nodes.find((node: any) => node.nodeCode === '01003'));
+    expect(nextRead.recovery).toEqual(scene.recovery);
+    expect(nextRead.targetPersonId).toBe(scene.targetPersonId);
 
     const history = await admin.query(
       `SELECT id,supersedes_id

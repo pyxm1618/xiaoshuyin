@@ -4,6 +4,7 @@
  * Data access only: no topology/routing decisions, no authorization decisions,
  * no Evidence writes, no Consent writes and no second transaction.
  */
+import type { DigitalUseTargetItemRow } from './family-alliance-repository.js';
 import type { Tx } from './repository.js';
 
 export type StoredSceneNodeStatus =
@@ -962,6 +963,13 @@ export async function insertDigitalUseNodeCompletedAudit(
 }
 
 
+const SCENE_STATEMENT_COLUMNS = `a.id, a.family_id, a.case_id, a.subject_person_id, a.source_person_id,
+  a.content, a.confirmation_status, a.conflict_group_id, a.recorded_at`;
+const CURRENT_STATEMENT_PREDICATE = `a.kind = 'STATEMENT'
+  AND (a.valid_from IS NULL OR a.valid_from <= now())
+  AND (a.valid_until IS NULL OR a.valid_until > now())
+  AND NOT EXISTS (SELECT 1 FROM assertions successor WHERE successor.supersedes_id = a.id)`;
+
 /**
  * Narrow read of current Evidence statements used by Digital Use assessment.
  * It does not interpret content or own fact semantics; callers supply the
@@ -973,17 +981,11 @@ export async function listCurrentSceneEvidenceStatements(
   contentPrefix: string
 ): Promise<SceneEvidenceStatementRow[]> {
   const { rows } = await tx.query<SceneEvidenceStatementRow>(
-    `SELECT a.id, a.family_id, a.case_id, a.subject_person_id, a.source_person_id,
-            a.content, a.confirmation_status, a.conflict_group_id, a.recorded_at
+    `SELECT ${SCENE_STATEMENT_COLUMNS}
        FROM assertions a
       WHERE a.case_id = $1
-        AND a.kind = 'STATEMENT'
         AND a.content LIKE $2
-        AND (a.valid_from IS NULL OR a.valid_from <= now())
-        AND (a.valid_until IS NULL OR a.valid_until > now())
-        AND NOT EXISTS (
-          SELECT 1 FROM assertions successor WHERE successor.supersedes_id = a.id
-        )
+        AND ${CURRENT_STATEMENT_PREDICATE}
       ORDER BY a.recorded_at ASC, a.id ASC`,
     [caseId, `${contentPrefix}%`]
   );
@@ -999,6 +1001,79 @@ export async function listCurrentDigitalUseTargetStatements(
 
 
 
+
+/**
+ * Inputs for the two published intake question reads. One statement keeps
+ * the Scene and recovery Evidence on the same RLS snapshot, even at RC.
+ */
+export async function readIntakeQuestionSceneSnapshot(tx: Tx, caseId: string) {
+  type Node = Omit<SceneNodeStateRow, 'entered_at' | 'completed_at'> & {
+    entered_at: string; completed_at: string | null;
+  };
+  type Artifact = Omit<SceneArtifactRow, 'created_at'> & { created_at: string };
+  type Target = Omit<DigitalUseTargetItemRow, 'created_at' | 'superseded_at'> & {
+    created_at: string; superseded_at: null;
+  };
+  type Evidence = Omit<SceneEvidenceStatementRow, 'recorded_at'> & { recorded_at: string };
+  const { rows: [snapshot] } = await tx.query<{
+    caseRow: SceneCaseRow;
+    targetPersonId: string | null;
+    actorPersonId: string | null;
+    nodes: Node[];
+    artifacts: Artifact[];
+    targets: Target[];
+    evidence: Evidence[];
+  }>(
+    `WITH selected_case AS (
+       SELECT id, family_id, status, phase, is_primary, version FROM cases WHERE id = $1
+     ), scene_nodes AS MATERIALIZED (
+       SELECT ${NODE_COLUMNS} FROM scene_node_states WHERE case_id = $1
+     ), assessment_target AS (
+       SELECT target_person_id FROM digital_use_assessment_context WHERE case_id = $1
+     )
+     SELECT to_jsonb(c) AS "caseRow",
+       (SELECT target_person_id FROM assessment_target) AS "targetPersonId",
+       app_person_id() AS "actorPersonId",
+       COALESCE((SELECT jsonb_agg(n ORDER BY n.entered_at, n.node_code) FROM scene_nodes n), '[]') AS nodes,
+       COALESCE((SELECT jsonb_agg(a ORDER BY a.created_at, a.id) FROM (
+         SELECT ${ARTIFACT_COLUMNS} FROM scene_artifacts WHERE case_id = $1
+       ) a), '[]') AS artifacts,
+       COALESCE((SELECT jsonb_agg(t ORDER BY t.target_code) FROM (
+         SELECT id, family_id, case_id, scene_package_version, target_code,
+           selection_revision, revision, selected, concrete_target_text,
+           feasibility_payload, progress_payload, progress_evidence_refs,
+           help_history_refs, source_refs, created_by_person_id, supersedes_id,
+           superseded_at, created_at
+         FROM digital_use_target_items WHERE case_id = $1 AND superseded_at IS NULL
+       ) t), '[]') AS targets,
+       COALESCE((SELECT jsonb_agg(e ORDER BY e.recorded_at, e.id) FROM (
+         SELECT ${SCENE_STATEMENT_COLUMNS}
+         FROM assertions a
+         WHERE a.case_id = $1
+           AND a.subject_person_id = (SELECT target_person_id FROM assessment_target)
+           AND a.content LIKE 'DUA:v1:%'
+           AND ${CURRENT_STATEMENT_PREDICATE}
+           AND EXISTS (SELECT 1 FROM scene_nodes
+             WHERE node_code IN ('01002', '01003') AND status = 'IN_PROGRESS'
+               AND 'INTEGRATED_TRIAGE_INSUFFICIENT' = ANY(branch_reason_codes))
+       ) e), '[]') AS evidence
+     FROM selected_case c`,
+    [caseId],
+  );
+  if (!snapshot) return null;
+  return {
+    ...snapshot,
+    nodes: snapshot.nodes.map((node) => ({
+      ...node, entered_at: new Date(node.entered_at),
+      completed_at: node.completed_at === null ? null : new Date(node.completed_at),
+    })),
+    artifacts: snapshot.artifacts.map((artifact) => ({
+      ...artifact, created_at: new Date(artifact.created_at),
+    })),
+    targets: snapshot.targets.map((target) => ({ ...target, created_at: new Date(target.created_at) })),
+    evidence: snapshot.evidence.map((item) => ({ ...item, recorded_at: new Date(item.recorded_at) })),
+  };
+}
 
 export async function getSceneEvidenceText(
   tx: Tx,

@@ -31,6 +31,7 @@ import {
   readCurrentAssessmentCandidateNames,
   sampleDatabaseReleaseClock,
   readDigitalUseAssessmentTarget,
+  readIntakeQuestionSceneSnapshot,
   insertDigitalUseAssessmentTarget,
   getScenePackageBinding,
   coherentCurrentSelectionRevision,
@@ -101,7 +102,7 @@ import {
   legacyEr1ProgressAvailableSince,
   resolveMandatoryFamilyAllianceTargets,
 } from './family-alliance-semantics.js';
-import { loadIntegratedTriageEvidence } from './digital-use-triage-evidence.js';
+import { loadIntegratedTriageEvidence, projectIntegratedTriageEvidence } from './digital-use-triage-evidence.js';
 import {
   digitalUseSolutionStageBasis, historicalSolutionCorrectionNode,
   solutionSummaryUsesTimeline, assertDigitalUseCaseLifecycle,
@@ -909,20 +910,26 @@ export function buildSceneEnvelope(input: {
   };
 }
 
+function hasHeldIntakeQuestion(nodes: readonly SceneNodeStateRow[]): boolean {
+  return nodes.some((node) =>
+    (node.node_code === '01002' || node.node_code === '01003') &&
+    node.status === 'IN_PROGRESS' &&
+    node.branch_reason_codes.includes('INTEGRATED_TRIAGE_INSUFFICIENT')
+  );
+}
+
 async function recoveryProjection(
   tx: pg.PoolClient,
   caseId: string,
   nodes: readonly SceneNodeStateRow[]
 ): Promise<DigitalUseRecoveryType | null> {
-  const heldTriageNode = nodes.some(
-    (node) =>
-      (node.node_code === '01002' || node.node_code === '01003') &&
-      node.status === 'IN_PROGRESS' &&
-      node.branch_reason_codes.includes('INTEGRATED_TRIAGE_INSUFFICIENT')
-  );
-  if (!heldTriageNode) return null;
+  if (!hasHeldIntakeQuestion(nodes)) return null;
+  return projectRecovery(await loadIntegratedTriageEvidence(tx, caseId));
+}
 
-  const evidence = await loadIntegratedTriageEvidence(tx, caseId);
+function projectRecovery(
+  evidence: Awaited<ReturnType<typeof loadIntegratedTriageEvidence>>
+): DigitalUseRecoveryType | null {
   const triage = evaluateIntegratedTriage(evidence);
   if (
     triage.outcome !== 'INSUFFICIENT' ||
@@ -939,6 +946,12 @@ async function recoveryProjection(
   };
 }
 
+function hasLegacySolutionSummary(artifacts: readonly SceneArtifactRow[]): boolean {
+  return artifacts.some((artifact) =>
+    artifact.artifact_type === 'SOLUTION_SUMMARY' && !Object.hasOwn(artifact.data, 'document')
+  );
+}
+
 export async function currentSceneEnvelope(
   tx: pg.PoolClient,
   caseId: string
@@ -952,10 +965,7 @@ export async function currentSceneEnvelope(
   ]);
   const targetPersonId = await requireDigitalUseAssessmentTarget(tx, caseId);
   // Recovery is offered only to the original author in this RLS-bound transaction.
-  const hasLegacySummary = artifacts.some((artifact) =>
-    artifact.artifact_type === 'SOLUTION_SUMMARY' && !Object.hasOwn(artifact.data, 'document')
-  );
-  const actorPersonId = hasLegacySummary
+  const actorPersonId = hasLegacySolutionSummary(artifacts)
     ? (await tx.query<{ person_id: string | null }>('SELECT app_person_id() AS person_id')).rows[0]?.person_id ?? null
     : null;
   return buildSceneEnvelope({
@@ -1355,16 +1365,35 @@ export async function getDigitalUseNode(
       isolationLevel: 'REPEATABLE READ',
     },
     async (tx) => {
-      const caseRow = await authorizeSceneRead(tx, input);
+      const authorizedCase = await authorizeSceneRead(tx, input);
       const manifestNode = resolveRequestedDigitalUseNode(input.nodeCode);
-      const stored = await getSceneNodeState(tx, input.caseId, manifestNode.nodeCode);
+      const intakeQuestion = manifestNode.nodeCode === '01002' || manifestNode.nodeCode === '01003';
+      const snapshot = intakeQuestion ? await readIntakeQuestionSceneSnapshot(tx, input.caseId) : null;
+      if (intakeQuestion && !snapshot) throw sceneError('CASE_NOT_FOUND', 'Case not found');
+      const caseRow = snapshot?.caseRow ?? authorizedCase;
+      const stored = snapshot
+        ? snapshot.nodes.find((entry) => entry.node_code === manifestNode.nodeCode) ?? null
+        : await getSceneNodeState(tx, input.caseId, manifestNode.nodeCode);
       if (!stored && manifestNode.nodeCode !== 'A3082') {
         throw sceneError('SCENE_NODE_UNREACHABLE');
       }
       if (stored && stored.scene_package_version !== DIGITAL_USE_PACKAGE_VERSION) {
         throw sceneError('STALE_SCENE_PACKAGE');
       }
-      const envelope = await currentSceneEnvelope(tx, input.caseId);
+      if (snapshot && !snapshot.targetPersonId) throw sceneError('TARGET_SCOPE_INVALID');
+      const envelope = snapshot && snapshot.targetPersonId
+        ? buildSceneEnvelope({
+            targetPersonId: snapshot.targetPersonId,
+            actorPersonId: hasLegacySolutionSummary(snapshot.artifacts) ? snapshot.actorPersonId : null,
+            caseRow,
+            nodes: snapshot.nodes,
+            artifacts: snapshot.artifacts,
+            targets: snapshot.targets,
+            recovery: hasHeldIntakeQuestion(snapshot.nodes)
+              ? projectRecovery(projectIntegratedTriageEvidence(snapshot.evidence))
+              : null,
+          })
+        : await currentSceneEnvelope(tx, input.caseId);
       const node = stored
         ? nodeDto(stored)
         : envelope.nodes.find((entry) => entry.nodeCode === manifestNode.nodeCode);
