@@ -53,5 +53,18 @@
       "removed": 0
     }
   },
+  "formalSharedChecksRepair": {
+    "predecessorHead": "034132033c6397f956564c90ef66febd0d6dfd27",
+    "formalG1Artifact": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/48910287958/artifacts/16588019227",
+    "caseScope": "Registered only the frozen history GET, path and operation ID. Preserved exact equality for all Case paths, method/path pairs, business operation IDs and empty unexpected sets.",
+    "timestamp": "Frozen #428 and generated closedAt regex are byte-for-byte equal. The exact response reference and field are checked separately, including UTC, three digits and calendar validity. The 007 set equality and unregistered lookalike guard remain strict. openapi:check now retains regex for the frozen withdrawal contract.",
+    "command": "bunx --no-install vitest run --allowOnly=false --maxWorkers=1 tests/integration/case-primary-switch-scope.test.ts tests/integration/openapi-semantic-equivalence.test.ts tests/integration/case-caregiver-closure.test.ts tests/db/case-caregiver-closure.test.ts tests/integration/openapi-cases.test.ts tests/integration/case-recurrence.test.ts",
+    "filesPassed": 6,
+    "passed": 104,
+    "failed": 0,
+    "skipped": 0,
+    "logSha256": "08b2f8712861d1f69b25882638ef33523cfd18e1be953ccc7b853adf4595e2c7",
+    "g1InventoryAfterRepair": { "files": 528, "before": 5880, "after": 5881, "removed": 0 }
+  },
   "formalVerification": "The PR's formal CI runs canonical verify-all with reconciled G1 shards. The independent Audit 2 and any release decision require separately recorded evidence."
 }

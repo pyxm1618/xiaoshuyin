@@ -506,7 +506,8 @@ function main() {
       generated,
       doc.label,
       collidingSchemaNames,
-      doc.label === '007-case-primary-switch' || doc.label === 'phase5-c3-staff-assignment-control-plane'
+      doc.label === '007-case-primary-switch' || doc.label === '036-caregiver-withdrawal-history' ||
+      doc.label === 'phase5-c3-staff-assignment-control-plane'
         ? { keepPatterns: true }
         : {}
     );
