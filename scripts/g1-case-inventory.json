@@ -1780,7 +1780,7 @@
     ["T2602 paired PostgreSQL representation","round-trips Float32 weights and zero-based sparse boundary coordinates"],
     ["T2602 paired PostgreSQL representation","uses the exact empty PostgreSQL and ordinary runtime role"]
   ] },
-  "tests/db/digital-use-assessment-runtime-schema.test.ts": { "sourceSha256": "21f95106b54411da70df6b0f9f1581c33fc2e92c9ee42d261e024df0de288c1d", "cases": [
+  "tests/db/digital-use-assessment-runtime-schema.test.ts": { "sourceSha256": "d84801219bea70867b36a7f1eea43f4e3b01d7d476ceb9a2e6f5e779456ccb9f", "cases": [
     ["T1203 Digital Use Scene persistence","enables and forces family-scoped RLS on both tables"],
     ["T1203 Digital Use Scene persistence","has hard A200401, revision, refs, artifact-class and package-binding constraints"],
     ["T1203 Digital Use Scene persistence","keeps artifacts append-only and node updates column-limited"],
@@ -1905,7 +1905,7 @@
     ["ULT-001 raw Evidence writer fail-closed","refuses frozen-disabled provenance and HYPOTHESIS with evidence/audit rows +0"],
     ["ULT-001 raw Evidence writer fail-closed","still admits all four frozen approved provenance combinations"]
   ] },
-  "tests/db/evidence-rls-grants.test.ts": { "sourceSha256": "1fbe31f5be5c95d14665eeb06b1c63558786c624f1ad2d36f025e9c1b6de24e8", "cases": [
+  "tests/db/evidence-rls-grants.test.ts": { "sourceSha256": "e8b57cd89b5290ba6a66632f022da56170b031181473d61e72ae2f8deaec6457", "cases": [
     ["Evidence RLS / grants (T015)","ENABLE + FORCE row level security on all three tables"],
     ["Evidence RLS / grants (T015)","correct Family context allows the legal operations granted to runtime"],
     ["Evidence RLS / grants (T015)","grants are SELECT/INSERT only at table level, with column-level conflict_group_id UPDATE"],
@@ -3818,7 +3818,7 @@
     ["Provenance Provider Validation (T051)","member relay + valid family provider → 201"],
     ["Provenance Provider Validation (T051)","no-account ADULT SELF_STATEMENT about self → 201"]
   ] },
-  "tests/integration/ai-task-runtime-a2001-seam.test.ts": { "sourceSha256": "0a529a34c170d8be052110218d91dfcfc788d096d12014d39e1db66ec6c3d749", "cases": [
+  "tests/integration/ai-task-runtime-a2001-seam.test.ts": { "sourceSha256": "bc36206b1c85059a06c4b4c140cdedce4d0547ddb38e177e15ce913f2e098e92", "cases": [
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks bound HTTPS without egress approval at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks caller mutation after proof consumption at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks database cancellation at the A2001 boundary"],
@@ -3850,7 +3850,9 @@
     ["A2001 original usage and durable send evidence","checks 'detail exceeding its total' against the admitted non-thinking format"],
     ["A2001 original usage and durable send evidence","checks 'reasoning tokens' against the admitted non-thinking format"],
     ["A2001 original usage and durable send evidence","checks 'unrecognized billing dimension' against the admitted non-thinking format"],
-    ["A2001 original usage and durable send evidence","orders a lawful cancellation after the POST starts and records its observed send"]
+    ["A2001 original usage and durable send evidence","orders a lawful cancellation after the POST starts and records its observed send"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","withholds A2001 dispatch when C2 commits a Safety Hold at the 'pre-send owner check'"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","withholds A2001 dispatch when C2 commits a Safety Hold at the 'final SDK send check'"]
   ] },
   "tests/integration/ai-task-runtime-lifecycle.test.ts": { "sourceSha256": "95c4b6a6315263d0cffe7661c5ae44f2608bdb8f92ee95f552dfd33241dd3656", "cases": [
     ["persistent task run transitions","accepts and preserves exact pins and rejects invalid pins in the database"],
