@@ -3038,6 +3038,19 @@
           "038-data-rights-request-intake"
         ]
       }
+    },
+    {
+      "id": "a4011-own-execution-feedback-migration-098",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/098_a4011_own_execution_feedback.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "012-digital-use-assessment-runtime"
+        ]
+      }
     }
   ]
 }
