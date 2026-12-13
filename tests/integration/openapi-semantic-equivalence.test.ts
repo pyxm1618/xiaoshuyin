@@ -336,6 +336,35 @@ describe('A2001 source choice UTC second timestamps', () => {
   });
 });
 
+const exportDueTimes = [
+  timestampSpec.components.schemas.CreateOwnReturnExport.properties.scope.properties.confirmedReturn.properties.dueAt,
+  timestampSpec.components.schemas.ConfirmedReturn.properties.dueAt,
+];
+
+describe('096 confirmed return export timestamp integrity', () => {
+  it('binds the selection and downloaded dueAt to the exact 088 UTC microsecond contract', () => {
+    const frozen = readFileSync(join(ROOT,
+      'specs/038-data-rights-request-intake/own-confirmed-return-export/contracts/own-confirmed-return-export.openapi.yaml'),
+      'utf-8');
+    const pattern = frozen.match(/dueAt: \{ type: string, format: date-time, pattern: '([^']+)' \}/)?.[1];
+    expect(pattern).toBeTypeOf('string');
+    const post = timestampSpec.paths['/api/v1/data-requests'].post;
+    expect(post.requestBody.content['application/json'].schema.oneOf).toContainEqual({ $ref: '#/components/schemas/CreateOwnReturnExport' });
+    expect(timestampSpec.paths['/api/v1/data-requests/{id}/download'].get.responses['200'].content['application/json'].schema)
+      .toEqual({ $ref: '#/components/schemas/ConfirmedReturn' });
+    for (const field of exportDueTimes) {
+      expect(field).toEqual(confirmedReturnDueAt);
+      expect(field).toEqual({ type: 'string', format: 'date-time', pattern });
+      const valid = new RegExp(field.pattern);
+      expect(valid.test('2028-02-29T08:45:02.106456Z')).toBe(true);
+      for (const invalid of ['2026-02-29T08:45:02.106456Z', '2028-02-29T08:45:02.106Z',
+        '2028-02-29T08:45:02.106456+00:00', '2028-02-29T08:45:02.1064560Z']) {
+        expect(valid.test(invalid), invalid).toBe(false);
+      }
+    }
+  });
+});
+
 describe('007 timestamp pattern integrity (S7-II-M02)', () => {
   const yaml = readFileSync(
     join(
@@ -350,7 +379,7 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
   const generated = timestampSpec as { paths: Record<string, unknown> };
   const individuallyCheckedTimes = new Set<unknown>([
     proposalReviewAt, ...completeNextReviewTimes, ...resumeNextReviewTimes, confirmedReturnDueAt, confirmedReturnEntryDueAt, withdrawalClosedAt,
-    ...Object.values(generatedSourceChoiceTimes),
+    ...exportDueTimes, ...Object.values(generatedSourceChoiceTimes),
   ]);
 
   function collectPatterns(node: unknown, acc = new Set<string>()): Set<string> {
@@ -383,7 +412,7 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
 
   it('never exempts an unregistered offset-aware lookalike from the old timestamp check', () => {
     for (const field of [...completeNextReviewTimes, ...resumeNextReviewTimes, confirmedReturnDueAt, confirmedReturnEntryDueAt, withdrawalClosedAt,
-      ...Object.values(generatedSourceChoiceTimes)]) {
+      ...exportDueTimes, ...Object.values(generatedSourceChoiceTimes)]) {
       expect(collectPatterns(field)).toEqual(new Set());
       const lookalike = { properties: { updatedAt: { ...field } } };
       const patterns = collectPatterns(lookalike);

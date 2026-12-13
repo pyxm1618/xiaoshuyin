@@ -4,18 +4,29 @@ import { ErrorSchema } from '@xiaoshuyin/contracts';
 import { toHttpError } from '../plugins/error-handler.js';
 import { z } from 'zod';
 import {
-  CreateDataRequestBody, DataRequestCacheControl, DataRequestClaimDetailQuery, DataRequestDetails,
-  DataRequestDetailsWithClaim, DataRequestId, DataRequestKey, DataRequestReceipt,
+  OwnReturnDisposition, OwnReturnAttachment, DataRequestSubmission, DataRequestCacheControl, DataRequestClaimDetailQuery, DataRequestDetails,
+  DataRequestDetailsWithClaim, DataRequestId, DataRequestKey, DataRequestSubmissionReceipt,
   StaffDataRequestCaseParams, StaffDataRequestClaimBody, StaffDataRequestClaimParams,
   StaffDataRequestClaimReceipt, StaffDataRequestList, StaffDataRequestListQuery,
 } from '../../../../../packages/contracts/src/data-request-schemas.js';
-import { claimDataRightsWorkItem, createSelfDataRequest, getSelfDataRequestDetails, listDataRightsWorkItems } from '../services/data-requests.js';
+import { accessSelfReturnFile, checkOwnReturnRelease, claimDataRightsWorkItem, createSelfDataRequest, getSelfDataRequestDetails, listDataRightsWorkItems } from '../services/data-requests.js';
 
 export function setPrivateDataRequestCache(reply: FastifyReply): void {
   reply.header('Cache-Control', DataRequestCacheControl.value);
 }
 
-export function registerDataRequestRoutes(app: FastifyInstance, pool: pg.Pool, sessionSecret: string) {
+export function registerDataRequestRoutes(app: FastifyInstance, pool: pg.Pool, sessionSecret: string, ttlMs?: number) {
+  const pendingRelease = new WeakMap<FastifyReply, { id: string; expiry: string }>();
+  const checkRelease = async (req: FastifyRequest, reply: FastifyReply, payload: unknown) => {
+    if (reply.statusCode !== 200 && reply.statusCode !== 201) return payload;
+    if (req.method === 'POST' && (req.body as z.infer<typeof DataRequestSubmission>).type === 'DELETE') return payload;
+    const release = pendingRelease.get(reply);
+    pendingRelease.delete(reply);
+    if (!release) throw new Error('MISSING_EXPORT_RELEASE');
+    await checkOwnReturnRelease(pool, { actor: req.actor, authorization: req.headers.authorization, sessionSecret }, release);
+    if (req.method === 'GET') reply.header('Content-Disposition', OwnReturnDisposition);
+    return payload;
+  };
   const prepare = {
     onRequest: async (req: FastifyRequest, reply: FastifyReply) => {
       setPrivateDataRequestCache(reply);
@@ -23,16 +34,35 @@ export function registerDataRequestRoutes(app: FastifyInstance, pool: pg.Pool, s
     },
   };
 
-  app.post<{ Body: z.infer<typeof CreateDataRequestBody> }>('/api/v1/data-requests', {
-    ...prepare,
-    schema: { body: CreateDataRequestBody, headers: z.object({ 'idempotency-key': DataRequestKey }),
-      response: { 200: DataRequestReceipt, 201: DataRequestReceipt } },
+  app.post<{ Body: z.infer<typeof DataRequestSubmission> }>('/api/v1/data-requests', {
+    ...prepare, onSend: checkRelease,
+    schema: { body: DataRequestSubmission, headers: z.object({ 'idempotency-key': DataRequestKey }),
+      response: { 200: DataRequestSubmissionReceipt, 201: DataRequestSubmissionReceipt } },
   }, async (req, reply) => {
     const idempotencyKey = DataRequestKey.parse(req.headers['idempotency-key']);
+    if (req.body.type === 'EXPORT') {
+      const result = await accessSelfReturnFile(pool, {
+        actor: req.actor, authorization: req.headers.authorization, sessionSecret,
+      }, { body: req.body, idempotencyKey, ttlMs });
+      pendingRelease.set(reply, result.release);
+      return reply.code(result.status).send(result.body);
+    }
     const result = await createSelfDataRequest(pool, {
       actor: req.actor, authorization: req.headers.authorization, sessionSecret, body: req.body, idempotencyKey,
     });
     return reply.code(result.status).send(result.body);
+  });
+
+  app.get<{ Params: { id: string } }>('/api/v1/data-requests/:id/download', {
+    ...prepare, onSend: checkRelease, exposeHeadRoute: false,
+    schema: { params: z.strictObject({ id: DataRequestId }), response: { 200: OwnReturnAttachment } },
+  }, async (req, reply) => {
+    const file = await accessSelfReturnFile(pool, {
+      actor: req.actor, authorization: req.headers.authorization, sessionSecret,
+    }, { id: req.params.id });
+    if (!file.bytes) throw toHttpError('INTERNAL_ERROR');
+    pendingRelease.set(reply, file.release);
+    return reply.type('application/json').send(file.bytes);
   });
 
   app.get<{ Params: { id: string } }>('/api/v1/data-requests/:id', {

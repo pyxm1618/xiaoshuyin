@@ -7,6 +7,7 @@ import { errorHandler, toHttpError } from './plugins/error-handler.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerServiceEntryRoute } from './routes/service-entry.js';
 import { registerMeRoutes } from './routes/me.js';
+import { sweepOwnReturnExports } from '@xiaoshuyin/domain';
 import { registerDataRequestRoutes } from './routes/data-requests.js';
 import { registerStaffAuthorityRoutes } from './staff-authority/routes.js';
 import { registerFamilyRoutes } from './routes/families.js';
@@ -822,6 +823,8 @@ export function createSafetyProductionService(
 }
 
 export interface BuildAppOptions {
+  /** Isolated verification only. No deployment lifetime is enabled by default. */
+  ownReturnExportTtlMs?: number;
   env?: NodeJS.ProcessEnv;
   intakePublication?: IntakeQuestionConsumer;
   /** Test-only sink used to assert log privacy (F11). */
@@ -912,6 +915,10 @@ export async function buildApp(options: BuildAppOptions = {}) {
 
   // Fail-fast runtime contract (F1). Throws before any route is registered.
   const runtime: RuntimeConfig = loadRuntimeConfig(env);
+  const ttl = options.ownReturnExportTtlMs;
+  if (ttl !== undefined && (env['NODE_ENV'] !== 'test' || !Number.isSafeInteger(ttl) || ttl <= 0 || ttl > 2147483647)) {
+    throw new Error('INVALID_TEST_EXPORT_LIFETIME');
+  }
 
   // Finding #40: instance-level DI. The validated evidence pepper and the
   // server-decided consent channel are passed explicitly from this runtime
@@ -989,7 +996,26 @@ export async function buildApp(options: BuildAppOptions = {}) {
   registerServiceEntryRoute(app);
   registerAuthRoutes(app, pool, wechatProvider, runtime.sessionSecret);
   registerMeRoutes(app, pool, runtime.sessionSecret);
-  registerDataRequestRoutes(app, pool, runtime.sessionSecret);
+  registerDataRequestRoutes(app, pool, runtime.sessionSecret, ttl);
+  let expiryTimer: ReturnType<typeof setInterval> | undefined;
+  let sweep: Promise<void> | undefined;
+  function sweepExpiredFiles() {
+    sweep ??= sweepOwnReturnExports(pool).then(count => {
+      if (count) app.log.info({ count }, 'expired confirmed return exports removed');
+    }).catch(() => {
+      app.log.error({ code: 'EXPORT_SWEEP_FAILED' }, 'confirmed return export sweep failed');
+    }).finally(() => { sweep = undefined; });
+    return sweep;
+  }
+  app.addHook('onReady', async () => {
+    await sweepExpiredFiles();
+    expiryTimer = setInterval(sweepExpiredFiles, 60_000);
+    expiryTimer.unref();
+  });
+  app.addHook('onClose', async () => {
+    clearInterval(expiryTimer);
+    await sweep;
+  });
   registerStaffAuthorityRoutes(app, pool, runtime.sessionSecret);
   registerFamilyRoutes(app, pool);
   registerMemberRoutes(app, pool);

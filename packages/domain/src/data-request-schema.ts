@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { check, index, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { check, customType, index, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 
 export const dataRequests = pgTable('data_requests', {
   id: uuid('id').primaryKey().default(sql`uuidv7()`),
@@ -32,4 +32,25 @@ export const dataRequests = pgTable('data_requests', {
     .where(sql`${table.status} = 'PENDING'`),
   index('data_requests_receipt_order').on(table.requesterAccountId, table.requesterPersonId,
     table.submittedAt.desc(), table.id.desc()),
+]).enableRLS();
+
+const binary = customType<{ data: Buffer }>({ dataType: () => 'bytea' });
+export const dataRequestOwnReturnExports = pgTable('data_request_own_return_exports', {
+  id: uuid('id').primaryKey().default(sql`uuidv7()`),
+  requesterAccountId: uuid('requester_account_id').notNull(),
+  requesterPersonId: uuid('requester_person_id').notNull(),
+  familyId: uuid('family_id').notNull(),
+  caseId: uuid('case_id').notNull(),
+  planVersionId: uuid('plan_version_id').notNull(),
+  reviewId: uuid('review_id').notNull(),
+  sourceDigest: binary('source_digest').notNull(),
+  attachment: binary('attachment').notNull(),
+  generatedAt: timestamp('generated_at', { withTimezone: true, mode: 'string' }).notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'string' }).notNull(),
+}, (table) => [
+  index('data_request_return_expiry').on(table.expiresAt, table.id),
+  index('data_request_return_source').on(table.requesterAccountId, table.caseId, table.reviewId, table.expiresAt),
+  check('data_request_own_return_exports_source_digest_check', sql`octet_length(${table.sourceDigest}) = 32`),
+  check('data_request_own_return_exports_attachment_check', sql`octet_length(${table.attachment}) BETWEEN 1 AND 1024`),
+  check('data_request_own_return_exports_check', sql`isfinite(${table.expiresAt}) AND ${table.expiresAt} > ${table.generatedAt}`),
 ]).enableRLS();

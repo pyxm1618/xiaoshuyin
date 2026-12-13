@@ -17,7 +17,7 @@ import {
 } from '../setup/phase4-migration-inventory.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Client } from 'pg';
-import { expectDataRequestMigrationInventory, expectA2001FirstAnswerMigrationInventory, expectDialogueRunMigrationInventory, expectPublicRlsPolicyInventory } from '../setup/migrations.js';
+import { expectOwnReturnExportInventory, expectDataRequestMigrationInventory, expectA2001FirstAnswerMigrationInventory, expectDialogueRunMigrationInventory, expectPublicRlsPolicyInventory } from '../setup/migrations.js';
 
 const MIGRATION_URL = process.env['MIGRATION_DATABASE_URL'] ?? process.env['DATABASE_URL']!;
 
@@ -156,6 +156,7 @@ describe('Migration Reproducibility (T011 RED)', () => {
       ...(referralApplied ? ['support_resources', 'referrals'] : []),
       ...(await expectA2001FirstAnswerMigrationInventory(client) ? ['a2001_first_answer_links'] : []),
       ...(await expectDataRequestMigrationInventory(client) ? ['data_requests'] : []),
+      ...(await expectOwnReturnExportInventory(client) ? ['data_request_own_return_exports'] : []),
     ].sort();
     expect(tableNames).toEqual(expected);
   });
@@ -182,6 +183,7 @@ describe('Migration Reproducibility (T011 RED)', () => {
       ...(await referralMigrationApplied(client) ? ['support_resources', 'referrals'] : []),
       ...(await expectA2001FirstAnswerMigrationInventory(client) ? ['a2001_first_answer_links'] : []),
       ...(await expectDataRequestMigrationInventory(client) ? ['data_requests'] : []),
+      ...(await expectOwnReturnExportInventory(client) ? ['data_request_own_return_exports'] : []),
     ]);
     const earlierTables = await predecessorTableNames(client, rows.map(row => row.tablename));
     const slice16Tables = earlierTables.filter(table => !additionalOwners.has(table));
