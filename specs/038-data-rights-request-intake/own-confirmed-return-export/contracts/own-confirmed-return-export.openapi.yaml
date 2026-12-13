@@ -1,0 +1,90 @@
+openapi: 3.1.0
+info:
+  title: Slice 38 own confirmed return export
+  description: Additive EXPORT branch only. Existing DELETE contracts remain unchanged.
+  version: 1.0.0
+security: [{ bearerAuth: [] }]
+paths:
+  /api/v1/data-requests:
+    post:
+      operationId: createDataRequest
+      parameters:
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 8, maxLength: 128 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [type, scope]
+              properties:
+                type: { const: EXPORT }
+                scope:
+                  type: object
+                  additionalProperties: false
+                  required: [kind, caseId, expectedCaseVersion, confirmedReturn]
+                  properties:
+                    kind: { const: OWN_CONFIRMED_RETURN }
+                    caseId: { type: string, format: uuid }
+                    expectedCaseVersion: { type: integer, minimum: 1, maximum: 2147483647 }
+                    confirmedReturn: { $ref: '#/components/schemas/ConfirmedReturn' }
+      responses:
+        '200': { $ref: '#/components/responses/Ready' }
+        '201': { $ref: '#/components/responses/Ready' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '500': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/v1/data-requests/{id}/download:
+    get:
+      operationId: downloadDataRequest
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Original UTF-8 JSON bytes
+          headers:
+            Cache-Control: &private { required: true, schema: { type: string, const: 'private, no-store' } }
+            Content-Disposition: { required: true, schema: { type: string, const: 'attachment; filename="confirmed-return.json"' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConfirmedReturn' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '500': { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer }
+  schemas:
+    ConfirmedReturn:
+      type: object
+      additionalProperties: false
+      required: [state, dueAt, timezone]
+      properties:
+        state: { type: string, enum: [SCHEDULED, CANCELLED] }
+        dueAt: { type: string, format: date-time, pattern: '\.\d{6}Z$' }
+        timezone: { type: string, minLength: 1 }
+  responses:
+    Ready:
+      description: Committed attachment with its original expiry
+      headers: { Cache-Control: *private }
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [id, type, scopeKind, status, expiresAt]
+            properties:
+              id: { type: string, format: uuid }
+              type: { const: EXPORT }
+              scopeKind: { const: OWN_CONFIRMED_RETURN }
+              status: { const: READY }
+              expiresAt: { type: string, format: date-time, pattern: 'Z$' }
+    Error:
+      $ref: '../../contracts/data-requests-api.openapi.yaml#/components/responses/DataRequestError'
