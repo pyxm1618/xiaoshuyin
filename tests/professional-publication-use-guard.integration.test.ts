@@ -13,6 +13,7 @@ import {
   recordKnowledgeReview,
   releaseKnowledgeVersion,
   withInternalPublicationUse,
+  withIntakeQuestionPublicationTransaction,
 } from '../apps/server/api/src/services/professional-knowledge.js';
 import { insertAuditEvent } from '../packages/domain/src/repository.js';
 import { getProfessionalKnowledgeVersion } from '../packages/domain/src/professional-knowledge-repository.js';
@@ -67,17 +68,21 @@ async function preparePublication(options: {
   inspectCandidate?: (versionId: string, revision: number) => Promise<void>;
   approvalWindowMs?: number;
   bindContentPackage?: boolean;
+  content?: Readonly<Record<string, unknown>>;
+  stage?: string;
+  applicability?: readonly string[];
+  exclusions?: readonly string[];
 } = {}) {
   const author = await staff('author');
   const reviewer = options.reviewer ?? await staff('reviewer');
-  const content = { body: 'Isolated publication-use mechanism fixture' };
+  const content = options.content ?? { body: 'Isolated publication-use mechanism fixture' };
   const sources = [{
     sourceRef: 'fixture:' + crypto.randomUUID(), sourceVersion: '1', sourceHash: 'a'.repeat(64),
     locator: null, metadata: {},
   }];
   const scope = {
     product: 'V1' as const, sceneCode: 'DIGITAL_USE', scenePackageVersion: 'ipu-fixture',
-    stages: ['ASSESSMENT' as const], ageBands: ['ADULT' as const], locale: 'zh-CN',
+    stages: [options.stage ?? 'ASSESSMENT'], ageBands: ['ADULT' as const], locale: 'zh-CN',
   };
   const professionalContentPackageRef = options.bindContentPackage
     ? { packageId: 'ipu-content', packageVersion: '1.0.0', contentHash: hashProfessionalKnowledgeContent(content) }
@@ -86,7 +91,8 @@ async function preparePublication(options: {
     knowledgeKey: 'ipu-' + crypto.randomUUID(), semanticVersion: options.predecessor ? '2.0.0' : '1.0.0', content, sources,
     contentHash: hashProfessionalKnowledgeContent(content), sourceSetHash: hashProfessionalKnowledgeSourceSet(sources),
     scope: {
-      ...scope, applicability: [], exclusions: [], riskLevels: ['LOW' as const], professionalContentPackageRef,
+      ...scope, applicability: options.applicability ?? [], exclusions: options.exclusions ?? [],
+      riskLevels: ['LOW' as const], professionalContentPackageRef,
     },
   };
   const createInput = { pool: fixture.pool, ...author, idempotencyKey: crypto.randomUUID(), candidate };
@@ -864,4 +870,631 @@ it('resolves an exact materialized content package and rejects a changed package
     proof: { ...binding.proof, professionalContentPackageRef: { ...ref, packageVersion: '2.0.0' } },
   }, callback)).rejects.toThrow('PROFESSIONAL_PUBLICATION_USE_DENIED');
   expect(callback.mock.calls.length).toBe(1);
+});
+
+// IPQ: the new root owns physical settlement; the original guard tests above
+// continue to test its unchanged internal publication / Staff contract.
+type IntakeAuthority = NonNullable<Parameters<typeof withIntakeQuestionPublicationTransaction>[3]>;
+type IntakeRequest = Parameters<IntakeAuthority['selectCurrent']>[0];
+type IntakeCandidate = Parameters<IntakeAuthority['acquireApproval']>[0];
+type IntakeRun = Parameters<typeof withIntakeQuestionPublicationTransaction>[2];
+type IntakeUse = Parameters<IntakeRun>[1];
+type IntakeFacts = Awaited<ReturnType<Parameters<IntakeUse>[1]>>;
+
+function intakeRequest(nodeCode: '01002' | '01003' = '01002'): IntakeRequest {
+  return { caseId, nodeCode, nodeVersion: 1, sceneCode: 'DIGITAL_USE',
+    scenePackageVersion: 'ipu-fixture', operation: 'READ' };
+}
+
+async function intakeMarker(tx: pg.PoolClient, marker: string) {
+  await insertAuditEvent(tx, family.familyId, family.accountId, 'CASE_CREATED', 'CASE', caseId, { ipqMarker: marker });
+}
+
+async function intakeMarkerCount(marker: string) {
+  const { rows: [row] } = await admin.query<{ count: number }>(
+    "SELECT count(*)::int AS count FROM business_audit_events WHERE metadata->>'ipqMarker'=$1", [marker],
+  );
+  return row!.count;
+}
+
+function instrumentIntakePool(options: {
+  beforeQuery?: (text: string, client: pg.PoolClient) => Promise<void>;
+  afterQuery?: (text: string, result: pg.QueryResult) => Promise<void>;
+  settlementUnknown?: boolean;
+} = {}) {
+  const sent: string[] = [];
+  const pool = {
+    async connect() {
+      const client = await fixture.pool.connect();
+      return new Proxy(client, {
+        get(target, key) {
+          if (key === 'query') return async (query: string | pg.QueryConfig, values?: unknown[]) => {
+            const text = typeof query === 'string' ? query : query.text;
+            sent.push(text);
+            await options.beforeQuery?.(text, client);
+            const result = typeof query === 'string'
+              ? await client.query(query, values) : await client.query(query);
+            await options.afterQuery?.(text, result);
+            return result;
+          };
+          const value = Reflect.get(target, key, target) as unknown;
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+    },
+    async query(text: string, values?: unknown[]) {
+      if (options.settlementUnknown && text.includes('pg_xact_status')) return { rows: [{ status: null }] };
+      return fixture.pool.query(text, values);
+    },
+  } as unknown as pg.Pool;
+  return { pool, sent };
+}
+
+it('IPQ denies the default provider and permits an already settled replay without new use', async () => {
+  let savedTx: pg.PoolClient | undefined;
+  let savedUse: IntakeUse | undefined;
+  await expect(withIntakeQuestionPublicationTransaction(fixture.pool, family, async (tx, useQuestion) => {
+    savedTx = tx;
+    savedUse = useQuestion;
+    return 'existing receipt';
+  })).resolves.toBe('existing receipt');
+  await expect(savedTx!.query('SELECT 1')).rejects.toBeDefined();
+  const facts = vi.fn<Parameters<IntakeUse>[1]>();
+  const localUse = vi.fn(async () => 'must not run');
+  await expect(savedUse!(intakeRequest(), facts, localUse)).rejects.toBeDefined();
+  const marker = crypto.randomUUID();
+  await expect(withIntakeQuestionPublicationTransaction(fixture.pool, family, async (tx, useQuestion) => {
+    await intakeMarker(tx, marker);
+    try { await useQuestion(intakeRequest(), facts, localUse); } catch { /* sticky */ }
+    return 'cannot commit';
+  })).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+  expect(facts).not.toHaveBeenCalled();
+  expect(localUse).not.toHaveBeenCalled();
+  expect(await intakeMarkerCount(marker)).toBe(0);
+  const forgedRun = vi.fn(async () => 'forged identity');
+  await expect(withIntakeQuestionPublicationTransaction(fixture.pool,
+    { ...family, personId: crypto.randomUUID() }, forgedRun)).rejects.toBeDefined();
+  expect(forgedRun).not.toHaveBeenCalled();
+});
+
+it('IPQ rejects transaction and identity control before execution even when the caller catches it', async () => {
+  const controls = [
+    'COMMIT', 'END', 'ROLLBACK', 'ABORT', 'BEGIN', 'START TRANSACTION',
+    "PREPARE TRANSACTION 'ipq'", "COMMIT PREPARED 'ipq'", "ROLLBACK PREPARED 'ipq'",
+    'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ', 'SET ROLE xiaoshuyin_app',
+    'RESET ALL', "SELECT set_config('app.purpose','SELF_IDENTITY',true)",
+    "SELECT pg_catalog.\"set_config\"('app.purpose','SELF_IDENTITY',true)",
+    "SELECT app.set_identity_context(null, 'SELF_IDENTITY')",
+    "SELECT app.set_family_context(null, null, 'SELF_IDENTITY')",
+    'SELECT 1; COMMIT', '/* leading */ COMMIT -- trailing',
+    'DO $$ BEGIN COMMIT; END $$', "EXECUTE ipq_control", 'SELECT $ipq$COMMIT$ipq$',
+  ];
+  for (const control of controls) {
+    const observed = instrumentIntakePool();
+    const marker = crypto.randomUUID();
+    await expect(withIntakeQuestionPublicationTransaction(observed.pool, family, async (tx) => {
+      await intakeMarker(tx, marker);
+      try { await tx.query({ text: control }); } catch { /* must remain sticky */ }
+      return 'cannot commit';
+    }), control).rejects.toBeDefined();
+    if (control === 'BEGIN' || control === 'ROLLBACK') {
+      expect(observed.sent.filter(sql => sql === control), control).toHaveLength(1);
+    } else expect(observed.sent, control).not.toContain(control);
+    expect(observed.sent, control).not.toContain('COMMIT');
+    expect(await intakeMarkerCount(marker), control).toBe(0);
+  }
+});
+
+it('IPQ supports its finite string and config queries and rejects unsupported client capabilities', async () => {
+  await expect(withIntakeQuestionPublicationTransaction(fixture.pool, family, async (tx) => {
+    const first = await tx.query("SELECT 'semi;colon' AS value /* nested /* comment */ end */;");
+    const second = await tx.query({ text: 'SELECT $1::text AS value', values: ['parameter'], rowMode: 'array' });
+    expect(first.rows).toEqual([{ value: 'semi;colon' }]);
+    expect(second.rows).toEqual([['parameter']]);
+    return 'ordinary queries';
+  })).resolves.toBe('ordinary queries');
+  for (const operation of [
+    async (tx: pg.PoolClient) => tx.release(),
+    async (tx: pg.PoolClient) => Reflect.get(tx, 'connection'),
+    async (tx: pg.PoolClient) => tx.query({ text: 'SELECT 1', types: {} } as pg.QueryConfig),
+  ]) {
+    await expect(withIntakeQuestionPublicationTransaction(fixture.pool, family, async (tx) => {
+      try { await operation(tx); } catch { /* root must reject */ }
+    })).rejects.toBeDefined();
+  }
+});
+
+it('IPQ preserves tracked owner savepoints and rejects untracked savepoint control', async () => {
+  const marker = crypto.randomUUID();
+  await expect(withIntakeQuestionPublicationTransaction(fixture.pool, family, async (tx) => {
+    await tx.query('SAVEPOINT owner_command');
+    await intakeMarker(tx, marker);
+    try { await tx.query('SELECT 1 / 0'); } catch { /* existing owner failure cleanup */ }
+    await tx.query('ROLLBACK TO SAVEPOINT owner_command');
+    await tx.query('RELEASE SAVEPOINT owner_command');
+    return 'owner rollback';
+  })).resolves.toBe('owner rollback');
+  expect(await intakeMarkerCount(marker)).toBe(0);
+  await expect(withIntakeQuestionPublicationTransaction(fixture.pool, family, async (tx) => {
+    try { await tx.query('ROLLBACK TO SAVEPOINT not_created_here'); } catch { /* sticky */ }
+  })).rejects.toBeDefined();
+});
+
+async function intakePublication(nodeCode: '01002' | '01003' = '01002', approvalWindowMs?: number) {
+  const actualCase = await fixture.getCase(caseId);
+  // An instance of the existing 012 display contract, not a new asset schema
+  // or professional truth. Its labels are intentionally synthetic.
+  const content = {
+    text: `Synthetic ${nodeCode} publication-use fixture`, submissionKind: 'CHOICE',
+    selection: nodeCode === '01002' ? 'MULTI' : 'SINGLE', minSelections: 1,
+    maxSelections: nodeCode === '01002' ? 2 : 1,
+    options: ['A', 'B', 'C', 'D', 'E', 'F'].map(value => ({ value, label: `Synthetic ${value}` })),
+  };
+  const prepared = await preparePublication({ content, stage: actualCase.phase,
+    applicability: ['synthetic-intake'], exclusions: ['synthetic-excluded'],
+    ...(approvalWindowMs === undefined ? {} : { approvalWindowMs }) });
+  await prepared.release();
+  const version = await withProfessionalKnowledgeAdminTransaction(fixture.pool, prepared.reviewer,
+    tx => getProfessionalKnowledgeVersion(tx, prepared.candidateVersionId));
+  const candidate: IntakeCandidate = {
+    nodeCode, sceneCode: 'DIGITAL_USE', scenePackageVersion: 'ipu-fixture', version: version!, proof: prepared.proof,
+  };
+  const events: string[] = [];
+  let xid = '';
+  const observeTransaction = async (tx: pg.PoolClient) => {
+    const { rows: [row] } = await tx.query<{ xid: string }>('SELECT pg_current_xact_id()::text AS xid');
+    xid = row!.xid;
+  };
+  const release = (kind: string) => async () => {
+    const { rows: [row] } = await admin.query<{ status: string }>('SELECT pg_xact_status($1::xid8) AS status', [xid]);
+    expect(['committed', 'aborted']).toContain(row!.status);
+    events.push(`${kind}:release:${row!.status}`);
+  };
+  const authority: IntakeAuthority = {
+    resolveSceneBinding(scenePackageVersion) {
+      return { status: 'RESOLVED', sceneCode: 'DIGITAL_USE', scenePackageVersion, refs: [{
+        knowledgeId: version!.knowledgeId, semanticVersion: version!.semanticVersion,
+        contentHash: version!.contentHash, sourceSetHash: version!.sourceSetHash,
+      }] };
+    },
+    async selectCurrent(request, tx) {
+      await observeTransaction(tx);
+      events.push('select');
+      return request.nodeCode === nodeCode
+        ? { status: 'CURRENT', candidate }
+        : { status: 'UNAVAILABLE', reason: 'NO_EXACT_NODE_MAPPING' };
+    },
+    async acquireQualification(_candidate, tx) {
+      await observeTransaction(tx);
+      events.push('qualification:acquire');
+      const value = await prepared.qualificationProvider.resolve();
+      return { status: 'ACQUIRED', value, validFrom: value.validFrom, validUntil: value.validTo,
+        release: release('qualification') };
+    },
+    async acquireApproval(_candidate, tx) {
+      await observeTransaction(tx);
+      events.push('approval:acquire');
+      return { status: 'ACQUIRED', value: candidate, validFrom: prepared.proof.effectiveFrom,
+        validUntil: prepared.proof.effectiveTo, release: release('approval') };
+    },
+  };
+  // These facts originate in the synthetic family's normal create flow and
+  // its independently declared test context, never candidate.scope.
+  const facts: Parameters<IntakeUse>[1] = async (tx, input) => {
+    expect(input).not.toHaveProperty('candidate');
+    expect(input).not.toHaveProperty('scope');
+    const { rows: [row] } = await tx.query<{ phase: string }>(
+      'SELECT phase FROM cases WHERE id=$1 AND family_id=$2', [input.caseId, input.familyId],
+    );
+    expect(row).toBeDefined();
+    events.push('facts');
+    return { stage: row!.phase, ageBand: 'ADULT', locale: 'zh-CN', riskLevel: 'LOW',
+      applicabilityFacts: ['synthetic-intake'], exclusionFacts: [] };
+  };
+  return { ...prepared, candidate, authority, events, facts, content };
+}
+
+function intakeIdentity(candidate: IntakeCandidate) {
+  const { nodeCode, sceneCode, scenePackageVersion, version, proof } = candidate;
+  return { nodeCode, sceneCode, scenePackageVersion, versionId: version.id, revision: version.revision,
+    knowledgeId: version.knowledgeId, semanticVersion: version.semanticVersion, contentHash: version.contentHash,
+    sourceSetHash: version.sourceSetHash, semanticBindingHash: hashProfessionalKnowledgeApprovalBinding(version),
+    approvalProofId: proof.proofId };
+}
+
+it('IPQ uses either exact published question on one RC client and releases after real commit', async () => {
+  for (const nodeCode of ['01002', '01003'] as const) {
+    const publication = await intakePublication(nodeCode);
+    const observed = instrumentIntakePool();
+    const marker = crypto.randomUUID();
+    await expect(withIntakeQuestionPublicationTransaction(observed.pool, family, async (tx, useQuestion) => {
+      const { rows: [before] } = await tx.query('SELECT pg_current_xact_id()::text AS xid');
+      return useQuestion(intakeRequest(nodeCode), publication.facts, async (protectedTx, question, checkBoundary) => {
+        expect(protectedTx).toBe(tx);
+        expect(question.identity).toEqual(intakeIdentity(publication.candidate));
+        expect(question.content).toEqual(publication.content);
+        expect(Object.isFrozen(question)).toBe(true);
+        expect(Object.isFrozen(question.content.options)).toBe(true);
+        const { rows: [inside] } = await protectedTx.query(
+          "SELECT pg_current_xact_id()::text AS xid, current_setting('transaction_isolation') AS isolation",
+        );
+        expect(inside).toEqual({ xid: before.xid, isolation: 'read committed' });
+        await intakeMarker(protectedTx, marker);
+        await checkBoundary();
+        return question.identity;
+      });
+    }, publication.authority)).resolves.toEqual(intakeIdentity(publication.candidate));
+    const lockAt = observed.sent.findIndex(sql => sql.includes('app.lock_professional_publication_use'));
+    const factsAt = observed.sent.findIndex(sql => sql === 'SELECT phase FROM cases WHERE id=$1 AND family_id=$2');
+    expect(factsAt).toBeGreaterThan(lockAt);
+    expect(publication.events.slice(0, 4)).toEqual(['select', 'qualification:acquire', 'approval:acquire', 'facts']);
+    expect(publication.events.slice(4).sort()).toEqual(['approval:release:committed', 'qualification:release:committed']);
+    expect(await intakeMarkerCount(marker)).toBe(1);
+  }
+});
+
+it('IPQ rejects every changed expected identity and a candidate for another question', async () => {
+  const publication = await intakePublication();
+  const expected = intakeIdentity(publication.candidate);
+  const localUse = vi.fn(async () => 'used');
+  for (const key of Object.keys(expected) as Array<keyof typeof expected>) {
+    const stale = { ...expected, [key]: key === 'revision' ? expected.revision + 1 : 'stale-' + expected[key] };
+    const request = { ...intakeRequest(), operation: 'ANSWER' as const, expectedPublication: stale } as IntakeRequest;
+    await expect(withIntakeQuestionPublicationTransaction(fixture.pool, family,
+      (_tx, useQuestion) => useQuestion(request, publication.facts, localUse), publication.authority), key)
+      .rejects.toBeDefined();
+  }
+  await expect(withIntakeQuestionPublicationTransaction(fixture.pool, family,
+    (_tx, useQuestion) => useQuestion(intakeRequest('01003'), publication.facts, localUse), {
+      ...publication.authority, async selectCurrent() { return { status: 'CURRENT', candidate: publication.candidate }; },
+    })).rejects.toBeDefined();
+  expect(localUse).not.toHaveBeenCalled();
+});
+
+it('IPQ rejects payload source semantic scope proof and qualification mismatches', async () => {
+  const publication = await intakePublication();
+  const current = publication.candidate;
+  const mutations: Array<(candidate: IntakeCandidate) => IntakeCandidate> = [
+    c => ({ ...c, scenePackageVersion: 'wrong-package' }),
+    c => ({ ...c, version: { ...c.version, content: { ...c.version.content, text: 'different payload' } } }),
+    c => ({ ...c, version: { ...c.version, sourceSetHash: '0'.repeat(64) } }),
+    c => ({ ...c, version: { ...c.version, revision: c.version.revision + 1 } }),
+    c => ({ ...c, version: { ...c.version, scope: { ...c.version.scope, sceneCode: 'ANOTHER_SCENE' } } }),
+    c => ({ ...c, proof: { ...c.proof, semanticBindingHash: '0'.repeat(64) } }),
+    c => ({ ...c, proof: { ...c.proof, reviewerPersonId: crypto.randomUUID() } }),
+    c => ({ ...c, proof: { ...c.proof, publicationStatus: 'WITHDRAWN' } }),
+  ];
+  const localUse = vi.fn(async () => 'used');
+  for (const mutate of mutations) {
+    const altered = mutate(structuredClone(current));
+    await expect(withIntakeQuestionPublicationTransaction(fixture.pool, family,
+      (_tx, useQuestion) => useQuestion(intakeRequest(), publication.facts, localUse), {
+        ...publication.authority, async selectCurrent() { return { status: 'CURRENT', candidate: altered }; },
+      })).rejects.toBeDefined();
+  }
+  await expect(withIntakeQuestionPublicationTransaction(fixture.pool, family,
+    (_tx, useQuestion) => useQuestion(intakeRequest(), publication.facts, localUse), {
+      ...publication.authority, async acquireQualification(candidate, tx) {
+        const lease = await publication.authority.acquireQualification(candidate, tx);
+        if (lease.status !== 'ACQUIRED') throw new Error('fixture lease missing');
+        return { ...lease, value: { ...lease.value, qualificationRef: 'wrong-qualification' } };
+      },
+    })).rejects.toBeDefined();
+  expect(localUse).not.toHaveBeenCalled();
+});
+
+it('IPQ evaluates six real context facts and exact scene refs inside the guard', async () => {
+  const publication = await intakePublication();
+  const localUse = vi.fn(async () => 'used');
+  const wrong: IntakeFacts = { stage: 'WRONG_STAGE', ageBand: 'UNDER_14', locale: 'wrong-locale',
+    riskLevel: 'ELEVATED', applicabilityFacts: [], exclusionFacts: ['synthetic-excluded'] };
+  for (const key of Object.keys(wrong) as Array<keyof IntakeFacts>) {
+    for (const value of [wrong[key], null]) {
+      await expect(withIntakeQuestionPublicationTransaction(fixture.pool, family,
+        (_tx, useQuestion) => useQuestion(intakeRequest(), async (tx, input) => ({
+          ...await publication.facts(tx, input), [key]: value,
+        }), localUse), publication.authority), key).rejects.toBeDefined();
+    }
+  }
+  await expect(withIntakeQuestionPublicationTransaction(fixture.pool, family,
+    (_tx, useQuestion) => useQuestion(intakeRequest(), async (tx, input) => ({
+      ...await publication.facts(tx, input), riskLevel: 'UNKNOWN',
+    }), localUse), publication.authority)).rejects.toBeDefined();
+  await expect(withIntakeQuestionPublicationTransaction(fixture.pool, family,
+    (_tx, useQuestion) => useQuestion(intakeRequest(), publication.facts, localUse), {
+      ...publication.authority, resolveSceneBinding(scenePackageVersion) {
+        return { status: 'RESOLVED', sceneCode: 'DIGITAL_USE', scenePackageVersion, refs: [] };
+      },
+    })).rejects.toBeDefined();
+  expect(localUse).not.toHaveBeenCalled();
+});
+
+it('IPQ rejects final acquisition withdrawal with unchanged identity and permits a later valid read', async () => {
+  const publication = await intakePublication();
+  const localUse = vi.fn(async () => 'used');
+  await expect(withIntakeQuestionPublicationTransaction(fixture.pool, family,
+    (_tx, useQuestion) => useQuestion(intakeRequest(), publication.facts, localUse), {
+      ...publication.authority, async acquireApproval(candidate, tx) {
+        const lease = await publication.authority.acquireApproval(candidate, tx);
+        if (lease.status !== 'ACQUIRED') throw new Error('fixture lease missing');
+        return { ...lease, value: { ...lease.value, proof: { ...lease.value.proof, publicationStatus: 'WITHDRAWN' } } };
+      },
+    })).rejects.toBeDefined();
+  expect(localUse).not.toHaveBeenCalled();
+  expect(publication.events.slice(-2).sort()).toEqual(['approval:release:aborted', 'qualification:release:aborted']);
+  await expect(withIntakeQuestionPublicationTransaction(fixture.pool, family,
+    (_tx, useQuestion) => useQuestion(intakeRequest(), publication.facts, localUse), publication.authority))
+    .resolves.toBe('used');
+});
+
+it('IPQ releases only acquired protection after a failed second acquisition or local use', async () => {
+  for (const failure of ['qualification', 'approval unavailable', 'approval throw', 'local throw']) {
+    const publication = await intakePublication();
+    const marker = crypto.randomUUID();
+    const authority: IntakeAuthority = {
+      ...publication.authority,
+      async acquireQualification(candidate, tx) {
+        return failure === 'qualification' ? { status: 'UNAVAILABLE', reason: 'fixture' }
+          : publication.authority.acquireQualification(candidate, tx);
+      },
+      async acquireApproval(candidate, tx) {
+        if (failure === 'approval unavailable') return { status: 'UNAVAILABLE', reason: 'fixture' };
+        if (failure === 'approval throw') throw new Error('second acquisition failed');
+        return publication.authority.acquireApproval(candidate, tx);
+      },
+    };
+    await expect(withIntakeQuestionPublicationTransaction(fixture.pool, family, async (tx, useQuestion) => {
+      await intakeMarker(tx, marker);
+      try {
+        await useQuestion(intakeRequest(), publication.facts, async () => { throw new Error('local failed'); });
+      } catch { /* business caller cannot turn failure into commit */ }
+    }, authority)).rejects.toBeDefined();
+    expect(await intakeMarkerCount(marker)).toBe(0);
+    expect(publication.events.filter(event => event.includes(':release:')).sort()).toEqual(
+      failure === 'qualification' ? [] : failure === 'local throw'
+        ? ['approval:release:aborted', 'qualification:release:aborted'] : ['qualification:release:aborted'],
+    );
+  }
+});
+
+it('IPQ denies swallowed transaction control from authority and protected callbacks', async () => {
+  for (const where of ['authority', 'facts', 'local']) {
+    const publication = await intakePublication();
+    const observed = instrumentIntakePool();
+    const forbidden = "SELECT set_config('app.purpose', 'SELF_IDENTITY', true)";
+    const attemptControl = async (tx: pg.PoolClient) => { try { await tx.query(forbidden); } catch { /* sticky */ } };
+    const authority: IntakeAuthority = { ...publication.authority,
+      async acquireApproval(candidate, tx) {
+        if (where === 'authority') await attemptControl(tx);
+        return publication.authority.acquireApproval(candidate, tx);
+      },
+    };
+    await expect(withIntakeQuestionPublicationTransaction(observed.pool, family,
+      (_tx, useQuestion) => useQuestion(intakeRequest(), async (tx, input) => {
+        if (where === 'facts') await attemptControl(tx);
+        return publication.facts(tx, input);
+      }, async (tx) => {
+        if (where === 'local') await attemptControl(tx);
+        return 'cannot commit';
+      }), authority)).rejects.toBeDefined();
+    expect(observed.sent).not.toContain(forbidden);
+    expect(observed.sent).not.toContain('COMMIT');
+  }
+});
+
+it('IPQ waits for an unawaited acquisition before abort and never releases it early', async () => {
+  for (const exit of ['return', 'throw']) {
+    const publication = await intakePublication();
+    const entered = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const observed = instrumentIntakePool();
+    const localUse = vi.fn(async () => 'used');
+    const operation = withIntakeQuestionPublicationTransaction(observed.pool, family, async (_tx, useQuestion) => {
+      void useQuestion(intakeRequest(), publication.facts, localUse).catch(() => {});
+      await entered.promise;
+      if (exit === 'throw') throw new Error('owner exited');
+      return 'not awaited';
+    }, { ...publication.authority, async acquireQualification(candidate, tx) {
+      const lease = await publication.authority.acquireQualification(candidate, tx);
+      entered.resolve();
+      await finish.promise;
+      return lease;
+    } });
+    void operation.catch(() => {});
+    await entered.promise;
+    await delay(0);
+    expect(observed.sent).not.toContain('COMMIT');
+    expect(observed.sent).not.toContain('ROLLBACK');
+    expect(publication.events.filter(event => event.includes(':release:'))).toEqual([]);
+    finish.resolve();
+    await expect(operation).rejects.toBeDefined();
+    expect(localUse).not.toHaveBeenCalled();
+    expect(publication.events.filter(event => event.includes(':release:'))).toEqual(['qualification:release:aborted']);
+  }
+});
+
+it('IPQ rejects duplicate use and invalidates saved protected capabilities', async () => {
+  const publication = await intakePublication();
+  let savedBoundary: (() => Promise<void>) | undefined;
+  let savedUse: IntakeUse | undefined;
+  await expect(withIntakeQuestionPublicationTransaction(fixture.pool, family, async (_tx, useQuestion) => {
+    savedUse = useQuestion;
+    await useQuestion(intakeRequest(), publication.facts, async (_inner, _question, checkBoundary) => {
+      savedBoundary = checkBoundary;
+    });
+    try { await useQuestion(intakeRequest(), publication.facts, async () => 'duplicate'); } catch { /* sticky */ }
+  }, publication.authority)).rejects.toBeDefined();
+  await expect(savedBoundary!()).rejects.toBeDefined();
+  await expect(savedUse!(intakeRequest(), publication.facts, async () => 'late')).rejects.toBeDefined();
+  expect(publication.events.filter(event => event === 'qualification:acquire')).toHaveLength(1);
+  expect(publication.events.slice(-2).sort()).toEqual(['approval:release:aborted', 'qualification:release:aborted']);
+  const acquired = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const acquisitionsBefore = publication.events.filter(event => event === 'qualification:acquire').length;
+  await expect(withIntakeQuestionPublicationTransaction(fixture.pool, family, async (_tx, useQuestion) => {
+    const first = useQuestion(intakeRequest(), publication.facts, async () => 'first');
+    void first.catch(() => {});
+    await acquired.promise;
+    try { await useQuestion(intakeRequest(), publication.facts, async () => 'concurrent'); } catch { /* sticky */ }
+    finish.resolve();
+    await first;
+  }, { ...publication.authority, async acquireQualification(candidate, tx) {
+    const lease = await publication.authority.acquireQualification(candidate, tx);
+    acquired.resolve();
+    await finish.promise;
+    return lease;
+  } })).rejects.toBeDefined();
+  expect(publication.events.filter(event => event === 'qualification:acquire')).toHaveLength(acquisitionsBefore + 1);
+});
+
+it('IPQ keeps owner savepoint cleanup but cannot roll back the guard and then commit', async () => {
+  const publication = await intakePublication();
+  const marker = crypto.randomUUID();
+  await expect(withIntakeQuestionPublicationTransaction(fixture.pool, family, async (tx, useQuestion) => {
+    await tx.query('SAVEPOINT before_question');
+    try {
+      await useQuestion(intakeRequest(), publication.facts, async (inner) => {
+        await intakeMarker(inner, marker);
+        await inner.query('ROLLBACK TO SAVEPOINT before_question');
+      });
+    } catch {
+      await tx.query('ROLLBACK TO SAVEPOINT before_question');
+      await tx.query('RELEASE SAVEPOINT before_question');
+    }
+    return 'cannot commit';
+  }, publication.authority)).rejects.toBeDefined();
+  expect(await intakeMarkerCount(marker)).toBe(0);
+  await expect(withIntakeQuestionPublicationTransaction(fixture.pool, family,
+    (_tx, useQuestion) => useQuestion(intakeRequest(), publication.facts, async (tx) => {
+      await tx.query('SAVEPOINT after_question');
+      await intakeMarker(tx, marker);
+      await tx.query('ROLLBACK TO SAVEPOINT after_question');
+      await tx.query('RELEASE SAVEPOINT after_question');
+      return 'local rollback remains valid';
+    }), publication.authority)).resolves.toBe('local rollback remains valid');
+  expect(await intakeMarkerCount(marker)).toBe(0);
+});
+
+it('IPQ uses database time and the earliest finite external or version deadline at final exit', async () => {
+  const publication = await intakePublication();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(0);
+  try {
+    await expect(withIntakeQuestionPublicationTransaction(fixture.pool, family,
+      (_tx, useQuestion) => useQuestion(intakeRequest(), publication.facts, async () => 'database time'),
+      publication.authority)).resolves.toBe('database time');
+  } finally { clock.mockRestore(); }
+  for (const earliest of ['version', 'qualification', 'qualification lease', 'approval lease', 'staff']) {
+    const { rows: [time] } = await admin.query<{ until: Date }>(
+      "SELECT clock_timestamp() + interval '2 seconds' AS until",
+    );
+    const until = time!.until.toISOString();
+    if (earliest === 'staff') await admin.query('UPDATE staff_assignments SET valid_until=$1 WHERE id=$2',
+      [until, publication.reviewer.assignmentId]);
+    const candidate = earliest === 'version'
+      ? { ...publication.candidate, version: { ...publication.candidate.version, effectiveTo: until } }
+      : publication.candidate;
+    const authority: IntakeAuthority = { ...publication.authority,
+      async selectCurrent() { return { status: 'CURRENT', candidate }; },
+      async acquireQualification(selected, tx) {
+        const lease = await publication.authority.acquireQualification(selected, tx);
+        if (lease.status !== 'ACQUIRED') throw new Error('fixture lease missing');
+        return { ...lease, validUntil: earliest === 'qualification lease' ? until : null,
+          value: earliest === 'qualification' ? { ...lease.value, validTo: until } : lease.value };
+      },
+      async acquireApproval(selected, tx) {
+        const lease = await publication.authority.acquireApproval(selected, tx);
+        if (lease.status !== 'ACQUIRED') throw new Error('fixture lease missing');
+        return { ...lease, value: candidate, validUntil: earliest === 'approval lease' ? until : null };
+      },
+    };
+    const marker = crypto.randomUUID();
+    let protectedUseFinished = false;
+    await expect(withIntakeQuestionPublicationTransaction(fixture.pool, family, async (_tx, useQuestion) => {
+      await useQuestion(intakeRequest(), publication.facts, tx => intakeMarker(tx, marker));
+      protectedUseFinished = true;
+      await admin.query("SELECT pg_sleep_until($1::timestamptz + interval '10 milliseconds')", [until]);
+      return 'expired at root exit';
+    }, authority), earliest).rejects.toBeDefined();
+    expect(protectedUseFinished, earliest).toBe(true);
+    expect(await intakeMarkerCount(marker), earliest).toBe(0);
+  }
+  const expiring = await intakePublication('01002', 3000);
+  let proofUseFinished = false;
+  await expect(withIntakeQuestionPublicationTransaction(fixture.pool, family, async (_tx, useQuestion) => {
+    await useQuestion(intakeRequest(), expiring.facts, async () => { proofUseFinished = true; });
+    await admin.query("SELECT pg_sleep_until($1::timestamptz + interval '10 milliseconds')", [expiring.proof.effectiveTo]);
+  }, expiring.authority)).rejects.toBeDefined();
+  expect(proofUseFinished).toBe(true);
+});
+
+it('IPQ rejects future or malformed lease windows and does not mistake null for an override', async () => {
+  const publication = await intakePublication();
+  const localUse = vi.fn(async () => 'used');
+  for (const window of [
+    { validFrom: '2999-01-01T00:00:00Z', validUntil: null },
+    { validFrom: 'not-a-time', validUntil: null },
+    { validFrom: publication.proof.effectiveFrom, validUntil: 'not-a-time' },
+    { validFrom: publication.proof.effectiveFrom, validUntil: '2000-01-01T00:00:00Z' },
+  ]) {
+    await expect(withIntakeQuestionPublicationTransaction(fixture.pool, family,
+      (_tx, useQuestion) => useQuestion(intakeRequest(), publication.facts, localUse), {
+        ...publication.authority, async acquireApproval(candidate, tx) {
+          const lease = await publication.authority.acquireApproval(candidate, tx);
+          return lease.status === 'ACQUIRED' ? { ...lease, ...window } : lease;
+        },
+      })).rejects.toBeDefined();
+  }
+  expect(localUse).not.toHaveBeenCalled();
+});
+
+it('IPQ reports commit acknowledgement loss and releases only after confirmed commit', async () => {
+  const publication = await intakePublication();
+  const observed = instrumentIntakePool({ async afterQuery(sql) {
+    if (sql === 'COMMIT') throw new Error('synthetic commit acknowledgement loss');
+  } });
+  const marker = crypto.randomUUID();
+  await expect(withIntakeQuestionPublicationTransaction(observed.pool, family,
+    (_tx, useQuestion) => useQuestion(intakeRequest(), publication.facts, tx => intakeMarker(tx, marker)),
+    publication.authority)).rejects.toMatchObject({
+    code: 'INTAKE_PUBLICATION_COMMIT_ACKNOWLEDGEMENT_LOST', settlement: 'committed',
+  });
+  expect(await intakeMarkerCount(marker)).toBe(1);
+  expect(publication.events.slice(-2).sort()).toEqual(['approval:release:committed', 'qualification:release:committed']);
+});
+
+it('IPQ preserves confirmed abort after rollback acknowledgement loss and holds unknown settlement', async () => {
+  for (const unknown of [false, true]) {
+    const publication = await intakePublication();
+    const observed = instrumentIntakePool({ settlementUnknown: unknown,
+      async afterQuery(sql) { if (sql === 'ROLLBACK') throw new Error('synthetic rollback acknowledgement loss'); },
+    });
+    const marker = crypto.randomUUID();
+    const result = withIntakeQuestionPublicationTransaction(observed.pool, family,
+      (_tx, useQuestion) => useQuestion(intakeRequest(), publication.facts, async (tx) => {
+        await intakeMarker(tx, marker);
+        throw new Error('local failure before rollback');
+      }), publication.authority);
+    if (unknown) await expect(result).rejects.toMatchObject({ code: 'INTAKE_PUBLICATION_SETTLEMENT_UNKNOWN' });
+    else await expect(result).rejects.toThrow('local failure before rollback');
+    expect(await intakeMarkerCount(marker)).toBe(0);
+    expect(publication.events.filter(event => event.includes(':release:')).sort()).toEqual(unknown ? []
+      : ['approval:release:aborted', 'qualification:release:aborted']);
+  }
+});
+
+it('IPQ reports release failure with committed facts and still attempts both releases once', async () => {
+  const publication = await intakePublication();
+  const marker = crypto.randomUUID();
+  const authority: IntakeAuthority = { ...publication.authority, async acquireQualification(candidate, tx) {
+    const lease = await publication.authority.acquireQualification(candidate, tx);
+    if (lease.status !== 'ACQUIRED') throw new Error('fixture lease missing');
+    return { ...lease, async release() { await lease.release(); throw new Error('release transport failure'); } };
+  } };
+  await expect(withIntakeQuestionPublicationTransaction(fixture.pool, family,
+    (_tx, useQuestion) => useQuestion(intakeRequest(), publication.facts, tx => intakeMarker(tx, marker)),
+    authority)).rejects.toMatchObject({ code: 'INTAKE_PUBLICATION_RELEASE_FAILED', settlement: 'committed' });
+  expect(await intakeMarkerCount(marker)).toBe(1);
+  expect(publication.events.filter(event => event.includes(':release:')).sort()).toEqual(
+    ['approval:release:committed', 'qualification:release:committed'],
+  );
 });

@@ -17,6 +17,7 @@ import {
   createProfessionalKnowledgeSuccessor,
   editProfessionalKnowledgeCandidate,
   hashPayload,
+  hashProfessionalKnowledgeContent,
   hashProfessionalKnowledgeApprovalBinding,
   getIdempotencyKey,
   getProfessionalKnowledgePredecessorId,
@@ -31,6 +32,8 @@ import {
   retireProfessionalKnowledgeVersion,
   setProfessionalKnowledgeAdminContext,
   evaluateProfessionalKnowledgeEligibility,
+  evaluateProfessionalKnowledgeLocalEligibility,
+  matchesCurrentProfessionalApprovalProof,
   projectProfessionalKnowledgeDependencyImpact,
   validateProfessionalApproval,
   validateProfessionalQualification,
@@ -44,6 +47,7 @@ import {
   type ProfessionalKnowledgeVersionSnapshot,
   type ProfessionalQualificationProvider,
   type ProfessionalQualificationResult,
+  type ScenePackageKnowledgeBindingResult,
 } from '@xiaoshuyin/domain';
 import {
   resolveDigitalUseProfessionalKnowledgeBinding,
@@ -56,6 +60,7 @@ import {
   assertIdentityContextMatches,
   withIdentityTransaction,
   withProfessionalKnowledgeAdminTransaction,
+  withRlsTransaction,
 } from '../db/tx.js';
 import { getExactInterventionDefinition } from '../../../../../packages/domain/src/intervention-definition-repository.js';
 
@@ -1322,4 +1327,588 @@ export async function withInternalPublicationUse<T>(
     resource: { type: 'CASE', familyId: binding.familyId, caseId: binding.caseId },
   });
   return runInternalPublicationUse(tx, binding, () => localUse(tx));
+}
+
+type IntakeQuestionNodeCode = '01002' | '01003';
+
+interface IntakeQuestionFamilyScope {
+  readonly accountId: string;
+  readonly personId: string;
+  readonly familyId: string;
+}
+
+interface IntakeQuestionPublicationIdentity {
+  readonly nodeCode: IntakeQuestionNodeCode;
+  readonly sceneCode: 'DIGITAL_USE';
+  readonly scenePackageVersion: string;
+  readonly versionId: string;
+  readonly revision: number;
+  readonly knowledgeId: string;
+  readonly semanticVersion: string;
+  readonly contentHash: string;
+  readonly sourceSetHash: string;
+  readonly semanticBindingHash: string;
+  readonly approvalProofId: string;
+}
+
+type IntakeQuestionUseRequest = {
+  readonly caseId: string;
+  readonly nodeCode: IntakeQuestionNodeCode;
+  readonly nodeVersion: number;
+  readonly sceneCode: 'DIGITAL_USE';
+  readonly scenePackageVersion: string;
+} & (
+  | { readonly operation: 'READ'; readonly expectedPublication?: never }
+  | { readonly operation: 'ANSWER'; readonly expectedPublication: IntakeQuestionPublicationIdentity }
+);
+
+interface IntakeQuestionPublicationCandidate {
+  readonly nodeCode: IntakeQuestionNodeCode;
+  readonly sceneCode: 'DIGITAL_USE';
+  readonly scenePackageVersion: string;
+  readonly version: ProfessionalKnowledgeVersionSnapshot;
+  readonly proof: ProfessionalApprovalProof;
+}
+
+type IntakeQuestionCurrentCandidate =
+  | { readonly status: 'CURRENT'; readonly candidate: IntakeQuestionPublicationCandidate }
+  | { readonly status: 'UNAVAILABLE'; readonly reason: string }
+  | { readonly status: 'INVALID'; readonly reason: string };
+
+type IntakeQuestionUseLease<T> =
+  | { readonly status: 'ACQUIRED'; readonly value: T; readonly validFrom: string;
+      readonly validUntil: string | null; release(): Promise<void> }
+  | { readonly status: 'UNAVAILABLE'; readonly reason: string };
+
+interface IntakeQuestionPublicationAuthority {
+  resolveSceneBinding(scenePackageVersion: string): ScenePackageKnowledgeBindingResult;
+  selectCurrent(request: IntakeQuestionUseRequest, tx: pg.PoolClient): Promise<IntakeQuestionCurrentCandidate>;
+  acquireQualification(candidate: IntakeQuestionPublicationCandidate, tx: pg.PoolClient): Promise<
+    IntakeQuestionUseLease<Extract<ProfessionalQualificationResult, { readonly status: 'RESOLVED' }>>
+  >;
+  acquireApproval(candidate: IntakeQuestionPublicationCandidate, tx: pg.PoolClient): Promise<
+    IntakeQuestionUseLease<IntakeQuestionPublicationCandidate>
+  >;
+}
+
+interface PublishedIntakeQuestion {
+  readonly identity: IntakeQuestionPublicationIdentity;
+  readonly content: Readonly<Record<string, unknown>>;
+}
+
+type IntakeQuestionEligibilityFacts = Pick<
+  Parameters<typeof evaluateProfessionalKnowledgeLocalEligibility>[0],
+  'stage' | 'ageBand' | 'locale' | 'applicabilityFacts' | 'exclusionFacts' | 'riskLevel'
+>;
+
+type ResolveIntakeQuestionEligibilityFacts = (
+  tx: pg.PoolClient,
+  input: IntakeQuestionFamilyScope & Pick<IntakeQuestionUseRequest,
+    'caseId' | 'nodeCode' | 'nodeVersion' | 'sceneCode' | 'scenePackageVersion'>,
+) => Promise<IntakeQuestionEligibilityFacts>;
+
+type UseCurrentIntakeQuestion = <Result>(
+  request: IntakeQuestionUseRequest,
+  resolveEligibilityFacts: ResolveIntakeQuestionEligibilityFacts,
+  localUse: (tx: pg.PoolClient, question: PublishedIntakeQuestion,
+    checkBoundary: () => Promise<void>) => Promise<Result>,
+) => Promise<Result>;
+
+const unavailableIntakeQuestionAuthority: IntakeQuestionPublicationAuthority = {
+  resolveSceneBinding: resolveDigitalUseProfessionalKnowledgeBinding,
+  async selectCurrent() { return { status: 'UNAVAILABLE', reason: 'NO_EXACT_INTAKE_PUBLICATION_PROVIDER' }; },
+  async acquireQualification() { return { status: 'UNAVAILABLE', reason: 'PROFESSIONAL_QUALIFICATION' }; },
+  async acquireApproval() { return { status: 'UNAVAILABLE', reason: 'PROFESSIONAL_APPROVAL' }; },
+};
+
+function intakeDenied(reason: string): Error & { code: string; statusCode: number } {
+  return Object.assign(new Error(reason), { code: reason, statusCode: 409 });
+}
+
+function immutableIntakeValue<T>(value: T): T {
+  const copy = structuredClone(value);
+  const freeze = (part: unknown): void => {
+    if (part !== null && typeof part === 'object') {
+      for (const child of Object.values(part)) freeze(child);
+      Object.freeze(part);
+    }
+  };
+  freeze(copy);
+  return copy;
+}
+
+function intakePublicationIdentity(candidate: IntakeQuestionPublicationCandidate): IntakeQuestionPublicationIdentity {
+  const { nodeCode, sceneCode, scenePackageVersion, version, proof } = candidate;
+  return { nodeCode, sceneCode, scenePackageVersion, versionId: version.id, revision: version.revision,
+    knowledgeId: version.knowledgeId, semanticVersion: version.semanticVersion, contentHash: version.contentHash,
+    sourceSetHash: version.sourceSetHash, semanticBindingHash: hashProfessionalKnowledgeApprovalBinding(version),
+    approvalProofId: proof.proofId };
+}
+
+// Only trusted, parameterized, internal statements enter this capability. This
+// is not an interface for client SQL. Reject utility/dynamic execution and
+// context control before pg sees them; do not turn an xid check into prevention.
+interface IntakeSqlToken { readonly word: string; readonly identifier?: string }
+
+function intakeSqlTokens(sql: string): IntakeSqlToken[] {
+  const tokens: IntakeSqlToken[] = [];
+  let at = 0;
+  while (at < sql.length) {
+    const rest = sql.slice(at);
+    const whitespace = /^\s+/.exec(rest);
+    if (whitespace) { at += whitespace[0].length; continue; }
+    if (rest.startsWith('--')) {
+      const end = sql.indexOf('\n', at + 2);
+      at = end < 0 ? sql.length : end + 1;
+      continue;
+    }
+    if (rest.startsWith('/*')) {
+      let depth = 1;
+      at += 2;
+      while (at < sql.length && depth > 0) {
+        if (sql.startsWith('/*', at)) { depth += 1; at += 2; }
+        else if (sql.startsWith('*/', at)) { depth -= 1; at += 2; }
+        else at += 1;
+      }
+      if (depth !== 0) throw intakeDenied('INTAKE_QUERY_SHAPE_UNSUPPORTED');
+      continue;
+    }
+    const quote = sql[at];
+    if (quote === "'" || quote === '"') {
+      let value = '';
+      let closed = false;
+      at += 1;
+      while (at < sql.length) {
+        const char = sql[at++]!;
+        if (char === '\\' || char === '\0') throw intakeDenied('INTAKE_QUERY_SHAPE_UNSUPPORTED');
+        if (char === quote) {
+          if (sql[at] === quote) { value += quote; at += 1; }
+          else { closed = true; break; }
+        } else value += char;
+      }
+      if (!closed) throw intakeDenied('INTAKE_QUERY_SHAPE_UNSUPPORTED');
+      tokens.push(quote === '"' ? { word: value.toUpperCase(), identifier: value } : { word: '<literal>' });
+      continue;
+    }
+    const parameter = /^\$[1-9][0-9]*/.exec(rest);
+    if (parameter) { tokens.push({ word: '<parameter>' }); at += parameter[0].length; continue; }
+    if (quote === '$') throw intakeDenied('INTAKE_QUERY_SHAPE_UNSUPPORTED');
+    const identifier = /^[a-zA-Z_][a-zA-Z_0-9$]*/.exec(rest);
+    if (identifier) {
+      const word = identifier[0];
+      at += word.length;
+      // No escape-string, Unicode-identifier, or dollar-string SQL programs.
+      if (sql[at] === "'" || (word.toUpperCase() === 'U' && sql[at] === '&')) {
+        throw intakeDenied('INTAKE_QUERY_SHAPE_UNSUPPORTED');
+      }
+      tokens.push({ word: word.toUpperCase(), identifier: word.toLowerCase() });
+      continue;
+    }
+    if (!quote || quote.charCodeAt(0) < 32 || quote.charCodeAt(0) > 126) {
+      throw intakeDenied('INTAKE_QUERY_SHAPE_UNSUPPORTED');
+    }
+    tokens.push({ word: quote });
+    at += 1;
+  }
+  if (tokens.at(-1)?.word === ';') tokens.pop();
+  if (tokens.length === 0 || tokens.some(token => token.word === ';')) {
+    throw intakeDenied('INTAKE_QUERY_CONTROL_DENIED');
+  }
+  return tokens;
+}
+
+function intakeQueryInput(args: readonly unknown[]): { text: string; config: pg.QueryConfig } {
+  const first = args[0];
+  if (args.length < 1 || args.length > 2) throw intakeDenied('INTAKE_QUERY_SHAPE_UNSUPPORTED');
+  if (typeof first === 'string') {
+    if (args[1] !== undefined && !Array.isArray(args[1])) throw intakeDenied('INTAKE_QUERY_SHAPE_UNSUPPORTED');
+    return { text: first, config: { text: first, ...(args[1] ? { values: [...args[1] as unknown[]] } : {}) } };
+  }
+  if (args.length !== 1 || first === null || typeof first !== 'object' ||
+      ![Object.prototype, null].includes(Object.getPrototypeOf(first) as object | null)) {
+    throw intakeDenied('INTAKE_QUERY_SHAPE_UNSUPPORTED');
+  }
+  const descriptors = Object.getOwnPropertyDescriptors(first);
+  if (Reflect.ownKeys(first).some(key => typeof key !== 'string' ||
+      !['text', 'values', 'rowMode', 'name'].includes(key) || !('value' in descriptors[key]!))) {
+    throw intakeDenied('INTAKE_QUERY_SHAPE_UNSUPPORTED');
+  }
+  const config = first as pg.QueryConfig & { rowMode?: unknown };
+  if (typeof config.text !== 'string' || (config.values !== undefined && !Array.isArray(config.values)) ||
+      (config.name !== undefined && typeof config.name !== 'string') ||
+      (config.rowMode !== undefined && config.rowMode !== 'array')) {
+    throw intakeDenied('INTAKE_QUERY_SHAPE_UNSUPPORTED');
+  }
+  return { text: config.text, config: { ...config, ...(config.values ? { values: [...config.values] } : {}) } };
+}
+
+type IntakeSavepointCommand = { readonly kind: 'SAVEPOINT' | 'RELEASE' | 'ROLLBACK'; readonly name: string };
+
+function intakeQueryControl(text: string): IntakeSavepointCommand | null {
+  const tokens = intakeSqlTokens(text);
+  const first = tokens[0]!.word;
+  if (first === 'SAVEPOINT' || first === 'RELEASE' || first === 'ROLLBACK') {
+    let nameIndex = 1;
+    if (first === 'ROLLBACK') {
+      if (tokens[1]?.word !== 'TO') throw intakeDenied('INTAKE_QUERY_CONTROL_DENIED');
+      nameIndex = 2;
+    }
+    if (tokens[nameIndex]?.word === 'SAVEPOINT') nameIndex += 1;
+    const name = tokens[nameIndex]?.identifier;
+    if (name === undefined || Buffer.byteLength(name, 'utf8') > 63 || tokens.length !== nameIndex + 1) {
+      throw intakeDenied('INTAKE_QUERY_CONTROL_DENIED');
+    }
+    return { kind: first, name };
+  }
+  if (!['SELECT', 'WITH', 'INSERT', 'UPDATE', 'DELETE'].includes(first)) {
+    throw intakeDenied('INTAKE_QUERY_CONTROL_DENIED');
+  }
+  for (let i = 0; i < tokens.length; i += 1) {
+    const word = tokens[i]!.word;
+    if (tokens[i + 1]?.word === '(' && (
+      word === 'SET_CONFIG' || /^(?:SET|RESET)_.*(?:CONTEXT|ROLE)$/.test(word) ||
+      /^(?:DBLINK|QUERY_TO_XML|CURSOR_TO_XML)/.test(word) ||
+      ['LO_IMPORT', 'LO_EXPORT'].includes(word)
+    )) throw intakeDenied('INTAKE_QUERY_CONTROL_DENIED');
+  }
+  return null;
+}
+
+function intakeAuthorityTime(value: unknown): number {
+  if (typeof value !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) {
+    throw intakeDenied('INTAKE_PUBLICATION_TIME_INVALID');
+  }
+  const date = new Date(`${value.slice(0, 10)}T00:00:00Z`);
+  const time = Date.parse(value);
+  if (!Number.isFinite(time) || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value.slice(0, 10)) {
+    throw intakeDenied('INTAKE_PUBLICATION_TIME_INVALID');
+  }
+  return time;
+}
+
+interface IntakeTransactionState {
+  xid: string; pid: number; isolation: string; role: string;
+  account_id: string; person_id: string; family_id: string; purpose: string; now: Date;
+}
+
+/** Private state for one ordinary family RC transaction, never an asset ledger. */
+class IntakePublicationAttempt {
+  readonly client: pg.PoolClient;
+  readonly #raw: pg.PoolClient;
+  readonly #scope: IntakeQuestionFamilyScope;
+  readonly #initial: IntakeTransactionState;
+  readonly #releases: Array<() => Promise<void>> = [];
+  readonly #queries = new Set<Promise<unknown>>();
+  readonly #savepoints: Array<{ name: string; protected: boolean }> = [];
+  readonly #windows: Array<{ from: number; until: number | null }> = [];
+  #failure: unknown = null;
+  #closed = false;
+  #accepting = true;
+  #used = false;
+  #insideGuard = false;
+  #pendingUse: Promise<unknown> | null = null;
+  #usePending = false;
+  #monotonicDeadline = Number.POSITIVE_INFINITY;
+
+  constructor(raw: pg.PoolClient, scope: IntakeQuestionFamilyScope, initial: IntakeTransactionState) {
+    this.#raw = raw;
+    this.#scope = scope;
+    this.#initial = initial;
+    const query = (...args: unknown[]): Promise<pg.QueryResult> => {
+      const pending = this.#query(args);
+      this.#queries.add(pending);
+      void pending.then(() => this.#queries.delete(pending), () => this.#queries.delete(pending));
+      return pending;
+    };
+    const target = Object.freeze(Object.assign(Object.create(null) as object, { query }));
+    this.client = new Proxy(target, {
+      get: (_target, key) => key === 'query' ? query : this.reject(intakeDenied('INTAKE_CLIENT_CAPABILITY_DENIED')),
+      set: () => this.reject(intakeDenied('INTAKE_CLIENT_CAPABILITY_DENIED')),
+      defineProperty: () => this.reject(intakeDenied('INTAKE_CLIENT_CAPABILITY_DENIED')),
+      deleteProperty: () => this.reject(intakeDenied('INTAKE_CLIENT_CAPABILITY_DENIED')),
+      setPrototypeOf: () => this.reject(intakeDenied('INTAKE_CLIENT_CAPABILITY_DENIED')),
+    }) as pg.PoolClient;
+  }
+
+  get xid(): string { return this.#initial.xid; }
+  get hasProtection(): boolean { return this.#releases.length > 0; }
+
+  fail(error: unknown): void { if (this.#failure === null) this.#failure = error ?? intakeDenied('INTAKE_PUBLICATION_DENIED'); }
+  reject(error: unknown): never { this.fail(error); throw this.#failure; }
+  #assertLive(): void {
+    if (this.#closed || !this.#accepting) this.reject(intakeDenied('INTAKE_PUBLICATION_CAPABILITY_CLOSED'));
+    if (this.#failure !== null) throw this.#failure;
+  }
+
+  async boundary(final = false): Promise<Date> {
+    if (!final) this.#assertLive();
+    else if (this.#failure !== null) throw this.#failure;
+    try {
+      const started = performance.now();
+      const { rows: [state] } = await this.#raw.query<IntakeTransactionState>(
+        `SELECT pg_current_xact_id()::text AS xid, pg_backend_pid() AS pid,
+                current_setting('transaction_isolation') AS isolation, current_user AS role,
+                app_account_id()::text AS account_id, app_person_id()::text AS person_id,
+                app_family_id()::text AS family_id, app_current_purpose() AS purpose, clock_timestamp() AS now`,
+      );
+      if (!state || state.xid !== this.#initial.xid || state.pid !== this.#initial.pid ||
+          state.role !== this.#initial.role || state.isolation !== 'read committed' ||
+          state.account_id !== this.#scope.accountId || state.person_id !== this.#scope.personId ||
+          state.family_id !== this.#scope.familyId || state.purpose !== 'FAMILY_MANAGEMENT' ||
+          !(state.now instanceof Date) || !Number.isFinite(state.now.getTime())) {
+        throw intakeDenied('INTAKE_PUBLICATION_TRANSACTION_MISMATCH');
+      }
+      const now = state.now.getTime();
+      for (const window of this.#windows) {
+        if (window.from > now || (window.until !== null && window.until <= now)) {
+          throw intakeDenied('INTAKE_PUBLICATION_TIME_INVALID');
+        }
+        if (window.until !== null) this.#monotonicDeadline = Math.min(
+          this.#monotonicDeadline, started + window.until - now,
+        );
+      }
+      if (performance.now() >= this.#monotonicDeadline) throw intakeDenied('INTAKE_PUBLICATION_TIME_INVALID');
+      if (this.#failure !== null) throw this.#failure;
+      return state.now;
+    } catch (error) { return this.reject(error); }
+  }
+
+  async #query(args: readonly unknown[]): Promise<pg.QueryResult> {
+    let input: ReturnType<typeof intakeQueryInput>;
+    let savepoint: IntakeSavepointCommand | null;
+    let pointIndex = -1;
+    try {
+      if (this.#closed || !this.#accepting) throw intakeDenied('INTAKE_PUBLICATION_CAPABILITY_CLOSED');
+      input = intakeQueryInput(args);
+      savepoint = intakeQueryControl(input.text);
+      if (savepoint && savepoint.kind !== 'SAVEPOINT') {
+        pointIndex = this.#savepoints.findLastIndex(point => point.name === savepoint!.name);
+        if (pointIndex < 0) throw intakeDenied('INTAKE_SAVEPOINT_UNKNOWN');
+        if (savepoint.kind === 'ROLLBACK' && this.#insideGuard && !this.#savepoints[pointIndex]!.protected &&
+            this.#failure === null) throw intakeDenied('INTAKE_SAVEPOINT_CROSSES_PUBLICATION_GUARD');
+      }
+      // Only tracked owner cleanup is permitted after a sticky failure.
+      if (this.#failure !== null && (!savepoint || savepoint.kind === 'SAVEPOINT')) throw this.#failure;
+    } catch (error) { return this.reject(error); }
+    try {
+      // ROLLBACK TO must remain usable while pg is in an error state.
+      if (!savepoint) await this.boundary();
+      const result = await this.#raw.query(input.config);
+      if (savepoint?.kind === 'SAVEPOINT') this.#savepoints.push({ name: savepoint.name, protected: this.#insideGuard });
+      if (savepoint?.kind === 'RELEASE') this.#savepoints.splice(pointIndex);
+      if (savepoint?.kind === 'ROLLBACK') this.#savepoints.splice(pointIndex + 1);
+      if (this.#failure === null) await this.boundary();
+      return result;
+    } catch (error) {
+      if (this.#used) this.fail(error);
+      throw error;
+    }
+  }
+
+  #window(from: unknown, until: unknown): void {
+    const parsedStart = intakeAuthorityTime(from);
+    // Date has millisecond precision. Round a finer start upward, never grant
+    // the sub-millisecond interval before the provider's actual validFrom.
+    const fraction = typeof from === 'string' ? /\.(\d+)(?:Z|[+-])/.exec(from)?.[1] : undefined;
+    const start = parsedStart + (fraction && /[1-9]/.test(fraction.slice(3)) ? 1 : 0);
+    const end = until === null ? null : intakeAuthorityTime(until);
+    if (end !== null && end <= start) this.reject(intakeDenied('INTAKE_PUBLICATION_TIME_INVALID'));
+    this.#windows.push({ from: start, until: end });
+  }
+
+  #acquired<T>(lease: IntakeQuestionUseLease<T>, dependency: string): T {
+    if (lease.status !== 'ACQUIRED') unavailable(dependency);
+    if (typeof lease.release !== 'function') this.reject(intakeDenied('INTAKE_PUBLICATION_LEASE_INVALID'));
+    // Registration precedes every validation, including a root that was sealed
+    // while acquisition was in flight. Never lose the first acquired hold.
+    this.#releases.push(lease.release.bind(lease));
+    this.#window(lease.validFrom, lease.validUntil);
+    this.#assertLive();
+    return immutableIntakeValue(lease.value);
+  }
+
+  use<Result>(requestInput: IntakeQuestionUseRequest, facts: ResolveIntakeQuestionEligibilityFacts,
+    localUse: (tx: pg.PoolClient, question: PublishedIntakeQuestion, checkBoundary: () => Promise<void>) => Promise<Result>,
+    authority: IntakeQuestionPublicationAuthority): Promise<Result> {
+    try {
+      this.#assertLive();
+      if (this.#used || this.#queries.size > 0) throw intakeDenied('INTAKE_PUBLICATION_USE_ALREADY_STARTED');
+      this.#used = true;
+      this.#usePending = true;
+    } catch (error) {
+      this.fail(error);
+      return Promise.reject(this.#failure);
+    }
+    const pending = this.#use(requestInput, facts, localUse, authority).catch(error => this.reject(error));
+    this.#pendingUse = pending;
+    void pending.then(() => { this.#usePending = false; }, () => { this.#usePending = false; });
+    return pending;
+  }
+
+  async #use<Result>(requestInput: IntakeQuestionUseRequest, facts: ResolveIntakeQuestionEligibilityFacts,
+    localUse: (tx: pg.PoolClient, question: PublishedIntakeQuestion, checkBoundary: () => Promise<void>) => Promise<Result>,
+    authority: IntakeQuestionPublicationAuthority): Promise<Result> {
+    const request = immutableIntakeValue(requestInput);
+    if (!['01002', '01003'].includes(request.nodeCode) || request.sceneCode !== 'DIGITAL_USE' ||
+        !Number.isSafeInteger(request.nodeVersion) || request.nodeVersion < 1 ||
+        typeof request.caseId !== 'string' || request.caseId.trim() !== request.caseId || !request.caseId ||
+        typeof request.scenePackageVersion !== 'string' || !request.scenePackageVersion ||
+        request.scenePackageVersion.trim() !== request.scenePackageVersion ||
+        !['READ', 'ANSWER'].includes(request.operation)) throw intakeDenied('INTAKE_PUBLICATION_REQUEST_INVALID');
+    await this.boundary();
+    const selected = await authority.selectCurrent(request, this.client);
+    await this.boundary();
+    if (selected.status === 'UNAVAILABLE') unavailable('INTAKE_QUESTION_PUBLICATION');
+    if (selected.status !== 'CURRENT') throw intakeDenied('INTAKE_PUBLICATION_SELECTION_INVALID');
+    const candidate = immutableIntakeValue(selected.candidate);
+    const { version, proof } = candidate;
+    assertVersionContract(version);
+    if (candidate.nodeCode !== request.nodeCode || candidate.sceneCode !== request.sceneCode ||
+        candidate.scenePackageVersion !== request.scenePackageVersion || version.scope.sceneCode !== request.sceneCode ||
+        version.scope.scenePackageVersion !== request.scenePackageVersion || !Number.isSafeInteger(version.revision) ||
+        version.revision < 1) throw intakeDenied('INTAKE_PUBLICATION_SELECTION_MISMATCH');
+    this.#window(version.effectiveFrom, version.effectiveTo);
+    this.#window(proof.effectiveFrom, proof.effectiveTo);
+    const selectedAt = await this.boundary();
+    if (!matchesCurrentProfessionalApprovalProof(version, proof, selectedAt)) {
+      throw intakeDenied('INTAKE_PUBLICATION_APPROVAL_MISMATCH');
+    }
+    const identity = intakePublicationIdentity(candidate);
+    if (request.operation === 'ANSWER' && (!request.expectedPublication ||
+        hashProfessionalKnowledgeContent({ ...request.expectedPublication }) !== hashProfessionalKnowledgeContent({ ...identity }))) {
+      throw intakeDenied('INTAKE_PUBLICATION_EXPECTED_MISMATCH');
+    }
+    const qualification = this.#acquired(await authority.acquireQualification(candidate, this.client),
+      'PROFESSIONAL_QUALIFICATION');
+    this.#window(qualification.validFrom, qualification.validTo);
+    const qualifiedAt = await this.boundary();
+    const qualificationCheck = validateProfessionalQualification({ result: qualification, now: qualifiedAt, expected: {
+      qualificationRef: proof.qualificationRef, reviewerIdentity: proof.reviewerIdentity,
+      reviewerAccountId: proof.reviewerAccountId, reviewerPersonId: proof.reviewerPersonId, scope: proof.qualificationScope,
+    } });
+    if (qualificationCheck.status !== 'VALID') throw intakeDenied('INTAKE_PUBLICATION_QUALIFICATION_MISMATCH');
+    const approved = this.#acquired(await authority.acquireApproval(candidate, this.client), 'PROFESSIONAL_APPROVAL');
+    const approvedAt = await this.boundary();
+    if (hashProfessionalKnowledgeContent({ ...approved }) !== hashProfessionalKnowledgeContent({ ...candidate }) ||
+        !matchesCurrentProfessionalApprovalProof(approved.version, approved.proof, approvedAt)) {
+      throw intakeDenied('INTAKE_PUBLICATION_CURRENT_APPROVAL_MISMATCH');
+    }
+    const binding: InternalPublicationUseBinding = { ...this.#scope, caseId: request.caseId, purpose: 'FAMILY_MANAGEMENT',
+      versionId: version.id, revision: version.revision, proof };
+    this.#insideGuard = true;
+    return withInternalPublicationUse(this.client, binding, async () => {
+      const { rows: [internal] } = await this.#raw.query<{ valid: boolean; valid_until: Date | null }>(
+        'SELECT valid, valid_until FROM app.validate_professional_publication_use($1)', [JSON.stringify(binding)],
+      );
+      if (internal?.valid !== true) throw intakeDenied('INTAKE_PUBLICATION_INTERNAL_INVALID');
+      if (internal.valid_until !== null) {
+        if (!(internal.valid_until instanceof Date) || !Number.isFinite(internal.valid_until.getTime())) {
+          throw intakeDenied('INTAKE_PUBLICATION_TIME_INVALID');
+        }
+        this.#windows.push({ from: Number.NEGATIVE_INFINITY, until: internal.valid_until.getTime() });
+      }
+      await this.boundary();
+      const sceneBinding = immutableIntakeValue(authority.resolveSceneBinding(request.scenePackageVersion));
+      const actualFacts = immutableIntakeValue(await facts(this.client, immutableIntakeValue({ ...this.#scope,
+        caseId: request.caseId, nodeCode: request.nodeCode, nodeVersion: request.nodeVersion,
+        sceneCode: request.sceneCode, scenePackageVersion: request.scenePackageVersion })));
+      const now = await this.boundary();
+      const eligibility = evaluateProfessionalKnowledgeLocalEligibility({ version, sceneBinding,
+        stage: actualFacts.stage, ageBand: actualFacts.ageBand, locale: actualFacts.locale,
+        riskLevel: actualFacts.riskLevel, applicabilityFacts: actualFacts.applicabilityFacts,
+        exclusionFacts: actualFacts.exclusionFacts, intervention: { status: 'NOT_REQUIRED' }, now });
+      if (eligibility.status === 'UNAVAILABLE') unavailable(eligibility.dependency);
+      if (eligibility.status !== 'ELIGIBLE') throw intakeDenied('INTAKE_PUBLICATION_INELIGIBLE');
+      const checkBoundary = async (): Promise<void> => { await this.boundary(); };
+      // 012 performs its existing exact display/answer mapping here, before
+      // disclosure or semantic use. No new QUESTION wrapper is manufactured.
+      const result = await localUse(this.client, immutableIntakeValue({ identity, content: version.content }), checkBoundary);
+      await this.boundary();
+      return result;
+    });
+  }
+
+  async finish(): Promise<void> {
+    this.#accepting = false;
+    if (this.#usePending || this.#queries.size > 0) this.fail(intakeDenied('INTAKE_PUBLICATION_UNAWAITED_WORK'));
+    if (this.#pendingUse) await this.#pendingUse.catch(() => {});
+    while (this.#queries.size > 0) await Promise.allSettled([...this.#queries]);
+    try { await this.boundary(true); } finally { this.#closed = true; }
+  }
+
+  async settle(pool: pg.Pool, committed: boolean, cause: unknown): Promise<'committed' | 'aborted' | null> {
+    this.#closed = true;
+    let status: 'committed' | 'aborted' | null = committed ? 'committed' : null;
+    if (!committed) {
+      try {
+        const { rows: [row] } = await pool.query<{ status: string | null }>(
+          'SELECT pg_xact_status($1::xid8) AS status', [this.xid],
+        );
+        if (row?.status === 'committed' || row?.status === 'aborted') status = row.status;
+      } catch { /* Unknown physical settlement retains external protection. */ }
+    }
+    if (status === null) return null;
+    const outcomes = await Promise.allSettled(this.#releases.map(async release => release()));
+    const failures = outcomes.flatMap(outcome => outcome.status === 'rejected' ? [outcome.reason] : []);
+    if (failures.length > 0) throw Object.assign(
+      new AggregateError(failures, 'INTAKE_PUBLICATION_RELEASE_FAILED', { cause }),
+      { code: 'INTAKE_PUBLICATION_RELEASE_FAILED', settlement: status, transactionId: this.xid },
+    );
+    return status;
+  }
+}
+
+/**
+ * Two intake questions only. The caller first obtains its canonical owner
+ * locks and existing Case/Consent/Compliance/Safety permission, then calls use
+ * before parsing answers or inspecting protected Evidence. External providers
+ * must implement real revoke/use exclusion; synthetic DI is not publication.
+ * No result is returned before physical settlement and release accounting.
+ */
+export async function withIntakeQuestionPublicationTransaction<T>(
+  pool: pg.Pool,
+  scopeInput: IntakeQuestionFamilyScope,
+  run: (tx: pg.PoolClient, useCurrentQuestion: UseCurrentIntakeQuestion) => Promise<T>,
+  authority: IntakeQuestionPublicationAuthority = unavailableIntakeQuestionAuthority,
+): Promise<T> {
+  const scope = immutableIntakeValue(scopeInput);
+  const state: { attempt?: IntakePublicationAttempt } = {};
+  let committed = false;
+  let failure: unknown = null;
+  let result: T | undefined;
+  try {
+    result = await withRlsTransaction(pool, { ...scope, purpose: 'FAMILY_MANAGEMENT' }, async raw => {
+      const { rows: [initial] } = await raw.query<IntakeTransactionState>(
+        `SELECT pg_current_xact_id()::text AS xid, pg_backend_pid() AS pid,
+                current_setting('transaction_isolation') AS isolation, current_user AS role,
+                app_account_id()::text AS account_id, app_person_id()::text AS person_id,
+                app_family_id()::text AS family_id, app_current_purpose() AS purpose, clock_timestamp() AS now`,
+      );
+      if (!initial?.xid || initial.isolation !== 'read committed') throw intakeDenied('INTAKE_PUBLICATION_TRANSACTION_MISMATCH');
+      const attempt = new IntakePublicationAttempt(raw, scope, initial);
+      state.attempt = attempt;
+      await attempt.boundary();
+      let value: T | undefined;
+      try {
+        value = await run(attempt.client, (request, facts, localUse) => attempt.use(request, facts, localUse, authority));
+      } catch (error) { attempt.fail(error); }
+      await attempt.finish();
+      return value as T;
+    });
+    committed = true;
+  } catch (error) { failure = error; }
+  const settlement = await state.attempt?.settle(pool, committed, failure);
+  if (!committed) {
+    if (settlement === 'committed') throw Object.assign(
+      new Error('INTAKE_PUBLICATION_COMMIT_ACKNOWLEDGEMENT_LOST', { cause: failure }),
+      { code: 'INTAKE_PUBLICATION_COMMIT_ACKNOWLEDGEMENT_LOST', settlement, transactionId: state.attempt?.xid },
+    );
+    if (settlement === null && state.attempt?.hasProtection) throw Object.assign(
+      new Error('INTAKE_PUBLICATION_SETTLEMENT_UNKNOWN', { cause: failure }),
+      { code: 'INTAKE_PUBLICATION_SETTLEMENT_UNKNOWN', settlement: 'unknown', transactionId: state.attempt.xid },
+    );
+    throw failure;
+  }
+  return result as T;
 }
