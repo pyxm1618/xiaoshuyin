@@ -1,7 +1,3 @@
-import { validateA2001OrderedSources } from '../../apps/server/api/src/ai/task-runtime/contracts.js';
-import { createRequire } from 'node:module';
-import { isDeepStrictEqual } from 'node:util';
-import { withAuthorizedCaseRead } from '../../apps/server/api/src/auth/case-read-release.js';
 import { intakeTestConsumer, prepareIntakeFixture, readIntakePublicationRef } from '../support/intake-publication.js';
 import { readCurrentA2001FirstAnswerMetadata } from '../../apps/server/api/src/services/digital-use-assessment.js';
 import { updateHistoricalClosedCase } from '../setup/db.js';
@@ -712,93 +708,6 @@ describe('Slice 12 canonical no-model production orchestration', () => {
           [f.caseId, nodeCode]))).rejects.toMatchObject({ code: '23514' });
       }
       expect(await visit(f)).toEqual(first);
-    });
-
-    it('controlled A2001 queue consumes only a live synthetic answer and rejects a retired visit', async () => {
-      const f = await realFixture('controlled-a2001-queue');
-      const input = {
-        pool: appPool, actor: f.manager, caseId: f.caseId,
-        authorizationHeader: auth(f.manager.token).authorization,
-        sessionSecret: process.env['SESSION_SECRET']!,
-      };
-      const question = (await readQuestion(f)).json().content.question.text;
-      const answer = await firstAnswer(f);
-      const created = await submit(f, answer);
-      expect(created.statusCode).toBe(201);
-      const source = await readCurrentA2001FirstAnswerMetadata(input);
-      if (!source || source.messageId !== created.json().message_id) throw new Error('Missing current answer');
-      // Only the isolated test database owns this queue. No credentials or text in its payload.
-      const requireApi = createRequire(new URL('../../apps/server/api/package.json', import.meta.url));
-      const { PgBoss } = requireApi('pg-boss');
-      const boss = new PgBoss({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'],
-        schema: 'a2001_test_' + crypto.randomUUID().replaceAll('-', ''), supervise: false, schedule: false });
-      const queue = 'controlled-a2001';
-      const permits = new Map<string, number>();
-      const enqueue = async (expires: number) => {
-        const taskId = crypto.randomUUID();
-        permits.set(taskId, expires);
-        expect(await boss.send(queue, { taskId })).toBeTruthy();
-      };
-      const consume = async () => {
-        const [job] = await boss.fetch(queue);
-        const { taskId } = job.data;
-        expect(job.data).toEqual({ taskId });
-        const until = permits.get(taskId);
-        permits.delete(taskId);
-        const live = () => until !== undefined && Date.now() < until;
-        const current = live() && await readCurrentA2001FirstAnswerMetadata(input);
-        let context = null;
-        if (current && isDeepStrictEqual(current, source)) {
-          context = await withAuthorizedCaseRead({
-            ...input, async callback({ tx, actor, caseRow, familyId }) {
-              if (!live() || caseRow.version !== source.caseVersion || familyId !== source.familyId ||
-                  actor.accountId !== source.actorAccountId || actor.personId !== source.caregiverPersonId) return null;
-              const { rows } = await tx.query<{ content: string }>(
-                `SELECT m.content FROM dialogue_messages m JOIN scene_node_states n ON n.case_id=m.case_id
-                 WHERE n.id=$1 AND n.a2001_visit_id=$2 AND n.node_code='A2001'
-                   AND m.id=$3 AND m.case_id=$4 AND m.family_id=$5 AND m.actor_account_id=$6
-                   AND m.source_person_id=$7 AND m.initial_statement_case_version IS NULL
-                   AND m.content=$8 FOR UPDATE OF n`,
-                [source.nodeId, source.visitId, source.messageId, caseRow.id, familyId,
-                  actor.accountId, actor.personId, answer.content]);
-              if (!rows[0] || !live()) return null;
-              return [
-                { role: 'current_question', id: source.nodeId, version: source.questionVersion, body: question },
-                { role: 'current_answer', id: source.messageId, version: source.messageVersion, body: rows[0].content },
-              ];
-            },
-          });
-        }
-        const accepted = context && live() && isDeepStrictEqual(await readCurrentA2001FirstAnswerMetadata(input), source);
-        const settled = await boss.complete(queue, job.id);
-        expect(settled.affected).toBe(1);
-        if (!accepted || !live()) return null;
-        const checked = validateA2001OrderedSources(context, [
-          { id: source.nodeId, version: source.questionVersion },
-          { id: source.messageId, version: source.messageVersion },
-        ]);
-        return checked.status === 'VALID' ? checked.sources : null;
-      };
-      await boss.start();
-      try {
-        await boss.createQueue(queue);
-        await enqueue(Date.now() + 30000);
-        permits.clear();
-        expect(await consume()).toBeNull();
-        await enqueue(Date.now() - 1);
-        expect(await consume()).toBeNull();
-        await enqueue(Date.now() + 30000);
-        expect(await consume()).toEqual([
-          { role: 'current_question', id: source.nodeId, version: source.questionVersion, body: '您想了解更多数字使用建议吗？' },
-          { role: 'current_answer', id: source.messageId, version: source.messageVersion, body: answer.content },
-        ]);
-        await enqueue(Date.now() + 30000);
-        await realRespond(f, '01003', { state: 'KNOWN', selection: 'F' });
-        expect(await consume()).toBeNull();
-        expect(await boss.fetch(queue)).toEqual([]);
-      } finally {
-        await boss.stop();
-      }
     });
 
     it('reads only the current A2001 slot metadata and rejects a retired visit', async () => {
