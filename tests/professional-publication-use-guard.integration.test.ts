@@ -1004,6 +1004,123 @@ it('IPQ supports its finite string and config queries and rejects unsupported cl
   }
 });
 
+function syntheticIntakeQueryPool(readNow: () => Date = () => new Date()) {
+  // Pure protocol observation: no statement in this regression reaches PG.
+  const scope = { accountId: 'synthetic-account', personId: 'synthetic-person', familyId: 'synthetic-family' };
+  const sent: string[] = [];
+  const configs: Array<Record<string, unknown>> = [];
+  let settlement = 'in progress';
+  const client = {
+    on() {}, removeListener() {}, release() {},
+    async query(query: string | Record<string, unknown>) {
+      const text = typeof query === 'string' ? query : String(query.text);
+      sent.push(text);
+      if (typeof query !== 'string') configs.push({ ...query });
+      if (text === 'COMMIT') settlement = 'committed';
+      if (text === 'ROLLBACK') settlement = 'aborted';
+      if (text === 'SELECT $1::text AS ipq_descriptor_value') {
+        return { rows: [[(query as { values: string[] }).values[0]]] };
+      }
+      if (text.includes('ipq mutable text')) throw new Error('unexpected control observed by synthetic protocol');
+      return { rows: [{ xid: '42', pid: 7, isolation: 'read committed', role: 'xiaoshuyin_app',
+        account_id: scope.accountId, person_id: scope.personId, family_id: scope.familyId,
+        purpose: 'FAMILY_MANAGEMENT', now: readNow() }] };
+    },
+  };
+  const pool = { async connect() { return client; }, async query() { return { rows: [{ status: settlement }] }; } } as unknown as pg.Pool;
+  return { scope, sent, configs, pool };
+}
+
+it('IPQ snapshots query data descriptors without mutable or accessor reads', async () => {
+  const { scope, sent, configs, pool } = syntheticIntakeQueryPool();
+  const data = { text: 'SELECT $1::text AS ipq_descriptor_value', values: ['descriptor snapshot'],
+    name: 'ipq_descriptor_snapshot', rowMode: 'array' as const };
+  let textReads = 0;
+  const mutable = new Proxy(data, {
+    get(target, key, receiver) {
+      if (key === 'text') {
+        textReads += 1;
+        return textReads < 3 ? data.text : 'COMMIT /* ipq mutable text */';
+      }
+      return Reflect.get(target, key, receiver) as unknown;
+    },
+  });
+  await expect(withIntakeQuestionPublicationTransaction(pool, scope,
+    async tx => (await tx.query(mutable)).rows)).resolves.toEqual([['descriptor snapshot']]);
+  expect(textReads).toBe(0);
+  expect(configs).toEqual([data]);
+  expect(sent).not.toContain('COMMIT /* ipq mutable text */');
+  let accessorReads = 0;
+  const accessor = Object.defineProperty({}, 'text', { enumerable: true, get() {
+    accessorReads += 1;
+    return 'COMMIT /* ipq mutable text */';
+  } });
+  await expect(withIntakeQuestionPublicationTransaction(pool, scope, async tx => {
+    try { await tx.query(accessor as pg.QueryConfig); } catch { /* sticky even without a DB exception */ }
+  })).rejects.toMatchObject({ code: 'INTAKE_QUERY_SHAPE_UNSUPPORTED' });
+  expect(accessorReads).toBe(0);
+  expect(sent.at(-1)).toBe('ROLLBACK');
+  expect(sent).not.toContain('COMMIT /* ipq mutable text */');
+});
+
+it('IPQ charges timestamp truncation and future fractional starts on a fixed mechanical clock', async () => {
+  const databaseSample = new Date('2026-01-01T00:00:00.000Z');
+  const from = '2025-12-31T23:59:00.000Z';
+  const monotonic = vi.spyOn(performance, 'now').mockReturnValue(100);
+  try {
+    for (const boundary of [
+      { from, until: '2026-01-01T00:00:00.001Z', acquisitions: 0 },
+      { from, until: '2026-01-01T00:00:00.002Z', acquisitions: 1 },
+      { from, until: '2026-01-01T00:00:00.0005Z', acquisitions: 0 },
+      { from: '2026-01-01T00:00:00.0005Z', until: '2026-01-01T00:00:00.100Z', acquisitions: 0 },
+    ]) {
+      const { pool, scope } = syntheticIntakeQueryPool(() => databaseSample);
+      const content = { text: 'Mechanical clock sample, never disclosed' };
+      const sources = [{ sourceRef: 'synthetic:clock', sourceVersion: '1', sourceHash: 'a'.repeat(64),
+        locator: null, metadata: {} }];
+      const version: IntakeCandidate['version'] = {
+        id: 'synthetic-clock-version', knowledgeId: 'synthetic-clock-knowledge', knowledgeKey: 'synthetic-clock',
+        semanticVersion: '1.0.0', revision: 1, lifecycleStatus: 'PUBLISHED', reviewState: 'CURRENT', validityState: 'VALID',
+        content, contentHash: hashProfessionalKnowledgeContent(content), sources,
+        sourceSetHash: hashProfessionalKnowledgeSourceSet(sources), releasedAt: from,
+        effectiveFrom: boundary.from, effectiveTo: boundary.until,
+        scope: { product: 'V1', sceneCode: 'DIGITAL_USE', scenePackageVersion: 'ipq-clock',
+          stages: ['ASSESSMENT'], ageBands: ['ADULT'], locale: 'zh-CN', riskLevels: ['LOW'],
+          applicability: [], exclusions: [] },
+      };
+      const proof: ProfessionalApprovalProof = {
+        proofId: 'synthetic-clock-proof', knowledgeId: version.knowledgeId, semanticVersion: version.semanticVersion,
+        contentHash: version.contentHash, sourceSetHash: version.sourceSetHash,
+        semanticBindingHash: hashProfessionalKnowledgeApprovalBinding(version), sourceRefs: ['synthetic:clock'],
+        scope: version.scope, qualificationScope: version.scope, qualificationRef: 'synthetic-clock-qualification',
+        reviewerIdentity: 'synthetic-clock-reviewer', reviewerAccountId: 'synthetic-reviewer-account',
+        reviewerPersonId: 'synthetic-reviewer-person', staffAssignmentRef: 'synthetic-reviewer-assignment',
+        staffCapability: 'PROFESSIONAL_REVIEW', approvalStatus: 'APPROVED', publicationStatus: 'EFFECTIVE',
+        reviewedAt: from, effectiveFrom: boundary.from, effectiveTo: boundary.until,
+      };
+      const acquire = vi.fn(async () => ({ status: 'UNAVAILABLE' as const, reason: 'mechanical boundary reached' }));
+      const authority: IntakeAuthority = {
+        resolveSceneBinding() { return { status: 'UNAVAILABLE', reason: 'never reached' }; },
+        async selectCurrent() { return { status: 'CURRENT', candidate: {
+          nodeCode: '01002', sceneCode: 'DIGITAL_USE', scenePackageVersion: 'ipq-clock', version, proof,
+        } }; },
+        acquireQualification: acquire,
+        async acquireApproval() { throw new Error('mechanical test must not acquire approval'); },
+      };
+      const facts = vi.fn<Parameters<IntakeUse>[1]>();
+      const localUse = vi.fn(async () => 'must not run');
+      await expect(withIntakeQuestionPublicationTransaction(pool, scope, (_tx, useQuestion) => useQuestion({
+        caseId: 'synthetic-clock-case', nodeCode: '01002', nodeVersion: 1, sceneCode: 'DIGITAL_USE',
+        scenePackageVersion: 'ipq-clock', operation: 'READ',
+      }, facts, localUse), authority)).rejects.toMatchObject({ code: boundary.acquisitions === 0
+        ? 'INTAKE_PUBLICATION_TIME_INVALID' : 'DEPENDENCY_UNAVAILABLE' });
+      expect(acquire).toHaveBeenCalledTimes(boundary.acquisitions);
+      expect(facts).not.toHaveBeenCalled();
+      expect(localUse).not.toHaveBeenCalled();
+    }
+  } finally { monotonic.mockRestore(); }
+});
+
 it('IPQ preserves tracked owner savepoints and rejects untracked savepoint control', async () => {
   const marker = crypto.randomUUID();
   await expect(withIntakeQuestionPublicationTransaction(fixture.pool, family, async (tx) => {
@@ -1020,7 +1137,10 @@ it('IPQ preserves tracked owner savepoints and rejects untracked savepoint contr
   })).rejects.toBeDefined();
 });
 
-async function intakePublication(nodeCode: '01002' | '01003' = '01002', approvalWindowMs?: number) {
+async function intakePublication(
+  nodeCode: '01002' | '01003' = '01002', approvalWindowMs?: number,
+  requiredFacts: readonly string[] = ['synthetic-intake'],
+) {
   const actualCase = await fixture.getCase(caseId);
   // An instance of the existing 012 display contract, not a new asset schema
   // or professional truth. Its labels are intentionally synthetic.
@@ -1031,7 +1151,7 @@ async function intakePublication(nodeCode: '01002' | '01003' = '01002', approval
     options: ['A', 'B', 'C', 'D', 'E', 'F'].map(value => ({ value, label: `Synthetic ${value}` })),
   };
   const prepared = await preparePublication({ content, stage: actualCase.phase,
-    applicability: ['synthetic-intake'], exclusions: ['synthetic-excluded'],
+    applicability: requiredFacts, exclusions: ['synthetic-excluded'],
     ...(approvalWindowMs === undefined ? {} : { approvalWindowMs }) });
   await prepared.release();
   const version = await withProfessionalKnowledgeAdminTransaction(fixture.pool, prepared.reviewer,
@@ -1207,6 +1327,60 @@ it('IPQ evaluates six real context facts and exact scene refs inside the guard',
       },
     })).rejects.toBeDefined();
   expect(localUse).not.toHaveBeenCalled();
+});
+
+it('IPQ rejects missing undefined and malformed facts before use with sticky rollback', async () => {
+  // No required applicability predicate: the old new Set(undefined) behavior
+  // would otherwise silently turn missing applicability into an empty set.
+  const publication = await intakePublication('01002', undefined, []);
+  const fields = ['stage', 'ageBand', 'locale', 'riskLevel', 'applicabilityFacts', 'exclusionFacts'] as const;
+  const mutations: Array<{ label: string; change: (facts: Record<string, unknown>) => void }> = [];
+  for (const field of fields) {
+    mutations.push({ label: `${field}: missing`, change: facts => { delete facts[field]; } });
+    mutations.push({ label: `${field}: undefined`, change: facts => { facts[field] = undefined; } });
+  }
+  for (const [field, value] of [
+    ['stage', 1], ['stage', 'UNKNOWN'], ['locale', ''], ['locale', false],
+    ['ageBand', 'UNKNOWN'], ['ageBand', 'CHILD'], ['riskLevel', 'UNKNOWN'], ['riskLevel', 'EXTREME'],
+  ] as const) {
+    mutations.push({ label: `${field}: ${String(value)}`, change: facts => { facts[field] = value; } });
+  }
+  for (const field of ['applicabilityFacts', 'exclusionFacts'] as const) {
+    for (const value of ['synthetic-intake', {}, [undefined], [1], [''], [' '], ['UNKNOWN'], new Array(1)]) {
+      mutations.push({ label: `${field}: invalid member or container`, change: facts => { facts[field] = value; } });
+    }
+  }
+  for (const { label, change } of mutations) {
+    const marker = crypto.randomUUID();
+    const localUse = vi.fn(async () => 'must not parse or disclose material');
+    await expect(withIntakeQuestionPublicationTransaction(fixture.pool, family, async (tx, useQuestion) => {
+      await intakeMarker(tx, marker);
+      try {
+        await useQuestion(intakeRequest(), async (protectedTx, input) => {
+          const malformed: Record<string, unknown> = { ...await publication.facts(protectedTx, input) };
+          change(malformed);
+          return malformed as unknown as IntakeFacts;
+        }, localUse);
+      } catch { /* a malformed facts result cannot become a successful command */ }
+      return 'cannot commit';
+    }, publication.authority), label).rejects.toMatchObject({ code: 'INTAKE_PUBLICATION_FACTS_INVALID' });
+    expect(localUse, label).not.toHaveBeenCalled();
+    expect(await intakeMarkerCount(marker), label).toBe(0);
+    expect(publication.events.slice(-2).sort(), label)
+      .toEqual(['approval:release:aborted', 'qualification:release:aborted']);
+  }
+});
+
+it('IPQ preserves explicitly known empty fact arrays for an applicable publication', async () => {
+  const publication = await intakePublication('01002', undefined, []);
+  const localUse = vi.fn(async () => 'known empty facts');
+  await expect(withIntakeQuestionPublicationTransaction(fixture.pool, family,
+    (_tx, useQuestion) => useQuestion(intakeRequest(), async (tx, input) => ({
+      ...await publication.facts(tx, input), applicabilityFacts: [], exclusionFacts: [],
+    }), localUse), publication.authority)).resolves.toBe('known empty facts');
+  expect(localUse).toHaveBeenCalledTimes(1);
+  expect(publication.events.slice(-2).sort())
+    .toEqual(['approval:release:committed', 'qualification:release:committed']);
 });
 
 it('IPQ rejects final acquisition withdrawal with unchanged identity and permits a later valid read', async () => {

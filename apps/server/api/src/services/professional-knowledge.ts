@@ -1529,17 +1529,27 @@ function intakeQueryInput(args: readonly unknown[]): { text: string; config: pg.
     throw intakeDenied('INTAKE_QUERY_SHAPE_UNSUPPORTED');
   }
   const descriptors = Object.getOwnPropertyDescriptors(first);
-  if (Reflect.ownKeys(first).some(key => typeof key !== 'string' ||
+  if (Reflect.ownKeys(descriptors).some(key => typeof key !== 'string' ||
       !['text', 'values', 'rowMode', 'name'].includes(key) || !('value' in descriptors[key]!))) {
     throw intakeDenied('INTAKE_QUERY_SHAPE_UNSUPPORTED');
   }
-  const config = first as pg.QueryConfig & { rowMode?: unknown };
-  if (typeof config.text !== 'string' || (config.values !== undefined && !Array.isArray(config.values)) ||
-      (config.name !== undefined && typeof config.name !== 'string') ||
-      (config.rowMode !== undefined && config.rowMode !== 'array')) {
+  // Never read or spread the original object again. A Proxy may return a
+  // different text on each read; classification and pg must share this one
+  // captured own data value and a newly constructed finite config.
+  const ownValue = (key: string): unknown => Object.hasOwn(descriptors, key) ? descriptors[key]!.value : undefined;
+  const text = ownValue('text');
+  const values = ownValue('values');
+  const name = ownValue('name');
+  const rowMode = ownValue('rowMode');
+  if (typeof text !== 'string' || (values !== undefined && !Array.isArray(values)) ||
+      (name !== undefined && typeof name !== 'string') || (rowMode !== undefined && rowMode !== 'array')) {
     throw intakeDenied('INTAKE_QUERY_SHAPE_UNSUPPORTED');
   }
-  return { text: config.text, config: { ...config, ...(config.values ? { values: [...config.values] } : {}) } };
+  const config: pg.QueryConfig & { rowMode?: 'array' } = { text };
+  if (values !== undefined) config.values = [...values];
+  if (name !== undefined) config.name = name;
+  if (rowMode !== undefined) config.rowMode = rowMode;
+  return { text, config };
 }
 
 type IntakeSavepointCommand = { readonly kind: 'SAVEPOINT' | 'RELEASE' | 'ROLLBACK'; readonly name: string };
@@ -1585,6 +1595,32 @@ function intakeAuthorityTime(value: unknown): number {
     throw intakeDenied('INTAKE_PUBLICATION_TIME_INVALID');
   }
   return time;
+}
+
+function assertIntakeEligibilityFacts(value: unknown): asserts value is IntakeQuestionEligibilityFacts {
+  const fields = ['stage', 'ageBand', 'locale', 'riskLevel', 'applicabilityFacts', 'exclusionFacts'] as const;
+  if (value === null || typeof value !== 'object' || Array.isArray(value) ||
+      fields.some(field => !Object.hasOwn(value, field))) {
+    throw intakeDenied('INTAKE_PUBLICATION_FACTS_INVALID');
+  }
+  const facts = value as Record<string, unknown>;
+  const knownString = (item: unknown): item is string => typeof item === 'string' &&
+    item.length > 0 && item.trim() === item && item !== 'UNKNOWN';
+  const knownFacts = (items: unknown): boolean => {
+    if (!Array.isArray(items)) return false;
+    // Array.every skips holes. Every position must be an explicit known fact;
+    // an explicitly supplied, empty array remains a valid known empty set.
+    for (let index = 0; index < items.length; index += 1) {
+      if (!Object.hasOwn(items, index) || !knownString(items[index])) return false;
+    }
+    return true;
+  };
+  if (!knownString(facts.stage) || !knownString(facts.locale) ||
+      !knownString(facts.ageBand) || !['ADULT', 'MINOR_14_17', 'UNDER_14'].includes(facts.ageBand) ||
+      !knownString(facts.riskLevel) || !['LOW', 'MODERATE', 'ELEVATED'].includes(facts.riskLevel) ||
+      !knownFacts(facts.applicabilityFacts) || !knownFacts(facts.exclusionFacts)) {
+    throw intakeDenied('INTAKE_PUBLICATION_FACTS_INVALID');
+  }
 }
 
 interface IntakeTransactionState {
@@ -1665,7 +1701,9 @@ class IntakePublicationAttempt {
           throw intakeDenied('INTAKE_PUBLICATION_TIME_INVALID');
         }
         if (window.until !== null) this.#monotonicDeadline = Math.min(
-          this.#monotonicDeadline, started + window.until - now,
+          // pg Date truncates the DB clock's sub-millisecond fraction. Charge
+          // its full worst-case 1ms loss as well as the entire round trip.
+          this.#monotonicDeadline, started + window.until - now - 1,
         );
       }
       if (performance.now() >= this.#monotonicDeadline) throw intakeDenied('INTAKE_PUBLICATION_TIME_INVALID');
@@ -1813,6 +1851,7 @@ class IntakePublicationAttempt {
       const actualFacts = immutableIntakeValue(await facts(this.client, immutableIntakeValue({ ...this.#scope,
         caseId: request.caseId, nodeCode: request.nodeCode, nodeVersion: request.nodeVersion,
         sceneCode: request.sceneCode, scenePackageVersion: request.scenePackageVersion })));
+      assertIntakeEligibilityFacts(actualFacts);
       const now = await this.boundary();
       const eligibility = evaluateProfessionalKnowledgeLocalEligibility({ version, sceneBinding,
         stage: actualFacts.stage, ageBand: actualFacts.ageBand, locale: actualFacts.locale,
