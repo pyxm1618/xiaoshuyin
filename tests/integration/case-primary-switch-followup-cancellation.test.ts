@@ -1,3 +1,4 @@
+import { buildIntakeFixtureApp, readIntakePublicationRef } from '../support/intake-publication.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
@@ -8,7 +9,6 @@ import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
-import { buildApp } from '../../apps/server/api/src/app.js';
 import { createInterventionDefinitionCandidate } from '../../apps/server/api/src/services/intervention-definitions.js';
 import type { ReadProtectedCaregiverGoalFacts } from '../../apps/server/api/src/services/caregiver-action-plan.js';
 import { auth, commandHeaders, createFamily, createMember, login, type LoginResult } from '../setup/api.js';
@@ -90,7 +90,7 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
     return { statusCode: response.status, body: text, json: () => body, headers: Object.fromEntries(response.headers) };
   }
   async function connect(env = process.env) {
-    app = await buildApp({ env });
+    app = await buildIntakeFixtureApp({ env });
     admin = new pg.Pool({ connectionString: env['TEST_ADMIN_DATABASE_URL'], connectionTimeoutMillis: 5_000 });
     pool = new pg.Pool({ connectionString: env['DATABASE_URL'], connectionTimeoutMillis: 5_000 });
     migrator = new pg.Client({ connectionString: env['MIGRATION_DATABASE_URL'], connectionTimeoutMillis: 5_000 });
@@ -192,7 +192,8 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
     async function respond(node: string, response: unknown) {
       expect(scene.currentNode.nodeCode).toBe(node);
       const result = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/scene/nodes/${node}/responses`, headers: commandHeaders(manager.token),
-        payload: { targetPersonId: childId, expectedCaseVersion: scene.caseVersion, expectedNodeRevision: scene.currentNode.revision, response } });
+        payload: { targetPersonId: childId, expectedCaseVersion: scene.caseVersion, expectedNodeRevision: scene.currentNode.revision, response,
+          ...await readIntakePublicationRef(app, manager.token, caseId, node) } });
       expect(result.statusCode, result.body).toBe(200); scene = result.json();
     }
     await respond('A1001', { devices: ['PHONE'], purposeDurations: {
@@ -831,7 +832,8 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
         const failures = [neverSwitched, demotedHistory, returnedHistory, firstActivationHistory]
           .flatMap(result => result.status === 'rejected' ? [result.reason] : []);
         if (failures.length === 1) throw failures[0];
-        throw new AggregateError(failures, 'Could not build predecessor Case histories');
+        const summaries = failures.map(failure => failure instanceof Error ? failure.message : String(failure));
+        throw new AggregateError(failures, `Could not build predecessor Case histories: ${summaries.join(' | ')}`);
       }
       const { stillDemoted, sameFamilyOtherCase } = demotedHistory.value;
       const { switchedBack, switchedBackTarget, former } = returnedHistory.value;

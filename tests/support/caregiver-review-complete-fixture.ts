@@ -1,8 +1,8 @@
+import { buildIntakeFixtureApp, readIntakePublicationRef } from './intake-publication.js';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
-import { buildApp } from '../../apps/server/api/src/app.js';
 import { canonicalJson, hashPayload } from '../../packages/domain/src/idempotency.js';
 import { createInterventionDefinitionCandidate } from '../../apps/server/api/src/services/intervention-definitions.js';
 import { enterSafetyHold } from '../../apps/server/api/src/safety/enter-safety-hold.js';
@@ -132,7 +132,7 @@ export function registerCaregiverReviewCompleteFixture() {
   }
 
   beforeAll(async () => {
-    app = await buildApp();
+    app = await buildIntakeFixtureApp();
     base = await app.listen({ host: '127.0.0.1', port: 0 });
     api = { inject: request } as unknown as FastifyInstance;
     admin = createAdminPool();
@@ -228,7 +228,8 @@ export function registerCaregiverReviewCompleteFixture() {
     const respond = async (node: string, response: unknown) => {
       expect(scene.currentNode.nodeCode).toBe(node);
       const result = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/scene/nodes/${node}/responses`, headers: commandHeaders(manager.token),
-        payload: { targetPersonId: childId, expectedCaseVersion: scene.caseVersion, expectedNodeRevision: scene.currentNode.revision, response } });
+        payload: { targetPersonId: childId, expectedCaseVersion: scene.caseVersion, expectedNodeRevision: scene.currentNode.revision, response,
+          ...await readIntakePublicationRef(app, manager.token, caseId, node) } });
       expect(result.statusCode, result.body).toBe(200); scene = result.json();
     };
     await respond('A1001', { devices: ['PHONE', 'COMPUTER'], purposeDurations: {

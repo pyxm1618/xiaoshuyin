@@ -24,8 +24,10 @@ import {
 } from '@xiaoshuyin/domain';
 import { DIGITAL_USE_PACKAGE_VERSION } from '@xiaoshuyin/scenes/digital-use';
 import {
+  preparePresentProblemFormulationInTransaction,
   prepareProblemFormulationInTransaction,
   presentProblemFormulationInTransaction,
+  type PreparedPresentProblemFormulation,
 } from './problem-formulations.js';
 
 export type ProblemFormulationCandidateDecision =
@@ -319,16 +321,40 @@ function formulationIdempotencyKey(input: {
   return `slice12-pf-${digest.slice(0, 48)}`;
 }
 
+interface DigitalUseFormulationHandoffInput {
+  actor: { accountId: string; personId: string };
+  familyId: string;
+  caseId: string;
+  nodeCode: string;
+  expectedCaseVersion: number;
+  outerIdempotencyKey: string;
+}
+
+function presentInput(input: DigitalUseFormulationHandoffInput) {
+  return {
+    actor: input.actor,
+    familyId: input.familyId,
+    caseId: input.caseId,
+    expectedCaseVersion: input.expectedCaseVersion,
+    idempotencyKey: formulationIdempotencyKey({
+      caseId: input.caseId,
+      nodeCode: input.nodeCode,
+      outerIdempotencyKey: input.outerIdempotencyKey,
+    }),
+  };
+}
+
+export function prepareDigitalUseProblemFormulationHandoff(
+  tx: pg.PoolClient,
+  input: DigitalUseFormulationHandoffInput
+): Promise<PreparedPresentProblemFormulation> {
+  return preparePresentProblemFormulationInTransaction(tx, presentInput(input));
+}
+
 export async function presentDigitalUseProblemFormulationInTransaction(
   tx: pg.PoolClient,
-  input: {
-    actor: { accountId: string; personId: string };
-    familyId: string;
-    caseId: string;
-    nodeCode: string;
-    expectedCaseVersion: number;
-    outerIdempotencyKey: string;
-  }
+  input: DigitalUseFormulationHandoffInput,
+  prepared?: PreparedPresentProblemFormulation
 ): Promise<
   | { readonly kind: 'UNAVAILABLE'; readonly reasonCode: string }
   | { readonly kind: 'PRESENTED'; readonly caseVersion: number }
@@ -342,20 +368,12 @@ export async function presentDigitalUseProblemFormulationInTransaction(
     return { kind: 'UNAVAILABLE', reasonCode: candidate.reasonCode };
   }
 
-  // IMPORTANT: caller must invoke this before taking its own Case row lock.
-  // Slice 8 owns Family -> Case -> Problem Formulation lock ordering.
-  const owner = await presentProblemFormulationInTransaction(tx, {
-    actor: input.actor,
-    familyId: input.familyId,
-    caseId: input.caseId,
-    expectedCaseVersion: input.expectedCaseVersion,
-    idempotencyKey: formulationIdempotencyKey({
-      caseId: input.caseId,
-      nodeCode: input.nodeCode,
-      outerIdempotencyKey: input.outerIdempotencyKey,
-    }),
-    content: candidate.content,
-  });
+  const owner = prepared
+    ? await prepared.present(candidate.content)
+    : await presentProblemFormulationInTransaction(tx, {
+        ...presentInput(input),
+        content: candidate.content,
+      });
 
   const caseVersion =
     typeof owner.body === 'object' && owner.body !== null
