@@ -7,7 +7,7 @@
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { buildApp } from '../../apps/server/api/src/app.js';
+import { buildApp, createSafetyProductionService } from '../../apps/server/api/src/app.js';
 import { withAuthorizedCaseRead } from '../../apps/server/api/src/auth/case-read-release.js';
 import { signToken, verifyToken } from '../../apps/server/api/src/auth/session-token.js';
 import { readReferralFacts, recordStaffReferralDecision, verifyCurrentHandoff } from '../../apps/server/api/src/services/referrals.js';
@@ -1809,3 +1809,71 @@ describe('Slice 35 Group I user Referral HTTP', () => {
     expect(empty.headers['cache-control']).toBe('no-store');
   });
 });
+
+it('releases no withdrawn Referral path while a real C2 HOLD remains in force', async () => {
+  const scenario = await newScenario();
+  const runtime = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+  try {
+    const rules = {
+      policyRef: 'policy.synthetic.safety', policyVersion: '1',
+      ruleRef: 'rule.synthetic.safety', ruleVersion: '1',
+    };
+    const safety = createSafetyProductionService(runtime, {
+      async currentPolicyIdentity() { return rules; },
+      async evaluate() {
+        return { ...rules, outcome: 'HOLD_REQUIRED', riskCategoryRef: 'CATEGORY_SYNTHETIC', evidenceRefs: [] };
+      },
+    });
+    const hold = await safety.enter({
+      actor: { accountId: scenario.accountId, personId: scenario.personId },
+      caseId: scenario.caseId, operationKey: randomUUID(),
+    });
+    expect(hold.kind).toBe('ENTER_HOLD');
+
+    const caseState = async () => (await adminPool.query(
+      'SELECT status,phase,is_primary,version,updated_at FROM cases WHERE id=$1', [scenario.caseId],
+    )).rows[0];
+    const state = await caseState();
+    expect(state).toMatchObject({ status: 'SAFETY_HOLD', version: scenario.caseVersion + 1 });
+
+    const key = 'approved-current-alternative';
+    const headers = createHeaders(scenario.token, state.version);
+    const created = await createReferral(scenario, key, headers);
+    expect(created.statusCode, created.body).toBe(201);
+    const receipt = created.json();
+    const current = await app.inject({ url: `/api/v1/cases/${scenario.caseId}/referrals`, headers: auth(scenario.token) });
+    expect(current.statusCode, current.body).toBe(200);
+    expect(current.json().items).toMatchObject([{ id: receipt.id, status: 'PROPOSED',
+      resource: { availability: 'CURRENT', contactPath: referralFixtureResource(key).content.contactPath } }]);
+    expect(current.json().items[0].resource.contactPath).toBeTypeOf('string');
+
+    const checkpoint = (await statusCounts(scenario.caseId)).rows[0];
+    await withdrawReferralTestResource(migrator, key);
+
+    const replay = await createReferral(scenario, key, headers);
+    expect(replay.statusCode, replay.body).toBe(409);
+    const mutate = (action: 'accept' | 'decline') => app.inject({ method: 'POST',
+      url: `/api/v1/cases/${scenario.caseId}/referrals/${receipt.id}/${action}`,
+      headers: referralHeaders(scenario.token, 1), payload: {} });
+    const accept = await mutate('accept');
+    expect(accept.statusCode, accept.body).toBe(409);
+    expect(accept.json().code).toBe('REFERRAL_RESOURCE_UNAVAILABLE');
+    const returning = await app.inject({ url: `/api/v1/cases/${scenario.caseId}/referrals`, headers: auth(scenario.token) });
+    expect(returning.statusCode, returning.body).toBe(200);
+    expect(returning.headers['cache-control']).toBe('no-store');
+    expect(returning.json()).toEqual({ resultKind: 'COMPLETE', items: [{
+      id: receipt.id, status: 'PROPOSED', version: 1, recordedAt: receipt.recordedAt,
+      resource: { ...resourceBody(key), availability: 'UNAVAILABLE' },
+    }] });
+    for (const response of [replay, accept, returning]) {
+      expect(response.body).not.toContain(referralFixtureResource(key).content.contactPath);
+    }
+    expect((await statusCounts(scenario.caseId)).rows[0]).toEqual(checkpoint);
+    const decline = await mutate('decline');
+    expect(decline.statusCode, decline.body).toBe(200);
+    expect(decline.json()).toMatchObject({ id: receipt.id, status: 'DECLINED', version: 2 });
+    expect(await caseState()).toEqual(state);
+  } finally {
+    await runtime.end();
+  }
+}, 30_000);

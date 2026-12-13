@@ -6222,7 +6222,7 @@
     ["Slice 35 Referral route surface","uses strict Staff schemas without prescribing attempt counts"],
     ["Slice 35 Referral route surface","validates the assigned Staff response as strict four-field work items"]
   ] },
-  "tests/integration/referral.test.ts": { "sourceSha256": "f243b37ec724b021616dadbf8741153976a05915a576429355eade94e9494665", "cases": [
+  "tests/integration/referral.test.ts": { "sourceSha256": "9d37f40982277cf382c7f4356c37c3a8541ddd50a7ab773bfc1c6fe4fe9d47b9", "cases": [
     ["Slice 35 Group I user Referral HTTP","allows a currently admitted Referral while Safety Hold keeps the Case unchanged"],
     ["Slice 35 Group I user Referral HTTP","creates, reads, accepts and declines with truthful receipts and ETags"],
     ["Slice 35 Group I user Referral HTTP","decline remains lawful after refusal and does not resurrect or duplicate events"],
@@ -6242,7 +6242,8 @@
     ["Slice 35 Group I user Referral HTTP","serializes resource approval and Case applicability revocation in both orders"],
     ["Slice 35 Group I user Referral HTTP","uses the current offer policy and withholds details or replays when policy applicability is unknown"],
     ["Slice 35 Group I user Referral HTTP","waits for current account authority and suppresses a committed receipt after epoch revocation"],
-    ["authorizes the Staff Referral endpoint only with current C3 authority for its Case"]
+    ["authorizes the Staff Referral endpoint only with current C3 authority for its Case"],
+    ["releases no withdrawn Referral path while a real C2 HOLD remains in force"]
   ] },
   "tests/integration/runtime-env.test.ts": { "sourceSha256": "cff375cc959a5be6f72b80500bc7013a2f2bf6e1ba948393dc50a757f5098b72", "cases": [
     ["Production runtime env boundary (F1)","participation TTL runtime accepts the same integer-like coercion as env schema"],
