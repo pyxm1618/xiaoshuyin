@@ -775,6 +775,60 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       await expect(readCurrentA2001FirstAnswerMetadata(input)).rejects.toMatchObject({ code: 'UNAUTHENTICATED' });
     });
 
+    it('M withholds metadata when the current policy expires while its Scene read is waiting', async () => {
+      const f = await realFixture('metadata-release-expiry');
+      expect((await submit(f, await firstAnswer(f))).statusCode).toBe(201);
+      const { rows: [active] } = await admin.query<{ id: string; policy_version: number }>(
+        `SELECT id, policy_version FROM compliance_feature_policies
+          WHERE feature_code='DIGITAL_USE_ASSESSMENT_RUNTIME' AND feature_contract_revision='v1'
+            AND effective_from <= clock_timestamp()
+            AND (effective_until IS NULL OR effective_until > clock_timestamp())`
+      );
+      expect(active).toBeDefined();
+      const blocker = await admin.connect();
+      let pending: ReturnType<typeof readCurrentA2001FirstAnswerMetadata> | undefined;
+      let cutoff: Date | undefined;
+      try {
+        await blocker.query('BEGIN');
+        await blocker.query("SELECT id FROM scene_node_states WHERE case_id=$1 AND node_code='A2001' FOR UPDATE", [f.caseId]);
+        const { rows: [owner] } = await blocker.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+        const { rows: [window] } = await admin.query<{ effective_until: Date }>(
+          `UPDATE compliance_feature_policies SET effective_until=clock_timestamp()+interval '1500 milliseconds'
+            WHERE id=$1 RETURNING effective_until`, [active!.id]
+        );
+        cutoff = window!.effective_until;
+        pending = readCurrentA2001FirstAnswerMetadata({
+          pool: appPool, actor: f.manager, caseId: f.caseId,
+          authorizationHeader: auth(f.manager.token).authorization, sessionSecret: process.env['SESSION_SECRET']!,
+        });
+        await Promise.race([
+          vi.waitFor(async () => {
+            const { rows: [state] } = await admin.query<{ before_cutoff: boolean; waiting: boolean }>(
+              `SELECT clock_timestamp() < $2 AS before_cutoff,
+                EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))) AS waiting`,
+              [owner!.pid, cutoff]
+            );
+            expect(state).toEqual({ before_cutoff: true, waiting: true });
+          }, { interval: 20, timeout: 1200 }),
+          pending.then(() => { throw new Error('Metadata returned before the Scene lock barrier'); }),
+        ]);
+        await admin.query('SELECT pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM ($1::timestamptz - clock_timestamp()))))', [cutoff]);
+        await blocker.query('COMMIT');
+        expect(await pending).toBeNull();
+      } finally {
+        await blocker.query('ROLLBACK').finally(() => blocker.release());
+        await Promise.allSettled([pending]);
+        if (cutoff) {
+          await migrator.query(`SELECT app.publish_compliance_feature_policy(
+            'DIGITAL_USE_ASSESSMENT_RUNTIME','v1',NULL,$1,
+            'NOT_APPLICABLE','BASELINE','BASELINE','BASELINE','BASELINE',
+            'Restore test processing after M release cutoff','evidence://slice12/m-release-expiry',
+            GREATEST(now(),$2::timestamptz),'migration:slice12-m-policy-recovery')`,
+            [active!.policy_version + 1, cutoff]);
+        }
+      }
+    });
+
     it('W-02 links the exact production message and returns only the original terminal receipt and Location', async () => {
       const f = await realFixture('first-message');
       const payload = await firstAnswer(f);

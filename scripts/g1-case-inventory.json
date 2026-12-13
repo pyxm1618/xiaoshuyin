@@ -4497,10 +4497,11 @@
     ["Slice 15 authority-reconciled A5001 runtime","subject drift and control-plane drift fail closed with zero A5001 truth"],
     ["Slice 15 authority-reconciled A5001 runtime","test-only exact package completes A5001 atomically and leaves A5002 untouched"]
   ] },
-  "tests/integration/digital-use-canonical-no-model.test.ts": { "sourceSha256": "7c7973ec7ee794cd896515b5a148d9ff0b1dc5b6c01e2d62f4320790042ecd30", "cases": [
+  "tests/integration/digital-use-canonical-no-model.test.ts": { "sourceSha256": "4c932c46e6135c1713693e32e17f4da79a52fc8c36dbd36d1e0dc9488243697d", "cases": [
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","M denies an expired token, a foreign case and an actually revoked session"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","M observes a real current-slot route change in READ_FIRST order"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","M observes a real current-slot route change in ROUTE_FIRST order"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","M withholds metadata when the current policy expires while its Scene read is waiting"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-01 creates one visit on real routed entry; reads, resume and replay never create another"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-01 retains a completed single-predecessor visit instead of creating an unauthorized direct re-entry"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-01 rotates only a legally superseded route visit and retains row identity and entry time"],
