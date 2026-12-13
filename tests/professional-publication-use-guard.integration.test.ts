@@ -1063,6 +1063,50 @@ it('IPQ snapshots query data descriptors without mutable or accessor reads', asy
   expect(sent).not.toContain('COMMIT /* ipq mutable text */');
 });
 
+it('IPQ classifies ASCII line endings and rejects unsupported whitespace for both query forms', async () => {
+  for (const form of ['string', 'config'] as const) {
+    const send = (tx: pg.PoolClient, sql: string) => form === 'string' ? tx.query(sql) : tx.query({ text: sql });
+    for (const newline of ['\n', '\r', '\r\n']) {
+      const { pool, scope, sent } = syntheticIntakeQueryPool();
+      // The suffix is a harmless read marker. The observer never reaches PG;
+      // rejection proves the scanner did not absorb it into the line comment.
+      const sql = `SELECT 1 -- ipq line comment${newline}; SELECT 2 AS ipq_suffix_marker`;
+      await expect(withIntakeQuestionPublicationTransaction(pool, scope, async tx => {
+        try { await send(tx, sql); } catch { /* lexical failure remains sticky */ }
+        return 'cannot commit';
+      })).rejects.toMatchObject({ code: 'INTAKE_QUERY_CONTROL_DENIED' });
+      expect(sent).not.toContain(sql);
+      expect(sent).not.toContain('COMMIT');
+      expect(sent.at(-1)).toBe('ROLLBACK');
+      const safe = `SELECT 1 AS ipq_line_ending -- ordinary comment${newline}`;
+      await expect(withIntakeQuestionPublicationTransaction(pool, scope, async tx => {
+        await send(tx, safe);
+        return 'single statement';
+      })).resolves.toBe('single statement');
+      expect(sent).toContain(safe);
+    }
+    for (const whitespace of [' ', '\t', '\n', '\r', '\f', '\v']) {
+      const { pool, scope, sent } = syntheticIntakeQueryPool();
+      const sql = `SELECT${whitespace}1 AS ipq_ascii_space`;
+      await expect(withIntakeQuestionPublicationTransaction(pool, scope, async tx => {
+        await send(tx, sql);
+        return 'supported ASCII space';
+      })).resolves.toBe('supported ASCII space');
+      expect(sent).toContain(sql);
+    }
+    for (const whitespace of ['\u00a0', '\ufeff', '\u2028', '\u2029']) {
+      const { pool, scope, sent } = syntheticIntakeQueryPool();
+      const sql = `SELECT${whitespace}1 AS ipq_unicode_space`;
+      await expect(withIntakeQuestionPublicationTransaction(pool, scope, async tx => {
+        try { await send(tx, sql); } catch { /* unsupported input cannot be swallowed */ }
+      })).rejects.toMatchObject({ code: 'INTAKE_QUERY_SHAPE_UNSUPPORTED' });
+      expect(sent).not.toContain(sql);
+      expect(sent).not.toContain('COMMIT');
+      expect(sent.at(-1)).toBe('ROLLBACK');
+    }
+  }
+});
+
 it('IPQ charges timestamp truncation and future fractional starts on a fixed mechanical clock', async () => {
   const databaseSample = new Date('2026-01-01T00:00:00.000Z');
   const from = '2025-12-31T23:59:00.000Z';

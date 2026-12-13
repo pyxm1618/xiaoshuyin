@@ -1455,11 +1455,13 @@ function intakeSqlTokens(sql: string): IntakeSqlToken[] {
   let at = 0;
   while (at < sql.length) {
     const rest = sql.slice(at);
-    const whitespace = /^\s+/.exec(rest);
+    // PostgreSQL scanner space/newline classes; JS \s also consumes Unicode
+    // separators that this finite internal SQL capability does not support.
+    const whitespace = /^[ \t\n\r\f\v]+/.exec(rest);
     if (whitespace) { at += whitespace[0].length; continue; }
     if (rest.startsWith('--')) {
-      const end = sql.indexOf('\n', at + 2);
-      at = end < 0 ? sql.length : end + 1;
+      const end = sql.slice(at + 2).search(/[\n\r]/);
+      at = end < 0 ? sql.length : at + 2 + end + 1;
       continue;
     }
     if (rest.startsWith('/*')) {

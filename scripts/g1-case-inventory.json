@@ -6647,8 +6647,9 @@
     ["rejects a qualification that expires before issuance before a review commits"],
     ["rejects a submission with no verified authority credential"]
   ] },
-  "tests/professional-publication-use-guard.integration.test.ts": { "sourceSha256": "65f1815c7025c9e0ace9a0912287d8b94226454fa7a1993fb3df587d8bf45da7", "cases": [
+  "tests/professional-publication-use-guard.integration.test.ts": { "sourceSha256": "25439b78aebfd405c0c8d97b97b9eb2778f8f469e4b1db44e91e06da2f854dbf", "cases": [
     ["IPQ charges timestamp truncation and future fractional starts on a fixed mechanical clock"],
+    ["IPQ classifies ASCII line endings and rejects unsupported whitespace for both query forms"],
     ["IPQ denies swallowed transaction control from authority and protected callbacks"],
     ["IPQ denies the default provider and permits an already settled replay without new use"],
     ["IPQ evaluates six real context facts and exact scene refs inside the guard"],
