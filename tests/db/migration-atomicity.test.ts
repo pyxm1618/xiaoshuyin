@@ -228,6 +228,13 @@ const REVIEW_WAIT_DEFINERS: typeof REVIEW_COMPLETION_DEFINERS = {
 };
 const reviewReservationMigration = '091_phase4_caregiver_confirmed_return_pending_review.sql';
 const reviewReservationReader = 'app.read_caregiver_case_review_reservation';
+const familyMemoryCleanupMigration = '095_family_memory_a1001_cleanup.sql';
+const cleanupDefiners: Record<string, Pick<SecurityDefinerRow, 'signature' | 'result_type' | 'volatility'>> = {
+  'app.family_memory_cleanup_allowed': { signature: 'uuid, text, jsonb', result_type: 'boolean', volatility: 'v' },
+  'app.cleanup_family_memory_a1001': { signature: 'uuid, integer', result_type: 'void', volatility: 'v' },
+  'app.guard_family_memory_cleanup_transition': { signature: '', result_type: 'trigger', volatility: 'v' },
+  'app.check_family_memory_cleanup_settlement': { signature: '', result_type: 'trigger', volatility: 'v' },
+};
 const familyMemoryQueueMigration = '090_family_memory_a1001_queue.sql';
 const familyMemoryQueueDefiners: Record<string, Pick<SecurityDefinerRow, 'signature' | 'result_type' | 'volatility'>> = {
   'app.family_memory_a1001_scope_ok': {
@@ -580,6 +587,13 @@ async function assertFinding15SecurityDefinerPosture(
     }
   }
 
+  const cleanup = await client.query('SELECT 1 FROM schema_migrations WHERE filename=$1', [familyMemoryCleanupMigration]);
+  if (cleanup.rowCount === 1) {
+    for (const name of Object.keys(cleanupDefiners)) {
+      expectedDefiners[name] = { searchPath: 'pg_catalog, pg_temp', appExecute: false };
+    }
+  }
+
   const actualKeys = rows
     .map((row) => `${row.schema_name}.${row.proname}`)
     .sort();
@@ -588,7 +602,7 @@ async function assertFinding15SecurityDefinerPosture(
   for (const row of rows) {
     const key = `${row.schema_name}.${row.proname}`;
     const expected = expectedDefiners[key]!;
-    const queueDefiner = familyMemoryQueueDefiners[key];
+    const queueDefiner = familyMemoryQueueDefiners[key] ?? cleanupDefiners[key];
     if (queueDefiner) expect(row).toMatchObject(queueDefiner);
     const familyAlliance = FAMILY_ALLIANCE_ASSERTION_DEFINERS[key as keyof typeof FAMILY_ALLIANCE_ASSERTION_DEFINERS];
     if (familyAlliance) {
@@ -854,7 +868,7 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
     const openOnlyFiles = repoMigrationFiles.filter(filename =>
       filename !== phase4ReviewCompletionMigrationFile && filename !== phase4VoluntaryPlanMigrationFile &&
       filename !== currentConfirmedReturnMigration &&
-      filename !== dataRequestMigration && filename !== familyMemoryQueueMigration && filename !== reviewReservationMigration &&
+      filename !== dataRequestMigration && filename !== familyMemoryQueueMigration && filename !== familyMemoryCleanupMigration && filename !== reviewReservationMigration &&
       filename !== dataRequestScopeReviewMigration && filename !== reviewWaitMigration);
     for (const filename of openOnlyFiles) {
       copyFileSync(join(MIGRATIONS_DIR, filename), join(openOnly, filename));
@@ -904,7 +918,7 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
     const completeOnly = createTempMigrationDir();
     const completeOnlyFiles = repoMigrationFiles.filter(filename =>
       filename !== phase4VoluntaryPlanMigrationFile && filename !== currentConfirmedReturnMigration &&
-      filename !== dataRequestMigration && filename !== familyMemoryQueueMigration && filename !== reviewReservationMigration &&
+      filename !== dataRequestMigration && filename !== familyMemoryQueueMigration && filename !== familyMemoryCleanupMigration && filename !== reviewReservationMigration &&
       filename !== dataRequestScopeReviewMigration && filename !== reviewWaitMigration);
     const beforeFiles = completeOnlyFiles.filter(filename => filename !== phase4ReviewCompletionMigrationFile);
     for (const filename of completeOnlyFiles) copyFileSync(join(MIGRATIONS_DIR, filename), join(completeOnly, filename));
@@ -1499,6 +1513,48 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
       await client.query('DROP TRIGGER test_abort_092_registration ON schema_migrations; DROP FUNCTION public.test_abort_092_registration()');
       expect(migrate()).toContain(`Migration complete: 1 new, ${predecessor.length} previously applied.`);
       expect(await dataRequestScopeReviewApplied(client)).toBe(true);
+      await expectPublicRlsPolicyInventory(client);
+      const after = await ledger();
+      expect(after.slice(0, -1)).toEqual(before);
+      expect(migrate()).toContain(`Migration complete: 0 new, ${predecessor.length + 1} previously applied.`);
+      expect(await ledger()).toEqual(after);
+    } finally {
+      await client.end();
+    }
+  });
+
+  it('rolls back 095 on ledger failure and applies it exactly once to the actual predecessor chain', async () => {
+    const { dbUrl } = await createTempDatabase('xsy_atom_cleanup_095');
+    const directory = createTempMigrationDir();
+    const predecessor = repoMigrationFiles.filter(filename => filename < familyMemoryCleanupMigration);
+    expect(predecessor).toContain(familyAllianceAssertionBodiesMigration);
+    for (const filename of predecessor) copyFileSync(join(MIGRATIONS_DIR, filename), join(directory, filename));
+    const migrate = () => execFileSync('node', ['scripts/db-migrate.mjs'], {
+      cwd: ROOT, encoding: 'utf8', env: { ...process.env, MIGRATION_DATABASE_URL: dbUrl, MIGRATIONS_DIR: directory },
+    });
+    expect(migrate()).toContain(`Migration complete: ${predecessor.length} new, 0 previously applied.`);
+    const client = new Client({ connectionString: dbUrl });
+    await client.connect();
+    try {
+      const ledger = async () => (await client.query('SELECT * FROM schema_migrations ORDER BY filename')).rows;
+      const before = await ledger();
+      const cleanupInstalled = async () => (await client.query(
+        "SELECT to_regclass('app.family_memory_cleanup_grants') IS NOT NULL AS installed",
+      )).rows[0].installed;
+      expect(await cleanupInstalled()).toBe(false);
+      await client.query(`CREATE FUNCTION public.test_abort_095_registration() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'TEST_CLEANUP_095_LEDGER_FAILURE'; END; $$;
+        CREATE TRIGGER test_abort_095_registration BEFORE INSERT ON schema_migrations
+          FOR EACH ROW WHEN (NEW.filename = '${familyMemoryCleanupMigration}')
+          EXECUTE FUNCTION public.test_abort_095_registration()`);
+      copyFileSync(join(MIGRATIONS_DIR, familyMemoryCleanupMigration), join(directory, familyMemoryCleanupMigration));
+      expect(migrate).toThrow('TEST_CLEANUP_095_LEDGER_FAILURE');
+      expect(await ledger()).toEqual(before);
+      expect(await cleanupInstalled()).toBe(false);
+      await expectPublicRlsPolicyInventory(client);
+      await client.query('DROP TRIGGER test_abort_095_registration ON schema_migrations; DROP FUNCTION public.test_abort_095_registration()');
+      expect(migrate()).toContain(`Migration complete: 1 new, ${predecessor.length} previously applied.`);
+      expect(await cleanupInstalled()).toBe(true);
       await expectPublicRlsPolicyInventory(client);
       const after = await ledger();
       expect(after.slice(0, -1)).toEqual(before);

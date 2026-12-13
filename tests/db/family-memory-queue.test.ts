@@ -79,3 +79,12 @@ describe('A1001 Memory queue installation', () => {
   });
 
 });
+
+it('keeps the dedicated cleanup authority and command private', async () => {
+  const { rows } = await admin.query(`
+    SELECT has_any_column_privilege('xiaoshuyin_app',
+      'app.family_memory_cleanup_grants','SELECT,INSERT,UPDATE') AS access,
+      has_function_privilege('xiaoshuyin_app',
+      'app.cleanup_family_memory_a1001(uuid,integer)','EXECUTE') AS execute`);
+  expect(rows).toEqual([{ access: false, execute: false }]);
+});
