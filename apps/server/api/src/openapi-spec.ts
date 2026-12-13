@@ -14,6 +14,7 @@ import {
 } from '../../../../packages/contracts/src/case-recurrence-schemas.js';
 import { z } from 'zod';
 import {
+  CreateOwnReturnExport, OwnReturnReceipt, OwnReturnAttachment, OwnReturnDisposition,
   CreateDataRequestBody, DataRequestCacheControl, DataRequestClaimDetailQuery, DataRequestCursorQuery,
   DataRequestDetails, DataRequestDetailsWithClaim, DataRequestId,
   DataRequestKey, DataRequestReceipt, DataRequestReceiptItem, DataRequestSourceChoiceView, DataRequestView,
@@ -258,6 +259,9 @@ export function buildOpenApiDocument() {
     .add(DataRequestReceiptItem, { id: 'DataRequestReceiptItem' });
   const schemas: Record<string, JsonSchema> = {
     MeWithDataRequestSourceChoicesResponse: toJsonSchema(MeWithDataRequestSourceChoicesResponse),
+    CreateOwnReturnExport: toJsonSchema(CreateOwnReturnExport, undefined, 'input'),
+    OwnReturnReceipt: toJsonSchema(OwnReturnReceipt),
+    ConfirmedReturn: toJsonSchema(OwnReturnAttachment),
     CreateDataRequestBody: toJsonSchema(CreateDataRequestBody, undefined, 'input'),
     DataRequestReceiptItem: toJsonSchema(DataRequestReceiptItem),
     DataRequestReceipt: toJsonSchema(DataRequestReceipt),
@@ -552,14 +556,35 @@ export function buildOpenApiDocument() {
         operationId: 'createDataRequest',
         security: [{ bearerAuth: [] }],
         parameters: [{ name: 'Idempotency-Key', in: 'header', required: true, schema: toJsonSchema(DataRequestKey) }],
-        requestBody: refBody('CreateDataRequestBody'),
+        requestBody: { required: true, content: { 'application/json': { schema: {
+          oneOf: [ref('CreateDataRequestBody'), ref('CreateOwnReturnExport')],
+        } } } },
         responses: {
-          '200': dataRightsResponse(refResponse('Existing receipt', 'DataRequestReceipt')),
-          '201': dataRightsResponse(refResponse('Recorded intake receipt', 'DataRequestReceipt')),
+          '200': dataRightsResponse(jsonResponse('Existing receipt', { oneOf: [ref('DataRequestReceipt'), ref('OwnReturnReceipt')] })),
+          '201': dataRightsResponse(jsonResponse('Recorded intake receipt', { oneOf: [ref('DataRequestReceipt'), ref('OwnReturnReceipt')] })),
           '401': dataRightsError(),
           '403': dataRightsError(),
           '404': dataRightsError(),
           '409': dataRightsError(),
+          '422': dataRightsError(),
+          '503': dataRightsError(),
+          '500': dataRightsError(),
+        },
+      },
+    },
+    '/api/v1/data-requests/{id}/download': {
+      get: {
+        operationId: 'downloadDataRequest',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: toJsonSchema(DataRequestId) }],
+        responses: {
+          '200': { ...refResponse('Original JSON attachment', 'ConfirmedReturn'), headers: {
+            'Cache-Control': { required: true, schema: toJsonSchema(DataRequestCacheControl) },
+            'Content-Disposition': { required: true, schema: toJsonSchema(z.literal(OwnReturnDisposition)) },
+          } },
+          '401': dataRightsError(),
+          '403': dataRightsError(),
+          '404': dataRightsError(),
           '422': dataRightsError(),
           '500': dataRightsError(),
         },
