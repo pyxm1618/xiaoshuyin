@@ -211,7 +211,7 @@ type AttemptObservation =
       transportCalls: number;
       error: unknown;
       transportResponded: boolean;
-      a2001WorkspaceRefusedBeforeSend?: true;
+      a2001RefusedBeforeSend?: true;
       a2001MeasuredTokens?: MeasuredTokens | undefined;
       timedOut: boolean;
       cancelled: boolean;
@@ -544,7 +544,7 @@ async function dispatchOnce(
   let providerCalls = 0;
   let transportCalls = 0;
   let transportResponded = false;
-  let a2001WorkspaceRefusedBeforeSend = false;
+  let a2001RefusedBeforeSend = false;
   let rejectedToolResponse: AttemptObservation | undefined;
   let timedOut = false;
   let rawResponseText: string | undefined;
@@ -585,6 +585,7 @@ async function dispatchOnce(
         throw new Error('A2001 request bytes drifted from prepared snapshot before dispatch');
       }
       if ((await freshBindingStatus(opts, nowMs)) !== 'CURRENT') {
+        a2001RefusedBeforeSend = true;
         throw new Error('A2001 owner binding became stale before dispatch');
       }
       response = await withTaskExecutionCheck(opts.pool, token.request, fence, attempt, async (gate, confirmSent) => {
@@ -594,7 +595,7 @@ async function dispatchOnce(
         // This attempt is admitted only for offline loopback. Revalidate the
         // same workspace reference here and keep the fixed synthetic header.
         if (resolveA2001WorkspaceCredential(token.workspaceBinding).status !== 'RESOLVED') {
-          a2001WorkspaceRefusedBeforeSend = true;
+          a2001RefusedBeforeSend = true;
           throw new Error('A2001 workspace binding became stale before dispatch');
         }
         a2001Dispatch.startedAt = new Date(gate.checked_ms);
@@ -730,7 +731,7 @@ async function dispatchOnce(
       transportCalls,
       error,
       transportResponded,
-      ...(a2001WorkspaceRefusedBeforeSend ? { a2001WorkspaceRefusedBeforeSend: true as const } : {}),
+      ...(a2001RefusedBeforeSend ? { a2001RefusedBeforeSend: true as const } : {}),
       a2001MeasuredTokens: a2001Token ? measuredFromUsage(rawUsage.input, rawUsage.output) : undefined,
       timedOut,
       cancelled: external?.aborted === true,
@@ -1049,7 +1050,7 @@ async function executeTaskCandidate(opts: TaskExecutionOptions): Promise<TaskExe
 
   if (observation.outcome === 'ERROR') {
     const { error, dispatched, providerCalls, transportCalls, transportResponded, timedOut, cancelled } = observation;
-    if (observation.a2001WorkspaceRefusedBeforeSend) {
+    if (observation.a2001RefusedBeforeSend) {
       const notSent = await transitionTaskRun(opts.pool, scope, { kind: 'NOT_SENT', fence, attempt });
       if (!notSent) return { status: 'LOST' };
       if (cancelled) return finishInterrupted(opts, scope, fence, attempt, 'CANCELLED');

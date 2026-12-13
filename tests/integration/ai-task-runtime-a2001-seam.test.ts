@@ -311,7 +311,10 @@ function completionJson(content: string, promptTokens: number, completionTokens:
 }
 
 describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', () => {
-  it('withholds A2001 dispatch when C2 commits a Safety Hold at the pre-send owner check', async () => {
+  it.each([
+    { boundary: 'pre-send owner check', ownerCheck: 1, attempts: 0 },
+    { boundary: 'final SDK send check', ownerCheck: 3, attempts: 1 },
+  ])('withholds A2001 dispatch when C2 commits a Safety Hold at the $boundary', async ({ ownerCheck, attempts }) => {
     const fixture = await buildHarness('s31-a2001-real-hold');
     try {
       const request = await seedA2001Run(A01_SOURCES, 'compliance-v1', fixture);
@@ -334,10 +337,16 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
         },
       });
       let observedHold = false;
+      let ownerChecks = 0;
+      let runBeforeHold: Record<string, unknown> | undefined;
       capturedRequests = [];
       const execution = await executeA2001TaskCandidate({
         pool: fixture.runtime, request, route: A2001_ROUTE,
         async currentOwnerBinding() {
+          ownerChecks += 1;
+          if (ownerChecks < ownerCheck) return request;
+          if (ownerChecks > ownerCheck) return null;
+          runBeforeHold = (await fixture.inspectRun(request.runId)).rows[0];
           const held = await safety.enter({
             actor: { accountId: fixture.owner.accountId, personId: fixture.owner.personId }, caseId: request.caseId, operationKey: randomUUID(),
           });
@@ -357,14 +366,20 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
         a2001: { prepared: snapshot.prepared, proof: measured.proof },
       });
       expect(observedHold).toBe(true);
+      expect(runBeforeHold).toMatchObject({ status: 'PROCESSING', attempt_count: attempts, started_at: null });
+      if (attempts > 0) {
+        expect(Number(runBeforeHold?.reserved_input_tokens)).toBeGreaterThan(0);
+      }
       expect((await fixture.admin.query('SELECT status, version FROM cases WHERE id = $1', [request.caseId])).rows)
         .toEqual([{ status: 'SAFETY_HOLD', version: request.caseVersion + 1 }]);
       expect((await fixture.admin.query('SELECT count(*)::int AS count FROM risk_events WHERE case_id = $1', [request.caseId])).rows)
         .toEqual([{ count: 1 }]);
-      expect(execution).toEqual({ status: 'STALE' });
-      expect((await fixture.inspectRun(request.runId)).rows[0]).toMatchObject({
-        status: 'STALE', attempt_count: 0, messages: 1,
+      expect(execution).toEqual(attempts === 0 ? { status: 'STALE' } : { status: 'FAILED', reason: 'EXECUTION_FAILED' });
+      const terminal = (await fixture.inspectRun(request.runId)).rows[0];
+      expect(terminal).toMatchObject({
+        status: execution.status, attempt_count: attempts, messages: 1, started_at: null,
       });
+      if (attempts > 0) expect(terminal).toMatchObject({ send_state: 'NOT_SENT', attempt_state: 'NOT_SENT' });
       expect(capturedRequests).toHaveLength(0);
     } finally {
       await fixture.close();
@@ -911,6 +926,9 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
       a2001: { prepared: prep4.prepared, proof: proof4 },
     });
     expect(staleAtTransport).toEqual({ status: 'FAILED', reason: 'EXECUTION_FAILED' });
+    expect((await h.inspectRun(req4.runId)).rows[0]).toMatchObject({
+      send_state: 'NOT_SENT', attempt_state: 'NOT_SENT', started_at: null,
+    });
     expect(capturedRequests).toHaveLength(0);
   });
 

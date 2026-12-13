@@ -3812,7 +3812,7 @@
     ["Provenance Provider Validation (T051)","member relay + valid family provider → 201"],
     ["Provenance Provider Validation (T051)","no-account ADULT SELF_STATEMENT about self → 201"]
   ] },
-  "tests/integration/ai-task-runtime-a2001-seam.test.ts": { "sourceSha256": "efe902e78bd36e02b9db3c0191e72b8f8e8469e00a67f8c58145a7dfd5204c6b", "cases": [
+  "tests/integration/ai-task-runtime-a2001-seam.test.ts": { "sourceSha256": "bc36206b1c85059a06c4b4c140cdedce4d0547ddb38e177e15ce913f2e098e92", "cases": [
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks bound HTTPS without egress approval at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks caller mutation after proof consumption at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks database cancellation at the A2001 boundary"],
@@ -3845,7 +3845,8 @@
     ["A2001 original usage and durable send evidence","checks 'reasoning tokens' against the admitted non-thinking format"],
     ["A2001 original usage and durable send evidence","checks 'unrecognized billing dimension' against the admitted non-thinking format"],
     ["A2001 original usage and durable send evidence","orders a lawful cancellation after the POST starts and records its observed send"],
-    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","withholds A2001 dispatch when C2 commits a Safety Hold at the pre-send owner check"]
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","withholds A2001 dispatch when C2 commits a Safety Hold at the 'pre-send owner check'"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","withholds A2001 dispatch when C2 commits a Safety Hold at the 'final SDK send check'"]
   ] },
   "tests/integration/ai-task-runtime-lifecycle.test.ts": { "sourceSha256": "95c4b6a6315263d0cffe7661c5ae44f2608bdb8f92ee95f552dfd33241dd3656", "cases": [
     ["persistent task run transitions","accepts and preserves exact pins and rejects invalid pins in the database"],
