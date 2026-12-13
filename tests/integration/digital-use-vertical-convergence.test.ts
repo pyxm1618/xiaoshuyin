@@ -1508,6 +1508,43 @@ describe('Digital Use vertical convergence', () => {
     expect(history.rows.some((row) => row.supersedes_id !== null)).toBe(true);
   });
 
+  it('locks 01003 PRESENT and Scene state before the HTTP response reads triage Evidence', async () => {
+    const f = await fixture('01003-present-prelock');
+    await respondNode(f, 'A1001', a1001(true));
+    await respondNode(f, '01002', { state: 'KNOWN', selections: ['A'] });
+
+    const query = vi.spyOn(pg.Client.prototype, 'query');
+    try {
+      const scene = await respondNode(f, '01003', { state: 'KNOWN', selection: 'A' });
+      expect(scene.nodes.find((node: any) => node.nodeCode === 'A2003')?.status)
+        .toBe('AVAILABLE');
+
+      const statements = query.mock.calls.map((args: readonly unknown[]) => ({
+        sql: typeof args[0] === 'string' ? args[0] : '',
+        values: Array.isArray(args[1]) ? args[1] : [],
+      }));
+      const presentLock = statements.findIndex(({ sql, values }) =>
+        sql.includes('pg_advisory_xact_lock') &&
+        typeof values[0] === 'string' &&
+        values[0].startsWith(f.manager.accountId + ':PROBLEM_FORMULATION_PRESENT:'));
+      const sceneLock = statements.findIndex(({ sql, values }) =>
+        sql.includes('FROM scene_node_states') && sql.includes('FOR UPDATE') &&
+        values[0] === f.caseId && values[1] === '01003');
+      const preview = statements.findIndex(({ sql, values }) =>
+        sql.includes('FROM assertions a') && values[0] === f.caseId && values[1] === 'DUA:v1:%');
+      expect(presentLock).toBeGreaterThanOrEqual(0);
+      expect(sceneLock).toBeGreaterThan(presentLock);
+      expect(preview).toBeGreaterThan(sceneLock);
+      expect(statements.filter(({ sql, values }) =>
+        sql.includes('pg_advisory_xact_lock') &&
+        typeof values[0] === 'string' &&
+        values[0].startsWith(f.manager.accountId + ':PROBLEM_FORMULATION_PRESENT:')))
+        .toHaveLength(1);
+    } finally {
+      query.mockRestore();
+    }
+  });
+
   it('recovers an A1001 direct-impact INSUFFICIENT through the authorized correction path', async () => {
     const f = await fixture('a1001-insufficient-recovery');
     const unknownSleepA1001 = {

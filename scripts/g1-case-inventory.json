@@ -4893,11 +4893,12 @@
     ["T1218 Digital Use runtime hardening","serializes duplicate TIMELINE artifact revisions under concurrent inserts"],
     ["T1218 Digital Use runtime hardening","serializes mutually-exclusive A2004 branch responses to exactly one legal next node"]
   ] },
-  "tests/integration/digital-use-vertical-convergence.test.ts": { "sourceSha256": "57b26a1b45bf318d611644f9ffa445d0f2ff7d205131f988577e27513927f33a", "cases": [
+  "tests/integration/digital-use-vertical-convergence.test.ts": { "sourceSha256": "c69a46a9b15dbce4874bce24f297c84f1dd04a69fd3c866bf91645204a0523c8", "cases": [
     ["Digital Use vertical convergence","Golden E2E reaches real authority boundary without business-state fabrication"],
     ["Digital Use vertical convergence","T1 canonical deterministic E2E reaches PLANNING only through formal ConfirmGoal"],
     ["Digital Use vertical convergence","exposes every formal Phone Contract / Roleplay runtime route in canonical OpenAPI and keeps malformed requests at 422"],
     ["Digital Use vertical convergence","holds new work in both legacy lanes until the exact repaired solution is complete"],
+    ["Digital Use vertical convergence","locks 01003 PRESENT and Scene state before the HTTP response reads triage Evidence"],
     ["Digital Use vertical convergence","preserves a child’s recorded participation refusal while the parent continues Family Alliance"],
     ["Digital Use vertical convergence","preserves the canonical Family Alliance path through A5001 without admin SQL business-state fabrication"],
     ["Digital Use vertical convergence","preserves the canonical roleplay and formal Contract path through A5002 without admin SQL business-state fabrication"],
