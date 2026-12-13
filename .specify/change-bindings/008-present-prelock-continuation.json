@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "changeId": "008-present-prelock-continuation",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "008-problem-formulation-core",
+      "specPath": "specs/008-problem-formulation-core",
+      "implementationPaths": [
+        "apps/server/api/src/services/problem-formulations.ts"
+      ]
+    }
+  ]
+}

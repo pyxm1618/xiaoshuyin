@@ -1441,7 +1441,7 @@
     ["T007 mechanical Review finite static admission","rejects out-of-scope db/schema/index.ts: pgTable(\"caregiver_case_review_proofs\", {});"],
     ["T007 mechanical Review finite static admission","rejects out-of-scope db/schema/index.ts: pgTable(\"reviews\", {});"]
   ] },
-  "tests/architecture/problem-formulations-single-implementation.test.ts": { "sourceSha256": "50d7d972febedc1c9749538c66517ae6d1138bced185b934b51f62ea9f484a04", "cases": [
+  "tests/architecture/problem-formulations-single-implementation.test.ts": { "sourceSha256": "2f548640eed7b699a684cc010759a9807a45dce56eaa0cd9ccaadd1fe2c80fda", "cases": [
     ["Slice 8 single authoritative implementation (static)","adds no Slice 12 production surface"],
     ["Slice 8 single authoritative implementation (static)","caller-owned seams delegate to the same core and keep the same error mapping"],
     ["Slice 8 single authoritative implementation (static)","caller-owned seams never open, commit or independently roll back"],
@@ -1449,7 +1449,8 @@
     ["Slice 8 single authoritative implementation (static)","does not duplicate the business body into the seam wrappers"],
     ["Slice 8 single authoritative implementation (static)","has exactly one authoritative command core per command"],
     ["Slice 8 single authoritative implementation (static)","keeps a savepoint (never a nested transaction) with caller-safe unique names"],
-    ["Slice 8 single authoritative implementation (static)","keeps the canonical Family -> Case -> Problem Formulation lock order"],
+    ["Slice 8 single authoritative implementation (static)","keeps candidate-independent PRESENT serialization before Family -> Case -> Problem Formulation"],
+    ["Slice 8 single authoritative implementation (static)","keeps the prelock seam candidate-free and preserves the original hash/slot/savepoint stage"],
     ["Slice 8 single authoritative implementation (static)","public commands keep owning the RLS transaction and delegate to the core"]
   ] },
   "tests/architecture/referral-boundary.test.ts": { "sourceSha256": "2a71790086fdf98c270a9b3d746c830513289a8d36f7a5b2368cad031a6ea205", "cases": [
@@ -6109,13 +6110,15 @@
     ["S8 direct RLS and migration rollback","forced 008 failure leaves no partial enum/table/policy/grant/CHECK object"],
     ["S8 direct RLS and migration rollback","problem_formulations obeys family context and least privilege"]
   ] },
-  "tests/integration/problem-formulations-same-transaction.test.ts": { "sourceSha256": "d45cc99cbd78edbdb2a188978d79ffcb8dd074fc703c183958d3eaee6c2a2e04", "cases": [
+  "tests/integration/problem-formulations-same-transaction.test.ts": { "sourceSha256": "b0346687a596ef5854763f9095258df1f4dc0934fd98ace0a73cc09609464853", "cases": [
     ["Slice 8 same-transaction composition seam","PresentProblemFormulation rolls back completely when the caller transaction fails afterwards"],
     ["Slice 8 same-transaction composition seam","StartAssessment rolls back completely when the caller transaction fails afterwards"],
     ["Slice 8 same-transaction composition seam","composes StartAssessment + PresentProblemFormulation in one caller-owned transaction"],
+    ["Slice 8 same-transaction composition seam","continues PRESENT after owner prelocks with the original slot/savepoint semantics"],
     ["Slice 8 same-transaction composition seam","fails closed when the caller client has no RLS context"],
     ["Slice 8 same-transaction composition seam","fails closed when the caller client identity does not match the acting actor"],
     ["Slice 8 same-transaction composition seam","keeps the caller transaction usable after an in-tx business 4xx"],
+    ["Slice 8 same-transaction composition seam","prepares candidate-independent PRESENT locks without slot/hash/savepoint or phase enforcement"],
     ["Slice 8 same-transaction composition seam","replays the same key + payload in-tx and rejects a different payload"],
     ["Slice 8 same-transaction composition seam","replays the same key + payload in-tx for PresentProblemFormulation and rejects a different payload"],
     ["Slice 8 same-transaction composition seam","uses only the provided client and never opens or commits its own transaction"]
