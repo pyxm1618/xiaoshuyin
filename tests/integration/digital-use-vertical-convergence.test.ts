@@ -1864,7 +1864,8 @@ describe('Digital Use vertical convergence', () => {
       },
     };
 
-    await respondNode(f, 'A1001', unknownSleepA1001);
+    const completed = await respondNode(f, 'A1001', unknownSleepA1001);
+    expect(completed.reachableNodes.some((n: any) => n.nodeCode === 'A1001')).toBe(false);
     await respondNode(f, '01002', { state: 'KNOWN', selections: ['A'] });
     let scene = await respondNode(f, '01003', { state: 'KNOWN', selection: 'A' });
 
@@ -1889,6 +1890,19 @@ describe('Digital Use vertical convergence', () => {
     const a1001Node = beforeCorrection.nodes.find(
       (node: any) => node.nodeCode === 'A1001'
     );
+    const readDetail = () => app.inject({
+      method: 'GET', url: `/api/v1/cases/${f.caseId}/scene/nodes/A1001`, headers: auth(f.manager.token),
+    });
+    const detail = await readDetail();
+    expect(detail.statusCode).toBe(200);
+    expect(detail.json().node).toMatchObject({ status: 'COMPLETED', revision: a1001Node.revision });
+    for (const view of [scene, beforeCorrection, detail.json()]) {
+      expect(view.recovery).toEqual(scene.recovery);
+      expect(view.reachableNodes.filter((n: any) => n.nodeCode === 'A1001')).toEqual([
+        expect.objectContaining({ reasonCode: 'DIRECT_IMPACT_MISSING_FAMILY' }),
+      ]);
+      expect(view.activeNodes.some((n: any) => n.nodeCode === 'A1001')).toBe(false);
+    }
     const stale = await app.inject({
       method: 'POST',
       url: `/api/v1/cases/${f.caseId}/scene/nodes/A1001/responses`,
@@ -1908,6 +1922,13 @@ describe('Digital Use vertical convergence', () => {
     expect(stale.json().code).toBe('STALE_NODE_REVISION');
 
     const corrected = await respondNode(f, 'A1001', a1001(false));
+    const refreshed = await readDetail();
+    expect(refreshed.statusCode).toBe(200);
+    expect(refreshed.json().node.revision).toBeGreaterThan(a1001Node.revision);
+    for (const view of [corrected, await getScene(f), refreshed.json()]) {
+      expect(view.recovery).toBeNull();
+      expect(view.reachableNodes.some((n: any) => n.nodeCode === 'A1001')).toBe(false);
+    }
     expect(corrected.recovery).toBeNull();
     expect(
       corrected.nodes.find((node: any) => node.nodeCode === 'A1001')?.status
