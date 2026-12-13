@@ -4908,7 +4908,7 @@
     ["T1218 Digital Use runtime hardening","serializes duplicate TIMELINE artifact revisions under concurrent inserts"],
     ["T1218 Digital Use runtime hardening","serializes mutually-exclusive A2004 branch responses to exactly one legal next node"]
   ] },
-  "tests/integration/digital-use-vertical-convergence.test.ts": { "sourceSha256": "c84c4dc0aa2451b01d6205b7808dce765cef8b49c08c767caade33869c9998ea", "cases": [
+  "tests/integration/digital-use-vertical-convergence.test.ts": { "sourceSha256": "d48db76dfb527712d4eb076d415b52a1861ab22c090af562572f8330955160df", "cases": [
     ["Digital Use vertical convergence","Golden E2E reaches real authority boundary without business-state fabrication"],
     ["Digital Use vertical convergence","T1 canonical deterministic E2E reaches PLANNING only through formal ConfirmGoal"],
     ["Digital Use vertical convergence","exposes every formal Phone Contract / Roleplay runtime route in canonical OpenAPI and keeps malformed requests at 422"],
@@ -5957,7 +5957,7 @@
     ["T007 Complete exact additive OpenAPI contract","rejects wrong completion version"],
     ["T007 Complete exact additive OpenAPI contract","rejects wrong resume source revision"]
   ] },
-  "tests/integration/phase4-caregiver-review-complete.test.ts": { "sourceSha256": "836fbdcca63054d518e2309a6be5fdab5f2af64b32ed952f7231ed20dea5a4bc", "cases": [
+  "tests/integration/phase4-caregiver-review-complete.test.ts": { "sourceSha256": "6c6aaadd0c9503c896db0faa297f670511031880a0ddf6a3e8800f8f5f8c9224", "cases": [
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01 Case G/H/J retains insufficient execution, burden and adverse feedback, and blocks unsupported CONTINUE"],
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01 commits ADJUST_PLAN and exact version-2 history, preserving OPEN and old receipts"],
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01 commits CONTINUE and exact version-2 history, preserving OPEN and old receipts"],
@@ -6014,7 +6014,8 @@
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rolls back when the SESSION deadline elapses at physical settlement"],
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 serializes different-key competing actions to one real completion and one complete rejection"],
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 serializes the existing 040 source event in both orders without borrowing its authority"],
-    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 uses a live finite credential for OPEN, Complete, full history and disclosure-only replay after the phase changes"]
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 uses a live finite credential for OPEN, Complete, full history and disclosure-only replay after the phase changes"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","does not carry CONTINUE feasibility across an unrelated Case revision"]
   ] },
   "tests/integration/phase4-caregiver-review-open-read.test.ts": { "sourceSha256": "9dced6e32bd2d36baabc3c4883ce05dbd16eb794f57d022fcaee2e5bae54f5f8", "cases": [
     ["T007 Review Open/Read real HTTP perimeter","conceals an exact missing target under current authentication"],
