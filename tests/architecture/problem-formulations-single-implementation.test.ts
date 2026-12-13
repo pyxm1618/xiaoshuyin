@@ -302,11 +302,11 @@ describe('Slice 8 single authoritative implementation (static)', () => {
     expect(occurrences(startCore, 'lockCase(')).toBe(1);
     expect(startCore.indexOf('lockFamily(')).toBeLessThan(startCore.indexOf('lockCase('));
 
-    expect(occurrences(presentPrelock, 'lockCaseIdempotencyScope(')).toBe(1);
+    expect(occurrences(presentPrelock, 'lockIdempotencyKey(')).toBe(1);
     expect(occurrences(presentPrelock, 'lockFamily(')).toBe(1);
     expect(occurrences(presentPrelock, 'lockCase(')).toBe(1);
     expect(occurrences(presentPrelock, 'lockCurrentProblemFormulation(')).toBe(1);
-    expect(presentPrelock.indexOf('lockCaseIdempotencyScope(')).toBeLessThan(
+    expect(presentPrelock.indexOf('lockIdempotencyKey(')).toBeLessThan(
       presentPrelock.indexOf('lockFamily(')
     );
     expect(presentPrelock.indexOf('lockFamily(')).toBeLessThan(

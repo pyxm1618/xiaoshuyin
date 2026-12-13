@@ -86,8 +86,8 @@ import {
   caseIdempotencyKeyBytes,
   completeIdempotency,
   hashPayload,
-  lockCaseIdempotencyScope,
   lockFamilyForPrimaryDecision,
+  lockIdempotencyKey,
   type IdempotencySlot,
 } from '@xiaoshuyin/domain';
 import { withRlsTransaction } from '../db/tx.js';
@@ -1278,11 +1278,12 @@ export async function preparePresentProblemFormulationInTransaction(
   });
 
   const keyBytes = caseIdempotencyKeyBytes(input.idempotencyKey);
-  await lockCaseIdempotencyScope(tx, {
-    actorAccountId: input.actor.accountId,
-    commandType: 'PROBLEM_FORMULATION_PRESENT',
-    keyBytes,
-  });
+  await lockIdempotencyKey(
+    tx,
+    input.actor.accountId,
+    'PROBLEM_FORMULATION_PRESENT',
+    `CASE_IDEMPOTENCY_BYTES_V1:${keyBytes.toString('hex')}`
+  );
 
   await lockFamily(tx, input.familyId);
   const caseRow = await lockCase(tx, input.caseId);
