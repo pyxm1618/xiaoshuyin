@@ -60,14 +60,57 @@ describe('T3816 confirmed return attachment over TCP', () => {
     expect(result.json().code).toBe('DEPENDENCY_UNAVAILABLE');
   });
 
+  it('rolls back a failed settlement and converges racing requests without extending the lifetime', async () => {
+    const { f, body } = await selectReturn();
+    const app = await buildApp({ ownReturnExportTtlMs: 60000 });
+    try {
+      const base = await app.listen({ host: '127.0.0.1', port: 0 });
+      const original = commandHeaders(f.manager.token);
+      const submit = async (headers = original, payload = body) => {
+        const result = await fetch(base + '/api/v1/data-requests', { method: 'POST',
+          headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+        return { status: result.status, body: await result.json() };
+      };
+      const count = async () => (await fixture.admin.query(`SELECT
+        (SELECT count(*)::int FROM data_request_own_return_exports WHERE case_id = $1) AS files,
+        (SELECT count(*)::int FROM business_audit_events WHERE event_type = 'DATA_REQUEST_EXPORT_READY' AND family_id = $2) AS events,
+        (SELECT count(*)::int FROM idempotency_keys WHERE command_type = 'DATA_REQUEST_EXPORT_CREATE_SELF' AND actor_account_id = $3) AS keys`,
+      [f.caseId, f.familyId, f.manager.accountId])).rows[0];
+      await fixture.admin.query(`CREATE FUNCTION public.abort_export_096() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'TEST_ONLY_ABORT_EXPORT'; END; $$;
+        CREATE TRIGGER abort_export_096 BEFORE INSERT ON public.idempotency_keys
+        FOR EACH ROW WHEN (NEW.command_type='DATA_REQUEST_EXPORT_CREATE_SELF' AND NEW.actor_account_id='${f.manager.accountId}')
+        EXECUTE FUNCTION public.abort_export_096()`);
+      try {
+        expect((await submit()).status).toBe(500);
+        expect(await count()).toEqual({ files: 0, events: 0, keys: 0 });
+      } finally {
+        await fixture.admin.query('DROP TRIGGER abort_export_096 ON public.idempotency_keys; DROP FUNCTION public.abort_export_096()');
+      }
+      const [first, replay, distinct] = await Promise.all([submit(), submit(), submit(commandHeaders(f.manager.token))]);
+      expect([first.status, distinct.status].sort()).toEqual([200, 201]);
+      expect(first).toEqual(replay);
+      expect(first.body).toEqual(distinct.body);
+      expect(await count()).toEqual({ files: 1, events: 1, keys: 2 });
+      const stale = await submit(commandHeaders(f.manager.token), { ...body, scope: { ...body.scope,
+        expectedCaseVersion: body.scope.expectedCaseVersion - 1 } });
+      expect(stale).toMatchObject({ status: 409, body: { code: 'DATA_REQUEST_CASE_CONTEXT_CONFLICT' } });
+      expect(await count()).toEqual({ files: 1, events: 1, keys: 2 });
+    } finally {
+      await app.close();
+    }
+  });
+
   for (const stop of ['withdrawal', 'expiry'] as const) {
     it(`downloads exact bytes in a new session and refuses them after ${stop}`, async () => {
       const { f, body } = await selectReturn();
       const app = await buildApp({ ownReturnExportTtlMs: stop === 'expiry' ? 3000 : 60000 });
       try {
         const base = await app.listen({ host: '127.0.0.1', port: 0 });
-        const post = await fetch(base + '/api/v1/data-requests', { method: 'POST',
-          headers: { ...commandHeaders(f.manager.token), 'content-type': 'application/json' }, body: JSON.stringify(body) });
+        const key = commandHeaders(f.manager.token)['idempotency-key']!;
+        const submit = (token: string) => fetch(base + '/api/v1/data-requests', { method: 'POST',
+          headers: { ...auth(token), 'idempotency-key': key, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+        const post = await submit(f.manager.token);
         const raw = await post.text();
         expect(post.status, raw).toBe(201);
         const receipt = JSON.parse(raw);
@@ -95,6 +138,18 @@ describe('T3816 confirmed return attachment over TCP', () => {
         expect(denied.status).toBe(404);
         expect(denied.headers.has('content-disposition')).toBe(false);
         expect(await denied.json()).toMatchObject({ code: 'DATA_REQUEST_NOT_FOUND' });
+        expect((await submit(session.token)).status).toBe(404);
+        if (stop === 'expiry') {
+          const restarted = await buildApp();
+          try {
+            await restarted.ready();
+            expect((await fixture.admin.query('SELECT 1 FROM data_request_own_return_exports WHERE id=$1',
+              [receipt.id])).rowCount).toBe(0);
+          } finally {
+            await restarted.close();
+          }
+          expect((await submit(session.token)).status).toBe(404);
+        }
       } finally {
         await app.close();
       }

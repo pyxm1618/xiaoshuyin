@@ -2169,7 +2169,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "14e7a99636468ca3df74a0c684b0a34a1e85203bcab87a372515cebf41de24dd", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "dda14f87fc652da150f3d33e34045de77d69a1685ee586111ff2eb5c8f2eeb4d", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
@@ -2181,6 +2181,7 @@
     ["Migration Execution Atomicity (E1 Finding #16)","real legacy migration stripping path rolls back schema effects when metadata insert fails deterministically"],
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back 092 on ledger failure and applies it exactly once to the actual predecessor chain"],
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back 095 on ledger failure and applies it exactly once to the actual predecessor chain"],
+    ["Migration Execution Atomicity (E1 Finding #16)","rolls back 096 on ledger failure and applies it exactly once to the actual predecessor chain"],
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back the exact Referral migration on registration failure, then applies it once on retry"],
     ["Migration Execution Atomicity (E1 Finding #16)","upgrades the exact pre-073 migration history without changing earlier ledger rows"]
   ] },
@@ -2235,6 +2236,9 @@
   "tests/db/migration-upgrade-evidence.test.ts": { "sourceSha256": "cad9cb45257248999311f784fb1b478c23dd845170bf40a00da39af2d6afdab1", "cases": [
     ["Slice 1+2 -> Slice 3 migration upgrade (AUD-II-003)","applies 004 over Slice 1+2 data and preserves every original row"],
     ["Slice 1+2 -> Slice 3 migration upgrade (AUD-II-003)","second application is a 0-new no-op with an unchanged object set"]
+  ] },
+  "tests/db/own-confirmed-return-export.test.ts": { "sourceSha256": "4099e90da56b80ac74615813f8ecef875e04c1baba50ab05ba14e4db94386b30", "cases": [
+    ["096 keeps every attachment column and table operation private from the ordinary role"]
   ] },
   "tests/db/participants-constraints.test.ts": { "sourceSha256": "96ab48712742f93ad5ffb3b5e01ed85624ea2489357c514f6770d04dbee61508", "cases": [
     ["Slice 4 case_participants constraints","encodes the five legal state/timestamp shapes in one CHECK"],
@@ -2398,7 +2402,7 @@
     ["Slice 35 migration 079 physical authority","rolls back a Referral version when its event or audit is missing"],
     ["Slice 35 migration 079 physical authority","verifies only the currently effective exact resource in a live household scope"]
   ] },
-  "tests/db/rls.test.ts": { "sourceSha256": "ce42b94df1857da5328e49b96f802b05d18ca28931d411910c850b3f588577d5", "cases": [
+  "tests/db/rls.test.ts": { "sourceSha256": "a5a5eb0b87b868d059702cde10d0a4dea473c08ad4b69d22894fc9a93d54b030", "cases": [
     ["RLS","Family A context → cannot see Family B"],
     ["RLS","Slice 2: case policies are Family-scope only"],
     ["RLS","all business tables have ENABLE + FORCE RLS, including accounts"],
@@ -5678,7 +5682,7 @@
     ["OpenAPI semantic normalizer (T097)","keeps const-only, nullable+const and a true null union pairwise distinct"],
     ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "f5a9d8a0e73a754fffbb67b0d1ce19e7e702045a65da63ad44487e4162db81c1", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "e8d3f019b1d9d415b0d3d1f798b0c971a8aea1db2fa28d12fbe89aa1df7d650b", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],
@@ -5688,6 +5692,13 @@
     ["OpenAPI Contract (T066 / F5)","publishes exactly the frozen operations, including FE002 entry, W2 receipts, participation replies and caregiver Plan commands"],
     ["OpenAPI Contract (T066 / F5)","publishes the phone agreement versions in a strict separate read contract"],
     ["OpenAPI Contract (T066 / F5)","publishes the strict confirmed prior statement body and Assessment target-scope error"]
+  ] },
+  "tests/integration/own-confirmed-return-export.test.ts": { "sourceSha256": "d3ce3a01df56c4fa695534339a3590918b06acf09c2a6d2e860d8011002a9e6e", "cases": [
+    ["T3816 confirmed return attachment over TCP","T3817 binds the transaction to the exact confirmed source and blocks callbacks after revocation"],
+    ["T3816 confirmed return attachment over TCP","downloads exact bytes in a new session and refuses them after expiry"],
+    ["T3816 confirmed return attachment over TCP","downloads exact bytes in a new session and refuses them after withdrawal"],
+    ["T3816 confirmed return attachment over TCP","requires a configured lifetime even when the selection is current"],
+    ["T3816 confirmed return attachment over TCP","rolls back a failed settlement and converges racing requests without extending the lifetime"]
   ] },
   "tests/integration/participations-accept-concurrency.test.ts": { "sourceSha256": "bdf374e63616a1394e15dbfbb442d328f5e1c51be0f838f70cf3008639561752", "cases": [
     ["Slice 4 participation concurrency","accept vs decline has exactly one successful state transition"],
