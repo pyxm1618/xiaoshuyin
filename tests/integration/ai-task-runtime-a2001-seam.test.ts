@@ -1,3 +1,4 @@
+import { createSafetyProductionService } from '../../apps/server/api/src/app.js';
 import {
   consumePreparedA2001Measurement,
   measurePreparedA2001Request,
@@ -215,12 +216,12 @@ afterAll(async () => {
   await h?.close();
 });
 
-async function seedA2001Run(sources: readonly A2001ModelSource[], complianceVersion = 'compliance-v1'): Promise<AiTaskRequest> {
-  const msg = await h.app.inject({
+async function seedA2001Run(sources: readonly A2001ModelSource[], complianceVersion = 'compliance-v1', fixture = h): Promise<AiTaskRequest> {
+  const msg = await fixture.app.inject({
     method: 'POST',
-    url: `/api/v1/cases/${h.caseId}/messages`,
+    url: `/api/v1/cases/${fixture.caseId}/messages`,
     headers: {
-      authorization: `Bearer ${h.owner.token}`,
+      authorization: `Bearer ${fixture.owner.token}`,
       'idempotency-key': `a2001-seam-${randomUUID()}`,
     },
     payload: { content: 'Synthetic non-personal A2001 source message.' },
@@ -246,7 +247,7 @@ async function seedA2001Run(sources: readonly A2001ModelSource[], complianceVers
     modelRevision: 'deepseek-v4.1-flash-1017',
     sources: reqSources,
   };
-  await h.admin.query(
+  await fixture.admin.query(
     `INSERT INTO public.ai_runs (
       id, message_id, family_id, case_id, actor_account_id, actor_person_id, case_version,
       purpose, status, completed_at, task_name, task_role, task_binding, accepted_at,
@@ -257,15 +258,15 @@ async function seedA2001Run(sources: readonly A2001ModelSource[], complianceVers
       'extract_evidence', 'bounded_decision', $6, clock_timestamp(), clock_timestamp() + interval '1800000 milliseconds',
       0, 1, 0, 4096, 512, 0.013, 'CNY', 'per_call', 0, 0, 0
     FROM public.cases WHERE id = $7`,
-    [runId, messageId, h.familyId, h.owner.accountId, h.owner.personId, binding, h.caseId],
+    [runId, messageId, fixture.familyId, fixture.owner.accountId, fixture.owner.personId, binding, fixture.caseId],
   );
   return {
     runId,
     messageId,
-    actorAccountId: h.owner.accountId,
-    actorPersonId: h.owner.personId,
-    familyId: h.familyId,
-    caseId: h.caseId,
+    actorAccountId: fixture.owner.accountId,
+    actorPersonId: fixture.owner.personId,
+    familyId: fixture.familyId,
+    caseId: fixture.caseId,
     purpose: 'FAMILY_MANAGEMENT',
     taskName: 'extract_evidence',
     taskRole: 'bounded_decision',
@@ -310,6 +311,81 @@ function completionJson(content: string, promptTokens: number, completionTokens:
 }
 
 describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', () => {
+  it.each([
+    { boundary: 'pre-send owner check', ownerCheck: 1, attempts: 0 },
+    { boundary: 'final SDK send check', ownerCheck: 3, attempts: 1 },
+  ])('withholds A2001 dispatch when C2 commits a Safety Hold at the $boundary', async ({ ownerCheck, attempts }) => {
+    const fixture = await buildHarness('s31-a2001-real-hold');
+    try {
+      const request = await seedA2001Run(A01_SOURCES, 'compliance-v1', fixture);
+      const snapshot = await prepareA2001Request({
+        request, route: A2001_ROUTE, orderedSources: A01_SOURCES, systemPrompt: A2001_SYSTEM_PROMPT,
+        endpointBaseUrl: localEndpointBase, nowMs: NOW_MS, allowControlledLoopback: true,
+      });
+      if (snapshot.status !== 'PREPARED') throw new Error('Expected controlled PREPARED');
+      const measured = await measurePreparedA2001Request(snapshot.prepared, S2_ROUTE_REQUEST, NOW_MS);
+      if (measured.status !== 'MEASURED') throw new Error('Expected controlled MEASURED');
+
+      const policy = {
+        policyRef: 'policy.synthetic.safety', policyVersion: '1',
+        ruleRef: 'rule.synthetic.safety', ruleVersion: '1',
+      };
+      const safety = createSafetyProductionService(fixture.runtime, {
+        async currentPolicyIdentity() { return policy; },
+        async evaluate() {
+          return { ...policy, outcome: 'HOLD_REQUIRED', riskCategoryRef: 'CATEGORY_SYNTHETIC', evidenceRefs: [] };
+        },
+      });
+      let observedHold = false;
+      let ownerChecks = 0;
+      let runBeforeHold: Record<string, unknown> | undefined;
+      capturedRequests = [];
+      const execution = await executeA2001TaskCandidate({
+        pool: fixture.runtime, request, route: A2001_ROUTE,
+        async currentOwnerBinding() {
+          ownerChecks += 1;
+          if (ownerChecks < ownerCheck) return request;
+          if (ownerChecks > ownerCheck) return null;
+          runBeforeHold = (await fixture.inspectRun(request.runId)).rows[0];
+          const held = await safety.enter({
+            actor: { accountId: fixture.owner.accountId, personId: fixture.owner.personId }, caseId: request.caseId, operationKey: randomUUID(),
+          });
+          observedHold = held.kind === 'ENTER_HOLD';
+          // Hold revokes the synthetic dispatch binding. The case transition
+          // and the settlement below are both real PostgreSQL operations.
+          return held.kind === 'ALLOW' ? request : null;
+        },
+        requiredSourceRefs: request.sources, chain: A2001_ROUTE.operationalBudget,
+        impact: 'ordinary', claimMs: 10_000,
+        budget: {
+          outputTokens: 512, reservedOutputTokens: 512, maxContextTokens: 4608,
+          priorChainInputTokens: 0, priorChainOutputTokens: 0, priorChainCalls: 0, priorChainRetries: 0,
+        },
+        spent: { amount: 0, currency: 'CNY', unit: 'per_call' },
+        estimate: A2001_ROUTE.operationalBudget.estimated_cost_limit,
+        a2001: { prepared: snapshot.prepared, proof: measured.proof },
+      });
+      expect(observedHold).toBe(true);
+      expect(runBeforeHold).toMatchObject({ status: 'PROCESSING', attempt_count: attempts, started_at: null });
+      if (attempts > 0) {
+        expect(Number(runBeforeHold?.reserved_input_tokens)).toBeGreaterThan(0);
+      }
+      expect((await fixture.admin.query('SELECT status, version FROM cases WHERE id = $1', [request.caseId])).rows)
+        .toEqual([{ status: 'SAFETY_HOLD', version: request.caseVersion + 1 }]);
+      expect((await fixture.admin.query('SELECT count(*)::int AS count FROM risk_events WHERE case_id = $1', [request.caseId])).rows)
+        .toEqual([{ count: 1 }]);
+      expect(execution).toEqual(attempts === 0 ? { status: 'STALE' } : { status: 'FAILED', reason: 'EXECUTION_FAILED' });
+      const terminal = (await fixture.inspectRun(request.runId)).rows[0];
+      expect(terminal).toMatchObject({
+        status: execution.status, attempt_count: attempts, messages: 1, started_at: null,
+      });
+      if (attempts > 0) expect(terminal).toMatchObject({ send_state: 'NOT_SENT', attempt_state: 'NOT_SENT' });
+      expect(capturedRequests).toHaveLength(0);
+    } finally {
+      await fixture.close();
+    }
+  });
+
   it('composes controlled S3 candidate with 032 revocation and 033 release evidence', async () => {
     // #264 / #337: non-personal test fixture only. The original harness seeds
     // a run for the fixed A01 sources. This is not a W/M/P/V/R implementation.
@@ -850,6 +926,9 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
       a2001: { prepared: prep4.prepared, proof: proof4 },
     });
     expect(staleAtTransport).toEqual({ status: 'FAILED', reason: 'EXECUTION_FAILED' });
+    expect((await h.inspectRun(req4.runId)).rows[0]).toMatchObject({
+      send_state: 'NOT_SENT', attempt_state: 'NOT_SENT', started_at: null,
+    });
     expect(capturedRequests).toHaveLength(0);
   });
 
