@@ -1441,7 +1441,7 @@
     ["T007 mechanical Review finite static admission","rejects out-of-scope db/schema/index.ts: pgTable(\"caregiver_case_review_proofs\", {});"],
     ["T007 mechanical Review finite static admission","rejects out-of-scope db/schema/index.ts: pgTable(\"reviews\", {});"]
   ] },
-  "tests/architecture/problem-formulations-single-implementation.test.ts": { "sourceSha256": "50d7d972febedc1c9749538c66517ae6d1138bced185b934b51f62ea9f484a04", "cases": [
+  "tests/architecture/problem-formulations-single-implementation.test.ts": { "sourceSha256": "2f548640eed7b699a684cc010759a9807a45dce56eaa0cd9ccaadd1fe2c80fda", "cases": [
     ["Slice 8 single authoritative implementation (static)","adds no Slice 12 production surface"],
     ["Slice 8 single authoritative implementation (static)","caller-owned seams delegate to the same core and keep the same error mapping"],
     ["Slice 8 single authoritative implementation (static)","caller-owned seams never open, commit or independently roll back"],
@@ -1449,7 +1449,8 @@
     ["Slice 8 single authoritative implementation (static)","does not duplicate the business body into the seam wrappers"],
     ["Slice 8 single authoritative implementation (static)","has exactly one authoritative command core per command"],
     ["Slice 8 single authoritative implementation (static)","keeps a savepoint (never a nested transaction) with caller-safe unique names"],
-    ["Slice 8 single authoritative implementation (static)","keeps the canonical Family -> Case -> Problem Formulation lock order"],
+    ["Slice 8 single authoritative implementation (static)","keeps candidate-independent PRESENT serialization before Family -> Case -> Problem Formulation"],
+    ["Slice 8 single authoritative implementation (static)","keeps the prelock seam candidate-free and preserves the original hash/slot/savepoint stage"],
     ["Slice 8 single authoritative implementation (static)","public commands keep owning the RLS transaction and delegate to the core"]
   ] },
   "tests/architecture/referral-boundary.test.ts": { "sourceSha256": "2a71790086fdf98c270a9b3d746c830513289a8d36f7a5b2368cad031a6ea205", "cases": [
