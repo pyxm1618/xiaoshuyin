@@ -4499,7 +4499,7 @@
     ["Slice 15 authority-reconciled A5001 runtime","subject drift and control-plane drift fail closed with zero A5001 truth"],
     ["Slice 15 authority-reconciled A5001 runtime","test-only exact package completes A5001 atomically and leaves A5002 untouched"]
   ] },
-  "tests/integration/digital-use-canonical-no-model.test.ts": { "sourceSha256": "b2cd4e0049398c23f0541844f8e057e8b495f5bc2f5979237565b95ab33dfe08", "cases": [
+  "tests/integration/digital-use-canonical-no-model.test.ts": { "sourceSha256": "41953aadfaee1e75109b1c945c7f70ac966e3b86fd13ece44b11db5c99fb47a9", "cases": [
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","M denies an expired token, a foreign case and an actually revoked session"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","M observes a real current-slot route change in READ_FIRST order"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","M observes a real current-slot route change in ROUTE_FIRST order"],
@@ -4562,6 +4562,7 @@
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-09 creates no execution permit, queue job, repeat or fallback and stores only one raw answer"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-09 does not disclose Bearer, challenge or answer in real HTTP logs and errors"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-09 uses the ordinary API role and refuses visit changes outside the approved re-entry"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","controlled A2001 queue consumes only a live synthetic answer and rejects a retired visit"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","reads only the current A2001 slot metadata and rejects a retired visit"],
     ["Slice 12 canonical no-model production orchestration","D03 fences independently approved alternatives after actual PostgreSQL expiry"],
     ["Slice 12 canonical no-model production orchestration","D05 preserves the original Proposal receipt after the business_audit_events write fails"],
