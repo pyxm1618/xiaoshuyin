@@ -1939,9 +1939,10 @@
     ["T1326 private structured assertion bodies","rejects an extension without the completion proof at commit and rolls back the parent and audit"],
     ["T1326 private structured assertion bodies","rejects an unproven inline completion and ignores ordinary evidence carrying the same prefix"]
   ] },
-  "tests/db/family-memory-queue.test.ts": { "sourceSha256": "007ff1a6ab30c48df19910af017a81c5cc4650ef04897a335d86b1cbdf2003b4", "cases": [
+  "tests/db/family-memory-queue.test.ts": { "sourceSha256": "cfdb896c53cf8567bf91528520a9ab283844762597d5b3a2601876b502b2f3e6", "cases": [
     ["A1001 Memory queue installation","grants only the isolated partition INSERT and RETURNING id, with no caller-supplied job outside scope"],
-    ["A1001 Memory queue installation","provisions a dedicated queue and leaves its partition inaccessible to the default producer"]
+    ["A1001 Memory queue installation","provisions a dedicated queue and leaves its partition inaccessible to the default producer"],
+    ["keeps the dedicated cleanup authority and command private"]
   ] },
   "tests/db/family-memory.test.ts": { "sourceSha256": "acb49142c361f8c218e584d942559eab3750f038cc0639c7881da5986f061dd0", "cases": [
     ["Slice 34 Group A — concurrency and version consistency","admits exactly one generation and rejects a stale expected version"],
@@ -2168,7 +2169,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "23198e1f4d445ec9afd1d50316b540d01db3fe399eb45553183c65ebf705127d", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "14e7a99636468ca3df74a0c684b0a34a1e85203bcab87a372515cebf41de24dd", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
@@ -2179,6 +2180,7 @@
     ["Migration Execution Atomicity (E1 Finding #16)","migration SQL failure through real production runner rolls back DDL and records no metadata"],
     ["Migration Execution Atomicity (E1 Finding #16)","real legacy migration stripping path rolls back schema effects when metadata insert fails deterministically"],
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back 092 on ledger failure and applies it exactly once to the actual predecessor chain"],
+    ["Migration Execution Atomicity (E1 Finding #16)","rolls back 095 on ledger failure and applies it exactly once to the actual predecessor chain"],
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back the exact Referral migration on registration failure, then applies it once on retry"],
     ["Migration Execution Atomicity (E1 Finding #16)","upgrades the exact pre-073 migration history without changing earlier ledger rows"]
   ] },
@@ -5018,13 +5020,16 @@
     ["Slice 34 Group A — SQL reader policy currentness","refuses to release a locked result after the policy that authorized the read expires"],
     ["Slice 34 Group A — policy cutoff versus row-lock wait","refuses a purge whose row lock wait crosses the technical policy cutoff"]
   ] },
-  "tests/integration/family-memory-queue.test.ts": { "sourceSha256": "0a538a5de172a43b29b38eadf0af58078bfcc1579b5df284248deb6c9275a22a", "cases": [
+  "tests/integration/family-memory-queue.test.ts": { "sourceSha256": "3ab2900cb47a619acddef34cfbc25884e6157692d84e9cf1100d4228ce14bdc6", "cases": [
     ["A1001 authorization at transaction settlement","rolls back when the original policy expires after receipt insertion with a allowed successor"],
     ["A1001 authorization at transaction settlement","rolls back when the original policy expires after receipt insertion with a blocked"],
     ["A1001 completion source shared with the queue transaction","supplies the persisted event and output refs for 'A2003 correction'"],
     ["A1001 completion source shared with the queue transaction","supplies the persisted event and output refs for 'initial'"],
     ["A1001 completion source shared with the queue transaction","supplies the persisted event and output refs for 'ordinary correction'"],
-    ["A1001 dedicated pg-boss producer","cleans up the exact predecessor for unknown sleep and preserves another Case generation"],
+    ["A1001 dedicated pg-boss producer","cleans up the exact predecessor for DECLINED sleep and preserves another Case generation"],
+    ["A1001 dedicated pg-boss producer","cleans up the exact predecessor for NOT_APPLICABLE sleep and preserves another Case generation"],
+    ["A1001 dedicated pg-boss producer","cleans up the exact predecessor for NOT_COLLECTED sleep and preserves another Case generation"],
+    ["A1001 dedicated pg-boss producer","cleans up the exact predecessor for UNKNOWN sleep and preserves another Case generation"],
     ["A1001 dedicated pg-boss producer","commits 'A2003 correction' with the source, audit, receipt and exact job in one transaction"],
     ["A1001 dedicated pg-boss producer","commits 'initial false' with the source, audit, receipt and exact job in one transaction"],
     ["A1001 dedicated pg-boss producer","commits 'initial true' with the source, audit, receipt and exact job in one transaction"],

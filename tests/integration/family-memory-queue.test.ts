@@ -436,25 +436,114 @@ describe('A1001 dedicated pg-boss producer', () => {
     },
   );
 
-  it('cleans up the exact predecessor for unknown sleep and preserves another Case generation', async () => {
-    const fixture = await prepareCorrection('queue-cleanup', true);
-    const unrelated = await prepareCorrection('queue-cleanup-unrelated', false);
-    await authorizeProducer(fixture);
-    await admitFamilyMemoryFromA1001(memoryRequest(fixture));
-    await admitFamilyMemoryFromA1001(memoryRequest(unrelated));
-    const command = await makeA1001Command(fixture, unresolvedA1001ResponseForTest('UNKNOWN'));
-    await completeDigitalUseNodeResponse(appPool, command, producerOptions);
-    expect(await memoryJobs(fixture.caseId)).toMatchObject([{ data: { kind: 'CLEANUP' } }]);
-    expect(await memoryJobs(unrelated.caseId)).toEqual([]);
-    expect((await admin.query(
-      'SELECT case_id, state FROM derived_memories WHERE case_id = ANY($1::uuid[])',
-      [[fixture.caseId, unrelated.caseId]],
-    )).rows).toEqual(expect.arrayContaining([
-      { case_id: fixture.caseId, state: 'INVALIDATED' },
-      { case_id: unrelated.caseId, state: 'CURRENT' },
-    ]));
-    expect((await readFamilyMemoryProjection(memoryRequest(unrelated))).status).toBe('PRESENT');
-  });
+  it.each(['UNKNOWN', 'DECLINED', 'NOT_COLLECTED', 'NOT_APPLICABLE'] as const)(
+    'cleans up the exact predecessor for %s sleep and preserves another Case generation', async (state) => {
+      const fixture = await prepareCorrection(`queue-cleanup-${state}`, true);
+      const unrelated = await prepareCorrection(`queue-unrelated-${state}`, false);
+      await authorizeProducer(fixture);
+      await admitFamilyMemoryFromA1001(memoryRequest(fixture));
+      await admitFamilyMemoryFromA1001(memoryRequest(unrelated));
+      const command = await makeA1001Command(fixture, unresolvedA1001ResponseForTest(state));
+      expect((await readFamilyMemoryProjection(memoryRequest(fixture))).status).toBe('PRESENT');
+      const receipt = await completeDigitalUseNodeResponse(appPool, command, producerOptions);
+      expect(await memoryJobs(fixture.caseId)).toMatchObject([{ data: { kind: 'CLEANUP' } }]);
+      expect(await memoryJobs(unrelated.caseId)).toEqual([]);
+      expect((await admin.query(
+        'SELECT case_id, state FROM derived_memories WHERE case_id = ANY($1::uuid[])',
+        [[fixture.caseId, unrelated.caseId]],
+      )).rows).toEqual(expect.arrayContaining([
+        { case_id: fixture.caseId, state: 'INVALIDATED' },
+        { case_id: unrelated.caseId, state: 'CURRENT' },
+      ]));
+      const before = await readCommandPersistence(fixture, command.idempotencyKey);
+      const role = 'cleanup_' + randomUUID().replaceAll('-', '');
+      const url = new URL(process.env['TEST_ADMIN_DATABASE_URL']!);
+      url.username = role;
+      url.password = randomUUID();
+      await admin.query(`CREATE ROLE "${role}" LOGIN NOINHERIT NOBYPASSRLS PASSWORD '${url.password}'`);
+      const service = new pg.Pool({ connectionString: url.toString() });
+      try {
+        await admin.query('SELECT app.install_family_memory_cleanup_worker($1::regrole)', [role]);
+        const { runFamilyMemoryCleanup } = await import('../../apps/server/api/src/worker/family-memory-a1001-cleanup.js');
+        expect(await runFamilyMemoryCleanup(service)).toBe('IDLE');
+        const binding = await admin.query(`
+          INSERT INTO app.family_memory_cleanup_grants
+            (job_id, job_key, login_oid, family_id, case_id, actor_account_id, reporter_person_id, target_person_id, expires_at)
+          SELECT j.id, j.singleton_key, $1::regrole, t.*, clock_timestamp() + interval '1 minute'
+            FROM pgboss.job j JOIN case_events e ON j.data->>'eventId'=e.id::text
+            JOIN app.family_memory_a1001_technical_scopes t ON t.case_id=e.case_id
+           WHERE j.name='family-memory-a1001' AND e.case_id=$2 AND j.data->>'kind'='CLEANUP'`,
+          [role, fixture.caseId]);
+        expect(binding.rowCount).toBe(1);
+        await expect(service.query('SELECT content FROM derived_memories')).rejects.toMatchObject({ code: '42501' });
+        await expect(appPool.query('SELECT app.cleanup_family_memory_a1001($1,0)', [randomUUID()]))
+          .rejects.toMatchObject({ code: '42501' });
+        await admin.query('UPDATE app.family_memory_cleanup_grants SET revoked_at=now() WHERE case_id=$1', [fixture.caseId]);
+        expect(await runFamilyMemoryCleanup(service)).toBe('IDLE');
+        await admin.query('UPDATE app.family_memory_cleanup_grants SET revoked_at=NULL WHERE case_id=$1', [fixture.caseId]);
+        if (state === 'UNKNOWN') {
+          await admin.query(`
+            CREATE FUNCTION app.reject_cleanup_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'TEST_CLEANUP_COMMIT_FAILED'; END $$;
+            CREATE CONSTRAINT TRIGGER reject_cleanup_commit AFTER UPDATE ON app.family_memory_cleanup_grants
+            DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION app.reject_cleanup_commit()`);
+          try {
+            await expect(runFamilyMemoryCleanup(service)).rejects.toThrow(/TEST_CLEANUP_COMMIT_FAILED|commit/i);
+            expect((await admin.query(`
+              SELECT m.state, j.state AS job, j.retry_count, g.cleaned_at FROM derived_memories m
+              JOIN app.family_memory_cleanup_grants g ON g.case_id=m.case_id
+              JOIN pgboss.job j ON j.id=g.job_id WHERE m.case_id=$1`, [fixture.caseId])).rows)
+              .toEqual([{ state: 'INVALIDATED', job: 'created', retry_count: 0, cleaned_at: null }]);
+          } finally {
+            await admin.query('DROP TRIGGER reject_cleanup_commit ON app.family_memory_cleanup_grants; DROP FUNCTION app.reject_cleanup_commit()');
+          }
+        }
+        if (state === 'DECLINED') {
+          await admin.query(`
+            CREATE FUNCTION app.expire_cleanup_grant() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN NEW.expires_at := clock_timestamp(); RETURN NEW; END $$;
+            CREATE TRIGGER expire_cleanup_grant BEFORE UPDATE OF cleaned_at ON app.family_memory_cleanup_grants
+            FOR EACH ROW EXECUTE FUNCTION app.expire_cleanup_grant()`);
+          try {
+            await expect(runFamilyMemoryCleanup(service)).rejects.toThrow('FAMILY_MEMORY_CLEANUP_NOT_SETTLED');
+            expect((await admin.query('SELECT state FROM derived_memories WHERE case_id=$1', [fixture.caseId])).rows)
+              .toEqual([{ state: 'INVALIDATED' }]);
+          } finally {
+            await admin.query('DROP TRIGGER expire_cleanup_grant ON app.family_memory_cleanup_grants; DROP FUNCTION app.expire_cleanup_grant()');
+          }
+        }
+        const results = await Promise.all([runFamilyMemoryCleanup(service), runFamilyMemoryCleanup(service)]);
+        expect(results.sort()).toEqual(['COMPLETED', 'IDLE']);
+        expect(await runFamilyMemoryCleanup(service)).toBe('IDLE');
+        expect((await admin.query(`
+          SELECT m.state, m.content, j.state AS job, NOT EXISTS (
+            SELECT FROM memory_source_links l WHERE (l.memory_id,l.version)=(m.memory_id,m.version)
+          ) AS empty FROM derived_memories m JOIN app.family_memory_cleanup_grants g
+          ON (g.memory_id,g.version,g.cleaned_at)=(m.memory_id,m.version,m.purged_at)
+          JOIN pgboss.job j ON j.id=g.job_id AND j.singleton_key=g.job_key
+          WHERE m.case_id=$1`, [fixture.caseId])).rows).toEqual([
+          { state: 'PURGED', content: { purged: true }, job: 'completed', empty: true },
+        ]);
+        const proof = async () => (await admin.query(`
+          SELECT g.cleaned_at::text AS stamp, g.attempt, j.retry_count FROM app.family_memory_cleanup_grants g
+          JOIN pgboss.job j ON j.id=g.job_id WHERE g.case_id=$1`, [fixture.caseId])).rows;
+        const original = await proof();
+        expect(original).toEqual([{ stamp: expect.any(String), attempt: 0, retry_count: 0 }]);
+        await admin.query(`
+          UPDATE pgboss.job j SET state='retry',completed_on=NULL,start_after=clock_timestamp()
+          FROM app.family_memory_cleanup_grants g WHERE j.name='family-memory-a1001'
+            AND g.job_id=j.id AND g.case_id=$1 AND j.state='completed'`, [fixture.caseId]);
+        expect(await runFamilyMemoryCleanup(service)).toBe('COMPLETED');
+        expect(await proof()).toEqual([{ stamp: original[0].stamp, attempt: 1, retry_count: 1 }]);
+        await expect(completeDigitalUseNodeResponse(appPool, command, producerOptions)).resolves.toEqual(receipt);
+        expect(await readCommandPersistence(fixture, command.idempotencyKey)).toEqual(before);
+      } finally {
+        await service.end();
+        await admin.query(`DROP OWNED BY "${role}"; DROP ROLE "${role}"`);
+      }
+      expect((await readFamilyMemoryProjection(memoryRequest(unrelated))).status).toBe('PRESENT');
+    },
+  );
 });
 
 async function readCommandPersistence(fixture: PreparedA1001OwnerScene, key: string) {
