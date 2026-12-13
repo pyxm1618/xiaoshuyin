@@ -5956,7 +5956,7 @@
     ["T007 Complete exact additive OpenAPI contract","rejects wrong completion version"],
     ["T007 Complete exact additive OpenAPI contract","rejects wrong resume source revision"]
   ] },
-  "tests/integration/phase4-caregiver-review-complete.test.ts": { "sourceSha256": "617676149a1f99502909583e5f853f28b817bacb844d1d4378cdb9e6ba30f8d0", "cases": [
+  "tests/integration/phase4-caregiver-review-complete.test.ts": { "sourceSha256": "6c6aaadd0c9503c896db0faa297f670511031880a0ddf6a3e8800f8f5f8c9224", "cases": [
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01 Case G/H/J retains insufficient execution, burden and adverse feedback, and blocks unsupported CONTINUE"],
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01 commits ADJUST_PLAN and exact version-2 history, preserving OPEN and old receipts"],
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01 commits CONTINUE and exact version-2 history, preserving OPEN and old receipts"],

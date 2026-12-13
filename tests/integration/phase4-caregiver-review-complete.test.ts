@@ -155,7 +155,8 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
       expect(continued.statusCode).toBe(200);
       expect(continued.json()).toMatchObject({ id: f.plan.id, caseVersion: receipt.caseVersion,
         status: 'ACTIVE', reviewState: 'CURRENT', feasibility: { answer: 'CAN_EXECUTE' } });
-      const next = await mutate(f, { operation: 'OPEN', planVersionId: f.plan.id }, headers(f, receipt.caseVersion));
+      const resumed = { ...f, manager: returning };
+      const next = await mutate(resumed, { operation: 'OPEN', planVersionId: f.plan.id }, headers(resumed, receipt.caseVersion));
       expect(next.statusCode, next.body).toBe(200); expect(next.json().id).not.toBe(receipt.id);
     } else if (action === 'ADJUST_PLAN') {
       expect(after.plans[0].status).toBe('PAUSED'); expect(after.tasks.every((t: any) => t.state === 'PAUSED')).toBe(true);
