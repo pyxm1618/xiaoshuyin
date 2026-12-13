@@ -2,11 +2,11 @@ import { buildIntakeFixtureApp, readIntakePublicationRef } from '../support/inta
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { CompleteDigitalUseNodeRequest, DigitalUseSceneResponse } from '@xiaoshuyin/contracts';
 import type { StoredSceneRef } from '@xiaoshuyin/domain';
 import { produceA1001FamilyMemory } from '../../apps/server/api/src/db/family-memory-queue.js';
-import { admitFamilyMemoryFromA1001, readFamilyMemoryProjection } from '../../apps/server/api/src/services/family-memory.js';
+import { admitFamilyMemoryFromA1001, purgeFamilyMemoryForTechnicalDeletion, readFamilyMemoryProjection } from '../../apps/server/api/src/services/family-memory.js';
 import { authorizeFamilyMemoryA1001Producer, publishFamilyMemoryTechnicalPolicy } from '../support/family-memory-technical-scope.js';
 import { withDrizzleRlsTransaction, type SafetyDrizzleTx } from '../../apps/server/api/src/db/drizzle-tx.js';
 import { completeDigitalUseNodeResponse, type A1001CompletionSource as CompletionSource } from '../../apps/server/api/src/services/digital-use-node-response.js';
@@ -352,6 +352,76 @@ async function memoryJobs(caseId: string) {
   return rows;
 }
 
+// Observe a real cleanup transaction after pg-boss complete and before its
+// standalone COMMIT. No SQL result or job is synthesized by this probe.
+async function observeCleanupCommit<T>(
+  run: () => Promise<T>,
+  atCommit: (client: pg.Client, commit: () => Promise<unknown>) => Promise<unknown>,
+) {
+  const query = pg.Client.prototype.query;
+  let worker: pg.Client | undefined;
+  let observed = false;
+  const probe = vi.spyOn(pg.Client.prototype, 'query').mockImplementation(function (
+    this: pg.Client, ...args: Parameters<typeof query>
+  ) {
+    const statement = args[0];
+    const text = typeof statement === 'string' ? statement : (statement as { text?: string })?.text;
+    if (text?.includes('SELECT app.cleanup_family_memory_a1001(')) worker = this;
+    if (this === worker && text?.trim().toUpperCase() === 'COMMIT' && !observed) {
+      observed = true;
+      return atCommit(this, () => Promise.resolve(Reflect.apply(query, this, args))) as never;
+    }
+    return Reflect.apply(query, this, args);
+  } as typeof query);
+  try {
+    return await run();
+  } finally {
+    probe.mockRestore();
+    expect(observed).toBe(true);
+  }
+}
+
+async function withCleanupWorker(
+  fixture: PreparedA1001OwnerScene,
+  verify: (pool: pg.Pool, run: (pool: pg.Pool) => Promise<'COMPLETED' | 'IDLE'>) => Promise<void>,
+) {
+  const role = 'cleanup_' + randomUUID().replaceAll('-', '');
+  const url = new URL(process.env['TEST_ADMIN_DATABASE_URL']!);
+  url.username = role;
+  url.password = randomUUID();
+  await admin.query(`CREATE ROLE "${role}" LOGIN NOINHERIT NOBYPASSRLS PASSWORD '${url.password}'`);
+  const service = new pg.Pool({ connectionString: url.toString() });
+  try {
+    await admin.query('SELECT app.install_family_memory_cleanup_worker($1::regrole)', [role]);
+    const { runFamilyMemoryCleanup } = await import('../../apps/server/api/src/worker/family-memory-a1001-cleanup.js');
+    expect(await runFamilyMemoryCleanup(service)).toBe('IDLE');
+    const binding = await admin.query(`
+      INSERT INTO app.family_memory_cleanup_grants
+        (job_id, job_key, login_oid, family_id, case_id, actor_account_id, reporter_person_id, target_person_id, expires_at)
+      SELECT j.id, j.singleton_key, $1::regrole, t.*, clock_timestamp() + interval '1 minute'
+        FROM pgboss.job j JOIN case_events e ON j.data->>'eventId'=e.id::text
+        JOIN app.family_memory_a1001_technical_scopes t ON t.case_id=e.case_id
+       WHERE j.name='family-memory-a1001' AND e.case_id=$2 AND j.data->>'kind'='CLEANUP'`,
+      [role, fixture.caseId]);
+    expect(binding.rowCount).toBe(1);
+    await verify(service, runFamilyMemoryCleanup);
+  } finally {
+    await service.end();
+    await admin.query(`DROP OWNED BY "${role}"; DROP ROLE "${role}"`);
+  }
+}
+
+async function prepareCleanupJob(label: string, publish = true) {
+  const fixture = await prepareCorrection(label, publish);
+  await authorizeProducer(fixture);
+  const admission = await admitFamilyMemoryFromA1001(memoryRequest(fixture));
+  const command = await makeA1001Command(fixture, unresolvedA1001ResponseForTest('UNKNOWN'));
+  const receipt = await completeDigitalUseNodeResponse(appPool, command, producerOptions);
+  const jobs = await memoryJobs(fixture.caseId);
+  expect(jobs).toMatchObject([{ state: 'created', data: { kind: 'CLEANUP' } }]);
+  return { fixture, admission, command, receipt, job: jobs[0]! };
+}
+
 describe('A1001 dedicated pg-boss producer', () => {
   it.each([
     { path: 'initial false', impact: false, correction: false, destination: '01002' },
@@ -456,31 +526,19 @@ describe('A1001 dedicated pg-boss producer', () => {
         { case_id: unrelated.caseId, state: 'CURRENT' },
       ]));
       const before = await readCommandPersistence(fixture, command.idempotencyKey);
-      const role = 'cleanup_' + randomUUID().replaceAll('-', '');
-      const url = new URL(process.env['TEST_ADMIN_DATABASE_URL']!);
-      url.username = role;
-      url.password = randomUUID();
-      await admin.query(`CREATE ROLE "${role}" LOGIN NOINHERIT NOBYPASSRLS PASSWORD '${url.password}'`);
-      const service = new pg.Pool({ connectionString: url.toString() });
-      try {
-        await admin.query('SELECT app.install_family_memory_cleanup_worker($1::regrole)', [role]);
-        const { runFamilyMemoryCleanup } = await import('../../apps/server/api/src/worker/family-memory-a1001-cleanup.js');
-        expect(await runFamilyMemoryCleanup(service)).toBe('IDLE');
-        const binding = await admin.query(`
-          INSERT INTO app.family_memory_cleanup_grants
-            (job_id, job_key, login_oid, family_id, case_id, actor_account_id, reporter_person_id, target_person_id, expires_at)
-          SELECT j.id, j.singleton_key, $1::regrole, t.*, clock_timestamp() + interval '1 minute'
-            FROM pgboss.job j JOIN case_events e ON j.data->>'eventId'=e.id::text
-            JOIN app.family_memory_a1001_technical_scopes t ON t.case_id=e.case_id
-           WHERE j.name='family-memory-a1001' AND e.case_id=$2 AND j.data->>'kind'='CLEANUP'`,
-          [role, fixture.caseId]);
-        expect(binding.rowCount).toBe(1);
+      await withCleanupWorker(fixture, async (service, runFamilyMemoryCleanup) => {
         await expect(service.query('SELECT content FROM derived_memories')).rejects.toMatchObject({ code: '42501' });
         await expect(appPool.query('SELECT app.cleanup_family_memory_a1001($1,0)', [randomUUID()]))
           .rejects.toMatchObject({ code: '42501' });
         await admin.query('UPDATE app.family_memory_cleanup_grants SET revoked_at=now() WHERE case_id=$1', [fixture.caseId]);
         expect(await runFamilyMemoryCleanup(service)).toBe('IDLE');
         await admin.query('UPDATE app.family_memory_cleanup_grants SET revoked_at=NULL WHERE case_id=$1', [fixture.caseId]);
+        if (state === 'UNKNOWN') {
+          await expect(observeCleanupCommit(() => runFamilyMemoryCleanup(service), async (client, commit) => {
+            await client.query('SET CONSTRAINTS ALL IMMEDIATE');
+            return commit();
+          })).rejects.toMatchObject({ cause: { message: 'FAMILY_MEMORY_FINAL_COMMIT_REQUIRED' } });
+        }
         if (state === 'UNKNOWN') {
           await admin.query(`
             CREATE FUNCTION app.reject_cleanup_commit() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -537,10 +595,7 @@ describe('A1001 dedicated pg-boss producer', () => {
         expect(await proof()).toEqual([{ stamp: original[0].stamp, attempt: 1, retry_count: 1 }]);
         await expect(completeDigitalUseNodeResponse(appPool, command, producerOptions)).resolves.toEqual(receipt);
         expect(await readCommandPersistence(fixture, command.idempotencyKey)).toEqual(before);
-      } finally {
-        await service.end();
-        await admin.query(`DROP OWNED BY "${role}"; DROP ROLE "${role}"`);
-      }
+      });
       expect((await readFamilyMemoryProjection(memoryRequest(unrelated))).status).toBe('PRESENT');
     },
   );
@@ -799,4 +854,108 @@ describe('A1001 authorization at transaction settlement', () => {
       expect(await memoryJobs(fixture.caseId)).toMatchObject([{ data: { kind: 'REBUILD' } }]);
     },
   );
+});
+
+describe('A1001 cleanup exact evidence and final release', () => {
+  it.each(['event', 'package', 'revision', 'scope', 'predecessor', 'window', '078 tombstone'] as const)(
+    'retains the uncompleted job on mismatched %s', async (fault) => {
+      const { fixture, admission, job } = await prepareCleanupJob('cleanup-' + fault.replace(' ', '-'));
+      await withCleanupWorker(fixture, async (pool, run) => {
+        const mutations = {
+          event: "UPDATE pgboss.job SET data=jsonb_set(data,'{eventId}',to_jsonb(uuidv7())) WHERE id=$1",
+          package: `WITH rebound AS (
+            UPDATE pgboss.job j SET singleton_key=app.family_memory_a1001_job_key(
+              (j.data->>'eventId')::uuid,(j.data->>'assertionId')::uuid,g.family_id,g.case_id,g.actor_account_id,
+              g.reporter_person_id,g.target_person_id,s.scene_package_version||'-wrong',s.revision,'CLEANUP',
+              w.effective_from,w.effective_until)
+            FROM app.family_memory_cleanup_grants g JOIN scene_node_states s ON s.case_id=g.case_id AND s.node_code='A1001'
+            CROSS JOIN LATERAL app.family_memory_policy_window(clock_timestamp(),g.target_person_id) w
+            WHERE j.id=g.job_id AND g.case_id=$1 RETURNING j.id,j.singleton_key)
+            UPDATE app.family_memory_cleanup_grants g SET job_key=r.singleton_key FROM rebound r WHERE r.id=g.job_id`,
+          revision: "UPDATE scene_node_states SET revision=revision+1 WHERE case_id=$1 AND node_code='A1001'",
+          scope: 'UPDATE app.family_memory_cleanup_grants SET target_person_id=uuidv7() WHERE case_id=$1',
+          predecessor: 'UPDATE memory_source_links SET source_id=uuidv7() WHERE case_id=$1',
+          window: "UPDATE derived_memories SET valid_until=clock_timestamp() WHERE case_id=$1 AND state='INVALIDATED'",
+        };
+        if (fault === '078 tombstone') {
+          const result = await purgeFamilyMemoryForTechnicalDeletion({
+            ...memoryRequest(fixture), memoryId: admission.memoryId, version: admission.version,
+          });
+          expect(result.purged).toBe(true);
+        } else {
+          expect((await admin.query(mutations[fault], [fault === 'event' ? job.id : fixture.caseId])).rowCount).toBe(1);
+        }
+        const snapshot = async () => (await admin.query(`
+          SELECT to_jsonb(j) AS job, g.cleaned_at, to_jsonb(m) AS memory,
+                 (SELECT jsonb_agg(l) FROM memory_source_links l WHERE l.memory_id=m.memory_id) AS links
+            FROM pgboss.job j JOIN app.family_memory_cleanup_grants g ON g.job_id=j.id
+            JOIN derived_memories m ON m.case_id=g.case_id WHERE j.id=$1`, [job.id])).rows;
+        const before = await snapshot();
+        expect(before).toMatchObject([{ job: { state: 'created', retry_count: 0 }, cleaned_at: null }]);
+        if (fault === 'predecessor' || fault === 'window' || fault === '078 tombstone') {
+          await expect(run(pool)).rejects.toMatchObject({ cause: { code: 'P0002' } });
+        } else {
+          expect(await run(pool)).toBe('IDLE');
+        }
+        expect(await snapshot()).toEqual(before);
+      });
+    },
+  );
+
+  it('skips earlier ungranted and other-kind work, retaining each unrelated queue row across lost COMMIT reply', async () => {
+    const earlier = await prepareCleanupJob('cleanup-earlier');
+    const other = await prepareScene('cleanup-extract');
+    await authorizeProducer(other);
+    const initial = await makeA1001Command(other, a1001ResponseForTest(true));
+    await completeDigitalUseNodeResponse(appPool, initial, producerOptions);
+    const [extract] = await memoryJobs(other.caseId);
+    expect(extract?.data.kind).toBe('EXTRACT');
+    const { rows: [followup] } = await admin.query(`
+      INSERT INTO pgboss.job (name,policy,singleton_key,data)
+      SELECT 'caregiver-followup','exclusive',id::text||':1',
+        jsonb_build_object('scheduleId',id,'scheduleRevision',1) FROM (SELECT uuidv7() AS id) f RETURNING id`);
+    const { fixture, job, receipt, command } = await prepareCleanupJob('cleanup-selected', false);
+    const unrelated = async () => (await admin.query(`
+      SELECT to_jsonb(j) AS job,j.xmin::text AS xid FROM pgboss.job j
+       WHERE j.id=ANY($1::uuid[]) AND j.created_on < (SELECT created_on FROM pgboss.job WHERE id=$2)
+       ORDER BY j.id`, [[earlier.job.id, extract!.id, followup.id], job.id])).rows;
+    const before = await unrelated();
+    expect(before).toHaveLength(3);
+    await withCleanupWorker(fixture, async (pool, run) => {
+      await expect(observeCleanupCommit(() => run(pool), async (_, commit) => {
+        await commit();
+        throw new Error('TEST_COMMIT_REPLY_LOST');
+      })).rejects.toMatchObject({ cause: { message: 'TEST_COMMIT_REPLY_LOST' } });
+      expect(await run(pool)).toBe('IDLE');
+      expect((await admin.query(`
+        SELECT j.state,g.attempt,m.state AS memory FROM pgboss.job j
+        JOIN app.family_memory_cleanup_grants g ON g.job_id=j.id
+        JOIN derived_memories m ON (m.memory_id,m.version,m.purged_at)=(g.memory_id,g.version,g.cleaned_at)
+        WHERE j.id=$1`, [job.id])).rows).toEqual([{ state: 'completed', attempt: 0, memory: 'PURGED' }]);
+      expect(await unrelated()).toEqual(before);
+      await expect(completeDigitalUseNodeResponse(appPool, command, producerOptions)).resolves.toEqual(receipt);
+    });
+  });
+
+  it('pins live authorities against independent writers and rejects expiration at the actual COMMIT', async () => {
+    const { fixture, job } = await prepareCleanupJob('cleanup-commit-guard');
+    await withCleanupWorker(fixture, async (pool, run) => {
+      await admin.query(`UPDATE app.family_memory_cleanup_grants SET expires_at=clock_timestamp()+interval '1 second'
+        WHERE job_id=$1`, [job.id]);
+      await expect(observeCleanupCommit(() => run(pool), async (_, commit) => {
+        for (const table of ['cases', 'app.family_memory_a1001_technical_scopes', 'digital_use_assessment_context',
+          'app.family_memory_cleanup_grants']) {
+          await expect(admin.query(`SELECT FROM ${table} WHERE ${table === 'cases' ? 'id' : 'case_id'}=$1 FOR UPDATE NOWAIT`,
+            [fixture.caseId])).rejects.toMatchObject({ code: '55P03' });
+        }
+        expect((await admin.query(`SELECT pg_try_advisory_xact_lock(hashtextextended(
+          'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL'||chr(31)||'v1',0)) AS available`)).rows).toEqual([{ available: false }]);
+        await admin.query("SELECT pg_sleep_until(expires_at+interval '5 milliseconds') FROM app.family_memory_cleanup_grants WHERE job_id=$1", [job.id]);
+        return commit();
+      })).rejects.toMatchObject({ cause: { message: 'FAMILY_MEMORY_SETTLEMENT_REJECTED' } });
+      expect(await memoryJobs(fixture.caseId)).toEqual([job]);
+      expect((await admin.query('SELECT state FROM derived_memories WHERE case_id=$1', [fixture.caseId])).rows)
+        .toEqual([{ state: 'INVALIDATED' }]);
+    });
+  });
 });

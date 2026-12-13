@@ -5020,9 +5020,18 @@
     ["Slice 34 Group A — SQL reader policy currentness","refuses to release a locked result after the policy that authorized the read expires"],
     ["Slice 34 Group A — policy cutoff versus row-lock wait","refuses a purge whose row lock wait crosses the technical policy cutoff"]
   ] },
-  "tests/integration/family-memory-queue.test.ts": { "sourceSha256": "3ab2900cb47a619acddef34cfbc25884e6157692d84e9cf1100d4228ce14bdc6", "cases": [
+  "tests/integration/family-memory-queue.test.ts": { "sourceSha256": "e3351c3f298a944c6981bb305ceb8cb9edbb2f0328582df587b4c199fd64d74b", "cases": [
     ["A1001 authorization at transaction settlement","rolls back when the original policy expires after receipt insertion with a allowed successor"],
     ["A1001 authorization at transaction settlement","rolls back when the original policy expires after receipt insertion with a blocked"],
+    ["A1001 cleanup exact evidence and final release","pins live authorities against independent writers and rejects expiration at the actual COMMIT"],
+    ["A1001 cleanup exact evidence and final release","retains the uncompleted job on mismatched 078 tombstone"],
+    ["A1001 cleanup exact evidence and final release","retains the uncompleted job on mismatched event"],
+    ["A1001 cleanup exact evidence and final release","retains the uncompleted job on mismatched package"],
+    ["A1001 cleanup exact evidence and final release","retains the uncompleted job on mismatched predecessor"],
+    ["A1001 cleanup exact evidence and final release","retains the uncompleted job on mismatched revision"],
+    ["A1001 cleanup exact evidence and final release","retains the uncompleted job on mismatched scope"],
+    ["A1001 cleanup exact evidence and final release","retains the uncompleted job on mismatched window"],
+    ["A1001 cleanup exact evidence and final release","skips earlier ungranted and other-kind work, retaining each unrelated queue row across lost COMMIT reply"],
     ["A1001 completion source shared with the queue transaction","supplies the persisted event and output refs for 'A2003 correction'"],
     ["A1001 completion source shared with the queue transaction","supplies the persisted event and output refs for 'initial'"],
     ["A1001 completion source shared with the queue transaction","supplies the persisted event and output refs for 'ordinary correction'"],

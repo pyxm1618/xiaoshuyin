@@ -269,13 +269,21 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   const cleanupMigration = '095_family_memory_a1001_cleanup.sql';
   const cleanupPolicies = [
     ['cleanup_profile', 'person_compliance_profiles', 'SELECT'],
+    ['cleanup_profile_lock', 'person_compliance_profiles', 'UPDATE'],
     ['cleanup_family', 'families', 'SELECT'],
+    ['cleanup_family_lock', 'families', 'UPDATE'],
     ['cleanup_member', 'family_members', 'SELECT'],
+    ['cleanup_member_lock', 'family_members', 'UPDATE'],
     ['cleanup_reporter', 'persons', 'SELECT'],
+    ['cleanup_reporter_lock', 'persons', 'UPDATE'],
     ['cleanup_case', 'cases', 'SELECT'],
+    ['cleanup_case_lock', 'cases', 'UPDATE'],
     ['cleanup_context', 'digital_use_assessment_context', 'SELECT'],
+    ['cleanup_context_lock', 'digital_use_assessment_context', 'UPDATE'],
     ['cleanup_event', 'case_events', 'SELECT'],
+    ['cleanup_event_lock', 'case_events', 'UPDATE'],
     ['cleanup_node', 'scene_node_states', 'SELECT'],
+    ['cleanup_node_lock', 'scene_node_states', 'UPDATE'],
     ['cleanup_sleep', 'assertions', 'SELECT'],
     ['cleanup_sleep_lock', 'assertions', 'UPDATE'],
   ] as const;
