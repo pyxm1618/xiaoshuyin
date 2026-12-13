@@ -67,7 +67,11 @@ import {
   shouldPrepareProblemFormulationHandoff,
 } from './digital-use-node-semantics.js';
 import { loadIntegratedTriageEvidence } from './digital-use-triage-evidence.js';
-import { presentDigitalUseProblemFormulationInTransaction } from './digital-use-problem-formulation.js';
+import {
+  prepareDigitalUseProblemFormulationHandoff,
+  presentDigitalUseProblemFormulationInTransaction,
+} from './digital-use-problem-formulation.js';
+import type { PreparedPresentProblemFormulation } from './problem-formulations.js';
 import {
   executeFamilyAllianceNodeInTransaction,
 } from './digital-use-family-alliance.js';
@@ -459,10 +463,11 @@ function nextInputRefs(
 }
 
 
-async function readUnlockedHandoffPreconditions(
+async function readHandoffPreconditions(
   tx: pg.PoolClient,
   input: CompleteDigitalUseNodeInput,
-  node: DigitalUseNodeManifestEntry
+  node: DigitalUseNodeManifestEntry,
+  lockNode = false
 ): Promise<SceneNodeStateRow> {
   const caseRow = await getCaseById(tx, input.caseId);
   if (!caseRow) throw nodeError('CASE_NOT_FOUND', 'Case not found');
@@ -474,7 +479,7 @@ async function readUnlockedHandoffPreconditions(
   if (binding === null) throw nodeError('SCENE_NODE_UNREACHABLE');
   if (binding !== DIGITAL_USE_PACKAGE_VERSION) throw nodeError('STALE_SCENE_PACKAGE');
 
-  const current = await getSceneNodeState(tx, input.caseId, node.nodeCode);
+  const current = await getSceneNodeState(tx, input.caseId, node.nodeCode, lockNode);
   if (!current) throw nodeError('SCENE_NODE_UNREACHABLE');
   if (current.scene_package_version !== DIGITAL_USE_PACKAGE_VERSION) {
     throw nodeError('STALE_SCENE_PACKAGE');
@@ -634,11 +639,10 @@ async function recordBlockedHandoffCandidate(
 async function executeProblemFormulationHandoffPath(
   tx: pg.PoolClient,
   input: CompleteDigitalUseNodeInput,
-  node: DigitalUseNodeManifestEntry
+  node: DigitalUseNodeManifestEntry,
+  prepared?: PreparedPresentProblemFormulation
 ): Promise<DigitalUseSceneResponseType> {
-  // IMPORTANT: no Family/Case row lock has been acquired by Slice 12 yet.
-  // This is the only path that may invoke the Slice 8 caller-owned seam.
-  const current = await readUnlockedHandoffPreconditions(tx, input, node);
+  const current = await readHandoffPreconditions(tx, input, node);
   const semantic = await applySemanticForCurrentNode(tx, input, node, current);
   await assertSemanticRefs(tx, input, semantic);
 
@@ -667,7 +671,7 @@ async function executeProblemFormulationHandoffPath(
     nodeCode: node.nodeCode,
     expectedCaseVersion: input.expectedCaseVersion,
     outerIdempotencyKey: input.idempotencyKey,
-  });
+  }, prepared);
 
   if (handoff.kind === 'UNAVAILABLE') {
     return recordBlockedHandoffCandidate(
@@ -1244,6 +1248,21 @@ export async function completeDigitalUseNodeResponse(
           const a1001CorrectionHandoff =
             !recoveringAfterFormulation &&
             (await shouldPrepareA1001CorrectionHandoff(tx, input, node));
+          // 01003's preview reads decision Evidence before it knows whether
+          // this command needs PRESENT. Establish the owner lock order using
+          // only the already authorized command identity.
+          const prepared = node.nodeCode === '01003' && previewCase.phase === 'ASSESSMENT'
+            ? await prepareDigitalUseProblemFormulationHandoff(tx, {
+                actor: input.actor,
+                familyId: input.familyId,
+                caseId: input.caseId,
+                nodeCode: node.nodeCode,
+                expectedCaseVersion: input.expectedCaseVersion,
+                outerIdempotencyKey: input.idempotencyKey,
+              })
+            : undefined;
+          if (prepared) await readHandoffPreconditions(tx, input, node, true);
+
           const handoffCandidate =
             !recoveringAfterFormulation &&
             !a1001CorrectionHandoff &&
@@ -1272,7 +1291,7 @@ export async function completeDigitalUseNodeResponse(
           if (handoffCandidate) {
             return {
               status: 200,
-              body: await executeProblemFormulationHandoffPath(tx, input, node),
+              body: await executeProblemFormulationHandoffPath(tx, input, node, prepared),
             };
           }
 
