@@ -3879,7 +3879,7 @@
     ["persistent task run transitions","requires a live fence and a real reservation before committing a timed response"],
     ["persistent task run transitions","rolls back a claim and recovers a reserved attempt as unknown after connection loss"]
   ] },
-  "tests/integration/ai-task-runtime-sdk.test.ts": { "sourceSha256": "1a4c945678935ae7d38307f3876301c8e433a902788395013b8583077b7a7406", "cases": [
+  "tests/integration/ai-task-runtime-sdk.test.ts": { "sourceSha256": "ae86b67497f65db56cad35187d1976c0d0de2be1db29e88000cebd4d875b8c88", "cases": [
     ["A2 SDK + PostgreSQL E2E lifecycle","admits an exact decimal cost boundary and refuses one decimal step above it"],
     ["A2 SDK + PostgreSQL E2E lifecycle","bounds a slow call with the per-call timeout and never fabricates a response"],
     ["A2 SDK + PostgreSQL E2E lifecycle","cancels a real in-flight dispatch and records INTERRUPTED without retry"],
@@ -3903,6 +3903,8 @@
     ["A2 SDK + PostgreSQL E2E lifecycle","rejects invalid fences and replayed terminal transitions without changing stored evidence"],
     ["A2 SDK + PostgreSQL E2E lifecycle","retains partial measured usage and fails the known overflowing dimension"],
     ["A2 SDK + PostgreSQL E2E lifecycle","retains persisted provenance when the proposed and current bindings have drifted together"],
+    ["A2 SDK + PostgreSQL E2E lifecycle","settles a disconnected reservation on redelivery without reading sources or sending again"],
+    ["A2 SDK + PostgreSQL E2E lifecycle","settles overdue runs without touching live claims and propagates expiry failures"],
     ["A2 SDK + PostgreSQL E2E lifecycle","uses the PostgreSQL acceptance clock when the application wall clock is behind"]
   ] },
   "tests/integration/app-runtime-consent-isolation.test.ts": { "sourceSha256": "ea24772397a50585232ae20f641b1492341657d80b1258a5b711b1aa211fd9f8", "cases": [
