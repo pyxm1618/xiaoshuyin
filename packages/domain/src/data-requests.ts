@@ -162,3 +162,39 @@ export async function getSelfDataRequestClaimTime(tx: pg.PoolClient, actor: Requ
     [actor.accountId, actor.personId, id]);
   return rows[0]?.claimedAt ?? null;
 }
+
+export async function locateOwnReturnExport(tx: pg.PoolClient, id: string) {
+  const { rows: [row] } = await tx.query<{ case_id: string | null }>(
+    'SELECT app.locate_own_return_export($1) AS case_id', [id]);
+  return row?.case_id ?? null;
+}
+
+export async function accessOwnReturnExport(tx: pg.PoolClient, caseId: string,
+  source: { caseVersion: number; planVersionId: string; reviewId: string; state: string; timezone: string; dueAt: string },
+  operation: { id: string } | { key: Buffer; hash: string; ttlMs: number },
+) {
+  const { caseVersion, ...candidate } = source;
+  const params = 'id' in operation ? [operation.id, null, null, null] : [null, operation.key, operation.hash, operation.ttlMs];
+  const { rows } = await tx.query<{ status: number; receipt: unknown; payload: Buffer | null; original_expiry: string }>(
+    'SELECT * FROM app.own_return_export_file($1,$2,$3,$4,$5,$6,$7)', [caseId, caseVersion, candidate, ...params]);
+  return rows[0] ?? null;
+}
+
+export async function sweepOwnReturnExports(pool: pg.Pool) {
+  const { rows: [result] } = await pool.query<{ swept: number }>('SELECT app.sweep_own_return_exports() AS swept');
+  if (!result || !Number.isInteger(result.swept) || result.swept < 0 || result.swept > 100) {
+    throw new Error('INVALID_EXPORT_SWEEP_COUNT');
+  }
+  return result.swept;
+}
+
+// Sample after the protected transaction and the final identity check have settled.
+// Keep the file's exact microsecond timestamp instead of rounding through Date.
+export async function ownReturnReleaseClock(pool: pg.Pool, fileExpiry: string, sessionExpiry: number) {
+  const { rows: [clock] } = await pool.query<{ session_live: boolean; file_live: boolean }>(
+    `WITH instant AS MATERIALIZED (SELECT clock_timestamp() AS at_release)
+     SELECT at_release < $1::timestamptz AS session_live, at_release < $2::timestamptz AS file_live FROM instant`,
+    [new Date(sessionExpiry), fileExpiry]);
+  if (!clock) throw new Error('MISSING_EXPORT_RELEASE_CLOCK');
+  return clock;
+}

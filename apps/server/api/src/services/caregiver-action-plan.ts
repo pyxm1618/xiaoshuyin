@@ -2009,44 +2009,71 @@ const confirmedReturnCandidate = z.strictObject({
   timezone: z.string().min(1),
 });
 
-export function readCurrentConfirmedCaregiverReturn(
-  pool: pg.Pool, input: Pick<ExecutionReadInput, 'actor' | 'session' | 'caseId'> & {
-    view: 'CURRENT_CONFIRMED_RETURN' | 'CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY';
-  },
+type ConfirmedReturnInput = Pick<ExecutionReadInput, 'actor' | 'session' | 'caseId'>;
+type ConfirmedReturnView = 'CURRENT_CONFIRMED_RETURN' | 'CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY';
+
+async function authorizedConfirmedReturn(client: pg.PoolClient, scope: DraftScope,
+  input: ConfirmedReturnInput & { view: ConfirmedReturnView }, kase: CaseRow, sessionExpiresAt: Date,
 ) {
-  return withCaregiverExecutionScope(pool, input, 'CASE_READ', async (client, scope, kase, sessionExpiresAt) => {
-    const row = await readCaregiverCurrentConfirmedReturn(client, scope.caseId);
-    if (!row) caseNotFound();
-    const { view } = input;
-    const unavailable = { caseVersion: kase.version, collection: { view, state: 'UNAVAILABLE' } } as const;
-    if (row.candidate === null) return unavailable;
-    const { planVersionId, reviewId, state, dueAt, timezone } = confirmedReturnCandidate.parse(row.candidate);
-    if (view === 'CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY') {
-      if (state !== 'SCHEDULED' || !kase.is_primary || kase.status !== 'OPEN' || kase.phase !== 'EXECUTION') return unavailable;
-      try {
-        await requireFamilyAction(client, { ...scope, action: 'CASE_OPEN_REVIEW', purpose: 'FAMILY_MANAGEMENT',
-          resource: { type: 'CASE', familyId: scope.familyId, caseId: scope.caseId } });
-      } catch (error) {
-        if (isKnownAuthorizationDenial(error)) return unavailable;
-        throw error;
-      }
-    }
+  const row = await readCaregiverCurrentConfirmedReturn(client, scope.caseId);
+  if (!row) caseNotFound();
+  const { view } = input;
+  if (row.candidate === null) return null;
+  const candidate = confirmedReturnCandidate.parse(row.candidate);
+  const { planVersionId, reviewId, state } = candidate;
+  if (view === 'CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY') {
+    if (state !== 'SCHEDULED' || !kase.is_primary || kase.status !== 'OPEN' || kase.phase !== 'EXECUTION') return null;
     try {
-      const plan = await readExactCaregiverDraft(client, { id: planVersionId, familyId: scope.familyId, ownerPersonId: scope.personId });
-      if (!plan || plan.case_id !== scope.caseId) return unavailable;
-      await requireFeedbackGoalDisclosure(client, scope, plan);
-      const { items } = await signedReviewRows(client, scope, { ...input, planVersionId,
-        view: 'FULL_HISTORY', review: { id: reviewId, version: 2 } }, kase, sessionExpiresAt);
-      // The signed reader returns both versions of the requested Review ID.
-      const completed = items.filter(snapshot => snapshot.id === reviewId && snapshot.version === 2);
-      const [snapshot] = completed;
-      if (completed.length !== 1 || !snapshot || snapshot.planVersionId !== planVersionId ||
-          snapshot.nextAction !== 'CONTINUE') return unavailable;
-      await authorizeStoredReview(client, scope, snapshot);
+      await requireFamilyAction(client, { ...scope, action: 'CASE_OPEN_REVIEW', purpose: 'FAMILY_MANAGEMENT',
+        resource: { type: 'CASE', familyId: scope.familyId, caseId: scope.caseId } });
     } catch (error) {
-      if ((error as { code?: unknown } | null)?.code === 'CASE_NOT_FOUND') return unavailable;
+      if (isKnownAuthorizationDenial(error)) return null;
       throw error;
     }
+  }
+  try {
+    const plan = await readExactCaregiverDraft(client, { id: planVersionId, familyId: scope.familyId, ownerPersonId: scope.personId });
+    if (!plan || plan.case_id !== scope.caseId) return null;
+    await requireFeedbackGoalDisclosure(client, scope, plan);
+    const { items } = await signedReviewRows(client, scope, { ...input, planVersionId,
+      view: 'FULL_HISTORY', review: { id: reviewId, version: 2 } }, kase, sessionExpiresAt);
+    // The signed reader returns both versions of the requested Review ID.
+    const completed = items.filter(snapshot => snapshot.id === reviewId && snapshot.version === 2);
+    const [snapshot] = completed;
+    if (completed.length !== 1 || !snapshot || snapshot.planVersionId !== planVersionId ||
+        snapshot.nextAction !== 'CONTINUE') return null;
+    await authorizeStoredReview(client, scope, snapshot);
+  } catch (error) {
+    if ((error as { code?: unknown } | null)?.code === 'CASE_NOT_FOUND') return null;
+    throw error;
+  }
+  return candidate;
+}
+
+// Keep the Case lock and original disclosure checks through the caller's transaction.
+// Only the internal consumer receives the source IDs needed to bind its own operation.
+export function withCurrentConfirmedCaregiverReturn<T>(
+  pool: pg.Pool, input: ConfirmedReturnInput,
+  run: (client: pg.PoolClient, scope: DraftScope,
+    source: z.infer<typeof confirmedReturnCandidate> & { caseVersion: number }) => Promise<T>,
+) {
+  return withCaregiverExecutionScope(pool, input, 'CASE_READ', async (client, scope, kase, sessionExpiresAt) => {
+    const candidate = await authorizedConfirmedReturn(client, scope, { ...input, view: 'CURRENT_CONFIRMED_RETURN' },
+      kase, sessionExpiresAt);
+    if (!candidate) caseNotFound();
+    return run(client, scope, { ...candidate, caseVersion: kase.version });
+  });
+}
+
+export function readCurrentConfirmedCaregiverReturn(
+  pool: pg.Pool, input: ConfirmedReturnInput & { view: ConfirmedReturnView },
+) {
+  return withCaregiverExecutionScope(pool, input, 'CASE_READ', async (client, scope, kase, sessionExpiresAt) => {
+    const candidate = await authorizedConfirmedReturn(client, scope, input, kase, sessionExpiresAt);
+    const { view } = input;
+    const unavailable = { caseVersion: kase.version, collection: { view, state: 'UNAVAILABLE' } } as const;
+    if (!candidate) return unavailable;
+    const { planVersionId, state, dueAt, timezone } = candidate;
     if (view === 'CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY') {
       const exact = { actor: input.actor, session: input.session, caseId: input.caseId, planVersionId };
       const pendingRead = await reviewEnvelope(client, scope, exact, kase.version, sessionExpiresAt,
