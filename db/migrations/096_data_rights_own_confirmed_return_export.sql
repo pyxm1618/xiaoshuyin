@@ -79,7 +79,7 @@ $$;
 -- request ID or family context alone cannot select or create an attachment.
 CREATE FUNCTION app.own_return_export_file(p_case uuid,p_version integer,p_source jsonb,
   p_id uuid,p_key bytea,p_hash text,p_ttl_ms integer)
-RETURNS TABLE(status integer, receipt jsonb, payload bytea)
+RETURNS TABLE(status integer, receipt jsonb, payload bytea, original_expiry text)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE
   actor uuid := public.app_account_id();
@@ -119,6 +119,7 @@ BEGIN
     ORDER BY e.expires_at DESC LIMIT 1 FOR SHARE;
   IF p_id IS NOT NULL THEN
     IF NOT FOUND OR item.expires_at<=clock_timestamp() THEN RETURN; END IF;
+    original_expiry:=to_char(item.expires_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"');
     IF prior.id IS NULL THEN
       status:=200; payload:=item.attachment;
     ELSE
@@ -139,8 +140,9 @@ BEGIN
       VALUES(family,actor,'DATA_REQUEST_EXPORT_READY','DATA_REQUEST_EXPORT',item.id);
     status:=201;
   END IF;
+  original_expiry:=to_char(item.expires_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"');
   receipt:=jsonb_build_object('id',item.id,'type','EXPORT','scopeKind','OWN_CONFIRMED_RETURN',
-    'status','READY','expiresAt',to_char(item.expires_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'));
+    'status','READY','expiresAt',original_expiry);
   INSERT INTO public.idempotency_keys
     (actor_account_id,command_type,idempotency_key,idempotency_key_bytes,request_hash,response_status,response_body)
     VALUES(actor,'DATA_REQUEST_EXPORT_CREATE_SELF',NULL,p_key,p_hash,status,receipt);

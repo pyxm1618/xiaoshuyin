@@ -232,7 +232,7 @@ const exportMigration = '096_data_rights_own_confirmed_return_export.sql';
 const exportDefiners: Record<string, Pick<SecurityDefinerRow, 'signature' | 'result_type' | 'volatility'>> = {
   'app.locate_own_return_export': { signature: 'uuid', result_type: 'uuid', volatility: 'v' },
   'app.own_return_export_file': { signature: 'uuid, integer, jsonb, uuid, bytea, text, integer',
-    result_type: 'TABLE(status integer, receipt jsonb, payload bytea)', volatility: 'v' },
+    result_type: 'TABLE(status integer, receipt jsonb, payload bytea, original_expiry text)', volatility: 'v' },
   'app.require_own_return_export_settlement': { signature: '', result_type: 'trigger', volatility: 'v' },
   'app.sweep_own_return_exports': { signature: '', result_type: 'integer', volatility: 'v' },
 };

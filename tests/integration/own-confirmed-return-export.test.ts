@@ -1,10 +1,10 @@
 import { registerCaregiverReviewCompleteFixture } from '../support/caregiver-review-complete-fixture.js';
 import { randomUUID } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
-import { verifyToken } from '../../apps/server/api/src/auth/session-token.js';
+import { describe, expect, it, vi } from 'vitest';
+import { signToken, verifyToken } from '../../apps/server/api/src/auth/session-token.js';
 import { withCurrentConfirmedCaregiverReturn } from '../../apps/server/api/src/services/caregiver-action-plan.js';
 import { buildApp } from '../../apps/server/api/src/app.js';
-import { auth, commandHeaders, login, revokeConsent } from '../setup/api.js';
+import { auth, commandHeaders, createFamily, login, revokeConsent } from '../setup/api.js';
 
 describe('T3816 confirmed return attachment over TCP', () => {
   const fixture = registerCaregiverReviewCompleteFixture();
@@ -100,6 +100,232 @@ describe('T3816 confirmed return attachment over TCP', () => {
       await app.close();
     }
   });
+
+  it('rejects another owner and Case, and does not substitute a new review with identical display values', async () => {
+    const { f, body, reviewId } = await selectReturn();
+    const outsider = await fixture.activeFixture();
+    const app = await buildApp({ ownReturnExportTtlMs: 60000 });
+    try {
+      const base = await app.listen({ host: '127.0.0.1', port: 0 });
+      const post = (scope: typeof body.scope) => fetch(base + '/api/v1/data-requests', { method: 'POST',
+        headers: { ...commandHeaders(f.manager.token), 'content-type': 'application/json' },
+        body: JSON.stringify({ ...body, scope }) });
+      const created = await post(body.scope);
+      expect(created.status).toBe(201);
+      const { id } = await created.json() as { id: string };
+      const download = (token: string) => fetch(`${base}/api/v1/data-requests/${id}/download`, { headers: auth(token) });
+      const hidden = async (response: Response) => {
+        expect(response.status).toBe(404);
+        expect(response.headers.has('content-disposition')).toBe(false);
+        expect(await response.json()).toMatchObject({ code: 'DATA_REQUEST_NOT_FOUND' });
+      };
+      await hidden(await download(outsider.manager.token));
+      await hidden(await post({ ...body.scope, caseId: outsider.caseId }));
+      const { review } = await fixture.open(f, body.scope.expectedCaseVersion);
+      expect(review.id).not.toBe(reviewId);
+      const { timezone, dueAt: utc } = body.scope.confirmedReturn;
+      const dueAt = Temporal.Instant.from(utc).toZonedDateTimeISO(timezone).toString({ timeZoneName: 'never' });
+      const completed = await fixture.mutate(f, {
+        ...fixture.completeBody(f, review, 'CONTINUE'), nextReview: { dueAt, timezone },
+      }, fixture.headers(f, review.caseVersion));
+      expect(completed.statusCode, completed.body).toBe(200);
+      const version = completed.json().caseVersion;
+      expect(version).toBeGreaterThan(body.scope.expectedCaseVersion);
+      const current = await fixture.request({ url: `/api/v1/cases/${f.caseId}/followups?view=CURRENT_CONFIRMED_RETURN`,
+        headers: auth(f.manager.token) });
+      expect(current.json()).toMatchObject(body.scope.confirmedReturn);
+      await hidden(await download(f.manager.token));
+      expect((await post(body.scope)).status).toBe(409);
+      const replacement = await post({ ...body.scope, expectedCaseVersion: version });
+      expect(replacement.status).toBe(201);
+      expect((await replacement.json() as { id: string }).id).not.toBe(id);
+      const rows = await fixture.admin.query('SELECT review_id FROM data_request_own_return_exports WHERE case_id=$1 ORDER BY generated_at', [f.caseId]);
+      expect(rows.rows).toEqual([{ review_id: reviewId }, { review_id: review.id }]);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('hides missing and ambiguous family membership and a stale scope behind the same download 404', async () => {
+    const { f, body } = await selectReturn();
+    const app = await buildApp({ ownReturnExportTtlMs: 60000 });
+    try {
+      const base = await app.listen({ host: '127.0.0.1', port: 0 });
+      const post = await fetch(base + '/api/v1/data-requests', { method: 'POST',
+        headers: { ...commandHeaders(f.manager.token), 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      expect(post.status).toBe(201);
+      const { id } = await post.json() as { id: string };
+      const download = () => fetch(`${base}/api/v1/data-requests/${id}/download`, { headers: auth(f.manager.token) });
+      const expectHidden = async () => {
+        const denied = await download();
+        expect(denied.status).toBe(404);
+        expect(denied.headers.has('content-disposition')).toBe(false);
+        expect(await denied.json()).toMatchObject({ code: 'DATA_REQUEST_NOT_FOUND' });
+      };
+      const memberships: string[] = [];
+      for (let i = 0; i < 2; i++) {
+        const other = await login(fixture.api, randomUUID());
+        const family = await createFamily(fixture.api, other.token, randomUUID());
+        expect(family.statusCode).toBe(201);
+        memberships.push(family.json().id);
+      }
+      // Hide only this fixture's original membership; do not delete an FK-bound source.
+      await fixture.admin.query(`CREATE POLICY test_096_hide_current ON family_members AS RESTRICTIVE FOR SELECT
+        TO xiaoshuyin_app USING (person_id <> '${f.manager.personId}' OR family_id <> '${f.familyId}')`);
+      try {
+        await expectHidden();
+        await fixture.admin.query('INSERT INTO family_members(family_id,person_id) SELECT unnest($1::uuid[]),$2',
+          [memberships, f.manager.personId]);
+        await expectHidden();
+      } finally {
+        await fixture.admin.query('DROP POLICY test_096_hide_current ON family_members');
+      }
+      expect((await download()).status).toBe(200);
+      await fixture.admin.query(`CREATE FUNCTION public.test_096_stale() RETURNS boolean LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'TEST_SERIALIZATION' USING ERRCODE='40001'; END; $$;
+        CREATE POLICY test_096_stale ON family_members AS RESTRICTIVE FOR SELECT TO xiaoshuyin_app
+        USING (CASE WHEN person_id='${f.manager.personId}' AND public.app_person_id()=person_id
+          THEN public.test_096_stale() ELSE true END)`);
+      try {
+        await expectHidden();
+      } finally {
+        await fixture.admin.query('DROP POLICY test_096_stale ON family_members; DROP FUNCTION public.test_096_stale()');
+      }
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('caps each concurrent sweep at 100 without removing live files or sources', async () => {
+    const { f, body } = await selectReturn();
+    const app = await buildApp({ ownReturnExportTtlMs: 60000 });
+    const first = await fixture.admin.connect();
+    const second = await fixture.admin.connect();
+    try {
+      const base = await app.listen({ host: '127.0.0.1', port: 0 });
+      const created = await fetch(base + '/api/v1/data-requests', { method: 'POST',
+        headers: { ...commandHeaders(f.manager.token), 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      expect(created.status).toBe(201);
+      const { id } = await created.json() as { id: string };
+      const before = await fixture.effects(f);
+      // Each connection stages a private backlog solely for the SQL batch-limit test.
+      // Roll both transactions back; no synthetic file or receipt is committed.
+      const prepare = async (client: typeof first) => {
+        await client.query('BEGIN');
+        const seed = await client.query(`INSERT INTO data_request_own_return_exports
+          (requester_account_id, requester_person_id, family_id, case_id, plan_version_id, review_id,
+           source_digest, attachment, generated_at, expires_at)
+          SELECT requester_account_id, requester_person_id, family_id, case_id, plan_version_id, review_id,
+            source_digest, attachment, now()-interval '3 days', now()-interval '2 days'
+          FROM data_request_own_return_exports CROSS JOIN generate_series(1,101) WHERE id=$1`, [id]);
+        expect(seed.rowCount).toBe(101);
+        await client.query('SET LOCAL ROLE xiaoshuyin_app');
+      };
+      await Promise.all([prepare(first), prepare(second)]);
+      const sweep = async (client: typeof first) => (await client.query('SELECT app.sweep_own_return_exports() AS swept')).rows[0].swept;
+      expect(await Promise.all([sweep(first), sweep(second)])).toEqual([100, 100]);
+      for (const client of [first, second]) {
+        await client.query('RESET ROLE');
+        expect((await client.query('SELECT count(*)::int AS n FROM data_request_own_return_exports WHERE case_id=$1', [f.caseId])).rows)
+          .toEqual([{ n: 2 }]);
+      }
+      expect(await fixture.effects(f)).toEqual(before);
+      expect((await fixture.admin.query('SELECT 1 FROM data_request_own_return_exports WHERE id=$1', [id])).rowCount).toBe(1);
+    } finally {
+      for (const client of [first, second]) {
+        try { await client.query('ROLLBACK'); } finally { client.release(); }
+      }
+      await app.close();
+    }
+  });
+
+  it('skips locked expiry, retries a failed sweep on the registered interval, and preserves the original review', async () => {
+    const { f, body } = await selectReturn();
+    const app = await buildApp({ ownReturnExportTtlMs: 3000 });
+    const peer = await buildApp();
+    const lock = await fixture.admin.connect();
+    let locked = false;
+    const timers = vi.spyOn(globalThis, 'setInterval');
+    try {
+      const base = await app.listen({ host: '127.0.0.1', port: 0 });
+      const created = await fetch(base + '/api/v1/data-requests', { method: 'POST',
+        headers: { ...commandHeaders(f.manager.token), 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      expect(created.status).toBe(201);
+      const { id, expiresAt } = await created.json() as { id: string; expiresAt: string };
+      const before = await fixture.effects(f);
+      const count = async () => (await fixture.admin.query('SELECT 1 FROM data_request_own_return_exports WHERE id=$1', [id])).rowCount;
+      await lock.query('BEGIN');
+      locked = true;
+      expect((await lock.query('SELECT 1 FROM data_request_own_return_exports WHERE id=$1 FOR UPDATE', [id])).rowCount).toBe(1);
+      await lock.query('SELECT pg_sleep(greatest(0,extract(epoch FROM $1::timestamptz-clock_timestamp())) + 0.05)', [expiresAt]);
+      const timer = timers.mock.calls.find(([fn, ms]) => ms === 60000 && typeof fn === 'function' && fn.name === 'sweepExpiredFiles');
+      if (!timer || typeof timer[0] !== 'function') throw new Error('Expected the real expiry timer');
+      const tick = timer[0];
+      await Promise.all([tick(), peer.ready()]);
+      expect(await count()).toBe(1);
+      await lock.query('ROLLBACK');
+      locked = false;
+      await fixture.admin.query(`CREATE FUNCTION public.fail_096_expiry() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'TEST_ONLY_SWEEP'; END; $$;
+        CREATE TRIGGER fail_096_expiry BEFORE DELETE ON data_request_own_return_exports
+          FOR EACH ROW WHEN (OLD.id='${id}') EXECUTE FUNCTION public.fail_096_expiry()`);
+      try {
+        const errors = vi.spyOn(app.log, 'error');
+        await tick();
+        expect(errors).toHaveBeenCalledWith({ code: 'EXPORT_SWEEP_FAILED' }, expect.any(String));
+        expect(await count()).toBe(1);
+      } finally {
+        await fixture.admin.query('DROP TRIGGER fail_096_expiry ON data_request_own_return_exports; DROP FUNCTION public.fail_096_expiry()');
+      }
+      await tick();
+      expect(await count()).toBe(0);
+      expect(await fixture.effects(f)).toEqual(before);
+    } finally {
+      timers.mockRestore();
+      try { if (locked) await lock.query('ROLLBACK'); } finally { lock.release(); }
+      await Promise.all([app.close(), peer.close()]);
+    }
+  });
+
+  for (const boundary of ['file', 'session'] as const) {
+    it(`refuses retrieved attachment and replay after a real pre-send delay exceeds the ${boundary} deadline`, async () => {
+      const { f, body } = await selectReturn();
+      const app = await buildApp({ ownReturnExportTtlMs: boundary === 'file' ? 3000 : 60000 });
+      let until: string | undefined;
+      const seen: string[] = [];
+      app.addHook('onSend', async (req, reply, payload) => {
+        if (until && reply.statusCode < 300) {
+          seen.push(req.method);
+          await fixture.admin.query('SELECT pg_sleep(greatest(0,extract(epoch FROM $1::timestamptz-clock_timestamp())) + 0.05)', [until]);
+        }
+        return payload;
+      });
+      try {
+        const base = await app.listen({ host: '127.0.0.1', port: 0 });
+        const key = randomUUID();
+        const submit = (token: string) => fetch(base + '/api/v1/data-requests', { method: 'POST',
+          headers: { ...auth(token), 'idempotency-key': key, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+        const created = await submit(f.manager.token);
+        expect(created.status).toBe(201);
+        const receipt = await created.json() as { id: string; expiresAt: string };
+        const original = verifyToken(f.manager.token, process.env.SESSION_SECRET!, -1)!;
+        const exp = Math.ceil(Date.now() / 1000) + 3;
+        const token = boundary === 'session' ? signToken({ ...original, exp }, process.env.SESSION_SECRET!) : f.manager.token;
+        until = boundary === 'session' ? new Date(exp * 1000).toISOString() : receipt.expiresAt;
+        const results = await Promise.all([
+          fetch(`${base}/api/v1/data-requests/${receipt.id}/download`, { headers: auth(token) }), submit(token),
+        ]);
+        expect(seen.sort()).toEqual(['GET', 'POST']);
+        for (const denied of results) {
+          expect(denied.status).toBe(boundary === 'session' ? 401 : 404);
+          expect(denied.headers.has('content-disposition')).toBe(false);
+          expect(await denied.json()).toMatchObject({ code: boundary === 'session' ? 'UNAUTHENTICATED' : 'DATA_REQUEST_NOT_FOUND' });
+        }
+      } finally {
+        await app.close();
+      }
+    });
+  }
 
   for (const stop of ['withdrawal', 'expiry'] as const) {
     it(`downloads exact bytes in a new session and refuses them after ${stop}`, async () => {

@@ -2169,7 +2169,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "dda14f87fc652da150f3d33e34045de77d69a1685ee586111ff2eb5c8f2eeb4d", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "b951801a76719f4948be1cc3c7ce01d38d9e306013e42c0a47db2433b9435b9b", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
@@ -5693,12 +5693,18 @@
     ["OpenAPI Contract (T066 / F5)","publishes the phone agreement versions in a strict separate read contract"],
     ["OpenAPI Contract (T066 / F5)","publishes the strict confirmed prior statement body and Assessment target-scope error"]
   ] },
-  "tests/integration/own-confirmed-return-export.test.ts": { "sourceSha256": "d3ce3a01df56c4fa695534339a3590918b06acf09c2a6d2e860d8011002a9e6e", "cases": [
+  "tests/integration/own-confirmed-return-export.test.ts": { "sourceSha256": "35059aac6cb5597da349c37be0ad57d0464beadbb31b3cccd0883aebc94eae4c", "cases": [
     ["T3816 confirmed return attachment over TCP","T3817 binds the transaction to the exact confirmed source and blocks callbacks after revocation"],
+    ["T3816 confirmed return attachment over TCP","caps each concurrent sweep at 100 without removing live files or sources"],
     ["T3816 confirmed return attachment over TCP","downloads exact bytes in a new session and refuses them after expiry"],
     ["T3816 confirmed return attachment over TCP","downloads exact bytes in a new session and refuses them after withdrawal"],
+    ["T3816 confirmed return attachment over TCP","hides missing and ambiguous family membership and a stale scope behind the same download 404"],
+    ["T3816 confirmed return attachment over TCP","refuses retrieved attachment and replay after a real pre-send delay exceeds the file deadline"],
+    ["T3816 confirmed return attachment over TCP","refuses retrieved attachment and replay after a real pre-send delay exceeds the session deadline"],
+    ["T3816 confirmed return attachment over TCP","rejects another owner and Case, and does not substitute a new review with identical display values"],
     ["T3816 confirmed return attachment over TCP","requires a configured lifetime even when the selection is current"],
-    ["T3816 confirmed return attachment over TCP","rolls back a failed settlement and converges racing requests without extending the lifetime"]
+    ["T3816 confirmed return attachment over TCP","rolls back a failed settlement and converges racing requests without extending the lifetime"],
+    ["T3816 confirmed return attachment over TCP","skips locked expiry, retries a failed sweep on the registered interval, and preserves the original review"]
   ] },
   "tests/integration/participations-accept-concurrency.test.ts": { "sourceSha256": "bdf374e63616a1394e15dbfbb442d328f5e1c51be0f838f70cf3008639561752", "cases": [
     ["Slice 4 participation concurrency","accept vs decline has exactly one successful state transition"],

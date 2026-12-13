@@ -3,7 +3,7 @@ import {
   getComplianceProfileForCaseAuthorization, getComplianceProfileForUpdate, hasKnownAgeAuthority,
 } from '@xiaoshuyin/compliance';
 import {
-  accessOwnReturnExport, locateOwnReturnExport, acquireIdempotencySlot, canonicalJson, caseIdempotencyKeyBytes, completeIdempotency,
+  accessOwnReturnExport, locateOwnReturnExport, ownReturnReleaseClock, acquireIdempotencySlot, canonicalJson, caseIdempotencyKeyBytes, completeIdempotency,
   getAccountById, getCaseForUpdate, getPersonByAccountId, getSelfDataRequest, hashPayload, hasOwnDialogueSource,
   listOwnA2001SourceChoices, listSelfDataRequests, lockFamilyForPrimaryDecision, lockFamilyMemberForRead, lockPersonForRead,
   recordOrFindDataRequest, sampleDatabaseReleaseClock, setDataRequestReadContext, setDataRequestSubmitContext,
@@ -360,7 +360,7 @@ export async function accessSelfReturnFile(pool: pg.Pool, input: SessionInput, o
           if (file.status !== 200 || !Buffer.isBuffer(file.payload)) fail('INTERNAL_ERROR');
           const saved = OwnReturnAttachment.parse(JSON.parse(file.payload.toString('utf8')));
           if (canonicalJson(saved) !== canonicalJson(confirmed)) fail('INTERNAL_ERROR');
-          return { status: 200, bytes: file.payload };
+          return { status: 200, bytes: file.payload, release: { id: operation.id, expiry: file.original_expiry } };
         }
         const selection = operation.body.scope;
         if (source.caseVersion !== selection.expectedCaseVersion ||
@@ -371,13 +371,27 @@ export async function accessSelfReturnFile(pool: pg.Pool, input: SessionInput, o
         });
         if (!file) fail('DATA_REQUEST_NOT_FOUND');
         if (file.status !== 201 && file.status !== 200) fail('INTERNAL_ERROR');
-        return { status: file.status, body: OwnReturnReceipt.parse(file.receipt) };
+        const body = OwnReturnReceipt.parse(file.receipt);
+        if (body.expiresAt !== file.original_expiry) fail('INTERNAL_ERROR');
+        return { status: file.status, body, release: { id: body.id, expiry: file.original_expiry } };
       });
   } catch (error) {
     const code = (error as { code?: string } | null)?.code;
     if (code === 'P9690' || code === '23505') fail('IDEMPOTENCY_PAYLOAD_MISMATCH');
     if (code === 'CASE_NOT_FOUND' || code === 'P9604') fail('DATA_REQUEST_NOT_FOUND');
+    if ('id' in operation && (code === 'CURRENT_FAMILY_NOT_FOUND' || code === 'CURRENT_FAMILY_AMBIGUOUS' ||
+        code === 'STALE_CASE_VERSION')) fail('DATA_REQUEST_NOT_FOUND');
     if (code === 'STALE_CASE_VERSION') fail('DATA_REQUEST_CASE_CONTEXT_CONFLICT');
     throw error;
   }
+}
+
+export async function checkOwnReturnRelease(pool: pg.Pool, input: SessionInput, release: { id: string; expiry: string }) {
+  const sessionExpiry = await withSession(pool, input, async (tx, actor) => {
+    if (!await locateOwnReturnExport(tx, release.id)) fail('DATA_REQUEST_NOT_FOUND');
+    return actor.expiresAt;
+  });
+  const clock = await ownReturnReleaseClock(pool, release.expiry, sessionExpiry);
+  if (!clock.session_live) fail('UNAUTHENTICATED');
+  if (!clock.file_live) fail('DATA_REQUEST_NOT_FOUND');
 }

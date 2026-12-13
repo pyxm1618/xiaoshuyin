@@ -175,7 +175,7 @@ export async function accessOwnReturnExport(tx: pg.PoolClient, caseId: string,
 ) {
   const { caseVersion, ...candidate } = source;
   const params = 'id' in operation ? [operation.id, null, null, null] : [null, operation.key, operation.hash, operation.ttlMs];
-  const { rows } = await tx.query<{ status: number; receipt: unknown; payload: Buffer | null }>(
+  const { rows } = await tx.query<{ status: number; receipt: unknown; payload: Buffer | null; original_expiry: string }>(
     'SELECT * FROM app.own_return_export_file($1,$2,$3,$4,$5,$6,$7)', [caseId, caseVersion, candidate, ...params]);
   return rows[0] ?? null;
 }
@@ -186,4 +186,15 @@ export async function sweepOwnReturnExports(pool: pg.Pool) {
     throw new Error('INVALID_EXPORT_SWEEP_COUNT');
   }
   return result.swept;
+}
+
+// Sample after the protected transaction and the final identity check have settled.
+// Keep the file's exact microsecond timestamp instead of rounding through Date.
+export async function ownReturnReleaseClock(pool: pg.Pool, fileExpiry: string, sessionExpiry: number) {
+  const { rows: [clock] } = await pool.query<{ session_live: boolean; file_live: boolean }>(
+    `WITH instant AS MATERIALIZED (SELECT clock_timestamp() AS at_release)
+     SELECT at_release < $1::timestamptz AS session_live, at_release < $2::timestamptz AS file_live FROM instant`,
+    [new Date(sessionExpiry), fileExpiry]);
+  if (!clock) throw new Error('MISSING_EXPORT_RELEASE_CLOCK');
+  return clock;
 }
