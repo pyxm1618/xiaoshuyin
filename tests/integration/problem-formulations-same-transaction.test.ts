@@ -21,6 +21,7 @@ import { buildApp } from '../../apps/server/api/src/app.js';
 import { createAdminPool } from '../setup/db.js';
 import { login } from '../setup/api.js';
 import {
+  preparePresentProblemFormulationInTransaction,
   presentProblemFormulation,
   presentProblemFormulationInTransaction,
   startAssessment,
@@ -426,6 +427,150 @@ describe('Slice 8 same-transaction composition seam', () => {
       audits: 1,
       idempotency: 1,
     });
+  });
+
+  it('prepares candidate-independent PRESENT locks without slot/hash/savepoint or phase enforcement', async () => {
+    const p = await prepare('present_prelock_only');
+    const idempotencyKey = `${PREFIX}p_pre_\u0000_${Date.now()}_${seq++}`;
+    const client = await pool.connect();
+    try {
+      await beginCallerTransaction(client, {
+        accountId: p.actor.accountId,
+        personId: p.actor.personId,
+        familyId: p.familyId,
+      });
+
+      const trace = vi.spyOn(client, 'query');
+      try {
+        const prepared = await preparePresentProblemFormulationInTransaction(client, {
+          actor: p.actor,
+          familyId: p.familyId,
+          caseId: p.caseId,
+          expectedCaseVersion: p.caseVersion,
+          idempotencyKey,
+        });
+        expect(typeof prepared.present).toBe('function');
+
+        const statements = trace.mock.calls.map(([query]) =>
+          typeof query === 'string' ? query : query.text
+        );
+        const advisory = statements.findIndex(sql => /pg_advisory_xact_lock/i.test(sql));
+        const family = statements.findIndex(sql => /FROM families\b[\s\S]*FOR UPDATE/i.test(sql));
+        const caseLock = statements.findIndex(sql => /FROM cases\b[\s\S]*FOR UPDATE/i.test(sql));
+        const formulation = statements.findIndex(
+          sql => /FROM problem_formulations\b[\s\S]*FOR UPDATE/i.test(sql)
+        );
+        expect(advisory).toBeGreaterThanOrEqual(0);
+        expect(family).toBeGreaterThan(advisory);
+        expect(caseLock).toBeGreaterThan(family);
+        expect(formulation).toBeGreaterThan(caseLock);
+        expect(statements.some(sql => /^INSERT INTO idempotency_keys\b/i.test(sql))).toBe(false);
+        expect(statements.some(sql => /^SAVEPOINT pf_business_\d+$/.test(sql))).toBe(false);
+      } finally {
+        trace.mockRestore();
+      }
+
+      expect(
+        await facts(p.caseId, p.familyId, p.actor.accountId, 'PROBLEM_FORMULATION_PRESENT')
+      ).toMatchObject({
+        version: p.caseVersion,
+        phase: 'INTAKE',
+        formulations: 0,
+        events: 0,
+        audits: 0,
+        idempotency: 0,
+      });
+
+      await endCallerTransaction(client, 'ROLLBACK');
+    } finally {
+      client.release();
+    }
+  });
+
+  it('continues PRESENT after owner prelocks with the original slot/savepoint semantics', async () => {
+    const p = await prepare('present_prelock_continue');
+    const started = await startAssessment(pool, {
+      actor: p.actor,
+      familyId: p.familyId,
+      caseId: p.caseId,
+      expectedCaseVersion: p.caseVersion,
+      idempotencyKey: `${PREFIX}s_${Date.now()}_${seq++}`,
+    });
+    expect(started.status).toBe(200);
+    const assessmentVersion = (started.body as { caseVersion: number }).caseVersion;
+    const idempotencyKey = `${PREFIX}p_${Date.now()}_${seq++}`;
+    const baseline = await facts(
+      p.caseId,
+      p.familyId,
+      p.actor.accountId,
+      'PROBLEM_FORMULATION_PRESENT'
+    );
+
+    const client = await pool.connect();
+    try {
+      await beginCallerTransaction(client, {
+        accountId: p.actor.accountId,
+        personId: p.actor.personId,
+        familyId: p.familyId,
+      });
+      const trace = vi.spyOn(client, 'query');
+      try {
+        const prepared = await preparePresentProblemFormulationInTransaction(client, {
+          actor: p.actor,
+          familyId: p.familyId,
+          caseId: p.caseId,
+          expectedCaseVersion: assessmentVersion,
+          idempotencyKey,
+        });
+
+        let statements = trace.mock.calls.map(([query]) =>
+          typeof query === 'string' ? query : query.text
+        );
+        expect(statements.some(sql => /^INSERT INTO idempotency_keys\b/i.test(sql))).toBe(false);
+        expect(statements.some(sql => /^SAVEPOINT pf_business_\d+$/.test(sql))).toBe(false);
+
+        const result = await prepared.present(formulationContent(p.messageId));
+        expect(result.status).toBe(200);
+
+        statements = trace.mock.calls.map(([query]) =>
+          typeof query === 'string' ? query : query.text
+        );
+        const advisory = statements.findIndex(sql => /pg_advisory_xact_lock/i.test(sql));
+        const family = statements.findIndex(sql => /FROM families\b[\s\S]*FOR UPDATE/i.test(sql));
+        const caseLock = statements.findIndex(sql => /FROM cases\b[\s\S]*FOR UPDATE/i.test(sql));
+        const formulation = statements.findIndex(
+          sql => /FROM problem_formulations\b[\s\S]*FOR UPDATE/i.test(sql)
+        );
+        const slot = statements.findIndex(sql => /^INSERT INTO idempotency_keys\b/i.test(sql));
+        const savepoint = statements.findIndex(sql => /^SAVEPOINT pf_business_\d+$/.test(sql));
+        expect(advisory).toBeGreaterThanOrEqual(0);
+        expect(family).toBeGreaterThan(advisory);
+        expect(caseLock).toBeGreaterThan(family);
+        expect(formulation).toBeGreaterThan(caseLock);
+        expect(slot).toBeGreaterThan(formulation);
+        expect(savepoint).toBeGreaterThan(slot);
+      } finally {
+        trace.mockRestore();
+      }
+
+      await endCallerTransaction(client, 'ROLLBACK');
+    } finally {
+      client.release();
+    }
+
+    expect(
+      await facts(p.caseId, p.familyId, p.actor.accountId, 'PROBLEM_FORMULATION_PRESENT')
+    ).toEqual(baseline);
+
+    const retried = await presentProblemFormulation(pool, {
+      actor: p.actor,
+      familyId: p.familyId,
+      caseId: p.caseId,
+      expectedCaseVersion: assessmentVersion,
+      idempotencyKey,
+      content: formulationContent(p.messageId),
+    });
+    expect(retried.status).toBe(200);
   });
 
   // ── The real Slice 12 composition shape ────────────────────────────

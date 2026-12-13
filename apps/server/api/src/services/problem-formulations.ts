@@ -86,6 +86,7 @@ import {
   caseIdempotencyKeyBytes,
   completeIdempotency,
   hashPayload,
+  lockCaseIdempotencyScope,
   lockFamilyForPrimaryDecision,
   type IdempotencySlot,
 } from '@xiaoshuyin/domain';
@@ -766,6 +767,11 @@ export interface PresentProblemFormulationInput extends MutationInput {
   content: ProblemFormulationContent;
 }
 
+export interface PreparedPresentProblemFormulation {
+  /** Continue the already locked PRESENT command with the now-authorized candidate. */
+  present(content: ProblemFormulationContent): Promise<CommandResult>;
+}
+
 export interface PrepareProblemFormulationInput {
   actor: ServiceActor;
   familyId: string;
@@ -1245,24 +1251,25 @@ export async function startAssessmentInTransaction(
 }
 
 /**
- * Slice 8 same-transaction composition seam (post-merge owner remediation).
+ * Candidate-independent PRESENT lock preparation for downstream protected use.
  *
- * Same contract as `startAssessmentAuthoritativeCommand`:
- *   presentProblemFormulation(pool)            -> withRlsTransaction -> this core
- *   presentProblemFormulationInTransaction(tx) ---------------------> this core
+ * This seam intentionally does NOT build/inspect candidate content, compute the
+ * final request hash, reserve the idempotency row slot, open the business
+ * savepoint, enforce the ASSESSMENT phase, or write any business fact.
  *
- * The caller owns BEGIN / COMMIT / ROLLBACK, provides the single
- * `pg.PoolClient` with its RLS context already established, and MUST NOT
- * pre-lock the target Case: the canonical Family -> Case -> Problem
- * Formulation lock order is acquired here. Idempotency
- * (`PROBLEM_FORMULATION_PRESENT`), the formulation write, the Case
- * phase/version change, the Case event and the business audit all stay inside
- * the caller's outer transaction and roll back with it.
+ * It only establishes the blocking owner boundary that every PRESENT path now
+ * shares, in this exact order:
+ *   idempotency serialization -> Family -> Case -> current formulation.
+ *
+ * The returned continuation is bound to the same pg.PoolClient / transaction.
+ * Callers may take their own downstream locks after this function returns and
+ * only then enter protected local-use code. The eventual present() call reuses
+ * the original hash/slot/savepoint/business implementation below.
  */
-async function presentProblemFormulationAuthoritativeCommand(
+export async function preparePresentProblemFormulationInTransaction(
   tx: pg.PoolClient,
-  input: PresentProblemFormulationInput
-): Promise<CommandResult> {
+  input: MutationInput
+): Promise<PreparedPresentProblemFormulation> {
   await authorize(tx, {
     actor: input.actor,
     familyId: input.familyId,
@@ -1270,34 +1277,66 @@ async function presentProblemFormulationAuthoritativeCommand(
     action: 'CASE_PRESENT_PROBLEM_FORMULATION',
   });
 
+  const keyBytes = caseIdempotencyKeyBytes(input.idempotencyKey);
+  await lockCaseIdempotencyScope(tx, {
+    actorAccountId: input.actor.accountId,
+    commandType: 'PROBLEM_FORMULATION_PRESENT',
+    keyBytes,
+  });
+
+  await lockFamily(tx, input.familyId);
+  const caseRow = await lockCase(tx, input.caseId);
+  const current = await lockCurrentProblemFormulation(tx, input.caseId);
+
+  return {
+    present: async (content: ProblemFormulationContent) => {
+      try {
+        return await presentProblemFormulationAfterOwnerLocks(
+          tx,
+          { ...input, content },
+          { caseRow, current, keyBytes }
+        );
+      } catch (error) {
+        return mapServiceError(error);
+      }
+    },
+  };
+}
+
+async function presentProblemFormulationAfterOwnerLocks(
+  tx: pg.PoolClient,
+  input: PresentProblemFormulationInput,
+  prepared: {
+    caseRow: CaseRow;
+    current: ProblemFormulationRow | null;
+    keyBytes: Buffer;
+  }
+): Promise<CommandResult> {
   const hash = requestHash({
     familyId: input.familyId,
     caseId: input.caseId,
     expectedCaseVersion: input.expectedCaseVersion,
     candidate: input.content,
   });
-  const keyBytes = caseIdempotencyKeyBytes(input.idempotencyKey);
   const slot = await acquireSlot(
     tx,
     input.actor,
     'PROBLEM_FORMULATION_PRESENT',
-    keyBytes,
+    prepared.keyBytes,
     hash
   );
+
   return executeIdempotentBusiness(
     tx,
     {
       actor: input.actor,
       commandType: 'PROBLEM_FORMULATION_PRESENT',
       caseId: input.caseId,
-      keyBytes,
+      keyBytes: prepared.keyBytes,
       slot,
     },
     async () => {
-      await lockFamily(tx, input.familyId);
-      const caseRow = await lockCase(tx, input.caseId);
-      assertCaseGuards(caseRow, input.expectedCaseVersion, 'ASSESSMENT');
-      const current = await lockCurrentProblemFormulation(tx, input.caseId);
+      assertCaseGuards(prepared.caseRow, input.expectedCaseVersion, 'ASSESSMENT');
 
       const authoritative = await validateAccessibleFormulationContent(
         tx,
@@ -1306,7 +1345,7 @@ async function presentProblemFormulationAuthoritativeCommand(
       );
       const persons = await processingPersonIds(tx, {
         actor: input.actor,
-        caseRow,
+        caseRow: prepared.caseRow,
         authoritative,
       });
       const compliance = await runComplianceGate(tx, persons);
@@ -1319,12 +1358,12 @@ async function presentProblemFormulationAuthoritativeCommand(
         );
       }
 
-      const version = nextFormulationVersion(current);
-      if (current) {
+      const version = nextFormulationVersion(prepared.current);
+      if (prepared.current) {
         await markCurrentFormulationSuperseded(tx, {
-          id: current.id,
+          id: prepared.current.id,
           caseId: input.caseId,
-          expectedStatus: current.status,
+          expectedStatus: prepared.current.status,
         });
       }
 
@@ -1334,7 +1373,7 @@ async function presentProblemFormulationAuthoritativeCommand(
         version,
         content: input.content,
         userResponse: null,
-        supersedesVersion: current ? current.version : null,
+        supersedesVersion: prepared.current ? prepared.current.version : null,
       });
 
       const updated = await advanceCasePhaseAndVersion(tx, {
@@ -1375,6 +1414,19 @@ async function presentProblemFormulationAuthoritativeCommand(
       return { status: 200, body, etag: caseVersionEtag(updated.version) };
     }
   );
+}
+
+/**
+ * The existing public and caller-owned PRESENT entry points both converge here.
+ * This preserves one authoritative implementation while ensuring they share
+ * the candidate-independent serialization/owner-lock boundary above.
+ */
+async function presentProblemFormulationAuthoritativeCommand(
+  tx: pg.PoolClient,
+  input: PresentProblemFormulationInput
+): Promise<CommandResult> {
+  const prepared = await preparePresentProblemFormulationInTransaction(tx, input);
+  return prepared.present(input.content);
 }
 
 /**

@@ -195,6 +195,36 @@ export function caseIdempotencyKeyBytes(logicalKey: string): Buffer {
 }
 
 /**
+ * Candidate-independent transaction-scoped serialization for the bytea-backed
+ * Case/Slice 8 idempotency identity. The exact UTF-16LE bytes are encoded as
+ * hex only for the advisory-lock namespace; no idempotency row is created and
+ * no request hash is needed here.
+ *
+ * All callers that share one logical (actor, command, key) therefore contend
+ * on the same transaction lock without weakening support for U+0000 or lone
+ * surrogate keys that cannot be represented in PostgreSQL text.
+ */
+export async function lockCaseIdempotencyScope(
+  tx: Tx,
+  input: {
+    actorAccountId: string;
+    commandType: string;
+    keyBytes: Buffer;
+  }
+): Promise<void> {
+  const exactScope = [
+    'CASE_IDEMPOTENCY_BYTES_V1',
+    input.actorAccountId,
+    input.commandType,
+    input.keyBytes.toString('hex'),
+  ].join(':');
+  await tx.query(
+    'SELECT pg_advisory_xact_lock(hashtextextended($1, 0::bigint))',
+    [exactScope]
+  );
+}
+
+/**
  * Legacy compatibility: CASE_CREATE rows written before 003 stored the raw
  * logical key in the `text` column. That column cannot hold U+0000 or lone
  * surrogates, so the legacy lookup is only attempted for keys PostgreSQL can
