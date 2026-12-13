@@ -734,6 +734,47 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       expect(await readCurrentA2001FirstAnswerMetadata(input)).toBeNull();
     });
 
+    it.each(['READ_FIRST', 'ROUTE_FIRST'])('M observes a real current-slot route change in %s order', async order => {
+      const f = await realFixture(`metadata-route-${order}`);
+      const answer = await submit(f, await firstAnswer(f));
+      expect(answer.statusCode).toBe(201);
+      const read = () => readCurrentA2001FirstAnswerMetadata({
+        pool: appPool, actor: f.manager, caseId: f.caseId,
+        authorizationHeader: auth(f.manager.token).authorization,
+        sessionSecret: process.env['SESSION_SECRET']!,
+      });
+      const route = () => realRespond(f, '01003', { state: 'KNOWN', selection: 'F' });
+      const lock = (tx: pg.PoolClient) => tx.query('SELECT id FROM families WHERE id=$1 FOR UPDATE', [f.familyId]);
+      const metadata = order === 'READ_FIRST'
+        ? (await runInObservedLockOrder(lock, read, route))[0]
+        : (await runInObservedLockOrder(lock, route, read))[1];
+      if (order === 'READ_FIRST') expect(metadata?.messageId).toBe(answer.json().message_id);
+      else expect(metadata).toBeNull();
+      expect(await read()).toBeNull();
+    });
+
+    it('M denies an expired token, a foreign case and an actually revoked session', async () => {
+      const f = await realFixture('metadata-denials');
+      const foreign = await realFixture('metadata-foreign-case');
+      expect((await submit(f, await firstAnswer(f))).statusCode).toBe(201);
+      const sessionSecret = process.env['SESSION_SECRET']!;
+      const input = {
+        pool: appPool, actor: f.manager, caseId: f.caseId,
+        authorizationHeader: auth(f.manager.token).authorization, sessionSecret,
+      };
+      const claims = verifyToken(f.manager.token, sessionSecret, -1)!;
+      const expired = signToken({ ...claims, exp: Math.floor(Date.now() / 1000) - 1 }, sessionSecret);
+      await expect(readCurrentA2001FirstAnswerMetadata({
+        ...input, authorizationHeader: auth(expired).authorization,
+      })).rejects.toMatchObject({ code: 'UNAUTHENTICATED' });
+      await expect(readCurrentA2001FirstAnswerMetadata({
+        ...input, caseId: foreign.caseId,
+      })).rejects.toMatchObject({ code: 'CASE_NOT_FOUND' });
+      const logout = await http({ method: 'POST', url: '/api/v1/auth/logout', headers: auth(f.manager.token) });
+      expect(logout.statusCode).toBe(204);
+      await expect(readCurrentA2001FirstAnswerMetadata(input)).rejects.toMatchObject({ code: 'UNAUTHENTICATED' });
+    });
+
     it('W-02 links the exact production message and returns only the original terminal receipt and Location', async () => {
       const f = await realFixture('first-message');
       const payload = await firstAnswer(f);
