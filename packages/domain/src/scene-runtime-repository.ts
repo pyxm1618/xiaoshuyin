@@ -5,7 +5,7 @@
  * no Evidence writes, no Consent writes and no second transaction.
  */
 import type { DigitalUseTargetItemRow } from './family-alliance-repository.js';
-import { FAMILY_ALLIANCE_BODY_MARKER_PREFIX, getFamilyAllianceStatementBody, type Tx } from './repository.js';
+import { FAMILY_ALLIANCE_BODY_MARKER_PREFIX, getFamilyAllianceStatementBody, getDialogueMessageReceipt, type Tx } from './repository.js';
 
 export type StoredSceneNodeStatus =
   | 'LOCKED' | 'AVAILABLE' | 'IN_PROGRESS' | 'COMPLETED' | 'SKIPPED' | 'BLOCKED';
@@ -630,6 +630,26 @@ export async function hasA2001FirstAnswerLink(
     [input.nodeId, input.visitId, input.caregiverPersonId, input.familyId, input.caseId]
   );
   return row?.occupied === true;
+}
+
+/** Return only the immutable message identity for the exact current slot. */
+export async function readCurrentA2001FirstAnswerReceipt(
+  tx: Tx, slot: Omit<A2001FirstAnswerLinkInput, 'messageId'>, accountId: string
+): Promise<{ messageId: string; recordedAt: Date } | null> {
+  const { rows: [row] } = await tx.query<{ message_id: string }>(
+    `SELECT message_id FROM a2001_first_answer_links
+      WHERE node_id=$1 AND visit_id=$2 AND caregiver_person_id=$3
+        AND family_id=$4 AND case_id=$5 AND case_version=$6 AND question_version=$7`,
+    [slot.nodeId, slot.visitId, slot.caregiverPersonId, slot.familyId,
+      slot.caseId, slot.caseVersion, slot.questionVersion]
+  );
+  if (!row) return null;
+  const receipt = await getDialogueMessageReceipt(tx, {
+    id: row.message_id, accountId, familyId: slot.familyId, caseId: slot.caseId,
+    personId: slot.caregiverPersonId,
+  });
+  if (!receipt || receipt.initial_statement_case_version !== null) return null;
+  return { messageId: row.message_id, recordedAt: receipt.recorded_at };
 }
 
 /** Only the named caregiver slot conflict is an ordinary unavailable result. */

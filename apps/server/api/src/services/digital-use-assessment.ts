@@ -25,6 +25,7 @@ import {
   casReactivateCompletedSceneNodeForRoutedEntry,
   getAccountById,
   getCaseById,
+  readCurrentA2001FirstAnswerReceipt,
   hasA2001FirstAnswerLink,
   insertA2001FirstAnswerLink,
   isFamilyMember,
@@ -88,7 +89,7 @@ import {
 import { assertIdentityContextMatches, setFamilyContext, withRlsTransaction } from '../db/tx.js';
 import { isKnownAuthorizationDenial, requireFamilyAction } from '../authz.js';
 import { hasAuthenticatedSessionAuthority } from '../auth/account-authority.js';
-import type { AuthorizedCaseReadContext } from '../auth/case-read-release.js';
+import { withAuthorizedCaseRead, type AuthorizedCaseReadContext, type AuthorizedCaseReadInput } from '../auth/case-read-release.js';
 import { verifyToken, type TokenPayload } from '../auth/session-token.js';
 import { requireCurrentFamily } from '../family-context.js';
 import { runIdempotentCommandInTransaction } from '../idempotency.js';
@@ -509,10 +510,72 @@ function firstAnswerMac(
   return createHmac('sha256', session.authority.key).update(JSON.stringify(payload)).digest('base64url');
 }
 
-function firstAnswerSlot(input: ReadDigitalUseSceneInput, caseRow: SceneCaseRow, node: SceneNodeStateRow) {
+function firstAnswerSlot(input: ReadDigitalUseSceneInput, caseRow: Pick<SceneCaseRow, 'id' | 'version'>, node: SceneNodeStateRow) {
   return { nodeId: node.id, visitId: node.a2001_visit_id!, caregiverPersonId: input.actor.personId,
     familyId: input.familyId, caseId: caseRow.id, caseVersion: caseRow.version,
     questionVersion: A2001_QUESTION_VERSION };
+}
+
+export interface CurrentA2001FirstAnswerMetadata {
+  readonly actorAccountId: string;
+  readonly actorPersonId: string;
+  readonly familyId: string;
+  readonly caseId: string;
+  readonly caseVersion: number;
+  readonly sceneCode: typeof DIGITAL_USE_SCENE_CODE;
+  readonly scenePackageVersion: typeof DIGITAL_USE_PACKAGE_VERSION;
+  readonly nodeCode: 'A2001';
+  readonly nodeId: string;
+  readonly visitId: string;
+  readonly caregiverPersonId: string;
+  readonly questionVersion: typeof A2001_QUESTION_VERSION;
+  readonly messageId: string;
+  readonly recordedAt: string;
+  readonly messageVersion: 'dialogue-message-immutable/v1';
+}
+
+/** Read only the current caregiver-owned slot and its exact NON_INITIAL receipt. */
+export async function readCurrentA2001FirstAnswerMetadata(
+  input: Omit<AuthorizedCaseReadInput<CurrentA2001FirstAnswerMetadata | null>, 'callback'>
+): Promise<CurrentA2001FirstAnswerMetadata | null> {
+  return withAuthorizedCaseRead({
+    ...input,
+    async callback({ tx, actor, familyId, caseRow, registerNonProtectedExpiry }) {
+      const scope = { actor, familyId, caseId: caseRow.id };
+      try {
+        await authorizeSceneRead(tx, scope);
+        await requireFirstAnswerResponseAuthority(tx, scope);
+        assertDigitalUseCaseLifecycle(caseRow, resolveDigitalUseRuntimeNode('A2001'), caseRow.version);
+        await assertOrdinaryProgressionAllowedRaw(tx, { caseId: scope.caseId });
+        const target = await requireDigitalUseAssessmentTarget(tx, scope.caseId);
+        await getComplianceProfileForUpdate(tx, target);
+        await lockComplianceFeatureEvaluationBasis(tx, DIGITAL_USE_ASSESSMENT_FEATURE);
+        const policyExpiresAt = await assertAssessmentComplianceRead(tx, actor.personId, target);
+        const node = await getSceneNodeState(tx, scope.caseId, 'A2001', true);
+        if (!node || node.family_id !== familyId || node.case_id !== scope.caseId ||
+            !hasCurrentFirstAnswerQuestion(node)) return null;
+        const slot = firstAnswerSlot(scope, caseRow, node);
+        const receipt = await readCurrentA2001FirstAnswerReceipt(tx, slot, actor.accountId);
+        if (!receipt) return null;
+        registerNonProtectedExpiry(policyExpiresAt);
+        return {
+          ...slot,
+          actorAccountId: actor.accountId,
+          actorPersonId: actor.personId,
+          sceneCode: DIGITAL_USE_SCENE_CODE,
+          scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
+          nodeCode: 'A2001',
+          questionVersion: A2001_QUESTION_VERSION,
+          messageId: receipt.messageId,
+          recordedAt: receipt.recordedAt.toISOString(),
+          messageVersion: 'dialogue-message-immutable/v1',
+        } as const;
+      } catch (error) {
+        if (knownFirstAnswerUnavailable(error) || hasErrorCode(error, 'CASE_NOT_FOUND')) return null;
+        throw error;
+      }
+    },
+  });
 }
 
 export interface A2001FirstAnswerScope extends ReadDigitalUseSceneInput {
