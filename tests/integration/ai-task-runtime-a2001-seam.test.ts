@@ -22,6 +22,12 @@ import {
 import { transitionTaskRun } from '../../apps/server/api/src/ai/task-runtime/run-store.js';
 import { configureTestA2001Workspace, workspaceBaseUrl } from '../helpers/a2001-workspace-fixture.js';
 import { buildHarness } from '../helpers/task-runtime-sdk-harness.js';
+import { createServerFeatureDescriptor, evaluateCompliance } from '@xiaoshuyin/compliance';
+import { runSafetyPrecheck } from '@xiaoshuyin/domain';
+import { A2001_CANDIDATE_VOCABULARY } from '../../apps/server/api/src/ai/task-runtime/candidate.js';
+import { evaluateDecisionAdmissibility, type DecisionAdmissibilityInput } from '../../apps/server/api/src/ai/decision-response-release/decision.js';
+import { deriveReleaseBinding } from '../../apps/server/api/src/ai/decision-response-release/release.js';
+import { evaluateReleaseObservations } from '../ai-eval/ai-eval-foundation/contract.js';
 
 const sha256 = (raw: string | Buffer) => createHash('sha256').update(raw).digest('hex');
 
@@ -209,7 +215,7 @@ afterAll(async () => {
   await h?.close();
 });
 
-async function seedA2001Run(sources: readonly A2001ModelSource[]): Promise<AiTaskRequest> {
+async function seedA2001Run(sources: readonly A2001ModelSource[], complianceVersion = 'compliance-v1'): Promise<AiTaskRequest> {
   const msg = await h.app.inject({
     method: 'POST',
     url: `/api/v1/cases/${h.caseId}/messages`,
@@ -234,7 +240,7 @@ async function seedA2001Run(sources: readonly A2001ModelSource[]): Promise<AiTas
     modelRouteVersion: A2001_SEAM_VERSIONS.routeVersion,
     consentVersion: 'consent-v1',
     safetyVersion: 'safety-v1',
-    complianceVersion: 'compliance-v1',
+    complianceVersion,
     provider: 'bailian',
     modelId: 'deepseek-v4.1-flash-1017',
     modelRevision: 'deepseek-v4.1-flash-1017',
@@ -304,6 +310,205 @@ function completionJson(content: string, promptTokens: number, completionTokens:
 }
 
 describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', () => {
+  it('composes controlled S3 candidate with 032 revocation and 033 release evidence', async () => {
+    // #264 / #337: non-personal test fixture only. The original harness seeds
+    // a run for the fixed A01 sources. This is not a W/M/P/V/R implementation.
+    const request = await seedA2001Run(A01_SOURCES, '1');
+    const snapshot = await prepareA2001Request({
+      request,
+      route: A2001_ROUTE,
+      orderedSources: A01_SOURCES,
+      systemPrompt: A2001_SYSTEM_PROMPT,
+      endpointBaseUrl: localEndpointBase,
+      nowMs: NOW_MS,
+      allowControlledLoopback: true,
+    });
+    if (snapshot.status !== 'PREPARED') throw new Error('Expected controlled PREPARED');
+    const { prepared } = snapshot;
+    const measurement = await measurePreparedA2001Request(prepared, S2_ROUTE_REQUEST, NOW_MS);
+    if (measurement.status !== 'MEASURED') throw new Error('Expected controlled MEASURED');
+    capturedRequests = [];
+    responder = () => ({
+      status: 200,
+      body: completionJson(JSON.stringify({
+        candidate: {
+          candidate_action: 'general_advice',
+          risk: { level: 'not_assessed', signals: [] },
+          missing_evidence: [],
+          proposed_assertions: [],
+          response_policy: { mode: 'candidate_only', streaming_allowed: false },
+        },
+        sourceRefs: request.sources,
+      }), 1050, 104),
+    });
+    const execution = await executeA2001TaskCandidate({
+      pool: h.runtime,
+      request,
+      route: A2001_ROUTE,
+      currentOwnerBinding: async () => request, // Explicitly synthetic, never a real owner permit.
+      requiredSourceRefs: request.sources,
+      chain: A2001_ROUTE.operationalBudget,
+      impact: 'ordinary',
+      claimMs: 10_000,
+      budget: {
+        outputTokens: 512,
+        reservedOutputTokens: 512,
+        maxContextTokens: 4608,
+        priorChainInputTokens: 0,
+        priorChainOutputTokens: 0,
+        priorChainCalls: 0,
+        priorChainRetries: 0,
+      },
+      spent: { amount: 0, currency: 'CNY', unit: 'per_call' },
+      estimate: A2001_ROUTE.operationalBudget.estimated_cost_limit,
+      a2001: { prepared, proof: measurement.proof },
+    });
+    if (execution.status !== 'SUCCESS') throw new Error('Expected actual controlled SDK SUCCESS');
+    expect(capturedRequests).toHaveLength(1);
+    const { status, ...candidateResult } = execution;
+    expect(status).toBe('SUCCESS');
+    const terminal = (await h.inspectRun(request.runId)).rows[0];
+    expect(terminal).toMatchObject({
+      status: 'SUCCESS', attempt_count: 1, send_state: 'CONFIRMED', messages: 1,
+    });
+
+    const nowMs = Math.max(Date.now(), Date.parse(execution.completedAt));
+    const descriptor = createServerFeatureDescriptor({
+      featureCode: 'TEST_A2001_CONTROLLED_COMPOSITION',
+      featureContractRevision: 'v1',
+      capabilityLabel: 'Synthetic integration test only',
+    });
+    const evaluation = evaluateCompliance({
+      feature: descriptor,
+      evaluatedAt: new Date(nowMs).toISOString(),
+      actor: {
+        personId: request.actorPersonId, ageBand: 'ADULT', minorMode: false,
+        guardianPersonId: null, guardianConsentRecordId: null,
+        guardianConsentVersion: null, guardianConsent: null, verifiedSource: 'SELF_STATEMENT',
+      },
+      candidatePolicies: [{
+        policyId: randomUUID(), featureCode: descriptor.featureCode,
+        featureContractRevision: descriptor.featureContractRevision, policyVersion: 1,
+        anthropomorphicApplicability: 'NOT_APPLICABLE', minorAccessRule: 'BASELINE',
+        aiDisclosureRule: 'REQUIRED', generatedContentLabelRule: 'REQUIRED',
+        usageReminderRule: 'BASELINE',
+        effectiveFrom: new Date(nowMs - 60_000).toISOString(),
+        effectiveUntil: request.sessionExpiresAt,
+      }],
+      personProcessingRequired: false, person: null, currentNoticeHash: null,
+    });
+    expect(evaluation.gate).toBe('ALLOW');
+    const supportedObligations = ['REQUIRE_AI_DISCLOSURE', 'REQUIRE_GENERATED_CONTENT_LABEL',
+      'REQUIRE_USAGE_REMINDER'] as const;
+    const syntheticRule = {
+      policyRef: 'test-safety-policy', policyVersion: '1', ruleRef: 'test-rule', ruleVersion: '1',
+    };
+    const safetyDecision = runSafetyPrecheck({
+      case: { caseId: request.caseId, status: 'OPEN', version: request.caseVersion },
+      trustedPolicyIdentity: syntheticRule,
+      approvedEvaluation: {
+        ...syntheticRule, outcome: 'NO_HOLD',
+        evidenceRefs: [{ kind: 'OBSERVATION', ref: 'test-observation-1' }],
+      },
+    });
+    const consent: NonNullable<DecisionAdmissibilityInput['consent']> = {
+      status: 'GRANTED', consentVersion: request.consentVersion,
+      purpose: request.purpose, scopeCovered: true, subjectPersonId: request.actorPersonId,
+    };
+    const evidenceContext: NonNullable<DecisionAdmissibilityInput['evidenceContext']> = {
+      hasSourceConflict: false, unknownEvidenceCodes: [], conflictingSourceIds: [],
+      sourcePolicies: request.sources.map(ref => ({
+        ...ref, sourceKind: 'DOMAIN_NON_RAG', state: 'CURRENT',
+        allowedUse: 'PROCESS_ONLY', disclosableToAudiences: [],
+        ageAndStageApplicable: true, derivedFromCrossMember: false, factStatus: 'STATEMENT',
+      })),
+    };
+    const input: DecisionAdmissibilityInput = {
+      nowMs, proposedRequest: request, currentOwnerRequest: request,
+      execution: {
+        status: 'SUCCESS', result: candidateResult,
+        executionAuthenticity: { origin: 'SYNTHETIC_FIXTURE' },
+      },
+      vocabulary: A2001_CANDIDATE_VOCABULARY,
+      authorizedSourceRefs: request.sources, requiredSourceRefs: request.sources,
+      authorization: {
+        decision: 'ALLOW', actorAccountId: request.actorAccountId,
+        actorPersonId: request.actorPersonId, familyId: request.familyId,
+        caseId: request.caseId, purpose: request.purpose,
+        authorizationVersion: request.authorizationVersion,
+      },
+      consent,
+      safety: { safetyVersion: request.safetyVersion, caseStatus: 'OPEN', decision: safetyDecision },
+      compliance: { complianceVersion: request.complianceVersion, evaluation, supportedObligations },
+      taskPolicy: {
+        active: true, taskName: request.taskName, taskRole: request.taskRole,
+        taskOwnerVersion: request.taskOwnerVersion, policyVersion: request.policyVersion,
+        scenePackageVersion: request.scenePackageVersion,
+        allowedActions: ['general_advice'], clarificationActions: [],
+        allowClarificationOnUnclear: false, allowedResponseIntents: ['candidate_only'],
+        allowedAudience: ['GUARDIAN'], impactLevel: 'ordinary',
+        streamingAllowed: false, mandatoryEvidenceMet: true, requireExplicitClarificationSignal: true,
+      },
+      nodeEligibility: { eligible: true, nodeCode: 'A2001', centralPhase: 'ASSESSMENT', parallelEligible: false },
+      evidenceContext,
+    };
+    const decision = evaluateDecisionAdmissibility(input);
+    expect(decision).toMatchObject({
+      status: 'ELIGIBLE', authenticityScope: 'CONTROLLED_FIXTURE_ONLY',
+      runId: execution.runId, messageId: request.messageId, approvedAction: 'general_advice',
+      grantsDomainWrite: false, grantsReleaseAuthority: false, streamingPermittedByDecision: false,
+    });
+    if (decision.status !== 'ELIGIBLE') throw new Error('Expected controlled decision only');
+
+    // A committed runtime SUCCESS is insufficient after a fresh owner refusal.
+    expect(evaluateDecisionAdmissibility({
+      ...input, consent: { ...consent, status: 'REVOKED', scopeCovered: false },
+    })).toMatchObject({ status: 'DENIED', reasonCode: 'CONSENT_DENIED_OR_REVOKED', responseDispatchAllowed: false });
+    expect(evaluateDecisionAdmissibility({
+      ...input, currentOwnerRequest: { ...request, consentVersion: 'test-revoked-v2' },
+    })).toMatchObject({ status: 'STALE', reasonCode: 'REQUEST_BINDING_STALE', responseDispatchAllowed: false });
+    expect(evaluateDecisionAdmissibility({
+      ...input, evidenceContext: {
+        ...evidenceContext, sourcePolicies: evidenceContext.sourcePolicies.map(ref => ({ ...ref, state: 'STALE' })),
+      },
+    })).toMatchObject({ status: 'STALE', reasonCode: 'SOURCE_NOT_CURRENT', responseDispatchAllowed: false });
+    expect(evaluateDecisionAdmissibility({
+      ...input, safety: null,
+    })).toMatchObject({ status: 'UNAVAILABLE', reasonCode: 'OWNER_OBSERVATION_UNAVAILABLE', responseDispatchAllowed: false });
+    expect(evaluateDecisionAdmissibility({
+      ...input, execution: { ...input.execution, executionAuthenticity: { origin: 'AUTHENTIC_031_EXECUTION' } },
+    })).toMatchObject({ status: 'UNAVAILABLE', reasonCode: 'AUTHENTIC_031_EXECUTION_UNAVAILABLE', responseDispatchAllowed: false });
+
+    // A2001's candidate_only intent is not an independently permitted user response.
+    const release = deriveReleaseBinding({
+      nowMs, decision, authorizationDecision: 'ALLOW', safetyStatus: 'OPEN', safetyDecision,
+      policy: {
+        active: true, policyVersion: request.policyVersion, packageVersion: request.scenePackageVersion,
+        impactLevel: 'ordinary', streamingAllowed: false,
+        allowedResponseIntents: [], allowedAudience: ['GUARDIAN'],
+      },
+      compliance: {
+        featureCode: descriptor.featureCode, featureContractRevision: descriptor.featureContractRevision,
+        compliancePolicyVersion: request.complianceVersion, evaluation, supportedObligations,
+        ageBand: 'ADULT', minorMode: false,
+      },
+      caseVersion: request.caseVersion, contextRevision: request.contextRevision,
+      consentVersion: request.consentVersion, channelSupportsStreaming: false,
+    });
+    expect(release).toMatchObject({ status: 'BLOCKED', reasonCode: 'INTERSECTED_SCOPE_EMPTY' });
+
+    // Observe the actual release check, without falsely promoting this local test
+    // into §32.10 real release evidence or claiming a delivery.
+    const report = evaluateReleaseObservations([{
+      id: 'H10.01', scope: 'TECHNICAL',
+      observation: release.status === 'BLOCKED' ? 'EXPECTED' : 'FORBIDDEN',
+    }]);
+    expect(report.status).toBe('BLOCKED');
+    expect(report.items.find(row => row.id === 'H10')?.status).toBe('NOT_RUN');
+    expect(capturedRequests).toHaveLength(1);
+    expect((await h.inspectRun(request.runId)).rows[0]).toEqual(terminal);
+  });
+
   it.each([
     [
       'A01 (2 sources)',
